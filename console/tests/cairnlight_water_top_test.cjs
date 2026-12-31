@@ -9,6 +9,7 @@
 //   dusk     the low sun's reds and golds are seen in the water; control: the sky asked at the horizon for every pixel gives fewer hues
 //   path     the light of the sun lies on the water below it as separate strokes; control: with the light behind the eye there is none
 //   cave     water with no sky over it shows no sky (the same view under a wide raft)
+//   night    deep water at night keeps a cool sheen distinct from adjacent dark dry ground (TURF, SLATE, MUD) and stays darker than day water; control: without the night sheen floor it fails
 // ASCII only. Prints "cairnlight_water_top_test: PASS".
 'use strict';
 const fs = require('fs');
@@ -154,6 +155,36 @@ const count = (f, cs, x0, x1) => { let n = 0; for (let y = 62; y < 100; y++) for
   check(!(count(back, [C_FROST], 55, 105) > 20), 'control: with the light behind the eye there is none (' + count(back, [C_FROST], 55, 105) + ')');
   const cave = await sea(REAL, Object.assign({ raft: 1 }, dusk));
   const hc = count(cave, hues, 0, 105); check(hc < ha * 0.5, 'cave: under a raft of blocks the water shows less of the sky (' + hc + ' against ' + ha + ' pixels)');
+  // night: deep water vs adjacent dry ground outside lantern reach (t = 34000, y = 13, player 18 blocks south)
+  const PAL = [[11, 14, 20], [21, 27, 39], [33, 42, 58], [53, 66, 90], [52, 80, 58], [104, 120, 145], [165, 178, 196], [221, 229, 238], [64, 38, 28], [142, 29, 25], [212, 64, 28], [133, 85, 47], [255, 181, 61], [239, 208, 140], [131, 153, 94], [75, 155, 201]];
+  const lum = (q) => 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2];
+  const lin = (v) => Math.pow(v / 255, 2.2);
+  const relL = (q) => 0.2126 * lin(q[0]) + 0.7152 * lin(q[1]) + 0.0722 * lin(q[2]);
+  const wcag = (a, b) => { const x = relL(a), y = relL(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const sample = (f, x0, x1, y0, y1) => { let r = 0, g = 0, b = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * 160 + x, l = f.lp[i]; if (l > 100) continue; const p = PAL[f.fb[i] & 15], k = l / 100; r += p[0] * k; g += p[1] * k; b += p[2] * k; n++; } return [r / n, g / n, b / n]; };
+  const nightContrast = async (src) => {
+    const ng = await game(src, {}), out = {};
+    for (const [id, name] of [[1, 'TURF'], [3, 'SLATE'], [40, 'MUD']]) {
+      ng.s.cmd(99, 240, 13, 104, 15, id); ng.s.setSlot(56, 1); ng.s.setSlot(57, 15); ng.s.tick(0);
+      ng.s.cmd(3, 34000); ng.s.tick(0);
+      for (let i = 0; i < 2; i++) ng.at({ x: 240.0, y: 20.0, z: 130.0, yaw: 180, pitch: -21 });
+      const f = ng.shot(), gpx = sample(f, 10, 50, 68, 86), wpx = sample(f, 110, 150, 68, 86);
+      out[name] = { dRGB: Math.hypot(gpx[0] - wpx[0], gpx[1] - wpx[1], gpx[2] - wpx[2]), wcag: wcag(gpx, wpx), gY: lum(gpx), wY: lum(wpx) };
+    }
+    ng.s.cmd(3, 9000); ng.s.tick(0);
+    for (let i = 0; i < 2; i++) ng.at({ x: 240.0, y: 20.0, z: 130.0, yaw: 180, pitch: -21 });
+    out.dayW = lum(sample(ng.shot(), 110, 150, 68, 86));
+    return out;
+  };
+  const nc = await nightContrast(REAL);
+  for (const name of ['TURF', 'SLATE', 'MUD']) {
+    const r = nc[name];
+    check(r.dRGB >= 30 && r.wcag >= 1.25 && r.wY > r.gY + 10, 'night: deep water is distinct from adjacent ' + name + ' (dRGB ' + r.dRGB.toFixed(1) + ', WCAG ' + r.wcag.toFixed(2) + ', Y ' + r.wY.toFixed(1) + ' vs ' + r.gY.toFixed(1) + ')');
+  }
+  check(nc.TURF.wY < nc.dayW * 0.78, 'night: deep water stays darker than daytime water (Y ' + nc.TURF.wY.toFixed(1) + ' vs ' + nc.dayW.toFixed(1) + ')');
+  const NO_NIGHT = edit('let night_w: f32 = clamp(1.0 - gl_day * 1.4, 0.0, 1.0) * clamp(sk * 4.0 - 0.2, 0.0, 1.0);', 'let night_w: f32 = 0.0;');
+  const nc0 = await nightContrast(NO_NIGHT);
+  check(!(nc0.SLATE.dRGB >= 30 && nc0.SLATE.wcag >= 1.25), 'control: without the night sheen floor deep water blends into SLATE (dRGB ' + nc0.SLATE.dRGB.toFixed(1) + ', WCAG ' + nc0.SLATE.wcag.toFixed(2) + ')');
   if (failures) { console.log('cairnlight_water_top_test: ' + failures + ' FAILED'); process.exit(1); }
   console.log('cairnlight_water_top_test: PASS');
 })().catch((e) => { console.error(e); process.exit(1); });
