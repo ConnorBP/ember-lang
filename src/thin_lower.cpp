@@ -3199,6 +3199,31 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
     if (is_registered_struct_ty(t)) {
         const StructLayout& layout = ctx.structs->at(t->struct_name);
         if (auto* lit = ast_as<const StructLit*>(&value)) {
+            if (layout.is_payload_enum) {
+                // GA-LANG-13: zero entire tagged union so unused payload bytes
+                // are deterministic, write tag at +0, then store payload fields.
+                zero_frame_bytes(dst_off, layout.size, value.loc);
+                const PayloadVariantLayout* vl = layout.find_variant(lit->type_name);
+                if (!vl) {
+                    fail("unknown payload enum variant '" + lit->type_name + "'");
+                    return;
+                }
+                const Type* tag_ty = layout.fields.at("__tag").ty;
+                VReg tv = new_vreg(tag_ty);
+                ThinInstr& ti = emit(ThinOp::ConstInt, tv, 0, 0, value.loc);
+                ti.imm.i = vl->tag; ti.meta.type = tag_ty; ti.meta.width = layout.tag_size;
+                ThinInstr& st = emit(ThinOp::StoreFrame, 0, tv, 0, value.loc);
+                st.meta.frame_off = dst_off; st.meta.type = tag_ty;
+                st.meta.width = layout.tag_size; st.meta.field_off = 1;  // exact width
+                for (const auto& kv : lit->fields) {
+                    const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
+                    if (vf)
+                        store_value_to_frame(*kv.second, vf->ty,
+                                             dst_off + layout.payload_off + vf->rel_offset,
+                                             kv.second->loc);
+                }
+                return;
+            }
             for (const auto& kv : lit->fields) {
                 auto fit = layout.fields.find(kv.first);
                 if (fit != layout.fields.end())
@@ -6652,8 +6677,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // the wildcard/default.
         bool has_struct_pat = false;
         for (auto& arm : ms->arms) if (arm.has_struct_pat) { has_struct_pat = true; break; }
-        if (has_struct_pat) {
-            // ---- struct-destructure match ----
+        const bool is_payload_match = ms->subject && ms->subject->ty &&
+            is_registered_struct_ty(ms->subject->ty) &&
+            ctx.structs->at(ms->subject->ty->struct_name).is_payload_enum;
+        if (has_struct_pat || is_payload_match) {
+            // ---- struct-destructure / payload-enum match ----
             // The subject must be a local struct variable (mirrors the
             // tree-walker's requirement). Get its frame offset + type.
             int32_t subj_off = 0; const Type* subj_ty = nullptr;
@@ -6675,23 +6703,56 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 return;
             }
             const StructLayout& layout = ctx.structs->at(subj_ty->struct_name);
+            auto resolve_pat_field = [&](const MatchArm& arm, const std::string& fname,
+                                         const Type*& out_ty, int32_t& out_off) -> bool {
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(arm.struct_pat.struct_name);
+                    if (!vl) return false;
+                    const PayloadVariantFieldLayout* vf = vl->find_field(fname);
+                    if (!vf) return false;
+                    out_ty = vf->ty;
+                    out_off = subj_off + layout.payload_off + vf->rel_offset;
+                    return true;
+                }
+                auto fit = layout.fields.find(fname);
+                if (fit == layout.fields.end()) return false;
+                out_ty = fit->second.ty;
+                out_off = subj_off + fit->second.offset;
+                return true;
+            };
             std::vector<uint32_t> arm_labels;
             for (size_t i = 0; i < ms->arms.size(); ++i) arm_labels.push_back(new_block());
             uint32_t end_label = new_block();
             int wildcard_idx = -1;
-            // For each arm: compare literal-matched fields + eval guard.
+            // For each arm: compare tag (payload enum) + literal-matched fields + eval guard.
             for (size_t i = 0; i < ms->arms.size(); ++i) {
                 if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
                 if (!ms->arms[i].has_struct_pat) continue;  // mixed not supported in v1
                 uint32_t arm_bb = arm_labels[i];
                 uint32_t next_arm = new_block();  // fail -> next arm's check
                 bool matched = true;  // tracks whether any compare was emitted
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(ms->arms[i].struct_pat.struct_name);
+                    if (!vl) { fail("unknown payload enum variant in match"); return; }
+                    const Type* tag_ty = layout.fields.at("__tag").ty;
+                    LoweredValue tv = load_scalar_local(subj_off, tag_ty, loc);
+                    VReg want_tag = new_vreg(tag_ty);
+                    ThinInstr& wt = emit(ThinOp::ConstInt, want_tag, 0, 0, loc);
+                    wt.imm.i = vl->tag; wt.meta.type = tag_ty; wt.meta.width = layout.tag_size;
+                    VReg tbool = new_vreg(&type_bool());
+                    ThinInstr& tc = emit(ThinOp::Cmp, tbool, tv.vreg, want_tag, loc);
+                    tc.meta.cmp = 0;  // Eq
+                    tc.meta.type = tag_ty; tc.meta.width = layout.tag_size;
+                    tc.meta.is_unsigned = (tag_ty && tag_ty->is_uint()) ? 1 : 0;
+                    uint32_t tag_ok_bb = new_block();
+                    set_term_branch(tbool, tag_ok_bb, next_arm);
+                    enter_block(tag_ok_bb);
+                }
                 for (auto& spf : ms->arms[i].struct_pat.fields) {
                     if (!spf.literal) continue;  // capture-only, no comparison
-                    auto fit = layout.fields.find(spf.name);
-                    if (fit == layout.fields.end()) continue;
-                    const Type* ft = fit->second.ty;
-                    int32_t field_off = subj_off + fit->second.offset;
+                    const Type* ft = nullptr;
+                    int32_t field_off = 0;
+                    if (!resolve_pat_field(ms->arms[i], spf.name, ft, field_off)) continue;
                     // load the subject's field value
                     LoweredValue fv = load_scalar_local(field_off, ft, loc);
                     // load the literal pattern value
@@ -6717,10 +6778,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     auto saved_types = local_types;
                     for (auto& spf : ms->arms[i].struct_pat.fields) {
                         if (spf.literal) continue;  // capture-only
-                        auto fit = layout.fields.find(spf.name);
-                        if (fit == layout.fields.end()) continue;
-                        bind_struct_capture(spf.name, fit->second.ty,
-                                            subj_off + fit->second.offset, loc);
+                        const Type* ft = nullptr;
+                        int32_t field_off = 0;
+                        if (!resolve_pat_field(ms->arms[i], spf.name, ft, field_off)) continue;
+                        bind_struct_capture(spf.name, ft, field_off, loc);
                     }
                     LoweredValue gv = lower_expr(*ms->arms[i].guard);
                     VReg zero = new_vreg(gv.ty ? gv.ty : &type_bool());
@@ -6757,10 +6818,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 if (ms->arms[i].has_struct_pat) {
                     for (auto& spf : ms->arms[i].struct_pat.fields) {
                         if (spf.literal) continue;  // capture-only
-                        auto fit = layout.fields.find(spf.name);
-                        if (fit == layout.fields.end()) continue;
-                        bind_struct_capture(spf.name, fit->second.ty,
-                                            subj_off + fit->second.offset, loc);
+                        const Type* ft = nullptr;
+                        int32_t field_off = 0;
+                        if (!resolve_pat_field(ms->arms[i], spf.name, ft, field_off)) continue;
+                        bind_struct_capture(spf.name, ft, field_off, loc);
                     }
                 }
                 loops.push_back({0, end_label, true, cleanup_scopes.size(), active_try_depth});  // break-only

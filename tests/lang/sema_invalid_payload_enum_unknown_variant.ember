@@ -1,0 +1,11 @@
+// expect: SEMA ERROR
+// GA-LANG-13: unknown variant in payload enum construction.
+enum Shape {
+    Circle { r: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let s: Shape = Shape::Triangle { a: 1.0 };
+    return 0;
+}

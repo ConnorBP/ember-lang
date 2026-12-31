@@ -1,0 +1,11 @@
+// expect: SEMA ERROR
+// GA-LANG-13: throwing a payload enum is rejected (deferred to Slice 2).
+enum Err {
+    Msg { code: i32 },
+    Other,
+}
+
+fn main() -> i64 {
+    throw Err::Msg { code: 1 };
+    return 0;
+}

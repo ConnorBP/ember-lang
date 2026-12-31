@@ -862,9 +862,16 @@ struct LinkDecl {
 // folds + range-checks + fills `resolved`. `resolved` is the variant's final
 // i32 value, available to EnumAccessExpr resolution (sema's enum-resolution
 // pass runs before any function body is checked).
+struct EnumVariantField {
+    std::string name;
+    std::shared_ptr<Type> ty;
+    Loc loc;
+};
 struct EnumVariant {
     std::string name;
     ExprPtr explicit_value;
+    std::vector<EnumVariantField> fields;
+    bool has_payload = false;
     Loc loc;
     int64_t resolved = 0;
 };
@@ -879,6 +886,11 @@ struct EnumDecl {
     // Color::Variant values, int->enum is rejected, enum->int widens).
     std::shared_ptr<Type> backing_type;
     bool is_typed() const { return backing_type != nullptr; }
+    // GA-LANG-13: tagged-union payload enum if any variant carries `{ ... }`.
+    bool is_payload() const {
+        for (const auto& v : variants) if (v.has_payload) return true;
+        return false;
+    }
 };
 
 // GA-LANG-03: a user-written qualified type name (`M::P`) and where it was

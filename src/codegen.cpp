@@ -1992,6 +1992,27 @@ struct CG {
         if (is_struct_value_type(t, ctx.structs)) {
             const StructLayout& layout = ctx.structs->at(t->struct_name);
             if (auto* lit = ast_as<const StructLit*>(&value)) {
+                if (layout.is_payload_enum) {
+                    // GA-LANG-13: zero entire tagged union, write tag at +0, store payload fields.
+                    mov_imm64(Reg::rax, 0);
+                    for (int32_t k = 0; k < layout.size; ) {
+                        const int32_t rem = layout.size - k;
+                        const int32_t c = rem >= 8 ? 8 : rem >= 4 ? 4 : rem >= 2 ? 2 : 1;
+                        e.store_rax_elem(dst, off + k, c);
+                        k += c;
+                    }
+                    const PayloadVariantLayout* vl = layout.find_variant(lit->type_name);
+                    if (!vl) cg_fail("unknown payload enum variant '" + lit->type_name + "'");
+                    mov_imm64(Reg::rax, vl->tag);
+                    e.store_rax_elem(dst, off, layout.tag_size);
+                    for (const auto& kv : lit->fields) {
+                        const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
+                        if (vf)
+                            store_value_to_memory(*kv.second, vf->ty, dst,
+                                                  off + layout.payload_off + vf->rel_offset);
+                    }
+                    return;
+                }
                 for (const auto& kv : lit->fields) {
                     auto fit = layout.fields.find(kv.first);
                     if (fit != layout.fields.end())
@@ -5940,8 +5961,11 @@ void CG::exec_stmt_body(const Stmt& s) {
         // (2) struct destructure patterns on a struct subject (Tier 1).
         bool has_struct_pat = false;
         for (auto& arm : ms->arms) if (arm.has_struct_pat) { has_struct_pat = true; break; }
-        if (has_struct_pat) {
-            // Tier 1 struct destructure match.
+        const bool is_payload_match = ms->subject && ms->subject->ty &&
+            is_registered_struct_ty(ms->subject->ty) &&
+            ctx.structs->at(ms->subject->ty->struct_name).is_payload_enum;
+        if (has_struct_pat || is_payload_match) {
+            // Tier 1 struct destructure / GA-LANG-13 payload enum match.
             // The subject must be a local struct variable. Get its frame offset.
             int32_t subj_off = 0; const Type* subj_ty = nullptr;
             if (!local_value_offset(*ms->subject, subj_off, subj_ty) || !is_registered_struct_ty(subj_ty)) {
@@ -5953,6 +5977,23 @@ void CG::exec_stmt_body(const Stmt& s) {
                 subj_off = materialize_aggregate(*ms->subject, subj_ty);
             }
             const auto& layout = ctx.structs->at(subj_ty->struct_name);
+            auto resolve_pat_field = [&](const MatchArm& arm, const std::string& fname,
+                                         const Type*& out_ty, int32_t& out_off) -> bool {
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(arm.struct_pat.struct_name);
+                    if (!vl) return false;
+                    const PayloadVariantFieldLayout* vf = vl->find_field(fname);
+                    if (!vf) return false;
+                    out_ty = vf->ty;
+                    out_off = subj_off + layout.payload_off + vf->rel_offset;
+                    return true;
+                }
+                auto fit = layout.fields.find(fname);
+                if (fit == layout.fields.end()) return false;
+                out_ty = fit->second.ty;
+                out_off = subj_off + fit->second.offset;
+                return true;
+            };
             std::vector<Label> arm_labels;
             for (size_t i = 0; i < ms->arms.size(); ++i) arm_labels.push_back(e.alloc_label());
             Label end_label = e.alloc_label();
@@ -5968,11 +6009,10 @@ void CG::exec_stmt_body(const Stmt& s) {
                 if (!arm_caps_bound[ai]) {
                     for (auto& spf : ms->arms[ai].struct_pat.fields) {
                         if (spf.literal) continue;  // capture-only
-                        auto fit = layout.fields.find(spf.name);
-                        if (fit == layout.fields.end()) continue;
-                        const Type* ct = fit->second.ty;
+                        const Type* ct = nullptr;
+                        int32_t foff = 0;
+                        if (!resolve_pat_field(ms->arms[ai], spf.name, ct, foff)) continue;
                         const int32_t cap_off = alloc_local(spf.name, ct);
-                        const int32_t foff = subj_off + fit->second.offset;
                         if (ct && !ct->is_slice && !ct->is_lambda && !is_aggregate_ty(ct) &&
                             !ct->is_float() && value_bytes(ct, ctx.structs) < 8) {
                             // A narrow scalar capture fills its whole 8-byte
@@ -5984,26 +6024,34 @@ void CG::exec_stmt_body(const Stmt& s) {
                         } else {
                             copy_bytes(Reg::rbp, cap_off, Reg::rbp, foff, value_bytes(ct, ctx.structs));
                         }
-                        arm_caps[ai].push_back({spf.name, cap_off, fit->second.ty});
+                        arm_caps[ai].push_back({spf.name, cap_off, ct});
                     }
                     arm_caps_bound[ai] = true;
                     return;
                 }
                 for (const auto& c : arm_caps[ai]) { locals[c.name] = c.off; local_types[c.name] = c.ty; }
             };
-            // For each arm: compare literal-matched fields + eval guard.
+            // For each arm: compare tag (payload enum) + literal-matched fields + eval guard.
             for (size_t i = 0; i < ms->arms.size(); ++i) {
                 if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
                 if (!ms->arms[i].has_struct_pat) continue;  // mixed literal+struct not supported in v1
-                // Compare ALL literal-matched fields. Per-arm fail label:
-                // if any field mismatches, jump to the next arm's check.
+                // Compare tag (if payload enum) + ALL literal-matched fields. Per-arm fail label:
+                // if any mismatches, jump to the next arm's check.
                 Label fail_label = e.alloc_label();
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(ms->arms[i].struct_pat.struct_name);
+                    if (!vl) cg_fail("unknown payload enum variant in match");
+                    const Type* tag_ty = layout.fields.at("__tag").ty;
+                    e.load_elem_to_rax(Reg::rbp, subj_off, layout.tag_size, is_signed_prim(tag_ty));
+                    mov_imm64(Reg::r10, vl->tag);
+                    e.cmp_reg_reg(Reg::rax, Reg::r10);
+                    e.jcc(Cond::ne, fail_label);
+                }
                 for (auto& spf : ms->arms[i].struct_pat.fields) {
                     if (!spf.literal) continue;  // capture-only, no comparison
-                    auto fit = layout.fields.find(spf.name);
-                    if (fit == layout.fields.end()) continue;
-                    const Type* ft = fit->second.ty;
-                    const int32_t foff = subj_off + fit->second.offset;
+                    const Type* ft = nullptr;
+                    int32_t foff = 0;
+                    if (!resolve_pat_field(ms->arms[i], spf.name, ft, foff)) continue;
                     if (ft && ft->is_float()) {
                         // IEEE compare (F177 x86 side): -0.0 matches 0.0 and
                         // a NaN field never matches (unordered -> PF=1). The

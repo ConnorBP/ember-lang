@@ -123,6 +123,30 @@ struct OpOverloadTable {
 // Ember struct value types: fields are tightly packed in declaration order
 // with no alignment or trailing padding. Nested structs/fixed arrays use their
 // recursively computed Ember sizes. These are not host-C aggregate layouts.
+// GA-LANG-13: metadata for a payload enum (tagged union) variant and its
+// packed fields, stored on its synthetic backing StructLayout
+// `{ __tag: <tag_type>, __payload: u8[max_payload] }`.
+struct PayloadVariantFieldLayout {
+    std::string name;
+    const Type* ty = nullptr;
+    int32_t rel_offset = 0;   // byte offset relative to payload_off (tag_size)
+};
+struct PayloadVariantLayout {
+    std::string name;
+    int64_t tag = 0;          // dense 0..N-1 discriminant
+    int32_t payload_size = 0;
+    std::vector<PayloadVariantFieldLayout> fields;
+    const PayloadVariantFieldLayout* find_field(const std::string& fname) const {
+        for (const auto& f : fields) if (f.name == fname) return &f;
+        return nullptr;
+    }
+};
+
+inline std::string payload_variant_basename(const std::string& qualified) {
+    size_t pos = qualified.rfind("::");
+    return pos == std::string::npos ? qualified : qualified.substr(pos + 2);
+}
+
 struct StructFieldLayout { const Type* ty; int32_t offset; };
 struct StructLayout {
     int32_t size = 0;
@@ -141,6 +165,17 @@ struct StructLayout {
     // const Type* pointers in `fields` remain valid for the table's lifetime.
     // Script-declared structs don't need this (their Types live in Program).
     std::vector<std::shared_ptr<Type>> owned_field_types;
+    // GA-LANG-13: synthetic backing layout metadata for payload enums.
+    bool is_payload_enum = false;
+    int32_t tag_size = 0;
+    Prim tag_prim = Prim::I32;
+    int32_t payload_off = 0;
+    std::vector<PayloadVariantLayout> variants;
+    const PayloadVariantLayout* find_variant(const std::string& name_or_qualified) const {
+        std::string vname = payload_variant_basename(name_or_qualified);
+        for (const auto& v : variants) if (v.name == vname) return &v;
+        return nullptr;
+    }
 };
 using StructLayoutTable = std::unordered_map<std::string, StructLayout>;
 

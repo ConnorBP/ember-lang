@@ -1,0 +1,15 @@
+// expect: SEMA ERROR
+// GA-LANG-13: match on payload enum must be exhaustive.
+enum Shape {
+    Circle { r: f32 },
+    Rect { w: f32, h: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let s: Shape = Shape::Empty;
+    match (s) {
+        Shape::Circle { r } => { return r as i64; },
+        Shape::Empty => { return 0; },
+    }
+}

@@ -853,6 +853,18 @@ struct P {
                 EnumVariant ev;
                 ev.name = v.text;
                 ev.loc = loc(v);
+                if (accept(Tk::LBrace)) {
+                    // GA-LANG-13: payload enum variant `Variant { field: Type, ... }`
+                    ev.has_payload = true;
+                    while (!at(Tk::RBrace) && !at(Tk::Eof)) {
+                        const Token& fn = expect(Tk::Ident, "variant field name");
+                        expect(Tk::Colon, "':' after variant field name");
+                        auto fty = parse_type();
+                        ev.fields.push_back(EnumVariantField{fn.text, std::move(fty), loc(fn)});
+                        if (!accept(Tk::Comma)) break;
+                    }
+                    expect(Tk::RBrace, "'}' after variant fields");
+                }
                 if (accept(Tk::Assign)) {
                     ev.explicit_value = parse_expr();
                 }
@@ -1434,6 +1446,21 @@ struct P {
                 if (at(Tk::DoubleColon))
                     throw ParseError("namespaces do not nest: '::" + nt.text + "::" + var.text + "::...'",
                                      peek().line, peek().col);
+                if (accept(Tk::LBrace)) {
+                    auto sl = std::make_unique<StructLit>();
+                    sl->loc = l;
+                    sl->type_name = nt.text + "::" + var.text;
+                    if (!at(Tk::RBrace)) {
+                        do {
+                            std::string fname = expect(Tk::Ident, "field name").text;
+                            expect(Tk::Colon, "':'");
+                            ExprPtr fval = parse_expr();
+                            sl->fields.emplace_back(std::move(fname), std::move(fval));
+                        } while (accept(Tk::Comma) && !at(Tk::RBrace));
+                    }
+                    expect(Tk::RBrace, "'}'");
+                    return sl;
+                }
                 auto ea = std::make_unique<EnumAccessExpr>();
                 ea->loc = l;
                 ea->enum_name = nt.text;
@@ -1487,7 +1514,7 @@ struct P {
                         expect(Tk::Colon, "':'");
                         ExprPtr fval = parse_expr();
                         sl->fields.emplace_back(std::move(fname), std::move(fval));
-                    } while (accept(Tk::Comma));
+                    } while (accept(Tk::Comma) && !at(Tk::RBrace));
                 }
                 expect(Tk::RBrace, "'}'");
                 return sl;
@@ -1960,16 +1987,20 @@ struct P {
                     arm.is_wildcard = true;
                     adv();
                 } else if ((at(Tk::Ident) && (peek(1).kind == Tk::LBrace || at_qualified_brace())) ||
-                           (at(Tk::DoubleColon) && peek(1).kind == Tk::Ident && peek(2).kind == Tk::LBrace)) {
+                           (at(Tk::DoubleColon) && peek(1).kind == Tk::Ident && peek(2).kind == Tk::LBrace) ||
+                           (at(Tk::DoubleColon) && peek(1).kind == Tk::Ident && peek(2).kind == Tk::DoubleColon &&
+                            peek(3).kind == Tk::Ident && peek(4).kind == Tk::LBrace)) {
                     // Tier 1 struct destructure pattern: TypeName{field, field: literal, ...}
-                    // (or M::TypeName{...}, or root-qualified ::TypeName{...}; a pattern is followed by `=>`, so the
-                    // brace lookahead is unambiguous.)
+                    // (or M::TypeName{...}, Enum::Variant{...}, or root-qualified ::TypeName{...};
+                    // a pattern is followed by `=>`, so the brace lookahead is unambiguous.)
                     arm.has_struct_pat = true;
                     {
                         Loc ql = loc(peek());
                         std::string qn;
                         if (accept(Tk::DoubleColon)) {
                             qn = expect(Tk::Ident, "type name after '::'").text;
+                            if (accept(Tk::DoubleColon))
+                                qn += "::" + expect(Tk::Ident, "variant name after '::'").text;
                         } else {
                             qn = read_qualified_name();
                             if (qn.find("::") != std::string::npos) prog.qualified_type_refs.push_back({qn, ql});

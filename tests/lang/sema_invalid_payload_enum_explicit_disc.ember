@@ -1,0 +1,10 @@
+// expect: SEMA ERROR
+// GA-LANG-13: explicit discriminants are rejected on payload enums in v1.
+enum Shape {
+    Circle { r: f32 } = 1,
+    Empty,
+}
+
+fn main() -> i64 {
+    return 0;
+}

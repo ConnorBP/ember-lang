@@ -1,0 +1,13 @@
+// expect: SEMA ERROR
+// GA-LANG-13: arithmetic on payload enum is rejected.
+enum Shape {
+    Circle { r: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let a: Shape = Shape::Empty;
+    let b: Shape = Shape::Empty;
+    let c: Shape = a + b;
+    return 0;
+}
