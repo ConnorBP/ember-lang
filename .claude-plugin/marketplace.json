@@ -1,0 +1,13 @@
+{
+  "name": "ember-lang",
+  "owner": { "name": "Ember Pocket" },
+  "metadata": { "description": "Tools for making Ember Pocket games with your own coding agent." },
+  "plugins": [
+    {
+      "name": "ember-pocket",
+      "source": "./plugins/ember-pocket",
+      "description": "Make, play, test and share Ember Pocket games: the ember-game-maker, ember-console and ember-language skills and the ember MCP tools (check, play, test, soak, docs, link).",
+      "category": "development"
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Make games with your own AI agent - Ember Pocket</title>
+<meta name="description" content="One command sets up Claude Code or Google Antigravity to write, play, test and share games for the Ember Pocket. Nothing to install but Node.">
+<link rel="stylesheet" href="../fonts.css">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #e4e6ea; --card: #d6d9df; --bezel: #3a4254; --text: #1b1f27; --muted: #5b6475; --accent: #d4401c; --accent-2: #ffb53d;
+  --code-bg: #f6f7f9; --code-text: #1f2633; --line: rgba(27, 31, 39, .2);
+  --sans: 'Archivo', ui-sans-serif, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --page: #121316; --card: #24262b; --bezel: #161a22; --text: #e6e8ec; --muted: #9aa3b2; --accent: #ffb53d; --code-bg: #0f131b; --code-text: #c9d3df; --line: rgba(230, 232, 236, .2); }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 400 16px/1.5 var(--sans); overflow-x: clip;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); }
+.page { max-width: 760px; margin: 0 auto; padding: 16px; }
+.stripe { display: grid; gap: 3px; margin: 0 0 14px; }
+.stripe i { display: block; height: 2px; border-radius: 1px; background: #d4401c; }
+.stripe i + i { background: #ffb53d; }
+h1 { margin: 0; font: 800 28px/1.1 var(--sans); letter-spacing: .01em; }
+h2 { margin: 28px 0 6px; font: 800 19px/1.2 var(--sans); }
+p { margin: 8px 0; }
+.lead { color: var(--muted); margin: 6px 0 4px; font-size: 17px; }
+a { color: var(--accent); }
+.step { display: flex; gap: 12px; align-items: flex-start; }
+.num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--bezel); color: #ffb53d; font: 800 15px/30px var(--sans); text-align: center; margin-top: 2px; }
+.step > div { min-width: 0; flex: 1; }
+.cmd { position: relative; margin: 8px 0; }
+.cmd pre { margin: 0; padding: 12px 12px 12px 12px; background: var(--code-bg); color: var(--code-text); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font: 400 13px/1.45 var(--mono); white-space: pre; }
+.cmd label { display: block; font: 600 12px var(--sans); letter-spacing: .06em; color: var(--muted); text-transform: uppercase; margin: 10px 0 2px; }
+button.copy { min-width: 44px; min-height: 44px; margin-top: 6px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: 600 14px var(--sans); cursor: pointer; }
+button.copy:hover { border-color: var(--accent); }
+button.copy:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul { margin: 6px 0; padding-left: 22px; }
+li { margin: 4px 0; }
+.say li { font-style: italic; }
+code { font: 400 14px var(--mono); background: var(--card); padding: 1px 5px; border-radius: 4px; }
+img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; image-rendering: pixelated; display: block; margin: 10px 0 4px; }
+.small { color: var(--muted); font-size: 14px; }
+.foot { margin: 32px 0 8px; color: var(--muted); font-size: 13px; text-align: center; }
+@media (max-width: 480px) { h1 { font-size: 22px; } .page { padding: 12px; } .step { gap: 8px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="stripe" aria-hidden="true"><i></i><i></i></div>
+  <header>
+    <h1>Make games with your own AI agent</h1>
+    <p class="lead">Tell Claude Code or Google Antigravity what game you want. It writes it, plays it, looks at the pictures, tests it, and gives you a link that opens the game in Ember Pocket.</p>
+  </header>
+
+  <main>
+    <h2>Set it up once</h2>
+    <div class="step"><span class="num" aria-hidden="true">1</span><div>
+      <p>You need <a href="https://nodejs.org/">Node</a> 18 or newer and one of the agents. Make an empty folder, open a terminal in it, and run:</p>
+      <div class="cmd">
+        <label for="cmd-unix">Mac, Linux, Windows 10 or newer</label>
+        <pre id="cmd-unix" tabindex="0">curl -fsSL https://ember.segfault.site/agent/ember-kit.mjs -o ember-kit.mjs &amp;&amp; node ember-kit.mjs init</pre>
+        <button type="button" class="copy" data-for="cmd-unix">Copy</button>
+      </div>
+      <div class="cmd">
+        <label for="cmd-node">No curl? Node only</label>
+        <pre id="cmd-node" tabindex="0">node -e "fetch('https://ember.segfault.site/agent/ember-kit.mjs').then(r=>r.text()).then(t=>require('fs').writeFileSync('ember-kit.mjs',t))" &amp;&amp; node ember-kit.mjs init</pre>
+        <button type="button" class="copy" data-for="cmd-node">Copy</button>
+      </div>
+      <p class="small">It writes a first game, a first test, the skills and the settings for both agents. It never overwrites a file you have.</p>
+    </div></div>
+
+    <h2>Ask for a game</h2>
+    <div class="step"><span class="num" aria-hidden="true">2</span><div>
+      <p>Open Claude Code or Antigravity in that folder and say what you want. For example:</p>
+      <ul class="say">
+        <li>Make me a small game about a lighthouse, test it, and give me the link.</li>
+        <li>Make a one-button dodging game where I steer a boat between rocks.</li>
+        <li>Add a second level and a sound when I score, then run the tests.</li>
+      </ul>
+      <p>Claude Code asks once to allow the project's "ember" tools: say yes. Antigravity needs the folder to be trusted first.</p>
+    </div></div>
+
+    <h2>Play it</h2>
+    <div class="step"><span class="num" aria-hidden="true">3</span><div>
+      <p>The agent ends with a link. Open it in your browser and the game runs in the Ember Pocket. Nothing is published: the link carries the game itself.</p>
+      <img src="lighthouse-sheet.png" width="1950" height="458" alt="A contact sheet of four pictures of a small game, taken by the kit while it played, each with its tick number under it.">
+      <p class="small">A contact sheet the kit made while an agent played a game. The agent sees these pictures and fixes what looks wrong.</p>
+    </div></div>
+
+    <h2>What the agent can do with it</h2>
+    <ul>
+      <li><b>check</b> a game and get each problem as file, line and column;</li>
+      <li><b>play</b> it with scripted buttons, take pictures, read values, see the cost of each frame and faults with the line that caused them;</li>
+      <li><b>test</b> it with small test files, the same run every time;</li>
+      <li><b>soak</b> it with many random players to find faults, with the buttons that repeat each one;</li>
+      <li>look things up in the guide, and make the <b>link</b>.</li>
+    </ul>
+
+    <h2>Is it safe?</h2>
+    <ul>
+      <li>Games run inside the WebAssembly engine: they cannot touch your files, network or programs.</li>
+      <li>The kit downloads its engine and skills from this site, checks every file against a list of fingerprints, and says what it fetches. After the first run it also works offline.</li>
+      <li>The tools only read and write inside your project folder. No login, no key, no tracking, nothing sent anywhere.</li>
+      <li>Tests are small scripts the agent writes in your folder; read them like any code you accept.</li>
+    </ul>
+
+    <h2>Other ways in</h2>
+    <ul>
+      <li>Claude Code plugin: <code>/plugin marketplace add ConnorBP/ember-lang</code> then <code>/plugin install ember-pocket@ember-lang</code>.</li>
+      <li>Antigravity can import that plugin with <code>agy plugin install</code>.</li>
+      <li>Everything the kit does is one file, <a href="ember-kit.mjs">ember-kit.mjs</a>. <code>node ember-kit.mjs help</code> lists its commands, and <code>node ember-kit.mjs update</code> brings it up to date.</li>
+      <li>For agents and search tools: <a href="../llms.txt">llms.txt</a>.</li>
+    </ul>
+  </main>
+
+  <p class="foot"><a href="../">Back to Ember Pocket</a></p>
+</div>
+<script>
+(function () {
+  // show this page's own address in the commands (a copy of the site elsewhere then fetches from itself)
+  var kit = new URL('ember-kit.mjs', location.href).href, site = new URL('../', location.href).href;
+  if (/^https?:/.test(kit) && site !== 'https://ember.segfault.site/') {
+    ['cmd-unix', 'cmd-node'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.textContent = el.textContent.split('https://ember.segfault.site/agent/ember-kit.mjs').join(kit).replace(/init$/, 'init --site ' + site);
+    });
+  }
+  var buttons = document.querySelectorAll('button.copy');
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener('click', function (ev) {
+      var b = ev.currentTarget, text = document.getElementById(b.getAttribute('data-for')).textContent;
+      var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { b.textContent = 'Select the text and copy it'; });
+      else b.textContent = 'Select the text and copy it';
+    });
+  }
+})();
+</script>
+</body>
+</html>

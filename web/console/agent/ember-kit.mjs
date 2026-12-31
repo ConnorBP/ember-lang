@@ -729,7 +729,7 @@ export async function cmdCheck(env, { path: target }) {
   const t0 = Date.now();
   const g = await boot(env, target);
   const c = g.compile;
-  const files = Object.keys(g.project.files).length;
+  const files = (g.bundle.included && g.bundle.included.length) || 1;
   if (c.ok) {
     const lines = ['check ' + g.project.name + ': ok (' + plural(files, 'file') + ', ' + fmtInt(g.bundle.bytes) + ' bytes, compiled in ' + Math.round(c.ms) + ' ms)'];
     if (c.warnings.length) lines.push(...formatProblems(c.warnings.map((w) => ({ ...w, msg: 'warning: ' + w.msg }))));
@@ -814,9 +814,15 @@ export async function cmdPlay(env, a) {
   lines.push(costLine(g, editor));
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
   if (g.trace.length) {
-    const show = g.trace.length > 12 ? [...g.trace.slice(0, 8), null, ...g.trace.slice(-3)] : g.trace;
-    lines.push('trace: ' + plural(g.trace.length, 'line') + (g.trace.length > 12 ? ' (first 8 and last 3)' : ''));
-    for (const t of show) lines.push(t ? '  t' + t.tick + ': ' + t.text : '  ...');
+    // the same line again and again (a game that traces every tick) is one line with a count
+    const runs = [];
+    for (const t of g.trace) {
+      const last = runs[runs.length - 1];
+      if (last && last.text === t.text) { last.to = t.tick; last.n++; } else runs.push({ from: t.tick, to: t.tick, text: t.text, n: 1 });
+    }
+    const show = runs.length > 12 ? [...runs.slice(0, 8), null, ...runs.slice(-3)] : runs;
+    lines.push('trace: ' + plural(g.trace.length, 'line') + (runs.length > 12 ? ' (first 8 and last 3 kinds)' : ''));
+    for (const r of show) lines.push(r ? '  t' + r.from + (r.n > 1 ? '..t' + r.to : '') + ': ' + r.text + (r.n > 1 ? '  (x' + r.n + ')' : '') : '  ...');
   }
   if (watched.length) lines.push('watch:', ...watched.map((w) => '  ' + w));
   if (files.length) lines.push('pictures: ' + (files.length > 4 ? files.length + ' files in ' + displayPath(dir) : files.join(', ')));
@@ -1262,6 +1268,10 @@ export async function cmdInit(env, a) {
   const siteEnv = env.site.base === DEFAULT_SITE ? {} : { EMBER_SITE: env.site.base };
   mergeJsonConfig(path.join(dir, '.mcp.json'), 'ember', { type: 'stdio', command: 'node', args: ['${CLAUDE_PROJECT_DIR:-.}/ember-kit.mjs', 'mcp'], env: siteEnv }, report, '.mcp.json');
   mergeJsonConfig(path.join(dir, '.agents', 'mcp_config.json'), 'ember', { command: 'node', args: [path.join(dir, 'ember-kit.mjs'), 'mcp'], env: siteEnv }, report, '.agents/mcp_config.json');
+  // Antigravity's own docs name its MCP settings in a plugin (plugins/NAME/mcp_config.json); its website docs also name .agents/mcp_config.json.
+  // Both are written: the servers are the same one, and /mcp in Antigravity shows which it read.
+  put('.agents/plugins/ember-pocket/plugin.json', JSON.stringify({ name: 'ember-pocket', homepage: 'https://ember.segfault.site/agent/' }, null, 2) + '\n');
+  mergeJsonConfig(path.join(dir, '.agents', 'plugins', 'ember-pocket', 'mcp_config.json'), 'ember', { command: 'node', args: [path.join(dir, 'ember-kit.mjs'), 'mcp'], env: siteEnv }, report, '.agents/plugins/ember-pocket/mcp_config.json');
   put('AGENTS.md', AGENTS_TEMPLATE);
   put('CLAUDE.md', '@AGENTS.md\n');
   put('.ember-kit/.gitignore', '*\n');

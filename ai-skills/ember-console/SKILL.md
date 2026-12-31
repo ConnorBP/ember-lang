@@ -106,7 +106,7 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 - **No `auto` keyword:** use `let x = 5;` or `let mut y = 5;`.
 - **No integer suffixes (`3u`, `0xFFu8`):** write `3 as u32`, `0xFF as u8`.
 - **No `as bool` or `bool as i32`:** write `n != 0` and `b ? 1 : 0`.
-- **Array sizes:** top-level `const SIZE: i64 = 8; global buf: u8[SIZE] = 0;` works; **local** `const` as array size does not parse. Literal OOB index on a fixed array is a **compile error**; variable/`const` index traps at runtime.
+- **Array sizes:** top-level `const SIZE: i64 = 8; global buf: u8[SIZE];` works (zero-filled; `= 0` is a compile error "global initializer type mismatch", write `= [0; SIZE]` to say it); **local** `const` as array size does not parse. Literal OOB index on a fixed array is a **compile error**; variable/`const` index traps at runtime.
 - **Method-call sugar works only on natives & built-in container ops** (`k.abs_i64()`, `xs.push(v)`), not on user-defined free functions.
 - **No mutable global slices:** store fixed arrays `u8[N]`, bounded lists `T[..N]`, growable lists `T[..]`, or `map[K]V`.
 - **No `vec2`/`vec3`/`quat`/`mat4` handles outside `@shader`:** `@shader` functions get their own built-in `vec2` and `vec3` value types.

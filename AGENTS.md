@@ -17,13 +17,15 @@ Repo-level guide for AI coding agents working on Ember (language, JIT/interprete
 | `examples/` | `ember_cli.cpp`, VST3 wrapper & 13 plugins, `filters/` (`howl`, `cascade`, `prism`, `squelch`, `reverb_room`, `bus_glue`), `filter_plugin/aot/`, `music_plugin/` |
 | `docs/guide/` | User-facing guide embedded into `web/console/ide_docs_data.js` by `tools/embed_console_docs.cjs` |
 | `docs/spec/` | Technical specs (`TYPE_SYSTEM`, `COMPILER_PIPELINE`, `CODEGEN_SPEC`, `CODEGEN_SPEC_ARM64`, `SAFETY_AND_SANDBOX`, `BINDING_API`, `MEMORY_AND_GC`, `PASS_SYSTEM_DESIGN`) |
-| `ai-skills/` | Prompt-time skills for agents (`ember-language`, `ember-console`) |
+| `ai-skills/` | Prompt-time skills for agents (`ember-language`, `ember-console`, `ember-game-maker`) |
+| `web/console/agent/`, `plugins/ember-pocket/` | The agent kit: `ember-kit.mjs` (check, play, test, soak, docs, link, init, mcp) served by the site at `/agent/`, its page, and the Claude Code plugin (copies kept by `tools/agent_kit/sync_plugin.py`) |
 | `tools/` | Build, hash/stamp, bundling, docs embedding, web gate, music balance, and handheld packaging scripts |
 | `tests/lang/` | 1,490 `.ember` language tests |
 
 ## 2. Skills to Load
 
 - Writing/debugging general `.ember` scripts, IR passes, CLI, VST3: [`ai-skills/ember-language/SKILL.md`](ai-skills/ember-language/SKILL.md)
+- Making a whole game with the agent kit (the working loop, tests, link): [`ai-skills/ember-game-maker/SKILL.md`](ai-skills/ember-game-maker/SKILL.md)
 - Building/debugging Ember Pocket / Plus games, `@shader`, `vox_*`, dynamic music/mix, cart bundling: [`ai-skills/ember-console/SKILL.md`](ai-skills/ember-console/SKILL.md)
 
 ## 3. Build & Test Commands
