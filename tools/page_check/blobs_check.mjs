@@ -26,8 +26,12 @@ const PORT = +(process.env.PORT || 9885), DBG = +(process.env.DBG || 9887);
 const MODULE_DIR = process.env.EMBER_WEB_MODULE_DIR ? path.resolve(process.env.EMBER_WEB_MODULE_DIR) : '';
 if (!process.env.HS) { console.log('SKIP: no browser (HS)'); process.exit(process.env.EMBER_REQUIRE_REGIONS === '1' ? 1 : 0); }
 let fails = 0;
-const check = (ok, what) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + what); return ok; };
-const control = (caught, what) => { if (!caught) fails++; console.log('control ' + what + ': ' + (caught ? 'caught' : 'NOT CAUGHT')); };
+const T0 = Date.now(), STAMP = () => (process.env.PROGRESS ? '[' + Math.round((Date.now() - T0) / 1000) + ' s] ' : '');
+let lastSaid = '';
+const watchdog = setTimeout(() => { console.log('FAIL the check did not end in ' + (+process.env.WATCHDOG_S || 500) + ' seconds; the last thing it said: ' + lastSaid); process.exit(1); }, 1000 * (+process.env.WATCHDOG_S || 500));
+watchdog.unref();
+const check = (ok, what) => { lastSaid = what; if (!ok) fails++; console.log(STAMP() + (ok ? 'ok   ' : 'FAIL ') + what); return ok; };
+const control = (caught, what) => { if (!caught) fails++; console.log(STAMP() + 'control ' + what + ': ' + (caught ? 'caught' : 'NOT CAUGHT')); };
 
 // the cart: B (bit 32) adds one and saves, A (bit 16) adds one and saves on every tick; slot 40 shows the number, slot 41 that the stored one was read
 const MARK = 'blob page check cart';
@@ -91,7 +95,7 @@ async function openTab(before) {
   let t = null;
   for (let i = 0; i < 50 && !t; i++) { const list = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); t = list.find((x) => x.id === id); if (!t) await sleep(100); }
   const c = await attach(t.webSocketDebuggerUrl, id);
-  await c.send('Network.enable'); await c.send('Network.setBypassServiceWorker', { bypass: true });   // (a control serves a changed app.js: the worker's old copy must not answer)
+  if (APP_PATCH) { await c.send('Network.enable'); await c.send('Network.setBypassServiceWorker', { bypass: true }); }   // (a control serves a changed app.js: the worker's old copy must not answer; every other case drives the page as it is published)
   await c.send('Page.addScriptToEvaluateOnNewDocument', { source: COUNT + (before || '') });
   await c.send('Page.navigate', { url: BASE });
   return c;
@@ -110,6 +114,13 @@ const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_
 const pick = (c, id) => c.ev('(function(){ var s=document.getElementById("cartPick"); s.value=' + JSON.stringify(id) + '; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
 const PAGE_UP = 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.App.M && typeof EP.App.M._ec_blob_pending === "function"';
 // the cart's own number, read from the store by its first tick (EP.App.step ticks whatever happens; the page's own loop waits for the saves, so this does too)
+// a reload of the page, and the cart in it again: waits for the new document (a page that is still the old one answers the same questions)
+async function reload(c) {
+  const prev = await c.ev('performance.timeOrigin');
+  await c.send('Page.reload');
+  await wait(c, 'performance.timeOrigin !== ' + JSON.stringify(prev) + ' && ' + PAGE_UP, 60000);
+  await cartIn(c);
+}
 async function number(c) {
   await c.ev('(function(){var M=EP.App.M; M.HEAP32[(M._ec_saves()>>2)+41] = 0; M.HEAP32[(M._ec_saves()>>2)+40] = -1;})()');
   for (let i = 0; i < 600; i++) { await c.ev('EP.App.state.waitsForSaves ? 0 : EP.App.step(0, 2)'); await sleep(50); if ((await slot(c, 41)) === 1) return slot(c, 40); }
@@ -264,8 +275,7 @@ t = await start(DROP + NO_LS, 'control: no entries');
 await settled(t);
 {
   const want = await saveThree(t);
-  await t.send('Page.reload');
-  await wait(t, PAGE_UP, 60000); await cartIn(t);
+  await reload(t);
   const got = await number(t);
   control(got !== want, 'without the entry of the last moment a dropped write loses the newest save (' + got + ' against ' + want + ')');
 }
@@ -340,8 +350,7 @@ await t.ev('localStorage.setItem("blobs_check:marker", "kept")');
   check(await t.ev('window.__errs === 0'), 'a full localStorage: nothing was thrown into the leaving page');
   check(await t.ev('localStorage.getItem("blobs_check:marker") === "kept" && localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null'), 'a full localStorage: nothing else of the page was removed, and no entry was made');
   await wait(t, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + want, 30000);   // the store is written as before: its answer, not a time, is waited for
-  await t.send('Page.reload');
-  await wait(t, PAGE_UP, 60000); await cartIn(t);
+  await reload(t);
   check((await number(t)) === want, 'a full localStorage: the newest save is in the store (' + want + ')');
 }
 await closeTab(t);

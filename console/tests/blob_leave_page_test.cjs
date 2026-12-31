@@ -32,7 +32,7 @@ function makeIdb(data) {
     db.transaction = (name, mode) => {
       const tx = { commit() {} }, jobs = [];
       tx.objectStore = () => ({
-        get(key) { const r = {}; answer('get', () => { if (world.fail('get')) { r.onerror && r.onerror(); return; } r.result = world.data.get(key); r.onsuccess && r.onsuccess(); }); return r; },
+        get(key) { const r = {}; answer('get', () => { if (world.fail('get') || (world.failKey && world.failKey(key))) { r.onerror && r.onerror(); return; } r.result = world.data.get(key); r.onsuccess && r.onsuccess(); }); return r; },
         getAllKeys(range, n) { const r = {}; answer('get', () => { r.result = [...world.data.keys()].filter((k) => k >= range.lo && k <= range.hi).slice(0, n || 1e9); r.onsuccess && r.onsuccess(); }); return r; },
         put(value, key) { world.puts++; jobs.push(() => { world.data.set(key, value); world.writes.push(key); }); return {}; },
         delete(key) { jobs.push(() => { world.data.delete(key); }); return {}; },
@@ -170,17 +170,17 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     control(g.slots[0].counter === 5, '2: an old entry that is used all the same overtakes a newer save');
     const wh = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsh = makeLs(); putEntry(lsh, 0, 8, [80]);
     const h = await start(wh, lsh, [['if (d === \'use\') { r.best = { counter: e.counter, bytes: e.bytes }; lastMoment.push(s); }', 'if (d === \'use\') { r.best = { counter: e.counter, bytes: e.bytes }; }']]);
-    await sleep(100);
+    await idle(h);
     control(h.slots[0].counter === 8 && stored(wh, 0).counter === 7, '2: an entry that the game gets but that is not written to the store leaves the store behind the game');
     const wi = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsi = makeLs(); putEntry(lsi, 0, 8, [80]);
     const i = await start(wi, lsi, [['lsDrop(id, slot, known.damaged ? undefined : counter);', '']]);
-    await idle(i); await sleep(30);
+    await idle(i);
     control(entryOf(lsi, 0) !== null, '2: without the drop after the answer the entry stays for ever');
     const wj = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsj = makeLs(); putEntry(lsj, 0, 8, [80]); wj.hold = (k) => k === 'put';
-    const j = await start(wj, lsj); await sleep(80);
+    const j = await start(wj, lsj); await idle(j);   // (the write is dropped: the limit of the store ends it)
     check(entryOf(lsj, 0) && entryOf(lsj, 0).counter === 8, '2: while the write has not been answered (it is dropped) the entry stays');
-    const jj = await start(wj, lsj); wj.hold = () => false; await sleep(30);
-    check(jj.slots[0].counter === 8, '2: and the next start takes it again');
+    const jj = await start(wj, lsj); wj.hold = () => false;
+    check(jj.slots[0].counter === 8, '2: and the next start takes it again'); await idle(jj);
   }
   // ---- 3. damaged things ----
   {
@@ -199,13 +199,27 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     d.save(0, [5]); d.blobPoll(true);
     check(entryOf(lsd, 0).counter === 9 && wd.puts === 0, '3: and a save over it is neither written nor put into localStorage');
     const wd2 = makeIdb(new Map([[KEY + '0a', { counter: 3, crc: 1, bytes: Uint8Array.from([1]) }]])), lsd2 = makeLs(); putEntry(lsd2, 0, 9, [9]);
-    const dd = await start(wd2, lsd2, [["if (r.asked && !r.failed && !r.damaged && BL) {", "if (r.asked && !r.failed && BL) {"]]);
-    await sleep(40);
+    const dd = await start(wd2, lsd2, [["if (whole && r.asked && !r.failed && !r.damaged && BL) {", "if (whole && r.asked && !r.failed && BL) {"]]);
+    await idle(dd);
     control(dd.slots[0].state !== 4 || wd2.puts > 0, '3: if damaged slots took part the entry would be written over the damaged world');
     // a read that fails: nothing is taken
     const wf = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), lsf = makeLs(); putEntry(lsf, 0, 9, [9]); wf.fail = (k) => k === 'get';
-    const f = page(wf, lsf); f.blobBind('c', 'blob_save'); await sleep(900);
+    const f = page(wf, lsf); f.blobBind('c', 'blob_save'); await until(() => !f.state().wait && f.state().store === 'late', 6000);
     check(f.slots[0].state === 0 && wf.puts === 0 && entryOf(lsf, 0) && entryOf(lsf, 0).counter === 9, '3: a store that does not read: the game starts without saves, the entry is not touched, nothing is written');
+  }
+  // ---- 3b. one slot does not read while another holds an entry above its store: the store is "late" ----
+  {
+    const mk = () => { const w = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), ls = makeLs(); putEntry(ls, 0, 6, [60]); w.failKey = (k) => k.indexOf(KEY + '1') === 0; return [w, ls]; };
+    const [w, ls] = mk(); const p = page(w, ls); p.blobBind('c', 'blob_save'); await until(() => !p.state().wait && p.state().store === 'late', 6000); await idle(p);
+    check(p.state().store === 'late' && p.slots[0].counter === 2 && w.puts === 0 && entryOf(ls, 0) && entryOf(ls, 0).counter === 6, '3b: a slot that does not read makes the store late: the game gets what the store holds, nothing is written, the entry waits');
+    w.failKey = () => false;
+    check(await until(() => p.line() === 'offer'), '3b: the store reads again: the player is asked (the entry is newer)');
+    check(p.press('Load my saves') && await until(() => !p.state().wait && p.slots[0].counter === 6 && p.slots[0].bytes.join() === '60'), '3b: Load starts the game with the entry');
+    check(await until(() => stored(w, 0).counter === 6 && entryOf(ls, 0) === null), '3b: and it is written to the store, then the entry goes');
+    const [w2, ls2] = mk();
+    const c = page(w2, ls2, [['const whole = !got.some(slotUnread);', 'const whole = true;'], ["if (!db || storeState !== 'ok') return false;", 'if (!db) return false;'], ["if (r.failed || r.damaged || storeState !== 'ok') return false;", 'if (r.failed || r.damaged) return false;']]);
+    c.blobBind('c', 'blob_save'); await until(() => !c.state().wait && c.state().store === 'late', 6000); await idle(c);
+    control(w2.puts > 0, '3b: without the gate the entry is written while the store is late');
   }
   // ---- 4. a save that is not let through is not kept in localStorage either ----
   {
@@ -217,8 +231,6 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     w.hold = () => false; await until(() => p.line() === 'offer');
     p.save(0, [2]); p.blobLeave();
     check(ls.m.size === 0, '4: nor while the player has not decided (offer)');
-    const nope = page(makeIdb(), makeLs(), [['if (!BL || worldsHold || storeState !== \'ok\' || id !== blobId || blobUnread[slot]) return false;', 'if (!BL) return false;']]);
-    nope.blobBind('c', 'blob_save'); await until(() => !nope.state().wait);
     // control: a page whose gate is open puts a save into localStorage while the slot was never read
     const wu = makeIdb(); wu.hold = (k) => k === 'get'; const lsu = makeLs();
     const u = page(wu, lsu, [['if (!BL || worldsHold || storeState !== \'ok\' || id !== blobId || blobUnread[slot]) return false;', 'if (!BL) return false;'], ['return !!k && !k.failed && (!k.damaged || bytes.length === 0);', 'return true;'], ["if (storeState !== 'ok') {", "if (false) {"]]);
@@ -227,8 +239,16 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     const wv = makeIdb(); wv.hold = (k) => k === 'get'; const lsv = makeLs();
     const v = page(wv, lsv); v.blobBind('c', 'blob_save'); await until(() => !v.state().wait); v.save(0, [1]); v.blobLeave();
     check(lsv.m.size === 0, '4: with the gate shut it does not');
-    // the shared-link preview keeps nothing in localStorage
-    const lsp = makeLs(); const pp = await start(makeIdb(), lsp, [["if (!BL || id === PREVIEW_ID) return null;", "if (!BL) return null;"]].slice(0, 0));
+    // the shared-link preview (the id '#link') keeps nothing in localStorage
+    {
+      const lsp = makeLs(), wp = makeIdb();
+      const pv = page(wp, lsp); pv.blobBind('#link', 'blob_save'); await until(() => !pv.state().wait);
+      pv.save(0, [1]); pv.blobLeave();
+      check(lsp.m.size === 0, '4: the preview of a shared game puts nothing into localStorage');
+      const pw = page(makeIdb(), makeLs(), [["if (!BL || id === PREVIEW_ID) return null;", "if (!BL) return null;"]]);
+      const ls2 = pw.ls; pw.blobBind('#link', 'blob_save'); await until(() => !pw.state().wait); pw.save(0, [1]); pw.blobLeave();
+      control(ls2.m.size > 0, '4: without the rule the preview of a shared game gets an entry');
+    }
     // a held import: nothing is stored while worlds are being replaced
     const lsh = makeLs(); const hh = await start(makeIdb(), lsh); hh.save(0, [1]); hh.setHold(true); hh.blobLeave(); hh.blobPoll(true);
     check(lsh.m.size === 0, '4: while an import replaces the worlds nothing of the running game is kept');

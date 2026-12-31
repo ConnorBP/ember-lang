@@ -7,14 +7,15 @@
 // An entry (key: <base>ls:<slot>, base = the page's prefix + "blob:" + the game's id + ":") is the JSON text {"v":1,"c":counter,"n":length,"k":crc32,"b":base64}. The counter is the
 // number the save has in the store (what blobPut writes), so "newer" is the same comparison the store makes between its two copies.
 //
-// Limits, chosen: localStorage holds about 5 MB for the whole page (as UTF-16: roughly 2.5 million characters of text) and the drafts, the small saves and the region journal live
-// there too. An entry holds at most 32 KiB of bytes (43.7 thousand characters of text): the saves of the block game and the world list are a few KB; what is larger is left to
-// IndexedDB as before. All entries of the page together take at most 256 thousand characters (a tenth of the room), so a game with many slots cannot crowd the rest. Entries
-// are short-lived (taken out when their write has been answered), so the room is used for moments only. A write that localStorage refuses (full, switched off) costs this safety
-// and nothing else: nothing is thrown, nothing else is removed to make room.
+// Limits, chosen: localStorage holds about 5 MB for the whole page (as UTF-16: roughly 5 million characters of text) and the drafts, the small saves and the region journal live
+// there too. An entry may hold what a big save may hold at all (131072 bytes, the most blob_save takes; the world of the block game is up to that size, so a smaller limit would
+// leave out the very game that needs this), which is 175 thousand characters of text. All entries of the page together take at most 655360 characters (an eighth of the room:
+// three saves of the largest size, or many small ones), so a game with many slots cannot crowd the rest. Entries are short-lived (taken out when their write has been answered),
+// so the room is used for moments only. A write that localStorage refuses (full, switched off) costs this safety and nothing else: nothing is thrown, nothing else is removed to
+// make room. An entry above its limit is left to IndexedDB as before.
 (function (root) {
   'use strict';
-  const VERSION = 1, MAX_BYTES = 32768, MAX_CHARS = 262144, SLOTS = 16;
+  const VERSION = 1, MAX_BYTES = 131072, MAX_CHARS = 655360, SLOTS = 16;
   let crcTable = null;
   function crc32(u8) {
     if (!crcTable) { crcTable = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); crcTable[n] = c >>> 0; } }

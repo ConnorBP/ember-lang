@@ -748,12 +748,13 @@
       if (over) { storeBack(); return; }      // an answer after the limit: the store is looked at afresh
       if (!got || gen !== blobGen) return;
       const lastMoment = [];   // slots whose entry of the last moment (localStorage) is newer than the store: the game gets it, and it is written to the store
+      const whole = !got.some(slotUnread);   // the store was read whole: with a slot that did not read it is "late" (nothing is written, the player is asked later), and the entries wait for that
       for (let s = 0; s < BLOB_SLOTS; s++) {
         const r = got[s];
         let len = 0, state = 0, counter = 0;
         // Only a slot that was read whole and is not damaged takes part: what the store holds is known, and nothing goes over a damaged world or over a copy that could not be read.
         // The entry is taken when its checksum is right and its number is above the store's; when the store holds as much or more it is of no use (and goes).
-        if (r.asked && !r.failed && !r.damaged && BL) {
+        if (whole && r.asked && !r.failed && !r.damaged && BL) {
           const e = lsTake(id, s), d = BL.decide(e, r.best ? r.best.counter : -1);
           if (d === 'use') { r.best = { counter: e.counter, bytes: e.bytes }; lastMoment.push(s); }
           else if (d === 'drop') lsDrop(id, s);
@@ -834,9 +835,9 @@
   }
   async function blobApplyEntry(id, slot, counter, bytes) {
     const db = await blobOpen();
-    if (!db) return false;
+    if (!db || storeState !== 'ok') return false;
     const r = await blobReadSlot(db, id, slot);
-    if (r.failed || r.damaged) return false;
+    if (r.failed || r.damaged || storeState !== 'ok') return false;
     if (r.best && r.best.counter >= counter) { lsDrop(id, slot, counter); return true; }
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past it (its answer takes the entry out)

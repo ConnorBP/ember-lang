@@ -60,7 +60,7 @@ const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => x ==
   ls.setItem('p:other', 'x'.repeat(100));
   check(B.put(ls, PB, G, 0, 1, new Uint8Array(B.MAX_BYTES)) === 'put', 'a save of exactly the limit (' + B.MAX_BYTES + ' bytes) is put');
   check(B.put(ls, PB, G, 1, 1, new Uint8Array(B.MAX_BYTES + 1)) === 'big' && ls.getItem(B.key(G, 1)) === null, 'a larger one is left to IndexedDB (nothing written)');
-  check(B.MAX_BYTES * 4 / 3 * 2 < 5 * 1024 * 1024 / 20, 'one entry takes at most a twentieth of the 5 MB of the page');
+  check(B.MAX_BYTES === 131072 && B.MAX_CHARS * 2 <= 5 * 1024 * 1024 / 8 * 2 * 1.0001 && B.MAX_CHARS * 8 <= 5.3 * 1024 * 1024, 'one entry may hold the largest big save (131072 bytes) and all entries of the page take at most an eighth of its 5 MB');
   const full = fakeLs({ throws: true });
   full.m.set('p:other', 'keep'); full.m.set(B.key(G, 2), B.encode(3, u(3)));
   let r = null, threw = false;
