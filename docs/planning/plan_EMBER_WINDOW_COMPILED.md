@@ -28,10 +28,10 @@ About 2 ms of every check of the sample, and about 35 ms of the first one in a p
 
 | Size | before | now |
 |---|---|---|
-| `ember_window.wasm` | 1,982,610 (611,916 compressed) | 1,984,534 (615,314) |
-| `ember_window.mjs` | 24,217 (8,573) | 30,472 (10,307) |
+| `ember_window.wasm` | 1,982,610 (611,916 compressed) | 1,984,807 (615,373) |
+| `ember_window.mjs` | 24,217 (8,573) | 30,875 (10,414) |
 | `game.wasm` of the sample, the two speed games | | 65,979, 7,147, 2,559 |
-| `ember_window_compile.wasm`, only for the developer | | 2,264,363 (691,283) |
+| `ember_window_compile.wasm`, only for the developer | | 2,264,851 (691,444) |
 
 **Sameness, looked at after every step** (status, units of the step and of the run, state hash, results, messages, trace, sounds, every seventh step the picture, then the log and both ways of playing it
 again): the sample's played run from `window/tests/sample_run.txt`, ending in the hash that stands there; both speed games; the two games "made of everything the language has" (`numbers`, `texts`)
@@ -43,7 +43,7 @@ with their lambdas, `try` and `throw` replaced by plain lines. In Node 22, Node 
 **In a second module, `ember_window_compile.wasm`, that only the developer needs.**
 
 The frontend, the lowering and the emitter are one library already; the engine leaves the emitter out because nothing calls it. Both ways were built and measured: with the emitter the engine
-grows by 275 KB, 74 KB compressed, 12 % more for every player and every isolate, for something neither ever uses. Without it, by 1.9 KB. So:
+grows by 275 KB, 74 KB compressed, 12 % more for every player and every isolate, for something neither ever uses. Without it, by 2.2 KB. So:
 
 - `ember_window_compile` in `window/CMakeLists.txt` is `window/core/*.cpp` and `window/compile/*.cpp`, the same flags, the same libraries. It has two functions more than the engine: `ew_compile`, `ew_module`.
 - What binds the two: `stamp_hash.mjs IN OUT ENGINE` puts the **engine's** hash behind the compiler's mark, not its own. `compileGame` compares it with the engine beside it and refuses two files of
@@ -113,7 +113,7 @@ that can trap its reason, text, line and column. The core reads and checks it (`
 | another source, by one byte | "this game.wasm was made from another source; make it again with ember_window_compile.mjs" |
 | another build of the engine | "... was made for another build of the engine (ember_window.wasm); ..." |
 | a depth it was not made for | "compiled, this game needs limits.depth of at least 9, and 8 was given" |
-| cut, damaged, another module, the section taken out by a bundler | a sentence each |
+| cut, damaged, another module, the section taken out by a bundler; the globals or functions are not those of the source | a sentence each |
 
 - `replay` **throws** here, like for any wrong argument. It must never become a reason: it is the server's mistake and would refuse honest players.
 - The other limits need no check. Budgets are set by the host at each call and are not in the code.
@@ -188,7 +188,7 @@ verdict on an honest player. It is `MEMORY` now, on both ways (`memory` in the t
 
 ## 8. Tests
 
-`node window/tests/compiled/run.mjs [part...]`, 100 checks, about two minutes. `ew_faults.wasm` beside `dist` is the engine with the switches of `EW_TEST_FAULTS`: a `game.wasm` runs nowhere but in WebAssembly, so its guards can only be taken away there.
+`node window/tests/compiled/run.mjs [part...]`, 102 checks, about two minutes. `ew_faults.wasm` beside `dist` is the engine with the switches of `EW_TEST_FAULTS`: a `game.wasm` runs nowhere but in WebAssembly, so its guards can only be taken away there.
 
 | Part | What | Controls |
 |---|---|---|
