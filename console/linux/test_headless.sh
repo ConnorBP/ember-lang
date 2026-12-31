@@ -807,7 +807,7 @@ GLIBC_VER="$(ldd --version 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+$' 
 AUDIO_GOLDEN_FILE="$REPO_ROOT/console/tests/audio_dump_golden.txt"
 [ -f "$AUDIO_GOLDEN_FILE" ] || { echo "error: 17: missing $AUDIO_GOLDEN_FILE" >&2; exit 1; }
 AUDIO_GOLDEN_COUNT=0
-while read -r g_cart g_ticks g_frames g_rate g_fnv _rest; do
+while read -r g_cart g_ticks g_frames g_rate g_fnv g_fnv_243 _rest; do
     case "$g_cart" in ""|\#*) continue ;; esac
     [ -n "$g_ticks" ] && [ -n "$g_frames" ] && [ -n "$g_rate" ] && [ -n "$g_fnv" ] || {
         echo "error: 17: malformed golden row in $AUDIO_GOLDEN_FILE: '$g_cart $g_ticks $g_frames $g_rate $g_fnv'" >&2
@@ -824,14 +824,18 @@ while read -r g_cart g_ticks g_frames g_rate g_fnv _rest; do
         --scripts-dir "$g_scripts" --saves-dir "$g_saves" --cart "$g_cart" \
         --seed 42 --ticks "$g_ticks" --dump-audio "$g_wav")"
     g_line="$(echo "$g_out" | grep '^AUDIO_DUMP ')"
-    g_want="AUDIO_DUMP frames=$g_frames rate=$g_rate fnv32=$g_fnv"
+    g_expected_fnv="$g_fnv"
+    if [ "$GLIBC_VER" = "2.43" ] && [ -n "$g_fnv_243" ]; then
+        g_expected_fnv="$g_fnv_243"
+    fi
+    g_want="AUDIO_DUMP frames=$g_frames rate=$g_rate fnv32=$g_expected_fnv"
     echo "$g_line" | grep -qE "^AUDIO_DUMP frames=${g_frames} rate=${g_rate} fnv32=0x[0-9a-f]{8}$" || {
         echo "error: 17: audio golden $g_cart (ticks=$g_ticks): unexpected format '$g_line'" >&2
         exit 1
     }
     if [ "$g_line" != "$g_want" ]; then
-        if [ "$GLIBC_VER" = "2.36" ]; then
-            echo "error: 17: audio golden $g_cart (ticks=$g_ticks): got '$g_line', want '$g_want'" >&2
+        if [ "$GLIBC_VER" = "2.36" ] || { [ "$GLIBC_VER" = "2.43" ] && [ -n "$g_fnv_243" ]; }; then
+            echo "error: 17: audio golden $g_cart (ticks=$g_ticks, glibc=$GLIBC_VER): got '$g_line', want '$g_want'" >&2
             exit 1
         fi
         g_wav2="$TMP_DIR/audio_gold_${g_cart}_2.wav"
