@@ -2969,106 +2969,15 @@ fn fuel_of(id: i64) -> i64 {
 
 
 fn item_name(id: i64) -> i64 {
-    if (id == B_TURF) { return text("TURF"); }
-    if (id == B_LOAM) { return text("LOAM"); }
-    if (id == B_SLATE) { return text("SLATE"); }
-    if (id == B_SAND) { return text("SAND"); }
-    if (id == B_WATER) { return text("WATER"); }
-    if (id == B_WOOD) { return text("CINDERWOOD"); }
-    if (id == B_LEAF) { return text("EMBERLEAF"); }
-    if (id == B_STONE) { return text("EMBERSTONE"); }
-    if (id == B_CAIRN) { return text("CAIRNSTONE"); }
-    if (id == B_FIRE) { return g_world == 3 ? text("FIRE") : text("CAIRNFIRE"); }
-    if (id == B_BOARDS) { return text("BOARDS"); }
-    if (id == B_WORKSTONE) { return text("WORKSTONE"); }
-    if (id == B_HEARTH || id == B_HEARTH_LIT) { return text("HEARTH"); }
-    if (id == B_RUSH || id == B_RUSH_OUT) { return text("RUSHLIGHT"); }
-    if (id == B_CRATE) { return text("CRATE"); }
-    if (id == B_REEDS) { return text("REEDS"); }
-    if (id == B_CURTAIN) { return text("REED CURTAIN"); }
-    if (id == B_BEDROLL) { return text("BEDROLL"); }
-    if (id == B_ASHROOT) { return text("ASHROOT"); }
-    if (id == B_CELLARCAP) { return text("CELLARCAP"); }
-    if (id == B_KILN || id == B_KILN_LIT) { return text("KILN"); }
-    if (id == B_BRICKS) { return text("BRICKS"); }
-    if (id == B_GLASS) { return text("GLASS"); }
-    if (id == B_TINSTONE) { return text("TINSTONE"); }
-    if (id == B_COPPERSTONE) { return text("COPPERSTONE"); }
-    if (id == B_LAMP || id == B_LAMP_OUT) { return text("LAMP"); }
-    if (id == B_GLAZED) { return text("GLAZED LAMP"); }
-    if (id == B_DOOR) { return text("DOOR"); }
-    if (id == B_SHUTTER) { return text("SHUTTER"); }
-    if (id == B_LADDER) { return text("LADDER"); }
-    if (id == B_STAIRS) { return text("STAIRS"); }
-    if (id == B_HALF) { return text("HALF BLOCK"); }
-    if (id == B_SLAB) { return text("SLAB"); }
-    if (id == B_SLATEBRICK) { return text("SLATE BRICK"); }
-    if (id == B_SIGN) { return text("SIGNPOST"); }
-    if (id == I_DOWN) { return text("DOWN"); }
-    if (id == I_RESIN) { return text("RESIN"); }
-    if (id == I_KINDLING) { return text("KINDLING"); }
-    if (id == I_SHARD) { return text("RIME SHARD"); }
-    if (id == I_ROAST) { return text("ROAST ASHROOT"); }
-    if (id == I_BROTH) { return text("BROTH"); }
-    if (id == I_BRONZE) { return text("BRONZE"); }
-    if (id == I_TIN) { return text("TIN"); }
-    if (id == I_COPPER) { return text("COPPER"); }
-    if (id == I_SILK) { return text("WING SILK"); }
-    if (id == I_CHITIN) { return text("GRUB HUSK"); }
-    if (id == I_WHET) { return text("WHETSTONE"); }
-    if (id == I_BUCKET) { return text("BUCKET"); }
-    if (id == I_CLAY) { return text("CLAY"); }
-    if (id == B_MUD) { return text("FEN MUD"); }
-    if (id == B_SNOW) { return text("PACKED SNOW"); }
-    if (id == B_ICE) { return text("ICE"); }
-    if (id == B_SKYIRON) { return text("SKY-IRON ORE"); }
-    if (id == B_SPROUT) { return text("SEEDLING"); }
-    if (id == B_RIMEKALE) { return text("RIMEKALE"); }
-    if (id == B_WAYSTONE) { return text("WAYSTONE"); }
-    if (id == B_SLUICE) { return text("SLUICE PLUG"); }
-    if (id == I_SEED_A) { return text("ASHROOT SEED"); }
-    if (id == I_SEED_C) { return text("CELLARCAP SPORE"); }
-    if (id == I_SEED_K) { return text("RIMEKALE SEED"); }
-    if (id == I_SKYIRON) { return text("SKY-IRON"); }
-    if (id == I_KALE) { return text("RIMEKALE LEAF"); }
+    if (id == B_FIRE && g_world == 3) { return text("FIRE"); }
     if (lt_has(id)) { return lt_name(id); }
-    return text("?");
+    return fw_row("?|TURF|LOAM|SLATE|SAND|WATER|CINDERWOOD|EMBERLEAF|EMBERSTONE|CAIRNSTONE|CAIRNFIRE|?|BOARDS|WORKSTONE|HEARTH|HEARTH|RUSHLIGHT|RUSHLIGHT|CRATE|REEDS|REED CURTAIN|BEDROLL|ASHROOT|CELLARCAP|KILN|KILN|BRICKS|GLASS|TINSTONE|COPPERSTONE|LAMP|LAMP|GLAZED LAMP|DOOR|SHUTTER|LADDER|STAIRS|HALF BLOCK|SLATE BRICK|SIGNPOST|FEN MUD|PACKED SNOW|ICE|SKY-IRON ORE|SEEDLING|RIMEKALE|WAYSTONE|SLUICE PLUG|DOWN|RESIN|KINDLING|RIME SHARD|ROAST ASHROOT|BROTH|BRONZE|TIN|COPPER|WING SILK|GRUB HUSK|WHETSTONE|BUCKET|CLAY|ASHROOT SEED|CELLARCAP SPORE|RIMEKALE SEED|SKY-IRON|RIMEKALE LEAF|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|?|SLAB", id < 0 || id > 96 ? 0 : id);
 }
 
 fn item_use(id: i64) -> i64 {
-    if (id == B_TURF || id == B_LOAM) { return text("BUILD, FILL, BRICKS"); }
-    if (id == B_SLATE) { return text("TOOLS AND WALLS"); }
-    if (id == B_WOOD) { return text("BOARDS, TOOLS, FUEL"); }
-    if (id == B_LEAF) { return text("KINDLING"); }
     if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
-    if (id == B_BOARDS) { return text("WALLS AND CRATES"); }
-    if (id == B_SLAB) { return text("HALF A BLOCK: LOW OR HIGH"); }
-    if (id == B_STAIRS) { return text("RISE THE WAY YOU LOOK"); }
-    if (id == B_DOOR || id == B_SHUTTER) { return text("USE TO OPEN AND SHUT"); }
-    if (id == B_LADDER) { return text("PUSH AGAINST IT TO CLIMB"); }
-    if (id == B_HEARTH) { return text("WARMTH AND FOOD"); }
-    if (id == B_RUSH) { return text("LIGHT FOR ONE NIGHT"); }
-    if (id == B_CRATE) { return text("KEEPS 16 THINGS"); }
-    if (id == B_REEDS) { return text("RUSHLIGHTS, BEDROLL"); }
-    if (id == B_BEDROLL) { return text("SKIPS THE NIGHT"); }
-    if (id == B_ASHROOT) { return text("ROAST IT"); }
-    if (id == I_ROAST) { return text("EAT: WARMTH +1"); }
-    if (id == I_BROTH) { return text("EAT: WARMTH +5, DRIES"); }
-    if (id == I_KINDLING) { return text("LIGHTS FIRES"); }
-    if (id == I_DOWN) { return text("BEDROLL, STUFFING"); }
-    if (id == I_RESIN) { return text("GLUE AND LIGHTS"); }
-    if (id == I_SHARD) { return text("FOR GLASS"); }
-    if (id == I_WHET) { return text("USE: SHARPENS TOOLS"); }
     if (id == I_BUCKET) { return fl_bucket_use(); }
-    if (id == B_MUD || id == B_SNOW) { return text("BUILD, FILL"); }
-    if (id == B_ICE) { return text("CRACKS UNDER A LONG STAND"); }
-    if (id == I_SEED_A) { return text("SOW NEAR A FIRE"); }
-    if (id == I_SEED_C) { return text("SOW IN THE DARK"); }
-    if (id == I_SEED_K) { return text("SOW IN THE COLD"); }
-    if (id == B_KEG) { return text("WITH THE POT: LIGHT, RUN"); }
-    if (id == I_SKYIRON) { return text("THE BEST PICK"); }
-    if (id == I_KALE) { return text("EAT: WARMTH +1.5"); }
-    return text("");
+    return fw_row("|BUILD, FILL, BRICKS|BUILD, FILL, BRICKS|TOOLS AND WALLS|||BOARDS, TOOLS, FUEL|KINDLING|||||WALLS AND CRATES||WARMTH AND FOOD||LIGHT FOR ONE NIGHT||KEEPS 16 THINGS|RUSHLIGHTS, BEDROLL||SKIPS THE NIGHT|ROAST IT|||||||||||USE TO OPEN AND SHUT|USE TO OPEN AND SHUT|PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL|BUILD, FILL|CRACKS UNDER A LONG STAND||||||BEDROLL, STUFFING|GLUE AND LIGHTS|LIGHTS FIRES|FOR GLASS|EAT: WARMTH +1|EAT: WARMTH +5, DRIES||||||USE: SHARPENS TOOLS|||SOW NEAR A FIRE|SOW IN THE DARK|SOW IN THE COLD|THE BEST PICK|EAT: WARMTH +1.5||||||||||||||||||||||||||||||HALF A BLOCK: LOW OR HIGH||||||||||||||WITH THE POT: LIGHT, RUN", id);
 }
 
 
@@ -3452,35 +3361,7 @@ const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
 const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
-fn msg_text(m: i64) -> i64 {
-    if (m == M_CRATE_FULL) { return text("EMPTY THE CRATE FIRST"); }
-    if (m == M_CACHE) { return text("A CACHE: WHAT TRAVELLERS LEFT"); }
-    if (m == M_LL_SLEET) { return text("SLEET COMES. COVER THE FLAME"); }
-    if (m == M_NEED_KINDLING) { return text("NEEDS KINDLING"); }
-    if (m == M_NEED_FUEL) { return text("NEEDS FUEL: BOARDS OR WOOD"); }
-    if (m == M_LIT) { return text("LIT"); }
-    if (m == M_FUELED) { return text("FUEL ADDED"); }
-    if (m == M_TOO_MANY) { return text("TOO MANY LIGHTS ABOUT"); }
-    if (m == M_SLEEP_DAY) { return text("YOU CANNOT SLEEP YET"); }
-    if (m == M_SLEEP_HEARTH) { return text("NEEDS A LIT HEARTH NEAR"); }
-    if (m == M_SLEEP_ROOF) { return text("NEEDS A ROOF"); }
-    if (m == M_SLEEP_NEAR) { return text("SOMETHING IS NEAR"); }
-    if (m == M_SHARP) { return text("TOOLS SHARPENED"); }
-    if (m == M_ATE) { return text("YOU FEEL WARMER"); }
-    if (m == M_NOT_SHARP) { return text("NOTHING IS DULL"); }
-    if (m == M_NEED_SLATE) { return text("NEEDS ONE SLATE"); }
-    if (m == M_KILN_BUSY) { return text("THE KILN IS BUSY"); }
-    if (m == M_KILN_COLD) { return text("LIGHT THE KILN FIRST"); }
-    if (m == M_BUNDLE) { return text("YOUR THINGS ARE BACK"); }
-    if (m == M_FULL) { return text("THE SATCHEL IS FULL"); }
-    if (m == M_NOTHING) { return text("NOTHING TO USE"); }
-    if (m == M_LIGHT_NONE) { return text("NO LIGHT IN THE SATCHEL"); }
-    if (m == M_KILN_DONE) { return text("THE KILN HAS FINISHED"); }
-    if (m == M_CLOSE) { return text("SOMETHING IS IN THE WAY"); }
-    if (m == M_KILN_START) { return text("THE KILN IS AT WORK. COME BACK LATER"); }
-    if (m == M_SAVED_HOME) { return text("YOU WILL WAKE HERE"); }
-    return cairn_msg_text(m);
-}
+fn msg_text(m: i64) -> i64 { return fw_row("|EMPTY THE CRATE FIRST|NEEDS KINDLING|NEEDS FUEL: BOARDS OR WOOD|LIT|FUEL ADDED|TOO MANY LIGHTS ABOUT|YOU CANNOT SLEEP YET|NEEDS A LIT HEARTH NEAR|NEEDS A ROOF|SOMETHING IS NEAR|TOOLS SHARPENED|YOU FEEL WARMER|NOTHING IS DULL|NEEDS ONE SLATE|THE KILN IS BUSY|LIGHT THE KILN FIRST|YOUR THINGS ARE BACK|THE SATCHEL IS FULL|NOTHING TO USE|NO LIGHT IN THE SATCHEL|THE KILN HAS FINISHED|SOMETHING IS IN THE WAY|YOU WILL WAKE HERE|THE KILN IS AT WORK. COME BACK LATER|THE FIRST CAIRN MUST BURN FIRST|WET HANDS: THE SPARK WILL NOT CATCH|THE WIND TAKES IT. CLOSE ALL FOUR SIDES|TOO COLD FOR A STEADY HAND. WARM UP|THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS|NO SLEEP TONIGHT|THE POOL DRAINS|THE ICE IS CRACKING. MOVE|THE GREAT FLAME WENT OUT. TRY AGAIN|ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|RIMEKALE NEEDS OPEN COLD GROUND|SEEDS NEED EARTH, MUD, SAND OR SNOW|TOO MANY SEEDLINGS ABOUT|SOWN. IT GROWS BY THE CLOCK|SLEET PUTS OUT OPEN LIGHTS|THE LAKES HAVE FROZEN|A CACHE: WHAT TRAVELLERS LEFT|SLEET COMES. COVER THE FLAME", m); }
 
 
 fn f_find(x: i64, y: i64, z: i64) -> i64 {
@@ -4648,19 +4529,6 @@ fn ice_tick() {
     } else { g_ice_x = 0 - 1; g_ice_t = 0; }
 }
 
-fn cairn_msg_text(m: i64) -> i64 {
-    if (m == M_CAIRN_FIRST) { return text("THE FIRST CAIRN MUST BURN FIRST"); }
-    if (m == M_CAIRN_WET) { return text("WET HANDS: THE SPARK WILL NOT CATCH"); }
-    if (m == M_CAIRN_WIND) { return text("THE WIND TAKES IT. CLOSE ALL FOUR SIDES"); }
-    if (m == M_CAIRN_COLD) { return text("TOO COLD FOR A STEADY HAND. WARM UP"); }
-    if (m == M_CAIRN_GREAT) { return text("THE GREAT CAIRN WANTS ALL FOUR BURNING"); }
-    if (m == M_CAIRN_BURNS) { return text("THE CAIRN BURNS"); }
-    if (m == M_NO_SLEEP) { return text("NO SLEEP TONIGHT"); }
-    if (m == M_DRAIN) { return text("THE POOL DRAINS"); }
-    if (m == M_ICE) { return text("THE ICE IS CRACKING. MOVE"); }
-    if (m == M_FLAME_OUT) { return text("THE GREAT FLAME WENT OUT. TRY AGAIN"); }
-    return year_msg_text(m);
-}
 
 
 fn cairns_tick() {
@@ -4925,17 +4793,6 @@ fn year_tick() {
 fn reset_year() {
     for (let mut i: i64 = 0; i < NCROP; i += 1) { g_cp_k[i] = 0; }
     g_sleet = 0; g_ashfall = 0; g_lake = 0; g_lake_i = 0; g_crops_ripe = 0;
-}
-fn year_msg_text(m: i64) -> i64 {
-    if (m == M_SOW_FIRE) { return text("ASHROOT NEEDS WARM GROUND: A FIRE NEAR"); }
-    if (m == M_SOW_DARK) { return text("CELLARCAP NEEDS THE DARK"); }
-    if (m == M_SOW_COLD) { return text("RIMEKALE NEEDS OPEN COLD GROUND"); }
-    if (m == M_SOW_SOIL) { return text("SEEDS NEED EARTH, MUD, SAND OR SNOW"); }
-    if (m == M_SOW_FULL) { return text("TOO MANY SEEDLINGS ABOUT"); }
-    if (m == M_SOWN) { return text("SOWN. IT GROWS BY THE CLOCK"); }
-    if (m == M_SLEET) { return text("SLEET PUTS OUT OPEN LIGHTS"); }
-    if (m == M_FREEZE) { return text("THE LAKES HAVE FROZEN"); }
-    return text("");
 }
 // --- end import: year.ember ---
 // --- begin import: creatures.ember ---
@@ -11946,28 +11803,8 @@ fn lt_drop(id: i64) -> i64 {
     return id;
 }
 fn lt_name(id: i64) -> i64 {
-    if (id == B_RLEAF) { return text("RED LEAF"); }
-    if (id == B_ASH) { return text("ASH"); }
-    if (id == B_CLINKER) { return text("CLINKER"); }
-    if (id == B_SLAG) { return text("SLAG"); }
-    if (id == B_CRUST) { return text("SALT CRUST"); }
-    if (id == B_ROAD) { return text("ROADSTONE"); }
-    if (id == B_ROOF) { return text("SHINGLES"); }
-    if (id == B_THATCH) { return text("THATCH"); }
-    if (id == B_PLASTER) { return text("PLASTER"); }
-    if (id == B_WIN_DARK || id == B_WIN_LIT) { return text("WINDOW"); }
-    if (id == B_POT) { return text("POT"); }
-    if (id == B_KEG) { return text("KEG"); }
-    if (id == B_BLAZE) { return text("BURNING LEAVES"); }
-    if (id == B_BOARD) { return text("ORDER BOARD"); }
-    if (id == B_BELL) { return text("BELL"); }
-    if (id == B_SHINE) { return text("SHINE MOSS"); }
-    if (id == B_LDOOR) { return text("LIGHT DOOR"); }
-    if (id == TK_STOP) { return text("STOP"); }
-    if (id == TK_P0 || id == TK_P1) { return text("POINT"); }
-    if (lt_is_track(id)) { return text("TRACK"); }
-    if (id == B_CART) { return text("CART"); }
-    return text("");
+    if (id < B_RLEAF) { return text(""); }
+    return fw_row("RED LEAF|ASH|CLINKER|SLAG|SALT CRUST|ROADSTONE|SHINGLES|THATCH|PLASTER|WINDOW|WINDOW|POT|KEG|BURNING LEAVES|ORDER BOARD|BELL|SHINE MOSS|LIGHT DOOR|TRACK|TRACK|TRACK|TRACK|TRACK|TRACK|POINT|POINT|STOP|||CART", id - B_RLEAF);
 }
 // --- end import: long_table.ember ---
 // --- begin import: long_hooks.ember ---
@@ -15940,72 +15777,42 @@ fn ld_load() {
 }
 fn ld_box(x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64) { bm(LD_MODEL, x0, y0, z0, x1, y1, z1, t, false); }
 
+
+const LD_AT: i64[9] = [0, 3, 9, 13, 17, 19, 22, 25, 28];
+const LD_ART: i64[392] = [
+    -7, 0, -6, 7, 3, 6, 68,   -5, 3, -5, 5, 6, 5, BT_T_DARK,   -7, 6, -6, 7, 12, 6, 68,
+    -7, 0, -8, -1, 5, 8, 69,   1, 0, -8, 7, 5, 8, 69,   -5, 5, -8, 5, 10, 8, 69,   -6, 1, 8, -2, 4, 9, BT_T_LIGHT,   2, 1, 8, 6, 4, 9, BT_T_LIGHT,   -4, 6, 8, 4, 9, 9, BT_T_LIGHT,
+    -8, 1, -6, 8, 8, 6, 70,   -7, 0, -5, 7, 9, 5, 70,   -3, 0, -7, -2, 9, 7, BT_T_DARK,   2, 0, -7, 3, 9, 7, BT_T_DARK,
+    -8, 0, -7, 8, 3, 7, BT_T_DARK,   -6, 3, -6, -1, 6, 6, 71,   1, 3, -6, 6, 6, 6, 71,   -3, 6, -3, 3, 9, 3, BT_T_LIGHT,
+    -6, 0, -6, 6, 12, 6, 72,   -3, 11, -3, 3, 12, 3, 74,
+    -7, 0, -6, 7, 6, 6, BT_T_LIGHT,   -5, 6, -5, 5, 9, 5, BT_T_LIGHT,   -3, 9, -3, 3, 11, 3, 73,
+    -7, 0, -7, 7, 5, 7, BT_T_DARK,   -6, 5, -6, 0, 10, 6, 74,   0, 5, -5, 6, 8, 5, 74,
+    -6, 0, -6, 6, 10, 6, 75,   -7, 3, -7, 7, 6, 7, LD_BAR + 2,   -6, 10, -6, 6, 11, 6, BT_T_DARK,
+
+    -4, 0, -3, 4, 3, 3, 68,   -2, 2, -2, 2, 5, 2, BT_T_DARK,   -4, 4, -3, 4, 7, 3, 68,
+    -4, 0, -5, -1, 2, 5, 69,   1, 0, -5, 4, 2, 5, 69,   -2, 2, -5, 2, 4, 5, 69,   -3, 1, 5, -2, 1, 6, BT_T_LIGHT,   2, 1, 5, 3, 1, 6, BT_T_LIGHT,   -1, 3, 5, 1, 3, 6, BT_T_LIGHT,
+    -5, 1, -2, 5, 4, 2, 70,   -4, 0, -1, 4, 5, 1, 70,   -2, 0, -3, -1, 5, 3, BT_T_DARK,   1, 0, -3, 2, 5, 3, BT_T_DARK,
+    -5, 0, -4, 5, 2, 4, BT_T_DARK,   -3, 2, -3, -1, 4, 3, 71,   1, 2, -3, 3, 4, 3, 71,   -2, 4, -2, 2, 6, 2, BT_T_LIGHT,
+    -3, 0, -3, 3, 7, 3, 72,   -2, 6, -2, 2, 7, 2, 74,
+    -4, 0, -3, 4, 3, 3, BT_T_LIGHT,   -2, 3, -2, 2, 5, 2, BT_T_LIGHT,   -2, 5, -2, 2, 6, 2, 73,
+    -4, 0, -4, 4, 2, 4, BT_T_DARK,   -3, 2, -3, 0, 5, 3, 74,   0, 2, -2, 3, 4, 2, 74,
+    -3, 0, -3, 3, 5, 3, 75,   -4, 2, -4, 4, 4, 4, LD_BAR + 2,   -3, 5, -3, 3, 6, 3, BT_T_DARK];
 fn ld_boxes(g: i64, st: i64) { ld_boxes2(g, st, 7); }
 
 fn ld_boxes2(g: i64, st: i64, h: i64) {
     vox_model(LD_MODEL, 0 - 1, 0 - 1, 0);
-    let t: i64 = LD_T[g];
-    let ht: i64 = max(4, (h * 10) / 7);
-    let bc: i64 = LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2));
-    if (g == 0) {
-
-        ld_box(0 - h, 0, 0 - h + 1, h, max(3, ht / 3), h - 1, t);
-        ld_box(0 - h + 2, max(2, ht / 3), 0 - h + 2, h - 2, max(5, (ht * 2) / 3), h - 2, BT_T_DARK);
-        ld_box(0 - h, max(4, (ht * 2) / 3), 0 - h + 1, h, ht + 2, h - 1, t);
-    } else if (g == 1) {
-
-        let r: i64 = max(2, (ht * 5) / 10); let z: i64 = h + 1;
-        ld_box(0 - h, 0, 0 - z, 0 - 1, r, z, t);
-        ld_box(1, 0, 0 - z, h, r, z, t);
-        ld_box(0 - r, r, 0 - z, r, r + r, z, t);
-        ld_box(0 - h + 1, 1, z, 0 - 2, r - 1, z + 1, BT_T_LIGHT);
-        ld_box(2, 1, z, h - 1, r - 1, z + 1, BT_T_LIGHT);
-        ld_box(0 - r + 1, r + 1, z, r - 1, r + r - 1, z + 1, BT_T_LIGHT);
-    } else if (g == 2) {
-
-        let r: i64 = max(3, (ht * 7) / 10);
-        ld_box(0 - h - 1, 1, 0 - r + 1, h + 1, r + 1, r - 1, t);
-        ld_box(0 - h, 0, 0 - r + 2, h, r + 2, r - 2, t);
-        ld_box(0 - max(2, h / 2), 0, 0 - r, 0 - max(1, h / 2 - 1), r + 2, r, BT_T_DARK);
-        ld_box(max(1, h / 2 - 1), 0, 0 - r, max(2, h / 2), r + 2, r, BT_T_DARK);
-    } else if (g == 3) {
-
-        let tr: i64 = max(2, ht / 3);
-        ld_box(0 - h - 1, 0, 0 - h, h + 1, tr, h, BT_T_DARK);
-        ld_box(0 - h + 1, tr, 0 - h + 1, 0 - 1, tr + max(2, ht / 3), h - 1, t);
-        ld_box(1, tr, 0 - h + 1, h - 1, tr + max(2, ht / 3), h - 1, t);
-        ld_box(0 - max(2, h / 2), tr + max(2, ht / 3), 0 - max(2, h / 2), max(2, h / 2), tr + max(4, (ht * 2) / 3), max(2, h / 2), BT_T_LIGHT);
-    } else if (g == 4) {
-
-        let ih: i64 = max(2, ((ht + 2) * clamp(st, 512, LD_FULL)) >> 12);
-        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, ih, h - 1, t);
-        ld_box(0 - max(2, h / 2), ih, 0 - max(2, h / 2), max(2, h / 2), ih + 1, max(2, h / 2), LD_T[6]);
-    } else if (g == 5) {
-
-        ld_box(0 - h, 0, 0 - h + 1, h, max(3, (ht * 6) / 10), h - 1, BT_T_LIGHT);
-        ld_box(0 - h + 2, max(3, (ht * 6) / 10), 0 - h + 2, h - 2, max(5, ht - 1), h - 2, BT_T_LIGHT);
-        ld_box(0 - max(2, h / 2), max(5, ht - 1), 0 - max(2, h / 2), max(2, h / 2), max(6, ht + 1), max(2, h / 2), t);
-    } else if (g == 6) {
-
-        let brh: i64 = max(2, ht / 2);
-        ld_box(0 - h, 0, 0 - h, h, brh, h, BT_T_DARK);
-        ld_box(0 - h + 1, brh, 0 - h + 1, 0, brh + max(3, ht / 2), h - 1, t);
-        ld_box(0, brh, 0 - h + 2, h - 1, brh + max(2, ht / 3), h - 2, t);
-    } else {
-
-        let kh: i64 = max(5, ht);
-        ld_box(0 - h + 1, 0, 0 - h + 1, h - 1, kh, h - 1, t);
-        ld_box(0 - h, max(2, kh / 3), 0 - h, h, max(4, (kh * 2) / 3), h, LD_BAR + 2);
-        ld_box(0 - h + 1, kh, 0 - h + 1, h - 1, kh + 1, h - 1, BT_T_DARK);
+    let a: i64 = LD_AT[g] + (h < 7 ? LD_AT[8] : 0); let n: i64 = LD_AT[g + 1] - LD_AT[g]; let ice: i64 = g == 4 ? max(2, (LD_ART[a * 7 + 4] * clamp(st, 512, LD_FULL)) >> 12) : 0;
+    for (let mut b: i64 = 0; b < n; b += 1) {
+        let o: i64 = (a + b) * 7;
+        ld_box(LD_ART[o], ice > 0 && b == 1 ? ice : LD_ART[o + 1], LD_ART[o + 2], LD_ART[o + 3], ice > 0 ? ice + b : LD_ART[o + 4], LD_ART[o + 5], LD_ART[o + 6]);
     }
 
-    let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0);
+    let bc: i64 = LD_BAR + (st > 2048 ? 0 : (st > 1024 ? 1 : 2)); let len: i64 = clamp((st * (2 * h - 1)) >> 12, 0, 2 * h - 1) + (st > 0 ? 1 : 0);
     if (len > 0 && st < LD_FULL - 64) {
         ld_box(0 - h, 0, 0 - h - 1, 0 - h + len, 2, 0 - h, bc);
         ld_box(h - len, 0, h, h, 2, h + 1, bc);
     }
 }
-
 // --- end import: long_orders_art.ember ---
 // --- begin import: long_board.ember ---
 
@@ -16623,13 +16430,17 @@ fn cw_route(i: i64, x: i64, z: i64, kd: i64) {
     let c: i64 = fw_in[i]; fw_route(i, x, z, 0 - 1);
     let from: bool = cw_far(fw_bx(i) >> 8, fw_bz(i) >> 8); let to: bool = cw_far(x, z);
     if (from != to) {
-        let hx: i64 = (to ? x : fw_bx(i) >> 8) - fw_vx; let hz: i64 = (to ? z : fw_bz(i) >> 8) - fw_vz; let wide: bool = abs(hx) > abs(hz);
+        if (to) { cw_exit(x, z); } else { cw_exit(fw_bx(i) >> 8, fw_bz(i) >> 8); }
         if (c < 0) { fw_wpn[i] = 0; if (to) { fw_add(i, fw_vx, fw_vz, 200); } } else { fw_wpn[i] -= 1; }
-        fw_add(i, fw_vx + (wide ? (hx > 0 ? 24 : 0 - 24) : 0), fw_vz + (wide ? 1 : (hz > 0 ? 24 : 0 - 24)), 200);
+        fw_add(i, cw_x, cw_z, 200);
         if (from) { fw_add(i, fw_vx, fw_vz, 200); }
         fw_add(i, x, z, 200);
     }
     fw_kd[i] = kd; cw_gh[i] = 0;
+}
+fn cw_exit(x: i64, z: i64) {
+    let hx: i64 = x - fw_vx; let hz: i64 = z - fw_vz; let wide: bool = abs(hx) > abs(hz);
+    cw_x = fw_vx + (wide ? (hx > 0 ? 24 : 0 - 24) : 0); cw_z = fw_vz + (wide ? 1 : (hz > 0 ? 24 : 0 - 24));
 }
 fn cw_far(x: i64, z: i64) -> bool { return max(abs(x - fw_vx), abs(z - fw_vz)) > 23; }
 fn cw_arrive(i: i64) {
@@ -16794,9 +16605,8 @@ fn mh_quay() -> bool {
 }
 
 fn mh_lamp(j: i64) {
-    let hx: i64 = mh_sx - fw_vx; let hz: i64 = mh_sz - fw_vz; let wide: bool = abs(hx) > abs(hz); let ax: i64 = wide ? (hx > 0 ? 24 : 0 - 24) : 0; let az: i64 = wide ? 1 : (hz > 0 ? 24 : 0 - 24);
-    let l: i64 = dist2d(ax, az, hx, hz); if (j * 9 + 3 >= l) { return; }
-    let t: i64 = j * 9; let x: i64 = fw_vx + ax + ((hx - ax) * t - (hz - az) * 2) / max(l, 1); let z: i64 = fw_vz + az + ((hz - az) * t + (hx - ax) * 2) / max(l, 1); let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / max(l, 1));
+    cw_exit(mh_sx, mh_sz); let dx: i64 = mh_sx - cw_x; let dz: i64 = mh_sz - cw_z; let l: i64 = max(isqrt(dx * dx + dz * dz), 1); let t: i64 = j * 9; if (t + 3 >= l) { return; }
+    let x: i64 = cw_x + (dx * t - dz * 2) / l; let z: i64 = cw_z + (dz * t + dx * 2) / l; let y: i64 = cw_ground(x, z, fw_vy + ((LL_SEA + 1 - fw_vy) * t) / l);
     let g: i64 = vox_get(x, y - 1, z); if (y != ll_ground(x, z) || !(ck_wild(g) || g == B_SLATE || g == B_CRUST) || !cw_clear(x, y, z)) { return; }
     for (let mut u: i64 = 0; u < 4; u += 1) { if (vox_get(x, y + u, z) != 0) { return; } }
     vox_set(x, y, z, B_WOOD); vox_set(x, y + 1, z, B_WOOD); vox_set(x, y + 2, z, B_LAMP);
@@ -16833,9 +16643,8 @@ fn cw_light(x: i64, y: i64, z: i64, s: i64, c: i64) {
     if (gl_on == 0) { return; }
     fi_proj8(x, y, z); if (fi_f <= 1500 || fi_sx < 0 - 9 || fi_sx > 169) { return; }
     let r: i64 = clamp((s * 114) / fi_f, 1, 7);
-    away(max(fi_f - 700, 64)); color(C_FROST); rect(fi_sx - r / 2, fi_sy - r / 2, r / 2 * 2 + 1, r / 2 * 2 + 1);
-    color(c); rect(fi_sx - r, fi_sy, 2 * r + 1, 1); rect(fi_sx, fi_sy - r, 1, 2 * r + 1); if (r > 2) { rect(fi_sx - r + 1, fi_sy - r / 2, 2 * r - 1, r / 2 * 2 + 1); rect(fi_sx - r / 2, fi_sy - r + 1, r / 2 * 2 + 1, 2 * r - 1); }
-    away(0 - 1);
+    let h: i64 = r / 2; away(max(fi_f - 700, 64)); color(C_FROST); rect(fi_sx - h, fi_sy - h, h * 2 + 1, h * 2 + 1);
+    color(c); rect(fi_sx - r, fi_sy - h, 2 * r + 1, h * 2 + 1); rect(fi_sx - h, fi_sy - r, h * 2 + 1, 2 * r + 1); away(0 - 1);
 }
 fn cw_beat() -> bool { let b: i64 = (fw_tk >> 3) & 15; return b < 2 || (b > 3 && b < 6); }
 
@@ -16871,7 +16680,7 @@ fn cw_bell() {
 
 fn cw_load_at(g: i64, x: i64, y: i64, z: i64, turn: i64) { ld_boxes(g, LD_FULL); vox_at(x * 256 + 128, y * 256, z * 256 + 128); vox_body(LD_MODEL, turn & 4095, ld_light(x, y, z)); }
 fn cw_draw_load(i: i64) {
-    let y: i64 = fw_yw[i]; ld_boxes2(fw_ld[i] - 1, LD_FULL, 5);
+    let y: i64 = fw_yw[i]; ld_boxes2(fw_ld[i] - 1, LD_FULL, 4);
     vox_at(fw_bx(i) + ((isin(y) * 130) >> 14), fw_by(i) + 95 + (abs(isin(fw_gt[i])) >> 11), fw_bz(i) + ((icos(y) * 130) >> 14)); vox_body(LD_MODEL, y, max(fw_light(i), 40));
 }
 fn cw_draw_loads() {
@@ -19681,58 +19490,17 @@ fn fi_strip() {
 
 
 fn fi_msg1(m: i64, p: i64) -> i64 {
-    if (m == FM_NOFLAME) { return text("NO FLAME IN YOUR POT"); }
     if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(p == 1 ? " LEAF LEFT" : " LEAVES LEFT"); }
-    if (m == FM_WET) { return text("WET HANDS STRIKE NO SPARK"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
-    if (m == FM_COLD) { return text("TOO COLD FOR A STEADY HAND"); }
     if (m == FM_GREAT) { text("A GREAT CAIRN NEEDS 4 FIRES: "); num(p % 10); return text(" LEFT"); }
-    if (m == FM_FULL) { return text("THE LIST OF FIRES IS FULL"); }
-    if (m == FM_DOWN) { return text("YOUR POT STANDS ELSEWHERE"); }
-    if (m == FM_CRATE) { return text("THE CRATE GIVES ITS GIFT"); }
-    if (m == FM_CRATE_HOME) { return text("BOARDS AND FOOD FOR THE WAY"); }
-    if (m == FM_NOROOM) { return text("NO ROOM FOR THE POT HERE"); }
-    if (m == FM_FLOOR) { return text("THE POT STANDS BELOW"); }
-    if (m == FM_OUT) { return text("THE FLAME IN YOUR POT IS OUT"); }
-    if (m == FM_LEAP) { return text("A FLAME LEAPS BACK INTO YOUR POT"); }
-    if (m == FM_PICK) { return text("A PICK IS QUICK ON SLATE"); }
-    if (m == FM_WORN) { return text("A WORN SLATE PICK. IT IS YOURS"); }
-    if (m == FM_DAWN) { return text("THE SUN RISES"); }
-    if (m == FM_GROWN) { return text("THE LAND HAS GROWN"); }
-    if (m == FM_FILLED) { return text("THE POT IS FULL"); }
-    if (m == FM_VILLAGE) { return text("ITS VILLAGE STILL SLEEPS IN THE COLD"); }
-    if (m == FM_ANYWAY) { return text("LIGHT IT ANYWAY? PRESS ONCE MORE"); }
-    if (m == FM_KEG_COLD) { return text("THE KEG NEEDS A FLAME"); }
-    if (m == FM_KEG_MANY) { return text("TOO MANY KEGS ARE LIT"); }
-    if (m == FM_KEG_LIT) { return text("THE KEG HISSES"); }
-    return text("");
+    return fw_row("|NO FLAME IN YOUR POT||WET HANDS STRIKE NO SPARK||TOO COLD FOR A STEADY HAND||THE LIST OF FIRES IS FULL|YOUR POT STANDS ELSEWHERE|THE CRATE GIVES ITS GIFT|THE FLAME IN YOUR POT IS OUT|THE POT IS FULL|BOARDS AND FOOD FOR THE WAY|NO ROOM FOR THE POT HERE|THE POT STANDS BELOW|ITS VILLAGE STILL SLEEPS IN THE COLD|LIGHT IT ANYWAY? PRESS ONCE MORE|THE KEG NEEDS A FLAME|TOO MANY KEGS ARE LIT|THE KEG HISSES|A FLAME LEAPS BACK INTO YOUR POT|A PICK IS QUICK ON SLATE|A WORN SLATE PICK. IT IS YOURS|THE SUN RISES|THE LAND HAS GROWN", m);
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {
-    if (m == FM_NOFLAME) { return text("FILL IT AT A FIRE THAT BURNS"); }
     if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
-    if (m == FM_WET) { return text("DRY OFF BY A FIRE, OR CROSS DRY"); }
-    if (m == FM_WIND) { return text("CLOSE ALL 4 SIDES, OR WAIT FOR DAWN"); }
-    if (m == FM_COLD) { return text("WARM UP AT A HEARTH, OR EAT"); }
     if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
-    if (m == FM_FULL) { return text("4096 FIRES BURN. NO BOWL TAKES MORE"); }
-    if (m == FM_DOWN) { return text("TAKE IT UP WITH USE FIRST"); }
-    if (m == FM_CRATE) { return text("GOODS HERE, AND ONE FOR ANOTHER LAND"); }
-    if (m == FM_CRATE_HOME) { return text("A BRIDGE MAY HAVE A GAP. COLD BITES"); }
-    if (m == FM_NOROOM) { return text("STAND ON DRY FLAT GROUND"); }
-    if (m == FM_FLOOR) { return text("AT THE FOOT OF THE STAIR"); }
     if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
-    if (m == FM_LEAP) { return text("ANY FIRE THAT BURNS FILLS IT AGAIN"); }
-    if (m == FM_PICK) { return text("4 SLATE, 1 WOOD, AT A WORKSTONE"); }
-    if (m == FM_WORN) { return text("THE WORKSTONE MAKES YOU MORE TOOLS"); }
-    if (m == FM_DAWN) { return text("THE NIGHT IS OVER"); }
-    if (m == FM_GROWN) { return text("LOOK FOR CAVES FAR FROM WHAT YOU BUILT"); }
-    if (m == FM_FILLED) { return text("IT LASTS TWO MINUTES AND A HALF"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
-    if (m == FM_ANYWAY) { return text("THE LEAVES BURN. THE WOOD STAYS BARE"); }
-    if (m == FM_KEG_COLD) { return text("USE IT WITH THE POT IN YOUR HANDS"); }
-    if (m == FM_KEG_MANY) { return text("WAIT FOR THEM TO GO OFF"); }
-    if (m == FM_KEG_LIT) { return text("RUN. THREE SECONDS"); }
-    return text("");
+    return fw_row("|FILL IT AT A FIRE THAT BURNS||DRY OFF BY A FIRE, OR CROSS DRY|CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|WARM UP AT A HEARTH, OR EAT||4096 FIRES BURN. NO BOWL TAKES MORE|TAKE IT UP WITH USE FIRST|GOODS HERE, AND ONE FOR ANOTHER LAND||IT LASTS TWO MINUTES AND A HALF|A BRIDGE MAY HAVE A GAP. COLD BITES|STAND ON DRY FLAT GROUND|AT THE FOOT OF THE STAIR||THE LEAVES BURN. THE WOOD STAYS BARE|USE IT WITH THE POT IN YOUR HANDS|WAIT FOR THEM TO GO OFF|RUN. THREE SECONDS|ANY FIRE THAT BURNS FILLS IT AGAIN|4 SLATE, 1 WOOD, AT A WORKSTONE|THE WORKSTONE MAKES YOU MORE TOOLS|THE NIGHT IS OVER|LOOK FOR CAVES FAR FROM WHAT YOU BUILT", m);
 }
 fn fi_mw(m: i64, p: i64, line: i64) -> i64 {
     cursor(0 - 400, 0 - 30);
