@@ -97,7 +97,7 @@ std::int64_t Instance::latency() noexcept {
     return call(info_->slot_latency, 0, 0, 1000000, &r) ? r : 0;
 }
 void Instance::reset() noexcept {
-    if (globals_) std::memcpy(globals_, info_->globals, info_->globals_size);
+    if (globals_ && info_->globals_size > 0 && info_->globals) std::memcpy(globals_, info_->globals, info_->globals_size);
 }
 int Instance::lastTrap() const noexcept { return ctx_ ? static_cast<int>(ctx_->last_trap) : -1; }
 

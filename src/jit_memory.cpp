@@ -71,9 +71,16 @@ static void check_memory_for_code(size_t code_size) {
     const size_t mapped = (code_size + 4095) & ~size_t(4095);   // every mapping is whole pages at least
     const size_t u = unchecked.fetch_add(mapped, std::memory_order_relaxed) + mapped;
     if (u >= (size_t(1) << 20)) {
-        unchecked.store(0, std::memory_order_relaxed);
-        EMBER_LT(MemCheck);
-        safety::check_memory_limit();
+        // Only the thread that clears a threshold-crossing total triggers the check,
+        // avoiding a lost reset or duplicate /proc reads when threads race.
+        size_t expected = u;
+        while (expected >= (size_t(1) << 20)) {
+            if (unchecked.compare_exchange_weak(expected, 0, std::memory_order_relaxed)) {
+                EMBER_LT(MemCheck);
+                safety::check_memory_limit();
+                break;
+            }
+        }
     }
 }
 
