@@ -1,0 +1,11 @@
+// expect: SEMA ERROR
+// GA-LANG-13: GC references are not supported inside payload enum variants yet.
+struct Node { v: i64; }
+enum MaybeNode {
+    Some { n: *Node },
+    None,
+}
+
+fn main() -> i64 {
+    return 0;
+}

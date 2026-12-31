@@ -1,0 +1,10 @@
+// expect: SEMA ERROR
+// GA-LANG-13: recursive by-value payload enum is rejected.
+enum List {
+    Cons { head: i64, tail: List },
+    Nil,
+}
+
+fn main() -> i64 {
+    return 0;
+}

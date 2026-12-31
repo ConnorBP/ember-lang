@@ -248,6 +248,7 @@ struct ThinLowerer {
     std::vector<size_t> handler_marks;
     int32_t unwind_off = 0;   // hidden i64 frame slot "__unwind$" (lazy)
     int32_t unwind_tag_off = 0; // GA-LANG-15: hidden i64 frame slot for thrown_type_id (lazy)
+    int32_t unwind_payload_off = 0; // GA-LANG-13 Slice 2: SavedThrownPayload slot (lazy)
     struct PendingPad {
         uint32_t bb; std::vector<size_t> sites; bool repush; int32_t depth;
         std::unordered_set<std::string> byref;
@@ -457,9 +458,8 @@ struct ThinLowerer {
     }
     static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
         if (t && (t->is_slice || t->is_lambda)) return 2;
-        if (is_struct_value_type(t, structs)) {
-            auto it = structs->find(t->struct_name);
-            if (it != structs->end()) return (it->second.size + 7) / 8;
+        if (is_struct_value_type(t, structs) || (t && t->array_len > 0 && !t->is_slice)) {
+            return (value_bytes(t, structs) + 7) / 8;
         }
         return 1;
     }
@@ -476,12 +476,15 @@ struct ThinLowerer {
         return is_struct_value_type(t, ctx.structs);
     }
     bool returns_struct_by_ptr() const {
-        return is_struct_value_type(f.ret.get(), ctx.structs);
+        return is_by_value_aggregate(f.ret.get());
     }
     int32_t struct_size(const Type* t) const {
         if (!is_struct_value_type(t, ctx.structs)) return 0;
         auto it = ctx.structs->find(t->struct_name);
         return it == ctx.structs->end() ? 0 : it->second.size;
+    }
+    int32_t agg_size(const Type* t) const {
+        return is_by_value_aggregate(t) ? value_bytes(t, ctx.structs) : 0;
     }
     // Look up a native binding by name from ctx.natives (mirrors CG::native_named).
     const NativeSig* native_named(const std::string& name) const {
@@ -500,6 +503,22 @@ struct ThinLowerer {
         return off;
     }
     // A slot without a name.
+    int32_t alloc_raw_bytes(int32_t bytes) {
+        int32_t width = (bytes + 7) & ~7;
+        if (width <= 0) width = 8;
+        int64_t acc = int64_t(next_local_off) + int64_t(width);
+        if (acc > MAX_FRAME_SIZE) {
+            fail("stack frame exceeds supported maximum (local/temp allocation overflow)");
+            next_local_off = int32_t(MAX_FRAME_SIZE);
+            return -int32_t(MAX_FRAME_SIZE);
+        }
+        next_local_off = int32_t(acc);
+        return -next_local_off;
+    }
+    bool is_payload_enum_ty(const Type* t) const {
+        return t && is_registered_struct_ty(t) &&
+               ctx.structs->at(t->struct_name).is_payload_enum;
+    }
     int32_t alloc_temp(const Type* t) {
         int32_t width = local_width_bytes(t, ctx.structs);
         // Accumulate in int64 + check against MAX_FRAME_SIZE before assigning
@@ -832,8 +851,8 @@ struct ThinLowerer {
         if (auto* es = ast_as<const ExprStmt*>(&s)) { count_struct_temps_expr(*es->expr, total); return; }
         if (auto* rs = ast_as<const ReturnStmt*>(&s)) {
             if (rs->value && returns_struct_by_ptr()) {
-                if (ast_as<const StructLit*>(rs->value.get()) &&
-                    rs->value->ty && is_registered_struct_ty(rs->value->ty))
+                if ((ast_as<const StructLit*>(rs->value.get()) || ast_as<const ArrayLit*>(rs->value.get())) &&
+                    rs->value->ty && is_by_value_aggregate(rs->value->ty))
                     total += value_bytes(rs->value->ty, ctx.structs);
             }
             if (rs->value) count_struct_temps_expr(*rs->value, total);
@@ -881,7 +900,7 @@ struct ThinLowerer {
         if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_struct_temps_expr(*c->receiver, total);
             for (auto& a : c->args) {
-                if (a->ty && is_registered_struct_ty(a->ty) &&
+                if (a->ty && is_by_value_aggregate(a->ty) &&
                     !ast_as<const Ident*>(a.get()))
                     total += value_bytes(a->ty, ctx.structs);
                 count_struct_temps_expr(*a, total);
@@ -2225,6 +2244,14 @@ struct ThinLowerer {
         }
         return unwind_tag_off;
     }
+    // GA-LANG-13 Slice 2: preserve thrown payload bytes across unwind-pad defers
+    // and throw-site defers. Layout: [0..8) int64_t len, [8..8+MAX) payload bytes.
+    int32_t unwind_payload_slot() {
+        if (unwind_payload_off == 0) {
+            unwind_payload_off = alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+        }
+        return unwind_payload_off;
+    }
     bool scopes_have_sites_from(size_t mark) const {
         for (size_t i = mark; i < cleanup_scopes.size(); ++i)
             if (!cleanup_scopes[i].reached_sites.empty()) return true;
@@ -2557,7 +2584,7 @@ struct ThinLowerer {
         for (size_t i = 0; i < f.params.size(); ++i) {
             const Type* pt = f.params[i].ty.get();
             int wcount = words_for_type(pt, ctx.structs);
-            bool is_struct = is_registered_struct_ty(pt);
+            bool is_struct = is_by_value_aggregate(pt);
             int32_t off = alloc_local(f.params[i].name, pt);
             if (f.is_lambda && i == 0) {
                 lambda_env_off = off;  // #20: record __env's frame slot
@@ -2570,7 +2597,7 @@ struct ThinLowerer {
             ps.name = f.params[i].name; ps.ty = pt; ps.off = off;
             ps.word0 = param_word; ps.nwords = wcount;
             if (is_struct) {
-                int32_t struct_bytes = struct_size(pt);
+                int32_t struct_bytes = agg_size(pt);
                 int32_t byte_pos = 0;
                 for (int w = 0; w < wcount; ++w) {
                     int32_t word_bytes = std::min<int32_t>(8, struct_bytes - byte_pos);
@@ -2662,6 +2689,7 @@ struct ThinLowerer {
             {
                 ThinInstr& ce = emit(ThinOp::CatchEntry, 0, 0, 0, ploc);
                 ce.meta.frame_off = unwind_slot(); ce.meta.field_off = unwind_tag_slot();
+                ce.meta.data_temp_off = unwind_payload_slot();
                 ce.meta.type = &type_i64(); ce.meta.width = 8;
             }
             active_try_depth = p.depth;
@@ -2688,6 +2716,7 @@ struct ThinLowerer {
                 lt.meta.frame_off = unwind_tag_slot(); lt.meta.type = &type_i64(); lt.meta.width = 8;
             }
             ThinInstr& th = emit(ThinOp::Throw, 0, v, tag, ploc);
+            th.meta.frame_off = unwind_payload_slot(); th.meta.len = 0;
             th.meta.type = &type_i64(); th.meta.width = 8;
             set_term_trap(uint8_t(TrapReason::None));
             stmt_gc_temps.clear();
@@ -3186,21 +3215,48 @@ struct ThinLowerer {
 
 // ─────────────── store_value_to_frame (mirrors CG::store_value_to_memory) ───────────────
 void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t dst_off, Loc loc) {
+    if (is_by_value_aggregate(t)) {
+        if (auto* call = ast_as<const CallExpr*>(&value)) {
+            if (is_by_value_aggregate(call->ty) && !call->elided) {
+                lower_call(*call, dst_off, 0, loc);  // write straight through the hidden ptr
+                return;
+            }
+        }
+    }
     if (is_registered_struct_ty(t)) {
         const StructLayout& layout = ctx.structs->at(t->struct_name);
         if (auto* lit = ast_as<const StructLit*>(&value)) {
+            if (layout.is_payload_enum) {
+                // GA-LANG-13: zero entire tagged union so unused payload bytes
+                // are deterministic, write tag at +0, then store payload fields.
+                zero_frame_bytes(dst_off, layout.size, value.loc);
+                const PayloadVariantLayout* vl = layout.find_variant(lit->type_name);
+                if (!vl) {
+                    fail("unknown payload enum variant '" + lit->type_name + "'");
+                    return;
+                }
+                const Type* tag_ty = layout.fields.at("__tag").ty;
+                VReg tv = new_vreg(tag_ty);
+                ThinInstr& ti = emit(ThinOp::ConstInt, tv, 0, 0, value.loc);
+                ti.imm.i = vl->tag; ti.meta.type = tag_ty; ti.meta.width = layout.tag_size;
+                ThinInstr& st = emit(ThinOp::StoreFrame, 0, tv, 0, value.loc);
+                st.meta.frame_off = dst_off; st.meta.type = tag_ty;
+                st.meta.width = layout.tag_size; st.meta.field_off = 1;  // exact width
+                for (const auto& kv : lit->fields) {
+                    const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
+                    if (vf)
+                        store_value_to_frame(*kv.second, vf->ty,
+                                             dst_off + layout.payload_off + vf->rel_offset,
+                                             kv.second->loc);
+                }
+                return;
+            }
             for (const auto& kv : lit->fields) {
                 auto fit = layout.fields.find(kv.first);
                 if (fit != layout.fields.end())
                     store_value_to_frame(*kv.second, fit->second.ty, dst_off + fit->second.offset, kv.second->loc);
             }
             return;
-        }
-        if (auto* call = ast_as<const CallExpr*>(&value)) {
-            if (is_registered_struct_ty(call->ty) && !call->elided) {
-                lower_call(*call, dst_off, 0, loc);  // write straight through the hidden ptr
-                return;
-            }
         }
     }
     if (t && t->array_len > 0) {
@@ -4785,15 +4841,15 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // fall through to the dedicated lowering below
         // ---- simple (non-compound) assignment ----
         if (!a->compound) {
-            // struct-local/global REASSIGNMENT (`s = mk()` where mk returns a struct)
+            // aggregate-local/global REASSIGNMENT (`x = mk()` where mk returns a struct or fixed array)
             if (auto* call = ast_as<const CallExpr*>(a->value.get())) {
                 const Type* ct = call->ty;
-                if (is_struct_value_type(ct, ctx.structs)) {
+                if (is_by_value_aggregate(ct)) {
                     if (auto* id = ast_as<Ident*>(a->target.get())) {
                         auto it = locals.find(id->name);
                         if (it != locals.end()) {
                             LoweredValue v = lower_call(*call, it->second, 0, loc);
-                            return v;  // the call wrote through the hidden ptr; value is the struct (aggregate)
+                            return v;  // the call wrote through the hidden ptr; value is the aggregate
                         }
                         int32_t goff = 0; const Type* gty = nullptr;
                         if (resolve_global(id->name, goff, gty)) {
@@ -4801,7 +4857,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
                             // (RC30: pooled; a discarding statement releases it)
                             int32_t temp_off = acquire_value_temp(ct);
                             lower_call(*call, temp_off, 0, loc);
-                            copy_frame_global(goff, temp_off, struct_size(ct), loc);
+                            copy_frame_global(goff, temp_off, agg_size(ct), loc);
                             // R1: the expression's value is the FRAME temp that
                             // holds it. `goff` is a globals-block offset; as an
                             // Aggregate frame_off it addressed [x29 + goff]
@@ -5239,15 +5295,11 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_call");
     if (c.tc_lowered) fail("internal: typed-container call reached lowering unresolved");
     const Type* ret_ty = c.ty;
-    bool ret_struct = ret_ty && is_registered_struct_ty(ret_ty);
+    bool ret_struct = ret_ty && is_by_value_aggregate(ret_ty);
     // F50 / K1: a lambda result is a 2-word {slot, env} pair exactly like a
     // slice {ptr, len} (both emitters return it in x0:x1 / rax:rdx), so it
     // takes the pair path: two consecutive vregs, homed into a 16-byte temp.
     bool ret_slice = ret_ty && (ret_ty->is_slice || ret_ty->is_lambda);
-    if (ret_ty && ret_ty->array_len > 0) {
-        fail("fixed-array return values are not supported");
-        return { LoweredValue::Scalar, 0, 0, ret_ty };
-    }
 
     // Build the operand plan (receiver first, then args), word-indexed.
     struct Operand { const Expr* e; const Type* ty; int32_t slot0; int words; bool is_struct; bool is_float; };
@@ -5256,7 +5308,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     auto add_operand = [&](const Expr* oe) {
         const Type* t = oe->ty;
         int w = words_for_type(t, ctx.structs);
-        bool is_struct = is_registered_struct_ty(t);
+        bool is_struct = is_by_value_aggregate(t);
         bool is_float = t && t->is_float() && !is_struct;
         ops.push_back({oe, t, next_slot, w, is_struct, is_float});
         next_slot += w;
@@ -5421,7 +5473,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 auto it = locals.find(id->name);
                 if (it != locals.end()) {
                     int32_t src = it->second;
-                    const int32_t n = struct_size(op.ty);
+                    const int32_t n = agg_size(op.ty);
                     if (n > 0 && (ranges_overlap(later, src, int64_t(src) + n) ||
                                   (!later_calls.empty() && later_calls[op_i] && local_view_exposed(id->name)))) {
                         int32_t temp_off = acquire_value_temp(op.ty);
@@ -5447,7 +5499,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 if (resolve_global(id->name, goff, gty)) {
                     // copy global -> temp, use temp as the source
                     int32_t temp_off = acquire_value_temp(op.ty);  // RC30
-                    copy_global_frame(temp_off, goff, struct_size(op.ty), op.e->loc);
+                    copy_global_frame(temp_off, goff, agg_size(op.ty), op.e->loc);
                     arg_value_temps.push_back(temp_off);
                     if (ctx.use_gc_env) {
                         // R2-3: clear the pooled copy's GC words right after the call
@@ -5467,6 +5519,17 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
                 in.arg_frame_offs.push_back(temp_off);
                 in.arg_types.push_back(op.ty);
                 arg_value_temps.push_back(temp_off);
+                continue;
+            }
+            if (auto* al = ast_as<const ArrayLit*>(op.e)) {
+                int32_t temp_off = acquire_value_temp(op.ty);  // RC30
+                store_value_to_frame(*al, op.ty, temp_off, op.e->loc);
+                in.args.push_back(0);
+                in.arg_frame_offs.push_back(temp_off);
+                in.arg_types.push_back(op.ty);
+                arg_value_temps.push_back(temp_off);
+                if (ctx.use_gc_env)
+                    collect_gc_ref_offsets(op.ty, temp_off, ctx.structs, copy_gc_words);
                 continue;
             }
             if (auto* call = ast_as<const CallExpr*>(op.e)) {
@@ -5491,13 +5554,6 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
             in.arg_types.push_back(op.ty);
             arg_value_temps.push_back(sv.frame_off);  // released only if a pooled temp
         } else {
-            if (op.ty && op.ty->array_len > 0) {
-                // The call ABI has no by-value fixed-array form (the callee's
-                // param spill takes ONE word): passing one used to hand the
-                // callee an 8-byte scalar load of the array (or garbage).
-                fail("fixed-array by-value call arguments are not supported");
-                return { LoweredValue::Scalar, 0, 0, ret_ty };
-            }
             LoweredValue av = lower_expr(*op.e);
             if (needs_root_snapshot(av, later))
                 snaps.push_back({in.args.size(), snapshot_store(av, op.e->loc), av.ty, av.kind == LoweredValue::Slice});
@@ -5541,7 +5597,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     VReg keyed_dest_vreg = 0;
     if (ret_struct && ctx.keyed_dispatch && !c.is_native && !c.cross_module_unresolved &&
         !in.args.empty() && !in.arg_frame_offs.empty()) {
-        const int32_t n = struct_size(ret_ty);
+        const int32_t n = agg_size(ret_ty);
         if (dest_is_private_temp) {
             zero_frame_bytes(hidden_dest_off, n, loc);  // our own fresh temp: no alias
         } else {
@@ -5635,7 +5691,7 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     for (int32_t go : copy_gc_words) emit_zero_gc_slot(go, loc);
     if (keyed_tmp != 0) {
         // TC64: hand the (possibly still zero) result to the real destination.
-        const int32_t n = struct_size(ret_ty);
+        const int32_t n = agg_size(ret_ty);
         if (keyed_dest_vreg != 0) copy_frame_vptr(keyed_dest_vreg, keyed_tmp, n, loc);
         else                      copy_frame_frame(keyed_dest_off, keyed_tmp, n, loc);
         release_value_temp(keyed_tmp);
@@ -5838,7 +5894,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         if (auto* call = ast_as<const CallExpr*>(ls->init.get())) {
             const Type* ct = call->ty;
-            if (is_registered_struct_ty(ct) && !call->elided) {
+            if (is_by_value_aggregate(ct) && !call->elided) {
                 int32_t off = reserve(ct);
                 lower_call(*call, off, 0, loc);  // written through the hidden ptr
                 bind(off, ct);
@@ -6008,13 +6064,13 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 if (auto* id = ast_as<const Ident*>(rs->value.get())) {
                     auto lit = locals.find(id->name);
                     if (lit != locals.end()) {
-                        copy_frame_vptr(hptr, lit->second, struct_size(f.ret.get()), loc);
+                        copy_frame_vptr(hptr, lit->second, agg_size(f.ret.get()), loc);
                     } else {
                         int32_t goff = 0; const Type* gty = nullptr;
                         if (resolve_global(id->name, goff, gty))
-                            copy_global_vptr(hptr, goff, struct_size(f.ret.get()), loc);
+                            copy_global_vptr(hptr, goff, agg_size(f.ret.get()), loc);
                         else {
-                            fail("struct return of an unresolved identifier");
+                            fail("aggregate return of an unresolved identifier");
                             return;
                         }
                     }
@@ -6023,19 +6079,24 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 } else if (auto* sl = ast_as<const StructLit*>(rs->value.get())) {
                     int32_t temp_off = acquire_value_temp(f.ret.get());  // RC30
                     store_value_to_frame(*sl, f.ret.get(), temp_off, loc);
-                    copy_frame_vptr(hptr, temp_off, struct_size(f.ret.get()), loc);
+                    copy_frame_vptr(hptr, temp_off, agg_size(f.ret.get()), loc);
+                    release_value_temp(temp_off);
+                } else if (auto* al = ast_as<const ArrayLit*>(rs->value.get())) {
+                    int32_t temp_off = acquire_value_temp(f.ret.get());  // RC30
+                    store_value_to_frame(*al, f.ret.get(), temp_off, loc);
+                    copy_frame_vptr(hptr, temp_off, agg_size(f.ret.get()), loc);
                     release_value_temp(temp_off);
                 } else {
-                    // K3: any other struct-valued expression (a field, an
+                    // K3: any other aggregate-valued expression (a field, an
                     // element, a ternary, a same-type cast) — copy its full
                     // value through the hidden pointer. Previously nothing was
                     // written and the caller read its uninitialized temp.
                     LoweredValue v = lower_expr(*rs->value);
                     if (!agg_ok(v)) {
-                        fail("struct return value shape is not supported");
+                        fail("aggregate return value shape is not supported");
                         return;
                     }
-                    copy_frame_vptr(hptr, v.frame_off, struct_size(f.ret.get()), loc);
+                    copy_frame_vptr(hptr, v.frame_off, agg_size(f.ret.get()), loc);
                     release_value_temp(v.frame_off);  // RC30: copied out
                 }
             }
@@ -6643,8 +6704,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // the wildcard/default.
         bool has_struct_pat = false;
         for (auto& arm : ms->arms) if (arm.has_struct_pat) { has_struct_pat = true; break; }
-        if (has_struct_pat) {
-            // ---- struct-destructure match ----
+        const bool is_payload_match = ms->subject && ms->subject->ty &&
+            is_registered_struct_ty(ms->subject->ty) &&
+            ctx.structs->at(ms->subject->ty->struct_name).is_payload_enum;
+        if (has_struct_pat || is_payload_match) {
+            // ---- struct-destructure / payload-enum match ----
             // The subject must be a local struct variable (mirrors the
             // tree-walker's requirement). Get its frame offset + type.
             int32_t subj_off = 0; const Type* subj_ty = nullptr;
@@ -6666,23 +6730,56 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 return;
             }
             const StructLayout& layout = ctx.structs->at(subj_ty->struct_name);
+            auto resolve_pat_field = [&](const MatchArm& arm, const std::string& fname,
+                                         const Type*& out_ty, int32_t& out_off) -> bool {
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(arm.struct_pat.struct_name);
+                    if (!vl) return false;
+                    const PayloadVariantFieldLayout* vf = vl->find_field(fname);
+                    if (!vf) return false;
+                    out_ty = vf->ty;
+                    out_off = subj_off + layout.payload_off + vf->rel_offset;
+                    return true;
+                }
+                auto fit = layout.fields.find(fname);
+                if (fit == layout.fields.end()) return false;
+                out_ty = fit->second.ty;
+                out_off = subj_off + fit->second.offset;
+                return true;
+            };
             std::vector<uint32_t> arm_labels;
             for (size_t i = 0; i < ms->arms.size(); ++i) arm_labels.push_back(new_block());
             uint32_t end_label = new_block();
             int wildcard_idx = -1;
-            // For each arm: compare literal-matched fields + eval guard.
+            // For each arm: compare tag (payload enum) + literal-matched fields + eval guard.
             for (size_t i = 0; i < ms->arms.size(); ++i) {
                 if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
                 if (!ms->arms[i].has_struct_pat) continue;  // mixed not supported in v1
                 uint32_t arm_bb = arm_labels[i];
                 uint32_t next_arm = new_block();  // fail -> next arm's check
                 bool matched = true;  // tracks whether any compare was emitted
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(ms->arms[i].struct_pat.struct_name);
+                    if (!vl) { fail("unknown payload enum variant in match"); return; }
+                    const Type* tag_ty = layout.fields.at("__tag").ty;
+                    LoweredValue tv = load_scalar_local(subj_off, tag_ty, loc);
+                    VReg want_tag = new_vreg(tag_ty);
+                    ThinInstr& wt = emit(ThinOp::ConstInt, want_tag, 0, 0, loc);
+                    wt.imm.i = vl->tag; wt.meta.type = tag_ty; wt.meta.width = layout.tag_size;
+                    VReg tbool = new_vreg(&type_bool());
+                    ThinInstr& tc = emit(ThinOp::Cmp, tbool, tv.vreg, want_tag, loc);
+                    tc.meta.cmp = 0;  // Eq
+                    tc.meta.type = tag_ty; tc.meta.width = layout.tag_size;
+                    tc.meta.is_unsigned = (tag_ty && tag_ty->is_uint()) ? 1 : 0;
+                    uint32_t tag_ok_bb = new_block();
+                    set_term_branch(tbool, tag_ok_bb, next_arm);
+                    enter_block(tag_ok_bb);
+                }
                 for (auto& spf : ms->arms[i].struct_pat.fields) {
                     if (!spf.literal) continue;  // capture-only, no comparison
-                    auto fit = layout.fields.find(spf.name);
-                    if (fit == layout.fields.end()) continue;
-                    const Type* ft = fit->second.ty;
-                    int32_t field_off = subj_off + fit->second.offset;
+                    const Type* ft = nullptr;
+                    int32_t field_off = 0;
+                    if (!resolve_pat_field(ms->arms[i], spf.name, ft, field_off)) continue;
                     // load the subject's field value
                     LoweredValue fv = load_scalar_local(field_off, ft, loc);
                     // load the literal pattern value
@@ -6708,10 +6805,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     auto saved_types = local_types;
                     for (auto& spf : ms->arms[i].struct_pat.fields) {
                         if (spf.literal) continue;  // capture-only
-                        auto fit = layout.fields.find(spf.name);
-                        if (fit == layout.fields.end()) continue;
-                        bind_struct_capture(spf.name, fit->second.ty,
-                                            subj_off + fit->second.offset, loc);
+                        const Type* ft = nullptr;
+                        int32_t field_off = 0;
+                        if (!resolve_pat_field(ms->arms[i], spf.name, ft, field_off)) continue;
+                        bind_struct_capture(spf.name, ft, field_off, loc);
                     }
                     LoweredValue gv = lower_expr(*ms->arms[i].guard);
                     VReg zero = new_vreg(gv.ty ? gv.ty : &type_bool());
@@ -6748,10 +6845,10 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 if (ms->arms[i].has_struct_pat) {
                     for (auto& spf : ms->arms[i].struct_pat.fields) {
                         if (spf.literal) continue;  // capture-only
-                        auto fit = layout.fields.find(spf.name);
-                        if (fit == layout.fields.end()) continue;
-                        bind_struct_capture(spf.name, fit->second.ty,
-                                            subj_off + fit->second.offset, loc);
+                        const Type* ft = nullptr;
+                        int32_t field_off = 0;
+                        if (!resolve_pat_field(ms->arms[i], spf.name, ft, field_off)) continue;
+                        bind_struct_capture(spf.name, ft, field_off, loc);
                     }
                 }
                 loops.push_back({0, end_label, true, cleanup_scopes.size(), active_try_depth});  // break-only
@@ -6862,7 +6959,16 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             return;
         }
         bool any_filtered = false;
-        for (const auto& cc : tc->catches) if (cc.type) { any_filtered = true; break; }
+        bool has_catch_all = false;
+        bool any_payload_catch = false;
+        for (const auto& cc : tc->catches) {
+            if (!cc.type) has_catch_all = true;
+            else {
+                any_filtered = true;
+                if (is_payload_enum_ty(cc.type.get())) any_payload_catch = true;
+            }
+        }
+        const bool need_payload_slot = any_payload_catch || (any_filtered && !has_catch_all);
         uint32_t catch_bb = new_block();   // pre-allocate the catch target
         uint32_t end_bb   = new_block();   // pre-allocate the continuation
         // Bind the catch value i64 slot up front (the CatchEntry op loads
@@ -6870,6 +6976,8 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         // outer variable stays untouched in the try body and after the statement.
         int32_t catch_off = alloc_temp(&type_i64());
         int32_t tag_off = any_filtered ? alloc_temp(&type_i64()) : 0;
+        int32_t payload_off = need_payload_slot
+            ? alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES) : 0;
         // TryCatch: inline setjmp. meta.slot = catch block id; meta.frame_off =
         // the catch value slot (carried for the CatchEntry op's reference).
         ThinInstr& tcop = emit(ThinOp::TryCatch, 0, 0, 0, loc);
@@ -6896,6 +7004,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         ThinInstr& centry = emit(ThinOp::CatchEntry, 0, 0, 0, loc);
         centry.meta.frame_off = catch_off;
         centry.meta.field_off = tag_off;
+        centry.meta.data_temp_off = payload_off;
         centry.meta.type = &type_i64(); centry.meta.width = 8;
         if (tc->catches.size() == 1 && !tc->catches[0].type) {
             const auto& cc = tc->catches[0];
@@ -6908,7 +7017,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             local_types = std::move(saved_types);
             if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
         } else {
-            bool has_catch_all = false;
+            bool emitted_catch_all = false;
             for (const auto& cc : tc->catches) {
                 if (!cc.type) {
                     auto saved_locals = locals;
@@ -6919,11 +7028,22 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     locals = std::move(saved_locals);
                     local_types = std::move(saved_types);
                     if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
-                    has_catch_all = true;
+                    emitted_catch_all = true;
                     break;
                 }
                 const Type* et = cc.type.get();
-                const int64_t want_tag = enum_error_tag(et->enum_name);
+                const bool is_payload = is_payload_enum_ty(et);
+                const std::string& en = is_payload ? et->struct_name : et->enum_name;
+                const int64_t want_tag = enum_error_tag(en);
+                int32_t want_len = 0;
+                if (is_payload) {
+                    const StructLayout& layout = ctx.structs->at(et->struct_name);
+                    if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                        fail("payload enum '" + en + "' exceeds maximum thrown payload size");
+                        return;
+                    }
+                    want_len = layout.size;
+                }
                 uint32_t body_bb = new_block();
                 uint32_t next_bb = new_block();
                 VReg tag_v = new_vreg(&type_i64());
@@ -6941,10 +7061,34 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     ThinInstr& cmp = emit(ThinOp::Cmp, cond, tag_v, want_v, loc);
                     cmp.meta.cmp = 0; /* Eq */ cmp.meta.type = &type_i64(); cmp.meta.width = 8;
                 }
-                set_term_branch(cond, body_bb, next_bb);
+                if (payload_off != 0) {
+                    uint32_t len_check_bb = new_block();
+                    set_term_branch(cond, len_check_bb, next_bb);
+                    enter_block(len_check_bb);
+                    VReg plen_v = new_vreg(&type_i64());
+                    {
+                        ThinInstr& lp = emit(ThinOp::LoadFrame, plen_v, 0, 0, loc);
+                        lp.meta.frame_off = payload_off; lp.meta.type = &type_i64(); lp.meta.width = 8;
+                    }
+                    VReg wlen_v = new_vreg(&type_i64());
+                    {
+                        ThinInstr& wl = emit(ThinOp::ConstInt, wlen_v, 0, 0, loc);
+                        wl.imm.i = want_len; wl.meta.type = &type_i64(); wl.meta.width = 8;
+                    }
+                    VReg lcond = new_vreg(&type_bool());
+                    {
+                        ThinInstr& lcmp = emit(ThinOp::Cmp, lcond, plen_v, wlen_v, loc);
+                        lcmp.meta.cmp = 0; /* Eq */ lcmp.meta.type = &type_i64(); lcmp.meta.width = 8;
+                    }
+                    set_term_branch(lcond, body_bb, next_bb);
+                } else {
+                    set_term_branch(cond, body_bb, next_bb);
+                }
                 enter_block(body_bb);
                 int32_t var_off = alloc_temp(et);
-                {
+                if (is_payload) {
+                    copy_frame_frame(var_off, payload_off + 8, want_len, loc);
+                } else {
                     VReg val_v = new_vreg(&type_i64());
                     ThinInstr& lv = emit(ThinOp::LoadFrame, val_v, 0, 0, loc);
                     lv.meta.frame_off = catch_off; lv.meta.type = &type_i64(); lv.meta.width = 8;
@@ -6964,9 +7108,9 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                 if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
                 enter_block(next_bb);
             }
-            if (!has_catch_all) {
+            if (!emitted_catch_all) {
                 // No clause matched: run enclosing defers, then re-throw with
-                // the original (value, tag).
+                // the original (value, tag, payload).
                 const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
                 if (scopes_have_sites_from(mark)) emit_cleanups_to(mark, loc);
                 VReg val_v = new_vreg(&type_i64());
@@ -6980,6 +7124,7 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
                     lt.meta.frame_off = tag_off; lt.meta.type = &type_i64(); lt.meta.width = 8;
                 }
                 ThinInstr& rth = emit(ThinOp::Throw, 0, val_v, tag_v, loc);
+                rth.meta.frame_off = payload_off; rth.meta.len = 0;
                 rth.meta.type = &type_i64(); rth.meta.width = 8;
                 set_term_trap(uint8_t(TrapReason::None));
             }
@@ -7003,6 +7148,65 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
             non_serializable_reason =
                 "throw requires a context register (use_context_reg); "
                 "falling back to tree-walker";
+            return;
+        }
+        // GA-LANG-13 Slice 2: throwing a POD payload enum by value.
+        if (th->value && th->value->ty && is_payload_enum_ty(th->value->ty)) {
+            const Type* vt = th->value->ty;
+            const StructLayout& layout = ctx.structs->at(vt->struct_name);
+            if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                fail("payload enum '" + vt->struct_name + "' exceeds maximum thrown payload size");
+                return;
+            }
+            int32_t src_off = 0; const Type* src_ty = nullptr;
+            if (!local_value_offset(*th->value, src_off, src_ty)) {
+                LoweredValue sv = lower_expr(*th->value);
+                if (non_serializable) return;
+                if (!agg_ok(sv)) {
+                    fail("thrown payload enum expression has no aggregate lowering");
+                    return;
+                }
+                src_off = sv.frame_off;
+            }
+            // Expose the variant discriminant as thrown_value (matches scalar typed enums).
+            const Type* tag_ty = layout.fields.at("__tag").ty;
+            LoweredValue tv = load_scalar_local(src_off, tag_ty, loc);
+            VReg val = tv.vreg;
+            if (tag_ty && tag_ty->prim != Prim::I64) {
+                VReg ext = new_vreg(&type_i64());
+                ThinInstr& cv = emit(ThinOp::Cast, ext, val, 0, loc);
+                cv.meta.type = &type_i64(); cv.meta.width = 8;
+                cv.meta.is_unsigned = tag_ty->is_uint() ? 1 : 0;
+                val = ext;
+            }
+            int64_t err_tag = enum_error_tag(vt->struct_name);
+            int32_t th_off = src_off;
+            int32_t th_len = layout.size;
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                int32_t snap = unwind_payload_slot();
+                VReg len_v = new_vreg(&type_i64());
+                ThinInstr& lc = emit(ThinOp::ConstInt, len_v, 0, 0, loc);
+                lc.imm.i = layout.size; lc.meta.type = &type_i64(); lc.meta.width = 8;
+                ThinInstr& sl = emit(ThinOp::StoreFrame, 0, len_v, 0, loc);
+                sl.meta.frame_off = snap; sl.meta.type = &type_i64(); sl.meta.width = 8;
+                copy_frame_frame(snap + 8, src_off, layout.size, loc);
+                emit_unwind_frame(ThinOp::StoreFrame, 0, val, loc);
+                emit_cleanups_to(mark, loc);
+                val = new_vreg(&type_i64());
+                emit_unwind_frame(ThinOp::LoadFrame, val, 0, loc);
+                th_off = snap;
+                th_len = 0; // dynamic snapshot
+            }
+            VReg tag_v = new_vreg(&type_i64());
+            ThinInstr& tc_i = emit(ThinOp::ConstInt, tag_v, 0, 0, loc);
+            tc_i.imm.i = err_tag; tc_i.meta.type = &type_i64(); tc_i.meta.width = 8;
+            ThinInstr& top = emit(ThinOp::Throw, 0, val, tag_v, loc);
+            top.meta.frame_off = th_off;
+            top.meta.len = th_len;
+            top.meta.type = &type_i64(); top.meta.width = 8;
+            set_term_trap(uint8_t(TrapReason::None));
+            new_and_enter();
             return;
         }
         LoweredValue v = th->value ? lower_expr(*th->value) : LoweredValue{LoweredValue::Scalar, 0, 0, &type_i64()};

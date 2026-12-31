@@ -107,6 +107,8 @@ struct ContextSwitchState {
     TrapReason last_trap;
     int64_t thrown_value;
     int64_t thrown_type_id;
+    int32_t thrown_payload_len;
+    alignas(8) uint8_t thrown_payload[context_t::MAX_THROWN_PAYLOAD_BYTES];
     gc::GcFrameRecord* gc_frame_head;
     bool    has_checkpoint;
     jmp_buf checkpoint;
@@ -123,6 +125,11 @@ struct ContextSwitchState {
         last_trap      = ctx->last_trap;
         thrown_value   = ctx->thrown_value;
         thrown_type_id = ctx->thrown_type_id;
+        int32_t pl = ctx->thrown_payload_len;
+        if (pl < 0) pl = 0;
+        if (pl > context_t::MAX_THROWN_PAYLOAD_BYTES) pl = context_t::MAX_THROWN_PAYLOAD_BYTES;
+        thrown_payload_len = pl;
+        if (pl > 0) std::memcpy(thrown_payload, ctx->thrown_payload, size_t(pl));
         gc_frame_head  = ctx->gc_frame_head;
         has_checkpoint = ctx->has_checkpoint;
         std::memcpy(checkpoint, ctx->checkpoint, sizeof(jmp_buf));
@@ -144,6 +151,9 @@ struct ContextSwitchState {
         ctx->last_trap      = last_trap;
         ctx->thrown_value   = thrown_value;
         ctx->thrown_type_id = thrown_type_id;
+        if (thrown_payload_len > 0)
+            std::memcpy(ctx->thrown_payload, thrown_payload, size_t(thrown_payload_len));
+        ctx->thrown_payload_len = thrown_payload_len;
         ctx->gc_frame_head  = gc_frame_head;
         ctx->has_checkpoint = has_checkpoint;
         std::memcpy(ctx->checkpoint, checkpoint, sizeof(jmp_buf));

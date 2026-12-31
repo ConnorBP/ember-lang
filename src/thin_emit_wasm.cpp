@@ -73,13 +73,14 @@ int norm_key(const Type* t) {
 // same value class), the same result shape, and not a lambda body. This is the interpreter's signature rule (thin_interp.cpp,
 // call_words_match / call_rets_match); a handle whose target is outside the set traps BadCallTarget.
 bool is_struct_value_type(const Type* t) { return t && !t->is_slice && !t->is_lambda && t->array_len == 0 && t->prim == Prim::Void && !t->struct_name.empty(); }
+bool is_by_value_agg_type(const Type* t) { return is_struct_value_type(t) || (t && t->array_len > 0 && !t->is_slice && !t->is_lambda); }
 bool indirect_matches(const ThinInstr& in, const ThinFunction& callee) {
     const Type* rt = in.ret_type;
-    const bool ret_struct = is_struct_value_type(rt);
+    const bool ret_struct = is_by_value_agg_type(rt);
     if (ret_struct != callee.frame.returns_struct_by_ptr) return false;
     // a lambda body takes its environment first: only a lambda value reaches it
     for (const auto& p : callee.frame.params) { if (!p.ty) continue; if (p.name == "__env") return false; break; }
-    if (ret_struct) { if (!is_struct_value_type(callee.ret_type) || callee.ret_type->struct_name != rt->struct_name) return false; }
+    if (ret_struct) { if (!is_by_value_agg_type(callee.ret_type) || !rt->same(*callee.ret_type)) return false; }
     else if (rt && rt->is_slice) { if (!callee.ret_type || !callee.ret_type->is_slice || !rt->same(*callee.ret_type)) return false; }
     else {
         const Type* ct = callee.ret_type;
@@ -99,7 +100,7 @@ bool indirect_matches(const ThinInstr& in, const ThinFunction& callee) {
             a += 2; continue;
         }
         if (is_aggregate(p.ty)) {
-            if (!(in.args[a] == 0 && afo != -1) || !is_struct_value_type(p.ty) || !at || at->struct_name != p.ty->struct_name) return false;
+            if (!(in.args[a] == 0 && afo != -1) || !is_by_value_agg_type(p.ty) || !at || !at->same(*p.ty)) return false;
             ++a; continue;
         }
         if ((in.args[a] == 0 && afo != -1) || (at && is_aggregate(at))) return false;
@@ -1140,7 +1141,7 @@ bool FnEmit::analyse_imp() {
         if (p.ty->is_lambda) { refuse(0, "lambda", "parameter '" + p.name + "' is a lambda"); return false; }
         if (p.ty->is_slice) { addp(C_I64, p.off, &type_i64(), 0); addp(C_I64, p.off + 8, &type_i64(), 0); continue; }
         if (is_aggregate(p.ty)) {
-            const size_t sz = p.ty->array_len > 0 ? 0 : global_value_bytes(p.ty, M.ctx.structs);
+            const size_t sz = global_value_bytes(p.ty, M.ctx.structs);
             if (sz == 0) { refuse(0, "aggregate_param", "parameter '" + p.name + "' has the aggregate type " + p.ty->to_string()); return false; }
             addp(C_I64, p.off, &type_i64(), uint32_t(sz)); continue;   // passed as the address of the caller's bytes
         }

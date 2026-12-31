@@ -2409,6 +2409,19 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 if (in.meta.field_off != 0) {
                     ic.frame.store64(in.meta.field_off, ic.ectx->thrown_type_id);
                 }
+                if (in.meta.data_temp_off != 0) {
+                    ic.frame.check_slot(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+                    int32_t pl = ic.ectx->thrown_payload_len;
+                    if (uint32_t(pl) > uint32_t(context_t::MAX_THROWN_PAYLOAD_BYTES)) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                            "corrupt thrown payload length at catch entry");
+                    }
+                    ic.frame.store64(in.meta.data_temp_off, int64_t(pl));
+                    if (pl > 0) {
+                        std::memcpy(ic.frame.addr(in.meta.data_temp_off + 8),
+                                    ic.ectx->thrown_payload, size_t(pl));
+                    }
+                }
                 break;
             }
             case ThinOp::IntOverflowCheck: {
@@ -2446,6 +2459,30 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 int64_t tag = (in.src2 != 0) ? ic.read_int_vreg(in.src2) : 0;
                 ic.ectx->thrown_value = tv;
                 ic.ectx->thrown_type_id = tag;
+                if (in.meta.frame_off != 0 && in.meta.len > 0) {
+                    if (in.meta.len > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                            "throw payload exceeds MAX_THROWN_PAYLOAD_BYTES");
+                    }
+                    ic.frame.check_slot(in.meta.frame_off, in.meta.len);
+                    ic.ectx->thrown_payload_len = in.meta.len;
+                    std::memcpy(ic.ectx->thrown_payload,
+                                ic.frame.addr(in.meta.frame_off), size_t(in.meta.len));
+                } else if (in.meta.frame_off != 0 && in.meta.len == 0) {
+                    ic.frame.check_slot(in.meta.frame_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+                    int64_t pl = ic.frame.load64(in.meta.frame_off);
+                    if (uint64_t(pl) > uint64_t(context_t::MAX_THROWN_PAYLOAD_BYTES)) {
+                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                            "corrupt saved thrown payload length at rethrow");
+                    }
+                    ic.ectx->thrown_payload_len = int32_t(pl);
+                    if (pl > 0) {
+                        std::memcpy(ic.ectx->thrown_payload,
+                                    ic.frame.addr(in.meta.frame_off + 8), size_t(pl));
+                    }
+                } else {
+                    ic.ectx->thrown_payload_len = 0;
+                }
                 if (ic.ectx->catch_depth == 0 || ic.catch_stack.empty()) {
                     // no handler: trap (unhandled throw -> host checkpoint)
                     EMBER_INTERP_TRAP_THROW(TrapReason::UnhandledThrow,

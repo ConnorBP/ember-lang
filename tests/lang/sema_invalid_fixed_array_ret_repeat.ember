@@ -1,0 +1,9 @@
+// expect-error: repeat literal
+// GA-LANG-10 Slice B: repeat literals remain restricted in return position.
+fn mk() -> i64[4] {
+    return [0; 4];
+}
+fn main() -> i64 {
+    let a = mk();
+    return a[0];
+}

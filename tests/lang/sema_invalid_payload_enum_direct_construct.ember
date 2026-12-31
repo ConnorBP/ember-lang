@@ -1,0 +1,11 @@
+// expect: SEMA ERROR
+// GA-LANG-13: constructing a payload enum by its bare name is rejected.
+enum Shape {
+    Circle { r: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let s: Shape = Shape { __tag: 0 };
+    return 0;
+}

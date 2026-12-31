@@ -1,0 +1,11 @@
+// expect: SEMA ERROR
+// GA-LANG-13: casting payload enum to integer is rejected.
+enum Shape {
+    Circle { r: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let s: Shape = Shape::Empty;
+    return s as i64;
+}

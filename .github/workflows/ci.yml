@@ -139,10 +139,9 @@ jobs:
   # smtg_setup_platform_toolset failed under the runner's MinGW, while local
   # MinGW builds of ember_gain work (examples/vst3_wrapper/CMakeLists.txt has
   # MinGW shims). This job builds the plug-in and runs its ctests. The steps were
-  # continue-on-error, which hid a red step: 2026-12-24 the build was fine and
-  # vst3_abi_validator was "Not Run" (the SDK's validator is not built here) while
-  # the step still showed green. They count now; vst3_abi_validator and the 30 s
-  # soak are named in tools/ci/ci_coverage_exceptions.txt.
+  # continue-on-error, which hid a red step on 2026-12-24; they count now.
+  # vst3_abi_validator_test is self-contained (uses vst3_abi.hpp + LoadLibraryA)
+  # and runs here; only the 30 s soak is named in tools/ci/ci_coverage_exceptions.txt.
   vst3-windows:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -167,12 +166,12 @@ jobs:
             -DCMAKE_MAKE_PROGRAM=ninja \
             -DEMBER_BUILD_VST3=ON \
             -B build_vst3
-          cmake --build build_vst3 -j 8 --target ember_gain ember_vst3_processor vst3_stress_tests
+          cmake --build build_vst3 -j 8 --target ember_gain ember_vst3_processor vst3_stress_tests vst3_abi_validator_test
       - name: VST3 ctests
         shell: msys2 {0}
         run: |
           cd build_vst3
-          ctest -R '^vst3_' -E '^vst3_abi_validator$' -LE soak --timeout 120 --output-on-failure
+          ctest -R '^vst3_' -LE soak --timeout 120 --output-on-failure
 
   # ---- Apple Silicon: the AArch64 backend (the default backend on macOS) ----
   macos-arm64:

@@ -175,3 +175,55 @@ Not yet supported:
 - ❌ Multiple plugins per library (one plugin per .vst3)
 - ❌ Sidechain buses (planned)
 - ❌ Note expression (planned)
+
+## Release Distribution & Code Signing
+
+### Self-contained build and bundle layout
+
+`examples/vst3_wrapper/CMakeLists.txt` builds `ember_gain.vst3` with no external SDK dependency using the MIT-compatible COM ABI in `examples/vst3_wrapper/vst3_abi.hpp`. Pass `-DEMBER_VST3_SDK_DIR=<path>` only when explicitly building against an external Steinberg VST3 SDK.
+
+Bundle binary directories follow the VST3 specification per target platform:
+- Linux x86_64: `VST3/ember_gain.vst3/Contents/x86_64-linux/ember_gain.so`
+- Linux ARM64: `VST3/ember_gain.vst3/Contents/aarch64-linux/ember_gain.so`
+- Windows x86_64: `VST3/ember_gain.vst3/Contents/x86_64-win/ember_gain.vst3`
+- Windows ARM64: `VST3/ember_gain.vst3/Contents/arm64-win/ember_gain.vst3`
+- macOS: `VST3/ember_gain.vst3/Contents/MacOS/ember_gain`
+
+`tools/package_release.sh` automatically copies any `VST3/*.vst3` bundles present in `--build-dir` into the release archive under `VST3/`.
+
+In `.github/workflows/release.yml`:
+- **Linux x86_64** builds with `-DEMBER_BUILD_VST3=ON -DEMBER_BUILD_FILTER_PLUGIN=OFF -DEMBER_BUILD_MUSIC_PLUGIN=OFF` (no extra X11 dependency), runs `ctest -R '^vst3_' -LE soak`, and packages `VST3/ember_gain.vst3`.
+- **Windows x86_64** and **macOS ARM64** remain `-DEMBER_BUILD_VST3=OFF` in release builds until verified and signed with the steps below.
+
+### Remaining signing & notarization steps
+
+#### macOS (Developer ID + hardened runtime + notarization)
+
+1. Add a `Contents/Info.plist` for `ember_gain.vst3` (similar to `examples/filter_plugin/Info.plist.in`) and verify `-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0`.
+2. Provision Apple signing secrets in repository CI secrets:
+   - Developer ID Application certificate (`.p12`) and password
+   - Apple Team ID and notarization credentials (App Store Connect API key `.p8` / key ID / issuer ID, or app-specific password)
+3. Sign with hardened runtime and the checked-in JIT entitlement template (`examples/vst3_wrapper/entitlements.mac.plist`):
+   ```bash
+   codesign --force --deep --options runtime --timestamp \
+     --entitlements examples/vst3_wrapper/entitlements.mac.plist \
+     --sign "Developer ID Application: <TEAM>" \
+     build/VST3/ember_gain.vst3
+   ```
+   Note: on macOS, the DAW host process enforces hardened runtime policies on JIT memory (`MAP_JIT`) and third-party libraries; hosts that disable JIT or enforce library validation block runtime-compiled Ember scripts even when the plugin bundle carries `allow-jit`.
+4. Submit for notarization and staple:
+   ```bash
+   ditto -c -k --keepParent build/VST3/ember_gain.vst3 ember_gain.zip
+   xcrun notarytool submit ember_gain.zip --wait --keychain-profile "<PROFILE>"
+   xcrun stapler staple build/VST3/ember_gain.vst3
+   ```
+
+#### Windows (Authenticode)
+
+1. Provision a code-signing certificate (EV/OV `.pfx` or Azure Trusted Signing) in repository CI secrets.
+2. Sign the `.vst3` binary before zipping:
+   ```powershell
+   signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+     build\VST3\ember_gain.vst3\Contents\x86_64-win\ember_gain.vst3
+   ```
+3. Flip `-DEMBER_BUILD_VST3=ON` in `release.yml`'s `build-windows-x64` job and run `ctest -R '^vst3_' -LE soak` (including `vst3_abi_validator_test` once built on MinGW).

@@ -1,0 +1,150 @@
+// expect: 42
+// GA-LANG-13 Slice 2: non-matching filtered catch re-propagation, defer preservation,
+// nested try/catch isolation, and throw-from-catch for POD payload enums.
+enum ErrA {
+    Val { x: i32 },
+}
+
+enum ErrB {
+    Pair { a: i32, b: i32 },
+}
+
+enum ErrC {
+    Flag { n: i64 },
+}
+
+enum ScalarErr : i32 {
+    Zero = 0,
+}
+
+global TRACE: i64 = 0;
+fn push(v: i64) -> i64 { TRACE = TRACE * 10 + v; return 0; }
+
+fn defer_inner_payload_catch() -> i64 {
+    // An internal payload throw/catch inside defer must not clobber ErrB's payload.
+    try {
+        throw ErrA::Val { x: 99 };
+    } catch (a: ErrA) {
+        match (a) {
+            ErrA::Val { x } => {
+                if (x != 99) { return 1; }
+                push(2);
+            },
+        }
+    }
+    push(3);
+    return 0;
+}
+
+fn callee_throws_b() -> i64 {
+    defer defer_inner_payload_catch();
+    defer push(1);
+    throw ErrB::Pair { a: 13, b: 29 };
+}
+
+fn middle_scalar_filter() -> i64 {
+    defer push(5);
+    try {
+        defer push(4);
+        callee_throws_b();
+    } catch (s: ScalarErr) {
+        // Non-matching scalar-only filter must still preserve ErrB's payload bytes.
+        return 999;
+    }
+    return 0;
+}
+
+fn middle_payload_filter() -> i64 {
+    defer push(7);
+    try {
+        defer push(6);
+        middle_scalar_filter();
+    } catch (a: ErrA) {
+        // Non-matching payload filter must preserve ErrB's payload bytes.
+        return 998;
+    }
+    return 0;
+}
+
+global g_err: ErrB;
+
+fn defer_mutate_global_and_throw() -> i64 {
+    // Mutating the thrown global after `throw g_err;` must not change the thrown snapshot.
+    g_err = ErrB::Pair { a: 0, b: 0 };
+    try {
+        throw ErrA::Val { x: 77 };
+    } catch (a: ErrA) {
+        push(8);
+    }
+    return 0;
+}
+
+fn snapshot_on_throw_defer() -> i64 {
+    g_err = ErrB::Pair { a: 11, b: 22 };
+    defer defer_mutate_global_and_throw();
+    throw g_err;
+}
+
+fn main() -> i64 {
+    TRACE = 0;
+    let mut total: i64 = 0;
+
+    // 1. Cross-frame propagation through scalar + payload filters and defer with inner payload throw.
+    try {
+        middle_payload_filter();
+    } catch (eb: ErrB) {
+        match (eb) {
+            ErrB::Pair { a, b } => {
+                total = (a as i64) + (b as i64); // 13 + 29 = 42
+            },
+        }
+    }
+    if (TRACE != 1234567) { return 1000 + (TRACE % 1000); }
+    if (total != 42) { return 2000 + total; }
+
+    // 2. Throw-site defer mutating thrown local + throwing a different payload enum inside defer.
+    TRACE = 0;
+    try {
+        snapshot_on_throw_defer();
+    } catch (eb: ErrB) {
+        match (eb) {
+            ErrB::Pair { a, b } => {
+                if (a != 11 || b != 22) { return 3000 + (a as i64); }
+            },
+        }
+    }
+    if (TRACE != 8) { return 3100 + TRACE; }
+
+    // 3. Nested try/catch inside a payload catch block must preserve the outer binding.
+    try {
+        throw ErrB::Pair { a: 17, b: 25 };
+    } catch (outer_b: ErrB) {
+        try {
+            throw ErrA::Val { x: 55 };
+        } catch (inner_a: ErrA) {
+            match (inner_a) {
+                ErrA::Val { x } => { if (x != 55) { return 4001; } },
+            }
+        }
+        match (outer_b) {
+            ErrB::Pair { a, b } => {
+                if (a + b != 42) { return 4002; }
+            },
+        }
+    }
+
+    // 4. Throwing a different payload enum from inside a catch block.
+    try {
+        try {
+            throw ErrA::Val { x: 1 };
+        } catch (a: ErrA) {
+            throw ErrC::Flag { n: 42 };
+        }
+    } catch (c: ErrC) {
+        match (c) {
+            ErrC::Flag { n } => { return n; },
+        }
+    }
+
+    return 9999;
+}

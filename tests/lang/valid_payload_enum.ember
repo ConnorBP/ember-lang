@@ -1,0 +1,132 @@
+// expect: 1
+// GA-LANG-13 Slice 1: core POD payload enums (tagged unions).
+
+enum Shape {
+    Circle { r: f32 },
+    Rect { w: f32, h: f32 },
+    Empty,
+}
+
+enum Packet : u8 {
+    Bytes { data: u8[4] },
+    Pair { a: i32, b: i32 },
+    Ping,
+}
+
+struct Wrapper {
+    id: i32;
+    shape: Shape;
+}
+
+global g_shape: Shape;
+
+fn shape_area_i64(s: Shape) -> i64 {
+    match (s) {
+        Shape::Circle { r } => { return (r * r * 3.0) as i64; },
+        Shape::Rect { w, h } => { return (w * h) as i64; },
+        Shape::Empty => { return 0; },
+    }
+}
+
+fn shape_classify_guarded(s: Shape) -> i64 {
+    match (s) {
+        Shape::Circle { r } if r > 5.0 => { return 100; },
+        Shape::Circle { r } => { return 10 + (r as i64); },
+        Shape::Rect { w, h } if w == h => { return 200; },
+        _ => { return 300; },
+    }
+}
+
+fn make_rect(w: f32, h: f32) -> Shape {
+    return Shape::Rect { w: w, h: h };
+}
+
+fn packet_sum(p: Packet) -> i64 {
+    match (p) {
+        Packet::Bytes { data } => {
+            return (data[0] as i64) + (data[1] as i64) + (data[2] as i64) + (data[3] as i64);
+        },
+        Packet::Pair { a: 7, b } => { return 700 + (b as i64); },
+        Packet::Pair { a, b } => { return (a as i64) + (b as i64); },
+        Packet::Ping => { return 42; },
+    }
+}
+
+fn mutate_copy(s: Shape) -> i64 {
+    let mut local: Shape = s;
+    local = Shape::Rect { w: 9.0, h: 9.0 };
+    return shape_area_i64(local);
+}
+
+fn main() -> i64 {
+    // Packed layout check: Shape = i32 tag (4) + max(4, 8, 0) = 12;
+    // Packet = u8 tag (1) + max(4, 8, 0) = 9.
+    if (sizeof(Shape) != 12) { return 10; }
+    if (sizeof(Packet) != 9) { return 11; }
+
+    // Basic construction + exhaustive match (mixed unit + payload arms).
+    let c: Shape = Shape::Circle { r: 2.0 };
+    let r: Shape = make_rect(3.0, 4.0);
+    let e: Shape = Shape::Empty;
+    if (shape_area_i64(c) != 12) { return 20; }
+    if (shape_area_i64(r) != 12) { return 21; }
+    if (shape_area_i64(e) != 0) { return 22; }
+
+    // Guarded arms + fallback + wildcard.
+    if (shape_classify_guarded(Shape::Circle { r: 8.0 }) != 100) { return 30; }
+    if (shape_classify_guarded(Shape::Circle { r: 3.0 }) != 13) { return 31; }
+    if (shape_classify_guarded(Shape::Rect { w: 5.0, h: 5.0 }) != 200) { return 32; }
+    if (shape_classify_guarded(Shape::Rect { w: 2.0, h: 5.0 }) != 300) { return 33; }
+    if (shape_classify_guarded(Shape::Empty) != 300) { return 34; }
+
+    // Mutating a local copy must not mutate the caller's value.
+    let orig: Shape = Shape::Circle { r: 2.0 };
+    if (mutate_copy(orig) != 81) { return 40; }
+    if (shape_area_i64(orig) != 12) { return 41; }
+
+    // Mutating a captured binding inside match must not mutate the subject.
+    match (orig) {
+        Shape::Circle { r } => {
+            let mut cr: f32 = r;
+            cr = 10.0;
+            if (cr != 10.0) { return 42; }
+        },
+        _ => { return 43; },
+    }
+    if (shape_area_i64(orig) != 12) { return 44; }
+
+    // Nested struct containing a payload enum.
+    let w: Wrapper = Wrapper { id: 7, shape: Shape::Rect { w: 6.0, h: 7.0 } };
+    if (w.id != 7) { return 50; }
+    if (shape_area_i64(w.shape) != 42) { return 51; }
+
+    // : u8 backing tag, fixed-array payload field, literal-field match, unit arm.
+    let p_bytes: Packet = Packet::Bytes { data: [1, 2, 3, 4] };
+    let p_lit: Packet = Packet::Pair { a: 7, b: 5 };
+    let p_pair: Packet = Packet::Pair { a: 3, b: 4 };
+    let p_ping: Packet = Packet::Ping;
+    if (packet_sum(p_bytes) != 10) { return 60; }
+    if (packet_sum(p_lit) != 705) { return 61; }
+    if (packet_sum(p_pair) != 7) { return 62; }
+    if (packet_sum(p_ping) != 42) { return 63; }
+
+    // Zero-initialized global payload enum yields tag 0 + zeroed payload (Circle { r: 0.0 }).
+    match (g_shape) {
+        Shape::Circle { r } => {
+            if (r != 0.0) { return 70; }
+        },
+        _ => { return 71; },
+    }
+
+    // Wildcard-only match on a payload enum.
+    let mut hit: i64 = 0;
+    match (p_ping) {
+        _ => { hit = 1; },
+    }
+    if (hit != 1) { return 80; }
+
+    // Literal-field matching on a non-local (direct construction) subject.
+    if (shape_area_i64(Shape::Rect { w: 2.0, h: 9.0 }) != 18) { return 90; }
+
+    return 1;
+}

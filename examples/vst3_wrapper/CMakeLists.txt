@@ -85,13 +85,59 @@ else()
         ${CMAKE_SOURCE_DIR}/extensions/math)
 
     if(WIN32)
-        set(_ember_vst3_dir "${CMAKE_BINARY_DIR}/VST3/ember_gain.vst3/Contents/x86_64-win")
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+            set(_ember_vst3_arch "arm64")
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|X86)$")
+            set(_ember_vst3_arch "x86")
+        else()
+            set(_ember_vst3_arch "x86_64")
+        endif()
+        set(_ember_vst3_dir "${CMAKE_BINARY_DIR}/VST3/ember_gain.vst3/Contents/${_ember_vst3_arch}-win")
         set(_ember_vst3_suffix ".vst3")
     elseif(APPLE)
-        set(_ember_vst3_dir "${CMAKE_BINARY_DIR}/VST3/ember_gain.vst3/Contents/MacOS")
+        set(_ember_vst3_bundle_contents "${CMAKE_BINARY_DIR}/VST3/ember_gain.vst3/Contents")
+        set(_ember_vst3_dir "${_ember_vst3_bundle_contents}/MacOS")
         set(_ember_vst3_suffix "")
+        set(_ember_vst3_plist "${CMAKE_CURRENT_BINARY_DIR}/ember_gain_Info.plist")
+        file(WRITE "${_ember_vst3_plist}"
+"<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>English</string>
+    <key>CFBundleExecutable</key><string>ember_gain</string>
+    <key>CFBundleIdentifier</key><string>org.ember.ember-gain</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>Ember DSP</string>
+    <key>CFBundlePackageType</key><string>BNDL</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleSignature</key><string>????</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+")
+        add_custom_command(TARGET ember_gain POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_ember_vst3_bundle_contents}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_ember_vst3_plist}"
+                "${_ember_vst3_bundle_contents}/Info.plist")
     else()
-        set(_ember_vst3_dir "${CMAKE_BINARY_DIR}/VST3/ember_gain.vst3/Contents/x86_64-linux")
+        if(EMBER_LINUX_ARM64)
+            set(_ember_vst3_arch "aarch64")
+        elseif(EMBER_LINUX_X64)
+            set(_ember_vst3_arch "x86_64")
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+            set(_ember_vst3_arch "aarch64")
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|X86)$")
+            set(_ember_vst3_arch "i386")
+        elseif(CMAKE_SYSTEM_PROCESSOR)
+            set(_ember_vst3_arch "${CMAKE_SYSTEM_PROCESSOR}")
+        else()
+            set(_ember_vst3_arch "x86_64")
+        endif()
+        set(_ember_vst3_dir "${CMAKE_BINARY_DIR}/VST3/ember_gain.vst3/Contents/${_ember_vst3_arch}-linux")
         set(_ember_vst3_suffix ".so")
     endif()
 

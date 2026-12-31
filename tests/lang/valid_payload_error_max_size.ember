@@ -1,0 +1,25 @@
+// expect: 42
+// GA-LANG-13 Slice 2: payload enum right at MAX_THROWN_PAYLOAD_BYTES (256 bytes).
+enum ExactMaxErr {
+    Full { data: u8[252] },
+    None,
+}
+
+fn main() -> i64 {
+    if (sizeof(ExactMaxErr) != 256) { return 10; }
+    let mut buf: u8[252];
+    buf[0] = 19;
+    buf[127] = 10;
+    buf[251] = 13;
+    try {
+        throw ExactMaxErr::Full { data: buf };
+    } catch (e: ExactMaxErr) {
+        match (e) {
+            ExactMaxErr::Full { data } => {
+                return (data[0] as i64) + (data[127] as i64) + (data[251] as i64);
+            },
+            ExactMaxErr::None => { return 20; },
+        }
+    }
+    return 30;
+}

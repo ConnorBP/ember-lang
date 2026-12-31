@@ -72,7 +72,16 @@ enum class RegAllocTarget : uint8_t {
 //
 // exclude_r15: on X64, removes r15 from the pool (Red 5 keyed mode, §6.4).
 // Ignored on Arm64.
+//
+// enable_caller_saved: when true (JIT level 2 / audio.regs), expands the X64
+// pool with caller-saved registers for intervals that cross no call/throw/fmod
+// (SysV: rsi, rdi, r8, r9; Win64: r8, r9; r9 excluded across dynamic
+// BoundsCheck), enables caller-saved promotion in pure leaf functions, and
+// weights spill/promotion choices by loop depth. Caller-saved registers are
+// never added to used_reg_ids / save_offsets. Default false preserves the
+// exact legacy callee-saved-only allocation. Ignored on Arm64.
 void run_regalloc(ThinFunction& thf, int32_t num_regs = 0, bool exclude_r15 = false,
-                  RegAllocTarget target = RegAllocTarget::Native);
+                  RegAllocTarget target = RegAllocTarget::Native,
+                  bool enable_caller_saved = false);
 
 } // namespace ember

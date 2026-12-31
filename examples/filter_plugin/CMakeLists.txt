@@ -46,9 +46,16 @@ target_link_libraries(cinderbox PRIVATE fp_aot ember_vst3_processor ember_fronte
 set_target_properties(cinderbox PROPERTIES PREFIX "" OUTPUT_NAME "Cinderbox" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 set(FP_VST3_ROOT ${CMAKE_BINARY_DIR}/VST3)
 if(WIN32)
-    # the bundle layout the VST3 format asks for on Windows: Cinderbox.vst3\Contents\x86_64-win\Cinderbox.vst3
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+        set(_fp_vst3_arch "arm64")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|X86)$")
+        set(_fp_vst3_arch "x86")
+    else()
+        set(_fp_vst3_arch "x86_64")
+    endif()
+    # the bundle layout the VST3 format asks for on Windows: Cinderbox.vst3\Contents\<arch>-win\Cinderbox.vst3
     set_target_properties(cinderbox PROPERTIES SUFFIX ".vst3"
-        LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-win RUNTIME_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-win)
+        LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/${_fp_vst3_arch}-win RUNTIME_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/${_fp_vst3_arch}-win)
     # one binary, no DLLs beyond what Windows itself has
     target_link_options(cinderbox PRIVATE -static -static-libgcc -static-libstdc++)
     target_link_libraries(cinderbox PRIVATE user32 gdi32 shell32)
@@ -66,9 +73,22 @@ else()
     target_include_directories(cinderbox PRIVATE ${X11_INCLUDE_DIR})
     target_link_libraries(cinderbox PRIVATE ${X11_LIBRARIES})
     target_link_options(cinderbox PRIVATE -Wl,--exclude-libs,ALL)
+    if(EMBER_LINUX_ARM64)
+        set(_fp_vst3_arch "aarch64")
+    elseif(EMBER_LINUX_X64)
+        set(_fp_vst3_arch "x86_64")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+        set(_fp_vst3_arch "aarch64")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86|x86|X86)$")
+        set(_fp_vst3_arch "i386")
+    elseif(CMAKE_SYSTEM_PROCESSOR)
+        set(_fp_vst3_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    else()
+        set(_fp_vst3_arch "x86_64")
+    endif()
     set_target_properties(cinderbox PROPERTIES SUFFIX ".so"
-        LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-linux)
-    set(FP_PLUGIN_FILE ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/x86_64-linux/Cinderbox.so)
+        LIBRARY_OUTPUT_DIRECTORY ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/${_fp_vst3_arch}-linux)
+    set(FP_PLUGIN_FILE ${FP_VST3_ROOT}/Cinderbox.vst3/Contents/${_fp_vst3_arch}-linux/Cinderbox.so)
 endif()
 
 # ---- unit test of the plugin's tables and state (no host) ----

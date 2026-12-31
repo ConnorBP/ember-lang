@@ -1,0 +1,11 @@
+// expect: SEMA ERROR
+// GA-LANG-13 Slice 2: throwing a payload enum larger than MAX_THROWN_PAYLOAD_BYTES (256) fails closed.
+enum BigErr {
+    Blob { data: u8[260] },
+    Other,
+}
+
+fn main() -> i64 {
+    throw BigErr::Other;
+    return 0;
+}

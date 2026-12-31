@@ -1,0 +1,8 @@
+// expect: 1
+// GA-LANG-10 Slice B: fixed-array by-value call arguments (previously rejected by TS3).
+fn first(arr: i64[4]) -> i64 { return arr[0]; }
+fn main() -> i64 {
+    let a: i64[4] = [7, 2, 3, 4];
+    if (first(a) != 7) { return 0; }
+    return 1;
+}

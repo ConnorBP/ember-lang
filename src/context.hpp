@@ -49,6 +49,7 @@
 // codegen bakes into [r14 + off].
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <csetjmp>
 #include <memory>
 #include <mutex>
@@ -332,6 +333,16 @@ struct context_t {
     // offset moves.
     int64_t thrown_type_id = 0;
 
+    // GA-LANG-13 Slice 2: bounded by-value buffer for throwing POD payload
+    // enums. When thrown_payload_len > 0, thrown_payload[0..thrown_payload_len)
+    // holds the raw tagged-union bytes (with thrown_type_id =
+    // enum_error_tag(name)). Plain integers and scalar typed enums leave
+    // thrown_payload_len == 0. Appended after thrown_type_id so no baked
+    // offset moves.
+    static constexpr int32_t MAX_THROWN_PAYLOAD_BYTES = 256;
+    int32_t thrown_payload_len = 0;
+    alignas(8) uint8_t thrown_payload[MAX_THROWN_PAYLOAD_BYTES]{};
+
     void reset_for_call() {
         if (last_trap_loc.known) last_trap_loc = TrapLocation{};   // guarded: release stays free
         pending_trap = TrapReason::None;
@@ -351,6 +362,10 @@ struct context_t {
         catch_depth = 0;
         thrown_value = 0;
         thrown_type_id = 0;
+        if (thrown_payload_len != 0) {
+            thrown_payload_len = 0;
+            std::memset(thrown_payload, 0, sizeof(thrown_payload));
+        }
         // Precise GC: a host-level trap recovery (longjmp to the host
         // checkpoint) abandons the entire JIT call stack. The abandoned frames'
         // balanced epilogues never executed, so their GcFrameRecords are still
@@ -376,8 +391,10 @@ struct context_offsets {
     // Tier 4: try/catch catch stack (POD-prefix fields)
     static int32_t pending_trap_flag() { return int32_t(offsetof(context_t, pending_trap_flag)); }
     static int32_t catch_depth()     { return int32_t(offsetof(context_t, catch_depth)); }
-    static int32_t thrown_value()    { return int32_t(offsetof(context_t, thrown_value)); }
-    static int32_t thrown_type_id()  { return int32_t(offsetof(context_t, thrown_type_id)); }
+    static int32_t thrown_value()       { return int32_t(offsetof(context_t, thrown_value)); }
+    static int32_t thrown_type_id()     { return int32_t(offsetof(context_t, thrown_type_id)); }
+    static int32_t thrown_payload_len() { return int32_t(offsetof(context_t, thrown_payload_len)); }
+    static int32_t thrown_payload()     { return int32_t(offsetof(context_t, thrown_payload)); }
     static int32_t catch_bufs()      { return int32_t(offsetof(context_t, catch_bufs)); }
     static int32_t catch_saved_depths() { return int32_t(offsetof(context_t, catch_saved_call_depths)); }
     static int32_t catch_buf_stride()   { return int32_t(sizeof(context_t::catch_bufs[0])); }

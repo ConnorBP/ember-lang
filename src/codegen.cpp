@@ -460,6 +460,11 @@ struct CG {
         return t && structs && t->prim == Prim::Void && !t->is_slice && !t->is_lambda &&
                t->array_len == 0 && !t->struct_name.empty() && structs->count(t->struct_name) != 0;
     }
+    // Script-ABI by-value aggregate: a registered struct or a fixed array T[N].
+    // Native calls (CallNative) continue to use is_struct_value_type strictly.
+    static bool is_by_value_agg_type(const Type* t, const StructLayoutTable* structs) {
+        return is_struct_value_type(t, structs) || (t && t->array_len > 0 && !t->is_slice && !t->is_lambda);
+    }
     // Exact byte width of an Ember-layout value. Struct fields are tightly
     // packed and fixed arrays recurse through their element type, so neither
     // may fall back to the scalar default merely because it is nested.
@@ -499,9 +504,8 @@ struct CG {
     static int32_t words_for_type(const Type* t, const StructLayoutTable* structs) {
         if (t && t->is_slice) return 2;
         if (t && t->is_lambda) return 2;        // {fn_slot, env_ptr} (#20)
-        if (is_struct_value_type(t, structs)) {
-            auto it = structs->find(t->struct_name);
-            if (it != structs->end()) return (it->second.size + 7) / 8;
+        if (is_by_value_agg_type(t, structs)) {
+            return (value_bytes(t, structs) + 7) / 8;
         }
         return 1;
     }
@@ -529,6 +533,43 @@ struct CG {
             e.store_rax_elem(dst_base, dst_off + done, chunk);
             done += chunk;
         }
+    }
+    // Dynamic byte copy: r9 = dst, r10 = src, r8 = byte count (0..MAX).
+    // Uses only rax, r8, r9, r10 (preserves rbp, rsp, r14 and callee-saved regs).
+    void emit_copy_dyn_bytes() {
+        Label loop8 = e.alloc_label(), loop1 = e.alloc_label(), done = e.alloc_label();
+        e.bind(loop8);
+        e.cmp_reg_imm32(Reg::r8, 8);
+        e.jcc(Cond::b, loop1);
+        e.load_reg_mem(Reg::rax, Reg::r10, 0);
+        e.store_reg_mem(Reg::r9, 0, Reg::rax);
+        e.add_reg_imm32(Reg::r10, 8);
+        e.add_reg_imm32(Reg::r9, 8);
+        e.sub_reg_imm32(Reg::r8, 8);
+        e.jmp(loop8);
+        e.bind(loop1);
+        e.cmp_reg_imm32(Reg::r8, 0);
+        e.jcc(Cond::e, done);
+        e.load_elem_to_rax(Reg::r10, 0, 1, false);
+        e.store_rax_elem(Reg::r9, 0, 1);
+        e.add_reg_imm32(Reg::r10, 1);
+        e.add_reg_imm32(Reg::r9, 1);
+        e.sub_reg_imm32(Reg::r8, 1);
+        e.jmp(loop1);
+        e.bind(done);
+    }
+    int32_t alloc_raw_bytes(int32_t bytes) {
+        int32_t width = (bytes + 7) & ~7;
+        if (width <= 0) width = 8;
+        if (int64_t(next_local_off) + int64_t(width) + 64 > MAX_FRAME_BYTES)
+            cg_fail("stack frame exceeds the " + std::to_string(MAX_FRAME_BYTES) +
+                    "-byte limit for one function (locals + compiler temporaries); split the function");
+        next_local_off += width;
+        return -next_local_off;
+    }
+    bool is_payload_enum_ty(const Type* t) const {
+        return t && is_registered_struct_ty(t) &&
+               ctx.structs->at(t->struct_name).is_payload_enum;
     }
     // Write rax's low `nbytes` to [base+off], chunked - used when a struct
     // word's value is already in rax (e.g. moved out of an arg register)
@@ -1421,8 +1462,8 @@ struct CG {
                 // Only a StructLit return value needs a temp; the Ident and
                 // forwarding-call branches copy directly / forward the hidden
                 // pointer with no temp.
-                if (ast_as<const StructLit*>(rs->value.get()) &&
-                    rs->value->ty && is_registered_struct_ty(rs->value->ty))
+                if ((ast_as<const StructLit*>(rs->value.get()) || ast_as<const ArrayLit*>(rs->value.get())) &&
+                    rs->value->ty && is_by_value_agg_type(rs->value->ty, ctx.structs))
                     total += value_bytes(rs->value->ty, ctx.structs);
             }
             if (rs->value) count_struct_temps_expr(*rs->value, total);
@@ -1470,17 +1511,18 @@ struct CG {
     bool is_registered_struct_ty(const Type* t) const {
         return is_struct_value_type(t, ctx.structs);
     }
+    bool is_by_value_agg_ty(const Type* t) const {
+        return is_by_value_agg_type(t, ctx.structs);
+    }
     void count_struct_temps_expr(const Expr& ex, int32_t& total) {
         safety::DepthGuard guard(cg_depth, MAX_COMPILE_DEPTH, "codegen::count_struct_temps_expr");
         if (auto* c = ast_as<const CallExpr*>(&ex)) {
             if (c->receiver) count_struct_temps_expr(*c->receiver, total);
             for (auto& a : c->args) {
-                // A struct-by-value arg that is NOT a bare Ident needs a temp.
-                // ex.ty (the arg's sema-resolved type) is a registered struct
-                // iff this is a struct-by-value arg slot. StructLit and
-                // struct-returning CallExpr both resolve to the struct type and
-                // are not Idents -> temp.
-                if (a->ty && is_registered_struct_ty(a->ty) &&
+                // A by-value aggregate arg that is NOT a bare Ident needs a temp.
+                // StructLit, ArrayLit, and aggregate-returning CallExpr all
+                // resolve to the aggregate type and are not Idents -> temp.
+                if (a->ty && is_by_value_agg_ty(a->ty) &&
                     !ast_as<const Ident*>(a.get()))
                     total += value_bytes(a->ty, ctx.structs);
                 count_struct_temps_expr(*a, total);
@@ -1496,6 +1538,7 @@ struct CG {
         if (auto* fx = ast_as<const FieldExpr*>(&ex)) { count_struct_temps_expr(*fx->base, total); return; }
         if (auto* v = ast_as<const ViewExpr*>(&ex)) { count_struct_temps_expr(*v->base, total); if (v->lo) count_struct_temps_expr(*v->lo, total); if (v->hi) count_struct_temps_expr(*v->hi, total); return; }
         if (auto* sl = ast_as<const StructLit*>(&ex)) { for (auto& kv : sl->fields) count_struct_temps_expr(*kv.second, total); return; }
+        if (auto* al = ast_as<const ArrayLit*>(&ex)) { for (auto& el : al->elements) count_struct_temps_expr(*el, total); return; }
         if (auto* ne = ast_as<const NewExpr*>(&ex)) {
             total += 8;  // 8-byte rooted GC slot for the newly allocated object
             for (auto& kv : ne->fields) if (kv.second) count_struct_temps_expr(*kv.second, total);
@@ -1992,6 +2035,27 @@ struct CG {
         if (is_struct_value_type(t, ctx.structs)) {
             const StructLayout& layout = ctx.structs->at(t->struct_name);
             if (auto* lit = ast_as<const StructLit*>(&value)) {
+                if (layout.is_payload_enum) {
+                    // GA-LANG-13: zero entire tagged union, write tag at +0, store payload fields.
+                    mov_imm64(Reg::rax, 0);
+                    for (int32_t k = 0; k < layout.size; ) {
+                        const int32_t rem = layout.size - k;
+                        const int32_t c = rem >= 8 ? 8 : rem >= 4 ? 4 : rem >= 2 ? 2 : 1;
+                        e.store_rax_elem(dst, off + k, c);
+                        k += c;
+                    }
+                    const PayloadVariantLayout* vl = layout.find_variant(lit->type_name);
+                    if (!vl) cg_fail("unknown payload enum variant '" + lit->type_name + "'");
+                    mov_imm64(Reg::rax, vl->tag);
+                    e.store_rax_elem(dst, off, layout.tag_size);
+                    for (const auto& kv : lit->fields) {
+                        const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
+                        if (vf)
+                            store_value_to_memory(*kv.second, vf->ty, dst,
+                                                  off + layout.payload_off + vf->rel_offset);
+                    }
+                    return;
+                }
                 for (const auto& kv : lit->fields) {
                     auto fit = layout.fields.find(kv.first);
                     if (fit != layout.fields.end())
@@ -2494,6 +2558,7 @@ struct CG {
     std::vector<size_t> handler_marks;   // cleanup_scopes.size() at each in-function handler
     int32_t unwind_off = 0;
     int32_t unwind_tag_off = 0;
+    int32_t unwind_payload_off = 0;
     int32_t unwind_slot() {
         if (unwind_off == 0) {
             auto sl = locals; auto st = local_types;
@@ -2509,6 +2574,25 @@ struct CG {
             locals = std::move(sl); local_types = std::move(st);
         }
         return unwind_tag_off;
+    }
+    int32_t unwind_payload_slot() {
+        if (unwind_payload_off == 0) {
+            unwind_payload_off = alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+        }
+        return unwind_payload_off;
+    }
+    void emit_save_thrown_payload(int32_t dst_off) {
+        e.load_reg_mem32(Reg::r8, Reg::r14, context_offsets::thrown_payload_len());
+        e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
+        Label pl_ok = e.alloc_label();
+        e.jcc(Cond::be, pl_ok);
+        emit_trap(int(TrapReason::IllegalInstruction),
+                  "corrupt thrown payload length at catch entry");
+        e.bind(pl_ok);
+        e.store_reg_mem(Reg::rbp, dst_off, Reg::r8);
+        e.lea_reg_mem_disp(Reg::r9, Reg::rbp, dst_off + 8);
+        e.lea_reg_mem_disp(Reg::r10, Reg::r14, context_offsets::thrown_payload());
+        emit_copy_dyn_bytes();
     }
     bool scopes_have_sites_from(size_t mark) const {
         for (size_t i = mark; i < cleanup_scopes.size(); ++i)
@@ -2606,12 +2690,38 @@ struct CG {
         }
     }
     // rax = thrown value (r10 = type tag if has_tag_in_r10, else 0): store
-    // both, then longjmp to the innermost handler or trap.
-    void emit_throw_rax(bool has_tag_in_r10 = false) {
+    // both (+ optional payload bytes), then longjmp to the innermost handler or trap.
+    // payload_src_off == 0: no payload (sets thrown_payload_len = 0).
+    // payload_src_off != 0 && payload_len > 0: static payload of payload_len bytes.
+    // payload_src_off != 0 && payload_len == 0: dynamic SavedThrownPayload at payload_src_off.
+    void emit_throw_rax(bool has_tag_in_r10 = false,
+                        int32_t payload_src_off = 0, int32_t payload_len = -1) {
         if (!has_tag_in_r10) mov_imm64(Reg::r10, 0);
         e.store_reg_mem(Reg::r14, context_offsets::thrown_type_id(), Reg::r10);
         // store the thrown value in context_t::thrown_value
         e.store_reg_mem(Reg::r14, context_offsets::thrown_value(), Reg::rax);
+        if (payload_src_off != 0 && payload_len > 0) {
+            if (payload_len > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                cg_fail("thrown payload exceeds MAX_THROWN_PAYLOAD_BYTES");
+            mov_imm64(Reg::rax, payload_len);
+            e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
+            copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, payload_src_off, payload_len);
+        } else if (payload_src_off != 0 && payload_len == 0) {
+            e.load_reg_mem(Reg::r8, Reg::rbp, payload_src_off);
+            e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
+            Label pl_ok = e.alloc_label();
+            e.jcc(Cond::be, pl_ok);
+            emit_trap(int(TrapReason::IllegalInstruction),
+                      "corrupt saved thrown payload length at rethrow");
+            e.bind(pl_ok);
+            e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::r8);
+            e.lea_reg_mem_disp(Reg::r9, Reg::r14, context_offsets::thrown_payload());
+            e.lea_reg_mem_disp(Reg::r10, Reg::rbp, payload_src_off + 8);
+            emit_copy_dyn_bytes();
+        } else {
+            e.xor_eax_eax();
+            e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
+        }
         // check catch_depth: if 0, no handler -> trap (UnhandledThrow)
         e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::catch_depth());
         // TC65 / F180 (defence in depth): catch_depth is an int32_t, loaded
@@ -2681,7 +2791,7 @@ struct CG {
     // named-local `locals` map (it isn't a script-visible variable).
     int32_t struct_ret_ptr_offset = 0;
     bool returns_struct_by_ptr() const {
-        return is_struct_value_type(f.ret.get(), ctx.structs);
+        return is_by_value_agg_type(f.ret.get(), ctx.structs);
     }
     // Evaluate a struct-returning CallExpr, forwarding `dest` (already loaded
     // into rax by the caller - a fresh local's / temp's address via LEA, a
@@ -2746,12 +2856,12 @@ struct CG {
         const bool sret = sret_slot != 0;
         int32_t sret_size = 0;
         if (sret) {
-            if (!is_registered_struct_ty(c.ty)) cg_fail("struct-result call with a non-struct type");
+            if (!is_by_value_agg_ty(c.ty)) cg_fail("struct-result call with a non-struct type");
             sret_size = value_bytes(c.ty, ctx.structs);
-        } else if (is_registered_struct_ty(c.ty)) {
+        } else if (is_by_value_agg_ty(c.ty)) {
             cg_fail("struct-returning call emitted without a destination");
         }
-        const bool native_rax_ret = sret && c.is_native &&
+        const bool native_rax_ret = sret && c.is_native && is_registered_struct_ty(c.ty) &&
             (sret_size == 1 || sret_size == 2 || sret_size == 4 || sret_size == 8);
         const bool hidden = sret && !native_rax_ret;
         const bool is_script_direct = !c.is_native && !c.is_lambda_call && !c.is_indirect && c.module_alias.empty();
@@ -2769,8 +2879,8 @@ struct CG {
         auto add_operand = [&](const Expr* oe) {
             const Type* t = oe->ty;
             int w = words_for_type(t, ctx.structs);
-            bool is_struct = is_registered_struct_ty(t);
-            if (t && t->array_len > 0) cg_fail("fixed-array value passed as a call argument");
+            bool is_struct = is_by_value_agg_ty(t);
+            if (c.is_native && t && t->array_len > 0) cg_fail("fixed-array value passed as a native call argument");
             ops.push_back({oe, t, next_slot, w, is_struct});
             next_slot += w;
         };
@@ -2842,7 +2952,7 @@ struct CG {
             auto& op = ops[oi];
             const int32_t off = S0 + op.slot0 * 8;
             if (op.is_struct) {
-                stash_struct_arg(op.e, op.ty, off, ctx.structs->at(op.ty->struct_name));
+                stash_agg_arg(op.e, op.ty, off, value_bytes(op.ty, ctx.structs));
                 if (later_collects[oi + 1]) root_gc_words_at(Reg::rsp, off, op.ty);
             } else {
                 eval(*op.e);
@@ -3008,19 +3118,19 @@ struct CG {
     // place (local / global / field / element, copied by its exact extent).
     // The stash copy is exactly layout.size bytes (copy_bytes), never a
     // rounded-up word count.
-    void stash_struct_arg(const Expr* arg_e, const Type* ty, int32_t off, const StructLayout& layout) {
+    void stash_agg_arg(const Expr* arg_e, const Type* ty, int32_t off, int32_t agg_bytes) {
         // R1: an addressable local / global / field chain (no emitted code)
         // is copied straight into the stash - no frame temp at all. Argument
         // order is unchanged: the copy happens at this operand's turn.
         Place sp;
-        if (static_place(*arg_e, sp) && sp.ty && is_registered_struct_ty(sp.ty) &&
-            value_bytes(sp.ty, ctx.structs) == layout.size) {
+        if (static_place(*arg_e, sp) && sp.ty && is_by_value_agg_ty(sp.ty) &&
+            value_bytes(sp.ty, ctx.structs) == agg_bytes) {
             Reg b = place_base(sp);
-            copy_bytes(Reg::rsp, off, b, sp.disp, layout.size);
+            copy_bytes(Reg::rsp, off, b, sp.disp, agg_bytes);
             return;
         }
         const int32_t tmp = materialize_aggregate(*arg_e, ty);
-        copy_bytes(Reg::rsp, off, Reg::rbp, tmp, layout.size);
+        copy_bytes(Reg::rsp, off, Reg::rbp, tmp, agg_bytes);
         release_temp(tmp);
     }
 
@@ -3424,7 +3534,7 @@ struct CG {
             return;
         }
         if (auto* call = ast_as<const CallExpr*>(&v)) {
-            if (!is_registered_struct_ty(call->ty)) cg_fail("aggregate call result of unsupported type");
+            if (!is_by_value_agg_ty(call->ty)) cg_fail("aggregate call result of unsupported type");
             // The callee writes through the hidden pointer; never point it
             // straight at a live variable another argument may still read,
             // so the result lands in a private temp first.
@@ -4615,7 +4725,7 @@ void CG::eval(const Expr& ex) {
         if (!a->compound && is_aggregate_ty(tt)) {
             if (auto* call = ast_as<const CallExpr*>(a->value.get())) {
                 Place sp;
-                if (is_registered_struct_ty(call->ty) && static_place(*a->target, sp)) {
+                if (is_by_value_agg_ty(call->ty) && static_place(*a->target, sp)) {
                     // struct-returning call into a plain local/global: the
                     // callee writes straight through the hidden pointer.
                     Reg b = place_base(sp);
@@ -4885,7 +4995,7 @@ void CG::eval(const Expr& ex) {
         // arguments were compile-time constants that compared equal, so
         // sema already proved this call can never trap. Emit NOTHING.
         if (c->elided) return;
-        if (is_registered_struct_ty(c->ty)) {
+        if (is_by_value_agg_ty(c->ty)) {
             // F24: a struct-returning call in a statement / scalar position
             // (e.g. a bare `h(a, b);` through a fn handle or lambda) still
             // gets a real destination - never a garbage hidden pointer.
@@ -5270,6 +5380,7 @@ void CG::exec_block(const Block& b) {
         e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
         e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
         e.store_reg_mem(Reg::rbp, unwind_tag_slot(), Reg::rax);
+        emit_save_thrown_payload(unwind_payload_slot());
         if (sc.repush) { emit_try_push(sc.pad_label); ++active_try_depth; }
         {
             auto saved_byref = byref_cell_locals;
@@ -5280,7 +5391,7 @@ void CG::exec_block(const Block& b) {
         if (sc.repush) { emit_try_pop(); --active_try_depth; }
         e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
         e.load_reg_mem(Reg::r10, Reg::rbp, unwind_tag_slot());
-        emit_throw_rax(/*has_tag_in_r10=*/true);
+        emit_throw_rax(/*has_tag_in_r10=*/true, unwind_payload_slot(), 0);
         e.bind(after);
     }
     cleanup_scopes.pop_back();
@@ -5407,7 +5518,7 @@ void CG::exec_stmt_body(const Stmt& s) {
         }
         if (auto* call = ast_as<const CallExpr*>(ls->init.get())) {
             const Type* ct = call->ty;
-            if (is_registered_struct_ty(ct)) {
+            if (is_by_value_agg_ty(ct)) {
                 // struct-returning call: the callee writes the result through
                 // the hidden pointer straight into the (not yet bound) slot.
                 int32_t off = anon_slot(ct);
@@ -5514,7 +5625,7 @@ void CG::exec_stmt_body(const Stmt& s) {
             // standing in for the named local.
             if (rs->value) {
                 if (auto* call = ast_as<const CallExpr*>(rs->value.get());
-                    call && is_registered_struct_ty(call->ty)) {
+                    call && is_by_value_agg_ty(call->ty)) {
                     // forward this function's own hidden pointer
                     e.load_reg_mem(Reg::rax, Reg::rbp, struct_ret_ptr_offset);
                     eval_struct_returning_call(*call);
@@ -5940,8 +6051,11 @@ void CG::exec_stmt_body(const Stmt& s) {
         // (2) struct destructure patterns on a struct subject (Tier 1).
         bool has_struct_pat = false;
         for (auto& arm : ms->arms) if (arm.has_struct_pat) { has_struct_pat = true; break; }
-        if (has_struct_pat) {
-            // Tier 1 struct destructure match.
+        const bool is_payload_match = ms->subject && ms->subject->ty &&
+            is_registered_struct_ty(ms->subject->ty) &&
+            ctx.structs->at(ms->subject->ty->struct_name).is_payload_enum;
+        if (has_struct_pat || is_payload_match) {
+            // Tier 1 struct destructure / GA-LANG-13 payload enum match.
             // The subject must be a local struct variable. Get its frame offset.
             int32_t subj_off = 0; const Type* subj_ty = nullptr;
             if (!local_value_offset(*ms->subject, subj_off, subj_ty) || !is_registered_struct_ty(subj_ty)) {
@@ -5953,6 +6067,23 @@ void CG::exec_stmt_body(const Stmt& s) {
                 subj_off = materialize_aggregate(*ms->subject, subj_ty);
             }
             const auto& layout = ctx.structs->at(subj_ty->struct_name);
+            auto resolve_pat_field = [&](const MatchArm& arm, const std::string& fname,
+                                         const Type*& out_ty, int32_t& out_off) -> bool {
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(arm.struct_pat.struct_name);
+                    if (!vl) return false;
+                    const PayloadVariantFieldLayout* vf = vl->find_field(fname);
+                    if (!vf) return false;
+                    out_ty = vf->ty;
+                    out_off = subj_off + layout.payload_off + vf->rel_offset;
+                    return true;
+                }
+                auto fit = layout.fields.find(fname);
+                if (fit == layout.fields.end()) return false;
+                out_ty = fit->second.ty;
+                out_off = subj_off + fit->second.offset;
+                return true;
+            };
             std::vector<Label> arm_labels;
             for (size_t i = 0; i < ms->arms.size(); ++i) arm_labels.push_back(e.alloc_label());
             Label end_label = e.alloc_label();
@@ -5968,11 +6099,10 @@ void CG::exec_stmt_body(const Stmt& s) {
                 if (!arm_caps_bound[ai]) {
                     for (auto& spf : ms->arms[ai].struct_pat.fields) {
                         if (spf.literal) continue;  // capture-only
-                        auto fit = layout.fields.find(spf.name);
-                        if (fit == layout.fields.end()) continue;
-                        const Type* ct = fit->second.ty;
+                        const Type* ct = nullptr;
+                        int32_t foff = 0;
+                        if (!resolve_pat_field(ms->arms[ai], spf.name, ct, foff)) continue;
                         const int32_t cap_off = alloc_local(spf.name, ct);
-                        const int32_t foff = subj_off + fit->second.offset;
                         if (ct && !ct->is_slice && !ct->is_lambda && !is_aggregate_ty(ct) &&
                             !ct->is_float() && value_bytes(ct, ctx.structs) < 8) {
                             // A narrow scalar capture fills its whole 8-byte
@@ -5984,26 +6114,34 @@ void CG::exec_stmt_body(const Stmt& s) {
                         } else {
                             copy_bytes(Reg::rbp, cap_off, Reg::rbp, foff, value_bytes(ct, ctx.structs));
                         }
-                        arm_caps[ai].push_back({spf.name, cap_off, fit->second.ty});
+                        arm_caps[ai].push_back({spf.name, cap_off, ct});
                     }
                     arm_caps_bound[ai] = true;
                     return;
                 }
                 for (const auto& c : arm_caps[ai]) { locals[c.name] = c.off; local_types[c.name] = c.ty; }
             };
-            // For each arm: compare literal-matched fields + eval guard.
+            // For each arm: compare tag (payload enum) + literal-matched fields + eval guard.
             for (size_t i = 0; i < ms->arms.size(); ++i) {
                 if (ms->arms[i].is_wildcard) { wildcard_idx = int(i); continue; }
                 if (!ms->arms[i].has_struct_pat) continue;  // mixed literal+struct not supported in v1
-                // Compare ALL literal-matched fields. Per-arm fail label:
-                // if any field mismatches, jump to the next arm's check.
+                // Compare tag (if payload enum) + ALL literal-matched fields. Per-arm fail label:
+                // if any mismatches, jump to the next arm's check.
                 Label fail_label = e.alloc_label();
+                if (layout.is_payload_enum) {
+                    const PayloadVariantLayout* vl = layout.find_variant(ms->arms[i].struct_pat.struct_name);
+                    if (!vl) cg_fail("unknown payload enum variant in match");
+                    const Type* tag_ty = layout.fields.at("__tag").ty;
+                    e.load_elem_to_rax(Reg::rbp, subj_off, layout.tag_size, is_signed_prim(tag_ty));
+                    mov_imm64(Reg::r10, vl->tag);
+                    e.cmp_reg_reg(Reg::rax, Reg::r10);
+                    e.jcc(Cond::ne, fail_label);
+                }
                 for (auto& spf : ms->arms[i].struct_pat.fields) {
                     if (!spf.literal) continue;  // capture-only, no comparison
-                    auto fit = layout.fields.find(spf.name);
-                    if (fit == layout.fields.end()) continue;
-                    const Type* ft = fit->second.ty;
-                    const int32_t foff = subj_off + fit->second.offset;
+                    const Type* ft = nullptr;
+                    int32_t foff = 0;
+                    if (!resolve_pat_field(ms->arms[i], spf.name, ft, foff)) continue;
                     if (ft && ft->is_float()) {
                         // IEEE compare (F177 x86 side): -0.0 matches 0.0 and
                         // a NaN field never matches (unordered -> PF=1). The
@@ -6239,16 +6377,26 @@ void CG::exec_stmt_body(const Stmt& s) {
             locals = std::move(saved_locals);
             local_types = std::move(saved_types);
         } else {
+            bool has_catch_all_decl = false;
+            bool any_payload_catch = false;
+            for (const auto& cc : tc->catches) {
+                if (!cc.type) has_catch_all_decl = true;
+                else if (is_payload_enum_ty(cc.type.get())) any_payload_catch = true;
+            }
+            const bool need_payload_slot = any_payload_catch || !has_catch_all_decl;
             auto saved_slot_locals = locals;
             auto saved_slot_types = local_types;
             int32_t val_off = alloc_local("__catch_val$", &type_i64());
             int32_t tag_off = alloc_local("__catch_tag$", &type_i64());
             locals = std::move(saved_slot_locals);
             local_types = std::move(saved_slot_types);
+            int32_t payload_off = need_payload_slot
+                ? alloc_raw_bytes(8 + context_t::MAX_THROWN_PAYLOAD_BYTES) : 0;
             e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_value());
             store_rax_to_rbp(*this, val_off);
             e.load_reg_mem(Reg::rax, Reg::r14, context_offsets::thrown_type_id());
             store_rax_to_rbp(*this, tag_off);
+            if (payload_off != 0) emit_save_thrown_payload(payload_off);
             bool has_catch_all = false;
             for (const auto& cc : tc->catches) {
                 if (!cc.type) {
@@ -6266,16 +6414,34 @@ void CG::exec_stmt_body(const Stmt& s) {
                 }
                 Label next_label = e.alloc_label();
                 const Type* et = cc.type.get();
+                const bool is_payload = is_payload_enum_ty(et);
+                const std::string& en = is_payload ? et->struct_name : et->enum_name;
+                int32_t want_len = 0;
+                if (is_payload) {
+                    const StructLayout& layout = ctx.structs->at(et->struct_name);
+                    if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                        cg_fail("payload enum '" + en + "' exceeds maximum thrown payload size");
+                    want_len = layout.size;
+                }
                 e.load_reg_mem(Reg::rax, Reg::rbp, tag_off);
-                mov_imm64(Reg::r11, enum_error_tag(et->enum_name));
+                mov_imm64(Reg::r11, enum_error_tag(en));
                 e.cmp_reg_reg(Reg::rax, Reg::r11);
                 e.jcc(Cond::ne, next_label);
+                if (payload_off != 0) {
+                    e.load_reg_mem(Reg::rax, Reg::rbp, payload_off);
+                    e.cmp_reg_imm32(Reg::rax, want_len);
+                    e.jcc(Cond::ne, next_label);
+                }
                 {
                     auto saved_locals = locals;
                     auto saved_types = local_types;
                     int32_t catch_off = alloc_local(cc.name, et);
-                    e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
-                    store_rax_to_rbp(*this, catch_off);
+                    if (is_payload) {
+                        copy_bytes(Reg::rbp, catch_off, Reg::rbp, payload_off + 8, want_len);
+                    } else {
+                        e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
+                        store_rax_to_rbp(*this, catch_off);
+                    }
                     exec_block(cc.body);
                     locals = std::move(saved_locals);
                     local_types = std::move(saved_types);
@@ -6288,7 +6454,7 @@ void CG::exec_stmt_body(const Stmt& s) {
                 if (scopes_have_sites_from(mark)) emit_cleanups_to(mark);
                 e.load_reg_mem(Reg::rax, Reg::rbp, val_off);
                 e.load_reg_mem(Reg::r10, Reg::rbp, tag_off);
-                emit_throw_rax(/*has_tag_in_r10=*/true);
+                emit_throw_rax(/*has_tag_in_r10=*/true, payload_off, 0);
             }
         }
         e.bind(end_label);
@@ -6308,6 +6474,37 @@ void CG::exec_stmt_body(const Stmt& s) {
         if (!ctx.use_context_reg) {
             emit_trap(int(TrapReason::IllegalInstruction),
                       "throw requires a context register (use_context_reg)");
+            return;
+        }
+        // GA-LANG-13 Slice 2: throwing a POD payload enum by value.
+        if (th->value && th->value->ty && is_payload_enum_ty(th->value->ty)) {
+            const Type* vt = th->value->ty;
+            const StructLayout& layout = ctx.structs->at(vt->struct_name);
+            if (layout.size < 0 || layout.size > context_t::MAX_THROWN_PAYLOAD_BYTES)
+                cg_fail("payload enum '" + vt->struct_name + "' exceeds maximum thrown payload size");
+            int32_t src_off = 0; const Type* src_ty = nullptr;
+            if (!local_value_offset(*th->value, src_off, src_ty)) {
+                src_off = materialize_aggregate(*th->value, vt);
+            }
+            const Type* tag_ty = layout.fields.at("__tag").ty;
+            e.load_elem_to_rax(Reg::rbp, src_off, layout.tag_size,
+                               tag_ty && tag_ty->is_int() && !tag_ty->is_uint());
+            int32_t th_off = src_off;
+            int32_t th_len = layout.size;
+            const size_t mark = handler_marks.empty() ? 0 : handler_marks.back();
+            if (scopes_have_sites_from(mark)) {
+                int32_t snap = unwind_payload_slot();
+                e.store_reg_mem(Reg::rbp, unwind_slot(), Reg::rax);
+                mov_imm64(Reg::rax, layout.size);
+                e.store_reg_mem(Reg::rbp, snap, Reg::rax);
+                copy_bytes(Reg::rbp, snap + 8, Reg::rbp, src_off, layout.size);
+                emit_cleanups_to(mark);
+                e.load_reg_mem(Reg::rax, Reg::rbp, unwind_slot());
+                th_off = snap;
+                th_len = 0;
+            }
+            mov_imm64(Reg::r10, enum_error_tag(vt->struct_name));
+            emit_throw_rax(/*has_tag_in_r10=*/true, th_off, th_len);
             return;
         }
         // eval the throw expression (i64/enum result in rax)
@@ -6999,7 +7196,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     for (size_t i = 0; i < f.params.size(); ++i) {
         const Type* pt = f.params[i].ty.get();
         int wcount = CG::words_for_type(pt, ctx.structs);
-        bool is_struct = CG::is_struct_value_type(pt, ctx.structs);
+        bool is_struct = CG::is_by_value_agg_type(pt, ctx.structs);
         int32_t off = cg.alloc_local(f.params[i].name, pt);
         if (f.is_lambda && i == 0) {
             cg.lambda_env_off = off;  // #20: record __env's frame slot
@@ -7017,8 +7214,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // full-word spill corrupts the frame pointer (confirmed via a
             // crash whose symptom was garbled control flow well after the
             // corrupting call returned, not an immediate fault).
-            auto sit = ctx.structs->find(pt->struct_name);
-            int32_t struct_bytes = (sit != ctx.structs->end()) ? sit->second.size : wcount * 8;
+            int32_t struct_bytes = CG::value_bytes(pt, ctx.structs);
             int32_t byte_pos = 0;
             for (int w = 0; w < wcount; ++w) {
                 int32_t word_bytes = std::min<int32_t>(8, struct_bytes - byte_pos);
@@ -7505,7 +7701,7 @@ static CompileResult compile_impl_(const FuncDecl& f, const CodeGenCtx& ctx,
                     // On ARM64, run_regalloc selects the AAPCS64 x20..x28 pool.
                     bool exclude_r15 = (ctx.keyed_dispatch != nullptr &&
                                         ctx.keyed_dispatch->runtime_key == RuntimeKeyLocation::R15);
-                    run_regalloc(thf, 0, exclude_r15);
+                    run_regalloc(thf, 0, exclude_r15, RegAllocTarget::Native, ctx.audio.regs);
                     stage(CompileStage::Regalloc, /*reached=*/true, /*ok=*/true,
                           std::string("ran once (enabled=") +
                           (thf.ra.enabled ? "true" : "false") +

@@ -1,0 +1,166 @@
+// expect: 42
+// GA-LANG-13 Slice 2: throwing and catching POD payload enums (GA-LANG-15).
+enum ErrA {
+    Code { v: i32 },
+    Pair { x: i32, y: i32 },
+    Empty,
+}
+
+enum ErrB {
+    Code { v: i32 },
+    Pair { x: i32, y: i32 },
+    Empty,
+}
+
+enum ScalarErr : i32 {
+    Zero = 0,
+    One = 1,
+}
+
+enum PacketErr : u8 {
+    Bytes { data: u8[4] },
+    Tag { id: i32 },
+    Ping,
+}
+
+namespace Net {
+    enum Failure {
+        Conn { port: i32, code: i32 },
+        Closed,
+    }
+}
+
+fn make_pair(a: i32, b: i32) -> ErrA {
+    return ErrA::Pair { x: a, y: b };
+}
+
+fn throw_b_code(v: i32) -> i64 {
+    throw ErrB::Code { v: v };
+}
+
+fn main() -> i64 {
+    let mut sum: i64 = 0;
+
+    // 1. Direct variant throw + matching catch + match destructuring.
+    try {
+        throw ErrA::Code { v: 5 };
+    } catch (e: ErrA) {
+        match (e) {
+            ErrA::Code { v } => { sum = sum + (v as i64); }, // +5
+            _ => { return 101; },
+        }
+    }
+
+    // 2. Function-return payload throw + chained filtered catches.
+    // ErrA and ErrB share identical variant shapes/tags; FNV-1a distinguishes them.
+    try {
+        throw make_pair(3, 4);
+    } catch (b: ErrB) {
+        return 102;
+    } catch (s: ScalarErr) {
+        return 103;
+    } catch (a: ErrA) {
+        match (a) {
+            ErrA::Pair { x, y } => { sum = sum + (x as i64) + (y as i64); }, // +7
+            _ => { return 104; },
+        }
+    } catch (any) {
+        return 105;
+    }
+
+    // 3. Cross-frame throw of ErrB skips catch (a: ErrA) and matches catch (b: ErrB).
+    try {
+        throw_b_code(6);
+    } catch (a: ErrA) {
+        return 106;
+    } catch (b: ErrB) {
+        match (b) {
+            ErrB::Code { v } => { sum = sum + (v as i64); }, // +6
+            _ => { return 107; },
+        }
+    }
+
+    // 4. Unit variant of a payload enum.
+    try {
+        throw ErrA::Empty;
+    } catch (a: ErrA) {
+        match (a) {
+            ErrA::Empty => { sum = sum + 2; }, // +2
+            _ => { return 108; },
+        }
+    }
+
+    // 5. : u8 tag payload enum (9 bytes total — exercises odd tail-byte copy).
+    try {
+        throw PacketErr::Bytes { data: [1, 2, 3, 4] };
+    } catch (p: PacketErr) {
+        match (p) {
+            PacketErr::Bytes { data } => {
+                sum = sum + (data[0] as i64) + (data[1] as i64) + (data[2] as i64) + (data[3] as i64); // +10
+            },
+            _ => { return 109; },
+        }
+    }
+
+    // 6. Namespaced payload enum.
+    try {
+        throw Net::Failure::Conn { port: 80, code: 4 };
+    } catch (a: ErrA) {
+        return 110;
+    } catch (nf: Net::Failure) {
+        match (nf) {
+            Net::Failure::Conn { port, code } => {
+                if (port != 80) { return 111; }
+                sum = sum + (code as i64); // +4
+            },
+            _ => { return 112; },
+        }
+    }
+
+    // 7. Untyped catch-all catches payload enum (discriminant tag as i64).
+    // ErrB::Empty is tag 2.
+    try {
+        throw ErrB::Empty;
+    } catch (any) {
+        sum = sum + any; // +2
+    }
+
+    // 8. Plain integer throw after a payload throw must NOT match ErrA/ErrB or ScalarErr.
+    try {
+        throw 3;
+    } catch (a: ErrA) {
+        return 113;
+    } catch (b: ErrB) {
+        return 114;
+    } catch (s: ScalarErr) {
+        return 115;
+    } catch (any) {
+        sum = sum + any; // +3
+    }
+
+    // 9. Scalar typed enum throw after a payload throw still matches ScalarErr.
+    try {
+        throw ScalarErr::One;
+    } catch (a: ErrA) {
+        return 116;
+    } catch (s: ScalarErr) {
+        if (s == ScalarErr::One) { sum = sum + 1; } // +1
+    }
+
+    // 10. Untyped catch-all followed by another payload throw/catch.
+    try {
+        throw ErrA::Pair { x: 1, y: 1 };
+    } catch (any) {
+        sum = sum + any; // tag 1 -> +1
+    }
+    try {
+        throw ErrA::Code { v: 1 };
+    } catch (a: ErrA) {
+        match (a) {
+            ErrA::Code { v } => { sum = sum + (v as i64); }, // +1
+            _ => { return 117; },
+        }
+    }
+
+    return sum; // 5 + 7 + 6 + 2 + 10 + 4 + 2 + 3 + 1 + 1 + 1 = 42
+}

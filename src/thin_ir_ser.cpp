@@ -1353,6 +1353,14 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         if (lookup_struct_size(t, ssz)) return ssz;
         return load_time_value_bytes(t, depth);
     };
+    auto lookup_agg_size = [&](const Type* t, int64_t& out_sz) -> bool {
+        if (lookup_struct_size(t, out_sz)) return true;
+        if (t && t->array_len > 0 && !t->is_slice && !t->is_lambda && !t->is_fn_handle) {
+            out_sz = struct_aware_value_bytes(t, 0);
+            return out_sz >= 0;
+        }
+        return false;
+    };
     // Frame plan sanity (P7) + full-span validation (Finding C,
     // EM_FORMAT_RED_TEAM_2026-07-11). frame_size in a reasonable range; every
     // rbp-relative frame-plan write offset's FULL span stays within the frame
@@ -1444,7 +1452,7 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
         const auto& p = thf.frame.params[i];
         if (p.ty == nullptr) continue;  // __struct_ret_ptr sentinel
         int64_t ssz = 0;
-        if (lookup_struct_size(p.ty, ssz)) {
+        if (lookup_agg_size(p.ty, ssz)) {
             // Blob v4 struct-by-value param: emit_param_spills writes exact
             // `ssz` bytes at [p.off, p.off + ssz) (last word byte-trimmed).
             if (ssz == 0) {
@@ -1863,6 +1871,19 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     // is the lea operand, not an access (RV10 residual).
                     if (fo != 0) fo_ok = frame_ok(fo, 8);
                     break;
+                case ThinOp::Throw: {
+                    if (fo != 0) {
+                        if (in.meta.len < 0 || in.meta.len > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                            fo_ok = false;
+                            break;
+                        }
+                        const int64_t sp = (in.meta.len > 0)
+                            ? int64_t(in.meta.len)
+                            : int64_t(8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+                        fo_ok = frame_ok(fo, sp);
+                    }
+                    break;
+                }
                 default:
                     // producing ops: ConstInt/Bool/Float/StringRef, Move,
                     // Add..BitNot, FAdd..FMod, Cmp, LAnd, LOr, Cast, calls,
@@ -1906,6 +1927,8 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     }
                     if (fo_ok && in.op == ThinOp::CatchEntry && in.meta.field_off != 0)
                         fo_ok = frame_ok(in.meta.field_off, 8);
+                    if (fo_ok && in.op == ThinOp::CatchEntry && in.meta.data_temp_off != 0)
+                        fo_ok = frame_ok(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
                     break;
                 }
                 if (!fo_ok) {
@@ -1950,7 +1973,7 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                 int64_t ssz = 0;
                 const bool is_sret_slot = (ai == 0 && (in.args.empty() || in.args[0] == 0) &&
                                            in.ret_type != nullptr);
-                if (is_sret_slot && lookup_struct_size(in.ret_type, ssz)) {
+                if (is_sret_slot && lookup_agg_size(in.ret_type, ssz)) {
                     if (ssz == 0) {
                         if (afo >= 0 || afo < -thf.frame.frame_size) {
                             if (err) *err = "thin_ir_ser: validate: arg_frame_off 0 out of frame bounds";
@@ -1964,7 +1987,7 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                     }
                     continue;
                 }
-                if (lookup_struct_size(aty, ssz)) {
+                if (lookup_agg_size(aty, ssz)) {
                     if (ssz == 0) {
                         if (afo >= 0 || afo < -thf.frame.frame_size) {
                             if (err) *err = "thin_ir_ser: validate: arg_frame_off " +
@@ -4111,6 +4134,9 @@ bool verify_thin_ir_provenance(const ThinFunction& thf, std::string* err,
             return true;
         case ThinOp::CatchEntry:
             apply_dst_home_kill(in.meta.frame_off, 8);
+            if (in.meta.field_off != 0) apply_dst_home_kill(in.meta.field_off, 8);
+            if (in.meta.data_temp_off != 0)
+                apply_dst_home_kill(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
             return true;
         default: {
             // All other ops (arithmetic, float, cmp, cast, etc.) produce Top (non-pointer).

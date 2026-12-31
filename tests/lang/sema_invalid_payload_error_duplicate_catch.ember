@@ -1,0 +1,17 @@
+// expect: SEMA ERROR
+// GA-LANG-13 Slice 2: duplicate catch clause for the same payload enum is rejected.
+enum Err {
+    Code { v: i32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    try {
+        throw Err::Empty;
+    } catch (a: Err) {
+        return 1;
+    } catch (b: Err) {
+        return 2;
+    }
+    return 0;
+}

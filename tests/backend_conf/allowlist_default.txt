@@ -99,6 +99,7 @@ runtime_trap_subslice_loop.ember	refused:MakeSlice,undefined_vreg
 runtime_trap_subslice_loop_hi.ember	refused:MakeSlice
 runtime_trap_subslice_negative.ember	refused:aggregate_slot
 runtime_trap_throw_uncaught.ember	refused:Throw
+runtime_trap_payload_error_uncaught.ember	refused:Throw,TryCatch
 runtime_trap_typed_error_uncaught.ember	refused:Throw,TryCatch
 runtime_trap_values_quota_local.ember	refused:aggregate_slot
 runtime_trap_wasm_move_pair_clobber.ember	refused:aggregate_slot
@@ -164,6 +165,9 @@ valid_fix2_lower_struct_temp_reuse.ember	refused:CopyBytes,aggregate_param,struc
 valid_fix2_lower_temp_view_pinned.ember	refused:aggregate_param,aggregate_slot,struct_return
 valid_fix2_passes_guard_lambda_arg.ember	refused:aggregate_slot
 valid_fix2_sema_assign_slice_rvalue_base.ember	refused:aggregate_slot
+valid_fix2_sema_fixed_array_arg.ember	refused:aggregate_param,struct_arg
+valid_fix2_sema_fixed_array_handle_arg.ember	refused:CallIndirect,CallTargetGuard,aggregate_param
+valid_fix2_sema_fixed_array_return.ember	refused:struct_arg,struct_return
 valid_fix2_sema_forward_slice_controls.ember	refused:aggregate_param,aggregate_slot
 valid_fix2_sema_fstring_u64.ember	refused:native:string_from_u64,native:string_length
 valid_fix2_sema_global_struct_omit_slice.ember	refused:aggregate_slot
@@ -248,6 +252,7 @@ valid_fix_x86tw_pin_safety.ember	refused:CatchCleanup,Throw,TryCatch,aggregate_p
 valid_fix_x86tw_postfix_aggregates.ember	refused:aggregate_slot
 valid_fix_x86tw_struct_copy_sites.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fix_x86tw_try_nested_constructs.ember	refused:Throw,aggregate_slot
+valid_fixed_array_by_value.ember	refused:CallIndirect,CallTargetGuard,CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fmt.ember	refused:ConstStringRef,native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
 valid_fn_types.ember	refused:CallIndirect,CallTargetGuard,aggregate_param,struct_arg
 valid_for_each.ember	refused:aggregate_slot
@@ -439,6 +444,10 @@ valid_ns_struct_qualified.ember	refused:CallIndirect,CallTargetGuard,aggregate_p
 valid_ns_types_fstring.ember	frontend
 valid_ns_types_import.ember	refused:aggregate_param,struct_arg,struct_return
 valid_obf_str_encrypt.ember	refused:ConstStringRef,native:string_char_at,native:string_from_slice,native:string_length
+valid_payload_enum.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
+valid_payload_error_basic.ember	refused:Throw,TryCatch,struct_return
+valid_payload_error_max_size.ember	refused:CopyBytes,Throw,TryCatch
+valid_payload_error_propagate_defer.ember	refused:CatchCleanup,CopyBytes,Throw,TryCatch
 valid_prepass_fixed_array_view.ember	refused:aggregate_param,aggregate_return,aggregate_slot
 valid_repeat_local.ember	refused:CopyBytes
 valid_resize_lists.ember	refused:aggregate_param,aggregate_slot

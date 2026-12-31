@@ -1,0 +1,10 @@
+// expect: SEMA ERROR
+// GA-LANG-13: lambdas are not supported inside payload enum variants yet.
+enum Action {
+    Run { cb: lambda fn(i64) -> i64 },
+    Nop,
+}
+
+fn main() -> i64 {
+    return 0;
+}

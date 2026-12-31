@@ -43,16 +43,19 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
-      - name: Build compilers and native handheld runtime (Linux x86_64)
+      - name: Build compilers, VST3 wrapper, and native handheld runtime (Linux x86_64)
         run: |
           cmake -G Ninja \
             -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_BUILD_TYPE=Release \
-            -DEMBER_BUILD_VST3=OFF \
+            -DEMBER_BUILD_VST3=ON \
+            -DEMBER_BUILD_FILTER_PLUGIN=OFF \
+            -DEMBER_BUILD_MUSIC_PLUGIN=OFF \
             -DEMBER_BUILD_LINUX_CONSOLE=ON \
             -B build_rel_linux_x64
           cmake --build build_rel_linux_x64 -j "$(nproc)" \
-            --target ember_cli ember_bundle ember_stub_main console_run ember_pocket_native
+            --target ember_cli ember_bundle ember_stub_main console_run ember_pocket_native \
+            ember_gain vst3_abi_validator_test vst3_stress_tests
       - name: Smoke test Linux x86_64 artifacts
         run: |
           ./build_rel_linux_x64/ember_cli emit-em tests/lang/optimization_validation.ember "$RUNNER_TEMP/opt_x64.em"
@@ -64,6 +67,7 @@ jobs:
           expect 177 ./build_rel_linux_x64/ember_cli run tests/lang/optimization_validation.ember --fn main
           expect 177 ./build_rel_linux_x64/ember_cli run tests/lang/optimization_validation.ember --fn main --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr
           expect 177 ./build_rel_linux_x64/ember_cli run --load-em "$RUNNER_TEMP/opt_x64.em" --fn main
+          ctest --test-dir build_rel_linux_x64 -R '^vst3_' -LE soak --timeout 120 --output-on-failure
           bash console/linux/test_headless.sh build_rel_linux_x64/ember_pocket_native
           bash console/linux/test_market_live.sh build_rel_linux_x64/ember_pocket_native
       - name: Package Linux x86_64 release archive

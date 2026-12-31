@@ -1,4 +1,5 @@
 #include "sema.hpp"
+#include "context.hpp"
 #include "checked_arith.hpp"
 #include "num_convert.hpp"
 #include "binding_builder.hpp"  // PERM_FFI constant (v0.4 sema gating)
@@ -160,6 +161,11 @@ static int64_t frame_byte_width(const Type& t, const StructLayoutTable* structs)
 // is left out of the table, so sema reports an invalid layout).
 static constexpr size_t MAX_STRUCT_NESTING = 256;
 
+static bool is_valid_enum_backing_prim(Prim p) {
+    return p == Prim::I8 || p == Prim::I16 || p == Prim::I32 || p == Prim::I64 ||
+           p == Prim::U8 || p == Prim::U16 || p == Prim::U32 || p == Prim::U64;
+}
+
 StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTable* host) {
     // F48: when the host's by-value struct table is supplied, script layouts
     // are computed against it (a script field of a host struct type gets the
@@ -170,12 +176,88 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
     StructLayoutTable out;
     if (host) out = *host;
     std::unordered_map<std::string, const StructDecl*> decls;
+    std::unordered_map<std::string, const EnumDecl*> payload_decls;
     std::unordered_set<std::string> active;
     for (auto& sd : prog.structs) decls[sd.name] = &sd;
+    for (auto& ed : prog.enums) if (ed.is_payload()) payload_decls[ed.name] = &ed;
 
     std::function<int64_t(const Type&)> size_of;
+    std::function<bool(const std::string&)> build_payload_enum = [&](const std::string& name) {
+        if (out.count(name)) return true;
+        auto ei = payload_decls.find(name);
+        if (ei == payload_decls.end() || !active.insert(name).second) return false;
+        if (active.size() > size_t(safety::platform_depth_cap(int(MAX_STRUCT_NESTING))) ||
+            safety::stack_exhausted()) {
+            active.erase(name);
+            return false;
+        }
+        const EnumDecl& ed = *ei->second;
+        Prim tag_prim = Prim::I32;
+        if (ed.backing_type) {
+            if (!ed.backing_type->struct_name.empty() || ed.backing_type->is_slice ||
+                ed.backing_type->array_len > 0 || ed.backing_type->is_gc_ref ||
+                ed.backing_type->is_fn_handle || ed.backing_type->is_lambda ||
+                !is_valid_enum_backing_prim(ed.backing_type->prim)) {
+                active.erase(name);
+                return false;
+            }
+            tag_prim = ed.backing_type->prim;
+        }
+        auto tag_ty = std::make_shared<Type>(make_prim(tag_prim));
+        const int64_t tag_sz = int64_t(tag_ty->byte_size());
+        if (tag_sz <= 0 || tag_sz > 8) {
+            active.erase(name);
+            return false;
+        }
+        StructLayout layout;
+        layout.is_payload_enum = true;
+        layout.alignment = 1;
+        layout.tag_prim = tag_prim;
+        layout.tag_size = int32_t(tag_sz);
+        layout.payload_off = int32_t(tag_sz);
+        int64_t max_payload = 0;
+        int64_t tag_val = 0;
+        for (const auto& v : ed.variants) {
+            PayloadVariantLayout vl;
+            vl.name = v.name;
+            vl.tag = tag_val++;
+            int64_t rel = 0;
+            for (const auto& fd : v.fields) {
+                if (!fd.ty) { active.erase(name); return false; }
+                int64_t sz = size_of(*fd.ty);
+                if (sz < 0 || sz > INT32_MAX || rel > INT32_MAX - sz) {
+                    active.erase(name);
+                    return false;
+                }
+                vl.fields.push_back(PayloadVariantFieldLayout{fd.name, fd.ty.get(), int32_t(rel)});
+                rel += sz;
+            }
+            vl.payload_size = int32_t(rel);
+            if (rel > max_payload) max_payload = rel;
+            layout.variants.push_back(std::move(vl));
+        }
+        if (tag_sz > INT32_MAX - max_payload) {
+            active.erase(name);
+            return false;
+        }
+        layout.owned_field_types.push_back(tag_ty);
+        layout.fields["__tag"] = StructFieldLayout{tag_ty.get(), 0};
+        layout.field_names.push_back("__tag");
+        if (max_payload > 0) {
+            auto pay_ty = std::make_shared<Type>(
+                make_array(std::make_shared<Type>(make_prim(Prim::U8)), uint32_t(max_payload)));
+            layout.owned_field_types.push_back(pay_ty);
+            layout.fields["__payload"] = StructFieldLayout{pay_ty.get(), int32_t(tag_sz)};
+            layout.field_names.push_back("__payload");
+        }
+        active.erase(name);
+        layout.size = int32_t(tag_sz + max_payload);
+        out[name] = std::move(layout);
+        return true;
+    };
     std::function<bool(const std::string&)> build = [&](const std::string& name) {
         if (out.count(name)) return true;
+        if (payload_decls.count(name) && !decls.count(name)) return build_payload_enum(name);
         auto di = decls.find(name);
         if (di == decls.end() || !active.insert(name).second) return false;
         if (active.size() > size_t(safety::platform_depth_cap(int(MAX_STRUCT_NESTING))) ||
@@ -211,11 +293,12 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
             return es * int64_t(t.array_len);
         }
         if (!t.struct_name.empty()) {
-            // If it's a script-declared struct, recurse into its layout.
-            // If it's NOT in decls (an opaque host handle like "string",
+            // If it's a script-declared struct or payload enum, recurse into its layout.
+            // If it's NOT in decls/payload_decls (an opaque host handle like "string",
             // "vec3" — not a script struct), treat it as 8 bytes (i64 handle).
             auto di = decls.find(t.struct_name);
-            if (di == decls.end()) {
+            auto ei = payload_decls.find(t.struct_name);
+            if (di == decls.end() && ei == payload_decls.end()) {
                 // F48: a host-registered by-value struct has its real size.
                 auto hi = out.find(t.struct_name);
                 if (hi != out.end()) return hi->second.size;
@@ -228,6 +311,7 @@ StructLayoutTable build_struct_layouts(const Program& prog, const StructLayoutTa
         return size > 0 ? size : -1;
     };
     for (auto& sd : prog.structs) build(sd.name);
+    for (auto& ed : prog.enums) if (ed.is_payload()) build_payload_enum(ed.name);
     return out;
 }
 
@@ -330,6 +414,17 @@ uint64_t struct_layout_fingerprint(const std::string& name, const StructLayoutTa
             for (const std::string* n : pending)
                 if (seen.insert(*n).second) work.push_back(*n);
         }
+        if (L.is_payload_enum) {
+            for (const auto& v : L.variants) {
+                for (const auto& vf : v.fields) {
+                    pending.clear();
+                    uint64_t scratch = 0;
+                    fp_type(scratch, vf.ty, pending, 0);
+                    for (const std::string* n : pending)
+                        if (seen.insert(*n).second) work.push_back(*n);
+                }
+            }
+        }
     }
     for (const auto& kv : closure) {
         const StructLayout& L = *kv.second;
@@ -344,6 +439,27 @@ uint64_t struct_layout_fingerprint(const std::string& name, const StructLayoutTa
             fp_mix(h, uint64_t(uint32_t(fit->second.offset)));
             std::vector<const std::string*> ignore;
             fp_type(h, fit->second.ty, ignore, 0);
+        }
+        if (L.is_payload_enum) {
+            // F19: hash payload enum variant names, tag values, field names,
+            // relative offsets, and field types so cross-module mismatches fail closed.
+            fp_mix(h, 0x50454E55ULL);  // "PENU"
+            fp_mix(h, uint64_t(L.tag_prim));
+            fp_mix(h, uint64_t(uint32_t(L.tag_size)));
+            fp_mix(h, uint64_t(uint32_t(L.payload_off)));
+            fp_mix(h, L.variants.size());
+            for (const auto& v : L.variants) {
+                fp_mix_str(h, v.name);
+                fp_mix(h, uint64_t(v.tag));
+                fp_mix(h, uint64_t(uint32_t(v.payload_size)));
+                fp_mix(h, v.fields.size());
+                for (const auto& vf : v.fields) {
+                    fp_mix_str(h, vf.name);
+                    fp_mix(h, uint64_t(uint32_t(vf.rel_offset)));
+                    std::vector<const std::string*> ignore;
+                    fp_type(h, vf.ty, ignore, 0);
+                }
+            }
         }
     }
     std::set<std::string> unresolved;   // sorted: the hash must not depend on hash-map order
@@ -868,6 +984,10 @@ struct Checker {
     // aggregate_cast_init so same-type aggregate casts and repeat-literal rules
     // keep their existing behavior.
     const Expr* struct_lit_array_init = nullptr;
+    // Direct fixed-array literal allowed as a script call argument or return
+    // value (GA-LANG-10 Slice B). Separate from aggregate_cast_init so repeat
+    // literals remain restricted to let/global positions.
+    const Expr* fixed_array_value_init = nullptr;
     // TS2: StructLits that the load-time global initializer (globals.hpp)
     // folds - a global's initializer StructLit and those nested in its
     // fields / ArrayLit elements. Only these may OMIT a slice field: the
@@ -913,7 +1033,22 @@ struct Checker {
     // variants are plain i32, the name is not a type).
     std::unordered_map<std::string, Prim> typed_enum_backing;
     std::unordered_map<std::string, const Type*> typed_enum_types;
+    std::unordered_set<std::string> payload_enum_names;
     bool is_typed_enum(const std::string& n) const { return typed_enum_backing.count(n) != 0; }
+    bool is_payload_enum_name(const std::string& n) const { return payload_enum_names.count(n) != 0; }
+    bool is_payload_enum_type(const Type* t) const {
+        return t && t->prim == Prim::Void && !t->struct_name.empty() && !t->is_slice &&
+               !t->is_gc_ref && !t->is_lambda && !t->is_fn_handle && t->array_len == 0 &&
+               payload_enum_names.count(t->struct_name) != 0;
+    }
+    static bool split_payload_type_variant(const std::string& qualified,
+                                           std::string& out_enum, std::string& out_variant) {
+        size_t pos = qualified.rfind("::");
+        if (pos == std::string::npos || pos == 0 || pos + 2 >= qualified.size()) return false;
+        out_enum = qualified.substr(0, pos);
+        out_variant = qualified.substr(pos + 2);
+        return true;
+    }
 
     // script function signatures: name -> (ret type, param types)
     //
@@ -1874,7 +2009,7 @@ struct Checker {
         // same signedness, backing width <= target width. The reverse
         // (int->enum) is NOT implicit: is_plain_integer(want) is false for a
         // typed-enum target, so the plain-int matrix below does not accept it.
-        if (!got->enum_name.empty() && is_plain_integer(want)) {
+        if (!got->enum_name.empty() && got->struct_name.empty() && is_plain_integer(want)) {
             return got->is_uint() == want->is_uint() && int_width(got) <= int_width(want);
         }
         // Float widening (docs/spec/TYPE_SYSTEM.md Section 6): f32->f64 is the
@@ -2319,6 +2454,20 @@ struct Checker {
     // would produce (a typed enum name is not in the StructLayoutTable).
     void register_typed_enums() {
         for (auto& e : prog->enums) {
+            if (e.is_payload()) {
+                // GA-LANG-13: payload enum (tagged union). Tag defaults to i32.
+                if (e.backing_type) {
+                    const Type* bt = e.backing_type.get();
+                    if (!bt || !is_num_int(bt) || !bt->struct_name.empty() ||
+                        bt->is_slice || bt->array_len > 0 || bt->is_gc_ref ||
+                        bt->is_fn_handle || bt->is_lambda) {
+                        sema_err("payload enum '" + e.name + "' backing type must be an integer (i8/i16/i32/i64/u8/u16/u32/u64)",
+                            e.loc.line, e.loc.col);
+                    }
+                }
+                payload_enum_names.insert(e.name);
+                continue;
+            }
             if (!e.is_typed()) continue;
             const Type* bt = e.backing_type.get();
             if (!bt || !is_num_int(bt) || !bt->struct_name.empty()) {
@@ -2402,6 +2551,28 @@ struct Checker {
             if (!seen_enum_names.insert(e.name).second)
                 sema_err("duplicate enum declaration '" + e.name + "'", e.loc.line, e.loc.col);
             enum_names.insert(e.name);
+            if (e.is_payload()) {
+                int64_t next = 0;
+                std::unordered_set<std::string> seen_variant_names;
+                for (auto& v : e.variants) {
+                    if (!seen_variant_names.insert(v.name).second)
+                        sema_err("enum '" + e.name + "' has duplicate variant '" + v.name + "'",
+                            v.loc.line, v.loc.col);
+                    if (v.explicit_value)
+                        sema_err("explicit discriminant values are not supported on payload enum '" + e.name + "'",
+                            v.loc.line, v.loc.col);
+                    std::unordered_set<std::string> seen_fields;
+                    for (auto& fd : v.fields) {
+                        if (!seen_fields.insert(fd.name).second)
+                            sema_err("duplicate field '" + fd.name + "' in payload enum variant '" + e.name + "::" + v.name + "'",
+                                fd.loc.line, fd.loc.col);
+                    }
+                    v.resolved = next;
+                    enum_values[e.name][v.name] = next;
+                    ++next;
+                }
+                continue;
+            }
             Prim backing = is_typed_enum(e.name) ? typed_enum_backing[e.name] : Prim::I32;
             int64_t next = 0;
             std::unordered_set<int64_t> seen_values;
@@ -2453,7 +2624,7 @@ struct Checker {
     void check_type_not_enum(const Type* t, const Loc& loc) {
         tc_check_callable_type(t, loc);   // GA-LANG-14 D4: fn types may not carry bounded lists by value
         if (t && !t->struct_name.empty() && is_enum_name(t->struct_name) &&
-            !is_typed_enum(t->struct_name))
+            !is_typed_enum(t->struct_name) && !is_payload_enum_name(t->struct_name))
             sema_err("enum '" + t->struct_name + "' is untyped; declare the binding with an integer type, or declare the enum as " + typed_enum_decl_hint(t->struct_name),
                 loc.line, loc.col);
     }
@@ -2770,6 +2941,56 @@ struct Checker {
             if (handle_names.count(en.name))
                 sema_err("enum '" + en.name + "' conflicts with the built-in handle type '" + en.name + "'",
                     en.loc.line, en.loc.col);
+            if (en.is_payload()) {
+                for (auto& sd : prog->structs) {
+                    if (sd.name == en.name) {
+                        sema_err("payload enum '" + en.name + "' conflicts with a struct of the same name",
+                            en.loc.line, en.loc.col);
+                        break;
+                    }
+                }
+                if (!structs || !structs->count(en.name)) {
+                    sema_err("payload enum '" + en.name + "' has a recursive, unknown, or invalid by-value layout",
+                        en.loc.line, en.loc.col);
+                } else {
+                    // Reject GC refs and lambdas (recursively) inside payload enum variants in Slice 1.
+                    std::unordered_set<std::string> visited_types;
+                    std::function<bool(const Type*)> has_gc_or_lambda = [&](const Type* t) -> bool {
+                        if (!t) return false;
+                        if (t->is_gc_ref || t->is_lambda) return true;
+                        if (t->elem && has_gc_or_lambda(t->elem.get())) return true;
+                        if (t->prim == Prim::Void && !t->struct_name.empty() && !t->is_slice &&
+                            !t->is_fn_handle && t->array_len == 0 && structs && structs->count(t->struct_name)) {
+                            if (!visited_types.insert(t->struct_name).second) return false;
+                            const auto& sl = structs->at(t->struct_name);
+                            if (sl.is_payload_enum) {
+                                for (const auto& pv : sl.variants)
+                                    for (const auto& pf : pv.fields)
+                                        if (has_gc_or_lambda(pf.ty)) return true;
+                            } else {
+                                for (const auto& fn : sl.field_names) {
+                                    auto fit = sl.fields.find(fn);
+                                    if (fit != sl.fields.end() && has_gc_or_lambda(fit->second.ty)) return true;
+                                }
+                            }
+                        }
+                        return false;
+                    };
+                    for (const auto& v : en.variants) {
+                        for (const auto& fd : v.fields) {
+                            visited_types.clear();
+                            if (!fd.ty || fd.ty->is_void()) {
+                                sema_err("payload enum variant '" + en.name + "::" + v.name + "' field '" +
+                                    fd.name + "' cannot have void type", fd.loc.line, fd.loc.col);
+                            } else if (has_gc_or_lambda(fd.ty.get())) {
+                                sema_err("payload enum variant cannot contain GC reference or lambda yet",
+                                    fd.loc.line, fd.loc.col);
+                            }
+                            check_type_not_enum(fd.ty.get(), fd.loc);
+                        }
+                    }
+                }
+            }
         }
         for (auto& sd : prog->structs) {
             if (sd.synthesized) continue;   // reported once by tc_validate_synth_decls
@@ -2802,12 +3023,6 @@ struct Checker {
             if (!f.is_lambda && f.name.compare(0, 2, "__") == 0)
                 sema_err("function name '" + f.name + "' is reserved (names starting with '__' are "
                     "compiler-generated)", f.loc.line, f.loc.col);
-            // TS3: no backend has a by-value fixed-array return ABI (lowering
-            // refuses the function); one sema diagnostic on every backend.
-            if (f.ret && f.ret->array_len > 0 && !f.ret->is_slice)
-                sema_err("function '" + decl_key + "' returns a fixed array " + f.ret->to_string() +
-                    " by value: fixed-array call args / returns are not supported; return a "
-                    "slice or write through a slice parameter", f.loc.line, f.loc.col);
             if (f.ret) tc_reject_by_value(*f.ret, true, f.is_lambda ? std::string("lambda") : decl_key, f.loc);   // GA-LANG-14 D4
             if (f.ret && tc_holds_list(f.ret.get()))
                 sema_err("a function cannot return a list: take it as a parameter and fill it (the list is a place of the program, "
@@ -2909,6 +3124,31 @@ struct Checker {
                 lit->loc = ea->loc; lit->v = 0;
                 lit->ty = intern(make_prim(Prim::I32));
                 slot = std::move(lit);
+                return;
+            }
+            if (payload_enum_names.count(ea->enum_name)) {
+                // GA-LANG-13: unit variant of a payload enum rewrites to an empty StructLit
+                // so construction, type checking, and lowering share one path.
+                const EnumVariant* ev = nullptr;
+                for (const auto& en : prog->enums) {
+                    if (en.name != ea->enum_name) continue;
+                    for (const auto& v : en.variants)
+                        if (v.name == ea->variant) { ev = &v; break; }
+                    break;
+                }
+                if (ev && !ev->fields.empty()) {
+                    sema_err("payload enum variant '" + ea->enum_name + "::" + ea->variant +
+                        "' requires field initializer '{ ... }'", ea->loc.line, ea->loc.col);
+                    auto lit = std::make_unique<IntLit>();
+                    lit->loc = ea->loc; lit->v = 0;
+                    lit->ty = err_type();
+                    slot = std::move(lit);
+                    return;
+                }
+                auto sl = std::make_unique<StructLit>();
+                sl->loc = ea->loc;
+                sl->type_name = ea->enum_name + "::" + ea->variant;
+                slot = std::move(sl);
                 return;
             }
             auto lit = std::make_unique<IntLit>();
@@ -5009,16 +5249,22 @@ struct Checker {
                 "fn(i64) -> i64; return 0 from a void body and pass extra state through a global",
                 loc.line, loc.col);
     }
-    // TS3: a by-value fixed-array argument has no call ABI on any backend
-    // (lowering refuses the call; it used to SIGSEGV). Reject it in sema with
-    // the same wording as a fixed-array ArrayLit argument, so every backend
-    // gives one clear diagnostic. A fixed-array PARAMETER may still be
-    // declared (the fn is then simply not callable from script; hosts refuse
-    // it through host_signature_ok).
-    void reject_fixed_array_call_arg(const Type* want, const Expr& arg) {
+    // Check a script/indirect/cross-module call argument or receiver while
+    // allowing a direct fixed-array ArrayLit when `want` is a fixed array.
+    const Type* check_script_arg_value(ExprPtr& slot, const Type* want) {
+        const Expr* saved = fixed_array_value_init;
+        fixed_array_value_init = (want && want->array_len > 0 && !want->is_slice) ? slot.get() : nullptr;
+        const Type* got = check_value(slot, want);
+        fixed_array_value_init = saved;
+        return got;
+    }
+    // Native (C ABI) calls decay fixed arrays to pointers and have no by-value
+    // fixed-array convention. Script/indirect calls pass/return T[N] via the
+    // hidden-pointer aggregate ABI (GA-LANG-10 Slice B).
+    void reject_fixed_array_native_arg(const Type* want, const Expr& arg) {
         if (want && want->array_len > 0 && !want->is_slice)
-            sema_err("cannot pass a fixed array " + want->to_string() + " by value: fixed-array "
-                "call args / returns are not supported; pass a slice (`arr[..]`) and take a `" +
+            sema_err("cannot pass a fixed array " + want->to_string() + " by value to a native "
+                "function (the C ABI decays arrays to pointers); pass a slice (`arr[..]`) and take a `" +
                 (want->elem ? want->elem->to_string() : std::string("T")) + "[]` parameter",
                 arg.loc.line, arg.loc.col);
     }
@@ -5397,6 +5643,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 return;
             }
             if (t.prim == Prim::Void && !t.struct_name.empty()) {
+                if (payload_enum_names.count(t.struct_name)) {
+                    t.enum_name = t.struct_name;
+                    return;
+                }
                 auto teit = typed_enum_backing.find(t.struct_name);
                 if (teit != typed_enum_backing.end()) {
                     t.prim = teit->second;
@@ -5411,6 +5661,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (ne->alloc_ty) resolve_alloc(*ne->alloc_ty);
         if (!ne->alloc_ty || contains_void(ne->alloc_ty.get())) {
             sema_err("'new' cannot allocate void type", ne->loc.line, ne->loc.col);
+            e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
+            return e.ty;
+        }
+        if (is_payload_enum_type(ne->alloc_ty.get())) {
+            sema_err("'new' is not supported for payload enums yet", ne->loc.line, ne->loc.col);
             e.ty = intern(make_gc_ref(std::make_shared<Type>(type_i64())));
             return e.ty;
         }
@@ -5801,12 +6056,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 size_t i = 0;
                 for (auto& a : c->args) {
                     const Type* want = tt->recorded_params[i++].get();
-                    const Type* got = check_value(a, want);
+                    const Type* got = check_script_arg_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda argument type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
-                    reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
                     reject_by_ref_lambda_escape(*a);
                 }
@@ -5832,12 +6086,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 size_t i = 0;
                 if (c->receiver) {
                     const Type* want = tt->recorded_params[0].get();
-                    const Type* got = check_value(c->receiver, want);
+                    const Type* got = check_script_arg_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         sema_err("function handle receiver type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             c->receiver->loc.line, c->receiver->loc.col);
-                    reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
                     reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
                         "a function handle call", 0);
@@ -5845,12 +6098,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 }
                 for (auto& a : c->args) {
                     const Type* want = tt->recorded_params[i++].get();
-                    const Type* got = check_value(a, want);
+                    const Type* got = check_script_arg_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("function handle argument type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
-                    reject_fixed_array_call_arg(want, *a);   // TS3
                     // C5 (indirect / fn-handle call): callee body not visible.
                     reject_local_view_slice_arg_opaque_callee(*c, *a,
                         "a function handle call", i);
@@ -5987,13 +6239,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             }
                             // check each arg's type against the export's param types
                             for (size_t i = 0; i < c->args.size() && i < exp.params.size(); ++i) {
-                                const Type* got = check_value(c->args[i], &exp.params[i]);
+                                const Type* got = check_script_arg_value(c->args[i], &exp.params[i]);
                                 if (!types_compatible(&exp.params[i], got))
                                     sema_err("cross-module arg " + std::to_string(i) + " type mismatch (expected " +
                                         exp.params[i].to_string() + ", got " + got->to_string() + ")" +
                                         mismatch_hint(&exp.params[i], got, nullptr),
                                         c->loc.line, c->loc.col);
-                                reject_fixed_array_call_arg(&exp.params[i], *c->args[i]);   // TS3
                                 // C5 (cross-module, JIT export): callee body not visible
                                 // — conservatively reject a stack-backed slice.
                                 reject_local_view_slice_arg_opaque_callee(*c, *c->args[i],
@@ -6136,23 +6387,21 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 size_t i = 0;
                 if (c->receiver) {
                     const Type* want = v->ty->recorded_params[0].get();
-                    const Type* got = check_value(c->receiver, want);
+                    const Type* got = check_script_arg_value(c->receiver, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda receiver type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             c->receiver->loc.line, c->receiver->loc.col);
-                    reject_fixed_array_call_arg(want, *c->receiver);
                     reject_local_view_slice_arg_unseen_body(*c, *c->receiver, "a lambda call", 0);
                     ++i;
                 }
                 for (auto& a : c->args) {
                     const Type* want = v->ty->recorded_params[i++].get();
-                    const Type* got = check_value(a, want);
+                    const Type* got = check_script_arg_value(a, want);
                     if (!types_compatible(want, got))
                         sema_err("lambda argument type mismatch (expected " + want->to_string() +
                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                             a->loc.line, a->loc.col);
-                    reject_fixed_array_call_arg(want, *a);
                     reject_local_view_slice_arg_unseen_body(*c, *a, "a lambda call", i);
                     reject_by_ref_lambda_escape(*a);
                 }
@@ -6181,12 +6430,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     size_t i = 0;
                     if (c->receiver) {
                         const Type* want = tt->recorded_params[0].get();
-                        const Type* got = check_value(c->receiver, want);
+                        const Type* got = check_script_arg_value(c->receiver, want);
                         if (!types_compatible(want, got))
                             sema_err("function handle receiver type mismatch (expected " + want->to_string() +
                                 ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 c->receiver->loc.line, c->receiver->loc.col);
-                        reject_fixed_array_call_arg(want, *c->receiver);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
                         reject_local_view_slice_arg_opaque_callee(*c, *c->receiver,
                             "a function handle call", 0);
@@ -6194,12 +6442,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     }
                     for (auto& a : c->args) {
                         const Type* want = tt->recorded_params[i++].get();
-                        const Type* got = check_value(a, want);
+                        const Type* got = check_script_arg_value(a, want);
                         if (!types_compatible(want, got))
                             sema_err("function handle argument type mismatch (expected " + want->to_string() +
                                 ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                 a->loc.line, a->loc.col);
-                        reject_fixed_array_call_arg(want, *a);   // TS3
                         // C5 (indirect / fn-handle call): callee body not visible.
                         reject_local_view_slice_arg_opaque_callee(*c, *a,
                             "a function handle call", i);
@@ -6250,12 +6497,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                             }
                             for (size_t i = 0; i < c->args.size(); ++i) {
                                 const Type* want = fty->recorded_params[i].get();
-                                const Type* got = check_value(c->args[i], want);
+                                const Type* got = check_script_arg_value(c->args[i], want);
                                 if (!types_compatible(want, got))
                                     sema_err("lambda argument type mismatch (expected " + want->to_string() +
                                         ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                         c->args[i]->loc.line, c->args[i]->loc.col);
-                                reject_fixed_array_call_arg(want, *c->args[i]);
                                 reject_local_view_slice_arg_unseen_body(*c, *c->args[i], "a lambda call", i + 1);
                                 reject_by_ref_lambda_escape(*c->args[i]);
                             }
@@ -6274,12 +6520,11 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 }
                                 for (size_t i = 0; i < c->args.size(); ++i) {
                                     const Type* want = fty->recorded_params[i].get();
-                                    const Type* got = check_value(c->args[i], want);
+                                    const Type* got = check_script_arg_value(c->args[i], want);
                                     if (!types_compatible(want, got))
                                         sema_err("function handle argument type mismatch (expected " + want->to_string() +
                                             ", got " + got->to_string() + ")" + mismatch_hint(want, got, nullptr),
                                             c->args[i]->loc.line, c->args[i]->loc.col);
-                                    reject_fixed_array_call_arg(want, *c->args[i]);
                                     reject_local_view_slice_arg_opaque_callee(*c, *c->args[i], "a function handle call", i + 1);
                                 }
                                 e.ty = intern(*fty->recorded_ret);
@@ -6342,6 +6587,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
             c->is_native = true; c->native_fn = nit->second.fn_ptr;
             c->native_binding_name = nit->first;
             ret_ty = &nit->second.ret; params = &nit->second.params;
+            if (ret_ty && ret_ty->array_len > 0 && !ret_ty->is_slice)
+                sema_err("native function '" + c->name + "' returns a fixed array " + ret_ty->to_string() +
+                    " by value (the C ABI decays arrays to pointers); return a slice or write through a slice parameter",
+                    c->loc.line, c->loc.col);
             // arity + arg type check (method call: receiver is arg[0])
             size_t nargs = c->args.size() + (c->receiver ? 1 : 0);
             if (nargs != params->size()) {
@@ -6361,6 +6610,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                  : mismatch_hint(want, got, c->receiver.get())),
                             c->receiver->loc.line, c->receiver->loc.col);
                     check_struct_arg_shape(*c->receiver, want);
+                    reject_fixed_array_native_arg(want, *c->receiver);
                     reject_large_native_aggregate(want, c->receiver->loc);
                     check_native_entry_shape(nit->first, 0, got, c->receiver->loc);   // RC52
                     // C3 (slice-escape safety Stage 2): a `retains=true` native
@@ -6399,6 +6649,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                  : mismatch_hint(want, got, c->args[i].get())),
                             c->args[i]->loc.line, c->args[i]->loc.col);
                     check_struct_arg_shape(*c->args[i], want);
+                    reject_fixed_array_native_arg(want, *c->args[i]);
                     reject_large_native_aggregate(want, c->args[i]->loc);
                     check_native_entry_shape(nit->first, off + i, got, c->args[i]->loc);   // RC52
                     // C3 (slice-escape safety Stage 2): a `retains=true` native
@@ -6561,7 +6812,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     }
                     for (size_t i = 0; i < c->args.size(); ++i) {
                         const Type* want = ssi->second.params[i];
-                        const Type* got = check_value(c->args[i], want);
+                        const Type* got = check_script_arg_value(c->args[i], want);
                         if (want && want->list_ref && tc_is_glist(got) && want->elem &&
                             got->struct_name + "$c" == want->elem->struct_name) {
                             // GA-LANG-14 phase 2: a list passed to `l: T[..]` is passed by reference: the callee gets its place
@@ -6587,7 +6838,6 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                 mismatch_hint(want, got, c->args[i].get()),
                                 c->args[i]->loc.line, c->args[i]->loc.col);
                         check_struct_arg_shape(*c->args[i], want);
-                        reject_fixed_array_call_arg(want, *c->args[i]);   // TS3
                         // C5 retain guard (slice-escape safety Stage 2): this
                         // param is in the callee's retained_params set — the
                         // callee stores it (or a value derived from it) to a
@@ -6637,12 +6887,18 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // matching expected). Codegen materializes the arg case into a
         // compiler-hidden temp frame slot (CG::eval's CallExpr struct-arg
         // stash), reusing the existing hidden-pointer / arg-copy machinery.
-        if (is_registered_struct(ret_ty) && !allow_struct_ret_call &&
-            !(expected && is_registered_struct(expected) && ret_ty->same(*expected))) {
-            sema_err("a call returning struct '" + ret_ty->struct_name + "' is only allowed as a "
-                "`let x: " + ret_ty->struct_name + " = " + c->name + "(...);` initializer, a "
-                "`return " + c->name + "(...);` value, or a struct-by-value argument of "
-                "type '" + ret_ty->struct_name + "'", c->loc.line, c->loc.col);
+        if (is_by_value_aggregate(ret_ty) && !allow_struct_ret_call &&
+            !(expected && is_by_value_aggregate(expected) && ret_ty->same(*expected))) {
+            const std::string tname = (ret_ty->array_len > 0 && !ret_ty->is_slice)
+                ? ("fixed array " + ret_ty->to_string())
+                : ("struct '" + ret_ty->struct_name + "'");
+            const std::string tshort = (ret_ty->array_len > 0 && !ret_ty->is_slice)
+                ? ret_ty->to_string()
+                : ret_ty->struct_name;
+            sema_err("a call returning " + tname + " is only allowed as a "
+                "`let x: " + tshort + " = " + c->name + "(...);` initializer, a "
+                "`return " + c->name + "(...);` value, or a by-value argument of "
+                "type '" + tshort + "'", c->loc.line, c->loc.col);
         }
         e.ty = ret_ty; return ret_ty;
     }
@@ -6864,8 +7120,8 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 }
             }
             if (!cmp_ok && lt && rt) {
-                if ((!lt->enum_name.empty() && is_plain_integer(rt)) ||
-                    (!rt->enum_name.empty() && is_plain_integer(lt)))
+                if ((!lt->enum_name.empty() && lt->struct_name.empty() && is_plain_integer(rt)) ||
+                    (!rt->enum_name.empty() && rt->struct_name.empty() && is_plain_integer(lt)))
                     cmp_ok = true;
             }
             if (!cmp_ok)
@@ -6951,14 +7207,23 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // `18446744073709551615 as u64`: the cast names the type of a wide literal
         // `x as E`: a typed enum named in the cast is resolved like one in a type position.
         if (c->to && c->to->prim == Prim::Void && !c->to->struct_name.empty() && c->to->array_len == 0 && !c->to->is_slice) {
-            auto teit = typed_enum_backing.find(c->to->struct_name);
-            if (teit != typed_enum_backing.end()) {
-                c->to->prim = teit->second; c->to->enum_name = c->to->struct_name; c->to->struct_name.clear();
+            if (payload_enum_names.count(c->to->struct_name)) {
+                c->to->enum_name = c->to->struct_name;
+            } else {
+                auto teit = typed_enum_backing.find(c->to->struct_name);
+                if (teit != typed_enum_backing.end()) {
+                    c->to->prim = teit->second; c->to->enum_name = c->to->struct_name; c->to->struct_name.clear();
+                }
             }
         }
         const Type* to = intern(*c->to);
         const auto* wide_op = ast_as<const IntLit*>(c->operand.get());
         const Type* from = check_expr(*c->operand, wide_op && wide_op->wide && to->prim == Prim::U64 && to->struct_name.empty() ? to : nullptr);
+        if (is_payload_enum_type(from) || is_payload_enum_type(to)) {
+            sema_err("cannot cast payload enum type (from '" + (from ? from->to_string() : std::string("?")) +
+                "' to '" + to->to_string() + "')", c->loc.line, c->loc.col);
+            e.ty = err_type(); return e.ty;
+        }
         // Explicit v1 cast matrix.  No representation reinterpretation is
         // permitted: slices, aggregates, opaque handles, bool, and function
         // handles can only take a same-type no-op cast.
@@ -6970,7 +7235,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // is a typed-enum value (enum_name set); the target is a plain int.
         // int->enum is NOT in the explicit matrix (a raw int has no enum_name,
         // so enum_from_int is false) — reclassify via `as` is deliberately out.
-        const bool enum_to_int = from && !from->enum_name.empty() && is_plain_integer(to);
+        const bool enum_to_int = from && !from->enum_name.empty() && from->struct_name.empty() && is_plain_integer(to);
         const bool float_to_float = from && to && from->is_float() && to->is_float();
         // int -> float is allowed for every plain integer source, signed or
         // unsigned (one rounding to nearest even); float -> int for every plain
@@ -6979,7 +7244,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                                (from && from->is_float() && is_plain_integer(to));
         // A whole number to a typed enum: allowed and checked (a constant at compile time, anything
         // else at run time).
-        const bool int_to_enum = !to->enum_name.empty() && is_plain_integer(from);
+        const bool int_to_enum = !to->enum_name.empty() && to->struct_name.empty() && is_plain_integer(from);
         if (int_to_enum) {
             const EnumDecl* ed = nullptr;
             for (auto& en : prog->enums) if (en.name == to->enum_name) { ed = &en; break; }
@@ -7375,7 +7640,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         e.ty = intern(make_prim(Prim::U64)); return e.ty;
     }
     if (auto* o = ast_as<OffsetofExpr*>(&e)) {
-        if (tc::is_bounded(o->ty.get())) {
+        if (o->ty && is_payload_enum_type(o->ty.get())) {
+            sema_err("offsetof is not supported on a payload enum type", o->loc.line, o->loc.col);
+        } else if (tc::is_bounded(o->ty.get())) {
             sema_err("offsetof is not supported on a bounded list type", o->loc.line, o->loc.col);
         } else if (!o->ty->is_struct() || !structs || !structs->count(o->ty->struct_name)) {
             sema_err("unknown struct type '" + o->ty->to_string() + "' in offsetof", o->loc.line, o->loc.col);
@@ -7629,6 +7896,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         const Type* bt = check_expr(*fl->base, nullptr, ast_as<const CallExpr*>(fl->base.get()) != nullptr);
         // Tier 3 GC heap refs: `p.field` auto-derefs `*Struct` cleanly.
         const Type* sty = (bt && bt->is_gc_ref && bt->elem) ? bt->elem.get() : bt;
+        if (is_payload_enum_type(sty)) {
+            sema_err("cannot access field '" + fl->field + "' directly on payload enum '" + sty->struct_name +
+                "'; use match", fl->loc.line, fl->loc.col);
+            e.ty = err_type();
+            return e.ty;
+        }
         const StructLayout* layout = is_registered_struct(sty)   // F32: never an opaque handle
             ? &structs->at(sty->struct_name) : nullptr;
         if (tc_is_list(sty) && !fl->tc_internal) {   // GA-LANG-14 phase 2
@@ -7711,6 +7984,72 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         return e.ty;
     }
     if (auto* sl = ast_as<StructLit*>(&e)) {
+        if (is_payload_enum_name(sl->type_name)) {
+            sema_err("cannot construct payload enum '" + sl->type_name +
+                "' directly; use a variant like '" + sl->type_name + "::Variant { ... }'",
+                sl->loc.line, sl->loc.col);
+            e.ty = err_type();
+            return e.ty;
+        }
+        {
+            std::string penum, pvar;
+            if (split_payload_type_variant(sl->type_name, penum, pvar) && is_payload_enum_name(penum)) {
+                const StructLayout* layout = (structs && structs->count(penum)) ? &structs->at(penum) : nullptr;
+                if (!layout || !layout->is_payload_enum) {
+                    sema_err("payload enum '" + penum + "' has no valid layout", sl->loc.line, sl->loc.col);
+                    e.ty = err_type();
+                    return e.ty;
+                }
+                const PayloadVariantLayout* vl = layout->find_variant(pvar);
+                if (!vl) {
+                    std::vector<std::string> vn;
+                    for (const auto& v : layout->variants) vn.push_back(v.name);
+                    sema_err("enum '" + penum + "' has no variant '" + pvar + "'" + did_you_mean(pvar, vn),
+                        sl->loc.line, sl->loc.col);
+                    e.ty = err_type();
+                    return e.ty;
+                }
+                bool unknown_field_named = false;
+                std::unordered_set<std::string> seen_fields;
+                for (auto& kv : sl->fields) {
+                    if (!seen_fields.insert(kv.first).second) {
+                        sema_err("duplicate field '" + kv.first + "' in variant '" + penum + "::" + pvar + "'",
+                            kv.second->loc.line, kv.second->loc.col);
+                        continue;
+                    }
+                    const PayloadVariantFieldLayout* vf = vl->find_field(kv.first);
+                    if (!vf) {
+                        std::vector<std::string> fn;
+                        for (const auto& f : vl->fields) fn.push_back(f.name);
+                        sema_err("variant '" + penum + "::" + pvar + "' has no field '" + kv.first + "'" +
+                            did_you_mean(kv.first, fn), kv.second->loc.line, kv.second->loc.col);
+                        unknown_field_named = true;
+                        continue;
+                    }
+                    const Type* want = vf->ty;
+                    const Expr* saved_struct_lit_array_init = struct_lit_array_init;
+                    struct_lit_array_init = (want && want->array_len > 0 && !want->is_slice) ? kv.second.get() : nullptr;
+                    const Type* got = check_value(kv.second, want);
+                    struct_lit_array_init = saved_struct_lit_array_init;
+                    warn_const_view_escape(*kv.second, "a payload enum");
+                    if (!types_compatible(want, got))
+                        sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " +
+                            got->to_string() + ")" + mismatch_hint(want, got, kv.second.get()),
+                            kv.second->loc.line, kv.second->loc.col);
+                }
+                for (const auto& vf : vl->fields) {
+                    if (!seen_fields.count(vf.name) && !unknown_field_named)
+                        sema_err("variant '" + penum + "::" + pvar + "' is missing field '" + vf.name + "'",
+                            sl->loc.line, sl->loc.col);
+                }
+                Type et;
+                et.prim = Prim::Void;
+                et.struct_name = penum;
+                et.enum_name = penum;
+                e.ty = intern(et);
+                return e.ty;
+            }
+        }
         const StructLayout* layout = (structs && structs->count(sl->type_name)) ? &structs->at(sl->type_name) : nullptr;
         if (!layout) {
             {
@@ -7878,11 +8217,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // a binary operand reaches here with expected==nullptr and is rejected
         // by the annotation check above.
         if (!expected->is_slice && aggregate_cast_init != &e &&
-            struct_lit_array_init != &e && !global_init_arraylits.count(al)) {
+            struct_lit_array_init != &e && fixed_array_value_init != &e &&
+            !global_init_arraylits.count(al)) {
             sema_err("a fixed-array array literal may only appear as a `let`/`const` "
-                "initializer or struct literal field in v1 (fixed-array call args / returns are not "
-                "supported); use a slice `" + expected->elem->to_string() +
-                "[]` for arg-passing, or assign the literal to a local first",
+                "initializer, struct literal field, call argument, or return value; "
+                "use a slice `" + expected->elem->to_string() +
+                "[]` if you need a dynamic view, or assign the literal to a local first",
                 al->loc.line, al->loc.col);
         }
         const Type* elem_ty = expected->elem.get();
@@ -7897,12 +8237,16 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         }
         const Expr* saved_struct_lit_array_init = struct_lit_array_init;
         const bool allow_nested_fixed_arr =
-            !expected->is_slice && struct_lit_array_init == &e &&
+            !expected->is_slice &&
+            (struct_lit_array_init == &e || fixed_array_value_init == &e) &&
             elem_ty->array_len > 0 && !elem_ty->is_slice;
         for (auto& el : al->elements) {
+            const Expr* saved_fixed_array_value_init = fixed_array_value_init;
             struct_lit_array_init = allow_nested_fixed_arr ? el.get() : nullptr;
+            fixed_array_value_init = nullptr;
             const Type* got = check_value(el, elem_ty);
             struct_lit_array_init = saved_struct_lit_array_init;
+            fixed_array_value_init = saved_fixed_array_value_init;
             warn_const_view_escape(*el, "an array");   // GA-SAFE-01b
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +
@@ -8133,7 +8477,10 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     if (auto* rs = ast_as<ReturnStmt*>(&s)) {
         returns = true;
         if (rs->value) {
+            const Expr* saved_fixed_array_value_init = fixed_array_value_init;
+            fixed_array_value_init = (ret_ty && ret_ty->array_len > 0 && !ret_ty->is_slice) ? rs->value.get() : nullptr;
             const Type* vt = check_value(rs->value, ret_ty, true);
+            fixed_array_value_init = saved_fixed_array_value_init;
             const bool ret_list = ret_ty && tc::is_growable(ret_ty);   // already refused where the function is declared: one message
             if (vt && vt->list_ref && !ret_list)
                 sema_err("a list parameter cannot be returned: the caller already has the list", rs->loc.line, rs->loc.col);
@@ -8396,6 +8743,109 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     }
     if (auto* ms = ast_as<MatchStmt*>(&s)) {
         const Type* subj_ty = check_expr(*ms->subject);
+        if (is_payload_enum_type(subj_ty)) {
+            // GA-LANG-13: exhaustive match on a payload enum (tagged union).
+            if (!structs || !structs->count(subj_ty->struct_name) || !structs->at(subj_ty->struct_name).is_payload_enum) {
+                sema_err("payload enum '" + subj_ty->struct_name + "' has no valid layout", ms->loc.line, ms->loc.col);
+                return;
+            }
+            const StructLayout& layout = structs->at(subj_ty->struct_name);
+            bool seen_wildcard = false;
+            bool unguarded_wild = false;
+            bool all_arms_return = !ms->arms.empty();
+            std::unordered_set<std::string> covered_variants;
+            for (auto& arm : ms->arms) {
+                const PayloadVariantLayout* vl = nullptr;
+                if (arm.is_wildcard) {
+                    if (seen_wildcard) sema_err("match has more than one '_' wildcard arm", ms->loc.line, ms->loc.col);
+                    seen_wildcard = true;
+                } else {
+                    if (!arm.has_struct_pat) {
+                        if (auto* sl = ast_as<StructLit*>(arm.pattern.get());
+                            sl && sl->fields.empty() && !arm.pattern_hi && arm.alts.empty()) {
+                            arm.has_struct_pat = true;
+                            arm.struct_pat.struct_name = sl->type_name;
+                            arm.pattern.reset();
+                        } else {
+                            sema_err("invalid match pattern for payload enum '" + subj_ty->struct_name + "'",
+                                ms->loc.line, ms->loc.col);
+                        }
+                    }
+                    if (arm.has_struct_pat) {
+                        std::string penum, pvar;
+                        if (!split_payload_type_variant(arm.struct_pat.struct_name, penum, pvar) ||
+                            penum != subj_ty->struct_name) {
+                            sema_err("match pattern '" + arm.struct_pat.struct_name +
+                                "' does not match payload enum '" + subj_ty->struct_name + "'",
+                                ms->loc.line, ms->loc.col);
+                        } else {
+                            vl = layout.find_variant(pvar);
+                            if (!vl) {
+                                std::vector<std::string> vn;
+                                for (const auto& v : layout.variants) vn.push_back(v.name);
+                                sema_err("enum '" + penum + "' has no variant '" + pvar + "'" + did_you_mean(pvar, vn),
+                                    ms->loc.line, ms->loc.col);
+                            } else {
+                                for (auto& spf : arm.struct_pat.fields) {
+                                    const PayloadVariantFieldLayout* vf = vl->find_field(spf.name);
+                                    if (!vf) {
+                                        sema_err("variant '" + penum + "::" + pvar + "' has no field '" + spf.name + "'",
+                                            ms->loc.line, ms->loc.col);
+                                    } else if (spf.literal) {
+                                        const Type* pt = check_expr(*spf.literal, vf->ty);
+                                        if (!pt->same(*vf->ty) && !(is_num_int(pt) && is_num_int(vf->ty)))
+                                            sema_err("variant pattern field '" + spf.name + "' type mismatch (field is " +
+                                                vf->ty->to_string() + ", pattern is " + pt->to_string() + ")",
+                                                spf.literal->loc.line, spf.literal->loc.col);
+                                    }
+                                }
+                                if (!arm.guard) covered_variants.insert(vl->name);
+                            }
+                        }
+                    }
+                }
+                push_scope();
+                if (vl) {
+                    for (auto& spf : arm.struct_pat.fields) {
+                        if (!spf.literal) {
+                            const PayloadVariantFieldLayout* vf = vl->find_field(spf.name);
+                            if (vf) declare(spf.name, vf->ty, false, is_local_view_value(vf->ty, *ms->subject), ms->loc);
+                        }
+                    }
+                }
+                if (arm.guard) {
+                    const Type* gt = check_expr(*arm.guard);
+                    if (!gt->is_bool())
+                        sema_err("match guard must be a bool expression (got " + gt->to_string() + ")",
+                            arm.guard->loc.line, arm.guard->loc.col);
+                }
+                bool r = false;
+                check_block(arm.body, ret_ty, r);
+                pop_scope();
+                if (!r || block_breaks_out(arm.body)) all_arms_return = false;
+                if (arm.is_wildcard && !arm.guard) unguarded_wild = true;
+            }
+            bool exhaustive = unguarded_wild;
+            if (!exhaustive) {
+                std::string missing;
+                for (const auto& v : layout.variants) {
+                    if (!covered_variants.count(v.name)) {
+                        if (!missing.empty()) missing += ", ";
+                        missing += subj_ty->struct_name + "::" + v.name;
+                    }
+                }
+                if (missing.empty()) {
+                    exhaustive = true;
+                } else {
+                    sema_err("non-exhaustive match on payload enum '" + subj_ty->struct_name +
+                        "': missing variant(s) " + missing + "; add the missing arm(s) or a '_' wildcard",
+                        ms->loc.line, ms->loc.col);
+                }
+            }
+            returns = false;
+            if (all_arms_return && exhaustive) { returns = true; ++soft_ret_count; }
+            return;
+        }
         // Tier 1 struct destructure: the subject can be a struct (for struct
         // patterns) OR an int/bool (for literal patterns). A match with struct
         // patterns requires a struct subject; a match with literal patterns
@@ -8540,6 +8990,22 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             if (!cc.type) {
                 seen_catch_all = true;
                 declare(cc.name, &type_i64(), false, false, cc.loc);
+            } else if (is_payload_enum_type(cc.type.get())) {
+                const std::string& en = cc.type->struct_name;
+                if (structs) {
+                    auto lit = structs->find(en);
+                    if (lit != structs->end() && lit->second.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                        sema_err("payload enum '" + en + "' size (" + std::to_string(lit->second.size) +
+                                 " bytes) exceeds maximum thrown payload size (" +
+                                 std::to_string(context_t::MAX_THROWN_PAYLOAD_BYTES) + " bytes)",
+                                 cc.loc.line, cc.loc.col);
+                    }
+                }
+                if (!seen_enum_catches.insert(en).second) {
+                    sema_err("duplicate catch clause for enum '" + en + "'",
+                             cc.loc.line, cc.loc.col);
+                }
+                declare(cc.name, intern(*cc.type), false, false, cc.loc);
             } else if (cc.type->enum_name.empty()) {
                 if (!cc.type->struct_name.empty() && is_enum_name(cc.type->struct_name)) {
                     sema_err("catch type '" + cc.type->struct_name +
@@ -8573,9 +9039,23 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     // if none. throw is a terminator (like return), so it sets `returns=true`.
     if (auto* th = ast_as<ThrowStmt*>(&s)) {
         if (th->assert_trap) { returns = true; return; }   // GA-LANG-08: a failed assert traps, nothing to check
-        const Type* vt = check_expr(*th->value);
+        const Type* vt = check_expr(*th->value, nullptr, /*allow_struct_ret_call=*/true);
+        if (is_payload_enum_type(vt)) {
+            const std::string& en = vt->struct_name;
+            if (structs) {
+                auto lit = structs->find(en);
+                if (lit != structs->end() && lit->second.size > context_t::MAX_THROWN_PAYLOAD_BYTES) {
+                    sema_err("payload enum '" + en + "' size (" + std::to_string(lit->second.size) +
+                             " bytes) exceeds maximum thrown payload size (" +
+                             std::to_string(context_t::MAX_THROWN_PAYLOAD_BYTES) + " bytes)",
+                             th->loc.line, th->loc.col);
+                }
+            }
+            returns = true;
+            return;
+        }
         const bool ok_int = is_num_int(vt) && is_plain_integer(vt);
-        const bool ok_enum = vt && !vt->enum_name.empty();
+        const bool ok_enum = vt && !vt->enum_name.empty() && vt->struct_name.empty();
         if (!ok_int && !ok_enum)
             sema_err("throw value must be an integer or typed enum (got " + vt->to_string() + ")",
                 th->loc.line, th->loc.col);
@@ -11244,6 +11724,10 @@ struct ConstInitPass {
         bool ok = true;
         if (auto* sl = ast_as<StructLit*>(slot.get())) {
             if (!c.structs) return true;
+            if (want && c.is_payload_enum_type(want)) {
+                report(g, *slot, "non-zero global initializer for payload enum is not supported yet; leave it zero-initialized");
+                return false;
+            }
             auto sit = c.structs->find(sl->type_name);
             if (sit == c.structs->end()) return true;
             for (auto& kv : sl->fields) {
@@ -11519,6 +12003,11 @@ SemaResult sema(Program& prog,
         bool known = false;
         for (const auto& sd : prog.structs) if (sd.name == qr.name) { known = true; break; }
         if (!known) for (const auto& ed : prog.enums) if (ed.name == qr.name) { known = true; break; }
+        if (!known) {
+            std::string penum, pvar;
+            if (Checker::split_payload_type_variant(qr.name, penum, pvar) && c.is_payload_enum_name(penum))
+                known = true;
+        }
         if (!known && structs && structs->find(qr.name) != structs->end()) known = true;
         if (known) continue;
         size_t first = qr.name.find("::");
@@ -11584,6 +12073,10 @@ SemaResult sema(Program& prog,
                 return;
             }
             if (t.prim == Prim::Void && !t.struct_name.empty()) {
+                if (c.payload_enum_names.count(t.struct_name)) {
+                    t.enum_name = t.struct_name;
+                    return;
+                }
                 auto teit = c.typed_enum_backing.find(t.struct_name);
                 if (teit != c.typed_enum_backing.end()) {
                     t.prim = teit->second;   // backing integer prim
@@ -11595,11 +12088,14 @@ SemaResult sema(Program& prog,
                     t.prim = Prim::I64;
             }
         };
-        // Resolve types in struct fields, function signatures, local let types, globals.
+        // Resolve types in struct fields, payload enum variants, function signatures, local let types, globals.
         // The parser sets prim=Void for all named types; sema resolves to
         // I64 for opaque handles (not in the StructLayoutTable).
         for (auto& sd : prog.structs)
             for (auto& fd : sd.fields) if (fd.ty) resolve_type(*fd.ty);
+        for (auto& ed : prog.enums)
+            for (auto& v : ed.variants)
+                for (auto& fd : v.fields) if (fd.ty) resolve_type(*fd.ty);
         for (auto& fn : prog.funcs) {
             if (fn.ret) resolve_type(*fn.ret);
             for (auto& p : fn.params) if (p.ty) resolve_type(*p.ty);
@@ -12882,7 +13378,7 @@ void Checker::tc_validate_glists() {
                 continue;
             }
             const bool key_ok = tc_is_textkey(&key) || (!key.is_slice && !key.is_gc_ref && key.array_len == 0 && key.struct_name.empty() &&
-                                (key.is_int() || key.is_bool() || !key.enum_name.empty()));
+                                (key.is_int() || key.is_bool() || (!key.enum_name.empty() && key.struct_name.empty())));
             if (!key_ok) {
                 if (key.is_slice && key.elem && key.elem->prim == Prim::U8 && key.elem->array_len == 0 && key.elem->struct_name.empty())
                     sema_err("a map key cannot be u8[]: write map[string]V, the map keeps its own copy of the text", sd.loc.line, sd.loc.col);
@@ -13131,7 +13627,7 @@ std::vector<ExprPtr> Checker::tc_gmap_place_args(const Expr& path, const Type* m
 ExprPtr Checker::tc_gmap_key_arg(ExprPtr key, const Type* K, Loc l) {
     if (tc_is_textkey(K)) return key;   // a text key goes to the native as the u8[] it is
     // a key type that was refused where the map is declared (a string, a struct): no second message about the cast
-    if (K && !K->is_bool() && !(K->is_int() && !K->is_slice && K->array_len == 0 && K->struct_name.empty()) && K->enum_name.empty() && !K->is_float())
+    if (K && !K->is_bool() && !(K->is_int() && !K->is_slice && K->array_len == 0 && K->struct_name.empty()) && !(!K->enum_name.empty() && K->struct_name.empty()) && !K->is_float())
         return tc::int_lit(0, l);
     if (K && K->is_bool()) {
         auto tern = std::make_unique<TernaryExpr>();

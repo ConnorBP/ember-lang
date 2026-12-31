@@ -1,0 +1,13 @@
+// expect: SEMA ERROR
+// GA-LANG-13: comparisons on payload enum are rejected.
+enum Shape {
+    Circle { r: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let a: Shape = Shape::Empty;
+    let b: Shape = Shape::Empty;
+    if (a == b) { return 1; }
+    return 0;
+}

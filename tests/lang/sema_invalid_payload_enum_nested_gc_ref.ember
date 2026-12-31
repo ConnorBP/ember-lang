@@ -1,0 +1,12 @@
+// expect: SEMA ERROR
+// GA-LANG-13: structs/arrays containing GC refs are rejected recursively inside payload enum variants.
+struct Node { v: i64; }
+struct Holder { ptr: *Node; }
+enum Wrap {
+    Item { h: Holder[2] },
+    Empty,
+}
+
+fn main() -> i64 {
+    return 0;
+}

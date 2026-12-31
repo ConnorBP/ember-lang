@@ -1,0 +1,14 @@
+// expect: SEMA ERROR
+// GA-LANG-13: guarded arms do not satisfy exhaustiveness.
+enum Shape {
+    Circle { r: f32 },
+    Empty,
+}
+
+fn main() -> i64 {
+    let s: Shape = Shape::Empty;
+    match (s) {
+        Shape::Circle { r } if r > 0.0 => { return 1; },
+        Shape::Empty => { return 0; },
+    }
+}

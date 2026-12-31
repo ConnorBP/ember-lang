@@ -85,6 +85,17 @@ if [ "$copied_bins" -eq 0 ]; then
     exit 1
 fi
 
+# Bundle built VST3 plug-in directories (e.g. ember_gain.vst3) when present.
+if [ -d "$BUILD_DIR/VST3" ]; then
+    for bundle in "$BUILD_DIR/VST3"/*.vst3; do
+        [ -d "$bundle" ] || continue
+        bname="$(basename "$bundle")"
+        mkdir -p "$PKG_DIR/VST3"
+        cp -R "$bundle" "$PKG_DIR/VST3/$bname"
+        echo "  + VST3/$bname"
+    done
+fi
+
 # On Windows/MinGW, bundle required MinGW runtime DLLs next to the .exe binaries so archives are self-contained.
 if [ "$TARGET_OS" = "windows" ]; then
     for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
