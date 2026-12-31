@@ -24,10 +24,10 @@ const SPRITE_IDS = 256;
 const BAD_FILE = 8;             // the errno of a file that is not open: the core opens none
 // what was given instead, where that says what is missing
 function notAModule(v) {
-  if (ArrayBuffer.isView(v) || Object.prototype.toString.call(v) === '[object ArrayBuffer]') return ', not the bytes of the file: await WebAssembly.compile(bytes) first';
+  if (ArrayBuffer.isView(v) || Object.prototype.toString.call(v) === '[object ArrayBuffer]') return ', not the bytes of the file: compile them first (the README shows how)';
   if (v && typeof v.then === 'function') return ', not a promise of one: await it first';
   if (v && v.instance && v.module) return ', not what instantiate() gives: take its .module';
-  return typeof v === 'string' ? ', not an address: await WebAssembly.compileStreaming(fetch(address)) first' : '';
+  return typeof v === 'string' ? ', not an address: load and compile the file first (the README shows how)' : '';
 }
 const encoder = new TextEncoder(), decoder = new TextDecoder();
 const REASON_NAMES = Object.fromEntries(Object.entries(REASON).map(([name, number]) => [number, name]));

@@ -44,7 +44,7 @@ export async function loaderTests(s) {
   let said = ''; try { await createEngine({ module: clock }); } catch (e) { said = e.code + ' ' + e.message; }
   s.ok(said.startsWith('module ') && said.includes('env.clock'), 'createEngine: a module that asks for a seventh function is refused by its name', said);
   const saysWhat = async (o) => { try { await createEngine(o); return ''; } catch (e) { return e.message; } };
-  s.eq([(await saysWhat({ module: new Uint8Array(8) })).includes('WebAssembly.compile(bytes)'), (await saysWhat({ module: Promise.resolve(module) })).includes('await it'), (await saysWhat({ module: { module, instance: {} } })).includes('.module'), (await saysWhat({ module: './x.wasm' })).includes('compileStreaming')], [true, true, true, true], 'createEngine says what was given instead of a module and what to do with it');
+  s.eq([(await saysWhat({ module: new Uint8Array(8) })).includes('compile them first'), (await saysWhat({ module: Promise.resolve(module) })).includes('await it'), (await saysWhat({ module: { module, instance: {} } })).includes('.module'), (await saysWhat({ module: './x.wasm' })).includes('load and compile')], [true, true, true, true], 'createEngine says what was given instead of a module and what to do with it');
   const engine = await createEngine({ module });
   s.ok(/^[0-9a-f]{64}$/.test(engine.hash) && engine.abiVersion === 1 && Object.isFrozen(engine), 'an engine has its hash and version');
 
