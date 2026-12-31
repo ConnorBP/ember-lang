@@ -6,6 +6,7 @@ import { suite } from '../host/check.mjs';
 import { session } from './lib.mjs';
 import { renderTests } from './render_test.mjs';
 import { hostTests, contextTests } from './host_test.mjs';
+import { pageTests } from './page_test.mjs';
 import { realTests, sampleTests, proofFolder, realKind, wasmPath } from './real_test.mjs';
 import path from 'node:path';
 
@@ -20,6 +21,8 @@ try {
   await renderTests(s, t);
   await hostTests(s, t);
   await contextTests(s, t);
+  await s.open(page);
+  await pageTests(s, t, built);
   await s.open(page);
   await realTests(s, t);
   if (built) await sampleTests(s, t);

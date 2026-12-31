@@ -119,8 +119,27 @@ void main() {
   outColor = vec4(c.rgb * c.a, c.a) * cov;
 }`;
 
+// A browser keeps about 16 WebGL contexts a page and then takes the oldest away, which may be the one of a game that is being played; and it notices only late that a canvas
+// is gone. So a renderer that ends gives its context back, if its canvas has left the page by then. (One that is still there keeps it: the next game is often mounted on
+// it at once.) A canvas that comes back later all the same gets its context again.
+const owners = new WeakMap();        // canvas -> the renderer that draws on it now
+const givenBack = new WeakMap();     // canvas -> the WEBGL_lose_context of the context that was given back
+const LOOK_AGAIN_MS = 1000;          // for a page that takes the canvas away a little later than the host
+
+function giveBack(canvas, gl) {
+  const look = () => {
+    if (canvas.isConnected !== false || owners.has(canvas) || gl.isContextLost()) return;
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (!ext) return;
+    // without preventDefault it could never be made again; the event comes a moment after loseContext()
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (owners.has(canvas)) setTimeout(() => ext.restoreContext(), 0); else givenBack.set(canvas, ext); }, { once: true });
+    ext.loseContext();
+  };
+  setTimeout(look, 0); setTimeout(look, LOOK_AGAIN_MS);
+}
+
 export class Renderer {
-  /** canvas: an HTMLCanvasElement or an OffscreenCanvas. Throws when WebGL2 is not there. */
+  /** canvas: an HTMLCanvasElement or an OffscreenCanvas. Throws when WebGL2 is not there. A context that is lost just now is waited for (`lost`, contextRestored). */
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.onError = options.onError || (() => {});
@@ -131,15 +150,18 @@ export class Renderer {
     this.layers = new Map();           // id -> { layer, w, h }
     this.stats = { commands: 0, instances: 0, batches: 0, cut: 0 };
     this.data = new Float32Array(FLOATS * 4096);
-    this.lost = false;
-    this.build();
+    this.lost = gl.isContextLost();
+    owners.set(canvas, this);
+    if (!this.lost) { this.build(); return; }
+    const ext = givenBack.get(canvas);
+    if (ext) { givenBack.delete(canvas); ext.restoreContext(); }
   }
 
   build() {
     const gl = this.gl;
     const shader = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s)); return s; };
-    const prog = this.program = gl.createProgram();
-    gl.attachShader(prog, shader(gl.VERTEX_SHADER, VERTEX)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FRAGMENT));
+    const prog = this.program = gl.createProgram(), parts = [shader(gl.VERTEX_SHADER, VERTEX), shader(gl.FRAGMENT_SHADER, FRAGMENT)];
+    for (const part of parts) { gl.attachShader(prog, part); gl.deleteShader(part); }      // (they go when the program goes)
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('program: ' + gl.getProgramInfoLog(prog));
     this.u = {};
@@ -210,7 +232,7 @@ export class Renderer {
 
   /** After 'webglcontextlost' (preventDefault was called) and before 'webglcontextrestored' no call may reach WebGL. */
   contextLost() { this.lost = true; }
-  contextRestored() { this.sprites = this.sprites; this.build(); }
+  contextRestored() { this.build(); }
 
   grow(n) {
     if (this.data.length >= n * FLOATS) return;
@@ -325,5 +347,9 @@ export class Renderer {
     for (let r = 0; r < h; r++) out.set(tmp.subarray((h - 1 - r) * w * 4, (h - r) * w * 4), r * w * 4);
     return out;
   }
-  destroy() { const gl = this.gl; if (!this.lost && !gl.isContextLost()) { gl.deleteProgram(this.program); gl.deleteTexture(this.spriteTex); gl.deleteTexture(this.fontTex); gl.deleteBuffer(this.quad); gl.deleteBuffer(this.instances); gl.deleteVertexArray(this.vao); } }
+  destroy() {
+    const gl = this.gl;
+    if (!this.lost && !gl.isContextLost()) { gl.deleteProgram(this.program); gl.deleteTexture(this.spriteTex); gl.deleteTexture(this.fontTex); gl.deleteBuffer(this.quad); gl.deleteBuffer(this.instances); gl.deleteVertexArray(this.vao); }
+    if (owners.get(this.canvas) === this) { owners.delete(this.canvas); giveBack(this.canvas, gl); }
+  }
 }

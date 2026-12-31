@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { suite } from './check.mjs';
 import { mouseProblems, halfPixelOff, boxProblems, planProblems, noCap, noTolerance, viewBox, toLogical, planFrame, simulate } from './view_test.mjs';
 import { inputTests } from './input_test.mjs';
+import { placeTests } from './place_test.mjs';
 import { structureTests, importProblem, importTrapFinds } from './structure_test.mjs';
 import { standinTests } from './standin_test.mjs';
 import { fontTests } from './font_test.mjs';
@@ -20,6 +21,7 @@ s.eq(planProblems(planFrame), [], 'planFrame: whole steps at 30 to 240 Hz, at mo
 s.control(planProblems(noCap(planFrame)), 'planFrame without the cap of 5');
 s.control(planProblems(noTolerance), 'planFrame without the tolerance round a step (60 Hz beats)');
 inputTests(s);
+placeTests(s);
 structureTests(s);
 s.eq(await importProblem(), ['mountHost', 'planFrame', 'toLogical', 'viewBox'], 'the entry imports in Node with no window, document or navigator, and exports its four names');
 s.control(importTrapFinds(), 'the import check: code that reads window at import time');

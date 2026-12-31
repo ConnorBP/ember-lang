@@ -61,12 +61,13 @@
     if (thrown.filter((m) => m.includes('mine')).length !== 8) wrong.push(`${thrown.length} errors of the page's own reached its window: ${thrown.join('; ')}`);
     return wrong;
   };
-  // the control: the built host without its look at `destroyed` after a callback
-  T.callbacksFault = async () => {
-    const text = await T.text('/dist/ember_window_host.mjs'), loose = text.replaceAll('if (destroyed) return;', '').replace('&& !paused && !destroyed', '');
-    if (loose === text) throw new Error('the control does not fit the host any more');
-    const url = URL.createObjectURL(new Blob([loose], { type: 'text/javascript' })); const m = await import(url); return T.callbacks(m.mountHost);
+  // for controls: the built host with a guard taken out. pairs: [what stands there, what shall stand there], every place; one that is not there is an error, so that no control goes blind
+  T.faulty = async (...pairs) => {
+    let text = await T.text('/dist/ember_window_host.mjs');
+    for (const [from, to] of pairs) { if (!text.includes(from)) throw new Error('the control does not fit the host any more: ' + from); text = text.replaceAll(from, to); }
+    return import(URL.createObjectURL(new Blob([text], { type: 'text/javascript' })));
   };
+  T.callbacksFault = async () => T.callbacks((await T.faulty(['if (destroyed) return;', ''], ['&& !paused && !destroyed', ''])).mountHost);
   // T1: what Node and workerd are asked too (tests/wasm/proof.mjs), on the page's own engine
   T.proof = async (dataUrl) => proof(T.api, T.module, await (await fetch(dataUrl)).json());
   T.text = async (url) => (await fetch(url)).text();
@@ -90,7 +91,7 @@
   T.timed = (obj, name, sink) => { const f = obj[name].bind(obj); obj[name] = (...a) => { const t0 = performance.now(); const r = f(...a); sink.push(performance.now() - t0); return r; }; };
 
   // what the page's own listeners saw of the keys and the wheel after the host's: was the default prevented
-  for (const type of ['keydown', 'wheel', 'contextmenu']) window.addEventListener(type, (e) => T.events.push({ type, code: e.code, defaultPrevented: e.defaultPrevented, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey }));
+  for (const type of ['keydown', 'wheel', 'contextmenu']) window.addEventListener(type, (e) => T.events.push({ type, code: e.code, key: e.key, defaultPrevented: e.defaultPrevented, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey }));
 
   // the renderer alone: draws a list on the canvas at a size and a pixel ratio and keeps the renderer so that pixels can be read; build is the source of
   // a function (list) => list, config { cssW, cssH, ratio, view: {width,height,mode}, border, sprites: [{id,width,height,pixels:[...]|rgb},...], fault }

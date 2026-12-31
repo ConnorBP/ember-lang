@@ -1,6 +1,6 @@
 // T5: a tap shorter than a step is seen; focus loss lets go of everything; keys under Ctrl are recorded and not kept from the browser; the browser's own keys
 // are never taken. And: what the input state hands over is always something the core accepts.
-import { InputState, keepKeyFromBrowser, keepWheelFromBrowser, wheelNotches } from '../../host/input.mjs';
+import { InputState, keepKeyFromBrowser, keepWheelFromBrowser, keepButtonFromBrowser, wheelNotches, notchesOf } from '../../host/input.mjs';
 import { viewBox, planFrame } from '../../host/view.mjs';
 import { KEYS, BUTTON_MASK } from '../../web/ember_window_const.mjs';
 import { createFakeRun } from './fake_run.mjs';
@@ -50,6 +50,32 @@ export function focusProblems(Cls) {
   const q = j.sample(VIEW, BOX); if (keysOf(q).length || q.buttons || q.focused) bad.push('keys or buttons taken without focus');
   return bad;
 }
+// a button that was down when everything was let go of counts again only when it is pressed anew, as a key does
+export function staleProblems(Cls) {
+  const bad = [], i = focused(Cls), buttons = () => i.sample(VIEW, BOX).buttons;
+  i.pointer(10, 10, 1, 0); if (buttons() !== 1) bad.push('a pressed button is not in the record');
+  i.setFocus(false); i.pointer(12, 10, 1); i.setFocus(true); i.pointer(14, 10, 1);
+  if (buttons() !== 0) bad.push('a button held while the focus was lost and came back is held again');
+  i.pointer(14, 10, 3, 2); if (buttons() !== 2) bad.push('another button pressed meanwhile does not count by itself: ' + i.buttons);
+  i.pointer(14, 10, 0, 0); i.pointer(14, 10, 1, 0); if (buttons() !== 1) bad.push('pressed anew it does not count');
+  i.releaseAll(); i.pointer(14, 10, 1, 0); if (buttons() !== 1) bad.push('let go of outside the window and pressed again inside it does not count');      // (the pointerup was never seen)
+  return bad;
+}
+class NoStale extends InputState { releaseAll() { super.releaseAll(); this.stale = 0; } pointer(x, y, b, c) { super.pointer(x, y, b, c); if (!this.focused) this.stale = 0; } }
+
+// one notch of a mouse wheel is one notch, at every zoom of the page and scale of the screen, with Shift and without
+const wheelEvent = (deltaY, more = {}) => ({ deltaX: 0, deltaY, deltaMode: 0, wheelDeltaX: 0, wheelDeltaY: 0, shiftKey: false, ...more });
+export function wheelProblems(notches) {
+  const bad = [], want = (e, n, what) => { const got = notches(e); if (Math.abs(got - n) > 1e-9) bad.push(`${what}: ${got} instead of ${n}`); };
+  for (const [pixels, what] of [[100, 'at 100 %'], [80, 'at 125 %'], [66.66, 'at 150 %'], [120, 'in Chromium on Linux'], [53, 'in an older one']]) { want(wheelEvent(-pixels, { wheelDeltaY: 120 }), 1, 'a notch up ' + what); want(wheelEvent(pixels, { wheelDeltaY: -120 }), -1, 'a notch down ' + what); }
+  want(wheelEvent(200, { wheelDeltaY: -240 }), -2, 'two notches in one event');
+  want(wheelEvent(0, { deltaX: -100, wheelDeltaX: 120, shiftKey: true }), 1, 'a notch up with Shift held, which browsers turn sideways');
+  want(wheelEvent(0, { deltaX: -100, wheelDeltaX: 120 }), 0, 'a wheel that is tilted sideways');
+  want(wheelEvent(-25, { wheelDeltaY: 75 }), 0.25, 'a touchpad: 25 pixels');
+  want(wheelEvent(-3, { deltaMode: 1 }), 1, 'three lines');
+  return bad;
+}
+
 // the control for focus loss: a state whose setFocus(false) forgets to let go
 class NoRelease extends InputState { setFocus(on) { this.focused = !!on; } sample(v, b, w) { const r = super.sample(v, b, w); return r; } }
 // NoRelease keeps the held keys; but sample() gives nothing while unfocused, so the fault shows when the focus comes back
@@ -65,6 +91,12 @@ export function browserKeyProblems(keep, keepWheel) {
     for (const mod of [[true, false, false], [false, true, false], [false, false, true]]) if (keep(code, ...mod)) bad.push(code + ' kept with a modifier: a shortcut must work');
   }
   for (const code of ['Tab', 'F1', 'F5', 'F11', 'F12', 'MetaLeft', 'MetaRight', 'KeyW', 'KeyR', 'KeyT', 'Escape', 'Enter', 'ControlLeft', 'Digit1']) if (keep(code, false, false, false)) bad.push(code + ' is kept from the browser');
+  // the browser goes by what a key means: the pad without NumLock, and / and ' where another layout has them
+  for (const [code, key] of [['Numpad2', 'ArrowDown'], ['Numpad8', 'ArrowUp'], ['Numpad3', 'PageDown'], ['Numpad7', 'Home'], ['Digit7', '/'], ['Backslash', "'"]]) {
+    if (!keep(code, false, false, false, key)) bad.push(`${code} that means ${key} is not kept from the browser`);
+    if (keep(code, true, false, false, key)) bad.push(`${code} that means ${key} is kept with Ctrl held`);
+  }
+  for (const [code, key] of [['Numpad2', '2'], ['Digit7', '7'], ['KeyW', 'z'], ['F5', 'F5'], ['Tab', 'Tab'], ['Escape', 'Escape']]) if (keep(code, false, false, false, key)) bad.push(`${code} that means ${key} is kept from the browser`);
   if (!keepWheel(false, false) || keepWheel(true, false) || keepWheel(false, true)) bad.push('wheel: kept unless Ctrl or Meta (the page zoom)');
   return bad;
 }
@@ -138,5 +170,10 @@ export function inputTests(s) {
   s.control(loopProblems(false, 144), 'a frame without a step eats the collected input');
   s.eq(acceptedProblems(false), [], 'the record the host makes is always accepted by the core (no BAD_INPUT)');
   s.control(acceptedProblems(true), 'a mouse that is not clamped is refused by the core');
+  s.eq(staleProblems(InputState), [], 'T5 a button held through a lost focus counts again only when it is pressed anew');
+  s.control(staleProblems(NoStale), 'T5 a state that takes a button still down for a new press');
+  s.eq(wheelProblems(notchesOf), [], 'one notch of a mouse wheel is one notch at every zoom and scale, with Shift too');
+  s.control(wheelProblems((e) => wheelNotches(e.deltaY, e.deltaMode)), 'the wheel worked out from the pixels alone');
+  s.eq([0, 1, 2, 3, 4].map(keepButtonFromBrowser), [false, true, true, true, true], 'every mouse button but the left one is kept from the browser (back and forward would leave the page)');
   s.eq([wheelNotches(-100, 0), wheelNotches(100, 0), wheelNotches(-3, 1), wheelNotches(-1, 2), wheelNotches(NaN, 0)], [1, -1, 1, 1, 0], 'the wheel: 100 pixels, 3 lines or 1 page are one notch; up is positive');
 }
