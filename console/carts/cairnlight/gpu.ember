@@ -332,6 +332,60 @@ fn gl_solid(x: i64, y: i64, z: i64) -> f32 {
     if (id == 0 || id == B_WATER || id == B_RUN || gl_plant(id)) { return 0.0; }
     return 1.0;
 }
+// neighbor-derived top-face orientation for points (TK_P0/TK_P1) and stops (TK_STOP): matches tk_mask/ct_exit_pt without changing saved block ids
+fn gl_tk_cm(x: i64, y: i64, z: i64) -> i64 {
+    let mut cm: i64 = 0;
+    for (let mut d: i64 = 0; d < 4; d += 1) {
+        let dx: i64 = d == 1 ? 1 : (d == 3 ? 0 - 1 : 0);
+        let dz: i64 = d == 0 ? 1 : (d == 2 ? 0 - 1 : 0);
+        let opp: i64 = (d + 2) & 3;
+        for (let mut dy: i64 = 0; dy < 3; dy += 1) {
+            let nv: i64 = vox[x + dx, y + dy - 1, z + dz] as i64;
+            if (nv >= B_TRACK && nv <= TK_STOP) {
+                let nm: i64 = nv >= TK_P0 ? 15 : ((0x9c63a5 >> ((nv - B_TRACK) * 4)) & 15);
+                if (((nm >> opp) & 1) != 0) { cm = cm | (1 << d); }
+            }
+        }
+    }
+    return cm;
+}
+// returns packed (base_track_id | ((overlay_col + 1) << 8)) where overlay_col == -1 means use vox_skin of base_track_id directly
+fn gl_tk_look(id: i64, cm0: i64, u: f32, v: f32) -> i64 {
+    let tx: i64 = min((u * 8.0) as i64, 7);
+    let ty: i64 = min((v * 8.0) as i64, 7);
+    let mut bid: i64 = id;
+    let mut ov: i64 = 0;
+    if (id == TK_STOP) {
+        let xa: bool = (cm0 & 10) != 0 && (cm0 & 5) == 0;
+        bid = xa ? B_TRACK + 1 : B_TRACK;
+        let lu: i64 = xa ? ty : tx;
+        let lv: i64 = xa ? tx : ty;
+        let m: i64 = (cm0 >> (xa ? 1 : 0)) & 5;
+        if (m == 1 || m == 4) {
+            let p: i64 = m == 4 ? lv : 7 - lv;
+            if (p == 6 && lu > 0 && lu < 7) { ov = (lu == 3 || lu == 4) ? C_SAND + 1 : C_EMBER + 1; }
+            else if (p == 7 && (lu == 1 || lu == 6)) { ov = C_CINDER + 1; }
+        } else if (lu > 1 && lu < 6 && lv > 1 && lv < 6) {
+            ov = (lu > 2 && lu < 5 && lv > 2 && lv < 5) ? C_SAND + 1 : C_EMBER + 1;
+        }
+    } else {
+        let cm: i64 = cm0 < 8 ? 7 : (cm0 < 12 ? 11 : (cm0 < 14 ? 13 : cm0));
+        if (cm < 15) {
+            let side: i64 = cm == 7 ? 1 : (cm == 11 ? 0 : (cm == 13 ? 3 : 2));
+            let su: i64 = side == 0 ? ty : (side == 1 ? tx : (side == 2 ? 7 - ty : 7 - tx));
+            let sv: i64 = side == 0 ? 7 - tx : (side == 1 ? ty : (side == 2 ? tx : 7 - ty));
+            if (id == TK_P1) {
+                bid = TK_B01 + ((side + 3) & 3);
+                if (su > 2 && su < 5 && sv > 2 && sv < 5) { ov = C_SAND + 1; }
+                else if (sv < 3 && (su == 1 || su == 6)) { ov = C_SLATE + 1; }
+            } else {
+                bid = (side & 1) == 1 ? B_TRACK : B_TRACK + 1;
+                if (su > 4 && (sv == 1 || sv == 6)) { ov = C_SLATE + 1; }
+            }
+        }
+    }
+    return bid | (ov << 8);
+}
 // at dusk and dawn the far land is a silhouette: one tone darker than the glow behind it, not dissolved in it
 fn far_c(c: i64) -> i64 {
     if (gl_dusk < 0.2) { return C_MIST; }
@@ -482,8 +536,15 @@ fn land(x: f32, y: f32) -> i64 {
         let mut hs: Hit = h;
         if (h.land == 1 && h.id == B_TURF) { hs.side = 0; }   // far land: a side of turf has the top's colour (hills at 100 to 300 blocks showed too many brown sides)
         if (h.id >= B_TRACK && h.id <= TK_STOP && h.side == 0 && h.far * abs(h.id == B_TRACK ? d.x : d.z) > 42.0 * abs(d.y)) { hs.id = B_CART; }      // far track is a line of light, not dashes of wood: where a piece is under three pixels wide across its rails it has the cart's iron for a picture (one compare: a rule with bands of wood cost the chip 0.8 ms a picture)
-        let skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
-        let col0: i64 = skin & 15;
+        let mut tko: i64 = 0;
+        if (hs.id >= TK_P0 && hs.id <= TK_STOP && h.side == 0 && h.land == 0 && h.far < 24.0) {
+            let tkp: i64 = gl_tk_look(hs.id, gl_tk_cm(h.x as i64, h.y as i64, h.z as i64), h.u, h.v);
+            hs.id = tkp & 255;
+            tko = tkp >> 8;
+        }
+        let mut skin: i64 = vox_skin(hs, 1.3);       // the block's own picture, at every distance
+        let mut col0: i64 = skin & 15;
+        if (tko > 0) { col0 = tko - 1; skin = (skin & 65280) | col0 | 128; }
         let kind: i64 = vox_kind(h);
         col = farlamp ? C_AMBER : col0;
         if (farlamp || (kind & 2) != 0 || ((kind & 128) != 0 && (col0 == C_AMBER || col0 == C_EMBER || col0 == C_FLAME))) {
