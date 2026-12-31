@@ -91,6 +91,7 @@ async function openTab(before) {
   let t = null;
   for (let i = 0; i < 50 && !t; i++) { const list = await (await fetch('http://127.0.0.1:' + DBG + '/json/list')).json(); t = list.find((x) => x.id === id); if (!t) await sleep(100); }
   const c = await attach(t.webSocketDebuggerUrl, id);
+  await c.send('Network.enable'); await c.send('Network.setBypassServiceWorker', { bypass: true });   // (a control serves a changed app.js: the worker's old copy must not answer)
   await c.send('Page.addScriptToEvaluateOnNewDocument', { source: COUNT + (before || '') });
   await c.send('Page.navigate', { url: BASE });
   return c;
@@ -252,9 +253,10 @@ await viaDrop('a dropped write, a restart of the same cart', async () => {
   await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) > 0 && EP.App.M._ec_stat(0) < ' + prevTicks, 30000);
   await t.ev('window.__drop = false');
 }, DROP, true);
-// the entry went after its write was answered by the next page
-await wait(t, 'localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null', 20000);
-check((await entry(t)) === null, 'the entry is taken out of localStorage once the store has the save');
+// the entry goes after its write has been answered: by the next page, when the store did not get it (the last leave dropped it)
+await closeTab(t); t = await start('', 'after the dropped writes');
+await number(t);
+check(await wait(t, 'localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null', 20000), 'the entry is taken out of localStorage once the store has the save');
 await closeTab(t);
 
 // 4b. control: without blob_leave.js the same dropped write is gone
