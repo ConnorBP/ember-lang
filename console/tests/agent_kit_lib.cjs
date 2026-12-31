@@ -160,7 +160,7 @@ async function liveStart(kit, dir, o = {}) {
 }
 /**
  * A report as the page would send it for a game text played with these runs ([mask, n] or [mask, n, lx, ly, rx, ry]) from this seed: the engine of the kit
- * plays it and its screen, hash and fault fill the fields. `version` is one the live server issued.
+ * plays it and its screen and fault fill the fields. `version` is one the live server issued.
  */
 async function makeReportBody(K, env, text, o = {}) {
   const dir = fresh('rep-game');
@@ -169,13 +169,14 @@ async function makeReportBody(K, env, text, o = {}) {
   const g = await K.Game.boot(env, project, { seed: o.seed === undefined ? 4242 : o.seed, caps: 384 });
   const runs = o.runs || [[0, 10], [16, 20], [0, 30]];
   let fault = null;
-  for (const f of K.framesFromRuns(runs)) { if (!g.step(f.mask, f.axes)) break; }
-  if (g.fault) fault = { tick: g.fault.tick, phase: 'tick' };
-  const M = g.M, SCREEN = 160 * 144;
+  for (const f of K.framesFromRuns(runs)) { if (!g.step(f.mask, f.axes, true)) break; }
+  const M = g.M;
+  if (g.fault) fault = { tick: g.fault.tick, phase: 'tick', line: M._ec_stat(11) };
+  const SCREEN = 160 * 144;
   const fb = Buffer.from(M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + SCREEN)).toString('base64');
   const pal = Buffer.from(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)).toString('base64');
   return { v: 1, reason: fault ? 'fault' : 'button', version: o.version || 1, seed: o.seed === undefined ? 4242 : o.seed, caps: 384, capsVary: false, ticks: g.tick, cut: false,
-    runs: runs.slice(0, 1e9), swaps: [], saves: new Array(64).fill(0), blobs: false, resumed: false, fault, hash: g.frameHash() | 0, fb, pal, plane: '', backlight: 100, ...(o.more || {}) };
+    runs: runs.slice(0, 1e9), swaps: [], saves: new Array(64).fill(0), blobs: false, resumed: false, fault, fb, pal, plane: '', backlight: 100, ...(o.more || {}) };
 }
 
 // ---- mutants: a copy of the kit with one guard cut out -----------------------------------------------------------------------------------------

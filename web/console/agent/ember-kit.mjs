@@ -499,7 +499,7 @@ export function parseKeys(text) {
             const k = s[1] === 'ls' ? 0 : 2;
             axes[k] = Math.max(-127, Math.min(127, Number(s[2])));
             axes[k + 1] = Math.max(-127, Math.min(127, Number(s[3])));
-          } else bad('"' + part + '" is not a button (or a stick like ls=100/0)');
+          } else bad(part === 'exact' ? 'the word "exact" (a recording) stands at the very start' : '"' + part + '" is not a button (or a stick like ls=100/0)');
         }
       }
       total += n;
@@ -2057,7 +2057,7 @@ const isB64 = (v, bytes) => typeof v === 'string' && v.length === Math.ceil(byte
 export function validateReport(raw, versions) {
   const bad = (why) => ({ error: why });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('the report is not an object');
-  const KEYS = ['v', 'reason', 'version', 'seed', 'caps', 'capsVary', 'ticks', 'cut', 'runs', 'swaps', 'saves', 'blobs', 'resumed', 'fault', 'hash', 'fb', 'pal', 'plane', 'backlight'];
+  const KEYS = ['v', 'reason', 'version', 'seed', 'caps', 'capsVary', 'ticks', 'cut', 'runs', 'swaps', 'saves', 'blobs', 'resumed', 'fault', 'fb', 'pal', 'plane', 'backlight'];
   for (const k of Object.keys(raw)) if (!KEYS.includes(k)) return bad('unknown field ' + tame(k, 30));
   for (const k of KEYS) if (!(k in raw)) return bad('missing field ' + k);
   if (raw.v !== 1) return bad('v must be 1');
@@ -2085,7 +2085,6 @@ export function validateReport(raw, versions) {
     if (!isInt(f.tick, 0, raw.ticks) || !isInt(f.line, 0, 1e7) || !['start', 'reload', 'tick'].includes(f.phase)) return bad('fault out of range');
   }
   if (raw.reason === 'fault' && raw.fault === null) return bad('a fault report needs the fault');
-  if (!isInt(raw.hash, -2147483648, 2147483647)) return bad('hash must be a 32-bit whole number');
   if (!isB64(raw.fb, LIVE_SCREEN)) return bad('fb must be the 160 x 144 screen');
   if (!isB64(raw.pal, 64)) return bad('pal must be 64 bytes');
   if (raw.plane !== '' && !isB64(raw.plane, LIVE_SCREEN)) return bad('plane must be empty or the 160 x 144 light plane');
@@ -2324,12 +2323,13 @@ export class LiveServer {
   }
 
   sendState(req, res) {
-    const since = Number(new URL(req.url, 'http://live.invalid').searchParams.get('since') || 0);
+    const asked = new URL(req.url, 'http://live.invalid').searchParams;
+    const since = Number(asked.get('since') || 0);
     const good = this.versions.get(this.good);
     // a page that opens while the last save does not compile gets the last good version too, so that there is something to play
     const first = !(since > 0) && !this.state.ok && good ? { last: { title: good.snap.title, files: good.snap.files } } : {};
     const answer = (more = {}) => this.json(res, 200, this.stopped ? { stop: true } : this.state.v > since ? { ...this.state, ...first } : { v: this.state.v, good: this.good, nochange: true, ...more });
-    if (this.state.v > since || this.stopped) return answer();
+    if (this.state.v > since || this.stopped || asked.get('now') === '1') return answer();
     this.polls++;
     let done = false;
     const leave = () => { if (done) return false; done = true; clearTimeout(t); this.waiters.delete(finish); this.polls--; return true; };

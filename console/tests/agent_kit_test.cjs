@@ -920,8 +920,44 @@ global sx: i64 = 0;
     const b4 = await makeReportBody(kitMod, env, FAULT_BTN, { runs: [[0, 30]], seed: 77, version: 1, more: { swaps: [[12, 1]], blobs: true, saves: new Array(64).fill(0).map((x, i) => (i === 3 ? 7 : 0)) } });
     const j4 = JSON.parse((await post(b4)).body);
     const s4 = fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-4', 'summary.txt'), 'utf8');
-    check(j4.ok && j4.repeats === false && /changed 1 time while it ran/.test(s4) && /big saves/.test(s4) && fs.existsSync(path.join(d, '.ember-kit', 'out', 'live', 'report-4', 'saves', 'slots.json')) && /--saves-in/.test(s4), 'a game changed while it ran, with big saves and save slots: the report names each difference, keeps the slots, and is not called exact');
+    const d4 = JSON.parse(fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-4', 'report.json'), 'utf8'));
+    check(j4.ok && d4.exact === false && j4.repeats === d4.repeats && /changed 1 time while it ran/.test(s4) && /big saves/.test(s4) && fs.existsSync(path.join(d, '.ember-kit', 'out', 'live', 'report-4', 'saves', 'slots.json')) && /--saves-in/.test(s4), 'a game changed while it ran, with big saves and save slots: the report names each difference, keeps the slots, and is not called exact');
+    // the page noted the fault at another place than the replay (a hot swap changed the rules on the way): what the page knows is there, the message is not made up
+    const b5 = { ...body, runs: [[0, 20], [16, 1]], ticks: 21, swaps: [[10, 1]], fault: { tick: 21, phase: 'tick', line: body.fault.line } };
+    const j5 = JSON.parse((await post(b5)).body);
+    const s5 = fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-5', 'summary.txt'), 'utf8');
+    check(j5.ok && j5.repeats === false && /FAULT in the page at tick 21 at game\/main\.ember:6\./.test(s5) && /NOT CONFIRMED/.test(s5) && !/index out of range/.test(s5), 'a fault that the kit does not get itself: NOT CONFIRMED, and the file and line that the page names (' + (/FAULT[^.]*\.ember:\d+/.exec(s5) || [''])[0] + ')');
+    // "Send to my agent" after the game has stopped speaks of the fault
+    const j6 = JSON.parse((await post({ ...body, reason: 'button' })).body);
+    const s6 = fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-6', 'summary.txt'), 'utf8');
+    check(j6.repeats === true && /after the game had stopped with a fault/.test(s6) && /FAULT at tick/.test(s6) && !/no fault/.test(s6), 'the button after a fault: the report has the fault, it does not say that there was none');
     await L.stop();
+  }
+
+  console.log('-- live: buttons and sticks go in as they were recorded');
+  {
+    // what the game sees of the buttons: every bit, and the left stick (whose directions the page works out itself, with a memory of its own)
+    const SEE = `global sum: i64 = 0;
+global n: i64 = 0;
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { n += 1; for (let mut b: i64 = 0; b < 20; b += 1) { if (btn(b)) { sum = (sum * 7 + b * n + 1) % 1000003; } } sum = (sum * 31 + stick(0, 0) + 200 + stick(0, 1) * 3) % 1000003; cls(1); cursor(2, 2); num(sum); }
+`;
+    const d = fresh('live-exact');
+    write(path.join(d, 'game', 'main.ember'), SEE);
+    const L = await liveStart(KIT, d, { cache: path.join(scratch, 'cache-live-2'), site: SITE });
+    const env = kitMod.makeEnv({ siteUrl: SITE });
+    // the left stick pushed without a direction (WASD on the page), a slack stick that still holds its direction, a gamepad's own cross (bits 14 to 17), Start with Select
+    const b = await makeReportBody(kitMod, env, SEE, { runs: [[0, 5], [0, 9, 127, 0, 0, 0], [2, 7, 25, 0, 0, 0], [2 | 131072, 6], [192, 3], [16, 4, -90, 80, 127, -127]], seed: 3 });
+    const j = JSON.parse((await L.api('/__live/report', { method: 'POST', body: JSON.stringify(b), headers: { 'content-type': 'application/json' } })).body);
+    const dir = path.join(d, '.ember-kit', 'out', 'live', 'report-1');
+    const keys = fs.readFileSync(path.join(dir, 'keys.txt'), 'utf8');
+    const cmd = (/repeat it:\n  node ember-kit\.mjs (play .+)/.exec(fs.readFileSync(path.join(dir, 'summary.txt'), 'utf8')) || [])[1];
+    const sumOf = async (c, k) => { const a = c.split(' '); if (k) { const i = a.indexOf('--keys-file'); fs.writeFileSync(path.join(d, 'other.txt'), k); a[i + 1] = 'other.txt'; } const r = JSON.parse((await run(KIT, [...a, '--watch', 'sum', '--json'], { cwd: d, cache: path.join(scratch, 'cache-live-2'), site: SITE })).out); return (/sum=(\d+)/.exec(r.watch.join(' ')) || [])[1]; };
+    const own = await kitMod.Game.boot(env, kitMod.loadProject(path.join(d, 'game'), null), { seed: 3, caps: 384 });
+    for (const f of kitMod.framesFromRuns(b.runs)) own.step(f.mask, f.axes, true);
+    const mine = String(own.get('sum')), again = await sumOf(cmd), folded = await sumOf(cmd, keys.replace(/^exact, /, ''));
+    await L.stop();
+    check(j.repeats === true && /^exact, /.test(keys) && /bits=131072/.test(keys) && again === mine && folded !== mine, 'sticks, a gamepad\'s cross and Start with Select: `play` puts in what the page noted (the game counts the same: ' + again + '); control: without the word "exact" the buttons are worked out anew and the game counts ' + folded);
   }
 
   console.log('-- live in MCP');

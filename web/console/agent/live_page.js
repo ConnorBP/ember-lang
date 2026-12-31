@@ -22,7 +22,7 @@
   var MAX_RUNS = 100000, MAX_TICKS = 1000000;       // what is kept of the buttons; a longer play is cut (and the report says so)
   var SCREEN = 160 * 144;
   var M = null, version = 0, good = 0, started = false, firstDone = null, stopped = false;
-  var rec = null, seedWanted = 1, caps = 0, stands = false;   // stands: the game stands still with a fault, and the line says so
+  var rec = null, seedWanted = 1, caps = 0, stands = false, chip = false, hostCall = null;   // stands: the game stands still with a fault, and the line says so; chip: a graphics chip draws the shaders
   var bar = null, text = null, problem = null, send = null, said = null, away = false;
 
   // ---- the kit ----
@@ -34,7 +34,8 @@
     return fetch(path, init);
   }
   function getState(since) {
-    return api('/__live/state' + (since ? '?since=' + since : ''), null, 40000).then(function (r) {
+    return api('/__live/state?since=' + (since || 0) + (away ? '&now=1' : ''), null, 40000)   // (after an outage the first answer is wanted at once, not with the next news)
+      .then(function (r) {
       if (r.status === 403) { var e = new Error('another kit'); e.other = true; throw e; }   // the token is not known: `live` was started again on this port
       if (!r.ok) throw new Error('the kit answered ' + r.status);
       return r.json();
@@ -72,7 +73,7 @@
     build();
     if (!list || !list.length) { problem.hidden = true; problem.textContent = ''; bar.classList.remove('has-problem'); return; }
     var e = list[0];
-    problem.textContent = String(e.file) + ':' + e.line + ':' + e.col + '  ' + String(e.msg) + (list.length > 1 ? '  (and ' + (list.length - 1) + ' more)' : '');
+    problem.textContent = String(e.file) + (e.line > 0 ? ':' + e.line + ':' + e.col : '') + '  ' + String(e.msg) + (list.length > 1 ? '  (and ' + (list.length - 1) + ' more)' : '');
     problem.hidden = false; bar.classList.add('has-problem');
   }
 
@@ -142,6 +143,8 @@
         return rc;
       };
     });
+    chip = false;
+    wrap('_ec_shade_host', function (orig) { hostCall = orig; return function (on) { chip = !!on; return orig.apply(M, arguments); }; });
     wrap('_ec_resume', function (orig) { return function () { goesOn(); if (rec) { rec.resumed = true; rec.faultTick = null; } return orig.apply(M, arguments); }; });
   };
 
@@ -151,7 +154,11 @@
     for (var i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, bytes.length)));
     return btoa(s);
   }
-  function picture() {
+  function picture() {   // the whole picture: where a graphics chip draws the shaders the engine leaves holes in its own, so it is asked to work them out itself for this once
+    if (chip) hostCall(0);
+    try { return pictureNow(); } finally { if (chip) hostCall(1); }
+  }
+  function pictureNow() {
     var fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + SCREEN);
     var pal = M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64);
     var d = typeof M._ec_display === 'function' ? M.HEAPU8.slice(M._ec_display(), M._ec_display() + 16) : null;
@@ -166,7 +173,7 @@
     var r = {
       v: 1, reason: reason, version: rec.version, seed: rec.seed, caps: rec.startCaps, capsVary: rec.capsVary, ticks: rec.ticks, cut: rec.cut,
       runs: rec.runs, swaps: rec.swaps, saves: rec.saves, blobs: blobs, resumed: !!rec.resumed,
-      fault: fault, hash: M._ec_stat(3) | 0, fb: pic.fb, pal: pic.pal, plane: pic.plane, backlight: pic.backlight
+      fault: fault, fb: pic.fb, pal: pic.pal, plane: pic.plane, backlight: pic.backlight
     };
     return r;
   }
