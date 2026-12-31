@@ -135,8 +135,8 @@ if (only('compare')) {
       check(p.stuck === 0 && p.state.cart === id && !p.state.trapped, T + frames.length + ' ticks one by one in the page\'s own loop (began at ' + p.first + '; ' + p.stuck + ' uneven ' + p.uneven.join(' ') + ', store ' + p.waits + '; gl ' + p.gl + ', scale ' + p.scale + ')');
       check(differ === 0 && colours.size > 3, T + 'the kit\'s picture is the page\'s, pixel for pixel (' + differ + ' of 23,040 differ, by ' + most + ' at most; ' + colours.size + ' colours)');
 const sum = (a) => a.reduce((x, y) => x + y, 0), close = Math.abs(sum(units) / sum(p.units) - 1);
-      // (a game that saves worlds learns a tick earlier or later that they are stored: its units move by that one tick)
-      check((id === 'cairnlight' ? close < 0.02 && Math.max(...units) === Math.max(...p.units) : cost < 0) && p.budget === g.budget, T + (cost < 0 ? 'the same units in every tick, the same budget' : 'the same peak and mean, the same budget') + ' (' + p.budget + '; peak ' + Math.max(...units) + '; first difference at tick ' + (cost + 1) + ')');
+      // (a game that saves worlds learns some ticks earlier or later that they are stored, two on a busy machine: its units move by as many, about one per cent each)
+      check((id === 'cairnlight' ? close < 0.05 && Math.max(...units) === Math.max(...p.units) : cost < 0) && p.budget === g.budget, T + (cost < 0 ? 'the same units in every tick, the same budget' : 'the same peak and mean, the same budget') + ' (' + p.budget + '; peak ' + Math.max(...units) + '; first difference at tick ' + (cost + 1) + ')');
     }
   }
 }

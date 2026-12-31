@@ -2426,10 +2426,9 @@ export class LiveServer {
         }
       }
       replay.ran = g.tick; replay.fault = g.fault;
-      const M = g.M, same = (ptr, want) => Buffer.from(M.HEAPU8.subarray(ptr, ptr + want.length)).equals(want);
-      const d = M._ec_display ? M._ec_display() : 0, plane = d && M.HEAPU8[d + 2] === 1;
-      replay.pictureSame = same(M._ec_framebuffer(), Buffer.from(rep.fb, 'base64')) && same(M._ec_palette_rgba(), Buffer.from(rep.pal, 'base64')) &&
-        !!plane === !!rep.plane && (!plane || same(M._ec_light_plane(), Buffer.from(rep.plane, 'base64')));
+      // the picture as a person sees it (colours and light), which is also what `play` writes
+      const theirs = litFrame(Buffer.from(rep.fb, 'base64'), Buffer.from(rep.pal, 'base64'), rep.plane ? Buffer.from(rep.plane, 'base64') : null, rep.backlight, SCREEN_W, SCREEN_H, 1);
+      replay.pictureSame = Buffer.from(theirs).equals(Buffer.from(g.picture(1).rgb));
       if (rep.fault) replay.repeats = !!(g.fault && g.fault.tick === rep.fault.tick && replay.pictureSame);
       else replay.repeats = !g.fault && g.tick === rep.ticks && replay.pictureSame;
       if (replay.timedOut) notes.push('the check stopped after ' + Math.round(LIVE_REPLAY_MS / 1000) + ' seconds, at tick ' + fmtInt(g.tick) + ' of ' + fmtInt(ticks) + ': run the command below to see whether it repeats');
