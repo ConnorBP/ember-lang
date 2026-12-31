@@ -9,234 +9,11 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
-const http = require('http');
-const zlib = require('zlib');
 const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
-
-const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
-const KIT = path.join(REPO, 'web', 'console', 'agent', 'ember-kit.mjs');
-const KIT_TEXT = fs.readFileSync(KIT, 'utf8');
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent_kit_test-'));
-let fails = 0, checks = 0;
-function check(c, m) { checks++; console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; }
-const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
-let counter = 0;
-const fresh = (name) => { const d = path.join(scratch, name + '-' + (++counter)); fs.mkdirSync(d, { recursive: true }); return d; };
-const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
-
-// ---- the staged site and a server that can misbehave ------------------------------------------------------------------------------------------
-const SITE_DIR = path.join(scratch, 'site');
-execFileSync('bash', [path.join(REPO, 'tools', 'stage_console_site.sh'), REPO, SITE_DIR], { stdio: ['ignore', 'ignore', 'pipe'] });
-const START_PAGE = fs.readFileSync(path.join(SITE_DIR, 'index.html'));
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.md': 'text/markdown', '.txt': 'text/plain', '.png': 'image/png' };
-
-function serve(dir, mode = {}) {
-  const log = [];
-  const server = http.createServer((req, res) => {
-    const u = new URL(req.url, 'http://x');
-    const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-    log.push(rel);
-    if (mode.down) { req.socket.destroy(); return; }
-    let file = path.join(dir, rel);
-    const inside = path.relative(dir, file);
-    if (mode.manifest && rel === 'agent/manifest.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(typeof mode.manifest === 'function' ? mode.manifest(fs.readFileSync(file)) : mode.manifest); return; }
-    if ((mode.hide && mode.hide.includes(rel)) || inside.startsWith('..') || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-      if (rel === '' || rel.endsWith('/')) file = path.join(dir, rel, 'index.html');
-      if (!(rel === '' || rel.endsWith('/')) || !fs.existsSync(file)) { res.writeHead(200, { 'content-type': 'text/html' }); res.end(START_PAGE); return; }   // the live site: the start page, status 200
-    }
-    let body = fs.readFileSync(file);
-    if (mode.corrupt && mode.corrupt.includes(rel)) { body = Buffer.from(body); body[Math.min(10, body.length - 1)] ^= 0x55; }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
-    res.end(body);
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, log, url: 'http://127.0.0.1:' + server.address().port + '/', close: () => new Promise((r) => server.close(r)) })));
-}
-
-// ---- running the kit like a person's agent ----------------------------------------------------------------------------------------------------
-function run(kit, args, o = {}) {
-  return new Promise((resolve) => {
-    const env = { ...process.env, EMBER_KIT_CACHE: o.cache || path.join(scratch, 'cache-default'), EMBER_SITE: o.site || '' };
-    delete env.EMBER_KIT_OFFLINE; delete env.CLAUDE_PROJECT_DIR; delete env.EMBER_KIT_ENGINE;
-    Object.assign(env, o.env || {});
-    if (!env.EMBER_SITE) delete env.EMBER_SITE;
-    const p = spawn(process.execPath, [kit, ...args], { cwd: o.cwd || scratch, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '';
-    p.stdout.on('data', (d) => { out += d; });
-    p.stderr.on('data', (d) => { err += d; });
-    const t = setTimeout(() => p.kill('SIGKILL'), o.timeout || 120000);
-    p.on('close', (code) => { clearTimeout(t); resolve({ code, out, err }); });
-    p.stdin.end(o.input || '');
-  });
-}
-
-// the one-line MCP client
-function mcpSession(kit, o = {}) {
-  const env = { ...process.env, EMBER_KIT_CACHE: o.cache || path.join(scratch, 'cache-default'), EMBER_SITE: o.site || '' };
-  if (!env.EMBER_SITE) delete env.EMBER_SITE;
-  delete env.CLAUDE_PROJECT_DIR;
-  const p = spawn(process.execPath, [kit, 'mcp'], { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
-  const lines = [], waiters = [];
-  let buf = '', err = '';
-  p.stdout.on('data', (d) => {
-    buf += d;
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); lines.push(l); const w = waiters.shift(); if (w) w(); }
-  });
-  p.stderr.on('data', (d) => { err += d; });
-  const waitLine = (n) => new Promise((resolve) => { const t = setTimeout(() => resolve(false), 90000); const tick = () => { if (lines.length >= n) { clearTimeout(t); resolve(true); } else waiters.push(tick); }; tick(); });
-  let sent = 0;
-  const api = {
-    lines, p, get stderr() { return err; },
-    send: (obj) => p.stdin.write((typeof obj === 'string' ? obj : JSON.stringify(obj)) + '\n'),
-    async call(obj) {   // sends a request, waits for the next output line, and gives it parsed
-      const before = lines.length;
-      api.send(obj);
-      await waitLine(before + 1);
-      return JSON.parse(lines[before]);
-    },
-    async end() { p.stdin.end(); await new Promise((r) => p.on('close', r)); },
-  };
-  void sent;
-  return api;
-}
-
-// ---- mutants: a copy of the kit with one guard cut out -----------------------------------------------------------------------------------------
-function mutant(name, from, to) {
-  if (KIT_TEXT.split(from).length !== 2) throw new Error('the control "' + name + '" cannot be made: the text must occur once: ' + from);
-  const dir = fresh('mutant-' + name);
-  const file = path.join(dir, 'ember-kit.mjs');
-  fs.writeFileSync(file, KIT_TEXT.replace(from, () => to));
-  return file;
-}
-
-// ---- sample games ---------------------------------------------------------------------------------------------------------------------------------
-const LAMP = `// @cart.title: Lamp Catcher
-global px: i64 = 76;
-global lx: i64 = 100;
-global score: i64 = 0;
-global seeded: i64 = 0;
-@entry fn boot() -> i64 { return 1; }
-@on_tick
-fn tick() {
-    if (seeded == 0) { lx = 10 + rnd(140); seeded = 1; }
-    if (btn(0)) { px -= 2; }
-    if (btn(1)) { px += 2; }
-    px = clamp_i64(px, 0, 154);
-    if (btnp(4) && abs_i64(px - lx) < 8) { score += 1; beep(660, 40); trace("caught"); lx = 10 + rnd(140); }
-    cls(1);
-    color(12); rect(lx, 60, 6, 6);
-    color(15); rect(px, 100, 6, 6);
-    cursor(2, 2); text("S "); num(score);
-}
-`;
-const BAD = `@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() {
-    cls(1);
-    rectt(1, 2, 3, 4);
-}
-`;
-const FAULT = `global a: i64[4];
-global n: i64 = 0;
-@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() {
-    n += 1;
-    cls(2);
-    if (n > 3) { a[n] = 1; }
-}
-`;
-const OVER = `global n: i64 = 0;
-@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() { n += 1; if (n > 2) { while (true) { n += 1; } } }
-`;
-const MULTI_MAIN = `import "util.ember";
-@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() { cls(3); draw_it(); }
-`;
-const MULTI_UTIL = `fn draw_it() {
-    color(8);
-    rect(10, 10, 20, 20);
-    nosuch(1);
-}
-`;
-const MULTI_UTIL_OK = `fn draw_it() {
-    color(8);
-    rect(10, 10, 20, 20);
-}
-`;
-const SHADER = `global t: f32 = 0.0;
-@shader
-fn plasma(x: f32, y: f32) -> i64 { return 11 + (sin(x * 0.08 + t) + sin(y * 0.1 + t) + sin((x + y) * 0.05 - t)) as i64; }
-@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() { t += 0.05; shade(plasma); color(7); cursor(4, 4); text("PLASMA"); }
-`;
-const VOXEL = `global yaw: i64 = 0;
-@entry
-fn boot() -> i64 {
-    vox_new(32, 16, 32);
-    vox_tex(r"""
-        66666665
-        66666665
-        66666665
-        55555555
-        66656666
-        66656666
-        66656666
-        55555555
-    """, 0);
-    vox_block(1, 0, 0, 0);
-    vox_box(0, 31 | (2 << 8) | (31 << 16), 1, 0 - 1);
-    return 1;
-}
-@on_tick
-fn tick() {
-    yaw += 8;
-    vox_cam(16 * 256, 6 * 256, 16 * 256);
-    vox_look(yaw & 4095, 0 - 200, 12, 0);
-    vox_draw();
-    cursor(2, 2); text("YAW "); num(yaw);
-}
-`;
-const DEAD = `global a: i64[4];
-global held: i64 = 0;
-@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() {
-    if (btn(4)) { held += 1; }
-    if (held > 100) { a[held] = 1; }
-    cls(1);
-    color(7); rect(held % 150, 40, 4, 4);
-}
-`;
-const FROZEN = `@entry fn boot() -> i64 { return 1; }
-@on_tick fn tick() { cls(5); }
-`;
-const SAVER = `global best: i64 = 0;
-global n: i64 = 0;
-@entry fn boot() -> i64 { best = load(0); return 1; }
-@on_tick fn tick() { n += 1; if (btnp(4)) { best += 10; save(0, best); } cls(1); cursor(2, 2); num(best); }
-`;
-
-function pngInfo(buf) {
-  if (buf.length < 33 || buf.slice(0, 8).toString('hex') !== '89504e470d0a1a0a') return null;
-  const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
-  // the IDAT inflates to h rows of (w * 3 + 1) bytes
-  let pos = 8, idat = [];
-  while (pos < buf.length) {
-    const len = buf.readUInt32BE(pos), type = buf.toString('ascii', pos + 4, pos + 8);
-    const crc = buf.readUInt32BE(pos + 8 + len);
-    const calc = zlib.crc32 ? zlib.crc32(buf.subarray(pos + 4, pos + 8 + len)) : crc;
-    if (crc !== calc) return null;
-    if (type === 'IDAT') idat.push(buf.subarray(pos + 8, pos + 8 + len));
-    pos += 12 + len;
-  }
-  const raw = zlib.inflateSync(Buffer.concat(idat));
-  if (raw.length !== (w * 3 + 1) * h) return null;
-  const colours = new Set();
-  for (let y = 0; y < h; y += 7) for (let x = 0; x < w; x += 7) { const o = y * (w * 3 + 1) + 1 + x * 3; colours.add(raw[o] + ',' + raw[o + 1] + ',' + raw[o + 2]); }
-  return { w, h, colours: colours.size, raw };
-}
+const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, fresh, write, serve, run, mcpSession, mutant, pngInfo,
+  LAMP, BAD, FAULT, OVER, MULTI_MAIN, MULTI_UTIL, MULTI_UTIL_OK, SHADER, VOXEL, DEAD, FROZEN, SAVER } = require('./agent_kit_lib.cjs');
 
 (async () => {
   const kitMod = await import(pathToFileURL(KIT).href);
@@ -327,7 +104,7 @@ function pngInfo(buf) {
   const info = pngInfo(img);
   check(info && info.w === 30 && info.h === 20, 'a PNG the kit writes decodes: size, chunk checks, pixel data');
   const sheet = K.contactSheet([{ tick: 0, rgb: new Uint8Array(30 * 20 * 3), w: 30, h: 20 }, { tick: 120, rgb: new Uint8Array(30 * 20 * 3).fill(200), w: 30, h: 20 }], 4);
-  check(sheet.w > 60 && sheet.h > 20 + 14, 'a contact sheet leaves room for the tick under each picture (' + sheet.w + ' x ' + sheet.h + ')');
+  check(sheet.w === 2 * (90 + 6) + 6 && sheet.h === 60 + 21 + 2 * 6, 'a contact sheet leaves room for the tick under each picture (' + sheet.w + ' x ' + sheet.h + ')');
   const pw = K.parseWatch;
   check(pw('42') === 42 && pw('-7') === -7 && pw('1') === 1 && pw('0.25') === 0.25 && pw('none') === null && typeof pw('123456789012345678') === 'bigint', 'values: numbers, floats, none and numbers beyond 2^53');
   check(JSON.stringify(pw('4[0,11,0,-33]')) === '{"len":4,"items":[0,11,0,-33],"more":false}' && pw('11[0,10,20,30,40,50,60,70..]').more === true && pw('11[0,10,20,30,40,50,60,70..]').items.length === 8 && pw('2{7:70,9:90}').entries[9] === 90 && pw('1{"Romi":7}').entries.Romi === 7, 'values: lists (also cut after 8) and maps');
@@ -374,9 +151,9 @@ function pngInfo(buf) {
   check(g.refusedAbsolute, 'guard: an absolute path outside the project folder is refused');
   check(g.refusedLink, 'guard: a symbolic link out of the project folder is refused (the real path is checked)');
   check(g.wroteInside, 'guard: pictures go below the project folder only');
-  const m1 = await guardScenario(mutant('guard-all', "if (rel.startsWith('..') || path.isAbsolute(rel)) throw new KitError('The path \"' + p + '\" is outside the project folder: only files inside it can be used.');", '') );
-  const m1b = await guardScenario(mutant('guard-dots', "if (p.split(/[\\\\/]+/).includes('..')) throw", 'if (false) throw'));
-  const m2 = await guardScenario(mutant('guard-real', 'const real = path.join(fs.realpathSync(probe), rest);', 'const real = path.join(probe, rest);'));
+  const m1 = await guardScenario(mutant('guard-all', 'if (!isInside(realRoot, real)) throw outside();', ''));
+  const m1b = await guardScenario(mutant('guard-dots', "if (p.split(/[\\\\/]+/).includes('..')) return", 'if (false) return'));
+  const m2 = await guardScenario(mutant('guard-real', 'try { solid = fs.realpathSync(probe); }', 'try { solid = probe; }'));
   check(!m1.refusedAbsolute && !m1.refusedLink, 'control: without the final check an absolute path and a link get through (the scenario notices)');
   check(m1b.refusedDotDot, 'control: without the ".." test alone the real-path check still refuses (two layers: the dots are caught a second way)');
   check(!m2.refusedLink, 'control: without resolving links a link out of the folder gets through (the scenario notices)');
@@ -434,8 +211,8 @@ function pngInfo(buf) {
   check(ex.code === 0 && ex.gameKept && ex.agentsKept && ex.skillKept, 'init over existing files: the game, AGENTS.md and an edited skill are left as they are');
   check(ex.merged, 'init over existing settings: .mcp.json keeps its other servers and other keys and gains "ember"');
   check(ex.brokenKept, 'init over broken JSON: the file is left alone byte for byte and the report says it is not valid JSON, with the entry to add');
-  const exM1 = await existingScenario(mutant('init-overwrite', "if (fs.existsSync(f)) { report.push({ file: rel, how: 'kept', why: 'it already exists' }); return false; }", ''));
-  const exM2 = await existingScenario(mutant('init-json', "catch { report.push({ file: rel, how: 'left alone', why: 'it is not valid JSON; add the \"' + serverName + '\" server yourself: ' + JSON.stringify(entry) }); return; }", 'catch { obj = {}; }'));
+  const exM1 = await existingScenario(mutant('init-overwrite', '    if (there) {', '    if (false) {'));
+  const exM2 = await existingScenario(mutant('init-json', "catch { alone('it is not valid JSON'); return; }", 'catch { obj = {}; }'));
   check(!(exM1.gameKept && exM1.agentsKept && exM1.skillKept), 'control: a kit that overwrites changes the files (the scenario notices)');
   check(!exM2.brokenKept, 'control: a kit that treats broken JSON as empty destroys it (the scenario notices)');
   {
@@ -445,7 +222,7 @@ function pngInfo(buf) {
     await run(path.join(d, 'ember-kit.mjs'), ['init', '--site', SITE], { cwd: d, cache, site: '' });
     const r = await run(path.join(d, 'ember-kit.mjs'), ['check', 'game'], { cwd: d, cache, site: '' });
     check(r.code === 0 && /ok/.test(r.out), 'init remembers the site it was given: "check" in that folder needs no --site');
-    const mm = mutant('remember', "if (env.site.base !== DEFAULT_SITE) installed.site = env.site.base;", '');
+    const mm = mutant('remember', 'if (env.site.base !== DEFAULT_SITE) writeSites((j) => { j.folders[dir] = env.site.base; });\n  else if', 'if');
     const d2 = fresh('remember2');
     fs.copyFileSync(mm, path.join(d2, 'ember-kit.mjs'));
     await run(path.join(d2, 'ember-kit.mjs'), ['init', '--site', SITE], { cwd: d2, cache, site: '' });
@@ -492,7 +269,7 @@ function pngInfo(buf) {
     check(dec.ok && dec.project.files['main.ember'] === fs.readFileSync(path.join(P, 'game', 'main.ember'), 'utf8') && dec.project.title === 'First Game', 'link: the page\'s own decoder opens it and finds the game and its title unchanged');
   }
   const v0 = await run(KIT, ['version'], baseOpts(P));
-  check(v0.code === 0 && /ember-kit 1\.0\.0/.test(v0.out) && /can read game values/.test(v0.out) && /WebAssembly build/.test(v0.out), 'version: kit, site, engine and whether it can read values');
+  check(v0.code === 0 && /ember-kit \d+\.\d+\.\d+/.test(v0.out) && /can read game values/.test(v0.out) && /WebAssembly build/.test(v0.out), 'version: kit, site, engine and whether it can read values');
   const h0 = await run(KIT, ['help'], baseOpts(P));
   const u0 = await run(KIT, ['frobnicate'], baseOpts(P));
   const u1 = await run(KIT, ['play'], baseOpts(P));
@@ -576,7 +353,7 @@ function pngInfo(buf) {
     const r = await run(KIT, ['test'], baseOpts(d));
     write(path.join(d, 'tests', 'a.test.mjs'), `export const tests = { 'asks': async (game, expect) => { game.wait(10); expect(game.fault.message).toContain('index out of range'); expect(game.fault.tick).toBe(4); } };`);
     const r2 = await run(KIT, ['test'], baseOpts(d));
-    const mutantKit = mutant('faultfail', 'if (tg.g.fault && !tg.faultSeen) {', 'if (false) {');
+    const mutantKit = mutant('faultfail', 'if (f && !tg.faultSeen) result', 'if (false) result');
     write(path.join(d, 'tests', 'a.test.mjs'), `export const tests = { 'looks away': async (game, expect) => { game.wait(10); } };`);
     const r3 = await run(mutantKit, ['test'], baseOpts(d));
     check(r.code === 1 && /stopped with a fault at tick 4/.test(r.out) && /fault\.ember|main\.ember:7/.test(r.out), 'test: a fault the test never looked at fails it, with tick and line');
@@ -653,8 +430,7 @@ function pngInfo(buf) {
   console.log('-- the site misbehaving, damaged downloads, offline');
   async function startPageScenario(kit) {
     const s = await serve(SITE_DIR, { hide: ['agent/manifest.json'] });
-    const d = fresh('startpage');
-    const r = await run(kit, ['check', path.join(G, 'lamp.ember')], { cwd: d, cache: fresh('cache'), site: s.url });
+    const r = await run(kit, ['check', path.join(G, 'lamp.ember')], { cwd: G, cache: fresh('cache'), site: s.url });
     await s.close();
     return r.code === 3 && /web page, not the kit manifest/.test(r.err);
   }
@@ -683,7 +459,7 @@ function pngInfo(buf) {
     return r.code === 3 && /bad entry/.test(r.err);
   }
   check(await liarScenario(KIT), 'a manifest that names "../evil.js" is refused (nothing is written outside the cache)');
-  check(!(await liarScenario(mutant('liar', " || rel.startsWith('/') || rel.split('/').includes('..')", ''))), 'control: without that test a path out of the cache is accepted (the scenario notices)');
+  check(!(await liarScenario(mutant('liar', " || !/^[A-Za-z0-9_.-]+(\\/[A-Za-z0-9_.-]+)*$/.test(rel) || rel.split('/').includes('..')", ''))), 'control: without that test a path out of the cache is accepted (the scenario notices)');
   {
     const s = await serve(SITE_DIR, { manifest: '{"format":"other"}' });
     const r = await run(KIT, ['check', path.join(G, 'lamp.ember')], { cwd: G, cache: fresh('cache'), site: s.url });
@@ -723,8 +499,7 @@ function pngInfo(buf) {
     const copy = fresh('oldsite');
     const sd = path.join(copy, 'site');
     fs.cpSync(SITE_DIR, sd, { recursive: true });
-    const real = path.join(SITE_DIR, 'ember_console.js');
-    const stub = `module.exports = async function (o) { const M = await require(${JSON.stringify(real)})(o); delete M._ec_watch; delete M._ec_watch_buffer; return M; };\n`;
+    const stub = fs.readFileSync(path.join(SITE_DIR, 'ember_console.js'), 'utf8') + ';module.exports = ((f) => async (o) => { const M = await f(o); delete M._ec_watch; delete M._ec_watch_buffer; return M; })(module.exports);\n';
     fs.writeFileSync(path.join(sd, 'ember_console.js'), stub);
     const mf = JSON.parse(fs.readFileSync(path.join(sd, 'agent', 'manifest.json'), 'utf8'));
     mf.files['ember_console.js'] = { bytes: Buffer.byteLength(stub), sha256: sha(Buffer.from(stub)) };
@@ -746,7 +521,7 @@ function pngInfo(buf) {
     const copy = fresh('oldsite2');
     const sd = path.join(copy, 'site');
     fs.cpSync(SITE_DIR, sd, { recursive: true });
-    const stub = `module.exports = async function (o) { const M = await require(${JSON.stringify(path.join(SITE_DIR, 'ember_console.js'))})(o); delete M._ec_watch; delete M._ec_watch_buffer; return M; };\n`;
+    const stub = fs.readFileSync(path.join(SITE_DIR, 'ember_console.js'), 'utf8') + ';module.exports = ((f) => async (o) => { const M = await f(o); delete M._ec_watch; delete M._ec_watch_buffer; return M; })(module.exports);\n';
     fs.writeFileSync(path.join(sd, 'ember_console.js'), stub);
     const mf = JSON.parse(fs.readFileSync(path.join(sd, 'agent', 'manifest.json'), 'utf8'));
     mf.files['ember_console.js'] = { bytes: Buffer.byteLength(stub), sha256: sha(Buffer.from(stub)) };
@@ -879,7 +654,5 @@ function pngInfo(buf) {
   }
 
   await live.close();
-  console.log('agent_kit_test: ' + checks + ' checks');
-  if (fails) { console.log('agent_kit_test: FAIL (' + fails + ')'); process.exit(1); }
-  console.log('agent_kit_test: PASS');
+  process.exit(finish('agent_kit_test'));
 })().catch((e) => { console.log('agent_kit_test: FAIL ' + (e && e.stack || e)); process.exit(1); });
