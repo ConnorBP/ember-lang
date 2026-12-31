@@ -1,0 +1,7 @@
+// expect-error: struct 'Bad' has a recursive, unknown, or invalid by-value layout
+@layout(c)
+struct Bad {
+    a: u8;
+    next: Bad;
+}
+fn main() -> i64 { return 0; }

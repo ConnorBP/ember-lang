@@ -948,7 +948,7 @@ void name_the_list(const Module& m, const char* phase, bool has_ops, int64_t ind
     const auto it = m.prog.index_names.find((uint64_t(out.loc.line) << 32) | uint64_t(out.loc.col));
     if (it == m.prog.index_names.end() || it->second.empty()) return;
     out.message = std::string(phase) + ": bounds check: index " + std::to_string(index) + " is outside the list '" + it->second + "' (" +
-                  std::to_string(length) + " elements)";
+                  std::to_string(length) + (length == 1 ? " element)" : " elements)");
 }
 
 // Per-call interpreter fallbacks of JIT modules (the per-call stack check failed): console_run --backend jit and
@@ -1760,7 +1760,19 @@ bool watch_value(const char* name, std::string* out) {
     const bool text_keys = (v.text & 1) != 0;
     const bool text_vals = (v.text & 2) != 0;
     auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) {
-        if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty() || et->is_float()) return false;
+        if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty()) return false;
+        if (et->is_float()) {
+            char b[32];
+            if (et->prim == Prim::F32) {
+                float f = 0; std::memcpy(&f, p, 4);
+                std::snprintf(b, sizeof b, "%g", double(f));
+            } else if (et->prim == Prim::F64) {
+                double d = 0; std::memcpy(&d, p, 8);
+                std::snprintf(b, sizeof b, "%g", d);
+            } else return false;
+            *s = b;
+            return true;
+        }
         if (!(et->is_int() || et->is_bool() || !et->enum_name.empty())) return false;
         const size_t sz = size_t(global_value_bytes(et, &m.layouts));
         if (sz == 0 || sz > 8) return false;
@@ -1833,7 +1845,9 @@ bool watch_value(const char* name, std::string* out) {
     const bool shown = v.len > 0 && val_at(0, &sv);
     if (is_map) {
         std::string sk;
-        if (v.len > 0 && key_at(0, &sk)) {
+        if (v.len == 0) {
+            r += "{}";
+        } else if (key_at(0, &sk)) {
             r += "{";
             for (int64_t i = 0; i < v.len && i < 8; ++i) {
                 std::string a, b;

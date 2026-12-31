@@ -259,6 +259,13 @@ int main(int argc, char** argv) {
         const int64_t retried = frame_of(s, 20, true);
         g_thin_lower_fault = 0;
         check(retried == before && before > 0, "a refused layout is lowered again as it was before sharing (" + std::to_string(retried) + " == " + std::to_string(before) + ")");
+        // 3b. a deferred_size width mismatch on a scoped vreg also refuses the shared layout and retries without sharing
+        const uint64_t r0 = g_thin_lower_retried_fns.load();
+        g_thin_lower_fault = 4;
+        const int64_t mismatch_retried = frame_of(s, 20, true);
+        g_thin_lower_fault = 0;
+        check(mismatch_retried == before && g_thin_lower_retried_fns.load() == r0 + 1,
+              "a deferred_size width mismatch retries without sharing (" + std::to_string(mismatch_retried) + " == " + std::to_string(before) + ")");
     }
     return g_fail;
 }

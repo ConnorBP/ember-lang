@@ -4,7 +4,7 @@
 fn get_dlg_page_count(id: i64) -> i64 {
     match (id) {
         1 => { return 2; },   // Moth jar
-        2 => { return 2; },   // 401 desk note
+        2 => { return 3; },   // 401 desk note
         4 => { return 2; },   // Halvorsen opening
         5 => { return 3; },   // Halvorsen Double Empathy reveal!
         6 => { return 2; },   // Halvorsen dynamic follow-up
@@ -42,6 +42,9 @@ fn open_choice(ctx: i64) {
     g_choice_sel = 0;
     if (ctx == 0 || ctx == 1) {
         g_choice_count = g_shutdown ? 2 : (has_skill(5) ? 4 : 3);
+        if (ctx == 1 && !g_shutdown) {
+            g_choice_sel = 2; // Step Back (do not preselect Polite Smile debt)
+        }
     } else if (ctx == 2) {
         // Finale 404 choices
         if (g_clues.len >= 3 && g_halv_revealed) {
@@ -157,7 +160,7 @@ fn use_moth_jar() {
 // ----------------------------------------------------------------------------
 fn read_move_x() -> i64 {
     let sx: i64 = stick(0, 0);
-    if (sx != 0) {
+    if (sx < -STICK_DEADZONE || sx > STICK_DEADZONE) {
         return clamp_i64(sx, -127, 127);
     }
     if (btn(BTN_LEFT)) { return -127; }
@@ -167,7 +170,7 @@ fn read_move_x() -> i64 {
 
 fn read_move_z() -> i64 {
     let sy: i64 = stick(0, 1);
-    if (sy != 0) {
+    if (sy < -STICK_DEADZONE || sy > STICK_DEADZONE) {
         return clamp_i64(sy, -127, 127);
     }
     if (btn(BTN_UP)) { return -127; }

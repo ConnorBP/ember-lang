@@ -1145,17 +1145,31 @@ struct EmitCtx {
     // r11. Emitted BEFORE arg placement (the resolver clobbers rcx/rdx/r8).
     void emit_keyed_cross_module_resolve_thin(uint32_t mod_id, uint32_t logical_slot) {
         // Load the target's current record: mov r11, dispatch_records_base;
-        // mov rcx, [r11 + mod_id*8].
+        // mov {rdi|rcx}, [r11 + mod_id*8].
         mov_imm64(Reg::r11, ctx.module_dispatch_records_base);
-        e.load_reg_mem(Reg::rcx, Reg::r11, int32_t(mod_id) * 8);
-        // Resolve: ember_resolve_keyed_dispatch(rcx=rec, rdx=logical_slot, r8=r15).
-        e.sub_reg_imm32(Reg::rsp, 32);
-        e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));  // mov rdx, imm32
-        e.mov_reg_reg(Reg::r8, Reg::r15);
-        mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
-            &ember_resolve_keyed_dispatch)));
-        e.call_reg(Reg::r11);
-        e.add_reg_imm32(Reg::rsp, 32);
+        if (is_sysv) {
+            e.load_reg_mem(Reg::rdi, Reg::r11, int32_t(mod_id) * 8);
+            e.byte(0x48); e.byte(0xC7); e.byte(0xC6); e.imm32(int32_t(logical_slot));  // mov rsi, imm32
+            e.mov_reg_reg(Reg::rdx, Reg::r15);
+            e.xor_eax_eax();
+            mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+                &ember_resolve_keyed_dispatch)));
+            const int32_t pad = e.sysv_call_frame_size(0);
+            if (pad > 0) e.sub_reg_imm32(Reg::rsp, pad);
+            e.require_win64_call_alignment();
+            e.call_reg(Reg::r11);
+            if (pad > 0) e.add_reg_imm32(Reg::rsp, pad);
+        } else {
+            e.load_reg_mem(Reg::rcx, Reg::r11, int32_t(mod_id) * 8);
+            // Resolve: ember_resolve_keyed_dispatch(rcx=rec, rdx=logical_slot, r8=r15).
+            e.sub_reg_imm32(Reg::rsp, 32);
+            e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));  // mov rdx, imm32
+            e.mov_reg_reg(Reg::r8, Reg::r15);
+            mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+                &ember_resolve_keyed_dispatch)));
+            e.call_reg(Reg::r11);
+            e.add_reg_imm32(Reg::rsp, 32);
+        }
         e.cmp_reg_imm32(Reg::rax, 0);
         Label trap = e.alloc_label(), after = e.alloc_label();
         e.jcc(Cond::e, trap);
@@ -1189,7 +1203,7 @@ struct EmitCtx {
         {
             e.mov_reg_reg(Reg::r11, Reg::rax);          // mov r11, rax
             e.byte(0x45); e.byte(0x89); e.byte(0xDB);   // mov r11d, r11d -> r11 = slot
-            e.mov_reg_reg(Reg::rdx, Reg::r11);           // rdx = slot (resolver arg2)
+            if (!is_sysv) e.mov_reg_reg(Reg::rdx, Reg::r11);  // Win64: rdx = slot (resolver arg2)
             e.shr_reg_imm8(Reg::rax, 32);                // shr rax, 32
             e.byte(0x48); e.byte(0x25); e.imm32(int32_t(0x7FFFFFFF));  // and rax, 0x7FFFFFFF
             // Validate the cross-module handle against the TARGET module's
@@ -1228,17 +1242,33 @@ struct EmitCtx {
             mov_imm64(Reg::r10, ctx.module_dispatch_records_base);
             e.byte(0x48); e.byte(0xC1); e.byte(0xE0); e.byte(0x03);  // shl rax, 3
             e.add_reg_reg(Reg::r10, Reg::rax);           // r10 = base + mod_id*8
-            e.load_reg_mem(Reg::rcx, Reg::r10, 0);       // rcx = target record
             Label id_path = e.alloc_label();
-            e.cmp_reg_imm32(Reg::rcx, 0);
-            e.jcc(Cond::e, id_path);  // null record -> identity raw-table
-            // keyed target: resolve.
-            e.sub_reg_imm32(Reg::rsp, 32);
-            e.mov_reg_reg(Reg::r8, Reg::r15);
-            mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(
-                &ember_resolve_keyed_dispatch)));
-            e.call_reg(Reg::rax);
-            e.add_reg_imm32(Reg::rsp, 32);
+            if (is_sysv) {
+                e.load_reg_mem(Reg::rdi, Reg::r10, 0);   // rdi = target record
+                e.cmp_reg_imm32(Reg::rdi, 0);
+                e.jcc(Cond::e, id_path);                 // null record -> identity raw-table
+                e.mov_reg_reg(Reg::rsi, Reg::r11);       // rsi = slot
+                e.mov_reg_reg(Reg::rdx, Reg::r15);       // rdx = route word
+                e.xor_eax_eax();
+                mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+                    &ember_resolve_keyed_dispatch)));
+                const int32_t pad = e.sysv_call_frame_size(0);
+                if (pad > 0) e.sub_reg_imm32(Reg::rsp, pad);
+                e.require_win64_call_alignment();
+                e.call_reg(Reg::r11);
+                if (pad > 0) e.add_reg_imm32(Reg::rsp, pad);
+            } else {
+                e.load_reg_mem(Reg::rcx, Reg::r10, 0);   // rcx = target record
+                e.cmp_reg_imm32(Reg::rcx, 0);
+                e.jcc(Cond::e, id_path);                 // null record -> identity raw-table
+                // keyed target: resolve.
+                e.sub_reg_imm32(Reg::rsp, 32);
+                e.mov_reg_reg(Reg::r8, Reg::r15);
+                mov_imm64(Reg::rax, int64_t(reinterpret_cast<uintptr_t>(
+                    &ember_resolve_keyed_dispatch)));
+                e.call_reg(Reg::rax);
+                e.add_reg_imm32(Reg::rsp, 32);
+            }
             e.cmp_reg_imm32(Reg::rax, 0);
             Label ktrap = e.alloc_label();
             e.jcc(Cond::e, ktrap);
@@ -1267,18 +1297,36 @@ struct EmitCtx {
     // Red 6: emit the keyed same-module resolution.
     void emit_keyed_resolve_thin(uint32_t logical_slot, bool logical_slot_in_rax) {
         const ModuleDispatchRecord* rec = ctx.keyed_dispatch->module_record;
-        e.sub_reg_imm32(Reg::rsp, 32);
-        mov_imm64(Reg::rcx, int64_t(reinterpret_cast<uintptr_t>(rec)));
-        if (logical_slot_in_rax) {
-            e.mov_reg_reg(Reg::rdx, Reg::rax);
+        if (is_sysv) {
+            if (logical_slot_in_rax) {
+                e.mov_reg_reg(Reg::rsi, Reg::rax);
+            } else {
+                e.byte(0x48); e.byte(0xC7); e.byte(0xC6); e.imm32(int32_t(logical_slot));  // mov rsi, imm32
+            }
+            mov_imm64(Reg::rdi, int64_t(reinterpret_cast<uintptr_t>(rec)));
+            e.mov_reg_reg(Reg::rdx, Reg::r15);
+            e.xor_eax_eax();
+            mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+                &ember_resolve_keyed_dispatch)));
+            const int32_t pad = e.sysv_call_frame_size(0);
+            if (pad > 0) e.sub_reg_imm32(Reg::rsp, pad);
+            e.require_win64_call_alignment();
+            e.call_reg(Reg::r11);
+            if (pad > 0) e.add_reg_imm32(Reg::rsp, pad);
         } else {
-            e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));
+            e.sub_reg_imm32(Reg::rsp, 32);
+            mov_imm64(Reg::rcx, int64_t(reinterpret_cast<uintptr_t>(rec)));
+            if (logical_slot_in_rax) {
+                e.mov_reg_reg(Reg::rdx, Reg::rax);
+            } else {
+                e.byte(0x48); e.byte(0xC7); e.byte(0xC2); e.imm32(int32_t(logical_slot));
+            }
+            e.mov_reg_reg(Reg::r8, Reg::r15);
+            mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
+                &ember_resolve_keyed_dispatch)));
+            e.call_reg(Reg::r11);
+            e.add_reg_imm32(Reg::rsp, 32);
         }
-        e.mov_reg_reg(Reg::r8, Reg::r15);
-        mov_imm64(Reg::r11, int64_t(reinterpret_cast<uintptr_t>(
-            &ember_resolve_keyed_dispatch)));
-        e.call_reg(Reg::r11);
-        e.add_reg_imm32(Reg::rsp, 32);
         e.cmp_reg_imm32(Reg::rax, 0);
         Label trap = e.alloc_label(), after = e.alloc_label();
         e.jcc(Cond::e, trap);
@@ -2915,9 +2963,27 @@ struct EmitCtx {
             }
         }
 
-        // For unkeyed cross-module indirect calls, resolve target into r11 BEFORE
-        // loading SysV arg registers (resolution uses rcx/r10/rax; r11 survives).
-        if (is_indirect && unkeyed_cross_handle_dispatch()) {
+        // Keyed resolution (same-module, cross-module, indirect) and unkeyed
+        // cross-module indirect resolution must run BEFORE loading SysV arg
+        // registers (rdi/rsi/rdx/rcx/r8/r9); the target lands in r11.
+        if (keyed_same_module() &&
+            (in.op == ThinOp::CallScript || in.op == ThinOp::CallIndirect)) {
+            if (in.op == ThinOp::CallIndirect) {
+                if (keyed_cross_handle_dispatch()) {
+                    emit_keyed_indirect_resolve_thin(handle_off);
+                } else {
+                    e.load_reg_mem(Reg::rax, Reg::rsp, handle_off);
+                    emit_keyed_resolve_thin(0, /*logical_slot_in_rax=*/true);
+                }
+            } else {
+                emit_keyed_resolve_thin(uint32_t(in.meta.slot), /*logical_slot_in_rax=*/false);
+            }
+        } else if (keyed_caller() && in.op == ThinOp::CallCrossModule &&
+                   in.meta.cross_module_target_mode == 1 &&
+                   ctx.module_dispatch_records_base != 0) {
+            emit_keyed_cross_module_resolve_thin(uint32_t(in.meta.mod_id),
+                                                 uint32_t(in.meta.slot));
+        } else if (is_indirect && unkeyed_cross_handle_dispatch()) {
             emit_unkeyed_indirect_resolve_thin(handle_off);
         }
 
@@ -3267,6 +3333,21 @@ struct EmitCtx {
         emit_prologue();
         // param spills + VReg map init
         emit_param_spills();
+        // Linux SysV x64: @obf_keyed CPUID.1:EAX entry gate (after param spills
+        // so cpuid's clobber of rax/rcx/rdx is safe).
+        if (is_sysv && thf.obf_keyed) {
+            e.push(Reg::rbx);
+            mov_imm64(Reg::rax, 1);
+            e.byte(0x0F); e.byte(0xA2);  // cpuid
+            e.pop(Reg::rbx);
+            e.byte(0x81); e.byte(0xF8); e.imm32(int32_t(ctx.obf.cpuid_key));  // cmp eax, imm32
+            Label ok = e.alloc_label();
+            e.jcc(Cond::e, ok);
+            emit_trap(int(TrapReason::IllegalInstruction), "@obf_keyed: CPUID gate mismatch");
+            e.bind(ok);
+            if (non_serializable_reason.empty())
+                non_serializable_reason = "@obf_keyed CPUID gate is not serializable";
+        }
         // A source-lowered function carries its reach-aware entry charge as a
         // BudgetCheck in block 0. Do not charge it twice. A deserialized or
         // hand-built IR that omitted the explicit entry op still gets a

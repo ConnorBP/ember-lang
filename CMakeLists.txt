@@ -2934,8 +2934,10 @@ target_link_libraries(keyed_dispatch_outer_thunk PRIVATE
 # It EXECUTES keyed calls through the keyed outer/re-entry thunks, which exist
 # only on Win64 x86-64 (elsewhere they throw "not supported on this target" and
 # the harness aborts), so it is a ctest entry on WIN32 only.
-if(WIN32)
-    target_link_libraries(keyed_dispatch_outer_thunk PRIVATE kernel32)
+if(WIN32 OR EMBER_TARGET_IS_LINUX_X64)
+    if(WIN32)
+        target_link_libraries(keyed_dispatch_outer_thunk PRIVATE kernel32)
+    endif()
     add_test(NAME keyed_dispatch_outer_thunk COMMAND keyed_dispatch_outer_thunk)
     set_tests_properties(keyed_dispatch_outer_thunk PROPERTIES TIMEOUT 120)
 endif()
@@ -3223,8 +3225,10 @@ target_link_libraries(keyed_dispatch_extensions PRIVATE
 # It executes keyed calls through the keyed re-entry thunks (Win64 x86-64 only;
 # elsewhere they throw and the harness aborts), so it is a ctest entry on WIN32
 # only.
-if(WIN32)
-    target_link_libraries(keyed_dispatch_extensions PRIVATE kernel32)
+if(WIN32 OR EMBER_TARGET_IS_LINUX_X64)
+    if(WIN32)
+        target_link_libraries(keyed_dispatch_extensions PRIVATE kernel32)
+    endif()
     add_test(NAME keyed_dispatch_extensions COMMAND keyed_dispatch_extensions)
     set_tests_properties(keyed_dispatch_extensions PROPERTIES TIMEOUT 120)
 endif()

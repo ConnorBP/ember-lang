@@ -589,10 +589,12 @@ struct P {
                     if (accept(Tk::Minus)) {
                         const Token& nt = peek();
                         if (nt.kind==Tk::IntLit || nt.kind==Tk::FloatLit) {
-                            a.args.push_back("-" + nt.text); adv();
+                            a.args.push_back("-" + nt.text); a.arg_is_ident.push_back(false); adv();
                         } else throw ParseError("expected numeric literal after '-' in annotation args", nt.line, nt.col);
+                    } else if (t.kind==Tk::Ident && a.name=="layout") {
+                        a.args.push_back(t.text); a.arg_is_ident.push_back(true); adv();
                     } else if (t.kind==Tk::IntLit || t.kind==Tk::FloatLit || t.kind==Tk::StringLit || t.kind==Tk::RawStringLit || t.kind==Tk::BoolLit) {
-                        a.args.push_back(t.text); adv();
+                        a.args.push_back(t.text); a.arg_is_ident.push_back(false); adv();
                     } else throw ParseError("an annotation takes the numbers or words themselves, not a name of a constant or a sum: write `@grid(160, 72)`", t.line, t.col);
                 } while (accept(Tk::Comma));
             }
@@ -671,10 +673,11 @@ struct P {
         return f;
     }
 
-    std::unique_ptr<StructDecl> parse_struct() {
+    std::unique_ptr<StructDecl> parse_struct(std::vector<Annotation> anns = {}) {
         auto s = std::make_unique<StructDecl>();
         expect(Tk::Kw_struct, "'struct'");
         s->name = expect(Tk::Ident, "struct name").text;
+        s->annotations = std::move(anns);
         s->loc = loc(toks[i-1]);
         expect(Tk::LBrace, "'{'");
         while (!at(Tk::RBrace) && !at(Tk::Eof)) {
@@ -763,6 +766,13 @@ struct P {
         return ld;
     }
 
+    static void reject_layout_ann(const std::vector<Annotation>& anns, const char* kind) {
+        for (const Annotation& a : anns) {
+            if (a.name == "layout")
+                throw ParseError(std::string("'@layout' is only valid on struct declarations, not on ") + kind, a.line, a.col);
+        }
+    }
+
     // Tier 1 script-side enum (docs/planning/plan_ENUMS.md Section 3.3 + §6):
     //   enum_decl := 'enum' IDENT (':' type)? '{' (variant (',' variant)* ','?)? '}'
     //   variant   := IDENT ('=' constexpr_int_expr)?
@@ -797,11 +807,11 @@ struct P {
                 fn->ns = prefix;
                 prog.funcs.push_back(std::move(*fn));
             } else if (at(Tk::Kw_struct)) {
-                if (!anns.empty()) throw ParseError("annotations on structs not supported v1", peek().line, peek().col);
-                auto sd = parse_struct();
+                auto sd = parse_struct(std::move(anns));
                 sd->name = prefix + "::" + sd->name;  // qualify the struct name
                 prog.structs.push_back(std::move(*sd));
             } else if (at(Tk::Kw_global) || at(Tk::Kw_const)) {
+                reject_layout_ann(anns, "globals");
                 if (!anns.empty()) throw ParseError("annotations on globals not supported v1", peek().line, peek().col);
                 bool is_const = accept(Tk::Kw_const);
                 if (!is_const) accept(Tk::Kw_global);
@@ -819,11 +829,13 @@ struct P {
                 record_const(*g, is_const);
                 prog.globals.push_back(std::move(*g));
             } else if (at(Tk::Kw_enum)) {
+                reject_layout_ann(anns, "enums");
                 if (!anns.empty()) throw ParseError("annotations on enums not supported v1", peek().line, peek().col);
                 auto ed = parse_enum();
                 ed->name = prefix + "::" + ed->name;  // qualify the enum name
                 prog.enums.push_back(std::move(*ed));
             } else if (at(Tk::Kw_static_assert)) {
+                reject_layout_ann(anns, "static_assert");
                 if (!anns.empty()) throw ParseError("annotations on static_assert not supported v1", peek().line, peek().col);
                 prog.static_asserts.push_back(parse_static_assert());
             } else if (at(Tk::Semicolon)) {
@@ -2178,9 +2190,9 @@ struct P {
                     prog.funcs.back().is_exported = !is_priv;
                     prog.funcs.back().is_constexpr = is_constexpr;
                 } else if (at(Tk::Kw_struct)) {
-                    if (!anns.empty()) throw ParseError("annotations on structs not supported v1", peek().line, peek().col);
-                    prog.structs.push_back(std::move(*parse_struct()));
+                    prog.structs.push_back(std::move(*parse_struct(std::move(anns))));
                 } else if (at(Tk::Kw_global) || at(Tk::Kw_const)) {
+                    reject_layout_ann(anns, "globals");
                     std::vector<int64_t> grid;
                     for (const Annotation& a : anns) {
                         if (a.name != "grid") throw ParseError("annotations on globals not supported v1 (only @grid(w, h, d))", peek().line, peek().col);
@@ -2209,15 +2221,19 @@ struct P {
                     record_const(*g, is_const);
                     prog.globals.push_back(std::move(*g));
                 } else if (at(Tk::Kw_link)) {
+                    reject_layout_ann(anns, "link");
                     if (!anns.empty()) throw ParseError("annotations on link not supported", peek().line, peek().col);
                     prog.links.push_back(std::move(*parse_link()));
                 } else if (at(Tk::Kw_enum)) {
+                    reject_layout_ann(anns, "enums");
                     if (!anns.empty()) throw ParseError("annotations on enums not supported v1", peek().line, peek().col);
                     prog.enums.push_back(std::move(*parse_enum()));
                 } else if (at(Tk::Kw_static_assert)) {
+                    reject_layout_ann(anns, "static_assert");
                     if (!anns.empty()) throw ParseError("annotations on static_assert not supported v1", peek().line, peek().col);
                     prog.static_asserts.push_back(parse_static_assert());
                 } else if (at(Tk::Kw_namespace)) {
+                    reject_layout_ann(anns, "namespace");
                     if (!anns.empty()) throw ParseError("annotations on namespace not supported", peek().line, peek().col);
                     parse_namespace();
                 } else if (at(Tk::Semicolon)) {

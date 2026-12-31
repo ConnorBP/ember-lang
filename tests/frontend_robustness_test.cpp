@@ -95,8 +95,12 @@ static const char* name_of(Outcome o) {
 // sema/codegen is a clean diagnostic (DepthLimitExceeded is the documented
 // compile-abort signal); a crash is the bug.
 static Outcome compile_source(const std::string& src, std::string* diag = nullptr) {
+    static const bool trace = (std::getenv("EMBER_ROBUSTNESS_TRACE") != nullptr);
+    auto tr = [&](const char* s) { if (trace) { std::fprintf(stderr, "  [trace] %s (len=%zu)\n", s, src.size()); std::fflush(stderr); } };
+    tr("tokenize");
     auto lr = tokenize(src, "<robustness>");
     if (!lr.ok) { if (diag) *diag = lr.error; return Outcome::LexError; }
+    tr("parse");
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) { if (diag) *diag = pr.error; return Outcome::ParseError; }
     Program prog = std::move(pr.program);
@@ -107,15 +111,19 @@ static Outcome compile_source(const std::string& src, std::string* diag = nullpt
     ext_string::register_natives(natives);
     OpOverloadTable ov;
     ext_string::register_overloads(ov);
+    tr("layouts");
     StructLayoutTable layouts = build_struct_layouts(prog);
     prog.string_xor_key = 0;
     try {
+        tr("sema");
         auto sr = sema(prog, natives, slots, 0, &ov, &layouts);
+        tr("sema_ret");
         if (!sr.ok) {
             if (diag) *diag = sr.errors.empty() ? std::string("?") : sr.errors[0].msg;
             return Outcome::SemaError;
         }
     } catch (const std::exception& e) {
+        tr("sema_catch");
         if (diag) *diag = e.what();
         return Outcome::SemaError;
     }
@@ -130,14 +138,18 @@ static Outcome compile_source(const std::string& src, std::string* diag = nullpt
     ctx.script_slots = &slots;
     ctx.structs = &layouts;
     try {
+        tr("codegen");
         for (auto& fn : prog.funcs) {
             CompiledFn cf = compile_func(fn, ctx);
             if (cf.bytes.empty()) { if (diag) *diag = "empty"; return Outcome::CompileError; }
         }
+        tr("codegen_done");
     } catch (const std::exception& e) {
+        tr("codegen_catch");
         if (diag) *diag = e.what();
         return Outcome::CompileError;
     }
+    tr("ok");
     return Outcome::Ok;
 }
 

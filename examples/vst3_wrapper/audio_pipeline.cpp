@@ -440,6 +440,43 @@ bool EmberModule::compileSource(const std::string& source, const std::string& pa
     context.audio = jit.codegen;
     if (untrusted) context.audio.inline_samples = false;
 
+    // Act on level-2 `nodepth` (matching ember_aot.cpp and console_runtime.cpp):
+    // elide runtime call-depth checks only when every function lowers to ThinIR
+    // with no recursion, no indirect/cross-module calls, and max call depth
+    // strictly below all four contexts' limits. Budget checks always stay on.
+    if (context.audio.nodepth && context.enable_ir_backend && context.emit_depth_checks) {
+        ember::CodeGenCtx probeCtx = context;
+        probeCtx.pass_manager = nullptr;
+        probeCtx.analysis_manager = nullptr;
+        probeCtx.inline_funcs = nullptr;
+        probeCtx.enable_regalloc = false;
+        std::vector<ember::ThinFunction> lowered;
+        lowered.reserve(program.funcs.size());
+        bool whole = true;
+        for (const auto& fn : program.funcs) {
+            ember::ThinFunction thf = ember::lower_function(fn, probeCtx);
+            if (thf.blocks.empty() || thf.non_serializable) {
+                whole = false;
+                break;
+            }
+            lowered.push_back(std::move(thf));
+        }
+        if (whole) {
+            std::vector<const ember::ThinFunction*> view;
+            view.reserve(lowered.size());
+            for (const auto& thf : lowered) view.push_back(&thf);
+            const int worst = ember::thin_call_graph_depth(view);
+            const int minDepthLimit = std::min({
+                process_context.max_call_depth,
+                audio_context.max_call_depth,
+                state_context.max_call_depth,
+                report_context.max_call_depth,
+            });
+            if (worst >= 0 && worst + 3 <= minDepthLimit)
+                context.emit_depth_checks = false;
+        }
+    }
+
     if (!jit.dump_ir_dir.empty()) {
         for (auto& fn : program.funcs) {
             ember::ThinFunction thf = ember::lower_function(fn, context);

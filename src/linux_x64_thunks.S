@@ -147,6 +147,278 @@ ember_call_i64_i64_thunk:
     retq
     .size ember_call_i64_i64_thunk, .-ember_call_i64_i64_thunk
 
+    // ─── Keyed outer thunks (SysV AMD64) ────────────────────────────────────
+    // Install %r14 = context_t* and %r15 = transient route word, call entry,
+    // clear %r15 (xorq %r15, %r15) BEFORE restoring the caller's %r15/%r14.
+    // All 5 parameters fit in SysV GP argument registers:
+    //   ember_keyed_void_thunk(entry %rdi, ctx %rsi, rw %rdx) -> %rax
+    //   ember_keyed_i64_thunk(entry %rdi, ctx %rsi, a %rdx, rw %rcx) -> %rax
+    //   ember_keyed_i64_i64_thunk(entry %rdi, ctx %rsi, a %rdx, b %rcx, rw %r8) -> %rax
+    .p2align 4
+    .globl ember_keyed_void_thunk
+    .type ember_keyed_void_thunk, @function
+ember_keyed_void_thunk:
+    endbr64
+    pushq   %rbp
+    movq    %rsp, %rbp
+    pushq   %r14
+    pushq   %rbx
+    pushq   %r12
+    pushq   %r13
+    pushq   %r15
+    subq    $8, %rsp                # 6 pushes + 8B pad + 8B retaddr = 64B (%rsp % 16 == 0)
+    movq    $0, (%rsp)              # zero align pad
+    movq    %rdi, %r11              # %r11 = JIT entry
+    movq    %rsi, %r14              # %r14 = context_t*
+    movq    %rdx, %r15              # %r15 = transient route word
+    xorl    %edi, %edi              # scrub unused GP arg regs
+    xorl    %esi, %esi
+    xorl    %edx, %edx
+    xorl    %ecx, %ecx
+    xorl    %r8d, %r8d
+    xorl    %r9d, %r9d
+    pxor    %xmm0, %xmm0            # scrub FP arg regs
+    pxor    %xmm1, %xmm1
+    pxor    %xmm2, %xmm2
+    pxor    %xmm3, %xmm3
+    pxor    %xmm4, %xmm4
+    pxor    %xmm5, %xmm5
+    pxor    %xmm6, %xmm6
+    pxor    %xmm7, %xmm7
+    xorl    %eax, %eax
+    callq   *%r11
+    xorq    %r15, %r15              # clear transient route word BEFORE restore
+    addq    $8, %rsp
+    popq    %r15
+    popq    %r13
+    popq    %r12
+    popq    %rbx
+    popq    %r14
+    popq    %rbp
+    retq
+    .size ember_keyed_void_thunk, .-ember_keyed_void_thunk
+
+    .p2align 4
+    .globl ember_keyed_i64_thunk
+    .type ember_keyed_i64_thunk, @function
+ember_keyed_i64_thunk:
+    endbr64
+    pushq   %rbp
+    movq    %rsp, %rbp
+    pushq   %r14
+    pushq   %rbx
+    pushq   %r12
+    pushq   %r13
+    pushq   %r15
+    subq    $8, %rsp
+    movq    $0, (%rsp)
+    movq    %rdi, %r11              # %r11 = JIT entry
+    movq    %rsi, %r14              # %r14 = context_t*
+    movq    %rcx, %r15              # %r15 = transient route word
+    movq    %rdx, %rdi              # script arg0 = a
+    xorl    %esi, %esi
+    xorl    %edx, %edx
+    xorl    %ecx, %ecx
+    xorl    %r8d, %r8d
+    xorl    %r9d, %r9d
+    pxor    %xmm0, %xmm0
+    pxor    %xmm1, %xmm1
+    pxor    %xmm2, %xmm2
+    pxor    %xmm3, %xmm3
+    pxor    %xmm4, %xmm4
+    pxor    %xmm5, %xmm5
+    pxor    %xmm6, %xmm6
+    pxor    %xmm7, %xmm7
+    xorl    %eax, %eax
+    callq   *%r11
+    xorq    %r15, %r15
+    addq    $8, %rsp
+    popq    %r15
+    popq    %r13
+    popq    %r12
+    popq    %rbx
+    popq    %r14
+    popq    %rbp
+    retq
+    .size ember_keyed_i64_thunk, .-ember_keyed_i64_thunk
+
+    .p2align 4
+    .globl ember_keyed_i64_i64_thunk
+    .type ember_keyed_i64_i64_thunk, @function
+ember_keyed_i64_i64_thunk:
+    endbr64
+    pushq   %rbp
+    movq    %rsp, %rbp
+    pushq   %r14
+    pushq   %rbx
+    pushq   %r12
+    pushq   %r13
+    pushq   %r15
+    subq    $8, %rsp
+    movq    $0, (%rsp)
+    movq    %rdi, %r11              # %r11 = JIT entry
+    movq    %rsi, %r14              # %r14 = context_t*
+    movq    %r8, %r15               # %r15 = transient route word
+    movq    %rdx, %rdi              # script arg0 = a
+    movq    %rcx, %rsi              # script arg1 = b
+    xorl    %edx, %edx
+    xorl    %ecx, %ecx
+    xorl    %r8d, %r8d
+    xorl    %r9d, %r9d
+    pxor    %xmm0, %xmm0
+    pxor    %xmm1, %xmm1
+    pxor    %xmm2, %xmm2
+    pxor    %xmm3, %xmm3
+    pxor    %xmm4, %xmm4
+    pxor    %xmm5, %xmm5
+    pxor    %xmm6, %xmm6
+    pxor    %xmm7, %xmm7
+    xorl    %eax, %eax
+    callq   *%r11
+    xorq    %r15, %r15
+    addq    $8, %rsp
+    popq    %r15
+    popq    %r13
+    popq    %r12
+    popq    %rbx
+    popq    %r14
+    popq    %rbp
+    retq
+    .size ember_keyed_i64_i64_thunk, .-ember_keyed_i64_i64_thunk
+
+    // ─── Keyed re-entry thunks (SysV AMD64) ─────────────────────────────────
+    .p2align 4
+    .globl ember_keyed_reentry_void_thunk
+    .type ember_keyed_reentry_void_thunk, @function
+ember_keyed_reentry_void_thunk:
+    endbr64
+    pushq   %rbp
+    movq    %rsp, %rbp
+    pushq   %r14
+    pushq   %rbx
+    pushq   %r12
+    pushq   %r13
+    pushq   %r15
+    subq    $8, %rsp
+    movq    $0, (%rsp)
+    movq    %rdi, %r11
+    movq    %rsi, %r14
+    movq    %rdx, %r15
+    xorl    %edi, %edi
+    xorl    %esi, %esi
+    xorl    %edx, %edx
+    xorl    %ecx, %ecx
+    xorl    %r8d, %r8d
+    xorl    %r9d, %r9d
+    pxor    %xmm0, %xmm0
+    pxor    %xmm1, %xmm1
+    pxor    %xmm2, %xmm2
+    pxor    %xmm3, %xmm3
+    pxor    %xmm4, %xmm4
+    pxor    %xmm5, %xmm5
+    pxor    %xmm6, %xmm6
+    pxor    %xmm7, %xmm7
+    xorl    %eax, %eax
+    callq   *%r11
+    xorq    %r15, %r15
+    addq    $8, %rsp
+    popq    %r15
+    popq    %r13
+    popq    %r12
+    popq    %rbx
+    popq    %r14
+    popq    %rbp
+    retq
+    .size ember_keyed_reentry_void_thunk, .-ember_keyed_reentry_void_thunk
+
+    .p2align 4
+    .globl ember_keyed_reentry_i64_thunk
+    .type ember_keyed_reentry_i64_thunk, @function
+ember_keyed_reentry_i64_thunk:
+    endbr64
+    pushq   %rbp
+    movq    %rsp, %rbp
+    pushq   %r14
+    pushq   %rbx
+    pushq   %r12
+    pushq   %r13
+    pushq   %r15
+    subq    $8, %rsp
+    movq    $0, (%rsp)
+    movq    %rdi, %r11
+    movq    %rsi, %r14
+    movq    %rcx, %r15
+    movq    %rdx, %rdi
+    xorl    %esi, %esi
+    xorl    %edx, %edx
+    xorl    %ecx, %ecx
+    xorl    %r8d, %r8d
+    xorl    %r9d, %r9d
+    pxor    %xmm0, %xmm0
+    pxor    %xmm1, %xmm1
+    pxor    %xmm2, %xmm2
+    pxor    %xmm3, %xmm3
+    pxor    %xmm4, %xmm4
+    pxor    %xmm5, %xmm5
+    pxor    %xmm6, %xmm6
+    pxor    %xmm7, %xmm7
+    xorl    %eax, %eax
+    callq   *%r11
+    xorq    %r15, %r15
+    addq    $8, %rsp
+    popq    %r15
+    popq    %r13
+    popq    %r12
+    popq    %rbx
+    popq    %r14
+    popq    %rbp
+    retq
+    .size ember_keyed_reentry_i64_thunk, .-ember_keyed_reentry_i64_thunk
+
+    .p2align 4
+    .globl ember_keyed_reentry_i64_i64_thunk
+    .type ember_keyed_reentry_i64_i64_thunk, @function
+ember_keyed_reentry_i64_i64_thunk:
+    endbr64
+    pushq   %rbp
+    movq    %rsp, %rbp
+    pushq   %r14
+    pushq   %rbx
+    pushq   %r12
+    pushq   %r13
+    pushq   %r15
+    subq    $8, %rsp
+    movq    $0, (%rsp)
+    movq    %rdi, %r11
+    movq    %rsi, %r14
+    movq    %r8, %r15
+    movq    %rdx, %rdi
+    movq    %rcx, %rsi
+    xorl    %edx, %edx
+    xorl    %ecx, %ecx
+    xorl    %r8d, %r8d
+    xorl    %r9d, %r9d
+    pxor    %xmm0, %xmm0
+    pxor    %xmm1, %xmm1
+    pxor    %xmm2, %xmm2
+    pxor    %xmm3, %xmm3
+    pxor    %xmm4, %xmm4
+    pxor    %xmm5, %xmm5
+    pxor    %xmm6, %xmm6
+    pxor    %xmm7, %xmm7
+    xorl    %eax, %eax
+    callq   *%r11
+    xorq    %r15, %r15
+    addq    $8, %rsp
+    popq    %r15
+    popq    %r13
+    popq    %r12
+    popq    %rbx
+    popq    %r14
+    popq    %rbp
+    retq
+    .size ember_keyed_reentry_i64_i64_thunk, .-ember_keyed_reentry_i64_i64_thunk
+
     .section .note.GNU-stack,"",@progbits
 
 #endif // __linux__ && __x86_64__

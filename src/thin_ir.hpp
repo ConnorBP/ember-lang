@@ -531,6 +531,7 @@ struct ThinFunction {
                                      // reason and the driver skips the thin
                                      // path for this fn.
     std::string non_serializable_reason;
+    bool obf_keyed = false;          // Linux SysV x64: emit CPUID.1:EAX entry gate
     // Stage B: type objects reconstructed by deserialize_thin_function live
     // here so ret_type / arg_types / meta.type / frame.params[].ty const Type*
     // pointers remain valid for the ThinFunction's lifetime. Empty for JIT-

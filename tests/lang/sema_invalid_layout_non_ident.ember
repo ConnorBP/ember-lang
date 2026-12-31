@@ -1,0 +1,10 @@
+// expect-error: '@layout' on struct 'S' expects a layout identifier ('c'), not a literal
+// expect-error: '@layout' on struct 'S2' expects a layout identifier ('c'), not a literal
+// expect-error-count: 2
+@layout(123)
+struct S { x: i32; }
+
+@layout("c")
+struct S2 { x: i32; }
+
+fn main() -> i64 { return 0; }

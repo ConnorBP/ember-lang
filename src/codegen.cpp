@@ -2056,6 +2056,17 @@ struct CG {
                     }
                     return;
                 }
+                // GA-LANG-17: zero padding bytes for aligned (@layout(c) / host) structs
+                // so padding is deterministic and never leaks stale stack bytes.
+                if (layout.alignment > 1) {
+                    mov_imm64(Reg::rax, 0);
+                    for (int32_t k = 0; k < layout.size; ) {
+                        const int32_t rem = layout.size - k;
+                        const int32_t c = rem >= 8 ? 8 : rem >= 4 ? 4 : rem >= 2 ? 2 : 1;
+                        e.store_rax_elem(dst, off + k, c);
+                        k += c;
+                    }
+                }
                 for (const auto& kv : lit->fields) {
                     auto fit = layout.fields.find(kv.first);
                     if (fit != layout.fields.end())
@@ -6878,11 +6889,19 @@ static bool x86_ir_cannot_emit_func(const FuncDecl& f) {
 static const char* ir_backend_unavailable_reason(const FuncDecl& f,
                                                   const CodeGenCtx& ctx) {
     for (auto& ann : f.annotations) {
-        if (ann.name == "obf" || ann.name == "obf_keyed")
+        if (ann.name == "obf")
             return "IR backend unavailable: function uses obf annotations";
+#if !(defined(__linux__) && defined(__x86_64__))
+        if (ann.name == "obf_keyed")
+            return "IR backend unavailable: function uses obf annotations";
+#endif
     }
-    if (ctx.obf.mba || ctx.obf.opaque || ctx.obf.keyed)
+    if (ctx.obf.mba || ctx.obf.opaque)
         return "IR backend unavailable: ctx obf flags set";
+#if !(defined(__linux__) && defined(__x86_64__))
+    if (ctx.obf.keyed)
+        return "IR backend unavailable: ctx obf flags set";
+#endif
 #if !defined(__aarch64__) && !defined(_M_ARM64) && !(defined(__linux__) && defined(__x86_64__))
     // Win64 x86 IR backend falls back to the tree-walker for for-each / match /
     // defer; ARM64 emit_arm64 and Linux SysV x64 ThinIR emit_x64 handle all three.
@@ -7287,8 +7306,8 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     for (auto& ann : f.annotations) {
         if (ann.name == "obf") {
             for (auto& a : ann.args) {
-                if (a == "\"mba\"")    cg.obf.mba = true;
-                if (a == "\"opaque\"") cg.obf.opaque = true;
+                if (a == "mba" || a == "\"mba\"")       cg.obf.mba = true;
+                if (a == "opaque" || a == "\"opaque\"") cg.obf.opaque = true;
             }
         }
         if (ann.name == "obf_keyed") { cg.obf.keyed = true; }

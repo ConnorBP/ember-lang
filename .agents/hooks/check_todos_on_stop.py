@@ -50,19 +50,19 @@ def extract_unchecked(text: str) -> list[str]:
     return items
 
 
-def has_non_timer_bg_task(transcript_path: str) -> bool:
-    """Return True if transcript shows a running non-schedule background task.
+def active_bg_task_kinds(transcript_path: str) -> set[str]:
+    """Return kinds of running background tasks: {'schedule', 'ci_wait', 'work'}.
 
-    A recurring `schedule` timer keeps `fullyIdle` false even when the agent is
-    completely idle on real work. Only let the Stop hook pause when a real work
-    task (such as `tools/ci/wait_pr_ci.py`, a build/test run, or a subagent)
-    is still running.
+    A recurring `schedule` timer OR a passive CI poller (`wait_pr_ci.py`) does NOT
+    count as active implementation work. Only let the Stop hook pause quietly
+    when a real work task (a subagent, build/test command, or workflow) is
+    actively running.
     """
     if not transcript_path or not os.path.isfile(transcript_path):
-        return False
+        return set()
     launched: dict[str, str] = {}
     finished: set[str] = set()
-    step_tool: dict[int, str] = {}
+    step_info: dict[int, tuple[str, str]] = {}
     try:
         with open(transcript_path, "r", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -75,25 +75,35 @@ def has_non_timer_bg_task(transcript_path: str) -> bool:
                     if isinstance(p_idx, int):
                         for offset, tc in enumerate(obj["tool_calls"], 1):
                             if isinstance(tc, dict) and tc.get("name"):
-                                step_tool[p_idx + offset] = str(tc["name"])
+                                tname = str(tc["name"])
+                                args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                                cmd = str(args.get("CommandLine") or "")
+                                step_info[p_idx + offset] = (tname, cmd)
                     continue
                 content = str(obj.get("content") or "")
                 s_idx = obj.get("step_index")
                 m_start = re.findall(r'task id:\s*"?([A-Za-z0-9_/-]+task-\d+)"?', content)
                 if m_start:
-                    tname = step_tool.get(s_idx, "") if isinstance(s_idx, int) else ""
+                    tname, cmd = step_info.get(s_idx, ("", "")) if isinstance(s_idx, int) else ("", "")
                     if tname == "schedule":
                         kind = "schedule"
+                    elif "wait_pr_ci.py" in cmd or "wait_pr_ci.py" in content:
+                        kind = "ci_wait"
                     elif tname in ("run_command", "run_workflow", "invoke_subagent"):
                         kind = "work"
                     else:
                         kind = "schedule" if ("Timer:" in content or "Cron:" in content) else "work"
                     for tid in m_start:
                         launched[tid] = kind
-                # Also learn exact toolName from `manage_task` list JSON snapshots.
-                for m_obj in re.finditer(r'\{"taskId":"([^"]+)"[^}]*"toolName":"([^"]+)"', content):
-                    tid, tn = m_obj.group(1), m_obj.group(2)
-                    launched[tid] = "schedule" if tn == "schedule" else "work"
+                # Also learn exact toolName/description from `manage_task` list JSON snapshots.
+                for m_obj in re.finditer(r'\{"taskId":"([^"]+)"[^}]*"toolName":"([^"]+)"(?:[^}]*"description":"([^"]*)")?', content):
+                    tid, tn, desc = m_obj.group(1), m_obj.group(2), m_obj.group(3) or ""
+                    if tn == "schedule":
+                        launched[tid] = "schedule"
+                    elif "wait_pr_ci.py" in desc:
+                        launched[tid] = "ci_wait"
+                    else:
+                        launched[tid] = "work"
                 if "Background command is still running after" not in content:
                     for tid in re.findall(r'sender=([A-Za-z0-9_/-]+task-\d+)', content):
                         finished.add(tid)
@@ -101,9 +111,15 @@ def has_non_timer_bg_task(transcript_path: str) -> bool:
                     finished.add(tid)
                 for tid in re.findall(r'([A-Za-z0-9_/-]+task-\d+)" was canceled', content):
                     finished.add(tid)
+                # Track invoke_subagent launches until the subagent reports going idle.
+                if "Created the following subagent:" in content:
+                    for cid in re.findall(r'"conversationId":\s*"([0-9a-f-]{36})"', content):
+                        launched["subagent:" + cid] = "work"
+                for cid in re.findall(r'Subagent ([0-9a-f-]{36}) has gone idle', content):
+                    finished.add("subagent:" + cid)
     except Exception:
-        return False
-    return any(kind != "schedule" and tid not in finished for tid, kind in launched.items())
+        return set()
+    return {kind for tid, kind in launched.items() if tid not in finished}
 
 
 def main() -> int:
@@ -121,8 +137,10 @@ def main() -> int:
         emit({"decision": "stop"})
         return 0
 
+    bg_kinds: set[str] = set()
     if hook_input.get("fullyIdle") is False:
-        if has_non_timer_bg_task(str(hook_input.get("transcriptPath", ""))):
+        bg_kinds = active_bg_task_kinds(str(hook_input.get("transcriptPath", "")))
+        if "work" in bg_kinds:
             emit({"decision": "stop"})
             return 0
 
@@ -214,13 +232,20 @@ def main() -> int:
         first_item = first_item[:137] + "..."
 
     summary = ", ".join(f"{path} ({n} open)" for path, n in counts_by_file)
+    ci_note = (
+        " A CI watcher (`wait_pr_ci.py`) is running, which does NOT replace active work —"
+        " do NOT sit idle waiting on a PR."
+        if "ci_wait" in bg_kinds
+        else ""
+    )
     reason = (
-        f"Outstanding work remains in {summary}. "
-        f"Next ({first_file}): {first_item}. Pick up and implement the next open "
-        f"item on a clean branch, verify end-to-end, and mark it [x] in "
-        f"{first_file} (or stop without edits if blocked). "
-        f"When waiting on GitHub Actions CI, run `python3 tools/ci/wait_pr_ci.py <PR...>` "
-        f"in the background instead of scheduling repeated prompt timers."
+        f"Outstanding work remains in {summary}.{ci_note} "
+        f"Next ({first_file}): {first_item}. Pick up the next unblocked open item(s) "
+        f"in parallel using isolated git worktrees, verify locally (including "
+        f"`tests/run_lang_tests.sh` and `backend_conf_corpus` when changing `tests/lang/` "
+        f"fixtures), and stage into the next consolidated batch branch (never spam "
+        f"single-change PRs or push unrelated edits to a PR currently running CI). "
+        f"Mark completed items [x] in {first_file} (or stop without edits if truly blocked)."
     )
     emit({"decision": "continue", "reason": reason})
     return 0

@@ -59,6 +59,9 @@
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
 #include "../src/sema.hpp"
+#include "../src/sysv_x64_classify.hpp"
+#include "../src/thin_ir_ser.hpp"
+#include "../src/thin_lower.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -1750,6 +1753,121 @@ static void test_const_view_warnings() {
     }
 }
 
+// ------------------------------------------------ GA-LANG-17 @layout(c) tests
+static void test_layout_c() {
+    // 1. Exact C++ ABI match (sizes, alignments, field offsets, trailing padding)
+    struct CInnerCpp { int32_t x; uint8_t y; };
+    struct COuterCpp { uint8_t a; CInnerCpp in; uint16_t b; int32_t arr[3]; uint8_t c; int64_t d; };
+    const std::string src =
+        "@layout(c) struct CInner { x: i32; y: u8; }\n"
+        "@layout(c) struct COuter { a: u8; in_f: CInner; b: u16; arr: i32[3]; c: u8; d: i64; }\n"
+        "struct PSmall { a: u8; b: i32; }\n"
+        "@layout(c) struct CSmall { a: u8; b: i32; }\n"
+        "struct PSameSize { a: i64; }\n"
+        "@layout(c) struct CSameSize { a: i64; }\n"
+        "fn use_c(o: COuter, s: CSmall, p: PSmall) -> i64 {\n"
+        "    return (o.a as i64) + (o.in_f.x as i64) + (o.in_f.y as i64) + (o.b as i64) +\n"
+        "           (o.arr[2] as i64) + (o.c as i64) + o.d + (s.b as i64) + (p.b as i64);\n"
+        "}\n";
+    auto lr = tokenize(src, "<layout_c_test>");
+    check(lr.ok, "GA-LANG-17: tokenize succeeds");
+    ParseResult pr = parse(std::move(lr.toks));
+    check(pr.ok, "GA-LANG-17: parse succeeds");
+    StructLayoutTable layouts = build_struct_layouts(pr.program);
+    std::unordered_map<std::string, NativeSig> natives;
+    std::unordered_map<std::string, int> slots;
+    for (size_t i = 0; i < pr.program.funcs.size(); ++i) slots[pr.program.funcs[i].name] = int(i);
+    SemaResult sr = sema(pr.program, natives, slots, 0, nullptr, &layouts);
+    check(sr.ok, "GA-LANG-17: sema succeeds");
+
+    const StructLayout& li = layouts.at("CInner");
+    check(li.size == int32_t(sizeof(CInnerCpp)) && li.alignment == uint32_t(alignof(CInnerCpp)) &&
+          li.fields.at("x").offset == int32_t(offsetof(CInnerCpp, x)) &&
+          li.fields.at("y").offset == int32_t(offsetof(CInnerCpp, y)),
+          "GA-LANG-17: CInner matches C++ sizeof/alignof/offsetof");
+    const StructLayout& lo = layouts.at("COuter");
+    check(lo.size == int32_t(sizeof(COuterCpp)) && lo.alignment == uint32_t(alignof(COuterCpp)) &&
+          lo.fields.at("a").offset == int32_t(offsetof(COuterCpp, a)) &&
+          lo.fields.at("in_f").offset == int32_t(offsetof(COuterCpp, in)) &&
+          lo.fields.at("b").offset == int32_t(offsetof(COuterCpp, b)) &&
+          lo.fields.at("arr").offset == int32_t(offsetof(COuterCpp, arr)) &&
+          lo.fields.at("c").offset == int32_t(offsetof(COuterCpp, c)) &&
+          lo.fields.at("d").offset == int32_t(offsetof(COuterCpp, d)),
+          "GA-LANG-17: COuter matches C++ sizeof/alignof/offsetof");
+
+    // 2. F19 fingerprints distinguish packed vs @layout(c) (both size-diff & align-only)
+    const StructLayout& lp = layouts.at("PSmall");
+    const StructLayout& lc = layouts.at("CSmall");
+    check(lp.size == 5 && lp.alignment == 1 && lp.fields.at("b").offset == 1,
+          "GA-LANG-17: packed default PSmall unchanged");
+    check(lc.size == 8 && lc.alignment == 4 && lc.fields.at("b").offset == 4,
+          "GA-LANG-17: @layout(c) CSmall aligned with trailing pad");
+    check(struct_layout_fingerprint("PSmall", layouts) != struct_layout_fingerprint("CSmall", layouts),
+          "GA-LANG-17: F19 fingerprint differs between packed and @layout(c)");
+    // Alignment-only difference (both size 8, field at offset 0)
+    StructLayoutTable t_p, t_c;
+    t_p["S"] = layouts.at("PSameSize");
+    t_c["S"] = layouts.at("CSameSize");
+    check(t_p["S"].size == 8 && t_p["S"].alignment == 1 &&
+          t_c["S"].size == 8 && t_c["S"].alignment == 8,
+          "GA-LANG-17: same-size alignment differs (1 vs 8)");
+    check(struct_layout_fingerprint("S", t_p) != struct_layout_fingerprint("S", t_c),
+          "GA-LANG-17: F19 fingerprint distinguishes alignment-only difference");
+
+    // 3. SysV x64 ABI classification: aligned CSmall fits DirectRegs; packed PSmall forces Memory
+    Type ty_c; ty_c.prim = Prim::Void; ty_c.struct_name = "CSmall";
+    Type ty_p; ty_p.prim = Prim::Void; ty_p.struct_name = "PSmall";
+    SysVRegState st_c, st_p;
+    SysVArgClass cls_c = classify_sysv_arg(&ty_c, &layouts, st_c);
+    SysVArgClass cls_p = classify_sysv_arg(&ty_p, &layouts, st_p);
+    check(cls_c.kind == SysVArgClass::Kind::DirectRegs && cls_c.byte_size == 8,
+          "GA-LANG-17: SysV classifies @layout(c) CSmall in DirectRegs");
+    check(cls_p.kind == SysVArgClass::Kind::Memory && cls_p.byte_size == 5,
+          "GA-LANG-17: SysV classifies packed PSmall in Memory");
+
+    // 4. ThinIR blob v4 round-trip preserves size, alignment, and field offsets
+    CodeGenCtx ctx;
+    ctx.structs = &layouts;
+    ctx.natives = &natives;
+    ThinFunction tf = lower_function(pr.program.funcs[0], ctx);
+    check(!tf.non_serializable, "GA-LANG-17: lower_function succeeds for @layout(c) fn");
+    std::vector<uint8_t> blob;
+    std::string err;
+    check(serialize_thin_function(tf, blob, &err), "GA-LANG-17: serialize_thin_function succeeds");
+    ThinFunction tf2;
+    const uint8_t* cur = blob.data();
+    const uint8_t* end = cur + blob.size();
+    check(deserialize_thin_function(cur, end, "use_c", 0, tf2, &err) &&
+          validate_thin_function(tf2, &err),
+          "GA-LANG-17: deserialize + validate ThinIR v4 succeeds");
+    bool found_outer = false, found_small = false, found_packed = false;
+    for (const auto& sl : tf2.struct_layouts) {
+        if (sl.name == "COuter") {
+            found_outer = (sl.size == int32_t(sizeof(COuterCpp)) &&
+                           sl.alignment == uint32_t(alignof(COuterCpp)) &&
+                           sl.fields.size() == 6 &&
+                           sl.fields[5].offset == int32_t(offsetof(COuterCpp, d)));
+        } else if (sl.name == "CSmall") {
+            found_small = (sl.size == 8 && sl.alignment == 4 &&
+                           sl.fields.size() == 2 && sl.fields[1].offset == 4);
+        } else if (sl.name == "PSmall") {
+            found_packed = (sl.size == 5 && sl.alignment == 1 &&
+                            sl.fields.size() == 2 && sl.fields[1].offset == 1);
+        }
+    }
+    check(found_outer && found_small && found_packed,
+          "GA-LANG-17: ThinIR v4 round-trip preserves COuter, CSmall, and PSmall layouts");
+
+    // Tampered size not a multiple of alignment must fail validation
+    for (auto& sl : tf2.struct_layouts) {
+        if (sl.name == "CSmall") sl.size = 7;
+    }
+    std::string bad_err;
+    check(!validate_thin_function(tf2, &bad_err) &&
+          bad_err.find("not a multiple of alignment") != std::string::npos,
+          "GA-LANG-17: validate_thin_function rejects size % alignment != 0");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1771,6 +1889,7 @@ int main() {
     test_global_init_diagnostics();
     test_match_exhaustiveness_warning();
     test_const_view_warnings();
+    test_layout_c();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

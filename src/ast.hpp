@@ -703,7 +703,7 @@ struct DefaultValue {
     std::string s;                // Kind::String
 };
 struct Param { std::string name; std::shared_ptr<Type> ty; DefaultValue default_val; Loc loc; bool is_byref_cell = false; };
-struct Annotation { std::string name; std::vector<std::string> args; uint32_t line = 0, col = 0; };
+struct Annotation { std::string name; std::vector<std::string> args; std::vector<bool> arg_is_ident; uint32_t line = 0, col = 0; };
 // GA-LANG-16: `x: i64 = 3;` in a struct declaration gives the field a default (a bare literal, like a
 // parameter default): a struct literal that leaves the field out gets it. Zero-initialised
 // variables (`let p: P;`, globals without an initializer) stay all-zero.
@@ -823,6 +823,7 @@ struct FuncDecl {
 struct StructDecl {
     std::string name;
     std::vector<FieldDecl> fields;
+    std::vector<Annotation> annotations;
     Loc loc;
     bool synthesized = false;   // GA-LANG-14: parser-made backing struct of a bounded list `T[..N]`
 };

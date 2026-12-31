@@ -342,6 +342,7 @@ valid_lambda.ember	refused:aggregate_slot
 valid_lambda_as_arg.ember	refused:aggregate_param,aggregate_slot
 valid_lambda_nested.ember	refused:aggregate_slot
 valid_lambda_no_capture.ember	refused:aggregate_slot
+valid_layout_c.ember	native-skip:gc-heap
 valid_len_global_noncallable.ember	refused:aggregate_slot
 valid_len_inner_block_shadow.ember	refused:aggregate_param,aggregate_slot
 valid_len_matchdefer.ember	refused:aggregate_slot

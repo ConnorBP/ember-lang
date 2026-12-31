@@ -99,4 +99,6 @@ Notes for web builds:
 - **Do not edit** `thirdparty/`, `.em` wire format (`src/em_file.hpp`), `ThinOp` enum (`src/thin_ir.hpp`), or pass interface (`src/ember_pass.hpp`, `src/ember_pass_registry.hpp`) without an explicit design task.
 - **Use `mktemp -d`** for temporary outputs; avoid destructive recursive deletes on shared paths or worktrees.
 - **Verify CI before merging:** wait for all required checks (including `linux-arm64-qemu` when relevant); Cloudflare preview status alone does not count.
+- **Do not sit idle waiting on CI:** while a PR runs CI under `tools/ci/wait_pr_ci.py`, continue implementing the next unblocked `TODO.md` items in parallel isolated worktrees, verify locally, and stage them for the next consolidated batch PR. Never spam single-change PRs or push unrelated edits to a PR currently running CI; cancel superseded runs immediately when pushing fixes.
+- **Local fixture verification:** whenever adding, flipping, or renaming `tests/lang/` fixtures, run `tests/run_lang_tests.sh` AND `backend_conf_corpus` locally before pushing so `sema_invalid_*`/`valid_*` prefixes and `tests/backend_conf/allowlist_*.txt` stay in sync.
 - **Automated maintenance cron rules:** see [`docs/MAINTENANCE_CONSTRAINTS.md`](docs/MAINTENANCE_CONSTRAINTS.md).

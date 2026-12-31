@@ -117,7 +117,7 @@
 using namespace ember;
 
 // See "Target gating" above. Mirrors EMBER_LOADER_KEYED_CALLS (em_loader.cpp).
-#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_WASM_INTERP)
+#if (defined(_WIN32) || defined(__linux__)) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_WASM_INTERP)
 #define V6T_KEYED_EXEC 1
 #else
 #define V6T_KEYED_EXEC 0

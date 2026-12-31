@@ -24,6 +24,9 @@ line3="$(run "$CART" --ticks 2 --watch 'note,note[1],note[5]' --watch-every 2 2>
 line4="$(run "$CART" --ticks 2 --watch 'says,says[MIRA],says[NONE]' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
 want4='watch t2 says=2{"MIRA":"hello\x20world","OSK":"a\x20very\x20long\x20message\x20..."} says[MIRA]="hello\x20world" says[NONE]=none'
 [ "$line4" = "$want4" ] && ok "a map of texts prints quoted values (long values trimmed)" || bad "says line: $line4"
+# an empty map prints 0{} and a map of floats prints formatted float values
+line5="$(run "$CART" --ticks 2 --watch 'empty_map,weights,weights[2]' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
+[ "$line5" = "watch t2 empty_map=0{} weights=1{2:1.5} weights[2]=1.5" ] && ok "empty map and float map values print cleanly" || bad "empty/float map line: $line5"
 # a scalar and an array global still print as before, and a name that is nothing is ?
 line2="$(run "$CART" --ticks 2 --watch 'done,nothing' --watch-every 2 2>&1 | grep '^watch t2 ' | tail -1)"
 [ "$line2" = "watch t2 done=1 nothing=?" ] && ok "scalars are as before, an unknown name is ?" || bad "scalar line: $line2"
@@ -33,7 +36,7 @@ for be in "--backend interp" "--backend jit --jit-level 0" "--backend jit --jit-
   g="$(run "$IDX" --ticks 3 $be --input none 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
   [ "$g" = "bounds check: index 10 is outside the list 'nums' (7 elements)" ] && ok "growable list names itself ($be)" || bad "list message ($be): $g"
   g="$(run "$IDX" --ticks 3 $be --input 1:2 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
-  [ "$g" = "bounds check: index 10 is outside the list 'lv.walls' (1 elements)" ] && ok "bounded list of a struct names itself ($be)" || bad "bounded list message ($be): $g"
+  [ "$g" = "bounds check: index 10 is outside the list 'lv.walls' (1 element)" ] && ok "bounded list of a struct names itself ($be)" || bad "bounded list message ($be): $g"
   g="$(run "$IDX" --ticks 3 $be --input 1:1 2>&1 | grep '^TRAP' | head -1 | sed 's/.*@on_tick: //')"
   [ "$g" = "bounds check: index out of range" ] && ok "an array keeps the plain text ($be)" || bad "array message ($be): $g"
   # pool[f()] one past the end: never the numbers of the view it is checked on ("index 0 is outside the list 'pool' (0 elements)")

@@ -2381,8 +2381,8 @@ struct ThinLowerer {
         for (auto& ann : f.annotations) {
             if (ann.name == "obf") {
                 for (auto& a : ann.args) {
-                    if (a == "\"mba\"")    obf.mba = true;
-                    if (a == "\"opaque\"") obf.opaque = true;
+                    if (a == "mba" || a == "\"mba\"")       obf.mba = true;
+                    if (a == "opaque" || a == "\"opaque\"") obf.opaque = true;
                 }
             }
             if (ann.name == "obf_keyed") { obf.keyed = true; }
@@ -2407,13 +2407,22 @@ struct ThinLowerer {
         }
 
         // Obf fallback (Stage A): the transforms have no ThinOp representation.
+        // On Linux SysV x64 (ThinIR-only), standalone @obf_keyed is lowered via
+        // ThinFunction::obf_keyed and emitted as a CPUID.1:EAX gate in emit_x64.
         if (obf.mba || obf.opaque || obf.keyed) {
-            out.non_serializable = true;
-            out.non_serializable_reason =
-                "obfuscation transforms (MBA/opaque/keyed) have no ThinOp representation; "
-                "falling back to tree-walker at Stage A";
-            out.blocks.clear();
-            return std::move(out);
+#if defined(__linux__) && defined(__x86_64__)
+            if (obf.keyed && !obf.mba && !obf.opaque) {
+                out.obf_keyed = true;
+            } else
+#endif
+            {
+                out.non_serializable = true;
+                out.non_serializable_reason =
+                    "obfuscation transforms (MBA/opaque/keyed) have no ThinOp representation; "
+                    "falling back to tree-walker at Stage A";
+                out.blocks.clear();
+                return std::move(out);
+            }
         }
 
         // ForEachStmt + MatchStmt are now lowered to ThinFunction IR (Phase
@@ -2910,7 +2919,7 @@ struct ThinLowerer {
         const bool layered = share_slots && tc_scopes.size() > 1;
         struct Deferred { size_t bi, ii; VReg v; };
         std::vector<Deferred> deferred;
-        std::unordered_map<VReg, int32_t> deferred_size;   // vreg -> bytes, first definition fixes it
+        std::unordered_map<VReg, int32_t> deferred_size;   // vreg -> bytes
         for (size_t bi = 0; bi < out.blocks.size(); ++bi) {
             auto& blk = out.blocks[bi];
             for (size_t ii = 0; ii < blk.instrs.size(); ++ii) {
@@ -2920,7 +2929,15 @@ struct ThinLowerer {
                     if (pair_home_type(in)) sz = 16;
                     else if (is_plain_scalar_dst(in)) sz = 8;
                     if (sz) {
-                        deferred_size.emplace(in.dst, sz);
+                        auto [it, inserted] = deferred_size.emplace(in.dst, sz);
+                        if (g_thin_lower_fault == 4 && inserted) {   // test control: simulate conflicting home width
+                            it->second = (sz == 16) ? 8 : 16;
+                            inserted = false;
+                        }
+                        if (!inserted && it->second != sz) {
+                            share_violation = true;
+                            return std::move(out);
+                        }
                         deferred.push_back({bi, ii, in.dst});
                         continue;
                     }
@@ -3251,6 +3268,10 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
                 }
                 return;
             }
+            // GA-LANG-17: zero padding bytes for aligned (@layout(c) / host) structs
+            // so padding is deterministic and never leaks stale stack bytes.
+            if (layout.alignment > 1)
+                zero_frame_bytes(dst_off, layout.size, value.loc);
             for (const auto& kv : lit->fields) {
                 auto fit = layout.fields.find(kv.first);
                 if (fit != layout.fields.end())

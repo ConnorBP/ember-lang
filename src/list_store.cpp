@@ -842,7 +842,7 @@ int64_t ListStore::insert(const uint8_t* place, int64_t plen, int64_t i) {
     if (!pl) return -1;
     if (i < 0 || i > pl->len)
         return impl_->refuse(pl, TrapReason::BoundsCheck, "insert: index " + std::to_string(i) + " is outside the list '" +
-                             pl->p.name + "' (" + std::to_string(pl->len) + " elements)");
+                             pl->p.name + "' (" + std::to_string(pl->len) + (pl->len == 1 ? " element)" : " elements)"));
     const uint64_t esz = pl->p.esz;
     const int64_t shifted = int64_t(uint64_t(pl->len - i) * esz / 16);
     if (!impl_->charge_work(pl, shifted)) return -1;
@@ -873,7 +873,7 @@ int64_t ListStore::remove(const uint8_t* place, int64_t plen, int64_t i) {
     if (!pl) return -1;
     if (i < 0 || i >= pl->len)
         return impl_->refuse(pl, TrapReason::BoundsCheck, "remove: index " + std::to_string(i) + " is outside the list '" +
-                             pl->p.name + "' (" + std::to_string(pl->len) + " elements)");
+                             pl->p.name + "' (" + std::to_string(pl->len) + (pl->len == 1 ? " element)" : " elements)"));
     const uint64_t esz = pl->p.esz;
     const uint64_t count = uint64_t(pl->len - i - 1);
     if (!impl_->charge_work(pl, int64_t(count * esz / 16))) return -1;
@@ -889,7 +889,7 @@ int64_t ListStore::remove_swap(const uint8_t* place, int64_t plen, int64_t i) {
     if (!pl) return -1;
     if (i < 0 || i >= pl->len)
         return impl_->refuse(pl, TrapReason::BoundsCheck, "remove_swap: index " + std::to_string(i) + " is outside the list '" +
-                             pl->p.name + "' (" + std::to_string(pl->len) + " elements)");
+                             pl->p.name + "' (" + std::to_string(pl->len) + (pl->len == 1 ? " element)" : " elements)"));
     const uint64_t esz = pl->p.esz;
     if (i != pl->len - 1)
         std::memmove(pl->blk + uint64_t(i) * esz, pl->blk + uint64_t(pl->len - 1) * esz, size_t(esz));

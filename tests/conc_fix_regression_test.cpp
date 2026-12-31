@@ -660,9 +660,9 @@ static void part_g() {
     {
         auto inst = make_keyed_test_instance(tbl, DispatchMode::Identity);
         const bool ok = ext_thread::thread_init_keyed(*inst);
-#if defined(__GNUC__) && defined(__x86_64__) && !defined(__linux__)
-        // Keyed execution target: the identity record is assembled and
-        // published, then the keyed state.
+#if defined(__GNUC__) && defined(__x86_64__)
+        // Keyed execution target (Win64 / Linux SysV x86-64): the identity
+        // record is assembled and published, then the keyed state.
         ck(ok && inst->ext_state->thread.keyed_mode &&
            inst->record.physical_slots == tbl.slots.data() &&
            inst->record.mode == DispatchMode::Identity && inst->record.logical_routes != nullptr,
@@ -670,7 +670,7 @@ static void part_g() {
         // Idempotent: a second init over the same record still succeeds.
         ck(ext_thread::thread_init_keyed(*inst), "G3 TC62: re-init over the assembled record succeeds");
 #else
-        // No keyed execution on this target (arm64, Linux x86-64, WASM):
+        // No keyed execution on this target (arm64, macOS x86-64, WASM):
         // assemble_identity_dispatch_record is a stub returning false, so init
         // fails closed (pre-fix: true).
         ck(!ok && !inst->ext_state->thread.keyed_mode,

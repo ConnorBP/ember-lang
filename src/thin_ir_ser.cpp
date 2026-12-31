@@ -1239,6 +1239,10 @@ bool validate_thin_function(const ThinFunction& thf, std::string* err,
                 if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' alignment invalid";
                 return false;
             }
+            if (sl.size % int32_t(sl.alignment) != 0) {
+                if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' size not a multiple of alignment";
+                return false;
+            }
             if (sl.fields.size() > IR_MAX_STRUCT_FIELDS) {
                 if (err) *err = "thin_ir_ser: validate: struct_layout '" + sl.name + "' too many fields";
                 return false;

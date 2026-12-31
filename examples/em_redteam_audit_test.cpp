@@ -1124,11 +1124,11 @@ static bool test_f67_v6_dispatch() {
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives,
                                          nullptr, nullptr, &caps);
         if (!wrote) std::printf("    write err: %s\n", werr.c_str());
-#if !(defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)))
-        // Keyed same-module call lowering exists only on Win64 x86-64: every
-        // other target (AArch64, SysV x86-64) fails closed.
+#if !((defined(_WIN32) || defined(__linux__)) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP))
+        // Keyed same-module call lowering exists only on Win64/Linux x86-64 JIT:
+        // every other target (AArch64, macOS x86-64, no-JIT, WASM) fails closed.
         bool good = wrote && !ok && lm.pages.empty() && lerr.find("keyed") != std::string::npos;
-        check(good, "keyed V6 with intra-module calls -> rejected off Win64 x86-64 (no keyed call lowering)");
+        check(good, "keyed V6 with intra-module calls -> rejected off Win64/Linux x86-64 (no keyed call lowering)");
         if (!good) {
             std::printf("    ok=%d err: %s\n", int(ok), lerr.c_str());
             if (ok && lm.dispatch.size() == 3 && lm.pages.size() == 2)
@@ -1136,7 +1136,7 @@ static bool test_f67_v6_dispatch() {
                             s_inc, s_inc, lm.dispatch[s_inc] == lm.pages[1] ? "main itself" : "another entry");
         }
 #else
-        // x86: the re-emit resolves logical slots through the module's keyed
+        // x86-64: the re-emit resolves logical slots through the module's keyed
         // record (ember_resolve_keyed_dispatch with the r15 route word); the
         // record's address must be baked into main's code (no raw
         // dispatch[logical] indexing).
@@ -1150,7 +1150,7 @@ static bool test_f67_v6_dispatch() {
             for (size_t i = 0; i + 8 <= 4096 && !found; ++i) found = std::memcmp(code + i, pat, 8) == 0;
             good = found;
         }
-        check(good, "keyed V6 re-emit resolves intra-module calls through the keyed record (Win64 x86-64)");
+        check(good, "keyed V6 re-emit resolves intra-module calls through the keyed record (Win64/Linux x86-64)");
         if (!good) std::printf("    ok=%d err: %s\n", int(ok), lerr.c_str());
 #endif
     }

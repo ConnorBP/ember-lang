@@ -325,6 +325,42 @@ Unzip `ember-pocket-portmaster.zip` into your handheld's `ports/` directory (e.g
 
 The launcher passes `--display` only when `EMBER_POCKET_DISPLAY` is set (for example to `off` in `ember.conf`, from a custom launcher or a PortMaster mod). Without it the program takes the look the player chose on its settings screen (`settings.txt`), and with none stored it starts in `soft` (with the pixel grid).
 
+## Linux Desktop Packaging (x86_64)
+
+When `tools/package_release.sh` packages a Linux `x86_64` archive containing `ember_pocket_native` (including the `build-linux-x64` job in `.github/workflows/release.yml`), it also stages the freedesktop desktop entry and hicolor icons (and skips them when `ember_pocket_native` is absent or on other targets such as the ARM64 handheld archive):
+
+- `share/applications/ember-pocket.desktop` (from `console/linux/ember-pocket.desktop`, launching `ember_pocket_native --border full` so desktop launches always use the `full` border)
+- `share/icons/hicolor/192x192/apps/ember-pocket.png` (from `tools/pwa/icons/icon-192.png`)
+- `share/icons/hicolor/512x512/apps/ember-pocket.png` (from `tools/pwa/icons/icon-512.png`)
+
+To install from an unpacked release directory for the current user:
+
+```bash
+install -Dm755 bin/ember_pocket_native ~/.local/bin/ember_pocket_native
+install -Dm644 share/applications/ember-pocket.desktop ~/.local/share/applications/ember-pocket.desktop
+install -Dm644 share/icons/hicolor/192x192/apps/ember-pocket.png ~/.local/share/icons/hicolor/192x192/apps/ember-pocket.png
+install -Dm644 share/icons/hicolor/512x512/apps/ember-pocket.png ~/.local/share/icons/hicolor/512x512/apps/ember-pocket.png
+```
+
+Handheld (`aarch64`) defaults are unaffected: PortMaster/ArkOS/ANS13 builds still default to `--border handheld` and are packaged by `tools/package_portmaster.sh` (or `tools/package_arkos.sh` / `tools/package_ans13.sh`).
+
+## SDL2 Version Pin and Per-Platform Sourcing
+
+`thirdparty/` does not vendor SDL2. The native runtime stays on **SDL2** (not SDL3) because PortMaster and handheld firmwares ship `libSDL2-2.0.so.0`.
+
+- **Minimum runtime ABI floor:** SDL **2.0.9** (`libsdl2-dev_2.0.9+dfsg1-1_arm64.deb`, pinned by SHA-256 in `tools/make_oldglibc_sysroot.sh`). Newer symbols such as `SDL_GetDefaultAudioInfo` (SDL 2.24+) are weak-linked in `console/native/pocket_sdl.cpp` and checked in `.github/workflows/release.yml` so binaries still bind on older firmware.
+- **Recommended pinned upstream release for bundled builds:** SDL2 **2.28.5** (`release-2.28.5`, matching the `libSDL2-2.0.so.0.2800.5` shipped on ANS13 firmware; source: `https://github.com/libsdl-org/SDL/releases/tag/release-2.28.5`). Pin the downloaded archive's SHA-256 in CI when each platform bundle job is wired up.
+
+| Platform | Sourcing | Linking / Bundling |
+| --- | --- | --- |
+| **Linux x64 desktop** | Distro `libsdl2-dev` (CI and dev); optional pinned `release-2.28.5` source build for self-contained bundles (e.g. AppImage) | Dynamically links system `libSDL2-2.0.so.0` in release tarballs |
+| **Linux ARM64 handheld** | Never bundled — uses device `libSDL2-2.0.so.0`. Old-glibc (2.28) builds use `tools/make_oldglibc_sysroot.sh` (SHA-256-pinned Debian 10 `2.0.9+dfsg1-1`); modern ARM64 CI uses `libsdl2-dev:arm64` | Dynamic `libSDL2-2.0.so.0` only |
+| **Windows x64** (`GA-POCKET-03`) | MSYS2 `mingw-w64-x86_64-SDL2` (or pinned `release-2.28.5` MinGW devel archive) | Bundle `SDL2.dll` next to `ember_pocket_native.exe` |
+| **macOS ARM64** (`GA-POCKET-04`) | Homebrew `sdl2` for local dev; pinned `release-2.28.5` source or Homebrew dylib for distributable `.app` bundles | Static link, or copy `libSDL2-2.0.0.dylib` into `Contents/Frameworks/`, rewrite install name to `@rpath/libSDL2-2.0.0.dylib` (`install_name_tool`), link with `-Wl,-rpath,@executable_path/../Frameworks`, and codesign the nested dylib before signing the `.app` |
+| **iOS** (`GA-IOS-03`) | Build from pinned `release-2.28.5` source via CMake (`-G Xcode -DCMAKE_SYSTEM_NAME=iOS`) or a prebuilt `SDL2.xcframework` (device + simulator slices) | Static library / xcframework inside the app bundle (`EMBER_NO_JIT` build) |
+
+**License:** SDL2 is licensed under the **zlib license**. Any bundle that redistributes SDL2 binaries (`SDL2.dll`, bundled/statically linked macOS dylib, iOS framework/static lib, or self-contained Linux bundle) must include SDL2's `LICENSE.txt` alongside the project's `LICENSE` and `THIRD_PARTY_NOTICES.txt`.
+
 ## Market Record Files and Export Checks
 
 The handheld games folder (`emberpocket/scripts/`) uses two JSON record files with the same format (`console/native/market_client.hpp`):
