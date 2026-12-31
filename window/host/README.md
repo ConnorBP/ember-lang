@@ -1,7 +1,7 @@
 # Ember Window browser host
 
 `ember_window_host.mjs` runs a game of Ember Window in a `<canvas>`: WebGL2 drawing, fixed 60 Hz steps, mouse and keys, sound. It plays a
-`Run` from `ember_window.mjs` (package B) and touches nothing the result depends on: the window size, the pixel ratio and the frame rate
+`Run` from `ember_window.mjs` and touches nothing the result depends on: the window size, the pixel ratio and the frame rate
 decide only when a step is played and how the picture is made, never what a step sees.
 
 ## The page
@@ -40,7 +40,7 @@ hidden nothing steps and the hidden time is not made up.
 * Kept from the browser while the canvas has the focus: arrows, Space, PageUp/PageDown, Home, End, Backspace, `/` and `'`, but never with
   Ctrl, Alt or Meta. Tab, F1 to F12 and every Ctrl/Meta shortcut stay the browser's.
 * Mouse: position in 1/8 view units from the middle of the view (clamped to the view's size times 4 in fit mode); `mouseIn` says whether it
-  is over the view itself. Buttons are the left, right and middle ones. The context menu is kept away while the canvas has the focus.
+  is over the view itself. Buttons are left, right, middle, back and forward. The context menu is kept away while the canvas has the focus.
 * Wheel: whole notches (100 px, 3 lines or one page each), up is positive; kept from the browser unless Ctrl or Meta is held (page zoom).
 
 ## Drawing
@@ -53,10 +53,11 @@ sprite definitions. If `@on_draw` traps, the host tells `onError` once for each 
 ## Sound
 
 The console's audio player (`web/console/audio.js`) is wrapped by `wrap_audio.mjs` into `audio_player.gen.mjs` (generated, not committed; the
-bundler step of package B does the same) and driven from the run's sound records after every step. The sound starts on the first key or click
+build, `window/tools/build_web.sh`, makes it first) and driven from the run's sound records after every step. The sound starts on the first key or click
 (browsers allow no earlier). Tunes with filter lines need `filterModules`, the URL of `filter_modules.js`.
 
 ## Tests
 
 `node window/tests/host/run.mjs` (Node only) and `node window/tests/browser/run.mjs` (Chromium, `HS` names the binary; `EW_DIST` the built
-files). Without `EW_DIST` the browser tests play the real core through `tests/browser/bare_engine.mjs` over `build_window_web/ember_window.wasm`.
+files, and with it the built host is the one that is tested). Without `EW_DIST` the browser tests play the real core through
+`tests/browser/bare_engine.mjs` over `build_window_web/ember_window.wasm`.

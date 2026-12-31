@@ -780,12 +780,12 @@ fn draw_hint() {
     unit(1);
     textsize(3);
     color(0x0b0e12c0);
-    rect(-200, 60, 400, 40);
+    rect(-152, 60, 304, 40);
     color(0xfff3c4ff);
-    cursor(-190, 66);
+    cursor(-124, 66);
     text("WASD MOVE   MOUSE AIM");
     color(0xffc857ff);
-    cursor(-190, 84);
+    cursor(-142, 84);
     text("CLICK FIRE   WHEEL 1 2 3");
 }
 
