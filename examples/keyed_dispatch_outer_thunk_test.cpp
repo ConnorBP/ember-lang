@@ -135,8 +135,11 @@ struct Reentry {
     void reset() { observed_r15.store(0); calls.store(0); }
 };
 static Reentry g_reentry;
+thread_local uint64_t t_observed_r15 = 0;   // the same observation for the calling thread alone (the concurrent-callers test)
 extern "C" int64_t reentry_probe(int64_t arg) {
-    g_reentry.observed_r15.store(ember_read_r15(), std::memory_order_relaxed);
+    const uint64_t r15 = ember_read_r15();
+    g_reentry.observed_r15.store(r15, std::memory_order_relaxed);
+    t_observed_r15 = r15;
     g_reentry.calls.fetch_add(1, std::memory_order_relaxed);
     return arg * 2;
 }
@@ -566,37 +569,32 @@ int main() {
             auto rwB = adapterB.route_word(ModuleId{"concB.mod", 1}, 1, "ember/dispatch");
             ck(*rwA.value != *rwB.value, "concurrent: the two providers derive DIFFERENT route words");
 
-            // Each thread observes its OWN route word in the native probe. The
-            // probe writes to a thread-local atomic (separate globals per
-            // thread would be ideal; we serialize the runs by giving each
-            // thread its own observation slot via distinct globals).
+            // Each thread observes its OWN route word in the native probe, through a
+            // thread_local of the probe: g_reentry is one for all threads, and one
+            // thread's reset could wipe the other's observation before it was read.
             struct ThreadObs {
                 std::atomic<uint64_t> r15{0};
                 std::atomic<bool> done{false};
                 std::atomic<int64_t> ret{-1};
             };
             ThreadObs obsA, obsB;
-            // Per-thread probe globals: since g_reentry is one global, each
-            // thread resets + observes it atomically; the observation is the
-            // LAST write in that thread. The two threads run concurrently, so
-            // we capture each thread's observation into its own ThreadObs.
             auto run = [&](ThreadObs* obs, ModuleInstance* inst,
-                           DispatchKeyAdapter* adapter, uint64_t /*expected_rw*/) {
+                           DispatchKeyAdapter* adapter) {
                 context_t ctx; ctx.budget_remaining = 1'000'000'000LL; ctx.max_call_depth = 64;
-                g_reentry.reset();
+                t_observed_r15 = 0;
                 auto r = ember_call_keyed_void(*inst, "main", ctx, *adapter);
-                obs->r15.store(g_reentry.observed_r15.load());
+                obs->r15.store(t_observed_r15);
                 obs->ret.store(r.value);
                 obs->done.store(true);
             };
-            std::thread ta(run, &obsA, &instA, &adapterA, *rwA.value);
-            std::thread tb(run, &obsB, &instB, &adapterB, *rwB.value);
+            std::thread ta(run, &obsA, &instA, &adapterA);
+            std::thread tb(run, &obsB, &instB, &adapterB);
             ta.join(); tb.join();
             ck(obsA.done.load() && obsB.done.load(), "concurrent: both threads completed");
             ck(obsA.ret.load() == 0, "concurrent: thread A's call returned 0 (rec leaf)");
             ck(obsB.ret.load() == 0, "concurrent: thread B's call returned 0 (rec leaf)");
-            ck(obsA.r15.load() != 0, "concurrent: thread A observed a non-zero r15");
-            ck(obsB.r15.load() != 0, "concurrent: thread B observed a non-zero r15");
+            ck(obsA.r15.load() == *rwA.value, "concurrent: thread A observed its own route word in r15");
+            ck(obsB.r15.load() == *rwB.value, "concurrent: thread B observed its own route word in r15");
             ck(obsA.r15.load() != obsB.r15.load(),
                "concurrent: the two callers observed DIFFERENT r15 values (no shared route state, §6.6)");
         }
