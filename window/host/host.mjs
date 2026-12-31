@@ -143,7 +143,9 @@ export function mountHost(canvas, run, options = {}) {
     if (e.pointerType === 'touch' && !e.isPrimary) return;       // a second finger is not a second mouse
     at = [e.clientX, e.clientY]; input.pointer(0, 0, e.buttons, e.button);       // (layout() says where on the canvas that is, before a step looks)
   };
+  const focusCame = () => { if (input.focused) return; input.setFocus(true); unlockAudio(); if (!first) tell('onFocus', true); };
   on(canvas, 'keydown', (e) => {
+    if (e.isTrusted) focusCame();       // who gets the keys has the focus, also when the browser has forgotten to say so (seen in Firefox)
     if (keepKeyFromBrowser(e.code, e.ctrlKey, e.altKey, e.metaKey, e.key)) e.preventDefault();
     input.keyDown(e.code, e.repeat);
     unlockAudio();
@@ -152,7 +154,7 @@ export function mountHost(canvas, run, options = {}) {
     if (keepKeyFromBrowser(e.code, e.ctrlKey, e.altKey, e.metaKey, e.key)) e.preventDefault();
     input.keyUp(e.code);
   });
-  on(canvas, 'focus', () => { if (!input.focused) { input.setFocus(true); unlockAudio(); if (!first) tell('onFocus', true); } });
+  on(canvas, 'focus', focusCame);
   on(canvas, 'blur', () => { if (input.focused) { input.setFocus(false); if (!first) tell('onFocus', false); } });
   on(canvas, 'pointerdown', (e) => {
     canvas.focus({ preventScroll: true });

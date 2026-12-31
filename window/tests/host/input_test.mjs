@@ -72,6 +72,10 @@ export function wheelProblems(notches) {
   want(wheelEvent(0, { deltaX: -100, wheelDeltaX: 120, shiftKey: true }), 1, 'a notch up with Shift held, which browsers turn sideways');
   want(wheelEvent(0, { deltaX: -100, wheelDeltaX: 120 }), 0, 'a wheel that is tilted sideways');
   want(wheelEvent(-25, { wheelDeltaY: 75 }), 0.25, 'a touchpad: 25 pixels');
+  want(wheelEvent(-120, { wheelDeltaY: 360 }), 1.2, 'a touchpad: 120 pixels');
+  want(wheelEvent(-40, { wheelDeltaY: 120 }), 1, 'a notch up at 250 %');
+  want(wheelEvent(-4.000244140625, { wheelDeltaY: 12 }), 1, 'a slow notch of a mouse on a Mac');
+  want(wheelEvent(44.002685546875, { wheelDeltaY: -132 }), -1, 'a fast one');
   want(wheelEvent(-3, { deltaMode: 1 }), 1, 'three lines');
   return bad;
 }

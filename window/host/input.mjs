@@ -11,6 +11,7 @@ const KEPT_FROM_BROWSER = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRi
 // So the meaning (KeyboardEvent.key) is looked at too. What the game gets is the place alone.
 const KEPT_MEANINGS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'PageUp', 'PageDown', 'Home', 'End', 'Backspace', '/', "'"]);
 const NOTCH = 120;              // WheelEvent.wheelDelta of one notch of a mouse wheel
+const MAC_TICK = 4.000244140625;             // the pixels of the smallest turn of a plain mouse wheel on a Mac, in every browser there; a faster turn gives a multiple
 const LEFT_BUTTON = 0;          // MouseEvent.button
 const BIT_OF_BUTTON = [1, 4, 2, 8, 16];      // MouseEvent.button (0 left, 1 middle, 2 right, 3 back, 4 forward) -> its bit in MouseEvent.buttons
 
@@ -24,11 +25,14 @@ export function keepWheelFromBrowser(ctrl, meta) { return !ctrl && !meta; }
 export function keepButtonFromBrowser(button) { return button !== LEFT_BUTTON; }
 /**
  * Notches of a wheel event; up (away from the player, deltaY below 0) is positive. A mouse wheel says so itself: wheelDelta is 120 a notch, whatever the zoom of the
- * page and the scale of the screen make of the pixels (80 at 125 %). Else 100 pixels (a touchpad), 3 lines or 1 page are one.
+ * page and the scale of the screen make of the pixels (80 at 125 %). On a Mac it does not: there an event that is a multiple of MAC_TICK is one notch. A touchpad has
+ * three times the pixels as wheelDelta; its notch is 100 pixels. 3 lines or 1 page are one.
  */
 export function wheelNotches(deltaY, deltaMode, wheelDelta = 0) {
   if (!Number.isFinite(deltaY)) return 0;
-  if (deltaY !== 0 && Number.isFinite(wheelDelta) && wheelDelta !== 0 && wheelDelta % NOTCH === 0) return wheelDelta / NOTCH;
+  if (deltaMode === 0 && deltaY !== 0 && deltaY % MAC_TICK === 0) return -Math.sign(deltaY);
+  const touchpad = Math.abs(wheelDelta) === 3 * Math.abs(deltaY) && Math.abs(wheelDelta) !== NOTCH;
+  if (deltaY !== 0 && Number.isFinite(wheelDelta) && wheelDelta !== 0 && wheelDelta % NOTCH === 0 && !touchpad) return wheelDelta / NOTCH;
   const per = deltaMode === 1 ? 3 : deltaMode === 2 ? 1 : 100;
   return -deltaY / per;
 }
