@@ -326,10 +326,13 @@ struct CG {
         stmt_gc_roots.push_back(off);
         return off;
     }
-    void root_reg(Reg r) {
-        if (!gc_active() || !gc_map) return;
-        e.store_reg_mem(Reg::rbp, acquire_gc_root(), r);
+    int32_t root_reg_slot(Reg r) {
+        if (!gc_active() || !gc_map) return 0;
+        const int32_t off = acquire_gc_root();
+        e.store_reg_mem(Reg::rbp, off, r);
+        return off;
     }
+    void root_reg(Reg r) { (void)root_reg_slot(r); }
     void flush_stmt_gc_roots(size_t mark, bool release) {
         if (stmt_gc_roots.size() <= mark) return;
         mov_imm64(Reg::r11, 0);
@@ -3160,6 +3163,13 @@ struct CG {
         int32_t disp = 0;
         const Type* ty = nullptr;
         bool top_global_slice = false;
+        // Owning GC heap object base (when gc_active() and this place lives
+        // inside a GC-managed object via *T deref/field or a by-ref cell).
+        // If gc_owner_slot != 0, that rooted rbp slot holds the exact object
+        // base; else if gc_owner_is_r11, r11 still holds it (no fixed-array
+        // index shifted r11). Used by AssignExpr's write barrier.
+        bool gc_owner_is_r11 = false;
+        int32_t gc_owner_slot = 0;
     };
     bool resolve_global(const std::string& name, int32_t& goff, const Type*& gt) const {
         const auto* gidx = ctx.globals_index ? ctx.globals_index : (g_globals_for_codegen ? &g_globals_for_codegen->index : nullptr);
@@ -3293,17 +3303,17 @@ struct CG {
     // (a nested index, a call, a signed div/mod would replace it); it is
     // parked in a 16-byte stack temporary and reloaded after the index. The
     // base is loaded BEFORE the index is evaluated (thin_lower's order).
-    bool emit_place(const Expr& ex, Place& p) {
+    bool emit_place(const Expr& ex, Place& p, bool track_gc_owner = false) {
         // A shape that is rejected AFTER some of its code was emitted must
         // not let the caller fall back to re-evaluating it (double side
         // effects); that can only be an internal inconsistency -> fail.
         DbgLocScope dbg_scope(*this, ex.loc);
         const size_t before = e.code.size();
-        if (emit_place_impl(ex, p)) return true;
+        if (emit_place_impl(ex, p, track_gc_owner)) return true;
         if (e.code.size() != before) cg_fail("place expression rejected after partial emission");
         return false;
     }
-    bool emit_place_impl(const Expr& ex, Place& p) {
+    bool emit_place_impl(const Expr& ex, Place& p, bool track_gc_owner = false) {
         if (static_place(ex, p)) return true;
         const bool hold = gc_hold;
         if (auto* id = ast_as<const Ident*>(&ex)) {
@@ -3312,6 +3322,7 @@ struct CG {
                 if (it != locals.end()) {
                     e.load_reg_mem(Reg::r11, Reg::rbp, it->second);
                     p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = local_types[id->name];
+                    p.gc_owner_slot = it->second;
                     return true;
                 }
             }
@@ -3320,9 +3331,11 @@ struct CG {
         if (auto* d = ast_as<const DerefExpr*>(&ex)) {
             eval(*d->operand);
             emit_gc_deref_check(Reg::rax);
-            if (hold) root_reg(Reg::rax);
+            const int32_t owner_slot = hold ? root_reg_slot(Reg::rax) : 0;
             e.mov_reg_reg(Reg::r11, Reg::rax);
             p = Place{}; p.kind = Place::R11; p.disp = 0; p.ty = d->ty;
+            p.gc_owner_slot = owner_slot;
+            p.gc_owner_is_r11 = (owner_slot == 0) && gc_active();
             return true;
         }
         if (auto* fl = ast_as<const FieldExpr*>(&ex)) {
@@ -3331,9 +3344,11 @@ struct CG {
             if (fl->base && fl->base->ty && fl->base->ty->is_gc_ref) {
                 eval(*fl->base);
                 emit_gc_deref_check(Reg::rax);
-                if (hold) root_reg(Reg::rax);
+                const int32_t owner_slot = hold ? root_reg_slot(Reg::rax) : 0;
                 e.mov_reg_reg(Reg::r11, Reg::rax);
                 bp = Place{}; bp.kind = Place::R11; bp.disp = 0; bp.ty = fl->base->ty->elem.get();
+                bp.gc_owner_slot = owner_slot;
+                bp.gc_owner_is_r11 = (owner_slot == 0) && gc_active();
                 return apply_field(bp, fl->field, p);
             }
             if (auto* call = ast_as<const CallExpr*>(fl->base.get())) {
@@ -3343,7 +3358,7 @@ struct CG {
                 e.lea_reg_mem_disp(Reg::rax, Reg::rbp, tmp);
                 eval_struct_returning_call(*call);
                 bp = Place{}; bp.kind = Place::Rbp; bp.disp = tmp; bp.ty = call->ty;
-            } else if (!emit_place(*fl->base, bp)) {
+            } else if (!emit_place(*fl->base, bp, track_gc_owner)) {
                 // R2: a struct VALUE that is not a place (`(c ? p : q).x`,
                 // a same-type cast): materialize it into a kept frame temp.
                 if (!is_registered_struct_ty(fl->base->ty)) return false;
@@ -3397,7 +3412,7 @@ struct CG {
         // fixed array
         Place bp;
         HoldScope hs_fixed(*this, hold || expr_may_collect(*ix->index));
-        if (!emit_place(*ix->base, bp)) {
+        if (!emit_place(*ix->base, bp, track_gc_owner)) {
             // R2: a fixed-array VALUE that is not a place (`(c ? a : b)[i]`,
             // a same-type cast): materialize it once into a frame temp and
             // index the temp (thin_lower does the same). The temp is kept
@@ -3409,6 +3424,14 @@ struct CG {
         }
         gc_hold = hold;
         if (!bp.ty || bp.ty->array_len == 0) return false;
+        // Preserve the owning GC object base before shifting r11 by idx*width.
+        // When hold was true, FieldExpr/DerefExpr already rooted it in gc_owner_slot.
+        if (track_gc_owner && gc_active() && gc_map &&
+            bp.gc_owner_is_r11 && bp.gc_owner_slot == 0) {
+            bp.gc_owner_slot = acquire_gc_root();
+            e.store_reg_mem(Reg::rbp, bp.gc_owner_slot, Reg::r11);
+            bp.gc_owner_is_r11 = false;
+        }
         const bool spill = (bp.kind == Place::R11);
         if (spill) {
             e.sub_reg_imm32(Reg::rsp, 16);
@@ -3446,6 +3469,8 @@ struct CG {
         }
         e.add_reg_reg(Reg::r11, Reg::rax);
         p = Place{}; p.kind = Place::R11; p.disp = bp.disp; p.ty = elem;
+        p.gc_owner_slot = bp.gc_owner_slot;
+        p.gc_owner_is_r11 = false;
         return true;
     }
     static bool is_signed_prim(const Type* t) {
@@ -4969,21 +4994,27 @@ void CG::eval(const Expr& ex) {
                 // park the value in a 16-byte stack temporary across it.
                 const bool fl = tt && tt->is_float();
                 const bool two = tt && (tt->is_slice || tt->is_lambda);
+                const bool want_barrier = gc_active() && tt && (tt->is_gc_ref || tt->is_lambda);
                 e.sub_reg_imm32(Reg::rsp, 16);
                 if (fl) { if (tt->prim == Prim::F64) e.movsd_mem_xmm(Reg::rsp, 0, Xmm::xmm0); else e.movss_mem_xmm(Reg::rsp, 0, Xmm::xmm0); }
                 else { e.store_reg_mem(Reg::rsp, 0, Reg::rax); if (two) e.store_reg_mem(Reg::rsp, 8, Reg::rdx); }
                 if (!fl && expr_may_collect(*a->target)) root_gc_words_at(Reg::rsp, 0, tt);
-                if (!emit_place(*a->target, p)) cg_fail("unsupported assignment target");
+                if (!emit_place(*a->target, p, want_barrier)) cg_fail("unsupported assignment target");
                 if (fl) { if (tt->prim == Prim::F64) e.movsd_xmm_mem(Xmm::xmm0, Reg::rsp, 0); else e.movss_xmm_mem(Xmm::xmm0, Reg::rsp, 0); }
                 else { e.load_reg_mem(Reg::rax, Reg::rsp, 0); if (two) e.load_reg_mem(Reg::rdx, Reg::rsp, 8); }
                 e.add_reg_imm32(Reg::rsp, 16);
                 store_place_value(p);
                 // Tier 3 GC write barrier when storing a GC ref / lambda into a heap object.
-                if (gc_active() && p.kind == Place::R11 && tt && (tt->is_gc_ref || tt->is_lambda)) {
+                // Pass the owning GC object base (never the shifted interior r11 address).
+                if (want_barrier && p.kind == Place::R11 &&
+                    (p.gc_owner_is_r11 || p.gc_owner_slot != 0)) {
                     e.sub_reg_imm32(Reg::rsp, 16);
                     e.store_reg_mem(Reg::rsp, 0, Reg::rax);
                     if (tt->is_lambda) e.store_reg_mem(Reg::rsp, 8, Reg::rdx);
-                    e.mov_reg_reg(Reg::rcx, Reg::r11);
+                    if (p.gc_owner_slot != 0)
+                        e.load_reg_mem(Reg::rcx, Reg::rbp, p.gc_owner_slot);
+                    else
+                        e.mov_reg_reg(Reg::rcx, Reg::r11);
                     if (tt->is_lambda) e.mov_reg_reg(Reg::rax, Reg::rdx);
                     emit_gc_write_barrier_call();
                     e.load_reg_mem(Reg::rax, Reg::rsp, 0);
