@@ -56,12 +56,16 @@
     row.appendChild(dot); row.appendChild(text); row.appendChild(send);
     bar.appendChild(row); bar.appendChild(problem);
     place();
-    if (window.matchMedia) { var mq = window.matchMedia('(max-width: 599px)'); if (mq.addEventListener) mq.addEventListener('change', place); }
+    if (window.matchMedia) { var mq = window.matchMedia('(min-width: 980px)'); if (mq.addEventListener) mq.addEventListener('change', place); }
+    if (window.MutationObserver) new MutationObserver(place).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   }
-  function place() {   // on a phone the line is over every tab (the editor tab is not on screen while one plays); else it sits over the editor like the other notices
-    var phone = window.matchMedia && window.matchMedia('(max-width: 599px)').matches;
-    var at = document.getElementById('previewBar');
-    if (phone || !at || !at.parentNode) document.body.appendChild(bar); else at.parentNode.insertBefore(bar, at);
+  // It must be on screen while one plays: beside the console it stands over the editor like the other notices; in a narrow window (the console
+  // above the editor: a browser beside a terminal) over the console; on a phone (html.ph) over every tab.
+  function place() {
+    var wide = !window.matchMedia || window.matchMedia('(min-width: 980px)').matches, phone = document.documentElement.classList.contains('ph');
+    var next = phone ? null : document.getElementById(wide ? 'previewBar' : 'grid'), parent = next && next.parentNode || document.body;
+    if (bar.parentNode === parent && (!next || bar.nextSibling === next)) return;
+    parent.insertBefore(bar, next && next.parentNode ? next : null);
   }
   function show(t, kind) {
     build();

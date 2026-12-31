@@ -192,7 +192,12 @@ if (only('basic')) {
   check(f1 > f0, 'and it keeps running (' + f0 + ' to ' + f1 + ')');
   await ev('1');
   await B.shot(path.join(SHOTS, 'live_desktop_normal.png'));
-  await open(LB.url, 390, 844, true);
+  const seen = [];   // beside the console, over it, on a phone upright and sideways: the line is on the screen, and not over the game's
+  for (const [w, h, mobile] of [[1280, 900, false], [760, 900, false], [844, 390, true], [390, 844, true]]) {
+    await open(LB.url, w, h, mobile);
+    seen.push(w + 'x' + h + ' ' + (await wait('(function () { var b = document.getElementById("liveBar").getBoundingClientRect(), c = document.querySelector(".shell canvas").getBoundingClientRect(); return b.height > 20 && b.top >= 0 && b.bottom <= innerHeight && (b.bottom <= c.top || b.right <= c.left || b.left >= c.right); })()', 10000)));
+  }
+  check(seen.every((x) => / true$/.test(x)), 'the line of the live page is on the screen in every layout, and never over the game (' + seen.join(', ') + ')');
   await B.shot(path.join(SHOTS, 'live_phone_normal.png'));
 }
 
