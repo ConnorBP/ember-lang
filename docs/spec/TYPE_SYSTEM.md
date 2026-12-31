@@ -44,7 +44,7 @@ Two layout modes, chosen per struct at declaration:
   supplied by the host (`sizeof` of the real struct), not computed by
   ember.
 - **Script-declared struct** (a `struct Foo { ... }` written directly
-  in Ember source, no host backing): fields are **tightly packed in
+  in Ember source, no host backing): by default, fields are **tightly packed in
   declaration order**, with no alignment gaps or trailing padding. Nested
   structs and fixed arrays contribute their recursively resolved Ember size.
   This is Ember layout, not MSVC/C host layout. Native by-value aggregate
@@ -53,8 +53,18 @@ Two layout modes, chosen per struct at declaration:
   Mat4 = 64 bytes with room for larger; `reject_large_native_aggregate` in
   `src/sema.cpp`); ≤8 bytes go in one register, >8 bytes use the Win64
   hidden-pointer by-value path. Large aggregate returns use the tested
-  hidden-return path. Hosts needing arbitrary C layouts must use explicit
-  bindings/handles; a host-layout builder remains deferred.
+  hidden-return path.
+- **Opt-in C-compatible layout (`@layout(c)`, GA-LANG-17)**: script structs
+  annotated with `@layout(c)` compute natural field alignment and trailing
+  struct padding per C ABI rules (primitives align to their size; arrays align
+  to element alignment; slices and `*T` align to 8; nested `@layout(c)` structs
+  contribute their alignment, while default packed structs have alignment 1).
+  `sizeof`/`offsetof` (compile-time and runtime), global initializers, and
+  value copies reflect the aligned offsets and padded size. Packed remains the
+  default; `@layout(packed)` is rejected as redundant. Unknown `@layout(...)`
+  names, wrong arity, non-identifier arguments, duplicates, and `@layout` on
+  enums/functions/globals are compile errors. Pinned by
+  `tests/lang/valid_layout_c.ember`.
 - **Nested structs**: allowed, computed recursively with the rule
   above. Direct **by-value self-referential structs** (infinite size) are a
   compile error; indirect recursion is supported via managed GC references
@@ -85,11 +95,13 @@ an integer `const` global declared earlier (§16.9). There are no general
   small and known - codegen picks a fixed unrolled copy for `N <= 8`
   elements-of-machine-word-size-or-less, else emits a compact copy
   loop; see CODEGEN_SPEC.md, this is a lowering detail not a new
-  instruction class). Passing a fixed array *by value* to a function
-  (script or native) follows the same rule as any other >8-byte
-  value type: passed by hidden pointer to a copy (CODEGEN_SPEC.md Section 8)  - 
-  script semantics still say "value passed by value," codegen's
-  pointer-passing is just the mechanism.
+  instruction class). Passing a fixed array *by value* to a **script**
+  function (direct or recorded fn handle) uses the hidden-pointer aggregate
+  ABI across ThinIR (x86-64, ARM64, interpreter), the Win64 tree-walker, and
+  WASM (GA-LANG-10 Slices B & C, `CODEGEN_SPEC.md` §16.3) — script semantics
+  are pass-by-value and the caller/callee copy as needed. Passing a fixed array
+  by value to a **native** function is rejected by sema
+  (`reject_fixed_array_native_arg`).
 - Indexing a fixed array with a compile-time-constant index is
   bounds-checked at compile time, zero runtime cost
   (CODEGEN_SPEC.md Section 9). Runtime index still bounds-checked at runtime
@@ -818,12 +830,19 @@ COMPILER_PIPELINE.md Section 2)
   body - eliminates the entire C-fallthrough footgun class at the
   grammar level, ../planning/GAP_ANALYSIS.md Section 5). `default` optional. Lowering
   and jump-table vs cascade decision in CODEGEN_SPEC.md Section 12.
-- `defer expr;` - the shipped v1 implementation is **lexical-block-exit LIFO**;
-  deferred expressions run in reverse declaration/reach order on block
-  fallthrough, `break`, `continue`, `return`, and ordinary function return.
+- `defer expr;` - lexical-block-exit **LIFO**; deferred expressions run in
+  reverse declaration/reach order on block fallthrough, `break`, `continue`,
+  `return`, ordinary function return, and `throw` (GA-LANG-01 unwind pads).
   A defer inside a loop body runs on every reached iteration (reset-on-entry);
-  trap/`longjmp` bypass is unchanged (no exception unwinding through JIT
-  frames). See `CODEGEN_SPEC.md` Section 13 for the full emission contract.
+  runtime **traps** (`longjmp` unwind) still bypass defers. Because `defer`
+  parses a single expression (`parse_expr()`), a block `{ ... }` is a parse
+  error. Because growable-container mutations are statement-level sema rewrites
+  (`check_block` on `ExprStmt`s) rather than expression rewrites, `defer`
+  accepts calls, ordinary assignments, and element writes (`xs[i] = v` for an
+  existing index), while refusing `m[k] = v`, `ys = xs` (container copy), and
+  statement-only list/map calls (`push`, `insert`, `remove`, `remove_swap`,
+  `clear`, `reserve`). See `CODEGEN_SPEC.md` Section 13 for the full emission
+  contract.
 
 ### 11.7 String interpolation `f"...{expr}..."`
 
@@ -885,26 +904,25 @@ declared struct type:
   literals into the `i32` slots, and `let s: f32[] = [1.0, 2.0]` is fine. A
   type mismatch (`let arr: i64[3] = [1, 2, 3.0]` — float element in an int
   array) is a compile error.
-- **Where an ArrayLit may appear.** A fixed-array ArrayLit is **only** valid as
-  a `let`'s direct initializer (the let-init position), because v1's call/return
-  convention does not carry fixed arrays by value (`words_for_type` returns 1
-  for a fixed array, which would truncate the array to a single word — a
-  fixed-array ArrayLit passed as a call arg or returned would miscompile). A
-  **slice** ArrayLit is fine as a call argument (it yields the two-word
-  `{ptr, len}` ABI), but it may NOT be returned: its elements live in a
-  temporary in the current frame, so `fn mk() -> i64[] { return [1, 2]; }` is
-  a compile error ("cannot return a slice/view derived from a stack local"),
-  the same escape rule as a view over a local fixed array (returning it would
-  hand the caller a dangling pointer into a dead frame). Copy the elements
-  into caller-owned storage instead, or keep them in a global array and
-  return a view of that (section 4, "Returning and storing slices"). The
-  fixed-array rule is a v1
-  call-convention limit, not a new
-  restriction — it's the same `words_for_type` limit §3's "fixed arrays are value
-types" note already documents (a >8-byte value is passed by hidden pointer;
-  fixed arrays specifically are not wired through that path in v1). A
-  fixed-array ArrayLit reaching a general expression position (arg/return) is a
-  **compile error** ("fixed-array array literal must be a let initializer").
+- **Where an ArrayLit may appear.** Fixed arrays `T[N]` can be passed and
+  returned by value in script calls (direct and recorded fn handles) across
+  ThinIR (x86-64, ARM64, interpreter), the Win64 tree-walker, and WASM
+  (GA-LANG-10 Slices B & C). Accordingly, an **inline fixed-array literal**
+  `[a, b, c]` is valid not only as a `let` initializer, but also directly as a
+  script call argument (`sum4([1, 2, 3, 4])`) and in a `return` statement
+  (`return [x, y];`). A discarded call returning a fixed array (`mk();`) and
+  direct **repeat literals** `[v; N]` in call-arg or `return` position remain
+  sema errors; native calls still reject fixed-array by-value arguments
+  (`reject_fixed_array_native_arg`). A **slice** ArrayLit is fine as a call
+  argument (it yields the two-word `{ptr, len}` ABI), but it may NOT be
+  returned: its elements live in a temporary in the current frame, so
+  `fn mk() -> i64[] { return [1, 2]; }` is a compile error ("cannot return a
+  slice/view derived from a stack local"), the same escape rule as a view over
+  a local fixed array (returning it would hand the caller a dangling pointer
+  into a dead frame). Copy the elements into caller-owned storage instead, or
+  keep them in a global array and return a view of that (section 4, "Returning
+  and storing slices"). Pinned by `tests/lang/valid_fixed_array_by_value.ember`
+  and `tests/lang/valid_fix2_sema_fixed_array_*.ember`.
 - **Disambiguation with the index/view operator.** `[` at **primary** position
   constructs an ArrayLit; the existing `[` in the postfix position is the
   index/view operator and only fires *after* a primary is parsed. So `arr[0]`
@@ -1291,6 +1309,39 @@ Untyped enums (§15.1) are unchanged (backward compat). Pinned by
 valid_typed_enum_match,valid_enum_from_constexpr,sema_invalid_int_to_enum}.ember`.
 See `COMPILER_PIPELINE.md` §2a (grammar) + §4 (sema passes) and `ROADMAP.md`
 Tier 1 (Typed enums entry).
+
+### 15.3 POD payload enums / tagged unions and payload errors (GA-LANG-13, PR #221)
+
+An enum with at least one struct-style variant declares a **POD payload enum**
+(tagged union), optionally with an explicit integer backing type for the tag:
+
+```ember
+enum Shape {
+    Circle { r: f32 },
+    Rect { w: f32, h: f32 },
+    Empty,
+}
+enum Packet : u8 { Bytes { data: u8[4] }, Ping }
+```
+
+- **Layout:** tag of the backing integer type (`i32` by default, or any of
+  `i8/i16/i32/i64/u8/u16/u32/u64`) followed immediately by a packed payload
+  region `u8[max_payload]` sized to the largest variant (no alignment padding).
+- **Construction & matching:** variants are constructed via
+  `E::Variant { f: v, ... }` (or `E::Empty` for unit variants) and inspected
+  via exhaustive `match` (with optional guards; guarded arms do not satisfy
+  exhaustiveness). Direct field access, explicit discriminants, arithmetic,
+  comparisons, and casts on payload enums are sema errors.
+- **POD restriction:** payload enums cannot contain GC references (`*T`,
+  directly or nested), cannot be recursive, and cannot contain lambdas.
+- **Throwing and catching (Slice 2, GA-LANG-15):** POD payload enums may be
+  thrown (`throw Err::Code { v: 7 };`) and caught (`catch (e: Err) { ... }`)
+  up to `context_t::MAX_THROWN_PAYLOAD_BYTES` (256 bytes). Pending `defer`s
+  unwind across frames before the matching `catch` runs; duplicate `catch`
+  clauses for the same enum are rejected. Uncaught throws raise
+  `UnhandledThrow`. Pinned by `tests/lang/valid_payload_enum.ember`,
+  `tests/lang/valid_payload_error_{basic,max_size,propagate_defer}.ember`, and
+  `tests/lang/runtime_trap_payload_error_uncaught.ember`.
 
 ## 16. Bounded lists `T[..N]`, zero-default globals and repeat literals (typed containers phase 1, 2026-12)
 

@@ -320,8 +320,9 @@ v1.0 batch and the 2026-07-11 Tier 1 follow-ons, all verified in
   patterns); `_` is the wildcard (at most one, sema rejects a second). Each arm
   is a separate branch with no fallthrough and no `break` (the body jumps to the
   exit). `=>` is the `FatArrow` token. Lowers to a per-arm compare-and-branch
-  cascade (`CODEGEN_SPEC.md` §18). The subject must be an integer or bool
-  (`TYPE_SYSTEM.md` §13). **for-each + match lower to ThinIR (Phase 6d); no
+  cascade (`CODEGEN_SPEC.md` §18). The subject may be an integer, bool, or
+  POD payload enum (`TYPE_SYSTEM.md` §13, §15.3). **for-each + match lower to
+  ThinIR (Phase 6d); no
   tree-walker fallback on either arch** — the old `non_serializable` gate for
   match was removed; the IR backend handles match (literal/enum patterns AND
   struct-destructure + guards) on x86 (`emit_x64`) AND ARM64 (`emit_arm64`)
@@ -329,7 +330,18 @@ v1.0 batch and the 2026-07-11 Tier 1 follow-ons, all verified in
 - **Array literals** (`parse_primary` `[` case, Tier 1): `[` at **primary**
   position constructs an `ArrayLit` (distinct from the postfix `[` index/view
   operator); `[a, b, c]` is a fixed-array or slice literal depending on the
-  declared target type (`TYPE_SYSTEM.md` §12.1).
+  declared target type (`TYPE_SYSTEM.md` §12.1). As of PR #221 (GA-LANG-10),
+  fixed arrays `T[N]` are passed/returned by value in script calls and inline
+  fixed-array literals are permitted in call-argument and `return` positions.
+- **POD payload enums & payload errors** (PR #221, GA-LANG-13 / GA-LANG-15):
+  `enum E { Variant { field: T }, Empty }` (optional integer backing type) is
+  parsed as a tagged union with layout `tag + u8[max_payload]`, exhaustively
+  matched (with optional guards), and throwable/catchable up to
+  `context_t::MAX_THROWN_PAYLOAD_BYTES` (256 bytes); see `TYPE_SYSTEM.md` §15.3.
+- **`defer` restrictions:** `defer expr;` parses an expression (`parse_expr()`)
+  and skips statement-level container rewrites, so blocks `{ ... }`,
+  `m[k] = v`, `ys = xs`, and `push`/`insert`/`remove`/`remove_swap`/`clear`/
+  `reserve` are refused (`TYPE_SYSTEM.md` §11.6).
 - **`constexpr fn`** (function-declaration modifier, Tier 1, 2026-07-11):
   `constexpr fn name(...) -> i64 { ... }` — a `constexpr` modifier before `fn`
   (may combine with `priv` in either order: `priv constexpr fn` /
@@ -360,9 +372,10 @@ guard is the backstop; documented as an open item in `../ROADMAP.md` Tier 2).
 type level). Codegen validates the runtime i64 against a host-built bitset
 allowlist before dispatch (the call-target-provenance guard, `SAFETY_AND_SANDBOX.md` §7a).
 
-- **Annotation** node: `struct Annotation { string name; vector<LiteralValue> args; };`  - 
-  attached to `FuncDecl` only (TYPE_SYSTEM.md Section 10/Section 2 grammar - struct
-  and global decls don't take annotations in v1, no host use case
+- **Annotation** node: `struct Annotation { string name; vector<LiteralValue> args; };` —
+  attached to `FuncDecl` and (as of GA-LANG-17) `StructDecl` for opt-in
+  `@layout(c)` C-compatible natural alignment and trailing padding
+  (`TYPE_SYSTEM.md` §2; global and enum decls reject `@layout`).
   identified for annotating those yet).
 
 ## 4. Sema passes (order matters, each pass assumes the previous
@@ -769,13 +782,14 @@ struct Diagnostic {
 
 ## 8. Deferred full-SSA regalloc/codegen interface (a linear-scan subset shipped)
 
-> **Status update (2026-07-11):** a **linear-scan register allocator over the
-> thin IR has shipped** as Stage 3 (`src/regalloc.{hpp,cpp}`, `run_regalloc`,
-> wired into `compile_func` at `src/codegen.cpp` behind `CodeGenCtx::
-> enable_regalloc` — default off, only effective when `enable_ir_backend` is
-> also true). It assigns scalar int/bool VRegs to Win64 callee-saved
-> registers (rbx/rsi/rdi/r12/r13/r15) with linear-scan spilling to frame slots
-> under pressure, and the emit consumes the regalloc map. Pinned by
+> **Status update (2026-07-11, updated PR #221):** a **linear-scan register
+> allocator over the thin IR has shipped** as Stage 3 (`src/regalloc.{hpp,cpp}`,
+> `run_regalloc`, wired into `compile_func` at `src/codegen.cpp` behind
+> `CodeGenCtx::enable_regalloc` — opt-in on Win64 when `enable_ir_backend` is
+> enabled, and active with ThinIR on Linux x86-64 SysV and ARM64). On x86-64,
+> PR #221 (GA-PERF-03 / GA-PERF-04) expanded the SysV caller-saved GP pool,
+> added loop-depth spill weighting, skipped unused `rbx` saves, and added
+> caller-saved XMM float regalloc with register-operand float ops. Pinned by
 > `examples/regalloc_test.cpp` (ctest `regalloc`). **What remains future** is
 > the full SSA-lite design below — SSA renaming, phi nodes, and the
 > `IrFunction`/`run_linear_scan` interface this section specifies (a different,
