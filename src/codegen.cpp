@@ -279,6 +279,7 @@ struct CG {
     // gc_rec_off / gc_rec_base_off / gc_rec_map_off are the rbp-relative
     // (negative) offsets of the record's three fields.
     std::shared_ptr<gc::GcFrameMap> gc_map;
+    std::vector<int32_t> gc_param_home_offs; // GC-ref param home slots unconditionally spilled at entry
     int32_t gc_rec_off = 0;       // record's `prev` field (the record's base addr)
     int32_t gc_rec_base_off = 0;  // record's `frame_base` field
     int32_t gc_rec_map_off = 0;   // record's `map` field
@@ -310,6 +311,7 @@ struct CG {
     //                  evaluation: emit_place_impl roots each GC owner it derefs
     //                  (propagated only down a ViewExpr base chain; see eval())
     std::vector<int32_t> gc_root_free;
+    std::vector<int32_t> gc_root_all;
     std::vector<int32_t> stmt_gc_roots;
     bool gc_hold = false;
     struct HoldScope {
@@ -320,7 +322,7 @@ struct CG {
     int32_t acquire_gc_root() {
         int32_t off;
         if (!gc_root_free.empty()) { off = gc_root_free.back(); gc_root_free.pop_back(); }
-        else { off = alloc_local("__gcroot$" + std::to_string(temp_counter++), &type_i64()); add_gc_ptr_slot(off); }
+        else { off = alloc_local("__gcroot$" + std::to_string(temp_counter++), &type_i64()); add_gc_ptr_slot(off); gc_root_all.push_back(off); }
         stmt_gc_roots.push_back(off);
         return off;
     }
@@ -1320,7 +1322,7 @@ struct CG {
     // F78: per-function stack bytes for string-literal frame copies, the
     // same budget thin_lower charges (MAX_STR_DECRYPT_BYTES).
     static constexpr int64_t MAX_STR_TEMP_BYTES = int64_t(32) * 1024;
-    int32_t alloc_local(const std::string& n, const Type* t) {
+    int32_t alloc_local(const std::string& n, const Type* t, bool zero_inline = true) {
         int32_t width = local_width_bytes(t, ctx.structs);
         if (width < 0 || int64_t(next_local_off) + int64_t(width) + 64 > MAX_FRAME_BYTES)
             cg_fail("stack frame exceeds the " + std::to_string(MAX_FRAME_BYTES) +
@@ -1336,14 +1338,16 @@ struct CG {
         // (`*T`, `lambda` env_ptr, and recursively through structs/arrays) and
         // zero-initialize each slot so an early collect never sees stale stack
         // bytes. Uses only r11 (preserves rax/rdx and all incoming arg regs).
+        // Entry param home slots pass zero_inline=false because the param spill
+        // overwrites every byte immediately before any safepoint.
         if (gc_active() && t) {
             std::vector<int32_t> gc_offs;
             collect_gc_ref_offsets(t, off, ctx.structs, gc_offs);
             if (!gc_offs.empty()) {
-                mov_imm64(Reg::r11, 0);
+                if (zero_inline) mov_imm64(Reg::r11, 0);
                 for (int32_t go : gc_offs) {
                     add_gc_ptr_slot(go);
-                    e.store_reg_mem(Reg::rbp, go, Reg::r11);
+                    if (zero_inline) e.store_reg_mem(Reg::rbp, go, Reg::r11);
                 }
             }
         }
@@ -3797,9 +3801,19 @@ void CG::eval(const Expr& ex) {
 
         // Reserve a rooted GC slot BEFORE allocating so the object (and all
         // already-stored fields) stay rooted if a nested `new` triggers collect.
-        std::string slot_name = "__newobj$" + std::to_string(temp_counter++);
-        int32_t obj_off = alloc_local(slot_name, &type_i64());
-        add_gc_ptr_slot(obj_off);
+        // Pool via gc_root_free when precise GC is active so repeated `new`s
+        // reuse the same rooted slot and catch landings clear it on throw.
+        const bool pooled_obj_root = gc_active() && gc_map;
+        int32_t obj_off;
+        if (pooled_obj_root && !gc_root_free.empty()) {
+            obj_off = gc_root_free.back();
+            gc_root_free.pop_back();
+        } else {
+            std::string slot_name = "__newobj$" + std::to_string(temp_counter++);
+            obj_off = alloc_local(slot_name, &type_i64());
+            add_gc_ptr_slot(obj_off);
+            if (pooled_obj_root) gc_root_all.push_back(obj_off);
+        }
         mov_imm64(Reg::rax, 0);
         e.store_reg_mem(Reg::rbp, obj_off, Reg::rax);
 
@@ -3859,6 +3873,7 @@ void CG::eval(const Expr& ex) {
         e.load_reg_mem(Reg::rax, Reg::rbp, obj_off);
         mov_imm64(Reg::r11, 0);
         e.store_reg_mem(Reg::rbp, obj_off, Reg::r11);
+        if (pooled_obj_root) gc_root_free.push_back(obj_off);
         return;
     }
     // #20 lambda expression: materialize the env (a frame temp holding the
@@ -6337,6 +6352,7 @@ void CG::exec_stmt_body(const Stmt& s) {
         Label end_label   = e.alloc_label();
 
         emit_try_push(catch_label);
+        const size_t try_gc_mark = stmt_gc_roots.size();
 
         // --- normal path: run the try body ---
         ++active_try_depth;
@@ -6362,6 +6378,17 @@ void CG::exec_stmt_body(const Stmt& s) {
         // freed frames. rbp is the catching frame's base; the record is at
         // rbp + gc_rec_off. No-op when precise GC is off.
         emit_catch_landing_gc_restore();
+        if (gc_active() && gc_map && !gc_root_all.empty()) {
+            bool zeroed = false;
+            for (int32_t off : gc_root_all) {
+                bool live_outer = false;
+                for (size_t i = 0; i < try_gc_mark; ++i)
+                    if (stmt_gc_roots[i] == off) { live_outer = true; break; }
+                if (live_outer) continue;
+                if (!zeroed) { mov_imm64(Reg::r11, 0); zeroed = true; }
+                e.store_reg_mem(Reg::rbp, off, Reg::r11);
+            }
+        }
         // The catch_name was declared as an i64 local by sema in the catch
         // block's scope; exec_block will push a scope and the catch_name is
         // the first local. But exec_block uses alloc_local for lets inside
@@ -7216,13 +7243,15 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
         const Type* pt = f.params[i].ty.get();
         int wcount = CG::words_for_type(pt, ctx.structs);
         bool is_struct = CG::is_by_value_agg_type(pt, ctx.structs);
-        int32_t off = cg.alloc_local(f.params[i].name, pt);
+        const size_t gc_offs_before = gc_zero ? cg.gc_map->offs.size() : 0;
+        int32_t off = cg.alloc_local(f.params[i].name, pt, /*zero_inline=*/false);
         if (f.is_lambda && i == 0) {
             cg.lambda_env_off = off;  // #20: record __env's frame slot
             // Precise GC: the __env param holds the heap env pointer (a GC
             // object pointer) for the lambda fn's whole frame. Record it.
             if (cg.gc_active()) cg.add_gc_ptr_slot(off);
         }
+        int32_t written_bytes = 8;
         if (is_struct) {
             // A struct param's byte size is frequently NOT a multiple of 8
             // (e.g. Mixed: i64+f32+u8+bool = 14 bytes, wcount=2 words). The
@@ -7234,6 +7263,7 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // crash whose symptom was garbled control flow well after the
             // corrupting call returned, not an immediate fault).
             int32_t struct_bytes = CG::value_bytes(pt, ctx.structs);
+            written_bytes = struct_bytes;
             int32_t byte_pos = 0;
             for (int w = 0; w < wcount; ++w) {
                 int32_t word_bytes = std::min<int32_t>(8, struct_bytes - byte_pos);
@@ -7256,12 +7286,20 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
             // (word 0 -> off, word 1 -> off+8). Missing the lambda's env_ptr
             // word here left the callee reading a garbage env_ptr when it
             // later called the lambda-typed param (off-by-1 / wrong capture).
+            written_bytes = 16;
             spill_word(param_word, off, nullptr);
             spill_word(param_word + 1, off + 8, nullptr);
         } else if (pt->is_float()) {
             spill_word(param_word, off, pt);
         } else {
             spill_word(param_word, off, nullptr);
+        }
+        if (gc_zero) {
+            for (size_t gi = gc_offs_before; gi < cg.gc_map->offs.size(); ++gi) {
+                const int32_t go = cg.gc_map->offs[gi];
+                if (go >= off && go + 8 <= off + written_bytes)
+                    cg.gc_param_home_offs.push_back(go);
+            }
         }
         param_word += wcount;
     }
@@ -7326,13 +7364,24 @@ static CompiledFn compile_tree_walker_(const FuncDecl& f, const CodeGenCtx& ctx)
     // (it would add code, and host pointers that keep the function out of an .em file).
     if (f.ret && !f.ret->is_void() && !never_reaches_end(f.body)) cg.emit_trap(int(TrapReason::MissingReturn), intern_trap_detail(trap_term_detail(uint8_t(TrapReason::MissingReturn), f.name)));
     else cg.emit_epilogue();
-    if (gc_zero && cg.gc_map->offs.empty()) {
-        cg.e.cancel_jmp(gc_zero_site);   // empty frame map: nothing to zero, no stub, no jumps per call
-    } else if (gc_zero) {
-        cg.e.bind(gc_zero_stub);
-        cg.mov_imm64(Reg::r11, 0);
-        for (int32_t o : cg.gc_map->offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
-        cg.e.jmp(gc_zero_back);
+    if (gc_zero) {
+        std::vector<int32_t> entry_zero_offs;
+        entry_zero_offs.reserve(cg.gc_map->offs.size());
+        for (int32_t o : cg.gc_map->offs) {
+            bool is_param_home = false;
+            for (int32_t po : cg.gc_param_home_offs) {
+                if (po == o) { is_param_home = true; break; }
+            }
+            if (!is_param_home) entry_zero_offs.push_back(o);
+        }
+        if (entry_zero_offs.empty()) {
+            cg.e.cancel_jmp(gc_zero_site);   // only param home slots (already spilled): no stub, no jumps per call
+        } else {
+            cg.e.bind(gc_zero_stub);
+            cg.mov_imm64(Reg::r11, 0);
+            for (int32_t o : entry_zero_offs) cg.e.store_reg_mem(Reg::rbp, o, Reg::r11);
+            cg.e.jmp(gc_zero_back);
+        }
     }
 
     // F9: back-patch the frame reservation from the final high-water mark.
