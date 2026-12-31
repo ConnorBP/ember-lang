@@ -1,0 +1,61 @@
+// Hostile: a text value read one move ago lies in the second (spare) letter block. When a subsequent write of that very view
+// triggers the next move into the spare block, the store must copy the text aside before overwriting the spare block with live letters.
+// Without the copy aside (store fault 20: LF_TextValNoAside), the destination entry receives overwritten letters instead of the held text.
+global m: map[i64]string;
+global buf: u8[..200];
+
+fn mk(n: i64, c: u8) {
+    clear(buf);
+    for (let mut i: i64 = 0; i < n; i += 1) { push(buf, c); }
+}
+
+fn eq(a: u8[], b: u8[]) -> bool {
+    if (len(a) != len(b)) { return false; }
+    for (let mut i: i64 = 0; i < len(a); i += 1) {
+        if (a[i] != b[i]) { return false; }
+    }
+    return true;
+}
+
+fn main() -> i64 {
+    m[0] = "";
+    m[1] = "";
+    m[2] = "";
+
+    // Grow the letter block to 256 bytes (150 bytes -> bcap = 256, no spare yet).
+    mk(150, 'h');
+    m[1] = buf[..];
+
+    // Write 1-byte values until compaction allocates the spare block (B) and swaps into it.
+    // blen goes 150 -> 256 on 106 writes; the 107th write compacts (live = 0) into B and writes 1 byte at B[0].
+    mk(1, 'x');
+    for (let mut k: i64 = 0; k < 107; k += 1) { m[1] = buf[..]; }
+
+    // Put 40 'A's at B[1..41), hold a view to it, then overwrite m[0] with 40 'Z's.
+    // blen is now 81, blive is 41 (m[0]=40, m[1]=1).
+    mk(40, 'A');
+    m[0] = buf[..];
+    let held = m[0];
+    mk(40, 'Z');
+    m[0] = buf[..];
+
+    // Fill m[1] with 16-byte strings until B compacts into A (move 1).
+    // 10 writes: blen = 241. 11th write: 257 > 256 -> compacts m[0] ('Z'*40) to A[0..40), swaps (bblk = A, bspare = B),
+    // then writes m[1] at A[40..56). Now blen = 56, blive = 56; `held` still points to B[1..41) holding 'A'*40.
+    mk(16, 'p');
+    for (let mut k: i64 = 0; k < 11; k += 1) { m[1] = buf[..]; }
+
+    // Fill A with 16-byte writes to m[1] until blen = 248 (8 bytes free, less than len(held) = 40).
+    mk(16, 'q');
+    for (let mut k: i64 = 0; k < 12; k += 1) { m[1] = buf[..]; }
+
+    // Write `held` (len 40) into m[2]: blen + 40 = 288 > 256 and (blive + 40)*2 = 192 <= 256, so this set compacts A -> B (move 2).
+    // move_letters writes m[0] ('Z'*40) to B[0..40), overlapping `held` at B[1..41).
+    m[2] = held;
+
+    mk(40, 'A');
+    if (!eq(m[2], buf[..])) { return 1; }
+    mk(40, 'Z');
+    if (!eq(m[0], buf[..])) { return 2; }
+    return 77;
+}
