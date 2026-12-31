@@ -7,6 +7,7 @@ import { mouseProblems, halfPixelOff, boxProblems, planProblems, noCap, noTolera
 import { inputTests } from './input_test.mjs';
 import { structureTests, importProblem, importTrapFinds } from './structure_test.mjs';
 import { standinTests } from './standin_test.mjs';
+import { fontTests } from './font_test.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 await import('../../host/wrap_audio.mjs').then(async (m) => { const text = fs.readFileSync(path.join(here, '../../../web/console/audio.js'), 'utf8'); fs.writeFileSync(path.join(here, '../../host/audio_player.gen.mjs'), m.wrap(text)); });
@@ -23,5 +24,6 @@ structureTests(s);
 s.eq(await importProblem(), ['mountHost', 'planFrame', 'toLogical', 'viewBox'], 'the entry imports in Node with no window, document or navigator, and exports its four names');
 s.control(importTrapFinds(), 'the import check: code that reads window at import time');
 standinTests(s);
+await fontTests(s);
 const ok = s.done(process.env.EW_DIST ? 'real engine' : 'stand-in run');
 process.exit(ok ? 0 : 1);

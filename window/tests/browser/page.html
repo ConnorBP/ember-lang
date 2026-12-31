@@ -4,13 +4,14 @@
 <style>html,body{margin:0;background:#333;overflow:hidden}canvas{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh;outline:none}</style>
 <canvas id="c" width="10" height="10"></canvas>
 <script type="module">
-  // The tests drive this page through window.T. The host is the unbundled one (/host/), the run is the stand-in (tests/host/fake_run.mjs) or the real
-  // engine: ?engine=dist takes /dist/ember_window.mjs (EW_DIST), ?engine=bare the plain loader of the .wasm in /wasm/ (tests/browser/bare_engine.mjs).
-  import * as host from '/host/ember_window_host.mjs';
+  // The tests drive this page through window.T. The host is the built one of EW_DIST (?dist=1) or the files of window/host, the run is the stand-in
+  // (tests/host/fake_run.mjs) or the real engine: setEngine('dist') takes /dist/ember_window.mjs, setEngine('bare') tests/browser/bare_engine.mjs.
   import { Renderer } from '/host/render.mjs';
   import { createFakeRun, DrawList } from '/tests/host/fake_run.mjs';
   import * as scenes from '/tests/host/scenes.mjs';
   import { readLog } from '/tests/contract/reference.mjs';
+  import { proof } from '/tests/wasm/proof.mjs';
+  const host = await import(new URLSearchParams(location.search).has('dist') ? '/dist/ember_window_host.mjs' : '/host/ember_window_host.mjs');
   const T = window.T = { host, Renderer, createFakeRun, DrawList, scenes, canvas: document.getElementById('c'), run: null, mounted: null, errors: [], hidden: [], focus: [], finished: null, events: [] };
 
   // a clock of the test's own: time passes only when the test says so, and a frame is a call of the callback the host asked for
@@ -35,8 +36,10 @@
     if (T._engine) return T._engine;
     const module = await WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer());
     const m = kind === 'dist' ? await import('/dist/ember_window.mjs') : await import('/tests/browser/bare_engine.mjs');
-    T.createEngine = m.createEngine; T._engine = await m.createEngine({ module }); return T._engine;
+    T.api = m; T.module = module; T._engine = await m.createEngine({ module }); return T._engine;
   };
+  // T1: what Node and workerd are asked too (tests/wasm/proof.mjs), on the page's own engine
+  T.proof = async (dataUrl) => proof(T.api, T.module, await (await fetch(dataUrl)).json());
   T.text = async (url) => (await fetch(url)).text();
 
   // a record of the reference reader -> what run.step takes
@@ -95,7 +98,7 @@
     T.advance(0);
     let frames = 0;
     while (calls < n && frames < n * 20 && !run.finished()) { T.advance(1000 / hz); frames++; }
-    const out = { hash: run.stateHash(), steps: run.steps(), calls, frames, results: run.results(), drawErrors: T.errors.filter((e) => e.kind === 'draw').length };
+    const out = { canvas: [T.canvas.width, T.canvas.height], hash: run.stateHash(), steps: run.steps(), calls, frames, results: run.results(), drawErrors: T.errors.filter((e) => e.kind === 'draw').length };
     T.mounted.destroy(); T.mounted = null; run.destroy(); return out;
   };
   T.plainRun = (src, seed, n) => { const run = T.engine_.start({ source: src, seed, record: true }); const r = T.plain(run, T.records(n), n); r.log = Array.from(run.takeLog()); run.destroy(); return r; };

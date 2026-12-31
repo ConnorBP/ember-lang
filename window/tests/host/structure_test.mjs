@@ -1,9 +1,8 @@
 // The host's files keep the rules of window/tools/bundle.mjs (plan section 9: what the bundler takes and no more), the entry exports exactly the names of
-// ember_window_host.d.ts, importing it in Node touches no window, and the font table is the console's.
+// ember_window_host.d.ts, and importing it in Node touches no window.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FONT_3X5 } from '../../host/font.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HOST = path.join(here, '../../host');

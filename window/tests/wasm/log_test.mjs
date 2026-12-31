@@ -66,6 +66,13 @@ export async function logTests(s) {
   console.log('     ' + Object.entries(seen).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + ' ' + v).join(', '));
   s.ok(['OK', 'SHORT', 'MAGIC', 'VERSION', 'HEAD', 'LENGTH', 'STEP_LIMIT', 'LIMITS', 'SOURCE', 'SEED', 'CUT', 'CODING', 'RANGE', 'STEP_COUNT', 'AFTER_FINISH', 'NOT_FINISHED'].every((k) => seen[k] > 0), 'and every reason a log can have by itself came up');
   s.ok(engine.memoryBytes() - m0 < 8 * 1048576, 'and the engine did not grow with them', `${m0} -> ${engine.memoryBytes()}`);
+  // how large a log gets: three minutes in which the mouse moves at every step, as fast as a hand can, with keys, clicks and the wheel
+  const hand = new Random(7), run = engine.start({ source: '@entry fn e() { view(1920, 1080, VIEW_FIT); }\n@on_step fn t() { }', seed: 1 }); let x = 0, y = 0;
+  for (let i = 0; i < 10800; i++) {
+    x = Math.max(-7680, Math.min(7680, x + hand.rnd(1201) - 600)); y = Math.max(-4320, Math.min(4320, y + hand.rnd(1201) - 600));
+    run.step({ mouseX: x, mouseY: y, keys: [26, 4, 22, 7].filter((_, k) => ((i >> 3) + 5 * k) % 9 < 4), buttons: i % 11 < 5 ? 1 : 0, wheel: i % 40 === 0 ? 1 : 0, mouseIn: true, focused: true });
+  }
+  const size = run.takeLog().length; s.ok(run.steps() === 10800 && size > 10800 && size < 262144, `three minutes with the mouse always moving make a log of ${size} bytes, under 256 KiB`); run.destroy();
   // control: a reader that lets two repeats through is found out
   const from = `import { KEYS, REASON as R } from '${pathToFileURL(path.join(WINDOW, 'web/ember_window_const.mjs')).href}';`;
   const faulty = text('tests/contract/reference.mjs').replace(/^import .*$/m, from).replace('if (last) return no(R.CODING);', '');

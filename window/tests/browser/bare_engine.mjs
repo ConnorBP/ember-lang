@@ -1,6 +1,6 @@
-// bare_engine.mjs - a plain loader of ember_window.wasm with the surface of createEngine() (start, replay, hash): for the browser tests when the built
-// ember_window.mjs of package B is not there (EW_DIST without it). It checks nothing the real loader checks (no limits ranges, no engine restart after a
-// stop, no error codes): it exists so that the host can be tried against the real core. When EW_DIST has ember_window.mjs, the tests use that instead.
+// bare_engine.mjs - a plain loader of ember_window.wasm with the surface of createEngine() (start, replay, hash), written apart from window/web/ember_window.mjs.
+// The browser tests hold the two against each other (T1), and use this one alone when EW_DIST is not set. It checks nothing the real loader checks: no ranges
+// of limits, no error codes, no new instance after a stop.
 import { DEFAULT_LIMITS, LIMIT_NAMES } from '../../web/ember_window_const.mjs';
 
 export async function createEngine({ module }) {
@@ -14,7 +14,7 @@ export async function createEngine({ module }) {
   const u8 = () => new Uint8Array(mem.buffer), dv = () => new DataView(mem.buffer);
   const enc = new TextEncoder(), dec = new TextDecoder();
   const put = (bytes) => { const p = x.ew_alloc(bytes.length || 1); u8().set(bytes, p); return p; };
-  const hashText = (h) => 'ew1:' + h.toString(16).padStart(16, '0');
+  const hashText = (h) => 'ew1:' + BigInt.asUintN(64, h).toString(16).padStart(16, '0');
   const limitsPtr = (limits) => {
     if (!limits) return 0;
     const l = { ...DEFAULT_LIMITS, ...limits }, p = x.ew_alloc(32), d = dv();
