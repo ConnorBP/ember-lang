@@ -515,6 +515,9 @@ wave2_cairnlight_survive() {
   # cairnlight_water_seam_test: no stitching in the water from above (the waves have no jump at 200 places, heights and hours nor from picture to picture, they run through the shallows, whose edge they bend), each with a control that must fail
   node "$ROOT/console/tests/cairnlight_water_seam_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_water_seam.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test failed"; sub_rc=1; }
   grep -q '^cairnlight_water_seam_test: PASS' "$LOGDIR/cairnlight_water_seam.log" || { show_log 20 "$LOGDIR/cairnlight_water_seam.log"; echo "::error::cairnlight_water_seam_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_sun_hill_test: sun path on water fades behind hills without changing open sea or night moon
+  node "$ROOT/console/tests/cairnlight_sun_hill_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_sun_hill.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_sun_hill.log"; echo "::error::cairnlight_sun_hill_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_sun_hill_test: PASS' "$LOGDIR/cairnlight_sun_hill.log" || { show_log 20 "$LOGDIR/cairnlight_sun_hill.log"; echo "::error::cairnlight_sun_hill_test printed no PASS line"; sub_rc=1; }
   # cairnlight_haze_test: block pictures far out (a wall at 85 blocks keeps its colour), a haze that grows without a jump, with controls
   node "$ROOT/console/tests/cairnlight_haze_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_haze.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_haze.log"; echo "::error::cairnlight_haze_test failed"; sub_rc=1; }
   grep -q '^cairnlight_haze_test: PASS' "$LOGDIR/cairnlight_haze.log" || { show_log 20 "$LOGDIR/cairnlight_haze.log"; echo "::error::cairnlight_haze_test printed no PASS line"; sub_rc=1; }
@@ -799,6 +802,9 @@ wave2_cairnlight_awake() {
   # track and rail carts: the pieces, laying, the ride, wagons, points, the station; with water, slag, kegs and glass; a cart taken along; the page closed while one rides
   node "$ROOT/console/tests/cairnlight_track_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_track.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_track.log"; echo "::error::cairnlight_track_test failed"; sub_rc=1; }
   grep -q '^cairnlight_track_test: PASS' "$LOGDIR/cairnlight_track.log" || { show_log 20 "$LOGDIR/cairnlight_track.log"; echo "::error::cairnlight_track_test printed no PASS line"; sub_rc=1; }
+  # cairnlight_track_dir_test: dead-end stop bumpers and T-junction point orientations derive cleanly from neighbors
+  node "$ROOT/console/tests/cairnlight_track_dir_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_track_dir.log" 2>&1 || { show_log 30 "$LOGDIR/cairnlight_track_dir.log"; echo "::error::cairnlight_track_dir_test failed"; sub_rc=1; }
+  grep -q '^cairnlight_track_dir_test: PASS' "$LOGDIR/cairnlight_track_dir.log" || { show_log 20 "$LOGDIR/cairnlight_track_dir.log"; echo "::error::cairnlight_track_dir_test printed no PASS line"; sub_rc=1; }
   # a world saved by wave one, the Emberwood lit anyway, fires and villages in one entry, USE with a boat, a Wick and a keg beside you, a damaged save
   node "$ROOT/console/tests/cairnlight_awake_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/cairnlight_awake.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test failed"; sub_rc=1; }
   grep -q '^cairnlight_awake_test: PASS' "$LOGDIR/cairnlight_awake.log" || { show_log 20 "$LOGDIR/cairnlight_awake.log"; echo "::error::cairnlight_awake_test printed no PASS line"; sub_rc=1; }
