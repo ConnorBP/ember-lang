@@ -72,8 +72,8 @@ fn boot() -> i64 {
 
 @on_tick
 fn tick() {
-    if (btn(2)) { gx -= 2; }          // Left
-    if (btn(3)) { gx += 2; }          // Right
+    if (btn(0)) { gx -= 2; }          // Left  (0 left 1 right 2 up 3 down 4 A 5 B 6 start 7 select)
+    if (btn(1)) { gx += 2; }          // Right
     if (btnp(4) && gy >= 100) {       // A pressed
         vy = -6;
         voice(0, 8);

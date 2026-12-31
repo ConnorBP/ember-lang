@@ -122,8 +122,8 @@ global seeded: i64 = 0;
 @on_tick
 fn tick() {
     if (seeded == 0) { lx = 10 + rnd(140); seeded = 1; }
-    if (btn(2)) { px -= 2; }
-    if (btn(3)) { px += 2; }
+    if (btn(0)) { px -= 2; }
+    if (btn(1)) { px += 2; }
     px = clamp_i64(px, 0, 154);
     if (btnp(4) && abs_i64(px - lx) < 8) { score += 1; beep(660, 40); trace("caught"); lx = 10 + rnd(140); }
     cls(1);
@@ -291,9 +291,27 @@ function pngInfo(buf) {
   // ============================ units of the kit's own code ============================
   console.log('-- keys, pictures, values (the kit as a library)');
   const K = kitMod;
+  // the button numbers are the ones the page uses for its keys: read them out of app.js (found by trial 2: the first table was wrong)
+  {
+    const app = fs.readFileSync(path.join(REPO, 'web', 'console', 'app.js'), 'utf8');
+    const km = /KeyZ: 4[^}]*}/.exec(app) && /const KEYMAP = \{([^}]*)\}/.exec(app)[1];
+    const bit = (code) => Number(new RegExp(code + ': (\\d+)').exec(km)[1]);
+    const want = { left: bit('ArrowLeft'), right: bit('ArrowRight'), up: bit('ArrowUp'), down: bit('ArrowDown'), a: bit('KeyZ'), b: bit('KeyX'), start: bit('Enter'), select: bit('ShiftLeft'), x: bit('KeyC'), y: bit('KeyV'), l: bit('KeyQ'), r: bit('KeyE') };
+    const bad = Object.entries(want).filter(([n, b]) => K.BUTTON_BITS[n] !== b);
+    check(bad.length === 0, 'buttons: the kit numbers every button as the page does (' + bad.map((b) => b[0]).join(', ') + ' differ)');
+    const guide = fs.readFileSync(path.join(REPO, 'docs', 'guide', '40-console', '00-ember-pocket.md'), 'utf8');
+    check(/\| LEFT \| RIGHT \| UP \| DOWN \| A \| B \| START \| SELECT \|/.test(guide), 'buttons: the guide still lists them in the same order (0 left, 1 right, 2 up, 3 down, 4 a, 5 b, 6 start, 7 select)');
+    for (const f of ['ember-game-maker', 'ember-console']) {
+      const t = fs.readFileSync(path.join(REPO, 'ai-skills', f, 'SKILL.md'), 'utf8');
+      check(!/btn\(2\)[^\n]*(Left|px -= 2)/.test(t) && !/0 up 1 down/.test(t), 'buttons: the ' + f + ' skill does not say left is 2');
+    }
+    const mm = mutant('buttons', 'export const BUTTON_BITS = { left: 0, right: 1, up: 2, down: 3,', 'export const BUTTON_BITS = { up: 0, down: 1, left: 2, right: 3,');
+    const MK = await import(pathToFileURL(mm).href + '?m=1');
+    check(Object.entries(want).some(([n, b]) => MK.BUTTON_BITS[n] !== b), 'control: the old (wrong) numbering is noticed by the comparison above');
+  }
   const segs = K.parseKeys('right 30, right+a 4, wait 20, (left 5, a 2) x3');
   const frames = K.keyFrames(segs);
-  check(frames.length === 30 + 4 + 20 + 3 * 7 && frames[0].mask === 8 && frames[30].mask === (8 | 16) && frames[34].mask === 0 && frames[54].mask === 4, 'keys: holds, combinations, waits and repeated groups come out tick by tick (' + frames.length + ' ticks)');
+  check(frames.length === 30 + 4 + 20 + 3 * 7 && frames[0].mask === 2 && frames[30].mask === (2 | 16) && frames[34].mask === 0 && frames[54].mask === 1, 'keys: holds, combinations, waits and repeated groups come out tick by tick (' + frames.length + ' ticks)');
   check(K.keysToText(frames) === 'right 30, right+a 4, wait 20, left 5, a 2, left 5, a 2, left 5, a 2', 'keys: a frame list becomes the same script again');
   check(K.keyFrames(K.parseKeys('ls=-100/50+a 2'))[0].axes[0] === -100 && K.keyFrames(K.parseKeys('ls=-100/50+a 2'))[0].mask === 16, 'keys: a stick position with a button');
   for (const bad of ['jump 3', 'right+fly 3', '(left 5', 'x 3 4', 'right 99999999', '((((((((((a))))))))))']) {

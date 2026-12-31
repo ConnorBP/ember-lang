@@ -262,7 +262,7 @@ export function guardPath(root, p) {
 // Keys: "right 30, right+a 4, wait 20, (left 5, a 2) x3"
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const BUTTON_BITS = { up: 0, down: 1, left: 2, right: 3, a: 4, b: 5, select: 6, start: 7, x: 8, y: 9, l: 10, r: 11, l2: 12, r2: 13, l3: 18, r3: 19 };
+export const BUTTON_BITS = { left: 0, right: 1, up: 2, down: 3, a: 4, b: 5, start: 6, select: 7, x: 8, y: 9, l: 10, r: 11, l2: 12, r2: 13, l3: 18, r3: 19 };
 const MAX_KEY_TICKS = 1000000;
 
 function splitTop(s, sep) {
@@ -1175,10 +1175,10 @@ fn boot() -> i64 {
 
 @on_tick
 fn tick() {
-    if (btn(2)) { px -= 2; }
-    if (btn(3)) { px += 2; }
-    if (btn(0)) { py -= 2; }
-    if (btn(1)) { py += 2; }
+    if (btn(0)) { px -= 2; }   // buttons: 0 left 1 right 2 up 3 down 4 a 5 b 6 start 7 select
+    if (btn(1)) { px += 2; }
+    if (btn(2)) { py -= 2; }
+    if (btn(3)) { py += 2; }
     px = clamp_i64(px, 2, 150);
     py = clamp_i64(py, 14, 134);
     if (btnp(4) && abs_i64(px - lx) < 10 && abs_i64(py - ly) < 10) {

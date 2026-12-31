@@ -50,8 +50,8 @@ fn boot() -> i64 {
 
 @on_tick
 fn tick() {                   // 60 times a second: update, then draw the whole frame
-    if (btn(2)) { px -= 2; }  // buttons: 0 up 1 down 2 left 3 right 4 a 5 b 6 select 7 start 8 x 9 y
-    if (btn(3)) { px += 2; }
+    if (btn(0)) { px -= 2; }  // buttons: 0 left 1 right 2 up 3 down 4 a 5 b 6 start 7 select 8 x 9 y
+    if (btn(1)) { px += 2; }
     px = clamp_i64(px, 0, 154);
     if (btnp(4)) { score += 1; beep(660, 60); }   // btnp = pressed this tick
     cls(1);                   // clear to colour 1
@@ -89,7 +89,7 @@ The compiler's message is the truth; these are the ones you will meet most. Fix 
 | `text(f"score {n}")` | `f-strings are not available here ...` | `text("SCORE "); num(n);` |
 | `global a: i64[4] = 0;` | `global initializer type mismatch (i64[4] = i64)` | `global a: i64[4];` (starts as zeros) or `= [0; 4]` |
 | `let i = 0; ... i += 1;` (also `for (let i = 0; ...; i += 1)`) | `cannot assign to const variable 'i' ... write let mut i` | `let mut i: i64 = 0;` For a counting loop use `for (i in 0..n)` |
-| `if btn(2) { ... }` | `expected '('` | The condition is always in parentheses: `if (btn(2)) { ... }` |
+| `if btn(0) { ... }` | `expected '('` | The condition is always in parentheses: `if (btn(0)) { ... }` |
 | `fn f(mut x: i64)` | `expected parameter name` | Parameters are assignable already: `fn f(x: i64)` |
 | `let x = 5u;` / `0xFFu8` | `integer literal width suffixes are unsupported` | `5 as u32`, `255 as u8` |
 | `let n: i64 = flag as i64;` | `invalid cast from 'bool' to 'i64'` | `flag ? 1 : 0` |
