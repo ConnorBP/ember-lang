@@ -1369,7 +1369,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
 | 15 | Ember Pocket carts on the native JIT (user decision 2026-12-20: "They NEED TO USE JIT"): Stages 0-1 merged (PR #70); Stage 2 (post-native budget and pending-trap checks, noexcept shims), the review follow-ups and Stage 5 (JIT default natively, trust-based backend choice, quarantine marker, PERF lines, backlog clamp) | `docs/planning/plan_CONSOLE_JIT.md` | done on `feat/console-jit-default`; open: the ANS13 device run, macos-arm64 CI, D1, Stage 4, Stage 6 (see the "Carts on the JIT" status in the ANS13 section) |
 
-- [ ] **Ember Window** (2026-12-31): a second host for games, any canvas size, keyboard and mouse, runs that replay to the same result on a server. `docs/planning/plan_EMBER_WINDOW.md`; packages in `TODO.md`.
+- [x] **Ember Window** (2026-12-31): a second host for games, any canvas size, keyboard and mouse, runs that replay to the same result on a server. `docs/planning/plan_EMBER_WINDOW.md`; packages in `TODO.md`.
 
 ### H. Ember Pocket on Steam (App ID 1462950; requested 2026-12-17)
 
@@ -4161,3 +4161,14 @@ Open points: `TODO.md`, "Many Worlds in Cairnlight" and "The First Night and the
 - **Next:** faster land and horizon (`ll-fast`), orders and loads for the villages. Land 3 comes with wave 6.
 
 Open points: `TODO.md`, "Caves, Light Doors and Small Places".
+
+## Ember Window: Games in a Browser Window, Checked on a Server (2026-12-31)
+
+- **What is new:** a second host for Ember games beside the console: a canvas of any size, the whole keyboard and the mouse, rules in fixed steps. A page records what the player did, and a server without a screen plays it again and gets the same score to the last bit. Six files to copy, no game inside: `window/README.md`. Writing a game: `docs/EMBER_WINDOW.md`. The sample is `window/sample/`.
+- **The rule that carries it:** a run depends on the engine build, the source, the seed and the recorded input, and on nothing else. Drawing cannot change it, also not by a list, and what it costs to draw or to sound is not counted where the rules are counted.
+- **Lesson of the join:** two sides that must agree have to be compared in everything that can end a run, not only in its result. Hash and score were the same with sound and without; the work was not, and near a limit the page would have finished a run that the server broke off.
+- **Lesson about measuring:** the first second of a WebAssembly module is twice as slow as the rest. A number without "after how many steps" says little.
+- **Lesson about samples:** a bot that plays the real page finds what no unit test asked: enemies that stand still, a tune that nobody could hear because it was refused in silence.
+- **Next:** a person plays it; its first user puts it to work; then games compiled ahead of time (0.0035 ms a step instead of 0.26).
+
+Open points: `TODO.md`, "Ember Window: the three packages are one".

@@ -7,8 +7,9 @@ first user is a browser game whose runs are checked on a server.
 **The rule above all others:** the result of a run depends on the engine build, the game's source, the seed and the recorded input of
 each step, and on nothing else. Window size, pixel ratio, frame rate and the time of day never reach the core.
 
-- **Status:** planned; the contract files are written, were checked by a critic and changed after that (section 12), and are **frozen**: a
-  builder who finds a fault in them says so and does not change them. Date and base: 2026-12-31, on `6349c6db`.
+- **Status:** built and joined on `feat/ember-window` (2026-12-31, on `6349c6db`): core, module, browser host, sample, tests, CI job. How to use it:
+  `window/README.md`. Sections 1, 7 and 11 hold what the joined thing does; the rest is the plan as it was built. The contract files were checked by a
+  critic, changed after that (section 12) and not changed again.
 - **Contract:** `window/core/ember_window.hpp` (C interface, every number, log, draw list, state hash), `window/web/ember_window_const.mjs`,
   `window/web/ember_window.d.ts` and `ember_window_host.d.ts`, `window/tests/contract/` (a second implementation of the log and the hash
   in JavaScript, a small game, 2 good logs with their pictures, 46 bad ones, 33 hostile sources). Where this plan and the header differ, the header is right.
@@ -31,6 +32,22 @@ now in `window/`, natively and as WebAssembly, and run in Node 22 and in workerd
 | May `@on_draw` give a list or map a new value? | Yes, by the rule of 2.3: 8 ways that are allowed and 15 that trap were tried, and the run was the undrawn one after each. |
 | How deep may calls go? | Until the JavaScript engine's own stack is full: 1,280 levels in Node, 1,413 in a worker and 2,779 in a page of Chromium, 2,608 in workerd, always with the optimised code. Hence at most 512 (2.2). |
 | Is a build repeatable? | Two folders of different depth gave the same file, byte for byte; no path of the build machine is in it. |
+
+**The same questions asked of the finished engine** (`window/tests/`, all with controls):
+
+| Question | Result |
+|---|---|
+| Same log, same result everywhere? | A run of 3,366 steps, played in the sample's page with real key, mouse and wheel events (`window/tests/sample_run.txt`), gives the same results and state hash natively, in Node 20 and 22, in workerd and in Chromium; with the same `.wasm` the same units too. So do both good logs of the contract with their pictures, 46 bad logs and 19 games with every type a global can have. |
+| Does the window matter? | 320 x 240, 1920 x 1080 and 3440 x 1440, each at ratio 1, 1.5 and 2, at 30, 60 and 144 Hz (nine cases, each pair once), through the built host: always the hash of the run that was never drawn. |
+| Damaged logs | 200,000 through the module, about 20 s: each refused with the reason the second reader gives, or played and written again byte for byte. |
+| How large is a log? | 6.9 KB for that run of 56 seconds; 56 KB for three minutes with the mouse moving far at every step, with keys, clicks and wheel. |
+| Is a build repeatable? | Yes: two folders and a fresh clone in a third gave the same 1,980,133 bytes (611 KB compressed). |
+| How deep may calls go? | 512 levels need 410 KB of stack in Node 22 and **652 KB in Node 20**, whose V8 (11.3) takes 1.2 KB a level instead of 0.8. Both have 984 KB: a factor of 2.4 and 1.5; at the default of 256 it is 4.6 and 2.9. |
+| Hostile sources | 33 at 64 KiB: the slowest 0.5 s. Unknown names at 1 MiB: 0.4 s. |
+
+Two faults came up only when everything was together. The music sequencer charged the run for its work, but it works only while sound is attached, so
+a page (with sound) and a server (without) counted different units and could have reached a limit at different steps; it charges nothing now, and
+a test plays every sound native both ways. And the sample's beetles stood still on slanted ways, because whole numbers cut their small steps to nothing.
 
 **Sources of other people.** Compiling is one call that nothing can interrupt, and the frontend has places whose time grows with the
 square of the source. The worst by far, the "did you mean" of unknown names (160 KB: 6 s; one name of 400,000 letters: over 40 s), has a
@@ -310,7 +327,23 @@ Node can test it.
 
 ## 7. Speed
 
-Best of blocks of 200 steps (Node) or 1,000 (workerd), on a desktop shared with other work (load 9 to 17 on 16 threads), so read the
+**The finished engine** (`node window/tests/speed/run.mjs`; best of blocks of 200 steps, workerd from outside as 5,000 steps less 1,000; load 15 to 19 on 16
+threads, Ryzen 7 7700X). No drawing, no input.
+
+| | 200 movers (19,510 units) | game (46,870 units) | the sample's real run (21,300 units) |
+|---|---|---|---|
+| native | 0.097 ms | 0.162 ms | |
+| Node 22 | 0.167 ms | 0.255 ms | 0.114 ms |
+| Node 20 | 0.176 ms | 0.276 ms | 0.127 ms |
+| workerd | 0.177 ms | 0.285 ms | 0.13 ms (436 ms a request) |
+
+Three minutes (10,800 steps) are played again in 1.8 s (movers), 2.8 s (game) and 1.2 s (sample) in Node 22. **The target of 0.1 ms is missed by a factor of 1.1 to
+2.8**; only the native core reaches it, for the movers. Loading: 3 ms for the module, 40 to 50 ms for the first game, 4 ms for the next.
+The engine starts with 16 MiB, and the sample (32 KB of source) fits into that; each run of it that is kept takes about 1.4 MiB, so some 55 fit into the 96. In
+the browser a step of the sample takes 0.2 to 0.3 ms and `@on_draw` 0.1 to 0.2 ms; what the pictures cost a real graphics chip is not measured (section 11).
+A builder's report of "WebAssembly is twice as slow as the prototype" was the first second of a run, before the JavaScript engine has optimised the code.
+
+**The prototype**, from before the build; the rows below the first three still say what is worth doing. Best of blocks of 200 steps (Node) or 1,000 (workerd), on a desktop shared with other work (load 9 to 17 on 16 threads), so read the
 numbers as upper bounds. No drawing. "200 movers": each moves and turns at the edge. "Game": 120 walkers that turn to the player, 80 shots, hits
 through a grid, one shot fired a step.
 
@@ -325,7 +358,7 @@ through a grid, one shot fired a step.
 | **the same games compiled to WebAssembly by the console's backend** | **0.0019 ms** | **0.0035 ms** |
 
 Three minutes of the game are about 2.9 s in Node and 3.1 s in workerd, plus 45 ms for the first compile (under 1 ms after that). **The target is missed by a factor of
-1.7 to 2.9.** WebAssembly is not the reason (native is no faster); it is the price of an interpreter.
+1.7 to 2.9.** It is the price of an interpreter (the prototype was no faster natively; the finished core is, by 1.6).
 
 - **Not in version 1:** the passes (20 % for a fifth more download and a second place where a fault could sit).
 - **Worth doing apart from this, for the console too:** array elements in the bytecode. It changes `src/`, so it goes through the usual
@@ -456,13 +489,20 @@ with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. Thi
 
 ## 11. Open
 
+- **No person has played the sample or heard it.** Its runs come from a bot with real browser events, and the machine that built it has no sound. The player of
+  the sounds is the console's, unchanged; that the sample's tune can be read and gives notes is tested, how it sounds is not.
+- **A real graphics chip.** Chromium was measured with a software renderer: 60 pictures a second at 1280 x 720, fewer at 3440 x 1440. The pictures' cost on a real chip, and
+  WebGL2 of other drivers, are not looked at.
+- Safari and Firefox: the module uses nothing special, but only Chromium, Node and workerd are tested here. How deep their stacks go is not measured.
 - The number of units a real game may use a step is for its server to set (section 7).
-- Safari and Firefox: the module uses nothing special, but only Chromium, Node and workerd are tested here.
-- How deep Safari's and Firefox's stacks go is not measured; the greatest depth allowed has a factor of 2.5 over the smallest one that is.
-- A source of 1 MiB made of 50,000 functions needs more than the module's 96 MiB and is refused with `memory`. How much a large real game
-  needs is not measured (the prototype cannot compile the console's games); package B reports the memory after compiling the sample.
+- **Depth on old engines:** at the most (512) a V8 as old as Node 20's keeps a factor of 1.5 instead of the 2.5 the limit was chosen for (section 1). If it is passed
+  all the same, `replay` says `ENGINE_STOPPED` and the engine goes on. A lower limit would be a change of the contract; nobody needs 512 today.
+- A source of 1 MiB made of 50,000 functions needs more than the module's 96 MiB and is refused with `memory`. The sample needs nothing beyond the first 16.
+- **The host has a font of its own** (`window/host/font.mjs`), because `Run` has no way to ask for `ew_font()`. A test compares it with the console's and the core's; a
+  function in the types would be the cure when they change next.
 - `-sWASM_LEGACY_EXCEPTIONS=1` is the repository's setting. When browsers or Workers drop the older encoding, the flag changes in one place; the
   build hash changes with it.
+- The CI job `window` was tried step by step in a fresh clone, on this machine only; its first run on a runner is still to come.
 
 ## 12. What the critic found, and what became of it
 

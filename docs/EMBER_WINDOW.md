@@ -5,7 +5,7 @@ plays it 60 steps for every game second, and shows it in a browser page. The res
 source, the seed and the recorded input. A page can send the log of a run to a server, and the server plays the same run again from the
 log and gets the same results. Nothing in the game can look at the clock, the network or the page.
 
-This page is for the person who writes the game. How the module is built and used from JavaScript is in `docs/planning/plan_EMBER_WINDOW.md`
+This page is for the person who writes the game. How the module is built and used from JavaScript is in `window/README.md`
 and `window/web/*.d.ts`; the exact numbers, the log and the draw list are in `window/core/ember_window.hpp`.
 
 ## 1. The three functions

@@ -71,7 +71,7 @@ sends. `ok` is true only for a run that reached `finish()`; a trap, a run that w
 - `steps`, `logBytes` and `workRun` can only end a run early. `workRun` is the price of a replay: 100 bytes of log can ask for every step there is. Take a little more
   than the longest honest run uses (`run.unitsRun()`, `result.units`). A unit took 5 to 6 ns in Node and workerd.
 - One call at a time in one instance. An engine that the JavaScript engine stops (its stack was full) replaces itself; the runs it held are lost.
-- `depth` at its most (512) leaves a factor of 2.5 to the end of the stack in Node 22 and 1.5 in Node 20; the default (256) twice that.
+- `depth` at its most (512) leaves a factor of 2.4 to the end of the stack in Node 22 and 1.5 in Node 20; the default (256) about twice that.
 
 Workers: import the `.wasm` as a module (`"rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"] }]`); `window/tests/workers/worker.mjs` is a whole one. The engine
 starts with 16 MiB and never takes more than 96.
