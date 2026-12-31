@@ -182,6 +182,23 @@ gl_case crisp_full crisp full 1080 1920
 gl_case soft_handheld_fit soft handheld 640 480 --fit
 gl_case soft_full_fit soft full 1000 1700 --fit
 
+# ---- 3b. EMBER_DISPLAY_LEVEL holds the display quality ladder at level 0, 1 or 2 from the first frame ----------------------------
+for lv in 0 1 2; do
+    lv_ppm="$TMP_DIR/lv${lv}.ppm"; lv_state="$TMP_DIR/lv${lv}.state"
+    TMP_FILES+=("$lv_ppm" "$lv_state")
+    lv_out="$(EMBER_DISPLAY_LEVEL="$lv" sdl_run offscreen gl_cart --ticks 5 --display soft --width 640 --height 480 --border handheld --status off \
+        --dump-window-ppm "$lv_ppm" --dump-screen-state "$lv_state")" || fail "EMBER_DISPLAY_LEVEL=$lv: the binary exited non-zero: $lv_out"
+    lv_r="$(run_bin "$GLTEST" --compare-window "$lv_ppm" --state "$lv_state" --border handheld --width 640 --height 480 2>&1)" \
+        || { echo "$lv_r" >&2; fail "EMBER_DISPLAY_LEVEL=$lv: the window differs from DisplayGl on the dumped state"; }
+    echo "$lv_r" | grep -q "^state: look=soft ladder=$lv " || fail "EMBER_DISPLAY_LEVEL=$lv: expected state ladder=$lv, got: $(echo "$lv_r" | grep '^state:')"
+    if [ "$lv" -gt 0 ]; then
+        echo "$lv_out" | grep -q "^DISPLAY ladder level=$lv state=off " || fail "EMBER_DISPLAY_LEVEL=$lv: missing DISPLAY ladder level=$lv log"
+    fi
+done
+[ "$(sha256sum "$TMP_DIR/lv0.ppm" | awk '{print $1}')" != "$(sha256sum "$TMP_DIR/lv2.ppm" | awk '{print $1}')" ] \
+    || fail "EMBER_DISPLAY_LEVEL=0 and 2 produced identical windows on gl_cart (bloom should be off at level 2)"
+echo "  [ok] EMBER_DISPLAY_LEVEL=0|1|2 hold ladder levels from tick 1 and match DisplayGl"
+
 # ---- 4. the handheld status bar through the shaders: the row is part of the CPU border, uploaded once and then only the changed rect ----
 SBR="$TMP_DIR/sbroot"
 mkdir -p "$SBR/sys/class/power_supply/battery" "$SBR/sys/class/net/wlan0"

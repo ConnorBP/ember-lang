@@ -283,6 +283,45 @@ static void check_units() {
      "zero, negative, NaN, over-STALL and unpresented intervals are not counted");
   ok(!st.frame(250, true) && st.status().counted == 1, "an interval of exactly STALL_MS is counted");
 
+  // hold(level): deterministic ladder level for tests without waiting for warmup/trials
+  {
+    Ladder H({0, 1, 2});
+    H.hold(1);
+    ok(H.held_level() == 1 && H.level() == 1 && H.status().state == "off", "Ladder::hold(1) holds level 1 with state off");
+    bool moved = false;
+    for (int i = 0; i < 200; ++i) moved |= H.frame(40.0, true);
+    ok(!moved && H.level() == 1, "held ladder ignores slow frames");
+    H.sync({"crisp", {0, 2}, 3, 480, 432, 0});
+    ok(H.level() == 0, "hold(1) on crisp {0,2} clamps down to 0");
+    H.hold(2);
+    ok(H.level() == 2, "hold(2) on crisp {0,2} holds 2");
+    H.sync(key);
+    ok(H.level() == 2, "sync preserves held level 2");
+    H.hold(-1);
+    ok(H.held_level() == -1 && H.level() == 0 && H.status().state == "watch", "hold(-1) restores automatic watch at level 0");
+
+    NullSink hs;
+    ScreenModel hm(hs);
+    hm.set_screen(1);  // soft: levels {0, 1, 2}
+    const int look_before = hs.look;
+    hm.hold_ladder_level(1);
+    ok(hm.ladder_level() == 1 && hm.effective_look().k1 > 0 && hm.effective_look().k2 == 0 && hs.look > look_before,
+       "ScreenModel::hold_ladder_level(1) drops k2 and updates sink look");
+    hm.hold_ladder_level(2);
+    ok(hm.ladder_level() == 2 && hm.effective_look().k1 == 0 && hm.effective_look().k2 == 0,
+       "ScreenModel::hold_ladder_level(2) drops bloom");
+    hm.context_restored();
+    ok(hm.ladder_level() == 2, "context_restored keeps held ladder level");
+    hm.set_screen(0);  // crisp: {0, 2}
+    ok(hm.ladder_level() == 2, "set_screen(crisp) keeps held level 2");
+    hm.set_screen(kLookOff);
+    ok(hm.ladder_level() == 0, "set_screen(off) clamps held level to 0");
+    hm.set_screen(1);
+    ok(hm.ladder_level() == 2, "set_screen(soft) restores held level 2");
+    hm.hold_ladder_level(-1);
+    ok(hm.ladder_level() == 0 && hm.ladder_status().state == "watch", "hold_ladder_level(-1) releases hold");
+  }
+
   // the model: a context restore resets the ladder and hands the sink the palette and look again
   NullSink ns;
   ScreenModel m(ns);
