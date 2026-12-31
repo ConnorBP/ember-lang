@@ -402,6 +402,11 @@ jobs:
         run: |
           python3 -I tools/ci/check_action_pins.py --self-test
           python3 -I tools/ci/check_action_pins.py .
+      # no absolute path of somebody's own computer in any tracked file (relative paths are fine); the check proves itself first
+      - name: No absolute local paths
+        run: |
+          python3 -I tools/ci/check_local_paths.py --self-test
+          python3 -I tools/ci/check_local_paths.py .
 
   # ---- Ember Pocket: every caret of every cart through Docs Insert ----
   # docs_insert_fuzz_test.cjs puts every caret position of the shipped carts and the fixtures through the Insert
