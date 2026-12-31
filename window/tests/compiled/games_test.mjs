@@ -7,6 +7,7 @@ import { begin, playBoth } from './both.mjs';
 import { compileGame, make } from './games.mjs';
 import { mod } from './compiled_test.mjs';
 import { randomGame } from './gen_games.mjs';
+import { KINDS } from './stack_kinds.mjs';
 
 const option = ({ source, seed, limits, compiled }) => ({ source, seed, limits, compiled });       // of a game, what start() takes
 const idle = (n) => Array.from({ length: n }, () => ({}));
@@ -107,7 +108,19 @@ async function ready(seed, how, count, making = make) {
   const g = randomGame(seed, how), m = await making(g.source);
   if (m.wasm === null) { count[m.diagnostics.some((d) => d.kind === 'compiled') ? 'refused' : 'wrong']++; return null; }
   const low = m.diagnostics.map((d) => LOW.exec(d.text)).find((x) => x);
-  return { name: 'seed ' + seed, source: g.source, records: g.records, seed: seed * 7 + 1, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
+  return { name: 'seed ' + seed, source: g.source, records: g.records, seed: seed * 7 + 1, wasm: m.wasm, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
+}
+/** The first `n` random games that compile, as playBoth and proofOfCompiled take them: for places without a compiler (a Worker, a page). */
+export async function someGames(n) {
+  const out = [], count = { refused: 0, wrong: 0 };
+  for (let i = 1; out.length < n; i++) { const g = await ready(i, { size: 10 }, count); if (g !== null && begin(await api.createEngine({ module }), { ...option(g), compiled: null }).run) out.push({ ...g, name: 'seed' + i }); }
+  return out;
+}
+/** The recursions of stack_kinds.mjs, compiled, with the greatest depth that each allows. */
+export async function deepGames() {
+  const out = [];
+  for (const [name, source] of Object.entries(KINDS)) { const wasm = Buffer.from((await make(source)).wasm); out.push({ name, source, wasm, compiled: mod(wasm), depth: wasm.readUInt32LE(wasm.lastIndexOf('EWGM') + 104) }); }
+  return out;
 }
 export async function randomTests(s) {
   const n = Number(process.env.EW_GAMES || 150), from = Number(process.env.EW_GAMES_SEED || 1), engine = await api.createEngine({ module }), other = await api.createEngine({ module }), bad = [], count = { refused: 0, wrong: 0 };

@@ -2,7 +2,9 @@
 // here. run.mjs lays the files together (compiled/modules.mjs names the games, compiled/games.json holds their sources and input).
 import { createEngine } from '../ember_window.mjs';
 import wasm from '../ember_window.wasm';
-import { modules } from './modules.mjs';
+import { modules, deep } from './modules.mjs';
+import kinds from './deep.json';
+import { deepest } from './stack_kinds.mjs';
 import data from './games.json';
 import { fromHex, stepsOfLog } from '../wasm/proof.mjs';
 import { proofOfCompiled } from './both.mjs';
@@ -24,6 +26,7 @@ const answers = {
     return { steps: r.steps, units: r.units, stateHash: r.stateHash, ok: r.ok, reason: r.reasonName };
   },
   // a native without memory, in the engine with the switches for faults
+  '/deep': async () => deepest({ createEngine }, wasm, kinds.map((k) => ({ ...k, compiled: deep[k.file] }))),
   '/memory': async () => memoryAnswers({ createEngine, faults, compiled: memgame, ...memory }),
   // a game.wasm of another source, and something that is no game: refused in words
   '/wrong': async () => {

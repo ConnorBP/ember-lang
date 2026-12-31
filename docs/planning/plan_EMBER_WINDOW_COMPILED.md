@@ -115,6 +115,10 @@ that can trap its reason, text, line and column. The core reads and checks it (`
 | a depth it was not made for | "compiled, this game needs limits.depth of at least 9, and 8 was given" |
 | cut, damaged, another module, the section taken out by a bundler; the globals or functions are not those of the source | a sentence each |
 
+The notes end in a SHA-256 of themselves, so a changed byte in them is refused too (before the review 41 of 518 changed bytes of a small game's notes gave another game without a word). **A changed byte in the code cannot be
+seen**: the engine is handed the finished module, never its bytes. Of 634 changed bytes of code 369 made no module, 91 were refused or stopped the engine, 73 changed nothing and 101 gave another game. What carries files from the
+developer to the server has to keep them as they are; the README says so.
+
 - `replay` **throws** here, like for any wrong argument. It must never become a reason: it is the server's mistake and would refuse honest players.
 - The other limits need no check. Budgets are set by the host at each call and are not in the code.
 - **What a server must trust.** The hashes keep the developer from mixing up files. They are no signature: whoever writes a `game.wasm` by hand can write them too, and code that has the engine's memory can
@@ -131,7 +135,9 @@ Both take the same lowered code (`lower_function`, no optimisation passes on eit
 | work units | the same `BudgetCheck` costs from the lowered code, the same charge at a function's entry, natives charge the same counter | every proof, after every step |
 | budget of a step, `@entry`, a picture, the run | the counter is compared at the same places | `limits`: 342 limits, 260 of them ending inside a step |
 | traps | the emitter's text, line and column in the notes; what a native says comes from the native | `traps`: 18 kinds; the corpora |
-| depth | with recursion: the same check at the same calls, the limit read when the game runs. Without: no checks, and a least `limits.depth` (longest chain + 3), below which it is refused | `limits`: 13 depths |
+| depth | with recursion, or a chain of calls longer than the usual limit of 256: the same check at the same calls, the limit read when the game runs. Without: no checks, and a least `limits.depth` (longest chain + 3), below which it is refused | `limits`: 13 depths; `chains` |
+| texts of the source that a function writes into | the interpreter makes a fresh copy each time the line is reached. The emitter leaves it out where it sees nobody who writes, and it does not look into structures: `copy_texts` in `window_compile.cpp` does | `texts` |
+| the words of a trap | they come from the notes; a function has the name the interpreter gives it, and a text ends at its `\0` as there | `words` |
 | function values | a `br_table` over the functions of that shape | `numbers`, `texts`, corpora |
 | lists, maps, texts | the same natives; elements by the published address | `texts`, corpora |
 | floats | the same WebAssembly operations; `sin`, `pow`, `fmod` and the like are the engine's own functions, also for `%` on floats | `numbers` |
@@ -145,10 +151,12 @@ Both take the same lowered code (`lower_function`, no optimisation passes on eit
 | What | Why |
 |---|---|
 | `try`, `catch`, `throw` | the emitter has no code for them |
+| `defer` in a block that also calls a function | the lowering makes a `try` of it, so that the deferred line also runs when the function throws |
 | lambdas as values | the same. A named function with `&` works |
 | recursion in functions with very many variables | see below; first the allowed depth sinks, and the command says so |
-| globals, texts and stack over 2 MiB; a call through a handle that may reach more than 256 functions; a structure in a place the emitter does not know | rare: 3 of the 687 programs of `tests/lang`, one with a pointer, one with empty structures |
+| globals, texts and stack over 2 MiB; a call through a handle that may reach more than 256 functions; an empty structure as a parameter; `resize()` of a bounded list of floats (the lowering uses one place of the frame for a whole number and a float) | rare: 3 of the 687 programs of `tests/lang`, one with a pointer, one with empty structures; 1 to 2 of 100 random games for the `resize` |
 
+A refusal without a line names the function.
 `yield`, `new` and `delete` are refused by Ember Window anyway.
 
 **The stack of the JavaScript engine** is the one thing that compiled code uses in another way: its baseline compiler gives every variable 8 bytes, where the interpreter needs 0.8 to 1.2 KB a level whatever the function.
@@ -188,7 +196,7 @@ verdict on an honest player. It is `MEMORY` now, on both ways (`memory` in the t
 
 ## 8. Tests
 
-`node window/tests/compiled/run.mjs [part...]`, 102 checks, about two minutes. `ew_faults.wasm` beside `dist` is the engine with the switches of `EW_TEST_FAULTS`: a `game.wasm` runs nowhere but in WebAssembly, so its guards can only be taken away there.
+`node window/tests/compiled/run.mjs [part...]`, about three minutes (the last line counts the checks). `ew_faults.wasm` beside `dist` is the engine with the switches of `EW_TEST_FAULTS`: a `game.wasm` runs nowhere but in WebAssembly, so its guards can only be taken away there.
 
 | Part | What | Controls |
 |---|---|---|
@@ -201,6 +209,8 @@ verdict on an honest player. It is `MEMORY` now, on both ways (`memory` in the t
 | `memory` | a native without memory is no verdict | the exception taken for a trap |
 | `refused` | `try`, `throw`, lambda with their lines; the interpreter still plays them | |
 | `stack` | 7 kinds of recursion at the greatest depth, baseline code only and optimised code only, in 700 KB | four times the levels: the engine is stopped, and says so |
+| `texts`, `words`, `views`, `chains` | what the first review found (section 12) | a compiler (or engine) without each of the repairs |
+| `random` | 150 random games with lists, maps, texts, bounded lists, enums with values, function values, views, natives, `@on_draw` and an input of their own (`gen_games.mjs`; `EW_GAMES=N`, `EW_GAMES_SEED`), six limits each; eight in turns in one engine; every single limit of work for six | the globals are not exchanged (`game_stays`); a compiler that does not see texts in structures |
 | `corpus` | `tests/lang`; `EW_FUZZ=N` random programs | at least 500 must have been compared, some must have trapped |
 | `command` | exit codes, messages, `--check`, files of different builds | |
 | `workers`, `browser` | the proof in workerd and Chromium, and equal to Node's | |
@@ -232,9 +242,37 @@ After each step: `window/tests/wasm/run.mjs`, `compiled/run.mjs`, `host/run.mjs`
   until then.
 - **Production Workers.** Looked at in workerd through `wrangler dev`, not on Cloudflare's machines. The one thing to look at there: that the custom section is still in the module after the upload (if not, it is refused in words, and nothing is played wrongly).
 - **Bundlers** that run `wasm-opt` or strip custom sections make the same refusal. The README could name the switches once somebody meets one.
+- **The same fault in the console's carts.** What section 12 calls 1 lies in `src/thin_emit_wasm.cpp` (`lit_copy`), which the console uses too: a cart that writes into a text inside a structure changes the text for good. It
+  cannot be mended without `src/`; the owner decides. The one line it needs: where the emitter asks whether an argument is a view of bytes, look into structures, enum values and lists of views as `Texts::in` in
+  `window_compile.cpp` does.
 - The JavaScript engine's stack was measured in V8 of Node 20 and 22. For Firefox and Safari the bound is an assumption (step 7).
 - Checking runs is now so cheap that the *requests* cost more than the runs: limits on how often one address may ask matter more than `workRun`.
 
 ## 11. Builder's progress (2026-12-31)
 
+(Before the review of section 12.)
+
 Steps 2, 3, 4 and 5 of section 9 are done; `compiled/run.mjs` has 114 checks (parts `server` and `sample` are new). A native without memory runs in Node, workerd and Chromium through `tests/compiled/memory.mjs` (control: `host_exception_traps`). The sample's page takes `sample/game.wasm` (`serve.mjs` makes it) and says whether it played compiled; tested with a right and a stale module. The example server is tested with a game.wasm, and a stale one is an exception of the server (control: a server that turns it into `refused`). `fuzz-nightly.yml` has the job `fuzz-window-compiled` (3000 random programs, the day as the seed); the corpus sweep has a control with one number changed. Still open: steps 1 (second reviewer), 6, 7, 8.
+
+## 12. What the first review found, and what became of it
+
+The one who reviewed had not planned or built it. He wrote his own comparison and his own generator of games before he read the builder's tests, and looked for differences in what the emitter leaves out.
+
+| | Found | Repaired | Test, control |
+|---|---|---|---|
+| 1 | **A text of the source inside a structure, an enum's value or a list of texts, given to a function that writes into it, was written into the game itself**: the next call, the next step and the next run of the same page found the changed text. A page that had played before would have been told by the server that it lied. | the compiler looks into every type and marks such functions, so that the emitter copies | `texts`, `texts_unseen` |
+| 2 | **`<` and `>` between two texts (or any comparison of two other views) compare addresses.** Page and server could play two different games, *also without a `game.wasm`*: a fault of Ember Window as a whole. | refused with its line when a source is compiled, by the core | `views`, `views_compare` |
+| 3 | A trap called a function `'@0'` instead of `'setup'`, `'q::g'` instead of `'g'`, and an assert's text with a `\0` came out longer | names and words of the interpreter | `words`, `other_names` |
+| 4 | A changed byte of the notes was taken: another text, another line, other globals | the notes end in a sum of themselves | `wrong`, `game_sum_unseen` |
+| 5 | `--check` with a log of another source said "the same ... in 1 played run", though nothing had been played | it is an error, and nothing is written | `command` |
+| 6 | The command could not make a game whose functions allow fewer than 256 levels: it tried 256 and gave up | it plays with the depth that the game allows | `command` |
+| 7 | `game.wasm` was written over the source when both names were the same | refused | `command` |
+| 8 | A chain of more than 253 functions made a `game.wasm` that no usual limit could use | it keeps its depth checks | `chains`, `long_chains` |
+| 9 | A function with a thousand branches (in Node 20 with 250 loops) stopped the compiler with "Maximum call stack size exceeded" | the command compiles it in a thread, which has more stack; `compileGame` says what to do | `command` |
+| 10 | `defer` was refused with words about `try`; `resize()` of floats with "overlapping frame slots at offset -56", line 0 | words, line, and the function's name | `words` |
+| 11 | The example server had already spent the player's ticket when its own `game.wasm` was stale: the second try was "refused" | the ticket is put back | `server` |
+
+What it looked at besides, and found nothing: the numbers are in the last lines of `README.md`'s tests and here. Every native in every phase with ordinary and extreme arguments (3,003 plays); every operation and conversion of every type of
+number on its edges, every function of mathematics on 31 special numbers and all pairs of them (388 games); every single limit of work from 1,000 up for 134 random games (133,651 plays, 571 places); 120,000 random actions (start, step, draw,
+replay, end, a wrong module) on 41 random games in one engine; the engine's memory filled by lists; `try`, `throw` and lambdas put into 279 random games: always refused, with the right line.
+

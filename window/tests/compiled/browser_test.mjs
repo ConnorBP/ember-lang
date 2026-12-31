@@ -3,7 +3,8 @@ import { DIST, api, module } from '../wasm/data.mjs';
 import { session } from '../browser/lib.mjs';
 import { proofOfCompiled } from './both.mjs';
 import { games } from './games.mjs';
-import { gamesFolder } from './workers_test.mjs';
+import { gamesFolder, deepFindings } from './workers_test.mjs';
+import { someGames } from './games_test.mjs';
 import { memoryFindings } from './compiled_test.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,13 +14,14 @@ import { made } from './games.mjs';
 import { text } from '../wasm/data.mjs';
 
 export async function browserTests(s) {
-  const list = await games(), b = await session({ dist: DIST, extra: { '/games/': await gamesFolder(list) } });
+  const list = [...await games(), ...await someGames(12)], b = await session({ dist: DIST, extra: { '/games/': await gamesFolder(list) } });
   try {
     await b.open('/tests/compiled/page.html');
     const there = await b.ev('T.proof()'), here = await proofOfCompiled(api, module, { games: list });
-    s.eq(there.problems, [], `Chromium: ${list.length} games compiled ahead of time, the same as the interpreter after every step`);
+    s.eq(there.problems, [], `Chromium: ${list.length} games compiled ahead of time (twelve of them random), the same as the interpreter after every step`);
     s.eq(there, here, 'and the same as in Node');
     s.eq(memoryFindings(await b.ev('T.memory()')), { open: true, noMemory: true, after: true, caught: true }, 'Chromium: a native without memory is no verdict on both ways, and the exception taken for a trap is found');
+    for (const [where, how] of [['a page', 'T.deep()'], ['a Web Worker', 'T.deepInWorker()']]) { const deep = await b.ev(how); s.eq([Object.keys(deep).length, deepFindings(deep)], [7, []], `Chromium, ${where}: seven kinds of recursion at the greatest depth end in a trap of the game (${Object.values(deep).map((d) => d[0]).join(', ')} levels)`); }
   } finally { await b.close(); }
 }
 

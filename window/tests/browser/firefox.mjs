@@ -11,6 +11,10 @@ import { proof } from '../wasm/proof.mjs';
 import { freePort, routes, sleep } from './lib.mjs';
 import { proofFolder } from './real_test.mjs';
 import { serve } from './server.mjs';
+import { proofOfCompiled } from '../compiled/both.mjs';
+import { games } from '../compiled/games.mjs';
+import { someGames } from '../compiled/games_test.mjs';
+import { gamesFolder, deepFindings } from '../compiled/workers_test.mjs';
 
 if (!process.env.FIREFOX || !process.env.EW_DIST) { console.error('set FIREFOX to the browser and EW_DIST to the built files'); process.exit(2); }
 
@@ -39,9 +43,14 @@ async function firefox() {
   return { version, activate: () => send('browsingContext.activate', { context }), ev, waitFor, act, mouse, key, close, open: async (url) => { await send('browsingContext.navigate', { context, url, wait: 'complete' }); await waitFor('window.TREADY === true'); } };
 }
 
-const t = suite('host and engine (Firefox)'), srv = await serve(routes(process.env.EW_DIST, { '/proof/': proofFolder(proofData()) })), f = await firefox();
+const t = suite('host and engine (Firefox)'), list = [...await games(), ...await someGames(12)], srv = await serve(routes(process.env.EW_DIST, { '/proof/': proofFolder(proofData()), '/games/': await gamesFolder(list) })), f = await firefox();
 let drawn = true;
 try {
+  await f.open(srv.url + '/tests/compiled/page.html');
+  const both = await f.ev('T.proof()'); t.eq(both.problems, [], `${list.length} games compiled ahead of time (twelve of them random), the same as the interpreter after every step`);
+  t.eq(both, await proofOfCompiled(api, module, { games: list }), 'and the same as in Node');
+  for (const [where, how] of [['a page', 'T.deep()'], ['a Web Worker', 'T.deepInWorker()']]) { const d = await f.ev(how); t.eq([Object.keys(d).length, deepFindings(d)], [7, []], `${where}: seven kinds of compiled recursion at the greatest depth end in a trap of the game (${Object.values(d).map((v) => v[0]).join(', ')} levels)`); console.log('     interpreted there: ' + JSON.stringify(Object.values(d).map((v) => v[2]))); }
+
   await f.open(srv.url + '/tests/browser/page.html?dist=1');
   await f.ev('T.setEngine("dist", "/dist/ember_window.wasm")');
   const there = await f.ev('T.proof("/proof/data.json")'), here = await proof(api, module, proofData());
