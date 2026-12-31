@@ -1,0 +1,231 @@
+// host.mjs - mountHost: the canvas, WebGL2, input, sound and the fixed-step loop of the browser host (plan_EMBER_WINDOW.md section 5).
+// Nothing here runs at import time and nothing touches the page until mountHost is called, so Node can import it.
+import { STATUS } from '../web/ember_window_const.mjs';
+import { viewBox, planFrame } from './view.mjs';
+import { InputState, keepKeyFromBrowser, keepWheelFromBrowser, wheelNotches } from './input.mjs';
+import { Renderer } from './render.mjs';
+import { AudioPlayer } from './audio_player.gen.mjs';
+
+const GIVE_UP_MS = 10000;     // a lost WebGL context that does not come back for this long ends the run's drawing for good
+const PICTURE_MOST = 256;
+
+function lastLine(run, kinds) {
+  let list = [];
+  try { list = run.diagnostics(); } catch (e) { return { text: '', line: 0, column: 0 }; }
+  for (let i = list.length - 1; i >= 0; i--) if (kinds.includes(list[i].kind)) return { text: list[i].text, line: list[i].line, column: list[i].column };
+  return { text: '', line: 0, column: 0 };
+}
+
+function pictureSize(src) {
+  if (src && src.data && src.width) return [src.width, src.height];
+  return [src.naturalWidth || src.videoWidth || src.width || 0, src.naturalHeight || src.videoHeight || src.height || 0];
+}
+
+/** Browser only. See ember_window_host.d.ts. */
+export function mountHost(canvas, run, options = {}) {
+  const doc = canvas.ownerDocument, win = doc.defaultView;
+  const clock = options.clock || { now: () => win.performance.now(), request: (cb) => win.requestAnimationFrame(cb), cancel: (id) => win.cancelAnimationFrame(id) };
+  const ratioOf = () => { const r = options.pixelRatio ? options.pixelRatio() : win.devicePixelRatio; return r > 0 && Number.isFinite(r) ? r : 1; };
+  const told = new Set();
+  const error = (kind, status, text, line = 0, column = 0) => { if (options.onError) { try { options.onError({ kind, status, text, line, column }); } catch (e) { /* the page's own fault */ } } };
+  const tellOnce = (key, kind, status, text, line, column) => { if (told.has(key)) return; told.add(key); error(kind, status, text, line, column); };
+
+  const input = new InputState();
+  let view = run.view();
+  let renderer = null, audio = null;
+  let destroyed = false, paused = false, tabHidden = false, stopped = false, dead = false;
+  let frameId = 0, last = null, carry = 0, alpha = 255, lostSince = -1;
+  let deviceBox = null, observer = null;
+  const restore = [];                    // listeners to take away again
+  const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); restore.push(() => target.removeEventListener(type, fn, opts)); };
+
+  if (!canvas.hasAttribute('tabindex')) canvas.setAttribute('tabindex', '0');
+  canvas.style.touchAction = 'none';
+
+  // ---- pictures and sprites -------------------------------------------------------------------------------------------------
+  function spriteDefs() {
+    const defs = [];
+    for (const s of run.sprites()) {
+      if (s.pixels) { defs.push({ id: s.id, width: s.width, height: s.height, pixels: s.pixels.slice() }); continue; }
+      const src = options.images && s.name !== null ? options.images[s.name] : undefined;
+      let size = src ? pictureSize(src) : [0, 0];
+      if (!src) tellOnce('image:' + s.name, 'image', 0, 'the picture "' + s.name + '" was not given to the host');
+      else if (!size[0] || !size[1] || size[0] > PICTURE_MOST || size[1] > PICTURE_MOST) { tellOnce('image:' + s.name, 'image', 0, 'the picture "' + s.name + '" is ' + size[0] + ' x ' + size[1] + ' (1 to 256 each way)'); size = [0, 0]; }
+      if (size[0]) defs.push({ id: s.id, width: size[0], height: size[1], source: src });
+      else { const px = new Uint8Array(8 * 8 * 4); for (let i = 0; i < 64; i++) { px[i * 4] = 255; px[i * 4 + 1] = 0; px[i * 4 + 2] = 220; px[i * 4 + 3] = 255; } defs.push({ id: s.id, width: 8, height: 8, pixels: px }); }
+    }
+    return defs;
+  }
+
+  try {
+    renderer = new Renderer(canvas);
+    renderer.setSprites(spriteDefs());
+  } catch (e) {
+    renderer = null; stopped = true;
+    error('webgl', 0, String(e && e.message || e));
+  }
+
+  // ---- sound ----------------------------------------------------------------------------------------------------------------
+  if (options.sound !== false && renderer) {
+    try {
+      audio = AudioPlayer.create({
+        evenTicks: true, musicFirst: true,
+        loadScript: () => new Promise((resolve, reject) => {
+          if (!options.filterModules) { reject(new Error('no filterModules')); return; }
+          const el = doc.createElement('script'); el.src = options.filterModules; el.onload = () => resolve(); el.onerror = () => reject(new Error('the filter modules did not load'));
+          doc.head.appendChild(el);
+        }),
+        onLog: () => {},
+      });
+      audio.setVolume(options.volume === undefined ? 0.7 : options.volume);
+    } catch (e) { audio = null; }
+  }
+  let unlocked = false;
+  function unlockAudio() { if (audio && !unlocked) { unlocked = true; try { audio.unlock(false); } catch (e) { unlocked = false; } } }
+  function playSounds() {
+    if (!audio) return;
+    const s = run.sounds();
+    if (!s || !s.records || s.records.length === 0) return;
+    const recs = s.records.slice();
+    let filters, mix;
+    for (let i = 0; i < recs.length; i += 5) if ((recs[i] >> 22) & 3) { filters = s.filters.slice(); break; }
+    if (s.mix && ((s.mix[0] >= 0 && s.mix[2] > 0) || s.mix[8] > 0 || s.mix[11] > 0)) mix = s.mix.slice();
+    audio.play(recs, run.steps(), s.musicFrom, filters, mix);
+  }
+
+  // ---- the size of the canvas ------------------------------------------------------------------------------------------------
+  function layout() {
+    const cssW = canvas.clientWidth, cssH = canvas.clientHeight, ratio = ratioOf();
+    let bw = Math.max(1, Math.round(cssW * ratio)), bh = Math.max(1, Math.round(cssH * ratio));
+    if (deviceBox && Math.abs(deviceBox.w - cssW * ratio) < 2 && Math.abs(deviceBox.h - cssH * ratio) < 2) { bw = deviceBox.w; bh = deviceBox.h; }
+    if (cssW > 0 && cssH > 0 && (canvas.width !== bw || canvas.height !== bh)) { canvas.width = bw; canvas.height = bh; }
+    return { cssW, cssH, box: viewBox(view, cssW, cssH) };
+  }
+  if (typeof win.ResizeObserver === 'function') {
+    try {
+      observer = new win.ResizeObserver((entries) => {
+        const e = entries[entries.length - 1], b = e && e.devicePixelContentBoxSize && e.devicePixelContentBoxSize[0];
+        if (b) deviceBox = { w: b.inlineSize, h: b.blockSize };
+      });
+      try { observer.observe(canvas, { box: 'device-pixel-content-box' }); } catch (e) { observer.observe(canvas); }
+    } catch (e) { observer = null; }
+  }
+
+  // ---- events -----------------------------------------------------------------------------------------------------------------
+  const cssPoint = (e) => {
+    const r = canvas.getBoundingClientRect(), kx = r.width > 0 ? canvas.clientWidth / r.width : 1, ky = r.height > 0 ? canvas.clientHeight / r.height : 1;
+    return [(e.clientX - r.left) * kx, (e.clientY - r.top) * ky];
+  };
+  on(canvas, 'keydown', (e) => {
+    if (keepKeyFromBrowser(e.code, e.ctrlKey, e.altKey, e.metaKey)) e.preventDefault();
+    input.keyDown(e.code, e.repeat);
+    unlockAudio();
+  });
+  on(canvas, 'keyup', (e) => {
+    if (keepKeyFromBrowser(e.code, e.ctrlKey, e.altKey, e.metaKey)) e.preventDefault();
+    input.keyUp(e.code);
+  });
+  on(canvas, 'focus', () => { if (!input.focused) { input.setFocus(true); if (options.onFocus) options.onFocus(true); } });
+  on(canvas, 'blur', () => { if (input.focused) { input.setFocus(false); if (options.onFocus) options.onFocus(false); } });
+  on(canvas, 'pointerdown', (e) => {
+    canvas.focus({ preventScroll: true });
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* a pointer that is gone */ }
+    const [x, y] = cssPoint(e); input.pointer(x, y, e.buttons);
+    unlockAudio();
+  });
+  on(canvas, 'pointermove', (e) => { const [x, y] = cssPoint(e); input.pointer(x, y, e.buttons); });
+  on(canvas, 'pointerup', (e) => { const [x, y] = cssPoint(e); input.pointer(x, y, e.buttons); });
+  on(canvas, 'pointercancel', () => { input.releaseAll(); });
+  on(canvas, 'pointerleave', (e) => { let cap = false; try { cap = canvas.hasPointerCapture(e.pointerId); } catch (err) { /* none */ } if (!cap) input.pointerLeft(); });
+  on(canvas, 'wheel', (e) => {
+    if (!input.focused) return;
+    input.wheel(wheelNotches(e.deltaY, e.deltaMode));
+    if (keepWheelFromBrowser(e.ctrlKey, e.metaKey)) e.preventDefault();
+  }, { passive: false });
+  on(canvas, 'contextmenu', (e) => { if (input.focused) e.preventDefault(); });
+  on(canvas, 'webglcontextlost', (e) => { e.preventDefault(); if (renderer) renderer.contextLost(); lostSince = clock.now(); });
+  on(canvas, 'webglcontextrestored', () => { if (renderer) { try { renderer.contextRestored(); lostSince = -1; } catch (err) { error('webgl', 0, String(err && err.message || err)); stopped = true; } } });
+  on(doc, 'visibilitychange', () => {
+    const h = doc.visibilityState === 'hidden';
+    if (h === tabHidden) return;
+    tabHidden = h;
+    if (h) { input.releaseAll(); if (audio) audio.suspend(); } else { last = null; if (audio && !paused) audio.resume(); }
+    if (options.onHidden) options.onHidden(h);
+  });
+  if (doc.activeElement === canvas) input.setFocus(true);
+  if (options.autoFocus) canvas.focus({ preventScroll: true });
+
+  // ---- the loop ---------------------------------------------------------------------------------------------------------------
+  function stop(status) {
+    stopped = true;
+    if (status === STATUS.FINISHED) {
+      alpha = 255;
+      if (options.onFinish) options.onFinish({ finishReason: run.finishReason(), steps: run.steps(), results: run.results(), stateHash: run.stateHash() });
+    } else {
+      const d = lastLine(run, ['trap', 'sema', 'load', 'internal']);
+      error('run', status, d.text || ('the run ended with status ' + status), d.line, d.column);
+    }
+  }
+
+  function playSteps(count) {
+    for (let i = 0; i < count && !stopped; i++) {
+      const rec = input.sample(view, layoutNow.box, i === 0);
+      const status = run.step(rec);
+      if (status === STATUS.BAD_INPUT) { stop(status); break; }
+      playSounds();
+      if (options.onStep) options.onStep(run.steps());
+      if (status !== STATUS.RUNNING) stop(status);
+    }
+  }
+
+  let layoutNow = null;
+  function frame(now) {
+    frameId = 0;
+    if (destroyed) return;
+    frameId = clock.request(frame);
+    try {
+      layoutNow = layout();
+      const idle = paused || tabHidden || stopped || dead;
+      const elapsed = last === null ? 0 : (now - last) / 1000;
+      last = now;
+      if (!idle) {
+        const plan = planFrame(carry, elapsed);
+        carry = plan.carry; alpha = plan.alpha;
+        playSteps(plan.steps);
+        if (stopped && run.status() === STATUS.FINISHED) alpha = 255;
+      }
+      if (!renderer || layoutNow.cssW === 0 || layoutNow.cssH === 0 || tabHidden) return;
+      if (renderer.lost) { if (lostSince >= 0 && clock.now() - lostSince > GIVE_UP_MS) { error('webgl', 0, 'the WebGL context was lost and did not come back'); stopped = true; lostSince = -1; } return; }
+      const box = layoutNow.box;
+      const vw = view.mode === 1 ? Math.min(32767, Math.max(view.width, Math.ceil(box.viewWidth - 1e-6))) : view.width;
+      const vh = view.mode === 1 ? Math.min(32767, Math.max(view.height, Math.ceil(box.viewHeight - 1e-6))) : view.height;
+      const pic = run.draw(alpha, vw, vh);
+      let words = pic ? pic.words : new Uint32Array(0);
+      if (!pic) { const d = lastLine(run, ['draw']); tellOnce('draw:' + d.line + ':' + d.column + ':' + d.text, 'draw', 0, d.text || '@on_draw trapped', d.line, d.column); }
+      renderer.render(words, { cssWidth: layoutNow.cssW, cssHeight: layoutNow.cssH, box, view, border: options.borderColor || 0 });
+    } catch (e) {
+      // anything that comes out of the engine is a crash of it (the core itself throws nothing)
+      dead = true; stopped = true;
+      error('engine', 0, String(e && e.message || e));
+    }
+  }
+  frameId = clock.request(frame);
+
+  const host = {
+    pause() { if (paused || destroyed) return; paused = true; input.releaseAll(); if (audio) audio.suspend(); },
+    resume() { if (!paused || destroyed) return; paused = false; last = null; if (audio && !tabHidden) audio.resume(); },
+    get paused() { return paused; },
+    setVolume(v) { if (audio) audio.setVolume(v); },
+    setMuted(m) { if (audio) audio.setMuted(m); },
+    focus() { canvas.focus({ preventScroll: true }); },
+    destroy() {
+      if (destroyed) return; destroyed = true;
+      if (frameId) clock.cancel(frameId);
+      for (const f of restore) f();
+      if (observer) observer.disconnect();
+      if (audio) { audio.suspend(); audio = null; }
+      if (renderer) renderer.destroy();
+    },
+  };
+  return host;
+}

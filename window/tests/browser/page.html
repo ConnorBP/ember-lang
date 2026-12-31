@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>host test page</title>
+<style>html,body{margin:0;background:#333;overflow:hidden}canvas{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh;outline:none}</style>
+<canvas id="c" width="10" height="10"></canvas>
+<script type="module">
+  // The tests drive this page through window.T: a run from tests/host/fake_run.mjs (or the real engine when EW_DIST is given), the host unbundled.
+  import * as host from '/host/ember_window_host.mjs';
+  import { Renderer } from '/host/render.mjs';
+  import { createFakeRun, DrawList } from '/tests/host/fake_run.mjs';
+  import * as scenes from '/tests/host/scenes.mjs';
+  const T = window.T = { host, Renderer, createFakeRun, DrawList, scenes, canvas: document.getElementById('c'), run: null, mounted: null, errors: [], hidden: [], focus: [], finished: null };
+  // starts a stand-in run and mounts the host on the canvas; config: { scene: name of a function of scenes.mjs, view, sprites, ... run options, host options }
+  T.mount = (config = {}) => {
+    if (T.mounted) { T.mounted.destroy(); T.mounted = null; }
+    T.errors = []; T.hidden = []; T.focus = []; T.finished = null;
+    const scene = typeof config.scene === 'string' ? scenes[config.scene] : config.scene;
+    T.run = createFakeRun({ view: config.view, scene, sprites: config.sprites === 'standin' ? scenes.STAND_IN_SPRITES : config.sprites, finishAt: config.finishAt, drawTraps: config.drawTraps, sounds: config.sounds });
+    const opts = { sound: false, onError: (e) => T.errors.push(e), onHidden: (h) => T.hidden.push(h), onFocus: (f) => T.focus.push(f), onFinish: (e) => { T.finished = e; }, ...(config.host || {}) };
+    T.mounted = host.mountHost(T.canvas, T.run, opts);
+    return true;
+  };
+  window.TREADY = true;
+</script>
