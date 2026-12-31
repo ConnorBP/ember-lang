@@ -9,7 +9,7 @@ using namespace ember::window;
 // The engine hash: the build puts the SHA-256 of the file, with these 32 bytes as 0xEE, in their place (stamp_hash.mjs). Defined here and nowhere else, so
 // that the mark stands exactly once in the file. Natively nobody stamps it: all 0xEE.
 #define E8 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE, 0xEE
-extern "C" {
+namespace {
 struct EwMark { char name[33]; uint8_t hash[32]; };
 __attribute__((used)) volatile const EwMark ew_mark = {EW_ENGINE_MARK, {E8, E8, E8, E8}};
 }
