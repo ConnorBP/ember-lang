@@ -28,7 +28,7 @@ global ob_bw: i64 = 8; global ob_way: i64 = 0; global ob_room: bool = false; glo
 
 fn ob_say(m: i64) { ob_msg = m; ob_msg_t = 300; }
 fn ob_pan_open() -> bool { return ob_pan > 0; }
-fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; ob_way = 0; ob_fx = 1 << 40; mh_r = 0; cw_reset(); }
+fn ob_new() { ob_vn = 0; ob_tk_v = 0 - 1; ob_filled = 0; ob_av = 0 - 1; ob_akx = 1 << 40; ob_board = false; ob_pan = 0; ob_ok = 0 - 1; ob_bt = 0; ob_ms = 0; ob_msg = 0; ob_msg_t = 0; ob_way = 0; ob_fx = 1 << 40; mh_r = 0; cw_reset(); for (let mut i: i64 = 0; i < OB_VMAX; i += 1) { cw_vk[i] = 0; } }
 
 // ---- the village table ----
 fn ob_vi(mx: i64, mz: i64) -> i64 {

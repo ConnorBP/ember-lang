@@ -104,6 +104,7 @@ fn tick() {
     if (op == 115) { let q: i64 = item_free(); g_it_id[q] = B_LOAM; g_it_n[q] = 7; g_it_x[q] = load(51) * 256 + 128; g_it_y[q] = load(52) * 256 + 20; g_it_z[q] = load(53) * 256 + 128; tracen(q); }
     if (op == 116) { let q: i64 = load(51); tracen(g_it_id[q]); tracen(g_it_n[q]); tracen(g_it_x[q] >> 8); tracen(g_it_y[q] >> 8); tracen(g_it_z[q] >> 8); }
     if (op == 117) { let n: i64 = thing_near(load(51), load(52), load(53), BT_KIND); if (n > 0) { thing_del(thing_nth(0)); } tracen(n); }
+    if (op == 118) { let i: i64 = ob_vi(load(51), load(52)); village_at(load(51), load(52)); tracen(cw_known(i) ? 1 : 0); tracen(cw_vx[i] == g_vp_x && cw_vz[i] == g_vp_z ? 1 : 0); }
     if (op == 112) { let mut b: i64 = 0 - 1; for (let mut i: i64 = 0; i < fw_n; i += 1) { if (cw_h[i] > 700) { b = i; } } if (b >= 0) { fw_st[b] = W_LOST; } tracen(b); }
     if (op == 113) { tracen(fw_by(load(51)) - fw_vy * 256); }
     if (op == 114) { ob_choose(load(51)); tracen(ob_drawing(ob_av, 1)); }
@@ -551,6 +552,10 @@ async function partCrew() {
   const calm = async (patch) => { const q = await awake({ patch }); q.ready(q.vx, q.vy, q.vz - 14); q.run(60); q.cmd(105, 0, 1); let n = 0, c2 = 0; for (let i = 0; i < 20; i++) { const u = q.cmd(111, 20); if (u[1]) c2++; n += u[0]; } return [n, c2]; };
   { const [n, w] = await calm(); check(n <= 24 && w >= 4, 'while one carries the load the others go on with what they do (' + n + ' starts and stops in 400 ticks)');
     const [m] = await calm([['long_crew.ember', 'if (!free && !cw_builds())', 'if (!todo && !cw_builds())']]); control(m > 60, 'called to order all the time they start and stop ' + m + ' times'); }
+  // ---- another world is begun: smoke and lights stand over its villages, not where those of the world before stood ----
+  { const worlds = async (patch) => { const q = await village({ patch }); const a = q.cmd(118, 0, 0); q.cmd(1, 7, 21); return [a, q.cmd(118, 0, 0)]; };
+    const [a, b] = await worlds(); check(a.join() === '1,1' && b.join() === '1,1', 'in the next world the smoke and the light stand over that world\'s village');
+    const [, c] = await worlds([['long_board.ember', '{ cw_vk[i] = 0; }', '{ }']]); control(c[1] === 0, 'kept from the world before they stand in the wrong place'); }
   // ---- controls: each breaks one line of the game ----
   const broken = async (patch) => { const q = await awake({ patch }); q.ready(q.vx, q.vy, q.vz - 14); q.run(60); return q; };
   { const q = await broken([['long_crew.ember', 'fn cw_job(i: i64) -> bool {', 'fn cw_job(i: i64) -> bool { if (true) { return false; }']]); const k = carry(q, 0, 1, 1200); control(k.seen === 0, 'when no Wick takes a load up, nobody is seen carrying one'); }
