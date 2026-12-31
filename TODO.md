@@ -1934,7 +1934,7 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] The river does not drift along its bed: every water's waves run the same way. (Investigated 2026-12-31: Long Land carved rivers are flat symmetric `B_WATER` with no orientation in worldgen or `vox_run`; dynamic `B_RUN` brooks already scroll downstream via `gl_streak`. Needs a continuous flow-vector field in worldgen/shader.)
 - [ ] Rings where something happens: rain, a thing that falls in, the wake of a boat.
 - [ ] The near bank is not mirrored in the water (tried in a draft; it reads the world four times more where the ground is not seen).
-- [ ] The path of the sun lies on the water also where a hill hides the sun.
+- [x] The path of the sun lies on the water also where a hill hides the sun. (Gated water sun ribbon with existing `vox_sunlit`/`far_seen` shadow lookup in `console/carts/cairnlight/gpu.ember`: dusk hill `726 -> 0` light px, afternoon hill `442 -> 40`, open sea/moon diff `0`; covered by `cairnlight_sun_hill_test.cjs`.)
 
 ## Caves, Light Doors and Small Places (2026-12-29)
 
