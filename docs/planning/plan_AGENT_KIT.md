@@ -30,7 +30,14 @@ Source: `ai-skills/ember-language`, `ai-skills/ember-console` (kept as they are,
 ### Plugin
 `plugins/ember-pocket/` as a Claude Code plugin (skills and MCP) with a marketplace file in this repository; Antigravity's CLI can import a Claude Code plugin (`agy plugin install`). Exact formats: see the section "Facts about both agents" below.
 ### Safety
-Games run in the WebAssembly sandbox. The MCP server reads and writes only below the project folder (resolve links, refuse `..` and absolute paths outside). No login, no key, no telemetry; publishing stays with the person in the browser. The kit prints what it fetches from where.
+Games run in the WebAssembly sandbox. The kit (MCP server and command line) reads and writes only below the project folder (every file of a game is checked by itself; links resolved; `..`, absolute paths outside and the Windows forms refused). No login, no key, no telemetry; publishing stays with the person in the browser. The kit prints what it fetches from where.
+
+After the review (31 December 2026):
+- **Tests run in a locked process.** They are JavaScript an agent wrote; whoever allows `mcp__ember__*` would otherwise allow any program. `--permission` (Node 22.13 and later; `--experimental-permission` in 20): reads the tests' folder, the kit and its cache, writes `.ember-kit/out/tests`, no programs, no workers, empty environment, a time limit. The process measures its lock before anything of the agent's runs, and nothing runs when it has a hole. Found by trying (22.16, 22.24): the permission model leaves open the network (Node 25 locks it), signals, `node:sqlite` on any file (switched off), and links inside an allowed folder (searched for first). Node 18: no lock, and the report says `limits: NONE`.
+- **The site is the person's choice.** The engine is program code. A site named in a project's files is never used; `--site`/`EMBER_SITE` for another site on the internet is asked about once, at a terminal, and kept in the cache folder; an agent's shell has no terminal and is refused. Addresses of this machine are taken as they are.
+- **What the fingerprints are worth**: list and files come from the same site: they catch damage and mixed versions, not a changed site. The page and the kit say so.
+- **Not recommended any more**: allowing `Bash(node ember-kit.mjs *)`. The file lies in the project, where an agent can change it.
+- Files are fetched as `name?v=<sha>`: the host keeps `.js` files for four hours under their plain address, so after a deploy the new list would have met the old engine.
 
 ## Phase 2 (after it)
 `node ember-kit.mjs live`: serves the page from the cache on 127.0.0.1 with the project's game, which swaps itself, state kept, at every save: the person plays while the agent builds. (Not a socket from the public page to the person's computer: Chrome asks for permission for that since 2026.) A panel "Your agent" in the web app. Sound as WAV. Touch, a second pad.
@@ -48,7 +55,7 @@ Read on 31 December 2026 from code.claude.com/docs and from the documentation sh
 - Skills: `.claude/skills/<name>/SKILL.md`; description (first 1,536 characters count, key use first); under 500 lines, more in files beside it.
 - MCP results: PNG images are shown to the model; text over 25,000 tokens or 50,000 characters goes to a file: keep results short. Server `instructions` are cut at 4,096 characters and are loaded at the start (tools may load later by search): say in the first words what the server is for. Tool descriptions: search words first.
 - A stdio server must start within 30 s; idle limit 30 minutes.
-- Permissions: {"permissions":{"allow":["mcp__ember__*","Bash(node ember-kit.mjs *)"]}} (offer it, never write it without saying so).
+- Permissions: {"permissions":{"allow":["mcp__ember__*"]}} (offer it, never write it; not the Bash form, see Safety).
 ### Antigravity (CLI and IDE)
 - Workspace folder `.agents/`: skills in `.agents/skills/<name>/SKILL.md` (same format), rules in `AGENTS.md` / `GEMINI.md`. 
 - MCP: global `~/.gemini/config/mcp_config.json`; workspace `.agents/mcp_config.json` (the website's docs name it; the docs shipped with the CLI name only the global file and `plugins/<name>/mcp_config.json`: TEST which one the installed version reads; a workspace plugin `.agents/plugins/ember-pocket/{plugin.json,mcp_config.json,skills/}` is the documented fallback). Format {"mcpServers":{"ember":{"command":"node","args":[...],"env":{}}}}. No variables documented: use an absolute path written by `init`.

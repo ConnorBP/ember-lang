@@ -37,7 +37,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(/<a href="agent\/">Make games with your own AI agent<\/a>/.test(START_PAGE.toString()), 'the start page links to the agent page');
   const agentPage = fs.readFileSync(path.join(SITE_DIR, 'agent', 'index.html'), 'utf8');
   check(!/[^\x09\x0a\x20-\x7e]/.test(agentPage) && !/[^\x09\x0a\x20-\x7e]/.test(KIT_TEXT) && !/[^\x09\x0a\x20-\x7e]/.test(fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-game-maker', 'SKILL.md'), 'utf8')), 'the page, the kit and the new skill are ASCII only');
-  const refs = [...agentPage.matchAll(/(?:src|href)="([^"#]+)"/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
+  const refs = [...agentPage.matchAll(/(?:src|href)="([^"#]+)["#]/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
   const missingRefs = refs.filter((r) => !fs.existsSync(path.join(SITE_DIR, 'agent', r.replace(/\?.*$/, ''))) && !fs.existsSync(path.join(SITE_DIR, 'agent', r, 'index.html')));
   check(refs.length >= 4 && missingRefs.length === 0, 'the agent page refers only to files of the site (' + refs.length + ' references; missing: ' + missingRefs.join(', ') + ')');
   check(!/<script src=|https?:\/\/(?!ember\.segfault\.site|nodejs\.org|github\.com)/.test(agentPage), 'the agent page loads no outside script or style, and links only to nodejs.org and the repository besides the site');
@@ -183,6 +183,18 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(path.isAbsolute(agj.mcpServers.ember.args[0]) && agj.mcpServers.ember.args[0] === path.join(P, 'ember-kit.mjs'), 'init: the Antigravity settings carry an absolute path (it documents no variables)');
   check(fs.readFileSync(path.join(P, 'CLAUDE.md'), 'utf8').trim() === '@AGENTS.md', 'init: CLAUDE.md points to AGENTS.md');
   check(sha(fs.readFileSync(path.join(P, '.claude', 'skills', 'ember-game-maker', 'SKILL.md'))) === manifest.files['agent/skills/ember-game-maker/SKILL.md'].sha256, 'init: the skill written is the one the site serves');
+  {
+    const frag = (/href="\.\.\/(#share=[^"]+)"/.exec(agentPage) || [])[1] || '';
+    const dec = require(path.join(SITE_DIR, 'cart_share.js')).decodeHash(frag);
+    check(dec.ok && dec.project.files['main.ember'] === fs.readFileSync(path.join(P, 'game', 'main.ember'), 'utf8'), 'the page\'s "Play it here" is the very game init writes (make the link again with "link game" when the starter game changes)');
+    const oo = await run(path.join(P, 'ember-kit.mjs'), ['play', 'game', '--offline', '--ticks', '5'], baseOpts(P));
+    const c2 = fresh('cache'), P2 = fresh('project');
+    await run(KIT, ['init'], { cwd: P2, cache: c2, site: SITE });
+    const mark = live.log.length;
+    const off = [];
+    for (const a of [['check', 'game'], ['play', 'game', '--ticks', '5'], ['test'], ['soak', 'game', '--runs', '1', '--ticks', '60'], ['docs', 'beep'], ['link', 'game']]) { const r = await run(path.join(P2, 'ember-kit.mjs'), [...a, '--offline'], { cwd: P2, cache: c2, site: SITE }); if (r.code !== 0) off.push(a[0] + ' ' + r.code + ' ' + r.err.slice(0, 90)); }
+    check(oo.code === 0 && off.length === 0 && live.log.length === mark, 'after init everything works without a network: check, play, test, soak, docs, link (' + (off.join(' | ') || 'no request to the site') + ')');
+  }
   const snapshot = () => Object.fromEntries(expectFiles.map((f) => [f, sha(fs.readFileSync(path.join(P, f)))]));
   const before = snapshot();
   const i2 = await run(path.join(P, 'ember-kit.mjs'), ['init'], baseOpts(P));

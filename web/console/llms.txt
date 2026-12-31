@@ -4,7 +4,7 @@
 
 ## Make games with an agent
 
-- [Agent kit page](https://ember.segfault.site/agent/): what it is and the one command that sets a project up. Needs Node 18 or newer.
+- [Agent kit page](https://ember.segfault.site/agent/): what it is and the one command that sets a project up. Needs Node 18 or newer (22.13 or newer also locks in the tests an agent writes).
 - [ember-kit.mjs](https://ember.segfault.site/agent/ember-kit.mjs): the whole kit in one file. Commands: init, check, play, test, soak, docs, link, update, version, mcp. `node ember-kit.mjs help` lists them. `node ember-kit.mjs mcp` is an MCP server on stdio with the tools ember_check, ember_play, ember_test, ember_soak, ember_docs, ember_link.
 - [Kit manifest](https://ember.segfault.site/agent/manifest.json): every file the kit may download, with its length and SHA-256.
 
