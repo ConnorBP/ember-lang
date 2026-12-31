@@ -3069,15 +3069,18 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 #endif
     } catch (InterpTrap& t) {
         if (trap_pc) {
-            const BcSrc& s = bc.src_map[size_t(trap_pc - code)];
-            if (s.instr != kSrcTerm) {
-                const ThinInstr& orig = thf.blocks[s.block].instrs[s.instr];
-                if (t.loc.line == 0) {
-                    t.loc = orig.loc;
-                    if (t.loc.line != 0) t.fn = &thf;
-                } else if (t.fn && ic.ctx.debug_trap_locs) {
-                    if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(orig.loc, &thf);
-                    else t.callers_truncated = true;
+            const auto trap_off = std::distance(code, trap_pc);
+            if (trap_off >= 0 && static_cast<size_t>(trap_off) < bc.src_map.size()) {
+                const BcSrc& s = bc.src_map[static_cast<size_t>(trap_off)];
+                if (s.instr != kSrcTerm) {
+                    const ThinInstr& orig = thf.blocks[s.block].instrs[s.instr];
+                    if (t.loc.line == 0) {
+                        t.loc = orig.loc;
+                        if (t.loc.line != 0) t.fn = &thf;
+                    } else if (t.fn && ic.ctx.debug_trap_locs) {
+                        if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(orig.loc, &thf);
+                        else t.callers_truncated = true;
+                    }
                 }
             }
         }
