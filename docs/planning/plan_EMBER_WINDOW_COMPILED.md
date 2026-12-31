@@ -234,3 +234,7 @@ After each step: `window/tests/wasm/run.mjs`, `compiled/run.mjs`, `host/run.mjs`
 - **Bundlers** that run `wasm-opt` or strip custom sections make the same refusal. The README could name the switches once somebody meets one.
 - The JavaScript engine's stack was measured in V8 of Node 20 and 22. For Firefox and Safari the bound is an assumption (step 7).
 - Checking runs is now so cheap that the *requests* cost more than the runs: limits on how often one address may ask matter more than `workRun`.
+
+## 11. Builder's progress (2026-12-31)
+
+Steps 2, 3, 4 and 5 of section 9 are done; `compiled/run.mjs` has 114 checks (parts `server` and `sample` are new). A native without memory runs in Node, workerd and Chromium through `tests/compiled/memory.mjs` (control: `host_exception_traps`). The sample's page takes `sample/game.wasm` (`serve.mjs` makes it) and says whether it played compiled; tested with a right and a stale module. The example server is tested with a game.wasm, and a stale one is an exception of the server (control: a server that turns it into `refused`). `fuzz-nightly.yml` has the job `fuzz-window-compiled` (3000 random programs, the day as the seed); the corpus sweep has a control with one number changed. Still open: steps 1 (second reviewer), 6, 7, 8.
