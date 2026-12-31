@@ -1708,7 +1708,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] Core and language: H1, M1 to M5, the launchers' settings file (H12) and the small points of these parts; H2 was not confirmed. Also: a depth limit for shader expressions while a game loads, the folder of saved shader programs, the memory of value numbering in very large functions.
 - [x] Web page, saves, market, workflows, packaging: H10, H11, H13, M14 to M19, M21 in part. A big save survives a lost connection to the browser's store, and an older copy never takes the place of a newer one.
 - [x] Sound and music: H3 to H9, M6 to M13. (repaired 2026-12-28, each with a test that fails without it; no shipped tune changes, 28 games compared bit for bit)
-- [ ] M20 (`pocket_sdl.cpp` cleanup on `parse_pointer_script()` error and clearing all 8 keyboard analog-axis flags on `FOCUS_LOST` are already fixed on master at lines 910-911 and 1744-1746; only documenting `inline_samples` bypassing `ScopedContextGuard` in `examples/filter_plugin/aot/ember_aot.cpp:241` remains), the rest of M21 (the arm64 job without the console, traps of helper scripts).
+- [ ] M20 (done: `pocket_sdl.cpp` cleanup on `parse_pointer_script()` error and clearing all 8 keyboard analog-axis flags on `FOCUS_LOST` at lines 910-911 and 1744-1746; `inline_samples` bypassing `ScopedContextGuard` documented at `examples/filter_plugin/aot/ember_aot.cpp:241-244`), the rest of M21 (the arm64 job without the console, traps of helper scripts).
 - [x] A save slot that is newer than what the game loaded stays NOT SAVED until the page is loaded again: tell the player. (Done in #211: `storeLine('newer')` fires once per cart load in `web/console/app.js`, tested in `console/tests/blob_idb_test.cjs`.)
 - [x] The market's check for flashing pictures is still a regular expression (bounded now); a linear scan would be cheaper. The page's publish form should refuse the names the server refuses. (Done in #210/#211: linear-time `hasStrobeClsPattern` in both `tools/market/ai_reviewer.cjs` and `functions/api/v1/[[route]].js`, reserved author check in `web/console/auth_publish_ui.js`.)
 - [ ] The saved shader programs on cards without owners and modes: look at an ArkOS handheld whether the second start finds them.
@@ -1764,7 +1764,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 ## The Shaders' Run Time Limit Saw the Wrong Seconds (2026-12-28)
 
 - [x] The first start after an update drew every second picture only: the limit took the driver's 4 to 7 seconds of building for one slow picture. It sees the chip's time alone now, natively and on the page, and comes back to every picture (`shader_pace_test`, `shader_gl_test`, `web_shader_pace_page`).
-- [ ] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is. (2026-12-31: verified `pocket_perf.hpp` already emits `skipped=%d` on every `PERF` line with `pocket_perf_test.cpp` coverage; no in-repo script parses `PERF` lines.)
+- [x] Every bench reads `skipped=` of the PERF lines beside `frames=`: a run that repeats pictures looks faster than it is. (2026-12-31: verified `pocket_perf.hpp` already emits `skipped=%d` on every `PERF` line with `pocket_perf_test.cpp` coverage; no in-repo script parses `PERF` lines.)
 
 ## Water and Slag That Run (2026-12-28)
 
