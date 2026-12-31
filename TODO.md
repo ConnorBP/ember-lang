@@ -1957,11 +1957,17 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 
 ## Agent kit, phase 1 follow-ups (2026-12)
 
+Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, "After the review").
+
 - [ ] Antigravity: run the trial written down in `docs/planning/plan_AGENT_KIT.md` (which of the two MCP settings files it reads; remove the other from `init`).
-- [ ] Publish: the kit, skills and manifest are in staging only; check the live site serves `/agent/` and `/agent/manifest.json` after the next deploy, and that `ember.segfault.site/llms.txt` is the new text.
+- [ ] Publish: the kit, skills and manifest are in staging only; check the live site serves `/agent/` and `/agent/manifest.json` after the next deploy, that `ember.segfault.site/llms.txt` is the new text, and that a file asked for as `name?v=<sha>` comes fresh from the host right after a deploy.
 - [ ] Plugin: `/plugin marketplace add` and `/plugin install ember-pocket@ember-lang` were not run against a pushed branch; run them once merged.
-- [ ] `--saves DIR` writes its own save-slot file format; it does not reuse the page's `EP.Saves`. Region saves (`region_store`) are not supported by the kit.
-- [ ] The kit runs the engine, so a game that needs the native JIT (Cairnlight-size) is not covered: it runs in the interpreter, with the browser's costs. Say so in the cost line for big games, or add a handheld-JIT mode.
-- [ ] Trial with a weaker prompt (no skill loaded) and with a 7-file game; one real trial per door was run (haiku), not a series.
+- [ ] Node versions: only 22.16 and 22.24 were tried. Try 18 (no lock: does the report say so?), 20 (`--experimental-permission`: does the locked process start?), 24, and 25 (its lock for the network: the report should then say "the network is locked too"). Windows and macOS were read through, not run.
+- [ ] The network of a test process is open before Node 25. A closed door would need the system's own means (a network namespace on Linux, sandbox-exec on a Mac).
+- [ ] A test process that loops for ever while the kit itself is killed hard (SIGKILL) goes on running: it can only be stopped from outside.
+- [ ] `get('boats[2].x')`: fields of structs cannot be read (`ec_watch` knows numbers, array elements, lists and maps); the message says what to do instead. Teaching `ec_watch` needs both web modules built anew.
+- [ ] `--saves DIR` writes its own save-slot file format; it does not reuse the page's `EP.Saves`. Region saves (`region_store`) are not supported by the kit: a grown world starts afresh in every run.
+- [ ] A game that asks `gpu()` is shown as it draws without a graphics chip (the kit says so). Pictures of the graphics chip's side would need a browser.
+- [ ] Soak plays with the buttons only, never with the sticks.
+- [ ] Trial with a weaker prompt (no skill loaded) and with a game of seven files; four trials so far (haiku), not a series.
 - [ ] Phase 2: the agent hands back a share link only; publishing a cart to the market from the kit is not done.
-- [ ] ctest `console_agent_kit` and the page check line were added but the page-check script was not run here.

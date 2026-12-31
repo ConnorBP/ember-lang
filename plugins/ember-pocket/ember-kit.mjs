@@ -1091,7 +1091,11 @@ export function expect(value) {
       toBeLessThan: (x) => check(value < x, 'to be less than ' + show(x)),
       toBeAtLeast: (x) => check(value >= x, 'to be at least ' + show(x)),
       toBeAtMost: (x) => check(value <= x, 'to be at most ' + show(x)),
+      toBeGreaterThanOrEqual: (x) => check(value >= x, 'to be at least ' + show(x)),
+      toBeLessThanOrEqual: (x) => check(value <= x, 'to be at most ' + show(x)),
       toBeTruthy: () => check(!!value, 'to be true'),
+      toBeFalsy: () => check(!value, 'to be false'),
+      toBeNull: () => check(value === null, 'to be null'),
       toContain: (x) => check(value != null && (typeof value === 'string' ? value.includes(x) : Array.isArray(value) ? value.some((v) => same(v, x)) : false), 'to contain ' + show(x)),
     };
   };
@@ -1112,6 +1116,7 @@ export class TestGame {
   }
   /** Hold buttons for n ticks: hold('right+a', 30). Without n the first argument is a whole key script: hold('right 30, a 2'). */
   hold(keys, n) {
+    if (n !== undefined && /[\d,(]/.test(String(keys))) throw new KitError('hold("' + tame(keys, 60) + '", ' + tame(n, 20) + '): a whole key script stands alone, hold("right 30, a 2"); with a number only buttons are named, hold("right+a", 30).');
     const text = n === undefined ? String(keys) : (Array.isArray(keys) ? keys.join('+') : String(keys)) + ' ' + n;
     this.alive();
     for (const f of keyFrames(parseKeys(text))) { if (!this.g.step(f.mask, f.axes)) break; }   // a fault stops it; look at game.fault
@@ -1466,33 +1471,36 @@ export async function cmdDocs(env, a) {
     lines.push('  and ' + editor.NATIVES.length + ' natives (cls, rect, spr, btn, ...): docs "native name"');
     return { ok: true, code: 0, text: lines.join('\n'), data: { pages: D.pages.map((p) => p.path) } };
   }
-  const hits = [];
-  for (const n of editor.NATIVES) {
-    const hay = (n[0] + ' ' + n[1] + ' ' + n[2]).toLowerCase();
-    let score = 0;
-    for (const w of words) { if (n[0].toLowerCase() === w) score += 20; else if (n[0].toLowerCase().includes(w)) score += 6; else if (hay.includes(w)) score += 2; else { score = 0; break; } }
-    if (score) hits.push({ score: score + 3, text: n[1] + '  -  ' + n[2], where: 'native' });
-  }
+  // every word must be in a hit; when no place has them all, the places with the most of them
+  const chunks = [];
   for (const p of D.pages) {
-    let heading = p.title || p.label;
-    const chunks = [];
-    let cur = [];
+    let heading = p.title || p.label, cur = [];
+    const close = () => { if (cur.length) chunks.push({ where: p.path, heading, text: cur.join('\n') }); cur = []; };
     for (const line of p.text.split('\n')) {
       const h = /^#{1,4}\s+(.*)$/.exec(line);
-      if (h) { if (cur.length) chunks.push({ heading, text: cur.join('\n') }); heading = h[1]; cur = []; } else cur.push(line);
+      if (h) { close(); heading = h[1]; } else cur.push(line);
     }
-    if (cur.length) chunks.push({ heading, text: cur.join('\n') });
-    for (const c of chunks) {
-      const low = (c.heading + '\n' + c.text).toLowerCase();
-      let score = 0;
-      for (const w of words) { const n = low.split(w).length - 1; if (!n) { score = 0; break; } score += Math.min(n, 5) + (c.heading.toLowerCase().includes(w) ? 6 : 0); }
-      if (score) hits.push({ score, text: '[' + p.path + '] ' + c.heading + '\n' + c.text.split('\n').filter((l) => l.trim()).slice(0, 8).join('\n').slice(0, 900), where: p.path });
-    }
+    close();
   }
+  const search = (need) => {
+    const hits = [];
+    const add = (points, text, where) => { const got = points.filter((x) => x > 0); if (got.length >= need) hits.push({ score: got.reduce((a, b) => a + b, 0) + (got.length - need) * 30, text, where }); };
+    for (const n of editor.NATIVES) {
+      const name = n[0].toLowerCase(), hay = (n[0] + ' ' + n[1] + ' ' + n[2]).toLowerCase();
+      add(words.map((w) => (name === w ? 21 : name.includes(w) ? 7 : hay.includes(w) ? 3 : 0)), n[1] + '  -  ' + n[2], 'native');
+    }
+    for (const c of chunks) {
+      const low = (c.heading + '\n' + c.text).toLowerCase(), head = c.heading.toLowerCase();
+      add(words.map((w) => { const n = low.split(w).length - 1; return n ? Math.min(n, 5) + (head.includes(w) ? 6 : 0) : 0; }), '[' + c.where + '] ' + c.heading + '\n' + c.text.split('\n').filter((l) => l.trim()).slice(0, 8).join('\n').slice(0, 900), c.where);
+    }
+    return hits;
+  };
+  let hits = search(words.length), partly = false;
+  if (!hits.length && words.length > 1) { hits = search(Math.max(1, Math.ceil(words.length / 2))); if (!hits.length) hits = search(1); partly = hits.length > 0; }
   hits.sort((x, y) => y.score - x.score);
   const top = hits.slice(0, Number(a.max) || 5);
   if (!top.length) return { ok: true, code: 0, text: 'docs: nothing found for "' + words.join(' ') + '". Try one word, or docs --list.', data: { hits: [] } };
-  return { ok: true, code: 0, text: 'docs: ' + plural(hits.length, 'hit') + ' for "' + words.join(' ') + '" (best ' + top.length + ')\n\n' + top.map((h) => h.text).join('\n\n'), data: { hits: top } };
+  return { ok: true, code: 0, text: 'docs: ' + plural(hits.length, 'hit') + ' for "' + words.join(' ') + '"' + (partly ? ', none with every word' : '') + ' (best ' + top.length + ')\n\n' + top.map((h) => h.text).join('\n\n'), data: { hits: top } };
 }
 
 // ---- link ----

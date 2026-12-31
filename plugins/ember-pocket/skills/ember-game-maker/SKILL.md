@@ -137,7 +137,7 @@ export const tests = {
 };
 ```
 
-The game object: `hold(keys, n)`, `press(key)`, `wait(n)`, `get('name')` (a number, a bool as 1 or 0, `get('arr[3]')`, a list gives `{len, items}`), `pixel(x, y)`, `shot(name)`, `log()` (trace lines), `cost()` (`peakPct` is the share of the tick budget), `until(fn, maxTicks)` (tick until `fn(game)` is true), `saves` (the 64 slots), `restart({ keepSaves: true })`, `tick`, `fault` (null or `{message, file, line}`). `expect(v)` has `toBe`, `toEqual`, `toBeGreaterThan`, `toBeLessThan`, `toBeAtLeast`, `toBeAtMost`, `toBeTruthy`, `toContain`, and `.not`. A fault that no test asked about fails the test. Test names are plain sentences saying what the game promises.
+The game object: `hold(keys, n)`, `press(key)`, `wait(n)`, `get('name')` (a number, a bool as 1 or 0, `get('arr[3]')`, a list gives `{len, items}`), `pixel(x, y)`, `shot(name)`, `log()` (trace lines), `cost()` (`peakPct` is the share of the tick budget), `until(fn, maxTicks)` (tick until `fn(game)` is true), `saves` (the 64 slots), `restart({ keepSaves: true })`, `tick`, `fault` (null or `{message, file, line}`). `expect(v)` has `toBe`, `toEqual`, `toBeGreaterThan`, `toBeLessThan`, `toBeAtLeast`, `toBeAtMost` (also as `toBeGreaterThanOrEqual`, `toBeLessThanOrEqual`), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toContain`, and `.not`. A fault that no test asked about fails the test. Test names are plain sentences saying what the game promises.
 
 `get('name')` reads a global by the name it has in the game. Only `global`s can be read, not locals.
 

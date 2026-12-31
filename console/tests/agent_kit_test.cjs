@@ -271,6 +271,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(d1.code === 0 && /light/i.test(d1.out) && d1.out.length < 6000, 'docs: words from the guide find a few short hits');
   const d2 = await run(KIT, ['docs', 'qqzzxxnothing'], baseOpts(P));
   check(d2.code === 0 && /nothing found/.test(d2.out), 'docs: nothing found says so');
+  const d3 = await run(KIT, ['docs', 'draw', 'a', 'sprite', 'qqzzxx'], baseOpts(P));
+  check(d3.code === 0 && /none with every word/.test(d3.out) && /sprite/i.test(d3.out), 'docs: when no place has all the words, the places with most of them are given, and it says so');
   const l0 = await run(KIT, ['link', 'game'], baseOpts(P));
   const url = (l0.out.trim().split('\n').find((l) => l.startsWith('http')) || '');
   check(/This link opens on http:\/\/127\.0\.0\.1:\d+\/ /.test(l0.out), 'link: from a site that is not the public one, it says which site the link opens on');
@@ -346,7 +348,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
     write(path.join(d, 'game', 'main.ember'), LAMP);
     write(path.join(d, 'tests', 'a.test.mjs'), `export const tests = { 'a walk': async (game, expect) => { game.hold('right 50, a 2, left 20'); console.log(game.get('lx'), game.get('px'), game.cost().peak); expect(game.get('px')).toBe(5); } };`);
     const t1 = await run(KIT, ['test'], baseOpts(d)), t2 = await run(KIT, ['test'], baseOpts(d));
-    const s3 = await run(KIT, ['soak', 'lamp.ember', '--runs', '2000', '--ticks', '20000', '--seconds', '2'], baseOpts(G)), sm = await run(KIT, ['soak', 'lamp.ember', '--runs', '1', '--ticks', '300000', '--seconds', '1'], baseOpts(G));
+    const s3 = await run(KIT, ['soak', 'lamp.ember', '--runs', '2000', '--ticks', '20000', '--seconds', '2'], baseOpts(G)), sm = (write(path.join(G, 'heavy.ember'), 'global n: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { for (i in 0..120000) { n += i & 3; } cls(n & 7); }\n'), await run(KIT, ['soak', 'heavy.ember', '--runs', '1', '--ticks', '300000', '--seconds', '1'], baseOpts(G)));
     check(/stopped after 2 seconds: \d+ of 2000 runs were played/.test(s3.out) && s3.code === 0 && sm.code === 1 && /nothing can be said yet/.test(sm.out), 'soak: ends after its seconds, tells how many runs it played, and with none played does not call the game good');
     check(s1.code === 0 && strip(s1) === strip(s2) && t1.code === 1 && /\| \d+ \d+ \d+/.test(t1.out) && t1.out === t2.out, 'determinism: soak and test say the same twice, word for word (soak: but for its seconds)');
   }
