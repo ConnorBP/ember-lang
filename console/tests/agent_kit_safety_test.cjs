@@ -84,6 +84,20 @@ export const tests = { 'tries': async () => { const open = []; for (const [k, f]
     const inner = await run(KIT, ['--ember-test-process'], at(scratch));
     check(inner.code === 2 && /inner command/.test(inner.err), 'the inner command that runs tests refuses to be started by hand (exit 2)');
   }
+  if (hasLock) {
+    // the names of the folders must not matter: a project and a cache that begin with the same letters (Node 22.16 then answers "all files" to a question without a path)
+    const twins = async (kit) => {
+      const base = fresh('twins'), d = path.join(base, 'trial'), c = path.join(base, 'trialcache');
+      write(path.join(d, 'game', 'main.ember'), LAMP);
+      write(path.join(d, 'tests', 'first.test.mjs'), `export const tests = { 'x': async (game, expect) => { expect(game.get('px')).toBe(76); } };`);
+      fs.mkdirSync(c);
+      fs.copyFileSync(kit, path.join(d, 'ember-kit.mjs'));
+      return run(path.join(d, 'ember-kit.mjs'), ['test'], { cwd: d, cache: c, site: SITE });
+    };
+    const w = await twins(KIT), wm = await twins(mutant2('bare', [['process.permission.has(what, process.execPath);', 'process.permission.has(what);']]));
+    check(w.code === 0 && /1 test passed/.test(w.out), 'lock: a project "trial" beside a cache "trialcache": the tests run');
+    if (process.version === 'v22.16.0') check(wm.code === 3, 'control: asked without a path, this Node says everything is open and no test would run');
+  }
   async function linked(kit, where) {
     const base = fresh('linked'), d = path.join(base, 'proj');
     write(path.join(base, 'outside', 'secret.txt'), 'TOPSECRET');
@@ -133,7 +147,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
   console.log('-- paths');
   async function partLink(kit) {
     const base = fresh('partlink'), d = path.join(base, 'proj');
-    write(path.join(base, 'outside', 'secret.txt'), 'TOPSECRET = 1;\n');
+    write(path.join(base, 'outside', 'secret.txt'), '// TOPSECRET\n');   // (it compiles, so that nothing but the check stands between it and the link)
     write(path.join(d, 'game', 'main.ember'), 'import "parts.ember";\n' + LAMP);
     fs.symlinkSync(path.join(base, 'outside', 'secret.txt'), path.join(d, 'game', 'parts.ember'));
     const s = mcpSession(kit, at(d));

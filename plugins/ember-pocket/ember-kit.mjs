@@ -1276,7 +1276,7 @@ export async function cmdTest(env, a) {
     child.on('close', () => { clearTimeout(timer); process.removeListener('exit', last); resolve(); });
   });
   if (!locks || (flags && !locks.files)) {
-    throw new KitError('The locked process for the tests did not start on Node ' + process.version + ', so no test was run (they are never run unlocked on a Node that has the lock). ' + (locks ? 'The lock was not complete.' : tame(noise.trim() || 'It ended without a word.', 400)) + ' Node 22.13 or newer is known to work.', 3);
+    throw new KitError('The locked process for the tests did not start on Node ' + process.version + ', so no test was run (they are never run unlocked on a Node that has the lock). ' + (locks ? 'The lock was not complete. This is not a fault of your game or your tests: tell the person.' : tame(noise.trim() || 'It ended without a word.', 400)) + ' Node 22.13 or newer is known to work.', 3);
   }
   if (late) results.push({ file: running ? running.file : '-', name: running ? running.name : '(loading)', ok: false, message: 'stopped after ' + seconds + ' seconds (an endless loop? --seconds N gives more time); tests after it did not run', ticks: 0 });
   else if (!ended) results.push({ file: running ? running.file : '-', name: running ? running.name : '(the test process)', ok: false, message: 'the test process ended early: ' + tame(noise.trim() || 'no message', 400), ticks: 0 });
@@ -1301,10 +1301,11 @@ async function testProcess() {
   const flags = lockFlags();
   if (!send || (flags && !process.permission)) throw new KitError('This is an inner command of "test"; run: node ember-kit.mjs test');
   const refused = (fn) => { try { fn(); return false; } catch (e) { return !!e && e.code === 'ERR_ACCESS_DENIED'; } };
-  const has = (what) => process.permission.has(what);
+  // asked with a path that is never allowed: without one, 22.16 can answer yes although nothing is open (it depends on the names of the allowed folders)
+  const has = (what) => process.permission.has(what, process.execPath);
   const sqlite = () => { try { return !!process.getBuiltinModule('node:sqlite'); } catch { return false; } };
   const locks = {
-    files: !!process.permission && !has('fs.read') && !has('fs.write') && !has('child') && !has('worker') && refused(() => fs.closeSync(fs.openSync(process.execPath, 'r'))) && !sqlite(),
+    files: !!process.permission && !has('fs.read') && !has('fs.write') && !process.permission.has('child') && !process.permission.has('worker') && refused(() => fs.closeSync(fs.openSync(process.execPath, 'r'))) && !sqlite(),
     network: await new Promise((resolve) => {   // port 9 of this machine: refused by the lock, or by nobody listening there
       try { const s = net.connect(9, '127.0.0.1'); s.on('error', (e) => resolve(e.code === 'ERR_ACCESS_DENIED')); s.on('connect', () => { s.destroy(); resolve(false); }); } catch (e) { resolve(e.code === 'ERR_ACCESS_DENIED'); }
     }),
