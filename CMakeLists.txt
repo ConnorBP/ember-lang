@@ -3644,6 +3644,14 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(console_run PRIVATE ember_console_core ember_console_carts)
         target_include_directories(console_run PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tools)
 
+        if(TARGET x86tw_repair_test)
+            target_sources(x86tw_repair_test PRIVATE console/core/console_abi.cpp)
+            target_link_libraries(x86tw_repair_test PRIVATE ember_console_core ember_console_carts)
+            target_compile_definitions(x86tw_repair_test PRIVATE
+                EMBER_HAVE_CONSOLE_NATIVES=1
+                EMBER_CONSOLE_CARTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/console/carts")
+        endif()
+
         # Hostile programs (plan_ARM_SPEED.md 4.3): the interpreter and the JIT levels on generated nasty programs, in one process.
         add_executable(hostile_run tests/hostile/hostile_run.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_link_libraries(hostile_run PRIVATE ember_console_core ember_console_carts)

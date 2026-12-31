@@ -83,6 +83,12 @@
 #include "../src/thin_ir.hpp"
 #include "../src/thin_lower.hpp"
 #include "../src/lifecycle.hpp"
+#ifdef EMBER_HAVE_CONSOLE_NATIVES
+#include "../console/core/console_internal.hpp"
+#include "../console/core/console_shader.hpp"
+#include "../console/core/console_land.hpp"
+#include "../src/list_store.hpp"
+#endif
 
 #if defined(__x86_64__) && defined(__linux__)
 #include <csignal>
@@ -610,18 +616,133 @@ int64_t tw_fake_ntok_div_i16(int64_t a, int64_t b) { return a - b + 17; }
 
 // ── GA-PERF-07 helpers: the static charge of a lowered function ────────────
 // What the ThinIR lowering charges at a function's entry (the BudgetCheck of
-// the entry block) and how many bytes its CopyBytes instructions move.
-struct FnCharge { std::string name; int64_t entry_units = 0; int64_t copy_bytes = 0; };
-static bool lowered_charges(const std::string& src, std::vector<FnCharge>& out) {
+// the entry block), how many bytes its CopyBytes instructions move in total,
+// and whether every individual BudgetCheck region (from immediately after one
+// BudgetCheck along CFG edges until any next BudgetCheck) charges at least
+// its reachable CopyBytes / 8.
+struct FnCharge {
+    std::string name;
+    int64_t entry_units = 0;
+    int64_t copy_bytes = 0;
+    int budget_regions = 0;
+    int64_t worst_region_units = 0;
+    int64_t worst_region_copy_bytes = 0;
+    bool region_undercharged = false;
+};
+static void check_budget_regions(const ThinFunction& tf, FnCharge& c) {
+    const size_t nb = tf.blocks.size();
+    std::unordered_map<uint32_t, size_t> id_to_idx;
+    id_to_idx.reserve(nb);
+    for (size_t i = 0; i < nb; ++i) id_to_idx[tf.blocks[i].id] = i;
+
+    std::vector<std::vector<size_t>> succ(nb), pred(nb);
+    std::vector<int64_t> block_copy_before_bc(nb, 0);
+    std::vector<uint8_t> block_has_bc(nb, 0);
+    for (size_t i = 0; i < nb; ++i) {
+        for (const auto& in : tf.blocks[i].instrs) {
+            if (in.op == ThinOp::BudgetCheck) { block_has_bc[i] = 1; continue; }
+            if (in.op == ThinOp::CopyBytes && !block_has_bc[i])
+                block_copy_before_bc[i] += in.meta.len;
+        }
+        auto add_edge = [&](uint32_t tid) {
+            auto it = id_to_idx.find(tid);
+            if (it == id_to_idx.end()) return;
+            succ[i].push_back(it->second);
+            pred[it->second].push_back(i);
+        };
+        const auto& term = tf.blocks[i].term;
+        if (term.kind == TermKind::Jmp) add_edge(term.target);
+        else if (term.kind == TermKind::Branch) { add_edge(term.target); add_edge(term.false_target); }
+    }
+
+    for (size_t bi = 0; bi < nb; ++bi) {
+        const auto& start_bb = tf.blocks[bi];
+        for (size_t ii = 0; ii < start_bb.instrs.size(); ++ii) {
+            if (start_bb.instrs[ii].op != ThinOp::BudgetCheck) continue;
+            const int64_t units = start_bb.instrs[ii].imm.i;
+            const bool is_entry = (bi == 0 && ii == 0);
+            int64_t after_bc_bytes = 0;
+            bool stopped = false;
+            for (size_t j = ii + 1; j < start_bb.instrs.size(); ++j) {
+                const auto& in = start_bb.instrs[j];
+                if (in.op == ThinOp::BudgetCheck) { stopped = true; break; }
+                if (in.op == ThinOp::CopyBytes) after_bc_bytes += in.meta.len;
+            }
+            // Forward reachability from immediately after (bi, ii), stopping at any BudgetCheck.
+            std::vector<uint8_t> fwd(nb, 0);
+            if (!stopped) {
+                std::vector<size_t> work;
+                for (size_t s : succ[bi]) if (!fwd[s]) { fwd[s] = 1; work.push_back(s); }
+                while (!work.empty()) {
+                    size_t k = work.back(); work.pop_back();
+                    if (block_has_bc[k]) continue;
+                    for (size_t s : succ[k]) if (!fwd[s]) { fwd[s] = 1; work.push_back(s); }
+                }
+            }
+            // For a loop-latch BudgetCheck, only count blocks that can loop back
+            // to this BudgetCheck without crossing another BudgetCheck (the exit
+            // path after the loop is already covered by the entry / outer check).
+            std::vector<uint8_t> bwd(nb, 0);
+            if (!is_entry) {
+                std::vector<size_t> work;
+                for (size_t p : pred[bi]) if (!bwd[p]) { bwd[p] = 1; work.push_back(p); }
+                while (!work.empty()) {
+                    size_t k = work.back(); work.pop_back();
+                    if (block_has_bc[k]) continue;
+                    for (size_t p : pred[k]) if (!bwd[p]) { bwd[p] = 1; work.push_back(p); }
+                }
+            }
+            int64_t region_bytes = after_bc_bytes;
+            if (!is_entry && fwd[bi]) region_bytes += block_copy_before_bc[bi];
+            for (size_t k = 0; k < nb; ++k) {
+                if (k == bi || !fwd[k]) continue;
+                if (!is_entry && !bwd[k]) continue;
+                region_bytes += block_copy_before_bc[k];
+            }
+            ++c.budget_regions;
+            if (units * 8 < region_bytes) {
+                if (!c.region_undercharged ||
+                    (region_bytes - units * 8) > (c.worst_region_copy_bytes - c.worst_region_units * 8)) {
+                    c.worst_region_units = units;
+                    c.worst_region_copy_bytes = region_bytes;
+                }
+                c.region_undercharged = true;
+            }
+        }
+    }
+}
+static bool lowered_charges(const std::string& src, std::vector<FnCharge>& out,
+                            bool is_console_cart = false) {
     auto lr = tokenize(src, "<x86tw_repair>");
     if (!lr.ok) return false;
     auto pr = parse(std::move(lr.toks));
     if (!pr.ok) return false;
     Program prog = std::move(pr.program);
+    NativeTable nt;
+#ifdef EMBER_HAVE_CONSOLE_NATIVES
+    if (is_console_cart) {
+        console::ShadePrep sprep;
+        std::vector<console::ShaderDiag> sd;
+        console::shader_prepare(prog, sprep, sd, src);
+        if (!sd.empty()) return false;
+        console::LandPrep lprep;
+        std::string lwhy; uint32_t ll = 0, lc = 0;
+        if (!console::land_prepare(prog, lprep, &lwhy, &ll, &lc)) return false;
+        console::build_native_table(nt.natives);
+        register_list_natives(nt.natives);
+        if (sprep.active) console::register_shader_natives(nt.natives);
+        if (lprep.active || lprep.far_active || lprep.wake_active) console::register_land_natives(nt.natives);
+        for (auto& [name, sig] : nt.natives) sig.weak = console::native_is_overridable(name);
+        for (const FuncDecl& fn : prog.funcs)
+            if (fn.ns.empty() && console::native_is_overridable(fn.name)) nt.natives.erase(fn.name);
+        prog.string_xor_key = 0;
+    }
+#else
+    (void)is_console_cart;
+#endif
     std::unordered_map<std::string, int> slots;
     int si = 0;
     for (auto& fn : prog.funcs) { slots[fn.name] = si; fn.slot = si++; }
-    NativeTable nt;
     auto layouts = build_struct_layouts(prog);
     auto sr = sema(prog, nt.natives, slots, 0, &nt.overloads, &layouts);
     if (!sr.ok) return false;
@@ -652,6 +773,7 @@ static bool lowered_charges(const std::string& src, std::vector<FnCharge>& out) 
         for (auto& b : tf.blocks)
             for (auto& in : b.instrs)
                 if (in.op == ThinOp::CopyBytes) c.copy_bytes += in.meta.len;
+        check_budget_regions(tf, c);
         out.push_back(c);
     }
     return true;
@@ -1018,15 +1140,14 @@ int main() {
 #ifdef EMBER_LANG_FIXTURES
     // ── [9d] GA-PERF-07 guard: the charge must stay at least the copy. For every
     // function of the language suite that compiles here, the units charged at
-    // its entry (the lowering's block cost of the whole body) are at least the
-    // bytes of its CopyBytes instructions divided by 8. This is what stops a
-    // loop that moves much memory for few units: a change that lets a copy go
-    // unmetered fails here. No function of the suite is an exception, before or
-    // after the place-base change (that change only lowers the charge of an
-    // access that copies nothing).
+    // its entry (the lowering's block cost of the whole body) AND in every
+    // individual BudgetCheck region (entry and loop latches) are at least the
+    // bytes of its reachable CopyBytes instructions divided by 8. This is what
+    // stops a loop or ternary that moves much memory for few units: a change
+    // that lets a copy go unmetered fails here.
     {
         std::vector<std::string> bad;
-        int files = 0, fns = 0, skipped = 0, with_global_aggregate = 0;
+        int files = 0, fns = 0, skipped = 0, with_global_aggregate = 0, regions = 0;
         std::vector<std::string> paths;
         for (auto& de : std::filesystem::directory_iterator(EMBER_LANG_FIXTURES)) {
             const std::string fn = de.path().filename().string();
@@ -1038,26 +1159,120 @@ int main() {
             paths.push_back(de.path().string());
         }
         std::sort(paths.begin(), paths.end());
+        auto record_charges = [&](const std::string& label, const std::vector<FnCharge>& cs) {
+            for (auto& c : cs) {
+                ++fns;
+                regions += c.budget_regions;
+                if (c.entry_units * 8 < c.copy_bytes)
+                    bad.push_back(label + ":" + c.name + " entry (units " + std::to_string(c.entry_units) +
+                                  ", copy bytes " + std::to_string(c.copy_bytes) + ")");
+                if (c.region_undercharged)
+                    bad.push_back(label + ":" + c.name + " region (units " + std::to_string(c.worst_region_units) +
+                                  ", copy bytes " + std::to_string(c.worst_region_copy_bytes) + ")");
+            }
+        };
         for (auto& path : paths) {
             std::vector<FnCharge> cs;
             const std::string text = slurp_file(path);
             if (!lowered_charges(text, cs)) { ++skipped; continue; }
             ++files;
             if (text.find("global ") != std::string::npos && text.find("[") != std::string::npos) ++with_global_aggregate;
-            const std::string base = std::filesystem::path(path).filename().string();
-            for (auto& c : cs) {
-                ++fns;
-                if (c.entry_units * 8 >= c.copy_bytes) continue;
-                bad.push_back(base + ":" + c.name + " (units " + std::to_string(c.entry_units) +
-                              ", copy bytes " + std::to_string(c.copy_bytes) + ")");
-            }
+            record_charges(std::filesystem::path(path).filename().string(), cs);
         }
         std::string detail = std::to_string(files) + " scripts checked, " + std::to_string(skipped) +
-                             " skipped (front end refuses them or they need natives), " + std::to_string(fns) + " functions";
+                             " skipped (front end refuses them or they need natives), " + std::to_string(fns) +
+                             " functions, " + std::to_string(regions) + " budget regions";
         std::printf("[9d] %s; %d with a global and an array\n", detail.c_str(), with_global_aggregate);
         for (size_t i = 0; i < bad.size() && i < 8; ++i) detail += "; " + bad[i];
         check(files > 400 && bad.empty(),
-              "[9d] every function's entry charge covers its CopyBytes / 8", detail);
+              "[9d] every function's entry charge and budget regions cover CopyBytes / 8", detail);
+
+        // Explicit ternary-of-arrays and direct-write aggregate cases (TODO 912).
+        const auto ta_path = std::filesystem::path(EMBER_LANG_FIXTURES).parent_path() /
+                             "backend_conf" / "imported" / "ternary_arrays.ember";
+        std::vector<FnCharge> ta_cs;
+        const bool ta_ok = lowered_charges(slurp_file(ta_path.string()), ta_cs);
+        bool ta_pick_found = false, ta_pick_ok = false;
+        int64_t ta_pick_units = 0, ta_pick_bytes = 0;
+        for (const auto& c : ta_cs) {
+            if (c.name == "pick") {
+                ta_pick_found = true;
+                ta_pick_units = c.entry_units;
+                ta_pick_bytes = c.copy_bytes;
+                ta_pick_ok = c.entry_units * 8 >= c.copy_bytes && !c.region_undercharged && c.copy_bytes == 16384;
+            }
+        }
+        check(ta_ok && ta_pick_found && ta_pick_ok,
+              "[9d] ternary_arrays.ember pick makes 2x 8KB copies (16384B) covered by entry and budget region",
+              "units " + std::to_string(ta_pick_units) + ", copy bytes " + std::to_string(ta_pick_bytes));
+
+        struct SynCase { const char* name; const char* fn; const char* src; int64_t expect_bytes; };
+        const SynCase syn_cases[] = {
+            {"let from global array (1 copy)", "f",
+             "global ga: i64[1024];\n"
+             "fn f(i: i64) -> i64 { let x: i64[1024] = ga; return x[i]; }\n", 8192},
+            {"let from ternary of global arrays (2 copies)", "f",
+             "global ga: i64[1024]; global gb: i64[1024];\n"
+             "fn f(c: bool, i: i64) -> i64 { let x: i64[1024] = c ? ga : gb; return x[i]; }\n", 16384},
+            {"nested ternary of global arrays (4 copies)", "f",
+             "global ga: i64[1024]; global gb: i64[1024]; global gc: i64[1024]; global gd: i64[1024];\n"
+             "fn f(c1: bool, c2: bool, c3: bool, i: i64) -> i64 { return (c1 ? (c2 ? ga : gb) : (c3 ? gc : gd))[i]; }\n", 32768},
+            {"loop with ternary-of-arrays base", "f",
+             "global ga: i64[1024]; global gb: i64[1024];\n"
+             "fn f(n: i64) -> i64 { let mut s: i64 = 0; let mut i: i64 = 0; while (i < n) { s = s + ((i % 2 == 0) ? ga : gb)[i]; i = i + 1; } return s; }\n", 16384},
+        };
+        for (const auto& sc : syn_cases) {
+            std::vector<FnCharge> cs;
+            const bool ok = lowered_charges(sc.src, cs);
+            bool found = false, good = false;
+            std::string info = "compile failed";
+            for (const auto& c : cs) {
+                if (c.name != sc.fn) continue;
+                found = true;
+                good = c.entry_units * 8 >= c.copy_bytes && !c.region_undercharged && c.copy_bytes == sc.expect_bytes;
+                info = "units " + std::to_string(c.entry_units) + ", copy bytes " + std::to_string(c.copy_bytes) +
+                       ", regions " + std::to_string(c.budget_regions) +
+                       (c.region_undercharged ? (" (worst region units " + std::to_string(c.worst_region_units) +
+                                                 ", bytes " + std::to_string(c.worst_region_copy_bytes) + ")") : "");
+            }
+            check(ok && found && good, (std::string("[9d] ") + sc.name).c_str(), info);
+        }
+
+#ifdef EMBER_HAVE_CONSOLE_NATIVES
+        // Representative bundled carts: verify every function's entry charge
+        // and every individual BudgetCheck region covers its CopyBytes / 8.
+        {
+            const char* carts[] = {"homefire.ember", "last_ember.ember", "cairnlight.ember"};
+            int c_ok = 0, c_fns = 0, c_regions = 0;
+            std::vector<std::string> c_bad;
+            for (const char* name : carts) {
+                const auto p = std::filesystem::path(EMBER_CONSOLE_CARTS_DIR) / name;
+                std::vector<FnCharge> cs;
+                if (!lowered_charges(slurp_file(p.string()), cs, /*is_console_cart=*/true)) {
+                    c_bad.push_back(std::string(name) + ": failed to lower");
+                    continue;
+                }
+                ++c_ok;
+                for (const auto& c : cs) {
+                    ++c_fns;
+                    c_regions += c.budget_regions;
+                    if (c.entry_units * 8 < c.copy_bytes)
+                        c_bad.push_back(std::string(name) + ":" + c.name + " entry (units " +
+                                        std::to_string(c.entry_units) + ", copy bytes " + std::to_string(c.copy_bytes) + ")");
+                    if (c.region_undercharged)
+                        c_bad.push_back(std::string(name) + ":" + c.name + " region (units " +
+                                        std::to_string(c.worst_region_units) + ", copy bytes " +
+                                        std::to_string(c.worst_region_copy_bytes) + ")");
+                }
+            }
+            std::string cdetail = std::to_string(c_ok) + "/3 carts, " + std::to_string(c_fns) +
+                                  " functions, " + std::to_string(c_regions) + " budget regions";
+            std::printf("[9d] bundled carts: %s\n", cdetail.c_str());
+            for (size_t i = 0; i < c_bad.size() && i < 8; ++i) cdetail += "; " + c_bad[i];
+            check(c_ok == 3 && c_bad.empty(),
+                  "[9d] bundled carts entry charge and budget regions cover CopyBytes / 8", cdetail);
+        }
+#endif
     }
 #endif
 

@@ -3233,6 +3233,7 @@ struct ThinLowerer {
 
 // ─────────────── store_value_to_frame (mirrors CG::store_value_to_memory) ───────────────
 void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t dst_off, Loc loc) {
+    safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::store_value_to_frame");
     if (is_by_value_aggregate(t)) {
         if (auto* call = ast_as<const CallExpr*>(&value)) {
             if (is_by_value_aggregate(call->ty) && !call->elided) {
@@ -3296,16 +3297,69 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
         }
     }
     if (is_by_value_aggregate(t)) {
-        // K3: any other by-value aggregate source (a local, a global, a field,
-        // an element, a ternary, a same-type cast) lowers to an Aggregate frame
-        // value; copy its full byte size. Never the 8-byte scalar path, never
-        // a silent no-op that leaves the destination uninitialized.
+        if (auto* te = ast_as<const TernaryExpr*>(&value)) {
+            LoweredValue cond = lower_expr(*te->cond);
+            VReg zero = new_vreg(te->cond->ty);
+            ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc);
+            z.imm.i = 0; z.meta.type = te->cond->ty; z.meta.width = value_bytes(te->cond->ty, ctx.structs);
+            VReg cbool = new_vreg(&type_bool());
+            ThinInstr& cb = emit(ThinOp::Cmp, cbool, cond.vreg, zero, loc);
+            cb.meta.cmp = 0; cb.meta.type = te->cond->ty; cb.meta.width = value_bytes(te->cond->ty, ctx.structs);
+            cb.meta.is_unsigned = (te->cond->ty && te->cond->ty->is_uint()) ? 1 : 0;
+            uint32_t then_bb = new_block(), else_bb = new_block(), end_bb = new_block();
+            set_term_branch(cbool, else_bb, then_bb);  // cond==0 -> else, else then
+            enter_block(then_bb);
+            store_value_to_frame(*te->then_e, t, dst_off, loc);
+            if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+            enter_block(else_bb);
+            store_value_to_frame(*te->else_e, t, dst_off, loc);
+            if (cur_block().term.kind == TermKind::None) set_term_jmp(end_bb);
+            enter_block(end_bb);
+            return;
+        }
+        // Write a place (local, global, field or element) straight into
+        // dst_off instead of materializing an intermediate temp first (all
+        // callers pass a fresh, unaliased frame slot).
+        const bool is_place_node = ast_as<const Ident*>(&value) ||
+                                   ast_as<const FieldExpr*>(&value) ||
+                                   ast_as<const IndexExpr*>(&value);
+        if (is_place_node) {
+            Place p;
+            if (resolve_place(value, p, /*durable=*/false, /*for_store=*/false)) {
+                const int32_t len = value_bytes(t, ctx.structs);
+                if (p.kind == Place::Global) {
+                    copy_global_frame(dst_off, p.off, len, loc);
+                    return;
+                }
+                if (p.kind == Place::Frame) {
+                    if (p.off != dst_off) copy_frame_frame(dst_off, p.off, len, loc);
+                    return;
+                }
+                if (p.kind == Place::Addr) {
+                    VReg a = p.durable ? p.addr : durable_addr(p.addr, loc);
+                    copy_addr_to_frame(a, p.off, dst_off, len, loc);
+                    return;
+                }
+            }
+            if (non_serializable || lowering_failed) return;
+            if (!ast_as<const Ident*>(&value)) {
+                fail("unsupported element/field access shape");
+                return;
+            }
+        }
+        // K3: any other by-value aggregate source (e.g. a same-type cast or a
+        // lambda capture) lowers to an Aggregate frame value; copy its full
+        // byte size. Never the 8-byte scalar path, never a silent no-op that
+        // leaves the destination uninitialized.
         LoweredValue v = lower_expr(value);
         if (!agg_ok(v)) {
             fail("aggregate initializer/argument shape is not supported");
             return;
         }
-        copy_frame_frame(dst_off, v.frame_off, value_bytes(t, ctx.structs), loc);
+        if (v.frame_off != dst_off) {
+            copy_frame_frame(dst_off, v.frame_off, value_bytes(t, ctx.structs), loc);
+            release_value_temp(v.frame_off);  // RC30: copied out
+        }
         return;
     }
     LoweredValue lv = lower_expr(value);
@@ -4716,6 +4770,14 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, 0, 0, to };
     }
     if (auto* t = ast_as<const TernaryExpr*>(&ex)) {
+        const Type* rt = ex.ty ? ex.ty : t->then_e->ty;
+        // Write aggregate arms directly into the join temp (avoids copying
+        // globals/calls/literals/places/nested ternaries through an extra temp).
+        if (is_by_value_aggregate(rt)) {
+            int32_t res_tmp = acquire_value_temp(rt);  // RC30: pooled
+            store_value_to_frame(*t, rt, res_tmp, loc);
+            return { LoweredValue::Aggregate, 0, res_tmp, rt };
+        }
         LoweredValue cond = lower_expr(*t->cond);
         VReg zero = new_vreg(t->cond->ty);
         ThinInstr& z = emit(ThinOp::ConstInt, zero, 0, 0, loc); z.imm.i = 0; z.meta.type = t->cond->ty; z.meta.width = value_bytes(t->cond->ty, ctx.structs);
@@ -4725,29 +4787,21 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         cb.meta.is_unsigned = (t->cond->ty && t->cond->ty->is_uint()) ? 1 : 0;
         uint32_t then_bb = new_block(), else_bb = new_block(), end_bb = new_block();
         set_term_branch(cbool, else_bb, then_bb);  // cond==0 -> else, else then
-        const Type* rt = ex.ty ? ex.ty : t->then_e->ty;
-        // A slice/lambda pair or a by-value aggregate result is joined through
-        // ONE frame temp written by both arms (a 2-word Move pair is not
-        // frame-backed at the join; an aggregate has no register form, K3).
+        // A slice/lambda pair result is joined through ONE frame temp written
+        // by both arms (a 2-word Move pair is not frame-backed at the join).
         const bool res_pair = is_pair_type(rt);
-        const bool res_agg = is_by_value_aggregate(rt);
         const bool res_float = rt && rt->is_float();
         // R7: `c ? f() : g();` with void arms (an expression statement) has no
         // value: lower each arm for its side effects only.
         const bool res_void = !rt || rt->is_void();
         int32_t res_tmp = 0;
         VReg res = 0;
-        if (res_agg) res_tmp = acquire_value_temp(rt);  // RC30: pooled
-        else if (res_pair) res_tmp = alloc_temp(rt);
+        if (res_pair) res_tmp = alloc_temp(rt);
         else if (!res_void) res = new_vreg(rt);
         auto arm = [&](const Expr& arm_e) {
             LoweredValue v = lower_expr(arm_e);
             if (res_void) return;
-            if (res_agg) {
-                if (!agg_ok(v)) { fail("ternary aggregate arm has no aggregate lowering"); return; }
-                copy_frame_frame(res_tmp, v.frame_off, value_bytes(rt, ctx.structs), loc);
-                if (v.frame_off != res_tmp) release_value_temp(v.frame_off);  // RC30: copied out
-            } else if (res_pair) {
+            if (res_pair) {
                 if (v.kind != LoweredValue::Slice || v.vreg == 0) { fail("ternary slice arm has no slice lowering"); return; }
                 LoweredValue sv = v; sv.ty = rt;
                 store_scalar_local(sv, res_tmp, loc);
@@ -4769,7 +4823,6 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         // end_bb: continue
         enter_block(end_bb);
         if (res_void) return { LoweredValue::Scalar, 0, 0, rt };
-        if (res_agg) return { LoweredValue::Aggregate, 0, res_tmp, rt };
         if (res_pair) return load_scalar_local(res_tmp, rt, loc);
         return { LoweredValue::Scalar, res, 0, rt };
     }
@@ -5920,17 +5973,11 @@ void ThinLowerer::lower_stmt(const Stmt& s) {
         }
         const Type* t = ls->init->ty;
         if (is_by_value_aggregate(t)) {
-            // K3: an aggregate initializer from any other expression (a local,
-            // a global, a field, an element, a ternary, a same-type cast) is a
-            // CopyBytes of the full value — never silently skipped.
-            LoweredValue v = lower_expr(*ls->init);
-            if (!agg_ok(v)) {
-                fail("aggregate initializer shape is not supported");
-                return;
-            }
+            // K3: an aggregate initializer from any expression writes directly
+            // into the new local's frame slot (avoids an extra temp copy for
+            // globals, places, ternaries, etc.).
             int32_t off = reserve(t);
-            copy_frame_frame(off, v.frame_off, value_bytes(t, ctx.structs), loc);
-            release_value_temp(v.frame_off);  // RC30: the copy was its sole use
+            store_value_to_frame(*ls->init, t, off, loc);
             bind(off, t);
             return;
         }
