@@ -328,19 +328,21 @@ await closeTab(t); t = await start('', 'an old entry');
 }
 await closeTab(t);
 
-// 5f. a full localStorage: the page leaves as it did, nothing is thrown, nothing else is removed
-t = await start(FULL, 'full localStorage');
+// 5f. a full localStorage (every write of an entry is refused): the leaving page throws nothing, nothing else is removed, and the store is written as before
+t = await start(FULL + 'window.__errs=0; window.addEventListener("error", function(){ window.__errs++; });', 'full localStorage');
 await settled(t);
 await t.ev('localStorage.setItem("blobs_check:marker", "kept")');
 {
   const was = await slot(t, 40), want = await saveThree(t);
   check(want === was + 3, 'a full localStorage: three saves were made');
+  await t.ev('window.dispatchEvent(new Event("pagehide"))');   // the page is left (as far as the page knows) while the saves wait and one write is on its way
+  check(await t.ev('window.__refused > 0'), 'a full localStorage: the entries were tried and refused');
+  check(await t.ev('window.__errs === 0'), 'a full localStorage: nothing was thrown into the leaving page');
+  check(await t.ev('localStorage.getItem("blobs_check:marker") === "kept" && localStorage.getItem(' + JSON.stringify(LSKEY) + ') === null'), 'a full localStorage: nothing else of the page was removed, and no entry was made');
+  await wait(t, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + want, 30000);   // the store is written as before: its answer, not a time, is waited for
   await t.send('Page.reload');
   await wait(t, PAGE_UP, 60000); await cartIn(t);
-  let then = await number(t);
-  for (let i = 0; i < 3 && then !== want; i++) { await closeTab(t); t = await start(FULL, 'full, looked at again'); then = await number(t); }
-  check(then === want, 'a full localStorage: the newest save is there as before (' + then + ' against ' + want + ')');
-  check(await t.ev('localStorage.getItem("blobs_check:marker") === "kept"'), 'and nothing else of the page was removed');
+  check((await number(t)) === want, 'a full localStorage: the newest save is in the store (' + want + ')');
 }
 await closeTab(t);
 
