@@ -2096,6 +2096,7 @@ struct ThinLowerer {
 
     // ─────────────── the lowering: expressions ───────────────
     LoweredValue lower_expr(const Expr& ex);
+    LoweredValue lower_string_lit(const StringLit& lit, bool readonly_sink, Loc loc);
     // lower a call expr, optionally with a hidden-dest frame offset (struct return into a
     // known slot) or a hidden-dest vreg (struct return through a runtime ptr). For non-
     // struct returns these are unused. Returns the call's LoweredValue.
@@ -3745,91 +3746,7 @@ LoweredValue ThinLowerer::lower_expr(const Expr& ex) {
         return { LoweredValue::Scalar, out_v, 0, ex.ty };
     }
     if (auto* lit = ast_as<const StringLit*>(&ex)) {
-        const uint32_t string_off = append_rodata(lit->baked_ptr, size_t(lit->baked_len));
-        VReg ptr, len;
-        // The slice {ptr,len} from ConstStringRef/StringDecrypt must always be
-        // frame-backed: the ConstInt(len) that follows clobbers rax (where ptr
-        // lives), so any subsequent load_int_vreg(ptr) or load_slice_vreg(ptr)
-        // needs a frame slot to reload from. Without this, string literals
-        // through the IR backend produce garbage ptr values.
-        // Allocate 16 contiguous bytes for {ptr, len} through alloc_local
-        // (the frame-size overflow check; a bare next_local_off bump skipped it).
-        int32_t slice_slot = alloc_env_temp(16);
-        // R16 (Fu@801): a script-visible literal slice is writable at the
-        // language level (`s[0] = 120 as u8`), so it must never point at the
-        // shared rodata: on the native JIT with string_xor_key == 0 rodata
-        // sits in the sealed RX code page (a write faults the host), and in
-        // the interpreter a write would persist into every later call. Copy
-        // EVERY slice-valued literal into a per-use-site frame buffer
-        // (StringDecrypt with key 0 is a plain copy). Only a literal that is
-        // immediately converted to a `string` handle (never script-visible as
-        // a slice) keeps the direct rodata reference.
-        const bool to_handle = lit->implicit_to_string && lit->to_string_native_fn;
-        const bool keyed = lit->encrypted && lit->baked_key != 0;
-        if (keyed || !to_handle) {
-            const int32_t data_off = alloc_str_temp(lit->baked_len);
-            ptr = new_slice_vregs(ex.ty); len = ptr + 1;
-            ThinInstr& dec = emit(ThinOp::StringDecrypt, ptr, 0, 0, loc);
-            dec.meta.data_temp_off = data_off;  // decrypted-data buffer
-            dec.meta.frame_off = slice_slot;     // slice result slot
-            dec.meta.addend = string_off;
-            dec.meta.base_kind = AbsFixup::FunctionRodataBase;
-            dec.meta.len = int32_t(lit->baked_len);
-            dec.imm.i = keyed ? int64_t(lit->baked_key) : 0;  // the XOR key (0 = copy)
-            dec.meta.type = ex.ty;
-            ThinInstr& l = emit(ThinOp::ConstInt, len, 0, 0, loc);
-            l.imm.i = lit->baked_len; l.meta.type = &type_i64(); l.meta.width = 8;
-            l.meta.frame_off = slice_slot + 8;  // frame-back len
-        } else {
-            ptr = new_slice_vregs(ex.ty); len = ptr + 1;
-            ThinInstr& p = emit(ThinOp::ConstStringRef, ptr, 0, 0, loc);
-            p.meta.addend = string_off; p.meta.base_kind = AbsFixup::FunctionRodataBase;
-            p.meta.len = int32_t(lit->baked_len); p.meta.type = ex.ty;
-            p.meta.frame_off = slice_slot;  // frame-back the slice result
-            ThinInstr& l = emit(ThinOp::ConstInt, len, 0, 0, loc);
-            l.imm.i = lit->baked_len; l.meta.type = &type_i64(); l.meta.width = 8;
-            l.meta.frame_off = slice_slot + 8;  // frame-back len
-        }
-        // implicit conversion to a `string` handle: chained CallNative(ptr, len) -> i64.
-        if (lit->implicit_to_string && lit->to_string_native_fn) {
-            const Type* ret_ty = ex.ty ? ex.ty : &type_i64();
-            VReg res = new_vreg(ret_ty);
-            // Frame-back the string handle result: a DepthCheck is emitted before
-            // the next call (string_length etc.), which clobbers rax. Without a
-            // frame slot, the handle is lost (load_int_vreg takes stale-rax).
-            int32_t handle_slot = alloc_temp(&type_i64());
-            ThinInstr in;
-            in.op = ThinOp::CallNative;
-            in.loc = loc;
-            in.dst = res;
-            in.args.push_back(ptr);
-            in.args.push_back(len);
-            in.arg_frame_offs.push_back(-1);
-            in.arg_frame_offs.push_back(-1);
-            // Binding signature (arg_types) MUST carry the CANONICAL NativeSig
-            // param types — one slice<u8> param — NOT the flattened {ptr,len}=
-            // {i64,i64} arg-placement words. The .em native-binding signature
-            // is checked against the live NativeSig at load time
-            // (em_loader.cpp: signature mismatch for native), so a flattened
-            // [i64,i64] (2 params) is rejected vs the canonical [slice<u8>]
-            // (1 param). The two args[] vregs (ptr,len) are the arg-PLACEMENT
-            // words; emit_native_call's placement loop consumes both via the
-            // is_slice ++i path when arg_types[0] is the slice type. Mirrors
-            // the tree-walker (codegen.cpp emit_counted_named_native), which
-            // stamps the binding from &sig->params directly.
-            if (const NativeSig* ssig = native_named(lit->to_string_native_name))
-                for (const Type& p : ssig->params) in.arg_types.push_back(&p);
-            else { in.arg_types.push_back(&type_i64()); in.arg_types.push_back(&type_i64()); }
-            in.meta.native_name = lit->to_string_native_name;
-            in.native_fn = lit->to_string_native_fn;
-            in.ret_type = ret_ty;
-            in.meta.type = ret_ty; in.meta.width = value_bytes(ret_ty, ctx.structs);
-            in.meta.frame_off = handle_slot;  // pin_int_dst stores rax here
-            emit_depth_check(loc);
-            { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
-            return { LoweredValue::Scalar, res, 0, ret_ty };
-        }
-        return { LoweredValue::Slice, ptr, 0, ex.ty };
+        return lower_string_lit(*lit, /*readonly_sink=*/false, loc);
     }
     if (auto* id = ast_as<const Ident*>(&ex)) {
         // #20 lambda capture read: if compiling a lambda fn + this name is a
@@ -5312,6 +5229,75 @@ void ThinLowerer::store_to_target(const Expr& target, const LoweredValue& lv, Lo
 }
 
 // ─────────────── lower_call (mirrors CG::eval CallExpr + eval_struct_returning_call) ───────────────
+LoweredValue ThinLowerer::lower_string_lit(const StringLit& lit, bool readonly_sink, Loc loc) {
+    const uint32_t string_off = append_rodata(lit.baked_ptr, size_t(lit.baked_len));
+    VReg ptr, len;
+    // Allocate 16 contiguous bytes for {ptr, len} through alloc_env_temp
+    // (the frame-size overflow check; a bare next_local_off bump skipped it).
+    int32_t slice_slot = alloc_env_temp(16);
+    // R16 (Fu@801): a script-visible literal slice is writable at the
+    // language level (`s[0] = 120 as u8`), so it must never point at the
+    // shared rodata: on the native JIT with string_xor_key == 0 rodata
+    // sits in the sealed RX code page (a write faults the host), and in
+    // the interpreter a write would persist into every later call. Copy
+    // EVERY script-visible slice-valued literal into a per-use-site frame
+    // buffer (StringDecrypt with key 0 is a plain copy). An unkeyed literal
+    // that is immediately converted to a `string` handle or passed directly
+    // to a slice_readonly native (never script-visible as a slice and never
+    // written by the callee) keeps the direct rodata reference.
+    const bool to_handle = lit.implicit_to_string && lit.to_string_native_fn;
+    const bool keyed = lit.encrypted && lit.baked_key != 0;
+    if (keyed || (!to_handle && !readonly_sink)) {
+        const int32_t data_off = alloc_str_temp(lit.baked_len);
+        ptr = new_slice_vregs(lit.ty); len = ptr + 1;
+        ThinInstr& dec = emit(ThinOp::StringDecrypt, ptr, 0, 0, loc);
+        dec.meta.data_temp_off = data_off;  // decrypted-data buffer
+        dec.meta.frame_off = slice_slot;     // slice result slot
+        dec.meta.addend = string_off;
+        dec.meta.base_kind = AbsFixup::FunctionRodataBase;
+        dec.meta.len = int32_t(lit.baked_len);
+        dec.imm.i = keyed ? int64_t(lit.baked_key) : 0;  // the XOR key (0 = copy)
+        dec.meta.type = lit.ty;
+    } else {
+        ptr = new_slice_vregs(lit.ty); len = ptr + 1;
+        ThinInstr& p = emit(ThinOp::ConstStringRef, ptr, 0, 0, loc);
+        p.meta.addend = string_off; p.meta.base_kind = AbsFixup::FunctionRodataBase;
+        p.meta.len = int32_t(lit.baked_len); p.meta.type = lit.ty;
+        p.meta.frame_off = slice_slot;  // frame-back the slice result
+    }
+    // implicit conversion to a `string` handle: chained CallNative(ptr, len) -> i64.
+    if (lit.implicit_to_string && lit.to_string_native_fn) {
+        const Type* ret_ty = lit.ty ? lit.ty : &type_i64();
+        VReg res = new_vreg(ret_ty);
+        // Frame-back the string handle result: a DepthCheck is emitted before
+        // the next call (string_length etc.), which clobbers rax. Without a
+        // frame slot, the handle is lost (load_int_vreg takes stale-rax).
+        int32_t handle_slot = alloc_temp(&type_i64());
+        ThinInstr in;
+        in.op = ThinOp::CallNative;
+        in.loc = loc;
+        in.dst = res;
+        in.args.push_back(ptr);
+        in.args.push_back(len);
+        in.arg_frame_offs.push_back(-1);
+        in.arg_frame_offs.push_back(-1);
+        if (const NativeSig* ssig = native_named(lit.to_string_native_name))
+            for (const Type& p : ssig->params) in.arg_types.push_back(&p);
+        else { in.arg_types.push_back(&type_i64()); in.arg_types.push_back(&type_i64()); }
+        in.meta.native_name = lit.to_string_native_name;
+        in.native_fn = lit.to_string_native_fn;
+        in.ret_type = ret_ty;
+        in.meta.type = ret_ty; in.meta.width = value_bytes(ret_ty, ctx.structs);
+        in.meta.frame_off = handle_slot;  // pin_int_dst stores rax here
+        emit_depth_check(loc);
+        { in.tc_scope = cur_scope; cur_block().instrs.push_back(std::move(in)); }
+        return { LoweredValue::Scalar, res, 0, ret_ty };
+    }
+    // Both ConstStringRef and StringDecrypt already write {ptr, len} to
+    // slice_slot and define both vregs (ptr, ptr+1) on every backend.
+    return { LoweredValue::Slice, ptr, 0, lit.ty, /*homed=*/true };
+}
+
 LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off, VReg hidden_dest_vreg, Loc loc) {
     safety::DepthGuard guard(lower_depth, MAX_COMPILE_DEPTH, "thin_lower::lower_call");
     if (c.tc_lowered) fail("internal: typed-container call reached lowering unresolved");
@@ -5483,6 +5469,8 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
     struct Snap { size_t arg_idx; int32_t tmp; const Type* ty; bool pair; };
     std::vector<Snap> snaps;
     std::vector<int32_t> copy_gc_words;  // GC words of pooled struct-arg copies: zeroed right after the call
+    const NativeSig* call_nsig = c.is_native ? native_named(c.native_binding_name) : nullptr;
+    const bool native_ro_slice = call_nsig && call_nsig->slice_readonly && !call_nsig->slice_written;
     size_t op_i = 0;
     // args
     for (auto& op : ops) {
@@ -5575,7 +5563,15 @@ LoweredValue ThinLowerer::lower_call(const CallExpr& c, int32_t hidden_dest_off,
             in.arg_types.push_back(op.ty);
             arg_value_temps.push_back(sv.frame_off);  // released only if a pooled temp
         } else {
-            LoweredValue av = lower_expr(*op.e);
+            LoweredValue av{};
+            if (native_ro_slice && op.ty && op.ty->is_slice) {
+                if (auto* slit = ast_as<const StringLit*>(op.e); slit && !slit->implicit_to_string)
+                    av = lower_string_lit(*slit, /*readonly_sink=*/true, op.e->loc);
+                else
+                    av = lower_expr(*op.e);
+            } else {
+                av = lower_expr(*op.e);
+            }
             if (needs_root_snapshot(av, later))
                 snaps.push_back({in.args.size(), snapshot_store(av, op.e->loc), av.ty, av.kind == LoweredValue::Slice});
             if (op.words == 2) {
