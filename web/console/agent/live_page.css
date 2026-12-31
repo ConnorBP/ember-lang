@@ -11,7 +11,8 @@
 .live-text { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
 .live-send { flex: none; min-height: 32px; padding: 4px 12px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: var(--text); font: 600 13px/1.2 var(--sans); cursor: pointer; }
 .live-send:hover, .live-send:focus-visible { background: color-mix(in srgb, var(--accent) 18%, var(--page)); }
-.live-send.is-fault { background: var(--accent); color: #1b1f27; }
+.live-send.is-fault, .live-send.is-fault:hover, .live-send.is-fault:focus-visible { background: #d4401c; border-color: #d4401c; color: #fff8e7; }   /* as the page's own red buttons, Resume and Reset (.ov-btn) */
+.live-send.is-fault:hover { filter: brightness(1.1); }
 .live-send:disabled { opacity: 0.6; cursor: default; }
 .live-problem { padding: 6px 10px 8px 29px; border-top: 1px solid color-mix(in srgb, var(--led-trap) 50%, var(--page)); font: 500 12.5px/1.4 var(--mono, ui-monospace, monospace); color: var(--text); overflow-wrap: anywhere; }
 .live-problem[hidden] { display: none; }

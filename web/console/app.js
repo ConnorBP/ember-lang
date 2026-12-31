@@ -2346,7 +2346,7 @@
     el.trapHint.hidden = !h;
     el.trapResume.hidden = !(phase === 2 || phase === 3);
     el.trap.hidden = false;
-    if (LIVE) LIVE.trap({ path: at.path, line: line, msg: msg, phase: phase });
+    if (LIVE) LIVE.trap();
     addLog('TRAP: ' + msg, 'err', line, 0, at.path);
     setStatus(['trapped ' + MID + ' ' + msg]);
     refreshChip();
@@ -2892,6 +2892,7 @@
     };
     const fresh = async function () {
       M = await factory();
+      if (LIVE) LIVE.attach(M);
       blobInvalidate();
       palBuild = -1; palReset = -1;
       renderer.setPalette(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), glowBytes());
@@ -4821,7 +4822,7 @@
     shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), moreBars: [$('previewBarMore')], fileInput: $('cartFile'), state: shareState, framed: framedPage,
       copyOut: copyOut, textFallback: textCopyFallback, act: actions, closeOthers: function () { closeScreenPop(false); closeConfirm(); } });
     window.addEventListener('hashchange', function (ev) {
-      if (EMBED || !cartReady) return;
+      if (EMBED || LIVE || !cartReady) return;       // (the live page plays the project's game and nothing else)
       const r = Share.decodeHash(location.hash);
       if (r.none) {
         if (previewLink && cartId === PREVIEW_ID && ev && String(ev.oldURL).indexOf('#share=') >= 0) actions.closePreview();   // Back from the link

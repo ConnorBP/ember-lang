@@ -19,21 +19,23 @@
   var Live = (EP.Live = { on: true });
   document.documentElement.classList.add('live');   // live_page.css hides what has no use here
 
-  var MAX_RUNS = 20000, MAX_TICKS = 1000000;        // what is kept of the buttons; a longer play is cut (and the report says so)
+  var MAX_RUNS = 100000, MAX_TICKS = 1000000;       // what is kept of the buttons; a longer play is cut (and the report says so)
   var SCREEN = 160 * 144;
   var M = null, version = 0, good = 0, started = false, firstDone = null, stopped = false;
-  var rec = null, seedWanted = 1, caps = 0, lastFault = null, sentFor = null;
-  var bar = null, text = null, problem = null, send = null;
+  var rec = null, seedWanted = 1, caps = 0, stands = false;   // stands: the game stands still with a fault, and the line says so
+  var bar = null, text = null, problem = null, send = null, said = null, away = false;
 
   // ---- the kit ----
-  function api(path, init) {
+  function api(path, init, limit) {   // limit: ms after which the answer is not waited for any more (a computer that slept may leave a request that never ends)
     init = init || {};
+    if (limit && window.AbortController) { var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, limit); init.signal = stop.signal; void t; }
     init.headers = Object.assign({ 'x-ember-live': TOKEN }, init.headers || {});
     init.cache = 'no-store'; init.credentials = 'same-origin'; init.redirect = 'error';
     return fetch(path, init);
   }
   function getState(since) {
-    return api('/__live/state' + (since ? '?since=' + since : '')).then(function (r) {
+    return api('/__live/state' + (since ? '?since=' + since : ''), null, 40000).then(function (r) {
+      if (r.status === 403) { var e = new Error('another kit'); e.other = true; throw e; }   // the token is not known: `live` was started again on this port
       if (!r.ok) throw new Error('the kit answered ' + r.status);
       return r.json();
     });
@@ -45,7 +47,7 @@
     bar = document.createElement('div');
     bar.id = 'liveBar'; bar.className = 'live-bar'; bar.setAttribute('role', 'status');
     var dot = document.createElement('span'); dot.className = 'live-dot'; dot.setAttribute('aria-hidden', 'true');
-    text = document.createElement('span'); text.className = 'live-text'; text.textContent = 'Live: waiting for the game';
+    text = document.createElement('span'); text.className = 'live-text'; text.textContent = 'Waiting for the game ...';
     send = document.createElement('button'); send.type = 'button'; send.className = 'live-send'; send.textContent = 'Send to my agent';
     send.addEventListener('click', function () { report('button'); });
     problem = document.createElement('div'); problem.className = 'live-problem'; problem.hidden = true;
@@ -60,11 +62,12 @@
     var at = document.getElementById('previewBar');
     if (phone || !at || !at.parentNode) document.body.appendChild(bar); else at.parentNode.insertBefore(bar, at);
   }
-  function say(t, kind) {
+  function show(t, kind) {
     build();
     text.textContent = t;
     bar.setAttribute('data-kind', kind || 'ok');
   }
+  function say(t, kind) { said = [t, kind]; if (!away) show(t, kind); }   // while the kit does not answer that stays on the page, and what was to be said comes after it
   function oops(list) {   // the compile problems of a version that was not loaded: file:line:col message of the first one
     build();
     if (!list || !list.length) { problem.hidden = true; problem.textContent = ''; bar.classList.remove('has-problem'); return; }
@@ -74,7 +77,15 @@
   }
 
   // ---- what goes into the module ----
-  function newRec() { return { seed: seedWanted, startCaps: caps, capsVary: false, saves: [], ticks: 0, runs: [], swaps: [], cut: false, run: null, faultTick: null, entryFailed: false, version: good }; }
+  function newRec() { return { seed: seedWanted, startCaps: caps, capsVary: false, saves: [], ticks: 0, runs: [], swaps: [], cut: false, run: null, faultTick: null, faultLine: 0, faultPhase: 'tick', entryFailed: false, version: good }; }
+  function stopped_at(phase) { rec.faultTick = rec.ticks; rec.faultPhase = phase; rec.faultLine = Math.max(0, M._ec_stat(11) | 0); }   // the line is that of the joined text: the kit looks up the file
+  function goesOn() {   // started again, resumed or swapped after a fault: the line must not go on saying that the game has stopped
+    if (!stands) return;
+    stands = false;
+    send.classList.remove('is-fault');
+    say('The game runs again. The report is kept for your agent.', 'ok');
+  }
+  function stick(v) { return Math.max(-127, Math.min(127, v | 0)); }   // as the engine takes it
   function flush(r) { if (r.run) { var q = r.run, a = [q.m, q.n]; if (q.x[0] || q.x[1] || q.x[2] || q.x[3]) a.push(q.x[0], q.x[1], q.x[2], q.x[3]); r.runs.push(a); r.run = null; } }
   function note(r, bits, x) {
     r.ticks++;
@@ -100,9 +111,14 @@
         var before = cold ? savesNow() : null;
         var rc = orig.apply(M, arguments);
         if (rc === -1) return rc;                 // it did not compile: the old program, its state and its record stay as they were
-        if (cold) { rec = newRec(); rec.saves = before; } else { flush(rec); rec.swaps.push([rec.ticks, good]); }
-        rec.entryFailed = rc !== 0 && rc !== 1;
-        if (rc === -2 || rc > 0) rec.faultTick = 0;
+        goesOn();
+        if (cold) { rec = newRec(); rec.saves = before; rec.entryFailed = rc === -2; if (rc === -2) stopped_at('start'); return rc; }
+        // a hot swap (the engine answers 1): the ticks go on, the game is the new version now, and a fault from before is over
+        flush(rec);
+        if (rec.faultTick !== null) rec.resumed = true;
+        rec.faultTick = null; rec.version = good;
+        if (rec.swaps.length < 64) rec.swaps.push([rec.ticks, good]); else rec.swaps[63] = [rec.ticks, good];
+        if (rc === -2) stopped_at('reload');
         return rc;
       };
     });
@@ -110,20 +126,23 @@
       return function () {
         var before = savesNow();
         var rc = orig.apply(M, arguments);
-        rec = newRec(); rec.saves = before; rec.entryFailed = rc !== 0 && rc !== 1;
-        if (rc === -2 || rc > 0) rec.faultTick = 0;
+        goesOn();
+        rec = newRec(); rec.saves = before; rec.entryFailed = rc === -2;
+        if (rc === -2) stopped_at('start');
         return rc;
       };
     });
     wrap('_ec_tick_ex', function (orig) {
       return function (bits, lx, ly, rx, ry) {
-        if (rec) note(rec, bits | 0, [lx | 0, ly | 0, rx | 0, ry | 0]);
         var rc = orig.apply(M, arguments);
-        if (rc === 1 && rec && rec.faultTick === null) rec.faultTick = rec.ticks;
+        if (rec && (rc === 0 || rc === 1) && rec.faultTick === null) {   // (a game that has stopped or has no @on_tick takes no tick)
+          note(rec, bits & 0xfffff, [stick(lx), stick(ly), stick(rx), stick(ry)]);
+          if (rc === 1) stopped_at('tick');
+        }
         return rc;
       };
     });
-    wrap('_ec_resume', function (orig) { return function () { if (rec) { rec.resumed = true; rec.faultTick = null; } return orig.apply(M, arguments); }; });
+    wrap('_ec_resume', function (orig) { return function () { goesOn(); if (rec) { rec.resumed = true; rec.faultTick = null; } return orig.apply(M, arguments); }; });
   };
 
   // ---- reports ----
@@ -151,68 +170,79 @@
     };
     return r;
   }
-  function report(reason, fault) {
-    if (!M || !rec || stopped) { say('Nothing to send yet.', 'warn'); return; }
-    var body;
-    try { body = JSON.stringify(build_report(reason, fault || null)); } catch (e) { say('Could not make the report: ' + String(e && e.message || e), 'bad'); return; }
+  function report(reason) {
+    if (!M || !rec) { say('There is no game to send yet.', 'warn'); return; }
+    if (stopped) { show('The kit has stopped, so nothing can be sent. Ask your agent to open the live page again.', 'warn'); return; }
+    var body, fault = rec.faultTick === null ? null : { tick: rec.faultTick, phase: rec.faultPhase, line: rec.faultLine };
+    try { body = JSON.stringify(build_report(reason, fault)); } catch (e) { say('Could not make the report: ' + String(e && e.message || e), 'bad'); return; }
+    var of = rec;
     send.disabled = true;
-    api('/__live/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body }).then(function (r) {
+    say(fault ? 'The game has stopped: there is a mistake in it. Sending the report ...' : 'Sending ...', fault ? 'bad' : 'ok');
+    api('/__live/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body }, 120000).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (x) {
       send.disabled = false;
-      if (!x.ok) { say('The kit did not take the report: ' + String(x.j && x.j.error || 'refused'), 'bad'); return; }
-      sentFor = x.j.id;
-      say((reason === 'fault' ? 'The game stopped; sent to your agent' : 'Sent to your agent') + ' (report ' + x.j.id + (x.j.repeats ? ', repeats exactly' : ', see the kit for how well it repeats') + ').', reason === 'fault' ? 'bad' : 'ok');
-    }, function (e) {
+      if (!x.ok) { say('The report was not taken: ' + String(x.j && x.j.error || 'refused') + '.', 'bad'); return; }
+      var still = fault && stands && of === rec;     // (or it was started again in the meantime)
+      say((still ? 'The game has stopped: there is a mistake in it. ' : '') + 'Report ' + x.j.id + ' is ready for your agent' +
+        (x.j.repeats ? ' and repeats exactly what you did.' : '; it may not repeat exactly what you did.') +
+        (fault ? ' Tell your agent: "it crashed".' : ' Tell your agent what is wrong.'), still ? 'bad' : 'ok');
+    }, function () {
       send.disabled = false;
-      say('Could not reach the kit: ' + String(e && e.message || e), 'bad');
+      say('The report could not be sent: the kit on your computer does not answer.', 'bad');
     });
   }
-  Live.trap = function (i) {
+  Live.trap = function () {
     if (!rec) return;
-    var tick = rec.faultTick !== null ? rec.faultTick : rec.ticks;
-    lastFault = { tick: tick, phase: tick === 0 ? 'start' : 'tick' };
+    if (rec.faultTick === null) stopped_at('tick');
+    stands = true;
     send.classList.add('is-fault');
-    report('fault', lastFault);
+    report('fault');
   };
 
   // ---- the kit's news ----
   function apply(st) {
-    if (st.v <= version && started) return;
     version = st.v;
-    if (!st.ok) { oops(st.errors); say('Your agent\'s last save does not compile: the game keeps running as it was.', 'bad'); return; }
-    good = st.good | 0;
+    if (!st.ok) { oops(st.errors); say('Your agent saved something that does not work yet.' + (started ? ' You keep playing the version before it.' : ' The game starts as soon as it does.'), 'bad'); return; }
     oops(null);
-    if (!started) {
-      started = true;   // (the very first version is started by app.js through first())
-    }
-    var ok = EP.App && EP.App.liveShow ? EP.App.liveShow({ title: st.title, files: st.files }, st.mode) : false;
-    if (ok === false) { say('Version ' + st.good + ' could not be loaded here.', 'bad'); return; }
-    send.classList.remove('is-fault');
-    say('Version ' + st.good + ' loaded' + (st.mode === 'restart' ? ' (the game started again)' : ' (the game kept going)') + '.', 'ok');
+    var before = good;
+    good = st.good | 0; started = true;
+    if (!EP.App || !EP.App.liveShow || EP.App.liveShow({ title: st.title, files: st.files }, st.mode) === false) { good = before; say('Version ' + st.good + ' could not be opened here. Reload this page.', 'bad'); return; }
+    if (rec && rec.faultTick !== null) return;       // it stopped at once: the report says so
+    say('New: version ' + st.good + ' of the game. ' + (st.mode === 'restart' || !before ? 'It starts from the beginning.' : 'You go on where you were; Reset starts it anew.'), 'ok');
   }
   function poll() {
     if (stopped) return;
     getState(version).then(function (st) {
-      if (st.stop) { stopped = true; say('The kit has stopped: this page no longer follows your agent.', 'warn'); return; }
+      if (st.stop) {
+        stopped = true; away = false;
+        say('Your agent\'s kit has stopped. The game still runs here, but no new versions come. Ask your agent for the live page again; it may have a new address.', 'warn');
+        return;
+      }
+      if (away) { away = false; if (said) show(said[0], said[1]); }   // it answers again (the computer slept, or the kit was busy): the line says what it said before
       if (st.v !== undefined && st.v > version) apply(st);
-      poll();
-    }, function () {
-      say('The kit does not answer (is `live` still running?). Trying again.', 'warn');
+      setTimeout(poll, st.pause > 0 ? Math.min(60000, st.pause) : 0);
+    }, function (e) {
+      if (e && e.other) { stopped = true; away = false; say('Your agent\'s kit was started anew. Reload this page to go on with it.', 'warn'); return; }
+      away = true;
+      show('The kit on your computer does not answer. The game still runs here, but no new versions come. If this stays, ask your agent for the live page again.', 'warn');
       setTimeout(poll, 1500);
     });
   }
   Live.first = function () {
     build();
     if (!firstDone) firstDone = getState(0).then(function (st) {
-      version = st.v | 0; good = st.good | 0;
+      version = st.v | 0;
       setTimeout(poll, 0);
-      if (!st.ok || !st.files) { oops(st.errors); say('Waiting: the game does not compile yet.', 'bad'); started = false; return null; }
-      started = true;
-      say('Live: version ' + st.good + ' is running. It follows your agent\'s saves by itself.', 'ok');
-      return { title: st.title, files: st.files };
-    }, function (e) {
-      say('Cannot reach the kit: ' + String(e && e.message || e), 'bad');
+      var g = st.ok ? st : st.last;                  // (the last save may not compile: then the last version that did)
+      if (!st.ok) oops(st.errors);
+      if (!g || !g.files) { say('Your agent\'s game does not work yet. It starts here as soon as it does.', 'bad'); return null; }
+      good = st.good | 0; started = true;
+      if (st.ok) say('Your agent\'s game, version ' + st.good + '. New versions come in by themselves.', 'ok');
+      else say('Your agent saved something that does not work yet. This is version ' + st.good + ', the one before it.', 'bad');
+      return { title: g.title, files: g.files };
+    }, function () {
+      show('The kit on your computer does not answer. Reload this page, or ask your agent for the live page again.', 'warn');
       return null;
     });
     return firstDone;
