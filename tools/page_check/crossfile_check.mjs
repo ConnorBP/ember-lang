@@ -257,8 +257,8 @@ await sect('completion', async () => {
   await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
   await insert(MAIN);
   await placeCaret('    cls(1);', 0);
-  await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await wait("EP.App.editor().getValue().indexOf('    let w: Pt') >= 0", 5000);
-  await keyMod(' ', 'Space', 32, 2); await popHas('');
+  await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await wait("EP.App.editor().getValue().indexOf('    w.') >= 0", 5000);
+  await keyMod(' ', 'Space', 32, 2); await popHas('x');
   const members = await popRows();
   check(members.indexOf('x') >= 0 && members.indexOf('y') >= 0, 'completion: w. offers the fields of Pt, a struct of util.ember (' + members.join(', ') + ')');
   await key('Escape', 'Escape', 27);
