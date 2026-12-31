@@ -2919,7 +2919,7 @@ struct ThinLowerer {
         const bool layered = share_slots && tc_scopes.size() > 1;
         struct Deferred { size_t bi, ii; VReg v; };
         std::vector<Deferred> deferred;
-        std::unordered_map<VReg, int32_t> deferred_size;   // vreg -> bytes, first definition fixes it
+        std::unordered_map<VReg, int32_t> deferred_size;   // vreg -> bytes
         for (size_t bi = 0; bi < out.blocks.size(); ++bi) {
             auto& blk = out.blocks[bi];
             for (size_t ii = 0; ii < blk.instrs.size(); ++ii) {
@@ -2929,7 +2929,15 @@ struct ThinLowerer {
                     if (pair_home_type(in)) sz = 16;
                     else if (is_plain_scalar_dst(in)) sz = 8;
                     if (sz) {
-                        deferred_size.emplace(in.dst, sz);
+                        auto [it, inserted] = deferred_size.emplace(in.dst, sz);
+                        if (g_thin_lower_fault == 4 && inserted) {   // test control: simulate conflicting home width
+                            it->second = (sz == 16) ? 8 : 16;
+                            inserted = false;
+                        }
+                        if (!inserted && it->second != sz) {
+                            share_violation = true;
+                            return std::move(out);
+                        }
                         deferred.push_back({bi, ii, in.dst});
                         continue;
                     }

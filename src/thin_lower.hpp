@@ -137,6 +137,7 @@ ThinFunction lower_function(const FuncDecl& f, const CodeGenCtx& ctx);
 //                          2 = the sharing check reports a violation, so the function is lowered again without sharing
 //                          3 = when a scope closes, every frame byte it held is written over (a value read after its statement
 //                              shows as a wrong result); the units of a run change, the result must not
+//                          4 = simulate a second definition of a scoped vreg with a different home width (triggers retry)
 //   g_thin_lower_shared_fns / _retried_fns / _scopes   counters: functions lowered with shared scopes, functions the check sent
 //                              back to the layout without sharing, scopes opened (a test proves with them that sharing took place)
 // Both are read when a function is lowered; they are plain globals the production hosts never write.

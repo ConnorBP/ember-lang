@@ -899,6 +899,27 @@ int main(int argc, char** argv) {
             CHECK(uint64_t(q->bytes_used.load()) >= s.bytes_held());
         }
     }
+    // bounds message grammar: singular "(1 element)" vs plural "(N elements)"
+    {
+        std::vector<uint8_t> bg(64, 0);
+        context_t ctx;
+        ctx.budget_remaining = int64_t(1) << 40;
+        StoreContextScope scope(&ctx);
+        ListStore s(bg.data(), bg.size(), {{16, 8, 0, "xs"}}, std::make_shared<StoreQuota>(), &A);
+        uint8_t* X = bg.data() + 16;
+        CHECK(s.remove_swap(X, 1, 0) == -1 && ctx.pending_detail == "remove_swap: index 0 is outside the list 'xs' (0 elements)");
+        clear_pending_trap(&ctx);
+        CHECK(s.push(X, 1) == 0);
+        CHECK(s.insert(X, 1, 2) == -1 && ctx.pending_detail == "insert: index 2 is outside the list 'xs' (1 element)");
+        clear_pending_trap(&ctx);
+        CHECK(s.remove(X, 1, 1) == -1 && ctx.pending_detail == "remove: index 1 is outside the list 'xs' (1 element)");
+        clear_pending_trap(&ctx);
+        CHECK(s.remove_swap(X, 1, 1) == -1 && ctx.pending_detail == "remove_swap: index 1 is outside the list 'xs' (1 element)");
+        clear_pending_trap(&ctx);
+        CHECK(s.push(X, 1) == 1);
+        CHECK(s.insert(X, 1, 3) == -1 && ctx.pending_detail == "insert: index 3 is outside the list 'xs' (2 elements)");
+        clear_pending_trap(&ctx);
+    }
     if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
     return fails ? 1 : 0;
 }
