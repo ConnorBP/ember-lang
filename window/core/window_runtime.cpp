@@ -29,7 +29,8 @@ bool ew_test_fault(const char* name, bool on) {
                               {"allow_remove_swap", &Faults::allow_remove_swap}, {"shut_put", &Faults::shut_put},
                               {"no_name_scope", &Faults::no_name_scope}, {"no_work_run", &Faults::no_work_run},
                               {"static_leak", &Faults::static_leak}, {"no_repeat_rule", &Faults::no_repeat_rule},
-                              {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field}};
+                              {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field},
+                              {"sound_charges", &Faults::sound_charges}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
 #else

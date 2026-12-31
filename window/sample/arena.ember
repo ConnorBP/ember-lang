@@ -185,7 +185,7 @@ fn setup() {
     // a beetle
     sprite("....00000000....\n..009999999900..\n0099998888999900\n0999889999889990\n0999899999989990\n0999999999999990\n0999999999999990\n0999999999999990\n.00999999999900.\n..c0c0c00c0c0c..", SPR_BEETLE);
     image("arena.png", IMG_FLOOR);
-    music(r"""tune mothlight tps 7 key D mode minor lead triangle 6 bass saw 8 pad triangle 4
+    music(r"""tune mothlight tps 7 key D mode minor lead triangle 6 bass saw 8 pad triangle
 reverb 6 6 5
 lead   0...2...4.5...2.|7...5...4...2...|0...2...4.5...7.|9...7...5...4.2.
 bass   r...r...o...r...|t...t...f...t...|r...r...o...r...|f...f...t...f...

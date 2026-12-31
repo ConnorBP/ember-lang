@@ -39,6 +39,7 @@ struct Faults {
     bool no_repeat_rule = false;        // the log reader accepts two repeats one after the other
     bool no_input_check = false;        // ew_step takes any record
     bool hash_skip_last_field = false;  // the state hash leaves the last field of every struct out
+    bool sound_charges = false;         // the music sequencer charges the run for its work, which only happens with sound attached
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;

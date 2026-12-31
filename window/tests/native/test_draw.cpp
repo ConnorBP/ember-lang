@@ -144,6 +144,55 @@ EW_TEST(sound_records) {
     CHECK(ew_sound_filters(a.run) != nullptr && ew_sound_mix(a.run) != nullptr);
 }
 
+namespace {
+// a game that uses every sound native, step after step; the units after 300 steps, with sound and without
+const char* kMusicGame = R"ew(global n: i64 = 0;
+fn loud() {
+    music(r"""tune test tps 4 key D lead triangle 6
+lead   0...2...4...5...|7...5...4...2...
+bass   r...r...o...r...|t...t...f...t...
+chords 05
+section b
+lead   7...5...4...2...|0...2...4...5...
+chords 04""");
+}
+@entry fn e() { loud(); }
+@on_step fn s() {
+    n += rnd(100);
+    voice(n % 5, 9); tone(200 + n % 700, 300, 40); beep(500, 20);
+    let k: i64 = step() % 40;
+    if (k == 3) { music_volume(9); } if (k == 5) { music_duck(200); } if (k == 7) { music_lane(1, 5); } if (k == 9) { music_filter(0, 900, 4); }
+    if (k == 11) { music_tempo(5); } if (k == 13) { music_transpose(2, 0); } if (k == 15) { music_vary(0, 4, 1, 1); } if (k == 17) { music_section("b", 1); }
+    if (k == 19) { music_cue("b", 1); } if (k == 21) { music_pause(1); } if (k == 23) { music_pause(0); } if (k == 25) { music_queue("tune two tps 5 key C\nlead   0...2...4...5...\nchords 0"); }
+    if (k == 31) { music_stop(); } if (k == 33) { loud(); } if (k == 35) { music("not a tune"); }
+})ew";
+struct Used { uint64_t units; uint64_t hash; int music; };
+Used music_run(uint32_t flags) {
+    Game g(kMusicGame, 1, flags);
+    CHECK_EQ(g.status(), (int)EW_RUNNING);
+    Used u{0, 0, 0};
+    for (int i = 0; i < 300; ++i) {
+        CHECK_EQ(g.step(), (int)EW_RUNNING);
+        uint32_t o[2]; ew_sounds(g.run, o);
+        if (o[0] > o[1]) u.music += int(o[0] - o[1]);
+    }
+    u.units = ew_units_run(g.run); u.hash = g.hash();
+    return u;
+}
+}  // namespace
+
+EW_TEST(sound_and_music_cost_the_same_with_sound_attached_or_not) {
+    const Used on = music_run(EW_SOUND), off = music_run(0);
+    CHECK(on.music > 20);                                // the tune did play
+    CHECK_EQ(off.music, 0);
+    CHECK_EQ(on.units, off.units);
+    CHECK_EQ(on.hash, off.hash);
+    ew_test_fault("sound_charges", true);
+    const Used bad = music_run(EW_SOUND);
+    ew_test_fault_clear();
+    CHECK_MSG(bad.units != off.units, "a sequencer that charges for itself must be found");
+}
+
 EW_TEST(every_native_has_a_typed_shape) {
     // the interpreter on WebAssembly calls a native by its signature: only whole numbers and (bytes, length) may appear
     CHECK(native_table_ok());

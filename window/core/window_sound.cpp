@@ -27,9 +27,11 @@ using Device = Dev;
 inline Dev& cur_dev() { return *current()->snd; }
 inline int64_t clampi(int64_t v, int64_t lo, int64_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 inline void log_str(const std::string& s) { current()->diag.add("warn", 0, 0, s); }
+// What the sequencer would charge for its own work on the console. Here it charges nothing: it runs only while sound is attached, and a run must use the same
+// units with sound (a page) and without (a server), or one of the two could reach a limit that the other does not. The natives below charge for both alike.
 struct Work {
     int64_t extra = 0;
-    ~Work() { charge(extra); }
+    ~Work() { if (faults().sound_charges) charge(extra); }
 };
 #define g_dev (cur_dev())
 #include "console_music.inc"
