@@ -182,7 +182,9 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
         const std::vector<uint64_t> frames = native_frames(w.bytes, r.thfs);
         if (frames.empty()) { d.add("internal", 0, 0, "the emitter's module cannot be read"); return false; }
         const Calls calls = calls_of(r.thfs);
-        const Need engine = need_of(calls, frames), shadow = need_of(calls, shadow_frames(r.thfs));
+        const std::vector<uint64_t> own = shadow_frames(r.thfs);
+        if (w.max_frame > *std::max_element(own.begin(), own.end())) { d.add("internal", 0, 0, "a frame is larger than it was counted"); return false; }
+        const Need engine = need_of(calls, frames), shadow = need_of(calls, own);
         auto levels = [&](const Need& n, uint64_t has) { return n.path > has ? 0 : n.level == 0 ? uint64_t(depth) : std::min<uint64_t>(depth, (has - n.path) / n.level); };
         const uint64_t a = levels(engine, kGameNativeStack), b = levels(shadow, room);
         if (std::min(a, b) < kLeastLimits.depth) {

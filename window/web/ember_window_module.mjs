@@ -16,6 +16,7 @@ const EXPORTS = ['ew_abi_version', 'ew_engine_hash', 'ew_alloc', 'ew_free', 'ew_
   'ew_units_run', 'ew_results', 'ew_finish_reason', 'ew_state_hash', 'ew_diag', 'ew_trace', 'ew_trace_clear', 'ew_log', 'ew_replay', 'ew_reason', 'ew_draw',
   'ew_draw_list', 'ew_draw_cut', 'ew_view', 'ew_sprite', 'ew_sounds', 'ew_sound_filters', 'ew_sound_mix', 'ew_game_places', 'ew_native', 'ew_game', 'ew_game_free',
   'ew_game_misfit', 'ew_start_game', 'ew_replay_game', '__indirect_function_table'];
+const GAMES_KEPT = 8;           // compiled games that no run uses, before the oldest is let go: a server that compiles game.wasm for every request must not fill the memory
 const SCRATCH_BYTES = 64;       // one place for the numbers a call gives back beside its answer
 const BAD_FILE = 8;             // the errno of a file that is not open: the core opens none
 // what was given instead, where that says what is missing
@@ -33,8 +34,8 @@ export class Core {
   constructor(module) {
     this.dead = false;
     this.stopped = null;        // what stopped a compiled game that was no trap of its own
-    this.games = new Map();     // the module of a game.wasm -> its instance beside this one
-    this.instances = [];        // the same by the number that the core calls it by
+    this.games = new Map();     // the module of a game.wasm -> its instance beside this one: { game (the core's), number, runs (that are held), x, ... }
+    this.instances = [];        // the same by the number that the core calls it by; null: free
     this.said = '';             // the last words of the C++ runtime (fd_write), for the message after a crash
     this.x = this.instantiate(module);
     this.bytesNow = null;
@@ -143,12 +144,13 @@ export class Core {
   game(module) {
     const known = this.games.get(module);
     if (known !== undefined) return known;
+    if (this.games.size >= GAMES_KEPT) for (const [m, g] of this.games) if (g.runs === 0) { this.games.delete(m); this.instances[g.number] = null; this.call('ew_game_free', g.game); break; }
     let needs, notes;
     try { needs = WebAssembly.Module.imports(module); notes = WebAssembly.Module.customSections(module, GAME_SECTION); } catch (e) {
       throw new EmberWindowError('use', 'compiled: a compiled WebAssembly.Module, the game.wasm that ember_window_compile.mjs has made' + notAModule(module));
     }
     if (notes.length !== 1) throw new EmberWindowError('compiled', 'compiled: this module is no game that ember_window_compile.mjs has made');
-    const number = this.instances.length, bytes = new Uint8Array(notes[0]), at = this.put(bytes);
+    const free = this.instances.indexOf(null), number = free < 0 ? this.instances.length : free, bytes = new Uint8Array(notes[0]), at = this.put(bytes);
     const game = at === 0 ? 0 : this.call('ew_game', at, bytes.length, number);
     this.free(at);
     if (game === 0) throw new EmberWindowError('memory', 'the engine has no memory left for this game');
@@ -165,9 +167,10 @@ export class Core {
     }
     let x;
     try { x = new WebAssembly.Instance(module, given).exports; } catch (e) { refuse('the module could not be started: ' + (e && e.message)); }
-    this.games.set(module, game);
-    this.instances.push({ x, functions: new Map(), depth: x.ember_depth, sp: x.ember_sp, top: x.ember_sp.value });
-    return game;
+    const g = { game, number, runs: 0, x, functions: new Map(), depth: x.ember_depth, sp: x.ember_sp, top: x.ember_sp.value };
+    this.games.set(module, g);
+    this.instances[number] = g;
+    return g;
   }
 
   /** Why the game cannot be used with this source and these limits (their places in the module's memory; 0: only whether it belongs to this engine); '' when it can. */

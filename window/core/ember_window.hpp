@@ -209,7 +209,7 @@ enum EwReason : int32_t {
 // a named field has changed. A reader refuses everything else, so what a reader accepts it would write again byte for byte.
 constexpr uint32_t kLogHead = 96;
 constexpr uint8_t  kLogVersion = 1;
-constexpr uint8_t  kLogFlagCompiled = 1;   // reserved for a game compiled ahead of time; refused in version 1
+constexpr uint8_t  kLogFlagCompiled = 1;   // reserved, never set, refused: a game compiled ahead of time plays the same run, so its log says nothing about it
 constexpr uint8_t  kLogMouse = 1, kLogKeys = 2, kLogButtons = 4, kLogFlags = 8, kLogWheel = 16, kLogRepeat = 128;
 enum EwLogAt : uint32_t { EW_L_MAGIC = 0, EW_L_VERSION = 4, EW_L_FLAGS = 5, EW_L_HEAD = 6, EW_L_STEPS = 8, EW_L_BODY = 12, EW_L_SEED = 16,
                           EW_L_WORK_STEP = 20, EW_L_WORK_ENTRY = 24, EW_L_DEPTH = 28, EW_L_ENGINE = 32, EW_L_SOURCE = 64 };

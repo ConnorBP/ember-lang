@@ -85,8 +85,8 @@ const NOTHING = Object.freeze({});
 
 // ---- a run
 class WindowRun {
-  #core; #run; #recorded; #input;
-  constructor(core, run, recorded) { this.#core = core; this.#run = run; this.#recorded = recorded; this.#input = core.call('ew_input', run); }
+  #core; #run; #recorded; #input; #game;
+  constructor(core, run, recorded, game) { this.#core = core; this.#run = run; this.#recorded = recorded; this.#input = core.call('ew_input', run); this.#game = game; if (game !== null) game.runs++; }
 
   #live() { if (this.#run === 0) throw wrong('this run was destroyed'); return this.#core; }
 
@@ -123,6 +123,7 @@ class WindowRun {
   destroy() {
     const run = this.#run; this.#run = 0;
     if (run === 0 || this.#core.dead) return;
+    if (this.#game !== null) this.#game.runs--;
     try { this.#core.call('ew_destroy', run); } catch (e) { /* the instance is given up, and the run with it */ }
   }
 
@@ -170,17 +171,17 @@ export async function createEngine(options) {
 
   // the game compiled ahead of time, asked whether it is this source's, this engine's, and good for these limits
   function fitting(c, compiled, src, length, lim) {
-    const game = c.game(compiled), why = c.misfit(game, src, length, lim);
+    const g = c.game(compiled), why = c.misfit(g.game, src, length, lim);
     if (why !== '') throw new EmberWindowError('compiled', 'compiled: ' + why);
-    return game;
+    return g;
   }
 
   function start(startOptions) {
     const { source, seed, limits, compiled } = checkedOptions(startOptions, 'start');
     const recorded = startOptions.record !== false, flags = (recorded ? FLAG.RECORD : 0) | (startOptions.sound === true ? FLAG.SOUND : 0);
-    const c = alive(), text = c.own(source);
+    const c = alive(), text = c.own(source); let game = null;
     const run = c.withStart(text, limits, compiled === null ? (src, lim) => c.call('ew_start', src, text.length, seed, lim, flags)
-      : (src, lim) => c.call('ew_start_game', src, text.length, seed, lim, flags, fitting(c, compiled, src, text.length, lim)));
+      : (src, lim) => { game = fitting(c, compiled, src, text.length, lim); return c.call('ew_start_game', src, text.length, seed, lim, flags, game.game); });
     if (run === null || run === 0) throw new EmberWindowError('memory', 'the engine has no memory left for this run');
     const status = c.call('ew_status', run);
     if (status === STATUS.NOT_STARTED || status === STATUS.TRAPPED) {
@@ -189,7 +190,7 @@ export async function createEngine(options) {
       const code = status === STATUS.NOT_STARTED ? 'compile' : lines.some((d) => d.kind === 'internal') ? 'memory' : 'trap';     // (in a run that has started, 'internal' is memory that ran out)
       throw new EmberWindowError(code, first ? `${first.line}:${first.column} ${first.text}` : 'the game did not start', lines);
     }
-    return new WindowRun(c, run, recorded);
+    return new WindowRun(c, run, recorded, game);
   }
 
   const noVerdict = (reason) => ({ ok: false, reason, reasonName: REASON_NAMES[reason], steps: 0, units: 0, results: new Array(16).fill(0), finishReason: null, stateHash: '', diagnostics: [] });
@@ -204,7 +205,7 @@ export async function createEngine(options) {
       let run;
       try {
         run = c.withStart(text, limits, compiled === null ? (src, lim) => c.call('ew_replay', src, text.length, seed, lim, at, log.length, flags)
-          : (src, lim) => c.call('ew_replay_game', src, text.length, seed, lim, at, log.length, flags, fitting(c, compiled, src, text.length, lim)));
+          : (src, lim) => c.call('ew_replay_game', src, text.length, seed, lim, at, log.length, flags, fitting(c, compiled, src, text.length, lim).game));
       } finally { c.free(at); }
       if (run === null || run === 0) return noVerdict(REASON.MEMORY);
       const reason = c.call('ew_reason', run);

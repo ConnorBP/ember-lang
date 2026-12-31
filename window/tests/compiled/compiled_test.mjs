@@ -148,6 +148,10 @@ export async function turnTests(s) {
   for (const r of held) r.destroy();
   const steady = engine.memoryBytes(); for (let i = 0; i < 300; i++) { const r = engine.start({ source: g[0].source, seed: i, compiled: g[0].compiled }); r.step(); r.destroy(); }
   s.eq(engine.memoryBytes(), steady, '300 compiled runs one after another take no more memory');
+  // a server that compiles game.wasm anew for every request: the engine lets the old ones go, but none that a run still uses
+  const kept = mod(g[1].wasm), long = engine.start({ source: g[1].source, seed: 5, compiled: kept }), short = engine.start({ source: g[1].source, seed: 5 }); let size = 0;
+  for (let i = 0; i < 400; i++) { engine.start({ source: g[0].source, seed: 1, compiled: mod(g[0].wasm) }).destroy(); long.step(); short.step(); if (i === 20) size = engine.memoryBytes(); }
+  s.eq([engine.memoryBytes(), long.stateHash(), long.unitsRun()], [size, short.stateHash(), short.unitsRun()], '400 modules of one game, each compiled anew, take no more memory than twenty, and a run that is held keeps its own'); long.destroy(); short.destroy();
   // memory that grows while a compiled game is in the middle of a step
   const grow = 'global xs: i64[..]; global n: i64;\n@on_step fn t() { resize(xs, step() * 100000); for (let mut i: i64 = 0; i < 1000; i += 1) { xs[len(xs) - 1 - i] = i; n += xs[i] + xs[len(xs) - 1 - i]; } result(0, n); }', fresh = await api.createEngine({ module }), small = fresh.memoryBytes();
   const many = [], compiled = mod(await made(grow)); for (let i = 0; i < 4; i++) { many.push(fresh.start({ source: grow, seed: 1, compiled })); for (let k = 0; k < 12; k++) many[i].step(); }
