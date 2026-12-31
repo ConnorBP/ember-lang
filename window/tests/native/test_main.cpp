@@ -46,6 +46,18 @@ int main(int argc, char** argv) {
     using namespace ewt;
     if (argc < 2) { std::printf("usage: ew_core_test WINDOW_DIR [test ...]\n"); return 2; }
     g_window_dir = argv[1];
+    if (argc >= 4 && std::strcmp(argv[2], "--run") == 0) {    // `ew_core_test DIR --run game.ember [steps [seed]]`: a game, some steps, what came of it
+        const std::string src = read_file(argv[3]);
+        const int n = argc > 4 ? std::atoi(argv[4]) : 1;
+        Game g(src, argc > 5 ? uint32_t(std::strtoul(argv[5], nullptr, 10)) : 1);
+        int st = g.status();
+        for (int i = 0; i < n && st == EW_RUNNING; ++i) st = g.step();
+        std::printf("status %d steps %u units_run %llu hash %s\nresults", st, ew_steps(g.run), (unsigned long long)ew_units_run(g.run), hash_text(g.hash()).c_str());
+        for (int i = 0; i < 16; ++i) std::printf(" %lld", (long long)g.result(i));
+        std::printf("\n%s", g.diag().c_str());
+        if (g.run) { ew_draw(g.run, 0, 640, 360); uint32_t w = 0; const uint32_t* l = ew_draw_list(g.run, &w); std::printf("draw words %u: %s\n", w, to_hex(reinterpret_cast<const uint8_t*>(l), w * 4).c_str()); std::printf("diag after draw: %s", g.diag().c_str()); }
+        return 0;
+    }
     int ran = 0;
     for (const Test& t : tests()) {
         bool want = argc == 2;
