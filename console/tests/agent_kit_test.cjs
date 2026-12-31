@@ -662,7 +662,7 @@ global sx: i64 = 0;
     const list = await s.call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     check(s.lines.length === 2, 'mcp: notifications get no answer (two lines so far: initialize and tools/list)');
     const names = list.result.tools.map((t) => t.name);
-    check(JSON.stringify(names) === JSON.stringify(['ember_check', 'ember_play', 'ember_test', 'ember_soak', 'ember_docs', 'ember_link']) && list.result.tools.every((t) => t.inputSchema.type === 'object' && t.description.length > 30 && t.description.length < 600), 'mcp: tools/list has the six tools, each with a description and an object schema');
+    check(JSON.stringify(names) === JSON.stringify(['ember_check', 'ember_play', 'ember_test', 'ember_soak', 'ember_docs', 'ember_link', 'ember_live']) && list.result.tools.every((t) => t.inputSchema.type === 'object' && t.description.length > 30 && t.description.length < 600), 'mcp: tools/list has the seven tools, each with a description and an object schema');
     const ping = await s.call({ jsonrpc: '2.0', id: 3, method: 'ping' });
     check(ping.id === 3 && JSON.stringify(ping.result) === '{}', 'mcp: ping answers {}');
     const chk = await s.call({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ember_check', arguments: { path: 'game' } } });
@@ -811,14 +811,15 @@ global sx: i64 = 0;
     const dead = await httpRaw(L.port, { path: '/' }).then(() => false, () => true);
     check(dead, 'and the address is dead');
     // the files are in the cache: with no network at all it still starts, and serves the same bytes
-    const gone = await serve(SITE_DIR, { down: true });
-    const O = await liveStart(KIT, d, { cache: lcache, site: gone.url, args: ['--offline'] });
+    const asked = live.log.length;
+    const O = await liveStart(KIT, d, { cache: lcache, site: SITE, args: ['--offline'] });
+    check(live.log.length === asked, 'with --offline the site is not asked at all (not even for the list)');
     check(!!O.url && O.page.status === 200 && /live_page/.test(O.page.body), 'offline, from the cache kept by the first run, live starts and serves the page');
     const eo = await O.get('/ember_console.js');
     check(eo.status === 200 && eo.raw.length > 1000, '  and the engine');
     const optional = await O.get('/ember_console_js.js');
     check(optional.status === 200 || optional.status === 503, '  and the optional slower engine is either there or a plain 503 (' + optional.status + ')');
-    await O.stop(); await gone.close();
+    await O.stop();
     // a damaged file of the list is never served: nothing listens
     const bad2 = await serve(SITE_DIR, { corrupt: ['app.js'] });
     const D = await liveStart(KIT, d, { cache: fresh('cache-corrupt'), site: bad2.url });
