@@ -129,6 +129,155 @@ store().then(() => {
   const dNeg = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 99, ord: -5, name: 'NEG', text: '99' }]);
   const s4 = WF.readSeed(dNeg, [], 'cairnlight');
   check(s4 && s4.seed === 99 && s4.name === 'NEG', 'readSeed handles negative int32 words in checksum');
+
+  // ---- single-world list and merge (LWD1) ----
+  const makeDirEx = (recs, opts) => {
+    const o = opts || {};
+    const u = new Uint8Array(832), dv = new DataView(u.buffer);
+    const nextId = o.nextId || (4000 + recs.length);
+    dv.setInt32(0, 0x3144574C, true); dv.setInt32(4, o.ver || 1, true); dv.setInt32(8, recs.length, true); dv.setInt32(12, nextId, true);
+    dv.setInt32(20, o.clock || 10, true); dv.setInt32(32, o.eraseSlot || 0, true); dv.setInt32(36, o.eraseId || 0, true);
+    recs.forEach((r, i) => {
+      const base = 64 + i * 64, w = base >> 2;
+      dv.setInt32((w + 0) * 4, r.id, true); dv.setInt32((w + 1) * 4, r.slot, true);
+      dv.setInt32((w + 2) * 4, r.ver || 1, true); dv.setInt32((w + 3) * 4, r.seed, true);
+      dv.setInt32((w + 4) * 4, r.ord || 0, true); dv.setInt32((w + 5) * 4, r.day || 0, true);
+      dv.setInt32((w + 15) * 4, r.fires || 0, true);
+      const nb = Buffer.from(r.name || ''), sb = Buffer.from(r.text || '');
+      dv.setInt32((w + 7) * 4, nb.length, true); dv.setInt32((w + 8) * 4, sb.length, true);
+      nb.copy(u, base + 36); sb.copy(u, base + 48);
+    });
+    let h = 17;
+    for (let i = 0; i < 208; i++) if (i !== 7) { h = (h * 31 + dv.getInt32(i * 4, true) + i) % 2147483648; if (h < 0) h += 2147483648; }
+    dv.setInt32(28, o.badSum ? h ^ 1 : h, true);
+    return u;
+  };
+  const makeLLBlock = (seed, ver, worldId, tagByte) => {
+    const u = new Uint8Array(8460), dv = new DataView(u.buffer);
+    dv.setInt32(0, 0x31474C43, true); dv.setInt32(4, 4, true);
+    dv.setInt32(1899 * 4, 0x57444531, true); dv.setInt32(1900 * 4, 3, true);
+    dv.setInt32(1913 * 4, seed, true); dv.setInt32(1914 * 4, ver, true); dv.setInt32(1917 * 4, worldId, true);
+    u[8200] = tagByte || 1;
+    return u;
+  };
+  const readWord = (u, w) => new DataView(u.buffer, u.byteOffset, u.byteLength).getInt32(w * 4, true);
+
+  // listWorlds
+  const srcDir = makeDirEx([
+    { id: 4000, slot: 3, ver: 1, seed: 42, ord: 2, day: 5, fires: 3, name: 'HOME', text: '42' },
+    { id: 4001, slot: 5, ver: 2, seed: 777, ord: 9, day: 12, fires: 6, name: 'COVE', text: 'LANTERN' },
+    { id: 4002, slot: 6, ver: 2, seed: 888, ord: 4, day: 3, fires: 1, name: 'PEAK', text: 'PEAK' }
+  ], { nextId: 4003, clock: 10 });
+  const srcFile = WF.read(WF.build(cart, {
+    blobs: [
+      { slot: 4, bytes: srcDir },
+      { slot: 3, bytes: makeLLBlock(42, 1, 4000, 11) },
+      { slot: 5, bytes: makeLLBlock(777, 2, 4001, 22) },
+      { slot: 6, bytes: makeLLBlock(888, 2, 4002, 33) }
+    ],
+    regions: [
+      { world: '4000', rx: 0, rz: 0, bytes: bytes(32, 10) },
+      { world: '4001', rx: 1, rz: -2, bytes: bytes(48, 20) },
+      { world: '4001', rx: 2, rz: 3, bytes: bytes(64, 21) },
+      { world: '4002', rx: -1, rz: 0, bytes: bytes(40, 30) }
+    ]
+  }, '2026-12-30T12:00:00.000Z').join('')).file;
+  const wl = WF.listWorlds(srcFile);
+  check(wl.length === 3 && wl[0].id === 4001 && wl[0].name === 'COVE' && wl[0].text === 'LANTERN' && wl[0].day === 12 && wl[0].fires === 6 && wl[1].id === 4002 && wl[2].id === 4000 && wl[2].isHome, 'listWorlds lists LWD1 worlds most recently played first');
+  check(WF.listWorlds({ blobs: [], regions: [] }).length === 0, 'listWorlds returns empty array when no slot 4 directory exists');
+  check(WF.listWorlds({ blobs: [{ slot: 4, bytes: makeDirEx([{ id: 4000, slot: 3, seed: 42 }], { badSum: true }) }], regions: [] }).length === 0, 'listWorlds returns empty array on corrupt directory');
+  check(WF.listWorlds({ blobs: [{ slot: 4, bytes: makeDirEx([{ id: 4000, slot: 3, seed: 42 }], { ver: 2 }) }], regions: [] }).length === 0, 'listWorlds returns empty array on newer LWD1 version');
+
+  // mergeWorld: non-HOME into occupied store (slot 5 and id 4001 already taken)
+  const exDir = makeDirEx([
+    { id: 4000, slot: 3, ver: 1, seed: 100, ord: 1, name: 'HOME', text: '100' },
+    { id: 4001, slot: 5, ver: 2, seed: 200, ord: 5, name: 'MINE', text: 'MINE' }
+  ], { nextId: 4002, clock: 5 });
+  const exState = { blobs: [{ slot: 4, bytes: exDir }, { slot: 3, bytes: makeLLBlock(100, 1, 4000, 1) }, { slot: 5, bytes: makeLLBlock(200, 2, 4001, 2) }], regions: [{ world: '4001', rx: 0, rz: 0, counter: 1, bytes: bytes(20, 99) }] };
+  const origSrcBlob5 = srcFile.blobs.find((b) => b.slot === 5).bytes.slice();
+  const m1 = WF.mergeWorld(exState, srcFile, 4001);
+  check(m1.ok && m1.plan.worldId === 4002 && m1.plan.oldId === 4001 && m1.plan.newSlot === 6 && !m1.plan.replacedHome, 'mergeWorld assigns fresh id 4002 and free slot 6 when 4001/slot 5 are taken');
+  check(readWord(m1.plan.blob.bytes, 1917) === 4002 && m1.plan.blob.bytes[8200] === 22, 'mergeWorld patches block EXT0+17 to the new world id');
+  check(readWord(srcFile.blobs.find((b) => b.slot === 5).bytes, 1917) === 4001 && eq(srcFile.blobs.find((b) => b.slot === 5).bytes, origSrcBlob5), 'mergeWorld does not mutate the source file buffers');
+  check(m1.plan.regions.length === 2 && m1.plan.regions.every((r) => r.world === '4002') && eq(m1.plan.regions[0].bytes, bytes(48, 20)), 'mergeWorld remaps only the selected world\'s regions to the new id');
+  const m1List = WF.listWorlds({ blobs: [{ slot: 4, bytes: m1.plan.dirBytes }], regions: [] });
+  check(m1List.length === 3 && m1List[0].id === 4002 && m1List[0].slot === 6 && m1List[0].name === 'COVE' && m1List[0].text === 'LANTERN' && m1List[0].seed === 777 && m1List[0].ver === 2, 'mergeWorld updates LWD1 directory with valid checksum and puts imported world on top');
+
+  // mergeWorld: into empty store (no slot 4)
+  const mEmpty = WF.mergeWorld({ blobs: [], regions: [] }, srcFile, 4002);
+  check(mEmpty.ok && mEmpty.plan.worldId === 4001 && mEmpty.plan.newSlot === 5 && mEmpty.plan.regions.length === 1 && mEmpty.plan.regions[0].world === '4001', 'mergeWorld synthesizes LWD1 directory when store has no slot 4');
+  const mEmptyList = WF.listWorlds({ blobs: [{ slot: 4, bytes: mEmpty.plan.dirBytes }], regions: [] });
+  check(mEmptyList.length === 2 && mEmptyList[0].name === 'PEAK' && mEmptyList[1].name === 'HOME', 'synthesized directory contains HOME and imported world');
+
+  // mergeWorld: HOME into empty store restores HOME slot 3 / id 4000
+  const mHomeEmpty = WF.mergeWorld({ blobs: [], regions: [] }, srcFile, 4000);
+  check(mHomeEmpty.ok && mHomeEmpty.plan.replacedHome && mHomeEmpty.plan.worldId === 4000 && mHomeEmpty.plan.newSlot === 3 && mHomeEmpty.plan.regions.length === 1 && mHomeEmpty.plan.regions[0].world === '4000', 'mergeWorld restores HOME into slot 3 when no existing HOME exists');
+
+  // mergeWorld: HOME when existing HOME is present becomes a new non-HOME world
+  const mHomeCopy = WF.mergeWorld(exState, srcFile, 4000);
+  check(mHomeCopy.ok && !mHomeCopy.plan.replacedHome && mHomeCopy.plan.worldId === 4002 && mHomeCopy.plan.newSlot === 6 && readWord(mHomeCopy.plan.blob.bytes, 1917) === 4002 && mHomeCopy.plan.regions[0].world === '4002', 'mergeWorld adds HOME as a separate world when an existing HOME is present');
+
+  // mergeWorld: refuses legacy (non-v4) HOME block when adding as a separate world
+  const legFile = { blobs: [{ slot: 4, bytes: srcDir }, { slot: 3, bytes: bytes(200, 5) }], regions: [] };
+  check(!WF.mergeWorld(exState, legFile, 4000).ok, 'mergeWorld refuses non-v4 block when importing HOME as a separate world');
+
+  // mergeWorld: skips eraseSlot, orphan slot blobs, and orphan region world ids
+  const orphanDir = makeDirEx([{ id: 4000, slot: 3, ver: 1, seed: 100, ord: 1, name: 'HOME', text: '100' }], { nextId: 4003, eraseSlot: 5, eraseId: 4002 });
+  const mOrphan = WF.mergeWorld({ blobs: [{ slot: 4, bytes: orphanDir }, { slot: 6, bytes: makeLLBlock(9, 2, 4009, 9) }], regions: [{ world: '4005', rx: 0, rz: 0, counter: 1, bytes: bytes(16, 1) }] }, srcFile, 4001);
+  check(mOrphan.ok && mOrphan.plan.newSlot === 7 && mOrphan.plan.worldId === 4006, 'mergeWorld skips pending eraseSlot, orphan slot blob, and orphan region world id');
+
+  // mergeWorld: refusals
+  const fullRecs = [{ id: 4000, slot: 3, ver: 1, seed: 1, ord: 1, name: 'HOME', text: '1' }];
+  for (let i = 0; i < 11; i++) fullRecs.push({ id: 4001 + i, slot: 5 + i, ver: 2, seed: 10 + i, ord: 2 + i, name: 'W' + i, text: String(10 + i) });
+  check(!WF.mergeWorld({ blobs: [{ slot: 4, bytes: makeDirEx(fullRecs, { nextId: 4012, clock: 20 }) }], regions: [] }, srcFile, 4001).ok, 'mergeWorld refuses when all 12 world slots are full');
+  check(!WF.mergeWorld({ blobs: [{ slot: 4, bytes: makeDirEx([{ id: 4000, slot: 3, seed: 1 }], { ver: 2 }) }], regions: [] }, srcFile, 4001).ok, 'mergeWorld refuses newer LWD1 directory in store');
+  check(!WF.mergeWorld({ blobs: [{ slot: 4, bytes: makeDirEx([{ id: 4000, slot: 3, seed: 1 }], { badSum: true }) }], regions: [] }, srcFile, 4001).ok, 'mergeWorld refuses damaged LWD1 directory in store');
+  check(!WF.mergeWorld(exState, srcFile, 4999).ok, 'mergeWorld refuses unknown world id');
+  check(!WF.mergeWorld(exState, { blobs: [], regions: [] }, 4001).ok, 'mergeWorld refuses file without LWD1 directory');
+  const mismatchFile = { blobs: [{ slot: 4, bytes: srcDir }, { slot: 5, bytes: makeLLBlock(999, 2, 4001, 22) }], regions: [] };
+  check(!WF.mergeWorld(exState, mismatchFile, 4001).ok, 'mergeWorld refuses block whose seed disagrees with its directory entry');
+
+  // merge() in store: atomic, preserves ping-pong copies, existing worlds, other carts, and rolls back on failure
+  async function mergeStore() {
+    const db = makeDb(), put = (k, v) => db.data.set(k, v);
+    const otherKey = 'ember-pocket:v1:blob:cairn:3a', otherRec = rec(bytes(12, 77), 1);
+    put(otherKey, otherRec);
+    put(B + '4a', rec(exDir, 5));
+    put(B + '4b', rec(makeDirEx([{ id: 4000, slot: 3, ver: 1, seed: 100, ord: 1, name: 'HOME', text: '100' }], { nextId: 4001, clock: 1 }), 4));
+    put(B + '3a', rec(makeLLBlock(100, 1, 4000, 1), 3));
+    put(B + '5a', rec(makeLLBlock(200, 2, 4001, 2), 2));
+    put(B + '6b', rec(new Uint8Array(0), 8)); // stale emptied copy in slot 6
+    put(B + 'reg:4001:0:0:a', rec(bytes(20, 99), 1, { world: '4001', rx: 0, rz: 0 }));
+
+    // failure mid-write leaves store unchanged
+    const before = [...db.data.keys()].sort().join();
+    db.failPut = 1;
+    let refused = false;
+    try { await WF.merge(db, B, RANGE, srcFile, 4001); } catch (e) { refused = true; }
+    check(refused && [...db.data.keys()].sort().join() === before && readWord(db.data.get(B + '4a').bytes, 2) === 2, 'merge rolls back completely when store refuses mid-transaction');
+
+    // success writes new dir to older ping-pong copy (4b) with counter 6, keeping 4a (counter 5) intact
+    db.failPut = 0;
+    const plan = await WF.merge(db, B, RANGE, srcFile, 4001);
+    check(plan.worldId === 4002 && plan.newSlot === 6, 'merge returns allocated worldId and slot');
+    check(db.data.get(B + '4a').counter === 5 && db.data.get(B + '4b').counter === 6 && readWord(db.data.get(B + '4b').bytes, 2) === 3, 'merge updates the older slot 4 ping-pong copy with maxCounter + 1');
+    check(db.data.get(B + '6a').counter === 9 && !db.data.has(B + '6b') && readWord(db.data.get(B + '6a').bytes, 1917) === 4002, 'merge writes new slot above stale counter and removes stale b copy');
+    check(db.data.has(B + '3a') && db.data.has(B + '5a') && db.data.has(B + 'reg:4001:0:0:a') && db.data.get(otherKey) === otherRec, 'merge leaves existing worlds and other carts untouched');
+    const st = new RS.RegionStore({ get: async (k) => ({ ok: true, v: db.data.get(k) }), put: async () => 0, keys: async () => [...db.data.keys()], del: async () => true }, B);
+    const g = await st.read('4002', 1, -2);
+    check(g.status === 1 && eq(g.best.bytes, bytes(48, 20)), 'RegionStore reads a region imported and remapped by merge');
+
+    // refuses when slot 4 only has a damaged record
+    const dbBad = makeDb();
+    dbBad.data.set(B + '4a', Object.assign(rec(exDir, 3), { crc: 1 }));
+    let badRefused = false;
+    try { await WF.merge(dbBad, B, RANGE, srcFile, 4001); } catch (e) { badRefused = true; }
+    check(badRefused && dbBad.data.size === 1, 'merge refuses when slot 4 only has a damaged record');
+  }
+  return mergeStore();
+}).then(() => {
+  const wfSrc = fs.readFileSync(path.join(REPO, 'web', 'console', 'world_file.js'), 'utf8');
+  check(wfSrc.split('for (const r of file.regions) os.put(').length === 2, 'world_file.js preserves worlds_check.mjs control hook');
   const html = fs.readFileSync(path.join(REPO, 'web', 'console', 'index.html'), 'utf8');
   check(/<script src="world_file\.js"><\/script>/.test(html) && /id="btnWorldsExport"/.test(html) && /id="btnWorldsImport"/.test(html) && /id="btnWorldsSeed"/.test(html), 'index.html loads world_file.js and has its worlds buttons');
   console.log(fails ? 'world_file_test: FAIL (' + fails + ' of ' + checks + ')' : 'world_file_test: PASS');
