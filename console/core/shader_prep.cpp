@@ -1298,13 +1298,28 @@ ExprPtr wrap32(ExprPtr e) {
     outer->loc = l; outer->operand = std::move(inner); outer->to = int_type(Prim::I64);
     return outer;
 }
+ExprPtr wrap_u32(ExprPtr e) {
+    const Loc l = e->loc;
+    auto inner = std::make_unique<CastExpr>();
+    inner->loc = l; inner->operand = std::move(e); inner->to = int_type(Prim::U32);
+    auto outer = std::make_unique<CastExpr>();
+    outer->loc = l; outer->operand = std::move(inner); outer->to = int_type(Prim::U64);
+    return outer;
+}
 ExprPtr int_lit(int64_t v, Loc l) { auto n = std::make_unique<IntLit>(); n->v = v; n->loc = l; return n; }
+ExprPtr typed_int_lit(int64_t v, Prim p, Loc l) {
+    ExprPtr n = int_lit(v, l);
+    if (p == Prim::I64) return n;
+    auto c = std::make_unique<CastExpr>();
+    c->loc = l; c->operand = std::move(n); c->to = int_type(p);
+    return c;
+}
 ExprPtr float_lit(double v, Loc l) { auto n = std::make_unique<FloatLit>(); n->v = v; n->is_f32 = true; n->loc = l; return n; }
-ExprPtr mask31(ExprPtr e) {
+ExprPtr mask31(ExprPtr e, Prim p = Prim::I64) {
     const Loc l = e->loc;
     if (ast_as<IntLit*>(e.get())) return e;   // a constant count is checked by the shader writer
     auto b = std::make_unique<BinExpr>();
-    b->op = BinExpr::Op::And; b->loc = l; b->lhs = std::move(e); b->rhs = int_lit(31, l);
+    b->op = BinExpr::Op::And; b->loc = l; b->lhs = std::move(e); b->rhs = typed_int_lit(31, p, l);
     return b;
 }
 bool zero_divisor_possible(const Expr& d) {
@@ -1315,6 +1330,14 @@ bool is_int_type(const Type* t) {
     if (!t) return false;
     switch (t->prim) { case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64: case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64: return true; default: return false; }
 }
+bool is_exact_int_prim(Prim p) {
+    switch (p) { case Prim::I8: case Prim::I16: case Prim::I32: case Prim::I64: case Prim::U8: case Prim::U16: case Prim::U32: case Prim::U64: return true; default: return false; }
+}
+std::optional<Prim> exact_prim_of_type(const Type* t) {
+    if (!t || t->is_slice || t->array_len > 0 || !t->struct_name.empty()) return std::nullopt;
+    if (is_exact_int_prim(t->prim)) return t->prim;
+    return std::nullopt;
+}
 }  // namespace
 
 void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) {
@@ -1322,6 +1345,67 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
     Prep Q{prog, std::string(), sink, {}, {}, {}, {}, false};
     for (const FuncDecl& f : prog.funcs) Q.user_names.insert(f.name);
     Q.reindex();
+    std::map<std::string, std::optional<Prim>> local_prims;
+    std::function<std::optional<Prim>(const Expr&)> infer_prim = [&](const Expr& e) -> std::optional<Prim> {
+        shaderkit::shader_stack();
+        if (ast_as<const IntLit*>(&e)) return Prim::I64;
+        if (auto* x = ast_as<const Ident*>(&e)) {
+            auto l = local_prims.find(x->name);
+            if (l != local_prims.end()) return l->second;
+            auto g = Q.globals.find(x->name);
+            if (g != Q.globals.end()) return exact_prim_of_type(g->second->ty.get());
+            return std::nullopt;
+        }
+        if (auto* x = ast_as<const FieldExpr*>(&e)) {
+            const std::string st = Q.infer(*x->base);
+            auto it = Q.structs.find(st);
+            if (it != Q.structs.end())
+                for (const FieldDecl& fd : it->second->fields)
+                    if (fd.name == x->field) return exact_prim_of_type(fd.ty.get());
+            return std::nullopt;
+        }
+        if (auto* x = ast_as<const CallExpr*>(&e)) {
+            auto f = Q.funcs.find(x->name);
+            if (f != Q.funcs.end() && f->second->ret) return exact_prim_of_type(f->second->ret.get());
+            return std::nullopt;
+        }
+        if (auto* x = ast_as<const CastExpr*>(&e)) return exact_prim_of_type(x->to.get());
+        if (auto* x = ast_as<const UnaryExpr*>(&e)) return infer_prim(*x->operand);
+        if (auto* x = ast_as<const TernaryExpr*>(&e)) return infer_prim(*x->then_e);
+        if (auto* x = ast_as<const AssignExpr*>(&e)) return infer_prim(*x->target);
+        if (auto* x = ast_as<const BinExpr*>(&e)) {
+            switch (x->op) {
+            case BinExpr::Op::Eq: case BinExpr::Op::Neq: case BinExpr::Op::Lt: case BinExpr::Op::Le:
+            case BinExpr::Op::Gt: case BinExpr::Op::Ge: case BinExpr::Op::LAnd: case BinExpr::Op::LOr:
+                return std::nullopt;
+            default: break;
+            }
+            const auto lp = infer_prim(*x->lhs), rp = infer_prim(*x->rhs);
+            if (lp && rp && (*lp == Prim::U64 || *rp == Prim::U64)) {
+                if (ast_as<const IntLit*>(x->rhs.get()) || ast_as<const IntLit*>(x->lhs.get()) || *lp == *rp) return Prim::U64;
+            }
+            return lp ? lp : rp;
+        }
+        if (auto* x = ast_as<const IndexExpr*>(&e)) {
+            if (auto* id = ast_as<const Ident*>(x->base.get())) {
+                auto g = Q.globals.find(id->name);
+                if (g != Q.globals.end() && g->second->ty && g->second->ty->elem) return exact_prim_of_type(g->second->ty->elem.get());
+            }
+        }
+        return std::nullopt;
+    };
+    std::function<void(Block&)> note_prims = [&](Block& b) {
+        for (StmtPtr& sp : b.stmts) {
+            if (!sp) continue;
+            if (auto* l = ast_as<LetStmt*>(sp.get())) {
+                local_prims[l->name] = l->ty && !l->ty->is_void() ? exact_prim_of_type(l->ty.get())
+                                                                  : (l->init ? infer_prim(*l->init) : std::nullopt);
+            }
+            if (auto* fs = ast_as<ForStmt*>(sp.get()))
+                if (fs->init) local_prims[fs->init->name] = fs->init->ty && !fs->init->ty->is_void() ? exact_prim_of_type(fs->init->ty.get()) : std::optional<Prim>(Prim::I64);
+            each_stmt(*sp, [](ExprPtr&) {}, [&](Block& nb) { note_prims(nb); });
+        }
+    };
     std::function<void(ExprPtr&)> slot = [&](ExprPtr& p) {
         each_child(*p, [&](ExprPtr& c) { slot(c); });
         if (auto* id = ast_as<Ident*>(p.get())) {   // a global whole number reaches the chip as an int: one past 32 bits is cut to the nearest (gpu_view), and the processor reads it the same way
@@ -1349,6 +1433,17 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             if ((arith || shift) && Q.infer(*b) == "i64") {
                 if (shift) b->rhs = mask31(std::move(b->rhs));
                 if (arith) p = wrap32(std::move(p));
+            } else if ((arith || shift) && infer_prim(*b) == Prim::U64) {
+                // GLSL compiles u64 to 32-bit uint, while the CPU runs 64-bit: wrap u64 ops to 32 bits and mask shifts with 31 (as u32)
+                if (shift) {
+                    const auto rp = infer_prim(*b->rhs);
+                    b->rhs = mask31(std::move(b->rhs), rp ? *rp : Prim::U64);
+                }
+                if (arith) p = wrap_u32(std::move(p));
+            } else if (shift && infer_prim(*b) == Prim::U32) {
+                // GLSL masks u32 shift counts with 31u; the CPU masks with 63
+                const auto rp = infer_prim(*b->rhs);
+                b->rhs = mask31(std::move(b->rhs), rp ? *rp : Prim::U32);
             } else if (arith && Q.infer_wide(*b) == "i64") {
                 // a whole number made from one of the console's own words (`frame() * 1000000000`, `hash(a, b) * 70001`): the chip wraps it at 32 bits by
                 // itself, the processor has to be told (it was not, and the two pictures parted). The cast writes nothing for the chip.
@@ -1357,7 +1452,10 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
             return;
         }
         if (auto* u = ast_as<UnaryExpr*>(p.get())) {
-            if (u->op == UnaryExpr::Op::Neg && (Q.infer(*u->operand) == "i64" || Q.infer_wide(*u->operand) == "i64")) p = wrap32(std::move(p));
+            if (u->op == UnaryExpr::Op::Neg) {
+                if (Q.infer(*u->operand) == "i64" || Q.infer_wide(*u->operand) == "i64") p = wrap32(std::move(p));
+                else if (infer_prim(*u->operand) == Prim::U64) p = wrap_u32(std::move(p));
+            }
             return;
         }
         if (auto* c = ast_as<CastExpr*>(p.get())) {
@@ -1385,27 +1483,52 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
         if (auto* a = ast_as<AssignExpr*>(p.get())) {
             if (auto* tc = ast_as<CallExpr*>(a->target.get()))   // the target of an assignment is a place, not a read: undo the global's 32-bit cut there (the check that refuses it comes later)
                 if (tc->name == "__g32" && tc->args.size() == 1) a->target = std::move(tc->args[0]);
-            if (!a->compound || Q.infer(*a->target) != "i64") return;
+            if (!a->compound) return;
             const auto op = *a->compound;
-            if ((op == BinExpr::Op::Div || op == BinExpr::Op::Mod) && zero_divisor_possible(*a->value)) {
-                if (ExprPtr t = clone_simple(*a->target)) {
-                    const Loc l = a->loc;
-                    std::vector<ExprPtr> args;
-                    args.push_back(std::move(t));
-                    args.push_back(std::move(a->value));
-                    a->value = call(op == BinExpr::Op::Div ? "__zdiv" : "__zmod", std::move(args), l);
+            const bool is_i64_t = Q.infer(*a->target) == "i64";
+            const auto tp = is_i64_t ? std::optional<Prim>(Prim::I64) : infer_prim(*a->target);
+            if (!tp) return;
+            if (*tp == Prim::I64) {
+                if ((op == BinExpr::Op::Div || op == BinExpr::Op::Mod) && zero_divisor_possible(*a->value)) {
+                    if (ExprPtr t = clone_simple(*a->target)) {
+                        const Loc l = a->loc;
+                        std::vector<ExprPtr> args;
+                        args.push_back(std::move(t));
+                        args.push_back(std::move(a->value));
+                        a->value = call(op == BinExpr::Op::Div ? "__zdiv" : "__zmod", std::move(args), l);
+                        a->compound = std::nullopt;
+                    }
+                    return;
+                }
+                if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) a->value = mask31(std::move(a->value));
+                if (op == BinExpr::Op::Add || op == BinExpr::Op::Sub || op == BinExpr::Op::Mul || op == BinExpr::Op::Shl) {
+                    ExprPtr t = clone_simple(*a->target);
+                    if (!t) return;
+                    auto bin = std::make_unique<BinExpr>();
+                    bin->op = op; bin->loc = a->loc; bin->lhs = std::move(t); bin->rhs = std::move(a->value);
+                    a->value = wrap32(std::move(bin));
                     a->compound = std::nullopt;
                 }
                 return;
             }
-            if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) a->value = mask31(std::move(a->value));
-            if (op == BinExpr::Op::Add || op == BinExpr::Op::Sub || op == BinExpr::Op::Mul || op == BinExpr::Op::Shl) {
-                ExprPtr t = clone_simple(*a->target);
-                if (!t) return;
-                auto bin = std::make_unique<BinExpr>();
-                bin->op = op; bin->loc = a->loc; bin->lhs = std::move(t); bin->rhs = std::move(a->value);
-                a->value = wrap32(std::move(bin));
-                a->compound = std::nullopt;
+            if (*tp == Prim::U64) {
+                if (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr) {
+                    const auto rp = infer_prim(*a->value);
+                    a->value = mask31(std::move(a->value), rp ? *rp : Prim::U64);
+                }
+                if (op == BinExpr::Op::Add || op == BinExpr::Op::Sub || op == BinExpr::Op::Mul || op == BinExpr::Op::Shl) {
+                    ExprPtr t = clone_simple(*a->target);
+                    if (!t) return;
+                    auto bin = std::make_unique<BinExpr>();
+                    bin->op = op; bin->loc = a->loc; bin->lhs = std::move(t); bin->rhs = std::move(a->value);
+                    a->value = wrap_u32(std::move(bin));
+                    a->compound = std::nullopt;
+                }
+                return;
+            }
+            if (*tp == Prim::U32 && (op == BinExpr::Op::Shl || op == BinExpr::Op::Shr)) {
+                const auto rp = infer_prim(*a->value);
+                a->value = mask31(std::move(a->value), rp ? *rp : Prim::U32);
             }
         }
     };
@@ -1419,8 +1542,13 @@ void shader_wrap32(Program& prog, const std::unordered_set<std::string>& reach) 
     for (FuncDecl& f : prog.funcs) {
         if (!reach.count(f.name)) continue;
         Q.locals.clear();
-        for (const Param& p : f.params) Q.locals[p.name] = Prep::tag(p.ty.get());
+        local_prims.clear();
+        for (const Param& p : f.params) {
+            Q.locals[p.name] = Prep::tag(p.ty.get());
+            local_prims[p.name] = exact_prim_of_type(p.ty.get());
+        }
         Q.note_lets(f.body);
+        note_prims(f.body);
         block(f.body);
     }
 }

@@ -434,6 +434,19 @@ int main(int argc, char** argv) {
     } else ok(false, "32-bit wrap: compound cart loads");
     if (row("let n: i64 = 33; return 1 << n;", &got)) ok(got[0] == (1 << (33 & 31)) % 16 || got[0] == ((1 << 1) & 15), "32-bit wrap: a shift count of 33 is 1");
     else ok(false, "32-bit wrap: shift cart loads");
+    if (row("let a: u64 = (x as u64 + 1) * (2000000000 as u64); return ((a / (1000000 as u64)) & (15 as u64)) as i64;", &got)) {
+      bool same = true;
+      for (int x = 0; x < 160; ++x) same = same && got[x] == int((uint32_t(uint64_t(x + 1) * 2000000000ULL) / 1000000u) & 15u);
+      ok(same, "32-bit wrap: u64 product wraps to 32 bits");
+    } else ok(false, "32-bit wrap: u64 product cart loads");
+    if (row("let mut h: u64 = 7; h += 2000000000; h *= 3; let s: u64 = 3000000000; let d: u64 = s + 2000000000; return (((h >> 28) ^ (d >> 28)) & (15 as u64)) as i64;", &got)) {
+      uint32_t h = 7u; h += 2000000000u; h *= 3u;
+      const uint32_t d = 3000000000u + 2000000000u;
+      ok(got[0] == int(((h >> 28) ^ (d >> 28)) & 15u), "32-bit wrap: u64 sum, += and *= wrap to 32 bits");
+    } else ok(false, "32-bit wrap: u64 compound cart loads");
+    if (row("let n: u64 = 33; let u: u32 = 33; return (((1 as u64) << n) as i64) + (((1 as u32) << u) as i64);", &got))
+      ok(got[0] == 4, "32-bit wrap: u64 and u32 shift count of 33 is 1 (got " + std::to_string(got[0]) + ")");
+    else ok(false, "32-bit wrap: u64/u32 shift cart loads");
     if (row("let f: f32 = x * 40000000.0 + 3000000000.0; return (f as i64 >> 27) & 15;", &got)) {
       bool same = true;
       for (int x = 0; x < 160; ++x) {

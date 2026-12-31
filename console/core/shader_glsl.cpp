@@ -1900,9 +1900,12 @@ private:
     }
 
     std::string cast(CastExpr& c) {
-        // `(e as i32) as i64` is how the CPU path is told to wrap to 32 bits (shader_prep.cpp): a no-op here, and free
-        const bool wide = c.to && c.operand->ty && (c.to->prim == Prim::I32 || c.to->prim == Prim::I64) &&
-                          (c.operand->ty->prim == Prim::I32 || c.operand->ty->prim == Prim::I64);
+        // `(e as i32) as i64` and `(e as u32) as u64` are how the CPU path is told to wrap to 32 bits (shader_prep.cpp): no-ops here, and free
+        const bool wide = c.to && c.operand->ty &&
+                          (((c.to->prim == Prim::I32 || c.to->prim == Prim::I64) &&
+                            (c.operand->ty->prim == Prim::I32 || c.operand->ty->prim == Prim::I64)) ||
+                           ((c.to->prim == Prim::U32 || c.to->prim == Prim::U64) &&
+                            (c.operand->ty->prim == Prim::U32 || c.operand->ty->prim == Prim::U64)));
         if (!wide) add_cost(kCostStep);
         const std::string o = expr(*c.operand);
         const Type* from = c.operand->ty;

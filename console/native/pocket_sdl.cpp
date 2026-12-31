@@ -1502,6 +1502,21 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             shell_now = next_shell;
             if (lay_w > 0 && lay_h > 0) relayout(lay_w, lay_h);
         }
+        shade_prog.clear();
+        shade_hash.clear();
+        shade_pace_key.clear();
+        shade_on_logged = false;
+        notice_key.clear();
+        shade_off = (lost_n >= 2 && lost_cart == current.id) || lost_total > kMaxLosses;
+        if (use_gl && glp.sg.ready()) {
+            glp.sg.pace_stop();
+            glp.sg.clear_programs();
+            if (shade_active) {
+                shade_active = false;
+                glp.dg.set_override(0, 0);
+            }
+            ec_shade_host(!shade_off && !mscreen.active() ? 1 : 0);
+        }
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
