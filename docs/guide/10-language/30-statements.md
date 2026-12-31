@@ -253,6 +253,8 @@ fn open_and_use() -> i64 {
 
 `defer` is scoped to the block it appears in: a `defer` inside an inner `{ }` block fires when that inner block is exited (including via `return`, `break`, or `continue` out of it), not only when the whole function ends.
 
+`defer` takes a single expression only (blocks `{ ... }` are rejected) and refuses statement-only growable-container rewrites (`m[k] = v`, `ys = xs`, `push`, `insert`, `remove`, `remove_swap`, `clear`, `reserve`). Ordinary calls, ordinary assignments, and element writes (`xs[i] = v` for an existing index) work.
+
 > **WARNING:** `defer` does run when a `throw` leaves the block, but it does not run on a trap or abort-unwind. If the deferred cleanup is something that must happen even when the script hits a runtime trap (a failed `assert_eq_*`, a divide-by-zero, and so on), do not rely on `defer` alone, this is a deliberate v1 limitation, not an oversight. `defer` guarantees cleanup on fallthrough, `return`, `break`, `continue` and `throw`, never on a trap. Note that an out-of-bounds array or slice index **does** trap (`TrapReason::BoundsCheck`), so it is one of the cases where pending `defer`s do not run — the trap unwinds without running deferred cleanup, exactly like a divide-by-zero or a failed assertion. Indexing is bounds-checked at runtime (and at compile time for literal constant indices); see [40-expressions-operators.md](40-expressions-operators.md) §Indexing.
 
 ## Expression statements
