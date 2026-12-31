@@ -233,6 +233,12 @@ wave1_music_wasm_and_fast() {
   # blob_idb_test: the big-save layer against a lost IndexedDB connection and failed reads (never a lost save, never "damaged" for a read error); node only
   node "$ROOT/console/tests/blob_idb_test.cjs" "$ROOT" > "$LOGDIR/blob_idb.log" 2>&1 || { show_log 40 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test failed"; sub_rc=1; }
   grep -q '^blob_idb_test: PASS$' "$LOGDIR/blob_idb.log" || { show_log 20 "$LOGDIR/blob_idb.log"; echo "::error::blob_idb_test printed no PASS line"; sub_rc=1; }
+  # blob_leave_test: the save of the last moment kept in localStorage when the page is left (entry rules, limits, damaged entries, numbers); node only
+  node "$ROOT/console/tests/blob_leave_test.cjs" "$ROOT" > "$LOGDIR/blob_leave.log" 2>&1 || { show_log 40 "$LOGDIR/blob_leave.log"; echo "::error::blob_leave_test failed"; sub_rc=1; }
+  grep -q '^blob_leave_test: PASS$' "$LOGDIR/blob_leave.log" || { show_log 20 "$LOGDIR/blob_leave.log"; echo "::error::blob_leave_test printed no PASS line"; sub_rc=1; }
+  # blob_leave_page_test: the page's layer for it (app.js cut out, a model of IndexedDB and of localStorage): the cases of the numbers, imports, late stores; node only
+  node "$ROOT/console/tests/blob_leave_page_test.cjs" "$ROOT" > "$LOGDIR/blob_leave_page.log" 2>&1 || { show_log 40 "$LOGDIR/blob_leave_page.log"; echo "::error::blob_leave_page_test failed"; sub_rc=1; }
+  grep -q '^blob_leave_page_test: PASS$' "$LOGDIR/blob_leave_page.log" || { show_log 20 "$LOGDIR/blob_leave_page.log"; echo "::error::blob_leave_page_test printed no PASS line"; sub_rc=1; }
   # store_hang_test: a save store that never answers, fails or answers late: the game starts after a limit, nothing goes over what was not read, the player is asked; node only
   node "$ROOT/console/tests/store_hang_test.cjs" "$ROOT" > "$LOGDIR/store_hang.log" 2>&1 || { show_log 40 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test failed"; sub_rc=1; }
   grep -q '^store_hang_test: PASS' "$LOGDIR/store_hang.log" || { show_log 20 "$LOGDIR/store_hang.log"; echo "::error::store_hang_test printed no PASS line"; sub_rc=1; }

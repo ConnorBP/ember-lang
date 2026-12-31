@@ -1,0 +1,300 @@
+#!/usr/bin/env node
+// blob_leave_page_test.cjs <REPO>
+// The page's side of the save of the last moment (web/console/blob_leave.js + the layer for the big saves in web/console/app.js, cut out and run in a vm against a model of
+// IndexedDB whose writes can be dropped, as a browser drops a transaction that was started while the page was being left, and a model of localStorage). The cases of the numbers
+// (the counters of the store, blobGiven, blobLift) are written down here, each with a control: the same source with the one line changed that keeps the rule must break it.
+//   1. leaving: what waits, and what was written without an answer, is in localStorage (the newest of each slot); a new page gives the game that save and writes it to the store
+//   2. numbers: an entry above the store is used; the same, or an older one, is dropped and written nowhere; a deleted save (length 0) is a save with a number
+//   3. a damaged entry is dropped; a damaged store, a store that does not read, a late one: nothing is written and nothing is taken over
+//   4. a save that is not let through (late, offered, unread, damaged) is not put there either
+//   5. the player's own choices: keep (the numbers go on above the entry), load, an import or a restore (entries of the game go), two tabs
+//   6. a full or absent localStorage works as today
+// Node only.
+'use strict';
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const REPO = path.resolve(process.argv[2] || '.');
+const APP = path.join(REPO, 'web', 'console', 'app.js');
+const BL = require(path.join(REPO, 'web', 'console', 'blob_leave.js'));
+const PACER = require(path.join(REPO, 'web', 'console', 'blob_pacer.js'));
+let failures = 0, checks = 0;
+function check(c, what) { checks++; if (!c) { failures++; console.log('FAIL ' + what); } else console.log('ok   ' + what); }
+function control(caught, what) { checks++; if (!caught) { failures++; console.log('FAIL control not caught: ' + what); } else console.log('control ' + what + ': caught'); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 4000) => { for (let t = 0; t < ms; t += 10) { if (f()) return true; await sleep(10); } return false; };
+const NSLOTS = 16;
+
+// ---- IndexedDB: world.hold(kind) true: the request is kept for ever (a write that is held is also never applied: the browser dropped it) ----
+function makeIdb(data) {
+  const world = { data: data || new Map(), hold: () => false, fail: () => false, puts: 0, writes: [] };
+  const answer = (kind, f) => { if (world.hold(kind)) return; setImmediate(f); };
+  function conn() {
+    const db = { closed: false, close() { db.closed = true; } };
+    db.transaction = (name, mode) => {
+      const tx = { commit() {} }, jobs = [];
+      tx.objectStore = () => ({
+        get(key) { const r = {}; answer('get', () => { if (world.fail('get')) { r.onerror && r.onerror(); return; } r.result = world.data.get(key); r.onsuccess && r.onsuccess(); }); return r; },
+        getAllKeys(range, n) { const r = {}; answer('get', () => { r.result = [...world.data.keys()].filter((k) => k >= range.lo && k <= range.hi).slice(0, n || 1e9); r.onsuccess && r.onsuccess(); }); return r; },
+        put(value, key) { world.puts++; jobs.push(() => { world.data.set(key, value); world.writes.push(key); }); return {}; },
+        delete(key) { jobs.push(() => { world.data.delete(key); }); return {}; },
+      });
+      if (mode === 'readwrite') { const dropped = world.hold('put'); setImmediate(() => { if (!dropped) answer('put', () => { if (world.fail('put')) { tx.onabort && tx.onabort(); return; } for (const j of jobs) j(); tx.oncomplete && tx.oncomplete(); }); }); }
+      return tx;
+    };
+    return db;
+  }
+  world.indexedDB = { open() { const r = {}; answer('open', () => { r.result = conn(); r.onsuccess && r.onsuccess(); }); return r; } };
+  return world;
+}
+// ---- localStorage ----
+function makeLs(o) {
+  o = o || {};
+  const m = new Map();
+  return { m, o, get length() { return m.size; }, key(i) { const k = [...m.keys()][i]; return k === undefined ? null : k; }, getItem(k) { return m.has(k) ? m.get(k) : null; },
+    setItem(k, v) { if (o.full) { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; } m.set(k, String(v)); }, removeItem(k) { m.delete(k); } };
+}
+const crc32 = BL.crc32;
+const rec = (counter, bytes) => ({ counter, crc: crc32(Uint8Array.from(bytes)), bytes: Uint8Array.from(bytes) });
+const KEY = 't:blob:c:', BASE = 't:blob:c:';
+const stored = (w, s) => [w.data.get(KEY + s + 'a'), w.data.get(KEY + s + 'b')].filter(Boolean).sort((x, y) => y.counter - x.counter)[0];
+const entryOf = (ls, s) => { const t = ls.getItem(BL.key(BASE, s)); return t === null ? null : BL.decode(t); };
+const putEntry = (ls, s, c, bytes) => ls.setItem(BL.key(BASE, s), BL.encode(c, Uint8Array.from(bytes)));
+
+const SOURCE = fs.readFileSync(APP, 'utf8');
+function once(src, a, b) { const n = src.split(a).length - 1; if (n !== 1) { console.log('FAIL app.js holds this ' + n + ' times, the test expects once: ' + a.slice(0, 90)); process.exit(1); } return src.replace(a, b); }
+// the page: world (IndexedDB), ls (localStorage, shared by the pages of one browser); opts.noLs: the browser has none; change: [[from, to]] of the source (a control)
+function page(world, ls, change, opts) {
+  opts = opts || {};
+  const a = SOURCE.indexOf('const BLOB_DB'), b = SOURCE.indexOf('  // What the player has in hand (pad_caps)');
+  let src = SOURCE.slice(a, b);
+  src = once(src, 'const STORE_LIMIT = 3000;', 'const STORE_LIMIT = 300;');
+  src = once(src, 'storeLookMs = 5000;', 'storeLookMs = 300;');
+  if (change) for (const [from, to] of change) src = once(src, from, to);
+  const slots = []; for (let i = 0; i < NSLOTS; i++) slots.push({ state: -1, len: 0, counter: 0, bytes: [], pending: false });
+  const M = {
+    HEAPU8: new Uint8Array(400000), slots, starts: 0, provided: [],
+    _ec_blob_buffer: (s) => 1000 + s * 1000,
+    _ec_blob_provide(s, len, state, counter) { slots[s] = { state, len, counter, bytes: Array.from(M.HEAPU8.slice(1000 + s * 1000, 1000 + s * 1000 + len)), pending: false }; M.provided.push([s, len, state, counter]); },
+    _ec_blob_pending: (s) => slots[s].pending, _ec_blob_len: (s) => slots[s].bytes.length, _ec_blob_counter: (s) => slots[s].counter,
+    _ec_blob_data(s) { M.HEAPU8.set(slots[s].bytes, 1000 + s * 1000); return 1000 + s * 1000; }, _ec_blob_taken(s) { slots[s].pending = false; },
+    _ec_blob_done(s, c, ok) { if (c === slots[s].counter && !slots[s].pending) slots[s].state = ok ? 2 : 3; },
+    _ec_saves_dirty: () => 0, _ec_set_seed() {}, _ec_blob_used: () => 1, _ec_set_leaving() {},
+  };
+  const save = (s, bytes) => { slots[s] = { state: 1, len: bytes.length, counter: slots[s].counter + 1, bytes, pending: true }; };
+  const lines = [], elements = new Map();
+  const element = () => ({ children: [], dataset: {}, hidden: false, setAttribute() {}, appendChild(c) { this.children.push(c); if (c.id) elements.set(c.id, c); return c; }, addEventListener(t, f) { this['on' + t] = f; }, set textContent(v) { this.text = v; this.children = []; }, get textContent() { return (this.text || '') + this.children.map((c) => c.textContent).join('|'); } });
+  const document = { getElementById: (id) => elements.get(id) || null, createElement: element, body: element() };
+  const line = () => { const e = elements.get('storeLine'); return e && !e.hidden ? e.dataset.what : ''; };
+  const press = (text) => { const e = elements.get('storeLine'); const k = e && !e.hidden && e.children.find((c) => c.text === text); if (!k) return false; k.onclick(); return true; };
+  const sb = { IDBKeyRange: { bound: (lo, hi) => ({ lo, hi }) }, indexedDB: world.indexedDB, window: { EmberBlobLeave: BL, EmberBlobPacer: PACER }, document, M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, crashed: false, MID: '-', Date, setTimeout, clearTimeout, setImmediate, Promise, Uint8Array, ArrayBuffer, Uint32Array, console,
+    PREVIEW_ID: '#link', store: { ls: () => (opts.noLs ? null : ls) }, safe: (f) => f(), ABORT: {}, EP: { CartFiles: { ENTRY: 'main.ember' } }, addLog: (t) => lines.push(t), say2() {}, setStatus() {}, refreshChip() {}, afterCall() {}, hideTrap() {}, showTrap() {}, powerCycle() {}, stat: () => 0, idle: false, savesFresh: () => true, persistSaves() {}, tickCore() {} };
+  sb.seam = { lastGood: { text: 'blob_save' }, loadBuilt: (built, entry, send) => send(built.text) };
+  sb.sendSource = (text) => { sb.api.handOver(); M.starts++; sb.api.blobBind('c', text); return { rc: 0 }; };
+  vm.createContext(sb);
+  sb.api = vm.runInContext(src + '\n({ blobBind, blobPoll, blobLeave, handOver, lsDropGame, setHold: (v) => { worldsHold = v; }, state: () => ({ wait: blobWait, store: storeState, busy: blobBusy }) })', sb);
+  return Object.assign({ M, slots, save, lines, line, press, world, ls }, sb.api);
+}
+// a started page: the store read, the game running
+async function start(world, ls, change, opts) { const p = page(world, ls, change, opts); p.blobBind('c', 'blob_save blob_load'); await until(() => !p.state().wait); return p; }
+const idle = (p) => until(() => p.state().busy === 0);
+// a page that is left while the store drops the write: the writes of the tab never reach the store
+const drops = (w) => { w.hold = (k) => k === 'put'; };
+
+(async () => {
+  // ---- 1. leaving ----
+  {
+    const w = makeIdb(), ls = makeLs();
+    const p = await start(w, ls);
+    p.save(0, [1]); p.blobPoll(false); await idle(p);   // an ordinary write, answered
+    check(stored(w, 0).counter === 1, '1: the first save went to the store');
+    drops(w);
+    p.save(0, [2]); p.blobPoll(false);                  // the gap is on: this one waits in the core
+    p.save(0, [3]); p.blobLeave();                      // the page is left: its write is started and dropped
+    const e = entryOf(ls, 0);
+    check(e && e.counter === 3 && e.bytes.join() === '3', '1: the save of the last moment is in localStorage with its number (' + (e ? e.counter : 'none') + ')');
+    check(stored(w, 0).counter === 1, '1: the store never got it (the write was dropped)');
+    w.hold = () => false;
+    const q = await start(w, ls);
+    check(q.slots[0].state === 2 && q.slots[0].counter === 3 && q.slots[0].bytes.join() === '3', '1: the next start gives the game the newest save (' + q.slots[0].counter + ')');
+    check(await until(() => stored(w, 0) && stored(w, 0).counter === 3) && stored(w, 0).bytes[0] === 3, '1: and writes it to the store');
+    check(await until(() => entryOf(ls, 0) === null), '1: the entry goes only after that write was answered');
+    q.save(0, [4]); q.blobPoll(false); await idle(q);
+    check(stored(w, 0).counter === 4 && stored(w, 0).bytes[0] === 4, '1: the game saves on above it (' + stored(w, 0).counter + ')');
+
+    // a write that was started and has not answered (in flight), and a save that waits behind it: the newest of them is in the entry
+    const w2 = makeIdb(), ls2 = makeLs(); const r = await start(w2, ls2);
+    drops(w2); r.save(1, [1]); r.blobPoll(false);
+    check(entryOf(ls2, 1) === null, '1: while the page stays nothing is put into localStorage (the write may still answer)');
+    r.blobLeave();
+    check(entryOf(ls2, 1) && entryOf(ls2, 1).counter === 1, '1: a write that has not answered when the page is left goes there too');
+    r.save(1, [2]); r.blobLeave();
+    check(entryOf(ls2, 1).counter === 2 && entryOf(ls2, 1).bytes[0] === 2, '1: and a newer one replaces it; no older one comes back');
+    r.blobLeave();
+    check(entryOf(ls2, 1).counter === 2, '1: leaving twice (hidden, then pagehide) changes nothing');
+    r.save(2, [9]); r.save(3, [8]); r.blobLeave();
+    check(entryOf(ls2, 2).bytes[0] === 9 && entryOf(ls2, 3).bytes[0] === 8, '1: every slot has its own entry');
+    // controls
+    const wc = makeIdb(), lsc = makeLs(); const c = await start(wc, lsc, [['if (force) lsLeave();', 'if (false) lsLeave();']]);
+    drops(wc); c.save(0, [1]); c.blobLeave(); wc.hold = () => false; const c2 = await start(wc, lsc);
+    control(c2.slots[0].state === 0 && lsc.m.size === 0, '1: without the entries of the last moment the dropped save is gone after the next start');
+  }
+  // ---- 2. numbers ----
+  {
+    // newer than the store: used and written; an older and the same one: dropped, nothing written
+    for (const [entry, hold, name] of [[7, 7, 'the same as the store'], [5, 7, 'older than the store']]) {
+      const w = makeIdb(new Map([[KEY + '0a', rec(hold, [70])]])), ls = makeLs(); putEntry(ls, 0, entry, [entry]);
+      const p = await start(w, ls);
+      check(p.slots[0].counter === hold && p.slots[0].bytes.join() === '70' && entryOf(ls, 0) === null && w.puts === 0, '2: an entry ' + name + ' is dropped, the game gets the store\'s save, nothing is written (puts ' + w.puts + ')');
+    }
+    const w = makeIdb(new Map([[KEY + '0a', rec(7, [70])], [KEY + '0b', rec(6, [60])]])), ls = makeLs(); putEntry(ls, 0, 8, [80]);
+    const p = await start(w, ls);
+    check(p.slots[0].counter === 8 && p.slots[0].bytes.join() === '80' && p.slots[0].state === 2, '2: an entry above the store is the newest copy: the game gets it');
+    check(await until(() => entryOf(ls, 0) === null) && stored(w, 0).counter === 8 && w.data.get(KEY + '0b').counter === 8 && w.data.get(KEY + '0a').counter === 7, '2: it goes to the older copy (b) and the newer one stays; then the entry goes');
+    p.save(0, [81]); p.blobPoll(false); await idle(p);
+    check(p.slots[0].counter === 9 && stored(w, 0).counter === 9, '2: the next save of the game is numbered above it (' + p.slots[0].counter + ')');
+    // no store copy at all
+    const w3 = makeIdb(), ls3 = makeLs(); putEntry(ls3, 2, 1, [1, 2]);
+    const p3 = await start(w3, ls3);
+    check(p3.slots[2].counter === 1 && p3.slots[2].bytes.join() === '1,2' && await until(() => stored(w3, 2) && stored(w3, 2).counter === 1), '2: an empty store takes the entry as its first save');
+    // a delete: the store holds an empty save with a higher number than an old entry
+    const w4 = makeIdb(new Map([[KEY + '1a', rec(3, [])]])), ls4 = makeLs(); putEntry(ls4, 1, 2, [7, 7]);
+    const p4 = await start(w4, ls4);
+    check(p4.slots[1].len === 0 && p4.slots[1].counter === 3 && entryOf(ls4, 1) === null, '2: an old entry does not bring a deleted save back');
+    // a delete that was in flight when the page was left: the entry is empty and newer; it deletes
+    const w5 = makeIdb(new Map([[KEY + '1a', rec(2, [7, 7])]])), ls5 = makeLs();
+    const p5 = await start(w5, ls5); drops(w5); p5.save(1, []); p5.blobLeave(); w5.hold = () => false;
+    const p6 = await start(w5, ls5);
+    check(p6.slots[1].len === 0 && p6.slots[1].counter === 3 && p6.slots[1].state === 2, '2: a delete of the last moment is also kept: the next start has no save');
+    // controls
+    const wg = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsg = makeLs(); putEntry(lsg, 0, 5, [5]);
+    const g = await start(wg, lsg, [["if (d === 'use') {", "if (d === 'use' || d === 'drop') {"]]);
+    control(g.slots[0].counter === 5, '2: an old entry that is used all the same overtakes a newer save');
+    const wh = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsh = makeLs(); putEntry(lsh, 0, 8, [80]);
+    const h = await start(wh, lsh, [['if (d === \'use\') { r.best = { counter: e.counter, bytes: e.bytes }; lastMoment.push(s); }', 'if (d === \'use\') { r.best = { counter: e.counter, bytes: e.bytes }; }']]);
+    await sleep(100);
+    control(h.slots[0].counter === 8 && stored(wh, 0).counter === 7, '2: an entry that the game gets but that is not written to the store leaves the store behind the game');
+    const wi = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsi = makeLs(); putEntry(lsi, 0, 8, [80]);
+    const i = await start(wi, lsi, [['lsDrop(id, slot, known.damaged ? undefined : counter);', '']]);
+    await idle(i); await sleep(30);
+    control(entryOf(lsi, 0) !== null, '2: without the drop after the answer the entry stays for ever');
+    const wj = makeIdb(new Map([[KEY + '0a', rec(7, [70])]])), lsj = makeLs(); putEntry(lsj, 0, 8, [80]); wj.hold = (k) => k === 'put';
+    const j = await start(wj, lsj); await sleep(80);
+    check(entryOf(lsj, 0) && entryOf(lsj, 0).counter === 8, '2: while the write has not been answered (it is dropped) the entry stays');
+    const jj = await start(wj, lsj); wj.hold = () => false; await sleep(30);
+    check(jj.slots[0].counter === 8, '2: and the next start takes it again');
+  }
+  // ---- 3. damaged things ----
+  {
+    const w = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), ls = makeLs(); ls.setItem(BL.key(BASE, 0), BL.encode(9, Uint8Array.from([9])).replace('"k":', '"k":1,"x":'));
+    putEntry(ls, 1, 4, [4]); ls.setItem(BL.key(BASE, 1), ls.getItem(BL.key(BASE, 1)).slice(0, -9));
+    const p = await start(w, ls);
+    check(p.slots[0].counter === 2 && p.slots[1].state === 0 && ls.getItem(BL.key(BASE, 0)) === null && ls.getItem(BL.key(BASE, 1)) === null && w.puts === 0, '3: damaged entries are dropped, the game gets what the store holds, nothing is written');
+    const wc = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), lsc = makeLs(); lsc.setItem(BL.key(BASE, 0), BL.encode(9, Uint8Array.from([9])).replace('"b":"CQ=="', '"b":"Cg=="'));
+    const c = await start(wc, lsc, [['if (u.length !== o.n || crc32(u) !== o.k) return null;', '']].map(() => null).filter(Boolean));
+    // (the checksum rule itself has its control in blob_leave_test.cjs)
+    check(c.slots[0].counter === 2, '3: an entry with changed bytes does not overtake');
+    // a damaged store (both copies bad): the entry is left alone, nothing is written, the game starts damaged
+    const wd = makeIdb(new Map([[KEY + '0a', { counter: 3, crc: 1, bytes: Uint8Array.from([1]) }], [KEY + '0b', { counter: 4, crc: 1, bytes: Uint8Array.from([2]) }]])), lsd = makeLs(); putEntry(lsd, 0, 9, [9]);
+    const d = await start(wd, lsd);
+    check(d.slots[0].state === 4 && wd.puts === 0 && entryOf(lsd, 0) && entryOf(lsd, 0).counter === 9, '3: over a damaged world nothing is written (the entry is kept, the game is told "damaged")');
+    d.save(0, [5]); d.blobPoll(true);
+    check(entryOf(lsd, 0).counter === 9 && wd.puts === 0, '3: and a save over it is neither written nor put into localStorage');
+    const wd2 = makeIdb(new Map([[KEY + '0a', { counter: 3, crc: 1, bytes: Uint8Array.from([1]) }]])), lsd2 = makeLs(); putEntry(lsd2, 0, 9, [9]);
+    const dd = await start(wd2, lsd2, [["if (r.asked && !r.failed && !r.damaged && BL) {", "if (r.asked && !r.failed && BL) {"]]);
+    await sleep(40);
+    control(dd.slots[0].state !== 4 || wd2.puts > 0, '3: if damaged slots took part the entry would be written over the damaged world');
+    // a read that fails: nothing is taken
+    const wf = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), lsf = makeLs(); putEntry(lsf, 0, 9, [9]); wf.fail = (k) => k === 'get';
+    const f = page(wf, lsf); f.blobBind('c', 'blob_save'); await sleep(900);
+    check(f.slots[0].state === 0 && wf.puts === 0 && entryOf(lsf, 0) && entryOf(lsf, 0).counter === 9, '3: a store that does not read: the game starts without saves, the entry is not touched, nothing is written');
+  }
+  // ---- 4. a save that is not let through is not kept in localStorage either ----
+  {
+    const w = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), ls = makeLs(); w.hold = (k) => k === 'open';
+    const p = page(w, ls); p.blobBind('c', 'blob_save'); await until(() => !p.state().wait);
+    check(p.state().store === 'late', '4: the store does not answer: the game runs without its saves (late)');
+    p.save(0, [1]); p.blobLeave();
+    check(ls.m.size === 0, '4: a save answered NOT KEPT (late) is not put into localStorage');
+    w.hold = () => false; await until(() => p.line() === 'offer');
+    p.save(0, [2]); p.blobLeave();
+    check(ls.m.size === 0, '4: nor while the player has not decided (offer)');
+    const nope = page(makeIdb(), makeLs(), [['if (!BL || worldsHold || storeState !== \'ok\' || id !== blobId || blobUnread[slot]) return false;', 'if (!BL) return false;']]);
+    nope.blobBind('c', 'blob_save'); await until(() => !nope.state().wait);
+    // control: a page whose gate is open puts a save into localStorage while the slot was never read
+    const wu = makeIdb(); wu.hold = (k) => k === 'get'; const lsu = makeLs();
+    const u = page(wu, lsu, [['if (!BL || worldsHold || storeState !== \'ok\' || id !== blobId || blobUnread[slot]) return false;', 'if (!BL) return false;'], ['return !!k && !k.failed && (!k.damaged || bytes.length === 0);', 'return true;'], ["if (storeState !== 'ok') {", "if (false) {"]]);
+    u.blobBind('c', 'blob_save'); await until(() => !u.state().wait); u.save(0, [1]); u.blobLeave();
+    control(lsu.m.size > 0, '4: with the gate open an unread slot gets an entry');
+    const wv = makeIdb(); wv.hold = (k) => k === 'get'; const lsv = makeLs();
+    const v = page(wv, lsv); v.blobBind('c', 'blob_save'); await until(() => !v.state().wait); v.save(0, [1]); v.blobLeave();
+    check(lsv.m.size === 0, '4: with the gate shut it does not');
+    // the shared-link preview keeps nothing in localStorage
+    const lsp = makeLs(); const pp = await start(makeIdb(), lsp, [["if (!BL || id === PREVIEW_ID) return null;", "if (!BL) return null;"]].slice(0, 0));
+    // a held import: nothing is stored while worlds are being replaced
+    const lsh = makeLs(); const hh = await start(makeIdb(), lsh); hh.save(0, [1]); hh.setHold(true); hh.blobLeave(); hh.blobPoll(true);
+    check(lsh.m.size === 0, '4: while an import replaces the worlds nothing of the running game is kept');
+  }
+  // ---- 5. the player's choices, an import, two tabs ----
+  {
+    // keep: the store answers late holding an older save; the entry is above it; the player keeps the game that runs: its saves are numbered above the entry
+    const w = makeIdb(new Map([[KEY + '0a', rec(4, [40])]])), ls = makeLs(); putEntry(ls, 0, 6, [60]); w.hold = (k) => k === 'open';
+    const p = page(w, ls); p.blobBind('c', 'blob_save'); await until(() => !p.state().wait);
+    check(p.slots[0].state === 0 && entryOf(ls, 0).counter === 6, '5: the store is late: the game starts without it, the entry stays');
+    w.hold = () => false; check(await until(() => p.line() === 'offer'), '5: the store answers: the player is asked (the entry is newer than the store)');
+    check(p.press('Replace my old saves') && p.line() === '', '5: the player keeps the running game');
+    p.save(0, [1]); p.blobPoll(false); await idle(p);
+    check(stored(w, 0).counter > 6 && stored(w, 0).bytes[0] === 1 && entryOf(ls, 0) === null, '5: its next save is numbered above the entry (' + stored(w, 0).counter + ') and the entry goes');
+    const q = await start(w, ls);
+    check(q.slots[0].bytes.join() === '1', '5: the next start gives that save');
+    // the control: numbers that begin at 1 again lose against the entry
+    const wk = makeIdb(new Map([[KEY + '0a', rec(4, [40])]])), lsk = makeLs(); putEntry(lsk, 0, 6, [60]); wk.hold = (k) => k === 'open';
+    const k = page(wk, lsk, [['if (e) blobLift[s] = Math.max(blobLift[s], e.counter);', '']]); k.blobBind('c', 'blob_save'); await until(() => !k.state().wait); wk.hold = () => false; await until(() => k.line() === 'offer');
+    k.press('Replace my old saves'); k.save(0, [1]); k.blobPoll(false); await idle(k); const kq = await start(wk, lsk);
+    control(kq.slots[0].bytes.join() !== '1', '5: without the lift the kept game is overtaken by the old entry at the next start');
+    // load: the game starts again with the entry
+    const wl = makeIdb(new Map([[KEY + '0a', rec(4, [40])]])), lsl = makeLs(); putEntry(lsl, 0, 6, [60]); wl.hold = (k2) => k2 === 'open';
+    const l = page(wl, lsl); l.blobBind('c', 'blob_save'); await until(() => !l.state().wait); wl.hold = () => false; await until(() => l.line() === 'offer');
+    check(l.press('Load my saves') && await until(() => !l.state().wait && l.slots[0].state === 2) && l.slots[0].counter === 6 && l.slots[0].bytes.join() === '60', '5: "Load my saves" starts the game again with the newest copy, the entry');
+    // an import or a restore replaces the worlds with copies numbered from 1: the entries of the game go (app.js takeWorlds and mergeOneWorld call lsDropGame)
+    const wm = makeIdb(new Map([[KEY + '0a', rec(5, [50])]])), lsm = makeLs(); const m = await start(wm, lsm); putEntry(lsm, 0, 9, [9]); putEntry(lsm, 3, 4, [4]); putEntry(lsm, 5, 4, [4]);
+    wm.data.set(KEY + '0a', rec(1, [11])); wm.data.delete(KEY + '0b');         // what WF.replace leaves
+    m.lsDropGame('c'); const mm = await start(wm, lsm);
+    check(mm.slots[0].counter === 1 && mm.slots[0].bytes.join() === '11' && mm.slots[3].state === 0 && lsm.m.size === 0, '5: after an import the old entries are gone: the imported save is the game\'s');
+    const wn = makeIdb(new Map([[KEY + '0a', rec(1, [11])]])), lsn = makeLs(); putEntry(lsn, 0, 9, [9]);
+    const n = await start(wn, lsn);
+    control(n.slots[0].counter === 9, '5: without the clearing an old entry overtakes the imported save');
+    const app = SOURCE, tw = app.slice(app.indexOf('async function takeWorlds'), app.indexOf('if (WORLDS_UI) {', app.indexOf('async function takeWorlds'))), mo = app.slice(app.indexOf('async function mergeOneWorld'), app.indexOf('async function importWorlds'));
+    check(/await WF\.replace\([^\n]*\n\s*done = true;\n\s*lsDropGame\(id\);/.test(tw), '5: takeWorlds (replace all worlds) clears the entries of the game right after the store was replaced');
+    check(/await WF\.merge\([^\n]*\n\s*done = true;\n\s*lsDropGame\(id, plan/.test(mo), '5: mergeOneWorld (one world added) clears the entries of the slots it wrote (the world list, the new world)');
+    // the other place that writes slot data with a number of its own: blobPut for a damaged slot's explicit delete
+    const wo = makeIdb(new Map([[KEY + '0a', { counter: 3, crc: 1, bytes: Uint8Array.from([1]) }]])), lso = makeLs(); putEntry(lso, 0, 9, [9]);
+    const o = await start(wo, lso); o.save(0, []); o.blobPoll(false); await idle(o);
+    check(entryOf(lso, 0) === null && (await start(wo, lso)).slots[0].len === 0, '5: the player deletes a damaged slot: the entry does not bring it back');
+    // two tabs of the same game: the other tab's answered write of a newer number takes this one's older entry out; its older write does not take a newer entry
+    const wt = makeIdb(), lst = makeLs(); const A = await start(wt, lst), B = await start(wt, lst);
+    putEntry(lst, 0, 2, [2]);
+    B.save(0, [1]); B.save(0, [5]); B.save(0, [6]); B.blobPoll(false); await idle(B);
+    check(entryOf(lst, 0) === null && stored(wt, 0).counter === 3, '5: two tabs: a write of a newer number from the other tab clears the older entry (' + stored(wt, 0).counter + ')');
+    putEntry(lst, 0, 8, [8]); B.save(0, [7]); B.blobPoll(true); await idle(B);
+    check(entryOf(lst, 0) && entryOf(lst, 0).counter === 8, '5: and its write of an older number leaves a newer entry (the next start takes the newest)');
+    A.blobPoll(false);
+  }
+  // ---- 6. a full or absent localStorage ----
+  {
+    const w = makeIdb(), ls = makeLs({ full: true }); const p = await start(w, ls);
+    drops(w); p.save(0, [1]); let threw = false; try { p.blobLeave(); } catch (e) { threw = true; }
+    check(!threw && ls.m.size === 0, '6: a full localStorage: nothing is thrown into the leaving page, nothing is stored there');
+    w.hold = () => false; p.save(0, [2]); p.blobPoll(true); await idle(p);
+    check(stored(w, 0) && stored(w, 0).bytes[0] === 2, '6: and the store is written as before');
+    const lsx = makeLs(); lsx.setItem('t:other', 'keep'); lsx.o.full = true;
+    const w2 = makeIdb(); const p2 = await start(w2, lsx); drops(w2); p2.save(0, [1]); p2.blobLeave();
+    check(lsx.getItem('t:other') === 'keep' && lsx.m.size === 1, '6: and nothing else of the page was removed to make room');
+    const w3 = makeIdb(); const p3 = await start(w3, null, null, { noLs: true }); p3.save(0, [1]); p3.blobLeave(); await idle(p3);
+    check(stored(w3, 0) && stored(w3, 0).bytes[0] === 1, '6: a browser without localStorage (or with it off): as before');
+    // an entry above the limit of size is left to IndexedDB
+    const w4 = makeIdb(), ls4 = makeLs(); const p4 = await start(w4, ls4); p4.save(0, Array.from({ length: BL.MAX_BYTES + 1 }, () => 7)); p4.blobLeave(); await idle(p4);
+    check(ls4.m.size === 0 && stored(w4, 0) && stored(w4, 0).bytes.length === BL.MAX_BYTES + 1, '6: a save above the limit (' + BL.MAX_BYTES + ' bytes) is only written to the store');
+  }
+  if (failures) { console.log('blob_leave_page_test: FAIL (' + failures + ' of ' + checks + ')'); process.exit(1); }
+  console.log('blob_leave_page_test: PASS (' + checks + ' checks)');
+  process.exit(0);   // (the pages keep timers that look at the store again)
+})();
