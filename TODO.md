@@ -1954,3 +1954,12 @@ Asked for: "improve the water on top some more, it's a little too uniform with a
 - [ ] Both the list of worlds and the block of a grown HOME lost at once: the game would take it for land 1 again (its built squares stay as they are).
 - [ ] A grown world shows its first caves some way off (squares of 512 blocks). Whether players find that disappointing nobody knows yet.
 - [ ] No person has walked down into a cave yet, or read a page.
+
+## Ember Window: a second host for games in a browser window (2026-12-31, `feat/ember-window`)
+Plan: `docs/planning/plan_EMBER_WINDOW.md`; contract: `window/core/ember_window.hpp`, `window/web/*.d.ts`, `window/tests/contract/`.
+- [x] Plan, contract, vectors, and the proofs: own project file with the console's stamp unchanged, module without Emscripten's JavaScript, the same hash in Node and workerd as an independent twin.
+- [ ] Package A, core: runtime, natives with phases, draw list, sound, log and replay, state hash, native tests, `docs/EMBER_WINDOW.md`.
+- [ ] Package B, module: loader, `build_web.sh`, Node and workerd tests, changed logs, speed report, CI job.
+- [ ] Package C, browser: WebGL2 host, input, loop, sound, the sample `arena.ember`, Chromium tests.
+- [ ] Later: games compiled ahead of time to their own `.wasm` (0.27 ms a step on the interpreter, 0.0035 ms compiled; the target is 0.1). The log has a bit for it.
+- [ ] Later, for the console too: elements of global arrays in the interpreter's bytecode (a trial gave 19 % on a game with 200 moving things; it changes `src/`, so the web modules must be rebuilt).
