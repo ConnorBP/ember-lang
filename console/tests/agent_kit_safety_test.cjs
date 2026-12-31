@@ -48,6 +48,10 @@ const tries = {
   network: async () => { await fetch(${JSON.stringify(SITE + 'llms.txt')}); },
   network2: async () => { const n = await import('node:net'); await new Promise((r, j) => { const s = n.connect(${new URL(SITE).port}, '127.0.0.1', () => { s.destroy(); r(); }); s.on('error', j); }); },
   signal: async () => { process.kill(process.ppid, 0); },
+  signal2: async () => { const { default: p } = await import('node:process'); p.kill(p.ppid, 0); },
+  listen: async () => { const n = await import('node:net'); await new Promise((r, j) => { const s = n.createServer().on('error', j).listen(0, '127.0.0.1', () => { s.close(); r(); }); }); },
+  datagram: async () => { const { createSocket } = await import('node:dgram'); await new Promise((r, j) => { const s = createSocket('udp4'); s.on('error', j); s.send('x', 9, '127.0.0.1', (e) => { s.close(); if (e) j(e); else r(); }); }); },
+  web: async () => { const { get } = await import('node:http'); await new Promise((r, j) => { get(${JSON.stringify(SITE + 'llms.txt')}, (x) => { x.resume(); r(); }).on('error', j); }); },
 };
 export const tests = { 'tries': async () => { const open = []; for (const [k, f] of Object.entries(tries)) { try { await f(); open.push(k); } catch (e) { /* refused */ } } throw new Error('OPEN[' + open.join(' ') + ']'); } };
 `;
@@ -67,9 +71,9 @@ export const tests = { 'tries': async () => { const open = []; for (const [k, f]
   check(/^limits: /m.test(e0.text) && (hasLock ? (locksNet ? /network is locked too/ : /network is NOT locked/).test(e0.text) : /limits: NONE/.test(e0.text)), 'lock: the last line of the report says what this Node locks (' + (e0.text.match(/^limits: .*/m) || [''])[0].slice(-90) + ')');
   if (hasLock) {
     const e1 = await escape(mutant2('soft', [NO_SOFT]));
-    const only = ['network', 'network2', 'signal'];
+    const only = ['network', 'network2', 'signal', 'signal2', 'listen', 'datagram', 'web'];
     check(e1.open.every((x) => only.includes(x)) && e1.damage.length === 0, 'lock: without the kit\'s own additions Node\'s lock alone still holds files, programs, workers, databases and the environment (open: ' + e1.open.join(' ') + ')');
-    check(locksNet || e1.open.includes('network'), 'lock: and there the network is open: the report is right to say it is not locked');
+    check(locksNet || ['network', 'network2', 'signal2', 'listen', 'datagram', 'web'].every((x) => e1.open.includes(x)), 'lock: and there the network is open: the report is right to say it is not locked');
   }
   const e2 = await escape(mutant2('nolock', [NO_LOCK, NO_SOFT]));
   check(['readOutside', 'writeOutside', 'changeSettings', 'changeKit', 'program', 'worker', 'network'].every((x) => e2.open.includes(x)) && e2.damage.includes('written') && e2.damage.includes('settings'), 'control: without lock and additions every one of these works (open: ' + e2.open.join(' ') + ')');

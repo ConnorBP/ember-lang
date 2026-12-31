@@ -1962,7 +1962,7 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 - [ ] Antigravity: run the trial written down in `docs/planning/plan_AGENT_KIT.md` (which of the two MCP settings files it reads; remove the other from `init`).
 - [ ] Publish: the kit, skills and manifest are in staging only; check the live site serves `/agent/` and `/agent/manifest.json` after the next deploy, that `ember.segfault.site/llms.txt` is the new text, and that a file asked for as `name?v=<sha>` comes fresh from the host right after a deploy.
 - [ ] Plugin: `/plugin marketplace add` and `/plugin install ember-pocket@ember-lang` were not run against a pushed branch; run them once merged.
-- [ ] Node versions: only 22.16 and 22.24 were tried. Try 18 (no lock: does the report say so?), 20 (`--experimental-permission`: does the locked process start?), 24, and 25 (its lock for the network: the report should then say "the network is locked too"). Windows and macOS were read through, not run.
+- [ ] Node versions: 20.20, 22.16 and 22.24 were tried (20 runs in CI). Try 18 (no lock: does the report say so?), 24, and 25 (its lock for the network: the report should then say "the network is locked too"). Windows and macOS were read through, not run.
 - [ ] The network of a test process is open before Node 25. A closed door would need the system's own means (a network namespace on Linux, sandbox-exec on a Mac).
 - [ ] A test process that loops for ever while the kit itself is killed hard (SIGKILL) goes on running: it can only be stopped from outside.
 - [ ] `get('boats[2].x')`: fields of structs cannot be read (`ec_watch` knows numbers, array elements, lists and maps); the message says what to do instead. Teaching `ec_watch` needs both web modules built anew.
