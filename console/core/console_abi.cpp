@@ -21,6 +21,8 @@ namespace {
 
 std::vector<char> g_src;       // the core-owned source buffer behind ec_src_buffer
 int g_src_cap = -1;            // bytes JS may fill (the last ec_src_buffer request); -1 = none yet
+std::string g_watch_name;      // the name ec_watch_buffer hands out
+std::string g_watch_text;      // the answer of the last ec_watch
 std::vector<uint8_t> g_mkt;    // the core-owned scratch buffer behind ec_market_buffer
 constexpr int kMaxMarketBufBytes = ember::console::kMaxSourceBytes + 65536;
 const char kEmpty[1] = {0};
@@ -124,6 +126,16 @@ EC_API void ec_reg_flush(void) { ember::console::vox::reg_flush(); }
 EC_API int ec_reg_busy(void) { return ember::console::vox::reg_busy() ? 1 : 0; }
 EC_API int ec_reg_saved(void) { return int(ember::console::vox::reg_saved()); }
 EC_API const uint8_t* ec_light_plane(void) { return ember::console::shade_visible_lp(); }
+EC_API char* ec_watch_buffer(int len) {
+    if (len < 0 || len > 256) return nullptr;
+    g_watch_name.assign(size_t(len) + 1, '\0');
+    return g_watch_name.data();
+}
+EC_API const char* ec_watch(int len) {
+    if (len < 0 || size_t(len) >= g_watch_name.size()) return nullptr;
+    if (!ember::console::debug::watch_any(std::string(g_watch_name.data(), size_t(len)).c_str(), &g_watch_text)) return nullptr;
+    return g_watch_text.c_str();
+}
 EC_API int ec_stat(int which) { return ember::console::runtime_stat(which); }
 EC_API void ec_set_backend(int backend) { ember::console::runtime_set_backend(backend); }
 EC_NATIVE_API void ec_set_codegen_level(int level) { ember::console::runtime_set_codegen_level(level); }

@@ -301,7 +301,7 @@ jobs:
           - tools/page_check/music_check.mjs tools/page_check/pwa_check.mjs tools/page_check/crossfile_check.mjs
           - tools/page_check/phone_check.mjs
           - tools/page_check/share_check.mjs tools/page_check/pwa_install_check.mjs tools/page_check/mute_check.mjs
-          - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs
+          - tools/page_check/plus_check.mjs tools/page_check/sprite_check.mjs tools/page_check/agent_kit_check.mjs
           - tools/page_check/palette_check.mjs tools/page_check/examples_check.mjs tools/page_check/guard_check.mjs tools/page_check/press_check.mjs tools/page_check/store_check.mjs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

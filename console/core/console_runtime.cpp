@@ -1701,6 +1701,32 @@ bool read_global_field_i64(const char* qualified_name, int64_t off, int64_t* out
     std::memcpy(out, m.gb_store.data() + o->second + off, 8);
     return true;
 }
+// One scalar as text for --watch and ec_watch: integers and enums as decimals, a bool as 0 or 1, a float as %g. False for anything that is
+// not one number (a slice, a lambda, a struct, an array).
+static bool watch_scalar_text(const Module& m, const Type* et, const uint8_t* p, std::string* s) {
+    if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty()) return false;
+    if (et->is_float()) {
+        char b[32];
+        if (et->prim == Prim::F32) {
+            float f = 0; std::memcpy(&f, p, 4);
+            std::snprintf(b, sizeof b, "%g", double(f));
+        } else if (et->prim == Prim::F64) {
+            double d = 0; std::memcpy(&d, p, 8);
+            std::snprintf(b, sizeof b, "%g", d);
+        } else return false;
+        *s = b;
+        return true;
+    }
+    if (!(et->is_int() || et->is_bool() || !et->enum_name.empty())) return false;
+    const size_t sz = size_t(global_value_bytes(et, &m.layouts));
+    if (sz == 0 || sz > 8) return false;
+    uint64_t x = 0;
+    std::memcpy(&x, p, sz);
+    if (et->is_bool()) { *s = (x & 0xff) ? "1" : "0"; return true; }
+    if (!et->is_uint() && sz < 8 && (x & (uint64_t(1) << (sz * 8 - 1)))) x |= ~((uint64_t(1) << (sz * 8)) - 1);
+    *s = et->is_uint() ? std::to_string(x) : std::to_string(int64_t(x));
+    return true;
+}
 // The value of a list or map global for --watch (plan_MAP_STRING_KEYS.md section 4): `nums` = `5[0,11,22,33,44]` (the first 8, then `..`),
 // `nums[2]` = `22` (`none` out of range), a map `stock` = `3{0:0,7:1,14:2}` (text keys in quotes), `stock[7]`, `ages[Romi]` = the value by
 // its key (`none` when it is not there). A list of structs prints its length only. A bounded list (`T[..N]`) prints like a growable one.
@@ -1759,30 +1785,7 @@ bool watch_value(const char* name, std::string* out) {
     }
     const bool text_keys = (v.text & 1) != 0;
     const bool text_vals = (v.text & 2) != 0;
-    auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) {
-        if (!et || !p || et->is_slice || et->is_lambda || et->array_len > 0 || !et->struct_name.empty()) return false;
-        if (et->is_float()) {
-            char b[32];
-            if (et->prim == Prim::F32) {
-                float f = 0; std::memcpy(&f, p, 4);
-                std::snprintf(b, sizeof b, "%g", double(f));
-            } else if (et->prim == Prim::F64) {
-                double d = 0; std::memcpy(&d, p, 8);
-                std::snprintf(b, sizeof b, "%g", d);
-            } else return false;
-            *s = b;
-            return true;
-        }
-        if (!(et->is_int() || et->is_bool() || !et->enum_name.empty())) return false;
-        const size_t sz = size_t(global_value_bytes(et, &m.layouts));
-        if (sz == 0 || sz > 8) return false;
-        uint64_t x = 0;
-        std::memcpy(&x, p, sz);
-        if (et->is_bool()) { *s = (x & 0xff) ? "1" : "0"; return true; }
-        if (!et->is_uint() && sz < 8 && (x & (uint64_t(1) << (sz * 8 - 1)))) x |= ~((uint64_t(1) << (sz * 8)) - 1);
-        *s = et->is_uint() ? std::to_string(x) : std::to_string(int64_t(x));
-        return true;
-    };
+    auto scalar = [&](const Type* et, const uint8_t* p, std::string* s) { return watch_scalar_text(m, et, p, s); };
     auto quote_text = [&](const uint8_t* entry, uint32_t stride, int64_t i, size_t max_chars, std::string* s) {
         if (!entry || !v.letters || stride < 8) return false;
         uint32_t a, e;
@@ -1867,6 +1870,52 @@ bool watch_value(const char* name, std::string* out) {
     }
     *out = r;
     return true;
+}
+// ec_watch (a read-only look at the game's globals for hosts and tests): a scalar global `score` (see watch_scalar_text), an element
+// `grid[3]` of a fixed array, a whole fixed array `grid` (`16[0,0,1,..]`: the length, then the first 8), and what watch_value reads: a list or a
+// map and an element of it. False when the name is not one of those or the index is outside a fixed array.
+bool watch_any(const char* name, std::string* out) {
+    if (!name || !out) return false;
+    if (watch_value(name, out)) return true;
+    const Runtime& R = g_rt;
+    if (!R.mod) return false;
+    const Module& m = *R.mod;
+    std::string base = name;
+    long long index = -1;
+    const size_t lb = base.find('[');
+    if (lb != std::string::npos) {
+        if (base.size() < lb + 3 || base.back() != ']') return false;
+        char* end = nullptr;
+        const std::string sub = base.substr(lb + 1, base.size() - lb - 2);
+        index = std::strtoll(sub.c_str(), &end, 10);
+        if (sub.empty() || !end || *end || index < 0) return false;
+        base.resize(lb);
+    }
+    const auto t = m.gb.types.find(base);
+    const auto o = m.gb.offsets.find(base);
+    if (t == m.gb.types.end() || o == m.gb.offsets.end() || !t->second) return false;
+    const Type* ty = t->second;
+    if (ty->is_slice || ty->is_lambda || !ty->struct_name.empty()) return false;
+    if (ty->array_len > 0) {
+        if (!ty->elem) return false;
+        const uint64_t esz = uint64_t(global_value_bytes(ty->elem.get(), &m.layouts));
+        const uint64_t at = uint64_t(o->second);
+        const uint64_t n = uint64_t(ty->array_len);
+        if (esz == 0 || at + n * esz > m.gb_store.size()) return false;
+        if (index >= 0) return uint64_t(index) < n && watch_scalar_text(m, ty->elem.get(), m.gb_store.data() + at + uint64_t(index) * esz, out);
+        std::string r = std::to_string(n) + "[";
+        for (uint64_t i = 0; i < n && i < 8; ++i) {
+            std::string b;
+            if (!watch_scalar_text(m, ty->elem.get(), m.gb_store.data() + at + i * esz, &b)) return false;
+            r += (i ? "," : "") + b;
+        }
+        *out = r + (n > 8 ? "..]" : "]");
+        return true;
+    }
+    if (index >= 0) return false;
+    const auto s = m.gb.sizes.find(base);
+    if (s == m.gb.sizes.end() || size_t(o->second) + s->second > m.gb_store.size()) return false;
+    return watch_scalar_text(m, ty, m.gb_store.data() + o->second, out);
 }
 int mutable_global_count() {
     if (!g_rt.mod) return 0;

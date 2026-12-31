@@ -8,7 +8,7 @@ Repo-level guide for AI coding agents working on Ember (language, JIT/interprete
 |---|---|
 | `src/` | Compiler core: lexer, parser, sema, ThinIR, linear-scan regalloc, x86-64 tree-walker, ThinIR x86-64 (`emit_x64`), ThinIR ARM64 (`emit_arm64`), ThinIR interpreter (`thin_interp`), AOT WebAssembly (`thin_emit_wasm`), safety/sandbox |
 | `extensions/` | 15 addon extensions (`array`, `audio`, `call_raw`, `coroutine`, `gc`, `io`, `lifecycle`, `map`, `mat`, `math`, `quat`, `string`, `sync`, `thread`, `vec`) + 2 pass extensions (`opt`: 23 names / 22 classes; `obf`: 7 names) |
-| `console/core/` | Ember Pocket (`EP-16` / `EP-16+`) console core, C ABI (`ec_*`), 158 natives, music sequencer/mix, voxel/block engine, `@shader` GLSL ES 3.00 transpiler, catalog, market, leaderboards, blobs |
+| `console/core/` | Ember Pocket (`EP-16` / `EP-16+`) console core, C ABI (`ec_*`), 159 natives, music sequencer/mix, voxel/block engine, `@shader` GLSL ES 3.00 transpiler, catalog, market, leaderboards, blobs |
 | `console/native/` | Native SDL2/headless host, tick-timed `AudioScheduler`, AOT DSP filters (`pocket_filters`), GL shader/voxel renderer, JIT crash guard |
 | `console/carts/` | 29 bundled carts (`hello.ember` single-file; others `<id>/main.ember` + flat parts + `icon.bmp` bundled to `<id>.ember`) |
 | `console/tests/` | Headless core tests, ABI tests, audio/filter parity tests, IDE logic/docs tests, game playthrough tests |
@@ -17,13 +17,15 @@ Repo-level guide for AI coding agents working on Ember (language, JIT/interprete
 | `examples/` | `ember_cli.cpp`, VST3 wrapper & 13 plugins, `filters/` (`howl`, `cascade`, `prism`, `squelch`, `reverb_room`, `bus_glue`), `filter_plugin/aot/`, `music_plugin/` |
 | `docs/guide/` | User-facing guide embedded into `web/console/ide_docs_data.js` by `tools/embed_console_docs.cjs` |
 | `docs/spec/` | Technical specs (`TYPE_SYSTEM`, `COMPILER_PIPELINE`, `CODEGEN_SPEC`, `CODEGEN_SPEC_ARM64`, `SAFETY_AND_SANDBOX`, `BINDING_API`, `MEMORY_AND_GC`, `PASS_SYSTEM_DESIGN`) |
-| `ai-skills/` | Prompt-time skills for agents (`ember-language`, `ember-console`) |
+| `ai-skills/` | Prompt-time skills for agents (`ember-language`, `ember-console`, `ember-game-maker`) |
+| `web/console/agent/`, `plugins/ember-pocket/` | The agent kit: `ember-kit.mjs` (check, play, test, soak, docs, link, init, mcp) served by the site at `/agent/`, its page, and the Claude Code plugin (copies kept by `tools/agent_kit/sync_plugin.py`) |
 | `tools/` | Build, hash/stamp, bundling, docs embedding, web gate, music balance, and handheld packaging scripts |
 | `tests/lang/` | 1,490 `.ember` language tests |
 
 ## 2. Skills to Load
 
 - Writing/debugging general `.ember` scripts, IR passes, CLI, VST3: [`ai-skills/ember-language/SKILL.md`](ai-skills/ember-language/SKILL.md)
+- Making a whole game with the agent kit (the working loop, tests, link): [`ai-skills/ember-game-maker/SKILL.md`](ai-skills/ember-game-maker/SKILL.md)
 - Building/debugging Ember Pocket / Plus games, `@shader`, `vox_*`, dynamic music/mix, cart bundling: [`ai-skills/ember-console/SKILL.md`](ai-skills/ember-console/SKILL.md)
 
 ## 3. Build & Test Commands
