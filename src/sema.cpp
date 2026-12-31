@@ -863,6 +863,11 @@ struct Checker {
                                                   // (check_expr's Release frame is several KB, so 3000 levels alone
                                                   // could exceed an 8 MB stack — see safety.hpp)
     const Expr* aggregate_cast_init = nullptr;
+    // GA-LANG-10: fixed-array ArrayLit directly in a StructLit field initializer
+    // (or nested directly in a fixed-array element of one). Kept separate from
+    // aggregate_cast_init so same-type aggregate casts and repeat-literal rules
+    // keep their existing behavior.
+    const Expr* struct_lit_array_init = nullptr;
     // TS2: StructLits that the load-time global initializer (globals.hpp)
     // folds - a global's initializer StructLit and those nested in its
     // fields / ArrayLit elements. Only these may OMIT a slice field: the
@@ -7727,7 +7732,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 continue;
             }
             const Type* want = fit->second.ty;
+            const Expr* saved_struct_lit_array_init = struct_lit_array_init;
+            struct_lit_array_init = (want && want->array_len > 0 && !want->is_slice) ? kv.second.get() : nullptr;
             const Type* got = check_value(kv.second, want);
+            struct_lit_array_init = saved_struct_lit_array_init;
             warn_const_view_escape(*kv.second, "a struct");   // GA-SAFE-01b
             if (!types_compatible(want, got))
                 sema_err("field '" + kv.first + "' type mismatch (expected " + want->to_string() + ", got " + got->to_string() +
@@ -7869,9 +7877,10 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         // return paths already handle). An ArrayLit as the base of an index /
         // a binary operand reaches here with expected==nullptr and is rejected
         // by the annotation check above.
-        if (!expected->is_slice && aggregate_cast_init != &e && !global_init_arraylits.count(al)) {
+        if (!expected->is_slice && aggregate_cast_init != &e &&
+            struct_lit_array_init != &e && !global_init_arraylits.count(al)) {
             sema_err("a fixed-array array literal may only appear as a `let`/`const` "
-                "initializer in v1 (fixed-array call args / returns are not "
+                "initializer or struct literal field in v1 (fixed-array call args / returns are not "
                 "supported); use a slice `" + expected->elem->to_string() +
                 "[]` for arg-passing, or assign the literal to a local first",
                 al->loc.line, al->loc.col);
@@ -7886,8 +7895,14 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                     al->loc.line, al->loc.col);
             }
         }
+        const Expr* saved_struct_lit_array_init = struct_lit_array_init;
+        const bool allow_nested_fixed_arr =
+            !expected->is_slice && struct_lit_array_init == &e &&
+            elem_ty->array_len > 0 && !elem_ty->is_slice;
         for (auto& el : al->elements) {
+            struct_lit_array_init = allow_nested_fixed_arr ? el.get() : nullptr;
             const Type* got = check_value(el, elem_ty);
+            struct_lit_array_init = saved_struct_lit_array_init;
             warn_const_view_escape(*el, "an array");   // GA-SAFE-01b
             if (!types_compatible(elem_ty, got))
                 sema_err("array element type mismatch (expected " + elem_ty->to_string() +

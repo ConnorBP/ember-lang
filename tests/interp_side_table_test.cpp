@@ -148,8 +148,9 @@ int main() {
         ok(bad[0] + bad[1] + bad[2] + bad[3] == 0, "four threads running the same new functions get right results");
     }
     // a pass that edits a function in place, in the middle of a block (the counts, the last instruction and the terminator stay as they were, so
-    // the fingerprint cannot see it): the pass manager tells the interpreter, and the next run builds its tables for the edited function.
-    // CONTROL: the same edit made behind the manager's back is run on the old tables and is stopped (a register outside the table).
+    // the fingerprint cannot see it): the pass manager drops the interpreter's cached tables and pre-decoded bytecode, and the next run rebuilds them
+    // for the edited function.
+    // CONTROL: the same edit made behind the manager's back keeps the cached pre-decoded bytecode, so the run still produces the pre-edit result.
     {
         auto five = [] {   // v1 = 5; v2 = 7; v3 = v1 + v2; v4 = v3 + v2; v6 = 1; return v4
             ThinFunction f = make_fn(1, 5, 7);
@@ -161,26 +162,29 @@ int main() {
             b.term.ret = 4;
             return f;
         };
-        auto rename_mid = [](ThinFunction& f) { f.blocks[0].instrs[2].dst = 900; f.blocks[0].instrs[3].src1 = 900; };
+        auto edit_mid = [](ThinFunction& f) { f.blocks[0].instrs[2].dst = 900; f.blocks[0].instrs[3].src1 = 900; f.blocks[0].instrs[0].imm.i = 50; };
         ThinFunction f = five();
         tr = false;
         ok(run(f, &tr) == 19 && !tr, "in-place edit: the function runs before the pass (5 + 7 + 7)");
+        auto old_f = f.interp_side.p;
         EmberPassManager pm;
         pm.add_pass(RenamePass{});
         EmberAnalysisManager am;
         pm.run(f, am);
+        ok(f.interp_side.p == nullptr, "in-place edit: the pass manager drops the cached tables after a pass that changed the function");
         tr = false;
-        ok(run(f, &tr) == 19 && !tr, "in-place edit: after a pass renamed a register in the middle of a block the run is right");
+        ok(run(f, &tr) == 19 && !tr && f.interp_side.p != old_f, "in-place edit: after a pass renamed a register in the middle of a block the run rebuilds and is right");
         ThinFunction g = five();
         tr = false;
-        run(g, &tr);
-        rename_mid(g);
+        ok(run(g, &tr) == 19 && !tr, "in-place edit, control: initial run (5 + 7 + 7)");
+        auto old_g = g.interp_side.p;
+        edit_mid(g);
         tr = false;
-        run(g, &tr);
-        ok(tr, "in-place edit, control: the same edit without the pass manager runs on the old tables and is stopped");
+        const int64_t stale_r = run(g, &tr);
+        ok(!tr && stale_r == 19 && g.interp_side.p == old_g, "in-place edit, control: the edit without the pass manager keeps running the cached pre-decoded bytecode");
         g.invalidate_interp_side();
         tr = false;
-        ok(run(g, &tr) == 19 && !tr, "in-place edit: invalidate_interp_side() makes it right");
+        ok(run(g, &tr) == 64 && !tr && g.interp_side.p != old_g, "in-place edit: invalidate_interp_side() rebuilds for the edited function (50 + 7 + 7)");
         // a function moved from keeps no table
         ThinFunction m1 = five();
         tr = false; run(m1, &tr);

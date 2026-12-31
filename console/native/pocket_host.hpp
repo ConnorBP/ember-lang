@@ -16,6 +16,7 @@
 
 #include "ember_console.hpp"
 #include "input_script.hpp"
+#include "pocket_paths.hpp"
 #include "shell_layout.hpp"
 
 namespace ember::linux_market { class MarketHost; }
@@ -42,6 +43,7 @@ void install_signal_handlers();
 struct Options {
     std::string scripts_dir;
     std::string saves_dir;
+    std::string cache_dir;
     std::string cart_id;
     std::string input_spec;
     std::string dump_ppm;
@@ -74,6 +76,9 @@ struct Options {
     bool explicit_size = false; // --width, --height or --scale was given
     ember::shell::Border border = ember::shell::Border::Full;  // resolved: CLI > EMBER_POCKET_BORDER > PlatformDefaults
     bool border_explicit = false;  // --border was given
+    ember::shell::ShellKind console_shell = ember::shell::ShellKind::Pocket;  // resolved: CLI > EMBER_POCKET_CONSOLE > cart // @cart.shell: > Pocket
+    bool console_shell_explicit = false;  // --console was given
+    bool console_shell_env = false;       // valid EMBER_POCKET_CONSOLE was given
     int look = 2;                  // resolved: CLI > EMBER_POCKET_DISPLAY > PlatformDefaults; -1 = off, else a display_core preset index
     bool look_explicit = false;    // --display was given
     bool look_stored = false;      // the look is the settings file's (no --display, no EMBER_POCKET_DISPLAY): a stored `off` still opens the GL window, so the SCREEN LOOK row can leave it again at once
@@ -231,6 +236,14 @@ void render_fb_rgba(uint32_t* dst_rgba, int w, int h);
 // "word" (the word came), "timeout", or "unusable" (the pipe cannot be opened: no wait). Never blocks longer than the timeout.
 int wait_display_gate(const std::string& path, int timeout_ms, const char** how);
 ember::shell::WindowSize initial_window_size(const Options& opt, int full_scale);
+// Virtual console shell selection (--console / EMBER_POCKET_CONSOLE / cart // @cart.shell:).
+bool parse_shell_kind(const std::string& v, ember::shell::ShellKind& out);
+const char* shell_kind_name(ember::shell::ShellKind kind);
+std::string cart_preferred_shell(const CartSource& cart);
+ember::shell::ShellKind resolve_shell_kind(bool cli_explicit, ember::shell::ShellKind cli_kind,
+                                           const char* env_console,
+                                           const std::string& cart_preferred);
+ember::shell::ShellKind active_shell_for_cart(const Options& opt, const CartSource& cart);
 // Shared by the headless and windowed paths of --dump-window-ppm.
 bool write_window_ppm(const std::string& path, int w, int h, const uint8_t* rgb);
 // --dump-screen-state: 46,158 bytes. 'EPSS', version 1, look (0 off, 1 crisp, 2 soft, 3 glow), ladder level, calm, gain (float32 LE),
@@ -247,6 +260,7 @@ using RunWindowed = int (*)(const Options&, CartSource&, ember::linux_market::Ma
 
 struct PlatformDefaults {
     RunWindowed run_windowed = nullptr;
+    PrefPathFn pref_path = nullptr;  // optional platform pref-path hook (empty/null = XDG/HOME fallback)
     ember::shell::Border border = ember::shell::Border::Full;  // default virtual console border of this platform
     const char* display = "soft";   // default look: off, crisp, soft or glow
 };

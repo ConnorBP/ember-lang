@@ -1,0 +1,7 @@
+// expect-error: needs 3 elements, got 2
+// GA-LANG-10 Slice A negative: wrong element count in StructLit fixed-array field.
+struct Packet { xs: i64[3]; }
+fn main() -> i64 {
+    let p: Packet = Packet { xs: [1, 2] };
+    return p.xs[0];
+}

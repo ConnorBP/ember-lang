@@ -174,6 +174,32 @@ struct EmitCtx {
     std::unordered_map<VReg, VRegInfo> vregs;
     VReg rax_vreg = 0;    // which VReg's int value is currently in rax (0 = unknown)
     VReg xmm0_vreg = 0;   // which VReg's float value is currently in xmm0
+    // audio.forward: VReg whose normalized integer value the immediately preceding
+    // instruction left in rax (reset before every instruction and at every block entry).
+    VReg rax_fwd_vreg = 0;
+    const Type* rax_fwd_type = nullptr;
+    VReg prev_rax_fwd_vreg = 0;
+    const Type* prev_rax_fwd_type = nullptr;
+    void set_rax_fwd(VReg v, const Type* t) { rax_fwd_vreg = v; rax_fwd_type = t; }
+    void clear_rax_fwd() { rax_fwd_vreg = 0; rax_fwd_type = nullptr; }
+    static bool needs_int_norm(const Type* t) {
+        return is_plain_bool(t) ||
+               (t && t->is_int() && !t->is_fn_handle && t->struct_name.empty() && int_bits(t) < 64);
+    }
+    static bool same_norm_type(const Type* a, const Type* b) {
+        if (!needs_int_norm(b)) return true;
+        if (!a || !b) return false;
+        if (is_plain_bool(a) && is_plain_bool(b)) return true;
+        if (a->is_int() && b->is_int() && !a->is_fn_handle && !b->is_fn_handle &&
+            a->struct_name.empty() && b->struct_name.empty())
+            return int_bits(a) == int_bits(b) && a->is_uint() == b->is_uint();
+        return false;
+    }
+    bool can_use_prev_rax_fwd(VReg v, const Type* ty = nullptr) const {
+        if (!ctx.audio.forward || v == 0 || v != prev_rax_fwd_vreg) return false;
+        const Type* want = ty ? ty : vreg_type(v);
+        return same_norm_type(prev_rax_fwd_type, want);
+    }
     // Stage 3: which VReg is currently in each pool register (0 = unknown).
     // Indexed by the reg_id (Reg enum value). Only pool registers used by the
     // regalloc are tracked. Used to detect when a VReg is already in its
@@ -237,6 +263,38 @@ struct EmitCtx {
         TrapOpMode mode = TrapOpMode::Pair;
         Reg op2 = Reg::rax;
     };
+
+    // audio.cold: trap sequences emitted after the last block instead of inline.
+    struct ColdTrap {
+        Label at;
+        int reason;
+        const char* detail;
+        bool has_ops;
+        TrapOps ops;
+        bool from_ctx;
+        uint8_t rsp_mod16;
+        uint32_t line, col;
+    };
+    std::vector<ColdTrap> cold_;
+    uint32_t cur_line_ = 0, cur_col_ = 0, first_line_ = 0, first_col_ = 0;
+    Label cold_trap(int reason, const char* detail, const TrapOps* ops = nullptr, bool from_ctx = false) {
+        Label l = e.alloc_label();
+        cold_.push_back({l, reason, detail, ops != nullptr, ops ? *ops : TrapOps{Reg::rax, true, Reg::rax, 0},
+                         from_ctx, e.rsp_mod16(), cur_line_, cur_col_});
+        return l;
+    }
+    void flush_cold() {
+        const uint8_t saved = e.rsp_mod16();
+        for (size_t i = 0; i < cold_.size(); ++i) {
+            const ColdTrap c = cold_[i];
+            e.bind(c.at);
+            e.set_rsp_mod16(c.rsp_mod16);
+            if (dbg) dbg->note(uint32_t(e.code.size()), c.line ? c.line : first_line_, c.line ? c.col : first_col_);
+            emit_trap(c.reason, c.detail, c.has_ops ? &c.ops : nullptr, c.from_ctx);
+        }
+        e.set_rsp_mod16(saved);
+        cold_.clear();
+    }
 
     // Every literal `mov r64, imm64` goes through here so its instruction
     // START is recorded: the Stage-1 SmartImm peephole may rewrite ONLY at
@@ -311,6 +369,145 @@ struct EmitCtx {
     Reg ra_frame_reg(int32_t off) const {
         auto it = ra->frame_reg_map.find(off);
         return it != ra->frame_reg_map.end() ? Reg(it->second) : Reg::rax;
+    }
+
+    // ALU helpers for operand-aware ISel (audio.operands / audio.cold).
+    // ext: 0=add, 1=or, 4=and, 5=sub, 6=xor, 7=cmp.
+    void emit_alu_reg_imm(Reg dst, uint8_t ext, int32_t imm) {
+        e.byte(X64Emitter::rex(true, false, false, X64Emitter::is_extended(dst)));
+        if (imm >= -128 && imm <= 127) {
+            e.byte(0x83);
+            e.byte(X64Emitter::modrm(0b11, Reg(ext), dst));
+            e.byte(uint8_t(int8_t(imm)));
+        } else {
+            e.byte(0x81);
+            e.byte(X64Emitter::modrm(0b11, Reg(ext), dst));
+            e.imm32(imm);
+        }
+    }
+    void emit_alu_reg_reg(ThinOp op, Reg dst, Reg src) {
+        switch (op) {
+        case ThinOp::Add: e.add_reg_reg(dst, src); break;
+        case ThinOp::Sub: e.sub_reg_reg(dst, src); break;
+        case ThinOp::Mul: e.imul_reg_reg(dst, src); break;
+        case ThinOp::And:
+            e.byte(X64Emitter::rex(true, X64Emitter::is_extended(src), false, X64Emitter::is_extended(dst)));
+            e.byte(0x21);
+            e.byte(X64Emitter::modrm(0b11, src, dst));
+            break;
+        case ThinOp::Or:
+            e.byte(X64Emitter::rex(true, X64Emitter::is_extended(src), false, X64Emitter::is_extended(dst)));
+            e.byte(0x09);
+            e.byte(X64Emitter::modrm(0b11, src, dst));
+            break;
+        case ThinOp::Xor:
+            e.byte(X64Emitter::rex(true, X64Emitter::is_extended(src), false, X64Emitter::is_extended(dst)));
+            e.byte(0x31);
+            e.byte(X64Emitter::modrm(0b11, src, dst));
+            break;
+        case ThinOp::Shl:
+            e.byte(X64Emitter::rex(true, false, false, X64Emitter::is_extended(dst)));
+            e.byte(0xD3);
+            e.byte(X64Emitter::modrm(0b11, Reg(4), dst));
+            break;
+        default: break;
+        }
+    }
+    void emit_shift_reg_imm(Reg dst, uint8_t ext, uint8_t imm) {
+        e.byte(X64Emitter::rex(true, false, false, X64Emitter::is_extended(dst)));
+        e.byte(0xC1);
+        e.byte(X64Emitter::modrm(0b11, Reg(ext), dst));
+        e.byte(imm);
+    }
+    void emit_shift_reg_cl(Reg dst, uint8_t ext) {
+        e.byte(X64Emitter::rex(true, false, false, X64Emitter::is_extended(dst)));
+        e.byte(0xD3);
+        e.byte(X64Emitter::modrm(0b11, Reg(ext), dst));
+    }
+    void emit_imul_reg_imm(Reg dst, int32_t imm) {
+        const bool ext = X64Emitter::is_extended(dst);
+        e.byte(X64Emitter::rex(true, ext, false, ext));
+        if (imm >= -128 && imm <= 127) {
+            e.byte(0x6B);
+            e.byte(X64Emitter::modrm(0b11, dst, dst));
+            e.byte(uint8_t(int8_t(imm)));
+        } else {
+            e.byte(0x69);
+            e.byte(X64Emitter::modrm(0b11, dst, dst));
+            e.imm32(imm);
+        }
+    }
+    void normalize_reg(Reg r, const Type* t) {
+        if (r == Reg::rax) { normalize_rax(t); return; }
+        if (is_plain_bool(t)) {
+            // REX is required when r >= 4 so sil/dil are addressed instead of dh/bh.
+            e.byte(X64Emitter::rex(false, X64Emitter::is_extended(r), false, X64Emitter::is_extended(r)));
+            e.byte(0x0F); e.byte(0xB6); e.byte(X64Emitter::modrm(0b11, r, r));
+            return;
+        }
+        if (!t || !t->is_int() || t->is_fn_handle || !t->struct_name.empty()) return;
+        const int bits = int_bits(t);
+        if (bits == 64) return;
+        if (bits == 32) {
+            if (t->is_uint()) {
+                if (X64Emitter::is_extended(r))
+                    e.byte(X64Emitter::rex(false, true, false, true));
+                e.byte(0x89); e.byte(X64Emitter::modrm(0b11, r, r));
+            } else {
+                e.byte(X64Emitter::rex(true, X64Emitter::is_extended(r), false, X64Emitter::is_extended(r)));
+                e.byte(0x63); e.byte(X64Emitter::modrm(0b11, r, r));
+            }
+            return;
+        }
+        emit_shift_reg_imm(r, 4, uint8_t(64 - bits));
+        emit_shift_reg_imm(r, t->is_uint() ? 5 : 7, uint8_t(64 - bits));
+    }
+    // Resolve scalar int VReg `v` into a GP register holding its normalized value.
+    // Returns a resident pool/promoted register directly (0 instructions) when no
+    // normalization is required, or `Reg::rax` when forwarded by the preceding
+    // instruction (audio.forward); otherwise loads into `scratch`.
+    Reg resolve_int_operand(VReg v, Reg scratch, bool allow_rax_fwd) {
+        const Type* ty = vreg_type(v);
+        if (allow_rax_fwd && can_use_prev_rax_fwd(v, ty)) return Reg::rax;
+        if (ra_in_reg(v)) {
+            Reg r = ra_reg(v);
+            if (!needs_int_norm(ty)) return r;
+            if (scratch != r) e.mov_reg_reg(scratch, r);
+            normalize_reg(scratch, ty);
+            if (scratch == Reg::rax) rax_vreg = v;
+            return scratch;
+        }
+        auto it = vregs.find(v);
+        if (it != vregs.end() && is_emitter_slot(it->second.frame_off)) {
+            e.load_reg_mem(scratch, Reg::rbp, it->second.frame_off);
+            normalize_reg(scratch, it->second.type);
+            if (scratch == Reg::rax) rax_vreg = v;
+            return scratch;
+        }
+        int32_t off = 0;
+        if (ra && ra->enabled) {
+            int32_t ra_off = ra_frame_off(v);
+            if (ra_off != 0) off = ra_off;
+        }
+        if (off == 0 && it != vregs.end()) off = it->second.frame_off;
+        const Type* load_ty = it != vregs.end() ? it->second.type : ty;
+        if (off != 0) {
+            if (ra_promoted_frame(off)) {
+                Reg r = ra_frame_reg(off);
+                if (!needs_int_norm(load_ty)) return r;
+                if (scratch != r) e.mov_reg_reg(scratch, r);
+            } else {
+                e.load_reg_mem(scratch, Reg::rbp, off);
+            }
+            normalize_reg(scratch, load_ty);
+            if (scratch == Reg::rax) rax_vreg = v;
+            return scratch;
+        }
+        if (v != 0 && v == rax_vreg) {
+            if (scratch != Reg::rax) e.mov_reg_reg(scratch, Reg::rax);
+            return scratch;
+        }
+        fail_unhomed("int", v);
     }
 
     // ─── normalize rax to a type's int width (mirrors CG::normalize_rax) ───
@@ -472,6 +669,17 @@ struct EmitCtx {
         if (!ctx.use_context_reg && !ctx.budget_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "instruction-budget storage is process-local";
+        if (ctx.audio.cold && ctx.use_context_reg) {
+            // The trap fires when budget <= 0 OR budget <= cost. Since cost > 0,
+            // `sub r10, cost; jle trap` is exact for all int64 values including
+            // INT64_MIN (wrap sets SF=0, OF=1, so jle is taken).
+            const Label bad = cold_trap(int(TrapReason::BudgetExceeded), detail);
+            e.load_reg_mem(Reg::r10, Reg::r14, context_offsets::budget());
+            emit_alu_reg_imm(Reg::r10, 5 /*sub*/, encoded_cost);
+            e.jcc(Cond::le, bad);
+            e.store_reg_mem(Reg::r14, context_offsets::budget(), Reg::r10);
+            return;
+        }
         // Compare before subtracting: signed subtraction of a very negative
         // counter can wrap positive and otherwise bypass exhaustion.
         if (ctx.use_context_reg) {
@@ -498,6 +706,15 @@ struct EmitCtx {
     // The fast path touches only r10 and the flags: rax, rdx, xmm0 and xmm1 (the native's result) survive.
     void emit_native_budget_recheck(const ThinInstr& in) {
         if (!ctx.native_budget_recheck || !ctx.emit_budget_checks || !ctx.trap_stub || !ctx.use_context_reg) return;
+        if (ctx.audio.cold) {
+            e.load_reg_mem8_zx(Reg::r10, Reg::r14, context_offsets::pending_trap_flag());
+            e.test_reg32(Reg::r10, Reg::r10);
+            e.jcc(Cond::ne, cold_trap(int(TrapReason::BudgetExceeded), "pending trap", nullptr, /*from_ctx=*/true));
+            e.load_reg_mem(Reg::r10, Reg::r14, context_offsets::budget());
+            e.cmp_reg_imm32(Reg::r10, 0);
+            e.jcc(Cond::le, cold_trap(int(TrapReason::BudgetExceeded), intern_native_budget_detail(in.meta.native_name)));
+            return;
+        }
         Label pending = e.alloc_label(), budget = e.alloc_label(), cont = e.alloc_label();
         e.load_reg_mem8_zx(Reg::r10, Reg::r14, context_offsets::pending_trap_flag());
         e.test_reg32(Reg::r10, Reg::r10);
@@ -517,6 +734,24 @@ struct EmitCtx {
         if (!ctx.use_context_reg && !ctx.depth_ptr) return;
         if (!ctx.use_context_reg && non_serializable_reason.empty())
             non_serializable_reason = "call-depth storage is process-local";
+        if (ctx.audio.cold && ctx.use_context_reg) {
+            const Label bad = cold_trap(int(TrapReason::StackOverflow), "stack overflow: call depth exceeded");
+            e.load_reg_mem32(Reg::r10, Reg::r14, context_offsets::depth());
+            e.load_reg_mem32(Reg::rax, Reg::r14, context_offsets::max_depth());
+            e.sub_reg_imm32(Reg::rax, 1);
+            e.cmp_reg_imm32(Reg::r10, 0);
+            e.jcc(Cond::l, bad);
+            if (ctx.emit_stack_limit_check) {
+                // GA-SAFE-06: cmp rsp, [r14 + stack_limit]; jb trap (limit 0 never traps)
+                e.byte(0x49); e.byte(0x3B); e.byte(0xA6); e.imm32(context_offsets::stack_limit());
+                e.jcc(Cond::b, bad);
+            }
+            e.cmp_reg_reg(Reg::r10, Reg::rax);
+            e.jcc(Cond::ge, bad);
+            e.add_reg_imm32(Reg::r10, 1);
+            e.store_reg_mem32(Reg::r14, context_offsets::depth(), Reg::r10);
+            return;
+        }
         // Compare before incrementing so INT32_MAX cannot wrap negative and
         // pass the signed depth check. Preserve the historical ++depth < max
         // boundary by requiring current depth < max-1.
@@ -882,6 +1117,12 @@ struct EmitCtx {
             non_serializable_reason = "keyed dispatch resolution requires process-local module record";
     }
     void emit_bounds_check_reg(Reg idx_reg, Reg len_reg, bool report_ops = true) {
+        if (ctx.audio.cold) {
+            e.cmp_reg_reg(idx_reg, len_reg);
+            const TrapOps ops{idx_reg, false, len_reg, 0};
+            e.jcc(Cond::ae, cold_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr));
+            return;
+        }
         e.cmp_reg_reg(idx_reg, len_reg);
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
@@ -890,6 +1131,12 @@ struct EmitCtx {
         e.bind(ok);
     }
     void emit_bounds_check_imm(Reg idx_reg, int64_t len, bool report_ops = true) {
+        if (ctx.audio.cold) {
+            e.cmp_reg_imm32(idx_reg, int32_t(len));
+            const TrapOps ops{idx_reg, true, Reg::rax, len};
+            e.jcc(Cond::ae, cold_trap(int(TrapReason::BoundsCheck), "bounds check: index out of range", report_ops ? &ops : nullptr));
+            return;
+        }
         e.cmp_reg_imm32(idx_reg, int32_t(len));
         Label ok = e.alloc_label();
         e.jcc(Cond::b, ok);
@@ -2845,7 +3092,16 @@ struct EmitCtx {
             }
         }
 
-        if (ctx.audio.cmp_branch) compute_use_counts();
+        if (ctx.audio.cmp_branch || ctx.audio.boolbr || ctx.audio.operands || ctx.audio.direct)
+            compute_use_counts();
+        if (dbg && !thf.blocks.empty()) {
+            for (const auto& blk : thf.blocks) {
+                for (const auto& in : blk.instrs) {
+                    if (in.loc.line != 0) { first_line_ = in.loc.line; first_col_ = in.loc.col; break; }
+                }
+                if (first_line_ != 0) break;
+            }
+        }
         // walk blocks in order
         for (size_t bi = 0; bi < thf.blocks.size(); ++bi) {
             const ThinBlock& blk = thf.blocks[bi];
@@ -2855,6 +3111,9 @@ struct EmitCtx {
             // previously LAID-OUT block is live here.
             rax_vreg = 0;
             xmm0_vreg = 0;
+            clear_rax_fwd();
+            prev_rax_fwd_vreg = 0;
+            prev_rax_fwd_type = nullptr;
             // Tail-call emission unit: a block whose FINAL instruction is a
             // CallScript marked is_tail_call with a Return terminator. The
             // tailcall IR pass marks such a call and leaves the Return (ret ==
@@ -2866,8 +3125,13 @@ struct EmitCtx {
             // marked call that is NOT in tail position (not last, or no Return
             // term) falls back to the ordinary call path below.
             bool tail_unit_emitted = false;
+            const uint32_t next_id = bi + 1 < thf.blocks.size() ? thf.blocks[bi + 1].id : ~0u;
             for (size_t ii = 0; ii < blk.instrs.size(); ++ii) {
                 const ThinInstr& in = blk.instrs[ii];
+                prev_rax_fwd_vreg = rax_fwd_vreg;
+                prev_rax_fwd_type = rax_fwd_type;
+                clear_rax_fwd();
+                cur_line_ = in.loc.line; cur_col_ = in.loc.col;
                 const bool is_marked_tail_call =
                     in.op == ThinOp::CallScript && in.is_tail_call &&
                     ii + 1 == blk.instrs.size() &&
@@ -2892,32 +3156,49 @@ struct EmitCtx {
                 // audio.inline_samples: the DepthCheck of an inlined native has no call to guard
                 if (in.op == ThinOp::DepthCheck && ii + 1 < blk.instrs.size() && intrinsic_of(blk.instrs[ii + 1]) != NativeIntrinsic::None)
                     continue;
+                // audio.direct: an ordinary single-use LoadFrame of a local scalar int/bool
+                // whose slot is unmodified before its use makes no code (the consumer reads
+                // the slot or promoted register directly).
+                if (ctx.audio.direct && try_skip_direct_load(blk, ii)) {
+                    rax_fwd_vreg = prev_rax_fwd_vreg;
+                    rax_fwd_type = prev_rax_fwd_type;
+                    continue;
+                }
+                // audio.boolbr: fuse integer Cmp [+ ConstInt/ConstBool 0] + Not/Cmp(==0|!=0) + Branch
+                if (ctx.audio.boolbr && in.op == ThinOp::Cmp && blk.term.kind == TermKind::Branch &&
+                    try_fuse_bool_branch(blk, ii, next_id)) {
+                    tail_unit_emitted = true;
+                    break;
+                }
                 // audio.cmp_branch: an integer compare that only feeds this block's branch
                 if (ctx.audio.cmp_branch && ii + 1 == blk.instrs.size() && blk.term.kind == TermKind::Branch &&
                     in.op == ThinOp::Cmp && in.dst != 0 && in.dst == blk.term.cond && use_count(in.dst) == 1 &&
                     !(in.meta.is_f32 != 0 || (in.meta.type && in.meta.type->is_float()))) {
                     const uint8_t cc = emit_int_cmp_flags(in);
-                    const Cond c = Cond(cc);
-                    const Cond inv = Cond(cc ^ 1);
-                    const uint32_t nxt = bi + 1 < thf.blocks.size() ? thf.blocks[bi + 1].id : ~0u;
-                    if (ctx.audio.layout && blk.term.false_target == nxt) {
-                        e.jcc(c, label_for(blk.term.target, "branch target"));
-                    } else if (ctx.audio.layout && blk.term.target == nxt) {
-                        e.jcc(inv, label_for(blk.term.false_target, "branch false target"));
-                    } else {
-                        e.jcc(c, label_for(blk.term.target, "branch target"));
-                        e.jmp(label_for(blk.term.false_target, "branch false target"));
-                    }
+                    emit_branch_cc(cc, blk.term, next_id);
                     rax_vreg = 0; xmm0_vreg = 0;
                     tail_unit_emitted = true;   // the terminator is done
                     break;
                 }
+                // audio.operands / audio.direct: fuse single-use i64 binop + immediate StoreFrame
+                if ((ctx.audio.operands || ctx.audio.direct) && ii + 1 < blk.instrs.size() &&
+                    try_fuse_int_binop_store(in, blk.instrs[ii + 1])) {
+                    ++ii;
+                    continue;
+                }
                 emit_instr(in);
                 home_after_def(in);
             }
-            if (!tail_unit_emitted)
-                emit_term(blk.term, bi + 1 < thf.blocks.size() ? thf.blocks[bi + 1].id : ~0u);
+            if (!tail_unit_emitted) {
+                prev_rax_fwd_vreg = rax_fwd_vreg;
+                prev_rax_fwd_type = rax_fwd_type;
+                clear_rax_fwd();
+                emit_term(blk.term, next_id);
+            }
         }
+
+        // audio.cold: emit deferred trap stubs after the last block
+        flush_cold();
 
         // resolve label fixups
         e.resolve_fixups();
@@ -2984,6 +3265,18 @@ struct EmitCtx {
     }
 
     // ─── term emission ───
+    void emit_branch_cc(uint8_t cc, const ThinTerm& term, uint32_t next_id) {
+        const Cond c = Cond(cc);
+        const Cond inv = Cond(cc ^ 1);
+        if (ctx.audio.layout && term.false_target == next_id) {
+            e.jcc(c, label_for(term.target, "branch target"));
+        } else if (ctx.audio.layout && term.target == next_id) {
+            e.jcc(inv, label_for(term.false_target, "branch false target"));
+        } else {
+            e.jcc(c, label_for(term.target, "branch target"));
+            e.jmp(label_for(term.false_target, "branch false target"));
+        }
+    }
     void emit_term(const ThinTerm& term, uint32_t next_id = ~0u) {
         const bool layout = ctx.audio.layout;
         switch (term.kind) {
@@ -2993,7 +3286,8 @@ struct EmitCtx {
             break;
         case TermKind::Branch: {
             // test cond vreg; jcc to true/false targets
-            load_int_vreg(term.cond);
+            if (!can_use_prev_rax_fwd(term.cond))
+                load_int_vreg(term.cond);
             e.cmp_reg_imm32(Reg::rax, 0);
             // cond true -> target; cond false -> false_target
             if (layout && term.target == next_id) {
@@ -3043,7 +3337,8 @@ struct EmitCtx {
             return;
         }
         // int/bool return: materialize into rax, normalize, epilogue
-        load_int_vreg(term.ret);
+        if (!can_use_prev_rax_fwd(term.ret, rt))
+            load_int_vreg(term.ret);
         normalize_rax(rt);
         emit_epilogue();
     }
@@ -3056,6 +3351,7 @@ struct EmitCtx {
             mov_imm64(Reg::rax, in.imm.i);
             record_dst_rax(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
+            if (in.dst != 0 && !needs_int_norm(in.meta.type)) set_rax_fwd(in.dst, in.meta.type);
             break;
         case ThinOp::ConstFloat: {
             if (in.meta.is_f32) {
@@ -3079,6 +3375,7 @@ struct EmitCtx {
             mov_imm64(Reg::rax, in.imm.i ? 1 : 0);
             record_dst_rax(in.dst, in.meta.type);
             pin_int_dst(in.dst, in.meta, in.meta.type);
+            if (in.dst != 0) set_rax_fwd(in.dst, in.meta.type);
             break;
         case ThinOp::ConstStringRef: {
             // slice ABI: rax=ptr (rodata base + addend), rdx=len
@@ -3196,10 +3493,15 @@ struct EmitCtx {
                 // lambda Move's may be an 8-byte scalar spill slot (emitter home).
                 home_pair_dst(in.dst, ty, ty->is_slice ? in.meta.frame_off : 0);
             } else {
-                load_int_vreg(in.src1);
-                normalize_rax(ty);
+                if (can_use_prev_rax_fwd(in.src1, ty)) {
+                    normalize_rax(ty);
+                } else {
+                    load_int_vreg(in.src1);
+                    normalize_rax(ty);
+                }
                 record_dst_rax(in.dst, ty);
                 pin_int_dst(in.dst, in.meta, ty);
+                if (in.dst != 0) set_rax_fwd(in.dst, ty);
             }
             break;
         }
@@ -3253,6 +3555,7 @@ struct EmitCtx {
                 normalize_rax(ty);
                 record_dst_rax(in.dst, ty);
                 if (in.src1 != 0) pin_int_dst(in.dst, in.meta, ty);
+                if (in.dst != 0) set_rax_fwd(in.dst, ty);
             }
             if (in.dst != 0 && in.src1 == 0) {
                 vregs[in.dst].frame_off = in.meta.frame_off;
@@ -3287,8 +3590,12 @@ struct EmitCtx {
                 e.store_reg_mem(base_reg, in.meta.frame_off, Reg::rax);
                 e.store_reg_mem(base_reg, in.meta.frame_off + 8, Reg::rdx);
             } else {
-                load_int_vreg(in.src1);
-                normalize_rax(ty);
+                if (in.src2 != 0 || !can_use_prev_rax_fwd(in.src1, ty)) {
+                    load_int_vreg(in.src1);
+                    normalize_rax(ty);
+                } else {
+                    rax_vreg = in.src1;
+                }
                 if (in.src2 != 0) {
                     e.store_rax_elem(Reg::r10, in.meta.frame_off, in.meta.width);
                 } else if (in.meta.field_off != 0) {
@@ -4052,7 +4359,88 @@ struct EmitCtx {
     }
 
     // ─── integer binary op (push/pop across rhs, matching the tree-walker) ───
+    void emit_int_binop_operands(const ThinInstr& in, Reg out_reg, bool skip_pin) {
+        const Type* ty = in.meta.type;
+        const bool is_unsigned = in.meta.is_unsigned != 0;
+        if (in.src2 == 0) {
+            const int64_t imm = in.imm.i;
+            const bool imm32 = imm >= INT32_MIN && imm <= INT32_MAX;
+            const Reg lhs = resolve_int_operand(in.src1, out_reg, /*allow_rax_fwd=*/out_reg == Reg::rax);
+            if (out_reg != lhs) e.mov_reg_reg(out_reg, lhs);
+            switch (in.op) {
+            case ThinOp::Add:
+                if (imm == 0) break;
+                if (imm32) emit_alu_reg_imm(out_reg, 0, int32_t(imm));
+                else { mov_imm64(Reg::rcx, imm); e.add_reg_reg(out_reg, Reg::rcx); }
+                break;
+            case ThinOp::Sub:
+                if (imm == 0) break;
+                if (imm32) emit_alu_reg_imm(out_reg, 5, int32_t(imm));
+                else { mov_imm64(Reg::rcx, imm); e.sub_reg_reg(out_reg, Reg::rcx); }
+                break;
+            case ThinOp::Mul:
+                if (imm32) emit_imul_reg_imm(out_reg, int32_t(imm));
+                else { mov_imm64(Reg::rcx, imm); e.imul_reg_reg(out_reg, Reg::rcx); }
+                break;
+            case ThinOp::And:
+                if (imm32) emit_alu_reg_imm(out_reg, 4, int32_t(imm));
+                else { mov_imm64(Reg::rcx, imm); emit_alu_reg_reg(ThinOp::And, out_reg, Reg::rcx); }
+                break;
+            case ThinOp::Or:
+                if (imm == 0) break;
+                if (imm32) emit_alu_reg_imm(out_reg, 1, int32_t(imm));
+                else { mov_imm64(Reg::rcx, imm); emit_alu_reg_reg(ThinOp::Or, out_reg, Reg::rcx); }
+                break;
+            case ThinOp::Xor:
+                if (imm == 0) break;
+                if (imm32) emit_alu_reg_imm(out_reg, 6, int32_t(imm));
+                else { mov_imm64(Reg::rcx, imm); emit_alu_reg_reg(ThinOp::Xor, out_reg, Reg::rcx); }
+                break;
+            case ThinOp::Shl:
+                if (imm == 0) break;
+                if (imm >= 1 && imm <= 63) emit_shift_reg_imm(out_reg, 4, uint8_t(imm));
+                else { mov_imm64(Reg::rcx, imm); emit_shift_reg_cl(out_reg, 4); }
+                break;
+            case ThinOp::Shr:
+                if (imm == 0) break;
+                if (imm >= 1 && imm <= 63) emit_shift_reg_imm(out_reg, is_unsigned ? 5 : 7, uint8_t(imm));
+                else { mov_imm64(Reg::rcx, imm); emit_shift_reg_cl(out_reg, is_unsigned ? 5 : 7); }
+                break;
+            default: break;
+            }
+        } else {
+            const bool is_shift = in.op == ThinOp::Shl || in.op == ThinOp::Shr;
+            Reg lhs = resolve_int_operand(in.src1, out_reg, /*allow_rax_fwd=*/out_reg == Reg::rax);
+            Reg rhs = resolve_int_operand(in.src2, Reg::rcx, /*allow_rax_fwd=*/out_reg != Reg::rax && lhs != Reg::rax);
+            if (is_shift) {
+                if (lhs == Reg::rcx) { e.mov_reg_reg(Reg::rax, lhs); lhs = Reg::rax; }
+                if (rhs != Reg::rcx) e.mov_reg_reg(Reg::rcx, rhs);
+                if (out_reg != lhs) e.mov_reg_reg(out_reg, lhs);
+                emit_shift_reg_cl(out_reg, in.op == ThinOp::Shl ? 4 : (is_unsigned ? 5 : 7));
+            } else if (out_reg == rhs && out_reg != lhs) {
+                // Avoid clobbering rhs when moving lhs into out_reg.
+                e.mov_reg_reg(Reg::rax, lhs);
+                emit_alu_reg_reg(in.op, Reg::rax, rhs);
+                e.mov_reg_reg(out_reg, Reg::rax);
+            } else {
+                if (out_reg != lhs) e.mov_reg_reg(out_reg, lhs);
+                emit_alu_reg_reg(in.op, out_reg, rhs);
+            }
+        }
+        if (out_reg == Reg::rax) {
+            normalize_rax(ty);
+            record_dst_rax(in.dst, ty);
+            if (!skip_pin) {
+                pin_int_dst(in.dst, in.meta, ty);
+                if (in.dst != 0) set_rax_fwd(in.dst, ty);
+            }
+        } else {
+            normalize_reg(out_reg, ty);
+            rax_vreg = 0;
+        }
+    }
     void emit_int_binop(const ThinInstr& in) {
+        if (ctx.audio.operands) { emit_int_binop_operands(in, Reg::rax, /*skip_pin=*/false); return; }
         const Type* ty = in.meta.type;
         bool is_unsigned = in.meta.is_unsigned != 0;
         // materialize src1 (lhs) into rax
@@ -4251,6 +4639,135 @@ struct EmitCtx {
 
     // ─── compare (cmp + setcc + movzx) ───
     // ─── audio.* helpers ───
+    static bool is_int_binop(ThinOp op) {
+        switch (op) {
+        case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul:
+        case ThinOp::And: case ThinOp::Or:  case ThinOp::Xor:
+        case ThinOp::Shl: case ThinOp::Shr:
+            return true;
+        default: return false;
+        }
+    }
+    // audio.direct: skip a single-use local scalar LoadFrame when no intervening
+    // instruction in the same block can overwrite its slot.
+    bool try_skip_direct_load(const ThinBlock& blk, size_t ii) {
+        const ThinInstr& in = blk.instrs[ii];
+        if (in.op != ThinOp::LoadFrame || in.src1 != 0 || in.dst == 0 || in.meta.frame_off == 0) return false;
+        const Type* ty = in.meta.type;
+        if (!ty || ty->is_slice || ty->is_lambda || ty->array_len != 0 || !ty->struct_name.empty() || ty->is_fn_handle)
+            return false;
+        if (!(ty->is_int() || ty->prim == Prim::Bool)) return false;
+        if (ra_in_reg(in.dst) || is_emitter_slot(in.meta.frame_off)) return false;
+        if (private_home.count(in.dst) || scalar_home_slot.count(in.dst)) return false;
+        if (use_count(in.dst) != 1) return false;
+        const bool promoted = ra_promoted_frame(in.meta.frame_off);
+        auto uses_vreg = [](const ThinInstr& x, VReg v) {
+            if (x.src1 == v || x.src2 == v) return true;
+            if (x.op == ThinOp::CopyBytes && x.dst == v) return true;
+            for (VReg a : x.args) if (a == v) return true;
+            return false;
+        };
+        auto safe_intervening = [&](const ThinInstr& x) {
+            if (promoted)
+                return !(x.op == ThinOp::StoreFrame && x.src2 == 0 && x.meta.frame_off == in.meta.frame_off);
+            switch (x.op) {
+            case ThinOp::LoadFrame: case ThinOp::ConstInt: case ThinOp::ConstBool:
+            case ThinOp::ConstFloat: case ThinOp::Move: case ThinOp::LoadGlobal:
+            case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul:
+            case ThinOp::And: case ThinOp::Or:  case ThinOp::Xor:
+            case ThinOp::Shl: case ThinOp::Shr:
+            case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
+            case ThinOp::Cmp: case ThinOp::Cast:
+                return true;
+            default:
+                return false;
+            }
+        };
+        bool found = false;
+        for (size_t j = ii + 1; j < blk.instrs.size(); ++j) {
+            const ThinInstr& nx = blk.instrs[j];
+            if (uses_vreg(nx, in.dst)) { found = true; break; }
+            if (!safe_intervening(nx)) return false;
+        }
+        if (!found) {
+            if (blk.term.cond == in.dst || blk.term.ret == in.dst) found = true;
+        }
+        if (!found) return false;
+        require_no_saved_reg_bytes(in.dst, in.meta.frame_off, home_value_bytes(ty), "load");
+        vregs[in.dst].frame_off = in.meta.frame_off;
+        vregs[in.dst].type = ty;
+        return true;
+    }
+    // audio.operands / audio.direct: fuse a single-use 64-bit integer binop
+    // directly into an immediately following scalar StoreFrame.
+    bool try_fuse_int_binop_store(const ThinInstr& in, const ThinInstr& st) {
+        if (!is_int_binop(in.op) || in.dst == 0 || use_count(in.dst) != 1) return false;
+        if (st.op != ThinOp::StoreFrame || st.src1 != in.dst || st.src2 != 0 ||
+            st.meta.field_off != 0 || st.meta.frame_off == 0) return false;
+        if (private_home.count(in.dst) || scalar_home_slot.count(in.dst)) return false;
+        const Type* ty = in.meta.type;
+        const Type* sty = st.meta.type ? st.meta.type : ty;
+        if (!ty || !sty || ty->is_float() || sty->is_float() || is_pair_type(ty) || is_pair_type(sty)) return false;
+        if (needs_int_norm(ty) || needs_int_norm(sty)) return false;
+        if (ra_promoted_frame(st.meta.frame_off)) {
+            const Reg dst_r = ra_frame_reg(st.meta.frame_off);
+            if (in.op == ThinOp::Shl || in.op == ThinOp::Shr) {
+                emit_int_binop_operands(in, Reg::rax, /*skip_pin=*/true);
+                e.mov_reg_reg(dst_r, Reg::rax);
+                rax_vreg = 0;
+            } else {
+                emit_int_binop_operands(in, dst_r, /*skip_pin=*/true);
+            }
+        } else {
+            emit_int_binop_operands(in, Reg::rax, /*skip_pin=*/true);
+            store_rax_to_rbp(e, st.meta.frame_off);
+        }
+        return true;
+    }
+    // audio.boolbr: fuse integer Cmp [+ ConstInt/ConstBool 0] + (Not | Cmp eq/ne 0) + Branch
+    bool try_fuse_bool_branch(const ThinBlock& blk, size_t ii, uint32_t next_id) {
+        const ThinInstr& p = blk.instrs[ii];
+        const size_t n = blk.instrs.size();
+        if (p.dst == 0 || use_count(p.dst) != 1) return false;
+        if (p.meta.is_f32 != 0 || (p.meta.type && p.meta.type->is_float())) return false;
+        bool invert = false;
+        if (ii + 1 == n) {
+            if (p.dst != blk.term.cond) return false;
+        } else {
+            const ThinInstr& f = blk.instrs[n - 1];
+            if (f.dst == 0 || f.dst != blk.term.cond || use_count(f.dst) != 1 || f.src1 != p.dst) return false;
+            VReg zero_vreg = 0;
+            for (size_t k = ii + 1; k + 1 < n; ++k) {
+                const ThinInstr& m = blk.instrs[k];
+                if ((m.op == ThinOp::ConstInt || m.op == ThinOp::ConstBool) &&
+                    m.imm.i == 0 && m.dst != 0 && m.dst != p.dst && m.dst == f.src2 && use_count(m.dst) == 1 &&
+                    !private_home.count(m.dst) && !scalar_home_slot.count(m.dst) &&
+                    !(m.meta.type && m.meta.type->is_float())) {
+                    zero_vreg = m.dst;
+                    continue;
+                }
+                return false;
+            }
+            if (f.op == ThinOp::Not) {
+                invert = true;
+            } else if (f.op == ThinOp::Cmp && (f.meta.cmp == 0 || f.meta.cmp == 1)) {
+                if (f.meta.is_f32 != 0 || (f.meta.type && f.meta.type->is_float())) return false;
+                if (f.src2 == 0) {
+                    if (f.imm.i != 0) return false;
+                } else {
+                    if (zero_vreg == 0 || f.src2 != zero_vreg) return false;
+                }
+                invert = (f.meta.cmp == 0);
+            } else {
+                return false;
+            }
+        }
+        uint8_t cc = emit_int_cmp_flags(p);
+        if (invert) cc ^= 1;
+        emit_branch_cc(cc, blk.term, next_id);
+        rax_vreg = 0; xmm0_vreg = 0;
+        return true;
+    }
     std::unordered_map<VReg, int> uses_;
     void compute_use_counts() {
         auto add = [&](VReg v) { if (v != 0) ++uses_[v]; };
@@ -4342,23 +4859,39 @@ struct EmitCtx {
     uint8_t emit_int_cmp_flags(const ThinInstr& in) {
         bool is_unsigned = in.meta.is_unsigned != 0;
         uint8_t cmp_pred = in.meta.cmp;
-        load_int_vreg(in.src1);
-        if (in.src2 == 0) {
-            // immediate
-            int64_t imm = in.imm.i;
-            if (imm >= INT32_MIN && imm <= INT32_MAX) {
-                e.cmp_reg_imm32(Reg::rax, int32_t(imm));
+        if (ctx.audio.operands) {
+            const Reg lhs = resolve_int_operand(in.src1, Reg::rax, /*allow_rax_fwd=*/true);
+            if (in.src2 == 0) {
+                const int64_t imm = in.imm.i;
+                if (imm >= INT32_MIN && imm <= INT32_MAX) {
+                    emit_alu_reg_imm(lhs, 7 /*cmp*/, int32_t(imm));
+                } else {
+                    mov_imm64(Reg::rcx, imm);
+                    e.cmp_reg_reg(lhs, Reg::rcx);
+                }
             } else {
-                // imm doesn't fit in int32: materialize into rcx, compare reg-reg
-                mov_imm64(Reg::rcx, imm);
-                e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
+                const Reg rhs = resolve_int_operand(in.src2, Reg::rcx, /*allow_rax_fwd=*/lhs != Reg::rax);
+                e.cmp_reg_reg(lhs, rhs);
             }
         } else {
-            e.push(Reg::rax);
-            load_int_vreg(in.src2);
-            e.mov_reg_reg(Reg::rcx, Reg::rax);
-            e.pop(Reg::rax);
-            e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
+            load_int_vreg(in.src1);
+            if (in.src2 == 0) {
+                // immediate
+                int64_t imm = in.imm.i;
+                if (imm >= INT32_MIN && imm <= INT32_MAX) {
+                    e.cmp_reg_imm32(Reg::rax, int32_t(imm));
+                } else {
+                    // imm doesn't fit in int32: materialize into rcx, compare reg-reg
+                    mov_imm64(Reg::rcx, imm);
+                    e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
+                }
+            } else {
+                e.push(Reg::rax);
+                load_int_vreg(in.src2);
+                e.mov_reg_reg(Reg::rcx, Reg::rax);
+                e.pop(Reg::rax);
+                e.cmp_reg_reg(Reg::rax, Reg::rcx);  // cmp lhs(rax), rhs(rcx)
+            }
         }
         uint8_t cc = 0;
         switch (cmp_pred) {

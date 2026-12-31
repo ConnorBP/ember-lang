@@ -1,0 +1,9 @@
+// expect-error: array literal needs an explicit type annotation
+// GA-LANG-10 Slice A negative: struct_lit_array_init must not leak into a
+// ternary arm inside a StructLit field.
+struct Packet { xs: i64[2]; }
+fn main() -> i64 {
+    let c: bool = true;
+    let p: Packet = Packet { xs: c ? [1, 2] : [3, 4] };
+    return p.xs[0];
+}

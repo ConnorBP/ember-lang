@@ -641,6 +641,7 @@ jobs:
             --suppress=missingIncludeSystem --suppress=unusedFunction \
             --suppress=duplInheritedMember \
             --inline-suppr --check-level=exhaustive \
+            -DEMBER_BC_COMPUTED_GOTO=0 \
             -I src -I include --force -j $(nproc) \
             src/ extensions/ > cppcheck_raw.txt 2>&1
           { grep -E 'warning:|error:|portability:|performance:' cppcheck_raw.txt || [ $? -eq 1 ]; } \

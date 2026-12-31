@@ -341,6 +341,7 @@ struct SaveTarget {
     bool is_embedded_builtin = false; // True if cart_id matches an embedded built-in cart
     bool is_official_market = false;  // True if loaded from a signed official market release
     bool allow_legacy_fallback = true;
+    bool prefer_sibling = true;       // False when script_path's parent dir is read-only -> fall back to saves_dir
 };
 
 struct SavePaths {
@@ -371,6 +372,19 @@ inline SavePaths resolve_save_paths(const SaveTarget& target) {
         out.primary = fs::path(target.saves_dir) / "builtin" / (target.cart_id + ".epsav");
         out.secondary_epsav = sibling;
         if (target.allow_legacy_fallback) {
+            out.legacy_json = fs::path(target.saves_dir) / (target.cart_id + ".sav");
+        }
+        return out;
+    }
+
+    if (!target.prefer_sibling) {
+        // Disk-backed cart in a read-only directory (e.g. AppImage, /usr/share, sandboxed bundle):
+        // write to <saves_dir>/<cart_id>.epsav while still reading an existing sibling .epsav if present.
+        if (has_saves_dir && valid_id) {
+            out.primary = fs::path(target.saves_dir) / (target.cart_id + ".epsav");
+        }
+        out.secondary_epsav = sibling;
+        if (target.allow_legacy_fallback && !target.is_embedded_builtin && has_saves_dir && valid_id) {
             out.legacy_json = fs::path(target.saves_dir) / (target.cart_id + ".sav");
         }
         return out;

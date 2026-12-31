@@ -1034,6 +1034,212 @@ int main() {
     }
 #endif
 
+    // ---- EP-16+ console shell selection precedence: CLI > EMBER_POCKET_CONSOLE > // @cart.shell: > Pocket ----
+    {
+        using ember::shell::Border;
+        using ember::shell::ShellKind;
+        using ember::shell::WindowSize;
+
+        ShellKind k = ShellKind::Plus;
+        check(parse_shell_kind("pocket", k) && k == ShellKind::Pocket, "parse_shell_kind pocket");
+        check(parse_shell_kind("plus", k) && k == ShellKind::Plus, "parse_shell_kind plus");
+        check(!parse_shell_kind("bogus", k) && !parse_shell_kind("", k) && !parse_shell_kind("PLUS", k),
+              "parse_shell_kind rejects invalid values");
+        check(std::strcmp(shell_kind_name(ShellKind::Pocket), "pocket") == 0, "shell_kind_name pocket");
+        check(std::strcmp(shell_kind_name(ShellKind::Plus), "plus") == 0, "shell_kind_name plus");
+
+        // Precedence matrix for resolve_shell_kind
+        check(resolve_shell_kind(false, ShellKind::Pocket, nullptr, "") == ShellKind::Pocket, "default shell is pocket");
+        check(resolve_shell_kind(false, ShellKind::Pocket, nullptr, "plus") == ShellKind::Plus, "cart header plus selects plus");
+        check(resolve_shell_kind(false, ShellKind::Pocket, nullptr, "pocket") == ShellKind::Pocket, "cart header pocket selects pocket");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "invalid", "plus") == ShellKind::Plus, "invalid env ignored, falls back to cart header");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "invalid", "") == ShellKind::Pocket, "invalid env ignored, falls back to pocket");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "pocket", "plus") == ShellKind::Pocket, "env pocket beats cart header plus");
+        check(resolve_shell_kind(false, ShellKind::Pocket, "plus", "pocket") == ShellKind::Plus, "env plus beats cart header pocket");
+        check(resolve_shell_kind(true, ShellKind::Pocket, "plus", "plus") == ShellKind::Pocket, "CLI pocket beats env plus and cart header plus");
+        check(resolve_shell_kind(true, ShellKind::Plus, "pocket", "pocket") == ShellKind::Plus, "CLI plus beats env pocket and cart header pocket");
+
+        // active_shell_for_cart parsing // @cart.shell: from cart source
+        CartSource cart_plus;
+        cart_plus.src = "// @cart.shell: plus\n@on_tick\nfn tick() { cls(0); }\n";
+        CartSource cart_plus_caps;
+        cart_plus_caps.src = "// @cart.shell: PLUS\n@on_tick\nfn tick() { cls(0); }\n";
+        CartSource cart_pocket;
+        cart_pocket.src = "// @cart.shell: pocket\n@on_tick\nfn tick() { cls(0); }\n";
+        CartSource cart_plain;
+        cart_plain.src = "@on_tick\nfn tick() { cls(0); }\n";
+
+        check(cart_preferred_shell(cart_plus) == "plus", "cart_preferred_shell parses plus");
+        check(cart_preferred_shell(cart_plus_caps) == "plus", "cart_preferred_shell parses PLUS case-insensitively");
+        check(cart_preferred_shell(cart_pocket) == "pocket", "cart_preferred_shell parses pocket");
+        check(cart_preferred_shell(cart_plain).empty(), "cart_preferred_shell empty when omitted");
+
+        Options opt_auto;
+        check(active_shell_for_cart(opt_auto, cart_plus) == ShellKind::Plus, "auto mode honors // @cart.shell: plus");
+        check(active_shell_for_cart(opt_auto, cart_plus_caps) == ShellKind::Plus, "auto mode honors // @cart.shell: PLUS");
+        check(active_shell_for_cart(opt_auto, cart_pocket) == ShellKind::Pocket, "auto mode honors // @cart.shell: pocket");
+        check(active_shell_for_cart(opt_auto, cart_plain) == ShellKind::Pocket, "auto mode defaults to pocket");
+
+        Options opt_env_plus;
+        opt_env_plus.console_shell = ShellKind::Plus;
+        opt_env_plus.console_shell_env = true;
+        check(active_shell_for_cart(opt_env_plus, cart_pocket) == ShellKind::Plus, "env plus overrides cart pocket");
+
+        Options opt_cli_pocket;
+        opt_cli_pocket.console_shell = ShellKind::Pocket;
+        opt_cli_pocket.console_shell_explicit = true;
+        opt_cli_pocket.console_shell_env = true;
+        check(active_shell_for_cart(opt_cli_pocket, cart_plus) == ShellKind::Pocket, "CLI pocket overrides env and cart plus");
+
+        // initial_window_size honors console_shell for full border
+        Options sz_pocket;
+        sz_pocket.border = Border::Full;
+        sz_pocket.console_shell = ShellKind::Pocket;
+        Options sz_plus = sz_pocket;
+        sz_plus.console_shell = ShellKind::Plus;
+        const WindowSize wp = initial_window_size(sz_pocket, 3);
+        const WindowSize wpl = initial_window_size(sz_plus, 3);
+        const WindowSize exp_p = ember::shell::full_window_for_scale(3, ShellKind::Pocket);
+        const WindowSize exp_pl = ember::shell::full_window_for_scale(3, ShellKind::Plus);
+        check(wp.w == exp_p.w && wp.h == exp_p.h, "initial_window_size pocket matches full_window_for_scale(3, Pocket)");
+        check(wpl.w == exp_pl.w && wpl.h == exp_pl.h, "initial_window_size plus matches full_window_for_scale(3, Plus)");
+        check(wpl.w != wp.w || wpl.h != wp.h, "plus full window dimensions differ from pocket");
+    }
+
+    // ---- GA-POCKET-02 Paths interface: overrides, pref_path_fn injection, writable sibling fallback ----
+    {
+        // Save/restore XDG/HOME env vars around the pure path resolution checks
+        auto getenv_str = [](const char* k) -> std::pair<bool, std::string> {
+            const char* v = std::getenv(k);
+            return v ? std::make_pair(true, std::string(v)) : std::make_pair(false, std::string());
+        };
+        auto restore_env = [](const char* k, const std::pair<bool, std::string>& old) {
+#if defined(_WIN32)
+            _putenv_s(k, old.first ? old.second.c_str() : "");
+#else
+            if (old.first) ::setenv(k, old.second.c_str(), 1);
+            else ::unsetenv(k);
+#endif
+        };
+        auto set_env = [](const char* k, const char* v) {
+#if defined(_WIN32)
+            _putenv_s(k, v ? v : "");
+#else
+            if (v) ::setenv(k, v, 1);
+            else ::unsetenv(k);
+#endif
+        };
+
+        const auto old_xdg = getenv_str("XDG_DATA_HOME");
+        const auto old_xdg_cache = getenv_str("XDG_CACHE_HOME");
+        const auto old_home = getenv_str("HOME");
+
+        set_env("XDG_DATA_HOME", "/tmp/xdg_data_test");
+        set_env("XDG_CACHE_HOME", "/tmp/xdg_cache_test");
+        set_env("HOME", "/tmp/home_test");
+
+        // Explicit overrides beat pref_path_fn and XDG/HOME
+        {
+            int pref_calls = 0;
+            Paths p = posix_default_paths("/tmp/ov_saves", "/tmp/ov_scripts", "/tmp/ov_cache",
+                                          [&]() -> std::string { ++pref_calls; return "/tmp/pref_root"; });
+            check(p.saves_dir() == "/tmp/ov_saves", "Paths explicit saves_override wins");
+            check(p.cache_dir() == "/tmp/ov_cache", "Paths explicit cache_override wins");
+            check(p.scripts_dir() == "/tmp/ov_scripts", "Paths explicit scripts_override wins");
+            check(pref_calls == 0, "Paths explicit overrides skip pref_path_fn");
+        }
+        // saves_override alone anchors cache_dir at parent_path() (preserving --saves-dir test isolation)
+        {
+            Paths p = posix_default_paths("/tmp/iso/saves", "", "",
+                                          []() -> std::string { return "/tmp/pref_root"; });
+            check(p.saves_dir() == "/tmp/iso/saves", "Paths saves_override kept verbatim");
+            check(p.cache_dir() == "/tmp/iso", "Paths cache_dir derives from saves_override parent_path");
+            Paths p_bare = posix_default_paths("saves");
+            check(p_bare.cache_dir() == ".", "Paths cache_dir uses '.' when saves_override has no parent");
+        }
+        // pref_path_fn injection beats XDG/HOME
+        {
+            Paths p = posix_default_paths("", "", "", []() -> std::string { return "/tmp/pref_root"; });
+            check(p.saves_dir() == "/tmp/pref_root/saves", "Paths pref_path_fn drives saves_dir");
+            check(p.cache_dir() == "/tmp/pref_root", "Paths pref_path_fn drives cache_dir");
+        }
+        // pref_path_fn returning empty falls back to XDG_DATA_HOME / XDG_CACHE_HOME
+        {
+            Paths p = posix_default_paths("", "", "", []() -> std::string { return {}; });
+            check(p.saves_dir() == "/tmp/xdg_data_test/ember-pocket/saves", "Paths empty pref_path_fn falls back to XDG_DATA_HOME");
+            check(p.cache_dir() == "/tmp/xdg_cache_test/ember-pocket", "Paths empty pref_path_fn falls back to XDG_CACHE_HOME");
+        }
+        // Without XDG vars, falls back to HOME/.local/share/ember-pocket, then ./saves
+        {
+            set_env("XDG_DATA_HOME", nullptr);
+            set_env("XDG_CACHE_HOME", nullptr);
+            Paths p = posix_default_paths();
+            check(p.saves_dir() == "/tmp/home_test/.local/share/ember-pocket/saves", "Paths falls back to HOME/.local/share/ember-pocket/saves");
+            check(p.cache_dir() == "/tmp/home_test/.local/share/ember-pocket", "Paths cache falls back to HOME/.local/share/ember-pocket");
+
+            set_env("HOME", nullptr);
+            Paths p_min = posix_default_paths();
+            check(p_min.saves_dir() == "./saves", "Paths without env falls back to ./saves");
+            check(p_min.cache_dir() == ".", "Paths without env cache falls back to '.'");
+        }
+
+        restore_env("XDG_DATA_HOME", old_xdg);
+        restore_env("XDG_CACHE_HOME", old_xdg_cache);
+        restore_env("HOME", old_home);
+
+        // Writable directory permits sibling .epsav; read-only directory falls back to saves_dir()
+        Tmp t;
+        const std::string rw_dir = t.mkdir("rw_scripts");
+        const std::string saves = t.mkdir("fallback_saves");
+        const std::string rw_cart = t.put("rw_scripts/my_game.ember", kHelloSrc);
+        t.files.push_back(rw_dir + "/my_game.epsav");
+        const Paths paths = posix_default_paths(saves, rw_dir);
+
+        check(paths.sibling_save_path("").empty(), "sibling_save_path empty for empty cart path");
+        const std::string rw_sib = paths.sibling_save_path(rw_cart);
+        check(rw_sib == (fs::path(rw_dir) / "my_game.epsav").string(), "sibling_save_path returns .epsav in writable dir");
+        const auto rw_target = paths.make_save_target("my_game", rw_cart, false, false, true);
+        check(rw_target.prefer_sibling, "writable cart target prefers sibling");
+        check(ember::linux_save::resolve_save_paths(rw_target).primary == fs::path(rw_sib),
+              "writable cart resolves primary to sibling .epsav");
+
+#if defined(__unix__)
+        if (::geteuid() != 0) {
+            const std::string ro_dir = t.mkdir("ro_scripts");
+            const std::string ro_cart = t.put("ro_scripts/ro_game.ember", kHelloSrc);
+            const std::string ro_sib = t.put("ro_scripts/ro_game.epsav", "");
+            t.files.push_back(saves + "/ro_game.epsav");
+            // Seed a readable sibling .epsav before making the directory read-only
+            {
+                int32_t seed_slots[64] = {};
+                seed_slots[0] = 777;
+                check(ember::linux_save::write_epsav_file(ro_sib, seed_slots, 64), "seed sibling .epsav before chmod 0555");
+            }
+            ::chmod(ro_dir.c_str(), 0555);
+
+            check(paths.sibling_save_path(ro_cart).empty(), "sibling_save_path empty for read-only dir");
+            const auto ro_target = paths.make_save_target("ro_game", ro_cart, false, false, true);
+            check(!ro_target.prefer_sibling, "read-only cart target sets prefer_sibling=false");
+            const auto ro_paths = ember::linux_save::resolve_save_paths(ro_target);
+            const fs::path expected_fallback = fs::path(saves) / "ro_game.epsav";
+            check(ro_paths.primary == expected_fallback, "read-only cart primary falls back to saves_dir/<id>.epsav");
+            check(ro_paths.secondary_epsav == fs::path(ro_sib), "read-only cart still reads existing sibling .epsav as secondary");
+
+            int32_t read_slots[64] = {};
+            check(ember::linux_save::load_save_slots(ro_target, read_slots, 64) && read_slots[0] == 777,
+                  "read-only cart loads pre-existing sibling .epsav");
+            read_slots[0] = 888;
+            check(ember::linux_save::save_save_slots(ro_target, read_slots, 64),
+                  "read-only cart writes cleanly to fallback saves_dir()");
+            int32_t reload_slots[64] = {};
+            check(ember::linux_save::load_save_slots(ro_target, reload_slots, 64) && reload_slots[0] == 888,
+                  "read-only cart reloads updated save from fallback saves_dir()");
+
+            ::chmod(ro_dir.c_str(), 0755);
+        }
+#endif
+    }
+
     std::printf("pocket_backend_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

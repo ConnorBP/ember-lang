@@ -621,17 +621,20 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     // Full without an explicit size: the largest of 4x/3x/2x whose shell fits the usable desktop, else 2x.
+    ember::shell::ShellKind shell_now = active_shell_for_cart(opt, current);
     int full_k = 2;
     {
         SDL_Rect usable{};
         if (SDL_GetDisplayUsableBounds(0, &usable) == 0) {
             for (int k : {4, 3, 2}) {
-                const ember::shell::WindowSize ws = ember::shell::full_window_for_scale(k);
+                const ember::shell::WindowSize ws = ember::shell::full_window_for_scale(k, shell_now);
                 if (ws.w <= usable.w && ws.h <= usable.h) { full_k = k; break; }
             }
         }
     }
-    const ember::shell::WindowSize init_size = initial_window_size(opt, full_k);
+    Options init_opt = opt;
+    init_opt.console_shell = shell_now;
+    const ember::shell::WindowSize init_size = initial_window_size(init_opt, full_k);
     const int init_w = init_size.w;
     const int init_h = init_size.h;
     Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
@@ -648,8 +651,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::string stage, reason;
         {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
-            if (!(sc0 && std::string(sc0) == "off") && !opt.saves_dir.empty()) {
-                const std::string dir = (std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string();
+            const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
+                : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+            if (!(sc0 && std::string(sc0) == "off") && !cache_root.empty()) {
+                const std::string dir = (std::filesystem::path(cache_root) / "shader_programs").string();
                 glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
             }
         }
@@ -658,7 +663,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             int dw = 0, dh = 0;
             SDL_GL_GetDrawableSize(glp.win, &dw, &dh);
             if (dw <= 0 || dh <= 0) { dw = init_w; dh = init_h; }
-            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status));
+            const ScreenFit f0 = fit_screen(ember::shell::layout_shell(opt.border, dw, dh, opt.fit_scale, opt.status, shell_now));
             ember::lt_event("gl_window_open");
             if (ember::lt_on()) std::fprintf(stderr, "LTCACHE display loaded=%d built=%d stored=%d refused=%d load_ms=%.1f build_ms=%.1f; shader init loaded=%d built=%d\n", glp.dg.cache_stats().loaded, glp.dg.cache_stats().built, glp.dg.cache_stats().stored, glp.dg.cache_stats().refused, glp.dg.cache_stats().load_ms, glp.dg.cache_stats().build_ms, glp.sg.cache_stats().loaded, glp.sg.cache_stats().built);
             use_gl = glp.finish(f0.s, f0.nearest, stage, reason);
@@ -687,8 +692,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
               if (!(aim && (aim[0] == '0' || aim[0] == '1'))) glp.sg.set_chip_aim(&ec_aim_glsl, &ec_see_glsl_aimed); else glp.sg.set_chip_aim(nullptr, nullptr); }
             // Saved programs (plan_GPU_SHADERS 10.2): beside the saves, named by a key; EMBER_SHADER_CACHE=off turns them off.
             const char* sc = std::getenv("EMBER_SHADER_CACHE");
-            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !opt.saves_dir.empty())
-                glp.sg.set_program_cache((std::filesystem::path(opt.saves_dir).parent_path() / "shader_programs").string());
+            const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
+                : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+            if (glp.sg.ready() && !(sc && std::string(sc) == "off") && !cache_root.empty())
+                glp.sg.set_program_cache((std::filesystem::path(cache_root) / "shader_programs").string());
         } else {
             gl_failed = true;
             std::fprintf(stderr, "warning: display: OpenGL ES 2.0 unavailable (%s: %s); drawing the flat screen\n",
@@ -948,7 +955,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         relaid = true;
         if (tex_border) { SDL_DestroyTexture(tex_border); tex_border = nullptr; }
         if (use_gl) glp.dg.clear_border();
-        lay = sh::layout_shell(border_now, w, h, opt.fit_scale, opt.status);
+        lay = sh::layout_shell(border_now, w, h, opt.fit_scale, opt.status, shell_now);
         if (lay.mode != sh::Mode::Bare) {
             bool got = false;
             if (use_gl) {
@@ -981,7 +988,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     SDL_UpdateTexture(tex_border, nullptr, border_buf.data(), w * int(sizeof(uint32_t)));
                 }
             }
-            if (!got) lay = sh::layout_bare(border_now, w, h, opt.fit_scale);  // Bare (same viewport as without a border) until the next relayout
+            if (!got) lay = sh::layout_bare(border_now, w, h, opt.fit_scale, shell_now);  // Bare (same viewport as without a border) until the next relayout
         }
         if (status && !lay.bar) status->configure(lay, sh::spec::kPaletteDark, w, h);   // no bar in this layout: the worker idles
         if (use_gl) {
@@ -1221,11 +1228,13 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 glp.sg.pace_stop();
                 shade_pace_key = pk;
                 shade_off = (lost_n >= 2 && lost_cart == current.id) || lost_total > kMaxLosses;   // (a cart that lost the context twice, or any cart after the fourth loss of the run, stays on the processor)
-                if (!pace_env_off && !opt.saves_dir.empty()) {
+                const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
+                    : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+                if (!pace_env_off && !cache_root.empty()) {
                     ember::display::ShaderPace::Limits lim;   // EMBER_SHADER_PACE_SLOW_MS / _BAD_MS: tests make the limits small, so a slow machine is not needed
                     if (const char* e = std::getenv("EMBER_SHADER_PACE_SLOW_MS")) lim.slow_ms = std::atof(e);
                     if (const char* e = std::getenv("EMBER_SHADER_PACE_BAD_MS")) lim.bad_ms = std::atof(e);
-                    glp.sg.pace_start((std::filesystem::path(opt.saves_dir).parent_path() / "shader_pace").string(), pk, lim);
+                    glp.sg.pace_start((std::filesystem::path(cache_root) / "shader_pace").string(), pk, lim);
                     if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked && !opt.quiet)
                         std::fprintf(stderr, "shader: THE GRAPHICS OF THIS CART STOPPED THE MACHINE LAST TIME: DRAWN WITHOUT THEM\n");
                     if (glp.sg.pace().state() == ember::display::ShaderPace::kLocked) shader_notice(0, pk);
@@ -1478,6 +1487,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto cart_loaded = [&]() {
         last_start_tick = total_ticks;
         if (status) status->set_title(ember::pocket::cart_display_title(current));
+        const sh::ShellKind next_shell = active_shell_for_cart(opt, current);
+        if (next_shell != shell_now) {
+            shell_now = next_shell;
+            if (lay_w > 0 && lay_h > 0) relayout(lay_w, lay_h);
+        }
         model.forgive("cart");
         prev_counter = SDL_GetPerformanceCounter();
         accum = 0.0;
@@ -2503,6 +2517,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             } else if (!opt.quiet) {
                 Options shown = opt;
                 shown.look = model.look();   // the look it ended with (F3 may have changed it)
+                shown.console_shell = shell_now;
                 print_window_line(shown, lay, renderer_name, sh::fnv_rgb_bytes(rgb.data(), rgb.size()));
             }
         }
