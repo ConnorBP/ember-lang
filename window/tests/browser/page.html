@@ -4,21 +4,79 @@
 <style>html,body{margin:0;background:#333;overflow:hidden}canvas{display:block;position:absolute;left:0;top:0;width:100vw;height:100vh;outline:none}</style>
 <canvas id="c" width="10" height="10"></canvas>
 <script type="module">
-  // The tests drive this page through window.T: a run from tests/host/fake_run.mjs (or the real engine when EW_DIST is given), the host unbundled.
+  // The tests drive this page through window.T. The host is the unbundled one (/host/), the run is the stand-in (tests/host/fake_run.mjs) or the real
+  // engine: ?engine=dist takes /dist/ember_window.mjs (EW_DIST), ?engine=bare the plain loader of the .wasm in /wasm/ (tests/browser/bare_engine.mjs).
   import * as host from '/host/ember_window_host.mjs';
   import { Renderer } from '/host/render.mjs';
   import { createFakeRun, DrawList } from '/tests/host/fake_run.mjs';
   import * as scenes from '/tests/host/scenes.mjs';
-  const T = window.T = { host, Renderer, createFakeRun, DrawList, scenes, canvas: document.getElementById('c'), run: null, mounted: null, errors: [], hidden: [], focus: [], finished: null };
-  // starts a stand-in run and mounts the host on the canvas; config: { scene: name of a function of scenes.mjs, view, sprites, ... run options, host options }
+  import { readLog } from '/tests/contract/reference.mjs';
+  const T = window.T = { host, Renderer, createFakeRun, DrawList, scenes, canvas: document.getElementById('c'), run: null, mounted: null, errors: [], hidden: [], focus: [], finished: null, events: [] };
+
+  // a clock of the test's own: time passes only when the test says so, and a frame is a call of the callback the host asked for
+  const clock = T.clock = { t: 1000, cb: null, now() { return this.t; }, request(cb) { this.cb = cb; return 1; }, cancel() { this.cb = null; } };
+  T.advance = (ms, frames = 1) => { for (let i = 0; i < frames; i++) { clock.t += ms; const cb = clock.cb; clock.cb = null; if (cb) cb(clock.t); } };
+  T.ratio = 1;
+
+  // starts a stand-in run and mounts the host on the canvas; config: { scene, view, sprites, ..., manual: true to use the test clock, host: options }
   T.mount = (config = {}) => {
     if (T.mounted) { T.mounted.destroy(); T.mounted = null; }
     T.errors = []; T.hidden = []; T.focus = []; T.finished = null;
     const scene = typeof config.scene === 'string' ? scenes[config.scene] : config.scene;
-    T.run = createFakeRun({ view: config.view, scene, sprites: config.sprites === 'standin' ? scenes.STAND_IN_SPRITES : config.sprites, finishAt: config.finishAt, drawTraps: config.drawTraps, sounds: config.sounds });
-    const opts = { sound: false, onError: (e) => T.errors.push(e), onHidden: (h) => T.hidden.push(h), onFocus: (f) => T.focus.push(f), onFinish: (e) => { T.finished = e; }, ...(config.host || {}) };
+    T.run = config.run || createFakeRun({ view: config.view, scene, sprites: config.sprites === 'standin' ? scenes.STAND_IN_SPRITES : config.sprites, finishAt: config.finishAt, drawTraps: config.drawTraps, sounds: config.sounds });
+    const opts = { sound: false, onError: (e) => T.errors.push(e), onHidden: (h) => T.hidden.push(h), onFocus: (f) => T.focus.push(f), onFinish: (e) => { T.finished = e; },
+      ...(config.manual ? { clock, pixelRatio: () => T.ratio } : {}), ...(config.host || {}) };
     T.mounted = host.mountHost(T.canvas, T.run, opts);
     return true;
   };
+
+  // the engine: the real one of the build, or the plain loader
+  T.engine = async (kind, wasmUrl) => {
+    if (T._engine) return T._engine;
+    const module = await WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer());
+    const m = kind === 'dist' ? await import('/dist/ember_window.mjs') : await import('/tests/browser/bare_engine.mjs');
+    T.createEngine = m.createEngine; T._engine = await m.createEngine({ module }); return T._engine;
+  };
+  T.text = async (url) => (await fetch(url)).text();
+
+  // a record of the reference reader -> what run.step takes
+  const asInput = (r) => ({ keys: r.keys, mouseX: r.x, mouseY: r.y, buttons: r.buttons, wheel: r.wheel, mouseIn: !!(r.flags & 1), focused: !!(r.flags & 2) });
+  T.asInput = asInput;
+  // a run that takes its steps from the records, whatever the host hands it (the host decides only when a step is played); after `stop` records it is still. draw: 'normal' | 'steps' (the fault: a draw that also plays a step)
+  T.recorded = (run, records, stop, draw = 'normal') => {
+    let i = 0; const next = () => { if (i < stop) { const r = run.step(asInput(records[i])); i++; return r; } return 0; };
+    return new Proxy(run, { get(t, p) {
+      if (p === 'step') return () => next();
+      if (p === 'draw' && draw === 'steps') return (a, w, h) => { next(); return t.draw(a, w, h); };
+      if (p === 'steps') return () => t.steps();
+      const v = t[p]; return typeof v === 'function' ? v.bind(t) : v;
+    } });
+  };
+  T.plain = (run, records, n) => { for (let i = 0; i < n; i++) run.step(asInput(records[i])); return { hash: run.stateHash(), results: run.results(), steps: run.steps() }; };
+  T.readLog = (log, o) => readLog(new Uint8Array(log), o);
+  // the time one call takes, for the numbers
+  T.timed = (obj, name, sink) => { const f = obj[name].bind(obj); obj[name] = (...a) => { const t0 = performance.now(); const r = f(...a); sink.push(performance.now() - t0); return r; }; };
+
+  // what the page's own listeners saw of the keys and the wheel after the host's: was the default prevented
+  for (const type of ['keydown', 'wheel', 'contextmenu']) window.addEventListener(type, (e) => T.events.push({ type, code: e.code, defaultPrevented: e.defaultPrevented, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey }));
+
+  // the renderer alone: draws a list on the canvas at a size and a pixel ratio and keeps the renderer so that pixels can be read; build is the source of
+  // a function (list) => list, config { cssW, cssH, ratio, view: {width,height,mode}, border, sprites: [{id,width,height,pixels:[...]|rgb},...], fault }
+  T.shot = (cfg, buildSrc) => {
+    if (T.r) { T.r.destroy(); T.r = null; }
+    const c = T.canvas; c.width = Math.round(cfg.cssW * cfg.ratio); c.height = Math.round(cfg.cssH * cfg.ratio);
+    const r = T.r = new Renderer(c, { preserve: true });
+    r.setSprites((cfg.sprites || []).map((s) => ({ id: s.id, width: s.width, height: s.height, pixels: Uint8Array.from(s.pixels) })));
+    const l = new DrawList(); (0, eval)(buildSrc)(l);
+    let words = l.toWords();
+    const view = cfg.view, box = host.viewBox(view, cfg.cssW, cfg.cssH);
+    let frameBox = box;
+    if (cfg.fault === 'clip') { const kept = []; for (let i = 0; i < words.length; i += words[i] >>> 8) { const op = words[i] & 255; if (op !== 9 && op !== 10) kept.push(...words.subarray(i, i + (words[i] >>> 8))); } words = Uint32Array.from(kept); }
+    if (cfg.fault === 'view') frameBox = { ...box, left: 0, top: 0, width: cfg.cssW, height: cfg.cssH };
+    const stats = r.render(words, { cssWidth: cfg.cssW, cssHeight: cfg.cssH, box: frameBox, view, border: cfg.border ?? 0 });
+    return { w: r.gl.drawingBufferWidth, h: r.gl.drawingBufferHeight, stats, box };
+  };
+  T.px = (pts) => pts.map(([x, y]) => Array.from(T.r.readPixels(x, y, 1, 1)));
+  T.rows = (x, y, w, h) => Array.from(T.r.readPixels(x, y, w, h));
   window.TREADY = true;
 </script>
