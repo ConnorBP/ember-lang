@@ -12,12 +12,18 @@
   .panel h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: 2px; color: #ffc857; }
   .panel p { margin: 6px 0; color: #cfd8dc; }
   .panel b { color: #fff3c4; }
+  .panel .keys { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 4px 28px; text-align: left; white-space: nowrap; }
   .panel button { margin-top: 10px; font: inherit; font-weight: 600; padding: 8px 22px; border: 2px solid #ffc857; background: #2a3a4a; color: #fff3c4; border-radius: 4px; cursor: pointer; }
   .panel button:hover, .panel button:focus-visible { background: #ffc857; color: #0b0e12; outline: none; }
   /* the game shows the score itself, in the middle of the picture: this stands below it */
   #over { top: auto; bottom: 10px; transform: translateX(-50%); padding: 8px 16px; width: max-content; }
   #over p { margin: 0 0 6px; }
   #over button { margin: 0; padding: 5px 18px; }
+  @media (max-width: 560px), (max-height: 420px) {
+    .panel { padding: 6px 10px; font-size: 12px; } .panel h1 { font-size: 16px; margin: 0; } .panel p { margin: 2px 0; } .panel button { margin-top: 4px; padding: 3px 14px; } .panel .keys { gap: 0 14px; }
+    #over { bottom: 2px; padding: 3px 8px; } #over p { margin: 0 0 2px; } #over button { padding: 1px 12px; }
+    .small, #mute, #status { font-size: 10px !important; } #status, #mute { bottom: 1px !important; }
+  }
   .hidden { display: none; }
   .small { font-size: 13px; color: #8ea0ae; }
   #mute { position: fixed; right: 10px; bottom: 8px; font-size: 13px; color: #8ea0ae; cursor: pointer; user-select: none; }
@@ -31,7 +37,7 @@
 <div id="start" class="panel">
   <h1>MOTHLIGHT</h1>
   <p>You are a lamp. Moths come for your light. <b>60 seconds.</b></p>
-  <p><b>WASD</b> move &nbsp; <b>mouse</b> aim &nbsp; <b>click</b> fire &nbsp; <b>wheel</b> or <b>1 2 3</b> change the light</p>
+  <p class="keys"><span><b>WASD</b> move</span><span><b>Mouse</b> aim</span><span><b>Click</b> fire</span><span><b>Wheel</b>, <b>1 2 3</b> weapon</span></p>
   <button id="go" disabled>Loading...</button>
   <p class="small">A sample for Ember Window. Leaving the picture pauses the game.</p>
 </div>
@@ -113,7 +119,7 @@
     const check = engine.replay({ source, seed, limits: LIMITS, log });
     const ms = performance.now() - t0;
     const same = check.ok && check.stateHash === end.stateHash && check.results[0] === score;
-    $('overCheck').textContent = `Recorded ${log.length} bytes for ${end.steps} steps. Replayed from the log alone in ${ms.toFixed(0)} ms: ` + (same ? 'the same score and the same state hash.' : 'DIFFERENT (' + check.reasonName + ').');
+    $('overCheck').textContent = `${end.steps} steps in a log of ${log.length} bytes, replayed in ${ms.toFixed(0)} ms: ` + (same ? 'the same score.' : 'DIFFERENT (' + check.reasonName + ').');
     setTimeout(() => show('over', true), 1200);       // the game's own end screen is seen first
     window.sampleResult = { score, steps: end.steps, logBytes: log.length, replayOk: same, stateHash: end.stateHash };
   }

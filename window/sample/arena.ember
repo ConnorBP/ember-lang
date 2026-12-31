@@ -214,6 +214,10 @@ fn spawn_enemy(kind: i64) {
 
 fn spawn_logic(t: i64) {
     if (t < 70) { return; }
+    // a swarm four times in the run (before the clock of the others, which is seldom at zero in just this step)
+    if (t % 900 == 600) {
+        for (let mut k: i64 = 0; k < 10; k += 1) { spawn_enemy(0); }
+    }
     spawn_t -= 1;
     if (spawn_t > 0) { return; }
     // quicker and quicker, and from the middle of the run on there are beetles
@@ -223,10 +227,6 @@ fn spawn_logic(t: i64) {
     for (let mut k: i64 = 0; k < n; k += 1) {
         let beetle: bool = t > 700 && rnd(100) < 8 + t / 100;
         spawn_enemy(beetle ? 1 : 0);
-    }
-    // a swarm every quarter of the run
-    if (t % 900 == 600) {
-        for (let mut k: i64 = 0; k < 10; k += 1) { spawn_enemy(0); }
     }
 }
 
@@ -744,6 +744,7 @@ fn draw_hud() {
 }
 
 fn draw_weapons() {
+    if (over != 0) { return; }           // the page has its button there
     unit(1);
     for (let mut k: i64 = 0; k < 3; k += 1) {
         let x: i64 = -126 + k * 86;
@@ -794,10 +795,10 @@ fn draw_end() {
     let k: i64 = min_i64(over_t, 40);
     unit(1);
     color(0x0b0e12e0 - ((40 - k) * 5 & 255));
-    rect(-130, -70, 260, 140);
+    rect(-130, -70, 260, 126);
     pen(2);
     color(over == 1 ? 0x3ee6c6ff : 0xff8a3dff);
-    rectb(-130, -70, 260, 140);
+    rectb(-130, -70, 260, 126);
     textsize(4);
     color(over == 1 ? 0x3ee6c6ff : 0xff8a3dff);
     cursor(over == 1 ? -80 : -74, -58);
@@ -833,6 +834,8 @@ fn paint() {
     let sx: i64 = sh == 0 ? 0 : ((t * 37) % 7 - 3) * sh * E / 8;
     let sy: i64 = sh == 0 ? 0 : ((t * 53) % 7 - 3) * sh * E / 8;
     draw_floor();
+    draw_weapons();                      // on the floor, so that the lamp and the moths are never hidden under it
+    pen(1);
     unit(8);
     camera(sx, sy);
     // the spawn rings and the creatures, back to front is by list order: good enough from above
@@ -853,7 +856,6 @@ fn paint() {
         line(aim_x, aim_y + 4 * E, aim_x, aim_y + 11 * E);
     }
     draw_hud();
-    draw_weapons();
     draw_hint();
     draw_end();
 }
