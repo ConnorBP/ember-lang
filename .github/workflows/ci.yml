@@ -408,6 +408,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
+      - name: ROOM 404 playthrough test
+        if: matrix.part == 1
+        run: node console/tests/room_404_test.cjs . web/console/ember_console.js
       - name: Fuzz Docs Insert
         env:
           DOCS_FUZZ_SHARD: ${{ matrix.part }}/4
