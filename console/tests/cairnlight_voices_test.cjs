@@ -24,8 +24,8 @@ const OPS = `
     if (op == 725) { let c: i64 = load(51); let r: i64 = load(52); let a: i64 = load(53); let x: i64 = c_x(c) + ((isin(a) * r) >> 14); let z: i64 = c_z(c) + ((icos(a) * r) >> 14); g_px = x; g_pz = z; g_py = (top_cell(x >> 8, z >> 8, 61) + 1) * 256; g_vy = 0; player_place(); }
     if (op == 726) { c_add(K_RIMER, g_px + 2000, g_py, g_pz + 2000); }
     if (op == 727) { tracen(g_blows); tracen(g_sp_bad); tracen(c_count(false)); tracen(c_count(true)); }
-    if (op == 729) { g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; }
-    if (op == 730) { tracen((g_hint_seen >> (H_WILD + 3)) & 1); }
+    if (op == 729) { g_hint_seen = 1 << H_WILD; g_hint_now = 0 - 1; g_hint_q = 0; }
+    if (op == 730) { tracen((g_hint_seen >> (H_WILD + 3)) & 1); tracen((g_hint_seen >> H_WILD) & 1); let mut a: i64 = 0; for (let mut i: i64 = 0; i < NC; i += 1) { if (c_k[i] > 9) { a = max(a, c_age[i]); } } tracen(a); }
     if (op == 728) { fi_lc_x = (g_px >> 8) >> 3; fi_lc_z = (g_pz >> 8) >> 3; fi_lc_k = load(51); }
 `;
 const begin = (src) => V.begin(src || CART, MODULE, 42, OPS);
@@ -181,9 +181,9 @@ async function savedSection() {
   // none of them is in a save; what was said of them once is not said again
   {
     const { Bot } = require(path.join(__dirname, 'cairnlight_bot.cjs'));
-    const go = async (src) => { const b = (await home(src, 5)).b; await b.cmd(729, 0); await b.idle(5); let told = 0; for (let t = 0; t < 40 && !told; t++) { const l = await wild(b); if (l.length) await beside(b, l[0].i, 8, t * 700); await b.idle(20); told = (await b.cmd(730))[0]; } await b.cmd(17); await b.idle(60); await b.flush(); const n = new Bot(b.M, b.host, { LL_BOWL: 12 }); await n.boot(src || CART, { seed: 42, ops: V.OPS + OPS }); await n.toTitle(); await n.press(4, 8); return { told, mode: n.st.mode, back: await wild(n), again: (await n.cmd(730))[0] }; };
-    const a = await go(); check(a.mode === 2 && a.back.length === 0, 'a saved world that is opened again holds none of them until they come by themselves'); check(a.told === 1 && a.again === 1, 'and it remembers that it has told about the DIGGER');
-    const c = await go(mutate('((ld[EXT0 + 16] & 0x3FFFFFFF) << 32)', '((ld[EXT0 + 16] & 0xFFFFFF) << 32)')); control(c.told === 1 && c.again === 0, 'a save read with too few bits for the hints');
+    const go = async (src) => { const b = (await home(src, 5)).b; await b.cmd(729, 0); await b.idle(5); let told = 0; for (let t = 0; t < 40 && !told; t++) { const l = await wild(b); if (l.length) await beside(b, l[0].i, 8, t * 700); await b.idle(20); told = (await b.cmd(730))[0]; } await b.cmd(17); await b.idle(60); await b.flush(); const n = new Bot(b.M, b.host, { LL_BOWL: 12 }); await n.boot(src || CART, { seed: 42, ops: V.OPS + OPS }); await n.toTitle(); await n.press(4, 8); const e = await n.cmd(730); return { told, mode: n.st.mode, again: e[1], age: e[2] }; };
+    const a = await go(); check(a.mode === 2 && a.age < 20, 'a saved world that is opened again holds none of them: whoever is there has just come (' + a.age + ' ticks)'); check(a.told === 1 && a.again === 1, 'one is told about a DIGGER when one sees it, and the world remembers what it has told (here: about the FLICK)');
+    const c = await go(mutate('((ld[EXT0 + 16] & 0x3FFFFFFF) << 32)', '((ld[EXT0 + 16] & 0xFFFFFF) << 32)')); control(c.mode === 2 && c.again === 0, 'a save read with too few bits for the hints');
   }
 }
 

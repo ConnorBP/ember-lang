@@ -65,7 +65,7 @@ drums 5.4.6.4.1.5.6.4.*
 chords 03060340
 """); }
  // the Low Fens: wide and flat, a drop now and then
- else if (k == 2) { vo_play(r"""tune marsh tps 10 key E mode 5 lead 2 7 bass 3 11 glide 180
+ else if (k == 2) { vo_play(r"""tune marsh tps 10 key E mode 5 lead 2 6 bass 3 9 glide 180
 filter bass cascade12 cut 280 res 3 env 3 dec 350 drive 6 key 4
 lead 7...........6...|4.......2.......|3....~5.....3...|2...........----|4...........6...|9.......7.......|8....~6.....3...|4...........----
 bass r.......----f...|r.....r.t.......*
@@ -178,7 +178,7 @@ fn vo_start(g: i64) {          // a sound of group g, if the dice and the hour s
  if (((VO_ROWS[r + 10] >> (night_level() >= 8 ? 1 : 0)) & 1) != 0 && vo_h(5, VO_ROWS[r + 9]) == 0) { vo_go(w, VO_ROWS[r + 2] + vo_h(7, VO_ROWS[r + 3]), VO_ROWS[r + 1]); }
 }
 global vo_wt: i64 = 200; global vo_wa: i64 = 0; global vo_dep: bool = false;      // the next gust; water near by was met (counts down); deep under the ground, not only under a roof
-const VO_WIND: i64[8] = [2, 2, 1, 5, 3, 3, 1, 2];                         // the wind of a land on its lowest ground
+const VO_WIND: i64[8] = [3, 3, 2, 6, 4, 4, 2, 3];                         // the wind of a land on its lowest ground
 const VO_AIR: i64[8] = [420, 800, 300, 250, 620, 1100, 340, 120];         // and what it blows through: leaves, sand, rock
 fn vo_gust(k: i64) {
  let roof = g_under != 0; let w = VO_WIND[k] + max((g_py >> 8) - 24, 0) / 6 + (g_gale != 0 ? 3 : 0) - (roof ? 3 : 0);

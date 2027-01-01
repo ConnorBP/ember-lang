@@ -3,10 +3,10 @@
 // What one hears in THE LONG LAND (plan_LONG_LAND.md, package ll-voices), as files for an ear: the game itself runs in the web module, stands in each of the eight lands by day (30 s) and by night (15 s),
 // beside a village that is awake and in a cave, and is carried through all eight lands in two minutes. What it asks the console to play goes through the native synth with its filters
 // (BIN: the CMake target pocket_audio_render). Each file is exactly as loud as the console plays it at volume 7. Beside each NAME.wav a NAME.png: its loudness over time, and that of the land's sounds without the music.
-// NUMBERS.txt: peak, loudness (ITU-R BS.1770, integrated, and the loudest 0.4 s), notes that were pushed out while they sounded, and clicks. A click is a stroke of high sound (over 6 kHz) shorter than 3 ms that
+// NUMBERS.txt: peak, loudness (ITU-R BS.1770, integrated, and the loudest 0.4 s), notes that were pushed out while they sounded, and clicks. A click is a stroke of high sound (over 12 kHz) shorter than 3 ms that
 // stands 3 times over all else within 40 ms. The controls: the same file with twenty jumps in it, and how high they must be until sixteen are found: in the sounds of the land (wind is noise) 0.03 of full scale, or the file fails.
 // Under the music the same look finds only gross ones, for its own waves have edges; there the synth itself counts the notes that were pushed out while they sounded (the one way to an edge it has), and sixteen
-// notes too many in one tick must be counted. ASCII only. Needs chromium (HS) for the pictures.
+// notes too many must be counted. ASCII only. Needs chromium (HS) for the pictures.
 'use strict';
 const fs = require('fs'), path = require('path'), cp = require('child_process');
 const REPO = path.resolve(__dirname, '..'), T = path.join(REPO, 'console', 'tests');
@@ -82,11 +82,11 @@ function loudness(x) {
 }
 function peak(x) { let p = 0; for (const v of x) p = Math.max(p, Math.abs(v)); return p; }
 function clicks(x) {
-  // over 6 kHz: a second order high-pass, twice; then the strongest sample of each millisecond
-  const w = 2 * Math.PI * 6000 / SR, al = Math.sin(w) / Math.SQRT2, c = Math.cos(w), a0 = 1 + al, hp = (y) => biquad(y, (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0);
+  // over 12 kHz (the wind ends below): a second order high-pass, twice; then the strongest sample of each millisecond
+  const w = 2 * Math.PI * 12000 / SR, al = Math.sin(w) / Math.SQRT2, c = Math.cos(w), a0 = 1 + al, hp = (y) => biquad(y, (1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - al) / a0);
   const y = hp(hp(x)), ms = SR / 1000, e = new Float32Array(Math.floor(y.length / ms)); for (let i = 0; i < e.length; i++) { let m = 0; for (let j = 0; j < ms; j++) m = Math.max(m, Math.abs(y[i * ms + j])); e[i] = m; }
   const at = []; for (let i = 45; i < e.length - 45; i++) {
-    if (e[i] < 0.002 || e[i] < e[i - 1] || e[i] <= e[i + 1]) continue;
+    if (e[i] < 0.0005 || e[i] < e[i - 1] || e[i] <= e[i + 1]) continue;
     let rest = 0; for (let j = -40; j <= 40; j++) if (Math.abs(j) > 2) rest = Math.max(rest, e[i + j]);
     if (e[i] > 3 * rest) at.push(i);
   }
@@ -121,8 +121,8 @@ async function main() {
     const all = render(st, base + '.wav'), land = render({ ticks: st.ticks, filters: {}, events: st.events.map((e) => [e[0], e[1], e[2]].concat(e.slice(3, 3 + e[2] * 5))).filter((e) => e.length > 3) }, base + '.land.wav');
     writeWav(base + '.wav', all.x); fs.unlinkSync(base + '.land.wav');
     const A = loudness(all.x), B = loudness(land.x), c = clicks(all.x), cl = clicks(land.x), sa = sharpness(all.x), sl = sharpness(land.x);
-    // the control of the count: the same stream with sixteen notes more in one tick must push some out
-    const full = { ticks: st.ticks, filters: st.filters, events: st.events.map((e) => e.slice()) }, e0 = full.events[full.events.length >> 1]; for (let i = 0; i < 16; i++) e0.splice(3, 0, 0, 300 + i * 20, 300 + i * 20, 900, 6); e0[2] += 16;
+    // the control of the count: the same stream with eight notes more in one tick and eight in a later one must push some out
+    const full = { ticks: st.ticks, filters: st.filters, events: st.events.map((e) => e.slice()) }, m0 = full.events.length >> 1, e0 = full.events[m0], e1 = full.events.find((e, i) => i > m0 && e[0] >= e0[0] + 8); for (const e of [e0, e1]) { for (let i = 0; i < 8; i++) e.splice(3, 0, 0, 300 + i * 20, 300 + i * 20, 900, 6); e[2] += 8; }
     const over = render(full, base + '.over.wav').cut; fs.unlinkSync(base + '.over.wav'); fs.unlinkSync(js);
     if (sl > 0.03 || over < 1) { bad++; console.log('  CONTROL FAILED: jumps of ' + sl + ' are needed before they are found, sixteen notes too many pushed out ' + over); }
     if (c.length || cl.length || all.cut !== 0) bad++;
