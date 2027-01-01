@@ -243,7 +243,8 @@ async function sandSection() {
 async function wreckSection() {
   section('wreck');
   const play = async (src, how) => {
-    const g = await S.fresh(src), { s, bx, bz } = g; await crate(s, bx - 6, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await spout(s, bx - 5, bz + 4); await belt(s, bx - 4, bz + 4, 1, 9); await crate(s, bx + 5, bz + 4); await S.settle(s); const want = await countHere(s); await run(s, 300, 0); await stand(s, bx, bz - 9);
+    const g = await S.fresh(src), { s, bx, bz } = g; await crate(s, bx - 6, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await belt(s, bx - 4, bz + 4, 1, 9); await crate(s, bx + 5, bz + 4); await S.settle(s); const want = await countHere(s); await spout(s, bx - 5, bz + 4); await run(s, 420, 0);          // (the land holds the full crate, and the line begins after that)
+    await stand(s, bx, bz - 9);
     if (how === 'dig') { for (let k = 0; k < 9; k += 2) await cmd(s, 604, bx - 4 + k, FLOOR, bz + 4); for (let k = 0; k < 9; k++) await cmd(s, 16, bx - 4 + k, FLOOR - 2, bz + 4, K.B_BOARDS); }
     if (how === 'bury') { for (let k = 0; k < 9; k += 2) await cmd(s, 16, bx - 4 + k, F1, bz + 4, K.B_SLATE); }
     if (how === 'spout') { await cmd(s, 604, bx - 5, F1, bz + 4); }
