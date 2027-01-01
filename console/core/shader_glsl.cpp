@@ -3,6 +3,7 @@
 #include "console_vox_sun.hpp"
 #include "shader_glsl.hpp"
 #include "shader_ast.hpp"
+#include "shader_text.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,7 @@ namespace ember::console {
 namespace {
 
 // The `#line` directives of the generated text (one a statement: about a tenth of a long shader) are for a person reading a driver's log; no host reads them. They are
-// written only when EMBER_GLSL_LINES is set in the environment (the text is then longer than the pins of shader_pins.txt).
+// written only when EMBER_GLSL_LINES is set in the environment (the text is then the long one, not the one pinned in shader_pins.txt).
 bool glsl_lines() {
     static const bool on = std::getenv("EMBER_GLSL_LINES") != nullptr;
     return on;
@@ -78,6 +79,14 @@ void drop_comments(std::string& g) {
         i = e + 1;
     }
     g = std::move(out);
+}
+
+// What the driver gets of a text: the limit counts these bytes.
+void shorten(std::string& g) {
+    drop_comments(g);
+    const GlslText k = glsl_text_kind();
+    if (k != GlslText::Long) glsl_drop_unreached(g);
+    if (k == GlslText::Short) glsl_tighten(g);
 }
 
 // Noise and hashes made of whole numbers, the same on every chip (plan 10.4). The C++ twin of each is in console_noise.hpp: keep them equal.
@@ -617,9 +626,15 @@ const char kVoxTopEndlessGlsl[] =
 const char kVoxHomeGlsl[] = "int e_vhome(int i) { return i == 0 ? u_ve[2] : u_ve[3]; }\n";
 const char kVoxHomeBoundedGlsl[] = "int e_vhome(int i) { return 0; }\n";
 
+// The fewest digits that read back as the same f32, whether the reader goes by way of an f64 or not: 0.6 and not 0.600000024.
 std::string fmt_float(double v) {
+    const float f = float(v);
     std::string s(64, '\0');
-    s.resize(size_t(std::snprintf(&s[0], s.size(), "%.9g", double(float(v)))));   // at most 16 characters
+    for (int digits = glsl_text_kind() == GlslText::Short ? 6 : 9;; ++digits) {
+        s.resize(64);
+        s.resize(size_t(std::snprintf(&s[0], s.size(), "%.*g", digits, double(f))));   // at most 16 characters
+        if (digits >= 9 || (std::strtof(s.c_str(), nullptr) == f && float(std::strtod(s.c_str(), nullptr)) == f)) break;
+    }
     // GLSL wants a point whatever the C locale is: a windowed host loads the first cart while its window library may switch the locale
     // for a moment (SDL's X11 start does), and "0,5" would be two arguments. Everything that is not a digit, a sign or the exponent's e
     // is the locale's decimal mark (one or more bytes); "inf" and "nan" stay as they are.
@@ -804,7 +819,7 @@ public:
             g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
             g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(e_" : "uint(e_") + sanitize(root.name) + "(p.x, p.y)), 0u, 0u, 1u);\n";
             g += "}\n";
-            drop_comments(g);
+            shorten(g);
             if (int64_t(g.size()) > kShaderTextLimit) {
                 refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) + ". Use fewer helpers, or fewer places that call them");
                 return false;
@@ -863,7 +878,7 @@ public:
         g += "  o_col = texture(u_lut, vec2((float(idx) + 0.5) / 16.0, ((lvl > 100.5 ? u_level : lvl) + 0.5) / 256.0));\n";
         g += "}\n";
         }
-        drop_comments(g);
+        shorten(g);
         if (int64_t(g.size()) > kShaderTextLimit) {
             refuse(root.loc, "written out, this shader is " + commas(int64_t(g.size())) + " bytes of program; the limit is " + commas(kShaderTextLimit) +
                                  ". Use fewer helpers, or fewer places that call them");
