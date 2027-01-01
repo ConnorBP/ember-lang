@@ -2992,6 +2992,8 @@ static void interpret_thin_impl(InterpCtx& ic) {
 
     // ── addresses ──
     #define SUM(base, dist, ix) int64_t(uint64_t(base) + uint64_t(int64_t(dist)) + uint64_t(ix) * uint64_t(ins.aux))
+    // (the same sum where it is used at once, in the width of a pointer)
+    #define PLACE(base, dist, ix) reinterpret_cast<const uint8_t*>(uintptr_t(base) + uintptr_t(intptr_t(dist)) + uintptr_t(uint64_t(ix)) * uintptr_t(ins.aux))
     BC_CASE(OP_ADDRG) { A_I(SUM(ic.ctx.globals_base, ins.c, 0)); BC_NEXT(); }
     BC_CASE(OP_ADDRF) { A_I(SUM(intptr_t(fp), ins.c, 0)); BC_NEXT(); }
     BC_CASE(OP_IDXG)  { A_I(SUM(ic.ctx.globals_base, ins.c, B_I)); BC_NEXT(); }
@@ -3087,24 +3089,25 @@ static void interpret_thin_impl(InterpCtx& ic) {
         if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) { HERE(); trap_bounds(idx, len, false); }
     BC_CASE(OP_ELG) {
         CHECKED_INDEX();
-        A_I(load_any(reinterpret_cast<const uint8_t*>(intptr_t(SUM(ic.ctx.globals_base, ins.c, idx)))));
+        A_I(load_any(PLACE(g, ins.c, idx)));
         ++pc;
         BC_NEXT();
     }
-    #define PART_AT(address) load_part(reinterpret_cast<const uint8_t*>(intptr_t(address)), uint16_t(1u << (ins.flags >> 4)), ins.flags & 7)
-    BC_CASE(OP_ELGW) { CHECKED_INDEX(); A_I(PART_AT(SUM(ic.ctx.globals_base, ins.c, idx))); ++pc; BC_NEXT(); }
-    BC_CASE(OP_ELRW) { CHECKED_INDEX(); A_I(PART_AT(SUM(C_I, pc->b, idx))); ++pc; BC_NEXT(); }
+    #define PART_AT(address) load_part(address, uint16_t(1u << (ins.flags >> 4)), ins.flags & 7)
+    BC_CASE(OP_ELGW) { CHECKED_INDEX(); A_I(PART_AT(PLACE(g, ins.c, idx))); ++pc; BC_NEXT(); }
+    BC_CASE(OP_ELRW) { CHECKED_INDEX(); A_I(PART_AT(PLACE(C_I, pc->b, idx))); ++pc; BC_NEXT(); }
     #undef PART_AT
     BC_CASE(OP_ELGA) { CHECKED_INDEX(); A_I(SUM(ic.ctx.globals_base, ins.c, idx)); ++pc; BC_NEXT(); }
     BC_CASE(OP_ELR) {
         CHECKED_INDEX();
-        A_I(load_any(reinterpret_cast<const uint8_t*>(intptr_t(SUM(C_I, pc->b, idx)))));
+        A_I(load_any(PLACE(C_I, pc->b, idx)));
         ++pc;
         BC_NEXT();
     }
     BC_CASE(OP_ELRA) { CHECKED_INDEX(); A_I(SUM(C_I, 0, idx)); ++pc; BC_NEXT(); }
     #undef CHECKED_INDEX
     #undef SUM
+    #undef PLACE
 
     // ── jumps ──
     BC_CASE(OP_JMP) { pc = code + ins.a; BC_NEXT(); }
