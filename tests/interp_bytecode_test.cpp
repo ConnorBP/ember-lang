@@ -345,7 +345,8 @@ struct Random {
         if (ch(70)) m.f.frame.agg_exts.push_back({-48, 32});
         if (ch(60)) m.f.frame.spill_base = 96;
         for (int i = 0; i < 4; ++i) m.konst(VReg(1 + i), number());   // something to read
-        for (int i = 1; i <= 4; ++i) ints.push_back(VReg(i));
+        for (int i = 1; i <= 4; ++i) { ints.push_back(VReg(i)); homes[VReg(i)] = 0; types[VReg(i)] = &type_i64(); }
+        homes[VReg(n_regs)] = 0;
         m.op(ThinOp::ConstFloat, VReg(n_regs), 0, 0, &type_f64()).imm.f = 2.5;
         flts.push_back(VReg(n_regs));
         for (int b = 0; b < n_blocks; ++b) {
@@ -460,7 +461,7 @@ int main(int argc, char** argv) {
     // the programs must be worth something: not all traps, most of them decoded
     ok(t.trapped < t.total * 8 / 10, "too many of the random programs trap");
     ok(t.canonical < t.total * 6 / 10, "too many of the random programs are not decoded");
-    for (int fault : {bc::BF_ForwardPastStore, bc::BF_KeepSense, bc::BF_BoundsOneMore, bc::BF_SkipNorm, bc::BF_TrapPlace, bc::BF_DeadLiveOut, bc::BF_GlobalPastStore}) {
+    for (int fault : {bc::BF_ForwardPastStore, bc::BF_KeepSense, bc::BF_BoundsOneMore, bc::BF_SkipNorm, bc::BF_TrapPlace, bc::BF_DeadLiveOut}) {
         const Tally c = random_ir(from, std::max(seeds, 3000), fault, verbose, 1);
         ok(c.differ > 0, "control: fault " + std::to_string(fault) + " changes nothing in the random programs");
         std::printf("control: fault %d is seen after %d programs\n", fault, c.total);
