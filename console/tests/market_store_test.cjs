@@ -26,6 +26,8 @@ function check(ok, what) {
 const SRC = '// @cart.version: 1.0.0\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\n';
 const PEOPLE = { boss: { sub: '1', handle: 'boss' } };
 function person(h) { return PEOPLE[h] || { sub: 'x' + h, handle: h, name: h.toUpperCase(), email: h + '@example.com', email_verified: true }; }
+let names = 0;
+function rename(h) { PEOPLE[h] = Object.assign({}, person(h), { name: 'Name ' + (++names) }); }   // a changed profile: the next sign-in writes the account
 let addr = 0;
 function ip() { addr++; return '198.' + (18 + ((addr >> 16) & 1)) + '.' + ((addr >> 8) & 255) + '.' + (addr & 255); }
 
@@ -183,6 +185,7 @@ group('decisions', async (code, say) => {
   await warm('mallory');
   say((await A('PATCH', user('mallory'), { banned: true })).status === 200, 'an administrator bans an account');
   pass(3000);
+  rename('mallory');
   await S.login('mallory', 'nyc');
   settle();
   for (const place of ['fra', 'nyc']) {
@@ -208,6 +211,7 @@ group('decisions', async (code, say) => {
     say((await roleOf(s0, 'nyc')) === right, '(setup) ' + h + ' has the right');
     await A('PATCH', user(h), { role: 'author' });
     pass(3000);
+    rename(h);
     await S.login(h, 'nyc');
     settle();
     const s1 = await S.login(h, 'nyc');
@@ -459,6 +463,31 @@ group('many accounts', async (code, say) => {
   }
 }, [
   ['one call for each account', [[KVS, "    if (part.length > 1) { try { got = await kv.get(part, 'json'); } catch (e) { got = null; } }", '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('log', async (code, say) => {
+  const S = site(code);
+  // what an earlier version wrote: one log for everything
+  const old = Array.from({ length: 100 }, (_, i) => ({ id: 'o' + i, ts: new Date(Date.now() - 86400000 - i * 1000).toISOString(), actor_id: 'x', actor_handle: 'x', action: i % 10 === 0 ? 'admin.cart.update' : 'auth.login', target: 't' + i, detail: '' }));
+  S.W.seed('audit:v1', old);
+  const boss = await S.login('boss');
+  const anna = await S.login('anna');
+  await S.publish(anna, 'logged', 1);
+  await S.call('PATCH', '/api/v1/admin/carts/logged', { as: boss, body: { status: 'delisted' } });
+  const log = async () => (await S.call('GET', '/api/v1/admin/stats', { as: boss })).json.stats.recent_audit;
+  say((await log())[0].action === 'admin.cart.update' && (await log())[0].target === 'logged', 'a decision is in the log');
+  for (let i = 0; i < 120; i++) { if (i % 20 === 0) settle(); await S.login('anna'); }
+  for (let i = 0; i < 120; i++) { if (i % 5 === 0) pass(61000); await S.publish(anna, 'logged', i + 2); }
+  const now = await log();
+  say(now.some((e) => e.target === 'logged' && e.action === 'admin.cart.update' && e.detail === 'status=delisted'), 'after 120 sign-ins and 120 new versions of one author it is there still');
+  say(old.filter((e) => e.action === 'admin.cart.update').every((e) => now.some((x) => x.id === e.id)), 'and so are the decisions of the earlier version');
+  say(now.some((e) => e.action === 'cart.publish') && now.length === 50 && now.every((e, i) => i === 0 || e.ts <= now[i - 1].ts), 'new versions are logged too; the page has the newest fifty, in order');
+  await Promise.all([1, 2, 3, 4, 5].map((i) => S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(anna.id), { as: boss, body: { role: i % 2 ? 'trusted' : 'author' } })));
+  settle();
+  say((await log()).filter((e) => e.action === 'admin.user.update').length === 5, 'five decisions of one moment are all in the log');
+}, [
+  ['decisions among everything else', [['tools/market/rules.cjs', "return !!e && typeof e.action === 'string' && e.action.startsWith('admin.');", 'return false;']]],
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------

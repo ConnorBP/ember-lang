@@ -141,6 +141,27 @@ function isHeld(state) {
   return !!state && (state.status === 'rejected' || state.status === 'delisted' || (state.status === 'pending' && state.decided_by === 'admin'));
 }
 
+// ---- The log ----
+// What administrators decided is one log, what everybody else does (publishing, removing an own cart) another: however much happens in the
+// second, the first keeps its entries. A sign-in is not logged, the account has the time of the last one.
+const MAX_DECISIONS = 1000;
+const MAX_EVENTS = 100;
+function isDecision(e) { return !!e && typeof e.action === 'string' && e.action.startsWith('admin.'); }
+// newest first: a log that holds both kinds, each up to its own number
+function trimLog(log) {
+  let d = 0;
+  let o = 0;
+  return log.filter((e) => (isDecision(e) ? ++d <= MAX_DECISIONS : ++o <= MAX_EVENTS));
+}
+// the newest 50 for the administrators' page: decisions, and at least ten of the others when there are as many
+function recentLog(log) {
+  const newest = (list) => list.slice().sort((a, b) => (a.ts < b.ts ? 1 : (a.ts > b.ts ? -1 : 0)));
+  const decisions = newest(log.filter(isDecision));
+  const others = newest(log.filter((e) => !isDecision(e)));
+  const d = decisions.slice(0, 50 - Math.min(10, others.length));
+  return newest(d.concat(others.slice(0, 50 - d.length)));
+}
+
 // ---- Limits ----
 // Counts of the last minutes in memory. take() has no wait in it, so requests that come at the same moment are counted one after the other.
 class RateWindow {
@@ -193,5 +214,5 @@ module.exports = {
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
-  isKeptName, storeWins, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
+  MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
 };

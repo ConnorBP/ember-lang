@@ -21,7 +21,6 @@ const RATE_WINDOW_SEC = 60;
 const STAR_RATE_MAX = RATE_MAX * 3; // star toggles: 3x the publish budget per user per window (30/min)
 const SESSION_TTL_SEC = 7 * 24 * 3600;
 const OAUTH_STATE_TTL_SEC = 600;
-const MAX_AUDIT_ENTRIES = 100;
 const SESSION_COOKIE = 'ember_session';
 const CSRF_COOKIE = 'ember_csrf';
 const OAUTH_COOKIE = 'ember_oauth_state';
@@ -1073,7 +1072,7 @@ async function verifyToken(env, prefix, token) {
 //   mod:static    the same for the carts that ship with the site (no per-cart key); written by admins only
 //   ban:<account>, role:<account>   what an administrator decided about a person; written by admins only
 //   deleted:<slug> a removed community cart: who held the name and the highest version it reached
-//   audit:v1      the audit log
+//   aud:<time>:<id>, audit:v1   the log: what administrators decided, and what everybody else did
 // Records written by earlier versions kept cart_overrides, deleted_slugs and audit_log inside stats:v1. They are only READ
 // here, when the new key does not exist; every write goes to the new key and nothing migrates by itself.
 async function loadStats(kv) {
@@ -1138,25 +1137,43 @@ async function readTombstone(kv, slug) {
   return (t && typeof t === 'object') ? t : null;
 }
 
+// The log (rules.cjs). A decision of an administrator is a key of its own, aud:<time, the newest first>:<id>, so that two of the same moment are both
+// there and nothing else can push it out; it is kept for two years. What everybody else does is audit:v1, the newest 100. Decisions that an
+// earlier version wrote into audit:v1 stay there.
+const DECISION_TTL_SEC = 2 * 365 * 24 * 3600;
 async function loadAudit(kv, stats) {
   const cur = kv && typeof kv.get === 'function' ? await kv.get('audit:v1', 'json') : null;
   return Array.isArray(cur) ? cur : (Array.isArray(stats && stats.audit_log) ? stats.audit_log : []);
 }
+async function loadRecentAudit(kv, stats) {
+  const log = await loadAudit(kv, stats);
+  let own = [];
+  try {
+    const got = S.mayList(kv, true) ? await kv.list({ prefix: 'aud:', limit: 60 }) : null;
+    const keys = (got && Array.isArray(got.keys) ? got.keys : []).map((k) => k.name);
+    const rec = await S.getMany(kv, keys);
+    own = keys.map((k) => rec.get(k)).filter(Boolean);
+  } catch (e) { /* the rest is shown */ }
+  return R.recentLog(own.concat(log));
+}
 
 async function appendAuditKv(kv, stats, actor, action, target, detail) {
+  const now = Date.now();
   const entry = {
     id: randomToken(8),
-    ts: new Date().toISOString(),
+    ts: new Date(now).toISOString(),
     actor_id: actor ? actor.id : 'system',
     actor_handle: actor ? actor.handle : 'system',
     action: String(action || ''),
     target: String(target || ''),
     detail: String(detail || '').slice(0, 160),
   };
-  const log = await loadAudit(kv, stats);
-  log.unshift(entry);
-  if (log.length > MAX_AUDIT_ENTRIES) log.length = MAX_AUDIT_ENTRIES;
-  if (kv && typeof kv.put === 'function') await kv.put('audit:v1', JSON.stringify(log));
+  if (!kv || typeof kv.put !== 'function') return entry;
+  if (R.isDecision(entry)) {
+    await kv.put('aud:' + String(1e13 - now).padStart(13, '0') + ':' + entry.id, JSON.stringify(entry), { expirationTtl: DECISION_TTL_SEC });
+  } else {
+    await kv.put('audit:v1', JSON.stringify(R.trimLog([entry].concat(await loadAudit(kv, stats)))));
+  }
   return entry;
 }
 
@@ -1892,15 +1909,15 @@ async function handleAuthCallback(request, env, url) {
     created_at: existing ? existing.created_at : nowIso,
     last_login_at: nowIso,
   };
-  await kv.put('user:' + id, JSON.stringify(user));
-  const userIds = (await kv.get('users:ids', 'json')) || [];
-  if (!userIds.includes(id)) {
-    userIds.push(id);
-    await kv.put('users:ids', JSON.stringify(userIds));
-  }
-
   if (user.banned) {
     return jsonResp(403, { ok: false, error: 'account is banned' }, request, env);
+  }
+  // the account is written when something about it changed, and on the first sign-in of a day
+  const same = existing && ['handle', 'display_name', 'email', 'email_verified', 'boot_admin', 'avatar', 'role', 'banned'].every((k) => existing[k] === user[k]);
+  if (!same || String(existing.last_login_at || '').slice(0, 10) !== nowIso.slice(0, 10)) await kv.put('user:' + id, JSON.stringify(user));
+  if (!existing) {
+    const userIds = (await kv.get('users:ids', 'json')) || [];
+    if (!userIds.includes(id)) await kv.put('users:ids', JSON.stringify(userIds.concat([id])));
   }
 
   const sid = randomToken(32);
@@ -1908,12 +1925,6 @@ async function handleAuthCallback(request, env, url) {
   const exp = nowSec + SESSION_TTL_SEC;
   const sess = { sid, user_id: user.id, csrf_token: csrfToken, created_at: nowIso, iat_ms: Date.now(), exp };
   await kv.put('sess:' + sid, JSON.stringify(sess), { expirationTtl: SESSION_TTL_SEC + 10 });
-  const uSids = (await kv.get('user_sessions:' + user.id, 'json')) || [];
-  uSids.push(sid);
-  await kv.put('user_sessions:' + user.id, JSON.stringify(uSids.slice(-20)), { expirationTtl: SESSION_TTL_SEC + 10 });
-
-  const stats = await loadStats(kv);
-  await appendAuditKv(kv, stats, user, 'auth.login', user.id, 'provider=' + user.provider);
 
   const signedSess = await signToken(env, 'ember-sess-v1:', sid, exp);
   const setCookies = [
@@ -2325,7 +2336,7 @@ async function handleAdminRoute(request, env, url) {
         rate_limit_rejections: stats.rate_limit_rejections || 0,
         runtime_versions: Object.assign({}, stats.runtime_versions || {}),
         top_carts: topCarts,
-        recent_audit: (await loadAudit(kv, stats)).slice(0, 50),
+        recent_audit: await loadRecentAudit(kv, stats),
         providers: getConfiguredProviders(env, url.hostname),
         review_policy: {
           approval_queue: revPolicy.approval_queue,
@@ -2547,12 +2558,7 @@ async function handleAdminRoute(request, env, url) {
     if (body.banned !== undefined) {
       await kv.put('ban:' + target.id, JSON.stringify({ banned: body.banned, at: now, revoked_at: body.banned ? now : ((ban && ban.revoked_at) || 0) }));
       target.banned = body.banned;
-      if (body.banned) {
-        target.sessions_revoked_at = now;
-        const sids = (await kv.get('user_sessions:' + target.id, 'json')) || [];
-        for (const sid of sids) await kvDelete(kv, 'sess:' + sid);
-        await kvDelete(kv, 'user_sessions:' + target.id);
-      }
+      if (body.banned) target.sessions_revoked_at = now;     // every session from before is over (authenticateRequest)
       changes.push('banned=' + String(body.banned));
     }
     if (!changes.length) return jsonResp(400, { ok: false, error: 'no valid fields to update' }, request, env);
@@ -2714,8 +2720,6 @@ export async function onRequest(context) {
       }
       if (kv) {
         await kvDelete(kv, 'sess:' + auth.session.sid);
-        const stats = await loadStats(kv);
-        await appendAuditKv(kv, stats, auth.user, 'auth.logout', auth.user.id, '');
       }
     }
     const secure = isSecureRequest(request);

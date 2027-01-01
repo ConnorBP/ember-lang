@@ -6,11 +6,10 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { originMayPost } = require('./rules.cjs');
+const { originMayPost, trimLog } = require('./rules.cjs');
 
 const SESSION_TTL_SEC = 7 * 24 * 3600; // 7 days
 const OAUTH_STATE_TTL_SEC = 600;       // 10 minutes
-const MAX_AUDIT_ENTRIES = 100;
 const SESSION_COOKIE = 'ember_session';
 const CSRF_COOKIE = 'ember_csrf';
 const OAUTH_COOKIE = 'ember_oauth_state';
@@ -325,10 +324,7 @@ function createAuthAdmin(opts) {
       target: String(target || ''),
       detail: String(detail || '').slice(0, 160),
     };
-    state.stats.audit_log.unshift(entry);
-    if (state.stats.audit_log.length > MAX_AUDIT_ENTRIES) {
-      state.stats.audit_log.length = MAX_AUDIT_ENTRIES;
-    }
+    state.stats.audit_log = trimLog([entry].concat(state.stats.audit_log));
     saveState();
     return entry;
   }
@@ -782,7 +778,6 @@ function createAuthAdmin(opts) {
     }
 
     const sessOut = createSessionForUser(user, secure);
-    appendAudit(user, 'auth.login', user.id, 'provider=' + user.provider);
 
     const retCheck = validateReturnTo(tx.return_to);
     const redirectTo = retCheck.ok ? retCheck.path : '/';

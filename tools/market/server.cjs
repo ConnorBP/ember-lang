@@ -736,7 +736,7 @@ function createMarketServer(opts) {
           rate_limit_rejections: aa.state.stats.rate_limit_rejections || 0,
           runtime_versions: Object.assign({}, aa.state.stats.runtime_versions || {}),
           top_carts: topCarts,
-          recent_audit: (aa.state.stats.audit_log || []).slice(0, 50),
+          recent_audit: R.recentLog(aa.state.stats.audit_log || []),
           providers: aa.getConfiguredProviders(req),
           review_policy: {
             approval_queue: approvalQueueEnabled,
@@ -1069,7 +1069,6 @@ function createMarketServer(opts) {
           return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
         }
         aa.revokeSession(auth.session.sid);
-        aa.appendAudit(auth.user, 'auth.logout', auth.user.id, '');
       }
       return sendJson(req, res, 200, { ok: true }, {
         'Set-Cookie': aa.clearSessionCookies(aa.isSecureRequest(req)),
