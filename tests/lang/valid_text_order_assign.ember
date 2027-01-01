@@ -1,0 +1,18 @@
+// expect: 0
+// The left side of a comparison of texts keeps the value it had when it was worked out, also when the right side sets the same variable.
+global g: u8[] = "b";
+struct Name { t: u8[]; n: i64; }
+fn set_g(v: u8[]) -> u8[] { g = "a"; return v; }
+fn order(p: u8[], q: u8[]) -> i64 { let mut a = p; return (a > (a = q)) ? 1 : 0; }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    let mut t: u8[] = "b";
+    if (!(t > (t = "a"))) { bad += 1; }
+    if (t != "a") { bad += 2; }
+    t = "b"; if (t == (t = "a")) { bad += 4; }
+    if (!(g > set_g("ab"))) { bad += 8; }
+    if (order("x", "c") != 1 || order("c", "x") != 0) { bad += 16; }
+    let mut s: Name = Name { t: "m", n: 0 };
+    if (!(s.t > (s.t = "k")) || s.t != "k") { bad += 32; }
+    return bad;
+}

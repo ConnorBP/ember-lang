@@ -1638,6 +1638,7 @@ struct Checker {
     // and for integer exhaustiveness), `covered` the single values (enum / bool exhaustiveness).
     struct PatCover {   // kept sorted and merged, so that a switch of 40,000 cases does not look at all earlier ones for each (it took 8 s)
         std::map<int64_t, int64_t> iv;   // first -> last, no two touch
+        std::unordered_set<int64_t> guarded;   // single values whose arm has a condition: not handled, but named in the message
         bool has(int64_t lo, int64_t hi) const {
             auto it = iv.upper_bound(lo);
             return it != iv.begin() && (--it)->second >= hi;
@@ -1735,7 +1736,7 @@ struct Checker {
             if (!guarded) {
                 cover.add(a, b);
                 if (!hi) covered.push_back(a);
-            }
+            } else if (!hi) cover.guarded.insert(a);
         };
         one(first, first_hi);
         for (auto& a : alts) one(a.lo, a.hi);
@@ -1791,7 +1792,7 @@ struct Checker {
             bool zero = false;
             for (auto& e : prog->enums) {
                 if (e.name != subj_ty->enum_name) continue;
-                for (auto& v : e.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) add(v.name); }
+                for (auto& v : e.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) add(cover.guarded.count(v.resolved) ? v.name + " (its arm has a condition)" : v.name); }
                 break;
             }
             if (!missing.empty())
@@ -1853,16 +1854,28 @@ struct Checker {
 
     // Returns the scope-stack record itself (type, constness, provenance), or
     // nullptr if `n` isn't a local/param.
-    Var* lookup_local_var(const std::string& n) {
-        for (int i = int(scopes.size())-1; i >= 0; --i)
-            for (auto& v : scopes[i]) if (v.name == n) return &v;
-        return nullptr;
+    // The place of a name in the scope of that depth, or -1. A scope with many names gets an index (a function with 50,000 variables took 6 s to look
+    // through them); names are only ever added to a scope, and push_scope empties the index of its depth.
+    struct BigScope { std::unordered_map<std::string, uint32_t> at; size_t done = 0; };
+    mutable std::vector<BigScope> big_scopes;
+    int find_in_scope(size_t depth, const std::string& n) const {
+        const auto& sc = scopes[depth];
+        if (sc.size() <= 64) {
+            for (size_t i = 0; i < sc.size(); ++i) if (sc[i].name == n) return int(i);
+            return -1;
+        }
+        if (big_scopes.size() <= depth) big_scopes.resize(depth + 1);
+        BigScope& b = big_scopes[depth];
+        for (; b.done < sc.size(); ++b.done) b.at.emplace(sc[b.done].name, uint32_t(b.done));
+        const auto it = b.at.find(n);
+        return it == b.at.end() ? -1 : int(it->second);
     }
     const Var* lookup_local_var(const std::string& n) const {
-        for (int i = int(scopes.size())-1; i >= 0; --i)
-            for (const auto& v : scopes[i]) if (v.name == n) return &v;
+        for (size_t i = scopes.size(); i-- > 0;)
+            if (const int at = find_in_scope(i, n); at >= 0) return &scopes[i][size_t(at)];
         return nullptr;
     }
+    Var* lookup_local_var(const std::string& n) { return const_cast<Var*>(static_cast<const Checker*>(this)->lookup_local_var(n)); }
 
     // GA-DIAG-03: the names an author could have meant, for "did you mean". All searches of one compile share one allowance (suggest.hpp).
     ember::NameSearch name_search;
@@ -3572,7 +3585,10 @@ struct Checker {
     void tc_resolve_slot(ExprPtr& slot);
     void resolve_tc_calls();
 
-    void push_scope() { scopes.emplace_back(); }
+    void push_scope() {
+        scopes.emplace_back();
+        if (big_scopes.size() >= scopes.size()) big_scopes[scopes.size() - 1] = BigScope{};
+    }
     void pop_scope()  { scopes.pop_back(); }
     void declare(const std::string& n, const Type* t, bool is_const,
                  bool local_array_view = false, Loc loc = {0, 0},
@@ -3581,11 +3597,9 @@ struct Checker {
                  LetStmt* decl_let = nullptr,
                  Param* decl_param = nullptr) {
         if (scopes.empty()) return;
-        for (const auto& v : scopes.back()) {
-            if (v.name == n) {
-                sema_err("redeclaration of '" + n + "' in the same scope", loc.line, loc.col);
-                return;
-            }
+        if (find_in_scope(scopes.size() - 1, n) >= 0) {
+            sema_err("redeclaration of '" + n + "' in the same scope", loc.line, loc.col);
+            return;
         }
         // F7 (loop/defer order): a local that may hold a stack view anywhere
         // in this fn is tainted from its declaration (compute_preseed_taint).

@@ -449,6 +449,27 @@ static void test_exponent_literals() {
           np.toks[1].kind == Tk::Ident && np.toks[1].text == "e", "1.5e+ leaves the `e` unconsumed");
 }
 
+// A scope with more names than one looks through one by one (64) keeps the rules: the inner name hides the outer one, a name of a scope that
+// ended is gone, a second declaration is refused.
+static void test_many_locals() {
+    auto errors_of = [](const std::string& src) {
+        auto lr = tokenize(src, "<locals>");
+        auto pr = parse(std::move(lr.toks));
+        auto slots = assign_script_slots(pr.program);
+        std::unordered_map<std::string, NativeSig> natives;
+        auto layouts = build_struct_layouts(pr.program);
+        return sema(pr.program, natives, slots, 0, nullptr, &layouts).errors;
+    };
+    auto many = [](const char* type, int from, int to) { std::string s; for (int i = from; i < to; ++i) s += "  let v" + std::to_string(i) + ": " + type + " = 1" + (type[0] == 'f' ? ".0" : "") + ";\n"; return s; };
+    // the inner block declares the same names with another type: each use has to find the right one
+    const std::string uses = "  { " + many("f64", 0, 200) + " let a: f64 = v3 + v199; }\n  { " + many("f64", 100, 300) + " let a: f64 = v100 + v299; let b: i64 = v99; }\n  let c: i64 = v3 + v199;\n";
+    check(errors_of("fn main() {\n" + many("i64", 0, 200) + uses + "}\n").empty(), "200 names hidden by 200 names of inner blocks");
+    const auto gone = errors_of("fn main() {\n  { " + many("i64", 0, 200) + "}\n  { " + many("i64", 200, 400) + "  let a: i64 = v7; }\n}\n");
+    check(gone.size() == 1 && gone[0].msg.find("v7") != std::string::npos, "a name of a block that ended is unknown in the next one");
+    const auto twice = errors_of("fn main() {\n" + many("i64", 0, 200) + "  let v5: i64 = 2;\n  let v200: i64 = 2;\n  let v200: i64 = 2;\n}\n");
+    check(twice.size() == 2 && twice[0].msg == "redeclaration of 'v5' in the same scope" && twice[1].msg == "redeclaration of 'v200' in the same scope", "a second declaration among 200");
+}
+
 // "Did you mean" has a bound: an author's mistakes all get their hint, a source of thousands of unknown names does not keep the compiler busy for
 // seconds. The bound is counted work, so nothing here looks at a clock.
 static void test_name_hints() {
@@ -492,6 +513,7 @@ int main(int argc, char** argv) {
     test_float_locale();
     test_exponent_literals();
     test_name_hints();
+    test_many_locals();
     std::printf("%s\n", g_fail ? "SOME TESTS FAILED" : "ALL PASS");
     return g_fail;
 }
