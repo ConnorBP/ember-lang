@@ -4217,3 +4217,8 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## Audit of the open boxes, 2027-01 (`docs/todo-audit`)
+
+Every open box of `TODO.md` was looked at again on 2027-01-01 against the code, the history and the CI runs of master. 29 were ticked with their evidence, 521 stay open, ten "not pushed" headings name their pull request. What is open is in `docs/planning/plan_OPEN_2027-01.md`: the twenty most worthwhile, then twelve groups with what each gives the user, its size, what it needs (the owner's device, ears or a decision, or nothing) and which lanes can run at the same time; at the end one list for the owner, shortest first. New open items: the nightly `fuzz-arm64` finding and Firefox in the `window` CI job.
+- [ ] Reduce and fix the `fuzz-arm64` nightly finding (seed 28000113) and add Firefox to the `window` job.

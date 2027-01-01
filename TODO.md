@@ -2121,3 +2121,9 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## Audit of the open boxes (2027-01-01, `docs/todo-audit`)
+
+- [x] 550 open boxes were checked against the code, the history and the CI runs of master: 29 ticked with their evidence (23 done, 3 doubles, 3 done in the guide or on the handheld), 521 stay open; ten headings that said "not pushed" now name the pull request. The plan of what is open, by group, with sizes, needs and the list for the owner: `docs/planning/plan_OPEN_2027-01.md`.
+- [ ] The nightly differential fuzz job `fuzz-arm64` (`.github/workflows/fuzz-nightly.yml`) has been red since 2026-12-30: "FOUND backend:interp~a64-interp:ghash seed 28000113", the interpreter and the arm64 interpreter give different global hashes for one generated program (the artifact `fuzz-arm64-found` holds it). Reduce the program, find out which side is wrong, fix it, and keep the program as a test with a control. The other two jobs of the nightly (`fuzz-x64`, `fuzz-window-compiled`) are green.
+- [ ] Put `window/tests/browser/firefox.mjs` into the CI job `window` now that the job has run on a runner (it was a by-hand check; line 2024).
