@@ -639,10 +639,11 @@ are the run itself in code that V8 has not yet optimised.
 
 ### 15.3 A second pair of eyes (2026-12-31)
 
-What was attacked: random sequences of starts, steps, pictures, traps, destroyed runs, replays, sources that do not compile, other limits and compiled runs over 33 sources (near the bounds of number and size; two that
-differ in one letter; two whose SHA-256 begins with the same four bytes), each run compared after every step with the same run in a process or an instance that had read nothing: 370,000 operations natively, 110,000 of them
-under the sanitizers, and 170,000 through the module; with the memory given back in the middle of anything, and with nearly none. Every single limit of seven small games, 5,186 settings each, the first, second and a
-later run. 1.5 million damaged logs against a reader written for it. The kept sources stay: nothing was found that one run leaves for the next. What was found lies where the memory ends:
+What was attacked: random sequences of starts, steps, pictures, traps, destroyed runs, replays, sources that do not compile, other limits and compiled runs over 32 sources (near the bounds of number and size; two that
+differ in one letter; two whose SHA-256 begins with the same four bytes), each run compared after every step with the same run in a process or an instance that had read nothing: 360,000 operations natively, 120,000 of them
+under the sanitizers, and 160,000 through the module; with the memory given back in the middle of anything, and with nearly none. Every single limit of seven small games, 5,186 settings each, the first, second and a
+later run. 2 million damaged logs against a reader written for it. 10,000 checks
+one after another in one isolate: as fast at the end as at the beginning, 16 MiB all the time. The kept sources stay: nothing was found that one run leaves for the next. What was found lies where the memory ends:
 
 | Fault | How it showed | Repair |
 |---|---|---|
