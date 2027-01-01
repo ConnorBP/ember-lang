@@ -112,7 +112,7 @@ fn wk_visit(e: i64) {          // one step on its way, as st_visit
     if (s == 1 && safe) { wk_s[e] = 2; }
     if (wk_s[e] == 2 && wk_apply(e)) { wk_s[e] = 3; wk_q[e] = g_play_t; }
 }
-fn wk_turn(t: i64) { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0) { if (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT) { wk_visit(wk_i); } } }          // the next one (what was changed, near you, waits for the next save)
+fn wk_turn() { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0) { if (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT) { wk_visit(wk_i); } } }          // the next one (what was changed, near you, waits for the next save)
 fn wk_before_save() { for (let mut e = 0; e < WK_N; e += 1) { if (wk_s[e] == 6 && wk_k[e] != 0) { wk_s[e] = 5; wk_q[e] = 0; } } }
 fn wk_after_save(n: i64) {
     for (let mut e = 0; e < WK_N; e += 1) {
@@ -289,7 +289,7 @@ fn be_gone(x: i64, y: i64, z: i64) { let t = st_at(K_SPOUT, x, y, z); if (t != 0
 fn be_spouted(x: i64, y: i64, z: i64) -> bool { for (let mut d = 0; d < 4; d += 1) { if (vox_get(x + sdx(d), y, z + sdz(d)) == B_SPOUT) { return true; } } return vox_get(x, y - 1, z) == B_SPOUT; }          // (its work is the spout's, not handed to you)
 
 // ---- kilns ----
-fn be_baked(x: i64, y: i64, z: i64) -> i64 {          // up to five of what a kiln has finished
+fn be_baked(x: i64, y: i64, z: i64) -> i64 {          // what a kiln has finished, as much as a spout pours
     let mut f = st_find(ST_F, ST_N, x, y, z) - ST_F;
     if (f < 0) {
         let t = st_at(K_LIT, x, y, z); let c = t != 0 ? thing_get(t, 6) : 0;
@@ -318,7 +318,7 @@ fn be_stoke(e: i64) {          // the kiln uses it: it burns on, and begins the 
     if (v >= 0 && v != B_KILN && v != B_KILN_LIT) { be_spill(e); return; }
     if (v != B_KILN_LIT) { return; }
     let f = f_find(x, y, z); if (f < 0) { return; }
-    for (let mut k = 0; k < 16 && g_f_t[f] - g_time < 900; k += 1) { let id = (wk_w[e * 4 + (k >> 2)] >> ((k & 3) * 16)) & 255; if (fuel_of(id) > 0) { cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); } }
+    for (let mut k = 0; k < 16 && g_f_t[f] - g_time < 900; k += 1) { let id = cs_at(e, k) & 255; if (fuel_of(id) > 0) { cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); } }
     for (let mut r = 0; r < NREC && g_f_a[f] == 0; r += 1) {
         if (rec(r, 2) != 3 || cs_count(e, rec(r, 3)) < rec(r, 4) || (rec(r, 5) != 0 && cs_count(e, rec(r, 5)) < rec(r, 6))) { continue; }
         cs_use(e, rec(r, 3), rec(r, 4)); if (rec(r, 5) != 0) { cs_use(e, rec(r, 5), rec(r, 6)); }
@@ -392,23 +392,26 @@ fn be_grab(i: i64, v: i64) -> bool {          // into the satchel: true when all
     if (left < n) { gd_left(i, v, left); sfx_pickup(); hint_found(v & 255); }
     return left == 0;
 }
-// slats that click, two blocks a second at another pitch, from the nearest belt within four blocks
+// slats that click, every second one lower, from the nearest belt within four blocks; quietly
 fn be_hear() {
     let x = g_px >> 8; let y = (g_py >> 8) - 1; let z = g_pz >> 8; be_ear = 99;
     for (let mut dx = 0 - 4; dx <= 4; dx += 1) { for (let mut dz = 0 - 4; dz <= 4; dz += 1) { if (is_belt(vox_get(x + dx, y, z + dz)) || is_belt(vox_get(x + dx, y + 1, z + dz))) { be_ear = min(be_ear, max(abs(dx), abs(dz))); } } }
 }
 fn be_tick() {
     let t = g_play_t; if (be_lt > 0) { be_lt -= 1; }
-    if ((t & 31) == 5) { be_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (h == B_BELT) { hint_show(H_BELT); } else if (h == B_SPOUT) { hint_show(H_SPOUT); } }
-    if (t % 48 == 9) { be_hear(); }
-    if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
-    if (wk_n == 0 && sp_n == 0) { dr_n = 0; return; }
-    wk_turn(t); if ((t & 1) != 0) { wk_turn(t); wk_turn(t); }
+    if ((t & 3) == 1) { be_seldom(t); }
+    if (wk_n == 0 && sp_n == 0) { return; }
+    wk_turn(); if ((t & 1) != 0) { wk_turn(); wk_turn(); }
     let mut i = gd_w[t & 63] - 1; gd_w[t & 63] = 0;
     while (i >= 0) { let n = gd_n[i] - 1; gd_n[i] = 0 - 1; gd_step(i); i = n; }
     for (let mut k = t % BE_POUR; k < sp_n; k += BE_POUR) { sp_step(k); }
-    if (t % 20 == 2) { be_near(); }
-    if (t % BE_GO == 3) { be_bundles(); }
+}
+fn be_seldom(t: i64) {          // every fourth tick
+    if ((t & 31) == 5) { be_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (h == B_BELT) { hint_show(H_BELT); } else if (h == B_SPOUT) { hint_show(H_SPOUT); } }
+    if (t % 48 == 9) { be_hear(); }
+    if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
+    if (t % 20 == 1) { be_near(); }
+    if (t % BE_GO == 13) { be_bundles(); }
 }
 
 // ---- laying: a belt in the hand goes into the ground one points at, and runs the way one looks. As long as the button stays down the line goes on toward what one points at: walking, or standing and looking farther ----

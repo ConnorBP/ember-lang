@@ -299,7 +299,7 @@ async function borderSection() {
   section('border');
   const over = async (src, faults, every) => {
     const g = await S.fresh(src), { s, host, bz } = g, x = 512; await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz - 6); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz - 6);
-    await crate(s, x - 8, bz + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await spout(s, x - 7, bz + 2); await belt(s, x - 6, bz + 2, 1, 12); await crate(s, x + 6, bz + 2); await S.settle(s); const wantIt = await countHere(s), pics = S.film(host); faults(host);
+    await crate(s, x - 8, bz + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await belt(s, x - 6, bz + 2, 1, 12); await crate(s, x + 6, bz + 2); await S.settle(s); const wantIt = await countHere(s), pics = S.film(host); faults(host); await spout(s, x - 7, bz + 2);          // (the line begins now: until the first block that says so is safe the land may not know)
     const step = async (n) => { await cmd(s, 17); await run(s, n, 0); }; await step(60); await step(60);
     // the crate at the end is opened and shut, some of it taken, a heap let go of over the belt, goods taken off it, a belt dug away and laid again
     await cmd(s, 601, x + 6, F1, bz + 2); await cmd(s, 602, 0, 0); await step(40); await cmd(s, 603); await step(50); await stand(s, x - 2, bz + 1); const inv = (await cmd(s, 606)).slice(0, 48), sl = [...Array(24).keys()].find((i) => inv[2 * i + 1] > 0 && inv[2 * i] === K.I_BRONZE); if (sl !== undefined) { await stand(s, x - 3, bz + 1, 0); await cmd(s, 705, sl); } await step(70);
@@ -314,15 +314,16 @@ async function borderSection() {
     return { bad, n, want: show(wantIt, IDS) };
   };
   const plans = [['every write works', () => {}], ['the second write of the land fails', S.nth(1)], ['the third and the fifth fail', S.nth(2, 4)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(1, 4)(h); }]]; let moments = 0;
-  for (const [name, f] of QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 4 : 1); moments += q.n; check(q.bad.length === 0, name + ': a line over the border of two files, the battery dies at ' + q.n + ' moments, and every time everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
+  for (const [name, f] of process.env.BELTS_WRONG ? [] : QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 4 : 1); moments += q.n; check(q.bad.length === 0, name + ': a line over the border of two files, the battery dies at ' + q.n + ' moments, and every time everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
   console.log('   ' + moments + ' moments at which the battery died');
   const wrong = [
-    ['an entry that goes into the land before its block is safe', 'if (s == 1 && safe) { wk_s[e] = 2; }', 'if (s < 2) { wk_s[e] = 2; }', S.refused(1, 4), '(wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT)', 'true'],
+    ['an entry that goes into the land before its block is safe', 'if (s == 1 && safe) { wk_s[e] = 2; }', 'if (s < 2) { wk_s[e] = 2; }', S.refused(0, 5), '(wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT)', '(true)'],
     ['an entry that leaves the block although the file of its land was not written', 'if (s == 3 && vox_unsaved(wk_x[e], wk_z[e]) <= g_play_t - wk_q[e])', 'if (s == 3)', S.stretch(0, 12)],
     ['a block that forgets what is on the belts', '        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5) { continue; }', '        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5 || wk_k[e] == K_GOODS) { continue; }', () => {}],
     ['a crate that is opened while the belts go on with their own copy', '    st_s[u] = wk_s[e]; st_q[u] = wk_q[e]; wk_free(e);', '    st_s[u] = wk_s[e]; st_q[u] = wk_q[e];', () => {}],
   ];
-  for (const [name, a, b, f, a2, b2] of wrong) { const src = mutate(CART, a, b), q = await over(a2 ? mutate(src, a2, b2) : src, f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
+  // (BELTS_WRONG=n: that control alone)
+  for (const [name, a, b, f, a2, b2] of process.env.BELTS_WRONG ? [wrong[+process.env.BELTS_WRONG]] : wrong) { const src = mutate(CART, a, b), q = await over(a2 ? mutate(src, a2, b2) : src, f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
 }
 
 // ================================================================ older programs

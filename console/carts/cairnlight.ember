@@ -17691,7 +17691,7 @@ fn wk_visit(e: i64) {
     if (s == 1 && safe) { wk_s[e] = 2; }
     if (wk_s[e] == 2 && wk_apply(e)) { wk_s[e] = 3; wk_q[e] = g_play_t; }
 }
-fn wk_turn(t: i64) { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0) { if (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT) { wk_visit(wk_i); } } }
+fn wk_turn() { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0) { if (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT) { wk_visit(wk_i); } } }
 fn wk_before_save() { for (let mut e = 0; e < WK_N; e += 1) { if (wk_s[e] == 6 && wk_k[e] != 0) { wk_s[e] = 5; wk_q[e] = 0; } } }
 fn wk_after_save(n: i64) {
     for (let mut e = 0; e < WK_N; e += 1) {
@@ -17897,7 +17897,7 @@ fn be_stoke(e: i64) {
     if (v >= 0 && v != B_KILN && v != B_KILN_LIT) { be_spill(e); return; }
     if (v != B_KILN_LIT) { return; }
     let f = f_find(x, y, z); if (f < 0) { return; }
-    for (let mut k = 0; k < 16 && g_f_t[f] - g_time < 900; k += 1) { let id = (wk_w[e * 4 + (k >> 2)] >> ((k & 3) * 16)) & 255; if (fuel_of(id) > 0) { cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); } }
+    for (let mut k = 0; k < 16 && g_f_t[f] - g_time < 900; k += 1) { let id = cs_at(e, k) & 255; if (fuel_of(id) > 0) { cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); } }
     for (let mut r = 0; r < NREC && g_f_a[f] == 0; r += 1) {
         if (rec(r, 2) != 3 || cs_count(e, rec(r, 3)) < rec(r, 4) || (rec(r, 5) != 0 && cs_count(e, rec(r, 5)) < rec(r, 6))) { continue; }
         cs_use(e, rec(r, 3), rec(r, 4)); if (rec(r, 5) != 0) { cs_use(e, rec(r, 5), rec(r, 6)); }
@@ -17978,16 +17978,19 @@ fn be_hear() {
 }
 fn be_tick() {
     let t = g_play_t; if (be_lt > 0) { be_lt -= 1; }
-    if ((t & 31) == 5) { be_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (h == B_BELT) { hint_show(H_BELT); } else if (h == B_SPOUT) { hint_show(H_SPOUT); } }
-    if (t % 48 == 9) { be_hear(); }
-    if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
-    if (wk_n == 0 && sp_n == 0) { dr_n = 0; return; }
-    wk_turn(t); if ((t & 1) != 0) { wk_turn(t); wk_turn(t); }
+    if ((t & 3) == 1) { be_seldom(t); }
+    if (wk_n == 0 && sp_n == 0) { return; }
+    wk_turn(); if ((t & 1) != 0) { wk_turn(); wk_turn(); }
     let mut i = gd_w[t & 63] - 1; gd_w[t & 63] = 0;
     while (i >= 0) { let n = gd_n[i] - 1; gd_n[i] = 0 - 1; gd_step(i); i = n; }
     for (let mut k = t % BE_POUR; k < sp_n; k += BE_POUR) { sp_step(k); }
-    if (t % 20 == 2) { be_near(); }
-    if (t % BE_GO == 3) { be_bundles(); }
+}
+fn be_seldom(t: i64) {
+    if ((t & 31) == 5) { be_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (h == B_BELT) { hint_show(H_BELT); } else if (h == B_SPOUT) { hint_show(H_SPOUT); } }
+    if (t % 48 == 9) { be_hear(); }
+    if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
+    if (t % 20 == 1) { be_near(); }
+    if (t % BE_GO == 13) { be_bundles(); }
 }
 
 
