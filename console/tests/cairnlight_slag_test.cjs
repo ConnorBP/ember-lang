@@ -98,7 +98,7 @@ const trace = async (b, B, w) => { if (!process.env.DBG) return; const o = await
 // ---- the answers. Each gets a bot that stands some ten blocks from the tower's foot with the things it needs, and plays until the fire burns. What it used up is priced in seconds of work (PRICE) ----
 const S = 60;
 // what a thing costs to get, in seconds, from the tables of the game (ticks by hand or with a slate tool, the recipes) and the way to it
-const PRICE = { [K.B_LOAM]: 0.7, [K.B_SLATE]: 1.5, [K.B_SLATEBRICK]: 3, [K.B_KEG]: 25, [K.B_STONE]: 0 };
+const PRICE = { [K.B_LOAM]: 0.7, [K.B_SLATE]: 1.5, [K.B_SLATEBRICK]: 3 };          // (kegs: MORE; the emberstone is the same flame in every answer)
 const START = { [K.LL_CINDER]: [5, -3], [K.LL_KETTLE]: [-9, -8], [K.LL_SANDS]: [-10, -14] };
 async function begin(b, B, list, o) {
   const [dx, dz] = START[B.kind]; await b.cmd(3, (o && o.hour) || 6000);
@@ -154,7 +154,8 @@ const ANSWERS = {
       await b.select(K.I_BUCKET); await rim(b, B, 3, -0.3); if ((await look(b, B)).bucket !== K.B_SLAG) return 'no slag in the bucket';
       if (!(await onRim(b, B))) return 'over the rim'; await b.select(K.I_BUCKET);
       for (let k = 0; k < 3 && !(await lit(b, B)); k++) await rim(b, B, -0.1, 0);
-      return (await lit(b, B)) ? '' : 'not lit: ' + JSON.stringify(await look(b, B));
+      const o = await look(b, B); await b.idle(60); const g = await b.cmd(146, B.mx, B.mz); if (o.lit === 1 && g[4] !== 0) return 'the gift stands in the slag'; b.note = 'the gift waits';
+      return o.lit === 1 ? '' : 'not lit: ' + JSON.stringify(o);
     },
     async keg(b, B) {            // a keg into the bowl itself: the slag that runs in lights it; back to the pillar, and over the rim again
       await begin(b, B, [[K.B_LOAM, 40], [K.B_KEG, 1], [K.B_STONE, 1]], {});
@@ -190,7 +191,7 @@ const ANSWERS = {
       if (!ways.length) return 'no lower land'; ways.sort((p, q) => p.w.length - q.w.length); const { w, dx, dz, r } = ways[0];
       if ((await near(b, X + dx * (r + 1), B.z + dz * (r + 1), 1)) !== 'ok') return 'the slope: ' + b.why;
       for (const c of w.reverse()) if (!(await reachDig(b, c))) return 'dig ' + c;
-      if (!(await until(b, B, (o) => o.vent === 0, 1800))) return 'the pool stands'; b.tiles.clear();
+      if (!(await until(b, B, (o) => o.vent === 0, 1800))) { return 'the pool stands'; } b.tiles.clear();
       const u = await stairTo(b, B, 11); if (u) return u;
       await use(b, B.x + 0.5, B.y, B.z + 0.5); b.note = w.length + ' dug'; return (await lit(b, B)) ? '' : 'not lit: ' + JSON.stringify(await look(b, B));
     },
@@ -227,8 +228,8 @@ async function hew(b, c, max, sure) {     // the button that digs, held on one b
   const s = await b.state(), dx = c[0] + 0.5 - s.px / 256, dz = c[2] + 0.5 - s.pz / 256, dy = c[1] + 0.6 - s.py / 256 - 1.5; b.holdMask = 0;
   if (!(await b.look(yawOf(dx, dz), Math.max(-15800, Math.round((Math.atan2(dy, Math.hypot(dx, dz)) / (2 * Math.PI)) * 65536)), sure ? bit(BTN.R2) : 0))) return false; const n = b.st.mined;
   if (sure) { const h = await b.state(bit(BTN.R2)); if (h.mined !== n) return true; if (!h.hit || h.hx !== c[0] || h.hy !== c[1] || h.hz !== c[2]) { const h2 = await b.state(bit(BTN.R2)); if (!h2.hit || h2.hx !== c[0] || h2.hy !== c[1] || h2.hz !== c[2]) return h2.mined !== n; } }
-  for (let k = 0; k < max; k++) { await b.raw(bit(BTN.R2)); if (b.st.mined !== n) return true; }
-  return (await get(b, ...c)) === 0;
+  for (let k = 0, m = n; k < max; k++) { await b.raw(bit(BTN.R2)); if (b.st.mined !== m) { if (sure) return true; m = b.st.mined; if ((await get(b, ...c)) === 0) return true; await b.lookAt(c[0] + 0.5, c[1] + 0.6, c[2] + 0.5); } }          // (a block before it may have been the first to go)
+  return [0, K.B_RUN].includes(await get(b, ...c));
 }
 async function onDune(b, B) {             // up the dune, a block where the head of the tower is two high, and into the bowl
   for (const [dx, dz] of DIRS) {
@@ -264,10 +265,10 @@ async function digOut(b, B, shut) {
   return o.lit === 1 ? '' : 'the sand wins: ' + JSON.stringify(o);
 }
 // The balance rule of the plan (4.4): over many places no answer costs less than half of the second best, and the cheapest is not always the same one. What a place and a day add to what the bot needed, in
-// seconds: the way to water when no river lies on the way one came (four borders in five are rivers), kegs in the satchel (the huts of every second march hold two) or not, hard stone at hand or still to be
-// made at a workstone, the hours until it is night.
+// seconds: water taken along from the last river (six in ten), or the way back to it; the gift that waits until the tower is cooled (two emberstones, eight clinker); kegs in the satchel (the huts of every second
+// march hold two) or still to be made; hard stone at hand or still to be made at a workstone; the hours until it is night.
 const MORE = {
-  [K.LL_CINDER]: { water: (p) => (p.river ? 3 : 60), slag: () => 0, keg: (p) => (p.kegs ? 5 : 60) },
+  [K.LL_CINDER]: { water: (p) => (p.water ? 3 : 60), slag: () => 25, keg: (p) => (p.kegs ? 5 : 60) },
   [K.LL_KETTLE]: { wait: () => 0, plug: (p) => (p.stone ? 0 : 25), drain: () => 0 },
   [K.LL_SANDS]: { shut: () => 0, keg: (p) => (p.kegs ? 5 : 60), night: (p) => Math.max(0, (p.hour < 27500 ? 27500 - p.hour : 0) / 60) },
 };
@@ -277,7 +278,7 @@ function balance(rows) {
     const names = Object.keys(MORE[kind]), sum = {}, won = {}; let n = 0; names.forEach((q) => { sum[q] = 0; won[q] = 0; });
     if (names.some((q) => !(rows[kind + q] || []).length)) continue;
     for (let s = 0; s < 200; s++) {          // two hundred arrivals: the played seconds of one of the seeds, and a place and an hour by a hash
-      const h = Math.imul(s + 7, 2654435761) >>> 0, p = { river: h % 5 !== 0, kegs: ((h >> 5) & 1) === 1, stone: ((h >> 7) & 1) === 1, hour: (h >> 9) % 43200 }; let best = '', bc = 1e9;
+      const h = Math.imul(s + 7, 2654435761) >>> 0, p = { water: h % 10 < 6, kegs: ((h >> 5) & 1) === 1, stone: ((h >> 7) & 1) === 1, hour: (h >> 9) % 43200 }; let best = '', bc = 1e9;
       for (const q of names) { const l = rows[kind + q], c = l[s % l.length], v = c.s + MORE[kind][q](p); sum[q] += v; if (v < bc) { bc = v; best = q; } }
       won[best]++; n++;
     }
@@ -470,6 +471,12 @@ async function uses() {
        if (b.st.wet) wet++;
     }
     check((b.st.pz >> 8) >= Z + 6 && wet === 0, 'over twelve blocks of water on a way of clinker, with one bucket of slag and nothing else: ' + n + ' times poured, ' + ((b.ticks - t) / 60).toFixed(0) + ' s' + ((b.st.pz >> 8) >= Z + 6 ? '' : ' (' + b.why + ')'));
+  }
+  {                                          // the gift of a tower that was lit with slag waits until the rim is cold
+    const gift = async (c) => { const B = (await towers(c, K.LL_CINDER, 1))[0]; await ground(c, B.x + 5, B.z - 3); const r = await offer(c, B, 'slag'); await c.idle(90); const e = await c.cmd(146, B.mx, B.mz); return { B, r, code: e[4], lit: e[0] }; };
+    const g = await gift(b), B = g.B, o = await look(b, B); await b.cmd(16, B.x + 1, B.y, B.z, K.B_WATER); await b.cmd(16, B.x - 1, B.y, B.z, K.B_WATER); await b.idle(500); const q = await b.cmd(146, B.mx, B.mz), p = await look(b, B);
+    check(g.r.lit && g.lit === 1 && g.code === 0 && o.m === K.FM_GIFT && q[4] !== 0 && p.cells === 0, 'a tower lit with slag has no gift at its foot (' + g.code + ', ' + o.cells + ' slag) until the rim is cooled (' + q[4] + ', ' + p.cells + ')');
+    if (want('controls')) control((await gift(await play(mutate(' || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }', ') { return false; }'), 61))).code !== 0, 'a gift that does not mind the slag');
   }
   {                                          // the order for black powder: eight ash, then the slag
     const B = (await towers(b, K.LL_CINDER, 1))[0]; await ground(b, B.x + 5, B.z - 3); await bag(b, [[K.I_BUCKET, 1]], {}); await b.cmd(615, 8); const r = await b.cmd(616, K.B_SLAG), p = await b.cmd(615, 3), q = await b.cmd(616, K.B_SLAG); void p;

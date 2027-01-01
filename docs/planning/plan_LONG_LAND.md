@@ -612,9 +612,14 @@ No list of tasks: each new thing lies on the way of somebody who follows smoke, 
 | the village | after a fire caught, when one leaves its tower: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
 | the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. A FLAME STAYS DRY IN IT.` |
 | the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
-| the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question comes in wave 3); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
+| the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question: 5.2b); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
 | the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |
 | the lights | from any tower by night | none: a village that is awake is a handful of sparks on the horizon |
+| slag at a bowl (wave 3) | as one enters the Cinderlands, where the last river is not far behind | `THE CINDERLANDS. A BOWL IN SLAG. / BRING A BUCKET: OF WATER, OR OF SLAG` |
+| the jet | forty blocks from a cold tower of the Kettles | `HOT WATER LEAPS OVER THIS BOWL. / SHELTER IN THE STAIR, THEN BE QUICK` |
+| the wind in the sand | when the first block is blown back into the stair | `THE WIND POURS SAND BACK IN. / SHUT THE GAPS IN THE RIM. NIGHTS REST` |
+| a bucket of slag | when it is filled for the first time | `SLAG: NO NIGHT CREATURE CROSSES IT / IT LIGHTS A BOWL, AND FEEDS A KILN` |
+| clinker | when slag sets within twelve blocks, or a block of it is picked up | `CLINKER: SLAG THAT MET WATER. / NO KEG, NO JET MOVES IT. A WAY ACROSS` |
 
 USE has one answer, in this order: a creature, an open door you look through, the boat (never when a bowl, a crate, the pot, the bell, a keg or a Wick is under the crosshair), a Wick, a keg, the fires and the pot, the block.
 

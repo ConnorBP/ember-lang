@@ -74,7 +74,7 @@ fn tick() {
     if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
     if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
     if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
-    if (op == 41) { for (let mut k: i64 = 1; k <= FM_POOL; k += 1) { let p41: i64 = k == 6 ? 3 : (k == 2 ? 120 : (k >= FM_SLAG ? 99 : 3)); tracen(fi_mw(k, p41, 1)); tracen(fi_mw(k, p41, 2)); } }
+    if (op == 41) { for (let mut k: i64 = 1; k <= FM_GIFT; k += 1) { let p41: i64 = k == 6 ? 3 : (k == 2 ? 120 : (k >= FM_SLAG ? 99 : 3)); tracen(fi_mw(k, p41, 1)); tracen(fi_mw(k, p41, 2)); } }
     if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 43) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } tracen(fi_look_i); tracen(fi_look_t); }
     if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
@@ -772,7 +772,7 @@ function testWidths(text) {
   foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const w = g.cmd(41);
   let worst = 0; for (const v of w) worst = Math.max(worst, v);
-  check(w.length === 60 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
+  check(w.length === 62 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
   let widest = 0, n = 0;
   for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000, 25018, 26040, 27030, 30000]) for (const ps of [0, 1, 2]) {
     const r = g.cmd(42, gc, ent, bg, ps); n++; widest = Math.max(widest, r[0], r[1]);

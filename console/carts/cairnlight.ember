@@ -18230,7 +18230,7 @@ fn sl_bowl(i: i64) -> i64 {
     if (sl_held() && fl_bucket == B_WATER && v == 0 && ft_k[i] == LL_CINDER && sl_cells(i) > 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
     if (!sl_first()) { return 0; }
     sl_hot = true;
-    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } }
+    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER) { fi_say(FM_GIFT); } }
     sl_hot = false;
     return 1;
 }
@@ -19379,7 +19379,7 @@ const FI_STEP: i64 = 40;
 const FI_BANNER: i64 = 420;
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24; const FM_SLAG: i64 = 25; const FM_JET: i64 = 26; const FM_SAND: i64 = 27; const FM_BURN: i64 = 28; const FM_THROWN: i64 = 29; const FM_POOL: i64 = 30;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24; const FM_SLAG: i64 = 25; const FM_JET: i64 = 26; const FM_SAND: i64 = 27; const FM_BURN: i64 = 28; const FM_THROWN: i64 = 29; const FM_POOL: i64 = 30; const FM_GIFT: i64 = 31;
 
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -19497,7 +19497,7 @@ fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL + (max(fi_code(i), 1) - 
 fn fi_crate_z(i: i64) -> i64 { return ft_z[i] + FI_CRZ[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_put(i: i64) -> bool {
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
-    if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
+    if (e < 0 || (fi_es[e] & 24) != 8 || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }
     let fy: i64 = ft_y[i] - LL_BOWL;
     for (let mut c: i64 = 0; c < 8; c += 1) {
         let x: i64 = ft_x[i] + FI_CRX[c]; let z: i64 = ft_z[i] + FI_CRZ[c]; let mut k: i64 = 0;
@@ -20613,14 +20613,14 @@ fn fi_msg1(m: i64, p: i64) -> i64 {
     if (m == FM_JET) { text("THE JET WOULD DROWN IT IN "); num(p); return text(" SECONDS"); }
     if (m == FM_SAND) { text("SAND CHOKES A FLAME: "); num(p); return text(" TOO MUCH"); }
     if (m == FM_BURN) { text("SLAG WOULD BURN "); num(p); return text(p == 1 ? " THING HERE" : " THINGS HERE"); }
-    return fw_pad("||||||||||||||||||||||||||||||||||||NO FLAME IN YOUR POT||||||||||||||||||||||||||||||||||||||||||||||||||||WET HANDS STRIKE NO SPARK|||||||||||||||||||||||||||||||||||||||||||||||TOO COLD FOR A STEADY HAND||||||||||||||||||||||||||||||||||||||||||||||THE LIST OF FIRES IS FULL|||||||||||YOUR POT STANDS ELSEWHERE|||||||||||THE CRATE GIVES ITS GIFT||||||||||||THE FLAME IN YOUR POT IS OUT||||||||THE POT IS FULL|||||||||||||||||||||BOARDS AND FOOD FOR THE WAY|||||||||NO ROOM FOR THE POT HERE||||||||||||THE POT STANDS BELOW||||||||||||||||ITS VILLAGE STILL SLEEPS IN THE COLDLIGHT IT ANYWAY? PRESS ONCE MORE||||THE KEG NEEDS A FLAME|||||||||||||||TOO MANY KEGS ARE LIT|||||||||||||||THE KEG HISSES||||||||||||||||||||||A FLAME LEAPS BACK INTO YOUR POT||||A PICK IS QUICK ON SLATE||||||||||||A WORN SLATE PICK. IT IS YOURS||||||THE SUN RISES|||||||||||||||||||||||THE LAND HAS GROWN||||||||||||||||||THE JET THREW THE STONE OFF|||||||||SOMETHING LIES IN THE BOWL||||||||||", 36, m >= FM_THROWN ? m - 4 : m);
+    return fw_pad("||||||||||||||||||||||||||||||||||||NO FLAME IN YOUR POT||||||||||||||||||||||||||||||||||||||||||||||||||||WET HANDS STRIKE NO SPARK|||||||||||||||||||||||||||||||||||||||||||||||TOO COLD FOR A STEADY HAND||||||||||||||||||||||||||||||||||||||||||||||THE LIST OF FIRES IS FULL|||||||||||YOUR POT STANDS ELSEWHERE|||||||||||THE CRATE GIVES ITS GIFT||||||||||||THE FLAME IN YOUR POT IS OUT||||||||THE POT IS FULL|||||||||||||||||||||BOARDS AND FOOD FOR THE WAY|||||||||NO ROOM FOR THE POT HERE||||||||||||THE POT STANDS BELOW||||||||||||||||ITS VILLAGE STILL SLEEPS IN THE COLDLIGHT IT ANYWAY? PRESS ONCE MORE||||THE KEG NEEDS A FLAME|||||||||||||||TOO MANY KEGS ARE LIT|||||||||||||||THE KEG HISSES||||||||||||||||||||||A FLAME LEAPS BACK INTO YOUR POT||||A PICK IS QUICK ON SLATE||||||||||||A WORN SLATE PICK. IT IS YOURS||||||THE SUN RISES|||||||||||||||||||||||THE LAND HAS GROWN||||||||||||||||||THE JET THREW THE STONE OFF|||||||||SOMETHING LIES IN THE BOWL||||||||||NO CRATE STANDS IN SLAG|||||||||||||", 36, m >= FM_THROWN ? m - 4 : m);
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {
     if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
     if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
-    return fw_pad("||||||||||||||||||||||||||||||||||||||FILL IT AT A FIRE THAT BURNS||||||||||||||||||||||||||||||||||||||||||||||||DRY OFF BY A FIRE, OR CROSS DRY|||||||CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|||WARM UP AT A HEARTH, OR EAT|||||||||||||||||||||||||||||||||||||||||||||||||4096 FIRES BURN. NO BOWL TAKES MORE|||TAKE IT UP WITH USE FIRST|||||||||||||GOODS HERE, AND ONE FOR ANOTHER LAND||||||||||||||||||||||||||||||||||||||||IT LASTS TWO MINUTES AND A HALF|||||||A BRIDGE MAY HAVE A GAP. COLD BITES|||STAND ON DRY FLAT GROUND||||||||||||||AT THE FOOT OF THE STAIR||||||||||||||||||||||||||||||||||||||||||||||||||||THE LEAVES BURN. THE WOOD STAYS BARE||USE IT WITH THE POT IN YOUR HANDS|||||WAIT FOR THEM TO GO OFF|||||||||||||||RUN. THREE SECONDS||||||||||||||||||||ANY FIRE THAT BURNS FILLS IT AGAIN||||4 SLATE, 1 WOOD, AT A WORKSTONE|||||||THE WORKSTONE MAKES YOU MORE TOOLS||||THE NIGHT IS OVER|||||||||||||||||||||LOOK FOR CAVES FAR FROM WHAT YOU BUILTCOOL IT WITH WATER, OR POUR SLAG IN|||LIGHT IT RIGHT AFTER, OR SHUT THE VENTDIG THE STAIR FREE. MIND THE WIND|||||PRESS AGAIN TO POUR IT OUT||||||||||||WHAT NO KEG BREAKS HOLDS THE JET||||||TAKE IT OUT FIRST|||||||||||||||||||||", 38, m);
+    return fw_pad("||||||||||||||||||||||||||||||||||||||FILL IT AT A FIRE THAT BURNS||||||||||||||||||||||||||||||||||||||||||||||||DRY OFF BY A FIRE, OR CROSS DRY|||||||CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|||WARM UP AT A HEARTH, OR EAT|||||||||||||||||||||||||||||||||||||||||||||||||4096 FIRES BURN. NO BOWL TAKES MORE|||TAKE IT UP WITH USE FIRST|||||||||||||GOODS HERE, AND ONE FOR ANOTHER LAND||||||||||||||||||||||||||||||||||||||||IT LASTS TWO MINUTES AND A HALF|||||||A BRIDGE MAY HAVE A GAP. COLD BITES|||STAND ON DRY FLAT GROUND||||||||||||||AT THE FOOT OF THE STAIR||||||||||||||||||||||||||||||||||||||||||||||||||||THE LEAVES BURN. THE WOOD STAYS BARE||USE IT WITH THE POT IN YOUR HANDS|||||WAIT FOR THEM TO GO OFF|||||||||||||||RUN. THREE SECONDS||||||||||||||||||||ANY FIRE THAT BURNS FILLS IT AGAIN||||4 SLATE, 1 WOOD, AT A WORKSTONE|||||||THE WORKSTONE MAKES YOU MORE TOOLS||||THE NIGHT IS OVER|||||||||||||||||||||LOOK FOR CAVES FAR FROM WHAT YOU BUILTCOOL IT WITH WATER, OR POUR SLAG IN|||LIGHT IT RIGHT AFTER, OR SHUT THE VENTDIG THE STAIR FREE. MIND THE WIND|||||PRESS AGAIN TO POUR IT OUT||||||||||||WHAT NO KEG BREAKS HOLDS THE JET||||||TAKE IT OUT FIRST|||||||||||||||||||||COOL THE RIM, AND THE GIFT COMES||||||", 38, m);
 }
 fn fi_mw(m: i64, p: i64, line: i64) -> i64 {
     cursor(0 - 400, 0 - 30);

@@ -1,7 +1,7 @@
 // THE LONG LAND, package ll-slag: what the slag is good for, and the three fires it belongs to (plan_LONG_LAND.md, 4.4, 5.2 and 5.2b). Hangs in the game through long_hooks.ember (sl_new, sl_tick, sl_draw);
 // fi_rule (long_fires.ember) asks sl_rule what these three lands want before their bowl takes a flame. Nothing here is saved: what counts are blocks, and the jet begins anew when one comes near.
 //   CINDERLANDS  slag in the 3 x 3 cells round and under the bowl chokes a flame. Water sets it (one bucket on the rim is enough: it runs over all of it); a keg blows it away (long_kegs.ember lk_balls);
-//                or a bucket of slag goes into the bowl: that is the fire, without any flame. What is quick leaves a tower that runs with slag; what is slow leaves one where pots are filled.
+//                or a bucket of slag goes into the bowl: that is the fire, without any flame. What is quick leaves a tower that runs with slag, and its gift waits until somebody has cooled it.
 //   KETTLES      a jet of hot water leaps over the bowl every 40 seconds, and a young flame needs 30 to take hold: the bowl takes one in the ten seconds after a jet, from dry hands. Whoever stands in the
 //                jet is wet, and a pot goes out. Or the jet is stopped: a stone that no keg breaks on its vent or over the bowl (what a keg breaks it throws off), or the pool is let out.
 //   PALE SANDS   the sand in the upper half of the stair chokes the flame. By day the wind brings it back through the twelve gaps of the rim: shut them, or dig by night, or use kegs and be quick.
@@ -68,7 +68,7 @@ fn sl_bowl(i: i64) -> i64 {
     if (sl_held() && fl_bucket == B_WATER && v == 0 && ft_k[i] == LL_CINDER && sl_cells(i) > 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
     if (!sl_first()) { return 0; }
     sl_hot = true;
-    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } }          // (an emberstone that waited there comes back)
+    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER) { fi_say(FM_GIFT); } }          // (an emberstone that waited there comes back)
     sl_hot = false;
     return 1;
 }
