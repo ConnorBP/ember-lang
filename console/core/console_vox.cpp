@@ -629,6 +629,8 @@ bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* un
     const bool was_open = b.open, was_thin = b.thin, was_boxes = b.set && flags_boxes(b.flags), was_clear = b.clear;
     const uint8_t was_closed = b.closed;
     b.flags = uint16_t(flags & kFlagMask);
+    const int slide = int((flags >> kFlagSlideShift) & 15);
+    b.slide = uint8_t(slide ? slide : kSlideTicks);
     b.set = true;
     b.open = flags_open(b.flags); b.clear = flags_clear(b.flags); b.closed = shape_of(b.flags).closed; b.thin = b.open && !shape_of(b.flags).sun;
     look_changed();

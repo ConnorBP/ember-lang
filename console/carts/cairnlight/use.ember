@@ -92,7 +92,7 @@ fn kiln_step(i: i64, x: i64, y: i64, z: i64, vin: i64) {
             if (v == B_KILN_LIT && g_f_t[i] <= g_time) { vox_set(x, y, z, B_KILN); v = B_KILN; }
             if (v != B_KILN && v != B_KILN_LIT) { if (g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); } f_del(i); return; }
             if (g_f_a[i] != 0 && g_time >= g_f_c[i]) {
-                if (abs_i64(cx(g_px) - x) < 7 && abs_i64(cx(g_pz) - z) < 7 && abs_i64(cx(g_py) - y) < 5) {
+                if (abs_i64(cx(g_px) - x) < 7 && abs_i64(cx(g_pz) - z) < 7 && abs_i64(cx(g_py) - y) < 5 && !be_spouted(x, y, z)) {
                     let left: i64 = inv_add_n(g_f_a[i], g_f_b[i]);
                     g_stat_made += g_f_b[i] - left;
                     if (left < g_f_b[i]) { f_changed(i); }
@@ -194,6 +194,7 @@ fn curtains_close(force: bool) {
 // (the Long Land: the crate or the light has its place in the land before its block is set, so a piece of land that holds no more things refuses it here, and nothing is taken from the satchel)
 fn place_ok(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (g_world == 3) {
+        if (id == B_SPOUT && thing_put(K_SPOUT, x, y, z, 0, 0, 0, 0) == 0) { say(M_LAND_FULL); return false; }
         let light: bool = id == B_RUSH || id == B_LAMP || id == B_GLAZED;
         if ((light && f_add(id == B_RUSH ? FK_RUSH : FK_LAMP, x, y, z, id == B_RUSH ? rush_expiry(g_time) : 0) < 0) || (id == B_CRATE && !st_crate_new(x, y, z))) { say(M_LAND_FULL); return false; }
         return true;
@@ -214,6 +215,7 @@ fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     if (i >= 0 && g_f_k[i] == FK_KILN && g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); }
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
     if (id == B_CRATE) { if (g_world == 3) { st_crate_gone(x, y, z); } else { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } } }
+    if (id == B_SPOUT) { be_gone(x, y, z); }
     if (id == B_SLUICE) { drain_start(); }
     if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
 }

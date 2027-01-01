@@ -22,8 +22,10 @@ constexpr int kBlocks = 128;
 constexpr int kPics = 256;                  // vox_block and vox_icon also take the numbers 128 to 255: a picture alone (a thing of a satchel), never a block of the world
 constexpr int kNoTex = 255;
 constexpr int kFlagLiquid = 1, kFlagGlow = 2, kFlagHoles = 4, kFlagNoTarget = 8;
-// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*: 0 a cube, 1 a cross, see below), bit 14 climbable.
-constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF;
+// vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*: 0 a cube, 1 a cross, see below), bit 14 climbable, bits 16..19 how fast a sliding picture goes
+// (the shapes 36..43: one texel every so many ticks, 0 the usual kSlideTicks).
+constexpr int kFlagEmitShift = 4, kFlagShapeShift = 8, kFlagMask = 0x3FFF, kFlagSlideShift = 16;
+constexpr int kSlideTicks = 12;             // a sliding picture that says nothing else moves one texel every this many frames
 // The shape 1, a cross (flags | 256): in its cell stand two upright flat planes from corner to corner, each with the block's side picture (a clear texel lets the ray
 // through, both sides show it); nothing on the top and the bottom. The block casts no hard shadow and no corner shade, and its picture is lit by its own cell. It is air to the light: sky light and lamp light go through it, and its cell holds the light that is there (State::xl).
 constexpr int kShapeCross = 1;
@@ -86,6 +88,7 @@ enum Misuse { kMNew, kMGet, kMSet, kMBox, kMBall, kMTex, kMBlock, kMMark, kMSpr,
 struct Block {
     uint8_t side = kNoTex, top = kNoTex;
     uint16_t flags = 0;
+    uint8_t slide = kSlideTicks;   // ticks a texel of a sliding picture (flags bits 16..19)
     bool set = false;
     bool open = false;      // flags_open(flags)
     bool thin = false;      // the sun goes past it: a cross, a leaf, a post, glass

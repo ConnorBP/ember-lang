@@ -145,7 +145,7 @@ const char kVoxSkinGlsl[] = R"GLSL(int e_vox_skin(int pk, int x, int z, int cm) 
   ivec2 q = clamp(ivec2(e_vuv * 8.0), 0, 7);
   int fx = side == 0 ? e_vlook(173, id) : 0;
   if ((fx & 1) != 0) {
-    int sl = int(u_view.z) / 12; if ((fx & 4) != 0) sl = -sl;
+    int sl = int(u_view.z) / e_vlook(174, id); if ((fx & 4) != 0) sl = -sl;
     if ((fx & 2) != 0) { sl = q.x - sl; q.x = sl & 7; x += sl >> 3; } else { sl = q.y - sl; q.y = sl & 7; z += sl >> 3; }
   }
   bool wall = side == 1 || side == 2, plant = side == 4;

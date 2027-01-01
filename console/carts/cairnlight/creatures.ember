@@ -323,7 +323,7 @@ fn field_tick() {
     g_field_n = vox_path(cell(cx(g_px), cx(g_py), cx(g_pz)), 24 | ((LIGHT_SHY - 1) << 8));
 }
 fn c_step(i: i64) -> i64 {
-    let r: i64 = body_step(24 + i);
+    let r: i64 = body_step(24 + i); let on: i64 = body_get(24 + i, 6); if (is_belt(on)) { be_ride(24 + i, on); }
     return r;
 }
 
