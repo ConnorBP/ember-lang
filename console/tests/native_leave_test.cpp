@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "../../tools/test_tmp/tidy.h"
 #include "../native/blob_store.hpp"
 #include "../native/region_store.hpp"
 #include "console_vox.hpp"
@@ -78,12 +79,8 @@ constexpr int kBx = 5, kBz = 5, kBy = 20;
 
 struct Dir {
   std::string path;
-  Dir() { char t[] = "/tmp/native_leave_test.XXXXXX"; const char* d = mkdtemp(t); path = d ? d : ""; }
+  Dir() { path = tidy::mk("native_leave_test"); }   // (taken away at the end by tidy::done, when the test passed)
   fs::path base() const { return fs::path(path) / "world.epsav"; }
-  ~Dir() {
-    std::error_code ec;
-    for (fs::directory_iterator it(path, ec), end; !ec && it != end; it.increment(ec)) { std::error_code e2; fs::remove(it->path(), e2); }
-  }
 };
 
 struct Seen {
@@ -201,5 +198,5 @@ int main() {
     ok(s.blob_state == 2 && s.satchel >= 1 && s.block && s.whole(), "a game that saved on its own is asked when it is left early (as before the repair)");
   }
   std::printf("native_leave_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
-  return g_fails ? 1 : 0;
+  return tidy::done(g_fails ? 1 : 0);
 }

@@ -19,8 +19,6 @@ tidy_mk T ember_shader_e2e
 mkdir "$T/scripts" "$T/saves"
 FILES=()
 # (the pictures are not in FILES: run is called in a subshell, what it adds there is lost; 36 MB stayed behind after every run)
-cleanup() { for f in "${FILES[@]}" "$T"/*.ppm; do rm -f "$f"; done; rmdir "$T/switch/scripts" "$T/switch/saves" "$T/switch" "$T/scripts" "$T/saves" "$T" 2>/dev/null || true; }
-tidy_trap cleanup
 for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+=("$T/scripts/$(basename "$c")"); done
 run() {  # run <cart> <out.ppm> [env...]
     local cart="$1" out="$2"; shift 2

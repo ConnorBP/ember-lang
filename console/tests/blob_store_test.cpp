@@ -2,6 +2,7 @@
 // copy is always the one overwritten, a damaged slot is never overwritten, and a process killed at 200 random moments of a run of saves
 // leaves a world that loads (one of the last two saves). POSIX only for the kill part. Plan: plan_BLOCK_GAME_FULL 6.4.
 #include "../native/blob_store.hpp"
+#include "../../tools/test_tmp/tidy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,9 +31,8 @@ static std::vector<uint8_t> payload(uint32_t n) {
 }
 
 int main() {
-    char tmpl[] = "/tmp/blob_store_test.XXXXXX";
-    const char* dir = mkdtemp(tmpl);
-    if (!dir) { std::fprintf(stderr, "no temp dir\n"); return 2; }
+    const std::string dir_s = tidy::mk("blob_store_test");
+    const char* dir = dir_s.c_str();
     const fs::path base = fs::path(dir) / "world.epsav";
     bool damaged = false;
     // the sixteen slots: a world of a cart kept apart from the old four (slots 4 to 15 are the Long Land's worlds); each is its own pair of files and never reads another's
@@ -162,5 +162,5 @@ int main() {
     check(killed_bad == 0, "killed at 200 random moments of a run of saves, the next start loads a whole save, the last one reported or the one in flight (" + std::to_string(loaded_newer) + " rounds had the in-flight one)");
 #endif
     std::printf("blob_store_test: %d checks, %d failed\n", g_checks, g_fail);
-    return g_fail ? 1 : 0;
+    return tidy::done(g_fail ? 1 : 0);
 }

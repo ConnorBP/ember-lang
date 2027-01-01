@@ -17,8 +17,6 @@ export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 SDL_VIDEODRIVER=offscr
 tidy_mk T ember_overlap_e2e
 mkdir "$T/scripts"
 FILES=()
-cleanup() { for f in "${FILES[@]}"; do rm -f "$f"; done; rmdir "$T/scripts" "$T" 2>/dev/null || true; }
-tidy_trap cleanup
 # EMBER_SHADER_PACE=off: on a slow or busy machine the pace draws coarser pictures, at another moment in each run.
 # EMBER_DISPLAY_LADDER=off: a machine that shows 90 pictures a little too slowly gets a simpler glow (one step of 255 in some pixels).
 # where two pictures differ: how many pixels, in which rectangle, by how much

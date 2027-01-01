@@ -18,18 +18,6 @@ JITRE='backend: jit-(x64|arm64)'
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
 tidy_mk T pocket_e2e || exit 2
-# Cleanup without a recursive delete: the tree is at most three levels deep (dir/sub/file), so remove files, then directories,
-# deepest first.
-cleanup() {
-    local d f
-    for f in "$T"/* "$T"/*/* "$T"/*/*/* "$T"/*/.[!.]* "$T"/*/*/.[!.]*; do
-        [ -e "$f" ] && [ ! -d "$f" ] && rm -f "$f"
-    done
-    for d in "$T"/*/*/ "$T"/*/; do [ -d "$d" ] && rmdir "$d" 2>/dev/null; done
-    rmdir "$T" 2>/dev/null
-    return 0
-}
-tidy_trap cleanup
 
 # A 4x4 24-bit BMP icon (the same bytes console/linux/test_headless.sh wrote).
 make_icon() {

@@ -65,9 +65,14 @@ function remove(dir) {
   const why = refusal(dir);
   if (why) { if (why !== 'missing') process.stderr.write('tidy: not removing ' + JSON.stringify(dir) + ': ' + why + '\n'); return false; }
   const abs = path.resolve(dir);
-  const left = emptyFolder(abs, fs.lstatSync(abs).dev);
-  try { fs.rmdirSync(abs); } catch (e) { return false; }
-  return left === 0;
+  const dev = fs.lstatSync(abs).dev;
+  // a browser that was just told to stop may still write for a moment: a few more rounds, a tenth of a second apart
+  for (let round = 0; round < 6; round++) {
+    const left = emptyFolder(abs, dev);
+    try { fs.rmdirSync(abs); return left === 0; } catch (e) { if (e.code !== 'ENOTEMPTY' && e.code !== 'EBUSY') return false; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  return false;
 }
 
 function keepRequested() { const v = process.env.EMBER_KEEP_TMP; return !!v && v !== '0'; }
