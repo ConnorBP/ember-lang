@@ -37,6 +37,9 @@ import gen as genmod  # noqa: E402
 FULL = "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco"
 PASS_CONFIGS = ["none", "default", FULL]
 TIMEOUT = 30
+# The tree-walker's runner has twenty times the budget of the others (math_matrix_runner.cpp, kBudget in backend_conf_runner.cpp), so a program
+# that runs out of it there goes on to its result here: about one in a hundred thousand, and no difference (seeds 12073608 and 17062232).
+OUT_OF_BUDGET = "budget exceeded"
 
 
 def find_node():
@@ -267,7 +270,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
                 b0 = split_line(per["interp"])
                 wantd = (f"RESULT {int(b0['value'], 16) - (1 << 64) if int(b0['value'], 16) >= 1 << 63 else int(b0['value'], 16)}"
                          if b0["kind"] == "result" else f"TRAP {b0.get('reason')}")
-                if twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
+                if b0.get("reason") != OUT_OF_BUDGET and twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
                     res["diffs"].append(("tw-debug:" + ("result" if b0["kind"] == "result" else "trap"), f"debug: interp [{per['interp']}] vs tree-walker [{twd}]"))
     # (1) back ends against each other at every pass setting
     for p, per in cfgs.items():
@@ -320,7 +323,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
             else f"TRAP {b0.get('reason')}"
         if tw.startswith("TIMEOUT"):
             res["diffs"].append(("harness:tw:TIMEOUT", "the tree-walker timed out"))
-        elif tw != want and not (tw.startswith("TRAP") and want.startswith("TRAP") and b0.get("reason") in tw):
+        elif b0.get("reason") != OUT_OF_BUDGET and tw != want and not (tw.startswith("TRAP") and want.startswith("TRAP") and b0.get("reason") in tw):
             res["diffs"].append((f"tw:{'result' if b0['kind'] == 'result' else 'trap'}", f"interp none [{base}] vs tree-walker [{tw}]"))
     if res["diffs"]:
         res["status"] = "diff"

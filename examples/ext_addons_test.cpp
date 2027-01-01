@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -124,6 +125,15 @@ int main() {
     eq(ff(nan, 2), "nan", "nan");
     eq(ff(inf, 2), "inf", "inf");
     eq(ff(-inf, 2), "-inf", "-inf");
+    // a NaN as text has no sign: x86-64 sets it in the NaN it makes, AArch64 does not, and C would print "-nan" for the one and "nan" for the other
+    auto s64 = fn<int64_t(*)(double)>("string_from_f64");
+    auto s32 = fn<int64_t(*)(float)>("string_from_f32");
+    eq(s64(nan), "nan", "string_from_f64 nan");
+    eq(s64(std::copysign(nan, -1.0)), "nan", "string_from_f64 nan with its sign set");
+    eq(s32(std::copysign(float(nan), -1.0f)), "nan", "string_from_f32 nan with its sign set");
+    eq(s64(-inf), "-inf", "string_from_f64 -inf");
+    int64_t minus_nan; { const double d = std::copysign(nan, -1.0); std::memcpy(&minus_nan, &d, 8); }
+    eq(fn<int64_t(*)(int64_t, int64_t)>("fmt1")(mk("%f"), minus_nan), "nan", "fmt1 %f nan with its sign set");
     check(val(ff(1e308, 12)).size() > 300, "f64 huge fits");
     check(val(ff(-1.7976931348623157e308, 12)).size() > 300, "f64 max fits");
 

@@ -22,7 +22,8 @@ For each program, with the pass settings `none`, `default` (the wasm recipe) and
    hash of the globals.
 2. **Pass settings**: result or trap reason and the globals must not change between `none` and the others (a changed place alone
    is reported as its own kind, `loc`).
-3. **The tree-walker** (`math_matrix_runner --backend tw`, x86-64 only): result or trap reason equal to the interpreter's.
+3. **The tree-walker** (`math_matrix_runner --backend tw`, x86-64 only): result or trap reason equal to the interpreter's. Not when the
+   interpreter ran out of budget: the tree-walker's runner has twenty times as much and goes on.
 
 4. **A lower call-depth limit** (3, 5, 8 or 12, by the program's hash), the same on every back end, the wasm module taking it from its host:
    a stack overflow must happen in the same call everywhere.
