@@ -32,7 +32,7 @@ function checkedParams(given) {
   if (given === undefined || given === null) return new BigInt64Array(0);
   const typed = ArrayBuffer.isView(given);
   if (!(typed ? LISTS.includes(Object.prototype.toString.call(given)) : Array.isArray(given))) throw wrong('params: an array of whole numbers (or a BigInt64Array or an Int32Array)');
-  if (typed) try { new Uint8Array(given.buffer, given.byteOffset, 0); } catch (e) { throw wrong('params: the buffer of this list was given away'); }     // (its length says 0, which would be "no params")
+  if (typed) try { BigInt64Array.prototype.values.call(given); } catch (e) { throw wrong('params: the buffer of this list was given away or made smaller'); }     // (its length says 0, which would be "no params")
   const count = given.length;
   if (!whole(count, 0, MOST_PARAMS)) throw wrong(`params: ${shown(count)} numbers, and a run takes at most ${MOST_PARAMS}`);
   const out = new BigInt64Array(count);
@@ -51,10 +51,8 @@ function checkedOptions(options, what) {
   if (options === null || typeof options !== 'object') throw wrong(what + ' takes an object');
   checkNames(options, ['source', 'seed', 'params', 'limits', 'compiled', 'record', 'sound', 'log', 'anyEngine'], what);
   const { source, seed, limits } = options;
-  let bytes;
-  if (typeof source === 'string') bytes = encoder.encode(source);
-  else bytes = bytesOfView(source);
-  if (bytes === null) throw wrong('source: the game as text or as its bytes (a Uint8Array)');
+  const isText = typeof source === 'string';
+  if (!isText && bytesOfView(source) === null) throw wrong('source: the game as text or as its bytes (a Uint8Array)');
   if (!whole(seed, 0, 4294967295)) throw wrong('seed: a whole number from 0 to 4294967295');
   const all = { ...DEFAULT_LIMITS };
   if (limits !== undefined && limits !== null) {
@@ -68,7 +66,9 @@ function checkedOptions(options, what) {
       all[name] = value;
     }
   }
-  return { source: bytes, seed, params: checkedParams(options.params), limits: all, compiled: options.compiled ?? null };
+  const params = checkedParams(options.params), compiled = options.compiled ?? null, bytes = isText ? encoder.encode(source) : bytesOfView(source);     // (the source last: reading a list may run code of the caller's)
+  if (bytes === null) throw wrong('source: its buffer was given away');
+  return { source: bytes, seed, params, limits: all, compiled };
 }
 
 function bytesOfLog(log) {

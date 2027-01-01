@@ -61,7 +61,11 @@ async function meddle({ createEngine: create, EmberWindowError: E }) {
   let reads = 0; const held = [], before = engine.memoryBytes(), sly = new Proxy([5, 6], { get: (t, k) => { if (k === '1') { reads++; while (engine.memoryBytes() < before + 2097152) held.push(engine.start({ source: SEES, seed: 2, params: [8, 8] })); return reads > 1 ? 'no number' : 6; } return t[k]; } });
   eq('a list that answers only once', said(() => look(engine, sly)), right([5, 6])); eq('reads of a value', String(reads), '1'); for (const r of held) r.destroy();
   const given = new Int32Array([1, 2]); structuredClone(given.buffer, { transfer: [given.buffer] });
-  eq('a list whose buffer was given away', said(() => look(engine, given)), 'use: params: the buffer of this list was given away');
+  eq('a list whose buffer was given away', said(() => look(engine, given)), 'use: params: the buffer of this list was given away or made smaller');
+  if (ArrayBuffer.prototype.resize) { const b = new ArrayBuffer(32, { maxByteLength: 32 }), cut = new BigInt64Array(b, 8, 2); b.resize(8); eq('a list beyond the end of its buffer', said(() => look(engine, cut)), 'use: params: the buffer of this list was given away or made smaller'); }
+  // reading the list may run code of the caller's, and that may give the source away
+  const text = new TextEncoder().encode(SEES), thief = [1]; Object.defineProperty(thief, 0, { get: () => { structuredClone(text.buffer, { transfer: [text.buffer] }); return 1; } });
+  eq('a list that gives the source away', said(() => engine.start({ source: text, seed: 1, params: thief })), 'use: source: its buffer was given away');
   return wrong;
 }
 
@@ -76,7 +80,7 @@ export async function paramsTests(s) {
   }
   s.eq(said(() => engine.start({ ...game, param: [1] })), "use: start: there is no option 'param'; it is written 'params'", 'param instead of params');
   s.eq(await meddle(api), [], 'the numbers are those of the moment of the call: the list may change, be read only once, or be gone afterwards');
-  for (const [what, from, to] of [['it reads a value twice', 'const v = given[i];', 'let v = given[i]; v = given[i];'], ['a buffer that was given away is an empty list', "throw wrong('params: the buffer of this list was given away');", '']]) s.control(await meddle(await without(from, to)), 'a loader without care for the list: ' + what);
+  for (const [what, from, to] of [['it reads a value twice', 'const v = given[i];', 'let v = given[i]; v = given[i];'], ['a buffer that was given away is an empty list', "throw wrong('params: the buffer of this list was given away or made smaller');", ''], ['a source that is gone is played', "if (bytes === null) throw wrong('source: its buffer was given away');", '']]) s.control(await meddle(await without(from, to)), 'a loader without care for the list: ' + what);
   // the trap outside the list, in words
   const outside = (params, at) => { const r = engine.start({ source: `@on_step fn t() {\n  result(0, param(${at}));\n}`, seed: 1, params }); r.step(); const d = r.diagnostics(); r.destroy(); return d.map((x) => `${x.kind} ${x.line}:${x.column} ${x.text}`).join(); };
   s.eq([outside([1, 2, 3], 'step() + 2'), outside([7], '-step()'), outside(undefined, 'step() - 1')], ['trap 2:13 @on_step: illegal instruction: param(3): the run has 3 params, numbers 0 to 2', 'trap 2:13 @on_step: illegal instruction: param(-1): the run has 1 param, number 0', 'trap 2:13 @on_step: illegal instruction: param(0): the run has 0 params'], 'param() outside the list is a trap that names the number and how many there are');
