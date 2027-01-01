@@ -1,4 +1,4 @@
-// expect: 21
+// expect: 0
 // No warning: the walk ends with the removal (ctest foreach_remove_leave_no_warning).
 global xs: i64[..];
 global ys: i64[..4];
@@ -7,5 +7,5 @@ fn main() -> i64 {
     push(xs, 1); push(xs, 2); push(xs, 3); push(ys, 4); push(ys, 5);
     drop(2);
     for (i, y in ys) { if (y == 4) { remove(ys, i); break; } }
-    return len(xs) * 10 + len(ys);
+    return (len(xs) == 2 && len(ys) == 1) ? 0 : 1;
 }
