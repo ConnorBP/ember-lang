@@ -34,62 +34,58 @@
 
   // ---- the scanner (src/import.cpp ScanState / scan_line) ----
   var CODE = 0, BLOCK = 1, PLAIN = 2, RAW = 3, FSTR = 4;
-  // rule: null, or the brackets and the last sign of the code for the rule of the indentation (newRule, below)
+  // rule: null, or the brackets that are open and the last sign of the code for the rule of the indentation (newRule, below)
   function newScan() { return { mode: CODE, fbrace: 0, fnested: false, rule: null }; }
   var CHAR_RE = /^'(?:\\x[0-9a-fA-F]{2}|\\[\x00-\x7f]|[^'\\\x80-\uffff])'/;   // 'A', '\n', '\x41': a quote in one opens no string
   function isAlnum(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95; }
   function scanLine(line, st) {
-    var n = line.length, i = 0, c, rule = st.rule, m;
+    var n = line.length, i = 0, c, d, k, rule = st.rule, m;
     while (i < n) {
-      c = line.charAt(i);
-      switch (st.mode) {
-        case BLOCK:
-          if (c === '*' && i + 1 < n && line.charAt(i + 1) === '/') { st.mode = CODE; i += 2; } else i++;
+      if (st.mode === CODE) {
+        c = line.charCodeAt(i);
+        if (c === 32 || c === 9 || c === 13) { i++; continue; }
+        if (c === 47) {                                                                       // /
+          d = line.charCodeAt(i + 1);
+          if (d === 47) return;
+          if (d === 42) { st.mode = BLOCK; i += 2; continue; }
+        }
+        if (rule) { rule.last = c; rule.any = true; }
+        if (isAlnum(c)) {
+          if (c === 102 && line.charCodeAt(i + 1) === 34) { st.mode = FSTR; st.fbrace = 0; st.fnested = false; i += 2; continue; }    // f"
+          if (c === 114 && line.charCodeAt(i + 1) === 34 && line.charCodeAt(i + 2) === 34 && line.charCodeAt(i + 3) === 34) { st.mode = RAW; i += 4; continue; }    // r"""
+          do i++; while (i < n && isAlnum(line.charCodeAt(i)));
           continue;
-        case RAW:
-          if (c === '"' && i + 2 < n && line.charAt(i + 1) === '"' && line.charAt(i + 2) === '"') { st.mode = CODE; i += 3; } else i++;
-          continue;
-        case PLAIN:
-          if (c === '\\') { i += 2; continue; }
-          if (c === '"') st.mode = CODE;
-          i++;
-          continue;
-        case FSTR:
-          if (st.fnested) {
-            if (c === '\\') { i += 2; continue; }
-            if (c === '"') st.fnested = false;
-            i++;
-            continue;
-          }
-          if (st.fbrace === 0) {
-            if (c === '"') { st.mode = CODE; i++; continue; }
-            if ((c === '{' || c === '}') && i + 1 < n && line.charAt(i + 1) === c) { i += 2; continue; }
-            if (c === '{') st.fbrace = 1;
-            i++;
-            continue;
-          }
-          if (c === '"') st.fnested = true;
-          else if (c === '{') st.fbrace++;
-          else if (c === '}') st.fbrace--;
-          i++;
-          continue;
-      }
-      // CODE
-      if (c === '/' && i + 1 < n && line.charAt(i + 1) === '/') return;
-      if (c === '/' && i + 1 < n && line.charAt(i + 1) === '*') { st.mode = BLOCK; i += 2; continue; }
-      if (rule && c !== ' ' && c !== '\t' && c !== '\r') { rule.last = c; rule.any = true; }
-      if (c === 'f' && i + 1 < n && line.charAt(i + 1) === '"') { st.mode = FSTR; st.fbrace = 0; st.fnested = false; i += 2; continue; }
-      if (c === 'r' && i + 3 < n && line.charAt(i + 1) === '"' && line.charAt(i + 2) === '"' && line.charAt(i + 3) === '"') { st.mode = RAW; i += 4; continue; }
-      if (isAlnum(line.charCodeAt(i))) {
-        while (i < n && isAlnum(line.charCodeAt(i))) i++;
+        }
+        if (c === 34) { st.mode = PLAIN; i++; continue; }                                     // "
+        if (c === 39 && (m = CHAR_RE.exec(line.substr(i, 6)))) { i += m[0].length; continue; }  // '
+        if (rule) {
+          if (c === 40 || c === 91 || c === 123) rule.open.push({ at: rule.cur, inner: -1, curly: c === 123 });    // ( [ {
+          else if (c === 41 || c === 93 || c === 125) rule.open.pop();                                             // ) ] }
+        }
+        i++;
         continue;
       }
-      if (c === '"') { st.mode = PLAIN; i++; continue; }
-      if (c === "'" && (m = CHAR_RE.exec(line.substr(i, 6)))) { i += m[0].length; continue; }
-      if (rule) {
-        if (c === '(' || c === '[' || c === '{') rule.open.push({ at: rule.cur, inner: -1, curly: c === '{' });
-        else if (c === ')' || c === ']' || c === '}') rule.open.pop();
+      if (st.mode === BLOCK || st.mode === RAW) {
+        d = st.mode === BLOCK ? '*/' : '"""';
+        k = line.indexOf(d, i);
+        if (k < 0) return;
+        st.mode = CODE; i = k + d.length;
+        continue;
       }
+      c = line.charAt(i);
+      if (st.mode === PLAIN) {
+        if (c === '\\') { i += 2; continue; }
+        if (c === '"') st.mode = CODE;
+      } else if (st.fnested) {                                                                // FSTR, a string in its braces
+        if (c === '\\') { i += 2; continue; }
+        if (c === '"') st.fnested = false;
+      } else if (st.fbrace === 0) {
+        if (c === '"') st.mode = CODE;
+        else if ((c === '{' || c === '}') && line.charAt(i + 1) === c) i++;
+        else if (c === '{') st.fbrace = 1;
+      } else if (c === '"') st.fnested = true;
+      else if (c === '{') st.fbrace++;
+      else if (c === '}') st.fbrace--;
       i++;
     }
   }
@@ -156,7 +152,7 @@
   // Texts with this line are published and signed: rule 1 never changes. Another rule is a number 2 beside it.
   var SLIM_RE = /^\/\/ --- indentation left out \(1:([0-9a-f]{8}):(-?)((?:[0-9]*[a-zA-Z])*)\) ---$/;
   var LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  function newRule() { return { open: [], last: ';', any: false, cur: 0, step: 4, more: false, on: 0, went: -1 }; }
+  function newRule() { return { open: [], last: 59, any: false, cur: 0, step: 4, more: false, on: 0, went: -1 }; }
   function isMarker(line) { return line.charAt(0) === '/' && (BEGIN_RE.test(line) || END_RE.test(line) || SKIP_RE.test(line)); }
   function isBlank(c) { return c === ' ' || c === '\t' || c === '\r' || c === '\v' || c === '\f'; }
 
@@ -198,7 +194,7 @@
       }
       if (r.any) {
         c = r.last;
-        r.more = !(c === ';' || c === '{' || c === '}' || c === ',' || (code && body && body.charAt(0) === '@'));
+        r.more = !(c === 59 || c === 123 || c === 125 || c === 44 || (code && body && body.charAt(0) === '@'));   // ; { } ,
         if (!r.more) r.went = -1;
       }
       body = '';

@@ -187,10 +187,10 @@
   function shippedCart(id, text) {
     const full = EP.CartBundle.unslim(text), c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: full };
     if (full !== text) c.delivered = text;
-    const sp = EP.CartBundle.split(text, EP.CartFiles.ENTRY);
+    const sp = EP.CartBundle.split(full, EP.CartFiles.ENTRY);
     if (!sp.split) return c;
-    const b = EP.CartBundle.bundle({ files: sp.files, entry: sp.entry, slim: full !== text });
-    if (!b.ok || b.text !== text) return c;
+    const b = EP.CartBundle.bundle({ files: sp.files, entry: sp.entry });
+    if (!b.ok || (b.text !== full && b.text !== text)) return c;   // (a text over the limit with its indentation is joined slim again: that is the one that came)
     c.origFiles = {};
     b.included.forEach(function (p) { c.origFiles[p] = sp.files[p]; });
     c.orig = c.origFiles[EP.CartFiles.ENTRY];
