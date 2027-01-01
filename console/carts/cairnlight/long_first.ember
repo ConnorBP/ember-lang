@@ -61,6 +61,7 @@ fn ll_begin() { ll_wake_before(0, 0); g_time = 600; g_wnext = 660; g_t0 = LL_FIR
 global g_ll_wk: i64 = 0;                // ticks the waking has waited for the land; 0: nobody is waking
 fn ll_by_hearth() -> bool { return g_home != 0 && fi_hw != 0; }
 fn ll_wake_go() {                        // the way back is chosen: the eye is there from now on
+    st_leave();
     if (ll_by_hearth()) { g_px = g_home_x * 256 + 128; g_py = (g_home_y + 1) * 256; g_pz = g_home_z * 256 + 128; } else { fires_home(); }
     g_ll_wk = 1;
 }

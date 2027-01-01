@@ -33,7 +33,7 @@ global lk_echo: i64 = 0; global lk_fl_t: i64 = 0; global lk_fl_x: i64 = 0; globa
 global lk_blasts: i64 = 0; global lk_hole: i64 = 0; global lk_loot: i64 = 0; global lk_kinds: i64 = 0;       // the last blast: cells changed, loot counted, kinds that were looked at
 global lk_la: i64[40]; global lk_ln: i64[40];       // the loot: thing and how many
 global lk_ml: i64 = 0; global lk_mh: i64 = 0;       // the kinds in the hole: bit k of the first mask is kind k, bit k of the second is kind 64 + k
-global lk_lx: i64[48]; global lk_ly: i64[48]; global lk_lz: i64[48]; global lk_lk: i64[48]; global lk_ln2: i64 = 0;     // cells whose lists have to be settled once the hole is made (48: all sixteen crates and all 32 lit things)
+global lk_lx: i64[48]; global lk_ly: i64[48]; global lk_lz: i64[48]; global lk_lk: i64[48]; global lk_ln2: i64 = 0;     // cells whose lists have to be settled once the hole is made (48: with more crates and lights than that in reach the crates and kilns stay whole)
 global lk_qx: i64[128]; global lk_qy: i64[128]; global lk_qz: i64[128]; global lk_qn: i64 = 0; global lk_qt: i64 = 0;     // columns of sand that pour into a hole: the lowest block that hangs (a column cut twice by two holes has two); the ticks since the last block was let go
 
 fn lk_new() {
@@ -195,49 +195,26 @@ fn lk_leaves_burn(bx: i64, by: i64, bz: i64) -> i64 {
 }
 
 // ---- the hole ----
-// what a crate or a kiln held goes into a bundle: one within three blocks, else a new one at the hole, else any other; only what no bundle takes lies as heaps.
+// what a crate or a kiln held goes into a bundle: one within three blocks, else a new one at the hole, else any other (survive.ember bundle_give); what no bundle takes lies as heaps.
 // (lk_lists has made sure before the hole that the bundles have room for all of it, so nothing owned is lost and nothing is doubled.)
-fn lk_bput(b: i64, id: i64, n: i64) -> i64 {                 // puts up to n of a thing into bundle b; returns what did not fit
-    let mut left: i64 = n;
-    for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
-        let i: i64 = b * 48 + s;
-        if (g_bd_n[i] > 0 && g_bd_id[i] == id && g_bd_n[i] < STACK) { let t: i64 = min(left, STACK - g_bd_n[i]); g_bd_n[i] += t; left -= t; }
-    }
-    for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
-        let i: i64 = b * 48 + s;
-        if (g_bd_n[i] == 0) { g_bd_id[i] = id; g_bd_n[i] = left; left = 0; }
-    }
-    return left;
-}
 fn lk_put_bundle(id: i64, n: i64, x: i64, y: i64, z: i64) {
     if (id == 0 || n <= 0) { return; }
-    let mut left: i64 = n;
-    for (let mut k: i64 = 0; k < NBD && left > 0; k += 1) { if (g_bd_on[k] != 0 && abs(g_bd_x[k] - x) <= 3 && abs(g_bd_z[k] - z) <= 3 && abs(g_bd_y[k] - y) <= 3) { left = lk_bput(k, id, left); } }
-    if (left > 0) {
-        let b: i64 = bundle_free();
-        if (b >= 0) {
-            let c: i64 = bundle_cell(x, y, z);
-            g_bd_on[b] = 1; g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c);
-            for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_n[b * 48 + s] = 0; g_bd_id[b * 48 + s] = 0; }
-            left = lk_bput(b, id, left);
-        }
-    }
-    for (let mut k: i64 = 0; k < NBD && left > 0; k += 1) { if (g_bd_on[k] != 0) { left = lk_bput(k, id, left); } }
+    let left: i64 = bundle_give(id, n, x, y, z);
     if (left > 0) { drop_out(id, left, x, y, z); }
 }
-// the free places of all four bundles (a bundle that does not lie anywhere yet has 48)
+// the free places of the bundles one can have in hand at once (one that does not lie anywhere yet has 48)
 fn lk_free_places() -> i64 {
     let mut free: i64 = 0;
-    for (let mut k: i64 = 0; k < NBD; k += 1) { if (g_bd_on[k] == 0) { free += 48; } else { for (let mut s: i64 = 0; s < 48; s += 1) { if (g_bd_n[k * 48 + s] == 0) { free += 1; } } } }
+    for (let mut k: i64 = 0; k < NBD; k += 1) { free += g_bd_on[k] == 0 || (g_bd_on[k] == 1 && st_s[ST_BD + k] == 4) ? 48 : (g_bd_on[k] == 1 ? 48 - st_count(g_bd_n[k * 48 .. k * 48 + 48]) : 0); }
     return free;
 }
 fn lk_settle_cell(x: i64, y: i64, z: i64, kind: i64, hx: i64, hy: i64, hz: i64) {   // the block that stood here is gone: the lists let go of it, its contents lie in a bundle
     if (kind == B_CRATE) {
         let c: i64 = crate_find(x, y, z);
-        if (c >= 0) { for (let mut s: i64 = 0; s < 16; s += 1) { lk_put_bundle(g_cr_id[c * 16 + s], g_cr_n[c * 16 + s], hx, hy, hz); g_cr_n[c * 16 + s] = 0; g_cr_id[c * 16 + s] = 0; } }
+        if (c >= 0) { st_spill(c, hx, hy, hz); }
     }
     let f: i64 = f_find(x, y, z);
-    if (f >= 0 && g_f_k[f] == FK_KILN && g_f_a[f] != 0) { lk_put_bundle(g_f_a[f], g_f_b[f], hx, hy, hz); g_f_a[f] = 0; g_f_b[f] = 0; }
+    if (f >= 0 && g_f_k[f] == FK_KILN && g_f_a[f] != 0) { lk_put_bundle(g_f_a[f], g_f_b[f], hx, hy, hz); g_f_a[f] = 0; g_f_b[f] = 0; f_changed(f); }
     on_broken(kind, x, y, z);
 }
 fn lk_note(x: i64, y: i64, z: i64, k: i64) { if (lk_ln2 < 48) { lk_lx[lk_ln2] = x; lk_ly[lk_ln2] = y; lk_lz[lk_ln2] = z; lk_lk[lk_ln2] = k; lk_ln2 += 1; } }
@@ -342,7 +319,7 @@ fn lk_scan(cx0: i64, cy0: i64, cz0: i64) {
             let v: i64 = vox_get(x, cy0 + dy, z);
             if (v <= 0 || v >= 128) { continue; }
             if (v == B_KEG) { if (!lk_fuse(x, cy0 + dy, z, 6 + lk_hash(c, dy, 3) % 13)) { lk_queue(x, cy0 + dy, z); } }
-            else if (v < 64) { ml = ml | (1 << v); if (v == B_CRATE && crate_find(x, cy0 + dy, z) < 0) { cache = true; } } else { mh = mh | (1 << (v - 64)); }
+            else if (v < 64) { ml = ml | (1 << v); if (v == B_CRATE && !st_own(x, cy0 + dy, z)) { cache = true; } } else { mh = mh | (1 << (v - 64)); }
         }
         if (falls(vox_get(x, cy0 + h + 1, z))) { lk_sx[lk_sn] = x; lk_sy[lk_sn] = cy0 + h + 1; lk_sz[lk_sn] = z; lk_sn += 1; }
     }
@@ -350,24 +327,30 @@ fn lk_scan(cx0: i64, cy0: i64, cz0: i64) {
     lk_ml = ml; lk_mh = mh;
 }
 // which crates, kilns and lit things stand in the hole (their lists are settled once it is made): looked at only when such a block is there.
-// Nothing owned is ever lost: when the bundles have no room for ALL the crates and kiln jobs in reach, no crate and no kiln breaks.
+// Nothing owned is ever lost: when the bundles one can have in hand have no room for ALL the crates and kilns in reach, no crate and no kiln breaks.
 const LK_HOLD_L: i64 = (1 << B_CRATE) | (1 << B_KILN) | (1 << B_KILN_LIT);
 fn lk_lists(cx0: i64, cy0: i64, cz0: i64) {
     lk_ln2 = 0;
     if ((lk_ml & LK_LISTED_L) == 0) { return; }
-    let mut need: i64 = 0;
-    for (let mut c: i64 = 0; c < NCR; c += 1) {
-        if (g_cr_on[c] != 0 && abs(g_cr_x[c] - cx0) <= 3 && abs(g_cr_y[c] - cy0) <= 3 && abs(g_cr_z[c] - cz0) <= 3) {
-            for (let mut s: i64 = 0; s < 16; s += 1) { if (g_cr_n[c * 16 + s] > 0) { need += 1; } }
-            lk_note(g_cr_x[c], g_cr_y[c], g_cr_z[c], B_CRATE);
+    let mut need: i64 = 0; let mut hands: i64 = 0; let mut many: bool = false;          // (stacks for the bundles; crates that have to come into the hands for it)
+    for (let mut c: i64 = 0; c < ST_BD; c += 1) { if (!st_on(c) || st_s[c] >= 3) { hands += 1; } }
+    let mut n: i64 = thing_near(cx0, cz0, 5, K_CRATE);          // one's own crates, then the lights: each is a thing of the land (a light that is in hand, too)
+    for (let mut k: i64 = 0; k < 2; k += 1) {
+        for (let mut i: i64 = 0; i < n; i += 1) {
+            let t: i64 = thing_nth(i); let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3);
+            if (abs(x - cx0) > 3 || abs(y - cy0) > 3 || abs(z - cz0) > 3) { continue; }
+            many = many || lk_ln2 >= 48;
+            lk_note(x, y, z, vox_get(x, y, z));
+            if (k == 1) { if ((thing_get(t, 4) & 7) == FK_KILN) { need += 1; } continue; }
+            let c: i64 = st_find(0, ST_BD, x, y, z);
+            if (c >= 0) { need += st_count(g_cr_n[c * 16 .. c * 16 + 16]); continue; }
+            if (st_empty(t)) { continue; }
+            hands -= 1;
+            for (let mut q: i64 = 0; q < 16; q += 1) { if (((thing_get(t, 4 + (q >> 2)) >> ((q & 3) * 16 + 8)) & 127) != 0) { need += 1; } }
         }
+        n = thing_near(cx0, cz0, 5, K_LIT);
     }
-    for (let mut f: i64 = 0; f < NF; f += 1) {
-        if (g_f_k[f] != 0 && abs(g_f_x[f] - cx0) <= 3 && abs(g_f_y[f] - cy0) <= 3 && abs(g_f_z[f] - cz0) <= 3) {
-            if (g_f_k[f] == FK_KILN && g_f_a[f] != 0) { need += 1; }
-            lk_note(g_f_x[f], g_f_y[f], g_f_z[f], vox_get(g_f_x[f], g_f_y[f], g_f_z[f]));
-        }
-    }
+    if (hands < 1 || many) { need = 1000; }
     if (need > 0 && need > lk_free_places()) { lk_ml = lk_ml & (0 - 1 - LK_HOLD_L); }
 }
 // one ball for each soft kind that is there; returns the cells changed
@@ -439,7 +422,11 @@ fn lk_cache_kegs(x: i64, z: i64) -> i64 {
 
 // ---- the tick ----
 fn lk_flames_tick() {            // flames beside kegs: lit rushlights (the list of lit things) and pots that stand down
-    for (let mut f: i64 = 0; f < NF; f += 1) { if (g_f_k[f] == FK_RUSH && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_RUSH) { lk_neighbours(g_f_x[f], g_f_y[f], g_f_z[f]); } }
+    let n: i64 = lk_tk % 60 == 3 ? thing_near(g_px >> 8, g_pz >> 8, 48, K_LIT) : 0;          // (the rushlights more seldom: where one is lit or set, or a keg beside one, it is asked at once)
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i); if ((thing_get(t, 4) & 7) != FK_RUSH) { continue; }
+        let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3); if (vox_get(x, y, z) == B_RUSH) { lk_neighbours(x, y, z); }
+    }
     for (let mut i: i64 = 0; i < fi_pt_n; i += 1) { lk_neighbours(fi_pt_x[i], fi_pt_y[i], fi_pt_z[i]); }
     for (let mut i: i64 = 0; i < LK_KEGS; i += 1) { if (lk_kt[i] > 0) { lk_neighbours(lk_kx[i], lk_ky[i], lk_kz[i]); } }
 }

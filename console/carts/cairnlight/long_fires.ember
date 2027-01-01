@@ -433,7 +433,6 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
 }
 // a block was put down: an emberstone in a bowl
 fn lf_put(id: i64, x: i64, y: i64, z: i64) {
-    if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }      // (kept with the block: a crate of your own never pays out as a cache, not even when the program was killed before the game's block was written)
     if (id != B_STONE) { return; }
     fi_sync();
     let b: i64 = fi_bowl_at(x, y, z);

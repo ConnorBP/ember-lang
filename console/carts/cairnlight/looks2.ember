@@ -2,7 +2,7 @@
 // uses texture 2 + N on its sides and 80 + N on its top (so the table below is one line a texture). Items that are not blocks (down, resin,
 // bronze...) are registered as blocks too, only for their picture: the hotbar icon and the dropped sprite. Only fire, lamps and emberstone glow.
 
-fn tx(art: u8[], id: i64) { vox_tex(art, 2 + id); }
+fn tx(art: u8[], id: i64) { vox_tex(art, 2 + row_of(id)); }
 fn tt(art: u8[], id: i64) { vox_tex(art, T_TOP0 + id); }
 
 fn load_textures_c() {
@@ -383,7 +383,8 @@ fn load_textures_d() {
 
 // how each is drawn: flags 1 liquid, 2 glowing, 4 holes, 8 not a target, bits 4..7 the light it gives, 256 a cross (two flat planes from corner to corner: the plants)
 fn blk(id: i64, top: bool, flags: i64) {
-    vox_block(id, 2 + id, top ? T_TOP0 + id : 2 + id, flags);
+    let t: i64 = 2 + row_of(id);
+    vox_block(id, t, top ? T_TOP0 + id : t, flags);
 }
 fn shp(id: i64, t: i64, flags: i64) { vox_block(id, t, t, flags); }
 // the id of a thing that has a direction (stairs, a closed door or shutter, a ladder) turned to side q

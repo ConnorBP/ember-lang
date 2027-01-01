@@ -153,79 +153,74 @@ fn bundle_cell(x: i64, y: i64, z: i64) -> i64 {
     return cell(x, y, z);
 }
 fn bundle_free() -> i64 {
-    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] == 0) { return b; } }
+    for (let mut b: i64 = 0; b < 4; b += 1) { if (g_bd_on[b] == 0) { return b; } }
     return 0 - 1;
 }
-// put one stack into bundle b (merging with alike); false if it has no room
-fn bundle_put(b: i64, id: i64, n: i64) -> bool { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
+// n of a thing into a bundle: those within three blocks of a place, else a new one there, else any other; returns what no bundle takes
+fn bundle_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
     let mut left: i64 = n;
-    for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
-        let i: i64 = b * 48 + s;
-        if (bd_n[i] > 0 && bd_i[i] == id && bd_n[i] < STACK) { let t: i64 = min_i64(left, STACK - bd_n[i]); bd_n[i] += t; left -= t; }
+    if (g_world == 3) { left = st_give(id, n, x, y, z); }
+    else {
+        for (let mut k: i64 = 0; k < 4 && left > 0; k += 1) { if (g_bd_on[k] != 0 && abs_i64(g_bd_x[k] - x) <= 3 && abs_i64(g_bd_z[k] - z) <= 3 && abs_i64(g_bd_y[k] - y) <= 3) { left = st_bput(k, id, left); } }
+        let b: i64 = left > 0 ? bundle_free() : 0 - 1;
+        if (b >= 0) {
+            let c: i64 = bundle_cell(x, y, z);
+            g_bd_on[b] = 1; g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c);
+            for (let mut s: i64 = b * 48; s < b * 48 + 48; s += 1) { g_bd_n[s] = 0; g_bd_id[s] = 0; }
+            left = st_bput(b, id, left);
+        }
     }
-    for (let mut s: i64 = 0; s < 48 && left > 0; s += 1) {
-        let i: i64 = b * 48 + s;
-        if (bd_n[i] == 0) { bd_i[i] = id; bd_n[i] = left; left = 0; }
-    }
-    return left == 0;
+    for (let mut k: i64 = 0; k < NBD && left > 0; k += 1) { if (g_bd_on[k] == 1) { left = st_bput(k, id, left); } }
+    return left;
 }
-fn bundle_drop_all() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
+fn bundle_drop_all() {
     if (inv_total() == 0) { return; }
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
-    let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c);
-    // an existing bundle within three blocks takes more; else a new one
-    let mut b: i64 = 0 - 1;
-    for (let mut k: i64 = 0; k < NBD; k += 1) {
-        if (g_bd_on[k] != 0 && abs_i64(g_bd_x[k] - x) <= 3 && abs_i64(g_bd_z[k] - z) <= 3 && abs_i64(g_bd_y[k] - y) <= 3) { b = k; break; }
-    }
-    if (b < 0) { b = bundle_free(); }
-    if (b < 0) { b = 0; }
-    if (g_bd_on[b] == 0) { g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut s: i64 = 0; s < 48; s += 1) { bd_n[b * 48 + s] = 0; bd_i[b * 48 + s] = 0; } }
+    // (what no bundle takes stays with you: nothing is ever deleted)
     for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] > 0) {
-            // a bundle that is full: try the others; if none has room the stack stays with you (nothing is ever deleted)
-            let mut ok: bool = bundle_put(b, g_inv_id[i], g_inv_n[i]);
-            for (let mut k: i64 = 0; k < NBD && !ok; k += 1) { if (g_bd_on[k] != 0 && k != b) { ok = bundle_put(k, g_inv_id[i], g_inv_n[i]); } }
-            if (ok) { g_inv_n[i] = 0; g_inv_id[i] = 0; }
-        }
+        if (g_inv_n[i] > 0) { g_inv_n[i] = bundle_give(g_inv_id[i], g_inv_n[i], px_of(c), py_of(c), pz_of(c)); if (g_inv_n[i] == 0) { g_inv_id[i] = 0; } }
     }
 }
 // walking into a bundle takes its things back
 fn bundles_tick() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
+    if (g_world == 3) { st_bundles_tick(); }
     for (let mut b: i64 = 0; b < NBD; b += 1) {
-        if (g_bd_on[b] == 0) { continue; }
-        // never buried: a block or water that comes over it lifts it to the nearest free cell
-        if ((g_time & 31) == 0) {
+        if (g_bd_on[b] != 1) { continue; }
+        // never buried: a block or water that comes over it lifts it to the nearest free cell (the Long Land's: long_stores.ember moves those that lie in the land)
+        if ((g_time & 31) == 0 && (g_world != 3 || st_at(K_BUNDLE, g_bd_x[b], g_bd_y[b], g_bd_z[b]) == 0)) {
             let v: i64 = vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]);
-            if (v != B_AIR) { let c: i64 = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); }
-            else if (g_world == 3 && g_bd_y[b] > 1 && vox_get(g_bd_x[b], g_bd_y[b] - 1, g_bd_z[b]) == B_AIR) { g_bd_y[b] -= 1; }          // ... and it hangs in no air: where the ground under it went it sinks after it
+            if (v > 0) { let c: i64 = g_world == 3 ? st_bcell(g_bd_x[b], g_bd_y[b], g_bd_z[b]) : bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); } }
+            else if (g_world == 3 && v == B_AIR && g_bd_y[b] > 1 && vox_get(g_bd_x[b], g_bd_y[b] - 1, g_bd_z[b]) == B_AIR && !st_cell_taken(g_bd_x[b], g_bd_y[b] - 1, g_bd_z[b])) { g_bd_y[b] -= 1; }          // ... and it hangs in no air: where the ground under it went it sinks after it
         }
         let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
         let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
         let dy: i64 = g_bd_y[b] * 256 - g_py;
         if (dx * dx + dz * dz < 200 * 200 && dy > 0 - 400 && dy < 500) {
-            let mut left: i64 = 0;
+            let mut left: i64 = 0; let mut some: bool = false;
             for (let mut s: i64 = 0; s < 48; s += 1) {
                 let i: i64 = b * 48 + s;
                 if (bd_n[i] > 0) {
-                    let r: i64 = inv_add_n(bd_i[i], bd_n[i]);
+                    let r: i64 = inv_add_n(bd_i[i], bd_n[i]); some = some || r < bd_n[i];
                     bd_n[i] = r;
                     if (r == 0) { bd_i[i] = 0; } else { left += r; }
                 }
             }
-            if (left == 0) { g_bd_on[b] = 0; say(M_BUNDLE); sfx_pickup(); }
+            if (g_world == 3 && some) { st_touch(ST_BD + b); if (left == 0) { st_place(g_bd_x[b], g_bd_y[b], g_bd_z[b], 0, 0 - 1, 0); } }
+            if (left == 0) { g_bd_on[b] = g_world == 3 ? 2 : 0; say(M_BUNDLE); sfx_pickup(); }          // (2: emptied; the land may still hold it until the save is written)
             else { say(M_FULL); }
         }
     }
 }
+global nb_x: i64 = 0; global nb_z: i64 = 0;          // where the nearest lies
 fn nearest_bundle() -> i64 {
     let mut best: i64 = 0 - 1;
     let mut bd: i64 = 1 << 60;           // (as far as it may be: in the Long Land one wakes hundreds of blocks from one's things)
-    for (let mut b: i64 = 0; b < NBD; b += 1) {
-        if (g_bd_on[b] != 0) {
-            let dx: i64 = g_bd_x[b] * 256 - g_px; let dz: i64 = g_bd_z[b] * 256 - g_pz;
+    for (let mut b: i64 = 0; b < NBD + 32; b += 1) {          // (those one has in hand, then the places where bundles lie in the land)
+        if (b < NBD ? g_bd_on[b] == 1 : (g_world == 3 && b - NBD < st_pn)) {
+            let x: i64 = b < NBD ? g_bd_x[b] : st_px[b - NBD]; let z: i64 = b < NBD ? g_bd_z[b] : st_pz[b - NBD];
+            let dx: i64 = x * 256 - g_px; let dz: i64 = z * 256 - g_pz;
             let d: i64 = dx * dx + dz * dz;
-            if (d < bd) { bd = d; best = b; }
+            if (d < bd) { bd = d; best = b; nb_x = x; nb_z = z; }
         }
     }
     return best;
@@ -291,13 +286,13 @@ fn hearth_x_near(x: i64, y: i64, z: i64) -> i64 {
     for (let mut i: i64 = 0; i < NF; i += 1) {
         if (g_f_k[i] == FK_HEARTH && abs_i64(g_f_x[i] - x) <= 4 && abs_i64(g_f_z[i] - z) <= 4) { return g_f_x[i]; }
     }
-    return x;
+    return g_world == 3 && st_hearth(x, y, z, 4, 3) != 0 ? st_hx : x;
 }
 fn hearth_z_near(x: i64, y: i64, z: i64) -> i64 {
     for (let mut i: i64 = 0; i < NF; i += 1) {
         if (g_f_k[i] == FK_HEARTH && abs_i64(g_f_x[i] - x) <= 4 && abs_i64(g_f_z[i] - z) <= 4) { return g_f_z[i]; }
     }
-    return z;
+    return g_world == 3 && st_hearth(x, y, z, 4, 3) != 0 ? st_hz : z;
 }
 global g_sleep_to: i64 = 0;
 // the night passes in about three seconds; something that comes near wakes you

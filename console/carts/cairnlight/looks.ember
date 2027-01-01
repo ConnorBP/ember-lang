@@ -102,28 +102,30 @@ const B_SPROUT: i64 = 44;     // a seedling: ripens by the clock into the crop i
 const B_RIMEKALE: i64 = 45;
 const B_WAYSTONE: i64 = 46;   // marks the old roads; cannot be broken
 const B_SLUICE: i64 = 47;     // the Fen's sluice plug: break it and the pool drains
-// items that are not blocks: they have an id and a picture (registered as blocks for vox_icon and dropped sprites) but are never placed
-const I_FIRST: i64 = 48;
-const I_DOWN: i64 = 48;
-const I_RESIN: i64 = 49;
-const I_KINDLING: i64 = 50;
-const I_SHARD: i64 = 51;        // rime shard
-const I_ROAST: i64 = 52;
-const I_BROTH: i64 = 53;
-const I_BRONZE: i64 = 54;
-const I_TIN: i64 = 55;
-const I_COPPER: i64 = 56;
-const I_SILK: i64 = 57;
-const I_CHITIN: i64 = 58;
-const I_WHET: i64 = 59;
-const I_BUCKET: i64 = 60;
-const I_CLAY: i64 = 61;
-const I_SEED_A: i64 = 62;     // ashroot seed
-const I_SEED_C: i64 = 63;     // cellarcap spores
-const I_SEED_K: i64 = 64;     // rimekale seed
-const I_SKYIRON: i64 = 65;
-const I_KALE: i64 = 66;       // a cooked-free meal: rimekale, eaten raw
-const I_LAST: i64 = 66;
+// the things of the satchel: 128 to 146 (48 to 66 until wave 4: those numbers are blocks of the world now, plan_LONG_LAND 4.5). A thing is never a block: vox_block describes
+// its picture for vox_icon alone. In the tables of names, uses, sources and pictures it keeps its old row (row_of), and in the game's own save its old number (save.ember sv_id)
+const I_FIRST: i64 = 128;
+const I_DOWN: i64 = 128;
+const I_RESIN: i64 = 129;
+const I_KINDLING: i64 = 130;
+const I_SHARD: i64 = 131;        // rime shard
+const I_ROAST: i64 = 132;
+const I_BROTH: i64 = 133;
+const I_BRONZE: i64 = 134;
+const I_TIN: i64 = 135;
+const I_COPPER: i64 = 136;
+const I_SILK: i64 = 137;
+const I_CHITIN: i64 = 138;
+const I_WHET: i64 = 139;
+const I_BUCKET: i64 = 140;
+const I_CLAY: i64 = 141;
+const I_SEED_A: i64 = 142;     // ashroot seed
+const I_SEED_C: i64 = 143;     // cellarcap spores
+const I_SEED_K: i64 = 144;     // rimekale seed
+const I_SKYIRON: i64 = 145;
+const I_KALE: i64 = 146;       // a cooked-free meal: rimekale, eaten raw
+const I_LAST: i64 = 146;
+fn row_of(id: i64) -> i64 { return is_thing(id) ? id - 80 : id; }
 // the other directions and states of the shaped blocks (kin() says which thing they are)
 const B_STAIRS_1: i64 = 67;      // stairs rising to side 1, 2, 3
 const B_DOOR_1: i64 = 70;        // a closed door on side 1, 2, 3
@@ -167,7 +169,7 @@ fn side_tex(id: i64) -> i64 {
     if (id == B_CAIRN) { return T_CAIRN_SIDE; }
     if (id == B_FIRE) { return T_FIRE; }
     if (lt_has(id)) { return lt_tex(id); }
-    if (id >= 12) { return 2 + id; }
+    if (id >= 12) { return 2 + row_of(id); }
     return T_KEEL;
 }
 

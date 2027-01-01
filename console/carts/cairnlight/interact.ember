@@ -312,7 +312,7 @@ fn place_block() -> bool {
     let y: i64 = py_of(t);
     let z: i64 = pz_of(t);
     if (!is_none(m) && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
-    if (!place_ok(id)) { return false; }
+    if (!place_ok(id, x, y, z)) { return false; }
     vox_set(x, y, z, !is_none(m) ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }

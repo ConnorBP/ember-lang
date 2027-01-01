@@ -244,6 +244,7 @@ fn spawn_cave_spot() -> i64 {
     return NONE;
 }
 fn lights_to_snuff() -> i64 {
+    if (g_world == 3) { return st_lit(g_px >> 8, g_py >> 8, g_pz >> 8, 64, 64, (1 << FK_RUSH) | (1 << FK_LAMP), 0 - 2) != 0 ? 1 : 0; }
     let mut n: i64 = 0;
     for (let mut i: i64 = 0; i < NF; i += 1) {
         if ((g_f_k[i] == FK_LAMP && vox_get(g_f_x[i], g_f_y[i], g_f_z[i]) == B_LAMP) || g_f_k[i] == FK_RUSH) { n += 1; }
@@ -368,7 +369,9 @@ fn think_wing(i: i64) {
     // the nearest light it can put out
     let mut best: i64 = 0 - 1;
     let mut bd: i64 = 1000000000;
-    for (let mut f: i64 = 0; f < NF; f += 1) {
+    let land: i64 = g_world == 3 ? st_wing(i) : 0;          // (the Long Land's lights are things of the land)
+    if (land != 0) { best = NF; }
+    for (let mut f: i64 = 0; f < NF && g_world != 3; f += 1) {
         let k: i64 = g_f_k[f];
         if ((k == FK_LAMP && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_LAMP) || k == FK_RUSH) {
             let dx: i64 = g_f_x[f] * 256 + 128 - c_x(i);
@@ -381,14 +384,14 @@ fn think_wing(i: i64) {
         body_vel(b, (rnd(7) - 3) * 30, (rnd(5) - 2) * 20, (rnd(7) - 3) * 30);
     } else {
         hint_show(H_WING);
-        let tx: i64 = g_f_x[best] * 256 + 128;
-        let tz: i64 = g_f_z[best] * 256 + 128;
-        let ty: i64 = g_f_y[best] * 256 + 120;
+        let tx: i64 = (best == NF ? thing_get(land, 1) : g_f_x[best]) * 256 + 128;
+        let tz: i64 = (best == NF ? thing_get(land, 3) : g_f_z[best]) * 256 + 128;
+        let ty: i64 = (best == NF ? thing_get(land, 2) : g_f_y[best]) * 256 + 120;
         let dx: i64 = tx - c_x(i); let dy: i64 = ty - (c_y(i) + 40); let dz: i64 = tz - c_z(i);
         let d: i64 = max_i64(1, isqrt(dx * dx + dz * dz + dy * dy));
         let wob: i64 = isin((c_t[i] * 150) & 4095) / 400;
         body_vel(b, (dx * 110) / d + wob, (dy * 110) / d + (wob >> 1), (dz * 110) / d - wob);
-        if (d < 150) { put_out(best); f_del(best); sfx_hiss(); c_t[i] = 1400; }
+        if (d < 150) { if (best == NF) { st_out(land); } else { put_out(best); f_del(best); } sfx_hiss(); c_t[i] = 1400; }
     }
     c_step(i);
 }
@@ -410,6 +413,8 @@ fn think_drift(i: i64) {
             if (k == FK_RUSH || !roof_over(g_f_x[f], g_f_y[f], g_f_z[f])) { put_out(f); f_del(f); sfx_hiss(); }
         }
     }
+    let t: i64 = g_world == 3 ? st_lit(x, y, z, 1, 2, (1 << FK_RUSH) | (1 << FK_HEARTH), 0) : 0;
+    if (t != 0 && ((thing_get(t, 4) & 7) == FK_RUSH || !roof_over(st_hx, st_hy, st_hz))) { st_out(t); sfx_hiss(); }
 }
 fn think_slag(i: i64) {
     // it cools and stops when wet; what is left is a crust of emberstone

@@ -1540,7 +1540,7 @@ int64_t n_vox_tex(uint8_t* p, int64_t len, int64_t t) {
 void n_vox_block(int64_t id, int64_t side, int64_t top, int64_t flags) {
     Work wk;
     if (!vox::set_block(id, side, top, flags, &wk.extra))
-        vox_misuse(vox::kMBlock, "vox_block: block 1..127, textures 0..159");
+        vox_misuse(vox::kMBlock, "vox_block: block 1..127 (128..255 a picture for vox_icon alone), textures 0..159");
 }
 void n_vox_cam(int64_t x, int64_t y, int64_t z) {
     Work wk;
@@ -1784,8 +1784,8 @@ void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
     x = clampi(x, -4096, 4096);
     y = clampi(y, -4096, 4096);
     const int n = big ? 16 : 8;
-    if (id < 1 || id >= vox::kBlocks || !vox::state().blk[id].set) {
-        vox_misuse(vox::kMIcon, "vox_icon: a block 1..127 that vox_block has described");
+    if (id < 1 || id >= vox::kPics || !(id < vox::kBlocks ? vox::state().blk[id] : vox::state().pic[id - vox::kBlocks]).set) {
+        vox_misuse(vox::kMIcon, "vox_icon: a block 1..127, or a picture 128..255, that vox_block has described");
         return;
     }
     for (int j = 0; j < n; ++j)

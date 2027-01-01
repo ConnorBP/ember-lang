@@ -95,7 +95,9 @@ fn wd_load_world(play: i64, fresh: i64) {
 }
 // play begins; over a damaged block the title asks first (ll_keep_ask)
 fn wd_begin() {
+    if (!wd_known(g_wd_cur)) { wd_open(); return; }          // (its block is a newer game's, and the list did not know yet)
     if (g_have_save == 0 && save_bad()) { g_mode = M_TITLE; g_mt = 0; g_ll_ask = 2; return; }
+    if (wd_stores()) { g_mode = M_TITLE; g_mt = 0; g_ll_ask = 4; return; }
     start_play();
 }
 // when a world is loaded: play at once (it was chosen in the list) or the title
@@ -160,7 +162,7 @@ fn wd_do_erase(i: i64) {
     if (was) { wd_load_world(0, 0); }
 }
 fn wd_do_grow(i: i64) {
-    wd_put(i, WF_VER, LL_NEWEST); wd_put(i, WF_FLAGS, wd_get(i, WF_FLAGS) | WD_GREW);
+    wd_raise(i, LL_NEWEST); wd_put(i, WF_FLAGS, wd_get(i, WF_FLAGS) | WD_GREW);
     wd_write();
     if (i == g_wd_cur) { wd_load_world(0, 0); }   // the world is made again under the newer rule (the window in memory has the old one)
 }

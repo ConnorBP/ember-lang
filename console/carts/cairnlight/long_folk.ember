@@ -159,12 +159,7 @@ fn fw_route(i: i64, tx: i64, tz: i64, th: i64) {
 }
 fn fw_dwell(i: i64, ticks: i64, kind: i64) { fw_st[i] = W_DWELL; fw_tm[i] = ticks; fw_kd[i] = kind; body_vel(FW_BODY + i, 0, body_get(FW_BODY + i, 4), 0); }
 fn fw_night() -> bool { return night_level() >= 5; }
-fn fw_hearth_near(i: i64) -> i64 {
- for (let mut f: i64 = 0; f < NF; f += 1) {
-  if (g_f_k[f] == FK_HEARTH && abs(g_f_x[f] * 256 - fw_bx(i)) < 6144 && abs(g_f_z[f] * 256 - fw_bz(i)) < 6144 && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_HEARTH_LIT) { return f; }
- }
- return 0 - 1;
-}
+fn fw_hearth_near(i: i64) -> bool { return st_hearth(fw_bx(i) >> 8, fw_by(i) >> 8, fw_bz(i) >> 8, 23, 64) != 0; }          // (where it stands: st_hx, st_hy, st_hz)
 fn fw_choose(i: i64) {
  if (cw_job(i)) { return; }          // the village builds (long_crew.ember)
  let ho: i64 = fw_ho[i]; let r: i64 = hash(fw_nm[i] + fw_tk / 97, i * 7 + 1) >> 3;
@@ -184,12 +179,11 @@ fn fw_choose(i: i64) {
   fw_route(i, fw_work_x[f], fw_work_z[f], f); fw_kd[i] = 3; return;
  }
  if (a == 3) {
-  let f: i64 = fw_hearth_near(i);
-  if (f >= 0) {
-   let hx: i64 = g_f_x[f]; let hz: i64 = g_f_z[f]; let mut sx: i64 = hx + 1; let mut sz: i64 = hz;
-   if (!fw_free(sx, g_f_y[f], sz)) { sx = hx - 1; }
-   if (!fw_free(sx, g_f_y[f], sz)) { sx = hx; sz = hz + 1; }
-   if (fw_free(sx, g_f_y[f], sz)) { fw_route(i, sx, sz, 0 - 1); fw_kd[i] = 4; return; }
+  if (fw_hearth_near(i)) {
+   let hx: i64 = st_hx; let hy: i64 = st_hy; let hz: i64 = st_hz; let mut sx: i64 = hx + 1; let mut sz: i64 = hz;
+   if (!fw_free(sx, hy, sz)) { sx = hx - 1; }
+   if (!fw_free(sx, hy, sz)) { sx = hx; sz = hz + 1; }
+   if (fw_free(sx, hy, sz)) { fw_route(i, sx, sz, 0 - 1); fw_kd[i] = 4; return; }
   }
  }
  fw_route(i, fw_vx + 2 + (r >> 5) % 5 - 2, fw_vz + 3 + (r >> 9) % 3, 0 - 1); fw_kd[i] = 0;
@@ -215,7 +209,7 @@ fn fw_stand(i: i64) {
  }
  if (bt_on && fw_in[i] < 0 && d2 < 12288 * 12288) { fw_turn(i, fi_bearing(dx, dz), 120); fw_hi[i] = max(fw_hi[i], 2); return; }          // somebody goes by in a boat: it waves as long as it sees you
  if (fw_kd[i] == 3 && fw_in[i] >= 0) { let j: i64 = fw_in[i]; fw_turn(i, fi_bearing(0 - fw_ddx(fw_hq[j]), 0 - fw_ddz(fw_hq[j])), 120); return; }          // its work stands at the back wall
- if (fw_kd[i] == 4) { let f: i64 = fw_hearth_near(i); if (f >= 0) { fw_turn(i, fi_bearing(g_f_x[f] * 256 + 128 - fw_bx(i), g_f_z[f] * 256 + 128 - fw_bz(i)), 120); } return; }
+ if (fw_kd[i] == 4) { if (fw_hearth_near(i)) { fw_turn(i, fi_bearing(st_hx * 256 + 128 - fw_bx(i), st_hz * 256 + 128 - fw_bz(i)), 120); } return; }
  fw_turn(i, (hash(fw_nm[i], fw_tk / 140) * 16) & 4095, 40);
 }
 fn fw_reach(i: i64, k: i64) {          // it has come to point k of its way
@@ -385,12 +379,7 @@ fn fw_gift_start() {
  }
  if (best >= 0) { fw_gw = best; fw_st[best] = W_GIFT; fw_tm[best] = 0; fw_cr[best] = 0; }
 }
-fn fw_glazed(i: i64) -> bool {
- for (let mut f: i64 = 0; f < NF; f += 1) {
-  if (g_f_k[f] == FK_LAMP && abs(g_f_x[f] * 256 - fw_bx(i)) < 2560 && abs(g_f_z[f] * 256 - fw_bz(i)) < 2560 && vox_get(g_f_x[f], g_f_y[f], g_f_z[f]) == B_GLAZED) { return true; }
- }
- return false;
-}
+fn fw_glazed(i: i64) -> bool { return st_lit(fw_bx(i) >> 8, fw_by(i) >> 8, fw_bz(i) >> 8, 9, 64, 1 << FK_LAMP, B_GLAZED) != 0; }
 // a keg has gone off (its place in 1/256 block): the flames of the Wicks within seven blocks are blown out
 fn fw_blast(x: i64, y: i64, z: i64) {
  for (let mut i: i64 = 0; i < fw_n; i += 1) {

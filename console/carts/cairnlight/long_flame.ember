@@ -48,6 +48,7 @@ fn fi_flame_calc(near: i64) {                  // near: the nearest burning fire
         let dx: i64 = g_f_x[i] - (g_px >> 8); let dz: i64 = g_f_z[i] - (g_pz >> 8); let d: i64 = dx * dx + dz * dz;
         if (d < bd) { bd = fi_place(FS_HEARTH, g_f_x[i], g_f_y[i], g_f_z[i]); fi_ft = 0 - 1; }
     }
+    if (st_hearth(g_px >> 8, g_py >> 8, g_pz >> 8, 300, 128) != 0 && (st_hx - (g_px >> 8)) * (st_hx - (g_px >> 8)) + (st_hz - (g_pz >> 8)) * (st_hz - (g_pz >> 8)) < bd) { bd = fi_place(FS_HEARTH, st_hx, st_hy, st_hz); fi_ft = 0 - 1; }
     for (let mut i: i64 = 0; i < 3; i += 1) {
         if (((g_ll_huts >> i) & 1) != 0) { continue; }
         home_hut(i);
