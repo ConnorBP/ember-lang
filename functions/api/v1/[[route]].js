@@ -2141,13 +2141,14 @@ async function handlePostCart(request, env) {
   const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
     (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
   const wasDynamic = catalog._shown.has(slug);
+  const ours = entry.official || isAdminSession;
   let held = await S.getJson(kv, 'held:' + slug);
-  if (held && !catalog._dyn.has(slug) && (entry.official || isAdminSession)) {   // it was about a cart that is gone; this one is the site's or an administrator's
+  if (held && ours && !catalog._dyn.has(slug)) {   // it was about a cart that is gone; this one is the site's or an administrator's
     await kvDelete(kv, 'held:' + slug);
     held = null;
   }
   let prevState = (await readCartState(kv, env, catalog._stats, catalog._mod, slug, wasDynamic, existing ? existing.version_code : 0)) || {};
-  if (!existing && !S.isHidden(prevState.status)) {   // the name comes back after its author took it off: held back then, held back now
+  if (!existing && !ours) {   // the name comes back after its author took it off: held back then, held back now
     const tomb = await readTombstone(kv, slug);
     prevState = S.cartState((tomb && tomb.held && Object.assign({ decided_by: 'admin' }, tomb.held)) || null, held, 0, false) || {};
   }

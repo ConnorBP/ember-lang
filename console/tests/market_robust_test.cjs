@@ -572,7 +572,11 @@ async function scModeration(S) {
   tick();
   check((await publish(S, alice, 'held', 1)).status === 403, t + 'after an admin removed it, even the holder asks an admin');
   check((await publish(S, adm, 'held', 1, { author: 'Root' })).status === 201, t + 'an admin can publish the name');
-  // a name that was removed is also kept from an anonymous official release
+  // what was held back of an author's cart is not held against an administrator's under the same name
+  tick();
+  check((await publish(S, bob, 'passed_on', 1)).status === 201 && (await A('PATCH', '/api/v1/admin/carts/passed_on', { status: 'delisted' })).status === 200 &&
+    (await S.call('DELETE', '/api/v1/my-carts/passed_on', { cookie: bob.cookie, csrf: bob.csrf })).status === 200, t + 'a delisted cart is removed by its author');
+  check((await publish(S, adm, 'passed_on', 2, { author: 'Root' })).status === 201 && (await publicSlugs(S)).includes('passed_on'), t + 'an admin takes the name, and that cart is public');
 }
 
 async function scAdminRights(S) {

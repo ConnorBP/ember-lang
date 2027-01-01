@@ -572,7 +572,8 @@ function createMarketServer(opts) {
     const startIso = new Date().toISOString();
     const was = aa.getTombstone(entry.slug);
     aa.unmarkCartDeleted(entry.slug);
-    if (was && was.held) aa.setCartOverride(entry.slug, was.held);   // its author took it off and brings it back: held back then, held back now
+    // its author took it off and brings it back: held back then, held back now (an administrator's or an official one is another cart)
+    if (was && was.held && !entry.official && !isAdminSession) aa.setCartOverride(entry.slug, was.held);
     const prevOvr = aa.getCartOverride(entry.slug);
     const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
       (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
