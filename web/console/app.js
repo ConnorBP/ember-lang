@@ -525,7 +525,7 @@
     return (await storeTry) ? blobDb : null;
   }
   function blobKeyBase(id) { const ref = saveRef(id); return NS + 'blob:' + (typeof ref === 'string' ? ref : ref.id) + ':'; }
-  // ---- the save of the last moment (blob_leave.js): what waits, or has not been answered, when the page is left is also put into localStorage, which is written in that very task ----
+  // ---- the save of the last moment (blob_leave.js): what waits, or has not been answered, when the page is left is also put into localStorage, which is written in that very call ----
   // One entry for each game and slot under blobKeyBase(id). The next start of the game takes an entry that checks out and follows what the store holds (lsPlan, blobBind), and writes it to
   // the store; an entry goes when a write of its number or a newer one has been answered, or when the store holds anything else. All of it is best effort: no localStorage, a full one, the
   // shared-link preview and a framed copy have nothing of this and work as before.
@@ -565,28 +565,21 @@
   function blobBegun(r) { return BL && !r.failed && !r.damaged ? BL.lineAdd([], r.best) : null; }   // r: blobReadSlot's result
   // a write that has been taken from the core and not been answered yet: { id, counter, crc, bytes, line, regions } for each slot; line null: it gets no entry
   const blobFlight = blobSlotsOf(0).map(function () { return []; });
-  // The page is being left: the newest of what waits goes to localStorage, for every slot and game. It is picked now and written a few turns of the promise queue later, still in this
-  // task: the regions of an endless world that were handed over in the same call are in their journal by then (region_store.js). A save speaks of the blocks of its moment, so when one of
-  // those regions is neither in the journal nor in the store (no room, another window has the world) there is no entry: the save and the blocks would come from two moments.
-  let leaveParts = null;
+  // The page is being left: the newest of what waits goes to localStorage, for every slot and game, in this very call. The regions of an endless world that were handed over before it are
+  // in their journal by now (region_store.js). A save speaks of the blocks of its moment, so when one of those regions is neither in the journal nor in the store (no room, another window
+  // has the world, the lock is not known yet) there is no entry: the save and the blocks would come from two moments.
   function lsLeave() {
     if (!BL) return;
-    const first = !leaveParts;
-    if (first) leaveParts = new Map();
+    const games = new Map();
     blobFlight.forEach(function (list, s) {
       list.forEach(function (w) {
         if (!w.line) return;
-        const g = leaveParts.get(w.id) || { slots: [], regions: new Set() }, was = g.slots[s];
+        const g = games.get(w.id) || { slots: [], regions: new Set() }, was = g.slots[s];
         if (!was || w.counter > was.counter) g.slots[s] = w;
         if (w.regions) g.regions.add(w.regions);
-        leaveParts.set(w.id, g);
+        games.set(w.id, g);
       });
     });
-    if (first) { let turns = 3; const turn = function () { if (turns-- > 0) Promise.resolve().then(turn); else lsWrite(); }; turn(); }
-  }
-  function lsWrite() {
-    const games = leaveParts;
-    leaveParts = null;
     games.forEach(function (g, id) {
       const ls = lsOf(id);
       if (!ls) return;
@@ -765,6 +758,7 @@
     storeLine(null);
     storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeToldNewer = false; storeLooking = false;
     storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
+    blobSaves = typeof text !== 'string' || /\bblob_save\b/.test(text);
     blobWait = storeUsed;
     blobDamaged = blobSlotsOf(false);
     blobUnread = blobSlotsOf(true);   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
@@ -817,6 +811,7 @@
   // The page leaving (force) takes at once.
   const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = blobSlotsOf(null);
   let blobTimer = 0;
+  let blobSaves = false;                         // the cart knows blob_save (blobLeave asks it to save)
   let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
   let blobKnown = blobSlotsOf(null);      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
   let blobAtOnce = blobSlotsOf(null);     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
@@ -1060,18 +1055,19 @@
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
-    regionFlush();   // the changes of an endless block world, whatever the cart did with blobs
-    // A cart that has not saved yet in this run is asked, too, once it has its saves: what it changed in the land went to the store in the line above, and its own side of that (the blocks
-    // it took out or put down) has to go with it. Never before the saves are in: a cart that is told "none" too early begins a new game.
-    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobId !== null && storeUsed && !blobWait && storeState === 'ok'));
-    if (!M || crashed || worldsHold || !asks) return;
+    // A cart that knows blob_save and has not saved yet in this run is asked, too, once it has its saves: what it changed in the land is written below, and its own side of that (the blocks it took out or
+    // put down) has to go with it. Never before the saves are in: a cart that is told "none" too early begins a new game.
+    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok'));
+    if (!M || crashed || worldsHold || !asks) { regionFlush(); return; }   // (the changes of an endless block world, whatever the cart does with blobs)
     safe(function () {
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
         let saved = false;
         for (let s = 0; s < BLOB_SLOTS; s++) saved = !!M._ec_blob_pending(s) || saved;
-        if (saved) regionFlush();   // what the cart changed in the world in the ticks of leaving goes to the store before the save that speaks of it
+        // The world first, then the save that speaks of it, with nothing between them: a busy browser may end a page that is being closed after any of these ticks. What the cart changed up
+        // to its last tick of leaving is in both then, or in neither.
+        if (i === 0 || saved) regionFlush();
         blobPoll(true);
         let writing = false;
         for (let s = 0; s < BLOB_SLOTS; s++) writing = writing || !!M._ec_blob_pending(s);

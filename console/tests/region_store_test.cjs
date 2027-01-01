@@ -149,10 +149,18 @@ async function recordsTests() {
     // the driver: a window that may not write the world has loose regions (its writes are refused)
     const M = { q: [2], HEAP32: new Int32Array(64), HEAPU8: new Uint8Array(64), _ec_reg_pull() { return M.q.shift() || 0; }, _ec_reg_req: () => 0, _ec_reg_data: () => 32, _ec_reg_written(a, b, c, d, e, st) { M.st = st; }, _ec_reg_attach() {} };
     M.HEAP32[0] = 5; M.HEAP32[5] = 3;
-    const go = async (locks) => { M.q = [2]; M.st = -1; const rs1 = new RegionStore(new MemBackend(), 'x:', mk(200)); await rs1.read('5', 0, 0); const d = new RegionDriver(M, rs1, { locks }); d.poll(); const at = d.loose(); for (let i = 0; i < 20; i++) await tick(); return [at, d.loose(), M.st]; };
-    check(JSON.stringify(await go(null)) === '[true,false,1]', 'the driver: loose from the call on, and not any more when it is written: ' + JSON.stringify(await go(null)));
-    const taken = { request: (n, o, f) => Promise.resolve(f(null)) };
-    check(JSON.stringify(await go(taken)) === '[true,true,4]', 'the driver: another window has the world, the write is refused (4): it stays loose');
+    let went = 0;
+    const go = async (locks, Driver) => {
+      const j1 = mk(200), rs1 = new RegionStore(new MemBackend(), 'x:', j1); await rs1.read('5', 0, 0); await rs1.read('5', 1, 0);
+      const d = new (Driver || RegionDriver)(M, rs1, { locks, lockPrefix: 'go' + (++went) + ':' }), at = [], wr = async (rx) => { M.HEAP32[2] = rx; M.q = [2]; M.st = -1; d.poll(); at.push(d.loose(), j1.m.size > 0); for (let i = 0; i < 20; i++) await tick(); at.push(d.loose(), M.st); };
+      await wr(0); await wr(1); return JSON.stringify(at);
+    };
+    // [loose right after the call, in the journal right after the call, loose later, status], for the first write of a window and for a later one
+    const grants = { request: (n, o, f) => Promise.resolve(f({})) }, taken = { request: (n, o, f) => Promise.resolve(f(null)) };
+    let g = await go(null); check(g === '[false,true,false,1,false,true,false,1]', 'the driver without locks: a region is in the journal before the call returns: ' + g);
+    g = await go(grants); check(g === '[true,false,false,1,false,true,false,1]', 'the driver: loose while the lock of the world is being asked for; with the lock in hand the region is in the journal before the call returns: ' + g);
+    g = await go(taken); check(g === '[true,false,true,4,true,false,true,4]', 'the driver: another window has the world, its writes are refused (4): they stay loose: ' + g);
+    g = await go(grants, class extends RegionDriver { lockHeld() { return false; } }); control(g.endsWith('true,false,false,1]'), 'a driver that always waits for the lock: nothing is in the journal when the call returns (a page that is ended then loses it)');
   }
   // erase takes one world's exact keys only
   const be4 = new MemBackend(); const rs4 = new RegionStore(be4, 'x:');
@@ -426,12 +434,13 @@ async function sameLand2(M, src) {
   s2.start(r2); s2.cam(610, 30); await s2.settle(); await s2.tick(30);
   check(s2.hash() === want, 'land 2: the module loading the native format 4 file gives the native world hash ' + want + ' (got ' + s2.hash() + ')');
   // one moment: the blob of a save waits for the regions
-  const be3 = new MemBackend();
+  const be3 = new MemBackend(); let letGo; const gate = new Promise((r) => { letGo = r; }), put3 = be3.put.bind(be3); be3.put = async (k, v) => { await gate; return put3(k, v); };   // (a store that does not answer before it is let go)
   const s3 = new Session(M, be3, 'l3:');
   s3.start(src); s3.cam(100, 100); await s3.settle();
   s3.cmd(1, 100, 20, 100, 102, 44, 102, 7); await s3.tick();
   s3.cmd(11, 77); await s3.tick();
-  const held = !M._ec_blob_pending(3) && s3.getSlot(33) === 1;
+  let held = s3.getSlot(33) === 1; for (let i = 0; i < 40; i++) { held = held && !M._ec_blob_pending(3); await s3.tick(); }
+  letGo();
   let waited = 0;
   while (!M._ec_blob_pending(3) && waited < 400) { await s3.tick(); waited++; }
   check(held && M._ec_blob_pending(3) && [...be3.m.keys()].some((k) => /:777:0:0:/.test(k)), 'one moment: the module holds the blob until the changed region is stored (' + waited + ' ticks)');

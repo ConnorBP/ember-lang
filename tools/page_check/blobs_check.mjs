@@ -415,6 +415,7 @@ async function twoTabs(label, patch) {
   await saveThree(a); await wait(a, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + (await slot(a, 40)), 20000);
   const b = await start('', label + ': the second tab'); await settled(b);
   await a.ev('window.__drop = true'); const lostN = await saveThree(a);
+  await a.ev('window.dispatchEvent(new Event("pagehide"))');   // (the page is left; a browser on a busy machine may close the tab without telling it, which is another case)
   await closeTab(a);
   const e = JSON.parse((await entry(b)) || 'null'), store0 = await newest(b);
   check(!!e && e.c > store0.counter + 1, label + ': the closed tab left an entry with a higher number (' + (e && e.c) + ' over ' + store0.counter + ')');

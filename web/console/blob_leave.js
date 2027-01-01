@@ -1,5 +1,5 @@
 // blob_leave.js - the save of the last moment. A page that is being left (reload, closed tab, another game) cannot be sure that the browser finishes an IndexedDB write that was
-// started in its last moment: on a busy machine it can be dropped for good. localStorage is written in the very task of leaving. So the bytes of a big save (blob_save) that still
+// started in its last moment: on a busy machine it can be dropped for good. localStorage is written in the very call. So the bytes of a big save (blob_save) that still
 // wait, or whose write has not answered yet, are also put there when the page is left, one entry for each slot of the game, and the next start of the game takes them if they
 // follow what the store holds. Pure rules over a localStorage-like object (getItem, setItem, removeItem, key, length): no page, no IndexedDB. app.js uses it;
 // console/tests/blob_leave_test.cjs checks it (console/tests/blob_leave_page_test.cjs checks the wiring).

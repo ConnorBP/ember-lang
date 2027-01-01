@@ -245,8 +245,11 @@
         });
       });
       this.held.set(world, h);
+      h.got.then(function (mine) { h.mine = mine; });
       return h.got;
     }
+    // is it known by now that this window writes the world? (no promise: a page that is being closed may have no time for its next step)
+    lockHeld(world) { if (!this.o.locks) return true; const h = this.held.get(world); return !!h && h.mine === true && !h.gone; }
     poll() {
       if (!this.ok()) return;
       const M = this.M, gen = this.gen;
@@ -275,12 +278,15 @@
         } else if (kind === 2) {
           const p = M._ec_reg_data(), bytes = len > 0 ? M.HEAPU8.slice(p, p + len) : new Uint8Array(0);
           const no = this.store.handed ? this.store.handed(world, rx, rz) : undefined;   // (the model stores of the tests have none)
-          job = this.haveLock(world).then(function (mine) {
+          const write = function (mine) {
             if (self.o.unavailable && self.o.unavailable()) { if (self.o.onNoStore) self.o.onNoStore(); return 5; }
             if (!mine) return 4;
             if (self.unread()) return 0;
             return self.store.write(world, rx, rz, bytes, no);
-          }).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
+          };
+          // With the lock in hand the write begins in this very step: the region is in the journal when the call that flushed it goes on to the save that speaks of it (app.js blobLeave),
+          // and a page that is ended between the two has both or neither
+          job = (this.lockHeld(world) ? Promise.resolve(write(true)) : this.haveLock(world).then(write)).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
         } else if (kind === 4) {   // the list of the stored worlds (asked by vox_world_count)
           // after every erase asked for before it: an erase waits for its lock first, and a list that overtook it would still name the erased world
           job = this.erases.then(function () { return self.unread() ? null : self.store.worlds(); }).then(function (ws) {
