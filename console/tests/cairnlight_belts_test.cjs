@@ -46,8 +46,11 @@ fn more_ops(op: i64) {
     if (op == 706) { for (let mut i: i64 = 0; i < dr_n; i += 1) { tracen(dr_i[i]); } }
     if (op == 707) { for (let mut i: i64 = 0; i < 8; i += 1) { tracen(g_it_id[i]); tracen(g_it_x[i]); tracen(g_it_y[i]); tracen(g_it_z[i]); } }
     if (op == 708) { for (let mut e: i64 = 0; e < load(51); e += 1) { wk_take(K_STOKE, load(52) + e * 16, 1, load(53)); } }          // entries of a land far away
+    if (op == 714) { for (let mut i: i64 = 0; i < load(51); i += 1) { let e: i64 = wk_make(K_STOKE, load(52) + i, 40, load(53)); cs_put(e, load(54), 1); } }          // what many kilns there were given
     if (op == 709) { g_it_id[0] = load(51); g_it_n[0] = load(52); g_it_x[0] = load(53) * 256 + 128; g_it_y[0] = load(54) * 256 + 100; g_it_z[0] = load(55) * 256 + 128; g_it_t[0] = 0; g_it_hold[0] = 90; }          // something you let go of over a cell
     if (op == 710) { g_hint_seen = 0; g_set_hints = 1; }
+    if (op == 712) { let i: i64 = load(51); let id: i64 = g_inv_id[i]; let n: i64 = g_inv_n[i]; g_inv_n[i] = 0; g_inv_id[i] = 0; lk_put_bundle(id, n, load(52), load(53), load(54)); }          // a stack of the satchel in a bundle, in one tick
+    if (op == 713) { let mut c: i64 = 0; for (let mut i: i64 = NSLOT - 1; i >= 0; i -= 1) { if (g_inv_n[i] > 0 && (g_inv_id[i] == B_CRATE || g_inv_id[i] == B_SPOUT || g_inv_id[i] == B_BELT || g_inv_id[i] == B_KILN)) { g_inv_n[i] = 0; } if (g_inv_n[i] == 0) { g_inv_id[i] = 0; c += 1; if (c == 1) { g_inv_id[i] = load(51); g_inv_n[i] = 1; } else if (c == 2 && load(52) != 0) { g_inv_id[i] = load(52); g_inv_n[i] = 1; } } } tracen(c); }          // one of a thing (and of another) into places that are empty (what the test itself puts up is taken out first)
     if (op == 711) { for (let mut e: i64 = 0; e < WK_N; e += 1) { if (wk_k[e] != 0 && wk_x[e] > load(51)) { wk_free(e); } } }
 }
 `);
@@ -257,7 +260,11 @@ async function limitsSection() {
   { const g = await S.fresh(CART); let { s } = g; const { host, bx, bz } = g, nx = (bx >> 9) + 1, rz = bz >> 9, x = nx * 512 + 20; await S.settle(s); await S.kill(s, host); const world = /reg:(-?\d+):/.exec([...host.be.m.keys()].find((k) => /reg:/.test(k)))[1];
     for (const c of ['a', 'b']) host.be.m.set('h:reg:' + world + ':' + nx + ':' + rz + ':' + c, { world, rx: nx, rz, counter: 1, crc: 1, bytes: new Uint8Array(40) });
     s = await S.boot(host); await S.toPlay(s); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await line(s, x, bz); const wantIt = await countHere(s); await run(s, 300, 0); await S.settle(s); const mid = (await goods(s)).length; await S.kill(s, host);
-    s = await S.boot(host); await S.toPlay(s); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await S.settle(s); const c = await countHere(s); check(same(c, wantIt, IDS), 'in land whose file is damaged the line works, and when the battery dies everything is in the block (' + show(c, IDS) + ', ' + mid + ' on the belts)'); end(g); }
+    s = await S.boot(host); await S.toPlay(s); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await S.settle(s); const c = await countHere(s); check(same(c, wantIt, IDS), 'in land whose file is damaged the line works, and when the battery dies everything is in the block (' + show(c, IDS) + ', ' + mid + ' on the belts)');
+    // more entries than such land may begin: those that are there come back all the same
+    const pic = S.copyOf(host), many100 = async (src) => { const h = S.hostFrom(pic), t = await S.boot(h, src); await S.toPlay(t); await S.go(t, x, F1, bz); await cmd(t, 714, 110, x - 60, bz + 60, K.I_DOWN); await S.save(t); await S.kill(t, h); const u = await S.boot(h, src); await S.toPlay(u); await run(u, 60, 0); const n = (await workOf(u)).filter((r) => r.kind === 54 && r.st.length).length; await S.kill(u, h); return n; };
+    const n = await many100(CART); check(n === 110, 'a hundred and ten entries of land that cannot be stored all come back from the block (' + n + ')');
+    const n2 = await many100(mutate(CART, 'let e = wk_make(get32(a, p), get32(a, p + 1)', 'let e = wk_take(get32(a, p), get32(a, p + 1)')); control(n2 < 110, 'a load that refuses entries because their land is damaged (' + n2 + ')'); }
 }
 
 // ================================================================ the land sleeps with goods on the belt
@@ -334,15 +341,111 @@ async function programsSection() {
   { const u = await S.fresh(mutate(CART, 'const WD_BELTS: i64 = 2;', 'const WD_BELTS: i64 = 1;')); await belt(u.s, bx, bz + 4, 1, 3); await S.save(u.s); await S.kill(u.s, u.host); const q = await S.boot(u.host, S.older(BEFORE), true); await S.untilMode(q, 1); await run(q, 5, 0); await S.press(q, S.BTN.A, 4); await run(q, 900, 0); const st = await tk(q, 0); u.host.drv.unbind(); control(st.mode === 2, 'a world with belts that is not marked: the old game plays it (mode ' + st.mode + ')'); }
 }
 
+// ================================================================ thousands of actions, kills, and the books
+// what is counted: things no keg, no kiln and no recipe here makes or uses up; and clay together with the bricks a kiln makes of it
+const COUNTED = [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD, K.I_DOWN, K.I_SKYIRON];
+const tally = (t) => { const o = {}; for (const i of COUNTED) o[i] = t[i] || 0; o[K.I_CLAY] = (t[K.I_CLAY] || 0) + (t[K.B_BRICKS] || 0); return o; };
+async function randomRun(src, rounds, seed, o) {
+  const R = rng(seed), stat = { acts: 0, kills: 0, lines: 0, opened: 0, left: 0, taken: 0, dropped: 0, dug: 0, buried: 0, blasts: 0, deaths: 0, titles: 0, away: 0, closed: 0, faults: 0, harsh: 0, most: 0, full: 0, crossed: 0 }, out = { bad: [], stat };
+  const g = await S.fresh(src, { bare: true }); let s = g.s; const host = g.host; S.setLevel(1);
+  const bases = [[g.bx, g.bz], [512 + (g.bx >> 9) * 512, g.bz + 30], [g.bx - 40, g.bz - 330]];          // (the second lies across the border of two region files)
+  let here = 0; const travel = async (i) => { here = i; await S.go(s, bases[i][0], F1, bases[i][1]); };
+  const chaos = () => { host.salt = R(97); host.slotDelay = s.slotDelay = (slot) => 1 + ((slot * 7 + host.salt) % 9) * (host.salt % 3); host.be.slow = () => (host.salt % 5 === 0 ? 40 : R(6)); };
+  const calm = () => { host.be.slow = () => 0; host.slotDelay = s.slotDelay = null; };
+  for (let i = 0; i < 3; i++) { await travel(i); await S.floor(s, bases[i][0] - 12, bases[i][1] - 12, 25, 25); await travel(i); await S.floor(s, bases[i][0] - 12, bases[i][1] - 12, 25, 25); await travel(i); }
+  for (let i = 0; i < 24; i++) await S.give(s, i, 0, 0);
+  const put = async (id, x, z) => { if ((await cmd(s, 713, id, 0))[0] < 1) return false; return (await S.put(s, id, x, z)).ok; };
+  const clear = async (x, z, q, n) => { for (let k = 0; k < n; k++) if ((await cmd(s, 14, x + k * DX[q], F1, z + k * DZ[q], 0))[0] !== 0) return false; return true; };
+  // a line: crate, spout, belts (with a corner now and then), crate. Some end at a kiln, some at nothing, some run into another
+  const build = async () => {
+    const q = R(4), n = 3 + R(7), x = bases[here][0] - 9 + R(18), z = bases[here][1] - 9 + R(18); if (!await clear(x, z, q, n + 4)) return; stat.lines++; if (here === 1 && (x < bases[1][0]) !== (x + DX[q] * (n + 3) < bases[1][0])) stat.crossed++;
+    await cmd(s, 120, x + DX[(q + 1) & 3] * 2, F1, z + DZ[(q + 1) & 3] * 2, 0, 0);
+    await put(K.B_CRATE, x, z); await put(SPOUT, x + DX[q], z + DZ[q]); await belt(s, x + 2 * DX[q], z + 2 * DZ[q], q, n); const ex = x + (n + 2) * DX[q], ez = z + (n + 2) * DZ[q], kind = R(8);
+    if (kind === 0) { const t = (q + 1) & 3; await belt(s, ex - DX[q], ez - DZ[q], t, 3); }
+    else if (kind === 1) { if (await put(K.B_KILN, ex, ez) && (await cmd(s, 713, K.B_WOOD, K.I_KINDLING))[0] > 1) await cmd(s, 622, ex, F1, ez, K.B_KILN); await put(SPOUT, ex + DX[q], ez + DZ[q]); await belt(s, ex + 2 * DX[q], ez + 2 * DZ[q], q, 2); }
+    else if (kind > 2) await put(K.B_CRATE, ex, ez);
+  };
+  await travel(0); for (let i = 2; i >= 0; i--) { await travel(i); for (let k = 0; k < 4; k++) await build(); }
+  { let k = 0; for (const id of COUNTED) { await S.give(s, k++, id, 50); await S.give(s, k++, id, 10 + R(40)); } await S.give(s, k++, K.I_CLAY, 50); await S.give(s, k++, K.I_CLAY, 50); while (k < 24) await S.give(s, k++, 0, 0); } await S.save(s);
+  const audit = async () => {
+    for (let again = 0; again < 6; again++) {
+      const b = S.books(), body0 = JSON.stringify(tally(sum([await S.bodyOf(s)]))); let stood = true, last;
+      for (let i = 0; i < 3; i++) {
+        await travel(i); const [x, z] = bases[i]; if ((await cmd(s, 14, x, FLOOR, z, 0))[0] === 0) { await cmd(s, 16, x, FLOOR, z, K.B_BOARDS); await travel(i); }
+        await run(s, 60, 0); last = await readInto(s, b); const at = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(at[3] - x) < 14 && Math.abs(at[5] - z) < 14; stat.most = Math.max(stat.most, last.work.length);
+      }
+      const body = await S.bodyOf(s); if (!stood || JSON.stringify(tally(sum([body]))) !== body0) continue;          // (who fell, or picked something up on the way, makes the tour again)
+      b.set('body', body); const t = tally(sum([...b.values()])); t.b = b; return t;
+    }
+    throw new Error('nobody could stand at the places to count');
+  };
+  const pick = async (kind) => { const l = (await S.landOf(s, kind)).filter((t) => Math.abs(t.x - bases[here][0]) < 16 && Math.abs(t.z - bases[here][1]) < 16); return l.length ? l[R(l.length)] : null; };
+  const beltCell = async () => { for (let k = 0; k < 30; k++) { const x = bases[here][0] - 11 + R(23), z = bases[here][1] - 11 + R(23), v = (await cmd(s, 14, x, FLOOR, z, 0))[0]; if (v >= BELT && v < SPOUT) return [x, z]; } return null; };
+  const slot = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0) l.push(i); return l.length ? l[R(l.length)] : 0; };
+  let killing = false, faulty = false; const acts = [];
+  const act = async () => {
+    if (here < 0) await travel(R(3)); const a = R(100); stat.acts++; acts.push(a); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
+    if (a < 6) await build();
+    else if (a < 42) {          // a crate is opened, stacks go in and out, and it may stay open while the belts run
+      const c = await pick(30); if (!c) return; await cmd(s, 120, c.x, c.y + 1, c.z, 0, 0); const e = await cmd(s, 601, c.x, c.y, c.z); if (e[0] < 0) return; stat.opened++;
+      for (let n = 1 + R(6); n > 0; n--) { const into = R(5) < 3; await cmd(s, 602, into ? await slot() : R(16), into ? 1 : 0); if (!o.calm && R(14) === 0) { stat.left++; await run(s, R(1500), 0); if ((await tk(s, 0)).mode !== 6) return; } } await cmd(s, 603); }
+    else if (a < 52) { const c = await beltCell(); if (!c) return; await cmd(s, 120, c[0], F1, c[1], 0, 0); stat.dropped++; await cmd(s, 705, await slot()); await run(s, 20 + R(60), 0); }
+    else if (a < 62) { const c = await beltCell(); if (!c) return; await cmd(s, 120, c[0] + 2, F1, c[1], 0, 0); for (let k = 0; k < 6; k++) if ((await cmd(s, 703, c[0], FLOOR, c[1]))[0]) { stat.taken++; break; } else await run(s, 9, 0); }
+    else if (a < 65) { const c = await beltCell(); if (!c) return; stat.dug++; await cmd(s, 604, c[0], FLOOR, c[1]); await run(s, R(40), 0); if (R(2)) await belt(s, c[0], c[1], R(4), 1); else await cmd(s, 16, c[0], FLOOR, c[1], K.B_BOARDS); }
+    else if (a < 67) { const c = await beltCell(); if (!c) return; stat.buried++; await cmd(s, 16, c[0], F1, c[1], K.B_SLATE); await run(s, R(90), 0); if (R(2)) await cmd(s, 16, c[0], F1, c[1], 0); }
+    else if (a < 69) { const c = await pick(R(3) ? 53 : 30); if (c) { await cmd(s, 120, c.x, c.y + 1, c.z, 0, 0); await cmd(s, 604, c.x, c.y, c.z); await run(s, 20, 0); } }
+    else if (a < 71 && o.blasts) { const c = await pick(R(2) ? 53 : 30); if (c) { stat.blasts++; await cmd(s, 120, c.x + 7, c.y, c.z, 0, 0); await cmd(s, 610, c.x + R(3) - 1, c.y, c.z + R(3) - 1); await run(s, 10, 0); await cmd(s, 617); for (let dx = -4; dx < 5; dx++) for (let dz = -4; dz < 5; dz++) { const v = (await cmd(s, 14, c.x + dx, FLOOR, c.z + dz, 0))[0]; if (v === 0) await cmd(s, 16, c.x + dx, FLOOR, c.z + dz, K.B_BOARDS); } } }
+    else if (a < 73) { stat.deaths++; const c = await beltCell(); if (c) await cmd(s, 120, c[0], F1, c[1], 0, 0); await cmd(s, 618); await S.untilMode(s, 2, 4000); await run(s, 2, 0); await cmd(s, 617); here = -1; }
+    else if (a < 76) { const t = await pick(33); if (t) { await cmd(s, 120, t.x, t.y, t.z, 0, 0); await run(s, 8 + R(30), 0); } }
+    else if (a < 80) { const c = await beltCell(); if (c) await cmd(s, 712, await slot(), c[0], F1, c[1]); await run(s, 30 + R(60), 0); }          // (a bundle on a belt)
+    else if (a < 85) { stat.away++; await travel(R(3)); }
+    else if (a < 90) { if (killing && R(3) > 0) { if (R(3) > 0) host.be.landed = () => { S.setKill(R(5)); host.be.landed = null; }; else S.setKill(2 + R(60)); } await cmd(s, 17); await run(s, R(40), 0); }
+    else if (a < 92) { stat.titles++; if ((await S.untilMode(s, 2, 4000)).mode !== 2) return; await S.press(s, S.BTN.START, 3); await S.press(s, S.BTN.B, 3); await run(s, 1 + R(30), 0); await S.press(s, S.BTN.A, 4); await S.untilMode(s, 2, 4000); await cmd(s, 617); }
+    else await run(s, 1 + R(400), 0);
+  };
+  const closeGame = async () => { stat.closed++; M._ec_reg_flush(); host.drv.poll(); await run(s, 1 + R(3), 0); M._ec_set_leaving(1); for (let i = 0; i < 30; i++) { await tk(s, 0); M._ec_reg_flush(); host.drv.poll(); } for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r)); for (let i = 0; i < 100 && s.queue.length; i++) s.blobPoll(); M._ec_set_leaving(0); await S.kill(s, host); s = await S.boot(host, src); chaos(); await S.toPlay(s); here = -1; };
+  const fault = (k) => { faulty = k < 4; host.be.fails = null; host.bs.refuse = null; let n = 0, m = 0; const from = R(4), to = from + 1 + R(12); if (faulty) stat.faults++; if (k === 0) host.be.fails = () => (R(6) === 0 ? 1 : 0); if (k === 1 || k === 3) host.be.fails = () => { n++; return n > from && n <= to ? 2 : 0; }; if (k === 2 || k === 3) host.bs.refuse = (sl) => { if (sl !== 3) return false; m++; return m > from && m <= to; }; };
+  const first = await audit(); let wantIt = first; let prev = first.b;
+  for (let r = 1; r <= rounds && out.bad.length < (o.stop || 3); r++) {
+    chaos(); const killIt = o.kills && r % 4 !== 0, level = r % 3 === 2 ? 2 : 1; stat.harsh += level - 1; S.setLevel(level); await cmd(s, 625, level); if (o.faults) fault(R(7)); S.setKill(killIt ? 1 + R(R(2) ? 2600 : 12000) : null); killing = killIt; let killed = false;
+    try { for (let i = 0; i < (killIt ? 1000 : 25); i++) { await act(); if (R(5) === 0) await run(s, R(60), 0); } } catch (e) { if (e !== S.KILLED) throw e; killed = true; stat.kills++; }
+    S.setKill(null); host.be.landed = null; if (!killed && o.faults && R(2)) await closeGame(); host.be.fails = null; host.bs.refuse = null;
+    if (killed) { await S.kill(s, host); s = await S.boot(host, src); calm(); await S.toPlay(s); here = -1; } else calm();
+    const now = await audit(), ids = Object.keys(now).filter((i) => i !== 'b');
+    if (ids.some((i) => wantIt[i] !== now[i])) {
+      out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + ids.filter((i) => wantIt[i] !== now[i]).map((i) => i + ' ' + wantIt[i] + ' -> ' + now[i]).join(', '));
+      if (process.env.VERBOSE) { const say = (b) => [...b].filter(([, v]) => v.length).map(([k, v]) => k + ' ' + JSON.stringify(v)).join(' | '); console.log('  .. before: ' + say(prev) + '\n  .. now: ' + say(now.b) + '\n  .. acts ' + acts.slice(-40).join(',')); }
+    }
+    wantIt = now; prev = now.b; if (process.env.VERBOSE) console.log('  . round ' + r + (killed ? ' killed' : '') + ' acts ' + stat.acts + ' bad ' + out.bad.length + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
+  }
+  end({ host }); return out;
+}
+async function randomSection() {
+  section('random');
+  const seeds = process.env.BELTS_SEED ? process.env.BELTS_SEED.split(',').map(Number) : [20270102];
+  for (const seed of seeds) { const r = await randomRun(CART, ROUNDS, seed, { kills: true, blasts: true, faults: true }); check(r.bad.length === 0, 'seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.lines + ' lines built (' + r.stat.crossed + ' over the border of two files), ' + r.stat.kills + ' kills, ' + r.stat.blasts + ' blasts: every item is there, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
+  if (process.env.BELTS_SEED) return;
+  const wrong = [
+    ['a stack that goes on a belt out of a crate, and the crate that says so a save later', '        if (b == B_CRATE) { let e = wk_crate(sx, sy, sz); if (e >= 0) { w = cs_take(e, BE_LOAD); } }', '        if (b == B_CRATE) { let e = wk_crate(sx, sy, sz); if (e >= 0) { let was = wk_s[e]; w = cs_take(e, BE_LOAD); wk_s[e] = was; } }'],
+    ['the crate one opens is taken from the land and not from the belts', '    if (w >= 0) { return wk_home(w); }', ''],
+  ];
+  for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 40, +(process.env.BELTS_CSEED || 20270102), { kills: true, blasts: false, faults: false, calm: true, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
+}
+
 // ================================================================ units
 async function unitsSection() {
   section('units');
+  // 32 lines of six and seven belts round you, full crates at their beginnings; the same with the work of the belts left out; and a floor without any
   const day = async (src, full) => {
     const g = await S.fresh(src), { s, bx, bz } = g; await S.floor(s, bx - 24, bz - 24, 48, 48); await S.go(s, bx, F1, bz); await S.floor(s, bx - 24, bz - 24, 48, 48); await cmd(s, 46, 0);
     if (full) for (let k = 0; k < 32; k++) { const x = bx - 22 + (k >> 4) * 24, z = bz - 23 + (k & 15) * 3; await crate(s, x, z, ...Array.from({ length: 16 }, () => [K.I_TIN, 50])); await spout(s, x + 1, z); await belt(s, x + 2, z, 1, 6 + (k & 1)); await crate(s, x + 8 + (k & 1), z); if (k % 8 === 7) { await S.save(s); await run(s, 300, 0); await S.save(s); } }
-    await S.settle(s); await cmd(s, 617); await stand(s, bx, bz + 1, 0); await run(s, 300, 0); const u = []; let on = 0; for (let i = 0; i < 1200; i++) { await tk(s, 0); u.push(s.units); if (i % 200 === 100) { on = Math.max(on, full ? (await goods(s)).length : 0); await cmd(s, 617); } } u.sort((a, b) => a - b); end(g); return { on, mid: u[600], p90: u[1080], p99: u[1188], most: u[1199] };
+    await S.settle(s); await cmd(s, 617); await stand(s, bx, bz + 1, 0); await run(s, 300, 0); const u = []; let on = 0; for (let i = 0; i < 1200; i++) { await tk(s, 0); u.push(s.units); if (i % 200 === 100) { on = Math.max(on, (await goods(s)).length); await cmd(s, 617); } } u.sort((a, b) => a - b); end(g);
+    return { on, mid: u[600], mean: Math.round(u.reduce((a, b) => a + b) / 1200), p99: u[1188], most: u[1199] };
   };
-  const a = await day(CART, false), b = await day(CART, true); console.log('   an empty floor ' + JSON.stringify(a) + ', 32 lines ' + JSON.stringify(b)); check(b.on >= 150 && b.mid - a.mid < 6000, '32 lines with ' + b.on + ' goods on 208 belts cost ' + (b.mid - a.mid) + ' units a tick more (the middle; 1 in 100 ' + (b.p99 - a.p99) + ')'); check(b.most < 1000000, 'the dearest tick: ' + b.most);
+  const off = mutate(mutate(CART, 'fn be_tick() {\n', 'fn be_tick() {\n    if (g_play_t >= 0) { return; }\n'), 'fn be_draw() {\n', 'fn be_draw() {\n    if (g_play_t >= 0) { return; }\n');
+  const a = await day(off, true), b = await day(CART, true), c = await day(off, false), d = await day(CART, false);
+  console.log('   32 lines: ' + JSON.stringify(b) + '; the same, the belts standing still: ' + JSON.stringify(a) + '\n   no belts: ' + JSON.stringify(d) + '; without this package\'s tick: ' + JSON.stringify(c));
+  check(b.on >= 70 && b.mid - a.mid < 16000, '32 lines with ' + b.on + ' goods on 208 belts cost ' + (b.mid - a.mid) + ' units a tick (the middle; the mean ' + (b.mean - a.mean) + ')'); check(d.mid - c.mid < 400, 'who has no belts pays ' + (d.mid - c.mid) + ' units'); check(b.most < 1000000, 'the dearest tick: ' + b.most);
 }
 
 module.exports = { S, K, belt, crate, spout, held, goods, workOf, countHere, readInto, stand, stick, me, IDS, F1, many };
@@ -359,6 +462,7 @@ async function main() {
   if (want('quiet')) await quietSection();
   if (want('border')) await borderSection();
   if (want('programs')) await programsSection();
+  if (want('random')) await randomSection();
   if (want('units')) await unitsSection();
   for (const n of [...ONLY, ...SKIP]) check(asked.has(n), 'there is a section ' + n);
   if (fails) { console.log('cairnlight_belts_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }

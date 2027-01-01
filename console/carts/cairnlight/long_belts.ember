@@ -22,7 +22,7 @@ const BE_TAG: i64 = 0x544C4542;          // "BELT"
 const BE_T: i64 = 80;                    // pictures: 80 to 83 the tops, 84 a belt's side, 85 and 86 the spout
 const BE_GO: i64 = 24;                   // ticks a block
 const BE_V: i64 = 171;                   // the same for a body, 1/4096 block a tick
-const BE_LOAD: i64 = 10;                 // so many of a thing a spout pours out at once, every second time a belt has gone on by a block
+const BE_LOAD: i64 = 15; const BE_POUR: i64 = 72;          // so many of a thing a spout pours out at once, and how often: the goods lie three blocks apart (at most twelve are drawn, so a dozen lines show theirs)
 const GD_ALL: i64 = 0x3FFFFFFF;          // a good: what (8 bits), how many (6), bit 14 a loose block (sand that fell on the belt), its cell in the piece x, z (4 each), y (7)
 const GD_LOOSE: i64 = 16384;
 
@@ -45,8 +45,9 @@ fn wk_find(k: i64, x: i64, y: i64, z: i64) -> i64 {
     while (e >= 0 && (wk_x[e] != x || wk_z[e] != z || wk_y[e] != y || wk_k[e] != k)) { e = wk_c[e] - 1; }
     return e;
 }
-fn wk_take(k: i64, x: i64, y: i64, z: i64) -> i64 {          // a new one, empty; -1: all are in use (land that cannot be stored never gets more than two in three)
-    if (wk_n >= WK_N || (wk_n > 84 && vox_unsaved(x, z) > ST_SICK)) { return 0 - 1; }
+fn wk_take(k: i64, x: i64, y: i64, z: i64) -> i64 { return wk_n > 84 && vox_unsaved(x, z) > ST_SICK ? 0 - 1 : wk_make(k, x, y, z); }          // a new one, empty; -1: none (land that cannot be stored never gets more than two in three)
+fn wk_make(k: i64, x: i64, y: i64, z: i64) -> i64 {
+    if (wk_n >= WK_N) { return 0 - 1; }
     let mut e = 0; while (wk_k[e] != 0) { e += 1; }
     let h = wk_hash(x, z); wk_c[e] = wk_h[h]; wk_h[h] = e + 1; wk_n += 1;
     wk_k[e] = k; wk_x[e] = x; wk_y[e] = y; wk_z[e] = z; wk_s[e] = 0; wk_q[e] = g_play_t;
@@ -111,6 +112,7 @@ fn wk_visit(e: i64) {          // one step on its way, as st_visit
     if (s == 1 && safe) { wk_s[e] = 2; }
     if (wk_s[e] == 2 && wk_apply(e)) { wk_s[e] = 3; wk_q[e] = g_play_t; }
 }
+fn wk_turn(t: i64) { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0) { if (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT) { wk_visit(wk_i); } } }          // the next one (what was changed, near you, waits for the next save)
 fn wk_before_save() { for (let mut e = 0; e < WK_N; e += 1) { if (wk_s[e] == 6 && wk_k[e] != 0) { wk_s[e] = 5; wk_q[e] = 0; } } }
 fn wk_after_save(n: i64) {
     for (let mut e = 0; e < WK_N; e += 1) {
@@ -214,7 +216,7 @@ fn be_wait(i: i64, x: i64, y: i64, z: i64, u: i64, on: bool) {          // it st
 }
 fn be_next(x: i64, y: i64, z: i64, q: i64) {          // a cell is free: what stood behind it goes on at once, and sand that came to lie there is a good now
     let j = gd_find(x - TK_DX[q], y, z - TK_DZ[q]); if (j >= 0 && gd_b[j] != 0 && gd_t[j] > g_play_t) { gd_off(j); gd_at(j, 0); }
-    fall_check(x, y, z);
+    if (vox_get(x, y, z) != B_AIR) { fall_check(x, y, z); }
 }
 fn be_on(i: i64, x: i64, y: i64, z: i64, q: i64, b: i64) -> bool {          // b: what is beside the belt
     let dx = TK_DX[q]; let dz = TK_DZ[q]; let nx = x + dx; let nz = z + dz; let a = vox_get(nx, y, nz); let back = B_BELT + ((q + 2) & 3); let f = 21 - dx - dz * 16;
@@ -401,11 +403,11 @@ fn be_tick() {
     if (t % 48 == 9) { be_hear(); }
     if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
     if (wk_n == 0 && sp_n == 0) { dr_n = 0; return; }
-    for (let mut k = 0; k < 3; k += 1) { wk_i = (wk_i + 1) & (WK_N - 1); if (wk_k[wk_i] != 0 && (wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT)) { wk_visit(wk_i); } }          // (what was changed, near you, waits for the next save)
+    wk_turn(t); if ((t & 1) != 0) { wk_turn(t); wk_turn(t); }
     let mut i = gd_w[t & 63] - 1; gd_w[t & 63] = 0;
     while (i >= 0) { let n = gd_n[i] - 1; gd_n[i] = 0 - 1; gd_step(i); i = n; }
-    for (let mut k = t % (2 * BE_GO); k < sp_n; k += 2 * BE_GO) { sp_step(k); }
-    if ((t & 15) == 2) { be_near(); }
+    for (let mut k = t % BE_POUR; k < sp_n; k += BE_POUR) { sp_step(k); }
+    if (t % 20 == 2) { be_near(); }
     if (t % BE_GO == 3) { be_bundles(); }
 }
 
@@ -487,7 +489,7 @@ fn be_save(a: u8[], at: i64) -> i64 {
 fn be_load_save(a: u8[], at: i64, end: i64) {
     let s = sec_find(a, at, end, BE_TAG); let n = sec_len(a, s);
     for (let mut p = s + 2; p + 12 <= s + 2 + n; p += 12) {
-        let e = wk_take(get32(a, p), get32(a, p + 1), clamp(get32(a, p + 2), 0, 126), get32(a, p + 3)); if (e < 0) { return; }
+        let e = wk_make(get32(a, p), get32(a, p + 1), clamp(get32(a, p + 2), 0, 126), get32(a, p + 3)); if (e < 0) { return; }
         for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = (get32(a, p + 4 + 2 * j) & 0xFFFFFFFF) | (get32(a, p + 5 + 2 * j) << 32); }
         wk_s[e] = g_ld_ver == 4 ? 2 : 0; wk_q[e] = 0; if (wk_k[e] == K_GOODS) { gd_all(e); }
     }
