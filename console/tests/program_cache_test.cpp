@@ -3,6 +3,7 @@
 // wrote. No GL here. CONTROLS: the plain round trip works (so the refusals are not a cache that refuses everything); the file the test forges with a
 // valid checksum for another driver name is refused only because of the name.
 #include "program_cache.hpp"
+#include "../../tools/test_tmp/tidy.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -18,11 +19,7 @@ namespace fs = std::filesystem;
 using ember::display::ProgramCache;
 static int g_fails = 0;
 static void ok(bool c, const std::string& what) { if (!c) { std::printf("FAIL %s\n", what.c_str()); ++g_fails; } }
-static std::string mkdir_tmp() {
-  char t[] = "/tmp/ember_pcache_XXXXXX";
-  const char* d = mkdtemp(t);
-  return d ? d : "";
-}
+static std::string mkdir_tmp() { return tidy::mk("ember_pcache"); }
 static std::vector<uint8_t> blob(size_t n) { std::vector<uint8_t> v(n); for (size_t i = 0; i < n; ++i) v[i] = uint8_t(i * 7 + 3); return v; }
 int main() {
 #if defined(__unix__) || defined(__APPLE__)
@@ -146,5 +143,5 @@ int main() {
 #else
   std::printf("program_cache_test: skipped (no POSIX)\n");
 #endif
-  return g_fails ? 1 : 0;
+  return tidy::done(g_fails ? 1 : 0);
 }

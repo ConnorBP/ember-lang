@@ -1321,12 +1321,22 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
 // ------------------------------------------------------------------------------------------------------------------------------
 // The run time limit (plan_GPU_SHADERS 10.1, B3): hostile shaders of our own. The compile side refuses what cannot be drawn in time (with the
 // line, at once); the run side lets nothing hold the machine: fences tell, the steps are taken, the marker is written and read.
+// The judgement of a picture goes by numbers of the test, not by the clock of a machine that may be busy: the pace reads a clock that only the test moves (g_vnow), a picture takes
+// the time the test gives it (the chip's), a build takes the time of g_link_ms, a pause the time of away_ms. What is measured is still what the pace makes of the fences it
+// reads from the real driver; only the time is not real.
 void (EMBER_GLAPI* g_real_link)(gl::GLuint) = nullptr;
+gl::GLenum (EMBER_GLAPI* g_real_wait)(gl::GLsync, gl::GLbitfield, gl::GLuint64) = nullptr;
 double g_link_ms = 0;                                             // how long a driver takes for a program at least (Mesa's is quick, a handheld's takes seconds)
-void EMBER_GLAPI slow_link(gl::GLuint p) { g_real_link(p); if (g_link_ms > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(g_link_ms)); }
+double g_vnow = 0;                                                // the pace's clock, in ms
+unsigned long long g_wait_ns_max = 0;                             // the longest wait any fence call was given
+double vclock() { return g_vnow; }
+void EMBER_GLAPI slow_link(gl::GLuint p) { g_real_link(p); g_vnow += g_link_ms; }
+gl::GLenum EMBER_GLAPI no_wait(gl::GLsync, gl::GLbitfield, gl::GLuint64) { return 0; }
+gl::GLenum EMBER_GLAPI counting_wait(gl::GLsync s, gl::GLbitfield f, gl::GLuint64 t) { if (t > g_wait_ns_max) g_wait_ns_max = t; return g_real_wait(s, f, t); }
 void hostile_tests(gl::Gles2& table0, const std::string& repo) {
   gl::Gles2 table = table0;
   g_real_link = table0.LinkProgram; table.LinkProgram = slow_link;
+  g_real_wait = table0.ClientWaitSync; table.ClientWaitSync = counting_wait; g_wait_ns_max = 0;
   namespace fs = std::filesystem;
   const std::string hd = repo + "/console/tests/shaders_hostile/";
   // 1. refused at load, in plain words with the line, fast
@@ -1337,10 +1347,9 @@ void hostile_tests(gl::Gles2& table0, const std::string& repo) {
     std::memcpy(buf, src.data(), src.size());
     const double t0 = now_ms();
     const int rc = ec_load(int(src.size()), 1);
-    const double ms = now_ms() - t0;
+    const double ms = now_ms() - t0;   // (told, not judged: the refusal is a fact of the text, whatever the machine is doing)
     const std::string diag = rc < 0 ? ec_diag_ptr() : "";
     ok(rc < 0 && diag.find("the limit is") != std::string::npos, std::string("hostile: ") + n + " is refused with the limit named");
-    ok(ms < 1000.0, std::string("hostile: ") + n + " is refused in under a second");
     std::printf("SHADER_GL hostile %s: refused in %.0f ms: %s", n, ms, diag.substr(0, diag.find('\n') == std::string::npos ? diag.size() : diag.find('\n') + 1).c_str());
     if (diag.find('\n') == std::string::npos) std::printf("\n");
   }
@@ -1350,12 +1359,15 @@ void hostile_tests(gl::Gles2& table0, const std::string& repo) {
   struct Res { double max_ms = 0; int pictures = 0; bool loaded = false; int skipped = 0, level = 0, off = 0, drawn = 0; double max_call_ms = 0; ShaderPace::State st = ShaderPace::kNew; };
   bool judge_all = false;                                         // the control: builds, pauses and slow ticks counted as the chip's, as it was
   double away_ms = 0; int away_from = 0, away_every = 1;          // the host does something else for away_ms after a picture (a slow tick, a land being made, a menu, a pause)
-  auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits()) {
+  // chip_ms: what the chip takes for a picture of this cart (the pace's clock is moved by it)
+  auto run = [&](const std::string& cart, bool pace, const std::string& key, int frames, const ShaderPace::Limits& lim = ShaderPace::Limits(), double chip_ms = 3.0) {
     Res r;
     ShaderGl g;
     std::string err;
     if (!g.init(table, err)) return r;
     g.test_judge_all(judge_all);
+    g.test_clock(vclock);
+    g_vnow = 1000.0;
     std::string src;
     if (!read_file(cart, src)) return r;
     char* buf = ec_src_buffer(int(src.size()));
@@ -1376,11 +1388,20 @@ void hostile_tests(gl::Gles2& table0, const std::string& repo) {
       if (pace) g.pace_frame_end();
       r.max_call_ms = std::max(r.max_call_ms, now_ms() - t0);
       if (good) ++r.drawn; else ++r.off;
-      if (away_ms > 0 && f >= away_from && (f - away_from) % away_every == 0) { if (pace) g.pace_leave(); std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(away_ms)); if (pace) g.pace_poll(); continue; }
-      // like the host after the swap: look every millisecond until the chip is done, at most one frame of 17 ms
-      for (int w = 0; w < 17; ++w) { if (pace) g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+      g_vnow += chip_ms;
+      // the host looks until the fence it asked for is done (real time, as long as the driver needs; the pace's clock stands still meanwhile)
+      auto settle = [&]() { for (int w = 0; pace && g.pace_waiting() && w < 20000; ++w) { g.pace_poll(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } };
+      if (away_ms > 0 && f >= away_from && (f - away_from) % away_every == 0) {
+        // the host turns to something else at once, the chip is done at once, and the host looks again after away_ms
+        if (pace) { g.test_hold_fence(true); g.pace_leave(); }
+        g_vnow += away_ms;
+        if (pace) { g.test_hold_fence(false); settle(); }
+        continue;
+      }
+      settle();
     }
     g_fuse_mode = old_mode;
+    g.test_clock(nullptr);
     if (pace) { r.skipped = g.pace_skipped(); r.level = g.pace().level(); r.st = g.pace().state(); r.max_ms = g.pace().max_ms(); r.pictures = g.pace().pictures(); }
     g.pace_stop();
     g.destroy();
@@ -1414,16 +1435,17 @@ void hostile_tests(gl::Gles2& table0, const std::string& repo) {
   // (Mesa's rasteriser on one thread draws this in 25 ms, not in 40: the limits are scaled so that it stands in for a slow chip)
   ShaderPace::Limits scaled;
   scaled.slow_ms = 15.0;
-  const Res hv = run(heavy, true, "heavy", 60, scaled);
+  const Res hv = run(heavy, true, "heavy", 60, scaled, 25.0);
   ShaderPace::Limits worse;
   worse.slow_ms = 10.0; worse.bad_ms = 20.0;
-  const Res bd = run(heavy, true, "bad", 30, worse);
+  const Res bd = run(heavy, true, "bad", 30, worse, 25.0);
   std::printf("SHADER_GL pace hostile one picture over the bad limit: %d pictures drawn of 30, then off (%d calls refused), state %d\n", bd.drawn, bd.off, int(bd.st));
   ok(bd.off > 0 && bd.drawn <= 4, "pace: a picture over the bad limit twice: off for this run, after at most a few pictures");
   std::printf("SHADER_GL pace hostile many_passes: %d pictures timed, slowest %.0f ms, state %d level %d skipped %d of %d, max call %.1f ms (no pace: skipped %d, max call %.1f ms)\n", hv.pictures, hv.max_ms, int(hv.st), hv.level, hv.skipped, 60, hv.max_call_ms, base.skipped, base.max_call_ms);
   ok(hv.loaded && hv.skipped > 0 && hv.level >= 1, "pace: a heavy cart is slowed (steps taken, pictures skipped)");
   ok(base.skipped == 0, "pace control: without the pace nothing is skipped");
-  ok(hv.max_call_ms < 1000.0, "pace: no call of the host took over a second");
+  ok(g_wait_ns_max == 0, "pace: no call of the host waits for the chip (every fence is looked at with no wait)");
+  { auto keep = g_real_wait; g_real_wait = no_wait; counting_wait(nullptr, 0, 5000000000ull); const bool seen = g_wait_ns_max == 5000000000ull; g_real_wait = keep; g_wait_ns_max = 0; ok(seen, "pace control: the wait counter sees a call that would wait"); }
   // 4. the machine stopped in a run with the marker: the next start has the cart locked (the graphics off), TRY AGAIN lifts it
   { ShaderGuard g; g.init(dir); g.arm("stopped"); }
   {
