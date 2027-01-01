@@ -4294,6 +4294,11 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 target_link_options(ember_console_web PRIVATE ${EMBER_WASM_EH_LINK} ${EC_COMMON_LINK}
                     -sSINGLE_FILE=1 -sSINGLE_FILE_BINARY_ENCODE=0 -sEXPORT_NAME=createEmberConsole)
             endif()
+            if(EMBER_CONSOLE_WASM2JS)   # the interpreter's loop must stay below the size up to which V8 makes fast code
+                add_test(NAME console_fallback_loop_size
+                    COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/fallback_loop_size.cjs $<TARGET_FILE:ember_console_web>)
+                set_tests_properties(console_fallback_loop_size PROPERTIES TIMEOUT 60)
+            endif()
             add_test(NAME console_abi
                 COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
                         ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/console_abi_test.cjs
