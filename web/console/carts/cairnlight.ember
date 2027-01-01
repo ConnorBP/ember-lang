@@ -6944,7 +6944,7 @@ fn check_under() {
 fn view_dist() -> i64 { return 20; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     gl_decide();
-    vox_cam(x, y, z);
+    st_eye(x, y, z);
 
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
 
@@ -17133,7 +17133,11 @@ fn st_mark(u: i64, on: bool) {
 }
 
 fn st_touch(u: i64) { if (st_s[u] == 4) { st_mark(u, true); } st_s[u] = 0; }
-fn st_cover(x: i64, z: i64) -> bool { return max(abs(x - (g_px >> 8)), abs(z - (g_pz >> 8))) + 16 < vox_ready(); }
+
+
+global st_vx: i64 = 0; global st_vz: i64 = 0;
+fn st_eye(x: i64, y: i64, z: i64) { vox_cam(x, y, z); st_vx = x >> 8; st_vz = z >> 8; }
+fn st_cover(x: i64, z: i64) -> bool { return max(abs(x - st_vx), abs(z - st_vz)) + 16 < vox_ready(); }
 
 
 fn st_pack(ids: i64[], ns: i64[], at: i64) -> i64 {
@@ -17351,9 +17355,9 @@ fn st_near_scan() {
         for (let mut j: i64 = 0; j < st_nn && !know; j += 1) { know = st_nx[j] == st_hx && st_ny[j] == st_hy && st_nz[j] == st_hz; }
         if (!know) { st_nx[st_nn] = st_hx; st_ny[st_nn] = st_hy; st_nz[st_nn] = st_hz; st_nn += 1; }
     }
-    if (st_nn == 12 || vox_ready() < 48) { return; }
+    if (st_nn == 12) { return; }
     for (let mut i: i64 = 0; i < st_pn; i += 1) {
-        if (abs(st_px[i] - bx) > 24 || abs(st_pz[i] - bz) > 24) { continue; }
+        if (abs(st_px[i] - bx) > 24 || abs(st_pz[i] - bz) > 24 || !st_cover(st_px[i], st_pz[i])) { continue; }
         if (!st_cell_taken(st_px[i], st_py[i], st_pz[i])) { st_place(st_px[i], st_py[i], st_pz[i], 0, 0 - 1, 0); return; }
     }
 }
@@ -17721,7 +17725,7 @@ fn ll_load_step() {
         g_lt = 1;
         g_gen = 0;
     }
-    vox_cam(g_px, g_py + EYE + 2048, g_pz);
+    st_eye(g_px, g_py + EYE + 2048, g_pz);
     g_gen = min_i64(vox_ready(), LL_READY);
     if (g_lt == 1 && vox_ready() >= LL_READY) { g_lt = 2; }
     if (g_lt == 2 && gl_ready()) {
@@ -20132,7 +20136,7 @@ fn ll_wake_go() {
 }
 fn ll_wake_wait() -> bool {
     g_ll_wk += 1;
-    vox_cam(g_px, g_py + EYE, g_pz);
+    st_eye(g_px, g_py + EYE, g_pz);
     backlight(100);
     g_gen = min_i64(vox_ready(), LL_READY);
     if (g_ll_wk < 6 || (vox_ready() < LL_READY && g_ll_wk < 1200)) { draw_loading(); return true; }
