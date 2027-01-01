@@ -203,7 +203,7 @@ void hand_made() {
             m.cur = body; m.load(9, -32); m.load(10, -16); m.op(ThinOp::Add, 11, 9, 10); m.store(-32, 11); m.load(12, -16);
             m.konst(13, pred == 4 || pred == 5 ? -1 : 1); m.op(ThinOp::Add, 14, 12, 13); m.store(-16, 14); m.budget(7); m.jmp(top);
             m.cur = out; m.load(15, -32); m.load(16, -16); m.konst(17, 1000); m.op(ThinOp::Mul, 18, 15, 17); m.op(ThinOp::Add, 19, 18, 16); m.ret(19);
-            const int fault = budget != 5000 ? 0 : pred == 2 ? bc::BF_LoopLimit : 0;
+            const int fault = budget != 5000 ? 0 : pred == 2 ? bc::BF_LoopStep : 0;
             by_hand(("a loop with compare " + std::to_string(pred) + " and budget " + std::to_string(budget)).c_str(), fault, m, budget);
             if (budget == 5000 && pred != 0) by_hand("the sense of a loop's compare", bc::BF_KeepSense, m, budget);
             if (budget == 5000 && pred >= 1) by_hand("the budget of a loop", bc::BF_DropBudget, m, budget);

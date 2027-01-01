@@ -3152,8 +3152,6 @@ static void interpret_thin_impl(InterpCtx& ic) {
     BC_CASE(OP_BEQG) BRANCH(B_I == G_I)
     BC_CASE(OP_BNEG) BRANCH(B_I != G_I)
     BC_CASE(OP_BLTG) BRANCH(B_I < G_I)
-    BC_CASE(OP_BLEG) BRANCH(B_I <= G_I)
-    BC_CASE(OP_BGTG) BRANCH(B_I > G_I)
     BC_CASE(OP_BGEG) BRANCH(B_I >= G_I)
     // the end of a loop: the step, the budget check, the compare with the limit
     #define LOOP_END(cond) { \
@@ -3167,7 +3165,6 @@ static void interpret_thin_impl(InterpCtx& ic) {
         pc = (cond) ? code + ins.a : pc + 1; \
         BC_NEXT(); }
     BC_CASE(OP_FORLT)  LOOP_END(v < C_I)
-    BC_CASE(OP_FORLE)  LOOP_END(v <= C_I)
     BC_CASE(OP_FORLTG) LOOP_END(v < G_I)
     #undef LOOP_END
     #undef G_I

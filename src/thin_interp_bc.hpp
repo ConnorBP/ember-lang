@@ -213,12 +213,9 @@ enum OpProp : uint8_t {
     X(BEQG,   J, R, I, P_LOAD)                  /* to a if [b] == the word at g + c, else on */ \
     X(BNEG,   J, R, I, P_LOAD) \
     X(BLTG,   J, R, I, P_LOAD) \
-    X(BLEG,   J, R, I, P_LOAD) \
-    X(BGTG,   J, R, I, P_LOAD) \
     X(BGEG,   J, R, I, P_LOAD) \
-    /* the end of a loop: [b] += [x]; the budget check for y; to a if [b] is below [c] (LT), at most [c] (LE), below the word at g + c */ \
+    /* the end of a loop: [b] += [x]; the budget check for y; to a if [b] is below [c], or below the word at g + c */ \
     X(FORLT,  J, U, R, P_TRAP | P_EXT) \
-    X(FORLE,  J, U, R, P_TRAP | P_EXT) \
     X(FORLTG, J, U, I, P_TRAP | P_LOAD | P_EXT) \
     X(BFC,    J, R, R, 0)                       /* floats: flags = predicate | (jump if it does not hold) << 3 */ \
     X(RET_VOID, N, N, N, P_END) \
@@ -323,7 +320,7 @@ enum BcFault : int {
     BF_TrapPlace = 7,          // a fused element access is reported at its load, not at its bounds check
     BF_DeadLiveOut = 8,        // a register that another block reads counts as dead
     BF_GlobalPastStore = 9,    // a call fetches an argument from the globals after they were written
-    BF_LoopLimit = 10,         // the fused end of a loop counts one further
+    BF_LoopStep = 10,          // the fused end of a loop steps one too far
     BF_Canonical = 100,        // (no fault: every function runs on its canonical handlers; what the others are compared with)
 };
 #if defined(__EMSCRIPTEN__)
@@ -1566,9 +1563,7 @@ struct Decoder {
         case OP_BEQG: return OP_BNEG;
         case OP_BNEG: return OP_BEQG;
         case OP_BLTG: return OP_BGEG;
-        case OP_BGEG: return OP_BLTG;
-        case OP_BLEG: return OP_BGTG;
-        default: return OP_BLEG;
+        default: return OP_BLTG;
         }
     }
     static void turn(MOp& t) {
@@ -1720,8 +1715,9 @@ struct Decoder {
         const MOp& l = B.ops.back();
         if (l.op != OP_LDG || l.uses != 1 || (l.a != t.b && l.a != t.c)) return;
         const bool left = l.a == t.b;
+        if ((t.op == OP_BLT && left) || (t.op == OP_BLE && !left)) return;   // (g < [b], [b] <= g: together one in three hundred)
         const int32_t other = left ? t.c : t.b;
-        t.op = t.op == OP_BEQ ? OP_BEQG : t.op == OP_BNE ? OP_BNEG : t.op == OP_BLT ? (left ? OP_BGTG : OP_BLTG) : (left ? OP_BGEG : OP_BLEG);
+        t.op = t.op == OP_BEQ ? OP_BEQG : t.op == OP_BNE ? OP_BNEG : t.op == OP_BLT ? OP_BLTG : OP_BGEG;
         t.b = other;
         t.c = l.c;
         B.ops.pop_back();
@@ -1729,13 +1725,14 @@ struct Decoder {
     bool closing_loop(MBlock& B) {
         MOp& t = B.term.op;
         const size_t n = B.ops.size();
-        if (n < 2 || (t.op != OP_BLT && t.op != OP_BLE && t.op != OP_BLTG)) return false;
+        if (n < 2 || (t.op != OP_BLT && t.op != OP_BLTG)) return false;
         const MOp &add = B.ops[n - 2], &bud = B.ops[n - 1];
         if (bud.op != OP_BUDGET || add.op != OP_ADD || add.a != t.b || (add.b != t.b && add.c != t.b) || (t.op != OP_BLTG && t.c == t.b)) return false;
         t.x = add.b == t.b ? add.c : add.b;
         t.y = bud.b;
-        t.op = t.op == OP_BLT ? OP_FORLT : t.op == OP_BLE ? OP_FORLE : OP_FORLTG;
-        if (bc_fault() == BF_LoopLimit && t.op == OP_FORLT) t.op = OP_FORLE;
+        t.op = t.op == OP_BLT ? OP_FORLT : OP_FORLTG;
+        int64_t step;
+        if (bc_fault() == BF_LoopStep && const_val(t.x, &step)) t.x = k(step + 1);
         t.src = bud.src;
         B.ops.resize(n - 2);
         return true;
