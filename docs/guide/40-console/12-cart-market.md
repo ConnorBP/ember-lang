@@ -127,7 +127,7 @@ The Bootloader itself (`console/carts/launcher.ember`) can be updated over the C
 Use the **Sign In (SSO)** button in the top header and the **Publish** button in the Web IDE toolbar:
 
 1. **SSO Sign-In:** Choose an enabled Single Sign-On provider (GitHub OAuth 2.0, Google OIDC, or generic OIDC — all using PKCE `S256` and single-use `state` cookies). Sessions are `HttpOnly; SameSite=Lax; Secure` HMAC-signed tokens backed by revocable server/KV storage, with double-submit `X-CSRF-Token` protection on every state-changing request. Cancelling at the provider redirects cleanly back with a status notice.
-2. **Publish to Market:** Fill in **Slug**, **Title**, **Author**, **Tag** (`GAME`, `ARCADE`, `PUZZLE`, `RPG`, `ACTION`, `DEMO`, `TOOL`, `MUSIC`), **Version**, and **Summary** (plus optional **Changelog**). The IDE bundles multi-file projects into one `.ember` file, reads `@cart.*` headers (including `min_runtime_version`), computes the SHA-256 hash locally, and automatically suggests the next bumped `version` / `version_code` when updating a cart you already own.
+2. **Publish to Market:** Fill in **Slug**, **Title**, **Author** (the Market lists the cart under the handle of your account), **Tag** (`GAME`, `ARCADE`, `PUZZLE`, `RPG`, `ACTION`, `DEMO`, `TOOL`, `MUSIC`), **Version**, and **Summary** (plus optional **Changelog**). The IDE bundles multi-file projects into one `.ember` file, reads `@cart.*` headers (including `min_runtime_version`), computes the SHA-256 hash locally, and automatically suggests the next bumped `version` / `version_code` when updating a cart you already own.
 3. **24x24 BMP Icon:** Upload an uncompressed 24x24 BMP or click **Capture Screen** to encode the live console screen directly into a valid 24x24 24-bit BMP icon with live preview.
 4. **My Carts Management:** Click **My Carts** in the header to view installs/status for your published carts, open a pre-filled **Update** release dialog, or **Delete** your own community cart (`DELETE /api/v1/my-carts/:slug`).
 5. **Offline Bundle Export:** Even when offline or connected to a read-only catalog host, **Export Market Bundle** downloads `<slug>-market.json` for offline signing or pull-request submission (`market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`):
@@ -207,7 +207,8 @@ Configure these in either the Node server (`tools/market/server.cjs`) or Cloudfl
 Market-synced carts (installed from the Cart Market or linked pre-loaded official carts running unmodified) can read and submit online high scores using the `lb_*` natives. While offline or editing a local draft, `lb_available()` returns `0` and every `lb_*` call safely returns `0` so your cart degrades gracefully.
 
 - **Player tags:** strict `3..8` ASCII characters matching `[A-Z0-9_-]` (lowercase letters are uppercased automatically on submit).
-- **Boards:** optional per-mode board names (`1..16` chars `[a-z0-9_-]`, default `"main"`), e.g. `lb_board("hard")` or `lb_fetch("daily")`.
+- **Boards:** optional per-mode board names (`1..16` chars `[a-z0-9_-]`, default `"main"`), e.g. `lb_board("hard")` or `lb_fetch("daily")`. Write the name in quotes somewhere in the cart: the Market takes scores for the boards it finds there, and for `main`. A cart that puts its names together while it runs has 16 boards at most.
+- **The best score counts:** a name keeps its best score on a board, whatever is sent later or at the same moment.
 - **Status codes (`lb_status()`):** `0` idle, `1` request in flight, `2` ready, `3` error.
 - **Anti-abuse:** call `lb_submit()` only on game-over or user button press (never unconditionally inside `@on_tick`).
 
