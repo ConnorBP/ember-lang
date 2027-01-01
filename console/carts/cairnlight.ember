@@ -9893,6 +9893,14 @@ fn fire_vent(mx: i64, mz: i64) {
     let x: i64 = march_x(mx, mz); let z: i64 = march_z(mx, mz);
     g_fv_x = x + LL_POOL_DX; g_fv_z = z; g_fv_y = ll_fire_y(march_kind(mx, mz), x, z) - 1;
 }
+
+fn fw_row(list: u8[], n: i64) -> i64 {
+    let mut a: i64 = 0; let mut k: i64 = n;
+    while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
+    let mut b: i64 = a;
+    while (b < list.len && list[b] != 124) { b += 1; }
+    return text(list[a..b]);
+}
 fn land_name(kind: i64) -> i64 {
     return fw_row("THE MEADOWS|THE EMBERWOOD|THE LOW FENS|THE TEETH|THE RIME|THE PALE SANDS|THE KETTLES|THE CINDERLANDS", kind < 0 || kind > 7 ? 7 : kind);
 }
@@ -12689,13 +12697,6 @@ fn fw_boxes_cold(f: i64) {
     if (((f >> 5) & 3) != 0) { bm(FW_MODEL, 0 - 1, 6, 1, 1, 7, 2, FW_T_RED, true); }
 }
 
-fn fw_row(list: u8[], n: i64) -> i64 {
-    let mut a: i64 = 0; let mut k: i64 = n;
-    while (k > 0 && a < list.len) { if (list[a] == 124) { k -= 1; } a += 1; }
-    let mut b: i64 = a;
-    while (b < list.len && list[b] != 124) { b += 1; }
-    return text(list[a..b]);
-}
 
 fn fw_pad(list: u8[], w: i64, n: i64) -> i64 {
     let a: i64 = n * w; if (a < 0 || a + w > list.len) { return text(""); }
@@ -17612,7 +17613,7 @@ global gd_k: i64[1024]; global gd_t: i64[1024]; global gd_f: i64[1024]; global g
 global gd_c: i64[1024]; global gd_h: i64[1024]; global gd_n: i64[1024]; global gd_w: i64[64];
 global be_wt: i64 = 0;
 global sp_x: i64[64]; global sp_y: i64[64]; global sp_z: i64[64]; global sp_n: i64 = 0; global sp_r: i64 = 0;
-global dr_i: i64[12]; global dr_d: i64[12]; global dr_t: i64[12]; global dr_n: i64 = 0;
+global dr_i: i64[12]; global dr_d: i64[12]; global dr_t: i64[12]; global dr_n: i64 = 0; global dr_y: i64 = 0;
 global be_x: i64 = 0; global be_y: i64 = 0; global be_z: i64 = 0; global be_lt: i64 = 0; global be_ear: i64 = 99;
 
 fn is_belt(v: i64) -> bool { return v >= B_BELT && v < B_SPOUT; }
@@ -17952,14 +17953,14 @@ fn be_scan() {
 }
 
 fn be_near() {
-    let far = dr_n == 12 ? min(30, 12 + (isqrt(dr_d[11]) >> 8)) : 30; let s = isin(g_yaw16 >> 4); let c = icos(g_yaw16 >> 4); dr_n = 0; dr_d[11] = 6000 * 6000;
+    dr_y = g_yaw16; let far = dr_n == 12 ? min(30, 12 + (isqrt(dr_d[11]) >> 8)) : 30; let s = isin(g_yaw16 >> 4); let c = icos(g_yaw16 >> 4); dr_n = 0; dr_d[11] = 6000 * 6000;
     for (let mut e = 0; e < WK_N; e += 1) { if (wk_k[e] == K_GOODS) { if (wk_off(e) < far) { be_seen(e, s, c); } } }
     for (let mut k = 0; k < dr_n; k += 1) { let v = gd_get(dr_i[k]); dr_t[k] = (64 + side_tex(v & 255)) | ((v & GD_LOOSE) != 0 ? 220 << 16 : 96 << 16); }
 }
 fn be_seen(e: i64, s: i64, c: i64) { for (let mut i = e * 8; i < e * 8 + 8; i += 1) { if (gd_k[i] != 0) { be_look(i, gd_k[i], s, c); } } }
 fn be_look(i: i64, k: i64, s: i64, c: i64) {
     let dx = gd_kx(k) * 256 + 128 - g_px; let dz = gd_kz(k) * 256 + 128 - g_pz; let d = dx * dx + dz * dz;
-    if (d < dr_d[11] && dx * s + dz * c > 0 - 512 * 16384) { be_see(i, d, (k & 127) * 256 - g_py); }
+    if (d < dr_d[11] && abs(dx * c - dz * s) < dx * s + dz * c + (768 << 14)) { be_see(i, d, (k & 127) * 256 - g_py); }
 }
 fn be_see(i: i64, d: i64, dy: i64) {
     if (gd_f[i] == 64 && d < 200 * 200 && dy > 0 - 300 && dy < 400 && be_grab(i, gd_get(i))) { return; }
@@ -17989,7 +17990,7 @@ fn be_seldom(t: i64) {
     if ((t & 31) == 5) { be_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (h == B_BELT) { hint_show(H_BELT); } else if (h == B_SPOUT) { hint_show(H_SPOUT); } }
     if (t % 48 == 9) { be_hear(); }
     if (be_ear < 5 && t % 12 == 9) { voice(4, be_ear < 2 ? 2 : 1); tone((t % 24) == 9 ? 210 : 170, 130, 16); }
-    if (t % 20 == 1) { be_near(); }
+    if (t % 20 == 1 || ((g_yaw16 - dr_y + 4096) & 65535) > 8192) { be_near(); }
     if (t % BE_GO == 13) { be_bundles(); }
 }
 

@@ -2119,3 +2119,18 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## Cairnlight: belts and spouts (2027-01-01, `feat/ll-belts`)
+What the player gets, how the goods are kept safe, costs and older programs: `docs/planning/plan_LONG_LAND.md`, 5.5; the code: `console/carts/cairnlight/long_belts.ember`, its head first.
+- [x] Belts (48 to 51) go into the ground one points at and run the way one looks; the line goes on while the button is held, round corners, up and down by a block. They carry you, creatures, what you drop, bundles and loose sand at 2.5 blocks a second.
+- [x] Spouts (52) pour out of crates and finished kilns; a belt fills crates, kilns and spouts. A kiln fed by belts burns on and goes on baking by itself.
+- [x] Whatever is at work lies in the game's own block beside the satchel (section `BELT`): nothing is lost or doubled, also over the border of two region files, when writes fail, when the land sleeps, when the battery dies. No save is asked for because a belt runs.
+- [x] The console gives a sliding picture a speed: `vox_block` flags + n x 65,536, one texel in n ticks, the chip and the processor's twin alike; 12 as before without it.
+- [x] A world with its first belt is a land 2xx: the game of the day before shows it and does not play it. A world without belts keeps its number.
+- [x] `console/tests/cairnlight_belts_test.cjs`, in the web gate beside the stores test, plays at NORMAL and HARSH, with CONTROLS.
+- [ ] On the handheld: `romi_work/belts/bench` is ready and has not been run (a base with 32 lines, standing empty and with goods, by day and night, with saves, asleep and awake).
+- [ ] 32 lines with goods cost about 9,400 units a tick (the middle); 6,000 was the aim. A third of it is the twelve pictures, the rest the steps of the goods. If it ever matters: goods that stand could be one entry a line, not one a good.
+- [ ] A bundle on a belt gives up its stacks one by one; the mark that leads to what one lost ends where one fell.
+- [ ] The slats run on under goods that stand: a belt has no number for standing still.
+- [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
+- [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
