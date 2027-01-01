@@ -4217,3 +4217,12 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## The First Minute of Every Game (2027-01-01)
+
+- **What is new:** somebody who starts a game for the first time is told which button begins, what the game wants, and after a loss what it was. 21 games were repaired, each in its own manner and without a change of rules, scores or saves; the new lines go away once the thing was managed.
+- **How it was found:** every game was played three ways: nobody at the buttons, a newcomer who walks and presses A, and a reader who does what the words say. The third one found the two worst faults. In Cinder Run a sign asked for a button that did not count yet; in Ridge Run nobody who only holds the gas passes the first steep hill.
+- **What keeps it so:** a test that reads the screen as a person does, letter by letter, over all games. A new game has to say how its run is lost and which words say so.
+- **Lesson:** a sign is part of the rules. Whoever obeys it must not lose by it, and it has to stand long enough to be read.
+
+Open points: `TODO.md`, "The first minute of every game".
