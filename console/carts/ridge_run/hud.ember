@@ -161,6 +161,11 @@ fn draw_debug() {
     text(" G"); num(g_lv_gyro);
 }
 
+// the ground rises by more than half its length within the next 56 pixels
+fn steep_ahead() -> bool {
+    return terrain_y(g_cx + 8 * FP) - terrain_y(g_cx + 64 * FP) > 30 * FP;
+}
+
 // ---- Active gameplay HUD ----
 fn draw_hud() {
     color(VOID); rect(0, 0, 160, 14);
@@ -242,8 +247,10 @@ fn draw_hud() {
         color(AMBER); cursor(px + 2, 18); text("+25F");
     }
 
-    // Low-fuel blinking banner
-    if (g_mode == M_PLAY && !g_paused && g_fuel < flow && (g_t / 12) % 2 == 0) {
+    // Gas alone does not climb the first steep hill: until somebody has driven 100 metres the nitro says so before a climb
+    if (g_mode == M_PLAY && !g_paused && g_fuel > 0 && g_boost > 60 && g_stage == 0 && stage_best_m(0) < 100 && steep_ahead()) {
+        center_text("STEEP! HOLD UP: NITRO", 25, ((g_t / 8) % 2 == 0) ? SPARK : GLOW, VOID);
+    } else if (g_mode == M_PLAY && !g_paused && g_fuel < flow && (g_t / 12) % 2 == 0) {
         center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 25, FLAME, VOID);
     }
 }

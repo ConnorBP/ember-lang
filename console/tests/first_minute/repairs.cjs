@@ -42,6 +42,23 @@ function cinderReader(M, src, seed) {
   return best;
 }
 
+// RIDGE RUN played with the gas held down all the way, and UP while the sign asks for it (a fifth of a second late): the metres driven
+function ridgeReader(M, src, seed) {
+  const g = openWords(M, { src, seed });
+  more(g, 'wait 60, a 2, wait 40');
+  let far = 0, was = false, turned = -99;
+  for (let i = 0; i < 3600; i++) {
+    const s = !!g.reads(/STEEP/);
+    if (s !== was) { was = s; turned = i; }
+    g.tick(BTN.a | ((i - turned >= 12 ? s : !s) && turned >= 0 ? BTN.u : 0));
+    if (g.t % 5) continue;
+    const d = g.reads(/(\d+)M\b/);
+    if (d) far = Math.max(far, parseInt(/(\d+)M/.exec(d.s)[1], 10));
+    if (g.reads(/GARAGE & SHOP/)) break;
+  }
+  return far;
+}
+
 const CASTLE_IN = 'wait 60, a 2, wait 60, a 2, wait 60, a 2, wait 200';
 const SUNWARD_IN = 'wait 60, a 2, wait 60, a 2, wait 60';
 const WALL_IN = 'wait 60, a 2, wait 60, a 2, wait 400, start 2, wait 60, a 2, wait 60, a 2, wait 60';
@@ -250,6 +267,12 @@ module.exports = {
     'the garden names the two buttons, the way and where the goal is written': {
       play: (M, src) => within(play(M, src, CASTLE_IN), 'wait 660', /A JUMP B CAST/, /< TO THE HALL/, /START: GOAL/),
       control: [['    } else if (g_hub_room == 0 && !hub_ability(AB_FLUTTER)) {', '    } else if (false) {']],
+    },
+  },
+  ridge_run: {
+    'the first steep hill says how it is climbed (gas alone stops at 54 metres)': {
+      play(M, src) { const d = [1, 2, 3].map((n) => ridgeReader(M, src, n)); return d.every((x) => x >= 120) || 'the drivers come ' + d.join(', ') + ' metres far'; },
+      control: [['stage_best_m(0) < 100 && steep_ahead()', 'false']],
     },
   },
   lantern_cross: { 'the end names what took the last life': lost('lantern_cross', [['    draw_last_why(60);\n', '']]) },
