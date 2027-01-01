@@ -55,7 +55,8 @@ fn sl_rule(i: i64) -> i64 {
         if (g_wet != 0 || g_time < g_wet_until) { return FM_WET; }
         if (sl_jl == 0 || g_time - sl_jl > SL_TAKE) { fi_mp = sl_jn == 0 ? SL_JET / 60 : clamp((sl_jn - g_time + 59) / 60, 0, 99); return FM_JET; }
     }
-    return is_water(vox_get(ft_x[i], ft_y[i], ft_z[i])) ? FM_POOL : FM_NONE;
+    let v: i64 = vox_get(ft_x[i], ft_y[i], ft_z[i]);
+    return v > 0 && v != B_STONE && !is_slag(v) ? FM_POOL : FM_NONE;          // (water, or a block somebody set there: a fire never takes its place)
 }
 // USE on a cold bowl with no pot in the hands. 0: nothing of this file; 1: answered; 2: the empty bucket takes what stands in the bowl
 fn sl_bowl(i: i64) -> i64 {

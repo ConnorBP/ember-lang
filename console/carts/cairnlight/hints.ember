@@ -102,7 +102,7 @@ fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
-    if ((g_world == 1 || g_world == 3) && (g_time & 31) == 5) { region_hints(); }
+    if (g_world == 3 ? g_play_t % 480 == 3 : g_world == 1 && (g_time & 31) == 5) { region_hints(); }          // (this is asked every 30th tick of play: in the Long Land a game whose clock stood at an odd distance from that never came to 5 of 32, and its lands said nothing)
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on))) { return; }

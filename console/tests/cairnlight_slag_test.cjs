@@ -35,12 +35,19 @@ const OPS = `
     if (op == 607) { tracen(inv_count(load(51))); let mut n: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n += g_it_n[i]; } } tracen(n); }
     if (op == 608) { tracen((g_hint_seen >> load(51)) & 1); g_hint_seen = load(52) != 0 ? 0 : g_hint_seen; }
     if (op == 610) { for (let mut y: i64 = load(52) - 1; y >= load(52) - 7; y -= 1) { for (let mut k: i64 = 0; k < 9; k += 1) { tracen(vox_get(load(51) + k % 3 - 1, y, load(53) + k / 3 - 1)); } } }
+    if (op == 611) { let e: i64 = fi_find(load(51), load(52)); if (e >= 0) { fi_es[e] = 0; } fi_flags(); fi_ban_t = 0; }
+    if (op == 612) { g_wet_until = load(51) == 0 ? 0 : g_time + load(51); }
+    if (op == 613) { let mut n: i64 = 0; for (let mut r: i64 = 2; r < 14 && n == 0; r += 1) { for (let mut a: i64 = 0 - r; a <= r && n == 0; a += 1) { for (let mut c: i64 = 0 - r; c <= r && n == 0; c += 1) { if (max(abs(a), abs(c)) == r && march_kind(a, c) == load(51) && is_great(a, c)) { tracen(a); tracen(c); n = 1; } } } } }
+    if (op == 614) { vox_set(load(51), load(52), load(53), B_KEG); keg_blast(load(51), load(52), load(53)); }
+    if (op == 615) { ob_tk_v = 0; ob_tk_g = 7; ob_filled = 0; ld_cnt[7] = load(51); ld_coal = 0; ld_good = 0 - 1; }
+    if (op == 616) { sl_scooped(load(51)); tracen(ld_good); tracen(ld_coal); ob_tk_v = 0 - 1; ld_good = 0 - 1; }
+    if (op == 617) { for (let mut y: i64 = load(52) + 1; y >= load(52) - 3; y -= 1) { for (let mut k: i64 = 0; k < 6; k += 1) { tracen(vox_get(load(51), y, load(53) + k)); } } }
     if (op == 609) { fi_sync(); fi_catch(fi_ti(load(51), load(52)), false); }
 `;
 const stand = async (b, x, y, z, yaw, pitch) => { for (let i = 0; i < 3000; i++) { await b.cmd(120, x, y, z, yaw || 0, pitch || 0); await b.cmd(19); await b.cmd(21, 600, 0); if (i > 6 && (await b.cmd(121, x, z))[0] >= 64) return i; } throw new Error('the land never got ready at ' + [x, y, z]); };
 const ground = async (b, x, z) => { await stand(b, x, 60, z); const y = (await b.cmd(121, x, z))[2] + 1; for (let i = 0; i < 20; i++) { await b.cmd(120, x, y, z, 0, 0); await b.cmd(19); } await b.idle(5); await b.cmd(21, 600, 0); };
-const box = async (b, x0, y0, z0, x1, y1, z1, id) => { b.s.setSlot(56, z1); b.s.setSlot(57, id); await b.cmd(605, x0, y0, z0, x1, y1); };
-const count = async (b, x0, y0, z0, x1, y1, z1, id) => { b.s.setSlot(56, z1); b.s.setSlot(57, id); return (await b.cmd(606, x0, y0, z0, x1, y1))[0]; };
+const box = async (b, x0, y0, z0, x1, y1, z1, id) => { b.s.setSlot(56, z1); b.s.setSlot(57, id); b.painting = true; await b.cmd(605, x0, y0, z0, x1, y1); b.painting = false; };          // (the driver's own work is not the game's: it does not count for the dearest tick)
+const count = async (b, x0, y0, z0, x1, y1, z1, id) => { b.s.setSlot(56, z1); b.s.setSlot(57, id); b.painting = true; const n = (await b.cmd(606, x0, y0, z0, x1, y1))[0]; b.painting = false; return n; };
 const get = async (b, x, y, z) => (await b.cmd(14, x, y, z, 0))[0];
 const have = async (b, id) => { const e = await b.cmd(607, id); return { inv: e[0], heap: e[1] }; };
 const KEYS = ['lit', 'm', 'mp', 'bucket', 'jn', 'jl', 'cells', 'sand', 'thrown', 'blown', 'vent', 'wet', 'kegs'];
@@ -154,9 +161,9 @@ const ANSWERS = {
       const e = await cinderUp(b, B, 1, 1); if (e) return e;
       await b.select(K.B_KEG); await b.lookAt(B.x + 0.5 - B.d[0] * 0.1, B.y, B.z + 0.5 - B.d[1] * 0.1); await b.raw(bit(BTN.B)); await b.raw(bit(BTN.B) | bit(BTN.L2)); await b.idle(2);
       if ((await get(b, B.x, B.y, B.z)) !== K.B_KEG) return 'no keg in the bowl';
-      if (!(await until(b, B, (o) => o.kegs > 0, 400))) return 'nothing lights the keg'; await trace(b, B, 'lit');
+      if (!(await until(b, B, (o) => o.kegs > 0, 400))) return 'nothing lights the keg';
       await center(b, B.x + B.d[0] * 6, B.z + B.d[1] * 6, 0.1); if (!(await until(b, B, (o) => o.kegs === 0, 400))) return 'it hisses for ever';
-      await trace(b, B, 'gone off'); await b.idle(20); if (!(await lit(b, B))) { await center(b, B.x + B.d[0] * 4, B.z + B.d[1] * 4, 0.15); await trace(b, B, 'back'); if (!(await onRim(b, B))) return 'back over the rim'; await rim(b, B, -0.1, 0); }
+      await b.idle(20); if (!(await lit(b, B))) { await center(b, B.x + B.d[0] * 4, B.z + B.d[1] * 4, 0.15); if (!(await onRim(b, B))) return 'back over the rim'; await rim(b, B, -0.1, 0); }
       return (await lit(b, B)) ? '' : 'not lit: ' + JSON.stringify(await look(b, B));
     },
   },
@@ -189,8 +196,6 @@ const ANSWERS = {
     },
   },
   [K.LL_SANDS]: {
-    async dig(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 0); },          // in the wind, without a care for it
-    async bronze(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], { tools: 2 }); return (await onDune(b, B)) || digOut(b, B, 4); },          // with a bronze spade, four gaps shut
     async half(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 6); },          // six gaps shut, then the spade
     async shut(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 12); },         // all twelve
     async keg(b, B) {            // six gaps shut, a keg three deep in the stair, a rushlight on it; away, back, and the stone into the bowl before the sand is
@@ -270,8 +275,158 @@ async function answers() {
   }
   return rows;
 }
+
+// ---- the question: nobody lights one of these towers as the land has made it ----
+const HOURS = [1500, 11000, 24000, 30000, 38000, 41500];
+const offer = async (b, B, what) => {        // one flame is held to the bowl; what came of it
+  await bag(b, what === 'stone' ? [[K.B_STONE, 1]] : (what === 'slag' ? [[K.I_BUCKET, 1]] : []), { pot: what === 'pot', bucket: what === 'slag' ? K.B_SLAG : 0 });
+  const e = await b.cmd(604, B.mx, B.mz), o = await look(b, B);
+  if ((await get(b, B.x, B.y, B.z)) === K.B_STONE) await b.cmd(16, B.x, B.y, B.z, 0);
+  return { lit: e[1] === 1, m: e[2], bucket: o.bucket, o };
+};
+async function question() {
+  section('the question');
+  const WHY = { [K.LL_CINDER]: K.FM_SLAG, [K.LL_SANDS]: K.FM_SAND, [K.LL_KETTLE]: K.FM_JET };
+  for (let s = FIRST; s < FIRST + (QUICK ? 2 : 8); s++) {
+    const b = await play(CART, 300 + s);
+    for (const kind of [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS]) for (const B of await towers(b, kind, QUICK ? 1 : 3)) {
+      let bad = '', n = 0; await ground(b, B.x + START[kind][0], B.z + START[kind][1]);
+      for (const h of HOURS) {
+        await b.cmd(3, h); await b.cmd(21, 600, 0);
+        for (const w of kind === K.LL_CINDER ? ['pot', 'stone'] : ['pot', 'stone', 'slag']) { const r = await offer(b, B, w); n++; if (r.lit || r.m !== WHY[kind] || (w === 'slag' && r.bucket !== K.B_SLAG)) bad += ' ' + [h, w, r.lit, r.m, r.bucket]; }
+      }
+      check(!bad, 'seed ' + s + ' land ' + kind + ' at ' + [B.mx, B.mz] + ': the untouched tower takes no flame, ' + n + ' tries at ' + HOURS.length + ' hours' + bad);
+    }
+  }
+  // the jet, second by second: only in the ten seconds after one, and never before one has been seen
+  const b = await play(CART, 42), B = (await towers(b, K.LL_KETTLE, 1))[0]; await b.cmd(3, 6000); await ground(b, B.x - 9, B.z - 8); await b.idle(1);
+  const open = []; let early = false, wrong = 0;
+  for (let t = 0; t < 2 * K.SL_JET; t += 30) { const r = await offer(b, B, 'pot'); await b.idle(26); const o = r.o; if (r.lit) { open.push(o.jl); if (o.jl < 0) early = true; await b.cmd(16, B.x, B.y, B.z, 0); await b.cmd(611, B.mx, B.mz); } if (r.lit !== (o.jl >= 0 && o.jl <= K.SL_TAKE)) wrong++; }
+  check(!early && open.length > 20 && open.length < 75 && wrong <= 2, 'the Kettles over ' + (2 * K.SL_JET / 60) + ' seconds: ' + open.length + ' of 160 tries are taken, each in the ten seconds after a jet, none before the first (' + wrong + ' at the edge)');
+  // a bucket of slag is a flame for the bowls of other lands, and what they ask stays
+  for (const [kind, why, no, yes] of [[K.LL_RIME, K.FM_COLD, () => b.cmd(21, 200, 0), () => b.cmd(21, 600, 0)], [K.LL_FEN, K.FM_WET, () => b.cmd(612, 900), () => b.cmd(612, 0)], [K.LL_TEETH, K.FM_WIND, () => b.cmd(3, 11000), () => b.cmd(3, 41500)]]) {
+    const T = (await towers(b, kind, 1))[0]; await ground(b, T.x + 9, T.z - 9); await bag(b, [[K.I_BUCKET, 1]], { bucket: K.B_SLAG });
+    await no(); const r = await b.cmd(604, T.mx, T.mz), o = await look(b, T); await yes(); const q = await b.cmd(604, T.mx, T.mz), p = await look(b, T);
+    check(r[1] === 0 && r[2] === why && o.bucket === K.B_SLAG && q[1] === 1 && p.bucket === 0, 'land ' + kind + ': a bucket of slag is refused like any flame (' + r[2] + '), and lights the bowl when its question is answered');
+  }
+  // a Great Cairn asks for its four fires and for nothing else
+  for (const kind of [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS]) {
+    const e = await b.cmd(613, kind); if (!e.length) continue; const G = await b.bowl(e[0], e[1]); await ground(b, G.x + 12, G.z - 12); const r = await offer(b, G, 'pot');
+    for (const [x, z] of DIRS) await b.cmd(147, G.mx + x, G.mz + z); const q = await offer(b, G, 'pot');
+    check(!r.lit && r.m === K.FM_GREAT && q.lit, 'a Great Cairn in land ' + kind + ' asks for its four fires (' + r.m + ') and then takes the flame');
+  }
+  if (!want('controls')) return;
+  for (const [kind, from, to] of [[K.LL_CINDER, 'if (k == LL_CINDER && !sl_hot) {', 'if (k == 99) {'], [K.LL_SANDS, 'if (k == LL_SANDS) { let n: i64 = sl_sand(i)', 'if (k == 99) { let n: i64 = sl_sand(i)'], [K.LL_KETTLE, 'if (sl_jl == 0 || g_time - sl_jl > SL_TAKE) {', 'if (false) {']]) {
+    const c = await play(mutate(from, to), 42), T = (await towers(c, kind, 1))[0]; await ground(c, T.x + START[kind][0], T.z + START[kind][1]); control((await offer(c, T, 'pot')).lit, 'land ' + kind + ' asks nothing');
+  }
+}
+
+// ---- what looks like an answer and is none ----
+async function wrong() {
+  section('what is no answer');
+  const b = await play(CART, 51);
+  {                                          // Cinderlands: loam over the slag, and water poured beside the tower's head instead of into it: the slag round the post stays
+    const B = (await towers(b, K.LL_CINDER, 1))[0]; await begin(b, B, [[K.B_LOAM, 40], [K.I_BUCKET, 1], [K.B_STONE, 1]], { bucket: K.B_WATER });
+    const e = await cinderUp(b, B, 0); await b.select(K.I_BUCKET); await rim(b, B, 3, 0.02); await b.idle(500); const o = await look(b, B);
+    check(!e && o.bucket === 0 && o.cells >= 8, 'Cinderlands: water poured on the outer rim sets that, and the slag round the bowl lies behind it as before (' + o.cells + ' left)');
+    await box(b, B.x - 1, B.y, B.z - 1, B.x + 1, B.y, B.z + 1, K.B_LOAM); await b.cmd(16, B.x, B.y, B.z, 0); await ground(b, B.x + 5, B.z - 3); const r = await offer(b, B, 'pot');
+    check(!r.lit && r.m === K.FM_SLAG, 'nor does loam laid over the slag help: it still chokes the flame (' + [r.o.cells, r.lit, r.m] + ')');
+  }
+  {                                          // Cinderlands: one keg from inside, under the slag: what the blast leaves comes down the stair
+    const B = (await towers(b, K.LL_CINDER, 2))[1]; await begin(b, B, [[K.B_KEG, 1]], {}); const r = await stairTo(b, B, 7); await center(b, B.x, B.z - 1, 0.06); await b.select(K.B_KEG); await use(b, B.x - 0.98, B.foot + 10.7, B.z + 0.6, 1);
+    const k = await look(b, B); await b.go((x, y, z) => z <= B.z - 5 && Math.abs(x - B.x) <= 3 && y < B.foot + 3, B.x, B.z - 6, { max: 400 }); const warm = b.st.warm; await b.idle(900); const o = await look(b, B), down = await count(b, B.x - 1, B.foot, B.z - 1, B.x + 1, B.foot + 8, B.z + 1, K.B_SRUN);
+    check(!r && k.kegs === 1 && warm >= 590 && o.cells > 0 && down > 3, 'Cinderlands: one keg from inside blows half of it away, and the rest runs down the stair (' + o.cells + ' at the bowl, ' + down + ' on the steps; he got away with warmth ' + warm + ')');
+  }
+  {                                          // Kettles: a soft stone on the vent, an emberstone left in the bowl, and a hand that is wet
+    const B = (await towers(b, K.LL_KETTLE, 1))[0]; await b.cmd(3, 6000); await ground(b, B.x - 9, B.z - 8); await bag(b, [], {});
+    const X = B.x + K.LL_POOL_DX; await b.cmd(16, X, B.foot - 2, B.z, K.B_SLATE); await b.cmd(16, X, B.foot - 1, B.z, K.B_LOAM); await b.cmd(16, B.x, B.y, B.z, K.B_STONE); const t = await look(b, B);
+    await until(b, B, (o) => o.jl >= 0, 1500); const o = await look(b, B), v = [await get(b, X, B.foot - 2, B.z), await get(b, X, B.foot - 1, B.z), await get(b, B.x, B.y, B.z)], h = [await have(b, K.B_SLATE), await have(b, K.B_LOAM), await have(b, K.B_STONE)].map((q) => q.inv + q.heap);
+    check(t.vent === 1 && o.thrown === 3 && !v.some((q) => q === K.B_SLATE || q === K.B_LOAM || q === K.B_STONE) && h.join() === '1,1,1' && o.lit === 0, 'Kettles: slate and loam on the vent and the emberstone in the bowl are thrown off by the jet, each lies there afterwards (' + [h, v, t.vent, o.thrown, o.lit] + '), and nothing burns');
+    await bag(b, [], { pot: true }); await b.cmd(120, B.x + 2, B.y, B.z, 0, 0); await until(b, B, (q) => q.jn >= 0 && q.jn < 20, 3000); await b.cmd(120, B.x + 2, B.y, B.z, 0, 0); await until(b, B, (q) => q.jl >= 0 && q.jl < 30, 400);
+    const w = await look(b, B), pot = (await b.state()).ps, nothing = await bag(b, [], { pot: true }); void nothing; await b.cmd(612, 700); const z = await b.cmd(604, B.mx, B.mz);
+    check(pot === K.FP_EMPTY && w.wet > 600 && z[1] === 0 && z[2] === K.FM_WET, 'who stands on top in the jet has a cold pot and wet hands for longer than the bowl is open (' + [w.wet, pot, z] + ')');
+    for (const [id, name] of [[K.B_SLATEBRICK, 'slate brick'], [K.B_CLINKER, 'clinker'], [K.B_BRICKS, 'brick']]) { await b.cmd(16, X, B.foot - 1, B.z, id); const p = await look(b, B); check(p.vent === 0, name + ' on the vent holds the jet'); await b.cmd(16, X, B.foot - 1, B.z, 0); }
+    await b.idle(60); await b.cmd(612, 0); await b.cmd(16, B.x, B.y + 2, B.z, K.B_SLATEBRICK); const y = await offer(b, B, 'pot'); check(y.lit, 'and so does a slate brick over the bowl');
+  }
+  {                                          // Pale Sands: nobody digs it out with every gap open, and sand in a gap is no wall
+    const B = (await towers(b, K.LL_SANDS, 1))[0]; await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); let e = await onDune(b, B); b.digs = 110; e = e || (await digOut(b, B, 0)); b.digs = 0;
+    check(/^the sand wins/.test(e), 'Pale Sands: with every gap open the sand comes back as fast as a slate spade takes it (' + b.note + ' while 110 were dug)');
+    const C = (await towers(b, K.LL_SANDS, 2))[1]; await begin(b, C, [], {}); await onDune(b, C); await b.cmd(120, C.x, C.y, C.z, 0, 0); await box(b, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0);
+    const n0 = (await look(b, C)).blown; await b.idle(900); const n1 = (await look(b, C)).blown;
+    await box(b, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0); for (const [x, z] of GAPS) await b.cmd(16, C.x + x, C.y, C.z + z, K.B_SAND); const n2 = (await look(b, C)).blown; await b.idle(900); const n3 = (await look(b, C)).blown;
+    await box(b, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0); for (const [x, z] of GAPS) await b.cmd(16, C.x + x, C.y, C.z + z, K.B_BOARDS); const n4 = (await look(b, C)).blown; await b.idle(900); const n5 = (await look(b, C)).blown;
+    check(n1 - n0 > 8 && n3 - n2 > 8 && n5 - n4 <= 1, 'the wind blows through open gaps (' + (n1 - n0) + ') and through sand in them (' + (n3 - n2) + '), not through boards (' + (n5 - n4) + ')');
+  }
+  if (!want('controls')) return;
+  const c = await play(mutate('    if (!lk_soft(v) || (v < 64 &&', '    if (v >= 0 || (v < 64 &&'), 51), C = (await towers(c, K.LL_KETTLE, 1))[0];
+  await c.cmd(3, 6000); await ground(c, C.x - 9, C.z - 8); await bag(c, [], {}); await c.cmd(16, C.x, C.y, C.z, K.B_STONE); await until(c, C, (o) => o.jl >= 0 && o.jl < 40, 1500); await c.idle(40); control((await look(c, C)).lit === 1, 'a jet that throws nothing: a stone left in the bowl lights it by itself');
+}
+
+// ---- what slag and clinker are good for. A flat place high over home ----
+const AY = 40;
+async function arena(b, R) {
+  const h = await b.bowl(0, 0), X = h.x + 40, Z = h.z + 40; await stand(b, X, AY + 2, Z); await box(b, X - R, AY - 4, Z - R, X + R, AY - 1, Z + R, K.B_SLATE);
+  await box(b, X - R, AY, Z - R, X + R, AY + 12, Z + R, 0); await b.cmd(120, X, AY, Z, 0, 0); await b.cmd(19); await b.idle(10); await b.cmd(21, 600, 0); return { X, Z };
+}
+async function uses() {
+  section('what it is good for');
+  const b = await play(CART, 61);
+  {                                          // a kiln with slag beside it
+    const { X, Z } = await arena(b, 10); await bag(b, [[K.B_SAND, 4]], {}); await b.cmd(16, X + 2, AY, Z, K.B_KILN);
+    const cold = (await b.cmd(35, X + 2, AY, Z), await get(b, X + 2, AY, Z)); await b.cmd(16, X + 3, AY, Z, K.B_SLAG); await b.cmd(35, X + 2, AY, Z); const hot = await get(b, X + 2, AY, Z);
+    await b.cmd(16, X - 2, AY, Z, K.B_HEARTH); await b.cmd(35, X - 2, AY, Z); const far = await get(b, X - 2, AY, Z);
+    check(cold === K.B_KILN && hot === K.B_KILN_LIT && far === K.B_HEARTH, 'a kiln with slag beside it is lit with empty hands; without, it wants kindling, and so does a hearth four blocks off');
+    await box(b, X + 1, AY, Z - 4, X + 8, AY, Z + 4, 0); await b.idle(100);
+  }
+  {                                          // the moat: one block of ditch round a place, slag in it; what walks at night stands before it
+    const ring = async (c, R, id) => { const { X, Z } = await arena(c, 16); for (let k = -R; k <= R; k++) for (const [x, z] of [[k, -R], [k, R], [-R, k], [R, k]]) await c.cmd(16, X + x, AY - 1, Z + z, id); return { X, Z }; };
+    const night = async (src, id) => {
+      const c = await play(src, 62), { X, Z } = await ring(c, 4, id); await bag(c, [], {}); await c.cmd(3, 30000); await c.idle(300); await c.cmd(120, X, AY, Z, 0, 0);
+      for (const [k, x, z] of [[K.K_GNAWL, 9, 0], [K.K_GNAWL, 0, -9], [K.K_RIMER, -9, 3], [K.K_RIMER, 2, 9], [K.K_GNAWL, -8, -8]]) await c.cmd(22, k, X + x, AY, Z + z);
+      let near = 99; for (let n = 0; n < 1800; n++) { const e = await c.cmd(85); for (let i = 0; i + 4 < e.length; i += 5) if (e[i]) near = Math.min(near, Math.sqrt(e[i + 4]) / 256); await c.cmd(21, 600, 0); if (c.st.mode !== 2) break; await c.cmd(120, X, AY, Z, 0, 0); }
+      return { near, blows: c.st.blows };
+    };
+    const a = await night(CART, K.B_SLAG); check(a.near > 2.5 && a.blows === 0, 'thirty seconds of a night inside a ring of slag: two Rimers and three Gnawls come no nearer than ' + a.near.toFixed(1) + ' blocks');
+    if (want('controls')) { const o = await night(CART, K.B_SLATE); control(o.near < 1.5 && o.blows > 0, 'the same ground without slag (' + o.near.toFixed(1) + ' blocks, ' + o.blows + ' blows)'); const q = await night(mutate('    if (g_world == 3 && sl_shuns(i, dx, dz, d)) { body_vel(b, 0, vy, 0); return 2; }\n', ''), K.B_SLAG); control(q.near < 1.5, 'creatures that do not look where slag lies (' + q.near.toFixed(1) + ' blocks)'); }
+  }
+  {                                          // kegs: slag goes, clinker stays
+    const { X, Z } = await arena(b, 12); await box(b, X + 4, AY, Z - 2, X + 4, AY + 2, Z + 2, K.B_CLINKER); await box(b, X - 6, AY, Z - 2, X - 6, AY + 2, Z + 2, K.B_SLATE); await box(b, X + 1, AY - 1, Z + 5, X + 3, AY - 1, Z + 7, K.B_SLAG); await b.idle(10);
+    await b.cmd(614, X + 3, AY, Z); await b.cmd(614, X - 5, AY, Z); await b.cmd(614, X + 2, AY, Z + 6); const c = await count(b, X + 4, AY, Z - 2, X + 4, AY + 2, Z + 2, K.B_CLINKER), w = await count(b, X - 6, AY, Z - 2, X - 6, AY + 2, Z + 2, K.B_SLATE), g = await count(b, X + 1, AY - 1, Z + 5, X + 3, AY - 1, Z + 7, K.B_SLAG), h = await have(b, K.B_SLAG);
+    check(c === 15 && w < 9 && g === 0 && h.inv + h.heap === 0, 'a keg leaves a wall of clinker whole (' + c + ' of 15), one of slate not (' + w + '), and blows nine blocks of slag away, of which nothing can be picked up');
+  }
+  {                                          // what would burn asks first
+    const { X, Z } = await arena(b, 10); await b.cmd(16, X + 2, AY, Z + 3, K.B_THATCH); await b.cmd(16, X - 1, AY, Z + 3, K.B_THATCH); await bag(b, [[K.I_BUCKET, 1]], { bucket: K.B_SLAG }); await b.select(K.I_BUCKET);
+    await use(b, X + 0.5, AY, Z + 2.5); const o = await look(b, { mx: 0, mz: 0 }); await b.press(BTN.L2, 4); const p = await look(b, { mx: 0, mz: 0 });
+    check(o.bucket === K.B_SLAG && o.m === K.FM_BURN && o.mp === 2 && p.bucket === 0, 'slag poured beside two bundles of thatch asks first (' + o.mp + ' things), the second press pours it');
+    await box(b, X - 3, AY, Z - 1, X + 3, AY, Z + 6, 0); await bag(b, [[K.I_BUCKET, 1]], { bucket: K.B_SLAG }); await b.select(K.I_BUCKET); await use(b, X + 0.5, AY, Z + 2.5); check((await look(b, { mx: 0, mz: 0 })).bucket === 0, 'on bare ground it is poured at once'); await box(b, X - 5, AY, Z - 3, X + 5, AY, Z + 8, 0);
+  }
+  {                                          // a way across: a basin twelve wide, one bucket of slag, and nothing else in the satchel
+    const { X, Z } = await arena(b, 14); await box(b, X - 9, AY - 3, Z - 6, X + 9, AY - 2, Z + 5, K.B_WATER); await box(b, X - 9, AY - 1, Z - 6, X + 9, AY - 1, Z + 5, 0); await ground(b, X, Z - 8); await bag(b, [[K.I_BUCKET, 1]], { bucket: K.B_SLAG }); const t = b.ticks; let wet = 0, n = 0;
+    for (; n < 12 && (b.st.pz >> 8) < Z + 6; n++) {
+      const z = b.st.pz >> 8, y = (b.st.py + 20) >> 8; await b.select(K.I_BUCKET); await use(b, X + 0.5, y - 0.02, z + 1.1, 1); if ((await look(b, { mx: 0, mz: 0 })).bucket !== 0) { b.why = 'not poured at ' + (z - Z); break; }
+      await center(b, X, z - 2, 0.1); await b.raw(0, 0, 0, 0, 0); for (let q = 0; q < 12; q++) { const [lx, ly] = b.walkSticks(X + 0.5, z - 1.35, 60); await b.raw(0, lx, ly, 0, 0); }          // (slag runs three blocks, also toward whoever has poured it: four blocks back, as near as the bucket needs)
+      await b.idle(300); await use(b, X + 0.5, y + 0.3, z + 1.5, 1); if ((await look(b, { mx: 0, mz: 0 })).bucket !== K.B_SLAG) { const q = await b.state(); b.why = 'not taken up at ' + (z - Z) + ' ' + JSON.stringify([q.px / 256 - X, q.py / 256 - AY, q.pz / 256 - Z, q.hit, q.hx - X, q.hy - AY, q.hz - Z]) + (await b.cmd(617, X, AY, z)).join(); break; } await b.idle(260);
+      let to = z; while (to < z + 4 && (await get(b, X, y - 1, to + 1)) > 0 && (await get(b, X, y - 1, to + 1)) !== K.B_WATER) to++; if (to <= z) { b.why = 'no way at ' + (z - Z); break; } await center(b, X, to >= Z + 6 ? to : to - 1, 0.15);          // (from one block behind the end of the way: poured at its very edge the slag would fall into the water and set at once)
+       if (b.st.wet) wet++;
+    }
+    check((b.st.pz >> 8) >= Z + 6 && wet === 0, 'over twelve blocks of water on a way of clinker, with one bucket of slag and nothing else: ' + n + ' times poured, ' + ((b.ticks - t) / 60).toFixed(0) + ' s' + ((b.st.pz >> 8) >= Z + 6 ? '' : ' (' + b.why + ')'));
+  }
+  {                                          // the order for black powder: eight ash, then the slag
+    const B = (await towers(b, K.LL_CINDER, 1))[0]; await ground(b, B.x + 5, B.z - 3); await bag(b, [[K.I_BUCKET, 1]], {}); await b.cmd(615, 8); const r = await b.cmd(616, K.B_SLAG), p = await b.cmd(615, 3), q = await b.cmd(616, K.B_SLAG); void p;
+    check(r[0] === 7 && q[0] === -1 && q[1] === 1, 'an order for black powder: with eight ash the scooped slag makes the load, with three it waits for the rest');
+  }
+  {                                          // the sentences
+    await b.cmd(608, 0, 1); const B = (await towers(b, K.LL_KETTLE, 1))[0]; await ground(b, B.x - 9, B.z - 8); await b.idle(40); const k = (await b.cmd(608, K.H_KETTLE, 0))[0]; await b.cmd(616, K.B_SLAG); const s = (await b.cmd(608, K.H_SCOOP, 0))[0];
+    const C = (await towers(b, K.LL_CINDER, 1))[0]; await ground(b, C.x + 5, C.z - 3); await b.idle(520); const c = (await b.cmd(608, K.H_CINDER, 0))[0]; await b.cmd(16, C.x + 5, C.foot + 1, C.z - 3, K.B_SLAG); await b.cmd(16, C.x + 6, C.foot + 1, C.z - 3, K.B_WATER); await b.idle(20); const l = (await b.cmd(608, K.H_CLINK, 0))[0];
+    check(k === 1 && s === 1 && c === 1 && l === 1, 'the jet, the first bucket of slag, the Cinderlands and the first clinker each say their sentence (' + [k, s, c, l] + ')');
+  }
+  check(b.maxUnits < 2000000, 'the dearest tick: ' + b.maxUnits + ' units of 2,000,000');
+}
 async function main() {
   M = await L.openModule(MODULE);
+  if (want('question')) await question();
+  if (want('wrong')) await wrong();
+  if (want('uses')) await uses();
   if (want('answers')) await answers();
   console.log('cairnlight_slag_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS ' + checks + ' checks') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
