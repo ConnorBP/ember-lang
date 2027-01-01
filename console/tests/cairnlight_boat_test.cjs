@@ -230,7 +230,7 @@ async function rowSections(R, s, bank, bx, bz) {
   b = await B(s, 12);
   check(b.on === 1 && b.id > 0, 'X by the boat gets you in');
   const pl = await player(s);
-  check(pl.bx === (b.px >> 8) && pl.fx === (b.px & 255) && pl.bz === (b.pz >> 8) && pl.fz === (b.pz & 255), 'you sit where the boat is');
+  check(Math.abs(pl.bx * 256 + pl.fx - b.px) <= 4 && Math.abs(pl.bz * 256 + pl.fz - b.pz) <= 4, 'you sit where the boat is');      // (the two are asked a tick apart, and the river takes the boat along by up to 2/256 block a tick)
   check(b.blind === 1 && b.wet === 0, 'the hand is not seen and you are dry');
   savePng(s, 'in');
   // --- the feel: 2 s to full speed, 7 blocks a second, 3 s of gliding, 45 degrees a second at speed
