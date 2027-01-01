@@ -103,9 +103,9 @@ fn tick() {
     if (op == 16) { vox_set(load(51), load(52), load(53), load(54)); }
     if (op == 120) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_yaw16 = load(54); g_pitch16 = load(55); g_vy = 0; g_lag = 0; g_ground = 0; g_vx = 0; g_vz = 0; player_place(); }   // the Long Land: a place in whole blocks (a 1/256 place does not fit a slot at 100 million blocks)
     if (op == 121) { tracen(vox_ready()); tracen(g_ll_seed); tracen(top_cell(load(51), load(52), 62)); tracen(g_px >> 8); tracen(g_py); tracen(g_pz >> 8); tracen(g_px & 255); tracen(g_pz & 255); tracen(vox_saved()); tracen(g_death_why); tracen(g_warm); }
-    if (op == 122) { let mut n122: i64 = 0; for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n122 += 1; } } tracen(n122); tracen(crate_has_room() ? 1 : 0); }
+    if (op == 122) { tracen(own_crates()); tracen(crate_has_room() ? 1 : 0); }
     if (op == 124) { cursor(0 - 400, 0); tracen(item_name(load(51))); cursor(0 - 400, 0); tracen(item_use(load(51))); cursor(0 - 400, 0); tracen(text("?")); }   // the widths of a thing's name, of its use line and of "?"
-    if (op == 123) { let r123: i64 = ll_crate_use(load(51), load(52), load(53)); tracen(r123); tracen(g_stat_found); let mut n123: i64 = 0; for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n123 += 1; } } tracen(n123); tracen(crate_has_room() ? 1 : 0); }
+    if (op == 123) { let r123: i64 = ll_crate_use(load(51), load(52), load(53)); tracen(r123); tracen(g_stat_found); tracen(own_crates()); tracen(crate_has_room() ? 1 : 0); }
     if (op == 99) { let nx: i64 = load(54); let mut ny: i64 = load(56); let mut nz: i64 = load(57); if (ny < 1) { ny = 1; } if (nz < 1) { nz = nx; } for (let mut i: i64 = 0; i < nx; i += 1) { for (let mut j: i64 = 0; j < ny; j += 1) { for (let mut k: i64 = 0; k < nz; k += 1) { vox_set(load(51) + i, load(52) + j, load(53) + k, load(55)); } } } }   // a box of blocks nx x ny x nz (slots 56, 57 hold ny and nz; ny 0 is 1, nz 0 is nx): a raft, a wall
     if (op == 17) { save_world(); }
     if (op == 18) { fall_check(load(51), load(52), load(53)); }
@@ -214,6 +214,9 @@ fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
     return n;
 }
 `;
+// the crates of one's own: those of the list, and, where the cart has them (package ll-stores), those that are things of the land
+const OWN_CRATES = (src) => 'fn own_crates() -> i64 {\n    let mut n: i64 = 0;\n    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n += 1; } }\n' + (src.includes('fn st_own(')
+  ? '    if (g_world == 3) { let m: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE); for (let mut i: i64 = 0; i < m; i += 1) { st_where(thing_nth(i)); if (st_find(0, ST_BD, st_hx, st_hy, st_hz) < 0) { n += 1; } } }\n' : '') + '    return n;\n}\n';
 function helpers(src) { return HELPERS.split(/\n(?=fn )/).filter((f) => { const m = /^fn (\w+)\(/.exec(f); return m && !new RegExp('^fn ' + m[1] + '\\(', 'm').test(src); }).join('\n') + '\n'; }
 function instrument(src, world) {
   const i = src.indexOf(HEAD);
@@ -223,7 +226,7 @@ function instrument(src, world) {
   const GW = /global g_world: i64 = \d;/;
   if (!GW.test(src)) throw new Error('cannot find g_world');
   // GPU_PATH=1: every tick takes the code path of the shader renderer (gpu.ember: vox_view, the sun, the shades); a module with no graphics chip works the pixels out only when a picture is asked for
-  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER + helpers(src);
+  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER + helpers(src) + OWN_CRATES(src);
   if (process.env.GPU_PATH && process.env.GPU_PATH !== '0') {
     if (!out.includes('global gl_force: i64 = 0;')) throw new Error('cannot find gl_force');
     out = out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');

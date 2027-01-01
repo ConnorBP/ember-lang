@@ -4,7 +4,7 @@
 //   30 crate    its 16 slots in the four words, 16 bits each: the number of the thing (8), how many (bits 8 to 14); bit 15 of the first word is the mark M, see below
 //   31 lit      a: 1 hearth, 2 rushlight, 3 lamp, 4 kiln (+ M); b: the hour it goes out (0: a lamp, or a cold kiln); c: a kiln's job: what, how many << 8, ready at << 16
 //   32 crop     a: 1 ashroot, 2 cellarcap, 3 rimekale; b: the hour it is ripe
-//   33 bundle   four things, d the part (0 to 3): 12 stacks each in a, b and c (+ M in a)
+//   33 bundle   up to four things, d the part (0 to 3, or 4 to 7: a bundle that was changed is set anew beside the old one before that goes): 12 stacks each in a, b and c (+ M in a)
 //   An hour is a tick of the game's own clock (g_time), as in the lists of old: a night one sleeps through counts, a pause does not. The console's count of the ticks a thing slept (field 8) knows
 //   neither. Nothing runs for what sleeps: when it is awake again its hour has passed or not (st_wake, st_fires, st_crops).
 //
@@ -60,6 +60,7 @@ fn st_at(kind: i64, x: i64, y: i64, z: i64) -> i64 {
     for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y) { return t; } }
     return 0;
 }
+fn st_where(t: i64) -> i64 { st_hx = thing_get(t, 1); st_hy = thing_get(t, 2); st_hz = thing_get(t, 3); return vox_get(st_hx, st_hy, st_hz); }          // (into st_hx, st_hy, st_hz; the block that is there)
 fn st_mark(u: i64, on: bool) {
     let y: i64 = st_y(u); let n: i64 = thing_near(st_x(u), st_z(u), 0, st_kind(u));
     for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y) { let a: i64 = thing_get(t, 4); thing_set(t, 4, on ? a | ST_M : a & ~ST_M); } }
@@ -141,10 +142,10 @@ fn st_crate_new(x: i64, y: i64, z: i64) -> bool {
     return thing_put(K_CRATE, x, y, z, 0, 0, 0, 0) != 0;
 }
 fn st_crate_gone(x: i64, y: i64, z: i64) {           // its block was broken; it is empty (break_block, and a blast has emptied it)
+    let c: i64 = st_find(0, ST_BD, x, y, z); let t: i64 = st_at(K_CRATE, x, y, z);
+    if (c < 0 && t == 0) { return; }          // (a cache nobody has opened: it gives now what it holds, long_fires.ember lf_dug)
     st_gx = x; st_gy = y; st_gz = z;
-    let c: i64 = st_find(0, ST_BD, x, y, z);
     if (c >= 0) { if (st_s[c] != 4) { st_touch(c); return; } st_free(c); }          // (the land may still hold what was in it: it goes when the block that knows better is safe)
-    let t: i64 = st_at(K_CRATE, x, y, z);
     if (t != 0) { if (st_empty(t)) { thing_del(t); } else { st_orph = true; } }
 }
 fn st_spill(c: i64, x: i64, y: i64, z: i64) {          // what the crate held goes into a bundle at a place
@@ -176,7 +177,7 @@ fn st_orphans() {
     if (blob_info(bslot(), 2) < st_evq || vox_ready() < 32) { return; }
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE);
     for (let mut i: i64 = 0; i < n; i += 1) {
-        let t: i64 = thing_nth(i); let a: i64 = thing_get(t, 4); let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3); let v: i64 = vox_get(x, y, z);
+        let t: i64 = thing_nth(i); let a: i64 = thing_get(t, 4); let v: i64 = st_where(t); let x: i64 = st_hx; let y: i64 = st_hy; let z: i64 = st_hz;
         if (((a & ST_M) == 0 && v == B_CRATE) || v < 0 || st_find(0, ST_BD, x, y, z) >= 0) { continue; }
         if (v == B_CRATE) { thing_set(t, 4, a & ~ST_M); continue; }
         if (st_empty(t)) { thing_del(t); return; }
@@ -215,22 +216,23 @@ fn st_bnear(id: i64, n: i64, x: i64, y: i64, z: i64, r: i64) -> i64 {          /
 // n of a thing into the bundles within three blocks of a place, else into a new one there; returns what found no place
 fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
     let mut left: i64 = st_bnear(id, n, x, y, z, 3);
-    let mut more: bool = true;
+    let long: bool = g_world == 3; let mut more: bool = long;
     while (left > 0 && more) {          // those of the land: one after the other, where it has room
         more = false;
         let m: i64 = thing_near(x, z, 5, K_BUNDLE);
         for (let mut i: i64 = 0; i < m && !more; i += 1) {
-            let t: i64 = thing_nth(i); let tx: i64 = thing_get(t, 1); let ty: i64 = thing_get(t, 2); let tz: i64 = thing_get(t, 3);
-            if (abs(tx - x) > 3 || abs(ty - y) > 3 || abs(tz - z) > 3 || st_find(ST_BD, ST_F, tx, ty, tz) >= 0) { continue; }
-            let u: i64 = st_bundle(tx, ty, tz);
+            st_where(thing_nth(i));
+            if (abs(st_hx - x) > 3 || abs(st_hy - y) > 3 || abs(st_hz - z) > 3 || st_find(ST_BD, ST_F, st_hx, st_hy, st_hz) >= 0) { continue; }
+            let u: i64 = st_bundle(st_hx, st_hy, st_hz);
             if (u < 0) { return left; }
             more = true; left = st_bput(u - ST_BD, id, left);
         }
     }
-    left = st_bnear(id, left, x, y, z, 10);          // (the new one of the stack before may have found its place a little farther away)
+    if (long) { left = st_bnear(id, left, x, y, z, 10); }          // (the new one of the stack before may have found its place a little farther away)
     if (left > 0) {
-        let c: i64 = st_bcell(x, y, z);
-        if (!is_none(c)) { let u: i64 = st_take(ST_BD, ST_F, px_of(c), py_of(c), pz_of(c), 0); if (u >= 0) { left = st_bput(u - ST_BD, id, left); } }
+        let c: i64 = long ? st_bcell(x, y, z) : bundle_cell(x, y, z);
+        if (!is_none(c)) { let u: i64 = st_take(ST_BD, long ? ST_F : ST_BD + 4, px_of(c), py_of(c), pz_of(c), 0);          // (the islands have four)
+            if (u >= 0) { left = st_bput(u - ST_BD, id, left); } }
     }
     return left;
 }
@@ -239,29 +241,23 @@ fn st_bput(b: i64, id: i64, n: i64) -> i64 {
     if (left < n && g_world == 3) { st_touch(ST_BD + b); }
     return left;
 }
-fn st_ap_bundle(b: i64) -> bool {
-    let x: i64 = g_bd_x[b]; let y: i64 = g_bd_y[b]; let z: i64 = g_bd_z[b]; let full: bool = g_bd_on[b] == 1; let mut old: i64[4]; let mut made: i64[4];
-    let n: i64 = thing_near(x, z, 0, K_BUNDLE);
+fn st_ap_bundle(b: i64) -> bool {          // the new parts are set beside the old ones (d: the part, and 4 in every second turn); then the old ones go, or, where the land has no room, the new ones, and the bundle stays in the list
+    let x: i64 = g_bd_x[b]; let y: i64 = g_bd_y[b]; let z: i64 = g_bd_z[b]; let full: bool = g_bd_on[b] == 1; let mut turn: i64 = 0; let mut ok: bool = true;
+    let mut n: i64 = thing_near(x, z, 0, K_BUNDLE);
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i);
         if (thing_get(t, 2) != y) { continue; }
         if ((thing_get(t, 4) & ST_M) == 0 && full) { let c: i64 = st_bcell(x, y, z); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; } return false; }      // another one lies here: this one lies beside it
-        old[thing_get(t, 7) & 3] = t;
+        turn = (thing_get(t, 7) & 4) ^ 4;
     }
-    for (let mut turn: i64 = 0; turn < 2; turn += 1) {          // first the new parts (the land may have no room: then it is as it was, and the bundle stays in the list), then the others
-        for (let mut p: i64 = 0; p < 4; p += 1) {
-            let at: i64 = b * 48 + p * 12;
-            if (!full || st_count(g_bd_n[at .. at + 12]) == 0) { if (turn == 1 && old[p] != 0) { thing_del(old[p]); } continue; }
-            if ((old[p] == 0) != (turn == 0)) { continue; }
-            let w0: i64 = st_pack(g_bd_id[..], g_bd_n[..], at) | ST_M; let w1: i64 = st_pack(g_bd_id[..], g_bd_n[..], at + 4); let w2: i64 = st_pack(g_bd_id[..], g_bd_n[..], at + 8);
-            if (turn == 0) {
-                made[p] = thing_put(K_BUNDLE, x, y, z, w0, w1, w2, p);
-                if (made[p] == 0) { for (let mut q: i64 = 0; q < p; q += 1) { if (made[q] != 0) { thing_del(made[q]); } } return false; }
-            } else if (made[p] == 0) { thing_set(old[p], 4, w0); thing_set(old[p], 5, w1); thing_set(old[p], 6, w2); }
-        }
+    for (let mut p: i64 = 0; p < 4 && full && ok; p += 1) {
+        let at: i64 = b * 48 + p * 12;
+        if (st_count(g_bd_n[at .. at + 12]) > 0) { ok = thing_put(K_BUNDLE, x, y, z, st_pack(g_bd_id[..], g_bd_n[..], at) | ST_M, st_pack(g_bd_id[..], g_bd_n[..], at + 4), st_pack(g_bd_id[..], g_bd_n[..], at + 8), p | turn) != 0; }
     }
-    if (full) { st_place(x, y, z, x, y, z); }
-    return true;
+    n = thing_near(x, z, 0, K_BUNDLE);
+    for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y && ((thing_get(t, 7) & 4) == turn) != ok) { thing_del(t); } }
+    if (full && ok) { st_place(x, y, z, x, y, z); }
+    return ok;
 }
 // where a bundle lies, for the mark: put down, moved, or gone (ty below 0)
 fn st_place(x: i64, y: i64, z: i64, tx: i64, ty: i64, tz: i64) {
@@ -279,10 +275,10 @@ fn st_near_scan() {
     st_nf = false; st_nn = 0;
     let bx: i64 = g_px >> 8; let bz: i64 = g_pz >> 8; let n: i64 = thing_near(bx, bz, 64, K_BUNDLE);
     for (let mut i: i64 = 0; i < n && st_nn < 12; i += 1) {
-        let t: i64 = thing_nth(i); let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3);
-        let mut know: bool = st_find(ST_BD, ST_F, x, y, z) >= 0;
-        for (let mut j: i64 = 0; j < st_nn && !know; j += 1) { know = st_nx[j] == x && st_ny[j] == y && st_nz[j] == z; }
-        if (!know) { st_nx[st_nn] = x; st_ny[st_nn] = y; st_nz[st_nn] = z; st_nn += 1; }
+        st_where(thing_nth(i));
+        let mut know: bool = st_find(ST_BD, ST_F, st_hx, st_hy, st_hz) >= 0;
+        for (let mut j: i64 = 0; j < st_nn && !know; j += 1) { know = st_nx[j] == st_hx && st_ny[j] == st_hy && st_nz[j] == st_hz; }
+        if (!know) { st_nx[st_nn] = st_hx; st_ny[st_nn] = st_hy; st_nz[st_nn] = st_hz; st_nn += 1; }
     }
     if (st_nn == 12 || vox_ready() < 48) { return; }
     for (let mut i: i64 = 0; i < st_pn; i += 1) {          // a mark that leads to nothing goes
@@ -306,12 +302,7 @@ fn st_bundles_tick() {          // every four ticks, before the list is looked a
         }
         let dx: i64 = x * 256 + 128 - g_px; let dz: i64 = z * 256 + 128 - g_pz; let dy: i64 = y * 256 - g_py;
         if (dx * dx + dz * dz >= 200 * 200 || dy <= 0 - 400 || dy >= 500) { continue; }
-        let n: i64 = thing_near(x, z, 0, K_BUNDLE); let mut fits: bool = false;
-        for (let mut i: i64 = 0; i < n && !fits; i += 1) {
-            let t: i64 = thing_nth(i); if (thing_get(t, 2) != y) { continue; }
-            for (let mut k: i64 = 0; k < 12 && !fits; k += 1) { let s: i64 = thing_get(t, 4 + (k >> 2)) >> ((k & 3) * 16); fits = ((s >> 8) & 127) != 0 && inv_room(s & 255); }
-        }
-        if (!fits) { say(M_FULL); } else if (st_bundle(x, y, z) < 0) { say(M_ST_WAIT); }
+        if (st_bundle(x, y, z) < 0) { say(M_ST_WAIT); }          // (the list gives you what fits: survive.ember bundle_tick)
         return;
     }
 }
@@ -333,9 +324,8 @@ fn st_lit(x: i64, y: i64, z: i64, r: i64, dy: i64, mask: i64, what: i64) -> i64 
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i); let k: i64 = thing_get(t, 4) & 7;
         if (((mask >> k) & 1) == 0) { continue; }
-        st_hx = thing_get(t, 1); st_hy = thing_get(t, 2); st_hz = thing_get(t, 3);
+        let v: i64 = st_where(t);
         if (abs(st_hx - x) > r || abs(st_hz - z) > r || abs(st_hy - y) > dy || (k != FK_LAMP && thing_get(t, 5) <= g_time) || (what == 0 - 1 && (thing_get(t, 6) != 0 || st_find(ST_F, ST_N, st_hx, st_hy, st_hz) >= 0))) { continue; }
-        let v: i64 = vox_get(st_hx, st_hy, st_hz);
         if (what > 0 ? v == what : st_burns(k, v) && (what != 0 - 2 || v != B_GLAZED)) { return t; }
     }
     return 0;
@@ -353,8 +343,8 @@ fn st_hearth(x: i64, y: i64, z: i64, r: i64, dy: i64) -> i64 {          // the n
     return best;
 }
 fn st_out(t: i64) {          // it goes out: the block, and the thing (a kiln with work in it stays, cold)
-    let k: i64 = thing_get(t, 4) & 7; let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3);
-    if (st_burns(k, vox_get(x, y, z))) { put_out_at(k, x, y, z); }
+    let k: i64 = thing_get(t, 4) & 7;
+    if (st_burns(k, st_where(t))) { put_out_at(k, st_hx, st_hy, st_hz); }
     if (k == FK_KILN && thing_get(t, 6) != 0) { thing_set(t, 5, 0); } else { thing_del(t); }
 }
 // at the hour of the next one: what has burnt down goes out, four a tick
@@ -364,14 +354,15 @@ fn st_fires() {
         let t: i64 = thing_nth(i); let b: i64 = thing_get(t, 5);
         if (b <= 0) { continue; }
         if (b > g_time) { st_due(b); if ((thing_get(t, 4) & 7) == FK_HEARTH) { st_hearth_add(t); } }
-        else if (st_find(ST_F, ST_N, thing_get(t, 1), thing_get(t, 2), thing_get(t, 3)) >= 0) { continue; }          // (it was fed: the list knows better)
-        else if (outs < 4) { outs += 1; st_out(t); } else { st_next = g_time; }
+        else if (outs == 4) { st_next = g_time; }
+        else { st_where(t); if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { outs += 1; st_out(t); } }          // (in the list: it was fed, and the list knows better)
     }
 }
 // a light begins at a cell (use.ember f_add): a rushlight or a lamp is a thing of the land at once; a hearth and a kiln have their place there and lie in the list until they are lit. -1: the land holds no more
 fn st_lit_new(k: i64, x: i64, y: i64, z: i64, until: i64) -> i64 {
     if (k == FK_RUSH || k == FK_LAMP) { return st_light(k, x, y, z, until) != 0 ? 0 : 0 - 1; }
-    if (st_at(K_LIT, x, y, z) == 0 && thing_put(K_LIT, x, y, z, k, 0, 0, 0) == 0) { return 0 - 1; }
+    if (st_at(K_LIT, x, y, z) == 0 && thing_put(K_LIT, x, y, z, k, until, 0, 0) == 0) { return 0 - 1; }
+    st_due(until);
     return st_lit_take(x, y, z);
 }
 // the light at a cell in the list, taken from the land when it is not there: for what one lights, feeds, gives work to or breaks. -1: none
@@ -413,7 +404,7 @@ fn st_kilns() {
     let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 9, K_LIT);
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i); let c: i64 = thing_get(t, 6);
-        if (c != 0 && (c >> 16) <= g_time && inv_room(c & 255)) { let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3); if (st_find(ST_F, ST_N, x, y, z) < 0) { st_lit_take(x, y, z); return; } }
+        if (c != 0 && (c >> 16) <= g_time && inv_room(c & 255)) { st_where(t); if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { st_lit_take(st_hx, st_hy, st_hz); return; } }
     }
 }
 fn st_wing(i: i64) -> i64 {          // the light creature i flies at: looked for anew now and then, not at every step
@@ -431,8 +422,8 @@ fn st_crops() {
         if (b > g_time) { st_ripe = min(st_ripe, b); } else if (m < 4) { ids[m] = t; m += 1; } else { st_ripe = g_time; }
     }
     for (let mut i: i64 = 0; i < m; i += 1) {
-        let t: i64 = ids[i]; let k: i64 = thing_get(t, 4); let x: i64 = thing_get(t, 1); let y: i64 = thing_get(t, 2); let z: i64 = thing_get(t, 3);
-        if (vox_get(x, y, z) != B_SPROUT) { thing_del(t); }
+        let t: i64 = ids[i]; let k: i64 = thing_get(t, 4); let v: i64 = st_where(t); let x: i64 = st_hx; let y: i64 = st_hy; let z: i64 = st_hz;
+        if (v != B_SPROUT) { thing_del(t); }
         else if (crop_place_rule(k, x, y, z) == 0) { vox_set(x, y, z, crop_block(k)); thing_del(t); g_crops_ripe += 1; }
         else { thing_set(t, 5, g_time + 600); st_ripe = min(st_ripe, g_time + 600); }
     }
@@ -440,7 +431,7 @@ fn st_crops() {
 
 // ---- the hooks ----
 fn st_wake(id: i64, kind: i64, slept: i64) {
-    if (kind == K_CRATE) { if ((thing_get(id, 4) & ST_M) != 0 || vox_get(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3)) != B_CRATE) { st_orph = true; } }
+    if (kind == K_CRATE) { if ((thing_get(id, 4) & ST_M) != 0 || st_where(id) != B_CRATE) { st_orph = true; } }
     else if (kind == K_LIT) { st_due(thing_get(id, 5)); if ((thing_get(id, 4) & 7) == FK_HEARTH) { st_hearth_add(id); } }
     else if (kind == K_CROP) { st_ripe = min(st_ripe, thing_get(id, 5)); }
     else if (kind == K_BUNDLE) { st_nf = true; }
@@ -507,19 +498,13 @@ fn st_save(a: u8[], at: i64) -> i64 {
     return p;
 }
 fn st_load_save(a: u8[], at0: i64, end: i64) {
-    let at: i64 = sec_find(a, at0, end, ST_TAG);
-    if (at >= 0) {
-        let to: i64 = at + 2 + get32(a, at + 1);
-        st_mg = (get32(a, at + 2) & 0xFFFFFFFF) | (get32(a, at + 3) << 32); st_pn = clamp(get32(a, at + 4), 0, min(32, max(to - at - 5, 0) / 3));
-        for (let mut i: i64 = 0; i < st_pn; i += 1) { st_px[i] = get32(a, at + 5 + 3 * i); st_py[i] = get32(a, at + 6 + 3 * i); st_pz[i] = get32(a, at + 7 + 3 * i); }
-        let mut p: i64 = at + 5 + 3 * st_pn;
-        while (p < to) {          // an entry: its number, its cell, its stacks (16 of a crate, 48 of a bundle)
-            let u: i64 = get32(a, p); let w: i64 = u >= 16 ? 16 : 48; let i: i64 = clamp(u, w == 16 ? 16 : 4, w == 16 ? 23 : 7);
-            if (p + 4 + 2 * w > to) { break; }
-            if (w == 16) { g_cr_on[i] = 1; g_cr_x[i] = get32(a, p + 1); g_cr_y[i] = get32(a, p + 2); g_cr_z[i] = get32(a, p + 3); } else { g_bd_on[i] = 1; g_bd_x[i] = get32(a, p + 1); g_bd_y[i] = get32(a, p + 2); g_bd_z[i] = get32(a, p + 3); }
-            for (let mut q: i64 = 0; q < w; q += 1) { let id: i64 = sv_id(get32(a, p + 4 + 2 * q)); let n: i64 = get32(a, p + 5 + 2 * q); if (w == 16) { g_cr_id[i * 16 + q] = id; g_cr_n[i * 16 + q] = n; } else { g_bd_id[i * 48 + q] = id; g_bd_n[i * 48 + q] = n; } }
-            p += 4 + 2 * w;
-        }
+    let at: i64 = sec_find(a, at0, end, ST_TAG); let n: i64 = min(sec_len(a, at), HDR_WORDS); let l: i64[] = g_ld[..];          // (g_ld: the header was read from it, it is free)
+    for (let mut i: i64 = 0; i < n; i += 1) { l[i] = get32(a, at + 2 + i); }
+    if (n >= 3) {
+        st_mg = (l[0] & 0xFFFFFFFF) | (l[1] << 32); st_pn = clamp(l[2], 0, min(32, (n - 3) / 3));
+        for (let mut i: i64 = 0; i < st_pn; i += 1) { st_px[i] = l[3 + 3 * i]; st_py[i] = l[4 + 3 * i]; st_pz[i] = l[5 + 3 * i]; }
+        let mut p: i64 = 3 + 3 * st_pn;          // then the entries: a crate (16 to 23) or a bundle (4 to 7)
+        while (p < n && p + (l[p] >= 16 ? 36 : 100) <= n) { if (l[p] >= 16) { p = take_crate(l, p, clamp(l[p], 16, 23)); } else { p = take_bundle(l, p, clamp(l[p], 4, 7)); } }
     }
     for (let mut u: i64 = 0; u < ST_N; u += 1) { st_s[u] = g_ld_ver == 4 ? 2 : 0; }          // (the block that was read is safe; a run that goes on from the title may have one on its way)
     for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0 && st_count(g_bd_n[b * 48 .. b * 48 + 48]) == 0) { g_bd_on[b] = 2; } }

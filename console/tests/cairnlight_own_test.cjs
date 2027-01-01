@@ -60,7 +60,7 @@ async function cleanSection() {
   check(fresh(r.made), 'a new world begins with its own first day, its own gentle night, its own pick, and nothing of the other one (' + short(r.made, FRESH) + ')');
   check(r.again.sits === 0 && r.again.day === 0 && Math.abs(r.again.hour - r.home.hour) < 300 && r.again.pick === 1 && r.again.edge === K.HB_WORN && r.again.took === 1 && r.again.fires === 1 && r.again.bundle >= 0 && r.again.gentle === 1, 'HOME goes on in the same night: its hour, its fire, its pick, its things; one stands (' + short(r.again, ['hour', 'sits', 'pick', 'edge', 'took', 'fires', 'bundle', 'gentle']) + ')');
   check(r.one.sits === 0 && r.one.low === 0 && r.one.call === 0 && r.one.folk === 0 && r.one.track === 0 && r.one.undo === 0 && r.one.leap === 0 && r.one.bundle < 0 && r.one.pick === 0 && r.one.took === 0 && r.one.fires === 0 && r.one.hour > 26900 && r.one.hour < 27400, 'and ONE, chosen in the list while one sits in HOME, is as it was left (' + short(r.one, ['hour', 'sits', 'low', 'call', 'folk', 'track', 'undo', 'leap', 'bundle', 'pick', 'took', 'fires']) + ')');
-  const c = await between(mutate(CART, '    ll_new();\n    let mut at: i64 = at0;', '    let mut at: i64 = at0;'));
+  const c = await between(mutate(CART, '    ll_new();\n    let at: i64 = sec_find(a, at0, end, TAG_FRAC);', '    let at: i64 = sec_find(a, at0, end, TAG_FRAC);'));
   control(c.one.sits === 1 || c.one.folk === 1 || c.one.track === 1, 'a save read over the world before: what one was about in HOME goes on in ONE (' + short(c.one, ['sits', 'folk', 'track', 'call']) + ')');
 }
 

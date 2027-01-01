@@ -141,7 +141,7 @@ async function thingsSection() {
   const run = async (src, empty) => { const n = await player(src, { sticks: true }), b = n.b; await n.put(260, 330); for (let i = 0; i < 24; i++) await b.cmd(4, i, 0, 0); if (!empty) await b.cmd(4, 0, K.B_BOARDS, 7); await b.cmd(903, 0, 0); const c = await b.cell(); await b.cmd(27, 1); await b.idle(100); await b.press(BTN.A, 2); let k = 0; while (b.st.mode === 7 && k++ < 1500) await b.idle(1); await b.idle(400); const r = await n.now(); const d = Math.hypot(c.x - r.x, c.z - r.z); if (process.env.NIGHT_DEBUG) console.log(JSON.stringify({ at: c.x + ',' + c.z, marks: r.marks, all: r.all })); return { d: Math.round(d), mark: r.marks.find((m) => m.c === K.C_FROST), at: c, hint: Flame.says(n, /YOUR THINGS LIE IN A BUNDLE/).length }; };
   let r = await run(CART); check(r.d > 300 && r.mark && Math.abs(r.mark.x - r.at.x) <= 3 && Math.abs(r.mark.z - r.at.z) <= 3 && r.hint > 0, r.d + ' blocks from where one died: a mark stands over one\'s things');
   r = await run(CART, true); check(!r.mark && r.hint === 0, 'who carried nothing is not told of a bundle');
-  r = await run(mutate(CART, 'fn nearest_bundle() -> i64 {\n    let mut best: i64 = 0 - 1;\n    let mut bd: i64 = 1 << 60;', 'fn nearest_bundle() -> i64 {\n    let mut best: i64 = 0 - 1;\n    let mut bd: i64 = 1000000000;')); control(!r.mark, 'no mark beyond 123 blocks, as before');
+  r = await run(mutate(CART, 'const NB_FAR: i64 = 1 << 60;', 'const NB_FAR: i64 = 1000000000;')); control(!r.mark, 'no mark beyond 123 blocks, as before');
 }
 
 // ---- the first minute after the first fire: one text at a time ----

@@ -37,8 +37,17 @@ const bit = (b) => 1 << b;
 const rng = (seed) => { let x = seed >>> 0 || 1; return (n) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; }; };
 
 // ---- the cart with the driver's extra ops: everything goes through the game's own functions; only the crosshair is put where the test wants it ----
+// what the game says of a thing and how it lets it be dug: every word as the picture of its letters (both games)
+const SAID = `
+fn ts_line(row: i64) -> i64 { let mut h: i64 = 7; for (let mut y: i64 = 0; y < 7; y += 1) { for (let mut x: i64 = 0; x < 160; x += 1) { h = (h * 31 + pget(x, y)) & 0x3fffffff; } } rect(0, 0, 160, 7); return h; }
+fn ts_said(id: i64, less: i64) {
+    let t: i64 = id - less; camera(0, 0); palreset(); color(0); rect(0, 0, 160, 7);
+    color(7); cursor(0, 1); item_name(t); color(0); tracen(ts_line(0)); color(7); cursor(0, 1); item_use(t); color(0); tracen(ts_line(0)); color(7); cursor(0, 1); item_source(t); color(0); tracen(ts_line(0));
+    tracen(hardness(t)); tracen(tool_for(t)); tracen(drop_of(t) + (drop_of(t) >= 48 && drop_of(t) <= 66 ? 80 : 0)); tracen(side_tex(t)); tracen(fuel_of(t)); tracen(bank_of(t)); tracen(is_food(t) ? 1 : 0); tracen(seed_kind(t)); tracen(placeable(t) ? 1 : 0);
+}
+`;
 const ST_OPS = `
-fn ts_words(t: i64) { for (let mut k: i64 = 4; k < 8; k += 1) { let w: i64 = thing_get(t, k); tracen(w & 0xFFFFFFFF); tracen((w >> 32) & 0xFFFFFFFF); } }
+${SAID}fn ts_words(t: i64) { for (let mut k: i64 = 4; k < 8; k += 1) { let w: i64 = thing_get(t, k); tracen(w & 0xFFFFFFFF); tracen((w >> 32) & 0xFFFFFFFF); } }
 fn ts_ops(op: i64) {
     if (op == 600) {                                  // put down the thing a of the satchel on top of the cell (b, c, d) -> 1 when it was put
         for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0 && g_inv_id[i] == load(51)) { g_sel = i; break; } }
@@ -82,6 +91,7 @@ fn ts_ops(op: i64) {
     if (op == 619) { for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0) { tracen(g_inv_id[i]); } } }
     if (op == 620) { cls(0); vox_icon(load(51), 8, 8, 0); for (let mut y: i64 = 8; y < 16; y += 1) { for (let mut x: i64 = 8; x < 16; x += 1) { tracen(pget(x, y)); } } cursor(0 - 400, 0); tracen(item_name(load(51))); cursor(0 - 400, 0); tracen(item_use(load(51))); cursor(0 - 400, 0); tracen(item_source(load(51))); tracen(side_tex(load(51))); tracen(is_thing(load(51)) ? 1 : 0); tracen(placeable(load(51)) ? 1 : 0); }
     if (op == 622) { light_fire(load(51), load(52), load(53), load(54)); }
+    if (op == 623) { ts_said(load(51), 0); }
     if (op == 621) { let was: i64 = g_time; g_time += load(51); tracen(was); }
 }
 `;
@@ -199,6 +209,14 @@ async function numbersSection() {
     old.push(e);
   }
   check(bad.length === 0, 'names, uses, pictures and is_thing for 1 to 147 (' + bad.slice(0, 5).join('; ') + ')');
+  // against the game of yesterday: the same words, the same pictures, the same digging for every number
+  { const said = []; for (let id = 1; id < 148; id++) if (id < 48 || id > 66) said.push([id, JSON.stringify(await cmd(g.s, 623, id))]); await cmd(g.s, 64, 0); const isle = []; for (const [id] of said) isle.push(JSON.stringify(await cmd(g.s, 623, id)));
+    const h = new Host(), o = await boot(h, older(OLDGAME), true); await untilMode(o, 1); await run(o, 5, 0); await press(o, BTN.A, 4); await untilMode(o, 2, 6000); const other = [];
+    for (const [id, v] of said) { const w = JSON.stringify(await cmd(o, 652, id)); if (w !== v && id !== 147) other.push(id + ': ' + v + ' was ' + w); } await cmd(o, 64, 0); said.forEach(([id], i) => { said[i].push(i); });
+    for (const [id, , i] of said) { const w = JSON.stringify(await cmd(o, 652, id)); if (w !== isle[i] && id !== 147) other.push('island ' + id + ': ' + isle[i] + ' was ' + w); }
+    const names = new Set(said.map((x) => JSON.parse(x[1])[0])).size; if (names < 70) other.push('only ' + names + ' different names: nothing was compared');
+    check(other.length === 0, 'name, use, source, picture, hardness, tool, what it leaves, fuel, food and seed of ' + said.length + ' numbers are those of the game of yesterday, in the Long Land and on the islands (' + other.length + ': ' + other.slice(0, 3).join('; ') + ')');
+    h.drv.unbind(); g.s = await boot(g.host); await toPlay(g.s); }
   // the block holds the old numbers, and they come back as the new ones
   await give(g.s, 3, K.I_BRONZE, 7); await save(g.s);
   const b = g.host.bs.best(3).bytes, w32 = (i) => b[i * 4] | (b[i * 4 + 1] << 8) | (b[i * 4 + 2] << 16) | (b[i * 4 + 3] << 24);
@@ -434,7 +452,7 @@ const OLDGAME = zlib.brotliDecompressSync(fs.readFileSync(path.join(__dirname, '
 const ANCIENT = zlib.brotliDecompressSync(fs.readFileSync(path.join(__dirname, 'cairnlight_before_worlds.ember.br'))).toString();      // ... and of the day before the list of worlds
 // the driver for the older programs: their own functions, and the lists as they had them
 const OLD_OPS = `
-fn to_ops(op: i64) {
+${SAID}fn to_ops(op: i64) {
     if (op == 640) { for (let mut y: i64 = load(52); y < load(52) + 12; y += 1) { vox_box(at(load(51), y, load(53)), at(load(51) + load(54) - 1, y, load(53) + load(55) - 1), y == load(52) ? B_BOARDS : 0, 0 - 1); } }
     if (op == 641) { vox_set(load(51), load(52), load(53), B_CRATE); crate_new(load(51), load(52), load(53)); thing_put(40, load(51), load(52), load(53), 0, 0, 0, 0); tracen(crate_find(load(51), load(52), load(53))); }
     if (op == 642) { let c: i64 = crate_find(load(51), load(52), load(53)); tracen(c); if (c >= 0) { for (let mut q: i64 = 0; q < 16; q += 1) { if (g_cr_n[c * 16 + q] == 0) { g_cr_id[c * 16 + q] = load(54); g_cr_n[c * 16 + q] = load(55); break; } } } }
@@ -446,6 +464,7 @@ fn to_ops(op: i64) {
     if (op == 648) { tracen(crate_swap_stack(g_bag_crate, load(51), load(52) != 0) ? 1 : 0); }
     if (op == 649) { if (g_mode == M_BAG) { close_bag(); } }
     if (op == 650) { g_diff = 0; g_warm = WARM_MAX; g_bank = BANK_MAX; g_cr_next = g_time + 1000000; g_cr_next2 = g_time + 1000000; creatures_clear(false); }
+    if (op == 652) { ts_said(load(51), load(51) >= 128 ? 80 : 0); }
     if (op == 651) { break_block(at(load(51), load(52), load(53))); tracen(vox_get(load(51), load(52), load(53))); }
 }
 `;

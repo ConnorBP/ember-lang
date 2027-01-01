@@ -158,19 +158,11 @@ const T_TOP0: i64 = 80;
 
 // the texture a block shows on its side, for a dropped item (vox_spr draws 64 + texture)
 fn side_tex(id: i64) -> i64 {
-    if (id == B_TURF) { return T_TURF_SIDE; }
-    if (id == B_LOAM) { return T_LOAM; }
-    if (id == B_SLATE) { return T_SLATE; }
-    if (id == B_SAND) { return T_SAND; }
-    if (id == B_WATER) { return T_WATER; }
-    if (id == B_WOOD) { return T_WOOD_SIDE; }
-    if (id == B_LEAF) { return T_LEAF; }
-    if (id == B_STONE) { return T_STONE; }
-    if (id == B_CAIRN) { return T_CAIRN_SIDE; }
-    if (id == B_FIRE) { return T_FIRE; }
     if (lt_has(id)) { return lt_tex(id); }
     if (id >= 12) { return 2 + row_of(id); }
-    return T_KEEL;
+    if (id < 0) { return T_KEEL; }
+    let at: u8[] = "NBCDEFGIJKMN";          // (0 to 11: TURF, LOAM, SLATE, SAND, WATER, WOOD, LEAF, STONE, CAIRN, FIRE; A is picture 0)
+    return (at[id] as i64) - 65;
 }
 
 fn load_textures_a() {

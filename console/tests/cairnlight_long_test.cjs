@@ -325,7 +325,7 @@ async function persistSection() {
     await setBlock(s2, sp.x, sp.top, sp.z + 1, 0); await give(s2, 0, 98, 3); await cmd(s2, 6, 0); await tk(s2, bit(BTN.B)); await run(s2, 20, 0);
     return getBlock(s2, sp.x, sp.top, sp.z + 1); };
   check((await placeNew(null)) === 98, 'block 98 is put down');
-  control((await placeNew(mutate(CART, 'id >= 1 && !is_thing(id)', 'id >= 1 && id < I_FIRST'))) !== 98, 'id < I_FIRST left in placeable: block 98 cannot be put down');
+  control((await placeNew(mutate(CART, 'id >= 1 && !is_thing(id)', 'id >= 1 && id < 48'))) !== 98, 'id < 48 left in placeable: block 98 cannot be put down');
 
 }
 

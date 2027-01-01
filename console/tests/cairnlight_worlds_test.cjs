@@ -957,7 +957,7 @@ async function safeSection() {
   r = await landOfHome(src2);
   check(r.fresh === 2 && r.today === 1, 'the first world of a new player has the newest land, the HOME of today keeps land 1 (' + JSON.stringify(r) + ')');
   check(r.alone === 2 && r.grown === 2, 'HOME without a list, and a grown world with a list from before, have the land their block names (' + r.alone + ' ' + r.grown + ')');
-  control((await landOfHome(mutate(src2, 'if (l[EXT0 + 14] > wd_ver(cw))', 'if (l[EXT0 + 14] < 0)'))).grown === 1, 'a game that believes a list from before the world was grown');
+  control((await landOfHome(mutate(src2, 'wd_raise(cw, l[EXT0 + 14]);', ''))).grown === 1, 'a game that believes a list from before the world was grown');
   check(r.erased && !r.mixed, 'HOME erased, and the program dies before its block is gone: the erase is finished at the next start, never the old world on another land');
   control(!(await landOfHome(mutate(src2, 'if (get32(a, 8) != 0) { g_wd_er = 1; g_wd_ert = 0; }', ''))).erased, 'a game that forgets an erase it did not live to finish');
   r = await newerWorld(src2);

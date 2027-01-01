@@ -152,24 +152,9 @@ fn bundle_cell(x: i64, y: i64, z: i64) -> i64 {
     }
     return cell(x, y, z);
 }
-fn bundle_free() -> i64 {
-    for (let mut b: i64 = 0; b < 4; b += 1) { if (g_bd_on[b] == 0) { return b; } }
-    return 0 - 1;
-}
 // n of a thing into a bundle: those within three blocks of a place, else a new one there, else any other; returns what no bundle takes
 fn bundle_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
-    let mut left: i64 = n;
-    if (g_world == 3) { left = st_give(id, n, x, y, z); }
-    else {
-        for (let mut k: i64 = 0; k < 4 && left > 0; k += 1) { if (g_bd_on[k] != 0 && abs_i64(g_bd_x[k] - x) <= 3 && abs_i64(g_bd_z[k] - z) <= 3 && abs_i64(g_bd_y[k] - y) <= 3) { left = st_bput(k, id, left); } }
-        let b: i64 = left > 0 ? bundle_free() : 0 - 1;
-        if (b >= 0) {
-            let c: i64 = bundle_cell(x, y, z);
-            g_bd_on[b] = 1; g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c);
-            for (let mut s: i64 = b * 48; s < b * 48 + 48; s += 1) { g_bd_n[s] = 0; g_bd_id[s] = 0; }
-            left = st_bput(b, id, left);
-        }
-    }
+    let mut left: i64 = st_give(id, n, x, y, z);
     for (let mut k: i64 = 0; k < NBD && left > 0; k += 1) { if (g_bd_on[k] == 1) { left = st_bput(k, id, left); } }
     return left;
 }
@@ -211,13 +196,14 @@ fn bundle_tick(b: i64) { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id
             else { say(M_FULL); }
         }
 }
+const NB_FAR: i64 = 1 << 60;
 global nb_x: i64 = 0; global nb_z: i64 = 0; global nb_d: i64 = 0;          // where the nearest lies
 fn bundle_at(x: i64, z: i64) { let dx: i64 = x * 256 - g_px; let dz: i64 = z * 256 - g_pz; let d: i64 = dx * dx + dz * dz; if (d < nb_d) { nb_d = d; nb_x = x; nb_z = z; } }
 fn nearest_bundle() -> i64 {
-    nb_d = 1 << 60;           // (as far as it may be: in the Long Land one wakes hundreds of blocks from one's things)
+    nb_d = NB_FAR;           // (as far as it may be: in the Long Land one wakes hundreds of blocks from one's things)
     for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] == 1) { bundle_at(g_bd_x[b], g_bd_z[b]); } }
     if (g_world == 3) { for (let mut b: i64 = 0; b < st_pn; b += 1) { bundle_at(st_px[b], st_pz[b]); } }          // (the places where bundles lie in the land)
-    return nb_d < 1 << 60 ? 0 : 0 - 1;
+    return nb_d < NB_FAR ? 0 : 0 - 1;
 }
 fn die(why: i64) {
     if (g_world == 2) { g_breath = 600; return; }
