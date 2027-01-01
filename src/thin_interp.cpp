@@ -345,13 +345,13 @@ struct LiteralArena {
     struct Buf { std::unique_ptr<uint8_t[]> p; size_t n = 0; };
     std::unordered_map<Key, Buf, KeyHash> bufs;  // node-based: a Buf never moves
     uint32_t depth = 0;                          // live interpreter invocations
-    uint64_t run = 0;                            // the number of this interpretation (InterpCtx::run)
+    uint64_t run = 0;                            // the number of this interpretation (InterpRun::no), unless the host holds an epoch
 };
 // The arena of the outermost interpretation running on this thread (null
 // when none is running). run_top_level installs one if none is active.
 thread_local LiteralArena* t_lit_arena = nullptr;
 uint64_t next_run() { static std::atomic<uint64_t> last{0}; return last.fetch_add(1, std::memory_order_relaxed) + 1; }
-thread_local uint64_t t_held_run = 0;   // InterpHold: the number every run on this thread gets meanwhile
+thread_local uint64_t t_held_run = 0;   // InterpHold: the number that the runs of this thread get meanwhile
 thread_local Loc t_interp_trap_loc{0, 0};
 thread_local int t_interp_trap_nops = 0;
 thread_local int64_t t_interp_trap_ops[2] = {0, 0};
@@ -388,8 +388,8 @@ namespace {
 constexpr VReg kInterpMaxVReg = VReg(1) << 22;   // the largest register number the interpreter makes tables for
 // What says that the tables still belong to the function: the counts, the frame, and for every block its size, its last instruction and its terminator
 // (one pass over the blocks, not over the instructions). It is compared once in every run, not at every call: nothing edits a function while it
-// runs (a run is one entry from the host, with everything that natives start again below it: a shader on the processor is one call a pixel). An
-// edit in place that keeps all of these calls invalidate_interp_side().
+// runs (a run is one entry from the host, with everything that natives start again below it; see InterpEpoch for hosts that enter often). An edit
+// in place that keeps all of these calls invalidate_interp_side().
 size_t interp_side_fingerprint(const ThinFunction& f) {
     size_t n = f.blocks.size() + f.frame.gc_ptr_frame_offs.size();
     auto mix = [&](uint64_t v) { n = (n ^ size_t(v)) * size_t(0x100000001b3ull) + 0x9e3779b9u; };
@@ -3394,7 +3394,8 @@ static void place_trap(const InterpRun& run, InterpTrap& t) {
 } // anon namespace
 
 // ─── the public entry points ───
-InterpHold::InterpHold() : before_(t_held_run) { if (t_held_run == 0) t_held_run = next_run(); }
+InterpEpoch::InterpEpoch() : no(next_run()) {}
+InterpHold::InterpHold(const InterpEpoch& e) : before_(t_held_run) { t_held_run = e.no; }
 InterpHold::~InterpHold() { t_held_run = before_; }
 
 namespace {
@@ -3460,12 +3461,12 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
     struct LiteralScope {
         bool owner;
         explicit LiteralScope(LiteralArena* a) : owner(t_lit_arena == nullptr) {
-            if (owner) { t_lit_arena = a; a->run = t_held_run != 0 ? t_held_run : next_run(); }
+            if (owner) { t_lit_arena = a; a->run = next_run(); }
         }
         ~LiteralScope() { if (owner) t_lit_arena = nullptr; }
     } literal_scope(&own_arena);
     // What the invocations change and a trap leaves as it is at that moment.
-    InterpRun run{t_lit_arena->run, t_interp_arena, t_lit_arena, nullptr, {}};
+    InterpRun run{t_held_run != 0 ? t_held_run : t_lit_arena->run, t_interp_arena, t_lit_arena, nullptr, {}};
     const InterpArena::Mark saved_mark = run.arena.mark();
     const uint32_t saved_lit_depth = run.lits->depth;
     gc::GcFrameRecord* const saved_gc_head = ectx ? ectx->gc_frame_head : nullptr;

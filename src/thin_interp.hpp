@@ -182,12 +182,18 @@ using InterpCrossModuleTables = std::vector<const InterpDispatch*>;
 // opaque handle (prim I64 + struct_name) is a plain one-word scalar.
 
 // A run is one entry from the host with everything that starts again below it. At the first use in a run the interpreter makes sure that a
-// function is still the one its tables were made for, and that a native is still bound as it was. A host that enters very often (a shader on the
-// processor: once for every pixel) holds one of these meanwhile: all entries of this thread while it lives count as one run, and the host promises
-// not to change a function or the table of the natives until it is gone. They may be nested.
-class InterpHold {
+// function is still the one its tables were made for, and that a native is still bound as it was: a walk over the function's blocks and a search
+// by name, every time. A host that never changes either once a module stands makes an InterpEpoch with the module and holds it at every entry:
+// then that is done once. It promises that neither the functions nor the table of the natives change as long as it uses the same epoch (a pass
+// that edits a function calls ThinFunction::invalidate_interp_side all the same).
+class InterpEpoch {
 public:
-    InterpHold();
+    InterpEpoch();
+    uint64_t no;
+};
+class InterpHold {   // all entries of this thread while it lives belong to the epoch
+public:
+    explicit InterpHold(const InterpEpoch& e);
     ~InterpHold();
     InterpHold(const InterpHold&) = delete;
     InterpHold& operator=(const InterpHold&) = delete;
