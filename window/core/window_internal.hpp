@@ -169,7 +169,7 @@ struct Reading {
     std::vector<uint8_t> first;                   // the globals block as a run finds it at its start; no address is in it
     std::vector<ListPlace> places;
     int entry_slot = -1, step_slot = -1, draw_slot = -1;
-    std::shared_ptr<Hashing> hashing;
+    std::shared_ptr<const Hashing> hashing;
     std::unique_ptr<Lowered> code;                // null until the first run that is interpreted
     void* spare = nullptr;                        // while it is kept: the memory that taking the tree apart needs (window_kept.cpp)
     Reading() = default;
@@ -348,7 +348,7 @@ const char* phase_name(uint32_t phase);
 void window_natives_of(std::unordered_map<std::string, NativeSig>& m, std::string* bad);   // every native a game can call, wrapped
 
 // ---- the hash (window_hash.cpp)
-std::shared_ptr<Hashing> make_hashing(const Reading& g);   // walks the types of the globals once
+std::shared_ptr<const Hashing> make_hashing(const Reading& g);   // walks the types of the globals once
 bool types_too_deep(const Reading& g, std::string* name);   // a global whose type is nested deeper than the hash goes
 uint64_t compute_state_hash(const EwRun& r);
 
