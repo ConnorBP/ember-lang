@@ -34,6 +34,7 @@ global st_hx: i64 = 0; global st_hy: i64 = 0; global st_hz: i64 = 0;            
 global st_nx: i64[12]; global st_ny: i64[12]; global st_nz: i64[12]; global st_nn: i64 = 0; global st_nf: bool = false;      // the bundles of the land near you (drawn, picked up)
 global st_px: i64[32]; global st_py: i64[32]; global st_pz: i64[32]; global st_pn: i64 = 0;       // where bundles lie, for the mark that leads there
 global st_gx: i64 = 0; global st_gy: i64 = 0 - 1; global st_gz: i64 = 0;          // the crate of one's own that was broken last (it pays nothing as a cache)
+global st_bt: i64 = 0; global st_bx: i64 = 0; global st_bz: i64 = 0; global st_bc: i64 = 0; global st_bi: i64 = 0;          // when and for which place a new bundle was made last, its cell, its number
 global st_wt: i64[16];                   // the light each Gutterwing flies at
 
 fn st_new() {
@@ -154,7 +155,7 @@ fn st_spill(c: i64, x: i64, y: i64, z: i64) {          // what the crate held go
     for (let mut i: i64 = c * 16; i < c * 16 + 16; i += 1) { let n: i64 = g_cr_n[i]; g_cr_n[i] = 0; if (n > 0) { lk_put_bundle(g_cr_id[i], n, x, y, z); } g_cr_id[i] = 0; }
 }
 fn st_ap_crate(c: i64) -> bool {
-    let x: i64 = g_cr_x[c]; let y: i64 = g_cr_y[c]; let z: i64 = g_cr_z[c]; let t: i64 = st_at(K_CRATE, x, y, z);
+    let x: i64 = g_cr_x[c]; let y: i64 = g_cr_y[c]; let z: i64 = g_cr_z[c]; let mut t: i64 = st_at(K_CRATE, x, y, z);
     if (t != 0 && (thing_get(t, 4) & ST_M) == 0 && ((st_mg >> c) & 1) == 0 && !st_empty(t)) {      // somebody who knew no things of the land filled this crate: both are right
         let mut ids: i64[16]; let mut ns: i64[16];
         for (let mut k: i64 = 0; k < 4; k += 1) { st_unpack(thing_get(t, 4 + k), ids[..], ns[..], k * 4); }
@@ -167,9 +168,9 @@ fn st_ap_crate(c: i64) -> bool {
         if (t != 0) { thing_del(t); }
         return true;
     }
-    let a: i64 = st_pack(g_cr_id[..], g_cr_n[..], c * 16) | ST_M; let b: i64 = st_pack(g_cr_id[..], g_cr_n[..], c * 16 + 4); let e: i64 = st_pack(g_cr_id[..], g_cr_n[..], c * 16 + 8); let d: i64 = st_pack(g_cr_id[..], g_cr_n[..], c * 16 + 12);
-    if (t == 0) { return thing_put(K_CRATE, x, y, z, a, b, e, d) != 0; }          // (full: it stays in the list, and works from there)
-    thing_set(t, 4, a); thing_set(t, 5, b); thing_set(t, 6, e); thing_set(t, 7, d);
+    if (t == 0) { t = thing_put(K_CRATE, x, y, z, 0, 0, 0, 0); }
+    if (t == 0) { return false; }          // (full: it stays in the list, and works from there)
+    for (let mut k: i64 = 0; k < 4; k += 1) { thing_set(t, 4 + k, st_pack(g_cr_id[..], g_cr_n[..], c * 16 + k * 4) | (k == 0 ? ST_M : 0)); }
     return true;
 }
 // Crates that woke with M and have no entry, or whose block is gone (the files of the land were newer than the block; the game from before the worlds broke it): M goes, the contents come out as a bundle. One a tick
@@ -208,15 +209,17 @@ fn st_bundle(x: i64, y: i64, z: i64) -> i64 {          // the bundle of the land
     }
     return u;
 }
-fn st_bnear(id: i64, n: i64, x: i64, y: i64, z: i64, r: i64) -> i64 {          // into those of the list within r blocks
+fn st_bnear(id: i64, n: i64, x: i64, y: i64, z: i64, r: i64) -> i64 {          // into those of the list within r blocks (also into one that was emptied and waits for the save: it lies there again)
     let mut left: i64 = n;
-    for (let mut b: i64 = 0; b < NBD && left > 0; b += 1) { if (g_bd_on[b] == 1 && abs(g_bd_x[b] - x) <= r && abs(g_bd_z[b] - z) <= r && abs(g_bd_y[b] - y) <= r) { left = st_bput(b, id, left); } }
+    for (let mut b: i64 = 0; b < NBD && left > 0; b += 1) { if (g_bd_on[b] != 0 && abs(g_bd_x[b] - x) <= r && abs(g_bd_z[b] - z) <= r && abs(g_bd_y[b] - y) <= r) { left = st_bput(b, id, left); } }
     return left;
 }
 // n of a thing into the bundles within three blocks of a place, else into a new one there; returns what found no place
 fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
-    let mut left: i64 = st_bnear(id, n, x, y, z, 3);
-    let long: bool = g_world == 3; let mut more: bool = long;
+    let long: bool = g_world == 3; let b: i64 = st_bi; let mut left: i64 = n;
+    if (long && st_bt == g_play_t && st_bx == x && st_bz == z && g_bd_on[b] != 0 && cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]) == st_bc) { left = st_bput(b, id, left); }          // the stack before made a new one, perhaps a little farther away: this one goes there, too
+    left = st_bnear(id, left, x, y, z, 3);
+    let mut more: bool = long;
     while (left > 0 && more) {          // those of the land: one after the other, where it has room
         more = false;
         let m: i64 = thing_near(x, z, 5, K_BUNDLE);
@@ -231,14 +234,14 @@ fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
     if (left <= 0) { return 0; }
     let c: i64 = long ? st_bcell(x, y, z) : bundle_cell(x, y, z);
     if (is_none(c)) { return left; }
-    if (long && max(max(abs(px_of(c) - x), abs(pz_of(c) - z)), abs(py_of(c) - y)) > 3) { left = st_bnear(id, left, x, y, z, 12); if (left <= 0) { return 0; } }          // (there is room only a little farther away: that of the stack before lies there, too)
+    st_bt = g_play_t; st_bx = x; st_bz = z; st_bc = c;
     let u: i64 = st_take(ST_BD, long ? ST_F : ST_BD + 4, px_of(c), py_of(c), pz_of(c), 0);          // (the islands have four)
-    if (u >= 0) { left = st_bput(u - ST_BD, id, left); }
+    if (u >= 0) { st_bi = u - ST_BD; left = st_bput(st_bi, id, left); }
     return left;
 }
 fn st_bput(b: i64, id: i64, n: i64) -> i64 {
     let left: i64 = st_put(g_bd_id[b * 48 .. b * 48 + 48], g_bd_n[b * 48 .. b * 48 + 48], id, n);
-    if (left < n && g_world == 3) { st_touch(ST_BD + b); }
+    if (left < n && g_world == 3) { g_bd_on[b] = 1; st_touch(ST_BD + b); }
     return left;
 }
 fn st_ap_bundle(b: i64) -> bool {          // the new parts are set beside the old ones (d: the part, and 4 in every second turn); then the old ones go, or, where the land has no room, the new ones, and the bundle stays in the list

@@ -163,7 +163,8 @@ fn bundle_drop_all() {
     let c: i64 = bundle_cell(cx(g_px), cx(g_py), cx(g_pz));
     // (what no bundle takes stays with you: nothing is ever deleted)
     for (let mut i: i64 = 0; i < NSLOT; i += 1) {
-        if (g_inv_n[i] > 0) { g_inv_n[i] = bundle_give(g_inv_id[i], g_inv_n[i], px_of(c), py_of(c), pz_of(c)); if (g_inv_n[i] == 0) { g_inv_id[i] = 0; } }
+        let n: i64 = g_inv_n[i];
+        if (n > 0) { g_inv_n[i] = bundle_give(g_inv_id[i], n, px_of(c), py_of(c), pz_of(c)); if (g_inv_n[i] == 0) { g_inv_id[i] = 0; } else if (g_inv_n[i] == n) { return; } }          // (where one stack finds nothing the next one does not either: to ask for each would take a whole tick)
     }
 }
 // walking into a bundle takes its things back
