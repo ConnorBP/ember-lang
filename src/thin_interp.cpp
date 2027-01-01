@@ -22,6 +22,7 @@
 //   - GC: emit_gc_frame_record_prologue / emit_gc_frame_record_epilogue
 #include "thin_interp.hpp"
 #include "thin_interp_bc.hpp"
+#include "thin_interp_stats.hpp"   // (empty unless EMBER_INTERP_STATS)
 #include "native_call_generic.hpp"
 #include "trap_locs.hpp"    // GA-DIAG-04: make_trap_frame
 #include "checked_arith.hpp"
@@ -2704,49 +2705,21 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     InterpResult result;
     uint32_t catch_target = 0;
     bool have_catch_target = false;
+#if EMBER_INTERP_STATS
+    interp_stats::Trail trail(n_blocks, ic.nv, size_t(ic.frame.frame_size));
+    #define BC_COUNT() trail.see(ins, thf)
+#else
+    #define BC_COUNT() do {} while (0)
+#endif
 
 #if EMBER_BC_COMPUTED_GOTO
     static const void* const dispatch_tbl[OP_COUNT] = {
-        &&L_OP_FALLBACK,
-        &&L_OP_TERM_FALLBACK,
-        &&L_OP_SET_TYPE,
-        &&L_OP_CONST_INT_IMM32,
-        &&L_OP_CONST_INT_POOL,
-        &&L_OP_CONST_BOOL,
-        &&L_OP_CONST_FLOAT,
-        &&L_OP_MOVE_INT,
-        &&L_OP_MOVE_FLT,
-        &&L_OP_LOAD_FRAME_INT,
-        &&L_OP_LOAD_FRAME_FLT,
-        &&L_OP_STORE_FRAME_INT,
-        &&L_OP_STORE_FRAME_FLT,
-        &&L_OP_LOAD_GLOBAL_INT,
-        &&L_OP_LOAD_GLOBAL_FLT,
-        &&L_OP_STORE_GLOBAL_INT,
-        &&L_OP_STORE_GLOBAL_FLT,
-        &&L_OP_ADD_RR, &&L_OP_SUB_RR, &&L_OP_MUL_RR,
-        &&L_OP_AND_RR, &&L_OP_OR_RR,  &&L_OP_XOR_RR,
-        &&L_OP_SHL_RR, &&L_OP_SHR_RR,
-        &&L_OP_ADD_RI, &&L_OP_SUB_RI, &&L_OP_MUL_RI,
-        &&L_OP_AND_RI, &&L_OP_OR_RI,  &&L_OP_XOR_RI,
-        &&L_OP_SHL_RI, &&L_OP_SHR_RI,
-        &&L_OP_DIV_RR, &&L_OP_MOD_RR,
-        &&L_OP_DIV_RI, &&L_OP_MOD_RI,
-        &&L_OP_NEG_I,  &&L_OP_NOT_B,  &&L_OP_BITNOT_I,
-        &&L_OP_FADD_RR, &&L_OP_FSUB_RR, &&L_OP_FMUL_RR, &&L_OP_FDIV_RR, &&L_OP_FMOD_RR,
-        &&L_OP_FADD_RI, &&L_OP_FSUB_RI, &&L_OP_FMUL_RI, &&L_OP_FDIV_RI, &&L_OP_FMOD_RI,
-        &&L_OP_CMP_RR, &&L_OP_CMP_RI, &&L_OP_FCMP_RR, &&L_OP_FCMP_RI,
-        &&L_OP_LAND, &&L_OP_LOR,
-        &&L_OP_BUDGET_CHECK,
-        &&L_OP_BUDGET_JMP,
-        &&L_OP_BOUNDS_CHECK_RR, &&L_OP_BOUNDS_CHECK_RI,
-        &&L_OP_INC_FRAME_I64,
-        &&L_OP_ADD_FF_I64, &&L_OP_SUB_FF_I64, &&L_OP_MUL_FF_I64,
-        &&L_OP_CMP_BR_RR, &&L_OP_CMP_BR_RI, &&L_OP_CMP_FF_BR, &&L_OP_CMP_FI_BR,
-        &&L_OP_JMP, &&L_OP_BR, &&L_OP_RET_VOID, &&L_OP_RET_INT, &&L_OP_RET_FLT, &&L_OP_TERM_TRAP,
+#define EMBER_BC_LABEL(n) &&L_OP_##n,
+        EMBER_BC_OPS(EMBER_BC_LABEL)
+#undef EMBER_BC_LABEL
     };
     #define BC_CASE(name) L_##name:
-    #define BC_NEXT() do { ins = *pc++; goto *dispatch_tbl[ins.op]; } while (0)
+    #define BC_NEXT() do { ins = *pc++; BC_COUNT(); goto *dispatch_tbl[ins.op]; } while (0)
 #else
     #define BC_CASE(name) case name:
     #define BC_NEXT() break
@@ -2759,6 +2732,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 #else
         for (;;) {
             ins = *pc++;
+            BC_COUNT();
             switch (ins.op) {
 #endif
 
@@ -3135,6 +3109,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     }
     #undef BC_CASE
     #undef BC_NEXT
+    #undef BC_COUNT
 }
 
 } // anon namespace

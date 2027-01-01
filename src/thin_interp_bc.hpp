@@ -81,88 +81,80 @@ inline int64_t apply_norm(int64_t v, uint8_t nk) {
     }
 }
 
-// Keep opcode order synced with the computed-goto table in thin_interp.cpp!
+// Every opcode once: the enum, the computed-goto table in thin_interp.cpp and the names of the counting build (EMBER_INTERP_STATS) are all
+// made from this list, so they cannot run out of step.
+#define EMBER_BC_OPS(X) \
+    X(FALLBACK)                             /* dst=orig_block, src1=orig_instr */ \
+    X(TERM_FALLBACK)                        /* dst=orig_block */ \
+    X(SET_TYPE)                             /* dst=vreg, src1=type_pool_idx (rare: only when a VReg's Type* is queried) */ \
+    /* constants (all unhomed, dst != 0) */ \
+    X(CONST_INT_IMM32)                      /* dst=vreg, src1=int32 imm, flags=norm_kind */ \
+    X(CONST_INT_POOL)                       /* dst=vreg, src1=const_i64_idx, flags=norm_kind */ \
+    X(CONST_BOOL)                           /* dst=vreg, src1=0|1 */ \
+    X(CONST_FLOAT)                          /* dst=vreg, src1=const_f64_idx */ \
+    /* moves & frame loads/stores (unrooted, pre-validated frame_off) */ \
+    X(MOVE_INT)                             /* dst=vreg, src1=src_vreg, flags=norm_kind */ \
+    X(MOVE_FLT)                             /* dst=vreg, src1=src_vreg, flags=is_f32 */ \
+    X(LOAD_FRAME_INT)                       /* dst=vreg, src2=int32 frame_off, flags=norm_kind */ \
+    X(LOAD_FRAME_FLT)                       /* dst=vreg, src2=int32 frame_off, flags=is_f32 */ \
+    X(STORE_FRAME_INT)                      /* src1=val_vreg, src2=int32 frame_off, flags=norm_kind, aux=exact_width(0=store64) */ \
+    X(STORE_FRAME_FLT)                      /* src1=val_vreg, src2=int32 frame_off, flags=is_f32 */ \
+    /* globals (pre-validated scalar width; gbase read dynamically from ctx) */ \
+    X(LOAD_GLOBAL_INT)                      /* dst=vreg, src2=addend, flags=norm_kind, aux=width */ \
+    X(LOAD_GLOBAL_FLT)                      /* dst=vreg, src2=addend, flags=is_f32 */ \
+    X(STORE_GLOBAL_INT)                     /* src1=val_vreg, src2=addend, flags=norm_kind, aux=width */ \
+    X(STORE_GLOBAL_FLT)                     /* src1=val_vreg, src2=addend, flags=is_f32 */ \
+    /* integer ALU: reg-reg (dst, src1, src2=vreg, flags=norm_kind) */ \
+    X(ADD_RR) X(SUB_RR) X(MUL_RR) \
+    X(AND_RR) X(OR_RR) X(XOR_RR) \
+    X(SHL_RR) X(SHR_RR)                     /* flags bit 7 = is_unsigned */ \
+    /* integer ALU: reg-imm32 (dst, src1, src2=int32 imm, flags=norm_kind) */ \
+    X(ADD_RI) X(SUB_RI) X(MUL_RI) \
+    X(AND_RI) X(OR_RI) X(XOR_RI) \
+    X(SHL_RI) X(SHR_RI)                     /* flags bit 7 = is_unsigned */ \
+    /* integer div/mod (exact div-by-zero & MIN_w/-1 checks; aux=bits) */ \
+    X(DIV_RR) X(MOD_RR) \
+    X(DIV_RI) X(MOD_RI) \
+    /* unary integer */ \
+    X(NEG_I)                                /* dst, src1, flags=norm_kind */ \
+    X(NOT_B)                                /* dst, src1, flags=norm_kind */ \
+    X(BITNOT_I)                             /* dst, src1, flags=norm_kind */ \
+    /* float ALU (flags bit 0 = is_f32) */ \
+    X(FADD_RR) X(FSUB_RR) X(FMUL_RR) X(FDIV_RR) X(FMOD_RR) \
+    X(FADD_RI) X(FSUB_RI) X(FMUL_RI) X(FDIV_RI) X(FMOD_RI)/* src2=const_f64_idx */ \
+    /* compare -> bool (flags = cmp(0..5) | (is_unsigned<<3)) */ \
+    X(CMP_RR)                               /* dst, src1, src2=vreg */ \
+    X(CMP_RI)                               /* dst, src1, src2=int32 imm */ \
+    X(FCMP_RR)                              /* dst, src1, src2=vreg */ \
+    X(FCMP_RI)                              /* dst, src1, src2=const_f64_idx */ \
+    /* logical (eager ThinIR ops) */ \
+    X(LAND) X(LOR)                          /* dst, src1, src2, flags=norm_kind */ \
+    /* guards */ \
+    X(BUDGET_CHECK)                         /* src1=cost (>0, <= INT32_MAX) */ \
+    X(BUDGET_JMP)                           /* src1=cost (>0, <= INT32_MAX), dst=target_pc */ \
+    X(BOUNDS_CHECK_RR)                      /* src1=idx_vreg, src2=len_vreg, flags=range_check */ \
+    X(BOUNDS_CHECK_RI)                      /* src1=idx_vreg, src2=int32 len, flags=range_check */ \
+    /* superinstructions (100% semantically identical; only fused when temp VRegs are dead & single-use) */ \
+    X(INC_FRAME_I64)                        /* *(i64*)(fb + int32(src1)) = *(i64*)(fb + int32(dst)) + int32(src2) */ \
+    X(ADD_FF_I64)                           /* *(i64*)(fb + int32(dst))  = *(i64*)(fb + int32(src1)) + *(i64*)(fb + int32(src2)) */ \
+    X(SUB_FF_I64)                           /* *(i64*)(fb + int32(dst))  = *(i64*)(fb + int32(src1)) - *(i64*)(fb + int32(src2)) */ \
+    X(MUL_FF_I64)                           /* *(i64*)(fb + int32(dst))  = *(i64*)(fb + int32(src1)) * *(i64*)(fb + int32(src2)) */ \
+    X(CMP_BR_RR)                            /* if (cmp(reg[src1], reg[src2])) goto dst; else goto pc+1 (flags = cmp | unsigned<<3) */ \
+    X(CMP_BR_RI)                            /* if (cmp(reg[src1], int32(src2))) goto dst; else goto pc+1 */ \
+    X(CMP_FF_BR)                            /* if (cmp(*(i64*)(fb+int32(src1)), *(i64*)(fb+int32(src2)))) goto dst; else goto pc+1 */ \
+    X(CMP_FI_BR)                            /* if (cmp(*(i64*)(fb+int32(src1)), int32(src2))) goto dst; else goto pc+1 */ \
+    /* terminators */ \
+    X(JMP)                                  /* dst=target_pc */ \
+    X(BR)                                   /* src1=cond_vreg, dst=true_pc, src2=false_pc */ \
+    X(RET_VOID) \
+    X(RET_INT)                              /* src1=ret_vreg, flags=norm_kind */ \
+    X(RET_FLT)                              /* src1=ret_vreg */ \
+    X(TERM_TRAP)                            /* dst=orig_block */
+
 enum BcOp : uint8_t {
-    OP_FALLBACK = 0,          // dst=orig_block, src1=orig_instr
-    OP_TERM_FALLBACK,         // dst=orig_block
-    OP_SET_TYPE,              // dst=vreg, src1=type_pool_idx (rare: only when a VReg's Type* is queried)
-
-    // constants (all unhomed, dst != 0)
-    OP_CONST_INT_IMM32,       // dst=vreg, src1=int32 imm, flags=norm_kind
-    OP_CONST_INT_POOL,        // dst=vreg, src1=const_i64_idx, flags=norm_kind
-    OP_CONST_BOOL,            // dst=vreg, src1=0|1
-    OP_CONST_FLOAT,           // dst=vreg, src1=const_f64_idx
-
-    // moves & frame loads/stores (unrooted, pre-validated frame_off)
-    OP_MOVE_INT,              // dst=vreg, src1=src_vreg, flags=norm_kind
-    OP_MOVE_FLT,              // dst=vreg, src1=src_vreg, flags=is_f32
-    OP_LOAD_FRAME_INT,        // dst=vreg, src2=int32 frame_off, flags=norm_kind
-    OP_LOAD_FRAME_FLT,        // dst=vreg, src2=int32 frame_off, flags=is_f32
-    OP_STORE_FRAME_INT,       // src1=val_vreg, src2=int32 frame_off, flags=norm_kind, aux=exact_width(0=store64)
-    OP_STORE_FRAME_FLT,       // src1=val_vreg, src2=int32 frame_off, flags=is_f32
-
-    // globals (pre-validated scalar width; gbase read dynamically from ctx)
-    OP_LOAD_GLOBAL_INT,       // dst=vreg, src2=addend, flags=norm_kind, aux=width
-    OP_LOAD_GLOBAL_FLT,       // dst=vreg, src2=addend, flags=is_f32
-    OP_STORE_GLOBAL_INT,      // src1=val_vreg, src2=addend, flags=norm_kind, aux=width
-    OP_STORE_GLOBAL_FLT,      // src1=val_vreg, src2=addend, flags=is_f32
-
-    // integer ALU: reg-reg (dst, src1, src2=vreg, flags=norm_kind)
-    OP_ADD_RR, OP_SUB_RR, OP_MUL_RR,
-    OP_AND_RR, OP_OR_RR,  OP_XOR_RR,
-    OP_SHL_RR, OP_SHR_RR, // flags bit 7 = is_unsigned
-
-    // integer ALU: reg-imm32 (dst, src1, src2=int32 imm, flags=norm_kind)
-    OP_ADD_RI, OP_SUB_RI, OP_MUL_RI,
-    OP_AND_RI, OP_OR_RI,  OP_XOR_RI,
-    OP_SHL_RI, OP_SHR_RI, // flags bit 7 = is_unsigned
-
-    // integer div/mod (exact div-by-zero & MIN_w/-1 checks; aux=bits)
-    OP_DIV_RR, OP_MOD_RR,
-    OP_DIV_RI, OP_MOD_RI,
-
-    // unary integer
-    OP_NEG_I,                 // dst, src1, flags=norm_kind
-    OP_NOT_B,                 // dst, src1, flags=norm_kind
-    OP_BITNOT_I,              // dst, src1, flags=norm_kind
-
-    // float ALU (flags bit 0 = is_f32)
-    OP_FADD_RR, OP_FSUB_RR, OP_FMUL_RR, OP_FDIV_RR, OP_FMOD_RR,
-    OP_FADD_RI, OP_FSUB_RI, OP_FMUL_RI, OP_FDIV_RI, OP_FMOD_RI, // src2=const_f64_idx
-
-    // compare -> bool (flags = cmp(0..5) | (is_unsigned<<3))
-    OP_CMP_RR,                // dst, src1, src2=vreg
-    OP_CMP_RI,                // dst, src1, src2=int32 imm
-    OP_FCMP_RR,               // dst, src1, src2=vreg
-    OP_FCMP_RI,               // dst, src1, src2=const_f64_idx
-
-    // logical (eager ThinIR ops)
-    OP_LAND, OP_LOR,          // dst, src1, src2, flags=norm_kind
-
-    // guards
-    OP_BUDGET_CHECK,          // src1=cost (>0, <= INT32_MAX)
-    OP_BUDGET_JMP,            // src1=cost (>0, <= INT32_MAX), dst=target_pc
-    OP_BOUNDS_CHECK_RR,       // src1=idx_vreg, src2=len_vreg, flags=range_check
-    OP_BOUNDS_CHECK_RI,       // src1=idx_vreg, src2=int32 len, flags=range_check
-
-    // superinstructions (100% semantically identical; only fused when temp VRegs are dead & single-use)
-    OP_INC_FRAME_I64,         // *(i64*)(fb + int32(src1)) = *(i64*)(fb + int32(dst)) + int32(src2)
-    OP_ADD_FF_I64,            // *(i64*)(fb + int32(dst))  = *(i64*)(fb + int32(src1)) + *(i64*)(fb + int32(src2))
-    OP_SUB_FF_I64,            // *(i64*)(fb + int32(dst))  = *(i64*)(fb + int32(src1)) - *(i64*)(fb + int32(src2))
-    OP_MUL_FF_I64,            // *(i64*)(fb + int32(dst))  = *(i64*)(fb + int32(src1)) * *(i64*)(fb + int32(src2))
-    OP_CMP_BR_RR,             // if (cmp(reg[src1], reg[src2])) goto dst; else goto pc+1 (flags = cmp | unsigned<<3)
-    OP_CMP_BR_RI,             // if (cmp(reg[src1], int32(src2))) goto dst; else goto pc+1
-    OP_CMP_FF_BR,             // if (cmp(*(i64*)(fb+int32(src1)), *(i64*)(fb+int32(src2)))) goto dst; else goto pc+1
-    OP_CMP_FI_BR,             // if (cmp(*(i64*)(fb+int32(src1)), int32(src2))) goto dst; else goto pc+1
-
-    // terminators
-    OP_JMP,                   // dst=target_pc
-    OP_BR,                    // src1=cond_vreg, dst=true_pc, src2=false_pc
-    OP_RET_VOID,
-    OP_RET_INT,               // src1=ret_vreg, flags=norm_kind
-    OP_RET_FLT,               // src1=ret_vreg
-    OP_TERM_TRAP,             // dst=orig_block
-
+#define EMBER_BC_ENUM(n) OP_##n,
+    EMBER_BC_OPS(EMBER_BC_ENUM)
+#undef EMBER_BC_ENUM
     OP_COUNT
 };
 
@@ -235,6 +227,34 @@ inline uint8_t invert_int_cmp(uint8_t pred) {
     case 4: return 3; // Gt  -> Le
     case 5: return 2; // Ge  -> Lt
     default: return pred;
+    }
+}
+
+// Does the instruction use a place of the frame below `limit` (see "Homes" in predecode_function)? For an operation that only makes a value,
+// meta.frame_off is the home of its own result and no place; that is also so for a load THROUGH an address (LoadFrame with src1), and in a store
+// through an address it is a distance from that address. Every operation that is not named here counts with all its offsets.
+inline bool addresses_below(const ThinInstr& in, int32_t limit) {
+    for (int32_t ao : in.arg_frame_offs)
+        if (ao < limit) return true;
+    const ThinMeta& m = in.meta;
+    switch (in.op) {
+    case ThinOp::ConstInt: case ThinOp::ConstFloat: case ThinOp::ConstBool: case ThinOp::Move: case ThinOp::LoadGlobal: case ThinOp::StoreGlobal:
+    case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::Div: case ThinOp::Mod:
+    case ThinOp::And: case ThinOp::Or: case ThinOp::Xor: case ThinOp::Shl: case ThinOp::Shr:
+    case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
+    case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::FDiv: case ThinOp::FMod:
+    case ThinOp::Cmp: case ThinOp::LAnd: case ThinOp::LOr: case ThinOp::Cast:
+    case ThinOp::CallNative: case ThinOp::CallScript: case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
+    case ThinOp::StoreAddr:
+        return false;
+    case ThinOp::LoadFrame:
+        return in.src1 == 0 && m.frame_off < limit;
+    case ThinOp::StoreFrame:
+        return in.src2 == 0 && m.frame_off < limit;
+    case ThinOp::IndexAddr:
+        return in.src1 == 0 && m.base_kind != AbsFixup::GlobalsBase && m.frame_off < limit;
+    default:
+        return m.frame_off < limit || m.field_off < limit || m.data_temp_off < limit || int64_t(m.frame_off) + m.field_off < limit;
     }
 }
 
@@ -356,36 +376,19 @@ inline BcFunction predecode_function(const ThinFunction& thf, uint32_t nv, bool 
         emit(BcInstr{OP_FALLBACK, 0, 0, bi, ii, 0}, bi, ii);
     };
 
-    // Helper: identify pure VReg spill slots that no frame/address/param/GC op can touch.
-    // When thin_lower records frame.spill_base > 0, every offset strictly below -spill_base
-    // is normally disjoint from locals/params/structs/arrays/arg temps — EXCEPT hand-built
-    // or synthetic IR (e.g. home_alias) may explicitly address a slot below -spill_base.
-    // Scan once for any explicit frame reference below -spill_base and disable unhoming if seen.
+    // Homes: when thin_lower records frame.spill_base > 0, every offset strictly below -spill_base is the home of one register (where the
+    // machine code keeps it) and no place a local, parameter, aggregate or argument uses, so a value need not be written there: it stays in
+    // the register table. Hand-made IR (tests/backend_conf/synthetic/home_alias) can address a home as a place all the same: one such access
+    // anywhere in the function and every register of it keeps its home.
     const int32_t spill_base = thf.frame.spill_base;
     bool any_explicit_spill_ref = false;
     if (spill_base > 0) {
-        const int32_t boundary = -spill_base;
-        for (const auto& p : thf.frame.params) {
-            if (p.off != 0 && p.off < boundary) { any_explicit_spill_ref = true; break; }
-        }
+        for (const auto& p : thf.frame.params) any_explicit_spill_ref |= p.off < -spill_base;
+        any_explicit_spill_ref |= thf.frame.struct_ret_ptr_offset < -spill_base;
         for (const auto& blk : thf.blocks) {
             if (any_explicit_spill_ref) break;
-            for (const auto& in : blk.instrs) {
-                const int32_t o = in.meta.frame_off;
-                if (o != 0 && o < boundary &&
-                    (in.op == ThinOp::LoadFrame || in.op == ThinOp::StoreFrame ||
-                     in.op == ThinOp::MakeSlice || in.op == ThinOp::ArrayLitInit ||
-                     in.op == ThinOp::StructLitInit || in.op == ThinOp::CopyBytes ||
-                     in.op == ThinOp::FieldAddr || in.op == ThinOp::IndexAddr ||
-                     in.op == ThinOp::StoreAddr)) {
-                    any_explicit_spill_ref = true;
-                    break;
-                }
-                for (int32_t ao : in.arg_frame_offs) {
-                    if (ao != 0 && ao < boundary) { any_explicit_spill_ref = true; break; }
-                }
-                if (any_explicit_spill_ref) break;
-            }
+            for (const auto& in : blk.instrs)
+                if (addresses_below(in, -spill_base)) { any_explicit_spill_ref = true; break; }
         }
     }
     auto can_unhome_dst = [&](const ThinInstr& in) -> bool {
