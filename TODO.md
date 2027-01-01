@@ -2132,6 +2132,8 @@ Details in `docs/ROADMAP.md`, "The Language: Texts in Order, and Traps Taken Awa
 - [x] Lost writes: `rooms[0].items[f()] = v`, where `f` makes `rooms` longer, wrote into the block the list had left. Refused when `f`, or anything it calls, can make a list longer; every other call in an index stays as it was.
 - [x] `static_assert` added signed numbers up in 64 bits; they wrap at their width now, as they do in the program.
 - [x] `"hi" == t` with a `u8[]` `t` was false for every `t` in `ember run` (the literal on the left stayed a `string` handle for the back ends; the interpreter stopped). And `let p: u8[] = c ? "x" : "y";` is taken there too, as the console always did.
+- [x] A `.em` file with a comparison of texts was written and then refused when it was loaded; it loads.
+- [x] Ember Window kept 4 to 17 KB for every source it holds, because taking a tree apart asked for memory. That is gone, and its test with a full memory passes without it.
 - [x] A cast to an enum inside a `constexpr` function is worked out when compiling.
 - [x] A case of a `switch` and a pattern of a `match` may be the name of a constant (`case HALL:`, `0..=LAST`).
 - [x] Messages: `if (x = 5)`, `int x = 5;`, `f32 speed;`, `var n = 5;`, `int main()`, `let` outside a function, `push(rows[f()].xs, v)`, a `match` whose only arm for a variant has a condition, a function named `__x` (one message, not two). No warning any more for `remove_swap(xs, i); break;`. `for (m, v in m)` works.
