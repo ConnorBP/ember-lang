@@ -247,7 +247,7 @@ async function limits(code, say) {
     // the same sender all day long
     let day = 30;
     for (let m = 0; m < 20; m++) { pass(61000); const r = await Promise.all(Array.from({ length: 30 }, (_, i) => S.post('last_ember', { tag: name(m * 30 + i), score: 100000 + m * 30 + i }, { ip: '192.0.2.5' }))); day += r.filter((x) => x.status === 200).length; }
-    say(day === 100, 'one sender has 100 new bests stored in a day and no more (' + day + ')');
+    say(day === 150, 'one sender has 150 new bests stored in a day and no more (' + day + ')');
   }
   {   // 400 senders at once, and again
     const S = site(code, { world: { daily: 1000 } });

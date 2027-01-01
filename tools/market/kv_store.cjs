@@ -73,11 +73,11 @@ async function readBody(request, max) {
 
 // ---- The day's writes that need no account ----
 // Scores and the counters of downloads are written for anybody. Together they may take this many of the store's writes of a day (UTC),
-// so that signing in, publishing and the admin pages always have theirs. `share`: the part of it that this kind of write may fill, so that
+// so that signing in, publishing and the admin pages have theirs. `share`: the part of it that this kind of write may fill, so that
 // scores have the rest (a view or a counter can wait). EMBER_ANON_WRITES_PER_DAY: another number, 0 for no limit.
 // The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another through the record
 // day:<date> every DAY_TELL writes, so together they can go past the limit by a little.
-const ANON_WRITES_PER_DAY = 750;
+const ANON_WRITES_PER_DAY = 600;
 const DAY_TELL = 10;
 async function mayWrite(kv, env, writes, share) {
   const max = envNumber(env, 'EMBER_ANON_WRITES_PER_DAY', ANON_WRITES_PER_DAY);
@@ -217,7 +217,7 @@ function cartState(own, held, versionCode, queueOn) {
   if (queueOn && st.status === 'active' && Number.isInteger(st.version_code) && st.version_code < versionCode) Object.assign(st, { status: 'pending', review_status: 'in_review' });
   if (!held) return st;
   if (held.featured !== undefined) st.featured = !!held.featured;
-  const forThis = isHidden(held.status) || (held.status === 'active' && !(versionCode > held.version_code));
+  const forThis = isHidden(held.status) || (held.status === 'active' && !(versionCode > held.version_code) && !(st.updated_at > held.updated_at));   // (a cart that was published after the approval, under a name that was free again, is another one)
   if (forThis) Object.assign(st, { status: held.status, review_status: held.review_status || (held.status === 'active' ? 'approved' : held.status), review_note: held.review_note || '', decided_by: 'admin' });
   if (!st.updated_at || String(held.updated_at || '') > st.updated_at) st.updated_at = held.updated_at || '';
   return st;
@@ -246,7 +246,8 @@ async function lookUp(kv, env, slug, shippedOf) {
   const mod = modOf(got.get('mod:static'));
   const stats = got.get('stats:v1') || {};
   const oldGone = Array.isArray(stats.deleted_slugs) && stats.deleted_slugs.includes(slug);   // removed by an earlier version, until a newer state exists
-  const fromStore = !!(meta || own || held) && !(meta && !R.storeWins(meta, await shippedOf(slug)));
+  const shipped = meta || own || held ? await shippedOf(slug) : null;
+  const fromStore = meta ? R.storeWins(meta, shipped) : !shipped && !!(own || held);   // a decision about a cart that is gone is not about the site's game of that name
   let st;
   if (fromStore) {
     st = cartState(ownState(own, stats, mod, slug, true), held, meta ? meta.version_code : 0, approvalQueueOn(env));
@@ -273,7 +274,7 @@ function approvalQueueOn(env) {
 //       score yet cannot hide it.
 //   lbx:<slug>:<board>   the names an administrator took off, with the time. Entries of that name up to this time are not shown.
 //   lbn:<slug>           the boards of a community cart that makes their names while it runs.
-const SCORES_OF_A_SENDER = 100;      // new bests one sender may store in a day (EMBER_LB_DAY_IP_MAX; 0 for no limit)
+const SCORES_OF_A_SENDER = 150;      // new bests one sender may store in a day: at most half of what all may write together (EMBER_LB_DAY_IP_MAX; 0 for no limit)
 const KEEP_NAMES = 200;              // a score that would be below this place is not kept
 const SETTLE_MS = 3 * 60000;         // after this time every place in the world knows a key
 const RECHECK_MS = 24 * 3600000;     // and what was found right is looked up again after this
@@ -417,7 +418,8 @@ async function submitScore(kv, env, slug, sub, sender, fromStore) {
     if (shown) await writeView(kv, 'lbv:', slug, board, higher, ranked, now);
   } catch (e) { /* the score has its own key: the next visitor's list finds it */ }
   m.boards.delete(slug + ':' + board);
-  if (after) await sweepOwn(kv, after, tag, higher, now);
+  const goneAt = (recs.gone && recs.gone[tag]) || 0;   // what an administrator took off is no reason to drop a later score
+  if (after) await sweepOwn(kv, after.filter((e) => e.at > goneAt), tag, higher, now);
   await tellDay(kv);
   const me = ranked.find((e) => e.tag === tag);
   return answer(ranked, me.score === score);

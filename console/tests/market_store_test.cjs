@@ -343,7 +343,7 @@ group('waiting carts', async (code, say) => {
   S.W.kept.get('nyc').delete('cart:waits');
   say(!(await S.slugs({ place: 'nyc' })).includes('waits'), 'a place that knows the new version but not its state yet does not show it');
 }, [
-  ['an approval for every version', [[KVS, "(held.status === 'active' && !(versionCode > held.version_code))", "held.status === 'active'"]]],
+  ['an approval for every version', [[KVS, "(held.status === 'active' && !(versionCode > held.version_code) && !(st.updated_at > held.updated_at))", "held.status === 'active'"]]],
   ['a state of any age', [[KVS, "  if (queueOn && st.status === 'active'", "  if (false && st.status === 'active'"]]],
 ]);
 
@@ -600,7 +600,7 @@ group('costs', async (code, say) => {
   await is('the page of an administrator', '0/0/3', () => S.call('GET', '/api/v1/admin/stats', { as: boss }));
   await is('a decision about a cart', '3/0/1', () => S.call('PATCH', '/api/v1/admin/carts/costly', { as: boss, body: { featured: true } }));
   await is('a decision about a person', '3/0/0', () => S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(anna.id), { as: boss, body: { role: 'trusted' } }));
-  await is('a cart that is removed', '6/7/1', () => S.call('DELETE', '/api/v1/my-carts/costly', { as: anna }));
+  await is('a cart that is removed', '6/6/1', () => S.call('DELETE', '/api/v1/my-carts/costly', { as: anna }));
   await is('a sign-out', '0/1/0', () => S.call('POST', '/api/v1/auth/logout', { as: anna }));
   const post = (tag, score) => S.call('POST', '/api/v1/leaderboards/updraft', { body: { tag, score } });
   await is('a new best', '2/0/1', () => post('ANNA', 10));

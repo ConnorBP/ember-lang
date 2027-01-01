@@ -1258,7 +1258,9 @@ async function removeCart(kv, catalog, hit, byAdmin) {
       if (!S.isHidden(was.status)) tomb.held = { status: hit.status, review_status: hit.review_status, review_note: hit.review_note };   // decided by an earlier version, which had no key for it
     }
     await kv.put('deleted:' + slug, JSON.stringify(tomb));
-    await removeCartRecords(kv, slug, held);
+    // held:<slug> is an administrator's key: an author's removal never deletes it, an administrator's removal writes it (whatever is published from an older copy stays hidden)
+    if (byAdmin) await kv.put('held:' + slug, JSON.stringify({ status: 'delisted', review_status: 'delisted', review_note: 'Removed by an administrator', version_code: hit.version_code || 0, updated_at: tomb.deleted_at }));
+    await removeCartRecords(kv, slug, true);
     await purgeStars(kv, stats, slug);
     const fresh = await loadStats(kv);   // the star count is a counter: drop this cart's from the current record
     if (fresh.cart_stars[slug] !== undefined) await changeStats(kv, (st) => { delete st.cart_stars[slug]; });
