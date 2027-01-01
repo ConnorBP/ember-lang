@@ -847,15 +847,16 @@ wave2_cairnlight_stores() {
 }
 
 wave2_cairnlight_belts() {
-  local sub_rc=0 t_cl=$SECONDS n pids=() safe="limits,asleep,border,programs"
-  # belts and spouts: words, laying, riding, lines, sand, wreck, no save because a belt runs, units (1); what is refused, land that sleeps, the border of two region files with a battery that dies at every moment and
-  # writes that fail, older programs (2); random play, every item counted (3). Three processes side by side
-  BELTS_SKIP="$safe,random" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_1.log" 2>&1 & pids+=($!)
+  local sub_rc=0 t_cl=$SECONDS n pids=() safe="limits,asleep,border,programs" kilns="kilns,bundles"
+  # belts and spouts: words, laying, riding, lines, sand, wreck, what finds no room, no save because a belt runs, units (1); what is refused, land that sleeps, the border of two region files with a battery that dies
+  # at every moment and writes that fail, older programs (2); random play, every item counted (3); kilns fed by belts, and belts laid under bundles (4). Four processes side by side
+  BELTS_SKIP="$safe,$kilns,random" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_1.log" 2>&1 & pids+=($!)
   BELTS_ONLY="$safe" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_2.log" 2>&1 & pids+=($!)
   BELTS_ONLY=random node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_3.log" 2>&1 & pids+=($!)
-  for n in 1 2 3; do
-    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_belts_$n.log"; echo "::error::cairnlight_belts_test ($n of 3) failed"; sub_rc=1; }
-    grep -q '^cairnlight_belts_test: PASS' "$LOGDIR/cairnlight_belts_$n.log" || { show_log 20 "$LOGDIR/cairnlight_belts_$n.log"; echo "::error::cairnlight_belts_test ($n of 3) printed no PASS line"; sub_rc=1; }
+  BELTS_ONLY="$kilns" node "$ROOT/console/tests/cairnlight_belts_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_belts_4.log" 2>&1 & pids+=($!)
+  for n in 1 2 3 4; do
+    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_belts_$n.log"; echo "::error::cairnlight_belts_test ($n of 4) failed"; sub_rc=1; }
+    grep -q '^cairnlight_belts_test: PASS' "$LOGDIR/cairnlight_belts_$n.log" || { show_log 20 "$LOGDIR/cairnlight_belts_$n.log"; echo "::error::cairnlight_belts_test ($n of 4) printed no PASS line"; sub_rc=1; }
   done
   echo "== cairnlight_belts_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"

@@ -348,6 +348,8 @@ const until = async (s, x, z) => { const l = (await S.listsOf(s)).find((r) => r.
 const hours = async (s, n, by, save) => { for (let k = 0; k < n; k++) { await cmd(s, 621, by || 700); await run(s, 70, 0); if (save && k % save === save - 1) await cmd(s, 17); } await cmd(s, 617); };          // (the game's clock goes on, and the kiln keeps up with it)
 async function kilnsSection() {
   section('kilns');
+  for (const seed of process.env.BELTS_SEED ? process.env.BELTS_SEED.split(',').map(Number) : [20270102]) { const r = await kilnRun(CART, +(process.env.BELTS_ROUNDS || (QUICK ? 5 : 30)), seed); check(r.bad.length === 0, 'kilns, seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.kills + ' kills: every ore is there, or what became of it, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
+  if (process.env.BELTS_SEED) return;          // (these seeds alone)
   const made = (st) => many(st.filter((x) => x[0] === K.I_BRONZE));
   // Four kilns are given ore and fuel by belts. At the moment at which what they were given is on a certain step of its way into the land one is lit, one is dug away, one is blown up; the fourth is lit later, goes out in the
   // night, and is lit again
@@ -387,8 +389,6 @@ async function kilnsSection() {
   const plans = [['every write works', () => {}], ['the first write of the land fails', S.nth(0)], ['the second and the fourth fail', S.nth(1, 3)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(2, 5)(h); }]]; let moments = 0;
   for (const [name, f] of QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 5 : 1); moments += q.n; check(q.bad.length === 0 && q.bronze >= 6, name + ': crate, kiln and crate, the battery dies at ' + q.n + ' moments: every ore is there, or what became of it, once (' + JSON.stringify(q) + ')'); }
   console.log('   ' + moments + ' moments at which the battery died');
-  for (const seed of process.env.BELTS_SEED ? process.env.BELTS_SEED.split(',').map(Number) : [20270102]) { const r = await kilnRun(CART, +(process.env.BELTS_ROUNDS || (QUICK ? 5 : 30)), seed); check(r.bad.length === 0, 'kilns, seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.kills + ' kills: every ore is there, or what became of it, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
-  if (process.env.BELTS_SEED) return;
   const wrong = [
     ['the step of an entry is read before the kiln uses it, and written over afterwards', '    let k = wk_k[e]; let d = wk_off(e); if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }\n    let s = wk_s[e];', '    let s = wk_s[e]; let k = wk_k[e]; let d = wk_off(e); if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }', () => steps, 5],
     ['a kiln dug away that keeps what the belt gave it', 'if (v >= 0 && !be_kiln_is(v)) { be_spill(e); }', 'if (v >= 0 && !be_kiln_is(v)) { wk_free(e); return; }', () => steps, 3],
@@ -438,7 +438,7 @@ async function kilnRun(src, rounds, seed) {
     const slow = [1, 3, 12, 40][R(4)], land = [0, 2, 10, 40][R(4)], killIt = R(4) !== 0; host.slotDelay = s.slotDelay = () => slow; host.be.slow = () => land; S.setKill(killIt ? 1 + R(9000) : null); let killed = false;
     try { for (let i = 0; i < (killIt ? 400 : 14); i++) await act(); } catch (e) { if (e !== S.KILLED) throw e; killed = true; stat.kills++; }
     S.setKill(null); host.be.fails = null; host.bs.refuse = null; host.be.slow = () => 0; host.slotDelay = s.slotDelay = null; if (killed) { await S.kill(s, host); s = await S.boot(host, src); await S.toPlay(s); }
-    const now = await audit(); stat.worked = Math.max(stat.worked, now.made); if (!sameOres(now, want) || now.slabs > want.slabs) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + JSON.stringify(want) + ' -> ' + JSON.stringify(now)); if (process.env.VERBOSE) console.log('  .. acts ' + acts.slice(-30).join(' ')); } want = now;
+    const now = await audit(); stat.worked = Math.max(stat.worked, now.made); if (!sameOres(now, want) || now.slabs > want.slabs) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + JSON.stringify(want) + ' -> ' + JSON.stringify(now)); if (process.env.VERBOSE) console.log('  .. acts ' + acts.slice(-30).join(' ')); } want = now; if (process.env.VERBOSE) console.log('  . round ' + r + (killed ? ' killed' : '') + ' acts ' + stat.acts + ' bad ' + out.bad.length + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
   }
   end({ host }); return out;
 }
@@ -513,7 +513,9 @@ async function programsSection() {
   const m = await meet(BEFORE); check(m[0] === 9 && m[1] !== 2 && S.bytesOf(host)[3] === snap[3] && host.be.m.size === regs, 'the game of the day before shows it in its list, does not play it and never writes its block (modes ' + m.join(', ') + ')');
   s = await S.boot(host); await S.toPlay(s); await S.go(s, bx, F1, bz); const c = await countHere(s); check(same(c, wantIt, IDS), 'the new game finds everything (' + show(c, IDS) + ')'); end(g);
   // a world without belts stays what it was: the game of the day before plays it
-  const h = await S.fresh(CART); await S.save(h.s); const v2 = (await cmd(h.s, 704))[3]; check(v2 === 100 + K.LL_NEWEST, 'a world without belts keeps its number (' + v2 + ')'); end(h);
+  const h = await S.fresh(CART); await S.save(h.s); const v2 = (await cmd(h.s, 704))[3]; check(v2 === 100 + K.LL_NEWEST, 'a world without belts keeps its number (' + v2 + ')');
+  await spout(h.s, h.bx, h.bz + 4); const v3 = (await cmd(h.s, 704))[3]; check(v3 === 200 + K.LL_NEWEST, 'a spout alone marks the world as a belt does (' + v3 + ')'); end(h);
+  { const u = await S.fresh(mutate(CART, 'say(M_LAND_FULL); return false; } wd_form(WD_BELTS); }', 'say(M_LAND_FULL); return false; } }')); await spout(u.s, u.bx, u.bz + 4); const v4 = (await cmd(u.s, 704))[3]; control(v4 < 200, 'a spout that does not mark the world (' + v4 + ')'); end(u); }
   // control: a world that is not marked is played by it
   { const u = await S.fresh(mutate(CART, 'const WD_BELTS: i64 = 2;', 'const WD_BELTS: i64 = 1;')); await belt(u.s, bx, bz + 4, 1, 3); await S.save(u.s); await S.kill(u.s, u.host); const q = await S.boot(u.host, S.older(BEFORE), true); await S.untilMode(q, 1); await run(q, 5, 0); await S.press(q, S.BTN.A, 4); await run(q, 900, 0); const st = await tk(q, 0); u.host.drv.unbind(); control(st.mode === 2, 'a world with belts that is not marked: the old game plays it (mode ' + st.mode + ')'); }
 }

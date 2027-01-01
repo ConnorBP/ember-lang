@@ -2126,11 +2126,11 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [x] Spouts (52) pour out of crates and finished kilns; a belt fills crates, kilns and spouts. A kiln fed by belts burns on and goes on baking by itself.
 - [x] Whatever is at work lies in the game's own block beside the satchel (section `BELT`): nothing is lost or doubled, also over the border of two region files, when writes fail, when the land sleeps, when the battery dies. No save is asked for because a belt runs.
 - [x] The console gives a sliding picture a speed: `vox_block` flags + n x 65,536, one texel in n ticks, the chip and the processor's twin alike; 12 as before without it.
-- [x] A world with its first belt is a land 2xx: the game of the day before shows it and does not play it. A world without belts keeps its number.
+- [x] A world with its first belt or spout is a land 2xx: the game of the day before shows it and does not play it. A world without belts keeps its number.
 - [x] `console/tests/cairnlight_belts_test.cjs`, in the web gate beside the stores test, plays at NORMAL and HARSH: 25 random runs with 575 kills, every item counted, none lost or doubled; seventeen controls.
 - [x] Found on the way, older than belts: `cairnlight_stores_test` counted a bundle twice that fell while it made its tour (seed 20270101, round 52 of the long form; the game was right). It makes the tour again now.
-- [ ] On the handheld: a bench folder is ready and has not been run (a base with 32 lines, standing empty and with goods, by day and night, with saves, asleep and awake).
-- [ ] 32 lines with goods cost about 9,400 units a tick (the middle); 6,000 was the aim. A third of it is the twelve pictures, the rest the steps of the goods. If it ever matters: goods that stand could be one entry a line, not one a good.
+- [x] On the handheld (2027-01-01): 32 lines with 76 goods cost half a millisecond of a tick while one walks (4.59 to 5.13 ms), less at night and while saving; the numbers are in the plan, 5.5.
+- [x] 32 lines with goods cost about 9,400 units a tick (the middle); 6,000 was the aim. Accepted. If it ever matters: goods that stand could be one entry a line, not one a good.
 - [ ] A bundle on a belt gives up its stacks one by one; the mark that leads to what one lost ends where one fell.
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
