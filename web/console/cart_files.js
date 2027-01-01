@@ -1,8 +1,9 @@
 /* EP.CartFiles: a cart is a project { id, entry, files }; every load keeps its own line map.
- * A one-file project is sent verbatim (the core judges its imports until the bundler takes over); its map is the identity.
+ * A one-file project under the console's limit is sent verbatim (the core judges its imports until the bundler takes over); its map is the identity.
  * load(project, send) builds the text (bundled only past one file), calls send(text) -> { rc, diag } | null, and returns { rc, diag, map, text }.
  * A bundle with an import error is not sent: the result is rc -1 with the bundler's rows (already in file coordinates, kind 'import').
  * The bundler's warnings (an import cycle) join the rows of a result that was sent.
+ * The text that is sent is slim (cart_bundle.js) only when it would be over the console's limit otherwise; lines and columns are the files' either way.
  * rc 0 and 1 set lastGood = { text, map }; rc 0, 1 and -2 install a build, so they also set the live map. */
 (function () {
   'use strict';
@@ -23,20 +24,22 @@
     var at = Bundle.lookup(map, bundleLine);
     if (at) return at;
     var last = map[map.length - 1];
+    if (map.lines && bundleLine > map.lines + 1) bundleLine = map.lines + 1;   // a slim text ends one line later: the one that says so
     return { path: last.path, line: last.fileLine + (bundleLine - last.bundleLine) };
   }
 
   function mapRows(rows, map, entry) {
     return rows.map(function (r) {
       var at = whereIn(map, r.line, entry);
-      return { kind: r.kind, line: at.line, col: r.col, msg: r.msg, path: at.path };
+      return { kind: r.kind, line: at.line, col: at.shift && r.col > 0 ? r.col + at.shift : r.col, msg: r.msg, path: at.path };
     });
   }
 
   function bundleOf(proj) {
     var names = Object.keys(proj.files);
-    if (names.length === 1) {
-      var text = proj.files[proj.entry], n = Bundle.splitLines(text).length;
+    var text = proj.files[proj.entry];
+    if (names.length === 1 && !(text.length * 3 > Bundle.MAX_BYTES && Bundle.utf8Len(text) > Bundle.MAX_BYTES)) {
+      var n = Bundle.splitLines(text).length;
       return { text: text, map: n ? [{ bundleLine: 1, path: proj.entry, fileLine: 1, count: n }] : [] };
     }
     var b = Bundle.bundle(proj);

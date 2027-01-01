@@ -1,6 +1,6 @@
 /* EP.CartBundle: joins a multi-file cart into the one source the core compiles, and splits it back.
  *   bundle({ files: {path: text}, entry }) -> { text, bytes, map, rows, ok, included, perFile }
- *   lookup(map, bundleLine) -> { path, line } | null
+ *   lookup(map, bundleLine) -> { path, line, shift? } | null    (shift: add it to a column)
  *   split(text, entry) -> { files, entry, split }
  * Import rules are src/import.cpp's: a line counts only when it starts in code. Inlined files sit between
  * begin/end marker lines; a repeat or a cycle leaves one skip line, so split() can rebuild the files (it writes
@@ -8,7 +8,11 @@
  * rows are in file coordinates; kind 'import' blocks the load, 'warn' marks a cycle.
  * A cart whose entry file says `// @cart.bundle: bare` among its first lines is joined without its // comments (all but the entry's
  * leading comment block, and the lines the editor's tools read: `// @tune ...`, `// @map ...`): its text counts toward the size limit without them. Every line stays, so a line number of an error is
- * the line of the file, and a bare text splits into bare files that join into the same text again. */
+ * the line of the file, and a bare text splits into bare files that join into the same text again.
+ * A slim text (slim, unslim, below) is a joined text without the spaces its lines begin with. The shipped games are delivered so, and any cart whose joined text
+ * would be over the console's limit otherwise. Its last line says so and holds what the rule cannot know: split() and unslim() give back the text byte for byte.
+ * Nothing that starts inside a string or a comment is touched, no line is added before the last, and map.shift has the spaces each line lost: the column of a
+ * message is the one in the file (shiftAt). */
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
@@ -30,10 +34,12 @@
 
   // ---- the scanner (src/import.cpp ScanState / scan_line) ----
   var CODE = 0, BLOCK = 1, PLAIN = 2, RAW = 3, FSTR = 4;
-  function newScan() { return { mode: CODE, fbrace: 0, fnested: false }; }
+  // rule: null, or the brackets and the last sign of the code for the rule of the indentation (newRule, below)
+  function newScan() { return { mode: CODE, fbrace: 0, fnested: false, rule: null }; }
+  var CHAR_RE = /^'(?:\\x[0-9a-fA-F]{2}|\\[\x00-\x7f]|[^'\\\x80-\uffff])'/;   // 'A', '\n', '\x41': a quote in one opens no string
   function isAlnum(c) { return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95; }
   function scanLine(line, st) {
-    var n = line.length, i = 0, c;
+    var n = line.length, i = 0, c, rule = st.rule, m;
     while (i < n) {
       c = line.charAt(i);
       switch (st.mode) {
@@ -71,6 +77,7 @@
       // CODE
       if (c === '/' && i + 1 < n && line.charAt(i + 1) === '/') return;
       if (c === '/' && i + 1 < n && line.charAt(i + 1) === '*') { st.mode = BLOCK; i += 2; continue; }
+      if (rule && c !== ' ' && c !== '\t' && c !== '\r') { rule.last = c; rule.any = true; }
       if (c === 'f' && i + 1 < n && line.charAt(i + 1) === '"') { st.mode = FSTR; st.fbrace = 0; st.fnested = false; i += 2; continue; }
       if (c === 'r' && i + 3 < n && line.charAt(i + 1) === '"' && line.charAt(i + 2) === '"' && line.charAt(i + 3) === '"') { st.mode = RAW; i += 4; continue; }
       if (isAlnum(line.charCodeAt(i))) {
@@ -78,6 +85,11 @@
         continue;
       }
       if (c === '"') { st.mode = PLAIN; i++; continue; }
+      if (c === "'" && (m = CHAR_RE.exec(line.substr(i, 6)))) { i += m[0].length; continue; }
+      if (rule) {
+        if (c === '(' || c === '[' || c === '{') rule.open.push({ at: rule.cur, inner: -1, curly: c === '{' });
+        else if (c === ')' || c === ']' || c === '}') rule.open.pop();
+      }
       i++;
     }
   }
@@ -134,8 +146,136 @@
     return lines.length ? lines.join('\n') + (text.charAt(text.length - 1) === '\n' ? '\n' : '') : text;
   }
 
+  // ---- slim: a text without the spaces its lines begin with, and back ----
+  // Only a line that starts in code loses its spaces; a line that starts inside a string or a comment stays as it is, and so does one that begins with another blank,
+  // one of blanks alone and one that would read as a marker without them. What is left never begins with a blank, so a line that does was left alone.
+  // Coming back, rule 1 says how far each line goes in: by the brackets that are open, as its neighbours do, one step more when a statement goes on. Both ways follow the
+  // rule line by line; where the text goes its own way, the last line of the slim text says so: (1:CHECK:LIST), LIST a row of [how many lines the rule is right for]
+  // [the spaces: a to z are 0 to 25, A to Z 26 to 51], with a - before it when the text has no line end at its end. CHECK is over the slim text: when somebody
+  // has changed it, the list does not fit any more and the rule stands alone.
+  // Texts with this line are published and signed: rule 1 never changes. Another rule is a number 2 beside it.
+  var SLIM_RE = /^\/\/ --- indentation left out \(1:([0-9a-f]{8}):(-?)((?:[0-9]*[a-zA-Z])*)\) ---$/;
+  var LETTERS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  function newRule() { return { open: [], last: ';', any: false, cur: 0, step: 4, more: false, on: 0, went: -1 }; }
+  function isMarker(line) { return line.charAt(0) === '/' && (BEGIN_RE.test(line) || END_RE.test(line) || SKIP_RE.test(line)); }
+  function isBlank(c) { return c === ' ' || c === '\t' || c === '\r' || c === '\v' || c === '\f'; }
+
+  // walks over the lines: each(line number, line, guess or -1) gives the spaces the line has in the indented text, and for a line with guess -1 its answer is not asked for.
+  // (body: the line without blanks at its start)
+  function walk(lines, each) {
+    var st = newScan(), r = st.rule = newRule();
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i], code = st.mode === CODE, at = 0, body, k, n, c, top, going, guess, own, note;
+      while (at < line.length && isBlank(line.charAt(at))) at++;
+      r.cur = 0; r.any = false;
+      if (!code || at === line.length || (at === 0 && isMarker(line))) { scanLine(line, st); each(i, line, -1); }
+      else {
+        body = at ? line.slice(at) : line;
+        for (k = 0, n = 0; k < body.length; k++) {                 // how many brackets the line closes before anything else
+          c = body.charAt(k);
+          if (c === ')' || c === ']' || c === '}') n++;
+          else if (c !== ' ') break;
+        }
+        note = body.charAt(0) === '/' && (body.charAt(1) === '/' || body.charAt(1) === '*');
+        top = r.open.length ? r.open[r.open.length - 1] : null;
+        going = false;
+        if (n) guess = r.open.length >= n ? r.open[r.open.length - n].at : 0;
+        else if (r.more && (!top || top.curly)) { going = true; guess = r.went >= 0 ? r.went : r.on + r.step; }
+        else guess = !top ? 0 : top.inner >= 0 ? top.inner : top.at + r.step;
+        own = each(i, line, guess);
+        if (!note) {
+          if (going) r.went = own;
+          else {
+            r.went = -1; r.on = own;
+            if (!n && top) {
+              if (top.curly && top.inner < 0 && own > top.at) r.step = own - top.at;
+              top.inner = own;
+            }
+          }
+        }
+        r.cur = own;
+        scanLine(line, st);
+      }
+      if (r.any) {
+        c = r.last;
+        r.more = !(c === ';' || c === '{' || c === '}' || c === ',' || (code && body && body.charAt(0) === '@'));
+        if (!r.more) r.went = -1;
+      }
+      body = '';
+    }
+  }
+
+  // over the letters below 128 only, so that a program that reads bytes gets the same number
+  function checkOf(text) {
+    var h = 0x811c9dc5, c;
+    for (var i = 0; i < text.length; i++) { c = text.charCodeAt(i); if (c < 128) h = Math.imul(h ^ c, 0x01000193); }
+    return ('0000000' + (h >>> 0).toString(16)).slice(-8);
+  }
+
+  // the last line of a slim text, apart: { text, list, whole } or null
+  function slimTail(text) {
+    if (typeof text !== 'string') return null;
+    var end = text.charAt(text.length - 1) === '\n' ? text.length - 1 : text.length, from = end > 0 ? text.lastIndexOf('\n', end - 1) + 1 : 0;
+    if (text.charAt(from) !== '/') return null;
+    var m = SLIM_RE.exec(text.slice(from, end));
+    if (!m) return null;
+    var rest = text.slice(0, from);
+    return { text: m[2] ? rest.slice(0, -1) : rest, list: m[3], whole: m[1] === checkOf(rest) };
+  }
+  function isSlim(text) { return slimTail(text) !== null; }
+
+  // { text, shift, lines }: shift[i] is the number of spaces line i + 1 lost. A slim text is made indented first
+  function slimOf(text) {
+    text = unslim(text);
+    var open = text !== '' && text.charAt(text.length - 1) !== '\n', lines = splitLines(text), shift = new Uint8Array(lines.length), list = '', run = 0, out = new Array(lines.length);
+    walk(lines, function (i, line, guess) {
+      var at = 0;
+      out[i] = line;
+      if (guess < 0) return 0;
+      while (isBlank(line.charAt(at))) at++;
+      for (var k = 0; k < at; k++) if (line.charAt(k) !== ' ') return at;
+      if (at) {
+        var body = line.slice(at);
+        if (at >= LETTERS.length || isMarker(body)) return at;
+        out[i] = body; shift[i] = at;
+      }
+      if (guess === at) run++;
+      else { list += (run ? String(run) : '') + LETTERS.charAt(at); run = 0; }
+      return at;
+    });
+    var t = lines.length ? out.join('\n') + '\n' : '';
+    return { text: t + '// --- indentation left out (1:' + checkOf(t) + ':' + (open ? '-' : '') + list + ') ---\n', shift: shift, lines: lines.length };
+  }
+  function slim(text) { return slimOf(text).text; }
+
+  // the indented text of a slim one; any other text comes back as it is
+  function unslim(text) {
+    var tail = slimTail(text);
+    if (!tail) return text;
+    var lines = splitLines(tail.text), out = new Array(lines.length), list = tail.whole ? tail.list : '', p = 0, run = 0;
+    function next() {                                       // how many lines the rule is right for; -1: to the end
+      var from = p;
+      while (p < list.length && list.charCodeAt(p) < 58) p++;
+      run = p < list.length ? (p > from ? parseInt(list.slice(from, p), 10) : 0) : -1;
+    }
+    next();
+    walk(lines, function (i, line, guess) {
+      var at = 0;
+      out[i] = line;
+      if (guess < 0) return 0;
+      if (isBlank(line.charAt(0))) { while (isBlank(line.charAt(at))) at++; return at; }
+      if (run === 0) { at = LETTERS.indexOf(list.charAt(p++)); next(); }
+      else { at = guess; if (run > 0) run--; }
+      if (at) out[i] = ' '.repeat(at) + line;
+      return at;
+    });
+    return lines.length ? out.join('\n') + (tail.text.charAt(tail.text.length - 1) === '\n' ? '\n' : '') : '';
+  }
+
   // ---- the line map ----
-  // lookup(map, bundleLine) -> { path, line } or null (line 0 and lines past the end have no file line)
+  // the spaces a line of a slim text lost (0 in any other text): what is added to a column of the joined text
+  function shiftAt(map, bundleLine) { return (map && map.shift && map.shift[bundleLine - 1]) || 0; }
+  // lookup(map, bundleLine) -> { path, line } or null (line 0 and lines past the end have no file line); with shift where the line lost spaces
   function lookup(map, bundleLine) {
     if (!map || !(bundleLine >= 1)) return null;
     var lo = 0, hi = map.length - 1, best = -1, mid;
@@ -146,10 +286,13 @@
     if (best < 0) return null;
     var s = map[best];
     if (bundleLine >= s.bundleLine + s.count) return null;
-    return { path: s.path, line: s.fileLine + (bundleLine - s.bundleLine) };
+    var at = { path: s.path, line: s.fileLine + (bundleLine - s.bundleLine) }, lost = shiftAt(map, bundleLine);
+    if (lost) at.shift = lost;
+    return at;
   }
 
   // ---- bundle ----
+  // opts.slim: true makes the text slim (the shipped games), false never, and left out it is slim only when it would be over the limit otherwise
   function bundle(opts) {
     var files = (opts && opts.files) || {};
     var entry = opts && opts.entry;
@@ -230,11 +373,16 @@
     } else {
       text = out.length ? out.join('\n') + '\n' : '';
     }
-    var bytes = utf8Len(text);
+    var bytes = utf8Len(text), without = '';
+    if (opts.slim || (bytes > MAX_BYTES && opts.slim !== false)) {
+      var thin = slimOf(text);
+      text = thin.text; map.shift = thin.shift; map.lines = thin.lines;
+      bytes = utf8Len(text); without = ' without its indentation';
+    }
     if (bytes > MAX_BYTES) {
       var parts = [], k;
       for (k in perFile) if (has(perFile, k)) parts.push(k + ' ' + perFile[k]);
-      rows.push({ kind: 'import', path: entry, line: 1, col: 1, msg: 'the bundle is ' + bytes + ' bytes, over the ' + MAX_BYTES + ' byte limit (' + parts.join(', ') + ')' });
+      rows.push({ kind: 'import', path: entry, line: 1, col: 1, msg: 'the bundle is ' + bytes + ' bytes' + without + ', over the ' + MAX_BYTES + ' byte limit (' + parts.join(', ') + ')' });
     }
     closingRows(entry);
     var ok = true;
@@ -245,6 +393,7 @@
   // ---- split (2.8, D13): a marked bundle back into files, only when markers balance and names are valid ----
   function split(text, entry) {
     entry = entry || 'main.ember';
+    text = unslim(text);
     var one = { files: {}, entry: entry, split: false };
     one.files[entry] = text;
     if (!validName(entry) || typeof text !== 'string') return one;
@@ -306,7 +455,7 @@
   EP.CartBundle = {
     MAX_BYTES: MAX_BYTES, MAX_DEPTH: MAX_DEPTH,
     bundle: bundle, lookup: lookup, split: split, validName: validName, shareableName: shareableName, MAX_NAME_CHARS: MAX_NAME_CHARS, importRefs: importRefs, retarget: retarget,
-    wantsBare: wantsBare, bareText: bareText,
+    wantsBare: wantsBare, bareText: bareText, slim: slim, unslim: unslim, isSlim: isSlim, shiftAt: shiftAt,
     newScan: newScan, scanLine: scanLine, splitLines: splitLines, utf8Len: utf8Len
   };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.CartBundle;

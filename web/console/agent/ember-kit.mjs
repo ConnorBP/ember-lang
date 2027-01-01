@@ -740,7 +740,7 @@ export class Game {
     setHintSource(editor);
     const shape = (d) => {
       const w = this.where(d.line);
-      return { file: w.file, line: w.line, col: d.col, kind: d.kind, msg: d.msg, hint: hintFor(d.msg) };
+      return { file: w.file, line: w.line, col: w.shift && d.col > 0 ? d.col + w.shift : d.col, kind: d.kind, msg: d.msg, hint: hintFor(d.msg) };
     };
     const errs = diag.filter((d) => ERROR_KINDS.has(d.kind)).map(shape);
     this.compile.warnings.push(...diag.filter((d) => !ERROR_KINDS.has(d.kind) && d.kind !== 'trap').map(shape));
@@ -752,10 +752,10 @@ export class Game {
     this.collect();
   }
 
-  /** A line of the joined text as the file and line the person wrote. */
+  /** A line of the joined text as the file and line the person wrote; shift: the spaces the bundler took from its start (only in a game near the size limit). */
   where(line) {
     const hit = this.lookup && this.bundle ? this.lookup(this.bundle.map, line) : null;
-    return hit ? { file: this.project.shown[hit.path] || hit.path, line: hit.line } : { file: this.project.name, line };
+    return hit ? { file: this.project.shown[hit.path] || hit.path, line: hit.line, shift: hit.shift || 0 } : { file: this.project.name, line };
   }
 
   get loaded() { return !!(this.compile && this.compile.ok); }
