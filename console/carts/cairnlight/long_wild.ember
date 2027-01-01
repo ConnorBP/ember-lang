@@ -150,7 +150,7 @@ global wl_lit: i64 = 0; global wl_key: i64 = 0;          // (creatures_draw begi
 // the shape of kind k, its pose p (0 as it is, 1 what it does, for a SIMMER its size) and the swing s of a tail
 fn wl_shape(k: i64, p: i64, s: i64, far: bool) {
  vox_model(FW_MODEL, -1, -1, 0);
- if (k == K_FLICK) { let n = night_level() > 2; wl_rows(0, far ? 2 : 8); wl_b(-2, 5, -10, 2, 9, -6, 122, false); wl_b(-3, 8, -13 - s, 3, 22, -8 - s, 125, n); }
+ if (k == K_FLICK) { let n = night_level() > 2; wl_rows(0, far ? 2 : 8); wl_b(-2, 5, -10, 2, 9, -6, 122, false); wl_b(-4, 8, -14 - s, 4, 27, -9 - s, 125, n); }
  else if (k == K_PIPER) { wl_rows(8, far ? 3 : 8); }
  else if (k == K_SLEEK) { if (p != 0) { wl_rows(22, far ? 2 : 5); } else { wl_rows(16, far ? 3 : 6); } }
  else if (k == K_DIGGER) { if (p != 0) { wl_rows(34, 3); } else { wl_rows(27, far ? 2 : 7); } }
