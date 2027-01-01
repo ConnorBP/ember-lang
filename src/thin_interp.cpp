@@ -1927,13 +1927,18 @@ static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
     const interp_bc::BcSite& st = ic.bc->sites[size_t(site)];
     const interp_bc::BcArg* args = ic.bc->args.data() + st.first;
     SitePlan& sp = ic.side->plans[size_t(site)];
-    const ThinInstr& in = ic.thf.blocks[st.src.block].instrs[st.src.instr];
-    const int64_t handle = load8(fp + st.handle);
-    const InterpDispatch* callee_dispatch = nullptr;
-    const ThinFunction* callee = resolve_callee(ic, in, handle, callee_dispatch);
+    auto in = [&]() -> const ThinInstr& { return ic.thf.blocks[st.src.block].instrs[st.src.instr]; };
+    const InterpDispatch* callee_dispatch = &ic.dispatch;
+    const ThinFunction* callee = nullptr;
+    int64_t handle = 0;
+    if (__builtin_expect(st.slot >= 0 && size_t(st.slot) < ic.dispatch.size(), 1)) callee = ic.dispatch[size_t(st.slot)];
+    if (__builtin_expect(!callee, 0)) {
+        handle = load8(fp + st.handle);
+        callee = resolve_callee(ic, in(), handle, callee_dispatch);
+    }
     const ThinFunction::InterpSide& cs = interp_side_of(*callee, ic.ctx.use_gc_env, ic.run.no);
     const ScriptPlan* pl = sp.script.load(std::memory_order_acquire);
-    if (__builtin_expect(!pl || pl->callee_id != cs.id, 0)) pl = plan_script(ic, in, st, sp, args, *callee, cs);
+    if (__builtin_expect(!pl || pl->callee_id != cs.id, 0)) pl = plan_script(ic, in(), st, sp, args, *callee, cs);
     if (__builtin_expect(pl != nullptr, 1)) {
         InterpCtx& callee_ic = InterpCtx::enter(*callee, *callee_dispatch, ic.ctx, ic.ectx, ic.cross_module_tables, ic.handle_records, nullptr, ic.run, cs);
         uint8_t* const to = reinterpret_cast<uint8_t*>(callee_ic.vraw);
@@ -1953,7 +1958,7 @@ static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
     MarshaledCall mc;
     site_words(ic.run.arena, fp, g, args, st.n, mc);
     InterpResult r;
-    const bool done = run_script(ic, in, mc, false, handle, st.caller_lambda, r, catch_target);
+    const bool done = run_script(ic, in(), mc, false, handle, st.caller_lambda, r, catch_target);
     ic.run.arena.rewind(mark);
     if (!done) return false;
     if (st.ret == interp_bc::BcRet::Pair) { store8(fp + a, r.slice_ptr); store8(fp + a + 8, r.slice_len); }

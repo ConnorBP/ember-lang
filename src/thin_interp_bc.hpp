@@ -269,6 +269,7 @@ enum class BcRet : uint8_t { None, Int, F32, F64, Pair };
 struct BcSite {
     BcSrc src;
     uint32_t first = 0, n = 0;      // the arguments: BcFunction::args[first, first + n)
+    int32_t slot = -1;              // CallScript: the function's place in the dispatch table (-1: found the long way, resolve_callee)
     int32_t handle = 0;             // CallIndirect: the loc of the handle
     bool caller_lambda = false;     // CallIndirect: the handle came from a lambda value
     BcRet ret = BcRet::None;
@@ -1215,6 +1216,7 @@ struct Decoder {
         if (dry()) return true;
         bc.args.insert(bc.args.end(), words.begin(), words.end());
         s.n = uint32_t(words.size());
+        if (in.op == ThinOp::CallScript) s.slot = in.meta.slot;
         if (in.op == ThinOp::CallIndirect) {
             s.handle = at(in.src1);
             const Type* ct = in.src1 != 0 ? type[in.src1] : nullptr;
