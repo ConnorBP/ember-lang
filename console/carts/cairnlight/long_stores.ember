@@ -228,12 +228,12 @@ fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
             more = true; left = st_bput(u - ST_BD, id, left);
         }
     }
-    if (long) { left = st_bnear(id, left, x, y, z, 10); }          // (the new one of the stack before may have found its place a little farther away)
-    if (left > 0) {
-        let c: i64 = long ? st_bcell(x, y, z) : bundle_cell(x, y, z);
-        if (!is_none(c)) { let u: i64 = st_take(ST_BD, long ? ST_F : ST_BD + 4, px_of(c), py_of(c), pz_of(c), 0);          // (the islands have four)
-            if (u >= 0) { left = st_bput(u - ST_BD, id, left); } }
-    }
+    if (left <= 0) { return 0; }
+    let c: i64 = long ? st_bcell(x, y, z) : bundle_cell(x, y, z);
+    if (is_none(c)) { return left; }
+    if (long && max(max(abs(px_of(c) - x), abs(pz_of(c) - z)), abs(py_of(c) - y)) > 3) { left = st_bnear(id, left, x, y, z, 12); if (left <= 0) { return 0; } }          // (there is room only a little farther away: that of the stack before lies there, too)
+    let u: i64 = st_take(ST_BD, long ? ST_F : ST_BD + 4, px_of(c), py_of(c), pz_of(c), 0);          // (the islands have four)
+    if (u >= 0) { left = st_bput(u - ST_BD, id, left); }
     return left;
 }
 fn st_bput(b: i64, id: i64, n: i64) -> i64 {

@@ -108,7 +108,7 @@ class Mem {
   constructor() { this.m = new Map(); this.slow = () => 0; this.gen = 0; }
   async wait() { const g = this.gen; for (let i = this.slow(); i >= 0; i--) await turn(); return g === this.gen; }
   async get(k) { await turn(); return { ok: true, v: this.m.has(k) ? this.m.get(k) : undefined }; }
-  async put(k, v) { if (await this.wait()) this.m.set(k, v); return 0; }
+  async put(k, v) { if (await this.wait()) { this.m.set(k, v); if (this.landed) this.landed(); } return 0; }
   async keys(p) { await turn(); return [...this.m.keys()].filter((k) => k.startsWith(p)); }
   async del(k) { if (await this.wait()) this.m.delete(k); return true; }
 }
@@ -371,8 +371,8 @@ async function randomRun(src, rounds, seed, o) {
     else if (a < 83) await travel(R(3));
     else if (a < 85 && o.blasts) { const c = await crateAt(); if (c) { stat.blasts++; await cmd(s, 120, c.x + 6, c.y, c.z, 0, 0); await cmd(s, 610, c.x + R(3) - 1, c.y, c.z + R(3) - 1); ops += 1000; await run(s, 10, 0); await cmd(s, 617); await floor(s, c.x - 3, c.z - 3, 1, 1); for (let dx = -4; dx < 5; dx++) for (let dz = -4; dz < 5; dz++) await cmd(s, 16, c.x + dx, FLOOR, c.z + dz, K.B_BOARDS); } }
     else if (a < 89) { const [x, z] = cellOf(); const e = await cmd(s, 600, K.B_KILN, x, FLOOR, z); if (e[0]) { await cmd(s, 120, x, FLOOR + 2, z, 0, 0); await cmd(s, 622, x, FLOOR + 1, z, K.B_KILN); await cmd(s, 613, recipe('B_BRICKS')); } }
-    else if (a < 91) { const l = (await mine(31)).filter((t) => (t.w[0] & 7) === 4); if (l.length) { const t = l[R(l.length)]; await cmd(s, 120, t.x, t.y + 1, t.z, 0, 0); if (R(2)) await cmd(s, 604, t.x, t.y, t.z); await run(s, 40, 0); } }
-    else if (a < 94) { if (killing && R(3) > 0) KILL_IN = 2 + R(60); await cmd(s, 17); await run(s, R(40), 0); }          // (the worst moments to die are those of a save)
+    else if (a < 90) { const l = (await mine(31)).filter((t) => (t.w[0] & 7) === 4); if (l.length) { const t = l[R(l.length)]; await cmd(s, 120, t.x, t.y + 1, t.z, 0, 0); if (R(2)) await cmd(s, 604, t.x, t.y, t.z); await run(s, 40, 0); } }
+    else if (a < 94) { if (killing && R(3) > 0) { if (R(3) > 0) host.be.landed = () => { KILL_IN = R(5); host.be.landed = null; }; else KILL_IN = 2 + R(60); } await cmd(s, 17); await run(s, R(40), 0); }          // (the worst moments to die are those of a save: a region has just been stored, the block not yet)
     else if (a < 96) {
       stat.titles++; const m = [(await untilMode(s, 2, 4000)).mode]; m.push((await press(s, BTN.START, 3)).mode); m.push((await press(s, BTN.B, 3)).mode); if (m[2] !== 1) throw new Error('START and B do not lead to the title: modes ' + m.join(', ') + ' after the actions ' + acts.slice(-6).join(', '));
       await run(s, 1 + R(30), 0); await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await cmd(s, 617); }
@@ -384,7 +384,7 @@ async function randomRun(src, rounds, seed, o) {
     chaos(); ops = 0; const killIt = o.kills && r % 4 !== 0;
     KILL_IN = killIt ? 1 + R(2600) : null; killing = killIt; let killed = false;
     try { const n = killIt ? 1000 : 25; for (let i = 0; i < n; i++) { await act(); if (R(5) === 0) await run(s, R(60), 0); } } catch (e) { if (e !== KILLED) throw e; killed = true; stat.kills++; }
-    KILL_IN = null;
+    KILL_IN = null; host.be.landed = null;
     if (killed) { await kill(s, host); s = await boot(host, src); chaos(); host.be.slow = () => 0; await toPlay(s); here = -1; } else host.be.slow = () => 0;
     host.slotDelay = s.slotDelay = null;
     const t = await audit(), now = tallies(t);
@@ -405,7 +405,7 @@ async function randomSection() {
   console.log('   ' + JSON.stringify(r.stat));
   if (process.env.STORES_SEED) return;
   const wrong = [
-    ['the land changes before the block is safe', 'if (s == 1 && safe >= st_q[u]) { st_s[u] = 2; }', 'if (s == 1) { st_s[u] = 2; }'],
+    ['a crate that is changed in the land at once, without the way through the block', 'if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3; }', 'if (st_s[u] < 3 && st_apply(u)) { st_free(u); }'],
     ['the block forgets an entry that is not in the land yet', 'if (st_s[u] == 3 && st_on(u)) { st_s[u] = 5;', 'if (st_s[u] >= 1 && st_s[u] <= 3 && st_on(u)) { st_s[u] = 5;'],
     ['a stack that goes into a crate and stays in the satchel, too', '        g_inv_n[slot] = left;\n        if (left == 0) { g_inv_id[slot] = 0; }', '        g_inv_n[slot] = left + (rnd(200) == 0 ? n - left : 0);\n        if (g_inv_n[slot] == 0) { g_inv_id[slot] = 0; }'],
   ];
@@ -470,7 +470,7 @@ ${SAID}fn to_ops(op: i64) {
     if (op == 651) { break_block(at(load(51), load(52), load(53))); tracen(vox_get(load(51), load(52), load(53))); }
 }
 `;
-const older = (src) => mutate(L.instrument(src, 3), '    cl_inner();\n    cl_check();', '    to_ops(op);\n    cl_inner();\n    cl_check();') + OLD_OPS;
+const older = (src) => mutate(L.instrument(src, 3), '    cl_inner();\n    cl_check();', '    to_ops(op);\n    cl_inner();\n    cl_check();') + (src.includes('fn item_source(') ? OLD_OPS : OLD_OPS.replace(SAID, '').replace(/ +if \(op == 652\).*\n/, ''));          // (the older one says nothing of where a thing comes from)
 const LIFT = (id) => (id >= 48 && id <= 66 ? id + 80 : id);
 async function goOld(s, x, y, z) { for (let i = 0; i < 900; i++) { s.cmd(120, x, y, z, 0, 0); await tk(s, 0); if (i > 4 && M._ec_vox_info(9) >= 64) break; } await cmd(s, 650); await run(s, 10, 0); }
 // a world with every list full, made by the game before this one: 15 crates in three places far apart, four bundles, lights and a kiln at work, a full satchel
@@ -549,18 +549,23 @@ async function programsSection() {
   const after = bytesOf(host); check(after[3] === snap[3], 'and never writes its block: byte for byte as it was');
   s = await boot(host); await toPlay(s); await settle(s); let c = await countHere(s); check(same(c, owned, ids), 'the new game finds everything (' + show(c, ids) + ')'); await save(s); await kill(s, host);
   // the game from before the list: it knows slot 3 and no number of the world, and plays HOME on
+  const kept = [K.I_BRONZE, K.I_TIN, K.B_BRICKS, K.I_RESIN];
+  const ancient = async (src, quiet) => {
   let q = await boot(host, older(ANCIENT), true); await untilMode(q, 1); await run(q, 5, 0); await press(q, BTN.A, 4); await untilMode(q, 2, 6000); await cmd(q, 650); await goOld(q, bx, FLOOR + 1, bz);
-  const inv = await cmd(q, 646); const sat = {}; for (let i = 0; i < 24; i++) if (inv[2 * i + 1]) sat[inv[2 * i]] = inv[2 * i + 1]; check(sat[49] === 21, 'the game from before the list of worlds plays HOME on, and reads the satchel right: RESIN is 49 to it (' + JSON.stringify(sat) + ')');
+  const inv = await cmd(q, 646); const sat = {}; for (let i = 0; i < 24; i++) if (inv[2 * i + 1]) sat[inv[2 * i]] = inv[2 * i + 1]; if (!quiet) check(sat[49] === 21, 'the game from before the list of worlds plays HOME on, and reads the satchel right: RESIN is 49 to it (' + JSON.stringify(sat) + ')');
   // it takes the crates for empty ones, and puts something in, breaks another, and builds one of its own
   for (let k = 0; k < 4; k++) { const e = await cmd(q, 647, bx - 5, FLOOR + 1, bz - 5); if (e[0] >= 0) break; } const slot = [...Array(24).keys()].find((i) => inv[2 * i] === 49); await cmd(q, 648, slot, 1); await cmd(q, 649);
-  for (let k = 0; k < 4; k++) { const e = await cmd(q, 647, bx - 2, FLOOR + 1, bz - 5); if (e[0] >= 0) break; } await cmd(q, 649); const br = await cmd(q, 651, bx - 2, FLOOR + 1, bz - 5); check(br[0] === 0, '(it can break the crate it takes for an empty one)'); await run(q, 60, 0);
+  for (let k = 0; k < 4; k++) { const e = await cmd(q, 647, bx - 2, FLOOR + 1, bz - 5); if (e[0] >= 0) break; } await cmd(q, 649); const br = await cmd(q, 651, bx - 2, FLOOR + 1, bz - 5); if (!quiet) check(br[0] === 0, '(it can break the crate it takes for an empty one)'); await run(q, 60, 0);
   await cmd(q, 17); await run(q, 300, 0); await cmd(q, 17); await run(q, 300, 0); await kill(q, host);
-  s = await boot(host); await toPlay(s); await go(s, bx, FLOOR + 1, bz); await settle(s); await settle(s); c = await countHere(s);
-  const kept = [K.I_BRONZE, K.I_TIN, K.B_BRICKS, K.I_RESIN]; check(same(c, owned, kept), 'back in the new game: what it put into a crate and what lay there before are together, what was in the crate it broke lies there as a bundle (' + show(c, kept) + ' of ' + show(owned, kept) + ')');
+  s = await boot(host, src); await toPlay(s); await go(s, bx, FLOOR + 1, bz); await settle(s); await settle(s); c = await countHere(s); return same(c, owned, kept);
+  };
+  check(await ancient(CART), 'back in the new game: what it put into a crate and what lay there before are together, what was in the crate it broke lies there as a bundle (' + show(c, kept) + ' of ' + show(owned, kept) + ')');
   const one = (await cmd(s, 616, 30, bx - 5, FLOOR + 1, bz - 5)); const st = stacksOf(wordsOf(one, 1), 0, 16); check(st.some((x) => x[0] === K.I_BRONZE && x[1] === 50) && st.some((x) => x[0] === K.I_RESIN && x[1] === 21), 'the crate holds both (' + JSON.stringify(st) + ')');
   await save(s); await kill(s, host); s = await boot(host); await toPlay(s); await settle(s); c = await countHere(s); check(same(c, owned, kept), 'and once more, read again'); host.drv.unbind();
   // the controls: a world whose number says nothing is played by the game of yesterday; an entry that always wins over the thing loses what lay in the crate
-  for (let i = 3; i < 16; i++) { host.bs.slots[i] = { a: null, b: null }; if (snap[i]) host.bs.write(i, 50, Buffer.from(snap[i], 'base64'), false); } host.be.m = new Map(regs);
+  const back = async () => { host.be.gen++; if (host.drv) host.drv.unbind(); host.drv = null; for (let i = 3; i < 16; i++) { host.bs.slots[i] = { a: null, b: null }; if (snap[i]) host.bs.write(i, 50, Buffer.from(snap[i], 'base64'), false); } host.be.m = new Map(regs); await turn(); };
+  await back(); const lost = !(await ancient(mutate(CART, 'if (t != 0 && (thing_get(t, 4) & ST_M) == 0 && ((st_mg >> c) & 1) == 0 && !st_empty(t)) {', 'if (false) {'), true)); await kill(s, host); control(lost, 'an entry of the old game that always wins over the thing of the land: what lay in the crate is lost (' + show(c, kept) + ')');
+  await back();
   { const b = Uint8Array.from(Buffer.from(snap[3], 'base64')), at = (1900 + 14) * 4; b[at] = K.LL_NEWEST; b[at + 1] = 0; host.bs.write(3, 60, b, false); }          // (this world has no list yet: its block alone says what it is)
   const m2 = await meet(OLDGAME); control(m2[0] === 2, 'a world without the 100 in its number is played by the game of yesterday (mode ' + m2[0] + ')');
 }
@@ -577,4 +582,5 @@ async function main() {
   if (fails) { console.log('cairnlight_stores_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_stores_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
 }
-main().catch((e) => { console.log('FAIL exception ' + (e && e.stack || JSON.stringify(e))); console.log('cairnlight_stores_test: FAIL'); process.exitCode = 1; });
+if (require.main === module) main().catch((e) => { console.log('FAIL exception ' + (e && e.stack || JSON.stringify(e))); console.log('cairnlight_stores_test: FAIL'); process.exitCode = 1; });
+else module.exports = { K, CART, OLDGAME, FLOOR, Host, boot, older, run, tk, cmd, press, BTN, toPlay, untilMode, go, goOld, save, settle, kill, floor, give, put, fresh, listsOf, landOf, bodyOf, countHere, sum, same, show, LIFT, open: async () => { M = await L.openModule(MODULE); return M; } };      // (for a look at a real world, and for pictures)
