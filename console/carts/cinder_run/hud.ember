@@ -91,7 +91,7 @@ fn hint_line(s: u8[], col: i64) {
 }
 
 fn draw_first_hint() {
-    if (!first_runs() || g_mode != M_PLAY || g_turn_kind != TURN_NONE) { return; }
+    if (!first_runs() || g_mode != M_PLAY) { return; }
     let o: Obs[] = obs[..];
     let lane_bit: i64 = 1 << (g_lane + 1);
     let mut best: i64 = -1;
@@ -101,6 +101,8 @@ fn draw_first_hint() {
         if (z < 0 || z > 150) { continue; }
         if (best < 0 || o[i].z < o[best].z) { best = i; }
     }
+    // a turn that comes first keeps its own sign
+    if (g_turn_kind != TURN_NONE && (best < 0 || g_turn_z < o[best].z)) { return; }
     if (best < 0) {
         if (g_dist_m < 8) { hint_line("FOLLOW THE GEMS", GLOW); }
         return;
@@ -108,13 +110,17 @@ fn draw_first_hint() {
     let col: i64 = ((g_t / 5) % 2 == 0) ? SPARK : GLOW;
     let k: i64 = o[best].kind;
     // first what comes, then, when it is time, the button
-    let now: bool = o[best].z <= 62 * FP;
+    let now: bool = o[best].z <= 48 * FP;      // (a jump from farther away comes down in the hole)
     if (k == OBS_HIGH) { hint_line(now ? "SLIDE: DOWN OR B" : "LOW BEAM AHEAD", now ? col : AMBER); return; }
     if (k == OBS_LOW) { hint_line(now ? "JUMP: UP OR A" : "FIRE BAR AHEAD", now ? col : AMBER); return; }
     if (k == OBS_GAP) { hint_line(now ? "JUMP: UP OR A" : "HOLE AHEAD", now ? col : AMBER); return; }
-    // a pillar or rubble: the nearest lane that is free
-    let left: bool = g_lane > -1 && (o[best].mask & (lane_bit >> 1)) == 0;
-    let right: bool = g_lane < 1 && (o[best].mask & (lane_bit << 1)) == 0;
+    // a pillar or rubble: the nearest lane that is free of everything that stands there
+    let mut shut: i64 = 0;
+    for (let mut i: i64 = 0; i < MAX_OBS; i += 1) {
+        if ((o[i].kind == OBS_PILLAR || o[i].kind == OBS_SNAG) && abs_i64(o[i].z - o[best].z) < 30 * FP) { shut = shut | o[i].mask; }
+    }
+    let left: bool = g_lane > -1 && (shut & (lane_bit >> 1)) == 0;
+    let right: bool = g_lane < 1 && (shut & (lane_bit << 1)) == 0;
     if (left) { hint_line("<<< PRESS LEFT", col); }
     else if (right) { hint_line("PRESS RIGHT >>>", col); }
     else { hint_line(g_lane < 0 ? "PRESS RIGHT TWICE" : "PRESS LEFT TWICE", col); }
@@ -221,6 +227,11 @@ fn draw_hud() {
                 } else {
                     center_text("TURN LOCKED >>>", 27, fg, VOID);
                 }
+            } else if (tz > TURN_EARLY) {
+                // not yet: a press out here only changes the lane, so the sign does not ask for one
+                if (g_turn_kind == TURN_LEFT) { center_text("LEFT TURN AHEAD", 27, fg, VOID); }
+                else if (g_turn_kind == TURN_RIGHT) { center_text("RIGHT TURN AHEAD", 27, fg, VOID); }
+                else { center_text("THE WAY SPLITS", 27, fg, VOID); }
             } else if (g_turn_kind == TURN_LEFT) {
                 center_text("<<< TURN LEFT", 27, fg, VOID);
             } else if (g_turn_kind == TURN_RIGHT) {

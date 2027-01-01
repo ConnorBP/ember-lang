@@ -87,6 +87,7 @@ const TURN_NONE: i64 = 0;
 const TURN_LEFT: i64 = 1;     // sharp left wing
 const TURN_RIGHT: i64 = 2;    // sharp right wing
 const TURN_BOTH: i64 = 3;     // T-junction (left or right)
+const TURN_EARLY: i64 = 80;    // from this distance on a press of LEFT or RIGHT is kept for the turn
 
 // ---- pool sizes & 64-slot depth-sorted draw list ----
 const MAX_OBS: i64 = 12;

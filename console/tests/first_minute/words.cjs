@@ -2,7 +2,8 @@
 // words.cjs - what a person can read on the screen, tick by tick. Shared by first_minute_test.cjs.
 // A game draws its words with text(), num() and numz(). openWords() loads a game in which these calls (and cursor(), camera() and textscale()) go
 // through small wrappers that also write down what was drawn and where; the game itself is not changed. From that and from the finished picture:
-//   g.words()   every string or number drawn in the last tick: { s, x, y, x2, sc, cam, on, kept } (kept = the share of its pixels still seen)
+//   g.words()   every string or number drawn in the last tick: { s, x, y, x2, y2, sc, cam, on, kept, whole, lost } (on = its letters; kept = those that
+//               can be read; whole and lost = those that still have the colour they were drawn in, and those something was painted over)
 //   g.lines()   the words that can still be read at the end of the tick, joined to lines: [{ s, x, y, x2 }]
 //   g.reads(re) the line that matches, or null
 //   g.tick(mask, axes), g.run(n, mask, every)   every(g) is called after each tick; a true answer stops the run
@@ -16,7 +17,7 @@ const W = 160, H = 144;
 
 // the game's text with the drawing calls renamed. Strings and comments stay as they are.
 function wrapCalls(src) {
-  const names = new Set(['text', 'num', 'numz', 'cursor', 'camera', 'textscale']);
+  const names = new Set(['text', 'num', 'numz', 'cursor', 'camera', 'textscale', 'color']);
   let out = '', i = 0;
   const n = src.length;
   while (i < n) {
@@ -50,7 +51,9 @@ global fmw_x0: i64 = 0;
 fn fmw_cursor(x: i64, y: i64) { cursor(x, y); fmw_y = y; fmw_x0 = x; }
 fn fmw_camera(x: i64, y: i64) { camera(x, y); fmw_cx = x; fmw_cy = y; }
 fn fmw_textscale(s: i64) { textscale(s); fmw_s = s; }
-fn fmw_note(x: i64, x2: i64) { trace("~"); tracen(x); tracen(fmw_y); tracen(x2); tracen(fmw_s); tracen(fmw_cx); tracen(fmw_cy); }
+global fmw_pen: i64 = 7;
+fn fmw_color(c: i64) { color(c); fmw_pen = c & 15; }
+fn fmw_note(x: i64, x2: i64) { trace("~"); tracen(x); tracen(fmw_y); tracen(x2); tracen(fmw_s); tracen(fmw_cx); tracen(fmw_cy); tracen(fmw_pen); }
 fn fmw_text(s: u8[]) -> i64 {
     let x: i64 = text("");
     let r: i64 = text(s);
@@ -95,10 +98,10 @@ function openWords(M, o) {
     if (memo) return memo;
     const L = log.split('\n'), out = [], pic = fb();
     for (let i = 0; i < L.length; i++) {
-      if (L[i] !== '~' || i + 7 >= L.length + 1) continue;
-      const v = L.slice(i + 1, i + 7).map(Number);
-      let all = L[i + 7] === undefined ? '' : L[i + 7];
-      i += 7;
+      if (L[i] !== '~' || i + 8 >= L.length + 1) continue;
+      const v = L.slice(i + 1, i + 8).map(Number);
+      let all = L[i + 8] === undefined ? '' : L[i + 8];
+      i += 8;
       if (L[i + 1] === '0' && /^-?\d+$/.test(L[i + 2] || '')) {       // numz(value, width): zeros in front
         const neg = all[0] === '-', d = neg ? all.slice(1) : all;
         all = (neg ? '-' : '') + d.padStart(Number(L[i + 2]), '0');
@@ -111,7 +114,7 @@ function openWords(M, o) {
       for (const [at, back] of cuts) { rows.push([all.slice(from, at), x0]); from = at + 1; x0 = back; }
       rows.push([all.slice(from), x0]);
       rows.forEach(([s, x], r) => {
-        const w = { s, x: x - v[4], y: v[1] + r * 6 * v[3] - v[5], sc: v[3], cam: v[4] !== 0 || v[5] !== 0 };
+        const w = { s, x: x - v[4], y: v[1] + r * 6 * v[3] - v[5], sc: v[3], pen: v[6], cam: v[4] !== 0 || v[5] !== 0 };
         w.x2 = w.x + s.length * 4 * w.sc - w.sc; w.y2 = w.y + 5 * w.sc;
         look(w, pic);
         out.push(w);
@@ -124,26 +127,27 @@ function openWords(M, o) {
   }
   // which of its pixels can still be seen: a letter is kept when its strokes have one colour and the paper in it another
   function look(w, pic) {
-    w.on = 0; w.kept = 0; w.off = 0; w.gone = [];
+    w.on = 0; w.kept = 0; w.off = 0; w.whole = 0; w.lost = 0;
     for (let c = 0; c < w.s.length; c++) {
       let ch = w.s.charCodeAt(c);
       if (ch >= 97 && ch <= 122) ch -= 32;
       const g = FONT[ch - 32] || 0;
-      if (!g) { w.gone.push(-1); continue; }
+      if (!g) continue;
       const ink = new Map(), paper = new Map();
-      let n = 0, out = 0;
+      let n = 0, out = 0, pen = 0;
       for (let r = 0; r < 5; r++) for (let k = 0; k < 3; k++) {
         const x = w.x + (c * 4 + k) * w.sc, y = w.y + r * w.sc, on = (g >> (3 * (4 - r) + (2 - k))) & 1;
         if (x < 0 || y < 0 || x + w.sc > W || y + w.sc > H) { if (on) { out++; n++; } continue; }
         const q = pic[y * W + x] & 15;
-        if (on) { n++; ink.set(q, (ink.get(q) || 0) + 1); } else paper.set(q, (paper.get(q) || 0) + 1);
+        if (on) { n++; if (q === w.pen) pen++; ink.set(q, (ink.get(q) || 0) + 1); } else paper.set(q, (paper.get(q) || 0) + 1);
       }
       const top = [...ink.entries()].sort((a, b) => b[1] - a[1])[0] || [-1, 0];
       const same = paper.get(top[0]) || 0, papers = 15 - n;
       const ok = out === 0 && top[1] >= n * 0.85 && (papers === 0 || same < papers * 0.6);
       w.on++; if (out) w.off++;
       if (ok) w.kept++;
-      w.gone.push(ok ? 0 : 1);
+      const bare = papers === 0 || (paper.get(w.pen) || 0) < papers * 0.6;      // (a letter on a ground of its own colour is not seen)
+      if (pen >= n * 0.85 && bare) w.whole++; else if (pen <= n * 0.3 || !bare) w.lost++;      // letters that still have their pen's colour, and letters painted over
     }
   }
   function lines() {

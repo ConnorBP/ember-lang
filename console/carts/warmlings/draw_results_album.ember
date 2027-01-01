@@ -119,7 +119,7 @@ fn draw_beat_summary() {
             text(goal_left(i) == 0 ? "  OK" : "  NOT YET");
         }
     }
-    if (!g_r_won) { center_text("YOU KEEP EVERY HEART AND BUTTON", 100, MIST, -1); center_text("TRY AGAIN WHEN YOU LIKE", 110, MIST, -1); }
+    if (!g_r_won) { center_text("YOU KEEP EVERY HEART AND BUTTON", 100, MIST, -1); center_text("START: TRY THIS HOUSE AGAIN", 110, GLOW, -1); }
 }
 
 fn draw_beat_cuddle() {

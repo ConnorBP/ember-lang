@@ -175,7 +175,7 @@ fn handle_turn_input(dir: i64) -> bool {
     }
 
     // Early turn input buffer [19 .. 80]: latch cleanly instead of curb-bumping or turning too early!
-    if (tz >= 19 && tz <= 80) {
+    if (tz >= 19 && tz <= TURN_EARLY) {
         g_turn_buf_dir = dir;
         if (g_mode == M_PLAY) { sfx_turn_lock(); }
         return true;
