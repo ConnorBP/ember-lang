@@ -49,7 +49,18 @@ const OPS_OLD = `
     if (op == 516) { tracen(fi_pot_set(load(51), load(52), load(53)) ? 1 : 0); }
     if (op == 517) { let mut h517: i64 = 7; for (let mut x: i64 = load(51); x < load(51) + 12; x += 1) { for (let mut z: i64 = load(52); z < load(52) + 12; z += 1) { for (let mut y: i64 = 4; y < 60; y += 1) { h517 = (h517 * 31 + vox_get(x, y, z) + 1) & 0xFFFFFFF; } } } tracen(h517); }
 `;
-const OPS = OPS_OLD + `
+// (this game: a crate, a bundle and the lights are things of the land after a save. The first of each is taken into the hands before it is looked at, and the lights are counted in both places)
+const LAY = '    if (slot < 0 && g_world == 3) { st_lay(id, n, g_px >> 8, g_py >> 8, g_pz >> 8); }';          // (the last place for what fits nowhere)
+const AW = `
+fn aw_take(k: i64) -> i64 {
+    for (let mut u: i64 = k == K_CRATE ? 0 : ST_BD; u < (k == K_CRATE ? 15 : ST_F); u += 1) { if (st_on(u)) { return u; } }
+    if (thing_near(g_px >> 8, g_pz >> 8, 40, k) == 0) { return k == K_CRATE ? 0 : ST_BD; }
+    st_where(thing_nth(0)); return k == K_CRATE ? st_crate(st_hx, st_hy, st_hz) : st_bundle(st_hx, st_hy, st_hz);
+}
+`;
+const OPS = OPS_OLD.replace('if (op == 501) {', 'if (op == 501) { save(51, aw_take(K_CRATE));')
+  .replace('if (op == 510) { tracen(g_bd_on[1]); tracen(g_bd_id[48]); tracen(g_bd_n[48]); tracen(g_bd_x[1]); }', 'if (op == 510) { let b510: i64 = aw_take(K_BUNDLE) - ST_BD; tracen(g_bd_on[b510]); tracen(g_bd_id[b510 * 48]); tracen(g_bd_n[b510 * 48]); tracen(g_bd_x[b510]); }')
+  .replace('tracen(n504); }', 'let m504: i64 = thing_near(g_px >> 8, g_pz >> 8, 200, K_LIT); for (let mut i: i64 = 0; i < m504; i += 1) { st_where(thing_nth(i)); if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { n504 += 1; } } tracen(n504); }') + `
     if (op == 540) { tracen(fw_on); tracen(fw_stage()); tracen(fw_ws); tracen(fw_n); tracen(fw_vx); tracen(fw_vy); tracen(fw_vz); tracen(fw_lit); tracen(fw_bell_x()); tracen(fw_bell_z()); }
     if (op == 541) { tracen(bt_on ? 1 : 0); tracen(bt_near); tracen(bt_made); tracen(bo_nearest(120)); }
     if (op == 542) { tracen(bt_put(load(51), load(52), load(53), 0)); }
@@ -73,7 +84,7 @@ const OPS = OPS_OLD + `
 `;
 async function play(host, src, ops, seed) {          // seed: the machine's own chance (another start of the program has another one)
   const b = new Bot(M, host, K);
-  await b.boot(src || CART, { ops: ops || OPS, seed });
+  await b.boot(src || CART, { ops: ops || OPS, more: !ops || ops === OPS ? AW : '', seed });
   await b.toTitle(); await b.idle(5);
   return b;
 }
@@ -260,7 +271,7 @@ async function land() {
   check(cr.kinds >= 2 && cr.miss.length === 0, 'the crate at the home tower opened with a full satchel and eight heaps lying: nothing of it is missing (' + JSON.stringify(cr) + ')');
   const cc = await crate((await wake(mutate(CART, 'else if (left > 0) { lk_put_bundle(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else if (left > 0) { drop_out(fi_gi[s], left, g_px >> 8, g_py >> 8, g_pz >> 8); }'))).b);
   control(cc.miss.length > 0, 'with heaps alone things of the crate are gone (' + JSON.stringify(cc) + ')');
-  const gc = await gift((await wake(mutate(CART, 'else { lk_put_bundle(id, left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else { spill(id, left); }'))).b, 8);
+  const gc = await gift((await wake(mutate(mutate(CART, 'else { lk_put_bundle(id, left, g_px >> 8, g_py >> 8, g_pz >> 8); }', 'else { spill(id, left); }'), LAY, ''))).b, 8);
   control(gc[0] === 0 && gc[1] === 0, 'with the heaps alone the gift is gone (' + JSON.stringify(gc) + ')');
   const oc = await wake(mutate(CART, '    lk_orphans();\n', '')); const oc1 = await orphan(oc.b, oc.v);
   control(oc1.left === K.B_BLAZE, 'without the look round the player such a blaze burns for ever (' + JSON.stringify(oc1) + ')');
@@ -269,7 +280,7 @@ async function land() {
   check(hs.lamp === 1, 'a lamp in the next hole, while all eight heaps of the first lie there, is not lost either');
   const hc = await wake(mutate(CART, '    lk_rest(x, y, z);\n', '')); const hc1 = await house(hc.b, x + 16);
   control(hc1.got < made.length, 'only the eight most frequent kinds as heaps: ' + (made.length - hc1.got) + ' made things are gone');
-  const hd = await wake(mutate(CART, 'lk_put_bundle(lk_la[i], inv_add_n(lk_la[i], n), x, y, z);', 'drop_out(lk_la[i], n, x, y, z);')); await hd.b.cmd(37, 0, K.B_SAND, 50); for (let q = 1; q < 24; q++) await hd.b.cmd(37, q, K.B_SAND, 50); const hd1 = await house(hd.b, x + 16);
+  const hd = await wake(mutate(CART, 'lk_put_bundle(lk_la[i], inv_add_n(lk_la[i], n), x, y, z);', 'drop_out(lk_la[i], n, x, y, z);').replace(LAY, '')); await hd.b.cmd(37, 0, K.B_SAND, 50); for (let q = 1; q < 24; q++) await hd.b.cmd(37, q, K.B_SAND, 50); const hd1 = await house(hd.b, x + 16);
   control(hd1.got < made.length || hd1.lamp < 1, 'with a full satchel and no bundle for what gets no heap, made things are gone (' + JSON.stringify(hd1) + ')');
 }
 

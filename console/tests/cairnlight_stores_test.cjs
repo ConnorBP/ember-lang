@@ -357,7 +357,7 @@ async function randomRun(src, rounds, seed, o) {
   const crateAt = async () => { const c = await mine(30); return c.length ? c[R(c.length)] : null; };
   const act = async () => {
     if (here < 0) await travel(R(3));
-    const a = R(100); stat.acts++; if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
+    const a = R(100); stat.acts++; acts.push(a); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
     if (a < 9) { for (let n = 0; n < 3; n++) { const [x, z] = cellOf(); await cmd(s, 600, K.B_CRATE, x, FLOOR, z); ops++; } }
     else if (a < 62) {
       const c = await crateAt(); if (!c) return;
@@ -372,15 +372,17 @@ async function randomRun(src, rounds, seed, o) {
     else if (a < 85 && o.blasts) { const c = await crateAt(); if (c) { stat.blasts++; await cmd(s, 120, c.x + 6, c.y, c.z, 0, 0); await cmd(s, 610, c.x + R(3) - 1, c.y, c.z + R(3) - 1); ops += 1000; await run(s, 10, 0); await cmd(s, 617); await floor(s, c.x - 3, c.z - 3, 1, 1); for (let dx = -4; dx < 5; dx++) for (let dz = -4; dz < 5; dz++) await cmd(s, 16, c.x + dx, FLOOR, c.z + dz, K.B_BOARDS); } }
     else if (a < 89) { const [x, z] = cellOf(); const e = await cmd(s, 600, K.B_KILN, x, FLOOR, z); if (e[0]) { await cmd(s, 120, x, FLOOR + 2, z, 0, 0); await cmd(s, 622, x, FLOOR + 1, z, K.B_KILN); await cmd(s, 613, recipe('B_BRICKS')); } }
     else if (a < 91) { const l = (await mine(31)).filter((t) => (t.w[0] & 7) === 4); if (l.length) { const t = l[R(l.length)]; await cmd(s, 120, t.x, t.y + 1, t.z, 0, 0); if (R(2)) await cmd(s, 604, t.x, t.y, t.z); await run(s, 40, 0); } }
-    else if (a < 94) await cmd(s, 17);
-    else if (a < 96) { stat.titles++; await press(s, BTN.START, 3); await press(s, BTN.B, 3); await untilMode(s, 1, 900); await run(s, 1 + R(30), 0); await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await cmd(s, 617); }
+    else if (a < 94) { if (killing && R(3) > 0) KILL_IN = 2 + R(60); await cmd(s, 17); await run(s, R(40), 0); }          // (the worst moments to die are those of a save)
+    else if (a < 96) {
+      stat.titles++; const m = [(await untilMode(s, 2, 4000)).mode]; m.push((await press(s, BTN.START, 3)).mode); m.push((await press(s, BTN.B, 3)).mode); if (m[2] !== 1) throw new Error('START and B do not lead to the title: modes ' + m.join(', ') + ' after the actions ' + acts.slice(-6).join(', '));
+      await run(s, 1 + R(30), 0); await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await cmd(s, 617); }
     else if (a < 98) { await cmd(s, 621, R(4000)); }
     else await run(s, 1 + R(300), 0);
   };
-  let ops = 0;
+  let ops = 0, killing = false; const acts = [];
   for (let r = 1; r <= rounds && out.bad.length < (o.stop || 3); r++) {
     chaos(); ops = 0; const killIt = o.kills && r % 4 !== 0;
-    KILL_IN = killIt ? 1 + R(2600) : null; let killed = false;
+    KILL_IN = killIt ? 1 + R(2600) : null; killing = killIt; let killed = false;
     try { const n = killIt ? 1000 : 25; for (let i = 0; i < n; i++) { await act(); if (R(5) === 0) await run(s, R(60), 0); } } catch (e) { if (e !== KILLED) throw e; killed = true; stat.kills++; }
     KILL_IN = null;
     if (killed) { await kill(s, host); s = await boot(host, src); chaos(); host.be.slow = () => 0; await toPlay(s); here = -1; } else host.be.slow = () => 0;

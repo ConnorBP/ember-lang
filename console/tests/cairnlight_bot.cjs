@@ -69,7 +69,7 @@ class Bot {
     o = o || {};
     if (this.host.drv) this.host.drv.unbind();
     const s = new L.Sess(this.M); this.s = s;
-    s.start(instrument(src, o.world, o.ops), o.seed === undefined ? 42 : o.seed, this.host.bs);
+    s.start(instrument(src, o.world, o.ops) + (o.more || ''), o.seed === undefined ? 42 : o.seed, this.host.bs);
     this.M._ec_set_limits(5000000, 10000000, 256);       // (painting a tile costs more than a tick of the game may; the game's own ticks are held against the console's 2,000,000 by maxUnits)
     // the ordinary save slots of the last run (a new load of the cart in the module empties them, as another machine would; the host puts them back)
     for (const [i, v] of this.host.saves) s.setSlot(i, v);

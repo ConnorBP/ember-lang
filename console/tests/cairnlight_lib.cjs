@@ -129,7 +129,7 @@ fn tick() {
     if (op == 37) { g_inv_id[load(51)] = load(52); g_inv_n[load(51)] = load(53); }
     if (op == 38) { g_wnext = 0; g_time = g_time; }
     if (op == 39) { tracen(g_time); tracen(g_home); tracen(g_home_x); tracen(g_home_y); tracen(g_home_z); }
-    if (op == 40) { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }
+    if (op == 40) { own_bundles(); }
     if (op == 41) { g_wet_until = 0; g_breath = 600; g_rate = 0; }
     if (op == 42) { g_done = load(51); g_hit = NONE; }
     if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
@@ -216,7 +216,10 @@ fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
 `;
 // the crates of one's own: those of the list, and, where the cart has them (package ll-stores), those that are things of the land
 const OWN_CRATES = (src) => 'fn own_crates() -> i64 {\n    let mut n: i64 = 0;\n    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n += 1; } }\n' + (src.includes('fn st_own(')
-  ? '    if (g_world == 3) { let m: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE); for (let mut i: i64 = 0; i < m; i += 1) { st_where(thing_nth(i)); if (st_find(0, ST_BD, st_hx, st_hy, st_hz) < 0) { n += 1; } } }\n' : '') + '    return n;\n}\n';
+  ? '    if (g_world == 3) { let m: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE); for (let mut i: i64 = 0; i < m; i += 1) { st_where(thing_nth(i)); if (st_find(0, ST_BD, st_hx, st_hy, st_hz) < 0) { n += 1; } } }\n' : '') + '    return n;\n}\n'
+  // ... and where one's bundles lie: the places the game remembers (those of the land), then those of the list
+  + (src.includes('fn st_own(') ? 'fn own_bundles() {\n    if (g_world == 3) { for (let mut i: i64 = 0; i < st_pn; i += 1) { tracen(st_px[i]); tracen(st_py[i]); tracen(st_pz[i]); } }\n    for (let mut i: i64 = 0; i < NBD; i += 1) {\n        let mut k: i64 = 0;\n        while (k < st_pn && (st_px[k] != g_bd_x[i] || st_py[k] != g_bd_y[i] || st_pz[k] != g_bd_z[i])) { k += 1; }\n        if (g_bd_on[i] == 1 && (g_world != 3 || k == st_pn)) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); }\n    }\n}\n'
+    : 'fn own_bundles() { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }\n');
 function helpers(src) { return HELPERS.split(/\n(?=fn )/).filter((f) => { const m = /^fn (\w+)\(/.exec(f); return m && !new RegExp('^fn ' + m[1] + '\\(', 'm').test(src); }).join('\n') + '\n'; }
 function instrument(src, world) {
   const i = src.indexOf(HEAD);
