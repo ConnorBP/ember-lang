@@ -4193,3 +4193,15 @@ Open points: `TODO.md`, "Ember Window: games compiled ahead of time".
 - **Lesson about controls:** a control that lets compiled code follow wrong addresses spoils the engine it runs in. It had gone unseen until the engine had something worth spoiling; such a control gets an engine of its own.
 
 Open points: `TODO.md`, "Ember Window: params, one source for every room".
+
+## Cairnlight: The Stores Lie in the Land (2027-01-01)
+
+- **What is new:** in the Long Land there is no fixed number of crates, lit lamps, seedlings and bundles any more. Each is a thing of the land and sleeps and wakes with it; a crate keeps what is in it where it stands.
+- **The rule that carries it:** the land never knows more than a safe block. What one changes is first an entry in the game's own block, beside the satchel; the land follows when that block is stored. So one fact stands in one file at any moment, and a battery that dies finds nothing halved.
+- **Lesson about old worlds:** the same rule carries them over. An entry of an old list is one whose block is safe and whose land is not here yet; no second piece of code was needed, and none can be forgotten.
+- **Lesson about saves in two files:** "written in the same tick" had been true for the game's saves and not for the console's own clock beside them. Nobody had counted. Four of ten writes came between two saves.
+- **Lesson about tests of crashes:** kills at random moments found nothing wrong in a version that was wrong on purpose. Kills in the moment in which one file is stored and the other is not found it in six.
+- **Lesson about costs:** the dear part was not the new things but every old question ("is a boat near?") that looked at them. The console now answers a question for a kind nobody has without looking.
+- **Next:** the handheld says what a tick and a save cost there; then the belts of wave 5, for which 48 to 60 are free.
+
+Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".

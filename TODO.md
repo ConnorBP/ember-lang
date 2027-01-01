@@ -2099,3 +2099,15 @@ Table, proof and what was decided against: `docs/planning/plan_GPU_SHADERS.md`, 
 - [ ] On the handheld: the first start with no saved programs, later starts, and the ride, old and new in turn. One first start after the update builds every program again, since the texts are others.
 - [ ] The first start still builds shaders for seconds there: the same program costs the chip's compiler the same. Shorter means a smaller program: what `land` needs only in rare views in a program of its own.
 - [ ] Names of our own are 11,000 of the 38,500 bytes: short ones would give about 7,500 more. The next reserve, if 27,000 free bytes are used up one day.
+
+## Cairnlight: crates, lights, crops and bundles are things of the land (2027-01-01, `feat/ll-stores`)
+What the player gets, how it is kept safe, costs and older programs: `docs/planning/plan_LONG_LAND.md`, 6.5b; the code: `console/carts/cairnlight/long_stores.ember`, whose head explains the way of an entry.
+- [x] As many crates, lit things, seedlings and bundles in the Long Land as one likes (kinds 30 to 33); the islands keep their lists. Seeds can be sown in the Long Land.
+- [x] The nineteen things of the satchel are 128 to 146; 48 to 66 are free for the belts of wave 5. The game's block keeps the old numbers, by one exchange both ways (`sv_id`).
+- [x] `vox_block` and `vox_icon` take 128 to 255 for a picture alone; `thing_near` passes things of other kinds; the regions of a cart that saves by itself are written with its saves, not between them.
+- [x] Nothing is lost or doubled: random play with kills where a region is stored and the block is not yet, every item counted (`console/tests/cairnlight_stores_test.cjs`, in the web gate, six controls and more).
+- [x] Old worlds of every version are carried over once; the game with the list of worlds shows a new world and never plays it, the game from before the list plays HOME on and nothing is lost when the new one comes back.
+- [ ] On the handheld: a tick in the base (old, new, with an empty floor), a save, a base that falls asleep and wakes, the start. The folder is ready: `romi_work/stores/bench`, one part a visit.
+- [ ] 64 things on 16 x 16 blocks of ground is the console's limit, all kinds together. A store three crates high and as wide as a piece reaches it (the game says so, and a few steps on it goes). If it is met in play: 128 a piece is a new format of the region file (`kThingsPiece`, `console_vox_region.cpp`), and a lamp could do without a thing.
+- [ ] The text of the game is TEXT_NOW of 1,048,576 bytes, 600 under the 900 KB at which the plan wants a decision (`cairnlight_folk_test` holds it). The next package needs that decision first. The cheapest 65,000 bytes: the bundler leaves out the indentation, as it leaves out the comments.
+- [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.

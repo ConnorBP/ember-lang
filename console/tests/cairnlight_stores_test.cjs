@@ -30,7 +30,7 @@ const want = (n) => ONLY.length === 0 || ONLY.includes(n);
 const turn = () => new Promise((r) => setImmediate(r));
 const CART = L.cartSource(REPO);
 const K = {};
-for (const m of CART.matchAll(/^const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/gm)) K[m[1]] = +m[2];
+for (const m of CART.matchAll(/\bconst ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/g)) K[m[1]] = +m[2];
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 70) + '" occurs ' + n + ' times'); return src.replace(from, to); };
 const BTN = { A: 4, B: 5, START: 6, SELECT: 7, X: 8, Y: 9 };
 const bit = (b) => 1 << b;
@@ -109,7 +109,7 @@ class Mem {
   constructor() { this.m = new Map(); this.slow = () => 0; this.gen = 0; }
   async wait() { const g = this.gen; for (let i = this.slow(); i >= 0; i--) await turn(); return g === this.gen; }
   async get(k) { await turn(); return { ok: true, v: this.m.has(k) ? this.m.get(k) : undefined }; }
-  async put(k, v) { if (await this.wait()) { this.m.set(k, v); if (this.landed) this.landed(); } return 0; }
+  async put(k, v) { if (this.full && /reg:/.test(k)) return 2; if (await this.wait()) { this.m.set(k, v); if (this.landed) this.landed(); } return 0; }
   async keys(p) { await turn(); return [...this.m.keys()].filter((k) => k.startsWith(p)); }
   async del(k) { if (await this.wait()) this.m.delete(k); return true; }
 }
@@ -311,9 +311,18 @@ async function fullSection() {
   check(same(before, after, ids), 'a bundle in a full piece: nothing is lost (' + show(before, ids) + ' | ' + show(after, ids) + ')');
   // one step into the next piece it goes
   await floor(s, px + 16, pz, 16, 16); await give(s, 0, K.B_CRATE, 3); const q = await put(s, K.B_CRATE, px + 17, pz + 2); check(q.ok, 'a step farther, in the next piece, the crate stands');
+  g.host.drv.unbind();
+  // the files of the land cannot be stored any more (the card is full), the game's block still can: what one puts into crates stays in the block, and when no hand is free a crate will not open, rather than forget one
+  const sick = async (src) => {
+    const q = await fresh(src), t = q.s; await give(t, 0, K.B_CRATE, 40); for (let i = 0; i < 30; i++) await put(t, K.B_CRATE, q.bx - 11 + (i % 20), q.bz - 11 + Math.floor(i / 20) * 2); for (let i = 1; i < 24; i++) await give(t, i, K.I_RESIN, 50); await settle(t);
+    q.host.be.full = true; await cmd(t, 16, q.bx, 20, q.bz, K.B_SLATE); let opened = 0, msg = 0;
+    for (let i = 0; i < 30; i++) { const e = await cmd(t, 601, q.bx - 11 + (i % 20), FLOOR + 1, q.bz - 11 + Math.floor(i / 20) * 2); if (e[0] >= 0) { opened++; await cmd(t, 602, 1 + i % 23, 1); await cmd(t, 603); } else msg = (await cmd(t, 608))[7]; if (i % 3 === 2) { await cmd(t, 17); await run(t, 200, 0); } if (i < 22) await give(t, 1 + i % 23, 0, 0); }
+    await cmd(t, 17); await run(t, 300, 0); const had = (await countHere(t))[K.I_RESIN]; await kill(t, q.host); q.host.be.full = false; const u = await boot(q.host, src); await toPlay(u); const now = (await countHere(u))[K.I_RESIN] || 0; q.host.drv.unbind(); return { opened, msg, had, now };
+  };
+  const k1 = await sick(CART); check(k1.opened >= 22 && k1.opened < 30 && k1.msg === K.M_ST_WAIT && k1.now === k1.had, 'a card that takes no more land: ' + k1.opened + ' crates can be used, then it says so; after a battery that dies everything is there (' + JSON.stringify(k1) + ')');
+  const k2 = await sick(mutate(CART, 'pass < (sick ? 1 : 3)', 'pass < 3')); control(k2.now < k2.had, 'entries that go before their time although the land is not stored (' + JSON.stringify(k2) + ')');
   const bad = await (async () => { const g2 = await fresh(mutate(CART, 'id == B_CRATE && !st_crate_new(x, y, z)', 'id == B_CRATE && !st_crate_new(x, y, z) && false')); const x = g2.bx >> 4 << 4, z = g2.bz >> 4 << 4; await floor(g2.s, x, z, 16, 16); await go(g2.s, x + 8, FLOOR + 1, z + 8); for (let i = 0; i < 64; i++) await cmd(g2.s, 615, 200, x + (i % 16), 5, z + (i >> 4), 0); await give(g2.s, 0, K.B_CRATE, 3); const w = await put(g2.s, K.B_CRATE, x + 2, z + 2); g2.host.drv.unbind(); return w; })();
   control(bad.ok, 'a crate that is set although the land holds no more');
-  g.host.drv.unbind();
 }
 
 // ================================================================ thousands of actions, kills, and the books
