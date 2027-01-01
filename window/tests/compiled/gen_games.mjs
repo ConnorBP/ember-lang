@@ -333,26 +333,33 @@ export function randomGame(seed, how = {}) {
   for (let i = many(2, 6); i > 0; i--) { const t = anyType(3); if (t !== 'i64') global(t); }
   for (let i = many(1, 3); i > 0; i--) { let t = anyType(2); if (typeof t !== 'string' && t.k === 'cases') t = 'i32'; global({ k: 'list', of: t }); if (chance(0.3)) global({ k: 'list', of: t }); }
   for (let i = many(1, 3); i > 0; i--) { let t = chance(0.3) ? 'string' : anyType(2); if (typeof t !== 'string' && t.k === 'cases') t = 'u16'; const key = chance(0.35) ? 'string' : chance(0.2) ? pick(enums) : chance(0.1) ? 'bool' : pick(INT); global({ k: 'map', key, val: t }); if (chance(0.3)) global({ k: 'map', key, val: t }); }
+  for (let i = 0, n = rnd(3); i < n; i++) {
+    const l = pickRoot('list') || { t: { k: 'list', of: 'i64' } }, m = pickRoot('map') || { t: { k: 'map', key: 'i64', val: 'i64' } }, many_ = chance(0.5), name = `hold${i}`;
+    out.push(`struct H${i} { n: i32; l: ${T(l.t)}; m: ${T(m.t)}; }`, `global ${name}: H${i}${many_ ? '[3]' : ''};`);
+    for (const at of many_ ? ['[0]', '[2]'] : ['']) roots.push({ path: `${name}${at}.l`, t: l.t, mut: true }, { path: `${name}${at}.m`, t: m.t, mut: true }, { path: `${name}${at}.n`, t: 'i32', mut: true });
+  }
   out.push('fn word(n: i64) -> u8[] { let i = (n & 7) * 3; return letters[i..i + (n & 15)]; }', 'fn mix(a: u64, t: u8[]) -> u64 { let mut x = a; for (c in t) { x = (x ^ (c as u64)) * (0x100000001b3 as u64); } return x; }',
     'fn note(n: i64) { sum = sum * 3 + n; }', 'fn put(t: u8[]) { for (c in t) { if (len(buf) < cap(buf)) { push(buf, c); } } }');
   for (let i = 0, n = many(2, 6); i < n; i++) {
     const recursive = chance(0.3), name = `f${i}`, params = Array.from({ length: rnd(4) }, (_, j) => { const k = rnd(12); return { name: `a${j}`, t: k < 2 ? { k: 'view', of: chance(0.6) ? 'u8' : pick(SCALAR), least: 1 } : k < 3 && structs.length ? pick(structs) : k < 4 && cases.length ? pick(cases) : noFew(anyType(1, true)) }; });
     if (recursive) params.unshift({ name: 'n', t: 'i64' });
+    const held = chance(0.4) ? pickRoot(pick(['list', 'map'])) : null, known = roots.length;
+    if (held) { params.push({ name: 'held', t: held.t }); roots.push({ path: 'held', t: held.t, mut: true }); }
     let ret = chance(0.2) ? 'void' : chance(0.3) ? anyType(2) : pick(SCALAR);
     if (typeof ret !== 'string' && ret.k === 'few') ret = 'i64';
-    env = params.map((p) => ({ path: p.name, t: p.t, mut: false }));
+    env = params.filter((p) => p.t.k !== 'list' && p.t.k !== 'map').map((p) => ({ path: p.name, t: p.t, mut: false }));
     out.push(`fn ${name}(${params.map((p) => `${p.name}: ${T(p.t)}`).join(', ')})${ret === 'void' ? '' : ` -> ${T(ret)}`} {`);
     const f = { name, params, ret, recursive, shut: true }; needs = ''; only = name;
     indent = 1;
     if (recursive) stmt(() => `if (n <= 0) { ${ret === 'void' ? 'return;' : `return ${plainValue(ret)};`} }`);
     indent = 0; block(many(1, 4), ret); indent = 1;
     if (recursive) {
-      const again = () => `${name}(n - 1${params.slice(1).map((p) => `, ${p.t.k === 'view' ? p.name : expr(p.t, 1)}`).join('')})`;
+      const again = () => `${name}(n - 1${params.slice(1).map((p) => `, ${p.t.k === 'view' || p.t.k === 'list' || p.t.k === 'map' ? p.name : expr(p.t, 1)}`).join('')})`;
       if (ret === 'void') stmt(() => `${again()};`); else { const v = fresh('r'); stmt(() => `let ${v}: ${T(ret)} = ${again()};`); env.push({ path: v, t: ret, mut: false }); }
     }
     if (ret !== 'void') stmt(() => `return ${expr(ret, 2)};`);
     indent = 0; out.push('}'); env = []; f.step = needs !== '';
-    funcs.push(f);
+    funcs.push(f); roots.length = known;
   }
   function plainValue(t) { if (typeof t === 'string') return zero(t); const p = roots.filter((r) => same(r.t, t)); return p.length ? pick(p).path : whole(t, 0); }
   // functions that write into the texts they are given, inside whatever, and small ones that only hand literals down to them
@@ -367,10 +374,12 @@ export function randomGame(seed, how = {}) {
   }
   for (let i = 0; i < 2; i++) { const w = () => pick(scribbles)(); out.push(`fn small${i}() { ${w()} for (i in 0..${many(1, 3)}) { ${w()} } }`); funcs.push({ name: `small${i}`, params: [], ret: 'void', shut: false }); }
   // function values
-  for (const f of funcs) if (f.ret !== 'void' && !f.params.some((p) => p.t.k === 'view' && p.t.of !== 'u8') && chance(0.5)) { out.push(`global hand_${f.name}: ${T(sig(f))} = &${f.name};`); f.handle = `hand_${f.name}`; }
+  for (const f of funcs) if (f.ret !== 'void' && !f.params.some((p) => p.t.k === 'list' || p.t.k === 'map' || (p.t.k === 'view' && p.t.of !== 'u8')) && chance(0.5)) { out.push(`global hand_${f.name}: ${T(sig(f))} = &${f.name};`); f.handle = `hand_${f.name}`; }
   const body = (n, kind) => { env = []; indent = 0; loops = 0; block(n, 'void'); };
   only = '@'; out.push('@entry fn setup() {', '  sprite("0123\\n4567", 1);'); body(many(1, 5)); out.push('}'); only = '';
-  out.push('@on_step fn tick() {', '  if (len(buf) > 30) { clear(buf); }'); out.push('  small0(); small1();'); body(many(4, how.size || 14)); out.push('  result(15, sum % 1000000007);', '}');
+  out.push('@on_step fn tick() {', '  if (len(buf) > 30) { clear(buf); }'); out.push('  small0(); small1();');
+  const outside = roots.length; for (const k of ['list', 'map']) { const x = chance(0.5) && pickRoot(k); if (x) { const n = fresh('mine'); out.push(`  let mut ${n}: ${T(x.t)};`); roots.push({ path: n, t: x.t, mut: true }); } }
+  body(many(4, how.size || 14)); out.push('  result(15, sum % 1000000007);', '}'); roots.length = outside;
   drawing = true; only = '@'; out.push('@on_draw fn paint() {', '  cls(1);'); body(many(2, 7)); out.push('}');
   const records = Array.from({ length: how.steps || 16 }, () => (chance(0.3) ? {} : { keys: KEY_CODES.filter(() => chance(0.3)), mouseX: rnd(400) - 200, mouseY: rnd(300) - 150, buttons: rnd(32), wheel: rnd(5) - 2, mouseIn: chance(0.5), focused: chance(0.7) }));
   return { source: out.join('\n').replace(/\bmutable\b/g, '') + '\n', records };
