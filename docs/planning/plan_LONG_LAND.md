@@ -525,6 +525,8 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 
 **Measured with waves one and two and the textures at a distance joined (2026-12-28): 55,355 bytes and 2,659 steps.** The text has no `#line` lines any more (about 5,500 bytes, the table still counts them). With glass and running water joined, too (the same day): **58,236 bytes and 3,950 steps**; the driver no longer gets the notes that explain the text (4,900 bytes), so mist and mirror (+ 3,200) come to about 61,500. If a package would pass 63,000, the writer first learns to leave out functions nobody calls: 14,000 to 20,000 bytes a program [D]. `sea` has 27,000 bytes of room.
 
+**Since 2027-01-01 (`feat/ll-shader-room`) the writer does that, and leaves out spaces, brackets and digits that change nothing:** the longest text of `land` has 38,500 of 65,536 bytes (65,036 before) and is the same program to the driver (`plan_GPU_SHADERS.md` 10.15). Text is no longer what stops a package; the steps (4,585 of 20,000) and the milliseconds of a picture are.
+
 ### 6.5 The save
 
 | | |

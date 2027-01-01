@@ -142,7 +142,7 @@ The first water was the product of two sines: equal ovals on a lattice. Now it i
 | light worked out once a block face | not possible today | a grid's shader may not read the block world. The four light reads cost about 1.3 ms, so that is the most it could save, and the light inside a face would be flat again |
 | the haze's hue by the screen's dither | | dots of another colour that crawl when one walks |
 | the hue under water block by block | | sand and "stone" side by side near the eye: it looked like two kinds of block |
-| leaving out the functions nobody calls (14 to 20 KB of a program's text) | saves 0.05 to 0.2 s of building | worth doing in the writer one day for the 64 KB limit, not for time |
+| leaving out the functions nobody calls (14 to 20 KB of a program's text) | saves 0.05 to 0.2 s of building | worth doing in the writer one day for the 64 KB limit, not for time (done 2027-01-01, `plan_GPU_SHADERS.md` 10.15) |
 
 ## 6. Traps
 

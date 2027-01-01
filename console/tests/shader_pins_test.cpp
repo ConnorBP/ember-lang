@@ -1,6 +1,7 @@
 // shader_pins_test --repo ROOT [--update]: the generated GLSL of every shader in the repository's carts and examples is pinned
-// (plan_GPU_SHADERS 10, rule 1): the text may only change with a measurement that shows the new text faster. The block world's
-// shader sits at a register limit of the Mali-G31, so even a renamed temporary counts.
+// (plan_GPU_SHADERS 10, rule 1): the text may only change with a measurement that shows the new text faster, or with the proof that a driver gets the same
+// program (10.15: tools/gpu_proof/same_program.cjs over two folders written with --out). The block world's shader sits at a register limit of the Mali-G31,
+// so even one more number that is alive at once counts.
 // console/tests/shader_pins.txt lines: "<file> <k> <length> <fnv1a64 hex>" or "<file> refused". --update writes the file.
 // Prints "shader_pins_test: PASS" on success.
 #include <dirent.h>
