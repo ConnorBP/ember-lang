@@ -608,7 +608,7 @@ float f_pow(float b, float e) {
         const float ie = f_floor(e);
         if (ie != e) return 0.0f;
         const float r = f_exp(e * f_log(-b));
-        return (int32_t(ie) & 1) ? -r : r;
+        return (ie > -16777216.0f && ie < 16777216.0f && (int32_t(ie) & 1)) ? -r : r;   // from 2^24 on every float is even, and past 2^31 a cast is the processor's choice
     }
     return f_exp(e * f_log(b));
 }
@@ -644,7 +644,7 @@ extern "C" {
 float n_px_x() { return g_px_x; }
 float n_px_y() { return g_px_y; }
 float n_dither(float x, float y) {
-    const float fx = x < -1e9f ? -1e9f : (x > 1e9f ? 1e9f : x), fy = y < -1e9f ? -1e9f : (y > 1e9f ? 1e9f : y);
+    const float fx = !(x > -1e9f) ? -1e9f : (x > 1e9f ? 1e9f : x), fy = !(y > -1e9f) ? -1e9f : (y > 1e9f ? 1e9f : y);   // (a NaN too: its cast is another number on every processor)
     return (float(dither_value(int64_t(fx), int64_t(fy))) + 0.5f) / 64.0f;
 }
 // whole-number noise and hashes (plan 10.4): console_noise.hpp, the twin of the GLSL prelude
