@@ -4229,3 +4229,13 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 - **Next:** cords, plates, pulls, the lift and the bells, for which 53 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
+
+## Cairnlight: Water That Lives (2027-01-01)
+The owner loved the new water and wished for more life in it (`feat/ll-water`). Rivers drift along their bed, rings spread where something happens, a rowed boat draws its wake.
+- **A river needs a rule, not a slope.** All water of the Long Land stands at one height, so nothing in the land says which way a river runs. Any order of the marches will do, as long as it is one order for all: then no meeting of rivers swallows or makes water. The fire farther east on the left gives one that can be said in a sentence and even helps: rivers run south.
+- **Lesson about flowing patterns:** pushing a pattern along a bending way tears it. Looking upstream for a few seconds, beginning anew, and letting two such looks take over from each other does not, and where the run is 0 it is the still water to the pixel. The seam at a river's mouth was not repaired, it cannot arise.
+- **Lesson about the size of the text:** the first version did the same with 12,600 bytes; 6,000 were allowed. Asking the rule of the land for its own border instead of working it out again made it a third as long and ten times as exact (from 86 to 99.7 of 100 steps on water).
+- **Lesson about rings:** a list with a bit for every square they reach was quicker to draw and twice as long to write. Eight rings and one comparison each are enough.
+- **Next:** drops in the air and mist over the water, with the weather.
+
+Open points: `TODO.md`, "Cairnlight: water that lives".

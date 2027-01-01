@@ -486,6 +486,21 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 - **The far map's third and fourth byte:** how much of the sun reaches a far cell (0 to 255), and a lamp standing there. A village at night 300 blocks away is a handful of sparks, and a reason to walk there.
 - **Weather:** mist thickens the haze first and turns its hue only from the third of seven steps (else brown earth goes olive); the shadows of drifting clouds; light in the air (2.5), its strength by "how little sky does the eye's cell see" and by the first and last hour.
 
+### 5.9 Water that lives (as built, `ll-water`, 2027-01-01)
+
+**What the player gets.** A river drifts along its bed, a block a second, with bits of foam on it, round every bend; a lake, a pond and the sea keep their waves, and where a river opens into a lake nobody sees where the one begins. Rings spread where somebody comes into the water or wades in it, where a heap or a block of sand falls in, where the blades of the oars dip, and all over the water while sleet falls. The boat one rows draws two arms of short waves from its bow and stirred water behind its stern; they bend when it turns. A boat in which nobody rows goes with the river, 0.4 blocks a second. The game's half is `long_drift.ember`, the shader's `gpu_water.ember`; their heads first.
+
+- **Which way a river runs.** A river lies on the border of two marches, and all water has one level: the land gives no downhill. The rule is now: **the march whose fire stands farther east is on the river's left.** So rivers run from the cold north to the hot south on the whole, and because that puts all marches in one order there is no meeting of rivers at which all of them end or all of them begin. The way is that of the border, bent as the rule of the land bends it (`ll_two_cell`): followed from the middle of a river, 99.7 in 100 steps of 300 blocks lie on water. It hangs on the seed and the place alone, so it is the same for everybody. Nothing of the land was changed: no pin moved.
+- **How a pixel knows it.** The run is worked out at places 8 blocks apart, 16 x 16 of them round the player, a byte each (`gl_wat`); the shader goes between four of them. Every place has its cell for ever, so nothing moves in the picture when the player does, and the run fades from 32 to 48 blocks before the eye, where no ripple is seen any more.
+- **How water drifts along a bend without being torn.** A pattern that is pushed along a changing direction is stretched without end. So each pixel looks upstream, farther and farther, for four seconds, and then begins anew somewhere else; two such looks, half a turn apart, take over from each other, each gone in the moment it begins anew. Where the run is 0 both are the still water's picture, to the pixel: that is why there is no seam at a lake.
+- **Rings** are eight entries of four bytes in the same array: where, when it began, how wide it gets. The game looks at six of the console's 48 bodies a tick (you, creatures, Wicks, heaps, falling sand) and asks only: is it in the water, was it before, has it moved. Sleet's rings are not entries: two nets of cells, askew to each other and to the land, a drop somewhere in each, somewhere else each time. They come with the word SLEET and not for somebody under a roof.
+- **The wake** is four numbers: how strong, the heading (two) and how the boat's way bends.
+- **Brooks** (`B_RUN`) keep their streaks. The foam bits of a river have the same colour, so a ditch that leaves a river goes on from it.
+- **Without a graphics chip** the picture of the processor shows water as it always did. The boat drifts all the same: the game never asks the picture. PLAIN light has no drift in the picture, rings and wake only.
+- **Costs.** Text 948,571 to 954,480 bytes (+ 5,909; 6,000 were allowed). Units a tick in the base with belts 124,810 to 128,600 in the middle, 174,079 to 177,168 at most; rowing down a river 102,435 to 106,318 and 129,633 to 146,985. SHADER_NUMBERS On the handheld: BENCH_NUMBERS
+- **Tests:** `cairnlight_water_life_test.cjs` (eight sections, each with a control), a river with random runs in `cairnlight_water_seam_test.cjs`, three river views in `shader_gl_test` (chip against processor, and the same water with nothing living on it as the control).
+- **Left out:** heaps do not drift (they sink, as before); a boat nobody sits in stays where it is; drops in the air belong to the weather package; the near bank is still not mirrored.
+
 ---
 
 ## 6. Budgets
@@ -669,6 +684,7 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 4 | `ll-stores` (built 2027-01-01) | crates, lamps, crops, bundles as things; the satchel's numbers move; `vox_icon` by number; regions written only with the block | `long_stores`, `use`, `things`, `survive`, `year`, `save` | 7 |
 | 4 | `ll-fast` | send only what changed (the far map's part is in wave 2) | the planner and the hosts' upload | 6 |
 | 5 | `ll-belts` (built 2027-01-01) | belts, spouts, the speed of a sliding picture | `long_belts`, `long_stores` | 7 |
+| 5 | `ll-water` (built 2027-01-01) | rivers that drift, rings, the wake (5.9) | `long_drift`, `gpu_water` | 6 |
 | 5 | `ll-cords` | cords, plates, pulls, bells, lift, dusk eye | `long_cords` | 7 |
 | 5 | `ll-air` | mist, cloud shadows, light in the air | the picture | 8 |
 | 5 | `ll-voices` | sounds, tunes and creatures of each land | `audio`, `creatures`, `long_voices` | 7 |

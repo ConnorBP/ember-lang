@@ -374,4 +374,15 @@ async function openModule(modPath) {
 function peekBytes(M, fn, n) { const p = M[fn](); return M.HEAPU8.slice(p, p + n); }
 function cartSource(repo) { return fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight.ember'), 'utf8'); }
 
-module.exports = { peekBytes, helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
+// the waves of the water alone (gpu_water.ember, from `struct Wave` to water_waves) for a small cart that draws them, with what the game tells them beside the wind and the swell: no river, no ring, no sleet, no boat
+// (a test that wants one sets gl_rv and gl_wat, gl_rg, gl_rain or gl_bw); gl_noise and gl_spot are the game's.
+// plain: rings, sleet and wake are taken out, for a shader that asks for the waves many times a pixel
+function waterWaves(src, plain) {
+  const i = src.indexOf('struct Wave {'), j = src.indexOf('\n}\n', src.indexOf('fn water_waves('));
+  let w = src.slice(i, j + 3); if (plain) { const a = w.indexOf('    if (frame() < gl_rg'), b = w.indexOf('    let ws = d.x'); if (a < 0 || b < a) throw new Error('the rings are not where they were'); w = w.slice(0, a) + w.slice(b); }
+  const fn = (n) => { const a = src.indexOf('fn ' + n + '('), e = src.indexOf('\n', a); return a < 0 ? '' : src.slice(a, src[e - 1] === '}' ? e + 1 : src.indexOf('\n}\n', a) + 3); };
+  return 'global gl_light: i64 = 0; global gl_wat: u8[288]; global gl_rv: i64 = 0; global gl_rg: i64 = 0; global gl_rain: f32 = 0.0; global gl_bw: f32 = 0.0; global gl_bs: f32 = 0.0; global gl_bc: f32 = 1.0; global gl_bb: f32 = 0.0;\n'
+    + fn('gl_noise') + fn('gl_spot') + w;
+}
+
+module.exports = { waterWaves, peekBytes, helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
