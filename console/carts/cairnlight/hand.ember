@@ -276,7 +276,7 @@ fn draw_hand() {
 // what the button does with this thing, drawn at the cursor in the colour set; returns the x after it, or -1 when nothing is to be said
 fn lab_use(id: i64) -> i64 {
     if (placeable(id)) { hint_place(); return text(" PLACE"); }
-    if (g_world == 1 && (id == I_SEED_A || id == I_SEED_C || id == I_SEED_K)) { hint_place(); return text(" SOW"); }
+    if ((g_world == 1 || g_world == 3) && (id == I_SEED_A || id == I_SEED_C || id == I_SEED_K)) { hint_place(); return text(" SOW"); }
     if (is_food(id) || id == I_KALE) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" EAT"); }
     if (id == I_WHET || id == I_BUCKET) { if (g_stk == 0) { return 0 - 5000; } text(kb() ? "C" : "X"); return text(" USE"); }
     return 0 - 5000;

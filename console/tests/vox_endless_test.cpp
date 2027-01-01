@@ -1770,6 +1770,7 @@ void things_review_tests(bool measure) {
   vox::reg_test_knob(0, 0);
   // ---- the work of the calls is charged: a full window of things (16,384), the calls a hostile cart would repeat
   {
+    int64_t g_near_u = 0;
     Land L;
     new_window(31, 264, 264);
     vox::reg_attach(false);
@@ -1790,12 +1791,23 @@ void things_review_tests(bool measure) {
     ok(made == 8192, "review: the region is full of things (" + std::to_string(made) + ")");
     const int64_t all = vox::things_awake();
     const int64_t u_all = run("thing_near, everything", 20, [&](int64_t* u) { vox::thing_near(264, 264, 1 << 20, 0, u); });
-    const int64_t u_none = run("thing_near, a kind that is not", 20, [&](int64_t* u) { vox::thing_near(264, 264, 1 << 20, 200, u); });
+    const int64_t u_none = run("thing_near, a kind that is not", 2000, [&](int64_t* u) { vox::thing_near(264, 264, 1 << 20, 200, u); });
+    vox::thing_near(8 * 16 + 8, 8 * 16 + 8, 400, 0, &g_near_u);
+    const int64_t other_id = vox::thing_nth(0, &g_near_u);          // one of the 8,192 is made one of a kind: a look for its kind passes the others
+    const int64_t ox = vox::thing_get(other_id, 1, &g_near_u), oy = vox::thing_get(other_id, 2, &g_near_u), oz = vox::thing_get(other_id, 3, &g_near_u);
+    vox::thing_del(other_id, &g_near_u);
+    const int64_t lone = vox::thing_put(77, ox, oy, oz, 5, 6, 7, 8, &g_near_u);
+    const int64_t u_one = run("thing_near, one among all the others", 200, [&](int64_t* u) { vox::thing_near(264, 264, 1 << 20, 77, u); });
+    ok(lone > 0 && vox::thing_near(264, 264, 1 << 20, 77, &g_near_u) == 1 && vox::thing_nth(0, &g_near_u) == lone, "review: one thing of its kind among 8,191 others is found");
+    vox::thing_del(lone, &g_near_u);
+    ok(vox::thing_near(264, 264, 1 << 20, 77, &g_near_u) == 0 && vox::thing_near(264, 264, 1 << 20, 0, &g_near_u) == 1024, "review: and when it is gone none is; the others are still listed");
+    t_put(1, ox, oy, oz, 0, 0, 0, 99);
     const int64_t u_far = run("thing_near, nothing in reach", 2000, [&](int64_t* u) { vox::thing_near(100000, 100000, 3, 0, u); });
     const int64_t u_small = run("thing_near, one piece", 2000, [&](int64_t* u) { vox::thing_near(8 * 16 + 8, 8 * 16 + 8, 4, 0, u); });
     const int64_t u_put = run("thing_put, full piece, refused", 2000, [&](int64_t* u) { vox::thing_put(9, 8 * 16 + 8, 30, 8 * 16 + 8, 0, 0, 0, 0, u); });
     const int64_t u_get = run("thing_get", 20000, [&](int64_t* u) { static int64_t i = 0; vox::thing_get(1 + (i++ * 7919) % all, 4, u); });
-    ok(u_all >= all * 8 && u_none >= all * 8, "review: thing_near is charged for every thing it looks at (" + std::to_string(u_all) + " and " + std::to_string(u_none) + " units for " + std::to_string(all) + " things)");
+    ok(u_all >= all * 8, "review: thing_near is charged for every thing it looks at (" + std::to_string(u_all) + " units for " + std::to_string(all) + " things)");
+    ok(u_none <= 8 && u_one >= all / 8 && u_one <= all / 2, "review: a kind that nobody has is answered at once (" + std::to_string(u_none) + " units), one thing among " + std::to_string(all - 1) + " others costs the passing of them (" + std::to_string(u_one) + ")");
     ok(u_far >= 16 && u_far <= 600, "review: thing_near with nothing in reach is charged for the pieces it passes, and no more (" + std::to_string(u_far) + ")");
     ok(u_small <= 2500, "review: thing_near round the player stays cheap (" + std::to_string(u_small) + " units)");
     ok(u_put >= 64 * 4, "review: a put into a full piece is charged for the 64 things it compares (" + std::to_string(u_put) + ")");

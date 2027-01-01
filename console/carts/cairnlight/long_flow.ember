@@ -105,7 +105,7 @@ fn fl_tick() {
         if (now == B_CLINKER) { fl_clinker += 1; let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
         else if (now == B_SRUN) { fl_burns(x, y, z); fl_crackle(x, y, z); }
         else if (now == B_RUN) { fl_wets(x, y, z); }
-        if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } }
+        if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } st_washed(was, x, y, z, now == B_RUN); }
     }
     let fx: i64 = g_px >> 8; let fz: i64 = g_pz >> 8;      // slag underfoot: an ember a second, and it throws you back
     if (is_slag(vox_get(fx, (g_py + 40) >> 8, fz)) || is_slag(vox_get(fx, (g_py - 20) >> 8, fz))) { if (fl_burn_t <= 0) { fl_burn_t = 60; let still: bool = g_vx == 0 && g_vz == 0; hit_player(1, still ? fx * 256 + 128 : g_px + g_vx, still ? fz * 256 + 128 : g_pz + g_vz, 300); } }
@@ -118,13 +118,8 @@ const FL_TAG: i64 = 0x574f4c46;      // "FLOW": the section of the save (one wor
 fn fl_save(a: u8[], at: i64) -> i64 { put32(a, at, FL_TAG); put32(a, at + 1, 1); put32(a, at + 2, fl_bucket == B_WATER || fl_bucket == B_SLAG ? fl_bucket : 0); return at + 3; }
 fn fl_load_save(a: u8[], at: i64, end: i64) {
     fl_bucket = 0;
-    let mut p: i64 = at;
-    while (p + 2 <= end) {
-        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
-        if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == FL_TAG && len >= 1) { let w: i64 = get32(a, p + 2); if (w == B_WATER || w == B_SLAG) { fl_bucket = w; } }
-        p += 2 + len;
-    }
+    let p: i64 = sec_find(a, at, end, FL_TAG); let len: i64 = sec_len(a, p);
+    if (len >= 1) { let w: i64 = get32(a, p + 2); if (w == B_WATER || w == B_SLAG) { fl_bucket = w; } }
 }
 // what the bucket is called and what it does, at the hand and in the satchel
 fn fl_bucket_name() -> i64 { return g_world == 3 && fl_bucket == B_WATER ? text("BUCKET OF WATER") : (g_world == 3 && fl_bucket == B_SLAG ? text("BUCKET OF SLAG") : text("BUCKET")); }

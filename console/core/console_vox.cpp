@@ -612,7 +612,15 @@ bool set_texture(int64_t t, const uint8_t* art) {
 
 bool set_block(int64_t id, int64_t side, int64_t top, int64_t flags, int64_t* units) {
     *units = 1;
-    if (id < 1 || id >= kBlocks || side < 0 || side >= kTextures || top < 0 || top >= kTextures) return false;
+    if (id < 1 || id >= kPics || side < 0 || side >= kTextures || top < 0 || top >= kTextures) return false;
+    if (id >= kBlocks) {   // a picture alone: no block of the world, so no light, no shadow, no look of the shaders hangs on it
+        Block& p = g.pic[id - kBlocks];
+        p.side = uint8_t(side);
+        p.top = uint8_t(top);
+        p.flags = uint16_t(flags & kFlagMask);
+        p.set = true;
+        return true;
+    }
     Block& b = g.blk[id];
     const bool was_liquid = b.set && (b.flags & kFlagLiquid) != 0;
     b.side = uint8_t(side);
@@ -1288,8 +1296,8 @@ int64_t draw_sprite(const Sprite& s, int64_t w, int64_t h, int64_t flags, const 
 
 // ------------------------------------------------------------------ icons
 int icon_pixel(int64_t id, int x, int y, bool big) {
-    if (id < 1 || id >= kBlocks) return -1;
-    const Block& B = g.blk[id];
+    if (id < 1 || id >= kPics) return -1;
+    const Block& B = id < kBlocks ? g.blk[id] : g.pic[id - kBlocks];
     if (!B.set) return -1;
     if (big) { x >>= 1; y >>= 1; }
     if (x < 0 || x > 7 || y < 0 || y > 7) return -1;

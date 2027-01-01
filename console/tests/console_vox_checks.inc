@@ -3,6 +3,7 @@
 // Included by console_headless_test.cpp after its harness, so it runs natively on the interpreter and the JIT, under node
 // on wasm and wasm2js, and under QEMU. The `--write-vox-golden` flag writes console/tests/vox_golden.txt.
 #include "../core/console_vox.hpp"
+#include "../core/console_vox_gpu.hpp"
 #include "console_vox_ref.hpp"
 
 namespace vx = ember::console::vox;
@@ -854,7 +855,7 @@ static void sec_bad_args() {
         "if (g_n == 3) { vox_box(0, 5, 199, 0 - 1); vox_box(0, 5, 1, 170); vox_box(0 - 5, 5, 1, 0 - 1); vox_box(0, 0 - 4, 1, 0 - 1); }\n"
         "if (g_n == 4) { vox_ball(0, 8, 199, 0 - 1); vox_ball(0 - 1, 8, 1, 0 - 1); vox_ball(0, 8, 1, 170); }\n"
         "if (g_n == 5) { vox_tex(\"1111\", 0); vox_tex(\"1\", 160); vox_tex(\"1\", 0 - 1); }\n"
-        "if (g_n == 6) { vox_block(0, 1, 1, 0); vox_block(128, 1, 1, 0); vox_block(1, 160, 1, 0); vox_block(1, 1, 0 - 1, 0); }\n"
+        "if (g_n == 6) { vox_block(0, 1, 1, 0); vox_block(256, 1, 1, 0); vox_block(1, 160, 1, 0); vox_block(1, 1, 0 - 1, 0); }\n"
         "if (g_n == 7) { vox_mark(0 - 7, 1, 1); vox_mark(1 << 30, 1, 1); }\n"
         "if (g_n == 8) { vox_spr(500, 100, 100, 0); vox_spr(0 - 1, 100, 100, 0); vox_spr(64 + 160, 1, 1, 0); }\n"
         "if (g_n == 9) { vox_icon(0, 1, 1, 0); vox_icon(64, 1, 1, 0); vox_icon(63, 1, 1, 0); }\n"
@@ -876,6 +877,39 @@ static void sec_bad_args() {
     const int before = count_lines(std::string(ec_log_ptr(), size_t(ec_log_len())));
     for (int t = 0; t < 12; ++t) ec_tick(0);
     check(count_lines(std::string(ec_log_ptr(), size_t(ec_log_len()))) == before, "vox: the first misuse of each native logs one line and later ones are silent");
+}
+
+// ---- the numbers 128 to 255: a picture alone ----
+static void sec_pictures() {
+    vx::reset();
+    Api a;
+    looks();
+    a.world(32, 32, 32);
+    vx::relight(&a.u);
+    a.set(3, 3, 3, 1);
+    std::vector<int> before;
+    for (int id = 0; id < 128; ++id) for (int i = 0; i < 64; ++i) before.push_back(vx::icon_pixel(id, i & 7, i >> 3, false));
+    const uint32_t looks0 = vx::look_version();
+    const int64_t here = vx::get(3, 3, 3);
+    bool made = true, same = true;
+    for (int id = 128; id < 256; ++id) made = made && vx::set_block(id, id % 39, (id * 7) % 39, id % 3 == 0 ? vx::kFlagHoles : (id % 3 == 1 ? vx::kFlagGlow : vx::kFlagLiquid | (9 << vx::kFlagEmitShift)), &a.u);
+    check(made, "vox: vox_block takes the numbers 128 to 255");
+    size_t n = 0;
+    for (int id = 0; id < 128; ++id) for (int i = 0; i < 64; ++i) same = same && vx::icon_pixel(id, i & 7, i >> 3, false) == before[n++];
+    check(same && vx::look_version() == looks0 && vx::get(3, 3, 3) == here, "vox: they change no picture of a block 1 to 127, no look of the shaders and no cell");
+    // each draws what a block with the same pictures and flags draws
+    bool equal = true;
+    for (int id = 128; id < 256; ++id) {
+        a.block(70, id % 39, (id * 7) % 39, id % 3 == 0 ? vx::kFlagHoles : (id % 3 == 1 ? vx::kFlagGlow : 0));
+        for (int big = 0; big < 2; ++big) for (int i = 0; i < (big ? 256 : 64); ++i) { const int w = big ? 16 : 8; equal = equal && vx::icon_pixel(id, i % w, i / w, big != 0) == vx::icon_pixel(70, i % w, i / w, big != 0); }
+    }
+    check(equal, "vox: vox_icon draws the numbers 128 to 255 as it draws a block with the same pictures, small and big");
+    check(!vx::set_block(256, 1, 1, 0, &a.u) && vx::icon_pixel(256, 1, 1, false) == -1 && !vx::set_block(200, vx::kTextures, 1, 0, &a.u), "vox: 256 and a picture that is none are refused");
+    a.bad = false;
+    a.set(4, 4, 4, 200);
+    check(a.bad && vx::get(4, 4, 4) == 0, "vox: no cell takes the number 200");
+    vx::reset();
+    check(vx::icon_pixel(200, 1, 1, false) == -1, "vox: another cart finds none of them described");
 }
 
 // ---- the budget ----
@@ -1040,6 +1074,7 @@ static void sec_vox(bool write_golden, const std::string& golden_path) {
     sec_sprites();
     sec_edits();
     sec_bad_args();
+    sec_pictures();
     sec_budget();
     sec_lifecycle();
     sec_pack_bounds();

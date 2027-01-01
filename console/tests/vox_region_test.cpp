@@ -89,6 +89,7 @@ struct Host {
   int delay = 0;   // ticks a memory host takes to answer
   int writes = 0, loads = 0;
   int fail_status = 0;   // memory host: the answer of every write (0: work)
+  int fail_next = 0;     // memory host: so many writes fail (status 1), the ones after them work
 
   void bind_files(const fs::path& b) { use_files = true; base = b; files.bind(b); }
   void bind_mem() { use_files = false; ec_reg_attach(1); }
@@ -115,8 +116,10 @@ struct Host {
         else { std::memcpy(ec_reg_buffer(), it->second.data(), it->second.size()); ec_reg_loaded(lo, hi, int(p.rx), int(p.rz), 1, int(it->second.size())); }
       } else if (p.kind == 2) {
         ++writes;
-        if (fail_status == 0) mem[key] = p.data;
-        ec_reg_written(lo, hi, int(p.rx), int(p.rz), int(p.counter), fail_status == 0 ? 1 : fail_status);
+        const int status = fail_status != 0 ? fail_status : fail_next > 0 ? 0 : 1;
+        if (fail_next > 0) --fail_next;
+        if (status == 1) mem[key] = p.data;
+        ec_reg_written(lo, hi, int(p.rx), int(p.rz), int(p.counter), status);
       } else if (p.kind == 4) {   // the list of the worlds
         std::vector<int64_t> ws;
         for (const auto& e : mem) if (ws.empty() || ws.back() != std::get<0>(e.first)) ws.push_back(std::get<0>(e.first));
@@ -502,6 +505,10 @@ bool damaged_never_overwritten(bool naive) {
   const bool told = (bits0 & vox::kSavedDamaged) != 0 && log_text().find("damaged") != std::string::npos;
   cmd(2, 5, 30, 5, 7); tick(h2, 3000);   // the player builds on: the changes cannot be written over the damaged region
   const int64_t bits1 = ec_reg_saved();
+  cmd(2, -5, 30, 5, 7); tick(h2, 3);   // ... and in the region beside it, which is sound: each region answers for itself
+  const int64_t here = vox::reg_unsaved(5, 5), beside = vox::reg_unsaved(-5, 5);
+  tick(h2, 3000);
+  const bool each = here == vox::kUnsavedEver && beside >= 1 && beside <= 4 && vox::reg_unsaved(-5, 5) == 0;
   stop(h2);
   bool same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a && slurp(ls::region_path(d.base(), kSeed, 0, 0, 'b')) == before_b;
   if (naive) {   // the control: a store that overwrites whatever is there
@@ -513,7 +520,7 @@ bool damaged_never_overwritten(bool naive) {
     h2.files.unbind();
     same = slurp(ls::region_path(d.base(), kSeed, 0, 0, 'a')) == before_a;
   }
-  return told && same && (bits1 & vox::kSavedDamaged) != 0;
+  return told && same && each && (bits1 & vox::kSavedDamaged) != 0;
 }
 // format 3 (running liquid: a block number may be a state too): a good file is taken, every other form of it is refused, a damaged one never crashes, and what comes after the last format
 // we know (an older program meeting a newer file) is refused and told as such
@@ -828,9 +835,30 @@ bool moment_ok(std::string* why) {
   return good;
 }
 
-// a cart that saves in every tick while the player builds in every tick, with a store that takes `delay` ticks: blobs must go on reaching the host (each with its regions first), and
-// the regions must not be written at the cart's pace (the card wears by the console's pace, at most a write a second)
-struct EveryTick { int taken = 0, region_writes = 0, ahead = 0, last_n = 0, longest_wait = 0; };
+// A cart that saves every 30 seconds and the player who builds all the time: how many writes of a region were begun when no blob_save had been made in the last second (the land would be newer
+// than the cart's block). `saving` false: a cart that saved once and never again, whose land must still be written.
+int writes_between(int knob14, bool saving, int* writes) {
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(14, knob14);
+  Host h;
+  h.bind_mem();
+  h.delay = 2;
+  g_src_override.clear();
+  *writes = 0;
+  if (!start(h, 100, 100)) return -1;
+  int between = 0, since = 1 << 20;
+  for (int t = 0; t < 12000; ++t) {
+    if (t % 97 == 5) cmd(2, 100 + t / 97 % 16, 30 + t / 97 % 20, 104, 7, 0, 0, 0);
+    if (t == 400 || (saving && t > 400 && (t - 400) % 1830 == 0)) { cmd(11, 77); since = 0; }          // (a little over the 30 seconds: the cart counts from the answer to its last save)
+    const auto had = h.writes;
+    tick(h); ++since;
+    if (ec_blob_pending(3)) { ec_blob_taken(3); ec_blob_done(3, ec_blob_counter(3), 1); }
+    if (h.writes != had) { *writes += int(h.writes - had); if (t > 400 && since > 60) ++between; }
+  }
+  vox::reg_test_knob(14, 0);
+  return between;
+}
+
 int region_count_7(const std::vector<uint8_t>& f) {   // how many blocks 7 the file of region (0, 0) holds
   std::vector<std::pair<int, vox::Edits>> pcs;
   if (!vox::reg_parse_for_test(f.data(), f.size(), kSeed, 0, 0, &pcs)) return -1;
@@ -838,6 +866,49 @@ int region_count_7(const std::vector<uint8_t>& f) {   // how many blocks 7 the f
   for (const auto& p : pcs) for (const auto& e : p.second) n += e.second == 7 ? 1 : 0;
   return n;
 }
+// A cart that saves every 30 seconds, and a store that fails `fails` writes in a row in the second minute: how long until the region is stored again, and do the land and the block go together once it is?
+// Each save sets one block more and its blob says how many there are (op 12). `knob15`: the control, a region that failed once is left to the periodic save, which waits while the cart saves.
+struct Retry { int behind = -1, blobs = 0, ahead = 0, tries = 0, longest_wait = 0; int64_t unsaved_most = 0, unsaved_end = -1; bool truth = true; };
+Retry retry_run(int knob15, int fails) {
+  Retry r;
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(15, knob15);
+  Host h;
+  h.bind_mem();
+  h.delay = 3;
+  g_src_override.clear();
+  if (!start(h, 100, 100)) return r;
+  const auto key = std::make_tuple(kSeed, int64_t(0), int64_t(0));
+  int n = 0, asked = -1, w0 = 0;
+  std::vector<int> set_at(1, 0);   // the tick each block was set
+  for (int t = 0; t < 20000; ++t) {
+    if (t == 3600) { h.fail_next = fails; w0 = h.writes; }
+    if (t % 1830 == 10) { ++n; cmd(12, n, 60 + n, 30, 60); asked = t; set_at.push_back(t); }
+    tick(h);
+    const int in_file = h.mem.count(key) ? region_count_7(h.mem[key]) : 0;
+    const int64_t un = vox::reg_unsaved(60, 60);
+    r.unsaved_most = std::max(r.unsaved_most, un);
+    // what the call promises: a block that was set a ticks ago is in the file when the answer is a or less
+    for (int b = 1; b <= n; ++b) if (un <= t - set_at[size_t(b)] && in_file < b) r.truth = false;
+    if (un == 0 && in_file < n) r.truth = false;
+    if (ec_blob_pending(3)) {
+      const int m = int(ec_blob_data(3)[0]);
+      ++r.blobs;
+      r.longest_wait = std::max(r.longest_wait, t - asked);
+      if (m > in_file) { if (h.fail_next == 0 && t > 3600 + (fails + 1) * 1830) ++r.ahead; }
+      ec_blob_taken(3); ec_blob_done(3, ec_blob_counter(3), 1);
+    }
+  }
+  r.tries = h.writes - w0;
+  r.behind = n - (h.mem.count(key) ? region_count_7(h.mem[key]) : 0);
+  r.unsaved_end = vox::reg_unsaved(60, 60);
+  vox::reg_test_knob(15, 0);
+  return r;
+}
+
+// a cart that saves in every tick while the player builds in every tick, with a store that takes `delay` ticks: blobs must go on reaching the host (each with its regions first), and
+// the regions must not be written at the cart's pace (the card wears by the console's pace, at most a write a second)
+struct EveryTick { int taken = 0, region_writes = 0, ahead = 0, last_n = 0, longest_wait = 0; };
 EveryTick every_tick_run(int delay, int ticks) {
   EveryTick r;
   vox::reg_test_knob(0, 0);
@@ -1616,6 +1687,19 @@ int main(int argc, char** argv) {
     const Moment c = moment_run(1, 0, true);
     control("one moment: a blob that does not wait for the regions goes to the host at once, with the regions unwritten", c.released && c.waited == 0 && !c.regions_safe_at_release);
   }
+  {
+    int w = 0, wc = 0, wq = 0;
+    const int between = writes_between(0, true, &w), control_between = writes_between(1, true, &wc), quiet = writes_between(0, false, &wq);
+    ok(between == 0 && w >= 6 && quiet >= 3, "a cart that saves every 30 seconds: its regions are written with its saves (" + std::to_string(w) + " writes, " + std::to_string(between) + " between two saves); a cart that stopped saving has its land written all the same (" + std::to_string(quiet) + " writes in 200 seconds)");
+    control("the periodic save at its own pace: the land is newer than the cart's block for up to 30 seconds (" + std::to_string(control_between) + " of " + std::to_string(wc) + " writes)", control_between > 0);
+  }
+  for (int fails : {1, 4}) {
+    const Retry a = retry_run(0, fails), c = retry_run(1, fails);
+    const std::string say = std::to_string(fails) + " failed write(s): " + std::to_string(a.behind) + " blocks behind after five minutes, " + std::to_string(a.blobs) + " blobs, " + std::to_string(a.ahead) + " ahead of their land, longest wait " + std::to_string(a.longest_wait) + " ticks";
+    ok(a.behind == 0 && a.ahead == 0 && a.blobs >= 10 && a.longest_wait <= 60 && a.tries >= fails + 5, "a region whose write failed is tried again with each save of a cart that saves every 30 seconds, and from then on the land goes with the block again (" + say + ")");
+    ok(a.truth && a.unsaved_end == 0 && a.unsaved_most >= fails * 1700, "vox_unsaved: what was set that long ago or longer is in the file, 0 when all is, and it grows while the writes fail (at most " + std::to_string(a.unsaved_most) + ", at the end " + std::to_string(a.unsaved_end) + ")");
+    control("a region that failed once is left to the periodic save: " + std::to_string(c.behind) + " blocks are never stored", c.behind > 5);
+  }
   for (int delay : {1, 5, 40}) {
     const EveryTick e = every_tick_run(delay, 900);
     std::printf("EVERY TICK, a store that takes %d ticks: %d blobs taken in 900 ticks (last %d), %d ahead of their region, longest wait %d ticks, %d region writes\n", delay, e.taken, e.last_n, e.ahead, e.longest_wait, e.region_writes);
@@ -1701,7 +1785,7 @@ int main(int argc, char** argv) {
   // ---- damage
   ok(fall_back_ok(0), "the newest copy of a region is damaged: the older copy is read (the tower, not the pit), and nothing is called damaged");
   control("damage: a reader that takes the newest copy without its check sum", !fall_back_ok(1));
-  ok(damaged_never_overwritten(false), "both copies damaged: the land is made new, the log and vox_saved (bit 4) say so, and the damaged files are never written over");
+  ok(damaged_never_overwritten(false), "both copies damaged: the land is made new, the log and vox_saved (bit 4) say so, vox_unsaved says never for that region and 0 for the stored one beside it, and the damaged files are never written over");
   control("damage: a store that overwrites a damaged region", !damaged_never_overwritten(true));
 
   // ---- a full store

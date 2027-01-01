@@ -79,7 +79,7 @@ fn check_under() {
 fn view_dist() -> i64 { return 20; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     gl_decide();
-    vox_cam(x, y, z);
+    st_eye(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
     // the shaders' reach, not the CPU renderer's: the core shows a sprite (a creature) only within what vox_look is given
@@ -271,7 +271,7 @@ fn draw_marker() {
     if (g_world != 3) { marker_at(goal_tx(step), goal_tz(step), 44, C_ACCENT); }      // (the Long Land's marks: long_fires_hud.ember fi_marks_draw)
     // your bundle: a second marker, in frost
     let b: i64 = nearest_bundle();
-    if (b >= 0) { marker_at(g_bd_x[b] * 256 + 128, g_bd_z[b] * 256 + 128, 70, C_FROST); }
+    if (b >= 0) { marker_at(nb_x * 256 + 128, nb_z * 256 + 128, 70, C_FROST); }
 }
 
 // the prompt by the crosshair: what you can do here and which button does it; it stops after you have done it three times

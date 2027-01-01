@@ -35,26 +35,27 @@ const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
 const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
-fn msg_text(m: i64) -> i64 { return fw_pad("|||||||||||||||||||||||||||||||||||||||EMPTY THE CRATE FIRST||||||||||||||||||NEEDS KINDLING|||||||||||||||||||||||||NEEDS FUEL: BOARDS OR WOOD|||||||||||||LIT||||||||||||||||||||||||||||||||||||FUEL ADDED|||||||||||||||||||||||||||||TOO MANY LIGHTS ABOUT||||||||||||||||||YOU CANNOT SLEEP YET|||||||||||||||||||NEEDS A LIT HEARTH NEAR||||||||||||||||NEEDS A ROOF|||||||||||||||||||||||||||SOMETHING IS NEAR||||||||||||||||||||||TOOLS SHARPENED||||||||||||||||||||||||YOU FEEL WARMER||||||||||||||||||||||||NOTHING IS DULL||||||||||||||||||||||||NEEDS ONE SLATE||||||||||||||||||||||||THE KILN IS BUSY|||||||||||||||||||||||LIGHT THE KILN FIRST|||||||||||||||||||YOUR THINGS ARE BACK|||||||||||||||||||THE SATCHEL IS FULL||||||||||||||||||||NOTHING TO USE|||||||||||||||||||||||||NO LIGHT IN THE SATCHEL||||||||||||||||THE KILN HAS FINISHED||||||||||||||||||SOMETHING IS IN THE WAY||||||||||||||||YOU WILL WAKE HERE|||||||||||||||||||||THE KILN IS AT WORK. COME BACK LATER|||THE FIRST CAIRN MUST BURN FIRST||||||||WET HANDS: THE SPARK WILL NOT CATCH||||THE WIND TAKES IT. CLOSE ALL FOUR SIDESTOO COLD FOR A STEADY HAND. WARM UP||||THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS||||||||||||||||||||||||NO SLEEP TONIGHT|||||||||||||||||||||||THE POOL DRAINS||||||||||||||||||||||||THE ICE IS CRACKING. MOVE||||||||||||||THE GREAT FLAME WENT OUT. TRY AGAIN||||ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|||||||||||||||RIMEKALE NEEDS OPEN COLD GROUND||||||||SEEDS NEED EARTH, MUD, SAND OR SNOW||||TOO MANY SEEDLINGS ABOUT|||||||||||||||SOWN. IT GROWS BY THE CLOCK||||||||||||SLEET PUTS OUT OPEN LIGHTS|||||||||||||THE LAKES HAVE FROZEN||||||||||||||||||A CACHE: WHAT TRAVELLERS LEFT||||||||||SLEET COMES. COVER THE FLAME|||||||||||", 39, m); }          // a row for each number M_* (state.ember, cairns.ember, year.ember)
+fn msg_text(m: i64) -> i64 { return fw_pad("|||||||||||||||||||||||||||||||||||||||EMPTY THE CRATE FIRST||||||||||||||||||NEEDS KINDLING|||||||||||||||||||||||||NEEDS FUEL: BOARDS OR WOOD|||||||||||||LIT||||||||||||||||||||||||||||||||||||FUEL ADDED|||||||||||||||||||||||||||||TOO MANY LIGHTS ABOUT||||||||||||||||||YOU CANNOT SLEEP YET|||||||||||||||||||NEEDS A LIT HEARTH NEAR||||||||||||||||NEEDS A ROOF|||||||||||||||||||||||||||SOMETHING IS NEAR||||||||||||||||||||||TOOLS SHARPENED||||||||||||||||||||||||YOU FEEL WARMER||||||||||||||||||||||||NOTHING IS DULL||||||||||||||||||||||||NEEDS ONE SLATE||||||||||||||||||||||||THE KILN IS BUSY|||||||||||||||||||||||LIGHT THE KILN FIRST|||||||||||||||||||YOUR THINGS ARE BACK|||||||||||||||||||THE SATCHEL IS FULL||||||||||||||||||||NOTHING TO USE|||||||||||||||||||||||||NO LIGHT IN THE SATCHEL||||||||||||||||THE KILN HAS FINISHED||||||||||||||||||SOMETHING IS IN THE WAY||||||||||||||||YOU WILL WAKE HERE|||||||||||||||||||||THE KILN IS AT WORK. COME BACK LATER|||THE FIRST CAIRN MUST BURN FIRST||||||||WET HANDS: THE SPARK WILL NOT CATCH||||THE WIND TAKES IT. CLOSE ALL FOUR SIDESTOO COLD FOR A STEADY HAND. WARM UP||||THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS||||||||||||||||||||||||NO SLEEP TONIGHT|||||||||||||||||||||||THE POOL DRAINS||||||||||||||||||||||||THE ICE IS CRACKING. MOVE||||||||||||||THE GREAT FLAME WENT OUT. TRY AGAIN||||ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|||||||||||||||RIMEKALE NEEDS OPEN COLD GROUND||||||||SEEDS NEED EARTH, MUD, SAND OR SNOW||||TOO MANY SEEDLINGS ABOUT|||||||||||||||SOWN. IT GROWS BY THE CLOCK||||||||||||SLEET PUTS OUT OPEN LIGHTS|||||||||||||THE LAKES HAVE FROZEN||||||||||||||||||A CACHE: WHAT TRAVELLERS LEFT||||||||||SLEET COMES. COVER THE FLAME|||||||||||NO MORE FITS HERE: GO A FEW STEPS ON|||ONE MOMENT: THE LAND IS BEING SAVED||||THIS PLACE CANNOT BE SAVED NOW|||||||||", 39, m); }          // a row for each number M_* (state.ember, cairns.ember, year.ember)
 
 // ---- the lit things ----
 fn f_find(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < NF; i += 1) {
-        if (g_f_k[i] != 0 && g_f_x[i] == x && g_f_y[i] == y && g_f_z[i] == z) { return i; }
-    }
-    return 0 - 1;
+    let u: i64 = st_find(ST_F, ST_N, x, y, z);
+    if (u >= 0) { return u - ST_F; }
+    return g_world == 3 ? st_lit_take(x, y, z) : 0 - 1;      // (the Long Land's lights are things of the land, the list holds those one has in hand: long_stores.ember)
 }
 fn f_free() -> i64 {
     for (let mut i: i64 = 0; i < NF; i += 1) { if (g_f_k[i] == 0) { return i; } }
     return 0 - 1;
 }
 fn f_add(k: i64, x: i64, y: i64, z: i64, t: i64) -> i64 {
-    let i: i64 = f_free();
-    if (i < 0) { return i; }
-    g_f_k[i] = k; g_f_x[i] = x; g_f_y[i] = y; g_f_z[i] = z; g_f_t[i] = t; g_f_a[i] = 0; g_f_b[i] = 0; g_f_c[i] = 0;
-    return i;
+    if (g_world == 3) { return st_lit_new(k, x, y, z, t); }
+    let u: i64 = st_take(ST_F, ST_N, x, y, z, 0);
+    if (u < 0) { return u; }
+    g_f_k[u - ST_F] = k; g_f_t[u - ST_F] = t;
+    return u - ST_F;
 }
-fn f_del(i: i64) { g_f_k[i] = 0; }
+fn f_del(i: i64) { if (g_world == 3) { st_lit_del(i); } else { g_f_k[i] = 0; } }
+fn f_changed(i: i64) { if (g_world == 3) { st_touch(ST_F + i); } }
 // a rushlight burns until the next dawn
 fn rush_expiry(clock: i64) -> i64 {
     let t: i64 = max(clock - g_t0, 0); let day: i64 = t / DAY_LEN;
@@ -66,18 +67,19 @@ fn hearth_near(x: i64, y: i64, z: i64, r: i64) -> bool {
     for (let mut i: i64 = 0; i < NF; i += 1) {
         if (g_f_k[i] == FK_HEARTH && abs_i64(g_f_x[i] - x) <= r && abs_i64(g_f_z[i] - z) <= r && abs_i64(g_f_y[i] - y) <= 3) { return true; }
     }
-    return false;
+    return g_world == 3 && st_hearth(x, y, z, r, 3) != 0;
 }
 fn kiln_lit_near(x: i64, y: i64, z: i64, r: i64) -> i64 {
+    let mut busy: i64 = 0 - 1;
     for (let mut i: i64 = 0; i < NF; i += 1) {
-        if (g_f_k[i] == FK_KILN && g_f_t[i] > g_time && abs_i64(g_f_x[i] - x) <= r && abs_i64(g_f_z[i] - z) <= r && abs_i64(g_f_y[i] - y) <= 3) { return i; }
+        if (g_f_k[i] == FK_KILN && g_f_t[i] > g_time && abs_i64(g_f_x[i] - x) <= r && abs_i64(g_f_z[i] - z) <= r && abs_i64(g_f_y[i] - y) <= 3) { if (g_world != 3 || g_f_a[i] == 0) { return i; } busy = i; }
     }
-    return 0 - 1;
+    if (g_world == 3 && (st_lit(x, y, z, r, 3, 1 << FK_KILN, 0 - 1) != 0 || (busy < 0 && st_lit(x, y, z, r, 3, 1 << FK_KILN, 0) != 0))) { return f_find(st_hx, st_hy, st_hz); }
+    return busy;
 }
 fn expect_block(k: i64) -> i64 { if (k == FK_HEARTH) { return B_HEARTH_LIT; } if (k == FK_RUSH) { return B_RUSH; } if (k == FK_KILN) { return B_KILN_LIT; } return B_LAMP; }
-fn put_out(i: i64) {
-    let k: i64 = g_f_k[i];
-    let x: i64 = g_f_x[i]; let y: i64 = g_f_y[i]; let z: i64 = g_f_z[i];
+fn put_out(i: i64) { put_out_at(g_f_k[i], g_f_x[i], g_f_y[i], g_f_z[i]); }
+fn put_out_at(k: i64, x: i64, y: i64, z: i64) {
     let v: i64 = vox_get(x, y, z);
     if (k == FK_HEARTH && v == B_HEARTH_LIT) { vox_set(x, y, z, B_HEARTH); }
     if (k == FK_RUSH && v == B_RUSH) { vox_set(x, y, z, B_RUSH_OUT); }
@@ -86,12 +88,14 @@ fn put_out(i: i64) {
 }
 fn kiln_step(i: i64, x: i64, y: i64, z: i64, vin: i64) {
     let mut v: i64 = vin;
+            if (v < 0) { return; }          // (its land is not here)
             if (v == B_KILN_LIT && g_f_t[i] <= g_time) { vox_set(x, y, z, B_KILN); v = B_KILN; }
             if (v != B_KILN && v != B_KILN_LIT) { if (g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); } f_del(i); return; }
             if (g_f_a[i] != 0 && g_time >= g_f_c[i]) {
                 if (abs_i64(cx(g_px) - x) < 7 && abs_i64(cx(g_pz) - z) < 7 && abs_i64(cx(g_py) - y) < 5) {
                     let left: i64 = inv_add_n(g_f_a[i], g_f_b[i]);
                     g_stat_made += g_f_b[i] - left;
+                    if (left < g_f_b[i]) { f_changed(i); }
                     g_f_b[i] = left;
                     if (left == 0) { g_f_a[i] = 0; say(M_KILN_DONE); sfx_make(); }
                     if (g_f_a[i] == 0 && v == B_KILN) { f_del(i); }
@@ -106,6 +110,7 @@ fn fires_tick() {
         if (k == 0) { continue; }
         let x: i64 = g_f_x[i]; let y: i64 = g_f_y[i]; let z: i64 = g_f_z[i];
         let mut v: i64 = vox_get(x, y, z);
+        if (v < 0) { continue; }
         if (k == FK_LAMP) {
             if (v != B_LAMP && v != B_GLAZED) { f_del(i); }
             continue;
@@ -114,49 +119,34 @@ fn fires_tick() {
         if (v != expect_block(k)) { f_del(i); continue; }
         if (g_f_t[i] <= g_time) { put_out(i); f_del(i); }
     }
+    if (g_world == 3) { if (g_time >= st_next) { st_fires(); } st_kilns(); }
 }
 
 // ---- crates ----
 fn crate_find(x: i64, y: i64, z: i64) -> i64 {
-    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0 && g_cr_x[i] == x && g_cr_y[i] == y && g_cr_z[i] == z) { return i; } }
-    return 0 - 1;
+    if (g_world == 3) { return st_crate(x, y, z); }
+    return st_find(0, 15, x, y, z);
 }
-fn crate_used_at(x: i64, y: i64, z: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
+fn crate_used_at(x: i64, y: i64, z: i64) -> i64 {
+    if (g_world == 3) { return st_used(x, y, z); }
     let i: i64 = crate_find(x, y, z);
-    if (i < 0) { return 0; }
-    let mut n: i64 = 0;
-    for (let mut s: i64 = 0; s < 16; s += 1) { if (cr_n[i * 16 + s] > 0) { n += 1; } }
-    return n;
+    return i < 0 ? 0 : st_count(g_cr_n[i * 16 .. i * 16 + 16]);
 }
-fn crate_new(x: i64, y: i64, z: i64) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
-    for (let mut i: i64 = 0; i < NCR - 1; i += 1) {
-        if (g_cr_on[i] == 0) {
-            g_cr_on[i] = 1; g_cr_x[i] = x; g_cr_y[i] = y; g_cr_z[i] = z;
-            for (let mut s: i64 = 0; s < 16; s += 1) { cr_i[i * 16 + s] = 0; cr_n[i * 16 + s] = 0; }
-            return true;
-        }
-    }
-    return false;
-}
+fn crate_new(x: i64, y: i64, z: i64) -> bool { return g_world == 3 ? st_crate_new(x, y, z) : st_take(0, 15, x, y, z, 0) >= 0; }
 fn crate_has_room() -> bool {
+    if (g_world == 3) { return true; }
     for (let mut i: i64 = 0; i < NCR - 1; i += 1) { if (g_cr_on[i] == 0) { return true; } }
     return false;
 }
+fn crate_changed(c: i64) { if (g_world == 3 && c != 15) { st_touch(c); } }
 // move a whole stack between the satchel (slot) and the open crate; returns true if anything moved
 fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
     if (from_bag) {
         let id: i64 = g_inv_id[slot];
         let n: i64 = g_inv_n[slot];
         if (n <= 0) { return false; }
-        let mut left: i64 = n;
-        for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
-            if (cr_n[c * 16 + s] > 0 && cr_i[c * 16 + s] == id && cr_n[c * 16 + s] < STACK) {
-                let t: i64 = min_i64(left, STACK - cr_n[c * 16 + s]); cr_n[c * 16 + s] += t; left -= t;
-            }
-        }
-        for (let mut s: i64 = 0; s < 16 && left > 0; s += 1) {
-            if (cr_n[c * 16 + s] == 0) { cr_i[c * 16 + s] = id; cr_n[c * 16 + s] = left; left = 0; }
-        }
+        let left: i64 = st_put(g_cr_id[c * 16 .. c * 16 + 16], g_cr_n[c * 16 .. c * 16 + 16], id, n);
+        if (left < n) { crate_changed(c); }
         g_inv_n[slot] = left;
         if (left == 0) { g_inv_id[slot] = 0; }
         return left < n;
@@ -165,6 +155,7 @@ fn crate_swap_stack(c: i64, slot: i64, from_bag: bool) -> bool { let cr_n: i64[]
     let n: i64 = cr_n[c * 16 + slot];
     if (n <= 0) { return false; }
     let left: i64 = inv_add_n(id, n);
+    if (left < n) { crate_changed(c); }
     cr_n[c * 16 + slot] = left;
     if (left == 0) { cr_i[c * 16 + slot] = 0; }
     return left < n;
@@ -200,7 +191,13 @@ fn curtains_close(force: bool) {
 }
 
 // ---- placing: the hooks ----
-fn place_ok(id: i64) -> bool {
+// (the Long Land: the crate or the light has its place in the land before its block is set, so a piece of land that holds no more things refuses it here, and nothing is taken from the satchel)
+fn place_ok(id: i64, x: i64, y: i64, z: i64) -> bool {
+    if (g_world == 3) {
+        let light: bool = id == B_RUSH || id == B_LAMP || id == B_GLAZED;
+        if ((light && f_add(id == B_RUSH ? FK_RUSH : FK_LAMP, x, y, z, id == B_RUSH ? rush_expiry(g_time) : 0) < 0) || (id == B_CRATE && !st_crate_new(x, y, z))) { say(M_LAND_FULL); return false; }
+        return true;
+    }
     if ((id == B_RUSH || id == B_LAMP || id == B_GLAZED) && f_free() < 0) { say(M_TOO_MANY); return false; }
     if (id == B_CRATE && !crate_has_room()) { say(M_TOO_MANY); return false; }
     return true;
@@ -214,9 +211,9 @@ fn on_placed(id: i64, x: i64, y: i64, z: i64) {
 fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     let i: i64 = f_find(x, y, z);
     if (i >= 0 && g_f_k[i] != FK_KILN) { f_del(i); }
-    if (i >= 0 && g_f_k[i] == FK_KILN && g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); g_f_a[i] = 0; g_f_k[i] = 0; }
+    if (i >= 0 && g_f_k[i] == FK_KILN && g_f_a[i] != 0) { drop_out(g_f_a[i], g_f_b[i], x, y, z); }
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
-    if (id == B_CRATE) { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } }
+    if (id == B_CRATE) { if (g_world == 3) { st_crate_gone(x, y, z); } else { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } } }
     if (id == B_SLUICE) { drain_start(); }
     if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
 }
@@ -233,15 +230,15 @@ fn light_fire(x: i64, y: i64, z: i64, id: i64) {
     let kind: i64 = (id == B_HEARTH) ? FK_HEARTH : FK_KILN;
     let mut i: i64 = f_find(x, y, z);
     if (i < 0) { i = f_add(kind, x, y, z, 0); }
-    if (i < 0) { say(M_TOO_MANY); return; }
+    if (i < 0) { say(g_world == 3 ? M_LAND_FULL : M_TOO_MANY); return; }
     if (g_f_t[i] <= g_time) {
         // cold: kindling and one fuel
-        if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && id == B_HEARTH) { f_del(i); } return; }
+        if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
         let fu: i64 = pick_fuel();
         if (fu == 0) { say(M_NEED_FUEL); if (g_f_a[i] == 0) { f_del(i); } return; }
         inv_take(I_KINDLING, 1);
         inv_take(fu, 1);
-        g_f_t[i] = g_time + fuel_of(fu);
+        g_f_t[i] = g_time + fuel_of(fu); f_changed(i);
         vox_set(x, y, z, id == B_HEARTH ? B_HEARTH_LIT : B_KILN_LIT);
         if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; fi_hw = 1; hint_show(H_HEARTH); }
         else { hint_show(H_KILN); }
@@ -254,16 +251,16 @@ fn light_fire(x: i64, y: i64, z: i64, id: i64) {
     let fu: i64 = (g_inv_n[g_sel] > 0 && fuel_of(g_inv_id[g_sel]) > 0) ? g_inv_id[g_sel] : 0;
     if (fu == 0) { open_bag(1); return; }
     inv_take(fu, 1);
-    g_f_t[i] = max_i64(g_f_t[i], g_time) + fuel_of(fu);
+    g_f_t[i] = max_i64(g_f_t[i], g_time) + fuel_of(fu); f_changed(i);
     sfx_fire();
     say(M_FUELED);
 }
 fn relight(x: i64, y: i64, z: i64, id: i64) {
-    if (f_free() < 0) { say(M_TOO_MANY); return; }
+    if (g_world != 3 && f_free() < 0) { say(M_TOO_MANY); return; }
     if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); return; }
+    if (f_add(id == B_RUSH_OUT ? FK_RUSH : FK_LAMP, x, y, z, id == B_RUSH_OUT ? rush_expiry(g_time) : 0) < 0) { say(M_LAND_FULL); return; }
     inv_take(I_KINDLING, 1);
-    if (id == B_RUSH_OUT) { vox_set(x, y, z, B_RUSH); f_add(FK_RUSH, x, y, z, rush_expiry(g_time)); }
-    else { vox_set(x, y, z, B_LAMP); f_add(FK_LAMP, x, y, z, 0); }
+    vox_set(x, y, z, id == B_RUSH_OUT ? B_RUSH : B_LAMP);
     sfx_fire();
     say(M_LIT);
 }
@@ -273,7 +270,7 @@ fn kiln_start(out: i64, n: i64) -> bool {
     let i: i64 = kiln_lit_near(cx(g_px), cx(g_py), cx(g_pz), 4);
     if (i < 0) { say(M_KILN_COLD); return false; }
     if (g_f_a[i] != 0) { say(M_KILN_BUSY); return false; }
-    g_f_a[i] = out; g_f_b[i] = n; g_f_c[i] = g_time + KILN_TICKS;
+    g_f_a[i] = out; g_f_b[i] = n; g_f_c[i] = g_time + KILN_TICKS; f_changed(i);
     return true;
 }
 
@@ -343,7 +340,7 @@ fn use_press() {
 fn place_or_use() -> bool {
     if (!g_force_place && do_use_target()) { return true; }
     if (fl_use_bucket()) { return true; }
-    if (g_world == 1 && sow_selected()) { return true; }
+    if ((g_world == 1 || g_world == 3) && sow_selected()) { return true; }
     return place_block();
 }
 global g_force_place: bool = false;

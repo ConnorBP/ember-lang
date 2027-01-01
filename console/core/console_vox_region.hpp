@@ -45,6 +45,7 @@ constexpr int kWorldsMax = 1024;   // the most worlds a list holds
 enum { kSavedOpen = 1, kSavedFull = 2, kSavedDamaged = 4, kSavedLost = 8, kSavedLimit = 16 };
 // the status of reg_written that means the cart's total (kRegTotalBytes) is reached: a region that is not stored yet is not stored (what is stored is never touched)
 constexpr int kRegWroteLimit = 6;
+constexpr int64_t kUnsavedEver = int64_t(1) << 40;   // vox_unsaved of a region that cannot be stored at all (damaged, or too many changes)
 
 typedef std::vector<std::pair<uint16_t, uint16_t>> Edits;   // cell number in the piece, block (0 air); running liquid (format 3): block | its state << 7 | 1 << 15 when the land has air there
 
@@ -58,6 +59,7 @@ void reg_open_world(int64_t seed);                         // an endless world w
 void reg_close_world();                                    // before the window is freed: changed regions are queued for writing
 int64_t reg_erase_world(int64_t id);
 int64_t reg_saved();
+int64_t reg_unsaved(int64_t x, int64_t z);                 // vox_unsaved: for how many ticks the region of block (x, z) has changes that are not stored (0: all of it is)
 void reg_set_newest(int n);                                // the cart's newest land rule (@land(2)); 1 without a number
 int reg_newest();
 void reg_set_cap(int n);                                  // vox_land(n): the next vox_endless world uses rule n (at most the newest) for all land nobody has changed; 0 or none: the newest

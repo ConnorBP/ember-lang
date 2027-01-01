@@ -24,7 +24,7 @@ const C_MOSS = 4, C_LICHEN = 14;
   s.cmd(1, Math.round(60.5 * 256), Math.round((q[1] + 1) * 256), Math.round(68.5 * 256), Math.round(180 * 4096 / 360) * 16, Math.round(-4 * 1000 / 88) * 16); s.tick(0);
   const share = (t) => {
     s.cmd(3, t); for (let i = 0; i < 40; i++) s.tick(0);   // the sun's map is rebuilt a row a tick
-    const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    const fb = L.peekBytes(M, '_ec_framebuffer', 23040);
     let a = 0, b = 0;
     for (let y = 96; y < 134; y++) for (let x = 0; x < 160; x++) { const c = fb[y * 160 + x] & 15; if (c === C_LICHEN) a++; else if (c === C_MOSS) b++; }
     return { n: a + b, v: a / Math.max(a + b, 1) };

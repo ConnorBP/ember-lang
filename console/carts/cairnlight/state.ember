@@ -171,14 +171,14 @@ global g_msg_t: i64 = 0;        // a one-line message above the hotbar
 global g_msg: i64 = 0;
 global g_death_why: i64 = 0;
 
-// bundles: what you carried when your ember went out. Four places, 48 stacks each
-const NBD: i64 = 4;
-global g_bd_on: i64[4];
-global g_bd_x: i64[4];
-global g_bd_y: i64[4];
-global g_bd_z: i64[4];
-global g_bd_id: i64[192];
-global g_bd_n: i64[192];
+// bundles: what you carried when your ember went out. Four places, 48 stacks each; in the Long Land eight, for those one has in hand (long_stores.ember; on: 1 it lies there, 2 it was emptied and waits for the save)
+const NBD: i64 = 8;
+global g_bd_on: i64[8];
+global g_bd_x: i64[8];
+global g_bd_y: i64[8];
+global g_bd_z: i64[8];
+global g_bd_id: i64[384];
+global g_bd_n: i64[384];
 
 // lit things: hearths, rushlights, lamps, kilns. Cell, a clock tick (fuel or burning ends), one spare number
 const NF: i64 = 32;
@@ -191,14 +191,14 @@ global g_f_a: i64[32];          // a kiln's job: what it makes
 global g_f_b: i64[32];          // how many
 global g_f_c: i64[32];          // the clock tick it is ready
 
-// crates: a cell and 16 slots each
+// crates: a cell and 16 slots each (16 to 23: the Long Land's, for those one has in hand)
 const NCR: i64 = 16;
-global g_cr_on: i64[16];
-global g_cr_x: i64[16];
-global g_cr_y: i64[16];
-global g_cr_z: i64[16];
-global g_cr_id: i64[256];
-global g_cr_n: i64[256];
+global g_cr_on: i64[24];
+global g_cr_x: i64[24];
+global g_cr_y: i64[24];
+global g_cr_z: i64[24];
+global g_cr_id: i64[384];
+global g_cr_n: i64[384];
 global g_cr_open: i64 = 0 - 1;
 
 // open doors (the cell is air) and open curtains (air while the player stands in them)

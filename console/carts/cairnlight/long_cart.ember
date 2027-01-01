@@ -544,11 +544,6 @@ fn ct_save(a: u8[], at: i64) -> i64 {
 }
 fn ct_load_save(a: u8[], at: i64, end: i64) {
     ct_on = false; ct_ride_load = 0; ct_seen = 0;
-    let mut p: i64 = at;
-    while (p + 2 <= end) {
-        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
-        if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == CT_TAG && len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; ct_seen = get32(a, p + 3) & 15; }
-        p += 2 + len;
-    }
+    let p: i64 = sec_find(a, at, end, CT_TAG); let len: i64 = sec_len(a, p);
+    if (len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; ct_seen = get32(a, p + 3) & 15; }
 }

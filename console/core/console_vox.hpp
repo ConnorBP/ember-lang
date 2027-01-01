@@ -19,6 +19,7 @@ constexpr int kViewRows = 72;               // rays down (each is two screen row
 constexpr int kRays = kViewW * kViewRows;   // 11,520
 constexpr int kTextures = 160;
 constexpr int kBlocks = 128;
+constexpr int kPics = 256;                  // vox_block and vox_icon also take the numbers 128 to 255: a picture alone (a thing of a satchel), never a block of the world
 constexpr int kNoTex = 255;
 constexpr int kFlagLiquid = 1, kFlagGlow = 2, kFlagHoles = 4, kFlagNoTarget = 8;
 // vox_block flags: bits 4..7 are the light the block gives off (0..15), bits 8..13 its shape (kShape*: 0 a cube, 1 a cross, see below), bit 14 climbable.
@@ -116,6 +117,7 @@ struct State {
     uint8_t texcols[kTextures];  // the same box, columns: bits 0..2 the first, bits 3..5 the last
     bool texset[kTextures];
     Block blk[kBlocks];
+    Block pic[kPics - kBlocks];         // the numbers 128 to 255: only vox_icon reads them (no cell can hold one, so nothing of the world asks)
     // camera, sky, mark
     int64_t cx = 0, cy = 0, cz = 0;
     int64_t yaw = 0, pitch = 0, dist = 16, look_flags = 0;

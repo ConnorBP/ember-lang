@@ -12,9 +12,11 @@
 constexpr int64_t kThingCoord = int64_t(1) << 40;   // a block's coordinate in a call, at most (the world is far smaller: 100 million blocks is 2^27)
 
 // (The tables are made on first use: the device is reset by code that runs before the globals of this file are made, and an unmade std::map must not be looked into.)
+struct Here { int64_t id; uint8_t kind; };   // (the kind beside the id: a look for one kind passes the others without asking the table of all things)
 struct ThState {
     std::map<int64_t, Th> th;                                      // the awake things, by id
-    std::map<std::pair<int64_t, int64_t>, std::vector<int64_t>> thp;   // the awake things of each piece (cx, cz), in the order they came
+    std::map<std::pair<int64_t, int64_t>, std::vector<Here>> thp;   // the awake things of each piece (cx, cz), in the order they came
+    int64_t nkind[256] = {};                                       // how many awake things of each kind there are: a look for a kind nobody has (the boats, in a village of crates) costs nothing
     std::map<Key, int64_t> thr;                                    // how many awake things each region has
     std::vector<int64_t> near;                                     // the last thing_near
     std::deque<int64_t> wq;                                        // the things whose @wake is to run, oldest first (ids; an id that is gone or no longer waiting is skipped)
@@ -27,9 +29,11 @@ ThState& th_state() { static ThState s; return s; }
 #define g_near (th_state().near)
 #define g_wq (th_state().wq)
 #define g_wake_on (th_state().wake_on)
+#define g_nkind (th_state().nkind)
 int64_t g_th_next = 0, g_sleep_total = 0, g_clock = 0;
 
-void things_reset_awake() { g_th.clear(); g_thp.clear(); g_thr.clear(); g_near.clear(); g_wq.clear(); }
+void things_reset_awake() { g_th.clear(); g_thp.clear(); g_thr.clear(); g_near.clear(); g_wq.clear(); std::fill(std::begin(g_nkind), std::end(g_nkind), 0); }
+void drop_here(std::vector<Here>& l, int64_t id) { l.erase(std::remove_if(l.begin(), l.end(), [id](const Here& h) { return h.id == id; }), l.end()); }
 void regs_clear() { g_regs.clear(); g_sleep_total = 0; }
 inline bool same_key(const Key& a, const Key& b) { return a.rx == b.rx && a.rz == b.rz; }
 
@@ -76,7 +80,7 @@ void gather_things(const Key& k, const Reg& r, ThingMap* out) {
         if (!same_key(key_of_piece(e.first.first, e.first.second), k)) continue;
         const int idx = idx_of_piece(e.first.first, e.first.second);
         std::vector<Th> v;
-        for (int64_t id : e.second) { const auto f = g_th.find(id); if (f != g_th.end()) v.push_back(local_of(f->second)); }
+        for (const Here& h : e.second) { const auto f = g_th.find(h.id); if (f != g_th.end()) v.push_back(local_of(f->second)); }
         if (v.empty()) out->erase(idx); else (*out)[idx] = std::move(v);
     }
 }
@@ -89,7 +93,7 @@ void things_sleep(int64_t cx, int64_t cz) {
     if (it == g_thp.end()) return;
     const Key k = key_of_piece(cx, cz);
     const int idx = idx_of_piece(cx, cz);
-    const std::vector<int64_t> ids = it->second;
+    const std::vector<Here> ids = it->second;
     g_thp.erase(it);
     auto rg = g_regs.find(k);
     if (rg == g_regs.end() && !g_knob[6]) {   // the region was let go of while its piece was still here (a jump of the camera): it is made again, and merged with the file when it is loaded (decode_one), as the blocks are
@@ -98,9 +102,10 @@ void things_sleep(int64_t cx, int64_t cz) {
         rg = g_regs.find(k);
     }
     int64_t n = 0;
-    for (int64_t id : ids) {
-        const auto f = g_th.find(id);
+    for (const Here& h : ids) {
+        const auto f = g_th.find(h.id);
         if (f == g_th.end()) continue;
+        --g_nkind[f->second.kind];
         if (rg != g_regs.end() && !g_knob[6]) { rg->second.things[idx].push_back(local_of(f->second)); ++n; }
         else { g_lost = true; say("saving: things could not be kept (their region is not here)"); }
         g_th.erase(f);
@@ -114,14 +119,15 @@ void things_wake(int64_t cx, int64_t cz) {
     if (rg == g_regs.end()) return;
     const auto f = rg->second.things.find(idx_of_piece(cx, cz));
     if (f == rg->second.things.end()) return;
-    std::vector<int64_t>& list = g_thp[{cx, cz}];
+    std::vector<Here>& list = g_thp[{cx, cz}];
     const int64_t n = int64_t(f->second.size());
     for (Th t : f->second) {
         t.id = ++g_th_next;
         t.pend = g_wake_on;
         t.x += cx * 16;
         t.z += cz * 16;
-        list.push_back(t.id);
+        list.push_back({t.id, t.kind});
+        ++g_nkind[t.kind];
         g_th[t.id] = t;
         if (t.pend && g_knob[9]) g_wq.push_back(t.id);   // (the control: asked for at once, before the piece's blocks and light are in)
     }
@@ -141,10 +147,11 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
     if (!win_locate(x, z, &px, &pz)) return 0;   // the piece is not here
     const int64_t cx = fl_shr(x, 4), cz = fl_shr(z, 4);
     const Key k = key_of_piece(cx, cz);
-    std::vector<int64_t>& list = g_thp[{cx, cz}];
-    for (int64_t id : list) {   // the same kind at the same block (and the same d, so stacks of a crate are things of their own): replaced
-        const auto f = g_th.find(id);
+    std::vector<Here>& list = g_thp[{cx, cz}];
+    for (const Here& h : list) {   // the same kind at the same block (and the same d, so stacks of a crate are things of their own): replaced
         *units += 8;   // (a look into the table of all things: about that much work)
+        const int64_t id = h.id;
+        const auto f = h.kind == kind ? g_th.find(id) : g_th.end();
         if (f == g_th.end()) continue;
         Th& t = f->second;
         if (t.kind == kind && t.x == x && t.y == y && t.z == z && t.w[3] == d) {
@@ -168,7 +175,8 @@ int64_t thing_put(int64_t kind, int64_t x, int64_t y, int64_t z, int64_t a, int6
     t.last = g_clock;
     t.here = true;
     g_th[t.id] = t;
-    list.push_back(t.id);
+    ++g_nkind[t.kind];
+    list.push_back({t.id, t.kind});
     *units += 24;   // a new record
     thr_add(k, 1);
     reg_note(cx, cz);
@@ -216,16 +224,16 @@ int64_t thing_set(int64_t id, int64_t field, int64_t value, int64_t* units) {
     int px = 0, pz = 0;
     if (!win_locate(nx, nz, &px, &pz)) return 0;
     const Key k0 = key_of_piece(cx, cz), k1 = key_of_piece(ncx, ncz);
-    std::vector<int64_t>& to = g_thp[{ncx, ncz}];
+    std::vector<Here>& to = g_thp[{ncx, ncz}];
     if (int(to.size()) >= kThingsPiece || (!same_key(k0, k1) && awake_in_region(k1) + asleep_in_region(k1) >= kThingsRegion)) {
         if (to.empty()) g_thp.erase({ncx, ncz});
         return 0;
     }
-    to.push_back(id);
+    to.push_back({id, t.kind});
     const auto from = g_thp.find({cx, cz});
     if (from != g_thp.end()) {
-        std::vector<int64_t>& l = from->second;
-        l.erase(std::remove(l.begin(), l.end(), id), l.end());
+        std::vector<Here>& l = from->second;
+        drop_here(l, id);
         *units += int64_t(l.size());
         if (l.empty()) g_thp.erase(from);
     }
@@ -242,12 +250,13 @@ int64_t thing_del(int64_t id, int64_t* units) {
     const int64_t cx = fl_shr(f->second.x, 4), cz = fl_shr(f->second.z, 4);
     const auto from = g_thp.find({cx, cz});
     if (from != g_thp.end()) {
-        std::vector<int64_t>& l = from->second;
-        l.erase(std::remove(l.begin(), l.end(), id), l.end());
+        std::vector<Here>& l = from->second;
+        drop_here(l, id);
         *units += int64_t(l.size());
         if (l.empty()) g_thp.erase(from);
     }
     thr_add(key_of_piece(cx, cz), -1);
+    --g_nkind[f->second.kind];
     g_th.erase(f);
     reg_note(cx, cz);
     return 1;
@@ -256,27 +265,29 @@ int64_t thing_near(int64_t x, int64_t z, int64_t r, int64_t kind, int64_t* units
     *units += 4;
     g_near.clear();
     if (r < 0 || x < -kThingCoord || x > kThingCoord || z < -kThingCoord || z > kThingCoord) return 0;
+    if (kind < 0 || kind > 255 || (kind != 0 && g_nkind[kind] == 0)) return 0;   // none is awake
     if (r > (int64_t(1) << 24)) r = int64_t(1) << 24;
     const int64_t r2 = r * r;
     std::vector<std::pair<int64_t, int64_t>> hit;   // (squared distance, id)
-    int64_t seen = 0, passed = 0;
+    int64_t seen = 0, passed = 0, other = 0;
     for (const auto& e : g_thp) {
         ++passed;
         const int64_t x0 = e.first.first * 16, z0 = e.first.second * 16;
         if (x0 + 15 < x - r || x0 > x + r || z0 + 15 < z - r || z0 > z + r) continue;
-        for (int64_t id : e.second) {
+        for (const Here& h : e.second) {
+            if (kind != 0 && h.kind != kind) { ++other; continue; }
+            const int64_t id = h.id;
             const auto f = g_th.find(id);
             if (f == g_th.end()) continue;
             ++seen;
             const Th& t = f->second;
             if (t.pend) continue;   // it has not been woken yet: the cart does not see it
-            if (kind != 0 && t.kind != kind) continue;
             const int64_t dx = t.x - x, dz = t.z - z, d2 = dx * dx + dz * dz;
             if (d2 <= r2) hit.emplace_back(d2, id);
         }
     }
-    // the work, as it was done: every piece with things is passed, every thing of a piece in reach is looked up, every thing in reach is sorted (before the list is cut to its length)
-    *units += passed * 2 + seen * 16 + int64_t(hit.size()) * 16;
+    // the work, as it was done: every piece with things is passed, every thing of the kind in a piece in reach is looked up (the others are passed: eight of them a unit), every thing in reach is sorted (before the list is cut to its length)
+    *units += passed * 2 + other / 8 + seen * 16 + int64_t(hit.size()) * 16;
     std::sort(hit.begin(), hit.end());   // nearest first, then the smaller id: every machine makes the same list
     if (hit.size() > size_t(kThingsNear)) hit.resize(size_t(kThingsNear));
     for (const auto& h : hit) g_near.push_back(h.second);
@@ -300,7 +311,8 @@ void things_ready(int64_t cx, int64_t cz) {
     if (!g_wake_on) return;
     const auto it = g_thp.find({cx, cz});
     if (it == g_thp.end()) return;
-    for (int64_t id : it->second) {
+    for (const Here& h : it->second) {
+        const int64_t id = h.id;
         const auto f = g_th.find(id);
         if (f == g_th.end() || !f->second.pend) continue;
         if (!g_knob[9]) g_wq.push_back(id);
@@ -342,6 +354,7 @@ int64_t things_clock() { return g_clock; }
 
 #undef g_th
 #undef g_thp
+#undef g_nkind
 #undef g_thr
 #undef g_near
 #undef g_wq

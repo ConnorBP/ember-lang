@@ -1450,7 +1450,7 @@
       const seedLabel = w.text && w.text !== String(w.seed) ? w.text + ' (' + w.seed + ')' : String(w.seed);
       bits.push('seed ' + seedLabel);
     }
-    bits.push('land ' + w.ver);
+    bits.push('land ' + (w.ver > 100 ? w.ver % 100 : w.ver));          // (100 more: the game's stores lie in the land, which older versions of it must not write)
     if (w.day > 0) bits.push('day ' + w.day);
     return bits.join(', ');
   }

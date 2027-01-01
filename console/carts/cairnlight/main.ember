@@ -129,13 +129,13 @@ fn reset_survival() { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..
     g_hurt_t = 0; g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
     g_home = 0; g_deaths = 0; g_slept = 0; g_blows = 0; g_blow_min = 9999; g_swing_t = 0; g_kills = 0; g_msg_t = 0;
     for (let mut b: i64 = 0; b < NBD; b += 1) { g_bd_on[b] = 0; }
-    for (let mut i: i64 = 0; i < 192; i += 1) { bd_n[i] = 0; bd_i[i] = 0; }
+    for (let mut i: i64 = 0; i < 384; i += 1) { bd_n[i] = 0; bd_i[i] = 0; cr_n[i] = 0; cr_i[i] = 0; }
     for (let mut i: i64 = 0; i < NF; i += 1) { g_f_k[i] = 0; }
-    for (let mut i: i64 = 0; i < NCR; i += 1) { g_cr_on[i] = 0; }
-    for (let mut i: i64 = 0; i < 256; i += 1) { cr_n[i] = 0; cr_i[i] = 0; }
+    for (let mut i: i64 = 0; i < 24; i += 1) { g_cr_on[i] = 0; }
     for (let mut i: i64 = 0; i < 16; i += 1) { g_dr_on[i] = 0; }
     for (let mut i: i64 = 0; i < 8; i += 1) { g_gh_on[i] = 0; }
     g_hint_seen = 0; g_hint_now = 0 - 1; g_hint_q = 0; g_hint_t = 0;
+    st_new();          // (the steps of what one had in hand in the Long Land say nothing of an island's lists)
     g_sow = 0; g_sow_t = 0; g_lp_id = 0;
     reset_cairns();
     g_toll_stuffed = 0; g_toll_gone = 0; g_slag_gone = 0; g_ms_fed = 0; g_ms_day = 0 - 9; g_ms_tame = 0; g_alert_until = 0;
@@ -174,6 +174,7 @@ fn reloaded() {
 
 fn start_play() {
     reset_run();
+    if (g_world == 3) { wd_stores(); }
     if (g_have_save != 0) { apply_save(); }
     if (g_world == 2) { builder_fill(); }
     if (g_world == 3 && g_have_save == 0) { ll_start_new(); }
@@ -297,6 +298,7 @@ fn static_view() {
 @on_tick
 fn tick() {
     g_mt += 1;
+    if (g_mode != M_BAG) { g_bag_crate = 0 - 1; }          // (a crate is open as long as the satchel is, however one leaves it: a fall, sleep, another world)
     sv_poll();
     wd_er_step();
     // the console asks us to leave (the menu chord, a closed window or tab): save at once, once
@@ -402,8 +404,10 @@ fn tick() {
 }
 
 // your ember has gone out: a still moment, then dawn at the last hearth
+global g_dead_go: bool = false;          // the button was pressed
 fn dead_tick() {
     if (g_ll_wk != 0) { if (!ll_wake_wait()) { respawn(); } return; }      // (the Long Land: the land where you wake is made first)
+    let wait: bool = g_world == 3 && st_rests();          // (the land takes what you left here before you wake elsewhere)
     static_view();
     backlight(clamp_i64(100 - g_mt / 2, 35, 100));
     panel(10, 40, 140, 56);
@@ -411,6 +415,7 @@ fn dead_tick() {
     ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW TOOK IT" : (g_death_why == 4 ? "THE FALL TOOK IT" : "THE COLD TOOK IT")));
     ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
     ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
-    if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
-    if (g_mt > 360 || (g_mt > 90 && btnp(4))) { backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
+    if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
+    if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
+    if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }

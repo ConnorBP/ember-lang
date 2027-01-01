@@ -1,6 +1,6 @@
 ---
 name: ember-console
-description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 159 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
+description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 160 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
 ---
 
 # Ember Pocket Game Console & Engine Skill (Runtime `1.3.0`)
@@ -101,7 +101,7 @@ fn tick() {
 
 ## 2. Console-Specific Ember Rules & Gotchas
 
-The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 159 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
+The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 160 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
 
 - **No `string` handle type, no f-strings, no string `+`:** string literals are `u8[]` passed straight to natives (`text("HP "); num(hp);`).
 - **No `mut` on parameters:** write `fn f(x: i64)` (parameters are assignable without `mut`).
@@ -119,7 +119,7 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 
 ---
 
-## 3. Complete Console Native Reference (159 natives + `ext_math`)
+## 3. Complete Console Native Reference (160 natives + `ext_math`)
 
 ### Screen, Drawing & Palettes
 ```ember
@@ -306,7 +306,7 @@ vox_mark(cell, crack, c)
 vox_draw() -> i64
 vox_pick(reach) -> i64              // companion: vox_face(), vox_view(), at(x,y,z)
 vox_spr(id, w, h, flags) -> i64     // id 0..63 sprite, 64..223 texture (id-64)
-vox_icon(id, x, y, flags)
+vox_icon(id, x, y, flags)           // id 1..127 a block; 128..255 a picture alone (vox_block gives it one; no cell takes the number)
 vox_model(m, lo, hi, tex)           // adds a box to model m (0..7, 16 boxes each), corners in 1/16 block, x | y << 8 | z << 16, + 128 each
 vox_body(m, turn, light) -> i64     // draws model m where vox_at says; turn = yaw + (pitch << 16) + (roll << 32); returns its pixels
 
@@ -329,7 +329,8 @@ flow_next() -> i64; flow_was() -> i64   // next place washed away, set or (bit 4
 // All that runs is worked out from sources and solid blocks: same blocks, same water. Never write the running block yourself.
 
 // Endless worlds & persistent things
-vox_ready() -> i64; vox_saved() -> i64; vox_world(id) -> i64; vox_world_erase(id) -> i64;
+vox_ready() -> i64; vox_saved() -> i64; vox_unsaved(x, z) -> i64;   // ticks the land there has unsaved changes: 0 stored, 1 << 40 never
+vox_world(id) -> i64; vox_world_erase(id) -> i64;
 vox_world_count() -> i64; vox_world_nth(i) -> i64;
 thing_put(kind, x, y, z, a, b, c, d) -> i64; thing_get(id, field) -> i64;
 thing_set(id, field, value) -> i64; thing_del(id) -> i64;

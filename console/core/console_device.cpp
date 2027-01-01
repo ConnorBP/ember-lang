@@ -186,7 +186,7 @@ bool native_is_overridable(const std::string& name) {
         "vox_base", "vox_tidy", "vox_pack", "vox_unpack", "vox_path", "vox_toward", "vox_relight", "blob_save",
         "blob_load", "blob_info", "pad_caps", "leaving", "music_filter", "gpu", "away", "vox_view", "at", "vox_endless", "vox_ready",
         "vox_face", "far", "vox_saved", "vox_world", "vox_world_erase", "vox_sun", "thing_put", "thing_get", "thing_set", "thing_del",
-        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was", "vox_dip", "vox_land"};
+        "thing_near", "thing_nth", "sget", "vox_world_count", "vox_world_nth", "spr_fit", "vox_model", "vox_body", "vox_flow", "vox_level", "flow_next", "flow_was", "vox_dip", "vox_land", "vox_unsaved"};
     return names.count(name) != 0;
 }
 
@@ -1540,7 +1540,7 @@ int64_t n_vox_tex(uint8_t* p, int64_t len, int64_t t) {
 void n_vox_block(int64_t id, int64_t side, int64_t top, int64_t flags) {
     Work wk;
     if (!vox::set_block(id, side, top, flags, &wk.extra))
-        vox_misuse(vox::kMBlock, "vox_block: block 1..127, textures 0..159");
+        vox_misuse(vox::kMBlock, "vox_block: block 1..127 (128..255 a picture for vox_icon alone), textures 0..159");
 }
 void n_vox_cam(int64_t x, int64_t y, int64_t z) {
     Work wk;
@@ -1618,6 +1618,13 @@ int64_t n_vox_saved() {
     Work wk;
     wk.extra = 1;
     return vox::reg_saved();
+}
+// vox_unsaved(x, z): for how many ticks the land there (its region, 512 x 512 blocks) has changes that are not stored; 0 when all of it is stored, 1 << 40 when it cannot be stored (a damaged
+// region). What the cart changed t ticks ago is stored when the answer is t or less, whatever it changed there since
+int64_t n_vox_unsaved(int64_t x, int64_t z) {
+    Work wk;
+    wk.extra = 4;
+    return vox::reg_unsaved(x, z);
 }
 // vox_world(id): the number of the next vox_endless world (its changes are stored under it; without this call it is the seed)
 int64_t n_vox_world(int64_t id) {
@@ -1784,8 +1791,8 @@ void n_vox_icon(int64_t id, int64_t x, int64_t y, int64_t flags) {
     x = clampi(x, -4096, 4096);
     y = clampi(y, -4096, 4096);
     const int n = big ? 16 : 8;
-    if (id < 1 || id >= vox::kBlocks || !vox::state().blk[id].set) {
-        vox_misuse(vox::kMIcon, "vox_icon: a block 1..127 that vox_block has described");
+    if (id < 1 || id >= vox::kPics || !(id < vox::kBlocks ? vox::state().blk[id] : vox::state().pic[id - vox::kBlocks]).set) {
+        vox_misuse(vox::kMIcon, "vox_icon: a block 1..127, or a picture 128..255, that vox_block has described");
         return;
     }
     for (int j = 0; j < n; ++j)
@@ -2141,6 +2148,7 @@ void register_console_natives(std::unordered_map<std::string, NativeSig>& m) {
     reg<&n_flow_was>(m, "flow_was", I, {});                      // 157
     reg<&n_vox_dip>(m, "vox_dip", I, {I, I, I});                 // 158
     reg<&n_vox_land>(m, "vox_land", I, {I});                     // 159 (the land rule the next endless world is held at)
+    reg<&n_vox_unsaved>(m, "vox_unsaved", I, {I, I});            // 160 (is the land at a place stored?)
 }
 
 // debug_throw(mode): a test-only native (debug::set_test_natives), off unless a test turns it on; carts cannot name it

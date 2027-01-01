@@ -107,7 +107,7 @@ fn pos_n(p: i64) -> i64 { let cr_n: i64[] = g_cr_n[..];
     return g_inv_n[pos_slot(p)];
 }
 fn pos_set(p: i64, id: i64, n: i64) { let cr_n: i64[] = g_cr_n[..]; let cr_i: i64[] = g_cr_id[..];
-    if (pos_is_crate(p)) { cr_i[g_bag_crate * 16 + p] = n > 0 ? id : 0; cr_n[g_bag_crate * 16 + p] = n; }
+    if (pos_is_crate(p)) { cr_i[g_bag_crate * 16 + p] = n > 0 ? id : 0; cr_n[g_bag_crate * 16 + p] = n; crate_changed(g_bag_crate); }
     else { let s: i64 = pos_slot(p); g_inv_id[s] = n > 0 ? id : 0; g_inv_n[s] = n; }
 }
 // A: lift a stack, or put it down (merging alike, else swapping)
@@ -178,7 +178,8 @@ fn bag_select() -> bool {
 }
 fn bag_tick() {
     // the world goes on behind it, unless the world is QUIET
-    if (g_diff != 0) { world_tick(false); } else { static_view(); }
+    if (g_diff != 0) { world_tick(false); if (g_mode != M_BAG) { return; } } else { static_view(); }          // (one may fall while one looks into it)
+    if (g_bag_crate >= 0 && g_bag_crate != 15 && (g_cr_on[g_bag_crate] == 0 || vox_get(g_cr_x[g_bag_crate], g_cr_y[g_bag_crate], g_cr_z[g_bag_crate]) != B_CRATE)) { close_bag(); return; }          // (the crate one had open is gone)
     g_bag_t += 1;
     if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
     if (btnp(10)) { bag_page_step(0 - 1); } else if (btnp(11)) { bag_page_step(1); }

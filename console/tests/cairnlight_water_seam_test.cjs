@@ -92,7 +92,7 @@ async function shelf(src, view) {
   for (let y = 11; y < 13; y++) { s.cmd(99, 150, y, 20, 24, 13); s.setSlot(56, 1); s.setSlot(57, 40); s.tick(0); }   // (13: sand)
   s.cmd(3, 9000); s.tick(0);
   for (let i = 0; i < 3; i++) { s.cmd(1, Math.round(view.x * 256), Math.round(view.y * 256), Math.round(view.z * 256), Math.round(view.yaw * 4096 / 360) * 16, Math.round(view.pitch * 1000 / 88) * 16); s.tick(0); }
-  return M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+  return L.peekBytes(M, '_ec_framebuffer', 23040);
 }
 const VIEWS = [{ x: 150, y: 24, z: 30, yaw: 90, pitch: -50 }, { x: 146, y: 15.5, z: 36, yaw: 120, pitch: -20 }, { x: 160, y: 19, z: 50, yaw: 200, pitch: -30 }, { x: 140, y: 34, z: 24, yaw: 60, pitch: -40 }];
 const count = (f, c) => { let n = 0; for (let y = 22; y < 100; y++) for (let x = 0; x < 160; x++) if ((f[y * 160 + x] & 15) === c) n++; return n; };
@@ -131,7 +131,7 @@ function bend(f) {
     fill(150, deep ? 10 : 11, 24, 1, 1, 24, 116);
     s.cmd(3, 9000); s.tick(0);
     for (let i = 0; i < 3; i++) { s.cmd(1, Math.round(150.5 * 256), Math.round(16 * 256), Math.round(28.5 * 256), 0, Math.round(-60 * 1000 / 88) * 16); s.tick(0); }
-    return M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+    return L.peekBytes(M, '_ec_framebuffer', 23040);
   };
   const sh1 = await trackUnder(REAL, false), sh2 = await trackUnder(REAL, true), sh0 = await trackUnder(edit(REAL, 'if (rid >= B_TRACK && rid <= TK_STOP)', 'if (false)'), false);
   const cntIn = (f, cs) => { let n = 0; for (let y = 30; y < 110; y++) for (let x = 60; x < 100; x++) if (cs.includes(f[y * 160 + x] & 15)) n++; return n; };

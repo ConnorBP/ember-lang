@@ -103,9 +103,9 @@ fn tick() {
     if (op == 16) { vox_set(load(51), load(52), load(53), load(54)); }
     if (op == 120) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; g_yaw16 = load(54); g_pitch16 = load(55); g_vy = 0; g_lag = 0; g_ground = 0; g_vx = 0; g_vz = 0; player_place(); }   // the Long Land: a place in whole blocks (a 1/256 place does not fit a slot at 100 million blocks)
     if (op == 121) { tracen(vox_ready()); tracen(g_ll_seed); tracen(top_cell(load(51), load(52), 62)); tracen(g_px >> 8); tracen(g_py); tracen(g_pz >> 8); tracen(g_px & 255); tracen(g_pz & 255); tracen(vox_saved()); tracen(g_death_why); tracen(g_warm); }
-    if (op == 122) { let mut n122: i64 = 0; for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n122 += 1; } } tracen(n122); tracen(crate_has_room() ? 1 : 0); }
+    if (op == 122) { tracen(own_crates()); tracen(crate_has_room() ? 1 : 0); }
     if (op == 124) { cursor(0 - 400, 0); tracen(item_name(load(51))); cursor(0 - 400, 0); tracen(item_use(load(51))); cursor(0 - 400, 0); tracen(text("?")); }   // the widths of a thing's name, of its use line and of "?"
-    if (op == 123) { let r123: i64 = ll_crate_use(load(51), load(52), load(53)); tracen(r123); tracen(g_stat_found); let mut n123: i64 = 0; for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n123 += 1; } } tracen(n123); tracen(crate_has_room() ? 1 : 0); }
+    if (op == 123) { let r123: i64 = ll_crate_use(load(51), load(52), load(53)); tracen(r123); tracen(g_stat_found); tracen(own_crates()); tracen(crate_has_room() ? 1 : 0); }
     if (op == 99) { let nx: i64 = load(54); let mut ny: i64 = load(56); let mut nz: i64 = load(57); if (ny < 1) { ny = 1; } if (nz < 1) { nz = nx; } for (let mut i: i64 = 0; i < nx; i += 1) { for (let mut j: i64 = 0; j < ny; j += 1) { for (let mut k: i64 = 0; k < nz; k += 1) { vox_set(load(51) + i, load(52) + j, load(53) + k, load(55)); } } } }   // a box of blocks nx x ny x nz (slots 56, 57 hold ny and nz; ny 0 is 1, nz 0 is nx): a raft, a wall
     if (op == 17) { save_world(); }
     if (op == 18) { fall_check(load(51), load(52), load(53)); }
@@ -129,7 +129,7 @@ fn tick() {
     if (op == 37) { g_inv_id[load(51)] = load(52); g_inv_n[load(51)] = load(53); }
     if (op == 38) { g_wnext = 0; g_time = g_time; }
     if (op == 39) { tracen(g_time); tracen(g_home); tracen(g_home_x); tracen(g_home_y); tracen(g_home_z); }
-    if (op == 40) { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }
+    if (op == 40) { own_bundles(); }
     if (op == 41) { g_wet_until = 0; g_breath = 600; g_rate = 0; }
     if (op == 42) { g_done = load(51); g_hit = NONE; }
     if (op == 45) { tracen(f_add(load(51), load(52), load(53), load(54), load(55))); }
@@ -214,6 +214,12 @@ fn ll_seen(x: i64, y: i64, z: i64, fx: i64, fy: i64, fz: i64) -> i64 {
     return n;
 }
 `;
+// the crates of one's own: those of the list, and, where the cart has them (package ll-stores), those that are things of the land
+const OWN_CRATES = (src) => 'fn own_crates() -> i64 {\n    let mut n: i64 = 0;\n    for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n += 1; } }\n' + (src.includes('fn st_own(')
+  ? '    if (g_world == 3) { let m: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE); for (let mut i: i64 = 0; i < m; i += 1) { st_where(thing_nth(i)); if (st_find(0, ST_BD, st_hx, st_hy, st_hz) < 0) { n += 1; } } }\n' : '') + '    return n;\n}\n'
+  // ... and where one's bundles lie: the places the game remembers (those of the land), then those of the list
+  + (src.includes('fn st_own(') ? 'fn own_bundles() {\n    if (g_world == 3) { for (let mut i: i64 = 0; i < st_pn; i += 1) { tracen(st_px[i]); tracen(st_py[i]); tracen(st_pz[i]); } }\n    for (let mut i: i64 = 0; i < NBD; i += 1) {\n        let mut k: i64 = 0;\n        while (k < st_pn && (st_px[k] != g_bd_x[i] || st_py[k] != g_bd_y[i] || st_pz[k] != g_bd_z[i])) { k += 1; }\n        if (g_bd_on[i] == 1 && (g_world != 3 || k == st_pn)) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); }\n    }\n}\n'
+    : 'fn own_bundles() { for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { tracen(g_bd_x[i]); tracen(g_bd_y[i]); tracen(g_bd_z[i]); } } }\n');
 function helpers(src) { return HELPERS.split(/\n(?=fn )/).filter((f) => { const m = /^fn (\w+)\(/.exec(f); return m && !new RegExp('^fn ' + m[1] + '\\(', 'm').test(src); }).join('\n') + '\n'; }
 function instrument(src, world) {
   const i = src.indexOf(HEAD);
@@ -223,7 +229,9 @@ function instrument(src, world) {
   const GW = /global g_world: i64 = \d;/;
   if (!GW.test(src)) throw new Error('cannot find g_world');
   // GPU_PATH=1: every tick takes the code path of the shader renderer (gpu.ember: vox_view, the sun, the shades); a module with no graphics chip works the pixels out only when a picture is asked for
-  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER + helpers(src);
+  let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER + helpers(src) + OWN_CRATES(src);
+  // (a hearth or a kiln that is lit: the game says at once that the entry was changed, use.ember light_fire; the older carts have no such word)
+  if (src.includes('fn f_changed(')) out = out.replace('tracen(f_add(load(51), load(52), load(53), load(54), load(55)));', 'let i45: i64 = f_add(load(51), load(52), load(53), load(54), load(55)); if (i45 >= 0 && (load(51) == FK_HEARTH || load(51) == FK_KILN)) { f_changed(i45); } tracen(i45);');
   if (process.env.GPU_PATH && process.env.GPU_PATH !== '0') {
     if (!out.includes('global gl_force: i64 = 0;')) throw new Error('cannot find gl_force');
     out = out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');
@@ -277,7 +285,9 @@ class Sess {
       this.queue.splice(this.queue.indexOf(q), 1);
       if (this.store.damaged[q.slot] && q.bytes.length > 0) { M._ec_blob_done(q.slot, q.ctr, 0); continue; }   // a damaged world is never written over
       if (this.store.damaged[q.slot]) { this.store.damaged[q.slot] = false; this.store.slots[q.slot] = { a: null, b: null }; }   // the cart's own delete (length 0): both copies are replaced, as the hosts do
+      if (this.store.refuse && this.store.refuse(q.slot)) { M._ec_blob_done(q.slot, q.ctr, 0); continue; }   // (a store that takes no block for a while: a test sets it)
       this.store.write(q.slot, q.ctr, q.bytes, false);
+      if (this.store.landed) this.store.landed(q.slot);
       M._ec_blob_done(q.slot, q.ctr, 1);
     }
   }
@@ -360,6 +370,8 @@ async function openModule(modPath) {
   const factory = require(path.resolve(modPath));
   return await factory();
 }
+// n bytes of the module's memory at the place a function gives: asked first, then read (the function may make the memory grow, and a view taken before it is gone then)
+function peekBytes(M, fn, n) { const p = M[fn](); return M.HEAPU8.slice(p, p + n); }
 function cartSource(repo) { return fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight.ember'), 'utf8'); }
 
-module.exports = { helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
+module.exports = { peekBytes, helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };

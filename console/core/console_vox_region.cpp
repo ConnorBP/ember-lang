@@ -60,6 +60,7 @@ struct PieceRec {
 struct Slice {
     bool on = false;
     uint64_t gen = 0;
+    int64_t at = 0;   // the tick it began
     size_t next = 0;
     std::map<int, PieceRec> all;
     ThingMap tall;   // the things as they were when the save began (one look, so a thing that moves meanwhile is neither lost nor twice in the file)
@@ -70,6 +71,7 @@ struct Reg {
     int state = 0;   // 0 not asked, 1 asked, 2 here
     bool dirty = false, damaged = false, on_disk = false, wr_busy = false, ld_busy = false, too_big = false;
     uint64_t gen = 0, sent_gen = 0;
+    int64_t since = 0, sent_at = 0;   // the tick of the oldest change the store does not hold (while dirty or wr_busy); the tick the bytes of the write on its way were looked at: what it does not hold came then or later
     int64_t counter = 0, retry_at = 0;
     int fail = 0;   // the last failed write's status (0 none, else the host's)
     uint64_t acked_gen = 0, mom_gen = 0;   // the newest generation that is safe (written and answered, or what the store holds); the generation a blob_save moment needs safe
@@ -117,6 +119,7 @@ int64_t g_tick_work = 0;   // the work of the saves in this tick (kSliceWork)
 // the moments (blob_save, below): numbered. The one that runs is g_mom_no when g_mom_done is behind it
 uint64_t g_mom_no = 0, g_mom_done = 0;
 bool g_mom_next = false;                            // a blob_save waits for the moment after g_mom_no
+int64_t g_mom_ask = -(int64_t(1) << 40);             // the tick of the last blob_save: a cart that saves at least once a minute has its regions written with its saves alone, never between two of them
 int64_t g_mom_at = -(int64_t(1) << 40);             // the tick it began
 int64_t g_mom_upto = 0;                             // it also waits for the writes in g_gone up to this number
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
@@ -431,19 +434,20 @@ void queue_write(Reg& r, const Key& k, std::vector<uint8_t>&& bytes, bool orphan
     j.counter = ++g_counter;
     j.bytes = std::move(bytes);
     if (orphan) g_gone.insert(j.counter);
-    else { if (r.wr_busy) r.last.clear(); r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; }
+    else { if (r.wr_busy) r.last.clear(); r.wr_busy = true; r.counter = j.counter; r.sent = j.bytes; r.sent_gen = r.gen; r.sent_at = g_tick; }
     g_out.push_back(std::move(j));
     ++g_stats.writes;
 }
 
 // The end of a save: the bytes of `all` as they were at generation `gen` are queued, unless they are what the store holds.
 // `orphan`: the world is going away, nothing will report back to the region.
-void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const ThingMap& tall, uint64_t gen, bool orphan) {
+// `at`: the tick the region was looked at.
+void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const ThingMap& tall, uint64_t gen, int64_t at, bool orphan) {
     std::vector<uint8_t> bytes;
     encode(g_world, k.rx, k.rz, all, &bytes, &tall, g_clock, r.land > 0 ? r.land : reg_cap());
     bool empty = !has_things(tall);
     for (const auto& p : all) empty = empty && p.second.ncells == 0;
-    if (!r.wr_busy && !g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
+    if (!r.wr_busy && !g_knob[1] && !g_knob[4] && (bytes == r.last || (empty && !r.on_disk))) { if (r.gen == gen) r.dirty = false; r.since = at; r.sent_gen = gen; r.acked_gen = std::max(r.acked_gen, gen); return; }   // nothing differs from the store
     if (bytes.size() > size_t(kRegMaxBytes)) {
         r.too_big = true;
         g_lost = true;
@@ -455,7 +459,7 @@ void finish_save(const Key& k, Reg& r, std::map<int, PieceRec>& all, const Thing
     }
     r.too_big = false;
     queue_write(r, k, std::move(bytes), orphan);
-    if (!orphan) r.sent_gen = gen;
+    if (!orphan) { r.sent_gen = gen; r.sent_at = at; }
 }
 
 // Saves one changed region at once (unless it is already as it is on the store).
@@ -466,7 +470,7 @@ void save_region(const Key& k, Reg& r, bool orphan) {
     gather(k, r, &all);
     ThingMap tall;
     gather_things(k, r, &tall);
-    finish_save(k, r, all, tall, gen, orphan);
+    finish_save(k, r, all, tall, gen, g_tick, orphan);
 }
 
 struct WorstOf { int64_t t0; int64_t* to; explicit WorstOf(int64_t* p) : t0(now_ns()), to(p) {} ~WorstOf() { *to = std::max(*to, now_ns() - t0); } };
@@ -478,6 +482,7 @@ void begin_slice(const Key& k, Reg& r) {
     sl.on = true;
     r.due = false;
     sl.gen = r.gen;
+    sl.at = g_tick;
     sl.all = r.pieces;
     g_tick_work += work_kept(r.pieces);
     gather_things(k, r, &sl.tall);
@@ -524,9 +529,10 @@ void step_slice(const Key& k, Reg& r) {
     WorstOf timer(&g_stats.worst_finish_ns);
     std::map<int, PieceRec> all = std::move(sl.all);
     const uint64_t gen = sl.gen;
+    const int64_t at = sl.at;
     const ThingMap tall = std::move(sl.tall);
     sl = Slice();
-    finish_save(k, r, all, tall, gen, false);
+    finish_save(k, r, all, tall, gen, at, false);
 }
 
 void save_dirty(bool all) {
@@ -590,8 +596,11 @@ void decode_one() {
 // save that comes meanwhile, with newer changes, waits for the next one (the older bytes still go when theirs is done: console_blob.cpp), so a cart that saves in every tick neither
 // waits for ever nor has its regions written in every tick.
 bool moment_runs() { return g_mom_no > g_mom_done; }
-// A region whose write failed (the store is full, an error) or that is damaged does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong.
-bool moment_holds(const Reg& r) { return r.state == 2 && !r.damaged && (r.dirty || r.wr_busy) && !(r.fail != 0 && !r.wr_busy); }
+// A region whose write failed rests for kRetryTicks, and that long it does not hold the blob: the satchel is not lost for a world that cannot be stored; vox_saved says what is wrong. After that the
+// next moment takes it along like any other (so it is tried again with every save of a cart that saves by itself, and its land goes with the block that belongs to it); when it fails again the moment ends.
+// A damaged one holds nothing and is never written. (Knob 15, tests only: a region that failed once is left to the periodic save, as it was)
+bool rests(const Reg& r) { return r.fail != 0 && !r.wr_busy && (r.retry_at > g_tick || g_knob[15]); }
+bool moment_holds(const Reg& r) { return r.state == 2 && !r.damaged && (r.dirty || r.wr_busy) && !rests(r); }
 bool moment_play() { const State& S = state(); return S.cells && S.endless; }
 void moment_open() {
     ++g_mom_no;
@@ -622,6 +631,7 @@ void moment_look() {
     }
 }
 uint64_t moment_ask() {
+    g_mom_ask = g_tick;
     if (!g_att || g_knob[11] || (blob::leaving() && !g_knob[12])) return 0;   // (while the game is being closed (leaving) the blob is never held: the host waits only for what it has taken. Tests only: knob 11 the blob does not wait, knob 12 it is held while leaving, too)
     moment_look();
     bool any = !g_gone.empty(), covered = moment_runs() && (g_gone.empty() || *g_gone.rbegin() <= g_mom_upto);
@@ -652,7 +662,7 @@ void slices_begin() {
         if (g_tick_work >= kSliceWork) return;
         if (r.state != 2 || r.damaged || r.wr_busy || r.sl.on) continue;
         if (r.due && !r.dirty && !g_knob[4]) r.due = false;
-        if (r.due || (runs && r.mom && r.acked_gen < r.mom_gen && r.fail == 0)) begin_slice(e.first, r);
+        if (r.due || (runs && r.mom && r.acked_gen < r.mom_gen && !rests(r))) begin_slice(e.first, r);
     }
 }
 void moment_reset() {   // nothing waits any more (another cart, another host): a number that was given out is done
@@ -660,6 +670,7 @@ void moment_reset() {   // nothing waits any more (another cart, another host): 
     g_mom_done = g_mom_no;
     g_mom_next = false;
     g_mom_at = -(int64_t(1) << 40);
+    g_mom_ask = -(int64_t(1) << 40);
     g_mom_upto = 0;
 }
 
@@ -780,6 +791,14 @@ int64_t reg_saved() {
     if (g_lost) v |= kSavedLost;
     return v;
 }
+int64_t reg_unsaved(int64_t x, int64_t z) {
+    if (!g_att) return 0;
+    const auto it = g_regs.find(Key{fl_shr(x, 9), fl_shr(z, 9)});
+    if (it == g_regs.end()) return 0;
+    const Reg& r = it->second;
+    if (r.damaged || r.too_big) return kUnsavedEver;
+    return r.dirty || r.wr_busy ? std::max<int64_t>(g_tick - r.since, 0) + 1 : 0;
+}
 bool reg_piece_ok(int64_t cx, int64_t cz) {
     if (!g_att) return true;
     const auto it = g_regs.find(key_of_piece(cx, cz));
@@ -807,6 +826,7 @@ void reg_note(int64_t cx, int64_t cz) {
     const auto it = g_regs.find(key_of_piece(cx, cz));
     if (it == g_regs.end()) return;
     if (it->second.land == 0) it->second.land = reg_cap();   // the first change in the region: it is built in under the rule its land was made with
+    if (!it->second.dirty && !it->second.wr_busy) it->second.since = g_tick;
     it->second.dirty = true;
     ++it->second.gen;
 }
@@ -943,7 +963,11 @@ void reg_tick() {
         step_slice(e.first, e.second);
         g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
     }
-    if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
+    // The periodic save. Between two saves of a cart that saves by itself it would leave the land newer than the cart's block for up to 30 seconds (a battery that dies then doubles what was
+    // put down and loses what was dug), so for such a cart it waits twice as long, counted from the cart's last blob_save: it comes only when the cart has stopped saving. (Knob 14, tests only: as it was)
+    const bool saves = g_tick - g_mom_ask < 2 * int64_t(kRegSaveTicks) && !g_knob[14];
+    const int64_t since = g_tick - (saves ? std::max(g_last_save, g_mom_ask) : g_last_save);
+    if ((since >= (g_knob[3] ? g_knob[3] : (saves ? 2 : 1) * int64_t(kRegSaveTicks))) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
     for (auto it = g_regs.begin(); it != g_regs.end();) {
         const Reg& r = it->second;
@@ -1006,11 +1030,13 @@ void reg_written(int64_t world, int64_t rx, int64_t rz, int64_t counter, int sta
         r.last.swap(r.sent);
         r.sent.clear();
         r.on_disk = true;
+        r.since = r.sent_at;
         if (r.gen == r.sent_gen) r.dirty = false;
         g_stats.bytes_written += int64_t(r.last.size());
     } else {
         r.fail = status == 0 ? 1 : status;
         r.retry_at = g_tick + kRetryTicks;
+        r.mom = false;   // (the moment that runs is done with it)
         r.sent.clear();
         if (status == 2 && !g_full_said) { g_full_said = true; say("saving: the store is full; the changes stay in memory and are tried again"); }
         if (status == kRegWroteLimit && !g_limit_said) { g_limit_said = true; say("saving: the world files of this cart reached their total limit; what is stored is kept, regions that are not stored yet are not stored, and the changes stay in memory"); }

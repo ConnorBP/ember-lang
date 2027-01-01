@@ -41,8 +41,8 @@ async function shot(src, o) {
   s.cmd(3, 9000); s.tick(0);
   for (let i = 0; i < 70; i++) s.tick(0);   // the sun map follows a jump of the clock within 32 ticks
   // colours and the light plane (0 to 100 a pixel, what the display shows between the 16 colours) together: a pixel is (colour, light)
-  const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
-  const lp = M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+  const fb = L.peekBytes(M, '_ec_framebuffer', 23040);
+  const lp = L.peekBytes(M, '_ec_light_plane', 23040);
   return { fb, lp };
 }
 // pixels that differ in a box

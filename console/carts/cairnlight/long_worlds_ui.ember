@@ -21,26 +21,14 @@ global g_wd_bar: i64 = 0;
 global g_wd_nameno: i64 = 0;            // a counter for the offered names
 
 // names of our own: two words, a first of at most six letters and a second of at most five (a name has twelve), easy to tell apart
-fn wd_first_word(i: i64, out: u8[]) -> i64 {
-    let mut w: u8[] = "AMBER";
-    let k: i64 = i & 15;
-    if (k == 1) { w = "BRIAR"; } else if (k == 2) { w = "CINDER"; } else if (k == 3) { w = "DUSK"; } else if (k == 4) { w = "FERN"; } else if (k == 5) { w = "GORSE"; } else if (k == 6) { w = "HEATH"; }
-    else if (k == 7) { w = "IVY"; } else if (k == 8) { w = "HAZEL"; } else if (k == 9) { w = "KELP"; } else if (k == 10) { w = "LARCH"; } else if (k == 11) { w = "MOSS"; } else if (k == 12) { w = "NETTLE"; }
-    else if (k == 13) { w = "OAK"; } else if (k == 14) { w = "PEAT"; } else if (k == 15) { w = "QUILL"; }
-    let n: i64 = len(w);
-    for (let mut j: i64 = 0; j < n; j += 1) { out[j] = w[j]; }
-    return n;
+fn wd_word(list: u8[], n: i64, out: u8[], at: i64) -> i64 {          // word n of a list into out; its length
+    let mut a: i64 = 0; let mut k: i64 = n;
+    while (k > 0) { if (list[a] == 124) { k -= 1; } a += 1; }
+    while (list[a + k] != 124) { out[at + k] = list[a + k]; k += 1; }
+    return k;
 }
-fn wd_second_word(i: i64, out: u8[], at: i64) -> i64 {
-    let mut w: u8[] = "FELL";
-    let k: i64 = i & 15;
-    if (k == 1) { w = "HOLM"; } else if (k == 2) { w = "MERE"; } else if (k == 3) { w = "TARN"; } else if (k == 4) { w = "DALE"; } else if (k == 5) { w = "CROFT"; } else if (k == 6) { w = "WOLD"; }
-    else if (k == 7) { w = "BECK"; } else if (k == 8) { w = "GARTH"; } else if (k == 9) { w = "SCAR"; } else if (k == 10) { w = "LOW"; } else if (k == 11) { w = "REACH"; } else if (k == 12) { w = "SHAW"; }
-    else if (k == 13) { w = "NESS"; } else if (k == 14) { w = "HAUGH"; } else if (k == 15) { w = "ROWAN"; }
-    let n: i64 = len(w);
-    for (let mut j: i64 = 0; j < n; j += 1) { out[at + j] = w[j]; }
-    return n;
-}
+fn wd_first_word(i: i64, out: u8[]) -> i64 { return wd_word("AMBER|BRIAR|CINDER|DUSK|FERN|GORSE|HEATH|IVY|HAZEL|KELP|LARCH|MOSS|NETTLE|OAK|PEAT|QUILL|", i & 15, out, 0); }
+fn wd_second_word(i: i64, out: u8[], at: i64) -> i64 { return wd_word("FELL|HOLM|MERE|TARN|DALE|CROFT|WOLD|BECK|GARTH|SCAR|LOW|REACH|SHAW|NESS|HAUGH|ROWAN|", i & 15, out, at); }
 // the n-th offered name into g_wd_nn: 256 of them; the same name as a world that exists is passed over
 fn wd_offer_name(n: i64) {
     let mut k: i64 = n;
@@ -95,7 +83,9 @@ fn wd_load_world(play: i64, fresh: i64) {
 }
 // play begins; over a damaged block the title asks first (ll_keep_ask)
 fn wd_begin() {
+    if (!wd_known(g_wd_cur)) { wd_open(); return; }          // (its block is a newer game's, and the list did not know yet)
     if (g_have_save == 0 && save_bad()) { g_mode = M_TITLE; g_mt = 0; g_ll_ask = 2; return; }
+    if (wd_stores()) { g_mode = M_TITLE; g_mt = 0; g_ll_ask = 4; return; }
     start_play();
 }
 // when a world is loaded: play at once (it was chosen in the list) or the title
@@ -160,7 +150,7 @@ fn wd_do_erase(i: i64) {
     if (was) { wd_load_world(0, 0); }
 }
 fn wd_do_grow(i: i64) {
-    wd_put(i, WF_VER, LL_NEWEST); wd_put(i, WF_FLAGS, wd_get(i, WF_FLAGS) | WD_GREW);
+    wd_raise(i, LL_NEWEST); wd_put(i, WF_FLAGS, wd_get(i, WF_FLAGS) | WD_GREW);
     wd_write();
     if (i == g_wd_cur) { wd_load_world(0, 0); }   // the world is made again under the newer rule (the window in memory has the old one)
 }

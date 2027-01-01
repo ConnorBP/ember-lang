@@ -1,5 +1,5 @@
 // CAIRNLIGHT - things: the names, how long each block takes to break and with which tool, what it leaves, the satchel of 24 slots, the belt
-// of four tools, and the list of everything you can make. A "thing" is an id: blocks (1..47) can be placed, items (48..) cannot. Nothing you own
+// of four tools, and the list of everything you can make. A "thing" is an id: blocks (1..127) can be placed, the things of the satchel (128..146) cannot. Nothing you own
 // is ever deleted: a stack that does not fit stays where it is, a dying player's things go into a bundle, a full satchel keeps the block unbroken.
 
 const NSLOT: i64 = 24;
@@ -7,7 +7,7 @@ const HOTBAR: i64 = 8;
 const STACK: i64 = 50;
 const NITEM: i64 = 8;
 
-// a thing of the satchel (48 to 66; ids from 98 on are blocks of the Long Land, and 128 on will be things again): never `id < I_FIRST`, which called every new block a thing
+// THE test for a thing of the satchel (128 to 146): every other number is a block
 fn is_thing(id: i64) -> bool { return id >= I_FIRST && id <= I_LAST; }
 fn placeable(id: i64) -> bool { return id == B_SLAB || id >= 1 && !is_thing(id) && id != B_WATER && id != B_CAIRN && id != B_KEEL && id != B_FIRE && id != B_LAMP_OUT && id != B_WAYSTONE && id != B_SPROUT && id != B_RIMEKALE && id != B_SLUICE && id != B_TRACK && id != B_CART; }
 fn is_food(id: i64) -> bool { return id == I_ROAST || id == I_BROTH || id == I_KALE; }
@@ -25,51 +25,32 @@ fn fuel_of(id: i64) -> i64 {
 fn item_name(id: i64) -> i64 {          // a row for each number, "?" where there is none
     if (id == B_FIRE && g_world == 3) { return text("FIRE"); }
     if (lt_has(id)) { return lt_name(id); }
-    return fw_pad("?||||||||||||||TURF|||||||||||LOAM|||||||||||SLATE||||||||||SAND|||||||||||WATER||||||||||CINDERWOOD|||||EMBERLEAF||||||EMBERSTONE|||||CAIRNSTONE|||||CAIRNFIRE||||||?||||||||||||||BOARDS|||||||||WORKSTONE||||||HEARTH|||||||||HEARTH|||||||||RUSHLIGHT||||||RUSHLIGHT||||||CRATE||||||||||REEDS||||||||||REED CURTAIN|||BEDROLL||||||||ASHROOT||||||||CELLARCAP||||||KILN|||||||||||KILN|||||||||||BRICKS|||||||||GLASS||||||||||TINSTONE|||||||COPPERSTONE||||LAMP|||||||||||LAMP|||||||||||GLAZED LAMP||||DOOR|||||||||||SHUTTER||||||||LADDER|||||||||STAIRS|||||||||HALF BLOCK|||||SLATE BRICK||||SIGNPOST|||||||FEN MUD||||||||PACKED SNOW||||ICE||||||||||||SKY-IRON ORE|||SEEDLING|||||||RIMEKALE|||||||WAYSTONE|||||||SLUICE PLUG||||DOWN|||||||||||RESIN||||||||||KINDLING|||||||RIME SHARD|||||ROAST ASHROOT||BROTH||||||||||BRONZE|||||||||TIN||||||||||||COPPER|||||||||WING SILK||||||GRUB HUSK||||||WHETSTONE||||||BUCKET|||||||||CLAY|||||||||||ASHROOT SEED|||CELLARCAP SPORERIMEKALE SEED||SKY-IRON|||||||RIMEKALE LEAF||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||?||||||||||||||SLAB|||||||||||", 15, id < 0 || id > 96 ? 0 : id);
+    let r: i64 = is_thing(id) || id < 48 || id > 66 ? row_of(id) : 0;      // (48 to 66: no block yet)
+    return fw_pad("?||||||||||||||TURF|||||||||||LOAM|||||||||||SLATE||||||||||SAND|||||||||||WATER||||||||||CINDERWOOD|||||EMBERLEAF||||||EMBERSTONE|||||CAIRNSTONE|||||CAIRNFIRE||||||?||||||||||||||BOARDS|||||||||WORKSTONE||||||HEARTH|||||||||HEARTH|||||||||RUSHLIGHT||||||RUSHLIGHT||||||CRATE||||||||||REEDS||||||||||REED CURTAIN|||BEDROLL||||||||ASHROOT||||||||CELLARCAP||||||KILN|||||||||||KILN|||||||||||BRICKS|||||||||GLASS||||||||||TINSTONE|||||||COPPERSTONE||||LAMP|||||||||||LAMP|||||||||||GLAZED LAMP||||DOOR|||||||||||SHUTTER||||||||LADDER|||||||||STAIRS|||||||||HALF BLOCK|||||SLATE BRICK||||SIGNPOST|||||||FEN MUD||||||||PACKED SNOW||||ICE||||||||||||SKY-IRON ORE|||SEEDLING|||||||RIMEKALE|||||||WAYSTONE|||||||SLUICE PLUG||||DOWN|||||||||||RESIN||||||||||KINDLING|||||||RIME SHARD|||||ROAST ASHROOT||BROTH||||||||||BRONZE|||||||||TIN||||||||||||COPPER|||||||||WING SILK||||||GRUB HUSK||||||WHETSTONE||||||BUCKET|||||||||CLAY|||||||||||ASHROOT SEED|||CELLARCAP SPORERIMEKALE SEED||SKY-IRON|||||||RIMEKALE LEAF||SLAB|||||||||||", 15, r == B_SLAB ? 67 : (r < 0 || r > 66 ? 0 : r));
 }
 // what a thing is for, in a few words
 fn item_use(id: i64) -> i64 {
     if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
     if (id == I_BUCKET) { return fl_bucket_use(); }
-    return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||WALLS AND CRATES||||||||||||||||||||||||||||||||||WARMTH AND FOOD|||||||||||||||||||||||||||||||||||LIGHT FOR ONE NIGHT|||||||||||||||||||||||||||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL|||||||||||||||||||||||||||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||USE TO OPEN AND SHUT|||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||BUILD, FILL||||||||||||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STAND|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||BEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||USE: SHARPENS TOOLS||||||||||||||||||||||||||||||||||||||||||||||||||||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||HALF A BLOCK: LOW OR HIGH|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||WITH THE POT: LIGHT, RUN|", 25, id);
+    let r: i64 = row_of(id); let at: u8[] = "011200340000506070890:;0000000000<<=>000??@00000ABCDEF00000G00HIJKL00000000000000000000000000000M0000000000000N";          // (which row of the list a thing has: 0 none)
+    return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||WALLS AND CRATES|||||||||WARMTH AND FOOD||||||||||LIGHT FOR ONE NIGHT||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STANDBEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES||||USE: SHARPENS TOOLS||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5|||||||||HALF A BLOCK: LOW OR HIGHWITH THE POT: LIGHT, RUN|", 25, r >= 0 && r < len(at) ? (at[r] as i64) - 48 : 0);
 }
 
 // ---- breaking ----
 // ticks of holding to break a block by hand; 0 = cannot be broken
+const HARD: i64[48] = [0, 36, 24, 110, 18, 0, 80, 12, 420, 0, 0, 0, 40, 100, 100, 100, 8, 8, 60, 8, 8, 20, 8, 8, 120, 120, 100, 20, 420, 420, 30, 30, 30, 40, 30, 20, 40, 60, 100, 20, 20, 20, 30, 600, 6, 6, 0, 60];          // by block, 0 to 47
 fn hardness(id0: i64) -> i64 {
     let id: i64 = kin(id0);
     if (id == B_SLAB) { return 20; }
-    if (id == B_TURF) { return 36; }
-    if (id == B_LOAM) { return 24; }
-    if (id == B_SAND) { return 18; }
-    if (id == B_SLATE) { return 110; }
-    if (id == B_WOOD) { return 80; }
-    if (id == B_LEAF) { return 12; }
-    if (id == B_STONE || id == B_TINSTONE || id == B_COPPERSTONE) { return 420; }
-    if (id == B_SKYIRON) { return 600; }
-    if (id == B_MUD || id == B_SNOW) { return 20; }
-    if (id == B_ICE) { return 30; }
-    if (id == B_SPROUT || id == B_RIMEKALE) { return 6; }
-    if (id == B_SLUICE) { return 60; }
-    if (id == B_BOARDS || id == B_STAIRS || id == B_DOOR) { return 40; }
-    if (id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_BRICKS || id == B_SLATEBRICK) { return 100; }
-    if (id == B_KILN || id == B_KILN_LIT) { return 120; }
-    if (id == B_CRATE || id == B_HALF) { return 60; }
-    if (id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN) { return 8; }
-    if (id == B_BEDROLL || id == B_GLASS || id == B_LADDER || id == B_SIGN) { return 20; }
-    if (id == B_LAMP || id == B_LAMP_OUT || id == B_GLAZED || id == B_SHUTTER) { return 30; }
     if (lt_has(id)) { return lt_hard(id); }
-    return 0;
+    return id >= 0 && id < 48 ? HARD[id] : 0;
 }
 // which tool is quick on it: 0 pick, 1 spade, 2 hatchet, 3 blade, 4 hands are as good as any
 fn tool_for(id0: i64) -> i64 {
-    let id: i64 = kin(id0);
+    let id: i64 = kin(id0); let t: u8[] = "011010240000200044244444000000000222200211004400";
     if (id == B_SLAB) { return 2; }
-    if (id == B_TURF || id == B_LOAM || id == B_SAND || id == B_MUD || id == B_SNOW) { return 1; }
-    if (id == B_WOOD || id == B_BOARDS || id == B_CRATE || id == B_DOOR || id == B_STAIRS || id == B_SIGN || id == B_LADDER || id == B_SHUTTER) { return 2; }
-    if (id == B_LEAF || id == B_RUSH || id == B_RUSH_OUT || id == B_REEDS || id == B_ASHROOT || id == B_CELLARCAP || id == B_CURTAIN || id == B_BEDROLL || id == B_SPROUT || id == B_RIMEKALE) { return 4; }
     if (lt_has(id)) { return lt_tool(id); }
-    return 0;
+    return id >= 0 && id < 48 ? (t[id] as i64) - 48 : 0;
 }
 // the edge of a new tool, in blocks
 fn edge_of(tier: i64) -> i64 { if (tier >= 3) { return 700; } if (tier >= 2) { return 360; } return 120; }
@@ -338,6 +319,7 @@ fn spill(id: i64, n: i64) {
         if (g_it_id[i] == id && g_it_n[i] + n <= STACK) { g_it_n[i] += n; return; }
     }
     let slot: i64 = item_free();
+    if (slot < 0 && g_world == 3) { st_lay(id, n, g_px >> 8, g_py >> 8, g_pz >> 8); }          // (all eight heaps lie somewhere)
     if (slot >= 0) {
         g_it_id[slot] = id; g_it_n[slot] = n;
         g_it_x[slot] = g_px; g_it_y[slot] = g_py + 100; g_it_z[slot] = g_pz; g_it_t[slot] = 0;

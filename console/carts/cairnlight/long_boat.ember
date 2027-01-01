@@ -455,15 +455,10 @@ fn bo_save(a: u8[], at: i64) -> i64 {
 }
 fn bo_load_save(a: u8[], at: i64, end: i64) {
     bt_on = false; bt_made = 0; bt_ride_load = 0; bt_lx = 1 << 40; bt_lz = 0; bt_sp = 0; bt_id = 0;
-    let mut p: i64 = at;
-    while (p + 2 <= end) {
-        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
-        if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == BT_TAG && len >= 5) {
-            let f: i64 = get32(a, p + 2);
-            bt_made = f & 1; bt_ride_load = (f >> 1) & 1;
-            if ((f & 4) != 0) { bt_lx = get32(a, p + 3); bt_lz = get32(a, p + 4); }
-        }
-        p += 2 + len;
+    let p: i64 = sec_find(a, at, end, BT_TAG); let len: i64 = sec_len(a, p);
+    if (len >= 5) {
+        let f: i64 = get32(a, p + 2);
+        bt_made = f & 1; bt_ride_load = (f >> 1) & 1;
+        if ((f & 4) != 0) { bt_lx = get32(a, p + 3); bt_lz = get32(a, p + 4); }
     }
 }

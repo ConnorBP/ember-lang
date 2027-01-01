@@ -66,7 +66,7 @@ fn ll_wake_go() {                        // the way back is chosen: the eye is t
 }
 fn ll_wake_wait() -> bool {              // true while the land is being made
     g_ll_wk += 1;
-    vox_cam(g_px, g_py + EYE, g_pz);
+    st_eye(g_px, g_py + EYE, g_pz);
     backlight(100);
     g_gen = min_i64(vox_ready(), LL_READY);
     if (g_ll_wk < 6 || (vox_ready() < LL_READY && g_ll_wk < 1200)) { draw_loading(); return true; }

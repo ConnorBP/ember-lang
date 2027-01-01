@@ -1,0 +1,567 @@
+// THE LONG LAND, package ll-stores: crates, lit things, crops and bundles are THINGS OF THE LAND (kinds 30 to 33, plan_LONG_LAND.md 4.9 and 6.5), so there are as many as one likes.
+//
+// WHAT LIES WHERE
+//   30 crate    its 16 slots in the four words, 16 bits each: the number of the thing (8), how many (bits 8 to 14); bit 15 of the first word is the mark M, see below
+//   31 lit      a: 1 hearth, 2 rushlight, 3 lamp, 4 kiln (+ M); b: the hour it goes out (0: a lamp, or a cold kiln); c: a kiln's job: what, how many << 8, ready at << 16
+//   32 crop     a: 1 ashroot, 2 cellarcap, 3 rimekale; b: the hour it is ripe
+//   33 bundle   up to four things, d the part (0 to 3, or 4 to 7: a bundle that was changed is set anew beside the old one before that goes): 12 stacks each in a, b and c (+ M in a)
+//   An hour is a tick of the game's own clock (g_time), as in the lists of old: a night one sleeps through counts, a pause does not. The console's count of the ticks a thing slept (field 8) knows
+//   neither. Nothing runs for what sleeps: when it is awake again its hour has passed or not (st_wake, st_fires, st_crops).
+//
+// THE HANDS. The lists of the game (16 crates, bundles, 32 lit things) are still there, as what one has IN HAND: a crate that is opened, a bundle that is dropped or taken up, a kiln that is given work. Only those
+// are changed, and the game's block keeps them as it always did. So what goes from the satchel into a crate is in ONE file with the satchel, and a battery that dies between the files of the land and the
+// block can neither lose nor double it: the crate in the land changes only after the block that says so is safe. The way of an entry (st_s):
+//   0 changed  ->  1 in the block st_q, which is on its way  ->  2 that block is safe: into the land as soon as its land is here  ->  3 in the land since tick st_q, whose file is not written yet
+//   ->  6 the file of its land holds it, too (vox_unsaved)  ->  5 the next block, st_q, leaves it out  ->  that block is safe: the entry is free.    4: a copy of what the land holds, nothing changed: free at any time.
+// THE RULE: an entry leaves the block only when the file that holds its thing is known to be written, and goes into the land only when the block that holds it is. Each asks for its own land: one damaged
+// region, or a store that refuses one write, keeps what is there in the block and nothing else. And what somebody has open (g_bag_crate) is never let go, nor left out.
+// An entry of an OLD save is one in step 2: it waits in the list until its land is here, and is then a thing of the land. Nothing else carries old worlds over.
+// THE MARK M on a thing of the land: an entry is (or was) out for it and is right when both are there. An entry that meets a thing without M belongs to somebody who knew no things of the land (the game from before
+// the worlds has played on): then both are right, and they are put together.
+const K_CRATE: i64 = 30; const K_LIT: i64 = 31; const K_CROP: i64 = 32; const K_BUNDLE: i64 = 33;
+const ST_M: i64 = 32768;
+const ST_BD: i64 = 24; const ST_F: i64 = 32; const ST_N: i64 = 64;       // entries: 0 to 23 crates (15: the pannier, which never lies in the land), 24 to 31 bundles, 32 to 63 lit things
+const ST_TAG: i64 = 0x524F5453;          // "STOR": the entries the header has no room for, and where bundles lie
+const M_LAND_FULL: i64 = 45; const M_ST_WAIT: i64 = 46;
+const M_ST_SICK: i64 = 47;
+const ST_NEVER: i64 = 1 << 50;
+const ST_SICK: i64 = 7200;               // land whose changes have waited this long is not stored for now (its file is damaged, the store refuses it): it may not take all the hands
+global st_s: i64[64]; global st_q: i64[64];
+global st_mg: i64 = 0;                   // entries that hold already what a thing without M held: taken from it, or put together with it (bits; in the block: where the file of the land could not be written it still says no M)
+global st_i: i64 = 0;                    // the entry that is looked at next (one a tick)
+global st_evq: i64 = 0;                  // the first block without the entries that had to go before their time (ST_NEVER: not written yet)
+global st_ld: i64 = 0;                   // entries (bits) whose thing the land has held, or may hold: such a bundle does not simply move (st_move)
+global st_gn: i64 = 0;                   // how many crates and bundles of this round a save brings on
+global st_sick: bool = false;            // the last entry that was asked for was refused because its land cannot be stored
+global st_orph: bool = false;            // a crate woke that wants a look: M without an entry, or no block
+global st_next: i64 = 0;                 // the hour the next light of the land goes out
+global st_ripe: i64 = 0;                 // the hour the next crop of the land is ripe
+global st_hid: i64[16]; global st_hn: i64 = 0; global st_hov: bool = false;      // the hearths that are awake (st_hov: there are more)
+global st_hx: i64 = 0; global st_hy: i64 = 0; global st_hz: i64 = 0;             // where the last light asked for stands
+global st_nx: i64[12]; global st_ny: i64[12]; global st_nz: i64[12]; global st_nn: i64 = 0; global st_nf: bool = false;      // the bundles of the land near you (drawn, picked up)
+global st_px: i64[32]; global st_py: i64[32]; global st_pz: i64[32]; global st_pn: i64 = 0;       // where bundles lie, for the mark that leads there
+global st_gx: i64 = 0; global st_gy: i64 = 0 - 1; global st_gz: i64 = 0;          // the crate of one's own that was broken last (it pays nothing as a cache)
+global st_bt: i64 = 0; global st_bx: i64 = 0; global st_bz: i64 = 0; global st_bc: i64 = 0; global st_bi: i64 = 0;          // when and for which place a new bundle was made last, its cell, its number
+global st_wt: i64[16];                   // the light each Gutterwing flies at
+
+fn st_new() {
+    for (let mut u: i64 = 0; u < ST_N; u += 1) { st_s[u] = 0; st_q[u] = 0; }
+    st_mg = 0; st_i = 0; st_evq = 0; st_ld = 0; st_gn = 0; st_orph = true; st_next = 0; st_ripe = 0; st_hn = 0; st_hov = true; st_nn = 0; st_nf = true; st_pn = 0; st_gy = 0 - 1;
+}
+// ---- an entry by its number ----
+fn st_on(u: i64) -> bool { return u < ST_BD ? g_cr_on[u] != 0 : (u < ST_F ? g_bd_on[u - ST_BD] != 0 : g_f_k[u - ST_F] != 0); }
+fn st_x(u: i64) -> i64 { return u < ST_BD ? g_cr_x[u] : (u < ST_F ? g_bd_x[u - ST_BD] : g_f_x[u - ST_F]); }
+fn st_y(u: i64) -> i64 { return u < ST_BD ? g_cr_y[u] : (u < ST_F ? g_bd_y[u - ST_BD] : g_f_y[u - ST_F]); }
+fn st_z(u: i64) -> i64 { return u < ST_BD ? g_cr_z[u] : (u < ST_F ? g_bd_z[u - ST_BD] : g_f_z[u - ST_F]); }
+fn st_kind(u: i64) -> i64 { return u < ST_BD ? K_CRATE : (u < ST_F ? K_BUNDLE : K_LIT); }
+fn st_free(u: i64) {
+    if (u < ST_BD) { g_cr_on[u] = 0; } else if (u < ST_F) { g_bd_on[u - ST_BD] = 0; st_nf = true; } else { g_f_k[u - ST_F] = 0; }
+    st_mg = st_mg & ~(1 << u);
+}
+fn st_find(lo: i64, hi: i64, x: i64, y: i64, z: i64) -> i64 {
+    for (let mut u: i64 = lo; u < hi; u += 1) { if (u != 15 && st_on(u) && st_x(u) == x && st_y(u) == y && st_z(u) == z) { return u; } }
+    return 0 - 1;
+}
+// the thing of a kind whose block it is, or 0
+fn st_at(kind: i64, x: i64, y: i64, z: i64) -> i64 {
+    let n: i64 = thing_near(x, z, 0, kind);
+    for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y) { return t; } }
+    return 0;
+}
+fn st_where(t: i64) -> i64 { st_hx = thing_get(t, 1); st_hy = thing_get(t, 2); st_hz = thing_get(t, 3); return vox_get(st_hx, st_hy, st_hz); }          // (into st_hx, st_hy, st_hz; the block that is there)
+fn st_mark(u: i64, on: bool) {
+    let y: i64 = st_y(u); let n: i64 = thing_near(st_x(u), st_z(u), 0, st_kind(u));
+    for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y) { let a: i64 = thing_get(t, 4); thing_set(t, 4, on ? a | ST_M : a & ~ST_M); } }
+}
+// the entry was changed: it goes through the block first
+fn st_touch(u: i64) { if (st_s[u] == 4) { st_mark(u, true); } st_s[u] = 0; }
+// The eye is set here and nowhere else, for vox_ready() speaks of the place the eye was set to last. In the tick in which one arrives somewhere (a start, a waking) that is not yet where one stands: an entry
+// that asked from there went into a land that was not here, and what it had to take away stayed
+global st_vx: i64 = 0; global st_vz: i64 = 0;
+fn st_eye(x: i64, y: i64, z: i64) { vox_cam(x, y, z); st_vx = x >> 8; st_vz = z >> 8; }
+fn st_cover(x: i64, z: i64) -> bool { return max(abs(x - st_vx), abs(z - st_vz)) + 16 < vox_ready(); }      // its piece is here, and all its things are awake
+
+// ---- sixteen bits a stack ----
+fn st_pack(ids: i64[], ns: i64[], at: i64) -> i64 {
+    let mut w: i64 = 0;
+    for (let mut k: i64 = 3; k >= 0; k -= 1) { w = (w << 16) | (ns[at + k] > 0 ? (ids[at + k] & 255) | (ns[at + k] << 8) : 0); }
+    return w;
+}
+fn st_unpack(w: i64, ids: i64[], ns: i64[], at: i64) {
+    for (let mut k: i64 = 0; k < 4; k += 1) { let v: i64 = w >> (16 * k); let n: i64 = (v >> 8) & 127; ns[at + k] = n; ids[at + k] = n > 0 ? v & 255 : 0; }
+}
+fn st_empty(t: i64) -> bool { return ((thing_get(t, 4) & ~ST_M) | thing_get(t, 5) | thing_get(t, 6) | thing_get(t, 7)) == 0; }      // (a crate)
+fn st_count(ns: i64[]) -> i64 { let n: i64 = len(ns); let mut c: i64 = 0; for (let mut i: i64 = 0; i < n; i += 1) { if (ns[i] > 0) { c += 1; } } return c; }
+// puts up to n of a thing into a row of stacks; returns what did not fit
+fn st_put(ids: i64[], ns: i64[], id: i64, n: i64) -> i64 {
+    let m: i64 = len(ns); let mut left: i64 = n;
+    for (let mut s: i64 = 0; s < m && left > 0; s += 1) { if (ns[s] > 0 && ids[s] == id && ns[s] < STACK) { let t: i64 = min(left, STACK - ns[s]); ns[s] += t; left -= t; } }
+    for (let mut s: i64 = 0; s < m && left > 0; s += 1) { if (ns[s] == 0) { let t: i64 = min(left, STACK); ids[s] = id; ns[s] = t; left -= t; } }
+    return left;
+}
+
+// ---- a free entry ----
+// One that is free, or one whose thing the file of its land holds already (a copy first). None of the others: the block would lose it before the land has it.
+fn st_gives(u: i64) -> bool { return u != 15 && u != g_bag_crate && (!st_on(u) || st_s[u] >= 4); }
+fn st_hands(lo: i64, hi: i64) -> i64 { let mut n: i64 = 0; for (let mut u: i64 = lo; u < hi; u += 1) { if (st_gives(u)) { n += 1; } } return n; }
+fn st_slot(lo: i64, hi: i64) -> i64 {
+    for (let mut pass: i64 = 0; pass < 3; pass += 1) {
+        for (let mut u: i64 = lo; u < hi; u += 1) {
+            if (!st_gives(u) || (pass < 2 && st_on(u) && (pass == 0 || st_s[u] != 4))) { continue; }
+            if (pass == 2) { st_evq = ST_NEVER; }
+            st_free(u); return u;
+        }
+    }
+    if (g_sv_state != 3) { save_soon(); }
+    return 0 - 1;
+}
+fn st_no() { say(st_sick ? M_ST_SICK : M_ST_WAIT); }
+fn st_take(lo: i64, hi: i64, x: i64, y: i64, z: i64, s: i64) -> i64 {       // ... and it is for this cell, empty
+    st_sick = vox_unsaved(x, z) > ST_SICK && st_hands(lo, hi) <= (hi - lo) / 3;
+    if (st_sick) { return 0 - 1; }
+    let u: i64 = st_slot(lo, hi);
+    if (u < 0) { return u; }
+    st_s[u] = s; st_q[u] = 0; let bit: i64 = 1 << u; st_mg = s == 4 ? st_mg | bit : st_mg & ~bit; st_ld = s == 4 ? st_ld | bit : st_ld & ~bit;
+    if (u < ST_BD) { g_cr_on[u] = 1; g_cr_x[u] = x; g_cr_y[u] = y; g_cr_z[u] = z; for (let mut i: i64 = u * 16; i < u * 16 + 16; i += 1) { g_cr_id[i] = 0; g_cr_n[i] = 0; } return u; }
+    if (u < ST_F) { let b: i64 = u - ST_BD; g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut i: i64 = b * 48; i < b * 48 + 48; i += 1) { g_bd_id[i] = 0; g_bd_n[i] = 0; } return u; }
+    let f: i64 = u - ST_F; g_f_k[f] = FK_KILN; g_f_x[f] = x; g_f_y[f] = y; g_f_z[f] = z; g_f_t[f] = 0; g_f_a[f] = 0; g_f_b[f] = 0; g_f_c[f] = 0;
+    return u;
+}
+
+// ---- crates ----
+// the entry of one's own crate at a cell (it is taken into the hands), or -1: none of one's own, or no hand free
+fn st_crate(x: i64, y: i64, z: i64) -> i64 {
+    let c: i64 = st_find(0, ST_BD, x, y, z);
+    if (c >= 0) { return c; }
+    let t: i64 = st_at(K_CRATE, x, y, z);
+    if (t == 0) { return 0 - 1; }
+    let u: i64 = st_take(0, ST_BD, x, y, z, 4);
+    if (u >= 0) { for (let mut k: i64 = 0; k < 4; k += 1) { st_unpack(thing_get(t, 4 + k), g_cr_id[..], g_cr_n[..], u * 16 + k * 4); } }
+    return u;
+}
+fn st_own(x: i64, y: i64, z: i64) -> bool { return st_find(0, ST_BD, x, y, z) >= 0 || st_at(K_CRATE, x, y, z) != 0; }
+fn st_used(x: i64, y: i64, z: i64) -> i64 {           // how many of its slots hold something
+    let c: i64 = st_find(0, ST_BD, x, y, z);
+    if (c >= 0) { return st_count(g_cr_n[c * 16 .. c * 16 + 16]); }
+    let t: i64 = st_at(K_CRATE, x, y, z); let mut n: i64 = 0;
+    if (t != 0) { for (let mut k: i64 = 0; k < 16; k += 1) { if (((thing_get(t, 4 + (k >> 2)) >> ((k & 3) * 16 + 8)) & 127) != 0) { n += 1; } } }
+    return n;
+}
+// a crate of one's own begins here: false where the land holds no more things (an emptied cache gives the place of its mark, it is one's own from now on)
+fn st_crate_new(x: i64, y: i64, z: i64) -> bool {
+    if (st_own(x, y, z) || thing_put(K_CRATE, x, y, z, 0, 0, 0, 0) != 0) { return true; }
+    let d: i64 = st_at(K_DONE, x, y, z);
+    if (d == 0) { return false; }
+    thing_del(d);
+    return thing_put(K_CRATE, x, y, z, 0, 0, 0, 0) != 0;
+}
+fn st_crate_gone(x: i64, y: i64, z: i64) {           // its block was broken; it is empty (break_block, and a blast has emptied it)
+    let c: i64 = st_find(0, ST_BD, x, y, z); let t: i64 = st_at(K_CRATE, x, y, z);
+    if (c < 0 && t == 0) { return; }          // (a cache nobody has opened: it gives now what it holds, long_fires.ember lf_dug)
+    st_gx = x; st_gy = y; st_gz = z;
+    if (c >= 0) { if (st_s[c] != 4) { st_touch(c); return; } st_free(c); }          // (the land may still hold what was in it: it goes when the block that knows better is safe)
+    if (t != 0) { if (st_empty(t)) { thing_del(t); } else { st_orph = true; } }
+}
+fn st_spill(c: i64, x: i64, y: i64, z: i64) {          // what the crate held goes into a bundle at a place
+    if (st_count(g_cr_n[c * 16 .. c * 16 + 16]) == 0) { return; }
+    st_touch(c);
+    for (let mut i: i64 = c * 16; i < c * 16 + 16; i += 1) { let n: i64 = g_cr_n[i]; g_cr_n[i] = 0; if (n > 0) { lk_put_bundle(g_cr_id[i], n, x, y, z); } g_cr_id[i] = 0; }
+}
+fn st_ap_crate(c: i64) -> bool {
+    let x: i64 = g_cr_x[c]; let y: i64 = g_cr_y[c]; let z: i64 = g_cr_z[c]; let mut t: i64 = st_at(K_CRATE, x, y, z);
+    if (t != 0 && (thing_get(t, 4) & ST_M) == 0 && ((st_mg >> c) & 1) == 0 && !st_empty(t)) {      // somebody who knew no things of the land filled this crate: both are right
+        let mut ids: i64[16]; let mut ns: i64[16];
+        for (let mut k: i64 = 0; k < 4; k += 1) { st_unpack(thing_get(t, 4 + k), ids[..], ns[..], k * 4); }
+        for (let mut k: i64 = 0; k < 16; k += 1) { if (ns[k] > 0) { let left: i64 = st_put(g_cr_id[c * 16 .. c * 16 + 16], g_cr_n[c * 16 .. c * 16 + 16], ids[k], ns[k]); if (left > 0) { lk_put_bundle(ids[k], left, x, y, z); } } }
+        st_mg = st_mg | (1 << c); st_s[c] = 0;
+        return false;
+    }
+    if (vox_get(x, y, z) != B_CRATE) {
+        if (st_count(g_cr_n[c * 16 .. c * 16 + 16]) > 0) { st_spill(c, x, y, z); return false; }
+        if (t != 0) { thing_del(t); }
+        return true;
+    }
+    if (t == 0) { t = thing_put(K_CRATE, x, y, z, 0, 0, 0, 0); }
+    if (t == 0) { return false; }          // (full: it stays in the list, and works from there)
+    for (let mut k: i64 = 0; k < 4; k += 1) { thing_set(t, 4 + k, st_pack(g_cr_id[..], g_cr_n[..], c * 16 + k * 4) | (k == 0 ? ST_M : 0)); }
+    return true;
+}
+// Crates that woke with M and have no entry, or whose block is gone (the files of the land were newer than the block; the game from before the worlds broke it): M goes, the contents come out as a bundle. One a tick
+fn st_orphans() {
+    if (blob_info(bslot(), 2) < st_evq || vox_ready() < 32) { return; }
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CRATE);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i); let a: i64 = thing_get(t, 4); let v: i64 = st_where(t); let x: i64 = st_hx; let y: i64 = st_hy; let z: i64 = st_hz;
+        if (((a & ST_M) == 0 && v == B_CRATE) || v < 0 || st_find(0, ST_BD, x, y, z) >= 0) { continue; }
+        if (v == B_CRATE) { thing_set(t, 4, a & ~ST_M); continue; }
+        if (st_empty(t)) { thing_del(t); return; }
+        let c: i64 = st_crate(x, y, z);
+        if (c >= 0) { st_spill(c, x, y, z); }
+        return;
+    }
+    st_orph = false;
+}
+
+// ---- bundles ----
+fn st_cell_taken(x: i64, y: i64, z: i64) -> bool { return st_find(ST_BD, ST_F, x, y, z) >= 0 || st_at(K_BUNDLE, x, y, z) != 0; }
+// a place for a bundle where none lies yet (two at one place would be one thing of the land), or NONE
+fn st_bcell(x: i64, y: i64, z: i64) -> i64 {
+    for (let mut r: i64 = 0; r < 25; r += 1) {
+        let c: i64 = bundle_cell(x + (r % 5 == 0 ? 0 : (r % 5 == 1 ? 2 : (r % 5 == 2 ? 0 - 2 : (r % 5 == 3 ? 4 : 0 - 4)))), y, z + (r / 5 == 0 ? 0 : (r / 5 == 1 ? 2 : (r / 5 == 2 ? 0 - 2 : (r / 5 == 3 ? 4 : 0 - 4)))));
+        if (!st_cell_taken(px_of(c), py_of(c), pz_of(c))) { return c; }
+    }
+    return NONE;
+}
+fn st_bundle(x: i64, y: i64, z: i64) -> i64 {          // the bundle of the land at a cell, taken into the hands: its entry, or -1
+    let u: i64 = st_take(ST_BD, ST_F, x, y, z, 4);
+    if (u < 0) { return u; }
+    let n: i64 = thing_near(x, z, 0, K_BUNDLE); let b: i64 = (u - ST_BD) * 48; st_nf = true;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i);
+        if (thing_get(t, 2) == y) { let p: i64 = b + (thing_get(t, 7) & 3) * 12; for (let mut k: i64 = 0; k < 3; k += 1) { st_unpack(thing_get(t, 4 + k), g_bd_id[..], g_bd_n[..], p + k * 4); } }
+    }
+    return u;
+}
+fn st_bnear(id: i64, n: i64, x: i64, y: i64, z: i64, r: i64) -> i64 {          // into those of the list within r blocks (also into one that was emptied and waits for the save: it lies there again)
+    let mut left: i64 = n;
+    for (let mut b: i64 = 0; b < NBD && left > 0; b += 1) { if (g_bd_on[b] != 0 && abs(g_bd_x[b] - x) <= r && abs(g_bd_z[b] - z) <= r && abs(g_bd_y[b] - y) <= r) { left = st_bput(b, id, left); } }
+    return left;
+}
+// n of a thing into the bundles within three blocks of a place, else into a new one there; returns what found no place
+fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
+    let long: bool = g_world == 3; let b: i64 = st_bi; let mut left: i64 = n;
+    if (long && st_bt == g_play_t && st_bx == x && st_bz == z && g_bd_on[b] != 0 && cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]) == st_bc) { left = st_bput(b, id, left); }          // the stack before made a new one, perhaps a little farther away: this one goes there, too
+    left = st_bnear(id, left, x, y, z, 3);
+    let mut more: bool = long;
+    while (left > 0 && more) {          // those of the land: one after the other, where it has room
+        more = false;
+        let m: i64 = thing_near(x, z, 5, K_BUNDLE);
+        for (let mut i: i64 = 0; i < m && !more; i += 1) {
+            st_where(thing_nth(i));
+            if (abs(st_hx - x) > 3 || abs(st_hy - y) > 3 || abs(st_hz - z) > 3 || st_find(ST_BD, ST_F, st_hx, st_hy, st_hz) >= 0) { continue; }
+            let u: i64 = st_bundle(st_hx, st_hy, st_hz);
+            if (u < 0) { return left; }
+            more = true; left = st_bput(u - ST_BD, id, left);
+        }
+    }
+    if (left <= 0) { return 0; }
+    let c: i64 = long ? st_bcell(x, y, z) : bundle_cell(x, y, z);
+    if (is_none(c)) { return left; }
+    st_bt = g_play_t; st_bx = x; st_bz = z; st_bc = c;
+    let u: i64 = st_take(ST_BD, long ? ST_F : ST_BD + 4, px_of(c), py_of(c), pz_of(c), 0);          // (the islands have four)
+    if (u >= 0) { st_bi = u - ST_BD; left = st_bput(st_bi, id, left); }
+    return left;
+}
+fn st_bput(b: i64, id: i64, n: i64) -> i64 {
+    let left: i64 = st_put(g_bd_id[b * 48 .. b * 48 + 48], g_bd_n[b * 48 .. b * 48 + 48], id, n);
+    if (left < n && g_world == 3) { g_bd_on[b] = 1; st_touch(ST_BD + b); }
+    return left;
+}
+fn st_ap_bundle(b: i64) -> bool {          // the new parts are set beside the old ones (d: the part, and 4 in every second turn); then the old ones go, or, where the land has no room, the new ones, and the bundle stays in the list
+    let x: i64 = g_bd_x[b]; let y: i64 = g_bd_y[b]; let z: i64 = g_bd_z[b]; let full: bool = g_bd_on[b] == 1; let mut turn: i64 = 0; let mut ok: bool = true;
+    let mut n: i64 = thing_near(x, z, 0, K_BUNDLE);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i);
+        if (thing_get(t, 2) != y) { continue; }
+        if ((thing_get(t, 4) & ST_M) == 0 && full && ((st_mg >> (ST_BD + b)) & 1) == 0) { let c: i64 = st_bcell(x, y, z); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; } return false; }      // another one lies here: this one lies beside it
+        turn = (thing_get(t, 7) & 4) ^ 4;
+    }
+    if (full && n == 0 && vox_get(x, y, z) > 0 && !is_none(st_rise(x, y, z))) { return false; }          // (something came over it: bundle_tick moves it first)
+    for (let mut p: i64 = 0; p < 4 && full && ok; p += 1) {
+        let at: i64 = b * 48 + p * 12;
+        if (st_count(g_bd_n[at .. at + 12]) > 0) { ok = thing_put(K_BUNDLE, x, y, z, st_pack(g_bd_id[..], g_bd_n[..], at) | ST_M, st_pack(g_bd_id[..], g_bd_n[..], at + 4), st_pack(g_bd_id[..], g_bd_n[..], at + 8), p | turn) != 0; }
+    }
+    n = thing_near(x, z, 0, K_BUNDLE);
+    for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y && ((thing_get(t, 7) & 4) == turn) != ok) { thing_del(t); } }
+    if (full && ok) { st_place(x, y, z, x, y, z); }
+    return ok;
+}
+// where a bundle lies, for the mark: put down, moved, or gone (ty below 0)
+fn st_place(x: i64, y: i64, z: i64, tx: i64, ty: i64, tz: i64) {
+    let mut i: i64 = 0;
+    while (i < st_pn && (st_px[i] != x || st_py[i] != y || st_pz[i] != z)) { i += 1; }
+    if (i == 32 || (ty < 0 && i < st_pn)) {          // it goes; or there is no room for one more, and the oldest is forgotten (it lies where it lies)
+        st_pn -= 1; i = i == 32 ? 0 : i;
+        while (i < st_pn) { st_px[i] = st_px[i + 1]; st_py[i] = st_py[i + 1]; st_pz[i] = st_pz[i + 1]; i += 1; }
+    }
+    if (ty < 0) { return; }
+    if (i == st_pn) { st_pn += 1; }
+    st_px[i] = tx; st_py[i] = ty; st_pz[i] = tz;
+}
+fn st_near_scan() {
+    st_nf = false; st_nn = 0;
+    let bx: i64 = g_px >> 8; let bz: i64 = g_pz >> 8; let n: i64 = thing_near(bx, bz, 64, K_BUNDLE);
+    for (let mut i: i64 = 0; i < n && st_nn < 12; i += 1) {
+        st_where(thing_nth(i));
+        let mut know: bool = st_find(ST_BD, ST_F, st_hx, st_hy, st_hz) >= 0;
+        for (let mut j: i64 = 0; j < st_nn && !know; j += 1) { know = st_nx[j] == st_hx && st_ny[j] == st_hy && st_nz[j] == st_hz; }
+        if (!know) { st_nx[st_nn] = st_hx; st_ny[st_nn] = st_hy; st_nz[st_nn] = st_hz; st_nn += 1; }
+    }
+    if (st_nn == 12) { return; }
+    for (let mut i: i64 = 0; i < st_pn; i += 1) {          // a mark that leads to nothing goes
+        if (abs(st_px[i] - bx) > 24 || abs(st_pz[i] - bz) > 24 || !st_cover(st_px[i], st_pz[i])) { continue; }
+        if (!st_cell_taken(st_px[i], st_py[i], st_pz[i])) { st_place(st_px[i], st_py[i], st_pz[i], 0, 0 - 1, 0); return; }
+    }
+}
+// where a bundle has to go: out of the block that came over it, or down to the ground it lost; NONE: it lies well (also where nothing better is near: in deep water)
+fn st_rise(x: i64, y: i64, z: i64) -> i64 {
+    let v: i64 = vox_get(x, y, z);
+    if (v > 0) { return bundle_cell(x, y, z) == cell(x, y, z) ? NONE : st_bcell(x, y, z); }
+    return v == B_AIR && y > 1 && vox_get(x, y - 1, z) == B_AIR && !st_cell_taken(x, y - 1, z) ? cell(x, y - 1, z) : NONE;
+}
+// A bundle in hand goes to another cell. One the land has held goes through the block like every other change, as two entries: the old one, emptied, for the cell it leaves, and a new one for the cell it comes
+// to. Both are in the same block, so a battery that dies between the files of two regions neither loses nor doubles it. No hand free: it stays where it is for now.
+fn st_move(b: i64, to: i64) {
+    let u: i64 = ST_BD + b; let x: i64 = g_bd_x[b]; let y: i64 = g_bd_y[b]; let z: i64 = g_bd_z[b]; let was: i64 = st_s[u]; let mut v: i64 = b;
+    if (((st_ld >> u) & 1) != 0) {
+        if (!st_cover(x, z) || st_hands(ST_BD, ST_F) < (st_gives(u) ? 2 : 1)) { return; }
+        st_s[u] = 0;
+        v = st_take(ST_BD, ST_F, px_of(to), py_of(to), pz_of(to), 0) - ST_BD;
+        if (v < 0) { st_s[u] = was; return; }
+        if (was == 4) { st_mark(u, true); }
+        let id: i64[] = g_bd_id[..]; let n: i64[] = g_bd_n[..];
+        for (let mut i: i64 = 0; i < 48; i += 1) { id[v * 48 + i] = id[b * 48 + i]; n[v * 48 + i] = n[b * 48 + i]; id[b * 48 + i] = 0; n[b * 48 + i] = 0; }
+        g_bd_on[b] = 2;
+    } else { g_bd_x[b] = px_of(to); g_bd_y[b] = py_of(to); g_bd_z[b] = pz_of(to); st_s[u] = 0; }
+    st_place(x, y, z, px_of(to), py_of(to), pz_of(to)); st_nf = true;
+}
+fn st_bundles_tick() {          // every four ticks, before the list is looked at: a bundle of the land you touch is taken up, and none hangs in the air or lies under a block
+    if (st_nf || (g_play_t & 15) == 0) { st_near_scan(); }
+    for (let mut j: i64 = 0; j < st_nn; j += 1) {
+        let x: i64 = st_nx[j]; let y: i64 = st_ny[j]; let z: i64 = st_nz[j];
+        if ((g_play_t & 31) == 0) {
+            let to: i64 = st_rise(x, y, z);
+            if (!is_none(to)) {
+                if (st_hands(ST_BD, ST_F) > 1) { let u: i64 = st_bundle(x, y, z); if (u >= 0) { st_move(u - ST_BD, to); } }
+                return;
+            }
+        }
+        let dx: i64 = x * 256 + 128 - g_px; let dz: i64 = z * 256 + 128 - g_pz; let dy: i64 = y * 256 - g_py;
+        if (dx * dx + dz * dz >= 200 * 200 || dy <= 0 - 400 || dy >= 500) { continue; }
+        if (st_bundle(x, y, z) < 0) { st_no(); }          // (the list gives you what fits: survive.ember bundle_tick)
+        return;
+    }
+}
+
+// ---- lit things ----
+fn st_due(t: i64) { if (t > 0) { st_next = min(st_next, t); } }
+fn st_hearth_add(t: i64) { if (st_hn < 16) { st_hid[st_hn] = t; st_hn += 1; } else { st_hov = true; } }
+fn st_burns(k: i64, v: i64) -> bool { return k == FK_LAMP ? v == B_LAMP || v == B_GLAZED : v == expect_block(k); }
+// a light is set here: the thing of the land, or 0 where it holds no more
+fn st_light(k: i64, x: i64, y: i64, z: i64, until: i64) -> i64 {
+    let mut t: i64 = st_at(K_LIT, x, y, z);
+    if (t == 0) { t = thing_put(K_LIT, x, y, z, k, until, 0, 0); } else { thing_set(t, 4, k); thing_set(t, 5, until); }
+    if (t != 0) { st_due(until); if (k == FK_HEARTH) { st_hearth_add(t); } if (k == FK_RUSH) { lk_neighbours(x, y, z); } }          // (a keg beside it)
+    return t;
+}
+// the nearest light of the kinds in `mask` (a bit each) round a cell, r sideways and dy up and down: the thing, or 0; where it stands in st_hx, st_hy, st_hz. what: 0 any, -1 a kiln without work, -2 no glazed lamp, else its block
+fn st_lit(x: i64, y: i64, z: i64, r: i64, dy: i64, mask: i64, what: i64) -> i64 {
+    let n: i64 = thing_near(x, z, r + (r >> 1), K_LIT);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i); let k: i64 = thing_get(t, 4) & 7;
+        if (((mask >> k) & 1) == 0) { continue; }
+        let v: i64 = st_where(t);
+        if (abs(st_hx - x) > r || abs(st_hz - z) > r || abs(st_hy - y) > dy || (k != FK_LAMP && thing_get(t, 5) <= g_time) || (what == 0 - 1 && (thing_get(t, 6) != 0 || st_find(ST_F, ST_N, st_hx, st_hy, st_hz) >= 0))) { continue; }
+        if (what > 0 ? v == what : st_burns(k, v) && (what != 0 - 2 || v != B_GLAZED)) { return t; }
+    }
+    return 0;
+}
+fn st_hearth(x: i64, y: i64, z: i64, r: i64, dy: i64) -> i64 {          // the nearest burning hearth: the few there are have a list of their own (asked often, among many lamps)
+    if (st_hov) { return st_lit(x, y, z, r, dy, 1 << FK_HEARTH, 0); }
+    let mut best: i64 = 0; let mut bd: i64 = 1 << 60; let mut i: i64 = 0;
+    while (i < st_hn) {
+        let t: i64 = st_hid[i]; let hx: i64 = thing_get(t, 1); let hy: i64 = thing_get(t, 2); let hz: i64 = thing_get(t, 3);
+        if (thing_get(t, 0) != K_LIT || (thing_get(t, 4) & 7) != FK_HEARTH) { st_hn -= 1; st_hid[i] = st_hid[st_hn]; continue; }
+        i += 1;
+        let d: i64 = (hx - x) * (hx - x) + (hz - z) * (hz - z);
+        if (d < bd && abs(hx - x) <= r && abs(hz - z) <= r && abs(hy - y) <= dy && thing_get(t, 5) > g_time && vox_get(hx, hy, hz) == B_HEARTH_LIT) { best = t; bd = d; st_hx = hx; st_hy = hy; st_hz = hz; }
+    }
+    return best;
+}
+fn st_out(t: i64) {          // it goes out: the block, and the thing (a kiln with work in it stays, cold)
+    let k: i64 = thing_get(t, 4) & 7;
+    if (st_burns(k, st_where(t))) { put_out_at(k, st_hx, st_hy, st_hz); }
+    if (k == FK_KILN && thing_get(t, 6) != 0) { thing_set(t, 5, 0); } else { thing_del(t); }
+}
+// at the hour of the next one: what has burnt down goes out, four a tick
+fn st_fires() {
+    st_next = ST_NEVER; st_hn = 0; st_hov = false; let mut outs: i64 = 0; let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_LIT);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i); let b: i64 = thing_get(t, 5);
+        if (b <= 0) { continue; }
+        if (b > g_time) { st_due(b); if ((thing_get(t, 4) & 7) == FK_HEARTH) { st_hearth_add(t); } }
+        else if (outs == 4) { st_next = g_time; }
+        else { st_where(t); if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { outs += 1; st_out(t); } }          // (in the list: it was fed, and the list knows better)
+    }
+}
+// a light begins at a cell (use.ember f_add): a rushlight or a lamp is a thing of the land at once; a hearth and a kiln have their place there and lie in the list until they are lit. -1: the land holds no more
+fn st_lit_new(k: i64, x: i64, y: i64, z: i64, until: i64) -> i64 {
+    if (k == FK_RUSH || k == FK_LAMP) { return st_light(k, x, y, z, until) != 0 ? 0 : 0 - 1; }
+    if (st_at(K_LIT, x, y, z) == 0 && thing_put(K_LIT, x, y, z, k, until, 0, 0) == 0) { return 0 - 1; }
+    st_due(until);
+    return st_lit_take(x, y, z);
+}
+// the light at a cell in the list, taken from the land when it is not there: for what one lights, feeds, gives work to or breaks. -1: none
+fn st_lit_take(x: i64, y: i64, z: i64) -> i64 {
+    let t: i64 = st_at(K_LIT, x, y, z);
+    if (t == 0) { return 0 - 1; }
+    let u: i64 = st_take(ST_F, ST_N, x, y, z, 4);
+    if (u < 0) { return u; }
+    let f: i64 = u - ST_F; let c: i64 = thing_get(t, 6);
+    g_f_k[f] = thing_get(t, 4) & 7; g_f_t[f] = thing_get(t, 5); g_f_a[f] = c & 255; g_f_b[f] = (c >> 8) & 255; g_f_c[f] = c >> 16;
+    return f;
+}
+// a light leaves the list, and the land with it. A kiln: when the block that says so is safe (its work may still stand in the land)
+fn st_lit_del(f: i64) {
+    let u: i64 = ST_F + f;
+    if (g_f_k[f] == FK_KILN && st_s[u] != 4) { if (g_f_t[f] != 0 || g_f_a[f] != 0) { g_f_t[f] = 0; g_f_a[f] = 0; st_touch(u); } return; }
+    let t: i64 = st_at(K_LIT, g_f_x[f], g_f_y[f], g_f_z[f]);
+    if (t != 0) { if (g_f_k[f] == FK_KILN && thing_get(t, 6) != 0) { g_f_t[f] = 0; g_f_a[f] = 0; st_touch(u); return; } thing_del(t); }
+    st_free(u);
+}
+fn st_ap_lit(f: i64) -> bool {
+    let k: i64 = g_f_k[f]; let x: i64 = g_f_x[f]; let y: i64 = g_f_y[f]; let z: i64 = g_f_z[f]; let v: i64 = vox_get(x, y, z); let t: i64 = st_at(K_LIT, x, y, z);
+    if (k != FK_KILN) {
+        if (!st_burns(k, v)) { if (t != 0) { thing_del(t); } return true; }
+        return st_light(k, x, y, z, k == FK_LAMP ? 0 : max(g_f_t[f], t != 0 ? thing_get(t, 5) : 0)) != 0;
+    }
+    let kiln: bool = v == B_KILN || v == B_KILN_LIT;
+    if (t != 0 && (thing_get(t, 4) & ST_M) == 0 && thing_get(t, 6) != 0 && ((st_mg >> (ST_F + f)) & 1) == 0) { let c: i64 = thing_get(t, 6); st_mg = st_mg | (1 << (ST_F + f)); st_s[ST_F + f] = 0; lk_put_bundle(c & 255, (c >> 8) & 255, x, y, z); return false; }
+    if (!kiln && g_f_a[f] != 0) { lk_put_bundle(g_f_a[f], g_f_b[f], x, y, z); g_f_a[f] = 0; g_f_t[f] = 0; st_touch(ST_F + f); return false; }
+    if (!kiln || (g_f_a[f] == 0 && g_f_t[f] <= g_time)) { if (t != 0) { thing_del(t); } return true; }
+    let job: i64 = g_f_a[f] == 0 ? 0 : g_f_a[f] | (g_f_b[f] << 8) | (g_f_c[f] << 16);
+    st_due(g_f_t[f]);
+    if (t == 0) { return thing_put(K_LIT, x, y, z, FK_KILN | ST_M, g_f_t[f], job, 0) != 0; }
+    thing_set(t, 4, FK_KILN | ST_M); thing_set(t, 5, g_f_t[f]); thing_set(t, 6, job);
+    return true;
+}
+// every 20 ticks: a kiln near you whose work is done comes into the list, where kiln_step hands it over (or whose block is gone: its work lies there as a heap)
+fn st_kilns() {
+    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 9, K_LIT);
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i); let c: i64 = thing_get(t, 6);
+        if (c == 0) { continue; }
+        let v: i64 = st_where(t);
+        if ((v != B_KILN && v != B_KILN_LIT) || ((c >> 16) <= g_time && inv_room(c & 255))) { if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { st_lit_take(st_hx, st_hy, st_hz); return; } }
+    }
+}
+fn st_wing(i: i64) -> i64 {          // the light creature i flies at: looked for anew now and then, not at every step
+    if (thing_get(st_wt[i], 0) != K_LIT || rnd(24) == 0) { st_wt[i] = st_lit(c_x(i) >> 8, c_y(i) >> 8, c_z(i) >> 8, 48, 48, (1 << FK_RUSH) | (1 << FK_LAMP), 0 - 2); }
+    return st_wt[i];
+}
+
+// ---- crops ----
+fn st_sow(k: i64, x: i64, y: i64, z: i64) -> bool { st_ripe = min(st_ripe, g_time + grow_ticks()); return thing_put(K_CROP, x, y, z, k, g_time + grow_ticks(), 0, 0) != 0; }
+// water (or slag) took a block that is a thing of the land: the thing goes with it, and a seed is washed out of the ground (slag leaves nothing)
+fn st_washed(was: i64, x: i64, y: i64, z: i64, water: bool) {
+    let t: i64 = was == B_SPROUT ? st_at(K_CROP, x, y, z) : (was == B_RUSH ? st_at(K_LIT, x, y, z) : 0);
+    if (t == 0) { return; }
+    if (was == B_SPROUT && water) { drop_out(seed_of(thing_get(t, 4)), 1, x, y, z); }
+    thing_del(t);
+}
+// at the hour of the next one: four crops a tick ripen, or wait another ten seconds where their need does not hold
+fn st_crops() {
+    st_ripe = ST_NEVER; let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CROP); let mut ids: i64[4]; let mut m: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        let t: i64 = thing_nth(i); let b: i64 = min(thing_get(t, 5), g_time + grow_ticks());      // (a run that was begun again on its old land has a younger clock)
+        if (b > g_time) { st_ripe = min(st_ripe, b); } else if (m < 4) { ids[m] = t; m += 1; } else { st_ripe = g_time; }
+    }
+    for (let mut i: i64 = 0; i < m; i += 1) {
+        let t: i64 = ids[i]; let k: i64 = thing_get(t, 4); let v: i64 = st_where(t); let x: i64 = st_hx; let y: i64 = st_hy; let z: i64 = st_hz;
+        if (v != B_SPROUT) { thing_del(t); }
+        else if (crop_place_rule(k, x, y, z) == 0) { vox_set(x, y, z, crop_block(k)); thing_del(t); g_crops_ripe += 1; }
+        else { thing_set(t, 5, g_time + 600); st_ripe = min(st_ripe, g_time + 600); }
+    }
+}
+
+// ---- the hooks ----
+fn st_wake(id: i64, kind: i64, slept: i64) {
+    if (kind == K_CRATE) { if ((thing_get(id, 4) & ST_M) != 0 || st_where(id) != B_CRATE) { st_orph = true; } }
+    else if (kind == K_LIT) { st_due(thing_get(id, 5)); if ((thing_get(id, 4) & 7) == FK_HEARTH) { st_hearth_add(id); } }
+    else if (kind == K_CROP) { st_ripe = min(st_ripe, thing_get(id, 5)); }
+    else if (kind == K_BUNDLE) { st_nf = true; }
+}
+fn st_apply(u: i64) -> bool {
+    if (!st_cover(st_x(u), st_z(u))) { return false; }
+    return u < ST_BD ? st_ap_crate(u) : (u < ST_F ? st_ap_bundle(u - ST_BD) : st_ap_lit(u - ST_F));
+}
+fn st_visit(u: i64) {
+    let s: i64 = st_s[u];
+    if (u == 15 || (u == g_bag_crate && s > 3)) { return; }          // (what one has open stays in hand)
+    if (s == 4) { st_free(u); return; }
+    let x: i64 = st_x(u); let z: i64 = st_z(u); let d: i64 = max(abs(x - (g_px >> 8)), abs(z - (g_pz >> 8)));
+    if (s < 2 && d > 40 && d < 200 && (g_sv_state & 1) == 0) { save_soon(); }          // you walk away from it: its block is written now, while its land is still here to take it (else it waits in the list until you come back)
+    if (u >= ST_F && g_f_k[u - ST_F] != FK_KILN) { if (st_apply(u)) { st_free(u); } return; }          // (a hearth, a rushlight, a lamp hold nothing one owns)
+    let safe: bool = st_q[u] > 0 && blob_info(bslot(), 2) >= st_q[u];
+    if (s == 5 && safe) { st_mark(u, false); st_free(u); return; }
+    let un: i64 = s == 3 ? vox_unsaved(x, z) : 0;
+    if (s == 3 && un <= g_play_t - st_q[u]) { st_s[u] = 6; }
+    if (s != 2 && un <= ST_SICK && u < ST_F) { st_gn += 1; }
+    if (s == 1 && safe) { st_s[u] = 2; }
+    if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3; st_q[u] = g_play_t; st_ld = st_ld | (1 << u); }
+}
+fn st_step() {
+    if (st_on(st_i)) { st_visit(st_i); }          // (each is asked for here, not in itself: a function that is called costs its whole length)
+    st_i = (st_i + 1) & 63;
+    if (st_i == ST_F) { if (st_gn > 0 && (g_sv_state & 1) == 0 && (st_hands(0, ST_BD) < 10 || st_hands(ST_BD, ST_F) < 4)) { save_soon(); } st_gn = 0; }          // (few hands are free: the saves that empty the others come at once, not every 30 seconds)
+}
+fn st_tick() {
+    st_step();
+    if (g_time >= st_next) { st_fires(); }
+    if (g_time >= st_ripe) { st_crops(); }
+    if (st_orph) { st_orphans(); }
+}
+// You lie where you fell: before you wake somewhere else the block that holds your bundle is written and the land takes it, as long as it is here. true: not yet (seven seconds at the most, and a store that
+// refuses is not waited for: then it stays in hand, and in the block, until you come by)
+fn st_rests() -> bool {
+    if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }
+    for (let mut k: i64 = 0; k < 4; k += 1) { st_step(); }
+    if (g_mt > 420 || g_sv_state == 3) { return false; }
+    for (let mut u: i64 = 0; u < ST_F; u += 1) { if (u != 15 && st_on(u) && st_s[u] < 2 && st_cover(st_x(u), st_z(u))) { return true; } }
+    return false;
+}
+// The last place for what fits nowhere: a bundle set into the land itself, here or up to two pieces away
+fn st_lay(id: i64, n: i64, x: i64, y: i64, z: i64) -> bool {
+    let mut left: i64 = n;
+    for (let mut k: i64 = 0; k < 25 && left > 0; k += 1) {
+        let c: i64 = st_bcell(x + ((k + 2) % 5 - 2) * 16, y, z + ((k / 5 + 2) % 5 - 2) * 16);
+        if (is_none(c)) { continue; }
+        let t: i64 = min(left, STACK);
+        if (thing_put(K_BUNDLE, px_of(c), py_of(c), pz_of(c), (id & 255) | (t << 8), 0, 0, 0) != 0) { left -= t; st_place(px_of(c), py_of(c), pz_of(c), px_of(c), py_of(c), pz_of(c)); st_nf = true; k -= 1; }
+    }
+    return left == 0;
+}
+// the block is about to be written: what the files of the land hold is left out of it
+fn st_before_save() {
+    for (let mut u: i64 = 0; u < ST_N; u += 1) { if (st_s[u] == 6 && st_on(u) && u != g_bag_crate) { st_s[u] = 5; st_q[u] = 0; } }
+}
+fn st_after_save(n: i64) {          // n: its number, 0: it was refused
+    for (let mut u: i64 = 0; u < ST_N; u += 1) {
+        if (st_s[u] == 5 && st_q[u] == 0) { st_q[u] = n; if (n == 0) { st_s[u] = 6; } }
+        if (st_s[u] == 0 && n > 0) { st_s[u] = 1; st_q[u] = n; }
+    }
+    if (st_evq == ST_NEVER && n > 0) { st_evq = n; }
+}
+fn st_keep(u: i64) -> bool { return st_on(u) && (g_world != 3 || u == 15 || (st_s[u] != 4 && st_s[u] != 5)); }          // does the block hold this entry?
+fn st_save(a: u8[], at: i64) -> i64 {
+    let mut p: i64 = at + 5 + 3 * st_pn;
+    put32(a, at, ST_TAG); put32(a, at + 2, st_mg & 0xFFFFFFFF); put32(a, at + 3, st_mg >> 32); put32(a, at + 4, st_pn);
+    for (let mut i: i64 = 0; i < st_pn; i += 1) { put32(a, at + 5 + 3 * i, st_px[i]); put32(a, at + 6 + 3 * i, st_py[i]); put32(a, at + 7 + 3 * i, st_pz[i]); }
+    for (let mut c: i64 = 16; c < ST_BD; c += 1) { if (st_keep(c)) { p = put_crate(a, p, c); } }
+    for (let mut b: i64 = 4; b < NBD; b += 1) { if (st_keep(ST_BD + b)) { p = put_bundle(a, p, b); } }
+    put32(a, at + 1, p - at - 2);
+    return p;
+}
+fn st_load_save(a: u8[], at0: i64, end: i64) {
+    let at: i64 = sec_find(a, at0, end, ST_TAG); let n: i64 = min(sec_len(a, at), HDR_WORDS); let l: i64[] = g_ld[..];          // (g_ld: the header was read from it, it is free)
+    for (let mut i: i64 = 0; i < n; i += 1) { l[i] = get32(a, at + 2 + i); }
+    if (n >= 3) {
+        st_mg = (l[0] & 0xFFFFFFFF) | (l[1] << 32); st_pn = clamp(l[2], 0, min(32, (n - 3) / 3));
+        for (let mut i: i64 = 0; i < st_pn; i += 1) { st_px[i] = l[3 + 3 * i]; st_py[i] = l[4 + 3 * i]; st_pz[i] = l[5 + 3 * i]; }
+        let mut p: i64 = 3 + 3 * st_pn;          // then the entries: a crate (16 to 23) or a bundle (4 to 7)
+        while (p < n && p + (l[p] >= 16 ? 36 : 100) <= n) { if (l[p] >= 16) { p = take_crate(l, p, clamp(l[p], 16, 23)); } else { p = take_bundle(l, p, clamp(l[p], 4, 7)); } }
+    }
+    st_ld = 0 - 1;          // (the land may hold each of them already)
+    for (let mut u: i64 = 0; u < ST_N; u += 1) { st_s[u] = g_ld_ver == 4 ? 2 : 0; }          // (the block that was read is safe; a run that goes on from the title may have one on its way)
+    for (let mut b: i64 = 0; b < NBD; b += 1) { if (g_bd_on[b] != 0 && st_count(g_bd_n[b * 48 .. b * 48 + 48]) == 0) { g_bd_on[b] = 2; } }
+}

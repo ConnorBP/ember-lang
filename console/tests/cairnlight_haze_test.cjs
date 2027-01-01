@@ -46,8 +46,8 @@ async function shot(src, o) {
   put(); s.tick(0);
   s.cmd(3, 9000); s.tick(0);
   for (let i = 0; i < 40; i++) { if (o.eye) put(); s.tick(0); }
-  const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
-  const lp = M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+  const fb = L.peekBytes(M, '_ec_framebuffer', 23040);
+  const lp = L.peekBytes(M, '_ec_light_plane', 23040);
   if (o.png) fs.writeFileSync(o.png, L.png(fb, M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64), 3));   // (a picture to look at: HAZE_PNG=file)
   return { fb, lp, lum: PAL_LUM(M) };
 }

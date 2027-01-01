@@ -51,7 +51,7 @@ fn tick() {
     if (op == 14) { g_stn = load(51); tracen(make_one(load(52)) ? 1 : 0); }
     if (op == 15) { for (let mut i: i64 = 0; i < NITEM; i += 1) { g_it_id[i] = 0; g_it_n[i] = 0; } }
     if (op == 16) { fi_ps = load(51); tracen(lk_use(load(52), load(53), load(54), load(55)) ? 1 : 0); tracen(fi_m - 16); zt_state(); }
-    if (op == 17) { tracen(crate_new(load(51), load(52), load(53)) ? 1 : 0); let c: i64 = crate_find(load(51), load(52), load(53)); g_cr_id[c * 16 + load(54)] = load(55); g_cr_n[c * 16 + load(54)] = load(56); tracen(c); }
+    if (op == 17) { tracen(crate_new(load(51), load(52), load(53)) ? 1 : 0); let c: i64 = crate_find(load(51), load(52), load(53)); g_cr_id[c * 16 + load(54)] = load(55); g_cr_n[c * 16 + load(54)] = load(56); crate_changed(c); tracen(c); }
     if (op == 18) { for (let mut b: i64 = 0; b < NBD; b += 1) { tracen(g_bd_on[b]); for (let mut s: i64 = 0; s < 48; s += 1) { tracen(g_bd_id[b * 48 + s]); tracen(g_bd_n[b * 48 + s]); } } }
     if (op == 19) { tracen(g_cr_on[load(51)]); for (let mut s: i64 = 0; s < 16; s += 1) { tracen(g_cr_id[load(51) * 16 + s]); tracen(g_cr_n[load(51) * 16 + s]); } }
     if (op == 20) { g_warm = load(51); g_bank = 0; g_px = load(52) * 256 + 128; g_py = load(53) * 256; g_pz = load(54) * 256 + 128; g_kn_x = 0; g_kn_z = 0; g_kn_y = 0; tracen(g_warm); }
@@ -71,7 +71,7 @@ fn tick() {
     if (op == 34) { tracen(lk_leaves_burn(load(51), load(52), load(53))); zt_state(); }
     if (op == 35) { g_wet = load(51); }
     if (op == 36) { tracen(ll_sleet() ? 1 : 0); }
-    if (op == 37) { let i: i64 = f_find(load(51), load(52), load(53)); tracen(i); if (i >= 0) { g_f_a[i] = load(54); g_f_b[i] = load(55); } }
+    if (op == 37) { let i: i64 = f_find(load(51), load(52), load(53)); tracen(i); if (i >= 0) { g_f_a[i] = load(54); g_f_b[i] = load(55); f_changed(i); } }
     if (op == 38) { for (let mut b: i64 = 0; b < NBD; b += 1) { g_bd_on[b] = 1; g_bd_x[b] = 0 - 100000; g_bd_y[b] = 1; g_bd_z[b] = 0; for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_id[b * 48 + s] = B_STONE; g_bd_n[b * 48 + s] = 50; } } }
     if (op == 39) { for (let mut r: i64 = 1; r < 15; r += 1) { for (let mut mx: i64 = 0 - r; mx <= r; mx += 1) { for (let mut mz: i64 = 0 - r; mz <= r; mz += 1) { if (max(abs(mx), abs(mz)) == r && march_kind(mx, mz) == load(51)) { tracen(march_x(mx, mz)); tracen(march_z(mx, mz)); return; } } } } tracen(0 - 99999); }
     if (op == 40) { tracen(lk_echo); tracen(lk_noise); tracen(lk_fl_t); }
@@ -91,8 +91,8 @@ fn tick() {
     if (w == 6) { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 343; i += 1) { s += vox_get(load(52) + i % 7, load(53), load(54)); } tracen(s); } if (w == 7) { let mut s: i64 = 0; for (let mut i: i64 = 0; i < 343; i += 1) { s += i % 7; } tracen(s); } }
     if (op == 60) { let b: i64 = load(51); g_bd_on[b] = 1; g_bd_x[b] = load(52); g_bd_y[b] = load(53); g_bd_z[b] = load(54); for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_id[b * 48 + s] = s < load(55) ? 200 + b * 48 + s : 0; g_bd_n[b * 48 + s] = s < load(55) ? 50 : 0; } }
     if (op == 61) { let b: i64 = load(51); g_bd_id[b * 48 + load(52)] = load(53); g_bd_n[b * 48 + load(52)] = load(54); }
-    if (op == 62) { let c: i64 = crate_find(load(51), load(52), load(53)); for (let mut s: i64 = 0; s < 16; s += 1) { g_cr_id[c * 16 + s] = load(54) + s; g_cr_n[c * 16 + s] = load(55); } tracen(c); }
-    if (op == 63) { let mut n: i64 = 0; for (let mut f: i64 = 0; f < NF; f += 1) { if (g_f_k[f] != 0) { n += 1; } } tracen(n); }
+    if (op == 62) { let c: i64 = crate_find(load(51), load(52), load(53)); for (let mut s: i64 = 0; s < 16; s += 1) { g_cr_id[c * 16 + s] = load(54) + s; g_cr_n[c * 16 + s] = load(55); } crate_changed(c); tracen(c); }
+    if (op == 63) { let mut n: i64 = 0; for (let mut f: i64 = 0; f < NF; f += 1) { if (g_f_k[f] != 0 && (g_f_k[f] != FK_KILN || g_f_t[f] != 0 || g_f_a[f] != 0)) { n += 1; } } let m: i64 = thing_near(g_px >> 8, g_pz >> 8, 200, K_LIT); for (let mut i: i64 = 0; i < m; i += 1) { st_where(thing_nth(i)); if (st_find(ST_F, ST_N, st_hx, st_hy, st_hz) < 0) { n += 1; } } tracen(n); }      // (those of the land and those in hand; a kiln that waits for the save with nothing in it is none)
     if (op == 64) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NSLOT; i += 1) { n += g_inv_n[i]; } tracen(n); }
     if (op == 65) { for (let mut i: i64 = 0; i < NSLOT; i += 1) { g_inv_n[i] = 0; g_inv_id[i] = 0; } }
     if (op == 66) { tracen(lk_qn); tracen(falls_busy()); }
@@ -283,7 +283,7 @@ function testCrates(text) {
   keg(g, AX, cy, AZ);
   blast(g, AX, cy, AZ);
   check(get(g, AX + 1, cy, AZ) === 0 && get(g, AX - 2, cy + 1, AZ) === 0, 'both crates broke');
-  check(crateOf(g, c1).on === 0 && crateOf(g, c2).on === 0, 'the list of crates let go of them');
+  check(sumObj(crateOf(g, c1).items) === 0 && sumObj(crateOf(g, c2).items) === 0, 'the list of crates holds nothing of them any more');
   const b = bundleTotals(g), h = heaps(g);
   const tot = {}; for (const k of Object.keys(owned)) tot[k] = (b[k] || 0);
   check(Object.keys(owned).every((k) => tot[k] === owned[k]), 'what the crates and the kiln held lies in a bundle: ' + JSON.stringify(b) + ' (owned ' + JSON.stringify(owned) + ')');
@@ -318,7 +318,7 @@ function testOwned(text) {
     setb(g, AX + 1, cy, AZ, K.B_CRATE); setb(g, AX - 1, cy, AZ, K.B_CRATE);
     g.cmd(17, AX + 1, cy, AZ, 0, 1, 1); g.cmd(17, AX - 1, cy, AZ, 0, 1, 1);
     const c1 = g.cmd(62, AX + 1, cy, AZ, 1000, 50)[0], c2 = g.cmd(62, AX - 1, cy, AZ, 2000, 50)[0];
-    for (let b = 0; b < 4; b++) g.cmd(60, b, -100000, 1, 0, b === 0 ? 28 : 48);
+    for (let b = 0; b < K.NBD; b++) g.cmd(60, b, -100000, 1, 0, b === 0 ? 28 : 48);
     g.cmd(65); for (let i = 0; i < 24; i++) give(g, 500 + i, 50);
     keg(g, AX, cy, AZ); blast(g, AX, cy, AZ);
     const all = owned(g, 1000) + sumObj(crateOf(g, c1).items) + sumObj(crateOf(g, c2).items);
