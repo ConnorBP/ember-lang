@@ -1332,7 +1332,8 @@ unsigned long long g_wait_ns_max = 0;                             // the longest
 double vclock() { return g_vnow; }
 void EMBER_GLAPI slow_link(gl::GLuint p) { g_real_link(p); g_vnow += g_link_ms; }
 gl::GLenum EMBER_GLAPI no_wait(gl::GLsync, gl::GLbitfield, gl::GLuint64) { return 0; }
-gl::GLenum EMBER_GLAPI counting_wait(gl::GLsync s, gl::GLbitfield f, gl::GLuint64 t) { if (t > g_wait_ns_max) g_wait_ns_max = t; return g_real_wait(s, f, t); }
+bool g_test_waits = false;                                        // the test itself waits for the chip (so that a look finds it done); that is not the host's wait
+gl::GLenum EMBER_GLAPI counting_wait(gl::GLsync s, gl::GLbitfield f, gl::GLuint64 t) { if (t > g_wait_ns_max && !g_test_waits) g_wait_ns_max = t; return g_real_wait(s, f, t); }
 void hostile_tests(gl::Gles2& table0, const std::string& repo) {
   gl::Gles2 table = table0;
   g_real_link = table0.LinkProgram; table.LinkProgram = slow_link;
@@ -1395,7 +1396,7 @@ void hostile_tests(gl::Gles2& table0, const std::string& repo) {
         // the host turns to something else at once, the chip is done at once, and the host looks again after away_ms
         if (pace) { g.test_hold_fence(true); g.pace_leave(); }
         g_vnow += away_ms;
-        if (pace) { g.test_hold_fence(false); settle(); }
+        if (pace) { g_test_waits = true; g.test_finish_fence(); g_test_waits = false; g.test_hold_fence(false); settle(); }
         continue;
       }
       settle();

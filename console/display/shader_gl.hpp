@@ -169,6 +169,7 @@ class ShaderGl {
   void test_clock(double (*fn)()) { clock_ = fn; }
   void test_hold_fence(bool on) { hold_fence_ = on; }   // while on, a look finds the chip still at work
   bool pace_waiting() const { return fence_ != nullptr; }   // a fence is out (no look has found it done yet)
+  void test_finish_fence() { if (fence_) g_.ClientWaitSync(fence_, 1u /* GL_SYNC_FLUSH_COMMANDS_BIT */, 10000000000ull); }   // the chip is done (real time, as long as it takes); no look is made
   const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
   int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
