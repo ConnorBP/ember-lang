@@ -504,7 +504,7 @@ async function lastMoment(at, refuse, label) {
   const stored = await waitTicking(c, 'EP.App.M._ec_reg_saved() === 0 && EP.App.M._ec_blob_pending(9) === 0 && window.__open === 0', 40000);
   check(stored, label + ': two pieces are stored');
   const before = { sum: await sum(c), big: 2 };
-  await c.ev('EP.App.step(32, 4); EP.App.step(0, 2); window.__drop = true; window.dispatchEvent(new Event("pagehide")); (async function () { for (var i = 0; i < 20; i++) await null; window.__dead = true; })()');
+  await c.ev('window.__drop = true; EP.App.step(32, 4); EP.App.step(0, 2); window.dispatchEvent(new Event("pagehide")); (async function () { for (var i = 0; i < 20; i++) await null; window.__dead = true; })()');
   await closeTab(c);
   c = await startPage({ at, label: label + ', the next start' });
   const now = await state(c);
