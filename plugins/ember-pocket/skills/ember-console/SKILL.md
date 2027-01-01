@@ -1,6 +1,6 @@
 ---
 name: ember-console
-description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 159 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
+description: Build, debug, optimize, and package games for the Ember Pocket (EP-16) and Ember Pocket Plus (EP-16+) retro game console in Ember. Covers the 160x144 60 Hz runtime, console-specific Ember subset, all 160 natives (including spr_fit, palettes, depth buffer, light plane), @shader GLSL ES 3.00 GPU shaders, vox_* bounded & endless voxel/block worlds with shapes, physics and running liquids, dynamic music & S3-S5 mix (pad triads, filters, reverb, glue, kick ducking), saves/blobs, leaderboards, cart bundling, and headless/web testing. Use when creating or editing Ember Pocket games/carts or shaders.
 ---
 
 # Ember Pocket Game Console & Engine Skill (Runtime `1.3.0`)
@@ -101,7 +101,7 @@ fn tick() {
 
 ## 2. Console-Specific Ember Rules & Gotchas
 
-The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 159 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
+The console runs the shared compiler front end **without** `io`, `string`, `array`, `vec`, `quat`, `mat`, `thread`, `coroutine`, `gc`, or `call_raw`. It registers **only** the 160 console natives + `ext_math` + built-in containers (`T[..N]`, `T[..]`, `map[K]V`).
 
 - **No `string` handle type, no f-strings, no string `+`:** string literals are `u8[]` passed straight to natives (`text("HP "); num(hp);`).
 - **No `mut` on parameters:** write `fn f(x: i64)` (parameters are assignable without `mut`).
@@ -119,7 +119,7 @@ The console runs the shared compiler front end **without** `io`, `string`, `arra
 
 ---
 
-## 3. Complete Console Native Reference (159 natives + `ext_math`)
+## 3. Complete Console Native Reference (160 natives + `ext_math`)
 
 ### Screen, Drawing & Palettes
 ```ember
