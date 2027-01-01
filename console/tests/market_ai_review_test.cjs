@@ -429,7 +429,7 @@ async function runNodeServerTests(scratch) {
 
     // 2a. Clean cart in balanced mode -> auto-approved!
     aiModeBehavior = 'clean';
-    const cleanPay = makeCartPayload('star_hopper', CLEAN_CART);
+    const cleanPay = makeCartPayload('clean_hopper', CLEAN_CART);
     const pub1 = await httpReq(port, 'POST', '/api/v1/carts', JSON.stringify(cleanPay), {
       'Content-Type': 'application/json', Cookie: alice.cookie, 'X-CSRF-Token': alice.csrf,
     });
@@ -438,7 +438,7 @@ async function runNodeServerTests(scratch) {
     check(aiCallCount === 1, 'AI reviewer invoked once for clean cart');
 
     const idx1 = await httpReq(port, 'GET', '/api/v1/index.json');
-    check(idx1.json.carts.some((c) => c.slug === 'star_hopper'), 'auto-approved cart appears in public /api/v1/index.json');
+    check(idx1.json.carts.some((c) => c.slug === 'clean_hopper'), 'auto-approved cart appears in public /api/v1/index.json');
 
     // 2b. AI error -> fails closed to pending, hidden from public index and download
     aiModeBehavior = 'error';

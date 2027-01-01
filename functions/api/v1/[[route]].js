@@ -1234,7 +1234,8 @@ async function removeCart(kv, catalog, hit, byAdmin) {
     const fresh = await loadStats(kv);   // the star count is a counter: drop this cart's from the current record
     if (fresh.cart_stars[slug] !== undefined) await changeStats(kv, (st) => { delete st.cart_stars[slug]; });
   }
-  if (!catalog._dyn.has(slug) || (catalog._static && catalog._static.has(slug))) {
+  // The cart that ships with the site goes when it is the one that is meant: there is none in the store, or an official release of it is.
+  if (!catalog._dyn.has(slug) || (catalog._static.has(slug) && catalog._shown.has(slug))) {
     const mod = await loadModStatic(kv);
     mod.deleted[slug] = tomb;
     delete mod.overrides[slug];
@@ -1356,7 +1357,9 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
   const stats = await loadStats(kv);
   const mod = await loadModStatic(kv);
   const legacyDeleted = new Set(stats.deleted_slugs || []);
-  const dynSlugs = new Set();
+  const dynSlugs = new Set();    // names with a cart in the store
+  const shown = new Set();       // those of them whose cart is the one of the name (rules.cjs, storeWins)
+  const behind = new Map();      // the others: a game that ships with the site has the name
 
   const rec = new Map();   // what the store holds of the community carts
   if (kv && typeof kv.get === 'function') {
@@ -1368,25 +1371,20 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
       const meta = rec.get('meta:' + slug);
       if (!meta) continue;
       dynSlugs.add(slug);
-      const prev = map.get(slug);
-      if (!prev || meta.version_code >= prev.version_code) {
+      if (R.storeWins(meta, map.get(slug))) {
         map.set(slug, meta);
+        shown.add(slug);
+      } else {
+        behind.set(slug, meta);
       }
     }
   }
 
   const queueOn = S.approvalQueueOn(env);
-  const list = [];
-  for (const raw of map.values()) {
-    const dynamic = dynSlugs.has(raw.slug);
-    const own = S.ownState(rec.get('status:' + raw.slug), stats, mod, raw.slug, dynamic);
-    const ovr = (dynamic ? S.cartState(own, rec.get('held:' + raw.slug), raw.version_code, queueOn) : own) || {};
-    // a shipped cart that an admin removed (a record of an earlier version lists it in deleted_slugs until a newer state exists)
-    if (!dynamic && (mod.deleted[raw.slug] || (legacyDeleted.has(raw.slug) && !ovr.status))) continue;
+  const enrich = (raw, ovr) => {
     const status = ovr.status || 'active';
-    if (!includeAllStatuses && status !== 'active') continue;
     const aMeta = rec.get('auth:' + raw.slug) || {};
-    list.push(Object.assign({}, raw, {
+    return Object.assign({}, raw, {
       shell: raw.shell === 'plus' ? 'plus' : 'pocket',
       status,
       featured: !!ovr.featured,
@@ -1400,7 +1398,23 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
       ai_review: ovr.ai_review || null,
       decided_by: ovr.decided_by || '',
       updated_at: ovr.updated_at || aMeta.updated_at || '',
-    }));
+    });
+  };
+  const storeState = (raw) => S.cartState(S.ownState(rec.get('status:' + raw.slug), stats, mod, raw.slug, true), rec.get('held:' + raw.slug), raw.version_code, queueOn) || {};
+  const list = [];
+  for (const raw of map.values()) {
+    const fromStore = shown.has(raw.slug);
+    const ovr = fromStore ? storeState(raw) : (S.ownState(null, stats, mod, raw.slug, false) || {});
+    // a shipped cart that an admin removed (a record of an earlier version lists it in deleted_slugs until a newer state exists)
+    if (!fromStore && (mod.deleted[raw.slug] || (legacyDeleted.has(raw.slug) && !ovr.status))) continue;
+    if (!includeAllStatuses && (ovr.status || 'active') !== 'active') continue;
+    const entry = enrich(raw, ovr);
+    if (!fromStore && dynSlugs.has(raw.slug)) Object.assign(entry, { owner_id: '', owner_handle: '', updated_at: ovr.updated_at || '' });
+    list.push(entry);
+  }
+  // A cart whose name a game of the site has now is kept: its author sees it in the own list, with the reason, and can take it along.
+  for (const [slug, raw] of behind) {
+    behind.set(slug, Object.assign(enrich(raw, storeState(raw)), { status: 'delisted', review_note: 'A game that ships with the site has this name. Your cart is kept; publish it under another name.' }));
   }
 
   const carts = list.sort((a, b) => {
@@ -1421,6 +1435,8 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
     _stats: stats,
     _mod: mod,
     _dyn: dynSlugs,
+    _shown: shown,
+    _behind: behind,
     _static: staticSlugs,
   };
 }
@@ -2060,6 +2076,9 @@ async function handlePostCart(request, env) {
   const existing = catalog.carts.find((c) => c.slug === slug);
   const existingAuth = (await kv.get('auth:' + slug, 'json')) || {};
 
+  if (catalog._behind.has(slug) && (entry.official || isAdminSession)) {
+    return jsonResp(409, { ok: false, error: 'a community cart of this name is in the store behind the game of the site; remove it first' }, request, env);
+  }
   if (existing) {
     if (entry.version_code <= existing.version_code) {
       return jsonResp(409, { ok: false, error: 'version_code must be greater than existing' }, request, env);
@@ -2077,6 +2096,9 @@ async function handlePostCart(request, env) {
       return jsonResp(403, { ok: false, error: 'cart has no owner on record; ask an admin' }, request, env);
     }
   } else {
+    if (R.isKeptName(slug) && !entry.official && !isAdminSession) {
+      return jsonResp(403, { ok: false, error: 'this name is kept for a game of the site; choose another' }, request, env);
+    }
     // A removed name goes back only to the one who held it, to an admin or to an official release.
     const tomb = (await readTombstone(kv, slug)) ||
       (catalog._mod.deleted[slug] ? Object.assign({ by_admin: true }, catalog._mod.deleted[slug]) : null) ||
@@ -2103,8 +2125,12 @@ async function handlePostCart(request, env) {
   const policy = getReviewPolicy(env);
   const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
     (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
-  const wasDynamic = catalog._dyn.has(slug);
-  const held = await S.getJson(kv, 'held:' + slug);
+  const wasDynamic = catalog._shown.has(slug);
+  let held = await S.getJson(kv, 'held:' + slug);
+  if (held && !catalog._dyn.has(slug) && (entry.official || isAdminSession)) {   // it was about a cart that is gone; this one is the site's or an administrator's
+    await kvDelete(kv, 'held:' + slug);
+    held = null;
+  }
   let prevState = (await readCartState(kv, env, catalog._stats, catalog._mod, slug, wasDynamic, existing ? existing.version_code : 0)) || {};
   if (!existing && !S.isHidden(prevState.status)) {   // the name comes back after its author took it off: held back then, held back now
     const tomb = await readTombstone(kv, slug);
@@ -2185,7 +2211,7 @@ async function handlePostCart(request, env) {
     await kv.put('status:' + slug, JSON.stringify(state));
   }
   // an admin may have decided while this ran: the moderator's word stands over the state that was written here
-  state = S.cartState(state, await S.getJson(kv, 'held:' + slug), entry.version_code, policy.approval_queue);
+  state = S.cartState(state, held || reviewing ? await S.getJson(kv, 'held:' + slug) : null, entry.version_code, policy.approval_queue);
 
   const fresh = await changeStats(kv, (st) => { st.total_publishes = (st.total_publishes || 0) + 1; });
   await appendAuditKv(kv, fresh, auth.authenticated ? auth.user : null,
@@ -2317,7 +2343,7 @@ async function handleAdminRoute(request, env, url) {
     const hit = catalog.carts.find((c) => c.slug === slug);
     if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
     const stats = catalog._stats;
-    const dynamic = catalog._dyn.has(slug);
+    const dynamic = catalog._shown.has(slug);
     let body;
     try { body = await readSmallJson(request); } catch (e) {
       return jsonResp(e.status || 400, { ok: false, error: 'invalid JSON body' }, request, env);
@@ -2364,7 +2390,13 @@ async function handleAdminRoute(request, env, url) {
   if (pathname === '/api/v1/admin/carts') {
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
     const catalog = await loadMergedCatalog(env, request.url, true, true);
-    return jsonResp(200, { ok: true, carts: catalog.carts.map((c) => { const o = Object.assign({}, c); delete o.decided_by; return o; }) }, request, env);
+    return jsonResp(200, { ok: true, carts: catalog.carts.map((c) => {
+      const o = Object.assign({}, c);
+      delete o.decided_by;
+      const other = catalog._behind.get(c.slug);
+      if (other) o.also_in_store = { title: other.title, author: other.author, owner_id: other.owner_id, owner_handle: other.owner_handle, version_code: other.version_code };
+      return o;
+    }) }, request, env);
   }
 
   if (pathname.startsWith('/api/v1/admin/carts/')) {
@@ -2373,13 +2405,18 @@ async function handleAdminRoute(request, env, url) {
     const catalog = await loadMergedCatalog(env, request.url, true, true);
     const hit = catalog.carts.find((c) => c.slug === slug);
     const stats = catalog._stats;
-    const dynamic = catalog._dyn.has(slug);
+    const dynamic = catalog._shown.has(slug);
+    // somebody's cart behind a game of the site goes first, and the game stays
+    const remove = async () => {
+      const other = catalog._behind.get(slug);
+      await removeCart(kv, catalog, other || hit, true);
+      await appendAuditKv(kv, stats, auth.user, 'admin.cart.delete', slug, other ? 'removed by admin (the game of the site stays)' : 'removed by admin');
+      return jsonResp(200, Object.assign({ ok: true, deleted: slug }, other ? { kept_shipped: true } : {}), request, env);
+    };
 
     if (request.method === 'DELETE') {
-      if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
-      await removeCart(kv, catalog, hit, true);
-      await appendAuditKv(kv, stats, auth.user, 'admin.cart.delete', slug, 'removed by admin');
-      return jsonResp(200, { ok: true, deleted: slug }, request, env);
+      if (!hit && !catalog._behind.has(slug)) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
+      return remove();
     }
 
     if (request.method === 'PATCH') {
@@ -2388,11 +2425,7 @@ async function handleAdminRoute(request, env, url) {
       try { body = await readSmallJson(request); } catch (e) {
         return jsonResp(e.status || 400, { ok: false, error: 'invalid JSON body' }, request, env);
       }
-      if (body.action === 'delete') {
-        await removeCart(kv, catalog, hit, true);
-        await appendAuditKv(kv, stats, auth.user, 'admin.cart.delete', slug, 'removed by admin');
-        return jsonResp(200, { ok: true, deleted: slug }, request, env);
-      }
+      if (body.action === 'delete') return remove();
       const cur = adminStateOf(hit, await readCartState(kv, env, stats, catalog._mod, slug, dynamic, hit.version_code));
       const changes = [];
       if (body.status !== undefined) {
@@ -2678,7 +2711,7 @@ export async function onRequest(context) {
       return jsonResp(403, { ok: false, error: 'account is banned' }, request, env);
     }
     const catalog = await loadMergedCatalog(env, rawUrl, true, true);
-    const mine = catalog.carts.filter((c) => c.owner_id === auth.user.id).map((c) => { const o = Object.assign({}, c); delete o.decided_by; return o; });
+    const mine = catalog.carts.concat(Array.from(catalog._behind.values())).filter((c) => c.owner_id === auth.user.id).map((c) => { const o = Object.assign({}, c); delete o.decided_by; return o; });
     return jsonResp(200, { ok: true, carts: mine }, request, env);
   }
 
@@ -2700,7 +2733,8 @@ export async function onRequest(context) {
     const slug = pathname.slice('/api/v1/my-carts/'.length);
     if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
     const catalog = await loadMergedCatalog(env, rawUrl, true, true);
-    const hit = catalog.carts.find((c) => c.slug === slug);
+    const other = catalog._behind.get(slug);
+    const hit = other && other.owner_id === auth.user.id ? other : catalog.carts.find((c) => c.slug === slug);
     if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
     if (hit.owner_id !== auth.user.id && auth.user.role !== 'admin') {
       return jsonResp(403, { ok: false, error: 'forbidden: you do not own this cart' }, request, env);
@@ -2807,7 +2841,9 @@ export async function onRequest(context) {
     if (parts.length === 2 && (parts[1] === 'cart.ember' || parts[1] === 'icon.bmp')) {
       const slug = parts[0];
       if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
-      if (kv && typeof kv.get === 'function' && !(await S.lookUp(kv, env, slug)).open) {   // removed, or a moderator or the review holds it back
+      const shippedOf = async (s) => { const idx = await loadStaticIndex(env, rawUrl); return (idx && Array.isArray(idx.carts) && idx.carts.find((c) => c && c.slug === s)) || null; };
+      const look = kv && typeof kv.get === 'function' ? await S.lookUp(kv, env, slug, shippedOf) : { open: true, fromStore: false };
+      if (!look.open) {   // removed, or a moderator or the review holds it back
         return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
       }
 
@@ -2821,7 +2857,7 @@ export async function onRequest(context) {
         }
       }
 
-      if (kv && typeof kv.get === 'function') {
+      if (look.fromStore) {
         if (parts[1] === 'cart.ember') {
           const src = await kv.get('cart:' + slug, 'text');
           if (src !== null) {

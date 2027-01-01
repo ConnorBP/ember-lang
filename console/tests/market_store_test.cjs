@@ -333,6 +333,83 @@ group('waiting carts', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+group('names', async (code, say) => {
+  const OFF = MC.ed25519KeypairFromSeed('101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f');
+  const signed = (slug, vc, text) => {
+    const b = { slug, title: 'Release ' + slug, author: 'Ember Team', version: '1.0.0', version_code: vc, source: text };
+    const sg = MC.signCartMetaFull(Object.assign({ kind: 'game', min_runtime_version: 10000, sha256: MC.sha256Hex(text), icon_sha256: 'none' }, b), OFF.seedHex);
+    return Object.assign(b, { pubkey: sg.pubkey, signature: sg.signature, meta_signature: sg.meta_signature });
+  };
+  for (const vc of [1, 2147483647]) {
+    const S = site(code, { env: { EMBER_OFFICIAL_PUBKEYS: OFF.pubkeyHex } });
+    const boss = await S.login('boss');
+    const anna = await S.login('anna');
+    const t = 'version code ' + vc + ': ';
+    await S.publish(anna, 'next_game', vc, { source: SRC + '// by anna\n' });
+    say((await S.slugs()).join() === 'next_game', t + '(setup) a community cart');
+    // the site ships a game of that name
+    S.carts.push({ slug: 'next_game', title: 'Next Game', author: 'Ember Team', summary: '', kind: 'game', version: '1.0.0', version_code: 100, sha256: 'f'.repeat(64), official: true });
+    S.texts.next_game = '// from the site';
+    const one = async () => (await S.list()).map((c) => c.title + ' v' + c.version_code).join();
+    const text = async () => { const r = await S.call('GET', '/api/v1/carts/next_game/cart.ember'); return r.status === 200 ? r.text.split('\n').find((l) => l.startsWith('// ') && !l.includes('@')) : r.status; };
+    say((await one()) === 'Next Game v100' && (await text()) === '// from the site', t + 'the game of the site is listed, and its own text is what is downloaded (' + (await one()) + ', ' + (await text()) + ')');
+    say((await S.call('GET', '/api/v1/leaderboards/next_game')).status === 200, t + 'its scoreboard is open');
+    const mine = (await S.call('GET', '/api/v1/my-carts', { as: anna })).json.carts;
+    say(mine.length === 1 && mine[0].version_code === vc && /another name/.test(mine[0].review_note) && S.W.raw('cart:next_game').includes('by anna'), t + 'the author still has the cart, and is told why it is not listed');
+    say((await S.publish(anna, 'next_game', vc === 1 ? 200 : 2147483647)).status >= 400, t + 'she cannot put it over the game');
+    const adm = (await S.call('GET', '/api/v1/admin/carts', { as: boss })).json.carts.find((c) => c.slug === 'next_game');
+    say(adm.title === 'Next Game' && adm.also_in_store && adm.also_in_store.owner_handle === 'anna', t + 'an administrator sees both');
+    await S.call('PATCH', '/api/v1/admin/carts/next_game', { as: boss, body: { featured: true } });
+    say((await S.list())[0].featured === true, t + 'and changes the one of the site');
+    const del = await S.call('DELETE', '/api/v1/admin/carts/next_game', { as: boss });
+    settle();
+    say(del.status === 200 && (await one()) === 'Next Game v100' && (await text()) === '// from the site' && S.W.raw('cart:next_game') === null, t + 'a removal takes the community cart and leaves the game (' + (await one()) + ', ' + (await text()) + ')');
+    say((await S.call('GET', '/api/v1/leaderboards/next_game')).status === 200, t + 'and its scoreboard');
+    await S.call('DELETE', '/api/v1/admin/carts/next_game', { as: boss });
+    settle();
+    say((await one()) === '' && (await text()) === 404, t + 'a second removal takes the game itself');
+  }
+  {   // a cart that was held back before the site shipped the name; releases of the site through the store
+    const S = site(code, { env: { EMBER_OFFICIAL_PUBKEYS: OFF.pubkeyHex } });
+    const boss = await S.login('boss');
+    const anna = await S.login('anna');
+    await S.publish(anna, 'later', 5);
+    await S.call('PATCH', '/api/v1/admin/carts/later', { as: boss, body: { status: 'delisted' } });
+    S.carts.push({ slug: 'later', title: 'Later', author: 'Ember Team', summary: '', kind: 'game', version: '1.0.0', version_code: 100, official: true });
+    S.texts.later = '// from the site';
+    settle();
+    say((await S.slugs()).join() === 'later' && (await S.call('GET', '/api/v1/carts/later/cart.ember')).text === '// from the site', 'a decision about the community cart says nothing about the game');
+    await S.call('DELETE', '/api/v1/my-carts/later', { as: anna });
+    settle();
+    say((await S.slugs()).join() === 'later', 'its author can remove it');
+    await S.W.seed('meta:later', { slug: 'later', kind: 'game', version_code: 5, title: 'Behind', author: 'anna', summary: '' });
+    await S.W.seed('index:slugs', ['later']);
+    pass(61000);
+    say((await S.call('POST', '/api/v1/carts', { body: signed('later', 101, SRC + '// newer release\n') })).status === 409 && S.W.json('meta:later').title === 'Behind', 'a release does not write over somebody\'s cart that stands behind the game');
+    await S.call('DELETE', '/api/v1/admin/carts/later', { as: boss });
+    settle();
+    const old = await S.call('POST', '/api/v1/carts', { body: signed('later', 99, SRC + '// older release\n') });
+    const neu = await S.call('POST', '/api/v1/carts', { body: signed('later', 101, SRC + '// newer release\n') });
+    settle();
+    const c = (await S.list()).find((x) => x.slug === 'later');
+    say(old.status === 409 && neu.status === 200 && c.version_code === 101 && /newer release/.test((await S.call('GET', '/api/v1/carts/later/cart.ember')).text), 'an official release that is newer than the shipped game takes its place, in the list and in the download');
+    S.carts[0].version_code = 102;
+    say((await S.list())[0].version_code === 102 && (await S.call('GET', '/api/v1/carts/later/cart.ember')).text === '// from the site', 'until the site ships a newer one');
+  }
+  {   // names that are kept
+    const S = site(code);
+    const boss = await S.login('boss');
+    const anna = await S.login('anna');
+    for (const slug of ['cinder_run', 'cinder-run', 'cinderrun', 'room_404']) say((await S.publish(anna, slug, 1)).status === 403, 'the name ' + slug + ' is kept for the site');
+    say((await S.publish(anna, 'cinder_runner', 1)).status === 201 && (await S.publish(boss, 'room_404', 1)).status === 201, 'a name that only begins like it is free, and an administrator may use it');
+  }
+}, [
+  ['the higher number wins', [['tools/market/rules.cjs', '  return !shippedCart || (storeCart.official === true && storeCart.version_code >= shippedCart.version_code);', '  return !shippedCart || storeCart.version_code >= shippedCart.version_code;']]],
+  ['the download asks the store first', [[ROUTE, '      if (look.fromStore) {', "      if (kv) {"]]],
+  ['a removal that goes for both', [[ROUTE, '  if (!catalog._dyn.has(slug) || (catalog._static.has(slug) && catalog._shown.has(slug))) {', '  if (true) {']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);

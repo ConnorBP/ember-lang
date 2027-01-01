@@ -125,6 +125,16 @@ function upsertLeaderboardEntry(existingEntries, submission) {
   return { entries, bestScore: improved ? submission.score : prev.score, rank: found ? found.rank : 0, improved };
 }
 
+// ---- Names ----
+// A name of a game of the site (boards.json, "names"), also when it is written with other dashes: kept for the site.
+const KEPT_NAMES = new Set(BOARD_TABLE.names.map((n) => n.replace(/[-_]/g, '')));
+function isKeptName(slug) { return KEPT_NAMES.has(String(slug || '').replace(/[-_]/g, '')); }
+// Two carts under one name, one that ships with the site and one in the store: the one of the site counts, unless the other is an official
+// release that is not older. The list, the download, the scoreboards and a removal all ask here.
+function storeWins(storeCart, shippedCart) {
+  return !shippedCart || (storeCart.official === true && storeCart.version_code >= shippedCart.version_code);
+}
+
 // ---- Moderation ----
 // Does an administrator hold this cart back? (A cart that waits for its review is pending too, but nobody decided that.)
 function isHeld(state) {
@@ -183,5 +193,5 @@ module.exports = {
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
-  isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
+  isKeptName, storeWins, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
 };

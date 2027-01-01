@@ -203,22 +203,26 @@ function ownState(own, stats, mod, slug, dynamic) {
   const legacy = stats && stats.cart_overrides && stats.cart_overrides[slug];
   return legacy && typeof legacy === 'object' ? legacy : null;
 }
-// One cart by its name: { meta: the store's record of it or null, open: may players have it? }.
-async function lookUp(kv, env, slug) {
+// One cart by its name: { meta: the store's record of it or null, fromStore: is it the store's cart that counts, open: may players have it? }.
+// `shippedOf(slug)` gives the entry of the cart that ships with the site under this name, or null.
+async function lookUp(kv, env, slug, shippedOf) {
   const got = await getMany(kv, ['meta:' + slug, 'status:' + slug, 'held:' + slug, 'mod:static', 'stats:v1']);
   const meta = got.get('meta:' + slug);
   const own = got.get('status:' + slug);
   const held = got.get('held:' + slug);
   const mod = modOf(got.get('mod:static'));
   const stats = got.get('stats:v1') || {};
+  const oldGone = Array.isArray(stats.deleted_slugs) && stats.deleted_slugs.includes(slug);   // removed by an earlier version, until a newer state exists
+  const fromStore = !!(meta || own || held) && !(meta && !R.storeWins(meta, await shippedOf(slug)));
   let st;
-  if (own || held) {
+  if (fromStore) {
     st = cartState(ownState(own, stats, mod, slug, true), held, meta ? meta.version_code : 0, approvalQueueOn(env));
   } else {
     st = ownState(null, stats, mod, slug, false);
-    if (mod.deleted[slug] || (Array.isArray(stats.deleted_slugs) && stats.deleted_slugs.includes(slug) && !(st && st.status))) return { meta, open: false };
+    if (mod.deleted[slug]) return { meta, fromStore, open: false };
   }
-  return { meta, open: !(st && st.status && st.status !== 'active') };
+  if (oldGone && !(st && st.status)) return { meta, fromStore, open: false };
+  return { meta, fromStore, open: !(st && st.status && st.status !== 'active') };
 }
 function approvalQueueOn(env) {
   if (env && env.EMBER_APPROVAL_QUEUE !== undefined) return String(env.EMBER_APPROVAL_QUEUE) === '1';
@@ -317,12 +321,13 @@ function noteListing(m, name, now) {
   while (m.listing.size > 500) m.listing.delete(m.listing.keys().next().value);
 }
 
-// May this board take a score? A game of the site has the boards of the table. A community cart has those its text names, those it has already,
+// May this board take a score? A game of the site has the boards of the table. A cart of the store has those its text names, those it has already,
 // and up to MAX_BOARDS_MADE whose names it makes while it runs.
-async function boardIsOpen(kv, slug, board, rule, recs) {
-  if (rule || recs.base || recs.view || recs.found) return { ok: !!rule || !R.isShippedName(slug) };
+async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
+  if (rule) return { ok: true };
+  if (!fromStore) return { ok: false };
+  if (!R.isShippedName(slug) && (recs.base || recs.view || recs.found)) return { ok: true };
   const text = await kv.get('cart:' + slug, 'text');
-  if (text === null && R.isShippedName(slug)) return { ok: false };
   const named = R.textNamesBoard(text, board);
   if (named !== 'maybe') return { ok: named === 'yes' };
   const names = await kv.get('lbn:' + slug, 'json');
@@ -332,12 +337,12 @@ async function boardIsOpen(kv, slug, board, rule, recs) {
 }
 
 // Takes one checked score (rules.checkSubmission). Returns { status, error } or { status: 200, rank, best_score, improved, entries }.
-async function submitScore(kv, env, slug, sub, sender) {
+async function submitScore(kv, env, slug, sub, sender, fromStore) {
   const { tag, board, score, rule } = sub;
   const now = Date.now();
   const m = memoryOf(kv);
   const recs = await readRecords(kv, slug, board);
-  const open = await boardIsOpen(kv, slug, board, rule, recs);
+  const open = await boardIsOpen(kv, slug, board, rule, recs, fromStore);
   if (!open.ok) return { status: 400, error: 'this game has no such board' };
   let higher = directionOf(rule, recs, null);
   let listed = null;

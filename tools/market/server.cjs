@@ -547,6 +547,9 @@ function createMarketServer(opts) {
         return sendJson(req, res, 403, { ok: false, error: 'cart has no owner on record; ask an admin' });
       }
     } else {
+      if (R.isKeptName(entry.slug) && !entry.official && !isAdminSession) {
+        return sendJson(req, res, 403, { ok: false, error: 'this name is kept for a game of the site; choose another' });
+      }
       // A removed name goes back only to the one who held it, to an admin or to an official release.
       const tomb = aa.getTombstone(entry.slug);
       if (tomb) {

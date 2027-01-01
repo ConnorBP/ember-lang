@@ -27,27 +27,26 @@ function jsonResp(status, obj) {
   });
 }
 
-async function marketGameSlugExists(env, requestUrl, slug) {
+// The entry of a cart that ships with the site, or null.
+async function shippedCart(env, requestUrl, slug) {
+  if (!env || !env.ASSETS || typeof env.ASSETS.fetch !== 'function') return null;
+  try {
+    const r = await env.ASSETS.fetch(new Request(new URL('/api/v1/index.json', requestUrl).toString(), { method: 'GET' }));
+    const idx = r.ok ? await r.json() : null;
+    return (idx && Array.isArray(idx.carts) && idx.carts.find((c) => c && c.slug === slug)) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The cart whose scoreboard is asked for (kv_store.cjs, lookUp), or null. One that a moderator took off has no scoreboard.
+async function findGame(env, requestUrl, slug) {
   const kv = env && env.EMBER_MARKET_KV;
-  if (kv && typeof kv.get === 'function') {
-    // a cart that was delisted or deleted by a moderator has no scoreboard any more (same rule as the catalog)
-    const { meta, open } = await S.lookUp(kv, env, slug);
-    if (!open) return false;
-    if (meta && meta.slug === slug && meta.kind !== 'bootloader') return true;
-  }
-  if (env && env.ASSETS && typeof env.ASSETS.fetch === 'function') {
-    try {
-      const u = new URL('/api/v1/index.json', requestUrl);
-      const r = await env.ASSETS.fetch(new Request(u.toString(), { method: 'GET' }));
-      if (r.ok) {
-        const idx = await r.json();
-        if (idx && Array.isArray(idx.carts)) {
-          return idx.carts.some((c) => c && c.slug === slug && c.kind !== 'bootloader');
-        }
-      }
-    } catch (e) { /* ignore */ }
-  }
-  return false;
+  const look = kv && typeof kv.get === 'function' ? await S.lookUp(kv, env, slug, (s) => shippedCart(env, requestUrl, s)) : { meta: null, fromStore: false, open: true };
+  if (!look.open) return null;
+  if (look.fromStore && look.meta && look.meta.slug === slug) return look.meta.kind !== 'bootloader' ? look : null;
+  const c = await shippedCart(env, requestUrl, slug);
+  return c && c.kind !== 'bootloader' ? Object.assign(look, { fromStore: false }) : null;
 }
 
 // Counted in memory, all at once and before the store is asked anything: requests that come at the same moment are counted one by one.
@@ -91,7 +90,7 @@ export async function onRequest(context) {
   const unknownCart = () => jsonResp(404, { ok: false, error: 'cart not found in market catalog' });
 
   if (request.method === 'GET') {
-    if (!(await marketGameSlugExists(env, rawUrl, slug))) return unknownCart();
+    if (!(await findGame(env, rawUrl, slug))) return unknownCart();
     const boardParam = url.searchParams.get('board');
     const board = R.normalizeBoard(boardParam === null ? 'main' : boardParam);
     if (!board) {
@@ -108,7 +107,7 @@ export async function onRequest(context) {
       return jsonResp(403, { ok: false, error: 'scores are taken from the site itself only' });
     }
     if (!kv || typeof kv.put !== 'function' || typeof kv.get !== 'function') {
-      if (!(await marketGameSlugExists(env, rawUrl, slug))) return unknownCart();
+      if (!(await findGame(env, rawUrl, slug))) return unknownCart();
       return jsonResp(503, { ok: false, error: 'leaderboard storage unavailable (EMBER_MARKET_KV not bound)' });
     }
 
@@ -128,9 +127,10 @@ export async function onRequest(context) {
     const sender = R.senderOf(request.headers.get('cf-connecting-ip'));
     const limited = takeRate(kv, env, sender, slug, sub.tag);
     if (limited) return jsonResp(429, { ok: false, error: limited });
-    if (!(await marketGameSlugExists(env, rawUrl, slug))) return unknownCart();
+    const game = await findGame(env, rawUrl, slug);
+    if (!game) return unknownCart();
 
-    const r = await S.submitScore(kv, env, slug, sub, sender);
+    const r = await S.submitScore(kv, env, slug, sub, sender, game.fromStore);
     if (r.status !== 200) return jsonResp(r.status, { ok: false, error: r.error });
     return jsonResp(200, {
       ok: true, slug, board: sub.board, tag: sub.tag,
@@ -138,6 +138,6 @@ export async function onRequest(context) {
     });
   }
 
-  if (!(await marketGameSlugExists(env, rawUrl, slug))) return unknownCart();
+  if (!(await findGame(env, rawUrl, slug))) return unknownCart();
   return jsonResp(405, { ok: false, error: 'method not allowed' });
 }
