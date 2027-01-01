@@ -65,7 +65,7 @@ wave_part() {
   case "$1" in
     wave1_*) echo 1/8 ;;
     wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/8 ;;
-    wave2_cart_*|wave3_glasskey_hall) echo 3/8 ;;
+    wave2_cart_*|wave3_glasskey_hall|wave3_first_minute) echo 3/8 ;;
     wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
     wave2_cairnlight_hashes|wave2_cairnlight_long|wave2_cairnlight_fires|wave3_vox_wall) echo 5/8 ;;
     wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night) echo 6/8 ;;
@@ -448,6 +448,17 @@ wave2_showcase_carts() {
     grep -q "^${id}_test: PASS" "$LOGDIR/showcase_$id.log" || { show_log 20 "$LOGDIR/showcase_$id.log"; echo "::error::${id}_test printed no PASS line"; sub_rc=1; }
   done
   echo "== showcase cart tests: $((SECONDS - t_sc)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave3_first_minute() {
+  local sub_rc=0 t_fm=$SECONDS
+  # first_minute_test: every game as somebody sees it who has never played it: within ten seconds a line names the button that begins, no word leaves the
+  # screen or lies on another, a lost run says why and is two presses away from the next; and the repaired first minutes, played by readers of the signs
+  # (every rule and every repair has a control)
+  node "$ROOT/console/tests/first_minute_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/first_minute.log" 2>&1 || { show_log 60 "$LOGDIR/first_minute.log"; echo "::error::first_minute_test failed"; sub_rc=1; }
+  grep -q '^first_minute_test: PASS' "$LOGDIR/first_minute.log" || { show_log 20 "$LOGDIR/first_minute.log"; echo "::error::first_minute_test printed no PASS line"; sub_rc=1; }
+  echo "== first_minute_test: $((SECONDS - t_fm)) s (time is information only)"
   return "$sub_rc"
 }
 
@@ -865,7 +876,7 @@ fi
 run_wave wave1_music_js wave1_ide_logic wave1_ide_sprite wave1_music_wasm_and_fast
 run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pinball wave2_lantern_wall wave2_spire_flight wave2_wildfire_karts wave2_wildfire_karts_view wave2_ember_brawl wave2_showcase_carts wave2_scoreboards wave2_cart_bundle_and_files wave2_cart_wasm
 # a third wave, so GLASSKEY HALL's test adds to no earlier wave's CPU contention
-run_wave wave3_glasskey_hall
+run_wave wave3_glasskey_hall wave3_first_minute
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
 run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores
