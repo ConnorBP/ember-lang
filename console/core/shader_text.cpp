@@ -16,11 +16,45 @@ enum class Tk : uint8_t { Word, Num, Op, Line };   // Line: a whole preprocessor
 struct Tok {
     uint32_t at = 0, len = 0;
     Tk kind = Tk::Op;
+    char one = '\0';      // an Op of one letter: the letter
+    uint8_t binds = 0;    // an Op: see op_binds
 };
 
 bool word_char(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
 bool digit(char c) { return c >= '0' && c <= '9'; }
-bool one_mark(char a, char b) { return a != '\0' && std::strchr("+-*/%<>=!&|^", a) && ((a == b && a != '*' && a != '%' && a != '!') || b == '=' || (a == '/' && b == '*')); }   // the two would read as one mark (`- -1`), or as a note
+bool mark_char(char c) {
+    switch (c) { case '+': case '-': case '*': case '/': case '%': case '<': case '>': case '=': case '!': case '&': case '|': case '^': return true; default: return false; }
+}
+// the two would read as one mark (`- -1`), or as a note
+bool one_mark(char a, char b) { return mark_char(a) && ((a == b && a != '*' && a != '%' && a != '!') || b == '=' || (a == '/' && b == '*')); }
+
+// How tightly an operator binds: 1 a name, a number, a call, `.x`, `[i]`; 2 a sign, `++`; 3 .. 13 the operators of two sides; 14 `? :`; 15 `=`; 16 the comma; 0 none.
+int op_binds(const char* o, size_t n) {
+    const char a = o[0], b = n > 1 ? o[1] : '\0';
+    if (n == 1) switch (a) {
+        case '*': case '/': case '%': return 3;
+        case '+': case '-': return 4;
+        case '<': case '>': return 6;
+        case '&': return 8;
+        case '^': return 9;
+        case '|': return 10;
+        case '?': case ':': return 14;
+        case '=': return 15;
+        case ',': return 16;
+        default: return 0;
+    }
+    if (n == 2 && a == b) switch (a) {
+        case '<': case '>': return 5;
+        case '=': return 7;
+        case '&': return 11;
+        case '^': return 12;
+        case '|': return 13;
+        default: return 2;   // ++ --
+    }
+    if (n == 2 && (a == '<' || a == '>')) return 6;
+    if (n == 2 && a == '!') return 7;
+    return 15;   // += and its like
+}
 
 std::vector<Tok> tokens(const std::string& g) {
     std::vector<Tok> out;
@@ -41,11 +75,11 @@ std::vector<Tok> tokens(const std::string& g) {
         } else if (word_char(c)) {
             while (e < n && word_char(g[e])) ++e;
             k = Tk::Word;
-        } else {
-            for (const char* op : {"<<=", ">>=", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "^^", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="})
-                if (g.compare(i, std::strlen(op), op) == 0) { e = i + std::strlen(op); break; }
+        } else if (e < n && mark_char(c)) {
+            if (g[e] == c && c != '*' && c != '/' && c != '%' && c != '!') { ++e; if ((c == '<' || c == '>') && e < n && g[e] == '=') ++e; }
+            else if (g[e] == '=') ++e;
         }
-        out.push_back({uint32_t(i), uint32_t(e - i), k});
+        out.push_back({uint32_t(i), uint32_t(e - i), k, k == Tk::Op && e == i + 1 ? c : '\0', uint8_t(k == Tk::Op ? op_binds(&g[i], e - i) : 0)});
         i = e;
     }
     return out;
@@ -64,7 +98,8 @@ struct Parsed {
     std::vector<Item> items;
     bool whole = true;   // false: a shape this file does not know (the text then stays as it is)
     std::string_view word(size_t i) const { return std::string_view(g).substr(t[i].at, t[i].len); }
-    bool is(size_t i, const char* s) const { return i < t.size() && word(i) == s; }
+    bool is(size_t i, std::string_view s) const { return i < t.size() && t[i].len == s.size() && word(i) == s; }
+    char one(size_t i) const { return i < t.size() ? t[i].one : '\0'; }
 
     explicit Parsed(const std::string& text) : g(text), t(tokens(text)) {
         for (size_t i = 0; i < t.size();) {
@@ -91,8 +126,7 @@ struct Parsed {
             const bool is_struct = is(i, "struct");
             for (; j < t.size(); ++j) {
                 if (t[j].kind == Tk::Line) { whole = false; return; }
-                if (t[j].kind != Tk::Op || t[j].len != 1) continue;
-                const char c = g[t[j].at];
+                const char c = t[j].one;
                 if (c == '(' || c == '{' || c == '[') {
                     if (c == '(' && depth == 0 && paren == 0) paren = j;
                     ++depth;
@@ -116,69 +150,42 @@ struct Parsed {
     }
 };
 
-// How tightly an operator binds: 1 a name, a number, a call, `.x`, `[i]`; 2 a sign; 3 .. 13 the operators of two sides; 14 `? :`; 15 `=`; 16 the comma.
-int binds(std::string_view o) {
-    if (o.size() == 1) switch (o[0]) {
-        case '*': case '/': case '%': return 3;
-        case '+': case '-': return 4;
-        case '<': case '>': return 6;
-        case '&': return 8;
-        case '^': return 9;
-        case '|': return 10;
-        case '?': case ':': return 14;
-        case '=': return 15;
-        case ',': return 16;
-        default: return 0;
-    }
-    if (o == "<<" || o == ">>") return 5;
-    if (o == "<=" || o == ">=") return 6;
-    if (o == "==" || o == "!=") return 7;
-    if (o == "&&") return 11;
-    if (o == "^^") return 12;
-    if (o == "||") return 13;
-    if (o == "++" || o == "--") return 2;
-    return 15;   // += and its like
-}
-
 // Marks the brackets among the tokens first .. last that the tree does not need. `(a * b) + c`, `(a - b) - c` and `f((x))` do without; `a - (b - c)` and
 // `(a + b) * c` do not: sums of floats keep their order exactly.
 void spare_brackets(const Parsed& p, size_t first, size_t last, std::vector<bool>& drop) {
-    struct Open { size_t at; int loosest; };
+    struct Open { size_t at; int loosest; };   // the loosest operator that stands in them, not deeper
     std::vector<Open> open;
-    auto is_op = [&](size_t i) { return p.t[i].kind == Tk::Op; };
-    auto chr = [&](size_t i) { return is_op(i) && p.t[i].len == 1 ? p.g[p.t[i].at] : '\0'; };
-    // an operator with nothing to its left that could be an operand is a sign
+    const std::vector<Tok>& t = p.t;
+    // `-` or `+` with nothing to its left that could be an operand is a sign
     auto sign = [&](size_t i) {
         if (i == first) return true;
-        if (!is_op(i - 1)) return p.is(i - 1, "return");
-        const char c = chr(i - 1);
-        return c != ')' && c != ']' && !p.is(i - 1, "++") && !p.is(i - 1, "--");
+        const Tok& b = t[i - 1];
+        if (b.kind != Tk::Op) return p.is(i - 1, "return");
+        return b.one != ')' && b.one != ']' && !(b.one == '\0' && b.binds == 2);
     };
     for (size_t i = first; i <= last; ++i) {
-        const char c = chr(i);
+        if (t[i].kind != Tk::Op) continue;
+        const char c = t[i].one;
         if (c == '(' || c == '[' || c == '{') { open.push_back({i, 1}); continue; }
         if (c == ')' || c == ']' || c == '}') {
             if (open.empty()) return;
             const Open o = open.back();
             open.pop_back();
             if (c != ')' || o.at == first || i == last || i == o.at + 1 || o.loosest >= 16) continue;
-            const size_t l = o.at - 1, r = i + 1;
+            const Tok &l = t[o.at - 1], &r = t[i + 1];
             bool can = false;
-            if (!is_op(l)) can = p.is(l, "return");
-            else if (const char lc = chr(l); lc == '(' || lc == '[' || lc == ',' || lc == '?') can = true;
-            else if (lc == ';') can = chr(r) == ';';
-            else if (lc == ':') can = o.loosest <= 14;
-            else if (lc == ')' || lc == ']' || lc == '{' || lc == '}' || lc == '.') can = false;
-            else if (lc == '!' || lc == '~' || p.is(l, "++") || p.is(l, "--") || ((lc == '-' || lc == '+') && sign(l))) can = o.loosest == 1;
-            else { const int b = binds(p.word(l)); can = b == 15 || (b != 0 && o.loosest < b); }
+            if (l.kind != Tk::Op) can = p.is(o.at - 1, "return");
+            else if (l.one == '(' || l.one == '[' || l.one == ',' || l.one == '?') can = true;
+            else if (l.one == ';') can = r.one == ';';
+            else if (l.one == ':') can = o.loosest <= 14;
+            else if (l.one == '!' || l.one == '~' || (l.one == '\0' && l.binds == 2) || ((l.one == '-' || l.one == '+') && sign(o.at - 1))) can = o.loosest == 1;
+            else can = l.binds == 15 || (l.binds != 0 && o.loosest < l.binds);   // (0: `)`, `{`, `.` and the like)
             if (can) {
-                const char rc = chr(r);
-                if (!is_op(r)) can = false;
-                else if (rc == ')' || rc == ']' || rc == ',' || rc == ';') can = true;
-                else if (rc == '.' || rc == '[' || rc == '(' || p.is(r, "++") || p.is(r, "--")) can = o.loosest == 1 && p.t[o.at + 1].kind != Tk::Num;
-                else if (rc == '?') can = o.loosest < 14;
-                else if (rc == ':') can = o.loosest <= 14;
-                else { const int b = binds(p.word(r)); can = b != 0 && b < 14 && o.loosest <= b; }
+                if (r.kind != Tk::Op) can = false;
+                else if (r.one == ')' || r.one == ']' || r.one == ',' || r.one == ';') can = true;
+                else if (r.one == '.' || r.one == '[' || r.one == '(' || (r.one == '\0' && r.binds == 2)) can = o.loosest == 1 && t[o.at + 1].kind != Tk::Num;
+                else if (r.one == '?') can = o.loosest < 14;
+                else can = r.binds != 0 && r.binds < 15 && o.loosest <= r.binds;
             }
             if (can) {
                 drop[o.at] = drop[i] = true;
@@ -186,44 +193,32 @@ void spare_brackets(const Parsed& p, size_t first, size_t last, std::vector<bool
             }
             continue;
         }
-        if (open.empty() || !is_op(i) || c == '.') continue;
-        int b = c == '!' || c == '~' || ((c == '-' || c == '+') && sign(i)) ? 2 : binds(p.word(i));
-        if (c == ';') b = 16;
-        open.back().loosest = std::max(open.back().loosest, b == 0 ? 16 : b);
+        if (open.empty() || c == '.') continue;
+        const int b = c == '!' || c == '~' || ((c == '-' || c == '+') && sign(i)) ? 2 : t[i].binds;
+        open.back().loosest = std::max(open.back().loosest, b == 0 ? 16 : b);   // (`;`: no expression)
     }
 }
 
-}  // namespace
-
-GlslText& glsl_text_kind() {
-    static GlslText k = [] {
-        if (std::getenv("EMBER_GLSL_LINES")) return GlslText::Long;
-        const char* e = std::getenv("EMBER_GLSL_TEXT");
-        if (!e) return GlslText::Short;
-        return !std::strcmp(e, "long") ? GlslText::Long : !std::strcmp(e, "reached") ? GlslText::Reached : GlslText::Short;
-    }();
-    return k;
-}
-
-void glsl_drop_unreached(std::string& g) {
-    const Parsed p(g);
-    if (!p.whole) return;
+// Which things of the text `main` reaches: a mark for each item.
+std::vector<bool> reached_items(const Parsed& p) {
     const size_t n = p.items.size();
-    std::unordered_multimap<std::string_view, size_t> by_name;   // what a word may stand for
-    std::vector<size_t> work;
     std::vector<bool> keep(n, false);
+    std::unordered_multimap<std::string_view, size_t> by_name;   // what a word may stand for
+    bool may[1024] = {};                                         // a word that is none of them is mostly told from here
+    auto mark = [](std::string_view w) { return (w.size() * 37 + size_t(uint8_t(w.back())) * 5 + size_t(uint8_t(w[w.size() / 2])) * 11) & 1023; };
+    auto stands_for = [&](std::string_view w, size_t k) { if (!w.empty()) { by_name.emplace(w, k); may[mark(w)] = true; } };
+    std::vector<size_t> work;
     for (size_t k = 0; k < n; ++k) {
         const Item& it = p.items[k];
         if (it.kind == Item::Fixed || (it.kind == Item::Func && it.name == "main")) { keep[k] = true; work.push_back(k); }
-        else if (it.kind != Item::Decl) by_name.emplace(it.name, k);
-        else {   // the names of `vec3 c = vec3(0.0), d;`: a word before one of , ; = [ . A word of a start value may be taken for one: then the line stays, no harm. Of a struct its own name
-            const bool st = p.is(it.first, "struct");
-            if (st) by_name.emplace(p.word(it.first + 1), k);
-            for (size_t i = it.first; i < it.last && !st; ++i)
-                if (p.t[i].kind == Tk::Word && (p.is(i + 1, ",") || p.is(i + 1, ";") || p.is(i + 1, "=") || p.is(i + 1, "["))) by_name.emplace(p.word(i), k);
-        }
+        else if (it.kind != Item::Decl) stands_for(it.name, k);
+        else if (p.is(it.first, "struct")) stands_for(p.word(it.first + 1), k);
+        else   // the names of `vec3 c = vec3(0.0), d;`: a word before one of , ; = [ . A word of a start value may be taken for one: then the line stays, no harm
+            for (size_t i = it.first; i < it.last; ++i)
+                if (const char c = p.t[i + 1].one; p.t[i].kind == Tk::Word && (c == ',' || c == ';' || c == '=' || c == '[')) stands_for(p.word(i), k);
     }
     auto named = [&](std::string_view w) {
+        if (!may[mark(w)]) return;
         const auto r = by_name.equal_range(w);
         for (auto it = r.first; it != r.second; ++it)
             if (!keep[it->second]) { keep[it->second] = true; work.push_back(it->second); }
@@ -242,8 +237,60 @@ void glsl_drop_unreached(std::string& g) {
             continue;
         }
         for (size_t i = it.first; i <= it.last; ++i)
-            if (p.t[i].kind == Tk::Word && !(i > it.first && p.is(i - 1, "."))) named(p.word(i));
+            if (p.t[i].kind == Tk::Word && !(i > it.first && p.t[i - 1].one == '.')) named(p.word(i));
     }
+    return keep;
+}
+
+// The items that are kept (all of them without a list), written as short as they go.
+std::string tight_items(const Parsed& p, const std::vector<bool>* keep) {
+    const std::string& g = p.g;
+    std::string out;
+    out.reserve(g.size());
+    std::vector<bool> drop(p.t.size(), false);
+    for (size_t k = 0; k < p.items.size(); ++k) {
+        if (keep && !(*keep)[k]) continue;
+        const Item& it = p.items[k];
+        const size_t from = p.t[it.first].at, to = size_t(p.t[it.last].at) + p.t[it.last].len;
+        if (it.kind == Item::Fixed || it.kind == Item::Define || (it.kind == Item::Func && (it.name == "main" || it.name == "e_pget"))) {
+            out.append(g, from, to - from);
+            out += '\n';
+            continue;
+        }
+        spare_brackets(p, it.first, it.last, drop);
+        const Tok* before = nullptr;
+        for (size_t i = it.first; i <= it.last; ++i) {
+            if (drop[i]) continue;
+            const Tok& w = p.t[i];
+            if (before && before->at + before->len != w.at) {   // two words, or two marks that would read as one, need what stood between them
+                const char a = g[before->at + before->len - 1], b = g[w.at];
+                if ((word_char(a) && word_char(b)) || one_mark(a, b) || (before->kind == Tk::Num && b == '.')) out += ' ';
+            }
+            out.append(g, w.at, w.len);
+            before = &w;
+        }
+        out += '\n';
+    }
+    return out;
+}
+
+}  // namespace
+
+GlslText& glsl_text_kind() {
+    static GlslText k = [] {
+        if (std::getenv("EMBER_GLSL_LINES")) return GlslText::Long;
+        const char* e = std::getenv("EMBER_GLSL_TEXT");
+        if (!e) return GlslText::Short;
+        return !std::strcmp(e, "long") ? GlslText::Long : !std::strcmp(e, "reached") ? GlslText::Reached : GlslText::Short;
+    }();
+    return k;
+}
+
+void glsl_drop_unreached(std::string& g) {
+    const Parsed p(g);
+    if (!p.whole) return;
+    const std::vector<bool> keep = reached_items(p);
+    const size_t n = p.items.size();
     std::string out;
     out.reserve(g.size());
     for (size_t k = 0; k < n; ++k) {
@@ -262,32 +309,17 @@ std::string glsl_reached(std::string g) {
 
 void glsl_tighten(std::string& g) {
     const Parsed p(g);
+    if (p.whole) g = tight_items(p, nullptr);
+}
+
+void glsl_shorten(std::string& g) {
+    const GlslText kind = glsl_text_kind();
+    if (kind == GlslText::Reached) glsl_drop_unreached(g);
+    if (kind != GlslText::Short) return;
+    const Parsed p(g);
     if (!p.whole) return;
-    std::string out;
-    out.reserve(g.size());
-    std::vector<bool> drop(p.t.size(), false);
-    for (const Item& it : p.items) {
-        const size_t from = p.t[it.first].at, to = size_t(p.t[it.last].at) + p.t[it.last].len;
-        if (it.kind == Item::Fixed || it.kind == Item::Define || (it.kind == Item::Func && (it.name == "main" || it.name == "e_pget"))) {
-            out.append(g, from, to - from);
-            out += '\n';
-            continue;
-        }
-        spare_brackets(p, it.first, it.last, drop);
-        const Tok* before = nullptr;
-        for (size_t i = it.first; i <= it.last; ++i) {
-            if (drop[i]) continue;
-            const Tok& k = p.t[i];
-            if (before && before->at + before->len != k.at) {   // two words, or two operators that would read as one, need what stood between them
-                const char a = g[before->at + before->len - 1], b = g[k.at];
-                if ((word_char(a) && word_char(b)) || one_mark(a, b) || (before->kind == Tk::Num && b == '.')) out += ' ';
-            }
-            out.append(g, k.at, k.len);
-            before = &k;
-        }
-        out += '\n';
-    }
-    g = std::move(out);
+    const std::vector<bool> keep = reached_items(p);
+    g = tight_items(p, &keep);
 }
 
 }  // namespace ember::console

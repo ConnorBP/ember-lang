@@ -84,9 +84,7 @@ void drop_comments(std::string& g) {
 // What the driver gets of a text: the limit counts these bytes.
 void shorten(std::string& g) {
     drop_comments(g);
-    const GlslText k = glsl_text_kind();
-    if (k != GlslText::Long) glsl_drop_unreached(g);
-    if (k == GlslText::Short) glsl_tighten(g);
+    glsl_shorten(g);
 }
 
 // Noise and hashes made of whole numbers, the same on every chip (plan 10.4). The C++ twin of each is in console_noise.hpp: keep them equal.

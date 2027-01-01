@@ -20,4 +20,7 @@ std::string glsl_reached(std::string g);   // the same as a value; as it was giv
 // uniforms and outputs stay letter for letter: the hosts look for pieces of them (ShaderGl::add_program, fused_reads_planes, shader.js addProgram).
 void glsl_tighten(std::string& g);
 
+// Both in one pass over the text, or less of it, as glsl_text_kind() says: what the writer does to a cart's shader.
+void glsl_shorten(std::string& g);
+
 }  // namespace ember::console
