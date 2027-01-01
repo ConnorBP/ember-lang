@@ -201,6 +201,12 @@ private:
     uint64_t before_;
 };
 
+// For tests. With the audit on, every function is checked when it is decoded (interp_bc::audit: operands, jumps, tables), and the program ends with
+// a message (exit code 99) when something is wrong. A fault (interp_bc::BcFault, 0 = none) makes the decoder wrong in one place: the comparison of
+// the back ends, or the audit, must then fail. Functions that were decoded before keep what they have. Neither does anything in the web modules.
+void interp_set_audit_for_test(bool on);
+void interp_set_fault_for_test(int fault);
+
 // Call a script fn returning i64 (int/bool/fn-handle/string-handle). Returns
 // the i64 result, or 0 if a trap was caught at the top level (ctx->last_trap
 // is set). `args` is one int64_t word per param (slices = 2 words, structs =

@@ -1,7 +1,7 @@
 // backend_conf_runner - runs one script's entry points on the ThinIR interpreter and the native JIT of this host, and writes the
 // WebAssembly module for the same IR. Part of the backend conformance suite (docs/planning/plan_WASM_BACKEND.md section 8).
 //
-//   backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--cases a,b,c] [--no-interp] [--no-jit] FILE
+//   backend_conf_runner [--passes SPEC] [--mutant N] [--interp-audit] [--interp-fault N] [--wasm-out FILE] [--cases a,b,c] [--no-interp] [--no-jit] FILE
 //
 // Output, one line per case and backend, identical in form on every backend so the driver can compare them as text:
 //   <backend> <fn> RESULT <hex>  UNITS <n> GHASH <hash>
@@ -281,6 +281,8 @@ static int runner_main(int argc, char** argv) {
         std::string a = argv[i];
         if (a == "--passes" && i + 1 < argc) o.passes = argv[++i];
         else if (a == "--mutant" && i + 1 < argc) o.mutant = std::atoi(argv[++i]);
+        else if (a == "--interp-audit") interp_set_audit_for_test(true);                                    // check what the interpreter's decoder makes of every function
+        else if (a == "--interp-fault" && i + 1 < argc) interp_set_fault_for_test(std::atoi(argv[++i]));   // a deliberate fault in the decoder (interp_bc::BcFault)
         else if (a == "--wasm-out" && i + 1 < argc) o.wasm_out = argv[++i];
         else if (a == "--cases" && i + 1 < argc) o.cases_arg = argv[++i];
         else if (a == "--imported") o.imported = true;

@@ -325,7 +325,12 @@ enum BcFault : int {
     BF_GlobalPastStore = 9,    // a call fetches an argument from the globals after they were written
     BF_LoopLimit = 10,         // the fused end of a loop counts one further
 };
-inline int& bc_fault() { static int f = 0; return f; }
+#if defined(__EMSCRIPTEN__)
+constexpr int bc_fault() { return BF_None; }
+#else
+inline int g_bc_fault = BF_None;   // (set before anything is decoded)
+inline int bc_fault() { return g_bc_fault; }
+#endif
 
 // ─── what the canonical handlers write and read ───
 

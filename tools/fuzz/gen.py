@@ -13,6 +13,7 @@ the back ends must agree on.
 
 Features (all on by default): ints floats structs arrays slices enums match lambdas
 loops calls ns globals subslice natives
+Apart from these: "hot" (alone) makes programs in the shape of a game's inner loops, see gen_hot.py.
 """
 import argparse
 import os
@@ -856,6 +857,9 @@ class Gen:
 
 
 def generate(seed, size=3, features=None):
+    if features and "hot" in features:
+        import gen_hot
+        return gen_hot.generate(seed, size)
     return Gen(seed, size, features).program()
 
 
