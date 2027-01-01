@@ -262,13 +262,13 @@ fn be_baked(x: i64, y: i64, z: i64) -> i64 {          // up to five of what a ki
     return w;
 }
 fn be_bakes(id: i64) -> bool { for (let mut r = 0; r < NREC; r += 1) { if (rec(r, 2) == 3 && (rec(r, 3) == id || rec(r, 5) == id)) { return true; } } return fuel_of(id) > 0; }
-// a belt gives a kiln what it bakes and what it burns, ten of each; what it has not used is a thing of its own beside the kiln's work
+// a belt gives a kiln what it bakes and what it burns, a stack of each; what it has not used is a thing of its own beside the kiln's work
 fn be_kiln(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
     if (!be_bakes(id)) { return n; }
     let mut e = wk_find(K_STOKE, x, y, z);
     if (e < 0) { let t = st_at(K_STOKE, x, y, z); e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); } }
     if (e < 0) { return n; }
-    let m = min(n, 10 - cs_count(e, id));
+    let m = min(n, STACK - cs_count(e, id));
     return m <= 0 ? n : n - m + cs_put(e, id, m);
 }
 fn cs_use(e: i64, id: i64, n: i64) { let mut k = 0; while (k < 15 && (cs_at(e, k) & 255) != id) { k += 1; } cs_set(e, k, cs_at(e, k) - (n << 8)); }
@@ -297,7 +297,8 @@ fn be_ride(b: i64, v: i64) {
 // loose sand on a belt is a good from now on
 fn be_sand(x: i64, y: i64, z: i64, id: i64) -> bool {
     if (g_world != 3 || !is_belt(vox_get(x, y - 1, z)) || !be_add(x, y, z, id | 256 | GD_LOOSE, 0)) { return false; }
-    vox_set(x, y, z, B_AIR); fall_check(x, y + 1, z);
+    vox_set(x, y, z, B_AIR); let mut n = y + 1; while (n < y + 12 && vox_get(x, n, z) == B_AIR) { n += 1; }
+    fall_check(x, n, z);          // (and what hangs over it comes down)
     return true;
 }
 // a heap that lies on a belt (the item i) and does not fly to you

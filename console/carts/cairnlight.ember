@@ -17866,7 +17866,7 @@ fn be_kiln(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
     let mut e = wk_find(K_STOKE, x, y, z);
     if (e < 0) { let t = st_at(K_STOKE, x, y, z); e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); } }
     if (e < 0) { return n; }
-    let m = min(n, 10 - cs_count(e, id));
+    let m = min(n, STACK - cs_count(e, id));
     return m <= 0 ? n : n - m + cs_put(e, id, m);
 }
 fn cs_use(e: i64, id: i64, n: i64) { let mut k = 0; while (k < 15 && (cs_at(e, k) & 255) != id) { k += 1; } cs_set(e, k, cs_at(e, k) - (n << 8)); }
@@ -17895,7 +17895,8 @@ fn be_ride(b: i64, v: i64) {
 
 fn be_sand(x: i64, y: i64, z: i64, id: i64) -> bool {
     if (g_world != 3 || !is_belt(vox_get(x, y - 1, z)) || !be_add(x, y, z, id | 256 | GD_LOOSE, 0)) { return false; }
-    vox_set(x, y, z, B_AIR); fall_check(x, y + 1, z);
+    vox_set(x, y, z, B_AIR); let mut n = y + 1; while (n < y + 12 && vox_get(x, n, z) == B_AIR) { n += 1; }
+    fall_check(x, n, z);
     return true;
 }
 
