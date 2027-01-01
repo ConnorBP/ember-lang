@@ -97,6 +97,10 @@ async function nightSection() {
 }
 
 async function sameSection() {
+  { // the pause menu: the game asks for no sound at all, and nothing is made up for afterwards
+    const go = async (src) => { const b = await begin(src); await V.toLand(b, 3); await b.cmd(701, V.HOUR.day); await b.idle(900); await b.press(6, 2); const mode = b.st.mode, p = await listen(b, 900); await b.press(6, 1); const q = await listen(b, 60); return { mode, n: p.cart.length + p.music.length, after: together(q.cart) }; };
+    const a = await go(); check(a.mode === 3 && a.n === 0 && a.after <= 9, 'in the pause menu the game is silent (' + a.n + ' notes in 15 s, mode ' + a.mode + '), and afterwards no louder than ever (' + a.after + ')');
+  }
   // the sounds ask no dice of the game: with them and without them the same run gives the same numbers and the same creatures
   const run = async (src) => { const b = await begin(src); await V.toLand(b, 0); await b.cmd(701, V.HOUR.day); await b.idle(1200); const r = await b.cmd(722); return r.concat((await b.cmd(85)).slice(0, 80)).join(','); };
   const a = await run(), m = await run(mutate(' be_tick(); vo_tick(); }', ' be_tick(); }')); check(a === m, 'the sounds change nothing in the game');
