@@ -428,7 +428,7 @@ fn be_set(x: i64, y: i64, z: i64, q: i64) -> bool {
     vox_set(x, y, z, B_BELT + q); if (vox_get(x, y + 1, z) == B_REEDS) { vox_set(x, y + 1, z, B_AIR); }
     g_inv_n[g_sel] -= 1; if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1; g_place_acts += 1; g_stat_used += 1; g_lp_id = 0; be_x = x; be_y = y; be_z = z;
-    sfx_place(); fall_check(x, y + 1, z); cd_put(B_BELT, x, y, z);
+    sfx_place(); fall_check(x, y + 1, z); cd_put(B_BELT, gd_key(x, y, z));
     return true;
 }
 fn be_lay(on: bool) -> bool {

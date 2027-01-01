@@ -3501,7 +3501,7 @@ fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
     if (id == B_CRATE) { if (g_world == 3) { st_crate_gone(x, y, z); } else { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } } }
     if (id == B_SPOUT) { be_gone(x, y, z); }
-    if (cd_is(id)) { cd_gone(id, x, y, z); }
+    if (cd_is(id)) { cd_gone(x, y, z); }
     if (id == B_SLUICE) { drain_start(); }
     if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
 }
@@ -3756,7 +3756,7 @@ fn kin(id: i64) -> i64 {
     if (id == B_HALF_HIGH) { return B_HALF; }
     return B_SLAB;
 }
-fn is_swing(id: i64) -> bool { let k: i64 = kin(id); return k == B_DOOR || k == B_SHUTTER; }
+fn is_swing(id: i64) -> bool { let k = kin(id); return k == B_DOOR || k == B_SHUTTER; }
 
 fn open_base(k: i64) -> i64 { return k == B_DOOR ? B_DOOR_O : B_SHUTTER_O; }
 fn is_open(id: i64) -> bool { return (id >= B_DOOR_O && id < B_DOOR_O + 8) || (id >= B_SHUTTER_O && id < B_SHUTTER_O + 8); }
@@ -3775,8 +3775,8 @@ fn look_q() -> i64 { return (((g_yaw16 >> 4) + 512) >> 10) & 3; }
 
 
 fn panel_hits(x: i64, y: i64, z: i64, q: i64) -> bool {
-    let x0: i64 = x * 256 + (q == 1 ? 224 : 0); let x1: i64 = x * 256 + (q == 3 ? 32 : 256);
-    let z0: i64 = z * 256 + (q == 0 ? 224 : 0); let z1: i64 = z * 256 + (q == 2 ? 32 : 256);
+    let x0 = x * 256 + (q == 1 ? 224 : 0); let x1 = x * 256 + (q == 3 ? 32 : 256);
+    let z0 = z * 256 + (q == 0 ? 224 : 0); let z1 = z * 256 + (q == 2 ? 32 : 256);
     if (x0 < g_px + HW + 1 && x1 > g_px - HW && y * 256 < g_py + BH + 1 && y * 256 + 256 > g_py && z0 < g_pz + HW + 1 && z1 > g_pz - HW) { return true; }
     return creature_in_cell(x, y, z);
 }
@@ -3784,42 +3784,42 @@ fn panel_hits(x: i64, y: i64, z: i64, q: i64) -> bool {
 
 fn swing(x: i64, y0: i64, z: i64) -> bool { if (swing_to(x, y0, z)) { return true; } say(M_CLOSE); return false; }
 fn swing_to(x: i64, y0: i64, z: i64) -> bool {
-    let id: i64 = vox_get(x, y0, z);
-    let k: i64 = kin(id);
-    let q: i64 = side_of(id);
-    let mut lo: i64 = y0; let mut hi: i64 = y0;
+    let id = vox_get(x, y0, z);
+    let k = kin(id);
+    let q = side_of(id);
+    let mut lo = y0; let mut hi = y0;
     while (hi - lo < 3 && vox_get(x, lo - 1, z) == id) { lo -= 1; }
     while (hi - lo < 3 && vox_get(x, hi + 1, z) == id) { hi += 1; }
-    let mut to: i64 = 0 - 1;
+    let mut to = 0 - 1;
     if (is_open(id)) {
         let mut hit: bool = false;
-        for (let mut y: i64 = lo; y <= hi; y += 1) { if (panel_hits(x, y, z, q)) { hit = true; } }
+        for (let mut y = lo; y <= hi; y += 1) { if (panel_hits(x, y, z, q)) { hit = true; } }
         if (!hit) { to = facing_id(k, q); }
     } else {
-        let l: i64 = (q + 3) & 3;
-        let vl: i64 = vox_get(x + sdx(l), y0, z + sdz(l));
-        let vr: i64 = vox_get(x - sdx(l), y0, z - sdz(l));
-        let first: i64 = ((vl <= 0 || is_swing(vl)) && vr > 0 && !is_swing(vr)) ? 1 : 0;
-        for (let mut t: i64 = 0; t < 2 && to < 0; t += 1) {
-            let h: i64 = (first + t) & 1;
+        let l = (q + 3) & 3;
+        let vl = vox_get(x + sdx(l), y0, z + sdz(l));
+        let vr = vox_get(x - sdx(l), y0, z - sdz(l));
+        let first = ((vl <= 0 || is_swing(vl)) && vr > 0 && !is_swing(vr)) ? 1 : 0;
+        for (let mut t = 0; t < 2 && to < 0; t += 1) {
+            let h = (first + t) & 1;
             let mut hit: bool = false;
-            for (let mut y: i64 = lo; y <= hi; y += 1) { if (panel_hits(x, y, z, (q + 3 + 2 * h) & 3)) { hit = true; } }
+            for (let mut y = lo; y <= hi; y += 1) { if (panel_hits(x, y, z, (q + 3 + 2 * h) & 3)) { hit = true; } }
             if (!hit) { to = open_base(k) + 2 * q + h; }
         }
     }
     if (to < 0) { return false; }
-    for (let mut y: i64 = lo; y <= hi; y += 1) { vox_set(x, y, z, to); }
+    for (let mut y = lo; y <= hi; y += 1) { vox_set(x, y, z, to); }
     return true;
 }
 
 fn swing_aimed() -> i64 {
-    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
-    let fx: i64 = (isin(yaw) * icos(pit)) >> 14; let fy: i64 = isin(pit); let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
-    let stop: i64 = aimed_cell();
-    for (let mut d: i64 = 0; d < 64; d += 1) {
-        let x: i64 = cx(g_px + ((fx * d) >> 10)); let y: i64 = cx(eye_y() + ((fy * d) >> 10)); let z: i64 = cx(g_pz + ((fz * d) >> 10));
+    let yaw = g_yaw16 >> 4; let pit = g_pitch16 >> 4;
+    let fx = (isin(yaw) * icos(pit)) >> 14; let fy = isin(pit); let fz = (icos(yaw) * icos(pit)) >> 14;
+    let stop = aimed_cell();
+    for (let mut d = 0; d < 64; d += 1) {
+        let x = cx(g_px + ((fx * d) >> 10)); let y = cx(eye_y() + ((fy * d) >> 10)); let z = cx(g_pz + ((fz * d) >> 10));
         if (!in_land(x, z) || y < 0 || y >= g_wy) { return NONE; }
-        let v: i64 = vox_get(x, y, z);
+        let v = vox_get(x, y, z);
         if (is_open(v)) { return cell(x, y, z); }
         if (!is_none(stop) && cell(x, y, z) == stop) { return NONE; }
     }
@@ -3828,19 +3828,19 @@ fn swing_aimed() -> i64 {
 
 
 fn aim_height(c: i64, f: i64) -> i64 {
-    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
-    let along: i64 = (f < 2 ? isin(yaw) : icos(yaw)) * icos(pit) / 16384;
+    let yaw = g_yaw16 >> 4; let pit = g_pitch16 >> 4;
+    let along = (f < 2 ? isin(yaw) : icos(yaw)) * icos(pit) / 16384;
     if (along == 0) { return 0; }
-    let at: i64 = f < 2 ? (px_of(c) + f) * 256 - g_px : ((pz_of(c)) + f - 4) * 256 - g_pz;
+    let at = f < 2 ? (px_of(c) + f) * 256 - g_px : ((pz_of(c)) + f - 4) * 256 - g_pz;
     return clamp_i64(eye_y() + isin(pit) * at / along - (py_of(c)) * 256, 0, 255);
 }
 
 fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
-    let q: i64 = look_q();
-    let f: i64 = g_face;
+    let q = look_q();
+    let f = g_face;
     if (id == B_STAIRS) { return facing_id(id, q); }
     if (id == B_DOOR || id == B_SHUTTER) {
-        for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let v: i64 = vox_get(x, y + d, z); if (kin(v) == id) { return v; } }
+        for (let mut d = 0 - 1; d <= 1; d += 2) { let v = vox_get(x, y + d, z); if (kin(v) == id) { return v; } }
         return facing_id(id, (q + 2) & 3);
     }
     if (id == B_LADDER) {
@@ -3848,7 +3848,7 @@ fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
         if (f == 1) { return facing_id(id, 3); }
         if (f == 4) { return facing_id(id, 0); }
         if (f == 5) { return facing_id(id, 2); }
-        let up: i64 = vox_get(x, y + (f == 3 ? 0 - 1 : 1), z);
+        let up = vox_get(x, y + (f == 3 ? 0 - 1 : 1), z);
         return kin(up) == B_LADDER ? up : facing_id(id, q);
     }
     if (id == B_HALF || id == B_SLAB) {
@@ -3862,10 +3862,10 @@ fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
 fn merge_cell(id: i64) -> i64 {
     if (cd_is(id)) { return cd_into(); }
     if (is_none(g_hit) || (id != B_HALF && id != B_SLAB)) { return NONE; }
-    let c: i64 = hit_cell(); let f: i64 = g_face;
-    let v: i64 = vox_get(px_of(c), py_of(c), pz_of(c));
+    let c = hit_cell(); let f = g_face;
+    let v = vox_get(px_of(c), py_of(c), pz_of(c));
     if (kin(v) == id && ((v == id && f == 3) || (v != id && f == 2))) { return c; }
-    let nx: i64 = px_of(c) + face_dx(f); let ny: i64 = (py_of(c)) + face_dy(f); let nz: i64 = (pz_of(c)) + face_dz(f);
+    let nx = px_of(c) + face_dx(f); let ny = (py_of(c)) + face_dy(f); let nz = (pz_of(c)) + face_dz(f);
     if (kin(vox_get(nx, ny, nz)) == id) { return cell(nx, ny, nz); }
     return NONE;
 }
@@ -3878,23 +3878,23 @@ fn is_wall(v: i64) -> bool { return v > 0 && !is_water(v) && !is_open(v) && kin(
 
 global g_vi: i64 = 0;
 fn var_num(a: u8[]) -> i64 {
-    let mut v: i64 = 0; let mut sh: i64 = 0;
-    while (sh < 56) { let b: i64 = a[g_vi] as i64; g_vi += 1; v = v | ((b & 127) << sh); if (b < 128) { return v; } sh += 7; }
+    let mut v = 0; let mut sh = 0;
+    while (sh < 56) { let b = a[g_vi] as i64; g_vi += 1; v = v | ((b & 127) << sh); if (b < 128) { return v; } sh += 7; }
     return v;
 }
-fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return v > 0 && !is_water(v) && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
+fn solid_cube(x: i64, y: i64, z: i64) -> bool { let v = vox_get(x, y, z); return v > 0 && !is_water(v) && v < B_STAIRS_1 && v != B_DOOR && v != B_SHUTTER && v != B_LADDER; }
 fn guess_side(id: i64, x: i64, y: i64, z: i64) -> i64 {
     if (id == B_DOOR || id == B_SHUTTER) {
 
-        for (let mut d: i64 = 0 - 1; d <= 1; d += 2) { let u: i64 = vox_get(x, y + d, z); if (kin(u) == id && u != id) { return side_of(u); } }
-        let ax: i64 = (solid_cube(x - 1, y, z) ? 1 : 0) + (solid_cube(x + 1, y, z) ? 1 : 0);
-        let az: i64 = (solid_cube(x, y, z - 1) ? 1 : 0) + (solid_cube(x, y, z + 1) ? 1 : 0);
+        for (let mut d = 0 - 1; d <= 1; d += 2) { let u = vox_get(x, y + d, z); if (kin(u) == id && u != id) { return side_of(u); } }
+        let ax = (solid_cube(x - 1, y, z) ? 1 : 0) + (solid_cube(x + 1, y, z) ? 1 : 0);
+        let az = (solid_cube(x, y, z - 1) ? 1 : 0) + (solid_cube(x, y, z + 1) ? 1 : 0);
         return (ax > 0 && ax >= az) ? 2 : 3;
     }
-    let mut best: i64 = 0; let mut top: i64 = 0 - 1;
-    for (let mut q: i64 = 0; q < 4; q += 1) {
-        let ax: i64 = x + sdx(q); let az: i64 = z + sdz(q); let bx: i64 = x - sdx(q); let bz: i64 = z - sdz(q);
-        let mut s: i64 = 0;
+    let mut best = 0; let mut top = 0 - 1;
+    for (let mut q = 0; q < 4; q += 1) {
+        let ax = x + sdx(q); let az = z + sdz(q); let bx = x - sdx(q); let bz = z - sdz(q);
+        let mut s = 0;
         if (id == B_LADDER) { s = solid_cube(ax, y, az) ? 1 : 0; }
         else {
             if (kin(vox_get(ax, y + 1, az)) == B_STAIRS) { s += 4; }
@@ -3913,7 +3913,7 @@ global g_vc: i64 = 0;
 global g_vk: i64 = 0;
 fn turn_old(a: u8[], at: i64) {
     g_vi = at;
-    let sx: i64 = var_num(a); let sy: i64 = var_num(a); let sz: i64 = var_num(a);
+    let sx = var_num(a); let sy = var_num(a); let sz = var_num(a);
     g_vr = var_num(a);
     g_ve = 0;
 }
@@ -3921,18 +3921,18 @@ fn turn_old(a: u8[], at: i64) {
 fn turn_step() -> bool {
     if (g_vr <= 0) { return true; }
     let a: u8[] = g_sv[..];
-    let nch: i64 = (g_wx + 15) / 16;
-    for (let mut n: i64 = 0; n < 2500; n += 1) {
-        if (g_ve == 0) { g_vc = var_num(a); let len: i64 = var_num(a); g_ve = g_vi + len; g_vk = 0; }
+    let nch = (g_wx + 15) / 16;
+    for (let mut n = 0; n < 2500; n += 1) {
+        if (g_ve == 0) { g_vc = var_num(a); let len = var_num(a); g_ve = g_vi + len; g_vk = 0; }
         if (g_vi < g_ve) {
             g_vk += var_num(a);
-            let id: i64 = var_num(a);
-            let run: i64 = var_num(a);
+            let id = var_num(a);
+            let run = var_num(a);
             if (id == B_DOOR || id == B_SHUTTER || id == B_LADDER || id == B_STAIRS) {
-                let x0: i64 = (g_vc % nch) * 16; let z0: i64 = (g_vc / nch) * 16;
-                let d: i64 = min_i64(16, g_wz - z0); let wd: i64 = min_i64(16, g_wx - x0) * d;
-                for (let mut k: i64 = g_vk; k < g_vk + run; k += 1) {
-                    let y: i64 = k / wd; let x: i64 = x0 + (k % wd) / d; let z: i64 = z0 + k % d;
+                let x0 = (g_vc % nch) * 16; let z0 = (g_vc / nch) * 16;
+                let d = min_i64(16, g_wz - z0); let wd = min_i64(16, g_wx - x0) * d;
+                for (let mut k = g_vk; k < g_vk + run; k += 1) {
+                    let y = k / wd; let x = x0 + (k % wd) / d; let z = z0 + k % d;
                     vox_set(x, y, z, facing_id(id, guess_side(id, x, y, z)));
                 }
                 n += run * 8;
@@ -6292,9 +6292,7 @@ fn place_block() -> bool {
     let z: i64 = pz_of(t);
     if (!is_none(m) && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }
     if (!place_ok(id, x, y, z)) { return false; }
-    let was: i64 = vox_get(x, y, z); let into: bool = !is_none(m) && cd_is(id);
-    vox_set(x, y, z, !is_none(m) && !into ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
-    if (into) { cd_back(was); }
+    vox_set(x, y, z, !is_none(m) && !cd_is(id) ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
@@ -11688,7 +11686,7 @@ fn bm(m: i64, x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, t: i64, glow
 }
 
 fn bm_rows(m: i64, a: i64[], n: i64, dy: i64, t: i64) {
-    for (let mut i: i64 = 0; i < n * 7; i += 7) { bm(m, a[i], a[i + 1] + dy, a[i + 2], a[i + 3], a[i + 4] + dy, a[i + 5], t != 0 ? t : a[i + 6], false); }
+    for (let mut i = 0; i < n * 7; i += 7) { bm(m, a[i], a[i + 1] + dy, a[i + 2], a[i + 3], a[i + 4] + dy, a[i + 5], t != 0 ? t : a[i + 6], false); }
 }
 
 
@@ -11747,8 +11745,8 @@ fn bt_open(x: i64, z: i64, ys: i64) -> bool {
 }
 
 fn bt_surface(x: i64, y: i64, z: i64) -> i64 {
-    let mut s: i64 = y;
-    let mut k: i64 = 0;
+    let mut s = y;
+    let mut k = 0;
     while (is_water(vox_get(x, s, z)) && k < 12) { s += 1; k += 1; }
     if (k == 0 || k >= 12) { return 0; }
     return s;
@@ -11760,9 +11758,9 @@ fn bt_z(id: i64) -> i64 { return thing_get(id, 3) * 256 + ((thing_get(id, 7) >> 
 fn bt_put(x: i64, ys: i64, z: i64, turn: i64) -> i64 { return thing_put(BT_KIND, x, ys, z, turn & 4095, 0, 0, 128 | (128 << 8)); }
 fn bt_say(m: i64) { bt_msg = m; bt_msg_t = 240; }
 fn bt_light(x: i64, y: i64, z: i64) -> i64 {
-    let l: i64 = vox_light(x, y, z);
-    let n: i64 = night_level();
-    let mut sky: i64 = 0; let mut lamp: i64 = 0;
+    let l = vox_light(x, y, z);
+    let n = night_level();
+    let mut sky = 0; let mut lamp = 0;
     if (l >= 0) { sky = (((l >> 4) & 7) * (15 - n)) / 7; lamp = l & 15; }
     return clamp(max(max(sky, lamp), 4) * 100 / 15, 30, 100);
 }
@@ -11771,15 +11769,15 @@ fn bo_new() { bt_on = false; bt_id = 0; bt_sp = 0; bt_made = 0; bt_ride_load = 0
 
 fn bo_found() {
     if (bt_made != 0 || (g_play_t & 15) != 5 || vox_ready() < 96) { return; }
-    let x0: i64 = march_x(0, 0) + 14; let fz: i64 = march_z(0, 0);
-    let pxb: i64 = g_px >> 8; let pzb: i64 = g_pz >> 8;
+    let x0 = march_x(0, 0) + 14; let fz = march_z(0, 0);
+    let pxb = g_px >> 8; let pzb = g_pz >> 8;
     if (abs(pxb - x0) > 70 || pzb < fz - 30 || pzb > fz + 330) { return; }
-    let ys: i64 = LL_SEA + 1;
-    let z1: i64 = min(pzb + 88, fz + 330);
-    for (let mut z: i64 = max(fz + 30, pzb - 88); z < z1; z += 1) {
+    let ys = LL_SEA + 1;
+    let z1 = min(pzb + 88, fz + 330);
+    for (let mut z = max(fz + 30, pzb - 88); z < z1; z += 1) {
         if (!bt_ok(x0, z, ys)) { continue; }
 
-        let id: i64 = bt_put(x0, ys, z + 1, 1024);
+        let id = bt_put(x0, ys, z + 1, 1024);
         if (id > 0) { bt_made = 1; bt_lx = x0; bt_lz = z + 1; }
         return;
     }
@@ -11798,26 +11796,26 @@ fn bo_board(id: i64) {
 
 fn bo_sync() {
     if (thing_get(bt_id, 0) != BT_KIND) {
-        let id: i64 = bt_put(bt_px >> 8, bt_ys, bt_pz >> 8, bt_h >> 4);
+        let id = bt_put(bt_px >> 8, bt_ys, bt_pz >> 8, bt_h >> 4);
         if (id <= 0) { return; }
         bt_id = id;
     }
-    let bx: i64 = bt_px >> 8; let bz: i64 = bt_pz >> 8;
+    let bx = bt_px >> 8; let bz = bt_pz >> 8;
     if (thing_get(bt_id, 1) != bx || thing_get(bt_id, 3) != bz || thing_get(bt_id, 2) != bt_ys) { thing_set(bt_id, 1, bx); thing_set(bt_id, 2, bt_ys); thing_set(bt_id, 3, bz); }
     thing_set(bt_id, 4, (bt_h >> 4) & 4095);
     thing_set(bt_id, 7, (bt_px & 255) | ((bt_pz & 255) << 8));
 }
 
 fn bo_nearest(r: i64) -> i64 {
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, r, BT_KIND);
+    let n = thing_near(g_px >> 8, g_pz >> 8, r, BT_KIND);
     if (n <= 0) { return 0; }
     return thing_nth(0);
 }
 
 fn bo_reach() -> i64 {
-    let b: i64 = bo_nearest(6);
+    let b = bo_nearest(6);
     if (b <= 0) { return 0; }
-    let dx: i64 = bt_x(b) - g_px; let dz: i64 = bt_z(b) - g_pz;
+    let dx = bt_x(b) - g_px; let dz = bt_z(b) - g_pz;
     if (dx * dx + dz * dz <= BT_REACH * BT_REACH && abs(thing_get(b, 2) - (g_py >> 8)) <= 4) { return b; }
     return 0;
 }
@@ -11829,27 +11827,27 @@ fn bo_move(fwd: i64, steer: i64) {
     else { bt_sp = max(bt_sp - BT_DEC, 0); }
 
     bt_h = (bt_h + (steer * (48 + (88 * bt_sp) / BT_VMAX)) / 127) & 65535;
-    let h: i64 = (bt_h >> 4) & 4095;
-    let px0: i64 = bt_px; let pz0: i64 = bt_pz; let ys: i64 = bt_ys;
-    let mut vel: i64 = bt_sp >> 4;
+    let h = (bt_h >> 4) & 4095;
+    let px0 = bt_px; let pz0 = bt_pz; let ys = bt_ys;
+    let mut vel = bt_sp >> 4;
     if (vox_get(px0 >> 8, ys, pz0 >> 8) == B_REEDS) { vel = (vel * 2) / 5; }
-    let mut vx: i64 = (vel * isin(h)) >> 14; let mut vz: i64 = (vel * icos(h)) >> 14;
+    let mut vx = (vel * isin(h)) >> 14; let mut vz = (vel * icos(h)) >> 14;
     if (bt_push > 0) { vx = 0 - ((240 * isin(h)) >> 14); vz = 0 - ((240 * icos(h)) >> 14); bt_push -= 1; bt_sp = 0; }
     fl_current(px0 >> 8, ys - 1, pz0 >> 8); vx += fl_cx; vz += fl_cz;
     if (ll_gale() && bt_open(px0, pz0, ys)) { if ((day_index() & 1) == 0) { vx += 50; } else { vx -= 50; } }
 
     let mut blocked: bool = false;
     if (vx != 0) {
-        let lx: i64 = px0 + (vx >> 4) + (vx > 0 ? 160 : 0 - 160);
+        let lx = px0 + (vx >> 4) + (vx > 0 ? 160 : 0 - 160);
         if (!bt_okp(lx, pz0, ys) || !bt_okp(lx, pz0 - 140, ys) || !bt_okp(lx, pz0 + 140, ys)) { vx = 0; blocked = true; }
     }
     if (vz != 0) {
-        let lz: i64 = pz0 + (vz >> 4) + (vz > 0 ? 160 : 0 - 160);
+        let lz = pz0 + (vz >> 4) + (vz > 0 ? 160 : 0 - 160);
         if (!bt_okp(px0, lz, ys) || !bt_okp(px0 - 140, lz, ys) || !bt_okp(px0 + 140, lz, ys)) { vz = 0; blocked = true; }
     }
     body_size(BT_BODY, 307, 154, 8);
     body_vel(BT_BODY, vx, 0, vz);
-    let r: i64 = body_step(BT_BODY);
+    let r = body_step(BT_BODY);
     if ((r & 6) != 0) { blocked = true; }
     if (blocked) { bt_sp = max(bt_sp - 500, 0); bt_beach += 1; if (bt_beach == 20 && bt_msg_t == 0) { bt_say(BT_MSG_BEACHED); } } else { bt_beach = 0; }
     bt_px = body_get(BT_BODY, 0); bt_pz = body_get(BT_BODY, 2);
@@ -11859,10 +11857,10 @@ fn bo_look(v: i64, k: i64) -> i64 { return (v * k * g_set_look) / 3; }
 fn bo_ride() -> bool {
     if (!bt_on) { return false; }
     if (g_px != bt_px || g_pz != bt_pz) { bt_on = false; return false; }
-    let mut fwd: i64 = 0; let mut steer: i64 = 0; let mut free: bool = false;
+    let mut fwd = 0; let mut steer = 0; let mut free: bool = false;
     if (g_stk != 0 || sk(0, 0) != 0 || sk(0, 1) != 0) {
         fwd = 0 - dead(sk(0, 1)); steer = dead(sk(0, 0));
-        let rx: i64 = dead(sk(1, 0)); let ry: i64 = dead(sk(1, 1));
+        let rx = dead(sk(1, 0)); let ry = dead(sk(1, 1));
         if (rx != 0 || ry != 0) { free = true; }
         g_yaw16 += bo_look(shape(rx), 5);
         g_pitch16 += bo_look(shape(g_set_inv != 0 ? ry : 0 - ry), 3);
@@ -11878,9 +11876,9 @@ fn bo_ride() -> bool {
     if (bp(5)) { bo_leave(); return false; }
     bo_move(fwd, steer);
 
-    if (!free) { let d: i64 = ((bt_h - g_yaw16 + 98304) & 65535) - 32768; g_yaw16 = (g_yaw16 + d / 6) & 65535; } else { g_yaw16 = g_yaw16 & 65535; }
+    if (!free) { let d = ((bt_h - g_yaw16 + 98304) & 65535) - 32768; g_yaw16 = (g_yaw16 + d / 6) & 65535; } else { g_yaw16 = g_yaw16 & 65535; }
     g_px = bt_px; g_pz = bt_pz; g_py = bt_ys * 256 + 20;
-    let hh: i64 = (bt_h >> 4) & 4095;
+    let hh = (bt_h >> 4) & 4095;
     g_vx = ((bt_sp >> 4) * isin(hh)) >> 14; g_vz = ((bt_sp >> 4) * icos(hh)) >> 14; g_vy = 0; g_wet = 0; g_ground = 1; g_fall = 0;
     g_lag = 0 - 110 + ((isin((g_play_t * 41) & 4095) * 10) >> 14);
     g_blind = true;
@@ -11888,25 +11886,25 @@ fn bo_ride() -> bool {
 }
 
 fn bt_wet_way(x: i64, z: i64, ys: i64, a: i64, d: i64) -> bool {
-    for (let mut i: i64 = 1; i <= d; i += 1) {
-        let cx: i64 = (x + ((isin(a) * i) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * i) >> 6)) >> 8;
+    for (let mut i = 1; i <= d; i += 1) {
+        let cx = (x + ((isin(a) * i) >> 6)) >> 8; let cz = (z + ((icos(a) * i) >> 6)) >> 8;
         if (!is_water(vox_get(cx, ys - 1, cz)) || !bt_air(vox_get(cx, ys, cz)) || !bt_air(vox_get(cx, ys + 1, cz))) { return false; }
     }
     return true;
 }
 
 fn bo_leave() {
-    let x: i64 = bt_px; let z: i64 = bt_pz; let ys: i64 = bt_ys;
-    let yaw: i64 = g_yaw16 >> 4;
+    let x = bt_px; let z = bt_pz; let ys = bt_ys;
+    let yaw = g_yaw16 >> 4;
     let mut done: bool = false;
-    for (let mut k: i64 = 0; k < 8 && !done; k += 1) {
-        let off: i64 = k == 0 ? 0 : (k == 1 ? 512 : (k == 2 ? 3584 : (k == 3 ? 1024 : (k == 4 ? 3072 : (k == 5 ? 1536 : (k == 6 ? 2560 : 2048))))));
-        let a: i64 = yaw + off;
-        for (let mut rr: i64 = 2; rr <= 3 && !done; rr += 1) {
-            let cx: i64 = (x + ((isin(a) * rr) >> 6)) >> 8; let cz: i64 = (z + ((icos(a) * rr) >> 6)) >> 8;
-            for (let mut dy: i64 = 2; dy >= 0 - 2 && !done; dy -= 1) {
-                let y: i64 = ys + dy;
-                let below: i64 = vox_get(cx, y - 1, cz);
+    for (let mut k = 0; k < 8 && !done; k += 1) {
+        let off = k == 0 ? 0 : (k == 1 ? 512 : (k == 2 ? 3584 : (k == 3 ? 1024 : (k == 4 ? 3072 : (k == 5 ? 1536 : (k == 6 ? 2560 : 2048))))));
+        let a = yaw + off;
+        for (let mut rr = 2; rr <= 3 && !done; rr += 1) {
+            let cx = (x + ((isin(a) * rr) >> 6)) >> 8; let cz = (z + ((icos(a) * rr) >> 6)) >> 8;
+            for (let mut dy = 2; dy >= 0 - 2 && !done; dy -= 1) {
+                let y = ys + dy;
+                let below = vox_get(cx, y - 1, cz);
                 if (below > 0 && !is_water(below) && below != B_REEDS && bt_air(vox_get(cx, y, cz)) && bt_air(vox_get(cx, y + 1, cz))) {
                     g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = y * 256; done = true;
                 }
@@ -11915,9 +11913,9 @@ fn bo_leave() {
     }
     if (!done) {
         g_px = x; g_pz = z; g_py = ys * 256 - 40;
-        for (let mut k: i64 = 0; k < 8 && !done; k += 1) {
-            let a: i64 = yaw + (((k & 3) == 0) ? 1024 : (((k & 3) == 1) ? 3072 : (((k & 3) == 2) ? 2048 : 0)));
-            let d: i64 = k < 4 ? 4 : 2;
+        for (let mut k = 0; k < 8 && !done; k += 1) {
+            let a = yaw + (((k & 3) == 0) ? 1024 : (((k & 3) == 1) ? 3072 : (((k & 3) == 2) ? 2048 : 0)));
+            let d = k < 4 ? 4 : 2;
             if (bt_wet_way(x, z, ys, a, d)) { g_px = x + ((isin(a) * d) >> 6); g_pz = z + ((icos(a) * d) >> 6); done = true; }
         }
     }
@@ -11934,16 +11932,16 @@ fn bo_sync_off() { bt_on = true; bo_sync(); bt_on = false; }
 global bt_ax: i64 = 0; global bt_ays: i64 = 0; global bt_az: i64 = 0;
 global bt_shal: bool = false;
 fn bo_aim() -> bool {
-    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4;
-    let sy: i64 = isin(yaw); let cy: i64 = icos(yaw); let sp: i64 = isin(pit); let cp: i64 = icos(pit);
-    let dx: i64 = (sy * cp) >> 14; let dy: i64 = sp; let dz: i64 = (cy * cp) >> 14;
-    let mut x: i64 = g_px; let mut y: i64 = eye_y(); let mut z: i64 = g_pz; bt_shal = false;
-    for (let mut i: i64 = 0; i < 32; i += 1) {
+    let yaw = g_yaw16 >> 4; let pit = g_pitch16 >> 4;
+    let sy = isin(yaw); let cy = icos(yaw); let sp = isin(pit); let cp = icos(pit);
+    let dx = (sy * cp) >> 14; let dy = sp; let dz = (cy * cp) >> 14;
+    let mut x = g_px; let mut y = eye_y(); let mut z = g_pz; bt_shal = false;
+    for (let mut i = 0; i < 32; i += 1) {
         x += (dx * 64) >> 14; y += (dy * 64) >> 14; z += (dz * 64) >> 14;
-        let v: i64 = vox_get(x >> 8, y >> 8, z >> 8);
+        let v = vox_get(x >> 8, y >> 8, z >> 8);
         if (is_water(v)) {
-            let ys: i64 = bt_surface(x >> 8, y >> 8, z >> 8);
-            let cx: i64 = x >> 8; let cz: i64 = z >> 8;
+            let ys = bt_surface(x >> 8, y >> 8, z >> 8);
+            let cx = x >> 8; let cz = z >> 8;
             if (ys > 0 && bt_ok(cx, cz, ys) && bt_ok(cx + 1, cz, ys) && bt_ok(cx - 1, cz, ys) && bt_ok(cx, cz + 1, ys) && bt_ok(cx, cz - 1, ys)) { bt_ax = x >> 8; bt_ays = ys; bt_az = z >> 8; return true; }
             bt_shal = true;
             return false;
@@ -11968,12 +11966,12 @@ fn bo_use2(id: i64) -> bool {
         return true;
     }
     if (bo_other) { return false; }
-    let b: i64 = bo_reach();
+    let b = bo_reach();
     if (b > 0) { bo_board(b); sfx_place(); return true; }
 
     if (bo_aim()) {
         if (inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) {
-            let t: i64 = bt_put(bt_ax, bt_ays, bt_az, (g_yaw16 >> 4) + 1024);
+            let t = bt_put(bt_ax, bt_ays, bt_az, (g_yaw16 >> 4) + 1024);
             if (t > 0) { inv_take(B_BOARDS, BT_BOARDS); inv_take(I_RESIN, BT_RESIN); sfx_make(); bt_say(BT_MSG_BUILT); g_stat_made += 1; return true; }
         } else if (inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) { bt_say(BT_MSG_NEEDS); return true; }
     } else if (bt_shal && !lf_busy() && inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN) { bt_say(BT_MSG_SHALLOW); return true; }
@@ -11988,7 +11986,7 @@ fn bo_tick() {
     if (bt_on) {
         bo_sync();
         if (night_level() >= 3 || ct_light(bt_px >> 8, bt_ys + 1, bt_pz >> 8) < 48) {
-            let a: i64 = (bt_h >> 4) & 4095;
+            let a = (bt_h >> 4) & 4095;
             lamp_moving(bt_px + ((isin(a) * 26) >> 10), bt_ys * 256 + 230, bt_pz + ((icos(a) * 26) >> 10), 11, 12);
         }
         return;
@@ -11996,7 +11994,7 @@ fn bo_tick() {
     bo_found();
     if (bt_ride_load != 0 && vox_ready() >= 16) {
         bt_ride_load = 0;
-        let b: i64 = bo_nearest(4);
+        let b = bo_nearest(4);
         if (b > 0) { bo_board(b); }
     }
     bt_near = bo_reach();
@@ -12005,25 +12003,25 @@ fn bo_tick() {
 
 
 fn bo_one(x: i64, y: i64, z: i64, h: i64, light: i64, seed: i64, land: bool) {
-    let rock: i64 = (isin((g_play_t * 37 + seed * 500) & 4095) * 16) >> 14;
+    let rock = (isin((g_play_t * 37 + seed * 500) & 4095) * 16) >> 14;
     if (land) { vox_at(x, y + 4, z); vox_body(BT_SPOT_MODEL, h, 60); }
     vox_at(x, y + rock, z);
     bt_drawn += vox_body(BT_MODEL, h, light);
 }
 fn bo_draw() {
     bt_drawn = 0;
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, BT_DRAW_R, BT_KIND);
-    let mut shown: i64 = 0;
+    let n = thing_near(g_px >> 8, g_pz >> 8, BT_DRAW_R, BT_KIND);
+    let mut shown = 0;
     if (bt_on) {
         bo_one(bt_px, bt_ys * 256, bt_pz, (bt_h >> 4) & 4095, max(bt_light(bt_px >> 8, bt_ys, bt_pz >> 8), night_level() >= 3 ? 66 : 0), 0, false);
         shown = 1;
     }
-    let mut m: i64 = 0;
-    for (let mut i: i64 = 0; i < n && i < 8; i += 1) { bt_ids[m] = thing_nth(i); m += 1; }
-    for (let mut i: i64 = 0; i < m && shown < BT_MAX_DRAW; i += 1) {
-        let id: i64 = bt_ids[i];
+    let mut m = 0;
+    for (let mut i = 0; i < n && i < 8; i += 1) { bt_ids[m] = thing_nth(i); m += 1; }
+    for (let mut i = 0; i < m && shown < BT_MAX_DRAW; i += 1) {
+        let id = bt_ids[i];
         if (bt_on && id == bt_id) { continue; }
-        let x: i64 = bt_x(id); let z: i64 = bt_z(id); let y: i64 = thing_get(id, 2) * 256;
+        let x = bt_x(id); let z = bt_z(id); let y = thing_get(id, 2) * 256;
         if (thing_get(id, 0) != BT_KIND) { continue; }
         let land: bool = !is_water(vox_get(x >> 8, thing_get(id, 2) - 1, z >> 8));
         bo_one(x, y, z, thing_get(id, 4) & 4095, bt_light(x >> 8, thing_get(id, 2), z >> 8), id & 7, land);
@@ -12032,10 +12030,10 @@ fn bo_draw() {
 }
 
 
-fn bo_line(y: i64, c: i64, s: u8[]) { let w: i64 = textw(s); color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9); ctext(y, c, s); }
+fn bo_line(y: i64, c: i64, s: u8[]) { let w = textw(s); color(C_PANEL); rect((160 - w) / 2 - 3, y - 2, w + 5, 9); ctext(y, c, s); }
 
 fn bo_keych() -> i64 { if (kb()) { return 67; } if (g_stk != 0) { return 88; } return 66; }
-fn bo_key() -> i64 { let k: i64 = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
+fn bo_key() -> i64 { let k = bo_keych(); if (k == 67) { return text("C"); } if (k == 88) { return text("X"); } return text("B"); }
 fn bo_msg_text(m: i64) -> i64 {
     if (m == BT_MSG_BUILT) { text("A BOAT. "); bo_key(); return text(" TO GET IN"); }
     if (m == BT_MSG_NEEDS) { text("A BOAT NEEDS "); num(BT_BOARDS); text(" BOARDS AND "); num(BT_RESIN); return text(" RESIN"); }
@@ -12049,24 +12047,24 @@ fn bo_hud() {
     if (g_mode != M_PLAY) { return; }
 
     if (!bt_on) {
-        let b: i64 = bo_nearest(120);
-        let mut bx: i64 = 0; let mut bz: i64 = 0; let mut have: bool = false;
+        let b = bo_nearest(120);
+        let mut bx = 0; let mut bz = 0; let mut have: bool = false;
         if (b > 0) { bx = thing_get(b, 1); bz = thing_get(b, 3); have = true; }
         else if (bt_lx != 1 << 40) { bx = bt_lx; bz = bt_lz; have = true; }
         if (have) {
-            let dx: i64 = bx - (g_px >> 8); let dz: i64 = bz - (g_pz >> 8);
+            let dx = bx - (g_px >> 8); let dz = bz - (g_pz >> 8);
             if (dx * dx + dz * dz > 100) {
-                let rel: i64 = fi_rel(dx, dz);
-                let x: i64 = clamp(80 + (rel * 76) / 1024, 2, 157);
+                let rel = fi_rel(dx, dz);
+                let x = clamp(80 + (rel * 76) / 1024, 2, 157);
                 bt_mark_x = x; color(C_SAND); rect(x - 2, 3, 5, 1); rect(x - 1, 4, 3, 1); rect(x, 1, 1, 2);
             }
         }
     }
     if (g_msg_t > 0) { return; }
-    let mut y: i64 = 88;
+    let mut y = 88;
     if (bt_msg_t > 0 && bt_msg != BT_MSG_OUT) {
         g_ll_said = g_play_t;
-        cursor(0 - 400, 0); let w: i64 = bo_msg_text(bt_msg); let wt: i64 = w + 400;
+        cursor(0 - 400, 0); let w = bo_msg_text(bt_msg); let wt = w + 400;
         cursor((160 - wt) / 2, y); color(C_SAND); bo_msg_text(bt_msg);
         return;
     }
@@ -12076,7 +12074,7 @@ fn bo_hud() {
         return;
     }
     if (fw_aim() >= 0) { return; }
-    let key: i64 = bo_keych();
+    let key = bo_keych();
     if (bt_near > 0) { g_ll_said = g_play_t; bo_line(y, C_ACCENT, key == 67 ? "C: GET IN THE BOAT" : (key == 88 ? "X: GET IN THE BOAT" : "B: GET IN THE BOAT")); }
     else if ((inv_count(B_BOARDS) > 0 || inv_count(I_RESIN) > 0) && (g_play_t & 3) == 0 && bo_aim()) { bt_prompt = inv_count(B_BOARDS) >= BT_BOARDS && inv_count(I_RESIN) >= BT_RESIN ? 1 : 2; bt_prompt_t = 8; }
     if (bt_prompt_t > 0) { bt_prompt_t -= 1; if (bt_near == 0) { g_ll_said = g_play_t; if (bt_prompt == 1) { bo_line(y, C_ACCENT, key == 67 ? "C: BUILD A BOAT HERE" : (key == 88 ? "X: BUILD A BOAT HERE" : "B: BUILD A BOAT HERE")); } else { bo_line(y, C_DIM, "A BOAT: 6 BOARDS, 1 RESIN"); } } }
@@ -12091,9 +12089,9 @@ fn bo_save(a: u8[], at: i64) -> i64 {
 }
 fn bo_load_save(a: u8[], at: i64, end: i64) {
     bt_on = false; bt_made = 0; bt_ride_load = 0; bt_lx = 1 << 40; bt_lz = 0; bt_sp = 0; bt_id = 0;
-    let p: i64 = sec_find(a, at, end, BT_TAG); let len: i64 = sec_len(a, p);
+    let p = sec_find(a, at, end, BT_TAG); let len = sec_len(a, p);
     if (len >= 5) {
-        let f: i64 = get32(a, p + 2);
+        let f = get32(a, p + 2);
         bt_made = f & 1; bt_ride_load = (f >> 1) & 1;
         if ((f & 4) != 0) { bt_lx = get32(a, p + 3); bt_lz = get32(a, p + 4); }
     }
@@ -13460,7 +13458,7 @@ fn tk_offers(v: i64, d: i64) -> bool {
 }
 
 fn tk_at(x: i64, y: i64, z: i64, d: i64) -> i64 {
-    let nx: i64 = x + TK_DX[d]; let nz: i64 = z + TK_DZ[d];
+    let nx = x + TK_DX[d]; let nz = z + TK_DZ[d];
     if (tk_is(vox_get(nx, y, nz))) { return 0; }
     if (tk_is(vox_get(nx, y + 1, nz))) { return 1; }
     if (tk_is(vox_get(nx, y - 1, nz))) { return 0 - 1; }
@@ -13468,32 +13466,32 @@ fn tk_at(x: i64, y: i64, z: i64, d: i64) -> i64 {
 }
 
 fn tk_links(x: i64, y: i64, z: i64, m: i64) -> i64 {
-    let mut n: i64 = 0;
-    for (let mut d: i64 = 0; d < 4; d += 1) {
+    let mut n = 0;
+    for (let mut d = 0; d < 4; d += 1) {
         if (((m >> d) & 1) == 0) { continue; }
-        let dy: i64 = tk_at(x, y, z, d);
+        let dy = tk_at(x, y, z, d);
         if (dy != TK_NONE && tk_offers(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]), (d + 2) & 3)) { n += 1; }
     }
     return n;
 }
 
 fn tk_cm(x: i64, y: i64, z: i64) -> i64 {
-    let mut pm: i64 = 0; let mut lm: i64 = 0;
-    for (let mut d: i64 = 0; d < 4; d += 1) {
-        let dy: i64 = tk_at(x, y, z, d);
+    let mut pm = 0; let mut lm = 0;
+    for (let mut d = 0; d < 4; d += 1) {
+        let dy = tk_at(x, y, z, d);
         if (dy == TK_NONE) { continue; }
-        let nx: i64 = x + TK_DX[d]; let ny: i64 = y + dy; let nz: i64 = z + TK_DZ[d];
-        let nv: i64 = vox_get(nx, ny, nz);
+        let nx = x + TK_DX[d]; let ny = y + dy; let nz = z + TK_DZ[d];
+        let nv = vox_get(nx, ny, nz);
         if (tk_offers(nv, (d + 2) & 3)) { pm = pm | (1 << d); }
         else if (tk_fixed(nv) && tk_links(nx, ny, nz, TK_MASK[nv - B_TRACK]) <= 1) { lm = lm | (1 << d); }
     }
-    let mut cm: i64 = pm;
-    for (let mut d: i64 = 0; d < 4; d += 1) { if (((lm >> d) & 1) != 0 && tk_pop(cm) < 2) { cm = cm | (1 << d); } }
+    let mut cm = pm;
+    for (let mut d = 0; d < 4; d += 1) { if (((lm >> d) & 1) != 0 && tk_pop(cm) < 2) { cm = cm | (1 << d); } }
     return cm;
 }
 
 fn tk_pick(cm: i64, v: i64) -> i64 {
-    let n: i64 = tk_pop(cm);
+    let n = tk_pop(cm);
     if (v == TK_STOP || tk_point(v) || n == 0) { return v; }
     if (n == 1) { return (cm & 5) != 0 ? B_TRACK : B_TRACK + 1; }
     if (n == 2) {
@@ -13509,19 +13507,19 @@ fn tk_pick(cm: i64, v: i64) -> i64 {
 
 fn tk_mask(x: i64, y: i64, z: i64, v: i64) -> i64 {
     if (v >= B_TRACK && v <= TK_B30) { return TK_MASK[v - B_TRACK]; }
-    let cm: i64 = tk_cm(x, y, z);
-    let n: i64 = tk_pop(cm);
+    let cm = tk_cm(x, y, z);
+    let n = tk_pop(cm);
     if (v == TK_STOP) { return (cm & 10) != 0 && (cm & 5) == 0 ? 10 : 5; }
     if (n >= 3) { return cm; }
 
-    let mut m: i64 = cm;
-    for (let mut d: i64 = 0; d < 4; d += 1) { if (tk_pop(m) < 3 && ((m >> d) & 1) == 0) { m = m | (1 << d); } }
+    let mut m = cm;
+    for (let mut d = 0; d < 4; d += 1) { if (tk_pop(m) < 3 && ((m >> d) & 1) == 0) { m = m | (1 << d); } }
     return m;
 }
 fn tk_fit(x: i64, y: i64, z: i64) -> bool {
-    let v: i64 = vox_get(x, y, z);
+    let v = vox_get(x, y, z);
     if (!tk_is(v)) { return false; }
-    let nv: i64 = tk_pick(tk_cm(x, y, z), v);
+    let nv = tk_pick(tk_cm(x, y, z), v);
     if (nv == v) { return false; }
     vox_set(x, y, z, nv);
     return true;
@@ -13532,20 +13530,20 @@ fn tk_push(n: i64, x: i64, y: i64, z: i64) -> i64 {
 }
 
 fn tk_settle(x: i64, y: i64, z: i64) {
-    let mut n: i64 = tk_push(0, x, y, z);
-    for (let mut d: i64 = 0; d < 4; d += 1) { for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]))) { n = tk_push(n, x + TK_DX[d], y + dy, z + TK_DZ[d]); } } }
-    let mut i: i64 = 0;
+    let mut n = tk_push(0, x, y, z);
+    for (let mut d = 0; d < 4; d += 1) { for (let mut dy = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]))) { n = tk_push(n, x + TK_DX[d], y + dy, z + TK_DZ[d]); } } }
+    let mut i = 0;
     while (i < n && i < 96) {
-        let cx: i64 = tk_qx[i]; let cy: i64 = tk_qy[i]; let cz: i64 = tk_qz[i];
+        let cx = tk_qx[i]; let cy = tk_qy[i]; let cz = tk_qz[i];
         i += 1;
         if (tk_fit(cx, cy, cz)) {
-            for (let mut d: i64 = 0; d < 4; d += 1) { for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(cx + TK_DX[d], cy + dy, cz + TK_DZ[d]))) { n = tk_push(n, cx + TK_DX[d], cy + dy, cz + TK_DZ[d]); } } }
+            for (let mut d = 0; d < 4; d += 1) { for (let mut dy = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(cx + TK_DX[d], cy + dy, cz + TK_DZ[d]))) { n = tk_push(n, cx + TK_DX[d], cy + dy, cz + TK_DZ[d]); } } }
         }
     }
 }
 
 fn tk_cycle(x: i64, y: i64, z: i64) {
-    let v: i64 = vox_get(x, y, z);
+    let v = vox_get(x, y, z);
     if (v == TK_STOP) { vox_set(x, y, z, B_TRACK); tk_fit(x, y, z); }
     else if (v == TK_P1) { vox_set(x, y, z, TK_STOP); }
     else if (v == TK_P0) { vox_set(x, y, z, TK_P1); }
@@ -13557,7 +13555,7 @@ fn tk_put(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z)
 fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
 
 fn tk_blown(x: i64, y: i64, z: i64) {
-    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) { for (let mut dy: i64 = 0 - 4; dy <= 4; dy += 1) { if (tk_is(vox_get(x + dx, y + dy, z + dz))) { tk_settle(x + dx, y + dy, z + dz); } } } }
+    for (let mut dx = 0 - 4; dx <= 4; dx += 1) { for (let mut dz = 0 - 4; dz <= 4; dz += 1) { for (let mut dy = 0 - 4; dy <= 4; dy += 1) { if (tk_is(vox_get(x + dx, y + dy, z + dz))) { tk_settle(x + dx, y + dy, z + dz); } } } }
 }
 
 
@@ -13685,7 +13683,7 @@ fn tk_load() {
         33533333
         33333333
     """, 31);
-    for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 0); }
+    for (let mut v = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 0); }
     vox_block(B_CART, T_LL + 30, T_LL + 30, 0);
 }
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; tk_span = 0; tf_t = 99; tg_n = 0; tg_why = 0; }
@@ -13709,8 +13707,8 @@ fn tk_ground(v: i64) -> bool { return v > 0 && !is_water(v) && v != B_REEDS && v
 
 fn tk_surface(x: i64, z: i64, y0: i64) -> i64 { return tk_scan(x, z, y0 + 8, y0 - 5); }
 fn tk_scan(x: i64, z: i64, hi: i64, lo: i64) -> i64 {
-    for (let mut y: i64 = hi; y >= lo; y -= 1) {
-        let v: i64 = vox_get(x, y, z);
+    for (let mut y = hi; y >= lo; y -= 1) {
+        let v = vox_get(x, y, z);
         if (v < 0) { return TK_UNREADY; }
         if (is_water(v)) { return TK_GAP; }
         if (tk_ground(v)) { return y; }
@@ -13719,7 +13717,7 @@ fn tk_scan(x: i64, z: i64, hi: i64, lo: i64) -> i64 {
 }
 fn tk_remember(x: i64, y: i64, z: i64, old: i64, cut1: i64, cut2: i64, cut3: i64, boards: i64) {
     if (tk_hn == 16) {
-        for (let mut i: i64 = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; tk_hd[i] = tk_hd[i + 1]; tk_hw[i] = tk_hw[i + 1]; }
+        for (let mut i = 0; i < 15; i += 1) { tk_hx[i] = tk_hx[i + 1]; tk_hy[i] = tk_hy[i + 1]; tk_hz[i] = tk_hz[i + 1]; tk_hid[i] = tk_hid[i + 1]; tk_hc[i] = tk_hc[i + 1]; tk_hb[i] = tk_hb[i + 1]; tk_hd[i] = tk_hd[i + 1]; tk_hw[i] = tk_hw[i + 1]; }
         tk_hn = 15;
     }
     tk_hx[tk_hn] = x; tk_hy[tk_hn] = y; tk_hz[tk_hn] = z; tk_hid[tk_hn] = old; tk_hc[tk_hn] = max(cut1, 0) | (max(cut2, 0) << 8) | (max(cut3, 0) << 16); tk_hb[tk_hn] = boards; tk_hn += 1;
@@ -13730,13 +13728,13 @@ const TK_MSG_QUIET: i64 = 99;
 global tp_x: i64 = 0; global tp_y: i64 = 0; global tp_z: i64 = 0; global tp_top: i64 = 0; global tp_bridge: bool = false; global tp_run: bool = false; global tp_fill: bool = false; global tp_here: i64 = 0; global tp_c1: i64 = 0; global tp_c2: i64 = 0; global tp_c3: i64 = 0;
 fn tk_open(v: i64) -> bool { return v == 0 || is_water(v) || v == B_REEDS; }
 fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
-    let nx: i64 = ex + TK_DX[d]; let nz: i64 = ez + TK_DZ[d];
+    let nx = ex + TK_DX[d]; let nz = ez + TK_DZ[d];
     tp_x = nx; tp_y = py; tp_z = nz; tp_top = py; tp_bridge = false; tp_run = false; tp_fill = false;
-    for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(nx, py + dy, nz))) { return TK_MSG_QUIET; } }
+    for (let mut dy = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(nx, py + dy, nz))) { return TK_MSG_QUIET; } }
 
-    let yt: i64 = tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py);
+    let yt = tk_open(vox_get(nx, py + 2, nz)) ? tk_scan(nx, nz, py + 2, py - 5) : tk_surface(nx, nz, py);
     if (yt == TK_UNREADY) { return TK_MSG_QUIET; }
-    let mut yn: i64 = py;
+    let mut yn = py;
     if (yt == TK_GAP) {
         tp_bridge = true;
         if (ok && is_water(vox_get(nx, py + 1, nz))) { yn = py + 1; tp_top = yn; }
@@ -13758,29 +13756,29 @@ fn tk_plan(ex: i64, py: i64, ez: i64, d: i64, ok: bool) -> i64 {
     if (tp_c3 < 0) { return TK_MSG_QUIET; }
     if (!(tk_open(tp_c3) || tk_soft(tp_c3))) { return TK_MSG_BLOCKED; }
 
-    if (tp_bridge) { let u: i64 = vox_get(nx, yn - 1, nz); tp_run = u == B_RUN; tp_bridge = tk_open(u) && !tp_run; }
+    if (tp_bridge) { let u = vox_get(nx, yn - 1, nz); tp_run = u == B_RUN; tp_bridge = tk_open(u) && !tp_run; }
     return 0;
 }
 
 fn tk_cuts(v: i64) -> i64 { return tk_soft(v) || v == B_REEDS ? v : 0; }
 
 fn tk_post(x: i64, y0: i64, z: i64) -> i64 {
-    let mut n: i64 = 0;
+    let mut n = 0;
     while (n < 9 && tk_open(vox_get(x, y0 - n, z))) { n += 1; }
     if (n == 0 || n > 8 || vox_get(x, y0 - n, z) < 0 || inv_count(B_BOARDS) < n + 30) { return 0; }
-    for (let mut k: i64 = 0; k < n; k += 1) { vox_set(x, y0 - k, z, B_BOARDS); }
+    for (let mut k = 0; k < n; k += 1) { vox_set(x, y0 - k, z, B_BOARDS); }
     inv_take(B_BOARDS, n);
     return n;
 }
 
 fn tk_lay_one(d: i64) -> bool {
-    let py: i64 = tk_ey;
-    let why: i64 = tk_plan(tk_ex, tk_ey, tk_ez, d, tk_dy1 == 0 && tk_dy2 == 0);
+    let py = tk_ey;
+    let why = tk_plan(tk_ex, tk_ey, tk_ez, d, tk_dy1 == 0 && tk_dy2 == 0);
     if (why != 0) { if (why != TK_MSG_QUIET) { tk_say(why); } return false; }
-    let nx: i64 = tp_x; let yn: i64 = tp_y; let nz: i64 = tp_z;
+    let nx = tp_x; let yn = tp_y; let nz = tp_z;
     if (tk_hn > 0 && (tk_hx[tk_hn - 1] != tk_ex || tk_hy[tk_hn - 1] != tk_ey || tk_hz[tk_hn - 1] != tk_ez)) { tk_hn = 0; }
-    let mut boards: i64 = 0; let mut still: i64 = 0;
-    for (let mut k: i64 = 1; k < 10 && (tp_bridge || tp_run); k += 1) { if (vox_get(nx, yn - k, nz) == B_WATER) { still = still | (1 << k); } }
+    let mut boards = 0; let mut still = 0;
+    for (let mut k = 1; k < 10 && (tp_bridge || tp_run); k += 1) { if (vox_get(nx, yn - k, nz) == B_WATER) { still = still | (1 << k); } }
     if (tp_bridge) {
         if (inv_count(B_BOARDS) < 1) { tk_say(TK_MSG_BOARDS); return false; }
         inv_take(B_BOARDS, 1); vox_set(nx, yn - 1, nz, B_BOARDS); boards = 1;
@@ -13791,13 +13789,13 @@ fn tk_lay_one(d: i64) -> bool {
         if (tk_span % 6 == 3) { boards = tk_post(nx, yn - 1, nz); }
     } else { tk_span = 0; }
     if (tp_fill && vox_get(nx, yn - 1, nz) == 0) { vox_set(nx, yn - 1, nz, B_LOAM); boards = 0 - 1; }
-    let c1: i64 = tk_cuts(tp_c1); let c2: i64 = tk_cuts(tp_c2);
+    let c1 = tk_cuts(tp_c1); let c2 = tk_cuts(tp_c2);
     if (c1 > 0) { vox_set(nx, yn + 1, nz, 0); }
     if (c2 > 0) { vox_set(nx, yn + 2, nz, 0); }
-    let c3: i64 = tk_cuts(tp_c3);
+    let c3 = tk_cuts(tp_c3);
     if (c3 > 0) { if (yn > py) { vox_set(tk_ex, py + 3, tk_ez, 0); } else { vox_set(nx, yn + 3, nz, 0); } }
     tk_remember(nx, yn, nz, tp_here, c1, c2, c3, boards); tk_hd[tk_hn - 1] = d + (yn > py ? 4 : 0); tk_hw[tk_hn - 1] = still;
-    for (let mut k: i64 = 3; k < 7; k += 1) { if (vox_get(nx, yn + k, nz) == B_REEDS) { vox_set(nx, yn + k, nz, 0); } }
+    for (let mut k = 3; k < 7; k += 1) { if (vox_get(nx, yn + k, nz) == B_REEDS) { vox_set(nx, yn + k, nz, 0); } }
     vox_set(nx, yn, nz, B_TRACK);
     inv_take(B_TRACK, 1);
     tk_dy2 = tk_dy1; tk_dy1 = yn - py;
@@ -13814,23 +13812,23 @@ fn tk_drop(x: i64, y: i64, z: i64) { tf_t = 0; tf_x = x; tf_y = y; tf_z = z; tf_
 fn tk_drop_tick() {
     if (tf_t >= 20) { return; }
     tf_t += 1;
-    if (tf_t == TK_FALL) { let n: i64 = TK_NOTE[tf_n & 7]; voice(1, 3); tone(n, n, 70); voice(4, 4); tone(150, 70, 35); }
+    if (tf_t == TK_FALL) { let n = TK_NOTE[tf_n & 7]; voice(1, 3); tone(n, n, 70); voice(4, 4); tone(150, 70, 35); }
 }
 fn tk_drop_draw() {
     if (tf_t >= 20) { return; }
-    let x: i64 = tf_x * 256 + 128; let y: i64 = (tf_y + 1) * 256; let z: i64 = tf_z * 256 + 128;
+    let x = tf_x * 256 + 128; let y = (tf_y + 1) * 256; let z = tf_z * 256 + 128;
     if (tf_t < TK_FALL) {
-        let v: i64 = vox_get(tf_x, tf_y, tf_z);
+        let v = vox_get(tf_x, tf_y, tf_z);
         if (!tk_is(v)) { return; }
-        let k: i64 = TK_FALL - tf_t; let top: i64 = T_LL + 20 + v - B_TRACK;
+        let k = TK_FALL - tf_t; let top = T_LL + 20 + v - B_TRACK;
         vox_model(FW_MODEL, 0 - 1, 0 - 1, 0);
         vox_model(FW_MODEL, (0 - 8 + 128) | ((0 - 2 + 128) << 8) | ((0 - 8 + 128) << 16), (8 + 128) | ((0 + 128) << 8) | ((8 + 128) << 16), (T_LL + TK_T_SIDE) | (top << 8));
         vox_at(x, y + k * k * 10, z); vox_body(FW_MODEL, 0, max(bt_light(tf_x, tf_y + 1, tf_z), 50));
         return;
     }
-    let p: i64 = tf_t - TK_FALL;
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        let h: i64 = i * 683 + (tf_n & 3) * 200; let r: i64 = 90 + p * 9;
+    let p = tf_t - TK_FALL;
+    for (let mut i = 0; i < 6; i += 1) {
+        let h = i * 683 + (tf_n & 3) * 200; let r = 90 + p * 9;
         vox_at(x + ((isin(h) * r) >> 14), y + p * 22 - p * p * 2, z + ((icos(h) * r) >> 14)); vox_spr(64 + T_LOAM, 34, 34, 0);
     }
 }
@@ -13843,11 +13841,11 @@ fn tk_ghosts() {
     if (g_mode != M_PLAY || ct_on || !tk_hand() || ll_busy()) { tg_n = 0; tg_why = 0; return; }
     if (((g_play_t % 5) != 2 && !(tf_t == 1) && tg_d == tk_way()) || (g_ground == 0 && g_wet == 0)) { return; }
     tk_begin();
-    let d: i64 = tk_way(); tg_d = d; tg_n = 0; tg_why = 0;
-    let mut x: i64 = tk_ex; let mut y: i64 = tk_ey; let mut z: i64 = tk_ez; let mut d1: i64 = tk_dy1; let mut d2: i64 = tk_dy2;
-    let mut boards: i64 = inv_count(B_BOARDS); let mut left: i64 = inv_count(B_TRACK);
+    let d = tk_way(); tg_d = d; tg_n = 0; tg_why = 0;
+    let mut x = tk_ex; let mut y = tk_ey; let mut z = tk_ez; let mut d1 = tk_dy1; let mut d2 = tk_dy2;
+    let mut boards = inv_count(B_BOARDS); let mut left = inv_count(B_TRACK);
     while (tg_n < TG_MAX && left > 0) {
-        let mut why: i64 = tk_plan(x, y, z, d, d1 == 0 && d2 == 0);
+        let mut why = tk_plan(x, y, z, d, d1 == 0 && d2 == 0);
         if (why == TK_MSG_QUIET) { return; }
         if (why == 0 && tp_bridge) { if (boards < 1) { why = TK_MSG_BOARDS; } boards -= 1; }
         tg_x[tg_n] = tp_x; tg_y[tg_n] = why != 0 ? y : tp_top; tg_z[tg_n] = tp_z; tg_k[tg_n] = why != 0 ? 2 : (tp_bridge ? 1 : 0); tg_n += 1;
@@ -13859,25 +13857,25 @@ fn tk_draw() {
     tk_drop_draw();
     if (tg_n == 0 || g_mode != M_PLAY) { return; }
     fi_cam();
-    let ax: i64 = TK_DX[tg_d]; let az: i64 = TK_DZ[tg_d];
-    for (let mut i: i64 = 0; i < tg_n; i += 1) {
-        let x: i64 = tg_x[i] * 256 + 128; let z: i64 = tg_z[i] * 256 + 128; let y: i64 = (tg_y[i] + 1) * 256 + 12;
+    let ax = TK_DX[tg_d]; let az = TK_DZ[tg_d];
+    for (let mut i = 0; i < tg_n; i += 1) {
+        let x = tg_x[i] * 256 + 128; let z = tg_z[i] * 256 + 128; let y = (tg_y[i] + 1) * 256 + 12;
         if (tg_k[i] == 2) {
             color(C_FLAME); ll_side(x - 110, z - 110, x + 110, z + 110, y); ll_side(x - 110, z + 110, x + 110, z - 110, y);
             return;
         }
         color(((g_play_t >> 2) - i) % 6 == 0 ? C_FROST : (tg_k[i] == 1 ? C_AMBER : C_SAND));
-        for (let mut s: i64 = 0 - 80; s <= 80; s += 160) { ll_side(x + az * s - ax * 96, z + ax * s - az * 96, x + az * s + ax * 96, z + ax * s + az * 96, y); }
+        for (let mut s = 0 - 80; s <= 80; s += 160) { ll_side(x + az * s - ax * 96, z + ax * s - az * 96, x + az * s + ax * 96, z + ax * s + az * 96, y); }
     }
 }
 
 fn tk_adopt() -> bool {
-    let px: i64 = g_px >> 8; let pz: i64 = g_pz >> 8; let py: i64 = g_py >> 8;
-    let mut best: i64 = 100000;
-    for (let mut x: i64 = px - 3; x <= px + 3; x += 1) { for (let mut z: i64 = pz - 3; z <= pz + 3; z += 1) { for (let mut y: i64 = py - 2; y <= py; y += 1) {
-        let v: i64 = vox_get(x, y, z);
+    let px = g_px >> 8; let pz = g_pz >> 8; let py = g_py >> 8;
+    let mut best = 100000;
+    for (let mut x = px - 3; x <= px + 3; x += 1) { for (let mut z = pz - 3; z <= pz + 3; z += 1) { for (let mut y = py - 2; y <= py; y += 1) {
+        let v = vox_get(x, y, z);
         if (!tk_fixed(v) || tk_links(x, y, z, TK_MASK[v - B_TRACK]) > 1) { continue; }
-        let dd: i64 = (x - px) * (x - px) + (z - pz) * (z - pz) + (y - py) * (y - py);
+        let dd = (x - px) * (x - px) + (z - pz) * (z - pz) + (y - py) * (y - py);
         if (dd < best) { best = dd; tk_ex = x; tk_ey = y; tk_ez = z; }
     } } }
     if (best == 100000) { return false; }
@@ -13897,7 +13895,7 @@ fn tk_lay_tick() {
     tk_begin();
     if (tk_lay_t > 0) { return; }
     if (abs(g_vx) + abs(g_vz) < 8 && !tk_ghost && sk(0, 1) > 0 - 40 && !bt(2)) { return; }
-    let dx: i64 = g_px - (tk_ex * 256 + 128); let dz: i64 = g_pz - (tk_ez * 256 + 128);
+    let dx = g_px - (tk_ex * 256 + 128); let dz = g_pz - (tk_ez * 256 + 128);
     if (dx * dx + dz * dz > 2 * 256 * 2 * 256 + 60000) { return; }
 
     if (tk_lay_one(tk_way())) { tk_lay_t = 2; }
@@ -13905,16 +13903,16 @@ fn tk_lay_tick() {
 
 fn tk_take_back() {
     if (g_stk == 0 || !tk_hand() || tk_hn == 0 || !bp(5)) { return; }
-    let i: i64 = tk_hn - 1; let x: i64 = tk_hx[i]; let y: i64 = tk_hy[i]; let z: i64 = tk_hz[i];
+    let i = tk_hn - 1; let x = tk_hx[i]; let y = tk_hy[i]; let z = tk_hz[i];
     if (abs((g_px >> 8) - x) > 8 || abs((g_pz >> 8) - z) > 8) { return; }
     if (!tk_is(vox_get(x, y, z))) { tk_hn -= 1; return; }
     if (!inv_room(B_TRACK) || thing_near(x, z, 0, CT_KIND) > 0) { return; }
     vox_set(x, y, z, tk_hid[i] == B_RUN ? 0 : tk_hid[i]);
-    let c1: i64 = tk_hc[i] & 255; let c2: i64 = (tk_hc[i] >> 8) & 255; let c3: i64 = tk_hc[i] >> 16;
+    let c1 = tk_hc[i] & 255; let c2 = (tk_hc[i] >> 8) & 255; let c3 = tk_hc[i] >> 16;
     if (c1 > 0 && tk_clear(x, y + 1, z)) { vox_set(x, y + 1, z, c1); }
     if (c2 > 0 && tk_clear(x, y + 2, z)) { vox_set(x, y + 2, z, c2); }
-    if (c3 > 0) { let d: i64 = tk_hd[i] & 3; let up: bool = tk_hd[i] > 3; let cx: i64 = up ? x - TK_DX[d] : x; let cz: i64 = up ? z - TK_DZ[d] : z; let cy: i64 = up ? y + 2 : y + 3; if (tk_clear(cx, cy, cz)) { vox_set(cx, cy, cz, c3); } }
-    for (let mut k: i64 = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, ((tk_hw[i] >> k) & 1) != 0 ? B_WATER : 0); } }
+    if (c3 > 0) { let d = tk_hd[i] & 3; let up: bool = tk_hd[i] > 3; let cx = up ? x - TK_DX[d] : x; let cz = up ? z - TK_DZ[d] : z; let cy = up ? y + 2 : y + 3; if (tk_clear(cx, cy, cz)) { vox_set(cx, cy, cz, c3); } }
+    for (let mut k = 1; k <= tk_hb[i]; k += 1) { if (vox_get(x, y - k, z) == B_BOARDS && inv_add(B_BOARDS)) { vox_set(x, y - k, z, ((tk_hw[i] >> k) & 1) != 0 ? B_WATER : 0); } }
     if (tk_hb[i] < 0 && vox_get(x, y - 1, z) == B_LOAM) { vox_set(x, y - 1, z, 0); }
     inv_add(B_TRACK);
     tk_settle(x, y, z);
@@ -13924,7 +13922,7 @@ fn tk_take_back() {
     sfx_pickup();
 }
 
-fn tk_clear(x: i64, y: i64, z: i64) -> bool { let v: i64 = vox_get(x, y, z); return (v == 0 || v == B_RUN) && !(abs(g_px - (x * 256 + 128)) < 210 && abs(g_pz - (z * 256 + 128)) < 210 && g_py < (y + 1) * 256 && g_py + BH > y * 256); }
+fn tk_clear(x: i64, y: i64, z: i64) -> bool { let v = vox_get(x, y, z); return (v == 0 || v == B_RUN) && !(abs(g_px - (x * 256 + 128)) < 210 && abs(g_pz - (z * 256 + 128)) < 210 && g_py < (y + 1) * 256 && g_py + BH > y * 256); }
 fn tk_tick() {
     if (tk_msg_t > 0) { tk_msg_t -= 1; }
     if (tk_prompt_t > 0) { tk_prompt_t -= 1; }
@@ -13956,28 +13954,28 @@ fn tk_hud() {
     if (tk_hand() && (tk_use_held() || tg_why != 0)) {
         g_ll_said = g_play_t;
         if (tg_why != 0) { tk_why(tg_why); return; }
-        let n: i64 = inv_count(B_TRACK); let w: i64 = textw("TRACK LEFT 000"); color(C_PANEL); rect((160 - w) / 2 - 3, TK_LOW - 2, w + 5, 9);
+        let n = inv_count(B_TRACK); let w = textw("TRACK LEFT 000"); color(C_PANEL); rect((160 - w) / 2 - 3, TK_LOW - 2, w + 5, 9);
         color(C_SAND); cursor((160 - w) / 2, TK_LOW); text("TRACK LEFT "); num(n);
         return;
     }
     if (ct_hand()) {
-        let c: i64 = hit_cell(); let o: i64 = ct_aimed > 0 ? ct_aimed : ct_on_piece(px_of(c), py_of(c), pz_of(c));
-        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
+        let c = hit_cell(); let o = ct_aimed > 0 ? ct_aimed : ct_on_piece(px_of(c), py_of(c), pz_of(c));
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w = tk_cart_line(o) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_cart_line(o);
         return;
     }
     if (tk_hand() && fw_aim() < 0) {
         if (tk_prompt_t == 0) { tk_prompt_t = tk_laid < 40 ? 300 : 1; }
-        let key: i64 = bo_keych();
+        let key = bo_keych();
         if (tk_prompt_t > 1) { g_ll_said = g_play_t; bo_line(TK_LOW, C_ACCENT, key == 67 ? "HOLD C AND WALK: LAY TRACK" : (key == 88 ? "HOLD X AND WALK: LAY TRACK" : "HOLD B AND WALK: LAY TRACK")); }
         return;
     }
     tk_prompt_t = 0;
 
     if (g_inv_n[g_sel] <= 0 && ct_near == 0 && ct_aimed == 0 && !is_none(g_hit) && !ll_busy()) {
-        let v: i64 = aimed_id();
+        let v = aimed_id();
         if (!tk_is(v)) { return; }
-        let k: i64 = bo_keych();
-        g_ll_said = g_play_t; cursor(0 - 400, 0); let w: i64 = tk_next(k, v) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_next(k, v);
+        let k = bo_keych();
+        g_ll_said = g_play_t; cursor(0 - 400, 0); let w = tk_next(k, v) + 400; color(C_PANEL); rect((160 - w) / 2 - 3, 86, w + 5, 9); color(C_ACCENT); cursor((160 - w) / 2, 88); tk_next(k, v);
     }
 }
 fn tk_cart_line(o: i64) -> i64 {
@@ -14000,13 +13998,13 @@ fn tk_use(id: i64, x: i64, y: i64, z: i64) -> bool {
 
 
 fn tk_station(x: i64, y: i64, z: i64, d: i64) {
-    let ax: i64 = TK_DX[(d & 1) == 0 ? 0 : 1]; let az: i64 = TK_DZ[(d & 1) == 0 ? 0 : 1];
-    let px: i64 = az; let pz: i64 = 0 - ax;
-    for (let mut i: i64 = 0 - 5; i <= 5; i += 1) {
-        let cx: i64 = x + ax * i; let cz: i64 = z + az * i;
+    let ax = TK_DX[(d & 1) == 0 ? 0 : 1]; let az = TK_DZ[(d & 1) == 0 ? 0 : 1];
+    let px = az; let pz = 0 - ax;
+    for (let mut i = 0 - 5; i <= 5; i += 1) {
+        let cx = x + ax * i; let cz = z + az * i;
         vox_set(cx, y + 1, cz, 0); vox_set(cx, y + 2, cz, 0); vox_set(cx, y + 3, cz, 0);
         vox_set(cx, y, cz, i == 0 ? TK_STOP : ((d & 1) == 0 ? B_TRACK : B_TRACK + 1));
-        for (let mut k: i64 = 1; k <= 3; k += 1) {
+        for (let mut k = 1; k <= 3; k += 1) {
             if (i >= 0 - 3 && i <= 3) { vox_set(cx + px * k, y, cz + pz * k, B_BOARDS); vox_set(cx + px * k, y + 1, cz + pz * k, 0); vox_set(cx + px * k, y + 2, cz + pz * k, 0); vox_set(cx + px * k, y + 3, cz + pz * k, 0); }
         }
     }
@@ -14015,12 +14013,12 @@ fn tk_station(x: i64, y: i64, z: i64, d: i64) {
 }
 
 fn station_room(x: i64, y: i64, z: i64, d: i64, own: bool) -> bool {
-    let ax: i64 = TK_DX[d & 1]; let az: i64 = TK_DZ[d & 1];
-    for (let mut i: i64 = 0 - 5; i <= 5; i += 1) { for (let mut k: i64 = 0; k <= 3; k += 1) {
+    let ax = TK_DX[d & 1]; let az = TK_DZ[d & 1];
+    for (let mut i = 0 - 5; i <= 5; i += 1) { for (let mut k = 0; k <= 3; k += 1) {
         if (k > 0 && abs(i) > 3) { continue; }
-        let cx: i64 = x + ax * i + az * k; let cz: i64 = z + az * i - ax * k; let v: i64 = vox_get(cx, y, cz);
+        let cx = x + ax * i + az * k; let cz = z + az * i - ax * k; let v = vox_get(cx, y, cz);
         if (!ck_wild(v) && !tk_fixed(v) && !(own && bd_own(v, cx, cz))) { return false; }
-        for (let mut u: i64 = 1; u <= 3; u += 1) { let o: i64 = vox_get(cx, y + u, cz); if (is_water(o) || !(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
+        for (let mut u = 1; u <= 3; u += 1) { let o = vox_get(cx, y + u, cz); if (is_water(o) || !(tk_open(o) || o == B_LEAF || ck_wild(o))) { return false; } }
     } }
     return true;
 }
@@ -14032,8 +14030,8 @@ global ck_cand: i64[16]; global ck_nc: i64 = 0;
 fn ck_key(x: i64, y: i64, z: i64) -> i64 { return x * 4194304 + z * 64 + y + 1; }
 
 fn ck_mark(x: i64, y: i64, z: i64) -> bool {
-    let k: i64 = ck_key(x, y, z); let mut h: i64 = hash(k, 7) & 4095;
-    for (let mut n: i64 = 0; n < 4096; n += 1) {
+    let k = ck_key(x, y, z); let mut h = hash(k, 7) & 4095;
+    for (let mut n = 0; n < 4096; n += 1) {
         if (ck_seen[h] == k) { return false; }
         if (ck_seen[h] == 0) { ck_seen[h] = k; return true; }
         h = (h + 1) & 4095;
@@ -14047,8 +14045,8 @@ fn ct_bell(id: i64, x: i64, y: i64, z: i64) -> bool {
     return (btnp(8) || (g_stk == 0 && btnp(5))) && ct_call(x, y, z);
 }
 fn ct_call(x: i64, y: i64, z: i64) -> bool {
-    let mut sx: i64 = 0; let mut sy: i64 = 0; let mut sz: i64 = 0; let mut found: bool = false; let mut bd: i64 = 1000;
-    for (let mut dx: i64 = 0 - 5; dx <= 5; dx += 1) { for (let mut dz: i64 = 0 - 5; dz <= 5; dz += 1) { for (let mut dy: i64 = 0 - 2; dy <= 1; dy += 1) {
+    let mut sx = 0; let mut sy = 0; let mut sz = 0; let mut found: bool = false; let mut bd = 1000;
+    for (let mut dx = 0 - 5; dx <= 5; dx += 1) { for (let mut dz = 0 - 5; dz <= 5; dz += 1) { for (let mut dy = 0 - 2; dy <= 1; dy += 1) {
         if (vox_get(x + dx, y + dy, z + dz) == TK_STOP && dx * dx + dz * dz < bd) { bd = dx * dx + dz * dz; sx = x + dx; sy = y + dy; sz = z + dz; found = true; }
     } } }
     if (!found) { return false; }
@@ -14058,14 +14056,14 @@ fn ct_call(x: i64, y: i64, z: i64) -> bool {
 fn ck_ring(k: i64) { voice(1, 6); tone(k == 0 ? 784 : 880, k == 0 ? 778 : 874, 650); voice(1, 3); tone(k == 0 ? 1175 : 1319, k == 0 ? 1168 : 1310, 380); }
 fn ck_start(sx: i64, sy: i64, sz: i64) -> bool {
     ck_ring(0);
-    let here: i64 = thing_near(sx, sz, 0, CT_KIND);
-    for (let mut i: i64 = 0; i < here; i += 1) { if (thing_get(thing_nth(i), 2) == sy) { tk_say(TK_MSG_HERE); return true; } }
+    let here = thing_near(sx, sz, 0, CT_KIND);
+    for (let mut i = 0; i < here; i += 1) { if (thing_get(thing_nth(i), 2) == sy) { tk_say(TK_MSG_HERE); return true; } }
     ck_x = sx; ck_y = sy; ck_z = sz; ck_on = true;
-    for (let mut i: i64 = 0; i < 4096; i += 1) { ck_seen[i] = 0; }
+    for (let mut i = 0; i < 4096; i += 1) { ck_seen[i] = 0; }
     ck_qh = 0; ck_qt = 0;
-    let n: i64 = thing_near(sx, sz, 640, CT_KIND); ck_nc = 0;
-    for (let mut i: i64 = 0; i < n && ck_nc < 16; i += 1) {
-        let o: i64 = thing_nth(i); let fl: i64 = thing_get(o, 4) >> 20;
+    let n = thing_near(sx, sz, 640, CT_KIND); ck_nc = 0;
+    for (let mut i = 0; i < n && ck_nc < 16; i += 1) {
+        let o = thing_nth(i); let fl = thing_get(o, 4) >> 20;
         if ((fl & 3) == 0) { ck_cand[ck_nc] = o; ck_nc += 1; }
     }
     ck_push(sx, sy, sz);
@@ -14073,26 +14071,26 @@ fn ck_start(sx: i64, sy: i64, sz: i64) -> bool {
     return true;
 }
 fn ck_arrive(o: i64) {
-    let c6: i64 = thing_get(o, 6); let c7: i64 = thing_get(o, 7);
-    let t: i64 = ct_put(ck_x, ck_y, ck_z, 0);
+    let c6 = thing_get(o, 6); let c7 = thing_get(o, 7);
+    let t = ct_put(ck_x, ck_y, ck_z, 0);
     if (t <= 0) { tk_say(TK_MSG_NONE); return; }
     thing_set(t, 6, c6); thing_set(t, 7, c7); thing_del(o); sfx_place(); ck_ring(1);
 }
 fn ck_tick() {
     ck_intro();
     if (!ck_on) { return; }
-    for (let mut w: i64 = 0; w < 64; w += 1) {
+    for (let mut w = 0; w < 64; w += 1) {
         if (ck_qh >= ck_qt) { ck_on = false; tk_say(TK_MSG_NONE); return; }
-        let x: i64 = ck_qx[ck_qh]; let y: i64 = ck_qy[ck_qh]; let z: i64 = ck_qz[ck_qh]; ck_qh += 1;
+        let x = ck_qx[ck_qh]; let y = ck_qy[ck_qh]; let z = ck_qz[ck_qh]; ck_qh += 1;
         if (!tk_is(vox_get(x, y, z))) { continue; }
-        for (let mut i: i64 = 0; i < ck_nc; i += 1) {
-            let o: i64 = ck_cand[i];
+        for (let mut i = 0; i < ck_nc; i += 1) {
+            let o = ck_cand[i];
             if (thing_get(o, 0) == CT_KIND && thing_get(o, 1) == x && thing_get(o, 2) == y && thing_get(o, 3) == z && ((thing_get(o, 4) >> 20) & 3) == 0 && !(x == ck_x && z == ck_z && y == ck_y)) { ck_on = false; ck_arrive(o); return; }
         }
-        let m: i64 = tk_mask(x, y, z, vox_get(x, y, z));
-        for (let mut d: i64 = 0; d < 4; d += 1) {
+        let m = tk_mask(x, y, z, vox_get(x, y, z));
+        for (let mut d = 0; d < 4; d += 1) {
             if (((m >> d) & 1) == 0) { continue; }
-            let dy: i64 = tk_at(x, y, z, d);
+            let dy = tk_at(x, y, z, d);
             if (dy != TK_NONE) { ck_push(x + TK_DX[d], y + dy, z + TK_DZ[d]); }
         }
     }
@@ -14105,10 +14103,10 @@ fn ck_tick() {
 global ck_intro_done: i64 = 0;
 fn ck_wild(v: i64) -> bool { return v == B_TURF || v == B_LOAM || v == B_SAND || v == B_SNOW || v == B_MUD || v == B_ASH; }
 fn ck_fits(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
-    let mut y: i64 = 0 - 1;
-    for (let mut i: i64 = 0; i < 14; i += 1) {
-        let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
-        let ys: i64 = tk_surface(x, z, y < 0 ? LL_SEA + 6 : y);
+    let mut y = 0 - 1;
+    for (let mut i = 0; i < 14; i += 1) {
+        let x = bx + dx * i; let z = bz + dz * i;
+        let ys = tk_surface(x, z, y < 0 ? LL_SEA + 6 : y);
         if (ys == TK_UNREADY) { return false; }
         if (ys == TK_GAP) { return false; }
         if (y >= 0 && abs(ys - y) > 1) { return false; }
@@ -14118,46 +14116,46 @@ fn ck_fits(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
     return true;
 }
 fn ck_unseen(bx: i64, bz: i64, wx: i64, wz: i64, wy: i64) -> bool {
-    let x: i64 = g_px >> 8; let z: i64 = g_pz >> 8;
+    let x = g_px >> 8; let z = g_pz >> 8;
     if (abs(x - wx) <= 1 && abs(z - wz) <= 1 && (g_py >> 8) < wy - 3) { return true; }
-    let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4);
+    let s = isin(g_yaw16 >> 4); let c = icos(g_yaw16 >> 4);
     return (bx - x) * s + (bz - z) * c < 0 && (bx + 13 - x) * s + (bz - z) * c < 0;
 }
 fn ck_intro_try(bx: i64, bz: i64, dx: i64, dz: i64) -> bool {
     if (item_free() < 0 || !ck_fits(bx, bz, dx, dz)) { return false; }
-    let mut ky: i64[14]; let mut py: i64 = 0 - 1; let mut gx: i64 = bx; let mut gy: i64 = 0; let mut gz: i64 = bz;
-    for (let mut i: i64 = 0; i < 14; i += 1) {
-        let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
-        let ys: i64 = tk_surface(x, z, py < 0 ? LL_SEA + 6 : py);
+    let mut ky: i64[14]; let mut py = 0 - 1; let mut gx = bx; let mut gy = 0; let mut gz = bz;
+    for (let mut i = 0; i < 14; i += 1) {
+        let x = bx + dx * i; let z = bz + dz * i;
+        let ys = tk_surface(x, z, py < 0 ? LL_SEA + 6 : py);
         py = ys; ky[i] = ys;
         if (i == 10 || i == 11) { continue; }
         vox_set(x, ys, z, i == 0 ? TK_STOP : B_TRACK);
         if (i == 9) { gx = x + dx; gy = ys; gz = z + dz; }
     }
-    for (let mut i: i64 = 0; i < 14; i += 1) {
-        let x: i64 = bx + dx * i; let z: i64 = bz + dz * i;
+    for (let mut i = 0; i < 14; i += 1) {
+        let x = bx + dx * i; let z = bz + dz * i;
         if (tk_is(vox_get(x, ky[i], z))) { tk_settle(x, ky[i], z); }
     }
 
-    let mut c: i64 = 0;
-    for (let mut i: i64 = 9; i >= 1; i -= 1) { let j: i64 = i == 1 ? 3 : (i <= 3 ? i - 1 : i); if (j < 9 && ky[j - 1] == ky[j] && ky[j + 1] == ky[j]) { c = j; } }
-    let cx: i64 = bx + dx * c; let cz: i64 = bz + dz * c; let cy: i64 = ky[c];
+    let mut c = 0;
+    for (let mut i = 9; i >= 1; i -= 1) { let j = i == 1 ? 3 : (i <= 3 ? i - 1 : i); if (j < 9 && ky[j - 1] == ky[j] && ky[j + 1] == ky[j]) { c = j; } }
+    let cx = bx + dx * c; let cz = bz + dz * c; let cy = ky[c];
     ct_put(cx, cy, cz, dx != 0 ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2));
-    let slot: i64 = item_free();
+    let slot = item_free();
     if (slot >= 0) { g_it_id[slot] = B_TRACK; g_it_n[slot] = 4; g_it_x[slot] = gx * 256 + 128; g_it_y[slot] = gy * 256 + 300; g_it_z[slot] = gz * 256 + 128 + 256 * (dx != 0 ? 1 : 0); g_it_t[slot] = 0; g_it_hold[slot] = 90; }
     return true;
 }
 fn ck_intro() {
     if (ck_intro_done != 0 || fi_n == 0 || (g_play_t & 15) != 9 || vox_ready() < 96) { return; }
-    let mut hi: i64 = 0 - 1;
-    for (let mut i: i64 = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } }
+    let mut hi = 0 - 1;
+    for (let mut i = 0; i < 25; i += 1) { if (ft_mx[i] == 0 && ft_mz[i] == 0) { hi = i; } }
     if (hi < 0) { return; }
-    let wx: i64 = ft_x[hi]; let wz: i64 = ft_z[hi];
+    let wx = ft_x[hi]; let wz = ft_z[hi];
     if (abs((g_px >> 8) - wx) > 50 || abs((g_pz >> 8) - wz) > 50) { return; }
-    for (let mut k: i64 = 0; k < 12; k += 1) {
+    for (let mut k = 0; k < 12; k += 1) {
 
-        let side: i64 = (k & 1) == 0 ? 0 - 1 : 1; let sgn: i64 = (k & 2) == 0 ? 1 : 0 - 1; let off: i64 = 12 + (k >> 2) * 6;
-        let bx: i64 = wx + (sgn > 0 ? 4 : 0 - 18); let bz: i64 = wz + side * off;
+        let side = (k & 1) == 0 ? 0 - 1 : 1; let sgn = (k & 2) == 0 ? 1 : 0 - 1; let off = 12 + (k >> 2) * 6;
+        let bx = wx + (sgn > 0 ? 4 : 0 - 18); let bz = wz + side * off;
         if (!ck_fits(bx, bz, 1, 0)) { continue; }
         if (ck_unseen(bx, bz, wx, wz, ft_y[hi]) && ck_intro_try(bx, bz, 1, 0)) { ck_intro_done = 1; }
         return;
@@ -14214,7 +14212,7 @@ fn ct_load() {
 }
 
 fn ct_lamp(lit: bool) {
-    let m: i64 = FW_MODEL;
+    let m = FW_MODEL;
     vox_model(m, 0 - 1, 0 - 1, 0);
     bm(m, 0 - 3, 7, 11, 3, 8, 15, CT_IR, false); bm(m, 0 - 2, 8, 12, 2, 13, 15, lit ? 2 + B_RUSH : CT_WH, lit); bm(m, 0 - 3, 13, 11, 3, 14, 16, CT_IR, false);
 }
@@ -14222,10 +14220,10 @@ fn ct_lamp(lit: bool) {
 
 const CT_AHEAD: i64[35] = [ -9, 12, 9, 9, 14, 12, CT_IR,   -9, 12, -7, -6, 14, 9, CT_IR,   6, 12, -7, 9, 14, 9, CT_IR,   -7, 9, -4, -6, 12, 9, CT_WD,   6, 9, -4, 7, 12, 9, CT_WD ];
 fn ct_front(part: bool, pot: bool) {
-    let m: i64 = FW_MODEL;
+    let m = FW_MODEL;
     vox_model(m, 0 - 1, 0 - 1, 0);
     if (part) { bm(m, 0 - 6, g_sprint == 2 ? 5 : 8, 9, 6, 13, 10, CT_WD, false); bm_rows(m, CT_AHEAD[..], 5, 0, 0); }
-    let g: i64 = ct_brake ? 1 : 0;
+    let g = ct_brake ? 1 : 0;
     bm(m, 0 - 7, 14 - g, 8, 0 - 4, 16 - g, 13, BT_T_LIGHT, false); bm(m, 4, 14 - g, 8, 7, 16 - g, 13, BT_T_LIGHT, false);
     bm(m, 0 - 8, 13 - g, 6, 0 - 4, 16 - g, 8, CT_IR, false); bm(m, 4, 13 - g, 6, 8, 16 - g, 8, CT_IR, false);
     bm(m, 0 - 8, 12 - g, 3, 0 - 5, 15 - g, 6, CT_RED, false); bm(m, 5, 12 - g, 3, 8, 15 - g, 6, CT_RED, false);
@@ -14241,14 +14239,14 @@ fn ct_mass(c: i64) -> i64 { return 4 + 3 * (c & 3) + clamp(c >> 2, 0, 24); }
 
 fn cart_load(id: i64, weight: i64) -> bool {
     if (thing_get(id, 0) != CT_KIND) { return false; }
-    let c: i64 = thing_get(id, 6); let w: i64 = clamp(c >> 2, 0, 24) + weight;
+    let c = thing_get(id, 6); let w = clamp(c >> 2, 0, 24) + weight;
     if (w < 0 || w > 4 * (1 + ct_nwag(c))) { return false; }
     thing_set(id, 6, (c & 3) | (w << 2));
     return true;
 }
 
 fn cart_engine(id: i64) -> i64 { return 0; }
-fn ct_dy(x: i64, y: i64, z: i64, d: i64) -> i64 { let dy: i64 = tk_at(x, y, z, d); return dy == TK_NONE ? 0 : dy; }
+fn ct_dy(x: i64, y: i64, z: i64, d: i64) -> i64 { let dy = tk_at(x, y, z, d); return dy == TK_NONE ? 0 : dy; }
 
 fn ct_thin(v: i64) -> bool { return v == 0 || v == B_REEDS || v == B_CURTAIN || is_water(v); }
 
@@ -14256,16 +14254,16 @@ fn ct_free(x: i64, y: i64, z: i64) -> bool { return ct_thin(vox_get(x, y + 1, z)
 
 const CT_DEEP: i64 = 3;
 const CT_WADE: i64 = 1750;
-fn ct_water(x: i64, y: i64, z: i64) -> i64 { let v: i64 = vox_get(x, y + 1, z); return v == B_WATER ? 8 : (v == B_RUN ? vox_level(x, y + 1, z) & 15 : 0); }
+fn ct_water(x: i64, y: i64, z: i64) -> i64 { let v = vox_get(x, y + 1, z); return v == B_WATER ? 8 : (v == B_RUN ? vox_level(x, y + 1, z) & 15 : 0); }
 
 
 
 fn ct_exit_pt(m: i64, inn: i64, st: i64) -> i64 {
     if (m == 15) { return st == 0 ? (inn + 2) & 3 : inn ^ 1; }
     let pair_z: bool = (m & 5) == 5;
-    let side: i64 = pair_z ? ((m & 2) != 0 ? 1 : 3) : ((m & 1) != 0 ? 0 : 2);
+    let side = pair_z ? ((m & 2) != 0 ? 1 : 3) : ((m & 1) != 0 ? 0 : 2);
     if (inn == side) {
-        let h: i64 = (inn + 2) & 3;
+        let h = (inn + 2) & 3;
         return st == 0 ? (h + 3) & 3 : (h + 1) & 3;
     }
     return st == 0 ? (inn + 2) & 3 : side;
@@ -14273,24 +14271,24 @@ fn ct_exit_pt(m: i64, inn: i64, st: i64) -> i64 {
 
 fn ct_exit(x: i64, y: i64, z: i64, v: i64, inn: i64) -> i64 {
     if (v >= B_TRACK && v <= TK_B30) {
-        let m: i64 = TK_MASK[v - B_TRACK];
+        let m = TK_MASK[v - B_TRACK];
         if (((m >> inn) & 1) == 0) { return 0 - 1; }
-        let o: i64 = m ^ (1 << inn);
-        for (let mut d: i64 = 0; d < 4; d += 1) { if (((o >> d) & 1) != 0) { return d; } }
+        let o = m ^ (1 << inn);
+        for (let mut d = 0; d < 4; d += 1) { if (((o >> d) & 1) != 0) { return d; } }
         return 0 - 1;
     }
     if (!tk_is(v)) { return 0 - 1; }
-    let m: i64 = tk_mask(x, y, z, v);
+    let m = tk_mask(x, y, z, v);
     if (((m >> inn) & 1) == 0) { return 0 - 1; }
     if (v == TK_STOP) { return (inn + 2) & 3; }
     return ct_exit_pt(m, inn, v == TK_P1 ? 1 : 0);
 }
 
 fn ct_can_go(x: i64, y: i64, z: i64, eo: i64) -> bool {
-    let dy: i64 = tk_at(x, y, z, eo);
+    let dy = tk_at(x, y, z, eo);
     if (dy == TK_NONE) { return false; }
-    let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + dy; let nz: i64 = z + TK_DZ[eo];
-    let nv: i64 = vox_get(nx, ny, nz);
+    let nx = x + TK_DX[eo]; let ny = y + dy; let nz = z + TK_DZ[eo];
+    let nv = vox_get(nx, ny, nz);
     if (nv < 0) { return false; }
     return ct_exit(nx, ny, nz, nv, (eo + 2) & 3) >= 0 && ct_free(nx, ny, nz);
 }
@@ -14298,20 +14296,20 @@ fn ct_can_go(x: i64, y: i64, z: i64, eo: i64) -> bool {
 
 fn ct_go(id: i64, x: i64, y: i64, z: i64, eo: i64, al: i64) -> bool {
     if (!ct_can_go(x, y, z, eo)) { return false; }
-    let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + tk_at(x, y, z, eo); let nz: i64 = z + TK_DZ[eo];
+    let nx = x + TK_DX[eo]; let ny = y + tk_at(x, y, z, eo); let nz = z + TK_DZ[eo];
     if (ct_on && id == ct_id && ct_wall(vox_get(nx, ny + 2, nz))) { return false; }
     if (al < CT_LEN * 3 / 4) { return true; }
-    let n: i64 = thing_near(nx, nz, 0, CT_KIND);
-    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (o != id && thing_get(o, 2) == ny) { return false; } }
+    let n = thing_near(nx, nz, 0, CT_KIND);
+    for (let mut i = 0; i < n; i += 1) { let o = thing_nth(i); if (o != id && thing_get(o, 2) == ny) { return false; } }
     return true;
 }
 fn ct_wall(v: i64) -> bool { return !ct_thin(v); }
 
 fn ct_room(x0: i64, y0: i64, z0: i64, eo0: i64, n: i64) -> i64 {
-    let mut x: i64 = x0; let mut y: i64 = y0; let mut z: i64 = z0; let mut eo: i64 = eo0;
-    for (let mut k: i64 = 0; k < n; k += 1) {
+    let mut x = x0; let mut y = y0; let mut z = z0; let mut eo = eo0;
+    for (let mut k = 0; k < n; k += 1) {
         if (!ct_can_go(x, y, z, eo)) { return k; }
-        let ny: i64 = y + tk_at(x, y, z, eo); x += TK_DX[eo]; z += TK_DZ[eo]; y = ny;
+        let ny = y + tk_at(x, y, z, eo); x += TK_DX[eo]; z += TK_DZ[eo]; y = ny;
         eo = ct_exit(x, y, z, vox_get(x, y, z), (eo + 2) & 3);
     }
     return n;
@@ -14320,20 +14318,20 @@ fn ct_room(x0: i64, y0: i64, z0: i64, eo0: i64, n: i64) -> i64 {
 
 
 fn ct_world(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64) {
-    let t: i64 = al >> 8;
-    let cx: i64 = x * 256 + 128; let cz: i64 = z * 256 + 128;
-    let ax: i64 = cx + TK_DX[ei] * 128; let az: i64 = cz + TK_DZ[ei] * 128;
-    let bx: i64 = cx + TK_DX[eo] * 128; let bz: i64 = cz + TK_DZ[eo] * 128;
-    let s: i64 = 256 - t;
+    let t = al >> 8;
+    let cx = x * 256 + 128; let cz = z * 256 + 128;
+    let ax = cx + TK_DX[ei] * 128; let az = cz + TK_DZ[ei] * 128;
+    let bx = cx + TK_DX[eo] * 128; let bz = cz + TK_DZ[eo] * 128;
+    let s = 256 - t;
     ct_ox = (s * s * ax + 2 * s * t * cx + t * t * bx) >> 16;
     ct_oz = (s * s * az + 2 * s * t * cz + t * t * bz) >> 16;
-    let di: i64 = ct_dy(x, y, z, ei); let dn: i64 = ct_dy(x, y, z, eo);
+    let di = ct_dy(x, y, z, ei); let dn = ct_dy(x, y, z, eo);
     ct_oy = (((2 * y + di) * s + (2 * y + dn) * t) * 128) / 256 + 256;
-    let a0: i64 = ((ei + 2) & 3) * 1024; let a1: i64 = eo * 1024;
-    let d: i64 = ((a1 - a0 + 6144) & 4095) - 2048;
+    let a0 = ((ei + 2) & 3) * 1024; let a1 = eo * 1024;
+    let d = ((a1 - a0 + 6144) & 4095) - 2048;
     ct_oh = (a0 + (d * t) / 256 + 4096) & 4095;
 
-    let q: i64 = dn - di;
+    let q = dn - di;
     ct_op = q == 0 ? 0 : (q > 0 ? (q > 1 ? 512 : 302) : (q < 0 - 1 ? 0 - 512 : 0 - 302));
     if (di == 0 && t < 96) { ct_op = (ct_op * (96 + t)) / 192; }
     if (dn == 0 && t > 160) { ct_op = (ct_op * (352 - t)) / 192; }
@@ -14345,19 +14343,19 @@ fn ct_turn4(back: bool, lean: i64) -> i64 { return ((ct_oh + (back ? 2048 : 0)) 
 global ct_bx: i64 = 0; global ct_by: i64 = 0; global ct_bz: i64 = 0; global ct_bei: i64 = 0; global ct_beo: i64 = 0; global ct_bal: i64 = 0;
 fn ct_back(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64, dist: i64) {
     ct_bx = x; ct_by = y; ct_bz = z; ct_bei = ei; ct_beo = eo; ct_bal = al - dist;
-    let mut k: i64 = 0;
+    let mut k = 0;
     while (ct_bal < 0 && k < 4) {
         k += 1;
-        let dy: i64 = tk_at(ct_bx, ct_by, ct_bz, ct_bei);
+        let dy = tk_at(ct_bx, ct_by, ct_bz, ct_bei);
         if (dy == TK_NONE) { ct_bal = 0; return; }
-        let nx: i64 = ct_bx + TK_DX[ct_bei]; let ny: i64 = ct_by + dy; let nz: i64 = ct_bz + TK_DZ[ct_bei];
-        let nv: i64 = vox_get(nx, ny, nz);
-        let eo2: i64 = (ct_bei + 2) & 3;
+        let nx = ct_bx + TK_DX[ct_bei]; let ny = ct_by + dy; let nz = ct_bz + TK_DZ[ct_bei];
+        let nv = vox_get(nx, ny, nz);
+        let eo2 = (ct_bei + 2) & 3;
 
-        let mut ei2: i64 = 0 - 1;
+        let mut ei2 = 0 - 1;
         if (tk_is(nv)) {
-            let m: i64 = tk_mask(nx, ny, nz, nv);
-            for (let mut d: i64 = 0; d < 4 && ei2 < 0; d += 1) { if (d != eo2 && ((m >> d) & 1) != 0 && ct_exit(nx, ny, nz, nv, d) == eo2) { ei2 = d; } }
+            let m = tk_mask(nx, ny, nz, nv);
+            for (let mut d = 0; d < 4 && ei2 < 0; d += 1) { if (d != eo2 && ((m >> d) & 1) != 0 && ct_exit(nx, ny, nz, nv, d) == eo2) { ei2 = d; } }
         }
         if (ei2 < 0) { ct_bal = 0; return; }
         ct_bx = nx; ct_by = ny; ct_bz = nz; ct_bei = ei2; ct_beo = eo2; ct_bal += CT_LEN;
@@ -14367,22 +14365,22 @@ fn ct_back(x: i64, y: i64, z: i64, ei: i64, eo: i64, al: i64, dist: i64) {
 
 
 fn ct_put(x: i64, y: i64, z: i64, d: i64) -> i64 {
-    let v: i64 = vox_get(x, y, z);
+    let v = vox_get(x, y, z);
     if (!tk_is(v) || !ct_free(x, y, z)) { return 0; }
-    let n: i64 = thing_near(x, z, 0, CT_KIND);
-    for (let mut i: i64 = 0; i < n; i += 1) { if (thing_get(thing_nth(i), 2) == y) { return 0; } }
-    let m: i64 = tk_mask(x, y, z, v);
-    let mut eo: i64 = 0 - 1;
+    let n = thing_near(x, z, 0, CT_KIND);
+    for (let mut i = 0; i < n; i += 1) { if (thing_get(thing_nth(i), 2) == y) { return 0; } }
+    let m = tk_mask(x, y, z, v);
+    let mut eo = 0 - 1;
     if (((m >> d) & 1) != 0 && ct_exit(x, y, z, v, (d + 2) & 3) == d) { eo = d; }
-    for (let mut k: i64 = 0; k < 4 && eo < 0; k += 1) { if (((m >> k) & 1) != 0) { eo = k; } }
+    for (let mut k = 0; k < 4 && eo < 0; k += 1) { if (((m >> k) & 1) != 0) { eo = k; } }
     if (eo < 0) { return 0; }
-    let mut ei: i64 = 0 - 1;
-    for (let mut k: i64 = 0; k < 4 && ei < 0; k += 1) { if (k != eo && ((m >> k) & 1) != 0 && ct_exit(x, y, z, v, k) == eo) { ei = k; } }
+    let mut ei = 0 - 1;
+    for (let mut k = 0; k < 4 && ei < 0; k += 1) { if (k != eo && ((m >> k) & 1) != 0 && ct_exit(x, y, z, v, k) == eo) { ei = k; } }
     if (ei < 0) { ei = (eo + 2) & 3; }
     return thing_put(CT_KIND, x, y, z, ct_pack(CT_LEN / 2, ei, eo, 0), 0, 0, hash(x * 31 + z, y) & 255);
 }
 fn ct_nearest(r: i64) -> i64 {
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, r, CT_KIND);
+    let n = thing_near(g_px >> 8, g_pz >> 8, r, CT_KIND);
     if (n <= 0) { return 0; }
     return thing_nth(0);
 }
@@ -14391,24 +14389,24 @@ global ct_aimed: i64 = 0;
 fn ct_hand() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && (ct_aimed > 0 ? ct_lost() == 0 : !is_none(g_hit) && tk_is(aimed_id())); }
 
 fn ct_on_piece(x: i64, y: i64, z: i64) -> i64 {
-    let n: i64 = thing_near(x, z, 0, CT_KIND);
-    for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
+    let n = thing_near(x, z, 0, CT_KIND);
+    for (let mut i = 0; i < n; i += 1) { let o = thing_nth(i); if (thing_get(o, 2) == y) { return o; } }
     return 0;
 }
 
 fn ct_reach() -> i64 {
     if (ct_hand()) { return 0; }
-    let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 3, CT_KIND);
+    let n = thing_near(g_px >> 8, g_pz >> 8, 3, CT_KIND);
     let picky: bool = tk_hand() || (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == I_BUCKET);
-    let mut best: i64 = 0; let mut bd: i64 = 2 * 256 * 2 * 256 + 1;
-    for (let mut i: i64 = 0; i < n && i < 8; i += 1) {
-        let id: i64 = thing_nth(i);
-        let a: i64 = thing_get(id, 4);
+    let mut best = 0; let mut bd = 2 * 256 * 2 * 256 + 1;
+    for (let mut i = 0; i < n && i < 8; i += 1) {
+        let id = thing_nth(i);
+        let a = thing_get(id, 4);
         ct_there(id, a);
-        let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
+        let dx = ct_ox - g_px; let dz = ct_oz - g_pz;
         if (abs(ct_oy - g_py) > 600) { continue; }
-        if (picky) { let s: i64 = isin(g_yaw16 >> 4); let c: i64 = icos(g_yaw16 >> 4); let f: i64 = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
-        let dd: i64 = dx * dx + dz * dz;
+        if (picky) { let s = isin(g_yaw16 >> 4); let c = icos(g_yaw16 >> 4); let f = (dx * s + dz * c) >> 14; if (f <= 0 || abs((dx * c - dz * s) >> 14) > f / 2) { continue; } }
+        let dd = dx * dx + dz * dz;
 
         if (dd < bd && ((a >> 21) & 1) == 0 && !ct_wall(vox_get(thing_get(id, 1), thing_get(id, 2) + 2, thing_get(id, 3))) && ct_sees(ct_ox, ct_oy + 200, ct_oz)) { bd = dd; best = id; }
     }
@@ -14417,61 +14415,61 @@ fn ct_reach() -> i64 {
     return best;
 }
 fn ct_sees(x: i64, y: i64, z: i64) -> bool {
-    let ey: i64 = eye_y();
-    for (let mut k: i64 = 1; k < 8; k += 1) { if (is_wall(vox_get((g_px + ((x - g_px) * k) / 8) >> 8, (ey + ((y - ey) * k) / 8) >> 8, (g_pz + ((z - g_pz) * k) / 8) >> 8))) { return false; } }
+    let ey = eye_y();
+    for (let mut k = 1; k < 8; k += 1) { if (is_wall(vox_get((g_px + ((x - g_px) * k) / 8) >> 8, (ey + ((y - ey) * k) / 8) >> 8, (g_pz + ((z - g_pz) * k) / 8) >> 8))) { return false; } }
     return true;
 }
 
 
 fn ct_reseat(id: i64) {
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-    let a: i64 = thing_get(id, 4);
-    let mut bx: i64 = 0; let mut by: i64 = 0; let mut bz: i64 = 0; let mut bd: i64 = 100000;
-    for (let mut r: i64 = 0; r <= 3; r += 1) { for (let mut dx: i64 = 0 - r; dx <= r; dx += 1) { for (let mut dz: i64 = 0 - r; dz <= r; dz += 1) { for (let mut dy: i64 = 0 - 2; dy <= 2; dy += 1) {
-        let cx: i64 = x + dx; let cy: i64 = y + dy; let cz: i64 = z + dz;
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3);
+    let a = thing_get(id, 4);
+    let mut bx = 0; let mut by = 0; let mut bz = 0; let mut bd = 100000;
+    for (let mut r = 0; r <= 3; r += 1) { for (let mut dx = 0 - r; dx <= r; dx += 1) { for (let mut dz = 0 - r; dz <= r; dz += 1) { for (let mut dy = 0 - 2; dy <= 2; dy += 1) {
+        let cx = x + dx; let cy = y + dy; let cz = z + dz;
         if (!tk_is(vox_get(cx, cy, cz)) || !ct_free(cx, cy, cz)) { continue; }
-        let dd: i64 = dx * dx + dz * dz + dy * dy;
+        let dd = dx * dx + dz * dz + dy * dy;
         if (dd >= bd) { continue; }
 
-        let n: i64 = thing_near(cx, cz, 0, CT_KIND); let mut taken: bool = false;
-        for (let mut i: i64 = 0; i < n; i += 1) { let o: i64 = thing_nth(i); if (o != id && thing_get(o, 2) == cy) { taken = true; } }
+        let n = thing_near(cx, cz, 0, CT_KIND); let mut taken: bool = false;
+        for (let mut i = 0; i < n; i += 1) { let o = thing_nth(i); if (o != id && thing_get(o, 2) == cy) { taken = true; } }
         if (taken) { continue; }
         bd = dd; bx = cx; by = cy; bz = cz;
     } } } }
     if (bd < 100000) {
-        let v: i64 = vox_get(bx, by, bz);
-        let m: i64 = tk_mask(bx, by, bz, v);
-        let mut eo: i64 = 0; let mut ei: i64 = 2;
-        for (let mut k: i64 = 0; k < 4; k += 1) { if (((m >> k) & 1) != 0) { eo = k; ei = (ct_exit(bx, by, bz, v, k) >= 0 ? ct_exit(bx, by, bz, v, k) : (k + 2) & 3); break; } }
+        let v = vox_get(bx, by, bz);
+        let m = tk_mask(bx, by, bz, v);
+        let mut eo = 0; let mut ei = 2;
+        for (let mut k = 0; k < 4; k += 1) { if (((m >> k) & 1) != 0) { eo = k; ei = (ct_exit(bx, by, bz, v, k) >= 0 ? ct_exit(bx, by, bz, v, k) : (k + 2) & 3); break; } }
         thing_set(id, 1, bx); thing_set(id, 2, by); thing_set(id, 3, bz);
         thing_set(id, 4, ct_pack(CT_LEN / 2, ei, eo, (a >> 20) & 9));
         thing_set(id, 5, 0);
         return;
     }
 
-    let mut yy: i64 = y;
-    for (let mut k: i64 = 0; k < 8; k += 1) {
-        let v: i64 = vox_get(x, yy, z);
+    let mut yy = y;
+    for (let mut k = 0; k < 8; k += 1) {
+        let v = vox_get(x, yy, z);
         if (v < 0) { break; }
         if (ct_thin(v)) { break; }
         yy += 1;
     }
-    for (let mut k: i64 = 0; k < 16 && yy > 1 && ct_thin(vox_get(x, yy, z)) && ct_thin(vox_get(x, yy - 1, z)); k += 1) { yy -= 1; }
+    for (let mut k = 0; k < 16 && yy > 1 && ct_thin(vox_get(x, yy, z)) && ct_thin(vox_get(x, yy - 1, z)); k += 1) { yy -= 1; }
     if (yy != y) { thing_set(id, 2, yy); }
     thing_set(id, 4, a | (1 << 21)); thing_set(id, 5, 0);
 }
 
 
 fn ct_creatures(id: i64) {
-    let v: i64 = thing_get(id, 5);
+    let v = thing_get(id, 5);
     if (v < 300) { return; }
-    let a: i64 = thing_get(id, 4);
+    let a = thing_get(id, 4);
     ct_there(id, a);
-    for (let mut i: i64 = 0; i < NC; i += 1) {
+    for (let mut i = 0; i < NC; i += 1) {
         if (c_k[i] == 0 || c_flash[i] > 0) { continue; }
-        let dx: i64 = c_x(i) - ct_ox; let dz: i64 = c_z(i) - ct_oz;
+        let dx = c_x(i) - ct_ox; let dz = c_z(i) - ct_oz;
         if (dx * dx + dz * dz > 210 * 210 || abs(c_y(i) - ct_oy) > 400) { continue; }
-        let d: i64 = max_i64(1, isqrt(dx * dx + dz * dz));
+        let d = max_i64(1, isqrt(dx * dx + dz * dz));
         c_kx[i] = (dx * 300) / d; c_kz[i] = (dz * 300) / d;
         if (v > CT_BLOW) {
             c_hp[i] -= 2; c_flash[i] = 8; sfx_hurt();
@@ -14490,28 +14488,28 @@ fn ct_clacks(v: i64, mine: bool) {
     if (mine) { ct_click_t = max(2, 30000 / v); }
 }
 fn ct_step(id: i64) {
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-    let a: i64 = thing_get(id, 4); let mut v: i64 = thing_get(id, 5); let c: i64 = thing_get(id, 6);
-    let pv: i64 = vox_get(x, y, z);
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3);
+    let a = thing_get(id, 4); let mut v = thing_get(id, 5); let c = thing_get(id, 6);
+    let pv = vox_get(x, y, z);
     if (pv < 0) { return; }
-    let fl: i64 = a >> 20;
+    let fl = a >> 20;
     let ridden: bool = (fl & 1) != 0; let mine: bool = ridden && ct_on && id == ct_id;
     if ((fl & 2) != 0) { if (g_play_t % 20 == id % 20 || !ct_thin(pv)) { ct_reseat(id); } return; }
-    let over: i64 = vox_get(x, y + 1, z);
+    let over = vox_get(x, y + 1, z);
     if (!tk_is(pv) || !ct_thin(over)) { ct_reseat(id); return; }
-    let mut al: i64 = a & 65535; let mut eo: i64 = (a >> 16) & 3; let mut ei: i64 = (a >> 18) & 3;
+    let mut al = a & 65535; let mut eo = (a >> 16) & 3; let mut ei = (a >> 18) & 3;
     let mut back: bool = (fl & 8) != 0;
-    let mass: i64 = ct_mass(c);
+    let mass = ct_mass(c);
     let mut held: bool = (fl & 4) != 0; let mut soaked: bool = false;
     if (held && ridden) { held = false; }
     if (held) { v = 0; }
     else {
 
         let deep: bool = is_water(over) && ct_water(x, y, z) >= CT_DEEP;
-        let slope: i64 = deep ? 0 : ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
+        let slope = deep ? 0 : ct_dy(x, y, z, eo) - ct_dy(x, y, z, ei);
         v -= CT_G * slope;
         v += cart_engine(id);
-        let fr: i64 = max(1, (CT_FR * 4) / (mass + 4));
+        let fr = max(1, (CT_FR * 4) / (mass + 4));
         v -= fr;
         if (deep && (v > CT_WADE || !(mine && (back ? ct_brake : ct_pole)))) { v = max(0, v - 60 - v / 20); }
         if (!deep && (fl & 16) != 0) { v = max(v, 1200); }
@@ -14519,33 +14517,33 @@ fn ct_step(id: i64) {
         if (mine) {
 
             let want: bool = ct_pole || (ct_brake && back);
-            let up: i64 = (60 * 8) / (mass + 4); let top: i64 = deep ? CT_WADE : (back ? CT_POLE / 2 : CT_POLE);
+            let up = (60 * 8) / (mass + 4); let top = deep ? CT_WADE : (back ? CT_POLE / 2 : CT_POLE);
             if (ct_pole && back || ct_brake && !back) {
                 v -= 160;
-                if (v <= 0 && (ct_pole || ct_still > 12)) { let t: i64 = ei; ei = eo; eo = t; al = CT_LEN - al; back = !back; v = 0; ct_still = 0; }
+                if (v <= 0 && (ct_pole || ct_still > 12)) { let t = ei; ei = eo; eo = t; al = CT_LEN - al; back = !back; v = 0; ct_still = 0; }
             } else if (want && v < top) { v = min(top, v + up); }
         }
         if (v < 0) {
-            if (slope != 0 && v < 0 - 8) { let t: i64 = ei; ei = eo; eo = t; al = CT_LEN - al; v = 0 - v; back = !back; }
+            if (slope != 0 && v < 0 - 8) { let t = ei; ei = eo; eo = t; al = CT_LEN - al; v = 0 - v; back = !back; }
             else { v = 0; }
         }
         if (v > CT_VMAX) { v = CT_VMAX; }
 
-        let mut left: i64 = CT_LEN * 64;
+        let mut left = CT_LEN * 64;
         if (!ct_go(id, x, y, z, eo, al)) { left = CT_LEN - al - 400; }
-        if (back && ct_nwag(c) > 0) { let need: i64 = 1 + (ct_nwag(c) * CT_GAP) / CT_LEN; let r: i64 = ct_room(x, y, z, eo, need); if (r < need) { left = min(left, (r + 1) * CT_LEN - al - ct_nwag(c) * CT_GAP - 20000); } }
+        if (back && ct_nwag(c) > 0) { let need = 1 + (ct_nwag(c) * CT_GAP) / CT_LEN; let r = ct_room(x, y, z, eo, need); if (r < need) { left = min(left, (r + 1) * CT_LEN - al - ct_nwag(c) * CT_GAP - 20000); } }
         if (left < CT_LEN * 64) { v = min(v, isqrt(2 * 40 * max(left, 0))); }
     }
     al += v;
-    let mut k: i64 = 0;
-    let mut cx: i64 = x; let mut cy: i64 = y; let mut cz: i64 = z;
+    let mut k = 0;
+    let mut cx = x; let mut cy = y; let mut cz = z;
     while (al >= CT_LEN && k < 2) {
         k += 1;
         if (!ct_go(id, cx, cy, cz, eo, al)) { al = CT_LEN - 1; v = 0; break; }
-        let dy: i64 = tk_at(cx, cy, cz, eo);
-        let nx: i64 = cx + TK_DX[eo]; let ny: i64 = cy + dy; let nz: i64 = cz + TK_DZ[eo];
-        let ni: i64 = (eo + 2) & 3;
-        let no: i64 = ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni);
+        let dy = tk_at(cx, cy, cz, eo);
+        let nx = cx + TK_DX[eo]; let ny = cy + dy; let nz = cz + TK_DZ[eo];
+        let ni = (eo + 2) & 3;
+        let no = ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni);
         if (v > 1500 && ct_water(nx, ny, nz) >= CT_DEEP && ct_water(cx, cy, cz) < CT_DEEP) { voice(4, mine ? 6 : 3); tone(420, 110, 190); }
         cx = nx; cy = ny; cz = nz; ei = ni; eo = no; al -= CT_LEN;
         ct_clacks(v, mine);
@@ -14553,12 +14551,12 @@ fn ct_step(id: i64) {
     if (al >= CT_LEN) { al = CT_LEN - 1; }
     if (al < 0) { al = 0; }
 
-    let here: i64 = k == 0 ? pv : vox_get(cx, cy, cz);
+    let here = k == 0 ? pv : vox_get(cx, cy, cz);
     if (here == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0 && !(cd_hn > 0 && cd_held(cx, cy, cz))) {
         al = CT_LEN / 2; v = 0; held = true; }
     if (here != TK_STOP) { held = false; }
     if (cx != x || cy != y || cz != z) { thing_set(id, 1, cx); thing_set(id, 2, cy); thing_set(id, 3, cz); }
-    let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0) | (soaked ? 16 : 0));
+    let na = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0) | (soaked ? 16 : 0));
     if (na != a) { thing_set(id, 4, na); }
     if (v != thing_get(id, 5)) { thing_set(id, 5, v); }
 }
@@ -14569,23 +14567,23 @@ fn ct_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (ct_out_t == g_play_t) { return true; }
     if (ct_on) { return false; }
     if (bo_other_answers(id, x, y, z)) { return false; }
-    let b: i64 = ct_reach();
+    let b = ct_reach();
     if (b > 0) { ct_board(b); sfx_place(); return true; }
 
     if (ct_aimed > 0 && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART && thing_get(ct_aimed, 0) == CT_KIND && ((thing_get(ct_aimed, 4) >> 21) & 1) == 0) {
-        let c: i64 = thing_get(ct_aimed, 6); if (ct_nwag(c) >= 3) { return true; }
+        let c = thing_get(ct_aimed, 6); if (ct_nwag(c) >= 3) { return true; }
         thing_set(ct_aimed, 6, c + 1); inv_take(B_CART, 1); sfx_make(); save_soon(); return true;
     }
 
     if (tk_is(id) && g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_CART) {
-        let n: i64 = thing_near(x, z, 0, CT_KIND);
-        for (let mut i: i64 = 0; i < n; i += 1) {
-            let o: i64 = thing_nth(i);
-            let c: i64 = thing_get(o, 6);
+        let n = thing_near(x, z, 0, CT_KIND);
+        for (let mut i = 0; i < n; i += 1) {
+            let o = thing_nth(i);
+            let c = thing_get(o, 6);
             if (thing_get(o, 2) == y && ct_nwag(c) < 3) { thing_set(o, 6, c + 1); inv_take(B_CART, 1); sfx_make(); save_soon(); return true; }
         }
         if (n == 0) {
-            let t: i64 = ct_put(x, y, z, (((g_yaw16 >> 4) + 512) >> 10) & 3);
+            let t = ct_put(x, y, z, (((g_yaw16 >> 4) + 512) >> 10) & 3);
             if (t > 0) { inv_take(B_CART, 1); sfx_make(); save_soon(); return true; }
         }
         return false;
@@ -14600,23 +14598,23 @@ const CT_STRIKE: i64 = 24;
 global ct_hit_id: i64 = 0; global ct_hit_n: i64 = 0; global ct_hit_t: i64 = 0; global ct_hit_was: bool = false; global ct_hit_done: bool = false;
 
 fn ct_aim() -> i64 {
-    let n: i64 = min(thing_near(g_px >> 8, g_pz >> 8, 9, CT_KIND), 6);
+    let n = min(thing_near(g_px >> 8, g_pz >> 8, 9, CT_KIND), 6);
     if (n <= 0) { return 0; }
-    let mut ids: i64[6]; for (let mut i: i64 = 0; i < n; i += 1) { ids[i] = thing_nth(i); }
-    let yaw: i64 = g_yaw16 >> 4; let pit: i64 = g_pitch16 >> 4; let ey: i64 = eye_y();
-    let fx: i64 = (isin(yaw) * icos(pit)) >> 14; let fy: i64 = isin(pit); let fz: i64 = (icos(yaw) * icos(pit)) >> 14;
-    let mut best: i64 = 0; let mut bd: i64 = 3 * 256 + 128;
-    for (let mut i: i64 = 0; i < n; i += 1) {
-        let id: i64 = ids[i]; let a: i64 = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0; let lost: bool = ((a >> 21) & 1) != 0;
-        let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
-        for (let mut w: i64 = 0; w <= (lost ? 0 : ct_nwag(thing_get(id, 6))); w += 1) {
+    let mut ids: i64[6]; for (let mut i = 0; i < n; i += 1) { ids[i] = thing_nth(i); }
+    let yaw = g_yaw16 >> 4; let pit = g_pitch16 >> 4; let ey = eye_y();
+    let fx = (isin(yaw) * icos(pit)) >> 14; let fy = isin(pit); let fz = (icos(yaw) * icos(pit)) >> 14;
+    let mut best = 0; let mut bd = 3 * 256 + 128;
+    for (let mut i = 0; i < n; i += 1) {
+        let id = ids[i]; let a = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0; let lost: bool = ((a >> 21) & 1) != 0;
+        let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3); let ei = (a >> 18) & 3; let eo = (a >> 16) & 3; let al = a & 65535;
+        for (let mut w = 0; w <= (lost ? 0 : ct_nwag(thing_get(id, 6))); w += 1) {
             if (lost) { ct_ox = x * 256 + 128; ct_oy = y * 256; ct_oz = z * 256 + 128; }
             else {
                 if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
                 ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
             }
-            let dx: i64 = ct_ox - g_px; let dy: i64 = ct_oy + 120 - ey; let dz: i64 = ct_oz - g_pz;
-            let along: i64 = (dx * fx + dy * fy + dz * fz) >> 14;
+            let dx = ct_ox - g_px; let dy = ct_oy + 120 - ey; let dz = ct_oz - g_pz;
+            let along = (dx * fx + dy * fy + dz * fz) >> 14;
             if (along > 0 && along < bd && dx * dx + dy * dy + dz * dz - along * along < 150 * 150) { best = id; bd = along; }
         }
     }
@@ -14625,7 +14623,7 @@ fn ct_aim() -> i64 {
 }
 
 fn ct_take(id: i64) -> bool {
-    let c: i64 = thing_get(id, 6); let n: i64 = ct_nwag(c); let w: i64 = clamp(c >> 2, 0, 24);
+    let c = thing_get(id, 6); let n = ct_nwag(c); let w = clamp(c >> 2, 0, 24);
     if (w > 4 * n) { ct_full_t = 120; return false; }
     if (!inv_room(B_CART)) { say(M_FULL); return false; }
     if (n > 0) { thing_set(id, 6, (n - 1) | (w << 2)); } else { thing_del(id); }
@@ -14638,7 +14636,7 @@ fn ct_strike(held: bool) -> bool {
     if (ct_hit_t > 0) { ct_hit_t -= 1; } else { ct_hit_n = 0; }
     if (!held) { ct_hit_was = false; ct_hit_done = false; return false; }
     let press: bool = !ct_hit_was; ct_hit_was = true;
-    let id: i64 = ct_aim();
+    let id = ct_aim();
     if (id <= 0) { return ct_hit_done; }
     if (id != ct_hit_id) { ct_hit_id = id; ct_hit_n = 0; }
     ct_hit_n += press ? 8 : 1; ct_hit_t = 60; if (g_swing_t <= 0) { g_swing_t = 20; }
@@ -14649,20 +14647,20 @@ fn ct_strike(held: bool) -> bool {
 
 
 fn ct_push(id: i64) {
-    let a: i64 = thing_get(id, 4);
+    let a = thing_get(id, 4);
     if (((a >> 20) & 1) != 0 || abs(thing_get(id, 1) - (g_px >> 8)) > 3 || abs(thing_get(id, 3) - (g_pz >> 8)) > 3) { return; }
     ct_there(id, a);
-    let dx: i64 = ct_ox - g_px; let dz: i64 = ct_oz - g_pz;
+    let dx = ct_ox - g_px; let dz = ct_oz - g_pz;
     if (abs(ct_oy - g_py) > 700 || dx * dx + dz * dz > 400 * 400) { return; }
-    let eo: i64 = (a >> 16) & 3;
-    let v: i64 = thing_get(id, 5);
+    let eo = (a >> 16) & 3;
+    let v = thing_get(id, 5);
 
     if (v > CT_BLOW && dx * dx + dz * dz < 230 * 230 && ct_blow_t == 0) { ct_blow_t = 60; blow_player(1, ct_ox, ct_oz, 420); sfx_hurt(); }
 
-    let along: i64 = g_vx * TK_DX[eo] + g_vz * TK_DZ[eo];
-    let toward: i64 = dx * TK_DX[eo] + dz * TK_DZ[eo];
+    let along = g_vx * TK_DX[eo] + g_vz * TK_DZ[eo];
+    let toward = dx * TK_DX[eo] + dz * TK_DZ[eo];
     if (abs(along) < 12 || (along > 0) != (toward > 0)) { return; }
-    let push: i64 = min((abs(along) * 256 * 8) / (ct_mass(thing_get(id, 6)) + 4), CT_POLE);
+    let push = min((abs(along) * 256 * 8) / (ct_mass(thing_get(id, 6)) + 4), CT_POLE);
     if (along > 0) { if (v < push) { thing_set(id, 5, push); } }
     else {
         if (v < 600) { thing_set(id, 4, ct_pack(clamp(CT_LEN - (a & 65535), 0, CT_LEN - 1), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(id, 5, push); }
@@ -14672,10 +14670,10 @@ fn ct_tick() {
     if (ct_blow_t > 0) { ct_blow_t -= 1; }
     if (g_mode != M_PLAY) { return; }
     ct_n = thing_near(g_px >> 8, g_pz >> 8, CT_BODY_R, CT_KIND);
-    let m: i64 = min(ct_n, CT_AWAKE);
-    for (let mut i: i64 = 0; i < m; i += 1) { ct_ids[i] = thing_nth(i); }
-    for (let mut i: i64 = 0; i < m; i += 1) {
-        let id: i64 = ct_ids[i];
+    let m = min(ct_n, CT_AWAKE);
+    for (let mut i = 0; i < m; i += 1) { ct_ids[i] = thing_nth(i); }
+    for (let mut i = 0; i < m; i += 1) {
+        let id = ct_ids[i];
         if (thing_get(id, 0) == CT_KIND) { ct_creatures(id); }
         if (ct_on && id == ct_id) { continue; }
         if (thing_get(id, 0) != CT_KIND) { continue; }
@@ -14684,17 +14682,17 @@ fn ct_tick() {
         ct_push(id);
         ct_step(id);
     }
-    if (ct_ride_load != 0 && vox_ready() >= 16) { ct_ride_load = 0; let b: i64 = ct_nearest(4); if (b > 0) { ct_board(b); } }
+    if (ct_ride_load != 0 && vox_ready() >= 16) { ct_ride_load = 0; let b = ct_nearest(4); if (b > 0) { ct_board(b); } }
     ct_aimed = ct_on ? 0 : ct_aim(); ct_near = ct_on ? 0 : ct_reach();
     if (ct_pt_t > 0) { ct_pt_t -= 1; }
 
     ct_dark = night_level() >= 3 || (ct_on && ct_light(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8) < 48);
     if (ct_dark && m > 0) {
-        let id: i64 = ct_on ? ct_id : ct_ids[0]; let a: i64 = thing_get(id, 4);
+        let id = ct_on ? ct_id : ct_ids[0]; let a = thing_get(id, 4);
         if (thing_get(id, 0) == CT_KIND && (a & (1 << 21)) == 0) {
             ct_there(id, a);
-            let h: i64 = ct_front_yaw(((a >> 23) & 1) != 0) >> 4;
-            let far: i64 = ct_on ? 420 : 260;
+            let h = ct_front_yaw(((a >> 23) & 1) != 0) >> 4;
+            let far = ct_on ? 420 : 260;
             lamp_moving(ct_ox + ((isin(h) * far) >> 14), ct_oy + 200, ct_oz + ((icos(h) * far) >> 14), ct_on ? 14 : 9, ct_on ? 14 : 10);
         }
     }
@@ -14714,7 +14712,7 @@ fn ct_save(a: u8[], at: i64) -> i64 {
 }
 fn ct_load_save(a: u8[], at: i64, end: i64) {
     ct_on = false; ct_ride_load = 0; ct_seen = 0;
-    let p: i64 = sec_find(a, at, end, CT_TAG); let len: i64 = sec_len(a, p);
+    let p = sec_find(a, at, end, CT_TAG); let len = sec_len(a, p);
     if (len >= 2) { ct_ride_load = get32(a, p + 2) & 1; ck_intro_done = (get32(a, p + 2) >> 1) & 1; ct_seen = get32(a, p + 3) & 15; }
 }
 // --- end import: long_cart.ember ---
@@ -14726,25 +14724,25 @@ fn ct_load_save(a: u8[], at: i64, end: i64) {
 const CT_SEE: i64 = 9;
 global ct_qx: i64 = 0; global ct_qy: i64 = 0; global ct_qz: i64 = 0; global ct_qi: i64 = 0;
 fn ct_ahead(id: i64) -> bool {
-    let mut x: i64 = thing_get(id, 1); let mut y: i64 = thing_get(id, 2); let mut z: i64 = thing_get(id, 3);
-    let a: i64 = thing_get(id, 4);
-    let mut ei: i64 = (a >> 18) & 3; let mut eo: i64 = (a >> 16) & 3;
-    for (let mut k: i64 = 0; k < CT_SEE; k += 1) {
-        let v: i64 = vox_get(x, y, z);
+    let mut x = thing_get(id, 1); let mut y = thing_get(id, 2); let mut z = thing_get(id, 3);
+    let a = thing_get(id, 4);
+    let mut ei = (a >> 18) & 3; let mut eo = (a >> 16) & 3;
+    for (let mut k = 0; k < CT_SEE; k += 1) {
+        let v = vox_get(x, y, z);
         if (k > 0 && tk_point(v)) { ct_qx = x; ct_qy = y; ct_qz = z; ct_qi = ei; return true; }
         if (!ct_can_go(x, y, z, eo)) { return false; }
-        let dy: i64 = tk_at(x, y, z, eo);
-        let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + dy; let nz: i64 = z + TK_DZ[eo];
+        let dy = tk_at(x, y, z, eo);
+        let nx = x + TK_DX[eo]; let ny = y + dy; let nz = z + TK_DZ[eo];
         ei = (eo + 2) & 3; eo = ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ei); x = nx; y = ny; z = nz;
     }
     return false;
 }
 
 fn ct_throw(x: i64, y: i64, z: i64, inn: i64, want: i64) -> bool {
-    let v: i64 = vox_get(x, y, z);
+    let v = vox_get(x, y, z);
     if (!tk_point(v)) { return false; }
-    let m: i64 = tk_mask(x, y, z, v);
-    for (let mut st: i64 = 0; st < 2; st += 1) {
+    let m = tk_mask(x, y, z, v);
+    for (let mut st = 0; st < 2; st += 1) {
         if (ct_exit_pt(m, inn, st) == want) { if (v != TK_P0 + st) { vox_set(x, y, z, TK_P0 + st); ct_pt_t = 24; voice(2, 6); tone(150, 260, 40); voice(4, 4); tone(360, 130, 50); } return true; }
     }
     return false;
@@ -14755,15 +14753,15 @@ global ct_pt: i64 = 0; global ct_pt_t: i64 = 0;
 fn ct_look_points(id: i64, side: i64) {
     ct_pt = 0;
     if (!ct_ahead(id)) { return; }
-    let h: i64 = (ct_qi + 2) & 3;
+    let h = (ct_qi + 2) & 3;
     let back: bool = ((thing_get(id, 4) >> 23) & 1) != 0;
     if (side != 0) {
         let right: bool = (side > 0) != back;
         if (!ct_throw(ct_qx, ct_qy, ct_qz, ct_qi, right ? (h + 1) & 3 : (h + 3) & 3)) { ct_throw(ct_qx, ct_qy, ct_qz, ct_qi, h); }
     }
-    let e: i64 = ct_exit(ct_qx, ct_qy, ct_qz, vox_get(ct_qx, ct_qy, ct_qz), ct_qi);
+    let e = ct_exit(ct_qx, ct_qy, ct_qz, vox_get(ct_qx, ct_qy, ct_qz), ct_qi);
     if (e < 0) { return; }
-    let r: i64 = (e - h) & 3;
+    let r = (e - h) & 3;
     ct_pt = r == 0 ? 2 : ((r == 1) != back ? 3 : 1);
 }
 
@@ -14776,17 +14774,17 @@ fn ct_front_yaw(back: bool) -> i64 { return ((ct_oh + (back ? 2048 : 0)) & 4095)
 fn ct_turn(d: i64) -> i64 { return ((d + 98304) & 65535) - 32768; }
 
 fn ct_sit() {
-    let h: i64 = (ct_yaw >> 4) & 4095; let s: i64 = isin(h); let c: i64 = icos(h); let side: i64 = ct_lean >> 4;
+    let h = (ct_yaw >> 4) & 4095; let s = isin(h); let c = icos(h); let side = ct_lean >> 4;
     g_px = ct_ox + ((c * side - s * CT_SEAT) >> 14); g_pz = ct_oz + ((0 - s * side - c * CT_SEAT) >> 14); g_py = ct_oy; ct_px = g_px; ct_pz = g_pz;
     g_lag = CT_EYE - EYE + max(ct_tilt, 0) / 200 + clamp((ct_ey >> 4) - ct_oy, 0 - 44, 44) - (ct_jolt > 0 ? (ct_jolt * thing_get(ct_id, 5)) >> 11 : 0);
 }
 fn ct_board(id: i64) {
     ct_id = id; ct_on = true; ct_pole = false; ct_brake = false; ct_still = 0; ct_calm = 90; ct_jolt = 0; ct_pt = 0; ct_hit_n = 0; if (ct_help == 8) { ct_help_t = 0; }
-    let a: i64 = thing_get(id, 4) | (1 << 20);
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
+    let a = thing_get(id, 4) | (1 << 20);
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3);
     ct_world(x, y, z, (a >> 18) & 3, (a >> 16) & 3, a & 65535);
 
-    let f: i64 = ct_front_yaw(((a >> 23) & 1) != 0);
+    let f = ct_front_yaw(((a >> 23) & 1) != 0);
     let flip: bool = ct_nwag(thing_get(id, 6)) == 0 && abs(ct_turn(f - g_yaw16)) > 16384 && (a & (1 << 21)) == 0;
     thing_set(id, 4, flip ? a ^ (1 << 23) : a);
     ct_yaw = flip ? (f + 32768) & 65535 : f; ct_tilt = 0; ct_lean = 0; ct_ey = ct_oy * 16;
@@ -14797,9 +14795,9 @@ fn ct_board(id: i64) {
 }
 
 fn ct_turn_round(id: i64) {
-    let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6); let back: bool = ((a >> 23) & 1) != 0;
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-    let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
+    let a = thing_get(id, 4); let c = thing_get(id, 6); let back: bool = ((a >> 23) & 1) != 0;
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3);
+    let ei = (a >> 18) & 3; let eo = (a >> 16) & 3; let al = a & 65535;
     if (ct_nwag(c) == 0) { thing_set(id, 4, a ^ (1 << 23)); return; }
     if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, ct_nwag(c) * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, ct_nwag(c) * CT_GAP); }
     if (!ct_free(ct_bx, ct_by, ct_bz)) { return; }
@@ -14809,18 +14807,18 @@ fn ct_turn_round(id: i64) {
 }
 
 fn ct_leave() {
-    let id: i64 = ct_id;
-    let a: i64 = thing_get(id, 4);
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-    let eo: i64 = (a >> 16) & 3;
+    let id = ct_id;
+    let a = thing_get(id, 4);
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3);
+    let eo = (a >> 16) & 3;
     let mut done: bool = false;
-    for (let mut k: i64 = 0; k < 4 && !done; k += 1) {
-        let d: i64 = k < 2 ? (eo + 1 + 2 * k) & 3 : (eo + 1 + 2 * (k - 2)) & 3;
-        let r: i64 = k < 2 ? 1 : 2;
-        let cx: i64 = x + TK_DX[d] * r; let cz: i64 = z + TK_DZ[d] * r;
-        for (let mut dy: i64 = 2; dy >= 0 - 2 && !done; dy -= 1) {
-            let cy: i64 = y + 1 + dy;
-            let below: i64 = vox_get(cx, cy - 1, cz);
+    for (let mut k = 0; k < 4 && !done; k += 1) {
+        let d = k < 2 ? (eo + 1 + 2 * k) & 3 : (eo + 1 + 2 * (k - 2)) & 3;
+        let r = k < 2 ? 1 : 2;
+        let cx = x + TK_DX[d] * r; let cz = z + TK_DZ[d] * r;
+        for (let mut dy = 2; dy >= 0 - 2 && !done; dy -= 1) {
+            let cy = y + 1 + dy;
+            let below = vox_get(cx, cy - 1, cz);
             if (below > 0 && !is_water(below) && !is_slag(below) && below != B_REEDS && !tk_is(vox_get(cx, cy, cz)) && ct_air(vox_get(cx, cy, cz)) && ct_air(vox_get(cx, cy + 1, cz))) { g_px = cx * 256 + 128; g_pz = cz * 256 + 128; g_py = cy * 256; done = true; }
         }
     }
@@ -14837,12 +14835,12 @@ fn ct_rolling() -> bool { return ct_on && ct_calm < 90; }
 
 fn ct_ride() -> bool {
     if (!ct_on) { return false; }
-    let id: i64 = ct_id;
+    let id = ct_id;
     if (thing_get(id, 0) != CT_KIND || g_px != ct_px || g_pz != ct_pz) { if (thing_get(id, 0) == CT_KIND) { thing_set(id, 4, thing_get(id, 4) & (0 - 1 - (1 << 20))); } ct_on = false; g_sprint = 0; return false; }
-    let mut fwd: i64 = 0; let mut free: bool = false; let mut side: i64 = 0; let pitch0: i64 = g_pitch16;
+    let mut fwd = 0; let mut free: bool = false; let mut side = 0; let pitch0 = g_pitch16;
     if (g_stk != 0 || sk(0, 0) != 0 || sk(0, 1) != 0) {
         fwd = 0 - dead(sk(0, 1));
-        let rx: i64 = dead(sk(1, 0)); let ry: i64 = dead(sk(1, 1)); let lx: i64 = dead(sk(0, 0));
+        let rx = dead(sk(1, 0)); let ry = dead(sk(1, 1)); let lx = dead(sk(0, 0));
         if (rx != 0 || ry != 0) { free = true; }
         g_yaw16 += bo_look(shape(rx), 5);
         g_pitch16 += bo_look(shape(g_set_inv != 0 ? ry : 0 - ry), 3);
@@ -14857,28 +14855,28 @@ fn ct_ride() -> bool {
     }
     if (bp(5)) { ct_leave(); return false; }
     ct_pole = fwd > 25; ct_brake = fwd < 0 - 25;
-    let v0: i64 = thing_get(id, 5);
+    let v0 = thing_get(id, 5);
     ct_still = v0 < 40 ? ct_still + 1 : 0; ct_calm = v0 < 300 ? ct_calm + 1 : 0;
     if (ct_pole && ct_still > 0) {
-        let a0: i64 = thing_get(id, 4); ct_there(id, a0);
+        let a0 = thing_get(id, 4); ct_there(id, a0);
         if (abs(ct_turn(g_yaw16 - ct_front_yaw(((a0 >> 23) & 1) != 0))) > 20000) { ct_turn_round(id); }
     }
     ct_step(id);
     if (((thing_get(id, 4) >> 21) & 1) != 0) { ct_leave(); return false; }
-    let a: i64 = thing_get(id, 4); let v: i64 = thing_get(id, 5); let back: bool = ((a >> 23) & 1) != 0;
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3); let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535;
+    let a = thing_get(id, 4); let v = thing_get(id, 5); let back: bool = ((a >> 23) & 1) != 0;
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3); let ei = (a >> 18) & 3; let eo = (a >> 16) & 3; let al = a & 65535;
 
-    let mut bend: i64 = 0; let mut yaw: i64 = 0;
+    let mut bend = 0; let mut yaw = 0;
     ct_world(x, y, z, ei, eo, al); yaw = ct_front_yaw(back);
     if (!back && v > 500) {
         if (al < CT_LEN / 2) { ct_world(x, y, z, ei, eo, al + CT_LEN / 2); }
-        else if (ct_can_go(x, y, z, eo)) { let nx: i64 = x + TK_DX[eo]; let ny: i64 = y + tk_at(x, y, z, eo); let nz: i64 = z + TK_DZ[eo]; let ni: i64 = (eo + 2) & 3; ct_world(nx, ny, nz, ni, ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni), al - CT_LEN / 2); }
+        else if (ct_can_go(x, y, z, eo)) { let nx = x + TK_DX[eo]; let ny = y + tk_at(x, y, z, eo); let nz = z + TK_DZ[eo]; let ni = (eo + 2) & 3; ct_world(nx, ny, nz, ni, ct_exit(nx, ny, nz, vox_get(nx, ny, nz), ni), al - CT_LEN / 2); }
         bend = ct_turn(ct_front_yaw(false) - yaw);
         ct_world(x, y, z, ei, eo, al);
     }
     ct_yaw = (ct_yaw + ct_turn(yaw - ct_yaw) / 3) & 65535;
     ct_lean += (clamp((bend * v) / 16384 / 12, 0 - 512, 512) - ct_lean) / 5;
-    let tilt0: i64 = ct_tilt;
+    let tilt0 = ct_tilt;
     ct_tilt += ((back ? 0 - ct_op : ct_op) * 16 - ct_tilt) / 6;
     ct_ey += (ct_oy * 16 - ct_ey) / 4;
     if (ct_jolt > 0) { ct_jolt -= 1; }
@@ -14887,11 +14885,11 @@ fn ct_ride() -> bool {
     if (!free && (v > 500 || ct_pole)) { g_yaw16 = (g_yaw16 + ct_turn(yaw + bend / 2 - g_yaw16) / 5) & 65535; g_pitch16 += (0 - 1000 - g_pitch16 + ct_tilt / 2) / 24; } else { g_yaw16 = g_yaw16 & 65535; }
     g_pitch16 = clamp(g_pitch16 + (ct_tilt - tilt0) / 2, 0 - 15900, 15900);
     ct_sit();
-    let h: i64 = ct_oh;
+    let h = ct_oh;
     g_vx = (v * isin(h)) >> 22; g_vz = (v * icos(h)) >> 22; g_vy = 0; g_ground = 1; g_fall = 0;
     g_kn_x = 0; g_kn_z = 0; g_kn_y = 0;
 
-    let ew: i64 = vox_get(g_px >> 8, eye_y() >> 8, g_pz >> 8);
+    let ew = vox_get(g_px >> 8, eye_y() >> 8, g_pz >> 8);
     g_wet = ew == B_WATER || (ew == B_RUN && (eye_y() & 255) < (vox_level(g_px >> 8, eye_y() >> 8, g_pz >> 8) & 15) * 32) ? 2 : (ct_water(x, y, z) > 4 ? 1 : 0);
     g_blind = true;
 
@@ -14904,24 +14902,24 @@ const CT_FAST: i64 = 5461;
 fn ct_noise(v: i64) {
     if (ct_click_t > 0) { ct_click_t -= 1; if (ct_click_t == 0) { voice(4, 2 + v / 3800); tone(140 + v / 70, 80 + v / 160, 20); } }
     if (v > 900 && g_play_t % 9 == 0) { voice(3, 1 + v / 5000); tone(52 + v / 160, 50 + v / 170, 150); }
-    if (v > CT_FAST && g_play_t % 13 == 0) { let gust: i64 = isin(g_play_t * 23) >> 8; voice(4, v > CT_FAST + 1100 ? 2 : 1); tone(250 + gust, 250 + (isin((g_play_t + 13) * 23) >> 8), 300); }
+    if (v > CT_FAST && g_play_t % 13 == 0) { let gust = isin(g_play_t * 23) >> 8; voice(4, v > CT_FAST + 1100 ? 2 : 1); tone(250 + gust, 250 + (isin((g_play_t + 13) * 23) >> 8), 300); }
     if (ct_brake && v > 900 && g_play_t % 5 == 0) { voice(2, 1 + v / 3800); tone(700 + v / 24 + (g_play_t % 3) * 24, 660 + v / 26, 95); }
 }
 
 
 
-fn ct_light(x: i64, y: i64, z: i64) -> i64 { let mut k: i64 = 0; while (k < 4 && is_water(vox_get(x, y + k, z))) { k += 1; } return max(bt_light(x, y + k, z) - k * 8, 0); }
+fn ct_light(x: i64, y: i64, z: i64) -> i64 { let mut k = 0; while (k < 4 && is_water(vox_get(x, y + k, z))) { k += 1; } return max(bt_light(x, y + k, z) - k * 8, 0); }
 fn ct_one(x: i64, y: i64, z: i64, h: i64, light: i64) { vox_at(x, y, z); ct_drawn += vox_body(CT_MODEL, h, light); }
 
 fn ct_train(id: i64, mine: bool) {
-    let a: i64 = thing_get(id, 4); let c: i64 = thing_get(id, 6);
-    let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);
-    let ei: i64 = (a >> 18) & 3; let eo: i64 = (a >> 16) & 3; let al: i64 = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
+    let a = thing_get(id, 4); let c = thing_get(id, 6);
+    let x = thing_get(id, 1); let y = thing_get(id, 2); let z = thing_get(id, 3);
+    let ei = (a >> 18) & 3; let eo = (a >> 16) & 3; let al = a & 65535; let back: bool = ((a >> 23) & 1) != 0;
     let night: bool = ct_dark;
-    let light: i64 = max(ct_light(x, y + 1, z), night && mine ? 66 : 0);
+    let light = max(ct_light(x, y + 1, z), night && mine ? 66 : 0);
     if ((a & (1 << 21)) != 0) { ct_one(x * 256 + 128, y * 256, z * 256 + 128, (hash(x, z) & 3) * 1024, light); return; }
     ct_world(x, y, z, ei, eo, al);
-    let turn: i64 = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
+    let turn = mine ? ((ct_yaw >> 4) & 4095) + 65536 * (ct_tilt / 40) + 4294967296 * ((ct_lean * 5) / 16) : ct_turn4(back, 0);
     if (mine) {
 
         let ahead: bool = abs(ct_turn(g_yaw16 - ct_yaw)) < 7400;
@@ -14931,12 +14929,12 @@ fn ct_train(id: i64, mine: bool) {
         vox_at(ct_ox, ct_oy, ct_oz); ct_drawn += vox_body(FW_MODEL, turn, light);
         if (ahead) { return; }
     } else {
-        let hit: i64 = id == ct_hit_id && ct_hit_n > 0 && ct_hit_t > 54 ? (ct_hit_n & 2) * 8 - 8 : 0;
+        let hit = id == ct_hit_id && ct_hit_n > 0 && ct_hit_t > 54 ? (ct_hit_n & 2) * 8 - 8 : 0;
         ct_one(ct_ox + hit, ct_oy, ct_oz + hit, turn, light);
-        let dx: i64 = (ct_ox - g_px) >> 8; let dz: i64 = (ct_oz - g_pz) >> 8;
+        let dx = (ct_ox - g_px) >> 8; let dz = (ct_oz - g_pz) >> 8;
         if (night || dx * dx + dz * dz < 100) { ct_lamp(night && id == ct_ids[0]); ct_drawn += vox_body(FW_MODEL, turn, light); }
     }
-    for (let mut w: i64 = 1; w <= ct_nwag(c); w += 1) {
+    for (let mut w = 1; w <= ct_nwag(c); w += 1) {
         if (back) { ct_back(x, y, z, eo, ei, CT_LEN - al, w * CT_GAP); } else { ct_back(x, y, z, ei, eo, al, w * CT_GAP); }
         ct_world(ct_bx, ct_by, ct_bz, ct_bei, ct_beo, ct_bal);
         ct_one(ct_ox, ct_oy, ct_oz, ct_turn4(false, 0), light);
@@ -14944,21 +14942,21 @@ fn ct_train(id: i64, mine: bool) {
 }
 fn ct_draw() {
     ct_drawn = 0;
-    let n: i64 = min(thing_near(g_px >> 8, g_pz >> 8, 24, CT_KIND), 6);
+    let n = min(thing_near(g_px >> 8, g_pz >> 8, 24, CT_KIND), 6);
     let mut ids: i64[6];
-    for (let mut i: i64 = 0; i < n; i += 1) { ids[i] = thing_nth(i); }
+    for (let mut i = 0; i < n; i += 1) { ids[i] = thing_nth(i); }
     if (ct_on) { ct_train(ct_id, true); ct_wind(thing_get(ct_id, 5)); }
-    for (let mut i: i64 = 0; i < n; i += 1) { if (!(ct_on && ids[i] == ct_id)) { ct_train(ids[i], false); } }
+    for (let mut i = 0; i < n; i += 1) { if (!(ct_on && ids[i] == ct_id)) { ct_train(ids[i], false); } }
 }
 
 fn ct_wind(v: i64) {
     if (v < CT_FAST || g_mode != M_PLAY) { return; }
-    let n: i64 = 3 + (v - CT_FAST) / 400;
+    let n = 3 + (v - CT_FAST) / 400;
     color(night_level() >= 6 ? C_FOG : C_FROST);
-    for (let mut i: i64 = 0; i < n; i += 1) {
-        let k: i64 = g_play_t + i * 5; let p: i64 = k % 14; let r: i64 = hash(k / 14, i + 77);
-        let side: i64 = (r & 1) != 0 ? 1 : 0 - 1; let rise: i64 = ((r >> 1) & 63) - 44;
-        let x0: i64 = 36 + p * 5; let x1: i64 = x0 + 4 + p;
+    for (let mut i = 0; i < n; i += 1) {
+        let k = g_play_t + i * 5; let p = k % 14; let r = hash(k / 14, i + 77);
+        let side = (r & 1) != 0 ? 1 : 0 - 1; let rise = ((r >> 1) & 63) - 44;
+        let x0 = 36 + p * 5; let x1 = x0 + 4 + p;
         line(80 + side * x0, 66 + (rise * x0) / 90, 80 + side * x1, 66 + (rise * x1) / 90);
     }
 }
@@ -14971,13 +14969,13 @@ fn ct_teach(k: i64) { if ((ct_seen & k) == 0 && ct_help_t == 0) { ct_seen = ct_s
 
 fn ct_arrow() {
     if (ct_pt == 0) { return; }
-    let y: i64 = 99 - (ct_pt_t > 18 ? 2 : 0); let x: i64 = 80;
+    let y = 99 - (ct_pt_t > 18 ? 2 : 0); let x = 80;
     color(C_PANEL); rect(x - 7, y - 2, 15, 13);
     color(ct_pt_t > 0 ? C_FROST : C_SAND);
-    if (ct_pt == 2) { rect(x - 1, y + 2, 3, 7); for (let mut i: i64 = 0; i < 4; i += 1) { rect(x - i, y + i - 1, 1 + 2 * i, 1); } return; }
-    let s: i64 = ct_pt == 3 ? 1 : 0 - 1;
+    if (ct_pt == 2) { rect(x - 1, y + 2, 3, 7); for (let mut i = 0; i < 4; i += 1) { rect(x - i, y + i - 1, 1 + 2 * i, 1); } return; }
+    let s = ct_pt == 3 ? 1 : 0 - 1;
     rect(x - 1 - s * 2, y + 4, 3, 5); rect(min(x - s * 3, x + s * 2), y + 3, 6, 3);
-    for (let mut i: i64 = 0; i < 4; i += 1) { rect(x + s * (6 - i), y + 4 - i, 1, 1 + 2 * i); }
+    for (let mut i = 0; i < 4; i += 1) { rect(x + s * (6 - i), y + 4 - i, 1, 1 + 2 * i); }
 }
 
 fn ct_lost() -> i64 { return ct_aimed > 0 && ((thing_get(ct_aimed, 4) >> 21) & 1) != 0 ? ct_aimed : 0; }
@@ -14998,7 +14996,7 @@ fn ct_hud() {
     }
     if (ct_full_t > 0) { ct_full_t -= 1; }
     if (g_msg_t > 0 || fw_aim() >= 0) { return; }
-    let key: i64 = bo_keych();
+    let key = bo_keych();
     if (ct_near > 0 && (ct_seen & 9) == 1 && g_set_hints != 0 && !ll_busy() && ct_aimed > 0) { ct_teach(8); }
     if (ct_full_t > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, "ITS LOAD MUST COME OUT FIRST"); }
     else if (ct_near == 0 && !ll_busy() && ct_lost() > 0) { g_ll_said = g_play_t; bo_line(TK_LOW, C_SAND, kb() ? "OFF ITS RAILS. HOLD F: TAKE IT" : (g_stk != 0 ? "OFF ITS RAILS. HOLD R2: TAKE IT" : "OFF ITS RAILS. HOLD A: TAKE IT")); }
@@ -18029,7 +18027,7 @@ fn be_set(x: i64, y: i64, z: i64, q: i64) -> bool {
     vox_set(x, y, z, B_BELT + q); if (vox_get(x, y + 1, z) == B_REEDS) { vox_set(x, y + 1, z, B_AIR); }
     g_inv_n[g_sel] -= 1; if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1; g_place_acts += 1; g_stat_used += 1; g_lp_id = 0; be_x = x; be_y = y; be_z = z;
-    sfx_place(); fall_check(x, y + 1, z); cd_put(B_BELT, x, y, z);
+    sfx_place(); fall_check(x, y + 1, z); cd_put(B_BELT, gd_key(x, y, z));
     return true;
 }
 fn be_lay(on: bool) -> bool {
@@ -18197,45 +18195,45 @@ const M_CORD_LONG: i64 = 48;
 const CD_LO: i64 = (1 << B_LAMP) | (1 << B_LAMP_OUT) | (1 << B_DOOR) | (1 << B_SHUTTER) | (1 << B_SLUICE) | (31 << B_BELT) | (1 << B_LIFT);
 const CD_HI: i64 = (2047 << (B_DOOR_1 - 64)) | (2047 << (B_SHUTTER_1 - 64)) | (511 << (B_TRACK - 64)) | (1 << (B_KEG - 64)) | (1 << (B_BELL - 64));
 
+const CD_D: i64[6] = [1 << 35, 0 - (1 << 35), 1, 0 - 1, 128, 0 - 128];
+const CD_M: i64[6] = [268435455 << 35, 268435455 << 35, 127, 127, 268435455 << 7, 268435455 << 7];
+
 global cd_c: i64[49]; global cd_n: i64 = 0; global cd_i: i64 = 0;
 global cd_s: bool = false; global cd_p: bool = false; global cd_fr: bool = false; global cd_b: i64 = 0;
 global cd_m: i64[256]; global cd_mt: i64[256]; global cd_mk: i64 = 0;
 global cd_q: i64[64]; global cd_qf: i64[64]; global cd_qn: i64 = 0;
-global cd_k: i64[64]; global cd_kt: i64[64]; global cd_kn: i64 = 0; global cd_plates_n: i64 = 0; global cd_look: bool = true;
-global cd_w: i64[16]; global cd_wn: i64 = 0;
+global cd_k: i64[64]; global cd_kt: i64[64]; global cd_kn: i64 = 0; global cd_pn: i64 = 0; global cd_look: bool = true;
 global cd_night: bool = false;
-global cd_hk: i64[128]; global cd_hn: i64 = 0; global cd_hm: i64 = 0;
-global cd_dk: i64[16]; global cd_ds: i64[16]; global cd_dn: i64 = 0;
+global cd_hk: i64[128]; global cd_hn: i64 = 0;
 global cd_lk: i64[16]; global cd_ls: i64[16]; global cd_lt: i64[16]; global cd_lw: i64[16]; global cd_ln: i64 = 0;
 global cd_rb: i64[48]; global cd_rn: i64 = 0;
 global cd_bk: i64 = 0; global cd_bt: i64 = 0;
 global cd_fix: bool = true;
 
+fn cd_v(k: i64) -> i64 { return vox_get(gd_kx(k), k & 127, gd_kz(k)); }
+fn cd_set(k: i64, v: i64) { vox_set(gd_kx(k), k & 127, gd_kz(k), v); }
+fn cd_at(k: i64, d: i64) -> i64 { let m = CD_M[d]; return (k & ~m) | ((k + CD_D[d]) & m); }
 fn cd_net(v: i64) -> bool { return v >= B_CORD && v <= B_EYE && v != B_LIFT; }
 fn cd_is(id: i64) -> bool { return id >= B_CORD && id <= B_EYE; }
 fn cd_hears(v: i64) -> bool { return v > 0 && v < 128 && (((v < 64 ? CD_LO : CD_HI) >> (v & 63)) & 1) != 0; }
 fn cd_on(v: i64) -> bool { return v == B_CORD + 1 || v == B_PLATE + 1 || v == B_PULL + 1 || (v == B_EYE && cd_night); }
-fn cd_any(x: i64, y: i64, z: i64) -> bool {
-    for (let mut d = 0; d < 6; d += 1) { if (cd_on(vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]))) { return true; } }
+fn cd_any(k: i64) -> bool { for (let mut d = 0; d < 6; d += 1) { if (cd_on(cd_v(cd_at(k, d)))) { return true; } } return false; }
+fn cd_far(k: i64) -> i64 { return max(abs(gd_kx(k) - (g_px >> 8)), abs(gd_kz(k) - (g_pz >> 8))); }
+fn cd_tone(k: i64, w: i64, v: i64, a: i64, b: i64, ms: i64) { let l = v - (cd_far(k) >> 1); if (l > 0) { voice(w, min(l, 12)); tone(a, b, ms); } }
+
+
+fn cd_seen(k: i64, add: bool) -> bool {
+    let mut h = gd_hash(k) & 255; while (cd_mt[h] == cd_mk) { if (cd_m[h] == k) { return true; } h = (h + 1) & 255; }
+    if (add) { cd_mt[h] = cd_mk; cd_m[h] = k; }
     return false;
 }
-fn cd_far(x: i64, z: i64) -> i64 { return max(abs(x - (g_px >> 8)), abs(z - (g_pz >> 8))); }
-fn cd_tone(w: i64, v: i64, x: i64, z: i64, a: i64, b: i64, ms: i64) { let l = v - (cd_far(x, z) >> 1); if (l > 0) { voice(w, min(l, 12)); tone(a, b, ms); } }
-
-
-fn cd_mark(k: i64) -> bool {
-    let mut h = gd_hash(k) & 255; while (cd_mt[h] == cd_mk) { if (cd_m[h] == k) { return false; } h = (h + 1) & 255; }
-    cd_mt[h] = cd_mk; cd_m[h] = k; return true;
-}
-fn cd_seen(k: i64) -> bool { let mut h = gd_hash(k) & 255; while (cd_mt[h] == cd_mk) { if (cd_m[h] == k) { return true; } h = (h + 1) & 255; } return false; }
 fn cd_flood(k0: i64) -> bool {
-    cd_mk += 1; cd_p = false; cd_n = 1; cd_i = CD_MAX + 1; cd_c[0] = k0; cd_mark(k0);
+    cd_mk += 1; cd_p = false; cd_n = 1; cd_i = 49; cd_c[0] = k0; cd_seen(k0, true);
     for (let mut i = 0; i < cd_n; i += 1) {
-        let k = cd_c[i]; let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let u = vox_get(x, y, z); if (u > B_PLATE && cd_on(u)) { cd_p = true; }
+        let k = cd_c[i]; let u = cd_v(k); if (u > B_PLATE && cd_on(u)) { cd_p = true; }
         for (let mut d = 0; d < 6; d += 1) {
-            let a = x + LK_DX[d]; let b = y + LK_DY[d]; let c = z + LK_DZ[d]; let v = vox_get(a, b, c);
-            if (v < 0) { return false; }
-            if (v >= B_CORD && v <= B_EYE && v != B_LIFT && cd_n <= CD_MAX) { let e = gd_key(a, b, c); if (cd_mark(e)) { cd_c[cd_n] = e; cd_n += 1; } }
+            let e = cd_at(k, d); let v = cd_v(e); if (v < 0) { return false; }
+            if (cd_net(v) && cd_n <= CD_MAX) { if (!cd_seen(e, true)) { cd_c[cd_n] = e; cd_n += 1; } }
         }
     }
     return true;
@@ -18245,271 +18243,218 @@ fn cd_ask(k: i64, f: i64) {
     if (cd_qn < 64) { cd_q[cd_qn] = k; cd_qf[cd_qn] = f; cd_qn += 1; }
 }
 fn cd_drop(j: i64) { cd_qn -= 1; cd_q[j] = cd_q[cd_qn]; cd_qf[j] = cd_qf[cd_qn]; }
-fn cd_stop() { if (cd_i < cd_n) { cd_ask(cd_c[0], (cd_fr ? 1 : 0) | 2); } }
+fn cd_stop(k: i64) -> bool { if (cd_i < cd_n) { cd_ask(cd_c[0], cd_fr ? 3 : 2); } let here = cd_flood(k); cd_i = cd_n; return here; }
 fn cd_next() {
-    let mut j = 0; for (let mut i = 0; i < cd_qn; i += 1) { if (cd_qf[i] > 1) { j = i; break; } }
-    let k = cd_q[j]; let f = cd_qf[j]; cd_drop(j); let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let v = vox_get(x, y, z);
-    if (v < 0) { return; }
-    if (!cd_net(v)) { cd_bare(x, y, z); return; }
-    let here = cd_flood(k); cd_fr = (f & 1) != 0;
-    for (let mut i = cd_qn - 1; i >= 0; i -= 1) { if (cd_seen(cd_q[i])) { cd_fr = cd_fr || (cd_qf[i] & 1) != 0; cd_drop(i); } }
-    if (!here) { cd_n = 0; for (let mut i = 0; i < cd_kn; i += 1) { if (cd_seen(cd_k[i])) { cd_k[i] = 0; } } return; }
-    cd_s = cd_p && cd_n <= CD_MAX; cd_n = min(cd_n, CD_MAX); cd_i = 0;
-    if (cd_n > 1 && cd_fr) { cd_tone(3, 4, x, z, cd_s ? 380 : 300, cd_s ? 560 : 210, 70); }
-}
-fn cd_bare(x: i64, y: i64, z: i64) {
-    cd_s = false; cd_fr = false; cd_b = 6;
-    for (let mut d = 0; d < 6; d += 1) {
-        let a = x + LK_DX[d]; let b = y + LK_DY[d]; let c = z + LK_DZ[d]; let v = vox_get(a, b, c);
-        if (cd_net(v)) { cd_ask(gd_key(a, b, c), 0); } else if (!cd_any(a, b, c)) { if (cd_hn > 0) { cd_hold(gd_key(a, b, c), false); } if (cd_hears(v)) { cd_tell(a, b, c, v); } }
+    let mut j = 0 - 1; let least = (g_play_t & 7) == 3 ? 8 : 4; for (let mut i = 0; i < cd_qn; i += 1) { if (cd_qf[i] < least && (j < 0 || cd_qf[i] > 1)) { j = i; } }
+    if (j < 0) { return; }
+    let k = cd_q[j]; cd_fr = (cd_qf[j] & 1) != 0; cd_drop(j); let v = cd_v(k);
+    if (is_swing(v)) { if (is_open(v) != cd_any(k)) { cd_door(k, v); } return; }
+    if (!cd_net(v)) {
+        cd_s = false; cd_fr = false;
+        for (let mut d = 0; d < 6 && v >= 0; d += 1) { let e = cd_at(k, d); let w = cd_v(e); if (cd_net(w)) { cd_ask(e, 0); } else if (!cd_any(e)) { cd_hold(e, false); if (cd_hears(w)) { cd_tell(e, w); } } }
+        return;
     }
+    let here = cd_flood(k);
+    for (let mut i = cd_qn - 1; i >= 0; i -= 1) { if (cd_seen(cd_q[i], false)) { cd_fr = cd_fr || (cd_qf[i] & 1) != 0; cd_drop(i); } }
+    if (!here) { cd_n = 0; for (let mut i = 0; i < cd_kn; i += 1) { if (cd_seen(cd_k[i], false)) { cd_k[i] = 0; } } return; }
+    cd_s = cd_p && cd_n <= CD_MAX; cd_n = min(cd_n, CD_MAX); cd_i = 0;
 }
 fn cd_run() {
     cd_b = 3;
     for (let mut j = 0; j < 12 && cd_i < cd_n; j += 1) {
-        let k = cd_c[cd_i]; let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let v = vox_get(x, y, z); let to = B_CORD + (cd_s ? 1 : 0);
-        if ((v == B_CORD || v == B_CORD + 1) && v != to) { vox_set(x, y, z, to); }
-        for (let mut d = 0; d < 6; d += 1) { let w = vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]); if (cd_hears(w)) { cd_tell(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d], w); } }
+        let k = cd_c[cd_i]; let v = cd_v(k); let to = cd_s ? B_CORD + 1 : B_CORD; if (v < B_PLATE && v != to) { cd_set(k, to); }
+        for (let mut d = 0; d < 6 && cd_net(v); d += 1) { let e = cd_at(k, d); let w = cd_v(e); if (cd_hears(w)) { cd_tell(e, w); } }
         if (cd_b <= 0) { return; }
         cd_i += 1;
     }
 }
 
 
-fn cd_tell(x: i64, y: i64, z: i64, v: i64) {
-    if (!cd_s && cd_any(x, y, z)) { return; }
+fn cd_tell(k: i64, v: i64) {
+    if (!cd_s && cd_any(k)) { return; }
+    let x = gd_kx(k); let y = k & 127; let z = gd_kz(k);
     if (v == B_LAMP_OUT || v == B_LAMP) {
         if ((v == B_LAMP) == cd_s || (cd_s && st_light(FK_LAMP, x, y, z, 0) == 0)) { return; }
-        vox_set(x, y, z, cd_s ? B_LAMP : B_LAMP_OUT); cd_b -= 1;
+        cd_set(k, cd_s ? B_LAMP : B_LAMP_OUT); cd_b -= 1;
     }
-    else if (is_swing(v)) { if (is_open(v) != cd_s && !cd_door(x, y, z, v) && cd_dn < 16) { cd_dk[cd_dn] = gd_key(x, y, z); cd_ds[cd_dn] = cd_s ? 1 : 0; cd_dn += 1; } }
-    else if (v == B_LIFT) { cd_lift(gd_key(x, y, z), cd_s ? 1 : 0 - 1); }
+    else if (is_swing(v)) { if (is_open(v) != cd_s) { cd_door(k, v); } }
+    else if (v == B_LIFT) { cd_lift(k, cd_s ? 1 : 0 - 1); }
     else if (is_belt(v) || v == B_SPOUT || tk_is(v)) {
-        cd_hold(gd_key(x, y, z), cd_s); if (v == TK_STOP && cd_s) { cd_send(ct_on_piece(x, y, z), x, y, z); }
-        if (!tk_point(v) || (v == TK_P1) == cd_s) { return; }
-        vox_set(x, y, z, cd_s ? TK_P1 : TK_P0); cd_tone(4, 5, x, z, 260, 120, 50);
+        cd_hold(k, cd_s); if (v == TK_STOP && cd_s) { cd_send(ct_on_piece(x, y, z), x, y, z); }
+        if (tk_point(v) && (v == TK_P1) != cd_s) { cd_set(k, cd_s ? TK_P1 : TK_P0); cd_tone(k, 4, 5, 260, 120, 50); }
     }
-    else if (cd_s && cd_fr) { cd_strike(x, y, z, v); }
+    else if (!cd_s || !cd_fr) { return; }
+    else if (v == B_KEG) { if (!keg_light(x, y, z)) { lk_queue(x, y, z); } }
+    else if (v == B_SLUICE) { cd_set(k, B_AIR); }
+    else if (cd_bk != k || g_play_t - cd_bt > 20) {
+        cd_bk = k; cd_bt = g_play_t; let at: u8[] = "GMSV]es~"; let n = (at[max(cd_v(k - 1), 0) & 7] as i64) * 9 - 250;
+        cd_tone(k, 1, 36, n, n - 5, 800); if (!ob_bell(x, y, z) && !ck_on) { ct_call(x, y, z); }
+    }
 }
 fn cd_send(c: i64, x: i64, y: i64, z: i64) {
     let a = thing_get(c, 4); let eo = (a >> 16) & 3; if (c == 0 || ((a >> 20) & 1) != 0) { return; }
-    thing_set(c, 4, ct_can_go(x, y, z, eo) ? a & ~(1 << 22) : ct_pack(clamp(CT_LEN - (a & 65535), 0, CT_LEN - 1), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(c, 5, max(thing_get(c, 5), 1600));
+    thing_set(c, 4, ct_can_go(x, y, z, eo) ? a & ~(1 << 22) : ct_pack(CT_LEN - 1 - (a & 65535), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(c, 5, max(thing_get(c, 5), 1600));
 }
-fn cd_strike(x: i64, y: i64, z: i64, v: i64) {
-    if (v == B_KEG) { if (!keg_light(x, y, z)) { lk_queue(x, y, z); } }
-    else if (v == B_SLUICE) { vox_set(x, y, z, B_AIR); cd_tone(4, 8, x, z, 300, 70, 160); }
-    else if (v == B_BELL && (cd_bk != gd_key(x, y, z) || g_play_t - cd_bt > 20)) {
-        cd_bk = gd_key(x, y, z); cd_bt = g_play_t; let at: u8[] = "GMSV]es~"; let n = (at[max(vox_get(x, y - 1, z), 0) & 7] as i64) * 9 - 250;
-        cd_tone(1, 36, x, z, n, n - 5, 800); if (!ob_bell(x, y, z) && !ck_on) { ct_call(x, y, z); }
-    }
-}
-fn cd_door(x: i64, y: i64, z: i64, v: i64) -> bool { if (!swing_to(x, y, z)) { return false; } cd_tone(2, 6, x, z, is_open(v) ? 260 : 180, is_open(v) ? 170 : 300, 55); return true; }
-fn cd_doors() {
-    for (let mut i = cd_dn - 1; i >= 0; i -= 1) {
-        let k = cd_dk[i]; let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let v = vox_get(x, y, z); let s = cd_ds[i] != 0;
-        if (v > 0 && is_swing(v) && is_open(v) != s && cd_any(x, y, z) == s && !cd_door(x, y, z, v)) { continue; }
-        cd_dn -= 1; cd_dk[i] = cd_dk[cd_dn]; cd_ds[i] = cd_ds[cd_dn];
-    }
-}
+fn cd_door(k: i64, v: i64) { if (swing_to(gd_kx(k), k & 127, gd_kz(k))) { cd_tone(k, 2, 6, is_open(v) ? 260 : 180, is_open(v) ? 170 : 300, 55); } else { cd_ask(k, 4); } }
 fn cd_hold(k: i64, on: bool) {
     let mut i = 0; while (i < cd_hn && cd_hk[i] != k) { i += 1; }
     if (on == (i < cd_hn) || cd_hn == 128 && on) { return; }
-    if (on) { cd_hk[cd_hn] = k; cd_hn += 1; cd_hm = cd_hm | (1 << (gd_hash(k) & 63)); return; }
-    let g = gd_find(gd_kx(k), (k & 127) + 1, gd_kz(k)); if (g >= 0) { gd_off(g); gd_at(g, 0); }
-    cd_hn -= 1; cd_hk[i] = cd_hk[cd_hn]; cd_hm = 0; for (let mut j = 0; j < cd_hn; j += 1) { cd_hm = cd_hm | (1 << (gd_hash(cd_hk[j]) & 63)); }
+    if (on) { cd_hk[cd_hn] = k; cd_hn += 1; return; }
+    cd_hn -= 1; cd_hk[i] = cd_hk[cd_hn]; let g = gd_find(gd_kx(k), (k & 127) + 1, gd_kz(k)); if (g >= 0) { gd_off(g); gd_at(g, 0); }
 }
-fn cd_held(x: i64, y: i64, z: i64) -> bool {
-    let k = gd_key(x, y, z); if (((cd_hm >> (gd_hash(k) & 63)) & 1) == 0) { return false; }
-    for (let mut i = 0; i < cd_hn; i += 1) { if (cd_hk[i] == k) { return true; } }
-    return false;
-}
+fn cd_held(x: i64, y: i64, z: i64) -> bool { let k = gd_key(x, y, z); for (let mut i = 0; i < cd_hn; i += 1) { if (cd_hk[i] == k) { return true; } } return false; }
 
 
 fn cd_scan() {
     let night = night_level() >= 4; let dusk = night != cd_night; cd_night = night; cd_look = false;
-    let n = min(thing_near(g_px >> 8, g_pz >> 8, 52, K_PULL), 64); let mut ks: i64[64]; let mut ts: i64[64]; let mut m = 0; cd_plates_n = 0;
+    let n = min(thing_near(g_px >> 8, g_pz >> 8, 52, K_PULL), 64); let mut ks: i64[64]; let mut ts: i64[64]; let mut m = 0; cd_pn = 0;
     for (let mut i = 0; i < n; i += 1) {
-        let t = thing_nth(i); let x = thing_get(t, 1); let y = thing_get(t, 2); let z = thing_get(t, 3); let v = vox_get(x, y, z); let k = gd_key(x, y, z);
+        let t = thing_nth(i); let k = gd_key(thing_get(t, 1), thing_get(t, 2), thing_get(t, 3)); let v = cd_v(k); let plate = v == B_PLATE || v == B_PLATE + 1;
         if (v < 0) { continue; }
         if (!cd_net(v) || v < B_PLATE) { thing_del(t); continue; }
-        let mut j = i; if (cd_k[j] != k || j >= cd_kn) { j = 0; while (j < cd_kn && cd_k[j] != k) { j += 1; } }
-        ks[m] = k; ts[m] = j < cd_kn ? cd_kt[j] : (v == B_PLATE + 1 ? g_play_t : 0 - CD_HOLD); m += 1;
-        if (j >= cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, 1); cd_tone(1, 4, x, z, night ? 440 : 330, night ? 330 : 440, 260); }
-        if (v == B_PLATE || v == B_PLATE + 1) { cd_plates_n += 1; }
+        let mut j = 0; while (j < cd_kn && cd_k[j] != k) { j += 1; }
+        ks[m] = k; ts[m] = j < cd_kn ? cd_kt[j] : (plate && v != B_PLATE ? g_play_t : 0 - CD_HOLD); m += 1; if (plate) { cd_pn += 1; }
+        if (j == cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, 1); cd_tone(k, 1, 4, night ? 440 : 330, night ? 330 : 440, 260); }
     }
     for (let mut i = 0; i < m; i += 1) { cd_k[i] = ks[i]; cd_kt[i] = ts[i]; }
     cd_kn = m;
-    if (cd_hn > 0) { let k = cd_hk[(g_play_t >> 5) % cd_hn]; if (cd_far(gd_kx(k), gd_kz(k)) > 110) { cd_hold(k, false); } }
+    if (cd_hn > 0) { let k = cd_hk[(g_play_t >> 5) % cd_hn]; if (cd_far(k) > 110) { cd_hold(k, false); } }
 }
-fn cd_foot(b: i64) { let v = body_get(b, 6); if ((v == B_PLATE || v == B_PLATE + 1) && body_get(b, 7) != 0 && cd_wn < 16) { cd_w[cd_wn] = gd_key(body_get(b, 0) >> 8, (body_get(b, 1) - 1) >> 8, body_get(b, 2) >> 8); cd_wn += 1; } }
 fn cd_lies(x: i64, y: i64, z: i64) -> bool {
     let u = st_find(ST_BD, ST_F, x, y, z); return gd_find(x, y, z) >= 0 || (u >= 0 ? g_bd_on[u - ST_BD] == 1 : st_at(K_BUNDLE, x, y, z) != 0) || ld_at(x, y, z) != 0;
 }
 fn cd_plates() {
-    cd_wn = 0; cd_foot(0);
-    for (let mut i = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { cd_foot(16 + i); } }
-    for (let mut i = 0; i < NC; i += 1) { if (c_k[i] != 0) { cd_foot(24 + i); } }
-    for (let mut i = 0; i < 8 && fw_on != 0; i += 1) { if (fw_present(i)) { cd_foot(FW_BODY + i); } }
+    cd_rn = 0;
+    for (let mut b = 0; b < 48; b += 1) { let v = body_get(b, 6); if ((v == B_PLATE || v == B_PLATE + 1) && body_get(b, 7) != 0) { if (cd_size(b) != 0) { cd_rb[cd_rn] = gd_key(body_get(b, 0) >> 8, (body_get(b, 1) - 1) >> 8, body_get(b, 2) >> 8); cd_rn += 1; } } }
     for (let mut i = 0; i < cd_kn; i += 1) {
-        let k = cd_k[i]; let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let v = vox_get(x, y, z); if (k == 0 || (v != B_PLATE && v != B_PLATE + 1)) { continue; }
-        let mut on = false; for (let mut j = 0; j < cd_wn; j += 1) { on = on || cd_w[j] == k; }
-        if (on || (((g_play_t >> 2) + i) & 3) == 0 && cd_lies(x, y + 1, z)) { cd_kt[i] = g_play_t; }
+        let k = cd_k[i]; let v = cd_v(k); if (k == 0 || (v != B_PLATE && v != B_PLATE + 1)) { continue; }
+        let mut on = false; for (let mut j = 0; j < cd_rn; j += 1) { on = on || cd_rb[j] == k; }
+        if (on || (((g_play_t >> 2) + i) & 3) == 0 && cd_lies(gd_kx(k), (k & 127) + 1, gd_kz(k))) { cd_kt[i] = g_play_t; }
         let to = g_play_t - cd_kt[i] < CD_HOLD ? B_PLATE + 1 : B_PLATE;
-        if (to != v) { vox_set(x, y, z, to); cd_ask(k, 3); cd_tone(4, 5, x, z, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
+        if (to != v) { cd_set(k, to); cd_ask(k, 3); cd_tone(k, 4, 5, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
     }
 }
 fn cd_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (id != B_PULL && id != B_PULL + 1) { return false; }
-    let to = id == B_PULL ? id + 1 : B_PULL; cd_stop(); vox_set(x, y, z, to); cd_flood(gd_key(x, y, z)); cd_i = cd_n;
-    for (let mut i = 0; i < cd_n; i += 1) { let k = cd_c[i]; let v = vox_get(gd_kx(k), k & 127, gd_kz(k)); if (v != to && (v == B_PULL || v == B_PULL + 1)) { vox_set(gd_kx(k), k & 127, gd_kz(k), to); } }
-    cd_ask(gd_key(x, y, z), 3); cd_tone(4, 6, x, z, 240, 120, 40); cd_tone(2, 5, x, z, to > id ? 160 : 260, to > id ? 260 : 160, 70);
+    let to = id == B_PULL ? id + 1 : B_PULL; let k = gd_key(x, y, z); cd_stop(k);
+    for (let mut i = 0; i < cd_n; i += 1) { let v = cd_v(cd_c[i]); if (v != to && (v == B_PULL || v == B_PULL + 1)) { cd_set(cd_c[i], to); } }
+    cd_ask(k, 3); cd_tone(k, 4, 6, to > id ? 240 : 150, to > id ? 120 : 260, 60);
     return true;
 }
 
 
 fn cd_lift(k: i64, s: i64) {
-    for (let mut i = 0; i < cd_ln; i += 1) { if (cd_lk[i] == k) { cd_ls[i] = s; return; } }
-    if (cd_ln < 16) { cd_lk[cd_ln] = k; cd_ls[cd_ln] = s; cd_lt[cd_ln] = g_play_t + 9; cd_lw[cd_ln] = 1; cd_ln += 1; }
-}
-fn cd_rail(x: i64, y: i64, z: i64, d: i64) -> bool {
-    for (let mut q = 0; q < 4; q += 1) { if (cd_net(vox_get(x + TK_DX[q], y, z + TK_DZ[q])) && cd_net(vox_get(x + TK_DX[q], y + d, z + TK_DZ[q]))) { return true; } }
-    return false;
+    let mut j = 0 - 1; for (let mut i = 0; i < 16; i += 1) { if (cd_lk[i] == k) { cd_ls[i] = s; return; } if (cd_lk[i] == 0) { j = i; } }
+    if (j >= 0) { cd_lk[j] = k; cd_ls[j] = s; cd_lt[j] = g_play_t + 9; cd_lw[j] = 1; cd_ln += 1; }
 }
 fn cd_size(b: i64) -> i64 {
     if (b == 0) { return 2 * HW | (BH << 12); }
     if (b < 16) { return b >= 8 && g_fl_id[b - 8] != 0 ? 230 | (230 << 12) : 0; }
     if (b < 24) { return g_it_id[b - 16] != 0 ? 100 | (100 << 12) : 0; }
-    if (b < 40) { return c_k[b - 24] != 0 ? c_w(c_k[b - 24]) | (c_h(c_k[b - 24]) << 12) : 0; }
+    if (b < 40) { let k = c_k[b - 24]; return k != 0 ? c_w(k) | (c_h(k) << 12) : 0; }
     return fw_on != 0 && fw_present(b - 40) ? 130 | (330 << 12) : 0;
 }
-fn cd_bodies(x: i64, z: i64, lo: i64, hi: i64) -> i64 {
+fn cd_bodies(k: i64, lo: i64, hi: i64) -> i64 {
     cd_rn = 0;
     for (let mut b = 0; b < 48; b += 1) {
         let s = cd_size(b); if (s == 0) { continue; }
         let w = 128 + ((s & 4095) >> 1); let y = body_get(b, 1);
-        if (abs(body_get(b, 0) - x * 256 - 128) >= w || abs(body_get(b, 2) - z * 256 - 128) >= w || y >= hi || y + (s >> 12) <= lo) { continue; }
+        if (abs(body_get(b, 0) - gd_kx(k) * 256 - 128) >= w || abs(body_get(b, 2) - gd_kz(k) * 256 - 128) >= w || y >= hi || y + (s >> 12) <= lo) { continue; }
         if ((b >= 8 && b < 16) || (b == 0 && (bt_on || ct_on))) { return 0 - 1; }
         cd_rb[cd_rn] = b; cd_rn += 1;
     }
     return cd_rn;
 }
-fn cd_room(b: i64, x: i64, y: i64, z: i64) -> bool {
-    let s = cd_size(b); let w = (s & 4095) >> 1;
-    for (let mut a = (x - w) >> 8; a <= (x + w) >> 8; a += 1) { for (let mut c = (z - w) >> 8; c <= (z + w) >> 8; c += 1) { for (let mut e = y >> 8; e <= (y + (s >> 12) - 1) >> 8; e += 1) {
-        let v = vox_get(a, e, c); if (v != 0 && !is_water(v)) { return false; }
-    } } }
+
+fn cd_shift(b: i64, dx: i64, dy: i64, dz: i64, go: bool) -> bool {
+    let s = cd_size(b); let w = (s & 4095) >> 1; let x = body_get(b, 0) + dx; let y = body_get(b, 1) + dy; let z = body_get(b, 2) + dz;
+    for (let mut a = (x - w) >> 8; a <= (x + w) >> 8; a += 1) { for (let mut c = (z - w) >> 8; c <= (z + w) >> 8; c += 1) { for (let mut e = y >> 8; e <= (y + (s >> 12) - 1) >> 8; e += 1) { if (!free_cell(a, e, c)) { return false; } } } }
+    if (!go) { return true; }
+    let u = body_get(b, 3); let v = dy != 0 ? 0 : body_get(b, 4); let t = body_get(b, 5); body_set(b, x, y, z); body_vel(b, u, v, t);
+    if (b == 0) { g_px = x; g_py = y; g_pz = z; g_lag -= dy; } else if (b >= 16 && b < 24) { g_it_x[b - 16] = x; g_it_y[b - 16] = y; g_it_z[b - 16] = z; }
     return true;
 }
-fn cd_shift(b: i64, dx: i64, dy: i64, dz: i64) {
-    let x = body_get(b, 0) + dx; let y = body_get(b, 1) + dy; let z = body_get(b, 2) + dz; let u = body_get(b, 3); let v = dy != 0 ? 0 : body_get(b, 4); let w = body_get(b, 5);
-    body_set(b, x, y, z); body_vel(b, u, v, w);
-    if (b == 0) { g_px = x; g_py = y; g_pz = z; g_lag -= dy; } else if (b >= 16 && b < 24) { g_it_x[b - 16] = x; g_it_y[b - 16] = y; g_it_z[b - 16] = z; }
-}
-fn cd_toward(p: i64, w: i64) -> i64 {
-    let a = abs(p); let l = a <= 128 ? max(a - max(126 - w, 0), 0) : 0 - max(130 + w - a, 0); let m = clamp(l, 0 - 16, 16); return p > 0 ? 0 - m : m;
-}
-fn cd_middle(x: i64, y: i64, z: i64) {
-    let n = cd_bodies(x, z, (y + 1) * 256, (y + 1) * 256 + 40);
-    for (let mut i = 0; i < n; i += 1) {
-        let b = cd_rb[i]; let w = (cd_size(b) & 4095) >> 1; let bx = body_get(b, 0); let bz = body_get(b, 2); let dx = cd_toward(bx - x * 256 - 128, w); let dz = cd_toward(bz - z * 256 - 128, w);
-        if ((dx | dz) != 0 && cd_room(b, bx + dx, body_get(b, 1), bz + dz)) { cd_shift(b, dx, 0, dz); }
-    }
+fn cd_toward(b: i64, axis: i64, c: i64) -> i64 {
+    let p = body_get(b, axis) - c * 256 - 128; let w = (cd_size(b) & 4095) >> 1; let l = clamp(abs(p) <= 128 ? max(abs(p) - max(126 - w, 0), 0) : min(abs(p) - 130 - w, 0), 0 - 16, 16); return p > 0 ? 0 - l : l;
 }
 
 fn cd_goods(x: i64, y: i64, to: i64, z: i64) -> bool {
     let g = gd_find(x, y, z); let l = ld_at(x, y, z);
     if ((g >= 0 && gd_find(x, to, z) >= 0) || (l != 0 && ld_at(x, to, z) != 0) || !cd_bundle(x, y, to, z)) { return false; }
     if (l != 0) { thing_set(l, 2, to); }
-    if (g >= 0) { gd_off(g); gd_t[g] = g_play_t; if (!gd_go(g, x, to, z, 0)) { gd_at(g, 0); } }
+    if (g >= 0) { gd_off(g); gd_t[g] = g_play_t; gd_go(g, x, to, z, 0); }
     return true;
 }
 fn cd_bundle(x: i64, y: i64, to: i64, z: i64) -> bool {
     let mut u = st_find(ST_BD, ST_F, x, y, z);
-    if (u < 0) { if (st_at(K_BUNDLE, x, y, z) == 0) { return true; } u = st_hands(ST_BD, ST_F) > 1 ? st_bundle(x, y, z) : u; }
-    if (u < 0) { return false; }
+    if (u < 0) { if (st_at(K_BUNDLE, x, y, z) == 0) { return true; } u = st_hands(ST_BD, ST_F) > 1 ? st_bundle(x, y, z) : u; if (u < 0) { return false; } }
     let b = u - ST_BD; if (g_bd_on[b] == 2) { return true; }
-    let e = st_find(ST_BD, ST_F, x, to, z);
+    let e = st_find(ST_BD, ST_F, x, to, z); let v = e - ST_BD;
     if (e < 0) { if (st_at(K_BUNDLE, x, to, z) != 0) { return false; } st_move(b, cell(x, to, z)); return g_bd_on[b] == 2 || g_bd_y[b] == to; }
-    let v = e - ST_BD; if (g_bd_on[v] != 2) { return false; }
-    let id: i64[] = g_bd_id[..]; let n: i64[] = g_bd_n[..];
-    for (let mut i = 0; i < 48; i += 1) { id[v * 48 + i] = id[b * 48 + i]; n[v * 48 + i] = n[b * 48 + i]; id[b * 48 + i] = 0; n[b * 48 + i] = 0; }
-    g_bd_on[v] = 1; st_touch(e); if (((st_ld >> u) & 1) != 0) { g_bd_on[b] = 2; st_touch(u); } else { st_free(u); }
+    if (g_bd_on[v] != 2) { return false; }
+    for (let mut i = b * 48; i < b * 48 + 48; i += 1) { if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); g_bd_n[i] = 0; } }
+    if (((st_ld >> u) & 1) != 0) { g_bd_on[b] = 2; st_touch(u); } else { st_free(u); }
     st_place(x, y, z, x, to, z); st_nf = true;
     return true;
 }
-fn cd_up(x: i64, y: i64, z: i64) -> bool {
-    let top = (y + 2) * 256; if (!free_cell(x, y + 1, z)) { return false; }
-    let n = cd_bodies(x, z, top - 256, top); if (n < 0) { return false; }
-    for (let mut i = 0; i < n; i += 1) { let b = cd_rb[i]; if (!cd_room(b, body_get(b, 0), top, body_get(b, 2))) { return false; } }
-    if (!cd_goods(x, y + 1, y + 2, z)) { return false; }
-    vox_set(x, y + 1, z, B_LIFT); vox_set(x, y, z, B_AIR);
-    for (let mut i = 0; i < n; i += 1) { let b = cd_rb[i]; cd_shift(b, 0, top - body_get(b, 1), 0); }
-    return true;
-}
-fn cd_down(x: i64, y: i64, z: i64) -> bool {
-    if (!free_cell(x, y - 1, z) || cd_lies(x, y - 1, z) || cd_bodies(x, z, (y - 1) * 256, y * 256) != 0 || !cd_goods(x, y + 1, y, z)) { return false; }
-    vox_set(x, y - 1, z, B_LIFT); vox_set(x, y, z, B_AIR); fall_check(x, y + 1, z);
-    let n = cd_bodies(x, z, (y + 1) * 256, (y + 1) * 256 + 40);
-    for (let mut i = 0; i < n; i += 1) { let b = cd_rb[i]; if (cd_room(b, body_get(b, 0), y * 256, body_get(b, 2))) { cd_shift(b, 0, y * 256 - body_get(b, 1), 0); } }
+fn cd_step(k: i64, d: i64) -> bool {
+    let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let top = (y + 1 + d) * 256; if (!free_cell(x, y + d, z)) { return false; }
+    let n = cd_bodies(k, (y + d) * 256, (y + d + 1) * 256); if (n < 0 || (d < 0 && (n > 0 || cd_lies(x, y - 1, z)))) { return false; }
+    for (let mut i = 0; i < n; i += 1) { if (!cd_shift(cd_rb[i], 0, top - body_get(cd_rb[i], 1), 0, false)) { return false; } }
+    if (!cd_goods(x, y + 1, y + 1 + d, z)) { return false; }
+    cd_set(k + d, B_LIFT); cd_set(k, B_AIR); if (d < 0) { fall_check(x, y + 1, z); cd_bodies(k, top + 256, top + 296); }
+    for (let mut i = 0; i < cd_rn; i += 1) { cd_shift(cd_rb[i], 0, top - body_get(cd_rb[i], 1), 0, true); }
     return true;
 }
 fn cd_lifts() {
-    for (let mut i = cd_ln - 1; i >= 0; i -= 1) {
-        let k = cd_lk[i]; let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let d = cd_ls[i];
-        if (cd_lw[i] > 0 && cd_lt[i] - g_play_t <= 8) { cd_middle(x, y, z); }
+    for (let mut i = 0; i < 16; i += 1) {
+        let k = cd_lk[i]; if (k == 0) { continue; } let d = cd_ls[i]; let top = ((k & 127) + 1) * 256; let mut rail = false;
+        if (cd_lw[i] > 0 && cd_lt[i] - g_play_t <= 8) {
+            cd_bodies(k, top, top + 40); for (let mut j = 0; j < cd_rn; j += 1) { let b = cd_rb[j]; let dx = cd_toward(b, 0, gd_kx(k)); let dz = cd_toward(b, 2, gd_kz(k)); if ((dx | dz) != 0) { cd_shift(b, dx, 0, dz, true); } }
+        }
         if (g_play_t < cd_lt[i]) { continue; }
-        if (vox_get(x, y, z) != B_LIFT || !cd_rail(x, y, z, d)) { cd_ln -= 1; cd_lk[i] = cd_lk[cd_ln]; cd_ls[i] = cd_ls[cd_ln]; cd_lt[i] = cd_lt[cd_ln]; cd_lw[i] = cd_lw[cd_ln]; cd_tone(4, 5, x, z, 90, 60, 90); continue; }
-        if (d > 0 ? cd_up(x, y, z) : cd_down(x, y, z)) { cd_lk[i] = gd_key(x, y + d, z); cd_lw[i] = 0; cd_lt[i] = g_play_t + 8; cd_tone(3, 3, x, z, 96 + (y & 1) * 12, 84, 70); }
+        for (let mut q = 0; q < 6; q += 1) { let e = cd_at(k, q); rail = rail || ((q >> 1) != 1 && cd_net(cd_v(e)) && cd_net(cd_v(e + d))); }
+        if (!rail || cd_v(k) != B_LIFT) { cd_ln -= 1; cd_lk[i] = 0; cd_tone(k, 4, 5, 90, 60, 90); continue; }
+        if (cd_step(k, d)) { cd_lk[i] = k + d; cd_lw[i] = 0; cd_lt[i] = g_play_t + 8; cd_tone(k, 3, 3, 96 + (k & 1) * 12, 84, 70); }
         else { cd_lw[i] = min(cd_lw[i] + 1, 5); cd_lt[i] = g_play_t + 8 * cd_lw[i]; }
     }
 }
 fn cd_lands() {
-    let x = g_px >> 8; let y = g_py >> 8; let z = g_pz >> 8; let at = vox_get(x, y, z); let n = vox_get(x, y + 1, z);
-    if (at != B_LIFT && n != B_LIFT && (at != 0 || vox_get(x, y - 1, z) != 0)) { return; }
-    for (let mut j = 0; j < 48; j += 1) {
-        let c = y + ((j & 1) == 0 ? 0 - (j >> 1) : (j + 1) >> 1); if (vox_get(x, c, z) != B_LIFT) { continue; }
-        if (cd_room(0, g_px, (c + 1) * 256, g_pz)) { cd_shift(0, 0, (c + 1) * 256 - g_py, 0); g_lag = 0; }
-        return;
-    }
+    let k = gd_key(g_px >> 8, g_py >> 8, g_pz >> 8); if (cd_v(k) != B_LIFT && cd_v(k + 1) != B_LIFT && (cd_v(k) != 0 || cd_v(k - 1) != 0)) { return; }
+    for (let mut e = k - 24; e < k + 24; e += 1) { if (cd_v(e) == B_LIFT) { cd_shift(0, 0, ((e & 127) + 1) * 256 - g_py, 0, true); g_lag = 0; return; } }
 }
 
 
 
-fn cd_soft(v: i64) -> bool { return be_soft(v) || v == B_BOARDS || v == B_BRICKS || v == B_SLATEBRICK || v == B_ROAD; }
-fn cd_into() -> i64 { let c = hit_cell(); return g_force_place || is_none(c) || py_of(c) < 1 || !cd_soft(vox_get(px_of(c), py_of(c), pz_of(c))) ? NONE : c; }
-fn cd_back(v: i64) { if (!be_soft(v) && inv_add_n(v, 1) > 0) { spill(v, 1); } }
+fn cd_into() -> i64 { let c = hit_cell(); let v = is_none(c) ? 0 : vox_get(px_of(c), py_of(c), pz_of(c)); return !g_force_place && (be_soft(v) || v == B_BOARDS || v == B_BRICKS || v == B_SLATEBRICK || v == B_ROAD) ? c : NONE; }
 fn cd_more(id: i64) -> bool { return !cd_is(id) || (id == B_CORD && !is_none(cd_into())); }
 fn cd_may(id: i64, x: i64, y: i64, z: i64) -> bool {
-    if (id != B_LIFT) { cd_stop(); cd_flood(gd_key(x, y, z)); cd_i = cd_n; if (cd_n > CD_MAX) { say(M_CORD_LONG); return false; } }
+    if (id != B_LIFT) { cd_stop(gd_key(x, y, z)); if (cd_n > CD_MAX) { say(M_CORD_LONG); return false; } }
     if (id != B_LIFT && id != B_CORD && thing_put(K_PULL, x, y, z, 0, 0, 0, 0) == 0) { say(M_LAND_FULL); return false; }
+    let v = vox_get(x, y, z); if (v > 0 && !is_water(v) && !be_soft(v) && inv_add_n(v, 1) > 0) { spill(v, 1); }
     wd_form(WD_CORDS); return true;
 }
-fn cd_put(id: i64, x: i64, y: i64, z: i64) {
-    if (cd_net(id)) { cd_ask(gd_key(x, y, z), 0); cd_look = true; return; }
-    for (let mut d = 0; d < 6 && cd_hears(id); d += 1) { let a = x + LK_DX[d]; let b = y + LK_DY[d]; let c = z + LK_DZ[d]; if (cd_net(vox_get(a, b, c))) { cd_ask(gd_key(a, b, c), 0); } }
+fn cd_put(id: i64, k: i64) {
+    if (cd_net(id)) { cd_ask(k, 0); cd_look = true; }
+    for (let mut d = 0; d < 6 && cd_hears(id); d += 1) { let e = cd_at(k, d); if (cd_net(cd_v(e))) { cd_ask(e, 0); } }
 }
-fn cd_gone(id: i64, x: i64, y: i64, z: i64) {
-    if (!cd_net(id)) { return; }
-    let t = id > B_CORD + 1 ? st_at(K_PULL, x, y, z) : 0; if (t != 0) { thing_del(t); }
-    cd_ask(gd_key(x, y, z), 2); cd_look = true;
-}
+fn cd_gone(x: i64, y: i64, z: i64) { let t = st_at(K_PULL, x, y, z); if (t != 0) { thing_del(t); } cd_ask(gd_key(x, y, z), 2); cd_look = true; }
 fn cd_blown(x: i64, y: i64, z: i64) {
-    for (let mut a = x - 4; a <= x + 4; a += 1) { for (let mut b = y - 4; b <= y + 4; b += 1) { for (let mut c = z - 4; c <= z + 4; c += 1) { if (cd_net(vox_get(a, b, c))) { cd_ask(gd_key(a, b, c), 0); } } } }
-    for (let mut i = cd_hn - 1; i >= 0; i -= 1) { let k = cd_hk[i]; if (!cd_any(gd_kx(k), k & 127, gd_kz(k))) { cd_hold(k, false); } }
+    for (let mut i = 0; i < 729; i += 1) { let k = gd_key(x + i / 81 - 4, y + i / 9 % 9 - 4, z + i % 9 - 4); if (cd_net(cd_v(k))) { cd_ask(k, 0); } }
+    for (let mut i = cd_hn - 1; i >= 0; i -= 1) { if (!cd_any(cd_hk[i])) { cd_hold(cd_hk[i], false); } }
     cd_look = true;
 }
 
 
-fn cd_new() { cd_n = 0; cd_i = 0; cd_qn = 0; cd_kn = 0; cd_plates_n = 0; cd_look = true; cd_hn = 0; cd_hm = 0; cd_dn = 0; cd_ln = 0; cd_fix = true; }
+fn cd_new() { cd_n = 0; cd_i = 0; cd_qn = 0; cd_kn = 0; cd_pn = 0; cd_look = true; cd_hn = 0; cd_fix = true; cd_ln = 0; for (let mut i = 0; i < 16; i += 1) { cd_lk[i] = 0; } }
 fn cd_tick() {
     let t = g_play_t;
     if (cd_fix && vox_ready() >= 48) { cd_fix = false; cd_lands(); }
     if ((t & 31) == 21 || cd_look) { cd_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (cd_is(h)) { hint_show(h == B_LIFT ? H_LIFT : (h == B_EYE ? H_EYE : H_CORD)); } }
-    if (cd_plates_n > 0 && (t & 3) == 2) { cd_plates(); }
+    if (cd_pn > 0 && (t & 3) == 2) { cd_plates(); }
     if (cd_i < cd_n) { cd_run(); } else if (cd_qn > 0) { cd_next(); }
-    if (cd_dn > 0 && (t & 7) == 3) { cd_doors(); }
     if (cd_ln > 0) { cd_lifts(); }
-    if (g_lag != 0 && (cd_ln > 0 || g_lag > 0)) { g_lag = g_lag > 0 ? max(0, g_lag - 32) : min(0, g_lag + 12); }
+    if (g_lag > 0) { g_lag = max(0, g_lag - 32); } else if (cd_ln > 0) { g_lag = min(0, g_lag + 12); }
 }
 
 
@@ -18609,7 +18554,7 @@ fn ll_draw() { ld_draw(); cw_draw(); lf_draw(); lw_draw(); bo_draw(); lk_draw();
 fn ll_hud() { ld_hud(); ob_hud(); lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); kp_hud(); }
 fn ll_busy() -> bool { return ld_busy() || lf_busy() || bo_busy() || ct_busy() || kp_busy(); }
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || cd_use(id, x, y, z) || ob_use(id, x, y, z) || ld_use(id, x, y, z) || hb_use(id, x, y, z) || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z) || be_use(id, x, y, z); }
-fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); tk_put(id, x, y, z); cd_put(id, x, y, z); }
+fn ll_put(id: i64, x: i64, y: i64, z: i64) { lf_put(id, x, y, z); lk_put(id, x, y, z); tk_put(id, x, y, z); cd_put(id, gd_key(x, y, z)); }
 fn ll_dug(id: i64, x: i64, y: i64, z: i64) { ld_dug(id, x, y, z); lf_dug(id, x, y, z); lk_dug(id, x, y, z); tk_dug(id, x, y, z); hb_dug(id, x, y, z); kp_dug(id, x, y, z); }
 fn ll_wake(id: i64, kind: i64, slept: i64) { ld_wake(id, kind, slept); lf_wake(id, kind, slept); ct_wake(id, kind, slept); st_wake(id, kind, slept); }
 fn ll_save(a: u8[], at: i64) -> i64 { return be_save(a, st_save(a, ct_save(a, fl_save(a, lk_save(a, bo_save(a, ob_save(a, lf_save(a, at)))))))); }
