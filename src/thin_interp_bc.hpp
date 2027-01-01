@@ -105,6 +105,7 @@ enum OpMode : uint8_t {
     M_I = 3,   // a number (a distance, a cost, an index of a table)
     M_F = 4,   // an offset of frame bytes that need not be a whole slot (in `a` written, in `b` read)
     M_J = 5,   // a jump target
+    M_U = 6,   // a loc: eight bytes are read and written
 };
 enum OpProp : uint8_t {
     P_TRAP  = 1,    // can trap, or changes what the next budget or depth check sees: never dropped
@@ -155,6 +156,7 @@ enum OpProp : uint8_t {
     X(IDXR,   W, R, R, 0)                       /* [b] + [c] * aux */ \
     /* whole numbers */ \
     X(ADD,    W, R, R, 0) \
+    X(MADD,   W, R, R, P_EXT)                   /* [b] * [c] + [x] */ \
     X(SUB,    W, R, R, 0) \
     X(MUL,    W, R, R, 0) \
     X(AND,    W, R, R, 0) \
@@ -194,8 +196,10 @@ enum OpProp : uint8_t {
     X(CALLS,  W, I, N, P_TRAP | P_CALL) \
     /* an element, with the bounds check of its index [b] against the length [x]; aux = the size of an element */ \
     X(ELG,    W, R, I, P_TRAP | P_LOAD | P_EXT) /* [a] = the word at g + c + [b] * aux */ \
+    X(ELGW,   W, R, I, P_TRAP | P_LOAD | P_EXT) /* as ELG, 1 << (flags >> 4) bytes narrowed to flags & 7 */ \
     X(ELGA,   W, R, I, P_TRAP | P_EXT)          /* [a] = g + c + [b] * aux */ \
     X(ELR,    W, R, R, P_TRAP | P_LOAD | P_EXT) /* [a] = the word at [c] + [b] * aux + y */ \
+    X(ELRW,   W, R, R, P_TRAP | P_LOAD | P_EXT) /* as ELR, 1 << (flags >> 4) bytes narrowed to flags & 7 */ \
     X(ELRA,   W, R, R, P_TRAP | P_EXT)          /* [a] = [c] + [b] * aux */ \
     /* jumps */ \
     X(JMP,    J, N, N, P_END) \
@@ -206,6 +210,16 @@ enum OpProp : uint8_t {
     X(BLE,    J, R, R, 0) \
     X(BLTU,   J, R, R, 0) \
     X(BLEU,   J, R, R, 0) \
+    X(BEQG,   J, R, I, P_LOAD)                  /* to a if [b] == the word at g + c, else on */ \
+    X(BNEG,   J, R, I, P_LOAD) \
+    X(BLTG,   J, R, I, P_LOAD) \
+    X(BLEG,   J, R, I, P_LOAD) \
+    X(BGTG,   J, R, I, P_LOAD) \
+    X(BGEG,   J, R, I, P_LOAD) \
+    /* the end of a loop: [b] += [x]; the budget check for y; to a if [b] is below [c] (LT), at most [c] (LE), below the word at g + c */ \
+    X(FORLT,  J, U, R, P_TRAP | P_EXT) \
+    X(FORLE,  J, U, R, P_TRAP | P_EXT) \
+    X(FORLTG, J, U, I, P_TRAP | P_LOAD | P_EXT) \
     X(BFC,    J, R, R, 0)                       /* floats: flags = predicate | (jump if it does not hold) << 3 */ \
     X(RET_VOID, N, N, N, P_END) \
     X(RET_INT,  N, R, N, P_END) \
@@ -247,6 +261,7 @@ struct BcSrc {
 enum class BcWord : uint8_t { Int, F32, F64, SlicePtr, SliceLen, LamSlot, LamEnv };
 struct BcArg {
     int32_t loc = 0;
+    bool global = false;            // the word lies in the globals, at g + loc
     BcWord k = BcWord::Int;
     const Type* t = nullptr;
 };
@@ -306,6 +321,8 @@ enum BcFault : int {
     BF_SkipNorm = 6,           // a narrow result is not narrowed
     BF_TrapPlace = 7,          // a fused element access is reported at its load, not at its bounds check
     BF_DeadLiveOut = 8,        // a register that another block reads counts as dead
+    BF_GlobalPastStore = 9,    // a call fetches an argument from the globals after they were written
+    BF_LoopLimit = 10,         // the fused end of a loop counts one further
 };
 inline int& bc_fault() { static int f = 0; return f; }
 
@@ -1184,15 +1201,15 @@ struct Decoder {
             const Type* t = i < in.arg_types.size() ? in.arg_types[i] : nullptr;
             if (is_pair_bc(t)) {
                 if (!is_two(v)) return false;
-                words.push_back({at(v), t->is_slice ? BcWord::SlicePtr : BcWord::LamSlot, t});
-                words.push_back({at2(v), t->is_slice ? BcWord::SliceLen : BcWord::LamEnv, t});
+                words.push_back({at(v), false, t->is_slice ? BcWord::SlicePtr : BcWord::LamSlot, t});
+                words.push_back({at2(v), false, t->is_slice ? BcWord::SliceLen : BcWord::LamEnv, t});
                 ++i;
             } else if (is_float_bc(t)) {
                 if (!is_flt(v)) return false;
-                words.push_back({at_flt(v), is_f32_bc(t) ? BcWord::F32 : BcWord::F64, t});
+                words.push_back({at_flt(v), false, is_f32_bc(t) ? BcWord::F32 : BcWord::F64, t});
             } else {
                 if (!is_int(v)) return false;
-                words.push_back({at(v), BcWord::Int, t});
+                words.push_back({at(v), false, BcWord::Int, t});
             }
         }
         if (dry()) return true;
@@ -1221,6 +1238,7 @@ struct Decoder {
     std::vector<Mark> alias, count;        // per register: what it is a copy of; how often it is read further down
     std::vector<uint8_t> cross;            // per register: another block reads it
     std::vector<uint32_t> active;          // registers that are copies of something that can change
+    std::vector<std::pair<int32_t, int32_t>> in_globals;   // registers (locs) that hold a word of the globals as it still is, and its distance
     uint32_t ep = 0;
 
     const ThinInstr& thin_of(const MOp& m) const { return thf.blocks[size_t(m.a)].instrs[size_t(m.b)]; }
@@ -1234,7 +1252,7 @@ struct Decoder {
         if (i.p & P_EXT) f(m.x);
         if (i.p & P_CALL) {
             const BcSite& s = bc.sites[size_t(m.b)];
-            for (uint32_t n = 0; n < s.n; ++n) f(bc.args[s.first + n].loc);
+            for (uint32_t n = 0; n < s.n; ++n) if (!bc.args[s.first + n].global) f(bc.args[s.first + n].loc);
             f(bc.sites[size_t(m.b)].handle);
         }
     }
@@ -1284,6 +1302,7 @@ struct Decoder {
     void forward(MBlock& B) {
         ++ep;
         active.clear();
+        in_globals.clear();
         auto look = [&](int32_t& l) { if (is_reg(l) && alias[reg_of(l)].ep == ep) l = alias[reg_of(l)].v; };
         for (MOp& m : B.ops) {
             if (m.op == OP_FALLBACK) {
@@ -1292,14 +1311,32 @@ struct Decoder {
                 if (sp == 2) while (!active.empty()) forget(active.size() - 1);
                 else if (sp == 1) reached_by_address();
                 each_write(m, [&](int32_t l) { written(l, 8); });
+                in_globals.clear();
                 continue;
             }
             each_read(m, look);
             simpler(m);
             const BcOpInfo& i = kBcOps[m.op];
+            if (i.p & P_CALL) {   // (an argument is fetched from the globals by the call itself)
+                const BcSite& s = bc.sites[size_t(m.b)];
+                for (uint32_t n = 0; n < s.n; ++n) {
+                    BcArg& w = bc.args[s.first + n];
+                    if (w.global || w.k == BcWord::F32) continue;
+                    for (const auto& e : in_globals) if (e.first == w.loc) { w.global = true; w.loc = e.second; break; }
+                }
+            }
+            if (i.p & (P_CALL | P_STORE)) { if (bc_fault() != BF_GlobalPastStore) in_globals.clear(); }
+            else if (i.p & P_GLOB) {
+                for (size_t n = in_globals.size(); n-- > 0;)
+                    if (in_globals[n].second < m.c + 8 && m.c < in_globals[n].second + 8) { in_globals[n] = in_globals.back(); in_globals.pop_back(); }
+            }
             if (((i.p & P_CALL) && bc_fault() != BF_ForwardPastCall) || (i.p & P_STORE)) reached_by_address();
             if (i.a == M_F) written(m.a, m.op == OP_STF32 ? 4 : m.aux);
-            each_write(m, [&](int32_t l) { written(l, 8); });
+            each_write(m, [&](int32_t l) {
+                written(l, 8);
+                for (size_t n = in_globals.size(); n-- > 0;) if (in_globals[n].first == l) { in_globals[n] = in_globals.back(); in_globals.pop_back(); }
+            });
+            if (m.op == OP_LDG && is_reg(m.a) && in_globals.size() < 16) in_globals.push_back({m.a, m.c});
             if (m.op == OP_MOV && is_reg(m.a) && m.a != m.b) {
                 alias[reg_of(m.a)] = Mark{ep, m.b};
                 if (m.b != 0 && !is_const(m.b)) {
@@ -1381,6 +1418,14 @@ struct Decoder {
                 p.a = m.a; p.c = int32_t(off); p.flags = m.flags; p.aux = m.aux; p.uses = m.uses;
                 return true;
             }
+            if (m.op == OP_LDAW && (p.op == OP_ELGA || p.op == OP_ELRA)) {
+                const uint8_t how = uint8_t(m.flags | (m.aux == 1 ? 0 : m.aux == 2 ? 0x10 : m.aux == 4 ? 0x20 : 0x30));
+                if (p.op == OP_ELGA) { if (off < INT32_MIN || off > INT32_MAX) return false; p.op = OP_ELGW; p.c = int32_t(off); }
+                else { p.op = OP_ELRW; p.y = m.c; }
+                p.a = m.a; p.flags = how; p.uses = m.uses;
+                if (bc_fault() == BF_TrapPlace) p.src = m.src;
+                return true;
+            }
             if (m.op != OP_LDA) return false;
             if (p.op == OP_ELGA && off >= INT32_MIN && off <= INT32_MAX) { p.op = OP_ELG; p.a = m.a; p.c = int32_t(off); p.uses = m.uses; }
             else if (p.op == OP_ELRA) { p.op = OP_ELR; p.a = m.a; p.y = m.c; p.uses = m.uses; }
@@ -1397,6 +1442,10 @@ struct Decoder {
             if (bc_fault() == BF_BoundsOneMore) { int64_t v; if (const_val(p.x, &v)) p.x = k(v + 1); }
             return true;
         }
+        case OP_ADD:
+            if (!mine || p.op != OP_MUL || (m.b == p.a) == (m.c == p.a)) return false;
+            p.op = OP_MADD; p.x = m.b == p.a ? m.c : m.b; p.a = m.a; p.uses = m.uses;
+            return true;
         case OP_CALLN: case OP_CALLS:
             if (p.op != OP_DEPTH || !same_loc(thf.blocks[p.src.block].instrs[p.src.instr].loc, thf.blocks[m.src.block].instrs[m.src.instr].loc)) return false;
             p = m; p.flags |= 1;
@@ -1411,13 +1460,19 @@ struct Decoder {
         case OP_BLT: return OP_BLE;
         case OP_BLE: return OP_BLT;
         case OP_BLTU: return OP_BLEU;
-        default: return OP_BLTU;
+        case OP_BLEU: return OP_BLTU;
+        case OP_BEQG: return OP_BNEG;
+        case OP_BNEG: return OP_BEQG;
+        case OP_BLTG: return OP_BGEG;
+        case OP_BGEG: return OP_BLTG;
+        case OP_BLEG: return OP_BGTG;
+        default: return OP_BLEG;
         }
     }
     static void turn(MOp& t) {
         if (bc_fault() == BF_KeepSense) return;
         if (t.op == OP_BFC) { t.flags ^= 8; return; }
-        if (t.op != OP_BEQ && t.op != OP_BNE) std::swap(t.b, t.c);
+        if (t.op == OP_BLT || t.op == OP_BLE || t.op == OP_BLTU || t.op == OP_BLEU) std::swap(t.b, t.c);
         t.op = turned(t.op);
     }
     void closing(MBlock& B) {
@@ -1556,6 +1611,51 @@ struct Decoder {
             bc.src_map.push_back(m.src);
         }
     }
+    // The last compare of a block: with a word of the globals, and together with the step of the loop before it.
+    void closing_forms(MBlock& B) {
+        MOp& t = B.term.op;
+        if (B.ops.empty() || t.op < OP_BEQ || t.op > OP_BLE || t.b == t.c) return;
+        const MOp& l = B.ops.back();
+        if (l.op != OP_LDG || l.uses != 1 || (l.a != t.b && l.a != t.c)) return;
+        const bool left = l.a == t.b;
+        const int32_t other = left ? t.c : t.b;
+        t.op = t.op == OP_BEQ ? OP_BEQG : t.op == OP_BNE ? OP_BNEG : t.op == OP_BLT ? (left ? OP_BGTG : OP_BLTG) : (left ? OP_BGEG : OP_BLEG);
+        t.b = other;
+        t.c = l.c;
+        B.ops.pop_back();
+    }
+    bool closing_loop(MBlock& B) {
+        MOp& t = B.term.op;
+        const size_t n = B.ops.size();
+        if (n < 2 || (t.op != OP_BLT && t.op != OP_BLE && t.op != OP_BLTG)) return false;
+        const MOp &add = B.ops[n - 2], &bud = B.ops[n - 1];
+        if (bud.op != OP_BUDGET || add.op != OP_ADD || add.a != t.b || (add.b != t.b && add.c != t.b) || (t.op != OP_BLTG && t.c == t.b)) return false;
+        t.x = add.b == t.b ? add.c : add.b;
+        t.y = bud.b;
+        t.op = t.op == OP_BLT ? OP_FORLT : t.op == OP_BLE ? OP_FORLE : OP_FORLTG;
+        if (bc_fault() == BF_LoopLimit && t.op == OP_FORLT) t.op = OP_FORLE;
+        t.src = bud.src;
+        B.ops.resize(n - 2);
+        return true;
+    }
+    // The order of the blocks: each is followed by one it goes to, if there is one that has no place yet.
+    std::vector<uint32_t> order() const {
+        std::vector<uint32_t> o;
+        std::vector<uint8_t> placed(blk.size(), 0);
+        for (size_t s = 0; s < blk.size(); ++s) {
+            uint32_t b = uint32_t(s);
+            while (blk[b].live && !placed[b]) {
+                placed[b] = 1;
+                o.push_back(b);
+                const MTerm& t = blk[b].term;
+                if (t.k == MTerm::End) break;
+                if (t.k == MTerm::Jump) { b = t.t; continue; }
+                const bool pt = placed[t.t] != 0, pf = placed[t.f] != 0;
+                b = pt ? t.f : pf ? t.t : std::min(t.t, t.f);
+            }
+        }
+        return o;
+    }
     void layout() {
         for (MBlock& B : blk) {
             if (!B.live) continue;
@@ -1565,32 +1665,37 @@ struct Decoder {
         find_live();
         struct Fix { size_t pc; uint32_t block; };
         std::vector<Fix> fixes;
-        const size_t nb = blk.size();
-        bc.block_pc.assign(nb, kNoPc);
+        bc.block_pc.assign(blk.size(), kNoPc);
         auto jump = [&](const BcSrc& src_, uint32_t t, size_t start) {
             if (bc.code.size() > start && bc.code.back().op == OP_BUDGET) { bc.code.back().op = OP_BUDGET_JMP; fixes.push_back({bc.code.size() - 1, t}); return; }
             MOp j; j.op = OP_JMP; j.src = src_;
             emit(j);
             fixes.push_back({bc.code.size() - 1, t});
         };
-        for (size_t b = 0; b < nb; ++b) {
-            MBlock& B = blk[b];
-            if (!B.live) continue;
-            size_t next = b + 1;
-            while (next < nb && !blk[next].live) ++next;
+        const std::vector<uint32_t> o = order();
+        for (size_t n = 0; n < o.size(); ++n) {
+            MBlock& B = blk[o[n]];
+            const uint32_t next = n + 1 < o.size() ? o[n + 1] : kNoPc;
             const size_t start = bc.code.size();
-            bc.block_pc[b] = uint32_t(start);
-            for (const MOp& m : B.ops) emit(m);
+            bc.block_pc[o[n]] = uint32_t(start);
             MTerm& T = B.term;
+            bool loop = false;
+            if (T.k == MTerm::Branch) {
+                closing_forms(B);
+                // what follows is where the condition does not lead; if neither follows, the way back to the head of a loop is the shorter one
+                const uint32_t pt = bc.block_pc[T.t], pf = bc.block_pc[T.f];   // (kNoPc: further down)
+                if (T.t == next || (T.f != next && pf != kNoPc && (pt == kNoPc || pf > pt))) { turn(T.op); std::swap(T.t, T.f); }
+                loop = closing_loop(B);
+            }
+            for (const MOp& m : B.ops) emit(m);
             if (T.k == MTerm::End) { emit(T.op); continue; }
             if (T.k == MTerm::Jump) { if (T.t != next) jump(T.op.src, T.t, start); continue; }
-            if (T.t == next) { turn(T.op); std::swap(T.t, T.f); }
             emit(T.op);
-            fixes.push_back({bc.code.size() - 1, T.t});
-            if (T.f != next) jump(T.op.src, T.f, bc.code.size());
+            fixes.push_back({bc.code.size() - (loop ? 2 : 1), T.t});
+            if (T.f != next) { MOp at_end = T.op; at_end.src = BcSrc{o[n], kSrcTerm}; jump(at_end.src, T.f, bc.code.size()); }
         }
         for (const Fix& f : fixes) bc.code[f.pc].a = int32_t(bc.block_pc[f.block]);
-        for (BcArg& a : bc.args) if (is_const(a.loc)) a.loc = a.loc - kConst + int32_t(8 * n_regs);
+        for (BcArg& a : bc.args) if (!a.global && is_const(a.loc)) a.loc = a.loc - kConst + int32_t(8 * n_regs);
         for (BcSite& s : bc.sites) if (is_const(s.handle)) s.handle = s.handle - kConst + int32_t(8 * n_regs);
     }
 
@@ -1745,6 +1850,7 @@ inline std::string audit(const BcFunction& bc, const ThinFunction& thf) {
         if (i.op == OP_LIT && (!write_ok(i.a + 8) || !block_ok(i.b) || i.c < 0 || size_t(i.c) >= thf.blocks[size_t(i.b)].instrs.size())) return at(pc, "no such text");
         if (o.a == M_R && !read_ok(i.a)) return at(pc, "reads (a) outside");
         if (o.b == M_R && !read_ok(i.b)) return at(pc, "reads (b) outside");
+        if (o.b == M_U && !write_ok(i.b)) return at(pc, "writes (b) outside");
         if (o.c == M_R && !read_ok(i.c)) return at(pc, "reads (c) outside");
         if (o.a == M_F && !frame_slot_ok(int32_t(fs), i.a, i.op == OP_STF32 ? 4 : i.aux)) return at(pc, "writes frame bytes outside");
         if (o.b == M_F && !frame_slot_ok(int32_t(fs), i.b, i.op == OP_LDF32 ? 4 : 8)) return at(pc, "reads frame bytes outside");
@@ -1753,7 +1859,7 @@ inline std::string audit(const BcFunction& bc, const ThinFunction& thf) {
             if (i.b < 0 || size_t(i.b) >= bc.sites.size()) return at(pc, "no such call site");
             const BcSite& c = bc.sites[size_t(i.b)];
             if (size_t(c.first) + c.n > bc.args.size() || !read_ok(c.handle)) return at(pc, "a call site outside");
-            for (uint32_t k = 0; k < c.n; ++k) if (!read_ok(bc.args[c.first + k].loc)) return at(pc, "an argument outside");
+            for (uint32_t k = 0; k < c.n; ++k) if (bc.args[c.first + k].global ? bc.args[c.first + k].loc < 0 : !read_ok(bc.args[c.first + k].loc)) return at(pc, "an argument outside");
             if ((i.flags & 2) && !write_ok(i.a + 8)) return at(pc, "the second word of a result outside");
             if (((i.flags & 2) != 0) != (c.ret == BcRet::Pair)) return at(pc, "a pair and no pair");
         }

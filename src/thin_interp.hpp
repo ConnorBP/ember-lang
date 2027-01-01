@@ -181,6 +181,20 @@ using InterpCrossModuleTables = std::vector<const InterpDispatch*>;
 // name is in ctx.structs takes the struct convention / layout size; an
 // opaque handle (prim I64 + struct_name) is a plain one-word scalar.
 
+// A run is one entry from the host with everything that starts again below it. At the first use in a run the interpreter makes sure that a
+// function is still the one its tables were made for, and that a native is still bound as it was. A host that enters very often (a shader on the
+// processor: once for every pixel) holds one of these meanwhile: all entries of this thread while it lives count as one run, and the host promises
+// not to change a function or the table of the natives until it is gone. They may be nested.
+class InterpHold {
+public:
+    InterpHold();
+    ~InterpHold();
+    InterpHold(const InterpHold&) = delete;
+    InterpHold& operator=(const InterpHold&) = delete;
+private:
+    uint64_t before_;
+};
+
 // Call a script fn returning i64 (int/bool/fn-handle/string-handle). Returns
 // the i64 result, or 0 if a trap was caught at the top level (ctx->last_trap
 // is set). `args` is one int64_t word per param (slices = 2 words, structs =

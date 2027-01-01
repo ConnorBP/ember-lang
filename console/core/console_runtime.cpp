@@ -1290,6 +1290,7 @@ int runtime_tick(int buttons, const int axes[4]) {
     if (!R.mod) return 2;
     if (R.status == kTrapped) return 1;
     if (R.status == kIdle || R.mod->tick_slot < 0) return 2;
+    const InterpHold hold;   // the pixels of a shader and the cells of a far map enter the interpreter thousands of times a tick
     device_begin_tick(uint32_t(buttons), axes);
 #if defined(EMBER_CONSOLE_HAS_WASM)
     ++R.mod->ticks_run;

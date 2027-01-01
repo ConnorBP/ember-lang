@@ -344,10 +344,13 @@ struct LiteralArena {
     struct Buf { std::unique_ptr<uint8_t[]> p; size_t n = 0; };
     std::unordered_map<Key, Buf, KeyHash> bufs;  // node-based: a Buf never moves
     uint32_t depth = 0;                          // live interpreter invocations
+    uint64_t run = 0;                            // the number of this interpretation (InterpCtx::run)
 };
 // The arena of the outermost interpretation running on this thread (null
 // when none is running). run_top_level installs one if none is active.
 thread_local LiteralArena* t_lit_arena = nullptr;
+uint64_t next_run() { static std::atomic<uint64_t> last{0}; return last.fetch_add(1, std::memory_order_relaxed) + 1; }
+thread_local uint64_t t_held_run = 0;   // InterpHold: the number every run on this thread gets meanwhile
 thread_local Loc t_interp_trap_loc{0, 0};
 thread_local int t_interp_trap_nops = 0;
 thread_local int64_t t_interp_trap_ops[2] = {0, 0};
@@ -383,8 +386,9 @@ struct ThinFunction::InterpSide {
 namespace {
 constexpr VReg kInterpMaxVReg = VReg(1) << 22;   // the largest register number the interpreter makes tables for
 // What says that the tables still belong to the function: the counts, the frame, and for every block its size, its last instruction and its terminator
-// (one pass over the blocks, not over the instructions). It is compared once in every run (one entry from the host), not at every call: nothing
-// edits a function while it runs. An edit in place that keeps all of these calls invalidate_interp_side().
+// (one pass over the blocks, not over the instructions). It is compared once in every run, not at every call: nothing edits a function while it
+// runs (a run is one entry from the host, with everything that natives start again below it: a shader on the processor is one call a pixel). An
+// edit in place that keeps all of these calls invalidate_interp_side().
 size_t interp_side_fingerprint(const ThinFunction& f) {
     size_t n = f.blocks.size() + f.frame.gc_ptr_frame_offs.size();
     auto mix = [&](uint64_t v) { n = (n ^ size_t(v)) * size_t(0x100000001b3ull) + 0x9e3779b9u; };
@@ -1717,17 +1721,34 @@ static inline double load8f(const uint8_t* p) { double v; std::memcpy(&v, __buil
 static inline void store8(uint8_t* p, int64_t v) { std::memcpy(__builtin_assume_aligned(p, 8), &v, 8); }
 static inline void store8f(uint8_t* p, double v) { std::memcpy(__builtin_assume_aligned(p, 8), &v, 8); }
 
-static int64_t site_word(const uint8_t* fp, const interp_bc::BcArg& a) {
-    if (a.k != interp_bc::BcWord::F32) return load8(fp + a.loc);
+// Memory that is not one of the frame's own words: globals, list blocks, packed fields. It may lie at any address.
+// (The module for browsers without WebAssembly reads an unaligned word byte by byte, so there the common aligned case is tried first.)
+static inline int64_t load_any(const uint8_t* p) {
+#if EMBER_WASM2JS
+    if (__builtin_expect((uintptr_t(p) & 7) == 0, 1)) return load8(p);
+#endif
+    int64_t v; std::memcpy(&v, p, 8); return v;
+}
+static inline void store_any(uint8_t* p, int64_t v) {
+#if EMBER_WASM2JS
+    if (__builtin_expect((uintptr_t(p) & 7) == 0, 1)) { store8(p, v); return; }
+#endif
+    std::memcpy(p, &v, 8);
+}
+
+// A word of an argument (not an f32, which lies in a register as a double).
+static inline int64_t arg_word(const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg& a) { return load_any((a.global ? g : fp) + a.loc); }
+static int64_t site_word(const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg& a) {
+    if (a.k != interp_bc::BcWord::F32) return arg_word(fp, g, a);
     const float f = float(load8f(fp + a.loc));
     uint32_t bits; std::memcpy(&bits, &f, 4);
     return int64_t(uint64_t(bits));
 }
-static void site_words(const uint8_t* fp, const interp_bc::BcArg* a, size_t n, MarshaledCall& mc) {
+static void site_words(const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg* a, size_t n, MarshaledCall& mc) {
     static constexpr WordKind kind_of[] = {WordKind::Int, WordKind::F32, WordKind::F64, WordKind::SlicePtr, WordKind::SliceLen, WordKind::LamSlot, WordKind::LamEnv};
     mc.words.init(n + 1);
     mc.kinds.init(n + 1);
-    for (size_t i = 0; i < n; ++i) { mc.words.push_back(site_word(fp, a[i])); mc.kinds.push_back({kind_of[size_t(a[i].k)], a[i].t}); }
+    for (size_t i = 0; i < n; ++i) { mc.words.push_back(site_word(fp, g, a[i])); mc.kinds.push_back({kind_of[size_t(a[i].k)], a[i].t}); }
 }
 
 // The plan for a native call, or null when it has to go the long way (run_native, which also has the traps).
@@ -1774,21 +1795,21 @@ static const NativePlan* plan_native(InterpCtx& ic, const ThinInstr& in, const i
 }
 
 template <class R, size_t... I>
-static inline R call_words(void* fn, const uint8_t* fp, const interp_bc::BcArg* a, std::index_sequence<I...>) {
-    (void)fp; (void)a;
-    return reinterpret_cast<R (*)(decltype((void(I), int64_t()))...)>(fn)(load8(fp + a[I].loc)...);
+static inline R call_words(void* fn, const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg* a, std::index_sequence<I...>) {
+    (void)fp; (void)g; (void)a;
+    return reinterpret_cast<R (*)(decltype((void(I), int64_t()))...)>(fn)(arg_word(fp, g, a[I])...);
 }
-template <class R> static R call_ints(void* fn, const uint8_t* fp, const interp_bc::BcArg* a, size_t n) {
+template <class R> static R call_ints(void* fn, const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg* a, size_t n) {
     switch (n) {
-    case 0: return call_words<R>(fn, fp, a, std::make_index_sequence<0>{});
-    case 1: return call_words<R>(fn, fp, a, std::make_index_sequence<1>{});
-    case 2: return call_words<R>(fn, fp, a, std::make_index_sequence<2>{});
-    case 3: return call_words<R>(fn, fp, a, std::make_index_sequence<3>{});
-    case 4: return call_words<R>(fn, fp, a, std::make_index_sequence<4>{});
-    case 5: return call_words<R>(fn, fp, a, std::make_index_sequence<5>{});
-    case 6: return call_words<R>(fn, fp, a, std::make_index_sequence<6>{});
-    case 7: return call_words<R>(fn, fp, a, std::make_index_sequence<7>{});
-    default: return call_words<R>(fn, fp, a, std::make_index_sequence<8>{});
+    case 0: return call_words<R>(fn, fp, g, a, std::make_index_sequence<0>{});
+    case 1: return call_words<R>(fn, fp, g, a, std::make_index_sequence<1>{});
+    case 2: return call_words<R>(fn, fp, g, a, std::make_index_sequence<2>{});
+    case 3: return call_words<R>(fn, fp, g, a, std::make_index_sequence<3>{});
+    case 4: return call_words<R>(fn, fp, g, a, std::make_index_sequence<4>{});
+    case 5: return call_words<R>(fn, fp, g, a, std::make_index_sequence<5>{});
+    case 6: return call_words<R>(fn, fp, g, a, std::make_index_sequence<6>{});
+    case 7: return call_words<R>(fn, fp, g, a, std::make_index_sequence<7>{});
+    default: return call_words<R>(fn, fp, g, a, std::make_index_sequence<8>{});
     }
 }
 
@@ -1802,7 +1823,7 @@ static void site_result(uint8_t* fp, int32_t a, const interp_bc::BcSite& st, int
 }
 
 // CALLN: [fp + a] = the native's result.
-static void call_native_site(InterpCtx& ic, uint8_t* fp, int32_t a, int32_t site) {
+static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32_t a, int32_t site) {
     const interp_bc::BcSite& st = ic.bc->sites[size_t(site)];
     const interp_bc::BcArg* args = ic.bc->args.data() + st.first;
     SitePlan& sp = ic.side->plans[size_t(site)];
@@ -1812,8 +1833,8 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, int32_t a, int32_t site
     NativeCallResult r;
     if (__builtin_expect(pl != nullptr, 1)) {
         if (pl->way == NativePlan::Ints) {
-            if (pl->is_void) call_ints<void>(pl->fn, fp, args, st.n);
-            else r.i = call_ints<int64_t>(pl->fn, fp, args, st.n);
+            if (pl->is_void) call_ints<void>(pl->fn, fp, g, args, st.n);
+            else r.i = call_ints<int64_t>(pl->fn, fp, g, args, st.n);
         } else {
             ArenaScope scope;
             ArenaVec<NativeArgVal> av;
@@ -1821,9 +1842,9 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, int32_t a, int32_t site
             for (size_t i = 0; i < st.n; ++i) {
                 NativeArgVal v;
                 v.kind = pl->kinds[i];
-                if (v.kind == NArgK::D) v.d = load8f(fp + args[i].loc);
+                if (v.kind == NArgK::D) { const int64_t w = arg_word(fp, g, args[i]); std::memcpy(&v.d, &w, 8); }
                 else if (v.kind == NArgK::F) v.fl = float(load8f(fp + args[i].loc));
-                else v.i = load8(fp + args[i].loc);
+                else v.i = arg_word(fp, g, args[i]);
                 av.push_back(v);
             }
             r = call_native(pl->fn, *pl->sig, av.data(), av.size());
@@ -1832,7 +1853,7 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, int32_t a, int32_t site
     } else {
         ArenaScope scope;
         MarshaledCall mc;
-        site_words(fp, args, st.n, mc);
+        site_words(fp, g, args, st.n, mc);
         r = run_native(ic, ic.thf.blocks[st.src.block].instrs[st.src.instr], mc.words.data(), mc.words.size());
     }
     site_result(fp, a, st, r.i, r.f);
@@ -1877,7 +1898,7 @@ static const ScriptPlan* plan_script(InterpCtx& ic, const ThinInstr& in, const i
 }
 
 // CALLS: [fp + a] = the function's result. False: see run_callee.
-static bool call_script_site(InterpCtx& ic, uint8_t* fp, int32_t a, int32_t site, uint32_t& catch_target) {
+static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32_t a, int32_t site, uint32_t& catch_target) {
     const interp_bc::BcSite& st = ic.bc->sites[size_t(site)];
     const interp_bc::BcArg* args = ic.bc->args.data() + st.first;
     SitePlan& sp = ic.side->plans[size_t(site)];
@@ -1895,13 +1916,13 @@ static bool call_script_site(InterpCtx& ic, uint8_t* fp, int32_t a, int32_t site
         const ScriptPlan::Move* m = pl->moves.data();
         for (uint32_t i = 0; i < st.n; ++i) {
             if (__builtin_expect(m[i].f32, 0)) { const float f = float(load8f(fp + args[i].loc)); std::memcpy(to + m[i].off, &f, 4); }
-            else store8(to + m[i].off, load8(fp + args[i].loc));
+            else store8(to + m[i].off, arg_word(fp, g, args[i]));
         }
         if (!run_callee(ic, callee_ic, cr, catch_target)) return false;
     } else {
         ArenaScope scope;
         MarshaledCall mc;
-        site_words(fp, args, st.n, mc);
+        site_words(fp, g, args, st.n, mc);
         if (!run_script(ic, in, mc, false, handle, st.caller_lambda, cr, catch_target)) return false;
     }
     if (st.ret == interp_bc::BcRet::Pair) { store8(fp + a, cr.slice_ptr); store8(fp + a + 8, cr.slice_len); }
@@ -2942,20 +2963,6 @@ static inline int64_t exec_int_divmod(int64_t a, int64_t b, uint8_t flags,
 #endif
 #endif
 
-// Memory that is not one of the frame's own words: globals, list blocks, packed fields. It may lie at any address.
-// (The module for browsers without WebAssembly reads an unaligned word byte by byte, so there the common aligned case is tried first.)
-static inline int64_t load_any(const uint8_t* p) {
-#if EMBER_WASM2JS
-    if (__builtin_expect((uintptr_t(p) & 7) == 0, 1)) return load8(p);
-#endif
-    int64_t v; std::memcpy(&v, p, 8); return v;
-}
-static inline void store_any(uint8_t* p, int64_t v) {
-#if EMBER_WASM2JS
-    if (__builtin_expect((uintptr_t(p) & 7) == 0, 1)) { store8(p, v); return; }
-#endif
-    std::memcpy(p, &v, 8);
-}
 static inline int64_t load_part(const uint8_t* p, uint16_t w, uint8_t nk) {
     uint64_t u;
     switch (w) {
@@ -3156,6 +3163,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         // ── whole numbers ──
         // Two's-complement wrap (mirrors the JIT's add/sub/mul); computed unsigned so i64 overflow is not C++ UB.
         BC_CASE(OP_ADD) { A_I(int64_t(B_U + C_U)); BC_NEXT(); }
+        BC_CASE(OP_MADD) { A_I(int64_t(B_U * C_U + uint64_t(load8(fp + pc->a)))); ++pc; BC_NEXT(); }
         BC_CASE(OP_SUB) { A_I(int64_t(B_U - C_U)); BC_NEXT(); }
         BC_CASE(OP_MUL) { A_I(int64_t(B_U * C_U)); BC_NEXT(); }
         BC_CASE(OP_AND) { A_I(B_I & C_I); BC_NEXT(); }
@@ -3218,13 +3226,13 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         // ── calls ──
         BC_CASE(OP_CALLN) {
             if (ins.flags & 1) depth_check(ectx, check_depth);
-            call_native_site(ic, fp, ins.a, ins.b);
+            call_native_site(ic, fp, g, ins.a, ins.b);
             BC_NEXT();
         }
         BC_CASE(OP_CALLS) {
             if (ins.flags & 1) depth_check(ectx, check_depth);
             uint32_t catch_target = 0;
-            if (__builtin_expect(!call_script_site(ic, fp, ins.a, ins.b, catch_target), 0)) {
+            if (__builtin_expect(!call_script_site(ic, fp, g, ins.a, ins.b, catch_target), 0)) {
                 if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
                     EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
                         "interpret_thin: catch target out of range");
@@ -3243,6 +3251,10 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
             ++pc;
             BC_NEXT();
         }
+        #define PART_AT(address) load_part(reinterpret_cast<const uint8_t*>(intptr_t(address)), uint16_t(1u << (ins.flags >> 4)), ins.flags & 7)
+        BC_CASE(OP_ELGW) { CHECKED_INDEX(); A_I(PART_AT(SUM(ic.ctx.globals_base, ins.c, idx))); ++pc; BC_NEXT(); }
+        BC_CASE(OP_ELRW) { CHECKED_INDEX(); A_I(PART_AT(SUM(C_I, pc->b, idx))); ++pc; BC_NEXT(); }
+        #undef PART_AT
         BC_CASE(OP_ELGA) { CHECKED_INDEX(); A_I(SUM(ic.ctx.globals_base, ins.c, idx)); ++pc; BC_NEXT(); }
         BC_CASE(OP_ELR) {
             CHECKED_INDEX();
@@ -3271,6 +3283,29 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         BC_CASE(OP_BLE)  BRANCH(B_I <= C_I)
         BC_CASE(OP_BLTU) BRANCH(B_U < C_U)
         BC_CASE(OP_BLEU) BRANCH(B_U <= C_U)
+        #define G_I load_any(g + ins.c)
+        BC_CASE(OP_BEQG) BRANCH(B_I == G_I)
+        BC_CASE(OP_BNEG) BRANCH(B_I != G_I)
+        BC_CASE(OP_BLTG) BRANCH(B_I < G_I)
+        BC_CASE(OP_BLEG) BRANCH(B_I <= G_I)
+        BC_CASE(OP_BGTG) BRANCH(B_I > G_I)
+        BC_CASE(OP_BGEG) BRANCH(B_I >= G_I)
+        // the end of a loop: the step, the budget check, the compare with the limit
+        #define LOOP_END(cond) { \
+            const int64_t v = int64_t(B_U + uint64_t(load8(fp + pc->a))); \
+            store8(fp + ins.b, v); \
+            if (check_budget) { \
+                const int64_t rem = ectx->budget_remaining; \
+                if (__builtin_expect(rem <= pc->b, 0)) trap_budget(); \
+                ectx->budget_remaining = rem - pc->b; \
+            } \
+            pc = (cond) ? code + ins.a : pc + 1; \
+            BC_NEXT(); }
+        BC_CASE(OP_FORLT)  LOOP_END(v < C_I)
+        BC_CASE(OP_FORLE)  LOOP_END(v <= C_I)
+        BC_CASE(OP_FORLTG) LOOP_END(v < G_I)
+        #undef LOOP_END
+        #undef G_I
         BC_CASE(OP_BFC)  BRANCH(eval_flt_cmp(B_F, C_F, ins.flags & 7) != ((ins.flags & 8) != 0))
         BC_CASE(OP_RET_VOID) {
             result.kind = InterpResult::K::Void;
@@ -3329,6 +3364,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 } // anon namespace
 
 // ─── the public entry points ───
+InterpHold::InterpHold() : before_(t_held_run) { if (t_held_run == 0) t_held_run = next_run(); }
+InterpHold::~InterpHold() { t_held_run = before_; }
 
 namespace {
 // Record a trap on the context (the top-level entry points' trap report).
@@ -3393,7 +3430,7 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
     struct ArenaScope {
         bool owner;
         explicit ArenaScope(LiteralArena* a) : owner(t_lit_arena == nullptr) {
-            if (owner) t_lit_arena = a;
+            if (owner) { t_lit_arena = a; a->run = t_held_run != 0 ? t_held_run : next_run(); }
         }
         ~ArenaScope() { if (owner) t_lit_arena = nullptr; }
     } arena_scope(&own_arena);
@@ -3401,9 +3438,8 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
     // quota (no ectx: keep whatever the host already declared).
     StoreContextScope store_scope(ectx ? ectx : tls_store_context);
     try {
-        static std::atomic<uint64_t> last_run{0};
         InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
-                     struct_ret_dest, last_run.fetch_add(1, std::memory_order_relaxed) + 1, t_interp_arena);
+                     struct_ret_dest, t_lit_arena->run, t_interp_arena);
         place_params(ic, args, nargs);
         out = interpret_thin_impl(ic);
         t_interp_trap_loc = Loc{0, 0};
