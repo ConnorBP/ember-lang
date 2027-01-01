@@ -142,21 +142,22 @@ const EPART = window.EPART, PAGE = window.EPAGE;
     }
     ok(bad === 0, 'with the seam 3 blocks behind the eye the chip draws the processor\'s picture in 4 directions (' + bad + ' differ)');
     let caught = 0;
-    edit = ['ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc', 'ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc'];
+    // (the text as the chip gets it: console/core/shader_text.cpp leaves no spaces)
+    edit = ['ivec2 pp=p+ivec2(u_ve[0],u_ve[1])&255;uvec4 m1=texelFetch(u_vh,pp.yx,0);float hc', 'ivec2 pp=p+ivec2(u_ve[0],u_ve[1])&ivec2(255,1023);uvec4 m1=texelFetch(u_vh,pp.yx,0);float hc'];
     for (const yaw of [0, 3072]) {
       const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
       const g = gpuPic(p); edit = null; const c = cpuPic(p);
-      edit = ['ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc', 'ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc'];
+      edit = ['ivec2 pp=p+ivec2(u_ve[0],u_ve[1])&255;uvec4 m1=texelFetch(u_vh,pp.yx,0);float hc', 'ivec2 pp=p+ivec2(u_ve[0],u_ve[1])&ivec2(255,1023);uvec4 m1=texelFetch(u_vh,pp.yx,0);float hc'];
       const df = cmp(g, c);
       say('  control yaw ' + yaw + ': ' + df.n + ' px differ, edited text used: ' + !!pipeEdit.used);
       if (!df.ok) caught++;
     }
-    edit = ['e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)', 'e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))'];   // the light's and corner shade's cells
+    edit = ['e_vox_tx(x+u_ve[0]&255,z+u_ve[1]&255)', 'e_vox_tx(x+u_ve[0]&255,z+u_ve[1])'];   // the light's and corner shade's cells
     let lcaught = 0;
     for (const yaw of [0, 1024]) {
       const p = pose({ yaw: yaw, dx: 768, dz: 512, px: 3, pz: 3 });
       const g = gpuPic(p); edit = null; const c = cpuPic(p);
-      edit = ['e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)', 'e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))'];
+      edit = ['e_vox_tx(x+u_ve[0]&255,z+u_ve[1]&255)', 'e_vox_tx(x+u_ve[0]&255,z+u_ve[1])'];
       if (!cmp(g, c).ok) lcaught++;
     }
     ok(lcaught >= 1, 'control: with the wrap of the light\'s cells left out of the chip\'s text the seam is seen to be wrong (' + lcaught + ' of 2)');

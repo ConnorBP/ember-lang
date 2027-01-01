@@ -3548,7 +3548,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_runtime.cpp
         console/core/console_shader.cpp
         console/core/shader_glsl.cpp
-        console/core/shader_prep.cpp)
+        console/core/shader_prep.cpp
+        console/core/shader_text.cpp)
     # Console JIT (docs/planning/plan_CONSOLE_JIT.md 4.4): the interpreter and the emitters must agree bit for bit on
     # floats. Neither emitter contains a fused multiply-add, and GCC's GNU-mode default (-ffp-contract=fast) could
     # fuse a*b+c inside the console core or the interpreter on AArch64, so contraction is off for both.
@@ -4048,6 +4049,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(shader_pins_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
             add_test(NAME shader_pins COMMAND shader_pins_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(shader_pins PROPERTIES TIMEOUT 300)
+            # the short text of a shader (shader_text.cpp) is the same program: trees compared by a parser of the test's own
+            add_executable(shader_text_test console/tests/shader_text_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(shader_text_test PRIVATE ember_console_core ember_console_carts)
+            target_include_directories(shader_text_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
+            add_test(NAME shader_text COMMAND shader_text_test --repo ${CMAKE_CURRENT_SOURCE_DIR})
+            set_tests_properties(shader_text PROPERTIES TIMEOUT 300)
             # the endless block world: wide places, the moving window, @land; every rule with a control that must fail (block worlds plan steps 4 to 6)
             add_executable(vox_endless_test console/tests/vox_endless_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(vox_endless_test PRIVATE ember_console_core ember_console_carts)

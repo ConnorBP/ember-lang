@@ -1,6 +1,7 @@
 // shader_pins_test --repo ROOT [--update]: the generated GLSL of every shader in the repository's carts and examples is pinned
-// (plan_GPU_SHADERS 10, rule 1): the text may only change with a measurement that shows the new text faster. The block world's
-// shader sits at a register limit of the Mali-G31, so even a renamed temporary counts.
+// (plan_GPU_SHADERS 10, rule 1): the text may only change with a measurement that shows the new text faster, or with the proof that a driver gets the same
+// program (10.15: tools/gpu_proof/same_program.cjs over two folders written with --out). The block world's shader sits at a register limit of the Mali-G31,
+// so even one more number that is alive at once counts.
 // console/tests/shader_pins.txt lines: "<file> <k> <length> <fnv1a64 hex>" or "<file> refused". --update writes the file.
 // Prints "shader_pins_test: PASS" on success.
 #include <dirent.h>
@@ -107,6 +108,14 @@ int main(int argc, char** argv) {
       }
       if (ec_shader_info(k, 5) > max_size) { max_size = ec_shader_info(k, 5); max_name = f; }
       max_cost = std::max(max_cost, ec_shader_info(k, 4));
+    }
+  }
+  if (!out_dir.empty()) {   // and the console's own passes of vox_see (not pinned: the console's text, no cart changes it)
+    auto put = [&](const std::string& n, const char* t) { std::ofstream(out_dir + "/" + n + ".glsl", std::ios::binary) << t; };
+    put("pass_see_0", ec_see_glsl()); put("pass_see_1", ec_see_glsl_endless()); put("pass_see_2", ec_see_glsl_far());
+    for (int kind = 0; kind < 3; ++kind) {
+      const std::string n = "_" + std::to_string(kind);
+      put("pass_aim" + n, ec_aim_glsl(kind)); put("pass_aimed" + n, ec_see_glsl_aimed(kind)); put("pass_boxes" + n, ec_see_glsl_boxes(kind)); put("pass_clear" + n, ec_see_glsl_clear(kind));
     }
   }
   const std::string pinfile = repo + "/console/tests/shader_pins.txt";

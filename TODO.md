@@ -2092,3 +2092,10 @@ Why, decisions and numbers: `docs/planning/plan_EMBER_WINDOW.md`, section 15; ho
 - [ ] The first user's game: its numbers as params, and the server's tickets with them. Until then every check there reads another source.
 - [x] A second pair of eyes on all of it (section 15.3 of the plan): no run leaves anything for the next; six faults, five of them where the memory ends, all repaired with a test and a control. The worst was older than params: with nearly no memory, a picture that traps changed the run.
 - [ ] `src/`: the destructor of an expression asks for memory and may not fail (`ast_detail::teardown`, `src/ast.hpp`), so that reading a source with no memory left can end an instance; `ListStore::ensure` loses a block when there is no memory for the note about the old one. A line or two each, but an input of the console's web modules.
+
+## Room in the shader texts (2027-01-01, `feat/ll-shader-room`)
+Table, proof and what was decided against: `docs/planning/plan_GPU_SHADERS.md`, 10.15.
+- [x] Cairnlight's two long programs stood at 64,170 and 65,036 of 65,536 bytes: 38,054 and 38,500 now, for every cart by the writer (`console/core/shader_text.cpp`): functions nobody reaches, spaces, brackets and digits that change nothing. The same program to a driver (`tools/gpu_proof/same_program.cjs`, 112 of 112), the same pictures (138 of Cairnlight, 0 pixels).
+- [ ] On the handheld: the first start with no saved programs, later starts, and the ride, old and new in turn. One first start after the update builds every program again, since the texts are others.
+- [ ] The first start still builds shaders for seconds there: the same program costs the chip's compiler the same. Shorter means a smaller program: what `land` needs only in rare views in a program of its own.
+- [ ] Names of our own are 11,000 of the 38,500 bytes: short ones would give about 7,500 more. The next reserve, if 27,000 free bytes are used up one day.

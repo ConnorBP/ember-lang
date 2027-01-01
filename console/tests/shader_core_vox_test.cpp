@@ -676,10 +676,10 @@ fn tick() { shade(f); }
   const std::string g = glsl_of(0);
   ok(g.find("e_K_HALF") == std::string::npos && g.find("e_K_NEG") == std::string::npos && g.find("e_K_INT") == std::string::npos && g.find("e_K_N") == std::string::npos,
      "a const with a number is not a uniform in the GLSL");
-  ok(g.find("0.5") != std::string::npos && g.find("(-2.25)") != std::string::npos && g.find("3.0") != std::string::npos && g.find("(-4)") != std::string::npos, "a const is its number in the text");
+  ok(g.find("0.5") != std::string::npos && g.find("-2.25") != std::string::npos && g.find("3.0") != std::string::npos && g.find("-4") != std::string::npos, "a const is its number in the text");
   ok(g.find("e_g_live") != std::string::npos, "a global that changes stays a uniform");
   ok(uniform_count(0) == 1, "one uniform is left for the one global (got " + std::to_string(uniform_count(0)) + ")");
-  ok(g.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "the dither has no loop in the prelude");
+  ok(g.find("for(int i=2;i>=0;i--)v=v*4") == std::string::npos, "the dither has no loop in the prelude");
   // the dither's number: the closed form is the console's loop, for every pixel position and a few outside the screen
   long bad = 0;
   for (int y = -40; y < 300; ++y) for (int x = -40; x < 400; ++x) {
@@ -701,7 +701,7 @@ fn tick() { shade(f); }
       ok(load_src(cart), "Cairnlight loads");
       for (int k = 0; k < ec_shader_count(); ++k) {
         const std::string gl = glsl_of(k);
-        ok(gl.find("for (int i = 2; i >= 0; i--) v = v * 4") == std::string::npos, "Cairnlight: no dither loop");
+        ok(gl.find("for(int i=2;i>=0;i--)v=v*4") == std::string::npos, "Cairnlight: no dither loop");
         std::printf("  Cairnlight shader %d: %d uniforms, %zu bytes of GLSL\n", k, uniform_count(k), gl.size());
       }
     }

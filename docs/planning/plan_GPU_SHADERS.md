@@ -1412,3 +1412,56 @@ As 10.5 with these decisions: one 32-bit cell per grid (`i64` wrapped to 32 bits
 - Kern: the row work of a sweep (the columns gathered by planes, the step of a line class through a row, the packing of the words) is in `console/kern/kern.hpp` (plain twin, NEON on AArch64), whole numbers of 16 bits only; `kern_test` proves both against the passes as first written (57,768 checks under QEMU), and `vox_sun_test` hashes the whole map of four lights, the same bytes on x64 and on AArch64 with NEON.
 - Handheld (ANS13, Cairnlight carts of the bench, the sun map in a scratch copy of the cart, the cart in the repository unchanged): the sweep of the 256 x 256 island took 5.7 to 5.9 ms with the plain loops and 3.1 ms with the kern rows (2.9 to 3.3 over three carts and two runs); a land change spreads it over 8 ticks (about 0.4 ms a tick), the first map over 2. The frames a second are the cart's own: 60.0 mean at views 40, 80 and 112, with and without the sun map; the same two short dips (44 to 49 in the second the world is loaded and in the one after the tour's first leg) are in the carts without the map and in the 24 December reference tour alike, so "no second under 59 after loading" is not met by either.
 - Proof: see the guide, 5i. Not proven: a world wider than the window of an endless world; the sweep is 3.1 ms, not under 3; the pictures of the join (the real game's look) belong to the builder of the textures and shading.
+
+### 10.15 The short text (2027-01-01, `feat/ll-shader-room`)
+
+Cairnlight's two long programs stood at 64,170 and 65,036 of 65,536 bytes, with belts, cooling slag, rings on the water and drifting rivers still to come. Room was made in the writer, for every cart.
+
+**What the two texts were made of** (bytes; the parts add up):
+
+| | `land`, bounded world | `land`, endless world |
+|---|---|---|
+| the text as the writer wrote it | 64,170 | 65,036 |
+| functions nobody calls (the walk, `vox_clear`, `paint`: a cart with `vox_see` needs none of them) | 9,116 | 9,357 |
+| indentation and spaces that separate nothing | 11,877 | 12,026 |
+| brackets that change nothing | 2,950 | 2,980 |
+| digits past what the f32 needs (`0.600000024` is `0.6`) | 2,173 | 2,173 |
+| **what the driver gets now** | **38,054** | **38,500** |
+| free of 65,536 | 27,482 | 27,036 |
+| of that text: the cart's `land` / its other functions / the console's helpers / declarations and `main` | 9,879 / 16,432 / 7,453 / 4,294 | 9,879 / 16,895 / 7,490 / 4,239 |
+| still in it: the letters of our own names | 11,423 | 11,480 |
+
+Repeated text was not the trouble: a helper stands in the text once however often it is called.
+
+**What was built.** `console/core/shader_text.cpp`, the last step of every text, one pass over its tokens without recursion (0.5 ms for 64 KB at the desk):
+1. Functions that `main` does not reach go, with the macros, globals and structs only they name. Names count, not overloads, so a function may stay that could go, never the other way. Uniforms stay, used or not.
+2. Spaces, line ends and brackets go where the tree stays the same: `(a * b) + c` and `(a - b) - c` lose theirs, `a - (b - c)` and `a + (b + c)` keep them (the order of a sum of floats is part of the picture).
+3. `fmt_float` writes the fewest digits that read back as the same f32, by way of an f64 or not.
+4. The console's own passes of `vox_see` get step 1 only (20 to 35 KB, now 9 to 21): they are near no limit, and tests edit their text.
+
+`main`, `e_pget` and the declarations of uniforms and outputs stay letter for letter: `ShaderGl::add_program`, `fused_reads_planes` and `shader.js` look for pieces of them. `EMBER_GLSL_TEXT=long` in the environment of a native build gives the text of before, byte for byte (the old pins pass); `reached` does step 1 only. `EMBER_GLSL_LINES` means `long`.
+
+**Decided against.**
+- *Short names* would give about 7,500 bytes more. There is room without them, a driver's log stays readable, and the proof below works because the names are the same. It is the next reserve.
+- *A higher limit.* The 65,536 is ours: neither WebGL2 nor GLES names a length, and the saved programs and the web module's strings have none either. It bounds how long a stranger's cart can keep a driver busy; with the short text a cart already gets about 1.7 times the program into it. `kShaderSizeLimit` (20,000 steps) is untouched and is the limit that guards the time.
+- *`.5` and `1.`* instead of `0.5` and `1.0`: about 750 bytes, not needed.
+
+**The pins of 97 shaders were renewed.** Rule 1 asks for a measurement that the new text is faster; this is a stronger one, that it is the same program:
+- **The driver gets the same text.** A browser's front end (ANGLE) parses a shader and writes its tree out again for the driver below. For all 97 pinned shaders and the console's 15 passes that output is equal, letter for letter, from the long and from the short text, on its GL and on its Vulkan side: `node tools/gpu_proof/same_program.cjs OLD_DIR NEW_DIR`. Control: one pair of brackets less in `land` is found.
+- **The trees are equal by a second parser** (`shader_text_test`, in CI): every shader of the repository, and 20,000 random functions. Control: one more pair of brackets taken out of the short text is another tree in 13,708 of 13,708 cases.
+- **The pictures are equal.** Cairnlight at 23 places (meadow, lookout, lake, night with lamps, cave, reeds, under water by day, dusk and night, the far land, its lamps and its shade, lamps that move, a village by day and night, glass and ice by day and night) at three view distances, by the chip (Mesa) and by the processor: 138 pictures, 0 of 3,179,520 pixels differ in colour or light. `SEQ=cairn CL_VIEW_OUT=DIR shader_gl_test --repo .`, once with `EMBER_GLSL_TEXT=long`.
+
+**Building time.** Chromium on SwiftShader, medians of six fresh browsers: front end 22 to 19 ms and 20 to 18 ms for the two long programs; the rest (link and a first picture, about 330 ms each) is the same, as it must be: it is the same program. On the handheld the front end is a small part, too: leaving out the uncalled functions was measured there once at 0.05 to 0.2 s of the about 6 s a first start builds. Shorter than that only a smaller program gets. Not measured on the handheld yet. Loading the cart takes what it took: the new step costs 1.4 ms at the desk for Cairnlight's four texts, and in 15 loads each on one core no difference is seen (65.3 ms both times for the part of the load that holds the writer).
+
+| Bytes | before | now |
+|---|---|---|
+| Cairnlight `land` / `sea`, bounded | 64,170 / 36,582 | 38,054 / 19,544 |
+| Cairnlight `land` / `sea`, endless | 65,036 / 37,474 | 38,500 / 20,016 |
+| Romi's Castle, two shaders | 10,684 / 9,874 | 3,688 / 3,213 |
+| Lantern Cross | 13,365 | 5,450 |
+| Drift Rock | 5,578 | 3,952 |
+| Room 404 | 5,003 | 3,782 |
+| Wyrm Grid | 3,968 | 3,012 |
+| Kiln Stack | 3,804 | 3,189 |
+| Prism Break | 3,042 | 2,332 |
+| `examples/voxel`, `examples/shaders/lagoon` | 13,328, 14,094 | 10,465, 8,113 |

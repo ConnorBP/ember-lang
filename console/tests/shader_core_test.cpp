@@ -449,8 +449,8 @@ int main(int argc, char** argv) {
     else ok(false, "32-bit wrap: u64/u32 shift cart loads");
     if (row("let mut q: u64 = 100; let mut r: u64 = 100; let d: u64 = (x as u64) + 1; q /= d; r %= d; return ((q ^ r) & (15 as u64)) as i64;", &got)) {
       const std::string glsl(ec_shader_glsl(0), size_t(ec_shader_glsl_len(0)));
-      ok(glsl.find("uint e_udiv(uint a, uint b)") != std::string::npos &&
-         glsl.find("uint e_umod(uint a, uint b)") != std::string::npos &&
+      ok(glsl.find("uint e_udiv(uint a,uint b)") != std::string::npos &&
+         glsl.find("uint e_umod(uint a,uint b)") != std::string::npos &&
          glsl.find("e_udiv(e_q,") != std::string::npos &&
          glsl.find("e_umod(e_r,") != std::string::npos,
          "unsigned compound /= and %= emit e_udiv/e_umod");
@@ -784,10 +784,10 @@ int main(int argc, char** argv) {
     }
     ok(load(src) >= 0, "turn counter: a 120-turn walk of 36,000 steps loads (got: " + diag().substr(0, 200) + ")");
     const std::string glsl = ec_shader_count() > 0 ? ec_shader_glsl(0) : "";
-    const size_t at = glsl.find("e_left -= ");
+    const size_t at = glsl.find("e_left-=");
     ok(at != std::string::npos, "turn counter: the GLSL takes each turn off e_left");
     ok(ec_shader_info(0, 8) == 1, "turn counter: ec_shader_info says the loops are counted");
-    const int per_turn = at == std::string::npos ? 1 : std::atoi(glsl.c_str() + at + 10);
+    const int per_turn = at == std::string::npos ? 1 : std::atoi(glsl.c_str() + at + 8);
     ok(per_turn > 270 && per_turn < 400, "turn counter: a turn costs about 300 steps (" + std::to_string(per_turn) + ")");
     ok(ec_shader_info(0, 4) >= 32000 && ec_shader_info(0, 4) < 32200, "turn counter: the cost is the work outside the loops plus the budget the loops may take, not less (" + std::to_string(ec_shader_info(0, 4)) + ")");
     const uint32_t jit = run_ticks(src, 1, 1), interp = run_ticks(src, 1, 0);

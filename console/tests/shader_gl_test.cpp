@@ -33,6 +33,7 @@ namespace vox = ember::console::vox;
 #include "display_core.hpp"
 #include "display_gl.hpp"
 #include "shader_gl.hpp"
+#include "shader_text.hpp"
 
 using namespace ember::display;
 
@@ -139,6 +140,11 @@ bool g_no_clear = std::getenv("NOCLEAR") != nullptr;   // for development: the p
 bool g_no_boxes = std::getenv("NOBOXES") != nullptr;   // for development: the second pass of vox_see left out
 int g_vox_budget = 1 << 30;   // bytes of world a frame may upload
 std::pair<std::string, std::string> g_glsl_edit;   // tests only: the first text of the generated GLSL is replaced by the second (a control that leaves a wrap out)
+void edit_glsl(std::pair<std::string, std::string> e) {   // (the edits are written against the long text)
+  static const ember::console::GlslText usual = ember::console::glsl_text_kind();
+  g_glsl_edit = std::move(e);
+  ember::console::glsl_text_kind() = g_glsl_edit.first.empty() ? usual : ember::console::GlslText::Long;
+}
 int g_last_vend4 = -1;       // the ready cells of the first call of an endless world in the last draw_gpu (after the plan cut it to the chip's copy)
 int g_fuse_mode = 0;          // 0 as the host draws today; 1 drawn unfused (u_fuse 0), window from the display; 2 fused when the frame allows
 
@@ -1702,7 +1708,7 @@ void glass_tests(ShaderGl& sg, const std::string& repo, const std::string& outdi
 // Cairnlight at its three view distances (64, 128 and 160 blocks), the chip against the processor, at places that are hard for a walk: the open meadow, a lookout over the
 // whole island, a lake at dusk, a night with 48 lamps, a cave, a field of dense reeds, under water (looking out, up, at a slope, down at the bed, under a raft, at dusk and at night: the program `sea`), the far teeth. The cart is the bundled one with a small driver that starts the
 // world by itself and stands the player at a place (the way tools/make_cairnlight_bench_carts.cjs does), drawn by the shaders on the processor (gl_force) and by the chip.
-struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; bool mlamps = false; bool flamps = false; bool fshade = false; bool flat_far = false; };
+struct ClScene { const char* name; int world; double x, z; double y; double dy; double yaw, pitch; int time; bool lamps; bool reeds; bool raft = false; bool mlamps = false; bool flamps = false; bool fshade = false; bool flat_far = false; bool village = false; bool glass = false; };
 void cairnlight_views_test(ShaderGl& sg) {
   std::string src;
   for (int i = 0; i < ec_catalog_count(); ++i)
@@ -1728,6 +1734,10 @@ void cairnlight_views_test(ShaderGl& sg) {
     {"far_shade_west", 3, 60.5, 68.5, -1, 30, 270, -20, 24000, false, false, false, false, false, true},
     {"moving_lamps", 3, 60.5, 68.5, -1, 0, 0, 4, 31000, false, false, false, true},   // eight lamps that move (lamp_moving), at night
     {"moving_lamps_dusk", 3, 75.5, 76.5, -1, 0, 75, -3, 26500, false, false, false, true},
+    {"village_day", 3, 60.5, 68.5, -1, 0, 0, -20, 9000, false, false, false, false, false, false, false, true},   // the village of the first march from its north side
+    {"village_night", 3, 60.5, 68.5, -1, 0, 0, -20, 31000, false, false, false, false, false, false, false, true},
+    {"glass_day", 1, 60.5, 68.5, -1, 0, 0, 2, 9000, false, false, false, false, false, false, false, false, true},   // a ring of panes and ice three blocks round the eye, lamps behind it
+    {"glass_night", 3, 60.5, 68.5, -1, 0, 20, 2, 31000, false, false, false, false, false, false, false, false, true},
   };
   const char* only = std::getenv("CL_VIEW_ONLY");
   const int views[3] = {64, 128, 160};
@@ -1741,25 +1751,30 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (at != std::string::npos) t[at + gw.size()] = char('0' + sc.world);
     if (sc.flat_far) t = repl(t, "seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h);", "seen = h.land == 1 ? 1.0 : vox_sunlit(h);", &f1);   // (the control: far land is always in the sun)
     *good = f1 && f2 && f3 && at != std::string::npos;
-    std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\n";
+    std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\nglobal bv_x: i64 = 0;\nglobal bv_y: i64 = 0;\nglobal bv_z: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.raft) d += "fn bv_raft() {\n let y: i64 = top_cell(92, 78, 46) + 1;\n for (let mut x: i64 = 84; x < 101; x += 1) { for (let mut z: i64 = 70; z < 87; z += 1) { vox_set(x, y, z, 9); } }\n}\n";
     if (sc.flamps) d += "fn bv_fl() {\n for (let mut k: i64 = 0; k < 96; k += 1) {\n  let a: i64 = (k * 4096) / 96;\n  let r: i64 = 30 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 68 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";
     if (sc.fshade) d += "fn bv_fsh() {\n for (let mut z: i64 = 30; z < 110; z += 1) {\n  for (let mut s: i64 = 0; s < 2; s += 1) {\n   let x: i64 = s == 0 ? 30 : 90;\n   let t: i64 = top_cell(x, z, 63) + 1;\n   for (let mut y: i64 = t; y < t + 10 && y < 62; y += 1) { vox_set(x, y, z, B_SLATE); }\n  }\n }\n}\n";
     if (sc.mlamps) d += "fn bv_ml() {\n for (let mut k: i64 = 0; k < 8; k += 1) {\n  let a: i64 = k * 512 + bv_t * 6;\n  let r: i64 = (3 + k % 2) * 256;\n  lamp_moving(g_px + (isin(a) * r) / 16384, g_py + 128 + k * 40, g_pz + (icos(a) * r) / 16384, 9, 8 + k);\n }\n}\n";
+    if (sc.glass) d += "fn bv_glass() {\n let y: i64 = top_cell(60, 68, 46) + 1;\n for (let mut a: i64 = 0 - 3; a <= 3; a += 1) { for (let mut h: i64 = 0; h < 4; h += 1) {\n  let b: i64 = (a & 1) == 0 ? B_GLASS : B_ICE;\n  vox_set(60 + a, y + h, 65, b); vox_set(60 + a, y + h, 71, b); vox_set(57, y + h, 68 + a, b); vox_set(63, y + h, 68 + a, b);\n } }\n vox_set(58, y, 62, B_LAMP); vox_set(62, y + 1, 74, B_LAMP);\n}\n";
     if (sc.reeds) d += "fn bv_plants(c: i64) {\n let x: i64 = 46 + c;\n for (let mut z: i64 = 56; z < 86; z += 1) {\n  let h: i64 = ((x * 73 + z * 151 + (x ^ z) * 31 + x * z) & 1023) % 100;\n  let y: i64 = top_cell(x, z, 46) + 1;\n  if (h < 50 && vox_get(x, y, z) == 0 && vox_get(x, y - 1, z) != B_WATER) { vox_set(x, y, z, B_REEDS); }\n }\n}\n";
     d += "@on_tick\nfn tick() {\n bv_t += 1;\n if (g_mode == M_TITLE && bv_t > 30) {\n  if (g_world != " + std::to_string(sc.world) + ") { g_world = " + std::to_string(sc.world) + "; g_new = 0; g_mode = M_LOAD; g_gen = 0; g_lt = 0; g_mt = 0; g_music = 0 - 1; g_have_save = 0; return; }\n  start_play(); bv_play = 0;\n }\n " + std::string(sc.mlamps ? "if (g_mode == M_PLAY) { bv_ml(); }\n " : "") + "cl_inner_bench();\n if (g_mode == M_PLAY) {\n  bv_play += 1;\n  g_time = " + std::to_string(sc.time) + " + g_t0;\n";
     if (sc.lamps) d += "  if (bv_play == 2) { bv_lamps(); }\n";
     if (sc.flamps) d += "  if (bv_play == 60) { bv_fl(); }\n";
     if (sc.fshade) d += "  if (bv_play == 60) { bv_fsh(); }\n";
     if (sc.raft) d += "  if (bv_play == 2) { bv_raft(); }\n";
+    if (sc.glass) d += "  if (bv_play == 60) { bv_glass(); }\n";
+    if (sc.village) d += "  if (bv_play == 2) { fi_sync(); let mut m: i64 = 0; while (m < 16 && !village_at(m & 3, m >> 2)) { m += 1; } bv_x = g_vp_x; bv_y = g_vp_y; bv_z = g_vp_z; }\n";   // (the game asks village_at for other marches later)
     if (sc.reeds) d += "  if (bv_play >= 3 && bv_play < 33) { bv_plants(bv_play - 3); }\n";
     const int px = int(std::floor(sc.x)), pz = int(std::floor(sc.z));
     d += "  g_vy = 0; g_lag = 0; g_ground = 0;\n  g_px = " + std::to_string(int(sc.x * 256)) + "; g_pz = " + std::to_string(int(sc.z * 256)) + ";\n  g_py = " + (sc.y >= 0 ? std::to_string(int(sc.y * 256)) : "(top_cell(" + std::to_string(px) + ", " + std::to_string(pz) + ", 46) + 1 + (" + std::to_string(int(sc.dy)) + ")) * 256") + ";\n";
+    if (sc.village) d += "  if (bv_play >= 2) { let t: i64 = top_cell(bv_x, bv_z - 24, 62); g_px = bv_x * 256 + 128; g_py = ((t > bv_y ? t : bv_y) + 10) * 256; g_pz = (bv_z - 24) * 256 + 128; if (bv_play < 5) { player_place(); } }\n";
     d += "  g_yaw16 = " + std::to_string(int(std::lround(sc.yaw * 4096 / 360)) * 16) + "; g_pitch16 = " + std::to_string(int(std::lround(sc.pitch * 1000 / 88)) * 16) + ";\n }\n}\n";
     return t + d;
   };
   const int ticks = 720;
+  std::vector<uint8_t> light[2];   // of the last picture of the processor and of the chip
   auto one = [&](const ClScene& sc, int vi, int how, std::string& err) {
     std::vector<uint8_t> out;
     bool good = false;
@@ -1771,11 +1786,12 @@ void cairnlight_views_test(ShaderGl& sg) {
     for (int k = 0; k < ticks - 1; ++k) ec_tick(0);
     if (how == 1) ec_shade_host(1);
     ec_tick(0);
-    if (how == 0) out.assign(ec_framebuffer(), ec_framebuffer() + 23040);
+    light[how].clear();
+    if (how == 0) { out.assign(ec_framebuffer(), ec_framebuffer() + 23040); if (ec_light_plane()) light[0].assign(ec_light_plane(), ec_light_plane() + 23040); }
     else {
       std::vector<int> prog_of;
       Compared r;
-      if (draw_gpu(sg, prog_of, r, err, nullptr)) out = r.gpu_idx;
+      if (draw_gpu(sg, prog_of, r, err, nullptr)) { out = r.gpu_idx; light[1] = r.gpu_lvl; }
       if (sc.flamps || sc.fshade || std::getenv("CL_FAR_EQ")) {   // (the chip's far texture is the core's)
         std::vector<uint8_t> cf; int n = 0, first = -1;
         if (sg.read_far(cf) && cf.size() == size_t(vox::kFarBytes)) for (size_t i = 0; i < cf.size(); ++i) if (cf[i] != vox::far_data()[i]) { ++n; if (first < 0) first = int(i); }
@@ -1798,6 +1814,8 @@ void cairnlight_views_test(ShaderGl& sg) {
       cpu_by[vi] = cpu; chip_by[vi] = chip;
       ok(cpu.size() == 23040 && chip.size() == 23040, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the pictures were made (" + err + ")");
       if (cpu.size() != 23040 || chip.size() != 23040) continue;
+      if (const char* to = std::getenv("CL_VIEW_OUT"))   // for comparing two builds, or two texts (EMBER_GLSL_TEXT): the pictures: a byte of colour a pixel, then a byte of light
+        for (int how = 0; how < 2; ++how) if (std::FILE* f = std::fopen((std::string(to) + "/" + sc.name + "_" + std::to_string(views[vi]) + (how ? ".chip" : ".cpu")).c_str(), "wb")) { const auto& q = how ? chip : cpu; std::fwrite(q.data(), 1, q.size(), f); std::fwrite(light[how].data(), 1, light[how].size(), f); std::fclose(f); }
       const Diff d = compare_pics(cpu, chip);
       int colours = 0;
       for (int c = 0; c < 16; ++c) colours += count_of(cpu, c) > 0;
@@ -1829,7 +1847,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (std::string(sc.name).compare(0, 6, "under_") == 0 && cpu_by[1].size() == 23040) unders.emplace_back(sc.name, cpu_by[1]);
     // the control: the setting is seen. Where the land reaches beyond 40 blocks, the picture at 160 is not the one at 64, on the chip and on the processor, and the chip at 160 is
     // not the processor at 64 (so a chip that ignored the setting would fail the comparison above)
-    if (cpu_by[0].size() == 23040 && cpu_by[2].size() == 23040 && chip_by[2].size() == 23040 && sc.world == 1 && !sc.reeds && sc.dy == 0 && !sc.lamps) {
+    if (cpu_by[0].size() == 23040 && cpu_by[2].size() == 23040 && chip_by[2].size() == 23040 && sc.world == 1 && !sc.reeds && sc.dy == 0 && !sc.lamps && !sc.glass) {
       const int a = compare_pics(cpu_by[0], cpu_by[2]).total, b = compare_pics(chip_by[0], chip_by[2]).total, c = compare_pics(cpu_by[0], chip_by[2]).total;
       std::printf("CAIRNLIGHT_VIEW %-12s the view setting changes %d px on the processor, %d on the chip; the chip at 160 against the processor at 64: %d\n", sc.name, a, b, c);
       ok(a > 20 && b > 20 && c > 20, std::string("cairnlight view ") + sc.name + ": 160 blocks show more than 64 (a control: the comparison above can fail)");
@@ -2071,9 +2089,9 @@ void far_gpu_tests(ShaderGl& sg, const std::string& repo) {
     int caught = 0, tried = 0;
     for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
       const std::string cart = cart_for(1024 * 5 - 3, 1024 * 3 - 3, 3, 3, yaw, -60, 0);
-      g_glsl_edit = edits[k];
+      edit_glsl(edits[k]);
       const EPic g = epicture(sg, 1, cart, 1 << 30, err);
-      g_glsl_edit = {};
+      edit_glsl({});
       const EPic c = epicture(sg, 0, cart, 1 << 30, err);
       ++tried;
       if (g.good && c.good && !pic_matches(g, c)) ++caught;
@@ -2431,9 +2449,9 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
       EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
       const std::string cart = ecart_for(p);
-      g_glsl_edit = {"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"};
+      edit_glsl({"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"});
       const EPic g = epicture(sg, 1, cart, 1 << 30, err);
-      g_glsl_edit = {};
+      edit_glsl({});
       const EPic c = epicture(sg, 0, cart, 1 << 30, err);
       if (g.good && c.good && !pic_matches(g, c)) ++caught;
     }
@@ -2444,9 +2462,9 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     for (int64_t yaw : {int64_t(0), int64_t(1024), int64_t(2048), int64_t(3072)}) {
       EPose p; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
       const std::string cart = ecart_for(p);
-      g_glsl_edit = {"e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)", "e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))"};
+      edit_glsl({"e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]) & 255)", "e_vox_tx((x + u_ve[0]) & 255, (z + u_ve[1]))"});
       const EPic g = epicture(sg, 1, cart, 1 << 30, err);
-      g_glsl_edit = {};
+      edit_glsl({});
       const EPic c = epicture(sg, 0, cart, 1 << 30, err);
       if (g.good && c.good && !pic_matches(g, c)) ++caught;
       if (g.good && c.good && chip_matches(g.idx, c.idx)) ++idx_same;
@@ -2483,9 +2501,9 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
     for (int64_t yaw : {int64_t(0), int64_t(2048)}) {
       EPose p; p.see = true; p.dx = 256 * 3; p.dz = 256 * 2; p.px = 3; p.pz = 3; p.yaw = yaw;
       const std::string cart = ecart_for(p);
-      g_glsl_edit = {"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"};
+      edit_glsl({"ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & 255; uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc", "ivec2 pp = (p + ivec2(u_ve[0], u_ve[1])) & ivec2(255, 1023); uvec4 m1 = texelFetch(u_vh, pp.yx, 0); float hc"});
       const EPic g = epicture(sg, 1, cart, 1 << 30, err);
-      g_glsl_edit = {};
+      edit_glsl({});
       const EPic c = epicture(sg, 0, cart, 1 << 30, err);
       if (g.good && c.good && !pic_matches(g, c)) ++caught;
     }
@@ -3101,11 +3119,11 @@ int main(int argc, char** argv) {
   if (void* f = egl.get_proc("glDrawBuffers")) sg.set_draw_buffers(reinterpret_cast<void (*)(int, const unsigned*)>(f));   // (the pass with clear blocks writes two targets)
   aim_rest(sg);
   if (!far_pics.empty()) { ec_set_backend(0); far_pictures(sg, repo, far_pics, far_near, far_view, far_frames, far_every); sg.destroy(); return 0; }
-  if (const char* seq = std::getenv("SEQ")) {   // for development: SEQ=vox,see,skip,endless,sun runs only those sections, in that order (a leak of state from one into the next shows)
+  if (const char* seq = std::getenv("SEQ")) {   // for development: SEQ=vox,see,skip,cairn,endless,sun runs only those sections, in that order (a leak of state from one into the next shows)
     ec_set_backend(0);
     for (std::string q = seq; !q.empty();) {
       const size_t c = q.find(','); const std::string w = q.substr(0, c); q = c == std::string::npos ? "" : q.substr(c + 1);
-      if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
+      if (w == "vox") vox_tests(sg, repo, outdir); else if (w == "cairn") { cairnlight_see_test(sg); cairnlight_views_test(sg); } else if (w == "see") see_tests(sg, repo); else if (w == "skip") see_skip_tests(sg, repo);
       else if (w == "glass") { glass_tests(sg, repo, outdir); shapes_endless_tests(sg, repo, true); } else if (w == "pace") hostile_tests(table, repo); else if (w == "endless") endless_gpu_tests(sg, repo, outdir); else if (w == "sun") sun_gpu_tests(sg, table, repo, outdir);
     }
     sg.destroy(); std::printf("shader_gl_test (seq): %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails); return g_fails ? 1 : 0;
