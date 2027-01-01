@@ -103,7 +103,7 @@ fn cd_tell(k: i64, v: i64) {          // again and again is the same as once
     if (!cd_s && cd_any(k)) { return; }          // (another cord, or another cell of this one, still holds it)
     let x = gd_kx(k); let y = k & 127; let z = gd_kz(k);
     if (v == B_LAMP_OUT || v == B_LAMP) {
-        if ((v == B_LAMP) == cd_s || (cd_s && st_light(FK_LAMP, x, y, z, 0) == 0)) { return; }          // (a lamp that is out keeps its thing in the land)
+        if ((v == B_LAMP) == cd_s) { return; } if (cd_s) { st_light(FK_LAMP, x, y, z, 0); }          // (a lamp that is out keeps its thing in the land; where that holds no more it burns without one)
         cd_set(k, cd_s ? B_LAMP : B_LAMP_OUT); cd_b -= 1;
     }
     else if (is_swing(v)) { if (is_open(v) != cd_s) { cd_door(k, v); } }

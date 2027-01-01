@@ -18282,7 +18282,7 @@ fn cd_tell(k: i64, v: i64) {
     if (!cd_s && cd_any(k)) { return; }
     let x = gd_kx(k); let y = k & 127; let z = gd_kz(k);
     if (v == B_LAMP_OUT || v == B_LAMP) {
-        if ((v == B_LAMP) == cd_s || (cd_s && st_light(FK_LAMP, x, y, z, 0) == 0)) { return; }
+        if ((v == B_LAMP) == cd_s) { return; } if (cd_s) { st_light(FK_LAMP, x, y, z, 0); }
         cd_set(k, cd_s ? B_LAMP : B_LAMP_OUT); cd_b -= 1;
     }
     else if (is_swing(v)) { if (is_open(v) != cd_s) { cd_door(k, v); } }
