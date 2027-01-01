@@ -2127,7 +2127,7 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [x] Whatever is at work lies in the game's own block beside the satchel (section `BELT`): nothing is lost or doubled, also over the border of two region files, when writes fail, when the land sleeps, when the battery dies. No save is asked for because a belt runs.
 - [x] The console gives a sliding picture a speed: `vox_block` flags + n x 65,536, one texel in n ticks, the chip and the processor's twin alike; 12 as before without it.
 - [x] A world with its first belt is a land 2xx: the game of the day before shows it and does not play it. A world without belts keeps its number.
-- [x] `console/tests/cairnlight_belts_test.cjs`, in the web gate beside the stores test, plays at NORMAL and HARSH, with CONTROLS.
+- [x] `console/tests/cairnlight_belts_test.cjs`, in the web gate beside the stores test, plays at NORMAL and HARSH: 25 random runs with 575 kills, every item counted, none lost or doubled; seventeen controls.
 - [ ] On the handheld: a bench folder is ready and has not been run (a base with 32 lines, standing empty and with goods, by day and night, with saves, asleep and awake).
 - [ ] 32 lines with goods cost about 9,400 units a tick (the middle); 6,000 was the aim. A third of it is the twelve pictures, the rest the steps of the goods. If it ever matters: goods that stand could be one entry a line, not one a good.
 - [ ] A bundle on a belt gives up its stacks one by one; the mark that leads to what one lost ends where one fell.
