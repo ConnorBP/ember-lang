@@ -288,7 +288,7 @@ async function partA() {
 
 async function partSize() {
   const now = fs.statSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember')).size;
-  check(now <= 980000, 'the text of the game, joined without its comments, is ' + now + ' bytes: under the 980,000 that are decided for now (plan_LONG_LAND.md 6.5b; the console takes 1,048,576)');
+  check(now <= 980000, 'the text of the game, joined without its comments and its indentation, is ' + now + ' bytes: under the 980,000 that are decided for now (plan_LONG_LAND.md 6.5b; the console takes 1,048,576)');
 }
 async function partLines() {
   section('the lines');

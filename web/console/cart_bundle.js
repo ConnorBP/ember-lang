@@ -146,7 +146,7 @@
   // Only a line that starts in code loses its spaces; a line that starts inside a string or a comment stays as it is, and so does one that begins with another blank,
   // one of blanks alone and one that would read as a marker without them. What is left never begins with a blank, so a line that does was left alone.
   // Coming back, rule 1 says how far each line goes in: by the brackets that are open, as its neighbours do, one step more when a statement goes on. Both ways follow the
-  // rule line by line; where the text goes its own way, the last line of the slim text says so: (1:CHECK:LIST), LIST a row of [how many lines the rule is right for]
+  // rule line by line, 51 spaces at the most (a line further in keeps its own); where the text goes its own way, the last line of the slim text says so: (1:CHECK:LIST), LIST a row of [how many lines the rule is right for]
   // [the spaces: a to z are 0 to 25, A to Z 26 to 51], with a - before it when the text has no line end at its end. CHECK is over the slim text: when somebody
   // has changed it, the list does not fit any more and the rule stands alone.
   // Texts with this line are published and signed: rule 1 never changes. Another rule is a number 2 beside it.
@@ -178,6 +178,7 @@
         if (n) guess = r.open.length >= n ? r.open[r.open.length - n].at : 0;
         else if (r.more && (!top || top.curly)) { going = true; guess = r.went >= 0 ? r.went : r.on + r.step; }
         else guess = !top ? 0 : top.inner >= 0 ? top.inner : top.at + r.step;
+        if (guess >= LETTERS.length) guess = LETTERS.length - 1;          // no line goes in further: a text that opens ten thousand brackets stays small
         own = each(i, line, guess);
         if (!note) {
           if (going) r.went = own;

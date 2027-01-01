@@ -140,6 +140,15 @@ section('somebody changed a slim text by hand: nothing is lost, and the brackets
   eq(Object.keys(B.split(b, 'main.ember').files).sort(), ['a.ember', 'main.ember'], 'still two files');
 });
 
+section('a text somebody made to be large stays small', () => {
+  const deep = 'fn a() {\n' + 'if (b) {\n'.repeat(60000), t = deep + '// --- indentation left out (1:00000000:) ---\n', u = B.unslim(t);
+  assert(B.isSlim(t) && u.length < deep.length + 52 * 60001 && u.includes('\n' + ' '.repeat(51) + 'if (b) {\n'), 'sixty thousand open brackets: ' + u.length);
+  holds(deep, 'deep');
+  const list = 'fn a() {\n}\n// --- indentation left out (1:00000000:' + '1'.repeat(1e6) + ') ---\n', far = ' '.repeat(5000) + 'if (b) {\n' + 'c();\n'.repeat(50000) + '// --- indentation left out (1:00000000:' + 'z'.repeat(1e6) + ') ---\n';
+  assert(B.unslim(list) === list, 'a list with no letter is no list');
+  assert(B.unslim(far).length < 4e6, 'a line that stands far in: ' + B.unslim(far).length);
+});
+
 // ---- rule 1, as it was when the first texts were delivered with it
 const kOld = {
   full: 'import_me();\n@on_tick\nfn tick() {\n  let a: i64 = f(1,\n                 2);\n  let t: string = r"""\n  raw\n""";\n  if (a > 1 ||\n      a < 0) {\n    // c\n\tb();\n    c = d +\n      e +\n      g;\n  } else {\n      odd();\n      odd();\n  }\n}\nconst L: i64[4] = [\n    1, 2,\n    3, 4\n];\n',

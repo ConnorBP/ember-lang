@@ -156,6 +156,7 @@ void walk(const char* s, const std::vector<std::pair<size_t, size_t>>& ls, Each 
             if (closes) guess = st.open.size() >= closes ? st.open[st.open.size() - closes].at : 0;
             else if (more && (!top || top->curly)) { going = true; guess = went >= 0 ? went : on + step; }
             else guess = !top ? 0 : top->inner >= 0 ? top->inner : top->at + step;
+            if (guess > 51) guess = 51;   // as the page's rule: no line goes in further
             const int own = each(i, p, n, guess, at);
             if (!note) {
                 if (going) went = own;
