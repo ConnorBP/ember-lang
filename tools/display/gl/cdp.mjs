@@ -51,22 +51,32 @@ export function defaultFlags() {
   if (process.env.CI === 'true') flags.push('--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
   return flags;
 }
+const STARTS = 3, START_MS = +process.env.CDP_START_MS || 60000;
 // extra: more command-line switches, e.g. ['--force-device-scale-factor=3'] for a real (not emulated) device pixel ratio, or
 // ['--autoplay-policy=user-gesture-required'] (it comes last, so it wins) for a page that must wait for a click before it can make sound
 export async function launch(dir, port, extra = []) {
-  // a fresh profile each time, beside the last one: the browser before may still be writing into its own (nothing is taken away here)
-  fs.mkdirSync(path.dirname(dir), { recursive: true }); dir = fs.mkdtempSync(dir + '-');
-  const p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + dir, '--no-first-run', '--window-size=900,1100',
-    '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...defaultFlags(), ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  started.add(p.pid); byPort.set(port, p); p.on('exit', () => started.delete(p.pid));
-  let said = ''; p.stderr.on('data', (d) => { said = (said + d).slice(-2000); });   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser (its last words are kept for the error below)
-  let ver = null;
-  // a minute: the first start of four browsers at once on a fresh machine takes longer than the ten seconds this waited before
-  for (let i = 0; i < 600 && !ver && p.exitCode === null; i++) {
-    await new Promise((r) => setTimeout(r, 100));
-    try { ver = await (await fetch('http://127.0.0.1:' + port + '/json/version')).json(); } catch (e) { /* not yet */ }
+  let p = null, said = '', ver = null;
+  // A browser on a CI machine hangs in its own start now and then (twice on one day: no answer in a minute, no file asked for). It is ended, and another one begins with a profile of its
+  // own: three in all. One that ENDS by itself (a wrong switch, no program) is an error at once.
+  for (let start = 1; start <= STARTS && !ver; start++) {
+    // a fresh profile each time, beside the last one: the browser before may still be writing into its own (nothing is taken away here)
+    fs.mkdirSync(path.dirname(dir), { recursive: true }); const profile = fs.mkdtempSync(dir + '-');
+    const q = p = spawn(HS, ['--remote-debugging-port=' + port, '--user-data-dir=' + profile, '--no-first-run', '--window-size=900,1100',
+      '--autoplay-policy=no-user-gesture-required', '--mute-audio', ...defaultFlags(), ...extra, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    started.add(q.pid); byPort.set(port, q); q.on('exit', () => started.delete(q.pid));
+    said = ''; q.stderr.on('data', (d) => { said = (said + d).slice(-2000); });   // Chrome logs every console message to stderr; an unread pipe fills and blocks the browser (its last words are kept for the error below)
+    // a minute: the first start of four browsers at once on a fresh machine takes longer than the ten seconds this waited before
+    for (let i = 0; i < START_MS / 100 && !ver && q.exitCode === null && q.signalCode === null; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      try { ver = await (await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(5000) })).json(); } catch (e) { /* not yet */ }
+    }
+    if (ver) break;
+    const ended = q.exitCode !== null || q.signalCode !== null;
+    const why = 'the browser did not start (' + (ended ? 'it ended with ' + (q.exitCode ?? q.signalCode) : 'no answer in ' + START_MS / 1000 + ' s') + '): ' + said.trim().split('\n').slice(-4).join(' | ');
+    if (ended || start === STARTS) throw new Error(why);
+    console.error(why + ' - starting another one (' + (start + 1) + ' of ' + STARTS + ')');
+    await new Promise((r) => { q.on('exit', r); q.kill('SIGKILL'); });
   }
-  if (!ver) throw new Error('the browser did not start (' + (p.exitCode === null ? 'no answer in 60 s' : 'it ended with ' + p.exitCode) + '): ' + said.trim().split('\n').slice(-4).join(' | '));
   const tabs = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
   const page = tabs.find((t) => t.type === 'page');
   const ws = new WebSocket(page.webSocketDebuggerUrl);

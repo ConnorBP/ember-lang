@@ -9,7 +9,7 @@
 #             scripts of imported/ added, its own allowlist_imported_<passes>.txt and a floor of 350.
 #   controls  an empty corpus must fail, and a deliberate difference on one backend must be reported (the wasm back end of
 #             either memory mode included).
-#   mutants   the 12 deliberate emitter faults of the self-contained module, then faults 1 to 22 of the imported one: every one
+#   mutants   the 12 deliberate emitter faults of the self-contained module, then faults 1 to 23 of the imported one: every one
 #             must make its corpus fail. Fault 19 (the shadow frame not zeroed) cannot be seen: the lowering initialises every
 #             local, so no script reads a frame before it writes it, and the native JIT, which does not zero its stack, agrees
 #             with the interpreter. It is listed in UNREACHABLE below and the suite says so.
@@ -88,7 +88,7 @@ mutants)
     m=$((m + 1))
   done
   m=1
-  while [ $m -le 22 ]; do
+  while [ $m -le 23 ]; do
     case "$UNREACHABLE" in *" $m "*) echo "ok: imported mutant $m is not observable (see the header): not run"; m=$((m + 1)); continue ;; esac
     depth=; [ $m = 14 ] && depth="--depth 6"   # the baked limit only shows where the host's limit differs
     if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner_mut" --imported --mutant $m $depth $idirs --tmp "$tmp" --passes default \

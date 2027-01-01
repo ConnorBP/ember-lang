@@ -131,6 +131,54 @@ async function recordsTests() {
     bef.drop = true; await rsf.write('4', 0, 0, C); bef.drop = false;
     check(JSON.stringify(rsf.known.get('x:reg:4:0:0:')) === before, 'a put that failed leaves the known counters as they were');
   }
+  // loose: what was handed over and lies neither in the journal nor in the store (the page keeps no save of the last moment beside it: app.js lsWrite)
+  {
+    const mk = (room) => { const m = new Map(); return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { if (v.length > room) throw new Error('full'); m.set(k, v); }, removeItem: (k) => { m.delete(k); }, key: (i) => [...m.keys()][i] || null, get length() { return m.size; } }; };
+    const be = new MemBackend(), j = mk(200), s = new RegionStore(be, 'x:', j), big = new Uint8Array(400), hand = (w, b) => { const no = s.handed(w, 0, 0); return s.write(w, 0, 0, b, no); };
+    await s.read('1', 0, 0); await s.read('2', 0, 0);
+    let w = s.handed('1', 0, 0); check(s.loose.size === 1, 'a region that was handed over is loose until something holds it');
+    let job = s.write('1', 0, 0, A, w); check(s.loose.size === 0 && be.m.size === 0, 'the journal holds it in the same step, before the store does');
+    await job;
+    job = hand('1', big); check(s.loose.size === 1, 'a region the journal has no room for is loose'); await job; check(s.loose.size === 0, 'until the store has it');
+    be.drop = true; await hand('1', big); check(s.loose.size === 1, 'the store drops it: it stays loose');
+    await hand('1', B); check(s.loose.size === 0, 'a later one of the same region that the journal holds ends that');
+    // two of one region: the answer of the first says nothing about the second
+    be.drop = false; const first = hand('2', A); const no2 = s.handed('2', 0, 0); await first; check(s.loose.size === 1, 'the answer to an earlier write of the region does not count for the later one');
+    await s.write('2', 0, 0, B, no2); check(s.loose.size === 0, 'its own does');
+    s.handed('2', 0, 0); s.handed('22', 0, 0); await s.erase('2'); check(s.loose.size === 1 && s.loose.has('x:reg:22:0:0:'), 'an erased world has no loose region, another one keeps its own');
+    // the driver: a window that may not write the world has loose regions (its writes are refused)
+    const M = { q: [2], HEAP32: new Int32Array(64), HEAPU8: new Uint8Array(64), _ec_reg_pull() { return M.q.shift() || 0; }, _ec_reg_req: () => 0, _ec_reg_data: () => 32, _ec_reg_written(a, b, c, d, e, st) { M.st = st; }, _ec_reg_attach() {} };
+    M.HEAP32[0] = 5; M.HEAP32[5] = 3;
+    let went = 0;
+    const go = async (locks, Driver) => {
+      const j1 = mk(200), rs1 = new RegionStore(new MemBackend(), 'x:', j1); await rs1.read('5', 0, 0); await rs1.read('5', 1, 0);
+      const d = new (Driver || RegionDriver)(M, rs1, { locks, lockPrefix: 'go' + (++went) + ':' }), at = [], wr = async (rx) => { M.HEAP32[2] = rx; M.q = [2]; M.st = -1; d.poll(); at.push(d.loose(), j1.m.size > 0); for (let i = 0; i < 20; i++) await tick(); at.push(d.loose(), M.st); };
+      await wr(0); await wr(1); return JSON.stringify(at);
+    };
+    // [loose right after the call, in the journal right after the call, loose later, status], for the first write of a window and for a later one
+    const grants = { request: (n, o, f) => Promise.resolve(f({})) }, taken = { request: (n, o, f) => Promise.resolve(f(null)) };
+    let g = await go(null); check(g === '[false,true,false,1,false,true,false,1]', 'the driver without locks: a region is in the journal before the call returns: ' + g);
+    g = await go(grants); check(g === '[true,false,false,1,false,true,false,1]', 'the driver: loose while the lock of the world is being asked for; with the lock in hand the region is in the journal before the call returns: ' + g);
+    g = await go(taken); check(g === '[true,false,true,4,true,false,true,4]', 'the driver: another window has the world, its writes are refused (4): they stay loose: ' + g);
+    g = await go(grants, class extends RegionDriver { lockHeld() { return false; } }); control(g.endsWith('true,false,false,1]'), 'a driver that always waits for the lock: nothing is in the journal when the call returns (a page that is ended then loses it)');
+  }
+  // the lock of a world is asked for two seconds of the page's own free time: a page that was busy for longer hears the answer after that, and has the world
+  {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'console', 'region_store.js'), 'utf8');
+    const driverOf = (change) => { if (src.split(change[0]).length !== 2) throw new Error('region_store.js does not hold this once: ' + change[0]); const m = { exports: {} }; new Function('module', 'window', src.replace(change[0], change[1]))(m, undefined); return m.exports.RegionDriver; };
+    let n = 0;
+    // after(gone): when the browser answers (never, when somebody else has the lock)
+    const ask = async (Driver, answers, busyMs) => {
+      const locks = { request: (name, o, f) => new Promise((ok, no) => { let gone = false; o.signal.addEventListener('abort', () => { gone = true; const e = new Error('given up'); e.name = 'AbortError'; no(e); }); if (answers) setImmediate(() => setImmediate(() => { if (!gone) { f({}); ok(); } })); }) };
+      const d = new Driver({}, {}, { locks, lockPrefix: 'busy' + (++n) + ':' }), got = d.haveLock('5');
+      await null; await null; const t0 = Date.now(); while (Date.now() - t0 < busyMs) { /* the page is busy */ }
+      return got;
+    };
+    check((await ask(RegionDriver, true, 2300)) === true, 'a page that is busy for 2.3 seconds while its lock is given: it has the world');
+    check((await ask(RegionDriver, false, 0)) === false, 'a world another window holds is given up');
+    const byClock = driverOf(['let timer = ac ? setTimeout(piece, 100) : null;', 'let timer = ac ? setTimeout(function () { ac.abort(); }, 2000) : null;']);
+    control((await ask(byClock, true, 2300)) === false, 'a limit by the clock alone refuses the busy page its own world');
+  }
   // erase takes one world's exact keys only
   const be4 = new MemBackend(); const rs4 = new RegionStore(be4, 'x:');
   await rs4.write('1', 0, 0, A); await rs4.write('12', 0, 0, A); await rs4.write('1', 5, -5, A);
@@ -403,12 +451,13 @@ async function sameLand2(M, src) {
   s2.start(r2); s2.cam(610, 30); await s2.settle(); await s2.tick(30);
   check(s2.hash() === want, 'land 2: the module loading the native format 4 file gives the native world hash ' + want + ' (got ' + s2.hash() + ')');
   // one moment: the blob of a save waits for the regions
-  const be3 = new MemBackend();
+  const be3 = new MemBackend(); let letGo; const gate = new Promise((r) => { letGo = r; }), put3 = be3.put.bind(be3); be3.put = async (k, v) => { await gate; return put3(k, v); };   // (a store that does not answer before it is let go)
   const s3 = new Session(M, be3, 'l3:');
   s3.start(src); s3.cam(100, 100); await s3.settle();
   s3.cmd(1, 100, 20, 100, 102, 44, 102, 7); await s3.tick();
   s3.cmd(11, 77); await s3.tick();
-  const held = !M._ec_blob_pending(3) && s3.getSlot(33) === 1;
+  let held = s3.getSlot(33) === 1; for (let i = 0; i < 40; i++) { held = held && !M._ec_blob_pending(3); await s3.tick(); }
+  letGo();
   let waited = 0;
   while (!M._ec_blob_pending(3) && waited < 400) { await s3.tick(); waited++; }
   check(held && M._ec_blob_pending(3) && [...be3.m.keys()].some((k) => /:777:0:0:/.test(k)), 'one moment: the module holds the blob until the changed region is stored (' + waited + ' ticks)');

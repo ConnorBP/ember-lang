@@ -26,6 +26,13 @@
   const previewMem = new Map();
   const isPreviewKey = function (k) { const at = k.indexOf(':' + PREVIEW_ID); return at > 0 && /^:#link(:.*|\.[0-9]+)?$/.test(k.slice(at)); };
   const memOnly = new Set();             // keys whose last localStorage write failed: memory is the newest copy
+  // A write to localStorage that does not fit: the saves of the last moment (blob_leave.js), a second copy that is only there for a browser that drops a write, give their room to it
+  function setWithRoom(l, k, v) {
+    try { l.setItem(k, v); } catch (e) {
+      if (!window.EmberBlobLeave || !window.EmberBlobLeave.dropAll(l, NS + 'blob:')) throw e;
+      l.setItem(k, v);
+    }
+  }
   const store = {
     ls: function () {
       if (HASH === '#nostore' || EMBED) return null;
@@ -42,7 +49,7 @@
     set: function (k, v) {
       if (isPreviewKey(k)) { previewMem.set(k, v); return; }
       mem.set(k, v);
-      try { const l = store.ls(); if (l) l.setItem(k, v); memOnly.delete(k); if (!l) memOnly.add(k); }
+      try { const l = store.ls(); if (l) setWithRoom(l, k, v); memOnly.delete(k); if (!l) memOnly.add(k); }
       catch (e) {
         memOnly.add(k);
         if (!store.warned) {
@@ -518,6 +525,72 @@
     return (await storeTry) ? blobDb : null;
   }
   function blobKeyBase(id) { const ref = saveRef(id); return NS + 'blob:' + (typeof ref === 'string' ? ref : ref.id) + ':'; }
+  // ---- the save of the last moment (blob_leave.js): what waits, or has not been answered, when the page is left is also put into localStorage, which is written in that very call ----
+  // One entry for each game and slot under blobKeyBase(id). The next start of the game takes an entry that checks out and follows what the store holds (lsPlan, blobBind), and writes it to
+  // the store; an entry goes when a write of its number or a newer one has been answered, or when the store holds anything else. All of it is best effort: no localStorage, a full one, the
+  // shared-link preview and a framed copy have nothing of this and work as before.
+  const BL = window.EmberBlobLeave || null;
+  function lsOf(id) {
+    if (!BL || id === PREVIEW_ID) return null;
+    try { return store.ls(); } catch (e) { return null; }
+  }
+  function lsTake(id, slot) { const ls = lsOf(id); if (!ls) return null; try { return BL.take(ls, blobKeyBase(id), slot); } catch (e) { return null; } }
+  function lsDrop(id, slot, counter) { const ls = lsOf(id); if (ls) { try { BL.drop(ls, blobKeyBase(id), slot, counter); } catch (e) { /* ignore */ } } }
+  function lsDropGame(id, slots) {   // slots: the ones to clear; none given: all of the game
+    const ls = lsOf(id);
+    if (!ls) return;
+    try { if (slots) slots.forEach(function (s) { BL.drop(ls, blobKeyBase(id), s); }); else BL.dropGame(ls, blobKeyBase(id)); } catch (e) { /* ignore */ }
+  }
+  // What a start does with the entries, got: the slots as they were read, every one of them. [[slot, entry], ...]: the ones the game gets. Entries the store has go. One slot where the
+  // store holds something its entry does not know (another tab, an older page or an import has saved since): every entry of the game goes, its slots belong to one moment.
+  // A slot that did not read whole beside its entry: none is used and none goes, there is no verdict. A damaged slot is left alone, entry and all: nothing goes over a damaged world.
+  function lsPlan(id, got) {
+    const use = [], had = [];
+    let other = false;
+    if (!BL) return use;
+    got.forEach(function (r, s) { const e = r.damaged ? null : lsTake(id, s); if (e) had.push([s, e]); });
+    if (had.some(function (x) { return !got[x[0]].asked || got[x[0]].failed; })) return use;
+    had.forEach(function (x) {
+      const d = BL.decide(x[1], got[x[0]].best);
+      if (d === 'use') use.push(x); else if (d === 'drop') lsDrop(id, x[0]); else other = true;
+    });
+    if (other) { lsDropGame(id); return []; }
+    return use;
+  }
+  // The line of each slot of the running game: what the store may hold for it, as far as this page knows (blob_leave.js). null: not known (not read, not whole, damaged); then a save may
+  // not go over what is there, and it gets no entry either.
+  let blobLine = blobSlotsOf(null);
+  const blobSums = new WeakMap();   // the checksum of a save's bytes, worked out once for the record and the entry
+  function blobSum(bytes) { let c = blobSums.get(bytes); if (c === undefined) { c = crc32(bytes); blobSums.set(bytes, c); } return c; }
+  function blobBegun(r) { return BL && !r.failed && !r.damaged ? BL.lineAdd([], r.best) : null; }   // r: blobReadSlot's result
+  // a write that has been taken from the core and not been answered yet: { id, counter, crc, bytes, line, regions } for each slot; line null: it gets no entry
+  const blobFlight = blobSlotsOf(0).map(function () { return []; });
+  // The page is being left: the newest of what waits goes to localStorage, for every slot and game, in this very call. The regions of an endless world that were handed over before it are
+  // in their journal by now (region_store.js). A save speaks of the blocks of its moment, so when one of those regions is neither in the journal nor in the store (no room, another window
+  // has the world, the lock is not known yet) there is no entry: the save and the blocks would come from two moments.
+  function lsLeave() {
+    if (!BL) return;
+    const games = new Map();
+    blobFlight.forEach(function (list, s) {
+      list.forEach(function (w) {
+        if (!w.line) return;
+        const g = games.get(w.id) || { slots: [], regions: new Set() }, was = g.slots[s];
+        if (!was || w.counter > was.counter) g.slots[s] = w;
+        if (w.regions) g.regions.add(w.regions);
+        games.set(w.id, g);
+      });
+    });
+    games.forEach(function (g, id) {
+      const ls = lsOf(id);
+      if (!ls) return;
+      try {
+        if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }
+        const parts = [];
+        g.slots.forEach(function (w, s) { parts.push({ slot: s, counter: w.counter, crc: w.crc, bytes: w.bytes, line: w.line }); });
+        BL.putAll(ls, NS + 'blob:', blobKeyBase(id), parts);
+      } catch (e) { /* never into the page that leaves */ }
+    });
+  }
   // A transaction that throws because the connection is gone (InvalidStateError): forget the connection; the caller opens a new one and tries once more.
   function blobLost(db, e) {
     if (!e || e.name !== 'InvalidStateError') return false;
@@ -541,7 +614,7 @@
     if (!rec || !(rec.bytes instanceof Uint8Array || rec.bytes instanceof ArrayBuffer)) return null;
     const u = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
     if (u.length > 131072 || (rec.counter >>> 0) !== rec.counter || crc32(u) !== rec.crc) return null;
-    return { counter: rec.counter, bytes: u };
+    return { counter: rec.counter, crc: rec.crc, bytes: u };
   }
   async function blobReadSlot(db, id, slot) {
     const base = blobKeyBase(id) + slot;
@@ -619,7 +692,7 @@
     }
     const held = function (r) { return r.best && r.best.bytes.length > 0 ? r.best.counter : -1; };
     storeSeen = got;
-    if (land || got.some(function (r, s) { return r.damaged || (held(r) >= 0 && held(r) !== blobGiven[s]); })) {
+    if (land || got.some(function (r, s) { return r.damaged || (held(r) >= 0 && held(r) !== blobGiven[s]); }) || lsPlan(blobId, got).length) {
       storeState = 'offer'; storeUsed = true;
       storeLine('offer');
     } else storeTake();
@@ -630,6 +703,7 @@
       const r = storeSeen[s];
       blobKnown[s] = blobCopies(r); blobUnread[s] = false;
       blobLift[s] = r.best && r.best.counter !== blobGiven[s] ? r.best.counter : 0;
+      blobLine[s] = blobBegun(r);
     }
     storeSeen = null; storeState = 'ok';
     storeLine(null);
@@ -684,11 +758,13 @@
     storeLine(null);
     storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeToldNewer = false; storeLooking = false;
     storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
+    blobSaves = typeof text !== 'string' || /\bblob_save\b/.test(text);
     blobWait = storeUsed;
     blobDamaged = blobSlotsOf(false);
     blobUnread = blobSlotsOf(true);   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
     blobGiven = blobSlotsOf(-1);
     blobLift = blobSlotsOf(0);
+    blobLine = blobSlotsOf(null);
     blobId = id;
     blobKnown = blobSlotsOf(null);
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
@@ -710,6 +786,11 @@
       stop();
       if (over) { storeBack(); return; }      // an answer after the limit: the store is looked at afresh
       if (!got || gen !== blobGen) return;
+      // The entries of the last moment that follow the store: the game gets them, and they are written to the store. With a slot that did not read the store is "late" (nothing is written,
+      // the player is asked later), and the entries wait for that.
+      const lastMoment = got.some(slotUnread) ? [] : lsPlan(id, got);
+      for (let s = 0; s < BLOB_SLOTS; s++) blobLine[s] = got[s].asked ? blobBegun(got[s]) : null;
+      lastMoment.forEach(function (x) { const e = x[1]; got[x[0]].best = { counter: e.counter, crc: e.crc, bytes: e.bytes }; BL.lineAdd(blobLine[x[0]], e); });
       for (let s = 0; s < BLOB_SLOTS; s++) {
         const r = got[s];
         let len = 0, state = 0, counter = 0;
@@ -721,6 +802,7 @@
         M._ec_blob_provide(s, len, state, counter);
       }
       blobWait = false;
+      lastMoment.forEach(function (x) { blobStoreEntry(id, x[0], x[1]); });
       if (got.some(slotUnread)) storeWithout(gen);
     }).catch(function () { stop(); if (!over) without(); });
   }
@@ -729,6 +811,7 @@
   // The page leaving (force) takes at once.
   const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = blobSlotsOf(null);
   let blobTimer = 0;
+  let blobSaves = false;                         // the cart knows blob_save (blobLeave asks it to save)
   let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
   let blobKnown = blobSlotsOf(null);      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
   let blobAtOnce = blobSlotsOf(null);     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
@@ -758,19 +841,46 @@
       const id = blobId === null ? cartId : blobId, gen = blobGen;
       blobBusy++;
       if (blobPace) blobPace.started(s, now);
+      const kept = counter + blobLift[s], sum = blobSum(bytes);
+      const flight = { id: id, counter: kept, crc: sum, bytes: bytes, line: blobLine[s] ? blobLine[s].slice() : null, regions: regionDriver };
+      blobFlight[s].push(flight);
+      if (flight.line) BL.lineAdd(blobLine[s], flight);
       const fin = function (ok) {
         blobBusy--;
+        const at = blobFlight[s].indexOf(flight);
+        if (at >= 0) blobFlight[s].splice(at, 1);
         if (blobPace) blobPace.finished(s);
         if (gen === blobGen && M) M._ec_blob_done(s, counter, ok ? 1 : 0);
       };
-      const kept = counter + blobLift[s];
       const run = function () { return blobStore(id, s, kept, bytes); };
       // A page that goes away has no time to read first or to wait for the write before: its last save goes to the store in this very call.
       const w = (force && blobStoreNow(id, s, kept, bytes)) || (blobTail[s] || Promise.resolve()).then(run, run);
       blobTail[s] = Promise.all([blobTail[s], w.then(function () {}, function () {})]);
       w.then(fin, function () { fin(false); });
     }
+    if (force) lsLeave();   // (the page is going away: whatever is not answered yet also goes to localStorage)
   }
+  // The entry of the last moment, written to the store: in the order of the slot's other writes, and only when the store still holds what the entry follows (another tab may have saved
+  // meanwhile: then the entry goes without a write, and the running game's next save goes its usual way). A slot that cannot be read now or is damaged is left alone, entry and all.
+  function blobStoreEntry(id, slot, e) {
+    blobBusy++;
+    const run = function () { return blobApplyEntry(id, slot, e); };
+    const w = (blobTail[slot] || Promise.resolve()).then(run, run);
+    blobTail[slot] = Promise.all([blobTail[slot], w.then(function () {}, function () {})]);
+    w.then(function () { blobBusy--; }, function () { blobBusy--; });
+    return w;
+  }
+  async function blobApplyEntry(id, slot, e) {
+    const db = await blobOpen();
+    if (!db || storeState !== 'ok') return false;
+    const r = await blobReadSlot(db, id, slot);
+    if (r.failed || r.damaged || storeState !== 'ok') return false;
+    if (BL.decide(e, r.best) !== 'use') { lsDrop(id, slot, e.counter); return true; }
+    const later = blobAtOnce[slot];
+    if (later && later.id === id && later.counter > e.counter) return true;   // a newer save of this slot has gone past it (its answer takes the entry out)
+    return blobPut(db, id, slot, e.counter, e.bytes, blobCopies(r));
+  }
+  function lineFrom(r, counter, bytes) { return BL ? BL.lineAdd(BL.lineAdd([], r.best), { counter: counter, crc: blobSum(bytes) }) : null; }   // the line that begins with a late look at the slot and this save
   async function blobStore(id, slot, counter, bytes) {
     const db = await blobOpen();
     if (!db) return false;
@@ -793,10 +903,11 @@
       if (r.failed) {
         known.failed = false;
         const done = await blobPut(db, id, slot, counter, bytes, known);
-        if (done && id === blobId) blobUnread[slot] = false;   // (a write that failed leaves the slot as it was: the next save looks again)
+        if (done && id === blobId) { blobUnread[slot] = false; blobLine[slot] = lineFrom(r, counter, bytes); }   // (a write that failed leaves the slot as it was: the next save looks again)
         return done;
       }
       blobUnread[slot] = false;
+      blobLine[slot] = lineFrom(r, counter, bytes);
     }
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past this one
@@ -820,12 +931,13 @@
       try {
         const tx = db.transaction('b', 'readwrite');
         const os = tx.objectStore('b');
-        put.forEach(function (c) { os.put({ counter: counter, crc: crc32(bytes), bytes: bytes }, base + c); });
+        put.forEach(function (c) { os.put({ counter: counter, crc: blobSum(bytes), bytes: bytes }, base + c); });
         if (typeof tx.commit === 'function') tx.commit();   // do not wait for the answers: a page that is being closed never gets them, and the browser would drop the write
         tx.oncomplete = function () {
           const k = { a: known.a, b: known.b, damaged: false };
           put.forEach(function (c) { k[c] = counter; });
           if (id === blobId) { blobKnown[slot] = k; blobGiven[slot] = counter; }   // (what is there now is the running game's own)
+          lsDrop(id, slot, known.damaged ? undefined : counter);   // the store has it: the entry of the last moment (this number or an older one) is no longer needed
           if (slot === 4 && id === cartId) refreshWorldSeed();
           answer(true);
         };
@@ -896,13 +1008,20 @@
       } catch (e) { blobLost(db, e); answer(null); }
     }, null);
   }
+  // localStorage as the journal of the regions: a region that does not fit beside the saves of the last moment gets their room
+  function regionJournal() {
+    let l = null;
+    try { l = window.localStorage; } catch (e) { l = null; }
+    if (!l) return null;
+    return { get length() { return l.length; }, key: function (i) { return l.key(i); }, getItem: function (k) { return l.getItem(k); }, removeItem: function (k) { l.removeItem(k); }, setItem: function (k, v) { setWithRoom(l, k, v); } };
+  }
   function regionBind(id) {
     if (EMBED || !M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }   // (a framed copy keeps nothing in browser storage)
     const RS = window.EmberRegionStore;
     regionToldNoDb = false;
     const gen = blobGen;
     if (regionDriver) regionDriver.release();
-    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), (function () { try { return window.localStorage; } catch (e) { return null; } })()), {
+    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), regionJournal()), {
       locks: (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks : null,
       lockPrefix: blobKeyBase(id) + 'lock:',
       unavailable: function () { return typeof indexedDB === 'undefined'; },
@@ -936,15 +1055,20 @@
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
-    regionFlush();   // the changes of an endless block world, whatever the cart did with blobs
-    if (!M || crashed || worldsHold || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
+    // A cart that knows blob_save and has not saved yet in this run is asked, too: what it changed in the land is written below, and its own side of that (the blocks it took out or put
+    // down) has to go with it. Never before its saves are in and it has run for a second: a cart that is told "none" too early begins a new game, and one that has not loaded its save yet
+    // (a tab in the background that was never looked at) could save an empty one over it.
+    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok' && stat(0) >= 60));
+    if (!M || crashed || worldsHold || !asks) { regionFlush(); return; }   // (the changes of an endless block world, whatever the cart does with blobs)
     safe(function () {
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
         let saved = false;
         for (let s = 0; s < BLOB_SLOTS; s++) saved = !!M._ec_blob_pending(s) || saved;
-        if (saved) regionFlush();   // what the cart changed in the world in the ticks of leaving goes to the store before the save that speaks of it
+        // The world first, then the save that speaks of it, with nothing between them: a busy browser may end a page that is being closed after any of these ticks. What the cart changed up
+        // to its last tick of leaving is in both then, or in neither.
+        if (i === 0 || saved) regionFlush();
         blobPoll(true);
         let writing = false;
         for (let s = 0; s < BLOB_SLOTS; s++) writing = writing || !!M._ec_blob_pending(s);
@@ -1405,6 +1529,7 @@
       const base = blobKeyBase(id), range = IDBKeyRange.bound(base, base + '\uffff');
       const plan = await WF.merge(db, base, range, f, worldId);
       done = true;
+      lsDropGame(id, plan && plan.blob ? [4, plan.blob.slot] : [4]);           // (the world list and the new world's slot were written above every number the store held)
       if (regionDriver) { regionDriver.release(); regionDriver = null; }
       crashed = true; worldsHold = false;
       await reboot(false, 'imported a world');
@@ -1453,6 +1578,7 @@
       if (w.any) kept = worldsDownload(id, w);
       await WF.replace(w.db, w.base, w.range, f);
       done = true;
+      lsDropGame(id);                                                          // (the worlds of the file count from 1: no entry of the old worlds may come over them)
       worldsJournal(w.base).forEach(function (k) { store.del(k); });
       store.set(keySaves(id), JSON.stringify(SF.clean(f.slots)));
       store.set(keyStamp(id), newStamp());

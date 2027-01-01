@@ -280,7 +280,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const c = cold === null ? { stored: false, order: 'none', leaving: 0 } : await run('(function (flags) { if (flags & 1) ' + cold[1] + '})(1)');
     check(c.stored && c.order === 'regions, blob' && c.leaving === 0, 'a cold load while a save waits for its regions: both are handed to the store, the regions first (' + JSON.stringify(c) + ')');
     const l = await run('blobLeave()');
-    check(l.stored && l.order === 'regions, regions, blob' && l.leaving === 0, 'the page goes away: a block changed in the ticks of leaving is stored before the save that speaks of it (' + JSON.stringify(l) + ')');
+    check(l.stored && l.order === 'regions, blob' && l.leaving === 0, 'the page goes away: after the tick of leaving the regions (with a block changed in that tick), then the save that speaks of them, and nothing before or between (' + JSON.stringify(l) + ')');
   }
   {
     const app = fs.readFileSync(APP, 'utf8');
