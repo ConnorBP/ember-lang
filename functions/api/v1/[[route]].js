@@ -1193,15 +1193,14 @@ async function takeAiQuota(kv, env, who) {
 }
 
 // The names of the community carts. index:slugs is a list for quick reading; the truth are the keys meta:<slug>, which two authors of the same
-// moment cannot take from one another. After every change, and twice a day, the next reader (index:next says when) compares the two.
-const INDEX_SETTLE_MS = 3 * 60000;
-const INDEX_RECHECK_MS = 12 * 3600000;
+// moment cannot take from one another. Who changes the list notes the time (index:changed); the first visitor three minutes later compares the two
+// and notes that (index:checked), and so does one visitor a day.
 async function readSlugs(kv, env, sure, oldGone) {
-  const [idx, next] = await Promise.all([kv.get('index:slugs', 'json'), S.getJson(kv, 'index:next')]);
+  const [idx, changed, checked] = await Promise.all([kv.get('index:slugs', 'json'), S.getJson(kv, 'index:changed'), S.getJson(kv, 'index:checked')]);
   const slugs = (Array.isArray(idx) ? idx : []).filter(isValidSlug);
   const now = Date.now();
   const m = S.memoryOf(kv);
-  const due = !next || now >= next.at;
+  const due = !S.isRight(changed, checked, now) && !(changed && now < changed.at + S.SETTLE_MS);
   if (!sure && (!due || now - m.listing.get('index') < 60000)) return slugs;   // (one visitor of a moment does it)
   S.noteListing(m, 'index', now);
   const keys = S.mayList(kv, sure) ? await S.listKeys(kv, 'meta:', 20000) : null;
@@ -1212,7 +1211,7 @@ async function readSlugs(kv, env, sure, oldGone) {
   if (sure || (await S.mayWrite(kv, env, 2, 0.6))) {
     try {
       if (missing.length) await kv.put('index:slugs', JSON.stringify(all));
-      if (due) await kv.put('index:next', JSON.stringify({ at: now + INDEX_RECHECK_MS }));
+      if (due) await kv.put('index:checked', JSON.stringify({ at: now }));
     } catch (e) { /* the next reader */ }
   }
   return all;
@@ -1222,7 +1221,7 @@ async function changeSlugs(kv, slug, add) {
   const idx = await kv.get('index:slugs', 'json');
   const slugs = Array.isArray(idx) ? idx : [];
   const put = async (key, v) => { try { await kv.put(key, JSON.stringify(v)); } catch (e) { /* (a key takes one write a second) the next reader compares */ } };
-  await put('index:next', { at: Date.now() + INDEX_SETTLE_MS });
+  await put('index:changed', { at: Date.now() });
   if (slugs.includes(slug) !== add) await put('index:slugs', add ? slugs.concat([slug]) : slugs.filter((x) => x !== slug));
 }
 

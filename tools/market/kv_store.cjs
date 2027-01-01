@@ -455,5 +455,5 @@ async function removePlayer(kv, slug, board, tagUp, ownKeys) {
 module.exports = {
   getMany, personOf, readPerson, isHidden, isHeld: R.isHeld, newCartsBeside, forgetNewCart, cartState, approvalQueueOn, modOf, ownState, lookUp,
   memoryOf, getJson, kvDelete, envNumber, csvSet, readBody, mayWrite, tellDay, mayCount, mayList, listKeys, noteListing,
-  entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
+  entryKey, readEntryKey, readBoard, submitScore, removePlayer, isRight, SETTLE_MS,
 };
