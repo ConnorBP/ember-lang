@@ -4217,3 +4217,13 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## Tests That Clean Up After Themselves, and the Shaky Ones (2027-01-01)
+
+- **What is new:** a test that makes a scratch folder takes it away when it passes and keeps it, with its path printed, when it fails or when `EMBER_KEEP_TMP=1` is set. One small helper for each kind of test (`tools/test_tmp/`: node, shell for bash and plain sh, C++). The helper only removes what a test made itself, in a folder with a unique name directly under the temp directory; it never follows a link and never removes a whole folder in one command.
+- **Lesson about a cleanup that is too clever:** the helper is tried against a scratch folder with links to a folder outside, a path that is `/`, empty, the home folder. A control that follows links must empty the outside folder, or the test proves nothing.
+- **Lesson about old cleanups:** several tests removed their files by name at the end, also after a failure, and so hid what a failed run had made. Where that was all they did, it is gone.
+- **Lesson about shaky checks:** the three that were looked into were each a real cause, not a long wait. The Log link: a compile that ended after the tap took the bubble back to the first error (product, `editor.js`). "Saves again": a press reached a restarted game before its saves were read (test). The run time limit of the shaders: the judgement went by the clock of a machine that may be busy; the pace now reads a clock the test moves (`ShaderGl::test_clock`), and what the test claims about waiting is counted on the fence calls.
+- **Next:** the tests that still make folders without the helper (listed in `TODO.md`), the Python tests, and the page of `blobs_check` that did not come up once in eleven runs.
+
+Open points: `TODO.md`, "Tests that clean up after themselves, and the shaky ones".
