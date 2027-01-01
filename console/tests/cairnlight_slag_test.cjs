@@ -272,19 +272,20 @@ const MORE = {
   [K.LL_KETTLE]: { wait: () => 0, plug: (p) => (p.stone ? 0 : 25), drain: () => 0 },
   [K.LL_SANDS]: { shut: () => 0, keg: (p) => (p.kegs ? 5 : 60), night: (p) => Math.max(0, (p.hour < 27500 ? 27500 - p.hour : 0) / 60) },
 };
-function balance(rows) {
-  section('the balance');
+function balance(rows, more, quiet) {          // more: other prices; quiet: only say whether the rule holds
+  const P = more || MORE; let holds = true; if (!quiet) section('the balance');
   for (const kind of [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS]) {
-    const names = Object.keys(MORE[kind]), sum = {}, won = {}; let n = 0; names.forEach((q) => { sum[q] = 0; won[q] = 0; });
+    const names = Object.keys(P[kind]), sum = {}, won = {}; let n = 0; names.forEach((q) => { sum[q] = 0; won[q] = 0; });
     if (names.some((q) => !(rows[kind + q] || []).length)) continue;
     for (let s = 0; s < 200; s++) {          // two hundred arrivals: the played seconds of one of the seeds, and a place and an hour by a hash
       let h = Math.imul(s + 7, 2654435761) >>> 0; const draw = (n) => { h = (Math.imul(h ^ (h >>> 15), 2246822519) + 101) >>> 0; return (h >>> 9) % n; }, p = { water: draw(10) < 6, kegs: draw(2) === 1, stone: draw(2) === 1, hour: draw(43200) }; let best = '', bc = 1e9;
-      for (const q of names) { const l = rows[kind + q], c = l[s % l.length], v = c.s + c.goods + MORE[kind][q](p); sum[q] += v; if (v < bc) { bc = v; best = q; } }
+      for (const q of names) { const l = rows[kind + q], c = l[s % l.length], v = c.s + c.goods + P[kind][q](p); sum[q] += v; if (v < bc) { bc = v; best = q; } }
       won[best]++; n++;
     }
     const avg = names.map((q) => sum[q] / n).sort((a, b) => a - b), top = Math.max(...names.map((q) => won[q])) / n;
-    check(avg[0] >= avg[1] / 2 && top <= 0.7, 'land ' + kind + ': ' + names.map((q) => q + ' ' + (sum[q] / n).toFixed(0) + ' s, cheapest in ' + Math.round(won[q] * 100 / n) + ' %').join('; ') + ' (best against second ' + (avg[0] / avg[1]).toFixed(2) + ')');
+    const good = avg[0] >= avg[1] / 2 && top <= 0.7; holds = holds && good; if (!quiet) check(good, 'land ' + kind + ': ' + names.map((q) => q + ' ' + (sum[q] / n).toFixed(0) + ' s, cheapest in ' + Math.round(won[q] * 100 / n) + ' %').join('; ') + ' (best against second ' + (avg[0] / avg[1]).toFixed(2) + ')');
   }
+  return holds;
 }
 async function answers() {
   section('the answers, with buttons');
@@ -301,12 +302,12 @@ async function answers() {
 }
 
 // ---- random play at the three towers: pours, kegs, blocks, digging, jumps, saves, the title, and a machine that is switched off in the middle ----
-async function random() {
-  section('random play');
-  const runs = +(process.env.SLAG_RUNS || (QUICK ? 3 : 20)); let acts = 0, kills = 0, fires = 0, most = 0, deaths = 0;
+async function random(src, quiet) {          // src: another text of the game; quiet: nothing is checked, the first fault is returned
+  if (!quiet) section('random play');
+  const runs = quiet ? 2 : +(process.env.SLAG_RUNS || (QUICK ? 3 : 20)); let acts = 0, kills = 0, fires = 0, most = 0, deaths = 0;
   for (let s = FIRST; s < FIRST + runs; s++) {
     let x = (s * 7919 + 13) >>> 0; const rnd = (n) => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return (x >>> 8) % n; };
-    const host = new Host(), rounds = QUICK ? 8 : (s <= +(process.env.SLAG_LONG || 2) ? 60 : 12), kind = [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS][s % 3]; let b = await play(CART, 500 + s, host), B = (await towers(b, kind, 1))[0], bad = '', burnt = false;
+    const host = new Host(), rounds = QUICK ? 8 : (s <= +(process.env.SLAG_LONG || 2) ? 60 : 12), kind = [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS][s % 3]; let b = await play(src, 500 + s, host), B = (await towers(b, kind, 1))[0], bad = '', burnt = false;
     await b.cmd(3, rnd(43200)); await b.cmd(26, s % 3); await ground(b, B.x + START[kind][0], B.z + START[kind][1]);
     const stock = async () => bag(b, [[K.I_BUCKET, 1], [K.B_LOAM, 50], [K.B_KEG, 5], [K.B_SLATEBRICK, 20], [K.B_RUSH, 5], [K.B_STONE, 3], [K.B_CLINKER, 9], [K.B_THATCH, 9]], { bucket: [0, K.B_SLAG, K.B_WATER][rnd(3)], pot: rnd(4) === 0 });
     await stock(); if (rnd(2)) await b.cmd(120, B.x + 2, B.y + 1, B.z, 0, 0);
@@ -328,13 +329,14 @@ async function random() {
         if (w === 0) { await b.cmd(17); await b.idle(40); await b.flush(); }
         if (w <= 1) {                        // switched off: what reached the store is there again, a fire that was in it burns
           if (w === 1) { await b.cmd(17); await b.idle(rnd(6)); } kills++; most = Math.max(most, b.maxUnits); host.bs.kill && host.bs.kill(); b.s.kill(rnd(2) === 1);
-          const c = new Bot(M, host, K); await c.boot(CART, { ops: OPS, seed: 900 + s + n }); await c.toTitle(); await c.idle(5); await c.press(BTN.A, 30); b = c; await b.cmd(88); await b.cmd(33); if (b.st.mode !== 2) { bad = 'the game does not go on: mode ' + b.st.mode; break; }
+          const c = new Bot(M, host, K); await c.boot(src || CART, { ops: OPS, seed: 900 + s + n }); await c.toTitle(); await c.idle(5); await c.press(BTN.A, 30); b = c; await b.cmd(88); await b.cmd(33); if (b.st.mode !== 2) { bad = 'the game does not go on: mode ' + b.st.mode; break; }
           await ground(b, B.x + 4, B.z + 4); const q = await look(b, B); if (w === 0 && burnt && q.lit !== 1) bad = 'a fire that was saved is cold after the switch'; burnt = q.lit === 1; await stock();
         }
       } catch (e) { bad = String(e && e.stack).slice(0, 300); }
     }
-    most = Math.max(most, b.maxUnits); if (burnt) fires++; if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
+    most = Math.max(most, b.maxUnits); if (burnt) fires++; if (quiet) { if (bad) return bad; continue; } if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
   }
+  if (quiet) return '';
   check(acts >= runs * 60 && fires === runs, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
 }
 
@@ -427,6 +429,12 @@ async function wrong() {
     check(n1 - n0 > 8 && n3 - n2 > 8 && n5 - n4 <= 1, 'the wind blows through open gaps (' + (n1 - n0) + ') and through sand in them (' + (n3 - n2) + '), not through boards (' + (n5 - n4) + ')');
   }
   if (!want('controls')) return;
+  {                                          // wet hands that do not matter; a wind that sand in a gap stops
+    const w = await play(mutate('        if (g_wet != 0 || g_time < g_wet_until) { return FM_WET; }\n', ''), 51), B = (await towers(w, K.LL_KETTLE, 1))[0]; await w.cmd(3, 6000); await ground(w, B.x - 9, B.z - 8); await until(w, B, (o) => o.jl >= 0 && o.jl < 60, 1500);
+    await bag(w, [], { pot: true }); await w.cmd(612, 700); control((await w.cmd(604, B.mx, B.mz))[1] === 1, 'hands that may be wet');
+    const q = await play(mutate('return v == 0 || falls(v); }\nfn sl_wind_tick', 'return v == 0; }\nfn sl_wind_tick'), 51), C = (await towers(q, K.LL_SANDS, 1))[0]; await q.cmd(3, 6000); await ground(q, C.x - 10, C.z - 14); await q.cmd(120, C.x, C.y, C.z, 0, 0); await q.idle(20);
+    for (const [x, z] of GAPS) await q.cmd(16, C.x + x, C.y, C.z + z, K.B_SAND); await box(q, C.x + 1, C.y - 4, C.z - 1, C.x + 1, C.y - 1, C.z + 1, 0); const n0 = (await look(q, C)).blown; await q.idle(700); control((await look(q, C)).blown - n0 <= 1, 'a wind that loose sand in the gaps holds');
+  }
   const c = await play(mutate('    if (!lk_soft(v) || (v < 64 &&', '    if (v >= 0 || (v < 64 &&'), 51), C = (await towers(c, K.LL_KETTLE, 1))[0];
   await c.cmd(3, 6000); await ground(c, C.x - 9, C.z - 8); await bag(c, [], {}); await c.cmd(16, C.x, C.y, C.z, K.B_STONE); await until(c, C, (o) => o.jl >= 0 && o.jl < 40, 1500); await c.idle(40); control((await look(c, C)).lit === 1, 'a jet that throws nothing: a stone left in the bowl lights it by itself');
 }
@@ -480,6 +488,14 @@ async function uses() {
     }
     check((b.st.pz >> 8) >= Z + 6 && wet === 0, 'over twelve blocks of water on a way of clinker, with one bucket of slag and nothing else: ' + n + ' times poured, ' + ((b.ticks - t) / 60).toFixed(0) + ' s' + ((b.st.pz >> 8) >= Z + 6 ? '' : ' (' + b.why + ')'));
   }
+  if (want('controls')) {
+    const all = [['let hot: bool = g_world == 3 && sl_beside(x, y, z);', 'let hot: bool = false;'], ['if (!lk_soft(kind) && !is_slag(kind)) { continue; }', 'if (!lk_soft(kind)) { continue; }'], ['    if (!sl_may(t)) { return true; }\n', '']];
+    let src = CART; for (const [x, y] of all) src = mutate(x, y, src); const c = await play(src, 61), { X, Z } = await arena(c, 10); await bag(c, [], {});
+    await c.cmd(16, X + 3, AY, Z, K.B_SLAG); await c.cmd(16, X + 2, AY, Z, K.B_KILN); await c.cmd(35, X + 2, AY, Z); control((await get(c, X + 2, AY, Z)) === K.B_KILN, 'slag that feeds no kiln');
+    await c.cmd(614, X + 4, AY, Z + 1); control((await get(c, X + 3, AY, Z)) === K.B_SLAG, 'a keg that leaves slag where it is');
+    await box(c, X - 9, AY, Z - 9, X + 9, AY, Z + 9, 0); await c.cmd(120, X, AY, Z, 0, 0); await c.idle(5); await c.cmd(16, X + 2, AY, Z + 3, K.B_THATCH); await bag(c, [[K.I_BUCKET, 1]], { bucket: K.B_SLAG }); await c.select(K.I_BUCKET); await use(c, X + 0.5, AY, Z + 2.5);
+    control((await look(c, { mx: 0, mz: 0 })).bucket === 0, 'slag that is poured beside thatch without asking');
+  }
   {                                          // the gift of a tower that was lit with slag waits until the rim is cold
     const gift = async (c) => { const B = (await towers(c, K.LL_CINDER, 1))[0]; await ground(c, B.x + 5, B.z - 3); const r = await offer(c, B, 'slag'); await c.idle(90); const e = await c.cmd(146, B.mx, B.mz); return { B, r, code: e[4], lit: e[0] }; };
     const g = await gift(b), B = g.B, o = await look(b, B); await b.cmd(16, B.x + 1, B.y, B.z, K.B_WATER); await b.cmd(16, B.x - 1, B.y, B.z, K.B_WATER); await b.idle(500); const q = await b.cmd(146, B.mx, B.mz), p = await look(b, B);
@@ -502,8 +518,8 @@ async function main() {
   if (want('question')) await question();
   if (want('wrong')) await wrong();
   if (want('uses')) await uses();
-  if (want('random')) await random();
-  if (want('answers')) { const rows = await answers(); if (!process.env.SLAG_ANSWER) balance(rows); }
+  if (want('random')) { await random(); if (want('controls') || !QUICK) { const e = await random(mutate('put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, fi_n);', 'put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, 0);'), true); control(/cold after the switch/.test(e), 'a save that forgets the fires (' + e + ')'); } }
+  if (want('answers')) { const rows = await answers(); if (!process.env.SLAG_ANSWER) { balance(rows); control(!balance(rows, Object.assign({}, MORE, { [K.LL_CINDER]: Object.assign({}, MORE[K.LL_CINDER], { slag: () => 0 }) }), true), 'a tower lit with slag that has its gift at once: that answer is always the best'); } }
   console.log('cairnlight_slag_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS ' + checks + ' checks') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
 }

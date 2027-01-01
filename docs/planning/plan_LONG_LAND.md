@@ -442,7 +442,7 @@ No answer costs less than half of the second best (0.87, 0.54, 0.81), and in eac
 of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood. **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
 Not measured on the handheld: `romi_work/slag/bench` is ready (a walk round each tower, and the jet and the wind without a pause).
 
-**Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; ten things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off. Each rule has a control.
+**Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; seven things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off. Each rule has a control.
 
 ### 5.3 Boat (wave 2)
 
