@@ -85,14 +85,15 @@ const r = engine.replay({ source, seed, params: [3, 0, 12], log });             
 ```
 
 - **What they may be.** An array, a `BigInt64Array` or an `Int32Array` of at most 4096 numbers; each a safe integer (up to 2^53 - 1 in size) or, beyond that, a bigint of 64 bits. Anything else is an
-  `EmberWindowError` with the code `use` and the place: "params[3] is 1.5: whole numbers only". They are copied at once. Left out means none; then everything is as in a game without params.
+  `EmberWindowError` with the code `use` and the place: "params[3] is 1.5: whole numbers only". They are copied at once. Left out means none; then everything is as in a game without params. (JSON has no bigint: send such a number as text and make it one again with `BigInt(text)`.)
 - **They are protected like the seed.** The log records them, 8 bytes each. `replay` compares them with the list that *you* give, number by number, before anything is played: one more or less, another
   value or another order is refused with the reason `PARAMS` (23). So a player cannot change them without the log being refused. Never take the list from the page or out of the log.
 - **They are not secret.** The page has them, and whoever has the log can read them. What the player is not to know yet does not belong there.
 - **`param(i)` outside the list** is a trap with its line: "param(3): the run has 3 params, numbers 0 to 2". A game can ask for the number it needs first: `assert(params() == 21, "a room has 21 numbers");`.
 - They count in the state hash, and towards `limits.logBytes`.
 
-A whole example is `window/sample/rooms.ember` with `window/sample/rooms.mjs`: three rooms of a dungeon with 21 numbers each, one `game.wasm`, played and checked.
+A whole example is `window/sample/rooms.ember` with `window/sample/rooms.mjs`: three rooms of a dungeon with 21 numbers each, one `game.wasm`, played and checked
+(`EW_DIST=... node window/sample/rooms.mjs`).
 
 ### From numbers written into the source to params
 

@@ -1,6 +1,8 @@
 // Params and compiled games: one game.wasm, made from the source alone, plays every list as the interpreter does, whoever plays beside it. The engine with the switches for faults is the
 // control: numbers that belong to the run that began last, a replay that does not look at them.
-import { api, module } from '../wasm/data.mjs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { DIST, WINDOW, api, module } from '../wasm/data.mjs';
 import { SEES, sumOf } from '../wasm/params_test.mjs';
 import { rooms, made } from './games.mjs';
 import { begin, playBoth } from './both.mjs';
@@ -26,6 +28,8 @@ export async function paramsCompiledTests(s) {
     s.eq([a.compiled === b.compiled, a.params.join() !== b.params.join(), a.params.length, first.problem, second.problem, first.steps > 60 && second.steps > 60, [null, a.compiled].map((c) => [replay(a.params, c), replay(b.params, c)])],
       [true, true, 21, '', '', true, [['OK', 'PARAMS'], ['OK', 'PARAMS']]], 'one compiled game plays two different lists with the same results as the interpreter, and a log made with one list is refused with the other');
   }
+  const sample = spawnSync(process.execPath, [path.join(WINDOW, 'sample/rooms.mjs')], { encoding: 'utf8', env: { ...process.env, EW_DIST: DIST } });
+  s.ok(sample.status === 0 && /^room 1 \[480 270 5 .*\]: \d+ s, a log of \d+ bytes, checked in .*: \d+ points, \d+ hearts, /.test(sample.stdout), `sample/rooms.mjs plays room after room with one game.wasm and its server counts them (${sample.stdout.trim().split('\n').length})`, sample.stdout + sample.stderr);
   const bad = []; for (const params of [undefined, [0], new Array(4096).fill(5), [2n ** 63n - 1n, -(2n ** 63n)], new Int32Array([4, 5])]) { const r = playBoth([engine, engine], { source: SEES, seed: 1, params, compiled: sees, records: idle(20) }, { pictures: 1 }); if (r.problem || r.steps !== 20) bad.push(`${params && params.length}: ${r.problem || r.steps}`); }
   s.eq(bad, [], 'none, one, 4096 and the largest: the same both ways, pictures too');
   const trap = '@entry fn e() {\n  trace("x");\n}\n@on_step fn t() {\n  result(0, param(step() * 2));\n}\n@on_draw fn d() {\n  num(param(9));\n}', t = { source: trap, seed: 1, params: [1, 2, 3], compiled: mod(await made(trap)) }, r = playBoth([engine, engine], { ...t, records: idle(4) }, { pictures: 1 }), x = begin(engine, t).run; x.step(); const drawn = x.draw(0, 1, 1); x.step();
