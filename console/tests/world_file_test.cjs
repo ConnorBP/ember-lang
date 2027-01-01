@@ -94,7 +94,7 @@ async function store() {
   const st = new RS.RegionStore({ get: async (k) => ({ ok: true, v: db.data.get(k) }), put: async () => 0, keys: async () => [...db.data.keys()], del: async () => true }, B);
   const g = await st.read('4001', 0, -1); check(g.status === 1 && eq(g.best.bytes, what.regions[2].bytes), 'the page\'s region store reads an imported region');
 }
-store().then(() => {
+store().then(async () => {
   // ---- active world seed (LWD1 directory blob or legacy slot 12) ----
   const makeDir = (recs, badSum) => {
     const u = new Uint8Array(832), dv = new DataView(u.buffer);
@@ -202,6 +202,15 @@ store().then(() => {
   check(m1.plan.regions.length === 2 && m1.plan.regions.every((r) => r.world === '4002') && eq(m1.plan.regions[0].bytes, bytes(48, 20)), 'mergeWorld remaps only the selected world\'s regions to the new id');
   const m1List = WF.listWorlds({ blobs: [{ slot: 4, bytes: m1.plan.dirBytes }], regions: [] });
   check(m1List.length === 3 && m1List[0].id === 4002 && m1List[0].slot === 6 && m1List[0].name === 'COVE' && m1List[0].text === 'LANTERN' && m1List[0].seed === 777 && m1List[0].ver === 2, 'mergeWorld updates LWD1 directory with valid checksum and puts imported world on top');
+
+  // a region names its world in its own bytes, and the core takes none that names another world than the one it is kept under: the new number is written into them
+  { const reg = (world, n) => { const b = bytes(n, 7); b[0] = 69; b[1] = 82; b[2] = 4; new DataView(b.buffer).setBigInt64(3, BigInt(world), true); return b; }, names = (b) => String(new DataView(b.buffer, b.byteOffset, b.byteLength).getBigInt64(3, true));
+    const f = { blobs: srcFile.blobs, regions: [{ world: '4001', rx: 0, rz: -1, bytes: reg('4001', 90) }, { world: '4001', rx: 1, rz: 0, bytes: reg('4000', 40) }, { world: '4002', rx: 0, rz: 0, bytes: reg('4002', 50) }] }, was = f.regions.map((q) => q.bytes.slice());
+    const m = WF.mergeWorld(exState, f, 4001), same = (a, b) => eq(a.subarray(0, 3), b.subarray(0, 3)) && eq(a.subarray(11), b.subarray(11));
+    check(m.ok && m.plan.regions.length === 2 && m.plan.regions.every((q, i) => names(q.bytes) === '4002' && same(q.bytes, was[i])) && f.regions.every((q, i) => eq(q.bytes, was[i])), 'mergeWorld writes the new number of the world into each of its regions, and nothing else (also into one that named a wrong number before)');
+    const db = makeDb(); await WF.replace(db, B, RANGE, { id: 'cairnlight', blobs: [], regions: f.regions });
+    const k1 = db.data.get(B + 'reg:4001:0:-1:a'), k2 = db.data.get(B + 'reg:4001:1:0:a'); check(k1 && k2 && eq(k1.bytes, was[0]) && names(k2.bytes) === '4001' && same(k2.bytes, was[1]) && k1.crc === RS.crc32(k1.bytes) && k2.crc === RS.crc32(k2.bytes), 'replace leaves a region that names its world as it is, and puts one right that names another (a world that was added before this was known); the check sums are those of the bytes');
+  }
 
   // mergeWorld: into empty store (no slot 4)
   const mEmpty = WF.mergeWorld({ blobs: [], regions: [] }, srcFile, 4002);

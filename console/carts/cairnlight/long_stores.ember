@@ -27,7 +27,7 @@ const M_ST_SICK: i64 = 47;
 const ST_NEVER: i64 = 1 << 50;
 const ST_SICK: i64 = 7200;               // land whose changes have waited this long is not stored for now (its file is damaged, the store refuses it): it may not take all the hands
 global st_s: i64[64]; global st_q: i64[64];
-global st_mg: i64 = 0;                   // entries that hold already what a thing without M held (bits; in the block)
+global st_mg: i64 = 0;                   // entries that hold already what a thing without M held: taken from it, or put together with it (bits; in the block: where the file of the land could not be written it still says no M)
 global st_i: i64 = 0;                    // the entry that is looked at next (one a tick)
 global st_evq: i64 = 0;                  // the first block without the entries that had to go before their time (ST_NEVER: not written yet)
 global st_ld: i64 = 0;                   // entries (bits) whose thing the land has held, or may hold: such a bundle does not simply move (st_move)
@@ -117,7 +117,7 @@ fn st_take(lo: i64, hi: i64, x: i64, y: i64, z: i64, s: i64) -> i64 {       // .
     if (st_sick) { return 0 - 1; }
     let u: i64 = st_slot(lo, hi);
     if (u < 0) { return u; }
-    st_s[u] = s; st_q[u] = 0; st_mg = st_mg & ~(1 << u); st_ld = s == 4 ? st_ld | (1 << u) : st_ld & ~(1 << u);
+    st_s[u] = s; st_q[u] = 0; let bit: i64 = 1 << u; st_mg = s == 4 ? st_mg | bit : st_mg & ~bit; st_ld = s == 4 ? st_ld | bit : st_ld & ~bit;
     if (u < ST_BD) { g_cr_on[u] = 1; g_cr_x[u] = x; g_cr_y[u] = y; g_cr_z[u] = z; for (let mut i: i64 = u * 16; i < u * 16 + 16; i += 1) { g_cr_id[i] = 0; g_cr_n[i] = 0; } return u; }
     if (u < ST_F) { let b: i64 = u - ST_BD; g_bd_on[b] = 1; g_bd_x[b] = x; g_bd_y[b] = y; g_bd_z[b] = z; for (let mut i: i64 = b * 48; i < b * 48 + 48; i += 1) { g_bd_id[i] = 0; g_bd_n[i] = 0; } return u; }
     let f: i64 = u - ST_F; g_f_k[f] = FK_KILN; g_f_x[f] = x; g_f_y[f] = y; g_f_z[f] = z; g_f_t[f] = 0; g_f_a[f] = 0; g_f_b[f] = 0; g_f_c[f] = 0;
@@ -259,7 +259,7 @@ fn st_ap_bundle(b: i64) -> bool {          // the new parts are set beside the o
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i);
         if (thing_get(t, 2) != y) { continue; }
-        if ((thing_get(t, 4) & ST_M) == 0 && full) { let c: i64 = st_bcell(x, y, z); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; } return false; }      // another one lies here: this one lies beside it
+        if ((thing_get(t, 4) & ST_M) == 0 && full && ((st_mg >> (ST_BD + b)) & 1) == 0) { let c: i64 = st_bcell(x, y, z); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; } return false; }      // another one lies here: this one lies beside it
         turn = (thing_get(t, 7) & 4) ^ 4;
     }
     if (full && n == 0 && vox_get(x, y, z) > 0 && !is_none(st_rise(x, y, z))) { return false; }          // (something came over it: bundle_tick moves it first)

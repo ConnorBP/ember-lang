@@ -6,8 +6,9 @@
 // of the pieces built, read back at its start into slot 43.
 // Checked: a file made at one address gives the same blocks, the same big save and the same small slots at the other; over worlds that are there already the page asks, puts them into a
 // file first, and that file brings them back; what was imported is still there after a reload; a file that is damaged, cut off or of another cart changes nothing.
+// A world of CAIRNLIGHT that is added as ONE world to the worlds of another browser has its blocks, its crates and all that lies in them (section 3.6: a real world, the real game on the page).
 // The save of the last moment comes with the blocks it speaks of, or not at all (section 5; the browser drops the last writes).
-// Controls, which must FAIL: a page whose import leaves the regions out; a page that keeps the big save of the last moment without asking for its regions. Never the user's browser: its own profile in OUT. Nothing is deleted recursively.
+// Controls, which must FAIL: a page whose import leaves the regions out; a page that adds a world without writing its new number into its regions; a page that keeps the big save of the last moment without asking for its regions. Never the user's browser: its own profile in OUT. Nothing is deleted recursively.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
   const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
@@ -25,8 +26,8 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_worlds_page.'));
 fs.mkdirSync(OUT, { recursive: true });
-const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9899);   // (PORT to PORT + 5 are the page's servers)
-if (DBG >= PORT && DBG <= PORT + 5) throw new Error('DBG ' + DBG + ' is one of the ports of the page (' + PORT + ' to ' + (PORT + 5) + ')');
+const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9899);   // (PORT to PORT + 7 are the page's servers)
+if (DBG >= PORT && DBG <= PORT + 7) throw new Error('DBG ' + DBG + ' is one of the ports of the page (' + PORT + ' to ' + (PORT + 7) + ')');
 const MODULE_DIR = process.env.EMBER_WEB_MODULE_DIR ? path.resolve(process.env.EMBER_WEB_MODULE_DIR) : '';
 let fails = 0;
 function check(cond, msg) { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
@@ -43,6 +44,7 @@ if (!fs.readFileSync(path.join(site, 'ember_console.js')).includes('_ec_reg_pull
 }
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 let looseForgotten = false;                                // (the control of section 5: an app.js that does not ask for loose regions)
+let brokenNumber = false;                                  // (the control of section 3.6: an import that leaves the old number of the world in its regions)
 let brokenImport = false;                                  // (the control: the page is served with an import that forgets the regions)
 const serve = (port) => http.createServer((q, r) => {
   let u = '/'; try { u = decodeURIComponent(q.url.split('?')[0]); } catch (e) { r.writeHead(400); r.end(); return; }
@@ -52,11 +54,12 @@ const serve = (port) => http.createServer((q, r) => {
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   let b = fs.readFileSync(f);
   if (brokenImport && u === '/world_file.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
+  if (brokenNumber && u === '/world_file.js') { const t = b.toString(), m = 'if (u.length >= 19 && '; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'if (false && ')); }
   if (looseForgotten && u === '/app.js') { const t = b.toString(), m = 'if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }'; if (t.split(m).length !== 2) throw new Error('the control does not fit app.js any more'); b = Buffer.from(t.replace(m, '')); }
   r.end(b);
 }).listen(port, '127.0.0.1');
-for (const k of [0, 1, 2, 3, 4, 5]) serve(PORT + k);
-const ADDR = [0, 1, 2, 3, 4, 5].map((k) => PORT + k).map((p) => 'http://127.0.0.1:' + p + '/index.html');
+for (const k of [0, 1, 2, 3, 4, 5, 6, 7]) serve(PORT + k);
+const ADDR = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => PORT + k).map((p) => 'http://127.0.0.1:' + p + '/index.html');
 
 // ---- the cart: the endless example with a builder and a check number
 const MARK = 'REGION_CHECK_MARK';
@@ -482,6 +485,55 @@ await closeTab(t); await closeTab(u);
   check(/12 world slots.*Nothing changed/.test(await saysSoon(m, /Could not import/, 20000)), 'full 12/12 world list refuses single-world merge cleanly via status line');
   check(!m.logs.length, 'no exception in single-world import tab (' + m.logs.slice(0, 2).join(' ') + ')');
   await closeTab(m);
+
+  // 3.6. a world that was really played: CAIRNLIGHT, four crates, two of them filled, a bundle on the ground, a tower. The game itself makes it (the driver of cairnlight_stores_test.cjs, the same module as
+  // the page's), it goes into a file, and the page of another browser, which has a HOME of its own, adds it as one world. Then the game on that page plays it; and the driver reads that browser's store and counts
+  process.argv[2] = root; process.argv[3] = MODULE_DIR ? path.join(MODULE_DIR, 'ember_console.js') : path.join(root, 'web', 'console', 'ember_console.js');
+  const S = require(path.join(root, 'console', 'tests', 'cairnlight_stores_test.cjs')), K = S.K, F1 = S.FLOOR + 1;
+  await S.open();
+  const gather = (host) => {
+    const blobs = [], regions = new Map();
+    for (let i = 0; i < 16; i++) { const b = host.bs.best(i); if (b && b.bytes.length) blobs.push({ slot: i, bytes: Uint8Array.from(b.bytes) }); }
+    for (const [k, v] of host.be.m) { const q = /reg:(-?\d+):(-?\d+):(-?\d+):[ab]$/.exec(k); if (!q) continue; const id = q.slice(1).join(':'), o = regions.get(id); if (!o || o.counter < v.counter) regions.set(id, { world: q[1], rx: +q[2], rz: +q[3], counter: v.counter, bytes: v.bytes }); }
+    return { blobs, regions: [...regions.values()] };
+  };
+  const leave = async (q) => { await S.save(q.s); await S.run(q.s, 300, 0); await S.press(q.s, S.BTN.START, 3); await S.press(q.s, S.BTN.B, 3); await S.run(q.s, 300, 0); await S.kill(q.s, q.host); return gather(q.host); };
+  const g = await S.fresh(), { s, bx, bz } = g, ids = [K.I_TIN, K.I_RESIN, K.I_BRONZE, K.I_SILK];
+  await S.give(s, 0, K.B_CRATE, 4); for (let i = 0; i < 4; i++) await S.put(s, K.B_CRATE, bx - 6 + 3 * i, bz - 4);
+  await S.give(s, 1, K.I_TIN, 50); await S.give(s, 2, K.I_RESIN, 44); for (const i of [1, 2]) { await S.cmd(s, 601, bx - 9 + 3 * i, F1, bz - 4); await S.cmd(s, 602, i, 1); await S.cmd(s, 603); }
+  await S.settle(s); await S.give(s, 3, K.I_SILK, 21); await S.cmd(s, 601, bx, F1, bz - 4); await S.cmd(s, 602, 3, 1); await S.cmd(s, 603);          // (two crates lie in the land, one is still in the game's own block)
+  await S.cmd(s, 609, K.I_BRONZE, 31, bx + 6, F1, bz + 6); for (let y = 0; y < 9; y++) await S.cmd(s, 16, bx + 9, F1 + y, bz - 9, K.B_SLATE);
+  await S.cmd(s, 120, bx, F1, bz, 0, 0); const owned = await S.countHere(s), played = WF.build({ id: 'cairnlight', origin: 'official', title: 'CAIRNLIGHT', slots: [] }, await leave(g), '2027-01-01T00:00:00.000Z').join('');
+  const own = await leave(await S.fresh()), CP = 'ember-pocket:v1:blob:cairnlight:';
+  const addOne = async (at, label) => {
+    const c = await openTab(ADDR[at], CAPTURE);
+    await wait(c, 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.WorldFile', 30000);
+    await putIdb(c, own.blobs.map((b) => ({ k: CP + b.slot + 'a', counter: 1, crc: RS.crc32(b.bytes), bytes: b.bytes })).concat(own.regions.map((q) => ({ k: CP + 'reg:' + q.world + ':' + q.rx + ':' + q.rz + ':a', counter: 1, crc: RS.crc32(q.bytes), bytes: q.bytes, extra: { world: q.world, rx: q.rx, rz: q.rz } }))));
+    await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="cairnlight"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await wait(c, 'EP.App.state.cartId === "cairnlight" && EP.App.state.loaded', 60000);
+    await c.ev('document.getElementById("savesPanel").open = true'); await give(c, played);
+    await wait(c, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000);
+    const list = await c.ev('document.getElementById("savesAskList").textContent');
+    await c.ev('document.querySelector(\'#savesAskList input[value="4000"]\').click(); document.getElementById("savesAskOne").click();');
+    const told = await saysSoon(c, /^Imported HOME|^Could not/, 30000);
+    await wait(c, 'EP.App.state.cartId === "cairnlight" && EP.App.state.loaded', 60000);
+    // the game on the page plays the world that was added (the one played last stands on the title): A, and its land is made
+    for (let i = 0; i < 40 && !(await c.ev('EP.App.M._ec_vox_info(9) >= 64')); i++) { await c.ev('EP.App.step(16, 2)'); await fast(c, 3); }
+    await fast(c, 30); const bits = await saved(c), dump = await dumpIdb(c, CP), host = new S.Host();
+    check(!c.logs.length, label + ': no exception (' + c.logs.slice(0, 2).join(' ') + ')'); await closeTab(c);
+    for (const [k, v] of Object.entries(dump)) {
+      const key = k.slice(CP.length), bytes = new Uint8Array(Buffer.from(v.b64, 'base64')), q = /^reg:(-?\d+):(-?\d+):(-?\d+):[ab]$/.exec(key), b = /^(\d+)([ab])$/.exec(key);
+      if (q) host.be.m.set('h:' + key, { world: q[1], rx: +q[2], rz: +q[3], counter: v.counter, crc: RS.crc32(bytes), bytes }); else if (b) host.bs.slots[+b[1]][b[2]] = { counter: v.counter, bytes, torn: false };
+    }
+    const t = await S.boot(host); await S.toPlay(t); await S.go(t, bx, F1, bz); await S.settle(t); const now = await S.booksOf(t, [[bx, bz]]); let tower = 0;
+    for (let y = 0; y < 9; y++) if ((await S.cmd(t, 14, bx + 9, F1 + y, bz - 9, 0))[0] === K.B_SLATE) tower++;
+    host.drv.unbind(); return { list, told, bits, crates: now.crates, tower, have: S.show(now.t, ids), ok: now.crates === 4 && tower === 9 && S.same(now.t, owned, ids) };
+  };
+  const a = await addOne(6, 'a played world');
+  check(/land 2,|land 2$|land 2[^0-9]/.test(a.list) && !/land 102/.test(a.list), 'the chooser says land 2 of a world whose number is 102 (' + a.list.slice(0, 80) + ')');
+  check(/^Imported HOME/.test(a.told) && a.ok && (a.bits & 4) === 0, 'a world that was played is added as one world: its four crates, all that lies in them, the bundle and the tower are there (' + JSON.stringify([a.crates, a.tower, a.have, a.bits]) + ' of ' + S.show(owned, ids) + ')');
+  brokenNumber = true; const b = await addOne(7, 'the control'); brokenNumber = false;
+  control(!b.ok && (b.bits & 4) !== 0, 'an import that leaves the old number of the world in its regions: its land is damaged to the game (' + JSON.stringify([b.crates, b.tower, b.have, b.bits]) + ')');
 }
 
 // 4. the control

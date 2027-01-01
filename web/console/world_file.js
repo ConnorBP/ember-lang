@@ -115,6 +115,15 @@
       };
     });
   }
+  // A region names its world in its own bytes ("ER", the format, then the world's number in 8 bytes: console_vox_region.hpp), and the core takes none that names another world than the one it is kept under:
+  // it calls it damaged, and the land there has neither its blocks nor its crates. So the number a world gets here is written into each of its regions; the check sum is made of these bytes, after that.
+  // (A file made from a browser in which a world was once added without this has regions with the number from before: they come right the same way.)
+  function regionFor(bytes, world) {
+    const u = new Uint8Array(bytes);
+    if (u.length >= 19 && u[0] === 0x45 && u[1] === 0x52) new DataView(u.buffer).setBigInt64(3, BigInt(world), true);
+    return u;
+  }
+  function regionRec(r) { const b = regionFor(r.bytes, r.world); return { world: r.world, rx: r.rx, rz: r.rz, counter: 1, crc: crc32(b), bytes: b }; }
   // the worlds of the file in the place of the cart's own: one transaction, all or nothing
   function replace(db, base, range, file) {
     return new Promise(function (resolve, reject) {
@@ -122,7 +131,7 @@
       keys.onsuccess = function () {
         for (const k of keys.result) if (KEY.test(String(k).slice(base.length))) os.delete(k);
         for (const b of file.blobs) os.put({ counter: 1, crc: crc32(b.bytes), bytes: b.bytes }, base + b.slot + 'a');
-        for (const r of file.regions) os.put({ world: r.world, rx: r.rx, rz: r.rz, counter: 1, crc: crc32(r.bytes), bytes: r.bytes }, base + 'reg:' + r.world + ':' + r.rx + ':' + r.rz + ':a');
+        for (const r of file.regions) os.put(regionRec(r), base + 'reg:' + r.world + ':' + r.rx + ':' + r.rz + ':a');
       };
       tx.oncomplete = function () { resolve(); };
       tx.onerror = tx.onabort = function () { reject(tx.error || new Error('the store refused')); };
@@ -309,7 +318,7 @@
     if (!parseDir(outDir)) return mergeFail('could not build a valid world list');
     const srcWorld = String(src.id), dstWorld = String(newId);
     const regions = [];
-    for (const r of fRegions) if (r.world === srcWorld) regions.push({ world: dstWorld, rx: r.rx, rz: r.rz, bytes: new Uint8Array(r.bytes) });
+    for (const r of fRegions) if (r.world === srcWorld) regions.push({ world: dstWorld, rx: r.rx, rz: r.rz, bytes: regionFor(r.bytes, dstWorld) });
     return { ok: true, error: '', plan: { worldId: newId, oldId: src.id, newSlot: newSlot, replacedHome: replaceHome, name: src.name.trim() || (src.isHome ? 'HOME' : 'WORLD'), dirBytes: outDir, blob: blobBytes ? { slot: newSlot, bytes: blobBytes } : null, regions: regions } };
   }
   // Merge one world from `file` into the store in a single readwrite transaction, preserving all existing worlds and slot 4 ping-pong copies.
