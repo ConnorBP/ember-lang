@@ -306,7 +306,7 @@ async function borderSection() {
   const over = async (src, faults, every) => {
     const g = await S.fresh(src), { s, host, bz } = g, x = 512; await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz - 6); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz - 6);
     await crate(s, x - 8, bz + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await belt(s, x - 6, bz + 2, 1, 12); await crate(s, x + 6, bz + 2); await S.settle(s); const wantIt = await countHere(s), pics = S.film(host); faults(host); await spout(s, x - 7, bz + 2);          // (the line begins now: until the first block that says so is safe the land may not know)
-    const step = async (n) => { await cmd(s, 17); await run(s, n, 0); }; await step(60); await step(60);
+    const step = async (n) => { await cmd(s, 17); await run(s, n, 0); }; await step(60); await step(60); await step(190); await step(170);          // (by now the first goods are in the crate at the end)
     // the crate at the end is opened and shut, some of it taken, a heap let go of over the belt, goods taken off it, a belt dug away and laid again
     await cmd(s, 601, x + 6, F1, bz + 2); await cmd(s, 602, 0, 0); await step(40); await cmd(s, 603); await step(50); await stand(s, x - 2, bz + 1); const inv = (await cmd(s, 606)).slice(0, 48), sl = [...Array(24).keys()].find((i) => inv[2 * i + 1] > 0 && inv[2 * i] === K.I_BRONZE); if (sl !== undefined) { await stand(s, x - 3, bz + 1, 0); await cmd(s, 705, sl); } await step(70);
     for (let k = -6; k < 6; k++) if ((await cmd(s, 703, x + k, FLOOR, bz + 2))[0]) break; await step(50); await cmd(s, 604, x + 1, FLOOR, bz + 2); await step(60); await belt(s, x + 1, bz + 2, 1, 1); await cmd(s, 617); await step(200);
