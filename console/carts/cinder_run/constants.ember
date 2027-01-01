@@ -225,6 +225,7 @@ global g_pop_val: i64 = 0;
 
 // ---- persistent records ----
 global g_best_m: i64 = 0;
+global g_over_obs: i64 = OBS_NONE;   // what the run ended on (OVER_OBSTACLE)
 global g_best_score: i64 = 0;
 global g_total_gems: i64 = 0;
 global g_new_best: bool = false;

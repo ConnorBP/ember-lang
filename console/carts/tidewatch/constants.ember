@@ -225,6 +225,7 @@ global g_dive_relics: i64 = 0;
 global g_dive_score: i64 = 0;
 global g_dive_max_m: i64 = 0;
 global g_dive_extracted: bool = false;
+global g_dive_why: i64 = 0;          // why a dive ended early: 1 no air, 2 no hull
 global g_zone_fade: i64 = 0;
 
 // ---- Camera & Active Tilemap Buffers ----

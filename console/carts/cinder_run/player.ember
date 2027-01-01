@@ -368,6 +368,7 @@ fn check_collisions() {
                     o[i].hit = 1;
                     if (g_invuln_t > 0) { continue; }
                     if (!try_shield_save()) {
+                        g_over_obs = k;
                         trigger_game_over(OVER_OBSTACLE);
                         return;
                     }
@@ -377,6 +378,7 @@ fn check_collisions() {
                     o[i].hit = 1;
                     if (g_invuln_t > 0) { continue; }
                     if (!try_shield_save()) {
+                        g_over_obs = k;
                         trigger_game_over(OVER_OBSTACLE);
                         return;
                     }
@@ -389,7 +391,8 @@ fn check_collisions() {
                     trigger_stumble();
                     if (g_mode != M_PLAY) { return; }
                 } else if (!try_shield_save()) {
-                    trigger_game_over(OVER_OBSTACLE);
+                    g_over_obs = k;
+                        trigger_game_over(OVER_OBSTACLE);
                     return;
                 }
             } else if (k == OBS_SNAG) {

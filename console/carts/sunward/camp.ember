@@ -151,6 +151,9 @@ fn draw_title() {
     color(g_title_sel == 1 ? C_GLOW : C_MIST);
     cursor(38, 115);
     text(g_title_sel == 1 ? "> QUICK SORTIE" : "  QUICK SORTIE");
+    color(C_TIDE);
+    cursor(112, g_title_sel == 0 ? 104 : 115);
+    text("A:GO");
 
     // Footer Best Score & Medals
     color(C_NIGHT);
@@ -472,6 +475,10 @@ fn draw_summary() {
         cursor(26, 102);
         text("NEW CRESTS: +");
         num(g_stage_medals_new);
+    } else {
+        color(C_GLOW);
+        cursor(26, 102);
+        text(g_beacon_hp <= 0 ? "THE LAMPS WENT OUT" : "NO FIGHTER IS LEFT");
     }
 
     if (win && g_mode_t >= 15) { lb_end_hint(108); }

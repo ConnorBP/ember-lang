@@ -23,6 +23,7 @@ fn player_init_dive() {
     g_dive_score = 0;
     g_dive_max_m = 0;
     g_dive_extracted = false;
+    g_dive_why = 0;
 }
 
 fn player_hurt(dmg: i64, kx: i64, ky: i64) {
@@ -38,6 +39,7 @@ fn player_hurt(dmg: i64, kx: i64, ky: i64) {
         spawn_part(p_x / FP + 5, p_y / FP + 4, rnd(24) - 12, rnd(24) - 12, FLAME, 18);
     }
     if (p_hp <= 0) {
+        g_dive_why = 2;
         dive_finish(false);
     }
 }
@@ -477,6 +479,7 @@ fn player_update() {
         }
         if (p_o2 <= 0) {
             p_o2 = 0;
+            g_dive_why = 1;
             dive_finish(false);
             return;
         }

@@ -19,6 +19,31 @@ fn draw_toast() {
     else { ui_center_text("DESCEND TO UNLOCK SECTOR", 129, MIST, -1); }
 }
 
+// Until the first relic is found (and brought home) a line under the picture says what the dive is for and which button does it.
+fn draw_coach() {
+    let first: bool = g_relic_mask == 0;
+    if (g_toast_t > 0 || (g_zone == 3 && g_boss_state == 1) || (!first && (g_dives > 3 || g_dive_relics == 0))) { return; }
+    let at_bell: bool = map_get((p_x / FP + 5) / TILE_SZ, (p_y / FP + 4) / TILE_SZ) == T_BELL;
+    light(100);
+    camera(0, 0);
+    color(VOID);
+    rect(0, 133, SCR_W, 11);
+    if (p_o2 * 3 < p_max_o2 && !at_bell) {
+        ui_center_text("AIR IS LOW! BACK TO THE BELL", 136, ((g_tick / 10) & 1) == 0 ? SPARK : AMBER, -1);
+    } else if (!first) {
+        ui_center_text(at_bell ? "HOLD B: HOME WITH THE RELIC" : "NOW BACK TO THE BELL: HOLD B THERE", 136, SPARK, -1);
+    } else if (at_bell && g_dive_pearls > 0) {
+        ui_center_text("HOLD B: HOME WITH THE PEARLS", 136, MIST, -1);
+    } else if (g_mode_t < 300) {
+        ui_center_text("FIND THE GOLD RELICS DOWN HERE", 136, GLOW, -1);
+    } else {
+        let step: i64 = (g_mode_t / 240) % 3;
+        if (step == 1) { ui_center_text("B: SONAR SHOWS WHERE ONE IS", 136, FROST, -1); }
+        else if (step == 2) { ui_center_text("A: THE HOOK PULLS THINGS IN", 136, FROST, -1); }
+        else { ui_center_text("THE HOOK CUTS THE WHITE CRYSTALS", 136, FROST, -1); }
+    }
+}
+
 fn draw_tile_one(t: i64, wx: i64, wy: i64, ping: i64) {
     if (t == T_ROCK) {
         light(ping > 0 ? 95 : -1);
@@ -463,6 +488,7 @@ fn render_dive() {
 
     draw_world_entities();
     draw_dive_hud();
+    draw_coach();
     draw_toast();
 
     if (g_minimap) {
