@@ -2125,7 +2125,7 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 ## The first minute of every game (2027-01-01, `feat/first-minute`)
 What was found in each game and what the test holds them to: `docs/planning/FIRST_MINUTE.md`.
 - [x] Every game played as nobody, as a newcomer and as a reader of its words; 21 games repaired. The worst: the turn sign of Cinder Run asked for the button before the press counted, and with the gas alone nobody passes the first steep hill of Ridge Run.
-- [x] `console/tests/first_minute_test.cjs` over all games (in the web gate, part 3): a button that begins within ten seconds, no word off the screen or on another, a loss that says why and is two presses from the next try; 24 repairs, each with its control.
+- [x] `console/tests/first_minute_test.cjs` over all games (in the web gate, part 3): a button that begins within ten seconds, no word off the screen or on another, a loss that says why and is two presses from the next try; 32 checks of the repairs, each with its control (the old texts fail 46).
 - [ ] Ember Spark (Market) was changed: it has to be signed again before it is published (`market/carts/ember_spark`).
 - [ ] The examples Endless and the shader pictures name no button. They belong to the guide, where the text beside them does.
 - [ ] Glacier Slide (Market): one line that one slides until something stops one, when it is signed for another reason.
