@@ -9,11 +9,14 @@
 //   sand      it rides, goes into a crate, pours off an open end
 //   wreck     a belt dug away under its goods, a block set on them, a spout and a crate broken, a keg
 //   limits    64 things on a piece of land, all entries in use, a damaged region: refused or waiting, and nothing lost
+//   rests     what finds no room stays where it is: beside a spout in the line, in a satchel, under a pillar, before a kiln, and at the edge of what runs, where the land still sleeps
+//   bundles   a line of belts is laid under bundles of the land, with the button held, at each of the 24 ticks
+//   kilns     fed by belts; lit, dug, blown up, lit again after a night, at every step of what they were given; the ores of a mixed line; a battery that dies at every moment; random play with the ore, what became of it and the fuel in the books
 //   asleep    goods wait where the land fell asleep; nothing is caught up; the land holds them when one is gone
 //   quiet     belts that run for minutes ask for no save
 //   border    a line over the border of two region files: the battery dies at every moment at which something has reached the store, also while writes fail
 //   programs  the game of the day before shows a world with belts and does not play it
-//   random    lines built, opened, dug, blown up, left and come back to, killed at all moments, writes that fail: every item counted after each round, at NORMAL and HARSH
+//   random    lines and kilns built, opened, lit, dug, blown up, left and come back to, killed at all moments, writes that fail: every item counted after each round, at NORMAL and HARSH
 //   units     32 lines, 200 belts
 // Each has controls: a game with one wrong line must fail. ASCII only. Prints "cairnlight_belts_test: PASS".
 'use strict';
@@ -274,6 +277,172 @@ async function limitsSection() {
     const n2 = await many100(mutate(CART, 'let e = wk_make(get32(a, p), get32(a, p + 1)', 'let e = wk_take(get32(a, p), get32(a, p + 1)')); control(n2 < 110, 'a load that refuses entries because their land is damaged (' + n2 + ')'); }
 }
 
+// ================================================================ what finds no room stays where it is
+const PLAIN = [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD, K.I_CLAY];
+async function restsSection() {
+  section('rests');
+  // a crate beside a spout in the middle of a line has room for five; the satchel has room for five of what lies on a belt; eleven blocks and more come over a good; a kiln that has a stack of clay but for a few is brought more
+  const play = async (src) => {
+    const g = await S.fresh(src), { s, bx, bz } = g, r = {}, want = {}, drop = async (id, n, x, z) => { want[id] = (want[id] || 0) + n; await cmd(s, 709, id, n, x, FLOOR + 2, z); await run(s, 40, 0); };
+    await crate(s, bx - 4, bz - 7, ...Array.from({ length: 16 }, (_, i) => [i === 0 ? K.I_TIN : 150 + i, i === 0 ? 45 : 50])); await spout(s, bx - 4, bz - 8); await belt(s, bx - 7, bz - 8, 1, 3);
+    await S.give(s, 0, K.B_KILN, 1); await S.put(s, K.B_KILN, bx + 2, bz + 6); await crate(s, bx - 5, bz + 6, [K.I_CLAY, 50]); await belt(s, bx - 3, bz + 6, 1, 5); await drop(K.I_CLAY, 7, bx - 1, bz + 6); await run(s, 120, 0);
+    await belt(s, bx - 6, bz + 2, 1, 2); await drop(K.I_SILK, 9, bx - 6, bz + 2); await drop(K.I_TIN, 15, bx - 7, bz - 8); await belt(s, bx - 6, bz - 2, 1, 1); await drop(K.I_RESIN, 15, bx - 6, bz - 2); await run(s, 60, 0); await spout(s, bx - 4, bz + 6); want[K.I_TIN] += 45; want[K.I_CLAY] += 50;
+    for (let k = 0; k < 13; k++) await cmd(s, 16, bx - 5, F1 + k, bz + 2, K.B_SLATE); await run(s, 300, 0);
+    const on = async (id) => (await goods(s)).filter((x) => x.id === id).map((x) => x.n).join(); r.spout = [await on(K.I_TIN), (await held(s, bx - 4, bz - 7)).find((x) => x[0] === K.I_TIN)[1]]; r.deep = await on(K.I_SILK); await run(s, 500, 0);
+    const k = (await workOf(s)).find((x) => x.kind === 54); r.kiln = [k ? many(k.st) : 0, await on(K.I_CLAY)];
+    for (let i = 0; i < 23; i++) await S.give(s, i, 170 + i, 50); await S.give(s, 23, K.I_RESIN, 45); await stand(s, bx - 6, bz - 3); const u = await cmd(s, 703, bx - 6, FLOOR, bz - 2); r.hand = [u[0], u[1] === K.M_FULL, (await cmd(s, 14, 0, 0, 0, K.I_RESIN))[1], await on(K.I_RESIN)];
+    for (let y = 12; y >= 0; y--) await cmd(s, 16, bx - 5, F1 + y, bz + 2, 0); await run(s, 60, 0); r.up = await on(K.I_SILK); const now = await countHere(s); now[K.I_RESIN] -= 45; r.now = show(now, PLAIN); r.same = same(now, want, PLAIN); r.want = show(want, PLAIN); end(g); return r;
+  };
+  const r = await play(CART);
+  check(r.spout.join() === '10,50', 'a spout in the line, and room for five in the crate beside it: five go in, ten stay on the belt (' + r.spout + ')'); check(r.deep === '9' && r.up === '9', 'a good under thirteen blocks lies there until one digs for it (' + r.deep + ', ' + r.up + ')');
+  check(r.kiln.join() === '50,2,5', 'a kiln that is brought 15 and has room for 13 fills its stack, and the rest waits before it (' + r.kiln + ')'); check(r.hand.join() === '0,true,50,10' || r.hand.join() === '1,true,50,10', 'USE with room for five: five come, ten stay on the belt, and a sentence says so (' + r.hand + ')'); check(r.same, 'and nothing is lost anywhere (' + r.now + ' of ' + r.want + ')');
+  // the line ends 50 blocks east of you, in a piece of land whose middle is more than 56 away: what the land keeps there has not come into work, and the belts bring more of it
+  const far = async (src) => {
+    const g = await S.fresh(src), { s, bx, bz } = g, X = ((bx + 90) >> 4) << 4, Z = ((bz >> 4) << 4) + 2; await S.floor(s, X - 12, Z - 6, 24, 24); await S.go(s, X - 3, F1, Z + 6); await S.floor(s, X - 12, Z - 6, 24, 24); await S.floor(s, X - 57, Z, 12, 12); await S.go(s, X - 3, F1, Z + 6);
+    await S.give(s, 0, K.B_KILN, 1); await S.put(s, K.B_KILN, X, Z); await crate(s, X - 7, Z, [K.I_COPPER, 30]); await belt(s, X - 5, Z, 1, 5); await cmd(s, 709, K.I_COPPER, 20, X - 3, FLOOR + 2, Z); await run(s, 60, 0);          // (the kiln has 20, the crate 30 more, and no spout yet)
+    await crate(s, X - 7, Z + 4, [K.I_SILK, 30]); await belt(s, X - 5, Z + 4, 1, 9); for (let k = 0; k < 2; k++) { await belt(s, X + 11, Z + 8 + 2 * k, 1, 1); await cmd(s, 709, K.I_SHARD, 7, X + 11, FLOOR + 2, Z + 8 + 2 * k); await run(s, 30, 0); } await run(s, 200, 0); await S.settle(s);
+    const want = await countHere(s), from = X - 50; for (let i = 0; i < 90; i++) { s.cmd(120, X - 95, F1, Z + 5, 0, 0); await tk(s, 0); } await S.floor(s, X - 101, Z, 12, 12); await cmd(s, 120, X - 95, F1, Z + 5, 0, 0); await S.settle(s); const left = (await workOf(s)).length;
+    await S.floor(s, from - 6, Z, 12, 12); await cmd(s, 120, from, F1, Z + 5, 0, 0); await run(s, 40, 0); const asleep = (await workOf(s)).length; await spout(s, X - 6, Z); await spout(s, X - 6, Z + 4); await run(s, 420, 0); const mid = (await workOf(s)).length; await cmd(s, 617); await S.go(s, X - 3, F1, Z + 6); await S.settle(s); const now = await countHere(s); const k = (await workOf(s)).find((x) => x.kind === 54) || { st: [] }; end(g);
+    return { ok: same(now, want, PLAIN) && left === 0 && asleep === 0 && mid > 2, left, asleep, mid, kiln: many(k.st), now: show(now, PLAIN), want: show(want, PLAIN) };
+  };
+  const f = await far(CART); check(f.ok && f.kiln === 50, 'a kiln and a tray at the edge of what runs, asleep in the land: what the belts bring comes to what is there (' + JSON.stringify(f) + ')');
+  const wrong = [
+    ['a nearly full kiln that destroys what does not fit', '    return n - m + cs_put(e, id, m);', '    return m <= 0 ? n : cs_put(e, id, m);', play],
+    ['a spout in the line that destroys the rest when the crate beside it is full', 'sp_pour(id | (left << 8)); return 0; }\n    return left;', 'sp_pour(id | (left << 8)); return 0; }\n    return left < n ? 0 : left;', play],
+    ['a good taken with a nearly full satchel, whose rest is gone', 'if (left < n) { gd_left(i, v, left); sfx_pickup();', 'if (left < n) { gd_left(i, v, 0); sfx_pickup();', play],
+    ['a good buried deep that vanishes', '    return n < y + 12 && gd_go(i, x, n, z, 0);', '    if (n < y + 12) { return gd_go(i, x, n, z, 0); } gd_del(i); return true;', play],
+    ['what the land holds for a kiln is forgotten when a belt brings more', 'e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); }', 'e = wk_take(K_STOKE, x, y, z);', far],
+    ['a tray that sleeps in the land is begun anew', 'if (st_at(K_GOODS, px, k, pz) != 0) { continue; } ', '', far],
+  ];
+  for (const [name, a, b, how] of wrong) { const c = await how(mutate(CART, a, b)); control(how === play ? !c.same : !c.ok, name + ' (' + c.now + ' of ' + c.want + ')'); }
+}
+
+// ================================================================ a belt laid under a bundle
+async function bundlesSection() {
+  section('bundles');
+  // 24 bundles lie in the land, each in a lane of its own. One walks each lane with the button held and lays a line through the place where it lies; lane i begins at tick i of the 24 at which bundles are looked at
+  const lanes = async (src, every) => {
+    const g = await S.fresh(src), { s, bx, bz } = g, L2 = 1 << 12, bad = []; await S.settle(s); const row = (k) => [bx + (k % 8) * 4 - 14, bz + 14 * (k >> 3) - 14];
+    for (const z of [bz - 21, bz]) for (const x of [bx - 20, bx]) await cmd(s, 702, x, FLOOR, z, 21, K.B_TURF); await S.give(s, 0, BELT, 50); await cmd(s, 6, 0); await stand(s, bx, bz - 8);
+    for (let i = 0; i < 24; i += every) { const [x, z] = row(i); await cmd(s, 609, K.I_TIN, 40, x, F1, z); await cmd(s, 609, K.I_RESIN, 9, x, F1, z); if (i % (6 * every) === 5 * every) await S.settle(s); } await S.settle(s); await cmd(s, 617);
+    let want = await countHere(s); const land = (await S.landOf(s, 33)).length; let laid = 0;
+    for (let i = 0; i < 24; i += every) {
+      const [x, z] = row(i); await S.give(s, 0, BELT, 50); await cmd(s, 120, x, F1, z - 5, 0, -10000); await run(s, 3, 0); while ((await cmd(s, 704))[8] % 24 !== i); await stick(s, 90, L2, 0, -127); await stick(s, 2, 0); await run(s, 50, 0); await cmd(s, 617);
+      laid += (await cmd(s, 14, x, FLOOR, z, 0))[0] === BELT ? 1 : 0; const now = await countHere(s); if (!same(now, want, PLAIN)) bad.push(i + ': ' + show(now, [K.I_TIN, K.I_RESIN]) + ' of ' + show(want, [K.I_TIN, K.I_RESIN])); want = now;
+    }
+    await S.settle(s); const e = await countHere(s); if (!same(e, want, PLAIN)) bad.push('at the end ' + show(e, PLAIN)); end(g); return { bad, laid, land, n: Math.ceil(24 / every) };
+  };
+  const a = await lanes(CART, 1); check(a.bad.length === 0 && a.laid === a.n && a.land === a.n, a.n + ' bundles of the land, a line of belts laid under each with the button held, at every phase: none is there twice (' + JSON.stringify(a) + ')');
+  const c = await lanes(mutate(CART, 'let h: i64 = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }', ''), 2); control(c.bad.length > 0, 'a bundle that is in hand already and is taken from the land again (' + c.bad.length + ' of ' + c.n + ': ' + (c.bad[0] || 'nothing') + ')');
+}
+
+// ================================================================ kilns
+// an ore and what becomes of it: three COPPER and one TIN make two BRONZE, two CLAY two BRICKS, two SAND and one SHARD two GLASS
+const ORES = ['copper', 'tin', 'clay', 'shard'];
+const ores = (c) => ({ copper: 2 * (c[K.I_COPPER] || 0) + 3 * (c[K.I_BRONZE] || 0), tin: 2 * (c[K.I_TIN] || 0) + (c[K.I_BRONZE] || 0), clay: (c[K.I_CLAY] || 0) + (c[K.B_BRICKS] || 0), shard: 2 * (c[K.I_SHARD] || 0) + (c[K.B_GLASS] || 0) });
+const sameOres = (a, b) => ORES.every((k) => a[k] === b[k]);
+const kiln = async (s, x, z) => { await S.give(s, 23, K.B_KILN, 1); const r = await S.put(s, K.B_KILN, x, z); await S.give(s, 23, 0, 0); return r; };
+const light = async (s, x, z, fuel) => { await S.give(s, 22, K.I_KINDLING, 1); await S.give(s, 21, fuel || K.B_WOOD, 1); await cmd(s, 6, 21); await cmd(s, 622, x, F1, z, K.B_KILN); await S.give(s, 22, 0, 0); await S.give(s, 21, 0, 0); return (await cmd(s, 14, x, F1, z, 0))[0] === K.B_KILN_LIT; };
+const given = async (s, x, z) => (await workOf(s)).find((r) => r.kind === 54 && r.x === x && r.z === z) || { step: -1, st: [] };
+const until = async (s, x, z) => { const l = (await S.listsOf(s)).find((r) => r.kind === 31 && r.x === x && r.z === z); if (l) return l.t; const t = (await S.landOf(s, 31)).find((r) => r.x === x && r.z === z); return t ? t.w[2] : 0; };          // the hour its fire goes out
+const hours = async (s, n, by, save) => { for (let k = 0; k < n; k++) { await cmd(s, 621, by || 700); await run(s, 70, 0); if (save && k % save === save - 1) await cmd(s, 17); } await cmd(s, 617); };          // (the game's clock goes on, and the kiln keeps up with it)
+async function kilnsSection() {
+  section('kilns');
+  const made = (st) => many(st.filter((x) => x[0] === K.I_BRONZE));
+  // Four kilns are given ore and fuel by belts. At the moment at which what they were given is on a certain step of its way into the land one is lit, one is dug away, one is blown up; the fourth is lit later, goes out in the
+  // night, and is lit again
+  const steps = async (src, step) => {
+    const g = await S.fresh(src); let { s } = g; const { host, bx, bz } = g, zs = [bz - 9, bz - 1, bz + 3, bz + 7], bad = [], r = {}; host.slotDelay = s.slotDelay = () => 25;
+    for (const z of zs) { await kiln(s, bx, z); await crate(s, bx - 5, z, [K.I_COPPER, 12], [K.I_TIN, 4], [K.B_BOARDS, 8]); await spout(s, bx - 4, z); await belt(s, bx - 3, z, 1, 3); } await stand(s, bx + 2, bz + 1);
+    const all = async () => { const o = []; for (const z of zs) o.push(await given(s, bx, z)); return o; }; for (let k = 0; k < 60 && !(await all()).every((x) => many(x.st) === 24); k++) await run(s, 20, 0);
+    const want = ores(await countHere(s)), look = async (when) => { const c = await countHere(s), o = ores(c); if (!sameOres(o, want)) bad.push(when + ' ' + JSON.stringify(o)); return c; }; r.want = want;
+    if (step > 0) { await cmd(s, 17); let more = step === 5 || step === 4; for (let k = 0; k < 2600; k++) { const a = (await all()).map((x) => x.step); if (a.every((x) => x === step)) break; if (more && a.every((x) => x === 6)) { more = false; await cmd(s, 17); } if (k % 300 === 299) await cmd(s, 617); } } r.steps = (await all()).map((x) => x.step).join('');
+    const t0 = (await cmd(s, 608))[4]; r.lit = await light(s, bx, zs[1]); await cmd(s, 604, bx, F1, zs[2]); await cmd(s, 610, bx + 1, F1, zs[0]); await cmd(s, 617); await run(s, 130, 0); await look('after the blast'); await S.save(s); await look('a save later'); await hours(s, 13, 700, 4);
+    // its fuel: every board it used is 2,400 ticks of fire, no more and no less
+    const a = await given(s, bx, zs[1]), used = 8 - many(a.st.filter((x) => x[0] === K.B_BOARDS)), fire = await until(s, bx, zs[1]) - t0 - 1500; r.fuel = [used, Math.round(fire / 240) / 10]; if (used < 2 || Math.abs(fire - used * 2400) > 30) bad.push('fuel'); const c = await look('after four works'); r.bronze = made([...Object.entries(c)].map(([i, n]) => [+i, n]));
+    await light(s, bx, zs[3]); await run(s, 300, 0); const b0 = JSON.stringify((await given(s, bx, zs[3])).st); await cmd(s, 621, 30000); await run(s, 130, 0); r.night = (await cmd(s, 14, bx, F1, zs[3], 0))[0] === K.B_KILN && JSON.stringify((await given(s, bx, zs[3])).st) === b0; await look('after the night'); r.again = await light(s, bx, zs[3]); await stand(s, bx + 2, bz + 5); await hours(s, 5, 700, 2);
+    await S.settle(s); const e = await look('at the end'), none = [zs[0], zs[2]]; if ([...await workOf(s), ...await S.landOf(s, 54)].some((q) => q.kind === 54 && q.x === bx && none.includes(q.z))) bad.push('what was given to a kiln that is gone is still there'); await S.kill(s, host); host.slotDelay = null; s = await S.boot(host, src); await S.toPlay(s); await S.go(s, bx, F1, bz); const q = ores(await countHere(s)); if (!sameOres(q, want)) bad.push('after the battery died ' + JSON.stringify(q)); r.end = e[K.I_BRONZE] || 0; end({ host }); r.bad = bad; return r;
+  };
+  const ways = QUICK ? [3, 6, 5] : [0, 1, 3, 6, 5, 4], STEP = { 0: 'changed', 1: 'in a block on its way', 3: 'in the land', 6: 'in the land\'s file', 5: 'left out of a block on its way', 4: 'a copy of the land' };
+  for (const k of ways) { const r = await steps(CART, k); check(r.bad.length === 0 && r.lit && r.again && r.night && r.bronze === 8 && r.end > 8, 'what kilns were given, ' + STEP[k] + ': lit, dug away, blown up, lit again after a night: the ore, what became of it, and the fuel (' + JSON.stringify(r) + ')'); }
+  // a kiln that burns since long begins its work, the land takes it, nobody is there; a day later a spout is set beside it
+  const waits = async (src) => {
+    const g = await S.fresh(src), { s, bx, bz } = g, x = bx - 2, z = bz + 6, bad = []; await kiln(s, x, z); await light(s, x, z, K.B_STONE); await crate(s, x - 6, z, [K.I_COPPER, 3], [K.I_TIN, 1]); await belt(s, x - 4, z, 1, 4); await stand(s, bx + 8, bz - 9); await S.settle(s); const busy = (await S.listsOf(s)).filter((r) => r.kind === 31).length, want = ores(await countHere(s));
+    const look = async (when) => { const o = ores(await countHere(s)); if (!sameOres(o, want)) bad.push(when + ' ' + JSON.stringify(o)); }; await spout(s, x - 5, z); await run(s, 400, 0); await look('at work'); await S.settle(s); await look('in the land'); await cmd(s, 621, 2000); await run(s, 60, 0); await S.settle(s); await look('finished');
+    await spout(s, x + 1, z); await belt(s, x + 2, z, 1, 5); await crate(s, x + 7, z); for (let k = 0; k < 4; k++) { await run(s, 200, 0); await cmd(s, 17); } await look('taken out'); const out = made(await held(s, x + 7, z) || []); end(g); return { bad, busy, out, want };
+  };
+  const w = await waits(CART); check(w.bad.length === 0 && w.busy === 0 && w.out === 2, 'a kiln at work that sleeps in the land, and a spout that takes its work out later: two BRONZE, once (' + JSON.stringify(w) + ')');
+  // the ores of one recipe on one line, in an order that is none
+  const mixed = async (src, ...stacks) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx - 2, z = bz + 4; await kiln(s, x, z); await light(s, x, z, K.B_STONE); await crate(s, x - 7, z, ...stacks); await spout(s, x - 6, z); await belt(s, x - 5, z, 1, 5); await spout(s, x + 1, z); await belt(s, x + 2, z, 1, 4); await crate(s, x + 6, z); const want = ores(await countHere(s)); await run(s, 900, 0); await hours(s, 24, 1801, 9); await run(s, 300, 0); const r = { out: made(await held(s, x + 6, z) || []), same: sameOres(ores(await countHere(s)), want), on: many((await goods(s)).map((q) => [q.id, q.n])) }; end(g); return r; };
+  const m1 = await mixed(CART, [K.I_COPPER, 50], [K.I_COPPER, 10], [K.I_TIN, 20], [K.B_BOARDS, 6]), m2 = await mixed(CART, [K.B_BOARDS, 50], [K.I_TIN, 50], [K.I_TIN, 8], [K.I_COPPER, 50], [K.I_COPPER, 10]); check(m1.out === 40 && m1.same && m1.on === 0 && m2.out === 40 && m2.same && m2.on === 0, 'sixty COPPER before the first TIN, and 58 TIN before the first COPPER, on one belt: the kiln works them all up (' + JSON.stringify([m1, m2]) + ')');
+  // from crate to kiln to crate, with a kiln that is dug away at work, set and lit again, writes that fail, and a battery that dies at every moment
+  const over = async (src, faults, every) => {
+    const g = await S.fresh(src), { s, host, bx, bz } = g, z = bz + 3, bad = []; await kiln(s, bx, z); await crate(s, bx - 6, z, [K.B_BOARDS, 9], [K.I_COPPER, 18], [K.I_TIN, 6]); await belt(s, bx - 4, z, 1, 4); await spout(s, bx + 1, z); await belt(s, bx + 2, z, 1, 3); await crate(s, bx + 5, z); await S.settle(s);
+    const want = ores(await countHere(s)), pics = S.film(host); faults(host); const step = async (n, still) => { await cmd(s, 621, still ? 0 : 600); await cmd(s, 17); await run(s, n, 0); }; await spout(s, bx - 5, z); await light(s, bx, z); for (let k = 0; k < 5; k++) await step(80, true); for (let k = 0; k < 7; k++) await step(70);
+    await cmd(s, 604, bx, F1, z); await step(70); await kiln(s, bx, z); await cmd(s, 601, bx + 5, F1, z); await cmd(s, 602, 0, 0); await cmd(s, 603); await step(60); await light(s, bx, z); for (let k = 0; k < 6; k++) await step(60); await cmd(s, 617); host.be.fails = null; host.bs.refuse = null;
+    const live = ores(await countHere(s)); host.be.landed = host.bs.landed = null; await S.settle(s); const fin = await countHere(s); await S.kill(s, host); pics.push(S.copyOf(host)); if (!sameOres(live, want) || !sameOres(ores(fin), want)) bad.push('while it ran: ' + JSON.stringify([live, ores(fin)])); let n = 0;
+    for (const q of pics.filter((_, i) => i === pics.length - 1 || i % every === every - 1)) { n++; const h = S.hostFrom(q), t = await S.boot(h, src); await S.toPlay(t); await S.go(t, bx, F1, bz - 6); const a = ores(await countHere(t)); await S.settle(t); const b = ores(await countHere(t)); h.drv.unbind(); if (!sameOres(a, want) || !sameOres(b, want)) bad.push('moment ' + n + ': ' + JSON.stringify([a, b])); if (bad.length > 2) break; }
+    return { bad, n, want, bronze: fin[K.I_BRONZE] || 0 };
+  };
+  const plans = [['every write works', () => {}], ['the first write of the land fails', S.nth(0)], ['the second and the fourth fail', S.nth(1, 3)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(2, 5)(h); }]]; let moments = 0;
+  for (const [name, f] of QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 5 : 1); moments += q.n; check(q.bad.length === 0 && q.bronze >= 6, name + ': crate, kiln and crate, the battery dies at ' + q.n + ' moments: every ore is there, or what became of it, once (' + JSON.stringify(q) + ')'); }
+  console.log('   ' + moments + ' moments at which the battery died');
+  for (const seed of process.env.BELTS_SEED ? process.env.BELTS_SEED.split(',').map(Number) : [20270102]) { const r = await kilnRun(CART, +(process.env.BELTS_ROUNDS || (QUICK ? 5 : 30)), seed); check(r.bad.length === 0, 'kilns, seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.kills + ' kills: every ore is there, or what became of it, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
+  if (process.env.BELTS_SEED) return;
+  const wrong = [
+    ['the step of an entry is read before the kiln uses it, and written over afterwards', '    let k = wk_k[e]; let d = wk_off(e); if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }\n    let s = wk_s[e];', '    let s = wk_s[e]; let k = wk_k[e]; let d = wk_off(e); if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }', () => steps, 5],
+    ['a kiln dug away that keeps what the belt gave it', 'if (v >= 0 && !be_kiln_is(v)) { be_spill(e); }', 'if (v >= 0 && !be_kiln_is(v)) { wk_free(e); return; }', () => steps, 3],
+    ['a kiln that burns and keeps its fuel', '{ cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); }', '{ g_f_t[f] += fuel_of(id); f_changed(f); }', () => steps, 6],
+    ['a spout that takes the work of a kiln, which is not told', 'if (g_f_b[f] == 0) { g_f_a[f] = 0; } f_changed(f); g_stat_made += n;', 'if (g_f_b[f] == 0) { g_f_a[f] = 0; } g_stat_made += n;', () => waits],
+    ['a kiln that begins its work and is not told', 'g_f_c[f] = g_time + KILN_TICKS; f_changed(f);\n        }', 'g_f_c[f] = g_time + KILN_TICKS;\n        }', () => waits],
+  ];
+  for (const [name, a, b, how, p] of wrong) { const c = await how()(mutate(CART, a, b), p); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ' of ' + JSON.stringify(c.want) + ')'); }
+  const c = await mixed(mutate(CART, 'return 1; } n = 15; }', 'return 1; } n = 1; }'), [K.I_COPPER, 50], [K.I_COPPER, 10], [K.I_TIN, 20]); control(c.out === 0 && c.same, 'a kiln that takes one stack of an ore and waits for the other, which stands behind (' + JSON.stringify(c) + ')');
+}
+// Random play round three kilns: lines of crate, kiln and crate, lit, dug, blown up, set again, hours slept, walks, deaths, the title, kills, writes that fail
+async function kilnRun(src, rounds, seed) {
+  const R = rng(seed), stat = { acts: 0, kills: 0, lit: 0, filled: 0, emptied: 0, open: 0, dug: 0, blasts: 0, slept: 0, away: 0, walks: 0, deaths: 0, titles: 0, byHand: 0, bundles: 0, worked: 0 }, out = { bad: [], stat }, acts = [];
+  S.setLevel(1); const g = await S.fresh(src); let s = g.s; const { host, bx, bz } = g; for (let k = 0; k < 2; k++) { await S.floor(s, bx - 20, bz - 20, 40, 40); await S.go(s, bx, F1, bz); }
+  const at = (i) => [bx - 8, bz + [-8, -2, 5][i]], look = (x, z) => cmd(s, 120, x, F1, z, 0, 0), get = async (x, y, z) => (await cmd(s, 14, x, y, z, 0))[0];          // a line: crate, spout at 1, belts 2 to 5, kiln 6, spout 7, belts 8 to 10, crate 11
+  const set = async (id, x, z) => { if (await get(x, F1, z) !== 0) return; if (await get(x, FLOOR, z) === 0) await cmd(s, 16, x, FLOOR, z, K.B_BOARDS); if ((await cmd(s, 713, id, 0))[0] > 0) await S.put(s, id, x, z); };
+  const mend = async (i) => { const [x, z] = at(i); await look(x + 5, z + 2); for (const [id, k] of [[K.B_CRATE, 0], [SPOUT, 1], [K.B_KILN, 6], [SPOUT, 7], [K.B_CRATE, 11]]) await set(id, x + k, z); await belt(s, x + 2, z, 1, 4); await belt(s, x + 8, z, 1, 3); };
+  for (let i = 0; i < 3; i++) await mend(i); for (let i = 0; i < 24; i++) await S.give(s, i, 0, 0); let k0 = 0; for (const [id, n] of [[K.I_CLAY, 50], [K.I_CLAY, 50], [K.I_COPPER, 50], [K.I_COPPER, 40], [K.I_TIN, 50], [K.B_SAND, 50], [K.I_SHARD, 30], [K.B_SLAB, 50]]) await S.give(s, k0++, id, n);
+  const satchel = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0) l.push([i, e[2 * i]]); return l; }, one = (l) => l[R(l.length)], RAW = [K.I_CLAY, K.I_COPPER, K.I_TIN, K.B_SAND, K.I_SHARD, K.B_SLAB];
+  const away = async (X, n) => { for (let k = 0; k < 60; k++) { await look(X, bz); } for (let k = 0; k < 2; k++) { await S.floor(s, X - 7, bz - 7, 14, 14); await look(X, bz); } if (await get(X, FLOOR, bz) !== K.B_BOARDS) throw new Error('no floor there'); await cmd(s, 617); await run(s, n, 0); await S.go(s, bx, F1, bz); };
+  const act = async () => {
+    const a = R(100), i = R(3), [x, z] = at(i); stat.acts++; acts.push(a + ':' + i); await cmd(s, 617);
+    if (a < 15) { await look(x + 6, z + 2); if (await get(x + 6, F1, z) === K.B_KILN && (await cmd(s, 713, K.B_WOOD, K.I_KINDLING))[0] > 1) { stat.lit++; await cmd(s, 622, x + 6, F1, z, K.B_KILN); } for (const [q, id] of await satchel()) if (id === K.I_KINDLING || id === K.B_WOOD) await S.give(s, q, 0, 0); }
+    else if (a < 27) { await look(x, z + 2); if ((await cmd(s, 601, x, F1, z))[0] < 0) return; stat.filled++; for (let k = 1 + R(4); k > 0; k--) { const l = (await satchel()).filter((q) => RAW.includes(q[1])); if (l.length) await cmd(s, 602, one(l)[0], 1); } if (R(5) === 0) { stat.open++; await run(s, R(700), 0); } await cmd(s, 603); }
+    else if (a < 35) { await look(x + 11, z + 2); if ((await cmd(s, 601, x + 11, F1, z))[0] < 0) return; stat.emptied++; for (let k = 0; k < 6; k++) await cmd(s, 602, k, 0); await cmd(s, 603); }
+    else if (a < 41) { await look(x + 6, z + 2); stat.dug++; await cmd(s, 604, x + 6, F1, z); await run(s, R(90), 0); if (R(2)) await set(K.B_KILN, x + 6, z); }
+    else if (a < 43) { stat.dug++; await cmd(s, 604, x + (R(2) ? 1 : 7), F1, z); await run(s, R(200), 0); }
+    else if (a < 51) await mend(i);
+    else if (a < 56) { await look(x + 4, z + 1); for (let k = 2; k < 11; k++) if (k !== 6 && k !== 7 && (await cmd(s, 703, x + k, FLOOR, z))[0]) break; }
+    else if (a < 58) { stat.away++; await away(bx + 300 + R(200), 20 + R(200)); }
+    else if (a < 61) { stat.walks++; await away(bx + 95, R(600)); }
+    else if (a < 69) { await cmd(s, 17); await run(s, R(40), 0); }
+    else if (a < 74) { stat.slept++; await cmd(s, 621, 600 + R(9000)); await run(s, R(30), 0); }
+    else if (a < 76) { stat.blasts++; await look(x + 6, z + 9); await cmd(s, 610, x + 5 + R(3), F1, z + 1); await run(s, 30, 0); for (let dx = -4; dx < 5; dx++) for (let dz = -4; dz < 5; dz++) if (await get(x + 6 + dx, FLOOR, z + 1 + dz) === 0) await cmd(s, 16, x + 6 + dx, FLOOR, z + 1 + dz, K.B_BOARDS); }
+    else if (a < 78) { stat.deaths++; await look(x + 4, z); await cmd(s, 618); await S.untilMode(s, 2, 4000); await run(s, 2, 0); await S.go(s, bx, F1, bz); }
+    else if (a < 82) { const l = (await S.landOf(s, 33)).filter((t) => Math.abs(t.x - bx) < 20 && Math.abs(t.z - bz) < 20); if (l.length) { const t = one(l); await cmd(s, 120, t.x, t.y, t.z, 0, 0); await run(s, 8 + R(20), 0); } }
+    else if (a < 84) { stat.titles++; if ((await S.untilMode(s, 2, 4000)).mode !== 2) return; await S.press(s, S.BTN.START, 3); await S.press(s, S.BTN.B, 3); await run(s, 1 + R(30), 0); await S.press(s, S.BTN.A, 4); await S.untilMode(s, 2, 4000); }
+    else if (a < 87) { await look(x + 6, z + 2); stat.byHand++; await cmd(s, 613, S.recipe(one(['B_BRICKS', 'I_BRONZE', 'B_GLASS']))); }
+    else if (a < 91) { const l = await satchel(); if (l.length) { stat.bundles++; await cmd(s, 712, one(l)[0], x + 3, F1, z); await run(s, R(60), 0); if (R(2)) await belt(s, x + 3, z, 1, 1); } }          // (a bundle on a belt)
+    else await run(s, 1 + R(1200), 0);
+  };
+  const audit = async () => {          // all of it in one moment; what falls or flies just then is counted again
+    await S.go(s, bx, F1, bz); await run(s, 60, 0); let last = null; for (let k = 0; k < 6; k++) { const c = await countHere(s), o = ores(c); o.slabs = c[K.B_SLAB] || 0; o.made = (c[K.B_BRICKS] || 0) + (c[K.I_BRONZE] || 0) + (c[K.B_GLASS] || 0); if (last && sameOres(last, o)) return o; last = o; await run(s, 30, 0); } return last; };
+  await S.save(s); let want = await audit();
+  for (let r = 1; r <= rounds && out.bad.length < 3; r++) {
+    host.be.fails = null; host.bs.refuse = null; const f = R(6), from = R(4), to = from + 1 + R(10); if (f === 0) host.be.fails = () => (R(6) === 0 ? 1 : 0); if (f === 1 || f === 2) S.stretch(from, to)(host); if (f === 2 || f === 3) S.refused(from, to)(host);
+    const slow = [1, 3, 12, 40][R(4)], land = [0, 2, 10, 40][R(4)], killIt = R(4) !== 0; host.slotDelay = s.slotDelay = () => slow; host.be.slow = () => land; S.setKill(killIt ? 1 + R(9000) : null); let killed = false;
+    try { for (let i = 0; i < (killIt ? 400 : 14); i++) await act(); } catch (e) { if (e !== S.KILLED) throw e; killed = true; stat.kills++; }
+    S.setKill(null); host.be.fails = null; host.bs.refuse = null; host.be.slow = () => 0; host.slotDelay = s.slotDelay = null; if (killed) { await S.kill(s, host); s = await S.boot(host, src); await S.toPlay(s); }
+    const now = await audit(); stat.worked = Math.max(stat.worked, now.made); if (!sameOres(now, want) || now.slabs > want.slabs) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + JSON.stringify(want) + ' -> ' + JSON.stringify(now)); if (process.env.VERBOSE) console.log('  .. acts ' + acts.slice(-30).join(' ')); } want = now;
+  }
+  end({ host }); return out;
+}
+
 // ================================================================ the land sleeps with goods on the belt
 async function asleepSection() {
   section('asleep');
@@ -350,14 +519,14 @@ async function programsSection() {
 }
 
 // ================================================================ thousands of actions, kills, and the books
-// what is counted: things no keg, no kiln and no recipe here makes or uses up; and clay together with the bricks a kiln makes of it
-const COUNTED = [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD, K.I_DOWN, K.I_SKYIRON];
-const tally = (t) => { const o = {}; for (const i of COUNTED) o[i] = t[i] || 0; o[K.I_CLAY] = (t[K.I_CLAY] || 0) + (t[K.B_BRICKS] || 0); return o; };
+// what is counted: things no keg, no kiln and no recipe here makes or uses up; and the ores together with what kilns make of them
+const CARRIED = [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD, K.I_DOWN, K.I_SKYIRON], COUNTED = [K.I_RESIN, K.I_SILK, K.I_DOWN, K.I_SKYIRON];
+const tally = (t) => { const o = ores(t); for (const i of COUNTED) o[i] = t[i] || 0; return o; };
 async function randomRun(src, rounds, seed, o) {
-  const R = rng(seed), stat = { acts: 0, kills: 0, lines: 0, opened: 0, left: 0, taken: 0, dropped: 0, dug: 0, buried: 0, blasts: 0, deaths: 0, titles: 0, away: 0, closed: 0, faults: 0, harsh: 0, most: 0, full: 0, crossed: 0 }, out = { bad: [], stat };
+  const R = rng(seed), stat = { acts: 0, kills: 0, lines: 0, opened: 0, left: 0, taken: 0, dropped: 0, dug: 0, buried: 0, blasts: 0, deaths: 0, titles: 0, away: 0, closed: 0, faults: 0, harsh: 0, most: 0, crossed: 0, kilns: 0, lit: 0, wrecked: 0, slept: 0, worked: 0 }, out = { bad: [], stat };
   const g = await S.fresh(src, { bare: true }); let s = g.s; const host = g.host; S.setLevel(1);
   const bases = [[g.bx, g.bz], [512 + (g.bx >> 9) * 512, g.bz + 30], [g.bx - 40, g.bz - 330]];          // (the second lies across the border of two region files)
-  let here = 0; const travel = async (i) => { here = i; await S.go(s, bases[i][0], F1, bases[i][1]); };
+  const kilns = [[], [], []]; let here = 0; const travel = async (i) => { here = i; await S.go(s, bases[i][0], F1, bases[i][1]); };
   const chaos = () => { host.salt = R(97); host.slotDelay = s.slotDelay = (slot) => 1 + ((slot * 7 + host.salt) % 9) * (host.salt % 3); host.be.slow = () => (host.salt % 5 === 0 ? 40 : R(6)); };
   const calm = () => { host.be.slow = () => 0; host.slotDelay = s.slotDelay = null; };
   for (let i = 0; i < 3; i++) { await travel(i); await S.floor(s, bases[i][0] - 12, bases[i][1] - 12, 25, 25); await travel(i); await S.floor(s, bases[i][0] - 12, bases[i][1] - 12, 25, 25); await travel(i); }
@@ -369,14 +538,14 @@ async function randomRun(src, rounds, seed, o) {
   const build = async () => {
     const over = here === 1 && R(2) === 0, q = over ? 1 + 2 * R(2) : R(4), n = 3 + R(7), x = over ? bases[1][0] - DX[q] * (2 + R(n)) : bases[here][0] - 9 + R(18), z = bases[here][1] - 9 + R(18); if (!await clear(x, z, q, n + 4)) return; stat.lines++; if (here === 1 && (x < bases[1][0]) !== (x + DX[q] * (n + 3) < bases[1][0])) stat.crossed++;
     await cmd(s, 120, x + DX[(q + 1) & 3] * 2, F1, z + DZ[(q + 1) & 3] * 2, 0, 0);
-    await put(K.B_CRATE, x, z); await put(SPOUT, x + DX[q], z + DZ[q]); await belt(s, x + 2 * DX[q], z + 2 * DZ[q], q, n); const ex = x + (n + 2) * DX[q], ez = z + (n + 2) * DZ[q], kind = R(8);
+    await put(K.B_CRATE, x, z); await put(SPOUT, x + DX[q], z + DZ[q]); await belt(s, x + 2 * DX[q], z + 2 * DZ[q], q, n); const ex = x + (n + 2) * DX[q], ez = z + (n + 2) * DZ[q], kind = R(10);
     if (kind === 0) { const t = (q + 1) & 3; await belt(s, ex - DX[q], ez - DZ[q], t, 3); }
-    else if (kind === 1) { if (await put(K.B_KILN, ex, ez) && (await cmd(s, 713, K.B_WOOD, K.I_KINDLING))[0] > 1) await cmd(s, 622, ex, F1, ez, K.B_KILN); await put(SPOUT, ex + DX[q], ez + DZ[q]); await belt(s, ex + 2 * DX[q], ez + 2 * DZ[q], q, 2); }
+    else if (kind === 1 || kind > 7) { stat.kilns++; kilns[here].push([ex, ez]); if (await put(K.B_KILN, ex, ez) && (await cmd(s, 713, K.B_WOOD, K.I_KINDLING))[0] > 1) await cmd(s, 622, ex, F1, ez, K.B_KILN); await put(SPOUT, ex + DX[q], ez + DZ[q]); await belt(s, ex + 2 * DX[q], ez + 2 * DZ[q], q, 2); }
     else if (kind > 2) await put(K.B_CRATE, ex, ez);
     if ((await cmd(s, 601, x, F1, z))[0] >= 0) { for (let k = 1 + R(4); k > 0; k--) await cmd(s, 602, await slot(), 1); await cmd(s, 603); }          // (and something to carry)
   };
   await travel(0); for (let i = 2; i >= 0; i--) { await travel(i); for (let k = 0; k < 4; k++) await build(); }
-  { let k = 0; for (const id of COUNTED) { await S.give(s, k++, id, 50); await S.give(s, k++, id, 10 + R(40)); } await S.give(s, k++, K.I_CLAY, 50); await S.give(s, k++, K.I_CLAY, 50); while (k < 24) await S.give(s, k++, 0, 0); } await S.save(s);
+  let bronze0 = 0; { let k = 0; for (const id of CARRIED) { await S.give(s, k++, id, 50); const n = 10 + R(40); await S.give(s, k++, id, n); if (id === K.I_BRONZE) bronze0 = 50 + n; } await S.give(s, k++, K.I_CLAY, 50); await S.give(s, k++, K.I_CLAY, 50); while (k < 24) await S.give(s, k++, 0, 0); } await S.save(s);
   const audit = async () => {
     for (let again = 0; again < 6; again++) {
       const b = S.books(), body0 = JSON.stringify(tally(sum([await S.bodyOf(s)]))); let stood = true, last;
@@ -385,7 +554,7 @@ async function randomRun(src, rounds, seed, o) {
         await run(s, 60, 0); last = await readInto(s, b); const at = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(at[3] - x) < 14 && Math.abs(at[5] - z) < 14; stat.most = Math.max(stat.most, last.work.length);
       }
       const body = await S.bodyOf(s); if (!stood || JSON.stringify(tally(sum([body]))) !== body0) continue;          // (who fell, or picked something up on the way, makes the tour again)
-      b.set('body', body); const t = tally(sum([...b.values()])); t.b = b; return t;
+      b.set('body', body); const all = sum([...b.values()]), t = tally(all); stat.worked = Math.max(stat.worked, (all[K.B_BRICKS] || 0) + Math.max(0, (all[K.I_BRONZE] || 0) - bronze0)); t.b = b; return t;
     }
     throw new Error('nobody could stand at the places to count');
   };
@@ -395,6 +564,10 @@ async function randomRun(src, rounds, seed, o) {
   const act = async () => {
     if (here < 0) await travel(R(3)); const a = R(100); stat.acts++; acts.push(a); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
     if (a < 6) await build();
+    else if (a < 42 && a > 35 && kilns[here].length) {          // a kiln is lit, dug away or set again, and hours are slept
+      const [x, z] = kilns[here][R(kilns[here].length)], v = (await cmd(s, 14, x, F1, z, 0))[0]; await cmd(s, 120, x + 1, F1, z + 1, 0, 0); if (a === 41) { stat.slept++; await cmd(s, 621, 600 + R(6000)); }
+      else if (a === 40 && (v === K.B_KILN || v === K.B_KILN_LIT)) { stat.wrecked++; await cmd(s, 604, x, F1, z); } else if (v === 0) await put(K.B_KILN, x, z);
+      else if (v === K.B_KILN && (await cmd(s, 713, K.B_WOOD, K.I_KINDLING))[0] > 1) { stat.lit++; await cmd(s, 622, x, F1, z, K.B_KILN); } await run(s, R(90), 0); }
     else if (a < 42) {          // a crate is opened, stacks go in and out, and it may stay open while the belts run
       const c = await pick(30); if (!c) return; await cmd(s, 120, c.x, c.y + 1, c.z, 0, 0); const e = await cmd(s, 601, c.x, c.y, c.z); if (e[0] < 0) return; stat.opened++;
       for (let n = 1 + R(6); n > 0; n--) { const into = R(5) < 3; await cmd(s, 602, into ? await slot() : R(16), into ? 1 : 0); if (!o.calm && R(14) === 0) { stat.left++; await run(s, R(1500), 0); if ((await tk(s, 0)).mode !== 6) return; } } await cmd(s, 603); }
@@ -467,6 +640,9 @@ async function main() {
   if (want('sand')) await sandSection();
   if (want('wreck')) await wreckSection();
   if (want('limits')) await limitsSection();
+  if (want('rests')) await restsSection();
+  if (want('bundles')) await bundlesSection();
+  if (want('kilns')) await kilnsSection();
   if (want('asleep')) await asleepSection();
   if (want('quiet')) await quietSection();
   if (want('border')) await borderSection();
