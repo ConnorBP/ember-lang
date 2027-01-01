@@ -5,7 +5,7 @@
 export interface Limits {
   /** Steps a run may have. Default 36000 (10 minutes), at most 10 million. */
   steps?: number;
-  /** Bytes a log may have. Default 262144, at most 16 MiB. */
+  /** Bytes a log may have, its head (100) and the params (8 each) included. Default 262144, at most 16 MiB. */
   logBytes?: number;
   /** Work units one step may use. Default 1000000. Part of the log: browser and server must use the same. */
   workStep?: number;
@@ -22,6 +22,12 @@ export interface Limits {
   workRun?: number;
 }
 
+/**
+ * Whole numbers that a run is given beside the seed: which enemies, which doors. The game reads them with param(i) and params(). At most 4096, each of 64 bits with a
+ * sign: a number has to be a safe integer (up to 2^53 - 1 in size), anything larger is a bigint. They are copied at once.
+ */
+export type Params = ReadonlyArray<number | bigint> | BigInt64Array | Int32Array;
+
 export interface EngineOptions {
   /** An already compiled module: `import wasm from './ember_window.wasm'` on Workers, WebAssembly.compile(...) elsewhere. */
   module: WebAssembly.Module;
@@ -32,6 +38,8 @@ export interface StartOptions {
   source: string | Uint8Array;
   /** A whole number, 0 to 4294967295. The only source of chance. */
   seed: number;
+  /** Left out: none, and then param() traps. They stand in the log, readable for whoever has it: nothing secret belongs here. */
+  params?: Params | null;
   limits?: Limits;
   /**
    * The game compiled ahead of time: the game.wasm that ember_window_compile.mjs has made of this very source for this very engine, as a compiled module (on
@@ -49,6 +57,8 @@ export interface StartOptions {
 export interface ReplayOptions {
   source: string | Uint8Array;
   seed: number;
+  /** The caller's own list, never the one in the log: a log that was recorded with another (a number more or less, another value, another order) is refused as REASON.PARAMS. */
+  params?: Params | null;
   limits?: Limits;
   log: Uint8Array | ArrayBuffer;
   /** As in StartOptions. The log does not say how it was played: a page may interpret what a server compiles, and the other way round. */
@@ -198,7 +208,7 @@ export declare class EmberWindowError extends Error {
    * 'compile'  the source is refused (diagnostics)
    * 'trap'     \@entry trapped (diagnostics)
    * 'memory'   the engine has no memory left for this run
-   * 'use'      a wrong argument: a limit outside its range or unknown, a seed that is no whole number of 32 bits, a run that was destroyed
+   * 'use'      a wrong argument: a limit outside its range or unknown, a seed that is no whole number of 32 bits, a param that is no whole number (the message names its place), a run that was destroyed
    * 'module'   the module does not fit this file (createEngine)
    * 'compiled' the game.wasm does not fit: another source, another build of the engine, a depth below what it needs, or no game.wasm at all (start, replay)
    * 'crash'    the JavaScript engine stopped the module; the engine has already replaced itself, the runs it held are lost

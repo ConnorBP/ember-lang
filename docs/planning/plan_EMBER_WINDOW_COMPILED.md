@@ -79,12 +79,14 @@ area, `texts` 27 KB.
 - **Growth** of the memory changes nothing for the game: it imports the memory itself. Tried with lists that grow inside a step, 16 to 64 MiB.
 - **One instance for each pair of engine instance and module**, made at the first use. The engine keeps at most eight that no run uses (a server that compiles `game.wasm` anew for every request must not
   fill the memory). After a crash the new engine instance makes its own.
-- A held compiled run takes a third to two thirds of the memory of an interpreted one (the sample: 198 instead of 56 in 96 MiB), because it keeps no lowered code.
+- A held compiled run takes a third to two thirds of the memory of an interpreted one (the sample: 198 instead of 56 in 96 MiB), because it keeps no lowered code. (Since runs of one source share what was read from it, both are a small part of that: `plan_EMBER_WINDOW.md`, section 15.1.)
 
 Not taken: an engine instance for every run (16 MiB each, and a Worker has 128); a base register instead of addresses (a change of the emitter, and slower code); copying the globals in and out at
 every call (the copy would cost more than the step).
 
 ### 3.2 What the engine still does with the source
+
+(Since then the engine keeps what it has read between the runs of one source: `plan_EMBER_WINDOW.md`, section 15.1. The sentence on the first time stays true.)
 
 Everything up to and without the lowering: it needs the types of the globals for the hash, their start values, the places of the lists, the signatures, the warnings. That costs 2 ms for the sample's 32 KB,
 35 ms the first time in a process. It is also the reason that a compiled game cannot have other rules for its state than an interpreted one: there is one reader of both.
@@ -136,7 +138,7 @@ Both take the same lowered code (`lower_function`, no optimisation passes on eit
 | budget of a step, `@entry`, a picture, the run | the counter is compared at the same places | `limits`: 342 limits, 260 of them ending inside a step |
 | traps | the emitter's text, line and column in the notes; what a native says comes from the native | `traps`: 18 kinds; the corpora |
 | depth | with recursion, or a chain of calls longer than the usual limit of 256: the same check at the same calls, the limit read when the game runs. Without: no checks, and a least `limits.depth` (longest chain + 3), below which it is refused | `limits`: 13 depths; `chains` |
-| texts of the source that a function writes into | the interpreter makes a fresh copy each time the line is reached. The emitter leaves it out where it sees nobody who writes, and it does not look into structures: `copy_texts` in `window_compile.cpp` does | `texts` |
+| texts of the source that a function writes into | the interpreter makes a fresh copy each time the line is reached. The emitter leaves it out only where nobody writes, and looks into every type for that (`lit_copy` and `holds_text` in `src/thin_emit_wasm.cpp`) | `texts` |
 | the words of a trap | they come from the notes; a function has the name the interpreter gives it, and a text ends at its `\0` as there | `words` |
 | function values | a `br_table` over the functions of that shape | `numbers`, `texts`, corpora |
 | lists, maps, texts | the same natives; elements by the published address | `texts`, corpora |
@@ -236,7 +238,7 @@ After each step: `window/tests/wasm/run.mjs`, `compiled/run.mjs`, `host/run.mjs`
 
 ## 10. Open
 
-- **The first check in a new isolate** costs about 40 ms (Node), nearly all of it reading the source with cold code. The notes could carry what the core needs from it (types, start values, places). That would make a second way of building a run, which has to be held equal
+- **The first check in a new isolate** costs about 40 ms (Node), nearly all of it reading the source with cold code. (Since then: a warm-up while the isolate starts takes that away from the first request, `plan_EMBER_WINDOW.md`, section 15.1.) The notes could carry what the core needs from it (types, start values, places). That would make a second way of building a run, which has to be held equal
   to the first; worth it only if somebody measures it as a burden. Until then: one engine for all requests of an isolate, as the README says.
 - **`try`, `throw` and lambdas** need code in `src/thin_emit_wasm.cpp`, and with it new web modules of the console. Fifteen per cent of the programs of `tests/lang` and a fifth of the random ones stay on the interpreter for them. The owner decides; the refusal has its line and its reason
   until then.
@@ -260,7 +262,7 @@ The one who reviewed had not planned or built it. He wrote his own comparison an
 
 | | Found | Repaired | Test, control |
 |---|---|---|---|
-| 1 | **A text of the source inside a structure, an enum's value or a list of texts, given to a function that writes into it, was written into the game itself**: the next call, the next step and the next run of the same page found the changed text. A page that had played before would have been told by the server that it lied. | the compiler looks into every type and marks such functions, so that the emitter copies (the first version of this kept half an answer for structures that hold views of each other; found by reading it again) | `texts`, `texts_unseen`, `texts_half` |
+| 1 | **A text of the source inside a structure, an enum's value or a list of texts, given to a function that writes into it, was written into the game itself**: the next call, the next step and the next run of the same page found the changed text. A page that had played before would have been told by the server that it lied. | the compiler looks into every type and marks such functions, so that the emitter copies (the first version of this kept half an answer for structures that hold views of each other; found by reading it again). Since 1.2 the emitter itself does it, for the console's compiled games too, and the work-round here is gone | `texts`, `texts_unseen` (the emitter's own switch 23) |
 | 2 | **`<` and `>` between two texts (or any comparison of two other views) compare addresses.** Page and server could play two different games, *also without a `game.wasm`*: a fault of Ember Window as a whole. | refused with its line when a source is compiled, by the core | `views`, `views_compare` |
 | 3 | A trap called a function `'@0'` instead of `'setup'`, `'q::g'` instead of `'g'`, and an assert's text with a `\0` came out longer | names and words of the interpreter | `words`, `other_names` |
 | 4 | A changed byte of the notes was taken: another text, another line, other globals | the notes end in a sum of themselves | `wrong`, `game_sum_unseen` |

@@ -53,12 +53,18 @@ export async function stateTests(s) {
   x.destroy(); s.ok(y.step() === 0 && z.step() === 0, 'and two go on when the third is destroyed'); y.destroy(); z.destroy();
   s.eq(shared.replay({ source: GAME, seed: 42, log: Uint8Array.from(JSON.parse(want)[5]) }).stateHash, JSON.parse(want)[2], 'the log of such a run replays to the same hash');
 
-  // memory: 200 games of every kind; the first ones may let it grow, the rest may not
-  const all = Object.values(BEFORE).filter((_, i) => i !== 1);
-  const many = await api.createEngine({ module }); let after20 = 0;
-  for (let i = 0; i < 200; i++) { all[i % all.length](many); if (i === 39) after20 = many.memoryBytes(); }
-  s.ok(many.memoryBytes() === after20, `200 runs leave nothing behind (${after20 / 1048576} MiB after 40, ${many.memoryBytes() / 1048576} MiB after 200)`);
-  const leaky = await api.createEngine({ module }), was = leaky.memoryBytes(); let held = 0;
+  // memory: 600 games of every kind, and how much of the 96 MiB can still be had: after 20 rounds of them and at the end the same. (The size of the memory alone would not show a loss that
+  // fits into the holes the large ones have left. The engine gives its kept sources back when it is asked for all there is.)
+  const Real = WebAssembly.Instance; let held = -100;      // (the hundredth start of the control)
+  const lost = async (list) => {
+    let x; WebAssembly.Instance = function Instance(m, given) { const i = new Real(m, given); x = i.exports; return i; }; let e; try { e = await api.createEngine({ module }); } finally { WebAssembly.Instance = Real; }
+    const room = () => { let sum = 0; const held = []; for (let n = 1 << 24; n >= 4096; n >>= 1) for (let p; (p = x.ew_alloc(n)) !== 0;) { held.push(p); sum += n; } for (const p of held) x.ew_free(p); return sum; };
+    let before = 0; for (let i = 0; i < 600; i++) { if (i === 20 * list.length) before = room(); list[i % list.length](e); } return [before - room(), before];
+  };
+  const kinds = Object.values(BEFORE), [gone, had] = await lost(kinds.filter((_, i) => i !== 1));
+  s.ok(had > 50e6 && gone <= 16384, `600 runs leave nothing behind (${had} bytes to be had after 220, ${gone} fewer after 600)`);
+  const [some] = await lost([...kinds.filter((_, i) => i < 5 && i !== 1), (e) => { const r = e.start({ source: GAME, seed: 5 }); if (!held++) r.step(input(3)); else r.destroy(); }]); s.control(some > 16384 ? [some] : [], 'one single run is never destroyed');
+  const leaky = await api.createEngine({ module }), was = leaky.memoryBytes(); held = 0;
   s.eq(thrown(() => { for (;;) { leaky.start({ source: ARENA, seed: 1 }); held++; } }), 'memory', 'runs that are never destroyed fill the memory until start throws the code memory (' + held + ' of the sample at once)');
   s.control(held > 10 && leaky.memoryBytes() > was ? [1] : [], 'and the memory had grown');
 

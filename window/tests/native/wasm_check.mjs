@@ -58,7 +58,7 @@ function replay(src, seed, log, flags = 0) {
   const r = x.ew_replay(s, enc.encode(src).length, seed, 0, l, log.length, flags); x.ew_free(s); x.ew_free(l); return r;
 }
 function decode(log) {            // one 24-byte EwInput per step
-  const out = []; let cur = new Uint8Array(24), at = 96;
+  const out = []; let cur = new Uint8Array(24), at = 100;
   const d = () => new DataView(cur.buffer);
   const varint = () => { let v = 0, m = 1; for (;;) { const b = log[at++]; v += (b & 127) * m; if (b < 128) return v; m *= 128; } };
   const unzig = (v) => (v % 2 ? -(v + 1) / 2 : v / 2);

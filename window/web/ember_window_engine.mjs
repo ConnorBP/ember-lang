@@ -1,6 +1,6 @@
 // ember_window_engine.mjs - createEngine: runs, replays, and the check of every argument. ember_window.mjs gives it to the world. It takes a compiled WebAssembly.Module
 // and nothing else: it loads no file, compiles nothing, knows no page and does nothing when it is imported. Written within the rules of window/tools/bundle.mjs.
-import { ABI_VERSION, LIMIT_NAMES, DEFAULT_LIMITS, LEAST_LIMITS, MOST_LIMITS, FLAG, STATUS, REASON, INPUT, INPUT_FLAG, SPRITE_KIND } from './ember_window_const.mjs';
+import { ABI_VERSION, LIMIT_NAMES, DEFAULT_LIMITS, LEAST_LIMITS, MOST_LIMITS, FLAG, STATUS, REASON, INPUT, INPUT_FLAG, SPRITE_KIND, MOST_PARAMS } from './ember_window_const.mjs';
 import { Core, EmberWindowError, decoder, encoder } from './ember_window_module.mjs';
 
 const SPRITE_IDS = 256;
@@ -25,14 +25,34 @@ function checkNames(options, names, what) {
   }
 }
 
+// The caller's params as numbers of 64 bits of our own, so that nothing he does with his list afterwards changes a run. Each value is read once.
+const LISTS = ['[object BigInt64Array]', '[object Int32Array]'];
+const shown = (v) => (typeof v === 'string' ? JSON.stringify(v.length > 40 ? v.slice(0, 40) + '...' : v) : typeof v === 'function' ? 'a function' : v !== null && typeof v === 'object' ? 'an object' : String(v));
+function checkedParams(given) {
+  if (given === undefined || given === null) return new BigInt64Array(0);
+  const typed = ArrayBuffer.isView(given);
+  if (!(typed ? LISTS.includes(Object.prototype.toString.call(given)) : Array.isArray(given))) throw wrong('params: an array of whole numbers (or a BigInt64Array or an Int32Array)');
+  if (typed) try { BigInt64Array.prototype.values.call(given); } catch (e) { throw wrong('params: the buffer of this list was given away or made smaller'); }     // (its length says 0, which would be "no params")
+  const count = given.length;
+  if (!whole(count, 0, MOST_PARAMS)) throw wrong(`params: ${shown(count)} numbers, and a run takes at most ${MOST_PARAMS}`);
+  const out = new BigInt64Array(count);
+  for (let i = 0; i < count; i++) {
+    const v = given[i];
+    if (typeof v === 'bigint') {
+      if (BigInt.asIntN(64, v) !== v) throw wrong(`params[${i}] is ${v}: it does not fit 64 bits`);
+      out[i] = v;
+    } else if (Number.isSafeInteger(v)) out[i] = BigInt(v);
+    else throw wrong(`params[${i}] is ${shown(v)}: ` + (Number.isInteger(v) ? 'a whole number beyond 2^53 - 1 has to be a bigint (such as 9007199254740993n)' : 'whole numbers only'));
+  }
+  return out;
+}
+
 function checkedOptions(options, what) {
   if (options === null || typeof options !== 'object') throw wrong(what + ' takes an object');
-  checkNames(options, ['source', 'seed', 'limits', 'compiled', 'record', 'sound', 'log', 'anyEngine'], what);
+  checkNames(options, ['source', 'seed', 'params', 'limits', 'compiled', 'record', 'sound', 'log', 'anyEngine'], what);
   const { source, seed, limits } = options;
-  let bytes;
-  if (typeof source === 'string') bytes = encoder.encode(source);
-  else bytes = bytesOfView(source);
-  if (bytes === null) throw wrong('source: the game as text or as its bytes (a Uint8Array)');
+  const isText = typeof source === 'string';
+  if (!isText && bytesOfView(source) === null) throw wrong('source: the game as text or as its bytes (a Uint8Array)');
   if (!whole(seed, 0, 4294967295)) throw wrong('seed: a whole number from 0 to 4294967295');
   const all = { ...DEFAULT_LIMITS };
   if (limits !== undefined && limits !== null) {
@@ -46,7 +66,9 @@ function checkedOptions(options, what) {
       all[name] = value;
     }
   }
-  return { source: bytes, seed, limits: all, compiled: options.compiled ?? null };
+  const params = checkedParams(options.params), compiled = options.compiled ?? null, bytes = isText ? encoder.encode(source) : bytesOfView(source);     // (the source last: reading a list may run code of the caller's)
+  if (bytes === null) throw wrong('source: its buffer was given away');
+  return { source: bytes, seed, params, limits: all, compiled };
 }
 
 function bytesOfLog(log) {
@@ -183,11 +205,11 @@ export async function createEngine(options) {
   }
 
   function start(startOptions) {
-    const { source, seed, limits, compiled } = checkedOptions(startOptions, 'start');
+    const { source, seed, params, limits, compiled } = checkedOptions(startOptions, 'start');
     const recorded = startOptions.record !== false, flags = (recorded ? FLAG.RECORD : 0) | (startOptions.sound === true ? FLAG.SOUND : 0);
     const c = alive(), text = c.own(source); let game = null;
-    const run = c.withStart(text, limits, compiled === null ? (src, lim) => c.call('ew_start', src, text.length, seed, lim, flags)
-      : (src, lim) => { game = fitting(c, compiled, src, text.length, lim); return c.call('ew_start_game', src, text.length, seed, lim, flags, game.game); });
+    const run = c.withStart(text, limits, params, compiled === null ? (src, lim, list) => c.call('ew_start', src, text.length, seed, lim, flags, list, params.length)
+      : (src, lim, list) => { game = fitting(c, compiled, src, text.length, lim); return c.call('ew_start_game', src, text.length, seed, lim, flags, game.game, list, params.length); });
     if (run === null || run === 0) throw new EmberWindowError('memory', 'the engine has no memory left for this run');
     const status = c.call('ew_status', run);
     if (status === STATUS.NOT_STARTED || status === STATUS.TRAPPED) {
@@ -202,7 +224,7 @@ export async function createEngine(options) {
 
   const noVerdict = (reason) => ({ ok: false, reason, reasonName: REASON_NAMES[reason], steps: 0, units: 0, results: new Array(16).fill(0), finishReason: null, stateHash: '', diagnostics: [] });
   function replay(replayOptions) {
-    const { source, seed, limits, compiled } = checkedOptions(replayOptions, 'replay');
+    const { source, seed, params, limits, compiled } = checkedOptions(replayOptions, 'replay');
     const flags = replayOptions.anyEngine === true ? FLAG.ANY_ENGINE : 0;
     const given = bytesOfLog(replayOptions.log);
     try {
@@ -211,8 +233,8 @@ export async function createEngine(options) {
       if (at === 0) return noVerdict(REASON.MEMORY);
       let run;
       try {
-        run = c.withStart(text, limits, compiled === null ? (src, lim) => c.call('ew_replay', src, text.length, seed, lim, at, log.length, flags)
-          : (src, lim) => c.call('ew_replay_game', src, text.length, seed, lim, at, log.length, flags, fitting(c, compiled, src, text.length, lim).game));
+        run = c.withStart(text, limits, params, compiled === null ? (src, lim, list) => c.call('ew_replay', src, text.length, seed, lim, at, log.length, flags, list, params.length)
+          : (src, lim, list) => c.call('ew_replay_game', src, text.length, seed, lim, at, log.length, flags, fitting(c, compiled, src, text.length, lim).game, list, params.length));
       } finally { c.free(at); }
       if (run === null || run === 0) return noVerdict(REASON.MEMORY);
       const reason = c.call('ew_reason', run);

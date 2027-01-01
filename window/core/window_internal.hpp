@@ -17,6 +17,7 @@
 #include "thin_lower.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -50,11 +51,20 @@ struct Faults {
     bool game_fits_all = false;         // a game.wasm of another source, engine or depth is taken
     bool game_sum_unseen = false;       // the sum at the end of the notes is not looked at
     bool texts_unseen = false;          // (compiling) a text inside a structure that is handed to a function which writes into it is not copied first
-    bool texts_half = false;            // (compiling) of structures that hold views of each other an answer is kept that was not worked out to the end
     bool long_chains = false;           // (compiling) a game with a very long chain of calls gets no depth checks either
     bool other_names = false;           // (compiling) a trap calls a function by the emitter's name, and its words go past a \0
     bool views_compare = false;         // two views may be compared, by their addresses
     bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
+    bool params_unseen = false;         // a replay does not compare the log's params with the caller's
+    bool params_shared = false;         // param() and params() read those of the run that was started last, whoever is playing
+    bool param_anywhere = false;        // param(i) outside the list gives 0 and no trap
+    bool hash_no_params = false;        // the state hash leaves the params out
+    bool kept_dirty = false;            // a run that ends leaves its globals behind as the start of the next run of the same source
+    bool kept_any = false;              // the source that was read last is taken for any source
+    bool kept_for_good = false;         // the sources that are kept are not let go when memory runs out
+    bool kept_no_spare = false;         // a source is kept without the room that its end needs
+    bool no_air = false;                // no memory is held back for the way out of a call that found none
+    bool draw_half_back = false;        // what @on_draw has changed stays when there is no memory to say why it stopped
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
@@ -126,6 +136,7 @@ struct InCode {
 };
 
 struct Hashing;   // window_hash.cpp: the walk of the types, made once
+struct Params { const int64_t* p = nullptr; uint32_t n = 0; };      // the caller's numbers, until they are copied
 
 // Where the lists and maps of a run get their memory. The language says the same words for "the game has used up its 16 MiB" (the same on every machine, a trap)
 // and "the engine has no memory" (it depends on what else this instance holds). The second is noted here: it is EW_R_MEMORY, no verdict on the run.
@@ -135,32 +146,52 @@ struct ListMemory : ember::ListBlockAllocator {
     void release(void* p, size_t bytes) override;
 };
 
+// A game as it was read from its source: everything that is the same for every run of it. Runs hold it together and never change it (it is const for them): what a run
+// can write is its own block, its own lists and copies of texts. So the next run of the same source can take it over instead of reading again (window_kept.cpp).
+struct Lowered {      // the code for the interpreter and for ew_compile; a run of a game compiled ahead of time never needs it
+    std::vector<ThinFunction> thfs;
+    InterpDispatch dispatch;
+    std::vector<uint8_t> allow;
+    std::unique_ptr<FnLayoutTable> fn_layouts;
+    CodeGenCtx cg;                                // globals_base 0: a run has a copy with the address of its own block
+};
+struct Reading {
+    std::string source;
+    uint8_t sha[32] = {};
+    Diag diag;                                    // its warnings
+    Program prog;
+    std::unordered_map<std::string, int> slots;
+    std::unordered_map<std::string, NativeSig> natives;
+    StructLayoutTable layouts;
+    OpOverloadTable overloads;
+    GlobalsBlock gb;                              // base 0
+    std::vector<uint8_t> first;                   // the globals block as a run finds it at its start; no address is in it
+    std::vector<ListPlace> places;
+    int entry_slot = -1, step_slot = -1, draw_slot = -1;
+    std::shared_ptr<const Hashing> hashing;
+    std::unique_ptr<Lowered> code;                // null until the first run that is interpreted
+    void* spare = nullptr;                        // while it is kept: the memory that taking the tree apart needs (window_kept.cpp)
+    Reading() = default;
+    ~Reading() { std::free(spare); }              // (before the tree, which goes after this)
+    Reading(const Reading&) = delete;             // (the code points into it)
+    Reading& operator=(const Reading&) = delete;
+};
+
 struct EwRun {
     using Limits = ember::window::EwLimits;
     // ---- what the caller gave
     ember::window::EwLimits limits{};
     uint32_t flags = 0, seed = 0;
-    std::string source;
+    std::vector<int64_t> params;                  // never changed after the start
     uint8_t source_sha[32] = {};
-    // ---- the compiled game
-    std::vector<ember::ThinFunction> thfs;
-    ember::InterpDispatch dispatch;
-    std::unordered_map<std::string, int> slots;
-    ember::GlobalsBlock gb;
+    // ---- the game
+    std::shared_ptr<const ember::window::Reading> read;      // null: the source did not compile, or nobody came to read it
+    ember::CodeGenCtx cg;
     std::vector<uint8_t> store;                   // the globals block
+    int64_t base = 0;                             // the address the globals have for the game: that of `store`, or their place in the area
     std::shared_ptr<ember::StoreQuota> quota;
     ember::window::ListMemory list_memory;        // before `lists`, which gives its blocks back to it at the end
     std::unique_ptr<ember::ListStore> lists;
-    ember::StructLayoutTable layouts;
-    ember::Program prog;
-    std::unordered_map<std::string, ember::NativeSig> natives;
-    ember::OpOverloadTable overloads;
-    std::vector<uint8_t> allow;
-    std::unique_ptr<ember::FnLayoutTable> fn_layouts;
-    ember::CodeGenCtx cg;
-    std::vector<ember::ListPlace> places;
-    int entry_slot = -1, step_slot = -1, draw_slot = -1;
-    std::shared_ptr<ember::window::Hashing> hashing;
     // ---- a game compiled ahead of time (window_game.cpp)
     const ember::window::EwGame* game = nullptr;  // null: the run is interpreted, and `store` is its globals block. Else the block lies in the area while this
                                                   // run is the one in it, and `store` keeps it for the rest of the time: always go through block()
@@ -236,7 +267,7 @@ enum NativeIndex : int {
     N_tint, N_unit, N_pen, N_rect, N_rectb, N_line,
     N_circ, N_circb, N_spr, N_scale, N_turn, N_camera,
     N_zoom, N_clip, N_noclip, N_cursor, N_textsize, N_text,
-    N_num, N_numz, N_textw,
+    N_num, N_numz, N_textw, N_param, N_params,
     N_COUNT
 };
 // the names in the order of EW_NATIVE_LIST: a start-up check (and a test) compares them with kNativeNames
@@ -251,7 +282,7 @@ enum NativeIndex : int {
     "tint", "unit", "pen", "rect", "rectb", "line", \
     "circ", "circb", "spr", "scale", "turn", "camera", \
     "zoom", "clip", "noclip", "cursor", "textsize", "text", \
-    "num", "numz", "textw",
+    "num", "numz", "textw", "param", "params",
 extern const uint32_t kNativePhases[N_COUNT];
 bool native_table_ok();    // the enum above is in the order of EW_NATIVE_LIST (checked by the tests)
 extern const char* const kNativeNames[N_COUNT];
@@ -279,15 +310,27 @@ struct CallOutcome {
     bool memory = false;   // the engine ran out of memory in the call
 };
 CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget);
-bool compile_game(EwRun& r);            // false: r.diag says why (status stays EW_NOT_STARTED)
+// Reads the source, or takes it over from an earlier run of the same source, and gives the run its own globals and lists. false: r.diag says why (status stays EW_NOT_STARTED)
+bool compile_game(EwRun& r, const uint8_t* src, uint32_t len);
+bool read_source(Reading& g, const uint8_t* src, uint32_t len, Diag& d);      // from the lexer to the first values of the globals
+bool lower_source(Reading& g, Diag& d);                                       // and the code for the interpreter
+void sha_of_source(const uint8_t* src, uint32_t len, uint8_t out[32]);        // without working it out again for a source that is kept
+
+// ---- the sources that were read last (window_kept.cpp)
+std::shared_ptr<Reading> kept_reading(const uint8_t* src, uint32_t len);      // null: this source is not there
+void room_for_reading(uint32_t len);                                          // before one of that length is read: what would be too much with it goes first
+void keep_reading(const std::shared_ptr<Reading>& g);
+void take_air();                     // at the start of every call that plays or reads: some memory nobody uses until there is none
+bool forget_readings(bool all);      // the ones that no run uses (all: every one): true when memory was given back
+size_t kept_readings(size_t* text);  // how many there are, and the bytes of their sources (for the tests)
 void run_entry(EwRun& r);
 // plays one step with the record r.in_next, which must have been checked; sets the status
 void play_step(EwRun& r);
 bool input_valid(const EwRun& r, const EwInput& in);
 void update_status_after_call(EwRun& r);
 void make_log_head(const EwRun& r, uint8_t* head, uint32_t steps, uint32_t body_bytes);
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game = nullptr);   // null: no memory
-bool limits_ok(const EwLimits& l, std::string* why);
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const Params& params, const EwGame* game = nullptr);   // null: no memory
+bool limits_ok(const EwLimits& l, const Params& params, std::string* why);
 uint64_t next_rng(uint64_t& s);
 int64_t rnd_from(uint64_t& s, int64_t n);
 void draw_reset(EwRun& r);
@@ -296,7 +339,7 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh);
 // ---- the game compiled ahead of time (window_game.cpp)
 uint8_t* block(EwRun& r);                 // the globals block of the run, r.store.size() bytes; moves a compiled run into the area
 int64_t game_globals(const EwGame& g);    // the address its globals have while a run of it is in the area
-bool game_is_of(const EwGame& g, const EwRun& r);   // its notes say the same of the globals' size and the three functions as the source does
+bool game_is_of(const EwGame& g, const Reading& r);   // its notes say the same of the globals' size and the three functions as the source does
 CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget);
 void leave_area(EwRun& r);                // the run ends
 std::string trap_text(const context_t& ectx, const char* phase);
@@ -304,8 +347,8 @@ const char* phase_name(uint32_t phase);
 void window_natives_of(std::unordered_map<std::string, NativeSig>& m, std::string* bad);   // every native a game can call, wrapped
 
 // ---- the hash (window_hash.cpp)
-std::shared_ptr<Hashing> make_hashing(const EwRun& r);   // walks the types of the globals once
-bool types_too_deep(const EwRun& r, std::string* name);   // a global whose type is nested deeper than the hash goes
+std::shared_ptr<const Hashing> make_hashing(const Reading& g);   // walks the types of the globals once
+bool types_too_deep(const Reading& g, std::string* name);   // a global whose type is nested deeper than the hash goes
 uint64_t compute_state_hash(const EwRun& r);
 
 // ---- the log (window_log.cpp)
@@ -314,7 +357,7 @@ uint64_t log_size_with(const EwRun& r, const EwInput& in);         // bytes the 
 InCode code_of(const EwInput& in);
 EwInput input_of(const InCode& c);
 const uint8_t* build_log(EwRun& r, uint32_t* len);
-EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const EwGame* game = nullptr);
+EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const Params& params, const EwGame* game = nullptr);
 const uint8_t* engine_hash();
 
 // ---- the sound (window_sound.cpp)

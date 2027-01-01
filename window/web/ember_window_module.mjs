@@ -1,6 +1,6 @@
 // ember_window_module.mjs - one instance of the engine's module with its memory, the calls into it, and the games compiled ahead of time beside it. Both files that are
 // given away have it in them: ember_window.mjs (the engine) and ember_window_compile.mjs (the command that makes a game.wasm). Written within the rules of window/tools/bundle.mjs.
-import { ENGINE_HASH_BYTES, GAME_SECTION, LIMIT_NAMES, LIMIT_BYTES, REASON, STATUS } from './ember_window_const.mjs';
+import { ENGINE_HASH_BYTES, GAME_SECTION, LIMIT_NAMES, LIMIT_BYTES, STATUS } from './ember_window_const.mjs';
 
 export class EmberWindowError extends Error {
   constructor(code, message, diagnostics = []) {
@@ -126,14 +126,14 @@ export class Core {
     return h === 0n ? '' : 'ew1:' + h.toString(16).padStart(16, '0');
   }
 
-  // source and limits in the module's memory while `use` runs; null when there is no room for them
-  withStart(source, limits, use) {
-    const src = this.put(source), lim = src === 0 ? 0 : this.call('ew_alloc', LIMIT_BYTES);
-    if (lim === 0) { this.free(src); return null; }
+  // source, limits and params (a BigInt64Array) in the module's memory while `use` runs; null when there is no room for them
+  withStart(source, limits, params, use) {
+    const src = this.put(source), lim = src === 0 ? 0 : this.call('ew_alloc', LIMIT_BYTES), list = lim === 0 ? 0 : this.put(new Uint8Array(params.buffer));
+    if (list === 0) { this.free(src); this.free(lim); return null; }
     const d = this.view();
     LIMIT_NAMES.slice(0, 6).forEach((name, i) => d.setUint32(lim + 4 * i, limits[name], true));
     d.setBigUint64(lim + 24, BigInt(limits.workRun), true);
-    try { return use(src, lim); } finally { this.free(src); this.free(lim); }
+    try { return use(src, lim, list); } finally { this.free(src); this.free(lim); this.free(list); }
   }
 
   hash() { const at = this.call('ew_engine_hash'); return Array.from(this.bytes().slice(at, at + ENGINE_HASH_BYTES), (b) => b.toString(16).padStart(2, '0')).join(''); }

@@ -15,7 +15,7 @@ static constexpr bool skip_last_field() { return false; }
 struct Hashing {
     struct Entry { uint32_t off; const Type* ty; };
     std::vector<Entry> globals;
-    std::unordered_map<std::string, bool> plain_structs;
+    std::unordered_map<std::string, bool> plain_structs;      // structures whose bytes are their fields and nothing else, worked out before the first run: runs only read
     uint64_t count = 0;
 };
 
@@ -38,46 +38,52 @@ struct H {
 // How many values may lie inside one another in a global: more than the language's 256 structures, and little enough for the stack of any JavaScript engine.
 constexpr int kDeepestType = 512;
 
+size_t bytes_of(const StructLayoutTable& layouts, const Type* t) {
+    if (!t) return 0;
+    if (!t->is_slice && !t->is_lambda && t->array_len == 0 && t->struct_name.empty()) return t->byte_size();
+    return global_value_bytes(t, &layouts);
+}
+
+// Whether the bytes of a value are all there is to hash. `known` has the structures; when they are being worked out (`find`), the ones that are met.
+bool is_plain(const StructLayoutTable& layouts, std::unordered_map<std::string, bool>* find, const std::unordered_map<std::string, bool>& known, const Type* t, int d = 0) {
+    if (!t || d > 64) return false;
+    if (t->is_slice || t->is_lambda || t->is_gc_ref) return false;
+    if (t->array_len > 0) return is_plain(layouts, find, known, t->elem.get(), d + 1);
+    if (!t->struct_name.empty() && t->prim == Prim::Void) {
+        if (tc::is_growable(t)) return false;
+        auto m = known.find(t->struct_name);
+        if (m != known.end()) return m->second;
+        if (!find) return false;                      // (then field by field: the same bytes)
+        (*find)[t->struct_name] = false;              // a cycle answers false while it is asked
+        auto it = layouts.find(t->struct_name);
+        bool ok = it != layouts.end() && !it->second.is_payload_enum;
+        if (ok) {
+            size_t sum = 0;
+            for (const auto& fn : it->second.field_names) {
+                auto f = it->second.fields.find(fn);
+                if (f == it->second.fields.end() || !is_plain(layouts, find, known, f->second.ty, d + 1)) { ok = false; break; }
+                sum += bytes_of(layouts, f->second.ty);
+            }
+            ok = ok && sum == size_t(it->second.size);
+        }
+        (*find)[t->struct_name] = ok;
+        return ok;
+    }
+    if (t->prim == Prim::F32 || t->prim == Prim::F64) return false;
+    if (t->prim == Prim::Bool && t->enum_name.empty()) return false;
+    return true;
+}
+
 struct Walk {
     const EwRun& r;
-    Hashing& hs;
+    const Reading& g;
+    const Hashing& hs;
     H h;
     const uint8_t* at;      // the globals block
     int depth = 0;
 
-    size_t size_of(const Type* t) const {
-        if (!t) return 0;
-        if (!t->is_slice && !t->is_lambda && t->array_len == 0 && t->struct_name.empty()) return t->byte_size();
-        return global_value_bytes(t, &r.layouts);
-    }
-
-    bool plain(const Type* t, int d = 0) {
-        if (!t || d > 64) return false;
-        if (t->is_slice || t->is_lambda || t->is_gc_ref) return false;
-        if (t->array_len > 0) return plain(t->elem.get(), d + 1);
-        if (!t->struct_name.empty() && t->prim == Prim::Void) {
-            if (tc::is_growable(t)) return false;
-            auto m = hs.plain_structs.find(t->struct_name);
-            if (m != hs.plain_structs.end()) return m->second;
-            hs.plain_structs[t->struct_name] = false;     // a cycle answers false while it is asked
-            auto it = r.layouts.find(t->struct_name);
-            bool ok = it != r.layouts.end() && !it->second.is_payload_enum;
-            if (ok) {
-                size_t sum = 0;
-                for (const auto& fn : it->second.field_names) {
-                    auto f = it->second.fields.find(fn);
-                    if (f == it->second.fields.end() || !plain(f->second.ty, d + 1)) { ok = false; break; }
-                    sum += size_of(f->second.ty);
-                }
-                ok = ok && sum == size_t(it->second.size);
-            }
-            hs.plain_structs[t->struct_name] = ok;
-            return ok;
-        }
-        if (t->prim == Prim::F32 || t->prim == Prim::F64) return false;
-        if (t->prim == Prim::Bool && t->enum_name.empty()) return false;
-        return true;
-    }
+    size_t size_of(const Type* t) const { return bytes_of(g.layouts, t); }
+    bool plain(const Type* t) const { return is_plain(g.layouts, nullptr, hs.plain_structs, t); }
 
     // the text at [start, end) of the letters of a map
     void letters(const uint8_t* e, const uint8_t* l, int64_t cap) {
@@ -92,13 +98,13 @@ struct Walk {
         ListStore::View v;
         const uint32_t off = uint32_t(p - at);
         if (!r.lists || !r.lists->view(off, &v)) { h.i64(0); return; }
-        auto it = r.layouts.find(t->struct_name);
+        auto it = g.layouts.find(t->struct_name);
         const Type *kt = nullptr, *vt = nullptr;
-        if (it != r.layouts.end()) {
+        if (it != g.layouts.end()) {
             auto core = it->second.fields.find("s");
             if (core != it->second.fields.end() && core->second.ty && core->second.ty->elem) {
-                auto cit = r.layouts.find(core->second.ty->elem->struct_name);
-                if (cit != r.layouts.end()) {
+                auto cit = g.layouts.find(core->second.ty->elem->struct_name);
+                if (cit != g.layouts.end()) {
                     auto vf = cit->second.fields.find("v");
                     if (vf != cit->second.fields.end() && vf->second.ty && vf->second.ty->elem) vt = vf->second.ty->elem.get();
                     auto kf = cit->second.fields.find("k");
@@ -139,7 +145,7 @@ struct Walk {
             uint64_t word; int64_t len;
             std::memcpy(&word, p, 8); std::memcpy(&len, p + 8, 8);
             const size_t esz = size_of(t->elem.get());
-            const uint64_t rel = top ? word : word - uint64_t(r.gb.base);
+            const uint64_t rel = top ? word : word - uint64_t(r.base);
             const uint64_t total = r.store.size();
             const bool inside = len >= 0 && esz > 0 && rel <= total && uint64_t(len) <= (total - rel) / esz && !(len == 0 && !top && rel > total);
             h.u64(inside ? rel : ~uint64_t(0));
@@ -148,8 +154,8 @@ struct Walk {
             return;
         }
         if (!t->struct_name.empty() && t->prim == Prim::Void) {
-            auto it = r.layouts.find(t->struct_name);
-            if (it == r.layouts.end()) { h.b(p, size_of(t)); return; }
+            auto it = g.layouts.find(t->struct_name);
+            if (it == g.layouts.end()) { h.b(p, size_of(t)); return; }
             const StructLayout& L = it->second;
             if (L.is_payload_enum) {
                 uint64_t tag = 0;
@@ -190,7 +196,7 @@ struct Walk {
 }  // namespace
 
 // A type nested deeper than the walk goes would have a part that the hash does not see, and two different states would look the same. Such a game is refused.
-bool types_too_deep(const EwRun& r, std::string* name) {
+bool types_too_deep(const Reading& game, std::string* name) {
     std::unordered_map<std::string, int> known;      // a structure -> how deep it is
     std::function<int(const Type*, int)> deep = [&](const Type* t, int at) -> int {
         if (!t || at > kDeepestType) return 1;
@@ -198,33 +204,40 @@ bool types_too_deep(const EwRun& r, std::string* name) {
         if (t->struct_name.empty() || t->prim != Prim::Void) return 1;
         const auto k = known.find(t->struct_name);
         if (k != known.end()) return k->second;
-        const auto it = r.layouts.find(t->struct_name);
-        if (it == r.layouts.end()) return 1;
+        const auto it = game.layouts.find(t->struct_name);
+        if (it == game.layouts.end()) return 1;
         int most = 0;
         for (const auto& f : it->second.fields) most = std::max(most, deep(f.second.ty, at + 1));
         for (const auto& v : it->second.variants) for (const auto& f : v.fields) most = std::max(most, deep(f.ty, at + 1));
         return known[t->struct_name] = most + 1;
     };
-    for (const auto& g : r.prog.globals)
+    for (const auto& g : game.prog.globals)
         if (!g.is_const && deep(g.ty.get(), 0) > kDeepestType) { if (name) *name = g.name; return true; }
     return false;
 }
 
-std::shared_ptr<Hashing> make_hashing(const EwRun& r) {
+std::shared_ptr<const Hashing> make_hashing(const Reading& game) {
     auto hs = std::make_shared<Hashing>();
-    for (const auto& g : r.prog.globals) {
+    for (const auto& g : game.prog.globals) {
         if (g.is_const) continue;
-        const auto o = r.gb.offsets.find(g.key());
-        if (o == r.gb.offsets.end()) continue;
+        const auto o = game.gb.offsets.find(g.key());
+        if (o == game.gb.offsets.end()) continue;
         hs->globals.push_back({o->second, g.ty.get()});
     }
     hs->count = hs->globals.size();
+    for (const auto& s : game.layouts) {
+        Type t;
+        t.prim = Prim::Void;
+        t.struct_name = s.first;
+        is_plain(game.layouts, &hs->plain_structs, hs->plain_structs, &t);
+    }
     return hs;
 }
 
 uint64_t compute_state_hash(const EwRun& r) {
-    if (!r.hashing) return 0;
-    Walk w{r, *r.hashing, H{}, block(const_cast<EwRun&>(r))};
+    if (!r.read) return 0;
+    const Hashing& hashing = *r.read->hashing;
+    Walk w{r, *r.read, hashing, H{}, block(const_cast<EwRun&>(r))};
     w.h.b("EWS1", 4);
     w.h.u32(r.steps);
     w.h.u8(r.finished ? 1 : 0);
@@ -235,8 +248,12 @@ uint64_t compute_state_hash(const EwRun& r) {
     uint8_t in[sizeof(EwInput)];
     std::memcpy(in, &r.in_now, sizeof in);
     w.h.b(in, sizeof in);
-    w.h.u32(uint32_t(r.hashing->count));
-    for (const auto& g : r.hashing->globals) w.val(g.ty, w.at + g.off, true);
+    w.h.u32(uint32_t(hashing.count));
+    for (const auto& g : hashing.globals) w.val(g.ty, w.at + g.off, true);
+    if (!r.params.empty() && !faults().hash_no_params) {
+        w.h.u32(uint32_t(r.params.size()));
+        for (const int64_t v : r.params) w.h.i64(v);
+    }
     return w.h.h;
 }
 

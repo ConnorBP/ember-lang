@@ -37,6 +37,8 @@ int main() {
 #define L(f) check(kLeastLimits.f <= kDefaultLimits.f && kDefaultLimits.f <= kMostLimits.f, "a default limit outside its range: " #f);
     L(steps) L(log_bytes) L(work_step) L(work_entry) L(depth) L(work_draw) L(work_run)
 #undef L
+    check(kLeastLimits.log_bytes == kLogHead && kLogHead < 256 && EW_L_PARAMS + 4 == kLogHead, "the head of the log");
+    check(uint64_t(kLogHead) + uint64_t(kLogParamBytes) * kMaxParams < kDefaultLimits.log_bytes, "a log of the usual size has no room for the most params");
     check(std::strlen(EW_ENGINE_MARK) == 32, "the mark of the engine hash has 32 letters");
     check(kViewMost * 4 <= 32767, "half the widest view does not fit the mouse's 16 bits in 1/8 units");
     std::printf("%s: %d keys, %d constants, %d natives, %d hidden ones\n", fails ? "FAIL" : "PASS", keys, consts, n, hidden);

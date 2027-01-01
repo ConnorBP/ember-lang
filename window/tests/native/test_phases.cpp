@@ -51,7 +51,7 @@ std::string game_with(const std::string& call, uint32_t phase, Where how) {
 
 // what came of a game in a phase: 0 nothing, 1 trapped (draw: the picture is empty and the run goes on)
 int outcome(const std::string& src, uint32_t phase, std::string* why = nullptr) {
-    Game g(src);
+    Game g(src, 1, 0, nullptr, {7, 8});
     if (phase == EW_IN_ENTRY) { if (why) *why = g.diag(); return g.status() == EW_TRAPPED ? 1 : (g.status() == EW_NOT_STARTED ? 2 : 0); }
     if (g.status() != EW_RUNNING) { if (why) *why = g.diag(); return 2; }
     if (phase == EW_IN_STEP) { const int s = g.step(); if (why) *why = g.diag(); return s == EW_TRAPPED ? 1 : (s < 0 ? 2 : 0); }
@@ -210,10 +210,10 @@ EW_TEST(hidden_natives_are_all_listed) {
     Game g("@on_step fn t() {}");
     CHECK_EQ(g.status(), (int)EW_RUNNING);
     int listed = 0;
-#define X(n, r) CHECK_MSG(g.run->natives.count(n) == 1, n); ++listed;
+#define X(n, r) CHECK_MSG(g.run->read->natives.count(n) == 1, n); ++listed;
     EW_HIDDEN_NATIVE_LIST(X)
 #undef X
-    for (const auto& kv : g.run->natives)
+    for (const auto& kv : g.run->read->natives)
         if (kv.first.compare(0, 8, "__ember_") == 0) {
             bool in = false;
 #define X(n, r) in = in || kv.first == n;

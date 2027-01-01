@@ -30,30 +30,36 @@ export function encodeBody(records) {
   flush();
   return Uint8Array.from(out);
 }
-export function makeLog(records, { seed, limits, engine, source }) {
-  const body = encodeBody(records), log = new Uint8Array(96 + body.length), d = new DataView(log.buffer);
-  log.set([0x45, 0x57, 0x4c, 0x47, 1, 0, 96, 0]);
+// params: whole numbers, as numbers or as bigints
+export const HEAD = 100;
+export function makeLog(records, { seed, params = [], limits, engine, source }) {
+  const body = encodeBody(records), at = HEAD + 8 * params.length, log = new Uint8Array(at + body.length), d = new DataView(log.buffer);
+  log.set([0x45, 0x57, 0x4c, 0x47, 2, 0, HEAD, 0]);
   [records.length, body.length, seed, limits.workStep, limits.workEntry, limits.depth].forEach((v, i) => d.setUint32(8 + 4 * i, v, true));
-  log.set(engine, 32); log.set(source, 64); log.set(body, 96);
+  log.set(engine, 32); log.set(source, 64); d.setUint32(96, params.length, true);
+  params.forEach((v, i) => d.setBigInt64(HEAD + 8 * i, BigInt(v), true));
+  log.set(body, at);
   return log;
 }
 // Everything that can be said without the game: { reason, steps } or { reason: 0, records }.
-export function readLog(log, { seed, limits, engine, source }) {
+export function readLog(log, { seed, params = [], limits, engine, source }) {
   const no = (reason) => ({ reason });
   if (log.length > limits.logBytes) return no(R.TOO_BIG);
-  if (log.length < 96) return no(R.SHORT);
+  if (log.length < HEAD) return no(R.SHORT);
   const d = new DataView(log.buffer, log.byteOffset, log.length), eq = (at, b) => b.every((v, i) => log[at + i] === v);
   if (!eq(0, [0x45, 0x57, 0x4c, 0x47])) return no(R.MAGIC);
-  if (log[4] !== 1) return no(R.VERSION);
-  if (log[5] !== 0 || d.getUint16(6, true) !== 96) return no(R.HEAD);
-  if (d.getUint32(12, true) !== log.length - 96) return no(R.LENGTH);
+  if (log[4] !== 2) return no(R.VERSION);
+  if (log[5] !== 0 || d.getUint16(6, true) !== HEAD) return no(R.HEAD);
+  const count = d.getUint32(96, true), from = HEAD + 8 * count;
+  if (d.getUint32(12, true) + from !== log.length) return no(R.LENGTH);
   const steps = d.getUint32(8, true);
   if (steps > limits.steps) return no(R.STEP_LIMIT);
   if (d.getUint32(20, true) !== limits.workStep || d.getUint32(24, true) !== limits.workEntry || d.getUint32(28, true) !== limits.depth) return no(R.LIMITS);
   if (engine && !eq(32, [...engine])) return no(R.ENGINE);
   if (d.getUint32(16, true) !== seed) return no(R.SEED);
   if (!eq(64, [...source])) return no(R.SOURCE);
-  let at = 96, prev = ZERO, last = false; const records = [];
+  if (count !== params.length || params.some((v, i) => d.getBigInt64(HEAD + 8 * i, true) !== BigInt(v))) return no(R.PARAMS);
+  let at = from, prev = ZERO, last = false; const records = [];
   const CUT = {}, BAD = {};
   const byte = () => { if (at >= log.length) throw CUT; return log[at++]; };
   const num = (most) => { let v = 0, m = 1; for (let i = 0; i < most; i++) { const b = byte(); v += (b & 127) * m; if (b < 128) { if (b === 0 && i) throw BAD; return v; } m *= 128; } throw BAD; };
@@ -102,6 +108,8 @@ export class Hash {
   int(v, width) { let u = BigInt.asUintN(width * 8, BigInt(v)); const b = []; for (let i = 0; i < width; i++) { b.push(Number(u & 255n)); u >>= 8n; } return this.bytes(b); }
   f64(v) { if (Number.isNaN(v)) return this.int(0x7ff8000000000000n, 8); const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, v, true); return this.bytes(new Uint8Array(d.buffer)); }
   f32(v) { if (Number.isNaN(v)) return this.int(0x7fc00000, 4); const d = new DataView(new ArrayBuffer(4)); d.setFloat32(0, v, true); return this.bytes(new Uint8Array(d.buffer)); }
+  // the last of all, after the globals; a run without params adds nothing
+  params(list) { if (list.length) { this.int(list.length, 4); for (const v of list) this.int(v, 8); } return this; }
   text() { return 'ew1:' + this.h.toString(16).padStart(16, '0'); }
 }
 // everything of the hash before the globals

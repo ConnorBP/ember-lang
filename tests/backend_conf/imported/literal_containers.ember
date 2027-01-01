@@ -1,0 +1,108 @@
+// A text of the source that sits inside a structure, an enum's value, an array or a list, and is then written
+// into by a function that is given it. Every use of the line must see the text as written in the source (the interpreter and the native code
+// copy it; the module must not write into the game's own bytes). Each case reads the text, writes, and reads it again, twice.
+// conf-case: in_struct
+// conf-case: in_struct_twice
+// conf-case: in_enum
+// conf-case: in_array
+// conf-case: in_list
+// conf-case: nested
+// conf-case: slice_of_literal
+// conf-case: two_views
+// conf-case: called_twice
+// conf-case: control_readonly
+struct Box { name: u8[]; n: i64; }
+struct Outer { inner: Box; tag: u8[]; }
+enum Msg { Text { s: u8[] }, Num { v: i64 }, Nil }
+fn bump(b: Box) -> i64 { b.name[0] = b.name[0] + 1; return b.name[0] as i64; }
+fn bump_s(s: u8[]) -> i64 { s[0] = s[0] + 1; return s[0] as i64; }
+fn peek(b: Box) -> i64 { return b.name[0] as i64; }
+fn in_struct() -> i64 {
+    let b: Box = Box { name: "abc", n: 1 };
+    let x: i64 = bump(b);
+    return x * 1000 + peek(b);
+}
+fn in_struct_twice() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 3; i = i + 1) {
+        let b: Box = Box { name: "abc", n: i };
+        t = t * 1009 + peek(b);
+        t = t * 1009 + bump(b);
+    }
+    return t;
+}
+fn bump_msg(m: Msg) -> i64 {
+    match (m) {
+        Msg::Text { s } => { s[0] = s[0] + 1; return s[0] as i64; },
+        _ => { return 0; },
+    }
+}
+fn in_enum() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let m: Msg = Msg::Text { s: "xyz" };
+        t = t * 1009 + bump_msg(m);
+        t = t * 1009 + bump_msg(m);
+    }
+    return t;
+}
+fn in_array() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let a: u8[][2] = ["one", "two"];
+        t = t * 1009 + bump_s(a[1]);
+        t = t * 1009 + bump_s(a[1]);
+        t = t * 1009 + bump_s(a[0]);
+    }
+    return t;
+}
+fn bump_list(l: u8[][]) -> i64 { l[1][0] = l[1][0] + 1; return l[1][0] as i64; }
+fn in_list() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let a: u8[][2] = ["one", "two"];
+        let l: u8[][] = a[..];
+        t = t * 1009 + bump_list(l);
+        t = t * 1009 + bump_list(l);
+    }
+    return t;
+}
+fn bump_outer(o: Outer) -> i64 { o.inner.name[0] = o.inner.name[0] + 1; o.tag[0] = o.tag[0] + 2; return (o.inner.name[0] as i64) * 256 + (o.tag[0] as i64); }
+fn nested() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let o: Outer = Outer { inner: Box { name: "in", n: 0 }, tag: "tg" };
+        t = t * 1009 + bump_outer(o);
+        t = t * 1009 + bump_outer(o);
+    }
+    return t;
+}
+fn slice_of_literal() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let s: u8[] = "hello";
+        let part: u8[] = s[1..3];
+        let b: Box = Box { name: part, n: 0 };
+        t = t * 1009 + bump(b);
+        t = t * 1009 + (s[1] as i64);
+    }
+    return t;
+}
+fn two_views() -> i64 {
+    let mut t: i64 = 0;
+    for (let mut i: i64 = 0; i < 2; i = i + 1) {
+        let s: u8[] = "hello";
+        let b1: Box = Box { name: s, n: 0 };
+        let b2: Box = Box { name: s, n: 1 };
+        t = t * 1009 + bump(b1);
+        t = t * 1009 + bump(b2);
+        t = t * 1009 + peek(b1);
+    }
+    return t;
+}
+fn called_twice() -> i64 { return in_struct() * 1000000 + in_enum() % 1000003 + in_struct(); }
+fn control_readonly() -> i64 {
+    let b: Box = Box { name: "abc", n: 1 };
+    return peek(b) * 1000 + (b.name[1] as i64);
+}
+fn main() -> i64 { return control_readonly(); }

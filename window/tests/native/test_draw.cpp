@@ -197,5 +197,5 @@ EW_TEST(every_native_has_a_typed_shape) {
     // the interpreter on WebAssembly calls a native by its signature: only whole numbers and (bytes, length) may appear
     CHECK(native_table_ok());
     Game g("@on_step fn s() {}");
-    for (const auto& kv : g.run->natives) CHECK_MSG(ember::interp_native_shape_typed(kv.second), kv.first);
+    for (const auto& kv : g.run->read->natives) CHECK_MSG(ember::interp_native_shape_typed(kv.second), kv.first);
 }

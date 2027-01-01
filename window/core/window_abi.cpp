@@ -17,12 +17,15 @@ __attribute__((used)) volatile const EwMark ew_mark = {EW_ENGINE_MARK, {E8, E8, 
 
 EW_API uint32_t ew_abi_version(void) { return kAbiVersion; }
 EW_API const uint8_t* ew_engine_hash(void) { return const_cast<const uint8_t*>(ew_mark.hash); }
-EW_API void* ew_alloc(uint32_t bytes) { return std::malloc(bytes ? bytes : 1); }
+EW_API void* ew_alloc(uint32_t bytes) {
+    void* p = std::malloc(bytes ? bytes : 1);
+    return p || !forget_readings(false) ? p : std::malloc(bytes ? bytes : 1);
+}
 EW_API void ew_free(void* p) { std::free(p); }
 
-EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags) {
+EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const int64_t* params, uint32_t n_params) {
     try {
-        return make_run(src, len, seed, limits, flags);
+        return make_run(src, len, seed, limits, flags, {params, n_params});
     } catch (...) {
         return nullptr;
     }
@@ -35,6 +38,7 @@ EW_API EwInput* ew_input(EwRun* run) { return run ? &run->in_next : nullptr; }
 
 EW_API int32_t ew_step(EwRun* run) {
     if (!run || run->status != EW_RUNNING) return EW_RUN_IS_OVER;
+    take_air();
     try {
         const EwInput in = run->in_next;
         if (!input_valid(*run, in)) return EW_BAD_INPUT;
@@ -43,7 +47,7 @@ EW_API int32_t ew_step(EwRun* run) {
     } catch (...) {
         run->status = EW_TRAPPED;
         run->memory_trap = true;
-        run->diag.add("internal", 0, 0, "@on_step: out of memory");
+        try { run->diag.add("internal", 0, 0, "@on_step: out of memory"); } catch (...) {}
     }
     return run->status;
 }
@@ -83,24 +87,26 @@ EW_API const uint8_t* ew_log(EwRun* run, uint32_t* len) {
     try { return build_log(*run, len); } catch (...) { *len = 0; return nullptr; }
 }
 
-EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags) {
+EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
+                        const int64_t* params, uint32_t n_params) {
     try {
-        return replay_log(src, len, seed, limits, log, log_len, flags);
+        return replay_log(src, len, seed, limits, log, log_len, flags, {params, n_params});
     } catch (...) {
         return nullptr;
     }
 }
-EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game) {
+EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game,
+                            const int64_t* params, uint32_t n_params) {
     try {
-        return make_run(src, len, seed, limits, flags, game);
+        return make_run(src, len, seed, limits, flags, {params, n_params}, game);
     } catch (...) {
         return nullptr;
     }
 }
 EW_API EwRun* ew_replay_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
-                             const EwGame* game) {
+                             const EwGame* game, const int64_t* params, uint32_t n_params) {
     try {
-        return replay_log(src, len, seed, limits, log, log_len, flags, game);
+        return replay_log(src, len, seed, limits, log, log_len, flags, {params, n_params}, game);
     } catch (...) {
         return nullptr;
     }
@@ -109,6 +115,7 @@ EW_API int32_t ew_reason(const EwRun* run) { return run ? run->reason : int32_t(
 
 EW_API int32_t ew_draw(EwRun* run, int32_t alpha, int32_t view_w, int32_t view_h) {
     if (!run || run->status == EW_NOT_STARTED) return 1;
+    take_air();
     try {
         return draw_run(*run, alpha, view_w, view_h);
     } catch (...) {

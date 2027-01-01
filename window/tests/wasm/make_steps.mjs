@@ -1,10 +1,11 @@
-// node window/tests/wasm/make_steps.mjs [FILE] - writes window/tests/steps.txt: the two games of window/tests/games with an input of their own (as a log), and a hash
+// node window/tests/wasm/make_steps.mjs [FILE] - writes window/tests/steps.txt: the two games of window/tests/games with an input of their own (as a log), a room of sample/rooms.ember with its params and what its player does, and a hash
 // over the state hash, the work and the status after EVERY step. proof.mjs (Node, workerd, Chromium) and tests/native/test_steps.cpp play them again. Make it anew
 // when a game changes or the state hash gets another meaning, never to make a test pass.
 import fs from 'node:fs';
 import path from 'node:path';
 import { WINDOW, api, module, text } from './data.mjs';
-import { playSteps, toHex } from './proof.mjs';
+import { playSteps, stepsOfLog, toHex } from './proof.mjs';
+import { numbersOf, playRoom } from '../../sample/rooms.mjs';
 import { Random } from '../contract/reference.mjs';
 
 const STEPS = 600, KEYS = Object.values(api.KEYS).filter((k) => k !== api.KEYS.Escape);
@@ -21,10 +22,11 @@ function records(seed, mostX, mostY) {
   return out;
 }
 let out = '# made by window/tests/wasm/make_steps.mjs: name, seed, steps, hash over all steps, state hash at the end, log\n';
-for (const [name, seed, mostX, mostY] of [['numbers', 42, 1280, 800], ['texts', 4000000043, 32767, 32767]]) {
-  const engine = await api.createEngine({ module }), source = text('tests/games', name + '.ember');
-  const p = playSteps(engine, { source, seed, records: records(seed, mostX, mostY) });
-  if (p.status !== api.STATUS.FINISHED || p.steps !== STEPS) throw new Error(`${name} ended with status ${p.status} after ${p.steps} steps: ${JSON.stringify(p.diagnostics)}`);
+const room = { source: text('sample/rooms.ember'), seed: 23757, params: numbersOf(3, { hearts: 5, weapon: 1, damage: 3, speed: 4 }) };
+room.records = stepsOfLog(playRoom(await api.createEngine({ module }), { source: room.source }, room, api.KEYS).log);
+for (const [name, game] of [...[['numbers', 42, 1280, 800], ['texts', 4000000043, 32767, 32767]].map(([name, seed, mostX, mostY]) => [name, { source: text('tests/games', name + '.ember'), seed, records: records(seed, mostX, mostY) }]), ['rooms', room]]) {
+  const p = playSteps(await api.createEngine({ module }), game), seed = game.seed;
+  if (p.status !== api.STATUS.FINISHED || p.steps !== game.records.length) throw new Error(`${name} ended with status ${p.status} after ${p.steps} steps: ${JSON.stringify(p.diagnostics)}`);
   const log = p.log.slice(); log.fill(0xee, 32, 64);
   out += [name, seed, p.steps, p.chain, p.stateHash, toHex(log)].join('\t') + '\n';
 }

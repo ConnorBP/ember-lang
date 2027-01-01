@@ -33,8 +33,8 @@ uint32_t address(const void* p) { return uint32_t(reinterpret_cast<uintptr_t>(p)
 
 int64_t game_globals(const EwGame& g) { return int64_t(reinterpret_cast<intptr_t>(g_area)) + g.globals_at; }
 
-bool game_is_of(const EwGame& g, const EwRun& r) {
-    return (g.globals_bytes == r.store.size() || faults().game_fits_all) && g.slots[0] == r.entry_slot && g.slots[1] == r.step_slot && g.slots[2] == r.draw_slot;
+bool game_is_of(const EwGame& g, const Reading& r) {
+    return (g.globals_bytes == r.first.size() || faults().game_fits_all) && g.slots[0] == r.entry_slot && g.slots[1] == r.step_slot && g.slots[2] == r.draw_slot;
 }
 
 uint8_t* block(EwRun& r) {
@@ -188,7 +188,7 @@ EW_API const char* ew_game_misfit(EwGame* game, const uint8_t* src, uint32_t src
         game->answer = game->misfit;
         if (game->answer.empty() && src && !faults().game_fits_all) {
             uint8_t sha[32];
-            sha256(src, src_len, sha);
+            sha_of_source(src, src_len, sha);
             const uint32_t depth = limits ? limits->depth : kDefaultLimits.depth;
             if (std::memcmp(sha, game->source_sha, 32) != 0) game->answer = std::string("this game.wasm was made from another source") + kAgain;
             else if (depth < game->least_depth) game->answer = "compiled, this game needs limits.depth of at least " + std::to_string(game->least_depth) + ", and " + std::to_string(depth) + " was given";

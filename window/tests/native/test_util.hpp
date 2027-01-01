@@ -36,13 +36,13 @@ std::vector<std::string> split(const std::string& s, char c);
 struct Game {
     EwRun* run = nullptr;
     Game() = default;
-    Game(const std::string& src, uint32_t seed = 1, uint32_t flags = 0, const EwLimits* limits = nullptr) { start(src, seed, flags, limits); }
+    Game(const std::string& src, uint32_t seed = 1, uint32_t flags = 0, const EwLimits* limits = nullptr, const std::vector<int64_t>& params = {}) { start(src, seed, flags, limits, params); }
     ~Game() { if (run) ew_destroy(run); }
     Game(const Game&) = delete;
     Game& operator=(const Game&) = delete;
-    void start(const std::string& src, uint32_t seed = 1, uint32_t flags = 0, const EwLimits* limits = nullptr) {
+    void start(const std::string& src, uint32_t seed = 1, uint32_t flags = 0, const EwLimits* limits = nullptr, const std::vector<int64_t>& params = {}) {
         if (run) ew_destroy(run);
-        run = ew_start(reinterpret_cast<const uint8_t*>(src.data()), uint32_t(src.size()), seed, limits, flags);
+        run = ew_start(reinterpret_cast<const uint8_t*>(src.data()), uint32_t(src.size()), seed, limits, flags, params.data(), uint32_t(params.size()));
     }
     int status() const { return ew_status(run); }
     std::string diag() const { uint32_t n = 0; const char* d = ew_diag(run, &n); return std::string(d, n); }
@@ -50,6 +50,7 @@ struct Game {
     int step(const EwInput* in = nullptr) { if (in) *ew_input(run) = *in; return ew_step(run); }
     int steps(int n) { int s = 0; for (int i = 0; i < n; ++i) { s = step(); if (s != EW_RUNNING) break; } return s; }
     int64_t result(int i) const { return ew_results(run)[i]; }
+    std::vector<uint8_t> log() const { uint32_t n = 0; const uint8_t* p = ew_log(run, &n); return std::vector<uint8_t>(p, p + n); }
 };
 
 EwInput blank();

@@ -1,6 +1,6 @@
 // gen_games.mjs - random games for Ember Window, with everything that tools/fuzz/gen.py does not write: lists, maps, texts, bounded lists, enums with values, function
 // values, defer, structures by value, views, the natives, @entry, @on_step and @on_draw with an input of its own for every step. The same seed gives the same game.
-// randomGame(seed) -> { source, records }. A game may trap: that too must come out the same. What it cannot hold (try, throw, lambdas) only the interpreter has.
+// randomGame(seed) -> { source, params, records }. A game may trap: that too must come out the same. What it cannot hold (try, throw, lambdas) only the interpreter has.
 const INTS = { i8: [8, 1], i16: [16, 1], i32: [32, 1], i64: [64, 1], u8: [8, 0], u16: [16, 0], u32: [32, 0], u64: [64, 0] };
 const INT = Object.keys(INTS), UNS = ['u8', 'u16', 'u32', 'u64'], FLT = ['f32', 'f64'], SCALAR = ['bool', ...INT, ...FLT];
 const low = (t) => (INTS[t][1] ? -(1n << BigInt(INTS[t][0] - 1)) : 0n), high = (t) => (1n << BigInt(INTS[t][0] - INTS[t][1])) - 1n;
@@ -10,6 +10,8 @@ export function randomGame(seed, how = {}) {
   let s = (seed * 2654435761 + 12345) >>> 0;
   const bits = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; };
   const rnd = (n) => bits() % n, chance = (p) => bits() < p * 4294967296, pick = (l) => l[rnd(l.length)], many = (a, b) => a + rnd(b - a + 1);
+  // what param(i) gives; most games have all eight that their indices reach
+  const given = Array.from({ length: chance(0.85) ? 8 : rnd(8) }, () => (chance(0.3) ? pick([0n, -1n, 9223372036854775807n, -9223372036854775808n, 9007199254740993n, 4294967296n]) : BigInt(rnd(2000) - 1000)));
   let uid = 0; const fresh = (p) => p + (++uid), out = [];
   let lines = out, indent = 0, loops = 0, drawing = false, only = '', needs = '';      // only: the function being written; needs: a native in it that wants @on_step
   const emit = (t) => lines.push('  '.repeat(indent) + t);
@@ -125,6 +127,7 @@ export function randomGame(seed, how = {}) {
   function whatever(d) {
     const k = rnd(drawing || (only === '@' && chance(0.97)) ? 13 : 24), l = pickRoot('list'), m = pickRoot('map'), f = paths((t) => t.k === 'few', false, d - 1);
     if (k < 3) return native(pick(['abs_i64', 'sign_i64', 'min_i64/2', 'max_i64/2', 'clamp_i64/3']), 'i64', d);
+    if (k < 5) return chance(0.2) ? 'params()' : `param(${chance(0.04) ? expr('i64', d - 1) : `(${expr('i64', d - 1)}) & 7`})`;
     if (k < 6) return `rnd(${expr('i64', d - 1)})`;
     if (k < 7) return 'step()';
     if (k < 9 && l) return `len(${l.path})`;
@@ -382,5 +385,5 @@ export function randomGame(seed, how = {}) {
   body(many(4, how.size || 14)); out.push('  result(15, sum % 1000000007);', '}'); roots.length = outside;
   drawing = true; only = '@'; out.push('@on_draw fn paint() {', '  cls(1);'); body(many(2, 7)); out.push('}');
   const records = Array.from({ length: how.steps || 16 }, () => (chance(0.3) ? {} : { keys: KEY_CODES.filter(() => chance(0.3)), mouseX: rnd(400) - 200, mouseY: rnd(300) - 150, buttons: rnd(32), wheel: rnd(5) - 2, mouseIn: chance(0.5), focused: chance(0.7) }));
-  return { source: out.join('\n').replace(/\bmutable\b/g, '') + '\n', records };
+  return { params: given, source: out.join('\n').replace(/\bmutable\b/g, '') + '\n', records };
 }

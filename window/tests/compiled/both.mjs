@@ -1,6 +1,6 @@
 // both.mjs - one game played twice, interpreted and compiled ahead of time, and compared after @entry and after every step: status, units of the step and of the run, state
 // hash, results, messages, trace, the sounds, every few steps the picture; at the end the log, byte for byte, and both ways of playing it again. It imports only
-// proof.mjs, so that a Worker and a page can load it too. games: [{ name, source, compiled (a module), seed, limits, records: [StepInput], expect: { steps, stateHash, results } }]
+// proof.mjs, so that a Worker and a page can load it too. games: [{ name, source, compiled (a module), seed, params, limits, records: [StepInput], expect: { steps, stateHash, results } }]
 import { stepsOfLog, toHex } from '../wasm/proof.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -14,7 +14,7 @@ export function begin(engine, options) {
 
 /** Gives { problem: '' or where they part, steps, units, stateHash }. `engines`: the one that interprets, the one that runs compiled code (the same or two). */
 export function playBoth(engines, game, how = {}) {
-  const { source, seed, limits, records } = game, every = how.pictures === undefined ? 7 : how.pictures, given = { source, seed, limits, sound: true };
+  const { source, seed, params, limits, records } = game, every = how.pictures === undefined ? 7 : how.pictures, given = { source, seed, params, limits, sound: true };
   const b = begin(engines[1], { ...given, compiled: game.compiled }), a = begin(engines[0], given);      // (compiled first: what refuses the module leaves nothing behind)
   const out = (problem, r) => { const end = r ? { steps: r.steps(), units: r.unitsRun(), stateHash: r.stateHash() } : { steps: 0, units: 0, stateHash: '' }; if (a.run) a.run.destroy(); if (b.run) b.run.destroy(); return { problem, ...end }; };
   if (!a.run || !b.run) return out(same(a.said, b.said) ? '' : `@entry: interpreted ${JSON.stringify(a.said)}, compiled ${JSON.stringify(b.said)}`);
@@ -33,7 +33,7 @@ export function playBoth(engines, game, how = {}) {
   }
   const log = a.run.takeLog();
   if (toHex(log) !== toHex(b.run.takeLog())) return out('the logs differ', a.run);
-  const again = { source, seed, limits, log };
+  const again = { source, seed, params, limits, log };
   x = engines[0].replay(again); y = engines[1].replay({ ...again, compiled: game.compiled });
   if (!same(x, y)) return parted('played again', x, y);
   if (x.steps !== a.run.steps() || x.units !== a.run.unitsRun() || x.stateHash !== a.run.stateHash()) return parted('live and played again', [a.run.steps(), a.run.unitsRun(), a.run.stateHash()], [x.steps, x.units, x.stateHash]);

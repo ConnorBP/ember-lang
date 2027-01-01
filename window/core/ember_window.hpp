@@ -17,7 +17,7 @@
 
 namespace ember::window {
 
-constexpr uint32_t kAbiVersion = 2;    // 2: games compiled ahead of time (the functions at the end, the import game_call)
+constexpr uint32_t kAbiVersion = 3;    // 2: games compiled ahead of time (the functions at the end, the import game_call); 3: params, log version 2
 constexpr int kStepsPerSecond = 60;
 
 // ---- limits ---------------------------------------------------------------------------------------------------------------
@@ -37,7 +37,7 @@ struct EwLimits {
 };
 static_assert(sizeof(EwLimits) == 32 && offsetof(EwLimits, work_run) == 24, "EwLimits");
 constexpr EwLimits kDefaultLimits = {36000, 262144, 1000000, 10000000, 256, 2000000, 3000000000};   // ten minutes, 256 KiB, 83,000 units a step
-constexpr EwLimits kLeastLimits   = {1, 96, 1000, 1000, 8, 1000, 1000};
+constexpr EwLimits kLeastLimits   = {1, 100, 1000, 1000, 8, 1000, 1000};       // (log_bytes: the head)
 // depth 512: V8's own stack ended at 1,280 levels (Node), 1,413 (a worker in Chromium), 2,608 (workerd), 2,779 (a page), optimised code
 constexpr EwLimits kMostLimits    = {10000000, 16777216, 2000000000, 2000000000, 512, 2000000000, 9007199254740991};
 
@@ -56,6 +56,13 @@ enum EwViewMode : int32_t { EW_VIEW_FIT = 0, EW_VIEW_EXPAND = 1 };
 constexpr int      kSprites = 256, kSpriteMost = 256;     // ids 0..255; 1 to 256 pixels each way
 constexpr int      kPalette = 16;                         // the colours of sprites written as text; starts as Ember Pocket's
 constexpr uint32_t kMaxImageName = 255;                   // bytes of the name in image("name", id), at least 1; else it traps
+
+// ---- params ---------------------------------------------------------------------------------------------------------------
+// Whole numbers that the caller gives a run beside the seed (which enemies, which doors): the game reads them with param(i) and params() in every phase, and they
+// never change during a run. They are part of what a run depends on, like the seed: the log records them, a replay compares them with the caller's, the state
+// hash has them. A run without any is what it was before there were params: the same state hash, the same log but for the version and the count.
+// More than these are a "load" line and EW_NOT_STARTED (in a replay EW_R_COMPILE), like a limit outside its range.
+constexpr uint32_t kMaxParams = 4096;
 
 // ---- phases ---------------------------------------------------------------------------------------------------------------
 enum EwPhase : uint32_t { EW_IN_ENTRY = 1, EW_IN_STEP = 2, EW_IN_DRAW = 4 };
@@ -83,7 +90,8 @@ enum EwPhase : uint32_t { EW_IN_ENTRY = 1, EW_IN_STEP = 2, EW_IN_DRAW = 4 };
     X("spr", "iiii", "v", 4) X("scale", "ii", "v", 4) X("turn", "i", "v", 4) \
     X("camera", "ii", "v", 4) X("zoom", "i", "v", 4) X("clip", "iiii", "v", 4) X("noclip", "", "v", 4) \
     X("cursor", "ii", "v", 4) X("textsize", "i", "v", 4) X("text", "t", "v", 4) X("num", "i", "v", 4) X("numz", "ii", "v", 4) \
-    X("textw", "t", "i", 4)
+    X("textw", "t", "i", 4) \
+    X("param", "i", "i", 7) X("params", "", "i", 7)
 
 // The natives behind T[..] and map[K]V, which sema puts in for push(xs, v), m[k] = v and the like: X(name, in @on_draw). In @entry and
 // @on_step they work as in every Ember program. In @on_draw
@@ -164,7 +172,7 @@ enum EwStatus : int32_t {
 // What ew_step answers besides a status, in this order, before anything has happened: the run is over, the record is not allowed.
 constexpr int32_t EW_RUN_IS_OVER = -1, EW_BAD_INPUT = -2;
 
-// Why a replay is no valid finished run. Checked in the order: 1 2 3 4 5 6 7 8 9 11 10, then the whole body (12 to 15), then the
+// Why a replay is no valid finished run. Checked in the order: 1 2 3 4 5 6 7 8 9 11 10 23, then the whole body (12 to 15), then the
 // source is compiled (19) and @entry runs (18, 20, 21), then 14 for a mouse outside the view anywhere in the log, then the steps (16,
 // 18, 20, 21), at the end 17. 22 can come at any point.
 enum EwReason : int32_t {
@@ -174,7 +182,7 @@ enum EwReason : int32_t {
     EW_R_MAGIC = 3,
     EW_R_VERSION = 4,
     EW_R_HEAD = 5,         // a reserved bit, or another head size
-    EW_R_LENGTH = 6,       // the body is not as long as the head says: cut off, or bytes behind it
+    EW_R_LENGTH = 6,       // params and body are not as long as the head says: cut off, or bytes behind them
     EW_R_STEP_LIMIT = 7,   // more steps than limits.steps
     EW_R_LIMITS = 8,       // recorded with another work_step, work_entry or depth
     EW_R_ENGINE = 9,       // recorded with another build
@@ -190,13 +198,16 @@ enum EwReason : int32_t {
     EW_R_COMPILE = 19,     // the source does not compile, or a limit is out of range
     EW_R_MEMORY = 20,      // the engine ran out of memory; also what JavaScript says when ew_replay gives null
     EW_R_WORK = 21,        // the run used limits.work_run units without a finish: longer or dearer than the caller allows
-    EW_R_ENGINE_STOPPED = 22   // only from ember_window.mjs, never from the core: the JavaScript engine stopped the module (its stack was full,
+    EW_R_ENGINE_STOPPED = 22,  // only from ember_window.mjs, never from the core: the JavaScript engine stopped the module (its stack was full,
                            // an unreachable). It says nothing about the run: check it again or look at it, do not call it false
+    EW_R_PARAMS = 23       // recorded with other params: another count, another value, another order
 };
 
-// ---- the log, version 1 ----------------------------------------------------------------------------------------------------
-// head, 96 bytes: "EWLG", u8 version, u8 flags, u16 head size, u32 steps, u32 body bytes, u32 seed, u32 work_step, u32 work_entry,
-// u32 depth, 32 bytes engine hash, 32 bytes SHA-256 of the source. Then the body, nothing after it.
+// ---- the log, version 2 ----------------------------------------------------------------------------------------------------
+// head, 100 bytes: "EWLG", u8 version, u8 flags, u16 head size, u32 steps, u32 body bytes, u32 seed, u32 work_step, u32 work_entry,
+// u32 depth, 32 bytes engine hash, 32 bytes SHA-256 of the source, u32 number of params. Then the params, i64 each, in their order, then
+// the body, nothing after it. (Version 1 had no params: a head of 96 bytes, and the body behind it. It is refused.)
+// A reader compares the number of params with its caller's before it looks at one, and then one after the other: nothing in it is as large as the log says.
 // The body is a row of records against "the step before" (before step 1: all zero, mouse 0,0, no focus):
 //   1nnnnnnn          the step before once more, n + 1 times (1 to 127)
 //   11111111 V        the step before once more, 128 + V times
@@ -207,12 +218,14 @@ enum EwReason : int32_t {
 // V is a LEB128 number without needless bytes: at most 5 bytes for a repeat, 3 for a mouse difference.
 // There is exactly one way to write a run: two repeats never follow each other, a step equal to the one before is always a repeat,
 // a named field has changed. A reader refuses everything else, so what a reader accepts it would write again byte for byte.
-constexpr uint32_t kLogHead = 96;
-constexpr uint8_t  kLogVersion = 1;
+constexpr uint32_t kLogHead = 100;
+constexpr uint32_t kLogParamBytes = 8;
+constexpr uint8_t  kLogVersion = 2;
 constexpr uint8_t  kLogFlagCompiled = 1;   // reserved, never set, refused: a game compiled ahead of time plays the same run, so its log says nothing about it
 constexpr uint8_t  kLogMouse = 1, kLogKeys = 2, kLogButtons = 4, kLogFlags = 8, kLogWheel = 16, kLogRepeat = 128;
 enum EwLogAt : uint32_t { EW_L_MAGIC = 0, EW_L_VERSION = 4, EW_L_FLAGS = 5, EW_L_HEAD = 6, EW_L_STEPS = 8, EW_L_BODY = 12, EW_L_SEED = 16,
-                          EW_L_WORK_STEP = 20, EW_L_WORK_ENTRY = 24, EW_L_DEPTH = 28, EW_L_ENGINE = 32, EW_L_SOURCE = 64 };
+                          EW_L_WORK_STEP = 20, EW_L_WORK_ENTRY = 24, EW_L_DEPTH = 28, EW_L_ENGINE = 32, EW_L_SOURCE = 64,
+                          EW_L_PARAMS = 96 };
 
 // ---- random numbers --------------------------------------------------------------------------------------------------------
 // next(s): s += 0x9e3779b97f4a7c15; z = s; z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9; z = (z ^ z >> 27) * 0x94d049bb133111eb; z ^ z >> 31
@@ -224,7 +237,8 @@ constexpr uint64_t kDrawStream = 0xd1b54a32d192ed03ull;
 // FNV-1a 64 (start 0xcbf29ce484222325, factor 0x100000001b3) over these bytes, numbers little-endian:
 //   "EWS1", u32 step, u8 finished, i32 finish reason, u64 state of the rules' stream, 16 x i64 results, i32 view w, i32 view h,
 //   i32 view mode, the 24 bytes of the last step's EwInput, u32 count of the globals that follow, then every global that is not
-//   const, in the order of Program::globals after sema (the source's order, then the hidden ones of local lists).
+//   const, in the order of Program::globals after sema (the source's order, then the hidden ones of local lists); and last, only when the
+//   run has params: u32 their number, then each as i64.
 // A value by its type: whole numbers, typed enums and fn handles their 1, 2, 4 or 8 bytes; bool one byte 0 or 1; f32 and f64 their
 // bits, every NaN as 0x7fc00000 or 0x7ff8000000000000; T[N] its elements; a struct (also T[..N]) its fields in order, never bytes
 // between them; an enum with payload its tag and the fields of that variant; T[] u64 its place in the globals block, i64 length,
@@ -291,7 +305,8 @@ struct EwGame;   // the notes of a game.wasm that this engine has been told of
 // ---- the C interface ------------------------------------------------------------------------------------------------------
 // One thread at a time per process (the frontend keeps process-wide tables); any number of runs, one after another or side by side.
 // A pointer that a function gives stays good until the next call with the same run. A source or log that is handed in is copied or done
-// with when the call returns. No function throws.
+// with when the call returns. No function throws. What was read from the last sources (four at most, 256 KiB of text together, a longer one alone) is kept for the next run of
+// the same source, and given back when there is no memory for something else: no run can notice it (window_kept.cpp).
 using ember::window::EwInput;
 using ember::window::EwLimits;
 using ember::window::EwRun;
@@ -316,8 +331,8 @@ EW_API void* ew_alloc(uint32_t bytes);            // null when there is no memor
 EW_API void ew_free(void* p);
 
 // Compiles the source and runs @entry. Null only when there is no memory (then nothing is left behind); else look at ew_status:
-// EW_NOT_STARTED with lines in ew_diag, EW_TRAPPED for a trap in @entry, EW_WORK_LIMIT, EW_RUNNING. limits: null = kDefaultLimits.
-EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags);
+// EW_NOT_STARTED with lines in ew_diag, EW_TRAPPED for a trap in @entry, EW_WORK_LIMIT, EW_RUNNING. limits: null = kDefaultLimits. params: n_params numbers, copied.
+EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const int64_t* params = nullptr, uint32_t n_params = 0);
 EW_API void ew_destroy(EwRun* run);               // null is allowed
 EW_API int32_t ew_status(const EwRun* run);
 EW_API EwInput* ew_input(EwRun* run);             // the caller writes the next step's record here (all zero at first; it stays as written)
@@ -336,7 +351,8 @@ EW_API const uint8_t* ew_log(EwRun* run, uint32_t* len);  // the log of all step
 
 // Plays a whole log: @entry and @on_step only. The run it gives is over; ew_reason says whether it counts, the other functions read it.
 // A log refused by its bytes alone (reasons 1 to 15) gives a run of status EW_NOT_STARTED: no steps, results 0. Null: no memory.
-EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags);
+EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
+                        const int64_t* params = nullptr, uint32_t n_params = 0);
 EW_API int32_t ew_reason(const EwRun* run);       // EwReason; EW_OK also for a run of ew_start
 
 // ---- a game compiled ahead of time
@@ -351,9 +367,10 @@ EW_API const char* ew_game_misfit(EwGame* game, const uint8_t* src, uint32_t src
 EW_API uint32_t ew_native(const char* name, uint32_t len);
 // Where this build has what a game.wasm is made for: the address of the area, of the work counter (i64) and of the depth limit (i32). For ew_compile.
 EW_API void ew_game_places(uint32_t out[3]);
-EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game);
+EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game,
+                            const int64_t* params = nullptr, uint32_t n_params = 0);
 EW_API EwRun* ew_replay_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
-                             const EwGame* game);
+                             const EwGame* game, const int64_t* params = nullptr, uint32_t n_params = 0);
 #if defined(__EMSCRIPTEN__)
 // The one function the core asks of its loader (import ember_window.game_call): sets the game's two counters to their start, writes 0 to the u32 at `trap`, calls
 // "@<slot>" of the instance `number` and gives 0 when it returned, 1 when it stopped with a number other than 0 at `trap`. Anything else that stops it (the

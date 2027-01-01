@@ -4,7 +4,7 @@ A second host for games written in Ember, next to Ember Pocket: a canvas of any 
 fixed steps, so that a recorded run can be played again on a server without a screen and gives the same result to the last bit. The
 first user is a browser game whose runs are checked on a server.
 
-**The rule above all others:** the result of a run depends on the engine build, the game's source, the seed and the recorded input of
+**The rule above all others:** the result of a run depends on the engine build, the game's source, the seed, the params (section 15) and the recorded input of
 each step, and on nothing else. Window size, pixel ratio, frame rate and the time of day never reach the core.
 
 - **Status:** built and joined on `feat/ember-window` (2026-12-31, on `6349c6db`): core, module, browser host, sample, tests, CI job. How to use it:
@@ -81,10 +81,10 @@ changed**; the check must pass with the same two lines, and the console's tests 
 
 ### 2.2 What a run owns
 
-`EwRun` owns the program, the lowered functions, the globals block, the list store and its quota, both random streams, the input, the
+`EwRun` owns the globals block, the list store and its quota (and holds, together with other runs of the same source, what was read from it: program and lowered functions, section 15), both random streams, the input, the
 results, the log, the diagnostics, the draw list, the sprites and the sound state. A call gets a fresh `context_t`. The window core has
-**two** static variables: the pointer to the run that is being called, and the budget of `sema_guard.hpp`; both are set and cleared by scope
-objects.
+**two** static variables that a run's code can reach: the pointer to the run that is being called, and the budget of `sema_guard.hpp`; both are set and cleared by scope
+objects. (With section 15 came the sources that are kept between runs, which no run can write into; with the compiled games the area they lie in.)
 
 What is static below it was listed from the symbols of the linked program, not by reading (all in `src/`):
 
@@ -154,8 +154,8 @@ the server never believes a hash, it plays the run.
 
 ### 2.5 The log
 
-Bytes, reasons and the order of the checks are in the header. In short: a head of 96 bytes (version, steps, body length, seed, the three
-limits that can change a result, engine hash, SHA-256 of the source), then one record a step with only what changed; the mouse as a
+Bytes, reasons and the order of the checks are in the header. In short: a head of 100 bytes (version, steps, body length, seed, the three
+limits that can change a result, engine hash, SHA-256 of the source, number of params), the params, then one record a step with only what changed; the mouse as a
 difference in one to three bytes each way; equal steps as a count.
 
 - **One way to write a run.** Everything a reader accepts it would write again byte for byte; that is also the strongest test for it.
@@ -560,3 +560,102 @@ a host, in Chromium and Firefox. The core was not touched: the engine hash is th
 
 For the contract, when it changes next: `takeLog(): Uint8Array<ArrayBuffer>` in the types, which TypeScript 5.9 needs to hand it to `fetch`; and the sentence that names no option may be written in other
 letters.
+
+## 15. Params (2026-12-31, `feat/ew-params`)
+
+**Why.** The first user's game is a dungeon played room by room. Its server wrote the numbers of a room (enemies, weapon, upgrades, doors, hearts, 21 of them) into the source text, so every room was another
+source: read anew for every check, and no `game.wasm` could be used, because that belongs to one source.
+
+**What was asked for:** "An option `params` for start and replay, a list of up to 32 whole numbers, read in the game with something like param(i). Readable in @entry, @on_step and @on_draw, and the same for
+the whole run. Each value is a whole number of at most 2^53 - 1 in size. Reading a slot that was not given is a trap. The log records them, like the seed; replay takes the server's own list and refuses a
+log with another one, with its own reason (for example PARAMS). They count in the state hash. They work the same interpreted and compiled, and one game.wasm serves every list. Without the option, everything
+stays as it is now. Done when: one compiled game plays two different lists with the same results as the interpreter, and a log made with one list is refused with the other." The last sentence is a test of
+`tests/compiled/params_test.mjs`, word for word. There is room for 4096 numbers of 64 bits; what goes beyond 2^53 - 1 has to be given as a bigint.
+
+| Decision | Why |
+|---|---|
+| two natives, `param(i)` and `params()`, in every phase; outside the list a trap that names index and count | no clamp: a server that gives one number too few would otherwise play another game without a word. A game's own function of that name still replaces them |
+| the count in the head (100 bytes now), the values behind it, 8 bytes each, then the steps; log version 2 | as asked: the log shows what was played. A run without params has the log it had, 4 bytes longer. Version 1 is refused; its engine is another one anyway |
+| the reader compares the count with the caller's before it looks at a value, and the length in 64 bits; the order is ... 9 11 10 **23** | nothing is as large as the log says, and the more basic difference (build, seed, source) is the one that is told |
+| reason `PARAMS` = 23, behind `ENGINE_STOPPED` | numbers are only added |
+| in the state hash, last, and only when there are any | the hashes of every run without params stay what they were (`vectors.json`, `types.txt`, `steps.txt`, the sample: not one hash changed) |
+| two lists that lead to the same globals are two states | the hash finds where page and server part, and a list that differs is the earliest such place |
+| `start` and `replay` check every value and name its place; the list is copied before the engine is called, each value read once | whoever changes the array afterwards, or hands in a list whose reading runs code, changes nothing. A list whose buffer was given away has length 0 and would be "none": refused |
+| `game.wasm` knows nothing of them | `param` is a native like `rnd`, called through the engine's table. The notes did not change |
+| `--check` of the compile command takes params, seed and limits from the log; `--params FILE.json` is for the 600 steps without input | a log that brings its own list needs no second file. Without `--params` a game that needs some stops in `@entry`, and the command says so instead of claiming 600 steps |
+| the example server keeps them in the ticket | `begin(params)`, `check(id, log)`; the page is never asked for them |
+
+Least `limits.logBytes` is 100 now (the head), before 96. The interface version is 3.
+
+### 15.1 What a check costs, and where the time goes
+
+Ryzen 7 7700X with other work (load 4 to 11), the middle of 7 processes or 3 isolates; workerd from outside, with the request (one with nothing in it: 2 ms), "later" without it. `node window/tests/speed/run.mjs`.
+
+| | before | now | now, warmed up at the start |
+|---|---|---|---|
+| a room of 372 steps (6 s), 21 numbers, Node: the first check | 79 ms | 31 ms | **1.1 ms** |
+| every later one | 32 ms | **0.24 ms** | 0.25 ms |
+| the same in workerd: the first | 155 ms | 53 ms | **3.8 ms** |
+| every later one | 35 ms | **0.21 ms** | 0.23 ms |
+| the sample's run (3,266 steps), compiled before and now, Node: the first | 43 ms | 43 ms | 11 ms |
+| every later one | 5.8 ms | **3.7 ms** | 3.7 ms |
+| the same in workerd: the first | 91 ms | 103 ms | 9 ms |
+| every later one | 5.8 ms | **3.9 ms** | 3.9 ms |
+
+"Before" for the room is what the first user does today: the numbers in the source, interpreted, another source for every check, on the build of section 12 of the compiled plan. In the sample's first check 7 ms
+are the run itself in code that V8 has not yet optimised.
+
+- **Later checks.** A check of a compiled game was the reading of the source (lexer to sema and the globals) and the run. The source no longer changes, so the engine keeps what it read: `Reading` in
+  `window_internal.hpp` is everything that comes out of a source and is the same for every run (program, types, places of the globals, their first values, the lowered code when somebody interprets), const for
+  the runs, which hold it together. Four sources at most, together 256 KiB of text, a longer one alone. That is 20 MiB at the worst (256 KiB of the densest code, interpreted; a single
+  source of a megabyte, kept alone, up to 76), 1.4 MiB for the sample, a third of it when only compiled runs ask. Runs that are held share it: 2,545 interpreted runs of the sample fit into the engine's 96 MiB, before 56 (compiled 2,608, before 198).
+- **Why no run can notice.** A source is the same only byte for byte (compared, not hashed). What a run can write is its own: globals are copied from the first values, lists are its own store, a text that is written
+  into is a copy (interpreter) or in the area (compiled). The interpreter's own tables beside the code are made once and only read; the language shares them between threads. And the memory is lent: `new`, the
+  lists and `ew_alloc` take it back before they say that there is none. Looked at natively and through the module: games that write into all they can, run to their end and into a trap, with another run beside them,
+  then the same source again, every step compared with a fresh instance (`test_kept.cpp`, `kept_test.mjs`). Controls: a run that leaves its globals behind, a source that is taken for another, memory that is not given back.
+  What is left is a margin: when an instance is filled to its last megabytes, holes from the reading may cost the last of some hundred held runs. That is `MEMORY`, never a verdict, and depended before, too, on what else the instance held.
+- **The first check** in a new process or isolate is not work but translation: V8 compiles a function of the module when it is called for the first time, here 498 of them, 1 MB of code, nearly all of it the
+  front end. With `--no-wasm-lazy-compilation` the same first check takes 4 ms. No switch of the kind is in a Worker's hands. What is: doing it before the first request, in the global part of the Worker. Three lines in
+  the README (one step of the game, recorded and checked) bring the first check from 53 to 3.8 ms in workerd. A function of its own for it (`engine.prepare`) would save one line and was left out.
+- **Tried and left:** the front end compiled for size (`-Os`): 6 % less code, 6 to 8 % off the first check, 40 KB less to download; within the noise here, and another set of flags to keep. Types and places of the
+  globals in the notes of `game.wasm`, so that a compiled run needs no front end at all: it would take the first check to about 4 ms without a warm-up, but it is a second way of building a run that
+  has to be held equal to the first (section 10 of `plan_EMBER_WINDOW_COMPILED.md`); not worth it while three lines do the same.
+
+### 15.2 Tests
+
+| What | Where | Control |
+|---|---|---|
+| the same numbers in every phase, none to 4096; the trap outside | `test_params.cpp`, `params_test.mjs` (wasm) | `param_anywhere` |
+| log, hash and picture against the second implementation, natively, Node, workerd, Chromium: 4 lists, 17 bad logs; a room of `rooms.ember` compared after every step there (`steps.txt`) | `vectors.*`, `proof.mjs`, `test_vectors.cpp` | a changed byte |
+| every kind of difference, each bit of each number | `test_params.cpp`, `log_test.mjs` | `params_unseen` |
+| damaged heads, counts and numbers: 6,000 natively (also under the sanitizers), 100,000 of the 200,000 through the module, each against the second reader | `test_params.cpp`, `log_test.mjs` | a reader without a rule |
+| 23 wrong lists in words; the list changed, moved away, read once; memory given back | `params_test.mjs` (wasm) | six loaders without a guard |
+| runs with other lists in turns, interpreted and compiled, in a grown memory; `param()` in `@on_draw` alone | all three | `params_shared` |
+| two lists, one hash | `test_params.cpp`, `params_test.mjs` | `hash_no_params` |
+| one `game.wasm`, two lists, log of one refused with the other | `compiled/params_test.mjs`; three rooms in the proofs of Node, workerd, Chromium; random games read params | |
+| the example server: params of another ticket, changed, missing, too many, in another order, cut out of the log | `server_test.mjs` | five servers without a guard |
+| the kept sources | `test_kept.cpp`, `compiled/kept_test.mjs` | `kept_dirty`, `kept_any`, `kept_for_good`, `kept_no_spare` |
+| pictures, steps and starts with nearly no memory | `compiled/kept_test.mjs` | `draw_half_back`, `no_air` |
+
+### 15.3 A second pair of eyes (2026-12-31)
+
+What was attacked: random sequences of starts, steps, pictures, traps, destroyed runs, replays, sources that do not compile, other limits and compiled runs over 32 sources (near the bounds of number and size; two that
+differ in one letter; two whose SHA-256 begins with the same four bytes), each run compared after every step with the same run in a process or an instance that had read nothing: 360,000 operations natively, 120,000 of them
+under the sanitizers, and 160,000 through the module; with the memory given back in the middle of anything, and with nearly none. Every single limit of seven small games, 5,186 settings each, the first, second and a
+later run. 2 million damaged logs against a reader written for it. 10,000 checks
+one after another in one isolate: as fast at the end as at the beginning, 16 MiB all the time. The kept sources stay: nothing was found that one run leaves for the next. What was found lies where the memory ends:
+
+| Fault | How it showed | Repair |
+|---|---|---|
+| giving a kept source back needs memory itself: its tree is taken apart with a list of the nodes still to go, in a destructor | a source with 20,000 numbers in a constant, then runs until the memory is used up: the instance ends, and all its runs with it. Before sources were kept it was an error | each has room for that list beside it (`Reading::spare`), 4 to 17 KB for a game |
+| a picture that traps when there is no memory for the words of the trap left the globals as `@on_draw` had changed them. **Older than this section** | 120 of 1,200 pictures with nearly no memory changed the run: the server would have called it false | `PutBack` in `draw_run`: also on the way of an exception |
+| an exception came out of `ew_step` when there was no memory for the line that says so; also older | 122 of 400 runs ended the instance | caught; and 64 KB are held back (`take_air`) and let go when `new` has to say no |
+| 1 of 200 starts with too little memory ended the instance while the half read tree was taken apart; also older | 29 of 12,000 | the same 64 KB: 0 of 12,000 |
+| a list of params that gives the source's buffer away while it is read | a `TypeError`, and the source's bytes stayed in the engine's memory | the source is looked at last |
+| `check_run.mjs` could not take a `game.wasm` from TypeScript | the type of `compiled` was guessed from its default, `null` | its types stand there |
+
+What the runs of a source share is now const by its type but for one thing, the interpreter's decoded code: made from the function alone when it is first called, and only read afterwards.
+
+**Left, in `src/`, which this branch does not touch:** the destructor of an expression (`ast_detail::teardown` in `src/ast.hpp`) is `noexcept` and asks for memory. When that very request is the first that fails, in the
+middle of reading a source, the instance ends: `ENGINE_STOPPED`, no verdict. It was seen natively with a limit put on by hand, never in the module. And `ListStore::ensure` loses a block when there is no memory for
+the note about the old one. Both are a line or two there.

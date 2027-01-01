@@ -9,7 +9,7 @@ import { mod } from './compiled_test.mjs';
 import { randomGame } from './gen_games.mjs';
 import { KINDS } from './stack_kinds.mjs';
 
-const option = ({ source, seed, limits, compiled }) => ({ source, seed, limits, compiled });       // of a game, what start() takes
+const option = ({ source, seed, params, limits, compiled }) => ({ source, seed, params, limits, compiled });       // of a game, what start() takes
 const idle = (n) => Array.from({ length: n }, () => ({}));
 
 /** The engine and the compiler with the faults in them, made to compile with one fault on: { engine, made(source, fault), fault(name) for the engine that plays }. */
@@ -36,17 +36,15 @@ const TEXTS = {
   'through a function value': `struct T { n: i64; s: u8[]; }\nglobal buf: u8[4];\nfn w(t: T) -> i64 { let s = t.s; ${W} return t.n; }\nfn v(n: i64) -> i64 { return w(T { n: n, s: "abc" }); }\nglobal h: fn(i64) -> i64 = &v;\n@on_step fn t() { let g = h; for (i in 0..2) { g(i); } }`,
 };
 export async function textTests(s) {
-  const f = await faultyCompiler(), bad = [], found = [], half = [];
+  const f = await faultyCompiler(), bad = [], found = [];
   for (const [name, source] of Object.entries(TEXTS)) {
     const m = await make(source); if (m.wasm === null) { bad.push(`${name}: ${JSON.stringify(m.diagnostics)}`); continue; }
     const engine = await api.createEngine({ module }), game = { source, seed: 1, compiled: mod(m.wasm), records: idle(3) }, first = playBoth([engine, engine], game), again = playBoth([engine, engine], game);
     const r = engine.start({ source, seed: 1, compiled: game.compiled }); r.step(); const said = r.takeTrace(); r.destroy();
     if (first.problem || again.problem || said.join() !== 'bbc,bbc') bad.push(`${name}: ${first.problem || again.problem || said}`);
     if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_unseen') }).problem) found.push(name);
-    if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_half') }).problem) half.push(name);
   }
   s.eq(bad, [], `a text of the source that a function writes into is a fresh one each time, ${Object.keys(TEXTS).length} ways to hand it on, also in the next step and the next run`);
-  s.control(half, `a compiler that keeps half an answer about structures with views of each other (${half.length} ways)`);
   s.control(found.length >= 6 ? found : [], `a compiler that sees only the texts handed on as they are (${found.length} of ${Object.keys(TEXTS).length} ways)`);
 }
 
@@ -111,7 +109,7 @@ async function ready(seed, how, count, making = make) {
   const g = randomGame(seed, how), m = await making(g.source);
   if (m.wasm === null) { count[m.diagnostics.some((d) => d.kind === 'compiled') ? 'refused' : 'wrong']++; return null; }
   const low = m.diagnostics.map((d) => LOW.exec(d.text)).find((x) => x);
-  return { name: 'seed ' + seed, source: g.source, records: g.records, seed: seed * 7 + 1, wasm: m.wasm, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
+  return { name: 'seed ' + seed, source: g.source, records: g.records, params: g.params, seed: seed * 7 + 1, wasm: m.wasm, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
 }
 /** The first `n` random games that compile, as playBoth and proofOfCompiled take them: for places without a compiler (a Worker, a page). */
 export async function someGames(n) {
@@ -145,7 +143,9 @@ export async function randomTests(s) {
   };
   s.eq([group.length, turns(engine, group)], [8, []], 'eight of them in one engine, a step of each in turns');
   const f = await faultyCompiler(), own = []; for (const g of group) own.push({ ...g, compiled: await f.made(g.source) });
-  s.eq(turns(f.engine, own), [], 'the same with the switches for faults, all off'); f.fault('game_stays'); let mixed; try { mixed = turns(f.engine, own); } catch (e) { mixed = [String(e.message)]; } s.control(mixed, 'the globals are not exchanged when another run is called'); f.fault(null);
+  s.eq(turns(f.engine, own), [], 'the same with the switches for faults, all off'); 
+  // (a game that finds another's globals follows addresses that are not its own and may write anywhere: that engine is used for nothing else afterwards)
+  const b = await faultyCompiler(); b.fault('game_stays'); let mixed; try { mixed = turns(b.engine, own); } catch (e) { mixed = [String(e.message)]; } s.control(mixed, 'the globals are not exchanged when another run is called');
   let seen = 0; for (const g of group) if (playBoth([f.engine, f.engine], { ...g, compiled: await f.made(g.source, 'texts_unseen') }, { pictures: 0 }).problem) seen++;
   s.control(seen >= 4 ? [seen] : [], `random games made by a compiler that does not see texts in structures (${seen} of 8 differ)`);
 

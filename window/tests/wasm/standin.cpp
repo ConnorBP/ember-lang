@@ -27,7 +27,7 @@ EW_API const uint8_t* ew_engine_hash(void) { return g_hash; }
 EW_API const uint16_t* ew_font(void) { return reinterpret_cast<const uint16_t*>(g_numbers); }
 EW_API void* ew_alloc(uint32_t n) { return std::malloc(n ? n : 1); }
 EW_API void ew_free(void* p) { std::free(p); }
-EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t, const EwLimits*, uint32_t) {
+EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t, const EwLimits*, uint32_t, const int64_t*, uint32_t) {
     EwRun* r = new EwRun;
     r->word.assign(reinterpret_cast<const char*>(src), len);
     if (r->word == "no memory") { delete r; return nullptr; }
@@ -48,7 +48,7 @@ EW_API const char* ew_diag(EwRun*, uint32_t* len) { *len = 0; return ""; }
 EW_API const char* ew_trace(EwRun*, uint32_t* len) { *len = 0; return ""; }
 EW_API void ew_trace_clear(EwRun*) {}
 EW_API const uint8_t* ew_log(EwRun* r, uint32_t* len) { *len = 0; return r->word == "no memory for the log" ? nullptr : g_hash; }
-EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t*, uint32_t, uint32_t flags) {
+EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t*, uint32_t, uint32_t flags, const int64_t*, uint32_t) {
     EwRun* r = ew_start(src, len, seed, limits, flags);
     if (r) stops(r, "replay");
     return r;
@@ -68,5 +68,5 @@ EW_API EwGame* ew_game(const uint8_t*, uint32_t, uint32_t) { return nullptr; }
 EW_API void ew_game_free(EwGame*) {}
 EW_API const char* ew_game_misfit(EwGame*, const uint8_t*, uint32_t, const EwLimits*, uint32_t* len) { *len = 0; return ""; }
 EW_API uint32_t ew_native(const char*, uint32_t) { return 0; }
-EW_API EwRun* ew_start_game(const uint8_t*, uint32_t, uint32_t, const EwLimits*, uint32_t, const EwGame*) { return nullptr; }
-EW_API EwRun* ew_replay_game(const uint8_t*, uint32_t, uint32_t, const EwLimits*, const uint8_t*, uint32_t, uint32_t, const EwGame*) { return nullptr; }
+EW_API EwRun* ew_start_game(const uint8_t*, uint32_t, uint32_t, const EwLimits*, uint32_t, const EwGame*, const int64_t*, uint32_t) { return nullptr; }
+EW_API EwRun* ew_replay_game(const uint8_t*, uint32_t, uint32_t, const EwLimits*, const uint8_t*, uint32_t, uint32_t, const EwGame*, const int64_t*, uint32_t) { return nullptr; }

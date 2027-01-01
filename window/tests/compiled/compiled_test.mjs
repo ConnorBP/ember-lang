@@ -88,7 +88,7 @@ export async function trapTests(s) {
 }
 
 // Limits that end a step, @entry, a picture or the run in the middle: at the same place, whatever the number.
-const dearest = (engine, game, steps) => { const r = engine.start({ source: game.source, seed: game.seed }); let most = 0; for (const i of game.records.slice(0, steps)) { r.step(i); most = Math.max(most, r.units()); } r.destroy(); return most; };
+const dearest = (engine, game, steps) => { const r = engine.start({ source: game.source, seed: game.seed, params: game.params }); let most = 0; for (const i of game.records.slice(0, steps)) { r.step(i); most = Math.max(most, r.units()); } r.destroy(); return most; };
 export async function limitTests(s) {
   const engine = await api.createEngine({ module }), g = await all(), both = (game, limits, n, how) => playBoth([engine, engine], { ...game, limits, records: game.records.slice(0, n) }, how);
   for (const name of ['game200', 'numbers', 'texts']) {
@@ -122,13 +122,13 @@ export async function faulty() {
   WebAssembly.Instance = function Instance(m, given) { const i = new Real(m, given); if (m === engine) last = i.exports; return i; };
   const e = await api.createEngine({ module: engine }), x = last; WebAssembly.Instance = Real;
   const fault = (name) => { const b = new TextEncoder().encode(name || ''), p = x.ew_alloc(b.length); new Uint8Array(x.memory.buffer).set(b, p); const known = x.ew_fault(name ? p : 0, b.length); x.ew_free(p); if (!known) throw new Error('no fault named ' + name); };
-  return { engine: e, fault, made: async (source) => { const m = await compileGame({ engine, compiler, source }); if (m.wasm === null) throw new Error(JSON.stringify(m.diagnostics)); return m.wasm; } };
+  return { engine: e, x, fault, made: async (source) => { const m = await compileGame({ engine, compiler, source }); if (m.wasm === null) throw new Error(JSON.stringify(m.diagnostics)); return m.wasm; } };
 }
 
 /** Many runs of several games in one engine, played in turns, drawn, ended and started again: each must be what it is alone. Gives the ones that are not. */
 function inTurns(engine, list) {
-  const bad = [], alone = list.map((g) => { const r = engine.start({ source: g.source, seed: g.seed, compiled: g.compiled }), out = []; for (const i of g.records) { r.step(i); out.push(`${r.stateHash()} ${r.unitsRun()}`); } r.destroy(); return out; });
-  const runs = list.map((g, k) => ({ g, k, at: 0, r: engine.start({ source: g.source, seed: g.seed, compiled: g.compiled }) }));
+  const bad = [], alone = list.map((g) => { const r = engine.start({ source: g.source, seed: g.seed, params: g.params, compiled: g.compiled }), out = []; for (const i of g.records) { r.step(i); out.push(`${r.stateHash()} ${r.unitsRun()}`); } r.destroy(); return out; });
+  const runs = list.map((g, k) => ({ g, k, at: 0, r: engine.start({ source: g.source, seed: g.seed, params: g.params, compiled: g.compiled }) }));
   for (let round = 0; round < list[0].records.length * 2; round++)
     for (const x of runs) {
       if ((round + x.k) % 3 === 0 || x.at >= x.g.records.length) continue;                  // not everybody every time
@@ -137,7 +137,7 @@ function inTurns(engine, list) {
       const now = `${x.r.stateHash()} ${x.r.unitsRun()}`;
       if (now !== alone[x.k][x.at]) { bad.push(`${x.g.name} (${x.k}) after step ${x.at + 1}: ${now}, alone ${alone[x.k][x.at]}`); return bad; }
       x.at++;
-      if (x.k === 2 && x.at === 40) { x.r.destroy(); x.r = engine.start({ source: x.g.source, seed: x.g.seed, compiled: x.g.compiled }); x.at = 0; x.k2 = true; x.g = { ...x.g, records: x.g.records.slice(0, 60) }; }
+      if (x.k === 2 && x.at === 40) { x.r.destroy(); x.r = engine.start({ source: x.g.source, seed: x.g.seed, params: x.g.params, compiled: x.g.compiled }); x.at = 0; x.k2 = true; x.g = { ...x.g, records: x.g.records.slice(0, 60) }; }
     }
   for (const x of runs) x.r.destroy();
   return bad;
@@ -145,8 +145,8 @@ function inTurns(engine, list) {
 export async function turnTests(s) {
   const g = await all(), pick = (engineGames, n) => engineGames.map((x) => ({ ...x, records: x.records.slice(0, n) }));
   const engine = await api.createEngine({ module }), by = (name) => g.find((x) => x.name === name), plain = { ...by('texts'), compiled: undefined };
-  const mixed = pick([by('texts'), { ...by('texts'), seed: 9 }, by('numbers'), by('game200'), plain, { ...by('numbers'), seed: 77 }, by('arena')], 120);
-  s.eq(inTurns(engine, mixed), [], `${mixed.length} runs of four games in one engine, one of them interpreted, played in turns, drawn, one ended and started anew: each as alone`);
+  const mixed = pick([by('texts'), { ...by('texts'), seed: 9 }, by('numbers'), by('game200'), plain, { ...by('numbers'), seed: 77 }, by('arena'), by('room1'), by('room3'), { ...by('room2'), compiled: undefined }, by('room2')], 120);
+  s.eq(inTurns(engine, mixed), [], `${mixed.length} runs of five games in one engine, two of them interpreted and four of them rooms with params of their own, played in turns, drawn, one ended and started anew: each as alone`);
   const held = [], before = engine.memoryBytes(); while (engine.memoryBytes() < before + 16777216) held.push(engine.start({ source: g[0].source, seed: 1 }));
   s.eq(inTurns(engine, mixed), [], `and in a memory that has grown (${before >> 20} to ${engine.memoryBytes() >> 20} MiB)`);
   for (const r of held) r.destroy();
@@ -164,7 +164,7 @@ export async function turnTests(s) {
 
   const f = await faulty(), own = []; for (const x of mixed.filter((x) => x.compiled !== undefined).slice(0, 4)) own.push({ ...x, compiled: mod(await f.made(x.source)) });
   s.eq(inTurns(f.engine, own), [], 'the engine with the switches for faults, all off: the same');
-  for (const [name, what] of [['game_stays', 'a run that finds the globals of the run before it'], ['game_no_texts', 'a game whose texts are not there']]) { f.fault(name); const bad = []; try { bad.push(...inTurns(f.engine, own)); } catch (e) { bad.push(String(e.message)); } s.control(name === 'game_no_texts' ? bad.concat(await noTexts(f)) : bad, what); f.fault(null); }
+  for (const [name, what] of [['game_stays', 'a run that finds the globals of the run before it'], ['game_no_texts', 'a game whose texts are not there']]) { const x = await faulty(), bad = []; x.fault(name); try { bad.push(...inTurns(x.engine, own)); } catch (e) { bad.push(String(e.message)); } s.control(name === 'game_no_texts' ? bad.concat(await noTexts(x)) : bad, what); }       // (an engine for each: a run that finds another's globals may write anywhere)
 }
 async function noTexts(f) {
   const source = '@on_step fn t() { trace("hello"); }', other = '@on_step fn t() { trace("other"); }', r = f.engine.start({ source: other, seed: 1, compiled: mod(await f.made(other)) }); r.step();

@@ -1,0 +1,28 @@
+// contract_params.ember - no game: the params of a run in every phase, for vectors.json. Its twin in JavaScript is in make_vectors.mjs, like that of
+// contract_game.ember. A changed byte here asks for new vectors.
+global sum: i64 = 0;
+global last: i64 = 0;
+global even: i64[..];
+
+@entry fn setup() {
+    view(320, 180, VIEW_FIT);
+    for (let mut i: i64 = 0; i < params(); i += 1) {
+        sum = sum * 31 + param(i);
+        if (param(i) % 2 == 0) { push(even, param(i)); }
+    }
+}
+
+@on_step fn tick() {
+    let n = params();
+    if (n > 0) { last = last * 3 + param(abs_i64(step() + mouse_y()) % n); }
+    result(0, sum % 1000003);
+    result(1, last % 1000003);
+    result(2, n);
+    if (key(KEY_ESCAPE)) { finish(n); }
+}
+
+@on_draw fn paint() {
+    sum = param(params() - 1);
+    cls(0x101820FF);
+    rect(param(0) % 100, params(), 10, 10);
+}
