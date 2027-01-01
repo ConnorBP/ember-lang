@@ -445,6 +445,9 @@ const ThinFunction::InterpSide& interp_side_slow(const ThinFunction& f, bool use
         ns->gc_map = std::make_shared<gc::GcFrameMap>();
     }
     ns->bc = interp_bc::predecode_function(f, ns->nv, use_gc_env);
+#if EMBER_INTERP_STATS
+    interp_stats::decoded(f, ns->bc);
+#endif
     if (!ns->bc.sites.empty()) ns->plans.reset(new SitePlan[ns->bc.sites.size()]);
     ns->seen_in.store(run, std::memory_order_relaxed);
     f.interp_side.p = ns;
@@ -535,6 +538,7 @@ struct InterpCtx {
             vraw = reinterpret_cast<uint64_t*>(fp);
             const size_t clear = b.zero_bytes > 0 ? size_t(b.zero_bytes) : 0;
             std::memset(fp - clear, 0, clear + (b.canonical ? regs : 8));
+            if (b.zero_to > b.zero_from) std::memset(fp + b.zero_from, 0, size_t(b.zero_to - b.zero_from));
             if (consts) std::memcpy(fp + regs, b.consts.data(), consts);
             if (b.tables) {
                 vinfo = static_cast<VRegInfo*>(arena.alloc(sizeof(VRegInfo) * nv));
@@ -1384,6 +1388,68 @@ static void marshal_call_args(InterpCtx& ic, const ThinInstr& in,
     }
 }
 
+// ─── string literals ───
+// slice {ptr, len} over a private copy of the literal's bytes
+// (rodata[addend..addend+len), XOR-decrypted with imm.i for
+// StringDecrypt). The slice is writable at the language level
+// (`s[i] = v`), so it must NOT alias thf.rodata: that vector is
+// shared by every later call, recursion level and context
+// running this module, and a write would persist into all of
+// them. One private buffer per literal instruction per
+// recursion depth, re-filled on every execution (a loop
+// re-reads the original bytes; the buffer address is stable),
+// like the JIT's per-frame StringDecrypt copy.
+//
+// The copy lives in the outermost interpretation's
+// LiteralArena, NOT in this invocation's frame (StringDecrypt's
+// data_temp_off region is validated but left unused): a
+// literal slice that escapes the frame through a sema gap then
+// points at live memory holding only literal bytes, instead of
+// at a freed frame buffer whose reuse holds slice headers and
+// other pointers.
+static uint8_t* make_literal(InterpCtx& ic, const ThinInstr& in, int64_t& len) {
+    const ThinFunction& thf = ic.thf;
+    const bool decrypt = (in.op == ThinOp::StringDecrypt);
+    len = int64_t(in.meta.len);
+    const size_t addend = size_t(in.meta.addend);
+    if (len < 0 || addend > thf.rodata.size() ||
+        uint64_t(len) > uint64_t(thf.rodata.size() - addend)) {
+        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+            "interpret_thin: string literal outside rodata");
+    }
+    if (decrypt) {
+        const int32_t data_off = in.meta.data_temp_off != 0
+            ? in.meta.data_temp_off : in.meta.frame_off;
+        if (!ic.frame.in_range(data_off, len)) {
+            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                "interpret_thin: string literal buffer outside the frame");
+        }
+    }
+    if (!ic.lits) {
+        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+            "interpret_thin: no literal arena (not under an entry point)");
+    }
+    LiteralArena::Buf& buf = ic.lits->bufs[LiteralArena::Key{&in, ic.lit_depth}];
+    if (!buf.p) {
+        // exact length, allocated once (a 1-byte block for "" so
+        // the slice pointer is never null)
+        buf.p.reset(new uint8_t[len > 0 ? size_t(len) : 1]);
+        buf.n = size_t(len);
+    } else if (buf.n != size_t(len)) {
+        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+            "interpret_thin: string literal length changed");
+    }
+    const uint8_t* src = thf.rodata.data() + addend;
+    uint8_t* dst = buf.p.get();
+    if (decrypt) {
+        const uint8_t key = uint8_t(in.imm.i);
+        for (int64_t i = 0; i < len; ++i) dst[i] = uint8_t(src[i] ^ key);
+    } else if (len > 0) {
+        std::memcpy(dst, src, size_t(len));
+    }
+    return dst;
+}
+
 // ─── calls ───
 // What both ways to call share: the canonical handler, which gathers the words of the arguments from the registers it knows by their tags, and the
 // decoded call sites (CALLN, CALLS), which know where each word lies.
@@ -1872,62 +1938,8 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
             }
             case ThinOp::ConstStringRef:
             case ThinOp::StringDecrypt: {
-                // slice {ptr, len} over a private copy of the literal's bytes
-                // (rodata[addend..addend+len), XOR-decrypted with imm.i for
-                // StringDecrypt). The slice is writable at the language level
-                // (`s[i] = v`), so it must NOT alias thf.rodata: that vector is
-                // shared by every later call, recursion level and context
-                // running this module, and a write would persist into all of
-                // them. One private buffer per literal instruction per
-                // recursion depth, re-filled on every execution (a loop
-                // re-reads the original bytes; the buffer address is stable),
-                // like the JIT's per-frame StringDecrypt copy.
-                //
-                // The copy lives in the outermost interpretation's
-                // LiteralArena, NOT in this invocation's frame (StringDecrypt's
-                // data_temp_off region is validated but left unused): a
-                // literal slice that escapes the frame through a sema gap then
-                // points at live memory holding only literal bytes, instead of
-                // at a freed frame buffer whose reuse holds slice headers and
-                // other pointers.
-                const bool decrypt = (in.op == ThinOp::StringDecrypt);
-                const int64_t len = int64_t(in.meta.len);
-                const size_t addend = size_t(in.meta.addend);
-                if (len < 0 || addend > thf.rodata.size() ||
-                    uint64_t(len) > uint64_t(thf.rodata.size() - addend)) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                        "interpret_thin: string literal outside rodata");
-                }
-                if (decrypt) {
-                    const int32_t data_off = in.meta.data_temp_off != 0
-                        ? in.meta.data_temp_off : in.meta.frame_off;
-                    if (!ic.frame.in_range(data_off, len)) {
-                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                            "interpret_thin: string literal buffer outside the frame");
-                    }
-                }
-                if (!ic.lits) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                        "interpret_thin: no literal arena (not under an entry point)");
-                }
-                LiteralArena::Buf& buf = ic.lits->bufs[LiteralArena::Key{&in, ic.lit_depth}];
-                if (!buf.p) {
-                    // exact length, allocated once (a 1-byte block for "" so
-                    // the slice pointer is never null)
-                    buf.p.reset(new uint8_t[len > 0 ? size_t(len) : 1]);
-                    buf.n = size_t(len);
-                } else if (buf.n != size_t(len)) {
-                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                        "interpret_thin: string literal length changed");
-                }
-                const uint8_t* src = thf.rodata.data() + addend;
-                uint8_t* dst = buf.p.get();
-                if (decrypt) {
-                    const uint8_t key = uint8_t(in.imm.i);
-                    for (int64_t i = 0; i < len; ++i) dst[i] = uint8_t(src[i] ^ key);
-                } else if (len > 0) {
-                    std::memcpy(dst, src, size_t(len));
-                }
+                int64_t len = 0;
+                uint8_t* dst = make_literal(ic, in, len);
                 ic.write_slice_dst(in.dst, in.meta.frame_off, in.meta.type, intptr_t(dst), len);
                 break;
             }
@@ -3124,6 +3136,14 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         BC_CASE(OP_STAW)   { store_part(ADDR(ins.a), ins.aux, B_I); BC_NEXT(); }
         BC_CASE(OP_STAF32) { store_f32(ADDR(ins.a), B_F); BC_NEXT(); }
         #undef ADDR
+
+        BC_CASE(OP_LIT) {
+            int64_t len = 0;
+            const uint8_t* text = make_literal(ic, thf.blocks[size_t(ins.b)].instrs[size_t(ins.c)], len);
+            A_I(intptr_t(text));
+            store8(fp + ins.a + 8, len);
+            BC_NEXT();
+        }
 
         // ── addresses ──
         #define SUM(base, dist, ix) int64_t(uint64_t(base) + uint64_t(int64_t(dist)) + uint64_t(ix) * uint64_t(ins.aux))

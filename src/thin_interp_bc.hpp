@@ -24,9 +24,13 @@
 
 #include "thin_ir.hpp"
 #include "ast.hpp"
+#include "context.hpp"   // context_t::MAX_THROWN_PAYLOAD_BYTES
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ember {
@@ -142,6 +146,7 @@ enum OpProp : uint8_t {
     X(STA,    R, R, I, P_STORE) \
     X(STAW,   R, R, I, P_STORE) \
     X(STAF32, R, R, I, P_STORE) \
+    X(LIT,    W, I, I, P_TRAP)                  /* [a], [a + 8] = pointer and length of a fresh copy of the text of operation c in block b */ \
     /* addresses: aux = the size of an element */ \
     X(ADDRG,  W, N, I, 0)                       /* g + c */ \
     X(ADDRF,  W, N, I, 0)                       /* fp + c */ \
@@ -266,7 +271,9 @@ struct BcFunction {
     std::vector<BcArg> args;
     uint32_t n_regs = 1;                 // registers (the constants follow them)
     int32_t zero_bytes = 0;              // so much of the frame, from its top down, is cleared at a call
+    int32_t zero_from = 0, zero_to = 0;  // and these registers (locs)
     bool canonical = false;              // FALLBACK only: the registers and their tags start cleared
+    const char* why = "";                // (canonical) what the decoder could not show
     bool tables = false;                 // some instruction is a FALLBACK: tags and register facts are needed
     std::vector<uint8_t> tags;           // (tables) the tag of every register, the same for the whole call
     std::vector<BcReg> regs;             // (tables)
@@ -319,34 +326,6 @@ inline bool struct_arg_bc(const ThinInstr& in) {
     for (size_t i = 0; i < in.args.size(); ++i)
         if (in.args[i] == 0 && i < in.arg_frame_offs.size() && in.arg_frame_offs[i] != -1) return true;
     return false;
-}
-
-// Does the instruction use a place of the frame below `limit` (see "Homes" in Decoder)? For an operation that only makes a value,
-// meta.frame_off is the home of its own result and no place; that is also so for a load THROUGH an address (LoadFrame with src1), and in a store
-// through an address it is a distance from that address. Every operation that is not named here counts with all its offsets.
-inline bool addresses_below(const ThinInstr& in, int32_t limit) {
-    for (int32_t ao : in.arg_frame_offs)
-        if (ao < limit) return true;
-    const ThinMeta& m = in.meta;
-    switch (in.op) {
-    case ThinOp::ConstInt: case ThinOp::ConstFloat: case ThinOp::ConstBool: case ThinOp::Move: case ThinOp::LoadGlobal: case ThinOp::StoreGlobal:
-    case ThinOp::Add: case ThinOp::Sub: case ThinOp::Mul: case ThinOp::Div: case ThinOp::Mod:
-    case ThinOp::And: case ThinOp::Or: case ThinOp::Xor: case ThinOp::Shl: case ThinOp::Shr:
-    case ThinOp::Neg: case ThinOp::Not: case ThinOp::BitNot:
-    case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::FDiv: case ThinOp::FMod:
-    case ThinOp::Cmp: case ThinOp::LAnd: case ThinOp::LOr: case ThinOp::Cast:
-    case ThinOp::CallNative: case ThinOp::CallScript: case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
-    case ThinOp::StoreAddr:
-        return false;
-    case ThinOp::LoadFrame:
-        return in.src1 == 0 && m.frame_off < limit;
-    case ThinOp::StoreFrame:
-        return in.src2 == 0 && m.frame_off < limit;
-    case ThinOp::IndexAddr:
-        return in.src1 == 0 && m.base_kind != AbsFixup::GlobalsBase && m.frame_off < limit;
-    default:
-        return m.frame_off < limit || m.field_off < limit || m.data_temp_off < limit || int64_t(m.frame_off) + m.field_off < limit;
-    }
 }
 
 // What a register holds: a whole number (or one word of a pair), a float, or nothing that an instruction may read.
@@ -486,12 +465,11 @@ struct Decoder {
     const uint32_t nv;
     const bool gc;
     BcFunction& bc;
-    const int32_t fs, spill_base;
-    bool low_places = false;            // some place lies below -spill_base
-    bool home_used = false;             // some register has a loc below -spill_base
+    const int32_t fs;
     bool has_try = false;
-    bool all_exposed = false;           // an address of the frame is taken that no described extent covers
-    std::vector<ThinFramePlan::Ext> exposed;
+    const char* why = "";               // what made run() give up
+    bool no(const char* w) { why = w; return false; }
+    std::vector<ThinFramePlan::Ext> exposed;   // parts of the frame whose address is taken
 
     std::vector<uint8_t> kind, norm, f32;     // per register
     std::vector<const Type*> type;
@@ -502,7 +480,7 @@ struct Decoder {
     std::vector<MBlock> blk;
 
     Decoder(const ThinFunction& f, uint32_t n, bool g, BcFunction& out)
-        : thf(f), nv(n), gc(g), bc(out), fs(f.frame.frame_size), spill_base(f.frame.spill_base), n_regs(n) {}
+        : thf(f), nv(n), gc(g), bc(out), fs(f.frame.frame_size > 0 ? f.frame.frame_size : 0), n_regs(n) {}
 
     // ── constants, locs ──
     int32_t k(int64_t v) {
@@ -522,51 +500,134 @@ struct Decoder {
     bool slot8(int32_t off) const { return off % 8 == 0 && frame_slot_ok(fs, off, 8); }
     bool is_root(int32_t off) const { for (int32_t o : thf.frame.gc_ptr_frame_offs) if (o == off) return true; return false; }
 
-    // Homes: when thin_lower records frame.spill_base > 0, every offset strictly below -spill_base is the home of one register (where the
-    // machine code keeps it) and no place a local, parameter, aggregate or argument uses, so a value need not be written there: it stays in
-    // the register table. Hand-made IR (tests/backend_conf/synthetic/home_alias) can address a home as a place all the same: one such access
-    // anywhere in the function and every register of it keeps its home.
-    bool needs_no_home(int32_t off) const {
-        if (off == 0) return true;
-        return spill_base > 0 && !low_places && off < -spill_base && frame_slot_ok(fs, off, 8) && !(gc && is_root(off));
+    // ── the frame: which bytes are places ──
+    // A PLACE is what some operation loads, stores or addresses in the frame: locals, parameters, aggregates. The HOME of a register (meta.frame_off of
+    // the operation that makes its value) is where the machine code keeps it; unless it is also a place, nobody but that register looks there, and the
+    // value stays in the register table. own[i] is for the byte at -i: 0 = no place, else the offset of the one whole word it always belongs to, or
+    // kShared when it is used in any other way.
+    static constexpr int32_t kShared = 1;
+    std::vector<int32_t> own;
+    std::vector<uint8_t> narrow_as;     // by the slot's -offset: NormKind + 1 of every whole store into it, 255 = several; 0 = none (a cleared slot)
+    std::unordered_map<int32_t, int32_t> moved;   // a word at an odd offset that only whole loads and stores use lives in a register
+    void shared(int64_t off, int64_t len) {
+        for (int64_t o = std::max<int64_t>(off, -int64_t(fs)); o < off + len && o < 0; ++o) own[size_t(-o)] = kShared;
     }
+    void whole(int32_t off) {
+        for (int32_t o = off; o < off + 8; ++o) {
+            if (o >= 0 || o < -fs) continue;
+            int32_t& w = own[size_t(-o)];
+            w = (w == 0 || w == off) ? off : kShared;
+        }
+    }
+    void stored_as(int32_t off, uint8_t what) {
+        if (off >= 0 || off < -fs) return;
+        uint8_t& w = narrow_as[size_t(-off)];
+        w = (w == 0 || w == what) ? what : uint8_t(255);
+    }
+    void addressed(int32_t off) {   // (without a described extent: from there to the top, addresses only go up)
+        ThinFramePlan::Ext x{off, -off};
+        for (const auto& e : thf.frame.agg_exts) if (off >= e.off && off < e.off + e.size) { x = e; break; }
+        exposed.push_back(x);
+        shared(x.off, x.size);
+    }
+    bool is_place(int32_t off, int32_t len) const {
+        for (int32_t o = off; o < off + len; ++o) if (o >= 0 || o < -fs || own[size_t(-o)] != 0) return true;
+        return false;
+    }
+    bool is_word(int32_t off) const {   // is [off, off + 8) always used as one word?
+        for (int32_t o = off; o < off + 8; ++o) if (o >= 0 || o < -fs || own[size_t(-o)] != off) return false;
+        return true;
+    }
+    bool is_exposed(int32_t off, int32_t len) const {
+        for (const auto& e : exposed) if (off < e.off + e.size && e.off < off + len) return true;
+        return false;
+    }
+    bool stays_narrow(int32_t slot, uint8_t nk) const {
+        if (!is_word(slot) && is_place(slot, 8)) return false;
+        const uint8_t w = narrow_as[size_t(-slot)];
+        return w == 0 || w == nk + 1;
+    }
+    void find_places() {
+        own.assign(size_t(fs) + 1, 0);
+        narrow_as.assign(size_t(fs) + 1, 0);
+        for (const auto& p : thf.frame.params) {
+            if (p.ty && p.nwords <= 1 && p.off % 8 == 0 && p.ty->array_len == 0 && !is_f32_bc(p.ty) && p.ty->prim != Prim::Void) whole(p.off);
+            else shared(p.off, int64_t(std::max<int32_t>(2, p.nwords)) * 8);
+            stored_as(p.off, 255);   // (the caller's word, narrowed when it is read)
+        }
+        if (thf.frame.struct_ret_ptr_offset != 0) shared(thf.frame.struct_ret_ptr_offset, 8);
+        if (gc) for (int32_t o : thf.frame.gc_ptr_frame_offs) shared(o, 8);
+        for (const ThinBlock& b : thf.blocks)
+            for (const ThinInstr& in : b.instrs) {
+                const ThinMeta& m = in.meta;
+                const Type* ty = m.type;
+                switch (in.op) {
+                case ThinOp::LoadFrame:
+                    if (in.src1 != 0) break;
+                    if (is_f32_bc(ty) && ty->is_float()) shared(m.frame_off, 4);
+                    else { whole(m.frame_off); if (is_pair_bc(ty)) whole(m.frame_off + 8); }
+                    break;
+                case ThinOp::StoreFrame:
+                    if (in.src2 != 0) break;
+                    if (!ty || (m.field_off != 0 && !is_pair_bc(ty) && !is_float_bc(ty)) || (is_f32_bc(ty) && ty->is_float())) { shared(m.frame_off, ty && m.width > 0 && m.width <= 8 ? 8 : 16); break; }
+                    whole(m.frame_off);
+                    stored_as(m.frame_off, is_float_bc(ty) ? uint8_t(NORM_NONE + 1) : uint8_t(classify_norm(ty) + 1));
+                    if (is_pair_bc(ty)) { whole(m.frame_off + 8); stored_as(m.frame_off + 8, NORM_NONE + 1); }
+                    break;
+                case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: shared(int64_t(m.frame_off) + m.field_off, 16); break;
+                case ThinOp::CopyBytes: shared(m.frame_off, m.len); shared(m.field_off, m.len); break;
+                case ThinOp::MakeSlice: case ThinOp::FieldAddr:
+                    if (m.base_kind != AbsFixup::GlobalsBase) addressed(m.frame_off);
+                    break;
+                case ThinOp::IndexAddr:
+                    if (in.src1 == 0 && m.base_kind != AbsFixup::GlobalsBase) addressed(m.frame_off);
+                    break;
+                case ThinOp::CatchEntry:
+                    for (int32_t o : {m.frame_off, m.field_off}) if (o != 0) { whole(o); stored_as(o, 255); }
+                    if (m.data_temp_off != 0) shared(m.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
+                    break;
+                case ThinOp::Throw:
+                    if (m.frame_off != 0) shared(m.frame_off, std::max<int64_t>(m.len, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES));
+                    break;
+                default: break;
+                }
+                for (int32_t ao : in.arg_frame_offs) {
+                    if (ao == -1) continue;
+                    int64_t len = -int64_t(ao);
+                    for (const auto& e : thf.frame.agg_exts) if (ao >= e.off && ao < e.off + e.size) { len = int64_t(e.off) + e.size - ao; break; }
+                    shared(ao, len);
+                }
+            }
+    }
+    // Where the word at `off` is: the slot itself, or the register it was moved to; 0 = it has to be read and written by its bytes.
+    int32_t slot_loc(int32_t off) {
+        if (off % 8 == 0) return off;
+        if (!is_word(off)) return 0;
+        auto it = moved.emplace(off, 0);
+        if (it.second) it.first->second = scratch();
+        return it.first->second;
+    }
+
+    bool needs_no_home(int32_t off) const { return off == 0 || !is_place(off, 8); }
 
     // ── step 1: facts ──
     bool facts() {
         kind.assign(nv, VK_NONE); norm.assign(nv, 0); f32.assign(nv, 0); type.assign(nv, nullptr); type_clash.assign(nv, 0); loc.assign(nv, 0);
-        if (spill_base > 0) {
-            for (const auto& p : thf.frame.params) low_places |= p.off < -spill_base;
-            low_places |= thf.frame.struct_ret_ptr_offset < -spill_base;
-        }
         bool ok = true;
         for (const ThinBlock& b : thf.blocks)
             for (const ThinInstr& in : b.instrs) {
-                if (spill_base > 0 && !low_places && addresses_below(in, -spill_base)) low_places = true;
                 if (in.op == ThinOp::TryCatch) has_try = true;
-                const bool frame_base = (in.op == ThinOp::IndexAddr && in.src1 == 0) || in.op == ThinOp::MakeSlice || in.op == ThinOp::FieldAddr;
-                if (frame_base && in.meta.base_kind != AbsFixup::GlobalsBase) expose(in.meta.frame_off);
-                ok &= thin_defs(in, thf, gc, [&](VReg v, uint8_t kd, int32_t, const Type* t) {
-                    if (v >= nv) { ok = false; return; }
+                if (!thin_defs(in, thf, gc, [&](VReg v, uint8_t kd, int32_t, const Type* t) {
+                    if (v >= nv) { ok = no("a register beyond the table"); return; }
                     const uint8_t nk = kd == VK_INT ? uint8_t(classify_norm(t)) : uint8_t(NORM_NONE), sf = kd == VK_FLT && is_f32_bc(t);
                     if (kind[v] == VK_NONE) { kind[v] = kd; norm[v] = nk; f32[v] = sf; type[v] = t; return; }
                     if (kind[v] != kd) kind[v] = VK_ODD;
-                    if (norm[v] != nk || f32[v] != sf) type_clash[v] = 2;
+                    if (norm[v] != nk || f32[v] != sf) type_clash[v] |= 2;
                     else if (type[v] != t && !(type[v] && t && type[v]->same(*t))) type_clash[v] |= 1;
-                });
+                })) ok = no("an operation without its type");
             }
         return ok && reads_ok();
     }
-    void expose(int32_t off) {
-        for (const auto& e : thf.frame.agg_exts)
-            if (off >= e.off && off < e.off + e.size) { exposed.push_back(e); return; }
-        all_exposed = true;
-    }
-    bool is_exposed(int32_t off, int32_t len) const {
-        if (all_exposed) return true;
-        for (const auto& e : exposed) if (off < e.off + e.size && e.off < off + len) return true;
-        return false;
-    }
-
     // Calls f(block) for every block control can go to from block b (an exception goes from a TryCatch to its catch block).
     template <class F> void successors(size_t b, F&& f) const {
         const ThinTerm& t = thf.blocks[b].term;
@@ -592,12 +653,12 @@ struct Decoder {
         std::vector<VReg> cross;
         bool ok = true;
         auto use = [&](VReg v, uint32_t stamp) {
-            if (v >= nv || (kind[v] != VK_INT && kind[v] != VK_FLT)) { ok = false; return; }
+            if (v >= nv || (kind[v] != VK_INT && kind[v] != VK_FLT)) { ok = no("a read of a register that holds nothing readable"); return; }
             if (seen[v] != stamp && cross_ix[v] == 0) { cross.push_back(v); cross_ix[v] = uint32_t(cross.size()); }
         };
         auto use_pair = [&](VReg v, bool pair, uint32_t stamp) {
             use(v, stamp);
-            if (pair) { if (ok) use(v + 1, stamp); if (ok && (kind[v] != VK_INT || kind[v + 1] != VK_INT)) ok = false; }
+            if (pair) { if (ok) use(v + 1, stamp); if (ok && (kind[v] != VK_INT || kind[v + 1] != VK_INT)) ok = no("a pair that is not two words"); }
         };
         for (size_t b = 0; b < nb && ok; ++b) {
             const uint32_t stamp = uint32_t(b + 1);
@@ -605,7 +666,7 @@ struct Decoder {
                 // an operation that finds out what it does from the type of its operand: that type must be the same at every write
                 const bool asks = in.op == ThinOp::Cast || in.op == ThinOp::CallIndirect || in.op == ThinOp::IndexAddr ||
                                   (!in.meta.type && (in.op == ThinOp::StoreFrame || in.op == ThinOp::StoreAddr || in.op == ThinOp::StoreGlobal));
-                if (asks && in.src1 != 0 && in.src1 < nv && type_clash[in.src1]) ok = false;
+                if (asks && in.src1 != 0 && in.src1 < nv && type_clash[in.src1]) ok = no("a type that depends on the path");
                 thin_uses(in, type_of, [&](VReg v, bool pair) { use_pair(v, pair, stamp); });
                 if (!ok) return false;
                 thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t, const Type*) { seen[v] = stamp; });
@@ -614,13 +675,13 @@ struct Decoder {
             bool in_range = true;
             successors(b, [&](uint32_t s) { in_range &= s < nb || (thf.blocks[b].term.kind == TermKind::None && s == nb); });
             catch_blocks(b, [&](uint32_t s) { in_range &= s < nb; });
-            if (!in_range) return false;
+            if (!in_range) return no("a jump out of the function");
         }
         if (!ok) return false;
         if (cross.empty()) return true;
         // registers that are read in another block than they were written in: written on every path that leads there?
         const size_t words = (cross.size() + 63) / 64;
-        if (words * nb > (size_t(1) << 20)) return false;
+        if (words * nb > (size_t(1) << 20)) return no("too many registers read across blocks");
         std::vector<uint64_t> in_set(words * nb, ~uint64_t(0)), gen(words * nb, 0);
         for (size_t w = 0; w < words; ++w) in_set[w] = 0;
         for (size_t b = 0; b < nb; ++b)
@@ -630,7 +691,7 @@ struct Decoder {
                 });
         bool changed = true;
         for (int round = 0; changed; ++round) {
-            if (round > 60) return false;
+            if (round > 60) return no("the flow of registers does not settle");
             changed = false;
             for (size_t b = 0; b < nb; ++b) {
                 auto flow = [&](uint32_t s, bool with_gen) {
@@ -648,7 +709,7 @@ struct Decoder {
             const uint32_t stamp = uint32_t(nb + b + 1);
             auto check = [&](VReg v, bool pair) {
                 for (VReg r = v; r <= v + (pair ? 1 : 0); ++r)
-                    if (seen[r] != stamp && !((in_set[b * words + (cross_ix[r] - 1) / 64] >> ((cross_ix[r] - 1) % 64)) & 1)) ok = false;
+                    if (seen[r] != stamp && !((in_set[b * words + (cross_ix[r] - 1) / 64] >> ((cross_ix[r] - 1) % 64)) & 1)) ok = no("a read that a path reaches before any write");
             };
             for (const ThinInstr& in : thf.blocks[b].instrs) {
                 thin_uses(in, type_of, check);
@@ -671,63 +732,31 @@ struct Decoder {
                 thin_defs(in, thf, gc, [&](VReg v, uint8_t kd, int32_t h, const Type*) {
                     if (kd == VK_ODD) return;
                     if (h == 0) { state[v] |= 1; return; }
-                    if (home[v] != 0 && home[v] != h) ok = false;
+                    if (home[v] != 0 && home[v] != h) ok = no("two homes for one register");
                     home[v] = h;
-                    if (!is_fast || !needs_no_home(h)) { state[v] |= 2; cell_write(h, 8, uint8_t(norm[v] + 1)); }
+                    if (!is_fast || !needs_no_home(h)) state[v] |= 2;
                 });
             }
+        for (VReg v = 1; v < nv && ok; ++v)
+            if (state[v] & 2) { whole(home[v]); stored_as(home[v], uint8_t(norm[v] + 1)); }
         for (VReg v = 1; v < nv && ok; ++v) {
             loc[v] = int32_t(8 * v);
             if (!(state[v] & 2)) continue;
-            if ((state[v] & 1) || !slot8(home[v])) return false;   // (two places for one register, or none)
+            if ((state[v] & 1) || !slot8(home[v])) return no("a register with and without a home");   // (two places for one register, or none)
             loc[v] = home[v];
-            if (type_clash[v] & 2) return false;
-            if (norm[v] != NORM_NONE && !stays_narrow(home[v], norm[v])) return false;
-            if (home[v] < -spill_base) home_used = true;
+            if (type_clash[v] & 2) return no("a home for two widths");
+            if (norm[v] != NORM_NONE && !stays_narrow(home[v], norm[v])) return no("a narrow home that others write");   // (the handlers narrow it at every read)
         }
         if (!ok) return false;
         // a pair is read as two neighbours, in the table or in the frame
         auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
-        auto check = [&](VReg v, bool pair) { if (pair && loc[v + 1] != loc[v] + 8) ok = false; };
+        auto check = [&](VReg v, bool pair) { if (pair && loc[v + 1] != loc[v] + 8) ok = no("a pair in two places"); };
         for (const ThinBlock& b : thf.blocks) {
             for (const ThinInstr& in : b.instrs) thin_uses(in, type_of, check);
             term_uses(b, check);
         }
         return ok;
     }
-    // What is written into each slot of the frame by operations that name it: kCellOdd, or NormKind + 1 when every write is a whole word narrowed
-    // to that kind (then a read need not narrow it again). Nothing (0) is a cleared slot.
-    static constexpr uint8_t kCellOdd = 255;
-    std::vector<uint8_t> cells;
-    bool cells_odd = false;
-    void cell_write(int32_t off, int64_t len, uint8_t what) {
-        for (int64_t o = (int64_t(off) >= 0 ? int64_t(off) / 8 * 8 : -((-int64_t(off) + 7) / 8 * 8)); o < int64_t(off) + len; o += 8) {
-            const int64_t i = -o / 8 - 1;
-            if (i < 0 || i >= int64_t(cells.size())) continue;
-            cells[size_t(i)] = (cells[size_t(i)] == 0 || cells[size_t(i)] == what) ? what : kCellOdd;
-        }
-    }
-    void find_cells() {
-        cells.assign(size_t(fs > 0 ? fs / 8 + 1 : 0), 0);
-        for (const auto& p : thf.frame.params) cell_write(p.off, std::max<int32_t>(1, p.nwords) * 8, kCellOdd);
-        for (const ThinBlock& b : thf.blocks)
-            for (const ThinInstr& in : b.instrs) {
-                const ThinMeta& m = in.meta;
-                if (in.op == ThinOp::StoreFrame && in.src2 == 0) {
-                    const bool whole = m.field_off == 0 && m.type && !is_pair_bc(m.type) && !is_float_bc(m.type) && m.frame_off % 8 == 0;
-                    if (whole) cell_write(m.frame_off, 8, uint8_t(classify_norm(m.type) + 1));
-                    else cell_write(m.frame_off, 16, kCellOdd);
-                } else if (in.op == ThinOp::StructLitInit || in.op == ThinOp::ArrayLitInit) cell_write(m.frame_off + m.field_off, 16, kCellOdd);
-                else if (in.op == ThinOp::CopyBytes) { if (in.dst == 0) cell_write(m.frame_off, m.len, kCellOdd); }
-                else if (in.op == ThinOp::CatchEntry || (is_call_bc(in.op) && ret_by_ptr_bc(in))) cells_odd = true;
-            }
-    }
-    bool stays_narrow(int32_t slot, uint8_t nk) const {
-        if (cells_odd || slot % 8 != 0 || is_exposed(slot, 8)) return false;
-        const int64_t i = -int64_t(slot) / 8 - 1;
-        return i >= 0 && i < int64_t(cells.size()) && (cells[size_t(i)] == 0 || cells[size_t(i)] == nk + 1);
-    }
-
     // ── step 2: one operation at a time ──
     // `out` is null in the first round, which only finds out what is possible: the answer may not depend on where a register lives.
     std::vector<MOp>* out = nullptr;
@@ -946,6 +975,10 @@ struct Decoder {
             else put(OP_IDXF, to(d), ix, m.frame_off, 0, w);
             return true;
         }
+        case ThinOp::ConstStringRef: case ThinOp::StringDecrypt:
+            if (d == 0) return false;
+            if (!dry()) put(OP_LIT, at(d), int32_t(src.block), int32_t(src.instr));
+            return true;
         case ThinOp::MakeSlice:
             if (m.base_kind == AbsFixup::GlobalsBase && m.addend > uint32_t(INT32_MAX)) return false;
             if (d == 0 || dry()) return true;
@@ -986,7 +1019,7 @@ struct Decoder {
             if (dry()) return true;
             flt_result(d, [&](int32_t a) {
                 if (is_f32_bc(ty)) put(OP_LDF32, a, o);
-                else if (o % 8 == 0) put(OP_MOV, a, o);
+                else if (const int32_t l = slot_loc(o)) put(OP_MOV, a, l);
                 else put(OP_LDFW, a, o);
             });
             return true;
@@ -995,15 +1028,17 @@ struct Decoder {
             if (gc && (ty->is_lambda || is_root(o + 8))) return false;
             if (!frame_slot_ok(fs, o, 16)) return false;
             if (dry()) return true;
-            const uint8_t op = o % 8 == 0 ? OP_MOV : OP_LDFW;
-            put(op, at(d), o); put(op, at2(d), o + 8);
+            for (int i = 0; i < 2; ++i) {
+                const int32_t a = i ? at2(d) : at(d), l = slot_loc(o + 8 * i);
+                if (l) put(OP_MOV, a, l); else put(OP_LDFW, a, o + 8 * i);
+            }
             return true;
         }
         if ((gc && o != 0 && is_root(o)) || !frame_slot_ok(fs, o, 8)) return false;
         if (dry()) return true;
         const uint8_t nk = classify_norm(ty);
-        if (o % 8 != 0) put(OP_LDFW, at(d), o, 0, nk);
-        else narrow(at(d), o, stays_narrow(o, nk) ? nk : 255, nk);
+        if (const int32_t l = slot_loc(o)) narrow(at(d), l, stays_narrow(o, nk) ? nk : 255, nk);
+        else put(OP_LDFW, at(d), o, 0, nk);
         return true;
     }
     // w = 0: the whole slot, else exactly so many bytes
@@ -1015,7 +1050,7 @@ struct Decoder {
             if (dry()) return true;
             const int32_t b = at_flt(in.src1);
             if (sf) put(OP_STF32, o, b);
-            else if (o % 8 == 0) put(OP_MOV, o, b);
+            else if (const int32_t l = slot_loc(o)) put(OP_MOV, l, b);
             else put(OP_STFW, o, b, 0, 0, 8);
             return true;
         }
@@ -1023,8 +1058,8 @@ struct Decoder {
             if (!is_two(in.src1) || !frame_slot_ok(fs, o, 16)) return false;
             if (dry()) return true;
             for (int i = 0; i < 2; ++i) {
-                const int32_t b = i ? at2(in.src1) : at(in.src1);
-                if (o % 8 == 0) put(OP_MOV, o + 8 * i, b); else put(OP_STFW, o + 8 * i, b, 0, 0, 8);
+                const int32_t b = i ? at2(in.src1) : at(in.src1), l = slot_loc(o + 8 * i);
+                if (l) put(OP_MOV, l, b); else put(OP_STFW, o + 8 * i, b, 0, 0, 8);
             }
             return true;
         }
@@ -1033,7 +1068,7 @@ struct Decoder {
         if (w == 0) {
             if (!frame_slot_ok(fs, o, 8)) return false;
             if (dry()) return true;
-            if (o % 8 == 0) narrow(o, at(in.src1), norm_of(in.src1), nk);
+            if (const int32_t l = slot_loc(o)) narrow(l, at(in.src1), norm_of(in.src1), nk);
             else put(OP_STFW, o, stored(in.src1, nk), 0, 0, 8);
             return true;
         }
@@ -1189,6 +1224,7 @@ struct Decoder {
     uint32_t ep = 0;
 
     const ThinInstr& thin_of(const MOp& m) const { return thf.blocks[size_t(m.a)].instrs[size_t(m.b)]; }
+    static bool two_words(const MOp& m) { return m.op == OP_LIT || ((kBcOps[m.op].p & P_CALL) && (m.flags & 2)); }
     // Every loc the instruction reads and that may be replaced by another one.
     template <class F> void each_read(MOp& m, F&& f) {
         const BcOpInfo& i = kBcOps[m.op];
@@ -1213,7 +1249,7 @@ struct Decoder {
         if (m.op == OP_FALLBACK) { thin_defs(thin_of(m), thf, gc, [&](VReg v, uint8_t kd, int32_t, const Type*) { if (kd != VK_ODD) f(loc[v]); }); return; }
         if (kBcOps[m.op].a != M_W) return;
         f(m.a);
-        if ((kBcOps[m.op].p & P_CALL) && (m.flags & 2)) f(m.a + 8);
+        if (two_words(m)) f(m.a + 8);
     }
     // What of the frame a canonical handler may write beside its result: 0 nothing, 1 what an address can reach, 2 anything.
     static int spoils(const ThinInstr& in) {
@@ -1331,7 +1367,7 @@ struct Decoder {
     static bool same_loc(const Loc& a, const Loc& b) { return a.line == b.line && a.col == b.col; }
     bool join(MOp& p, const MOp& m) {
         const BcOpInfo& o = kBcOps[p.op];
-        const bool mine = o.a == M_W && is_reg(p.a) && p.uses == 1 && !((o.p & P_CALL) && (p.flags & 2));   // p makes a value that only m reads
+        const bool mine = o.a == M_W && is_reg(p.a) && p.uses == 1 && !two_words(p);   // p makes a value that only m reads
         const int64_t off = int64_t(p.c) + m.c;
         switch (m.op) {
         case OP_MOV:
@@ -1562,8 +1598,9 @@ struct Decoder {
         const size_t nb = thf.blocks.size();
         size_t total = 0;
         for (const ThinBlock& b : thf.blocks) total += b.instrs.size();
-        if (total > size_t(1) << 24 || !facts()) return false;
-        find_cells();
+        if (total > size_t(1) << 24) return no("too many operations");
+        find_places();
+        if (!facts()) return false;
         std::vector<uint8_t> fast(total, 0);
         size_t n = 0;
         for (const ThinBlock& b : thf.blocks) for (const ThinInstr& in : b.instrs) fast[n++] = step(in) ? 1 : 0;
@@ -1591,7 +1628,13 @@ struct Decoder {
         copy_small_blocks();
         layout();
         bc.n_regs = n_regs;
-        bc.zero_bytes = spill_base > 0 && !low_places && !home_used ? std::min(fs, spill_base) : fs;
+        bc.zero_bytes = 0;   // down to the lowest place (homes that are used count as places since place())
+        for (size_t i = size_t(fs); i > 0 && bc.zero_bytes == 0; --i) if (own[i] != 0) bc.zero_bytes = int32_t((i + 7) / 8 * 8);
+        if (bc.zero_bytes > fs) bc.zero_bytes = fs;
+        if (!moved.empty()) {   // (a moved word starts as 0, as its slot did)
+            bc.zero_from = INT32_MAX;
+            for (const auto& e : moved) { bc.zero_from = std::min(bc.zero_from, e.second); bc.zero_to = std::max(bc.zero_to, e.second + 8); }
+        }
         if (bc.tables) {
             bc.tags.assign(nv, VT_NONE);
             bc.regs.assign(nv, BcReg{0, nullptr});
@@ -1661,11 +1704,14 @@ inline void decode_canonical(const ThinFunction& thf, uint32_t nv, BcFunction& b
 
 inline BcFunction predecode_function(const ThinFunction& thf, uint32_t nv, bool use_gc_env) {
     BcFunction bc;
+    const char* why = "no blocks or no registers";
     if (!thf.blocks.empty() && nv > 1) {
         Decoder d(thf, nv, use_gc_env, bc);
         if (d.run()) return bc;
+        why = d.why;
     }
     decode_canonical(thf, nv, bc);
+    bc.why = why;
     return bc;
 }
 
@@ -1696,6 +1742,7 @@ inline std::string audit(const BcFunction& bc, const ThinFunction& thf) {
         if ((i.op == OP_TERM_FALLBACK || i.op == OP_TERM_TRAP) && !block_ok(i.a)) return at(pc, "no such block");
         if ((i.op == OP_FALLBACK || i.op == OP_TERM_FALLBACK) && !bc.tables) return at(pc, "a canonical handler without tables");
         if (o.a == M_W && !write_ok(i.a)) return at(pc, "writes outside the registers and the frame");
+        if (i.op == OP_LIT && (!write_ok(i.a + 8) || !block_ok(i.b) || i.c < 0 || size_t(i.c) >= thf.blocks[size_t(i.b)].instrs.size())) return at(pc, "no such text");
         if (o.a == M_R && !read_ok(i.a)) return at(pc, "reads (a) outside");
         if (o.b == M_R && !read_ok(i.b)) return at(pc, "reads (b) outside");
         if (o.c == M_R && !read_ok(i.c)) return at(pc, "reads (c) outside");

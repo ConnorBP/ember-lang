@@ -36,6 +36,8 @@ def read(path):
     d = {'op': {}, 'pair': {}, 'triple': {}}
     for line in open(path):
         w = line.split()
+        if w[0] == 'fn':
+            continue   # (which functions were decoded, and how)
         if w[0] == 'calls':
             d['calls'] = [int(x) for x in w[1:]]
         else:

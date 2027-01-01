@@ -43,8 +43,15 @@ struct Counts {
     std::vector<uint64_t> pair = std::vector<uint64_t>(size_t(kIds) * kIds, 0);
     std::unordered_map<uint32_t, uint64_t> triple;
     uint64_t calls = 0, call_blocks = 0, call_vregs = 0, call_frame = 0;
+    std::string functions;   // "fn NAME FAST|CANONICAL WHY" for every function that was decoded
 };
 inline Counts& counts() { static Counts* c = new Counts; return *c; }   // (never destroyed: the report is made when the program ends)
+
+inline void decoded(const ThinFunction& f, const interp_bc::BcFunction& bc) {
+    size_t fb = 0;
+    for (const auto& i : bc.code) fb += i.op == interp_bc::OP_FALLBACK;
+    counts().functions += "fn " + (f.name.empty() ? std::string("?") : f.name) + (bc.canonical ? " CANONICAL " : " FAST ") + std::to_string(bc.code.size()) + " " + std::to_string(fb) + " " + bc.why + "\n";
+}
 
 // One line per row: "op NAME N", "pair A B N", "triple A B C N", "calls N BLOCKS VREGS FRAME_BYTES" (the last three are sums over the calls).
 inline std::string report() {
@@ -68,7 +75,7 @@ inline std::string report() {
                       (unsigned long long)e.second);
         out += buf;
     }
-    return out;
+    return out + c.functions;
 }
 static_assert(kIds <= 256, "a triple is packed into three bytes");
 
