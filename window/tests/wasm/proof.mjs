@@ -1,7 +1,7 @@
 // proof.mjs - T1: what every place where the engine runs has to answer alike. The same function runs in Node (run.mjs here), in workerd (tests/workers) and in
 // Chromium (tests/browser), on the same .wasm; the native core reads the same files (tests/native). It imports nothing, so that a Worker and a page can load it.
 //   data: { vectors: vectors.json as an object, source: contract_game.ember, types: types.txt, sample: sample_run.txt, sampleSource: arena.ember,
-//           steps: steps.txt, stepGames: { name: the text of tests/games/NAME.ember }, paramsSource: contract_params.ember }
+//           steps: steps.txt, stepGames: { name: the text of tests/games/NAME.ember, rooms: that of sample/rooms.ember }, paramsSource: contract_params.ember }
 // gives { engine, facts: {name: text}, problems: [text] }: facts are compared between the places, problems is empty when all is well.
 export const fromHex = (h) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(2 * i, 2 * i + 2), 16));
 export const toHex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
@@ -37,9 +37,9 @@ export const readSteps = (text) => text.split('\n').filter((l) => l !== '' && !l
 
 /** Plays a game and gives, beside its end, one hash (FNV-1a 64) over the lines 'step hash units status' of the start and every step: two runs with the same one were
  *  the same all the way. how: { draws: pictures between the steps, sound, beside: another run that is played, drawn and heard in turns with this one } */
-export function playSteps(engine, { source, seed, records }, how = {}) {
+export function playSteps(engine, { source, seed, params, records }, how = {}) {
   let chain = 0xcbf29ce484222325n; const note = (t) => { for (let i = 0; i < t.length; i++) chain = ((chain ^ BigInt(t.charCodeAt(i))) * 0x100000001b3n) & 0xffffffffffffffffn; };
-  const other = how.beside ? engine.start({ source, seed: (seed ^ 5) >>> 0, sound: true }) : null, run = engine.start({ source, seed, sound: how.sound === true });
+  const other = how.beside ? engine.start({ source, seed: (seed ^ 5) >>> 0, params, sound: true }) : null, run = engine.start({ source, seed, params, sound: how.sound === true });
   note(`0 ${run.stateHash()} ${run.unitsRun()} ${run.status()}\n`);
   let pictures = 0, sounds = 0, status = 0;
   for (let i = 0; i < records.length && status === 0; i++) {
@@ -106,21 +106,21 @@ export async function proof({ createEngine, REASON }, module, data) {
   }
   facts.types = String(types);
 
-  // two games with whatever could come out differently (tests/games), compared after every step: alone; drawn, with sound and beside another run; after a trap deep
+  // two games with whatever could come out differently (tests/games) and a room of a dungeon whose numbers are params, compared after every step: alone; drawn, with sound and beside another run; after a trap deep
   // inside a run; in a memory that has grown; and from the log. One engine for all of it.
   const played = await createEngine({ module });
   for (const g of readSteps(data.steps)) {
-    const game = { source: data.stepGames[g.name], seed: g.seed, records: stepsOfLog(g.log) }, plain = playSteps(played, game);
+    const game = { source: data.stepGames[g.name], seed: g.seed, params: paramsOfLog(g.log), records: stepsOfLog(g.log) }, plain = playSteps(played, game);
     same(`${g.name}: every step`, [plain.chain, plain.steps, plain.stateHash], [g.chain, g.steps, g.stateHash]);
     const loud = playSteps(played, game, { draws: true, sound: true, beside: true });
     same(`${g.name}: every step, drawn, heard, beside another run`, [loud.chain, loud.pictures > 0, loud.sounds > 0], [g.chain, true, true]);
     const trap = played.start({ source: TRAPS, seed: 1 }); same('the trap before', trap.step(), 2); trap.destroy();
     same(`${g.name}: every step after a trap`, playSteps(played, game).chain, g.chain);
-    const held = [], most = played.memoryBytes() + 8388608; while (played.memoryBytes() < most) held.push(played.start({ source: game.source, seed: 3 }));
+    const held = [], most = played.memoryBytes() + 8388608; while (played.memoryBytes() < most) held.push(played.start({ source: game.source, seed: 3, params: game.params }));
     for (let i = 0; i < held.length; i += 2) held[i].destroy();
     same(`${g.name}: every step in a memory that has grown`, playSteps(played, game).chain, g.chain);
     for (let i = 1; i < held.length; i += 2) held[i].destroy();
-    const back = played.replay({ source: game.source, seed: g.seed, log: plain.log });
+    const back = played.replay({ source: game.source, seed: g.seed, params: game.params, log: plain.log });
     same(`${g.name}: played again`, [back.ok, back.steps, back.units, back.stateHash], [true, g.steps, plain.units, g.stateHash]);
     facts['steps of ' + g.name] = `${plain.chain} ${plain.stateHash} units ${plain.units}`;
     const late = game.records.slice(); late[300] = { ...late[300], wheel: late[300].wheel === 7 ? 8 : 7 };

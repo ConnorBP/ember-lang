@@ -58,6 +58,6 @@ export async function games() {
   const add = async (game) => { const wasm = await made(game.source, game.name); out.push({ ...game, wasm, compiled: await WebAssembly.compile(wasm) }); };
   await add(sampleGame(readSample(d.sample), d.sampleSource));
   for (const [name, file] of [['game200', 'tests/native/game200.ember'], ['simple200', 'tests/native/simple200.ember']]) await add({ name, source: text(file), seed: 5, records: wild(1500) });
-  for (const g of readSteps(d.steps)) await add({ name: g.name, source: plain(g.name, d.stepGames[g.name]), seed: g.seed, records: stepsOfLog(g.log) });
+  for (const g of readSteps(d.steps).filter((x) => PLAIN[x.name])) await add({ name: g.name, source: plain(g.name, d.stepGames[g.name]), seed: g.seed, records: stepsOfLog(g.log) });
   return [...out, ...await rooms()];
 }

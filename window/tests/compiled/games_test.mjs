@@ -145,7 +145,9 @@ export async function randomTests(s) {
   };
   s.eq([group.length, turns(engine, group)], [8, []], 'eight of them in one engine, a step of each in turns');
   const f = await faultyCompiler(), own = []; for (const g of group) own.push({ ...g, compiled: await f.made(g.source) });
-  s.eq(turns(f.engine, own), [], 'the same with the switches for faults, all off'); f.fault('game_stays'); let mixed; try { mixed = turns(f.engine, own); } catch (e) { mixed = [String(e.message)]; } s.control(mixed, 'the globals are not exchanged when another run is called'); f.fault(null);
+  s.eq(turns(f.engine, own), [], 'the same with the switches for faults, all off'); 
+  // (a game that finds another's globals follows addresses that are not its own and may write anywhere: that engine is used for nothing else afterwards)
+  const b = await faultyCompiler(); b.fault('game_stays'); let mixed; try { mixed = turns(b.engine, own); } catch (e) { mixed = [String(e.message)]; } s.control(mixed, 'the globals are not exchanged when another run is called');
   let seen = 0; for (const g of group) if (playBoth([f.engine, f.engine], { ...g, compiled: await f.made(g.source, 'texts_unseen') }, { pictures: 0 }).problem) seen++;
   s.control(seen >= 4 ? [seen] : [], `random games made by a compiler that does not see texts in structures (${seen} of 8 differ)`);
 

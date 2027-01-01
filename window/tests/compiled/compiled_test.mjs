@@ -164,7 +164,7 @@ export async function turnTests(s) {
 
   const f = await faulty(), own = []; for (const x of mixed.filter((x) => x.compiled !== undefined).slice(0, 4)) own.push({ ...x, compiled: mod(await f.made(x.source)) });
   s.eq(inTurns(f.engine, own), [], 'the engine with the switches for faults, all off: the same');
-  for (const [name, what] of [['game_stays', 'a run that finds the globals of the run before it'], ['game_no_texts', 'a game whose texts are not there']]) { f.fault(name); const bad = []; try { bad.push(...inTurns(f.engine, own)); } catch (e) { bad.push(String(e.message)); } s.control(name === 'game_no_texts' ? bad.concat(await noTexts(f)) : bad, what); f.fault(null); }
+  for (const [name, what] of [['game_stays', 'a run that finds the globals of the run before it'], ['game_no_texts', 'a game whose texts are not there']]) { const x = await faulty(), bad = []; x.fault(name); try { bad.push(...inTurns(x.engine, own)); } catch (e) { bad.push(String(e.message)); } s.control(name === 'game_no_texts' ? bad.concat(await noTexts(x)) : bad, what); }       // (an engine for each: a run that finds another's globals may write anywhere)
 }
 async function noTexts(f) {
   const source = '@on_step fn t() { trace("hello"); }', other = '@on_step fn t() { trace("other"); }', r = f.engine.start({ source: other, seed: 1, compiled: mod(await f.made(other)) }); r.step();

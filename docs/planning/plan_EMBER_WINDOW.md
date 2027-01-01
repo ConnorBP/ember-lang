@@ -612,7 +612,7 @@ Least `limits.logBytes` is 100 now (the head), before 96. The interface version 
 | What | Where | Control |
 |---|---|---|
 | the same numbers in every phase, none to 4096; the trap outside | `test_params.cpp`, `params_test.mjs` (wasm) | `param_anywhere` |
-| log, hash and picture against the second implementation, natively, Node, workerd, Chromium: 4 lists, 17 bad logs | `vectors.*`, `proof.mjs`, `test_vectors.cpp` | a changed byte |
+| log, hash and picture against the second implementation, natively, Node, workerd, Chromium: 4 lists, 17 bad logs; a room of `rooms.ember` compared after every step there (`steps.txt`) | `vectors.*`, `proof.mjs`, `test_vectors.cpp` | a changed byte |
 | every kind of difference, each bit of each number | `test_params.cpp`, `log_test.mjs` | `params_unseen` |
 | damaged heads, counts and numbers: 6,000 natively (also under the sanitizers), 100,000 of the 200,000 through the module, each against the second reader | `test_params.cpp`, `log_test.mjs` | a reader without a rule |
 | 23 wrong lists in words; the list changed, moved away, read once | `params_test.mjs` (wasm) | |

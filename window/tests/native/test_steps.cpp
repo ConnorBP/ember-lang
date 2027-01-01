@@ -1,15 +1,22 @@
-// test_steps.cpp - the two games of tests/games, compared with tests/steps.txt after every step (state hash, work, status). The same file is played in Node, workerd
+// test_steps.cpp - the two games of tests/games and a room of sample/rooms.ember with its params, compared with tests/steps.txt after every step (state hash, work, status). The same file is played in Node, workerd
 // and Chromium (tests/wasm/proof.mjs): the native core, another compiler and another processor's floats, must say the same. Here also under the sanitizers.
 #include "test_util.hpp"
+
+#include <cstring>
 
 using namespace ewt;
 
 namespace {
-struct Steps { std::string source, chain, hash; uint32_t seed = 0, steps = 0; std::vector<uint8_t> log; };
+struct Steps { std::string source, chain, hash; uint32_t seed = 0, steps = 0; std::vector<uint8_t> log; std::vector<int64_t> params; };
 
-// the log's records, read by its rules (header, "the log, version 2"); the logs of steps.txt are good ones, without params
+std::vector<int64_t> params_of(const std::vector<uint8_t>& log) {
+    std::vector<int64_t> out(size_t(log[EW_L_PARAMS]) | size_t(log[EW_L_PARAMS + 1]) << 8);
+    for (size_t i = 0; i < out.size(); ++i) std::memcpy(&out[i], log.data() + kLogHead + 8 * i, 8);
+    return out;
+}
+// the log's records, read by its rules (header, "the log, version 2"); the logs of steps.txt are good ones
 std::vector<EwInput> records_of(const std::vector<uint8_t>& log) {
-    std::vector<EwInput> out; EwInput c = blank(); size_t at = kLogHead;
+    std::vector<EwInput> out; EwInput c = blank(); size_t at = kLogHead + 8 * params_of(log).size();
     auto num = [&] { uint64_t v = 0; for (int s = 0;; s += 7) { const uint8_t b = log[at++]; v |= uint64_t(b & 127) << s; if (b < 128) return v; } };
     auto diff = [&] { const uint64_t v = num(); return (v & 1) ? -int((v + 1) / 2) : int(v / 2); };
     while (at < log.size()) {
@@ -32,8 +39,8 @@ std::string chain_of(const Steps& s, const std::vector<EwInput>& in, bool loud) 
         const std::string l = std::to_string(ew_steps(g.run)) + " " + h(g.hash()) + " " + std::to_string(ew_units_run(g.run)) + " " + std::to_string(g.status()) + "\n";
         for (char c : l) chain = (chain ^ uint8_t(c)) * kHashFactor;
     };
-    Game other, g(s.source, s.seed, loud ? EW_SOUND : 0);
-    if (loud) other.start(s.source, s.seed ^ 5, EW_SOUND);
+    Game other, g(s.source, s.seed, loud ? EW_SOUND : 0, nullptr, s.params);
+    if (loud) other.start(s.source, s.seed ^ 5, EW_SOUND, nullptr, s.params);
     note(g);
     for (size_t i = 0; i < in.size() && g.status() == EW_RUNNING; ++i) {
         if (loud) { other.step(&in[(i * 3) % in.size()]); if (i % 3 == 0) ew_draw(other.run, int32_t(i & 255), 900, 700); }
@@ -52,20 +59,21 @@ EW_TEST(every_step_as_in_the_other_places) {
         const std::vector<std::string> p = split(l, '\t');
         if (l.empty() || l[0] == '#' || p.size() != 6) continue;
         ++games;
-        Steps s; s.source = read_file(g_window_dir + "/tests/games/" + p[0] + ".ember"); s.seed = uint32_t(std::stoul(p[1])); s.steps = uint32_t(std::stoul(p[2])); s.chain = p[3]; s.hash = p[4]; s.log = from_hex(p[5]);
+        Steps s; s.source = read_file(g_window_dir + (p[0] == "rooms" ? "/sample/" : "/tests/games/") + p[0] + ".ember"); s.seed = uint32_t(std::stoul(p[1])); s.steps = uint32_t(std::stoul(p[2])); s.chain = p[3]; s.hash = p[4]; s.log = from_hex(p[5]); s.params = params_of(s.log);
         std::vector<EwInput> in = records_of(s.log);
         CHECK_EQ(in.size(), size_t(s.steps));
         CHECK_EQ(chain_of(s, in, false), s.chain);
         CHECK_EQ(chain_of(s, in, true), s.chain);                  // drawn, heard, beside another run of the same game
-        EwRun* r = ew_replay(reinterpret_cast<const uint8_t*>(s.source.data()), uint32_t(s.source.size()), s.seed, nullptr, s.log.data(), uint32_t(s.log.size()), EW_ANY_ENGINE);
+        EwRun* r = ew_replay(reinterpret_cast<const uint8_t*>(s.source.data()), uint32_t(s.source.size()), s.seed, nullptr, s.log.data(), uint32_t(s.log.size()), EW_ANY_ENGINE, s.params.data(), uint32_t(s.params.size()));
         CHECK_EQ(ew_reason(r), (int)EW_OK); CHECK_EQ(h(ew_state_hash(r)), s.hash);
         ew_destroy(r);
+        if (p[0] == "rooms") continue;                            // (its state has no step() in it)
         // the control: a value that a run leaves in a static variable (step() is one too high in every run after the first)
         ew_test_fault("static_leak", true);
         { Game warm("@on_step fn s() { result(0, step()); }"); warm.step(); }
-        Game bad(s.source, s.seed); bad.step(&in[0]); ew_test_fault_clear();
-        Game good(s.source, s.seed); good.step(&in[0]);
+        Game bad(s.source, s.seed, 0, nullptr, s.params); bad.step(&in[0]); ew_test_fault_clear();
+        Game good(s.source, s.seed, 0, nullptr, s.params); good.step(&in[0]);
         CHECK(bad.hash() != good.hash());
     }
-    CHECK_EQ(games, 2);
+    CHECK_EQ(games, 3);
 }
