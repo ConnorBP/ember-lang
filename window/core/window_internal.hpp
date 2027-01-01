@@ -144,6 +144,7 @@ struct ListMemory : ember::ListBlockAllocator {
     bool ran_out = false;
     void* alloc(size_t bytes) override;
     void release(void* p, size_t bytes) override;
+    void none_left() override;
 };
 
 // A game as it was read from its source: everything that is the same for every run of it. Runs hold it together and never change it (it is const for them): what a run

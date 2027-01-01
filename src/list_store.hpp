@@ -40,6 +40,9 @@ struct ListBlockAllocator {
     virtual ~ListBlockAllocator() = default;
     virtual void* alloc(size_t bytes) = 0;
     virtual void release(void* p, size_t bytes) = 0;
+    // The store found no memory for something of its own (the note about an old block, a text that has to go aside): as if alloc had said so. A host
+    // that tells "the machine has no memory" from "the program asked for too much" has to know.
+    virtual void none_left() {}
 };
 ListBlockAllocator& list_default_allocator();
 ListBlockAllocator& list_guard_allocator();   // POSIX only: guard pages (tests); falls back to the default elsewhere

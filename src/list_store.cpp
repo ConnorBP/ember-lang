@@ -346,6 +346,7 @@ struct ListStore::Impl {
     bool note_room(Place& pl, size_t n) {
         try { pl.old.reserve(pl.old.size() + n); return true; }
         catch (const std::bad_alloc&) {
+            alloc->none_left();
             raise_pending_trap(ctx(), TrapReason::OutOfMemory, "no memory left for a list or a map");
             return false;
         }
@@ -703,6 +704,7 @@ struct ListStore::Impl {
             const uintptr_t t0 = uintptr_t(text), s0 = uintptr_t(pl.bspare);
             if (t0 + uint64_t(n) > s0 && t0 < s0 + pl.bcap) {
                 moved_aside.reset(new (std::nothrow) uint8_t[size_t(n)]);
+                if (!moved_aside) alloc->none_left();
                 if (!moved_aside)
                     return refuse(&pl, TrapReason::OutOfMemory, "the map '" + pl.p.name + "' cannot hold " + std::to_string(n) + " bytes of text");
                 std::memcpy(moved_aside.get(), text, size_t(n));

@@ -37,6 +37,8 @@ static int fails = 0;
 struct Counting : ListBlockAllocator {
     std::set<void*> live;
     void* alloc(size_t n) override { const bool none = g_none; g_none = false; void* p = std::calloc(1, n ? n : 1); live.insert(p); g_none = none; return p; }
+    int told = 0;      // how often the store said that it found no memory itself (Ember Window calls a run false otherwise, when only the engine was full)
+    void none_left() override { ++told; }
     void release(void* p, size_t) override { if (!p) return; const bool none = g_none; g_none = false; live.erase(p); g_none = none; std::free(p); }
 };
 
@@ -81,6 +83,7 @@ static void lists() {
                 g_none = false;
                 if (r < 0) {
                     ++refused;
+                    CHECK(A.told == refused);
                     CHECK(ctx.pending_trap == TrapReason::OutOfMemory);
                     CHECK(A.live.size() == blocks);          // no block was taken that nobody knows
                     clear_pending_trap(&ctx);

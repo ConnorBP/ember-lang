@@ -73,6 +73,7 @@ void* ListMemory::alloc(size_t bytes) {
     return p;
 }
 void ListMemory::release(void* p, size_t) { std::free(p); }
+void ListMemory::none_left() { if (!faults().no_memory_note) ran_out = true; }
 
 void Diag::add(const char* kind, uint32_t line, uint32_t col, const std::string& msg) {
     if (std::strcmp(kind, "warn") != 0 && std::strcmp(kind, "trap") != 0 && std::strcmp(kind, "draw") != 0) failed = true;
