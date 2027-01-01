@@ -29,7 +29,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -349,13 +351,23 @@ inline bool struct_arg_bc(const ThinInstr& in) {
     return false;
 }
 
+// A function to call, without a copy of the caller for every one that is passed (these walkers are long and have many callers: as templates they
+// made the web module nearly 40 KB larger). It lives only as long as the call it is passed to.
+template <class S> struct FnRef;
+template <class R, class... A> struct FnRef<R(A...)> {
+    template <class F, class = std::enable_if_t<!std::is_same_v<std::decay_t<F>, FnRef>>>
+    FnRef(F&& f) : at(const_cast<void*>(static_cast<const void*>(std::addressof(f)))), run([](void* p, A... a) -> R { return (*static_cast<std::remove_reference_t<F>*>(p))(a...); }) {}
+    R operator()(A... a) const { return run(at, a...); }
+    void* at;
+    R (*run)(void*, A...);
+};
+
 // What a register holds: a whole number (or one word of a pair), a float, or nothing that an instruction may read.
 enum VKind : uint8_t { VK_NONE = 0, VK_INT, VK_FLT, VK_ODD };
 
 // Calls f(register, kind, home, type) for everything the canonical handler of `in` writes into the register table: home = the frame slot where it
 // puts the value (0 = the table itself). Returns false when that cannot be told from the instruction alone.
-template <class F>
-inline bool thin_defs(const ThinInstr& in, const ThinFunction& thf, bool gc, F&& f) {
+inline bool thin_defs(const ThinInstr& in, const ThinFunction& thf, bool gc, FnRef<void(VReg, uint8_t, int32_t, const Type*)> f) {
     const VReg d = in.dst;
     const int32_t off = in.meta.frame_off;
     const Type* ty = in.meta.type;
@@ -426,8 +438,7 @@ inline bool thin_defs(const ThinInstr& in, const ThinFunction& thf, bool gc, F&&
 
 // Calls f(register, as_pair, kind it is read as) for every register the canonical handler of `in` may read. `type_of(register)` is the type it has
 // there.
-template <class T, class F>
-inline void thin_uses(const ThinInstr& in, T&& type_of, F&& f) {
+inline void thin_uses(const ThinInstr& in, FnRef<const Type*(VReg)> type_of, FnRef<void(VReg, bool, uint8_t)> f) {
     auto one = [&](VReg v, bool pair = false, uint8_t as = VK_INT) { if (v != 0) f(v, pair, as); };
     auto value = [&](VReg v, const Type* t) { one(v, is_pair_bc(t), is_float_bc(t) ? VK_FLT : VK_INT); };
     const Type* ty = in.meta.type;
