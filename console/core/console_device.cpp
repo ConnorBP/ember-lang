@@ -1970,7 +1970,11 @@ int64_t n_vox_relight() {
 }
 int64_t n_blob_save(uint8_t* p, int64_t len, int64_t arg) {
     Work wk;
-    return blob::save(p, len, arg, &wk.extra);
+    const int64_t no = blob::save(p, len, arg, &wk.extra);
+    if (no == 0)
+        for (int s = blob::take_kept(); s >= 0; s = blob::take_kept())
+            device_log_text("blob_save: slot " + std::to_string(s) + " holds a save that the game has not loaded since it started, so closing the game does not write over it (a new game that takes its place saves once when it begins)");
+    return no;
 }
 int64_t n_blob_load(uint8_t* p, int64_t len, int64_t slot) {
     Work wk;

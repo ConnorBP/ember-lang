@@ -226,6 +226,7 @@ EC_API int ec_blob_counter(int slot);
 EC_API void ec_blob_taken(int slot);
 EC_API void ec_blob_done(int slot, int counter, int ok);
 EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
+EC_API int ec_blob_asks(void);              // 1 when a game that is being closed may be asked to save (ec_set_leaving, then ticks): it has saved in this run, blob_load has given it bytes, or nothing is stored for it
 // The regions of an endless block world (console_vox_region.hpp): the host calls ec_reg_attach(1) after loading a cart, then after each tick takes the core's requests with
 // ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase, 4 list the worlds; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
 // ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused: damaged, 4 another window writes this world, 5 no store in this browser),

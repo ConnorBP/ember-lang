@@ -6,6 +6,10 @@
 // minus the length if dst is too small), blob_info(slot, 0 state | 1 length | 2 the number of the stored save).
 // States: 0 none, 1 writing, 2 stored, 3 failed, 4 damaged (both copies bad: the host will not overwrite them).
 // The host: provide() bytes at cart start, take what is pending after each tick, done() when a write is safe or failed.
+//
+// A game that is being closed (leaving) is asked to save, so what it holds at that moment goes over what is stored. Two rules keep a stored save from a game that never looked at it
+// (one that is closed in its menu): the host asks only when asks() says so, and a blob_save made while leaving() is 1 into a slot whose stored save the run has neither loaded
+// (blob_load gave its bytes) nor replaced before is refused (0), slot by slot: a game may have loaded its settings and not its world.
 #pragma once
 #include <cstdint>
 
@@ -33,6 +37,8 @@ int counter(int slot);
 void taken(int slot);                                    // the host has the bytes (copied or being written)
 void done(int slot, int counter, bool ok);
 bool used();                                             // the cart has called blob_save in this run
+bool asks();                                             // the cart may be asked to save when it is closed: it has saved in this run, or blob_load has given it bytes, or no slot holds a stored save
+int take_kept();                                         // a slot whose stored save was kept from a blob_save at leaving, each once (the log says so), or -1
 // device facts for the cart
 void set_leaving(bool on);
 bool leaving();

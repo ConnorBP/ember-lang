@@ -5,8 +5,9 @@
 //   24..31 zero, then the data. All little endian.
 //
 // A write goes to the copy with the lower counter (a missing or bad copy counts as lowest), through a temporary file, fsync and
-// rename, so the newest copy is never touched and a torn write costs at most the last save. Reading takes the newest copy that
-// checks out. If copies exist and none checks out the slot is DAMAGED: it is reported as state 4 and every write to it is refused
+// rename, so the newest copy is never touched and a torn write costs at most the last save. (While the game is being closed it may save
+// several times: those saves follow one another in one copy, blob_write's leave_from, and the copy from before stays.) Reading takes the
+// newest copy that checks out. If copies exist and none checks out the slot is DAMAGED: it is reported as state 4 and every write to it is refused
 // (only a save of length 0, the cart's own delete, is let through) so a damaged world is never overwritten. Writes happen on a
 // thread of their own; the main thread copies bytes out of the core at poll() and reports done() when the thread has finished.
 #pragma once
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -94,25 +96,29 @@ inline BlobRead blob_read_best(const fs::path& base, int slot) {
     return r;
 }
 
+using BlobWriter = std::function<bool(const fs::path&, const uint8_t*, size_t)>;   // tests only: stands in for atomic_write_file
 // Writes the bytes as save `counter` over the older copy. False if they could not be stored.
-inline bool blob_write(const fs::path& base, int slot, uint32_t counter, const std::vector<uint8_t>& data, bool* damaged) {
+// leave_from: the first number of the saves made while the game is being closed (0: this is no such save). When the newest copy is one of those already, this save takes its place:
+// a game that is closed saves in each of its last ticks, and the copy from before the closing stays whole.
+inline bool blob_write(const fs::path& base, int slot, uint32_t counter, const std::vector<uint8_t>& data, bool* damaged, uint32_t leave_from = 0, const BlobWriter& writer = nullptr) {
+    auto put = [&](char copy, const std::vector<uint8_t>& f) { const fs::path p = blob_path(base, slot, copy); return writer ? writer(p, f.data(), f.size()) : atomic_write_file(p, f.data(), f.size()); };
     const BlobRead cur = blob_read_best(base, slot);
     if (cur.state == 4 && !data.empty()) { if (damaged) *damaged = true; return false; }   // never overwrite a damaged world
     // the older copy: a bad one first, else the lower counter, ties go to b
     char target = 'a';
     if (!cur.ok_a) target = 'a';
     else if (!cur.ok_b) target = 'b';
-    else target = cur.ctr_a < cur.ctr_b ? 'a' : 'b';
+    else target = (cur.ctr_a < cur.ctr_b) != (leave_from > 0 && cur.counter >= leave_from && cur.counter < counter) ? 'a' : 'b';
     if (cur.state == 4) {   // an explicit delete of a damaged slot: both copies are replaced by empty ones
         std::vector<uint8_t> e;
         blob_encode(slot, counter, nullptr, 0, e);
-        return atomic_write_file(blob_path(base, slot, 'a'), e.data(), e.size()) && atomic_write_file(blob_path(base, slot, 'b'), e.data(), e.size());
+        return put('a', e) && put('b', e);
     }
     std::vector<uint8_t> file;
     blob_encode(slot, counter, data.data(), data.size(), file);
-    if (!atomic_write_file(blob_path(base, slot, target), file.data(), file.size())) return false;
+    if (!put(target, file)) return false;
     // the counting started again below the stored copy: that copy would still load first, so it is replaced as well
-    if (cur.state == 2 && counter <= cur.counter) return atomic_write_file(blob_path(base, slot, target == 'a' ? 'b' : 'a'), file.data(), file.size());
+    if (cur.state == 2 && counter <= cur.counter) return put(target == 'a' ? 'b' : 'a', file);
     return true;
 }
 
@@ -161,6 +167,7 @@ public:
             Job j;
             j.slot = s;
             j.counter = uint32_t(ec_blob_counter(s));
+            j.leave_from = j.counter >= leave_from_[s] ? leave_from_[s] : 0;
             const uint8_t* d = ec_blob_data(s);
             const int n = ec_blob_len(s);
             if (d && n >= 0) j.data.assign(d, d + n);
@@ -225,18 +232,20 @@ public:
     // saves, and says so), then waits for the thread. `tick` runs one cart tick.
     // A cart that knows blob_save is asked also when it has not saved yet in this run, once it has run for a second (kLeaveAskTicks): the
     // blocks of an endless world are written below, and its satchel and place have to go with them (Cairnlight left within half a minute
-    // kept the blocks and not the satchel). Not before that second: a game that has not loaded its own save yet would save an empty one over it.
+    // kept the blocks and not the satchel). Not when a save is stored for it and it has loaded none (ec_blob_asks): a game that is closed in its
+    // menu has nothing in its hands, and would save that over the stored one.
     static constexpr int kLeaveAskTicks = 60;
     bool asks_on_leave() {
         if (ec_blob_used()) return true;
         std::lock_guard<std::mutex> lk(m_);
-        return knows_saves_ && !base_.empty() && ec_stat(0) >= kLeaveAskTicks;
+        return knows_saves_ && !base_.empty() && ec_stat(0) >= kLeaveAskTicks && ec_blob_asks();
     }
     template <class Tick>
     void leave(Tick tick) {
         const bool asks = asks_on_leave();   // (before the ticks of leaving count)
         regions.flush();   // the changes of an endless block world, whatever the cart did with blobs
         if (!asks) return;
+        for (int s = 0; s < kBlobSlots; ++s) leave_from_[s] = uint32_t(ec_blob_counter(s)) + 1;   // every save of a slot from here on is one of this closing
         ec_set_leaving(1);
         for (int i = 0; i < 30; ++i) {
             tick();
@@ -252,10 +261,12 @@ public:
         wait_idle(8000);
         drain_done();
         ec_set_leaving(0);
+        for (uint32_t& f : leave_from_) f = 0;
     }
+    BlobWriter writer;   // tests only
 
 private:
-    struct Job { int slot = 0; uint32_t counter = 0; std::vector<uint8_t> data; fs::path base; };
+    struct Job { int slot = 0; uint32_t counter = 0, leave_from = 0; std::vector<uint8_t> data; fs::path base; };
     struct Done { int slot; uint32_t counter; bool ok; };
 
     void ensure_thread() {   // m_ held
@@ -289,7 +300,7 @@ private:
                 }
             }
             bool damaged = false;
-            const bool ok = !j.base.empty() && blob_write(j.base, j.slot, j.counter, j.data, &damaged);
+            const bool ok = !j.base.empty() && blob_write(j.base, j.slot, j.counter, j.data, &damaged, j.leave_from, writer);
             {
                 std::lock_guard<std::mutex> lk(m_);
                 done_.push_back(Done{j.slot, j.counter, ok});
@@ -318,6 +329,7 @@ private:
     fs::path base_;
     bool damaged_[kBlobSlots] = {};
     bool knows_saves_ = false;
+    uint32_t leave_from_[kBlobSlots] = {};   // while leave() runs: the number of the first save of this closing, for each slot
 };
 
 inline BlobHost& blob_host() {

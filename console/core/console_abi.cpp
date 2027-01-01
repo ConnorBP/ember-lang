@@ -98,6 +98,7 @@ EC_API int ec_blob_counter(int slot) { return ember::console::blob::counter(slot
 EC_API void ec_blob_taken(int slot) { ember::console::blob::taken(slot); }
 EC_API void ec_blob_done(int slot, int counter, int ok) { ember::console::blob::done(slot, counter, ok != 0); }
 EC_API int ec_blob_used(void) { return ember::console::blob::used() ? 1 : 0; }
+EC_API int ec_blob_asks(void) { return ember::console::blob::asks() ? 1 : 0; }
 EC_API void ec_set_leaving(int on) { ember::console::blob::set_leaving(on != 0); }
 EC_API void ec_set_pad_caps(int bits) { ember::console::blob::set_pad_caps(bits); }
 // ---- the regions of an endless block world (console_vox_region.hpp): a world is a 64 bit number, handed over as two halves

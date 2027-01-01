@@ -19,11 +19,13 @@ struct Slot {
     std::vector<uint8_t> old;
     int old_len = 0, old_counter = 0;
     bool old_on = false, give_old = false;   // `old` holds a save; the one pending() has just offered is that one
+    bool unread = false;   // the host handed over a save (or a damaged one) that this run has neither loaded nor replaced
 };
 Slot g_s[kSlots];
 uint64_t (*g_moment_ask)() = nullptr;
 uint64_t (*g_moment_done)() = nullptr;
-bool g_used = false, g_leaving = false;
+bool g_used = false, g_got = false, g_leaving = false;
+unsigned g_kept = 0;   // the slots whose save was kept from a blob_save at leaving (take_kept)
 int64_t g_caps = 0;
 
 bool safe_now(uint64_t need) { return need == 0 || !g_moment_done || g_moment_done() >= need; }
@@ -35,9 +37,10 @@ void set_moment_hooks(uint64_t (*ask)(), uint64_t (*done)()) { g_moment_ask = as
 
 void reset() {
     for (Slot& s : g_s) {
-        s.len = 0; s.state = 0; s.stored_counter = 0; s.last_counter = 0; forget(s);
+        s.len = 0; s.state = 0; s.stored_counter = 0; s.last_counter = 0; s.unread = false; forget(s);
     }
-    g_used = false;
+    g_used = g_got = false;
+    g_kept = 0;
     g_leaving = false;
 }
 
@@ -46,6 +49,9 @@ int64_t save(const uint8_t* data, int64_t data_len, int64_t arg, int64_t* units)
     const int64_t slot = arg & 15, len = arg >> 4;
     if (slot >= kSlots || arg < 0 || len < 0 || len > kMaxBytes || len > data_len || (len > 0 && !data)) return 0;
     Slot& s = g_s[slot];
+    // The game is being closed and this slot holds a save that the run has not loaded: what the game has in its hands now (in its menu: nothing) is not that save's next state.
+    if (g_leaving && s.unread) { g_kept |= 1u << slot; return 0; }
+    if (s.state != 4 || len == 0) s.unread = false;   // (a damaged save is replaced by nothing but a save of length 0)
     const uint64_t need = g_moment_ask ? g_moment_ask() : 0;   // (the changed regions of an endless world are written now; the bytes go to the host when they are safe)
     if (need == 0) s.old_on = false;
     else if (s.pending && need > s.need && (!s.old_on || safe_now(s.need))) {
@@ -68,11 +74,13 @@ int64_t save(const uint8_t* data, int64_t data_len, int64_t arg, int64_t* units)
 int64_t load(uint8_t* dst, int64_t dst_len, int64_t slot, int64_t* units) {
     *units = 1;
     if (slot < 0 || slot >= kSlots) return 0;
-    const Slot& s = g_s[slot];
+    Slot& s = g_s[slot];
     if (s.state != 2 && s.state != 1) return 0;
     if (s.len <= 0 || s.bytes.empty()) return 0;
     if (s.len > dst_len || !dst) return -int64_t(s.len);
     std::memcpy(dst, s.bytes.data(), size_t(s.len));
+    s.unread = false;
+    g_got = true;
     *units += s.len >> 3;
     return s.len;
 }
@@ -101,6 +109,7 @@ void provide(int slot, int len, int state, int counter) {
     s.len = (len < 0 || len > kMaxBytes) ? 0 : len;
     s.state = (state == 2 && s.len > 0) ? 2 : (state == 4 ? 4 : 0);
     s.stored_counter = s.last_counter = counter < 0 ? 0 : counter;
+    s.unread = s.state != 0;
     forget(s);
 }
 
@@ -136,6 +145,15 @@ void done(int slot, int counter, bool ok) {
 }
 
 bool used() { return g_used; }
+bool asks() {
+    if (g_used || g_got) return true;
+    for (const Slot& s : g_s) if (s.state == 2) return false;
+    return true;
+}
+int take_kept() {
+    for (int s = 0; s < kSlots; ++s) if (g_kept & (1u << s)) { g_kept &= ~(1u << s); return s; }
+    return -1;
+}
 void set_leaving(bool on) { g_leaving = on; }
 bool leaving() { return g_leaving; }
 void set_pad_caps(int64_t bits) { g_caps = bits; }
