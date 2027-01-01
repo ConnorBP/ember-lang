@@ -4217,3 +4217,17 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## The Language: Texts in Order, and Traps Taken Away (2027-01-01)
+
+- **What is new:** two texts can be put in order (`if (name < best)`), a case may be the name of a constant (`case HALL:`), and a game with `defer` runs as WebAssembly on the web when nothing in it throws. Whoever writes `if (x = 5)`, `int x = 5;` or `push(rows[f()].xs, v)` is told what to write instead.
+- **Wrong answers that are gone:** `<` between two texts compared where they lie; so did `==` between two views of numbers and between two lambdas. `"hi" == t` was false for every `t` in `ember run`, because a literal on the left was first taken for a `string` and stayed one for the code. `rooms[0].items[f()] = v` was lost when `f` made the list `rooms` longer. `static_assert` added signed numbers up in 64 bits.
+- **Nobody waits for the compiler:** a source of 2,000 wrong names took 10 s and takes 0.6, a name of 400,000 letters more than 100 s and now 0.9, a switch of 40,000 cases 35 s and now 0.5, a function of 50,000 variables 27 s and now 3 (all on a busy machine).
+- **How texts are compared:** by one function of the lists' store, `__ember_text_cmp`, and a comparison of its answer with 0. Every back end could call such a function already, so none of them had to learn anything, and none can differ.
+- **How `defer` came to WebAssembly:** a block with `defer` that calls a function has a handler around it in case that function throws. In a program without a `throw` that can be reached there never is a first throw, so no handler is ever used. What is left is that 256 may be open at once; without recursion that is known beforehand, with it the module counts.
+- **Lesson about a guess that is taken twice:** the left side of an operator is looked at first without knowing what is wanted, and again when the right side is known. The second look has to take back everything the first one left. The new test for the order of texts found it on its first run on the interpreter: the JIT had been answering wrongly without a word.
+- **Lesson about an old block:** lists keep their old memory for good, so that a view never points at nothing. That makes a late write safe, and silent. Where code runs between finding an element and using it, the language has to say no; it now looks whether that code can make a list longer, so that harmless calls stay as they are.
+- **Lesson about memory in a destructor:** the list of nodes that wait to be freed lay in new memory. It hangs in the nodes themselves now, which have no other use for that place any more.
+- **Lesson about the second row of a fuzzer:** new kinds of programs went into a row of their own, asked for by name. The thousand programs of the first row are the same to the letter, so what they prove did not move.
+
+Open points: `TODO.md`, "The Language, a Round of Repairs".

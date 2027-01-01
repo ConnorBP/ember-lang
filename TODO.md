@@ -2121,3 +2121,28 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## The Language, a Round of Repairs (2027-01-01, `fix/lang-round-0101`)
+Details in `docs/ROADMAP.md`, "The Language: Texts in Order, and Traps Taken Away". Every repair has a script in `tests/lang` or a test beside it that fails with the compiler of before.
+- [x] `<`, `<=`, `>`, `>=` between two texts compared the places where they lie. They go by the letters now, as in a dictionary of bytes, for `u8[]` and for `string` handles; the same on the interpreter, both JITs, the tree-walker and WebAssembly (`__ember_text_cmp`). Two other views and two lambdas, which also compared places (`a[0..1] == a[0..4]` was true), are refused with what to write instead. Ember Window had a refusal of its own; it is gone, the language's rule holds there too.
+- [x] The search for the nearest known name has a bound (`src/suggest.hpp`): 2,000 unknown calls 0.6 s instead of 10, a name of 400,000 letters 0.9 s instead of more than 100. The first hundreds of wrong names get their hint, then the messages come without one.
+- [x] A switch of 40,000 cases and a function of 50,000 variables cost the compiler seconds: 0.5 s instead of 35, and 3 s instead of 27 (a busy machine, old and new on the same one).
+- [x] WebAssembly: a program in which nothing can throw keeps its `defer` and `try`, also in blocks that call functions and in recursions (36 scripts of `tests/lang` more are compared); `resize()` of a bounded list of floats and `let x: f32;` without a start compile. What throws stays on the interpreter: WebAssembly has no way back into a function that was left.
+- [x] Taking a program's tree down asks for no memory (`ast_detail::DeadList`), and a list or map that has no memory for the note about its old block refuses to grow and loses nothing (`tests/no_memory_test.cpp`).
+- [x] Lost writes: `rooms[0].items[f()] = v`, where `f` makes `rooms` longer, wrote into the block the list had left. Refused when `f`, or anything it calls, can make a list longer; every other call in an index stays as it was.
+- [x] `static_assert` added signed numbers up in 64 bits; they wrap at their width now, as they do in the program.
+- [x] `"hi" == t` with a `u8[]` `t` was false for every `t` in `ember run` (the literal on the left stayed a `string` handle for the back ends; the interpreter stopped). And `let p: u8[] = c ? "x" : "y";` is taken there too, as the console always did.
+- [x] A cast to an enum inside a `constexpr` function is worked out when compiling.
+- [x] A case of a `switch` and a pattern of a `match` may be the name of a constant (`case HALL:`, `0..=LAST`).
+- [x] Messages: `if (x = 5)`, `int x = 5;`, `f32 speed;`, `var n = 5;`, `int main()`, `let` outside a function, `push(rows[f()].xs, v)`, a `match` whose only arm for a variant has a condition, a function named `__x` (one message, not two). No warning any more for `remove_swap(xs, i); break;`. `for (m, v in m)` works.
+- [x] Tests: the language suite at the levels 0, 1 and 2 on x64 and 0 and 2 on arm64, the conformance suite (648 of 866 scripts on all back ends, 598 of 852 before), the fuzzer's 1,000 fixed seeds and a second row of 500 with texts, `defer` and bounded lists, three new faults of the emitter that have to be seen.
+
+Open, in this order:
+- [ ] `pool[f()..]` reads the length before the call (safe; an element that `f` adds is not in the view).
+- [ ] `throw`, and lambdas, in WebAssembly: a different translation of calls, or the exceptions of WebAssembly; the owner's decision, as before.
+- [ ] Two function types for one thing (`GA-LANG-12`): the owner's decision.
+- [ ] `i32 / 0` and the other widths in a `@shader` on the processor stop the picture where the chip gives 0 (`as i64` avoids it, the guide says so).
+- [ ] Storing the index of `for (i, x in arr)` in a global is refused when `arr` holds views of a parameter: too strict, never wrong.
+- [ ] A bounded `resize` and `remove` take every whole-number type, the growable ones ask for `as i64` from `u8` and `u64`.
+- [ ] `bool as i64` and a shifted literal that takes the type of the shift count (`100 << n` with a `u16` n): by design, surprising; the messages say what to write.
+- [ ] Ember Window keeps `window/core/sema_guard.hpp` (it ends a compile after some 7,000 unknown names); the language's own bound would do.
