@@ -4122,9 +4122,9 @@ fn bundles_tick() {
 fn bundle_tick(b: i64) { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
 
     if ((g_play_t & 31) == 0 && (g_world != 3 || st_at(K_BUNDLE, g_bd_x[b], g_bd_y[b], g_bd_z[b]) == 0)) {
-        let v: i64 = vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]);
-        if (v > 0) { let c: i64 = g_world == 3 ? st_bcell(g_bd_x[b], g_bd_y[b], g_bd_z[b]) : bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); } }
-        else if (g_world == 3 && v == B_AIR && g_bd_y[b] > 1 && vox_get(g_bd_x[b], g_bd_y[b] - 1, g_bd_z[b]) == B_AIR && !st_cell_taken(g_bd_x[b], g_bd_y[b] - 1, g_bd_z[b])) { g_bd_y[b] -= 1; }
+        let mut c: i64 = NONE;
+        if (g_world == 3) { c = st_rise(g_bd_x[b], g_bd_y[b], g_bd_z[b]); } else if (vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]) != B_AIR) { c = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); }
+        if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; }
     }
     let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
     let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
@@ -17310,6 +17310,7 @@ fn st_ap_bundle(b: i64) -> bool {
         if ((thing_get(t, 4) & ST_M) == 0 && full) { let c: i64 = st_bcell(x, y, z); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; } return false; }
         turn = (thing_get(t, 7) & 4) ^ 4;
     }
+    if (full && n == 0 && vox_get(x, y, z) > 0 && !is_none(st_rise(x, y, z))) { return false; }
     for (let mut p: i64 = 0; p < 4 && full && ok; p += 1) {
         let at: i64 = b * 48 + p * 12;
         if (st_count(g_bd_n[at .. at + 12]) > 0) { ok = thing_put(K_BUNDLE, x, y, z, st_pack(g_bd_id[..], g_bd_n[..], at) | ST_M, st_pack(g_bd_id[..], g_bd_n[..], at + 4), st_pack(g_bd_id[..], g_bd_n[..], at + 8), p | turn) != 0; }
@@ -17346,17 +17347,31 @@ fn st_near_scan() {
         if (!st_cell_taken(st_px[i], st_py[i], st_pz[i])) { st_place(st_px[i], st_py[i], st_pz[i], 0, 0 - 1, 0); return; }
     }
 }
+
+fn st_rise(x: i64, y: i64, z: i64) -> i64 {
+    let v: i64 = vox_get(x, y, z);
+    if (v > 0) { return bundle_cell(x, y, z) == cell(x, y, z) ? NONE : st_bcell(x, y, z); }
+    return v == B_AIR && y > 1 && vox_get(x, y - 1, z) == B_AIR && !st_cell_taken(x, y - 1, z) ? cell(x, y - 1, z) : NONE;
+}
+
+fn st_bmove(x: i64, y: i64, z: i64, tx: i64, ty: i64, tz: i64) {
+    let n: i64 = thing_near(x, z, 0, K_BUNDLE); let mut ids: i64[8]; let mut m: i64 = 0; let mut ok: bool = true;
+    for (let mut i: i64 = 0; i < n && ok; i += 1) {
+        let t: i64 = thing_nth(i);
+        if (thing_get(t, 2) != y || m > 3) { continue; }
+        ids[m] = t; ids[m + 4] = thing_put(K_BUNDLE, tx, ty, tz, thing_get(t, 4), thing_get(t, 5), thing_get(t, 6), thing_get(t, 7)); ok = ids[m + 4] != 0; m += 1;
+    }
+    for (let mut i: i64 = 0; i < m; i += 1) { thing_del(ids[ok ? i : i + 4]); }
+    if (ok) { st_place(x, y, z, tx, ty, tz); }
+}
 fn st_bundles_tick() {
     if (st_nf || (g_play_t & 15) == 0) { st_near_scan(); }
     for (let mut j: i64 = 0; j < st_nn; j += 1) {
         let x: i64 = st_nx[j]; let y: i64 = st_ny[j]; let z: i64 = st_nz[j];
         if ((g_play_t & 31) == 0) {
-            let v: i64 = vox_get(x, y, z); let mut to: i64 = NONE;
-            if (v > 0) { to = st_bcell(x, y, z); } else if (v == B_AIR && y > 1 && vox_get(x, y - 1, z) == B_AIR && !st_cell_taken(x, y - 1, z)) { to = cell(x, y - 1, z); }
+            let to: i64 = st_rise(x, y, z);
             if (!is_none(to)) {
-                let n: i64 = thing_near(x, z, 0, K_BUNDLE); let tx: i64 = px_of(to); let ty: i64 = py_of(to); let tz: i64 = pz_of(to); let mut ok: bool = tx >> 4 == x >> 4 && tz >> 4 == z >> 4;
-                for (let mut i: i64 = 0; i < n && ok; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y) { thing_set(t, 1, tx); thing_set(t, 2, ty); thing_set(t, 3, tz); } }
-                if (ok) { st_place(x, y, z, tx, ty, tz); }
+                st_bmove(x, y, z, px_of(to), py_of(to), pz_of(to));
                 st_nf = true; return;
             }
         }
