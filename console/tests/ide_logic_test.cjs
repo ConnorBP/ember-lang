@@ -30,7 +30,7 @@ const ctx = vm.createContext({ window: {}, performance: performance, console: co
 const LOAD = ['ide_lex.js', 'ide_history.js', 'editor.js', 'ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_md.js', 'ide_docs_data.js', 'ide_docs_ui.js'];
 for (const f of LOAD) {
   const p = path.join(WEB, f);
-  try { vm.runInContext(require('./cart_text.cjs').readCartFile(p), ctx, { filename: f }); }
+  try { vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: f }); }
   catch (e) { console.log('FAIL loading ' + f + ': ' + (e && e.stack || e)); process.exit(1); }
 }
 const EP = ctx.window.EP;
