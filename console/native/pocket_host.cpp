@@ -3,6 +3,7 @@
 
 #include "load_timing.hpp"
 #include "pocket_host.hpp"
+#include "cart_lines.hpp"
 #include "cart_seed.hpp"
 
 #include "ember_console.hpp"
@@ -589,8 +590,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
                           !choice.reason.empty() ? choice.reason.c_str() : ec_backend_reason());
     }
     if (rc != 0) {
-        std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
-                     cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
+        std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%s\n", cart.id.c_str(), rc, diag_in_files(cart).c_str());
         // The core already holds this cart's save slots (and, after a failed @entry, its module), while the host still names the cart
         // before it: drop what would be written under that name. The caller loads another cart (the launcher) next.
         (void)ec_saves_dirty();
@@ -606,6 +606,11 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     return true;
 }
 
+std::string diag_in_files(const CartSource& cart) {
+    const char* dp = ec_diag_ptr();
+    return ember::pocket::lines::in_files(cart.src, std::string(dp ? dp : "", dp ? size_t(std::max(0, ec_diag_len())) : 0));
+}
+
 int hot_swap_cart(CartSource& cart, std::string& diag, bool cold) {
     diag.clear();
     std::string data;
@@ -617,7 +622,7 @@ int hot_swap_cart(CartSource& cart, std::string& diag, bool cold) {
     if (!buf) { diag = "load\t0\t0\tsource too large\n"; return -1; }
     if (!data.empty()) std::memcpy(buf, data.data(), data.size());
     const int rc = ec_load(int(data.size()), cold ? 1 : 0);   // not cold: the globals that kept their names and types keep their values
-    { const char* dp = ec_diag_ptr(); diag.assign(dp ? dp : "", dp ? size_t(std::max(0, ec_diag_len())) : 0); }
+    { const char* dp = ec_diag_ptr(); diag = ember::pocket::lines::in_files(data, std::string(dp ? dp : "", dp ? size_t(std::max(0, ec_diag_len())) : 0)); }
     if (rc != -1) { cart.src = std::move(data); ++cart.src_gen; }
     return rc;
 }
@@ -1171,8 +1176,7 @@ int run_headless(const Options& opt, CartSource& current, ember::linux_market::M
                     }
                 }
             }
-            std::fprintf(stderr, "error: trap at tick %d in cart '%s': %.*s\n",
-                         t, current.id.c_str(), ec_diag_len(), ec_diag_ptr());
+            std::fprintf(stderr, "error: trap at tick %d in cart '%s': %s\n", t, current.id.c_str(), diag_in_files(current).c_str());
             return 70;
         } else {
             jit_guard().tick_clean();   // only a tick that returned 0 counts toward the 300 clean ticks

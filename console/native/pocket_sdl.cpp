@@ -1524,16 +1524,16 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     // A cart would not start. The core already holds its saves (load_cart_into_core dropped what was waiting), so going on with
     // `current` would write them under the wrong name: start the launcher afresh instead, and end the program when that fails too.
-    auto back_to_launcher = [&](const std::string& failed) {
-        std::fprintf(stderr, "error: cart '%s' did not start; back to the launcher\n", failed.c_str());
-        const std::string why(ec_diag_ptr() ? ec_diag_ptr() : "", size_t(std::max(0, ec_diag_len())));   // the launcher's load clears it
+    auto back_to_launcher = [&](const CartSource& failed) {
+        std::fprintf(stderr, "error: cart '%s' did not start; back to the launcher\n", failed.id.c_str());
+        const std::string why = diag_in_files(failed);   // the launcher's load clears it
         CartSource boot;
         synth.clear_voices();
         if (resolve_bootloader_cart(opt.scripts_dir, market.install_dir(), boot, opt.quiet) && boot.is_bootloader &&
             load_cart_with_watchdog(boot, opt.saves_dir, opt.quiet, watchdog_armed, &market)) {
             current = std::move(boot);
             cart_loaded();
-            post_message(start_failed_message(failed, why.data(), int(why.size())), nullptr);   // the player is told, over the launcher
+            post_message(start_failed_message(failed.id, why.data(), int(why.size())), nullptr);   // the player is told, over the launcher
         } else {
             exit_code = 2;
             running = false;
@@ -1597,11 +1597,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             cart_loaded();
             last_start_tick = total_ticks;
         } else {
-            back_to_launcher(again.id);
+            back_to_launcher(again);
         }
     };
     auto show_stop = [&]() {
-        const TrapInfo ti = parse_trap(ec_diag_ptr(), ec_diag_len(), ec_stat(11));
+        const std::string why = diag_in_files(current);
+        const TrapInfo ti = parse_trap(why.data(), int(why.size()), ec_stat(11));
         if (current.id != quick_id) { quick_id = current.id; quick_stops = 0; }
         if (total_ticks - last_start_tick < 180) ++quick_stops; else quick_stops = 1;   // stopped within 3 seconds of starting: again and again
         StopOptions so;
@@ -2188,8 +2189,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                     }
                 }
                 if (trap_report_due(std::string(ec_diag_ptr() ? ec_diag_ptr() : "", size_t(std::max(0, ec_diag_len())))))
-                    std::fprintf(stderr, "trap in cart '%s': %.*s\n",
-                                 current.id.c_str(), ec_diag_len(), ec_diag_ptr());
+                    std::fprintf(stderr, "trap in cart '%s': %s\n", current.id.c_str(), diag_in_files(current).c_str());
                 if (opt.explicit_ticks && !messages_on) {
                     exit_code = 70;
                     running = false;
@@ -2210,7 +2210,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                         current = std::move(next_boot);
                         cart_loaded();
                     } else {
-                        back_to_launcher(next_boot.id);
+                        back_to_launcher(next_boot);
                     }
                 }
             }
@@ -2236,7 +2236,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                             current = std::move(next);
                             cart_loaded();
                         } else {
-                            back_to_launcher(next.id);
+                            back_to_launcher(next);
                         }
                     }
                 }
