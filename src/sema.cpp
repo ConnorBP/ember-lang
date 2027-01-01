@@ -10802,6 +10802,18 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         return ce_eval_expr(c ? *t->then_e : *t->else_e, out, ctx, err);
     }
     if (auto* c = ast_as<const CastExpr*>(&e)) {
+        if (c->to && c->to->prim == Prim::Void && !c->to->is_slice && !c->to->is_gc_ref && !c->to->is_lambda && c->to->array_len == 0) {
+            // `n as E` before the types are known (this runs first): E by its name. A number that is no value of E is not folded: the call stays one,
+            // and traps when it runs. (A u64 behind the enum: its large values have no place in `out`.)
+            const auto teit = typed_enum_backing.find(c->to->struct_name);
+            if (teit == typed_enum_backing.end() || teit->second == Prim::U64 || !prog) return false;
+            if (!ce_eval_expr(*c->operand, out, ctx, err)) return false;
+            for (const auto& en : prog->enums) {
+                if (en.name != c->to->struct_name) continue;
+                for (const auto& v : en.variants) if (v.resolved == out) return true;
+            }
+            return false;
+        }
         // int-to-int casts: evaluate the operand (i64 holds all integer widths)
         if (!c->to || !is_num_int(c->to)) return false;
         if (!ce_eval_expr(*c->operand, out, ctx, err)) return false;
