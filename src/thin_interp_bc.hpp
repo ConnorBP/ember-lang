@@ -719,6 +719,8 @@ struct Decoder {
                 thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t, const Type*) { seen[v] = stamp; });
             }
             term_uses(thf.blocks[b], [&](VReg v, bool pair, uint8_t as) { use_pair(v, pair, as, stamp); });
+            const ThinTerm& t = thf.blocks[b].term;
+            if (ok && t.kind == TermKind::Branch && t.cond != 0 && kind[t.cond] != VK_INT) return no("a branch on a float");
             bool in_range = true;
             successors(b, [&](uint32_t s) { in_range &= s < nb || (thf.blocks[b].term.kind == TermKind::None && s == nb); });
             catch_blocks(b, [&](uint32_t s) { in_range &= s < nb; });
@@ -1842,8 +1844,7 @@ struct Decoder {
             break;
         case TermKind::Branch:
             B.term.k = MTerm::Branch; B.term.t = T.term.target; B.term.f = T.term.false_target;
-            e.a = 0; e.op = OP_BNE; e.b = at(T.term.cond);
-            if (!is_int(T.term.cond)) { bc.tables = true; e.b = 0; }   // (not reached: reads_ok wants whole numbers here)
+            e.a = 0; e.op = OP_BNE; e.b = at(T.term.cond);   // (a whole number: reads_ok)
             break;
         case TermKind::Return: {
             const VReg r = T.term.ret;

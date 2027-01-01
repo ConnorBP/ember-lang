@@ -790,312 +790,115 @@ struct NativeCallResult {
 //   mismatch ((i64,i64)->i64 vs the callee's (i32,i64)->i64) -> trap. Native
 //   (64-bit pointers) is unaffected (void* == int64_t in size). See the
 //   pointer-first-arg path in call_native_typed.
-enum class NArgK { I, D, F, P };  // int64_t, double, float, raw pointer
+enum class NArgK : uint8_t { I, D, F, P };  // int64_t, double, float, raw pointer
+// One argument: its kind and its word (a double's bits, an f32's bits in the low half).
 struct NativeArgVal {
     NArgK kind = NArgK::I;
     int64_t i = 0;
-    double d = 0.0;
-    float fl = 0.0f;
 };
 
-static NativeArgVal classify_native_arg(const Type* ty, int64_t word) {
-    NativeArgVal v;
-    if (ty && ty->is_float()) {
-        if (ty->prim == Prim::F32) {
-            v.kind = NArgK::F;
-            uint32_t bits = uint32_t(word);
-            std::memcpy(&v.fl, &bits, 4);
-        } else {
-            v.kind = NArgK::D;
-            uint64_t bits = uint64_t(word);
-            std::memcpy(&v.d, &bits, 8);
-        }
-    } else if (ty && ty->is_slice) {
-        // The slice's first word is a raw C pointer (e.g. string_from_slice's
-        // `uint8_t* p`). Mark it P so the dispatch uses a pointer-typed call.
-        v.kind = NArgK::P;
-        v.i = word;
-    } else {
-        v.kind = NArgK::I;
-        v.i = word;
-    }
-    return v;
+static NArgK native_arg_kind(const Type* ty) {
+    if (ty && ty->is_float()) return ty->prim == Prim::F32 ? NArgK::F : NArgK::D;
+    // The slice's first word is a raw C pointer (e.g. string_from_slice's
+    // `uint8_t* p`). Mark it P so the dispatch uses a pointer-typed call.
+    return ty && ty->is_slice ? NArgK::P : NArgK::I;
 }
+static NativeArgVal classify_native_arg(const Type* ty, int64_t word) { return NativeArgVal{native_arg_kind(ty), word}; }
 
-// The shape query (interp_native_shape_typed) walks the same dispatcher with a null function pointer: every call site then
-// calls a function of exactly its own type that does nothing, so the query calls no native and never calls through a
-// pointer of another type (in WebAssembly such a call is a trap, and the console's own check runs there too).
-template <class R, class... A> static R native_probe_fn(A...) { return R(); }
-template <class F> struct NativeProbe;
-template <class R, class... A> struct NativeProbe<R (*)(A...)> {
-    using Fn = R (*)(A...);
-    static Fn get() { return &native_probe_fn<R, A...>; }
+// One thunk per (return, argument kinds): it takes the words as their own C types. Every mix of whole numbers (I), doubles (D) and floats (F) up
+// to four arguments, and up to eight whole numbers, with any return. (In WebAssembly a call through a pointer must match the callee's types
+// exactly, so a shape is either in this list, or in the one with pointers below, or not callable; natively native_call_generic takes what is left.)
+using NativeThunk = void (*)(void* fn, const int64_t* words, NativeCallResult& r);
+template <class T> static inline T native_word_as(int64_t w) {
+    if constexpr (std::is_same_v<T, double>) { double d; std::memcpy(&d, &w, 8); return d; }
+    else if constexpr (std::is_same_v<T, float>) { const uint32_t b = uint32_t(w); float f; std::memcpy(&f, &b, 4); return f; }
+    else return w;
+}
+template <class R, class... A> struct NativeThunkOf {
+    template <size_t... Ix> static inline void call(void* fn, const int64_t* w, NativeCallResult& r, std::index_sequence<Ix...>) {
+        (void)w;
+        const auto f = reinterpret_cast<R (*)(A...)>(fn);
+        if constexpr (std::is_void_v<R>) { f(native_word_as<A>(w[Ix])...); r.kind = NativeCallResult::K::None; }
+        else if constexpr (std::is_floating_point_v<R>) { r.kind = NativeCallResult::K::Float; r.f = double(f(native_word_as<A>(w[Ix])...)); }
+        else { r.kind = NativeCallResult::K::Int; r.i = f(native_word_as<A>(w[Ix])...); }
+    }
+    static void run(void* fn, const int64_t* w, NativeCallResult& r) { call(fn, w, r, std::index_sequence_for<A...>{}); }
 };
-#define NATIVE_FN(F) (fn_ptr ? (F)fn_ptr : NativeProbe<F>::get())
-
-// One thunk per (return, argument kinds): the arguments come from the NativeArgVal words in their own C types.
-template <class T> static T native_arg_as(const NativeArgVal& v) {
-    if constexpr (std::is_same_v<T, double>) return v.d;
-    else if constexpr (std::is_same_v<T, float>) return v.fl;
-    else return v.i;
-}
-template <class R, class... A, size_t... Ix>
-static void mixed_call(void* fn, const NativeArgVal* a, NativeCallResult& r, std::index_sequence<Ix...>) {
-    using Fn = R (*)(A...);
-    if (!fn) {   // the shape query: the shape exists, nothing is called
-        r.kind = std::is_void_v<R> ? NativeCallResult::K::None
-               : std::is_floating_point_v<R> ? NativeCallResult::K::Float : NativeCallResult::K::Int;
-        return;
-    }
-    if constexpr (std::is_void_v<R>) {
-        reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...);
-        r.kind = NativeCallResult::K::None;
-    } else if constexpr (std::is_floating_point_v<R>) {
-        r.kind = NativeCallResult::K::Float; r.f = double(reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...));
-    } else {
-        r.kind = NativeCallResult::K::Int; r.i = reinterpret_cast<Fn>(fn)(native_arg_as<A>(a[Ix])...);
-    }
-}
-template <class R, class... Done>
-static bool dispatch_mixed_at(void* fn, const NativeArgVal* a, size_t n, NativeCallResult& r) {
-    if (sizeof...(Done) == n) { mixed_call<R, Done...>(fn, a, r, std::index_sequence_for<Done...>{}); return true; }
+template <class R, class... Done> static NativeThunk pick_mixed(const NArgK* k, size_t n) {
+    if (sizeof...(Done) == n) return &NativeThunkOf<R, Done...>::run;
     if constexpr (sizeof...(Done) < 4) {
-        switch (a[sizeof...(Done)].kind) {
-            case NArgK::I: return dispatch_mixed_at<R, Done..., int64_t>(fn, a, n, r);
-            case NArgK::D: return dispatch_mixed_at<R, Done..., double>(fn, a, n, r);
-            case NArgK::F: return dispatch_mixed_at<R, Done..., float>(fn, a, n, r);
-            default: return false;   // a pointer word: the typed pointer paths above
+        switch (k[sizeof...(Done)]) {
+        case NArgK::I: return pick_mixed<R, Done..., int64_t>(k, n);
+        case NArgK::D: return pick_mixed<R, Done..., double>(k, n);
+        case NArgK::F: return pick_mixed<R, Done..., float>(k, n);
+        default: return nullptr;   // a pointer word: call_native_typed
         }
     }
-    return false;
+    return nullptr;
 }
-template <class R, size_t... Ix>
-static void ints_call(void* fn, const NativeArgVal* a, NativeCallResult& r, std::index_sequence<Ix...>) {
-    mixed_call<R, decltype((void(Ix), int64_t()))...>(fn, a, r, std::index_sequence<Ix...>{});
-}
-// 5 to 8 whole-number words with any return (1 to 4 words go through dispatch_mixed).
-template <class R> static bool dispatch_ints(void* fn, const NativeArgVal* a, size_t n, NativeCallResult& r) {
+template <class R> static NativeThunk pick_returning(const NArgK* k, size_t n) {
+    using I = int64_t;
+    if (n <= 4) return pick_mixed<R>(k, n);
+    for (size_t i = 0; i < n; ++i) if (k[i] != NArgK::I) return nullptr;
     switch (n) {
-        case 5: ints_call<R>(fn, a, r, std::make_index_sequence<5>{}); return true;
-        case 6: ints_call<R>(fn, a, r, std::make_index_sequence<6>{}); return true;
-        case 7: ints_call<R>(fn, a, r, std::make_index_sequence<7>{}); return true;
-        case 8: ints_call<R>(fn, a, r, std::make_index_sequence<8>{}); return true;
-        default: return false;
+    case 5: return &NativeThunkOf<R, I, I, I, I, I>::run;
+    case 6: return &NativeThunkOf<R, I, I, I, I, I, I>::run;
+    case 7: return &NativeThunkOf<R, I, I, I, I, I, I, I>::run;
+    case 8: return &NativeThunkOf<R, I, I, I, I, I, I, I, I>::run;
+    default: return nullptr;
     }
 }
-template <class R> static bool dispatch_mixed(void* fn, const NativeArgVal* a, size_t n, NativeCallResult& r) {
-    return dispatch_mixed_at<R>(fn, a, n, r);
+static NativeThunk pick_thunk(const Type& ret, const NArgK* k, size_t n) {
+    if (ret.prim == Prim::F32) return pick_returning<float>(k, n);
+    if (ret.is_float()) return pick_returning<double>(k, n);
+    if (ret.is_void()) return pick_returning<void>(k, n);
+    return pick_returning<int64_t>(k, n);
 }
 
-// The typed dispatch: generate calls for arities 0..4 with the arg kinds that
-// actually appear. We use a compact approach: build a small key from the arg
-// kinds + dispatch via nested switches. To keep it bounded, we handle the
-// common patterns; an unsupported combo throws (none appear in the test
-// natives — string/array/gc all use I/I..I, D/D, F/F, or I/F mixes).
+// The typed call. With a null fn_ptr nothing is called: it only says whether the shape has a typed call (interp_native_shape_typed).
+constexpr size_t kTypedArgs = 8;
 static NativeCallResult call_native_typed(void* fn_ptr, const NativeSig& sig,
                                           const NativeArgVal* args, size_t nargs) {
-    // ret kind: I (int64_t), D (double), F (float), V (void)
-    auto ret_is_int = [&]() { return !sig.ret.is_float() && !sig.ret.is_void(); };
-    auto ret_is_double = [&]() { return sig.ret.is_float() && sig.ret.prim != Prim::F32; };
-    auto ret_is_float = [&]() { return sig.ret.prim == Prim::F32; };
-    auto ret_is_void = [&]() { return sig.ret.is_void(); };
-
     NativeCallResult r;
-    // Helper to extract the C value for arg i in its typed form.
-    #define ARG_I(n) args[n].i
-    #define ARG_D(n) args[n].d
-    #define ARG_F(n) args[n].fl
-
-    // We dispatch by nargs + per-arg kind. To keep the combinatorics bounded,
-    // handle arities 0-4 with explicit cases for the combos that appear. For
-    // a general fallback, all-int args (the most common) use a variadic-style
-    // int64_t call for arities up to 4; float/double/mixed use explicit cases.
-
-    if (nargs == 0) {
-        if (ret_is_int())  { using F=int64_t(*)(); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(); return r; }
-        if (ret_is_double()){using F=double(*)();  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(); return r; }
-        if (ret_is_float()) {using F=float(*)();   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)()); return r; }
-        if (ret_is_void())  { using F=void(*)();   NATIVE_FN(F)(); r.kind=NativeCallResult::K::None; return r; }
+    r.kind = NativeCallResult::K::Unsupported;
+    if (nargs > kTypedArgs) return r;
+    const bool ret_void = sig.ret.is_void(), ret_int = !ret_void && !sig.ret.is_float() && sig.ret.prim != Prim::F32;
+    const NativeCallResult::K kind = ret_void ? NativeCallResult::K::None : ret_int ? NativeCallResult::K::Int : NativeCallResult::K::Float;
+    if (nargs == 0 || args[0].kind != NArgK::P) {
+        NArgK k[kTypedArgs];
+        int64_t w[kTypedArgs];
+        for (size_t i = 0; i < nargs; ++i) { k[i] = args[i].kind; w[i] = args[i].i; }
+        const NativeThunk t = pick_thunk(sig.ret, k, nargs);
+        if (!t) return r;
+        if (fn_ptr) t(fn_ptr, w, r); else r.kind = kind;
+        return r;
     }
     // Pointer-first-arg path: a native whose first param is a raw C pointer
-    // (a slice's {ptr} word). The ONLY such native in the standard set is
-    // string_from_slice(uint8_t* p, int64_t len) -> int64_t, but this handles
-    // the general (ptr, len) + optional trailing int64_t pattern. The pointer
-    // MUST be passed through a pointer-typed C signature (void*/uint8_t*),
-    // NOT int64_t: in WASM a pointer is i32 while int64_t is i64, so the
-    // all-int cast ((i64,i64)->i64) mismatches the callee's real WASM sig
-    // ((i32,i64)->i64) and traps. Native (64-bit ptr) is unaffected.
-    if (nargs >= 1 && args[0].kind == NArgK::P) {
-        void* p0 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[0].i));
-        if (nargs == 2 && args[1].kind == NArgK::I) {
-            // string_from_slice(uint8_t* p, int64_t len) -> int64_t handle
-            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0, ARG_I(1)); return r; }
-            if (ret_is_void())  { using F=void(*)(void*, int64_t);   NATIVE_FN(F)(p0, ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
-        }
-        if (nargs == 1) {
-            // (void*) -> int64_t  (no standard native uses this; kept for safety)
-            if (ret_is_int())  { using F=int64_t(*)(void*); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0); return r; }
-        }
-        if (nargs == 4 && args[1].kind == NArgK::I && args[2].kind == NArgK::P && args[3].kind == NArgK::I && ret_is_int()) {
-            // two slices (pointer, length, pointer, length) -> int64_t: the maps with text keys and the comparison of two texts. Both
-            // pointers go through pointer-typed parameters, for the reason above.
-            void* p2 = reinterpret_cast<void*>(static_cast<uintptr_t>(args[2].i));
-            using F = int64_t(*)(void*, int64_t, void*, int64_t);
-            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(p0, ARG_I(1), p2, ARG_I(3)); return r;
-        }
-        if (nargs == 3 && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
-            // (void*, int64_t, int64_t) -> int64_t
-            if (ret_is_int())  { using F=int64_t(*)(void*, int64_t, int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(p0, ARG_I(1), ARG_I(2)); return r; }
-            if (ret_is_void())  { using F=void(*)(void*, int64_t, int64_t);   NATIVE_FN(F)(p0, ARG_I(1), ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
-        }
+    // (a slice's {ptr} word), with its length and whole numbers after it, or
+    // two slices (the maps with text keys and the comparison of two texts).
+    // The pointer MUST be passed through a pointer-typed C signature
+    // (void*/uint8_t*), NOT int64_t: in WASM a pointer is i32 while int64_t
+    // is i64, so the all-int cast ((i64,i64)->i64) mismatches the callee's
+    // real WASM sig ((i32,i64)->i64) and traps. Native (64-bit ptr) is
+    // unaffected.
+    auto ptr = [&](size_t n) { return reinterpret_cast<void*>(static_cast<uintptr_t>(args[n].i)); };
+    auto is = [&](size_t n, NArgK k) { return args[n].kind == k; };
+    #define NATIVE_RESULT(call) do { if (fn_ptr) { r.i = (call); } r.kind = kind; return r; } while (0)
+    #define NATIVE_PLAIN(call) do { if (fn_ptr) { (call); } r.kind = kind; return r; } while (0)
+    using I = int64_t;
+    if (nargs == 1 && ret_int) NATIVE_RESULT(reinterpret_cast<I (*)(void*)>(fn_ptr)(ptr(0)));
+    if (nargs == 2 && is(1, NArgK::I)) {
+        if (ret_int) NATIVE_RESULT(reinterpret_cast<I (*)(void*, I)>(fn_ptr)(ptr(0), args[1].i));
+        if (ret_void) NATIVE_PLAIN(reinterpret_cast<void (*)(void*, I)>(fn_ptr)(ptr(0), args[1].i));
     }
-    // For nargs 1-4, dispatch on the arg-kind pattern. All-int (the most
-    // common) uses a typed int64_t call; float/double/mixed use explicit cases.
-
-    // All-int path (most natives): int64_t(*)(int64_t, ...). Handle up to 4.
-    bool all_int = true;
-    for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::I) { all_int = false; break; }
-    if (all_int) {
-        if (nargs == 1) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0)); return r; }
-            if (ret_is_double()){using F=double(*)(int64_t);  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0))); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t);   NATIVE_FN(F)(ARG_I(0)); r.kind=NativeCallResult::K::None; return r; }
-        } else if (nargs == 2) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1)); return r; }
-            if (ret_is_double()){using F=double(*)(int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0),ARG_I(1)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t,int64_t);   r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0),ARG_I(1))); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1)); r.kind=NativeCallResult::K::None; return r; }
-        } else if (nargs == 3) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); r.kind=NativeCallResult::K::None; return r; }
-            if (ret_is_double()){using F=double(*)(int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2)); return r; }
-            if (ret_is_float()) {using F=float(*)(int64_t,int64_t,int64_t);  r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2))); return r; }
-        } else if (nargs == 4) {
-            if (ret_is_int())  { using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); return r; }
-            if (ret_is_void())  { using F=void(*)(int64_t,int64_t,int64_t,int64_t);   NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3)); r.kind=NativeCallResult::K::None; return r; }
-        } else if (nargs == 5 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4)); return r;
-        } else if (nargs == 6 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5)); return r;
-        } else if (nargs == 7 && ret_is_int()) {
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6)); return r;
-        } else if (nargs == 8 && ret_is_int()) {   // thing_put (kind, x, y, z and four words)
-            using F=int64_t(*)(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_I(0),ARG_I(1),ARG_I(2),ARG_I(3),ARG_I(4),ARG_I(5),ARG_I(6),ARG_I(7)); return r;
-        }
+    if (nargs == 3 && is(1, NArgK::I) && is(2, NArgK::I)) {
+        if (ret_int) NATIVE_RESULT(reinterpret_cast<I (*)(void*, I, I)>(fn_ptr)(ptr(0), args[1].i, args[2].i));
+        if (ret_void) NATIVE_PLAIN(reinterpret_cast<void (*)(void*, I, I)>(fn_ptr)(ptr(0), args[1].i, args[2].i));
     }
-    // All-double path (f64 natives like add_d).
-    bool all_double = true;
-    for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::D) { all_double = false; break; }
-    if (all_double) {
-        if (nargs == 1) {
-            if (ret_is_double()){using F=double(*)(double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0)); return r; }
-            if (ret_is_int())  { using F=int64_t(*)(double); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_D(0)); return r; }
-        } else if (nargs == 2) {
-            if (ret_is_double()){using F=double(*)(double,double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0),ARG_D(1)); return r; }
-            if (ret_is_int())  { using F=int64_t(*)(double,double); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_D(0),ARG_D(1)); return r; }
-        } else if (nargs == 3) {
-            if (ret_is_double()){using F=double(*)(double,double,double); r.kind=NativeCallResult::K::Float; r.f=NATIVE_FN(F)(ARG_D(0),ARG_D(1),ARG_D(2)); return r; }
-        }
-    }
-    // All-float path (f32 natives like add_f, f32add).
-    bool all_float = true;
-    for (size_t i = 0; i < nargs; ++i) if (args[i].kind != NArgK::F) { all_float = false; break; }
-    if (all_float) {
-        if (nargs == 1) {
-            if (ret_is_float()) {using F=float(*)(float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0))); return r; }
-        } else if (nargs == 2) {
-            if (ret_is_float()) {using F=float(*)(float,float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0),ARG_F(1))); return r; }
-            if (ret_is_void())  { using F=void(*)(float,float); NATIVE_FN(F)(ARG_F(0),ARG_F(1)); r.kind=NativeCallResult::K::None; return r; }
-        } else if (nargs == 3) {
-            if (ret_is_float()) {using F=float(*)(float,float,float); r.kind=NativeCallResult::K::Float; r.f=double(NATIVE_FN(F)(ARG_F(0),ARG_F(1),ARG_F(2))); return r; }
-            if (ret_is_int())   {using F=int64_t(*)(float,float,float); r.kind=NativeCallResult::K::Int; r.i=NATIVE_FN(F)(ARG_F(0),ARG_F(1),ARG_F(2)); return r; }   // __vox_seefar
-        }
-    }
-    // Mixed paths (array_set_f32: I,I,F->void; array_get_f32: I,I->F;
-    // array_push_f32: I,F->void; string_from_f32: F->handle; etc.)
-    if (nargs == 2) {
-        // I, F -> F  (array_get_f32)
-        if (args[0].kind == NArgK::I && args[1].kind == NArgK::F && ret_is_float()) {
-            using F = float(*)(int64_t, float);
-            r.kind = NativeCallResult::K::Float; r.f = double(NATIVE_FN(F)(ARG_I(0), ARG_F(1))); return r;
-        }
-        // I, F -> void (array_push_f32)
-        if (args[0].kind == NArgK::I && args[1].kind == NArgK::F && ret_is_void()) {
-            using F = void(*)(int64_t, float);
-            NATIVE_FN(F)(ARG_I(0), ARG_F(1)); r.kind = NativeCallResult::K::None; return r;
-        }
-    }
-    if (nargs == 3) {
-        // I, I, F -> void (array_set_f32)
-        if (args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::F && ret_is_void()) {
-            using F = void(*)(int64_t, int64_t, float);
-            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_F(2)); r.kind = NativeCallResult::K::None; return r;
-        }
-        // I, I, F -> F
-        if (args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::F && ret_is_float()) {
-            using F = float(*)(int64_t, int64_t, float);
-            r.kind = NativeCallResult::K::Float; r.f = double(NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_F(2))); return r;
-        }
-        // I, I, I -> F (array_get_f32 is 2 args; keep for safety)
-    }
-    if (nargs == 1) {
-        // F -> I / handle(I) (e.g. string_from_f32: f32 -> string handle)
-        if (args[0].kind == NArgK::F && ret_is_int()) {
-            using F = int64_t(*)(float);
-            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(ARG_F(0)); return r;
-        }
-        // D -> I (f64->i64 native, rare)
-        if (args[0].kind == NArgK::D && ret_is_int()) {
-            using F = int64_t(*)(double);
-            r.kind = NativeCallResult::K::Int; r.i = NATIVE_FN(F)(ARG_D(0)); return r;
-        }
-    }
-    // Audio / raw-buffer shapes (conformance W0): audio_store_sample (I,I,I,F)->V, audio_store_sample_f64 (I,I,I,D)->V,
-    // store_f64 (I,I,D)->V, audio_add_event (6 x I)->V.
-    if (nargs == 4 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::I) {
-        if (args[3].kind == NArgK::F) {
-            using F = void(*)(int64_t, int64_t, int64_t, float);
-            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_F(3)); r.kind = NativeCallResult::K::None; return r;
-        }
-        if (args[3].kind == NArgK::D) {
-            using F = void(*)(int64_t, int64_t, int64_t, double);
-            NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_D(3)); r.kind = NativeCallResult::K::None; return r;
-        }
-    }
-    if (nargs == 3 && ret_is_void() && args[0].kind == NArgK::I && args[1].kind == NArgK::I && args[2].kind == NArgK::D) {
-        using F = void(*)(int64_t, int64_t, double);
-        NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_D(2)); r.kind = NativeCallResult::K::None; return r;
-    }
-    if (nargs == 6 && all_int && ret_is_void()) {
-        using F = void(*)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        NATIVE_FN(F)(ARG_I(0), ARG_I(1), ARG_I(2), ARG_I(3), ARG_I(4), ARG_I(5)); r.kind = NativeCallResult::K::None; return r;
-    }
-    // Every other mix of whole numbers (I), doubles (D) and floats (F) up to four arguments, with any return: one thunk per
-    // shape, picked by the argument kinds. (In WebAssembly a call through a pointer must match the callee's types exactly,
-    // so a shape is either in this list or not callable; natively native_call_generic takes what is left.)
-    if (nargs >= 1 && nargs <= 4) {
-        NativeCallResult mr;
-        bool done = false;
-        if (ret_is_int())         done = dispatch_mixed<int64_t>(fn_ptr, args, nargs, mr);
-        else if (ret_is_double()) done = dispatch_mixed<double>(fn_ptr, args, nargs, mr);
-        else if (ret_is_float())  done = dispatch_mixed<float>(fn_ptr, args, nargs, mr);
-        else if (ret_is_void())   done = dispatch_mixed<void>(fn_ptr, args, nargs, mr);
-        if (done) return mr;
-    }
-    if (nargs >= 5 && nargs <= 8 && all_int) {
-        NativeCallResult mr;
-        bool done = false;
-        if (ret_is_int())         done = dispatch_ints<int64_t>(fn_ptr, args, nargs, mr);
-        else if (ret_is_double()) done = dispatch_ints<double>(fn_ptr, args, nargs, mr);
-        else if (ret_is_float())  done = dispatch_ints<float>(fn_ptr, args, nargs, mr);
-        else if (ret_is_void())   done = dispatch_ints<void>(fn_ptr, args, nargs, mr);
-        if (done) return mr;
-    }
-    #undef ARG_I
-    #undef ARG_D
-    #undef ARG_F
-    r.kind = NativeCallResult::K::Unsupported;
+    if (nargs == 4 && is(1, NArgK::I) && is(2, NArgK::P) && is(3, NArgK::I) && ret_int)
+        NATIVE_RESULT(reinterpret_cast<I (*)(void*, I, void*, I)>(fn_ptr)(ptr(0), args[1].i, ptr(2), args[3].i));
+    #undef NATIVE_RESULT
+    #undef NATIVE_PLAIN
     return r;
 }
 
@@ -1112,8 +915,8 @@ static NativeCallResult call_native(void* fn_ptr, const NativeSig& sig, const Na
         GenArg ga[kGenericNativeMaxArgs];
         for (size_t i = 0; i < nargs; ++i) {
             switch (args[i].kind) {
-                case NArgK::F: { uint32_t b; std::memcpy(&b, &args[i].fl, 4); ga[i] = GenArg{GenArgK::F32, b}; break; }
-                case NArgK::D: { uint64_t b; std::memcpy(&b, &args[i].d, 8); ga[i] = GenArg{GenArgK::F64, b}; break; }
+                case NArgK::F: ga[i] = GenArg{GenArgK::F32, uint64_t(uint32_t(args[i].i))}; break;
+                case NArgK::D: ga[i] = GenArg{GenArgK::F64, uint64_t(args[i].i)}; break;
                 default: ga[i] = GenArg{GenArgK::Int, uint64_t(args[i].i)}; break;
             }
         }
@@ -1735,11 +1538,12 @@ constexpr int kMaxPlans = 8;
 struct NativePlan {
     const NativeSig* sig = nullptr;
     void* fn = nullptr;
-    enum Way : uint8_t { Ints, Typed } way = Typed;      // Ints: whole numbers in, a whole number or nothing out
+    enum Way : uint8_t { Ints, Thunk, Long } way = Long; // Ints: whole numbers in, a whole number or nothing out; Long: call_native
+    NativeThunk thunk = nullptr;
     bool is_void = false;
     std::vector<NArgK> kinds;                            // one for each word
     mutable std::atomic<uint64_t> run{0};                // the run that last found the native like this
-    bool same(const NativePlan& o) const { return sig == o.sig && fn == o.fn && way == o.way && is_void == o.is_void && kinds == o.kinds; }
+    bool same(const NativePlan& o) const { return sig == o.sig && fn == o.fn && way == o.way && thunk == o.thunk && is_void == o.is_void && kinds == o.kinds; }
 };
 // A script function: which frame slot of the callee each word goes to.
 struct ScriptPlan {
@@ -1801,7 +1605,7 @@ static const NativePlan* plan_native(InterpCtx& ic, const ThinInstr& in, const i
         const size_t need = (p.is_slice || p.is_lambda) ? 2 : 1;
         if (wi + need > st.n) return nullptr;
         for (size_t w = 0; w < need; ++w, ++wi) {
-            const NArgK k = classify_native_arg(w == 0 ? &p : &type_i64(), 0).kind;
+            const NArgK k = native_arg_kind(w == 0 ? &p : &type_i64());
             const interp_bc::BcWord have = args[wi].k;
             // (the same word means the same value to both sides)
             if ((k == NArgK::F) != (have == interp_bc::BcWord::F32) || (k == NArgK::D) != (have == interp_bc::BcWord::F64)) return nullptr;
@@ -1816,7 +1620,8 @@ static const NativePlan* plan_native(InterpCtx& ic, const ThinInstr& in, const i
                        !(sig.ret.prim == Prim::Void && !sig.ret.struct_name.empty());
     if (!rf && !n->is_void && !whole) return nullptr;
     if (st.ret != interp_bc::BcRet::None && (st.ret == interp_bc::BcRet::Int) != whole) return nullptr;
-    n->way = ints && !rf && st.n <= 8 ? NativePlan::Ints : NativePlan::Typed;
+    if (ints && !rf && st.n <= kTypedArgs) n->way = NativePlan::Ints;
+    else if (st.n <= kTypedArgs && (n->thunk = pick_thunk(sig.ret, n->kinds.data(), st.n))) n->way = NativePlan::Thunk;
     std::lock_guard<std::mutex> lk(ic.side->plans_mu);
     const NativePlan* old = sp.native.load(std::memory_order_acquire);
     if (old && old->same(*n)) { old->run.store(ic.run.no, std::memory_order_relaxed); return old; }
@@ -1870,18 +1675,15 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
         if (pl->way == NativePlan::Ints) {
             if (pl->is_void) call_ints<void>(pl->fn, fp, g, args, st.n);
             else r.i = call_ints<int64_t>(pl->fn, fp, g, args, st.n);
+        } else if (pl->way == NativePlan::Thunk) {
+            int64_t w[kTypedArgs];
+            for (uint32_t i = 0; i < st.n; ++i) w[i] = site_word(fp, g, args[i]);
+            pl->thunk(pl->fn, w, r);
         } else {
             const InterpArena::Mark mark = ic.run.arena.mark();
             ArenaVec<NativeArgVal> av;
             av.init(ic.run.arena, st.n + 1);
-            for (size_t i = 0; i < st.n; ++i) {
-                NativeArgVal v;
-                v.kind = pl->kinds[i];
-                if (v.kind == NArgK::D) { const int64_t w = arg_word(fp, g, args[i]); std::memcpy(&v.d, &w, 8); }
-                else if (v.kind == NArgK::F) v.fl = float(load8f(fp + args[i].loc));
-                else v.i = arg_word(fp, g, args[i]);
-                av.push_back(v);
-            }
+            for (uint32_t i = 0; i < st.n; ++i) av.push_back(NativeArgVal{pl->kinds[i], site_word(fp, g, args[i])});
             r = call_native(pl->fn, *pl->sig, av.data(), av.size());
             ic.run.arena.rewind(mark);
         }
@@ -3607,7 +3409,7 @@ bool interp_native_shape_typed(const NativeSig& sig) {
         else av.push_back(classify_native_arg(&t, 0));
     }
     if (sig.ret.is_slice || sig.ret.is_lambda || sig.ret.array_len > 0 || !sig.ret.struct_name.empty()) return false;
-    // A null function pointer: the dispatcher picks the shape and calls nothing of the native (NATIVE_FN, mixed_call).
+    // A null function pointer: the dispatcher picks the shape and calls nothing of the native.
     NativeCallResult r = call_native_typed(nullptr, sig, av.data(), av.size());
     return r.kind != NativeCallResult::K::Unsupported;
 }
