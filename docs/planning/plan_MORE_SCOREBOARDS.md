@@ -50,3 +50,7 @@ the best possible run of a board: Ember Pong `main` 5045 (3000 + 7 x 150 + the s
 Glasskey Hall 13,950 / 29,900 / 36,550 / 46,900 (the perfect-timing run of each song, pinned by `glasskey_hall_test.cjs`; checked by
 hand: a run of N keys with t held tails is the sum of 100 + 2 x min(combo, 50) over the keys + 50 t). Boards not in the table are
 unchanged. Changing a game's scoring means changing its row; the server code is not deployed by this branch.
+
+**Since 2027-01-01:** the table holds every board of every game (38 boards of 26 games) and is made from the games' sources:
+`tools/market/board_table.cjs` writes `tools/market/boards.json`, which both servers read. Where nobody can name a highest score (an
+endless run) the row says so. A changed constant changes the row, and a board without a row fails `market_boards_test`.
