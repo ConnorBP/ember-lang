@@ -3,7 +3,7 @@
 // THE LONG LAND, what one hears and who lives there (package ll-voices): each of the eight lands has its own tune, its own seldom sounds and, where it had none, a small creature. Nothing adds up to something
 // loud, whatever meets; the tune of the next land comes in at a bar line with the lanes sunk, and a step over the border and back changes nothing; the night is quiet; the sounds never change what the game
 // does; the creatures do what their hints say, hurt nobody and are in no save; the whole of it costs at most 3,000 units in the middle tick. Each with a control: a game that is wrong in one line must fail.
-// Sections can be chosen: VOICES_ONLY=limit,lands,border,night,same,creatures,units. ASCII only. Prints "cairnlight_voices_test: PASS".
+// Sections can be chosen: VOICES_ONLY=limit,lands,border,night,same,creatures,flick,piper,sleek,digger,simmer,gleed,saved,units. ASCII only. Prints "cairnlight_voices_test: PASS".
 'use strict';
 const fs = require('fs'), path = require('path');
 const REPO = path.resolve(process.argv[2] || '.'), MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js')), QUICK = process.argv.includes('--quick');
@@ -20,7 +20,7 @@ const OPS = `
     if (op == 721) { tracen(vo_rn > 0 ? vo_r / VO_ROW / 3 : 0 - 1); }
     if (op == 722) { tracen(rnd(1000000)); }
     if (op == 723) { creatures_clear(false); g_cr_next2 = 0; }
-    if (op == 724) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n += g_it_n[i]; } } tracen(n); }
+    if (op == 724) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n += g_it_n[i]; } } tracen(n); tracen(inv_count(load(51))); }
     if (op == 725) { let c: i64 = load(51); let r: i64 = load(52); let a: i64 = load(53); let x: i64 = c_x(c) + ((isin(a) * r) >> 14); let z: i64 = c_z(c) + ((icos(a) * r) >> 14); g_px = x; g_pz = z; g_py = (top_cell(x >> 8, z >> 8, 61) + 1) * 256; g_vy = 0; player_place(); }
     if (op == 726) { c_add(K_RIMER, g_px + 2000, g_py, g_pz + 2000); }
     if (op == 727) { tracen(g_blows); tracen(g_sp_bad); tracen(c_count(false)); tracen(c_count(true)); }
@@ -119,42 +119,65 @@ async function creaturesSection() {
     await b.idle(700); const m = await wild(b), e = await b.cmd(727);
     check(kinds.length === 1 && kinds[0] === q[0] && l.length >= 1 && l.length <= q[2], LAND[k] + ': ' + l.length + ' of ' + q[1]); check(m.length <= q[2] && e[2] <= 8 && e[1] === 0 && e[0] === 0, '  never more than ' + q[2] + ', eight peaceful ones in all, and nobody is hurt (' + e + ')');
   }
+}
+async function flickSection() {
   // FLICK: up a trunk when one comes, its resin falls once, down again when one has gone
   {
-    const go = async (src) => { const h = await home(src, 1); const b = h.b; let up = 0, res = 0, seen = 0, down = false; for (let n = 0; n < 8 && !up; n++) { const l = await wild(b); if (!l.length) { await b.idle(300); continue; } const c = l[n % l.length]; await beside(b, c.i, 4, n * 900); const y0 = (await wild(b)).find((v) => v.i === c.i); for (let t = 0; t < 260; t++) { const v = (await wild(b)).find((w) => w.i === c.i); if (!v || !y0) break; if (v.y - y0.y > 700) { up = (v.y - y0.y) / 256; res = (await b.cmd(724, 129))[0]; await b.idle(60); await beside(b, c.i, 14, 1000); for (let u = 0; u < 900 && !down; u++) { const w = (await wild(b)).find((g) => g.i === c.i); if (!w) break; if (w.st === 0) down = true; } break; } seen++; } } void seen; return { up, res, down }; };
-    const a = await go(); check(a.up > 2.7 && a.res >= 1 && a.down, 'a FLICK runs up a trunk (' + a.up.toFixed(1) + ' blocks), lets its resin fall, and comes down when one has gone');
+    const at = async (b, i) => (await wild(b)).find((v) => v.i === i);
+    const go = async (src) => {
+      const b = (await home(src, 1)).b, o = { up: 0, res: 0, down: false };
+      for (let n = 0; n < 8 && !o.up; n++) {
+        const l = await wild(b); if (!l.length) { await b.idle(300); continue; }
+        const c = l[n % l.length]; await beside(b, c.i, 4, n * 900); const y0 = await at(b, c.i); if (!y0) continue;
+        for (let t = 0; t < 130; t++) { await b.idle(2); const v = await at(b, c.i); if (!v) break; if (v.st !== 6) continue; o.up = (v.y - y0.y) / 256; await b.idle(3); const e = await b.cmd(724, 129); o.res = e[0] + e[1]; await beside(b, c.i, 14, 1000); for (let u = 0; u < 60 && !o.down; u++) { await b.idle(15); const w = await at(b, c.i); if (!w) break; o.down = w.st === 0 && w.y < v.y - 300; } break; }
+      }
+      return o;
+    };
+    const a = await go(); check(a.up > 2.7 && a.res === 1 && a.down, 'a FLICK runs up a trunk (' + a.up.toFixed(1) + ' blocks), lets its resin fall (' + a.res + '), and comes down when one has gone (' + a.down + ')');
     const c = await go(mutate('if (wl_trunk(i)) { wl_st(i, 4); }', 'if (wl_trunk(i) && d < 0) { wl_st(i, 4); }')); control(c.up === 0, 'a FLICK that knows no trees');
   }
+}
+async function piperSection() {
   // PIPER: they call in turn, in the tune's own notes; something cold near by: three short calls and nobody is to be seen; one comes near: into its hole and out again
   {
     const { b } = await home(undefined, 3); const r = await listen(b, 1800), calls = r.cart.filter((c) => (c[1] & 7) === 2 && c[4] === 260), notes = [1319, 1480, 1568, 1760]; check(calls.length >= 4 && calls.some((c) => notes.includes(c[2])), 'PIPERS call from crag to crag (' + calls.length + ' notes in half a minute)');
     await b.cmd(726); const q = await listen(b, 200), al = q.cart.filter((c) => c[2] === 1760 && c[4] === 60).length, l = await wild(b); check(al >= 2 && l.length > 0 && l.every((c) => c.st === 4), 'a RIMER in the land: ' + al + ' short calls, and all are in their holes');
     await b.cmd(33); await b.cmd(723); await b.idle(600); let m = await wild(b); for (let t = 0; t < 20 && !m.length; t++) { await b.idle(200); m = await wild(b); } await beside(b, m[0].i, 4); await b.idle(40); const near = (await wild(b)).find((c) => c.i === m[0].i); await beside(b, m[0].i, 13); await b.idle(500); const far = (await wild(b)).find((c) => c.i === m[0].i); check(near && near.st === 4 && far && far.st === 0, 'it goes into its hole before whoever comes, and is there again later');
   }
+}
+async function sleekSection() {
   // SLEEK: the first finds the way down, the others come after it
   {
     const go = async (src) => { const { b } = await home(src, 4); let way = 0, drop = 0, last = 0, n = 0, prev = null; for (let t = 0; t < 60; t++) { await b.idle(30); const l = await wild(b); if (l.length < 2) continue; if (prev) { const p = prev.find((c) => c.i === l[0].i); if (p) { way += Math.hypot(p.x - l[0].x, p.z - l[0].z) / 256; drop += (p.y - l[0].y) / 256; } } last += Math.hypot(l[0].x - l[l.length - 1].x, l[0].z - l[l.length - 1].z) / 256; n++; prev = l; } return { way, drop, last: last / Math.max(1, n), n }; };
     const a = await go(); check(a.way > 20 && a.last < 16 && a.n > 10, 'SLEEKS slide ' + a.way.toFixed(0) + ' blocks in half a minute, the last one ' + a.last.toFixed(1) + ' blocks behind the first');
     const c = await go(mutate('c_hx[i] = c_x(l); c_hz[i] = c_z(l);', 'c_hx[i] = c_x(i); c_hz[i] = c_z(i);')); control(c.last > a.last * 1.3 || c.last > 12, 'SLEEKS that do not follow (' + c.last.toFixed(1) + ')');
   }
+}
+async function diggerSection() {
   // DIGGER: dives, comes up elsewhere, and now and then there is kindling, never two in half a minute from one
   {
     const go = async (src) => { const { b } = await home(src, 5); let dives = 0, way = 0, kind = 0, prev = new Map(), was = 0; for (let t = 0; t < 240; t++) { await b.idle(30); for (const c of await wild(b)) { const p = prev.get(c.i); if (p && p.st === 0 && c.st === 4) { dives++; p.from = c; } if (p) { way += Math.hypot(p.x - c.x, p.z - c.z) / 256; } prev.set(c.i, c); } const n = (await b.cmd(724, 130))[0]; if (n > was) kind += n - was; was = n; } return { dives, way, kind }; };
     const a = await go(); check(a.dives >= 4 && a.way > 15 && a.kind >= 1 && a.kind <= 10, 'DIGGERS dive ' + a.dives + ' times in two minutes, ' + a.way.toFixed(0) + ' blocks under the sand, and throw up ' + a.kind + ' KINDLING');
     const c = await go(mutate('if (g_time >= c_a[i] && rnd(3) == 0)', 'if (true)')); control(c.kind > a.kind * 2 && c.kind > 10, 'a DIGGER that always brings something (' + c.kind + ')');
   }
+}
+async function simmerSection() {
   // SIMMER: up, and down to where it lay, on water
   {
     const go = async (src) => { const { b, l } = await home(src, 6); if (!l.length) return { top: 0, back: 9 }; const c = l[0]; const e = await b.cmd(14, c.x >> 8, (c.y >> 8) - 1, c.z >> 8, 0); let top = 0, back = 99, rose = false; for (let t = 0; t < 1900; t++) { const v = (await wild(b)).find((w) => w.i === c.i); if (!v) break; top = Math.max(top, (v.y - c.y) / 256); if (top > 2) rose = true; if (rose && v.st === 0) { back = Math.abs(v.y - c.y) / 256; break; } } return { top, back, on: e[0] }; };
     const a = await go(); check(a.on === 5 && a.top > 2.5 && a.top < 9 && a.back < 0.5, 'a SIMMER rises ' + a.top.toFixed(1) + ' blocks over its pool and lies on it again');
     const c = await go(mutate('if (c_y(i) <= c_b[i] + 12 || t > 700) { wl_st(i, 0); }', 'if (t > 2) { wl_st(i, 0); }')); control(!(c.back < 0.5), 'a SIMMER that stays up (' + c.back.toFixed(1) + ')');
   }
+}
+async function gleedSection() {
   // GLEED: stones by day, by night they walk in a file and light the ground; one comes too near: stones
   {
     const go = async (src, hour) => { const { b } = await home(src, 7, hour); let way = 0, prev = null, open = 0, n = 0; for (let t = 0; t < 60; t++) { await b.idle(30); await b.cmd(706); const l = await wild(b); if (prev) for (const c of l) { const p = prev.find((q) => q.i === c.i); if (p) way += Math.hypot(p.x - c.x, p.z - c.z) / 256; n++; if (c.st !== 0) open++; } prev = l; } return { way, open: open / Math.max(1, n) }; };
     const d = await go(undefined, V.HOUR.day), n = await go(undefined, V.HOUR.night); check(d.way < 1 && d.open === 0, 'GLEEDS by day are stones (' + d.way.toFixed(1) + ' blocks in half a minute)'); check(n.way > 8 && n.open > 0.6, 'and walk by night (' + n.way.toFixed(0) + ' blocks, all four)');
     const c = await go(mutate('if (slow && (night_level() < 3 || d < 900))', 'if (slow && d < 900)'), V.HOUR.day); control(c.way > 1, 'GLEEDS that never sleep');
   }
+}
+async function savedSection() {
   // none of them is in a save; what was said of them once is not said again
   {
     const { Bot } = require(path.join(__dirname, 'cairnlight_bot.cjs'));
@@ -174,7 +197,8 @@ async function unitsSection() {
 }
 
 async function main() {
-  await section('limit', limitSection); await section('lands', landsSection); await section('border', borderSection); await section('night', nightSection); await section('same', sameSection); await section('creatures', creaturesSection); await section('units', unitsSection);
+  await section('limit', limitSection); await section('lands', landsSection); await section('border', borderSection); await section('night', nightSection); await section('same', sameSection); await section('creatures', creaturesSection); await section('flick', flickSection); await section('piper', piperSection); await section('sleek', sleekSection); await section('digger', diggerSection);
+  await section('simmer', simmerSection); await section('gleed', gleedSection); await section('saved', savedSection); await section('units', unitsSection);
   console.log(checks + ' checks, ' + fails + ' failed, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s (time is information only)'); console.log('cairnlight_voices_test: ' + (fails ? 'FAIL' : 'PASS')); process.exit(fails ? 1 : 0);
 }
 main().catch((e) => { console.log(e && e.stack || e); console.log('cairnlight_voices_test: FAIL (exception)'); process.exit(1); });

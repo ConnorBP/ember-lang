@@ -851,7 +851,7 @@ wave2_cairnlight_voices() {
   # the lands' tunes, sounds and creatures: nothing adds up to something loud, each land has its own, no cut at a border, a quiet night, the sounds change nothing in the game (1); what each creature does, none in a save,
   # what it all costs (2). Two processes side by side
   VOICES_ONLY=limit,lands,border,night,same node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_1.log" 2>&1 & pids+=($!)
-  VOICES_ONLY=creatures,units node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_2.log" 2>&1 & pids+=($!)
+  VOICES_ONLY=creatures,flick,piper,sleek,digger,simmer,gleed,saved,units node "$ROOT/console/tests/cairnlight_voices_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_voices_2.log" 2>&1 & pids+=($!)
   for n in 1 2; do
     wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_voices_$n.log"; echo "::error::cairnlight_voices_test ($n of 2) failed"; sub_rc=1; }
     grep -q '^cairnlight_voices_test: PASS' "$LOGDIR/cairnlight_voices_$n.log" || { show_log 20 "$LOGDIR/cairnlight_voices_$n.log"; echo "::error::cairnlight_voices_test ($n of 2) printed no PASS line"; sub_rc=1; }
