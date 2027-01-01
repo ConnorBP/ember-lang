@@ -120,7 +120,7 @@ fn fires_tick() {
         if (v != expect_block(k)) { f_del(i); continue; }
         if (g_f_t[i] <= g_time) { put_out(i); f_del(i); }
     }
-    if (g_world == 3) { st_fires(); st_kilns(); }
+    if (g_world == 3) { if (g_time >= st_next) { st_fires(); } st_kilns(); }
 }
 
 // ---- crates ----

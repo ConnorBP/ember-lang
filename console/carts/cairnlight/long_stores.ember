@@ -207,12 +207,14 @@ fn st_bundle(x: i64, y: i64, z: i64) -> i64 {          // the bundle of the land
     }
     return u;
 }
+fn st_bnear(id: i64, n: i64, x: i64, y: i64, z: i64, r: i64) -> i64 {          // into those of the list within r blocks
+    let mut left: i64 = n;
+    for (let mut b: i64 = 0; b < NBD && left > 0; b += 1) { if (g_bd_on[b] == 1 && abs(g_bd_x[b] - x) <= r && abs(g_bd_z[b] - z) <= r && abs(g_bd_y[b] - y) <= r) { left = st_bput(b, id, left); } }
+    return left;
+}
 // n of a thing into the bundles within three blocks of a place, else into a new one there; returns what found no place
 fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
-    let mut left: i64 = n;
-    for (let mut b: i64 = 0; b < NBD && left > 0; b += 1) {
-        if (g_bd_on[b] == 1 && abs(g_bd_x[b] - x) <= 3 && abs(g_bd_z[b] - z) <= 3 && abs(g_bd_y[b] - y) <= 3) { left = st_bput(b, id, left); }
-    }
+    let mut left: i64 = st_bnear(id, n, x, y, z, 3);
     let mut more: bool = true;
     while (left > 0 && more) {          // those of the land: one after the other, where it has room
         more = false;
@@ -225,6 +227,7 @@ fn st_give(id: i64, n: i64, x: i64, y: i64, z: i64) -> i64 {
             more = true; left = st_bput(u - ST_BD, id, left);
         }
     }
+    left = st_bnear(id, left, x, y, z, 10);          // (the new one of the stack before may have found its place a little farther away)
     if (left > 0) {
         let c: i64 = st_bcell(x, y, z);
         if (!is_none(c)) { let u: i64 = st_take(ST_BD, ST_F, px_of(c), py_of(c), pz_of(c), 0); if (u >= 0) { left = st_bput(u - ST_BD, id, left); } }
@@ -356,7 +359,6 @@ fn st_out(t: i64) {          // it goes out: the block, and the thing (a kiln wi
 }
 // at the hour of the next one: what has burnt down goes out, four a tick
 fn st_fires() {
-    if (g_time < st_next) { return; }
     st_next = ST_NEVER; st_hn = 0; st_hov = false; let mut outs: i64 = 0; let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_LIT);
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i); let b: i64 = thing_get(t, 5);
@@ -423,7 +425,6 @@ fn st_wing(i: i64) -> i64 {          // the light creature i flies at: looked fo
 fn st_sow(k: i64, x: i64, y: i64, z: i64) -> bool { st_ripe = min(st_ripe, g_time + grow_ticks()); return thing_put(K_CROP, x, y, z, k, g_time + grow_ticks(), 0, 0) != 0; }
 // at the hour of the next one: four crops a tick ripen, or wait another ten seconds where their need does not hold
 fn st_crops() {
-    if (g_time < st_ripe) { return; }
     st_ripe = ST_NEVER; let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 300, K_CROP); let mut ids: i64[4]; let mut m: i64 = 0;
     for (let mut i: i64 = 0; i < n; i += 1) {
         let t: i64 = thing_nth(i); let b: i64 = min(thing_get(t, 5), g_time + grow_ticks());      // (a run that was begun again on its old land has a younger clock)
@@ -449,7 +450,7 @@ fn st_apply(u: i64) -> bool {
     return u < ST_BD ? st_ap_crate(u) : (u < ST_F ? st_ap_bundle(u - ST_BD) : st_ap_lit(u - ST_F));
 }
 fn st_visit(u: i64) {
-    if (u == 15 || !st_on(u)) { return; }
+    if (u == 15) { return; }
     let s: i64 = st_s[u]; let safe: i64 = blob_info(bslot(), 2);
     if (s == 4) { if (u != g_bag_crate) { st_free(u); } return; }
     let d: i64 = max(abs(st_x(u) - (g_px >> 8)), abs(st_z(u) - (g_pz >> 8)));
@@ -460,8 +461,10 @@ fn st_visit(u: i64) {
     if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3; }
 }
 fn st_tick() {
-    st_visit(st_i); st_i = (st_i + 1) & 63;
-    st_fires(); st_crops();
+    if (st_on(st_i)) { st_visit(st_i); }          // (each is asked for here, not in itself: a function that is called costs its whole length)
+    st_i = (st_i + 1) & 63;
+    if (g_time >= st_next) { st_fires(); }
+    if (g_time >= st_ripe) { st_crops(); }
     if (st_orph) { st_orphans(); }
 }
 // You are about to wake far from here: with few free hands left, what has not been written goes into the land now

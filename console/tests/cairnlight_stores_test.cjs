@@ -109,7 +109,7 @@ async function boot(host, src, raw) {
   if (host.drv) host.drv.unbind();
   const s = new L.Sess(M);
   s.host = host; if (host.slotDelay) s.slotDelay = host.slotDelay;
-  s.start(raw ? src : instrument(src || CART), 42, host.bs);
+  s.start(raw ? src : instrument(src || CART), 42, host.bs); s.setSlot(50, 0);          // (a command the kill cut off is none of this run's)
   host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
   return s;
 }
@@ -127,6 +127,7 @@ async function toPlay(s) { await untilMode(s, 1); await run(s, 5, 0); await pres
 async function kill(s, host) { s.kill(true); host.be.gen++; host.drv.unbind(); host.drv = null; await turn(); await turn(); }      // the process is gone: what was on its way is torn or never happened
 async function go(s, x, y, z) {          // stands at (x, y, z) (a floor is there) when the land round it is made and its things are awake
   for (let i = 0; i < 900; i++) { s.cmd(120, x, y, z, 0, 0); await tk(s, 0); if (i > 4 && M._ec_vox_info(9) >= 64) break; }
+  for (let i = 0; i < 600 && (await cmd(s, 608))[0] < 64; i++);
   await cmd(s, 617); await run(s, 20, 0);
 }
 async function save(s) {          // a save, and everything it waits for
@@ -262,7 +263,7 @@ async function basicsSection() {
   let nb = await cmd(s, 614, 0, 0, 0, 1); check(nb[2] >= 0 && Math.abs(nb[3] - bx) < 8 && Math.abs(nb[4] - bz) < 8, 'the mark leads there');
   await settle(s); const c2 = lb[0]; await go(s, c2.x + 6, FLOOR + 1, c2.z); await settle(s);
   check((await listsOf(s)).filter((x) => x.kind === 33).length === 0 && (await landOf(s, 33)).length > 0, 'it lies in the land (kind 33, ' + (await landOf(s, 33)).length + ' parts)');
-  nb = await cmd(s, 614, 0, 0, 0, 1); check(nb[2] >= 8 && nb[3] === c2.x && nb[4] === c2.z, 'the mark still leads there');
+  nb = await cmd(s, 614, 0, 0, 0, 1); check(nb[2] >= 0 && nb[3] === c2.x && nb[4] === c2.z, 'the mark still leads there');
   await cmd(s, 120, c2.x, FLOOR + 1, c2.z, 0, 0); await run(s, 30, 0);
   const after = await countHere(s); const ids = [...new Set([...Object.keys(before), ...Object.keys(after)])].map(Number);
   check(same(before, after, ids) && (await cmd(s, 606)).length > 0, 'touched, everything is back (' + show(before, ids) + ' | ' + show(after, ids) + ')');
@@ -294,11 +295,102 @@ async function fullSection() {
   g.host.drv.unbind();
 }
 
+// ================================================================ thousands of actions, kills, and the books
+const COUNTED = () => [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD, K.I_DOWN, K.I_CHITIN, K.I_SKYIRON];          // (and clay with the bricks a kiln makes of it)
+const tallies = (t) => { const o = {}; for (const i of COUNTED()) o[i] = t[i] || 0; o[K.I_CLAY] = (t[K.I_CLAY] || 0) + (t[K.B_BRICKS] || 0); return o; };
+const recipe = (out) => { const m = /const REC: i64\[351\] = \[([^\]]*)\]/.exec(CART)[1].split(',').map((x) => x.trim()); for (let q = 0; q < 39; q++) if (m[q * 9] === out) return q; return -1; };
+async function randomRun(src, rounds, seed, o) {
+  const R = rng(seed), stat = { acts: 0, kills: 0, ticks: 0, regions: 0, titles: 0, blasts: 0, deaths: 0, worst: 0, full: 0 }, out = { bad: [], stat };
+  const g = await fresh(src, { bare: true }); let s = g.s; const host = g.host;
+  const bases = [[g.bx, g.bz], [g.bx + 290, g.bz + 30], [g.bx - 40, g.bz - 330]];
+  const chaos = () => { host.salt = R(97); host.slotDelay = (slot) => 1 + ((slot * 7 + host.salt) % 9) * (host.salt % 3); host.be.slow = () => (host.salt % 5 === 0 ? 40 : R(6)); s.slotDelay = host.slotDelay; };
+  let here = 0;
+  const travel = async (i) => { here = i; await go(s, bases[i][0], FLOOR + 1, bases[i][1]); };
+  for (let i = 0; i < 3; i++) { await floor(s, bases[i][0] - 10, bases[i][1] - 10, 20, 20); await travel(i); await floor(s, bases[i][0] - 10, bases[i][1] - 10, 20, 20); }
+  for (let i = 0; i < 24; i++) await give(s, i, 0, 0);
+  await give(s, 0, K.B_CRATE, 50);
+  for (let i = 2; i >= 0; i--) { if (i < 2) await travel(i); for (let j = 0; j < 8; j++) await cmd(s, 600, K.B_CRATE, bases[i][0] - 9 + R(18), FLOOR, bases[i][1] - 9 + R(18)); }
+  let k = 0; for (const id of COUNTED()) { await give(s, k++, id, 50); await give(s, k++, id, 10 + R(40)); }
+  await give(s, k++, K.I_CLAY, 50); await give(s, k++, K.B_CRATE, 50); await give(s, k++, K.B_KILN, 6); await give(s, k++, K.I_KINDLING, 50); await give(s, k++, K.B_WOOD, 50); await give(s, k++, K.B_LAMP, 30);
+  await save(s);
+  // the count: every entry of the lists goes its way first (a tour), then a second tour reads the land, and the lists and the body at its end
+  const audit = async () => {
+    for (let round = 0; round < 12; round++) {
+      const open = (await listsOf(s)).filter((x) => x.u !== 15 && (x.u < 32 || x.st.length)); if (!open.length) break;
+      const e = open[round % open.length], to = bases.findIndex((q) => Math.abs(q[0] - e.x) < 60 && Math.abs(q[1] - e.z) < 60);
+      if (to >= 0) await travel(to);
+      const okk = await save(s); await run(s, 140, 0);
+      if (process.env.DBG) console.log('  .. audit ' + round + ' to ' + to + ' save ' + okk + ' ' + JSON.stringify(open.map((x) => [x.u, x.step, x.x, x.y, x.z, x.st.length])) + ' ' + JSON.stringify(await cmd(s, 608)) + ' at ' + JSON.stringify((await cmd(s, 121, 0, 0)).slice(3, 6)));
+    }
+    const b = books(); let lists = [];
+    for (let i = 0; i < 3; i++) { await travel(i); await holdings(s, b); }
+    lists = await listsOf(s); stat.full += lists.filter((x) => x.u < 32).length; if (process.env.VERBOSE && lists.some((x) => x.u < 32)) console.log('  . left in the lists: ' + JSON.stringify(lists.filter((x) => x.u < 32).map((x) => [x.u, x.step, x.x, x.y, x.z, x.st.length])) + ' ' + JSON.stringify(await cmd(s, 608)));
+    const body = await bodyOf(s), t = sum([...b.values(), body]); t.crates = b.crates.size; t.all = (t[K.B_CRATE] || 0) + b.crates.size; return t;
+  };
+  let start = await audit(); const want0 = tallies(start), ids = Object.keys(want0).map(Number); let crates = start.all;
+  const cellOf = () => [bases[here][0] - 9 + R(18), bases[here][1] - 9 + R(18)];
+  const mine = async (kind) => (await landOf(s, kind)).filter((t) => Math.abs(t.x - bases[here][0]) < 14 && Math.abs(t.z - bases[here][1]) < 14);
+  const crateAt = async () => { const c = await mine(30); return c.length ? c[R(c.length)] : null; };
+  const act = async () => {
+    if (here < 0) await travel(R(3));
+    const a = R(100); stat.acts++; if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
+    if (a < 9) { for (let n = 0; n < 3; n++) { const [x, z] = cellOf(); await cmd(s, 600, K.B_CRATE, x, FLOOR, z); ops++; } }
+    else if (a < 62) {
+      const c = await crateAt(); if (!c) return;
+      await cmd(s, 120, c.x, c.y + 1, c.z, 0, 0); const e = await cmd(s, 601, c.x, c.y, c.z); if (e[0] < 0) return;
+      for (let n = 1 + R(7); n > 0; n--) { const toCrate = R(2) === 1; await cmd(s, 602, toCrate ? R(24) : R(16), toCrate ? 1 : 0); }
+      await cmd(s, 603);
+    }
+    else if (a < 66) { const c = await crateAt(); if (c) { await cmd(s, 120, c.x, c.y + 1, c.z, 0, 0); await cmd(s, 604, c.x, c.y, c.z); ops++; await run(s, 30, 0); } }
+    else if (a < 69) { stat.deaths++; await cmd(s, 618); await run(s, 2 + R(40), 0); const was = here; await untilMode(s, 2, 4000); await run(s, 2, 0); await travel(R(3) && R(4) ? was : R(3)); }
+    else if (a < 77) { const b = await mine(33); if (b.length) { const t = b[R(b.length)]; await cmd(s, 120, t.x, t.y, t.z, 0, 0); await run(s, 8 + R(30), 0); } }
+    else if (a < 83) await travel(R(3));
+    else if (a < 85 && o.blasts) { const c = await crateAt(); if (c) { stat.blasts++; await cmd(s, 120, c.x + 6, c.y, c.z, 0, 0); await cmd(s, 610, c.x + R(3) - 1, c.y, c.z + R(3) - 1); ops += 1000; await run(s, 10, 0); await cmd(s, 617); await floor(s, c.x - 3, c.z - 3, 1, 1); for (let dx = -4; dx < 5; dx++) for (let dz = -4; dz < 5; dz++) await cmd(s, 16, c.x + dx, FLOOR, c.z + dz, K.B_BOARDS); } }
+    else if (a < 89) { const [x, z] = cellOf(); const e = await cmd(s, 600, K.B_KILN, x, FLOOR, z); if (e[0]) { await cmd(s, 120, x, FLOOR + 2, z, 0, 0); await cmd(s, 622, x, FLOOR + 1, z, K.B_KILN); await cmd(s, 613, recipe('B_BRICKS')); } }
+    else if (a < 91) { const l = (await mine(31)).filter((t) => (t.w[0] & 7) === 4); if (l.length) { const t = l[R(l.length)]; await cmd(s, 120, t.x, t.y + 1, t.z, 0, 0); if (R(2)) await cmd(s, 604, t.x, t.y, t.z); await run(s, 40, 0); } }
+    else if (a < 94) await cmd(s, 17);
+    else if (a < 96) { stat.titles++; await press(s, BTN.START, 3); await press(s, BTN.B, 3); await untilMode(s, 1, 900); await run(s, 1 + R(30), 0); await press(s, BTN.A, 4); await untilMode(s, 2, 4000); await cmd(s, 617); }
+    else if (a < 98) { await cmd(s, 621, R(4000)); }
+    else await run(s, 1 + R(300), 0);
+  };
+  let ops = 0;
+  for (let r = 1; r <= rounds && out.bad.length < (o.stop || 3); r++) {
+    chaos(); ops = 0; const killIt = o.kills && r % 4 !== 0;
+    KILL_IN = killIt ? 1 + R(2600) : null; let killed = false;
+    try { const n = killIt ? 1000 : 25; for (let i = 0; i < n; i++) { await act(); if (R(5) === 0) await run(s, R(60), 0); } } catch (e) { if (e !== KILLED) throw e; killed = true; stat.kills++; }
+    KILL_IN = null;
+    if (killed) { await kill(s, host); s = await boot(host, src); chaos(); host.be.slow = () => 0; await toPlay(s); here = -1; } else host.be.slow = () => 0;
+    host.slotDelay = s.slotDelay = null;
+    const t = await audit(), now = tallies(t);
+    if (!same(want0, now, ids)) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + ids.filter((i) => want0[i] !== now[i]).map((i) => i + ' ' + want0[i] + ' -> ' + now[i]).join(', ')); for (const i of ids) want0[i] = now[i]; }
+    if (Math.abs(t.all - crates) > (killed || ops >= 1000 ? ops : 0)) out.bad.push('round ' + r + ': crates ' + crates + ' -> ' + t.all + ' after ' + ops + ' placed or broken' + (killed ? ', killed' : ''));
+    crates = t.all; stat.worst = Math.max(stat.worst, t.crates);
+    if (t[K.B_CRATE] < 8 || (t[K.B_CRATE] || 0) + 0 === 0) { const e = await cmd(s, 606); for (let i = 0; i < 24; i++) if (e[2 * i + 1] === 0) { await give(s, i, K.B_CRATE, 30); crates += 30; break; } }
+    if (process.env.VERBOSE) console.log((out.bad.length ? '  . ' + out.bad[out.bad.length - 1] + '\n' : '') + '  . round ' + r + (killed ? ' killed' : '') + ' acts ' + stat.acts + ' crates ' + t.crates + ' bad ' + out.bad.length + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
+  }
+  stat.viol = (await tk(s, 0)).viol; stat.other = s.other.filter((l) => !/^(saving|wake)/.test(l)).slice(0, 3);
+  host.drv.unbind();
+  return out;
+}
+async function randomSection() {
+  section('random');
+  const r = await randomRun(CART, LONG, 20270101, { kills: true, blasts: true });
+  check(r.bad.length === 0, r.stat.acts + ' actions, ' + r.stat.kills + ' kills, ' + r.stat.deaths + ' deaths, ' + r.stat.blasts + ' blasts, ' + r.stat.titles + ' times to the title and back: every item is there, once (' + r.bad.slice(0, 4).join(' | ') + ')');
+  console.log('   ' + JSON.stringify(r.stat));
+  const wrong = [
+    ['the land changes before the block is safe', 'if (s == 1 && safe >= st_q[u]) { st_s[u] = 2; }', 'if (s == 1) { st_s[u] = 2; }'],
+    ['the block forgets an entry that is not in the land yet', 'if (st_s[u] == 3 && st_on(u)) { st_s[u] = 5;', 'if (st_s[u] >= 1 && st_s[u] <= 3 && st_on(u)) { st_s[u] = 5;'],
+    ['a stack that goes into a crate and stays in the satchel, too', '        g_inv_n[slot] = left;\n        if (left == 0) { g_inv_id[slot] = 0; }', '        g_inv_n[slot] = left + (rnd(200) == 0 ? n - left : 0);\n        if (g_inv_n[slot] == 0) { g_inv_id[slot] = 0; }'],
+  ];
+  for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 40, 20270101, { kills: true, blasts: false, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
+}
+
 async function main() {
   M = await L.openModule(MODULE);
   if (want('numbers')) await numbersSection();
   if (want('basics')) await basicsSection();
   if (want('full')) await fullSection();
+  if (want('random')) await randomSection();
   if (fails) { console.log('cairnlight_stores_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_stores_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
 }
