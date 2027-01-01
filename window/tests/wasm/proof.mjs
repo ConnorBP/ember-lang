@@ -1,7 +1,7 @@
 // proof.mjs - T1: what every place where the engine runs has to answer alike. The same function runs in Node (run.mjs here), in workerd (tests/workers) and in
 // Chromium (tests/browser), on the same .wasm; the native core reads the same files (tests/native). It imports nothing, so that a Worker and a page can load it.
 //   data: { vectors: vectors.json as an object, source: contract_game.ember, types: types.txt, sample: sample_run.txt, sampleSource: arena.ember,
-//           steps: steps.txt, stepGames: { name: the text of tests/games/NAME.ember } }
+//           steps: steps.txt, stepGames: { name: the text of tests/games/NAME.ember }, paramsSource: contract_params.ember }
 // gives { engine, facts: {name: text}, problems: [text] }: facts are compared between the places, problems is empty when all is well.
 export const fromHex = (h) => Uint8Array.from({ length: h.length / 2 }, (_, i) => parseInt(h.slice(2 * i, 2 * i + 2), 16));
 export const toHex = (b) => Array.from(b, (v) => v.toString(16).padStart(2, '0')).join('');
@@ -12,9 +12,11 @@ export function readSample(text) {
   return { seed: Number(f.seed), limits: { steps: Number(f.limit_steps), workStep: Number(f.limit_work_step) }, steps: Number(f.steps), finishReason: Number(f.finish_reason), stateHash: f.state_hash, results: f.results.split(' ').map(Number), log: fromHex(f.log) };
 }
 
+/** a log's params, as bigints */
+export function paramsOfLog(log) { const d = new DataView(log.buffer, log.byteOffset, log.byteLength); return Array.from({ length: d.getUint32(96, true) }, (_, i) => d.getBigInt64(100 + 8 * i, true)); }
 /** a log's records as run.step takes them */
 export function stepsOfLog(log) {
-  const out = []; let at = 96, cur = { keys: [], mouseX: 0, mouseY: 0, buttons: 0, wheel: 0, flags: 0 };
+  const out = []; let at = 100 + 8 * (log[96] | log[97] << 8), cur = { keys: [], mouseX: 0, mouseY: 0, buttons: 0, wheel: 0, flags: 0 };
   const num = () => { let v = 0, m = 1; for (;;) { const b = log[at++]; v += (b & 127) * m; if (b < 128) return v; m *= 128; } };
   const signed = () => { const v = num(); return v % 2 ? -(v + 1) / 2 : v / 2; };
   while (at < log.length) {
@@ -81,6 +83,20 @@ export async function proof({ createEngine, REASON }, module, data) {
   }
   let refused = 0;
   for (const v of vectors.bad) { const r = engine.replay({ source, seed: vectors.badSeed, log: fromHex(v.log), anyEngine: true }); same(`bad log '${v.name}'`, [r.ok, r.reason], [false, v.reason]); refused++; }
+  facts['bad logs'] = String(refused);
+  // the same with params (contract_params.ember): played again, live, drawn; and every log that was recorded with another list
+  const room = vectors.params.good.find((g) => g.name === 'room').params.map(BigInt);
+  for (const v of vectors.params.good) {
+    const log = fromHex(v.log), params = v.params.map(BigInt), game = { source: data.paramsSource, seed: v.seed, params }, want = [v.expect.steps, v.expect.finishReason, v.expect.results, v.expect.stateHash];
+    const r = engine.replay({ ...game, log, anyEngine: true }), run = engine.start(game); let picture = null;
+    same(`params '${v.name}': replay`, [r.reasonName, r.steps, r.finishReason, r.results, r.stateHash], ['OK', ...want]);
+    for (const s of stepsOfLog(log)) { run.step(s); picture = run.draw(0, 320, 180); }
+    same(`params '${v.name}': played live and drawn`, [run.steps(), run.finishReason(), run.results(), run.stateHash()], want);
+    same(`params '${v.name}': the picture`, picture === null ? '' : toHex(new Uint8Array(picture.words.buffer, picture.words.byteOffset, picture.words.byteLength)), v.picture);
+    const again = run.takeLog(); again.fill(0xee, 32, 64); same(`params '${v.name}': the log written again`, toHex(again), v.log);
+    facts[`params ${v.name}`] = `${r.stateHash} units ${r.units}`; run.destroy();
+  }
+  for (const v of vectors.params.bad) { const r = engine.replay({ source: data.paramsSource, seed: vectors.badSeed, params: room, log: fromHex(v.log), anyEngine: true }); same(`bad log with params '${v.name}'`, [r.ok, r.reason, r.steps], [false, v.reason, 0]); refused++; }
   facts['bad logs'] = String(refused);
   let types = 0;
   for (const line of data.types.split('\n').filter((l) => l !== '')) {

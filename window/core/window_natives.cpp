@@ -139,6 +139,28 @@ int64_t n_wheel() { GATE(N_wheel, 0); return R().in_now.wheel; }
 int64_t n_mouse_in() { GATE(N_mouse_in, 0); return (R().in_now.flags & EW_MOUSE_IN) != 0; }
 int64_t n_focused() { GATE(N_focused, 0); return (R().in_now.flags & EW_FOCUSED) != 0; }
 
+// ---- params ----
+const std::vector<int64_t>& params_of(const EwRun& r) {
+#ifdef EW_TEST_FAULTS
+    if (faults().params_shared) {      // the fault: one place for all runs, filled by the one that began last
+        static std::vector<int64_t> last;
+        if (r.phase == EW_IN_ENTRY) last = r.params;
+        return last;
+    }
+#endif
+    return r.params;
+}
+int64_t n_params() { GATE(N_params, 0); return int64_t(params_of(R()).size()); }
+int64_t n_param(int64_t i) {
+    GATE(N_param, 0);
+    const std::vector<int64_t>& p = params_of(R());
+    if (uint64_t(i) < p.size()) return p[size_t(i)];
+    if (faults().param_anywhere) return 0;
+    native_trap("param(" + std::to_string((long long)i) + "): the run has " + std::to_string(p.size()) + (p.size() == 1 ? " param" : " params") +
+                (p.empty() ? "" : p.size() == 1 ? ", number 0" : ", numbers 0 to " + std::to_string(p.size() - 1)));
+    return 0;
+}
+
 // ---- results ----
 void n_result(int64_t slot, int64_t v) {
     GATE(N_result, );
@@ -174,6 +196,7 @@ void register_window_natives(std::unordered_map<std::string, NativeSig>& m) {
     add_native(m, N_mouse, (void*)&n_mouse); add_native(m, N_mousep, (void*)&n_mousep); add_native(m, N_mouser, (void*)&n_mouser);
     add_native(m, N_wheel, (void*)&n_wheel); add_native(m, N_mouse_in, (void*)&n_mouse_in); add_native(m, N_focused, (void*)&n_focused);
     add_native(m, N_result, (void*)&n_result); add_native(m, N_finish, (void*)&n_finish);
+    add_native(m, N_param, (void*)&n_param); add_native(m, N_params, (void*)&n_params);
     register_draw_natives(m);
     register_sound_natives(m);
     if (auto it = m.find("f64_bits"); it != m.end()) it->second.fn_ptr = (void*)&n_f64_bits;

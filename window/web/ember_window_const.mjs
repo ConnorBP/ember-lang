@@ -1,6 +1,6 @@
 // ember_window_const.mjs - the numbers of window/core/ember_window.hpp that JavaScript needs. tests/contract/const_test.mjs compares
 // the two files. No imports, nothing runs here: the engine and the browser host both take this in.
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 export const STEPS_PER_SECOND = 60;
 export const ENGINE_MARK = 'EMBER-WINDOW-ENGINE-HASH-FOLLOWS';   // in the .wasm file, then a 0, then the 32 bytes of ew_engine_hash()
 export const HASH_MARK = 0xee;        // those 32 bytes while the hash is worked out
@@ -11,7 +11,7 @@ export const GAME_SECTION = 'ember_window.game';   // the custom section of a ga
 export const LIMIT_NAMES = Object.freeze(['steps', 'logBytes', 'workStep', 'workEntry', 'depth', 'workDraw', 'workRun']);
 export const LIMIT_BYTES = 32;
 export const DEFAULT_LIMITS = Object.freeze({ steps: 36000, logBytes: 262144, workStep: 1000000, workEntry: 10000000, depth: 256, workDraw: 2000000, workRun: 3000000000 });
-export const LEAST_LIMITS = Object.freeze({ steps: 1, logBytes: 96, workStep: 1000, workEntry: 1000, depth: 8, workDraw: 1000, workRun: 1000 });
+export const LEAST_LIMITS = Object.freeze({ steps: 1, logBytes: 100, workStep: 1000, workEntry: 1000, depth: 8, workDraw: 1000, workRun: 1000 });
 export const MOST_LIMITS = Object.freeze({ steps: 10000000, logBytes: 16777216, workStep: 2000000000, workEntry: 2000000000, depth: 512, workDraw: 2000000000, workRun: 9007199254740991 });
 
 export const FLAG = Object.freeze({ RECORD: 1, SOUND: 2, ANY_ENGINE: 4 });
@@ -19,7 +19,7 @@ export const STATUS = Object.freeze({ RUNNING: 0, FINISHED: 1, TRAPPED: 2, NOT_S
 export const REASON = Object.freeze({
   OK: 0, TOO_BIG: 1, SHORT: 2, MAGIC: 3, VERSION: 4, HEAD: 5, LENGTH: 6, STEP_LIMIT: 7, LIMITS: 8, ENGINE: 9, SOURCE: 10, SEED: 11,
   CUT: 12, CODING: 13, RANGE: 14, STEP_COUNT: 15, AFTER_FINISH: 16, NOT_FINISHED: 17, TRAP: 18, COMPILE: 19, MEMORY: 20,
-  WORK: 21, ENGINE_STOPPED: 22,
+  WORK: 21, ENGINE_STOPPED: 22, PARAMS: 23,
 });
 
 // input: byte places in EwInput (24 bytes), button bits, flag bits
@@ -41,8 +41,12 @@ export const KEYS = Object.freeze({
   114, ControlRight: 116, ShiftRight: 117, AltRight: 118,
 });
 
-// the log's head
-export const LOG = Object.freeze({ HEAD: 96, VERSION: 1, AT_STEPS: 8, AT_BODY: 12, AT_SEED: 16, AT_WORK_STEP: 20, AT_WORK_ENTRY: 24, AT_DEPTH: 28, AT_ENGINE: 32, AT_SOURCE: 64 });
+// how many whole numbers start and replay take as params, and the bytes of one
+export const MOST_PARAMS = 4096;
+export const PARAM_BYTES = 8;
+
+// the log's head; the params follow it, then the steps
+export const LOG = Object.freeze({ HEAD: 100, VERSION: 2, AT_STEPS: 8, AT_BODY: 12, AT_SEED: 16, AT_WORK_STEP: 20, AT_WORK_ENTRY: 24, AT_DEPTH: 28, AT_ENGINE: 32, AT_SOURCE: 64, AT_PARAMS: 96 });
 
 // the draw list: op numbers and words of a command (TEXT: 6 and the letters)
 export const DRAW = Object.freeze({ CLEAR: 1, RECT: 2, FRAME: 3, LINE: 4, DISC: 5, RING: 6, SPRITE: 7, TEXT: 8, CLIP: 9, NOCLIP: 10 });

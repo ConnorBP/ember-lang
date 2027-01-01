@@ -1,4 +1,4 @@
-// window_log.cpp - the input log (header, "the log, version 1") and replay. Plan 2.5: one way to write a run, two passes over a log, the
+// window_log.cpp - the input log (header, "the log, version 2") and replay. Plan 2.5: one way to write a run, two passes over a log, the
 // first of which allocates nothing and is bounded by the bytes of the log alone. window/tests/contract/reference.mjs is the second implementation.
 #include "window_internal.hpp"
 
@@ -62,7 +62,7 @@ void log_record_step(EwRun& r, const EwInput& in) {
 }
 uint64_t log_size_with(const EwRun& r, const EwInput& in) {
     const InCode cur = code_of(in);
-    uint64_t size = kLogHead + r.body.size();
+    uint64_t size = kLogHead + kLogParamBytes * uint64_t(r.params.size()) + r.body.size();
     if (same(cur, r.log_prev)) return size + repeat_len(r.log_repeat + 1);
     return size + repeat_len(r.log_repeat) + record_len(cur, r.log_prev);
 }
@@ -70,6 +70,7 @@ uint64_t log_size_with(const EwRun& r, const EwInput& in) {
 const uint8_t* engine_hash() { return const_cast<const uint8_t*>(ew_engine_hash()); }
 
 static void put32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = uint8_t(v >> (8 * i)); }
+static void put64(uint8_t* p, uint64_t v) { put32(p, uint32_t(v)); put32(p + 4, uint32_t(v >> 32)); }
 void make_log_head(const EwRun& r, uint8_t* head, uint32_t steps, uint32_t body_bytes) {
     std::memset(head, 0, kLogHead);
     std::memcpy(head, "EWLG", 4);
@@ -85,13 +86,15 @@ void make_log_head(const EwRun& r, uint8_t* head, uint32_t steps, uint32_t body_
     const volatile uint8_t* eh = ew_engine_hash();
     for (int i = 0; i < 32; ++i) head[EW_L_ENGINE + i] = eh[i];
     std::memcpy(head + EW_L_SOURCE, r.source_sha, 32);
+    put32(head + EW_L_PARAMS, uint32_t(r.params.size()));
 }
 
 const uint8_t* build_log(EwRun& r, uint32_t* len) {
     std::vector<uint8_t> body = r.body;
     put_repeat(body, r.log_repeat);
-    r.log_out.assign(kLogHead, 0);
+    r.log_out.assign(kLogHead + kLogParamBytes * r.params.size(), 0);
     make_log_head(r, r.log_out.data(), r.steps, uint32_t(body.size()));
+    for (size_t i = 0; i < r.params.size(); ++i) put64(r.log_out.data() + kLogHead + kLogParamBytes * i, uint64_t(r.params[i]));
     r.log_out.insert(r.log_out.end(), body.begin(), body.end());
     *len = uint32_t(r.log_out.size());
     return r.log_out.data();
@@ -202,14 +205,16 @@ private:
 
 uint32_t get32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 
-// the first checks, on the head alone: the reason, or 0
-int check_head(const uint8_t* log, uint32_t n, const EwLimits& lim, uint32_t seed, const uint8_t sha[32], uint32_t flags) {
+int64_t get64(const uint8_t* p) { return int64_t(uint64_t(get32(p)) | uint64_t(get32(p + 4)) << 32); }
+
+// the first checks, on the head and the params alone: the reason, or 0 (then the body begins behind as many params as the caller has given)
+int check_head(const uint8_t* log, uint32_t n, const EwLimits& lim, uint32_t seed, const uint8_t sha[32], uint32_t flags, const Params& params) {
     if (n > lim.log_bytes) return EW_R_TOO_BIG;
     if (n < kLogHead) return EW_R_SHORT;
     if (std::memcmp(log, "EWLG", 4) != 0) return EW_R_MAGIC;
     if (log[EW_L_VERSION] != kLogVersion) return EW_R_VERSION;
     if (log[EW_L_FLAGS] != 0 || log[EW_L_HEAD] != kLogHead || log[EW_L_HEAD + 1] != 0) return EW_R_HEAD;
-    if (get32(log + EW_L_BODY) != n - kLogHead) return EW_R_LENGTH;
+    if (kLogParamBytes * uint64_t(get32(log + EW_L_PARAMS)) + get32(log + EW_L_BODY) != n - kLogHead) return EW_R_LENGTH;
     if (get32(log + EW_L_STEPS) > lim.steps) return EW_R_STEP_LIMIT;
     if (get32(log + EW_L_WORK_STEP) != lim.work_step || get32(log + EW_L_WORK_ENTRY) != lim.work_entry || get32(log + EW_L_DEPTH) != lim.depth) return EW_R_LIMITS;
     if (!(flags & EW_ANY_ENGINE)) {
@@ -218,11 +223,14 @@ int check_head(const uint8_t* log, uint32_t n, const EwLimits& lim, uint32_t see
     }
     if (get32(log + EW_L_SEED) != seed) return EW_R_SEED;
     if (std::memcmp(log + EW_L_SOURCE, sha, 32) != 0) return EW_R_SOURCE;
+    if (faults().params_unseen) return 0;
+    if (get32(log + EW_L_PARAMS) != params.n) return EW_R_PARAMS;
+    for (uint32_t i = 0; i < params.n; ++i) if (get64(log + kLogHead + kLogParamBytes * i) != params.p[i]) return EW_R_PARAMS;
     return 0;
 }
 }  // namespace
 
-EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const EwGame* game) {
+EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const Params& params, const EwGame* game) {
     std::unique_ptr<EwRun> r(new (std::nothrow) EwRun);
     if (!r) return nullptr;
     r->game = game;
@@ -233,13 +241,15 @@ EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimit
         r->source.assign(reinterpret_cast<const char*>(src), len);
         sha256(src, len, r->source_sha);
         std::string why;
-        if (!limits_ok(r->limits, &why)) { r->diag.add("load", 0, 0, why); r->reason = EW_R_COMPILE; r->status = EW_NOT_STARTED; return r.release(); }
-        // pass 0: the head
-        if (const int e = check_head(log, log_len, r->limits, seed, r->source_sha, flags)) { r->reason = e; r->status = EW_NOT_STARTED; return r.release(); }
-        const uint32_t steps = get32(log + EW_L_STEPS);
+        if (!limits_ok(r->limits, params, &why)) { r->diag.add("load", 0, 0, why); r->reason = EW_R_COMPILE; r->status = EW_NOT_STARTED; return r.release(); }
+        r->params.assign(params.p, params.p + params.n);
+        // pass 0: the head and the params
+        if (const int e = check_head(log, log_len, r->limits, seed, r->source_sha, flags, params)) { r->reason = e; r->status = EW_NOT_STARTED; return r.release(); }
+        const uint32_t steps = get32(log + EW_L_STEPS), before = kLogHead + kLogParamBytes * get32(log + EW_L_PARAMS), body_bytes = log_len - before;
+        const uint8_t* const body = log + before;
         // pass 1: the whole body, nothing allocated, no number of the file sizes anything
         {
-            Reader rd(log + kLogHead, log_len - kLogHead, steps);
+            Reader rd(body, body_bytes, steps);
             uint64_t rep;
             int e;
             while ((e = rd.next(rep)) == 0) {}
@@ -265,23 +275,21 @@ EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimit
         if (const int e = bad(*r)) { r->reason = e; return r.release(); }
         // pass 2: a mouse outside the view (now that the view is known)
         if (r->view_mode == EW_VIEW_FIT) {
-            Reader rd(log + kLogHead, log_len - kLogHead, steps);
+            Reader rd(body, body_bytes, steps);
             uint64_t rep;
             const int64_t lx = int64_t(r->view_w) * 4, ly = int64_t(r->view_h) * 4;
             while (rd.next(rep) == 0)
                 if (rep == 0 && (rd.cur.x > lx || rd.cur.x < -lx || rd.cur.y > ly || rd.cur.y < -ly)) { r->reason = EW_R_RANGE; return r.release(); }
         }
         // pass 3: the steps
-        Reader rd(log + kLogHead, log_len - kLogHead, steps);
+        Reader rd(body, body_bytes, steps);
         uint64_t rep;
-        uint32_t played = 0;
         while (rd.next(rep) == 0) {
             const uint64_t times = rep ? rep : 1;
             for (uint64_t i = 0; i < times; ++i) {
                 if (r->status == EW_FINISHED) { r->reason = EW_R_AFTER_FINISH; return r.release(); }
                 r->in_next = input_of(rd.cur);
                 play_step(*r);
-                ++played;
                 if (const int e = bad(*r)) { r->reason = e; return r.release(); }
             }
         }

@@ -51,7 +51,7 @@ std::string game_with(const std::string& call, uint32_t phase, Where how) {
 
 // what came of a game in a phase: 0 nothing, 1 trapped (draw: the picture is empty and the run goes on)
 int outcome(const std::string& src, uint32_t phase, std::string* why = nullptr) {
-    Game g(src);
+    Game g(src, 1, 0, nullptr, {7, 8});
     if (phase == EW_IN_ENTRY) { if (why) *why = g.diag(); return g.status() == EW_TRAPPED ? 1 : (g.status() == EW_NOT_STARTED ? 2 : 0); }
     if (g.status() != EW_RUNNING) { if (why) *why = g.diag(); return 2; }
     if (phase == EW_IN_STEP) { const int s = g.step(); if (why) *why = g.diag(); return s == EW_TRAPPED ? 1 : (s < 0 ? 2 : 0); }

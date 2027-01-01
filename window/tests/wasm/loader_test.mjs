@@ -46,7 +46,7 @@ export async function loaderTests(s) {
   const saysWhat = async (o) => { try { await createEngine(o); return ''; } catch (e) { return e.message; } };
   s.eq([(await saysWhat({ module: new Uint8Array(8) })).includes('compile them first'), (await saysWhat({ module: Promise.resolve(module) })).includes('await it'), (await saysWhat({ module: { module, instance: {} } })).includes('.module'), (await saysWhat({ module: './x.wasm' })).includes('load and compile')], [true, true, true, true], 'createEngine says what was given instead of a module and what to do with it');
   const engine = await createEngine({ module });
-  s.ok(/^[0-9a-f]{64}$/.test(engine.hash) && engine.abiVersion === 2 && Object.isFrozen(engine), 'an engine has its hash and version');
+  s.ok(/^[0-9a-f]{64}$/.test(engine.hash) && engine.abiVersion === 3 && Object.isFrozen(engine), 'an engine has its hash and version');
 
   // start: arguments
   const source = ECHO, seed = 7, bad = {
@@ -72,7 +72,7 @@ export async function loaderTests(s) {
   s.eq([e.code, e.diagnostics.some((d) => d.kind === 'trap' && d.line === 2)], ['trap', true], 'a trap in @entry: code trap, with the place');
   e = caught({ source: ' '.repeat(1048577), seed }); s.eq([e.code, e.diagnostics[0].kind], ['compile', 'load'], 'a source of more than 1 MiB: refused by the core');
   s.eq(thrown(() => engine.start({ source: new Uint8Array(120 * 1048576), seed })), 'memory', 'a source larger than the memory: code memory');
-  s.eq(engine.replay({ source: new Uint8Array(120 * 1048576), seed, log: new Uint8Array(96) }).reasonName, 'MEMORY', 'and replay answers MEMORY');
+  s.eq(engine.replay({ source: new Uint8Array(120 * 1048576), seed, log: new Uint8Array(100) }).reasonName, 'MEMORY', 'and replay answers MEMORY');
   const before = engine.memoryBytes(), huge = engine.replay({ source, seed, log: new Uint8Array(80 * 1048576) });
   s.ok(huge.reason === REASON.TOO_BIG && engine.memoryBytes() === before, 'a log of 80 MiB is TOO_BIG and is never copied into the engine', `${huge.reasonName}, ${before} -> ${engine.memoryBytes()} bytes`);
   const bytes = engine.start({ source: new TextEncoder().encode(source), seed }), string = engine.start({ source, seed });

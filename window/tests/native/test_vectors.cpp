@@ -2,6 +2,8 @@
 // logs with their results and hashes and pictures, and the bad logs with the reason each must be refused for.
 #include "test_util.hpp"
 
+#include <cstring>
+
 using namespace ewt;
 
 namespace {
@@ -20,7 +22,7 @@ struct Vectors {
 std::vector<EwInput> decode(const std::vector<uint8_t>& log) {
     std::vector<EwInput> out;
     EwInput cur{};
-    size_t at = 96;
+    size_t at = kLogHead + 8 * (size_t(log[EW_L_PARAMS]) | size_t(log[EW_L_PARAMS + 1]) << 8);
     auto var = [&]() { uint64_t v = 0; int sh = 0; while (true) { const uint8_t b = log[at++]; v |= uint64_t(b & 127) << sh; sh += 7; if (b < 128) break; } return v; };
     auto unzig = [](uint64_t v) { return (v & 1) ? -int64_t((v + 1) / 2) : int64_t(v / 2); };
     while (at < log.size()) {
@@ -119,5 +121,56 @@ EW_TEST(vectors_bad_logs) {
         ew_destroy(r);
         ++n;
     }
-    CHECK(n >= 46);
+    CHECK(n >= 48);
+}
+
+// contract_params.ember: the same questions for runs with params
+EW_TEST(vectors_params) {
+    Vectors v; CHECK(v.load());
+    const std::string source = read_file(g_window_dir + "/tests/contract/contract_params.ember");
+    auto list_of = [](const std::string& t) { std::vector<int64_t> out; if (t != "-") for (const std::string& n : split(t, ' ')) out.push_back(std::stoll(n)); return out; };
+    auto replay = [&](uint32_t seed, const std::vector<int64_t>& params, const std::vector<uint8_t>& log) {
+        return ew_replay(reinterpret_cast<const uint8_t*>(source.data()), uint32_t(source.size()), seed, nullptr, log.data(), uint32_t(log.size()), EW_ANY_ENGINE | EW_RECORD, params.data(), uint32_t(params.size()));
+    };
+    std::vector<int64_t> room;
+    int good = 0, bad = 0;
+    for (const auto& l : v.lines) {
+        if (l[0] != "pgood") continue;
+        const std::string name = l[1];
+        const std::vector<int64_t> params = list_of(l[2]);
+        const uint32_t seed = uint32_t(std::stoul(l[3]));
+        const std::vector<uint8_t> log = from_hex(l[4]);
+        if (name == "room") room = params;
+        auto check_run = [&](EwRun* run, const char* how) {
+            CHECK_MSG(ew_status(run) == EW_FINISHED && std::to_string(ew_steps(run)) == l[5] && std::to_string(ew_finish_reason(run)) == l[6], name + " " + how);
+            CHECK_MSG(hash_text(ew_state_hash(run)) == l[7], name + " " + how + " hash " + hash_text(ew_state_hash(run)) + " wanted " + l[7]);
+            for (int i = 0; i < 16; ++i) CHECK_MSG(std::to_string(ew_results(run)[i]) == l[8 + i], name + " " + how + " result " + std::to_string(i));
+        };
+        EwRun* r = replay(seed, params, log);
+        CHECK_EQ(ew_reason(r), 0);
+        check_run(r, "replay");
+        uint32_t n = 0;
+        const uint8_t* again = ew_log(r, &n);
+        CHECK_MSG(n == log.size() && std::memcmp(again, log.data(), n) == 0, name + ": a log read is written again byte for byte");
+        ew_destroy(r);
+        Game g(source, seed, EW_RECORD, nullptr, params);
+        for (const EwInput& in : decode(log)) CHECK(g.step(&in) >= 0);
+        check_run(g.run, "live");
+        ew_draw(g.run, 0, 320, 180);
+        uint32_t words = 0;
+        const uint32_t* list = ew_draw_list(g.run, &words);
+        CHECK_MSG((words ? to_hex(reinterpret_cast<const uint8_t*>(list), words * 4) : "-") == l[24], name + ": the picture");
+        CHECK_MSG(hash_text(g.hash()) == l[7], name + ": hash after drawing");
+        ++good;
+    }
+    for (const auto& l : v.lines) {
+        if (l[0] != "pbad") continue;
+        EwRun* r = replay(12345, room, from_hex(l[3]));
+        CHECK_MSG(std::to_string(ew_reason(r)) == l[2], l[1] + ": reason " + std::to_string(ew_reason(r)) + ", wanted " + l[2]);
+        CHECK_MSG(ew_steps(r) == 0 && ew_status(r) == EW_NOT_STARTED, l[1] + ": nothing was played");
+        ew_destroy(r);
+        ++bad;
+    }
+    CHECK_EQ(good, 4);
+    CHECK_EQ(bad, 17);
 }

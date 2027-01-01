@@ -36,6 +36,7 @@ bool ew_test_fault(const char* name, bool on) {
                               {"host_exception_traps", &Faults::host_exception_traps}, {"game_stays", &Faults::game_stays},
                               {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay}, {"views_compare", &Faults::views_compare},
                               {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"texts_half", &Faults::texts_half}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
+                              {"params_unseen", &Faults::params_unseen}, {"params_shared", &Faults::params_shared}, {"param_anywhere", &Faults::param_anywhere}, {"hash_no_params", &Faults::hash_no_params},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
@@ -107,11 +108,12 @@ int64_t rnd_from(uint64_t& s, int64_t n) {
     return int64_t(v % uint64_t(n));
 }
 
-bool limits_ok(const EwLimits& l, std::string* why) {
+bool limits_ok(const EwLimits& l, const Params& params, std::string* why) {
     auto bad = [&](const char* name) { if (why) *why = std::string("limit '") + name + "' is outside its range"; return false; };
 #define L(f) if (l.f < kLeastLimits.f || l.f > kMostLimits.f) return bad(#f);
     L(steps) L(log_bytes) L(work_step) L(work_entry) L(depth) L(work_draw) L(work_run)
 #undef L
+    if (params.n > kMaxParams) { if (why) *why = std::to_string(params.n) + " params, and a run has at most " + std::to_string(kMaxParams); return false; }
     return true;
 }
 
@@ -540,7 +542,7 @@ void play_step(EwRun& r) {
 }
 
 // ---- starting -----------------------------------------------------------------------------------------------------------------
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game) {
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const Params& params, const EwGame* game) {
     std::unique_ptr<EwRun> r(new (std::nothrow) EwRun);
     if (!r) return nullptr;
     try {
@@ -551,7 +553,8 @@ EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits*
         r->rng_rules = seed;
         r->rng_draw = uint64_t(seed) ^ kDrawStream;
         std::string why;
-        if (!limits_ok(r->limits, &why)) { r->diag.add("load", 0, 0, why); return r.release(); }
+        if (!limits_ok(r->limits, params, &why)) { r->diag.add("load", 0, 0, why); return r.release(); }
+        r->params.assign(params.p, params.p + params.n);
         r->source.assign(reinterpret_cast<const char*>(src), len);
         sha256(src, len, r->source_sha);
         r->sound_on = (flags & EW_SOUND) != 0;

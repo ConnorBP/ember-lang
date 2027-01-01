@@ -20,9 +20,9 @@ EW_API const uint8_t* ew_engine_hash(void) { return const_cast<const uint8_t*>(e
 EW_API void* ew_alloc(uint32_t bytes) { return std::malloc(bytes ? bytes : 1); }
 EW_API void ew_free(void* p) { std::free(p); }
 
-EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags) {
+EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const int64_t* params, uint32_t n_params) {
     try {
-        return make_run(src, len, seed, limits, flags);
+        return make_run(src, len, seed, limits, flags, {params, n_params});
     } catch (...) {
         return nullptr;
     }
@@ -83,24 +83,26 @@ EW_API const uint8_t* ew_log(EwRun* run, uint32_t* len) {
     try { return build_log(*run, len); } catch (...) { *len = 0; return nullptr; }
 }
 
-EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags) {
+EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
+                        const int64_t* params, uint32_t n_params) {
     try {
-        return replay_log(src, len, seed, limits, log, log_len, flags);
+        return replay_log(src, len, seed, limits, log, log_len, flags, {params, n_params});
     } catch (...) {
         return nullptr;
     }
 }
-EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game) {
+EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game,
+                            const int64_t* params, uint32_t n_params) {
     try {
-        return make_run(src, len, seed, limits, flags, game);
+        return make_run(src, len, seed, limits, flags, {params, n_params}, game);
     } catch (...) {
         return nullptr;
     }
 }
 EW_API EwRun* ew_replay_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
-                             const EwGame* game) {
+                             const EwGame* game, const int64_t* params, uint32_t n_params) {
     try {
-        return replay_log(src, len, seed, limits, log, log_len, flags, game);
+        return replay_log(src, len, seed, limits, log, log_len, flags, {params, n_params}, game);
     } catch (...) {
         return nullptr;
     }

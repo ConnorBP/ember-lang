@@ -55,6 +55,10 @@ struct Faults {
     bool other_names = false;           // (compiling) a trap calls a function by the emitter's name, and its words go past a \0
     bool views_compare = false;         // two views may be compared, by their addresses
     bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
+    bool params_unseen = false;         // a replay does not compare the log's params with the caller's
+    bool params_shared = false;         // param() and params() read those of the run that was started last, whoever is playing
+    bool param_anywhere = false;        // param(i) outside the list gives 0 and no trap
+    bool hash_no_params = false;        // the state hash leaves the params out
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
@@ -126,6 +130,7 @@ struct InCode {
 };
 
 struct Hashing;   // window_hash.cpp: the walk of the types, made once
+struct Params { const int64_t* p = nullptr; uint32_t n = 0; };      // the caller's numbers, until they are copied
 
 // Where the lists and maps of a run get their memory. The language says the same words for "the game has used up its 16 MiB" (the same on every machine, a trap)
 // and "the engine has no memory" (it depends on what else this instance holds). The second is noted here: it is EW_R_MEMORY, no verdict on the run.
@@ -140,6 +145,7 @@ struct EwRun {
     // ---- what the caller gave
     ember::window::EwLimits limits{};
     uint32_t flags = 0, seed = 0;
+    std::vector<int64_t> params;                  // never changed after the start
     std::string source;
     uint8_t source_sha[32] = {};
     // ---- the compiled game
@@ -236,7 +242,7 @@ enum NativeIndex : int {
     N_tint, N_unit, N_pen, N_rect, N_rectb, N_line,
     N_circ, N_circb, N_spr, N_scale, N_turn, N_camera,
     N_zoom, N_clip, N_noclip, N_cursor, N_textsize, N_text,
-    N_num, N_numz, N_textw,
+    N_num, N_numz, N_textw, N_param, N_params,
     N_COUNT
 };
 // the names in the order of EW_NATIVE_LIST: a start-up check (and a test) compares them with kNativeNames
@@ -251,7 +257,7 @@ enum NativeIndex : int {
     "tint", "unit", "pen", "rect", "rectb", "line", \
     "circ", "circb", "spr", "scale", "turn", "camera", \
     "zoom", "clip", "noclip", "cursor", "textsize", "text", \
-    "num", "numz", "textw",
+    "num", "numz", "textw", "param", "params",
 extern const uint32_t kNativePhases[N_COUNT];
 bool native_table_ok();    // the enum above is in the order of EW_NATIVE_LIST (checked by the tests)
 extern const char* const kNativeNames[N_COUNT];
@@ -286,8 +292,8 @@ void play_step(EwRun& r);
 bool input_valid(const EwRun& r, const EwInput& in);
 void update_status_after_call(EwRun& r);
 void make_log_head(const EwRun& r, uint8_t* head, uint32_t steps, uint32_t body_bytes);
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game = nullptr);   // null: no memory
-bool limits_ok(const EwLimits& l, std::string* why);
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const Params& params, const EwGame* game = nullptr);   // null: no memory
+bool limits_ok(const EwLimits& l, const Params& params, std::string* why);
 uint64_t next_rng(uint64_t& s);
 int64_t rnd_from(uint64_t& s, int64_t n);
 void draw_reset(EwRun& r);
@@ -314,7 +320,7 @@ uint64_t log_size_with(const EwRun& r, const EwInput& in);         // bytes the 
 InCode code_of(const EwInput& in);
 EwInput input_of(const InCode& c);
 const uint8_t* build_log(EwRun& r, uint32_t* len);
-EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const EwGame* game = nullptr);
+EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const Params& params, const EwGame* game = nullptr);
 const uint8_t* engine_hash();
 
 // ---- the sound (window_sound.cpp)

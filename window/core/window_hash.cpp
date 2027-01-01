@@ -237,6 +237,10 @@ uint64_t compute_state_hash(const EwRun& r) {
     w.h.b(in, sizeof in);
     w.h.u32(uint32_t(r.hashing->count));
     for (const auto& g : r.hashing->globals) w.val(g.ty, w.at + g.off, true);
+    if (!r.params.empty() && !faults().hash_no_params) {
+        w.h.u32(uint32_t(r.params.size()));
+        for (const int64_t v : r.params) w.h.i64(v);
+    }
     return w.h.h;
 }
 

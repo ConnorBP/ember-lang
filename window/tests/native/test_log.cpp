@@ -25,6 +25,7 @@ int fuzz_count() { const char* e = std::getenv("EW_FUZZ_N"); return e ? std::ato
 
 // replay `log` (the engine hash natively is the vectors'); true when it was refused or played without a crash, and a log that was
 // accepted (finished, or all steps played) is written again byte for byte
+bool core_reason(int r) { return (r >= 0 && r <= EW_R_WORK) || r == EW_R_PARAMS; }
 struct Replayed { int reason = -1; bool roundtrip = true; };
 Replayed replay_checked(const Base& b, uint32_t seed, const std::vector<uint8_t>& log, const EwLimits* limits = nullptr) {
     Replayed out;
@@ -54,10 +55,10 @@ EW_TEST(log_random_byte_changes) {
         else if (kind == 1) log[rnd32() % log.size()] = uint8_t(rnd32());
         else if (kind == 2) log.resize(rnd32() % (log.size() + 1));
         else if (kind == 3) { const size_t at = rnd32() % (log.size() + 1); log.insert(log.begin() + long(at), uint8_t(rnd32())); }
-        else if (kind == 4) { if (log.size() > 96) log.erase(log.begin() + long(96 + rnd32() % (log.size() - 96))); }
-        else { for (int k = 0; k < 4; ++k) log[96 + rnd32() % (log.size() - 96)] = uint8_t(rnd32()); }
+        else if (kind == 4) { if (log.size() > kLogHead) log.erase(log.begin() + long(kLogHead + rnd32() % (log.size() - kLogHead))); }
+        else { for (int k = 0; k < 4; ++k) log[kLogHead + rnd32() % (log.size() - kLogHead)] = uint8_t(rnd32()); }
         const Replayed r = replay_checked(b, b.seed[which], log);
-        CHECK_MSG(r.reason >= 0 && r.reason <= EW_R_WORK, "a reason of the core");
+        CHECK_MSG(r.reason >= 0 && core_reason(r.reason), "a reason of the core");
         CHECK_MSG(r.roundtrip, "a log that was accepted is not written again byte for byte");
         (r.reason == EW_OK ? accepted : refused)++;
     }
@@ -72,13 +73,13 @@ EW_TEST(log_random_bytes) {
     for (int i = 0; i < n; ++i) {
         std::vector<uint8_t> log(rnd32() % 400);
         for (auto& x : log) x = uint8_t(rnd32());
-        if (i % 2 && log.size() >= 96) {            // a right head with a body of noise: the reader of the body is what is looked at
-            std::memcpy(log.data(), b.log[0].data(), 96);
-            const uint32_t body = uint32_t(log.size() - 96), steps = rnd32() % 40;
+        if (i % 2 && log.size() >= kLogHead) {            // a right head with a body of noise: the reader of the body is what is looked at
+            std::memcpy(log.data(), b.log[0].data(), kLogHead);
+            const uint32_t body = uint32_t(log.size() - kLogHead), steps = rnd32() % 40;
             std::memcpy(log.data() + EW_L_BODY, &body, 4); std::memcpy(log.data() + EW_L_STEPS, &steps, 4);
         }
         const Replayed r = replay_checked(b, 12345, log);
-        CHECK_MSG(r.reason >= 1 && r.reason <= EW_R_WORK, "random bytes are never a run");
+        CHECK_MSG(r.reason >= 1 && core_reason(r.reason), "random bytes are never a run");
         CHECK(r.roundtrip);
     }
 }
@@ -86,7 +87,7 @@ EW_TEST(log_random_bytes) {
 // a log in which two repeats follow each other: the reader that does not know the rule takes it, and writes it down differently
 EW_TEST(log_two_repeats_control) {
     Base b; CHECK(b.load());
-    std::vector<uint8_t> log(b.log[0].begin(), b.log[0].begin() + 96);
+    std::vector<uint8_t> log(b.log[0].begin(), b.log[0].begin() + kLogHead);
     const uint32_t steps = 2, body = 2;
     std::memcpy(log.data() + EW_L_STEPS, &steps, 4); std::memcpy(log.data() + EW_L_BODY, &body, 4);
     log.push_back(0x80); log.push_back(0x80);
@@ -101,7 +102,7 @@ EW_TEST(log_two_repeats_control) {
 EW_TEST(log_limits_and_engine) {
     Base b; CHECK(b.load());
     EwLimits l = kDefaultLimits;
-    l.log_bytes = 100;
+    l.log_bytes = kLogHead;
     CHECK_EQ(replay_checked(b, b.seed[0], b.log[0], &l).reason, (int)EW_R_TOO_BIG);
     l = kDefaultLimits; l.steps = 10;                     // the short log has 11 steps
     CHECK_EQ(replay_checked(b, b.seed[0], b.log[0], &l).reason, (int)EW_R_STEP_LIMIT);
@@ -131,7 +132,7 @@ EW_TEST(log_of_a_run_that_trapped_and_the_replay_of_it) {
     CHECK_EQ(ew_steps(g.run), 3u);
     CHECK_EQ(g.step(), (int)EW_RUN_IS_OVER);
     uint32_t n = 0; const uint8_t* log = ew_log(g.run, &n);
-    CHECK_EQ(n, 96u + 1u);                                // the step that trapped is in the log: three equal steps are one repeat (a count of 3)
+    CHECK_EQ(n, kLogHead + 1u);                               // the step that trapped is in the log: three equal steps are one repeat (a count of 3)
     std::vector<uint8_t> copy(log, log + n);
     EwRun* r = ew_replay(reinterpret_cast<const uint8_t*>(src.data()), uint32_t(src.size()), 5, nullptr, copy.data(), n, 0);
     CHECK_EQ(ew_reason(r), (int)EW_R_TRAP);
@@ -179,7 +180,7 @@ EW_TEST(expand_mode_takes_the_whole_range) {
 
 EW_TEST(log_limit_and_step_limit) {
     EwLimits l = kDefaultLimits;
-    l.log_bytes = 100;                                           // 96 + 4
+    l.log_bytes = kLogHead + 4;
     Game g(step_game("", "result(0, mouse_x());"), 1, EW_RECORD, &l);
     EwInput in = blank();
     int moved = 0;
@@ -187,7 +188,7 @@ EW_TEST(log_limit_and_step_limit) {
     CHECK_EQ(g.status(), (int)EW_LOG_LIMIT);
     CHECK_EQ(ew_steps(g.run), (uint32_t)moved - 1);              // the step asked for when the log was full was not played
     uint32_t n = 0; ew_log(g.run, &n);
-    CHECK(n <= 100);
+    CHECK(n <= kLogHead + 4);
     CHECK_EQ(g.step(), (int)EW_RUN_IS_OVER);
     // steps
     l = kDefaultLimits; l.steps = 3;

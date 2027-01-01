@@ -22,13 +22,14 @@ function differences(h) {
   want('image kinds', /kind \((0 none, 1 pixels, 2 a picture)/.exec(h)?.[1], '0 none, 1 pixels, 2 a picture'); want('image kinds', [0, 1, 2], Object.values(C.SPRITE_KIND));
   want('version', one(/kAbiVersion = (\d+)/, 'kAbiVersion'), C.ABI_VERSION);
   want('log head', one(/kLogHead = (\d+)/, 'kLogHead'), C.LOG.HEAD);
-  want('log places', Object.values(list(/\bEW_L_(STEPS|BODY|SEED|WORK_STEP|WORK_ENTRY|DEPTH|ENGINE|SOURCE) = (\d+)/g)), [C.LOG.AT_STEPS, C.LOG.AT_BODY, C.LOG.AT_SEED, C.LOG.AT_WORK_STEP, C.LOG.AT_WORK_ENTRY, C.LOG.AT_DEPTH, C.LOG.AT_ENGINE, C.LOG.AT_SOURCE]);
+  want('log places', Object.values(list(/\bEW_L_(STEPS|BODY|SEED|WORK_STEP|WORK_ENTRY|DEPTH|ENGINE|SOURCE|PARAMS) = (\d+)/g)), [C.LOG.AT_STEPS, C.LOG.AT_BODY, C.LOG.AT_SEED, C.LOG.AT_WORK_STEP, C.LOG.AT_WORK_ENTRY, C.LOG.AT_DEPTH, C.LOG.AT_ENGINE, C.LOG.AT_SOURCE, C.LOG.AT_PARAMS]);
+  want('log version, params', [one(/kLogVersion = (\d+)/, 'kLogVersion'), one(/kMaxParams = (\d+)/, 'kMaxParams'), one(/kLogParamBytes = (\d+)/, 'kLogParamBytes')], [C.LOG.VERSION, C.MOST_PARAMS, C.PARAM_BYTES]);
   return out;
 }
 let fails = 0;
 const say = (ok, text) => { if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + text); };
 const d = differences(header); say(d.length === 0, 'the header and the JavaScript constants agree' + (d.length ? ': ' + d.join('; ') : ''));
-for (const [what, from, to] of [['a key', 'X(44, "KEY_SPACE"', 'X(43, "KEY_SPACE"'], ['a reason', 'EW_R_TRAP = 18', 'EW_R_TRAP = 17'], ['a draw operation', 'EW_D_TEXT = 8', 'EW_D_TEXT = 7'], ['a limit', '{36000,', '{36001,'], ['a button', 'EW_MIDDLE = 2', 'EW_MIDDLE = 1'], ['the most depth', '2000000000, 512,', '2000000000, 513,'], ['a status', 'EW_WORK_LIMIT = 6', 'EW_WORK_LIMIT = 7']]) {
+for (const [what, from, to] of [['a key', 'X(44, "KEY_SPACE"', 'X(43, "KEY_SPACE"'], ['a reason', 'EW_R_TRAP = 18', 'EW_R_TRAP = 17'], ['a draw operation', 'EW_D_TEXT = 8', 'EW_D_TEXT = 7'], ['a limit', '{36000,', '{36001,'], ['a button', 'EW_MIDDLE = 2', 'EW_MIDDLE = 1'], ['the most depth', '2000000000, 512,', '2000000000, 513,'], ['a status', 'EW_WORK_LIMIT = 6', 'EW_WORK_LIMIT = 7'], ['the most params', 'kMaxParams = 4096', 'kMaxParams = 4095']]) {
   if (!header.includes(from)) throw new Error('control: ' + from);
   say(differences(header.replace(from, to)).length === 1, 'control: ' + what + ' changed in the header is found');
 }

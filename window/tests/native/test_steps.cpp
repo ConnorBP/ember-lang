@@ -7,7 +7,7 @@ using namespace ewt;
 namespace {
 struct Steps { std::string source, chain, hash; uint32_t seed = 0, steps = 0; std::vector<uint8_t> log; };
 
-// the log's records, read by its rules (header, "the log, version 1"); the logs of steps.txt are good ones
+// the log's records, read by its rules (header, "the log, version 2"); the logs of steps.txt are good ones, without params
 std::vector<EwInput> records_of(const std::vector<uint8_t>& log) {
     std::vector<EwInput> out; EwInput c = blank(); size_t at = kLogHead;
     auto num = [&] { uint64_t v = 0; for (int s = 0;; s += 7) { const uint8_t b = log[at++]; v |= uint64_t(b & 127) << s; if (b < 128) return v; } };
