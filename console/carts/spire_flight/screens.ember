@@ -131,6 +131,7 @@ fn title_draw() {
             else if (r == R_OPT) { ui_menu_row("OPTIONS", 84 + i * 10, g_row == i); }
             else { ui_menu_row("SCOREBOARD", 84 + i * 10, g_row == i); }
         }
+        if (g_nrows < 4) { ui_text_c("UP DOWN: CHOOSE   A: GO", 96 + g_nrows * 10, FOG); }
         if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
         else if (g_sv[SAV_CLEARS] == 0) { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
         else if (g_sv[SAV_CLEAN] == 0 && g_sv[SAV_NOCONT] == 1) { ui_text_c("GOAL: ALL STAGES WITHOUT A CONTINUE", 134, AMBER); }

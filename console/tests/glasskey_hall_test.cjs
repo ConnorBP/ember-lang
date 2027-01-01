@@ -407,7 +407,7 @@ function leadModel(m) {
   const srcOf = (f) => fs.readFileSync(path.join(CART_DIR, f), 'utf8');
   {
     const pd = (srcOf('play_draw.ember') + srcOf('play_cards.ember'));
-    check(/TOO MANY MISSES IN A ROW/.test(pd) && /WRONG PRESSES /.test(pd) && /EACH COSTS 2/.test(pd) && !/TRY AGAIN/.test(pd), 'G1: the fail card gives the reason and names wrong presses (source)');
+    check(/TOO MANY MISSES IN A ROW/.test(pd) && /WRONG KEYS /.test(pd) && /COUNT DOUBLE/.test(pd) && !/TRY AGAIN/.test(pd), 'G1: the fail card gives the reason and names the wrong keys (source)');
   }
 
   // 2: a press after the key is LATE, before it EARLY; three of one kind in a row point at OFFSET (once)

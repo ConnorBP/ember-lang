@@ -102,6 +102,10 @@ fn title_menu_draw() {
         else { ui_menu_row("OPTIONS", y, sel); }
     }
     lb_ui_draw_hint(89 + 9 * n);
+    if (!sv_has_progress()) {
+        ui_panel(30, 122, 100, 13, DUSK);
+        ui_text_c("UP DOWN: CHOOSE   A: GO", 126, MIST);
+    }
     if (sv_has_progress()) {
         ui_panel(48, 125, 64, 13, DUSK);
         ui_star(53, 128, true);

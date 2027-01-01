@@ -96,6 +96,7 @@ fn menu_draw() {
     for (let mut i: i64 = 0; i < title_rows(); i += 1) {
         menu_row_text(title_row_id(i), 77 + i * 11, i == g_title_row);
     }
+    if (title_rows() < 5) { ui_text_c("UP DOWN: CHOOSE   A: GO", 81 + title_rows() * 11, MIST); }
 }
 
 fn options_draw() {

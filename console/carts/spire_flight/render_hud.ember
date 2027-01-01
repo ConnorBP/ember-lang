@@ -90,6 +90,7 @@ fn rd_pk_note() {
     else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
     else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
     else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+    else if (g_pk == 27) { rd_banner("HOLD A: FIRE", 34, GLOW); }
     else if (g_pk == 26) { rd_banner("GUST: FLY OUT OF THE WIND", 34, FROST); }
 }
 
@@ -155,7 +156,8 @@ fn rd_overlay() {
         num(g_stage + 1);
         rd_stage_name(g_stage, 58, GLOW);
         rd_stage_goal(g_stage, 72);
-        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
+        ui_text_c("HOLD A: FIRE   B: CLEAR THE SKY", 90, FROST);
+        if (fl_first_night()) { ui_text_c("A: GO", 108, GLOW); }
     } else if (g_fs == FS_WARN) {
         // the box stays; only the word blinks (amber on red was unreadable when the box blinked away)
         color(VOID);

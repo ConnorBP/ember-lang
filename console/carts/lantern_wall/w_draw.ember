@@ -274,6 +274,11 @@ fn w_draw_prompt() {
     if (g_w_msgt > 0) { w_draw_msg(g_w_msg); return; }
     if (g_w_ui == UI_WHEEL || g_w_ui == UI_CARD) { color(FOG); text("LEFT RIGHT CHOOSE   A OK   B BACK"); return; }
     if (g_w_ui == UI_AIM) { color(GLOW); text("D-PAD AIMS THE BEAM   A SETS IT"); return; }
+    if (g_w_ph == PH_DUSK && g_w_night == 0) {
+        color(GLOW);
+        text(w_any_built() ? "A: BUILD MORE   START: BEGIN NIGHT" : "FLY TO A RING.  A: BUILD A TOWER");
+        return;
+    }
     if (g_w_ph == PH_DUSK) { color(GLOW); text("DUSK: A BUILD   START: NIGHT MENU"); return; }
     color(FOG);
     text("WAVE ");
@@ -289,7 +294,7 @@ fn w_draw_msg(m: i64) {
     if (m == 1) { text("NOT ENOUGH GLIMMERS"); }
     else if (m == 2) { text("A FOE IS IN THE WAY"); }
     else if (m == 3) { text("THAT WOULD SEAL THE PATH"); }
-    else if (m == 4) { text("NOTHING CAN GO HERE"); }
+    else if (m == 4) { text(g_w_night == 0 ? "RINGS: TOWERS.  GREY PATH: TRAPS" : "NOTHING CAN GO HERE"); }
     else if (m == 5) { text("NO BOARD TO REBUILD"); }
     else if (m == 6) { text("REBUILT"); }
     else if (m == 7) { text("NIGHT BUILDS COST 25% MORE"); }
