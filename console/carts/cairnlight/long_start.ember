@@ -34,8 +34,7 @@ fn ll_load_step() {
         if (blob_info(sl, 0) == 1) { return; }
         if (wd_er_waits(sl) || !ll_leave_ok()) { return; }      // (this world is being erased; the world one comes from: what the console still holds for the card is written first)
         let st: i64 = blob_info(sl, 0);
-        g_have_save = (g_new == 0 && st == 2 && blob_info(sl, 1) > V1_BYTES) ? 1 : 0;
-        if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
+        g_have_save = (g_new == 0 && st == 2 && try_load() != 0) ? 1 : 0;      // (also a block too short to be a run, the mark of a world that was begun again: the console lets a game that is being closed save only over what it has loaded)
         if (g_have_save != 0) {
             let l: i64[] = g_ld[..];
             g_px = (l[3] << 8) + 128; g_py = l[4]; g_pz = (l[5] << 8) + 128;

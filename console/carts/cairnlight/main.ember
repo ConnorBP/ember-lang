@@ -319,8 +319,7 @@ fn tick() {
                 g_lt = 2;
                 // the host hands the stored world over after the cart is loaded, so it is looked for here, not in boot()
                 if (g_new != 0) { save_bad_clear(); }      // (a new world was asked for over a damaged one)
-                g_have_save = (g_new == 0 && blob_info(g_world, 0) == 2 && blob_info(g_world, 1) > V1_BYTES) ? 1 : 0;
-                if (g_have_save != 0 && try_load() == 0) { g_have_save = 0; }
+                g_have_save = (g_new == 0 && blob_info(g_world, 0) == 2 && try_load() != 0) ? 1 : 0;
             }
         } else if (g_lt == 2) {
             if (turn_step() && vox_relight() != 0 && gl_ready()) {
