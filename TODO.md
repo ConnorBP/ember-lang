@@ -2152,5 +2152,4 @@ What the player gets, what was decided, costs and older programs: `docs/planning
 - [x] `console/tests/cairnlight_cords_test.cjs`, in the web gate.
 - [ ] The slats of a belt that stands run on, as before: a belt has no number for standing still. 61 to 66 are free.
 - [ ] The block of the lift goes by steps of a whole block; the eye of whoever rides goes evenly, and whoever looks on sees the steps. Smooth: model 4 (kept free for it) drawn over the block while it is on its way.
-- [ ] Hints have a bit each in the save, 48 in all; 47 are used.
 - [ ] Glazed lamps and windows do not hear a cord. A glazed lamp would need a number for being out.

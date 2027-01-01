@@ -50,6 +50,7 @@ fn cd_ops(op: i64) {
     if (op == 817) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(vox_get(load(51), load(52), load(53))); tracen(vox_get(load(51), load(52) + 1, load(53))); }
     if (op == 818) { let mut n: i64 = 0; let mut y0: i64 = 0; for (let mut k: i64 = 0; k < load(54); k += 1) { if (vox_get(load(51), load(52) + k, load(53)) == B_LIFT) { n += 1; y0 = load(52) + k; } } tracen(eye_y()); tracen(n); tracen(y0); }
     if (op == 1617) { g_warm = WARM_MAX; }
+    if (op == 819) { for (let mut h: i64 = H_CORD; h <= H_EYE; h += 1) { tracen((g_hint_seen >> h) & 1); } }
     if (op == 816) { tracen(st_hands(ST_BD, ST_F)); tracen(st_pn); }
     if (op == 803) { tracen(cd_use(vox_get(load(51), load(52), load(53)), load(51), load(52), load(53)) ? 1 : 0); }
     if (op == 804) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_ground); tracen(g_warm); tracen(eye_y()); }
@@ -100,7 +101,7 @@ async function wordsSection() {
   const isles = async (src) => { const h = await S.fresh(src, { bare: true }), o = []; for (const w of [0, 1, 2, 3]) o.push((await cmd(h.s, 716, w, S.recipe('B_CORD'), S.recipe('B_LIFT'))).slice(0, 2).join('')); end(h); return o.join(' '); };
   const q = await isles(CART); check(q === '00 00 00 11', 'only the Long Land makes them (' + q + ')'); const c = await isles(mutate(CART, '(o >= B_BELT && o <= B_EYE)) || g_world == 3', '(o >= B_BELT && o <= B_SPOUT)) || g_world == 3')); control(c !== '00 00 00 11', 'recipes that every world has (' + c + ')');
   // one line of help the first time
-  await cmd(s, 710); const hints = []; for (const id of [CORD, LIFT, EYE]) { await S.give(s, 0, id, 1); await cmd(s, 6, 0); await run(s, 36, 0); hints.push((await cmd(s, 704))[7] >> (id === CORD ? 12 : id === LIFT ? 13 : 14) & 1); } check(hints.join('') === '111', 'the first one in the hand brings its line of help (' + hints + ')'); end(g);
+  await cmd(s, 710); const hints = []; for (const id of [CORD, LIFT, EYE]) { await S.give(s, 0, id, 1); await cmd(s, 6, 0); await run(s, 36, 0); hints.push((await cmd(s, 819))[id === CORD ? 0 : id === LIFT ? 1 : 2]); } check(hints.join('') === '111', 'the first one in the hand brings its line of help (' + hints + ')'); end(g);
 }
 
 // ================================================================ the net

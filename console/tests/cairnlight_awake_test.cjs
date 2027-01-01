@@ -386,7 +386,7 @@ async function hints() {
   const host = new Host(); let b = await play(host); await b.press(BTN.A, 5); await b.cmd(550); await save(b); const a = await block(b);
   b = await play(host); await b.press(BTN.A, 5); await b.idle(2); const c = await block(b);
   check(((a.hintHi >> (K.H_KEG - 32)) & 1) === 1 && (c.hintHi & a.hintHi) === a.hintHi, 'the hints from the 33rd on are read again (' + a.hintHi + ', ' + c.hintHi + ')');
-  const src = mutate(CART, '& 0xFFFF) << 32)', '& 0xFF) << 32)'); b = await play(host, src); await b.press(BTN.A, 5); await b.idle(2); const d = await block(b);
+  const src = mutate(CART, '& 0x3FFFFFFF) << 32)', '& 0xFF) << 32)'); b = await play(host, src); await b.press(BTN.A, 5); await b.idle(2); const d = await block(b);
   control((d.hintHi & a.hintHi) !== a.hintHi, 'a load that keeps eight of them loses the newest');
 }
 

@@ -42,8 +42,8 @@ global cd_fix: bool = true;
 fn cd_v(k: i64) -> i64 { return vox_get(gd_kx(k), k & 127, gd_kz(k)); }
 fn cd_set(k: i64, v: i64) { vox_set(gd_kx(k), k & 127, gd_kz(k), v); }
 fn cd_at(k: i64, d: i64) -> i64 { let m = CD_M[d]; return (k & ~m) | ((k + CD_D[d]) & m); }
-fn cd_net(v: i64) -> bool { return v >= B_CORD && v <= B_EYE && v != B_LIFT; }
 fn cd_is(id: i64) -> bool { return id >= B_CORD && id <= B_EYE; }
+fn cd_net(v: i64) -> bool { return cd_is(v) && v != B_LIFT; }
 fn cd_hears(v: i64) -> bool { return v > 0 && v < 128 && (((v < 64 ? CD_LO : CD_HI) >> (v & 63)) & 1) != 0; }
 fn cd_on(v: i64) -> bool { return v == B_CORD + 1 || v == B_PLATE + 1 || v == B_PULL + 1 || (v == B_EYE && cd_night); }
 fn cd_any(k: i64) -> bool { for (let mut d = 0; d < 6; d += 1) { if (cd_on(cd_v(cd_at(k, d)))) { return true; } } return false; }          // is a cord, a pull ... beside this cell pulled?
@@ -276,11 +276,12 @@ fn cd_blown(x: i64, y: i64, z: i64) {          // a keg took some: what is left 
 }
 
 // ---- the hooks ----
+fn cd_hint(n: i64) -> i64 { return fw_row("A CORD TAKES A PULL ALONG.|A LIFT CLIMBS THE CORD BESIDE IT.|A DUSK EYE PULLS ITS CORD AT DUSK.|LAMPS, DOORS, BELTS, KEGS HEAR IT|UP WHILE IT IS PULLED, ELSE DOWN|AND LETS IT GO WHEN THE DAY COMES", n); }          // the help of H_CORD, H_LIFT, H_EYE: three first lines, three second
 fn cd_new() { cd_n = 0; cd_i = 0; cd_qn = 0; cd_kn = 0; cd_pn = 0; cd_look = true; cd_hn = 0; cd_fix = true; cd_ln = 0; for (let mut i = 0; i < 16; i += 1) { cd_lk[i] = 0; } }
 fn cd_tick() {
     let t = g_play_t;
     if (cd_fix && vox_ready() >= 48) { cd_fix = false; cd_lands(); }
-    if ((t & 31) == 21 || cd_look) { cd_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (cd_is(h)) { hint_show(h == B_LIFT ? H_LIFT : (h == B_EYE ? H_EYE : H_CORD)); } }
+    if ((t & 31) == 21 || cd_look) { cd_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (cd_is(h)) { hint_show(h < B_LIFT ? H_CORD : H_LIFT + h - B_LIFT); } }
     if (cd_pn > 0 && (t & 3) == 2) { cd_plates(); }
     if (cd_i < cd_n) { cd_run(); } else if (cd_qn > 0) { cd_next(); }
     if (cd_ln > 0) { cd_lifts(); }

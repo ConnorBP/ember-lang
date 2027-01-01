@@ -348,7 +348,7 @@ async function bundlesSection() {
     await S.settle(s); const e = await countHere(s); if (!same(e, want, PLAIN)) bad.push('at the end ' + show(e, PLAIN)); end(g); return { bad, laid, land, n: Math.ceil(24 / every) };
   };
   const a = await lanes(CART, 1); check(a.bad.length === 0 && a.laid === a.n && a.land === a.n, a.n + ' bundles of the land, a line of belts laid under each with the button held, at every phase: none is there twice (' + JSON.stringify(a) + ')');
-  const c = await lanes(mutate(CART, 'let h: i64 = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }', ''), 2); control(c.bad.length > 0, 'a bundle that is in hand already and is taken from the land again (' + c.bad.length + ' of ' + c.n + ': ' + (c.bad[0] || 'nothing') + ')');
+  const c = await lanes(mutate(CART, 'let h = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }', ''), 2); control(c.bad.length > 0, 'a bundle that is in hand already and is taken from the land again (' + c.bad.length + ' of ' + c.n + ': ' + (c.bad[0] || 'nothing') + ')');
 }
 
 // ================================================================ kilns
