@@ -135,6 +135,19 @@ function storeWins(storeCart, shippedCart) {
   return !shippedCart || (storeCart.official === true && storeCart.version_code >= shippedCart.version_code);
 }
 
+// The author of a community cart is the handle of its account, spelled as the sender likes it. When another account of the same handle has carts
+// under it here already (`carts`: with author, owner_id and owner_handle), a few letters of its own are added to this one's.
+function authorOf(wanted, person, carts) {
+  const low = (x) => String(x || '').trim().toLowerCase();
+  const handle = person.handle;
+  if (carts.some((c) => c.owner_id && c.owner_id !== person.id && low(c.owner_handle) === low(handle) && low(c.author) === low(handle))) {
+    let h = 2166136261;
+    for (let i = 0; i < person.id.length; i++) h = Math.imul(h ^ person.id.charCodeAt(i), 16777619) >>> 0;
+    return handle.slice(0, 15) + '-' + (h % 1679616).toString(36).padStart(4, '0');
+  }
+  return low(wanted) === low(handle) ? String(wanted).trim() : handle;
+}
+
 // ---- Moderation ----
 // Does an administrator hold this cart back? (A cart that waits for its review is pending too, but nobody decided that.)
 function isHeld(state) {
@@ -214,5 +227,5 @@ module.exports = {
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
-  MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
+  MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
 };

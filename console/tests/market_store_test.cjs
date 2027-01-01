@@ -491,6 +491,30 @@ group('log', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+group('authors', async (code, say) => {
+  const S = site(code);
+  const nice = await S.login('nice_author');
+  const other = await S.login('other');
+  const boss = await S.login('boss');
+  await S.publish(nice, 'one', 100, { author: 'Nice_Author' });
+  const r = await S.publish(other, 'two', 100, { author: 'nice_author' });
+  say(r.status === 201 && r.json.cart.author === 'other', 'who writes another name on his cart is its author under his own (' + (r.json.cart && r.json.cart.author) + ')');
+  const by = async (a) => (await S.list()).filter((c) => c.author.toLowerCase() === a).map((c) => c.slug).join();
+  say((await by('nice_author')) === 'one' && (await S.call('GET', '/api/v1/index.json?author=nice_author')).json.carts.length === 1, 'the carts of an author are his own');
+  say((await S.list()).find((c) => c.slug === 'one').author === 'Nice_Author', 'spelled as he likes it');
+  PEOPLE.double = { sub: '77', handle: 'NICE_author', name: 'N' };
+  const twin = await S.login('double');
+  const t = await S.publish(twin, 'three', 100, { author: 'nice_author' });
+  say(t.status === 201 && /^NICE_author-[0-9a-z]{4}$/.test(t.json.cart.author) && t.json.cart.author.length <= 20, 'a second account with the same handle gets a few letters more (' + (t.json.cart && t.json.cart.author) + ')');
+  const t2 = await S.publish(twin, 'three', 101, {});
+  say(t2.json.cart.author === t.json.cart.author && (await S.publish(nice, 'one', 101)).json.cart.author === 'nice_author', 'the same ones each time, and the first keeps the name');
+  say((await S.publish(boss, 'four', 1, { author: 'Guest Star' })).json.cart.author === 'Guest Star', 'an administrator may name somebody else');
+  say((await S.publish(other, 'five', 1, { author: 'Ember Team' })).status === 403, 'the names of the Market itself are refused');
+}, [
+  ['the name the sender writes', [[ROUTE, '    entry.author = R.authorOf(author, auth.user, catalog.carts);', '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);

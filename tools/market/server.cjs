@@ -505,6 +505,11 @@ function createMarketServer(opts) {
       return sendJson(req, res, 403, { ok: false, error: 'this author name is reserved' });
     }
 
+    if (auth.authenticated && !isAdminSession && !entry.official) {
+      entry.author = R.authorOf(entry.author, auth.user, loadCatalogAll().map((x) => x.entry));
+      if (M.isReservedAuthorName(entry.author)) return sendJson(req, res, 403, { ok: false, error: 'this author name is reserved' });
+    }
+
     const slugDir = safeSlugDir(entry.slug);
     if (!slugDir) {
       return sendJson(req, res, 400, { ok: false, error: 'invalid slug path' });

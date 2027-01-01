@@ -2110,6 +2110,10 @@ async function handlePostCart(request, env) {
   }
 
   const catalog = await loadMergedCatalog(env, request.url, true, true);
+  if (auth.authenticated && !isAdminSession && !entry.official) {
+    entry.author = R.authorOf(author, auth.user, catalog.carts);
+    if (isReservedAuthorName(entry.author)) return jsonResp(403, { ok: false, error: 'this author name is reserved' }, request, env);
+  }
   const existing = catalog.carts.find((c) => c.slug === slug);
   const existingAuth = (await kv.get('auth:' + slug, 'json')) || {};
 
