@@ -43,6 +43,7 @@ function serve(dir, mode = {}) {
     if (mode.redirect && mode.redirect.includes(rel)) { res.writeHead(302, { location: 'http://login.example/' }); res.end(); return; }
     if (mode.breakFirst && rel === mode.breakFirst.rel && mode.breakFirst.times-- > 0) { res.writeHead(200, { 'content-length': 1000000 }); res.write('half'); setTimeout(() => req.socket.destroy(), 30); return; }
     if (mode.stale && mode.stale[rel] && !u.searchParams.get('v')) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(mode.stale[rel]); return; }   // a host's cache that keeps an older file under the plain address
+    if (/(^|\/)index\.html$/.test(rel)) { res.writeHead(308, { location: '/' + rel.replace(/index\.html$/, '') + u.search }); res.end(); return; }   // as the live site's host does
     let file = path.join(dir, rel);
     const inside = path.relative(dir, file);
     if (mode.manifest && rel === 'agent/manifest.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(typeof mode.manifest === 'function' ? mode.manifest(fs.readFileSync(file)) : mode.manifest); return; }
