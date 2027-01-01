@@ -17756,7 +17756,7 @@ fn gd_new(x: i64, y: i64, z: i64) -> i64 {
     let px = x - (x & 15); let pz = z - (z & 15);
     for (let mut k = 0; k < 32; k += 1) {
         let mut e = wk_find(K_GOODS, px, k, pz);
-        if (e < 0) { if (st_at(K_GOODS, px, k, pz) != 0) { continue; } e = wk_take(K_GOODS, px, k, pz); if (e < 0) { return e; } }
+        if (e < 0) { if (st_at(K_GOODS, px, k, pz) != 0) { continue; } e = st_cover(px, pz) ? wk_take(K_GOODS, px, k, pz) : e; if (e < 0) { return e; } }
         for (let mut i = e * 8; i < e * 8 + 8; i += 1) { if (gd_k[i] == 0) { return i; } }
     }
     return 0 - 1;
@@ -17892,7 +17892,7 @@ fn be_room(e: i64, id: i64) -> i64 {
 
 fn be_kiln(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
     let mut e = wk_find(K_STOKE, x, y, z); if (be_room(e, id) == 0) { return n; }
-    if (e < 0) { let t = st_at(K_STOKE, x, y, z); e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); } }
+    if (e < 0 && st_cover(x, z)) { let t = st_at(K_STOKE, x, y, z); e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); } }
     let m = e < 0 ? 0 : min(n, be_room(e, id) * STACK - cs_count(e, id));
     return n - m + cs_put(e, id, m);
 }
