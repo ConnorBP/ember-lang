@@ -155,26 +155,27 @@ async function landOf(s, kind) {
   for (let i = 0; i < e[0]; i++) { const b = 1 + i * 13; const w = wordsOf(e, b + 4); out.push({ kind: e[b], x: e[b + 1], y: e[b + 2], z: e[b + 3], w, v: e[b + 12], d: w[6] }); }
   return out;
 }
-// what the land and the lists hold within reach: a list entry is right where both speak of a cell
-async function holdings(s, into) {
-  const key = (r) => r.kind + ':' + r.x + ':' + r.y + ':' + r.z;
-  const lists = await listsOf(s), over = new Set();
-  for (const r of lists) { if (r.u === 15) continue; over.add(key(r)); into.set('L' + key(r), r.st); if (r.kind === 30) into.crates.add(key(r)); }
+// what the land holds within reach, by cell; then what the lists hold, which are right where both speak of a cell
+const key = (r) => r.kind + ':' + r.x + ':' + r.y + ':' + r.z;
+async function landInto(s, into) {
   for (const t of await landOf(s)) {
     if (t.kind !== 30 && t.kind !== 31 && t.kind !== 33) continue;
     if (t.kind === 30) into.crates.add(key(t));
-    if (over.has(key(t))) continue;
-    const st = t.kind === 30 ? stacksOf(t.w, 0, 16) : (t.kind === 33 ? stacksOf(t.w, 0, 12) : ((t.w[4] & 255) ? [[t.w[4] & 255, (t.w[4] >>> 8) & 255]] : []));
-    into.set(key(t) + ':' + (t.kind === 33 ? t.w[6] : 0), st);
+    into.set(key(t) + '/' + (t.kind === 33 ? t.w[6] : 0), t.kind === 30 ? stacksOf(t.w, 0, 16) : (t.kind === 33 ? stacksOf(t.w, 0, 12) : ((t.w[4] & 255) ? [[t.w[4] & 255, (t.w[4] >>> 8) & 255]] : [])));
   }
   return into;
+}
+async function listsInto(s, into) {
+  const lists = (await listsOf(s)).filter((x) => x.u !== 15);
+  for (const r of lists) { for (const k of [...into.keys()]) if (k.startsWith(key(r) + '/')) into.delete(k); into.set(key(r) + '/L', r.st); if (r.kind === 30) into.crates.add(key(r)); }
+  return lists;
 }
 async function bodyOf(s) { const e = await cmd(s, 606), r = []; for (let i = 0; i < 32; i++) if (e[2 * i + 1] > 0) r.push([e[2 * i], e[2 * i + 1]]); return r; }
 const sum = (lists) => { const t = {}; for (const st of lists) for (const [id, n] of st) t[id] = (t[id] || 0) + n; return t; };
 const same = (a, b, ids) => ids.every((i) => (a[i] || 0) === (b[i] || 0));
 const show = (t, ids) => ids.map((i) => i + ':' + (t[i] || 0)).join(' ');
 function books() { const m = new Map(); m.crates = new Set(); return m; }
-async function countHere(s) { const b = await holdings(s, books()); return sum([...b.values(), await bodyOf(s)]); }
+async function countHere(s) { const b = await landInto(s, books()); await listsInto(s, b); return sum([...b.values(), await bodyOf(s)]); }
 
 const FLOOR = 50;          // (high over the land: nothing of the land is in the way)
 async function floor(s, x, z, w, d) { await cmd(s, 611, x, FLOOR, z, w, d); }
@@ -322,9 +323,14 @@ async function randomRun(src, rounds, seed, o) {
       const okk = await save(s); await run(s, 140, 0);
       if (process.env.DBG) console.log('  .. audit ' + round + ' to ' + to + ' save ' + okk + ' ' + JSON.stringify(open.map((x) => [x.u, x.step, x.x, x.y, x.z, x.st.length])) + ' ' + JSON.stringify(await cmd(s, 608)) + ' at ' + JSON.stringify((await cmd(s, 121, 0, 0)).slice(3, 6)));
     }
-    const b = books(); let lists = [];
-    for (let i = 0; i < 3; i++) { await travel(i); await holdings(s, b); }
-    lists = await listsOf(s); stat.full += lists.filter((x) => x.u < 32).length; if (process.env.VERBOSE && lists.some((x) => x.u < 32)) console.log('  . left in the lists: ' + JSON.stringify(lists.filter((x) => x.u < 32).map((x) => [x.u, x.step, x.x, x.y, x.z, x.st.length])) + ' ' + JSON.stringify(await cmd(s, 608)));
+    let b, lists;
+    for (let again = 0; again < 4; again++) {          // (where one arrives on a bundle one picks it up: then the tour is made once more)
+      b = books(); const before = JSON.stringify(tallies(sum([await bodyOf(s)])));
+      for (let i = 0; i < 3; i++) { await travel(i); await run(s, 30, 0); await landInto(s, b); }
+      lists = await listsInto(s, b);
+      if (JSON.stringify(tallies(sum([await bodyOf(s)]))) === before) break;
+    }
+    stat.full += lists.filter((x) => x.u < 32).length;
     const body = await bodyOf(s), t = sum([...b.values(), body]); t.crates = b.crates.size; t.all = (t[K.B_CRATE] || 0) + b.crates.size; return t;
   };
   let start = await audit(); const want0 = tallies(start), ids = Object.keys(want0).map(Number); let crates = start.all;
@@ -374,9 +380,10 @@ async function randomRun(src, rounds, seed, o) {
 }
 async function randomSection() {
   section('random');
-  const r = await randomRun(CART, LONG, 20270101, { kills: true, blasts: true });
+  const r = await randomRun(CART, LONG, +(process.env.STORES_SEED || 20270101), { kills: true, blasts: true });
   check(r.bad.length === 0, r.stat.acts + ' actions, ' + r.stat.kills + ' kills, ' + r.stat.deaths + ' deaths, ' + r.stat.blasts + ' blasts, ' + r.stat.titles + ' times to the title and back: every item is there, once (' + r.bad.slice(0, 4).join(' | ') + ')');
   console.log('   ' + JSON.stringify(r.stat));
+  if (process.env.STORES_SEED) return;
   const wrong = [
     ['the land changes before the block is safe', 'if (s == 1 && safe >= st_q[u]) { st_s[u] = 2; }', 'if (s == 1) { st_s[u] = 2; }'],
     ['the block forgets an entry that is not in the land yet', 'if (st_s[u] == 3 && st_on(u)) { st_s[u] = 5;', 'if (st_s[u] >= 1 && st_s[u] <= 3 && st_on(u)) { st_s[u] = 5;'],
@@ -385,11 +392,166 @@ async function randomSection() {
   for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 40, 20270101, { kills: true, blasts: false, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
 }
 
+// ================================================================ away: what burns, works and grows
+async function awaySection() {
+  section('away');
+  // the same things twice: with the player beside them, and with the player three hundred blocks away from a little after they were set until all of it is over
+  const story = async (src, how) => {
+    const g = await fresh(src); const { s, bx, bz } = g; await floor(s, bx + 300 - 12, bz - 12, 24, 24);
+    await give(s, 0, K.B_RUSH, 5); await give(s, 1, K.I_SEED_A, 5); await give(s, 2, K.B_HEARTH, 2); await give(s, 3, K.B_KILN, 2); await give(s, 4, K.I_KINDLING, 9); await give(s, 5, K.B_BOARDS, 20); await give(s, 6, K.I_CLAY, 9); await give(s, 7, K.B_LAMP, 2);
+    await cmd(s, 3, 36000); await cmd(s, 16, bx + 4, FLOOR, bz - 4, K.B_LOAM);          // (half an hour before the dawn of the rushlights: they burn to tick 39,600 of the day)
+    await put(s, K.B_RUSH, bx - 4, bz - 4); await put(s, K.B_LAMP, bx + 6, bz - 6); await put(s, K.I_SEED_A, bx + 4, bz - 4); await put(s, K.B_HEARTH, bx - 4, bz + 4); await put(s, K.B_KILN, bx + 2, bz + 2);
+    await cmd(s, 6, 5); await cmd(s, 622, bx - 4, FLOOR + 1, bz + 4, K.B_HEARTH); await cmd(s, 622, bx + 2, FLOOR + 1, bz + 2, K.B_KILN); await cmd(s, 613, recipe('B_BRICKS'));
+    const t1 = (await cmd(s, 608))[4]; const look = async () => { const r = []; for (const [x, z] of [[-4, -4], [6, -6], [4, -4], [-4, 4], [2, 2]]) r.push((await cmd(s, 14, bx + x, FLOOR + 1, bz + z, 0))[0]); return r; };
+    const ev = {}; let last = await look();
+    if (how === 'beside') {
+      for (let t = 0; t < 4400; t += 10) { await run(s, 4, 0); const now = await look(); const at = (await cmd(s, 608))[4] - t1; now.forEach((v, i) => { if (v !== last[i]) { ev[i + ':' + v] = at; if (i === 2 && v === 0) ev[i + ':' + v] = at; } }); last = now; }
+    } else if (how === 'away') {
+      await settle(s); await go(s, bx + 300, FLOOR + 1, bz); await settle(s); while ((await cmd(s, 608))[4] < t1 + 4300) await run(s, 50, 0);
+      for (let i = 0; i < 900; i++) { s.cmd(120, bx, FLOOR + 1, bz, 0, 0); await tk(s, 0); if (i > 4 && M._ec_vox_info(9) >= 64) break; } for (let i = 0; i < 600 && (await cmd(s, 608))[0] < 64; i++); await cmd(s, 617); await run(s, 24, 0); last = await look();
+    } else if (how === 'asleep') {          // the night one sleeps through: the game's clock jumps, the console's does not
+      await settle(s); await cmd(s, 621, 4000); await run(s, 24, 0); last = await look();
+    } else if (how === 'paused') {          // START, 4,000 ticks of pause, START: nothing has happened
+      await settle(s); await cmd(s, 617); await press(s, BTN.START, 3); await run(s, 4000, 0); await press(s, BTN.START, 3); await run(s, 30, 0); last = await look();
+    }
+    await cmd(s, 120, bx + 1, FLOOR + 1, bz + 1, 0, 0); await run(s, 60, 0);
+    const bricks = (await cmd(s, 14, 0, 0, 0, K.B_BRICKS))[1]; await settle(s); const lit = (await landOf(s, 31)).length, crops = (await landOf(s, 32)).length;
+    g.host.drv.unbind(); return { last, ev, bricks, lit, crops };
+  };
+  const near = await story(CART, 'beside'), over = [K.B_RUSH_OUT, K.B_LAMP, K.B_ASHROOT, K.B_HEARTH, K.B_KILN];
+  check(JSON.stringify(near.last) === JSON.stringify(over) && near.bricks === 2 && near.lit === 1 && near.crops === 0, 'beside them: the rushlight is out, the lamp burns, the ashroot is ripe, hearth and kiln are cold, two bricks (' + JSON.stringify(near) + ')');
+  const ok = (v, from) => v >= from && v <= from + 50;          // (looked at every ten ticks; what is in the list is asked every twenty)
+  check(ok(near.ev['3:' + K.B_HEARTH], 2380) && ok(near.ev['4:' + K.B_KILN], 2380) && ok(near.ev['2:' + K.B_ASHROOT], 3590) && ok(near.ev['0:' + K.B_RUSH_OUT], 3560), '... each at its time: 40 seconds a board, a minute the crop, the rushlight at dawn (' + JSON.stringify(near.ev) + ')');
+  const far = await story(CART, 'away'); check(JSON.stringify(far.last) === JSON.stringify(near.last) && far.bricks === 2 && far.lit === 1 && far.crops === 0, 'from 300 blocks away one comes back to the same, 24 ticks after its land is there (' + JSON.stringify(far) + ')');
+  const slept = await story(CART, 'asleep'); check(JSON.stringify(slept.last) === JSON.stringify(near.last) && slept.bricks === 2, 'a night one sleeps through counts (' + JSON.stringify(slept) + ')');
+  const paused = await story(CART, 'paused'); check(paused.last[2] === K.B_SPROUT && paused.last[3] === K.B_HEARTH_LIT && paused.last[0] === K.B_RUSH && paused.bricks === 0, 'a pause does not (' + JSON.stringify(paused) + ')');
+  // the control: the ticks the console counts (field 8) in place of the game's clock would know neither the night nor the pause
+  const c = await story(mutate(CART, 'fn st_due(t: i64) { if (t > 0) { st_next = min(st_next, t); } }', 'fn st_due(t: i64) { }'), 'away'); control(c.last[0] === K.B_RUSH || c.last[3] === K.B_HEARTH_LIT, 'a light that is not asked for when it wakes (' + JSON.stringify(c.last) + ')');
+}
+
+// ================================================================ old worlds
+const OLDGAME = zlib.brotliDecompressSync(fs.readFileSync(path.join(__dirname, 'cairnlight_before_stores.ember.br'))).toString();       // the game of the day before this package
+const ANCIENT = zlib.brotliDecompressSync(fs.readFileSync(path.join(__dirname, 'cairnlight_before_worlds.ember.br'))).toString();      // ... and of the day before the list of worlds
+// the driver for the older programs: their own functions, and the lists as they had them
+const OLD_OPS = `
+fn to_ops(op: i64) {
+    if (op == 640) { for (let mut y: i64 = load(52); y < load(52) + 12; y += 1) { vox_box(at(load(51), y, load(53)), at(load(51) + load(54) - 1, y, load(53) + load(55) - 1), y == load(52) ? B_BOARDS : 0, 0 - 1); } }
+    if (op == 641) { vox_set(load(51), load(52), load(53), B_CRATE); crate_new(load(51), load(52), load(53)); thing_put(40, load(51), load(52), load(53), 0, 0, 0, 0); tracen(crate_find(load(51), load(52), load(53))); }
+    if (op == 642) { let c: i64 = crate_find(load(51), load(52), load(53)); tracen(c); if (c >= 0) { for (let mut q: i64 = 0; q < 16; q += 1) { if (g_cr_n[c * 16 + q] == 0) { g_cr_id[c * 16 + q] = load(54); g_cr_n[c * 16 + q] = load(55); break; } } } }
+    if (op == 643) { let b: i64 = load(51); g_bd_on[b] = 1; g_bd_x[b] = load(52); g_bd_y[b] = load(53); g_bd_z[b] = load(54); for (let mut s: i64 = 0; s < 48; s += 1) { g_bd_n[b * 48 + s] = 0; } for (let mut s: i64 = 0; s < 20; s += 1) { g_bd_id[b * 48 + s] = 48 + (s + b) % 12; g_bd_n[b * 48 + s] = 7 + s; } }
+    if (op == 644) { vox_set(load(52), load(53), load(54), load(55)); tracen(f_add(load(51), load(52), load(53), load(54), load(51) == 3 ? 0 : g_time + 2000)); }
+    if (op == 645) { let i: i64 = f_find(load(51), load(52), load(53)); g_f_a[i] = load(54); g_f_b[i] = load(55); g_f_c[i] = g_time + 900; }
+    if (op == 646) { for (let mut i: i64 = 0; i < NSLOT; i += 1) { tracen(g_inv_id[i]); tracen(g_inv_n[i]); } let mut n: i64 = 0; for (let mut i: i64 = 0; i < NCR; i += 1) { if (g_cr_on[i] != 0) { n += 1; } } tracen(n); n = 0; for (let mut i: i64 = 0; i < NBD; i += 1) { if (g_bd_on[i] != 0) { n += 1; } } tracen(n); n = 0; for (let mut i: i64 = 0; i < NF; i += 1) { if (g_f_k[i] != 0) { n += 1; } } tracen(n); }
+    if (op == 647) { g_bag_crate = ll_crate_use(load(51), load(52), load(53)); tracen(g_bag_crate); if (g_bag_crate >= 0) { open_bag(0); } }
+    if (op == 648) { tracen(crate_swap_stack(g_bag_crate, load(51), load(52) != 0) ? 1 : 0); }
+    if (op == 649) { if (g_mode == M_BAG) { close_bag(); } }
+    if (op == 650) { g_diff = 0; g_warm = WARM_MAX; g_bank = BANK_MAX; g_cr_next = g_time + 1000000; g_cr_next2 = g_time + 1000000; creatures_clear(false); }
+    if (op == 651) { break_block(at(load(51), load(52), load(53))); tracen(vox_get(load(51), load(52), load(53))); }
+}
+`;
+const older = (src) => mutate(L.instrument(src, 3), '    cl_inner();\n    cl_check();', '    to_ops(op);\n    cl_inner();\n    cl_check();') + OLD_OPS;
+const LIFT = (id) => (id >= 48 && id <= 66 ? id + 80 : id);
+async function goOld(s, x, y, z) { for (let i = 0; i < 900; i++) { s.cmd(120, x, y, z, 0, 0); await tk(s, 0); if (i > 4 && M._ec_vox_info(9) >= 64) break; } await cmd(s, 650); await run(s, 10, 0); }
+// a world with every list full, made by the game before this one: 15 crates in three places far apart, four bundles, lights and a kiln at work, a full satchel
+async function fullOldWorld(src) {
+  const host = new Host(), s = await boot(host, older(src), true); await untilMode(s, 1); await run(s, 5, 0); await press(s, BTN.A, 4); await untilMode(s, 2, 6000); await cmd(s, 650);
+  const e = await cmd(s, 121, 0, 0), bx = e[3], bz = e[5], places = [[bx + 310, bz], [bx, bz - 320], [bx, bz]], owned = {}, add = (id, n) => { owned[LIFT(id)] = (owned[LIFT(id)] || 0) + n; }, crates = [];
+  for (let p = 0; p < 3; p++) {
+    const [x, z] = places[p]; await cmd(s, 640, x - 10, FLOOR, z - 10, 20, 20); await goOld(s, x, FLOOR + 1, z); await cmd(s, 640, x - 10, FLOOR, z - 10, 20, 20);
+    for (let i = 0; i < 5; i++) { const cx = x - 6 + 2 * i, cz = z - 5; await cmd(s, 641, cx, FLOOR + 1, cz); crates.push([cx, cz]); for (let k = 0; k < 9; k++) { const id = 48 + (p * 5 + i * 3 + k) % 19, n = 1 + (k * 13 + i) % 50; await cmd(s, 642, cx, FLOOR + 1, cz, id, n); add(id, n); } await cmd(s, 642, cx, FLOOR + 1, cz, 26, 11 + i); add(26, 11 + i); }
+    if (p < 2) { for (let b = 0; b < 2; b++) { await cmd(s, 643, p * 2 + b, x + 5, FLOOR + 1, z + 3 + 4 * b); for (let q = 0; q < 20; q++) add(48 + (q + p * 2 + b) % 12, 7 + q); } }
+  }
+  await cmd(s, 644, 1, bx + 4, FLOOR + 1, bz + 4, K.B_HEARTH_LIT); await cmd(s, 644, 2, bx + 6, FLOOR + 1, bz + 4, K.B_RUSH); await cmd(s, 644, 3, bx + 8, FLOOR + 1, bz + 4, K.B_LAMP); await cmd(s, 644, 4, bx - 4, FLOOR + 1, bz + 7, K.B_KILN_LIT); await cmd(s, 645, bx - 4, FLOOR + 1, bz + 7, 54, 2); add(54, 2);
+  for (let i = 0; i < 24; i++) { const id = i < 19 ? 48 + i : 3; await cmd(s, 4, i, id, 5 + i); add(id, 5 + i); }
+  await cmd(s, 17); for (let i = 0; i < 300; i++) await tk(s, 0); await cmd(s, 17); for (let i = 0; i < 300; i++) await tk(s, 0);
+  const l = await cmd(s, 646);
+  return { host, s, places, owned, crates, lists: l.slice(48), bx, bz };
+}
+// the books of a world in three places: (walks there, reads the land and the lists)
+async function booksOf(s, places) {
+  const b = books(); let lists;
+  for (const [x, z] of places) { await go(s, x, FLOOR + 1, z); await landInto(s, b); } lists = await listsInto(s, b);
+  return { t: sum([...b.values(), await bodyOf(s)]), lists, crates: b.crates.size };
+}
+const hostOf = (f) => {
+  const host = new Host(); host.bs.write(3, f.block.counter, new Uint8Array(zlib.gunzipSync(Buffer.from(f.block.gz, 'base64'))), false);
+  for (const [k, v] of JSON.parse(zlib.gunzipSync(Buffer.from(f.regions, 'base64')).toString())) host.be.m.set(k, v && v.bytes ? Object.assign({}, v, { bytes: new Uint8Array(Buffer.from(v.bytes, 'base64')) }) : v);
+  return host;
+};
+async function oldSection() {
+  section('old');
+  const w = await fullOldWorld(OLDGAME), ids = Object.keys(w.owned).map(Number); check(w.lists[0] === 15 && w.lists[1] === 4 && w.lists[2] >= 4, 'the game of yesterday made a world with its lists full (' + w.lists.join(', ') + ' entries)');
+  await kill(w.s, w.host);
+  let s = await boot(w.host); await toPlay(s);
+  let l = await listsOf(s), b = sum([...l.map((x) => x.st), await bodyOf(s)]);
+  check(l.filter((x) => x.u < 16).length === 15 && l.filter((x) => x.kind === 33).length === 4 && same(b, w.owned, ids) && Object.keys(b).every((i) => i < 48 || i > 66), 'read by this game every entry is in its list, and every thing of the satchel has its new number (' + show(b, ids.slice(0, 6)) + ')');
+  await settle(s); l = await listsOf(s); check(l.filter((x) => x.u < 16).length === 10 && l.filter((x) => x.kind === 33).length === 4, 'after three saves the five crates that stand here are things of the land; ten crates and four bundles wait for their land (' + l.filter((x) => x.u < 32).length + ')');
+  check((await landOf(s, 30)).length === 5, 'the land has those five');
+  check((await put(s, K.B_CRATE, w.bx, w.bz)).ok === false, '(no crate in the satchel)'); await give(s, 23, K.B_CRATE, 5); const more = await put(s, K.B_CRATE, w.bx + 1, w.bz + 1); const open = await cmd(s, 601, w.bx + 1, FLOOR + 1, w.bz + 1); await cmd(s, 602, 0, 1); await cmd(s, 603); check(more.ok && open[0] >= 0, 'a sixteenth crate is set and filled while ten wait');
+  await cmd(s, 601, w.bx + 1, FLOOR + 1, w.bz + 1); await cmd(s, 602, 0, 0); await cmd(s, 603); await cmd(s, 604, w.bx + 1, FLOOR + 1, w.bz + 1); await run(s, 60, 0); await give(s, 23, 3, 28);
+  for (const p of w.places) { await go(s, p[0], FLOOR + 1, p[1]); await settle(s); }
+  let r = await booksOf(s, w.places); check(same(r.t, w.owned, ids) && r.crates === 15 && r.lists.filter((x) => x.u < 32).length === 0, 'when all three places were visited everything lies in the land, nothing is lost and nothing is twice (' + r.crates + ' crates, ' + show(r.t, ids.slice(0, 6)) + ')');
+  await save(s); await kill(s, w.host); s = await boot(w.host); await toPlay(s); r = await booksOf(s, w.places); check(same(r.t, w.owned, ids) && r.crates === 15, 'and read once more'); w.host.drv.unbind();
+  // the controls: numbers that are not exchanged; entries that are let go whether their land is there or not
+  const wrong = async (src) => { const o = await fullOldWorld(OLDGAME); await kill(o.s, o.host); const q = await boot(o.host, src); await toPlay(q); for (const p of o.places) { await settle(q); await go(q, p[0], FLOOR + 1, p[1]); } await settle(q); const x = await booksOf(q, o.places); o.host.drv.unbind(); return !same(x.t, o.owned, ids); };
+  control(await wrong(mutate(CART, 'fn sv_id(id: i64) -> i64 { if', 'fn sv_id(id: i64) -> i64 { if (g_world == 3) { return id; } if')), 'a save whose numbers are not exchanged');
+  control(await wrong(mutate(CART, '    if (!st_cover(st_x(u), st_z(u))) { return false; }\n', '    if (!st_cover(st_x(u), st_z(u))) { return true; }\n')), 'an entry that leaves the list although its land is not here');
+  // the saves of every version
+  for (const tag of ['w1', 'w2', 'water', 'glass', 'worlds']) {
+    const f = JSON.parse(fs.readFileSync(path.join(__dirname, 'cairnlight_long_save_' + tag + '.json'), 'utf8')), host = hostOf(f);
+    let q = await boot(host, older(tag === 'w1' ? ANCIENT : OLDGAME), true); await untilMode(q, 1); await run(q, 5, 0); await press(q, BTN.A, 4); await untilMode(q, 2, 6000); const was = await cmd(q, 646); host.drv.unbind();
+    const host2 = hostOf(f); q = await boot(host2); await toPlay(q); await settle(q); await kill(q, host2); q = await boot(host2); await toPlay(q); await settle(q);
+    const now = await cmd(q, 606); const inv = (e) => JSON.stringify([...Array(24)].map((_, i) => [LIFT(e[2 * i]), e[2 * i + 1]]).filter((x) => x[1] > 0)); const lists = await listsOf(q), land = await landOf(q);
+    check(inv(was) === inv(now) && lists.filter((x) => x.u < 32).length + land.filter((t) => t.kind === 30).length + new Set(land.filter((t) => t.kind === 33).map(key)).size >= was[48] + was[49], tag + ': the save of that day keeps its satchel, ' + was[48] + ' crates and ' + was[49] + ' bundles, carried over and read again (' + inv(now).slice(0, 60) + ')');
+    host2.drv.unbind();
+  }
+}
+
+// ================================================================ older programs meeting the new save
+const bytesOf = (host) => { const o = {}; for (let i = 3; i < 16; i++) { const b = host.bs.best(i); o[i] = b ? Buffer.from(b.bytes).toString('base64') : null; } return o; };
+async function programsSection() {
+  section('programs');
+  const g = await fresh(); let { s } = g; const { host, bx, bz } = g, here = [[bx, bz]];
+  await give(s, 0, K.B_CRATE, 6); await give(s, 1, K.I_BRONZE, 50); await give(s, 2, K.I_TIN, 40); await give(s, 3, K.B_BRICKS, 33); await give(s, 4, K.I_RESIN, 21);
+  for (const [i, sl] of [[0, 1], [1, 2]]) { await put(s, K.B_CRATE, bx - 5 + 3 * i, bz - 5); await cmd(s, 601, bx - 5 + 3 * i, FLOOR + 1, bz - 5); await cmd(s, 602, sl, 1); await cmd(s, 603); }
+  await put(s, K.B_CRATE, bx + 4, bz - 5); await settle(s); await cmd(s, 601, bx + 4, FLOOR + 1, bz - 5); await cmd(s, 602, 3, 1); await cmd(s, 603); await give(s, 5, K.B_LAMP, 3); await put(s, K.B_LAMP, bx - 7, bz - 7);
+  await save(s); const owned = await countHere(s), ids = Object.keys(owned).map(Number); const raised = (await cmd(s, 608))[8];
+  check(raised === 100 + K.LL_NEWEST, 'the world is a land ' + raised + ' to every program (' + K.LL_NEWEST + ', and 100 for its stores)');
+  await kill(s, host); const snap = bytesOf(host), regs = new Map(host.be.m);
+  // the game of yesterday, which has the list of worlds
+  const meet = async (src) => {
+    let q = await boot(host, older(src), true); await untilMode(q, 1); await run(q, 5, 0); await press(q, BTN.A, 4); await run(q, 60, 0); let st = await tk(q, 0); const first = st.mode;
+    await press(q, BTN.A, 4); await run(q, 10, 0); await press(q, BTN.A, 4); await run(q, 2200, 0); st = await tk(q, 0); host.drv.unbind();          // (longer than any save of the clock waits)
+     return [first, st.mode];
+  };
+  const m = await meet(OLDGAME); check(m[0] === 9 && m[1] !== 2, 'the game of yesterday shows the world in its list and does not play it, whatever one presses (modes ' + m.join(', ') + ')');
+  const after = bytesOf(host); check(after[3] === snap[3], 'and never writes its block: byte for byte as it was');
+  s = await boot(host); await toPlay(s); await settle(s); let c = await countHere(s); check(same(c, owned, ids), 'the new game finds everything (' + show(c, ids) + ')'); await save(s); await kill(s, host);
+  // the game from before the list: it knows slot 3 and no number of the world, and plays HOME on
+  let q = await boot(host, older(ANCIENT), true); await untilMode(q, 1); await run(q, 5, 0); await press(q, BTN.A, 4); await untilMode(q, 2, 6000); await cmd(q, 650); await goOld(q, bx, FLOOR + 1, bz);
+  const inv = await cmd(q, 646); const sat = {}; for (let i = 0; i < 24; i++) if (inv[2 * i + 1]) sat[inv[2 * i]] = inv[2 * i + 1]; check(sat[49] === 21, 'the game from before the list of worlds plays HOME on, and reads the satchel right: RESIN is 49 to it (' + JSON.stringify(sat) + ')');
+  // it takes the crates for empty ones, and puts something in, breaks another, and builds one of its own
+  for (let k = 0; k < 4; k++) { const e = await cmd(q, 647, bx - 5, FLOOR + 1, bz - 5); if (e[0] >= 0) break; } const slot = [...Array(24).keys()].find((i) => inv[2 * i] === 49); await cmd(q, 648, slot, 1); await cmd(q, 649);
+  for (let k = 0; k < 4; k++) { const e = await cmd(q, 647, bx - 2, FLOOR + 1, bz - 5); if (e[0] >= 0) break; } await cmd(q, 649); const br = await cmd(q, 651, bx - 2, FLOOR + 1, bz - 5); check(br[0] === 0, '(it can break the crate it takes for an empty one)'); await run(q, 60, 0);
+  await cmd(q, 17); await run(q, 300, 0); await cmd(q, 17); await run(q, 300, 0); await kill(q, host);
+  s = await boot(host); await toPlay(s); await go(s, bx, FLOOR + 1, bz); await settle(s); await settle(s); c = await countHere(s);
+  const kept = [K.I_BRONZE, K.I_TIN, K.B_BRICKS, K.I_RESIN]; check(same(c, owned, kept), 'back in the new game: what it put into a crate and what lay there before are together, what was in the crate it broke lies there as a bundle (' + show(c, kept) + ' of ' + show(owned, kept) + ')');
+  const one = (await cmd(s, 616, 30, bx - 5, FLOOR + 1, bz - 5)); const st = stacksOf(wordsOf(one, 1), 0, 16); check(st.some((x) => x[0] === K.I_BRONZE && x[1] === 50) && st.some((x) => x[0] === K.I_RESIN && x[1] === 21), 'the crate holds both (' + JSON.stringify(st) + ')');
+  await save(s); await kill(s, host); s = await boot(host); await toPlay(s); await settle(s); c = await countHere(s); check(same(c, owned, kept), 'and once more, read again'); host.drv.unbind();
+  // the controls: a world whose number says nothing is played by the game of yesterday; an entry that always wins over the thing loses what lay in the crate
+  for (let i = 3; i < 16; i++) { host.bs.slots[i] = { a: null, b: null }; if (snap[i]) host.bs.write(i, 50, Buffer.from(snap[i], 'base64'), false); } host.be.m = new Map(regs);
+  { const b = Uint8Array.from(Buffer.from(snap[3], 'base64')), at = (1900 + 14) * 4; b[at] = K.LL_NEWEST; b[at + 1] = 0; host.bs.write(3, 60, b, false); }          // (this world has no list yet: its block alone says what it is)
+  const m2 = await meet(OLDGAME); control(m2[0] === 2, 'a world without the 100 in its number is played by the game of yesterday (mode ' + m2[0] + ')');
+}
+
 async function main() {
   M = await L.openModule(MODULE);
   if (want('numbers')) await numbersSection();
   if (want('basics')) await basicsSection();
   if (want('full')) await fullSection();
+  if (want('away')) await awaySection();
+  if (want('old')) await oldSection();
+  if (want('programs')) await programsSection();
   if (want('random')) await randomSection();
   if (fails) { console.log('cairnlight_stores_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_stores_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
