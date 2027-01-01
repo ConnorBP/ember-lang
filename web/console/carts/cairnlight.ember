@@ -3472,7 +3472,7 @@ fn curtains_close(force: bool) {
 
 fn place_ok(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (g_world == 3) {
-        if (id == B_SPOUT && thing_put(K_SPOUT, x, y, z, 0, 0, 0, 0) == 0) { say(M_LAND_FULL); return false; }
+        if (id == B_SPOUT) { if (thing_put(K_SPOUT, x, y, z, 0, 0, 0, 0) == 0) { say(M_LAND_FULL); return false; } wd_form(WD_BELTS); }
         let light: bool = id == B_RUSH || id == B_LAMP || id == B_GLAZED;
         if ((light && f_add(id == B_RUSH ? FK_RUSH : FK_LAMP, x, y, z, id == B_RUSH ? rush_expiry(g_time) : 0) < 0) || (id == B_CRATE && !st_crate_new(x, y, z))) { say(M_LAND_FULL); return false; }
         return true;
@@ -17222,6 +17222,7 @@ fn st_bcell(x: i64, y: i64, z: i64) -> i64 {
     return NONE;
 }
 fn st_bundle(x: i64, y: i64, z: i64) -> i64 {
+    let h: i64 = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }
     let u: i64 = st_take(ST_BD, ST_F, x, y, z, 4);
     if (u < 0) { return u; }
     let n: i64 = thing_near(x, z, 0, K_BUNDLE); let b: i64 = (u - ST_BD) * 48; st_nf = true;
@@ -17641,7 +17642,7 @@ fn wk_free(e: i64) {
     let mut p = wk_h[h] - 1; while (wk_c[p] != e + 1) { p = wk_c[p] - 1; }
     wk_c[p] = wk_c[e];
 }
-fn wk_copy(e: i64, t: i64) -> i64 { if (e >= 0) { wk_s[e] = 4; for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = thing_get(t, 4 + j) & (j == 0 && wk_k[e] != K_GOODS ? ~ST_M : 0 - 1); } if (wk_k[e] == K_GOODS) { gd_all(e); } } return e; }
+fn wk_copy(e: i64, t: i64) -> i64 { if (e >= 0) { for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = thing_get(t, 4 + j) & (j == 0 && wk_k[e] != K_GOODS ? ~ST_M : 0 - 1); } gd_all(e, 4); } return e; }
 fn wk_empty(e: i64) -> bool { return (wk_w[e * 4] | wk_w[e * 4 + 1] | wk_w[e * 4 + 2] | wk_w[e * 4 + 3]) == 0; }
 fn wk_off(e: i64) -> i64 { return max(abs(wk_x[e] + 8 - (g_px >> 8)), abs(wk_z[e] + 8 - (g_pz >> 8))); }
 
@@ -17682,9 +17683,9 @@ fn wk_apply(e: i64) -> bool {
     return true;
 }
 fn wk_visit(e: i64) {
-    let s = wk_s[e]; let k = wk_k[e]; let d = wk_off(e);
-    if (s == 4) { if (d > WK_OUT || (k == K_CRATE ? g_play_t - wk_q[e] > 900 : wk_empty(e))) { wk_free(e); } else if (k == K_STOKE) { be_stoke(e); } return; }
-    if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }
+    let k = wk_k[e]; let d = wk_off(e); if (k == K_STOKE && d < WK_RUN) { be_stoke(e); }
+    let s = wk_s[e];
+    if (s == 4) { if (d > WK_OUT || (k == K_CRATE ? g_play_t - wk_q[e] > 900 : wk_empty(e))) { wk_free(e); } return; }
     if (s < 2 && d > WK_OUT && d < 200 && (g_sv_state & 1) == 0) { save_soon(); }
     let safe = wk_q[e] > 0 && blob_info(bslot(), 2) >= wk_q[e];
     if (s == 5 && safe) { wk_s[e] = 4; wk_q[e] = g_play_t; return; }
@@ -17750,7 +17751,7 @@ fn gd_left(i: i64, v: i64, n: i64) { if (n == 0) { gd_del(i); } else { gd_set(i,
 
 fn gd_put(i: i64, what: i64, x: i64, y: i64, z: i64, f: i64, t: i64) { gd_set(i, (what & 32767) | (((x & 15) | ((z & 15) << 4) | (y << 8)) << 15)); gd_link(i, gd_key(x, y, z)); gd_at(i, t); gd_f[i] = f; gd_b[i] = 0; dr_swap(i, 0 - 1); }
 fn dr_swap(i: i64, j: i64) { for (let mut k = 0; k < dr_n; k += 1) { if (dr_i[k] == i) { dr_i[k] = j; } } }
-fn gd_all(e: i64) { for (let mut i = e * 8; i < e * 8 + 8; i += 1) { let v = gd_get(i); if (v != 0) { gd_put(i, v, wk_x[e] + ((v >> 15) & 15), v >> 23, wk_z[e] + ((v >> 19) & 15), 0, 0); } } }
+fn gd_all(e: i64, s: i64) { for (let mut i = e * 8; i < e * 8 + 8 && wk_k[e] == K_GOODS; i += 1) { let v = gd_get(i); if (v != 0) { gd_put(i, v, wk_x[e] + ((v >> 15) & 15), v >> 23, wk_z[e] + ((v >> 19) & 15), 0, 0); } } wk_s[e] = s; }
 fn gd_new(x: i64, y: i64, z: i64) -> i64 {
     let px = x - (x & 15); let pz = z - (z & 15);
     for (let mut k = 0; k < 32; k += 1) {
@@ -17881,28 +17882,32 @@ fn be_baked(x: i64, y: i64, z: i64) -> i64 {
     g_f_b[f] -= n; if (g_f_b[f] == 0) { g_f_a[f] = 0; } f_changed(f); g_stat_made += n;
     return w;
 }
-fn be_bakes(id: i64) -> bool { for (let mut r = 0; r < NREC; r += 1) { if (rec(r, 2) == 3 && (rec(r, 3) == id || rec(r, 5) == id)) { return true; } } return fuel_of(id) > 0; }
+fn be_can(e: i64, r: i64) -> bool { return e >= 0 && cs_count(e, rec(r, 3)) >= rec(r, 4) && cs_count(e, rec(r, 5)) >= rec(r, 6); }
+
+fn be_room(e: i64, id: i64) -> i64 {
+    let mut n = fuel_of(id) > 0 ? 1 : 0;
+    for (let mut r = 0; r < NREC; r += 1) { if (rec(r, 2) == 3 && (rec(r, 3) == id || rec(r, 5) == id)) { if (be_can(e, r)) { return 1; } n = 15; } }
+    return n;
+}
 
 fn be_kiln(x: i64, y: i64, z: i64, id: i64, n: i64) -> i64 {
-    if (!be_bakes(id)) { return n; }
-    let mut e = wk_find(K_STOKE, x, y, z);
+    let mut e = wk_find(K_STOKE, x, y, z); if (be_room(e, id) == 0) { return n; }
     if (e < 0) { let t = st_at(K_STOKE, x, y, z); e = wk_take(K_STOKE, x, y, z); if (t != 0) { wk_copy(e, t); } }
-    if (e < 0) { return n; }
-    let m = min(n, STACK - cs_count(e, id));
-    return m <= 0 ? n : n - m + cs_put(e, id, m);
+    let m = e < 0 ? 0 : min(n, be_room(e, id) * STACK - cs_count(e, id));
+    return n - m + cs_put(e, id, m);
 }
-fn cs_use(e: i64, id: i64, n: i64) { let mut k = 0; while (k < 15 && (cs_at(e, k) & 255) != id) { k += 1; } cs_set(e, k, cs_at(e, k) - (n << 8)); }
+fn cs_use(e: i64, id: i64, n: i64) { let mut left = n; for (let mut k = 0; k < 16 && left > 0; k += 1) { let v = cs_at(e, k); if ((v & 255) == id) { let t = min(left, v >> 8); left -= t; cs_set(e, k, v - (t << 8)); } } }
 fn be_stoke(e: i64) {
     if (wk_empty(e)) { return; }
     let x = wk_x[e]; let y = wk_y[e]; let z = wk_z[e]; let v = vox_get(x, y, z);
-    if (v >= 0 && v != B_KILN && v != B_KILN_LIT) { be_spill(e); return; }
-    if (v != B_KILN_LIT) { return; }
-    let f = f_find(x, y, z); if (f < 0) { return; }
+    if (v >= 0 && !be_kiln_is(v)) { be_spill(e); }
+    let f = v == B_KILN_LIT ? f_find(x, y, z) : 0 - 1; if (f < 0 || g_f_t[f] <= g_time) { return; }
     for (let mut k = 0; k < 16 && g_f_t[f] - g_time < 900; k += 1) { let id = cs_at(e, k) & 255; if (fuel_of(id) > 0) { cs_use(e, id, 1); g_f_t[f] += fuel_of(id); f_changed(f); } }
     for (let mut r = 0; r < NREC && g_f_a[f] == 0; r += 1) {
-        if (rec(r, 2) != 3 || cs_count(e, rec(r, 3)) < rec(r, 4) || (rec(r, 5) != 0 && cs_count(e, rec(r, 5)) < rec(r, 6))) { continue; }
-        cs_use(e, rec(r, 3), rec(r, 4)); if (rec(r, 5) != 0) { cs_use(e, rec(r, 5), rec(r, 6)); }
-        g_f_a[f] = rec(r, 0); g_f_b[f] = rec(r, 1); g_f_c[f] = g_time + KILN_TICKS; f_changed(f);
+        if (rec(r, 2) == 3 && be_can(e, r)) {
+            cs_use(e, rec(r, 3), rec(r, 4)); cs_use(e, rec(r, 5), rec(r, 6));
+            g_f_a[f] = rec(r, 0); g_f_b[f] = rec(r, 1); g_f_c[f] = g_time + KILN_TICKS; f_changed(f);
+        }
     }
 }
 fn be_spill(e: i64) { let mut w = cs_take(e, STACK); while (w != 0) { lk_put_bundle(w & 255, w >> 8, wk_x[e], wk_y[e], wk_z[e]); w = cs_take(e, STACK); } }
@@ -18035,7 +18040,6 @@ fn be_new() {
     for (let mut h = 0; h < 1024; h += 1) { gd_h[h] = 0; gd_k[h] = 0; gd_n[h] = 0 - 1; wk_h[h & 255] = 0; gd_w[h & 63] = 0; }
     wk_n = 0; sp_n = 0; dr_n = 0; be_lt = 0;
 }
-fn be_dug(id: i64, x: i64, y: i64, z: i64) { if (id == B_SPOUT) { be_gone(x, y, z); } }
 fn be_aim(id: i64, x: i64, y: i64, z: i64) -> i64 {
     if (!is_belt(id) || ll_busy() || (g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == B_BELT)) { return 0 - 1; }
     let i = gd_find(x, y + 1, z); return i >= 0 ? i : gd_find(x + sdx(id - B_BELT), y + 1, z + sdz(id - B_BELT));
@@ -18074,7 +18078,7 @@ fn be_load_save(a: u8[], at: i64, end: i64) {
     for (let mut p = s + 2; p + 12 <= s + 2 + n; p += 12) {
         let e = wk_make(get32(a, p), get32(a, p + 1), clamp(get32(a, p + 2), 0, 126), get32(a, p + 3)); if (e < 0) { return; }
         for (let mut j = 0; j < 4; j += 1) { wk_w[e * 4 + j] = (get32(a, p + 4 + 2 * j) & 0xFFFFFFFF) | (get32(a, p + 5 + 2 * j) << 32); }
-        wk_s[e] = g_ld_ver == 4 ? 2 : 0; wk_q[e] = 0; if (wk_k[e] == K_GOODS) { gd_all(e); }
+        wk_q[e] = 0; gd_all(e, g_ld_ver == 4 ? 2 : 0);
     }
 }
 
