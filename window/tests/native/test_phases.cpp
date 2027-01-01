@@ -210,10 +210,10 @@ EW_TEST(hidden_natives_are_all_listed) {
     Game g("@on_step fn t() {}");
     CHECK_EQ(g.status(), (int)EW_RUNNING);
     int listed = 0;
-#define X(n, r) CHECK_MSG(g.run->natives.count(n) == 1, n); ++listed;
+#define X(n, r) CHECK_MSG(g.run->read->natives.count(n) == 1, n); ++listed;
     EW_HIDDEN_NATIVE_LIST(X)
 #undef X
-    for (const auto& kv : g.run->natives)
+    for (const auto& kv : g.run->read->natives)
         if (kv.first.compare(0, 8, "__ember_") == 0) {
             bool in = false;
 #define X(n, r) in = in || kv.first == n;

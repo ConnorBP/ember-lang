@@ -17,7 +17,10 @@ __attribute__((used)) volatile const EwMark ew_mark = {EW_ENGINE_MARK, {E8, E8, 
 
 EW_API uint32_t ew_abi_version(void) { return kAbiVersion; }
 EW_API const uint8_t* ew_engine_hash(void) { return const_cast<const uint8_t*>(ew_mark.hash); }
-EW_API void* ew_alloc(uint32_t bytes) { return std::malloc(bytes ? bytes : 1); }
+EW_API void* ew_alloc(uint32_t bytes) {
+    void* p = std::malloc(bytes ? bytes : 1);
+    return p || !forget_readings(false) ? p : std::malloc(bytes ? bytes : 1);
+}
 EW_API void ew_free(void* p) { std::free(p); }
 
 EW_API EwRun* ew_start(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const int64_t* params, uint32_t n_params) {

@@ -37,9 +37,10 @@ bool ew_test_fault(const char* name, bool on) {
                               {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay}, {"views_compare", &Faults::views_compare},
                               {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"texts_half", &Faults::texts_half}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
                               {"params_unseen", &Faults::params_unseen}, {"params_shared", &Faults::params_shared}, {"param_anywhere", &Faults::param_anywhere}, {"hash_no_params", &Faults::hash_no_params},
+                              {"kept_dirty", &Faults::kept_dirty}, {"kept_any", &Faults::kept_any}, {"kept_for_good", &Faults::kept_for_good},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
-        if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
+        if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; forget_readings(true); return true; }      // (some faults are of the reading)
 #else
     (void)name; (void)on;
 #endif
@@ -48,6 +49,7 @@ bool ew_test_fault(const char* name, bool on) {
 void ew_test_fault_clear() {
 #ifdef EW_TEST_FAULTS
     g_faults = Faults{};
+    forget_readings(true);
 #endif
 }
 
@@ -66,6 +68,7 @@ void charge(int64_t units) {
 
 void* ListMemory::alloc(size_t bytes) {
     void* p = faults().no_list_memory ? nullptr : std::calloc(1, bytes ? bytes : 1);
+    if (!p && !faults().no_list_memory && forget_readings(false)) p = std::calloc(1, bytes ? bytes : 1);
     if (!p && !faults().no_memory_note) ran_out = true;
     return p;
 }
@@ -92,7 +95,12 @@ EwRun::EwRun() {
                                      0x3e1316ff, 0x8e1d19ff, 0xd4401cff, 0xf47b1bff, 0xffb53dff, 0xffe38bff, 0xfff8e7ff, 0x4b9bc9ff};
     std::memcpy(palette, pal, sizeof palette);
 }
-EwRun::~EwRun() { leave_area(*this); }
+EwRun::~EwRun() {
+#ifdef EW_TEST_FAULTS
+    if (faults().kept_dirty && read) const_cast<Reading&>(*read).first.assign(block(*this), block(*this) + store.size());
+#endif
+    leave_area(*this);
+}
 
 // ---- random numbers (the header, "random numbers") -------------------------------------------------------------------------
 uint64_t next_rng(uint64_t& s) {
@@ -189,12 +197,13 @@ void refuse_addresses(const Program& prog, Diag& d) {
 
 }  // namespace
 
-bool compile_game(EwRun& r) {
-    Diag& d = r.diag;
-    if (r.source.size() > kMaxSourceBytes) {
+bool read_source(Reading& r, const uint8_t* src, uint32_t len, Diag& d) {
+    if (len > kMaxSourceBytes) {
         d.add("load", 0, 0, "the source is longer than " + std::to_string(kMaxSourceBytes) + " bytes");
         return false;
     }
+    r.source.assign(reinterpret_cast<const char*>(src), len);
+    sha256(src, len, r.sha);
     LexResult lr = tokenize(r.source, "<game>");
     if (!lr.ok) { d.add("lex", lr.err_line, lr.err_col, lr.error); return false; }
     std::unordered_set<std::string> used;
@@ -334,14 +343,9 @@ bool compile_game(EwRun& r) {
         return false;
     }
     if (!register_host_globals(r.prog, tgl, r.gb, &lerr)) { d.add("load", 0, 0, "globals layout: " + lerr); return false; }
-    r.store.assign(size_t(tgl.total_size), 0);
-    // (the hashes in the notes were right, so only a damaged file gets here; a copy of the globals must not go past the area all the same)
-    if (r.game && !game_is_of(*r.game, r)) { d.add("compiled", 0, 0, "this game.wasm is damaged; make it again with ember_window_compile.mjs"); return false; }
-    r.gb.base = r.game ? game_globals(*r.game) : int64_t(reinterpret_cast<intptr_t>(r.store.data()));
-    GlobalsGuard guard;
-    g_globals_for_codegen = &r.gb;
+    r.first.assign(size_t(tgl.total_size), 0);
     {
-        GlobalInitCtx gic{r.store, r.gb.index, r.gb.types};
+        GlobalInitCtx gic{r.first, r.gb.index, r.gb.types};
         gic.string_alloc_fn = nullptr;
         gic.offsets = &r.gb.offsets;
         gic.sizes = &r.gb.sizes;
@@ -350,22 +354,21 @@ bool compile_game(EwRun& r) {
         eval_global_initializers(r.prog, gic);
     }
     r.places = list_places(r.prog, r.gb.offsets, r.layouts);
-    if (!r.places.empty()) {
-        r.quota = std::make_shared<StoreQuota>();
-        r.quota->set_mem_limit(uint64_t(kMaxListBytes));
-        r.lists = std::make_unique<ListStore>(reinterpret_cast<uint8_t*>(intptr_t(r.gb.base)), r.store.size(), std::vector<ListPlace>(r.places), r.quota, &r.list_memory);
-    }
-
     std::string deepest;
     if (types_too_deep(r, &deepest)) { d.add("load", 0, 0, "the type of the global '" + deepest + "' is nested too deeply"); return false; }
     r.hashing = make_hashing(r);
-    if (r.game) return true;     // the code is in game.wasm; what is refused from here on was refused when that was made
+    return true;
+}
 
-    // lowering
-    r.thfs.reserve(r.prog.funcs.size());
-    r.dispatch.resize(r.prog.funcs.size(), nullptr);
-    CodeGenCtx& c = r.cg;
-    c.globals_base = r.gb.base;
+bool lower_source(Reading& r, Diag& d) {
+    auto code = std::make_unique<Lowered>();
+    Lowered& L = *code;
+    GlobalsGuard guard;
+    g_globals_for_codegen = &r.gb;
+    L.thfs.reserve(r.prog.funcs.size());
+    L.dispatch.resize(r.prog.funcs.size(), nullptr);
+    CodeGenCtx& c = L.cg;
+    c.globals_base = 0;
     c.globals_index = &r.gb.index;
     c.globals_types = &r.gb.types;
     c.globals_offsets = &r.gb.offsets;
@@ -378,12 +381,12 @@ bool compile_game(EwRun& r) {
     c.emit_depth_checks = true;
     c.use_gc_env = false;
     c.gc_frame_head_ptr = nullptr;
-    r.allow = build_fn_allowlist(r.slots, int(r.slots.size()));
-    c.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(r.allow.data()));
+    L.allow = build_fn_allowlist(r.slots, int(r.slots.size()));
+    c.fn_allowlist_base = int64_t(reinterpret_cast<intptr_t>(L.allow.data()));
     c.fn_slot_count = int64_t(r.slots.size());
-    r.fn_layouts = std::make_unique<FnLayoutTable>(r.slots.size());
-    c.fn_layouts = r.fn_layouts.get();
-    c.fn_layout_base = r.fn_layouts->base();
+    L.fn_layouts = std::make_unique<FnLayoutTable>(r.slots.size());
+    c.fn_layouts = L.fn_layouts.get();
+    c.fn_layout_base = L.fn_layouts->base();
     size_t instrs = 0;
     for (const FuncDecl& fn : r.prog.funcs) {
         ThinFunction thf = lower_function(fn, c);
@@ -393,15 +396,15 @@ bool compile_game(EwRun& r) {
             d.add("lower", fn.loc.line, fn.loc.col, "the game needs more than " + std::to_string(kMaxGameInstrs) + " IR instructions in all; make it smaller");
             break;
         }
-        const size_t idx = r.thfs.size();
-        r.thfs.push_back(std::move(thf));
-        r.dispatch[size_t(fn.slot)] = &r.thfs[idx];
-        r.fn_layouts->set_slot(size_t(fn.slot), r.thfs[idx], &r.layouts);
+        const size_t idx = L.thfs.size();
+        L.thfs.push_back(std::move(thf));
+        L.dispatch[size_t(fn.slot)] = &L.thfs[idx];
+        L.fn_layouts->set_slot(size_t(fn.slot), L.thfs[idx], &r.layouts);
     }
     if (d.failed) return false;
-    r.fn_layouts->freeze();
+    L.fn_layouts->freeze();
     // `new` and `delete` lower to calls of natives that nothing here provides: refuse them once per place
-    for (const ThinFunction& f : r.thfs) {
+    for (const ThinFunction& f : L.thfs) {
         std::set<std::pair<uint32_t, uint32_t>> seen;
         for (const ThinBlock& b : f.blocks)
             for (const ThinInstr& in : b.instrs) {
@@ -419,7 +422,42 @@ bool compile_game(EwRun& r) {
                 d.add("load", in.loc.line, in.loc.col, msg);
             }
     }
-    return !d.failed;
+    if (d.failed) return false;
+    r.code = std::move(code);
+    return true;
+}
+
+void sha_of_source(const uint8_t* src, uint32_t len, uint8_t out[32]) {
+    if (const std::shared_ptr<Reading> g = kept_reading(src, len)) std::memcpy(out, g->sha, 32);
+    else sha256(src, len, out);
+}
+
+bool compile_game(EwRun& r, const uint8_t* src, uint32_t len) {
+    std::shared_ptr<Reading> g = kept_reading(src, len);
+    const bool fresh = !g;
+    if (fresh) {
+        room_for_reading(len);
+        g = std::make_shared<Reading>();
+        if (!read_source(*g, src, len, r.diag)) return false;
+        g->diag = r.diag;
+    } else {
+        r.diag = g->diag;
+    }
+    // (the hashes in the notes were right, so only a damaged file gets here; a copy of the globals must not go past the area all the same)
+    if (r.game && !game_is_of(*r.game, *g)) { r.diag.add("compiled", 0, 0, "this game.wasm is damaged; make it again with ember_window_compile.mjs"); return false; }
+    // a game compiled ahead of time has its code in game.wasm; what the lowering refuses was refused when that was made
+    if (!r.game && !g->code && !lower_source(*g, r.diag)) return false;
+    if (fresh) keep_reading(g);
+    r.read = g;
+    r.store = g->first;
+    r.base = r.game ? game_globals(*r.game) : int64_t(reinterpret_cast<intptr_t>(r.store.data()));
+    if (g->code) { r.cg = g->code->cg; r.cg.globals_base = r.base; }
+    if (!g->places.empty()) {
+        r.quota = std::make_shared<StoreQuota>();
+        r.quota->set_mem_limit(uint64_t(kMaxListBytes));
+        r.lists = std::make_unique<ListStore>(reinterpret_cast<uint8_t*>(intptr_t(r.base)), r.store.size(), std::vector<ListPlace>(g->places), r.quota, &r.list_memory);
+    }
+    return true;
 }
 
 // ---- calling ----------------------------------------------------------------------------------------------------------------
@@ -438,7 +476,8 @@ static const char kHostException[] = "interpret_thin: host exception: ";      //
 CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     if (r.game) return run_compiled(r, slot, phase, budget);
     CallOutcome out;
-    if (slot < 0 || size_t(slot) >= r.dispatch.size() || !r.dispatch[size_t(slot)]) return out;
+    const InterpDispatch& dispatch = r.read->code->dispatch;
+    if (slot < 0 || size_t(slot) >= dispatch.size() || !dispatch[size_t(slot)]) return out;
     context_t ectx;
     ectx.budget_remaining = budget;
     ectx.max_call_depth = int32_t(r.limits.depth);
@@ -453,7 +492,7 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     RunScope scope(&r);
     try {
         StoreContextScope store_scope(&ectx);
-        interpret_thin_i64_safe(*r.dispatch[size_t(slot)], r.dispatch, r.cg, &ectx, nullptr, 0, &trapped);
+        interpret_thin_i64_safe(*dispatch[size_t(slot)], dispatch, r.cg, &ectx, nullptr, 0, &trapped);
     } catch (const std::bad_alloc&) {
         trapped = true;
         ectx.last_trap = TrapReason::BudgetExceeded;
@@ -489,8 +528,8 @@ void update_status_after_call(EwRun& r) {
 
 void run_entry(EwRun& r) {
     r.status = EW_RUNNING;
-    if (r.entry_slot >= 0) {
-        CallOutcome o = run_call(r, r.entry_slot, EW_IN_ENTRY, int64_t(r.limits.work_entry));
+    if (r.read->entry_slot >= 0) {
+        CallOutcome o = run_call(r, r.read->entry_slot, EW_IN_ENTRY, int64_t(r.limits.work_entry));
         r.units_last = uint32_t(std::min<uint64_t>(o.used, UINT32_MAX));
         r.units_run += o.used;
         if (o.trapped) {
@@ -528,7 +567,7 @@ void play_step(EwRun& r) {
     ++r.steps;
     sound_begin_step(r);
     if (r.flags & EW_RECORD) log_record_step(r, r.in_now);
-    CallOutcome o = run_call(r, r.step_slot, EW_IN_STEP, int64_t(r.limits.work_step));
+    CallOutcome o = run_call(r, r.read->step_slot, EW_IN_STEP, int64_t(r.limits.work_step));
     r.units_last = uint32_t(std::min<uint64_t>(o.used, UINT32_MAX));
     r.units_run += o.used;
     if (o.trapped) {
@@ -555,13 +594,12 @@ EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits*
         std::string why;
         if (!limits_ok(r->limits, params, &why)) { r->diag.add("load", 0, 0, why); return r.release(); }
         r->params.assign(params.p, params.p + params.n);
-        r->source.assign(reinterpret_cast<const char*>(src), len);
-        sha256(src, len, r->source_sha);
+        sha_of_source(src, len, r->source_sha);
         r->sound_on = (flags & EW_SOUND) != 0;
         RunScope scope(r.get());
         bool ok = false;
         try {
-            ok = compile_game(*r);
+            ok = compile_game(*r, src, len);
         } catch (const std::bad_alloc&) {
             throw;
         } catch (const std::exception& e) {

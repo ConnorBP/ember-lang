@@ -174,13 +174,13 @@ struct Texts {
     }
 };
 // Marks them for the emitter: a copy of no bytes through a pointer, for which it makes no code. False: one of them has no place for the mark.
-bool copy_texts(EwRun& r, const Calls& calls) {
-    const size_t n = r.thfs.size();
+bool copy_texts(const Reading& r, std::vector<ThinFunction>& thfs, const Calls& calls) {
+    const size_t n = thfs.size();
     Texts texts{r.layouts, {}};
     std::vector<uint8_t> writes(n, 0), takes(n, 0);
     for (size_t i = 0; i < n; ++i) {
-        for (const auto& p : r.thfs[i].frame.params) if (texts.in(p.ty)) takes[i] = 1;
-        for (const ThinBlock& b : r.thfs[i].blocks)
+        for (const auto& p : thfs[i].frame.params) if (texts.in(p.ty)) takes[i] = 1;
+        for (const ThinBlock& b : thfs[i].blocks)
             for (const ThinInstr& in : b.instrs) {
                 if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) writes[i] = 1;
                 if (in.op != ThinOp::CallNative) continue;
@@ -196,7 +196,7 @@ bool copy_texts(EwRun& r, const Calls& calls) {
     }
     if (faults().texts_unseen) return true;
     for (size_t i = 0; i < n; ++i) {
-        ThinFunction& f = r.thfs[i];
+        ThinFunction& f = thfs[i];
         if (!writes[i] || f.rodata.empty() || f.blocks.empty()) continue;
         std::vector<ThinInstr>& first = f.blocks[0].instrs;
         bool counted = false;                         // (else the emitter works out the function's price from the number of its instructions, and one more would show)
@@ -213,17 +213,17 @@ bool copy_texts(EwRun& r, const Calls& calls) {
 }  // namespace
 
 // places: ew_game_places of the engine that is to run it.
-static bool compile_module(EwRun& r, const uint32_t places[3]) {
-    Diag& d = r.diag;
+static bool compile_module(const Reading& r, Lowered& code, Diag& d, std::vector<uint8_t>& module, const uint32_t places[3]) {
+    std::vector<ThinFunction>& thfs = code.thfs;
     std::vector<const ThinFunction*> fns;
-    for (ThinFunction& f : r.thfs) {
+    for (ThinFunction& f : thfs) {
         fns.push_back(&f);
         if (!faults().other_names) f.display_name = f.name;      // what a trap calls the function: the interpreter takes `name`, the emitter the one for display
     }
     WasmEmitOptions o;
     for (const int slot : {r.entry_slot, r.step_slot, r.draw_slot}) {
         if (slot < 0) continue;
-        ThinFunction& f = const_cast<ThinFunction&>(*r.dispatch[size_t(slot)]);
+        ThinFunction& f = const_cast<ThinFunction&>(*code.dispatch[size_t(slot)]);
         f.name = "@" + std::to_string(slot);        // what it is exported as. No name of the language: nothing else is called so
         o.exports.push_back(f.name);
     }
@@ -235,15 +235,15 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     o.embed_data = true;
     // First with all the room there is, to learn what the game needs; then as it stays. A game without recursion needs no depth checks at any limit from
     // w.min_call_depth up; one with recursion has them, and is made for limits up to `depth`: the most there is, or as many levels as fit on both stacks.
-    const uint32_t globals = uint32_t(r.store.size());
+    const uint32_t globals = uint32_t(r.first.size());
     uint32_t texts_bytes = 0;
-    for (const ThinFunction& f : r.thfs) texts_bytes += up16(uint32_t(f.rodata.size()));
+    for (const ThinFunction& f : thfs) texts_bytes += up16(uint32_t(f.rodata.size()));
     if (uint64_t(kGameTrapBytes) + 32 + texts_bytes + globals > kGameArea) {
         d.add("compiled", 0, 0, "the game needs " + std::to_string(uint64_t(texts_bytes) + globals) + " bytes for its globals and texts, and a compiled game has " + std::to_string(kGameArea) + " with its stack");
         return false;
     }
     const uint32_t room = (kGameArea - kGameTrapBytes - texts_bytes - globals) & ~15u;
-    r.cg.max_call_depth = 1;       // (the emitter only works out a stack from it, and that is done below; the limit itself is read from places[2] when the game runs)
+    code.cg.max_call_depth = 1;       // (the emitter only works out a stack from it, and that is done below; the limit itself is read from places[2] when the game runs)
     WasmEmitResult w;
     uint32_t stack = room, texts_at = 0, globals_at = 0, depth = kMostLimits.depth;
     auto emit = [&](bool elide) {
@@ -254,19 +254,19 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
         o.rodata_base = area + texts_at;
         o.globals_addr = area + globals_at;
         o.depth_elision = elide;
-        w = emit_wasm_module(fns, r.cg, o);
+        w = emit_wasm_module(fns, code.cg, o);
         return w.ok();
     };
-    const Calls calls = calls_of(r.thfs);
-    if (!copy_texts(r, calls)) { d.add("internal", 0, 0, "a function without a price at its start"); return false; }
+    const Calls calls = calls_of(thfs);
+    if (!copy_texts(r, thfs, calls)) { d.add("internal", 0, 0, "a function without a price at its start"); return false; }
     bool ok = emit(true);
     if (!ok && w.refused_ops.size() == 1 && w.refused_ops[0] == "stack_size") ok = emit(false);     // its largest frame at every level is too much: count for ourselves
     // without its depth checks a game is good only for limits that its longest chain of calls never reaches: it keeps them when that would be more than the usual limit
     if (ok && w.depth_elided && w.min_call_depth > int32_t(kDefaultLimits.depth) && !faults().long_chains) ok = emit(false);
     if (ok) {
-        const std::vector<uint64_t> frames = native_frames(w.bytes, r.thfs);
+        const std::vector<uint64_t> frames = native_frames(w.bytes, thfs);
         if (frames.empty()) { d.add("internal", 0, 0, "the emitter's module cannot be read"); return false; }
-        const std::vector<uint64_t> own = shadow_frames(r.thfs);
+        const std::vector<uint64_t> own = shadow_frames(thfs);
         if (w.max_frame > *std::max_element(own.begin(), own.end())) { d.add("internal", 0, 0, "a frame is larger than it was counted"); return false; }
         const Need engine = need_of(calls, frames), shadow = need_of(calls, own);
         auto levels = [&](const Need& n, uint64_t has) { return n.path > has ? 0 : n.level == 0 ? uint64_t(depth) : std::min<uint64_t>(depth, (has - n.path) / n.level); };
@@ -313,7 +313,7 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     n.raw("EWGM", 4); n.u8(kGameVersion); n.u8(0); n.u16(0);
     const volatile uint8_t* eh = ew_engine_hash();
     for (int i = 0; i < 32; ++i) n.u8(eh[i]);
-    n.raw(r.source_sha, 32);
+    n.raw(r.sha, 32);
     n.u32(area); n.u32(uint32_t(used)); n.u32(stack);
     n.u32(texts_at); n.u32(globals_at - texts_at); n.u32(globals_at); n.u32(globals);
     n.u32(w.depth_elided ? uint32_t(w.min_call_depth) : 0); n.u32(depth);
@@ -360,7 +360,7 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
     m.u8(0);
     Out head; head.leb(uint32_t(name.size())); head.raw(name.data(), name.size());
     m.leb(uint32_t(head.b.size() + n.b.size())); m.raw(head.b.data(), head.b.size()); m.raw(n.b.data(), n.b.size());
-    r.module = std::move(m.b);
+    module = std::move(m.b);
     return true;
 }
 
@@ -371,12 +371,11 @@ using namespace ember::window;
 EW_COMPILER_API EwRun* ew_compile(const uint8_t* src, uint32_t len, const uint32_t places[3]) {
     try {
         std::unique_ptr<EwRun> r(new EwRun);
-        r->source.assign(reinterpret_cast<const char*>(src), len);
-        sha256(src, len, r->source_sha);
+        Reading g;       // (its own: the code is changed below, so it is never kept)
         r->limits = kDefaultLimits;
         RunScope scope(r.get());
         try {
-            if (compile_game(*r)) compile_module(*r, places);
+            if (read_source(g, src, len, r->diag) && lower_source(g, r->diag)) compile_module(g, *g.code, r->diag, r->module, places);
         } catch (const std::bad_alloc&) {
             throw;
         } catch (const std::exception& e) {

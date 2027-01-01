@@ -238,8 +238,7 @@ EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimit
         r->limits = limits ? *limits : kDefaultLimits;
         r->seed = seed;
         r->flags = flags & EW_RECORD;       // a replay draws and sounds nothing
-        r->source.assign(reinterpret_cast<const char*>(src), len);
-        sha256(src, len, r->source_sha);
+        sha_of_source(src, len, r->source_sha);
         std::string why;
         if (!limits_ok(r->limits, params, &why)) { r->diag.add("load", 0, 0, why); r->reason = EW_R_COMPILE; r->status = EW_NOT_STARTED; return r.release(); }
         r->params.assign(params.p, params.p + params.n);
@@ -262,7 +261,7 @@ EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimit
         RunScope scope(r.get());
         bool ok = false;
         try {
-            ok = compile_game(*r);
+            ok = compile_game(*r, src, len);
         } catch (const std::bad_alloc&) { throw; }
         catch (const std::exception& e) { r->diag.add("internal", 0, 0, std::string("the compiler stopped: ") + e.what()); }
         if (!ok) { r->reason = EW_R_COMPILE; r->status = EW_NOT_STARTED; return r.release(); }

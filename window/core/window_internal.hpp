@@ -59,6 +59,9 @@ struct Faults {
     bool params_shared = false;         // param() and params() read those of the run that was started last, whoever is playing
     bool param_anywhere = false;        // param(i) outside the list gives 0 and no trap
     bool hash_no_params = false;        // the state hash leaves the params out
+    bool kept_dirty = false;            // a run that ends leaves its globals behind as the start of the next run of the same source
+    bool kept_any = false;              // the source that was read last is taken for any source
+    bool kept_for_good = false;         // the sources that are kept are not let go when memory runs out
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
@@ -140,33 +143,50 @@ struct ListMemory : ember::ListBlockAllocator {
     void release(void* p, size_t bytes) override;
 };
 
+// A game as it was read from its source: everything that is the same for every run of it. Runs hold it together and never change it (it is const for them): what a run
+// can write is its own block, its own lists and copies of texts. So the next run of the same source can take it over instead of reading again (window_kept.cpp).
+struct Lowered {      // the code for the interpreter and for ew_compile; a run of a game compiled ahead of time never needs it
+    std::vector<ThinFunction> thfs;
+    InterpDispatch dispatch;
+    std::vector<uint8_t> allow;
+    std::unique_ptr<FnLayoutTable> fn_layouts;
+    CodeGenCtx cg;                                // globals_base 0: a run has a copy with the address of its own block
+};
+struct Reading {
+    std::string source;
+    uint8_t sha[32] = {};
+    Diag diag;                                    // its warnings
+    Program prog;
+    std::unordered_map<std::string, int> slots;
+    std::unordered_map<std::string, NativeSig> natives;
+    StructLayoutTable layouts;
+    OpOverloadTable overloads;
+    GlobalsBlock gb;                              // base 0
+    std::vector<uint8_t> first;                   // the globals block as a run finds it at its start; no address is in it
+    std::vector<ListPlace> places;
+    int entry_slot = -1, step_slot = -1, draw_slot = -1;
+    std::shared_ptr<Hashing> hashing;
+    std::unique_ptr<Lowered> code;                // null until the first run that is interpreted
+    Reading() = default;
+    Reading(const Reading&) = delete;             // (the code points into it)
+    Reading& operator=(const Reading&) = delete;
+};
+
 struct EwRun {
     using Limits = ember::window::EwLimits;
     // ---- what the caller gave
     ember::window::EwLimits limits{};
     uint32_t flags = 0, seed = 0;
     std::vector<int64_t> params;                  // never changed after the start
-    std::string source;
     uint8_t source_sha[32] = {};
-    // ---- the compiled game
-    std::vector<ember::ThinFunction> thfs;
-    ember::InterpDispatch dispatch;
-    std::unordered_map<std::string, int> slots;
-    ember::GlobalsBlock gb;
+    // ---- the game
+    std::shared_ptr<const ember::window::Reading> read;      // null: the source did not compile, or nobody came to read it
+    ember::CodeGenCtx cg;
     std::vector<uint8_t> store;                   // the globals block
+    int64_t base = 0;                             // the address the globals have for the game: that of `store`, or their place in the area
     std::shared_ptr<ember::StoreQuota> quota;
     ember::window::ListMemory list_memory;        // before `lists`, which gives its blocks back to it at the end
     std::unique_ptr<ember::ListStore> lists;
-    ember::StructLayoutTable layouts;
-    ember::Program prog;
-    std::unordered_map<std::string, ember::NativeSig> natives;
-    ember::OpOverloadTable overloads;
-    std::vector<uint8_t> allow;
-    std::unique_ptr<ember::FnLayoutTable> fn_layouts;
-    ember::CodeGenCtx cg;
-    std::vector<ember::ListPlace> places;
-    int entry_slot = -1, step_slot = -1, draw_slot = -1;
-    std::shared_ptr<ember::window::Hashing> hashing;
     // ---- a game compiled ahead of time (window_game.cpp)
     const ember::window::EwGame* game = nullptr;  // null: the run is interpreted, and `store` is its globals block. Else the block lies in the area while this
                                                   // run is the one in it, and `store` keeps it for the rest of the time: always go through block()
@@ -285,7 +305,18 @@ struct CallOutcome {
     bool memory = false;   // the engine ran out of memory in the call
 };
 CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget);
-bool compile_game(EwRun& r);            // false: r.diag says why (status stays EW_NOT_STARTED)
+// Reads the source, or takes it over from an earlier run of the same source, and gives the run its own globals and lists. false: r.diag says why (status stays EW_NOT_STARTED)
+bool compile_game(EwRun& r, const uint8_t* src, uint32_t len);
+bool read_source(Reading& g, const uint8_t* src, uint32_t len, Diag& d);      // from the lexer to the first values of the globals
+bool lower_source(Reading& g, Diag& d);                                       // and the code for the interpreter
+void sha_of_source(const uint8_t* src, uint32_t len, uint8_t out[32]);        // without working it out again for a source that is kept
+
+// ---- the sources that were read last (window_kept.cpp)
+std::shared_ptr<Reading> kept_reading(const uint8_t* src, uint32_t len);      // null: this source is not there
+void room_for_reading(uint32_t len);                                          // before one of that length is read: what would be too much with it goes first
+void keep_reading(const std::shared_ptr<Reading>& g);
+bool forget_readings(bool all);      // the ones that no run uses (all: every one): true when memory was given back
+size_t kept_readings(size_t* text);  // how many there are, and the bytes of their sources (for the tests)
 void run_entry(EwRun& r);
 // plays one step with the record r.in_next, which must have been checked; sets the status
 void play_step(EwRun& r);
@@ -302,7 +333,7 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh);
 // ---- the game compiled ahead of time (window_game.cpp)
 uint8_t* block(EwRun& r);                 // the globals block of the run, r.store.size() bytes; moves a compiled run into the area
 int64_t game_globals(const EwGame& g);    // the address its globals have while a run of it is in the area
-bool game_is_of(const EwGame& g, const EwRun& r);   // its notes say the same of the globals' size and the three functions as the source does
+bool game_is_of(const EwGame& g, const Reading& r);   // its notes say the same of the globals' size and the three functions as the source does
 CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget);
 void leave_area(EwRun& r);                // the run ends
 std::string trap_text(const context_t& ectx, const char* phase);
@@ -310,8 +341,8 @@ const char* phase_name(uint32_t phase);
 void window_natives_of(std::unordered_map<std::string, NativeSig>& m, std::string* bad);   // every native a game can call, wrapped
 
 // ---- the hash (window_hash.cpp)
-std::shared_ptr<Hashing> make_hashing(const EwRun& r);   // walks the types of the globals once
-bool types_too_deep(const EwRun& r, std::string* name);   // a global whose type is nested deeper than the hash goes
+std::shared_ptr<Hashing> make_hashing(const Reading& g);   // walks the types of the globals once
+bool types_too_deep(const Reading& g, std::string* name);   // a global whose type is nested deeper than the hash goes
 uint64_t compute_state_hash(const EwRun& r);
 
 // ---- the log (window_log.cpp)
