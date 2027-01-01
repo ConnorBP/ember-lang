@@ -242,6 +242,7 @@ fn music_want() -> i64 {
     return 0;
 }
 fn music_sync() {
+    if (g_world == 3 && g_mode != M_TITLE) { vo_music(); return; }          // the Long Land: a tune for each land (long_voices.ember)
     let w: i64 = music_want();
     if (w == g_music) { return; }
     g_music = w;
