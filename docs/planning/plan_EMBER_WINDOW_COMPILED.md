@@ -276,3 +276,6 @@ What else was looked at, without a difference: every native in every phase with 
 number on its edges, every function of mathematics on 31 special numbers and all pairs of them (388 games); every single limit of work from 1,000 up for 134 random games (133,651 plays, 571 places); 120,000 random actions (start, step, draw,
 replay, end, a wrong module) on 41 random games in one engine; the engine's memory filled by lists; `try`, `throw` and lambdas put into 279 random games: always refused, with the right line.
 
+Steps 1, 6 and 7 of section 9 are done with this. In Firefox 128 the games give what they give in Node, and seven kinds of recursion end at the greatest depth in a trap of the game, in a page and in a Web Worker (in Chromium and workerd
+too). **Step 8, a person, also on Windows, is open.** From the built folder and the README alone a game of rooms with 100 enemies and 100 shots was written, compiled, played in a page in Chromium and checked by a Worker (workerd) and by
+Node 20 and 22. It looks at every pair (a million units of work a step), which the interpreter cannot carry: 12.4 ms a step; compiled 0.036, 340 times less; a room of 30 seconds is checked in 65 ms in Node and in 115 ms in workerd, with the request.

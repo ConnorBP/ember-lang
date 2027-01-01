@@ -235,6 +235,7 @@ node window/tests/contract/const_test.mjs && node window/tests/contract/make_vec
 node window/tests/wasm/run.mjs          # the module and its loader
 node window/tests/host/run.mjs          # the host without a browser
 node window/tests/compiled/run.mjs      # games compiled ahead of time against the interpreter; with EW_WRANGLER and HS also in workerd and Chromium
+EW_GAMES=5000 node window/tests/compiled/run.mjs random                       # more random games than the usual 150 (EW_GAMES_SEED: the first of them)
 EW_WRANGLER=.../node_modules/wrangler node window/tests/workers/run.mjs       # workerd; needs Node 22 (EW_WRANGLER_NODE)
 HS=/usr/bin/chromium node window/tests/browser/run.mjs                        # Chromium
 FIREFOX=/usr/bin/firefox node window/tests/browser/firefox.mjs                # Firefox, by hand: the engine, and the host's sizes and input
