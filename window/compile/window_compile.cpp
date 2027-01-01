@@ -152,19 +152,25 @@ struct Texts {
     const StructLayoutTable& structs;
     std::unordered_map<std::string, bool> known;      // a structure -> has it a view of bytes somewhere inside?
     bool in(const Type* t) {
+        std::set<std::string> seen;                   // (structures may hold views of each other: each is looked into once a question, and only the whole answer is kept)
+        return look(t, seen);
+    }
+    bool look(const Type* t, std::set<std::string>& seen) {
         if (!t) return false;
-        if (t->is_slice || t->array_len > 0) return (t->is_slice && t->elem && t->elem->byte_size() == 1) || in(t->elem.get());
+        if (t->is_slice || t->array_len > 0) return (t->is_slice && t->elem && t->elem->byte_size() == 1) || look(t->elem.get(), seen);
         if (t->struct_name.empty()) return false;
         const auto k = known.find(t->struct_name);
         if (k != known.end()) return k->second;
-        known[t->struct_name] = false;                // (a structure that comes back to itself through a view: the answer is found on the way out)
+        if (!seen.insert(t->struct_name).second) return false;
+        const bool outermost = seen.size() == 1;
         bool has = false;
         const auto it = structs.find(t->struct_name);
         if (it != structs.end()) {
-            for (const auto& f : it->second.fields) has = has || in(f.second.ty);
-            for (const auto& v : it->second.variants) for (const auto& f : v.fields) has = has || in(f.ty);
+            for (const auto& f : it->second.fields) has = has || look(f.second.ty, seen);
+            for (const auto& v : it->second.variants) for (const auto& f : v.fields) has = has || look(f.ty, seen);
         }
-        return known[t->struct_name] = has;
+        if (has || outermost || faults().texts_half) known[t->struct_name] = has;
+        return has;
     }
 };
 // Marks them for the emitter: a copy of no bytes through a pointer, for which it makes no code. False: one of them has no place for the mark.
@@ -283,13 +289,14 @@ static bool compile_module(EwRun& r, const uint32_t places[3]) {
             return line == 0 || from == std::string::npos ? std::string() : r.source.substr(from, r.source.find('\n', from) - from);
         };
         bool named = false;      // a try, throw or defer is named by its own line: the end of its block says nothing more
-        for (int turn = 0; turn < 2; ++turn)
-        for (size_t i = 0; i < w.refusals.size(); ++i) {     // "function:line: words"
+        for (size_t q = 0; q < 2 * w.refusals.size(); ++q) {     // "function:line: words"; first what begins something, then the ends of blocks
+            const size_t i = q % w.refusals.size();
+            const bool ends = q >= w.refusals.size();
             const std::string& s = w.refusals[i];
             const size_t end = s.find(": "), colon = end == std::string::npos ? end : s.rfind(':', end - 1);
             const uint32_t line = colon == std::string::npos ? 0 : uint32_t(std::strtoul(s.c_str() + colon + 1, nullptr, 10));
             const std::string op = i < w.refused_ops.size() ? w.refused_ops[i] : std::string();
-            if ((op == "CatchCleanup" || op == "CatchEntry") != (turn == 1) || (turn == 1 && named)) continue;
+            if ((op == "CatchCleanup" || op == "CatchEntry") != ends || (ends && named)) continue;
             named = named || op == "TryCatch" || op == "Throw";
             std::string words = plain_words(op, end == std::string::npos ? s : s.substr(end + 2), text_of_line(line));
             if (line == 0 && end != std::string::npos && s.compare(0, 6, "module") != 0) words = "the function '" + s.substr(0, end) + "': " + words;

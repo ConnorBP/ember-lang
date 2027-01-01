@@ -50,6 +50,7 @@ struct Faults {
     bool game_fits_all = false;         // a game.wasm of another source, engine or depth is taken
     bool game_sum_unseen = false;       // the sum at the end of the notes is not looked at
     bool texts_unseen = false;          // (compiling) a text inside a structure that is handed to a function which writes into it is not copied first
+    bool texts_half = false;            // (compiling) of structures that hold views of each other an answer is kept that was not worked out to the end
     bool long_chains = false;           // (compiling) a game with a very long chain of calls gets no depth checks either
     bool other_names = false;           // (compiling) a trap calls a function by the emitter's name, and its words go past a \0
     bool views_compare = false;         // two views may be compared, by their addresses

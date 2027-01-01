@@ -32,18 +32,21 @@ const TEXTS = {
   'in a list of texts': `fn w(l: u8[][2]) { let s = l[1]; ${W} }\n@on_step fn t() { for (i in 0..2) { w(["x", "abc"]); } }`,
   'in a view of a list of texts': `fn w(l: u8[][]) { let s = l[1]; ${W} }\n@on_step fn t() { for (i in 0..2) { let l: u8[][2] = ["x", "abc"]; w(l[..]); } }`,
   'through two functions': `struct T { s: u8[]; }\nfn w(t: T) { let s = t.s; ${W} }\nfn v(s: u8[]) { w(T { s: s }); }\n@on_step fn t() { for (i in 0..2) { v("abc"); } }`,
+  ...Object.fromEntries([['B', 'A', 0], ['P', 'Q', 1], ['U', 'V', 0], ['Zz', 'Ab', 1]].map(([b, a, first]) => [`in structures that hold views of each other (${b}, ${a})`, `struct ${b} { a: ${a}[]; n: i64; }\nstruct ${a} { ${first ? `s: u8[]; b: ${b}[];` : `b: ${b}[]; s: u8[];`} m: i64; }\nfn no(x: ${a}) -> i64 { return x.m; }\nfn w(b: ${b}) { let s = b.a[0].s; ${W} }\n@on_step fn t() { for (i in 0..2) { let o: ${b}[1]; let l: ${a}[1] = [${a} { b: o[..], s: "abc", m: 1 }]; w(${b} { a: l[..], n: 1 }); } }`])),
   'through a function value': `struct T { n: i64; s: u8[]; }\nglobal buf: u8[4];\nfn w(t: T) -> i64 { let s = t.s; ${W} return t.n; }\nfn v(n: i64) -> i64 { return w(T { n: n, s: "abc" }); }\nglobal h: fn(i64) -> i64 = &v;\n@on_step fn t() { let g = h; for (i in 0..2) { g(i); } }`,
 };
 export async function textTests(s) {
-  const f = await faultyCompiler(), bad = [], found = [];
+  const f = await faultyCompiler(), bad = [], found = [], half = [];
   for (const [name, source] of Object.entries(TEXTS)) {
     const m = await make(source); if (m.wasm === null) { bad.push(`${name}: ${JSON.stringify(m.diagnostics)}`); continue; }
     const engine = await api.createEngine({ module }), game = { source, seed: 1, compiled: mod(m.wasm), records: idle(3) }, first = playBoth([engine, engine], game), again = playBoth([engine, engine], game);
     const r = engine.start({ source, seed: 1, compiled: game.compiled }); r.step(); const said = r.takeTrace(); r.destroy();
     if (first.problem || again.problem || said.join() !== 'bbc,bbc') bad.push(`${name}: ${first.problem || again.problem || said}`);
     if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_unseen') }).problem) found.push(name);
+    if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_half') }).problem) half.push(name);
   }
   s.eq(bad, [], `a text of the source that a function writes into is a fresh one each time, ${Object.keys(TEXTS).length} ways to hand it on, also in the next step and the next run`);
+  s.control(half, `a compiler that keeps half an answer about structures with views of each other (${half.length} ways)`);
   s.control(found.length >= 6 ? found : [], `a compiler that sees only the texts handed on as they are (${found.length} of ${Object.keys(TEXTS).length} ways)`);
 }
 

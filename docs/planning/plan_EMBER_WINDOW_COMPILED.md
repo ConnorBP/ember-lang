@@ -242,7 +242,7 @@ After each step: `window/tests/wasm/run.mjs`, `compiled/run.mjs`, `host/run.mjs`
   until then.
 - **Production Workers.** Looked at in workerd through `wrangler dev`, not on Cloudflare's machines. The one thing to look at there: that the custom section is still in the module after the upload (if not, it is refused in words, and nothing is played wrongly).
 - **Bundlers** that run `wasm-opt` or strip custom sections make the same refusal. The README could name the switches once somebody meets one.
-- **The same fault in the console's carts.** What section 12 calls 1 lies in `src/thin_emit_wasm.cpp` (`lit_copy`), which the console uses too: a cart that writes into a text inside a structure changes the text for good. It
+- **The same fault in the console's carts** (read in the code, not tried with a cart)**.** What section 12 calls 1 lies in `src/thin_emit_wasm.cpp` (`lit_copy`), which the console uses too: a cart that writes into a text inside a structure changes the text for good. It
   cannot be mended without `src/`; the owner decides. The one line it needs: where the emitter asks whether an argument is a view of bytes, look into structures, enum values and lists of views as `Texts::in` in
   `window_compile.cpp` does.
 - The JavaScript engine's stack was measured in V8 of Node 20 and 22. For Firefox and Safari the bound is an assumption (step 7).
@@ -260,7 +260,7 @@ The one who reviewed had not planned or built it. He wrote his own comparison an
 
 | | Found | Repaired | Test, control |
 |---|---|---|---|
-| 1 | **A text of the source inside a structure, an enum's value or a list of texts, given to a function that writes into it, was written into the game itself**: the next call, the next step and the next run of the same page found the changed text. A page that had played before would have been told by the server that it lied. | the compiler looks into every type and marks such functions, so that the emitter copies | `texts`, `texts_unseen` |
+| 1 | **A text of the source inside a structure, an enum's value or a list of texts, given to a function that writes into it, was written into the game itself**: the next call, the next step and the next run of the same page found the changed text. A page that had played before would have been told by the server that it lied. | the compiler looks into every type and marks such functions, so that the emitter copies (the first version of this kept half an answer for structures that hold views of each other; found by reading it again) | `texts`, `texts_unseen`, `texts_half` |
 | 2 | **`<` and `>` between two texts (or any comparison of two other views) compare addresses.** Page and server could play two different games, *also without a `game.wasm`*: a fault of Ember Window as a whole. | refused with its line when a source is compiled, by the core | `views`, `views_compare` |
 | 3 | A trap called a function `'@0'` instead of `'setup'`, `'q::g'` instead of `'g'`, and an assert's text with a `\0` came out longer | names and words of the interpreter | `words`, `other_names` |
 | 4 | A changed byte of the notes was taken: another text, another line, other globals | the notes end in a sum of themselves | `wrong`, `game_sum_unseen` |
