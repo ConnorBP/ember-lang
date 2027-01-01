@@ -2121,3 +2121,12 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## The same numbers on every machine: NaN, and no fused products (2027-01-01, `fix/arm-fuzz`)
+The rule: `docs/spec/TYPE_SYSTEM.md`, "NaN has one bit pattern"; the fuzzer: `tools/fuzz/README.md`.
+- [x] The nightly job `fuzz-arm64` was red on every one of its eight nights, about 3 programs in 100, and only in the hash of the globals. One cause for all 414: a global that starts as `0.0 / 0.0` was worked out by the processor the compiler runs on, and x86-64 sets the sign of the NaN it makes, AArch64 does not. Now there is one pattern (`numconv::f64_bits`, `f32_bits`).
+- [x] The same NaN could be seen by a program with `f64_bits` and `f32_bits` (since 2026-12-30) and as text (`-nan` against `nan`): one pattern and one word now.
+- [x] Found beside it: GCC fused `a * b + c` on AArch64 in the products of `mat4` and `quat`, so the last bit was another one there. The whole project is built without that now, and the check of the object files looks at the language and its extensions too. Neither the console nor Ember Window has these two types.
+- [x] Found beside it: a NaN or an infinite number that reaches the noise, `dither` or `pow` of a shader drawn by the processor was cast to a whole number as the processor likes (a pixel, never a game's state).
+- [x] The fuzzer: `--feature +floatbits` (the exact bits of every float are part of the result), a row in the tests with its control, a second run every night on arm64. The other red nights (x64, 26 and 31 December) were the fuzzer's own: the tree-walker's runner has twenty times the budget, so a very long program ended there and not on the others.
+- [ ] `web/console/editor.js`: the help line of `f64_bits` and `f32_bits` does not say yet that every NaN gives the same bits.
