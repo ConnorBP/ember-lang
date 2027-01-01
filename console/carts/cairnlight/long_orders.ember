@@ -9,7 +9,7 @@
 //   4 ICE     RIME     4 blocks of ice cut             melts in six minutes, not by night
 //   5 SAND    PALE SANDS 12 sand                       runs out on a bumpy way: a jump, a landing, a step up
 //   6 SALT    KETTLES  8 crust                         dissolves in water and in the spray of a boat, spoils in sleet
-//   7 POWDER  CINDERLANDS 8 ash and 1 blaze put out    a fall of 4 blocks or a flame near: it goes off
+//   7 POWDER  CINDERLANDS 8 ash and a bucket of slag scooped there (or 1 blaze put out)   a fall of 4 blocks or a flame near: it goes off
 // A load that is lost is a story, never a punishment: the line says what happened and where to get another, and the work counts again from nothing.
 // Hung in by long_hooks.ember: ld_load ld_new ld_tick ld_draw ld_hud ld_busy ld_use ld_dug ld_wake; saved in the ORDR section (long_board.ember). What a village asks for is long_board.ember.
 
@@ -387,8 +387,8 @@ fn ld_plate(y: i64, c: i64, m: i64) {
 fn ld_msg_text(m: i64) -> i64 {          // (row by row as the numbers LD_M_* run; 14 and 15: the second words of the boat and the cart). 39 letters fit on the screen
     let g: i64 = ld_mg;
     if (m == LD_M_LOST) { return fw_pad("THE GRAIN IS SPOILED. CUT 8 MORE SODS||THE LOAD IS LOST. WORK ANOTHER|||||||||THE BALES BURNED. CUT 12 MORE REEDS||||THE LOAD IS LOST. WORK ANOTHER|||||||||THE ICE MELTED. CUT 4, CARRY BY NIGHT||THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUSTTHE LOAD IS LOST. WORK ANOTHER|||||||||", 39, g); }
-    if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); return num(LD_NEED[g]); }
-    let x: i64 = fw_pad("||||||||||||||||||||||||||||||||||||||A LOAD OF ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||POT DOWN FIRST: A LOAD NEEDS BOTH ARMSNO ROOM FOR IT||||||||||||||||||||||||YOU LET GO OF IT TO SWIM||||||||||||||A LOAD CANNOT CLIMB. YOU SET IT DOWN||IT RIDES IN THE BOAT||||||||||||||||||A CART CARRIES ONE KIND AT A TIME|||||THE POWDER WENT OFF: 8 ASH AND A BLAZE||||||||||||||||||||||||||||||||||||||THE LOADS ARE SET ASHORE||||||||||||||NO ROOM TO SET IT DOWN HERE|||||||||||SPRAY WETS IT: A SHORT CROSSING ONLY||IT RIDES IN THE CART||||||||||||||||||", 38, m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
+    if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); let x1: i64 = num(LD_NEED[g]); return g == 7 && ld_mn >= LD_NEED[7] ? text(". NOW A BUCKET OF SLAG") : x1; }
+    let x: i64 = fw_pad("||||||||||||||||||||||||||||||||||||||A LOAD OF ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||POT DOWN FIRST: A LOAD NEEDS BOTH ARMSNO ROOM FOR IT||||||||||||||||||||||||YOU LET GO OF IT TO SWIM||||||||||||||A LOAD CANNOT CLIMB. YOU SET IT DOWN||IT RIDES IN THE BOAT||||||||||||||||||A CART CARRIES ONE KIND AT A TIME|||||THE POWDER WENT OFF: 8 ASH, THEN SLAG|||||||||||||||||||||||||||||||||||||||THE LOADS ARE SET ASHORE||||||||||||||NO ROOM TO SET IT DOWN HERE|||||||||||SPRAY WETS IT: A SHORT CROSSING ONLY||IT RIDES IN THE CART||||||||||||||||||", 38, m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
     if (m != LD_M_GOT) { return x; }
     ld_good_name(g); text(": "); return ld_fear(g);
 }
