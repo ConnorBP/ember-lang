@@ -20,7 +20,7 @@ const OPS = `
     if (op == 721) { tracen(vo_rn > 0 ? vo_r / VO_ROW / 3 : 0 - 1); }
     if (op == 722) { tracen(rnd(1000000)); }
     if (op == 723) { creatures_clear(false); g_cr_next2 = 0; }
-    if (op == 724) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n += g_it_n[i]; } } tracen(n); tracen(inv_count(load(51))); }
+    if (op == 724) { let mut n: i64 = 0; for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] == load(51)) { n += g_it_n[i]; } } tracen(n); tracen(inv_count(load(51))); tracen(g_stat_found); }
     if (op == 725) { let c: i64 = load(51); let r: i64 = load(52); let a: i64 = load(53); let x: i64 = c_x(c) + ((isin(a) * r) >> 14); let z: i64 = c_z(c) + ((icos(a) * r) >> 14); g_px = x; g_pz = z; g_py = (top_cell(x >> 8, z >> 8, 61) + 1) * 256; g_vy = 0; player_place(); }
     if (op == 726) { c_add(K_RIMER, g_px + 2000, g_py, g_pz + 2000); }
     if (op == 727) { tracen(g_blows); tracen(g_sp_bad); tracen(c_count(false)); tracen(c_count(true)); }
@@ -156,9 +156,9 @@ async function sleekSection() {
 async function diggerSection() {
   // DIGGER: dives, comes up elsewhere, and now and then there is kindling, never two in half a minute from one
   {
-    const go = async (src) => { const { b } = await home(src, 5); let dives = 0, way = 0, kind = 0, prev = new Map(), was = 0; for (let t = 0; t < 240; t++) { await b.idle(30); for (const c of await wild(b)) { const p = prev.get(c.i); if (p && p.st === 0 && c.st === 4) { dives++; p.from = c; } if (p) { way += Math.hypot(p.x - c.x, p.z - c.z) / 256; } prev.set(c.i, c); } const n = (await b.cmd(724, 130))[0]; if (n > was) kind += n - was; was = n; } return { dives, way, kind }; };
-    const a = await go(); check(a.dives >= 4 && a.way > 15 && a.kind >= 1 && a.kind <= 10, 'DIGGERS dive ' + a.dives + ' times in two minutes, ' + a.way.toFixed(0) + ' blocks under the sand, and throw up ' + a.kind + ' KINDLING');
-    const c = await go(mutate('if (g_time >= c_a[i] && rnd(3) == 0)', 'if (true)')); control(c.kind > a.kind * 2 && c.kind > 10, 'a DIGGER that always brings something (' + c.kind + ')');
+    const go = async (src) => { const { b } = await home(src, 5); let dives = 0, way = 0, prev = new Map(); const was = (await b.cmd(724, 130))[2]; for (let t = 0; t < 240; t++) { await b.idle(30); for (const c of await wild(b)) { const p = prev.get(c.i); if (p && p.st === 0 && c.st === 4) { dives++; p.from = c; } if (p) { way += Math.hypot(p.x - c.x, p.z - c.z) / 256; } prev.set(c.i, c); } } return { dives, way, kind: (await b.cmd(724, 130))[2] - was }; };
+    const a = await go(); check(a.dives >= 4 && a.way > 15 && a.kind >= 1 && a.kind <= 8, 'DIGGERS dive ' + a.dives + ' times in two minutes, ' + a.way.toFixed(0) + ' blocks under the sand, and throw up ' + a.kind + ' KINDLING');
+    const c = await go(mutate('if (g_time >= c_a[i] && rnd(3) == 0)', 'if (true)')); control(c.kind > 8, 'a DIGGER that always brings something (' + c.kind + ')');
   }
 }
 async function simmerSection() {

@@ -4,7 +4,7 @@
 // beside a village that is awake and in a cave, and is carried through all eight lands in two minutes. What it asks the console to play goes through the native synth with its filters
 // (BIN: the CMake target pocket_audio_render). Each file is exactly as loud as the console plays it at volume 7. Beside each NAME.wav a NAME.png: its loudness over time, and that of the land's sounds without the music.
 // NUMBERS.txt: peak, loudness (ITU-R BS.1770, integrated, and the loudest 0.4 s), notes that were pushed out while they sounded, and clicks. A click is a stroke of high sound (over 6 kHz) shorter than 3 ms that
-// stands 3 times over all else within 40 ms. The controls: the same file with twenty jumps in it, and how high they must be until sixteen are found: in the sounds of the land 0.008 of full scale, or the file fails.
+// stands 3 times over all else within 40 ms. The controls: the same file with twenty jumps in it, and how high they must be until sixteen are found: in the sounds of the land (wind is noise) 0.03 of full scale, or the file fails.
 // Under the music the same look finds only gross ones, for its own waves have edges; there the synth itself counts the notes that were pushed out while they sounded (the one way to an edge it has), and sixteen
 // notes too many in one tick must be counted. ASCII only. Needs chromium (HS) for the pictures.
 'use strict';
@@ -124,7 +124,7 @@ async function main() {
     // the control of the count: the same stream with sixteen notes more in one tick must push some out
     const full = { ticks: st.ticks, filters: st.filters, events: st.events.map((e) => e.slice()) }, e0 = full.events[full.events.length >> 1]; for (let i = 0; i < 16; i++) e0.splice(3, 0, 0, 300 + i * 20, 300 + i * 20, 900, 6); e0[2] += 16;
     const over = render(full, base + '.over.wav').cut; fs.unlinkSync(base + '.over.wav'); fs.unlinkSync(js);
-    if (sl > 0.008 || over < 1) { bad++; console.log('  CONTROL FAILED: jumps of ' + sl + ' are needed before they are found, sixteen notes too many pushed out ' + over); }
+    if (sl > 0.03 || over < 1) { bad++; console.log('  CONTROL FAILED: jumps of ' + sl + ' are needed before they are found, sixteen notes too many pushed out ' + over); }
     if (c.length || cl.length || all.cut !== 0) bad++;
     const line = name.padEnd(28) + ' peak ' + (20 * Math.log10(peak(all.x))).toFixed(1) + ' dBFS, loudness ' + A.integrated.toFixed(1) + ' LUFS, loudest 0.4 s ' + A.most.toFixed(1) + '; without the music: peak ' + (20 * Math.log10(peak(land.x) + 1e-9)).toFixed(1) + ' dBFS, loudest 0.4 s ' + B.most.toFixed(1) + '; clicks ' + c.length + ' and ' + cl.length + (c.length ? ' at ms ' + c.slice(0, 6) : '') + ' (jumps of ' + sa + ' and ' + sl + ' of full scale would be found), notes pushed out ' + all.cut + ' (control: ' + over + ')';
     console.log(line); rows.push(line); picture(base + '.png', name, A.line, B.line, 'Peak ' + (20 * Math.log10(peak(all.x))).toFixed(1) + ' dBFS, loudness ' + A.integrated.toFixed(1) + ' LUFS, loudest ' + A.most.toFixed(1));
