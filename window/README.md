@@ -235,9 +235,8 @@ engine.replay({ source, seed: 0, params: numbersOfAnyRoom, limits, log: run.take
 The JavaScript engine translates the code of the compiler when it is used for the first time, and that is nearly all of what the first check in an isolate costs ("Speed", below). The same lines help
 any server when it starts.
 
-Two things are different from a server of your own: two requests may
-meet two isolates with a memory each, so the tickets of `check_run.mjs` belong into a Durable Object or a D1 table there (`DELETE ... RETURNING` takes one out in one step); and a
-replay is work, 0.4 to 3 seconds of CPU time for a run of one to three minutes, so the Worker needs a plan and a `limits.cpu_ms` that allow it. The engine starts with 16 MiB and never takes more than 96. (In the repository: `window/tests/workers/worker.mjs`.)
+Two things are different from a server of your own: two requests may meet two isolates with a memory each, so the tickets of `check_run.mjs` belong into a Durable Object or a D1 table there (`DELETE ... RETURNING` takes one out in one step); and a
+replay is work, for a run of one to three minutes 0.4 to 3 seconds of CPU time interpreted and some milliseconds compiled, so the Worker needs a plan and a `limits.cpu_ms` that allow it. The engine starts with 16 MiB and never takes more than 96. (In the repository: `window/tests/workers/worker.mjs`.)
 
 ## Compiled ahead of time
 
@@ -284,14 +283,15 @@ The sample's page takes a `game.wasm` that lies beside it (`sample/game.wasm`), 
 
 | | the first in a new process or isolate | after the warm-up | every later one |
 |---|---|---|---|
-| a room of `rooms.ember` (6 s of play), Node | @R1 | @R2 | @R3 |
-| the same in workerd, request and answer for the first two | @R4 | @R5 | @R6 |
-| the sample's run (54 s of play), Node | @A1 | @A2 | @A3 |
-| the same in workerd | @A4 | @A5 | @A6 |
-| a room whose numbers are written into the source, interpreted, Node | @O1 | | @O2 |
+| a room of `rooms.ember` (6 s of play), Node | 31 ms | 1.1 ms | 0.24 ms |
+| the same in workerd, request and answer for the first two | 53 ms | 3.8 ms | 0.21 ms |
+| the sample's run (54 s of play), Node | 43 ms | 11 ms | 3.7 ms |
+| the same in workerd | 103 ms | 9 ms | 3.9 ms |
+| for comparison: a room whose numbers are written into the source, interpreted, Node | 79 ms | | 32 ms |
+| the same in workerd | 155 ms | | 35 ms |
 
 The engine keeps what it read from the last sources (at most four, together 256 KiB of text; the memory is lent and given back when a run needs it), so a server that checks one game reads it once. No run can
-notice that: each gets its own globals and lists. What is left of a later check is the run itself.
+notice that: each gets its own globals and lists. What is left of a later check is the run itself; a request with nothing in it takes 2 ms here. `node window/tests/speed/run.mjs` measures again.
 
 With the real engine, in Node 22 on a desktop with other work: 0.17 ms a step for 200 moving things, 0.26 ms for a game with 120 enemies and 80 shots, 0.12 ms for
 the sample; in workerd 0.18 and 0.28 ms. A run of three minutes is played again in about 1 to 3 seconds. The aim was 0.1 ms: this is an interpreter, and the plan

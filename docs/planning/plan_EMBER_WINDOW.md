@@ -589,7 +589,21 @@ Least `limits.logBytes` is 100 now (the head), before 96. The interface version 
 
 ### 15.1 What a check costs, and where the time goes
 
-@TABLE
+Ryzen 7 7700X with other work (load 4 to 11), the middle of 7 processes or 3 isolates; workerd from outside, with the request (one with nothing in it: 2 ms), "later" without it. `node window/tests/speed/run.mjs`.
+
+| | before | now | now, warmed up at the start |
+|---|---|---|---|
+| a room of 372 steps (6 s), 21 numbers, Node: the first check | 79 ms | 31 ms | **1.1 ms** |
+| every later one | 32 ms | **0.24 ms** | 0.25 ms |
+| the same in workerd: the first | 155 ms | 53 ms | **3.8 ms** |
+| every later one | 35 ms | **0.21 ms** | 0.23 ms |
+| the sample's run (3,266 steps), compiled before and now, Node: the first | 43 ms | 43 ms | 11 ms |
+| every later one | 5.8 ms | **3.7 ms** | 3.7 ms |
+| the same in workerd: the first | 91 ms | 103 ms | 9 ms |
+| every later one | 5.8 ms | **3.9 ms** | 3.9 ms |
+
+"Before" for the room is what the first user does today: the numbers in the source, interpreted, another source for every check, on the build of section 12 of the compiled plan. In the sample's first check 7 ms
+are the run itself in code that V8 has not yet optimised.
 
 - **Later checks.** A check of a compiled game was the reading of the source (lexer to sema and the globals) and the run. The source no longer changes, so the engine keeps what it read: `Reading` in
   `window_internal.hpp` is everything that comes out of a source and is the same for every run (program, types, places of the globals, their first values, the lowered code when somebody interprets), const for
@@ -602,7 +616,7 @@ Least `limits.logBytes` is 100 now (the head), before 96. The interface version 
   What is left is a margin: when an instance is filled to its last megabytes, holes from the reading may cost the last of some hundred held runs. That is `MEMORY`, never a verdict, and depended before, too, on what else the instance held.
 - **The first check** in a new process or isolate is not work but translation: V8 compiles a function of the module when it is called for the first time, here 498 of them, 1 MB of code, nearly all of it the
   front end. With `--no-wasm-lazy-compilation` the same first check takes 4 ms. No switch of the kind is in a Worker's hands. What is: doing it before the first request, in the global part of the Worker. Three lines in
-  the README (one step of the game, recorded and checked) bring the first check from @F0 to @F1 ms in workerd. A function of its own for it (`engine.prepare`) would save one line and was left out.
+  the README (one step of the game, recorded and checked) bring the first check from 53 to 3.8 ms in workerd. A function of its own for it (`engine.prepare`) would save one line and was left out.
 - **Tried and left:** the front end compiled for size (`-Os`): 6 % less code, 6 to 8 % off the first check, 40 KB less to download; within the noise here, and another set of flags to keep. Types and places of the
   globals in the notes of `game.wasm`, so that a compiled run needs no front end at all: it would take the first check to about 4 ms without a warm-up, but it is a second way of building a run that
   has to be held equal to the first (section 10 of `plan_EMBER_WINDOW_COMPILED.md`); not worth it while three lines do the same.

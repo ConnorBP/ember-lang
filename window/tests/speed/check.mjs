@@ -37,6 +37,7 @@ export async function report(games, dist) {
   }
   if (!process.env.EW_WRANGLER) return;
   const { startWorker } = await import('../workers/workers.mjs');
+  process.setMaxListeners(0);        // (each Worker that is started listens for the end of this process)
   for (const warmed of [false, true]) {
     const seen = Object.fromEntries(games.map((g) => [g.name, { first: [], later: [] }])), nothing = [];
     for (let i = 0; i < STARTS * games.length; i++) {       // a new isolate for every first check
