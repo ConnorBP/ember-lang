@@ -5,6 +5,7 @@
 // cleanly to static read-only mode when KV is unbound. Pure 7-bit ASCII.
 // Rules shared with the local server are in tools/market/rules.cjs, the store in tools/market/kv_store.cjs.
 
+import R from '../../../tools/market/rules.cjs';
 import S from '../../../tools/market/kv_store.cjs';
 
 const OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
@@ -1229,10 +1230,7 @@ async function removeCart(kv, catalog, hit, byAdmin) {
     await removeCartRecords(kv, slug);
     await purgeStars(kv, stats, slug);
     const fresh = await loadStats(kv);   // the star count is a counter: drop this cart's from the current record
-    if (fresh.cart_stars && fresh.cart_stars[slug] !== undefined) {
-      delete fresh.cart_stars[slug];
-      await saveStats(kv, fresh);
-    }
+    if (fresh.cart_stars[slug] !== undefined) await changeStats(kv, (st) => { delete st.cart_stars[slug]; });
   }
   if (!catalog._dyn.has(slug) || (catalog._static && catalog._static.has(slug))) {
     const mod = await loadModStatic(kv);
@@ -1449,18 +1447,50 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
   };
 }
 
-async function checkRateLimit(kv, stats, key, maxOverride) {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const existingRate = (await kv.get(key, 'json')) || [];
-  const recent = Array.isArray(existingRate) ? existingRate.filter((t) => nowSec - t < RATE_WINDOW_SEC) : [];
-  if (recent.length >= (maxOverride || RATE_MAX)) {
-    // a refused request writes nothing: the count is kept in memory and is stored with the next accepted change
-    if (stats) stats.rate_limit_rejections = (stats.rate_limit_rejections || 0) + 1;
-    return false;
+// Counted in memory, without a wait between looking and counting (rules.cjs, RateWindow): requests of one moment are counted one by one,
+// and the store is not written for it. A refused request writes nothing; how many there were is stored with the next change of the counters.
+function checkRateLimit(kv, key, max) {
+  const m = S.memoryOf(kv);
+  if (m.rates.take(key, max || RATE_MAX, RATE_WINDOW_SEC * 1000)) return true;
+  m.refused++;
+  return false;
+}
+
+// Changes the counters (stats:v1): what is stored now is read, changed and written at once. Two writers of one moment can lose a count, nothing else.
+async function changeStats(kv, change) {
+  const m = S.memoryOf(kv);
+  const stats = await loadStats(kv);
+  change(stats);
+  const refused = m.refused;
+  stats.rate_limit_rejections = (stats.rate_limit_rejections || 0) + refused;
+  await saveStats(kv, stats);
+  m.refused -= refused;
+  return stats;
+}
+
+// One more download or installation. It is known here at once and stored now, or together with the next ones: after COUNTS_AT_ONCE writes this
+// copy of the program stores them every COUNT_EVERY_MS, and only while the day's writes without an account are not half used.
+async function countInstall(kv, env, slug, runtimeVersion) {
+  const c = S.memoryOf(kv).installs;
+  if (c.waiting.length < 10000) c.waiting.push([slug, runtimeVersion]);
+  if (c.busy || !S.mayCount(kv) || !(await S.mayWrite(kv, env, 1, 0.5)) || c.busy) return;
+  c.busy = true;
+  const now = c.waiting;
+  c.waiting = [];
+  try {
+    await changeStats(kv, (stats) => {
+      for (const [one, rv] of now) {
+        stats.total_installs = (stats.total_installs || 0) + 1;
+        stats.cart_installs[one] = (stats.cart_installs[one] || 0) + 1;
+        bumpRuntimeVersion(stats, rv);
+      }
+    });
+    await S.tellDay(kv);
+  } catch (e) {
+    c.waiting = now.concat(c.waiting);   // the next one stores them
+  } finally {
+    c.busy = false;
   }
-  recent.push(nowSec);
-  await kv.put(key, JSON.stringify(recent), { expirationTtl: RATE_WINDOW_SEC + 5 });
-  return true;
 }
 
 // ---- Stars (KV: stars:<slug> = [user_id], ustars:<user_id> = [slug], stats.cart_stars[slug] = count) ----
@@ -1512,8 +1542,7 @@ async function handleStar(request, env, rawUrl, slug) {
     return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
   }
   const catalog = await loadMergedCatalog(env, rawUrl, false);
-  const stats = catalog._stats;
-  if (!(await checkRateLimit(kv, stats, 'rl:star:' + auth.user.id, STAR_RATE_MAX))) {
+  if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX)) {
     return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
   }
   const hit = catalog.carts.find((c) => c.slug === slug);
@@ -1535,9 +1564,7 @@ async function handleStar(request, env, rawUrl, slug) {
     await kv.put('stars:' + slug, JSON.stringify(nextUsers));
     await kv.put('ustars:' + uid, JSON.stringify(nextMine));
     count = nextUsers.length;
-    if (!stats.cart_stars) stats.cart_stars = {};
-    if (count > 0) stats.cart_stars[slug] = count; else delete stats.cart_stars[slug];
-    await saveStats(kv, stats);
+    await changeStats(kv, (st) => { if (count > 0) st.cart_stars[slug] = count; else delete st.cart_stars[slug]; });
   }
   return jsonResp(200, { ok: true, slug, starred: on, changed, star_count: count }, request, env);
 }
@@ -1901,12 +1928,10 @@ async function handlePostCart(request, env) {
     }
   }
 
-  const stats = await loadStats(kv);
-  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-  if (!(await checkRateLimit(kv, stats, 'rl:ip:' + ip))) {
+  if (!checkRateLimit(kv, 'ip:' + R.senderOf(request.headers.get('cf-connecting-ip')))) {
     return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
   }
-  if (auth.authenticated && !(await checkRateLimit(kv, stats, 'rl:u:' + auth.user.id))) {
+  if (auth.authenticated && !checkRateLimit(kv, 'u:' + auth.user.id)) {
     return jsonResp(429, { ok: false, error: 'user rate limit exceeded' }, request, env);
   }
 
@@ -2185,9 +2210,7 @@ async function handlePostCart(request, env) {
     }
   }
 
-  const fresh = await loadStats(kv);
-  fresh.total_publishes = (fresh.total_publishes || 0) + 1;
-  await saveStats(kv, fresh);
+  const fresh = await changeStats(kv, (st) => { st.total_publishes = (st.total_publishes || 0) + 1; });
   await appendAuditKv(kv, fresh, auth.authenticated ? auth.user : null,
     reviewing ? (state.status === 'active' ? 'ai.review.approve' : 'ai.review.hold') : 'cart.publish',
     slug, 'v' + version + ' status=' + state.status);
@@ -2707,9 +2730,7 @@ export async function onRequest(context) {
     if (!kv || typeof kv.put !== 'function') {
       return jsonResp(200, { ok: true, persisted: false }, request, env);
     }
-    const stats = await loadStats(kv);
-    const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-    if (!(await checkRateLimit(kv, stats, 'rl:tel:' + ip))) {
+    if (!checkRateLimit(kv, 'tel:' + R.senderOf(request.headers.get('cf-connecting-ip')))) {
       return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
     }
     let body;
@@ -2724,11 +2745,7 @@ export async function onRequest(context) {
       const catalog = await loadMergedCatalog(env, rawUrl, false);
       if (!catalog.carts.some((c) => c.slug === body.slug)) return jsonResp(200, { ok: true, persisted: false }, request, env);
     }
-    stats.total_installs = (stats.total_installs || 0) + 1;
-    stats.cart_installs[body.slug] = (stats.cart_installs[body.slug] || 0) + 1;
-    const rv = sanitizeRuntimeHeader(body.runtime_version || request.headers.get('x-ember-runtime') || '');
-    bumpRuntimeVersion(stats, rv);
-    await saveStats(kv, stats);
+    await countInstall(kv, env, body.slug, sanitizeRuntimeHeader(body.runtime_version || request.headers.get('x-ember-runtime') || ''));
     return jsonResp(200, { ok: true, persisted: true }, request, env);
   }
 
@@ -2810,14 +2827,7 @@ export async function onRequest(context) {
       // cannot be written never fails or delays the download.
       async function trackInstall() {
         if (parts[1] === 'cart.ember' && kv && typeof kv.put === 'function') {
-          const job = (async () => {
-            try {
-              stats.total_installs = (stats.total_installs || 0) + 1;
-              stats.cart_installs[slug] = (stats.cart_installs[slug] || 0) + 1;
-              bumpRuntimeVersion(stats, sanitizeRuntimeHeader(request.headers.get('x-ember-runtime') || ''));
-              await saveStats(kv, stats);
-            } catch (e) { /* counter only */ }
-          })();
+          const job = countInstall(kv, env, slug, sanitizeRuntimeHeader(request.headers.get('x-ember-runtime') || ''));
           if (context && typeof context.waitUntil === 'function') context.waitUntil(job);
           else await job;
         }

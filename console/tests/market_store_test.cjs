@@ -125,6 +125,52 @@ group('sign-in', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+group('limits', async (code, say) => {
+  const S = site(code, { world: { delay: 4 }, carts: [{ slug: 'shipped_one', title: 'S', kind: 'game', version_code: 1, author: 'Ember Team', summary: '', official: true }], texts: { shipped_one: SRC } });
+  const many = (n, fn) => Promise.all(Array.from({ length: n }, (_, i) => fn(i)));
+  const tally = (rs) => { const t = {}; for (const r of rs) t[r.status] = (t[r.status] || 0) + 1; return JSON.stringify(t); };
+  const load = (q) => S.call('GET', '/api/v1/carts/shipped_one/cart.ember', q);
+  const installs = () => { const st = S.W.json('stats:v1'); return st ? [st.total_installs, (st.cart_installs || {}).shipped_one].join() : 'none'; };
+  // downloads: all served, few writes, every one counted in the end
+  const dl = await many(500, () => load());
+  say(tally(dl) === '{"200":500}' && S.W.count.writes <= 25, '500 downloads of one moment are served, with ' + S.W.count.writes + ' writes');
+  for (let i = 0; i < 5; i++) { pass(11 * 60000); await load(); }
+  say(installs() === '505,505', 'and each is counted in the end (' + installs() + ')');
+  S.W.reset();
+  for (let i = 0; i < 3000; i++) { pass(20000); await load(); }
+  say(S.W.count.writes <= 140, '3000 downloads in seventeen hours write ' + S.W.count.writes + ' times');
+  pass(11 * 60000); await load();
+  say(installs() === '3506,3506', 'and are all counted (' + installs() + ')');
+  // a store that refuses for a while
+  S.W.before = async (what, key) => { if (what === 'put' && key === 'stats:v1') throw new Error('no'); };
+  const bad = [];
+  for (let i = 0; i < 3; i++) { pass(11 * 60000); bad.push(await load()); }
+  S.W.before = null;
+  pass(11 * 60000); await load();
+  say(tally(bad) === '{"200":3}' && installs() === '3510,3510', 'a counter that cannot be stored never holds up a download, and is stored later (' + installs() + ')');
+  // who has no account
+  S.W.reset();
+  const pub = await many(100, () => S.publish(null, 'nobody', 1, {}, { ip: '192.0.2.9' }));
+  say(tally(pub) === '{"401":10,"429":90}' && S.W.count.writes === 0, '100 carts without an account at the same moment: ten are looked at, none is kept, nothing is written (' + tally(pub) + ', ' + S.W.count.writes + ')');
+  const tel = await many(60, () => S.call('POST', '/api/v1/telemetry/install', { ip: '192.0.2.9', body: { slug: 'shipped_one' } }));
+  say(tally(tel) === '{"200":10,"429":50}', '60 reports of one sender at the same moment: ten are taken (' + tally(tel) + ')');
+  for (const p of ['/api/v1/index.json', '/api/v1/auth/providers', '/api/v1/auth/me', '/api/v1/my-carts', '/api/v1/admin/stats', '/api/v1/carts/shipped_one.json', '/api/v1/carts/shipped_one/icon.bmp', '/api/v1/auth/login?provider=github', '/api/v1/auth/callback?code=x&state=y']) {
+    S.W.reset();
+    await S.call('GET', p);
+    say(S.W.count.writes + S.W.count.deletes === 0, 'GET ' + p + ' without an account writes nothing');
+  }
+  for (const [m, p, body] of [['POST', '/api/v1/auth/logout'], ['POST', '/api/v1/carts/shipped_one/star'], ['DELETE', '/api/v1/my-carts/shipped_one'], ['PATCH', '/api/v1/admin/carts/shipped_one', { status: 'delisted' }], ['DELETE', '/api/v1/admin/users/x'], ['POST', '/api/v1/carts', { slug: 'x' }]]) {
+    S.W.reset();
+    await S.call(m, p, { body });
+    say(S.W.count.writes + S.W.count.deletes === 0, m + ' ' + p + ' without an account writes nothing');
+  }
+}, [
+  ['a limiter that waits between looking and counting', [[ROUTE, "  if (!checkRateLimit(kv, 'tel:'", "  if (!(await kv.get('x').then(() => true)) || !(S.memoryOf(kv).rates.count('w', 60000) < 10 ? await kv.get('y').then(() => S.memoryOf(kv).rates.take('w', 1e9, 60000)) : false) && !checkRateLimit(kv, 'tel:'"], [ROUTE, 'function checkRateLimit(kv, key, max) {', "function checkRateLimit(kv, key, max) {\n  if (key.startsWith('tel:')) return true;"]]],
+  ['a write for each download', [[ROUTE, "  if (c.busy || !S.mayCount(kv) || !(await S.mayWrite(kv, env, 1, 0.5)) || c.busy) return;", '']]],
+  ['counts that are dropped when the store refuses', [[ROUTE, '    c.waiting = now.concat(c.waiting);   // the next one stores them', '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);

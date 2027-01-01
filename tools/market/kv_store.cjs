@@ -20,6 +20,8 @@ function memoryOf(kv) {
       listing: new Map(),                                  // board -> since when a request here lists it
       lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
       day: { name: '', mine: 0, told: 0, others: 0, readAt: 0 },
+      refused: 0,                                          // requests over a limit, not stored yet
+      installs: { waiting: [], busy: false, left: COUNTS_AT_ONCE, at: 0 },
     };
     memories.set(kv, m);
   }
@@ -87,6 +89,19 @@ async function tellDay(kv) {
   } catch (e) { /* the next one tells it */ }
 }
 
+// May the counters be stored now? COUNTS_AT_ONCE times in a row, then once every COUNT_EVERY_MS.
+const COUNTS_AT_ONCE = 20;
+const COUNT_EVERY_MS = 10 * 60000;
+function mayCount(kv) { return takeOne(memoryOf(kv).installs, COUNTS_AT_ONCE, COUNT_EVERY_MS); }
+function takeOne(b, most, everyMs) {
+  const now = Date.now();
+  b.left = Math.min(most, b.left + (b.at ? (now - b.at) / everyMs : 0));
+  b.at = now;
+  if (b.left < 1) return false;
+  b.left -= 1;
+  return true;
+}
+
 // ---- Lists ----
 // A list request is as rare as a write, so looking at a board must not cost one each time: at most LISTS_AT_ONCE in a row and one more every
 // LIST_EVERY_MS. A store that refuses is left alone for ten minutes; the views are shown meanwhile.
@@ -94,14 +109,8 @@ const LISTS_AT_ONCE = 50;
 const LIST_EVERY_MS = 4 * 60000;
 function mayList(kv, always) {
   const l = memoryOf(kv).lists;
-  const now = Date.now();
-  if (typeof kv.list !== 'function' || now < l.pausedUntil) return false;
-  if (always) return true;
-  l.left = Math.min(LISTS_AT_ONCE, l.left + (l.at ? (now - l.at) / LIST_EVERY_MS : 0));
-  l.at = now;
-  if (l.left < 1) return false;
-  l.left -= 1;
-  return true;
+  if (typeof kv.list !== 'function' || Date.now() < l.pausedUntil) return false;
+  return always ? true : takeOne(l, LISTS_AT_ONCE, LIST_EVERY_MS);
 }
 // Every key with this prefix, at most `maxKeys`; null when the store does not answer.
 async function listKeys(kv, prefix, maxKeys) {
@@ -313,6 +322,6 @@ async function removePlayer(kv, slug, board, tagUp, ownKeys) {
 }
 
 module.exports = {
-  memoryOf, getJson, kvDelete, envNumber, csvSet, mayWrite, tellDay, mayList, listKeys,
+  memoryOf, getJson, kvDelete, envNumber, csvSet, mayWrite, tellDay, mayCount, mayList, listKeys,
   entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
 };
