@@ -72,10 +72,11 @@ if(EMSCRIPTEN)
     if(EW_CORE)
         # The engine and the compiler with the faults of the tests in them (EW_TEST_FAULTS, core/window_internal.hpp) and one function more to switch them, for
         # window/tests/compiled: a game.wasm runs nowhere but in WebAssembly, so its guards can only be taken away there. Never part of dist.
-        add_executable(ew_faults ${EW_CORE} ${EW_COMPILER} tests/compiled/faults_abi.cpp)
+        # (The emitter is compiled once more here, with its own switches for faults: EMBER_WASM_MUTANTS. The one in the library has none.)
+        add_executable(ew_faults ${EW_CORE} ${EW_COMPILER} tests/compiled/faults_abi.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/thin_emit_wasm.cpp)
         set_target_properties(ew_faults PROPERTIES SUFFIX ".wasm")
         target_include_directories(ew_faults PRIVATE ${EW_INCLUDE})
-        target_compile_definitions(ew_faults PRIVATE EMBER_WASM_INTERP EW_TEST_FAULTS=1)
+        target_compile_definitions(ew_faults PRIVATE EMBER_WASM_INTERP EW_TEST_FAULTS=1 EMBER_WASM_MUTANTS=1)
         target_compile_options(ew_faults PRIVATE ${EW_COMPILE} ${EW_EXCEPTIONS})
         target_link_libraries(ew_faults PRIVATE ember_frontend ember ember_ext_math)
         target_link_options(ew_faults PRIVATE ${EW_LINK})

@@ -36,17 +36,15 @@ const TEXTS = {
   'through a function value': `struct T { n: i64; s: u8[]; }\nglobal buf: u8[4];\nfn w(t: T) -> i64 { let s = t.s; ${W} return t.n; }\nfn v(n: i64) -> i64 { return w(T { n: n, s: "abc" }); }\nglobal h: fn(i64) -> i64 = &v;\n@on_step fn t() { let g = h; for (i in 0..2) { g(i); } }`,
 };
 export async function textTests(s) {
-  const f = await faultyCompiler(), bad = [], found = [], half = [];
+  const f = await faultyCompiler(), bad = [], found = [];
   for (const [name, source] of Object.entries(TEXTS)) {
     const m = await make(source); if (m.wasm === null) { bad.push(`${name}: ${JSON.stringify(m.diagnostics)}`); continue; }
     const engine = await api.createEngine({ module }), game = { source, seed: 1, compiled: mod(m.wasm), records: idle(3) }, first = playBoth([engine, engine], game), again = playBoth([engine, engine], game);
     const r = engine.start({ source, seed: 1, compiled: game.compiled }); r.step(); const said = r.takeTrace(); r.destroy();
     if (first.problem || again.problem || said.join() !== 'bbc,bbc') bad.push(`${name}: ${first.problem || again.problem || said}`);
     if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_unseen') }).problem) found.push(name);
-    if (playBoth([f.engine, f.engine], { ...game, compiled: await f.made(source, 'texts_half') }).problem) half.push(name);
   }
   s.eq(bad, [], `a text of the source that a function writes into is a fresh one each time, ${Object.keys(TEXTS).length} ways to hand it on, also in the next step and the next run`);
-  s.control(half, `a compiler that keeps half an answer about structures with views of each other (${half.length} ways)`);
   s.control(found.length >= 6 ? found : [], `a compiler that sees only the texts handed on as they are (${found.length} of ${Object.keys(TEXTS).length} ways)`);
 }
 

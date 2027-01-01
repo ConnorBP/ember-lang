@@ -143,73 +143,6 @@ std::vector<uint64_t> native_frames(const std::vector<uint8_t>& wasm, const std:
     if (in.bad || out.size() != fns.size()) out.clear();
     return out;
 }
-
-// ---- the texts of the code. A game may write into a text that stands in its source (`let t: u8[] = "abc"; t[0] = 'x';`), and the interpreter gives it a fresh copy every
-// time the line is reached. The emitter leaves the copy out where it sees that nobody writes, but it looks only at texts that are handed on as they are: one inside a
-// structure, an enum's value or a list of texts, and the function that takes it writes into the game's own text, for every later call and run. So: which functions may hand a
-// text to somebody who writes. It is the emitter's own rule (thin_emit_wasm.cpp, lit_copy) with every type looked into; more than needed costs a small copy.
-struct Texts {
-    const StructLayoutTable& structs;
-    std::unordered_map<std::string, bool> known;      // a structure -> has it a view of bytes somewhere inside?
-    bool in(const Type* t) {
-        std::set<std::string> seen;                   // (structures may hold views of each other: each is looked into once a question, and only the whole answer is kept)
-        return look(t, seen);
-    }
-    bool look(const Type* t, std::set<std::string>& seen) {
-        if (!t) return false;
-        if (t->is_slice || t->array_len > 0) return (t->is_slice && t->elem && t->elem->byte_size() == 1) || look(t->elem.get(), seen);
-        if (t->struct_name.empty()) return false;
-        const auto k = known.find(t->struct_name);
-        if (k != known.end()) return k->second;
-        if (!seen.insert(t->struct_name).second) return false;
-        const bool outermost = seen.size() == 1;
-        bool has = false;
-        const auto it = structs.find(t->struct_name);
-        if (it != structs.end()) {
-            for (const auto& f : it->second.fields) has = has || look(f.second.ty, seen);
-            for (const auto& v : it->second.variants) for (const auto& f : v.fields) has = has || look(f.ty, seen);
-        }
-        if (has || outermost || faults().texts_half) known[t->struct_name] = has;
-        return has;
-    }
-};
-// Marks them for the emitter: a copy of no bytes through a pointer, for which it makes no code. False: one of them has no place for the mark.
-bool copy_texts(const Reading& r, std::vector<ThinFunction>& thfs, const Calls& calls) {
-    const size_t n = thfs.size();
-    Texts texts{r.layouts, {}};
-    std::vector<uint8_t> writes(n, 0), takes(n, 0);
-    for (size_t i = 0; i < n; ++i) {
-        for (const auto& p : thfs[i].frame.params) if (texts.in(p.ty)) takes[i] = 1;
-        for (const ThinBlock& b : thfs[i].blocks)
-            for (const ThinInstr& in : b.instrs) {
-                if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) writes[i] = 1;
-                if (in.op != ThinOp::CallNative) continue;
-                const auto s = r.natives.find(in.meta.native_name);
-                if (s == r.natives.end()) writes[i] = 1;
-                else if (!s->second.slice_readonly) for (const Type& p : s->second.params) if (p.is_slice) writes[i] = 1;
-            }
-    }
-    for (bool more = true; more;) {
-        more = false;
-        for (size_t i = 0; i < n; ++i)
-            for (size_t k : calls.of[i]) if (!writes[i] && writes[k] && takes[k]) { writes[i] = 1; more = true; }
-    }
-    if (faults().texts_unseen) return true;
-    for (size_t i = 0; i < n; ++i) {
-        ThinFunction& f = thfs[i];
-        if (!writes[i] || f.rodata.empty() || f.blocks.empty()) continue;
-        std::vector<ThinInstr>& first = f.blocks[0].instrs;
-        bool counted = false;                         // (else the emitter works out the function's price from the number of its instructions, and one more would show)
-        for (const ThinInstr& in : first) counted = counted || in.op == ThinOp::BudgetCheck;
-        if (!counted) return false;
-        ThinInstr mark;
-        mark.op = ThinOp::CopyBytes;
-        mark.dst = 1;
-        mark.meta.len = 0;
-        first.insert(first.begin(), std::move(mark));
-    }
-    return true;
-}
 }  // namespace
 
 // places: ew_game_places of the engine that is to run it.
@@ -221,6 +154,7 @@ static bool compile_module(const Reading& r, Lowered& code, Diag& d, std::vector
         if (!faults().other_names) f.display_name = f.name;      // what a trap calls the function: the interpreter takes `name`, the emitter the one for display
     }
     WasmEmitOptions o;
+    if (faults().texts_unseen) o.mutant = 23;       // (a fault the emitter has a switch for, only in the build with the faults: a text inside a structure is not copied before somebody writes into it)
     for (const int slot : {r.entry_slot, r.step_slot, r.draw_slot}) {
         if (slot < 0) continue;
         ThinFunction& f = const_cast<ThinFunction&>(*code.dispatch[size_t(slot)]);
@@ -258,7 +192,6 @@ static bool compile_module(const Reading& r, Lowered& code, Diag& d, std::vector
         return w.ok();
     };
     const Calls calls = calls_of(thfs);
-    if (!copy_texts(r, thfs, calls)) { d.add("internal", 0, 0, "a function without a price at its start"); return false; }
     bool ok = emit(true);
     if (!ok && w.refused_ops.size() == 1 && w.refused_ops[0] == "stack_size") ok = emit(false);     // its largest frame at every level is too much: count for ourselves
     // without its depth checks a game is good only for limits that its longest chain of calls never reaches: it keeps them when that would be more than the usual limit

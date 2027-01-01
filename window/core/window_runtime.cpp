@@ -35,7 +35,7 @@ bool ew_test_fault(const char* name, bool on) {
                               {"no_memory_note", &Faults::no_memory_note}, {"native_no_memory", &Faults::native_no_memory},
                               {"host_exception_traps", &Faults::host_exception_traps}, {"game_stays", &Faults::game_stays},
                               {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay}, {"views_compare", &Faults::views_compare},
-                              {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"texts_half", &Faults::texts_half}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
+                              {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
                               {"params_unseen", &Faults::params_unseen}, {"params_shared", &Faults::params_shared}, {"param_anywhere", &Faults::param_anywhere}, {"hash_no_params", &Faults::hash_no_params},
                               {"kept_dirty", &Faults::kept_dirty}, {"kept_any", &Faults::kept_any}, {"kept_for_good", &Faults::kept_for_good}, {"kept_no_spare", &Faults::kept_no_spare}, {"no_air", &Faults::no_air}, {"draw_half_back", &Faults::draw_half_back},
                               {"hash_shallow", &Faults::hash_shallow}};
