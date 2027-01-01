@@ -33,7 +33,7 @@ watchdog.unref();
 const check = (ok, what) => { lastSaid = what; if (!ok) fails++; console.log(STAMP() + (ok ? 'ok   ' : 'FAIL ') + what); return ok; };
 const control = (caught, what) => { if (!caught) fails++; console.log(STAMP() + 'control ' + what + ': ' + (caught ? 'caught' : 'NOT CAUGHT')); };
 
-// the cart: B (bit 32) adds one and saves, A (bit 16) adds one and saves on every tick; slot 40 shows the number, slot 41 that the stored one was read
+// the cart: B (bit 32) adds one and saves, LEFT (bit 1) adds a hundred and saves, A (bit 16) adds one and saves on every tick; slot 40 shows the number, slot 41 that the stored one was read
 const MARK = 'blob page check cart';
 const SRC = `// ${MARK}
 global buf: u8[4];
@@ -53,6 +53,7 @@ fn tick() {
         let n: i64 = blob_load(a, 0);
         if (n == 4) { v = (buf[0] as i64) + (buf[1] as i64) * 256 + (buf[2] as i64) * 65536; }
     }
+    if (btnp(0)) { v += 99; put(); }
     if (btn(4) || btnp(5)) { put(); }
     cls(1);
     save(40, v);
@@ -417,7 +418,7 @@ async function twoTabs(label, patch) {
   await closeTab(a);
   const e = JSON.parse((await entry(b)) || 'null'), store0 = await newest(b);
   check(!!e && e.c > store0.counter + 1, label + ': the closed tab left an entry with a higher number (' + (e && e.c) + ' over ' + store0.counter + ')');
-  await b.ev('(function(){ EP.App.step(32,1); EP.App.step(0,1); })()');
+  await b.ev('(function(){ EP.App.step(1,1); EP.App.step(0,1); })()');   // (something the closed tab never had: the same bytes under the same number would be the same save)
   const later = await slot(b, 40);
   await wait(b, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + later, 20000);
   await closeTab(b);
