@@ -51,6 +51,11 @@ export async function keptTests(s) {
     s.ok(alone[1] === why && after[1] === why && again[1] === why && after[0] >= alone[0] * 0.9 && again[0] >= alone[0] * 0.9, `${what} until the memory is used up: ${alone[0]} in a fresh engine, ${after[0]} and ${again[0]} in one that keeps a large source (${(taken / 1048576).toFixed(0)} MiB)`, JSON.stringify([alone, after, again]));
     const kept = await faulty(); kept.fault('kept_for_good'); read(kept.engine); const less = until(kept.engine, source, step); s.control(less[0] < after[0] * 0.93 ? [less] : [], `${what}: an engine that does not let the sources go (${less[0]})`);
   }
+  // not a byte left: taking a source apart asks for memory itself, the more the longer its longest expression, and it gets it
+  const numbers = `const T: i64[60000] = [${Array.from({ length: 60000 }, (_, i) => i % 10).join()}];\nglobal g: i64;\n@on_step fn t() { g += T[step()]; result(0, g); }`, little = 'global a: i64[200];\n@on_step fn t() { a[1] += 1; result(0, a[1]); }';
+  const filled = (engine) => { const r = engine.start({ source: numbers, seed: 1 }); r.step(); r.destroy(); const held = []; let why = ''; while (why === '') try { held.push(engine.start({ source: little, seed: 1, record: false })); } catch (x) { why = x.code; } try { held[0].step(); why += ', ' + held[0].results()[0]; } catch (x) { why += ', ' + x.code; } return [why, held.length]; };
+  const [how, count] = filled(await api.createEngine({ module })); s.ok(how === 'memory, 1' && count > 2000, `${count} small runs until the memory is used up, with a source of 60,000 numbers kept: an error, and the runs play on`, how);
+  const bare = await faulty(); bare.fault('kept_no_spare'); const [broken] = filled(bare.engine); s.control(broken === 'memory, 1' ? [] : [broken], 'a source is kept without the room that its end needs');
   const e = await api.createEngine({ module }), some = (n) => { for (let i = 0; i < n; i++) read(e, i % 6, 700); return e.memoryBytes(); }, steady = some(60);
   const then = some(600); s.ok(then - steady <= 1048576, `600 readings of six sources in turns (some 600 MiB) take hardly more memory than the first 60 (${(steady / 1048576).toFixed(1)} and ${(then / 1048576).toFixed(1)} MiB)`);
 }

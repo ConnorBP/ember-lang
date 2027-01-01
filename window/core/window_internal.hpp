@@ -17,6 +17,7 @@
 #include "thin_lower.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -62,6 +63,7 @@ struct Faults {
     bool kept_dirty = false;            // a run that ends leaves its globals behind as the start of the next run of the same source
     bool kept_any = false;              // the source that was read last is taken for any source
     bool kept_for_good = false;         // the sources that are kept are not let go when memory runs out
+    bool kept_no_spare = false;         // a source is kept without the room that its end needs
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
@@ -167,7 +169,9 @@ struct Reading {
     int entry_slot = -1, step_slot = -1, draw_slot = -1;
     std::shared_ptr<Hashing> hashing;
     std::unique_ptr<Lowered> code;                // null until the first run that is interpreted
+    void* spare = nullptr;                        // while it is kept: the memory that taking the tree apart needs (window_kept.cpp)
     Reading() = default;
+    ~Reading() { std::free(spare); }              // (before the tree, which goes after this)
     Reading(const Reading&) = delete;             // (the code points into it)
     Reading& operator=(const Reading&) = delete;
 };
