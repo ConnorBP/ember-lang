@@ -35,8 +35,8 @@ const FROM = +(process.env.FROM || 0), TO = +(process.env.TO || N);   // only fr
     s.cmd(1, Math.round(x * 256), Math.round(y * 256), Math.round(z * 256), Math.round(yaw * 4096 / 360) * 16, Math.round(pitch * 1000 / 88) * 16);
     st = s.tick(0);
     if (i < FROM || i >= TO) continue;
-    const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
-    const lp = M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+    const fb = L.peekBytes(M, '_ec_framebuffer', 23040);
+    const lp = L.peekBytes(M, '_ec_light_plane', 23040);
     const dp = M.HEAPU8.slice(M._ec_display(), M._ec_display() + 3);
     const pal = M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64);
     const gl = M.HEAPU8.slice(M._ec_palette_glow(), M._ec_palette_glow() + 32);

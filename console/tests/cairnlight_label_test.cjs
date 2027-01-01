@@ -24,7 +24,7 @@ const C_NIGHT = 1;
   while (st.mode === 0) st = s.tick(0);
   s.cmd(2); s.tick(0); s.cmd(46, 0); s.tick(0);
   // slot 0 cinderwood (use text fits), slot 1 rimekale leaf (name and use together are too wide), slot 2 empty
-  s.cmd(4, 0, 6, 9); s.tick(0); s.cmd(4, 1, 66, 4); s.tick(0);
+  s.cmd(4, 0, 6, 9); s.tick(0); s.cmd(4, 1, 146, 4); s.tick(0);
   s.cmd(1, Math.round(62.5 * 256), Math.round(17 * 256), Math.round(70.5 * 256), 0, 0); s.tick(0);
   const plate = () => {   // the dark plate's extent in rows 110..119
     const fb = s.fb(); let x0 = 999, x1 = -1;

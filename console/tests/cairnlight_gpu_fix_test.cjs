@@ -32,7 +32,7 @@ async function open(view, o) {
   s.cmd(3, 9000); s.tick(0);
   return { M, s, y };
 }
-const fb = (M) => M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+const fb = (M) => L.peekBytes(M, '_ec_framebuffer', 23040);
 const settle = (s, n) => { for (let i = 0; i < n; i++) s.tick(0); };
 const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
 
@@ -40,7 +40,7 @@ const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] 
   // reach: a wall of cairnstone (larger the farther) on the ray through the middle of the picture, `t` blocks along it. The picture without the wall is taken after the very same
   // number of ticks (the clouds, the smoke and the clock move), and only the middle of the picture is compared, colour and light: so nothing but the wall can differ, and a wall
   // BEYOND the reach must change nothing (the control: the check can fail). `high`: the eye stands 56 blocks up and looks level (the world is 64 high, and hills stand between).
-  const lpOf = (M) => M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+  const lpOf = (M) => L.peekBytes(M, '_ec_light_plane', 23040);
   const mid = (fa, la, fb0, lb) => { let n = 0; for (let y = 56; y < 88; y++) for (let x = 68; x < 92; x++) { const i = y * 160 + x; if (fa[i] !== fb0[i] || Math.abs(la[i] - lb[i]) > 1) n++; } return n; };
   for (const [view, reach, t, pitch, high, seen] of [[0, 64, 60, 40, 0, 1], [0, 64, 44, 60, 0, 1], [0, 64, 72, 33, 0, 0], [1, 128, 122, 14, 0, 1], [1, 128, 136, 12, 0, 0], [2, 160, 154, 0, 1, 1], [2, 160, 166, 0, 1, 0]]) {
     const o = { x: 70.5, z: t > 60 ? 40.5 : 150.5, yaw: 0, pitch };

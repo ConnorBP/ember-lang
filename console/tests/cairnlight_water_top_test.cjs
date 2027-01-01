@@ -62,9 +62,9 @@ fn tick() { g_n += 1; cls(0); if (MAP) { shade(map); } else if (FOAM) { shade(fo
 async function draw(waves, o) {
   const M = await L.openModule(MODULE), s = new L.Sess(M);
   s.start(mini(waves).replace('X0', (o.x0 || 0).toFixed(1)).replaceAll('HIGH', (o.high || 1.7).toFixed(1)).replace('MAP', o.map ? 'true' : 'false').replace('SWELL', (o.swell || 0).toFixed(1)).replace('FOAM', o.foam ? 'true' : 'false'));
-  if (o.foam) return () => { M._ec_tick_ex(0, 0, 0, 0, 0); return M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040); };
+  if (o.foam) return () => { M._ec_tick_ex(0, 0, 0, 0, 0); return L.peekBytes(M, '_ec_framebuffer', 23040); };
   for (let i = 0; i < 3; i++) M._ec_tick_ex(0, 0, 0, 0, 0);
-  const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040), lp = M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+  const fb = L.peekBytes(M, '_ec_framebuffer', 23040), lp = L.peekBytes(M, '_ec_light_plane', 23040);
   return o.map ? lp : fb;
 }
 const far = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 3) n++; return n; };
@@ -91,7 +91,7 @@ async function game(src, o) {
   s.cmd(2); s.tick(0); s.cmd(46, 0); s.tick(0); s.cmd(47, 1); s.tick(0);
   const wide = () => M.HEAP32[(M._ec_saves() >> 2) + 61] / 1000;
   const at = (q) => { s.cmd(1, Math.round(q.x * 256), Math.round(q.y * 256), Math.round(q.z * 256), Math.round((q.yaw || 0) * 4096 / 360) * 16, Math.round((q.pitch || 0) * 1000 / 88) * 16); s.tick(0); };
-  const shot = () => ({ fb: M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040), lp: M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040) });
+  const shot = () => ({ fb: L.peekBytes(M, '_ec_framebuffer', 23040), lp: L.peekBytes(M, '_ec_light_plane', 23040) });
   return { M, s, wide, at, shot };
 }
 // a look over a hundred blocks of open sea beside the wide island, toward the low sun; o.raft: a roof of 45 x 45 blocks three over the water

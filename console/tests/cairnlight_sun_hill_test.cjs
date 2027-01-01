@@ -38,7 +38,7 @@ async function shot(src, o) {
     s.cmd(1, Math.round(o.eye.x * 256), Math.round(o.eye.y * 256), Math.round(o.eye.z * 256), Math.round(o.yaw * 4096 / 360) * 16, Math.round(o.pitch * 1000 / 88) * 16);
     s.tick(0);
   }
-  return { fb: M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040), lp: M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040) };
+  return { fb: L.peekBytes(M, '_ec_framebuffer', 23040), lp: L.peekBytes(M, '_ec_light_plane', 23040) };
 }
 
 const count = (f, cs, box) => {

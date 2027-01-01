@@ -389,7 +389,7 @@ function yearSection() {
   check(nf > nt, 'year: the Frost night begins earlier than the Thaw night (night level ' + nf + ' against ' + nt + ' at 22600)');
   // crops: ashroot wants a fire, grows by the clock even away; cellarcap the dark; rimekale cold open ground
   setTime(s, 100); put(s, 60.5, 17, 68.5, 0, 0);
-  s.cmd(4, 0, 62, 3); s.tick(0); s.cmd(4, 1, 63, 3); s.tick(0); s.cmd(4, 2, 64, 3); s.tick(0); s.cmd(6, 0); s.tick(0);
+  s.cmd(4, 0, 142, 3); s.tick(0); s.cmd(4, 1, 143, 3); s.tick(0); s.cmd(4, 2, 144, 3); s.tick(0); s.cmd(6, 0); s.tick(0);
   s.cmd(66, 64, 16, 70); s.tick(0);
   check(g65(s).cp0k === 0, 'crops: ashroot is refused far from a fire');
   set(s, 62, 17, 70, 15); s.cmd(45, 1, 62, 17, 70, 99999999); s.tick(0);
@@ -407,7 +407,7 @@ function yearSection() {
   let sown = false, tried = 0, sn = null;
   for (let i = 0; i < W * W && !sown && tried < 12; i += 7) if (MAP.B[i] === 41 && MAP.H[i] >= 17) {
     sn = [i % W, MAP.H[i], (i / W) | 0]; tried++;
-    put(s, sn[0] + 2.5, MAP.H[(sn[2]) * W + sn[0] + 2] + 1, sn[2] + 0.5, 0, 0); s.cmd(4, 2, 64, 3); s.tick(0); s.cmd(6, 2); s.tick(0);
+    put(s, sn[0] + 2.5, MAP.H[(sn[2]) * W + sn[0] + 2] + 1, sn[2] + 0.5, 0, 0); s.cmd(4, 2, 144, 3); s.tick(0); s.cmd(6, 2); s.tick(0);
     s.cmd(66, sn[0], sn[1], sn[2]); s.tick(0);
     sown = get(s, sn[0], sn[1] + 1, sn[2]) === 44;
   }

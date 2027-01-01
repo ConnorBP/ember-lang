@@ -828,6 +828,30 @@ bool moment_ok(std::string* why) {
   return good;
 }
 
+// A cart that saves every 30 seconds and the player who builds all the time: how many writes of a region were begun when no blob_save had been made in the last second (the land would be newer
+// than the cart's block). `saving` false: a cart that saved once and never again, whose land must still be written.
+int writes_between(int knob13, bool saving, int* writes) {
+  vox::reg_test_knob(0, 0);
+  vox::reg_test_knob(13, knob13);
+  Host h;
+  h.bind_mem();
+  h.delay = 2;
+  g_src_override.clear();
+  *writes = 0;
+  if (!start(h, 100, 100)) return -1;
+  int between = 0, since = 1 << 20;
+  for (int t = 0; t < 12000; ++t) {
+    if (t % 97 == 5) cmd(2, 100 + t / 97 % 16, 30 + t / 97 % 20, 104, 7, 0, 0, 0);
+    if (t == 400 || (saving && t > 400 && (t - 400) % 1830 == 0)) { cmd(11, 77); since = 0; }          // (a little over the 30 seconds: the cart counts from the answer to its last save)
+    const auto had = h.writes;
+    tick(h); ++since;
+    if (ec_blob_pending(3)) { ec_blob_taken(3); ec_blob_done(3, ec_blob_counter(3), 1); }
+    if (h.writes != had) { *writes += int(h.writes - had); if (t > 400 && since > 60) ++between; }
+  }
+  vox::reg_test_knob(13, 0);
+  return between;
+}
+
 // a cart that saves in every tick while the player builds in every tick, with a store that takes `delay` ticks: blobs must go on reaching the host (each with its regions first), and
 // the regions must not be written at the cart's pace (the card wears by the console's pace, at most a write a second)
 struct EveryTick { int taken = 0, region_writes = 0, ahead = 0, last_n = 0, longest_wait = 0; };
@@ -1615,6 +1639,12 @@ int main(int argc, char** argv) {
     ok(mok, "one moment for the save: blob_save makes the changed regions safe first (in the same tick, in slices), the blob goes to the host only then and blob_info says 1 until then; no change in the world, no wait; a full store does not hold the blob (" + why + ")");
     const Moment c = moment_run(1, 0, true);
     control("one moment: a blob that does not wait for the regions goes to the host at once, with the regions unwritten", c.released && c.waited == 0 && !c.regions_safe_at_release);
+  }
+  {
+    int w = 0, wc = 0, wq = 0;
+    const int between = writes_between(0, true, &w), control_between = writes_between(1, true, &wc), quiet = writes_between(0, false, &wq);
+    ok(between == 0 && w >= 6 && quiet >= 3, "a cart that saves every 30 seconds: its regions are written with its saves (" + std::to_string(w) + " writes, " + std::to_string(between) + " between two saves); a cart that stopped saving has its land written all the same (" + std::to_string(quiet) + " writes in 200 seconds)");
+    control("the periodic save at its own pace: the land is newer than the cart's block for up to 30 seconds (" + std::to_string(control_between) + " of " + std::to_string(wc) + " writes)", control_between > 0);
   }
   for (int delay : {1, 5, 40}) {
     const EveryTick e = every_tick_run(delay, 900);

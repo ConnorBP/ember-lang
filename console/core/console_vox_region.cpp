@@ -117,6 +117,7 @@ int64_t g_tick_work = 0;   // the work of the saves in this tick (kSliceWork)
 // the moments (blob_save, below): numbered. The one that runs is g_mom_no when g_mom_done is behind it
 uint64_t g_mom_no = 0, g_mom_done = 0;
 bool g_mom_next = false;                            // a blob_save waits for the moment after g_mom_no
+int64_t g_mom_ask = -(int64_t(1) << 40);             // the tick of the last blob_save: a cart that saves at least once a minute has its regions written with its saves alone, never between two of them
 int64_t g_mom_at = -(int64_t(1) << 40);             // the tick it began
 int64_t g_mom_upto = 0;                             // it also waits for the writes in g_gone up to this number
 bool g_lost = false, g_full_said = false, g_dmg_said = false, g_limit_said = false;
@@ -622,6 +623,7 @@ void moment_look() {
     }
 }
 uint64_t moment_ask() {
+    g_mom_ask = g_tick;
     if (!g_att || g_knob[11] || (blob::leaving() && !g_knob[12])) return 0;   // (while the game is being closed (leaving) the blob is never held: the host waits only for what it has taken. Tests only: knob 11 the blob does not wait, knob 12 it is held while leaving, too)
     moment_look();
     bool any = !g_gone.empty(), covered = moment_runs() && (g_gone.empty() || *g_gone.rbegin() <= g_mom_upto);
@@ -660,6 +662,7 @@ void moment_reset() {   // nothing waits any more (another cart, another host): 
     g_mom_done = g_mom_no;
     g_mom_next = false;
     g_mom_at = -(int64_t(1) << 40);
+    g_mom_ask = -(int64_t(1) << 40);
     g_mom_upto = 0;
 }
 
@@ -943,7 +946,11 @@ void reg_tick() {
         step_slice(e.first, e.second);
         g_stats.worst_save_ns = std::max(g_stats.worst_save_ns, now_ns() - t1);
     }
-    if ((g_tick - g_last_save >= (g_knob[3] ? g_knob[3] : kRegSaveTicks)) && (any_dirty() || g_knob[4])) save_dirty(false);
+    // The periodic save. Between two saves of a cart that saves by itself it would leave the land newer than the cart's block for up to 30 seconds (a battery that dies then doubles what was
+    // put down and loses what was dug), so for such a cart it waits twice as long, counted from the cart's last blob_save: it comes only when the cart has stopped saving. (Knob 13: as it was)
+    const bool saves = g_tick - g_mom_ask < 2 * int64_t(kRegSaveTicks) && !g_knob[13];
+    const int64_t since = g_tick - (saves ? std::max(g_last_save, g_mom_ask) : g_last_save);
+    if ((since >= (g_knob[3] ? g_knob[3] : (saves ? 2 : 1) * int64_t(kRegSaveTicks))) && (any_dirty() || g_knob[4])) save_dirty(false);
     // regions that are far away and have nothing to save are let go
     for (auto it = g_regs.begin(); it != g_regs.end();) {
         const Reg& r = it->second;

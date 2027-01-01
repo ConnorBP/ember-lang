@@ -25,8 +25,8 @@ async function shot(o) {
   s.cmd(1, Math.round(o.x * 256), Math.round(o.y * 256), Math.round(o.z * 256), Math.round(o.yaw * 4096 / 360) * 16, Math.round(o.pitch * 1000 / 88) * 16); s.tick(0);
   s.cmd(3, o.time || 9000); s.tick(0);
   for (let i = 0; i < (o.settle || 3); i++) s.tick(0);
-  const fb = M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
-  const lp = M.HEAPU8.slice(M._ec_light_plane(), M._ec_light_plane() + 23040);
+  const fb = L.peekBytes(M, '_ec_framebuffer', 23040);
+  const lp = L.peekBytes(M, '_ec_light_plane', 23040);
   return { fb, lp, st };
 }
 // the picture's upper part (rows 8..60: below the HUD's top lines, above the hand and the meter)

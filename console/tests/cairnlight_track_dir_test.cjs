@@ -66,7 +66,7 @@ function render(sess, centerId, nbMask) {
     s.cmd(1, (CX * 256) + 128, ((CY + 2) * 256) + 128, (CZ * 256) + 128 - 40, 0, -88 * 1000 / 88 * 16);
     s.tick(0);
   }
-  return M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 23040);
+  return L.peekBytes(M, '_ec_framebuffer', 23040);
 }
 
 // Exact pixel bounds of the center tile top face (CX, CY, CZ).

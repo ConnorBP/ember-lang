@@ -360,6 +360,8 @@ async function openModule(modPath) {
   const factory = require(path.resolve(modPath));
   return await factory();
 }
+// n bytes of the module's memory at the place a function gives: asked first, then read (the function may make the memory grow, and a view taken before it is gone then)
+function peekBytes(M, fn, n) { const p = M[fn](); return M.HEAPU8.slice(p, p + n); }
 function cartSource(repo) { return fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight.ember'), 'utf8'); }
 
-module.exports = { helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
+module.exports = { peekBytes, helpers, Sess, BlobStore, instrument, png, openModule, cartSource, DUMP_KEYS, NDUMP };
