@@ -513,7 +513,7 @@ async function runModule(tag, hash) {
     const hook = () => ev(`(function () { const M = EP.App.M; window.__sent = []; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
       M._ec_src_buffer = function (n) { p = sb(n); return p; };
       M._ec_load = function (n, f) { window.__sent.push(n); return ld(n, f); }; })()`);
-    const bundleBytes = (id) => fs.statSync(path.join(root, 'console', 'carts', id + '.ember')).size;
+    const bundleBytes = (id) => Buffer.byteLength(CT.readCart(id, root));
 
     for (const id of ['homefire', 'last_ember', 'warmlings']) {
       const want = partsOf(id);
