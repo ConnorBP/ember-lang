@@ -578,8 +578,8 @@ async function randomRun(src, rounds, seed, o) {
       await cmd(s, 120, c.x, c.y + 1, c.z, 0, 0); const e = await cmd(s, 601, c.x, c.y, c.z); if (e[0] < 0) return;
       for (let n = 1 + R(7); n > 0; n--) {
         const toCrate = R(2) === 1; await cmd(s, 602, toCrate ? R(24) : R(16), toCrate ? 1 : 0);
-        if (R(18) === 0) { stat.open++; await run(s, R(4200), 0); if ((await tk(s, 0)).mode !== 6) return; }          // (it stays open for up to seventy seconds; who freezes there wakes somewhere else)
-        else if (R(60) === 0) { stat.fellOpen++; await cmd(s, 618); await untilMode(s, 2, 4000); await run(s, R(200), 0); await cmd(s, 617); here = -1; return; }
+        if (!o.calm && R(18) === 0) { stat.open++; await run(s, R(4200), 0); if ((await tk(s, 0)).mode !== 6) return; }          // (it stays open for up to seventy seconds; who freezes there wakes somewhere else)
+        else if (!o.calm && R(60) === 0) { stat.fellOpen++; await cmd(s, 618); await untilMode(s, 2, 4000); await run(s, R(200), 0); await cmd(s, 617); here = -1; return; }
       }
       await cmd(s, 603);
     }
@@ -644,12 +644,12 @@ async function randomSection() {
   console.log('   ' + JSON.stringify(r.stat));
   check(r.stat.worstTick.units < 1000000, 'the dearest tick of all took ' + r.stat.worstTick.units + ' units of 2,000,000 (command ' + r.stat.worstTick.op + ')');
   if (process.env.STORES_SEED) return;
-  const wrong = [
+  const wrong = [          // (calm: nobody leaves a crate open for a minute, so more happens in a round and a fault is met sooner)
     ['a crate that is changed in the land at once, without the way through the block', 'if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3;', 'if (st_s[u] < 3 && st_apply(u)) { st_free(u);'],
     ['the block forgets an entry that is not in the land yet', 'if (st_s[u] == 6 && st_on(u) && u != g_bag_crate) { st_s[u] = 5;', 'if (st_s[u] >= 1 && st_s[u] != 4 && st_on(u) && u != g_bag_crate) { st_s[u] = 5;'],
     ['a stack that goes into a crate and stays in the satchel, too', '        g_inv_n[slot] = left;\n        if (left == 0) { g_inv_id[slot] = 0; }', '        g_inv_n[slot] = left + (rnd(12) == 0 ? n - left : 0);\n        if (g_inv_n[slot] == 0) { g_inv_id[slot] = 0; }'],
   ];
-  for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 40, 20270101, { kills: true, blasts: false, faults: false, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
+  for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 40, +(process.env.STORES_CSEED || 20270101), { kills: true, blasts: false, faults: false, calm: true, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
 }
 
 // ================================================================ away: what burns, works and grows
