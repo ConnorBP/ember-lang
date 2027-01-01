@@ -1,0 +1,171 @@
+// rooms.ember - a small dungeon for Ember Window, one room a run. Nothing of a room stands in here: its size, its doors, its enemies and what the player carries are
+// params, whole numbers that the server gives with the seed. So this one file, compiled once, plays every room (sample/rooms.mjs plays three and checks them).
+// Arrows or WASD walk, the mouse aims, its button shoots. All enemies gone: the doors are open, and the one walked through is result(2).
+
+// what the params are, in their order; rooms.mjs has the same list
+const WIDTH: i64 = 0;          // the room, in units
+const HEIGHT: i64 = 1;
+const HEARTS: i64 = 2;         // what the player brings along
+const WEAPON: i64 = 3;         // 0 bow, 1 knives, 2 cannon
+const DAMAGE: i64 = 4;         // upgrades
+const SPEED: i64 = 5;
+const DOORS: i64 = 6;          // 6 to 9, north east south west: the room behind it, 0 a wall
+const KINDS: i64 = 10;         // 10 to 18, three kinds of enemies: how many, how strong, how fast in 1/8 units a step
+const FOOD: i64 = 19;          // hearts that lie about
+const SECONDS: i64 = 20;       // the room has to be cleared and left in this time
+const COUNT: i64 = 21;
+
+struct Foe { x: i64; y: i64; hp: i64; speed: i64; kind: i64; }
+struct Shot { x: i64; y: i64; dx: i64; dy: i64; left: i64; }
+struct Spot { x: i64; y: i64; }
+
+const RELOAD: i64[3] = [14, 6, 40];
+const HARM: i64[3] = [2, 1, 9];
+const FLY: i64[3] = [40, 56, 24];           // places are in 1/8 units
+
+global foes: Foe[..];
+global shots: Shot[..];
+global food: Spot[..];
+global px: i64 = 0;
+global py: i64 = 0;
+global hearts: i64 = 0;
+global hurt: i64 = 0;                       // steps in which nothing can hurt him
+global wait: i64 = 0;                       // steps until the next shot
+global score: i64 = 0;
+
+fn half(which: i64) -> i64 { return param(which) * 4; }          // half the room in 1/8 units
+fn near(x: i64, y: i64, a: i64, b: i64, d: i64) -> bool { return (x - a) * (x - a) + (y - b) * (y - b) < d * d; }
+fn towards(from: i64, to: i64, most: i64) -> i64 { return clamp_i64(to - from, -most, most); }
+fn length(x: i64, y: i64) -> i64 { return max_i64(1, sqrt_f64((x * x + y * y) as f64) as i64); }
+
+@entry fn setup() {
+    assert(params() == COUNT, "a room has 21 numbers");
+    view(param(WIDTH), param(HEIGHT), VIEW_FIT);
+    hearts = param(HEARTS);
+    for (k in 0..3) {
+        for (i in 0..param(KINDS + k * 3)) {
+            let mut x = rnd(half(WIDTH) * 2) - half(WIDTH);
+            let y = rnd(half(HEIGHT) * 2) - half(HEIGHT);
+            if (near(x, y, 0, 0, 480)) { x = x < 0 ? x - 480 : x + 480; }          // none begins on top of the player
+            push(foes, Foe { x: clamp_i64(x, -half(WIDTH), half(WIDTH)), y: y, hp: param(KINDS + k * 3 + 1), speed: param(KINDS + k * 3 + 2), kind: k });
+        }
+    }
+    for (i in 0..param(FOOD)) { push(food, Spot { x: rnd(half(WIDTH) * 2 - 160) - half(WIDTH) + 80, y: rnd(half(HEIGHT) * 2 - 160) - half(HEIGHT) + 80 }); }
+}
+
+fn walk() {
+    let pace = 12 + param(SPEED);
+    let mut dx = 0;
+    let mut dy = 0;
+    if (key(KEY_LEFT) || key(KEY_A)) { dx -= pace; }
+    if (key(KEY_RIGHT) || key(KEY_D)) { dx += pace; }
+    if (key(KEY_UP) || key(KEY_W)) { dy -= pace; }
+    if (key(KEY_DOWN) || key(KEY_S)) { dy += pace; }
+    if (dx != 0 && dy != 0) { dx = dx * 7 / 10; dy = dy * 7 / 10; }
+    px = clamp_i64(px + dx, -half(WIDTH) + 40, half(WIDTH) - 40);
+    py = clamp_i64(py + dy, -half(HEIGHT) + 40, half(HEIGHT) - 40);
+}
+
+fn shoot() {
+    if (wait > 0) { wait -= 1; }
+    if (wait > 0 || !mouse(MOUSE_LEFT)) { return; }
+    let w = param(WEAPON);
+    let dx = mouse_x() - px;
+    let dy = mouse_y() - py;
+    let far = length(dx, dy);
+    push(shots, Shot { x: px, y: py, dx: dx * FLY[w] / far, dy: dy * FLY[w] / far, left: 90 });
+    wait = RELOAD[w];
+    voice(1, 6);
+    tone(900 - w * 300, 300, 50);
+}
+
+fn move_shots() {
+    let harm = HARM[param(WEAPON)] + param(DAMAGE);
+    let mut i = 0;
+    while (i < len(shots)) {
+        shots[i].x += shots[i].dx;
+        shots[i].y += shots[i].dy;
+        shots[i].left -= 1;
+        let mut gone = shots[i].left <= 0;
+        let mut k = 0;
+        while (k < len(foes) && !gone) {
+            if (near(foes[k].x, foes[k].y, shots[i].x, shots[i].y, 56)) {
+                gone = true;
+                foes[k].hp -= harm;
+                if (foes[k].hp <= 0) { score += 10 * (foes[k].kind + 1); remove_swap(foes, k); beep(220, 40); }
+            } else {
+                k += 1;
+            }
+        }
+        if (gone) { remove_swap(shots, i); } else { i += 1; }
+    }
+}
+
+fn move_foes() {
+    for (let mut i: i64 = 0; i < len(foes); i += 1) {
+        let dx = towards(foes[i].x, px, foes[i].speed);
+        let dy = towards(foes[i].y, py, foes[i].speed);
+        foes[i].x += dx;
+        foes[i].y += dy;
+        if (hurt == 0 && near(foes[i].x, foes[i].y, px, py, 72)) { hearts -= 1; hurt = 60; beep(110, 120); }
+    }
+    if (hurt > 0) { hurt -= 1; }
+}
+
+// the door the player stands in: 0 north, 1 east, 2 south, 3 west, -1 none
+fn door() -> i64 {
+    if (abs_i64(px) < 120) {
+        if (py <= -half(HEIGHT) + 40) { return 0; }
+        if (py >= half(HEIGHT) - 40) { return 2; }
+    }
+    if (abs_i64(py) < 120) {
+        if (px >= half(WIDTH) - 40) { return 1; }
+        if (px <= -half(WIDTH) + 40) { return 3; }
+    }
+    return -1;
+}
+
+@on_step fn tick() {
+    walk();
+    shoot();
+    move_shots();
+    move_foes();
+    for (let mut i: i64 = len(food) - 1; i >= 0; i -= 1) {
+        if (near(food[i].x, food[i].y, px, py, 80)) { remove_swap(food, i); hearts += 1; score += 5; }
+    }
+    let at = door();
+    result(0, score);
+    result(1, hearts);
+    if (len(foes) == 0 && at >= 0 && param(DOORS + at) != 0) { result(2, param(DOORS + at)); finish(1); }
+    if (hearts <= 0) { finish(2); }
+    if (step() >= param(SECONDS) * 60) { finish(3); }
+}
+
+@on_draw fn paint() {
+    let w = param(WIDTH);
+    let h = param(HEIGHT);
+    cls(0x14161cff);
+    color(0x3a4152ff);
+    pen(4);
+    rectb(-w / 2, -h / 2, w, h);
+    color(len(foes) == 0 ? 0xffb53dff : 0x5a3a30ff);
+    if (param(DOORS) != 0) { rect(-15, -h / 2, 30, 6); }
+    if (param(DOORS + 1) != 0) { rect(w / 2 - 6, -15, 6, 30); }
+    if (param(DOORS + 2) != 0) { rect(-15, h / 2 - 6, 30, 6); }
+    if (param(DOORS + 3) != 0) { rect(-w / 2, -15, 6, 30); }
+    unit(8);
+    color(0xe0506aff);
+    for (f in food) { circ(f.x, f.y, 32); }
+    for (f in foes) { color(f.kind == 0 ? 0x71819aff : f.kind == 1 ? 0xd4401cff : 0x8e1d19ff); circ(f.x, f.y, 36 + f.kind * 12); }
+    color(0xffe38bff);
+    for (s in shots) { circ(s.x, s.y, 12); }
+    color(hurt % 8 < 4 ? 0xfff8e7ff : 0x4b9bc9ff);
+    circ(px, py, 40);
+    unit(1);
+    cursor(-w / 2 + 8, -h / 2 + 10);
+    textsize(2);
+    text("hearts ");
+    num(hearts);
+    text("  enemies ");
+    num(len(foes));
+}

@@ -1,5 +1,6 @@
 // check_run.mjs - what a server does with a run that a page sends: a whole example, to be copied. It works in Node and in Workers and imports nothing; `engine` is what
-// createEngine of ember_window.mjs gives. The page gets { id, seed } from begin() before it starts the run, plays with that seed, and sends the id and run.takeLog().
+// createEngine of ember_window.mjs gives. The page gets { id, seed, params } from begin() before it starts the run, plays with that seed and those params, and sends the id
+// and run.takeLog().
 // tests/wasm/server_test.mjs attacks it, and takes each of its guards away once to see that it is missed.
 const STEPS_PER_SECOND = 60;
 
@@ -11,12 +12,13 @@ const STEPS_PER_SECOND = 60;
 export function runChecker({ engine, source, limits, compiled = null, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
   const refused = (why) => ({ verdict: 'refused', why });
   return {
-    /** A new run: the seed comes from here and is good for one answer. Limit how often one player may ask. */
-    begin() {
+    /** A new run: the seed comes from here and is good for one answer. params: what the game reads with param(i), this run's own (which enemies, which doors); none for a
+     *  game without. They wait here beside the seed: what the page sends back is never asked for them. Limit how often one player may ask. */
+    begin(params = []) {
       for (const [id, t] of tickets) { if (now() - t.at <= mostMs) break; tickets.delete(id); }              // (a Map keeps the order: the oldest come first)
       const id = crypto.randomUUID(), seed = crypto.getRandomValues(new Uint32Array(1))[0];
-      tickets.set(id, { seed, at: now(), stopped: 0 });
-      return { id, seed };
+      tickets.set(id, { seed, params: [...params], at: now(), stopped: 0 });
+      return { id, seed, params: [...params] };
     },
     /** log: a Uint8Array. Do not read more than limits.logBytes from the request in the first place. Gives verdict 'counts' with the score, 'refused', or 'later'. */
     check(id, log) {
@@ -26,8 +28,8 @@ export function runChecker({ engine, source, limits, compiled = null, mostMs = 1
       const waited = now() - t.at;
       if (waited > mostMs) return refused('too late');
       if (!(log instanceof Uint8Array)) return refused('no log');
-      let r;                                                                    // the server's seed: a log of another one is refused as SEED
-      try { r = engine.replay({ source, seed: t.seed, limits, log, compiled }); } catch (e) { tickets.set(id, t); throw e; }     // your own mistake (a game.wasm that is not this source's): the run may come again
+      let r;                                                                    // the server's seed and params: a log of others is refused as SEED or PARAMS
+      try { r = engine.replay({ source, seed: t.seed, params: t.params, limits, log, compiled }); } catch (e) { tickets.set(id, t); throw e; }     // your own mistake (a game.wasm that is not this source's): the run may come again
       if (r.reasonName === 'MEMORY' || r.reasonName === 'ENGINE_STOPPED') {     // no verdict on the player: once more, but not for ever
         if (++t.stopped > 1) return refused('could not be checked');            // (keep such a log and look at it)
         tickets.set(id, t);
