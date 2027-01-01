@@ -4229,3 +4229,13 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 - **Next:** cords, plates, pulls, the lift and the bells, for which 53 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
+
+## Cairnlight: Cords (2027-01-01)
+Cords, pulls, plates, the lift and the dusk eye in the Long Land (`feat/ll-cords`, wave 5): a door that opens before one and shuts behind one, lamps that light themselves at nightfall, a lift up the cliff, a line of belts one can stop.
+- **The rule that carries it:** keep the cause, not the effect. The number of the pull's block is the truth; cords, lamps, doors and points are told. Nothing about a net is saved, and whatever went wrong between two files (a battery, a write that failed, land that slept) is put right by telling everybody again when a source comes near.
+- **Lesson about gates:** the wish for two switches on one lamp is the first thing that seems to ask for logic. A rope has the answer: who pulls at one end moves the other end, too.
+- **Lesson about lifts:** the two marks need no block and no setting. The cord beside the shaft is the way, and its ends are the marks.
+- **Lesson about things that run for ever:** the only one that was left came from a heap that lay half on a plate and half on a lift. Taking whoever stands on the edge to the middle is what a player wants anyway, and it ends the circle.
+- **Next:** sounds and weather of wave 5; the old belt works of wave 6 as the place where one meets belts and cords.
+
+Open points: `TODO.md`, "Cairnlight: cords, plates, pulls, the lift, the dusk eye".

@@ -2140,3 +2140,17 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
+
+## Cairnlight: cords, plates, pulls, the lift, the dusk eye (2027-01-01, `feat/ll-cords`)
+What the player gets, what was decided, costs and older programs: `docs/planning/plan_LONG_LAND.md`, 5.5; the code: `console/carts/cairnlight/long_cords.ember`, its head first.
+- [x] Cords go into ground, floor and wall and are drawn on while the button is held; 48 parts a net, one more is refused with a sentence. A pull stays as one leaves it, and all pulls on one cord move together; a plate is pulled by whoever and whatever stands on it; a dusk eye by the night.
+- [x] What hears a net: lamps, doors, shutters, points, stops, belts, spouts, lifts; in the moment of a pull kegs, bells and sluice plugs. Decided: a pulled belt stands.
+- [x] The lift climbs along the cord beside it and takes you, creatures, heaps, bundles, loads and goods with it; it asks for room first and stands where there is none. Nobody is put into a block, nothing is run over.
+- [x] Nothing about a net is in the save: the sources' blocks are the truth, and a net is looked through when one of its sources comes near. So a battery that dies, two files of different age and land that slept are one case.
+- [x] Decided: a cord that would pull itself for ever (a lift and its own plate) comes to rest; blocks are no weight.
+- [x] A world with the first of these things is a land 3xx: the game of the belts shows it and does not play it.
+- [x] `console/tests/cairnlight_cords_test.cjs`, in the web gate.
+- [ ] The slats of a belt that stands run on, as before: a belt has no number for standing still. 61 to 66 are free.
+- [ ] The block of the lift goes by steps of a whole block; the eye of whoever rides goes evenly, and whoever looks on sees the steps. Smooth: model 4 (kept free for it) drawn over the block while it is on its way.
+- [ ] Hints have a bit each in the save, 48 in all; 47 are used.
+- [ ] Glazed lamps and windows do not hear a cord. A glazed lamp would need a number for being out.
