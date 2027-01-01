@@ -508,7 +508,7 @@
   let openAsked = null;                           // those who wait for the open that is on its way
   function openNow() {
     if (blobDb) return Promise.resolve(blobDb);
-    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (EMBED || typeof indexedDB === 'undefined') return Promise.resolve(null);   // a framed copy keeps nothing in browser storage: a big save is answered NOT KEPT, as in a browser that has no store
     return storeAsk(function (answer) {
       if (openAsked && !storeSilent) { openAsked.push(answer); return; }   // (after a silence a new one is tried beside it)
       const all = openAsked = [answer];
@@ -681,6 +681,7 @@
   // the game runs without what could not be read
   function storeWithout(gen) {
     if (gen !== blobGen || storeState !== 'ok') return;
+    if (EMBED) return;
     if (typeof indexedDB === 'undefined') {        // there is no store at all: nothing can be lost, nothing will come
       if (storeUsed && !storeToldNone) { storeToldNone = true; storeLine('none'); }
       return;
@@ -5279,7 +5280,8 @@
       onLayout: function (v) { phoneView = v; if (renderer) relayout(); },
       revealCaret: function () { editor.revealCaret(); }
     });
-    renderer = EP.Render.create(el.screen, el.fx);
+    const own = new Map();                         // (a page without browser storage, as every framed copy: the shaders' run time limit keeps its record here)
+    renderer = EP.Render.create(el.screen, el.fx, store.ls() ? {} : { storage: { getItem: function (k) { return own.has(k) ? own.get(k) : null; }, setItem: function (k, v) { own.set(k, v); }, removeItem: function (k) { own.delete(k); } } });
     audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST,
                              loadScript: loadScript, onLog: function (line) { addLogBatch([line], 'trace'); } });
     // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out

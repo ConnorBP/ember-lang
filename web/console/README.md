@@ -237,8 +237,8 @@ display scaling of 125, 150 or 175 percent, or browser zoom) whole device pixels
 for the handheld and an editor of about 320 by 120, the page shows the bare screen as without `shell`, so a card thumbnail that
 asks for `shell=1` still gets its screen.
 
-Embed mode reads and writes nothing in browser storage (the page keeps its own prefs, drafts and saves apart), skips the phone
-shell, and does not take focus from the page around the frame; click the screen to give it the keys.
+Embed mode reads and writes nothing in browser storage, neither localStorage nor IndexedDB (the page keeps its own prefs, drafts and saves apart; a game's big save is answered
+NOT KEPT, as in a browser without a store), skips the phone shell, and does not take focus from the page around the frame; click the screen to give it the keys.
 
 A bare game, a project page with the full console and sound, a silent thumbnail for a card, and the code view with the handheld:
 
