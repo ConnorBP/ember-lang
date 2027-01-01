@@ -2147,7 +2147,8 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 - [x] Rings: whoever comes into the water, whoever wades, what falls in, the oars, sleet all over. They lie on no lattice.
 - [x] The boat one rows draws a wake that bends with its way; a boat in which nobody rows goes with the river, slowly, also without a graphics chip.
 - [x] `cairnlight_water_life_test`, each claim with a control; river views in `shader_gl_test`; rivers in `cairnlight_water_seam_test`.
-- [ ] On the handheld: the bench is prepared (lake, tower, along a river, sleet, rowing; the old and the new game in turn) and has not been run. Expected: nothing measurable over a lake, 0.3 to 0.8 ms of chip a picture along a river, 0.3 to 0.6 more in sleet close over the water.
+- [ ] On the handheld: the bench is prepared (lake, tower, along a river, sleet, rowing; the old and the new game in turn) and has not been run. Expected: 0 to 0.5 ms of chip a picture over a lake (code that is not taken has cost that before), 0.3 to 0.8 along a river, 0.3 to 0.6 more in sleet close over the water. Part `c` of the bench shows the new game with a part taken out each time, in case it is more.
+- [ ] `land` may take 7,187 of the 8,000 steps a pixel is allowed (5,687 before): about 800 are left for the weather and whatever else comes into the picture.
 - [ ] Heaps do not drift with a river: they sink, and the console carries bodies in running water only.
 - [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
 - [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.

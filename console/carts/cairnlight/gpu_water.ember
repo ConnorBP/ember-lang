@@ -58,7 +58,7 @@ fn rip(w: vec3, a: f32, o: f32, f: f32, nb: f32) -> vec3 {
 fn ring_way(x: f32, q: i64) -> f32 { return fract(x * 0.015625 - gl_wat[q] as f32 * 0.00390625 + 0.5) * 64.0 - 32.0; }
 fn rings(x: f32, z: f32) -> vec3 {
     let mut s: vec3;
-    for (let mut q = 256; q < 288; q += 4) {
+    for (let mut q = 256; q < 280; q += 4) {
         let u = ring_way(x, q);
         if (abs(u) < 3.5) {
             let v = vec3(u, 0.0, ring_way(z, q + 1)); let d = length(v) + 0.01; let r = (((frame() >> 1) - gl_wat[q + 2] as i64) & 255) as f32 * 0.03125;      // (how far its front has come)

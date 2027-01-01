@@ -1770,7 +1770,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (sc.flat_far) t = repl(t, "seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h);", "seen = h.land == 1 ? 1.0 : vox_sunlit(h);", &f1);   // (the control: far land is always in the sun)
     bool f4 = true;
     if (sc.river == 2) t = repl(t, "gl_bw = bt_on ? min(bt_sp as f32 / 5000.0, 1.0) : 0.0;", "gl_bw = 0.9;", &f4);
-    if (sc.river == 3) t = repl(t, "let t = frame(); let bx = (ex >> 11) - 8;", "return; let t = frame(); let bx = (ex >> 11) - 8;", &f4);   // (the control: nothing lives on the water)
+    if (sc.river == 3) t = repl(t, "let t = frame(); let bx = (ex >> 11) - 8;", "if (g_world > 0) { return; } let t = frame(); let bx = (ex >> 11) - 8;", &f4);   // (the control: nothing lives on the water)
     *good = f1 && f2 && f3 && f4 && at != std::string::npos;
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\nglobal bv_x: i64 = 0;\nglobal bv_y: i64 = 0;\nglobal bv_z: i64 = 0;\n";
     if (sc.lamps) d += "fn bv_lamps() {\n for (let mut k: i64 = 0; k < 48; k += 1) {\n  let a: i64 = (k * 4096) / 48;\n  let r: i64 = 7 + (k % 3) * 4;\n  let x: i64 = 60 + (isin(a) * r) / 16384;\n  let z: i64 = 66 + (icos(a) * r) / 16384;\n  vox_set(x, top_cell(x, z, 46) + 1, z, B_LAMP);\n }\n}\n";

@@ -7,8 +7,8 @@
 // it dies down from 14 to 24 blocks away from the border: a pond or a lake beside a river has no seam. The same for everybody: it hangs on the seed and the place alone.
 //
 // gl_wat is all the shader gets: 0 to 255 the run of the rivers at 16 x 16 places round the player (x + 8 | z + 8 << 4, in sevenths of the full speed; each place has its cell for ever, so nothing moves in it when the player
-// does); from 256 on the eight rings: x and z in quarters of a block, the tick it began (halved), how wide it gets (0: none).
-global gl_wat: u8[288];
+// does); from 256 on the six rings: x and z in quarters of a block, the tick it began (halved), how wide it gets (0: none).
+global gl_wat: u8[280];
 global gl_rv: i64;            // over 0: a river runs at one of the places
 global gl_rg: i64;            // until this tick there may be a ring
 
@@ -26,10 +26,10 @@ fn wr_run(x: i64, z: i64) -> i64 {
 }
 
 // a ring on the water at (x, z) (1/256 block) that gets wide / 64 blocks wide in as many ticks (wide at most 250)
-global rg_n: i64; global rg_e: i64[8];
+global rg_n: i64; global rg_e: i64[6];
 fn ring(x: i64, z: i64, wide: i64) {
     if (abs(x - g_px) + abs(z - g_pz) > 4096) { return; }          // (the shader knows a place only within 32 blocks)
-    let i = rg_n & 7; rg_n += 1; rg_e[i] = frame() + wide; gl_rg = frame() + 250; let q = 256 + i * 4;
+    let i = rg_n % 6; rg_n += 1; rg_e[i] = frame() + wide; gl_rg = frame() + 250; let q = 256 + i * 4;
     gl_wat[q] = (x >> 6) as u8; gl_wat[q + 1] = (z >> 6) as u8; gl_wat[q + 2] = (frame() >> 1) as u8; gl_wat[q + 3] = wide as u8;
 }
 // what moves in the water: you, creatures, Wicks, heaps, sand that falls. Where one of the console's bodies comes into the water there is a wide ring, and one that wades makes small ones
@@ -52,7 +52,7 @@ fn drift_tick(ex: i64, ez: i64) {
         if (gl_wat[s] != 136 as u8) { gl_rv = 40; }
     }
     // the rings, the sleet, the wake
-    if (t > rg_e[t & 7]) { gl_wat[259 + (t & 7) * 4] = 0 as u8; } for (let mut k = 0; k < 6; k += 1) { rg_body((t * 6 + k) % 48); }
+    if (t > rg_e[t % 6]) { gl_wat[259 + t % 6 * 4] = 0 as u8; } for (let mut k = 0; k < 6; k += 1) { rg_body((t * 6 + k) % 48); }
     gl_rain = clamp(gl_rain + (g_sleet > g_under ? 0.01 : -0.01), 0.0, 1.0); gl_bw = bt_on ? min(bt_sp as f32 / 5000.0, 1.0) : 0.0;
     let s = isin(bt_h >> 4); let c = icos(bt_h >> 4); gl_bs = s as f32 / 16384.0; gl_bc = c as f32 / 16384.0;
     gl_bb += (((bt_h - gl_bh) as i16) as f32 * 3.14 / max(bt_sp, 2000) as f32 - gl_bb) * 0.04; gl_bh = bt_h;

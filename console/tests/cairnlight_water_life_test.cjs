@@ -142,7 +142,7 @@ fn wa_z(i: i64) -> i64 { return (hash(i, 4) % 900 - 450) * 8 - (i % 4) * 8000000
   },
   async rings() {
     const walk = { ticks: 1300, at: { 0: 'wl_river();', 200: 'tracen(rg_n);', 330: 'tracen(rg_n);', 460: 'tracen(rg_n);', 600: 'tracen(rg_n);', 640: 'wl_put(wl_x, LL_SEA + 1, wl_z - 2);', 700: 'tracen(rg_n); drop_out(B_STONE, 1, wl_x, LL_SEA + 4, wl_z + 6);', 800: 'tracen(rg_n);',
-      1290: 'let mut n: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { n += gl_wat[259 + i * 4] as i64; } tracen(n); tracen(frame() < gl_rg ? 1 : 0);' },
+      1290: 'let mut n: i64 = 0; for (let mut i: i64 = 0; i < 6; i += 1) { n += gl_wat[259 + i * 4] as i64; } tracen(n); tracen(frame() < gl_rg ? 1 : 0);' },
       every: 'if (wl_n < 200) { wl_put(wl_x, LL_SEA + 2, wl_z - 2); } else if (wl_n < 470) { if (wl_n == 210) { wl_put(wl_x, LL_SEA, wl_z); } } else if (wl_n < 600) { g_px = wl_x * 256 + (wl_n - 470) * 14; g_pz = wl_z * 256 + 128; g_py = LL_SEA * 256; player_place(); } else if (wl_n > 640) { g_it_hold[0] = 90; }' };
     const r = await play(REAL, walk);
     console.log('     rings so far on land, in the water, standing, wading, on land, after the fall; left at the end: ' + r);

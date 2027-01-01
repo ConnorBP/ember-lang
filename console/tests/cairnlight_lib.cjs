@@ -381,7 +381,7 @@ function waterWaves(src, plain) {
   const i = src.indexOf('struct Wave {'), j = src.indexOf('\n}\n', src.indexOf('fn water_waves('));
   let w = src.slice(i, j + 3); if (plain) { const a = w.indexOf('    if (frame() < gl_rg'), b = w.indexOf('    let ws = d.x'); if (a < 0 || b < a) throw new Error('the rings are not where they were'); w = w.slice(0, a) + w.slice(b); }
   const fn = (n) => { const a = src.indexOf('fn ' + n + '('), e = src.indexOf('\n', a); return a < 0 ? '' : src.slice(a, src[e - 1] === '}' ? e + 1 : src.indexOf('\n}\n', a) + 3); };
-  return 'global gl_light: i64 = 0; global gl_wat: u8[288]; global gl_rv: i64 = 0; global gl_rg: i64 = 0; global gl_rain: f32 = 0.0; global gl_bw: f32 = 0.0; global gl_bs: f32 = 0.0; global gl_bc: f32 = 1.0; global gl_bb: f32 = 0.0;\n'
+  return 'global gl_light: i64 = 0; global gl_wat: u8[280]; global gl_rv: i64 = 0; global gl_rg: i64 = 0; global gl_rain: f32 = 0.0; global gl_bw: f32 = 0.0; global gl_bs: f32 = 0.0; global gl_bc: f32 = 1.0; global gl_bb: f32 = 0.0;\n'
     + fn('gl_noise') + fn('gl_spot') + w;
 }
 
