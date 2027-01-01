@@ -1,5 +1,20 @@
 #!/usr/bin/env node
 // cairnlight_cords_test.cjs <REPO> <module.js> [--quick]
+// THE LONG LAND, package ll-cords: cords, pulls, plates, the lift and the dusk eye (console/carts/cairnlight/long_cords.ember). Driver, host and books are those of cairnlight_stores_test.cjs and cairnlight_belts_test.cjs. Sections:
+//   words     names, recipes, what each leaves; the islands have none of it; one line of help
+//   net       48 parts and no more, 12 cells a tick, lamps, cut and mended, a pull at each end, nothing in work at rest
+//   plates    you, a creature, a heap, a bundle, a load, a good of the belts; a block is no weight; the door between two plates shuts on nobody
+//   hears     belts, spouts and who rides on them, points, stops, kegs, bells, a sluice plug
+//   dusk      the dusk eye by day, by night, and when one was away at nightfall
+//   into      ground, floor and wall; the line that is drawn with the button held
+//   lift      you, a heap, a bundle, a good, a load, a creature up and down; no room over a head, somebody under it, on its edge, its cord cut; it does not pull itself for ever
+//   riding    a battery that dies at every moment of a ride
+//   border    a net, a lift with a bundle and a line of belts over the border of two region files: a battery that dies at every moment at which something has reached the store, also while writes fail
+//   asleep    a net of which the far end is not made yet
+//   programs  the game of the day before shows such a world and does not play it
+//   random    nets built, pulled, dug, blown up, ridden, left and come back to, killed at all moments, writes that fail: after each round every net is as its pulls say, every lift is there, every item is there once
+//   units     twelve nets at rest and busy
+// Each has controls: a game with one wrong line must fail. ASCII only. Prints "cairnlight_cords_test: PASS".
 'use strict';
 const path = require('path');
 const fs = require('fs');
