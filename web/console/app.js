@@ -557,14 +557,12 @@
     if (other) { lsDropGame(id); return []; }
     return use;
   }
-  // the line of each slot of the running game: what the store may hold for it, as far as this page knows (blob_leave.js); null: not known (not read, damaged), then there is no entry
+  // The line of each slot of the running game: what the store may hold for it, as far as this page knows (blob_leave.js). null: not known (not read, not whole, damaged); then a save may
+  // not go over what is there, and it gets no entry either.
   let blobLine = blobSlotsOf(null);
   const blobSums = new WeakMap();   // the checksum of a save's bytes, worked out once for the record and the entry
   function blobSum(bytes) { let c = blobSums.get(bytes); if (c === undefined) { c = crc32(bytes); blobSums.set(bytes, c); } return c; }
   function blobBegun(r) { return BL && !r.failed && !r.damaged ? BL.lineAdd([], r.best) : null; }   // r: blobReadSlot's result
-  // may this save of the running game go to the store now? The same rules as the store's own (blobStoreNow, blobPut, blobStore): the store was read, is not "late" or "offered",
-  // the slot is not unread and not damaged
-  function lsMay(id, slot) { return !!BL && !worldsHold && storeState === 'ok' && id === blobId && !blobUnread[slot] && !!blobLine[slot]; }
   // a write that has been taken from the core and not been answered yet: { id, counter, crc, bytes, line, regions } for each slot; line null: it gets no entry
   const blobFlight = blobSlotsOf(0).map(function () { return []; });
   // The page is being left: the newest of what waits goes to localStorage, for every slot and game. It is picked now and written a few turns of the promise queue later, still in this
@@ -849,7 +847,7 @@
       blobBusy++;
       if (blobPace) blobPace.started(s, now);
       const kept = counter + blobLift[s], sum = blobSum(bytes);
-      const flight = { id: id, counter: kept, crc: sum, bytes: bytes, line: lsMay(id, s) ? blobLine[s].slice() : null, regions: regionDriver };
+      const flight = { id: id, counter: kept, crc: sum, bytes: bytes, line: blobLine[s] ? blobLine[s].slice() : null, regions: regionDriver };
       blobFlight[s].push(flight);
       if (flight.line) BL.lineAdd(blobLine[s], flight);
       const fin = function (ok) {

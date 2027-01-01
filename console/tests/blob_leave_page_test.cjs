@@ -242,7 +242,7 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     check(ls.m.size === 0, '4: nor while the player has not decided (offer)');
     // control: a page whose gate is open puts a save into localStorage while the slot was never read
     const wu = makeIdb(); wu.hold = (k) => k === 'get'; const lsu = makeLs();
-    const u = page(wu, lsu, [["line: lsMay(id, s) ? blobLine[s].slice() : null,", "line: [[0, 0]],"], ["if (flight.line) BL.lineAdd(blobLine[s], flight);", ""], ["if (storeState !== 'ok') {", "if (false) {"]]);
+    const u = page(wu, lsu, [["line: blobLine[s] ? blobLine[s].slice() : null,", "line: [[0, 0]],"], ["if (flight.line) BL.lineAdd(blobLine[s], flight);", ""], ["if (storeState !== 'ok') {", "if (false) {"]]);
     u.blobBind('c', 'blob_save'); await until(() => !u.state().wait); u.save(0, [1]); u.blobLeave(); await turns();
     control(lsu.m.size > 0, '4: with the gate open an unread slot gets an entry');
     const wv = makeIdb(); wv.hold = (k) => k === 'get'; const lsv = makeLs();
@@ -341,6 +341,20 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     {
       const [w, ls] = await left(); w.data.set(KEY + '0b', rec(3, [99])); const c = await start(w, ls, [['if (other) { lsDropGame(id); return []; }', '']]);
       control(c.slots[1].bytes.join() === '7', '7: without the rule for the whole game the other slot comes from the old tab\'s moment');
+    }
+    {
+      // the entry was taken and written; the next last moment follows it
+      const [w, ls] = await left(); const p = await start(w, ls); await idle(p); check(stored(w, 0).bytes[0] === 4, '7: the entry that was taken is in the store');
+      drops(w); p.save(0, [5]); p.blobLeave(); await turns(); w.hold = () => false; const q = await start(w, ls);
+      check(q.slots[0].bytes.join() === '5', '7: the save of the last moment that follows a taken entry is taken, too');
+    }
+    {
+      // another tab saves after this page has read the store and before the entry is written: nothing goes over that save
+      const between = async (change) => { const [w, ls] = await left(), p = page(w, ls, change), give = p.M._ec_blob_provide; p.M._ec_blob_provide = (s, ...x) => { give(s, ...x); if (s === NSLOTS - 1) w.data.set(KEY + '0b', rec(3, [99])); }; p.blobBind('c', 'blob_save'); await until(() => !p.state().wait); await idle(p); return [w, ls]; };
+      const [w, ls] = await between();
+      check(stored(w, 0).bytes[0] === 99 && entryOf(ls, 0) === null, '7: another tab saves between the look at the store and the write of the entry: its save stays');
+      const [w2] = await between([["if (BL.decide(e, r.best) !== 'use') { lsDrop(id, slot, e.counter); return true; }", '']]);
+      control(stored(w2, 0).bytes[0] === 4, '7: without the second look the entry is written over it');
     }
     {
       // the store was emptied (the site was cleared while the tab was open)
