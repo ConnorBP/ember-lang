@@ -324,6 +324,7 @@ enum BcFault : int {
     BF_DeadLiveOut = 8,        // a register that another block reads counts as dead
     BF_GlobalPastStore = 9,    // a call fetches an argument from the globals after they were written
     BF_LoopLimit = 10,         // the fused end of a loop counts one further
+    BF_Canonical = 100,        // (no fault: every function runs on its canonical handlers; what the others are compared with)
 };
 #if defined(__EMSCRIPTEN__)
 constexpr int bc_fault() { return BF_None; }
@@ -426,36 +427,53 @@ inline bool thin_defs(const ThinInstr& in, const ThinFunction& thf, bool gc, F&&
     }
 }
 
-// Calls f(register, as_pair) for every register the canonical handler of `in` may read. `type_of(register)` is the type it has there.
+// Calls f(register, as_pair, kind it is read as) for every register the canonical handler of `in` may read. `type_of(register)` is the type it has
+// there.
 template <class T, class F>
 inline void thin_uses(const ThinInstr& in, T&& type_of, F&& f) {
-    auto one = [&](VReg v, bool pair) { if (v != 0) f(v, pair); };
-    auto value = [&](VReg v) { const Type* t = in.meta.type ? in.meta.type : type_of(v); one(v, is_pair_bc(t)); };
+    auto one = [&](VReg v, bool pair = false, uint8_t as = VK_INT) { if (v != 0) f(v, pair, as); };
+    auto value = [&](VReg v, const Type* t) { one(v, is_pair_bc(t), is_float_bc(t) ? VK_FLT : VK_INT); };
+    const Type* ty = in.meta.type;
     switch (in.op) {
     case ThinOp::CopyBytes:   // (src1 is a mark, not a register)
-        one(in.dst, false);
+        one(in.dst);
         return;
     case ThinOp::CallNative: case ThinOp::CallScript: case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
-        if (in.op == ThinOp::CallIndirect) one(in.src1, false);
+        if (in.op == ThinOp::CallIndirect) one(in.src1);
         for (size_t i = 0; i < in.args.size(); ++i) {
             const Type* t = i < in.arg_types.size() ? in.arg_types[i] : nullptr;
-            one(in.args[i], is_pair_bc(t));
+            value(in.args[i], t);
             if (in.args[i] != 0 && is_pair_bc(t)) ++i;   // (the length is the next entry)
         }
         return;
     case ThinOp::Move: case ThinOp::StoreFrame: case ThinOp::StoreAddr: case ThinOp::StoreGlobal:
     case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
-        if (in.src1 != 0) value(in.src1);
-        one(in.src2, false);
+        if (in.src1 != 0) value(in.src1, ty ? ty : type_of(in.src1));
+        one(in.src2);
         return;
     case ThinOp::IndexAddr:
         if (in.src1 != 0) one(in.src1, is_pair_bc(type_of(in.src1)));
-        one(in.src2, false);
+        one(in.src2);
         return;
+    case ThinOp::FAdd: case ThinOp::FSub: case ThinOp::FMul: case ThinOp::FDiv: case ThinOp::FMod:
+        one(in.src1, false, VK_FLT);
+        one(in.src2, false, VK_FLT);
+        return;
+    case ThinOp::Cmp: {
+        const uint8_t as = in.meta.is_f32 != 0 || is_float_bc(ty) ? VK_FLT : VK_INT;
+        one(in.src1, false, as);
+        one(in.src2, false, as);
+        return;
+    }
+    case ThinOp::Cast: {
+        const Type* from = in.src1 != 0 ? type_of(in.src1) : nullptr;
+        one(in.src1, false, is_float_bc(from) && ty && !from->same(*ty) ? VK_FLT : VK_INT);
+        return;
+    }
     default:
-        one(in.src1, false);
-        one(in.src2, false);
-        for (VReg a : in.args) one(a, false);
+        one(in.src1);
+        one(in.src2);
+        for (VReg a : in.args) one(a);
         return;
     }
 }
@@ -497,6 +515,7 @@ struct Decoder {
     std::vector<uint8_t> kind, norm, f32;     // per register
     std::vector<const Type*> type;
     std::vector<uint8_t> type_clash;
+    std::vector<VReg> read_as_other;          // registers that some operation reads as the other kind: it traps, or reads the bits if they lie in a home
     std::vector<int32_t> loc;
     uint32_t n_regs;                          // with the scratch registers
     std::unordered_map<int64_t, int32_t> const_ix;
@@ -667,9 +686,9 @@ struct Decoder {
         for (const ThinInstr& in : thf.blocks[b].instrs) if (in.op == ThinOp::TryCatch) f(uint32_t(in.meta.slot));
     }
     template <class F> void term_uses(const ThinBlock& b, F&& f) const {
-        if (b.term.kind == TermKind::Branch && b.term.cond != 0) f(b.term.cond, false);
+        if (b.term.kind == TermKind::Branch && b.term.cond != 0) f(b.term.cond, false, VK_INT);
         if (b.term.kind == TermKind::Return && !thf.frame.returns_struct_by_ptr && b.term.ret != 0 && thf.ret_type && !thf.ret_type->is_void())
-            f(b.term.ret, is_pair_bc(thf.ret_type));
+            f(b.term.ret, is_pair_bc(thf.ret_type), is_float_bc(thf.ret_type) ? VK_FLT : VK_INT);
     }
 
     // Is every read of a register after a write of it, on every path, and does every register hold one kind of value?
@@ -683,8 +702,9 @@ struct Decoder {
             if (v >= nv || (kind[v] != VK_INT && kind[v] != VK_FLT)) { ok = no("a read of a register that holds nothing readable"); return; }
             if (seen[v] != stamp && cross_ix[v] == 0) { cross.push_back(v); cross_ix[v] = uint32_t(cross.size()); }
         };
-        auto use_pair = [&](VReg v, bool pair, uint32_t stamp) {
+        auto use_pair = [&](VReg v, bool pair, uint8_t as, uint32_t stamp) {
             use(v, stamp);
+            if (ok && kind[v] != as) read_as_other.push_back(v);
             if (pair) { if (ok) use(v + 1, stamp); if (ok && (kind[v] != VK_INT || kind[v + 1] != VK_INT)) ok = no("a pair that is not two words"); }
         };
         for (size_t b = 0; b < nb && ok; ++b) {
@@ -694,11 +714,11 @@ struct Decoder {
                 const bool asks = in.op == ThinOp::Cast || in.op == ThinOp::CallIndirect || in.op == ThinOp::IndexAddr ||
                                   (!in.meta.type && (in.op == ThinOp::StoreFrame || in.op == ThinOp::StoreAddr || in.op == ThinOp::StoreGlobal));
                 if (asks && in.src1 != 0 && in.src1 < nv && type_clash[in.src1]) ok = no("a type that depends on the path");
-                thin_uses(in, type_of, [&](VReg v, bool pair) { use_pair(v, pair, stamp); });
+                thin_uses(in, type_of, [&](VReg v, bool pair, uint8_t as) { use_pair(v, pair, as, stamp); });
                 if (!ok) return false;
                 thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t, const Type*) { seen[v] = stamp; });
             }
-            term_uses(thf.blocks[b], [&](VReg v, bool pair) { use_pair(v, pair, stamp); });
+            term_uses(thf.blocks[b], [&](VReg v, bool pair, uint8_t as) { use_pair(v, pair, as, stamp); });
             bool in_range = true;
             successors(b, [&](uint32_t s) { in_range &= s < nb || (thf.blocks[b].term.kind == TermKind::None && s == nb); });
             catch_blocks(b, [&](uint32_t s) { in_range &= s < nb; });
@@ -734,7 +754,7 @@ struct Decoder {
         }
         for (size_t b = 0; b < nb && ok; ++b) {
             const uint32_t stamp = uint32_t(nb + b + 1);
-            auto check = [&](VReg v, bool pair) {
+            auto check = [&](VReg v, bool pair, uint8_t) {
                 for (VReg r = v; r <= v + (pair ? 1 : 0); ++r)
                     if (seen[r] != stamp && !((in_set[b * words + (cross_ix[r] - 1) / 64] >> ((cross_ix[r] - 1) % 64)) & 1)) ok = no("a read that a path reaches before any write");
             };
@@ -747,6 +767,46 @@ struct Decoder {
         return ok;
     }
 
+    // Two registers may have the same home (the lowering gives those of two statements one place). That is no matter as long as each is read only
+    // while it was the last to be written there, in the same block; if not, the home is a place.
+    void shared_homes() {
+        constexpr VReg kSeveral = ~VReg(0);
+        std::vector<VReg> of(size_t(fs) + 1, 0);       // by -offset: whose home this byte is
+        std::vector<int32_t> home(nv, 0);
+        bool any = false;
+        std::sort(read_as_other.begin(), read_as_other.end());
+        read_as_other.erase(std::unique(read_as_other.begin(), read_as_other.end()), read_as_other.end());
+        for (const ThinBlock& b : thf.blocks)
+            for (const ThinInstr& in : b.instrs)
+                thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t h, const Type*) {
+                    if (h == 0 || v >= nv || is_place(h, 8)) return;
+                    if (std::binary_search(read_as_other.begin(), read_as_other.end(), v)) { whole(h); return; }
+                    home[v] = h;
+                    for (int32_t o = h; o < h + 8; ++o) { VReg& w = of[size_t(-o)]; if (w != 0 && w != v) { w = kSeveral; any = true; } else w = v; }
+                });
+        if (!any) return;
+        struct Last { uint32_t block = 0; VReg v = 0; };
+        std::vector<Last> last(size_t(fs) + 1);
+        auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
+        for (size_t b = 0; b < thf.blocks.size(); ++b) {
+            auto read = [&](VReg v, bool pair, uint8_t) {
+                for (VReg r = v; r <= v + (pair ? 1 : 0); ++r) {
+                    const int32_t h = home[r];
+                    if (h == 0 || is_place(h, 8)) continue;
+                    bool several = false, mine = true;
+                    for (int32_t o = h; o < h + 8; ++o) { several |= of[size_t(-o)] == kSeveral; const Last& l = last[size_t(-o)]; mine &= l.block == b + 1 && l.v == r; }
+                    if (several && !mine) whole(h);
+                }
+            };
+            for (const ThinInstr& in : thf.blocks[b].instrs) {
+                thin_uses(in, type_of, read);
+                thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t h, const Type*) {
+                    if (h != 0 && h >= -fs && h + 8 <= 0) for (int32_t o = h; o < h + 8; ++o) last[size_t(-o)] = Last{uint32_t(b + 1), v};
+                });
+            }
+            term_uses(thf.blocks[b], read);
+        }
+    }
     // Where every register lives. An operation that stays with its canonical handler writes its result where that handler does.
     bool place(const std::vector<uint8_t>& fast) {
         std::vector<uint8_t> state(nv, 0);   // 1: some write leaves it in the table, 2: some write needs the home
@@ -777,7 +837,7 @@ struct Decoder {
         if (!ok) return false;
         // a pair is read as two neighbours, in the table or in the frame
         auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
-        auto check = [&](VReg v, bool pair) { if (pair && loc[v + 1] != loc[v] + 8) ok = no("a pair in two places"); };
+        auto check = [&](VReg v, bool pair, uint8_t) { if (pair && loc[v + 1] != loc[v] + 8) ok = no("a pair in two places"); };
         for (const ThinBlock& b : thf.blocks) {
             for (const ThinInstr& in : b.instrs) thin_uses(in, type_of, check);
             term_uses(b, check);
@@ -1270,7 +1330,7 @@ struct Decoder {
     // The registers a canonical handler reads (they must lie where the tables say).
     template <class F> void each_fixed_read(const MOp& m, F&& f) {
         auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
-        auto use = [&](VReg v, bool pair) { f(loc[v]); if (pair) f(loc[v + 1]); };
+        auto use = [&](VReg v, bool pair, uint8_t) { f(loc[v]); if (pair) f(loc[v + 1]); };
         if (m.op == OP_FALLBACK) thin_uses(thin_of(m), type_of, use);
         else if (m.op == OP_TERM_FALLBACK) term_uses(thf.blocks[size_t(m.a)], use);
     }
@@ -1717,6 +1777,7 @@ struct Decoder {
         if (total > size_t(1) << 24) return no("too many operations");
         find_places();
         if (!facts()) return false;
+        shared_homes();
         std::vector<uint8_t> fast(total, 0);
         size_t n = 0;
         for (const ThinBlock& b : thf.blocks)
@@ -1826,7 +1887,7 @@ inline void decode_canonical(const ThinFunction& thf, uint32_t nv, BcFunction& b
 inline BcFunction predecode_function(const ThinFunction& thf, uint32_t nv, bool use_gc_env) {
     BcFunction bc;
     const char* why = "no blocks or no registers";
-    if (!thf.blocks.empty() && nv > 1) {
+    if (!thf.blocks.empty() && nv > 1 && bc_fault() != BF_Canonical) {
         Decoder d(thf, nv, use_gc_env, bc);
         if (d.run()) return bc;
         why = d.why;
