@@ -1,0 +1,861 @@
+// MOTHLIGHT - a small top-down game for Ember Window (the browser host), 60 seconds long.
+//
+// You are a lamp. Moths come out of the dark and want your light: shoot them before they reach you.
+//   WASD or the arrow keys  move          mouse  aim          left button or Space  fire
+//   mouse wheel or 1 2 3  change the light you shoot with:
+//     SPARK    fast single bolts, the all-rounder
+//     PETALS   a short fan of seven, a monster up close, kicks you back
+//     LANCE    one slow beam that goes through everything in a line, the answer to beetles
+// Kills close together build a chain: the score of each kill is multiplied by the chain. Three lives; touching a moth costs one.
+// The run ends after 60 seconds or when the lamp is out, and the score is result slot 0 (kills, best chain and the like follow).
+//
+// How it is written (this is a sample for Ember Window, so read it that way):
+//   - the rules (@on_step) are whole numbers only; positions are eighths of a view unit, the mouse's own measure;
+//   - everything that moves keeps its place of the step before, so that @on_draw can show it between the steps with alpha();
+//   - @on_draw only reads: crosshair, flashes, sparks and the shake are worked out from the state, nothing is stored there;
+//   - lists are bounded (T[..N]) and arrays, never growable, so that drawing is allowed to read them.
+// The picture "arena.png" is the floor; without it the floor is a flat colour and the game plays the same.
+
+const E: i64 = 8;                       // eighths in a view unit
+const VIEW_W: i64 = 480;
+const VIEW_H: i64 = 270;
+const HALF_W: i64 = 240 * 8;            // the view's half size in eighths
+const HALF_H: i64 = 135 * 8;
+const FLOOR_X: i64 = 232 * 8;           // where the lamp may go
+const FLOOR_Y0: i64 = -100 * 8;
+const FLOOR_Y1: i64 = 124 * 8;
+const MAX_ENEMIES: i64 = 100;
+const MAX_BULLETS: i64 = 72;
+const MAX_FX: i64 = 40;
+const GAME_STEPS: i64 = 3600;           // 60 seconds
+const END_STEPS: i64 = 110;             // the lamp's last moments, before the run is over
+const START_LIVES: i64 = 3;
+const CELL: i64 = 64 * 8;               // collision grid: 64 units a cell, 8 x 5
+const GRID_W: i64 = 8;
+const GRID_H: i64 = 5;
+
+const W_SPARK: i64 = 0;
+const W_PETAL: i64 = 1;
+const W_LANCE: i64 = 2;
+
+const SPR_LAMP: i64 = 1;
+const SPR_MOTH_A: i64 = 2;
+const SPR_MOTH_B: i64 = 3;
+const SPR_BEETLE: i64 = 4;
+const IMG_FLOOR: i64 = 10;
+
+struct Bullet {
+    x: i64 = 0; y: i64 = 0; px: i64 = 0; py: i64 = 0; vx: i64 = 0; vy: i64 = 0;
+    life: i64 = 0; kind: i64 = 0; dmg: i64 = 1; id: i64 = 0; struck: i64 = 0;
+}
+// an enemy's vx, vy are 64ths of an eighth a step: a beetle walks two eighths a step, less each way when slanted
+struct Enemy {
+    x: i64 = 0; y: i64 = 0; px: i64 = 0; py: i64 = 0; vx: i64 = 0; vy: i64 = 0;
+    hp: i64 = 1; kind: i64 = 0; hurt: i64 = 0; age: i64 = 0; hit: i64 = 0; seed: i64 = 0; stun: i64 = 0;
+}
+// a flash that lives a few steps: kind 0 pop (a kill), 1 spark (a hit), 2 muzzle, 3 the lamp is hit, 4 a score that floats up
+struct Fx { kind: i64 = 0; x: i64 = 0; y: i64 = 0; age: i64 = 0; a: i64 = 0; b: i64 = 0; }
+
+global bullets: Bullet[..72];
+global enemies: Enemy[..100];
+global fxs: Fx[..40];
+global grid_head: i64[40];
+global grid_next: i64[100];
+
+// the lamp
+global pl_x: i64 = 0;
+global pl_y: i64 = 0;
+global pl_px: i64 = 0;
+global pl_py: i64 = 0;
+global pl_vx: i64 = 0;
+global pl_vy: i64 = 0;
+global pl_lives: i64 = 3;
+global pl_inv: i64 = 0;                 // steps of safety after a hit
+global pl_weapon: i64 = 0;
+global pl_cool: i64 = 0;
+global pl_cool_max: i64 = 1;
+global pl_kick: i64 = 0;                // how far the last shot pushed the lamp's picture back (eighths, fades)
+global aim_x: i64 = 0;                  // the mouse, as the last step saw it
+global aim_y: i64 = 0;
+global aim_ux: i64 = 0;                 // unit vector to the mouse, times 1024
+global aim_uy: i64 = -1024;
+global used_mouse: bool = false;
+
+// the run
+global score: i64 = 0;
+global kills: i64 = 0;
+global chain: i64 = 0;
+global chain_t: i64 = 0;                // steps left to keep the chain going
+global best_chain: i64 = 0;
+global over: i64 = 0;                   // 0 playing, 1 time is up, 2 the lamp is out
+global over_t: i64 = 0;
+global shake: i64 = 0;
+global serial: i64 = 0;
+global spawn_t: i64 = 0;
+global shots: i64 = 0;                  // bolts, petals and beams fired
+global hits: i64 = 0;                   // those of them that struck something
+global hint_t: i64 = 0;                 // steps since the first move of the player, 0 until then
+global pops: i64 = 0;
+
+// the picture of a nudge of directions, 16 of them, times 256: cos then sin
+global DIR_C: i64[16] = [256, 237, 181, 98, 0, -98, -181, -237, -256, -237, -181, -98, 0, 98, 181, 237];
+global DIR_S: i64[16] = [0, 98, 181, 237, 256, 237, 181, 98, 0, -98, -181, -237, -256, -237, -181, -98];
+// the fan of the petals, 7 pellets from -21 to +21 degrees, times 1024
+global FAN_C: i64[7] = [955, 985, 1016, 1024, 1016, 985, 955];
+global FAN_S: i64[7] = [367, 247, 124, 0, -124, -247, -367];
+
+// ---- small helpers -----------------------------------------------------------------------------------------------------
+
+fn isqrt(n: i64) -> i64 {
+    if (n <= 0) { return 0; }
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while (y < x) {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+// a cheap length: within 7 per cent, plenty for steering
+fn len8(dx: i64, dy: i64) -> i64 {
+    let ax: i64 = abs_i64(dx);
+    let ay: i64 = abs_i64(dy);
+    return max_i64(ax, ay) + min_i64(ax, ay) * 3 / 8;
+}
+
+fn lerp8(p: i64, c: i64, a: i64) -> i64 { return p + (c - p) * a / 255; }
+
+fn cell_of(x: i64, y: i64) -> i64 {
+    let cx: i64 = clamp_i64((x + HALF_W) / CELL, 0, GRID_W - 1);
+    let cy: i64 = clamp_i64((y + HALF_H) / CELL, 0, GRID_H - 1);
+    return cy * GRID_W + cx;
+}
+
+// the direction from the lamp to the mouse, times 1024; the old one stays while the mouse is on the lamp
+fn aim_update() {
+    let dx: i64 = aim_x - pl_x;
+    let dy: i64 = aim_y - pl_y;
+    let l: i64 = isqrt(dx * dx + dy * dy);
+    if (l > 48) {
+        aim_ux = dx * 1024 / l;
+        aim_uy = dy * 1024 / l;
+    }
+}
+
+// ---- effects and sounds (sounds are for the step; they never come back into the rules) ----------------------------------
+
+fn add_fx(kind: i64, x: i64, y: i64, a: i64, b: i64) {
+    if (len(fxs) >= MAX_FX) { remove_swap(fxs, 0); }
+    push(fxs, Fx { kind: kind, x: x, y: y, age: 0, a: a, b: b });
+}
+
+fn snd_spark() { voice(1, 6); tone(1500 + rnd(300), 520, 45); }
+fn snd_petal() { voice(4, 11); tone(1100, 160, 120); voice(0, 9); tone(170, 70, 100); }
+fn snd_lance() { voice(3, 9); tone(2600, 110, 260); voice(2, 10); tone(90, 40, 220); }
+fn snd_pop(kind: i64) {
+    if (kind == 0) { voice(2, 8); tone(420 + rnd(140), 980, 55); }
+    else { voice(4, 12); tone(420, 80, 170); voice(0, 10); tone(140, 55, 160); }
+}
+fn snd_hit_enemy() { voice(0, 5); beep(900 + rnd(200), 14); }
+fn snd_switch() { voice(1, 7); beep(660, 28); beep(990, 40); }
+fn snd_hurt() { voice(3, 13); tone(380, 50, 380); voice(4, 12); tone(300, 80, 280); }
+fn snd_chain(c: i64) { voice(2, 9); tone(500 + min_i64(c, 12) * 60, 760 + min_i64(c, 12) * 80, 60); }
+fn snd_tick() { voice(1, 7); beep(1320, 50); }
+fn snd_end(good: bool) {
+    voice(2, 12);
+    if (good) { tone(440, 880, 160); tone(660, 1320, 240); } else { tone(300, 70, 700); }
+}
+
+// ---- starting --------------------------------------------------------------------------------------------------------------
+
+@entry
+fn setup() {
+    view(VIEW_W, VIEW_H, VIEW_FIT);
+    // a night garden: sixteen colours of its own
+    palette_set(0, 0x10161cff); palette_set(1, 0x2a3a4aff); palette_set(2, 0xffc857ff); palette_set(3, 0xfff3c4ff);
+    palette_set(4, 0xff8a3dff); palette_set(5, 0xd7263dff); palette_set(6, 0x7a2e8eff); palette_set(7, 0xc56bffff);
+    palette_set(8, 0x3ee6c6ff); palette_set(9, 0x17766bff); palette_set(10, 0x9ad0ffff); palette_set(11, 0xffffffff);
+    palette_set(12, 0x5a6b7bff); palette_set(13, 0xff7aa8ff); palette_set(14, 0x4a2f1aff); palette_set(15, 0x0b0e12ff);
+    // the lamp: a glowing orb in a brass ring
+    sprite("....0000....\n..00222200..\n.0223333220.\n.0233bb3320.\n0233bbbb3320\n0233bbbb3320\n0233bbbb3320\n0233bbbb3320\n.0233bb3320.\n.0223333220.\n..00222200..\n....0000....", SPR_LAMP);
+    // a moth, wings up and wings down
+    sprite("77........77\n7d7......7d7\n7dd778877dd7\n7ddd7667ddd7\n77dd7667dd77\n.7776..6777.\n..776..677..\n...66..66...", SPR_MOTH_A);
+    sprite("............\n..7......7..\n7d77....77d7\n7ddd7667ddd7\n7ddd7667ddd7\n7ddd7667ddd7\n.7776..6777.\n..776..677..", SPR_MOTH_B);
+    // a beetle
+    sprite("....00000000....\n..009999999900..\n0099998888999900\n0999889999889990\n0999899999989990\n0999999999999990\n0999999999999990\n0999999999999990\n.00999999999900.\n..c0c0c00c0c0c..", SPR_BEETLE);
+    image("arena.png", IMG_FLOOR);
+    music(r"""tune mothlight tps 7 key D mode minor lead triangle 6 bass saw 8 pad triangle
+reverb 6 6 5
+lead   0...2...4.5...2.|7...5...4...2...|0...2...4.5...7.|9...7...5...4.2.
+bass   r...r...o...r...|t...t...f...t...|r...r...o...r...|f...f...t...f...
+pad    c...............|c...............|c...............|c...............
+drums  1...4...2...4...|1...4...2...4.2.|1...4...2...4...|1.1.4...2...4.2.
+chords 0504""");
+    pl_lives = START_LIVES;
+}
+
+// ---- the rules ---------------------------------------------------------------------------------------------------------------
+
+fn spawn_enemy(kind: i64) {
+    if (len(enemies) >= MAX_ENEMIES) { return; }
+    let side: i64 = rnd(4);
+    let mut x: i64 = 0;
+    let mut y: i64 = 0;
+    if (side == 0) { x = -FLOOR_X; y = FLOOR_Y0 + rnd(FLOOR_Y1 - FLOOR_Y0); }
+    else if (side == 1) { x = FLOOR_X; y = FLOOR_Y0 + rnd(FLOOR_Y1 - FLOOR_Y0); }
+    else if (side == 2) { y = FLOOR_Y0; x = -FLOOR_X + rnd(FLOOR_X * 2); }
+    else { y = FLOOR_Y1; x = -FLOOR_X + rnd(FLOOR_X * 2); }
+    // not on top of the lamp
+    if (len8(x - pl_x, y - pl_y) < 90 * E) { return; }
+    let hp: i64 = kind == 0 ? 1 : 5;
+    push(enemies, Enemy { x: x, y: y, px: x, py: y, hp: hp, kind: kind, seed: rnd(1000) });
+}
+
+fn spawn_logic(t: i64) {
+    if (t < 70) { return; }
+    // a swarm four times in the run (before the clock of the others, which is seldom at zero in just this step)
+    if (t % 900 == 600) {
+        for (let mut k: i64 = 0; k < 10; k += 1) { spawn_enemy(0); }
+    }
+    spawn_t -= 1;
+    if (spawn_t > 0) { return; }
+    // quicker and quicker, and from the middle of the run on there are beetles
+    let gap: i64 = max_i64(16, 64 - t / 70);
+    spawn_t = gap;
+    let n: i64 = 1 + t / 1800;
+    for (let mut k: i64 = 0; k < n; k += 1) {
+        let beetle: bool = t > 700 && rnd(100) < 8 + t / 100;
+        spawn_enemy(beetle ? 1 : 0);
+    }
+}
+
+fn fire() {
+    let ux: i64 = aim_ux;
+    let uy: i64 = aim_uy;
+    let mx: i64 = pl_x + ux * 14 * E / 1024;
+    let my: i64 = pl_y + uy * 14 * E / 1024;
+    let before: i64 = serial;
+    if (pl_weapon == W_SPARK) {
+        if (len(bullets) < MAX_BULLETS) {
+            let side: i64 = (rnd(7) - 3) * 3;
+            serial += 1;
+            push(bullets, Bullet { x: mx, y: my, px: mx, py: my, vx: (ux * 52 - uy * side) / 1024, vy: (uy * 52 + ux * side) / 1024, life: 46, kind: W_SPARK, dmg: 1, id: serial });
+        }
+        pl_cool = 7;
+        pl_kick = 10;
+        snd_spark();
+        add_fx(2, mx, my, 0, 0);
+    } else if (pl_weapon == W_PETAL) {
+        for (let mut k: i64 = 0; k < 7; k += 1) {
+            if (len(bullets) >= MAX_BULLETS) { break; }
+            let dx: i64 = (ux * FAN_C[k] - uy * FAN_S[k]) / 1024;
+            let dy: i64 = (uy * FAN_C[k] + ux * FAN_S[k]) / 1024;
+            let sp: i64 = 40 + rnd(14);
+            serial += 1;
+            push(bullets, Bullet { x: mx, y: my, px: mx, py: my, vx: dx * sp / 1024, vy: dy * sp / 1024, life: 19 + rnd(5), kind: W_PETAL, dmg: 1, id: serial });
+        }
+        pl_cool = 34;
+        pl_kick = 40;
+        pl_vx -= ux * 34 / 1024;            // the shot throws the lamp back
+        pl_vy -= uy * 34 / 1024;
+        shake = max_i64(shake, 7);
+        snd_petal();
+        add_fx(2, mx, my, 1, 0);
+    } else {
+        if (len(bullets) < MAX_BULLETS) {
+            serial += 1;
+            push(bullets, Bullet { x: mx, y: my, px: mx, py: my, vx: ux * 118 / 1024, vy: uy * 118 / 1024, life: 40, kind: W_LANCE, dmg: 4, id: serial });
+        }
+        pl_cool = 52;
+        pl_kick = 70;
+        pl_vx -= ux * 20 / 1024;
+        pl_vy -= uy * 20 / 1024;
+        shake = max_i64(shake, 10);
+        snd_lance();
+        add_fx(2, mx, my, 2, 0);
+    }
+    pl_cool_max = pl_cool;
+    shots += serial - before;
+}
+
+fn kill_enemy(i: i64) {
+    let e: Enemy = enemies[i];
+    let base: i64 = e.kind == 0 ? 10 : 50;
+    chain += 1;
+    chain_t = 100;
+    best_chain = max_i64(best_chain, chain);
+    let mult: i64 = min_i64(1 + chain / 4, 8);
+    let gain: i64 = base * mult;
+    score += gain;
+    kills += 1;
+    add_fx(0, e.x, e.y, e.kind, 0);
+    add_fx(4, e.x, e.y - 10 * E, gain, 0);
+    snd_pop(e.kind);
+    if (chain % 4 == 0) { snd_chain(chain); }
+    // a beetle falls apart into moths
+    if (e.kind == 1) {
+        for (let mut k: i64 = 0; k < 3; k += 1) {
+            if (len(enemies) < MAX_ENEMIES) {
+                push(enemies, Enemy { x: e.x + (k - 1) * 40, y: e.y + (rnd(5) - 2) * 20, px: e.x, py: e.y, hp: 1, kind: 0, seed: rnd(1000), age: 20 });
+            }
+        }
+    }
+    remove_swap(enemies, i);
+}
+
+fn move_player() {
+    pl_px = pl_x;
+    pl_py = pl_y;
+    let mut ax: i64 = 0;
+    let mut ay: i64 = 0;
+    if (key(KEY_A) || key(KEY_LEFT)) { ax -= 1; }
+    if (key(KEY_D) || key(KEY_RIGHT)) { ax += 1; }
+    if (key(KEY_W) || key(KEY_UP)) { ay -= 1; }
+    if (key(KEY_S) || key(KEY_DOWN)) { ay += 1; }
+    // a push of 7; on a diagonal 5 each way, so that it is no quicker
+    let push_by: i64 = (ax != 0 && ay != 0) ? 5 : 7;
+    pl_vx = (pl_vx + ax * push_by) * 13 / 16;
+    pl_vy = (pl_vy + ay * push_by) * 13 / 16;
+    pl_x = clamp_i64(pl_x + pl_vx / 2, -FLOOR_X, FLOOR_X);
+    pl_y = clamp_i64(pl_y + pl_vy / 2, FLOOR_Y0, FLOOR_Y1);
+    if ((ax != 0 || ay != 0) && hint_t == 0) { hint_t = 1; }
+}
+
+fn update_bullets() {
+    let mut i: i64 = len(bullets) - 1;
+    while (i >= 0) {
+        bullets[i].px = bullets[i].x;
+        bullets[i].py = bullets[i].y;
+        bullets[i].x += bullets[i].vx;
+        bullets[i].y += bullets[i].vy;
+        bullets[i].life -= 1;
+        let x: i64 = bullets[i].x;
+        let y: i64 = bullets[i].y;
+        if (bullets[i].life <= 0 || x < -HALF_W || x > HALF_W || y < -HALF_H || y > HALF_H) { remove_swap(bullets, i); }
+        i -= 1;
+    }
+}
+
+fn build_grid() {
+    for (let mut c: i64 = 0; c < GRID_W * GRID_H; c += 1) { grid_head[c] = -1; }
+    for (let mut i: i64 = 0; i < len(enemies); i += 1) {
+        let c: i64 = cell_of(enemies[i].x, enemies[i].y);
+        grid_next[i] = grid_head[c];
+        grid_head[c] = i;
+    }
+}
+
+// bullets against enemies: the grid has the enemies of a cell, the bullet looks at its cell and the ones round it
+fn hit_enemies() {
+    build_grid();
+    let mut b: i64 = len(bullets) - 1;
+    while (b >= 0) {
+        let bx: i64 = bullets[b].x;
+        let by: i64 = bullets[b].y;
+        let kind: i64 = bullets[b].kind;
+        let reach: i64 = kind == W_LANCE ? 5 * E : 3 * E;
+        let cx: i64 = clamp_i64((bx + HALF_W) / CELL, 0, GRID_W - 1);
+        let cy: i64 = clamp_i64((by + HALF_H) / CELL, 0, GRID_H - 1);
+        let mut gone: bool = false;
+        for (let mut oy: i64 = -1; oy <= 1 && !gone; oy += 1) {
+            for (let mut ox: i64 = -1; ox <= 1 && !gone; ox += 1) {
+                let gx: i64 = cx + ox;
+                let gy: i64 = cy + oy;
+                if (gx < 0 || gy < 0 || gx >= GRID_W || gy >= GRID_H) { continue; }
+                let mut i: i64 = grid_head[gy * GRID_W + gx];
+                while (i >= 0 && !gone) {
+                    let r: i64 = (enemies[i].kind == 0 ? 6 * E : 11 * E) + reach;
+                    let dx: i64 = enemies[i].x - bx;
+                    let dy: i64 = enemies[i].y - by;
+                    if (enemies[i].age >= 18 && enemies[i].hp > 0 && enemies[i].hit != bullets[b].id && dx * dx + dy * dy < r * r) {
+                        enemies[i].hit = bullets[b].id;
+                        enemies[i].hp -= bullets[b].dmg;
+                        enemies[i].hurt = 6;
+                        // a shot pushes what it hits
+                        enemies[i].vx += bullets[b].vx * 32 / 3;
+                        enemies[i].vy += bullets[b].vy * 32 / 3;
+                        if (bullets[b].struck == 0) { bullets[b].struck = 1; hits += 1; }
+                        if (enemies[i].hp > 0) { add_fx(1, bx, by, kind, 0); snd_hit_enemy(); }
+                        if (kind != W_LANCE) { gone = true; }
+                    }
+                    i = grid_next[i];
+                }
+            }
+        }
+        if (gone) { remove_swap(bullets, b); }
+        b -= 1;
+    }
+    // the dead (hp <= 0), from the back so that the swap does not skip one
+    let mut k: i64 = len(enemies) - 1;
+    while (k >= 0) {
+        if (enemies[k].hp <= 0) { kill_enemy(k); }
+        k -= 1;
+    }
+}
+
+// the whole eighths of step t at v 64ths a step: over 64 steps exactly v, however slow
+fn walk(v: i64, t: i64) -> i64 { return v * (t % 64 + 1) / 64 - v * (t % 64) / 64; }
+
+fn update_enemies() {
+    let t: i64 = step();
+    for (let mut i: i64 = 0; i < len(enemies); i += 1) {
+        enemies[i].px = enemies[i].x;
+        enemies[i].py = enemies[i].y;
+        enemies[i].age += 1;
+        if (enemies[i].hurt > 0) { enemies[i].hurt -= 1; }
+        if (enemies[i].age < 18) { continue; }
+        let dx: i64 = pl_x - enemies[i].x;
+        let dy: i64 = pl_y - enemies[i].y;
+        let l: i64 = max_i64(len8(dx, dy), 1);
+        let kind: i64 = enemies[i].kind;
+        let speed: i64 = kind == 0 ? 9 + (enemies[i].seed % 5) : 4;
+        // moths wobble: a sideways push that swings with the step and is another one for every moth
+        let sw: i64 = ((t + enemies[i].seed * 7) % 40) - 20;
+        let wob: i64 = kind == 0 ? (abs_i64(sw) - 10) * 2 / 3 : 0;
+        let tx: i64 = (dx * speed - dy * wob) * 32 / l;
+        let ty: i64 = (dy * speed + dx * wob) * 32 / l;
+        enemies[i].vx = (enemies[i].vx * 3 + tx) / 4;
+        enemies[i].vy = (enemies[i].vy * 3 + ty) / 4;
+        enemies[i].x = clamp_i64(enemies[i].x + walk(enemies[i].vx, t), -HALF_W, HALF_W);
+        enemies[i].y = clamp_i64(enemies[i].y + walk(enemies[i].vy, t), -HALF_H, HALF_H);
+    }
+}
+
+fn hurt_player() {
+    pl_lives -= 1;
+    pl_inv = 110;
+    shake = 16;
+    chain = 0;
+    chain_t = 0;
+    snd_hurt();
+    add_fx(3, pl_x, pl_y, 0, 0);
+    // a ring of light throws everything near away
+    for (let mut i: i64 = 0; i < len(enemies); i += 1) {
+        let dx: i64 = enemies[i].x - pl_x;
+        let dy: i64 = enemies[i].y - pl_y;
+        let l: i64 = max_i64(len8(dx, dy), 1);
+        if (l < 70 * E) {
+            enemies[i].vx += dx * 70 * 32 / l;
+            enemies[i].vy += dy * 70 * 32 / l;
+            enemies[i].stun = 20;
+        }
+    }
+    if (pl_lives <= 0) {
+        over = 2;
+        over_t = 0;
+        snd_end(false);
+    }
+}
+
+fn touch_player() {
+    if (pl_inv > 0) { return; }
+    for (let mut i: i64 = 0; i < len(enemies); i += 1) {
+        if (enemies[i].age < 18) { continue; }
+        let r: i64 = (enemies[i].kind == 0 ? 6 * E : 11 * E) + 6 * E;
+        let dx: i64 = enemies[i].x - pl_x;
+        let dy: i64 = enemies[i].y - pl_y;
+        if (dx * dx + dy * dy < r * r) {
+            if (enemies[i].kind == 0) { add_fx(0, enemies[i].x, enemies[i].y, 0, 0); remove_swap(enemies, i); }
+            hurt_player();
+            return;
+        }
+    }
+}
+
+fn update_fx() {
+    let mut i: i64 = len(fxs) - 1;
+    while (i >= 0) {
+        fxs[i].age += 1;
+        let life: i64 = fxs[i].kind == 4 ? 44 : (fxs[i].kind == 0 ? 16 : (fxs[i].kind == 3 ? 30 : 8));
+        if (fxs[i].age > life) { remove_swap(fxs, i); }
+        i -= 1;
+    }
+}
+
+@on_step
+fn tick() {
+    let t: i64 = step();
+    // the mouse, always: the aim follows it
+    aim_x = mouse_x();
+    aim_y = mouse_y();
+    if (mouse_in()) { used_mouse = true; }
+
+    if (over == 0) {
+        move_player();
+        aim_update();
+        if (hint_t > 0) { hint_t += 1; }
+        if (pl_inv > 0) { pl_inv -= 1; }
+        if (pl_cool > 0) { pl_cool -= 1; }
+        if (pl_kick > 0) { pl_kick = pl_kick * 5 / 8; }
+        // the light in the hand
+        if (keyp(KEY_1)) { pl_weapon = W_SPARK; snd_switch(); }
+        if (keyp(KEY_2)) { pl_weapon = W_PETAL; snd_switch(); }
+        if (keyp(KEY_3)) { pl_weapon = W_LANCE; snd_switch(); }
+        let w: i64 = wheel();
+        if (w > 0) { pl_weapon = (pl_weapon + 1) % 3; snd_switch(); }
+        if (w < 0) { pl_weapon = (pl_weapon + 2) % 3; snd_switch(); }
+        if ((mouse(MOUSE_LEFT) || key(KEY_SPACE)) && pl_cool == 0) { fire(); }
+        spawn_logic(t);
+        update_bullets();
+        update_enemies();
+        hit_enemies();
+        touch_player();
+        if (chain_t > 0) { chain_t -= 1; if (chain_t == 0) { chain = 0; } }
+        if (shake > 0) { shake -= 1; }
+        // the last ten seconds tick
+        if (t > GAME_STEPS - 600 && t % 60 == 0) { snd_tick(); }
+        if (t >= GAME_STEPS && over == 0) { over = 1; over_t = 0; snd_end(true); }
+    } else {
+        // the lamp's last moments: everything drifts on, nothing new comes
+        over_t += 1;
+        update_bullets();
+        for (let mut i: i64 = 0; i < len(enemies); i += 1) { enemies[i].px = enemies[i].x; enemies[i].py = enemies[i].y; enemies[i].age += 1; }
+        pl_px = pl_x;
+        pl_py = pl_y;
+        if (shake > 0) { shake -= 1; }
+    }
+    update_fx();
+    result(0, score);
+    result(1, kills);
+    result(2, best_chain);
+    result(3, shots == 0 ? 0 : hits * 100 / shots);
+    result(4, pl_lives);
+    result(5, t);
+    if (over != 0 && over_t >= END_STEPS) { finish(over); }
+}
+
+// ---- drawing: only reads ---------------------------------------------------------------------------------------------------
+
+// a sprite of the lamp's world: x, y in eighths, one sprite pixel is 2 view units
+fn sp(id: i64, x: i64, y: i64, flags: i64) {
+    spr(id, x, y, flags);
+}
+
+fn draw_floor() {
+    cls(0x0c1218ff);
+    unit(1);
+    scale(512, 512);
+    tint(0x8a96a6ff);                   // the floor sits back, so that what moves stands out
+    for (let mut ty: i64 = -135; ty < 135; ty += 128) {
+        for (let mut tx: i64 = -240; tx < 240; tx += 128) {
+            spr(IMG_FLOOR, tx + 64, ty + 64, 0);
+        }
+    }
+    // the rim of the garden
+    color(0x22343fff);
+    pen(3);
+    rectb(-234, -106, 468, 234);
+}
+
+fn glow(x: i64, y: i64, r: i64, col: i64, a: i64) {
+    // five discs, each a little brighter inwards: a soft light with no gradient
+    for (let mut k: i64 = 5; k >= 1; k -= 1) {
+        color((col & 0xffffff00) | ((a * (6 - k)) / 5 & 255));
+        circ(x, y, r * k / 5);
+    }
+}
+
+fn draw_enemy(i: i64, a: i64) {
+    let e: Enemy = enemies[i];
+    let x: i64 = lerp8(e.px, e.x, a);
+    let y: i64 = lerp8(e.py, e.y, a);
+    if (e.age < 18) {
+        // a ring that closes in: something is coming out of the dark here
+        unit(8);
+        let r: i64 = (22 - e.age) * E;
+        pen(E);
+        color(0xc56bffb0);
+        circb(x, y, r);
+        return;
+    }
+    unit(8);
+    // the shadow
+    color(0x00000048);
+    circ(x, y + (e.kind == 0 ? 6 * E : 10 * E), e.kind == 0 ? 5 * E : 10 * E);
+    tint(e.hurt > 0 ? 0xffffffff : (e.stun > 0 ? 0xa0a0ffff : 0xffffffff));
+    scale(e.kind == 0 ? 512 : 560, e.kind == 0 ? 512 : 560);
+    let flip: i64 = e.vx < 0 ? FLIP_X : 0;
+    if (e.kind == 0) {
+        let frame: i64 = ((step() + e.seed) / 4) % 2;
+        sp(frame == 0 ? SPR_MOTH_A : SPR_MOTH_B, x, y, flip);
+    } else {
+        sp(SPR_BEETLE, x, y, flip);
+    }
+    if (e.hurt > 0) {
+        color(0xffffffc0);
+        circ(x, y, e.kind == 0 ? 6 * E : 11 * E);
+    }
+}
+
+fn draw_bullet(i: i64, a: i64) {
+    let b: Bullet = bullets[i];
+    let x: i64 = lerp8(b.px, b.x, a);
+    let y: i64 = lerp8(b.py, b.y, a);
+    unit(8);
+    if (b.kind == W_SPARK) {
+        pen(2 * E);
+        color(0xffc85780);
+        line(x - b.vx * 2, y - b.vy * 2, x, y);
+        color(0xfff3c4ff);
+        circ(x, y, 3 * E);
+        color(0xffc857ff);
+        circb(x, y, 4 * E);
+    } else if (b.kind == W_PETAL) {
+        pen(4 * E);
+        color(0xff7aa8c0);
+        line(x - b.vx * 3, y - b.vy * 3, x, y);
+        color(0xffffffff);
+        circ(x, y, 3 * E);
+    } else {
+        // the lance: a long streak, white inside
+        pen(11 * E);
+        color(0xffc85750);
+        line(x - b.vx * 6, y - b.vy * 6, x, y);
+        pen(6 * E);
+        color(0xfff3c4d8);
+        line(x - b.vx * 6, y - b.vy * 6, x, y);
+        pen(2 * E);
+        color(0xffffffff);
+        line(x - b.vx * 6, y - b.vy * 6, x, y);
+        color(0xffffffff);
+        circ(x, y, 7 * E);
+        color(0xffc857ff);
+        circb(x, y, 9 * E);
+    }
+}
+
+fn draw_fx(i: i64) {
+    let f: Fx = fxs[i];
+    unit(8);
+    if (f.kind == 0) {
+        // a kill: rays fly out, a ring grows
+        let n: i64 = f.a == 0 ? 8 : 16;
+        let reach: i64 = (f.a == 0 ? 2 : 3) * E * f.age;
+        pen(2 * E);
+        for (let mut k: i64 = 0; k < n; k += 1) {
+            let d: i64 = (k * 16 / n + f.x / 100) & 15;
+            let x0: i64 = f.x + DIR_C[d] * reach / 256 / 2;
+            let y0: i64 = f.y + DIR_S[d] * reach / 256 / 2;
+            let x1: i64 = f.x + DIR_C[d] * reach / 256;
+            let y1: i64 = f.y + DIR_S[d] * reach / 256;
+            color(f.a == 0 ? 0xc56bffff : 0x3ee6c6ff);
+            line(x0, y0, x1, y1);
+        }
+        pen(E);
+        color(0xffffffc0);
+        circb(f.x, f.y, f.age * E);
+    } else if (f.kind == 1) {
+        color(0xffffffff);
+        circ(f.x, f.y, (5 - f.age / 2) * E);
+    } else if (f.kind == 2) {
+        // the muzzle: a flash, bigger for the heavier light
+        color(0xfff3c4d0);
+        circ(f.x, f.y, (f.a * 3 + 6 - f.age) * E);
+    } else if (f.kind == 3) {
+        pen(3 * E);
+        color(0xffc857ff);
+        circb(f.x, f.y, f.age * 5 * E);
+        color(0xffffffa0);
+        circb(f.x, f.y, f.age * 3 * E);
+    } else {
+        // the score that floats up and fades
+        unit(1);
+        textsize(3);
+        color(0xfff3c4ff - ((f.age * 255 / 60) & 255));
+        cursor(f.x / E - 14, f.y / E - f.age / 2);
+        text("+");
+        cursor(f.x / E - 2, f.y / E - f.age / 2);
+        num(f.a);
+    }
+}
+
+fn draw_player(a: i64) {
+    let x: i64 = lerp8(pl_px, pl_x, a);
+    let y: i64 = lerp8(pl_py, pl_y, a);
+    unit(8);
+    if (over == 2 && over_t > 0) { return; }
+    // the light the lamp throws, and the shadow
+    glow(x, y, 56 * E, 0xffc857ff, 38);
+    color(0x00000060);
+    circ(x, y + 11 * E, 10 * E);
+    // a barrel of light towards the mouse
+    let bx: i64 = x + aim_ux * (18 * E - pl_kick) / 1024;
+    let by: i64 = y + aim_uy * (18 * E - pl_kick) / 1024;
+    pen(3 * E);
+    color(pl_weapon == W_SPARK ? 0xffc857ff : (pl_weapon == W_PETAL ? 0xff7aa8ff : 0xffffffff));
+    line(x + aim_ux * 8 * E / 1024, y + aim_uy * 8 * E / 1024, bx, by);
+    scale(512, 512);
+    let blink: bool = pl_inv > 0 && (pl_inv / 4) % 2 == 0;
+    tint(blink ? 0xffffff60 : 0xffffffff);
+    sp(SPR_LAMP, x, y, 0);
+}
+
+fn draw_hearts() {
+    unit(1);
+    for (let mut k: i64 = 0; k < START_LIVES; k += 1) {
+        let x: i64 = 200 + k * 14;
+        let y: i64 = -122;
+        if (k < pl_lives) {
+            color(0xffc857ff);
+            circ(x, y, 5);
+            color(0xfff3c4ff);
+            circ(x, y, 3);
+        } else {
+            pen(1);
+            color(0x5a6b7bff);
+            circb(x, y, 5);
+        }
+    }
+}
+
+fn draw_hud() {
+    unit(1);
+    // the top strip
+    color(0x0b0e12c0);
+    rect(-240, -135, 480, 28);
+    // the score, and the chain beside it
+    textsize(3);
+    color(0xfff3c4ff);
+    cursor(-228, -129);
+    numz(score, 5);
+    if (chain >= 2) {
+        color(0x3ee6c6ff);
+        cursor(-160, -129);
+        text("X");
+        cursor(-148, -129);
+        num(min_i64(1 + chain / 4, 8));
+        // the time the chain has left
+        rect(-228, -112, chain_t * 60 / 100, 2);
+    }
+    // the clock: the seconds, and a bar that empties under them
+    let left: i64 = max_i64(GAME_STEPS - step(), 0);
+    let secs: i64 = (left + 59) / 60;
+    let low: bool = secs <= 10;
+    textsize(3);
+    color(low ? 0xff8a3dff : 0xffffffff);
+    cursor(secs >= 10 ? -12 : -6, -129);
+    num(secs);
+    color(0x1c2832ff);
+    rect(-70, -112, 140, 4);
+    color(low ? 0xff8a3dff : 0x3ee6c6ff);
+    rect(-70, -112, 140 * left / GAME_STEPS, 4);
+    draw_hearts();
+}
+
+fn draw_weapons() {
+    if (over != 0) { return; }           // the page has its button there
+    unit(1);
+    for (let mut k: i64 = 0; k < 3; k += 1) {
+        let x: i64 = -126 + k * 86;
+        let sel: bool = pl_weapon == k;
+        color(sel ? 0x2a3a4af0 : 0x0b0e12b8);
+        rect(x, 108, 80, 22);
+        if (sel) {
+            pen(2);
+            color(0xffc857ff);
+            rectb(x, 108, 80, 22);
+            // the time until it can fire again
+            color(0xffc857ff);
+            rect(x + 2, 127, 76 - 76 * pl_cool / max_i64(pl_cool_max, 1), 2);
+        }
+        textsize(2);
+        color(sel ? 0xffc857ff : 0x7a8a9aff);
+        cursor(x + 4, 115);
+        num(k + 1);
+        textsize(3);
+        color(sel ? 0xfff3c4ff : 0x7a8a9aff);
+        cursor(x + 16, 112);
+        if (k == 0) { text("SPARK"); }
+        else if (k == 1) { text("PETAL"); }
+        else { text("LANCE"); }
+    }
+}
+
+fn draw_hint() {
+    // what to do, for the first seconds: gone when the lamp has moved and fired
+    if (over != 0) { return; }
+    let show: i64 = (hint_t == 0 || hint_t < 260) ? 1 : 0;
+    if (shots > 3 && hint_t > 120) { return; }
+    if (show == 0) { return; }
+    unit(1);
+    textsize(3);
+    color(0x0b0e12c0);
+    rect(-152, 60, 304, 40);
+    color(0xfff3c4ff);
+    cursor(-124, 66);
+    text("WASD MOVE   MOUSE AIM");
+    color(0xffc857ff);
+    cursor(-142, 84);
+    text("CLICK FIRE   WHEEL 1 2 3");
+}
+
+fn draw_end() {
+    if (over == 0) { return; }
+    let k: i64 = min_i64(over_t, 40);
+    unit(1);
+    color(0x0b0e12e0 - ((40 - k) * 5 & 255));
+    rect(-130, -70, 260, 126);
+    pen(2);
+    color(over == 1 ? 0x3ee6c6ff : 0xff8a3dff);
+    rectb(-130, -70, 260, 126);
+    textsize(4);
+    color(over == 1 ? 0x3ee6c6ff : 0xff8a3dff);
+    cursor(over == 1 ? -80 : -74, -58);
+    if (over == 1) { text("TIME UP"); } else { text("LIGHTS OUT"); }
+    textsize(3);
+    color(0xfff3c4ff);
+    cursor(-100, -28);
+    text("SCORE");
+    cursor(30, -28);
+    num(score);
+    color(0xffffffff);
+    cursor(-100, -8);
+    text("MOTHS");
+    cursor(30, -8);
+    num(kills);
+    cursor(-100, 10);
+    text("BEST CHAIN");
+    cursor(30, 10);
+    num(best_chain);
+    cursor(-100, 28);
+    text("AIM");
+    cursor(30, 28);
+    num(shots == 0 ? 0 : hits * 100 / shots);
+    text("%");
+}
+
+@on_draw
+fn paint() {
+    let a: i64 = alpha();
+    let t: i64 = step();
+    // the picture shakes when the lamp is hit or fires something heavy
+    let sh: i64 = shake > 0 ? shake : 0;
+    let sx: i64 = sh == 0 ? 0 : ((t * 37) % 7 - 3) * sh * E / 8;
+    let sy: i64 = sh == 0 ? 0 : ((t * 53) % 7 - 3) * sh * E / 8;
+    draw_floor();
+    draw_weapons();                      // on the floor, so that the lamp and the moths are never hidden under it
+    pen(1);
+    unit(8);
+    camera(sx, sy);
+    // the spawn rings and the creatures, back to front is by list order: good enough from above
+    for (let mut i: i64 = 0; i < len(enemies); i += 1) { draw_enemy(i, a); }
+    draw_player(a);
+    for (let mut i: i64 = 0; i < len(bullets); i += 1) { draw_bullet(i, a); }
+    for (let mut i: i64 = 0; i < len(fxs); i += 1) { draw_fx(i); }
+    camera(0, 0);
+    // the crosshair: a ring round the place the mouse was at the last step
+    unit(8);
+    if (over == 0) {
+        pen(E);
+        color(0xfff3c4d0);
+        circb(aim_x, aim_y, 7 * E);
+        line(aim_x - 11 * E, aim_y, aim_x - 4 * E, aim_y);
+        line(aim_x + 4 * E, aim_y, aim_x + 11 * E, aim_y);
+        line(aim_x, aim_y - 11 * E, aim_x, aim_y - 4 * E);
+        line(aim_x, aim_y + 4 * E, aim_x, aim_y + 11 * E);
+    }
+    draw_hud();
+    draw_hint();
+    draw_end();
+}

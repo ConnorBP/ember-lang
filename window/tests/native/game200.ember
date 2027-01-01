@@ -1,0 +1,63 @@
+// about 200 things that move, written the way a game would be: 120 walkers that turn to the player, 80 shots, hits found through a grid
+struct Mob { x: i64; y: i64; vx: i64; vy: i64; hp: i64; t: i64; }
+struct Shot { x: i64; y: i64; vx: i64; vy: i64; life: i64; }
+const NM: i64 = 120;
+const NS: i64 = 80;
+global mobs: Mob[120];
+global shots: Shot[80];
+global px: i64 = 0;
+global py: i64 = 0;
+global score: i64 = 0;
+global next_shot: i64 = 0;
+global head_of: i64[640];
+global next_of: i64[120];
+fn iabs(a: i64) -> i64 { if (a < 0) { return 0 - a; } return a; }
+fn spawn(i: i64) { mobs[i].x = rnd(8000) - 4000; mobs[i].y = rnd(4400) - 2200; mobs[i].hp = 3; mobs[i].t = rnd(30); mobs[i].vx = 0; mobs[i].vy = 0; }
+@entry fn setup() { for (let mut i: i64 = 0; i < NM; i += 1) { spawn(i); } }
+fn move_mobs() {
+    for (let mut i: i64 = 0; i < NM; i += 1) {
+        mobs[i].t -= 1;
+        if (mobs[i].t <= 0) {
+            mobs[i].t = 20 + rnd(20);
+            if (mobs[i].x < px) { mobs[i].vx = 6; } else { mobs[i].vx = -6; }
+            if (mobs[i].y < py) { mobs[i].vy = 6; } else { mobs[i].vy = -6; }
+        }
+        mobs[i].x = clamp_i64(mobs[i].x + mobs[i].vx, -4000, 4000);
+        mobs[i].y = clamp_i64(mobs[i].y + mobs[i].vy, -2250, 2250);
+    }
+}
+fn fire() {
+    let a: f64 = (step() as f64) * 0.13;
+    let k: i64 = next_shot; next_shot = (next_shot + 1) % NS;
+    shots[k].x = px; shots[k].y = py; shots[k].vx = (cos_f64(a) * 60.0) as i64; shots[k].vy = (sin_f64(a) * 60.0) as i64; shots[k].life = 80;
+}
+fn fill_grid() {
+    for (let mut c: i64 = 0; c < 640; c += 1) { head_of[c] = -1; }
+    for (let mut i: i64 = 0; i < NM; i += 1) {
+        let c: i64 = ((mobs[i].y + 2560) >> 8) * 32 + ((mobs[i].x + 4096) >> 8);
+        next_of[i] = head_of[c]; head_of[c] = i;
+    }
+}
+fn move_shots() {
+    for (let mut k: i64 = 0; k < NS; k += 1) {
+        if (shots[k].life <= 0) { continue; }
+        shots[k].life -= 1;
+        shots[k].x += shots[k].vx; shots[k].y += shots[k].vy;
+        let sx: i64 = shots[k].x; let sy: i64 = shots[k].y;
+        if (sx < -4000 || sx > 4000 || sy < -2250 || sy > 2250) { shots[k].life = 0; continue; }
+        let mut i: i64 = head_of[((sy + 2560) >> 8) * 32 + ((sx + 4096) >> 8)];
+        while (i >= 0) {
+            if (iabs(mobs[i].x - sx) < 60 && iabs(mobs[i].y - sy) < 60) {
+                shots[k].life = 0; mobs[i].hp -= 1;
+                if (mobs[i].hp <= 0) { score += 10; spawn(i); }
+                break;
+            }
+            i = next_of[i];
+        }
+    }
+}
+@on_step fn tick() {
+    if (key(3)) { px += 12; } else { px -= 3; }
+    move_mobs(); fill_grid(); fire(); move_shots();
+    result(0, score);
+}

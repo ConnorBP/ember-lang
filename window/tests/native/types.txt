@@ -1,0 +1,19 @@
+ints	1	1	ew1:2edbb77c2b714a63	global a: i8 = -5; global b: u8 = 250; global c: i16 = -300; global d: u16 = 60000; global e: i32 = -70000; global f: u32 = 4000000000; global g: i64 = -9000000000000; global h: u64 = 18000000000000000000;\n@entry fn e() {  }\n@on_step fn s() { }\n
+bool	1	1	ew1:50bc8a7eacb45f8b	global t: bool = true; global f: bool = false;\n@entry fn e() {  }\n@on_step fn s() { }\n
+floats	1	1	ew1:43215ba4248e5f9f	global a: f32 = 1.5; global b: f64 = -0.0; global c: f64 = 1e300; global d: f32 = -2.25;\n@entry fn e() {  }\n@on_step fn s() { }\n
+nan_inf	1	1	ew1:139cf74e50abb458	global a: f64 = 0.0; global b: f32 = 0.0; global c: f64 = 0.0; global d: f32 = 0.0; global e: f64 = 0.0;\n@entry fn e() { let z: f64 = 0.0; a = z / z; b = (z / z) as f32; c = 1.0 / z; d = (-1.0 / z) as f32; e = -(z / z); }\n@on_step fn s() { }\n
+enum_typed	1	1	ew1:83a9cd4134a6198b	enum Dir : u8 { N = 0, E = 1, S = 2 }\nenum Big : i64 { Lo = -5, Hi = 7000000000 }\nglobal d: Dir = Dir::S; global b: Big = Big::Hi; global c: Dir = Dir::E;\n@entry fn e() {  }\n@on_step fn s() { }\n
+enum_payload	1	1	ew1:2c412691cc9d4c25	enum Shape { Circle { r: f32 }, Rect { w: i16, h: i16 }, Empty }\nglobal a: Shape; global b: Shape; global c: Shape;\n@entry fn e() { a = Shape::Circle { r: 2.5 }; b = Shape::Rect { w: -3, h: 9 }; c = Shape::Empty; }\n@on_step fn s() { }\n
+struct_nested	1	1	ew1:0f3749e2f0b06d3b	struct In { a: u8; b: f32; }\nstruct Out { x: i64; i: In; ok: bool; j: In; }\nglobal o: Out;\n@entry fn e() { o.x = -1; o.i.a = 7; o.i.b = 0.5; o.ok = true; o.j.a = 255; }\n@on_step fn s() { }\n
+array	1	1	ew1:dfb2ff5a5ebfc6f3	global a: i32[4]; global b: u8[3] = [1, 2, 3];\n@entry fn e() { a[0] = 10; a[3] = -10; }\n@on_step fn s() { }\n
+array_2d	1	1	ew1:7dc70b5b3b530928	global g: i16[2][3];\n@entry fn e() { for (let mut i: i64 = 0; i < 3; i += 1) { for (let mut j: i64 = 0; j < 2; j += 1) { g[i][j] = (i * 10 + j) as i16; } } }\n@on_step fn s() { }\n
+array_of_structs	1	1	ew1:5cacba4a284aeccc	struct P { x: i32; y: u8; }\nglobal ps: P[3];\n@entry fn e() { ps[0].x = 1; ps[1].y = 2; ps[2].x = -3; ps[2].y = 4; }\n@on_step fn s() { }\n
+list	1	1	ew1:2fc47b9ad9f36ab2	global xs: i64[..]; global empty: i32[..];\n@entry fn e() { push(xs, 5); push(xs, -6); push(xs, 7); remove(xs, 1); }\n@on_step fn s() { }\n
+list_of_structs	1	1	ew1:9beb682ab0279bf1	struct P { x: i32; ok: bool; }\nglobal ps: P[..];\n@entry fn e() { push(ps, P { x: 1, ok: true }); push(ps, P { x: 2, ok: false }); }\n@on_step fn s() { }\n
+list_bounded	1	1	ew1:7b6dfc1b5bd8680f	global b: u16[..8]; global e: u16[..8];\n@entry fn e() { push(b, 9); push(b, 65535); }\n@on_step fn s() { }\n
+map_int	1	1	ew1:35fc3e930af5e6a7	global m: map[i64]i64;\n@entry fn e() { m[5] = 50; m[-1] = 10; m[5] = 51; }\n@on_step fn s() { }\n
+map_struct_value	1	1	ew1:51d7991057ffae10	struct V { a: i32; b: f32; }\nglobal m: map[u8]V;\n@entry fn e() { m[3] = V { a: 4, b: 1.5 }; }\n@on_step fn s() { }\n
+map_text_key	1	1	ew1:515453a1eaf8f4f5	global m: map[string]i64;\n@entry fn e() { m["hello"] = 1; m["a"] = 2; m[""] = 3; }\n@on_step fn s() { }\n
+map_text_value	1	1	ew1:1c187454f58357a9	global m: map[i64]string;\n@entry fn e() { m[1] = "one"; m[2] = ""; }\n@on_step fn s() { }\n
+slice_top	1	1	ew1:de2f9f118a12a4f5	global buf: u8[8]; global s: u8[];\n@entry fn e() { buf[0] = 9; buf[7] = 8; s = buf[2..6]; }\n@on_step fn s() { }\n
+list_in_struct	1	1	ew1:08b9fe1631e092e9	struct Bag { n: i32; items: i64[..]; }\nglobal bag: Bag; global bags: Bag[2];\n@entry fn e() { bag.n = 3; push(bag.items, 11); push(bags[1].items, 22); push(bags[1].items, 23); bags[0].n = 1; }\n@on_step fn s() { }\n

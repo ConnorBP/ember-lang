@@ -4159,3 +4159,14 @@ Open points: `TODO.md`, "Many Worlds in Cairnlight" and "The First Night and the
 - **Next:** faster land and horizon (`ll-fast`), orders and loads for the villages. Land 3 comes with wave 6.
 
 Open points: `TODO.md`, "Caves, Light Doors and Small Places".
+
+## Ember Window: Games in a Browser Window, Checked on a Server (2026-12-31)
+
+- **What is new:** a second host for Ember games beside the console: a canvas of any size, the whole keyboard and the mouse, rules in fixed steps. A page records what the player did, and a server without a screen plays it again and gets the same score to the last bit. Six files to copy, no game inside: `window/README.md`. Writing a game: `docs/EMBER_WINDOW.md`. The sample is `window/sample/`.
+- **The rule that carries it:** a run depends on the engine build, the source, the seed and the recorded input, and on nothing else. Drawing cannot change it, also not by a list, and what it costs to draw or to sound is not counted where the rules are counted.
+- **Lesson of the join:** two sides that must agree have to be compared in everything that can end a run, not only in its result. Hash and score were the same with sound and without; the work was not, and near a limit the page would have finished a run that the server broke off.
+- **Lesson about measuring:** the first second of a WebAssembly module is twice as slow as the rest. A number without "after how many steps" says little.
+- **Lesson about samples:** a bot that plays the real page finds what no unit test asked: enemies that stand still, a tune that nobody could hear because it was refused in silence.
+- **Next:** a person plays it; its first user puts it to work; then games compiled ahead of time (0.0035 ms a step instead of 0.26).
+
+Open points: `TODO.md`, "Ember Window: the three packages are one".
