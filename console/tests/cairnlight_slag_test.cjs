@@ -263,17 +263,77 @@ async function digOut(b, B, shut) {
   const o = await look(b, B); b.note = o.blown + ' blown in';
   return o.lit === 1 ? '' : 'the sand wins: ' + JSON.stringify(o);
 }
+// The balance rule of the plan (4.4): over many places no answer costs less than half of the second best, and the cheapest is not always the same one. What a place and a day add to what the bot needed, in
+// seconds: the way to water when no river lies on the way one came (four borders in five are rivers), kegs in the satchel (the huts of every second march hold two) or not, hard stone at hand or still to be
+// made at a workstone, the hours until it is night.
+const MORE = {
+  [K.LL_CINDER]: { water: (p) => (p.river ? 3 : 60), slag: () => 0, keg: (p) => (p.kegs ? 5 : 60) },
+  [K.LL_KETTLE]: { wait: () => 0, plug: (p) => (p.stone ? 0 : 25), drain: () => 0 },
+  [K.LL_SANDS]: { shut: () => 0, keg: (p) => (p.kegs ? 5 : 60), night: (p) => Math.max(0, (p.hour < 27500 ? 27500 - p.hour : 0) / 60) },
+};
+function balance(rows) {
+  section('the balance');
+  for (const kind of [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS]) {
+    const names = Object.keys(MORE[kind]), sum = {}, won = {}; let n = 0; names.forEach((q) => { sum[q] = 0; won[q] = 0; });
+    if (names.some((q) => !(rows[kind + q] || []).length)) continue;
+    for (let s = 0; s < 200; s++) {          // two hundred arrivals: the played seconds of one of the seeds, and a place and an hour by a hash
+      const h = Math.imul(s + 7, 2654435761) >>> 0, p = { river: h % 5 !== 0, kegs: ((h >> 5) & 1) === 1, stone: ((h >> 7) & 1) === 1, hour: (h >> 9) % 43200 }; let best = '', bc = 1e9;
+      for (const q of names) { const l = rows[kind + q], c = l[s % l.length], v = c.s + MORE[kind][q](p); sum[q] += v; if (v < bc) { bc = v; best = q; } }
+      won[best]++; n++;
+    }
+    const avg = names.map((q) => sum[q] / n).sort((a, b) => a - b), top = Math.max(...names.map((q) => won[q])) / n;
+    check(avg[0] >= avg[1] / 2 && top <= 0.7, 'land ' + kind + ': ' + names.map((q) => q + ' ' + (sum[q] / n).toFixed(0) + ' s, cheapest in ' + Math.round(won[q] * 100 / n) + ' %').join('; ') + ' (best against second ' + (avg[0] / avg[1]).toFixed(2) + ')');
+  }
+}
 async function answers() {
   section('the answers, with buttons');
   const rows = {};
   for (let s = FIRST; s < FIRST + SEEDS; s++) for (const kind of [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS]) for (const [name, f] of Object.entries(ANSWERS[kind] || {})) {
     if (process.env.SLAG_ANSWER && !process.env.SLAG_ANSWER.split(',').includes(name)) continue;
-    const b = await play(CART, 100 + s), B = (await towers(b, kind, 1))[0]; let e;
+    if (name === 'half' && QUICK) continue;
+    const b = await play(CART, 100 + s), B = (await towers(b, kind, 1 + (s & 1)))[s & 1]; let e;
     try { e = await f(b, B); } catch (x) { e = String(x && x.stack); }
     const c = await cost(b, B); (rows[kind + name] = rows[kind + name] || []).push(c);
-    check(e === '', 'seed ' + s + ' land ' + kind + ' ' + name + ': ' + (e || 'the fire burns') + ' (' + c.s.toFixed(1) + ' s, goods ' + c.goods.toFixed(1) + ' s, warmth ' + c.warm + ', most units ' + b.maxUnits + (b.note ? ', ' + b.note : '') + ')');
+    check(e === '' && b.maxUnits < 2000000, 'seed ' + s + ' land ' + kind + ' ' + name + ': ' + (e || 'the fire burns') + ' (' + c.s.toFixed(1) + ' s, goods ' + c.goods.toFixed(1) + ' s, warmth ' + c.warm + ', most units ' + b.maxUnits + (b.note ? ', ' + b.note : '') + ')');
   }
   return rows;
+}
+
+// ---- random play at the three towers: pours, kegs, blocks, digging, jumps, saves, the title, and a machine that is switched off in the middle ----
+async function random() {
+  section('random play');
+  const runs = QUICK ? 3 : +(process.env.SLAG_RUNS || 20); let acts = 0, kills = 0, fires = 0, most = 0, deaths = 0;
+  for (let s = FIRST; s < FIRST + runs; s++) {
+    let x = (s * 7919 + 13) >>> 0; const rnd = (n) => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return (x >>> 8) % n; };
+    const host = new Host(), rounds = s < FIRST + 2 && !QUICK ? 60 : 12, kind = [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS][s % 3]; let b = await play(CART, 500 + s, host), B = (await towers(b, kind, 1))[0], bad = '', burnt = false;
+    await b.cmd(3, rnd(43200)); await b.cmd(26, s % 3); await ground(b, B.x + START[kind][0], B.z + START[kind][1]);
+    const stock = async () => bag(b, [[K.I_BUCKET, 1], [K.B_LOAM, 50], [K.B_KEG, 5], [K.B_SLATEBRICK, 20], [K.B_RUSH, 5], [K.B_STONE, 3], [K.B_CLINKER, 9], [K.B_THATCH, 9]], { bucket: [0, K.B_SLAG, K.B_WATER][rnd(3)], pot: rnd(4) === 0 });
+    await stock(); if (rnd(2)) await b.cmd(120, B.x + 2, B.y + 1, B.z, 0, 0);
+    for (let n = 0; n < rounds && !bad; n++) {
+      try {
+        for (let k = 0; k < 8; k++) {
+          acts++; const a = rnd(12), id = [K.B_LOAM, K.B_KEG, K.B_SLATEBRICK, K.B_RUSH, K.B_STONE, K.I_BUCKET, K.I_BUCKET, K.B_CLINKER][rnd(8)], at = [B.x + rnd(9) - 4 + 0.5, B.y + rnd(5) - 2, B.z + rnd(9) - 4 + 0.5];
+          if (a < 6) { await b.select(id); await b.lookAt(...at); await b.raw(rnd(3) ? bit(BTN.L2) : bit(BTN.B) | bit(BTN.L2)); await b.idle(rnd(30)); }
+          else if (a < 8) { await b.lookAt(...at); for (let q = 0; q < 30 + rnd(40); q++) await b.raw(bit(BTN.R2)); }
+          else if (a === 8) { for (let q = 0; q < 50; q++) await b.raw(q % 20 === 0 ? bit(BTN.A) : 0, rnd(200) - 100, rnd(200) - 100, 0, 0); }
+          else if (a === 9) { await b.cmd(120, B.x + rnd(7) - 3, B.y + 1 + rnd(2), B.z + rnd(7) - 3, 0, 0); await b.idle(20); }
+          else if (a === 10) await b.idle(rnd(400));
+          else await stock();
+          if (b.st.mode === 7) { deaths++; await b.idle(500); await b.press(BTN.A, 30); await b.cmd(21, 600, 0); await b.cmd(120, B.x + 4, B.y + 2, B.z + 4, 0, 0); await b.idle(5); if (b.st.mode !== 2) await b.cmd(5, 2); await stock(); }
+        }
+        const o = await look(b, B); if (burnt && o.lit === 0) bad = 'a fire that burned is cold in round ' + n; if (o.lit === 1) burnt = true;
+        const w = rnd(4);
+        if (w === 0) { await b.cmd(17); await b.idle(40); await b.flush(); }
+        if (w <= 1) {                        // switched off: what reached the store is there again, a fire that was in it burns
+          if (w === 1) { await b.cmd(17); await b.idle(rnd(6)); } kills++; most = Math.max(most, b.maxUnits); host.bs.kill && host.bs.kill(); b.s.kill(rnd(2) === 1);
+          const c = new Bot(M, host, K); await c.boot(CART, { ops: OPS, seed: 900 + s + n }); await c.toTitle(); await c.idle(5); await c.press(BTN.A, 30); b = c; await b.cmd(88); await b.cmd(33); if (b.st.mode !== 2) { bad = 'the game does not go on: mode ' + b.st.mode; break; }
+          await ground(b, B.x + 4, B.z + 4); const q = await look(b, B); if (w === 0 && burnt && q.lit !== 1) bad = 'a fire that was saved is cold after the switch'; burnt = q.lit === 1; await stock();
+        }
+      } catch (e) { bad = String(e && e.stack).slice(0, 300); }
+    }
+    most = Math.max(most, b.maxUnits); if (burnt) fires++; if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
+  }
+  check(acts > 200, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
 }
 
 // ---- the question: nobody lights one of these towers as the land has made it ----
@@ -427,7 +487,8 @@ async function main() {
   if (want('question')) await question();
   if (want('wrong')) await wrong();
   if (want('uses')) await uses();
-  if (want('answers')) await answers();
+  if (want('random')) await random();
+  if (want('answers')) { const rows = await answers(); if (!process.env.SLAG_ANSWER) balance(rows); }
   console.log('cairnlight_slag_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS ' + checks + ' checks') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
 }

@@ -18189,6 +18189,8 @@ global sl_thrown: i64 = 0; global sl_blown: i64 = 0;
 fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; }
 fn sl_beside(x: i64, y: i64, z: i64) -> bool { for (let mut d: i64 = 0; d < 6; d += 1) { if (is_slag(vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]))) { return true; } } return false; }
 fn sl_flame() -> bool { return fl_bucket == B_SLAG && inv_count(I_BUCKET) > 0; }
+
+fn sl_first() -> bool { return sl_flame() && (sl_held() || inv_count(B_STONE) == 0 || ft_k[12] == LL_CINDER); }
 fn sl_held() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == I_BUCKET; }
 
 
@@ -18226,7 +18228,7 @@ fn sl_bowl(i: i64) -> i64 {
     if (sl_held() && fl_bucket == 0 && (is_water(v) || is_slag(v))) { return 2; }
     if (is_water(v)) { fi_say(FM_POOL); return 1; }
     if (sl_held() && fl_bucket == B_WATER && v == 0 && ft_k[i] == LL_CINDER && sl_cells(i) > 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
-    if (!sl_flame() || (!sl_held() && inv_count(B_STONE) > 0 && ft_k[i] != LL_CINDER)) { return 0; }
+    if (!sl_first()) { return 0; }
     sl_hot = true;
     if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } }
     sl_hot = false;
@@ -18253,8 +18255,8 @@ fn sl_jet_tick() {
     if (t < 0) { if (t % 15 == 0) { voice(4, 9 + t / 30); tone(70 + (t + SL_WARN) / 4, 50, 220); } return; }
     if (t < 24 && sl_gap < 0) {
         sl_gap = 0; sfx_hiss(); voice(4, 11); tone(240, 420, 700);
-        for (let mut k: i64 = 1; k <= 4; k += 1) { sl_throw(ft_x[12], ft_y[12] + k, ft_z[12]); if (k <= 2) { sl_throw(ft_x[12] + LL_POOL_DX, ft_y[12] - LL_BOWL - k, ft_z[12]); } }
-        if (ft_b[12] == 0 && !sl_roof(12)) { sl_throw(ft_x[12], ft_y[12], ft_z[12]); }
+        for (let mut k: i64 = 1; k <= 2; k += 1) { sl_throw(ft_x[12] + LL_POOL_DX, ft_y[12] - LL_BOWL - k, ft_z[12]); }
+        if (ft_b[12] == 0 && !sl_roof(12)) { for (let mut k: i64 = 0; k <= 4; k += 1) { sl_throw(ft_x[12], ft_y[12] + k, ft_z[12]); } }
     }
     if (t >= SL_UP) { sl_gap = 0 - 1; sl_jl = g_time; sl_jn += SL_JET; return; }
     if (sl_soaks()) { g_wet_until = max(g_wet_until, g_time + SL_TAKE + 300); if (fi_ps == FP_HAND && fi_n > 0) { fi_pot_out(1); } }
@@ -21068,7 +21070,7 @@ fn ll_prompt() -> bool {
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (sl_held() && (fl_bucket == B_SLAG || (fl_bucket == B_WATER && ft_k[12] == LL_CINDER && sl_cells(12) > 0))) { ll_key2("POUR IT INTO THE BOWL"); } else if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
+    if (a == LP_COLD) { if (sl_first()) { ll_key2("POUR THE SLAG IN"); } else if (sl_held() && fl_bucket == B_WATER && ft_k[12] == LL_CINDER && sl_cells(12) > 0) { ll_key2("POUR THE WATER IN"); } else if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     let c: i64 = hit_cell(); if (!is_none(c) && be_aim(vox_get(px_of(c), py_of(c), pz_of(c)), px_of(c), py_of(c), pz_of(c)) >= 0) { ll_key2("TAKE IT"); return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }

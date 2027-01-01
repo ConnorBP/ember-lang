@@ -263,7 +263,7 @@ fn ll_prompt() -> bool {                 // true: the prompt is drawn, or none b
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (sl_held() && (fl_bucket == B_SLAG || (fl_bucket == B_WATER && ft_k[12] == LL_CINDER && sl_cells(12) > 0))) { ll_key2("POUR IT INTO THE BOWL"); } else if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
+    if (a == LP_COLD) { if (sl_first()) { ll_key2("POUR THE SLAG IN"); } else if (sl_held() && fl_bucket == B_WATER && ft_k[12] == LL_CINDER && sl_cells(12) > 0) { ll_key2("POUR THE WATER IN"); } else if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     let c: i64 = hit_cell(); if (!is_none(c) && be_aim(vox_get(px_of(c), py_of(c), pz_of(c)), px_of(c), py_of(c), pz_of(c)) >= 0) { ll_key2("TAKE IT"); return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }

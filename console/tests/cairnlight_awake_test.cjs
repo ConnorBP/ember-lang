@@ -301,7 +301,10 @@ async function sands() {
   let far = 0, n = 0; const T = b.ticks; await b.look(16384, 0); while (b.ticks - T < 170) { const t = await b.raw(n++ % 40 === 0 ? 1 << 18 : (n % 30 < 3 ? bit(BTN.A) : 0), 0, -127, 0, 0); far = Math.max(far, Math.abs(t.px / 256 - m.x)); } await b.idle(90); const w1 = await well(), warm = (await b.state()).warm;
   check(far > 7 && warm > 200, 'three seconds are enough to get away (' + far.toFixed(1) + ' blocks, warmth ' + warm + ')');
   check(w1.sand <= w0.sand / 3 && w1.post === 3, 'both go off: the stairwell is open, its post and the tower stand (' + JSON.stringify(w1) + ')');
-  await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); check((await fire(b, m.mx, m.mz)).es >= 8, 'and the bowl takes the flame');
+  // (two kegs beside the bowl reach three deep, and it asks for six: the rest is dug, by night, when no wind blows. The ways a player has are played in cairnlight_slag_test)
+  await b.cmd(3, 30000); await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); const early = (await fire(b, m.mx, m.mz)).es;
+  for (let y = m.y - 6; y < m.y; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if ((await get(b, m.x + dx, y, m.z + dz)) === K.B_SAND) await b.cmd(500, m.x + dx, y, m.z + dz, 0);
+  await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); check(early < 8 && (await fire(b, m.mx, m.mz)).es >= 8, 'with the sand that is left below it still chokes the flame (' + early + '); that dug out, too, the bowl takes it');
 }
 // ---- one press, one answer ----
 async function press() {
