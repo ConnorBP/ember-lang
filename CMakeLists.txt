@@ -140,6 +140,10 @@ if(MSVC)
     add_compile_options(/W4)
 else()
     add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+    # A program gets the same numbers on every machine, so no compiler may fuse a*b+c into one rounding, anywhere in the project. GCC does so
+    # by default where the processor can (AArch64: it had fused the products of mat4 and quat, ext_mat.cpp and ext_quat.cpp); on x86-64 and in
+    # WebAssembly nothing changes. tools/check_no_fma.sh proves it on the object files (console/linux/test_qemu_aarch64.sh).
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off>)
 endif()
 
 # ---- Binary hardening flags (compile-time security mitigations) ----
@@ -1564,7 +1568,7 @@ if(UNIX)
     # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
     # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
     # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
-    foreach(mode fixed controls shrink)
+    foreach(mode fixed bits controls shrink)
         add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
         set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()

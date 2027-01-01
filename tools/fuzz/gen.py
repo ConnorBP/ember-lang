@@ -13,6 +13,9 @@ the back ends must agree on.
 
 Features (all on by default): ints floats structs arrays slices enums match lambdas
 loops calls ns globals subslice natives
+Only on request: charge floatbits. A name with a plus in front is added to the default set
+(`--feature +floatbits`): floatbits folds the exact bits of every float with f64_bits and
+f32_bits into the result, and makes NaN in many ways.
 """
 import argparse
 import os
@@ -20,8 +23,8 @@ import random
 import sys
 
 ALL_FEATURES = ["ints", "floats", "structs", "arrays", "slices", "enums", "match",
-                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives", "charge"]
-DEFAULT_FEATURES = [x for x in ALL_FEATURES if x != "charge"]
+                "lambdas", "loops", "calls", "ns", "globals", "subslice", "natives", "charge", "floatbits"]
+DEFAULT_FEATURES = [x for x in ALL_FEATURES if x not in ("charge", "floatbits")]
 
 INT_T = {"i8": (8, True), "i16": (16, True), "i32": (32, True), "i64": (64, True),
          "u8": (8, False), "u16": (16, False), "u32": (32, False), "u64": (64, False)}
@@ -37,7 +40,9 @@ class Gen:
     def __init__(self, seed, size=3, features=None):
         self.r = random.Random(seed)
         self.size = size
-        self.f = set(features or DEFAULT_FEATURES)
+        extra = [x[1:] for x in features or [] if x.startswith("+")]       # "+name": the default set and this one
+        features = [x for x in features or [] if not x.startswith("+")] or None
+        self.f = set(features or DEFAULT_FEATURES) | set(extra)
         if features is None and self.r.random() > 0.2:
             # most programs avoid lambdas: the WebAssembly emitter refuses them, so those programs
             # would be compared on the native back ends only
@@ -101,6 +106,10 @@ class Gen:
             if t == "i64":
                 return f"({v})" if v < 0 else str(v)
             return f"({v} as {t})"
+        if t in FLT_T and self.has("floatbits") and self.chance(0.12):
+            # a NaN the compiler can fold, so also where a global starts: each way of making one may give other bits
+            z, big = ("0.0", "1e300") if t == "f64" else ("0.0f", "1e30f")
+            return self.pick([f"({z} / {z})", f"(-({z} / {z}))", f"(({big} * {big}) - ({big} * {big}))", f"(({big} * {big}) * {z})"])
         if t == "f64":
             return self.pick(["0.0", "1.0", "0.5", "-0.5", "2.25", "1e10", "-1e10", "3.14159", "1e300", "-1e300", "1e-300",
                               f"{r.uniform(-100, 100):.3f}", f"{r.uniform(-5, 5):.6f}", "255.9", "-128.9", "65536.5", "(0.0 / 0.0)", "(1e300 * 1e300)", "(-1e300 * 1e300)"]) \
@@ -166,6 +175,10 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.94 and self.has("arrays"):
                 return self.index_read(t, env, d)
+            if t in ("i64", "u64") and self.has("floatbits") and self.chance(0.5):
+                e = f"{self.pick(['f64_bits', 'f32_bits'])}"
+                e = f"{e}({self.expr(e[:3], env, d - 1)})"
+                return e if t == "u64" else f"({e} as i64)"
             if t == "i64" and (self.has("natives") or self.has("charge")) and self.chance(0.4):
                 return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
@@ -181,6 +194,13 @@ class Gen:
                 return self.tern(t, env, d)
             if k < 0.93 and self.has("arrays"):
                 return self.index_read(t, env, d)
+            if self.has("floatbits") and self.chance(0.5):
+                # NaN made while the program runs, and bits of any kind (quiet and signalling NaN with a payload, subnormals)
+                v = {"f64": ["0xfff8000000000000", "0x7ff8000000001234", "0xfff0000000000001", "0x7ff0000000000000", "1", "0x8000000000000000"],
+                     "f32": ["0xffc00000", "0x7fc01234", "0xff800001", "0x7f800000", "1", "0x80000000"]}[t]
+                if self.chance(0.6):
+                    return f"{t}_from_bits(({self.pick(v)} as u64))"
+                return f"{t}_from_bits({self.expr('u64', env, d - 1)})"
             if self.has("natives") and self.chance(0.5):
                 return self.native(t, env, d)
             return self.call_or_leaf(t, env, d)
@@ -357,6 +377,8 @@ class Gen:
             return f"h = h * 31 + {e};"
         if t in INT_T:
             return f"h = h * 31 + ({e} as i64);"
+        if t in FLT_T and self.has("floatbits"):
+            return f"h = h * 31 + ({t}_bits({e}) as i64);"
         if t == "f64":
             return f"h = h * 31 + (({e}) * 16.0) as i64; if (!(({e}) == ({e}))) {{ h = h + 77; }}"
         if t == "f32":

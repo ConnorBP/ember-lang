@@ -11467,7 +11467,7 @@ struct ConstFolder {
 
     static ConstValue make_int(int64_t v) { ConstValue c; c.kind = ConstValue::Kind::Int; c.i = v; return c; }
     static ConstValue make_float(double v, bool single) {
-        ConstValue c; c.kind = ConstValue::Kind::Float; c.d = single ? double(float(v)) : v; return c;
+        ConstValue c; c.kind = ConstValue::Kind::Float; c.d = numconv::one_nan(single ? double(float(v)) : v); return c;
     }
     static ConstValue make_bool(bool v) { ConstValue c; c.kind = ConstValue::Kind::Bool; c.b = v; return c; }
 

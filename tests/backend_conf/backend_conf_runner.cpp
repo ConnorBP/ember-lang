@@ -183,6 +183,8 @@ void register_test_natives(std::unordered_map<std::string, NativeSig>& m) {
         m[kv.first] = kv.second;
         g_test_native_names.push_back(kv.first);
     }
+    // these four of ext_math have their twins in run_wasm.cjs: the fuzzer's `floatbits` programs read every float through them
+    for (const char* n : {"f64_bits", "f64_from_bits", "f32_bits", "f32_from_bits"}) g_test_native_names.push_back(n);
     // the natives that only read their slice say so; t_fill does not, and keeps the default
     for (const char* n : {"t_sum", "t_note_slice", "t_at"}) m[n].slice_readonly = true;
 }

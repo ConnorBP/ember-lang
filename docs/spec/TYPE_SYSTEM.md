@@ -308,6 +308,18 @@ memory-indirection concept in the whole language.
   - `f64 as f32` rounds to nearest, ties to even; a magnitude above
     `f32` MAX becomes `+Inf`/`-Inf`; NaN stays NaN. `f32 as f64` is exact.
     Identical on every backend.
+  - **NaN has one bit pattern** for a program, on every backend and every
+    machine: `0x7ff8000000000000` as `f64`, `0x7fc00000` as `f32`. The
+    processors differ in the NaN they make (x86-64 sets its sign, AArch64
+    does not, WebAssembly leaves it open) and the arithmetic is not slowed
+    down to hide that; instead every way in which a program could see the
+    bits gives the one pattern: `f64_bits`, `f32_bits`, a float as text
+    (always `nan`, never `-nan`), and the bytes with which a global starts.
+    A sign or a payload put into a NaN with `f64_from_bits` is therefore
+    not read back. Two NaN written into globals while the program runs may
+    still differ in memory: whoever hashes or compares the globals' bytes
+    has to treat every NaN as the same (`ember::numconv::f64_bits` /
+    `f32_bits`, `src/num_convert.hpp`; `tests/lang/valid_float_nan_one_pattern.ember`).
   - float->int (`f32` or `f64` source, any plain `i8..i64` or `u8..u64`
     target - float to unsigned is allowed) is **saturating**, the same
     in debug and release, on every backend (x64, ARM64, the interpreter)
