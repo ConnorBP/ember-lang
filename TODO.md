@@ -2121,3 +2121,15 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## Two windows, worlds that do not fit, a frame that keeps nothing (2027-01-01, `fix/two-windows`)
+How it works, what is not covered and what it costs: `docs/planning/plan_RETRO_CONSOLE.md`, 4.B.17b.
+- [x] One cart open in two windows: what was typed in one was written over by the other without a word. Now each window shows what the other stored, work in different files is joined, and what was typed in both is never written over: one text stays, the other is a kept project, and a line over the page brings it back (`web/console/two_windows.js`).
+- [x] Looked at: the entry file, other files, the list of files, My carts (new, renamed, deleted), Revert, Import, a restored stuck draft, a page that slept or was called back with Back, a full storage, both windows in the same millisecond, a window with the page as it was before.
+- [x] A stuck draft that one window had set aside was thrown away when the other window compiled an older restored one. It is kept.
+- [x] A world added from a file, or all worlds of a file, for which there is no room is refused before anything is changed, with what it needs and what there is (64 MB for a cart; every region is kept twice). Before, it was taken, and then every change to the player's own land was refused.
+- [x] A framed copy of the page kept two things in the browser after all: the record of the shaders' run time limit, and big saves in IndexedDB (without the land beside them). It keeps nothing now, and a game there says NOT KEPT.
+- [x] `window/sample/serve.mjs`: an address with a lone `%` or a zero byte ended the little server.
+- [ ] A window that still shows the page from before this, typed in when no window of the new page is open, writes over the text as it always did. It ends by itself when that window is reloaded.
+- [ ] A player whose land is over 32 MB cannot bring it to another browser in one file any more: it could not be changed there. Nobody has one; if it is met, the limit is a number in `region_store.js` and `console_vox_region.hpp`.
+- [ ] The small saves (`saves:<cart>`) are still one list for a cart: the window that plays last has the last word, as before, except after Import, Clear and Put back (the stamp).
