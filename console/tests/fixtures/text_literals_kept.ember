@@ -1,0 +1,30 @@
+// A text of the source put into a structure, an enum's value or a list, handed to a function that writes into it: every tick must see
+// the text as it is in the source (the interpreter and the native code give a fresh copy). Compared tick by tick on both back ends.
+struct Box { name: u8[]; n: i64; }
+struct Outer { inner: Box; tag: u8[]; }
+enum Msg { Text { s: u8[] }, Nil }
+fn bump(b: Box) -> i64 { b.name[0] = b.name[0] + 1; return b.name[0] as i64; }
+fn bump_msg(m: Msg) -> i64 {
+    match (m) {
+        Msg::Text { s } => { s[0] = s[0] + 1; return s[0] as i64; },
+        _ => { return 0; },
+    }
+}
+fn bump_outer(o: Outer) -> i64 { o.inner.name[0] = o.inner.name[0] + 1; o.tag[0] = o.tag[0] + 2; return (o.inner.name[0] as i64) * 256 + (o.tag[0] as i64); }
+fn bump_list(l: u8[][]) -> i64 { l[1][0] = l[1][0] + 1; return l[1][0] as i64; }
+@on_tick fn tick() {
+    let b: Box = Box { name: "abc", n: 1 };
+    let a: i64 = bump(b);
+    let m: Msg = Msg::Text { s: "xyz" };
+    let c: i64 = bump_msg(m);
+    let arr: u8[][2] = ["one", "two"];
+    let l: u8[][] = arr[..];
+    let d: i64 = bump_list(l);
+    let o: Outer = Outer { inner: Box { name: "in", n: 0 }, tag: "tg" };
+    let e: i64 = bump_outer(o);
+    cls(0); color(7);
+    cursor(4, 4); num(a);
+    cursor(4, 16); num(c);
+    cursor(4, 28); num(d);
+    cursor(4, 40); num(e);
+}

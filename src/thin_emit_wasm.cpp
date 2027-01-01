@@ -156,6 +156,21 @@ constexpr uint32_t kCtxAddr = 1024, kDescAddr = 1216, kScratchAddr = 1232, kScra
                    kInBuf = (kEventsAddr + kMaxEvents * 40 + 15) & ~15u, kOutBuf = kInBuf + 2 * kChannelStride,
                    kHostEnd = kOutBuf + 2 * kChannelStride;
 
+// Does a value of this type hold a view of bytes (a text) anywhere inside it: a byte slice, or an array, a structure or an enum's value with one? The look is
+// exact and keeps no answer between questions (structures may hold views of each other; a kept half answer for a structure met on the way would be wrong).
+static bool holds_text(const Type* t, const StructLayoutTable* structs, std::set<std::string>& seen) {
+    if (!t) return false;
+    if (t->is_slice || t->array_len > 0) return (t->is_slice && t->elem && t->elem->byte_size() == 1) || holds_text(t->elem.get(), structs, seen);
+    if (t->struct_name.empty() || !structs) return false;
+    if (!seen.insert(t->struct_name).second) return false;
+    const auto it = structs->find(t->struct_name);
+    if (it == structs->end()) return false;
+    for (const auto& f : it->second.fields) if (holds_text(f.second.ty, structs, seen)) return true;
+    for (const auto& v : it->second.variants) for (const auto& f : v.fields) if (holds_text(f.ty, structs, seen)) return true;
+    return false;
+}
+static bool holds_text(const Type* t, const StructLayoutTable* structs) { std::set<std::string> seen; return holds_text(t, structs, seen); }
+
 struct Module {
     const CodeGenCtx& ctx;
     const WasmEmitOptions& opt;
@@ -2062,7 +2077,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
                     const NativeSig* sg = nullptr;
                     if (ctx.natives) { auto q = ctx.natives->find(in.meta.native_name); if (q != ctx.natives->end()) sg = &q->second; }
                     if (!sg) M.lit_copy[fi] = 1;   // unknown: assume it writes
-                    else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (p.is_slice) M.lit_copy[fi] = 1;
+                    else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (MUT(23) ? p.is_slice : holds_text(&p, ctx.structs)) M.lit_copy[fi] = 1;
                 }
             }
         for (bool ch = true; ch;) {
@@ -2072,13 +2087,13 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
                     if (in.op == ThinOp::CallIndirect) {   // any target that copies its literals
                         bool hit = false;
                         for (uint32_t c : indirect_candidates(M.fns, in)) hit = hit || M.lit_copy[c];
-                        if (hit) for (const Type* at : in.arg_types) if (at && at->is_slice && at->elem && at->elem->byte_size() == 1) { M.lit_copy[fi] = 1; ch = true; break; }
+                        if (hit) for (const Type* at : in.arg_types) if ((MUT(23) ? (at && at->is_slice && at->elem && at->elem->byte_size() == 1) : holds_text(at, ctx.structs))) { M.lit_copy[fi] = 1; ch = true; break; }
                         continue;
                     }
                     if (in.op != ThinOp::CallScript) continue;
                     auto q = M.slot_to_fn.find(in.meta.slot);
                     if (q == M.slot_to_fn.end() || !M.lit_copy[q->second]) continue;
-                    for (const Type* at : in.arg_types) if (at && at->is_slice && at->elem && at->elem->byte_size() == 1) { M.lit_copy[fi] = 1; ch = true; break; }
+                    for (const Type* at : in.arg_types) if ((MUT(23) ? (at && at->is_slice && at->elem && at->elem->byte_size() == 1) : holds_text(at, ctx.structs))) { M.lit_copy[fi] = 1; ch = true; break; }
                 }
         }
         for (auto x : M.lit_copy) M.res.literal_copies += x;
