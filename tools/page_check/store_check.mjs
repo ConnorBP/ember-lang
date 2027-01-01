@@ -135,6 +135,9 @@ for (const [name, cart, src, there] of [['saves', 'hello', SAVES, 2], ['land', '
     const oldTicks = await ticks();
     await button('Load my saves');
     await wait(`EP.App.M._ec_stat(0) < ${oldTicks}`, 15000);
+    // The restarted game waits for its saves to be read from the store (the page's own loop does; EP.App.step does not): a press before that reaches a game that has none yet (it counts
+    // from 0 and saves 1), and slot 40 still shows the running game's 2 from before the restart. So: until the page lets the game tick, and it has ticked once.
+    await wait('!EP.App.state.waitsForSaves && EP.App.M._ec_stat(0) > 0', 60000);
     check(await slotIs(40, '=== ' + there, 60000) && (await line()).what === '', name + ': Load: the game starts again with what was stored (' + (await slot(40)) + ')');
     if (name === 'saves') {
       await pressB();

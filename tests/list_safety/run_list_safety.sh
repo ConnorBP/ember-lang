@@ -142,7 +142,7 @@ for be in --no-jit --no-interp; do
 done
 
 # a list program is never written to a .em file (a .em module owns no list memory, a loader offers no list natives)
-. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../../tools/test_tmp/tidy.sh"
 tidy_mk em_tmp run_list_safety
 if "$build/ember_cli" emit-em "$here/h_grow_view.ember" "$em_tmp/x.em" >/dev/null 2>&1; then
     echo "FAIL: emit-em wrote a .em file for a program with a growable list"; fail=1

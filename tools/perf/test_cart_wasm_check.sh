@@ -13,7 +13,7 @@ NODE=${NODE:-$(command -v node)}
 if [ -z "$NODE" ]; then for n in "$HOME"/emsdk/node/*/bin/node; do [ -x "$n" ] && NODE=$n; done; fi
 [ -x "$NODE" ] || { echo "test_cart_wasm_check: no node (set NODE)"; exit 77; }
 [ -x "$run" ] || { echo "usage: test_cart_wasm_check.sh CONSOLE_RUN REPO [DRAFTS_DIR]"; exit 2; }
-. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../test_tmp/tidy.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../test_tmp/tidy.sh"
 tidy_mk tmp test_cart_wasm_check
 fail=0; compiled=0; refused=0; draft_refused=0
 check() {

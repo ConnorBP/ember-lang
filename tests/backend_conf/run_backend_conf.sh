@@ -26,7 +26,7 @@ if [ -z "$NODE" ]; then
 fi
 [ -x "$NODE" ] || { echo "run_backend_conf: no node found (set NODE)"; exit 77; }
 [ -n "$build" ] || { echo "usage: run_backend_conf.sh corpus|controls|mutants|filters BUILD_DIR"; exit 2; }
-. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+. "$(cd "$(dirname "$0")" && pwd)/../../tools/test_tmp/tidy.sh"
 tidy_mk tmp run_backend_conf
 fail=0
 A64=
