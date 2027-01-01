@@ -15,14 +15,17 @@ fn wl_hint(i: i64) -> i64 {
  return fw_row("A FLICK. IT CLIMBS WHEN YOU COME.|PIPERS CALL FROM CRAG TO CRAG.|SLEEKS GO DOWN ONE BY ONE.|A DIGGER. IT SWIMS IN THE SAND.|A SIMMER. STEAM LIFTS IT.|GLEEDS. BY DAY THEY ARE STONES.|IT DROPS THE RESIN IT CARRIES|THREE SHORT CALLS: A COLD ONE IS NEAR|THEY FIND THE WAY DOWN|IT THROWS UP DRY ROOTS: KINDLING|WHERE IT LIES THE WATER IS WARM|BY NIGHT THEY LIGHT THE GROUND", i);
 }
 // ---- they come ----
-fn wl_spot(k: i64) -> i64 {          // a place for one of kind k, or NONE: the highest of four for a PIPER, sand for a DIGGER, the top of water for a SIMMER
+fn wl_spot(k: i64) -> i64 {          // a place for one of kind k, or NONE: the highest rock of four for a PIPER, sand for a DIGGER, the top of water for a SIMMER
  let mut best = NONE;
  for (let mut t = 0; t < 4; t += 1) {
   let mut c = NONE;
   if (k == K_SIMMER) {
    let a = rnd(4096); let r = 12 + rnd(22); let x = (g_px >> 8) + (isin(a) * r >> 14); let z = (g_pz >> 8) + (icos(a) * r >> 14); let y = top_cell(x, z, 61);
    if (y > 1 && is_water(vox_get(x, y, z)) && is_water(vox_get(x + 1, y, z)) && is_water(vox_get(x, y, z + 1))) { c = cell(x, y + 1, z); }
-  } else { c = spawn_spot(15, 32); if (!is_none(c) && k == K_DIGGER && vox_get(px_of(c), py_of(c) - 1, pz_of(c)) != B_SAND) { c = NONE; } }
+  } else {
+   c = spawn_spot(15, 32); let g = is_none(c) ? 0 : vox_get(px_of(c), py_of(c) - 1, pz_of(c));
+   if ((k == K_DIGGER && g != B_SAND) || (k == K_PIPER && g != B_SLATE && g != B_CRUST)) { c = NONE; }
+  }
   if (!is_none(c) && (is_none(best) || (k == K_PIPER && py_of(c) > py_of(best)))) { best = c; }
  }
  return best;
@@ -35,6 +38,7 @@ fn wl_spawn() {
   let row = k == K_SLEEK || k == K_GLEED;
   if (i == 0 || !row) { c = wl_spot(k); }
   if (is_none(c)) { continue; }
+  if (row && i > 0) { let e = cell(px_of(c) + 1, py_of(c), pz_of(c)); if (vox_get(px_of(e), py_of(e), pz_of(e)) == 0 && vox_get(px_of(e), py_of(e) - 1, pz_of(e)) > 0) { c = e; } }          // (side by side)
   let j = c_spawn_cell(k, c); if (j < 0) { return; }
   c_a[j] = row ? last + 1 : 0; c_wind[j] = rnd(4096); c_b[j] = c_y(j); last = j;
   if (k == K_SIMMER) { body_size(24 + j, c_w(k), c_h(k), 8); c_t[j] = i * 190; }
@@ -89,8 +93,8 @@ fn wl_think(i: i64) {
   else if (l >= 0 && c_k[l] != k) { c_a[i] = 0; }
   else if (l >= 0) {
    c_hx[i] = c_x(l); c_hz[i] = c_z(l); let e = abs(c_hx[i] - c_x(i)) + abs(c_hz[i] - c_z(i));
-   c_st[i] = slow ? 4 : (c_st[l] == 4 || e > 900 ? 4 : 0);
-   if (e > 420) { wl_go(i, slow ? 70 : (c_st[i] == 4 ? 360 : 90)); } else { c_stand(i); }
+   c_st[i] = slow ? 4 : (c_st[l] == 4 || e > 1100 ? 4 : 0);
+   if (e > (slow ? 420 : 640)) { wl_go(i, slow ? 70 : (c_st[i] == 4 ? 360 : 90)); } else { c_stand(i); }
   } else if (st == 0) {
    c_stand(i);
    if (t > (slow ? 60 : 200) || near) {          // the first one: where does it go down?
@@ -108,39 +112,39 @@ fn wl_think(i: i64) {
    if (g_time >= c_a[i] && rnd(3) == 0) { c_a[i] = g_time + 1800; drop_out(I_KINDLING, 1, c_x(i) >> 8, c_y(i) >> 8, c_z(i) >> 8); }
   }
  } else {          // SIMMER: 7 seconds to fill, 8 up, and down again to where it lay
-  let y = c_b[i];
-  if (st == 0) { body_vel(b, 0, 0, 0); c_wind[i] = (c_wind[i] + 2) & 4095; c_hx[i] = c_x(i); c_hz[i] = c_z(i); if (t > 420 || c_flash[i] > 0) { wl_st(i, 4); vo_say(10, 1, 620, 1100, 2600); } }
+  let y = c_b[i]; if (d < 3600) { wl_look(i, g_px - c_x(i), g_pz - c_z(i)); } else { c_wind[i] = (c_wind[i] + 3) & 4095; }
+  if (st == 0) { body_vel(b, 0, 0, 0); c_hx[i] = c_x(i); c_hz[i] = c_z(i); if (t > 420 || c_flash[i] > 0) { wl_st(i, 4); vo_say(10, 1, 620, 1100, 2600); } }
   else if (st == 4) { body_vel(b, isin(t * 8) >> 9, t < 380 ? 48 : 0, 0); if (t > 520) { wl_st(i, 5); } }
   else { body_vel(b, clamp(c_hx[i] - c_x(i), -20, 20), -60, clamp(c_hz[i] - c_z(i), -20, 20)); if (c_y(i) <= y + 12 || t > 700) { wl_st(i, 0); } }
  }
  if (c_k[i] != 0) { c_step(i); }
 }
 // ---- what they look like: boxes in sixteenths of a block, two corners and the picture (3 slate, 4 sand, 2 loam, 43 snow, 90 near black, 91 92 boards, 122 red leaf, 124 clinker, 125 slag, 126 salt) ----
-const WL_BOX: i64[245] = [ -2,2,-4,2,6,3,122, -2,6,2,2,10,6,122, -1,2,3,1,6,4,43, -2,10,3,-1,12,4,92, 1,10,3,2,12,4,92, -1,7,6,1,8,7,90, -2,0,-3,2,2,3,92,
- -3,0,-3,3,10,3,3, -2,1,3,2,9,4,43, -3,10,-2,3,14,4,3, -1,11,4,1,13,6,90, -4,13,-1,-3,15,1,90, 3,13,-1,4,15,1,90,
- -4,0,-3,4,11,3,90, -3,1,3,3,10,4,43, -3,11,-3,3,15,3,90, -1,12,3,1,13,6,91, -1,15,-4,1,18,1,122, -5,4,-1,5,9,1,90,
- -4,0,-9,4,6,5,90, -3,2,5,3,7,10,90, -1,3,10,1,4,13,91, -1,7,3,1,9,8,122, -6,2,-3,6,3,1,90,
- -4,1,-6,4,6,3,2, -3,3,3,3,8,8,2, -1,4,8,1,6,10,122, -5,0,2,-3,3,8,126, 3,0,2,5,3,8,126, -3,8,3,3,11,4,2,
- -7,0,-7,7,2,7,4, -4,2,-5,4,5,5,4, -2,5,-2,2,6,3,4,
- -5,0,-6,5,5,5,124, -3,5,-4,3,7,3,124 ];
-const WL_GL: i64[21] = [ -7,2,-6,-2,7,5,124, 2,2,-6,7,7,5,124, -2,1,-4,2,4,8,90 ];
+const WL_BOX: i64[301] = [ -3,3,-6,3,9,6,122, -4,8,4,4,15,11,122, -2,3,6,2,9,7,43, -4,15,6,-2,19,8,92, 2,15,6,4,19,8,92, -3,11,11,-2,13,12,90, 2,11,11,3,13,12,90, -4,0,-5,4,3,5,92,
+ -5,0,-4,5,15,4,14, -3,2,4,3,13,5,43, -5,15,-3,5,22,6,14, -2,16,6,2,18,9,90, -4,19,6,-2,21,7,90, 2,19,6,4,21,7,90, -7,20,-1,-5,24,2,122, 5,20,-1,7,24,2,122,
+ -6,0,-5,6,16,5,90, -4,1,5,4,14,6,43, -5,16,-4,5,22,5,90, -2,18,5,2,20,9,91, -1,21,-6,1,26,1,122, -8,5,-2,8,13,2,90,
+ -6,0,-13,6,9,8,90, -4,3,8,4,10,15,90, -2,5,15,2,7,19,91, -1,9,4,1,13,12,122, -10,3,-4,10,5,2,90,
+ -6,2,-9,6,9,5,2, -5,5,5,5,13,13,2, -1,8,13,1,10,15,122, -8,0,3,-4,5,12,126, 4,0,3,8,5,12,126, -5,13,5,-3,18,7,2, 3,13,5,5,18,7,2,
+ -10,0,-10,10,3,10,4, -6,3,-7,6,6,7,4, -3,6,-9,3,9,6,2,
+ -8,0,-10,8,8,8,124, -5,8,-7,5,12,5,124,
+ -12,3,-10,-5,11,8,124, 5,3,-10,12,11,8,124, -4,2,7,4,8,13,90, -8,0,-6,8,3,7,90 ];
 fn wl_rows(at: i64, n: i64) { let a = WL_BOX[..]; bm_rows(FW_MODEL, a[at * 7..], n, 0, 0); }
 global wl_lit: i64 = 0;
 fn wl_draw(i: i64) {
  let k = c_k[i]; let st = c_st[i]; let t = c_t[i]; let far = d2p(i) > 6000 * 6000; let mut y = c_y(i); let mut tilt = 0; let mut l = bt_light(c_x(i) >> 8, (y + 90) >> 8, c_z(i) >> 8);
  vox_model(FW_MODEL, -1, -1, 0);
- if (k == K_FLICK) { wl_rows(0, far ? 2 : 7); let s = st == 0 ? isin(c_age[i] * 60) >> 13 : 2; bm(FW_MODEL, -2, 4, -7 - s, 2, 15, -4 - s, st > 4 && night_level() > 2 ? 125 : 122, night_level() > 2); if (st == 5) { tilt = 1024; } }
- else if (k == K_PIPER) { if (st == 4) { if (t > 24) { return; } y -= t * 10; } wl_rows(7, far ? 3 : 6); }
- else if (k == K_SLEEK) { if (st == 4) { wl_rows(19, far ? 2 : 5); } else { wl_rows(13, far ? 3 : 6); } }
- else if (k == K_DIGGER) { if (st == 4) { wl_rows(30, 3); y += isin(t * 300) >> 10; } else { wl_rows(24, far ? 2 : 6); } }
+ if (k == K_FLICK) { wl_rows(0, far ? 2 : 8); let s = st == 0 ? isin(c_age[i] * 60) >> 13 : 2; bm(FW_MODEL, -2, 5, -10, 2, 9, -6, 122, false); bm(FW_MODEL, -3, 8, -13 - s, 3, 22, -8 - s, 125, night_level() > 2); if (st == 5) { tilt = 1024; } }
+ else if (k == K_PIPER) { if (st == 4) { if (t > 24) { return; } y -= t * 10; } wl_rows(8, far ? 3 : 8); }
+ else if (k == K_SLEEK) { if (st == 4) { wl_rows(22, far ? 2 : 5); } else { wl_rows(16, far ? 3 : 6); } }
+ else if (k == K_DIGGER) { if (st == 4) { wl_rows(34, 3); y += isin(t * 300) >> 10; } else { wl_rows(27, far ? 2 : 7); } }
  else if (k == K_SIMMER) {
-  let w = 4 + (st == 0 ? t / 100 : (st == 4 ? 4 : max(4 - t / 50, 0)));
-  bm(FW_MODEL, 0 - w, 2, 2 - w, w, 2 * w, w - 2, 126, false); bm(FW_MODEL, 2 - w, 2, 0 - w, w - 2, 2 * w, w, 126, false); bm(FW_MODEL, 2 - w, 1, 2 - w, w - 2, 2 * w + 1, w - 2, 126, false);
-  bm(FW_MODEL, -2, w, w, -1, w + 2, w + 1, 90, false); bm(FW_MODEL, 1, w, w, 2, w + 2, w + 1, 90, false); bm(FW_MODEL, -1, 2 * w + 1, -1, 1, 2 * w + 3, 1, 122, false);
+  let w = 6 + (st == 0 ? t / 80 : (st == 4 ? 5 : max(5 - t / 40, 0)));
+  bm(FW_MODEL, 0 - w, 2, 2 - w, w, 2 * w, w - 2, 126, false); bm(FW_MODEL, 2 - w, 2, 0 - w, w - 2, 2 * w, w, 126, false); bm(FW_MODEL, -1 - w, w - 3, -1 - w, w + 1, w, w + 1, 122, false);
+  bm(FW_MODEL, -4, w + 2, w, -2, w + 5, w + 1, 90, false); bm(FW_MODEL, 2, w + 2, w, 4, w + 5, w + 1, 90, false); bm(FW_MODEL, -2, 2 * w, -2, 2, 2 * w + 4, 2, 122, false);
   if (st == 4 && !far) { vox_at(c_x(i), y + w * 32 + 40, c_z(i)); vox_spr(53, 130 + (t % 40) * 4, 200, (t >> 4) & 1); }
- } else if (st == 0) { wl_rows(33, 2); }
+ } else if (st == 0) { wl_rows(37, 2); }
  else {
-  let g = WL_GL[..]; bm_rows(FW_MODEL, g, 3, 0, 0); bm(FW_MODEL, -2, 2, -5, 2, 8, 4, 125, true); l = max(l, 50);
+  wl_rows(39, 4); bm(FW_MODEL, -5, 2, -8, 5, 14, 8, 125, true); l = max(l, 50);
   if (wl_lit < 2 && !far) { wl_lit += 1; lamp_moving(c_x(i), y + 170, c_z(i), 5, 6); }
  }
  vox_at(c_x(i), y, c_z(i)); vox_body(FW_MODEL, c_wind[i] + tilt * 65536, l);

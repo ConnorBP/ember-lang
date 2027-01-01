@@ -66,8 +66,8 @@ fn c_z(i: i64) -> i64 { return body_get(24 + i, 2); }
 // (the Rimer's 232: 3.4 blocks a second against the player's 4.2), the ticks of its wind-up
 const C_TAB: i64[70] = [ 420, 170, 180, 90, 200, 200, 300, 220, 120, 420,   300, 150, 520, 80, 110, 360, 300, 230, 400, 300,   99, 4, 5, 1, 4, 6, 3, 4, 3, 99,
     800, 330, 330, 230, 330, 280, 520, 330, 200, 800,   500, 250, 620, 150, 170, 390, 430, 330, 400, 500,   60, 100, 232, 110, 100, 60, 190, 110, 70, 60,   28, 28, 24, 28, 20, 28, 24, 28, 28, 28 ];
-fn c_w(k: i64) -> i64 { return k > 9 ? 150 : C_TAB[k]; }          // (from 10 on, long_wild.ember: all of one size)
-fn c_h(k: i64) -> i64 { return k > 9 ? 230 : C_TAB[10 + k]; }
+fn c_w(k: i64) -> i64 { return k > 9 ? 180 : C_TAB[k]; }          // (from 10 on, long_wild.ember: all of one size)
+fn c_h(k: i64) -> i64 { return k > 9 ? 320 : C_TAB[10 + k]; }
 fn c_hp0(k: i64) -> i64 { return k > 9 ? 3 : C_TAB[20 + k]; }
 fn c_dw(k: i64) -> i64 { return C_TAB[30 + k]; }
 fn c_dh(k: i64) -> i64 { return C_TAB[40 + k]; }
