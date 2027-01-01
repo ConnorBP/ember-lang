@@ -30,6 +30,8 @@ fn cd_ops(op: i64) {
     if (op == 814) { for (let mut i: i64 = 0; i < NITEM; i += 1) { if (g_it_id[i] != 0) { tracen(g_it_id[i]); tracen(g_it_x[i]); tracen(g_it_y[i]); tracen(g_it_z[i]); } } }
     if (op == 815) { g_py = load(51); g_px = load(52); g_pz = load(53); player_place(); }
     if (op == 817) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(vox_get(load(51), load(52), load(53))); tracen(vox_get(load(51), load(52) + 1, load(53))); }
+    if (op == 818) { let mut n: i64 = 0; let mut y0: i64 = 0; for (let mut k: i64 = 0; k < load(54); k += 1) { if (vox_get(load(51), load(52) + k, load(53)) == B_LIFT) { n += 1; y0 = load(52) + k; } } tracen(eye_y()); tracen(n); tracen(y0); }
+    if (op == 1617) { g_warm = WARM_MAX; }
     if (op == 816) { tracen(st_hands(ST_BD, ST_F)); tracen(st_pn); }
     if (op == 803) { tracen(cd_use(vox_get(load(51), load(52), load(53)), load(51), load(52), load(53)) ? 1 : 0); }
     if (op == 804) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_ground); tracen(g_warm); tracen(eye_y()); }
@@ -129,11 +131,106 @@ async function platesSection() {
   const a1 = await still(CART); check(a1 === '110', 'who stands in the doorway keeps it open, and it shuts when he has gone (' + a1 + ')');
   const a2 = await still(mutate(CART, '        if (!hit) { to = facing_id(k, q); }', '        to = facing_id(k, q);')); control(a2 !== '110', 'a door that shuts on whoever stands in it (' + a2 + ')'); const a3 = await still(mutate(CART, '!cd_door(x, y, z, v) && cd_dn < 16', '!cd_door(x, y, z, v) && cd_dn < 0')); control(a3 !== '110', 'a door that is not tried again (' + a3 + ')');
 }
+// ================================================================ what else hears it
+async function hearsSection() {
+  section('hears');
+  // a line of belts stands while it is pulled, and the spout; whoever rides on it stands, too; then it goes on, and everything arrives
+  const line = async (src, what) => {
+    const g = await S.fresh(src), { s, bx, bz } = g, z = bz + 4, r = {}; await crate(s, bx - 6, z, [K.I_TIN, 50], [K.I_TIN, 50]); await spout(s, bx - 5, z); await belt(s, bx - 4, z, 1, 8); await crate(s, bx + 4, z); const X = what === 'spout' ? bx - 5 : bx; await place(s, PULL, X, what === 'spout' ? F1 : FLOOR, z - 1); await cmd(s, 120, bx, F1, bz - 6, 0, 0); await run(s, 300, 0);
+    const n = async () => many(await held(s, bx + 4, z)); r.before = await n(); await use(s, X, what === 'spout' ? F1 : FLOOR, z - 1); await run(s, 260, 0); const a = await n(); await run(s, 400, 0); r.stands = (await n()) === a; r.lie = (await goods(s)).length; await cmd(s, 120, bx, F1, z, 0, 0); const p = await body(s); await run(s, 60, 0); r.rides = (await body(s)).x - p.x; await cmd(s, 120, bx, F1, bz - 6, 0, 0);
+    await use(s, X, what === 'spout' ? F1 : FLOOR, z - 1); await run(s, 30, 0); const d0 = await goods(s); await cmd(s, 120, bx, F1, z, 0, 0); const p1 = await body(s); await run(s, 40, 0); r.goes = (await body(s)).x - p1.x; await cmd(s, 120, bx, F1, bz - 6, 0, 0); await run(s, 900, 0); await cmd(s, 617); r.all = await n(); r.tin = (await countHere(s))[K.I_TIN]; end(g); return r;
+  };
+  const a = await line(CART, 'belt'); check(a.before > 0 && a.stands && a.lie >= 2 && a.rides === 0 && a.goes > 300 && a.all === 100 && a.tin === 100, 'a belt beside a pulled cord stands, and what is behind it and whoever is on it; let go it runs on, and all of it arrives (' + JSON.stringify(a) + ')');
+  const b = await line(CART, 'spout'); check(b.stands && b.lie === 0 && b.rides > 300 && b.all === 100 && b.tin === 100, 'a spout beside one stops pouring, the belts run on (' + JSON.stringify(b) + ')');
+  const c = await line(mutate(CART, ' || (cd_hn > 0 && cd_held(x, y - 1, z))) {', ') {'), 'belt'); control(!c.stands, 'goods that do not ask whether their belt stands (' + JSON.stringify(c) + ')');
+  // a belt dug away while it stands, its cord after it, and a belt laid there again
+  const again = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g; await belt(s, bx, bz + 4, 1, 1); await place(s, PULL, bx, FLOOR, bz + 3); await use(s, bx, FLOOR, bz + 3); await run(s, 10, 0); const h1 = (await info(s)).held; await cmd(s, 604, bx, FLOOR, bz + 4); await run(s, 4, 0); await cmd(s, 604, bx, FLOOR, bz + 3); await run(s, 10, 0); const h2 = (await info(s)).held; end(g); return [h1, h2].join(''); };
+  const q = await again(CART); check(q === '10', 'a belt that is dug away and its cord after it: the next one laid there runs (' + q + ')'); const q2 = await again(mutate(CART, 'if (cd_hn > 0) { cd_hold(gd_key(a, b, c), false); } if (cd_hears(v))', 'if (cd_hears(v))')); control(q2 !== '10', 'a belt that is remembered as standing for ever (' + q2 + ')');
+  // track: a point is thrown, a stop lets the cart go and holds the next
+  { const g = await S.fresh(CART), { s, bx, bz } = g, z = bz + 5; await cmd(s, 120, bx, F1, bz - 6, 0, 0); for (let k = -8; k <= 10; k++) await cmd(s, 16, bx + k, FLOOR, z, k === 0 ? K.TK_STOP : K.B_TRACK + 1); await cmd(s, 16, bx + 8, FLOOR, z + 1, K.B_TRACK); await cmd(s, 16, bx + 8, FLOOR, z, K.TK_P0);
+    await place(s, CORD, bx, FLOOR, z - 1); await cords(s, bx + 1, FLOOR, z - 1, 8, 0); await place(s, PULL, bx, FLOOR, z - 2); await cmd(s, 810, bx, FLOOR, z, 1); await run(s, 60, 0); const c0 = await cmd(s, 809), p0 = await get(s, bx + 8, FLOOR, z); await use(s, bx, FLOOR, z - 2); await run(s, 12, 0); const p1 = await get(s, bx + 8, FLOOR, z); await run(s, 60, 0); const c1 = await cmd(s, 809); await use(s, bx, FLOOR, z - 2); await run(s, 12, 0); const p2 = await get(s, bx + 8, FLOOR, z);
+    check(p0 === K.TK_P0 && p1 === K.TK_P1 && p2 === K.TK_P0 && c0[1] === bx && c1[1] > bx, 'a point is thrown and set back, a stop lets its cart go (' + JSON.stringify([p0, p1, p2, c0.slice(1, 4), c1.slice(1, 4)]) + ')'); end(g); }
+  // a keg in the moment of the pull, not when it is put beside a pulled cord; and what it tears apart is not lost
+  { const g = await S.fresh(CART), { s, bx, bz } = g; await place(s, PULL, bx - 9, F1, bz); await cords(s, bx - 8, F1, bz, 14, 0); await use(s, bx - 9, F1, bz); await run(s, 12, 0); await crate(s, bx + 7, bz + 1, [K.I_TIN, 50], [K.I_SILK, 31]); await belt(s, bx + 6, bz - 1, 1, 3); await cmd(s, 718, bx + 7, F1, bz - 1, K.I_BRONZE, 9); await S.give(s, 20, K.I_RESIN, 1); const want = await countHere(s); await place(s, K.B_KEG, bx + 6, F1, bz); await run(s, 30, 0); const n0 = (await cmd(s, 808))[0];
+    await use(s, bx - 9, F1, bz); await run(s, 12, 0); const n1 = (await cmd(s, 808))[0]; await use(s, bx - 9, F1, bz); await run(s, 12, 0); const n2 = (await cmd(s, 808))[0], b0 = (await cmd(s, 808))[2]; await cmd(s, 120, bx - 10, F1, bz - 8, 0, 0); await run(s, 260, 0); const b1 = (await cmd(s, 808))[2], m = await netsOf(s, bx - 12, bz - 12, 24); await S.settle(s); const now = await countHere(s);
+    check(n0 === 0 && n1 === 0 && n2 === 1 && b1 === b0 + 1 && same(now, want, [K.I_TIN, K.I_SILK, K.I_BRONZE]) && wrongIn(m, 0).bad.length === 0, 'a keg is lit in the moment of a pull, not by being set beside a cord; crate, belt and cords go with it, and no thing in them (' + JSON.stringify([n0, n1, n2, b1 - b0]) + ' ' + show(now, [K.I_TIN, K.I_SILK, K.I_BRONZE]) + ' ' + wrongIn(m, 0).bad + ')'); end(g); }
+  { const g = await S.fresh(mutate(CART, 'else if (cd_s && cd_fr) { cd_strike', 'else if (cd_s) { cd_strike')), { s, bx, bz } = g; await place(s, PULL, bx - 9, F1, bz); await use(s, bx - 9, F1, bz); await run(s, 12, 0); await place(s, K.B_KEG, bx - 8, F1, bz); await run(s, 30, 0); const n = (await cmd(s, 808))[0]; control(n === 1, 'a keg that is lit by being set down beside a pulled cord (' + n + ')'); end(g); }
+  // a bell rings once for a pull; a sluice plug is drawn
+  { const g = await S.fresh(CART), { s, bx, bz } = g; await place(s, PULL, bx - 3, F1, bz + 2); await cords(s, bx - 2, F1, bz + 2, 4, 0); await place(s, K.B_BELL, bx + 2, F1, bz + 2); await cmd(s, 16, bx - 2, F1, bz + 3, K.B_SLUICE); await run(s, 40, 0); const t0 = (await cmd(s, 808))[3]; await use(s, bx - 3, F1, bz + 2); await run(s, 12, 0); const t1 = (await cmd(s, 808))[3], v = await get(s, bx - 2, F1, bz + 3); await use(s, bx - 3, F1, bz + 2); await run(s, 30, 0); const t2 = (await cmd(s, 808))[3];
+    check(t1 > t0 && t2 === t1 && v === 0, 'a bell rings when it is pulled, not when it is let go, and a sluice plug is drawn (' + [t0, t1, t2, v] + ')'); end(g); }
+}
+
+// ================================================================ dusk
+async function duskSection() {
+  section('dusk');
+  const day = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, o = []; await place(s, EYE, bx - 3, F1, bz + 2); await cords(s, bx - 2, F1, bz + 2, 6, 0); for (let k = 0; k < 3; k++) await place(s, K.B_LAMP, bx - 2 + 2 * k, F1, bz + 3); await cmd(s, 16, bx, 30, bz, K.B_SLATE); const n = async () => { await cmd(s, 617); await run(s, 60, 0); return [...(await netsOf(s, bx - 12, bz - 12, 24)).values()].filter((v) => v === K.B_LAMP).length; };
+    await cmd(s, 3, 12000); o.push(await n()); await cmd(s, 3, 26900); o.push(await n()); await cmd(s, 3, 33000); o.push(await n()); await cmd(s, 3, 42600); o.push(await n()); await cmd(s, 3, 12000); o.push(await n());
+    // one is away when the night falls
+    await S.go(s, bx + 400, 40, bz); await cmd(s, 3, 33000); await run(s, 30, 0); await S.go(s, bx, F1, bz); o.push(await n()); end(g); return o.join(''); };
+  const a = await day(CART); check(a === '033003', 'the lamps on a dusk eye: by day, at nightfall, by night, in the morning, by day, and when one comes back by night (' + a + ')');
+  const b = await day(mutate(CART, 'else if (dusk && v == B_EYE) { cd_ask(k, 1);', 'else if (false) { cd_ask(k, 1);')); control(b !== '033003', 'a dusk eye that nobody asks at nightfall (' + b + ')');
+}
+
+// ================================================================ the lift
+// a lift in the floor at (x, z), a cord n high beside it (+x), a pull at its foot one farther
+async function shaft(s, x, z, n) { await cmd(s, 16, x, FLOOR, z, 0); await cords(s, x + 1, FLOOR, z, n, 1); await place(s, PULL, x + 2, FLOOR, z); await place(s, LIFT, x, FLOOR, z); await run(s, 20, 0); }
+const ride = (s, x, z) => use(s, x + 2, FLOOR, z);
+async function liftSection() {
+  section('lift');
+  // you, up eight and down again: softly, without harm, and the lift is there once in every tick
+  { const g = await S.fresh(CART), { s, bx, bz } = g, x = bx + 3, z = bz + 3; await shaft(s, x, z, 9); await cmd(s, 120, x, F1, z, 0, 0); await run(s, 20, 0); const w0 = (await body(s)).warm, eye = [], n = []; let viol = 0; const go = async (t) => { await ride(s, x, z); for (let i = 0; i < t; i++) { const e = await cmd(s, 818, x, FLOOR, z, 12); eye.push(e[0]); n.push(e[1]); viol = Math.max(viol, (await tk(s, 0)).viol || 0); } };
+    await go(45); const up = await body(s), at = await liftAt(s, x, z); await go(45); const dn = await body(s), at2 = await liftAt(s, x, z); const jump = eye.map((v, i) => Math.abs(v - (i ? eye[i - 1] : v))).reduce((a, b) => Math.max(a, b), 0);
+    check(up.y === (FLOOR + 9) * 256 && at[0] === FLOOR + 8 && dn.y === F1 * 256 && at2[0] === FLOOR && n.every((v) => v === 1) && up.warm >= w0 - 1 && dn.warm >= w0 - 1 && viol === 0, 'it takes you up eight blocks and down again, unharmed; in every tick there is one lift (' + JSON.stringify([up.y / 256, at, dn.y / 256, at2, viol]) + ')'); check(jump <= 80, 'the eye goes evenly: ' + jump + ' of 256 in two ticks at most'); end(g); }
+  // what is on it: a heap, a bundle, a good of the belts, a load, a creature; six ways up and down, the last ones with a save in the middle
+  for (const what of ['heap', 'bundle', 'good', 'load', 'creature']) {
+    const trip = async (src) => {
+      const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3, o = []; await shaft(s, x, z, 7); await cmd(s, 120, bx - 6, F1, bz - 6, 0, 0); if (what === 'heap') await cmd(s, 813, 2, K.I_TIN, x * 256 + 128, F1 * 256, z * 256 + 128); if (what === 'bundle') { for (let i = 0; i < 14; i++) await cmd(s, 609, K.I_TIN, 50, x, F1, z); await S.settle(s); await cmd(s, 617); } if (what === 'good') await cmd(s, 718, x, F1, z, K.I_TIN, 11); if (what === 'load') await cmd(s, 811, x, F1, z); if (what === 'creature') await cmd(s, 22, K.K_TUFT, x, F1, z); await run(s, 10, 0);
+      const where = async () => { if (what === 'heap') { const e = await cmd(s, 814); return e.length === 4 ? e[2] / 256 : -1; } if (what === 'bundle') { const l = (await S.listsOf(s)).filter((q) => q.kind === 33 && q.st.length), t = l.length ? l : (await S.landOf(s, 33)); return t.length && new Set(t.map((q) => q.y)).size === 1 && t[0].x === x && t[0].z === z ? t[0].y : -1; } if (what === 'good') { const l = await goods(s); return l.length === 1 && l[0].x === x ? l[0].y : -1; } if (what === 'load') { for (let y = F1; y < F1 + 9; y++) if ((await cmd(s, 812, x, y, z))[0]) return y; return -1; } const e = await cmd(s, 805); return e.length ? Math.round(e[2] / 256) : -1; };
+      const want = await countHere(s); for (let i = 0; i < 6; i++) { await ride(s, x, z); if (i > 3) { await run(s, 20, 0); await cmd(s, 17); } await run(s, 66, 0); await cmd(s, 617 + (what === 'creature' ? 1000 : 0)); if (what === 'bundle' && i < 4) { const y = (await liftAt(s, x, z))[0]; o.push([y + 1 - F1, await where() - F1].join('/')); } else o.push([(await liftAt(s, x, z))[0] + 1 - F1, await where() - F1].join('/')); if (what === 'creature') { const e = await cmd(s, 805); if (e.length && (e[1] >> 8 !== x || e[3] >> 8 !== z)) break; } }
+      if (what === 'bundle') await run(s, 2600, 0); await S.settle(s); const now = await countHere(s); const t = what === 'load' ? 1 : now[K.I_TIN] || 0; end(g); return { o, ok: same(now, want, [K.I_TIN]), t };
+    };
+    const r = await trip(CART), pair = r.o.filter((v) => { const [a, b] = v.split('/'); return a === b; }).length; check(r.ok && pair === r.o.length && r.o.length > (what === 'creature' ? 0 : 5) && r.o.some((v) => v === '6/6'), 'a ' + what + ' goes with it, and is there once (' + JSON.stringify(r) + ')');
+    if (what === 'bundle') { const c = await trip(mutate(CART, '    if (e < 0) { if (st_at(K_BUNDLE, x, to, z) != 0) { return false; } st_move(', '    if (true) { st_move(')); control(!c.ok || c.o.join() !== r.o.join(), 'a bundle that does not ask for the entry it left in a cell (' + JSON.stringify(c) + ')'); }
+  }
+  // no room over your head; somebody under it; half on its edge; a crate on it; the cord cut on the way
+  const narrow = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3, r = {}; await shaft(s, x, z, 9); await cmd(s, 16, x, F1 + 5, z, K.B_SLATE); await cmd(s, 120, x, F1, z, 0, 0); await run(s, 5, 0); await ride(s, x, z); let viol = 0; const go = async (n) => { for (let i = 0; i < n; i++) viol = Math.max(viol, (await tk(s, 0)).viol || 0); }; await go(160); r.under = [(await liftAt(s, x, z))[0] - FLOOR, ((await body(s)).y - F1 * 256) / 256]; await cmd(s, 16, x, F1 + 5, z, 0); await go(140); r.top = (await liftAt(s, x, z))[0] - FLOOR;
+    await cmd(s, 120, x, F1 - 1, z, 0, 0); await ride(s, x, z); await go(200); r.over = (await liftAt(s, x, z))[0] - FLOOR; r.alive = (await body(s)).y === FLOOR * 256 || (await body(s)).y; await cmd(s, 120, bx - 5, F1, bz - 5, 0, 0); await go(140); r.down = (await liftAt(s, x, z))[0] - FLOOR; r.viol = viol; end(g); return r; };
+  const a = await narrow(CART); check(a.under.join() === '3,3' && a.top === 8 && a.over >= 2 && a.over <= 3 && a.down === 0 && a.viol === 0, 'it stands before a ceiling your head would touch, and over whoever stands under it, and goes on when the way is free (' + JSON.stringify(a) + ')');
+  const a2 = await narrow(mutate(CART, 'let v = vox_get(a, e, c); if (v != 0 && !is_water(v)) { return false; }', 'let v = vox_get(a, e, c); if (v != 0 && !is_water(v)) { return true; }')); control(a2.viol > 0 || a2.under.join() !== '3,3', 'a lift that does not ask whether your head has room (' + JSON.stringify(a2) + ')');
+  const a3 = await narrow(mutate(CART, '|| cd_bodies(x, z, (y - 1) * 256, y * 256) != 0 ||', '||')); control(a3.viol > 0 || a3.over < 2, 'a lift that comes down on whoever is under it (' + JSON.stringify(a3) + ')');
+  { const g = await S.fresh(CART), { s, bx, bz } = g, x = bx + 3, z = bz + 3, r = {}; await shaft(s, x, z, 6); const edge = async (d) => { await cmd(s, 120, x, F1, z, 0, 0); await cmd(s, 815, F1 * 256, x * 256 + 128, z * 256 + 128 + d); await run(s, 3, 0); await ride(s, x, z); await run(s, 70, 0); const b = await body(s), q = [(await liftAt(s, x, z))[0] - FLOOR, (b.y - F1 * 256) / 256, b.z - z * 256 - 128]; await ride(s, x, z); await cmd(s, 120, bx - 5, F1, bz - 5, 0, 0); await run(s, 80, 0); return q; }; r.in = await edge(110); r.out = await edge(170); const down = (await liftAt(s, x, z))[0];
+    check(r.in[0] === 5 && r.in[1] === 5 && Math.abs(r.in[2]) <= 51 && r.out[0] === 5 && r.out[1] === 0 && r.out[2] >= 200 && down === FLOOR, 'who stands on its edge is taken to its middle, or put off it where he is rather beside it (' + JSON.stringify(r) + ')');
+    await S.give(s, 23, K.B_CRATE, 1); await S.put(s, K.B_CRATE, x, z); await ride(s, x, z); await run(s, 60, 0); const c = [(await liftAt(s, x, z))[0] - FLOOR, await get(s, x, F1, z)]; await ride(s, x, z); await cmd(s, 604, x, F1, z); await run(s, 80, 0); check(c[0] === 0 && c[1] === K.B_CRATE, 'a block on it holds it (' + c + ')');
+    await ride(s, x, z); await run(s, 26, 0); const mid = (await liftAt(s, x, z))[0] - FLOOR; await cmd(s, 604, x + 1, FLOOR + 1, z); await run(s, 90, 0); const q = await liftAt(s, x, z), m = await netsOf(s, bx - 12, bz - 12, 24); check(mid > 0 && mid < 5 && q.length === 1 && q[0] - FLOOR === 2 && wrongIn(m, 0).bad.length === 0, 'the cord cut on its way: it goes down as far as the cord beside it goes, and stands (' + JSON.stringify([mid, q.map((v) => v - FLOOR), wrongIn(m, 0).bad]) + ')');
+    await cmd(s, 604, x, q[0], z); await run(s, 20, 0); check((await liftAt(s, x, z)).length === 0 && (await info(s)).lifts === 0, 'dug it is gone'); end(g); }
+  // a lift whose own plate it could pull: a heap and you on the edge between the plate and the lift. It comes to rest
+  const own = async (src, who) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3; await shaft(s, x, z, 5); await place(s, PLATE, x, FLOOR, z + 1); await place(s, CORD, x + 1, FLOOR, z + 1); await run(s, 20, 0); await cmd(s, 120, bx - 5, F1, bz - 5, 0, 0); const d = 128 + 20; if (who === 'heap') await cmd(s, 813, 2, K.I_TIN, x * 256 + 128, F1 * 256, z * 256 + 128 + d); else { await cmd(s, 120, x, F1, z, 0, 0); await cmd(s, 815, F1 * 256, x * 256 + 128, z * 256 + 128 + d); } let steps = 0, last = FLOOR, late = 0; for (let i = 0; i < 1500; i++) { const y = (await cmd(s, 818, x, FLOOR, z, 9))[2]; if (y !== last) { steps++; if (i > 700) late++; } last = y; if (i % 400 === 0) await cmd(s, 617); } end(g); return { steps, late }; };
+  for (const who of ['heap', 'you']) { const q = await own(CART, who); check(q.late === 0 && q.steps > 0, (who === 'you' ? 'you' : 'a heap') + ' half on a plate and half on the lift it pulls: it comes to rest (' + JSON.stringify(q) + ')'); }
+  const q = await own(mutate(CART, 'if (cd_lw[i] > 0 && cd_lt[i] - g_play_t <= 8) { cd_middle(x, y, z); }', ''), 'heap'); control(q.late > 0, 'a lift that takes whoever is on its edge as he stands goes up and down for ever (' + JSON.stringify(q) + ')');
+}
+
+// ================================================================ a battery that dies while one rides
+async function ridingSection() {
+  section('riding');
+  const trip = async (src) => {
+    const g = await S.fresh(src), { host, bx, bz } = g; let { s } = g; const x = bx + 3, z = bz + 3, H = 16, out = []; for (let y = 1; y <= H + 3; y++) for (const [a, b] of [[-1, 0], [0, 1], [0, -1]]) if (y > 2 || a !== -1) await cmd(s, 16, x + a, FLOOR + y, z + b, K.B_SLATE); await shaft(s, x, z, H); await cmd(s, 120, x, F1, z, 0, 0); await run(s, 10, 0); await S.settle(s); await cmd(s, 617);
+    const pics = S.film(host); await ride(s, x, z); for (let i = 0; i < 9; i++) { await run(s, 9, 0); await cmd(s, 17); } await run(s, 90, 0); await ride(s, x, z); for (let i = 0; i < 9; i++) { await run(s, 9, 0); await cmd(s, 17); } await run(s, 90, 0); host.be.landed = host.bs.landed = null; await S.kill(s, host); let worst = null, n = 0, mid = 0;
+    for (const p of pics.filter((_, i) => !QUICK || i % 3 === 0)) { n++; const h = S.hostFrom(p), t = await S.boot(h, src); await S.toPlay(t); let viol = 0; const b0 = await body(t); for (let i = 0; i < 40; i++) viol = Math.max(viol, (await tk(t, 0)).viol || 0); const b = await body(t), l = await liftAt(t, x, z, FLOOR - 1, H + 4), on = l.length === 1 && Math.round(b.y / 256) === l[0] + 1; if (l.length && l[0] > FLOOR && l[0] < FLOOR + H - 1) mid++; await run(t, 260, 0); const e = await body(t), l2 = await liftAt(t, x, z, FLOOR - 1, H + 4); if (l.length !== 1 || l2.length !== 1 || viol || e.warm < 590 || Math.round(e.y / 256) !== l2[0] + 1) worst = { n, l, l2, viol, y: b.y / 256, y2: e.y / 256, warm: e.warm, on }; h.drv.unbind(); }
+    return { n, mid, worst };
+  };
+  const r = await trip(CART); check(!r.worst && r.mid > 2, 'the battery dies at ' + r.n + ' moments of a ride up and down (' + r.mid + ' with the lift on its way): each time one stands on the lift, unharmed, and there is one lift (' + JSON.stringify(r.worst) + ')');
+  const c = await trip(mutate(CART, 'if (cd_fix && vox_ready() >= 48) { cd_fix = false; cd_lands(); }', '')); control(c.worst, 'a ride that is not put right after a load (' + JSON.stringify(c.worst) + ')');
+}
+
 async function main() {
   M = await S.open();
   if (want('words')) await wordsSection();
   if (want('net')) await netSection();
   if (want('plates')) await platesSection();
+  if (want('hears')) await hearsSection();
+  if (want('dusk')) await duskSection();
+  if (want('lift')) await liftSection();
+  if (want('riding')) await ridingSection();
   for (const n of [...ONLY, ...SKIP]) check(asked.has(n), 'there is a section ' + n);
   if (fails) { console.log('cairnlight_cords_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_cords_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');

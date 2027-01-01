@@ -336,7 +336,6 @@ fn ct_step(id: i64) {
     let mass: i64 = ct_mass(c);
     let mut held: bool = (fl & 4) != 0; let mut soaked: bool = false;
     if (held && ridden) { held = false; }
-    if (held && cd_hn > 0 && cd_held(x, y, z)) { held = false; v = max(v, 1600); }          // (a stop beside a pulled cord lets it go)
     if (held) { v = 0; }
     else {
         // the pull of the slope, the friction, the pole and the brake
@@ -387,7 +386,8 @@ fn ct_step(id: i64) {
     if (al < 0) { al = 0; }
     // a stop holds a cart nobody sits in, at the middle of the piece
     let here: i64 = k == 0 ? pv : vox_get(cx, cy, cz);
-    if (here == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0 && !(cd_hn > 0 && cd_held(cx, cy, cz))) { al = CT_LEN / 2; v = 0; held = true; }
+    if (here == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0 && !(cd_hn > 0 && cd_held(cx, cy, cz))) {          // (one beside a pulled cord lets it through: long_cords.ember)
+        al = CT_LEN / 2; v = 0; held = true; }
     if (here != TK_STOP) { held = false; }
     if (cx != x || cy != y || cz != z) { thing_set(id, 1, cx); thing_set(id, 2, cy); thing_set(id, 3, cz); }
     let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0) | (soaked ? 16 : 0));

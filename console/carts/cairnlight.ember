@@ -14504,7 +14504,6 @@ fn ct_step(id: i64) {
     let mass: i64 = ct_mass(c);
     let mut held: bool = (fl & 4) != 0; let mut soaked: bool = false;
     if (held && ridden) { held = false; }
-    if (held && cd_hn > 0 && cd_held(x, y, z)) { held = false; v = max(v, 1600); }
     if (held) { v = 0; }
     else {
 
@@ -14555,7 +14554,8 @@ fn ct_step(id: i64) {
     if (al < 0) { al = 0; }
 
     let here: i64 = k == 0 ? pv : vox_get(cx, cy, cz);
-    if (here == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0 && !(cd_hn > 0 && cd_held(cx, cy, cz))) { al = CT_LEN / 2; v = 0; held = true; }
+    if (here == TK_STOP && !ridden && !held && al >= CT_LEN / 2 && v > 0 && !(cd_hn > 0 && cd_held(cx, cy, cz))) {
+        al = CT_LEN / 2; v = 0; held = true; }
     if (here != TK_STOP) { held = false; }
     if (cx != x || cy != y || cz != z) { thing_set(id, 1, cx); thing_set(id, 2, cy); thing_set(id, 3, cz); }
     let na: i64 = ct_pack(al, ei, eo, (fl & 1) | (held ? 4 : 0) | (back ? 8 : 0) | (soaked ? 16 : 0));
@@ -18285,10 +18285,15 @@ fn cd_tell(x: i64, y: i64, z: i64, v: i64) {
     else if (is_swing(v)) { if (is_open(v) != cd_s && !cd_door(x, y, z, v) && cd_dn < 16) { cd_dk[cd_dn] = gd_key(x, y, z); cd_ds[cd_dn] = cd_s ? 1 : 0; cd_dn += 1; } }
     else if (v == B_LIFT) { cd_lift(gd_key(x, y, z), cd_s ? 1 : 0 - 1); }
     else if (is_belt(v) || v == B_SPOUT || tk_is(v)) {
-        cd_hold(gd_key(x, y, z), cd_s); if (!tk_point(v) || (v == TK_P1) == cd_s) { return; }
+        cd_hold(gd_key(x, y, z), cd_s); if (v == TK_STOP && cd_s) { cd_send(ct_on_piece(x, y, z), x, y, z); }
+        if (!tk_point(v) || (v == TK_P1) == cd_s) { return; }
         vox_set(x, y, z, cd_s ? TK_P1 : TK_P0); cd_tone(4, 5, x, z, 260, 120, 50);
     }
     else if (cd_s && cd_fr) { cd_strike(x, y, z, v); }
+}
+fn cd_send(c: i64, x: i64, y: i64, z: i64) {
+    let a = thing_get(c, 4); let eo = (a >> 16) & 3; if (c == 0 || ((a >> 20) & 1) != 0) { return; }
+    thing_set(c, 4, ct_can_go(x, y, z, eo) ? a & ~(1 << 22) : ct_pack(clamp(CT_LEN - (a & 65535), 0, CT_LEN - 1), eo, (a >> 18) & 3, ((a >> 20) & 9) ^ 8)); thing_set(c, 5, max(thing_get(c, 5), 1600));
 }
 fn cd_strike(x: i64, y: i64, z: i64, v: i64) {
     if (v == B_KEG) { if (!keg_light(x, y, z)) { lk_queue(x, y, z); } }
