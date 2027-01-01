@@ -4663,7 +4663,7 @@
       return f.text(exId).then(function (text) { return { e: e, text: text }; });
     }).then(function (r) {
       const title = freeTitle(r.e.title);
-      const id = createUserCart({ title: title, files: { 'main.ember': r.text }, tabs: [], active: '', from: 'new' });
+      const id = createUserCart({ title: title, files: EP.CartBundle.split(r.text, EP.CartFiles.ENTRY).files, tabs: [], active: '', from: 'new' });   // (an example of several files is them)
       if (!id) return { ok: false, error: 'No room for another cart of your own.' };
       openCart(id);
       const made = 'Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.';

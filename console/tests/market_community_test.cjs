@@ -543,7 +543,7 @@ async function runMarketBrowserUi() {
   Object.defineProperty(env.Node.prototype, 'style', { get() { if (!this._style) this._style = {}; return this._style; } });
   Object.assign(G, { TextEncoder, TextDecoder, URL, URLSearchParams, console, crypto: require('crypto').webcrypto, setImmediate });
   const ctx = vm.createContext(G);
-  for (const f of ['cart_market.js', 'auth_publish_ui.js']) {
+  for (const f of ['cart_bundle.js', 'cart_market.js', 'auth_publish_ui.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'web', 'console', f), 'utf8'), ctx, { filename: f });
   }
   const UI = G.EP.AuthPublishUi;
