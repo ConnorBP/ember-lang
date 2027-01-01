@@ -2122,3 +2122,15 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## The compilers and the module loader after the review of 1 January (2027-01-01, `fix/jit-round`)
+What the allocator takes for granted and who keeps it: `src/regalloc.hpp`; how the memory check works: the head of `src/thin_ir_memory.cpp`; the fuzzers: `tools/fuzz/README.md`.
+- [x] `x = a + x` in a loop gave `a + a` on x64 with optimisation passes and JIT level 1 or 2: the left side was read into the register the right side still lived in. Repaired where operands are placed; fixture `valid_fix_operand_in_target_register`, run at every level. The console, its games and Ember Window do not use register allocation; of the plug-in's own filters no function's code changes.
+- [x] Beside it: a whole number that is live at the head of a block beginning with a call could have stayed in a register the call may change; the numbers of a slice trap are read before r9 is written; the collector gives a charge back when its table cannot grow.
+- [x] The check after each pass refused `g = a` for arrays and structs under `ssa` and the plug-in's recipe (`valid_fix_array_copied_into_global`).
+- [x] Unsigned `.em` modules with IR are refused by default, like raw code: `EmLoadPolicy::allow_unsigned_ir`, `ember --allow-unsigned-em`.
+- [x] The memory check of loaded IR is written anew (`src/thin_ir_memory.cpp`, 1,400 lines instead of 2,200 in `thin_ir_ser.cpp`), with a fuzzer that judges by a machine of its own and also runs what was accepted on the interpreter and through the real loader (`tests/em_memory`). It is still a second line: the default stays closed.
+- [x] Fuzzers for what none ran: register allocation at every level, arrays and payload enums by value, the collector's heap (`tools/fuzz/jit_fuzz.py`; four faults as controls; a nightly job).
+- [ ] The memory check refuses what it cannot follow: calls into other modules, lambdas, pointers of the collector, loops nested so deep that the states do not settle. `ember emit-em` then writes raw code. Calls into other modules would need the signatures in the module registry.
+- [ ] A slice of a variable whose block has ended can be kept in an outer variable (`v = a[..]` in a loop), and sees the bytes change when the block comes round again. All back ends agree and no memory is touched that is not the function's own; the language should refuse it, as it refuses returning one.
+- [ ] `float` and whole-number halves of `src/regalloc.cpp` still list apart which operation touches which bytes of the frame (and so do `thin_effects.cpp` and both emitters): one function for all five.
