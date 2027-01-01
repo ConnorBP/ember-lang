@@ -5,7 +5,7 @@
 // The save of the last moment (web/console/blob_leave.js): the page is given a store whose write at the moment of leaving is dropped on purpose (the transaction is aborted, so no
 // answer comes), and the newest save must still be there after a reload, after closing the tab, after changing the game and after a restart; an old entry in localStorage must
 // not overtake a newer save, a deleted one or an imported one; a damaged entry is dropped; a full localStorage changes nothing. Controls: without blob_leave.js the dropped save is gone;
-// by the number alone an old entry overtakes an imported save, and the save another tab made later. No verdict here depends on a waiting time: the page is asked for its state until it has it.
+// by the number alone an old entry overtakes an imported save, and the save another tab made later; and a text typed last has room beside the entries. No verdict here depends on a waiting time: the page is asked for its state until it has it.
 // Never the user's browser: its own profile in OUT. Nothing is deleted recursively. EMBER_WEB_MODULE_DIR: take the wasm modules from there.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -434,6 +434,28 @@ async function twoTabs(label, patch) {
   control(k.got === k.lostN && k.got !== k.later, 'by the number alone the closed tab\'s entry comes over it (' + k.got + ', the later save was ' + k.later + ')');
 }
 
+// 7. localStorage nearly full: a text typed in the moment before the page is left has to fit beside an entry of a large save: the entry gives its room. Control: without that the text is lost.
+async function fullDraft(label, patch) {
+  APP_PATCH = patch;
+  const c = await start(DROP, label); await settled(c);
+  // room for 3000 characters is left; the entry (the small cart's save) is made big by its text here: a cart of this size is not needed for the rule
+  const res = await c.ev('(function(){ var BL=EmberBlobLeave, P=' + JSON.stringify(LSKEY) + '; localStorage.setItem(P, BL.encode(4000000000, new Uint8Array(30000), [[3999999999, 1]])); localStorage.removeItem("blobs_check:filler"); var k=0, step=1000000; while(step>=100){ try { localStorage.setItem("blobs_check:filler", "x".repeat(k+step)); k+=step; } catch(e){ step=Math.floor(step/10); } } localStorage.setItem("blobs_check:filler", "x".repeat(k-3000)); return k; })()');
+  const word = 'typed in the last moment';
+  await c.ev('(function(){ EP.App.editor().focus(); document.execCommand("insertText", false, "\\n// ' + word + ' ' + 'z'.repeat(20000) + '\\n"); window.dispatchEvent(new Event("pagehide")); })()');
+  const has = await c.ev('Object.keys(localStorage).some(function(k){ return /:f?draft:/.test(k) && localStorage[k].indexOf(' + JSON.stringify(word) + ') >= 0; })');
+  await c.ev('localStorage.removeItem("blobs_check:filler")');
+  await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()'); await c.send('Input.insertText', { text: SRC });
+  await c.ev('window.dispatchEvent(new Event("pagehide")); localStorage.removeItem(' + JSON.stringify(LSKEY) + ')');
+  await closeTab(c);
+  APP_PATCH = null;
+  return { has, res };
+}
+{
+  const r = await fullDraft('a full localStorage and a text', null);
+  check(r.has, 'the text typed just before leaving is stored, the entry gave its room (localStorage held ' + r.res + ' characters beside it)');
+  const k = await fullDraft('control: a full localStorage and a text', [["if (!window.EmberBlobLeave || !window.EmberBlobLeave.dropAll(l, NS + 'blob:')) throw e;", 'throw e;']]);
+  control(!k.has, 'without that rule the text typed last is not stored');
+}
 console.log(fails ? 'blobs_check: FAIL (' + fails + ')' : 'blobs_check: PASS');
 A.close();
 process.exit(fails ? 1 : 0);

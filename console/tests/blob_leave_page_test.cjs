@@ -12,6 +12,7 @@
 //   7. what another tab, an older page, an import or a page from the back/forward cache saved is never overtaken, whatever the numbers say
 //   8. the slots of one leave are kept together or not at all
 //   9. an endless world: no save of the last moment while a region of that moment lies neither in its journal nor in the store
+//  10. every other key of the page goes first when localStorage is full
 // Node only.
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -409,6 +410,28 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     // an entry above the limit of size is left to IndexedDB
     const w4 = makeIdb(), ls4 = makeLs(); const p4 = await start(w4, ls4); p4.save(0, Array.from({ length: BL.MAX_BYTES + 1 }, () => 7)); p4.blobLeave(); await turns(); await idle(p4);
     check(ls4.m.size === 0 && stored(w4, 0) && stored(w4, 0).bytes.length === BL.MAX_BYTES + 1, '6: a save above the limit (' + BL.MAX_BYTES + ' bytes) is only written to the store');
+  }
+  // ---- 10. localStorage nearly full: a text, a small save or a region that does not fit beside the entries gets their room ----
+  {
+    const a = SOURCE.indexOf('  const memOnly = new Set();'), b = SOURCE.indexOf("  const MOCK = HASH === '#mock'"), ja = SOURCE.indexOf('  function regionJournal() {'), jb = SOURCE.indexOf('  function regionBind(id) {');
+    const storeOf = (ls, change) => {
+      let src = "const mem = new Map(), previewMem = new Map(), isPreviewKey = () => false, EMBED = false, HASH = '', NS = 't:';\n" + SOURCE.slice(a, b) + SOURCE.slice(ja, jb);
+      if (change) src = once(src, change[0], change[1]);
+      const sb = { window: { EmberBlobLeave: BL, localStorage: ls }, addLog() {} };
+      return vm.runInNewContext(src + '\n({ store, journal: regionJournal(), memOnly })', sb);
+    };
+    const tight = (room) => { const ls = makeLs(), set = ls.setItem; ls.setItem = (k, v) => { let n = k.length + String(v).length; for (const [q, w] of ls.m) if (q !== k) n += q.length + w.length; if (n > room) { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; } set(k, v); }; return ls; };
+    const fill = () => { const ls = tight(5000); putEntry(ls, 0, 3, new Uint8Array(2000)); ls.setItem('t:draft:c', 'old'); return ls; };
+    let ls = fill(), p = storeOf(ls); p.store.set('t:draft:c', 'x'.repeat(4000));
+    check(ls.getItem('t:draft:c').length === 4000 && p.store.durable('t:draft:c') && entryOf(ls, 0) === null, '10: a text that does not fit beside an entry is stored, the entry goes');
+    ls = fill(); p = storeOf(ls); p.journal.setItem('t:blob:c:regj:1:0:0', 'x'.repeat(4000));
+    check(ls.getItem('t:blob:c:regj:1:0:0').length === 4000 && entryOf(ls, 0) === null && p.journal.length === 2 && p.journal.getItem('t:draft:c') === 'old', '10: so is a region in its journal');
+    ls = fill(); p = storeOf(ls); p.store.set('t:draft:c', 'x'.repeat(40));
+    check(entryOf(ls, 0) !== null, '10: a text that fits leaves the entry where it is');
+    ls = fill(); p = storeOf(ls); p.store.set('t:draft:c', 'x'.repeat(9000));
+    check(!p.store.durable('t:draft:c') && p.store.get('t:draft:c').length === 9000 && ls.getItem('t:draft:c') === 'old', '10: a text that does not fit at all is kept in memory as before, the older one stays stored');
+    ls = fill(); p = storeOf(ls, ["if (!window.EmberBlobLeave || !window.EmberBlobLeave.dropAll(l, NS + 'blob:')) throw e;", 'throw e;']); p.store.set('t:draft:c', 'x'.repeat(4000));
+    control(ls.getItem('t:draft:c') === 'old', '10: without the rule the text typed last is lost to the entry');
   }
   if (failures) { console.log('blob_leave_page_test: FAIL (' + failures + ' of ' + checks + ')'); process.exit(1); }
   console.log('blob_leave_page_test: PASS (' + checks + ' checks)');

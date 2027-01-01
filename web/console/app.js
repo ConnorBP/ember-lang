@@ -26,6 +26,13 @@
   const previewMem = new Map();
   const isPreviewKey = function (k) { const at = k.indexOf(':' + PREVIEW_ID); return at > 0 && /^:#link(:.*|\.[0-9]+)?$/.test(k.slice(at)); };
   const memOnly = new Set();             // keys whose last localStorage write failed: memory is the newest copy
+  // A write to localStorage that does not fit: the saves of the last moment (blob_leave.js), a second copy that is only there for a browser that drops a write, give their room to it
+  function setWithRoom(l, k, v) {
+    try { l.setItem(k, v); } catch (e) {
+      if (!window.EmberBlobLeave || !window.EmberBlobLeave.dropAll(l, NS + 'blob:')) throw e;
+      l.setItem(k, v);
+    }
+  }
   const store = {
     ls: function () {
       if (HASH === '#nostore' || EMBED) return null;
@@ -42,7 +49,7 @@
     set: function (k, v) {
       if (isPreviewKey(k)) { previewMem.set(k, v); return; }
       mem.set(k, v);
-      try { const l = store.ls(); if (l) l.setItem(k, v); memOnly.delete(k); if (!l) memOnly.add(k); }
+      try { const l = store.ls(); if (l) setWithRoom(l, k, v); memOnly.delete(k); if (!l) memOnly.add(k); }
       catch (e) {
         memOnly.add(k);
         if (!store.warned) {
@@ -1008,13 +1015,20 @@
       } catch (e) { blobLost(db, e); answer(null); }
     }, null);
   }
+  // localStorage as the journal of the regions: a region that does not fit beside the saves of the last moment gets their room
+  function regionJournal() {
+    let l = null;
+    try { l = window.localStorage; } catch (e) { l = null; }
+    if (!l) return null;
+    return { get length() { return l.length; }, key: function (i) { return l.key(i); }, getItem: function (k) { return l.getItem(k); }, removeItem: function (k) { l.removeItem(k); }, setItem: function (k, v) { setWithRoom(l, k, v); } };
+  }
   function regionBind(id) {
     if (EMBED || !M || typeof M._ec_reg_pull !== 'function' || !window.EmberRegionStore) { regionDriver = null; return; }   // (a framed copy keeps nothing in browser storage)
     const RS = window.EmberRegionStore;
     regionToldNoDb = false;
     const gen = blobGen;
     if (regionDriver) regionDriver.release();
-    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), (function () { try { return window.localStorage; } catch (e) { return null; } })()), {
+    regionDriver = new RS.RegionDriver(M, new RS.RegionStore(regionBackend(), blobKeyBase(id), regionJournal()), {
       locks: (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') ? navigator.locks : null,
       lockPrefix: blobKeyBase(id) + 'lock:',
       unavailable: function () { return typeof indexedDB === 'undefined'; },
