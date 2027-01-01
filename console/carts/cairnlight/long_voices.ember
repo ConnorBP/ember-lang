@@ -47,7 +47,7 @@ pad c...............*
 }
 fn vo_song(k: i64) {
  // the Meadows: an open road, the morning in front of one
- if (k == 0) { vo_play(r"""tune meads tps 8 key D mode 4 lead 1 6 bass 3 7
+ if (k == 0) { vo_play(r"""tune meads tps 8 key D mode 4 lead 1 8 bass 3 9
 filter bass cascade12 cut 310 res 4 env 4 dec 220 drive 6 key 4
 lead 4..7..8.9.......|8..7..6.4.......|5..7..8.7...5...|4.......----4.5.|7..9..8.7...9...|a..9..8.6.......|a..9..7.5...7...|7.......--------
 bass r..r..f.o...f.t.|r..r..r.t...f...*
@@ -65,7 +65,8 @@ drums 5.4.6.4.1.5.6.4.*
 chords 03060340
 """); }
  // the Low Fens: wide and flat, a drop now and then
- else if (k == 2) { vo_play(r"""tune marsh tps 10 key E mode 5 lead 2 7 glide 180
+ else if (k == 2) { vo_play(r"""tune marsh tps 10 key E mode 5 lead 2 7 bass 3 11 glide 180
+filter bass cascade12 cut 280 res 3 env 3 dec 350 drive 6 key 4
 lead 7...........6...|4.......2.......|3....~5.....3...|2...........----|4...........6...|9.......7.......|8....~6.....3...|4...........----
 bass r.......----f...|r.....r.t.......*
 arp 4...----4...----|4...----3...----*
@@ -73,8 +74,8 @@ drums 4.......2.......|4.....4.2.....4.*
 chords 05300560
 """); }
  // the Teeth: a march from crag to crag
- else if (k == 3) { vo_play(r"""tune crags tps 7 key C mode 3 lead 0 5 bass 3 7
-filter bass howl cut 320 res 6 env 6 dec 150 drive 5 key 4
+ else if (k == 3) { vo_play(r"""tune crags tps 7 key C mode 3 lead 0 6 bass 3 6
+filter bass howl cut 360 res 6 env 6 dec 150 drive 9 key 4
 lead 4...7.....8.9...|b.......9.......|a..9..8.5.......|8...a...8...----|7..8..9.b.......|c..a..8.a.......|b..8..6.4...6...|7.......--------
 bass r...r.f.r...f.o.|r...r.f.t...f...*
 arp --2.--2.--2.--2.*
@@ -107,7 +108,7 @@ drums 1.4.2.4.1.4.2.44*
 chords 03405340
 """); }
  // the Cinderlands: iron and hot ground
- else { vo_play(r"""tune cinder tps 6 key E mode 2 lead 3 5 bass 3 6
+ else { vo_play(r"""tune cinder tps 6 key E mode 2 lead 3 5 bass 3 5
 filter bass howl cut 230 res 6 env 6 dec 100 drive 12
 lead 7..7..8.7...4...|2..3..2.0.......|8..8..a.8...5...|7.......4...----|b..a..9.7...9...|7..6..4.2.......|5..7..9.c.......|d..c..a.8.......
 bass r.r.r.r.o.r.f.r.|r.r.r.r.r.t.f.t.*
