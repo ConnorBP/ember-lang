@@ -381,15 +381,7 @@ fn draw_settings() {
         let y: i64 = 29 + r * 9;
         color(r == g_set_row ? C_ACCENT : C_TEXT);
         cursor(14, y);
-        if (r == 0) { text("LOOK SPEED"); }
-        else if (r == 1) { text("INVERT LOOK"); }
-        else if (r == 2) { text("DEAD ZONE"); }
-        else if (r == 3) { text("FIELD OF VIEW"); }
-        else if (r == 4) { text("HINTS"); }
-        else if (r == 5) { text("NEW WORLDS ARE"); }
-        else if (r == 6) { text("VIEW DISTANCE"); }
-        else if (r == 7) { text("LIGHT"); }
-        else { text("HAND"); }
+        fw_row("LOOK SPEED|INVERT LOOK|DEAD ZONE|FIELD OF VIEW|HINTS|NEW WORLDS ARE|VIEW DISTANCE|LIGHT|HAND", r);
         cursor(104, y);
         set_value_text(r);
         if (r == g_set_row) { cursor(8, y); text(">"); }

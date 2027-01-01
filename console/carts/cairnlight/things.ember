@@ -160,16 +160,10 @@ fn inv_stacks() -> i64 { let iv_n: i64[] = g_inv_n[..];
 
 // ---- the belt ----
 fn tool_name(k: i64) -> i64 {
-    if (k == 0) { return text("PICK"); }
-    if (k == 1) { return text("SPADE"); }
-    if (k == 2) { return text("HATCHET"); }
-    return text("BLADE");
+    return fw_row("PICK|SPADE|HATCHET|BLADE", k);
 }
 fn tier_name(t: i64) -> i64 {
-    if (t == 0) { return text("HANDS"); }
-    if (t == 1) { return text("SLATE"); }
-    if (t == 2) { return text("BRONZE"); }
-    return text("SKY-IRON");
+    return fw_row("HANDS|SLATE|BRONZE|SKY-IRON", min(t, 3));
 }
 // the blade's damage: hands 1, slate 2, bronze 3 (a Rimer has 5)
 fn blade_dmg() -> i64 {
@@ -246,11 +240,7 @@ fn rec_here(r: i64) -> bool { let o: i64 = REC[r * RC]; return !(o == B_KEG || o
 const NGRP: i64 = 5;
 const REC_GRP: i64[41] = [1, 3, 3, 0, 0, 0, 0, 0, 3, 1, 1, 1, 2, 2, 1, 4, 3, 0, 0, 0, 0, 0, 0, 3, 3, 1, 1, 4, 4, 4, 4, 4, 0, 4, 0, 4, 1, 0, 0, 0, 0];
 fn group_name(g: i64) -> i64 {
-    if (g == 0) { return text("TOOLS"); }
-    if (g == 1) { return text("HOUSE"); }
-    if (g == 2) { return text("FOOD"); }
-    if (g == 3) { return text("LIGHT"); }
-    return text("BUILD");
+    return fw_row("TOOLS|HOUSE|FOOD|LIGHT|BUILD", g);
 }
 // the recipe the goal line asks for next, or -1: the workstone, then the pick, then the first night's hearth (the cairns have several answers each, so none is marked for them)
 fn goal_recipe() -> i64 {
@@ -270,10 +260,7 @@ fn rec_name(r: i64) -> i64 {
     return item_name(o);
 }
 fn station_name(s: i64) -> i64 {
-    if (s == 0) { return text("HANDS"); }
-    if (s == 1) { return text("WORKSTONE"); }
-    if (s == 2) { return text("HEARTH"); }
-    return text("KILN");
+    return fw_row("HANDS|WORKSTONE|HEARTH|KILN", s);
 }
 // is this station within reach? hands always; the others within 4 blocks (set by stations_scan); the hearth and kiln must be lit
 global g_stn: i64 = 1;

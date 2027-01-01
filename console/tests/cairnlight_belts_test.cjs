@@ -48,6 +48,7 @@ fn more_ops(op: i64) {
     if (op == 708) { for (let mut e: i64 = 0; e < load(51); e += 1) { wk_take(K_STOKE, load(52) + e * 16, 1, load(53)); } }          // entries of a land far away
     if (op == 709) { g_it_id[0] = load(51); g_it_n[0] = load(52); g_it_x[0] = load(53) * 256 + 128; g_it_y[0] = load(54) * 256 + 100; g_it_z[0] = load(55) * 256 + 128; g_it_t[0] = 0; g_it_hold[0] = 90; }          // something you let go of over a cell
     if (op == 710) { g_hint_seen = 0; g_set_hints = 1; }
+    if (op == 711) { for (let mut e: i64 = 0; e < WK_N; e += 1) { if (wk_k[e] != 0 && wk_x[e] > load(51)) { wk_free(e); } } }
 }
 `);
 
@@ -239,6 +240,108 @@ async function wreckSection() {
   const d = await play(mutate(CART, '    if (w >= 0) { return wk_home(w); }', ''), 'keg'); control(!d.same, 'a keg that does not ask what the belts hold of a crate (' + show(d.now, IDS) + ' of ' + show(d.want, IDS) + ')'); end(d.g);
 }
 
+// ================================================================ what is refused, and what waits
+async function limitsSection() {
+  section('limits');
+  const line = async (s, bx, bz) => { await crate(s, bx - 6, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 33]); await spout(s, bx - 5, bz + 4); await belt(s, bx - 4, bz + 4, 1, 9); await crate(s, bx + 5, bz + 4); };
+  // 64 things on the piece of land the line crosses: a spout is refused with a sentence and nothing is taken; the goods ride on, and stay in the block
+  { const g = await S.fresh(CART), { s, host, bx, bz } = g; await line(s, bx, bz); const wantIt = await countHere(s), px = bx >> 4 << 4, pz = (bz + 4) >> 4 << 4; for (let i = 0; i < 64; i++) await cmd(s, 615, 200, px + (i & 15), 1, pz + (i >> 4), i); await S.give(s, 0, SPOUT, 2); let x = px + 2; const r = await S.put(s, SPOUT, x, bz + 1);
+    const has = (await cmd(s, 14, 0, 0, 0, SPOUT))[1]; check(!r.ok && r.msg === K.M_LAND_FULL && has === 2 && r.v === 0, 'a spout where the land holds 64 things already is refused with a sentence, and nothing is taken (' + JSON.stringify(r) + ')'); await S.give(s, 0, 0, 0);
+    await run(s, 250, 0); await S.settle(s); await run(s, 600, 0); await S.settle(s); const c = await countHere(s); check(same(c, wantIt, IDS) && many(await held(s, bx + 5, bz + 4)) === 83, 'the line runs through the full piece to its end (' + show(c, IDS) + ')'); end(g); void host; }
+  // all entries in use (by land far away that has not come back): the spout gives nothing out; then it goes on
+  { const g = await S.fresh(CART), { s, bx, bz } = g; await line(s, bx, bz); await run(s, 100, 0); const wantIt = await countHere(s); await cmd(s, 708, K.WK_N - (await workOf(s)).length, bx + 4000, bz); await run(s, 600, 0); const a = await countHere(s), from = many(await held(s, bx - 6, bz + 4)); await cmd(s, 711, bx + 3000); await run(s, 900, 0); const b = await countHere(s), to = many(await held(s, bx + 5, bz + 4));
+    check(same(a, wantIt, IDS) && from > 40 && same(b, wantIt, IDS) && to === 83, 'with every entry in use the spout waits (' + from + ' stay in the crate), and goes on when there is room again (' + to + ' arrive)'); end(g); }
+  // land that cannot be stored: the line works in it, all of it stays in the block, and after a battery that dies all of it is there
+  { const g = await S.fresh(CART); let { s } = g; const { host, bx, bz } = g, nx = (bx >> 9) + 1, rz = bz >> 9, x = nx * 512 + 20; await S.settle(s); await S.kill(s, host); const world = /reg:(-?\d+):/.exec([...host.be.m.keys()].find((k) => /reg:/.test(k)))[1];
+    for (const c of ['a', 'b']) host.be.m.set('h:reg:' + world + ':' + nx + ':' + rz + ':' + c, { world, rx: nx, rz, counter: 1, crc: 1, bytes: new Uint8Array(40) });
+    s = await S.boot(host); await S.toPlay(s); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await line(s, x, bz); const wantIt = await countHere(s); await run(s, 300, 0); await S.settle(s); const mid = (await goods(s)).length; await S.kill(s, host);
+    s = await S.boot(host); await S.toPlay(s); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz); await S.settle(s); const c = await countHere(s); check(same(c, wantIt, IDS), 'in land whose file is damaged the line works, and when the battery dies everything is in the block (' + show(c, IDS) + ', ' + mid + ' on the belts)'); end(g); }
+}
+
+// ================================================================ the land sleeps with goods on the belt
+async function asleepSection() {
+  section('asleep');
+  const trip = async (src, how) => {
+    const g = await S.fresh(src); let { s } = g; const { host, bx, bz } = g, r = {}; await S.floor(s, bx + 88, bz - 8, 16, 16); await crate(s, bx - 11, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await spout(s, bx - 10, bz + 4); await belt(s, bx - 9, bz + 4, 1, 20); await crate(s, bx + 11, bz + 4); const wantIt = await countHere(s); await run(s, 560, 0);
+    if (how === 'near') { await cmd(s, 120, bx + 95, F1, bz, 0, 0); await run(s, 900, 0); r.work = (await workOf(s)).length; }
+    const at = many(await held(s, bx + 11, bz + 4)), on = await goods(s); await S.go(s, bx + 400, 40, bz); r.far = how === 'near' ? (await workOf(s)).length : 0; await run(s, 2500, 0); await cmd(s, 617);
+    if (how === 'kill') { await S.save(s); await S.kill(s, host); s = await S.boot(host, src); await S.toPlay(s); }
+    await S.go(s, bx, F1, bz); const t = many(await held(s, bx + 11, bz + 4)); r.more = t - at; r.same1 = same(await countHere(s), wantIt, IDS); await run(s, 900, 0); await cmd(s, 617); r.all = many(await held(s, bx + 11, bz + 4)); r.same2 = same(await countHere(s), wantIt, IDS); r.on = on.length; end(g); return r;
+  };
+  for (const [how, name] of [['far', 'one is somewhere else from one moment to the next'], ['near', 'one walks away: the land takes what is on the belts'], ['kill', 'one is far away and the battery dies']]) {
+    const r = await trip(CART, how); check(r.same1 && r.same2 && r.all === 150 && r.more <= 40 && (how !== 'near' || (r.work === 0 && r.far === 0 && r.on === 0)), name + ': the goods wait on the belts, nothing is caught up, and then the line goes on to its end (' + JSON.stringify(r) + ')'); }
+  const c = await trip(mutate(CART, "wk_copy(wk_take(k, x, y, z), t); }", "if (k == K_GOODS) { thing_del(t); } else { wk_copy(wk_take(k, x, y, z), t); } }"), 'near'); control(!c.same2, 'trays that are forgotten when their land wakes (' + JSON.stringify(c) + ')');
+}
+
+// ================================================================ no save because a belt runs
+async function quietSection() {
+  section('quiet');
+  const day = async (src) => {
+    const g = await S.fresh(src), { s, bx, bz } = g; for (let k = 0; k < 3; k++) { await crate(s, bx - 6, bz - 6 + 4 * k, ...Array.from({ length: 16 }, () => [K.I_TIN, 50])); await spout(s, bx - 5, bz - 6 + 4 * k); await belt(s, bx - 4, bz - 6 + 4 * k, 1, 9); await crate(s, bx + 5, bz - 6 + 4 * k); }
+    await S.save(s); const n0 = (await cmd(s, 704))[0]; for (let i = 0; i < 4; i++) { await cmd(s, 617); await run(s, QUICK ? 700 : 1400, 0); } const n1 = (await cmd(s, 704))[0], c = await countHere(s); end(g); return { saves: n1 - n0, tin: c[K.I_TIN] };
+  };
+  const a = await day(CART), most = QUICK ? 3 : 5; check(a.saves <= most && a.tin === 2400, 'three lines that run for ' + (QUICK ? 2800 : 5600) + ' ticks: ' + a.saves + ' saves, those of the clock (' + JSON.stringify(a) + ')');
+  const c = await day(mutate(CART, 'if (s < 2 && d > WK_OUT && d < 200', 'if (s < 2 && d < 200')); control(c.saves > 2 * most, 'entries that ask for a save wherever they are (' + c.saves + ' saves)');
+}
+
+// ================================================================ over the border of two region files, and a battery that dies at every moment
+async function borderSection() {
+  section('border');
+  const over = async (src, faults, every) => {
+    const g = await S.fresh(src), { s, host, bz } = g, x = 512; await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz - 6); await S.floor(s, x - 12, bz - 12, 24, 24); await S.go(s, x, F1, bz - 6);
+    await crate(s, x - 8, bz + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await spout(s, x - 7, bz + 2); await belt(s, x - 6, bz + 2, 1, 12); await crate(s, x + 6, bz + 2); await S.settle(s); const wantIt = await countHere(s), pics = S.film(host); faults(host);
+    const step = async (n) => { await cmd(s, 17); await run(s, n, 0); }; await step(60); await step(60);
+    // the crate at the end is opened and shut, some of it taken, a heap let go of over the belt, goods taken off it, a belt dug away and laid again
+    await cmd(s, 601, x + 6, F1, bz + 2); await cmd(s, 602, 0, 0); await step(40); await cmd(s, 603); await step(50); await stand(s, x - 2, bz + 1); const inv = (await cmd(s, 606)).slice(0, 48), sl = [...Array(24).keys()].find((i) => inv[2 * i + 1] > 0 && inv[2 * i] === K.I_BRONZE); if (sl !== undefined) { await stand(s, x - 3, bz + 1, 0); await cmd(s, 705, sl); } await step(70);
+    for (let k = -6; k < 6; k++) if ((await cmd(s, 703, x + k, FLOOR, bz + 2))[0]) break; await step(50); await cmd(s, 604, x + 1, FLOOR, bz + 2); await step(60); await belt(s, x + 1, bz + 2, 1, 1); await cmd(s, 617); await step(200);
+    // one walks away, and comes back
+    await S.floor(s, x + 88, bz - 8, 16, 16); await cmd(s, 120, x + 95, F1, bz, 0, 0); for (let i = 0; i < 4; i++) await step(90); await cmd(s, 120, x, F1, bz - 6, 0, 0); await step(200); await step(200);
+    host.be.fails = null; host.bs.refuse = null; const live = await countHere(s); host.be.landed = host.bs.landed = null; await S.settle(s); const fin = await countHere(s); await S.kill(s, host); pics.push(S.copyOf(host));
+    const bad = []; if (!same(live, wantIt, IDS) || !same(fin, wantIt, IDS)) bad.push('while it ran: ' + show(live, IDS) + ' then ' + show(fin, IDS)); let n = 0;
+    for (const q of pics.filter((_, i) => i === pics.length - 1 || i % every === every - 1)) {
+      n++; const h = S.hostFrom(q), t = await S.boot(h, src); await S.toPlay(t); await S.go(t, x, F1, bz - 6); const a = await countHere(t); await S.settle(t); const b = await countHere(t); h.drv.unbind(); if (!same(a, wantIt, IDS) || !same(b, wantIt, IDS)) bad.push('moment ' + n + ': ' + show(a, IDS) + ' then ' + show(b, IDS)); if (bad.length > 2) break;
+    }
+    return { bad, n, want: show(wantIt, IDS) };
+  };
+  const plans = [['every write works', () => {}], ['the second write of the land fails', S.nth(1)], ['the third and the fifth fail', S.nth(2, 4)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(1, 4)(h); }]]; let moments = 0;
+  for (const [name, f] of QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 4 : 1); moments += q.n; check(q.bad.length === 0, name + ': a line over the border of two files, the battery dies at ' + q.n + ' moments, and every time everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
+  console.log('   ' + moments + ' moments at which the battery died');
+  const wrong = [
+    ['an entry that goes into the land before its block is safe', 'if (s == 1 && safe) { wk_s[e] = 2; }', 'if (s < 2) { wk_s[e] = 2; }', S.refused(1, 4)],
+    ['an entry that leaves the block although the file of its land was not written', 'if (s == 3 && vox_unsaved(wk_x[e], wk_z[e]) <= g_play_t - wk_q[e])', 'if (s == 3)', S.stretch(0, 12)],
+    ['a block that forgets what is on the belts', '        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5) { continue; }', '        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5 || wk_k[e] == K_GOODS) { continue; }', () => {}],
+    ['a crate that is opened while the belts go on with their own copy', '    st_s[u] = wk_s[e]; st_q[u] = wk_q[e]; wk_free(e);', '    st_s[u] = wk_s[e]; st_q[u] = wk_q[e];', () => {}],
+  ];
+  for (const [name, a, b, f] of wrong) { const q = await over(mutate(CART, a, b), f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
+}
+
+// ================================================================ older programs
+async function programsSection() {
+  section('programs');
+  const BEFORE = zlib.brotliDecompressSync(fs.readFileSync(path.join(__dirname, 'cairnlight_before_belts.ember.br'))).toString();          // the game of the day before this package
+  const g = await S.fresh(CART); let { s } = g; const { host, bx, bz } = g; await crate(s, bx - 6, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 33]); await spout(s, bx - 5, bz + 4); await belt(s, bx - 4, bz + 4, 1, 9); await crate(s, bx + 5, bz + 4); await run(s, 200, 0); await S.save(s); const wantIt = await countHere(s), ver = (await cmd(s, 704))[3];
+  check(ver === 200 + K.LL_NEWEST, 'a world with belts is a land ' + ver + ' to every program'); await S.kill(s, host); const snap = S.bytesOf(host), regs = host.be.m.size;
+  const meet = async (src) => {
+    const q = await S.boot(host, S.older(src), true); await S.untilMode(q, 1); await run(q, 5, 0); await S.press(q, S.BTN.A, 4); await run(q, 60, 0); let st = await tk(q, 0); const first = st.mode; await S.press(q, S.BTN.A, 4); await run(q, 10, 0); await S.press(q, S.BTN.A, 4); await run(q, 2200, 0); st = await tk(q, 0); host.drv.unbind(); return [first, st.mode]; };
+  const m = await meet(BEFORE); check(m[0] === 9 && m[1] !== 2 && S.bytesOf(host)[3] === snap[3] && host.be.m.size === regs, 'the game of the day before shows it in its list, does not play it and never writes its block (modes ' + m.join(', ') + ')');
+  s = await S.boot(host); await S.toPlay(s); await S.go(s, bx, F1, bz); const c = await countHere(s); check(same(c, wantIt, IDS), 'the new game finds everything (' + show(c, IDS) + ')'); end(g);
+  // a world without belts stays what it was: the game of the day before plays it
+  const h = await S.fresh(CART); await S.save(h.s); const v2 = (await cmd(h.s, 704))[3]; check(v2 === 100 + K.LL_NEWEST, 'a world without belts keeps its number (' + v2 + ')'); end(h);
+  // control: a world that is not marked is played by it
+  { const u = await S.fresh(mutate(CART, 'const WD_BELTS: i64 = 2;', 'const WD_BELTS: i64 = 1;')); await belt(u.s, bx, bz + 4, 1, 3); await S.save(u.s); await S.kill(u.s, u.host); const q = await S.boot(u.host, S.older(BEFORE), true); await S.untilMode(q, 1); await run(q, 5, 0); await S.press(q, S.BTN.A, 4); await run(q, 900, 0); const st = await tk(q, 0); u.host.drv.unbind(); control(st.mode === 2, 'a world with belts that is not marked: the old game plays it (mode ' + st.mode + ')'); }
+}
+
+// ================================================================ units
+async function unitsSection() {
+  section('units');
+  const day = async (src, full) => {
+    const g = await S.fresh(src), { s, bx, bz } = g; await S.floor(s, bx - 24, bz - 24, 48, 48); await S.go(s, bx, F1, bz); await S.floor(s, bx - 24, bz - 24, 48, 48); await cmd(s, 46, 0);
+    if (full) for (let k = 0; k < 32; k++) { const x = bx - 22 + (k >> 4) * 24, z = bz - 23 + (k & 15) * 3; await crate(s, x, z, ...Array.from({ length: 16 }, () => [K.I_TIN, 50])); await spout(s, x + 1, z); await belt(s, x + 2, z, 1, 6 + (k & 1)); await crate(s, x + 8 + (k & 1), z); if (k % 8 === 7) { await S.save(s); await run(s, 300, 0); await S.save(s); } }
+    await S.settle(s); await cmd(s, 617); await stand(s, bx, bz + 1, 0); await run(s, 300, 0); const u = []; let on = 0; for (let i = 0; i < 1200; i++) { await tk(s, 0); u.push(s.units); if (i % 200 === 100) { on = Math.max(on, full ? (await goods(s)).length : 0); await cmd(s, 617); } } u.sort((a, b) => a - b); end(g); return { on, mid: u[600], p90: u[1080], p99: u[1188], most: u[1199] };
+  };
+  const a = await day(CART, false), b = await day(CART, true); console.log('   an empty floor ' + JSON.stringify(a) + ', 32 lines ' + JSON.stringify(b)); check(b.on >= 150 && b.mid - a.mid < 6000, '32 lines with ' + b.on + ' goods on 208 belts cost ' + (b.mid - a.mid) + ' units a tick more (the middle; 1 in 100 ' + (b.p99 - a.p99) + ')'); check(b.most < 1000000, 'the dearest tick: ' + b.most);
+}
+
 module.exports = { S, K, belt, crate, spout, held, goods, workOf, countHere, readInto, stand, stick, me, IDS, F1, many };
 async function main() {
   M = await S.open();
@@ -248,6 +351,12 @@ async function main() {
   if (want('line')) await lineSection();
   if (want('sand')) await sandSection();
   if (want('wreck')) await wreckSection();
+  if (want('limits')) await limitsSection();
+  if (want('asleep')) await asleepSection();
+  if (want('quiet')) await quietSection();
+  if (want('border')) await borderSection();
+  if (want('programs')) await programsSection();
+  if (want('units')) await unitsSection();
   for (const n of [...ONLY, ...SKIP]) check(asked.has(n), 'there is a section ' + n);
   if (fails) { console.log('cairnlight_belts_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_belts_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
