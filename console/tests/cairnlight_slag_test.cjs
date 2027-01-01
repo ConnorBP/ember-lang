@@ -303,7 +303,7 @@ async function answers() {
 // ---- random play at the three towers: pours, kegs, blocks, digging, jumps, saves, the title, and a machine that is switched off in the middle ----
 async function random() {
   section('random play');
-  const runs = QUICK ? 3 : +(process.env.SLAG_RUNS || 20); let acts = 0, kills = 0, fires = 0, most = 0, deaths = 0;
+  const runs = +(process.env.SLAG_RUNS || (QUICK ? 3 : 20)); let acts = 0, kills = 0, fires = 0, most = 0, deaths = 0;
   for (let s = FIRST; s < FIRST + runs; s++) {
     let x = (s * 7919 + 13) >>> 0; const rnd = (n) => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return (x >>> 8) % n; };
     const host = new Host(), rounds = s < FIRST + 2 && !QUICK ? 60 : 12, kind = [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS][s % 3]; let b = await play(CART, 500 + s, host), B = (await towers(b, kind, 1))[0], bad = '', burnt = false;
@@ -322,6 +322,7 @@ async function random() {
           else await stock();
           if (b.st.mode === 7) { deaths++; await b.idle(500); await b.press(BTN.A, 30); await b.cmd(21, 600, 0); await b.cmd(120, B.x + 4, B.y + 2, B.z + 4, 0, 0); await b.idle(5); if (b.st.mode !== 2) await b.cmd(5, 2); await stock(); }
         }
+        if (n === (s & 3) && !burnt) await b.cmd(609, B.mx, B.mz);          // (the fire catches some time, whatever was done to its tower)
         const o = await look(b, B); if (burnt && o.lit === 0) bad = 'a fire that burned is cold in round ' + n; if (o.lit === 1) burnt = true;
         const w = rnd(4);
         if (w === 0) { await b.cmd(17); await b.idle(40); await b.flush(); }
@@ -334,7 +335,7 @@ async function random() {
     }
     most = Math.max(most, b.maxUnits); if (burnt) fires++; if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
   }
-  check(acts > 200, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
+  check(acts >= runs * 90 && fires === runs, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
 }
 
 // ---- the question: nobody lights one of these towers as the land has made it ----

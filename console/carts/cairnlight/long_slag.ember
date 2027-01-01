@@ -110,7 +110,7 @@ fn sl_wind_tick() {
     let x: i64 = ft_x[12]; let y: i64 = ft_y[12]; let z: i64 = ft_z[12];
     if (was >= 0) {
         let wx: i64 = x + clamp(SL_GX[was], 0 - 1, 1); let wz: i64 = z + clamp(SL_GZ[was], 0 - 1, 1);
-        if (vox_get(wx, y - 1, wz) == 0 && vox_get(wx, y, wz) == 0 && vox_get(wx, y + 1, wz) == 0 && fall_go(B_SAND, wx, y + 1, wz)) { sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); }
+        if (vox_get(wx, y - 1, wz) == 0 && vox_get(wx, y, wz) == 0 && vox_get(wx, y + 1, wz) == 0 && falls_busy() < 8) { vox_set(wx, y + 1, wz, B_SAND); fall_go(wx, y + 1, wz); sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); }
     }
     let k: i64 = (g_play_t / SL_WIND) % 12;
     if (sl_sand(12) < 42 && sl_open(k)) { sl_gap = k; }          // (an untouched stair is full to the brim)
