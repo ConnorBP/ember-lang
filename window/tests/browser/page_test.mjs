@@ -53,10 +53,11 @@ const HELPERS = `(() => {
   // one game stays while thirty others come and go
   P.many = async (mountHost) => {
     const bad = [], css = 'position:absolute;left:0;top:0;width:160px;height:90px', stays = P.make(mountHost, { css, real: true }); await P.frames(3);
-    for (let i = 0; i < 30; i++) { const g = P.make(mountHost, { css, real: true }); await P.frames(2); P.end(g); }
+    const kept = [];   // (the page holds on to its canvases, as a page may: else the browser can clear them away by itself, and with them what a host forgot)
+    for (let i = 0; i < 30; i++) { const g = P.make(mountHost, { css, real: true }); await P.frames(2); P.end(g); kept.push(g.canvas); }
     await P.frames(10);
     if (stays.canvas.getContext('webgl2').isContextLost()) bad.push('the game that stayed has lost its WebGL context to the ones that are gone');
-    P.end(stays); return bad;
+    P.end(stays); kept.length = 0; return bad;
   };
   P.over = (mountHost) => {
     const bad = [], css = 'width:160px;height:90px';

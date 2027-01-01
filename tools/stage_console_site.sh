@@ -183,4 +183,10 @@ if missing:
     sys.exit(1)
 PY
 
+# The list of the files the web app itself needs, for "ember-kit.mjs live": the last step, so that every length and hash is that of the file as served
+# (it is not covered by the stamp: it carries the stamp of its page instead). The small fake sites of the staging tests have no live page.
+if [ -f "$out/agent/live_page.js" ]; then
+  python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_live_manifest.py" "$out"
+fi
+
 (cd "$out" && find . -type f | LC_ALL=C sort)

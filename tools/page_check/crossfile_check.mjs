@@ -244,10 +244,12 @@ await sect('import', async () => {
   check((await activeName()) === before, 'import: F12 on a line that is no import and no symbol stays put');
 });
 
+// Ctrl+Space until the list has `start`: on a busy machine the page has not read the text yet that was just put in, and the list it shows then stays as it is
+async function popAsk(start) { for (let i = 0; i < 12; i++) { await keyMod(' ', 'Space', 32, 2); if (await popHas(start)) return true; await key('Escape', 'Escape', 27); } return false; }
 await sect('completion', async () => {
   await placeCaret('    cls(1);', 0);
   await insert('    cla'); await wait("EP.App.editor().getValue().indexOf('    cla') >= 0", 5000);
-  await keyMod(' ', 'Space', 32, 2); await popHas('clamp');
+  await popAsk('clamp');
   const rows = await popRows();
   check(rows.some((r) => r.indexOf('clamp') === 0), 'completion: typing cla offers clamp from util.ember (' + rows.join(', ') + ')');
   const detail = await ev("(document.querySelector('.ide-pop-detail') || {}).textContent || ''");
@@ -258,7 +260,7 @@ await sect('completion', async () => {
   await insert(MAIN);
   await placeCaret('    cls(1);', 0);
   await insert('    let w: Pt = Pt { x: 1, y: 2 };\n    w.'); await wait("EP.App.editor().getValue().indexOf('    w.') >= 0", 5000);
-  await keyMod(' ', 'Space', 32, 2); await popHas('x');
+  await popAsk('x');
   const members = await popRows();
   check(members.indexOf('x') >= 0 && members.indexOf('y') >= 0, 'completion: w. offers the fields of Pt, a struct of util.ember (' + members.join(', ') + ')');
   await key('Escape', 'Escape', 27);
