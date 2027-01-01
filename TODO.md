@@ -2128,7 +2128,7 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [x] The console gives a sliding picture a speed: `vox_block` flags + n x 65,536, one texel in n ticks, the chip and the processor's twin alike; 12 as before without it.
 - [x] A world with its first belt is a land 2xx: the game of the day before shows it and does not play it. A world without belts keeps its number.
 - [x] `console/tests/cairnlight_belts_test.cjs`, in the web gate beside the stores test, plays at NORMAL and HARSH, with CONTROLS.
-- [ ] On the handheld: `romi_work/belts/bench` is ready and has not been run (a base with 32 lines, standing empty and with goods, by day and night, with saves, asleep and awake).
+- [ ] On the handheld: a bench folder is ready and has not been run (a base with 32 lines, standing empty and with goods, by day and night, with saves, asleep and awake).
 - [ ] 32 lines with goods cost about 9,400 units a tick (the middle); 6,000 was the aim. A third of it is the twelve pictures, the rest the steps of the goods. If it ever matters: goods that stand could be one entry a line, not one a good.
 - [ ] A bundle on a belt gives up its stacks one by one; the mark that leads to what one lost ends where one fell.
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.

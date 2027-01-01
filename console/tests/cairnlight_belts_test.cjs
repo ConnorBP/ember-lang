@@ -49,6 +49,7 @@ fn more_ops(op: i64) {
     if (op == 714) { for (let mut i: i64 = 0; i < load(51); i += 1) { let e: i64 = wk_make(K_STOKE, load(52) + i, 40, load(53)); cs_put(e, load(54), 1); } }          // what many kilns there were given
     if (op == 709) { g_it_id[0] = load(51); g_it_n[0] = load(52); g_it_x[0] = load(53) * 256 + 128; g_it_y[0] = load(54) * 256 + 100; g_it_z[0] = load(55) * 256 + 128; g_it_t[0] = 0; g_it_hold[0] = 90; }          // something you let go of over a cell
     if (op == 710) { g_hint_seen = 0; g_set_hints = 1; }
+    if (op == 715) { tracen(g_stk); }
     if (op == 712) { let i: i64 = load(51); let id: i64 = g_inv_id[i]; let n: i64 = g_inv_n[i]; g_inv_n[i] = 0; g_inv_id[i] = 0; lk_put_bundle(id, n, load(52), load(53), load(54)); }          // a stack of the satchel in a bundle, in one tick
     if (op == 713) { let mut c: i64 = 0; for (let mut i: i64 = NSLOT - 1; i >= 0; i -= 1) { if (g_inv_n[i] > 0 && (g_inv_id[i] == B_CRATE || g_inv_id[i] == B_SPOUT || g_inv_id[i] == B_BELT || g_inv_id[i] == B_KILN)) { g_inv_n[i] = 0; } if (g_inv_n[i] == 0) { g_inv_id[i] = 0; c += 1; if (c == 1) { g_inv_id[i] = load(51); g_inv_n[i] = 1; } else if (c == 2 && load(52) != 0) { g_inv_id[i] = load(52); g_inv_n[i] = 1; } } } tracen(c); }          // one of a thing (and of another) into places that are empty (what the test itself puts up is taken out first)
     if (op == 711) { for (let mut e: i64 = 0; e < WK_N; e += 1) { if (wk_k[e] != 0 && wk_x[e] > load(51)) { wk_free(e); } } }
@@ -95,6 +96,7 @@ const me = async (s) => (await cmd(s, 704)).slice(9, 12);
 const stick = async (s, n, mask, lx, ly) => { for (let i = 0; i < n; i++) { s.tick(mask || 0, lx || 0, ly || 0, 0, 0); if (s.host.drv) s.host.drv.poll(); await new Promise((r) => setImmediate(r)); } };
 // away to another floor of one's own, a hundred blocks off and less: the land one came from is still there
 const off = async (s, x, z) => { for (let i = 0; i < 90; i++) { s.cmd(120, x, F1, z, 0, 0); await tk(s, 0); } await S.floor(s, x - 7, z - 7, 14, 14); await cmd(s, 120, x, F1, z, 0, 0); await cmd(s, 617); };
+const bit = (b) => 1 << b;
 const end = (g) => { if (g.host.drv) g.host.drv.unbind(); };
 
 // ================================================================ names, recipes, looks
@@ -143,6 +145,10 @@ async function layingSection() {
   check(r.turned === 1 && r.same, 'a belt one points at turns the way one looks, for nothing (' + r.turned + ')');
   check(/^\.+$/.test(r.floor[0]) && /0{2,}/.test(r.floor[1]), 'on a floor that is no ground the belts lie on top (' + r.floor + ')');
   check(r.viol === 0, 'nobody stood inside a block');
+  // a pad without sticks: B lays, UP walks; and the one line of help comes with the first belt and the first spout in the hand
+  { const g = await S.fresh(CART), { s, bx, bz } = g; await cmd(s, 702, bx - 20, FLOOR, bz - 20, 41, K.B_TURF); await S.give(s, 0, BELT, 50); await S.give(s, 1, SPOUT, 1); await cmd(s, 6, 0); await cmd(s, 710); await run(s, 70, 0); const h1 = (await cmd(s, 704))[6]; await cmd(s, 6, 1); await run(s, 900, 0); const seen = (await cmd(s, 704))[7]; await cmd(s, 6, 0);
+    await cmd(s, 120, bx, F1, bz, 0, -5000); await run(s, 3, 0); await run(s, 90, bit(5) | bit(2)); await run(s, 2, 0); let n = 0; for (let k = 0; k < 14; k++) n += (await cmd(s, 14, bx, FLOOR, bz + k, 0))[0] === BELT ? 1 : 0; const gs = (await cmd(s, 715))[0];
+    check(gs === 0 && n >= 6, 'on a pad without sticks B lays and UP walks: ' + n + ' belts'); check(h1 === K.H_BELT && ((seen >> (K.H_SPOUT - 32)) & 1) === 1, 'one line of help the first time a belt, and a spout, is in the hand (' + h1 + ')'); end(g); }
   const c = await story(mutate(CART, '    if (is_belt(vox_get(be_x, be_y, be_z))) { vox_set(be_x, be_y, be_z, B_BELT + q); }\n', '')); control(!c.follows, 'a corner whose last piece still leads straight on');
 }
 
@@ -357,14 +363,16 @@ async function randomRun(src, rounds, seed, o) {
   for (let i = 0; i < 24; i++) await S.give(s, i, 0, 0);
   const put = async (id, x, z) => { if ((await cmd(s, 713, id, 0))[0] < 1) return false; return (await S.put(s, id, x, z)).ok; };
   const clear = async (x, z, q, n) => { for (let k = 0; k < n; k++) if ((await cmd(s, 14, x + k * DX[q], F1, z + k * DZ[q], 0))[0] !== 0) return false; return true; };
+  const slot = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0) l.push(i); return l.length ? l[R(l.length)] : 0; };
   // a line: crate, spout, belts (with a corner now and then), crate. Some end at a kiln, some at nothing, some run into another
   const build = async () => {
-    const q = R(4), n = 3 + R(7), x = bases[here][0] - 9 + R(18), z = bases[here][1] - 9 + R(18); if (!await clear(x, z, q, n + 4)) return; stat.lines++; if (here === 1 && (x < bases[1][0]) !== (x + DX[q] * (n + 3) < bases[1][0])) stat.crossed++;
+    const over = here === 1 && R(2) === 0, q = over ? 1 + 2 * R(2) : R(4), n = 3 + R(7), x = over ? bases[1][0] - DX[q] * (2 + R(n)) : bases[here][0] - 9 + R(18), z = bases[here][1] - 9 + R(18); if (!await clear(x, z, q, n + 4)) return; stat.lines++; if (here === 1 && (x < bases[1][0]) !== (x + DX[q] * (n + 3) < bases[1][0])) stat.crossed++;
     await cmd(s, 120, x + DX[(q + 1) & 3] * 2, F1, z + DZ[(q + 1) & 3] * 2, 0, 0);
     await put(K.B_CRATE, x, z); await put(SPOUT, x + DX[q], z + DZ[q]); await belt(s, x + 2 * DX[q], z + 2 * DZ[q], q, n); const ex = x + (n + 2) * DX[q], ez = z + (n + 2) * DZ[q], kind = R(8);
     if (kind === 0) { const t = (q + 1) & 3; await belt(s, ex - DX[q], ez - DZ[q], t, 3); }
     else if (kind === 1) { if (await put(K.B_KILN, ex, ez) && (await cmd(s, 713, K.B_WOOD, K.I_KINDLING))[0] > 1) await cmd(s, 622, ex, F1, ez, K.B_KILN); await put(SPOUT, ex + DX[q], ez + DZ[q]); await belt(s, ex + 2 * DX[q], ez + 2 * DZ[q], q, 2); }
     else if (kind > 2) await put(K.B_CRATE, ex, ez);
+    if ((await cmd(s, 601, x, F1, z))[0] >= 0) { for (let k = 1 + R(4); k > 0; k--) await cmd(s, 602, await slot(), 1); await cmd(s, 603); }          // (and something to carry)
   };
   await travel(0); for (let i = 2; i >= 0; i--) { await travel(i); for (let k = 0; k < 4; k++) await build(); }
   { let k = 0; for (const id of COUNTED) { await S.give(s, k++, id, 50); await S.give(s, k++, id, 10 + R(40)); } await S.give(s, k++, K.I_CLAY, 50); await S.give(s, k++, K.I_CLAY, 50); while (k < 24) await S.give(s, k++, 0, 0); } await S.save(s);
@@ -382,7 +390,6 @@ async function randomRun(src, rounds, seed, o) {
   };
   const pick = async (kind) => { const l = (await S.landOf(s, kind)).filter((t) => Math.abs(t.x - bases[here][0]) < 16 && Math.abs(t.z - bases[here][1]) < 16); return l.length ? l[R(l.length)] : null; };
   const beltCell = async () => { for (let k = 0; k < 30; k++) { const x = bases[here][0] - 11 + R(23), z = bases[here][1] - 11 + R(23), v = (await cmd(s, 14, x, FLOOR, z, 0))[0]; if (v >= BELT && v < SPOUT) return [x, z]; } return null; };
-  const slot = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0) l.push(i); return l.length ? l[R(l.length)] : 0; };
   let killing = false, faulty = false; const acts = [];
   const act = async () => {
     if (here < 0) await travel(R(3)); const a = R(100); stat.acts++; acts.push(a); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
