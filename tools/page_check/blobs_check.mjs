@@ -5,7 +5,7 @@
 // The save of the last moment (web/console/blob_leave.js): the page is given a store whose write at the moment of leaving is dropped on purpose (the transaction is aborted, so no
 // answer comes), and the newest save must still be there after a reload, after closing the tab, after changing the game and after a restart; an old entry in localStorage must
 // not overtake a newer save, a deleted one or an imported one; a damaged entry is dropped; a full localStorage changes nothing. Controls: without blob_leave.js the dropped save is gone;
-// with an app.js that does not clear the entries at an import the old entry overtakes the imported save. No verdict here depends on a waiting time: the page is asked for its state until it has it.
+// by the number alone an old entry overtakes an imported save, and the save another tab made later. No verdict here depends on a waiting time: the page is asked for its state until it has it.
 // Never the user's browser: its own profile in OUT. Nothing is deleted recursively. EMBER_WEB_MODULE_DIR: take the wasm modules from there.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -60,7 +60,8 @@ fn tick() {
 }
 `;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
-let APP_PATCH = null;   // a control: [from, to] of the text of app.js as it is served
+let APP_PATCH = null;   // a control: [[from, to], ...] of the text of app.js as it is served
+const BY_NUMBER = ['const d = BL.decide(x[1], got[x[0]].best);', "const d = x[1].counter > (got[x[0]].best ? got[x[0]].best.counter : 0) ? 'use' : 'drop';"];   // the rule without the line: the higher number is taken
 const site = path.join(OUT, 'site');   // the page as it is published
 execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, site], { stdio: 'ignore' });
 if (MODULE_DIR) fs.copyFileSync(path.join(MODULE_DIR, 'ember_console.js'), path.join(site, 'ember_console.js'));
@@ -70,7 +71,7 @@ http.createServer((q, r) => {
   if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end('not here'); return; }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   let body = fs.readFileSync(f);
-  if (APP_PATCH && /\/app\.js$/.test(f)) { const t = body.toString('utf8'); if (t.indexOf(APP_PATCH[0]) < 0) { console.log('FAIL the control patch does not fit app.js'); process.exit(1); } body = Buffer.from(t.split(APP_PATCH[0]).join(APP_PATCH[1])); }
+  if (APP_PATCH && /\/app\.js$/.test(f)) { let t = body.toString('utf8'); for (const [from, to] of APP_PATCH) { if (t.split(from).length !== 2) { console.log('FAIL the control patch does not fit app.js: ' + from); process.exit(1); } t = t.replace(from, () => to); } body = Buffer.from(t); }
   r.end(body);
 }).listen(PORT, '127.0.0.1');
 const BASE = 'http://127.0.0.1:' + PORT + '/index.html';
@@ -223,7 +224,8 @@ async function newest(c) { const a = await c.ev(IDBGET(IDBKEY + 'a')), b = await
 // the store is set (both copies, or one) to what a test needs
 const IDBSET = (key, counter, arr) => 'new Promise(function(res){var u=Uint8Array.from(' + arr + ');var r=indexedDB.open("ember-pocket-blobs",1);r.onsuccess=function(){var tx=r.result.transaction("b","readwrite");tx.objectStore("b").put({counter:' + counter + ',crc:EmberBlobLeave.crc32(u),bytes:u},' + JSON.stringify(key) + ');tx.oncomplete=function(){res(true);};tx.onerror=tx.onabort=function(){res(false);};};})';
 const IDBDEL = (key) => 'new Promise(function(res){var r=indexedDB.open("ember-pocket-blobs",1);r.onsuccess=function(){var tx=r.result.transaction("b","readwrite");tx.objectStore("b").delete(' + JSON.stringify(key) + ');tx.oncomplete=function(){res(true);};};})';
-const plant = (c, counter, arr) => c.ev('localStorage.setItem(' + JSON.stringify(LSKEY) + ', EmberBlobLeave.encode(' + counter + ', Uint8Array.from(' + arr + ')))');
+// an entry of the last moment that follows what the store holds now (its line names that save), or the line given
+const plant = (c, counter, arr, line) => c.ev('new Promise(function(res){var r=indexedDB.open("ember-pocket-blobs",1);r.onsuccess=function(){var os=r.result.transaction("b","readonly").objectStore("b"),got=[];["a","b"].forEach(function(k){os.get(' + JSON.stringify(IDBKEY) + '+k).onsuccess=function(e){got.push(e.target.result);if(got.length<2)return;r.result.close();var best=got.filter(Boolean).sort(function(x,y){return y.counter-x.counter;})[0]||null;localStorage.setItem(' + JSON.stringify(LSKEY) + ',EmberBlobLeave.encode(' + counter + ',Uint8Array.from(' + arr + '),' + (line ? JSON.stringify(line) : '[EmberBlobLeave.pair(best)]') + '));res(true);};});};})');
 const entry = (c) => c.ev('localStorage.getItem(' + JSON.stringify(LSKEY) + ')');
 // a page of the cart that has been through its first tick (the store is read), the number it shows
 async function settled(c) { const n = await number(c); await wait(c, 'EP.App.M._ec_blob_pending(0) === 0 && EP.App.state.loaded', 10000); return n; }
@@ -319,7 +321,7 @@ await closeTab(t); t = await start('', 'an old entry');
 // 5d. a damaged entry is dropped, the store's save is what the game gets
 {
   const store0 = await newest(t);
-  await t.ev('localStorage.setItem(' + JSON.stringify(LSKEY) + ', EmberBlobLeave.encode(' + (store0.counter + 9) + ', Uint8Array.from(' + bytesOf(5555) + ')).replace(/"b":"[^"]*"/, \'"b":"AAAAAA=="\'))');
+  await t.ev('localStorage.setItem(' + JSON.stringify(LSKEY) + ', EmberBlobLeave.encode(' + (store0.counter + 9) + ', Uint8Array.from(' + bytesOf(5555) + '), [[' + store0.counter + ', 0]]).replace(/"b":"[^"]*"/, \'"b":"AAAAAA=="\'))');
   await closeTab(t); t = await start('', 'a damaged entry');
   const got = await number(t);
   check(got === store0.n && (await entry(t)) === null, 'a damaged entry is dropped and not taken (' + got + ' against ' + store0.n + ')');
@@ -330,8 +332,8 @@ await closeTab(t); t = await start('', 'an old entry');
 // 5e. a deleted save (the store holds an empty save with a high number): an old entry does not bring it back
 {
   const store0 = await newest(t);
-  await t.ev(IDBSET(IDBKEY + 'a', store0.counter + 20, '[]')); await t.ev(IDBDEL(IDBKEY + 'b'));
-  await plant(t, store0.counter + 3, bytesOf(6666));
+  await t.ev(IDBSET(IDBKEY + 'a', store0.counter + 2, '[]')); await t.ev(IDBDEL(IDBKEY + 'b'));   // (the number of the entry is the higher one: it does not decide)
+  await plant(t, store0.counter + 3, bytesOf(6666), [[store0.counter, 1]]);
   await closeTab(t); t = await start('', 'a deleted save');
   const got = await number(t);
   check(got === 0 && (await entry(t)) === null, 'an old entry does not bring a deleted save back (' + got + ')');
@@ -398,10 +400,40 @@ async function importCase(label, patch) {
 {
   const r = await importCase('an import', null);
   check(r.got === r.N1 && r.again === r.N1 && r.N1 !== 7777, 'an old entry does not overtake the imported save (the cart shows ' + r.got + ' and then ' + r.again + ', the import held ' + r.N1 + ', the entry 7777)');
-  const k = await importCase('control: an import that does not clear the entries', ['lsDropGame(id);', ';']);
-  control(k.again === 7777 || k.got === 7777, 'an app.js that does not clear the entries at an import lets the old entry overtake the imported save (the cart shows ' + k.got + ', then ' + k.again + ')');
+  // (an app.js that goes by the number alone and clears nothing: two rules guard an import, either of them is enough)
+  const k = await importCase('control: by the number alone', [['lsDropGame(id);                                                          // (the worlds of the file', '// (the worlds of the file'], BY_NUMBER]);
+  control(k.again === 7777 || k.got === 7777, 'an app.js that takes the higher number and does not clear the entries at an import lets the old entry overtake the imported save (the cart shows ' + k.got + ', then ' + k.again + ')');
   APP_PATCH = null;
 }
+
+// 6. two tabs of one game: one is closed while the store drops its writes (its entry has the higher number), the other one plays on, saves once and is closed in peace: that later save is
+// what the game starts with. Control: by the number alone the closed tab's entry comes over it.
+async function twoTabs(label, patch) {
+  APP_PATCH = null;
+  const a = await start(DROP, label + ': the first tab'); await settled(a);
+  await saveThree(a); await wait(a, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + (await slot(a, 40)), 20000);
+  const b = await start('', label + ': the second tab'); await settled(b);
+  await a.ev('window.__drop = true'); const lostN = await saveThree(a);
+  await closeTab(a);
+  const e = JSON.parse((await entry(b)) || 'null'), store0 = await newest(b);
+  check(!!e && e.c > store0.counter + 1, label + ': the closed tab left an entry with a higher number (' + (e && e.c) + ' over ' + store0.counter + ')');
+  await b.ev('(function(){ EP.App.step(32,1); EP.App.step(0,1); })()');
+  const later = await slot(b, 40);
+  await wait(b, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + later, 20000);
+  await closeTab(b);
+  APP_PATCH = patch;
+  const c = await start('', label + ': the next start'); const got = await number(c);
+  await closeTab(c);
+  APP_PATCH = null;
+  return { got, later, lostN };
+}
+{
+  const r = await twoTabs('two tabs', null);
+  check(r.got === r.later, 'two tabs: the later save of the other tab is what the game starts with (' + r.got + ' against ' + r.later + ', the closed tab had ' + r.lostN + ')');
+  const k = await twoTabs('control: two tabs', [BY_NUMBER]);
+  control(k.got === k.lostN && k.got !== k.later, 'by the number alone the closed tab\'s entry comes over it (' + k.got + ', the later save was ' + k.later + ')');
+}
+
 console.log(fails ? 'blobs_check: FAIL (' + fails + ')' : 'blobs_check: PASS');
 A.close();
 process.exit(fails ? 1 : 0);
