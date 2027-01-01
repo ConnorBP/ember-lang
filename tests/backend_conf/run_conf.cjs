@@ -14,7 +14,7 @@ const cp = require('child_process');
 const { load, runCase, runCaseImported } = require('./run_wasm.cjs');
 
 function parseArgs(argv) {
-  const o = { dirs: [], files: [], globs: [], passes: 'default', jobs: 6, floor: 0, timeout: 60000, runner: null, a64: null, allowlist: null,
+  const o = { dirs: [], files: [], globs: [], passes: 'default', jobs: 6, floor: 0, timeout: 300000, runner: null, a64: null, allowlist: null,
               update: false, imported: false, depth: 0, mutant: 0, verbose: false, tmp: null, expectMismatch: false, wasmOnlyAgainst: 'interp' };
   for (let i = 2; i < argv.length; ++i) {
     const a = argv[i];
@@ -40,10 +40,14 @@ function parseArgs(argv) {
   return o;
 }
 
+// The time limit only ends a run that hangs: three scripts keep the optimisation passes busy for 10 to 20 seconds of processor time, which was
+// more than a minute on a full machine. When the limit passes while this process is busy itself (it runs the wasm modules), Node throws the
+// output of a child away that had ended well in the meantime, and reports no error; that is told here from a runner that printed nothing.
 function sh(cmdline, args, timeout) {
   return new Promise((resolve) => {
+    const t0 = Date.now();
     cp.execFile(cmdline, args, { timeout, maxBuffer: 64 << 20, encoding: 'utf8' }, (err, stdout, stderr) => {
-      resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, killed: !!(err && err.killed), stdout: stdout || '', stderr: stderr || '' });
+      resolve({ code: err ? (err.code === undefined ? 1 : err.code) : 0, killed: !!(err && err.killed) || (!stdout && Date.now() - t0 >= timeout), stdout: stdout || '', stderr: stderr || '' });
     });
   });
 }

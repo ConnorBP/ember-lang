@@ -353,7 +353,7 @@ through a grid, one shot fired a step.
 | interpreter, Node 22 | 0.171 ms | 0.266 ms |
 | interpreter, workerd | 0.186 ms | 0.291 ms |
 | with the 12 optimisation passes of `ext_opt` (+370 KB) | 0.167 ms | 0.224 ms |
-| with array elements in the interpreter's bytecode (trial, about 60 lines in `src/`) | 0.143 to 0.166 ms | 0.215 ms |
+| with array elements in the interpreter's bytecode (trial, about 60 lines in `src/`; built for good in 2027-01 with much else: `plan_INTERP_SPEED.md`) | 0.143 to 0.166 ms | 0.215 ms |
 | other compiler settings for the interpreter | no gain | no gain |
 | **the same games compiled to WebAssembly by the console's backend** | **0.0019 ms** | **0.0035 ms** |
 
