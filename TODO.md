@@ -2060,5 +2060,15 @@ Plan, numbers and the work that is left: `docs/planning/plan_EMBER_WINDOW_COMPIL
 - [ ] The first nightly run of `fuzz-window-compiled` on a runner.
 - [ ] `try`, `throw` and lambdas are not in the WebAssembly emitter: such a game stays on the interpreter, with the line and the reason. Changing it means `src/thin_emit_wasm.cpp` and new console modules: the owner's decision.
 - [ ] Look once on Cloudflare's own machines whether the custom section `ember_window.game` survives the upload.
-- [ ] The first check in a new isolate costs about 40 ms, for reading the source with cold code: only if somebody measures it as a burden.
+- [x] The first check in a new isolate costs about 40 ms, for reading the source with cold code: a warm-up while the isolate starts takes it away from the first player ("Ember Window: params", below).
 - [ ] **The console's compiled games share one fault with the first state of these** (read in `src/thin_emit_wasm.cpp`, `lit_copy`; not tried with a cart yet): a text of the source that is put into a structure, an enum's value or a list and then written to by a function is changed for good, so that the next call sees the changed text, where the interpreter and the native code give a fresh copy. Make a cart that shows it on the three back ends, repair it there, rebuild the web modules.
+
+## Ember Window: params, one source for every room (2026-12-31, `feat/ew-params`)
+Why, decisions and numbers: `docs/planning/plan_EMBER_WINDOW.md`, section 15; how to use it: `window/README.md`, "Params: the numbers of one run"; for the game: `docs/EMBER_WINDOW.md`, section 9a.
+- [x] `params`, a list of up to 4096 whole numbers beside the seed, in `start` and `replay`; `param(i)` and `params()` in `@entry`, `@on_step` and `@on_draw`, interpreted and compiled. Outside the list a trap that names the number and how many there are.
+- [x] The log records them (version 2: the count in the head, then the numbers); a replay with another list is refused as `PARAMS` (23) before anything is played. They count in the state hash, and every hash of a run without params is the one it was. Interface version 3.
+- [x] One `game.wasm` plays every list. `--params` of the compile command, the example server with the params in its ticket, a second sample (`window/sample/rooms.ember`, `rooms.mjs`): three rooms of a dungeon, one `game.wasm`.
+- [x] The engine keeps what it read from the last sources between the runs: a room of six seconds is checked in 0.24 ms (Node) and 0.21 ms (workerd); with the numbers in the source it was 32 and 35. Runs of one source share it: 2,545 held runs of the sample fit into the memory instead of 56.
+- [x] The first check in a new isolate: 53 ms in workerd, 3.8 after a warm-up of three lines while the isolate starts (README, "Workers").
+- [ ] Look once on Cloudflare's own machines at what the warm-up costs and whether its time counts towards the start of a Worker there (looked at in `wrangler dev` only).
+- [ ] The first user's game: its numbers as params, and the server's tickets with them. Until then every check there reads another source.

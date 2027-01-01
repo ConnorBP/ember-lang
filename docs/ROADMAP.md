@@ -4182,3 +4182,13 @@ Open points: `TODO.md`, "Ember Window: the three packages are one".
 - **Next:** a person makes a `game.wasm` with nothing but the built files, on Windows too; later, if wanted, `try` and lambdas in the emitter, and the console's carts get the same repair.
 
 Open points: `TODO.md`, "Ember Window: games compiled ahead of time".
+
+## Ember Window: Params, One Source for Every Room (2026-12-31)
+
+- **What is new:** a run is given whole numbers beside its seed, and the game reads them with `param(i)`. A dungeon played room by room is one source now and one `game.wasm`, whatever the server puts into the next room. The log records the numbers, and a server refuses a log that was played with others.
+- **What it was for:** the server of the first user wrote the numbers into the source text, so each room was another game and had to be read anew. A check of a room took about 35 ms; it takes a fifth of a millisecond, because the game is compiled ahead of time and the engine keeps the source it has read.
+- **Lesson about caches:** a cache that nobody may notice is a question of ownership first. What comes out of a source was split from what a run owns; after that, keeping it was a page of code, and forty times as many runs fit into the memory as a gift.
+- **Lesson about cold starts:** the first check was not slow because of the work in it but because the JavaScript engine translates code when it is first used. Smaller code helped by a few per cent; doing it before anybody waits helped fourteenfold.
+- **Lesson about controls:** a control that lets compiled code follow wrong addresses spoils the engine it runs in. It had gone unseen until the engine had something worth spoiling; such a control gets an engine of its own.
+
+Open points: `TODO.md`, "Ember Window: params, one source for every room".
