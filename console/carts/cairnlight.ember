@@ -18308,7 +18308,7 @@ fn sl_scooped(id: i64) {
 
 fn sl_shuns(i: i64, dx: i64, dz: i64, d: i64) -> bool {
     let y: i64 = cx(c_y(i));
-    if (is_slag(vox_get(cx(c_x(i)), y, cx(c_z(i))))) { c_kill(i, false); sfx_hiss(); return true; }
+    if (c_k[i] != K_MOSS && is_slag(vox_get(cx(c_x(i)), y, cx(c_z(i))))) { c_kill(i, false); sfx_hiss(); return true; }
     let x: i64 = cx(c_x(i) + (dx * 200) / max(d, 1)); let z: i64 = cx(c_z(i) + (dz * 200) / max(d, 1));
     return is_slag(vox_get(x, y, z)) || is_slag(vox_get(x, y - 1, z));
 }
