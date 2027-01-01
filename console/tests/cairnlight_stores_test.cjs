@@ -388,7 +388,8 @@ async function randomRun(src, rounds, seed, o) {
     else if (a < 69) { stat.deaths++; const pre = process.env.DBG ? [(await listsOf(s)).map((x) => [x.u, x.step, x.x, x.y, x.z, x.st.length]), (await landOf(s, 33)).map((t) => [t.x, t.y, t.z, t.v, stacksOf(t.w, 0, 12).length]), (await cmd(s, 121, 0, 0)).slice(3, 6), (await bodyOf(s)).length] : 0; await cmd(s, 618); if (pre && s.units > 500000) console.log('  DIE ' + s.units + ' ' + JSON.stringify(pre)); await run(s, 2 + R(40), 0); const was = here; await untilMode(s, 2, 4000); await run(s, 2, 0); await travel(R(3) && R(4) ? was : R(3)); }
     else if (a < 77) { const b = await mine(33); if (b.length) { const t = b[R(b.length)]; await cmd(s, 120, t.x, t.y, t.z, 0, 0); await run(s, 8 + R(30), 0); } }
     else if (a < 83) await travel(R(3));
-    else if (a < 85 && R(3) === 0) {          // the ground under a bundle is dug away, or a block falls on it
+    else if (a < 85 && R(3) === 0) {          // the ground under a bundle is dug away, or a block falls on it (that ground may be a crate: its block is gone then, and what was in it must come out)
+      ops += 1000;
       const b = [...(await mine(33)), ...(await listsOf(s)).filter((x) => x.kind === 33 && x.v >= 0)]; if (!b.length) return;
       const t = b[R(b.length)]; await cmd(s, 16, t.x, t.y - R(2), t.z, 0); if (R(3) === 0) await cmd(s, 16, t.x, t.y, t.z, K.B_SLATE); else if (t.y > 2) await cmd(s, 16, t.x, t.y - 1, t.z, 0); await run(s, R(70), 0);
     }
