@@ -778,7 +778,7 @@ jobs:
   # is no gate on the findings, and clang-tidy's own exit status is ignored).
   clang-tidy:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40   # (12 to 17 minutes as a rule; a slow runner took more than 20)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
