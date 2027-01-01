@@ -607,8 +607,8 @@ are the run itself in code that V8 has not yet optimised.
 
 - **Later checks.** A check of a compiled game was the reading of the source (lexer to sema and the globals) and the run. The source no longer changes, so the engine keeps what it read: `Reading` in
   `window_internal.hpp` is everything that comes out of a source and is the same for every run (program, types, places of the globals, their first values, the lowered code when somebody interprets), const for
-  the runs, which hold it together. Four sources at most, together 256 KiB of text, a longer one alone. That is some 14 MiB at the worst for the longest sources interpreted, 1.4 MiB for the sample,
-  a third of it when only compiled runs ask. Runs that are held share it: 2,545 interpreted runs of the sample fit into the engine's 96 MiB, before 56 (compiled 2,608, before 198).
+  the runs, which hold it together. Four sources at most, together 256 KiB of text, a longer one alone. That is 20 MiB at the worst (256 KiB of the densest code, interpreted; a single
+  source of a megabyte, kept alone, up to 76), 1.4 MiB for the sample, a third of it when only compiled runs ask. Runs that are held share it: 2,545 interpreted runs of the sample fit into the engine's 96 MiB, before 56 (compiled 2,608, before 198).
 - **Why no run can notice.** A source is the same only byte for byte (compared, not hashed). What a run can write is its own: globals are copied from the first values, lists are its own store, a text that is written
   into is a copy (interpreter) or in the area (compiled). The interpreter's own tables beside the code are made once and only read; the language shares them between threads. And the memory is lent: `new`, the
   lists and `ew_alloc` take it back before they say that there is none. Looked at natively and through the module: games that write into all they can, run to their end and into a trap, with another run beside them,
@@ -634,4 +634,27 @@ are the run itself in code that V8 has not yet optimised.
 | two lists, one hash | `test_params.cpp`, `params_test.mjs` | `hash_no_params` |
 | one `game.wasm`, two lists, log of one refused with the other | `compiled/params_test.mjs`; three rooms in the proofs of Node, workerd, Chromium; random games read params | |
 | the example server: params of another ticket, changed, missing, too many, in another order, cut out of the log | `server_test.mjs` | five servers without a guard |
-| the kept sources | `test_kept.cpp`, `compiled/kept_test.mjs` | `kept_dirty`, `kept_any`, `kept_for_good` |
+| the kept sources | `test_kept.cpp`, `compiled/kept_test.mjs` | `kept_dirty`, `kept_any`, `kept_for_good`, `kept_no_spare` |
+| pictures, steps and starts with nearly no memory | `compiled/kept_test.mjs` | `draw_half_back`, `no_air` |
+
+### 15.3 A second pair of eyes (2026-12-31)
+
+What was attacked: random sequences of starts, steps, pictures, traps, destroyed runs, replays, sources that do not compile, other limits and compiled runs over 33 sources (near the bounds of number and size; two that
+differ in one letter; two whose SHA-256 begins with the same four bytes), each run compared after every step with the same run in a process or an instance that had read nothing: 370,000 operations natively, 110,000 of them
+under the sanitizers, and 170,000 through the module; with the memory given back in the middle of anything, and with nearly none. Every single limit of seven small games, 5,186 settings each, the first, second and a
+later run. 1.5 million damaged logs against a reader written for it. The kept sources stay: nothing was found that one run leaves for the next. What was found lies where the memory ends:
+
+| Fault | How it showed | Repair |
+|---|---|---|
+| giving a kept source back needs memory itself: its tree is taken apart with a list of the nodes still to go, in a destructor | a source with 20,000 numbers in a constant, then runs until the memory is used up: the instance ends, and all its runs with it. Before sources were kept it was an error | each has room for that list beside it (`Reading::spare`), 4 to 17 KB for a game |
+| a picture that traps when there is no memory for the words of the trap left the globals as `@on_draw` had changed them. **Older than this section** | 120 of 1,200 pictures with nearly no memory changed the run: the server would have called it false | `PutBack` in `draw_run`: also on the way of an exception |
+| an exception came out of `ew_step` when there was no memory for the line that says so; also older | 122 of 400 runs ended the instance | caught; and 64 KB are held back (`take_air`) and let go when `new` has to say no |
+| 1 of 200 starts with too little memory ended the instance while the half read tree was taken apart; also older | 29 of 12,000 | the same 64 KB: 0 of 12,000 |
+| a list of params that gives the source's buffer away while it is read | a `TypeError`, and the source's bytes stayed in the engine's memory | the source is looked at last |
+| `check_run.mjs` could not take a `game.wasm` from TypeScript | the type of `compiled` was guessed from its default, `null` | its types stand there |
+
+What the runs of a source share is now const by its type but for one thing, the interpreter's decoded code: made from the function alone when it is first called, and only read afterwards.
+
+**Left, in `src/`, which this branch does not touch:** the destructor of an expression (`ast_detail::teardown` in `src/ast.hpp`) is `noexcept` and asks for memory. When that very request is the first that fails, in the
+middle of reading a source, the instance ends: `ENGINE_STOPPED`, no verdict. It was seen natively with a limit put on by hand, never in the module. And `ListStore::ensure` loses a block when there is no memory for
+the note about the old one. Both are a line or two there.

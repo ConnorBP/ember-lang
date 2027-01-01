@@ -2072,3 +2072,5 @@ Why, decisions and numbers: `docs/planning/plan_EMBER_WINDOW.md`, section 15; ho
 - [x] The first check in a new isolate: 53 ms in workerd, 3.8 after a warm-up of three lines while the isolate starts (README, "Workers").
 - [ ] Look once on Cloudflare's own machines at what the warm-up costs and whether its time counts towards the start of a Worker there (looked at in `wrangler dev` only).
 - [ ] The first user's game: its numbers as params, and the server's tickets with them. Until then every check there reads another source.
+- [x] A second pair of eyes on all of it (section 15.3 of the plan): no run leaves anything for the next; six faults, five of them where the memory ends, all repaired with a test and a control. The worst was older than params: with nearly no memory, a picture that traps changed the run.
+- [ ] `src/`: the destructor of an expression asks for memory and may not fail (`ast_detail::teardown`, `src/ast.hpp`), so that reading a source with no memory left can end an instance; `ListStore::ensure` loses a block when there is no memory for the note about the old one. A line or two each, but an input of the console's web modules.
