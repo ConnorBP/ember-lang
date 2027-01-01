@@ -2675,6 +2675,10 @@ static bool test_memory_hand_over() {
     };
     add_native("host_calls", reinterpret_cast<void*>(&bl11_stub1), {fn_type}, false);
     add_native("host_reads", reinterpret_cast<void*>(&bl11_stub2), {bytes}, true);
+    add_native("host_fills", reinterpret_cast<void*>(&bl11_stub2), {bytes}, true);      // marked as the list natives are: it writes
+    natives["host_fills"].slice_written = true;
+    add_native("host_names", reinterpret_cast<void*>(&bl11_stub2), {bytes}, false);     // makes a string of bytes it may change
+    natives["host_names"].ret.struct_name = "string";
     auto const_before = [](ThinFunction& f, size_t b, size_t i, VReg v, int64_t n) {
         ThinInstr c;
         c.op = ThinOp::ConstInt; c.dst = v; c.imm.i = n; c.meta.type = &type_i64(); c.meta.width = 8;
@@ -2689,6 +2693,20 @@ static bool test_memory_hand_over() {
                 if (in.op != op) continue;
                 const_before(f, b, i, in.args[k], n);
                 return;
+            }
+        };
+    };
+    // the literal itself and not a copy of it goes to the native `name`
+    static Type string_type;
+    string_type = make_prim(Prim::I64);
+    string_type.struct_name = "string";
+    auto literal_to = [](const char* name) {
+        return [=](ThinFunction& f) {
+            for (auto& b : f.blocks) for (auto& in : b.instrs) {
+                if (in.op == ThinOp::StringDecrypt) { in.op = ThinOp::ConstStringRef; in.meta.data_temp_off = 0; in.imm.i = 0; }
+                if (in.op != ThinOp::CallNative || in.meta.native_name != "host_reads") continue;
+                in.meta.native_name = name;
+                if (std::string(name) == "host_names") in.ret_type = in.meta.type = &string_type;
             }
         };
     };
@@ -2710,6 +2728,9 @@ static bool test_memory_hand_over() {
         {"a slice argument with a smaller constant length loads", number_for("main", ThinOp::CallScript, 1, 2), true},
         {"a returned slice with a greater length is refused", returned, false},
         {"a native may not call a function that takes a slice", number_for("main", ThinOp::CallNative, 0, 1), false},
+        {"(control) a literal may go to a native that only reads", literal_to("host_reads"), true},
+        {"a literal goes to no native that writes its slices", literal_to("host_fills"), false},
+        {"a literal goes to no other native that makes a string", literal_to("host_names"), false},
     };
     for (const Case& c : cases) {
         std::unordered_map<std::string, std::vector<uint8_t>> blobs;
