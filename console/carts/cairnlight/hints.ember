@@ -45,7 +45,7 @@ const H_WOKE: i64 = 40;
 const H_SANDS: i64 = 41;
 const H_BELT: i64 = 42;         // ... a belt and a spout in the hand
 const H_SPOUT: i64 = 43;
-const NHINT: i64 = 56;          // (50 to 55: the creatures of long_wild.ember)
+const NHINT: i64 = 62;          // (56 to 61: the creatures of long_wild.ember)
 const HINT_TICKS: i64 = 400;
 
 // The first line and the second of a hint, a row for each number H_*: what the Long Land says (where the islands' words are not true there: its lands, its bowls), and what the islands say

@@ -10,7 +10,7 @@
 const K_FLICK: i64 = 10; const K_PIPER: i64 = 11; const K_SLEEK: i64 = 12; const K_DIGGER: i64 = 13; const K_SIMMER: i64 = 14; const K_GLEED: i64 = 15;
 const WL_OF: i64[8] = [0, 10, 0, 11, 12, 13, 14, 15];          // by land
 const WL_N: i64[6] = [2, 3, 4, 2, 3, 4];                       // how many of a kind
-const H_WILD: i64 = 50;                                        // their hints: 50 to 55
+const H_WILD: i64 = 56;                                        // their hints: 56 to 61, the last there are
 fn wl_hint(i: i64) -> i64 {
  return fw_row("A FLICK. IT CLIMBS WHEN YOU COME.|PIPERS CALL FROM CRAG TO CRAG.|SLEEKS GO DOWN ONE BY ONE.|A DIGGER. IT SWIMS IN THE SAND.|A SIMMER. STEAM LIFTS IT.|GLEEDS. BY DAY THEY ARE STONES.|IT DROPS THE RESIN IT CARRIES|THREE SHORT CALLS: A COLD ONE IS NEAR|THEY FIND THE WAY DOWN|IT THROWS UP DRY ROOTS: KINDLING|WHERE IT LIES THE WATER IS WARM|BY NIGHT THEY LIGHT THE GROUND", i);
 }
