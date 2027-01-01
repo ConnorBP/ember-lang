@@ -1077,6 +1077,13 @@
       M._ec_set_leaving(0);
     });
   }
+  // The game on screen ends for another one, or starts again from its first tick: it is asked to save as when the tab is closed, while it is still the page's game (its saves go by cartId).
+  // Without this an endless world kept the blocks of the last moments (handOver) and the save of up to a minute before. Not for a game that has stopped: no tick of it can answer.
+  function endOfGame() {
+    if (!M || crashed || !loaded || trapped || idle) return;
+    blobLeave();
+    if (!crashed && typeof M._ec_saves_dirty === 'function' && M._ec_saves_dirty() && savesFresh()) safe(function () { persistSaves(); });
+  }
   // What the player has in hand (pad_caps): bits 0 left stick, 1 right stick, 2 X and Y, 3 shoulders, 4 triggers, 5 D-pad,
   // 6 stick clicks, 7 keyboard, 8 mouse, 9 touch. Worked out afresh for every tick (a controller may come or go at any time) and once before a
   // cart is loaded, so the cart's first frame already knows. A pad counts only when it has the standard mapping (the one the sticks are read
@@ -2644,6 +2651,7 @@
     applyShell(cartById(cartId), src);
     syncLeaderboardCart(cartById(cartId), false);
     const flags = (mode === 'reset' || !el.keep.checked || !loaded) ? 1 : 0;
+    if (flags & 1) endOfGame();
     const r = ecLoad(proj, flags);
     if (!r) return;
     if (discardedStuck.get(cartId) === src) discardedStuck.delete(cartId);   // it compiled: a discard of its old copy must not hide it from the backup
@@ -2717,6 +2725,7 @@
     if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
     const c = cartById(id) || carts[0];
     clearTimeout(compileTimer);
+    endOfGame();
     cartId = c.id;
     restoredPending = false;
     cartReady = true;
