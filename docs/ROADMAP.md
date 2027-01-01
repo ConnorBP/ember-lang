@@ -4217,3 +4217,9 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## Agent kit round 3 (2027-01-01)
+
+- **What is new:** the kit (1.3.0) plays sticks and the Plus buttons, reads fields of structs, keeps endless worlds between plays (`--saves FILE`, the page's own file), finds its old live page again after a restart, opens the live page only with a one-time key, and plays a report through all the versions of a hot swap.
+- **Safety:** the live address holds a key that is spent at first use and a cookie after; saves files go through the same folder check as every other file; printed commands quote file names.
+- **Open points:** `TODO.md`, "Agent kit round 3".

@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.2.1';
+export const KIT_VERSION = '1.3.0';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)

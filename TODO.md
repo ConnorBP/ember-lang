@@ -2121,3 +2121,17 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## Agent kit round 3 (2027-01-01, `feat/agent-kit-3`, kit 1.3.0)
+What the user gets, as built: `docs/planning/plan_AGENT_KIT.md`, round 3.
+- [x] Soak plays and test scripts use the sticks and the Plus buttons (`--pad auto|pocket|plus`, `random:S:T:plus`, `stick`/`aim`/`pad` in tests).
+- [x] `get('boats[2].x')`: fields of structs and elements of lists read by `ec_watch` (`console/core/console_runtime.cpp`, `watch_walk`).
+- [x] Endless worlds in the kit: region saves kept between two plays, `--saves FILE` in the page's worlds format (the old folder form still works).
+- [x] `live` started again in the same folder keeps its port and session; the open page finds it and says so; the small saves of the live page are kept by the browser across reloads.
+- [x] A one-time key in the live address (`/k/KEY`, 15 minutes, spent at first use, then a cookie): other users of the computer cannot open the page.
+- [x] A report with hot swaps holds its versions and is played through them (`play vS --swap TICK=PATH`).
+- [x] First ten minutes: a bare `check`, `play`, `soak`, `link`, `live` finds `game/` or `main.ember`.
+- [x] Audit repairs: saves files go through the project-folder check and a big save is at most 131,072 bytes; the repeat line of `soak` quotes the file name.
+- [ ] Node 18, 20 and 24 were not installed here: only 22.16 and 22.24 were run. The kit avoids newer APIs (grep done); run the test on the other three where they exist.
+- [ ] A report is `exact` even when it uses big saves or varying pad caps; make it `false` then (test b4 expects the old value).
+- [ ] The live page in a browser (`tools/page_check/live_check.mjs`: key, reload keeps saves, restart reconnects) is written but not yet run.
