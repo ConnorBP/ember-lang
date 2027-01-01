@@ -38,6 +38,7 @@ EW_API EwInput* ew_input(EwRun* run) { return run ? &run->in_next : nullptr; }
 
 EW_API int32_t ew_step(EwRun* run) {
     if (!run || run->status != EW_RUNNING) return EW_RUN_IS_OVER;
+    take_air();
     try {
         const EwInput in = run->in_next;
         if (!input_valid(*run, in)) return EW_BAD_INPUT;
@@ -46,7 +47,7 @@ EW_API int32_t ew_step(EwRun* run) {
     } catch (...) {
         run->status = EW_TRAPPED;
         run->memory_trap = true;
-        run->diag.add("internal", 0, 0, "@on_step: out of memory");
+        try { run->diag.add("internal", 0, 0, "@on_step: out of memory"); } catch (...) {}
     }
     return run->status;
 }
@@ -114,6 +115,7 @@ EW_API int32_t ew_reason(const EwRun* run) { return run ? run->reason : int32_t(
 
 EW_API int32_t ew_draw(EwRun* run, int32_t alpha, int32_t view_w, int32_t view_h) {
     if (!run || run->status == EW_NOT_STARTED) return 1;
+    take_air();
     try {
         return draw_run(*run, alpha, view_w, view_h);
     } catch (...) {

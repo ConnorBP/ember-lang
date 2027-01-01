@@ -64,6 +64,8 @@ struct Faults {
     bool kept_any = false;              // the source that was read last is taken for any source
     bool kept_for_good = false;         // the sources that are kept are not let go when memory runs out
     bool kept_no_spare = false;         // a source is kept without the room that its end needs
+    bool no_air = false;                // no memory is held back for the way out of a call that found none
+    bool draw_half_back = false;        // what @on_draw has changed stays when there is no memory to say why it stopped
 };
 #ifdef EW_TEST_FAULTS
 extern Faults g_faults;
@@ -319,6 +321,7 @@ void sha_of_source(const uint8_t* src, uint32_t len, uint8_t out[32]);        //
 std::shared_ptr<Reading> kept_reading(const uint8_t* src, uint32_t len);      // null: this source is not there
 void room_for_reading(uint32_t len);                                          // before one of that length is read: what would be too much with it goes first
 void keep_reading(const std::shared_ptr<Reading>& g);
+void take_air();                     // at the start of every call that plays or reads: some memory nobody uses until there is none
 bool forget_readings(bool all);      // the ones that no run uses (all: every one): true when memory was given back
 size_t kept_readings(size_t* text);  // how many there are, and the bytes of their sources (for the tests)
 void run_entry(EwRun& r);

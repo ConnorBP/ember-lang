@@ -122,7 +122,7 @@ export async function faulty() {
   WebAssembly.Instance = function Instance(m, given) { const i = new Real(m, given); if (m === engine) last = i.exports; return i; };
   const e = await api.createEngine({ module: engine }), x = last; WebAssembly.Instance = Real;
   const fault = (name) => { const b = new TextEncoder().encode(name || ''), p = x.ew_alloc(b.length); new Uint8Array(x.memory.buffer).set(b, p); const known = x.ew_fault(name ? p : 0, b.length); x.ew_free(p); if (!known) throw new Error('no fault named ' + name); };
-  return { engine: e, fault, made: async (source) => { const m = await compileGame({ engine, compiler, source }); if (m.wasm === null) throw new Error(JSON.stringify(m.diagnostics)); return m.wasm; } };
+  return { engine: e, x, fault, made: async (source) => { const m = await compileGame({ engine, compiler, source }); if (m.wasm === null) throw new Error(JSON.stringify(m.diagnostics)); return m.wasm; } };
 }
 
 /** Many runs of several games in one engine, played in turns, drawn, ended and started again: each must be what it is alone. Gives the ones that are not. */

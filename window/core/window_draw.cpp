@@ -294,9 +294,18 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh) {
                 }
         }
     }
+    struct PutBack {      // (also when there is no memory for the words of a trap, and run_call ends with an exception)
+        EwRun& r;
+        bool done = false;
+        void now() {
+            if (!r.draw_block.empty()) std::memcpy(block(r), r.draw_block.data(), r.draw_block.size());
+            for (const auto& s : r.draw_spans) std::memcpy(s.p, r.draw_bytes.data() + s.off, s.len);
+            done = true;
+        }
+        ~PutBack() { if (!done && !faults().draw_half_back) now(); }
+    } back{r};
     const CallOutcome o = run_call(r, r.read->draw_slot, EW_IN_DRAW, int64_t(r.limits.work_draw));
-    if (!r.draw_block.empty()) std::memcpy(block(r), r.draw_block.data(), r.draw_block.size());
-    for (const auto& s : r.draw_spans) std::memcpy(s.p, r.draw_bytes.data() + s.off, s.len);
+    back.now();
     r.units_last = uint32_t(std::min<uint64_t>(o.used, UINT32_MAX));
     if (o.trapped) {
         r.list.clear();

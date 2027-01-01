@@ -369,6 +369,7 @@ static bool compile_module(const Reading& r, Lowered& code, Diag& d, std::vector
 using namespace ember::window;
 
 EW_COMPILER_API EwRun* ew_compile(const uint8_t* src, uint32_t len, const uint32_t places[3]) {
+    take_air();
     try {
         std::unique_ptr<EwRun> r(new EwRun);
         Reading g;       // (its own: the code is changed below, so it is never kept)

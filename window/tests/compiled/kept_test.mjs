@@ -36,6 +36,45 @@ function until(engine, source, step) {
 const large = (k, functions) => `global g: i64;\n${Array.from({ length: functions }, (_, i) => `fn of${i}(n: i64) -> i64 { let a = n * ${i + k}; if (a > ${i}) { g += a; return a - ${i}; } return g ^ n; }`).join('\n')}\n@on_step fn t() { result(0, of${k}(step())); }`;
 function read(engine, k = 0, functions = 2400) { const r = engine.start({ source: large(k, functions), seed: 1 }); r.step(); r.destroy(); }
 
+// Nearly no memory: everything is taken but one piece of `leave` bytes and some crumbs; gives a function that gives it back. x: the exports of the instance
+function fill(x, leave, crumbs = 0) {
+  const gap = x.ew_alloc(leave), held = [], small = [];
+  for (let n = 1 << 24; n >= 16; n = n > 64 ? n >> 1 : n - 16) for (let p; (p = x.ew_alloc(n)) !== 0;) { if (n <= 1024 && small.length < crumbs) small.push(p); else held.push(p); if (held.length > 1e6) throw new Error('memory without an end'); }
+  if (gap !== 0) x.ew_free(gap); for (const p of small) x.ew_free(p); return () => { for (const p of held) x.ew_free(p); };
+}
+const BUSY = `struct Dot { x: i64; f: f32; }
+global n: i64 = 5;
+global table: i64[40];
+global trail: Dot[..];
+global words: map[string]i64;
+@entry fn e() { view(200, 100, VIEW_FIT); }
+@on_step fn t() { n = (n * 31 + rnd(1000)) % 1000003; table[step() % 40] = n; push(trail, Dot { x: n, f: 0.5f }); words["a"] = n; words[step() % 2 == 0 ? "even" : "odd"] = step(); let mut t = "a text of this step"; t[0] = 65; result(0, n + (t[0] as i64)); }
+@on_draw fn p() { n = 0; table[3] = -1; trail[0].x = 7; words["a"] = 1; cls(0xff); for (d in trail) { rect(d.x % 90, 0, 3, 3); text("a dot"); } if (alpha() > 127) { num(table[40 + trail[0].x]); } }`;
+/** Pictures (some of them trap) and steps with nearly no memory: what is wrong with them. The state must be that of a run that had all it wanted, or the step says that there was none. */
+function starved(engine, x, runs) {
+  const wrong = new Set(), want = [], count = { pictures: 0, failed: 0, steps: 0, ended: 0 }; { const r = engine.start({ source: BUSY, seed: 3 }); for (let i = 0; i < 40; i++) { r.step(); want.push(r.stateHash()); } r.destroy(); }
+  for (let i = 0; i < runs; i++) {
+    const r = engine.start({ source: BUSY, seed: 3 }); let at = 0; for (; at < 20 + i % 9; at++) r.step();
+    for (let k = 0; k < 11; k++) {
+      const back = fill(x, [16, 64, 200, 500, 1000, 1500, 3000, 6000, 20000, 70000, 300000][(i + k) % 11] + i % 40 * 8, k % 3 * 20); let now, st;
+      try { if (r.draw(k % 2 ? 255 : 0, 300, 200) === null) count.failed++; count.pictures++; now = r.stateHash(); st = r.step(); } finally { back(); }
+      if (now !== want[at - 1] && now !== '') wrong.add('a picture has changed the run');
+      if (st === 2) { count.ended++; if (!r.diagnostics().some((d) => d.kind === 'internal')) wrong.add('a step without memory does not say so'); break; }
+      if (r.stateHash() !== want[at++]) { wrong.add('a step gives another state'); break; } count.steps++;
+    }
+    r.destroy();
+  }
+  return [[...wrong], count];
+}
+/** Starts of a source for which there is not enough, in `tries` ways: how many gave the error, and the first that ended the instance, with the run beside it. */
+function unread(engine, x, source, tries) {
+  const beside = engine.start({ source: SMALL, seed: 1 }); let none = 0;
+  for (let i = 0; i < tries; i++) { const back = fill(x, 2000 + i * 7919 % 700000); try { engine.start({ source, seed: 1, params: new Array(21).fill(1) }).destroy(); } catch (e) { if (e.code !== 'memory') return [none, e.message]; none++; } back(); }
+  beside.step(); beside.destroy(); return [none, ''];
+}
+/** createEngine, and the exports of its instance */
+async function withExports() { const Real = WebAssembly.Instance; let x; WebAssembly.Instance = function Instance(m, given) { const i = new Real(m, given); x = i.exports; return i; }; try { const engine = await api.createEngine({ module }); return { engine, x }; } finally { WebAssembly.Instance = Real; } }
+
 export async function keptTests(s) {
   const list = (await games()).filter((g) => ['numbers', 'texts', 'room1', 'room3', 'game200'].includes(g.name)).map((g) => ({ ...g, records: g.records.slice(0, 150) })), fresh = [], f = await faulty(), made = new Map(), own = [];
   for (const g of list) { fresh.push(whole(await api.createEngine({ module }), g)); if (!made.has(g.source)) made.set(g.source, mod(await f.made(g.source))); own.push({ ...g, compiled: made.get(g.source) }); }
@@ -56,6 +95,11 @@ export async function keptTests(s) {
   const filled = (engine) => { const r = engine.start({ source: numbers, seed: 1 }); r.step(); r.destroy(); const held = []; let why = ''; while (why === '') try { held.push(engine.start({ source: little, seed: 1, record: false })); } catch (x) { why = x.code; } try { held[0].step(); why += ', ' + held[0].results()[0]; } catch (x) { why += ', ' + x.code; } return [why, held.length]; };
   const [how, count] = filled(await api.createEngine({ module })); s.ok(how === 'memory, 1' && count > 2000, `${count} small runs until the memory is used up, with a source of 60,000 numbers kept: an error, and the runs play on`, how);
   const bare = await faulty(); bare.fault('kept_no_spare'); const [broken] = filled(bare.engine); s.control(broken === 'memory, 1' ? [] : [broken], 'a source is kept without the room that its end needs');
+  // nearly nothing left: no picture changes a run, no step gives another state, no start takes the other runs along
+  { const { engine, x } = await withExports(), [wrong, count] = starved(engine, x, 150); s.ok(wrong.length === 0 && count.failed > 100 && count.ended > 20 && count.steps > 100, `nearly no memory: ${count.pictures} pictures, ${count.failed} of them trap or have none, ${count.steps} steps, ${count.ended} end for want of it: no state is another one`, JSON.stringify([wrong, count])); }
+  { const f2 = await faulty(); f2.fault('draw_half_back'); s.control(starved(f2.engine, f2.x, 150)[0], 'what a picture has changed stays when there is no memory for the words of its trap'); }
+  { const { engine, x } = await withExports(), rooms = list.find((g) => g.name === 'room1').source, [none, crash] = unread(engine, x, rooms, 3000); s.ok(crash === '' && none > 1000, `3000 starts with too little memory: ${none} say so, and nothing else happens`, crash);
+    const f2 = await faulty(); f2.fault('no_air'); const [, bad] = unread(f2.engine, f2.x, rooms, 6000); s.control(bad === '' ? [] : [bad], 'nothing is held back for the way out of a start that finds no memory'); }
   const e = await api.createEngine({ module }), some = (n) => { for (let i = 0; i < n; i++) read(e, i % 6, 700); return e.memoryBytes(); }, steady = some(60);
   const then = some(600); s.ok(then - steady <= 1048576, `600 readings of six sources in turns (some 600 MiB) take hardly more memory than the first 60 (${(steady / 1048576).toFixed(1)} and ${(then / 1048576).toFixed(1)} MiB)`);
 }

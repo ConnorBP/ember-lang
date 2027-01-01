@@ -37,7 +37,7 @@ bool ew_test_fault(const char* name, bool on) {
                               {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay}, {"views_compare", &Faults::views_compare},
                               {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"texts_half", &Faults::texts_half}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
                               {"params_unseen", &Faults::params_unseen}, {"params_shared", &Faults::params_shared}, {"param_anywhere", &Faults::param_anywhere}, {"hash_no_params", &Faults::hash_no_params},
-                              {"kept_dirty", &Faults::kept_dirty}, {"kept_any", &Faults::kept_any}, {"kept_for_good", &Faults::kept_for_good}, {"kept_no_spare", &Faults::kept_no_spare},
+                              {"kept_dirty", &Faults::kept_dirty}, {"kept_any", &Faults::kept_any}, {"kept_for_good", &Faults::kept_for_good}, {"kept_no_spare", &Faults::kept_no_spare}, {"no_air", &Faults::no_air}, {"draw_half_back", &Faults::draw_half_back},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; forget_readings(true); return true; }      // (some faults are of the reading)
@@ -582,6 +582,7 @@ void play_step(EwRun& r) {
 
 // ---- starting -----------------------------------------------------------------------------------------------------------------
 EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const Params& params, const EwGame* game) {
+    take_air();
     std::unique_ptr<EwRun> r(new (std::nothrow) EwRun);
     if (!r) return nullptr;
     try {

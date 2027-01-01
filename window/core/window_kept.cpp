@@ -20,8 +20,16 @@ constexpr size_t kKept = 4;                // sources
 constexpr size_t kKeptText = 262144;       // bytes of text in all of them together; one that is longer is kept alone
 std::shared_ptr<Reading> g_kept[kKept];    // the one used last first; no holes. (no list that could ask for memory while `new` is looking for some)
 
-// `new` calls this when it finds no memory, and tries again when it returns
-void no_memory() { if (!forget_readings(false)) throw std::bad_alloc(); }
+// `new` calls this when it finds no memory, and tries again when it returns. With nothing left to give it says no, and lets the air go: on the way out of a start or a step there are
+// destructors that ask for memory too (the tree of a source that was half read), and words to be written down about it.
+constexpr size_t kAir = 65536;
+void* g_air = nullptr;
+void no_memory() {
+    if (forget_readings(false)) return;
+    std::free(g_air);
+    g_air = nullptr;
+    throw std::bad_alloc();
+}
 [[maybe_unused]] const bool g_asked = (std::set_new_handler(&no_memory), true);
 
 // Bytes enough for that list: the nodes of the largest expression (or the arms of the longest chain of else if), and as it doubles when it is full, the old ones, the new
@@ -79,6 +87,8 @@ void keep_reading(const std::shared_ptr<Reading>& g) {
     for (size_t i = kKept - 1; i > 0; --i) g_kept[i] = std::move(g_kept[i - 1]);
     g_kept[0] = g;
 }
+
+void take_air() { if (!g_air && !faults().no_air) g_air = std::malloc(kAir); }
 
 size_t kept_readings(size_t* text) {
     size_t n = 0, sum = 0;
