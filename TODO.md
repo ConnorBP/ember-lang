@@ -2133,6 +2133,7 @@ How records are kept and what a request costs: `docs/guide/40-console/12-cart-ma
 - [x] Carts and accounts that come at the same moment are all in the lists; the admin pages take thousands of accounts.
 - [x] Requests are read up to their limit, the head of a cart's text up to 200 characters a line, the signer's seed from a file only.
 - [x] Tests: `market_boards_test` and `market_store_test` run the two Functions on a model of the store (late answers, answers a minute old in another place, limits of a day, a store that stops at any call), each group with controls. Checked once in the real runtime with a local store (`wrangler pages dev`).
+- [x] Second round (`fix/server-round-2`): a cart that makes its board names while it runs may have 2,000, and one sender opens 20 a day; an IPv6 home is one sender of a day; the first score of a board is found also when the program ends between its two writes; copies of the program that end after a few writes are in the day's count; the author's own list costs no list of keys.
 - [ ] Stars of the same moment can still lose one (`stars:<slug>` is one list). Nobody loses anything but the count; the way of the scores would do for them too.
 - [ ] For a minute after a new version another place may have the new list and the old text of a cart: the check of the text refuses it and the player tries again. A key for each text would end that.
 - [ ] `tools/market/server.cjs` and the Functions still hold publishing and the admin pages twice; the rules are shared, the steps are not.

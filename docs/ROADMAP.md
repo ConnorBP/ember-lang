@@ -4227,6 +4227,6 @@ Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are thing
 - **Lesson about costs:** one list of keys for each look at a board would have ended the free plan's 1,000 lists by noon. The plan limits four things, and the one nobody had asked about was the tightest.
 - **Lesson about a minute:** whoever writes a record writes all of it, from a copy that may be a minute old. So each record has one kind of writer, and a decision of an administrator stands in one that nobody else writes.
 - **Lesson about a test store:** a Map in memory answers at once and is always right, which no store on the network is. The model is 100 lines: late, a minute old elsewhere, with limits of a day, and it can stop at any call.
-- **Costs:** an ordinary day of 150 finished runs and 600 looks takes about 400 of 1,000 writes and 340 of 1,000 lists.
+- **Costs:** an ordinary day of 150 finished runs and 600 looks takes about 430 of 1,000 writes and 340 of 1,000 lists.
 
 Open points: `TODO.md`, "The Market's server and its store".
