@@ -594,14 +594,18 @@ struct Decoder {
                     break;
                 case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: shared(int64_t(m.frame_off) + m.field_off, 16); break;
                 case ThinOp::CopyBytes: shared(m.frame_off, m.len); shared(m.field_off, m.len); break;
-                case ThinOp::MakeSlice: case ThinOp::FieldAddr:
+                case ThinOp::MakeSlice:
                     if (m.base_kind != AbsFixup::GlobalsBase) addressed(m.frame_off);
+                    break;
+                case ThinOp::FieldAddr:
+                    addressed(m.frame_off + m.field_off);
+                    if (m.frame_off != 0 && m.field_off != 0) addressed(m.frame_off);
                     break;
                 case ThinOp::IndexAddr:
                     if (in.src1 == 0 && m.base_kind != AbsFixup::GlobalsBase) addressed(m.frame_off);
                     break;
                 case ThinOp::CatchEntry:
-                    for (int32_t o : {m.frame_off, m.field_off}) if (o != 0) { whole(o); stored_as(o, 255); }
+                    for (int32_t o : {m.frame_off, m.field_off}) if (o != 0) { shared(o, 8); stored_as(o, 255); }
                     if (m.data_temp_off != 0) shared(m.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
                     break;
                 case ThinOp::Throw:
@@ -1710,7 +1714,12 @@ struct Decoder {
         if (!facts()) return false;
         std::vector<uint8_t> fast(total, 0);
         size_t n = 0;
-        for (const ThinBlock& b : thf.blocks) for (const ThinInstr& in : b.instrs) fast[n++] = step(in) ? 1 : 0;
+        for (const ThinBlock& b : thf.blocks)
+            for (const ThinInstr& in : b.instrs) {
+                fast[n] = step(in) ? 1 : 0;
+                // a canonical handler looks for a slot in the frame, never in the register it may have moved to
+                if (!fast[n++] && ((in.op == ThinOp::LoadFrame && in.src1 == 0) || (in.op == ThinOp::StoreFrame && in.src2 == 0))) shared(in.meta.frame_off, 16);
+            }
         if (!place(fast)) return false;
         blk.resize(nb);
         n = 0;

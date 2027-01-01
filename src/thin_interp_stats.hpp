@@ -47,7 +47,38 @@ struct Counts {
 };
 inline Counts& counts() { static Counts* c = new Counts; return *c; }   // (never destroyed: the report is made when the program ends)
 
+// The decoded instructions of a function as text. EMBER_INTERP_DUMP=NAME prints them (and the ThinIR) when that function is decoded.
+inline std::string listing(const interp_bc::BcFunction& bc) {
+    std::string out = "registers " + std::to_string(bc.n_regs) + ", cleared " + std::to_string(bc.zero_bytes) + " + [" + std::to_string(bc.zero_from) + ", " + std::to_string(bc.zero_to) + ")\n";
+    const int32_t regs = int32_t(bc.n_regs) * 8;
+    auto loc = [&](int32_t l) {
+        if (l >= regs) return "#" + std::to_string(bc.consts[size_t(l - regs) / 8]);
+        return l < 0 ? "fp" + std::to_string(l) : l % 8 ? "?" + std::to_string(l) : "r" + std::to_string(l / 8);
+    };
+    auto field = [&](uint8_t mode, int32_t v) {
+        return mode == interp_bc::M_N ? std::string() : " " + (mode == interp_bc::M_W || mode == interp_bc::M_R || mode == interp_bc::M_U ? loc(v) : mode == interp_bc::M_J ? "->" + std::to_string(v) : std::to_string(v));
+    };
+    for (size_t pc = 0; pc < bc.code.size(); ++pc) {
+        const interp_bc::BcInstr& i = bc.code[pc];
+        const interp_bc::BcOpInfo& o = interp_bc::kBcOps[i.op];
+        out += "  " + std::to_string(pc) + ": " + op_name(i.op) + field(o.a, i.a) + field(o.b, i.b) + field(o.c, i.c);
+        if (i.flags) out += " flags=" + std::to_string(i.flags);
+        if (i.aux) out += " aux=" + std::to_string(i.aux);
+        if (o.p & interp_bc::P_CALL) {
+            const interp_bc::BcSite& s = bc.sites[size_t(i.b)];
+            out += " (";
+            for (uint32_t n = 0; n < s.n; ++n) { const auto& a = bc.args[s.first + n]; out += (n ? ", " : "") + (a.global ? "g" + std::to_string(a.loc) : loc(a.loc)); }
+            out += ")";
+        }
+        if (o.p & interp_bc::P_EXT) { ++pc; out += " x=" + loc(bc.code[pc].a) + " y=" + std::to_string(bc.code[pc].b); }
+        const interp_bc::BcSrc& s = bc.src_map[pc];
+        out += "   @" + std::to_string(s.block) + (s.instr == interp_bc::kSrcTerm ? std::string(".end") : "." + std::to_string(s.instr)) + "\n";
+    }
+    return out;
+}
 inline void decoded(const ThinFunction& f, const interp_bc::BcFunction& bc) {
+    if (const char* e = std::getenv("EMBER_INTERP_DUMP"))
+        if (f.name == e) std::fprintf(stderr, "%s%s\n", dump(f).c_str(), listing(bc).c_str());
     size_t fb = 0;
     for (const auto& i : bc.code) fb += i.op == interp_bc::OP_FALLBACK;
     counts().functions += "fn " + (f.name.empty() ? std::string("?") : f.name) + (bc.canonical ? " CANONICAL " : " FAST ") + std::to_string(bc.code.size()) + " " + std::to_string(fb) + " " + bc.why + "\n";
