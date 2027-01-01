@@ -1608,6 +1608,16 @@ std::string lowered_digest(const std::vector<uint8_t>* shift) {
     for (const ThinFunction* f : g_rt.mod->dispatch) {
         if (!f) continue;
         ++fns;
+        ThinFunction moved;   // the places are in the printed form, too, so they are moved before it is made
+        if (shift) {
+            moved = *f;
+            auto move = [&](auto& loc) { if (loc.line >= 1 && loc.line <= shift->size()) loc.col += (*shift)[loc.line - 1]; };
+            for (ThinBlock& b : moved.blocks) {
+                for (ThinInstr& in : b.instrs) move(in.loc);
+                move(b.term.loc);
+            }
+            f = &moved;
+        }
         const std::string text = dump(*f);
         mix(text.data(), text.size());
         mix(f->rodata.data(), f->rodata.size());
@@ -1618,7 +1628,7 @@ std::string lowered_digest(const std::vector<uint8_t>* shift) {
             for (const ThinInstr& in : b.instrs) {
                 num(int64_t(in.op)); num(in.dst); num(in.src1); num(in.src2); num(in.imm.i); mix(&in.imm.f, sizeof in.imm.f);
                 num(in.meta.frame_off); num(in.meta.width); num(in.meta.len); num(in.meta.slot); num(in.meta.field_off); num(in.meta.addend);
-                num(in.meta.trap_reason); num(in.meta.cmp); num(in.loc.line); num(in.loc.col + (shift && in.loc.line >= 1 && in.loc.line <= shift->size() ? (*shift)[in.loc.line - 1] : 0)); num(in.tc_scope);
+                num(in.meta.trap_reason); num(in.meta.cmp); num(in.loc.line); num(in.loc.col); num(in.tc_scope);
                 mix(in.meta.native_name.data(), in.meta.native_name.size());
                 if (!in.args.empty()) mix(in.args.data(), in.args.size() * sizeof in.args[0]);
                 if (!in.arg_frame_offs.empty()) mix(in.arg_frame_offs.data(), in.arg_frame_offs.size() * sizeof in.arg_frame_offs[0]);
