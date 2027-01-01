@@ -144,7 +144,7 @@ fn st_own(x: i64, y: i64, z: i64) -> bool { return st_find(0, ST_BD, x, y, z) >=
 fn st_used(x: i64, y: i64, z: i64) -> i64 {           // how many of its slots hold something
     let c: i64 = st_find(0, ST_BD, x, y, z);
     if (c >= 0) { return st_count(g_cr_n[c * 16 .. c * 16 + 16]); }
-    let w: i64 = wk_find(K_CRATE, x, y, z); if (w >= 0) { return wk_stacks(w); }
+    let w: i64 = wk_find(K_CRATE, x, y, z); if (w >= 0) { return cs_count(w, 0); }
     let t: i64 = st_at(K_CRATE, x, y, z); let mut n: i64 = 0;
     if (t != 0) { for (let mut k: i64 = 0; k < 16; k += 1) { if (((thing_get(t, 4 + (k >> 2)) >> ((k & 3) * 16 + 8)) & 127) != 0) { n += 1; } } }
     return n;

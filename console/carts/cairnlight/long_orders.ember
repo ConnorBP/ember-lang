@@ -370,7 +370,7 @@ fn ld_carts_draw(shown: i64) {
         if (abs(thing_get(id, 1) - (g_px >> 8)) > 24 || abs(thing_get(id, 3) - (g_pz >> 8)) > 24) { continue; }
         let a: i64 = thing_get(id, 4); let back: bool = ((a >> 23) & 1) != 0;
         if ((a & (1 << 21)) != 0) { continue; }
-        ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a >> 18) & 3, (a >> 16) & 3, a & 65535);
+        ct_there(id, a);
         let px: i64 = ct_ox; let py: i64 = ct_oy; let pz: i64 = ct_oz; let h: i64 = ct_turn4(back, 0);
         for (let mut k: i64 = 0; k < ld_cn[s] && k < 2; k += 1) {
             ld_boxes(ld_cg[s], ld_cs[s]); vox_at(px, py + 52 + k * 168, pz); vox_body(LD_MODEL, h, ld_light(px >> 8, py >> 8, pz >> 8)); shown += 1;

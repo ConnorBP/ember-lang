@@ -139,7 +139,7 @@ fn ct_ride() -> bool {
     let v0: i64 = thing_get(id, 5);
     ct_still = v0 < 40 ? ct_still + 1 : 0; ct_calm = v0 < 300 ? ct_calm + 1 : 0;
     if (ct_pole && ct_still > 0) {      // (against the front itself, not the eased heading, which still swings round after a turn)
-        let a0: i64 = thing_get(id, 4); ct_world(thing_get(id, 1), thing_get(id, 2), thing_get(id, 3), (a0 >> 18) & 3, (a0 >> 16) & 3, a0 & 65535);
+        let a0: i64 = thing_get(id, 4); ct_there(id, a0);
         if (abs(ct_turn(g_yaw16 - ct_front_yaw(((a0 >> 23) & 1) != 0))) > 20000) { ct_turn_round(id); }
     }
     ct_step(id);

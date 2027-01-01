@@ -61,25 +61,19 @@ global g_ord: i64[16];
 fn c_x(i: i64) -> i64 { return body_get(24 + i, 0); }
 fn c_y(i: i64) -> i64 { return body_get(24 + i, 1); }
 fn c_z(i: i64) -> i64 { return body_get(24 + i, 2); }
-fn c_w(k: i64) -> i64 { if (k == K_TUFT) { return 170; } if (k == K_RIMER) { return 180; } if (k == K_WING) { return 90; } if (k == K_GNAWL) { return 200; } if (k == K_TOLL) { return 200; } if (k == K_DRIFT) { return 300; } if (k == K_SLAG) { return 220; } if (k == K_STILT) { return 120; } return 420; }
-fn c_h(k: i64) -> i64 { if (k == K_TUFT) { return 150; } if (k == K_RIMER) { return 520; } if (k == K_WING) { return 80; } if (k == K_GNAWL) { return 110; } if (k == K_TOLL) { return 360; } if (k == K_DRIFT) { return 300; } if (k == K_SLAG) { return 230; } if (k == K_STILT) { return 400; } return 300; }
-fn c_hp0(k: i64) -> i64 { if (k == K_TUFT) { return 4; } if (k == K_RIMER) { return 5; } if (k == K_WING) { return 1; } if (k == K_GNAWL) { return 4; } if (k == K_TOLL) { return 6; } if (k == K_DRIFT) { return 3; } if (k == K_SLAG) { return 4; } if (k == K_STILT) { return 3; } return 99; }
-// a picture's drawn size: width, height in 1/256 block
-fn c_dw(k: i64) -> i64 { if (k == K_TUFT) { return 330; } if (k == K_RIMER) { return 330; } if (k == K_WING) { return 230; } if (k == K_GNAWL) { return 330; } if (k == K_TOLL) { return 280; } if (k == K_DRIFT) { return 520; } if (k == K_SLAG) { return 330; } if (k == K_STILT) { return 200; } return 800; }
-fn c_dh(k: i64) -> i64 { if (k == K_TUFT) { return 250; } if (k == K_RIMER) { return 620; } if (k == K_WING) { return 150; } if (k == K_GNAWL) { return 170; } if (k == K_TOLL) { return 390; } if (k == K_DRIFT) { return 430; } if (k == K_SLAG) { return 330; } if (k == K_STILT) { return 400; } return 500; }
+// by kind (0: none; 1 TUFT, 2 RIMER, 3 WING, 4 GNAWL, 5 TOLL, 6 DRIFT, 7 SLAG, 8 STILT, 9 MOSS): width and height of the body, what it can take, its picture's drawn width and height (1/256 block), its speed
+// (the Rimer's 232: 3.4 blocks a second against the player's 4.2), the ticks of its wind-up
+const C_TAB: i64[70] = [ 420, 170, 180, 90, 200, 200, 300, 220, 120, 420,   300, 150, 520, 80, 110, 360, 300, 230, 400, 300,   99, 4, 5, 1, 4, 6, 3, 4, 3, 99,
+    800, 330, 330, 230, 330, 280, 520, 330, 200, 800,   500, 250, 620, 150, 170, 390, 430, 330, 400, 500,   60, 100, 232, 110, 100, 60, 190, 110, 70, 60,   28, 28, 24, 28, 20, 28, 24, 28, 28, 28 ];
+fn c_w(k: i64) -> i64 { return C_TAB[k]; }
+fn c_h(k: i64) -> i64 { return C_TAB[10 + k]; }
+fn c_hp0(k: i64) -> i64 { return C_TAB[20 + k]; }
+fn c_dw(k: i64) -> i64 { return C_TAB[30 + k]; }
+fn c_dh(k: i64) -> i64 { return C_TAB[40 + k]; }
+fn c_speed(k: i64) -> i64 { return C_TAB[50 + k]; }
+fn c_windlen(k: i64) -> i64 { return C_TAB[60 + k]; }
 fn hostile_kind(k: i64) -> bool { return k == K_RIMER || k == K_WING || k == K_GNAWL || k == K_DRIFT || k == K_SLAG; }
 fn bites_kind(k: i64) -> bool { return k == K_RIMER || k == K_GNAWL || k == K_DRIFT || k == K_SLAG; }
-fn c_speed(k: i64) -> i64 {
-    if (k == K_TUFT) { return 100; }
-    if (k == K_RIMER) { return 232; }          // 3.4 blocks a second against the player's 4.2
-    if (k == K_WING) { return 110; }
-    if (k == K_GNAWL) { return 100; }
-    if (k == K_DRIFT) { return 190; }
-    if (k == K_SLAG) { return 110; }
-    if (k == K_STILT) { return 70; }
-    return 60;
-}
-fn c_windlen(k: i64) -> i64 { if (k == K_RIMER) { return 24; } if (k == K_GNAWL) { return 20; } if (k == K_DRIFT) { return 24; } return 28; }
 fn c_dmg(k: i64) -> i64 { if (k == K_RIMER) { return 2; } if (k == K_SLAG) { return 2; } return 1; }
 
 fn c_count(hostile: bool) -> i64 {

@@ -26,8 +26,7 @@ fn fi_way(dx: i64, dz: i64) -> i64 {          // the direction, 8 ways (north is
     return (dz < 0 ? 5 : 7) + (dx < 0 ? 0 : 1);
 }
 fn fi_way_word(w: i64) -> i64 {
-    if (w == 1) { return text("NORTH"); } if (w == 2) { return text("SOUTH"); } if (w == 3) { return text("WEST"); } if (w == 4) { return text("EAST"); }
-    if (w == 5) { return text("NORTH-WEST"); } if (w == 6) { return text("NORTH-EAST"); } return w == 7 ? text("SOUTH-WEST") : text("SOUTH-EAST");
+    return fw_row("SOUTH-EAST|NORTH|SOUTH|WEST|EAST|NORTH-WEST|NORTH-EAST|SOUTH-WEST", w & 7);
 }
 fn fi_dir(dx: i64, dz: i64) -> i64 { return fi_way_word(fi_way(dx, dz)); }
 fn fi_dist(i: i64) -> i64 { return isqrt(fi_d2(i)); }

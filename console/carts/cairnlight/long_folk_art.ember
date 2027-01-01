@@ -19,16 +19,8 @@ fn fw_cloth(src: u8[], t: i64, h: i64, k: i64, b: i64) {
     vox_tex(o[..n], t);
 }
 // the cloth of a land: hood, its shade, robe, its shade (16 to a number, the hood's first)
-fn fw_dye(kind: i64) -> i64 {
-    if (kind == LL_MEADOW) { return 0xE8B8; }
-    if (kind == LL_WOOD) { return 0x98B8; }
-    if (kind == LL_FEN) { return 0x4153; }
-    if (kind == LL_TEETH) { return 0x32B8; }
-    if (kind == LL_RIME) { return 0x7632; }
-    if (kind == LL_SANDS) { return 0xDB98; }
-    if (kind == LL_KETTLE) { return 0x65B8; }
-    return 0x8153;
-}
+const FW_DYE: i64[8] = [0xE8B8, 0x98B8, 0x4153, 0x32B8, 0x7632, 0xDB98, 0x65B8, 0x8153];          // (by land)
+fn fw_dye(kind: i64) -> i64 { return FW_DYE[kind & 7]; }
 fn fw_dress(kind: i64) {
     let d: i64 = fw_dye(kind);
     fw_cloth(r"""
