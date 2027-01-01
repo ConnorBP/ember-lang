@@ -807,7 +807,9 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             set_slots(s, fo, p);
             return true;
         }
-        const int64_t width = in.meta.field_off != 0 ? std::max<int64_t>(in.meta.width, 1) : 8;
+        // a part of a struct is written at its own width, everything else in eight bytes
+        const int w = in.meta.width;
+        const int64_t width = in.meta.field_off != 0 && !(t && t->is_float()) && (w == 1 || w == 2 || w == 4) ? w : 8;
         const Val x = cut(v, t);
         clear_slots(s, fo, fo + width);
         if (width != 8 || (t && t->is_float())) return true;
@@ -870,6 +872,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             if (len > 0 && !frame_ok(to, to + len)) return no("CopyBytes writes outside frame or over saved register slot");
             clear_slots(s, to, to + len);
         }
+        if (to < src + len && src < to + len) return true;      // the two places overlap: what arrives is no copy of what was there
         for (const auto& m : moved) set_slot(s, to + m.first, m.second);
         return true;
     }
@@ -996,11 +999,13 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             set_slots(s, at, prove_regs(s, in.src1, in.src1 + 1, t, id(b, i)));
             return true;
         }
-        const int64_t width = std::max<int64_t>(int64_t(size_of(t)), 1);
+        const int64_t width = size_of(t) > 0 ? int64_t(size_of(t)) : 8;
         clear_slots(s, at, at + std::max<int64_t>(width, in.meta.width));
         if (width == 8 && !(t && t->is_float())) set_slot(s, at, reg(s, in.src1));
         return true;
     }
+    case ThinOp::GcDerefCheck:
+        return no("a pointer of the collector");      // it reads the word before the object
     case ThinOp::CallNative: case ThinOp::CallScript: case ThinOp::CallIndirect: case ThinOp::CallCrossModule:
         return call(s, b, i, in);
     case ThinOp::CatchEntry: case ThinOp::Throw: {

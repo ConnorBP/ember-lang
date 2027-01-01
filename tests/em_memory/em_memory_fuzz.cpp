@@ -385,7 +385,7 @@ bool Machine::step(Frame& fr, const ThinInstr& in) {
     case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: {
         const uint64_t a = fo + uint64_t(int64_t(in.meta.field_off));
         if (pair(t)) { store(fr, a, get(fr, in.src1), 8, "a field"); store(fr, a + 8, f2(), 8, "a field"); return true; }
-        store(fr, a, get(fr, in.src1), std::min<uint64_t>(8, size_of(*fr.f, t)), "a field");
+        store(fr, a, get(fr, in.src1), flt ? float_width(t) : std::min<uint64_t>(8, size_of(*fr.f, t)), "a field");
         return true;
     }
     case ThinOp::CopyBytes: {
@@ -462,6 +462,7 @@ bool Machine::step(Frame& fr, const ThinInstr& in) {
         if (pair(in.ret_type)) set2(fr, in, r.w0, r.w1); else if (in.dst) set(fr, in, r.w0);
         return true;
     }
+    case ThinOp::GcDerefCheck: touch(fr, get(fr, in.src1) - 8, 4, false, "GcDerefCheck"); return true;
     case ThinOp::Throw: {
         const uint64_t n = in.meta.len > 0 ? uint64_t(in.meta.len) : 8 + r_() % (context_t::MAX_THROWN_PAYLOAD_BYTES + 1);
         if (in.meta.frame_off) touch(fr, fo, n, false, "Throw");
