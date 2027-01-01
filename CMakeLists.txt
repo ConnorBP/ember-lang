@@ -3912,6 +3912,18 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME blob_store COMMAND blob_store_test)
             set_tests_properties(blob_store PROPERTIES TIMEOUT 120)
 
+            # The helpers that take a test's scratch folders away when it passes (tools/test_tmp/).
+            add_executable(tidy_test tools/test_tmp/tidy_test.cpp)
+            add_test(NAME tidy_cpp COMMAND tidy_test)
+            set_tests_properties(tidy_cpp PROPERTIES TIMEOUT 60)
+            add_test(NAME tidy_sh COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_tmp/tidy_test.sh)
+            set_tests_properties(tidy_sh PROPERTIES TIMEOUT 60)
+            find_program(EMBER_TIDY_NODE node)
+            if(EMBER_TIDY_NODE)
+                add_test(NAME tidy_cjs COMMAND ${EMBER_TIDY_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_tmp/tidy_test.cjs)
+                set_tests_properties(tidy_cjs PROPERTIES TIMEOUT 60)
+            endif()
+
             # Scripted stick input (plan_CONSOLE_STICKS 7, 9.5): console_run and the headless runner, with the stick probe cart.
             if(TARGET console_run)
                 find_program(EMBER_BASH_STICKS bash)
