@@ -197,8 +197,8 @@ async function lineSection() {
   };
   const a = await plain(CART); check(a.same && many(a.to) === 83 && many(a.from) === 0 && a.on.length === 0, 'crate to crate: all ' + many(a.to) + ' pieces arrive (' + show(a.now, IDS) + ')'); end(a.g);
   // a full crate at the end: what has room goes in, the line stands, nothing falls anywhere; once there is room it goes on
-  const b = await plain(CART, { full: true, ticks: 1200 }); const { s, bx, bz } = b.g; const stood = b.on.map((x) => x.x - bx).sort((p, q) => p - q);
-  check(b.same && b.to.find((x) => x[0] === K.I_BRONZE)[1] === 50 && stood.length === 9 && stood[0] === -3 && stood[8] === 5, 'a full crate at the end: 8 more go in, then the belts stand, one good on each (' + stood + ')');
+  const b = await plain(CART, { full: true, ticks: 1200 }); const { s, bx, bz } = b.g; const stood = b.on.map((x) => x.x - bx).sort((p, q) => p - q), loads = Math.ceil(50 / K.BE_LOAD) + Math.ceil(33 / K.BE_LOAD);
+  check(b.same && b.to.find((x) => x[0] === K.I_BRONZE)[1] === 50 && stood.length === loads && stood.every((x, i) => x === 6 - loads + i), 'a full crate at the end: 8 more go in, then the belts stand, ' + loads + ' goods one behind the other up to the crate (' + stood + ')');
   const moved = JSON.stringify(b.on); await run(s, 200, 0); check(JSON.stringify(await goods(s)) === moved, 'and nothing moves'); 
   await cmd(s, 617); await S.give(s, 5, 0, 0); await cmd(s, 601, bx + 6, F1, bz + 4); for (let i = 1; i < 16; i++) { await cmd(s, 602, i, 0); } const open = JSON.stringify((await goods(s)).map((x) => [x.id, x.n, x.x]).sort()); await run(s, 300, 0); const still = JSON.stringify((await goods(s)).map((x) => [x.id, x.n, x.x]).sort()); await cmd(s, 603); await run(s, 700, 0);
   check(open === still, 'while the crate is open the belts at it stand'); check((await goods(s)).length === 0 && same(await countHere(s), b.want, IDS), 'it is emptied and shut, and the line goes on to its end (' + show(await countHere(s), IDS) + ')');
