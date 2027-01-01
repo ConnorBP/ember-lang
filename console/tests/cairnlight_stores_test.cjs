@@ -224,7 +224,8 @@ async function numbersSection() {
     if (thing !== (id >= 128 && id <= 146)) bad.push('is_thing ' + id);
     if (thing && (pic.every((c) => c === pic[0]) || e[64] + 400 < 8 || e[69] === 1)) bad.push('picture, name or placeable ' + id);
     if (thing && e[67] !== 2 + id - 80) bad.push('texture ' + id);
-    if (id >= 48 && id <= 66 && pic.some((c) => c !== 0)) bad.push('48 to 66 still have a picture: ' + id);
+    if (id >= 53 && id <= 66 && pic.some((c) => c !== 0)) bad.push('53 to 66 still have a picture: ' + id);
+    if (id >= 48 && id <= 52 && (pic.every((c) => c === pic[0]) || thing || e[69] !== 1)) bad.push('a belt or the spout without a picture, or not to be placed: ' + id);
     old.push(e);
   }
   check(bad.length === 0, 'names, uses, pictures and is_thing for 1 to 147 (' + bad.slice(0, 5).join('; ') + ')');
