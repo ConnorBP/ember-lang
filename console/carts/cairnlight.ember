@@ -18314,7 +18314,7 @@ fn cd_scan() {
         if (!cd_net(v) || v < B_PLATE) { thing_del(t); continue; }
         let mut j = 0; while (j < cd_kn && cd_k[j] != k) { j += 1; }
         ks[m] = k; ts[m] = j < cd_kn ? cd_kt[j] : (plate && v != B_PLATE ? g_play_t : 0 - CD_HOLD); m += 1; if (plate) { cd_pn += 1; }
-        if (j == cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, 1); cd_tone(k, 1, 4, night ? 440 : 330, night ? 330 : 440, 260); }
+        if (j == cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, night ? 1 : 0); cd_tone(k, 1, 4, night ? 440 : 330, night ? 330 : 440, 260); }
     }
     for (let mut i = 0; i < m; i += 1) { cd_k[i] = ks[i]; cd_kt[i] = ts[i]; }
     cd_kn = m;
@@ -18331,14 +18331,14 @@ fn cd_plates() {
         let mut on = false; for (let mut j = 0; j < cd_rn; j += 1) { on = on || cd_rb[j] == k; }
         if (on || (((g_play_t >> 2) + i) & 3) == 0 && cd_lies(gd_kx(k), (k & 127) + 1, gd_kz(k))) { cd_kt[i] = g_play_t; }
         let to = g_play_t - cd_kt[i] < CD_HOLD ? B_PLATE + 1 : B_PLATE;
-        if (to != v) { cd_set(k, to); cd_ask(k, 3); cd_tone(k, 4, 5, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
+        if (to != v) { cd_set(k, to); cd_ask(k, to > v ? 3 : 2); cd_tone(k, 4, 5, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
     }
 }
 fn cd_use(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (id != B_PULL && id != B_PULL + 1) { return false; }
     let to = id == B_PULL ? id + 1 : B_PULL; let k = gd_key(x, y, z); cd_stop(k);
     for (let mut i = 0; i < cd_n; i += 1) { let v = cd_v(cd_c[i]); if (v != to && (v == B_PULL || v == B_PULL + 1)) { cd_set(cd_c[i], to); } }
-    cd_ask(k, 3); cd_tone(k, 4, 6, to > id ? 240 : 150, to > id ? 120 : 260, 60);
+    cd_ask(k, to > id ? 3 : 2); cd_tone(k, 4, 6, to > id ? 240 : 150, to > id ? 120 : 260, 60);
     return true;
 }
 
@@ -18408,11 +18408,12 @@ fn cd_step(k: i64, d: i64) -> bool {
 }
 fn cd_lifts() {
     for (let mut i = 0; i < 16; i += 1) {
-        let k = cd_lk[i]; if (k == 0) { continue; } let d = cd_ls[i]; let top = ((k & 127) + 1) * 256; let mut rail = false;
+        let k = cd_lk[i]; if (k == 0) { continue; } let mut d = cd_ls[i]; let top = ((k & 127) + 1) * 256; let mut rail = false;
         if (cd_lw[i] > 0 && cd_lt[i] - g_play_t <= 8) {
             cd_bodies(k, top, top + 40); for (let mut j = 0; j < cd_rn; j += 1) { let b = cd_rb[j]; let dx = cd_toward(b, 0, gd_kx(k)); let dz = cd_toward(b, 2, gd_kz(k)); if ((dx | dz) != 0) { cd_shift(b, dx, 0, dz, true); } }
         }
         if (g_play_t < cd_lt[i]) { continue; }
+        for (let mut q = 0; q < 6; q += 1) { let w = cd_v(cd_at(k, q)); if (w == B_CORD || w == B_CORD + 1) { d = cd_any(k) ? 1 : 0 - 1; } }
         for (let mut q = 0; q < 6; q += 1) { let e = cd_at(k, q); rail = rail || ((q >> 1) != 1 && cd_net(cd_v(e)) && cd_net(cd_v(e + d))); }
         if (!rail || cd_v(k) != B_LIFT) { cd_ln -= 1; cd_lk[i] = 0; if (cd_lw[i] == 0) { cd_tone(k, 4, 5, 90, 60, 90); } continue; }
         if (cd_step(k, d)) { cd_lk[i] = k + d; cd_lw[i] = 0; cd_lt[i] = g_play_t + 8; cd_tone(k, 3, 3, 96 + (k & 1) * 12, 84, 70); }

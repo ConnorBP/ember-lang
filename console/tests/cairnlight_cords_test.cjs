@@ -69,7 +69,7 @@ const end = (g) => { if (g.host.drv) g.host.drv.unbind(); };
 const D6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], at3 = (x, y, z) => x + ',' + y + ',' + z;
 const netty = (v) => v >= CORD && v <= EYE && v !== LIFT, isDoor = (v) => v === K.B_DOOR || (v >= K.B_DOOR_1 && v < K.B_DOOR_O + 8), isOpen = (v) => v >= K.B_DOOR_O && v < K.B_DOOR_O + 8;
 async function netsOf(s, x0, z0, size, y0, rows) { const e = await cmd(s, 807, x0, z0, size, y0 === undefined ? FLOOR - 1 : y0, rows || 13), m = new Map(); for (let i = 0; i < e.length; i += 4) m.set(at3(e[i], e[i + 1], e[i + 2]), e[i + 3]); return m; }
-function wrongIn(m, night) {          // what is not as its net says
+function wrongIn(m, night, still) {          // what is not as its net says (still: no lift is on its way, so each stands at its end)
   const seen = new Set(), on = new Map(), bad = []; let nets = 0;
   for (const [k, v] of m) {
     if (!netty(v) || seen.has(k)) continue; nets++; const cells = [k]; seen.add(k); let pulled = false;
@@ -79,6 +79,7 @@ function wrongIn(m, night) {          // what is not as its net says
   for (const [k, v] of m) {
     if (netty(v)) continue; const [x, y, z] = k.split(',').map(Number), near = D6.map(([a, b, c]) => on.get(at3(x + a, y + b, z + c))).filter((o) => o !== undefined); if (!near.length) continue; const pulled = near.some((o) => o);
     if ((v === K.B_LAMP || v === K.B_LAMP_OUT) && (v === K.B_LAMP) !== pulled) bad.push('lamp ' + k + ' is ' + (v === K.B_LAMP ? 'lit' : 'out'));
+    if (still && v === LIFT) for (const [a, , c] of D6) { const o = on.get(at3(x + a, y, z + c)), d = pulled ? 1 : -1; if ((a || c) && o !== undefined && on.get(at3(x + a, y + d, z + c)) !== undefined) bad.push('lift ' + k + ' is not at its end'); }
     if (isDoor(v) && isOpen(v) !== pulled) bad.push('door ' + k + ' is ' + (isOpen(v) ? 'open' : 'shut')); if ((v === K.TK_P0 || v === K.TK_P1) && (v === K.TK_P1) !== pulled) bad.push('point ' + k);
   }
   return { bad, nets };
@@ -326,7 +327,7 @@ async function randomRun(src, rounds, seed, o) {
     for (let again = 0; again < 6; again++) {
       const b = S.books(), body0 = JSON.stringify(sum([await S.bodyOf(s)])), bad = []; let stood = true; const night = R(2); await cmd(s, 3, night ? 33000 : 12000);
       for (let i = 0; i < 2; i++) {
-        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night); stat.most = Math.max(stat.most, w.nets); const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) bad.push('base ' + i + ': ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn)); if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
+        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night, (await info(s)).lifts === 0); stat.most = Math.max(stat.most, w.nets); const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) bad.push('base ' + i + ': ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn)); if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
         await readInto(s, b); const p = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(p[3] - bases[i][0]) < 16 && Math.abs(p[5] - bases[i][1]) < 16;
       }
       const body = await S.bodyOf(s), c = sum([body]); if (!stood || IDS.some((i) => (c[i] || 0) !== (JSON.parse(body0)[i] || 0))) continue;

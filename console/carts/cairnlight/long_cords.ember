@@ -30,7 +30,7 @@ const CD_M: i64[6] = [268435455 << 35, 268435455 << 35, 127, 127, 268435455 << 7
 global cd_c: i64[49]; global cd_n: i64 = 0; global cd_i: i64 = 0;          // the net in work: its cells, the nearest to where it was pulled first; those before cd_i are told
 global cd_s: bool = false; global cd_p: bool = false; global cd_fr: bool = false; global cd_b: i64 = 0;          // is it pulled; what cd_flood found; was it pulled just now (and not only looked at again); how many lamps may still change in this tick
 global cd_m: i64[256]; global cd_mt: i64[256]; global cd_mk: i64 = 0;          // the cells the last look has seen: a table, and the number of the look that wrote a row
-global cd_q: i64[64]; global cd_qf: i64[64]; global cd_qn: i64 = 0;          // cells to be looked at; 1 pulled or let go just now, 2 it goes first, 4 a door somebody stands in: later
+global cd_q: i64[64]; global cd_qf: i64[64]; global cd_qn: i64 = 0;          // cells to be looked at; 1 pulled just now, 2 it goes first, 4 a door somebody stands in: later
 global cd_k: i64[64]; global cd_kt: i64[64]; global cd_kn: i64 = 0; global cd_pn: i64 = 0; global cd_look: bool = true;          // the sources near you (0: ask again), the tick something stood on it last; how many are plates; look for them at once
 global cd_night: bool = false;
 global cd_hk: i64[128]; global cd_hn: i64 = 0;          // belts, spouts and track beside a pulled cord
@@ -143,7 +143,7 @@ fn cd_scan() {          // which are near; one that is new here has its net look
         if (!cd_net(v) || v < B_PLATE) { thing_del(t); continue; }
         let mut j = 0; while (j < cd_kn && cd_k[j] != k) { j += 1; }
         ks[m] = k; ts[m] = j < cd_kn ? cd_kt[j] : (plate && v != B_PLATE ? g_play_t : 0 - CD_HOLD); m += 1; if (plate) { cd_pn += 1; }
-        if (j == cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, 1); cd_tone(k, 1, 4, night ? 440 : 330, night ? 330 : 440, 260); }
+        if (j == cd_kn) { cd_ask(k, 0); } else if (dusk && v == B_EYE) { cd_ask(k, night ? 1 : 0); cd_tone(k, 1, 4, night ? 440 : 330, night ? 330 : 440, 260); }
     }
     for (let mut i = 0; i < m; i += 1) { cd_k[i] = ks[i]; cd_kt[i] = ts[i]; }
     cd_kn = m;
@@ -160,14 +160,14 @@ fn cd_plates() {          // every four ticks who stands on them, with his middl
         let mut on = false; for (let mut j = 0; j < cd_rn; j += 1) { on = on || cd_rb[j] == k; }
         if (on || (((g_play_t >> 2) + i) & 3) == 0 && cd_lies(gd_kx(k), (k & 127) + 1, gd_kz(k))) { cd_kt[i] = g_play_t; }
         let to = g_play_t - cd_kt[i] < CD_HOLD ? B_PLATE + 1 : B_PLATE;
-        if (to != v) { cd_set(k, to); cd_ask(k, 3); cd_tone(k, 4, 5, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
+        if (to != v) { cd_set(k, to); cd_ask(k, to > v ? 3 : 2); cd_tone(k, 4, 5, to > v ? 150 : 110, to > v ? 90 : 150, 45); }
     }
 }
 fn cd_use(id: i64, x: i64, y: i64, z: i64) -> bool {          // USE on a pull: this one and all others on its cord
     if (id != B_PULL && id != B_PULL + 1) { return false; }
     let to = id == B_PULL ? id + 1 : B_PULL; let k = gd_key(x, y, z); cd_stop(k);
     for (let mut i = 0; i < cd_n; i += 1) { let v = cd_v(cd_c[i]); if (v != to && (v == B_PULL || v == B_PULL + 1)) { cd_set(cd_c[i], to); } }
-    cd_ask(k, 3); cd_tone(k, 4, 6, to > id ? 240 : 150, to > id ? 120 : 260, 60);
+    cd_ask(k, to > id ? 3 : 2); cd_tone(k, 4, 6, to > id ? 240 : 150, to > id ? 120 : 260, 60);
     return true;
 }
 
@@ -237,11 +237,12 @@ fn cd_step(k: i64, d: i64) -> bool {          // one block up or down; false: no
 }
 fn cd_lifts() {
     for (let mut i = 0; i < 16; i += 1) {
-        let k = cd_lk[i]; if (k == 0) { continue; } let d = cd_ls[i]; let top = ((k & 127) + 1) * 256; let mut rail = false;
+        let k = cd_lk[i]; if (k == 0) { continue; } let mut d = cd_ls[i]; let top = ((k & 127) + 1) * 256; let mut rail = false;
         if (cd_lw[i] > 0 && cd_lt[i] - g_play_t <= 8) {          // who stands on its edge
             cd_bodies(k, top, top + 40); for (let mut j = 0; j < cd_rn; j += 1) { let b = cd_rb[j]; let dx = cd_toward(b, 0, gd_kx(k)); let dz = cd_toward(b, 2, gd_kz(k)); if ((dx | dz) != 0) { cd_shift(b, dx, 0, dz, true); } }
         }
         if (g_play_t < cd_lt[i]) { continue; }
+        for (let mut q = 0; q < 6; q += 1) { let w = cd_v(cd_at(k, q)); if (w == B_CORD || w == B_CORD + 1) { d = cd_any(k) ? 1 : 0 - 1; } }          // (the cord beside it says which way, if there is one: it may have been let go behind the lift's back)
         for (let mut q = 0; q < 6; q += 1) { let e = cd_at(k, q); rail = rail || ((q >> 1) != 1 && cd_net(cd_v(e)) && cd_net(cd_v(e + d))); }          // does a cord go on beside it that way?
         if (!rail || cd_v(k) != B_LIFT) { cd_ln -= 1; cd_lk[i] = 0; if (cd_lw[i] == 0) { cd_tone(k, 4, 5, 90, 60, 90); } continue; }
         if (cd_step(k, d)) { cd_lk[i] = k + d; cd_lw[i] = 0; cd_lt[i] = g_play_t + 8; cd_tone(k, 3, 3, 96 + (k & 1) * 12, 84, 70); }
