@@ -86,6 +86,8 @@ every call (the copy would cost more than the step).
 
 ### 3.2 What the engine still does with the source
 
+(Since then the engine keeps what it has read between the runs of one source: `plan_EMBER_WINDOW.md`, section 15.1. The sentence on the first time stays true.)
+
 Everything up to and without the lowering: it needs the types of the globals for the hash, their start values, the places of the lists, the signatures, the warnings. That costs 2 ms for the sample's 32 KB,
 35 ms the first time in a process. It is also the reason that a compiled game cannot have other rules for its state than an interpreted one: there is one reader of both.
 
@@ -236,7 +238,7 @@ After each step: `window/tests/wasm/run.mjs`, `compiled/run.mjs`, `host/run.mjs`
 
 ## 10. Open
 
-- **The first check in a new isolate** costs about 40 ms (Node), nearly all of it reading the source with cold code. The notes could carry what the core needs from it (types, start values, places). That would make a second way of building a run, which has to be held equal
+- **The first check in a new isolate** costs about 40 ms (Node), nearly all of it reading the source with cold code. (Since then: a warm-up while the isolate starts takes that away from the first request, `plan_EMBER_WINDOW.md`, section 15.1.) The notes could carry what the core needs from it (types, start values, places). That would make a second way of building a run, which has to be held equal
   to the first; worth it only if somebody measures it as a burden. Until then: one engine for all requests of an isolate, as the README says.
 - **`try`, `throw` and lambdas** need code in `src/thin_emit_wasm.cpp`, and with it new web modules of the console. Fifteen per cent of the programs of `tests/lang` and a fifth of the random ones stay on the interpreter for them. The owner decides; the refusal has its line and its reason
   until then.

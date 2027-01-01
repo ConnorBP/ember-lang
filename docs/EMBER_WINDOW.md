@@ -1,8 +1,8 @@
 # Ember Window: writing a game
 
 Ember Window is a second host for Ember games, next to the console (Ember Pocket). A game is one Ember source file. The host compiles it,
-plays it 60 steps for every game second, and shows it in a browser page. The result of a run depends only on four things: the engine, the
-source, the seed and the recorded input. A page can send the log of a run to a server, and the server plays the same run again from the
+plays it 60 steps for every game second, and shows it in a browser page. The result of a run depends only on five things: the engine, the
+source, the seed, the params and the recorded input. A page can send the log of a run to a server, and the server plays the same run again from the
 log and gets the same results. Nothing in the game can look at the clock, the network or the page.
 
 This page is for the person who writes the game, and it is all that person needs: the language in short is in section 10, the keys in 11, sound and
@@ -85,6 +85,7 @@ does not get around this. `E` is `@entry`, `S` is `@on_step`, `D` is `@on_draw`.
 | Native | Phases | What it does |
 |---|---|---|
 | `rnd(n)`, `step()`, `trace(text)`, `tracen(n)` | E S D | `rnd(n)` is a whole number from 0 to n-1 (0 for n <= 0). `step()` counts steps (0 in `@entry`). `trace` is for the person testing; the first 8192 bytes since the page last asked (`takeTrace`) are kept, later lines are dropped. |
+| `param(i)`, `params()` | E S D | The numbers that the page or server has given this run, the first is `param(0)`, and how many there are. The same for the whole run; `param` outside of them is a trap. Section 9a. |
 | `view(w, h, mode)` | E | Once. Size 16 to 4096 each way, mode `VIEW_FIT` (a picture of this size, letterboxed) or `VIEW_EXPAND` (as big as the page). Without a call: 640 by 360, fit. |
 | `sprite(rows, id)`, `image(name, id)`, `palette_set(i, rgba)` | E | `sprite` makes a picture from lines of text (one letter or digit per pixel, `.` is empty, 0 to 9 and a to f are the 16 colours of the table in section 4), id 0 to 255, up to 256 by 256 pixels. `image` names a picture of the page's own. `palette_set(0..15, 0xrrggbbaa)` changes a colour of the table. |
 | `key(k)`, `keyp(k)`, `keyr(k)` | S | held, pressed in this step, released in this step. `KEY_A`, `KEY_SPACE`, `KEY_LEFT` and the others of section 11 are constants. |
@@ -153,11 +154,11 @@ if the frame had not been asked for.
 
 - A run ends by `finish(reason)` (status `FINISHED`), a trap in `@entry` or `@on_step` (the run is invalid, `TRAPPED`), a limit (steps,
   log bytes, work), or by the host stopping it. Only a finished run has a valid result: the 16 slots and the reason.
-- The log is the seed, the limits and one input record per step, kept compactly (identical steps are counted, the mouse is written as
+- The log is the seed, the params, the limits and one input record per step, kept compactly (identical steps are counted, the mouse is written as
   differences). The server plays the game again from the log (`ew_replay`) and gets a reason (0 for a valid finished run) and the result.
   It never believes a result or a hash that the page sent.
-- The state hash is `ew1:` and 16 digits, taken over the globals by type (not by memory) and the step, the results, the view and the last
-  input. It is for finding differences between two engines, not for secrets.
+- The state hash is `ew1:` and 16 digits, taken over the globals by type (not by memory) and the step, the results, the view, the last
+  input and, when there are any, the params. It is for finding differences between two engines, not for secrets.
 - What a run cannot know: the time, the screen, other runs, whether there was a frame or a sound. A game that wants a clock counts steps.
 
 ## 7. Limits
@@ -185,7 +186,7 @@ import { createEngine, KEYS, STATUS } from './ember_window.mjs';
 
 const engine = await createEngine({ module: await WebAssembly.compile(await readFile('ember_window.wasm')) });
 const source = await readFile('game.ember', 'utf8'), seed = 7;
-const run = engine.start({ source, seed });                                  // throws with diagnostics when it does not compile
+const run = engine.start({ source, seed });                                  // and params: [...] for a game that has some; throws with diagnostics when it does not compile
 for (let i = 0; i < 600 && run.status() === STATUS.RUNNING; i++) run.step({ keys: i % 60 < 30 ? [KEYS.ArrowRight] : [], focused: true });
 console.log(run.steps(), run.results(), run.takeTrace(), run.diagnostics());  // trace() is the game's way to print something
 console.log(engine.replay({ source, seed, log: run.takeLog() }).reasonName);  // OK, or NOT_FINISHED when 600 steps were not enough
@@ -196,6 +197,39 @@ of `KEYS`, which has the browser's names (`KeyboardEvent.code`): `KEYS.KeyW`, `K
 
 In the engine's repository, `ew_core_test <window dir> --run game.ember [steps [seed]]` plays a game natively and prints status, hash, results, diagnostics and a first frame;
 `--bench game.ember [steps]` prints milliseconds per step.
+
+## 9a. Params: one game, many rooms
+
+What is different from run to run and is not chance comes from outside: the page and the server give the engine a list of whole numbers (`params`, see the README), and the game reads them where it likes.
+The source stays the same, so a game compiled ahead of time plays every room.
+
+```ember
+// params: 0 how many enemies, 1 how strong, 2 hearts of the player
+struct Foe { x: i64; hp: i64; }
+global foes: Foe[..];
+global hearts: i64 = 3;              // (not `= param(2)`: a first value is worked out when the game is compiled, before there is a run)
+
+fn number(i: i64, otherwise: i64) -> i64 { return i < params() ? param(i) : otherwise; }      // for a game that is also tried without a list
+
+@entry fn setup() {
+    hearts = number(2, hearts);
+    for (i in 0..number(0, 5)) { push(foes, Foe { x: rnd(600) - 300, hp: number(1, 1) }); }
+}
+@on_step fn tick() {
+    if (keyp(KEY_X) && len(foes) > 0) {
+        let last = len(foes) - 1;
+        foes[last].hp -= 1;
+        if (foes[last].hp <= 0) { remove(foes, last); }
+    }
+    result(0, hearts);
+    if (len(foes) == 0) { finish(1); }
+}
+@on_draw fn paint() { cls(0x101820ff); cursor(-60, 0); num(len(foes)); text(" of "); num(number(0, 5)); }
+```
+
+- They are whole numbers of 64 bits, at most 4096. What is no number (a name, a choice) is given as the number of something the game knows: `param(3)` picks from a `const` table or an `enum`.
+- `param(i)` with an `i` below 0 or beyond the list stops the run: "param(3): the run has 3 params, numbers 0 to 2". Ask for what you need at the start: `assert(params() == 21, "a room has 21 numbers");`.
+- A player can see them, in the page and in the log. Decide hidden things with `rnd`, or on the server after the run.
 
 ## 10. The language in short
 

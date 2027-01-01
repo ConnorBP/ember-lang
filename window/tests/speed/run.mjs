@@ -44,12 +44,15 @@ try {
 
   // the same games compiled ahead of time (window/tests/compiled holds that they are the same)
   const { games } = await import('../compiled/games.mjs'), list = (await games()).slice(0, 3);
-  const logOf = (g) => { const r = engine.start({ source: g.source, seed: g.seed, limits: g.limits }); for (const i of g.records) r.step(i); const l = r.takeLog(); r.destroy(); return l; };
+  const logOf = (g) => { const r = engine.start({ source: g.source, seed: g.seed, params: g.params, limits: g.limits }); for (const i of g.records) r.step(i); const l = r.takeLog(); r.destroy(); return l; };
   for (const g of list) {
     const log = logOf(g), t = [], begin = []; let r;
     for (let i = 0; i < 60; i++) { const [took, got] = await time(() => engine.replay({ source: g.source, seed: g.seed, limits: g.limits, log, compiled: g.compiled })); t.push(took); r = got; begin.push((await time(() => engine.start({ source: g.source, seed: 1, compiled: g.compiled }).destroy()))[0]); }
     const [low, mid] = best(t); console.log(`compiled, ${g.name}: ${g.wasm.length} bytes, ${r.steps} steps played again in ${ms(low)} (median ${ms(mid)}), ${ms(best(begin)[0])} of it before the first step; ${((low - best(begin)[0]) / r.steps * 1000).toFixed(2)} us a step, ${((low - best(begin)[0]) * 1e6 / r.units).toFixed(3)} ns a unit`);
   }
+  // a check as a server does it, in a process and an isolate that has just started and later; one of them with params (sample/rooms.ember)
+  const { report } = await import('./check.mjs'), { toHex } = await import('../wasm/proof.mjs');
+  await report((await games()).filter((g) => ['arena', 'room3'].includes(g.name)).map((g) => ({ ...g, log: toHex(logOf(g)) })), DIST);
   if (process.env.EW_WRANGLER) {
     const { startCompiledWorker } = await import('../compiled/workers_test.mjs'), w = await startCompiledWorker(list);
     try {
