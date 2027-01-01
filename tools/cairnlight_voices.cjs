@@ -4,8 +4,9 @@
 // beside a village that is awake and in a cave, and is carried through all eight lands in two minutes. What it asks the console to play goes through the native synth with its filters
 // (BIN: the CMake target pocket_audio_render). Each file is exactly as loud as the console plays it at volume 7. Beside each NAME.wav a NAME.png: its loudness over time, and that of the land's sounds without the music.
 // NUMBERS.txt: peak, loudness (ITU-R BS.1770, integrated, and the loudest 0.4 s), notes that were pushed out while they sounded, and clicks. A click is a stroke of high sound (over 6 kHz) shorter than 3 ms that
-// stands 3 times over all else within 40 ms. The control: the same file with twenty jumps in it, and how high they must be until sixteen are found: under the music (whose own waves have edges) 0.06 of full
-// scale, in the land's sounds alone 0.008, or the file fails. Notes that push out others are counted in the synth itself. ASCII only. Needs chromium (HS) for the pictures.
+// stands 3 times over all else within 40 ms. The controls: the same file with twenty jumps in it, and how high they must be until sixteen are found: in the sounds of the land 0.008 of full scale, or the file fails.
+// Under the music the same look finds only gross ones, for its own waves have edges; there the synth itself counts the notes that were pushed out while they sounded (the one way to an edge it has), and sixteen
+// notes too many in one tick must be counted. ASCII only. Needs chromium (HS) for the pictures.
 'use strict';
 const fs = require('fs'), path = require('path'), cp = require('child_process');
 const REPO = path.resolve(__dirname, '..'), T = path.join(REPO, 'console', 'tests');
@@ -104,7 +105,7 @@ function picture(file, name, all, land, numbers) {
   const end = (a) => Y(a.slice(-10).reduce((p, q) => p + Math.max(lo, q), 0) / Math.min(10, a.length)); let ya = end(all), yl = end(land); if (yl - ya < 18) yl = ya + 18;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="sans-serif" font-size="12" fill="#666"><rect width="${W}" height="${H}" fill="#fff"/><text x="${l}" y="24" font-size="16" fill="#191919">${name}: loudness over time</text><text x="${l}" y="44">${numbers}. Height: loudness of 0.4 s in LUFS</text>${g}<path d="${line(land)}" fill="none" stroke="#f47230" stroke-width="2"/><path d="${line(all)}" fill="none" stroke="#257de0" stroke-width="2"/><circle cx="${W - r + 12}" cy="${ya}" r="4" fill="#257de0"/><text x="${W - r + 22}" y="${ya + 4}" fill="#191919">all of it</text><circle cx="${W - r + 12}" cy="${yl}" r="4" fill="#f47230"/><text x="${W - r + 22}" y="${yl + 4}" fill="#191919">without the music</text></svg>`;
   const html = file.replace(/\.png$/, '.html'); fs.writeFileSync(html, `<body style="margin:0">${svg}</body>`);
-  cp.spawnSync(process.env.HS || '/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--window-size=${W},${H + 100}`, '--screenshot=' + file, 'file://' + html], { stdio: 'ignore' }); fs.unlinkSync(html);
+  cp.spawnSync(process.env.HS || '/usr/bin/chromium', ['--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--window-size=${W},${H + 100}`, '--screenshot=' + file, 'file://' + html], { stdio: 'ignore' }); fs.unlinkSync(html); cp.spawnSync('convert', [file, '-crop', W + 'x' + H + '+0+0', '+repage', file], { stdio: 'ignore' });          // (the window is taller than the page)
 }
 
 async function main() {
@@ -118,11 +119,14 @@ async function main() {
     const st = await scene(name, cart, module), base = path.join(out, name), js = base + '.stream.json';
     const render = (doc, wav) => { fs.writeFileSync(js, JSON.stringify(doc)); const r = cp.spawnSync(o.render, ['--stream', js, '--out', wav, '--rate', String(SR), '--fq', o.quality || '1', '--pad', '0.05', '--tail', '0'], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr || 'render'); const x = readWav(wav); return { x, cut: +(/sounded: (\d+)/.exec(r.stdout) || [0, -1])[1] }; };
     const all = render(st, base + '.wav'), land = render({ ticks: st.ticks, filters: {}, events: st.events.map((e) => [e[0], e[1], e[2]].concat(e.slice(3, 3 + e[2] * 5))).filter((e) => e.length > 3) }, base + '.land.wav');
-    writeWav(base + '.wav', all.x); fs.unlinkSync(base + '.land.wav'); fs.unlinkSync(js);
+    writeWav(base + '.wav', all.x); fs.unlinkSync(base + '.land.wav');
     const A = loudness(all.x), B = loudness(land.x), c = clicks(all.x), cl = clicks(land.x), sa = sharpness(all.x), sl = sharpness(land.x);
-    if (sl > 0.008 || sa > 0.06) { bad++; console.log('  CONTROL FAILED: jumps of ' + sa + ' and ' + sl + ' are needed before they are found'); }
+    // the control of the count: the same stream with sixteen notes more in one tick must push some out
+    const full = { ticks: st.ticks, filters: st.filters, events: st.events.map((e) => e.slice()) }, e0 = full.events[full.events.length >> 1]; for (let i = 0; i < 16; i++) e0.splice(3, 0, 0, 300 + i * 20, 300 + i * 20, 900, 6); e0[2] += 16;
+    const over = render(full, base + '.over.wav').cut; fs.unlinkSync(base + '.over.wav'); fs.unlinkSync(js);
+    if (sl > 0.008 || over < 1) { bad++; console.log('  CONTROL FAILED: jumps of ' + sl + ' are needed before they are found, sixteen notes too many pushed out ' + over); }
     if (c.length || cl.length || all.cut !== 0) bad++;
-    const line = name.padEnd(28) + ' peak ' + (20 * Math.log10(peak(all.x))).toFixed(1) + ' dBFS, loudness ' + A.integrated.toFixed(1) + ' LUFS, loudest 0.4 s ' + A.most.toFixed(1) + '; without the music: peak ' + (20 * Math.log10(peak(land.x) + 1e-9)).toFixed(1) + ' dBFS, loudest 0.4 s ' + B.most.toFixed(1) + '; clicks ' + c.length + ' and ' + cl.length + (c.length ? ' at ms ' + c.slice(0, 6) : '') + ' (control: jumps of ' + sa + ' and ' + sl + ' of full scale are found), notes pushed out ' + all.cut;
+    const line = name.padEnd(28) + ' peak ' + (20 * Math.log10(peak(all.x))).toFixed(1) + ' dBFS, loudness ' + A.integrated.toFixed(1) + ' LUFS, loudest 0.4 s ' + A.most.toFixed(1) + '; without the music: peak ' + (20 * Math.log10(peak(land.x) + 1e-9)).toFixed(1) + ' dBFS, loudest 0.4 s ' + B.most.toFixed(1) + '; clicks ' + c.length + ' and ' + cl.length + (c.length ? ' at ms ' + c.slice(0, 6) : '') + ' (jumps of ' + sa + ' and ' + sl + ' of full scale would be found), notes pushed out ' + all.cut + ' (control: ' + over + ')';
     console.log(line); rows.push(line); picture(base + '.png', name, A.line, B.line, 'Peak ' + (20 * Math.log10(peak(all.x))).toFixed(1) + ' dBFS, loudness ' + A.integrated.toFixed(1) + ' LUFS, loudest ' + A.most.toFixed(1));
   }
   fs.writeFileSync(path.join(out, 'NUMBERS.txt'), rows.join('\n') + '\n'); process.exit(bad ? 1 : 0);

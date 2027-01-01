@@ -40,7 +40,7 @@ section night
 bass r...............|f...............*
 arp ----------------*
 drums ................*
-pad c...............*
+pad c.......c.......*
 """);
  if (vo_low) { vo_add("order night"); }
  let o: u8[] = vo_b[..]; music_queue(o[..vo_bn]);
