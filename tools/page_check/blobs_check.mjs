@@ -33,12 +33,13 @@ watchdog.unref();
 const check = (ok, what) => { lastSaid = what; if (!ok) fails++; console.log(STAMP() + (ok ? 'ok   ' : 'FAIL ') + what); return ok; };
 const control = (caught, what) => { if (!caught) fails++; console.log(STAMP() + 'control ' + what + ': ' + (caught ? 'caught' : 'NOT CAUGHT')); };
 
-// the cart: B (bit 32) adds one and saves, LEFT (bit 1) adds a hundred and saves, A (bit 16) adds one and saves on every tick; slot 40 shows the number, slot 41 that the stored one was read
+// the cart: B (bit 32) adds one and saves, LEFT (bit 1) adds a hundred and saves, A (bit 16) adds one and saves on every tick, DOWN (bit 8) makes it save a thousand more as soon as it is asked to leave, and not before; slot 40 shows the number, slot 41 that the stored one was read
 const MARK = 'blob page check cart';
 const SRC = `// ${MARK}
 global buf: u8[4];
 global v: i64 = 0;
 global up: i64 = 0;
+global arm: i64 = 0;
 fn put() {
     v += 1;
     buf[0] = (v & 255) as u8; buf[1] = ((v >> 8) & 255) as u8; buf[2] = ((v >> 16) & 255) as u8; buf[3] = 77;
@@ -54,6 +55,8 @@ fn tick() {
         if (n == 4) { v = (buf[0] as i64) + (buf[1] as i64) * 256 + (buf[2] as i64) * 65536; }
     }
     if (btnp(0)) { v += 99; put(); }
+    if (btnp(3)) { arm = 1; }
+    if (arm != 0 && leaving() != 0) { arm = 0; v += 999; put(); }
     if (btn(4) || btnp(5)) { put(); }
     cls(1);
     save(40, v);
@@ -130,7 +133,9 @@ async function number(c) {
 }
 async function start(before, label) {
   const c = await openTab(before);
-  check(await wait(c, PAGE_UP), 'the page is up (' + label + ')');
+  const up = await wait(c, PAGE_UP);
+  if (!up) console.log('  .. the page that did not come up: ' + await c.ev('JSON.stringify([location.href, document.readyState, typeof window.EP, window.EP && EP.App ? [!!EP.App.M, EP.App.state && [EP.App.state.loaded, EP.App.state.crashed, EP.App.state.cartId, EP.App.state.waitsForSaves]] : 0, !!(navigator.serviceWorker && navigator.serviceWorker.controller), document.body ? document.body.innerText.slice(0, 200) : 0, performance.getEntriesByType("resource").filter(function (r) { return !r.responseEnd; }).map(function (r) { return r.name; }).slice(0, 8)])').catch((e) => String(e)));
+  check(up, 'the page is up (' + label + ')');
   await cartIn(c);
   return c;
 }
@@ -196,7 +201,32 @@ await via('a restart of the same cart', async () => {
   await t.ev("EP.App.compile('reset')");
   await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) > 0 && EP.App.M._ec_stat(0) < ' + prevTicks, 30000);
 });
+
+// 2b. a game that saves only when it is asked (leaving()): another game picked from the list, and a restart, ask it as a closed tab does
+const ASKED = ['    endOfGame();\n    cartId = c.id;', '    cartId = c.id;'], ASKED_RESET = ['if (flags & 1) endOfGame();', ''];   // (the controls: the page of before)
+async function asked(name, leave) {
+  await sleep(1300);
+  const was = await slot(t, 40);
+  await t.ev('(function(){ EP.App.step(8,1); EP.App.step(0,1); })()');
+  const before = await slot(t, 40);
+  await leave();
+  let got = await number(t);
+  for (let i = 0; i < 3 && got === was; i++) { await closeTab(t); t = await start('', name + ', looked at again'); got = await number(t); }   // (late is not lost, as above)
+  return { ok: before === was && got === was + 1000, was, before, got };
+}
+const toLauncher = async () => { await pick(t, 'launcher'); await wait(t, 'EP.App.state.loaded && EP.App.state.cartId === "launcher"', 30000); await cartIn(t); };
+const restart = async () => { const prevTicks = await t.ev('EP.App.M._ec_stat(0)'); await t.ev("EP.App.compile('reset')"); await wait(t, 'EP.App.state.loaded && EP.App.M._ec_stat(0) > 0 && EP.App.M._ec_stat(0) < ' + prevTicks, 30000); };
+for (const [name, leave] of [['another game from the list', toLauncher], ['a restart', restart]]) {
+  const a = await asked(name, leave);
+  check(a.ok, name + ': the game on screen is asked to save first (' + a.was + ', then ' + a.got + ')');
+}
 await closeTab(t);
+for (const [name, leave, patch] of [['another game from the list', toLauncher, ASKED], ['a restart', restart, ASKED_RESET]]) {
+  APP_PATCH = [patch]; t = await start('', 'control: nobody is asked at ' + name); await number(t);
+  const a = await asked(name, leave);
+  control(!a.ok && a.got === a.was, 'a page that does not ask at ' + name + ' keeps the save of before (' + a.was + ', then ' + a.got + ')');
+  APP_PATCH = null; await closeTab(t);
+}
 
 // 3. the controls
 t = await start(NO_PACE, 'control: no pacing');
