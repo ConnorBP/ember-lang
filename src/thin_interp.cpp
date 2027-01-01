@@ -44,6 +44,7 @@
 #include <string>
 #include <memory>
 #include <mutex>
+#include <new>
 
 namespace ember {
 
@@ -459,7 +460,29 @@ const ThinFunction::InterpSide& interp_side_slow(const ThinFunction& f, bool use
     return *ns;
 }
 
+// The result of one invocation.
+struct InterpResult {
+    enum class K { None, Int, Float, Slice, Void } kind = K::None;
+    int64_t i = 0;
+    double f = 0.0;
+    int64_t slice_ptr = 0;
+    int64_t slice_len = 0;
+};
+
+// One entry from the host (run_top_level). What the invocations below it leave behind when a trap ends them is put right there: an invocation
+// has no destructor and the way of a call has no `try`, so a call costs no set-up for it. (In the module for browsers without WebAssembly every
+// call made where something would have to be cleaned up goes through a JavaScript function of its own.)
+struct InterpCtx;
+struct InterpRun {
+    const uint64_t no;        // what was found out under this number holds until the run ends (InterpHold)
+    InterpArena& arena;
+    LiteralArena* const lits;
+    InterpCtx* top = nullptr;              // the invocation that runs; InterpCtx::caller leads to the ones below it
+    std::vector<CatchEntry> catches;       // the open `try` blocks of all invocations, each has its own from InterpCtx::catch_base on
+};
+
 // ─── the interpreter context (one per interpret_thin invocation) ───
+// It lies in the arena, before the frame and the tables it makes; leave() gives all of that back.
 struct InterpCtx {
     const ThinFunction& thf;
     const InterpDispatch& dispatch;
@@ -479,8 +502,10 @@ struct InterpCtx {
     uint32_t nv = 0;
     const ThinFunction::InterpSide* side = nullptr;
     const interp_bc::BcFunction* bc = nullptr;
-    const uint64_t run;      // the number of this run: what was found out in it holds until it ends
-    InterpArena& arena;
+    InterpRun& run;
+    InterpCtx* const caller;                       // (null: the host)
+    const interp_bc::BcInstr* pc = nullptr;        // behind the instruction that runs: written before anything that can trap or call
+    InterpResult result;
     const VRegInfo& vi(VReg v) const { static const VRegInfo z{}; return v < nv ? vinfo[v] : z; }
     VRegInfo& vw(VReg v) {
         if (v >= nv) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: VReg outside the function's table");
@@ -491,12 +516,12 @@ struct InterpCtx {
         vtag[v] = (off != 0) ? interp_bc::VT_HOMED : interp_bc::VT_NONE;
     }
 
-    // The catch stack for THIS invocation. A Throw restores to the top entry.
-    // Cross-frame throws unwind through the C++ call stack: each interpret_thin
-    // invocation's catch stack is checked; if empty, the InterpTrap propagates
-    // to the caller invocation (which checks ITS catch stack), mirroring the
-    // JIT's cross-frame longjmp-to-catch.
-    std::vector<CatchEntry> catch_stack;
+    // The catch stack of THIS invocation (its part of InterpRun::catches). A Throw restores to the top entry.
+    // A cross-frame throw unwinds through the C++ call stack: run_callee catches it where the calling
+    // invocation has a handler; if nobody has, it ends the run (mirroring the JIT's cross-frame
+    // longjmp-to-catch).
+    const size_t catch_base;
+    bool no_catch() const { return run.catches.size() == catch_base; }
 
     // GC frame record (linked on ctx->gc_frame_head on entry, unlinked on exit).
     gc::GcFrameRecord gc_rec;
@@ -520,48 +545,54 @@ struct InterpCtx {
 
     InterpCtx(const ThinFunction& f, const InterpDispatch& d, const CodeGenCtx& c,
               context_t* e, const InterpCrossModuleTables* cm,
-              const InterpHandleRecords* hr, void* srd, uint64_t run_no, InterpArena& ar,
-              const ThinFunction::InterpSide* sd_known = nullptr)
+              const InterpHandleRecords* hr, void* srd, InterpRun& r, InterpArena::Mark mark,
+              const ThinFunction::InterpSide& sd)
         : thf(f), dispatch(d), ctx(c), ectx(e), cross_module_tables(cm),
-          handle_records(hr), run(run_no), arena(ar), struct_ret_dest(srd) {
-        const ThinFunction::InterpSide& sd = sd_known ? *sd_known : interp_side_of(f, c.use_gc_env, run_no);
+          handle_records(hr), run(r), caller(r.top), catch_base(r.catches.size()), arena_mark(mark), struct_ret_dest(srd) {
         side = &sd;
         const interp_bc::BcFunction& b = sd.bc;
         bc = &b;
-        arena_mark = arena.mark();
+        InterpArena& arena = r.arena;
         const int32_t fs = f.frame.frame_size > 0 ? f.frame.frame_size : 0;
         if (fs > THIN_MAX_FRAME_BYTES)
             EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: the frame is larger than the limit");
         frame.frame_size = f.frame.frame_size;
         nv = sd.nv;
-        try {   // (a constructor that throws never runs the destructor: give the arena back here)
-            // One block: the frame, whose top lies at a multiple of 16, then the registers, then the constants (thin_interp_bc.hpp).
-            const size_t below = (size_t(fs) + 15) & ~size_t(15), regs = size_t(b.n_regs) * 8, consts = b.consts.size() * 8;
-            uint8_t* const fp = static_cast<uint8_t*>(arena.alloc(below + regs + consts)) + below;
-            frame.buf_ = fp - fs;
-            vraw = reinterpret_cast<uint64_t*>(fp);
-            const size_t clear = b.zero_bytes > 0 ? size_t(b.zero_bytes) : 0;
-            std::memset(fp - clear, 0, clear + (b.canonical ? regs : 8));
-            if (b.zero_to > b.zero_from) std::memset(fp + b.zero_from, 0, size_t(b.zero_to - b.zero_from));
-            if (consts) std::memcpy(fp + regs, b.consts.data(), consts);
-            if (b.tables) {
-                vinfo = static_cast<VRegInfo*>(arena.alloc(sizeof(VRegInfo) * nv));
-                vtag = static_cast<uint8_t*>(arena.alloc(nv));
-                if (b.canonical) { std::memset(static_cast<void*>(vinfo), 0, sizeof(VRegInfo) * nv); std::memset(vtag, 0, nv); }
-                else { std::memcpy(static_cast<void*>(vinfo), b.regs.data(), sizeof(VRegInfo) * nv); std::memcpy(vtag, b.tags.data(), nv); }
-            }
-        } catch (...) {
-            arena.rewind(arena_mark);
-            throw;
+        // One block: the frame, whose top lies at a multiple of 16, then the registers, then the constants (thin_interp_bc.hpp).
+        const size_t below = (size_t(fs) + 15) & ~size_t(15), regs = size_t(b.n_regs) * 8, consts = b.consts.size() * 8;
+        uint8_t* const fp = static_cast<uint8_t*>(arena.alloc(below + regs + consts)) + below;
+        frame.buf_ = fp - fs;
+        vraw = reinterpret_cast<uint64_t*>(fp);
+        const size_t clear = b.zero_bytes > 0 ? size_t(b.zero_bytes) : 0;
+        std::memset(fp - clear, 0, clear + (b.canonical ? regs : 8));
+        if (b.zero_to > b.zero_from) std::memset(fp + b.zero_from, 0, size_t(b.zero_to - b.zero_from));
+        if (consts) std::memcpy(fp + regs, b.consts.data(), consts);
+        if (b.tables) {
+            vinfo = static_cast<VRegInfo*>(arena.alloc(sizeof(VRegInfo) * nv));
+            vtag = static_cast<uint8_t*>(arena.alloc(nv));
+            if (b.canonical) { std::memset(static_cast<void*>(vinfo), 0, sizeof(VRegInfo) * nv); std::memset(vtag, 0, nv); }
+            else { std::memcpy(static_cast<void*>(vinfo), b.regs.data(), sizeof(VRegInfo) * nv); std::memcpy(vtag, b.tags.data(), nv); }
         }
         side_gc_map = sd.gc_map.get();
         entry_has_budget_check = sd.entry_has_budget_check;
         entry_cost = sd.entry_cost;
-        // (in the body: a throwing member init never leaves depth bumped)
-        lits = t_lit_arena;
-        if (lits) lit_depth = lits->depth++;
+        lits = r.lits;
+        lit_depth = lits->depth++;
     }
-    ~InterpCtx() { if (lits) --lits->depth; arena.rewind(arena_mark); }
+    // A new invocation in the arena.
+    static InterpCtx& enter(const ThinFunction& f, const InterpDispatch& d, const CodeGenCtx& c, context_t* e, const InterpCrossModuleTables* cm,
+                            const InterpHandleRecords* hr, void* srd, InterpRun& r, const ThinFunction::InterpSide& sd) {
+        const InterpArena::Mark m = r.arena.mark();
+        return *new (r.arena.alloc(sizeof(InterpCtx))) InterpCtx(f, d, c, e, cm, hr, srd, r, m, sd);
+    }
+    // Its end when it returns. (Whoever ends it otherwise, run_callee or run_top_level, puts the same things right.)
+    void leave() {
+        gc_unlink_frame();
+        run.top = caller;
+        run.catches.resize(catch_base);
+        --lits->depth;
+        run.arena.rewind(arena_mark);
+    }
     InterpCtx(const InterpCtx&) = delete;
     InterpCtx& operator=(const InterpCtx&) = delete;
 
@@ -1092,15 +1123,7 @@ static NativeCallResult call_native(void* fn_ptr, const NativeSig& sig, const Na
 }
 
 // ─── forward decl ───
-struct InterpResult {
-    enum class K { None, Int, Float, Slice, Void } kind = K::None;
-    int64_t i = 0;
-    double f = 0.0;
-    int64_t slice_ptr = 0;
-    int64_t slice_len = 0;
-};
-
-static InterpResult interpret_thin_impl(InterpCtx& ic);
+static void interpret_thin_impl(InterpCtx& ic);   // runs it to its end; the result is in ic.result
 
 // ─── K1: call-site vs callee word-layout check ───
 // The interpreter passes a script call's arguments as a flat word array and
@@ -1119,19 +1142,12 @@ struct CallWord {
     const Type* t = nullptr;  // SlicePtr / Agg: the full type (element / layout identity)
 };
 
-// A fixed-capacity vector whose storage comes from the invocation arena (zeroed, released in LIFO order by an ArenaScope):
-// a call's argument words and layout classes cost neither a heap allocation nor C++ stack, which keeps the native stack one
+// A fixed-capacity vector whose storage comes from the invocation arena (zeroed; whoever makes one takes the arena's mark before and goes back to
+// it after): a call's argument words and layout classes cost neither a heap allocation nor C++ stack, which keeps the native stack one
 // interpreted call needs as small as it was. Only what the interpreter uses: push_back, size, [], data.
-struct ArenaScope {
-    InterpArena::Mark mark;
-    ArenaScope() : mark(t_interp_arena.mark()) {}
-    ~ArenaScope() { t_interp_arena.rewind(mark); }
-    ArenaScope(const ArenaScope&) = delete;
-    ArenaScope& operator=(const ArenaScope&) = delete;
-};
 template <class T> class ArenaVec {
 public:
-    void init(size_t cap) { cap_ = cap; p_ = static_cast<T*>(t_interp_arena.alloc_zero(sizeof(T) * cap)); }
+    void init(InterpArena& a, size_t cap) { cap_ = cap; p_ = static_cast<T*>(a.alloc_zero(sizeof(T) * cap)); }
     void push_back(const T& v) {
         if (n_ >= cap_) EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: call with more words than operands");
         p_[n_++] = v;
@@ -1504,9 +1520,9 @@ static NativeCallResult run_native(InterpCtx& ic, const ThinInstr& in, const int
     }
     const NativeSig& sig = *sigp;
     // Build the typed arg vals from the word array.
-    ArenaScope scope;
+    const InterpArena::Mark mark = ic.run.arena.mark();
     ArenaVec<NativeArgVal> avals;
-    avals.init(sig.params.size() * 2 + 1);
+    avals.init(ic.run.arena, sig.params.size() * 2 + 1);
     size_t wi = 0;
     for (const Type& pte : sig.params) {
         const Type* pt = &pte;
@@ -1530,6 +1546,7 @@ static NativeCallResult run_native(InterpCtx& ic, const ThinInstr& in, const int
         }
     }
     const NativeCallResult ncr = call_native(sig.fn_ptr, sig, avals.data(), avals.size());
+    ic.run.arena.rewind(mark);
     after_native(ic, name);
     return ncr;
 }
@@ -1634,12 +1651,14 @@ static bool callee_fits(const CallWord* kinds, size_t n, const ThinInstr& in, bo
     return in.op != ThinOp::CallIndirect || caller_lambda == is_lambda_body(callee);
 }
 
-// Runs the callee. False: a `throw` in it that it did not catch goes to this invocation's catch block `catch_target`.
-static bool run_callee(InterpCtx& ic, InterpCtx& callee_ic, InterpResult& cr, uint32_t& catch_target) {
-    if (ic.catch_stack.empty()) cr = interpret_thin_impl(callee_ic);   // (nobody here to catch it: it goes on to the next frame up)
+// Runs the callee. False: a `throw` in it that it did not catch goes to this invocation's catch block `catch_target` (the callee is gone then).
+static bool run_callee(InterpCtx& ic, InterpCtx& callee_ic, uint32_t& catch_target) {
+    if (ic.no_catch()) interpret_thin_impl(callee_ic);   // (nobody here to catch it: it goes on to the next frame up)
     else {
+        InterpRun& run = ic.run;
+        gc::GcFrameRecord* const gc_head = ic.ectx ? ic.ectx->gc_frame_head : nullptr;
         try {
-            cr = interpret_thin_impl(callee_ic);
+            interpret_thin_impl(callee_ic);
         } catch (const InterpTrap& t) {
             // A script `throw` that the callee's catch stack didn't
             // handle propagates here. Check THIS invocation's catch
@@ -1648,21 +1667,24 @@ static bool run_callee(InterpCtx& ic, InterpCtx& callee_ic, InterpResult& cr, ui
             // div-by-zero, stack overflow, budget, bad call target)
             // go to the host checkpoint in the JIT and must not be
             // recoverable by script code here either.
-            if (t.reason == TrapReason::UnhandledThrow && ic.ectx) {
-                CatchEntry& ce = ic.catch_stack.back();
-                // Pop the context-level catch entry this TryCatch
-                // pushed (Throw does the same for a same-frame catch).
-                if (ic.ectx->catch_depth > 0) ic.ectx->catch_depth--;
-                ic.ectx->call_depth = ce.saved_call_depth;
-                // thrown_value was set by the callee's Throw (it
-                // propagated up because the callee had no catch). Do
-                // NOT overwrite it: the catch entry reads it.
-                catch_target = ce.block_idx;
-                ic.catch_stack.pop_back();
-                return false;
-            }
-            // no catch here either: re-throw to the next frame up
-            throw;
+            if (t.reason != TrapReason::UnhandledThrow || !ic.ectx) throw;   // on to the next frame up
+            // everything above this invocation is gone
+            run.top = &ic;
+            run.catches.resize(callee_ic.catch_base);
+            ic.lits->depth = ic.lit_depth + 1;
+            ic.ectx->gc_frame_head = gc_head;
+            run.arena.rewind(callee_ic.arena_mark);
+            const CatchEntry ce = run.catches.back();
+            // Pop the context-level catch entry this TryCatch
+            // pushed (Throw does the same for a same-frame catch).
+            if (ic.ectx->catch_depth > 0) ic.ectx->catch_depth--;
+            ic.ectx->call_depth = ce.saved_call_depth;
+            // thrown_value was set by the callee's Throw (it
+            // propagated up because the callee had no catch). Do
+            // NOT overwrite it: the catch entry reads it.
+            catch_target = ce.block_idx;
+            run.catches.pop_back();
+            return false;
         }
     }
     // depth-leave (mirrors emit_arm64's emit_depth_leave after a
@@ -1683,11 +1705,14 @@ static bool run_script(InterpCtx& ic, const ThinInstr& in, MarshaledCall& mc, bo
             "call-target signature mismatch: the callee's parameter/return "
             "layout does not match the call site");
     }
-    InterpCtx callee_ic(*callee, *callee_dispatch, ic.ctx, ic.ectx,
-                        ic.cross_module_tables, ic.handle_records,
-                        mc.struct_ret_dest, ic.run, ic.arena);
+    InterpCtx& callee_ic = InterpCtx::enter(*callee, *callee_dispatch, ic.ctx, ic.ectx,
+                                            ic.cross_module_tables, ic.handle_records,
+                                            mc.struct_ret_dest, ic.run, interp_side_of(*callee, ic.ctx.use_gc_env, ic.run.no));
     place_params(callee_ic, mc.words.data(), mc.words.size());
-    return run_callee(ic, callee_ic, cr, catch_target);
+    if (!run_callee(ic, callee_ic, catch_target)) return false;
+    cr = callee_ic.result;
+    callee_ic.leave();
+    return true;
 }
 
 // ── decoded call sites ──
@@ -1744,10 +1769,10 @@ static int64_t site_word(const uint8_t* fp, const uint8_t* g, const interp_bc::B
     uint32_t bits; std::memcpy(&bits, &f, 4);
     return int64_t(uint64_t(bits));
 }
-static void site_words(const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg* a, size_t n, MarshaledCall& mc) {
+static void site_words(InterpArena& arena, const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg* a, size_t n, MarshaledCall& mc) {
     static constexpr WordKind kind_of[] = {WordKind::Int, WordKind::F32, WordKind::F64, WordKind::SlicePtr, WordKind::SliceLen, WordKind::LamSlot, WordKind::LamEnv};
-    mc.words.init(n + 1);
-    mc.kinds.init(n + 1);
+    mc.words.init(arena, n + 1);
+    mc.kinds.init(arena, n + 1);
     for (size_t i = 0; i < n; ++i) { mc.words.push_back(site_word(fp, g, a[i])); mc.kinds.push_back({kind_of[size_t(a[i].k)], a[i].t}); }
 }
 
@@ -1784,10 +1809,10 @@ static const NativePlan* plan_native(InterpCtx& ic, const ThinInstr& in, const i
     n->way = ints && !rf && st.n <= 8 ? NativePlan::Ints : NativePlan::Typed;
     std::lock_guard<std::mutex> lk(ic.side->plans_mu);
     const NativePlan* old = sp.native.load(std::memory_order_acquire);
-    if (old && old->same(*n)) { old->run.store(ic.run, std::memory_order_relaxed); return old; }
+    if (old && old->same(*n)) { old->run.store(ic.run.no, std::memory_order_relaxed); return old; }
     if (sp.made.load(std::memory_order_relaxed) >= kMaxPlans) return nullptr;
     sp.made.fetch_add(1, std::memory_order_relaxed);
-    n->run.store(ic.run, std::memory_order_relaxed);
+    n->run.store(ic.run.no, std::memory_order_relaxed);
     const NativePlan* made = n.get();
     ic.side->native_plans.push_back(std::move(n));
     sp.native.store(made, std::memory_order_release);
@@ -1828,7 +1853,7 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
     const interp_bc::BcArg* args = ic.bc->args.data() + st.first;
     SitePlan& sp = ic.side->plans[size_t(site)];
     const NativePlan* pl = sp.native.load(std::memory_order_acquire);
-    if (__builtin_expect(!pl || pl->run.load(std::memory_order_relaxed) != ic.run, 0))
+    if (__builtin_expect(!pl || pl->run.load(std::memory_order_relaxed) != ic.run.no, 0))
         pl = plan_native(ic, ic.thf.blocks[st.src.block].instrs[st.src.instr], st, sp, args);
     NativeCallResult r;
     if (__builtin_expect(pl != nullptr, 1)) {
@@ -1836,9 +1861,9 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
             if (pl->is_void) call_ints<void>(pl->fn, fp, g, args, st.n);
             else r.i = call_ints<int64_t>(pl->fn, fp, g, args, st.n);
         } else {
-            ArenaScope scope;
+            const InterpArena::Mark mark = ic.run.arena.mark();
             ArenaVec<NativeArgVal> av;
-            av.init(st.n + 1);
+            av.init(ic.run.arena, st.n + 1);
             for (size_t i = 0; i < st.n; ++i) {
                 NativeArgVal v;
                 v.kind = pl->kinds[i];
@@ -1848,13 +1873,15 @@ static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
                 av.push_back(v);
             }
             r = call_native(pl->fn, *pl->sig, av.data(), av.size());
+            ic.run.arena.rewind(mark);
         }
         after_native(ic, pl->sig->name);
     } else {
-        ArenaScope scope;
+        const InterpArena::Mark mark = ic.run.arena.mark();
         MarshaledCall mc;
-        site_words(fp, g, args, st.n, mc);
+        site_words(ic.run.arena, fp, g, args, st.n, mc);
         r = run_native(ic, ic.thf.blocks[st.src.block].instrs[st.src.instr], mc.words.data(), mc.words.size());
+        ic.run.arena.rewind(mark);
     }
     site_result(fp, a, st, r.i, r.f);
 }
@@ -1872,12 +1899,10 @@ static const ScriptPlan* plan_script(InterpCtx& ic, const ThinInstr& in, const i
     const interp_bc::BcRet want = st.ret == interp_bc::BcRet::F32 ? interp_bc::BcRet::F64 : st.ret;
     if (want != interp_bc::BcRet::None && want != has) return nullptr;
     {
-        ArenaScope scope;
-        MarshaledCall mc;   // (only its kinds are used)
-        mc.kinds.init(st.n + 1);
+        std::vector<CallWord> kinds;
         static constexpr WordKind kind_of[] = {WordKind::Int, WordKind::F32, WordKind::F64, WordKind::SlicePtr, WordKind::SliceLen, WordKind::LamSlot, WordKind::LamEnv};
-        for (size_t i = 0; i < st.n; ++i) mc.kinds.push_back({kind_of[size_t(args[i].k)], args[i].t});
-        if (!callee_fits(mc.kinds.data(), mc.kinds.size(), in, false, st.caller_lambda, callee, ic.structs())) return nullptr;
+        for (size_t i = 0; i < st.n; ++i) kinds.push_back({kind_of[size_t(args[i].k)], args[i].t});
+        if (!callee_fits(kinds.data(), kinds.size(), in, false, st.caller_lambda, callee, ic.structs())) return nullptr;
     }
     std::unique_ptr<ScriptPlan> n(new ScriptPlan);
     n->callee_id = cs.id;
@@ -1906,42 +1931,39 @@ static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
     const int64_t handle = load8(fp + st.handle);
     const InterpDispatch* callee_dispatch = nullptr;
     const ThinFunction* callee = resolve_callee(ic, in, handle, callee_dispatch);
-    const ThinFunction::InterpSide& cs = interp_side_of(*callee, ic.ctx.use_gc_env, ic.run);
+    const ThinFunction::InterpSide& cs = interp_side_of(*callee, ic.ctx.use_gc_env, ic.run.no);
     const ScriptPlan* pl = sp.script.load(std::memory_order_acquire);
     if (__builtin_expect(!pl || pl->callee_id != cs.id, 0)) pl = plan_script(ic, in, st, sp, args, *callee, cs);
-    InterpResult cr;
     if (__builtin_expect(pl != nullptr, 1)) {
-        InterpCtx callee_ic(*callee, *callee_dispatch, ic.ctx, ic.ectx, ic.cross_module_tables, ic.handle_records, nullptr, ic.run, ic.arena, &cs);
+        InterpCtx& callee_ic = InterpCtx::enter(*callee, *callee_dispatch, ic.ctx, ic.ectx, ic.cross_module_tables, ic.handle_records, nullptr, ic.run, cs);
         uint8_t* const to = reinterpret_cast<uint8_t*>(callee_ic.vraw);
         const ScriptPlan::Move* m = pl->moves.data();
         for (uint32_t i = 0; i < st.n; ++i) {
             if (__builtin_expect(m[i].f32, 0)) { const float f = float(load8f(fp + args[i].loc)); std::memcpy(to + m[i].off, &f, 4); }
             else store8(to + m[i].off, arg_word(fp, g, args[i]));
         }
-        if (!run_callee(ic, callee_ic, cr, catch_target)) return false;
-    } else {
-        ArenaScope scope;
-        MarshaledCall mc;
-        site_words(fp, g, args, st.n, mc);
-        if (!run_script(ic, in, mc, false, handle, st.caller_lambda, cr, catch_target)) return false;
+        if (!run_callee(ic, callee_ic, catch_target)) return false;
+        const InterpResult& r = callee_ic.result;
+        if (st.ret == interp_bc::BcRet::Pair) { store8(fp + a, r.slice_ptr); store8(fp + a + 8, r.slice_len); }
+        else site_result(fp, a, st, r.i, r.f);
+        callee_ic.leave();
+        return true;
     }
-    if (st.ret == interp_bc::BcRet::Pair) { store8(fp + a, cr.slice_ptr); store8(fp + a + 8, cr.slice_len); }
-    else site_result(fp, a, st, cr.i, cr.f);
+    const InterpArena::Mark mark = ic.run.arena.mark();
+    MarshaledCall mc;
+    site_words(ic.run.arena, fp, g, args, st.n, mc);
+    InterpResult r;
+    const bool done = run_script(ic, in, mc, false, handle, st.caller_lambda, r, catch_target);
+    ic.run.arena.rewind(mark);
+    if (!done) return false;
+    if (st.ret == interp_bc::BcRet::Pair) { store8(fp + a, r.slice_ptr); store8(fp + a + 8, r.slice_len); }
+    else site_result(fp, a, st, r.i, r.f);
     return true;
 }
 
 // ─── canonical single-instruction & terminator fallback handlers ───
-// Under Emscripten JS-EH, keeping these out-of-line adds an extra invoke_*
-// trampoline frame per recursive script call, blowing V8's --stack-size=600
-// before kWasmDefaultMaxDepth (256).
-#if defined(EMBER_WASM_INTERP) && (defined(__GNUC__) || defined(__clang__))
-#  define EMBER_BC_FALLBACK_ATTR inline __attribute__((always_inline))
-#else
-#  define EMBER_BC_FALLBACK_ATTR
-#endif
-EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
+static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
                                 uint32_t& catch_target, bool& have_catch_target) {
-    const ThinFunction& thf = ic.thf;
     switch (in.op) {
 
             // ── constants ──
@@ -2468,14 +2490,15 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 // ret_struct check — registered struct or fixed-array return.)
                 bool ret_struct = is_registered_struct(in.ret_type, ic.structs()) ||
                                   (in.ret_type && in.ret_type->array_len > 0);
-                ArenaScope call_scope;   // the call's words live in the arena until the call is done
+                const InterpArena::Mark call_mark = ic.run.arena.mark();   // the call's words live in the arena until the call is done
                 MarshaledCall mc;
-                mc.words.init(in.args.size() + 2);
-                mc.kinds.init(in.args.size() + 2);
+                mc.words.init(ic.run.arena, in.args.size() + 2);
+                mc.kinds.init(ic.run.arena, in.args.size() + 2);
                 marshal_call_args(ic, in, ret_struct, mc);
 
                 if (in.op == ThinOp::CallNative) {
                     const NativeCallResult ncr = run_native(ic, in, mc.words.data(), mc.words.size());
+                    ic.run.arena.rewind(call_mark);
                     // place the result
                     if (in.dst != 0 && !ret_struct) {
                         if (in.ret_type && in.ret_type->is_float()) {
@@ -2504,10 +2527,9 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                     caller_lambda = cty && cty->is_lambda;
                 }
                 InterpResult cr;
-                if (!run_script(ic, in, mc, ret_struct, handle, caller_lambda, cr, catch_target)) {
-                    have_catch_target = true;
-                    break;
-                }
+                have_catch_target = !run_script(ic, in, mc, ret_struct, handle, caller_lambda, cr, catch_target);
+                ic.run.arena.rewind(call_mark);
+                if (have_catch_target) break;
                 // place the callee's result into the caller's dst vreg
                 if (in.dst != 0 && !ret_struct) {
                     if (in.ret_type && in.ret_type->is_float()) {
@@ -2717,7 +2739,7 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 CatchEntry ce;
                 ce.block_idx = uint32_t(in.meta.slot);
                 ce.saved_call_depth = ic.ectx->call_depth;
-                ic.catch_stack.push_back(ce);
+                ic.run.catches.push_back(ce);
                 ic.ectx->catch_saved_call_depths[ic.ectx->catch_depth] = ic.ectx->call_depth;
                 ic.ectx->catch_depth++;
                 break;
@@ -2726,7 +2748,7 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 if (!ic.ectx) break;
                 int64_t pops = in.imm.i > 0 ? in.imm.i : 1;
                 for (int64_t p = 0; p < pops; ++p) {
-                    if (!ic.catch_stack.empty()) ic.catch_stack.pop_back();
+                    if (!ic.no_catch()) ic.run.catches.pop_back();
                     if (ic.ectx->catch_depth > 0) ic.ectx->catch_depth--;
                 }
                 break;
@@ -2819,7 +2841,7 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 } else {
                     ic.ectx->thrown_payload_len = 0;
                 }
-                if (ic.ectx->catch_depth == 0 || ic.catch_stack.empty()) {
+                if (ic.ectx->catch_depth == 0 || ic.no_catch()) {
                     // no handler: trap (unhandled throw -> host checkpoint)
                     EMBER_INTERP_TRAP_THROW(TrapReason::UnhandledThrow,
                         "unhandled throw (no enclosing try/catch)");
@@ -2833,8 +2855,8 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
                 // has a handler: restore call_depth + jump to the catch entry.
                 ic.ectx->catch_depth--;
                 ic.ectx->call_depth = ic.ectx->catch_saved_call_depths[ic.ectx->catch_depth];
-                CatchEntry ce = ic.catch_stack.back();
-                ic.catch_stack.pop_back();
+                CatchEntry ce = ic.run.catches.back();
+                ic.run.catches.pop_back();
                 catch_target = ce.block_idx;
                 have_catch_target = true;
                 break;
@@ -2847,7 +2869,7 @@ EMBER_BC_FALLBACK_ATTR static void exec_fallback_instr(InterpCtx& ic, const Thin
             }
 }
 
-EMBER_BC_FALLBACK_ATTR static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
+static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
                                uint32_t cur_block, uint32_t& next_block,
                                InterpResult& result) {
     const ThinFunction& thf = ic.thf;
@@ -3013,7 +3035,7 @@ static inline void depth_check(context_t* ectx, bool on) {
     ectx->call_depth = depth + 1;
 }
 
-static InterpResult interpret_thin_impl(InterpCtx& ic) {
+static void interpret_thin_impl(InterpCtx& ic) {
     const ThinFunction& thf = ic.thf;
     const interp_bc::BcFunction& bc = *ic.bc;
 
@@ -3025,29 +3047,25 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     const bool check_depth = ectx && ic.ctx.emit_depth_checks;
     if (check_budget && !ic.entry_has_budget_check) {
         const int64_t cost = ic.entry_cost;
-        if (cost > 0 && ectx->budget_remaining <= cost) {
-            ic.gc_unlink_frame();
+        if (cost > 0 && ectx->budget_remaining <= cost) {   // (reported at the call: this function is not `top` yet)
             EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
                 "budget exceeded at function entry");
         }
         ectx->budget_remaining -= cost;
     }
 
-    struct GcUnlinkGuard {
-        InterpCtx& ic;
-        explicit GcUnlinkGuard(InterpCtx& c) : ic(c) {}
-        ~GcUnlinkGuard() { ic.gc_unlink_frame(); }
-    } gc_guard(ic);
+    ic.run.top = &ic;
 
     using namespace interp_bc;
     const BcInstr* const code = bc.code.data();
-    const BcInstr* pc = code;   // behind the running instruction until it is done: a trap belongs to pc - 1
+    const BcInstr* pc = code;   // behind the running instruction until it is done
+    #define HERE() (ic.pc = pc)  // before anything that can trap or call: a trap belongs to the instruction before it (place_trap)
     #define ins (pc[-1])        // (read field by field where a handler wants it: the jump to the next handler stays so short that the compiler
                                 // puts a copy of it behind every handler, which is what lets the processor foresee it)
     uint8_t* const fp = reinterpret_cast<uint8_t*>(ic.vraw);
     uint8_t* const g = reinterpret_cast<uint8_t*>(intptr_t(ic.ctx.globals_base));
 
-    InterpResult result;
+    InterpResult& result = ic.result;
 #if EMBER_INTERP_STATS
     interp_stats::Trail trail(thf.blocks.size(), bc.n_regs, size_t(bc.zero_bytes));
     #define BC_COUNT() trail.see(ins, thf)
@@ -3084,270 +3102,262 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         if (ins.flags) r = double(float(r)); \
         A_F(r); BC_NEXT(); }
 
-    try {
 #if EMBER_BC_COMPUTED_GOTO
-        BC_NEXT();
+    BC_NEXT();
 #else
-        for (;;) {
-            ++pc;
-            BC_COUNT();
-            switch (ins.op) {
+    for (;;) {
+        ++pc;
+        BC_COUNT();
+        switch (ins.op) {
 #endif
 
-        BC_CASE(OP_FALLBACK) {
-            uint32_t catch_target = 0;
-            bool have_catch_target = false;
-            exec_fallback_instr(ic, thf.blocks[size_t(ins.a)].instrs[size_t(ins.b)], catch_target, have_catch_target);
-            if (__builtin_expect(have_catch_target, 0)) {
-                if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
-                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                        "interpret_thin: catch target out of range");
-                pc = code + bc.block_pc[catch_target];
-            }
-            BC_NEXT();
-        }
-        BC_CASE(OP_TERM_FALLBACK) {
-            uint32_t next_blk = 0;
-            if (exec_fallback_term(ic, thf.blocks[size_t(ins.a)].term, uint32_t(ins.a), next_blk, result))
-                return result;
-            if (next_blk >= bc.block_pc.size() || bc.block_pc[next_blk] == kNoPc)
-                EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: jump target out of range");
-            pc = code + bc.block_pc[next_blk];
-            BC_NEXT();
-        }
-
-        // ── moves ──
-        BC_CASE(OP_MOV)   { A_I(B_I); BC_NEXT(); }
-        BC_CASE(OP_NORM)  { A_I(apply_norm(B_I, ins.flags)); BC_NEXT(); }
-        BC_CASE(OP_F2F32) { A_F(double(float(B_F))); BC_NEXT(); }
-        BC_CASE(OP_LDFW)  { A_I(load_part(fp + ins.b, 8, ins.flags)); BC_NEXT(); }
-        BC_CASE(OP_LDF32) { A_F(load_f32(fp + ins.b)); BC_NEXT(); }
-        BC_CASE(OP_STFW)  { store_part(fp + ins.a, ins.aux, B_I); BC_NEXT(); }
-        BC_CASE(OP_STF32) { store_f32(fp + ins.a, B_F); BC_NEXT(); }
-
-        // ── globals ──
-        BC_CASE(OP_LDG)    { A_I(load_any(g + ins.c)); BC_NEXT(); }
-        BC_CASE(OP_LDGW)   { A_I(load_part(g + ins.c, ins.aux, ins.flags)); BC_NEXT(); }
-        BC_CASE(OP_LDGF32) { A_F(load_f32(g + ins.c)); BC_NEXT(); }
-        BC_CASE(OP_LDGP)   { A_I(int64_t(uint64_t(load_any(g + ins.c)) + uint64_t(ic.ctx.globals_base))); BC_NEXT(); }   // relative -> absolute
-        BC_CASE(OP_STG)    { store_any(g + ins.c, B_I); BC_NEXT(); }
-        BC_CASE(OP_STGW)   { store_part(g + ins.c, ins.aux, B_I); BC_NEXT(); }
-        BC_CASE(OP_STGF32) { store_f32(g + ins.c, B_F); BC_NEXT(); }
-        BC_CASE(OP_STGP)   { store_any(g + ins.c, int64_t(B_U - uint64_t(ic.ctx.globals_base))); BC_NEXT(); }             // absolute -> relative
-
-        // ── memory behind an address ──
-        #define ADDR(l) (reinterpret_cast<uint8_t*>(intptr_t(load8(fp + (l)))) + ins.c)
-        BC_CASE(OP_LDA)    { A_I(load_any(ADDR(ins.b))); BC_NEXT(); }
-        BC_CASE(OP_LDAW)   { A_I(load_part(ADDR(ins.b), ins.aux, ins.flags)); BC_NEXT(); }
-        BC_CASE(OP_LDAF32) { A_F(load_f32(ADDR(ins.b))); BC_NEXT(); }
-        BC_CASE(OP_STA)    { store_any(ADDR(ins.a), B_I); BC_NEXT(); }
-        BC_CASE(OP_STAW)   { store_part(ADDR(ins.a), ins.aux, B_I); BC_NEXT(); }
-        BC_CASE(OP_STAF32) { store_f32(ADDR(ins.a), B_F); BC_NEXT(); }
-        #undef ADDR
-
-        BC_CASE(OP_LIT) {
-            int64_t len = 0;
-            const uint8_t* text = make_literal(ic, thf.blocks[size_t(ins.b)].instrs[size_t(ins.c)], len);
-            A_I(intptr_t(text));
-            store8(fp + ins.a + 8, len);
-            BC_NEXT();
-        }
-
-        // ── addresses ──
-        #define SUM(base, dist, ix) int64_t(uint64_t(base) + uint64_t(int64_t(dist)) + uint64_t(ix) * uint64_t(ins.aux))
-        BC_CASE(OP_ADDRG) { A_I(SUM(ic.ctx.globals_base, ins.c, 0)); BC_NEXT(); }
-        BC_CASE(OP_ADDRF) { A_I(SUM(intptr_t(fp), ins.c, 0)); BC_NEXT(); }
-        BC_CASE(OP_IDXG)  { A_I(SUM(ic.ctx.globals_base, ins.c, B_I)); BC_NEXT(); }
-        BC_CASE(OP_IDXF)  { A_I(SUM(intptr_t(fp), ins.c, B_I)); BC_NEXT(); }
-        BC_CASE(OP_IDXR)  { A_I(SUM(B_I, 0, C_I)); BC_NEXT(); }
-
-        // ── whole numbers ──
-        // Two's-complement wrap (mirrors the JIT's add/sub/mul); computed unsigned so i64 overflow is not C++ UB.
-        BC_CASE(OP_ADD) { A_I(int64_t(B_U + C_U)); BC_NEXT(); }
-        BC_CASE(OP_MADD) { A_I(int64_t(B_U * C_U + uint64_t(load8(fp + pc->a)))); ++pc; BC_NEXT(); }
-        BC_CASE(OP_SUB) { A_I(int64_t(B_U - C_U)); BC_NEXT(); }
-        BC_CASE(OP_MUL) { A_I(int64_t(B_U * C_U)); BC_NEXT(); }
-        BC_CASE(OP_AND) { A_I(B_I & C_I); BC_NEXT(); }
-        BC_CASE(OP_OR)  { A_I(B_I | C_I); BC_NEXT(); }
-        BC_CASE(OP_XOR) { A_I(B_I ^ C_I); BC_NEXT(); }
-        BC_CASE(OP_SHL) { A_I(int64_t(B_U << (C_I & 63))); BC_NEXT(); }
-        BC_CASE(OP_SHR) { A_I(int64_t(B_U >> (C_I & 63))); BC_NEXT(); }
-        BC_CASE(OP_SAR) { A_I(B_I >> (C_I & 63)); BC_NEXT(); }
-        BC_CASE(OP_DIV) { A_I(apply_norm(exec_int_divmod(B_I, C_I, ins.flags, ins.aux, false), uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
-        BC_CASE(OP_MOD) { A_I(apply_norm(exec_int_divmod(B_I, C_I, ins.flags, ins.aux, true), uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
-        BC_CASE(OP_NEG)    { A_I(int64_t(uint64_t(0) - B_U)); BC_NEXT(); }
-        BC_CASE(OP_NOT)    { A_I(B_I == 0 ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_BITNOT) { A_I(~B_I); BC_NEXT(); }
-        BC_CASE(OP_EQ)   { A_I(B_I == C_I ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_NE)   { A_I(B_I != C_I ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_LT)   { A_I(B_I < C_I ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_LE)   { A_I(B_I <= C_I ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_LTU)  { A_I(B_U < C_U ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_LEU)  { A_I(B_U <= C_U ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_LAND) { A_I((B_I != 0) & (C_I != 0) ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_LOR)  { A_I((B_I | C_I) != 0 ? 1 : 0); BC_NEXT(); }
-
-        // ── floats ──
-        BC_CASE(OP_FADD) FLOAT_OP(x + y)
-        BC_CASE(OP_FSUB) FLOAT_OP(x - y)
-        BC_CASE(OP_FMUL) FLOAT_OP(x * y)
-        BC_CASE(OP_FDIV) FLOAT_OP(x / y)
-        BC_CASE(OP_FMOD) FLOAT_OP(std::fmod(x, y))
-        BC_CASE(OP_FCMP) { A_I(eval_flt_cmp(B_F, C_F, ins.flags) ? 1 : 0); BC_NEXT(); }
-        BC_CASE(OP_I2F) {   // ONE rounding to nearest even (see the Cast handler)
-            const int64_t v = B_I;
-            double d;
-            switch (ins.flags) {
-            case 0:  d = numconv::i64_to_f64(v); break;
-            case 1:  d = numconv::u64_to_f64(uint64_t(v)); break;
-            case 2:  d = double(numconv::i64_to_f32(v)); break;
-            default: d = double(numconv::u64_to_f32(uint64_t(v))); break;
-            }
-            A_F(d);
-            BC_NEXT();
-        }
-        BC_CASE(OP_F2I) { A_I(numconv::f64_to_int_sat(B_F, ins.aux, (ins.flags & 1) != 0)); BC_NEXT(); }
-
-        // ── guards ──
-        BC_CASE(OP_BUDGET) {
-            if (check_budget) {
-                const int64_t rem = ectx->budget_remaining;
-                if (__builtin_expect(rem <= ins.b, 0)) trap_budget();
-                ectx->budget_remaining = rem - ins.b;
-            }
-            BC_NEXT();
-        }
-        BC_CASE(OP_DEPTH) { depth_check(ectx, check_depth); BC_NEXT(); }
-        BC_CASE(OP_BCK) {
-            const int64_t idx = B_I, len = C_I;
-            if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) trap_bounds(idx, len, ins.flags != 0);
-            BC_NEXT();
-        }
-
-        // ── calls ──
-        BC_CASE(OP_CALLN) {
-            if (ins.flags & 1) depth_check(ectx, check_depth);
-            call_native_site(ic, fp, g, ins.a, ins.b);
-            BC_NEXT();
-        }
-        BC_CASE(OP_CALLS) {
-            if (ins.flags & 1) depth_check(ectx, check_depth);
-            uint32_t catch_target = 0;
-            if (__builtin_expect(!call_script_site(ic, fp, g, ins.a, ins.b, catch_target), 0)) {
-                if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
-                    EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                        "interpret_thin: catch target out of range");
-                pc = code + bc.block_pc[catch_target];
-            }
-            BC_NEXT();
-        }
-
-        // ── elements: the check, the address and the load in one; pc->a = the length, pc->b = the distance ──
-        #define CHECKED_INDEX() \
-            const int64_t idx = B_I, len = load8(fp + pc->a); \
-            if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) trap_bounds(idx, len, false)
-        BC_CASE(OP_ELG) {
-            CHECKED_INDEX();
-            A_I(load_any(reinterpret_cast<const uint8_t*>(intptr_t(SUM(ic.ctx.globals_base, ins.c, idx)))));
-            ++pc;
-            BC_NEXT();
-        }
-        #define PART_AT(address) load_part(reinterpret_cast<const uint8_t*>(intptr_t(address)), uint16_t(1u << (ins.flags >> 4)), ins.flags & 7)
-        BC_CASE(OP_ELGW) { CHECKED_INDEX(); A_I(PART_AT(SUM(ic.ctx.globals_base, ins.c, idx))); ++pc; BC_NEXT(); }
-        BC_CASE(OP_ELRW) { CHECKED_INDEX(); A_I(PART_AT(SUM(C_I, pc->b, idx))); ++pc; BC_NEXT(); }
-        #undef PART_AT
-        BC_CASE(OP_ELGA) { CHECKED_INDEX(); A_I(SUM(ic.ctx.globals_base, ins.c, idx)); ++pc; BC_NEXT(); }
-        BC_CASE(OP_ELR) {
-            CHECKED_INDEX();
-            A_I(load_any(reinterpret_cast<const uint8_t*>(intptr_t(SUM(C_I, pc->b, idx)))));
-            ++pc;
-            BC_NEXT();
-        }
-        BC_CASE(OP_ELRA) { CHECKED_INDEX(); A_I(SUM(C_I, 0, idx)); ++pc; BC_NEXT(); }
-        #undef CHECKED_INDEX
-        #undef SUM
-
-        // ── jumps ──
-        BC_CASE(OP_JMP) { pc = code + ins.a; BC_NEXT(); }
-        BC_CASE(OP_BUDGET_JMP) {
-            if (check_budget) {
-                const int64_t rem = ectx->budget_remaining;
-                if (__builtin_expect(rem <= ins.b, 0)) trap_budget();
-                ectx->budget_remaining = rem - ins.b;
-            }
-            pc = code + ins.a;
-            BC_NEXT();
-        }
-        BC_CASE(OP_BEQ)  BRANCH(B_I == C_I)
-        BC_CASE(OP_BNE)  BRANCH(B_I != C_I)
-        BC_CASE(OP_BLT)  BRANCH(B_I < C_I)
-        BC_CASE(OP_BLE)  BRANCH(B_I <= C_I)
-        BC_CASE(OP_BLTU) BRANCH(B_U < C_U)
-        BC_CASE(OP_BLEU) BRANCH(B_U <= C_U)
-        #define G_I load_any(g + ins.c)
-        BC_CASE(OP_BEQG) BRANCH(B_I == G_I)
-        BC_CASE(OP_BNEG) BRANCH(B_I != G_I)
-        BC_CASE(OP_BLTG) BRANCH(B_I < G_I)
-        BC_CASE(OP_BLEG) BRANCH(B_I <= G_I)
-        BC_CASE(OP_BGTG) BRANCH(B_I > G_I)
-        BC_CASE(OP_BGEG) BRANCH(B_I >= G_I)
-        // the end of a loop: the step, the budget check, the compare with the limit
-        #define LOOP_END(cond) { \
-            const int64_t v = int64_t(B_U + uint64_t(load8(fp + pc->a))); \
-            store8(fp + ins.b, v); \
-            if (check_budget) { \
-                const int64_t rem = ectx->budget_remaining; \
-                if (__builtin_expect(rem <= pc->b, 0)) trap_budget(); \
-                ectx->budget_remaining = rem - pc->b; \
-            } \
-            pc = (cond) ? code + ins.a : pc + 1; \
-            BC_NEXT(); }
-        BC_CASE(OP_FORLT)  LOOP_END(v < C_I)
-        BC_CASE(OP_FORLE)  LOOP_END(v <= C_I)
-        BC_CASE(OP_FORLTG) LOOP_END(v < G_I)
-        #undef LOOP_END
-        #undef G_I
-        BC_CASE(OP_BFC)  BRANCH(eval_flt_cmp(B_F, C_F, ins.flags & 7) != ((ins.flags & 8) != 0))
-        BC_CASE(OP_RET_VOID) {
-            result.kind = InterpResult::K::Void;
-            return result;
-        }
-        BC_CASE(OP_RET_INT) {
-            result.kind = InterpResult::K::Int;
-            result.i = apply_norm(B_I, ins.flags);
-            return result;
-        }
-        BC_CASE(OP_RET_FLT) {
-            result.kind = InterpResult::K::Float;
-            result.f = B_F;
-            return result;
-        }
-        BC_CASE(OP_TERM_TRAP) { trap_term(thf, thf.blocks[size_t(ins.a)].term); }
-
-#if EMBER_BC_COMPUTED_GOTO
-        BC_CASE(OP_EXT) { EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: invalid bytecode opcode"); }
-#else
-            default:
+    BC_CASE(OP_FALLBACK) {
+        HERE();
+        uint32_t catch_target = 0;
+        bool have_catch_target = false;
+        exec_fallback_instr(ic, thf.blocks[size_t(ins.a)].instrs[size_t(ins.b)], catch_target, have_catch_target);
+        if (__builtin_expect(have_catch_target, 0)) {
+            if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
                 EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                    "interpret_thin: invalid bytecode opcode");
-            }
+                    "interpret_thin: catch target out of range");
+            pc = code + bc.block_pc[catch_target];
         }
-#endif
-    } catch (InterpTrap& t) {
-        const BcSrc& s = bc.src_map[size_t(pc - code) - 1];
-        if (s.instr != kSrcTerm) {
-            const ThinInstr& orig = thf.blocks[s.block].instrs[s.instr];
-            if (t.loc.line == 0) {
-                t.loc = orig.loc;
-                if (t.loc.line != 0) t.fn = &thf;
-            } else if (t.fn && ic.ctx.debug_trap_locs) {
-                if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(orig.loc, &thf);
-                else t.callers_truncated = true;
-            }
-        }
-        throw;
+        BC_NEXT();
     }
+    BC_CASE(OP_TERM_FALLBACK) {
+        HERE();
+        uint32_t next_blk = 0;
+        if (exec_fallback_term(ic, thf.blocks[size_t(ins.a)].term, uint32_t(ins.a), next_blk, result))
+            return;
+        if (next_blk >= bc.block_pc.size() || bc.block_pc[next_blk] == kNoPc)
+            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: jump target out of range");
+        pc = code + bc.block_pc[next_blk];
+        BC_NEXT();
+    }
+
+    // ── moves ──
+    BC_CASE(OP_MOV)   { A_I(B_I); BC_NEXT(); }
+    BC_CASE(OP_NORM)  { A_I(apply_norm(B_I, ins.flags)); BC_NEXT(); }
+    BC_CASE(OP_F2F32) { A_F(double(float(B_F))); BC_NEXT(); }
+    BC_CASE(OP_LDFW)  { A_I(load_part(fp + ins.b, 8, ins.flags)); BC_NEXT(); }
+    BC_CASE(OP_LDF32) { A_F(load_f32(fp + ins.b)); BC_NEXT(); }
+    BC_CASE(OP_STFW)  { store_part(fp + ins.a, ins.aux, B_I); BC_NEXT(); }
+    BC_CASE(OP_STF32) { store_f32(fp + ins.a, B_F); BC_NEXT(); }
+
+    // ── globals ──
+    BC_CASE(OP_LDG)    { A_I(load_any(g + ins.c)); BC_NEXT(); }
+    BC_CASE(OP_LDGW)   { A_I(load_part(g + ins.c, ins.aux, ins.flags)); BC_NEXT(); }
+    BC_CASE(OP_LDGF32) { A_F(load_f32(g + ins.c)); BC_NEXT(); }
+    BC_CASE(OP_LDGP)   { A_I(int64_t(uint64_t(load_any(g + ins.c)) + uint64_t(ic.ctx.globals_base))); BC_NEXT(); }   // relative -> absolute
+    BC_CASE(OP_STG)    { store_any(g + ins.c, B_I); BC_NEXT(); }
+    BC_CASE(OP_STGW)   { store_part(g + ins.c, ins.aux, B_I); BC_NEXT(); }
+    BC_CASE(OP_STGF32) { store_f32(g + ins.c, B_F); BC_NEXT(); }
+    BC_CASE(OP_STGP)   { store_any(g + ins.c, int64_t(B_U - uint64_t(ic.ctx.globals_base))); BC_NEXT(); }             // absolute -> relative
+
+    // ── memory behind an address ──
+    #define ADDR(l) (reinterpret_cast<uint8_t*>(intptr_t(load8(fp + (l)))) + ins.c)
+    BC_CASE(OP_LDA)    { A_I(load_any(ADDR(ins.b))); BC_NEXT(); }
+    BC_CASE(OP_LDAW)   { A_I(load_part(ADDR(ins.b), ins.aux, ins.flags)); BC_NEXT(); }
+    BC_CASE(OP_LDAF32) { A_F(load_f32(ADDR(ins.b))); BC_NEXT(); }
+    BC_CASE(OP_STA)    { store_any(ADDR(ins.a), B_I); BC_NEXT(); }
+    BC_CASE(OP_STAW)   { store_part(ADDR(ins.a), ins.aux, B_I); BC_NEXT(); }
+    BC_CASE(OP_STAF32) { store_f32(ADDR(ins.a), B_F); BC_NEXT(); }
+    #undef ADDR
+
+    BC_CASE(OP_LIT) {
+        HERE();
+        int64_t len = 0;
+        const uint8_t* text = make_literal(ic, thf.blocks[size_t(ins.b)].instrs[size_t(ins.c)], len);
+        A_I(intptr_t(text));
+        store8(fp + ins.a + 8, len);
+        BC_NEXT();
+    }
+
+    // ── addresses ──
+    #define SUM(base, dist, ix) int64_t(uint64_t(base) + uint64_t(int64_t(dist)) + uint64_t(ix) * uint64_t(ins.aux))
+    BC_CASE(OP_ADDRG) { A_I(SUM(ic.ctx.globals_base, ins.c, 0)); BC_NEXT(); }
+    BC_CASE(OP_ADDRF) { A_I(SUM(intptr_t(fp), ins.c, 0)); BC_NEXT(); }
+    BC_CASE(OP_IDXG)  { A_I(SUM(ic.ctx.globals_base, ins.c, B_I)); BC_NEXT(); }
+    BC_CASE(OP_IDXF)  { A_I(SUM(intptr_t(fp), ins.c, B_I)); BC_NEXT(); }
+    BC_CASE(OP_IDXR)  { A_I(SUM(B_I, 0, C_I)); BC_NEXT(); }
+
+    // ── whole numbers ──
+    // Two's-complement wrap (mirrors the JIT's add/sub/mul); computed unsigned so i64 overflow is not C++ UB.
+    BC_CASE(OP_ADD) { A_I(int64_t(B_U + C_U)); BC_NEXT(); }
+    BC_CASE(OP_MADD) { A_I(int64_t(B_U * C_U + uint64_t(load8(fp + pc->a)))); ++pc; BC_NEXT(); }
+    BC_CASE(OP_SUB) { A_I(int64_t(B_U - C_U)); BC_NEXT(); }
+    BC_CASE(OP_MUL) { A_I(int64_t(B_U * C_U)); BC_NEXT(); }
+    BC_CASE(OP_AND) { A_I(B_I & C_I); BC_NEXT(); }
+    BC_CASE(OP_OR)  { A_I(B_I | C_I); BC_NEXT(); }
+    BC_CASE(OP_XOR) { A_I(B_I ^ C_I); BC_NEXT(); }
+    BC_CASE(OP_SHL) { A_I(int64_t(B_U << (C_I & 63))); BC_NEXT(); }
+    BC_CASE(OP_SHR) { A_I(int64_t(B_U >> (C_I & 63))); BC_NEXT(); }
+    BC_CASE(OP_SAR) { A_I(B_I >> (C_I & 63)); BC_NEXT(); }
+    BC_CASE(OP_DIV) { HERE(); A_I(apply_norm(exec_int_divmod(B_I, C_I, ins.flags, ins.aux, false), uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
+    BC_CASE(OP_MOD) { HERE(); A_I(apply_norm(exec_int_divmod(B_I, C_I, ins.flags, ins.aux, true), uint8_t(ins.flags & 0x7Fu))); BC_NEXT(); }
+    BC_CASE(OP_NEG)    { A_I(int64_t(uint64_t(0) - B_U)); BC_NEXT(); }
+    BC_CASE(OP_NOT)    { A_I(B_I == 0 ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_BITNOT) { A_I(~B_I); BC_NEXT(); }
+    BC_CASE(OP_EQ)   { A_I(B_I == C_I ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_NE)   { A_I(B_I != C_I ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LT)   { A_I(B_I < C_I ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LE)   { A_I(B_I <= C_I ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LTU)  { A_I(B_U < C_U ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LEU)  { A_I(B_U <= C_U ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LAND) { A_I((B_I != 0) & (C_I != 0) ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LOR)  { A_I((B_I | C_I) != 0 ? 1 : 0); BC_NEXT(); }
+
+    // ── floats ──
+    BC_CASE(OP_FADD) FLOAT_OP(x + y)
+    BC_CASE(OP_FSUB) FLOAT_OP(x - y)
+    BC_CASE(OP_FMUL) FLOAT_OP(x * y)
+    BC_CASE(OP_FDIV) FLOAT_OP(x / y)
+    BC_CASE(OP_FMOD) FLOAT_OP(std::fmod(x, y))
+    BC_CASE(OP_FCMP) { A_I(eval_flt_cmp(B_F, C_F, ins.flags) ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_I2F) {   // ONE rounding to nearest even (see the Cast handler)
+        const int64_t v = B_I;
+        double d;
+        switch (ins.flags) {
+        case 0:  d = numconv::i64_to_f64(v); break;
+        case 1:  d = numconv::u64_to_f64(uint64_t(v)); break;
+        case 2:  d = double(numconv::i64_to_f32(v)); break;
+        default: d = double(numconv::u64_to_f32(uint64_t(v))); break;
+        }
+        A_F(d);
+        BC_NEXT();
+    }
+    BC_CASE(OP_F2I) { A_I(numconv::f64_to_int_sat(B_F, ins.aux, (ins.flags & 1) != 0)); BC_NEXT(); }
+
+    // ── guards ──
+    BC_CASE(OP_BUDGET) {
+        if (check_budget) {
+            const int64_t rem = ectx->budget_remaining;
+            if (__builtin_expect(rem <= ins.b, 0)) { HERE(); trap_budget(); }
+            ectx->budget_remaining = rem - ins.b;
+        }
+        BC_NEXT();
+    }
+    BC_CASE(OP_DEPTH) { HERE(); depth_check(ectx, check_depth); BC_NEXT(); }
+    BC_CASE(OP_BCK) {
+        const int64_t idx = B_I, len = C_I;
+        if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) { HERE(); trap_bounds(idx, len, ins.flags != 0); }
+        BC_NEXT();
+    }
+
+    // ── calls ──
+    BC_CASE(OP_CALLN) {
+        HERE();
+        if (ins.flags & 1) depth_check(ectx, check_depth);
+        call_native_site(ic, fp, g, ins.a, ins.b);
+        BC_NEXT();
+    }
+    BC_CASE(OP_CALLS) {
+        HERE();
+        if (ins.flags & 1) depth_check(ectx, check_depth);
+        uint32_t catch_target = 0;
+        if (__builtin_expect(!call_script_site(ic, fp, g, ins.a, ins.b, catch_target), 0)) {
+            if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
+                EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                    "interpret_thin: catch target out of range");
+            pc = code + bc.block_pc[catch_target];
+        }
+        BC_NEXT();
+    }
+
+    // ── elements: the check, the address and the load in one; pc->a = the length, pc->b = the distance ──
+    #define CHECKED_INDEX() \
+        const int64_t idx = B_I, len = load8(fp + pc->a); \
+        if (__builtin_expect(uint64_t(idx) >= uint64_t(len), 0)) { HERE(); trap_bounds(idx, len, false); }
+    BC_CASE(OP_ELG) {
+        CHECKED_INDEX();
+        A_I(load_any(reinterpret_cast<const uint8_t*>(intptr_t(SUM(ic.ctx.globals_base, ins.c, idx)))));
+        ++pc;
+        BC_NEXT();
+    }
+    #define PART_AT(address) load_part(reinterpret_cast<const uint8_t*>(intptr_t(address)), uint16_t(1u << (ins.flags >> 4)), ins.flags & 7)
+    BC_CASE(OP_ELGW) { CHECKED_INDEX(); A_I(PART_AT(SUM(ic.ctx.globals_base, ins.c, idx))); ++pc; BC_NEXT(); }
+    BC_CASE(OP_ELRW) { CHECKED_INDEX(); A_I(PART_AT(SUM(C_I, pc->b, idx))); ++pc; BC_NEXT(); }
+    #undef PART_AT
+    BC_CASE(OP_ELGA) { CHECKED_INDEX(); A_I(SUM(ic.ctx.globals_base, ins.c, idx)); ++pc; BC_NEXT(); }
+    BC_CASE(OP_ELR) {
+        CHECKED_INDEX();
+        A_I(load_any(reinterpret_cast<const uint8_t*>(intptr_t(SUM(C_I, pc->b, idx)))));
+        ++pc;
+        BC_NEXT();
+    }
+    BC_CASE(OP_ELRA) { CHECKED_INDEX(); A_I(SUM(C_I, 0, idx)); ++pc; BC_NEXT(); }
+    #undef CHECKED_INDEX
+    #undef SUM
+
+    // ── jumps ──
+    BC_CASE(OP_JMP) { pc = code + ins.a; BC_NEXT(); }
+    BC_CASE(OP_BUDGET_JMP) {
+        if (check_budget) {
+            const int64_t rem = ectx->budget_remaining;
+            if (__builtin_expect(rem <= ins.b, 0)) { HERE(); trap_budget(); }
+            ectx->budget_remaining = rem - ins.b;
+        }
+        pc = code + ins.a;
+        BC_NEXT();
+    }
+    BC_CASE(OP_BEQ)  BRANCH(B_I == C_I)
+    BC_CASE(OP_BNE)  BRANCH(B_I != C_I)
+    BC_CASE(OP_BLT)  BRANCH(B_I < C_I)
+    BC_CASE(OP_BLE)  BRANCH(B_I <= C_I)
+    BC_CASE(OP_BLTU) BRANCH(B_U < C_U)
+    BC_CASE(OP_BLEU) BRANCH(B_U <= C_U)
+    #define G_I load_any(g + ins.c)
+    BC_CASE(OP_BEQG) BRANCH(B_I == G_I)
+    BC_CASE(OP_BNEG) BRANCH(B_I != G_I)
+    BC_CASE(OP_BLTG) BRANCH(B_I < G_I)
+    BC_CASE(OP_BLEG) BRANCH(B_I <= G_I)
+    BC_CASE(OP_BGTG) BRANCH(B_I > G_I)
+    BC_CASE(OP_BGEG) BRANCH(B_I >= G_I)
+    // the end of a loop: the step, the budget check, the compare with the limit
+    #define LOOP_END(cond) { \
+        const int64_t v = int64_t(B_U + uint64_t(load8(fp + pc->a))); \
+        store8(fp + ins.b, v); \
+        if (check_budget) { \
+            const int64_t rem = ectx->budget_remaining; \
+            if (__builtin_expect(rem <= pc->b, 0)) { HERE(); trap_budget(); } \
+            ectx->budget_remaining = rem - pc->b; \
+        } \
+        pc = (cond) ? code + ins.a : pc + 1; \
+        BC_NEXT(); }
+    BC_CASE(OP_FORLT)  LOOP_END(v < C_I)
+    BC_CASE(OP_FORLE)  LOOP_END(v <= C_I)
+    BC_CASE(OP_FORLTG) LOOP_END(v < G_I)
+    #undef LOOP_END
+    #undef G_I
+    BC_CASE(OP_BFC)  BRANCH(eval_flt_cmp(B_F, C_F, ins.flags & 7) != ((ins.flags & 8) != 0))
+    BC_CASE(OP_RET_VOID) {
+        result.kind = InterpResult::K::Void;
+        return;
+    }
+    BC_CASE(OP_RET_INT) {
+        result.kind = InterpResult::K::Int;
+        result.i = apply_norm(B_I, ins.flags);
+        return;
+    }
+    BC_CASE(OP_RET_FLT) {
+        result.kind = InterpResult::K::Float;
+        result.f = B_F;
+        return;
+    }
+    BC_CASE(OP_TERM_TRAP) { HERE(); trap_term(thf, thf.blocks[size_t(ins.a)].term); }
+
+#if EMBER_BC_COMPUTED_GOTO
+    BC_CASE(OP_EXT) { HERE(); EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: invalid bytecode opcode"); }
+#else
+        default:
+            HERE();
+            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
+                "interpret_thin: invalid bytecode opcode");
+        }
+    }
+#endif
     #undef ins
+    #undef HERE
     #undef BC_CASE
     #undef BC_NEXT
     #undef BC_COUNT
@@ -3361,6 +3371,24 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     #undef C_U
     #undef BRANCH
     #undef FLOAT_OP
+}
+
+// Where a trap happened: the running instruction's source operation, and with debug_trap_locs the calls that led to it.
+static void place_trap(const InterpRun& run, InterpTrap& t) {
+    using namespace interp_bc;
+    for (const InterpCtx* c = run.top; c; c = c->caller) {
+        if (!c->pc) continue;
+        const BcSrc& s = c->bc->src_map[size_t(c->pc - c->bc->code.data()) - 1];
+        if (s.instr == kSrcTerm) continue;
+        const ThinInstr& orig = c->thf.blocks[s.block].instrs[s.instr];
+        if (t.loc.line == 0) {
+            t.loc = orig.loc;
+            if (t.loc.line != 0) t.fn = &c->thf;
+        } else if (t.fn && c->ctx.debug_trap_locs) {
+            if (t.callers.size() < kMaxTrapCallers) t.callers.emplace_back(orig.loc, &c->thf);
+            else t.callers_truncated = true;
+        }
+    }
 }
 
 } // anon namespace
@@ -3429,25 +3457,33 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
     // before the try so it outlives every InterpCtx (whose destructors touch
     // it) and is released on every exit path.
     LiteralArena own_arena;
-    struct ArenaScope {
+    struct LiteralScope {
         bool owner;
-        explicit ArenaScope(LiteralArena* a) : owner(t_lit_arena == nullptr) {
+        explicit LiteralScope(LiteralArena* a) : owner(t_lit_arena == nullptr) {
             if (owner) { t_lit_arena = a; a->run = t_held_run != 0 ? t_held_run : next_run(); }
         }
-        ~ArenaScope() { if (owner) t_lit_arena = nullptr; }
-    } arena_scope(&own_arena);
+        ~LiteralScope() { if (owner) t_lit_arena = nullptr; }
+    } literal_scope(&own_arena);
+    // What the invocations change and a trap leaves as it is at that moment.
+    InterpRun run{t_lit_arena->run, t_interp_arena, t_lit_arena, nullptr, {}};
+    const InterpArena::Mark saved_mark = run.arena.mark();
+    const uint32_t saved_lit_depth = run.lits->depth;
+    gc::GcFrameRecord* const saved_gc_head = ectx ? ectx->gc_frame_head : nullptr;
     // GA-SAFE-03: extension stores called from this interpretation charge ectx's
     // quota (no ectx: keep whatever the host already declared).
     StoreContextScope store_scope(ectx ? ectx : tls_store_context);
     try {
-        InterpCtx ic(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
-                     struct_ret_dest, t_lit_arena->run, t_interp_arena);
+        InterpCtx& ic = InterpCtx::enter(thf, dispatch, ctx, ectx, cross_module_tables, handle_records,
+                                         struct_ret_dest, run, interp_side_of(thf, ctx.use_gc_env, run.no));
         place_params(ic, args, nargs);
-        out = interpret_thin_impl(ic);
+        interpret_thin_impl(ic);
+        out = ic.result;
+        ic.leave();
         t_interp_trap_loc = Loc{0, 0};
         t_interp_trap_nops = 0;
         return true;
-    } catch (const InterpTrap& t) {
+    } catch (InterpTrap& t) {
+        place_trap(run, t);
         record_interp_trap(ectx, ctx, t);
         t_interp_trap_loc = t.loc;
         t_interp_trap_nops = t.n_ops;
@@ -3460,7 +3496,10 @@ bool run_top_level(const ThinFunction& thf, const InterpDispatch& dispatch,
         record_interp_trap(ectx, ctx, t);
         reason = t.reason;
     }
+    run.arena.rewind(saved_mark);
+    run.lits->depth = saved_lit_depth;
     if (ectx) {
+        ectx->gc_frame_head = saved_gc_head;
         ectx->call_depth = saved_call_depth;
         ectx->catch_depth = saved_catch_depth;
     }
