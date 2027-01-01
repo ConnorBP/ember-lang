@@ -150,13 +150,16 @@ const STEPS_PER_SECOND = 60;
 /**
  * source, limits: the server's own, never the page's. limits: workStep, workEntry and depth as the page uses them; steps, logBytes and workRun a little more than the
  * longest honest run needs. compiled: the game.wasm of this source, if you have made one (it only makes the check faster). mostMs: how long after begin() a run may come in: the longest game and a pause, not a day, because until then a program can look for the best
- * input to the seed. tickets: here in memory; with several servers a table that can take an entry out in one step (a Durable Object, DELETE ... RETURNING).
+ * input to the seed. tickets: here in memory, so a server that is started again knows none of the runs that are being played; with several servers, or to keep them, a table that
+ * can take an entry out in one step (a Durable Object, DELETE ... RETURNING). A ticket is plain data, its params too.
+ * @param {{ engine: any, source: string | Uint8Array, limits: object, compiled?: WebAssembly.Module | null, mostMs?: number, now?: () => number, tickets?: Map<string, any> }} options
  */
 export function runChecker({ engine, source, limits, compiled = null, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
   const refused = (why) => ({ verdict: 'refused', why });
   return {
     /** A new run: the seed comes from here and is good for one answer. params: what the game reads with param(i), this run's own (which enemies, which doors); none for a
-     *  game without. They wait here beside the seed: what the page sends back is never asked for them. Limit how often one player may ask. */
+     *  game without. They wait here beside the seed: what the page sends back is never asked for them. Limit how often one player may ask.
+     *  @param {Iterable<number | bigint>} params */
     begin(params = []) {
       for (const [id, t] of tickets) { if (now() - t.at <= mostMs) break; tickets.delete(id); }              // (a Map keeps the order: the oldest come first)
       const id = crypto.randomUUID(), seed = crypto.getRandomValues(new Uint32Array(1))[0];
@@ -233,7 +236,8 @@ engine.replay({ source, seed: 0, params: numbersOfAnyRoom, limits, log: run.take
 ```
 
 The JavaScript engine translates the code of the compiler when it is used for the first time, and that is nearly all of what the first check in an isolate costs ("Speed", below). The same lines help
-any server when it starts.
+any server when it starts. They do the same at every start, so a mistake in them (the `game.wasm` of another source, too few params) stops the deployment and not a player. Cloudflare gives a Worker
+one second of CPU time to start; these lines took about a tenth of it here, for games of 7 KB.
 
 Two things are different from a server of your own: two requests may meet two isolates with a memory each, so the tickets of `check_run.mjs` belong into a Durable Object or a D1 table there (`DELETE ... RETURNING` takes one out in one step); and a
 replay is work, for a run of one to three minutes 0.4 to 3 seconds of CPU time interpreted and some milliseconds compiled, so the Worker needs a plan and a `limits.cpu_ms` that allow it. The engine starts with 16 MiB and never takes more than 96. (In the repository: `window/tests/workers/worker.mjs`.)

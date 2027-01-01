@@ -7,13 +7,16 @@ const STEPS_PER_SECOND = 60;
 /**
  * source, limits: the server's own, never the page's. limits: workStep, workEntry and depth as the page uses them; steps, logBytes and workRun a little more than the
  * longest honest run needs. compiled: the game.wasm of this source, if you have made one (it only makes the check faster). mostMs: how long after begin() a run may come in: the longest game and a pause, not a day, because until then a program can look for the best
- * input to the seed. tickets: here in memory; with several servers a table that can take an entry out in one step (a Durable Object, DELETE ... RETURNING).
+ * input to the seed. tickets: here in memory, so a server that is started again knows none of the runs that are being played; with several servers, or to keep them, a table that
+ * can take an entry out in one step (a Durable Object, DELETE ... RETURNING). A ticket is plain data, its params too.
+ * @param {{ engine: any, source: string | Uint8Array, limits: object, compiled?: WebAssembly.Module | null, mostMs?: number, now?: () => number, tickets?: Map<string, any> }} options
  */
 export function runChecker({ engine, source, limits, compiled = null, mostMs = 15 * 60000, now = Date.now, tickets = new Map() }) {
   const refused = (why) => ({ verdict: 'refused', why });
   return {
     /** A new run: the seed comes from here and is good for one answer. params: what the game reads with param(i), this run's own (which enemies, which doors); none for a
-     *  game without. They wait here beside the seed: what the page sends back is never asked for them. Limit how often one player may ask. */
+     *  game without. They wait here beside the seed: what the page sends back is never asked for them. Limit how often one player may ask.
+     *  @param {Iterable<number | bigint>} params */
     begin(params = []) {
       for (const [id, t] of tickets) { if (now() - t.at <= mostMs) break; tickets.delete(id); }              // (a Map keeps the order: the oldest come first)
       const id = crypto.randomUUID(), seed = crypto.getRandomValues(new Uint32Array(1))[0];
