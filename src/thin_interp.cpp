@@ -3042,6 +3042,8 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
     using namespace interp_bc;
     const BcInstr* const code = bc.code.data();
     const BcInstr* pc = code;   // behind the running instruction until it is done: a trap belongs to pc - 1
+    #define ins (pc[-1])        // (read field by field where a handler wants it: the jump to the next handler stays so short that the compiler
+                                // puts a copy of it behind every handler, which is what lets the processor foresee it)
     uint8_t* const fp = reinterpret_cast<uint8_t*>(ic.vraw);
     uint8_t* const g = reinterpret_cast<uint8_t*>(intptr_t(ic.ctx.globals_base));
 
@@ -3060,7 +3062,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
 #undef EMBER_BC_LABEL
     };
     #define BC_CASE(name) L_##name:
-    #define BC_NEXT() do { ins = *pc++; BC_COUNT(); goto *dispatch_tbl[ins.op]; } while (0)
+    #define BC_NEXT() do { ++pc; BC_COUNT(); goto *dispatch_tbl[ins.op]; } while (0)
 #else
     #define BC_CASE(name) case name:
     #define BC_NEXT() break
@@ -3083,12 +3085,11 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         A_F(r); BC_NEXT(); }
 
     try {
-        BcInstr ins;
 #if EMBER_BC_COMPUTED_GOTO
         BC_NEXT();
 #else
         for (;;) {
-            ins = *pc++;
+            ++pc;
             BC_COUNT();
             switch (ins.op) {
 #endif
@@ -3346,6 +3347,7 @@ static InterpResult interpret_thin_impl(InterpCtx& ic) {
         }
         throw;
     }
+    #undef ins
     #undef BC_CASE
     #undef BC_NEXT
     #undef BC_COUNT
