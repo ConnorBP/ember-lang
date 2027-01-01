@@ -4,6 +4,8 @@
 // byte inside a record; the count sees it, and sees nothing at the good file.
 // Prints "record_file_test: PASS" on success. (A reader that does not end is ended by the time limit of the test program.)
 #include "market_client.hpp"
+#include "pocket_settings.hpp"
+#include "save_format.hpp"
 #include "console_catalog.hpp"
 #include "ember_console.hpp"
 
@@ -132,6 +134,31 @@ int main() {
     for (int k = 0; k < 100000; ++k) deep += '[';
     check(start_with(deep, &official, &code), "a hundred thousand open brackets end the reading, not the program");
     check(start_with("{\"offi\": {\"version_code\": 4294967416, \"official\": true}}", &official, &code) && code == 1, "a version code beyond every version code is none");
+
+    // the file beside a file (side_file.hpp): a link that lies there under its name is taken away, never written through, by all three that write this way
+    {
+        const std::string other = g_dir + "/other.txt";
+        auto text_of = [](const std::string& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
+        const uint8_t now[] = {'n', 'o', 'w'};
+        struct Way { const char* name; const char* side; std::function<bool(const std::string&)> write; };
+        const Way ways[] = {{"a save", ".tmp", [&](const std::string& p) { return ember::linux_save::atomic_write_file(p, now, 3); }},
+                            {"a record file", ".tmp", [&](const std::string& p) { return atomic_write_bytes(p, now, 3); }},
+                            {"the settings", ".new", [&](const std::string& p) { return ember::pocket::write_settings_text(p, "now"); }}};
+        for (const Way& w : ways) {
+            put("other.txt", "not ours"); put("dest", "before");
+            const std::string dest = g_dir + "/dest", side = dest + w.side;
+            check(::symlink(other.c_str(), side.c_str()) == 0, "a link is laid");
+            check(w.write(dest) && text_of(dest) == "now" && text_of(other) == "not ours", std::string(w.name) + ": written, and what the link named is as it was");
+            put(std::string("dest") + w.side, "left over from a write that was cut off");
+            check(w.write(dest) && text_of(dest) == "now" && !fs::exists(side), std::string(w.name) + ": a side file left over from before is in nobody's way");
+        }
+        put("other.txt", "not ours");
+        check(::symlink(other.c_str(), (g_dir + "/dest.tmp").c_str()) == 0, "a link is laid");
+        put("dest.tmp", "now");
+        check(text_of(other) == "now", "control: a plain write to that name goes through the link");
+        std::error_code e2;
+        for (const char* f : {"other.txt", "dest", "dest.tmp"}) fs::remove(g_dir + "/" + f, e2);
+    }
 
     ec_set_scripts_dir(nullptr);
     std::error_code ec;

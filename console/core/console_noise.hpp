@@ -18,13 +18,17 @@ inline uint32_t hh3(int32_t x, int32_t y, int32_t z) {
     h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
     return h ^ (h >> 13);
 }
-inline int32_t fl(float x) {   // floor as a whole number; far past 2^30 it stops (a graphics chip would not know)
+inline int32_t fl(float x) {   // floor as a whole number; far past 2^30 it stops (a graphics chip would not know); 0 for what is not a number
     const float f = std::floor(x);
+    if (f != f) return 0;
     return int32_t(f < -1073741824.0f ? -1073741824.0f : (f > 1073741824.0f ? 1073741824.0f : f));
 }
 inline int32_t sm(int32_t w) { return ((w * w >> 12) * (12288 - 2 * w)) >> 12; }   // 3t^2 - 2t^3 in 1/4096
 inline int32_t lp(int32_t a, int32_t b, int32_t w) { return a + (((b - a) * w) >> 12); }
-inline int32_t fx12(float v) { return int32_t((v - std::floor(v)) * 4096.0f); }       // the part past the whole number, 0 to 4096
+inline int32_t fx12(float v) {   // the part past the whole number, 0 to 4096; an endless number has none (the same value on every machine)
+    const float r = v - std::floor(v);
+    return r >= 0.0f && r <= 1.0f ? int32_t(r * 4096.0f) : 0;
+}
 
 // value noise, 0 to 1
 inline float noise2(float x, float y) {

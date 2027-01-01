@@ -1339,8 +1339,17 @@ void shade_forget_last() {
     invalidate();
 }
 
+// What the staged words of the walks remember (direction, place, hit, light): a game that starts finds them as after the console was switched on, never as the game before left them.
+void words_clear() {
+    for (float* p : {g_vdir, g_vfrom, g_cfrom, g_cdir, g_vl, g_sun_n}) p[0] = p[1] = p[2] = 0.0f;
+    g_vdir[2] = g_cdir[1] = g_sun_n[1] = 1.0f;
+    g_vuv[0] = g_vuv[1] = g_vfar = g_vt0 = 0.0f;
+    g_vgroups = 48;
+    g_vhit = vox::WalkHit();
+}
 void shade_clear() {
     if (!g_ready) return;
+    words_clear();
     g_state_host = g_host_draws;
     for (GridBuf& gb : g_grids) std::fill(gb.cur.begin(), gb.cur.end(), 0u);
     g_fills.clear();

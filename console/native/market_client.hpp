@@ -8,6 +8,7 @@
 #include "console_market.hpp"
 #include "ember_console.hpp"
 #include "json_small.hpp"
+#include "side_file.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -687,7 +688,7 @@ inline bool atomic_write_bytes(const fs::path& dest, const uint8_t* data, size_t
     if (ec) return false;
     fs::path tmp = dest;
     tmp += ".tmp";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const int fd = ember::linux_save::open_side_file(tmp.c_str());
     if (fd < 0) return false;
     bool ok = true;
     size_t off = 0;
