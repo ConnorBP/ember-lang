@@ -1852,12 +1852,21 @@ void cairnlight_views_test(ShaderGl& sg) {
         std::printf("CAIRNLIGHT_VIEW %-12s the far lamps change %d px on the processor, %d on the chip\n", sc.name, a, b);
         ok(a > 100 && b > 100, std::string("cairnlight view ") + sc.name + ": the lamps of the far map are seen (" + std::to_string(a) + " and " + std::to_string(b) + " px)");
       }
-      if (sc.river && vi == 2) {   // the control: the same view with nothing living on the water is another picture
-        ClScene off = sc; off.river = 3;
-        const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), chip0 = one(off, vi, 1, err);
-        const int a = cpu0.size() == 23040 ? compare_pics(cpu0, cpu).total : 0, b = chip0.size() == 23040 ? compare_pics(chip0, chip).total : 0;
-        std::printf("CAIRNLIGHT_VIEW %-12s drift, rings, sleet and wake change %d px on the processor, %d on the chip\n", sc.name, a, b);
-        ok(a > 100 && b > 100, std::string("cairnlight view ") + sc.name + ": the life on the water is seen (a control: the comparison above can fail; " + std::to_string(a) + " and " + std::to_string(b) + " px)");
+      if (sc.river) {   // rings and waves are light more than colour: both are compared. The control: the same view with nothing living on the water is another picture
+        const std::vector<uint8_t> l0 = light[0], l1 = light[1];
+        auto other = [](const std::vector<uint8_t>& c0, const std::vector<uint8_t>& m0, const std::vector<uint8_t>& c1, const std::vector<uint8_t>& m1) {
+          if (c0.size() != 23040 || c1.size() != 23040 || m0.size() != 23040 || m1.size() != 23040) return 23040;
+          int n = 0; for (size_t i = 0; i < 23040; ++i) n += c0[i] != c1[i] || m0[i] != m1[i]; return n; };
+        const int same = other(cpu, l0, chip, l1);
+        std::printf("CAIRNLIGHT_VIEW %-12s view %3d: %d px differ in colour or light\n", sc.name, views[vi], same);
+        ok(same * 1000 <= 23040 * 5, std::string("cairnlight view ") + sc.name + " " + std::to_string(views[vi]) + ": the water's light is the processor's, too (" + std::to_string(same) + " px)");
+        if (vi == 2) {
+          ClScene off = sc; off.river = 3;
+          const std::vector<uint8_t> cpu0 = one(off, vi, 0, err), m0 = light[0], chip0 = one(off, vi, 1, err);
+          const int a = cpu0.size() == 23040 ? other(cpu0, m0, cpu, l0) : 0, b = chip0.size() == 23040 ? other(chip0, light[1], chip, l1) : 0;
+          std::printf("CAIRNLIGHT_VIEW %-12s drift, rings, sleet and wake change %d px on the processor, %d on the chip\n", sc.name, a, b);
+          ok(a > 1000 && b > 1000, std::string("cairnlight view ") + sc.name + ": the life on the water is seen (a control: the comparison above can fail; " + std::to_string(a) + " and " + std::to_string(b) + " px)");
+        }
       }
       if (sc.fshade && vi == 2) {   // the control: the same view with the far land always in the sun is another picture
         ClScene off = sc; off.flat_far = true;
