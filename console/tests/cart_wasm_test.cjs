@@ -57,6 +57,8 @@ function carts() {
   // names the console later made natives (stick, palette, ...): a cart's own function of that name must win, in the global scope and in a
   // namespace (NativeSig::weak), and the native stays reachable next to it; the number on the screen says which function ran
   out.push({ name: 'fixture_palette_clash', kind: 'fixture', src: fs.readFileSync(path.join(root, 'console/tests/fixtures/palette_clash.ember')) });
+  // a text of the source inside a structure, an enum's value or a list, written into by a function: every tick sees the text as in the source (the interpreter gives a fresh copy)
+  out.push({ name: 'fixture_text_literals_kept', kind: 'fixture', src: fs.readFileSync(path.join(root, 'console/tests/fixtures/text_literals_kept.ember')) });
   out.push({ name: 'fixture_ns_next_to_native', kind: 'fixture', src: Buffer.from(
     'namespace Foo {\n fn stick(a: i64, b: i64) -> i64 { return 77; }\n fn palette(a: i64) -> i64 { return 5; }\n}\nglobal g: i64 = 0;\n' +
     '@on_tick fn tick() { g = Foo::stick(0, 0) * 1000 + Foo::palette(1) + stick(0, 0) + palette("default"); cls(0); color(7); cursor(4, 4); num(g); palette_set(3, 0x112233 + (frame() & 255)); pset(g & 127, 30, 5); }\n') });
