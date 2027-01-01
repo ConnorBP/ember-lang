@@ -2119,5 +2119,17 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] The test was blind: it played at QUIET only, where the world stops behind an open crate, and it never let a write fail. It plays at NORMAL and HARSH now, leaves crates open for minutes, falls with one open, lets writes of the land and of the block fail, once and for a while, and lets the battery die at every moment at which something has reached the store.
 - [ ] 64 things on 16 x 16 blocks of ground is the console's limit, all kinds together. A store three crates high and as wide as a piece reaches it (the game says so, and a few steps on it goes). If it is met in play: 128 a piece is a new format of the region file (`kThingsPiece`, `console_vox_region.cpp`), and a lamp could do without a thing.
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
-- [ ] After the belts of wave 5: the bundler leaves the indentation out (about 65,000 bytes), and the editor indents again when it shows the files.
+- [x] The bundler leaves the indentation out (64,795 bytes), and the editor shows the files with it: "Slim bundles", below.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## Slim bundles: a game is delivered without the spaces its lines begin with (2027-01-01, `feat/bundle-slim`)
+How it works, and whose text is slim: `web/console/README.md`, "Slim bundles"; the code: `web/console/cart_bundle.js` (`slim`, `unslim`), for the handheld `console/native/cart_lines.hpp`.
+- [x] The bundles of the 29 games of several files lose 10 per cent: 5,180,547 bytes are 4,664,539; Cairnlight 923,616 are 858,821 (the console takes 1,048,576). Packed for the way (gzip) it is 3 per cent: 1,279,810 to 1,240,238 for the games.
+- [x] The editor, Copy whole cart, both downloads, a link, a remix, an example, the import and a game of the Market show the files byte for byte as their authors wrote them. A rule indents by brackets; it is right for all but 167 of 134,000 lines, and the last line of the text holds the others (398 bytes for all games together).
+- [x] The same program: the lowered code with every place moved back, the machine code for both processors, 120 ticks (`slim_program_test`, native); start, pictures, sounds and units in the page's module (`slim_bundle_test`).
+- [x] Messages name the file, the line and the column of the file: on the page, in the agent's kit, and now on the handheld too ("LINE 12 OF WORLD.EMBER"; it had named the line of the joined text).
+- [x] A cart of a visitor's own is stored, sent, copied and published as he wrote it. Only one that would be over the limit is sent without its indentation, and then it runs, where it was refused before.
+- [x] Signatures: nothing that is published was touched; a slim release is signed over the delivered bytes, kept as those bytes and exported to the handheld as those bytes.
+- [x] Found on the way: a game of more than 32 files (Cairnlight, Ember Brawl, Romi's Castle) could be downloaded but not imported again: 128 now. The line scanner of the imports took the quote in `'"'` for the start of a string (`cart_bundle.js` and `src/import.cpp`). An example and a remix of a game of several files opened as one long text: now as its files.
+- [ ] A test or a tool that looks for several lines of a game reads them through `console/tests/cart_text.cjs` (`readCart`); the file in `console/carts` has no indentation.
+- [ ] Left in Cairnlight's text if it gets tight again: 4,500 empty lines (they keep the line numbers) and the marks between the files.
