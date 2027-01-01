@@ -242,7 +242,8 @@ async function mkNode(cfg) {
   async function stop() { await new Promise((r) => srv.close(r)); srv = null; }
   function httpReq(method, p, body, headers) {
     return new Promise((resolve, reject) => {
-      const req = http.request({ hostname: '127.0.0.1', port, method, path: p, headers: headers || {} }, (res) => {
+      // a connection for each request: one that is kept is closed by the server after five idle seconds, also in the moment of its next use
+      const req = http.request({ hostname: '127.0.0.1', port, method, path: p, headers: headers || {}, agent: false }, (res) => {
         const chunks = [];
         res.on('data', (d) => chunks.push(d));
         res.on('end', () => {
