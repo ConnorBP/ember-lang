@@ -709,7 +709,8 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     const int64_t fo = in.meta.frame_off;
     switch (in.op) {
     case ThinOp::ConstInt:
-        define(s, b, i, in, Val::constant(in.imm.i));
+        // one that does not fit its type is cut only on its way into the frame: which of the two a reader gets is open
+        define(s, b, i, in, cut_number(in.imm.i, cut_of(t)) == in.imm.i ? Val::constant(in.imm.i) : Val{});
         return true;
     case ThinOp::ConstBool:
         define(s, b, i, in, Val::constant(in.imm.i ? 1 : 0));
@@ -1321,6 +1322,7 @@ bool Fn::run(std::string* err) {
             if (regs_n_ > kMaxRegs) return refuse("vreg index exceeds verifier limit");
         }
         regs_n_ = std::max({regs_n_, blk.term.cond + 2, blk.term.ret + 2});
+        if (blk.term.kind == TermKind::None) return refuse("a block without an end");
     }
     if (regs_n_ > kMaxRegs) return refuse("vreg index exceeds verifier limit");
     prepare();

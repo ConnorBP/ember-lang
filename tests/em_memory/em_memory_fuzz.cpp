@@ -345,7 +345,10 @@ bool Machine::step(Frame& fr, const ThinInstr& in) {
     auto f2 = [&] { return in.src1 + 1 < fr.regs.size() ? get2(fr, in.src1) : 0; };
     const bool flt = t && t->is_float() && !pair(t);
     switch (in.op) {
-    case ThinOp::ConstInt: set(fr, in, uint64_t(in.imm.i)); return true;
+    case ThinOp::ConstInt:
+        set(fr, in, uint64_t(in.imm.i));
+        if (in.dst && in.meta.frame_off == 0) fr.regs[in.dst] = uint64_t(in.imm.i);      // cut to its type only on its way into the frame
+        return true;
     case ThinOp::ConstBool: set(fr, in, in.imm.i ? 1 : 0); return true;
     case ThinOp::ConstStringRef: {
         auto it = rodata_.find(fr.f);
