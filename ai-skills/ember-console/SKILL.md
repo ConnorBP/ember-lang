@@ -306,7 +306,7 @@ vox_mark(cell, crack, c)
 vox_draw() -> i64
 vox_pick(reach) -> i64              // companion: vox_face(), vox_view(), at(x,y,z)
 vox_spr(id, w, h, flags) -> i64     // id 0..63 sprite, 64..223 texture (id-64)
-vox_icon(id, x, y, flags)
+vox_icon(id, x, y, flags)           // id 1..127 a block; 128..255 a picture alone (vox_block gives it one; no cell takes the number)
 vox_model(m, lo, hi, tex)           // adds a box to model m (0..7, 16 boxes each), corners in 1/16 block, x | y << 8 | z << 16, + 128 each
 vox_body(m, turn, light) -> i64     // draws model m where vox_at says; turn = yaw + (pitch << 16) + (roll << 32); returns its pixels
 
