@@ -125,6 +125,33 @@ function upsertLeaderboardEntry(existingEntries, submission) {
   return { entries, bestScore: improved ? submission.score : prev.score, rank: found ? found.rank : 0, improved };
 }
 
+// ---- The head of a cart's text ----
+// `// @cart.<key>: <value>` in the first 32 lines; of each line the first 200 characters are looked at, so the work does not grow with the line.
+const HEAD_LINES = 32;
+const HEAD_LINE_CHARS = 200;
+function headOf(source) {
+  const out = [];
+  if (typeof source !== 'string') return out;
+  for (const line of source.split(/\r?\n/, HEAD_LINES)) {
+    const m = /^\s*\/\/\s*@cart\.([a-z_]+)\s*:(.*)$/.exec(line.slice(0, HEAD_LINE_CHARS));
+    if (m && m[2].trim()) out.push([m[1], m[2].trim()]);
+  }
+  return out;
+}
+// 'pocket' or 'plus' when the text says which console it is for, else ''
+function shellOf(source) {
+  for (const [key, value] of headOf(source)) {
+    const v = value.toLowerCase();
+    if (key === 'shell' && (v === 'pocket' || v === 'plus')) return v;
+  }
+  return '';
+}
+function resolveShell(wanted, source) {
+  if (wanted === undefined || wanted === null || wanted === '') return { ok: true, shell: shellOf(source) || 'pocket' };
+  if (wanted === 'pocket' || wanted === 'plus') return { ok: true, shell: wanted };
+  return { ok: false, status: 400, error: 'shell must be "pocket" or "plus"' };
+}
+
 // ---- Names ----
 // A name of a game of the site (boards.json, "names"), also when it is written with other dashes: kept for the site.
 const KEPT_NAMES = new Set(BOARD_TABLE.names.map((n) => n.replace(/[-_]/g, '')));
@@ -227,5 +254,5 @@ module.exports = {
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
-  MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
+  headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
 };

@@ -10,7 +10,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const M = require('./crypto.cjs');
-const { loadCatalogFromDir, buildEnvelope, resolveCartShell } = require('./build_index.cjs');
+const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
 const { createAuthAdmin } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
 const R = require('./rules.cjs');
@@ -465,7 +465,7 @@ function createMarketServer(opts) {
     if (!check.ok) {
       return sendJson(req, res, check.status || 400, { ok: false, error: check.error });
     }
-    const shellCheck = resolveCartShell(payload.shell, payload.source);
+    const shellCheck = R.resolveShell(payload.shell, payload.source);
     if (!shellCheck.ok) {
       return sendJson(req, res, shellCheck.status || 400, { ok: false, error: shellCheck.error });
     }

@@ -32,6 +32,7 @@ const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
 const AR = require(path.join(ROOT, 'tools', 'market', 'ai_reviewer.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const { createAuthAdmin } = require(path.join(ROOT, 'tools', 'market', 'auth_admin.cjs'));
+const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
 
 let checks = 0;
 let failures = 0;
@@ -840,6 +841,19 @@ async function scWordsSigned(S) {
   check((await S.call('POST', '/api/v1/carts', { body: a, cookie: adm.cookie, csrf: adm.csrf })).status === 201, t + 'an administrator publishing with the first signature is accepted');
 }
 
+// The head of a cart's text, read by every tool in the same way (rules.cjs): 32 lines, 200 characters of each.
+function scHead() {
+  const RU = require(path.join(ROOT, 'tools', 'market', 'rules.cjs'));
+  const far = (n) => '// @cart.shell:' + ' '.repeat(n) + 'plus\n' + SRC;
+  for (const [what, f] of [['rules.cjs', RU.shellOf], ['the page', (s) => CartMarket.parseShellHeader(s)]]) {
+    check(f(far(1)) === 'plus' && f(far(150)) === 'plus', 'head: ' + what + ' reads the shell in a line of its usual length');
+    check(f(far(300)) === '' && f('// @cart.shell:x' + ' '.repeat(100000) + 'y\n') === '', 'head: ' + what + ' looks at the first 200 characters of a line and no more');
+  }
+  check(RU.shellOf('\n'.repeat(31) + '// @cart.shell: plus') === 'plus' && RU.shellOf('\n'.repeat(32) + '// @cart.shell: plus') === '', 'head: and at 32 lines');
+  const h = MC.parseCartHeaders('// @cart.title: A Title  \n  //@cart.version_code: 12\r\n// @cart.summary: ' + 's'.repeat(140) + '\n// @cart.other: x\n');
+  check(h.title === 'A Title' && h.version_code === 12 && h.summary.length === 140 && !('other' in h), 'head: the longest summary fits');
+}
+
 // The signing tool's --words option produces what both servers accept, and the tool's check sees a changed word.
 async function scSignerWords() {
   const { spawnSync } = require('child_process');
@@ -849,9 +863,11 @@ async function scSignerWords() {
   try {
     const cart = put('cart.ember', SRC);
     const metaFile = put('meta.json', JSON.stringify({ slug: 'signed_words', title: 'Signed Words', author: 'Ember Team', tag: 'ARCADE', summary: 'S', changelog: 'C', version: '1.0.0', version_code: 5 }));
-    const seed = '0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a';
+    const seed = '@' + put('seed', '0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a\n');   // a test seed, in a file
     const tool = path.join(ROOT, 'tools', 'market', 'sign_cart.cjs');
     const run = (args) => spawnSync(process.execPath, [tool].concat(args), { encoding: 'utf8' });
+    const plain = run(['--sign', '--meta', metaFile, '--cart', cart, '--seed', OFFICIAL_KP.seedHex]);
+    check(plain.status === 1 && /@/.test(plain.stderr) && !plain.stderr.includes(OFFICIAL_KP.seedHex) && !/signature/.test(fs.readFileSync(metaFile, 'utf8')), 'signer: the seed comes from a file, never from the command line, and is not repeated');
     const r1 = run(['--sign', '--words', '--meta', metaFile, '--cart', cart, '--seed', seed]);
     check(r1.status === 0, 'signer: --words signs (' + (r1.stderr || '').slice(0, 80) + ')');
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
@@ -1107,6 +1123,7 @@ async function main() {
     ['reserved names and files', () => mkBoth({ queue: false }, scReservedAndFiles)],
     ['official release takes a removed name', () => mkBoth({ queue: false, officialPubkey: OFFICIAL_KP.pubkeyHex }, scOfficialName)],
     ['official words are signed', () => mkBoth({ queue: false, officialPubkey: OFFICIAL_KP.pubkeyHex }, scWordsSigned)],
+    ['the head of a cart', async () => scHead()],
     ['the signer signs the words', () => scSignerWords()],
     ['Pages state', scPagesState],
     ['Pages old records', scPagesLegacy],

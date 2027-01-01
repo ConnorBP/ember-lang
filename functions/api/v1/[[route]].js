@@ -839,28 +839,6 @@ function isValidTag(tag) {
   return typeof tag === 'string' && /^[A-Z0-9_-]{1,10}$/.test(tag);
 }
 
-function parseCartShellHeader(sourceText) {
-  if (typeof sourceText !== 'string') return '';
-  const lines = sourceText.split(/\r?\n/, 32);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
-    if (!m) continue;
-    const val = m[1].trim().toLowerCase();
-    if (val === 'pocket' || val === 'plus') return val;
-  }
-  return '';
-}
-
-function resolveCartShell(rawShell, sourceText) {
-  if (rawShell !== undefined && rawShell !== null && rawShell !== '') {
-    if (rawShell === 'pocket' || rawShell === 'plus') {
-      return { ok: true, shell: rawShell };
-    }
-    return { ok: false, status: 400, error: 'shell must be "pocket" or "plus"' };
-  }
-  return { ok: true, shell: parseCartShellHeader(sourceText) || 'pocket' };
-}
-
 function sanitizeHandle(raw, fallback) {
   const s = String(raw || '')
     .trim()
@@ -2014,7 +1992,7 @@ async function handlePostCart(request, env) {
   if (!isValidSemver(version)) return jsonResp(400, { ok: false, error: 'invalid version' }, request, env);
   if (!isPositiveInt(versionCode)) return jsonResp(400, { ok: false, error: 'invalid version_code' }, request, env);
   if (!isPositiveInt(minRuntime)) return jsonResp(400, { ok: false, error: 'invalid min_runtime_version' }, request, env);
-  const shellCheck = resolveCartShell(payload.shell, payload.source);
+  const shellCheck = R.resolveShell(payload.shell, payload.source);
   if (!shellCheck.ok) return jsonResp(400, { ok: false, error: shellCheck.error }, request, env);
   const shell = shellCheck.shell;
 
