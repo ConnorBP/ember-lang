@@ -129,8 +129,9 @@ Seen run(const Dir& d, bool knows, int ticks, bool build, bool own_save = false)
   auto tick = [&] { ec_tick(0); host.poll(); };
   int64_t seq = 0;
   int t = 0;
-  // the view must be ready before the block goes in (or the change has no region yet)
-  if (build) for (; t < 4000 && ec_vox_info(9) < 100; ++t) tick();   // (a run that only looks at the first ticks must not spend them)
+  // the view must be ready before the block goes in (or the change has no region yet). The store's thread is waited for: on a busy machine thousands of ticks pass before it runs at all
+  if (build) for (; t < 4000 && ec_vox_info(9) < 100; ++t) { tick(); host.regions.wait_idle(8000); }   // (a run that only looks at the first ticks must not spend them)
+  if (build) ok(ec_vox_info(9) >= 100, "the land round the player is made before the block is placed");
   if (build) { place_block(seq); tick(); ++t; tick(); ++t; }
   if (own_save) { S()[12] = 2; S()[11] = int32_t(++seq); tick(); ++t; }
   // the count of ticks is the game's (ec_stat(0)): play until it has run for `ticks`
@@ -160,7 +161,7 @@ Again start_again(const Dir& d) {
   target.script_path = (fs::path(d.path) / "world.ember").string();
   host.bind(target, true);
   cam(kBx, kBz);
-  for (int t = 0; t < 4000 && ec_vox_info(9) < 100; ++t) { ec_tick(0); host.poll(); }
+  for (int t = 0; t < 4000 && ec_vox_info(9) < 100; ++t) { ec_tick(0); host.poll(); host.regions.wait_idle(8000); }
   for (int t = 0; t < 30; ++t) { ec_tick(0); host.poll(); }
   a.block = vox::get(kBx, kBy, kBz) == 7;
   a.blob = S()[33];

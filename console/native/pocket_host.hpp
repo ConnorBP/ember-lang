@@ -184,7 +184,7 @@ bool find_embedded_cart(const std::string& name, CartSource& out);
 // The hot swap of --watch: read the game's file again and load it into the running core with the core's state-keeping swap (ec_load flags 0, as
 // console_run --swap does). Returns the core's answer: 0 or 1 swapped, -1 the new source does not compile (the old program runs on, untouched),
 // -2 it loaded and its @on_reload or @entry trapped, -3 the file could not be read. `diag` is the core's report. On 0..2 `cart.src` is the new text.
-int hot_swap_cart(CartSource& cart, std::string& diag, bool cold = false);
+int hot_swap_cart(CartSource& cart, std::string& diag, const std::string& saves_dir, bool cold = false);
 bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, bool quiet,
                              bool& watchdog_armed, ember::linux_market::MarketHost* market);
 bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet,

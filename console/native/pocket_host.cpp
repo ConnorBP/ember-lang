@@ -272,7 +272,11 @@ bool load_cart_saves(const std::string& saves_dir, const CartSource& cart) {
     int32_t* slots = ec_saves();
     const int nslots = ec_save_count();
     if (!slots || nslots <= 0) return false;
-    const bool ok = ember::linux_save::load_save_slots(make_save_target(cart, saves_dir), slots, nslots);
+    bool from_other = false;
+    const ember::linux_save::SaveTarget target = make_save_target(cart, saves_dir);
+    const bool ok = ember::linux_save::load_save_slots(target, slots, nslots, &from_other);
+    if (!target.prefer_sibling) std::fprintf(stderr, "saves: the folder of %s cannot be written; it saves in %s\n", cart.id.c_str(), saves_dir.c_str());
+    if (from_other) std::fprintf(stderr, "saves: the newer save of %s lies %s; it goes on from there\n", cart.id.c_str(), target.prefer_sibling ? "in the saves folder" : "beside the game");
     (void)ec_saves_dirty();  // clear dirty flag after loading from disk
     save_throttle().pending = false;
     return ok;
@@ -534,6 +538,16 @@ void sync_cart_market_link(CartSource& cart, const ember::linux_market::MarketHo
     }
 }
 
+// After ec_load (rc its result): a cold start (0) has cleared the console's big-save slots and stands before the game's @entry. The stored saves go in, then it runs, so blob_load
+// works there as it does in a tick. Any other rc comes back as it is.
+static int hand_over_and_begin(const CartSource& cart, const std::string& saves_dir, int rc) {
+    if (rc != 0) return rc;
+    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir), cart.src.find("blob_save") != std::string::npos);
+    rc = ec_begin();
+    if (rc != 0) ember::linux_save::blob_host().unbind();   // its @entry stopped: nothing it saved on the way is stored
+    return rc;
+}
+
 bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, bool quiet,
                          ember::linux_market::MarketHost* market = nullptr) {
     if (cart.src.size() > size_t(ember::console::kMaxSourceBytes)) {
@@ -578,6 +592,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     if (choice.jit) ec_set_codegen_spec(choice.level_spec.c_str());   // checked when pocket_main resolved it; "0" for a cart a crash moved to level 0
     if (choice.jit && policy.guard) policy.guard->arm(jit_key(cart.id, cart.src), jit_level_of_spec(choice.level_spec));
     int rc;
+    ec_hold_start(1);   // the game's @entry waits until its stored saves are handed over (hand_over_and_begin)
     { EMBER_LT(EcLoad); rc = ec_load(len, 1); }  // FORCE_COLD
     lt_report("ec_load");
     // rc == -1 (compile error): ec_stat(16) still describes the OLD module, so it must not be consulted; a fallback to the
@@ -588,6 +603,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         else std::fprintf(stderr, "backend: interpreter (%s)\n",
                           !choice.reason.empty() ? choice.reason.c_str() : ec_backend_reason());
     }
+    rc = hand_over_and_begin(cart, saves_dir, rc);
     if (rc != 0) {
         std::fprintf(stderr, "error: failed to load cart '%s' (rc=%d):\n%.*s\n",
                      cart.id.c_str(), rc, ec_diag_len(), ec_diag_ptr());
@@ -598,7 +614,6 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         ember::linux_save::blob_host().unbind();
         return false;
     }
-    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir), cart.src.find("blob_save") != std::string::npos);   // after ec_load: loading a cart clears the console's big-save slots
     if (!quiet) {
         std::printf("BOOT %s (%d bytes, catalog=%d)\n",
                     cart.id.c_str(), len, ec_catalog_count());
@@ -606,7 +621,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
     return true;
 }
 
-int hot_swap_cart(CartSource& cart, std::string& diag, bool cold) {
+int hot_swap_cart(CartSource& cart, std::string& diag, const std::string& saves_dir, bool cold) {
     diag.clear();
     std::string data;
     if (cart.script_path.empty() || !read_file_bytes(fs::path(cart.script_path), data, size_t(ember::console::kMaxSourceBytes))) {
@@ -616,7 +631,9 @@ int hot_swap_cart(CartSource& cart, std::string& diag, bool cold) {
     char* buf = ec_src_buffer(int(data.size()));
     if (!buf) { diag = "load\t0\t0\tsource too large\n"; return -1; }
     if (!data.empty()) std::memcpy(buf, data.data(), data.size());
-    const int rc = ec_load(int(data.size()), cold ? 1 : 0);   // not cold: the globals that kept their names and types keep their values
+    ec_hold_start(1);
+    int rc = ec_load(int(data.size()), cold ? 1 : 0);   // not cold: the globals that kept their names and types keep their values
+    if (rc == 0) { cart.src = data; rc = hand_over_and_begin(cart, saves_dir, rc); }   // it started afresh (asked for, or its @entry had stopped before): its slots are empty until the saves are handed over
     { const char* dp = ec_diag_ptr(); diag.assign(dp ? dp : "", dp ? size_t(std::max(0, ec_diag_len())) : 0); }
     if (rc != -1) { cart.src = std::move(data); ++cart.src_gen; }
     return rc;
@@ -628,8 +645,8 @@ bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, boo
     if (market) sync_cart_market_link(cart, *market);
     if (cart.is_bootloader && cart.from_disk_override && !cart.override_dir.empty()) {
         const fs::path wd = bootloader_watchdog_path(cart.override_dir);
-        std::ofstream wf(wd, std::ios::binary | std::ios::trunc);
-        if (wf) wf << "booting\n";
+        static const char kBooting[] = "booting\n";
+        ember::linux_save::atomic_write_file(wd, reinterpret_cast<const uint8_t*>(kBooting), sizeof kBooting - 1);
         watchdog_armed = true;
         if (load_cart_into_core(cart, saves_dir, quiet, market)) {
             return true;

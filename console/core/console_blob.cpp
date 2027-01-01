@@ -26,6 +26,7 @@ uint64_t (*g_moment_ask)() = nullptr;
 uint64_t (*g_moment_done)() = nullptr;
 bool g_used = false, g_got = false, g_leaving = false;
 unsigned g_kept = 0;   // the slots whose save was kept from a blob_save at leaving (take_kept)
+bool g_empty_said = false;
 int64_t g_caps = 0;
 
 bool safe_now(uint64_t need) { return need == 0 || !g_moment_done || g_moment_done() >= need; }
@@ -39,7 +40,7 @@ void reset() {
     for (Slot& s : g_s) {
         s.len = 0; s.state = 0; s.stored_counter = 0; s.last_counter = 0; s.unread = false; forget(s);
     }
-    g_used = g_got = false;
+    g_used = g_got = g_empty_said = false;
     g_kept = 0;
     g_leaving = false;
 }
@@ -150,6 +151,7 @@ bool asks() {
     for (const Slot& s : g_s) if (s.state == 2) return false;
     return true;
 }
+bool first_empty() { const bool first = !g_empty_said; g_empty_said = true; return first; }
 int take_kept() {
     for (int s = 0; s < kSlots; ++s) if (g_kept & (1u << s)) { g_kept &= ~(1u << s); return s; }
     return -1;

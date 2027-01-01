@@ -38,6 +38,7 @@ void taken(int slot);                                    // the host has the byt
 void done(int slot, int counter, bool ok);
 bool used();                                             // the cart has called blob_save in this run
 bool asks();                                             // the cart may be asked to save when it is closed: it has saved in this run, or blob_load has given it bytes, or no slot holds a stored save
+bool first_empty();                                      // true the first time in a run: a save of length 0 is worth a line in the log
 int take_kept();                                         // a slot whose stored save was kept from a blob_save at leaving, each once (the log says so), or -1
 // device facts for the cart
 void set_leaving(bool on);

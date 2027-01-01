@@ -60,6 +60,8 @@ EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry) {
 EC_API int ec_tick(int buttons) { return ec_tick_ex(buttons & 0xFF, 0, 0, 0, 0); }
 EC_API int ec_resume(void) { return ember::console::runtime_resume(); }
 EC_API int ec_reset(void) { return ember::console::runtime_reset(); }
+EC_API void ec_hold_start(int on) { ember::console::runtime_hold_start(on != 0); }
+EC_API int ec_begin(void) { return ember::console::runtime_begin(); }
 EC_API void ec_set_seed(int seed) { ember::console::device().host_seed = uint32_t(seed); }
 EC_API void ec_set_limits(int tick_budget, int setup_budget, int max_depth) {
     ember::console::runtime_set_limits(tick_budget, setup_budget, max_depth);

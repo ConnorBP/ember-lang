@@ -96,6 +96,14 @@ inline BlobRead blob_read_best(const fs::path& base, int slot) {
     return r;
 }
 
+// The same slot in two places (save_format.hpp, two places): the save with the higher number, of whichever place.
+inline BlobRead blob_read_places(const SavePlaces& p, int slot) {
+    BlobRead r = blob_read_best(p.base, slot);
+    if (p.other.empty()) return r;
+    BlobRead o = blob_read_best(p.other, slot);
+    return (o.state == 2 && (r.state != 2 || o.counter > r.counter)) || (r.state == 0 && o.state == 4) ? o : r;
+}
+
 using BlobWriter = std::function<bool(const fs::path&, const uint8_t*, size_t)>;   // tests only: stands in for atomic_write_file
 // Writes the bytes as save `counter` over the older copy. False if they could not be stored.
 // leave_from: the first number of the saves made while the game is being closed (0: this is no such save). When the newest copy is one of those already, this save takes its place:
@@ -137,10 +145,13 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         base_ = resolve_save_paths(target).primary;
         knows_saves_ = knows_saves;
-        regions.bind(base_);   // the regions of an endless block world are stored beside the save
+        const SavePlaces places = save_places(target);
+        // whoever writes into the saves folder because the game's own cannot be written leaves the note that says whose saves they are
+        note_ = !places.other_fixed || places.other.empty() ? std::function<void()>() : [target] { note_saves_folder(target); };
+        regions.bind(places, note_);   // the regions of an endless block world are stored beside the save
         for (int s = 0; s < kBlobSlots; ++s) {
             BlobRead r;
-            if (!base_.empty()) r = blob_read_best(base_, s);
+            if (!base_.empty()) r = blob_read_places(places, s);
             uint8_t* buf = ec_blob_buffer(s);
             const int len = (r.state == 2 && buf) ? int(r.data.size()) : 0;
             if (len > 0) std::memcpy(buf, r.data.data(), size_t(len));
@@ -155,6 +166,7 @@ public:
         drain_done();
         std::lock_guard<std::mutex> lk(m_);
         base_.clear();
+        note_ = nullptr;
         knows_saves_ = false;
         regions.unbind();
     }
@@ -174,6 +186,7 @@ public:
             ec_blob_taken(s);
             std::lock_guard<std::mutex> lk(m_);
             j.base = base_;
+            j.note = note_;
             // at most one waiting write per slot: a newer save takes the place of one that has not started (done() ignores the old counter)
             bool merged = false;
             for (Job& w : q_)
@@ -266,7 +279,7 @@ public:
     BlobWriter writer;   // tests only
 
 private:
-    struct Job { int slot = 0; uint32_t counter = 0, leave_from = 0; std::vector<uint8_t> data; fs::path base; };
+    struct Job { int slot = 0; uint32_t counter = 0, leave_from = 0; std::vector<uint8_t> data; fs::path base; std::function<void()> note; };
     struct Done { int slot; uint32_t counter; bool ok; };
 
     void ensure_thread() {   // m_ held
@@ -301,6 +314,7 @@ private:
             }
             bool damaged = false;
             const bool ok = !j.base.empty() && blob_write(j.base, j.slot, j.counter, j.data, &damaged, j.leave_from, writer);
+            if (ok && j.note) j.note();
             {
                 std::lock_guard<std::mutex> lk(m_);
                 done_.push_back(Done{j.slot, j.counter, ok});
@@ -327,6 +341,7 @@ private:
     int outstanding_ = 0;
     std::chrono::steady_clock::time_point last_write_[kBlobSlots] = {};
     fs::path base_;
+    std::function<void()> note_;
     bool damaged_[kBlobSlots] = {};
     bool knows_saves_ = false;
     uint32_t leave_from_[kBlobSlots] = {};   // while leave() runs: the number of the first save of this closing, for each slot

@@ -199,6 +199,11 @@ EC_API int ec_tick(int buttons);
 EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry);
 EC_API int ec_resume(void);
 EC_API int ec_reset(void);
+// A host that keeps big saves: with ec_hold_start(1) every cold start (ec_load, ec_reset: the result is 0) stands before the game's @entry. The host hands the stored saves over
+// (ec_blob_provide), attaches the regions (ec_reg_attach) and calls ec_begin(), which runs @entry: 0, or -2 when it trapped or declined to start, as ec_load gives it without the hold
+// (0 when nothing waits). So blob_load works in @entry. The first tick of a game that still waits begins it.
+EC_API void ec_hold_start(int on);
+EC_API int ec_begin(void);
 EC_API void ec_set_seed(int seed);
 EC_API void ec_set_limits(int tick_budget, int setup_budget, int max_depth);
 EC_API const char* ec_diag_ptr(void);
