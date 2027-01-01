@@ -236,7 +236,7 @@ async function sandSection() {
     await belt(s, bx - 6, bz + 5, 1, 5); for (let y = F1 - 1; y > F1 - 4; y--) for (let dz = -1; dz < 2; dz++) await cmd(s, 16, bx - 1, y, bz + 5 + dz, y === F1 - 3 ? K.B_BOARDS : 0); await cmd(s, 16, bx - 6, F1, bz + 5, K.B_SAND); await cmd(s, 18, bx - 6, F1, bz + 5); await run(s, 300, 0); r.poured = [await get(bx - 1, F1 - 2, bz + 5), (await goods(s)).length]; end(g); return r;
   };
   const r = await play(CART); check(r.left === 0 && JSON.stringify(r.crate) === '[[' + K.B_SAND + ',6]]', 'a pillar of six blocks of sand over a belt rides into the crate (' + JSON.stringify(r) + ')'); check(r.poured.join() === K.B_SAND + ',0', 'at an open end it pours off and lies below as a block (' + r.poured + ')');
-  const c = await play(mutate(CART, ' || be_sand(x, y, z, id)', '')); control(!c.crate || !c.crate.length, 'sand that lies on a belt like on any block');
+  const c = await play(mutate(CART, ' && !be_sand(x, y, z, id)', '')); control(!c.crate || !c.crate.length, 'sand that lies on a belt like on any block');
 }
 
 // ================================================================ wreck
