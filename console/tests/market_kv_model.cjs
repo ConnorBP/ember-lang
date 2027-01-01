@@ -21,6 +21,12 @@ class TestDate extends RealDate {
 }
 globalThis.Date = TestDate;
 function pass(ms) { skew += ms; }
+function morning() { const d = 86400000; pass(d - ((TestDate.now() - 8 * 3600000) % d)); }   // on to the next eight o'clock, when the day's numbers are new
+// Chance is the same in every run: the servers ask Math.random when a copy of the program tells the others what it wrote. luck(0.99) makes it that number.
+let dice = 1;
+let fixed = null;
+Math.random = () => { if (fixed !== null) return fixed; dice = (Math.imul(dice, 1664525) + 1013904223) >>> 0; return dice / 4294967296; };
+function luck(x) { fixed = x === undefined ? null : x; }
 
 class World {
   constructor(o) {
@@ -157,4 +163,4 @@ function shipped(carts, texts) {
   };
 }
 
-module.exports = { World, pass, loadFunctions, request, answer, shipped, SITE };
+module.exports = { World, pass, morning, luck, loadFunctions, request, answer, shipped, SITE };

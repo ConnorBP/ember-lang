@@ -22,6 +22,8 @@ const STAR_RATE_MAX = RATE_MAX * 3; // star toggles: 3x the publish budget per u
 const DAY_MS = 24 * 3600 * 1000;
 const PUBLISH_PER_DAY = 40;         // new versions of one account in a day (not for administrators), so that one account leaves the others their writes
 const STARS_PER_DAY = 100;
+const OWN_LIST_RATE_MAX = 30;       // looks of one account at its own carts, in a minute and in a day
+const OWN_LIST_PER_DAY = 500;
 const SESSION_TTL_SEC = 7 * 24 * 3600;
 const OAUTH_STATE_TTL_SEC = 600;
 const SESSION_COOKIE = 'ember_session';
@@ -1365,8 +1367,9 @@ function publicCart(cart) {
 }
 
 // withOwners: also read the owner record of a cart whose state record has none (admin pages, the owner's own list). The public
-// list never needs it. The records are read a hundred at a time, each time one call for the store.
-async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners) {
+// list never needs it. fromKeys: the names come from the carts' own keys and not from the list of them, which costs one of the day's lists (who
+// publishes or removes, and administrators). The records are read a hundred at a time, each time one call for the store.
+async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners, fromKeys) {
   const staticIdx = await loadStaticIndex(env, requestUrl);
   const map = new Map();
   const staticSlugs = new Set();
@@ -1394,7 +1397,7 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
 
   const rec = new Map();   // what the store holds of the community carts
   if (kv && typeof kv.get === 'function') {
-    const slugs = await readSlugs(kv, env, !!withOwners, legacyDeleted);
+    const slugs = await readSlugs(kv, env, !!fromKeys, legacyDeleted);
     const kinds = ['meta:', 'status:', 'held:'].concat(withOwners ? ['auth:'] : []);
     for (const [k, v] of await S.getMany(kv, slugs.flatMap((slug) => kinds.map((kind) => kind + slug)))) rec.set(k, v);
     for (const slug of slugs) {
@@ -1919,7 +1922,19 @@ async function handleAuthCallback(request, env, url) {
   return redirectResp(retCheck.ok ? retCheck.path : '/', request, env, setCookies);
 }
 
+// Publishes a cart. A new one is counted for its author from the first moment (see newCartsBeside); when it does not come about, no more.
 async function handlePostCart(request, env) {
+  const begun = { slug: '' };
+  let res = null;
+  try {
+    res = await publishCart(request, env, begun);
+    return res;
+  } finally {
+    if (begun.slug && !(res && res.status < 300)) S.forgetNewCart(env.EMBER_MARKET_KV, begun.slug);
+  }
+}
+
+async function publishCart(request, env, begun) {
   const kv = env && env.EMBER_MARKET_KV;
   if (!kv || typeof kv.put !== 'function') {
     return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
@@ -2094,7 +2109,7 @@ async function handlePostCart(request, env) {
   if (auth.authenticated && !isAdminSession && !checkRateLimit(kv, 'u:day:' + auth.user.id, PUBLISH_PER_DAY, DAY_MS)) {
     return jsonResp(429, { ok: false, error: 'an account may publish ' + PUBLISH_PER_DAY + ' versions a day' }, request, env);
   }
-  const catalog = await loadMergedCatalog(env, request.url, true, true);
+  const catalog = await loadMergedCatalog(env, request.url, true, true, true);
   if (auth.authenticated && !isAdminSession && !entry.official) {
     entry.author = R.authorOf(author, auth.user, catalog.carts);
     if (isReservedAuthorName(entry.author)) return jsonResp(403, { ok: false, error: 'this author name is reserved' }, request, env);
@@ -2132,10 +2147,13 @@ async function handlePostCart(request, env) {
       ((catalog._stats.deleted_slugs || []).includes(slug) ? { by_admin: true, version_code: 0 } : null);
     const all = catalog.carts.concat(Array.from(catalog._behind.values()));
     const no = R.nameTaken(grave, { id: auth.authenticated ? auth.user.id : '', admin: isAdminSession }, entry) ||
-      (entry.official || isAdminSession ? null : R.roomFor(all.concat(S.newCartsBeside(kv, all)), auth.authenticated ? auth.user : null,
+      (entry.official || isAdminSession ? null : R.roomFor(all.concat(S.newCartsBeside(kv, all).filter((c) => c.slug !== slug)), auth.authenticated ? auth.user : null,
         maxCommunityCarts(env), S.envNumber(env, 'EMBER_NEW_AUTHOR_CARTS', R.NEW_ACCOUNT_CARTS)));
     if (no) return jsonResp(no.status, { ok: false, error: no.error }, request, env);
-    if (!entry.official) S.memoryOf(kv).newCarts.push({ slug, owner_id: auth.authenticated ? auth.user.id : '', status: 'active', at: Date.now() });
+    if (!entry.official) {
+      S.memoryOf(kv).newCarts.push({ slug, owner_id: auth.authenticated ? auth.user.id : '', status: 'active', at: Date.now() });
+      begun.slug = slug;
+    }
   }
 
   const nowIso = new Date().toISOString();
@@ -2160,7 +2178,7 @@ async function handlePostCart(request, env) {
   const reviewing = policy.approval_queue && !bypassQueue && !heldByModerator;
   const ownerId = existingAuth.owner_id || (auth.authenticated ? auth.user.id : '') || prevState.owner_id || '';
   const ownerHandle = existingAuth.owner_handle || (auth.authenticated ? auth.user.handle : '') || prevState.owner_handle || '';
-  const stateBase = { featured: !!prevState.featured, owner_id: ownerId, owner_handle: ownerHandle, updated_at: nowIso, version_code: entry.version_code };
+  const stateBase = { featured: !!prevState.featured, owner_id: ownerId, owner_handle: ownerHandle, updated_at: nowIso, published_at: nowIso, version_code: entry.version_code };
 
   // The state and the owner are written before the cart is: a request that stops half way leaves the cart hidden, not public, and its author can
   // publish it again.
@@ -2287,7 +2305,7 @@ async function handleAdminRoute(request, env, url) {
 
   if (pathname === '/api/v1/admin/stats') {
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
-    const catalog = await loadMergedCatalog(env, request.url, true, true);
+    const catalog = await loadMergedCatalog(env, request.url, true, true, true);
     const allCarts = catalog.carts;
     const stats = catalog._stats;
     const users = await loadPeople(kv, env);
@@ -2335,7 +2353,7 @@ async function handleAdminRoute(request, env, url) {
 
   if (pathname === '/api/v1/admin/review-queue') {
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
-    const catalog = await loadMergedCatalog(env, request.url, true, true);
+    const catalog = await loadMergedCatalog(env, request.url, true, true, true);
     const revPolicy = getReviewPolicy(env);
     const queue = [];
     for (const c of catalog.carts) {
@@ -2359,7 +2377,7 @@ async function handleAdminRoute(request, env, url) {
     if (request.method !== 'POST') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
     const slug = pathname.slice('/api/v1/admin/carts/'.length, -'/review'.length);
     if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
-    const catalog = await loadMergedCatalog(env, request.url, true, true);
+    const catalog = await loadMergedCatalog(env, request.url, true, true, true);
     const hit = catalog.carts.find((c) => c.slug === slug);
     if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
     const stats = catalog._stats;
@@ -2409,7 +2427,7 @@ async function handleAdminRoute(request, env, url) {
 
   if (pathname === '/api/v1/admin/carts') {
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
-    const catalog = await loadMergedCatalog(env, request.url, true, true);
+    const catalog = await loadMergedCatalog(env, request.url, true, true, true);
     return jsonResp(200, { ok: true, carts: catalog.carts.map((c) => {
       const o = Object.assign({}, c);
       delete o.decided_by;
@@ -2422,7 +2440,7 @@ async function handleAdminRoute(request, env, url) {
   if (pathname.startsWith('/api/v1/admin/carts/')) {
     const slug = pathname.slice('/api/v1/admin/carts/'.length);
     if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
-    const catalog = await loadMergedCatalog(env, request.url, true, true);
+    const catalog = await loadMergedCatalog(env, request.url, true, true, true);
     const hit = catalog.carts.find((c) => c.slug === slug);
     const stats = catalog._stats;
     const dynamic = catalog._shown.has(slug);
@@ -2477,7 +2495,7 @@ async function handleAdminRoute(request, env, url) {
 
   if (pathname === '/api/v1/admin/users') {
     if (request.method !== 'GET') return jsonResp(405, { ok: false, error: 'method not allowed' }, request, env);
-    const catalog = await loadMergedCatalog(env, request.url, true, true);
+    const catalog = await loadMergedCatalog(env, request.url, true, true, true);
     const countByOwner = {};
     for (const c of catalog.carts) {
       if (c.owner_id) countByOwner[c.owner_id] = (countByOwner[c.owner_id] || 0) + 1;
@@ -2723,6 +2741,9 @@ export async function onRequest(context) {
     if (auth.user.banned) {
       return jsonResp(403, { ok: false, error: 'account is banned' }, request, env);
     }
+    if (!checkRateLimit(kv, 'mine:' + auth.user.id, OWN_LIST_RATE_MAX) || !checkRateLimit(kv, 'mine:day:' + auth.user.id, OWN_LIST_PER_DAY, DAY_MS)) {
+      return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
+    }
     const catalog = await loadMergedCatalog(env, rawUrl, true, true);
     const mine = catalog.carts.concat(Array.from(catalog._behind.values())).filter((c) => c.owner_id === auth.user.id).map((c) => { const o = Object.assign({}, c); delete o.decided_by; return o; });
     return jsonResp(200, { ok: true, carts: mine }, request, env);
@@ -2745,7 +2766,10 @@ export async function onRequest(context) {
     }
     const slug = pathname.slice('/api/v1/my-carts/'.length);
     if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
-    const catalog = await loadMergedCatalog(env, rawUrl, true, true);
+    if (!checkRateLimit(kv, 'gone:' + auth.user.id) || (auth.user.role !== 'admin' && !checkRateLimit(kv, 'gone:day:' + auth.user.id, PUBLISH_PER_DAY, DAY_MS))) {
+      return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
+    }
+    const catalog = await loadMergedCatalog(env, rawUrl, true, true, true);
     const other = catalog._behind.get(slug);
     const hit = other && other.owner_id === auth.user.id ? other : catalog.carts.find((c) => c.slug === slug);
     if (!hit) return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);

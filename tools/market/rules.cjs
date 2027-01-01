@@ -13,7 +13,10 @@ const DEFAULT_LIMIT = 20;
 const MIN_SCORE = -2000000000;
 const MAX_SCORE = 2000000000;
 const MAX_LB_BODY_BYTES = 4096;
-const MAX_BOARDS_MADE = 16;   // boards of a community cart whose text does not name them (it makes the names while it runs)
+// Boards of a community cart whose text does not name them (it makes the names while it runs, a board a day for example): so many new ones one
+// sender may open in a day, and so many a cart may have.
+const BOARDS_OF_A_SENDER = 20;
+const MAX_BOARDS_MADE = 2000;
 
 function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
 
@@ -252,7 +255,15 @@ class RateWindow {
   }
 }
 
-// One sender: an IPv4 address, or the /64 network of an IPv6 one (a home is given the whole of it).
+// One sender of a moment: an IPv4 address, or the /64 network of an IPv6 one. What is counted for a day is counted for the home (homeOf): a
+// provider gives a home up to 256 such networks, a /56.
+function homeOf(ip) {
+  const s = senderOf(ip);
+  if (!s.endsWith('::/64')) return s;
+  const g = s.slice(0, -5).split(':');
+  while (g.length < 4) g.push('0');
+  return g.slice(0, 3).concat([(parseInt(g[3], 16) & 0xff00).toString(16)]).join(':') + '::/56';
+}
 function senderOf(ip) {
   const s = String(ip || 'unknown').toLowerCase();
   if (!s.includes(':')) return s;
@@ -278,10 +289,10 @@ function originMayPost(origin, ownOrigin, allowed) {
 }
 
 module.exports = {
-  MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, MAX_BOARDS_MADE,
+  MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, BOARDS_OF_A_SENDER, MAX_BOARDS_MADE,
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
   headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,
-  nameTaken, roomFor, MAX_COMMUNITY_CARTS_DEFAULT, MAX_CARTS_PER_AUTHOR, NEW_ACCOUNT_CARTS, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
+  nameTaken, roomFor, MAX_COMMUNITY_CARTS_DEFAULT, MAX_CARTS_PER_AUTHOR, NEW_ACCOUNT_CARTS, isHeld, RateWindow, senderOf, homeOf, isLoopbackHost, originMayPost,
 };
