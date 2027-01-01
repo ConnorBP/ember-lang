@@ -75,7 +75,7 @@ fn tick() {
     if (op == 20) { for (let mut n: i64 = 0; n < 40; n += 1) { cursor(3, 0 - 30); let x: i64 = fw_line(n, load(51), load(52) >= 0 ? load(52) : 0 - 1); tracen(x); } }
     if (op == 21) { cursor(3, 0 - 30); tracen(text("MMMMMMMMMMMMMMMMMMMMMMMMMM")); }
     if (op == 22) { cursor(3, 0 - 30); fw_name(load(51)); tracen(fw_name_h(0, 0, 0) & 0); }
-    if (op == 23) { g_f_k[0] = FK_LAMP; g_f_x[0] = load(51); g_f_y[0] = load(52); g_f_z[0] = load(53); vox_set(load(51), load(52), load(53), B_GLAZED); }
+    if (op == 23) { vox_set(load(51), load(52), load(53), B_GLAZED); f_add(FK_LAMP, load(51), load(52), load(53), 0); }
     if (op == 24) { g_f_k[0] = 0; }
     if (op == 25) { fi_pot_take(0, 0, 0); g_pot = 9000; fi_ps = FP_HAND; }
     if (op == 26) { tracen(vox_ready()); tracen(g_ll_seed); }

@@ -190,10 +190,11 @@ fn sec_find(a: u8[], at0: i64, end: i64, tag: i64) -> i64 {
     }
     return 0 - 1;
 }
+fn sec_len(a: u8[], at: i64) -> i64 { return at < 0 ? 0 : get32(a, at + 1); }          // its words (0: none)
 fn ll_load_all(a: u8[], at0: i64, end: i64) {
     ll_new();
     let at: i64 = sec_find(a, at0, end, TAG_FRAC);
-    if (at >= 0 && get32(a, at + 1) >= 34) { ll_apply_pos(a, at); }
+    if (sec_len(a, at) >= 34) { ll_apply_pos(a, at); }
     ll_load_save(a, at0, end);
 }
 // the corner of the screen: the blob and the console's regions together (vox_saved: 1 waiting, 2 store full or refuses, 4 a region is damaged, 8 changes lost, 16 world files full)

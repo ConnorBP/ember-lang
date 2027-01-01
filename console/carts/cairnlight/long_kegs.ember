@@ -500,21 +500,16 @@ fn lk_save(a: u8[], at: i64) -> i64 {
 }
 fn lk_load_save(a: u8[], at: i64, end: i64) {
     lk_new();
-    let mut p: i64 = at;
-    while (p + 2 <= end) {
-        let tag: i64 = get32(a, p); let len: i64 = get32(a, p + 1);
-        if (len < 0 || p + 2 + len > end) { return; }
-        if (tag == LK_TAG && len >= 2) {
-            let nk: i64 = clamp(get32(a, p + 2), 0, LK_KEGS); let w: i64 = get32(a, p + 3); let nb: i64 = clamp(w & 255, 0, LK_BLZ); let nq: i64 = clamp((w >> 8) & 255, 0, 128);
-            if (len >= 2 + (nk + nb + nq) * 4) {
-                let mut q: i64 = p + 4;
-                for (let mut i: i64 = 0; i < nk; i += 1) { lk_kx[i] = get32(a, q); lk_ky[i] = get32(a, q + 1); lk_kz[i] = get32(a, q + 2); lk_kt[i] = clamp(get32(a, q + 3), 1, LK_HISS); q += 4; }
-                for (let mut i: i64 = 0; i < nb; i += 1) { lk_bx[i] = get32(a, q); lk_by[i] = get32(a, q + 1); lk_bz[i] = get32(a, q + 2); lk_ba[i] = clamp(get32(a, q + 3), 0, LK_AGE); q += 4; }
-                lk_bn = nb;
-                for (let mut i: i64 = 0; i < nq; i += 1) { lk_qx[i] = get32(a, q); lk_qy[i] = get32(a, q + 1); lk_qz[i] = get32(a, q + 2); q += 4; }
-                lk_qn = nq;
-            }
+    let p: i64 = sec_find(a, at, end, LK_TAG); let len: i64 = sec_len(a, p);
+    if (len >= 2) {
+        let nk: i64 = clamp(get32(a, p + 2), 0, LK_KEGS); let w: i64 = get32(a, p + 3); let nb: i64 = clamp(w & 255, 0, LK_BLZ); let nq: i64 = clamp((w >> 8) & 255, 0, 128);
+        if (len >= 2 + (nk + nb + nq) * 4) {
+            let mut q: i64 = p + 4;
+            for (let mut i: i64 = 0; i < nk; i += 1) { lk_kx[i] = get32(a, q); lk_ky[i] = get32(a, q + 1); lk_kz[i] = get32(a, q + 2); lk_kt[i] = clamp(get32(a, q + 3), 1, LK_HISS); q += 4; }
+            for (let mut i: i64 = 0; i < nb; i += 1) { lk_bx[i] = get32(a, q); lk_by[i] = get32(a, q + 1); lk_bz[i] = get32(a, q + 2); lk_ba[i] = clamp(get32(a, q + 3), 0, LK_AGE); q += 4; }
+            lk_bn = nb;
+            for (let mut i: i64 = 0; i < nq; i += 1) { lk_qx[i] = get32(a, q); lk_qy[i] = get32(a, q + 1); lk_qz[i] = get32(a, q + 2); q += 4; }
+            lk_qn = nq;
         }
-        p += 2 + len;
     }
 }
