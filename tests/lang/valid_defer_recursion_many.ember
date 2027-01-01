@@ -1,0 +1,6 @@
+// expect: 30300
+// A block with `defer` that calls a function holds a handler while the call runs. 256 may be open at once; here it is 102, three hundred times over:
+// each one is given back.
+global n: i64 = 0;
+fn deep(k: i64) -> i64 { defer n += 1; if (k == 0) { return 0; } return deep(k - 1) + 1; }
+fn main() -> i64 { let mut s: i64 = 0; for (i in 0..300) { s += deep(100); } return s == 30000 ? n : -1; }

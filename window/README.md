@@ -269,8 +269,8 @@ played, so a page may interpret what the server plays compiled, and the other wa
   code `compiled` and a sentence that says why, by `start` and by `replay`, and never used. That is your mistake and no verdict on a run, so `replay` throws there.
 - **It is code.** Those two hashes keep you from mixing up files; they are no signature. Take a `game.wasm` from your own build only, never from a player. A changed byte in its notes (its texts, the
   lines of its traps) is refused as damaged; one in its code cannot be seen, because the engine is given the finished module and never its bytes. If your way to the server changes files, compare their sums.
-- **What cannot be compiled** is said with its line, exit code 3, and the game stays on the interpreter as it is: `try`, `catch` and `throw`; lambdas (`fn(x: i64) -> i64 { ... }`
-  written as a value; a named function with `&` works); a `defer` in a block that also calls a function; and, rarely, `resize()` of a bounded list of floats, a function that takes an empty structure,
+- **What cannot be compiled** is said with its line, exit code 3, and the game stays on the interpreter as it is: `throw`, and in a game that throws also `try`, `catch`
+  and a `defer` in a block that calls a function; lambdas (`fn(x: i64) -> i64 { ... }` written as a value; a named function with `&` works); and, rarely, a function that takes an empty structure,
   or a call through a function value that could reach more than 256 functions.
 - **A function that calls itself and has many variables** may allow only a lower `limits.depth` than the usual 256. The command says so with the number: give that number as `limits.depth` to `start` on the
   page and to `replay` on the server, whether they play compiled or not (it stands in the log and has to be the same).

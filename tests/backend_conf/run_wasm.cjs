@@ -415,6 +415,14 @@ function makeListStore(meta, mem, places, host) {
       for (let i = 0; i < n; ++i) if (m[ap + i] !== m[bp + i]) return 0n;
       return 1n;
     },
+    __ember_text_cmp: (ap, an, bp, bn) => {
+      const la = an < 0n ? 0 : Number(an), lb = bn < 0n ? 0 : Number(bn), n = Math.min(la, lb);
+      if (budget() !== 0x7fffffffffffffffn && !charge(Math.floor(n / 16))) return -1n;
+      const m = new Uint8Array(mem.buffer);
+      const at = process.env.CONF_TEXT_SIGNED ? (i) => m[i] << 24 >> 24 : (i) => m[i];   // the control: bytes above 127 taken for negative ones
+      for (let i = 0; i < n; ++i) if (m[ap + i] !== m[bp + i]) return at(ap + i) < at(bp + i) ? -1n : 1n;
+      return la < lb ? -1n : la > lb ? 1n : 0n;
+    },
     __ember_list_push: (place, plen) => {
       const pl = acquire(place, plen); if (!pl) return -1n;
       if (!ensure(pl, pl.len + 1, false)) return -1n;

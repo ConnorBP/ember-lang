@@ -4,6 +4,7 @@
 #include <sstream>
 #include <set>
 #include <map>
+#include <unordered_map>
 #include "safety.hpp"
 #include "ast_cast.hpp"
 
@@ -1838,6 +1839,45 @@ struct P {
         return bs;
     }
     int for_range_counter = 0;
+    static bool is_type_word(Tk k) {
+        switch (k) {
+        case Tk::Kw_bool: case Tk::Kw_i8: case Tk::Kw_i16: case Tk::Kw_i32: case Tk::Kw_i64: case Tk::Kw_u8: case Tk::Kw_u16: case Tk::Kw_u32: case Tk::Kw_u64:
+        case Tk::Kw_f32: case Tk::Kw_f64: return true;
+        default: return false;
+        }
+    }
+    // `int n = 5;`, `float x;`, `i64 n = 5;`, `var n = 5;`, `Ship s;`: a declaration as in C or JavaScript. No statement of this language begins with
+    // two names, or with a type and a name, so the message can say what to write.
+    void refuse_c_declaration(const Token& t) {
+        if (peek(1).kind != Tk::Ident) return;
+        const Tk after = peek(2).kind;
+        if (after != Tk::Assign && after != Tk::Semicolon && after != Tk::LBracket && after != Tk::Comma) return;
+        if (t.kind != Tk::Ident && !is_type_word(t.kind)) return;
+        std::string type = t.kind == Tk::Ident ? t.text : std::string(tok_spelling(t.kind));
+        static const std::unordered_map<std::string, std::string> c_types = {
+            {"int", "i64"}, {"long", "i64"}, {"short", "i16"}, {"unsigned", "u64"}, {"signed", "i64"}, {"size_t", "u64"}, {"float", "f32"}, {"double", "f64"}, {"char", "u8"}, {"byte", "u8"}, {"boolean", "bool"}};
+        if (const auto it = c_types.find(type); it != c_types.end()) type = it->second;
+        const std::string name = peek(1).text;
+        if (type == "var" || type == "mut")
+            throw ParseError("a variable that changes is declared with `let mut`: write `let mut " + name + " = ...;`", t.line, t.col);
+        throw ParseError("a variable is declared with `let`, and its type comes after the name: write `let " + name + ": " + type + " = ...;` (or `let mut " + name +
+                         "` when it changes)", t.line, t.col);
+    }
+
+    // Something that is no declaration stands at the top level of a file.
+    [[noreturn]] void throw_top_level() {
+        const Token& t = peek();
+        const std::string word = t.kind == Tk::Ident ? t.text : std::string();
+        const bool two_names = (t.kind == Tk::Ident || is_type_word(t.kind)) && peek(1).kind == Tk::Ident;   // `int main(`, `i64 score = 0;`
+        if (word == "function" || word == "func" || word == "def" || t.kind == Tk::Kw_void || (two_names && peek(2).kind == Tk::LParen))
+            throw ParseError("a function is declared with `fn`: write `fn name(a: i64) -> i64 { ... }`", t.line, t.col);
+        if (word == "class" || word == "type") throw ParseError("a structure is declared with `struct`: write `struct Name { x: i64; }`", t.line, t.col);
+        if (word == "var" || t.kind == Tk::Kw_let || (two_names && (peek(2).kind == Tk::Assign || peek(2).kind == Tk::Semicolon)))
+            throw ParseError("a variable outside every function is declared with `global` and its type: write `global name: i64 = 0;` (or `const name: i64 = 0;` when it never changes)", t.line, t.col);
+        throw ParseError("expected a declaration at top level: fn, struct, enum, global, const, namespace, import, link or static_assert"
+                         " (statements go inside a function)", t.line, t.col);
+    }
+
     StmtPtr parse_stmt() {
         DepthGuard dg(expr_depth, MAX_EXPR_DEPTH, peek());
         const Token& t = peek();
@@ -2115,6 +2155,7 @@ struct P {
         case Tk::LBrace: { auto s=std::make_unique<BlockStmt>(); s->loc=loc(t); s->block=parse_block(); return s; }
         default: break;
         }
+        refuse_c_declaration(t);
         // expression statement
         auto s = std::make_unique<ExprStmt>();
         s->loc = loc(t);
@@ -2248,7 +2289,7 @@ struct P {
                 } else if (!errs.empty()) {
                     adv();   // after a first error the rest of a broken body lands here: no message per leftover token
                 } else {
-                    throw ParseError("expected fn/struct/global/static_assert at top level", peek().line, peek().col);
+                    throw_top_level();
                 }
             } catch (const ParseError& e) {
                 errs.push_back(std::string(e.what()) + " @ line " + std::to_string(e.line));

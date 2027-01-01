@@ -1,0 +1,15 @@
+// expect: 57
+// An index inside a list element may call a function that leaves every growable list as long as it is (see sema_invalid_list_elem_index_grows).
+struct Room { items: i64[4]; pool: i64[..4]; }
+global rooms: Room[..];
+global seen: i64[..8];
+global last: i64;
+fn slot(k: i64) -> i64 { last = k; push(seen, k); return (k * 7) % 4; }
+fn twice(k: i64) -> i64 { return slot(slot(k)); }
+fn main() -> i64 {
+    for (i in 0..3) { let r: Room; push(rooms, r); }
+    rooms[2].items[slot(1)] = 5;            // items[3]
+    rooms[2].items[twice(1)] += 2;          // slot(3) is 1
+    push(rooms[1].pool, 50);
+    return rooms[2].items[3] + rooms[2].items[1] + rooms[1].pool[slot(4)];
+}

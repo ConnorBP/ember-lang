@@ -67,9 +67,19 @@ export async function wordTests(s) {
   s.control(found.length >= 3 ? found : [], 'a compiler that uses the emitter\'s names and words');
   // what cannot be compiled is said in words that help
   const no = async (source) => (await make(source)).diagnostics.filter((d) => d.kind === 'compiled').map((d) => `${d.line} ${d.text}`), note = 'global n: i64;\nfn note(k: i64) { n = n * 3 + k; }\nfn f(k: i64) -> i64 { return k + 1; }\n';
-  s.eq([await no(note + '@on_step fn t() {\n  defer note(1);\n  n += f(2);\n}'), await no(note + '@on_step fn t() {\n  defer note(1);\n  n += 2;\n}')], [['5 a defer in a block that also calls a function is not in compiled code'], []], 'defer: refused by its own name and line where its block calls a function, taken where it does not');
-  const floats = await no('global l: f32[..4];\nfn grow() { resize(l, 2); }\n@on_step fn t() { grow(); }');
-  s.ok(floats.length === 1 && floats[0].startsWith("0 the function 'grow': ") && floats[0].includes('resize()'), 'a refusal without a line names the function and what to write instead: ' + floats[0], JSON.stringify(floats));
+  // a defer whose block calls a function runs also when that function throws: only then it needs what compiled code has not
+  const DEFERS = '@on_step fn t() {\n  defer note(1);\n  n += f(2);\n}', throws = 'fn bad(k: i64) -> i64 {\n  if (k > 90) { throw 1; }\n  return k;\n}\n';
+  s.eq([await no(note + DEFERS), (await no(note + throws + DEFERS)).map((x) => x.slice(0, 50))], [[], ['6 try, catch and throw are not in compiled code', '9 a defer in a block that also calls a function is']], 'defer in a block that calls a function: taken, and refused by its own name and line when the game throws');
+  const same = [], lists = 'global l: f32[..4]; global d: f64[..9]; global sum: i64;\nfn grow(k: i64) { defer sum += len(l); resize(l, k % 5); resize(d, k % 10); if (len(l) > 1) { l[1] = 1.5f; } for (x in l) { sum += (x * 4.0f) as i64; } for (x in d) { sum += (x + 1.0) as i64; } }\n@on_step fn t() { grow(step()); result(0, sum); }';
+  const deep = 'global n: i64;\nfn d(k: i64) -> i64 {\n  defer n += k;\n  if (k == 0) { return 0; }\n  return d(k - 1) + 1;\n}\n@on_step fn t() {\n  result(0, d(step() * 100)); result(1, n);\n}';
+  for (const [name, source] of Object.entries({ 'a defer that calls': note + DEFERS, 'resize() of floats': lists, 'recursion with a defer': deep })) {
+    const game = { source, seed: 1, compiled: mod((await make(source)).wasm), records: idle(20), limits: { depth: 512 } };
+    for (const time of ['', ', again']) { const r = playBoth([engine, engine], game); if (r.problem) same.push(`${name}${time}: ${r.problem}`); }
+  }
+  s.eq(same, [], 'and played the same: a defer, resize() of a bounded list of floats, and a recursion that is stopped at 256 open defers, twice');
+  const stays = { source: deep, seed: 1, compiled: await f.made(deep, 'handlers_stay'), records: idle(20), limits: { depth: 512 } }, left = [];
+  for (const time of ['the first run', 'the run after one that was stopped']) if (playBoth([f.engine, f.engine], stays).problem) left.push(time);
+  s.control(left, 'the number of open defers left to the next run');
 }
 
 // ---- no address may be seen: two views or lambdas are never compared by the place where they lie, which is another one in every memory (interpreted or compiled)
@@ -77,16 +87,16 @@ const VIEWS = (op) => ({ 'two literals': [`@on_step fn t() {\n  if ("b" ${op} "a
 export async function viewTests(s) {
   const f = await faultyCompiler(), engine = await api.createEngine({ module }), wrong = [], found = []; let looked = 0;
   for (const op of ['<', '<=', '>', '>=', '==', '!=']) for (const [name, [source, line]] of Object.entries(VIEWS(op))) {
-    const allowed = name !== 'two views' && /[!=]=/.test(op) && !/[<>]/.test(op), m = await make(source); let said = 'taken'; looked++;
-    try { engine.start({ source, seed: 1 }).destroy(); } catch (e) { const d = e.diagnostics.find((x) => x.kind !== 'warn'); said = `${e.code} ${d.kind} ${d.line} ${/ can(not| only) be compared /.test(d.text)}`; }
-    if (said !== (allowed ? 'taken' : `compile load ${line} true`) || (m.wasm !== null) !== allowed) wrong.push(`${name} ${op}: ${said}`);
+    const allowed = name !== 'two views', m = await make(source); let said = 'taken'; looked++;
+    try { engine.start({ source, seed: 1 }).destroy(); } catch (e) { const d = e.diagnostics.find((x) => x.kind !== 'warn'); said = `${e.code} ${d.kind} ${d.line} ${/ cannot be compared /.test(d.text)}`; }
+    if (said !== (allowed ? 'taken' : `compile sema ${line} true`) || (m.wasm !== null) !== allowed) wrong.push(`${name} ${op}: ${said}`);
     if (allowed && playBoth([engine, engine], { source, seed: 1, compiled: mod(m.wasm), records: idle(3) }).problem) wrong.push(`${name} ${op}: differ`);
   }
-  s.eq(wrong, [], `two texts are compared with == and !=, by their letters; every other comparison of views is refused with its line, by start and by the compiler (${looked} looked at)`);
+  s.eq(wrong, [], `two texts are compared by their letters, whatever the sign; two other views are refused with the line, by start and by the compiler (${looked} looked at)`);
   const lambdas = '@on_step fn t() {\n  let k = step(); let a = fn[k](x: i64) -> i64 { return x + k; }; let b = a;\n  if (a == b) { result(0, 1); }\n}'; let says = ''; try { engine.start({ source: lambdas, seed: 1 }).destroy(); } catch (e) { says = e.message; }
-  s.ok(/^3:\d+ two views or lambdas cannot be compared/.test(says), 'and of lambdas: ' + says);
+  s.ok(/^3:\d+ two lambdas cannot be compared/.test(says), 'and two lambdas: ' + says);
   f.fault('views_compare'); for (const op of ['<', '>']) { const [source] = VIEWS(op)['two literals'], r = playBoth([f.engine, f.engine], { source, seed: 1, compiled: await f.made(source, 'views_compare'), records: idle(2) }); if (r.problem) found.push(op); } f.fault(null);
-  s.control(found, 'the comparison let through: the interpreter and the compiled game see other addresses');
+  s.control(found, 'texts compared by their places: the interpreter and the compiled game see other addresses');
 }
 
 // ---- a chain of calls longer than the usual depth: the game keeps its depth checks, and is stopped where the interpreter stops it, or not at all when it does not go down

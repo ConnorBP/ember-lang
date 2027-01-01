@@ -303,6 +303,20 @@ extern "C" {
         auto* x = L.get(a); auto* y = L.get(b);
         return (x && y && *x == *y) ? 1 : 0;
     }
+    // The order of two strings is that of their bytes, as for two `u8[]` texts: the first byte that differs decides, and the beginning of a
+    // longer string comes before it. A handle that names no string has no order: false, whatever is asked.
+    template <int kOp> static int64_t n_string_order(int64_t a, int64_t b) {
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(b);
+        if (!x || !y) return 0;
+        const int d = x->compare(*y);   // char_traits<char>::compare and lt compare as unsigned char
+        switch (BinExpr::Op(kOp)) {
+        case BinExpr::Op::Lt: return d < 0 ? 1 : 0;
+        case BinExpr::Op::Le: return d <= 0 ? 1 : 0;
+        case BinExpr::Op::Gt: return d > 0 ? 1 : 0;
+        default:              return d >= 0 ? 1 : 0;
+        }
+    }
     // string_find: returns the index of the first occurrence of substring b in
     // string a, or -1 if not found. Worst-case linear (two_way_find): the
     // store lock is held for O(len(a) + len(b)), never O(len(a) * len(b)).
@@ -621,6 +635,10 @@ void register_overloads(OpOverloadTable& overloads) {
     BindingBuilder b;
     b.add_overload("string", int(BinExpr::Op::Add), bind_handle("string"), (void*)&n_string_concat);
     b.add_overload("string", int(BinExpr::Op::Eq),  type_bool(),           (void*)&n_string_eq);
+    b.add_overload("string", int(BinExpr::Op::Lt),  type_bool(),           (void*)&n_string_order<int(BinExpr::Op::Lt)>);
+    b.add_overload("string", int(BinExpr::Op::Le),  type_bool(),           (void*)&n_string_order<int(BinExpr::Op::Le)>);
+    b.add_overload("string", int(BinExpr::Op::Gt),  type_bool(),           (void*)&n_string_order<int(BinExpr::Op::Gt)>);
+    b.add_overload("string", int(BinExpr::Op::Ge),  type_bool(),           (void*)&n_string_order<int(BinExpr::Op::Ge)>);
     NativeTable t = b.build();
     for (auto& kv : t.overloads.entries) overloads.entries[kv.first] = std::move(kv.second);
 }

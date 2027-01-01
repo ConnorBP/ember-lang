@@ -21,6 +21,7 @@
 #include "../src/source_map.hpp"
 #include "../src/lexer.hpp"
 #include "../src/parser.hpp"
+#include "../src/lifecycle.hpp"
 #include "../src/safety.hpp"
 #include "../src/sema.hpp"
 #include "ext_string.hpp"
@@ -448,6 +449,34 @@ static void test_exponent_literals() {
           np.toks[1].kind == Tk::Ident && np.toks[1].text == "e", "1.5e+ leaves the `e` unconsumed");
 }
 
+// "Did you mean" has a bound: an author's mistakes all get their hint, a source of thousands of unknown names does not keep the compiler busy for
+// seconds. The bound is counted work, so nothing here looks at a clock.
+static void test_name_hints() {
+    auto errors_of = [](const std::string& src) {
+        auto lr = tokenize(src, "<names>");
+        auto pr = parse(std::move(lr.toks));
+        auto slots = assign_script_slots(pr.program);
+        std::unordered_map<std::string, NativeSig> natives;
+        auto layouts = build_struct_layouts(pr.program);
+        return sema(pr.program, natives, slots, 0, nullptr, &layouts).errors;
+    };
+    auto source = [](int functions, int mistakes) {
+        std::string s;
+        for (int i = 0; i < functions; ++i) s += "fn some_long_function_name_" + std::to_string(i) + "() { }\n";
+        s += "fn main() {\n";
+        for (int i = 0; i < mistakes; ++i) s += "  some_long_function_nam_" + std::to_string(i) + "();\n";
+        return s + "}\n";
+    };
+    auto hinted = [](const std::vector<SemaError>& errs) { size_t n = 0; for (auto& e : errs) n += e.msg.find("did you mean 'some_long_function_name_") != std::string::npos; return n; };
+    const auto few = errors_of(source(400, 60));
+    check(few.size() == 60 && hinted(few) == 60, "60 mistyped names among 400 functions: every one gets its hint");
+    check(few.size() == 60 && few[7].msg.find("did you mean 'some_long_function_name_7'?") != std::string::npos, "and the right one: " + (few.size() > 7 ? few[7].msg : std::string("?")));
+    const auto many = errors_of(source(4000, 4000));
+    check(many.size() == 4000 && hinted(many) >= 50 && hinted(many) < 1000, "4000 unknown names among 4000 functions: the first " + std::to_string(hinted(many)) + " get a hint, then the search stops");
+    const auto mile = errors_of("fn main() { " + std::string(400000, 'x') + "(); main2(); }\nfn mains() { }\n");
+    check(mile.size() == 2 && mile[1].msg.find("did you mean 'mains'?") != std::string::npos, "a name of 400,000 letters costs the next one nothing");
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("=== front-end robustness ===\n");
@@ -462,6 +491,7 @@ int main(int argc, char** argv) {
     test_reload_rollback();
     test_float_locale();
     test_exponent_literals();
+    test_name_hints();
     std::printf("%s\n", g_fail ? "SOME TESTS FAILED" : "ALL PASS");
     return g_fail;
 }

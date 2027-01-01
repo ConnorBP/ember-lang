@@ -1,0 +1,3 @@
+// expect-error: a variable outside every function is declared with `global` and its type
+let score = 0;
+fn main() -> i64 { return score; }

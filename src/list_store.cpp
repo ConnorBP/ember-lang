@@ -341,6 +341,15 @@ struct ListStore::Impl {
     }
     // Make room for `need` elements (never less capacity than before). `exact`: reserve on a list
     // without memory gives exactly `need`. False: refused (trap raised, nothing changed).
+    // Room for the notes about `n` blocks that are about to be replaced, before anything is charged or taken: a block that could not be noted would be lost
+    // (and the exception would leave through the script's own code).
+    bool note_room(Place& pl, size_t n) {
+        try { pl.old.reserve(pl.old.size() + n); return true; }
+        catch (const std::bad_alloc&) {
+            raise_pending_trap(ctx(), TrapReason::OutOfMemory, "no memory left for a list or a map");
+            return false;
+        }
+    }
     bool ensure(Place& pl, int64_t need, bool exact) {
         if (need < 0 || need > kMaxElems) {
             refuse(&pl, TrapReason::OutOfMemory, "the list '" + pl.p.name + "' cannot hold " + std::to_string(need) + " elements");
@@ -357,6 +366,7 @@ struct ListStore::Impl {
             refuse(&pl, TrapReason::OutOfMemory, "the list '" + pl.p.name + "' cannot hold " + std::to_string(need) + " elements");
             return false;
         }
+        if (pl.blk && !note_room(pl, 1)) return false;
         const int64_t moved = int64_t(uint64_t(pl.len) * esz / 16);
         if (!charge_work(&pl, moved)) return false;   // docs: growth charges the bytes moved, bytes / 16
         uint64_t extra = bytes + (pl.started ? 0 : kPlaceBytes);
@@ -483,6 +493,7 @@ struct ListStore::Impl {
             refuse(&pl, TrapReason::OutOfMemory, "the map '" + pl.p.name + "' cannot hold " + std::to_string(need) + " entries");
             return false;
         }
+        if (pl.blk && !note_room(pl, 2)) return false;
         // work: the bytes moved / 16, and half a unit per entry put into the new table
         if (!charge_work(&pl, int64_t(uint64_t(pl.len) * (esz + ksz) / 16 + uint64_t(pl.len) / 2))) return false;
         const uint64_t oldt = pl.tcap * 4;
@@ -638,6 +649,7 @@ struct ListStore::Impl {
                 return false;
             }
         }
+        if (!compact && pl.bblk && !note_room(pl, 2)) return false;
         if (!LIST_FAULT(LF_TextFree) && !charge_work(&pl, int64_t(live / 16 + uint64_t(pl.len) / 2))) return false;
         const bool need_block = !compact || !pl.bspare;
         if (need_block) {
@@ -1198,6 +1210,26 @@ int64_t ListStore::text_eq(const uint8_t* a, int64_t an, const uint8_t* b, int64
     return std::memcmp(a, b, size_t(an)) == 0 ? 1 : 0;
 }
 
+int64_t ListStore::text_cmp(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn) {
+    if (an < 0) an = 0;
+    if (bn < 0) bn = 0;
+    const int64_t n = std::min(an, bn);
+    context_t* c = store_context();
+    if (c && c->budget_remaining != INT64_MAX && !LIST_FAULT(LF_TextFree)) {
+        const int64_t units = n / 16;
+        if (units > c->budget_remaining) {
+            raise_pending_trap(c, TrapReason::BudgetExceeded, "budget exceeded in a comparison of texts");
+            return -1;
+        }
+        c->budget_remaining -= units;
+    }
+    int d = n > 0 ? std::memcmp(a, b, size_t(n)) : 0;   // memcmp compares unsigned bytes on every machine; only its sign is defined
+    if (LIST_FAULT(LF_TextSigned))
+        for (int64_t i = 0; i < n; ++i) if (a[i] != b[i]) { d = int8_t(a[i]) < int8_t(b[i]) ? -1 : 1; break; }
+    if (d != 0) return d < 0 ? -1 : 1;
+    return an < bn ? -1 : an > bn ? 1 : 0;
+}
+
 bool ListStore::adopt(ListStore& old, uint32_t old_off, uint32_t new_off) {
     if (&old == this) return false;
     std::scoped_lock g(impl_->mu, old.impl_->mu);
@@ -1283,10 +1315,11 @@ int64_t n_text_put(uint8_t* p, int64_t pl, uint8_t* k, int64_t n) { auto* s = Li
 int64_t n_text_remove(uint8_t* p, int64_t pl, uint8_t* k, int64_t n) { auto* s = ListStore::find(p); return s ? s->text_remove(p, pl, k, n) : no_store("remove"); }
 int64_t n_text_found(uint8_t* p, int64_t pl) { auto* s = ListStore::find(p); return s ? s->text_found(p, pl) : no_store("found"); }
 int64_t n_text_eq(uint8_t* a, int64_t an, uint8_t* b, int64_t bn) { return ListStore::text_eq(a, an, b, bn); }
+int64_t n_text_cmp(uint8_t* a, int64_t an, uint8_t* b, int64_t bn) { return ListStore::text_cmp(a, an, b, bn); }
 int64_t n_text_set(uint8_t* p, int64_t pl, uint8_t* t, int64_t n) { auto* s = ListStore::find(p); return s ? s->text_set_found(p, pl, t, n) : no_store("set"); }
 
 const char* const kNames[] = {"__ember_map_find_text", "__ember_map_at_text", "__ember_map_put_text", "__ember_map_remove_text",
-                              "__ember_map_found", "__ember_map_set_text", "__ember_text_eq", "__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove",
+                              "__ember_map_found", "__ember_map_set_text", "__ember_text_eq", "__ember_text_cmp", "__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove",
                               "__ember_list_remove_swap", "__ember_list_set_len", "__ember_list_reserve",
                               "__ember_map_find", "__ember_map_at", "__ember_map_put", "__ember_map_remove"};
 }  // namespace
@@ -1336,6 +1369,7 @@ void register_list_natives(std::unordered_map<std::string, NativeSig>& natives) 
     add2("__ember_map_found", (void*)&n_text_found, false);
     add2("__ember_map_set_text", (void*)&n_text_set, true);
     add2("__ember_text_eq", (void*)&n_text_eq, true);
+    add2("__ember_text_cmp", (void*)&n_text_cmp, true);
 }
 
 }  // namespace ember
