@@ -6,7 +6,8 @@
 // of the pieces built, read back at its start into slot 43.
 // Checked: a file made at one address gives the same blocks, the same big save and the same small slots at the other; over worlds that are there already the page asks, puts them into a
 // file first, and that file brings them back; what was imported is still there after a reload; a file that is damaged, cut off or of another cart changes nothing.
-// Control, which must FAIL: a page whose import leaves the regions out. Never the user's browser: its own profile in OUT. Nothing is deleted recursively.
+// The save of the last moment comes with the blocks it speaks of, or not at all (section 5; the browser drops the last writes).
+// Controls, which must FAIL: a page whose import leaves the regions out; a page that keeps the big save of the last moment without asking for its regions. Never the user's browser: its own profile in OUT. Nothing is deleted recursively.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
   const again = spawnSync(process.execPath, ['--experimental-websocket', ...process.argv.slice(1)], { stdio: 'inherit' });
@@ -40,6 +41,7 @@ if (!fs.readFileSync(path.join(site, 'ember_console.js')).includes('_ec_reg_pull
   console.log(msg); process.exit(0);
 }
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+let looseForgotten = false;                                // (the control of section 5: an app.js that does not ask for loose regions)
 let brokenImport = false;                                  // (the control: the page is served with an import that forgets the regions)
 const serve = (port) => http.createServer((q, r) => {
   let u = '/'; try { u = decodeURIComponent(q.url.split('?')[0]); } catch (e) { r.writeHead(400); r.end(); return; }
@@ -49,10 +51,11 @@ const serve = (port) => http.createServer((q, r) => {
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   let b = fs.readFileSync(f);
   if (brokenImport && u === '/world_file.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
+  if (looseForgotten && u === '/app.js') { const t = b.toString(), m = 'if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }'; if (t.split(m).length !== 2) throw new Error('the control does not fit app.js any more'); b = Buffer.from(t.replace(m, '')); }
   r.end(b);
 }).listen(port, '127.0.0.1');
-for (const k of [0, 1, 2, 3]) serve(PORT + k);
-const ADDR = [PORT, PORT + 1, PORT + 2, PORT + 3].map((p) => 'http://127.0.0.1:' + p + '/index.html');
+for (const k of [0, 1, 2, 3, 4, 5]) serve(PORT + k);
+const ADDR = [0, 1, 2, 3, 4, 5].map((k) => PORT + k).map((p) => 'http://127.0.0.1:' + p + '/index.html');
 
 // ---- the cart: the endless example with a builder and a check number
 const MARK = 'REGION_CHECK_MARK';
@@ -488,6 +491,35 @@ await saysSoon(u, /^Imported|^Could not|reload/);
 got = await state(u);
 control(!same(got, two), 'an import that forgets the regions');
 await closeTab(u);
+brokenImport = false;
+
+// 5. the save of the last moment (web/console/blob_leave.js) and the blocks it speaks of. A piece is built in the very moment the page is left, the browser drops every write of that
+// moment, and the region's journal is refused (no room for it): the big save must not come alone. Where the journal takes the region, both come.
+// __dead: the page is gone; what it still does before its tab is closed reaches no storage.
+const LAST = (refuse) => '(function(){ window.__drop = window.__dead = false; window.__open = 0; var p = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { var tx = this.transaction; if (String(k).indexOf("blob:") >= 0) { if (window.__drop) { try { tx.abort(); } catch (e) {} return {}; } window.__open++; var d = function () { window.__open--; }; tx.addEventListener("complete", d); tx.addEventListener("abort", d); } return p.apply(this, arguments); };' +
+  ' var s = Storage.prototype.setItem, q = Storage.prototype.removeItem; Storage.prototype.removeItem = function () { if (!window.__dead) q.apply(this, arguments); }; Storage.prototype.setItem = function (k, v) { if (window.__dead) return; if (' + refuse + ' && window.__drop && String(k).indexOf(":regj:") >= 0) { var e = new Error("full"); e.name = "QuotaExceededError"; throw e; } return s.apply(this, arguments); }; })();';
+async function lastMoment(at, refuse, label) {
+  let c = await startPage({ beforeLoad: LAST(refuse), at, label });
+  await build(c); await build(c);
+  const stored = await waitTicking(c, 'EP.App.M._ec_reg_saved() === 0 && EP.App.M._ec_blob_pending(9) === 0 && window.__open === 0', 40000);
+  check(stored, label + ': two pieces are stored');
+  const before = { sum: await sum(c), big: 2 };
+  await c.ev('EP.App.step(32, 4); EP.App.step(0, 2); window.__drop = true; window.dispatchEvent(new Event("pagehide")); (async function () { for (var i = 0; i < 20; i++) await null; window.__dead = true; })()');
+  await closeTab(c);
+  c = await startPage({ at, label: label + ', the next start' });
+  const now = await state(c);
+  await closeTab(c);
+  return { blocks: now.sum === before.sum ? 'old' : 'new', save: now.big === 3 ? 'new' : now.big === 2 ? 'old' : 'other ' + now.big };
+}
+{
+  let r = await lastMoment(4, false, 'the last moment');
+  check(r.blocks === 'new' && r.save === 'new', 'every write of the last moment was dropped: the next start has the blocks and the big save of that moment (blocks ' + r.blocks + ', save ' + r.save + ')');
+  r = await lastMoment(3, true, 'the last moment, no room for the region');
+  check(r.blocks === 'old' && r.save === 'old', 'the region could not be kept: the big save does not come alone (blocks ' + r.blocks + ', save ' + r.save + ')');
+  looseForgotten = true;
+  r = await lastMoment(5, true, 'the control of the last moment');
+  control(r.blocks === 'old' && r.save === 'new', 'an app.js that does not ask whether the regions are kept: the save of one moment beside the blocks of another (blocks ' + r.blocks + ', save ' + r.save + ')');
+}
 console.log(fails ? 'worlds_check: FAIL (' + fails + ')' : 'worlds_check: PASS');
 A.close();
 process.exit(fails ? 1 : 0);
