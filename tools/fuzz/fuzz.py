@@ -203,6 +203,11 @@ def perturb(text):
     return text.replace("TRAP ", "TRAP x-", 1)
 
 
+def tw_lacks(line):
+    """The program uses something ember_cli does not offer its programs (a native of the test runner, growable lists): nothing to compare."""
+    return line.startswith("NO-OUTPUT") and ("unknown function" in line or "growable lists are not available here" in line)
+
+
 def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     """Run a program everywhere. Returns dict(status, diffs=[(signature, text)], lines, wasm_refused, first)."""
     res = {"status": "ok", "diffs": [], "lines": {}, "wasm_refused": None, "ran": set()}
@@ -261,7 +266,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
         res["lines"]["none@debug"] = per
         if want_tw and tools.use_tw and "interp" in per:
             twd = run_tw(tools, path, debug=True)
-            if twd.startswith("NO-OUTPUT") and "unknown function" in twd:
+            if tw_lacks(twd):
                 twd = None
             if twd is not None:
                 res["ran"].add("tw-debug")
@@ -305,7 +310,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     # (3) tree-walker
     if want_tw and tools.use_tw and base is not None:
         tw = run_tw(tools, path)
-        if tw.startswith("NO-OUTPUT") and "unknown function" in tw:
+        if tw_lacks(tw):
             tw = None                  # a math native: math_matrix_runner does not register them, so not run on the tree-walker
         elif not tw.startswith(("NO-OUTPUT", "TIMEOUT")):
             res["ran"].add("tw")
