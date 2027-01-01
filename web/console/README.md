@@ -79,6 +79,8 @@ said in a notice on the page, and a launcher that runs is left as it was.
 - **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
   Import file or Paste (a link, a project file or source; a copy or Replace when the name is taken), Rename and Delete (the last deleted cart
   can be put back from the Log or the status line). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
+- **The same cart in two windows.** What you type in one is shown in the other. If you typed in both at once, one text stays and the other is kept: a line over the page
+  brings it back (`two_windows.js`; `console/tests/two_windows_test.cjs`, `tools/page_check/windows_check.mjs`; plan 4.B.17b).
 - Share takes the place of the toolbar's Copy and Copy cart buttons, so the toolbar wraps at the same window widths as it did before Share existed, with the web font or without it (`share_check` compares the row of every toolbar item with Copy put back in Share's slot, at every width from 600 to 1600 px in 1 px steps, at 800 and 1000 px high). On the desktop toolbar, not in the embed, the cart picker is at most 14em wide (130 px in an embed); a cart's name is unique among your carts and the shipped ones.
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
   and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy whole cart is the text route there.

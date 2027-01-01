@@ -4218,6 +4218,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_one_version
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/one_version_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_one_version PROPERTIES TIMEOUT 60)
+                # one cart open in several windows: random windows over a modelled browser storage, nothing that was typed may be lost (node only)
+                add_test(NAME console_two_windows
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/two_windows_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_two_windows PROPERTIES TIMEOUT 120)
                 # ec_watch: the read-only look at a game's globals in both web modules (scalars, array elements, lists, maps); node only
                 add_test(NAME console_ec_watch
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/ec_watch_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})

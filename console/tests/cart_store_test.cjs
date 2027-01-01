@@ -605,6 +605,36 @@ section('an original of several files: the entry draft and the guard use the ent
   assert(tx.entry('g', OMAIN + 'x\n', SHIPPED) && m.has(NS + 'draft:g'), 'a draft otherwise');
 });
 
+section('the text of another window is kept: once, the longer one in place of the shorter, and one knowingly replaced copy for a cart', () => {
+  const { st, m } = fresh(), P = (t, u) => (u === undefined ? { 'main.ember': t } : { 'main.ember': t, 'util.ember': u });
+  const kept = () => st.keptProjects('hello').map((e) => e.files['main.ember']);
+  eq(st.keepOther('hello', P(ORIG), ORIG), { plain: true }, 'the original');
+  const one = st.keepOther('hello', P('fn a() {}\n'), ORIG);
+  eq([m.get(one.key), kept()], [one.raw, ['fn a() {}\n']], 'kept under the key it says');
+  eq(st.keepOther('hello', P('fn a() {}\n'), ORIG).key, one.key, 'the same text again: no second copy');
+  const more = st.keepOther('hello', P('fn a() { x(); }\n', UTIL), ORIG);
+  eq([kept(), m.has(one.key)], [['fn a() { x(); }\n'], false], 'typed on: the longer one takes its place');
+  eq(st.keepOther('hello', P('fn a() {}\n'), ORIG).key, more.key, 'a text the longer one holds is not kept twice');
+  st.keepOther('hello', P('fn b() {}\n'), ORIG);
+  eq(kept().sort(), ['fn a() { x(); }\n', 'fn b() {}\n'], 'another text is a copy of its own');
+  st.keepOther('hello', P('fn c() {}\n'), ORIG, true); st.keepOther('hello', P('fn d() {}\n'), ORIG, true);
+  eq(kept().filter((t) => /[cd]\(/.test(t)), ['fn d() {}\n'], 'one spare copy');
+  const d = st.keepOther('hello', P('fn d() {}\n'), ORIG); st.keepOther('hello', P('fn e() {}\n'), ORIG, true);
+  eq(m.get(d.key), d.raw, 'a text that had to be kept is never the spare copy that the next one replaces');
+  eq(st.keepProject('hello', P('fn mine() {}\n'), ORIG, false), 'kept', 'Revert cart keeps its project beside them');
+  eq(st.keepProject('hello', P('fn mine2() {}\n'), ORIG, false), 'kept', 'and the next one');
+  assert(['fn mine() {}\n', 'fn mine2() {}\n', 'fn b() {}\n'].every((t) => kept().indexOf(t) >= 0), 'all are there');
+});
+section('the text of another window and a store without room: null, and nothing that was kept is gone', () => {
+  const { st, m, kv } = fresh(), P = (t) => ({ 'main.ember': t });
+  const first = st.keepOther('hello', P('fn a() {}\n'), ORIG);
+  const size = () => Array.from(m).reduce((n, [k, v]) => n + k.length + v.length, 0), limit = size() + 20, lost = new Set();
+  const put = kv.set; kv.durable = (k) => !lost.has(k);
+  kv.set = (k, v) => { const was = m.get(k); put(k, v); if (size() > limit) { lost.add(k); if (was === undefined) m.delete(k); else m.set(k, was); } else lost.delete(k); };
+  eq([st.keepOther('hello', P('fn zebra() { z(); }\n'), ORIG), m.get(first.key), m.size], [null, first.raw, 1], 'refused');
+  const grown = st.keepOther('hello', P('fn a() { }\n'), ORIG);
+  eq([grown && grown.key, m.get(first.key), m.size], [first.key, grown.raw, 1], 'the text it grew from makes room for it');
+});
 
 console.log('cart_store_test: ' + (failures ? 'FAIL' : 'PASS'));
 process.exit(failures ? 1 : 0);
