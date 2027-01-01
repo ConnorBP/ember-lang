@@ -46,6 +46,30 @@
 #include <mutex>
 #include <new>
 
+// The loop (interpret_thin_impl) has to stay small. In the module for browsers without WebAssembly it is one JavaScript function, and V8 never gives
+// a function of more than 61,440 bytes of its bytecode to the compiler that makes fast code: with the traps and the calls inlined the loop was
+// over that, and ran seven times slower. So what is rare or long is a function of its own (EMBER_OWN_FN), and there also what is only middling
+// (EMBER_OWN_FN_JS). Emscripten's own optimiser puts every function that is called from one place back into that place, whatever its attributes
+// say; EMBER_FAR calls it through a pointer that it cannot see through. tools/perf/fallback_loop_size.cjs looks at the built module.
+#if defined(__GNUC__) || defined(__clang__)
+#define EMBER_OWN_FN __attribute__((noinline))
+#else
+#define EMBER_OWN_FN
+#endif
+#if EMBER_WASM2JS
+#define EMBER_OWN_FN_JS EMBER_OWN_FN
+#define EMBER_FAR_JS(f) EMBER_FAR(f)
+#else
+#define EMBER_OWN_FN_JS inline
+#define EMBER_FAR_JS(f) f
+#endif
+#if defined(__EMSCRIPTEN__)
+template <auto F> struct EmberFar { static inline decltype(F) volatile at = F; };
+#define EMBER_FAR(f) (EmberFar<&f>::at)
+#else
+#define EMBER_FAR(f) f
+#endif
+
 namespace ember {
 
 namespace {
@@ -1240,7 +1264,7 @@ static void marshal_call_args(InterpCtx& ic, const ThinInstr& in,
 // points at live memory holding only literal bytes, instead of
 // at a freed frame buffer whose reuse holds slice headers and
 // other pointers.
-static uint8_t* make_literal(InterpCtx& ic, const ThinInstr& in, int64_t& len) {
+EMBER_OWN_FN static uint8_t* make_literal(InterpCtx& ic, const ThinInstr& in, int64_t& len) {
     const ThinFunction& thf = ic.thf;
     const bool decrypt = (in.op == ThinOp::StringDecrypt);
     len = int64_t(in.meta.len);
@@ -1561,19 +1585,22 @@ static inline void store8(uint8_t* p, int64_t v) { std::memcpy(__builtin_assume_
 static inline void store8f(uint8_t* p, double v) { std::memcpy(__builtin_assume_aligned(p, 8), &v, 8); }
 
 // Memory that is not one of the frame's own words: globals, list blocks, packed fields. It may lie at any address.
-// (The module for browsers without WebAssembly reads an unaligned word byte by byte, so there the common aligned case is tried first.)
-static inline int64_t load_any(const uint8_t* p) {
+// In the module for browsers without WebAssembly a word that may be unaligned is put together byte by byte, so there the aligned case, which is
+// nearly every one, is tried first (volatile: else the compiler sees that both ways read the same and keeps only the one that is always right).
+template <class T> static inline T load_as(const uint8_t* p) {
 #if EMBER_WASM2JS
-    if (__builtin_expect((uintptr_t(p) & 7) == 0, 1)) return load8(p);
+    if (__builtin_expect((uintptr_t(p) & (sizeof(T) - 1)) == 0, 1)) return *reinterpret_cast<const volatile T*>(p);
 #endif
-    int64_t v; std::memcpy(&v, p, 8); return v;
+    T v; std::memcpy(&v, p, sizeof v); return v;
 }
-static inline void store_any(uint8_t* p, int64_t v) {
+template <class T> static inline void store_as(uint8_t* p, T v) {
 #if EMBER_WASM2JS
-    if (__builtin_expect((uintptr_t(p) & 7) == 0, 1)) { store8(p, v); return; }
+    if (__builtin_expect((uintptr_t(p) & (sizeof(T) - 1)) == 0, 1)) { *reinterpret_cast<volatile T*>(p) = v; return; }
 #endif
-    std::memcpy(p, &v, 8);
+    std::memcpy(p, &v, sizeof v);
 }
+static inline int64_t load_any(const uint8_t* p) { return load_as<int64_t>(p); }
+static inline void store_any(uint8_t* p, int64_t v) { store_as<int64_t>(p, v); }
 
 // A word of an argument (not an f32, which lies in a register as a double).
 static inline int64_t arg_word(const uint8_t* fp, const uint8_t* g, const interp_bc::BcArg& a) { return load_any((a.global ? g : fp) + a.loc); }
@@ -1663,7 +1690,7 @@ static void site_result(uint8_t* fp, int32_t a, const interp_bc::BcSite& st, int
 }
 
 // CALLN: [fp + a] = the native's result.
-static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32_t a, int32_t site) {
+EMBER_OWN_FN static void call_native_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32_t a, int32_t site) {
     const interp_bc::BcSite& st = ic.bc->sites[size_t(site)];
     const interp_bc::BcArg* args = ic.bc->args.data() + st.first;
     SitePlan& sp = ic.side->plans[size_t(site)];
@@ -1735,7 +1762,7 @@ static const ScriptPlan* plan_script(InterpCtx& ic, const ThinInstr& in, const i
 }
 
 // CALLS: [fp + a] = the function's result. False: see run_callee.
-static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32_t a, int32_t site, uint32_t& catch_target) {
+EMBER_OWN_FN static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32_t a, int32_t site, uint32_t& catch_target) {
     const interp_bc::BcSite& st = ic.bc->sites[size_t(site)];
     const interp_bc::BcArg* args = ic.bc->args.data() + st.first;
     SitePlan& sp = ic.side->plans[size_t(site)];
@@ -1779,7 +1806,7 @@ static bool call_script_site(InterpCtx& ic, uint8_t* fp, const uint8_t* g, int32
 }
 
 // ─── canonical single-instruction & terminator fallback handlers ───
-static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
+EMBER_OWN_FN static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
                                 uint32_t& catch_target, bool& have_catch_target) {
     switch (in.op) {
 
@@ -2686,7 +2713,7 @@ static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
             }
 }
 
-static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
+EMBER_OWN_FN static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
                                uint32_t cur_block, uint32_t& next_block,
                                InterpResult& result) {
     const ThinFunction& thf = ic.thf;
@@ -2749,7 +2776,7 @@ static bool exec_fallback_term(InterpCtx& ic, const ThinTerm& term,
     return false;
 }
 
-static inline bool eval_flt_cmp(double a, double b, uint8_t pred) {
+EMBER_OWN_FN_JS static bool eval_flt_cmp(double a, double b, uint8_t pred) {
     if (std::isnan(a) || std::isnan(b)) return pred == 1;
     switch (pred) {
     case 0: return a == b;
@@ -2762,7 +2789,7 @@ static inline bool eval_flt_cmp(double a, double b, uint8_t pred) {
     }
 }
 
-static inline int64_t exec_int_divmod(int64_t a, int64_t b, uint8_t flags,
+EMBER_OWN_FN_JS static int64_t exec_int_divmod(int64_t a, int64_t b, uint8_t flags,
                                       uint16_t bits, bool is_mod) {
     // nearly every division of a game: both fit 32 bits, and there the machine divides faster (a narrow signed type is left to the code below: its
     // operands have to be narrowed first)
@@ -2802,34 +2829,35 @@ static inline int64_t exec_int_divmod(int64_t a, int64_t b, uint8_t flags,
 #endif
 #endif
 
-static inline int64_t load_part(const uint8_t* p, uint16_t w, uint8_t nk) {
+EMBER_OWN_FN_JS static int64_t load_part(const uint8_t* p, uint16_t w, uint8_t nk) {
     uint64_t u;
     switch (w) {
     case 1: u = p[0]; break;
-    case 2: { uint16_t x; std::memcpy(&x, p, 2); u = x; break; }
-    case 4: { uint32_t x; std::memcpy(&x, p, 4); u = x; break; }
+    case 2: u = load_as<uint16_t>(p); break;
+    case 4: u = load_as<uint32_t>(p); break;
     default: u = uint64_t(load_any(p)); break;
     }
     return interp_bc::apply_norm(int64_t(u), nk);
 }
-static inline void store_part(uint8_t* p, uint16_t w, int64_t v) {
+EMBER_OWN_FN_JS static void store_part(uint8_t* p, uint16_t w, int64_t v) {
     switch (w) {
     case 1: p[0] = uint8_t(v); return;
-    case 2: { const uint16_t x = uint16_t(v); std::memcpy(p, &x, 2); return; }
-    case 4: { const uint32_t x = uint32_t(v); std::memcpy(p, &x, 4); return; }
+    case 2: store_as<uint16_t>(p, uint16_t(v)); return;
+    case 4: store_as<uint32_t>(p, uint32_t(v)); return;
     default: store_any(p, v); return;
     }
 }
-static inline double load_f32(const uint8_t* p) { float f; std::memcpy(&f, p, 4); return double(f); }
-static inline void store_f32(uint8_t* p, double d) { const float f = float(d); std::memcpy(p, &f, 4); }
+static inline double load_f32(const uint8_t* p) { return double(load_as<float>(p)); }
+static inline void store_f32(uint8_t* p, double d) { store_as<float>(p, float(d)); }
 
-[[noreturn]] static void trap_bounds(int64_t idx, int64_t len, bool range) {
+[[noreturn]] EMBER_OWN_FN static void trap_bounds(int64_t idx, int64_t len, bool range) {
     InterpTrap bt(TrapReason::BoundsCheck, "bounds check: index out of range");
     if (!range) { bt.n_ops = 2; bt.ops[0] = idx; bt.ops[1] = len; }   // GA-DIAG-04
     throw bt;
 }
-[[noreturn]] static void trap_budget() { EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded, "budget exceeded"); }
-[[noreturn]] static void trap_term(const ThinFunction& thf, const ThinTerm& term) {
+[[noreturn]] EMBER_OWN_FN static void trap_entry_budget() { EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded, "budget exceeded at function entry"); }
+[[noreturn]] EMBER_OWN_FN static void trap_budget() { EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded, "budget exceeded"); }
+[[noreturn]] EMBER_OWN_FN static void trap_term(const ThinFunction& thf, const ThinTerm& term) {
     if (term.loc.line != 0 || term.trap_text) {
         InterpTrap tt(TrapReason(term.trap_reason),
                       term.trap_text ? trap_text_of(term.trap_text).c_str()
@@ -2844,12 +2872,18 @@ static inline void store_f32(uint8_t* p, double d) { const float f = float(d); s
                                 ? trap_term_detail(term.trap_reason, thf.name).c_str()
                                 : "trap terminator");
 }
+[[noreturn]] EMBER_OWN_FN static void trap_depth() { EMBER_INTERP_TRAP_THROW(TrapReason::StackOverflow, "stack overflow: call depth exceeded"); }
+[[noreturn]] EMBER_OWN_FN static void trap_code(const char* what) { EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, what); }
 static inline void depth_check(context_t* ectx, bool on) {
     if (!on) return;
     const int32_t depth = ectx->call_depth;
-    if (__builtin_expect(depth < 0 || int64_t(depth) >= int64_t(ectx->max_call_depth) - 1, 0))   // (64 bit: maxd - 1 wraps at INT32_MIN)
-        EMBER_INTERP_TRAP_THROW(TrapReason::StackOverflow, "stack overflow: call depth exceeded");
+    if (__builtin_expect(depth < 0 || int64_t(depth) >= int64_t(ectx->max_call_depth) - 1, 0)) trap_depth();   // (64 bit: maxd - 1 wraps at INT32_MIN)
     ectx->call_depth = depth + 1;
+}
+// Where a block starts that something other than a decoded jump leads to.
+EMBER_OWN_FN static const interp_bc::BcInstr* block_start(const interp_bc::BcFunction& bc, uint32_t block, const char* what) {
+    if (block >= bc.block_pc.size() || bc.block_pc[block] == interp_bc::kNoPc) trap_code(what);
+    return bc.code.data() + bc.block_pc[block];
 }
 
 static void interpret_thin_impl(InterpCtx& ic) {
@@ -2865,8 +2899,7 @@ static void interpret_thin_impl(InterpCtx& ic) {
     if (check_budget && !ic.entry_has_budget_check) {
         const int64_t cost = ic.entry_cost;
         if (cost > 0 && ectx->budget_remaining <= cost) {   // (reported at the call: this function is not `top` yet)
-            EMBER_INTERP_TRAP_THROW(TrapReason::BudgetExceeded,
-                "budget exceeded at function entry");
+            EMBER_FAR(trap_entry_budget)();
         }
         ectx->budget_remaining -= cost;
     }
@@ -2932,23 +2965,16 @@ static void interpret_thin_impl(InterpCtx& ic) {
         HERE();
         uint32_t catch_target = 0;
         bool have_catch_target = false;
-        exec_fallback_instr(ic, thf.blocks[size_t(ins.a)].instrs[size_t(ins.b)], catch_target, have_catch_target);
-        if (__builtin_expect(have_catch_target, 0)) {
-            if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
-                EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                    "interpret_thin: catch target out of range");
-            pc = code + bc.block_pc[catch_target];
-        }
+        EMBER_FAR(exec_fallback_instr)(ic, thf.blocks[size_t(ins.a)].instrs[size_t(ins.b)], catch_target, have_catch_target);
+        if (__builtin_expect(have_catch_target, 0)) pc = block_start(bc, catch_target, "interpret_thin: catch target out of range");
         BC_NEXT();
     }
     BC_CASE(OP_TERM_FALLBACK) {
         HERE();
         uint32_t next_blk = 0;
-        if (exec_fallback_term(ic, thf.blocks[size_t(ins.a)].term, uint32_t(ins.a), next_blk, result))
+        if (EMBER_FAR(exec_fallback_term)(ic, thf.blocks[size_t(ins.a)].term, uint32_t(ins.a), next_blk, result))
             return;
-        if (next_blk >= bc.block_pc.size() || bc.block_pc[next_blk] == kNoPc)
-            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: jump target out of range");
-        pc = code + bc.block_pc[next_blk];
+        pc = block_start(bc, next_blk, "interpret_thin: jump target out of range");
         BC_NEXT();
     }
 
@@ -2984,7 +3010,7 @@ static void interpret_thin_impl(InterpCtx& ic) {
     BC_CASE(OP_LIT) {
         HERE();
         int64_t len = 0;
-        const uint8_t* text = make_literal(ic, thf.blocks[size_t(ins.b)].instrs[size_t(ins.c)], len);
+        const uint8_t* text = EMBER_FAR(make_literal)(ic, thf.blocks[size_t(ins.b)].instrs[size_t(ins.c)], len);
         A_I(intptr_t(text));
         store8(fp + ins.a + 8, len);
         BC_NEXT();
@@ -3067,19 +3093,15 @@ static void interpret_thin_impl(InterpCtx& ic) {
     BC_CASE(OP_CALLN) {
         HERE();
         if (ins.flags & 1) depth_check(ectx, check_depth);
-        call_native_site(ic, fp, g, ins.a, ins.b);
+        EMBER_FAR_JS(call_native_site)(ic, fp, g, ins.a, ins.b);
         BC_NEXT();
     }
     BC_CASE(OP_CALLS) {
         HERE();
         if (ins.flags & 1) depth_check(ectx, check_depth);
         uint32_t catch_target = 0;
-        if (__builtin_expect(!call_script_site(ic, fp, g, ins.a, ins.b, catch_target), 0)) {
-            if (catch_target >= bc.block_pc.size() || bc.block_pc[catch_target] == kNoPc)
-                EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                    "interpret_thin: catch target out of range");
-            pc = code + bc.block_pc[catch_target];
-        }
+        if (__builtin_expect(!EMBER_FAR_JS(call_script_site)(ic, fp, g, ins.a, ins.b, catch_target), 0))
+            pc = block_start(bc, catch_target, "interpret_thin: catch target out of range");
         BC_NEXT();
     }
 
@@ -3164,15 +3186,14 @@ static void interpret_thin_impl(InterpCtx& ic) {
         result.f = B_F;
         return;
     }
-    BC_CASE(OP_TERM_TRAP) { HERE(); trap_term(thf, thf.blocks[size_t(ins.a)].term); }
+    BC_CASE(OP_TERM_TRAP) { HERE(); EMBER_FAR(trap_term)(thf, thf.blocks[size_t(ins.a)].term); }
 
 #if EMBER_BC_COMPUTED_GOTO
-    BC_CASE(OP_EXT) { HERE(); EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: invalid bytecode opcode"); }
+    BC_CASE(OP_EXT) { HERE(); trap_code("interpret_thin: invalid bytecode opcode"); }
 #else
         default:
             HERE();
-            EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction,
-                "interpret_thin: invalid bytecode opcode");
+            trap_code("interpret_thin: invalid bytecode opcode");
         }
     }
 #endif
