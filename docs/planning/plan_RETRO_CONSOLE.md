@@ -317,7 +317,7 @@ of an interpreter call.
 | `vox_at(x: i64, y: i64, z: i64)` | `void(int64_t x3)` | native 104: the anchor of the next `vox_spr` | 1 |
 | `vox_spr(id: i64, w: i64, h: i64, flags: i64) -> i64` | `int64_t(int64_t x4)` | native 105: an upright picture in the world, hidden by nearer blocks; pixels drawn | 1 + columns + pixels `>> 4` |
 | `vox_icon(id: i64, x: i64, y: i64, flags: i64)` | `void(int64_t x4)` | native 106: block `id` as an 8x8 (flag 1: 16x16) icon at screen x, y; follows `camera()` | pixels `>> 4` |
-| `voice(wave: i64, vol: i64)` | `void(int64_t,int64_t)` | voice for later `tone`/`beep`: wave clamped 0..4, vol 0..15; default (0, 8) | 0 |
+| `voice(wave: i64, vol: i64)` | `void(int64_t,int64_t)` | voice for later `tone`/`beep`: wave clamped 0..4 (since 2027-01-01 8..12: the same waves as soft tones), vol 0..15; default (0, 8) | 0 |
 | `tone(f0: i64, f1: i64, ms: i64)` | `void(int64_t x3)` | queue a note sliding f0 to f1 Hz with the current voice (2.8); f clamped 20..20000, ms 1..2000; dropped if 32 already queued | 0 |
 | `beep(f: i64, ms: i64)` | `void(int64_t,int64_t)` | `tone(f, f, ms)` | 0 |
 | `rnd(n: i64) -> i64` | `int64_t(int64_t)` | uniform-ish in [0, n): `xorshift32() % n`; 0 if `n <= 0` | 0 |

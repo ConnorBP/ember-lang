@@ -86,7 +86,7 @@ async function nightSection() {
     const a = await day(undefined, k), drums = a.n.music.filter((m) => (m[1] & 7) === 4).length, D = loud(a.d.music, 1800), N = loud(a.n.music, 1800);
     check(a.s2.low && drums === 0 && N < D * 0.5 && a.n.music.length > 10, LAND[k] + ' by night: no drums, and less than half of the sound (' + Math.round(100 * N / D) + ' %)');
   }
-  const c = await day(mutate('let low = n >= 8 || g_under != 0;', 'let low = n >= 80;'), 7); control(c.n.music.filter((m) => (m[1] & 7) === 4).length > 0 || loud(c.n.music, 1800) > loud(c.d.music, 1800) * 0.5, 'a night like a day');
+  const c = await day(mutate('let n = night_level(); let low = n >= 8 || g_under != 0;', 'let n = 0; let low = false;'), 7); control(c.n.music.filter((m) => (m[1] & 7) === 4).length > 0 || loud(c.n.music, 1800) > loud(c.d.music, 1800) * 0.5, 'a night like a day');
   // under the ground: the night's half, from the same step on; and back
   const b = await begin(); const at = await V.toLand(b, 3); await b.cmd(701, V.HOUR.day); await b.idle(600); const y = at.y - 14; await b.cmd(99, at.x - 2, y, at.z - 2, 5, 0, 3, 5); await b.cmd(120, at.x, y, at.z, 0, 0);
   let before = null, after = null; for (let t = 0; t < 400 && !after; t++) { const s = await state(b); if (s.low) after = s; else before = s; }

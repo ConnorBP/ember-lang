@@ -426,7 +426,7 @@ fn tick() {
 
 | Signature | What it does |
 |---|---|
-| `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8) |
+| `voice(wave: i64, vol: i64)` | choose the voice for later notes: wave 0..4, volume 0..15 (default 0, 8). Wave + 8 is the same wave as a soft tone: it swells and fades, up to 10 seconds (section 7) |
 | `tone(f0: i64, f1: i64, ms: i64)` | play a note that slides from `f0` Hz to `f1` Hz over `ms` milliseconds |
 | `beep(f: i64, ms: i64)` | a steady note: `tone(f, f, ms)` |
 | `music(tune: u8[]) -> i64` | play a tune text (a header line, up to five lanes — `lead`/`bass`/`arp`/`drums`/`pad` — of 16 steps per bar, optional `filter`/`fallback`/`reverb`/`send`/`glue`/`duck`, and a `chords` line); returns 1 when it now plays, 0 when rejected (one `music:` line in the Log, and the prior music plays on). Same tune name keeps its place; another starts at step 0 |
@@ -1080,9 +1080,17 @@ dropped. `voice(wave, vol)` picks the wave and loudness:
 voice(0, 8);  tone(330, 660, 90);     // a rising "jump": square, 330 Hz up to 660 Hz in 90 ms
 voice(4, 10); tone(1800, 300, 260);   // a hiss: noise, sliding down
 voice(2, 9);  beep(440, 120);         // a steady triangle note
+voice(12, 3); tone(420, 500, 5000);   // a gust of wind: soft noise (8 + 4), five seconds
 ```
 
-Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms. Sound starts after your first click or
+**Soft tones.** Every note begins within 3 ms, which is right for a jump and wrong for wind. Add 8 to the wave (8 to 12) and
+the tone comes up in a straight line over the first 40% of its length and goes down to nothing over the rest, so it has no
+edge at either end; it may be up to 10,000 ms long. Let one begin before the last has gone and the wind never stops. Four
+soft tones sound at once, in places of their own: a fifth is not begun, and none ever takes the place of a note or of the
+music. Two gusts of soft noise never begin with the same noise. Keep them low (volume 1 to 4) and far apart; a mute and
+the volume hold for them as for everything.
+
+Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms (a soft tone: 1..10000). Sound starts after your first click or
 key press (browsers insist). The speaker button on the console (or the key M) mutes everything, say to listen to
 your own music, and is remembered; the toolbar has the same toggle and a volume slider.
 
