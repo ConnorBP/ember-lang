@@ -298,7 +298,7 @@ async function quietSection() {
     await S.save(s); const n0 = (await cmd(s, 704))[0]; for (let i = 0; i < 4; i++) { await cmd(s, 617); await run(s, QUICK ? 700 : 1400, 0); } const n1 = (await cmd(s, 704))[0], c = await countHere(s); end(g); return { saves: n1 - n0, tin: c[K.I_TIN] };
   };
   const a = await day(CART), most = QUICK ? 3 : 5; check(a.saves <= most && a.tin === 2400, 'three lines that run for ' + (QUICK ? 2800 : 5600) + ' ticks: ' + a.saves + ' saves, those of the clock (' + JSON.stringify(a) + ')');
-  const c = await day(mutate(CART, 'if (s < 2 && d > WK_OUT && d < 200', 'if (s < 2 && d < 200')); control(c.saves > a.saves + 4, 'entries that ask for a save wherever they are (' + c.saves + ' saves)');
+  const c = await day(mutate(mutate(CART, 'if (s < 2 && d > WK_OUT && d < 200', 'if (s < 2 && d < 200'), '(wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT)', '(true)')); control(c.saves > a.saves + 4, 'entries that ask for a save wherever they are (' + c.saves + ' saves)');
 }
 
 // ================================================================ over the border of two region files, and a battery that dies at every moment
