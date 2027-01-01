@@ -329,7 +329,8 @@ flow_next() -> i64; flow_was() -> i64   // next place washed away, set or (bit 4
 // All that runs is worked out from sources and solid blocks: same blocks, same water. Never write the running block yourself.
 
 // Endless worlds & persistent things
-vox_ready() -> i64; vox_saved() -> i64; vox_world(id) -> i64; vox_world_erase(id) -> i64;
+vox_ready() -> i64; vox_saved() -> i64; vox_unsaved(x, z) -> i64;   // ticks the land there has unsaved changes: 0 stored, 1 << 40 never
+vox_world(id) -> i64; vox_world_erase(id) -> i64;
 vox_world_count() -> i64; vox_world_nth(i) -> i64;
 thing_put(kind, x, y, z, a, b, c, d) -> i64; thing_get(id, field) -> i64;
 thing_set(id, field, value) -> i64; thing_del(id) -> i64;
