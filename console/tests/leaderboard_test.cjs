@@ -26,6 +26,7 @@ const LB = require(path.join(ROOT, 'tools', 'market', 'leaderboards.cjs'));
 const { buildIndex } = require(path.join(ROOT, 'tools', 'market', 'build_index.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -203,7 +204,7 @@ function makeMockWasmModule() {
 }
 
 async function main() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'leaderboard_test-'));
+  const scratch = tidy.mk('leaderboard_test-');
   process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 
   // ---- 1. Strict Player ID, Board, Score, Sorting & Top-50 Cap ----

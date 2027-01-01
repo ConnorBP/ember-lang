@@ -12,6 +12,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { spawn } = require('child_process');
+const tidy = require('../../../tools/test_tmp/tidy.cjs');
 
 const argv = process.argv.slice(2);
 const wasmPath = argv[0], prefix = argv[1];
@@ -19,7 +20,7 @@ function opt(name, dflt) { const i = argv.indexOf(name); return i >= 0 ? argv[i 
 if (!wasmPath || !prefix) { console.error('usage: worklet_render.cjs MODULE.wasm PREFIX [--chrome P] [--port N] [--out DIR]'); process.exit(2); }
 const chrome = opt('--chrome', '/usr/bin/chromium');
 const port = +opt('--port', '9633');
-const outDir = opt('--out', fs.mkdtempSync(path.join(require('os').tmpdir(), 'worklet-')));
+const outDir = opt('--out', tidy.mk('worklet-'));
 fs.mkdirSync(outDir, { recursive: true });
 
 const meta = JSON.parse(fs.readFileSync(prefix + '.json', 'utf8'));

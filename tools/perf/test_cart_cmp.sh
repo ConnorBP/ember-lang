@@ -3,7 +3,8 @@
 # not in the allowlist, and zero on a MATCH or an allowlisted fallback. No console build needed.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d "${TMPDIR:-/tmp}/cart_cmp_test.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../test_tmp/tidy.sh"
+tidy_mk T cart_cmp_test
 mkdir "$T/carts"
 echo "fn main() {}" > "$T/carts/fakecart.ember"
 cat > "$T/fake_run" <<'FAKE'

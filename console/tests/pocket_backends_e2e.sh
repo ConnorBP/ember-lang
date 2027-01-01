@@ -16,7 +16,8 @@ FIX="$REPO/console/tests/fixtures"
 CARTS="$REPO/console/carts"
 JITRE='backend: jit-(x64|arm64)'
 
-T="$(mktemp -d "${TMPDIR:-/tmp}/pocket_e2e.XXXXXX")" || exit 2
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk T pocket_e2e || exit 2
 # Cleanup without a recursive delete: the tree is at most three levels deep (dir/sub/file), so remove files, then directories,
 # deepest first.
 cleanup() {
@@ -28,7 +29,7 @@ cleanup() {
     rmdir "$T" 2>/dev/null
     return 0
 }
-trap cleanup EXIT
+tidy_trap cleanup
 
 # A 4x4 24-bit BMP icon (the same bytes console/linux/test_headless.sh wrote).
 make_icon() {

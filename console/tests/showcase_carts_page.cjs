@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const site = path.join(root, 'web/console');
@@ -43,7 +44,7 @@ setTimeout(function () {
 
 function runOnce(query, waitMs) {
   return new Promise((resolve) => {
-    const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'scp-'));
+    const prof = tidy.mk('scp-');
     let proc, report = null, done = false;
     const finish = (r) => { if (done) return; done = true; try { proc.kill('SIGKILL'); } catch (e) { /* gone */ } srv.close(); resolve(r); };
     const srv = http.createServer((q, r) => {

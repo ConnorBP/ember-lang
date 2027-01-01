@@ -9,11 +9,12 @@ const http = require('http');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { spawn, execFileSync } = require('child_process');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const KIT = path.join(REPO, 'web', 'console', 'agent', 'ember-kit.mjs');
 const KIT_TEXT = fs.readFileSync(KIT, 'utf8');
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent_kit_test-'));
+const scratch = tidy.mk('agent_kit_test-');
 const count = { fails: 0, checks: 0 };
 function check(c, m) { count.checks++; console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) count.fails++; }
 /** Prints the end of a test and gives its exit code. */

@@ -9,7 +9,8 @@ fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
 PROBE="$REPO/console/tests/fixtures/stick_probe.ember"
-TMP="$(mktemp -d)"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../test_tmp/tidy.sh"
+tidy_mk TMP test_console_run_sticks
 # The probe traces 7 lines per change: S lx ly rx ry held press. Flatten each record to one line per tick.
 flat() { awk '/^LOG t[0-9]+ S$/ { if (rec != "") print rec; rec = $2; n = 0; next } /^LOG t/ { rec = rec " " $3; next } END { if (rec != "") print rec }'; }
 

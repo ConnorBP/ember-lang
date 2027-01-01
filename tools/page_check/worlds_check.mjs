@@ -21,10 +21,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import tidy from '../test_tmp/tidy.cjs';
 const require = createRequire(import.meta.url);
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
-const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_worlds_page.'));
+const OUT = process.env.OUT ? path.resolve(process.env.OUT) : tidy.mk('ember_worlds_page.');
 fs.mkdirSync(OUT, { recursive: true });
 const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9899);   // (PORT to PORT + 7 are the page's servers)
 if (DBG >= PORT && DBG <= PORT + 7) throw new Error('DBG ' + DBG + ' is one of the ports of the page (' + PORT + ' to ' + (PORT + 7) + ')');

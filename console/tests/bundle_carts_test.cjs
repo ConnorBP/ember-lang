@@ -14,6 +14,7 @@ const REPO = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const TOOL = path.join(REPO, 'tools', 'bundle_carts.cjs');
 const HASH = path.join(REPO, 'tools', 'console_inputs_hash.sh');
 const Bundle = require(path.join(REPO, 'web', 'console', 'cart_bundle.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let failures = 0;
 function ok(name) { console.log('ok ' + name); }
@@ -22,7 +23,7 @@ function section(name, fn) { try { fn(); ok(name); } catch (e) { fail(name, e); 
 function assert(c, what) { if (!c) throw new Error(what); }
 function eq(a, b, what) { if (a !== b) throw new Error(what + ': got ' + JSON.stringify(a).slice(0, 300) + ', want ' + JSON.stringify(b).slice(0, 300)); }
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle_carts_test-'));
+const scratch = tidy.mk('bundle_carts_test-');
 process.on('exit', () => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch (e) { /* left behind */ } });
 let n = 0;
 function repoWith(carts) {

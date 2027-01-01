@@ -18,9 +18,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import tidy from '../test_tmp/tidy.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
-const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_blobs_page.'));
+const OUT = process.env.OUT ? path.resolve(process.env.OUT) : tidy.mk('ember_blobs_page.');
 fs.mkdirSync(OUT, { recursive: true });
 const PORT = +(process.env.PORT || 9885), DBG = +(process.env.DBG || 9887);
 const MODULE_DIR = process.env.EMBER_WEB_MODULE_DIR ? path.resolve(process.env.EMBER_WEB_MODULE_DIR) : '';

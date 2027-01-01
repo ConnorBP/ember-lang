@@ -28,6 +28,7 @@ const ROOT = path.resolve(args[0]);
 
 const AI = require(path.join(ROOT, 'tools', 'market', 'ai_reviewer.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -692,7 +693,7 @@ function runHygieneChecks() {
 }
 
 async function main() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ember-ai-review-'));
+  const scratch = tidy.mk('ember-ai-review-');
   try {
     await runUnitTests();
     await runNodeServerTests(scratch);

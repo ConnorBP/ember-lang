@@ -6,6 +6,7 @@
 // The folders: shader_pins_test --repo . --out DIR writes one (EMBER_GLSL_TEXT=long: the text before shader_text.cpp).
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), cp = require('child_process'), os = require('os');
+const tidy = require('../test_tmp/tidy.cjs');
 const [oldDir, newDir, ...more] = process.argv.slice(2);
 if (!oldDir || !newDir) { console.error('usage: node same_program.cjs OLD_DIR NEW_DIR [BACKEND ...]'); process.exit(2); }
 const TIME = process.env.TIME === '1';
@@ -66,7 +67,7 @@ function look(backend) {
     });
     const end = (o) => { clearTimeout(timer); browser.kill(); srv.close(); resolve(o); };
     srv.listen(0, '127.0.0.1', () => {
-      const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'same_program.'));
+      const profile = tidy.mk('same_program.');
       browser = cp.spawn(process.env.HS || 'chromium', ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle', '--use-angle=' + backend, '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
         '--disable-gpu-watchdog', '--user-data-dir=' + profile, 'http://127.0.0.1:' + srv.address().port + '/'], { stdio: 'ignore' });
       timer = setTimeout(() => end({ rows: [], info: '', err: 'the browser did not answer' }), 500000);

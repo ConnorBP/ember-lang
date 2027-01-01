@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const cp = require('child_process');
 const REPO = path.resolve(process.argv[2] || '.');
 const H = require(path.join(REPO, 'web', 'console', 'handheld_export.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let failures = 0;
 function eq(a, b, what) { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error(what + ': got ' + x + ', want ' + y); }
@@ -20,7 +21,7 @@ function assert(c, what) { if (!c) throw new Error(what); }
 function test(name, fn) {
   return Promise.resolve().then(fn).then(() => console.log('ok   ' + name), (e) => { failures++; console.log('FAIL ' + name + ': ' + String((e && e.message) || e).slice(0, 600)); });
 }
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ember_handheld_test.'));
+const TMP = tidy.mk('ember_handheld_test.');
 let counter = 0;
 const fresh = (n) => { const d = path.join(TMP, n + '_' + (counter++)); fs.mkdirSync(d); return d; };
 const run = (cmd, args, opt) => cp.spawnSync(cmd, args, Object.assign({ encoding: 'utf8' }, opt || {}));

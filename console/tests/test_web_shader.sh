@@ -7,7 +7,8 @@ REPO="${1:-}"
 [ -d "$REPO/web/console" ] || { echo "usage: $0 <repo>" >&2; exit 2; }
 CHROME="$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)"
 if [ -z "$CHROME" ] || ! command -v python3 >/dev/null; then echo "SKIP: no chromium"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
-T="$(mktemp -d "${TMPDIR:-/tmp}/ember_web_shader.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk T ember_web_shader
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 # the served root holds the repo's web/ and console/ and, when node is there, Cairnlight's bench carts as /gen/ (web_shader_cairn_page)
 mkdir "$T/root"; ln -s "$REPO/console" "$T/root/console"
@@ -59,7 +60,7 @@ cleanup() {
     if [ "$(ls "$REPO/web/console" | wc -l)" -ne "$REPO_FILES" ]; then echo "FAIL: the cleanup changed the files of $REPO/web/console" >&2; exit 1; fi
 }
 REPO_FILES=$(ls "$REPO/web/console" | wc -l)
-trap cleanup EXIT
+tidy_trap cleanup
 sleep 1
 mkdir "$T/profile"
 for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_shapes_page web_shader_glass_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)

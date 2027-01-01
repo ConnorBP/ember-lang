@@ -32,6 +32,7 @@ const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
 const AR = require(path.join(ROOT, 'tools', 'market', 'ai_reviewer.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const { createAuthAdmin } = require(path.join(ROOT, 'tools', 'market', 'auth_admin.cjs'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -82,7 +83,7 @@ function cleanAi(onCall) {
 }
 function isLlmCall(url) { return String(url).endsWith('/chat/completions'); }
 
-function mkTmp(name) { return fs.mkdtempSync(path.join(os.tmpdir(), 'market_robust_' + name + '-')); }
+function mkTmp(name) { return tidy.mk('market_robust_' + name + '-'); }
 
 function bmp24() {
   const rowBytes = Math.floor((24 * 24 + 31) / 32) * 4;
@@ -836,7 +837,7 @@ async function scWordsSigned(S) {
 // The signing tool's --words option produces what both servers accept, and the tool's check sees a changed word.
 async function scSignerWords() {
   const { spawnSync } = require('child_process');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'signer-'));
+  const dir = tidy.mk('signer-');
   const files = [];
   const put = (name, text) => { const f = path.join(dir, name); fs.writeFileSync(f, text); files.push(f); return f; };
   try {

@@ -6,9 +6,10 @@ BIN="${1:?usage: $0 POCKET_NATIVE REPO}"; REPO="${2:?usage: $0 POCKET_NATIVE REP
 PROBE="$REPO/console/tests/fixtures/stick_probe.ember"
 RUNNER_ARGS=()
 [ -n "${EMBER_RUNNER:-}" ] && read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
-TMP="$(mktemp -d)"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk TMP test_pocket_pad_window
 cleanup() { rm -f "$TMP"/*; rmdir "$TMP" 2>/dev/null; }
-trap cleanup EXIT
+tidy_trap cleanup
 fail() { echo "FAIL: $*"; exit 1; }
 run() {
   local drv="$1"

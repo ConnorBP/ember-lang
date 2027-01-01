@@ -12,12 +12,13 @@ const path = require('path');
 const vm = require('vm');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 const args = process.argv.slice(2);
 if (args.length < 1) { console.error('usage: pwa_site_test.cjs <REPO>'); process.exit(2); }
 const ROOT = path.resolve(args[0]);
 const WEB = path.join(ROOT, 'web', 'console');
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'pwa_site_test-'));
+const scratch = tidy.mk('pwa_site_test-');
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 
 let failures = 0, checks = 0;

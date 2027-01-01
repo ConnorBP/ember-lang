@@ -23,8 +23,8 @@ run_bin() {
     fi
 }
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_linux_test.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk TMP_DIR ember_linux_test
 
 SCRIPTS_DIR="$TMP_DIR/scripts"
 SAVES_DIR="$TMP_DIR/saves"

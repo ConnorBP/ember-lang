@@ -23,6 +23,7 @@ if (pos.length < 1) { console.error('usage: cart_bundle_test.cjs <REPO> [module.
 const REPO = path.resolve(pos[0]);
 const MODULES = pos.slice(1).map((m) => path.resolve(m));
 const B = require(path.join(REPO, 'web', 'console', 'cart_bundle.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 const FIX = path.join(REPO, 'console', 'tests', 'fixtures', 'bundle');
 
 let failures = 0;
@@ -298,7 +299,7 @@ if (NATIVE) {
     return n + ' folders';
   });
   section('differential: generated import chains (depth 64 passes, 65 is an error in both)', () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle_diff_'));
+    const tmp = tidy.mk('bundle_diff_');
     try {
       const ch = genChains();
       for (const k of Object.keys(ch)) {
