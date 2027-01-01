@@ -197,6 +197,7 @@ fn cd_bodies(k: i64, lo: i64, hi: i64) -> i64 {          // how many have a part
 // the body b goes as far as that, if it has room there (go: false: is there any?); the eye follows softly (player.ember g_lag)
 fn cd_shift(b: i64, dx: i64, dy: i64, dz: i64, go: bool) -> bool {
     let s = cd_size(b); let w = (s & 4095) >> 1; let x = body_get(b, 0) + dx; let y = body_get(b, 1) + dy; let z = body_get(b, 2) + dz;
+    if (y + (s >> 12) >= g_wy * 256) { return false; }          // (the top of the world)
     for (let mut a = (x - w) >> 8; a <= (x + w) >> 8; a += 1) { for (let mut c = (z - w) >> 8; c <= (z + w) >> 8; c += 1) { for (let mut e = y >> 8; e <= (y + (s >> 12) - 1) >> 8; e += 1) { if (!free_cell(a, e, c)) { return false; } } } }
     if (!go) { return true; }
     let u = body_get(b, 3); let v = dy != 0 ? 0 : body_get(b, 4); let t = body_get(b, 5); body_set(b, x, y, z); body_vel(b, u, v, t);
@@ -250,7 +251,7 @@ fn cd_lifts() {
     }
 }
 fn cd_lands() {          // the first tick in a land: whoever was on a lift is on it again (he hangs over it, or stands in it, for it is a step farther than the block says)
-    let k = gd_key(g_px >> 8, g_py >> 8, g_pz >> 8); if (cd_v(k) != B_LIFT && cd_v(k + 1) != B_LIFT && (cd_v(k) != 0 || cd_v(k - 1) != 0)) { return; }
+    let k = gd_key(g_px >> 8, g_py >> 8, g_pz >> 8); if (cd_v(k) != B_LIFT && cd_v(k + 1) != B_LIFT && g_ground != 0) { return; }
     for (let mut e = k - 24; e < k + 24; e += 1) { if (cd_v(e) == B_LIFT) { cd_shift(0, 0, ((e & 127) + 1) * 256 - g_py, 0, true); g_lag = 0; return; } }
 }
 
@@ -280,7 +281,7 @@ fn cd_hint(n: i64) -> i64 { return fw_row("A CORD TAKES A PULL ALONG.|A LIFT CLI
 fn cd_new() { cd_n = 0; cd_i = 0; cd_qn = 0; cd_kn = 0; cd_pn = 0; cd_look = true; cd_hn = 0; cd_fix = true; cd_ln = 0; for (let mut i = 0; i < 16; i += 1) { cd_lk[i] = 0; } }
 fn cd_tick() {
     let t = g_play_t;
-    if (cd_fix && vox_ready() >= 48) { cd_fix = false; cd_lands(); }
+    if (cd_fix && st_cover(g_px >> 8, g_pz >> 8)) { cd_fix = false; cd_lands(); }          // (not vox_ready alone: in the first tick it still speaks of the place the title looked at)
     if ((t & 31) == 21 || cd_look) { cd_scan(); let h = g_inv_n[g_sel] > 0 ? g_inv_id[g_sel] : 0; if (cd_is(h)) { hint_show(h < B_LIFT ? H_CORD : H_LIFT + h - B_LIFT); } }
     if (cd_pn > 0 && (t & 3) == 2) { cd_plates(); }
     if (cd_i < cd_n) { cd_run(); } else if (cd_qn > 0) { cd_next(); }

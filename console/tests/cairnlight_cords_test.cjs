@@ -22,7 +22,7 @@ const zlib = require('zlib');
 const B = require('./cairnlight_belts_test.cjs');
 const { S, K, belt, crate, spout, held, goods, workOf, countHere, readInto, stand, stick, me, F1, many, off } = B;
 const { CART, FLOOR, mutate, rng, cmd, run, tk, same, show, sum } = S;
-const QUICK = process.argv.includes('--quick');
+const QUICK = process.argv.includes('--quick'), EVERY = +(process.env.CORDS_EVERY || 0);          // (CORDS_EVERY=n: of the moments at which the battery dies every n-th)
 const ONLY = (process.env.CORDS_ONLY || '').split(',').filter(Boolean), SKIP = (process.env.CORDS_SKIP || '').split(',').filter(Boolean), asked = new Set();
 const want = (n) => { asked.add(n); return (ONLY.length === 0 || ONLY.includes(n)) && !SKIP.includes(n); };
 let M, fails = 0, checks = 0;
@@ -51,6 +51,7 @@ fn cd_ops(op: i64) {
     if (op == 818) { let mut n: i64 = 0; let mut y0: i64 = 0; for (let mut k: i64 = 0; k < load(54); k += 1) { if (vox_get(load(51), load(52) + k, load(53)) == B_LIFT) { n += 1; y0 = load(52) + k; } } tracen(eye_y()); tracen(n); tracen(y0); }
     if (op == 1617) { g_warm = WARM_MAX; }
     if (op == 819) { for (let mut h: i64 = H_CORD; h <= H_EYE; h += 1) { tracen((g_hint_seen >> h) & 1); } }
+    if (op == 820) { tracen(g_mode); tracen(vox_ready()); tracen(cd_fix ? 1 : 0); tracen(g_py); tracen(st_vx); tracen(st_vz); let mut y0: i64 = 0; for (let mut y: i64 = 40; y < 70; y += 1) { if (vox_get(load(51), y, load(52)) == B_LIFT) { y0 = y; } } tracen(y0); tracen(vox_get(g_px >> 8, g_py >> 8, g_pz >> 8)); tracen(g_play_t); }
     if (op == 816) { tracen(st_hands(ST_BD, ST_F)); tracen(st_pn); }
     if (op == 803) { tracen(cd_use(vox_get(load(51), load(52), load(53)), load(51), load(52), load(53)) ? 1 : 0); }
     if (op == 804) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_ground); tracen(g_warm); tracen(eye_y()); }
@@ -236,13 +237,13 @@ async function liftSection() {
 async function ridingSection() {
   section('riding');
   const trip = async (src) => {
-    const g = await S.fresh(src), { host, bx, bz } = g; let { s } = g; const x = bx + 3, z = bz + 3, H = 16, out = []; for (let y = 1; y <= H + 3; y++) for (const [a, b] of [[-1, 0], [0, 1], [0, -1]]) if (y > 2 || a !== -1) await cmd(s, 16, x + a, FLOOR + y, z + b, K.B_SLATE); await shaft(s, x, z, H); await cmd(s, 120, x, F1, z, 0, 0); await run(s, 10, 0); await S.settle(s); await cmd(s, 617);
-    const pics = S.film(host); await ride(s, x, z); for (let i = 0; i < 9; i++) { await run(s, 9, 0); await cmd(s, 17); } await run(s, 90, 0); await ride(s, x, z); for (let i = 0; i < 9; i++) { await run(s, 9, 0); await cmd(s, 17); } await run(s, 90, 0); host.be.landed = host.bs.landed = null; await S.kill(s, host); let worst = null, n = 0, mid = 0;
-    for (const p of pics.filter((_, i) => !QUICK || i % 3 === 0)) { n++; const h = S.hostFrom(p), t = await S.boot(h, src); await S.toPlay(t); let viol = 0; const b0 = await body(t), l0 = await liftAt(t, x, z, FLOOR - 1, H + 4); for (let i = 0; i < 40; i++) viol = Math.max(viol, (await tk(t, 0)).viol || 0); const b = await body(t), l = await liftAt(t, x, z, FLOOR - 1, H + 4), on = l.length === 1 && Math.round(b.y / 256) === l[0] + 1; if (l.length && l[0] > FLOOR && l[0] < FLOOR + H - 1) mid++; await run(t, 260, 0); const e = await body(t), l2 = await liftAt(t, x, z, FLOOR - 1, H + 4); if (l.length !== 1 || l2.length !== 1 || viol || e.warm < 590 || Math.round(e.y / 256) !== l2[0] + 1) worst = { n, b0, l0, l, l2, viol, y: b.y / 256, y2: e.y / 256, warm: e.warm, on }; h.drv.unbind(); }
+    const g = await S.fresh(src), { host, bx, bz } = g; let { s } = g; const x = bx + 3, z = bz + 3, H = 10, out = []; for (let y = 1; y <= H + 3; y++) for (const [a, b] of [[-1, 0], [0, 1], [0, -1]]) if (y > 2 || a !== -1) await cmd(s, 16, x + a, FLOOR + y, z + b, K.B_SLATE); await shaft(s, x, z, H); await cmd(s, 120, x, F1, z, 0, 0); await run(s, 10, 0); await S.settle(s); await cmd(s, 617);
+    const pics = S.film(host), on = []; for (let q = 0; q < (EVERY ? 2 : 4); q++) { await ride(s, x, z); for (let i = 0; i < 10; i++) { await run(s, 6 + q, 0); await cmd(s, 17); } await run(s, 90, 0); on.push((await body(s)).y / 256 - 1 - (await liftAt(s, x, z, FLOOR - 1, H + 4))[0]); } if (on.some((v) => v !== 0)) return { n: 0, mid: 0, worst: 'nobody rode ' + on }; host.be.landed = host.bs.landed = null; await S.kill(s, host); let worst = null, n = 0, mid = 0;
+    for (const p of pics.filter((_, i) => i % (EVERY || (QUICK ? 3 : 1)) === 0)) { n++; const h = S.hostFrom(p), t = await S.boot(h, src); await S.toPlay(t); let viol = 0; const b0 = await body(t), l0 = await liftAt(t, x, z, FLOOR - 1, H + 4); for (let i = 0; i < 40; i++) viol = Math.max(viol, (await tk(t, 0)).viol || 0); const b = await body(t), l = await liftAt(t, x, z, FLOOR - 1, H + 4), on = l.length === 1 && Math.round(b.y / 256) === l[0] + 1; if (l.length && l[0] > FLOOR && l[0] < FLOOR + H - 1) mid++; await run(t, 260, 0); const e = await body(t), l2 = await liftAt(t, x, z, FLOOR - 1, H + 4); if (l.length !== 1 || l2.length !== 1 || viol || e.warm < 590 || Math.round(e.y / 256) !== l2[0] + 1) worst = { n, b0, l0, l, l2, viol, y: b.y / 256, y2: e.y / 256, warm: e.warm, on }; h.drv.unbind(); }
     return { n, mid, worst };
   };
-  const r = await trip(CART); check(!r.worst && r.mid > 2, 'the battery dies at ' + r.n + ' moments of a ride up and down (' + r.mid + ' with the lift on its way): each time one stands on the lift, unharmed, and there is one lift (' + JSON.stringify(r.worst) + ')');
-  const c = await trip(mutate(CART, 'if (cd_fix && vox_ready() >= 48) { cd_fix = false; cd_lands(); }', '')); control(c.worst, 'a ride that is not put right after a load (' + JSON.stringify(c.worst) + ')');
+  const r = await trip(CART); check(!r.worst && r.mid > (EVERY ? 0 : 2), 'the battery dies at ' + r.n + ' moments of a ride up and down (' + r.mid + ' with the lift on its way): each time one stands on the lift, unharmed, and there is one lift (' + JSON.stringify(r.worst) + ')');
+  if (EVERY) return; const c = await trip(mutate(CART, '{ cd_fix = false; cd_lands(); }', '{ }')); control(c.worst, 'a ride that is not put right after a load (' + JSON.stringify(c.worst) + ')');
 }
 
 // ================================================================ into the ground, the floor, the wall
@@ -265,7 +266,7 @@ async function borderSection() {
     const g = await S.fresh(src), { s, host, bz } = g, x = 512, z = bz + 3; await S.floor(s, x - 14, bz - 12, 28, 24); await S.go(s, x, F1, bz - 6); await S.floor(s, x - 14, bz - 12, 28, 24); await S.go(s, x, F1, bz - 6);
     await cords(s, x - 9, FLOOR, z, 18, 0); await place(s, PULL, x - 10, FLOOR, z); await place(s, PULL, x + 9, FLOOR, z); for (const k of [-8, -3, 2, 7]) await place(s, K.B_LAMP, x + k, FLOOR, z - 1); await place(s, K.B_DOOR, x + 5, F1, z);
     await cmd(s, 16, x + 3, FLOOR - 1, z + 1, K.B_SLATE); await cords(s, x + 3, F1, z, 6, 1); await place(s, LIFT, x + 3, FLOOR, z + 1); for (let i = 0; i < 14; i++) await cmd(s, 609, K.I_TIN, 50, x + 3, F1, z + 1); await cmd(s, 609, K.I_SILK, 7, x + 3, F1, z + 1);
-    await crate(s, x - 10, z + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50]); await spout(s, x - 9, z + 2); await belt(s, x - 8, z + 2, 1, 3); await belt(s, x - 5, z + 2, 2, 1); await belt(s, x - 5, z + 1, 1, 9); await crate(s, x + 4, z + 2); await belt(s, x + 4, z + 1, 0, 1); await S.settle(s); await cmd(s, 617); const want = await countHere(s), pics = S.film(host); faults(host);
+    await crate(s, x - 10, z + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50]); await spout(s, x - 9, z + 2); await belt(s, x - 8, z + 2, 1, 2); await belt(s, x - 6, z + 2, 2, 1); await belt(s, x - 6, z + 1, 1, 4); await belt(s, x - 2, z + 1, 0, 1); await belt(s, x - 2, z + 2, 1, 6); await crate(s, x + 4, z + 2); await S.settle(s); await cmd(s, 617); const want = await countHere(s), pics = S.film(host); faults(host);
     const step = async (n) => { await cmd(s, 17); await run(s, n, 0); }; await use(s, x - 10, FLOOR, z); await step(7); await step(30); await step(40); await use(s, x + 9, FLOOR, z); await step(3); await step(50); await cmd(s, 604, x, FLOOR, z); await step(60); await use(s, x - 10, FLOOR, z); await step(25); await place(s, CORD, x, FLOOR, z); await step(2); await step(60); await use(s, x - 10, FLOOR, z); await step(100);
     await S.go(s, x + 300, 40, bz); await step(60); await step(60); await S.go(s, x, F1, bz - 6); await use(s, x + 9, FLOOR, z); await step(50); await step(200);
     host.be.fails = null; host.bs.refuse = null; const look = async (t) => { await run(t, 400, 0); await cmd(t, 617); const m = await netsOf(t, x - 14, bz - 12, 28), w = wrongIn(m, 0); return [w.bad.slice(0, 3).join(', '), [...m.values()].filter((v) => v === LIFT).length, w.nets]; }; const w0 = await look(s), live = await countHere(s); host.be.landed = host.bs.landed = null; await S.settle(s); const fin = await countHere(s); await S.kill(s, host); pics.push(S.copyOf(host));
@@ -276,8 +277,9 @@ async function borderSection() {
     return { bad, n, apart, want: show(want, ids) };
   };
   const plans = [['every write works', () => {}], ['the second write of the land fails', S.nth(1)], ['the third and the fifth fail', S.nth(2, 4)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(1, 4)(h); }]]; let moments = 0;
-  for (const [name, f] of process.env.CORDS_WRONG ? [] : QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 4 : 1); moments += q.n; check(q.bad.length === 0, name + ': a net over the border of two files, the battery dies at ' + q.n + ' moments (' + q.apart + ' with the net in two): every time lamps, door and cords are as their pulls say, there is one lift, and everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
+  for (const [name, f] of process.env.CORDS_WRONG ? [] : process.env.CORDS_PLAN ? [plans[+process.env.CORDS_PLAN]] : QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, EVERY || (QUICK ? 4 : 1)); moments += q.n; check(q.bad.length === 0, name + ': a net over the border of two files, the battery dies at ' + q.n + ' moments (' + q.apart + ' with the net in two): every time lamps, door and cords are as their pulls say, there is one lift, and everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
   console.log('   ' + moments + ' moments at which the battery died');
+  if (EVERY) return;
   const wrong = [['a net that is only looked at when somebody pulls', 'if (j == cd_kn) { cd_ask(k, 0); }', 'if (j == cd_kn) { }', S.nth(1)], ['a bundle on a lift that leaves nothing behind in the block where it lay', 'if (((st_ld >> u) & 1) != 0) {\n        if (!st_cover', 'if (false) {\n        if (!st_cover', () => {}]];
   for (const [name, a, b, f] of process.env.CORDS_WRONG ? [wrong[+process.env.CORDS_WRONG]] : wrong) { const q = await over(mutate(CART, a, b), f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
 }
