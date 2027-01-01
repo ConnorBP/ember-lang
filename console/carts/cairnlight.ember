@@ -18461,22 +18461,22 @@ fn cd_tick() {
 
 fn cd_load() {
     let art: u8[] = r"""
-b88db88b
-8b8bd8b8
-88822888
-db2dd2bd
-bd2bb2db
-88822888
-8b8db8b8
-b88bd88b
-b88ca88b
-8b8ac8b8
-88822888
-ca2cc2ac
-ac2cc2ca
-88822888
-8b8ca8b8
-b88ac88b
+888db888
+888bd888
+888db888
+dbdbdbdb
+bdbdbdbd
+888db888
+888bd888
+888db888
+888cc888
+888ca888
+888cc888
+ccacccac
+cccaccca
+888cc888
+888ac888
+888cc888
 55555555
 56666665
 56577565

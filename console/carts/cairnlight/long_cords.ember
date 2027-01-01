@@ -6,13 +6,13 @@
 // WHERE THE TRUTH IS. The number of a source's block is its state, and the land keeps it; the numbers of the cords are only the picture, and so is all that was told. So nothing about a net is in the save: each source is marked by a
 // thing of the land (kind 51, as the spouts are), and when one comes within 52 blocks (cd_scan) its net is looked through once and everybody is told again. A half told net after a battery that died, a net of which one half is in
 // another file, one that slept: all the same case. A net of which a part is not made yet is left as it is and asked again later. A pulled cord without a source (the other file was older) is found by the look for lost blazes (long_kegs.ember).
-// THE WORK. One net at a time: looked through in one tick (cd_flood, 13,000 units), then told 12 cells a tick (cd_run), so that one sees the pull run; the others wait in cd_q, what the player did goes first. At rest: a look every
+// THE WORK. One net at a time: looked through in one tick (cd_flood, 21,000 units for 48 cells), then told 12 cells a tick (cd_run, 15,000), so that one sees the pull run; the others wait in cd_q, what the player did goes first. At rest: a look every
 // 32 ticks for sources, and the plates near by every four. Nothing a cord does can pull its own cord for ever: a plate feels no block (no lift, no sand, no crate), only who has his middle on it, and a lift that sets out takes
 // whoever stands on its edge to its middle or puts him off it. What is left is somebody who walks, and goods on a belt that runs over a plate; a plate holds its pull for 40 ticks, so that is one look in 40 ticks.
 //
 // THE LIFT is a block that climbs along the cord beside it, a block every 8 ticks: up while it is pulled, down when it is let go, as far as cells of a net go on beside it. It moves with two vox_set in one column, so one file of the land
 // has it once, always. It takes with it who and what is on it (bodies, a load, a bundle as two entries of one block (st_move), a good in hand of the belts), and first asks whether all of them have room there; if not, or if anybody or
-// anything is under it on the way down, it stands and asks again. So nobody is ever put into a block and nothing is run over. After a load who was on a lift is put onto it again (cd_lands): the land may be a moment newer than the block.
+// anything is under it on the way down, it stands and asks again after 16 to 40 ticks. So nobody is ever put into a block and nothing is run over. After a load who was on a lift is put onto it again (cd_lands): the land may be a moment newer than the block.
 // Goods: a belt that ends at a plate or a lift puts its good there, and a belt that leads away from there takes it on (long_belts.ember be_on, be_off).
 
 const B_CORD: i64 = 53; const B_PLATE: i64 = 55; const B_PULL: i64 = 57; const B_LIFT: i64 = 59; const B_EYE: i64 = 60;
@@ -290,22 +290,22 @@ fn cd_tick() {
 // ---- the pictures: a cord in a lath, the same on every side, so that it joins whatever lies beside it; pulled it glows (its bright texels alone: BF_GLOWTEX) ----
 fn cd_load() {
     let art: u8[] = r"""
-b88db88b
-8b8bd8b8
-88822888
-db2dd2bd
-bd2bb2db
-88822888
-8b8db8b8
-b88bd88b
-b88ca88b
-8b8ac8b8
-88822888
-ca2cc2ac
-ac2cc2ca
-88822888
-8b8ca8b8
-b88ac88b
+888db888
+888bd888
+888db888
+dbdbdbdb
+bdbdbdbd
+888db888
+888bd888
+888db888
+888cc888
+888ca888
+888cc888
+ccacccac
+cccaccca
+888cc888
+888ac888
+888cc888
 55555555
 56666665
 56577565
