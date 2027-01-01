@@ -5447,6 +5447,25 @@ struct Checker {
     const Type* check_call_expr(Expr& e, CallExpr* c, const Type* expected, bool allow_struct_ret_call);
     const Type* check_bin_expr(Expr& e, BinExpr* b, const Type* expected);
     static std::string condition_text(const Expr& cond, const char* what);
+    // u8[]: a literal, a view, a key or value of a map
+    static bool is_text(const Type* t) {
+        return t && t->is_slice && !t->list_ref && t->elem && t->elem->prim == Prim::U8 && t->elem->struct_name.empty() &&
+               t->elem->array_len == 0 && !t->elem->is_slice;
+    }
+    // `"x"`, `c ? "x" : "y"`: where the host has `string` handles such an expression is one, unless a u8[] is wanted. retype_text makes it a u8[]
+    // after it was checked without a wanted type (the left side of an operator); the conditions in it are not checked a second time.
+    static bool is_literal_text(const Expr& e) {
+        if (ast_as<const StringLit*>(&e)) return true;
+        auto* t = ast_as<const TernaryExpr*>(&e);
+        return t && is_literal_text(*t->then_e) && is_literal_text(*t->else_e);
+    }
+    const Type* retype_text(Expr& e, const Type* want) {
+        if (auto* lit = ast_as<StringLit*>(&e)) return check_string_lit(e, lit, want);
+        auto* t = ast_as<TernaryExpr*>(&e);
+        retype_text(*t->then_e, want);
+        e.ty = retype_text(*t->else_e, want);
+        return e.ty;
+    }
     void warn_set_in_condition(const Expr& cond, const char* what);
     const Type* check_cast_expr(Expr& e, CastExpr* c);
     const Type* check_assign_expr(Expr& e, AssignExpr* a);
@@ -7074,6 +7093,8 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
     // is surprising since `+` reads as commutative for strings.
     if (ast_as<IntLit*>(b->lhs.get()) || ast_as<FloatLit*>(b->lhs.get()) || ast_as<StringLit*>(b->lhs.get())) {
         lt = check_expr(*b->lhs, rt);
+    } else if (is_text(rt) && !is_text(lt) && is_literal_text(*b->lhs)) {   // `(c ? "x" : "y") < name`
+        lt = retype_text(*b->lhs, rt);
     }
     // comparison/logical produce bool; arithmetic require same numeric type
     bool is_cmp = (b->op==BinExpr::Op::Eq||b->op==BinExpr::Op::Neq||b->op==BinExpr::Op::Lt||
@@ -7158,10 +7179,6 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
             }
         }
     }
-    auto is_text = [](const Type* t) {   // u8[] (a literal, a view, a key or value of a map)
-        return t && t->is_slice && !t->list_ref && t->elem && t->elem->prim == Prim::U8 && t->elem->struct_name.empty() &&
-               t->elem->array_len == 0 && !t->elem->is_slice;
-    };
     if (is_cmp && is_text(lt) && is_text(rt)) {
         // two texts (u8[]) compare by their letters, not by their addresses
         const bool order = b->op != BinExpr::Op::Eq && b->op != BinExpr::Op::Neq;
@@ -8452,8 +8469,9 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
         if (!ct->is_bool() && !is_err_ty(ct)) sema_err(condition_text(*t->cond, "ternary"), t->loc.line, t->loc.col);
         // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
         if (expected) { fold_narrow_const(t->then_e, expected); fold_narrow_const(t->else_e, expected); }
-        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected)) ? expected : nullptr, allow_struct_ret_call);
+        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected) || is_text(expected)) ? expected : nullptr, allow_struct_ret_call);
         const Type* et = check_expr(*t->else_e, tt, allow_struct_ret_call);
+        if (is_text(et) && !is_text(tt) && is_literal_text(*t->then_e)) tt = retype_text(*t->then_e, et);   // `c ? "x" : name`
         if (is_err_ty(tt) || is_err_ty(et)) { e.ty = is_err_ty(tt) ? tt : et; return e.ty; }
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
