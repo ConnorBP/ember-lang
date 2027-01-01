@@ -25,7 +25,11 @@
     // journal (optional): a synchronous key-value store (localStorage). A browser may drop an IndexedDB transaction that is started while the page is being reloaded or closed,
     // so every write is put into the journal first, in the same task as the call, and taken out when the store has it. A region read finds an entry that is newer than
     // the records (the transaction was dropped), takes it and writes it into the records. Best effort: a journal that is full or refuses costs nothing but this safety.
-    constructor(backend, ns, journal) { this.b = backend; this.ns = (ns || '') + 'reg:'; this.jns = (ns || '') + 'regj:'; this.chain = Promise.resolve(); this.known = new Map(); this.j = journal || null; this.cap = MAX_TOTAL; this.sizes = null; }
+    constructor(backend, ns, journal) { this.b = backend; this.ns = (ns || '') + 'reg:'; this.jns = (ns || '') + 'regj:'; this.chain = Promise.resolve(); this.known = new Map(); this.j = journal || null; this.cap = MAX_TOTAL; this.sizes = null; this.loose = new Map(); this.handNo = 0; }
+    // The regions whose newest bytes were handed over (handed(), before anything is waited for) and lie neither in the journal nor in the store yet: key -> the number of that hand-over.
+    // The page asks before it keeps a save of the last moment (app.js lsWrite): that save speaks of these blocks.
+    handed(world, rx, rz) { const no = ++this.handNo; this.loose.set(this.key(world, rx, rz, ''), no); return no; }
+    held(world, rx, rz, no) { const k = this.key(world, rx, rz, ''); if (no !== undefined && this.loose.get(k) === no) this.loose.delete(k); }
     // The bytes of every record of this cart, read once (by the first read of a region) and kept up to date by the puts and the erases. A put that would take the total past
     // this.cap is refused (status 6: a region that is not stored yet is not stored, one that is stored may not grow past it; nothing stored is touched).
     async scanSizes() {
@@ -45,12 +49,13 @@
     total() { let t = 0; if (this.sizes) for (const v of this.sizes.values()) t += v; return t; }
     jkey(world, rx, rz) { return this.jns + world + ':' + rx + ':' + rz; }
     jput(world, rx, rz, counter, crc, bytes) {
-      if (!this.j) return;
+      if (!this.j) return false;
       try {
         let bin = '';
         for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
         this.j.setItem(this.jkey(world, rx, rz), JSON.stringify({ w: world, x: rx, z: rz, c: counter, k: crc, b: btoa(bin) }));
-      } catch (e) { /* full or refused */ }
+        return true;
+      } catch (e) { return false; /* full or refused */ }
     }
     jdrop(world, rx, rz, counter) {
       if (!this.j) return;
@@ -104,16 +109,17 @@
     // status for the core: 1 safe, 0 failed, 2 the store is full, 3 refused (damaged)
     // A region this store has read or written is written without reading it again: the put is then started in the same task as the call, which matters when the page is
     // being closed (a promise chain of microtasks runs to its end before the page goes, a read of the store does not).
-    write(world, rx, rz, bytes) {
+    // no: what handed() gave for these bytes (may be left out)
+    write(world, rx, rz, bytes, no) {
       const k = this.known.get(this.key(world, rx, rz, ''));
-      if (k) return this.putKnown(world, rx, rz, bytes, k);
+      if (k) return this.putKnown(world, rx, rz, bytes, k, false, no);
       return this.run(async () => {
         const r = await this.readNow(world, rx, rz);
         if (r.status === 2 || r.status === 3) return r.status === 2 ? 3 : 0;
-        return this.putKnown(world, rx, rz, bytes, this.known.get(this.key(world, rx, rz, '')) || { a: 0, b: 0, top: 0 });
+        return this.putKnown(world, rx, rz, bytes, this.known.get(this.key(world, rx, rz, '')) || { a: 0, b: 0, top: 0 }, false, no);
       });
     }
-    async putKnown(world, rx, rz, bytes, k, fromJournal) {
+    async putKnown(world, rx, rz, bytes, k, fromJournal, no) {
       const target = !k.a ? 'a' : (!k.b ? 'b' : (k.a < k.b ? 'a' : 'b'));
       const counter = Math.max(k.a, k.b, k.top || 0) + 1;
       const copy = Uint8Array.from(bytes);
@@ -123,7 +129,7 @@
         if (copy.length > replaced && this.total() - replaced + copy.length > this.cap) return SAVED_LIMIT_STATUS;
       }
       const crc = crc32(copy);
-      if (!fromJournal) this.jput(world, rx, rz, counter, crc, copy);
+      if (!fromJournal && this.jput(world, rx, rz, counter, crc, copy)) this.held(world, rx, rz, no);
       // The copy and the counter are taken in this very step, before the put is awaited: a second write that starts while this one is on its way (a save of the
       // same region, the rescue of a journal entry) must pick the other copy and the next counter, never the same ones. A put that fails gives them back.
       const was = k[target];
@@ -131,7 +137,7 @@
       let res = 1;
       try { res = await this.b.put(this.key(world, rx, rz, target), { world: world, rx: rx, rz: rz, counter: counter, crc: crc, bytes: copy }); }
       finally { if (res !== 0 && k[target] === counter) k[target] = was; }
-      if (res === 0) { if (this.sizes) this.sizes.set(tkey, copy.length); this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
+      if (res === 0) { this.held(world, rx, rz, no); if (this.sizes) this.sizes.set(tkey, copy.length); this.jdrop(world, rx, rz, fromJournal ? k.top : counter); }
       return res === 0 ? 1 : (res === 2 ? 2 : 0);
     }
     // the worlds this cart has stored: the numbers in the exact shape of its keys, ascending, no number twice, at most MAX_WORLDS (an array of BigInt; null when the store cannot be listed)
@@ -155,6 +161,7 @@
       return this.run(async () => {
         const prefix = this.ns + world + ':';
         for (const kk of [...this.known.keys()]) if (kk.startsWith(prefix)) this.known.delete(kk);
+        for (const kk of [...this.loose.keys()]) if (kk.startsWith(prefix)) this.loose.delete(kk);
         if (this.sizes) for (const kk of [...this.sizes.keys()]) if (kk.startsWith(prefix)) this.sizes.delete(kk);
         if (this.j) { try { const jp = this.jns + world + ':'; const del = []; for (let i = 0; i < this.j.length; i++) { const kj = this.j.key(i); if (kj && kj.startsWith(jp) && /^-?\d+:-?\d+$/.test(kj.slice(jp.length))) del.push(kj); } for (const kj of del) this.j.removeItem(kj); } catch (e) { /* ignore */ } }
         const ks = await this.b.keys(prefix);
@@ -206,6 +213,7 @@
     unbind() { if (!this.ok()) return; this.gen++; this.M._ec_reg_attach(0); this.release(); }
     release() { for (const h of this.held.values()) { h.gone = true; h.release(); } this.held.clear(); }
     idle() { return this.open === 0; }
+    loose() { return !!this.store.loose && this.store.loose.size > 0; }   // a region that was handed over lies neither in the journal nor in the store
     // true when this window writes the world
     haveLock(world) {
       if (!this.o.locks) return Promise.resolve(true);
@@ -266,11 +274,12 @@
           }).catch(function () { if (gen === self.gen) M._ec_reg_loaded(lo, hi, rx, rz, 3, 0); });   // (whatever goes wrong here is answered, too: the module asks again a little later)
         } else if (kind === 2) {
           const p = M._ec_reg_data(), bytes = len > 0 ? M.HEAPU8.slice(p, p + len) : new Uint8Array(0);
+          const no = this.store.handed ? this.store.handed(world, rx, rz) : undefined;   // (the model stores of the tests have none)
           job = this.haveLock(world).then(function (mine) {
             if (self.o.unavailable && self.o.unavailable()) { if (self.o.onNoStore) self.o.onNoStore(); return 5; }
             if (!mine) return 4;
             if (self.unread()) return 0;
-            return self.store.write(world, rx, rz, bytes);
+            return self.store.write(world, rx, rz, bytes, no);
           }).then(function (st) { if (gen === self.gen) M._ec_reg_written(lo, hi, rx, rz, counter, st); });
         } else if (kind === 4) {   // the list of the stored worlds (asked by vox_world_count)
           // after every erase asked for before it: an erase waits for its lock first, and a list that overtook it would still name the erased world
