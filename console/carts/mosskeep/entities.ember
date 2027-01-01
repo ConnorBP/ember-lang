@@ -30,6 +30,7 @@ global g_step_t: i64 = 0;
 global g_hp: i64 = 5;
 global g_max_hp: i64 = 5;
 global g_keys: i64 = 0;
+global g_hurt_why: i64 = 0;     // what hurt last: 1 the ground, 2 a guard, 3 a bolt, 4 Vael
 global g_score: i64 = 0;
 global g_inv: i64 = 0;
 global g_dash_t: i64 = 0;
@@ -382,6 +383,7 @@ fn check_world_interactions() {
     // 8. Hazard tiles (lava, permanent spikes, active timed spikes)
     if (g_dash_t == 0 && (tm_box_has_flag(px + 2, py + 2, PLR_W - 4, PLR_H - 4, TM_HAZARD)
         || puzzles_box_hits_spike_cyc(px + 2, py + 2, PLR_W - 4, PLR_H - 4))) {
+        g_hurt_why = 1;
         damage_player(tx * TILE_PX + 6, ty * TILE_PX + 6);
     }
 }

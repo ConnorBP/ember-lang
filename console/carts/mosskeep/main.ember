@@ -257,8 +257,14 @@ fn draw_boss_hud() {
     }
 }
 
+// The first chamber of somebody who has not finished the keep yet says what it wants: the stone, the key, the door.
+fn first_goal_on() -> bool {
+    return g_msg_t <= 0 && g_room == 0 && g_cleared == 0 && rm_door_open[0] == 0 && g_stele_open < 0 && !g_paused && g_play_ticks % 720 < 420;
+}
+
 fn draw_toast() {
-    if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
+    let goal: bool = first_goal_on();
+    if (!goal && (g_msg_t <= 0 || g_msg_id == MSG_NONE)) { return; }
     camera(0, 0);
     light(100);
     let boss_bar: bool = g_room == 5 && (g_boss_state == BOSS_INTRO || g_boss_state == BOSS_ACTIVE);
@@ -275,6 +281,12 @@ fn draw_toast() {
     pset(142, y + 11, AMBER);
 
     let ty: i64 = y + 4;
+    if (goal) {
+        if (g_keys > 0) { center_text("TAKE THE KEY TO THE RED DOOR", ty, GLOW, -1); }
+        else if (rm_stele_read[0] == 0) { center_text("GO TO THE BLUE STONE: B READS", ty, GLOW, -1); }
+        else { center_text("FIND THE KEY TO THE RED DOOR", ty, GLOW, -1); }
+        return;
+    }
     if (g_msg_id == MSG_ROOM) {
         let mut x: i64 = 48;
         if (g_room == 2 || g_room == 3) { x = 52; }
@@ -465,7 +477,7 @@ fn tick() {
 
     if (g_mode == M_INTRO) {
         draw_prologue(g_mode_t);
-        if (btnp(BTN_A) || btnp(START) || g_mode_t >= 260) {
+        if (btnp(BTN_A) || btnp(START) || g_mode_t >= 720) {
             enter_play_from_intro();
         }
         return;
