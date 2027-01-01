@@ -1852,8 +1852,6 @@ struct Checker {
         }
     }
 
-    // Returns the scope-stack record itself (type, constness, provenance), or
-    // nullptr if `n` isn't a local/param.
     // The place of a name in the scope of that depth, or -1. A scope with many names gets an index (a function with 50,000 variables took 6 s to look
     // through them); names are only ever added to a scope, and push_scope empties the index of its depth.
     struct BigScope { std::unordered_map<std::string, uint32_t> at; size_t done = 0; };
@@ -1870,6 +1868,8 @@ struct Checker {
         const auto it = b.at.find(n);
         return it == b.at.end() ? -1 : int(it->second);
     }
+    // Returns the scope-stack record itself (type, constness, provenance), or
+    // nullptr if `n` isn't a local/param.
     const Var* lookup_local_var(const std::string& n) const {
         for (size_t i = scopes.size(); i-- > 0;)
             if (const int at = find_in_scope(i, n); at >= 0) return &scopes[i][size_t(at)];
@@ -13693,11 +13693,10 @@ void Checker::tc_find_growers() {
         };
         names.block(f.body);
         for (const auto& p : f.params) own[p.name] = p.ty.get();
-        // the type of a path, or null when it is not plain to see; `local` when its first name belongs to the function
-        bool local = false;
+        // the type of a path, or null when it is not plain to see (a local variable, a name that is unknown)
         std::function<const Type*(const Expr&)> type_of = [&](const Expr& e) -> const Type* {
             if (auto* id = ast_as<const Ident*>(&e)) {
-                if (auto o = own.find(id->name); o != own.end()) { local = true; return o->second; }
+                if (auto o = own.find(id->name); o != own.end()) return o->second;
                 const std::string key = global_key_in(id->name, f.ns);
                 return key.empty() ? nullptr : globals.find(key)->second.ty;
             }
@@ -13723,7 +13722,6 @@ void Checker::tc_find_growers() {
         av.ef = [&](const Expr& x) {
             if (grows) return;
             if (auto* a = ast_as<const AssignExpr*>(&x)) {
-                local = false;
                 if (auto* ix = ast_as<const IndexExpr*>(a->target.get())) {
                     const Type* t = type_of(*ix->base);
                     grows = t ? tc::is_map(t) || (t->list_ref && t->elem && tc_gmap_key(t)) : tc_any_map();
@@ -13738,7 +13736,6 @@ void Checker::tc_find_growers() {
             if (!c->module_alias.empty() || c->indirect_target || c->lambda_target || own.count(c->name)) { grows = true; return; }
             if (c->name == "push" || c->name == "insert" || c->name == "resize" || c->name == "reserve") {
                 const Expr* at = c->receiver ? c->receiver.get() : c->args.empty() ? nullptr : c->args[0].get();
-                local = false;
                 const Type* t = at ? type_of(*at) : nullptr;
                 if (!(t && tc_items(t))) grows = true;   // a bounded list has its room inside: nothing moves
                 return;
