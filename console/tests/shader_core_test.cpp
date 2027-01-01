@@ -1425,6 +1425,21 @@ int main(int argc, char** argv) {
     ok(fb[20 * 160] == 5 && fb[70 * 160] == 7 && fb[120 * 160] == 5, "nan_cast: NaN and -inf are below 0 (colour 5), +inf above (colour 7): got " + std::to_string(fb[20 * 160]) + ", " + std::to_string(fb[70 * 160]) + ", " + std::to_string(fb[120 * 160]));
   }
 
+  {   // what is no number, or an infinite one, becomes the same whole number in the noise on every machine: C++ leaves the cast open, and x86-64 made
+      // the lowest whole number of a NaN and AArch64 a 0. A game may call noise, so it was not only a pixel. (Without the two rules of console_noise.hpp: red.)
+    namespace nz = ember::console::nz;
+    volatile float zero = 0.0f;
+    const float nan = zero / zero, inf = 1.0f / zero;
+    ok(nz::fl(nan) == -1073741824 && nz::fl(-inf) == -1073741824 && nz::fl(inf) == 1073741824 && nz::fl(-2.5f) == -3, "noise: the cell of a NaN, of both infinities and of -2.5");
+    ok(nz::fx12(nan) == 0 && nz::fx12(inf) == 0 && nz::fx12(-inf) == 0 && nz::fx12(-0.25f) == 3072, "noise: the place in the cell of a NaN, of both infinities and of -0.25");
+    ok(load("global z: f32 = 0.0;\n@shader fn s(x: f32, y: f32) -> i64 { return 1; }\n@on_tick fn tick() {\n  cls(0);\n  let n: f32 = z / z;\n  pset(0, 0, 1 + (noise(n, 2.25) * 14.0) as i64);\n  pset(1, 0, 1 + (noise(1.0 / z, n, 2.25) * 14.0) as i64);\n  if (btnp(0)) { shade(s); }\n}\n") >= 0,
+       "noise: the cart with a NaN loads");
+    ec_tick(0);
+    const uint8_t* fb = ec_framebuffer();
+    ok(fb[0] == 1 + int(nz::noise2(-1073741824.0f, 2.25f) * 14.0f) && fb[1] == 1 + int(nz::noise3(1073741824.0f, -1073741824.0f, 2.25f) * 14.0f),
+       "noise: in a game a NaN is the lowest place and an infinity the highest: got " + std::to_string(fb[0]) + ", " + std::to_string(fb[1]));
+  }
+
   {   // J6 (plan 10.13): a plain array read outside the array is 0 on the processor too (it used to stop the pixel)
     std::string src;
     FILE* f = std::fopen((std::string(kRepo) + "/console/tests/shaders/array_far.ember").c_str(), "rb");
