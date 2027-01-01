@@ -534,13 +534,13 @@ fn be_load() {
 13331333
 66666666
 66666666
-11111111
+16111611
 86558655
 85118511
 86558655
-88888888
-81888818
-88888888
+88188818
+81888188
+88818881
 bbbbbbbb
 b666666b
 b611116b
@@ -557,7 +557,7 @@ bb6556bb
 bb6666bb
 b6bbbb6b
 bbbbbbbb
-""";          // (seven pictures of eight rows, one under the other: the way +z, +x, -z, -x, the side of a belt, the side and the top of a spout)
+""";          // (rows of one colour are lines to vox_skin, which keeps two of them far away: one rail on a side, no more. Seven pictures of eight rows, one under the other: the way +z, +x, -z, -x, the side of a belt, the side and the top of a spout)
     for (let mut n = 0; n < 7; n += 1) { let a = len(art) - 504 + n * 72; vox_tex(art[a .. a + 71], BE_T + n); }
     for (let mut q = 0; q < 4; q += 1) { vox_block(B_BELT + q, BE_T + 4, BE_T + q, BF_SLIDE + q * 256 + (3 << 16)); }
     vox_block(B_SPOUT, BE_T + 5, BE_T + 6, 0);
