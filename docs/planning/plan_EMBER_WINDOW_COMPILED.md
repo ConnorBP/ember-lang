@@ -79,7 +79,7 @@ area, `texts` 27 KB.
 - **Growth** of the memory changes nothing for the game: it imports the memory itself. Tried with lists that grow inside a step, 16 to 64 MiB.
 - **One instance for each pair of engine instance and module**, made at the first use. The engine keeps at most eight that no run uses (a server that compiles `game.wasm` anew for every request must not
   fill the memory). After a crash the new engine instance makes its own.
-- A held compiled run takes a third to two thirds of the memory of an interpreted one (the sample: 198 instead of 56 in 96 MiB), because it keeps no lowered code.
+- A held compiled run takes a third to two thirds of the memory of an interpreted one (the sample: 198 instead of 56 in 96 MiB), because it keeps no lowered code. (Since runs of one source share what was read from it, both are a small part of that: `plan_EMBER_WINDOW.md`, section 15.1.)
 
 Not taken: an engine instance for every run (16 MiB each, and a Worker has 128); a base register instead of addresses (a change of the emitter, and slower code); copying the globals in and out at
 every call (the copy would cost more than the step).

@@ -38,6 +38,9 @@ export async function paramsCompiledTests(s) {
 
   const f = await faulty(), own = mod(await f.made(SEES)); s.eq(inTurns(f.engine, own), [], 'the same with the switches for faults, all off');
   f.fault('params_shared'); s.control(inTurns(f.engine, own), 'one place for the params of all runs'); f.fault(null);
+  // @on_draw alone: two runs that have not played a step, and the picture of the first says whether it sees what @entry saw (green) or another's numbers (red)
+  const colour = () => { const list = [[1, 2], [7, 7, 7]].map((params) => f.engine.start({ source: SEES, seed: 1, params, compiled: own })), p = list[0].draw(0, 1, 1).words[1].toString(16); for (const r of list) r.destroy(); return p; };
+  s.eq(colour(), 'ff00ff00', 'param() in @on_draw gives the run\'s own numbers, before its first step too'); f.fault('params_shared'); s.control([colour()].filter((p) => p !== 'ff00ff00'), '@on_draw that reads another run\'s params'); f.fault(null);
   const log = (() => { const q = f.engine.start({ source: SEES, seed: 1, params: [1, 2], compiled: own }); for (const i of idle(9)) q.step(i); const l = q.takeLog(); q.destroy(); return l; })(), other = () => f.engine.replay({ source: SEES, seed: 1, params: [1, 3], log, compiled: own }).reasonName;
   s.eq(other(), 'PARAMS', 'a log of another list, compiled'); f.fault('params_unseen'); s.control([other()].filter((n) => n !== 'PARAMS'), 'a replay that does not compare the params'); f.fault(null);
 }

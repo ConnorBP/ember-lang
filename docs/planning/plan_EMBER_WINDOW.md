@@ -608,7 +608,7 @@ are the run itself in code that V8 has not yet optimised.
 - **Later checks.** A check of a compiled game was the reading of the source (lexer to sema and the globals) and the run. The source no longer changes, so the engine keeps what it read: `Reading` in
   `window_internal.hpp` is everything that comes out of a source and is the same for every run (program, types, places of the globals, their first values, the lowered code when somebody interprets), const for
   the runs, which hold it together. Four sources at most, together 256 KiB of text, a longer one alone. That is some 14 MiB at the worst for the longest sources interpreted, 1.4 MiB for the sample,
-  a third of it when only compiled runs ask.
+  a third of it when only compiled runs ask. Runs that are held share it: 2,545 interpreted runs of the sample fit into the engine's 96 MiB, before 56 (compiled 2,608, before 198).
 - **Why no run can notice.** A source is the same only byte for byte (compared, not hashed). What a run can write is its own: globals are copied from the first values, lists are its own store, a text that is written
   into is a copy (interpreter) or in the area (compiled). The interpreter's own tables beside the code are made once and only read; the language shares them between threads. And the memory is lent: `new`, the
   lists and `ew_alloc` take it back before they say that there is none. Looked at natively and through the module: games that write into all they can, run to their end and into a trap, with another run beside them,
@@ -629,8 +629,8 @@ are the run itself in code that V8 has not yet optimised.
 | log, hash and picture against the second implementation, natively, Node, workerd, Chromium: 4 lists, 17 bad logs; a room of `rooms.ember` compared after every step there (`steps.txt`) | `vectors.*`, `proof.mjs`, `test_vectors.cpp` | a changed byte |
 | every kind of difference, each bit of each number | `test_params.cpp`, `log_test.mjs` | `params_unseen` |
 | damaged heads, counts and numbers: 6,000 natively (also under the sanitizers), 100,000 of the 200,000 through the module, each against the second reader | `test_params.cpp`, `log_test.mjs` | a reader without a rule |
-| 23 wrong lists in words; the list changed, moved away, read once | `params_test.mjs` (wasm) | |
-| runs with other lists in turns, interpreted and compiled, in a grown memory | all three | `params_shared` |
+| 23 wrong lists in words; the list changed, moved away, read once; memory given back | `params_test.mjs` (wasm) | six loaders without a guard |
+| runs with other lists in turns, interpreted and compiled, in a grown memory; `param()` in `@on_draw` alone | all three | `params_shared` |
 | two lists, one hash | `test_params.cpp`, `params_test.mjs` | `hash_no_params` |
 | one `game.wasm`, two lists, log of one refused with the other | `compiled/params_test.mjs`; three rooms in the proofs of Node, workerd, Chromium; random games read params | |
 | the example server: params of another ticket, changed, missing, too many, in another order, cut out of the log | `server_test.mjs` | five servers without a guard |

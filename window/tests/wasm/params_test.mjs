@@ -1,7 +1,9 @@
 // The params of a run through the built module and its loader: what start and replay take and what they refuse in words, that they are the caller's numbers at the moment of the call
 // and nothing else, every kind of difference between a log and the caller's list, none and the most there may be, runs with different lists in turns, and no memory lost.
 // How compiled games have them: tests/compiled/params_test.mjs. The bytes of the log and of the hash: proof.mjs and log_test.mjs, against the second implementation.
-import { api, module } from './data.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DIST, api, module } from './data.mjs';
 import { paramsOfLog, stepsOfLog } from './proof.mjs';
 
 const { createEngine, EmberWindowError, KEYS } = api;
@@ -30,16 +32,34 @@ const WRONG = {
   'a length that is none': [new Proxy([1], { get: (t, k) => (k === 'length' ? 1.5 : t[k]) }), 'params: 1.5 numbers, and a run takes at most 4096'],
 };
 
+/** Every list of WRONG, given to both; gives the ones that are not refused in the right words. */
+function notRefused(engine, E) {
+  const game = { source: SEES, seed: 1 }, out = [], code = (f) => { try { f(); return 'nothing'; } catch (e) { return e instanceof E ? `${e.code}: ${e.message}` : 'another error: ' + e; } };
+  for (const [what, [list, want]] of Object.entries(WRONG)) for (const [how, f] of [['start', () => engine.start({ ...game, params: list }).destroy()], ['replay', () => engine.replay({ ...game, params: list, log: new Uint8Array(0) })]]) { const got = code(f); if (got !== 'use: ' + want) out.push(`${how}, ${what}: ${got}`); }
+  return out;
+}
+/** Many runs with many params one after another; gives how much memory they have taken beyond the first twenty. */
+function memoryOf(engine, rounds) {
+  const many = new Array(4096).fill(1), game = { source: SEES, seed: 1 }; let steady = 0;
+  for (let i = 0; i < rounds; i++) { look(engine, many, 1); engine.replay({ ...game, params: many, log: new Uint8Array(200) }); said(() => engine.start({ ...game, params: [0.5] })); if (i === 20) steady = engine.memoryBytes(); }
+  return engine.memoryBytes() - steady;
+}
+/** ember_window.mjs with a guard taken away. */
+async function without(from, to) {
+  const built = fs.readFileSync(path.join(DIST, 'ember_window.mjs'), 'utf8'); if (!built.includes(from)) throw new Error('the control does not fit ember_window.mjs any more: ' + from);
+  return import('data:text/javascript;base64,' + Buffer.from(built.replace(from, to)).toString('base64'));
+}
+
 /** What a page or a server may do with its list around a call; gives what went wrong. */
-async function meddle({ createEngine: create }) {
-  const engine = await create({ module }), wrong = [], eq = (what, got, want) => { if (got !== want) wrong.push(`${what}: ${got}, wanted ${want}`); };
+async function meddle({ createEngine: create, EmberWindowError: E }) {
+  const engine = await create({ module }), wrong = [], said = (f) => { try { return f(); } catch (e) { return e instanceof E ? `${e.code}: ${e.message}` : 'another error: ' + e; } }, eq = (what, got, want) => { if (got !== want) wrong.push(`${what}: ${got}, wanted ${want}`); };
   for (const [what, list, change] of [['an array', [1, 2, 3], (l) => { l[0] = 9; l.push(4); }], ['64 bits', new BigInt64Array([1n, 2n, 3n]), (l) => l.fill(7n)], ['32 bits', new Int32Array([1, 2, 3]), (l) => structuredClone(l.buffer, { transfer: [l.buffer] })]]) {
     const r = engine.start({ source: SEES, seed: 1, params: list }); r.step(); change(list); for (let i = 0; i < 4; i++) r.step(); eq(`${what} changed after the start`, r.results().slice(0, 3).join(' '), `5 3 ${sumOf([1, 2, 3])}`);
     eq(`${what}: what stands in the log`, paramsOfLog(r.takeLog()).join(), '1,2,3'); r.destroy();
   }
   // each value is read once, and what reading it does to the engine (a run started, its memory grown) changes nothing
   let reads = 0; const held = [], before = engine.memoryBytes(), sly = new Proxy([5, 6], { get: (t, k) => { if (k === '1') { reads++; while (engine.memoryBytes() < before + 2097152) held.push(engine.start({ source: SEES, seed: 2, params: [8, 8] })); return reads > 1 ? 'no number' : 6; } return t[k]; } });
-  eq('a list that answers only once', look(engine, sly), right([5, 6])); eq('reads of a value', String(reads), '1'); for (const r of held) r.destroy();
+  eq('a list that answers only once', said(() => look(engine, sly)), right([5, 6])); eq('reads of a value', String(reads), '1'); for (const r of held) r.destroy();
   const given = new Int32Array([1, 2]); structuredClone(given.buffer, { transfer: [given.buffer] });
   eq('a list whose buffer was given away', said(() => look(engine, given)), 'use: params: the buffer of this list was given away');
   return wrong;
@@ -50,10 +70,13 @@ export async function paramsTests(s) {
   const LISTS = { 'none': [], 'one': [5], 'whole numbers': [3, 0, -12, 7], 'the edges': [0, -0, 2 ** 53 - 1, -(2 ** 53) + 1, 2n ** 63n - 1n, -(2n ** 63n), 9007199254740993n], '4096': Array.from({ length: 4096 }, (_, i) => i * i - 70000), 'numbers and bigints': [1, 2n, -3, -4n] };
   for (const [what, list] of Object.entries(LISTS)) s.eq(look(engine, list), right(list), `params, ${what}: the same in @entry, @on_step and @on_draw`);
   s.eq([look(engine, new BigInt64Array([1n, -(2n ** 63n)])), look(engine, new Int32Array([1, -2147483648, 3])), look(engine, undefined), look(engine, null), look(engine, new Int32Array(0))], [right([1n, -(2n ** 63n)]), right([1, -2147483648, 3]), right([]), right([]), right([])], 'a BigInt64Array, an Int32Array, nothing, null');
-  const words = []; for (const [what, [list, want]] of Object.entries(WRONG)) for (const [how, f] of [['start', () => engine.start({ ...game, params: list })], ['replay', () => engine.replay({ ...game, params: list, log: new Uint8Array(0) })]]) { const got = said(f); if (got !== 'use: ' + want) words.push(`${how}, ${what}: ${got}`); }
-  s.eq(words, [], `${Object.keys(WRONG).length} wrong lists: start and replay refuse each with the place and the value`);
+  s.eq(notRefused(engine, EmberWindowError), [], `${Object.keys(WRONG).length} wrong lists: start and replay refuse each with the place and the value`);
+  for (const [what, from, to] of [['a number that is none', '} else if (Number.isSafeInteger(v)) out[i] = BigInt(v);', '} else if (true) out[i] = BigInt(Math.trunc(Number(v)) || 0);'], ['a bigint of more than 64 bits', 'if (BigInt.asIntN(64, v) !== v)', 'if (false)'], ['more than 4096', 'if (!whole(count, 0, MOST_PARAMS))', 'if (false)']]) {
+    const loose = await without(from, to); let found; try { found = notRefused(await loose.createEngine({ module }), loose.EmberWindowError); } catch (e) { found = [String(e)]; } s.control(found, 'a loader that lets it pass: ' + what);
+  }
   s.eq(said(() => engine.start({ ...game, param: [1] })), "use: start: there is no option 'param'; it is written 'params'", 'param instead of params');
   s.eq(await meddle(api), [], 'the numbers are those of the moment of the call: the list may change, be read only once, or be gone afterwards');
+  for (const [what, from, to] of [['it reads a value twice', 'const v = given[i];', 'let v = given[i]; v = given[i];'], ['a buffer that was given away is an empty list', "throw wrong('params: the buffer of this list was given away');", '']]) s.control(await meddle(await without(from, to)), 'a loader without care for the list: ' + what);
   // the trap outside the list, in words
   const outside = (params, at) => { const r = engine.start({ source: `@on_step fn t() {\n  result(0, param(${at}));\n}`, seed: 1, params }); r.step(); const d = r.diagnostics(); r.destroy(); return d.map((x) => `${x.kind} ${x.line}:${x.column} ${x.text}`).join(); };
   s.eq([outside([1, 2, 3], 'step() + 2'), outside([7], '-step()'), outside(undefined, 'step() - 1')], ['trap 2:13 @on_step: illegal instruction: param(3): the run has 3 params, numbers 0 to 2', 'trap 2:13 @on_step: illegal instruction: param(-1): the run has 1 param, number 0', 'trap 2:13 @on_step: illegal instruction: param(0): the run has 0 params'], 'param() outside the list is a trap that names the number and how many there are');
@@ -74,7 +97,6 @@ export async function paramsTests(s) {
   const lists = [[1, 2, 3], undefined, [-5], new Array(4096).fill(9), [1, 2, 4], list], runs = lists.map((params) => engine.start({ ...game, params })), off = [], grown = [];
   for (let i = 1; i <= 60; i++) for (const [k, r] of runs.entries()) { r.step(); if ((i + k) % 4 === 0) r.draw(0, 1, 1); if (i % 20 === 0) grown.push(engine.start({ ...game, params: [i] })); const got = r.results().slice(0, 3).join(' '), want = `${i} ${(lists[k] ?? []).length} ${sumOf(lists[k] ?? [])}`; if (got !== want) off.push(`${k} after step ${i}: ${got}, wanted ${want}`); }
   s.eq(off.slice(0, 3), [], `${runs.length} runs with different params in one engine, a step of each in turns, drawn between`); for (const r of [...runs, ...grown]) r.destroy();
-  const many = new Array(4096).fill(1), steady = (() => { for (let i = 0; i < 20; i++) look(engine, many, 1); return engine.memoryBytes(); })();
-  for (let i = 0; i < 1500; i++) { look(engine, many, 1); engine.replay({ ...game, params: many, log: run.log }); said(() => engine.start({ ...game, params: [0.5] })); }
-  s.eq(engine.memoryBytes(), steady, '1500 runs and 1500 refusals with 4096 params one after another (96 MB of numbers) take no more memory');
+  s.eq(memoryOf(engine, 1500), 0, '1500 runs and 1500 refusals with 4096 params one after another (96 MB of numbers) take no more memory');
+  s.control([memoryOf(await (await without(' this.free(list); }', ' }')).createEngine({ module }), 600)].filter((n) => n > 0), 'a loader that keeps the numbers');
 }

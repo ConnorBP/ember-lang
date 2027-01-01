@@ -65,7 +65,7 @@ const host = mountHost(document.getElementById('game'), run, {
 ```
 
 - **The canvas** has the size that CSS gives it, and the picture is as sharp as the screen. Keys go to the game while the canvas has the focus: a click gives it, or `host.focus()`.
-- **One engine** is enough for a page, for any number of runs one after another or side by side. Destroy a run that is over: each holds about a megabyte.
+- **One engine** is enough for a page, for any number of runs one after another or side by side. Destroy a run that is over: the first of a game holds about a megabyte, every other one its own globals and lists (30 KB for the sample).
 - **The server of the page** has to send the `.wasm` as `application/wasm`; else `compileStreaming` refuses it, and `WebAssembly.compile(await (await fetch(url)).arrayBuffer())` takes it. A
   `Content-Security-Policy` needs `'wasm-unsafe-eval'` in `script-src`.
 - **Bundlers** take the two `.mjs` files as they are. The `.wasm` is an address to them: `import url from './ember_window.wasm?url'` in Vite, `new URL('./ember_window.wasm', import.meta.url)` in most.
