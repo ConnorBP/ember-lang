@@ -334,7 +334,7 @@ async function random(src, quiet) {          // src: another text of the game; q
         }
       } catch (e) { bad = String(e && e.stack).slice(0, 300); }
     }
-    most = Math.max(most, b.maxUnits); if (burnt) fires++; if (quiet) { if (bad) return bad; continue; } if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
+    most = Math.max(most, b.maxUnits); if (burnt) fires++; if (quiet) { if (bad) return bad; continue; } console.log('   run ' + s + ', land ' + kind + ', ' + rounds + ' rounds: ' + (bad || 'nothing wrong') + ', the dearest tick ' + b.maxUnits); if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
   }
   if (quiet) return '';
   check(acts >= runs * 60 && fires === runs, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
