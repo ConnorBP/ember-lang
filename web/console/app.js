@@ -1055,9 +1055,10 @@
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
-    // A cart that knows blob_save and has not saved yet in this run is asked, too, once it has its saves: what it changed in the land is written below, and its own side of that (the blocks it took out or
-    // put down) has to go with it. Never before the saves are in: a cart that is told "none" too early begins a new game.
-    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok'));
+    // A cart that knows blob_save and has not saved yet in this run is asked, too: what it changed in the land is written below, and its own side of that (the blocks it took out or put
+    // down) has to go with it. Never before its saves are in and it has run for a second: a cart that is told "none" too early begins a new game, and one that has not loaded its save yet
+    // (a tab in the background that was never looked at) could save an empty one over it.
+    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok' && stat(0) >= 60));
     if (!M || crashed || worldsHold || !asks) { regionFlush(); return; }   // (the changes of an endless block world, whatever the cart does with blobs)
     safe(function () {
       M._ec_set_leaving(1);
