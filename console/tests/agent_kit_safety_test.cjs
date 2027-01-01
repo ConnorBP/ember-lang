@@ -488,13 +488,13 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     const gameDir = (n) => { const d = fresh(n); write(path.join(d, 'game', 'main.ember'), FAULT_BTN); return d; };
     const R = await startKit(KIT);
     const P = R.port;
-    const asking = (L, o) => httpRaw(L.port, o);
+    const asking = (L, o) => httpRaw(L.port, { ...o, headers: { ...(L.cookie ? { cookie: L.cookie } : {}), ...(o.headers || {}) } });   // (as the browser of the person, which holds the cookie of the one-time address: the guards below are tested behind that gate)
     const link = (L, more = {}) => ({ Host: '127.0.0.1:' + L.port, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', ...more });   // what a browser sends for a click on a link
     const rawLines = (L, lines) => new Promise((resolve) => {   // a request as text: a library would not send two Host lines
       const c = require('net').connect(L.port, '127.0.0.1');
       let b = '';
       c.on('data', (d) => { b += d; }); c.on('error', () => resolve(0)); c.on('close', () => resolve(+(/^HTTP\/1\.1 (\d+)/.exec(b) || [])[1] || 0));
-      c.write(lines.concat('Connection: close', '', '').join('\r\n'));
+      c.write(lines.concat(L.cookie ? ['Cookie: ' + L.cookie] : [], 'Connection: close', '', '').join('\r\n'));
     });
     // 1. the Host header (DNS rebinding: a name of somebody else that points at this computer)
     const probes = {
@@ -677,10 +677,10 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     if (process.platform === 'linux') {
       const reach = (L, ip) => new Promise((res) => { const q = require('http').get({ host: ip, port: L.port, path: '/', headers: { Host: '127.0.0.1:' + L.port }, agent: false }, (r) => { r.resume(); res(r.statusCode); }); q.on('error', () => res(0)); q.setTimeout(5000, () => q.destroy()); });
       other = await reach(R, '127.0.0.2');
-      const W = await startKit(mutant('live-any', "this.server.listen(this.wantPort, '127.0.0.1', resolve)", "this.server.listen(this.wantPort, resolve)"), gameDir('live-safe5'));
+      const W = await startKit(mutant('live-any', "this.server.listen(n, '127.0.0.1', () => {", "this.server.listen(n, () => {"), gameDir('live-safe5'));
       const wide = await reach(W, '127.0.0.2');
       await gone(W);
-      check(lo.status === 200 && other === 0 && wide === 200, 'live: it listens on 127.0.0.1 and not on every address (127.0.0.2 is not answered: ' + other + '); control: listening without an address, 127.0.0.2 is answered (' + wide + ')');
+      check(lo.status === 200 && other === 0 && wide > 0, 'live: it listens on 127.0.0.1 and not on every address (127.0.0.2 is not answered: ' + other + '); control: listening without an address, 127.0.0.2 is answered (' + wide + ')');
     } else console.log('skip: the other-loopback-address probe is Linux only');
     // 6. the service worker and the install parts never reach the page
     const sw = await startKit(mutant2('live-sw', [["  out = out.replace(/<script>(?:(?!<\\/script>)[\\s\\S])*serviceWorker\\.register(?:(?!<\\/script>)[\\s\\S])*<\\/script>\\s*/gi, '');", ''], ["  if (/serviceWorker|pwa_install|manifest\\.webmanifest/.test(out)) throw", '  if (false) throw']]), gameDir('live-safe6'));
@@ -712,11 +712,13 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
       process.env.EMBER_KIT_CACHE = lcache;
       const S = await inside(KIT);
       S.server.requestTimeout = 400; S.server.headersTimeout = 300;
+      const redeem = await httpRaw(S.port, { path: new URL(S.address()).pathname, headers: { Host: '127.0.0.1:' + S.port } });
+      const jar = String((redeem.headers['set-cookie'] || [''])[0]).split(';')[0];
       const half = (text) => new Promise((resolve) => { const c = require('net').connect(S.port, '127.0.0.1'); let b = ''; const t = setTimeout(() => { c.destroy(); resolve('open'); }, 60000); c.on('data', (d) => { b += d; }); c.on('error', () => {}); c.on('close', () => { clearTimeout(t); resolve(b.slice(0, 12) || 'closed'); }); c.write(text); });
-      const H = 'Host: 127.0.0.1:' + S.port + '\r\n';
+      const H = 'Host: 127.0.0.1:' + S.port + '\r\nCookie: ' + jar + '\r\n';
       const [e1, e2] = await Promise.all([half('POST /__live/report HTTP/1.1\r\n' + H + 'x-ember-live: ' + S.token + '\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{"v":1,'), half('GET / HTTP/1.1\r\n' + H)]);
       check(e1 !== 'open' && e2 !== 'open' && S.server.maxConnections > 0, 'live: a report that never ends and a header that never ends are cut off (' + e1 + ', ' + e2 + '), and the number of open connections has a limit');
-      const st = (since) => httpRaw(S.port, { path: '/__live/state?since=' + since, headers: { Host: '127.0.0.1:' + S.port, 'x-ember-live': S.token } }).then((r) => JSON.parse(r.body));
+      const st = (since) => httpRaw(S.port, { path: '/__live/state?since=' + since, headers: { Host: '127.0.0.1:' + S.port, cookie: jar, 'x-ember-live': S.token } }).then((r) => JSON.parse(r.body));
       const seen = [], five = [1, 2, 3, 4, 5].map((i) => st(S.state.v).then((x) => { seen.push(i); return x; }));
       for (let t = 0; t < 60000 && seen.length < 2; t += 10) await new Promise((r) => setTimeout(r, 10));
       check(seen.length === 2 && S.waiters.size === 3, 'live: five pages wait for news: three of them are kept waiting, the two that waited longest are sent away with a pause (' + seen.length + ' answered, ' + S.waiters.size + ' waiting), so a browser with many tabs keeps free connections');
@@ -756,9 +758,12 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
         const sess = mcpSession(kit, { cwd: d, cache: lcache, site: SITE });
         const a = await sess.call(call(1, 'ember_live', {}));
         const port = +/http:\/\/127\.0\.0\.1:(\d+)\//.exec(a.result.content[0].text)[1];
-        const page = await httpRaw(port, { headers: { Host: '127.0.0.1:' + port } });
+        const key = /\/k\/([0-9a-f]{32})/.exec(a.result.content[0].text)[1];
+        const redeem = await httpRaw(port, { path: '/k/' + key, headers: { Host: '127.0.0.1:' + port } });
+        const jar = String((redeem.headers['set-cookie'] || [''])[0]).split(';')[0];
+        const page = await httpRaw(port, { headers: { Host: '127.0.0.1:' + port, cookie: jar } });
         const token = /<meta name="ember-live" content="([0-9a-f]+)"/.exec(page.body)[1];
-        const ask = (now) => httpRaw(port, { path: '/__live/state?since=1' + (now ? '&now=1' : ''), headers: { Host: '127.0.0.1:' + port, 'x-ember-live': token } }).then((r) => JSON.parse(r.body), () => ({ lost: true }));
+        const ask = (now) => httpRaw(port, { path: '/__live/state?since=1' + (now ? '&now=1' : ''), headers: { Host: '127.0.0.1:' + port, cookie: jar, 'x-ember-live': token } }).then((r) => JSON.parse(r.body), () => ({ lost: true }));
         const waits = ask(false);
         await ask(true); await ask(true);   // (when these are answered the one before them is waiting)
         sess.p.kill('SIGTERM');

@@ -71,12 +71,12 @@ function isInside(root, p) {
  * guess and must not exist ("wx"), and the rename replaces a link instead of following it. With `root` the folder is resolved again
  * right before writing: a folder that was swapped for a link after the path was checked is refused here.
  */
-export function writeFileAtomic(file, data, root = null) {
+export function writeFileAtomic(file, data, root = null, mode = undefined) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
   if (root && !isInside(root, fs.realpathSync(dir))) throw new KitError('"' + displayPath(file) + '" now leads outside the project folder: not written.');
   const tmp = path.join(dir, '.' + crypto.randomBytes(8).toString('hex') + '.tmp');
-  fs.writeFileSync(tmp, data, { flag: 'wx' });
+  fs.writeFileSync(tmp, data, mode === undefined ? { flag: 'wx' } : { flag: 'wx', mode });
   try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* the first problem counts */ } throw e; }
 }
 
@@ -881,6 +881,28 @@ export class Game {
     this.collect();
   }
 
+  /**
+   * A hot swap, as the page does it after a save in the project: the new text is loaded over the running game, which keeps its globals by
+   * name and type (ec_load with flags 0). Gives { ok } or { ok: false, errors }; a fault in the new version's @on_reload is the game's fault.
+   */
+  async swap(project) {
+    if (!this.loaded) throw new KitError('The game did not compile, so it cannot be swapped.', 1);
+    const M = this.M;
+    const c = await bundleProject(this.env, project);
+    if (c.errors.length) return { ok: false, errors: c.errors };
+    const bytes = enc.encode(c.bundle.text);
+    const p = M._ec_src_buffer(bytes.length);
+    if (!p) return { ok: false, errors: [{ file: project.name, line: 0, col: 0, kind: 'load', msg: 'the game is too large for the console (over 1 MiB)', hint: '' }] };
+    M.HEAPU8.set(bytes, p);
+    const rc = M._ec_load(bytes.length, 0);
+    const diag = parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+    if (rc === -1) return { ok: false, errors: diag.filter((d) => ERROR_KINDS.has(d.kind)).map((d) => ({ file: project.name, line: d.line, col: d.col, kind: d.kind, msg: d.msg, hint: '' })) };
+    this.project = project; this.bundle = c.bundle; this.lookup = c.lookup;
+    if (rc === -2) this.faultFrom(diag, 'reload');
+    this.collect();
+    return { ok: true };
+  }
+
   pollRegions() { if (this.regions) this.regions.poll(); }
   /** What the page does when a game is left: what changed in the world is handed over, then the saves of that moment. */
   handOver() {
@@ -1165,6 +1187,22 @@ function listWatch(g, names) {
   });
 }
 
+/** --swap TICK=PATH (several): at that tick the game is swapped for the files in PATH, as the live page does after a save. Gives [{ tick, project, shown }] in the order of the ticks. */
+function takeSwaps(env, given, ticks) {
+  if (given === undefined || given === null || given === false) return [];
+  const list = (Array.isArray(given) ? given : [given]).map((x) => (x && typeof x === 'object' ? String(x.tick) + '=' + String(x.path) : String(x)));
+  if (list.length > 64) throw new KitError('--swap: at most 64 swaps.');
+  const out = [];
+  for (const item of list) {
+    const m = /^(\d{1,9})=(.+)$/s.exec(item);
+    if (!m) throw new KitError('--swap wants TICK=PATH, like --swap 120=.ember-kit/out/live/report-1/versions/v2 (got "' + tame(item, 100) + '").');
+    const tick = Number(m[1]);
+    if (out.length && tick < out[out.length - 1].tick) throw new KitError('--swap: the ticks must come in order (' + tick + ' after ' + out[out.length - 1].tick + ').');
+    out.push({ tick, project: loadProject(m[2], env.root), shown: m[2] });
+  }
+  return out;
+}
+
 export async function cmdPlay(env, a) {
   if (!a.path) throw new KitError('play needs a game: play FILE --keys "right 30" ...');
   const seed = a.seed === undefined ? 42 : Number(a.seed);
@@ -1202,6 +1240,7 @@ export async function cmdPlay(env, a) {
     caps = Number(a.padCaps);
     if (!Number.isInteger(caps) || caps < 0 || caps > 65535) throw new KitError('--pad-caps needs a whole number from 0 to 65535 (what the game is told the player holds: 384 is keyboard and mouse).');
   }
+  const swaps = takeSwaps(env, a.swaps, ticks);
   const g = await Game.boot(env, project, { seed, savesDir, keep, caps });
   if (!g.loaded) {
     return { ok: false, code: 1, text: 'play ' + g.project.name + ': does not compile.\n' + formatProblems(g.compile.errors).join('\n'), data: { ok: false, errors: g.compile.errors } };
@@ -1212,11 +1251,19 @@ export async function cmdPlay(env, a) {
     if (watch.length && wanted.includes(t)) watched.push('t' + t + ' ' + listWatch(g, watch).join(' '));
   };
   snap(0);
+  let next = 0;
   for (let t = 0; t < ticks; t++) {
+    while (next < swaps.length && swaps[next].tick <= g.tick) {   // the game changes under the player here, as in the live page
+      const r = await g.swap(swaps[next].project);
+      if (!r.ok) throw new KitError('--swap ' + swaps[next].tick + '=' + tame(swaps[next].shown, 120) + ': that version does not compile (' + tame(r.errors[0] ? r.errors[0].msg : 'unknown', 160) + '). Run check on it.');
+      next++;
+    }
+    if (g.fault) break;
     const f = frames[t] || { mask: 0, axes: [0, 0, 0, 0] };
     if (!g.step(f.mask, f.axes, f.raw)) break;
     snap(g.tick);
   }
+  if (!g.fault) while (next < swaps.length && swaps[next].tick <= g.tick) { await g.swap(swaps[next++].project); }   // (a swap after the last tick: its @on_reload can fail too)
   if (g.fault) { if (!shots.some((s) => s.tick === g.tick)) { wanted.push(g.tick); snap(g.tick); } }   // the picture at the fault is always kept
   else if (!shots.some((s) => s.tick === g.tick) && wanted.includes(ticks)) snap(g.tick);
   g.persistSaves();
@@ -1238,7 +1285,7 @@ export async function cmdPlay(env, a) {
   }
   const editor = await env.page.editor();
   const lines = [];
-  const head = 'play ' + g.project.name + ': ' + plural(g.tick, 'tick') + ' (' + (g.tick / 60).toFixed(1) + ' s of play), seed ' + seed;
+  const head = 'play ' + g.project.name + ': ' + plural(g.tick, 'tick') + ' (' + (g.tick / 60).toFixed(1) + ' s of play), seed ' + seed + (swaps.length ? ', ' + plural(next, 'swap') + ' to another version of the game (as in the live page)' : '');
   if (g.fault) {
     lines.push(head, 'FAULT at tick ' + g.fault.tick + ': ' + g.fault.message + (g.fault.line > 0 ? '  at ' + g.fault.file + ':' + g.fault.line : '') + (g.fault.hint ? '\n  ' + g.fault.hint : ''));
   } else lines.push(head, 'result: ok, no fault');
@@ -2172,6 +2219,11 @@ export async function cmdInit(env, a) {
 // the game is marked so before an agent reads it. NOT kept out: other programs and other users of the same computer. Whoever can open a
 // connection to 127.0.0.1 can fetch the page like a browser does, and the token with it.
 
+const LIVE_KEY_PATH = /^\/k\/[0-9a-f]{32}$/;   // the one-time address: /k/KEY
+const LIVE_KEY_MS = 15 * 60 * 1000;         // an address that nobody has opened is good for this long
+const LIVE_KEYS_MAX = 8;
+const LIVE_SESSION_S = 12 * 3600;           // what the cookie of the page is good for (the kit's own answer also ends with it)
+const LIVE_NEEDS_KEY = 'This is the live page of an Ember Pocket game kit on this computer. It opens only with the one-time address the kit gives (http://127.0.0.1:PORT/k/KEY), so that other users of this computer cannot open it. Ask your agent for the address again (tool ember_live, or: node ember-kit.mjs live); a page that was opened with it keeps working.';
 const LIVE_DEBOUNCE_MS = 150;          // a burst of saves (many files at once) is one swap: it is compiled when nothing changed for this long
 const LIVE_POLL_MS = 200;
 const LIVE_LONGPOLL_MS = 25000;
@@ -2251,12 +2303,13 @@ const isB64 = (v, bytes) => typeof v === 'string' && v.length === Math.ceil(byte
 export function validateReport(raw, versions) {
   const bad = (why) => ({ error: why });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('the report is not an object');
-  const KEYS = ['v', 'reason', 'version', 'seed', 'caps', 'capsVary', 'ticks', 'cut', 'runs', 'swaps', 'saves', 'blobs', 'resumed', 'fault', 'fb', 'pal', 'plane', 'backlight'];
+  const KEYS = ['v', 'reason', 'start', 'version', 'seed', 'caps', 'capsVary', 'ticks', 'cut', 'runs', 'swaps', 'saves', 'blobs', 'resumed', 'fault', 'fb', 'pal', 'plane', 'backlight'];
   for (const k of Object.keys(raw)) if (!KEYS.includes(k)) return bad('unknown field ' + tame(k, 30));
   for (const k of KEYS) if (!(k in raw)) return bad('missing field ' + k);
   if (raw.v !== 1) return bad('v must be 1');
   if (raw.reason !== 'fault' && raw.reason !== 'button') return bad('reason must be fault or button');
   if (!isInt(raw.version, 1, 1e9) || !versions.has(raw.version)) return bad('unknown version');
+  if (!isInt(raw.start, 1, raw.version)) return bad('start is the version the play began with');
   if (!isInt(raw.seed, -2147483648, 2147483647)) return bad('seed must be a 32-bit whole number');
   if (!isInt(raw.caps, 0, 65535)) return bad('caps out of range');
   for (const k of ['capsVary', 'cut', 'blobs', 'resumed']) if (typeof raw[k] !== 'boolean') return bad(k + ' must be true or false');
@@ -2272,6 +2325,7 @@ export function validateReport(raw, versions) {
   if (raw.cut ? sum > raw.ticks : sum !== raw.ticks) return bad('the runs do not add up to the ticks');
   if (!Array.isArray(raw.swaps) || raw.swaps.length > 64) return bad('too many swaps');
   for (const w of raw.swaps) if (!Array.isArray(w) || w.length !== 2 || !isInt(w[0], 0, raw.ticks) || !isInt(w[1], 1, 1e9)) return bad('a swap is out of range');
+  for (let i = 1; i < raw.swaps.length; i++) if (raw.swaps[i][0] < raw.swaps[i - 1][0]) return bad('the swaps are not in the order of their ticks');
   if (!Array.isArray(raw.saves) || raw.saves.length > 64 || !raw.saves.every((x) => isInt(x, -2147483648, 2147483647))) return bad('saves must be up to 64 whole numbers');
   if (raw.fault !== null) {
     const f = raw.fault;
@@ -2302,7 +2356,7 @@ export function requestProblem(headers, port, { method = 'GET', url = '', hosts 
   if (origin !== undefined && !names.some((n) => origin === 'http://' + n)) return [403, 'Requests from another web site are refused.'];
   const site = headers['sec-fetch-site'];
   if (site === undefined || site === 'same-origin' || site === 'none') return null;
-  if (method === 'GET' && url === '/' && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document') return null;
+  if (method === 'GET' && (url === '/' || LIVE_KEY_PATH.test(url)) && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document') return null;
   return [403, 'Requests from another web site are refused. Type or paste the address into the address bar of the browser: http://127.0.0.1:' + port + '/'];
 }
 
@@ -2341,7 +2395,10 @@ let liveRun = null;   // the one live server of this process (the MCP server kee
 export class LiveServer {
   constructor(env, { target, restart = false, port = 0, idleMs = 0 } = {}) {
     this.env = env; this.target = target; this.restart = !!restart; this.wantPort = port;
-    this.token = crypto.randomBytes(24).toString('hex');
+    this.token = crypto.randomBytes(24).toString('hex');   // the session: kept in .ember-kit/live.json, so that a page that was open when the kit was started again is still this one's
+    this.run = crypto.randomBytes(6).toString('hex');      // this start of the server (the page sees it change and says so)
+    this.keys = new Map();                                 // one-time addresses that nobody has opened yet: key -> the time it ends
+    this.oldPage = 0;                                      // the number of the port the saved session had, when it was taken again
     this.rev = 0; this.good = 0; this.state = null; this.versions = new Map();
     this.seenSig = ''; this.doneSig = null; this.changedAt = 0; this.busy = false; this.waiters = new Set(); this.polls = 0;
     this.files = new Map(); this.optional = new Set(); this.html = ''; this.timer = null; this.watcher = null; this.reportCount = 0; this.recent = [];
@@ -2371,6 +2428,8 @@ export class LiveServer {
     if (fetched) env.say('fetched ' + plural(fetched, 'file') + ' of the web app from ' + env.site.base + ' (kept for next time, and for offline use)');
     const index = this.files.get('index.html');
     if (!index) throw new KitError('The list of the web app\'s files has no index.html.', 3);
+    const saved = this.readSession();
+    if (saved) this.token = saved.secret;
     this.html = prepareLivePage(index.toString('utf8'), list.build, this.token);
     this.listed = new Set(names);
     this.project0 = loadProject(this.target, env.root);   // a game that cannot be found is said before anything listens
@@ -2380,18 +2439,59 @@ export class LiveServer {
     this.server = http.createServer({ connectionsCheckingInterval: 2000 }, (req, res) => { this.handle(req, res).catch((e) => { try { this.reply(res, 500, 'text/plain; charset=utf-8', 'The kit had a problem with this request.'); } catch { /* gone */ } env.say('live: a request failed: ' + (e && e.message || e)); }); });
     this.server.requestTimeout = 20000; this.server.headersTimeout = 10000; this.server.keepAliveTimeout = 4000;
     this.server.maxConnections = LIVE_CONNECTIONS;
-    await new Promise((resolve, reject) => { this.server.once('error', reject); this.server.listen(this.wantPort, '127.0.0.1', resolve); }).catch((e) => {
+    const tryPort = (n) => new Promise((resolve, reject) => { this.server.once('error', reject); this.server.listen(n, '127.0.0.1', () => { this.server.removeListener('error', reject); resolve(); }); });
+    // no port asked for: the port of the last start is tried first, so that a page that is still open finds this server (its saves stay too: they belong to the address)
+    const wish = this.wantPort === null ? (saved ? saved.port : 0) : this.wantPort;
+    try { await tryPort(wish); } catch (e) {
       const why = { EADDRINUSE: 'is taken by another program', EACCES: 'is not open to you' }[e && e.code];
       if (!why) throw e;
-      throw new KitError('live: port ' + this.wantPort + ' ' + why + '. Leave --port out (any free port is taken), or name another one.');
-    });
+      if (this.wantPort !== null) throw new KitError('live: port ' + wish + ' ' + why + '. Leave --port out (any free port is taken), or name another one.');
+      await tryPort(0);   // (the saved port is busy: another free one; the old page cannot find this server and the saves kept at the old address stay there)
+      this.oldPage = wish;
+    }
     this.server.removeAllListeners('error');
     this.server.on('error', (e) => env.say('live: ' + (e && e.message || e)));   // (a connection that could not be taken: the next one can)
     this.port = this.server.address().port;
+    this.saveSession();
     try { this.watcher = fs.watch(this.watchDir, { persistent: false }, () => this.kick()); this.watcher.on('error', () => {}); } catch { /* the look every 200 ms is enough */ }
     this.timer = setInterval(() => this.kick(), LIVE_POLL_MS);
     this.timer.unref();
     return this;
+  }
+
+  /** .ember-kit/live.json: the session of the last start (the port and the secret of the page), or null. Read like everything that comes from the project folder: by its fields, each checked. */
+  readSession() {
+    let j = null;
+    try {
+      const f = inEnv(this.env, '.ember-kit/live.json');
+      if (fs.lstatSync(f).isFile() && fs.statSync(f).size < 4096) j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    } catch { return null; }
+    if (!j || typeof j !== 'object' || j.v !== 1 || !Number.isInteger(j.port) || j.port < 1 || j.port > 65535 || typeof j.secret !== 'string' || !/^[0-9a-f]{48}$/.test(j.secret)) return null;
+    return { port: j.port, secret: j.secret };
+  }
+  saveSession() {
+    try { writeFileAtomic(inEnv(this.env, '.ember-kit/live.json'), JSON.stringify({ v: 1, port: this.port, secret: this.token }) + '\n', this.env.root, 0o600); }
+    catch (e) { this.env.say('live: could not keep the session (' + tame(e && e.message || e, 120) + '): a page that is open now will not find this server after a restart'); }
+  }
+  /** A new one-time address for the page: the first request for it gives that browser a cookie, and it is spent. */
+  address() {
+    const now = Date.now();
+    for (const [k, end] of [...this.keys]) if (end <= now) this.keys.delete(k);
+    while (this.keys.size >= LIVE_KEYS_MAX) this.keys.delete(this.keys.keys().next().value);
+    const key = crypto.randomBytes(16).toString('hex');
+    this.keys.set(key, now + LIVE_KEY_MS);
+    return this.url + 'k/' + key;
+  }
+  cookieName() { return 'ember_live_' + this.port; }   // (cookies do not tell ports apart: two kits on this computer must not spoil each other's)
+  sessionOk(req) {
+    const want = this.cookieName() + '=';
+    for (const part of String(req.headers.cookie || '').split(';')) {
+      const c = part.trim();
+      if (!c.startsWith(want)) continue;
+      const v = c.slice(want.length);
+      return v.length === this.token.length && crypto.timingSafeEqual(Buffer.from(v), Buffer.from(this.token));
+    }
+    return false;
   }
 
   /** Looks at the project now (every look goes through the same guards as `check`). A change is compiled once it has been quiet for a moment. */
@@ -2516,6 +2616,14 @@ export class LiveServer {
     if (typeof req.url !== 'string' || !req.url.startsWith('/') || req.url.startsWith('//')) return this.reply(res, 400, 'text/plain; charset=utf-8', 'Bad request.');
     let name;
     try { name = decodeURIComponent(new URL(req.url, 'http://live.invalid').pathname.slice(1)); } catch { return this.reply(res, 400, 'text/plain; charset=utf-8', 'Bad request.'); }
+    if (LIVE_KEY_PATH.test('/' + name)) {   // the one-time address: the browser gets its cookie and goes to the page
+      if (req.method !== 'GET') return this.reply(res, 405, 'text/plain; charset=utf-8', 'Only GET.', { allow: 'GET' });
+      const key = name.slice(2), end = this.keys.get(key);
+      this.keys.delete(key);   // (spent at the first try, right or wrong)
+      if (!end || end <= Date.now()) { this.refuse(req); return this.reply(res, 403, 'text/plain; charset=utf-8', LIVE_NEEDS_KEY + ' This address was opened before, or it is older than ' + Math.round(LIVE_KEY_MS / 60000) + ' minutes.'); }
+      return this.reply(res, 302, 'text/plain; charset=utf-8', 'Opening the page.', { location: '/', 'set-cookie': this.cookieName() + '=' + this.token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + LIVE_SESSION_S });
+    }
+    if (!this.sessionOk(req)) { this.refuse(req); return this.reply(res, 403, 'text/plain; charset=utf-8', LIVE_NEEDS_KEY); }
     const post = req.method === 'POST' && name === '__live/report';
     if (req.method !== 'GET' && !post) return this.reply(res, 405, 'text/plain; charset=utf-8', 'Only GET (and the report).', { allow: 'GET' });
     if (name.startsWith('__live/')) {
@@ -2543,7 +2651,7 @@ export class LiveServer {
     // a page that opens while the last save does not compile gets the last good version too, so that there is something to play
     const first = !(since > 0) && !this.state.ok && good ? { last: { title: good.snap.title, files: good.snap.files } } : {};
     // (a page that missed a version which had to start anew starts anew now)
-    const answer = (more = {}) => this.json(res, 200, this.stopped ? { stop: true } : this.state.v > since ? { ...this.state, ...(since < this.anew ? { mode: 'restart' } : {}), ...first } : { v: this.state.v, good: this.good, nochange: true, ...more });
+    const answer = (more = {}) => this.json(res, 200, this.stopped ? { stop: true } : this.state.v > since ? { run: this.run, ...this.state, ...(since < this.anew ? { mode: 'restart' } : {}), ...first } : { run: this.run, v: this.state.v, good: this.good, nochange: true, ...more });
     if (this.state.v > since || this.stopped || asked.get('now') === '1') return answer();
     this.polls++;
     let done = false;
@@ -2595,6 +2703,11 @@ export class LiveServer {
     const env = this.env;
     const snap = this.versions.get(rep.version);
     if (!snap) throw new KitError('that version of the game is not kept any more');
+    // the versions that ran, in order: the one the play began with, then each hot swap. Played through all of them when the kit still has them all
+    const chain = [{ at: 0, v: rep.start }, ...rep.swaps.map((w) => ({ at: w[0], v: w[1] }))];
+    const gone = [...new Set(chain.filter((c) => !this.versions.has(c.v)).map((c) => c.v))];
+    const through = rep.swaps.length > 0 && !gone.length && rep.swaps.length < 64;
+    const ran = through ? chain : [{ at: 0, v: rep.version }];
     let had = 0;
     for (const r of rep.runs) had += r[1];
     const ticks = rep.cut ? had : rep.ticks;
@@ -2605,11 +2718,15 @@ export class LiveServer {
     if (rep.cut) notes.push('the page kept only the first ' + fmtInt(had) + ' ticks of buttons (a very long play is cut): this report cannot repeat what happened later');
     if (ticks > LIVE_REPLAY_TICKS) notes.push('too long to check here (over ' + fmtInt(LIVE_REPLAY_TICKS) + ' ticks): run the command below to see whether it repeats');
     else {
-      const g = await Game.boot(env, snap.project, { seed: rep.seed, keep: saves ? { saves: rep.saves } : null, caps: rep.caps });
+      const g = await Game.boot(env, this.versions.get(ran[0].v).project, { seed: rep.seed, keep: saves ? { saves: rep.saves } : null, caps: rep.caps });
       const frames = keyFrames(parseKeys(script));
       const until = Date.now() + LIVE_REPLAY_MS;
       let turn = Date.now() + 40;
+      let at = 1;   // ran[0] is where the game began
+      const swapTo = async () => { while (at < ran.length && ran[at].at <= g.tick && !g.fault) { const r = await g.swap(this.versions.get(ran[at].v).project); if (!r.ok) { notes.push('version ' + ran[at].v + ' did not load when the kit swapped it in'); at = ran.length; } else at++; } };
       for (let i = 0; i < ticks; i++) {
+        await swapTo();
+        if (g.fault) break;
         const f = frames[i];
         if (!g.step(f.mask, f.axes, f.raw)) break;
         if ((i & 15) === 15 && Date.now() > turn) {
@@ -2619,6 +2736,7 @@ export class LiveServer {
           turn = Date.now() + 40;
         }
       }
+      if (!g.fault && !replay.timedOut) await swapTo();   // (a swap after the last tick: its @on_reload can fail too)
       replay.ran = g.tick; replay.fault = g.fault;
       // the picture as a person sees it (colours and light), which is also what `play` writes
       const theirs = litFrame(Buffer.from(rep.fb, 'base64'), Buffer.from(rep.pal, 'base64'), rep.plane ? Buffer.from(rep.plane, 'base64') : null, rep.backlight, SCREEN_W, SCREEN_H, 1);
@@ -2631,7 +2749,8 @@ export class LiveServer {
         else notes.push(g.fault ? 'the kit played the same buttons and got a fault at tick ' + g.fault.tick + ', the page got none' : 'the kit played the same buttons and got another picture at tick ' + rep.ticks);
       }
     }
-    if (rep.swaps.length) notes.push('the game was changed ' + plural(rep.swaps.length, 'time') + ' while it ran (at ' + (rep.swaps.length === 1 ? 'tick ' : 'ticks ') + rep.swaps.slice(-8).map((w) => w[0]).join(', ') + ') and kept its state; the command below plays only the last version, from the start. Reset in the page starts the game anew, "live --restart" does it at every save: reports are then the whole story');
+    const swapTicks = (rep.swaps.length === 1 ? 'tick ' : 'ticks ') + rep.swaps.slice(-8).map((w) => w[0]).join(', ');
+    if (rep.swaps.length && !through) notes.push('the game was changed ' + plural(rep.swaps.length, 'time') + ' while it ran (at ' + swapTicks + ') and kept its state; ' + (gone.length ? 'the kit no longer has version ' + gone.slice(0, 6).join(', ') + ' of it' : 'there were more changes than a report holds') + ', so the command below plays only the last version, from the start. Reset in the page starts the game anew, "live --restart" does it at every save: reports are then the whole story');
     if (rep.blobs) notes.push('the game uses big saves; what they held at the start is not in the report');
     if (rep.capsVary) notes.push('what the player held (keyboard, gamepad, touch) changed while it ran');
     if (rep.resumed) notes.push('the game was resumed after an earlier fault');
@@ -2640,6 +2759,16 @@ export class LiveServer {
     const game = path.join(dir, 'game');
     fs.mkdirSync(game);
     for (const [n, text] of Object.entries(snap.snap.files)) writeFileAtomic(path.join(game, n), text, env.root);
+    const verDirs = {};   // every version that ran, when there was more than one: versions/vN
+    if (through) {
+      fs.mkdirSync(path.join(dir, 'versions'));
+      for (const v of new Set(ran.map((c) => c.v))) {
+        const d = path.join(dir, 'versions', 'v' + v);
+        fs.mkdirSync(d);
+        for (const [n, text] of Object.entries(this.versions.get(v).snap.files)) writeFileAtomic(path.join(d, n), text, env.root);
+        verDirs[v] = d;
+      }
+    }
     const rel = (p) => displayPath(p);
     const keysFile = path.join(dir, 'keys.txt');
     writeFileAtomic(keysFile, script + '\n', env.root);
@@ -2656,17 +2785,19 @@ export class LiveServer {
     const pngFile = path.join(dir, 'picture.png');
     writeFileAtomic(pngFile, pngEncode(rgb, SCREEN_W * 3, SCREEN_H * 3), env.root);
     const upTo = rep.fault ? rep.fault.tick : rep.ticks;
-    const rest = ' --seed ' + rep.seed + ' --keys-file ' + shellWord(rel(keysFile)) + ' --ticks ' + upTo + ' --pad-caps ' + rep.caps + savesArg;
-    const play = 'node ember-kit.mjs play ' + shellWord(rel(game)) + rest;
-    const tool = { path: rel(game), seed: rep.seed, keys_file: rel(keysFile), ticks: upTo, pad_caps: rep.caps, ...(saves ? { saves_in: rel(savesDir) } : {}) };
+    const swapList = through ? ran.slice(1).map((c) => ({ tick: c.at, path: rel(verDirs[c.v]) })) : [];
+    const rest = ' --seed ' + rep.seed + ' --keys-file ' + shellWord(rel(keysFile)) + ' --ticks ' + upTo + ' --pad-caps ' + rep.caps + savesArg + swapList.map((w) => ' --swap ' + w.tick + '=' + shellWord(w.path)).join('');
+    const first = through ? verDirs[ran[0].v] : game;
+    const play = 'node ember-kit.mjs play ' + shellWord(rel(first)) + rest;
+    const tool = { path: rel(first), ...(swapList.length ? { swaps: swapList } : {}), seed: rep.seed, keys_file: rel(keysFile), ticks: upTo, pad_caps: rep.caps, ...(saves ? { saves_in: rel(savesDir) } : {}) };
     const f = replay.fault && (!rep.fault || replay.repeats || replay.fault.tick === rep.fault.tick) ? replay.fault : null;   // (another fault of the replay is in the notes, not here)
     const place = rep.fault && rep.fault.line > 0 ? snap.where(rep.fault.line) : null;   // the page sends the line as a number; the file is looked up here
     const data = {
       id, reason: rep.reason, at: new Date().toISOString(), version: rep.version, seed: rep.seed, ticks: rep.ticks,
       pageFault: rep.fault ? { tick: rep.fault.tick, phase: rep.fault.phase, file: place ? tame(place.file, 200) : '', line: place ? place.line : 0 } : null,
       fault: f ? { tick: f.tick, message: tame(f.message, 300), file: tame(f.file, 200), line: f.line, hint: tame(f.hint || '', 300) } : null,
-      repeats: replay.repeats, pictureSame: replay.pictureSame, timedOut: replay.timedOut, notes, swaps: rep.swaps.length, cut: rep.cut,
-      play, tool, folder: rel(dir), picture: rel(pngFile), keys: rel(keysFile), exact: replay.repeats && !rep.swaps.length && !rep.cut,
+      repeats: replay.repeats, pictureSame: replay.pictureSame, timedOut: replay.timedOut, notes, swaps: rep.swaps.length, through, versions: ran.map((c) => [c.at, c.v]), cut: rep.cut,
+      play, tool, folder: rel(dir), picture: rel(pngFile), keys: rel(keysFile), exact: replay.repeats && (!rep.swaps.length || through) && !rep.cut,
     };
     const lines = [];
     lines.push('live report ' + id + ': ' + (rep.reason === 'fault' ? 'the game stopped with a fault while the person played' : 'the person pressed "Send to my agent"' + (rep.fault ? ' after the game had stopped with a fault' : '')) + '; version ' + rep.version + ' of the game, tick ' + rep.ticks + ' (' + (rep.ticks / 60).toFixed(1) + ' s of play), seed ' + rep.seed);
@@ -2675,8 +2806,9 @@ export class LiveServer {
       else lines.push('FAULT in the page at tick ' + rep.fault.tick + (rep.fault.phase === 'start' ? ' (at the start, in @entry)' : rep.fault.phase === 'reload' ? ' (as a new version was swapped in, in @on_reload)' : '') + (place ? ' at ' + tame(place.file, 200) + ':' + place.line : '') + '. The kit did not get this fault when it played the same buttons, so the message is not known here: read that line.');
     } else lines.push('no fault: the person sent what they saw. Look at the picture, and at what the game does with the buttons below. If it is not clear what is wrong, ask the person.');
     lines.push('repeats: ' + (replay.repeats ? 'YES: the kit played the same buttons from the start with the same seed and got ' + (rep.fault ? 'the same fault at tick ' + rep.fault.tick : 'no fault either') + ' and the same picture, pixel for pixel' : 'NOT CONFIRMED (' + (notes[0] || 'the replay differs') + ')'));
+    if (through) lines.push('the game was changed ' + plural(rep.swaps.length, 'time') + ' while it ran (at ' + swapTicks + ') and kept its state: the kit played all ' + plural(new Set(ran.map((c) => c.v)).size, 'version') + ' (' + [...new Set(ran.map((c) => c.v))].join(', ') + '), swapping at the same ticks, and the command below does the same (the folders are in versions/).');
     if (notes.length) lines.push('differences between the page and `play`:', ...notes.map((n) => '  - ' + n));
-    lines.push('picture: ' + rel(pngFile), 'keys (' + plural(ticks, 'tick') + '): ' + rel(keysFile) + (script.length <= 400 ? '\n  ' + script : ''), 'the version that ran: ' + rel(game) + ' (' + plural(Object.keys(snap.snap.files).length, 'file') + '; main.ember is ' + tame(snap.snap.name, 120) + ')',
+    lines.push('picture: ' + rel(pngFile), 'keys (' + plural(ticks, 'tick') + '): ' + rel(keysFile) + (script.length <= 400 ? '\n  ' + script : ''), (through ? 'the versions that ran: ' + rel(path.join(dir, 'versions')) + ' (' + [...new Set(ran.map((c) => c.v))].map((v) => 'v' + v).join(', ') + '); the last is also ' + rel(game) : 'the version that ran: ' + rel(game) + ' (' + plural(Object.keys(snap.snap.files).length, 'file') + '; main.ember is ' + tame(snap.snap.name, 120) + ')'),
       'repeat it:', '  ' + play, '  (tool ember_play: ' + JSON.stringify(tool) + ')',
       'after your repair: the same with your game instead of the copy (' + (rep.fault ? 'the fault must be gone' : 'look at the picture') + '; if the repair changes how the game plays, the buttons may lead elsewhere: then write a test of the cause)');
     writeFileAtomic(path.join(dir, 'summary.txt'), lines.join('\n') + '\n', env.root);
@@ -2729,14 +2861,15 @@ function liveReportIds(env) {
   try { names = fs.readdirSync(liveDir(env), { withFileTypes: true }); } catch { return []; }
   return names.map((e) => (e.isDirectory() ? /^report-([1-9]\d{0,8})$/.exec(e.name) : null)).filter(Boolean).map((m) => Number(m[1])).filter((n) => n <= LIVE_REPORT_IDS);
 }
-const LIVE_FILES = { '': /^(summary\.txt|report\.json|picture\.png|keys\.txt|\.[0-9a-f]{16}\.tmp)$/, game: /^([a-z0-9_-]+\.ember|\.[0-9a-f]{16}\.tmp)$/, saves: /^(slots\.json|\.[0-9a-f]{16}\.tmp)$/ };
+const LIVE_FILES = { '': /^(summary\.txt|report\.json|picture\.png|keys\.txt|\.[0-9a-f]{16}\.tmp)$/, versions: /^\.[0-9a-f]{16}\.tmp$/, game: /^([a-z0-9_-]+\.ember|\.[0-9a-f]{16}\.tmp)$/, saves: /^(slots\.json|\.[0-9a-f]{16}\.tmp)$/ };
 /** Takes away one report folder: only files of the names this kit writes, in the folder and its two sub folders; a link is never followed. */
 function dropReportFolder(env, id) {
   const drop = (d, which) => {
     try { if (!fs.lstatSync(d).isDirectory()) return; } catch { return; }
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (e.isFile() && LIVE_FILES[which].test(e.name)) { try { fs.unlinkSync(path.join(d, e.name)); } catch { /* it stays */ } }
-      else if (e.isDirectory() && which === '' && (e.name === 'game' || e.name === 'saves')) drop(path.join(d, e.name), e.name);
+      else if (e.isDirectory() && which === '' && (e.name === 'game' || e.name === 'saves' || e.name === 'versions')) drop(path.join(d, e.name), e.name);
+      else if (e.isDirectory() && which === 'versions' && /^v[1-9]\d{0,8}$/.test(e.name)) drop(path.join(d, e.name), 'game');
     }
     try { fs.rmdirSync(d); } catch { /* something else is in it: it stays */ }
   };
@@ -2774,20 +2907,24 @@ export async function cmdLive(env, a) {
   if (!a.path) throw new KitError('live needs a game: live FILE or live DIR');
   if (liveRun) {
     const same = liveRun.target === a.path && liveRun.restart === !!a.restart;
-    return { ok: true, code: 0, text: 'live: already serving ' + liveRun.url + ' (the game in ' + displayPath(path.resolve(liveRun.target)) + ')' + (same ? '' : '; it keeps serving that one - stop it first (ember_live with stop) to serve another game or another mode') + '\nThe person opens it in a browser and watches: the page follows every save.', data: { url: liveRun.url, running: true } };
+    const again = liveRun.address();
+    return { ok: true, code: 0, text: 'live: already serving ' + again + ' (the game in ' + displayPath(path.resolve(liveRun.target)) + ')' + (same ? '' : '; it keeps serving that one - stop it first (ember_live with stop) to serve another game or another mode') + '\nThe address is good once (a new key each time you ask; a page that is open already needs none) and for ' + Math.round(LIVE_KEY_MS / 60000) + ' minutes. The person opens it in a browser and watches: the page follows every save.', data: { url: again, base: liveRun.url, running: true } };
   }
-  const port = a.port === undefined ? 0 : Number(a.port);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new KitError('--port needs a whole number from 0 to 65535 (0: any free port).');
+  const port = a.port === undefined ? null : Number(a.port);   // none given: the port of the last start if it is free, else any
+  if (port !== null && !Number.isInteger(port) || (port !== null && (port < 0 || port > 65535))) throw new KitError('--port needs a whole number from 0 to 65535 (0: always a new free port; without it the port of the last start is used again when it is free).');
   const server = new LiveServer(env, { target: a.path, restart: !!a.restart, port, idleMs: a.mcp ? 0 : LIVE_IDLE_MS });
   await server.start();
   liveRun = server;
   const first = server.state;
-  const lines = ['live: ' + server.url,
-    (a.mcp ? 'The person does NOT see this answer: write the address to them now, as your next words, before you go on ("Open ' + server.url + ' in a browser on this computer and watch").\nThe game in ' : 'Give the person this address now, to open in a browser on this computer: the game in ') + displayPath(path.resolve(server.target)) + ' runs there and the page follows every save of its files (' + (server.restart ? 'the game starts again at each save' : 'the running game goes on across a save, and starts again when its title or its @entry changed') + ').',
+  const address = server.address();
+  const lines = ['live: ' + address,
+    (a.mcp ? 'The person does NOT see this answer: write the address to them now, as your next words, before you go on ("Open ' + address + ' in a browser on this computer and watch").\nThe game in ' : 'Give the person this address now, to open in a browser on this computer: the game in ') + displayPath(path.resolve(server.target)) + ' runs there and the page follows every save of its files (' + (server.restart ? 'the game starts again at each save' : 'the running game goes on across a save, and starts again when its title or its @entry changed') + ').',
     first.ok ? 'version ' + first.good + ' compiled.' : 'the game does not compile yet: ' + first.errors[0].file + ':' + first.errors[0].line + ': ' + first.errors[0].msg + ' (the page waits for the first version that does).',
+    ...(server.oldPage ? ['The port of the last start (' + server.oldPage + ') is taken by another program, so this is a new address: a page that is still open from before cannot find it. Open this one.'] : []),
+    'The address holds a one-time key: it opens the page once (the browser then keeps a cookie, so reloading needs nothing), it is good for ' + Math.round(LIVE_KEY_MS / 60000) + ' minutes, and other users of this computer cannot open the page without it. If the person needs it in another browser, ask again for a new one (' + (a.mcp ? 'ember_live' : 'node ember-kit.mjs live') + '). A page that is open when the kit is started again (in this folder, same port) reconnects by itself and says so.',
     'If the game stops with a fault while the person plays, the page sends a report by itself; they can also press "Send to my agent". You are not told: when they say that something went wrong, read it with: ' + (a.mcp ? 'ember_live with report=true' : 'node ember-kit.mjs live --report'),
-    'This address works on this computer only, and ends with ' + (a.mcp ? 'this MCP server' : 'Ctrl+C') + '.'];
-  return { ok: true, code: 0, text: lines.join('\n'), data: { url: server.url, running: true, ok: first.ok } };
+    'This works on this computer only, and ends with ' + (a.mcp ? 'this MCP server' : 'Ctrl+C') + '.'];
+  return { ok: true, code: 0, text: lines.join('\n'), data: { url: address, base: server.url, running: true, ok: first.ok, port: server.port } };
 }
 
 export async function stopLive() {
@@ -2820,6 +2957,7 @@ const MCP_TOOLS = [
       shots: { type: 'string', description: 'Ticks to photograph: "1,60,120" or "every:30" or "last" (default last). Several make one contact sheet.' },
       keys_file: { type: 'string', description: 'A file with the key script (for a long one, like keys.txt of a live report); instead of keys.' },
       saves_in: { type: 'string', description: 'A folder with slots.json to start from (a live report has one when the game had saves); read only.' },
+      swaps: { type: 'array', items: { type: 'object', properties: { tick: { type: 'integer' }, path: { type: 'string' } }, required: ['tick', 'path'], additionalProperties: false }, description: 'Game versions to swap in while it plays, as the live page does after a save: [{tick, path}] (a live report that was a hot swap names them).' },
       pad: { type: 'string', enum: ['pocket', 'plus'], description: 'What the game is told the player holds: pocket (keyboard and mouse) or plus (both sticks, X Y, L R L2 R2 L3 R3). Sticks in a key script: "ls=100/0" (left) and "rs=0/-90" (right).' },
       pad_caps: { type: 'integer', description: 'What the game is told the player holds (a live report names it; 384 is keyboard and mouse).' },
       watch: { type: 'string', description: 'Comma list of game globals to read at each shot: "score,lives,grid[3]".' },
@@ -2846,6 +2984,12 @@ function defaultTarget(root, p) {
   for (const c of ['game', '.']) { try { loadProject(c, root); return c; } catch { /* next */ } }
   return 'game';
 }
+/** The game a command works on: the one named, else the project's own (game/main.ember, or main.ember here) as the MCP tools do. A person or an agent that just typed "check" means that. */
+function gameOf(root, p, what) {
+  if (p) return p;
+  for (const c of ['game', '.']) { try { loadProject(c, root); return c; } catch { /* next */ } }
+  throw new KitError(what + ' needs a game, and there is none in this folder (game/main.ember or main.ember). Name one: ' + what + ' FILE; or write the starter game here first: node ember-kit.mjs init');
+}
 
 /** Runs one MCP tool; returns { content, isError }. */
 export async function mcpCall(env, name, args) {
@@ -2853,7 +2997,7 @@ export async function mcpCall(env, name, args) {
   let r;
   switch (name) {
     case 'ember_check': r = await cmdCheck(env, { path: defaultTarget(env.root, args.path) }); break;
-    case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, pad: args.pad, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch }); break;
+    case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, pad: args.pad, swaps: args.swaps, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch }); break;
     case 'ember_live': r = await cmdLive(env, { path: defaultTarget(env.root, args.path), restart: args.restart, report: args.report === true || Number.isInteger(args.report) ? args.report : undefined, stop: args.stop, mcp: true }); break;
     case 'ember_test': r = await cmdTest(env, { files: Array.isArray(args.files) ? args.files : [], seed: args.seed }); break;
     case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 20 : args.runs, ticks: args.ticks, seed: args.seed, pad: args.pad }); break;
@@ -2925,7 +3069,7 @@ const HELP = `ember-kit ${KIT_VERSION} - make and test Ember Pocket games from a
   node ember-kit.mjs init [DIR]               set up a project: game, test, skills and settings for Claude Code and Antigravity
   node ember-kit.mjs check FILE|DIR           compile; problems as file:line:col message
   node ember-kit.mjs play FILE|DIR [--keys "right 30, a 2" | --keys-file FILE] [--ticks N] [--seed N] [--shots 1,60|every:30|last] [--pad-caps N]
-                          [--pad pocket|plus] [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR | --saves-in DIR]
+                          [--pad pocket|plus] [--swap TICK=DIR ...] [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR | --saves-in DIR]
   node ember-kit.mjs test [FILES] [--seconds 120]   run tests/*.test.mjs, locked in (the report says what that covers)
   node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
   node ember-kit.mjs docs [WORDS] [--list]    search the guide and the console functions
@@ -2945,7 +3089,7 @@ Options for every command: --json (machine output), --site URL (or EMBER_SITE), 
 narrows that to a folder below it.
 Exit codes: 0 good, 1 the game failed, 2 wrong use, 3 the site or cache is not available.`;
 
-const VALUE_FLAGS = new Set(['pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'runs', 'site', 'out', 'root', 'max', 'columns', 'seconds']);
+const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'runs', 'site', 'out', 'root', 'max', 'columns', 'seconds']);
 const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop']);
 
 export function parseArgs(argv) {
@@ -2960,7 +3104,7 @@ export function parseArgs(argv) {
       else if (VALUE_FLAGS.has(name)) {
         const v = eq > 0 ? a.slice(eq + 1) : argv[++i];
         if (v === undefined) throw new KitError('--' + name + ' needs a value.');
-        flags[name] = v;
+        if (name === 'swap') (flags.swap = flags.swap || []).push(v); else flags[name] = v;   // (--swap may come many times)
       } else throw new KitError('Unknown option --' + name + '. Run: node ember-kit.mjs help');
     } else pos.push(a);
   }
@@ -3016,9 +3160,9 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
     let r;
     switch (cmd) {
       case 'init': r = await cmdInit(env, { dir: pos[0] }); break;
-      case 'check': r = await cmdCheck(env, { path: pos[0] }); break;
+      case 'check': r = await cmdCheck(env, { path: gameOf(root, pos[0], 'check') }); break;
       case 'live': {
-        r = await cmdLive(env, { path: pos[0] || (flags.report || flags.stop ? undefined : defaultTarget(root, undefined)), restart: flags.restart, report: flags.report, stop: flags.stop, port: flags.port });
+        r = await cmdLive(env, { path: pos[0] || (flags.report || flags.stop ? undefined : gameOf(root, undefined, 'live')), restart: flags.restart, report: flags.report, stop: flags.stop, port: flags.port });
         if (!flags.report && !flags.stop && r.ok) {   // it serves until Ctrl+C
           if (flags.json) io.out(JSON.stringify({ ok: r.ok, code: r.code, text: r.text, ...r.data }, null, 2) + '\n'); else io.out(r.text + '\n');
           await new Promise((resolve) => { const end = () => resolve(); process.once('SIGINT', end); process.once('SIGTERM', end); process.once('SIGHUP', end); liveRunning().ended.then(end); });
@@ -3027,11 +3171,11 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
         }
         break;
       }
-      case 'play': r = await cmdPlay(env, { path: pos[0], keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
+      case 'play': r = await cmdPlay(env, { path: gameOf(root, pos[0], 'play'), keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, swaps: flags.swap, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
       case 'test': r = await cmdTest(env, { files: pos, seed: flags.seed, seconds: flags.seconds }); break;
-      case 'soak': r = await cmdSoak(env, { path: pos[0], pad: flags.pad, runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
+      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
       case 'docs': r = await cmdDocs(env, { query: pos.join(' '), list: flags.list, max: flags.max }); break;
-      case 'link': r = await cmdLink(env, { path: pos[0] }); break;
+      case 'link': r = await cmdLink(env, { path: gameOf(root, pos[0], 'link') }); break;
       case 'update': r = await cmdUpdate(env, { dir: pos[0] }); break;
       case 'version': case '--version': case '-v': r = await cmdVersion(env); break;
       default: throw new KitError('Unknown command "' + cmd + '". Run: node ember-kit.mjs help');
