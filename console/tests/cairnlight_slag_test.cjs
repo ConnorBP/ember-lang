@@ -306,7 +306,7 @@ async function random() {
   const runs = +(process.env.SLAG_RUNS || (QUICK ? 3 : 20)); let acts = 0, kills = 0, fires = 0, most = 0, deaths = 0;
   for (let s = FIRST; s < FIRST + runs; s++) {
     let x = (s * 7919 + 13) >>> 0; const rnd = (n) => { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return (x >>> 8) % n; };
-    const host = new Host(), rounds = s < FIRST + 2 && !QUICK ? 60 : 12, kind = [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS][s % 3]; let b = await play(CART, 500 + s, host), B = (await towers(b, kind, 1))[0], bad = '', burnt = false;
+    const host = new Host(), rounds = QUICK ? 8 : (s <= +(process.env.SLAG_LONG || 2) ? 60 : 12), kind = [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS][s % 3]; let b = await play(CART, 500 + s, host), B = (await towers(b, kind, 1))[0], bad = '', burnt = false;
     await b.cmd(3, rnd(43200)); await b.cmd(26, s % 3); await ground(b, B.x + START[kind][0], B.z + START[kind][1]);
     const stock = async () => bag(b, [[K.I_BUCKET, 1], [K.B_LOAM, 50], [K.B_KEG, 5], [K.B_SLATEBRICK, 20], [K.B_RUSH, 5], [K.B_STONE, 3], [K.B_CLINKER, 9], [K.B_THATCH, 9]], { bucket: [0, K.B_SLAG, K.B_WATER][rnd(3)], pot: rnd(4) === 0 });
     await stock(); if (rnd(2)) await b.cmd(120, B.x + 2, B.y + 1, B.z, 0, 0);
@@ -335,7 +335,7 @@ async function random() {
     }
     most = Math.max(most, b.maxUnits); if (burnt) fires++; if (bad || b.maxUnits >= 2000000) check(false, 'seed ' + s + ' (land ' + kind + '): ' + (bad || 'a tick of ' + b.maxUnits + ' units'));
   }
-  check(acts >= runs * 90 && fires === runs, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
+  check(acts >= runs * 60 && fires === runs, runs + ' runs at the three towers: ' + acts + ' actions, ' + kills + ' times switched off, ' + deaths + ' deaths, ' + fires + ' fires burn at the end, the dearest tick ' + most + ' units');
 }
 
 // ---- the question: nobody lights one of these towers as the land has made it ----

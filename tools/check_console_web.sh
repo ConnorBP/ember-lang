@@ -864,14 +864,16 @@ wave2_cairnlight_belts() {
 
 wave2_cairnlight_slag() {
   local sub_rc=0 t_cl=$SECONDS n pids=()
-  # the fires of the Cinderlands, the Kettles and the Pale Sands: no tower takes a flame as the land made it, what looks like an answer and is none (1); what slag and clinker are good for, random play with a
-  # machine that is switched off (2); a bot with buttons plays every answer, and the balance between them (3). Three processes side by side
-  SLAG_ONLY=question,wrong,controls node "$ROOT/console/tests/cairnlight_slag_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_slag_1.log" 2>&1 & pids+=($!)
-  SLAG_ONLY=uses,random,controls node "$ROOT/console/tests/cairnlight_slag_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_slag_2.log" 2>&1 & pids+=($!)
-  SLAG_ONLY=answers node "$ROOT/console/tests/cairnlight_slag_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_slag_3.log" 2>&1 & pids+=($!)
-  for n in 1 2 3; do
-    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_slag_$n.log"; echo "::error::cairnlight_slag_test ($n of 3) failed"; sub_rc=1; }
-    grep -q '^cairnlight_slag_test: PASS' "$LOGDIR/cairnlight_slag_$n.log" || { show_log 20 "$LOGDIR/cairnlight_slag_$n.log"; echo "::error::cairnlight_slag_test ($n of 3) printed no PASS line"; sub_rc=1; }
+  # the fires of the Cinderlands, the Kettles and the Pale Sands: no tower takes a flame as the land made it (1), what looks like an answer and is none (2), what slag and clinker are good for (3), random play
+  # with a machine that is switched off (4); a bot with buttons plays every answer, and the balance between them (5). Five processes side by side
+  for n in question,controls wrong,controls uses,controls random answers; do
+    SLAG_ONLY=$n node "$ROOT/console/tests/cairnlight_slag_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_slag_${n%%,*}.log" 2>&1 & pids+=($!)
+  done
+  local i=0
+  for n in question wrong uses random answers; do
+    wait "${pids[$i]}" || { show_log 40 "$LOGDIR/cairnlight_slag_$n.log"; echo "::error::cairnlight_slag_test ($n) failed"; sub_rc=1; }
+    grep -q '^cairnlight_slag_test: PASS' "$LOGDIR/cairnlight_slag_$n.log" || { show_log 20 "$LOGDIR/cairnlight_slag_$n.log"; echo "::error::cairnlight_slag_test ($n) printed no PASS line"; sub_rc=1; }
+    i=$((i + 1))
   done
   echo "== cairnlight_slag_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"

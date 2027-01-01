@@ -2147,7 +2147,7 @@ The three fires, what slag and clinker do, what was not taken from the draft of 
 - [x] A bucket of slag is a flame for any bowl; slag beside a kiln or a hearth lights it without fuel; nothing that walks steps into slag, so it is a moat and its lamp; clinker and other stone no keg breaks hold the jet of the Kettles; one bucket makes a way over a river.
 - [x] The order for black powder takes a bucket of slag scooped in the Cinderlands (before, a burning leaf, where no leaf grows) and says so when the eight ash are there.
 - [x] Slag asks before it is poured where it would burn something. No fire takes the place of what lies in a bowl.
-- [x] `console/tests/cairnlight_slag_test.cjs`, in the web gate in three processes: untouched towers, wrong answers, uses, every answer played by a bot with buttons, the balance, random play with a machine that is switched off.
+- [x] `console/tests/cairnlight_slag_test.cjs`, in the web gate in five processes: untouched towers, wrong answers, uses, every answer played by a bot with buttons, the balance, random play with a machine that is switched off.
 - [x] Found on the way: after a death or a night slept through, the hints of the lands (the Pale Sands, the Emberwood, the Fens ...) never came again in about half of all cases. They were asked for at a tick of the clock that an odd distance between the clock and the ticks of play never met. Repaired for the Long Land; the wide island keeps its own line, whose hints have the same fault.
 - [x] Found on the way: a crate that stood in a bowl was gone with what it held when the bowl was lit.
 - [ ] No person has played the three fires yet: whether ten seconds after a jet are enough, whether the wind of the Sands is a nuisance or a thought.
