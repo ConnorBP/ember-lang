@@ -25,7 +25,8 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_worlds_page.'));
 fs.mkdirSync(OUT, { recursive: true });
-const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9895);
+const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9899);   // (PORT to PORT + 5 are the page's servers)
+if (DBG >= PORT && DBG <= PORT + 5) throw new Error('DBG ' + DBG + ' is one of the ports of the page (' + PORT + ' to ' + (PORT + 5) + ')');
 const MODULE_DIR = process.env.EMBER_WEB_MODULE_DIR ? path.resolve(process.env.EMBER_WEB_MODULE_DIR) : '';
 let fails = 0;
 function check(cond, msg) { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
