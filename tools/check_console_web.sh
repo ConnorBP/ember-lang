@@ -657,6 +657,11 @@ wave2_cart_bundle_and_files() {
   node "$ROOT/console/tests/cart_files_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" "$ROOT/web/console/ember_console_js.js" > "$LOGDIR/cart_files.log" 2>&1 || { show_log 40 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test failed"; sub_rc=1; }
   grep -q '^cart_files_test: PASS$' "$LOGDIR/cart_files.log" || { show_log 20 "$LOGDIR/cart_files.log"; echo "::error::cart_files_test printed no PASS line"; sub_rc=1; }
   echo "== cart_files_test: $((SECONDS - t_cf)) s (time is information only)"
+  # slim_bundle_test: the bundles without the spaces their lines begin with: every game comes back as its author wrote it, the same program, the same places in messages
+  t_cf=$SECONDS
+  node "$ROOT/console/tests/slim_bundle_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/slim_bundle.log" 2>&1 || { show_log 40 "$LOGDIR/slim_bundle.log"; echo "::error::slim_bundle_test failed"; sub_rc=1; }
+  grep -q '^slim_bundle_test: .*PASS$' "$LOGDIR/slim_bundle.log" || { show_log 20 "$LOGDIR/slim_bundle.log"; echo "::error::slim_bundle_test printed no PASS line"; sub_rc=1; }
+  echo "== slim_bundle_test: $((SECONDS - t_cf)) s (time is information only)"
   return "$sub_rc"
 }
 

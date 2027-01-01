@@ -318,6 +318,15 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   const cm2 = await run(KIT, ['check', 'multi'], baseOpts(G));
   const pm2 = await run(KIT, ['play', 'multi', '--ticks', '3'], baseOpts(G));
   check(cm2.code === 0 && /2 files/.test(cm2.out) && pm2.code === 0, 'several files: the mended game compiles as 2 files and plays');
+  // a game that is over the console's limit with its indentation is joined without it (cart_bundle.js): it compiles, and a mistake is told where it is in the person's file
+  const much = (word) => { let t = ''; for (let i = 1; i <= 27; i++) t += 'fn a' + i + '(x: i64) -> i64 {\n' + '        if (x == 12345678) { return 1; }\n'.repeat(998) + '    return ' + (i === 27 ? word : 'x') + ';\n}\n'; return t; };
+  write(path.join(G, 'large', 'main.ember'), 'import "much.ember";\n@on_tick\nfn tick() {\n    cls(1); a1(2);\n}\n');
+  write(path.join(G, 'large', 'much.ember'), much('x'));
+  const cl = await run(KIT, ['check', 'large'], baseOpts(G)), largeText = much('x');
+  check(cl.code === 0 && largeText.length > 1048576, 'large: a game of ' + largeText.length + ' bytes that fits without its indentation compiles (' + cl.out.split('\n')[0] + ')');
+  write(path.join(G, 'large', 'much.ember'), much('nosuch'));
+  const cl2 = await run(KIT, ['check', 'large'], baseOpts(G));
+  check(cl2.code === 1 && /^large\/much\.ember:27026:12: undefined name 'nosuch'/m.test(cl2.out) && fs.readFileSync(path.join(G, 'large', 'much.ember'), 'utf8') === much('nosuch'), 'large: a mistake has the line and the column of the file, and the file is not touched (' + (cl2.out.split('\n')[1] || '') + ')');
   const ps = await run(KIT, ['play', 'shader.ember', '--ticks', '20', '--sheet', 'shader.png'], baseOpts(G));
   const shaderPng = pngInfo(fs.readFileSync(path.join(G, 'shader.png')));
   check(ps.code === 0 && shaderPng && shaderPng.colours >= 3, 'shader: a game with an @shader plays and draws its picture (' + (shaderPng ? shaderPng.colours : 0) + ' colours seen)');
