@@ -169,7 +169,7 @@ fn wa_z(i: i64) -> i64 { return (hash(i, 4) % 900 - 450) * 8 - (i % 4) * 8000000
       }
       return [sum, px / t.length];
     };
-    const g = await grid(WAVES), c = await grid(edit(edit(edit(WAVES, '- gl_spot(i, n, j) * 0.4,', '- 0.2,'), '- gl_spot(j, n, i) * 0.4)', '- 0.2)'), ' + drops(x * 0.5 - z, z * 0.5 + x, t))', ')'));
+    const g = await grid(WAVES), c = await grid(edit(edit(edit(WAVES, '- gl_spot(i, n, j) * 0.4,', '- 0.2,'), '- gl_spot(j, n, i) * 0.4)', '- 0.2)'), ' + drops(x, z, 0.5, -1.0, t))', ')'));
     check(g[1] > 1000 && g[0] < 0.22, 'sleet: the rings lie on no lattice (' + g[0].toFixed(2) + ' at the best, 1 is the same; ' + Math.round(g[1]) + ' pixels a picture)');
     check(!(c[0] < 0.22), 'control: drops in the middle of the cells of one net FAIL (' + c[0].toFixed(2) + ')');
   },

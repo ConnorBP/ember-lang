@@ -1769,7 +1769,7 @@ void cairnlight_views_test(ShaderGl& sg) {
     if (at != std::string::npos) t[at + gw.size()] = char('0' + sc.world);
     if (sc.flat_far) t = repl(t, "seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h);", "seen = h.land == 1 ? 1.0 : vox_sunlit(h);", &f1);   // (the control: far land is always in the sun)
     bool f4 = true;
-    if (sc.river == 2) t = repl(t, "gl_bw = bt_on ? min(bt_sp as f32 / 5000.0, 1.0) : 0.0;", "gl_bw = 0.9;", &f4);
+    if (sc.river == 2) t = repl(t, "gl_bw = bt_on ? bt_sp as f32 * 0.00014 : 0.0;", "gl_bw = 0.9;", &f4);
     if (sc.river == 3) t = repl(t, "let t = frame(); let bx = (ex >> 11) - 8;", "if (g_world > 0) { return; } let t = frame(); let bx = (ex >> 11) - 8;", &f4);   // (the control: nothing lives on the water)
     *good = f1 && f2 && f3 && f4 && at != std::string::npos;
     std::string d = "\nglobal bv_t: i64 = 0;\nglobal bv_play: i64 = 0;\nglobal bv_x: i64 = 0;\nglobal bv_y: i64 = 0;\nglobal bv_z: i64 = 0;\n";
