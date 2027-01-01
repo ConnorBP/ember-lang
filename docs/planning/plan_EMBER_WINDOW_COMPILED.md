@@ -268,7 +268,7 @@ The one who reviewed had not planned or built it. He wrote his own comparison an
 | 6 | The command could not make a game whose functions allow fewer than 256 levels: it tried 256 and gave up | it plays with the depth that the game allows | `command` |
 | 7 | `game.wasm` was written over the source when both names were the same | refused | `command` |
 | 8 | A chain of more than 253 functions made a `game.wasm` that no usual limit could use | it keeps its depth checks | `chains`, `long_chains` |
-| 9 | A function with a thousand branches (in Node 20 with 250 loops) stopped the compiler with "Maximum call stack size exceeded" | the command compiles it in a thread, which has more stack; `compileGame` says what to do | `command` |
+| 9 | A function with a thousand branches (in Node 20 with 250 loops) stopped the compiler with "Maximum call stack size exceeded" | the command compiles it in a thread with 64 MB of stack (an ordinary thread's 4 MB were not enough in Node 20); `compileGame` says what to do | `command` |
 | 10 | `defer` was refused with words about `try`; `resize()` of floats with "overlapping frame slots at offset -56", line 0 | words, line, and the function's name | `words` |
 | 11 | The example server had already spent the player's ticket when its own `game.wasm` was stale: the second try was "refused" | the ticket is put back | `server` |
 

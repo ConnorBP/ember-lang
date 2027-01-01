@@ -54,7 +54,7 @@ export async function commandTests(s) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-compile-')), at = (f) => path.join(dir, f);
   // only files of the built folder, copied: nothing of this repository is in reach
   for (const f of ['ember_window.wasm', 'ember_window_compile.wasm', 'ember_window_compile.mjs']) fs.copyFileSync(path.join(DIST, f), at(f));
-  const run = (...args) => { const r = spawnSync(process.execPath, [at('ember_window_compile.mjs'), ...args.map((a) => (a.startsWith('-') ? a : at(a)))], { encoding: 'utf8', cwd: os.tmpdir() }); return [r.status, (r.stdout + r.stderr).split(dir + path.sep).join('').trim()]; };
+  const run = (...args) => runWith([], ...args), runWith = (flags, ...args) => { const r = spawnSync(process.execPath, [...flags, at('ember_window_compile.mjs'), ...args.map((a) => (a.startsWith('-') ? a : at(a)))], { encoding: 'utf8', cwd: os.tmpdir() }); return [r.status, (r.stdout + r.stderr).split(dir + path.sep).join('').trim()]; };
   const d = proofData(), sample = readSample(d.sample), engine = await api.createEngine({ module });
   fs.writeFileSync(at('arena.ember'), d.sampleSource); fs.writeFileSync(at('run.log'), sample.log); fs.writeFileSync(at('bad.ember'), '@on_step fn t() {\n  oops();\n}'); fs.writeFileSync(at('try.ember'), '@on_step fn t() {\n  try { result(0, 1); } catch (e) {}\n}');
   let r = run('arena.ember', 'arena.wasm', '--check', 'run.log');
@@ -74,12 +74,12 @@ export async function commandTests(s) {
     eq('a text', run('small.ember', 'b.wasm', '--check', 'text.log'), 1, 'text.log: log: this is not what takeLog() gives', 'b.wasm');
     eq('an empty file', run('small.ember', 'c.wasm', '--check', 'none.log'), 1, 'none.log: log: this is not what takeLog() gives', 'c.wasm');
     eq('few levels', run('deep.ember', 'd.wasm'), 0, 'this game allows limits.depth up to 1', 'd.wasm');
-    eq('many branches', run('branches.ember', 'e.wasm'), 0, 'the same as the interpreter in 600 steps', 'e.wasm');
+    eq('many branches', runWith(['--no-liftoff'], 'branches.ember', 'e.wasm'), 0, 'the same as the interpreter in 600 steps', 'e.wasm');
     const over = run('small.ember', 'small.ember'); if (over[0] !== 2 || !over[1].includes('written over the source') || fs.readFileSync(at('small.ember'), 'utf8') !== small) wrong.push('the source as the target: ' + JSON.stringify(over)); fs.writeFileSync(at('small.ember'), small);
     return wrong;
   };
   s.eq(cases(), [], 'a log of another source, no log, few levels of calls, 4,000 branches in one function, the source named as the target: each answered in words');
-  for (const [what, from, to] of [['any log is good', 'if (a === b && !PLAYED.includes(played.reason))', 'if (false)'], ['the usual depth for every game', 'at.getUint32(DEPTHS_AT + 4, true)', '256'], ['it writes where it is told', 'if (place(names[0]) === place(names[1]))', 'if (false)'], ['the first thread only', "e.code !== 'crash') throw e", "e.code !== 'crash' || e) throw e"]]) {
+  for (const [what, from, to] of [['any log is good', 'if (a === b && !PLAYED.includes(played.reason))', 'if (false)'], ['the usual depth for every game', 'at.getUint32(DEPTHS_AT + 4, true)', '256'], ['it writes where it is told', 'if (place(names[0]) === place(names[1]))', 'if (false)'], ['the first thread only', "e.code !== 'crash') throw e", "e.code !== 'crash' || e) throw e"], ...(process.versions.node.startsWith('20.') ? [['a thread like any other', 'resourceLimits: { stackSizeMb: 64 } });', '});']] : [])]) {
     if (!plain.includes(from)) throw new Error('the control does not fit ember_window_compile.mjs any more: ' + what);
     fs.writeFileSync(at('ember_window_compile.mjs'), plain.replace(from, to)); s.control(cases(), 'the command without a guard: ' + what);
   }

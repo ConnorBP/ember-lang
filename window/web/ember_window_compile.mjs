@@ -25,7 +25,7 @@ export async function compileGame({ engine, compiler, source }) {
   const places = c.put(e.bytes().slice(e.scratch, e.scratch + PLACES_BYTES)), at = c.put(text);
   let run = 0;
   if (places !== 0 && at !== 0) try { run = c.call('ew_compile', at, text.length, places); } catch (x) {
-    throw x.code !== 'crash' ? x : new EmberWindowError('crash', 'the stack of the JavaScript engine was too small for a function with very many branches one after another: split it, or call compileGame in a thread (node:worker_threads), which has four times as much');
+    throw x.code !== 'crash' ? x : new EmberWindowError('crash', 'the stack of the JavaScript engine was too small for a function with very many branches one after another: split it, or call compileGame in a thread with a larger one (node:worker_threads, resourceLimits: { stackSizeMb: 64 })');
   }
   if (run === 0) throw new EmberWindowError('memory', 'no memory left for this game');
   return { wasm: c.copyOf('ew_module', run), diagnostics: c.diagnostics(run) };
@@ -73,8 +73,8 @@ async function command(args) {
   if (place(names[0]) === place(names[1])) { console.error(`the game.wasm would be written over the source (${names[0]}): name another file`); return 2; }
   const beside = path.dirname(fs.realpathSync(process.argv[1])), load = async (f) => WebAssembly.compile(fs.readFileSync(path.join(beside, f)));
   const source = fs.readFileSync(names[0]), engine = await load('ember_window.wasm'), compiler = await load('ember_window_compile.wasm');
-  // (a function with a thousand branches needs more stack than Node's first thread has; another one has four times as much)
-  const inThread = async () => { const { Worker } = await import(builtin + 'worker_threads'); return new Promise((done, fail) => { const w = new Worker(process.argv[1], { workerData: { engine, compiler, source } }); w.on('message', done); w.on('error', fail); }); };
+  // (a function with a thousand branches can need more stack than Node's first thread has, 64 MB is enough for the largest that the language takes)
+  const inThread = async () => { const { Worker } = await import(builtin + 'worker_threads'); return new Promise((done, fail) => { const w = new Worker(process.argv[1], { workerData: { engine, compiler, source }, resourceLimits: { stackSizeMb: 64 } }); w.on('message', done); w.on('error', fail); }); };
   const { wasm, diagnostics } = await compileGame({ engine, compiler, source }).catch((e) => { if (!(e instanceof EmberWindowError) || e.code !== 'crash') throw e; return inThread(); });
   for (const d of diagnostics) console.error(`${names[0]}:${d.line}:${d.column} ${d.kind}: ${d.text}`);
   if (wasm === null) {

@@ -21,7 +21,7 @@ export interface CompiledGame {
 }
 
 /** Throws EmberWindowError: 'module' (not these files, or not of one build), 'use', 'memory', and 'crash' for a source with a function of a thousand branches and more, for
- *  which the stack of Node's first thread is too small: call it in a thread of node:worker_threads then, as the command does. Never because of an error in the source. */
+ *  which the stack of Node's first thread is too small: call it in a thread with a larger one then (node:worker_threads, resourceLimits: { stackSizeMb: 64 }), as the command does. Never because of an error in the source. */
 export declare function compileGame(options: CompileOptions): Promise<CompiledGame>;
 
 /** Plays the game both ways and gives a text that says where they part; '' when they are the same. Without a log: 600 steps with nothing held. Throws EmberWindowError 'use' for
