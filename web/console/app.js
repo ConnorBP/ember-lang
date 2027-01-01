@@ -1063,7 +1063,10 @@
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
   function blobLeave() {
     regionFlush();   // the changes of an endless block world, whatever the cart did with blobs
-    if (!M || crashed || worldsHold || typeof M._ec_blob_used !== 'function' || !M._ec_blob_used()) return;
+    // A cart that has not saved yet in this run is asked, too, once it has its saves: what it changed in the land went to the store in the line above, and its own side of that (the blocks
+    // it took out or put down) has to go with it. Never before the saves are in: a cart that is told "none" too early begins a new game.
+    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobId !== null && storeUsed && !blobWait && storeState === 'ok'));
+    if (!M || crashed || worldsHold || !asks) return;
     safe(function () {
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {

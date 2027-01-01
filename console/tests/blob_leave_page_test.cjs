@@ -86,7 +86,7 @@ function page(world, ls, change, opts) {
     _ec_blob_pending: (s) => slots[s].pending, _ec_blob_len: (s) => slots[s].bytes.length, _ec_blob_counter: (s) => slots[s].counter,
     _ec_blob_data(s) { M.HEAPU8.set(slots[s].bytes, 1000 + s * 1000); return 1000 + s * 1000; }, _ec_blob_taken(s) { slots[s].pending = false; },
     _ec_blob_done(s, c, ok) { if (c === slots[s].counter && !slots[s].pending) slots[s].state = ok ? 2 : 3; },
-    _ec_saves_dirty: () => 0, _ec_set_seed() {}, _ec_blob_used: () => 1, _ec_set_leaving() {},
+    _ec_saves_dirty: () => 0, _ec_set_seed() {}, ticks: 0, onTick: null, used: 1, _ec_blob_used: () => M.used, _ec_set_leaving() {},
   };
   const save = (s, bytes) => { slots[s] = { state: 1, len: bytes.length, counter: slots[s].counter + 1, bytes, pending: true }; };
   const lines = [], elements = new Map();
@@ -95,7 +95,7 @@ function page(world, ls, change, opts) {
   const line = () => { const e = elements.get('storeLine'); return e && !e.hidden ? e.dataset.what : ''; };
   const press = (text) => { const e = elements.get('storeLine'); const k = e && !e.hidden && e.children.find((c) => c.text === text); if (!k) return false; k.onclick(); return true; };
   const sb = { IDBKeyRange: { bound: (lo, hi) => ({ lo, hi }) }, indexedDB: world.indexedDB, window: { EmberBlobLeave: opts.BL || BL, EmberBlobPacer: PACER }, document, M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, crashed: false, MID: '-', Date, setTimeout, clearTimeout, setImmediate, Promise, Uint8Array, ArrayBuffer, Uint32Array, console,
-    PREVIEW_ID: '#link', store: { ls: () => (opts.noLs ? null : ls) }, safe: (f) => f(), ABORT: {}, EP: { CartFiles: { ENTRY: 'main.ember' } }, addLog: (t) => lines.push(t), say2() {}, setStatus() {}, refreshChip() {}, afterCall() {}, hideTrap() {}, showTrap() {}, powerCycle() {}, stat: () => 0, idle: false, savesFresh: () => true, persistSaves() {}, tickCore() {} };
+    PREVIEW_ID: '#link', store: { ls: () => (opts.noLs ? null : ls) }, safe: (f) => f(), ABORT: {}, EP: { CartFiles: { ENTRY: 'main.ember' } }, addLog: (t) => lines.push(t), say2() {}, setStatus() {}, refreshChip() {}, afterCall() {}, hideTrap() {}, showTrap() {}, powerCycle() {}, stat: () => 0, idle: false, savesFresh: () => true, persistSaves() {}, tickCore() { M.ticks++; if (M.onTick) M.onTick(); } };
   sb.seam = { lastGood: { text: 'blob_save' }, loadBuilt: (built, entry, send) => send(built.text) };
   sb.sendSource = (text) => { sb.api.handOver(); M.starts++; sb.api.blobBind('c', text); return { rc: 0 }; };
   vm.createContext(sb);
@@ -391,6 +391,12 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     check((await run(false)).getItem(BL.key(BASE, 0)) !== null, '9: every region handed over is in its journal or in the store: the save is kept');
     check((await run(true)).m.size === 0, '9: one is not (no room, another window has the world): no entry, and none from an earlier leave');
     control((await run(true, [['if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }', '']])).m.size > 0, '9: without the rule the save is there and the blocks are not');
+    // the page is left before the game has saved for the first time in this run: it is asked all the same, or the blocks would be written without the satchel
+    const early = async (change, text, before) => { const w = makeIdb(new Map([[KEY + '0a', rec(2, [20])]])), ls = makeLs(); if (before) before(w); const p = page(w, ls, change); p.M.used = 0; let once1 = true; p.M.onTick = () => { if (once1) { once1 = false; p.save(0, [7]); } }; p.blobBind('c', text || 'blob_save vox_endless'); if (!before) await until(() => !p.state().wait); drops(w); p.blobLeave(); await turns(); return [p.M.ticks, entryOf(ls, 0)]; };
+    { const [n, e] = await early(); check(n > 0 && e && e.bytes[0] === 7, '9: left before its first save: the game is asked to save, and the save is kept'); }
+    { const [n] = await early(null, 'a game without big saves'); check(n === 0, '9: a game without big saves is not ticked'); }
+    { const [n, e] = await early(null, null, (w) => { w.hold = () => true; }); check(n === 0 && !e, '9: nor one whose saves are not in yet (it would take "none" for a new game)'); }
+    { const [n, e] = await early([["(M._ec_blob_used() || (blobId !== null && storeUsed && !blobWait && storeState === 'ok'))", 'M._ec_blob_used()']]); control(n === 0 && !e, '9: without the rule a game that has not saved yet is not asked'); }
     // the regions of the game that is left are asked, not those of the game that is loaded in the same call
     const w = makeIdb(), ls = makeLs(); const p = await start(w, ls); p.setRegions({ loose: () => true, flush() {}, release() {} }); drops(w); p.save(0, [1]); p.handOver(); p.setRegions(null); await turns();
     check(ls.m.size === 0, '9: another game is loaded in the same call: the regions of the game that is left are asked');
