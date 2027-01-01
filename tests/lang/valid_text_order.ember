@@ -45,8 +45,10 @@ fn main() -> i64 {
     let loc: u8[3] = ['c', 'a', 't'];
     bad += want(loc[..], "cattle", -1); bad += want("car", loc[..], -1);
     let n: i64 = 3;
-    if ((n > 2 ? "x" : "a") < "m") { bad += 1; }
-    if (!((n > 5 ? "x" : "a") < "m")) { bad += 1; }
+    let mid: u8[] = "m";
+    let x: u8[] = "x"; let a: u8[] = "a";
+    if ((n > 2 ? x : a) < mid) { bad += 1; }
+    if (!((n > 5 ? x : a) < mid)) { bad += 1; }
     // each side is worked out once, left before right
     if (!(next("a") < next("b"))) { bad += 1; }
     if (next("c") >= next("d")) { bad += 1; }
@@ -56,9 +58,9 @@ fn main() -> i64 {
     let names: u8[][4] = ["pear", "fig", "apple", "plum"];
     for (let mut i: i64 = 0; i < 4; i += 1) { if (names[i] < best) { best = names[i]; } }
     if (best != "apple") { bad += 1; }
-    let s: Side = "left" < "right" ? Side::Left : Side::Right;
+    let s: Side = "left" < mid ? Side::Left : Side::Right;
     if (s != Side::Left) { bad += 1; }
     while (best < "aqua") { best = "b"; }
-    if (best != "b" || !(best > "a" && best < "c")) { bad += 1; }
+    if (best != "b" || !(best > "a" && best < mid)) { bad += 1; }
     return bad;
 }

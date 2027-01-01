@@ -5934,6 +5934,11 @@ const Type* Checker::check_string_lit(Expr& e, StringLit* lit, const Type* expec
     // that revisits an already-declared variable's type based on how
     // it's subsequently used. `string` is the far more useful default
     // for "a variable holding a string literal, no annotation given."
+    // (A literal on the left of an operator is checked twice, first with no wanted type: what that gave is taken back, or `"hi" == t` with
+    // t: u8[] would hand over the handle of a string in the place of a pointer and a length.)
+    lit->implicit_to_string = false;
+    lit->to_string_native_fn = nullptr;
+    lit->to_string_native_name.clear();
     if (!expected || (expected->prim == Prim::I64 && expected->struct_name == "string")) {
         auto nit = natives->find("string_from_slice");
         if (nit != natives->end()) {

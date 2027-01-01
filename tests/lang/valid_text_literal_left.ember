@@ -1,0 +1,16 @@
+// expect: 0
+// A literal on the left of a comparison with a u8[] is a u8[] too. Where the host has `string` handles (ember run) it was first taken for one, and
+// stayed one for the back ends: `"hi" == t` was false for every t, and the interpreter stopped.
+fn main() -> i64 {
+    let b: u8[4] = ['h', 'i', 'h', 'o'];
+    let t: u8[] = b[0..2];
+    let mut bad: i64 = 0;
+    if (!("hi" == t)) { bad += 1; }
+    if ("ho" == t) { bad += 2; }
+    if ("hi" != t) { bad += 4; }
+    if (!("ho" == b[2..4])) { bad += 8; }
+    if (!("ha" < t) || "hi" < t || !("hi" <= t) || "ha" > t) { bad += 16; }
+    let s: string = "hi";
+    if (!("hi" == s) || "ho" == s || !("ha" < s)) { bad += 32; }      // and with a handle on the right it is one
+    return bad;
+}
