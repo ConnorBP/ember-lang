@@ -494,8 +494,8 @@ static void test_name_hints() {
     check(few.size() == 60 && few[7].msg.find("did you mean 'some_long_function_name_7'?") != std::string::npos, "and the right one: " + (few.size() > 7 ? few[7].msg : std::string("?")));
     const auto many = errors_of(source(4000, 4000));
     check(many.size() == 4000 && hinted(many) >= 50 && hinted(many) < 1000, "4000 unknown names among 4000 functions: the first " + std::to_string(hinted(many)) + " get a hint, then the search stops");
-    const auto mile = errors_of("fn main() { " + std::string(400000, 'x') + "(); main2(); }\nfn mains() { }\n");
-    check(mile.size() == 2 && mile[1].msg.find("did you mean 'mains'?") != std::string::npos, "a name of 400,000 letters costs the next one nothing");
+    const auto mile = errors_of("fn main() { " + std::string(400000, 'x') + "(); cargoo(); }\nfn cargo() { }\n");
+    check(mile.size() == 2 && mile[1].msg.find("did you mean 'cargo'?") != std::string::npos, "a name of 400,000 letters costs the next one nothing");
 }
 
 int main(int argc, char** argv) {
