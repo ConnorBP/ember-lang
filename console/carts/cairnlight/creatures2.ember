@@ -1,31 +1,22 @@
 // CAIRNLIGHT - the creatures, part two: aiming at them, striking, using, and drawing them.
 
 // ---- you and them: aiming, striking, using ----
+// how far along the look creature i is, or a great number where the look passes it by. (A loop is paid for whole, with all that stands in it, in every round: what only a creature that is there needs is a function)
+fn aim_at(i: i64, fx: i64, fy: i64, fz: i64, ey: i64) -> i64 {
+ let k = c_k[i]; let dx = c_x(i) - g_px; let dy = c_y(i) + c_h(k) / 2 - ey; let dz = c_z(i) - g_pz;
+ let along = (dx * fx + dy * fy + dz * fz) >> 14;
+ let d2 = dx * dx + dy * dy + dz * dz - along * along; let rad = max(c_w(k) / 2 + 60, c_h(k) / 3);
+ return along > 0 && d2 < rad * rad ? along : 1 << 40;
+}
 // the creature under the crosshair within reach, or -1. Never one behind a block: a pick is made at its distance and any block hit is nearer
 fn aim_creature(reach: i64) -> i64 {
- let yaw = g_yaw16 >> 4;
- let pit = g_pitch16 >> 4;
- let fx = (isin(yaw) * icos(pit)) >> 14;
- let fy = isin(pit);
- let fz = (icos(yaw) * icos(pit)) >> 14;
- let ey = eye_y();
- let mut best = -1;
- let mut bd = reach;
+ let mut best = -1; let mut bd = reach; let yaw = g_yaw16 >> 4; let pit = g_pitch16 >> 4; let c = icos(pit); let lim = (reach + 512) * (reach + 512);
  for (let mut i = 0; i < NC; i += 1) {
-  let k = c_k[i];
-  if (k == 0) { continue; }
-  let dx = c_x(i) - g_px;
-  let dy = c_y(i) + c_h(k) / 2 - ey;
-  let dz = c_z(i) - g_pz;
-  let along = (dx * fx + dy * fy + dz * fz) >> 14;
-  if (along <= 0 || along >= bd) { continue; }
-  let d2 = dx * dx + dy * dy + dz * dz - along * along;
-  let rad = max(c_w(k) / 2 + 60, c_h(k) / 3);
-  if (d2 < rad * rad) { best = i; bd = along; }
+  if (c_k[i] != 0 && c_dd[i] < lim) { let a = aim_at(i, (isin(yaw) * c) >> 14, isin(pit), (icos(yaw) * c) >> 14, eye_y()); if (a < bd) { best = i; bd = a; } }
  }
  if (best >= 0) {
   let h = vox_pick(max(8, bd - 40));
-  if (h != 0 - 1) { return -1; }
+  if (h != -1) { return -1; }
  }
  return best;
 }
@@ -90,57 +81,55 @@ fn creature_sprite(i: i64) -> i64 {
  if (k >= 3) { return SPR_CREATURE + k; }
  return SPR_CREATURE + (k == K_TUFT ? 0 : 1);
 }
+fn creature_draw(i: i64) {
+ let k = c_k[i];
+ vox_at(c_x(i), c_y(i), c_z(i));
+ let mut fl = (c_age[i] >> 3) & 1;
+ let mut dh = c_dh(k);
+ if (k == K_RIMER && c_st[i] == 1) { fl = (c_t[i] >> 1) & 1; }
+ if (k == K_WING) { fl = (c_age[i] >> 1) & 1; }
+ if (k == K_DRIFT) { dh = dh + isin((c_age[i] * 90) & 4095) / 300; }
+ vox_spr(creature_sprite(i), c_dw(k), dh, fl);
+}
 fn creatures_draw() {
  // far ones first: sprites do not hide each other
  let mut n = 0;
- let lim = (gl_reach * 256.0) as i64;       // the shaders show the land only so far: nothing beyond it is drawn (it would hang in the sky)
+ let reach = (gl_reach * 256.0) as i64;       // the shaders show the land only so far: nothing beyond it is drawn (it would hang in the sky)
+ let lim = gl_on == 0 ? 1 << 60 : reach * reach;
  for (let mut i = 0; i < NC; i += 1) {
-  if (c_k[i] != 0 && (gl_on == 0 || d2p(i) < lim * lim)) {
-   let d = d2p(i);
-   let mut j = n;
-   while (j > 0 && d2p(g_ord[j - 1]) < d) { g_ord[j] = g_ord[j - 1]; j -= 1; }
-   g_ord[j] = i;
-   n += 1;
-  }
+  if (c_k[i] != 0 && c_dd[i] < lim) { n = c_order(i, n); }
  }
- wl_lit = 0;
- for (let mut q = 0; q < n; q += 1) {
-  let i = g_ord[q];
-  let k = c_k[i];
-  if (c_flash[i] > 0 && (c_flash[i] & 2) != 0) { continue; }
-  if (k > 9) { wl_draw(i); continue; }
-  vox_at(c_x(i), c_y(i), c_z(i));
-  let mut fl = (c_age[i] >> 3) & 1;
-  let mut dh = c_dh(k);
-  if (k == K_RIMER && c_st[i] == 1) { fl = (c_t[i] >> 1) & 1; }
-  if (k == K_WING) { fl = (c_age[i] >> 1) & 1; }
-  if (k == K_DRIFT) { dh = dh + isin((c_age[i] * 90) & 4095) / 300; }
-  vox_spr(creature_sprite(i), c_dw(k), dh, fl);
- }
+ wl_lit = 0; wl_key = -1;
+ for (let mut q = 0; q < n; q += 1) { let i = g_ord[q]; if ((c_flash[i] & 2) == 0) { if (c_k[i] > 9) { wl_draw(i); } else { creature_draw(i); } } }
+}
+fn c_order(i: i64, n: i64) -> i64 {
+ let d = c_dd[i]; let mut j = n;
+ while (j > 0 && c_dd[g_ord[j - 1]] < d) { g_ord[j] = g_ord[j - 1]; j -= 1; }
+ g_ord[j] = i;
+ return n + 1;
 }
 // where the screen edge marks a danger: a creature within 14 blocks that is not on screen, or any wind-up
-fn draw_danger() {
- for (let mut i = 0; i < NC; i += 1) {
-  let k = c_k[i];
-  if (k == 0 || !hostile_kind(k) || k == K_WING) { continue; }
-  let d2 = d2p(i);
-  let wind: bool = c_st[i] == 1;
-  if (d2 > 14 * 256 * 14 * 256 && !wind) { continue; }
-  let dx = c_x(i) - g_px;
-  let dz = c_z(i) - g_pz;
-  let yaw = g_yaw16 >> 4;
-  let f = (dx * isin(yaw) + dz * icos(yaw)) >> 14;
-  let r = (dx * icos(yaw) - dz * isin(yaw)) >> 14;
-  let sx = f > 0 ? 80 + (114 * r) / f : (r >= 0 ? 999 : 0 - 999);
-  let on: bool = sx >= 12 && sx <= 148;
-  if (on && !wind) { continue; }
-  let left: bool = sx < 80;
-  let y = 60 + (i & 3) * 6;
-  color(wind ? C_FLAME : C_EMBER);
-  if (on) { rect(sx - 2, 120, 5, 3); rect(sx - 1, 117, 3, 2); }
-  else if (left) { rect(0, y, 4, 5); rect(4, y + 1, 2, 3); color(C_TEXT); rect(1, y + 1, 1, 2); rect(1, y + 4, 1, 1); }
-  else { rect(156, y, 4, 5); rect(154, y + 1, 2, 3); color(C_TEXT); rect(158, y + 1, 1, 2); rect(158, y + 4, 1, 1); }
- }
+fn draw_danger() { for (let mut i = 0; i < NC; i += 1) { if (c_k[i] != 0) { danger_of(i); } } }
+fn danger_of(i: i64) {
+ let k = c_k[i];
+ if (!hostile_kind(k) || k == K_WING) { return; }
+ let d2 = d2p(i);
+ let wind: bool = c_st[i] == 1;
+ if (d2 > 14 * 256 * 14 * 256 && !wind) { return; }
+ let dx = c_x(i) - g_px;
+ let dz = c_z(i) - g_pz;
+ let yaw = g_yaw16 >> 4;
+ let f = (dx * isin(yaw) + dz * icos(yaw)) >> 14;
+ let r = (dx * icos(yaw) - dz * isin(yaw)) >> 14;
+ let sx = f > 0 ? 80 + (114 * r) / f : (r >= 0 ? 999 : 0 - 999);
+ let on: bool = sx >= 12 && sx <= 148;
+ if (on && !wind) { return; }
+ let left: bool = sx < 80;
+ let y = 60 + (i & 3) * 6;
+ color(wind ? C_FLAME : C_EMBER);
+ if (on) { rect(sx - 2, 120, 5, 3); rect(sx - 1, 117, 3, 2); }
+ else if (left) { rect(0, y, 4, 5); rect(4, y + 1, 2, 3); color(C_TEXT); rect(1, y + 1, 1, 2); rect(1, y + 4, 1, 1); }
+ else { rect(156, y, 4, 5); rect(154, y + 1, 2, 3); color(C_TEXT); rect(158, y + 1, 1, 2); rect(158, y + 4, 1, 1); }
 }
 
 // ---- the blow with its wind-up ----

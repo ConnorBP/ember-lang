@@ -204,6 +204,7 @@ void render_native(const Args& a, const std::vector<Tick>& ticks, size_t len, st
         if (j >= 0 && j < int64_t(raw.size())) out[i] = raw[size_t(j)];
     }
     if (anchor_out) *anchor_out = anchor < 0 ? -1 : anchor + shift;
+    std::printf("notes pushed out while they sounded: %lld\n", (long long)sch.cut_notes_for_test());
     if (!a.starts.empty()) {
         std::ofstream f(a.starts);
         f << "[";

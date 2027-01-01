@@ -214,6 +214,7 @@ public:
     const Voice& voice_for_test(int i) const { return voices_[i]; }
     const Voice& pad_voice_for_test(int i) const { return pad_voices_[i]; }
     const Voice& soft_voice_for_test(int i) const { return soft_voices_[i]; }
+    int64_t cut_notes_for_test() const { return cut_notes_; }   // notes that a later one pushed out while they still sounded (an edge one can hear)
     bool reverb_ringing_for_test() const { return rev_ringing_; }
     bool glue_ringing_for_test() const { return glue_ringing_; }
     // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
@@ -640,6 +641,7 @@ private:
                 }
             }
             slot = (oldest_music >= 0) ? oldest_music : oldest_any;
+            if (voices_[slot].level > 1e-3) ++cut_notes_;
         }
         const int jl = join_lane(p, true);
         // a note that has no filter now (not ready, cut, over the lane limit) plays the tune's fallback sound, from its first sample
@@ -679,7 +681,9 @@ private:
             if (voices_[v].born < voices_[oldest_any].born) oldest_any = v;
             if (voices_[v].is_music && (oldest_music < 0 || voices_[v].born < voices_[oldest_music].born)) oldest_music = v;
         }
-        return oldest_music >= 0 ? oldest_music : oldest_any;
+        const int victim = oldest_music >= 0 ? oldest_music : oldest_any;
+        if (voices_[victim].level > 1e-3) ++cut_notes_;
+        return victim;
     }
 
     // The lead's HOLD and SLIDE records (plan_MUSIC_SLIDE 7). A SLIDE continues the held voice when it is still the same,
@@ -1097,6 +1101,7 @@ private:
     int pend_n_ = 0;
     int dropped_ = 0;
     uint64_t seq_ = 0;
+    int64_t cut_notes_ = 0;
     int tie_ = -1;                   // the held lead voice a SLIDE continues, and its born stamp
     uint64_t tie_born_ = 0;
     static void cpu_relax() {
