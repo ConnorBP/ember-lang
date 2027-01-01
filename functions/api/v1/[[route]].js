@@ -1553,6 +1553,25 @@ async function readSmallJson(request) {
   return JSON.parse(dec.decode(rawBuf));
 }
 
+// The PKCE verifier and the nonce of one sign-in. They are never sent to the browser.
+async function oauthSecrets(env, stateId) {
+  const secret = getSessionSecret(env);
+  return { codeVerifier: await hmacB64url(secret, 'ember-oauth-pkce-v1:' + stateId), nonce: await hmacB64url(secret, 'ember-oauth-nonce-v1:' + stateId) };
+}
+
+// The sign-in this browser started, from its cookie; null when the cookie is not ours, is too old or belongs to another state.
+async function readOAuthCookie(env, cookie, stateParam) {
+  const parsed = await verifyToken(env, 'ember-oauth-state-v2:', cookie);
+  if (!parsed) return null;
+  try {
+    const tx = JSON.parse(dec.decode(decodeBase64(parsed.id.replace(/-/g, '+').replace(/_/g, '/'))));
+    if (!tx || !constantTimeEqual(tx.state, stateParam)) return null;
+    return Object.assign({ dev_profile: null }, tx);
+  } catch (e) {
+    return null;
+  }
+}
+
 async function handleAuthLogin(request, env, url) {
   const kv = env && env.EMBER_MARKET_KV;
   if (!kv || typeof kv.put !== 'function') {
@@ -1568,22 +1587,12 @@ async function handleAuthLogin(request, env, url) {
     return jsonResp(400, { ok: false, error: retCheck.error }, request, env);
   }
 
+  // Starting a sign-in writes nothing: what the way back needs is in the signed cookie, and the two secrets come from the state by HMAC.
   const stateId = randomToken(32);
-  const codeVerifier = randomToken(32);
+  const { codeVerifier, nonce } = await oauthSecrets(env, stateId);
   const codeChallenge = await sha256B64url(codeVerifier);
-  const nonce = randomToken(16);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const exp = nowSec + OAUTH_STATE_TTL_SEC;
-
-  const tx = {
-    state: stateId,
-    provider,
-    code_verifier: codeVerifier,
-    nonce,
-    return_to: retCheck.path,
-    exp,
-    dev_profile: null,
-  };
+  const exp = Math.floor(Date.now() / 1000) + OAUTH_STATE_TTL_SEC;
+  const tx = { state: stateId, provider, return_to: retCheck.path };
   if (provider === 'dev') {
     const asRole = url.searchParams.get('as') === 'admin' ? 'admin' : 'author';
     const handle = sanitizeHandle(url.searchParams.get('handle') || (asRole === 'admin' ? 'dev_admin' : 'dev_author'), 'dev_user');
@@ -1591,8 +1600,6 @@ async function handleAuthLogin(request, env, url) {
     const email = (url.searchParams.get('email') || (sub + '@dev.local')).toLowerCase().slice(0, 120);
     tx.dev_profile = { sub, handle, name: handle, email, email_verified: true, role: asRole };
   }
-
-  await kv.put('oauth:' + stateId, JSON.stringify(tx), { expirationTtl: OAUTH_STATE_TTL_SEC + 10 });
 
   const callbackUri = url.origin + '/api/v1/auth/callback';
   let location = '';
@@ -1637,7 +1644,7 @@ async function handleAuthLogin(request, env, url) {
   }
 
   const secure = isSecureRequest(request);
-  const signedState = await signToken(env, 'ember-oauth-state-v1:', stateId, exp);
+  const signedState = await signToken(env, 'ember-oauth-state-v2:', toB64url(enc.encode(JSON.stringify(tx))), exp);
   const stateCookie = buildCookie(OAUTH_COOKIE, signedState, {
     maxAge: OAUTH_STATE_TTL_SEC,
     httpOnly: true,
@@ -1775,31 +1782,26 @@ async function handleAuthCallback(request, env, url) {
 
   if (oauthErr) {
     let retPath = '/';
-    if (stateParam) {
-      const cookieParsed = await verifyToken(env, 'ember-oauth-state-v1:', cookies[OAUTH_COOKIE]);
-      if (cookieParsed && constantTimeEqual(cookieParsed.id, stateParam)) {
-        const tx = await kv.get('oauth:' + stateParam, 'json');
-        await kvDelete(kv, 'oauth:' + stateParam);
-        const rc = tx && validateReturnTo(tx.return_to);
-        if (rc && rc.ok) retPath = rc.path;
-      }
-    }
+    const tx = stateParam ? await readOAuthCookie(env, cookies[OAUTH_COOKIE], stateParam) : null;
+    const rc = tx && validateReturnTo(tx.return_to);
+    if (rc && rc.ok) retPath = rc.path;
     return redirectResp(appendAuthErrorParam(retPath, oauthErr), request, env, [clearOAuthCookie]);
   }
   if (!code || !stateParam) {
     return jsonResp(400, { ok: false, error: 'missing code or state' }, request, env);
   }
-  const cookieParsed = await verifyToken(env, 'ember-oauth-state-v1:', cookies[OAUTH_COOKIE]);
-  if (!cookieParsed || !constantTimeEqual(cookieParsed.id, stateParam)) {
+  const tx = await readOAuthCookie(env, cookies[OAUTH_COOKIE], stateParam);
+  if (!tx) {
     return jsonResp(400, { ok: false, error: 'invalid or mismatched OAuth state' }, request, env);
   }
-
-  const tx = await kv.get('oauth:' + stateParam, 'json');
-  await kvDelete(kv, 'oauth:' + stateParam);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!tx || !tx.exp || tx.exp <= nowSec || !constantTimeEqual(tx.state, stateParam)) {
+  // a state is good once (the provider takes its code once as well)
+  if (!S.memoryOf(kv).rates.take('oauth:' + stateParam, 1, (OAUTH_STATE_TTL_SEC + 10) * 1000)) {
     return jsonResp(400, { ok: false, error: 'expired or unknown OAuth state' }, request, env);
   }
+  const secrets = await oauthSecrets(env, tx.state);
+  tx.code_verifier = secrets.codeVerifier;
+  tx.nonce = secrets.nonce;
+  const nowSec = Math.floor(Date.now() / 1000);
 
   if (tx.provider === 'dev' && !isLoopbackHostname(url.hostname)) {
     return jsonResp(400, { ok: false, error: 'SSO provider not configured or disabled' }, request, env);
