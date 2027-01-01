@@ -243,7 +243,7 @@ fn cd_lifts() {
         }
         if (g_play_t < cd_lt[i]) { continue; }
         for (let mut q = 0; q < 6; q += 1) { let e = cd_at(k, q); rail = rail || ((q >> 1) != 1 && cd_net(cd_v(e)) && cd_net(cd_v(e + d))); }          // does a cord go on beside it that way?
-        if (!rail || cd_v(k) != B_LIFT) { cd_ln -= 1; cd_lk[i] = 0; cd_tone(k, 4, 5, 90, 60, 90); continue; }
+        if (!rail || cd_v(k) != B_LIFT) { cd_ln -= 1; cd_lk[i] = 0; if (cd_lw[i] == 0) { cd_tone(k, 4, 5, 90, 60, 90); } continue; }
         if (cd_step(k, d)) { cd_lk[i] = k + d; cd_lw[i] = 0; cd_lt[i] = g_play_t + 8; cd_tone(k, 3, 3, 96 + (k & 1) * 12, 84, 70); }
         else { cd_lw[i] = min(cd_lw[i] + 1, 5); cd_lt[i] = g_play_t + 8 * cd_lw[i]; }
     }
@@ -283,6 +283,7 @@ fn cd_tick() {
     if (cd_pn > 0 && (t & 3) == 2) { cd_plates(); }
     if (cd_i < cd_n) { cd_run(); } else if (cd_qn > 0) { cd_next(); }
     if (cd_ln > 0) { cd_lifts(); }
+    if (ct_on || bt_on) { return; }
     if (g_lag > 0) { g_lag = max(0, g_lag - 32); } else if (cd_ln > 0) { g_lag = min(0, g_lag + 12); }          // (on a lift the eye goes on evenly: 256 in 8 ticks, 20 a tick are player.ember's)
 }
 

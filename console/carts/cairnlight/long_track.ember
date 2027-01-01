@@ -111,7 +111,7 @@ fn tk_push(n: i64, x: i64, y: i64, z: i64) -> i64 {
 }
 // the track round (x, y, z) after the block there was set or broken: its own piece and every piece next to it settle (those that changed wake their neighbours, 96 pieces at most)
 fn tk_settle(x: i64, y: i64, z: i64) {
-    let mut n = tk_push(0, x, y, z);
+    let mut n = tk_push(0, x, y, z); cd_put(vox_get(x, y, z), gd_key(x, y, z));          // (a cord beside it: long_cords.ember)
     for (let mut d = 0; d < 4; d += 1) { for (let mut dy = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]))) { n = tk_push(n, x + TK_DX[d], y + dy, z + TK_DZ[d]); } } }
     let mut i = 0;
     while (i < n && i < 96) {
