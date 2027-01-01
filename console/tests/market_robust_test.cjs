@@ -155,6 +155,7 @@ async function mkPages(cfg) {
     EMBER_OIDC_CLIENT_ID: 'oi', EMBER_OIDC_CLIENT_SECRET: 'os', EMBER_OIDC_AUTH_URL: 'https://idp.test/auth',
     EMBER_OIDC_TOKEN_URL: 'https://idp.test/token', EMBER_OIDC_USERINFO_URL: 'https://idp.test/userinfo',
     EMBER_ADMIN_EMAILS: c.adminEmails === undefined ? 'admin@ember.dev' : c.adminEmails,
+    EMBER_NEW_AUTHOR_CARTS: c.newCarts === undefined ? '20' : String(c.newCarts),
     ASSETS: { fetch: async (req) => (new URL(req.url).pathname.endsWith('/index.json') ? new Response('{"carts":[]}', { status: 200 }) : new Response('', { status: 404 })) },
     __OAUTH_EXCHANGE: async ({ code }) => PROFILES[code],
   };
@@ -219,6 +220,7 @@ async function mkNode(cfg) {
       EMBER_OIDC_CLIENT_ID: 'oi', EMBER_OIDC_CLIENT_SECRET: 'os', EMBER_OIDC_AUTH_URL: 'https://idp.test/auth',
       EMBER_OIDC_TOKEN_URL: 'https://idp.test/token', EMBER_OIDC_USERINFO_URL: 'https://idp.test/userinfo',
       EMBER_ADMIN_EMAILS: c.adminEmails === undefined ? 'admin@ember.dev' : c.adminEmails,
+      EMBER_NEW_AUTHOR_CARTS: c.newCarts === undefined ? '20' : String(c.newCarts),
     },
     approvalQueue: !!c.queue,
     oauthExchange: async ({ code }) => PROFILES[code],
@@ -654,6 +656,54 @@ async function scCaps(S) {
   check((await publish(S, us[0], 'cap_0', 101)).status === 200, t + 'an update of an existing cart is not refused');
 }
 
+// Room for carts: those that are public count, a new account has two in its first week.
+async function scRoom(S) {
+  const t = S.name + ': ';
+  skew = 0;             // the age of an account is counted from the real clock
+  S.ai.fn = cleanAi();
+  const adm = await S.login('admin');
+  const bob = await S.login('bob');
+  check((await publish(S, bob, 'first', 100)).status === 201 && (await publish(S, bob, 'second', 100)).status === 201, t + 'a new account publishes two carts');
+  const r = await publish(S, bob, 'third', 100);
+  check(r.status === 429 && /first week/.test(r.json.error), t + 'the third is for later, and the answer says so (' + r.status + ')');
+  check((await publish(S, bob, 'first', 101)).status === 200, t + 'new versions of the two are welcome');
+  check((await S.call('DELETE', '/api/v1/my-carts/first', H(bob))).status === 200 && (await publish(S, bob, 'third', 100)).status === 201, t + 'and another cart in the place of a removed one');
+  // three public carts are the limit here: one that is held back takes no room
+  check((await publish(S, await S.login('u1'), 'u1_one', 100)).status === 201, t + 'a third public cart');
+  check((await publish(S, await S.login('u2'), 'u2_one', 100)).status === 503, t + 'the Market is full');
+  check((await S.call('PATCH', '/api/v1/admin/carts/second', H(adm, { body: { status: 'delisted' } }))).status === 200, t + 'one is delisted');
+  check((await publish(S, await S.login('u2'), 'u2_one', 100)).status === 201, t + 'and makes room');
+  check((await S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(bob.user.id), H(adm, { body: { role: 'trusted' } }))).status === 200, t + 'an admin trusts the account');
+  check((await S.call('PATCH', '/api/v1/admin/carts/u2_one', H(adm, { body: { status: 'delisted' } }))).status === 200 && (await publish(S, bob, 'fourth', 100)).status === 201, t + 'then the first week does not count');
+  // a week later
+  const carol = await S.login('carol');
+  for (const c of ['third', 'fourth', 'u1_one']) await S.call('PATCH', '/api/v1/admin/carts/' + c, H(adm, { body: { status: 'delisted' } }));
+  for (const c of ['c1', 'c2']) await publish(S, carol, c, 100);
+  skew += 8 * 24 * 3600000;
+  const later = await S.login('carol');
+  check((await publish(S, later, 'c3', 100)).status === 201, t + 'after a week there may be a third');
+}
+
+// An official release that an admin removed.
+async function scGrave(S) {
+  const t = S.name + ': ';
+  const adm = await S.login('admin');
+  const signed = (vc) => {
+    const b = cartBody('off_game', vc, { author: 'Ember Team', tag: 'ARCADE' });
+    const sg = MC.signCartMetaFull(Object.assign({}, b, { kind: 'game', min_runtime_version: 10000, sha256: MC.sha256Hex(b.source), icon_sha256: 'none' }), OFFICIAL_KP.seedHex);
+    return Object.assign(b, { pubkey: sg.pubkey, signature: sg.signature, meta_signature: sg.meta_signature });
+  };
+  const v1 = signed(100);
+  const v2 = signed(200);
+  check((await S.call('POST', '/api/v1/carts', { body: v1 })).status === 201 && (await S.call('POST', '/api/v1/carts', { body: v2 })).status === 200, t + 'two releases of an official cart');
+  check((await S.call('DELETE', '/api/v1/admin/carts/off_game', H(adm))).status === 200, t + 'an admin removes it');
+  for (const b of [v1, v2, signed(300)]) { tick(); check((await S.call('POST', '/api/v1/carts', { body: b })).status === 403, t + 'release ' + b.version_code + ' does not come back by its signature alone'); }
+  check((await publicSlugs(S)).length === 0, t + 'nothing is listed');
+  tick();
+  check((await S.call('POST', '/api/v1/carts', H(adm, { body: v2 }))).status === 409, t + 'an admin brings it back with a higher number');
+  check((await S.call('POST', '/api/v1/carts', H(adm, { body: signed(300) }))).status === 201 && (await publicSlugs(S)).join() === 'off_game', t + 'and with that it is there again');
+}
+
 async function scSlugNames(S) {
   const t = S.name + ': ';
   S.ai.fn = cleanAi();
@@ -1048,7 +1098,7 @@ async function scRulesTwice() {
     const other = name === 'MAX_AI_SOURCE_BYTES' ? AR[name] : (MC[name] !== undefined ? MC[name] : undefined);
     if (other !== undefined) check(a === other, 'twice: ' + name + ' is ' + a + ' in the Pages Function and ' + other + ' in the other copy');
   }
-  check(extract(route, 'MAX_COMMUNITY_CARTS_DEFAULT') === String(MC.MAX_COMMUNITY_CARTS_DEFAULT) && extract(route, 'MAX_CARTS_PER_AUTHOR') === String(MC.MAX_CARTS_PER_AUTHOR), 'twice: the cart limits are the same in both copies');
+  check(/R\.roomFor\(/.test(route) && /R\.roomFor\(/.test(read('tools/market/server.cjs')), 'twice: both servers ask the same rule whether there is room for a cart');
   check(extract(route, 'AI_DAILY_PER_SENDER') === String(MC.AI_DAILY_PER_SENDER) && extract(route, 'AI_DAILY_ALL_DEFAULT') === String(MC.AI_DAILY_ALL_DEFAULT), 'twice: the review limits are the same in both copies');
   const names = evalExpr(extract(route, 'RESERVED_AUTHOR_NAMES'));
   check(names && JSON.stringify(Array.from(names).sort()) === JSON.stringify(Array.from(MC.RESERVED_AUTHOR_NAMES || []).sort()), 'twice: the reserved author names are the same in both copies');
@@ -1115,6 +1165,8 @@ async function main() {
     ['admin rights', () => mkBoth({ queue: false }, scAdminRights)],
     ['dev sign-in', scDevAuth],
     ['caps', () => mkBoth({ queue: false, maxCarts: 3 }, scCaps)],
+    ['room for carts', () => mkBoth({ queue: false, maxCarts: 3, newCarts: 2 }, scRoom)],
+    ['a removed release', () => mkBoth({ queue: false, officialPubkey: OFFICIAL_KP.pubkeyHex }, scGrave)],
     ['slug names and the install counter', () => mkBoth({ queue: false }, scSlugNames)],
     ['oauth failure text', () => mkBoth({ queue: false }, scOAuthError)],
     ['author cap', () => mkBoth({ queue: false }, scAuthorCap)],

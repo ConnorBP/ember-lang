@@ -44,7 +44,7 @@ function site(code, o) {
       if (!envs.has(place) || fresh) {
         envs.set(place, Object.assign({
           EMBER_MARKET_KV: W.place(place), ASSETS: shipped(S.carts, S.texts), EMBER_SESSION_SECRET: 'store-test-secret-key-at-least-32-chars!!',
-          EMBER_OAUTH_GITHUB_CLIENT_ID: 'a', EMBER_OAUTH_GITHUB_CLIENT_SECRET: 'b', EMBER_ADMIN_SUBS: 'github:1', EMBER_APPROVAL_QUEUE: '0',
+          EMBER_OAUTH_GITHUB_CLIENT_ID: 'a', EMBER_OAUTH_GITHUB_CLIENT_SECRET: 'b', EMBER_ADMIN_SUBS: 'github:1', EMBER_APPROVAL_QUEUE: '0', EMBER_NEW_AUTHOR_CARTS: '20',
           __OAUTH_EXCHANGE: async (q) => { S.exchanged = q; return person(q.code); },
         }, x.env));
       }
@@ -512,6 +512,23 @@ group('authors', async (code, say) => {
   say((await S.publish(other, 'five', 1, { author: 'Ember Team' })).status === 403, 'the names of the Market itself are refused');
 }, [
   ['the name the sender writes', [[ROUTE, '    entry.author = R.authorOf(author, auth.user, catalog.carts);', '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('room', async (code, say) => {
+  const S = site(code, { world: { delay: 4 }, env: { EMBER_NEW_AUTHOR_CARTS: '2', EMBER_MAX_COMMUNITY_CARTS: '30' } });
+  const anna = await S.login('anna');
+  const rs = await Promise.all(Array.from({ length: 10 }, (_, i) => S.publish(anna, 'quick_' + i, 1)));
+  say(rs.filter((r) => r.status === 201).length === 2, 'ten carts of a new account at the same moment: two are taken (' + rs.filter((r) => r.status === 201).length + ')');
+  pass(660000);
+  say((await S.publish(anna, 'quick_later', 1)).status === 429 && (await S.slugs()).length === 2, 'and no third ten minutes later');
+  let n = 0;
+  let last = 0;
+  for (let u = 0; u < 20 && last !== 503; u++) { const a = await S.login('crowd' + u); for (let i = 0; i < 4; i++) { last = (await S.publish(a, 'crowd_' + u + '_' + i, 1)).status; if (last === 201) n++; if (last === 503) break; } }
+  say(n === 28 && last === 503, 'the Market of 30 carts is full after 14 more accounts, not after one (' + n + ' carts)');
+}, [
+  ['carts of one moment that are not counted', [[ROUTE, 'R.roomFor(all.concat(S.newCartsBeside(kv, all)),', 'R.roomFor(all,']]],
+  ['a new account like any other', [['tools/market/rules.cjs', '  if (young && mine >= newMax)', '  if (false)']]],
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------

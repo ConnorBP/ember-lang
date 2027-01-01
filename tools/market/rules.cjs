@@ -175,6 +175,34 @@ function authorOf(wanted, person, carts) {
   return low(wanted) === low(handle) ? String(wanted).trim() : handle;
 }
 
+// A name whose cart was removed (`grave`: { by_admin, owner_id, official, version_code }). Returns what is said to the sender, or null when the name
+// may be taken. What an administrator removed is brought back by an administrator only; what its author removed by the author, an
+// administrator or an official release. An official release comes back with a higher number than the one that was removed.
+function nameTaken(grave, who, entry) {
+  if (!grave) return null;
+  const may = who.admin || (!grave.by_admin && (entry.official || (!!grave.owner_id && who.id === grave.owner_id)));
+  if (!may) return { status: 403, error: 'this name was used by another cart; ask an admin' };
+  if (grave.official && entry.official && entry.version_code <= (grave.version_code || 0)) return { status: 409, error: 'version_code must be greater than that of the removed release (' + grave.version_code + ')' };
+  return null;
+}
+
+// Is there room for one more community cart? `carts`: every cart with its state. Counted are the carts that are public; those that wait or are held
+// back take no place from anybody (but there is an end to them too). An account of less than a week has `newMax` carts.
+const MAX_COMMUNITY_CARTS_DEFAULT = 300;
+const MAX_CARTS_PER_AUTHOR = 20;
+const NEW_ACCOUNT_CARTS = 2;
+const NEW_ACCOUNT_MS = 7 * 24 * 3600000;
+function roomFor(carts, person, max, newMax) {
+  const community = carts.filter((c) => !c.official && !c.preloaded);
+  if (community.filter((c) => c.status === 'active').length >= max || community.length >= 4 * max) return { status: 503, error: 'the Market has no room for another community cart right now' };
+  if (!person) return null;
+  const mine = community.filter((c) => c.owner_id === person.id).length;
+  if (mine >= MAX_CARTS_PER_AUTHOR) return { status: 429, error: 'an author may keep at most ' + MAX_CARTS_PER_AUTHOR + ' carts' };
+  const young = person.role !== 'trusted' && Date.now() - (Date.parse(person.created_at || '') || 0) < NEW_ACCOUNT_MS;
+  if (young && mine >= newMax) return { status: 429, error: 'an account may have ' + newMax + ' carts in its first week' };
+  return null;
+}
+
 // ---- Moderation ----
 // Does an administrator hold this cart back? (A cart that waits for its review is pending too, but nobody decided that.)
 function isHeld(state) {
@@ -254,5 +282,6 @@ module.exports = {
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
-  headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
+  headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,
+  nameTaken, roomFor, MAX_COMMUNITY_CARTS_DEFAULT, MAX_CARTS_PER_AUTHOR, NEW_ACCOUNT_CARTS, isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
 };

@@ -20,6 +20,7 @@ function memoryOf(kv) {
       listing: new Map(),                                  // board -> since when a request here lists it
       lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
       day: { name: '', mine: 0, told: 0, others: 0, readAt: 0 },
+      newCarts: [],                                        // { slug, owner_id, status, at }: published here a moment ago, perhaps not in the list yet
       refused: 0,                                          // requests over a limit, not stored yet
       installs: { waiting: [], busy: false, left: COUNTS_AT_ONCE, at: 0 },
     };
@@ -172,6 +173,14 @@ async function readPerson(kv, id, isListed) {
   const [user, ban, role] = await Promise.all([getJson(kv, 'user:' + id), getJson(kv, 'ban:' + id), getJson(kv, 'role:' + id)]);
   return { user, ban, role, person: personOf(user, ban, role, !!user && !!isListed && isListed(user)) };
 }
+
+// New carts of the last ten minutes that `carts` does not show yet. Who publishes several at the same moment is counted for each.
+function newCartsBeside(kv, carts) {
+  const m = memoryOf(kv);
+  m.newCarts = m.newCarts.filter((c) => Date.now() - c.at < 10 * 60000);
+  return m.newCarts.filter((c) => !carts.some((x) => x.slug === c.slug));
+}
+function forgetNewCart(kv, slug) { const m = memoryOf(kv); m.newCarts = m.newCarts.filter((c) => c.slug !== slug); }
 
 function isHidden(status) { return status === 'delisted' || status === 'rejected' || status === 'pending'; }
 
@@ -420,7 +429,7 @@ async function removePlayer(kv, slug, board, tagUp, ownKeys) {
 }
 
 module.exports = {
-  getMany, personOf, readPerson, isHidden, isHeld: R.isHeld, cartState, approvalQueueOn, modOf, ownState, lookUp,
+  getMany, personOf, readPerson, isHidden, isHeld: R.isHeld, newCartsBeside, forgetNewCart, cartState, approvalQueueOn, modOf, ownState, lookUp,
   memoryOf, getJson, kvDelete, envNumber, csvSet, mayWrite, tellDay, mayCount, mayList, listKeys,
   entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
 };

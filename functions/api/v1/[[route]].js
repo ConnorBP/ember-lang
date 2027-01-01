@@ -1158,11 +1158,9 @@ async function appendAuditKv(kv, stats, actor, action, target, detail) {
 // ---- Limits that keep the public list inside what the store and the clients accept ----
 // A list answer is about 1 KB per community cart and the clients take 512 KiB, so 300 carts fit with room to spare.
 // EMBER_MAX_COMMUNITY_CARTS changes it.
-const MAX_COMMUNITY_CARTS_DEFAULT = 300;
-const MAX_CARTS_PER_AUTHOR = 20;
 function maxCommunityCarts(env) {
   const n = Number(env && env.EMBER_MAX_COMMUNITY_CARTS);
-  return Number.isInteger(n) && n > 0 && n <= 1000 ? n : MAX_COMMUNITY_CARTS_DEFAULT;
+  return Number.isInteger(n) && n > 0 && n <= 1000 ? n : R.MAX_COMMUNITY_CARTS_DEFAULT;
 }
 
 // Author names that read as the Market itself.
@@ -1224,6 +1222,7 @@ async function changeSlugs(kv, slug, add) {
 async function removeCartRecords(kv, slug, keepHeld) {
   for (const k of ['cart:', 'icon:', 'meta:', 'auth:', 'status:'].concat(keepHeld ? [] : ['held:'])) await kvDelete(kv, k + slug);
   await changeSlugs(kv, slug, false);
+  S.forgetNewCart(kv, slug);
 }
 
 // The record an admin action starts from: the cart's state (an earlier version's included), with the fields filled in.
@@ -1243,7 +1242,7 @@ function adminStateOf(hit, st) {
 async function removeCart(kv, catalog, hit, byAdmin) {
   const slug = hit.slug;
   const stats = catalog._stats;
-  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0 };
+  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official };
   if (catalog._dyn.has(slug)) {
     const held = !byAdmin && S.isHeld(hit);
     if (held) {
@@ -2118,26 +2117,15 @@ async function handlePostCart(request, env) {
     if (R.isKeptName(slug) && !entry.official && !isAdminSession) {
       return jsonResp(403, { ok: false, error: 'this name is kept for a game of the site; choose another' }, request, env);
     }
-    // A removed name goes back only to the one who held it, to an admin or to an official release.
-    const tomb = (await readTombstone(kv, slug)) ||
+    const grave = (await readTombstone(kv, slug)) ||
       (catalog._mod.deleted[slug] ? Object.assign({ by_admin: true }, catalog._mod.deleted[slug]) : null) ||
       ((catalog._stats.deleted_slugs || []).includes(slug) ? { by_admin: true, version_code: 0 } : null);
-    if (tomb) {
-      const holder = !tomb.by_admin && tomb.owner_id && auth.authenticated && auth.user.id === tomb.owner_id;
-      if (!entry.official && !isAdminSession && !holder) {
-        return jsonResp(403, { ok: false, error: 'this name was used by another cart; ask an admin' }, request, env);
-      }
-    }
-    // The list is built from two reads per community cart and must fit what a client accepts, so the number of carts is bounded.
-    if (!entry.official && !isAdminSession) {
-      if (catalog._dyn.size >= maxCommunityCarts(env)) {
-        return jsonResp(503, { ok: false, error: 'the Market has no room for another community cart right now' }, request, env);
-      }
-      const mine = auth.authenticated ? catalog.carts.filter((c) => c.owner_id === auth.user.id).length : 0;
-      if (auth.authenticated && mine >= MAX_CARTS_PER_AUTHOR) {
-        return jsonResp(429, { ok: false, error: 'an author may keep at most ' + MAX_CARTS_PER_AUTHOR + ' carts' }, request, env);
-      }
-    }
+    const all = catalog.carts.concat(Array.from(catalog._behind.values()));
+    const no = R.nameTaken(grave, { id: auth.authenticated ? auth.user.id : '', admin: isAdminSession }, entry) ||
+      (entry.official || isAdminSession ? null : R.roomFor(all.concat(S.newCartsBeside(kv, all)), auth.authenticated ? auth.user : null,
+        maxCommunityCarts(env), S.envNumber(env, 'EMBER_NEW_AUTHOR_CARTS', R.NEW_ACCOUNT_CARTS)));
+    if (no) return jsonResp(no.status, { ok: false, error: no.error }, request, env);
+    if (!entry.official) S.memoryOf(kv).newCarts.push({ slug, owner_id: auth.authenticated ? auth.user.id : '', status: 'active', at: Date.now() });
   }
 
   const nowIso = new Date().toISOString();

@@ -403,6 +403,7 @@ async function runNodeServerTests(scratch) {
     aiFetchFn: mockAiFetch,
     env: {
       EMBER_ADMIN_EMAILS: 'boss@ember.dev',
+      EMBER_NEW_AUTHOR_CARTS: '20',
     },
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -561,6 +562,7 @@ async function runPagesFunctionsTests() {
     EMBER_SESSION_SECRET: 'cf-pages-ai-review-secret-32-bytes-min',
     EMBER_ALLOW_DEV_AUTH: '1',
     EMBER_ADMIN_EMAILS: 'boss@ember.dev',
+    EMBER_NEW_AUTHOR_CARTS: '20',
     EMBER_APPROVAL_QUEUE: '1',
     EMBER_OPENAI_API_KEY: 'sk-cf-test-key',
     EMBER_AI_REVIEW_MODE: 'balanced',
