@@ -12,7 +12,7 @@ struct TrapInfo {
     std::string phase;     // "@on_tick", "@entry", "@on_reload" ("" when the report has none)
     std::string reason;    // what the language says, after the phase: "bounds check: index 12 of 10"
     int line = 0;          // the game's line (0: not known)
-    std::string file;      // the file it is in, for a game made of several ("" otherwise)
+    std::string file{};    // the file it is in, for a game made of several ("" otherwise)
 };
 
 // The last "trap" record of the core's diagnostics (`diag`, len bytes: "kind<TAB>line<TAB>col<TAB>message" per line); a missing

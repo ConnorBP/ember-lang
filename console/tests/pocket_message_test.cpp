@@ -34,6 +34,15 @@ int main() {
         CHECK(t.line == 42 && t.phase == "@on_tick" && t.reason == "bounds check: index 12 of 10", "line %d phase '%s' reason '%s'", t.line, t.phase.c_str(), t.reason.c_str());
         TrapInfo none = parse_trap("", 0, 9);
         CHECK(none.line == 9 && none.reason.empty(), "no record: stat line used");
+        // a game made of several files: the record names the file, and so does the screen
+        const std::string in_file = "trap\tlong_belts.ember:42\t7\t@on_tick: bounds check: index 12 of 10\n";
+        TrapInfo f = parse_trap(in_file.data(), int(in_file.size()), 9);
+        CHECK(f.line == 42 && f.file == "long_belts.ember" && f.phase == "@on_tick" && t.file.empty(), "line %d file '%s'", f.line, f.file.c_str());
+        auto has = [](const Message& m, const char* w) { for (const MessageLine& l : m.lines) if (l.text == w) return true; return false; };
+        CHECK(has(stop_message(f, StopOptions{true, 1}), "LINE 42 OF long_belts.ember IN on_tick"), "the stop screen names the file");
+        CHECK(has(stop_message(t, StopOptions{true, 1}), "LINE 42 IN on_tick"), "a game of one file: the line alone");
+        const std::string err = "sema\thud.ember:6\t18\tundefined name 'x'\n";
+        CHECK(has(swap_failed_message(err.data(), int(err.size())), "LINE 6 OF hud.ember") && has(start_failed_message("g", err.data(), int(err.size())), "LINE 6 OF hud.ember"), "an error before the start, too");
         CHECK(plain_trap_words("budget exceeded").find("stuck") != std::string::npos, "budget words");
         CHECK(plain_trap_words("divide by zero") != plain_trap_words("budget exceeded"), "different reasons, different words");
         CHECK(!plain_trap_words("something new").empty(), "unknown reason still has words");
