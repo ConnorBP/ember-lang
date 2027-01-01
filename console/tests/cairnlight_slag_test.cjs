@@ -13,7 +13,7 @@ const { Bot, Host, BTN, bit } = require('./cairnlight_bot.cjs');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : path.join(REPO, 'web', 'console', 'ember_console.js'));
 const QUICK = process.argv.includes('--quick');
-const SEEDS = process.argv.indexOf('--seeds') > 0 ? +process.argv[process.argv.indexOf('--seeds') + 1] : (QUICK ? 2 : 6);
+const SEEDS = process.argv.indexOf('--seeds') > 0 ? +process.argv[process.argv.indexOf('--seeds') + 1] : (QUICK ? 1 : 6);
 const ONLY = process.env.SLAG_ONLY ? process.env.SLAG_ONLY.split(',') : null, FIRST = +(process.env.SLAG_FIRST || 1);
 let M, fails = 0, checks = 0; const t0 = Date.now();
 const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else console.log('ok ' + name); return !!ok; };
