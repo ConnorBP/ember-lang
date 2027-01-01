@@ -360,10 +360,10 @@ async function question() {
       check(!bad, 'seed ' + s + ' land ' + kind + ' at ' + [B.mx, B.mz] + ': the untouched tower takes no flame, ' + n + ' tries at ' + HOURS.length + ' hours' + bad);
     }
   }
-  {                                          // two of the older lands the same way: leaves round the bowl, the wind by day
+  {                                          // two of the older lands the same way: leaves round the bowl (with the pot in the hands the Emberwood lets one press again: that is one of its answers), the wind by day
     const b = await play(CART, 42);
     for (const [kind, why] of [[K.LL_WOOD, K.FM_LEAVES], [K.LL_TEETH, K.FM_WIND]]) for (const B of await towers(b, kind, QUICK ? 1 : 3)) {
-      await ground(b, B.x + 9, B.z - 9); let bad = ''; for (const h of HOURS.slice(0, 5)) { await b.cmd(3, h); await b.cmd(21, 600, 0); for (const w of ['pot', 'stone', 'slag']) { const r = await offer(b, B, w); if (r.lit || r.m !== why) bad += ' ' + [h, w, r.lit, r.m]; } }
+      await ground(b, B.x + 9, B.z - 9); let bad = ''; for (const h of HOURS.slice(0, 5)) { await b.cmd(3, h); await b.cmd(21, 600, 0); for (const w of kind === K.LL_WOOD ? ['stone', 'slag'] : ['pot', 'stone', 'slag']) { const r = await offer(b, B, w); if (r.lit || r.m !== why) bad += ' ' + [h, w, r.lit, r.m]; } }
       check(!bad, 'land ' + kind + ' at ' + [B.mx, B.mz] + ': the untouched tower takes no flame either, slag or not' + bad);
     }
   }
