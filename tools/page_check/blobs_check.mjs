@@ -91,7 +91,7 @@ async function attach(wsUrl, id) {
   await send('Page.enable'); await send('Runtime.enable');
   return { id, send, ev, close: () => { try { ws.close(); } catch (e) { /* gone */ } } };
 }
-const COUNT = '(function(){ window.__puts=0; window.__lastSaved=0; var p=IDBObjectStore.prototype.put; IDBObjectStore.prototype.put=function(v,k){ if(String(k).indexOf("blob:")>=0){ window.__puts++; var val=v&&v.bytes&&v.bytes.length>=3?v.bytes[0]+v.bytes[1]*256+v.bytes[2]*65536:-1; var req=p.apply(this,arguments); if(val>=0&&req&&req.transaction) req.transaction.addEventListener("complete",function(){ if(val>window.__lastSaved) window.__lastSaved=val; }); return req; } return p.apply(this,arguments); }; })();';
+const COUNT = '(function(){ window.__puts=0; window.__lastSaved=0; ["put","add"].forEach(function(n){ var p=IDBObjectStore.prototype[n]; IDBObjectStore.prototype[n]=function(v,k){ if(String(k).indexOf("blob:")>=0){ window.__puts++; var val=v&&v.bytes&&v.bytes.length>=3?v.bytes[0]+v.bytes[1]*256+v.bytes[2]*65536:-1; var req=p.apply(this,arguments); if(val>=0&&req&&req.transaction) req.transaction.addEventListener("complete",function(){ if(val>window.__lastSaved) window.__lastSaved=val; }); return req; } return p.apply(this,arguments); }; }); })();';
 const NO_PACE = 'Object.defineProperty(window,"EmberBlobPacer",{get:function(){return undefined;},set:function(){}});';
 const NO_LEAVE = '(function(){ var a=window.addEventListener, b=document.addEventListener; window.addEventListener=function(t){ if(t==="pagehide") return; return a.apply(window,arguments); }; document.addEventListener=function(t){ if(t==="visibilitychange") return; return b.apply(document,arguments); }; })();';
 async function openTab(before) {
@@ -244,7 +244,7 @@ control(now !== lost, 'without the leave events the save of the last moment is g
 await closeTab(t);
 
 // 4. the save of the last moment (localStorage): the store drops the write of the moment of leaving
-const DROP = '(function(){ window.__drop=false; window.__dropped=0; var p=IDBObjectStore.prototype.put; IDBObjectStore.prototype.put=function(v,k){ if(window.__drop && String(k).indexOf("blob:")>=0 && String(k).indexOf(":reg:")<0){ window.__dropped++; try{ this.transaction.abort(); }catch(e){} return {}; } return p.apply(this,arguments); }; var on=function(){ window.__drop=true; }; window.addEventListener("pagehide",on,true); document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="hidden") on(); },true); })();';
+const DROP = '(function(){ window.__drop=false; window.__dropped=0; ["put","add"].forEach(function(n){ var p=IDBObjectStore.prototype[n]; IDBObjectStore.prototype[n]=function(v,k){ if(window.__drop && String(k).indexOf("blob:")>=0 && String(k).indexOf(":reg:")<0){ window.__dropped++; try{ this.transaction.abort(); }catch(e){} return {}; } return p.apply(this,arguments); }; }); var on=function(){ window.__drop=true; }; window.addEventListener("pagehide",on,true); document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="hidden") on(); },true); })();';
 const NO_LS = 'Object.defineProperty(window,"EmberBlobLeave",{get:function(){return undefined;},set:function(){}});';
 const FULL = '(function(){ var s=Storage.prototype.setItem; Storage.prototype.setItem=function(k,v){ if(String(k).indexOf(":ls:")>=0){ window.__refused=(window.__refused||0)+1; var e=new Error("full"); e.name="QuotaExceededError"; throw e; } return s.apply(this,arguments); }; })();';
 const LSKEY = 'ember-pocket:v1:blob:hello:ls:0', IDBKEY = 'ember-pocket:v1:blob:hello:0';
@@ -487,6 +487,29 @@ async function fullDraft(label, patch) {
   check(r.has, 'the text typed just before leaving is stored, the entry gave its room (localStorage held ' + r.res + ' characters beside it)');
   const k = await fullDraft('control: a full localStorage and a text', [["if (!window.EmberBlobLeave || !window.EmberBlobLeave.dropAll(l, NS + 'blob:')) throw e;", 'throw e;']]);
   control(!k.has, 'without that rule the text typed last is not stored');
+}
+// 8. a game that is closed in its menu: the small cart with a menu (UP loads the save), which saves whatever it has in its hands when the console says it is leaving. The stored number
+// stays. Control: the same cart loads the save at its start and forgets it, so what it has in its hands goes over the number, and the same look sees it.
+async function inMenu(label, glance) {
+  const c = await start('', label), before = await number(c);
+  await sleep(1300);
+  const text = SRC.replace('if (up == 0) {', (glance ? 'if (frame() == 1) { let g: u8[] = buf[..]; blob_load(g, 0); }\n    ' : '') + 'if (up == 0 && btnp(2)) {').replace('if (arm != 0 && leaving() != 0) { arm = 0; v += 999; put(); }', 'if (leaving() != 0) { put(); }');
+  const typed = async (x) => { await x.c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()'); await x.c.send('Input.insertText', { text: x.text }); await wait(x.c, 'EP.App.editor().getValue() === ' + JSON.stringify(x.text), 10000); await x.c.ev("EP.App.compile('reset')"); await wait(x.c, 'EP.App.state.loaded && !EP.App.state.waitsForSaves'); };
+  await typed({ c, text });
+  await c.ev('EP.App.step(0, 90)');
+  const up = await slot(c, 41);
+  await closeTab(c);
+  const d = await start('', label + ', looked at again');
+  await typed({ c: d, text: SRC });
+  const after = await number(d);
+  await closeTab(d);
+  return { before, after, up };
+}
+{
+  const m = await inMenu('closed in the menu', false);
+  check(m.before > 0 && m.after === m.before && m.up === 0, 'closed in its menu, a game leaves the save that it has not loaded as it was (' + m.before + ', then ' + m.after + ')');
+  const k = await inMenu('control: closed in the menu after a glance at the save', true);
+  control(k.before > 0 && k.after !== k.before && k.after <= 3, 'a game that has loaded the save and holds nothing of it saves that over it (' + k.before + ', then ' + k.after + ')');
 }
 console.log(fails ? 'blobs_check: FAIL (' + fails + ')' : 'blobs_check: PASS');
 A.close();

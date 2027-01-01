@@ -36,9 +36,10 @@ function makeIdb(data) {
         get(key) { const r = {}; answer('get', () => { if (world.fail('get')) { r.onerror && r.onerror(); return; } r.result = world.data.get(key); r.onsuccess && r.onsuccess(); }); return r; },
         getAllKeys(range, n) { const r = {}; answer('get', () => { if (world.fail('get')) { r.onerror && r.onerror(); return; } r.result = [...world.data.keys()].filter((k) => k >= range.lo && k <= range.hi).slice(0, n || 1e9); r.onsuccess && r.onsuccess(); }); return r; },
         put(value, key) { world.puts++; jobs.push(() => { world.data.set(key, value); world.writes.push(key); }); return {}; },
+        add(value, key) { world.puts++; jobs.push(() => { if (world.data.has(key)) { const e = new Error('the key is there'); e.name = 'ConstraintError'; throw e; } world.data.set(key, value); world.writes.push(key); }); return {}; },
         delete(key) { jobs.push(() => { world.data.delete(key); world.writes.push('-' + key); }); return {}; },
       });
-      if (mode === 'readwrite') setImmediate(() => answer('put', () => { if (world.fail('put')) { tx.onabort && tx.onabort(); return; } for (const j of jobs) j(); tx.oncomplete && tx.oncomplete(); }));
+      if (mode === 'readwrite') setImmediate(() => answer('put', () => { if (world.fail('put')) { tx.onabort && tx.onabort(); return; } try { for (const j of jobs) j(); } catch (e) { tx.error = e; tx.onabort && tx.onabort(); return; } tx.oncomplete && tx.oncomplete(); }));
       return tx;
     };
     return db;
