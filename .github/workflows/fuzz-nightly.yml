@@ -139,7 +139,7 @@ jobs:
         run: |
           FIRST=$(( ${GITHUB_RUN_NUMBER} * 100000000 ))
           for i in $(seq "$(nproc)"); do
-            build_fuzz/em_memory_fuzz tests/em_memory tests/lang --skip --interp --first $(( FIRST + i * 10000000 )) --minutes 15 &
+            build_fuzz/em_memory_fuzz tests/em_memory tests/lang --skip --interp --load --first $(( FIRST + i * 10000000 )) --minutes 15 &
           done
           bad=0; for j in $(jobs -p); do wait "$j" || bad=1; done; exit $bad
       - name: Keep the programs of any difference

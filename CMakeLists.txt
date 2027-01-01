@@ -1541,12 +1541,12 @@ if(UNIX)
     endif()
 
     # The memory check of loaded IR (src/thin_ir_memory.cpp) against changed modules, judged by a machine of its own. Longer runs:
-    # em_memory_fuzz tests/em_memory tests/lang --skip --interp --first N --minutes M (fuzz-nightly.yml).
+    # em_memory_fuzz tests/em_memory tests/lang --skip --interp --load --first N --minutes M (fuzz-nightly.yml).
     add_executable(em_memory_fuzz tests/em_memory/em_memory_fuzz.cpp)
     target_link_libraries(em_memory_fuzz PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
     add_test(NAME em_memory_fixed COMMAND em_memory_fuzz ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_memory ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
-        --skip --interp --count 10000)
+        --skip --interp --load --count 10000)
     set_tests_properties(em_memory_fixed PROPERTIES TIMEOUT 900)
     # controls: with a part of the check switched off the machine must find accesses outside
     foreach(f 1 2)

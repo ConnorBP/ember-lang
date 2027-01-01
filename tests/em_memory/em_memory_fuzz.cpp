@@ -1,17 +1,19 @@
 // em_memory_fuzz - the memory check of loaded IR (src/thin_ir_memory.cpp) against changed modules.
 //
-//   em_memory_fuzz FILE|DIR... [--skip] [--interp] [--first N] [--count N | --minutes M] [--fault N] [--one N]
+//   em_memory_fuzz FILE|DIR... [--skip] [--interp] [--load] [--first N] [--count N | --minutes M] [--fault N] [--one N]
 //
 // Lowers each program, changes one to three things in its IR, sends the module through the same steps as the loader (serialize,
 // read back, validate_thin_function, the memory check over all functions) and runs what was accepted on a machine of its own, below,
 // which knows for every byte who may touch it. An access outside that, or a slice handed on that reaches outside, is a hole in the
 // check: VIOLATION, exit 1. The machine is written from the meaning of the operations and shares no code with the check, the
-// interpreter or the code generators. Nothing is executed natively and no access is made for real, so a hole never crashes the test.
+// interpreter or the code generators. It makes no access for real, so a hole is a finding and not a crash.
 //
 // Of a folder the programs that must run are taken (valid*.ember, and every one of this folder's own).
 // --skip: a program the check refuses as it stands, or that uses what the machine does not follow, is left out (else an error).
 // --interp: what was accepted and ran clean is run on the real interpreter as well (main only). That it stays inside is the
 // machine's finding; here a difference between the two would show as a crash: CRASH, exit 99.
+// --load: what ran clean is also written as a .em module, loaded by load_em_bytes and its main run natively, with a budget and a depth
+// limit, as a host does. The loader asks more than this test does and may still refuse. A crash: CRASH, exit 99.
 // --one N: only change N, with the changed function printed.
 // --fault N: the check is switched off for a part (the control: violations must be found). 1: call arguments are not asked for,
 // 2: the check is skipped altogether.
@@ -19,6 +21,9 @@
 #include "../../src/thin_ir_ser.hpp"
 #include "../../src/wasm_build.hpp"
 #include "../../src/context.hpp"
+#include "../../src/em_loader.hpp"
+#include "../../src/em_writer.hpp"
+#include "../../src/engine.hpp"
 #include "ext_math.hpp"
 
 #include "../../src/thin_interp.hpp"
@@ -729,6 +734,24 @@ void on_crash(int sig) {
     _exit(99);
 }
 void on_late(int) { siglongjmp(g_late, 1); }      // a change may have taken a budget check out of a loop: the loader puts them back, this test does not
+void guard(uint64_t k, const std::string& file) {
+    std::snprintf(g_now, sizeof g_now, "%.300s change %llu", file.c_str(), (unsigned long long)k);
+    static bool set = false;
+    if (set) return;
+    set = true;
+    static char stack[1 << 16];      // a stack of its own: the code's may be what is broken
+    stack_t st{};
+    st.ss_sp = stack; st.ss_size = sizeof stack;
+    sigaltstack(&st, nullptr);
+    struct sigaction sa{};
+    sa.sa_handler = on_crash; sa.sa_flags = SA_ONSTACK;
+    for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(s, &sa, nullptr);
+    std::signal(SIGALRM, on_late);
+}
+void clock_on(bool on) {
+    const itimerval t{{0, 0}, {on ? 1 : 0, 0}};
+    setitimer(ITIMER_REAL, &t, nullptr);
+}
 // main on the real interpreter. Returns false when it did not end within a second.
 bool interpret(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, uint64_t k, const std::string& file) {
     InterpDispatch d(fns.size(), nullptr);
@@ -737,13 +760,7 @@ bool interpret(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, 
     const ThinFunction* const entry = at == fns.end() ? nullptr : &*at;
     if (!entry || entry->frame.returns_struct_by_ptr) return true;
     for (const auto& p : entry->frame.params) if (p.ty) return true;
-    std::snprintf(g_now, sizeof g_now, "%.300s change %llu", file.c_str(), (unsigned long long)k);
-    static bool set = false;
-    if (!set) {
-        set = true;
-        for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) std::signal(s, on_crash);
-        std::signal(SIGALRM, on_late);
-    }
+    guard(k, file);
     static std::vector<uint8_t> globals;
     globals = bo.globals_image;
     static CodeGenCtx ctx;
@@ -754,15 +771,67 @@ bool interpret(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, 
     ectx->budget_remaining = 20000;
     ectx->max_call_depth = 64;
     if (sigsetjmp(g_late, 1)) return false;
-    const itimerval on{{0, 0}, {1, 0}}, off{{0, 0}, {0, 0}};
-    setitimer(ITIMER_REAL, &on, nullptr);
+    clock_on(true);
     bool trapped = false;
     interpret_thin_i64_safe(*entry, d, ctx, ectx.get(), nullptr, 0, &trapped);
-    setitimer(ITIMER_REAL, &off, nullptr);
+    clock_on(false);
     return true;
+}
+extern "C" void on_trap(context_t* ctx, int reason, const char* detail) {
+    ctx->last_trap = static_cast<TrapReason>(reason);
+    ctx->last_error = detail ? detail : "";
+    if (ctx->has_checkpoint) EMBER_LONGJMP(ctx->checkpoint, 1);
+    std::abort();
+}
+enum class Loaded { Refused, Ran, Trapped, Late };
+// The whole way of a module: written, loaded, main called natively.
+Loaded load_and_run(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, uint64_t k, const std::string& file, std::string& err) {
+    EmModule mod;
+    mod.globals = bo.globals_image;
+    for (const auto& f : fns) {
+        EmFunctionRecord rec;
+        rec.name = f.name;
+        rec.slot_index = uint32_t(f.slot);
+        if (f.ret_type) rec.signature.ret = *f.ret_type; else rec.signature.ret.prim = Prim::Void;
+        for (const auto& p : f.frame.params) if (p.ty) rec.signature.params.push_back(*p.ty);
+        if (!serialize_thin_function(f, rec.ir_blob, &err)) return Loaded::Refused;
+        mod.functions.push_back(std::move(rec));
+        if (f.name != "main") continue;
+        if (f.frame.returns_struct_by_ptr || !mod.functions.back().signature.params.empty()) { err = "main takes or returns more than a number"; return Loaded::Refused; }
+        mod.name_table.push_back({f.name, uint32_t(f.slot)});
+    }
+    std::vector<uint8_t> bytes;
+    if (!write_em_bytes_v5(mod, bytes, &err)) return Loaded::Refused;
+    EmLoadPolicy policy;
+    policy.allow_unsigned_ir = true;
+    policy.context_reg_guards = true;
+    policy.trap_stub = reinterpret_cast<void*>(&on_trap);
+    static std::unique_ptr<LoadedModule> lm;      // static, as the rest: a jump out of the code must not skip a destructor
+    lm = std::make_unique<LoadedModule>();
+    if (!load_em_bytes(bytes.data(), bytes.size(), *lm, &err, nullptr, nullptr, nullptr, &policy)) return Loaded::Refused;
+    static void* entry;
+    entry = lm->entry_by_name("main");
+    if (!entry) { err = "no main"; return Loaded::Refused; }
+    guard(k, file);
+    static std::unique_ptr<context_t> ectx;
+    ectx = std::make_unique<context_t>();
+    ectx->budget_remaining = 20000;
+    ectx->max_call_depth = 64;
+    static Loaded result;
+    result = Loaded::Ran;
+    if (sigsetjmp(g_late, 1)) return Loaded::Late;
+    clock_on(true);
+    ectx->has_checkpoint = true;
+    if (EMBER_SETJMP(ectx->checkpoint)) result = Loaded::Trapped;
+    else ember_call_void(entry, ectx.get());
+    ectx->has_checkpoint = false;
+    clock_on(false);
+    return result;
 }
 #else
 bool interpret(const std::vector<ThinFunction>&, const WasmBuildOutput&, uint64_t, const std::string&) { return true; }
+enum class Loaded { Refused, Ran, Trapped, Late };
+Loaded load_and_run(const std::vector<ThinFunction>&, const WasmBuildOutput&, uint64_t, const std::string&, std::string&) { return Loaded::Refused; }
 #endif
 
 } // namespace
@@ -772,7 +841,8 @@ int main(int argc, char** argv) {
     uint64_t first = 1, count = 2000;
     double minutes = 0;
     int fault = 0;
-    bool skip = false, interp = false;
+    bool skip = false, interp = false, load = false;
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);      // what was found stays readable when the run is ended from outside
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto num = [&] { return i + 1 < argc ? std::atof(argv[++i]) : 0; };
@@ -781,6 +851,7 @@ int main(int argc, char** argv) {
         else if (a == "--minutes") minutes = num();
         else if (a == "--skip") skip = true;
         else if (a == "--interp") interp = true;
+        else if (a == "--load") load = true;
         else if (a == "--fault") fault = int(num());
         else if (a == "--one") { first = uint64_t(num()); count = 1; }
         else if (std::filesystem::is_directory(a)) {
@@ -816,11 +887,12 @@ int main(int argc, char** argv) {
         if (!clean(out, facts, m.built->globals_image, 1, why)) { std::printf("em_memory_fuzz: %s, unchanged: %s\n", f.c_str(), why.c_str()); return 2; }
         mods.push_back(std::move(m));
     }
-    if (mods.empty()) { std::printf("usage: em_memory_fuzz FILE|DIR... [--skip] [--interp] [--first N] [--count N | --minutes M] [--fault N] [--one N]\n"); return 2; }
+    if (mods.empty()) { std::printf("usage: em_memory_fuzz FILE|DIR... [--skip] [--interp] [--load] [--first N] [--count N | --minutes M] [--fault N] [--one N]\n"); return 2; }
     std::printf("em_memory_fuzz: %zu of %zu programs\n", mods.size(), files.size());
 
     const auto t0 = std::chrono::steady_clock::now();
-    uint64_t accepted = 0, refused = 0, found = 0, late = 0, k = first;
+    uint64_t accepted = 0, refused = 0, found = 0, late = 0, k = first, native[4] = {};
+    std::map<std::string, uint64_t> why_not;      // what the loader said to modules this test lets through
     for (;; ++k) {
         if (minutes > 0 ? std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > minutes * 60 : k >= first + count) break;
         Rng r(k * 7919 + 13);
@@ -836,7 +908,16 @@ int main(int argc, char** argv) {
             for (const auto& f : out) if (what.find(f.name + " b") != std::string::npos) std::printf("%s\n", dump(f).c_str());
             std::fflush(stdout);
         }
-        if (clean(out, facts, m.built->globals_image, k, why)) { if (interp && !interpret(out, *m.built, k, m.file)) ++late; continue; }
+        if (clean(out, facts, m.built->globals_image, k, why)) {
+            if (interp && !interpret(out, *m.built, k, m.file)) ++late;
+            if (load) {
+                const Loaded l = load_and_run(out, *m.built, k, m.file, err);
+                ++native[int(l)];
+                if (l == Loaded::Refused) ++why_not[err.substr(0, err.find_first_of("(\"", 20))];
+                if (count == 1) std::printf("loaded: %s\n", l == Loaded::Refused ? err.c_str() : l == Loaded::Ran ? "ran to its end" : l == Loaded::Trapped ? "trapped" : "stopped after a second");
+            }
+            continue;
+        }
         ++found;
         std::printf("VIOLATION %s change %llu (%s)\n   %s\n", m.file.c_str(), (unsigned long long)k, what.c_str(), why.c_str());
         std::fflush(stdout);
@@ -844,5 +925,8 @@ int main(int argc, char** argv) {
     }
     std::printf("em_memory_fuzz: %llu changed modules, %llu accepted, %llu refused, %llu stopped after a second, %llu violations\n", (unsigned long long)(accepted + refused),
                 (unsigned long long)accepted, (unsigned long long)refused, (unsigned long long)late, (unsigned long long)found);
+    if (load) std::printf("em_memory_fuzz: loaded and run natively: %llu to the end, %llu trapped, %llu stopped after a second; %llu refused by the loader\n",
+                          (unsigned long long)native[1], (unsigned long long)native[2], (unsigned long long)native[3], (unsigned long long)native[0]);
+    for (const auto& w : why_not) std::printf("   %llu x %s\n", (unsigned long long)w.second, w.first.c_str());
     return found ? 1 : accepted ? 0 : 2;
 }
