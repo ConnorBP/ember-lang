@@ -611,12 +611,17 @@ struct Decoder {
                     break;
                 case ThinOp::StoreFrame:
                     if (in.src2 != 0) break;
-                    if (!ty || (m.field_off != 0 && !is_pair_bc(ty) && !is_float_bc(ty)) || (is_f32_bc(ty) && ty->is_float())) { shared(m.frame_off, ty && m.width > 0 && m.width <= 8 ? 8 : 16); break; }
+                    if (!ty || (m.field_off != 0 && !is_pair_bc(ty) && !is_float_bc(ty)) || (is_f32_bc(ty) && ty->is_float())) {
+                        shared(m.frame_off, !ty ? 16 : is_f32_bc(ty) ? 4 : width_ok(m.width) ? m.width : 16);
+                        break;
+                    }
                     whole(m.frame_off);
                     stored_as(m.frame_off, is_float_bc(ty) ? uint8_t(NORM_NONE + 1) : uint8_t(classify_norm(ty) + 1));
                     if (is_pair_bc(ty)) { whole(m.frame_off + 8); stored_as(m.frame_off + 8, NORM_NONE + 1); }
                     break;
-                case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: shared(int64_t(m.frame_off) + m.field_off, 16); break;
+                case ThinOp::StructLitInit: case ThinOp::ArrayLitInit:
+                    shared(int64_t(m.frame_off) + m.field_off, !ty || is_pair_bc(ty) ? 16 : ty->array_len == 0 && ty->struct_name.empty() ? int_bits_bc(ty) / 8 : 8);
+                    break;
                 case ThinOp::CopyBytes: shared(m.frame_off, m.len); shared(m.field_off, m.len); break;
                 case ThinOp::MakeSlice:
                     if (m.base_kind != AbsFixup::GlobalsBase) addressed(m.frame_off);
@@ -769,13 +774,13 @@ struct Decoder {
         return ok;
     }
 
-    // Two registers may have the same home (the lowering gives those of two statements one place). That is no matter as long as each is read only
-    // while it was the last to be written there, in the same block; if not, the home is a place.
+    // Several registers may have the same home (the lowering gives those of two statements one place). That is no matter as long as each is read
+    // only while it was the last one to be written there, on every path; if not, the home is a place.
     void shared_homes() {
-        constexpr VReg kSeveral = ~VReg(0);
-        std::vector<VReg> of(size_t(fs) + 1, 0);       // by -offset: whose home this byte is
-        std::vector<int32_t> home(nv, 0);
-        bool any = false;
+        constexpr uint32_t kOpen = 0xFFFFFFFFu, kMixed = 0xFFFFFFFEu;   // as the owner of a home: no path known yet; more than one
+        const size_t nb = thf.blocks.size();
+        std::vector<VReg> of(size_t(fs) + 1, 0);       // by -offset: the first register whose home this byte is
+        std::vector<int32_t> home(nv, 0), several;     // homes of more than one register
         std::sort(read_as_other.begin(), read_as_other.end());
         read_as_other.erase(std::unique(read_as_other.begin(), read_as_other.end()), read_as_other.end());
         for (const ThinBlock& b : thf.blocks)
@@ -784,27 +789,51 @@ struct Decoder {
                     if (h == 0 || v >= nv || is_place(h, 8)) return;
                     if (std::binary_search(read_as_other.begin(), read_as_other.end(), v)) { whole(h); return; }
                     home[v] = h;
-                    for (int32_t o = h; o < h + 8; ++o) { VReg& w = of[size_t(-o)]; if (w != 0 && w != v) { w = kSeveral; any = true; } else w = v; }
+                    for (int32_t o = h; o < h + 8; ++o) {
+                        VReg& w = of[size_t(-o)];
+                        if (w == 0) w = v;
+                        else if (w != v) { if (home[w] != h) { whole(h); whole(home[w]); return; } several.push_back(h); }   // (homes that overlap without being the same)
+                    }
                 });
-        if (!any) return;
-        struct Last { uint32_t block = 0; VReg v = 0; };
-        std::vector<Last> last(size_t(fs) + 1);
+        std::sort(several.begin(), several.end());
+        several.erase(std::unique(several.begin(), several.end()), several.end());
+        if (several.empty()) return;
+        const size_t ns = several.size();
+        if (ns * nb > (size_t(1) << 20)) { for (int32_t h : several) whole(h); return; }
+        auto index = [&](int32_t h) { auto it = std::lower_bound(several.begin(), several.end(), h); return it != several.end() && *it == h ? size_t(it - several.begin()) : ns; };
+        std::vector<uint32_t> at_start(ns * nb, kOpen), last(ns * nb, 0);   // the owner when a block starts; the last one written in it (0 = none)
+        auto meet = [&](size_t b, size_t n, uint32_t v) { uint32_t& w = at_start[b * ns + n]; const uint32_t was = w; w = w == kOpen || w == v ? v : kMixed; return w != was; };
+        for (size_t n = 0; n < ns; ++n) meet(0, n, 0);
+        for (size_t b = 0; b < nb; ++b) {
+            for (const ThinInstr& in : thf.blocks[b].instrs)
+                thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t h, const Type*) { if (h != 0) { const size_t n = index(h); if (n < ns) last[b * ns + n] = v; } });
+            catch_blocks(b, [&](uint32_t c) { for (size_t n = 0; n < ns; ++n) at_start[c * ns + n] = kMixed; });
+        }
+        bool changed = true;
+        for (int round = 0; changed; ++round) {
+            if (round > 60) { for (int32_t h : several) whole(h); return; }
+            changed = false;
+            for (size_t b = 0; b < nb; ++b)
+                successors(b, [&](uint32_t t) {
+                    if (t >= nb) return;
+                    for (size_t n = 0; n < ns; ++n) {
+                        const uint32_t v = last[b * ns + n] != 0 ? last[b * ns + n] : at_start[b * ns + n];
+                        if (v != kOpen && meet(t, n, v)) changed = true;
+                    }
+                });
+        }
         auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
-        for (size_t b = 0; b < thf.blocks.size(); ++b) {
+        for (size_t b = 0; b < nb; ++b) {
+            uint32_t* const now = &at_start[b * ns];   // (from here on: the owner at this point of the block)
             auto read = [&](VReg v, bool pair, uint8_t) {
                 for (VReg r = v; r <= v + (pair ? 1 : 0); ++r) {
-                    const int32_t h = home[r];
-                    if (h == 0 || is_place(h, 8)) continue;
-                    bool several = false, mine = true;
-                    for (int32_t o = h; o < h + 8; ++o) { several |= of[size_t(-o)] == kSeveral; const Last& l = last[size_t(-o)]; mine &= l.block == b + 1 && l.v == r; }
-                    if (several && !mine) whole(h);
+                    const size_t n = home[r] != 0 ? index(home[r]) : ns;
+                    if (n < ns && now[n] != r && now[n] != kOpen) whole(home[r]);
                 }
             };
             for (const ThinInstr& in : thf.blocks[b].instrs) {
                 thin_uses(in, type_of, read);
-                thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t h, const Type*) {
-                    if (h != 0 && h >= -fs && h + 8 <= 0) for (int32_t o = h; o < h + 8; ++o) last[size_t(-o)] = Last{uint32_t(b + 1), v};
-                });
+                thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t h, const Type*) { if (h != 0) { const size_t n = index(h); if (n < ns) now[n] = v; } });
             }
             term_uses(thf.blocks[b], read);
         }
