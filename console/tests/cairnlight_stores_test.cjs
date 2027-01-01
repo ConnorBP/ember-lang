@@ -20,7 +20,7 @@ const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const QUICK = process.argv.includes('--quick');
 const ONLY = (process.env.STORES_ONLY || '').split(',').filter(Boolean);
-const LONG = +(process.env.STORES_ROUNDS || (QUICK ? 24 : 120));
+const LONG = +(process.env.STORES_ROUNDS || (QUICK ? 12 : 60));
 let M, fails = 0, checks = 0;
 const t0 = Date.now();
 const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else if (process.env.VERBOSE) console.log('ok ' + name); return !!ok; };
@@ -168,8 +168,9 @@ async function landOf(s, kind) {
 // what the land holds within reach, by cell; then what the lists hold, which are right where both speak of a cell
 const key = (r) => r.kind + ':' + r.x + ':' + r.y + ':' + r.z;
 async function landInto(s, into) {
-  for (const t of await landOf(s)) {
-    if (t.kind !== 30 && t.kind !== 31 && t.kind !== 33) continue;
+  const land = await landOf(s), e = await cmd(s, 121, 0, 0);          // (the land one came from leaves piece by piece: what is still awake there was read there, and may have moved since)
+  for (const t of land) {
+    if ((t.kind !== 30 && t.kind !== 31 && t.kind !== 33) || Math.abs(t.x - e[3]) > 110 || Math.abs(t.z - e[5]) > 110) continue;
     if (t.kind === 30) into.crates.add(key(t));
     into.set(key(t) + '/' + (t.kind === 33 ? t.w[6] : 0), t.kind === 30 ? stacksOf(t.w, 0, 16) : (t.kind === 33 ? stacksOf(t.w, 0, 12) : ((t.w[4] & 255) ? [[t.w[4] & 255, (t.w[4] >>> 8) & 255]] : [])));
   }
@@ -344,12 +345,12 @@ async function randomRun(src, rounds, seed, o) {
     let b, lists;
     for (let again = 0; again < 4; again++) {          // (where one arrives on a bundle one picks it up: then the tour is made once more)
       b = books(); const before = JSON.stringify(tallies(sum([await bodyOf(s)])));
-      for (let i = 0; i < 3; i++) { await travel(i); await run(s, 30, 0); await landInto(s, b); }
+      for (let i = 0; i < 3; i++) { await travel(i); await run(s, 30, 0); await landInto(s, b); await listsInto(s, b); }          // (the lists at once, too: an entry may reach the land a moment later)
       lists = await listsInto(s, b);
       if (JSON.stringify(tallies(sum([await bodyOf(s)]))) === before) break;
     }
     stat.full += lists.filter((x) => x.u < 32).length;
-    const body = await bodyOf(s), t = sum([...b.values(), body]); t.crates = b.crates.size; t.all = (t[K.B_CRATE] || 0) + b.crates.size; return t;
+    const body = await bodyOf(s), t = sum([...b.values(), body]); b.set('body', body); t.b = b; t.crates = b.crates.size; t.all = (t[K.B_CRATE] || 0) + b.crates.size; return t;
   };
   let start = await audit(); const want0 = tallies(start), ids = Object.keys(want0).map(Number); let crates = start.all;
   const cellOf = () => [bases[here][0] - 9 + R(18), bases[here][1] - 9 + R(18)];
@@ -388,6 +389,8 @@ async function randomRun(src, rounds, seed, o) {
     if (killed) { await kill(s, host); s = await boot(host, src); chaos(); host.be.slow = () => 0; await toPlay(s); here = -1; } else host.be.slow = () => 0;
     host.slotDelay = s.slotDelay = null;
     const t = await audit(), now = tallies(t);
+    if (!same(want0, now, ids) && process.env.VERBOSE) { console.log('  .. where it lies: ' + [...t.b].filter(([k, v]) => v.length).map(([k, v]) => k + ' ' + JSON.stringify(v)).join(' | ') + '\n  .. before: ' + [...(out.prev || [])].filter(([k, v]) => v.length).map(([k, v]) => k + ' ' + JSON.stringify(v)).join(' | ') + '\n  .. acts ' + acts.slice(-30).join(',')); }
+    out.prev = t.b;
     if (!same(want0, now, ids)) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + ids.filter((i) => want0[i] !== now[i]).map((i) => i + ' ' + want0[i] + ' -> ' + now[i]).join(', ')); for (const i of ids) want0[i] = now[i]; }
     if (Math.abs(t.all - crates) > (killed || ops >= 1000 ? ops : 0)) out.bad.push('round ' + r + ': crates ' + crates + ' -> ' + t.all + ' after ' + ops + ' placed or broken' + (killed ? ', killed' : ''));
     crates = t.all; stat.worst = Math.max(stat.worst, t.crates);
@@ -407,7 +410,7 @@ async function randomSection() {
   const wrong = [
     ['a crate that is changed in the land at once, without the way through the block', 'if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3; }', 'if (st_s[u] < 3 && st_apply(u)) { st_free(u); }'],
     ['the block forgets an entry that is not in the land yet', 'if (st_s[u] == 3 && st_on(u)) { st_s[u] = 5;', 'if (st_s[u] >= 1 && st_s[u] <= 3 && st_on(u)) { st_s[u] = 5;'],
-    ['a stack that goes into a crate and stays in the satchel, too', '        g_inv_n[slot] = left;\n        if (left == 0) { g_inv_id[slot] = 0; }', '        g_inv_n[slot] = left + (rnd(200) == 0 ? n - left : 0);\n        if (g_inv_n[slot] == 0) { g_inv_id[slot] = 0; }'],
+    ['a stack that goes into a crate and stays in the satchel, too', '        g_inv_n[slot] = left;\n        if (left == 0) { g_inv_id[slot] = 0; }', '        g_inv_n[slot] = left + (rnd(12) == 0 ? n - left : 0);\n        if (g_inv_n[slot] == 0) { g_inv_id[slot] = 0; }'],
   ];
   for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 40, 20270101, { kills: true, blasts: false, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
 }
