@@ -182,7 +182,7 @@ const VO_WIND: i64[8] = [2, 2, 1, 5, 3, 3, 1, 2];                         // the
 const VO_AIR: i64[8] = [420, 800, 300, 250, 620, 1100, 340, 120];         // and what it blows through: leaves, sand, rock
 fn vo_gust(k: i64) {
  let roof = g_under != 0; let w = VO_WIND[k] + max((g_py >> 8) - 24, 0) / 6 + (g_gale != 0 ? 3 : 0) - (roof ? 3 : 0);
- vo_wt = vo_t + 110 + vo_h(1, 60 + 900 / max(w + 2, 1));
+ vo_wt = vo_t + 110 + vo_h(1, 60 + 1700 / max(w + 2, 1));
  let f = VO_AIR[k] * (12 + vo_h(2, 9)) / (roof ? 32 : 16);
  if (w > 0 && !vo_dep) { vo_say(12, min(2 + w / 3, 5), f, f * (12 + vo_h(4, 10)) / 16, 3200 + vo_h(6, 3600)); }
 }
@@ -204,8 +204,8 @@ fn vo_tick() {
   vo_rf = vo_rf * VO_ROWS[r + 8] / 16;
   return;
  }
- if (vo_t % 75 != 20) { return; }          // four times in five seconds: whose turn is it
- let q = vo_t / 75 % 4;
+ if (vo_t % 100 != 20) { return; }          // whose turn is it
+ let q = vo_t / 100 % 4;
  if (q == 0) { if (vo_wa > 90) { vo_start(10); } }
  else if (q == 2 && fw_on != 0 && fw_ws == 2 && !vo_dep && abs(fw_vx - px) + abs(fw_vz - pz) < 60) { vo_start(9); }
  else if (q != 1) { vo_start(vo_dep ? 8 : k); }

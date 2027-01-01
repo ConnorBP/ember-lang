@@ -2140,3 +2140,17 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
+
+## Cairnlight: what one hears, and who lives there (2027-01-01, `feat/ll-voices`)
+What the player gets, the tunes, the rule of the sounds, the creatures and the costs: `docs/planning/plan_LONG_LAND.md`, 5.9; the code: `console/carts/cairnlight/long_voices.ember` and `long_wild.ember`, their heads first.
+- [x] Each of the eight lands has its own tune, all of the same seven notes; over a border the next one comes in at a bar line with the lanes sunk, and by night and under the ground the same tune sleeps. Nothing starts over.
+- [x] Wind by land and height, water that laps near by, seldom a sound of the land, caves that drip, a village that is awake. Whatever meets, these sounds together never pass 9 of the 15 a single note may have.
+- [x] The console has soft tones (`voice(8 + wave, vol)`): they swell and go, up to ten seconds, four at once in places of their own, native and on the web. Any cart can use them.
+- [x] Six small creatures for the six lands that had none: FLICK, PIPER, SLEEK, DIGGER, SIMMER, GLEED. Harmless, in no save; kinds 10 to 15, hints 56 to 61.
+- [x] `node tools/cairnlight_voices.cjs --render BIN --out DIR` makes files for an ear (each land by day and night, a walk through all eight, a village, a cave) with their loudness over time, and looks for clicks. `console/tests/cairnlight_voices_test.cjs` is in the web gate.
+- [x] A tick pays for a creature only when it is there: most lands cost less than before the package.
+- [ ] **Nobody has heard it but the owner can:** the files lie ready. What he says changes the rows of `VO_ROWS` and the tunes first.
+- [ ] On the handheld: the sound thread of each land beside Ridge Run's, and the tick (the bench folder is ready; not run).
+- [ ] The names FLICK, PIPER, SLEEK, DIGGER, SIMMER, GLEED go through the usual check against other games, books and trade marks with the others (plan, section 9, question 5).
+- [ ] The Meadows' TUFT and the Fens' STILT are still flat pictures; as boxes they would stand beside the new ones better.
+- [ ] Two lands apart in less than six seconds (a fast cart over a narrow corner) leaves the tune of the first: it waits three seconds before it believes a border.
