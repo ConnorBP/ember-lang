@@ -616,6 +616,7 @@ fn draw_title() {
   color(11); cursor(26,65); text("EMBER");
   color(14); cursor(72,65); text("GOLD");
   color(5); cursor(118,65); text("ASH");
+  color(7); cursor(26,73); text("CATCH"); cursor(70,73); text("CATCH"); cursor(114,73); text("DODGE");
   if (frame()%40<26) { color(13); cursor(58,82); text("PRESS START"); }
   color(7); cursor(44,96); text("L/R MOVE  A/B DASH");
   color(12); cursor(62,108); text("BEST "); num(hi);
@@ -627,6 +628,7 @@ fn draw_over() {
   color(0); rect(24,38,112,68); color(9); rectb(24,38,112,68);
   color(12); textscale(2); cursor(49,44); text("FIRE OUT");
   textscale(1);
+  color(5); cursor(28,58); text("EMBERS FEED IT, ASH CHOKES");
   color(7); cursor(44,66); text("SCORE "); num(sc);
   color(5); cursor(44,76); text("BEST  "); num(hi);
   if (nb==1 && frame()%20<12) { color(14); cursor(58,86); text("NEW BEST!"); }
