@@ -230,6 +230,8 @@ function instrument(src, world) {
   if (!GW.test(src)) throw new Error('cannot find g_world');
   // GPU_PATH=1: every tick takes the code path of the shader renderer (gpu.ember: vox_view, the sun, the shades); a module with no graphics chip works the pixels out only when a picture is asked for
   let out = src.replace(GW, 'global g_world: i64 = ' + w + ';').replace(HEAD, 'fn cl_inner() {') + DRIVER + helpers(src) + OWN_CRATES(src);
+  // (a hearth or a kiln that is lit: the game says at once that the entry was changed, use.ember light_fire; the older carts have no such word)
+  if (src.includes('fn f_changed(')) out = out.replace('tracen(f_add(load(51), load(52), load(53), load(54), load(55)));', 'let i45: i64 = f_add(load(51), load(52), load(53), load(54), load(55)); if (i45 >= 0 && (load(51) == FK_HEARTH || load(51) == FK_KILN)) { f_changed(i45); } tracen(i45);');
   if (process.env.GPU_PATH && process.env.GPU_PATH !== '0') {
     if (!out.includes('global gl_force: i64 = 0;')) throw new Error('cannot find gl_force');
     out = out.replace('global gl_force: i64 = 0;', 'global gl_force: i64 = 1;');

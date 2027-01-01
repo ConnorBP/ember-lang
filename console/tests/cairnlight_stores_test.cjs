@@ -33,7 +33,8 @@ const t0 = Date.now();
 const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else if (process.env.VERBOSE) console.log('ok ' + name); return !!ok; };
 const control = (caught, name) => { checks++; if (caught) console.log('ok control ' + name + ': caught'); else { fails++; console.log('FAIL control not caught: ' + name); } };
 const section = (n) => console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
-const want = (n) => ONLY.length === 0 || ONLY.includes(n);
+const SKIP = (process.env.STORES_SKIP || '').split(',').filter(Boolean), asked = new Set();          // (STORES_ONLY=a,b these sections; STORES_SKIP=a,b all but these)
+const want = (n) => { asked.add(n); return (ONLY.length === 0 || ONLY.includes(n)) && !SKIP.includes(n); };
 let LEVEL = 1;          // NORMAL: the world goes on behind an open satchel (0 QUIET: it stops there, and a test that only plays so sees none of what may happen behind a crate; 2 HARSH)
 const turn = () => new Promise((r) => setImmediate(r));
 const CART = process.env.CART ? fs.readFileSync(process.env.CART, 'utf8') : L.cartSource(REPO);          // (CART: another bundle, for a look at a changed game)
@@ -638,7 +639,7 @@ async function randomSection() {
   check(r.stat.worstTick.units < 1000000, 'the dearest tick of all took ' + r.stat.worstTick.units + ' units of 2,000,000 (command ' + r.stat.worstTick.op + ')');
   if (process.env.STORES_SEED) return;
   const wrong = [
-    ['a crate that is changed in the land at once, without the way through the block', 'if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3;', 'if (st_s[u] < 3 && st_apply(u)) { st_free(u); return;'],
+    ['a crate that is changed in the land at once, without the way through the block', 'if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3;', 'if (st_s[u] < 3 && st_apply(u)) { st_free(u);'],
     ['the block forgets an entry that is not in the land yet', 'if (st_s[u] == 6 && st_on(u) && u != g_bag_crate) { st_s[u] = 5;', 'if (st_s[u] >= 1 && st_s[u] != 4 && st_on(u) && u != g_bag_crate) { st_s[u] = 5;'],
     ['a stack that goes into a crate and stays in the satchel, too', '        g_inv_n[slot] = left;\n        if (left == 0) { g_inv_id[slot] = 0; }', '        g_inv_n[slot] = left + (rnd(12) == 0 ? n - left : 0);\n        if (g_inv_n[slot] == 0) { g_inv_id[slot] = 0; }'],
   ];
@@ -820,6 +821,7 @@ async function main() {
   if (want('old')) await oldSection();
   if (want('programs')) await programsSection();
   if (want('random')) await randomSection();
+  for (const n of [...ONLY, ...SKIP]) check(asked.has(n), 'there is a section ' + n);          // (a name nobody knows would leave something out unseen)
   if (fails) { console.log('cairnlight_stores_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_stores_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
 }

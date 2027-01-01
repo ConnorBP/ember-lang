@@ -70,10 +70,11 @@ async function deadSection() {
   const x = await start(CART); let s = x.s; await HOME(s); for (let i = 0; i < 3; i++) await cmd(s, 4, 10 + i, K.B_SLATE, 4); await cmd(s, 17); await run(s, 20, 0);
   await cmd(s, 27, 1); await run(s, 30, 0); const d = await st(s); await leaving(s); s = x.s = await reboot(x.host); await playWorld(s); let a = await tk(s, 0), q = await st(s);
   check(d.mode === M_DEAD && q.mode === M_PLAY && a.inv + a.bundled === 12, 'dead, and the window closes: back again one has all twelve things, in the satchel or on the ground (' + JSON.stringify([d.mode, q.mode, a.inv, a.bundled]) + ')');
-  await cmd(s, 27, 1); await run(s, 100, 0); await press(s, BTN.A, 3); await untilMode(s, M_PLAY, 3000); await run(s, 30, 0); q = await st(s); a = await tk(s, 0);
-  check(q.day === 1 && q.bundle >= 0 && a.inv === 0, 'after the death one wakes on the second day, and the things lie where one fell (' + short(q, ['day', 'bundle', 'deaths']) + ')');
+  // (the save was written while one lay there, so one falls once more when the world goes on, and wakes on the second day; then one falls fourteen blocks from where one wakes)
+  await untilMode(s, M_PLAY, 3000); await run(s, 30, 0); const first = (await st(s)).day, e = await cmd(s, 121, 0, 0); await cmd(s, 120, e[3] + 14, (e[4] >> 8) + 2, e[5], 0, 0); await cmd(s, 27, 1); await run(s, 100, 0); await press(s, BTN.A, 3); await untilMode(s, M_PLAY, 3000); await run(s, 30, 0); q = await st(s); a = await tk(s, 0);
+  check(first === 1 && q.day === 2 && q.bundle >= 0 && a.inv === 0, 'after each death one wakes on the next day, and the things lie where one fell (' + first + ' ' + short(q, ['day', 'bundle', 'deaths']) + ')');
   await leaveToTitle(s); await openList(s); await newWorld(s, { name: 'ONE', seed: '42' }); const one = await st(s); await back(s, 0); const home = await st(s);
-  check(one.bundle < 0 && one.deaths === 0 && one.day === 0 && home.bundle >= 0 && home.deaths >= 1 && home.day === 1, 'they lie in that world alone (' + short(one, ['bundle', 'deaths', 'day']) + ' / ' + short(home, ['bundle', 'deaths', 'day']) + ')'); end(x);
+  check(one.bundle < 0 && one.deaths === 0 && one.day === 0 && home.bundle >= 0 && home.deaths >= 1 && home.day === 2, 'they lie in that world alone (' + short(one, ['bundle', 'deaths', 'day']) + ' / ' + short(home, ['bundle', 'deaths', 'day']) + ')'); end(x);
 }
 
 // ---- the gentle night ----

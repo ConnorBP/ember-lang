@@ -832,11 +832,16 @@ wave2_cairnlight_awake() {
 }
 
 wave2_cairnlight_stores() {
-  local sub_rc=0 t_cl=$SECONDS
-  # crates, lights, crops and bundles as things of the land: the numbers of the satchel, a full piece of land, what burns and grows while one is away, old worlds and older programs, and random play with
-  # kills where a region is stored and the game's block is not yet: every item is counted
-  node "$ROOT/console/tests/cairnlight_stores_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_stores.log" 2>&1 || { show_log 40 "$LOGDIR/cairnlight_stores.log"; echo "::error::cairnlight_stores_test failed"; sub_rc=1; }
-  grep -q '^cairnlight_stores_test: PASS' "$LOGDIR/cairnlight_stores.log" || { show_log 20 "$LOGDIR/cairnlight_stores.log"; echo "::error::cairnlight_stores_test printed no PASS line"; sub_rc=1; }
+  local sub_rc=0 t_cl=$SECONDS n pids=() fails="open,failing,arrive,border,damaged"
+  # crates, lights, crops and bundles as things of the land: the numbers of the satchel, a full piece of land, what burns and grows while one is away, old worlds and older programs (1); crates that stay open,
+  # falls, writes that fail and a battery that dies at every moment at which something has reached the store (2); random play with both, every item counted (3). Three processes side by side
+  STORES_SKIP="$fails,random" node "$ROOT/console/tests/cairnlight_stores_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_stores_1.log" 2>&1 & pids+=($!)
+  STORES_ONLY="$fails" node "$ROOT/console/tests/cairnlight_stores_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_stores_2.log" 2>&1 & pids+=($!)
+  STORES_ONLY=random node "$ROOT/console/tests/cairnlight_stores_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_stores_3.log" 2>&1 & pids+=($!)
+  for n in 1 2 3; do
+    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_stores_$n.log"; echo "::error::cairnlight_stores_test ($n of 3) failed"; sub_rc=1; }
+    grep -q '^cairnlight_stores_test: PASS' "$LOGDIR/cairnlight_stores_$n.log" || { show_log 20 "$LOGDIR/cairnlight_stores_$n.log"; echo "::error::cairnlight_stores_test ($n of 3) printed no PASS line"; sub_rc=1; }
+  done
   echo "== cairnlight_stores_test: $((SECONDS - t_cl)) s (time is information only)"
   return "$sub_rc"
 }
