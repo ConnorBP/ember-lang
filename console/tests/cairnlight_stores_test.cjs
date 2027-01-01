@@ -550,10 +550,16 @@ async function randomRun(src, rounds, seed, o) {
       if (process.env.DBG) console.log('  .. audit ' + round + ' to ' + to + ' save ' + okk + ' ' + JSON.stringify(open.map((x) => [x.u, x.step, x.x, x.y, x.z, x.st.length])) + ' ' + JSON.stringify(await cmd(s, 608)) + ' at ' + JSON.stringify((await cmd(s, 121, 0, 0)).slice(3, 6)));
     }
     let b, lists;
-    for (let again = 0; again < 4; again++) {          // (where one arrives on a bundle one picks it up: then the tour is made once more)
+    for (let again = 0; again < 6; again++) {          // (where one arrives on a bundle one picks it up: then the tour is made once more)
       b = books(); const before = JSON.stringify(tallies(sum([await bodyOf(s)])));
-      for (let i = 0; i < 3; i++) { await travel(i); await run(s, 30, 0); await landInto(s, b); await listsInto(s, b); }          // (the lists at once, too: an entry may reach the land a moment later)
+      let stood = true;          // (who counts has to stand where he counts: through a hole in the floor he falls, wakes at home, and has read nothing of this place)
+      for (let i = 0; i < 3; i++) {
+        await travel(i); const [x, z] = bases[i]; if ((await cmd(s, 14, x, FLOOR, z, 0))[0] === 0) { await cmd(s, 16, x, FLOOR, z, K.B_BOARDS); await travel(i); }
+        await run(s, 30, 0); await landInto(s, b); await listsInto(s, b);          // (the lists at once, too: an entry may reach the land a moment later)
+        const at = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(at[3] - x) < 12 && Math.abs(at[5] - z) < 12;
+      }
       lists = await listsInto(s, b);
+      if (!stood) { if (again === 5) throw new Error('nobody could stand at the places to count'); continue; }
       if (JSON.stringify(tallies(sum([await bodyOf(s)]))) === before) break;
     }
     stat.full += lists.filter((x) => x.u < 32).length;
