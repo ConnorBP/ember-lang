@@ -9,7 +9,7 @@ import { mod } from './compiled_test.mjs';
 import { randomGame } from './gen_games.mjs';
 import { KINDS } from './stack_kinds.mjs';
 
-const option = ({ source, seed, limits, compiled }) => ({ source, seed, limits, compiled });       // of a game, what start() takes
+const option = ({ source, seed, params, limits, compiled }) => ({ source, seed, params, limits, compiled });       // of a game, what start() takes
 const idle = (n) => Array.from({ length: n }, () => ({}));
 
 /** The engine and the compiler with the faults in them, made to compile with one fault on: { engine, made(source, fault), fault(name) for the engine that plays }. */
@@ -111,7 +111,7 @@ async function ready(seed, how, count, making = make) {
   const g = randomGame(seed, how), m = await making(g.source);
   if (m.wasm === null) { count[m.diagnostics.some((d) => d.kind === 'compiled') ? 'refused' : 'wrong']++; return null; }
   const low = m.diagnostics.map((d) => LOW.exec(d.text)).find((x) => x);
-  return { name: 'seed ' + seed, source: g.source, records: g.records, seed: seed * 7 + 1, wasm: m.wasm, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
+  return { name: 'seed ' + seed, source: g.source, records: g.records, params: g.params, seed: seed * 7 + 1, wasm: m.wasm, compiled: mod(m.wasm), limits: low ? { depth: Number(low[1]) } : {} };
 }
 /** The first `n` random games that compile, as playBoth and proofOfCompiled take them: for places without a compiler (a Worker, a page). */
 export async function someGames(n) {

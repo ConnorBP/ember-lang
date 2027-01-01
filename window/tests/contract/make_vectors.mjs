@@ -96,7 +96,7 @@ function paramsTwin(records, seed, params) {
   let results = [];
   for (const r of records) {
     step++; prev = r;
-    if (list.length) last = i64(last * 3n + list[(step + r.y) % list.length]);
+    if (list.length) last = i64(last * 3n + list[Math.abs(step + r.y) % list.length]);
     results = [Number(sum % 1000003n), Number(last % 1000003n), list.length];
     if (r.keys.includes(41)) { fin = list.length; break; }
   }

@@ -13,7 +13,7 @@ import faults from '../ew_faults.wasm';
 import memgame from './memgame.wasm';
 import memory from './memory.json';
 
-const games = data.map((g) => ({ ...g, compiled: modules[g.name], records: stepsOfLog(fromHex(g.log)) })), game = (name) => games.find((g) => g.name === name);
+const games = data.map((g) => ({ ...g, compiled: modules[g.of ?? g.name], params: g.params.map(BigInt), records: stepsOfLog(fromHex(g.log)) })), game = (name) => games.find((g) => g.name === name);
 let engine = null;
 const answers = {
   '/ready': async () => 'yes',
@@ -22,7 +22,7 @@ const answers = {
   '/replay': async (url) => {
     engine ??= await createEngine({ module: wasm });
     const g = game(url.searchParams.get('game')), times = Number(url.searchParams.get('times')); let r;
-    for (let i = 0; i < times; i++) r = engine.replay({ source: g.source, seed: g.seed, limits: g.limits, log: fromHex(g.log), anyEngine: true, compiled: url.searchParams.has('compiled') ? g.compiled : undefined });
+    for (let i = 0; i < times; i++) r = engine.replay({ source: g.source, seed: g.seed, params: g.params, limits: g.limits, log: fromHex(g.log), anyEngine: true, compiled: url.searchParams.has('compiled') ? g.compiled : undefined });
     return { steps: r.steps, units: r.units, stateHash: r.stateHash, ok: r.ok, reason: r.reasonName };
   },
   // a native without memory, in the engine with the switches for faults

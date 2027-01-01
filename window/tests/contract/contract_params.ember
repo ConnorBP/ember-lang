@@ -14,7 +14,7 @@ global even: i64[..];
 
 @on_step fn tick() {
     let n = params();
-    if (n > 0) { last = last * 3 + param((step() + mouse_y()) % n); }
+    if (n > 0) { last = last * 3 + param(abs_i64(step() + mouse_y()) % n); }
     result(0, sum % 1000003);
     result(1, last % 1000003);
     result(2, n);

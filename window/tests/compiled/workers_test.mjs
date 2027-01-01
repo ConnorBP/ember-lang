@@ -10,10 +10,12 @@ import { games } from './games.mjs';
 import { deepGames, someGames } from './games_test.mjs';
 import { memoryFiles, memoryFindings } from './compiled_test.mjs';
 
+/** The games that bring a module of their own (`of`: another one's). */
+const own = (list) => list.filter((g) => g.of === undefined || g.of === g.name);
 /** What a place without a disk needs of the games: games.json (names, sources, input as a log) and a NAME.wasm for each. Name -> bytes. */
 async function gameFiles(list) {
-  const engine = await api.createEngine({ module }), log = (g) => { const r = engine.start({ source: g.source, seed: g.seed, limits: g.limits }); for (const i of g.records) r.step(i); const l = toHex(r.takeLog()); r.destroy(); return l; };
-  return { 'games.json': Buffer.from(JSON.stringify(list.map((g) => ({ name: g.name, source: g.source, seed: g.seed, limits: g.limits, expect: g.expect, log: log(g) })))), ...Object.fromEntries(list.map((g) => [`${g.name}.wasm`, Buffer.from(g.wasm)])) };
+  const engine = await api.createEngine({ module }), log = (g) => { const r = engine.start({ source: g.source, seed: g.seed, params: g.params, limits: g.limits }); for (const i of g.records) r.step(i); const l = toHex(r.takeLog()); r.destroy(); return l; };
+  return { 'games.json': Buffer.from(JSON.stringify(list.map((g) => ({ name: g.name, of: g.of, source: g.source, seed: g.seed, params: (g.params ?? []).map(String), limits: g.limits, expect: g.expect, log: log(g) })))), ...Object.fromEntries(own(list).map((g) => [`${g.name}.wasm`, Buffer.from(g.wasm)])) };
 }
 /** The recursions of stack_kinds.mjs: deep.json and deep0.wasm ... */
 async function deepFiles() { const list = await deepGames(); return { 'deep.json': Buffer.from(JSON.stringify(list.map((g, i) => ({ name: g.name, source: g.source, depth: g.depth, file: `deep${i}` })))), ...Object.fromEntries(list.map((g, i) => [`deep${i}.wasm`, g.wasm])) }; }
@@ -27,7 +29,7 @@ export async function gamesFolder(list) {
 
 /** Starts the Worker with these games beside the engine. */
 export async function startCompiledWorker(list) {
-  const names = list.map((g) => g.name), here = (f) => path.join(WINDOW, 'tests', f), files = await gameFiles(list), mem = await memoryFiles(), deep = await deepFiles(), kinds = Object.keys(deep).filter((f) => f.endsWith('.wasm')).map((f) => f.slice(0, -5));
+  const names = own(list).map((g) => g.name), here = (f) => path.join(WINDOW, 'tests', f), files = await gameFiles(list), mem = await memoryFiles(), deep = await deepFiles(), kinds = Object.keys(deep).filter((f) => f.endsWith('.wasm')).map((f) => f.slice(0, -5));
   return startWorker({ main: 'compiled/worker.mjs', files: {
     'compiled/worker.mjs': here('compiled/worker.mjs'), 'compiled/both.mjs': here('compiled/both.mjs'), 'wasm/proof.mjs': here('wasm/proof.mjs'),
     'compiled/modules.mjs': Buffer.from(names.map((n) => `import ${n} from './${n}.wasm';\n`).join('') + `export const modules = { ${names.join(', ')} };\n` + kinds.map((n) => `import ${n} from './${n}.wasm';\n`).join('') + `export const deep = { ${kinds.join(', ')} };\n`),

@@ -1,10 +1,11 @@
 // node window/tests/wasm/run.mjs [NAME...] - the built module and its loader in Node. EW_DIST names the folder of the built files (default build_window_web/dist).
-// Exit code 0 or 1; the last line says how many passed. Names (build, loader, proof, state, log, stop, depth, hostile, tools, server, docs, console) pick single parts.
+// Exit code 0 or 1; the last line says how many passed. Names (build, loader, params, proof, state, log, stop, depth, hostile, tools, server, docs, console) pick single parts.
 import { suite } from '../host/check.mjs';
 import { api, module, proofData } from './data.mjs';
 import { proof } from './proof.mjs';
 import { buildTests } from './build_test.mjs';
 import { loaderTests } from './loader_test.mjs';
+import { paramsTests } from './params_test.mjs';
 import { stateTests } from './state_test.mjs';
 import { logTests } from './log_test.mjs';
 import { stopTests } from './engine_stop_test.mjs';
@@ -21,7 +22,7 @@ async function proofTests(s) {
   const d = proofData(), v = JSON.parse(JSON.stringify(d.vectors)); v.good[0].log = v.good[0].log.replace(/^(.{32})../, '$1ff');
   s.control((await proof(api, module, { ...d, vectors: v })).problems, 'T1 one byte of the seed in a log changed');
 }
-const parts = { build: buildTests, loader: loaderTests, proof: proofTests, state: stateTests, log: logTests, stop: stopTests, depth: depthTests, hostile: hostileTests, tools: toolsTests, server: serverTests, docs: docsTests, console: consoleTests };
+const parts = { build: buildTests, loader: loaderTests, params: paramsTests, proof: proofTests, state: stateTests, log: logTests, stop: stopTests, depth: depthTests, hostile: hostileTests, tools: toolsTests, server: serverTests, docs: docsTests, console: consoleTests };
 const wanted = process.argv.slice(2);
 for (const w of wanted) if (!parts[w]) { console.error('no part named ' + w); process.exit(2); }
 const s = suite('window/tests/wasm');

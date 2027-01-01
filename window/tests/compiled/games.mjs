@@ -2,10 +2,12 @@
 // throw, which compiled code does not have: `plain` puts a plain line in the place of each, and everything else they are made of stays.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DIST, module, proofData, text } from '../wasm/data.mjs';
+import { DIST, api, module, proofData, text } from '../wasm/data.mjs';
 import { readSample, readSteps, stepsOfLog } from '../wasm/proof.mjs';
 import { sampleGame } from './both.mjs';
+import { LIMITS, numbersOf, playRoom } from '../../sample/rooms.mjs';
 
+const { createEngine, KEYS } = api;
 export const { compileGame, sameBothWays } = await import(path.join(DIST, 'ember_window_compile.mjs'));
 export const compiler = await WebAssembly.compile(fs.readFileSync(path.join(DIST, 'ember_window_compile.wasm')));
 
@@ -41,12 +43,21 @@ export function plain(name, source) {
 
 const wild = (n) => Array.from({ length: n }, (_, i) => ({ keys: i % 7 < 3 ? [26] : i % 5 ? [7, 4] : [], mouseX: (i * 37) % 1000 - 500, mouseY: (i * 13) % 600 - 300, buttons: i % 3 ? 1 : 0, wheel: i % 40 === 0 ? 1 : 0, mouseIn: true, focused: true }));
 
-/** The sample with the run that was played in its page, the two speed games, and the two games with whatever could come out differently. */
+/** Three rooms of sample/rooms.ember, played by its own player: three games with other params and one module. `of` names the game whose module it is. */
+export async function rooms() {
+  const source = text('sample/rooms.ember'), wasm = await made(source, 'rooms'), compiled = await WebAssembly.compile(wasm), engine = await createEngine({ module });
+  return [1, 2, 3].map((room) => {
+    const params = numbersOf(room, { hearts: 5, weapon: room - 1, damage: room, speed: 4 }), seed = room * 7919, r = playRoom(engine, { source }, { seed, params }, KEYS);
+    return { name: 'room' + room, of: 'room1', source, wasm, compiled, seed, params, limits: { steps: LIMITS.steps, workStep: LIMITS.workStep }, records: stepsOfLog(r.log), expect: { steps: r.steps, stateHash: r.stateHash } };
+  });
+}
+
+/** The sample with the run that was played in its page, the two speed games, the two games with whatever could come out differently, and three rooms with one module. */
 export async function games() {
   const d = proofData(), out = [];
   const add = async (game) => { const wasm = await made(game.source, game.name); out.push({ ...game, wasm, compiled: await WebAssembly.compile(wasm) }); };
   await add(sampleGame(readSample(d.sample), d.sampleSource));
   for (const [name, file] of [['game200', 'tests/native/game200.ember'], ['simple200', 'tests/native/simple200.ember']]) await add({ name, source: text(file), seed: 5, records: wild(1500) });
   for (const g of readSteps(d.steps)) await add({ name: g.name, source: plain(g.name, d.stepGames[g.name]), seed: g.seed, records: stepsOfLog(g.log) });
-  return out;
+  return [...out, ...await rooms()];
 }
