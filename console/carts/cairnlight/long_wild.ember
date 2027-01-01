@@ -55,11 +55,11 @@ fn wl_mark(i: i64, r: i64, away: bool) {          // a mark r blocks off: away f
  let a = away ? fi_bearing(c_x(i) - g_px, c_z(i) - g_pz) + rnd(900) - 450 : rnd(4096); c_hx[i] = c_x(i) + (isin(a) * r >> 6); c_hz[i] = c_z(i) + (icos(a) * r >> 6);
 }
 const WL_CALL: i64[4] = [1319, 1480, 1568, 1760];
-global wl_ct: i64 = 0; global wl_cn: i64 = 0; global wl_ci: i64 = 0;          // the PIPERS' next call, how many have called, who was the last
+global wl_ct: i64 = 0; global wl_cn: i64 = 0; global wl_ci: i64 = 0; global wl_al: i64 = -9999;          // the PIPERS' next call, how many have called, who was the last; the last alarm
 fn wl_call(i: i64, d: i64) {
- if (g_time < wl_ct && g_time > wl_ct - 2000) { return; }
  let v = d < 3000 ? 3 : (d < 7000 ? 2 : 1);
- if (creature_hostile_within(24 * 256)) { vo_go(33, 1760, v); wl_ct = g_time + 500; for (let mut j = 0; j < NC; j += 1) { if (c_k[j] == K_PIPER) { wl_st(j, 4); } } return; }
+ if (abs(g_time - wl_al) > 900 && creature_hostile_within(24 * 256)) { vo_go(33, 1760, v); wl_al = g_time; for (let mut j = 0; j < NC; j += 1) { if (c_k[j] == K_PIPER) { wl_st(j, 4); } } return; }
+ if (g_time < wl_ct && g_time > wl_ct - 2000) { return; }
  if (wl_ci == i && wl_cn > 0) { return; }
  vo_go(34, WL_CALL[wl_cn], v); wl_ci = i; wl_cn = (wl_cn + 1) % 4; c_wind[i] = rnd(4096);
  wl_ct = g_time + (wl_cn == 0 ? 700 + rnd(700) : 58);
@@ -106,14 +106,17 @@ fn wl_down(i: i64, slow: bool, near: bool) {          // the first one: where do
  c_hx[i] = x; c_hz[i] = z; wl_st(i, 4); if (!slow) { vo_say(12, 2, 1500, 900, 900); }
 }
 fn wl_digger(i: i64, st: i64, t: i64, near: bool) {
- let sand = body_get(24 + i, 6) == B_SAND;
  if (st == 0) {
   c_stand(i); if (hit_t(t, 90, 1)) { c_wind[i] = rnd(4096); }
-  if ((near || t > 330) && sand) { wl_st(i, 4); wl_mark(i, 9, near); vo_say(4, 3, 900, 300, 130); }
- } else if (wl_go(i, 240) || (t > 20 && !sand)) {
+  if (near || t > 330) { c_t[i] = 240; for (let mut j = 0; j < 5 && c_st[i] == 0; j += 1) { wl_dive(i, near); } }
+ } else if (wl_go(i, 240)) {
   wl_st(i, 0); vo_say(4, 3, 500, 1100, 110);
   if (g_time >= c_a[i] && rnd(3) == 0) { c_a[i] = g_time + 1800; wl_gift(i, I_KINDLING); }
  }
+}
+fn wl_dive(i: i64, near: bool) {          // to a place where there is sand
+ wl_mark(i, 9, near); let x = c_hx[i] >> 8; let z = c_hz[i] >> 8;
+ if (vox_get(x, top_cell(x, z, 61), z) == B_SAND) { wl_st(i, 4); vo_say(4, 3, 900, 300, 130); }
 }
 fn wl_simmer(i: i64, st: i64, t: i64, d: i64) {          // 7 seconds to fill, 8 up, and down again to where it lay
  let b = 24 + i;

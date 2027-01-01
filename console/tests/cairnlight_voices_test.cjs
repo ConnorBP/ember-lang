@@ -141,7 +141,7 @@ async function creaturesSection() {
   {
     const go = async (src) => { const { b, l } = await home(src, 6); if (!l.length) return { top: 0, back: 9 }; const c = l[0]; const e = await b.cmd(14, c.x >> 8, (c.y >> 8) - 1, c.z >> 8, 0); let top = 0, back = 99, rose = false; for (let t = 0; t < 1900; t++) { const v = (await wild(b)).find((w) => w.i === c.i); if (!v) break; top = Math.max(top, (v.y - c.y) / 256); if (top > 2) rose = true; if (rose && v.st === 0) { back = Math.abs(v.y - c.y) / 256; break; } } return { top, back, on: e[0] }; };
     const a = await go(); check(a.on === 5 && a.top > 2.5 && a.top < 9 && a.back < 0.5, 'a SIMMER rises ' + a.top.toFixed(1) + ' blocks over its pool and lies on it again');
-    const c = await go(mutate('if (c_y(i) <= y + 12 || t > 700) { wl_st(i, 0); }', 'if (t > 2) { wl_st(i, 0); }')); control(!(c.back < 0.5), 'a SIMMER that stays up (' + c.back.toFixed(1) + ')');
+    const c = await go(mutate('if (c_y(i) <= c_b[i] + 12 || t > 700) { wl_st(i, 0); }', 'if (t > 2) { wl_st(i, 0); }')); control(!(c.back < 0.5), 'a SIMMER that stays up (' + c.back.toFixed(1) + ')');
   }
   // GLEED: stones by day, by night they walk in a file and light the ground; one comes too near: stones
   {
