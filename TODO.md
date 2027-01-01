@@ -1699,7 +1699,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
   - [ ] The coarse start of the rays (on the web page since wave two) shows no gain in walking tours on the handheld.
   - [ ] Six stale controls in `cairnlight_feel_test`; comments that still call the coarse start a trial.
   - [ ] The halo's compute dispatch runs only on the Mali-G31 with driver r13p0: try the other handhelds. The switch that turns the overlap off in light games has about 1 ms of margin.
-- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for, orders, glass; track and carts (done 2026-12-28: see "Track and Rail Carts"); belts, cords, weather; the long nights.
+- [ ] Waves three to six (wave two: see "The Long Land, Wave Two"; running water and slag: see "Water and Slag That Run"): what the slag is good for (done 2027-01-01, at the end), orders, glass; track and carts (done 2026-12-28: see "Track and Rail Carts"); belts, cords, weather; the long nights.
 
 ## The Code Audit of 2026-12-27
 
@@ -1777,7 +1777,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] A region of a newer save format is left alone, also when one builds there; before, the older program wrote over it.
 - [x] The docs file may be 512 KB: it is loaded when somebody opens the docs, never at the start.
 - [ ] No person has played with it yet: the feel of a current, how far slag throws, how loud a brook is.
-- [ ] The slag has no content of its own: orders, the Cinderlands' tower with the slag led into its bowl, what clinker is good for (package `ll-slag`).
+- [x] The slag has content of its own (done 2027-01-01, see "Cairnlight: what the slag is good for" at the end): three fires, a flame in a bucket, kilns, moats, clinker that holds a jet, the order for black powder.
 - [ ] One content for all the buckets one carries.
 - [ ] A boat needs three blocks of water under it, so it rides a current only in a deep canal with a weir.
 - [ ] A cart that lets a whole floor of 961 slag cells set in one go makes one tick of 18 ms on the handheld, sixty-four hollows of 961 cells filled in one tick 12 ms once.
@@ -2140,3 +2140,19 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
+
+## Cairnlight: what the slag is good for (2027-01-01, `feat/ll-slag-2`)
+The three fires, what slag and clinker do, what was not taken from the draft of 2026-12-29, the balance: `docs/planning/plan_LONG_LAND.md`, 5.2b; the code: `console/carts/cairnlight/long_slag.ember`, its head first.
+- [x] The Cinderlands, the Kettles and the Pale Sands ask something before their bowl takes a flame: slag round it chokes the flame, a jet drowns it, sand in the stair chokes it. Each has three answers that cost something else and leave something else behind.
+- [x] A bucket of slag is a flame for any bowl; slag beside a kiln or a hearth lights it without fuel; nothing that walks steps into slag, so it is a moat and its lamp; clinker and other stone no keg breaks hold the jet of the Kettles; one bucket makes a way over a river.
+- [x] The order for black powder takes a bucket of slag scooped in the Cinderlands (before, a burning leaf, where no leaf grows) and says so when the eight ash are there.
+- [x] Slag asks before it is poured where it would burn something. No fire takes the place of what lies in a bowl.
+- [x] `console/tests/cairnlight_slag_test.cjs`, in the web gate in three processes: untouched towers, wrong answers, uses, every answer played by a bot with buttons, the balance, random play with a machine that is switched off.
+- [x] Found on the way: after a death or a night slept through, the hints of the lands (the Pale Sands, the Emberwood, the Fens ...) never came again in about half of all cases. They were asked for at a tick of the clock that an odd distance between the clock and the ticks of play never met. Repaired for the Long Land; the wide island keeps its own line, whose hints have the same fault.
+- [x] Found on the way: a crate that stood in a bowl was gone with what it held when the bowl was lit.
+- [ ] No person has played the three fires yet: whether ten seconds after a jet are enough, whether the wind of the Sands is a nuisance or a thought.
+- [ ] The Meadows but for home ask nothing (the plan's "the stair has fallen" is in the land's rule for home only). The Fens and the Rime ask for dry and warm hands, which whoever comes dry and warm has.
+- [ ] The bucket's picture is the same whether it is empty, holds water or slag; only its name says it.
+- [ ] One content for all the buckets one carries (as before).
+- [ ] Running water does not stop creatures yet, only slag does.
+- [ ] The handheld has not measured the jet and the blown sand: `romi_work/slag/bench` is ready.
