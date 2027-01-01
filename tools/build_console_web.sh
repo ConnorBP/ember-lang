@@ -37,6 +37,8 @@ cp "$B/$OUT" "$ROOT/web/console/$OUT"
 if [ "$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$ROOT/web/console/$OUT" | wc -c)" -ne 0 ]; then
   echo "ERROR: non-ASCII or control bytes in web/console/$OUT" >&2; exit 1; fi
 ls -l "$ROOT/web/console/$OUT"
+# the interpreter's loop must stay below the size up to which V8 makes fast code of a function (the web gate checks the committed module too)
+if [ "$FALLBACK" = 1 ]; then "${EMSDK_NODE:-node}" "$ROOT/tools/perf/fallback_loop_size.cjs" "$ROOT/web/console/$OUT"; fi
 # Record what this module was built from; tools/check_console_web.sh (CI, pages) fails when the inputs move on.
 # The stamp lives in console/, outside web/console, so Pages never serves it.
 if [ "$FALLBACK" = 1 ]; then STAMP_KEY=ember_console_js; STAMP_MODE=wasm2js; else STAMP_KEY=ember_console; STAMP_MODE=wasm; fi
