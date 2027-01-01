@@ -527,7 +527,24 @@ cracks and sings, a dune that hums, a pool that boils, ground that crackles. Cav
 | SIMMER | the Kettles | lies on a pool, fills with steam, rises four blocks with a low whistle, sinks back | where it lies the water is warm |
 | GLEED | Cinderlands | a stone by day; at dusk four get up and walk in a file | its glow lights the ground |
 
-NUMBERS_TO_COME
+**Costs.**
+
+| | before | after |
+|---|---|---|
+| Units of a tick, the middle of 40 s, by day [PC]: Meadows, Emberwood, Fens, Teeth | 151,500, 134,100, 127,500, 144,100 | 143,700, 132,400, 118,900, 143,300 |
+| Rime, Pale Sands, Kettles, Cinderlands | 126,700, 127,600, 148,100, 125,700 | 129,100, 124,400, 146,100, 125,300 |
+| the sounds and the tune alone | | 900 |
+| a block of sound, nanoseconds a sample [PC, the handheld's filter quality] | Ridge Run's four tunes 348 to 425 | lands with a filtered bass 270 to 315, without 50 to 60 |
+| the game's text, bytes | 948,571 | TEXT_NOW |
+
+- A tick is cheaper although there is more to see: the loops over the creatures held the drawing, the aiming and the thinking of all kinds in their bodies, and a loop is paid for whole in each of its sixteen rounds. They call functions now, and how far a creature is from you is worked out once a tick.
+- The text is paid for by the islands' files: one space a level and no type where it says itself (the same program).
+- **Loudness** (the files of the tool, volume 7): by day -22 to -25 LUFS, by night -28 to -29.5; the sounds of a land alone 10 to 17 dB under its music. No note is ever pushed out by another.
+- **On the handheld:** not measured yet; the bench folder is ready (sound thread of each land beside Ridge Run's tune, tick old and new).
+
+**Tests:** `cairnlight_voices_test.cjs` (in the web gate, two processes): everything asked for at once, each land's own sounds and no neighbour's, the border at a bar line and a step over it and back, night and cave, the pause menu, the same game with and without sounds, each creature's work, the save, the units; a control for each. `pocket_audio_test` and `audio_test.cjs` hold the soft tones, native and web.
+
+**Left out:** the jets of the Kettles and the towers' own voices; a tune of its own for a village; creatures that are afraid of each other; names of the creatures on the screen beyond the one hint each.
 
 ---
 
