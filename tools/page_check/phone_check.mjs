@@ -655,6 +655,9 @@ async function main() {
         await ev('EP.App.editor().jumpTo(3, 1)'); await ev('new Promise(r => requestAnimationFrame(r))');
         check(!(await bubbleShown()), T('a jump to a line without an error leaves the message closed'));
         await ev('EP.App.editor().textarea.focus()'); await g.send('Input.insertText', { text: ' ' });
+        // the page compiles 450 ms after the last edit: on a busy machine that lands after a tap, and the Log list is rebuilt under the finger. Compile now instead (what the timer does), so
+        // the list and the bubble are settled before anything is tapped; the compile that comes late is the next check.
+        await ev("EP.App.compile('edit'); 1");
         await wait('EP.App.state.errCount >= 2', 10000);
         await openSheet('log');
         await wait("Array.prototype.some.call(document.querySelectorAll('#logList button.link'), function (b) { return /line 4/.test(b.textContent); })", 5000);
@@ -663,6 +666,9 @@ async function main() {
         await tapText('#logList', 'line 4'); await wait("EP.App.phone.stack().join() === 'code' && /^line 4/.test((document.querySelector('.ed-bubble-msg') || {}).textContent || '')", 5000);
         const viaLog = await bubbleVsLine(4);
         check((await caretLine()) === 4 && viaLog.shown && /^line 4/.test(viaLog.text) && (viaLog.bt >= viaLog.lb - 0.5 || viaLog.bb <= viaLog.lt + 0.5), T('the Log link to line 4 shows that error\'s message clear of the line (' + viaLog.text.slice(0, 12) + ', message ' + Math.round(viaLog.bt) + ' to ' + Math.round(viaLog.bb) + ', line ' + Math.round(viaLog.lt) + ' to ' + Math.round(viaLog.lb) + ')'));
+        await ev("EP.App.compile('edit'); 1");
+        const lateBub = await bubbleVsLine(4);
+        check((await caretLine()) === 4 && lateBub.shown && /^line 4/.test(lateBub.text), T('a compile that ends after the Log link keeps the message of line 4, not the first error\'s (' + lateBub.text.slice(0, 12) + ')'));
         await ev('EP.App.editor().replaceAll(' + JSON.stringify(Array.from({ length: 1200 }, (_, i) => 'let v' + i + ': i32 = 1;').join('\n')) + ", { notify: false, kind: 'cmd' })");
         await wait("document.querySelector('.ed-gutter').style.getPropertyValue('--ed-digits') === '4'", 3000);
         const gut = await evj(`(function () { const g = document.querySelector('.ed-gutter'), n = document.querySelector('.ed-nums'), m = document.createElement('span'); m.style.cssText = 'font:inherit;white-space:pre;position:absolute;visibility:hidden'; m.textContent = '0000'; n.appendChild(m); const digit = m.getBoundingClientRect().width; m.remove(); return { w: g.clientWidth, digit: digit, pad: parseFloat(getComputedStyle(n).paddingRight), digits: g.style.getPropertyValue('--ed-digits') }; })()`);

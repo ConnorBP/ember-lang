@@ -136,7 +136,11 @@ for (const [name, cart, src, there] of [['saves', 'hello', SAVES, 2], ['land', '
     await button('Load my saves');
     await wait(`EP.App.M._ec_stat(0) < ${oldTicks}`, 15000);
     check(await slotIs(40, '=== ' + there, 60000) && (await line()).what === '', name + ': Load: the game starts again with what was stored (' + (await slot(40)) + ')');
-    if (name === 'saves') { await pressB(); check(await slotIs(40, '=== 3', 5000) && await slotIs(41, '=== 2', 15000), 'saves: and saves again'); }
+    if (name === 'saves') {
+      await pressB();
+      const a40 = await slotIs(40, '=== 3', 5000), a41 = a40 && await slotIs(41, '=== 2', 15000);
+      check(a40 && a41, 'saves: and saves again' + (a40 && a41 ? '' : ' (what the page shows now: ' + JSON.stringify({ s40: await slot(40), s41: await slot(41), s42: await slot(42), ticks: await ticks(), line: await line(), waits: await ev('EP.App.state.waitsForSaves'), pending: await ev('EP.App.M._ec_blob_pending(0)') }) + ')'));
+    }
   });
 }
 
