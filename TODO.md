@@ -2024,3 +2024,22 @@ How to build and use it: `window/README.md`. What was measured: sections 1 and 7
 - [ ] `window/tests/browser/firefox.mjs` is run by hand. Put it into the CI job once the job has run on a runner (which has a Firefox).
 - [ ] The wheel of a plain mouse on a Mac is known from other libraries only (`MAC_TICK` in `window/host/input.mjs`): turn one there.
 - [ ] A server's example keeps its tickets in memory (`window/sample/check_run.mjs`): the first user with several servers needs a table that takes a ticket out in one step.
+
+## Agent kit phase 2: live page and reports (open)
+
+Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, last section). Still open:
+
+- [ ] Antigravity was not tried with `live` (only the kit side and a real browser were); two trials with Claude Code (haiku) are in the plan.
+- [ ] A hot swap changes history: the report then holds only the last version, played from the start, and says so. A play through all versions (the old one up to the swap tick, then the new one) is not built; `live --restart`, or Reset in the page, gives the whole story.
+- [ ] Reports are said not to repeat for `gpu()` games (the kit answers 0; Cairnlight faults at the same tick with another picture), big saves/blobs, a gamepad plugged in or out, and a resume after a fault. All are named in the report; none are solved.
+- [ ] A report holds buttons, seed, saves, picture and the place of the fault, not the game's globals at the end (`play --watch` gives them when it repeats).
+- [ ] A page reload on the live address loses the saves of the game (they are in the page's memory, like the shared-link preview).
+- [ ] A long play of a heavy game is checked for 20 seconds at most; the report then says that it was not checked to the end.
+- [ ] `live` started again has another address (a free port); an open page says so but cannot find the new one.
+- [ ] Other programs and users of the same computer can open the live address. Said on the page and in the skill; a one-time key in the address would keep other users out.
+- [ ] Browsers: only Chromium was driven; Firefox and Safari send the same headers but were not tried.
+- [ ] `tools/check_console_web.sh` part list: `live_check.mjs` is registered in the ci.yml page-checks group beside `agent_kit_check.mjs`; the full gate was not run here.
+
+## A save of the last moment on a busy machine (2026-12-31)
+
+- [ ] The page hands a game's last save (`blob_save`) to IndexedDB when it is left (`pagehide`, with `commit()`). On a machine under load a reload can lose it all the same: in 2 of 6 runs of `tools/page_check/blobs_check.mjs` on two busy cores the last two of three saves within one second were gone for good (373 against 375). A first save in a second is written at once and is safe. Repair: keep the bytes that wait also in `localStorage` in the moment of leaving (it is written at once; with a limit of size, counter and checksum), read it at the next start of the game, take it when it is newer than the store, then remove it. The same for a region of an endless world. The test says now whether a save came late or never.

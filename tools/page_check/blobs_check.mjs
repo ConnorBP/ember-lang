@@ -101,10 +101,10 @@ async function wait(c, expr, ms = 60000) { for (let t = 0; t < ms; t += 50) { tr
 const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
 const pick = (c, id) => c.ev('(function(){ var s=document.getElementById("cartPick"); s.value=' + JSON.stringify(id) + '; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
 const PAGE_UP = 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.App.M && typeof EP.App.M._ec_blob_pending === "function"';
-// the cart's own number, read from the store by its first tick
+// the cart's own number, read from the store by its first tick (EP.App.step ticks whatever happens; the page's own loop waits for the saves, so this does too)
 async function number(c) {
   await c.ev('(function(){var M=EP.App.M; M.HEAP32[(M._ec_saves()>>2)+41] = 0; M.HEAP32[(M._ec_saves()>>2)+40] = -1;})()');
-  for (let i = 0; i < 60; i++) { await c.ev('EP.App.step(0, 2)'); await sleep(50); if ((await slot(c, 41)) === 1) return slot(c, 40); }
+  for (let i = 0; i < 600; i++) { await c.ev('EP.App.state.waitsForSaves ? 0 : EP.App.step(0, 2)'); await sleep(50); if ((await slot(c, 41)) === 1) return slot(c, 40); }
   return -1;
 }
 async function start(before, label) {
@@ -152,7 +152,11 @@ async function via(name, leave) {
   check(want === was + 3, name + ': three saves were made');
   await leave();
   const got = await number(t);
-  check(got === want, name + ': the newest save is there (' + got + ' against ' + want + ')');
+  // The leaving page hands its last save over in its last moment; on a busy machine the new page can have asked the store before it is in. Late is not lost
+  // (and the page never writes over a newer save it has not seen): so a page that is opened after that must have it.
+  let then = got;
+  for (let i = 0; i < 3 && then !== want; i++) { await closeTab(t); t = await start('', name + ', looked at again'); then = await number(t); }
+  check(then === want, name + ': the newest save is there (' + got + ' against ' + want + (then === got ? '' : ', and ' + then + ' for the next page: it came in a moment after the new page had asked') + ')');
 }
 await via('a reload', async () => {
   const prevOrigin = await t.ev('performance.timeOrigin');
