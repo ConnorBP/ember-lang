@@ -69,6 +69,7 @@ fn wd_raise(i: i64, v: i64) {          // never back to an older land or an olde
 }
 // 200: there are belts in it (long_belts.ember): goods on them are in a section of the block that the game of the hundred leaves out. So that game does not play it either.
 const WD_BELTS: i64 = 2;
+const WD_CORDS: i64 = 3;                // 300: cords, pulls, plates, lifts or dusk eyes (long_cords.ember): blocks the game of the belts does not know
 // play is about to begin in a world that still has its stores in lists (n 1), or the first belt is laid (2): true when the list of worlds has to be written first
 fn wd_form(n: i64) -> bool {
     if (g_wd_state != 1 || wd_get(g_wd_cur, WF_VER) >= n * WD_FORM) { return false; }
@@ -210,7 +211,7 @@ fn wd_scan() -> bool {
     return true;
 }
 // a world of a land this game does not know (it was made or grown by a newer one) is shown and never played: the land would be another one
-fn wd_known(i: i64) -> bool { return wd_ver(i) <= LL_NEWEST && wd_get(i, WF_VER) < (WD_BELTS + 1) * WD_FORM; }
+fn wd_known(i: i64) -> bool { return wd_ver(i) <= LL_NEWEST && wd_get(i, WF_VER) < (WD_CORDS + 1) * WD_FORM; }
 // the world to begin with: the one played last
 fn wd_pick_last() {
     g_wd_cur = 0;

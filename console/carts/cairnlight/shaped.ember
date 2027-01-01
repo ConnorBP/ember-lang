@@ -3,7 +3,7 @@
 // to the thing. A side q is counted as the look turns: 0 +z, 1 +x, 2 -z, 3 -x, so the way you look is q = ((yaw + 512) / 1024) & 3.
 
 fn kin(id: i64) -> i64 {
-    if (id < B_STAIRS_1 || id > B_LAST) { return is_belt(id) ? B_BELT : id; }
+    if (id < B_STAIRS_1 || id > B_LAST) { return is_belt(id) ? B_BELT : (id > B_CORD && id < B_LIFT ? id - ((id - B_CORD) & 1) : id); }
     if (id < B_DOOR_1) { return B_STAIRS; }
     if (id < B_SHUTTER_1) { return B_DOOR; }
     if (id < B_LADDER_1) { return B_SHUTTER; }
@@ -37,7 +37,8 @@ fn panel_hits(x: i64, y: i64, z: i64, q: i64) -> bool {
 }
 // a door or a shutter swings: the cell and the ones like it right above and below, so a doorway two blocks high opens at one touch. It folds against the wall beside it (against the left
 // one when both sides have one or none), and to the other side when you stand in the way.
-fn swing(x: i64, y0: i64, z: i64) -> bool {
+fn swing(x: i64, y0: i64, z: i64) -> bool { if (swing_to(x, y0, z)) { return true; } say(M_CLOSE); return false; }
+fn swing_to(x: i64, y0: i64, z: i64) -> bool {
     let id: i64 = vox_get(x, y0, z);
     let k: i64 = kin(id);
     let q: i64 = side_of(id);
@@ -61,7 +62,7 @@ fn swing(x: i64, y0: i64, z: i64) -> bool {
             if (!hit) { to = open_base(k) + 2 * q + h; }
         }
     }
-    if (to < 0) { say(M_CLOSE); return false; }
+    if (to < 0) { return false; }
     for (let mut y: i64 = lo; y <= hi; y += 1) { vox_set(x, y, z, to); }
     return true;
 }
@@ -114,6 +115,7 @@ fn placed_id(id: i64, x: i64, y: i64, z: i64) -> i64 {
 }
 // a half block put to its other half makes the whole one again: the cell where that happens, or NONE
 fn merge_cell(id: i64) -> i64 {
+    if (cd_is(id)) { return cd_into(); }          // (a cord and its like: into the ground, the floor, the wall)
     if (is_none(g_hit) || (id != B_HALF && id != B_SLAB)) { return NONE; }
     let c: i64 = hit_cell(); let f: i64 = g_face;
     let v: i64 = vox_get(px_of(c), py_of(c), pz_of(c));

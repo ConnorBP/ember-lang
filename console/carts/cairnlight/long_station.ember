@@ -47,7 +47,9 @@ fn ck_push(x: i64, y: i64, z: i64) { if (ck_qt < 1536 && ck_mark(x, y, z)) { ck_
 // the bell: ring it beside a stop and the search begins (64 pieces of the line in a tick)
 fn ct_bell(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (id != B_BELL || ck_on) { return false; }
-    if (!(btnp(8) || (g_stk == 0 && btnp(5)))) { return false; }
+    return (btnp(8) || (g_stk == 0 && btnp(5))) && ct_call(x, y, z);
+}
+fn ct_call(x: i64, y: i64, z: i64) -> bool {          // (rung, or pulled by a cord: long_cords.ember)
     let mut sx: i64 = 0; let mut sy: i64 = 0; let mut sz: i64 = 0; let mut found: bool = false; let mut bd: i64 = 1000;
     for (let mut dx: i64 = 0 - 5; dx <= 5; dx += 1) { for (let mut dz: i64 = 0 - 5; dz <= 5; dz += 1) { for (let mut dy: i64 = 0 - 2; dy <= 1; dy += 1) {
         if (vox_get(x + dx, y + dy, z + dz) == TK_STOP && dx * dx + dz * dz < bd) { bd = dx * dx + dz * dz; sx = x + dx; sy = y + dy; sz = z + dz; found = true; }
