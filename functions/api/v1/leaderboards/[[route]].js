@@ -111,9 +111,9 @@ export async function onRequest(context) {
       return jsonResp(503, { ok: false, error: 'leaderboard storage unavailable (EMBER_MARKET_KV not bound)' });
     }
 
-    const rawBuf = new Uint8Array(await request.arrayBuffer());
-    if (rawBuf.length > R.MAX_LB_BODY_BYTES) {
-      return jsonResp(413, { ok: false, error: 'request body too large' });
+    let rawBuf;
+    try { rawBuf = await S.readBody(request, R.MAX_LB_BODY_BYTES); } catch (e) {
+      return jsonResp(e.status || 400, { ok: false, error: e.status ? e.message : 'the request ended early' });
     }
     let payload;
     try {

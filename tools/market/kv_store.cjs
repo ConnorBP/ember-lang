@@ -47,6 +47,30 @@ function csvSet(val) {
   return new Set(typeof val === 'string' ? val.split(',').map((x) => x.trim()).filter(Boolean) : []);
 }
 
+// The body of a request, at most `max` bytes: a longer one is refused by what it says of itself, or as soon as that much of it has come.
+async function readBody(request, max) {
+  const tooLarge = () => Object.assign(new Error('request body too large'), { status: 413 });
+  if (Number(request.headers.get('content-length')) > max) throw tooLarge();
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      try { await reader.cancel(); } catch (e) { /* it is over anyway */ }
+      throw tooLarge();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.byteLength; }
+  return out;
+}
+
 // ---- The day's writes that need no account ----
 // Scores and the counters of downloads are written for anybody. Together they may take this many of the store's writes of a day (UTC),
 // so that signing in, publishing and the admin pages always have theirs. `share`: the part of it that this kind of write may fill, so that
@@ -430,6 +454,6 @@ async function removePlayer(kv, slug, board, tagUp, ownKeys) {
 
 module.exports = {
   getMany, personOf, readPerson, isHidden, isHeld: R.isHeld, newCartsBeside, forgetNewCart, cartState, approvalQueueOn, modOf, ownState, lookUp,
-  memoryOf, getJson, kvDelete, envNumber, csvSet, mayWrite, tellDay, mayCount, mayList, listKeys,
+  memoryOf, getJson, kvDelete, envNumber, csvSet, readBody, mayWrite, tellDay, mayCount, mayList, listKeys,
   entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
 };

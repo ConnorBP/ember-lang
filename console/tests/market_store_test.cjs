@@ -532,6 +532,30 @@ group('room', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+group('long requests', async (code, say) => {
+  const S = site(code, { carts: [{ slug: 'updraft', title: 'U', kind: 'game', version_code: 1, official: true, author: 'Ember Team', summary: '' }] });
+  const anna = await S.login('anna');
+  for (const [p, as, max] of [['/api/v1/carts', null, 1572864], ['/api/v1/telemetry/install', null, 65536], ['/api/v1/leaderboards/updraft', null, 4096]]) {
+    let given = 0;
+    const body = new ReadableStream({ pull(c) { if (given >= 90e6) { c.close(); return; } given += 65536; c.enqueue(new Uint8Array(65536).fill(32)); } }, { highWaterMark: 0 });
+    const mod = p.includes('leaderboards') ? code.lb : code.route;
+    const r = await mod.onRequest({ request: new Request('https://site.test' + p, { method: 'POST', body, duplex: 'half', headers: { 'cf-connecting-ip': ip() } }), env: S.env('fra') });
+    say(r.status >= 400 && given <= max + 2 * 65536, p + ': of 90 MB ' + Math.round(given / 1024) + ' KB are read before the answer ' + r.status);
+    let asked = 0;
+    const lazy = new ReadableStream({ pull(c) { asked++; c.enqueue(new Uint8Array(1)); c.close(); } }, { highWaterMark: 0 });
+    const q = await mod.onRequest({ request: new Request('https://site.test' + p, { method: 'POST', body: lazy, duplex: 'half', headers: { 'cf-connecting-ip': ip(), 'content-length': String(max + 1) } }), env: S.env('fra') });
+    say(q.status === 413 || q.status === 400 ? asked === 0 : false, p + ': one that says it is too long is not read at all (' + q.status + ', ' + asked + ')');
+  }
+  const big = SRC + '// ' + 'x'.repeat(1000000);
+  say((await S.publish(anna, 'biggest', 1, { source: big })).status === 201 && S.W.raw('cart:biggest') === big, 'a cart of a million characters arrives whole');
+  const umlaut = SRC + '// ' + '\u00e4\u20ac'.repeat(50000);
+  say((await S.publish(anna, 'letters', 1, { source: umlaut })).status === 201 && S.W.raw('cart:letters') === umlaut, 'and so do letters that fall between two pieces');
+}, [
+  ['a request that is read to its end', [[KVS, '    if (size > max) {', '    if (false) {']]],
+  ['a length that is not looked at', [[KVS, "  if (Number(request.headers.get('content-length')) > max) throw tooLarge();", '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);

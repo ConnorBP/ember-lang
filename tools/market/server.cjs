@@ -47,6 +47,12 @@ function readBoundedBody(req, maxBytes) {
     const chunks = [];
     let total = 0;
     let settled = false;
+    if (Number(req.headers['content-length']) > maxBytes) {
+      settled = true;
+      req.resume();
+      reject(Object.assign(new Error('request body too large'), { status: 413 }));
+      return;
+    }
     req.on('data', (chunk) => {
       if (settled) return;
       total += chunk.length;

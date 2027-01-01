@@ -1584,12 +1584,7 @@ async function handleStar(request, env, rawUrl, slug) {
 }
 
 async function readSmallJson(request) {
-  const rawBuf = new Uint8Array(await request.arrayBuffer());
-  if (rawBuf.length > MAX_SMALL_BODY_BYTES) {
-    const e = new Error('request body too large');
-    e.status = 413;
-    throw e;
-  }
+  const rawBuf = await S.readBody(request, MAX_SMALL_BODY_BYTES);
   if (!rawBuf.length) return {};
   return JSON.parse(dec.decode(rawBuf));
 }
@@ -1940,9 +1935,9 @@ async function handlePostCart(request, env) {
     return jsonResp(429, { ok: false, error: 'user rate limit exceeded' }, request, env);
   }
 
-  const rawBuf = new Uint8Array(await request.arrayBuffer());
-  if (rawBuf.length > MAX_BODY_BYTES) {
-    return jsonResp(413, { ok: false, error: 'request body too large' }, request, env);
+  let rawBuf;
+  try { rawBuf = await S.readBody(request, MAX_BODY_BYTES); } catch (e) {
+    return jsonResp(e.status || 400, { ok: false, error: e.status ? e.message : 'the request ended early' }, request, env);
   }
 
   let payload;
