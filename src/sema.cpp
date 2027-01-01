@@ -6637,9 +6637,6 @@ const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected,
         }
         {
             std::string unk = "unknown function '" + c->name + "'";
-            if (c->name.rfind("__", 0) == 0 && c->module_alias.empty() && script_slots && script_slots->count(c->name)) {   // declared, and refused there (the name is reserved)
-                e.ty = err_type(); return e.ty;
-            }
             if (c->module_alias.empty() && !c->receiver) {
                 if (const Var* lv = lookup_local_var(c->name); lv && lv->ty)
                     unk += "; '" + c->name + "' is a variable of type " + lv->ty->to_string() + ", not a function";
@@ -12309,7 +12306,7 @@ SemaResult sema(Program& prog,
 
     // A script cannot call the compiler's own `__ember_*` natives.
     for (const auto& hc : prog.hidden_name_calls) {
-        c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);
+        if (!script_slots.count(hc.name)) c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);   // (a function of that name: its declaration is refused)
         c.hidden_calls.insert(hc.call);   // reported: the call itself is not checked again (no second message about its arguments)
     }
 

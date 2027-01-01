@@ -5,7 +5,7 @@ global low: u8[8];
 global high: u8[8];
 global w: u8[..16];
 global calls: i64;
-enum Side { Left, Right }
+enum Side : u8 { Left, Right }
 fn sign(a: u8[], b: u8[]) -> i64 {          // all six at once: -1, 0 or 1, and 100 when two of them disagree
     let lt: bool = a < b; let le: bool = a <= b; let gt: bool = a > b; let ge: bool = a >= b;
     let eq: bool = a == b; let ne: bool = a != b;

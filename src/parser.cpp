@@ -1722,9 +1722,10 @@ struct P {
     ExprPtr parse_pat_end() {
         ExprPtr e = parse_add();
         if (auto* u = ast_as<UnaryExpr*>(e.get()); u && u->op == UnaryExpr::Op::Neg)
-            if (auto* il = ast_as<IntLit*>(u->operand.get()); il && il->v > 0 && !il->wide) {
+            if (auto* il = ast_as<IntLit*>(u->operand.get()); il && ((il->v > 0 && !il->wide) || (il->wide && il->v == INT64_MIN))) {   // (the last: -9223372036854775808)
                 auto folded = std::make_unique<IntLit>(*il);
-                folded->v = -il->v; folded->loc = e->loc;
+                if (il->wide) folded->wide = false; else folded->v = -il->v;
+                folded->loc = e->loc;
                 return folded;
             }
         return e;
