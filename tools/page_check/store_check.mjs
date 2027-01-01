@@ -144,6 +144,17 @@ for (const [name, cart, src, there] of [['saves', 'hello', SAVES, 2], ['land', '
       const a40 = await slotIs(40, '=== 3', 5000), a41 = a40 && await slotIs(41, '=== 2', 15000);
       check(a40 && a41, 'saves: and saves again' + (a40 && a41 ? '' : ' (what the page shows now: ' + JSON.stringify({ s40: await slot(40), s41: await slot(41), s42: await slot(42), ticks: await ticks(), line: await line(), waits: await ev('EP.App.state.waitsForSaves'), pending: await ev('EP.App.M._ec_blob_pending(0)') }) + ')'));
     }
+    if (name === 'saves') {
+      // Control: what the wait above is for. With the store silent again a restart waits for its saves; a press in that time reaches a game that has none, and it counts from 0
+      // (slot 40 is 1, not 3). So the check "and saves again" sees a press that came too early.
+      check((await holdStore()) === 'held', 'saves: control: another tab holds the store again');
+      await ev("EP.App.compile('reset'); 1");
+      check(await wait('EP.App.state.waitsForSaves', 5000), 'saves: control: the restarted game waits for its saves');
+      await pressB();
+      check((await slot(40)) !== 3, 'saves: control: a press that comes before the saves are read reaches a game without them (slot 40 is ' + (await slot(40)) + ', not 3)');
+      await letGo();
+      await wait('!EP.App.state.waitsForSaves', 30000);
+    }
   });
 }
 
