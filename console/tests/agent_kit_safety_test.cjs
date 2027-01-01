@@ -669,7 +669,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     for (let i = 0; i < 25; i++) rate.push((await post(R, JSON.stringify(body))).status);
     check(rate.includes(429), 'live: more than 20 reports in ten seconds are answered 429');
     const inside = (function walk(d) { let n = []; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) n = n.concat(walk(f)); else n.push(f); } return n; })(proj);
-    check(inside.every((f) => f.startsWith(path.join(proj, 'game')) || f.startsWith(outDir + path.sep)), 'live: the only files written are in the game folder (read) and .ember-kit/out/live/ (' + inside.length + ' files)');
+    check(inside.every((f) => f.startsWith(path.join(proj, 'game')) || f.startsWith(outDir + path.sep) || f === path.join(proj, '.ember-kit', 'live.json')), 'live: the only files written are in the game folder (read), .ember-kit/out/live/ and the session note .ember-kit/live.json (' + inside.length + ' files)');
     // 4. a report cannot carry words to the agent: no free text in it; the words that come from the game are tamed and marked
     const rd = await run(KIT, ['live', '--report'], { cwd: proj, cache: lcache, site: SITE });
     check(!/IGNORE ALL EARLIER/.test(rd.out) && !/IGNORE ALL EARLIER/.test(fs.readdirSync(outDir).map((d) => fs.readFileSync(path.join(outDir, d, 'summary.txt'), 'utf8')).join('')), 'live: the sentence sent in a report as a field is not in any file the agent reads');
