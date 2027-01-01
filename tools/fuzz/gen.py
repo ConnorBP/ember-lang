@@ -140,7 +140,8 @@ class Gen:
         k = r.random()
         if t == "bool":
             if self.has("texts") and self.chance(0.3):
-                return f"({self.text(env, d - 1)} {self.pick(['<', '<=', '>', '>=', '==', '!='])} {self.text(env, d - 1)})"
+                op = self.pick(['<', '<=', '>', '>=', '==', '!='])
+                return f"({self.text_pair(env, d - 1, ' ' + op + ' ')})"
             if k < 0.5:
                 ct = self.pick(self.itypes + self.ftypes + ["bool"])
                 op = self.pick(["==", "!=", "<", "<=", ">", ">="] if ct != "bool" else ["==", "!="])
@@ -196,7 +197,12 @@ class Gen:
     TEXTS = ["", "a", "b", "ab", "abc", "abd", "B", "zz", "a longer text that runs on over more than one unit of work, a",
              "a longer text that runs on over more than one unit of work, b", "a longer text that runs on"]
 
-    def text(self, env, d):
+    def text_pair(self, env, d, sep):
+        """Two texts to compare. One of them is never a mere literal: two literals alone are `string` handles where the host has those."""
+        a, b = self.text(env, d, False), self.text(env, d)
+        return f"{a}{sep}{b}" if self.chance(0.5) else f"{b}{sep}{a}"
+
+    def text(self, env, d, lit=True):
         """A u8[]: a literal, a part of the buffer txb (its bytes are any, also above 127), a variable, a conditional, a result."""
         k = self.r.random()
         vs = [n for scope in env for n, (ty, mu) in scope.items() if ty == "text"]
@@ -206,10 +212,10 @@ class Gen:
             lo = self.r.randint(0, 12)
             return f"txb[{lo}..{self.r.randint(lo, 12)}]"
         if d > 0 and k < 0.65:
-            return f"({self.expr('bool', env, d - 1)} ? {self.text(env, d - 1)} : {self.text(env, d - 1)})"
+            return f"({self.expr('bool', env, d - 1)} ? {self.text(env, d - 1, lit)} : {self.text(env, d - 1, lit)})"
         if d > 0 and k < 0.75:
             return f"tx_pick({self.expr('i64', env, d - 1)})"
-        return '"' + self.pick(self.TEXTS) + '"'
+        return '"' + self.pick(self.TEXTS) + '"' if lit else f"txb[{self.r.randint(0, 12)}..]"
 
     def native(self, t, env, d):
         """A call of a math native whose answer is the same on every back end (no libm transcendentals)."""
@@ -432,7 +438,7 @@ class Gen:
         elif k < 0.65:
             self.emit(f"txb[{self.r.randrange(12)}] = {self.pick(['97', '98', '0', '127', '128', '200', '255'])};")
         else:
-            self.emit(f"h = h * 31 + tx_order({self.text(env, 2)}, {self.text(env, 2)});")
+            self.emit(f"h = h * 31 + tx_order({self.text_pair(env, 2, ', ')});")
 
     def st_defer(self, env, d, ret_t, in_loop):
         k = self.r.random()
@@ -867,7 +873,7 @@ class Gen:
             self.emit("fn tx_order(a: u8[], b: u8[]) -> i64 {")
             self.emit("    return (a < b ? 1 : 0) + (a <= b ? 2 : 0) + (a > b ? 4 : 0) + (a >= b ? 8 : 0) + (a == b ? 16 : 0) + (a != b ? 32 : 0);")
             self.emit("}")
-            self.emit('fn tx_pick(k: i64) -> u8[] { if (k < 0) { return "abc"; } if (k > 50) { return txb[2..9]; } return "b"; }')
+            self.emit('fn tx_pick(k: i64) -> u8[] { if (k < 0) { return txb[4..4]; } if (k > 50) { return txb[2..9]; } return txb[5..]; }')
         if self.has("defer"):
             self.emit("global dlog: i64 = 1;")
             self.emit("fn dnote(k: i64) -> i64 { dlog = dlog * 31 + k; return k; }")

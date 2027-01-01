@@ -7166,18 +7166,16 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
                     return e.ty;
                 }
             }
-            // F128: an ORDERING comparison on an opaque handle type has
-            // no meaning (it compares handle ids); without an overload
-            // it is a compile error (TYPE_SYSTEM.md section 7).
-            const bool is_ordering = b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le ||
-                                     b->op == BinExpr::Op::Gt || b->op == BinExpr::Op::Ge;
-            if (is_ordering && lt->prim != Prim::Void && !lt->is_fn_handle) {
-                sema_err("no operator overload for '" + lt->to_string() + "' ordering comparison "
-                    "(handle values are not ordered)", b->loc.line, b->loc.col);
-                e.ty = &type_bool();
-                return e.ty;
-            }
         }
+    }
+    // F128: an ORDERING comparison on an opaque handle type has no meaning (it compares handle ids); without an overload it is a compile error
+    // (TYPE_SYSTEM.md section 7), also in a host that offers no overloads at all.
+    if (lt && rt && lt->same(*rt) && !lt->struct_name.empty() && lt->prim != Prim::Void && !lt->is_fn_handle && !lt->is_slice && !lt->is_gc_ref &&
+        (b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le || b->op == BinExpr::Op::Gt || b->op == BinExpr::Op::Ge)) {
+        sema_err("no operator overload for '" + lt->to_string() + "' ordering comparison "
+            "(handle values are not ordered)", b->loc.line, b->loc.col);
+        e.ty = &type_bool();
+        return e.ty;
     }
     if (is_cmp && is_text(lt) && is_text(rt)) {
         // two texts (u8[]) compare by their letters, not by their addresses
