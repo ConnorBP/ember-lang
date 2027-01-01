@@ -333,11 +333,12 @@ async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place
   for (let i = 0; i < NB; i++) { await travel(i); await ground(i); await ground(i); await shafts(); await line(); for (let k = 0; k < (o.lifts ? 1 : 5); k++) await net(); } for (let i = 0; i < 24; i++) await S.give(s, i, 0, 0); { let k = 0; for (const id of IDS) { await S.give(s, k++, id, 50); await S.give(s, k++, id, 10 + R(40)); } } await travel(0);
   for (let i = 0; i < NB; i++) { await travel(i); await cmd(s, 601, bases[i][0] - 8, F1, bases[i][1] - 4); await cmd(s, 602, i, 1); await cmd(s, 602, 3 + i, 1); await cmd(s, 603); }
   const clean = async () => { const e = await cmd(s, 606); for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0 && !IDS.includes(e[2 * i])) await S.give(s, i, 0, 0); }, slot = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0 && IDS.includes(e[2 * i])) l.push(i); return l.length ? one(l) : -1; };
+  const acts = []; let killing = false;
   const audit = async () => {
     for (let again = 0; again < 6; again++) {
       const b = S.books(), body0 = JSON.stringify(sum([await S.bodyOf(s)])), bad = []; let stood = true; const night = R(2); await cmd(s, 3, night ? 33000 : 12000);
       for (let i = 0; i < NB; i++) {
-        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night, (await info(s)).lifts === 0); stat.most = Math.max(stat.most, w.nets); if (process.env.DBGLAMP) { const e = await cmd(s, 821, bases[i][0] - 14, bases[i][1] - 14, 29, FLOOR - 2, 14); if (e.length) console.log('    lamps without a thing at ' + i + ': ' + e.join(' ')); } const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) bad.push('base ' + i + ': ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn)); if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
+        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night, (await info(s)).lifts === 0); stat.most = Math.max(stat.most, w.nets); if (process.env.DBGLAMP) { const e = await cmd(s, 821, bases[i][0] - 14, bases[i][1] - 14, 29, FLOOR - 2, 14); if (e.length) console.log('    lamps without a thing at ' + i + ': ' + e.join(' ') + ', acts ' + acts.slice(-40).join(',')); } const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) bad.push('base ' + i + ': ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn)); if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
         await readInto(s, b); const p = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(p[3] - bases[i][0]) < 16 && Math.abs(p[5] - bases[i][1]) < 16;
       }
       const body = await S.bodyOf(s), c = sum([body]); if (!stood || IDS.some((i) => (c[i] || 0) !== (JSON.parse(body0)[i] || 0))) continue;
@@ -345,7 +346,6 @@ async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place
     }
     throw new Error('nobody could stand at the places to count');
   };
-  const acts = []; let killing = false;
   const act = async () => {
     if (here < 0) await travel(R(NB)); const a = o.lifts ? [30, 30, 30, 45, 45, 45, 45, 69, 69, 69, 75, 78, 85, 85, 85, 85, 95, 95][R(18)] : R(100); stat.acts++; acts.push(a + '@' + here); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
     if (a < 8) { await net(); await clean(); }
