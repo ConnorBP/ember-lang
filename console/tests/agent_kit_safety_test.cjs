@@ -241,8 +241,8 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     if (process.platform !== 'win32') {
       const a = await tryKit(KIT);
       check(a.r.code === 2 && /outside the project folder/.test(a.r.err) && !a.copied, 'saves: a big save that is a link out of the project is refused, and nothing is copied into the project');
-      const b = await tryKit(mutant('sv-guard', "bytes = fs.readFileSync(this.savesPath('blob-' + s + '.bin'))", "bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin'))"));
-      check(b.copied || b.r.code === 0, 'control: with the check cut out the file outside is read by the game');
+      const b = await tryKit(mutant2('sv-guard', [["bytes = fs.readFileSync(this.savesPath('blob-' + s + '.bin'))", "bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin'))"], ["savesPath(name) { return this.env.root ? guardPath(this.env.root, path.join(this.savesDir, name)) : path.join(this.savesDir, name); }", "savesPath(name) { return path.join(this.savesDir, name); }"]]));
+      check(b.copied, 'control: with the check cut out the file outside is read by the game');
     }
     const d2 = fresh('saves-big');
     write(path.join(d2, 'g.ember'), SAVER2);
@@ -255,7 +255,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
     // a file name with shell characters in a printed command
     const d3 = fresh('name-quote');
     const odd = 'a b$(echo x).ember';
-    write(path.join(d3, odd), 'global g: i64[2];\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { g[5] = 1; cls(1); }\n');
+    write(path.join(d3, odd), 'global g: i64[2];\nglobal n: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { n += 1; g[n] = 1; cls(1); }\n');
     const so = await run(KIT, ['soak', odd, '--runs', '1', '--ticks', '60'], { cwd: d3, cache: fresh('c-sv4'), site: SITE });
     const line = (/repeat: (.*)/.exec(so.out) || [])[1] || '';
     check(/play "a b\\\$\(echo x\)\.ember"/.test(line), 'soak: the file name in the repeat line is quoted for a shell (' + line.slice(0, 60) + ')');
@@ -578,7 +578,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
       origin: ["  if (origin !== undefined && !names.some(", "  if (false && !names.some("],
       site: ["  if (site === undefined || site === 'same-origin' || site === 'none') return null;", "  return null;"],
       hosts: ["  if (hosts > 1) return [400,", "  if (false) return [400,"],
-      link: ["  if (method === 'GET' && url === '/' && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document') return null;", "  if (headers['sec-fetch-mode'] === 'navigate') return null;"],
+      link: ["  if (method === 'GET' && (url === '/' || LIVE_KEY_PATH.test(url)) && headers['sec-fetch-mode'] === 'navigate' && headers['sec-fetch-dest'] === 'document') return null;", "  if (headers['sec-fetch-mode'] === 'navigate') return null;"],
       method: ["if (req.method !== 'GET' && !post) return", "if (false) return"],
       token: ["    if (typeof given !== 'string' || given.length !== this.token.length) return false;\n    return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(this.token));", "    return true;"],
     };
