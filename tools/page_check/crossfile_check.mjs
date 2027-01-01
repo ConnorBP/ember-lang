@@ -244,8 +244,9 @@ await sect('import', async () => {
   check((await activeName()) === before, 'import: F12 on a line that is no import and no symbol stays put');
 });
 
-// Ctrl+Space until the list has `start`: on a busy machine the page has not read the text yet that was just put in, and the list it shows then stays as it is
-async function popAsk(start) { for (let i = 0; i < 12; i++) { await keyMod(' ', 'Space', 32, 2); if (await popHas(start)) return true; await key('Escape', 'Escape', 27); } return false; }
+// Ctrl+Space until the list has `start`: on a busy machine the page has not read the text yet that was just put in, and the list it shows then stays as it is.
+// (No Escape between two tries: with no list open it leads the focus out of the editor, and every later try goes to nobody. Ctrl+Space makes the list anew by itself.)
+async function popAsk(start) { for (let i = 0; i < 12; i++) { await ev('EP.App.editor().focus()'); await keyMod(' ', 'Space', 32, 2); if (await popHas(start)) return true; } return false; }
 await sect('completion', async () => {
   await placeCaret('    cls(1);', 0);
   await insert('    cla'); await wait("EP.App.editor().getValue().indexOf('    cla') >= 0", 5000);
@@ -255,6 +256,16 @@ await sect('completion', async () => {
   const detail = await ev("(document.querySelector('.ide-pop-detail') || {}).textContent || ''");
   check(/util\.ember/.test(detail), 'completion: the detail says where clamp comes from: ' + detail.slice(0, 100));
   await shot('f3_completion');
+  await key('Escape', 'Escape', 27);
+  // typed and asked within one frame: the caret of the edit is reported after the list is open, and must not close it (a space or a dot among the letters did)
+  const fast = JSON.parse(await ev(`new Promise(function (done) {
+    const e = EP.App.editor(), ta = e.textarea; e.focus();
+    const typed = document.execCommand('insertText', false, ' + cla');
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true, bubbles: true, cancelable: true }));
+    const n = function () { return document.querySelectorAll('#ide-pop-list .ide-opt').length; }, at = n();
+    requestAnimationFrame(function () { requestAnimationFrame(function () { requestAnimationFrame(function () { done(JSON.stringify({ typed: typed, at: at, later: n() })); }); }); });
+  })`));
+  check(fast.typed && fast.at > 0 && fast.later > 0, 'completion: the list asked for in the same frame as the last letter stays open ' + JSON.stringify(fast));
   await key('Escape', 'Escape', 27);
   await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
   await insert(MAIN);

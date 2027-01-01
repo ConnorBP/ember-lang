@@ -2096,9 +2096,13 @@ Why, decisions and numbers: `docs/planning/plan_EMBER_WINDOW.md`, section 15; ho
 ## Room in the shader texts (2027-01-01, `feat/ll-shader-room`)
 Table, proof and what was decided against: `docs/planning/plan_GPU_SHADERS.md`, 10.15.
 - [x] Cairnlight's two long programs stood at 64,170 and 65,036 of 65,536 bytes: 38,054 and 38,500 now, for every cart by the writer (`console/core/shader_text.cpp`): functions nobody reaches, spaces, brackets and digits that change nothing. The same program to a driver (`tools/gpu_proof/same_program.cjs`, 112 of 112), the same pictures (138 of Cairnlight, 0 pixels).
-- [ ] On the handheld: the first start with no saved programs, later starts, and the ride, old and new in turn. One first start after the update builds every program again, since the texts are others.
+- [x] On the handheld (2027-01-01, old and new in turn): the first start with no saved programs builds `land` in 5.62 s (5.65 before), later starts show the land after 2.3 s as before, three pictures of the ride are the same to the last colour, 60 pictures a second. One first start after the update builds every program again, since the texts are others.
 - [ ] The first start still builds shaders for seconds there: the same program costs the chip's compiler the same. Shorter means a smaller program: what `land` needs only in rare views in a program of its own.
 - [ ] Names of our own are 11,000 of the 38,500 bytes: short ones would give about 7,500 more. The next reserve, if 27,000 free bytes are used up one day.
+
+## The list of names stays open (2027-01-01, `fix/list-stays-open`)
+- [x] Typed fast and asked at once with Ctrl+Space, the editor's list opened and was gone a frame later: the caret of the edit is reported after the next frame, and that report closed it when a space or a dot was among the letters. The list is told now (`web/console/ide_assist.js`); `crossfile_check` types and asks in one frame (six names, then none, with the editor of before).
+- [x] That was the red `crossfile` of three runs in two days. The check could not recover by itself: between two tries it pressed Escape, which leads the focus out of the editor when no list is open.
 
 ## Cairnlight: crates, lights, crops and bundles are things of the land (2027-01-01, `feat/ll-stores`)
 What the player gets, how it is kept safe, costs and older programs: `docs/planning/plan_LONG_LAND.md`, 6.5b; the code: `console/carts/cairnlight/long_stores.ember`, whose head explains the way of an entry.

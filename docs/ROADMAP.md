@@ -4194,6 +4194,14 @@ Open points: `TODO.md`, "Ember Window: games compiled ahead of time".
 
 Open points: `TODO.md`, "Ember Window: params, one source for every room".
 
+## Room in the Shader Texts, and a List That Stays Open (2027-01-01)
+
+- **What is new:** the writer of the shaders leaves out what changes nothing, so Cairnlight's two long programs have 27,000 of 65,536 bytes free again (500 before). Conveyor belts, rings on water and drifting rivers no longer fail for want of room.
+- **Lesson about a smaller text:** the chip's compiler takes as long as before (5.6 s for the largest program on the handheld). It works on the program, not on its letters.
+- **Lesson about a test that is red now and then:** the editor's list of names failed in three runs in two days and had been taken for a slow machine. It had asked twelve times for ten seconds: no machine is that slow. Behind it stood a real fault that anyone who types fast could meet.
+
+Open points: `TODO.md`, "Room in the shader texts".
+
 ## Cairnlight: The Stores Lie in the Land (2027-01-01)
 
 - **What is new:** in the Long Land there is no fixed number of crates, lit lamps, seedlings and bundles any more. Each is a thing of the land and sleeps and wakes with it; a crate keeps what is in it where it stands.

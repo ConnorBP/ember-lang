@@ -801,6 +801,7 @@
       if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey && (k === ' ' || k === 'i' || k === 'I' || ev.code === 'Space')) {
         if (ta.selectionStart !== ta.selectionEnd) return false;
         closePopup(); dismissFrom = -2;
+        if (pending) { pending = null; revealNext = true; }              // an edit of this frame whose caret is not reported yet: the list knows it already, and the late report would close it
         refreshPopup(true, false);
         return true;
       }
