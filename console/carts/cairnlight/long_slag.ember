@@ -1,0 +1,188 @@
+// THE LONG LAND, package ll-slag: what the slag is good for, and the three fires it belongs to (plan_LONG_LAND.md, 4.4, 5.2 and 5.2b). Hangs in the game through long_hooks.ember (sl_new, sl_tick, sl_draw);
+// fi_rule (long_fires.ember) asks sl_rule what these three lands want before their bowl takes a flame. Nothing here is saved: what counts are blocks, and the jet begins anew when one comes near.
+//   CINDERLANDS  slag in the 3 x 3 cells round and under the bowl chokes a flame. Water sets it (one bucket on the rim is enough: it runs over all of it); a keg blows it away (long_kegs.ember lk_balls);
+//                or a bucket of slag goes into the bowl: that is the fire, without any flame. What is quick leaves a tower that runs with slag; what is slow leaves one where pots are filled.
+//   KETTLES      a jet of hot water leaps over the bowl every 40 seconds, and a young flame needs 30 to take hold: the bowl takes one in the ten seconds after a jet, from dry hands. Whoever stands in the
+//                jet is wet, and a pot goes out. Or the jet is stopped: a stone that no keg breaks on its vent or over the bowl (what a keg breaks it throws off), or the pool is let out.
+//   PALE SANDS   the sand in the upper half of the stair chokes the flame. By day the wind brings it back through the twelve gaps of the rim: shut them, or dig by night, or use kegs and be quick.
+// And the bucket of slag is a flame for any other bowl, too (that land's own question stays), a kiln or a hearth with slag beside it burns without fuel, and no creature walks into slag.
+const SL_JET: i64 = 2400;              // from one jet to the next
+const SL_UP: i64 = 150;                // so long it stands
+const SL_WARN: i64 = 180;              // so long before it the vent boils and rumbles
+const SL_TAKE: i64 = 600;              // so long after it a flame is taken
+const SL_FIRST: i64 = 900;             // the first one after one has come within SL_NEAR blocks
+const SL_NEAR: i64 = 40;
+const SL_LOOSE: i64 = 12;              // so much sand in the stair does not matter
+const SL_WIND: i64 = 12;               // ticks from one gap of the rim to the next
+// the twelve gaps between the teeth of a rim, counted from the bowl
+const SL_GX: i64[12] = [3, 0, 0 - 3, 0, 3, 2, 0 - 3, 0 - 2, 3, 0 - 2, 0 - 3, 2];
+const SL_GZ: i64[12] = [0, 3, 0, 0 - 3, 2, 3, 0 - 2, 0 - 3, 0 - 2, 3, 2, 0 - 3];
+global sl_jn: i64 = 0;                 // the hour of the next jet, or of the one that stands; 0: no such tower is near
+global sl_jl: i64 = 0;                 // when the last one fell back; 0: none since one came near
+global sl_hot: bool = false;           // what is offered to the bowl is slag, not a flame
+global sl_gap: i64 = 0 - 1;            // the gap the wind blows through at the moment
+global sl_ask: i64 = 0; global sl_ask_c: i64 = 0;          // the bucket was held over something that burns: until when a second press pours it, and where
+global sl_thrown: i64 = 0; global sl_blown: i64 = 0;       // counters (the test reads them)
+
+fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; }
+fn sl_beside(x: i64, y: i64, z: i64) -> bool { for (let mut d: i64 = 0; d < 6; d += 1) { if (is_slag(vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]))) { return true; } } return false; }
+fn sl_flame() -> bool { return fl_bucket == B_SLAG && inv_count(I_BUCKET) > 0; }
+fn sl_held() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == I_BUCKET; }
+
+// ---- what the three bowls ask ----
+fn sl_cells(i: i64) -> i64 {           // slag round the bowl, in it, and round the post's top
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 18; k += 1) { if (is_slag(vox_get(ft_x[i] + k % 3 - 1, ft_y[i] - k / 9, ft_z[i] + (k / 3) % 3 - 1))) { n += 1; } }
+    return n;
+}
+fn sl_sand(i: i64) -> i64 {            // sand in the upper six steps of the stair
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 54; k += 1) { if (falls(vox_get(ft_x[i] + k % 3 - 1, ft_y[i] - 1 - k / 9, ft_z[i] + (k / 3) % 3 - 1))) { n += 1; } }
+    return n;
+}
+fn sl_vent(i: i64) -> bool {           // water feeds the vent, and nothing that holds lies on it
+    let x: i64 = ft_x[i] + LL_POOL_DX; let y: i64 = ft_y[i] - LL_BOWL - 2; let z: i64 = ft_z[i];
+    let a: i64 = vox_get(x, y, z); let b: i64 = vox_get(x, y + 1, z);
+    if (lk_wall(a) || lk_wall(b)) { return false; }
+    return is_water(a) || is_water(b) || is_water(vox_get(x + 1, y, z)) || is_water(vox_get(x - 1, y, z)) || is_water(vox_get(x, y, z + 1)) || is_water(vox_get(x, y, z - 1));
+}
+fn sl_roof(i: i64) -> bool { for (let mut k: i64 = 1; k <= 4; k += 1) { if (lk_wall(vox_get(ft_x[i], ft_y[i] + k, ft_z[i]))) { return true; } } return false; }
+fn sl_rule(i: i64) -> i64 {
+    let k: i64 = ft_k[i];
+    if (k == LL_CINDER && !sl_hot) { let n: i64 = sl_cells(i); if (n > 0) { fi_mp = n; return FM_SLAG; } }
+    if (k == LL_SANDS) { let n: i64 = sl_sand(i) - SL_LOOSE; if (n > 0) { fi_mp = n; return FM_SAND; } }
+    if (k == LL_KETTLE && sl_vent(i) && !sl_roof(i)) {
+        if (g_wet != 0 || g_time < g_wet_until) { return FM_WET; }
+        if (sl_jl == 0 || g_time - sl_jl > SL_TAKE) { fi_mp = sl_jn == 0 ? SL_JET / 60 : clamp((sl_jn - g_time + 59) / 60, 0, 99); return FM_JET; }
+    }
+    return is_water(vox_get(ft_x[i], ft_y[i], ft_z[i])) ? FM_POOL : FM_NONE;
+}
+// USE on a cold bowl with no pot in the hands. 0: nothing of this file; 1: answered; 2: the empty bucket takes what stands in the bowl
+fn sl_bowl(i: i64) -> i64 {
+    let x: i64 = ft_x[i]; let y: i64 = ft_y[i]; let z: i64 = ft_z[i]; let v: i64 = vox_get(x, y, z);
+    if (sl_held() && fl_bucket == 0 && (is_water(v) || is_slag(v))) { return 2; }
+    if (sl_held() && fl_bucket == B_WATER && v == 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
+    if (!sl_flame() || (!sl_held() && inv_count(B_STONE) > 0 && ft_k[i] != LL_CINDER)) { return 0; }
+    sl_hot = true;
+    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } }          // (an emberstone that waited there comes back)
+    sl_hot = false;
+    return 1;
+}
+
+// ---- the jet of the Kettles ----
+fn sl_throw(x: i64, y: i64, z: i64) {          // what a keg would break flies off the vent, or off the bowl
+    let v: i64 = vox_get(x, y, z);
+    if (!lk_soft(v) || (v < 64 && ((LK_LISTED_L >> v) & 1) != 0)) { return; }
+    on_broken(v, x, y, z); vox_set(x, y, z, B_AIR); ll_dug(v, x, y, z); drop_out(drop_of(v), 1, x, y + 1, z);
+    sl_thrown += 1; fi_mp = 0; fi_say(FM_THROWN);
+}
+fn sl_soaks() -> bool {                // you stand in it: on the tower's top or at the vent, with nothing over you
+    let x: i64 = (g_px >> 8) - ft_x[12]; let y: i64 = (g_py >> 8) - ft_y[12]; let z: i64 = (g_pz >> 8) - ft_z[12];
+    if (abs(z) > 3 || !((abs(x) <= 3 && y > 0 - 5) || (abs(x - LL_POOL_DX) <= 2 && y > 0 - 16))) { return false; }
+    return !roof_over(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8);
+}
+fn sl_jet_tick() {
+    if (sl_jn == 0) { sl_jn = g_time + SL_FIRST; sl_jl = 0; if (ft_b[12] == 0) { hint_show(H_KETTLE); } }
+    if (!sl_vent(12)) { sl_gap = 0 - 1; sl_jn = max(sl_jn, g_time + SL_WARN); return; }
+    let t: i64 = g_time - sl_jn;
+    if (t < 0 - SL_WARN) { return; }
+    if (t < 0) { if (t % 15 == 0) { voice(4, 9 + t / 30); tone(70 + (t + SL_WARN) / 4, 50, 220); } return; }
+    if (t < 24 && sl_gap < 0) {          // (once a jet; sitting by a fire lets 24 ticks go by in one)
+        sl_gap = 0; sfx_hiss(); voice(4, 11); tone(240, 420, 700);
+        for (let mut k: i64 = 1; k <= 4; k += 1) { sl_throw(ft_x[12], ft_y[12] + k, ft_z[12]); if (k <= 2) { sl_throw(ft_x[12] + LL_POOL_DX, ft_y[12] - LL_BOWL - k, ft_z[12]); } }
+        if (ft_b[12] == 0 && !sl_roof(12)) { sl_throw(ft_x[12], ft_y[12], ft_z[12]); }
+    }
+    if (t >= SL_UP) { sl_gap = 0 - 1; sl_jl = g_time; sl_jn += SL_JET; return; }
+    if (sl_soaks()) { g_wet_until = max(g_wet_until, g_time + SL_TAKE + 300); if (fi_ps == FP_HAND && fi_n > 0) { fi_pot_out(1); } }
+}
+
+// ---- the wind of the Pale Sands: one gap after the other, each lets a block of sand through to the nearest column of the stair ----
+fn sl_open(k: i64) -> bool { let v: i64 = vox_get(ft_x[12] + SL_GX[k], ft_y[12], ft_z[12] + SL_GZ[k]); return v == 0 || falls(v); }
+fn sl_wind_tick() {
+    if (ft_b[12] != 0 || fi_d2(12) > 144 || is_night()) { sl_gap = 0 - 1; return; }
+    if (g_play_t % SL_WIND != 7) { return; }
+    let was: i64 = sl_gap; sl_gap = 0 - 1;
+    let x: i64 = ft_x[12]; let y: i64 = ft_y[12]; let z: i64 = ft_z[12];
+    if (was >= 0) {
+        let wx: i64 = x + clamp(SL_GX[was], 0 - 1, 1); let wz: i64 = z + clamp(SL_GZ[was], 0 - 1, 1);
+        if (vox_get(wx, y - 1, wz) == 0 && vox_get(wx, y, wz) == 0 && vox_get(wx, y + 1, wz) == 0 && fall_go(B_SAND, wx, y + 1, wz)) { sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); }
+    }
+    let k: i64 = (g_play_t / SL_WIND) % 12;
+    if (sl_sand(12) < 42 && sl_open(k)) { sl_gap = k; }          // (an untouched stair is full to the brim)
+}
+
+fn sl_tick() {
+    if (fi_d2(12) > SL_NEAR * SL_NEAR || ft_g[12] != 0) { sl_jn = 0; sl_gap = 0 - 1; return; }          // (a tower within 40 blocks is always the one of one's own march: the middle of the table)
+    if (ft_k[12] == LL_KETTLE) { sl_jet_tick(); } else if (ft_k[12] == LL_SANDS) { sl_wind_tick(); }
+}
+
+// ---- pouring ----
+// slag would burn what one owns near the place: how many such blocks (a seedling, a crop, thatch, a curtain, a rushlight, the pot, a keg) lie within its three blocks
+fn sl_risk(x: i64, y: i64, z: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 245; k += 1) {
+        let v: i64 = vox_get(x + k % 7 - 3, y + 1 - k / 49, z + (k / 7) % 7 - 3);
+        if (v == B_SPROUT || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_THATCH || v == B_CURTAIN || v == B_RUSH || v == B_POT || v == B_KEG) { n += 1; }
+    }
+    return n;
+}
+fn sl_may(c: i64) -> bool {            // may the bucket be poured out at c? Slag that would burn something asks first
+    if (fl_bucket != B_SLAG) { return true; }
+    let n: i64 = sl_risk(px_of(c), py_of(c), pz_of(c));
+    if (n == 0 || (sl_ask >= g_play_t && sl_ask_c == c)) { sl_ask = 0; return true; }
+    sl_ask = g_play_t + 240; sl_ask_c = c; fi_mp = n; fi_say(FM_BURN);
+    return false;
+}
+fn sl_poured(c: i64, id: i64) { if (id == B_SLAG) { fl_burns(px_of(c), py_of(c), pz_of(c)); } }
+fn sl_scooped(id: i64) {
+    if (id != B_SLAG) { return; }
+    hint_show(H_SCOOP);
+    if (fi_land_here() == LL_CINDER) { ld_dug(B_SLAG, 0, 0, 0); }          // (an order for black powder wants a fire for its ash)
+}
+// a step ahead of a walking creature lies slag: it stops. One that slag has come to is gone
+fn sl_shuns(i: i64, dx: i64, dz: i64, d: i64) -> bool {
+    let y: i64 = cx(c_y(i));
+    if (is_slag(vox_get(cx(c_x(i)), y, cx(c_z(i))))) { c_kill(i, false); sfx_hiss(); return true; }
+    let x: i64 = cx(c_x(i) + (dx * 200) / max(d, 1)); let z: i64 = cx(c_z(i) + (dz * 200) / max(d, 1));
+    return is_slag(vox_get(x, y, z)) || is_slag(vox_get(x, y - 1, z));
+}
+
+// ---- drawing: the boiling vent, the jet and its rain, the sand in the wind ----
+fn sl_load() {
+    sprite(r"""
+        ....7..7....
+        ..7.67.76...
+        .767777677..
+        ..7776777.7.
+        7.67777767..
+        .777f77777..
+        ..767777f76.
+        .7777767777.
+        7.677f77776.
+        ..77777767..
+        .7.7677777.7
+        ..6.7767.6..
+        ...7..7.7...
+        .....6......
+    """, 61);
+}
+fn sl_draw() {
+    if (sl_jn != 0) {
+        let t: i64 = g_time - sl_jn; if (t < 0 - SL_WARN) { return; }
+        let vx: i64 = (ft_x[12] + LL_POOL_DX) * 256 + 128; let vy: i64 = (ft_y[12] - LL_BOWL) * 256; let vz: i64 = ft_z[12] * 256 + 128;
+        if (!sl_vent(12)) { return; }
+        if (t < 0) { let h: i64 = 60 + (t + SL_WARN) * 2; for (let mut k: i64 = 0; k < 3; k += 1) { vox_at(vx + isin(k * 1365 + t * 90) / 90, vy - 30, vz + icos(k * 1365 + t * 90) / 90); vox_spr(61, 200, h, (t >> 3) & 1); } return; }
+        let top: i64 = (LL_BOWL + 5) * 256; let up: i64 = min(t * 220, top);          // it rises in a third of a second, leans over and rains on the tower
+        for (let mut k: i64 = 0; k < 20; k += 1) {
+            let u: i64 = (g_play_t * 14 + k * 51) & 1023;
+            if (u < 512) { let h: i64 = (up * u) / 512; vox_at(vx - (h * h) / 24000, vy + h, vz + isin(k * 700 + g_play_t * 40) / 260); vox_spr(61, 190 + u / 3, 420, k & 1); }
+            else if (t > 24) { let w: i64 = u - 512; let r: i64 = (k * 5) % 7 - 3; vox_at(vx - 760 - (w * (3 + abs(r))) / 2, vy + top - (w * w) / 190, vz + r * w / 2); vox_spr((k & 1) == 0 ? 61 : 57, 260, 260, 0); }
+        }
+        return;
+    }
+    if (sl_gap >= 0 && ft_k[12] == LL_SANDS) {
+        let a: i64 = (g_play_t + SL_WIND - 7) % SL_WIND; let gx: i64 = SL_GX[sl_gap]; let gz: i64 = SL_GZ[sl_gap]; let wx: i64 = clamp(gx, 0 - 1, 1); let wz: i64 = clamp(gz, 0 - 1, 1);
+        vox_at(ft_x[12] * 256 + 128 + gx * 320 + ((wx * 256 - gx * 320) * a) / SL_WIND, ft_y[12] * 256 + 200 - a * 6, ft_z[12] * 256 + 128 + gz * 320 + ((wz * 256 - gz * 320) * a) / SL_WIND);
+        vox_spr(64 + side_tex(B_SAND), 200, 150, 0);
+    }
+}

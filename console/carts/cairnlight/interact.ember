@@ -86,16 +86,19 @@ fn fall_check(x: i64, y: i64, z: i64) {
     if (y < 2 || y > g_wy - 5) { return; }
     let id: i64 = vox_get(x, y, z);
     if (!falls(id) || be_sand(x, y, z, id) || !free_cell(x, y - 1, z)) { return; }
+    if (fall_go(id, x, y, z)) { vox_set(x, y, z, fl_hole(x, y, z)); }
+}
+fn fall_go(id: i64, x: i64, y: i64, z: i64) -> bool {          // a block lets go at (x, y, z), when one of the eight is free
     for (let mut f: i64 = 0; f < 8; f += 1) {
         if (g_fl_id[f] == 0) {
             g_fl_id[f] = id;
             g_fl_t[f] = 0;
-            vox_set(x, y, z, fl_hole(x, y, z));
             body_size(8 + f, 230, 230, 0);
             body_set(8 + f, x * 256 + 128, y * 256, z * 256 + 128);
-            return;
+            return true;
         }
     }
+    return false;
 }
 fn fall_land(f: i64) {
     let bi: i64 = 8 + f;

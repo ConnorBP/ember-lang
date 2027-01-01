@@ -354,11 +354,11 @@ fn lk_balls(cx0: i64, cy0: i64, cz0: i64) -> i64 {
             if (((m >> b) & 1) == 0) { continue; }
             m = m & (0 - 1 - (1 << b));
             let kind: i64 = half * 64 + b;
-            if (!lk_soft(kind)) { continue; }
+            if (!lk_soft(kind) && !is_slag(kind)) { continue; }          // (slag is blown out of its bed, and nothing of it is left to pick up)
             lk_kinds += 1;
             let n: i64 = vox_ball(cell(cx0, cy0, cz0), 12, B_AIR, kind);
             changed += n;
-            if (n > 0) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
+            if (n > 0 && !is_slag(kind)) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
         }
     }
     return changed;

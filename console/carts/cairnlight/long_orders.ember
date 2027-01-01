@@ -97,7 +97,7 @@ fn ld_dug(id: i64, x: i64, y: i64, z: i64) {
     else if (l == LL_SANDS && id == B_SAND) { g = 5; }
     else if (l == LL_KETTLE && id == B_CRUST) { g = 6; }
     else if (l == LL_CINDER && id == B_ASH) { g = 7; }
-    else if (l == LL_CINDER && id == B_BLAZE) { if (!ld_ordered(7)) { return; } ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
+    else if (l == LL_CINDER && (id == B_BLAZE || id == B_SLAG)) { if (!ld_ordered(7)) { return; } ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
     if (g < 0 || !ld_ordered(g)) { return; }          // only the good that a taken order asks for is worked at: a bridge of reeds or a pit in the fen is nobody's load
     ld_cnt[g] += 1;
     if (g == 7) { if (ld_cnt[7] >= LD_NEED[7] && ld_coal > 0) { ld_make(7); return; } ld_cnt[7] = min(ld_cnt[7], LD_NEED[7]); }

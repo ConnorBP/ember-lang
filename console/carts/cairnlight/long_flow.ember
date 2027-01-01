@@ -102,7 +102,7 @@ fn fl_tick() {
         let c: i64 = flow_next();
         if (c == 0 - 1) { break; }
         let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let now: i64 = vox_get(x, y, z);
-        if (now == B_CLINKER) { fl_clinker += 1; let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
+        if (now == B_CLINKER) { fl_clinker += 1; if (fl_d2(x, y, z) < 145) { hint_show(H_CLINK); } let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
         else if (now == B_SRUN) { fl_burns(x, y, z); fl_crackle(x, y, z); }
         else if (now == B_RUN) { fl_wets(x, y, z); }
         if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } st_washed(was, x, y, z, now == B_RUN); }
@@ -140,10 +140,11 @@ fn fl_use_bucket() -> bool {
     if (fl_bucket == 0) {
         let c: i64 = fl_aimed(); if (is_none(c)) { return false; }
         let id: i64 = vox_dip(px_of(c), py_of(c), pz_of(c)); if (id == 0) { return false; }
-        fl_bucket = id; sfx_pickup(); g_lab_t = 120; return true;
+        fl_bucket = id; sfx_pickup(); g_lab_t = 120; sl_scooped(id); return true;
     }
     let t: i64 = place_target(); if (is_none(t)) { return false; }
-    vox_set(px_of(t), py_of(t), pz_of(t), fl_bucket); fl_bucket = 0; sfx_place(); g_lab_t = 120; return true;
+    if (!sl_may(t)) { return true; }
+    let id: i64 = fl_bucket; vox_set(px_of(t), py_of(t), pz_of(t), id); fl_bucket = 0; sfx_place(); g_lab_t = 120; sl_poured(t, id); return true;
 }
 
 // ---- for the shader of the land (gpu.ember) ----
