@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // cairnlight_cords_test.cjs <REPO> <module.js> [--quick]
 'use strict';
+const path = require('path');
+const fs = require('fs');
+const zlib = require('zlib');
 const B = require('./cairnlight_belts_test.cjs');
 const { S, K, belt, crate, spout, held, goods, workOf, countHere, readInto, stand, stick, me, F1, many, off } = B;
 const { CART, FLOOR, mutate, rng, cmd, run, tk, same, show, sum } = S;
@@ -222,6 +225,66 @@ async function ridingSection() {
   const c = await trip(mutate(CART, 'if (cd_fix && vox_ready() >= 48) { cd_fix = false; cd_lands(); }', '')); control(c.worst, 'a ride that is not put right after a load (' + JSON.stringify(c.worst) + ')');
 }
 
+// ================================================================ into the ground, the floor, the wall
+async function intoSection() {
+  section('into');
+  const g = await S.fresh(CART), { s, bx, bz } = g, put = async (id, x, y, z, face, force) => { const e = await cmd(s, 806, x, y, z, face, force ? 1 : 0); return e[0] === 1; }, have = async (id) => (await cmd(s, 14, 0, 0, 0, id))[1], r = {}; await S.give(s, 0, CORD, 9); await cmd(s, 6, 0); await cmd(s, 16, bx + 2, FLOOR, bz + 2, K.B_TURF); await cmd(s, 16, bx + 4, F1, bz + 2, K.B_BRICKS);
+  r.turf = [await put(CORD, bx + 2, FLOOR, bz + 2, 3), await get(s, bx + 2, FLOOR, bz + 2), await have(K.B_LOAM) + await have(K.B_TURF)]; r.floor = [await put(CORD, bx + 3, FLOOR, bz + 2, 3), await get(s, bx + 3, FLOOR, bz + 2), await have(K.B_BOARDS)]; r.wall = [await put(CORD, bx + 4, F1, bz + 2, 4), await get(s, bx + 4, F1, bz + 2), await have(K.B_BRICKS)];
+  r.front = [await put(CORD, bx + 6, FLOOR, bz + 2, 3, true), await get(s, bx + 6, FLOOR, bz + 2), await get(s, bx + 6, F1, bz + 2)]; r.stone = [await cmd(s, 16, bx + 7, FLOOR, bz + 2, K.B_CLINKER), await put(CORD, bx + 7, FLOOR, bz + 2, 3), await get(s, bx + 7, FLOOR, bz + 2), await get(s, bx + 7, F1, bz + 2)].slice(1); r.left = await have(CORD);
+  check(r.turf.join() === 'true,53,0' && r.floor.join() === 'true,53,1' && r.wall.join() === 'true,53,1' && r.front.join() === 'true,' + K.B_BOARDS + ',53' && r.stone.join() === 'true,' + K.B_CLINKER + ',53' && r.left === 4, 'a cord goes into ground, boards and bricks (what was built comes back), before clinker and with the careful button in front (' + JSON.stringify(r) + ')');
+  // with the button held it is drawn along what one looks at, and nothing is piled up
+  await S.give(s, 0, CORD, 50); await cmd(s, 702, bx - 12, FLOOR, bz - 12, 24, K.B_TURF); for (let x = -12; x < 12; x++) await cmd(s, 802, bx + x, F1, bz - 12, 24, 2); await cmd(s, 46, 0); await cmd(s, 120, bx - 4, F1, bz - 9, 0, -5000); await run(s, 3, 0); await stick(s, 230, 1 << 12, 0, -70); await stick(s, 2, 0, 0, 0); const on = [], over = []; for (let z = -11; z < 11; z++) { if (netty(await get(s, bx - 4, FLOOR, bz + z))) on.push(z); if (netty(await get(s, bx - 4, F1, bz + z))) over.push(z); } const run1 = on.length && on.at(-1) - on[0] + 1 === on.length;
+  check(on.length >= 8 && run1 && over.length === 0, 'held and walking it is one line in the ground (' + on + ' | ' + over + ')'); end(g);
+}
+
+// ================================================================ over the border of two region files, far away, and a battery that dies at every moment
+async function borderSection() {
+  section('border');
+  const ids = [K.I_TIN, K.I_SILK, K.I_BRONZE, K.I_RESIN];
+  const over = async (src, faults, every) => {
+    const g = await S.fresh(src), { s, host, bz } = g, x = 512, z = bz + 3; await S.floor(s, x - 14, bz - 12, 28, 24); await S.go(s, x, F1, bz - 6); await S.floor(s, x - 14, bz - 12, 28, 24); await S.go(s, x, F1, bz - 6);
+    await cords(s, x - 9, FLOOR, z, 18, 0); await place(s, PULL, x - 10, FLOOR, z); await place(s, PULL, x + 9, FLOOR, z); for (const k of [-8, -3, 2, 7]) await place(s, K.B_LAMP, x + k, FLOOR, z - 1); await place(s, K.B_DOOR, x + 5, F1, z);
+    await cmd(s, 16, x + 3, FLOOR - 1, z + 1, K.B_SLATE); await cords(s, x + 3, F1, z, 6, 1); await place(s, LIFT, x + 3, FLOOR, z + 1); for (let i = 0; i < 14; i++) await cmd(s, 609, K.I_TIN, 50, x + 3, F1, z + 1); await cmd(s, 609, K.I_SILK, 7, x + 3, F1, z + 1);
+    await crate(s, x - 10, z + 2, [K.I_BRONZE, 50], [K.I_RESIN, 50]); await spout(s, x - 9, z + 2); await belt(s, x - 8, z + 2, 1, 3); await belt(s, x - 5, z + 2, 2, 1); await belt(s, x - 5, z + 1, 1, 9); await crate(s, x + 4, z + 2); await belt(s, x + 4, z + 1, 0, 1); await S.settle(s); await cmd(s, 617); const want = await countHere(s), pics = S.film(host); faults(host);
+    const step = async (n) => { await cmd(s, 17); await run(s, n, 0); }; await use(s, x - 10, FLOOR, z); await step(7); await step(30); await step(40); await use(s, x + 9, FLOOR, z); await step(3); await step(50); await cmd(s, 604, x, FLOOR, z); await step(60); await use(s, x - 10, FLOOR, z); await step(25); await place(s, CORD, x, FLOOR, z); await step(2); await step(60); await use(s, x - 10, FLOOR, z); await step(100);
+    await S.go(s, x + 300, 40, bz); await step(60); await step(60); await S.go(s, x, F1, bz - 6); await use(s, x + 9, FLOOR, z); await step(50); await step(200);
+    host.be.fails = null; host.bs.refuse = null; const look = async (t) => { await run(t, 400, 0); await cmd(t, 617); const m = await netsOf(t, x - 14, bz - 12, 28), w = wrongIn(m, 0); return [w.bad.slice(0, 3).join(', '), [...m.values()].filter((v) => v === LIFT).length, w.nets]; }; const w0 = await look(s), live = await countHere(s); host.be.landed = host.bs.landed = null; await S.settle(s); const fin = await countHere(s); await S.kill(s, host); pics.push(S.copyOf(host));
+    const bad = []; if (!same(live, want, ids) || !same(fin, want, ids) || w0[0] || w0[1] !== 1) bad.push('while it ran: ' + show(live, ids) + ' then ' + show(fin, ids) + ' ' + w0); let n = 0, apart = 0;
+    for (const q of pics.filter((_, i) => i === pics.length - 1 || i % every === every - 1)) {
+      n++; const h = S.hostFrom(q), t = await S.boot(h, src); await S.toPlay(t); await S.go(t, x, F1, bz - 6); const w = await look(t), a = await countHere(t); await S.settle(t); const b = await countHere(t); h.drv.unbind(); if (w[2] === 2) apart++; if (!same(a, want, ids) || !same(b, want, ids) || w[0] || w[1] !== 1) bad.push('moment ' + n + ': ' + show(a, ids) + ' then ' + show(b, ids) + ' ' + JSON.stringify(w)); if (bad.length > 2) break;
+    }
+    return { bad, n, apart, want: show(want, ids) };
+  };
+  const plans = [['every write works', () => {}], ['the second write of the land fails', S.nth(1)], ['the third and the fifth fail', S.nth(2, 4)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(1, 4)(h); }]]; let moments = 0;
+  for (const [name, f] of process.env.CORDS_WRONG ? [] : QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 4 : 1); moments += q.n; check(q.bad.length === 0, name + ': a net over the border of two files, the battery dies at ' + q.n + ' moments (' + q.apart + ' with the net in two): every time lamps, door and cords are as their pulls say, there is one lift, and everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
+  console.log('   ' + moments + ' moments at which the battery died');
+  const wrong = [['a net that is only looked at when somebody pulls', 'if (j == cd_kn) { cd_ask(k, 0); }', 'if (j == cd_kn) { }', S.nth(1)], ['a bundle on a lift that leaves nothing behind in the block where it lay', 'if (((st_ld >> u) & 1) != 0) {\n        if (!st_cover', 'if (false) {\n        if (!st_cover', () => {}]];
+  for (const [name, a, b, f] of process.env.CORDS_WRONG ? [wrong[+process.env.CORDS_WRONG]] : wrong) { const q = await over(mutate(CART, a, b), f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
+}
+
+// ================================================================ a net of which a part is not made yet
+async function asleepSection() {
+  section('asleep');
+  const far = async (src) => {
+    const g = await S.fresh(src), { s, host, bx, bz } = g, x = bx + 48; await S.go(s, x + 20, 40, bz); await S.floor(s, x - 2, bz - 4, 24, 24); await S.floor(s, x + 22, bz - 4, 27, 24); await S.go(s, x + 20, F1, bz); await S.floor(s, x - 2, bz - 4, 24, 24); await S.floor(s, x + 22, bz - 4, 27, 24); await S.go(s, x + 20, F1, bz);
+    await place(s, PULL, x, FLOOR, bz + 2); await cords(s, x + 1, FLOOR, bz + 2, 46, 0); await place(s, K.B_LAMP, x + 46, F1, bz + 2); await run(s, 40, 0); const o = [await get(s, x + 46, F1, bz + 2)]; await use(s, x, FLOOR, bz + 2); await run(s, 30, 0); o.push(await get(s, x + 46, F1, bz + 2));
+    // pulled and let go here; then the lamp's end is dug up by another world's hand, one stands at the pull's far side and comes in from a fresh start
+    await S.go(s, bx, 40, bz); await S.save(s); await run(s, 140, 0); await S.save(s); await S.kill(s, host); const t = await S.boot(host, src); await S.toPlay(t); const e = []; for (let i = 0; i < 200; i++) { const q = await info(t); e.push(q.held + q.q); if (i === 3) { await use(t, x, FLOOR, bz + 2); } } await run(t, 200, 0); await S.go(t, x + 20, F1, bz); await run(t, 60, 0); const m = await netsOf(t, x - 2, bz - 4, 26), m2 = await netsOf(t, x + 22, bz - 4, 27), w = wrongIn(new Map([...m, ...m2]), 0); o.push(await get(t, x + 46, F1, bz + 2)); end({ host }); return [o.map((v) => (v === K.B_LAMP ? 1 : 0)).join(''), w.bad.length, w.nets].join(' ');
+  };
+  const a = await far(CART); check(a === '010 0 1', 'a cord 47 long is pulled and let go while its far end is not made yet: when it is, the lamp there is told (' + a + ')');
+}
+
+// ================================================================ older programs
+async function programsSection() {
+  section('programs');
+  const BEFORE = zlib.brotliDecompressSync(fs.readFileSync(path.join(__dirname, 'cairnlight_before_cords.ember.br'))).toString();          // the game of the day before this package
+  const meet = async (host, src) => { const q = await S.boot(host, S.older(src), true); await S.untilMode(q, 1); await run(q, 5, 0); await S.press(q, S.BTN.A, 4); await run(q, 60, 0); let st = await tk(q, 0); const first = st.mode; await S.press(q, S.BTN.A, 4); await run(q, 10, 0); await S.press(q, S.BTN.A, 4); await run(q, 2200, 0); st = await tk(q, 0); host.drv.unbind(); return [first, st.mode]; };
+  for (const [id, name] of [[CORD, 'a cord'], [PLATE, 'a plate'], [LIFT, 'a lift'], [EYE, 'a dusk eye']]) { const h = await S.fresh(CART); await place(h.s, id, h.bx, F1, h.bz + 4); const v = (await cmd(h.s, 704))[3]; check(v === 300 + K.LL_NEWEST, name + ' marks the world (' + v + ')'); end(h); }
+  const g = await S.fresh(CART), { s, host, bx, bz } = g; await crate(s, bx - 6, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 33]); await cords(s, bx, F1, bz + 4, 5, 0); await S.save(s); const want = await countHere(s); await S.kill(s, host); const snap = S.bytesOf(host), regs = host.be.m.size, m = await meet(host, BEFORE);
+  check(m[0] === 9 && m[1] !== 2 && S.bytesOf(host)[3] === snap[3] && host.be.m.size === regs, 'the game of the day before shows it in its list, does not play it and never writes its block (modes ' + m.join(', ') + ')'); const t = await S.boot(host); await S.toPlay(t); await S.go(t, bx, F1, bz); const c = await countHere(t); check(same(c, want, [K.I_BRONZE, K.I_RESIN]), 'the new game finds everything'); end(g);
+  const u = await S.fresh(mutate(CART, 'const WD_CORDS: i64 = 3;', 'const WD_CORDS: i64 = 2;')); await place(u.s, CORD, u.bx, F1, u.bz + 4); await S.save(u.s); await S.kill(u.s, u.host); const q = await meet(u.host, BEFORE); control(q[1] === 2 || q[0] === 2, 'a world with cords that is not marked: the old game plays it (modes ' + q + ')');
+}
+
 async function main() {
   M = await S.open();
   if (want('words')) await wordsSection();
@@ -229,8 +292,12 @@ async function main() {
   if (want('plates')) await platesSection();
   if (want('hears')) await hearsSection();
   if (want('dusk')) await duskSection();
+  if (want('into')) await intoSection();
   if (want('lift')) await liftSection();
   if (want('riding')) await ridingSection();
+  if (want('border')) await borderSection();
+  if (want('asleep')) await asleepSection();
+  if (want('programs')) await programsSection();
   for (const n of [...ONLY, ...SKIP]) check(asked.has(n), 'there is a section ' + n);
   if (fails) { console.log('cairnlight_cords_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_cords_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
