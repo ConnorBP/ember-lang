@@ -230,8 +230,8 @@ async function intoSection() {
   section('into');
   const g = await S.fresh(CART), { s, bx, bz } = g, put = async (id, x, y, z, face, force) => { const e = await cmd(s, 806, x, y, z, face, force ? 1 : 0); return e[0] === 1; }, have = async (id) => (await cmd(s, 14, 0, 0, 0, id))[1], r = {}; await S.give(s, 0, CORD, 9); await cmd(s, 6, 0); await cmd(s, 16, bx + 2, FLOOR, bz + 2, K.B_TURF); await cmd(s, 16, bx + 4, F1, bz + 2, K.B_BRICKS);
   r.turf = [await put(CORD, bx + 2, FLOOR, bz + 2, 3), await get(s, bx + 2, FLOOR, bz + 2), await have(K.B_LOAM) + await have(K.B_TURF)]; r.floor = [await put(CORD, bx + 3, FLOOR, bz + 2, 3), await get(s, bx + 3, FLOOR, bz + 2), await have(K.B_BOARDS)]; r.wall = [await put(CORD, bx + 4, F1, bz + 2, 4), await get(s, bx + 4, F1, bz + 2), await have(K.B_BRICKS)];
-  r.front = [await put(CORD, bx + 6, FLOOR, bz + 2, 3, true), await get(s, bx + 6, FLOOR, bz + 2), await get(s, bx + 6, F1, bz + 2)]; r.stone = [await cmd(s, 16, bx + 7, FLOOR, bz + 2, K.B_CLINKER), await put(CORD, bx + 7, FLOOR, bz + 2, 3), await get(s, bx + 7, FLOOR, bz + 2), await get(s, bx + 7, F1, bz + 2)].slice(1); r.left = await have(CORD);
-  check(r.turf.join() === 'true,53,0' && r.floor.join() === 'true,53,1' && r.wall.join() === 'true,53,1' && r.front.join() === 'true,' + K.B_BOARDS + ',53' && r.stone.join() === 'true,' + K.B_CLINKER + ',53' && r.left === 4, 'a cord goes into ground, boards and bricks (what was built comes back), before clinker and with the careful button in front (' + JSON.stringify(r) + ')');
+  r.front = [await put(CORD, bx + 6, FLOOR, bz + 2, 3, true), await get(s, bx + 6, FLOOR, bz + 2), await get(s, bx + 6, F1, bz + 2)]; r.stone = [await cmd(s, 16, bx + 7, FLOOR, bz + 2, K.B_CAIRN), await put(CORD, bx + 7, FLOOR, bz + 2, 3), await get(s, bx + 7, FLOOR, bz + 2), await get(s, bx + 7, F1, bz + 2)].slice(1); r.left = await have(CORD);
+  check(r.turf.join() === 'true,53,0' && r.floor.join() === 'true,53,1' && r.wall.join() === 'true,53,1' && r.front.join() === 'true,' + K.B_BOARDS + ',53' && r.stone.join() === 'true,' + K.B_CAIRN + ',53' && r.left === 4, 'a cord goes into ground, boards and bricks (what was built comes back), before cairnstone and with the careful button in front (' + JSON.stringify(r) + ')');
   // with the button held it is drawn along what one looks at, and nothing is piled up
   await S.give(s, 0, CORD, 50); await cmd(s, 702, bx - 12, FLOOR, bz - 12, 24, K.B_TURF); for (let x = -12; x < 12; x++) await cmd(s, 802, bx + x, F1, bz - 12, 24, 2); await cmd(s, 46, 0); await cmd(s, 120, bx - 4, F1, bz - 9, 0, -5000); await run(s, 3, 0); await stick(s, 230, 1 << 12, 0, -70); await stick(s, 2, 0, 0, 0); const on = [], over = []; for (let z = -11; z < 11; z++) { if (netty(await get(s, bx - 4, FLOOR, bz + z))) on.push(z); if (netty(await get(s, bx - 4, F1, bz + z))) over.push(z); } const run1 = on.length && on.at(-1) - on[0] + 1 === on.length;
   check(on.length >= 8 && run1 && over.length === 0, 'held and walking it is one line in the ground (' + on + ' | ' + over + ')'); end(g);
@@ -285,6 +285,87 @@ async function programsSection() {
   const u = await S.fresh(mutate(CART, 'const WD_CORDS: i64 = 3;', 'const WD_CORDS: i64 = 2;')); await place(u.s, CORD, u.bx, F1, u.bz + 4); await S.save(u.s); await S.kill(u.s, u.host); const q = await meet(u.host, BEFORE); control(q[1] === 2 || q[0] === 2, 'a world with cords that is not marked: the old game plays it (modes ' + q + ')');
 }
 
+// ================================================================ thousands of actions, kills, and the books
+async function randomRun(src, rounds, seed, o) {
+  const R = rng(seed), IDS = B.IDS, stat = { acts: 0, kills: 0, nets: 0, pulls: 0, rides: 0, stood: 0, bundles: 0, heaps: 0, dug: 0, blasts: 0, deaths: 0, away: 0, nights: 0, faults: 0, cords: 0, most: 0, moved: 0, worst: 0 }, out = { bad: [], stat };
+  const g = await S.fresh(src, { bare: true }); let s = g.s; const host = g.host; S.setLevel(1); await cmd(s, 625, 1);
+  const bases = [[g.bx, g.bz], [512 + (g.bx >> 9) * 512, g.bz + 30]], lifts = [[], []]; let here = 0; const travel = async (i) => { here = i; await S.go(s, bases[i][0] - 12, F1, bases[i][1] - 12); };
+  const chaos = () => { const salt = R(97); host.slotDelay = s.slotDelay = (slot) => 1 + ((slot * 7 + salt) % 9) * (salt % 3); host.be.slow = () => (salt % 5 === 0 ? 40 : R(6)); }, calm = () => { host.be.slow = () => 0; host.slotDelay = s.slotDelay = null; };
+  const ground = async (i) => { await S.floor(s, bases[i][0] - 14, bases[i][1] - 14, 29, 29); await travel(i); }, at = (k) => k.split(',').map(Number), one = (l) => l[R(l.length)], spare = async () => cmd(s, 120, bases[here][0] - 12, F1, bases[here][1] - 12, 0, 0);
+  const box = () => netsOf(s, bases[here][0] - 14, bases[here][1] - 14, 29, FLOOR - 2, 14), find = async (f) => [...(await box())].filter(([, v]) => f(v)).map(([k]) => at(k));
+  const put = async (id, x, y, z) => { if (Math.abs(x - bases[here][0]) > 13 || Math.abs(z - bases[here][1]) > 13 || y < FLOOR || y > FLOOR + 8 || lifts[here].some(([a, b]) => a === x && b === z) || (x < bases[here][0] - 10 && z < bases[here][1] - 10)) return false; const v = await get(s, x, y, z); if (v !== 0 && v !== K.B_BOARDS) return false; const e = await place(s, id, x, y, z); if (e.ok) stat.cords++; return e.ok; };
+  // a cord that wanders about, with pulls, plates and dusk eyes on it, and lamps, doors and belts beside it
+  const net = async () => {
+    let x = bases[here][0] - 9 + R(20), y = FLOOR + R(2), z = bases[here][1] - 9 + R(20), q = R(4); stat.nets++;
+    for (let n = 4 + R(16); n > 0; n--) { await put(n % 7 === 3 ? one([PULL, PLATE, PLATE, EYE]) : CORD, x, y, z); if (R(4) === 0) { const d = one(D6), f = R(6); await put(f < 3 ? K.B_LAMP : f < 5 ? K.B_DOOR : SPOUT1, x + d[0], y + d[1], z + d[2]); } if (R(5) === 0) q = R(4); if (R(9) === 0) y = Math.min(FLOOR + 6, y + 1); else if (R(9) === 0) y = Math.max(FLOOR, y - 1); else { x += [0, 1, 0, -1][q]; z += [1, 0, -1, 0][q]; } }
+  }, SPOUT1 = K.B_LAMP;
+  const shafts = async () => { for (const [dx, dz] of [[4, 4], [9, -6], [-3, 9]]) { const x = bases[here][0] + dx, z = bases[here][1] + dz; await shaft(s, x, z, 4 + R(4)); await S.give(s, 23, 0, 0); lifts[here].push([x, z]); } };
+  const line = async () => { const x = bases[here][0] - 8, z = bases[here][1] - 4; await crate(s, x, z); await spout(s, x + 1, z); await belt(s, x + 2, z, 1, 6); await crate(s, x + 8, z); await place(s, CORD, x + 4, FLOOR, z + 1); await place(s, PULL, x + 4, FLOOR, z + 2); };
+  for (let i = 0; i < 2; i++) { await travel(i); await ground(i); await ground(i); await shafts(); await line(); for (let k = 0; k < 5; k++) await net(); } for (let i = 0; i < 24; i++) await S.give(s, i, 0, 0); { let k = 0; for (const id of IDS) { await S.give(s, k++, id, 50); await S.give(s, k++, id, 10 + R(40)); } } await travel(0);
+  for (const i of [0, 1]) { await travel(i); await cmd(s, 601, bases[i][0] - 8, F1, bases[i][1] - 4); await cmd(s, 602, i, 1); await cmd(s, 602, 3 + i, 1); await cmd(s, 603); }
+  const clean = async () => { const e = await cmd(s, 606); for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0 && !IDS.includes(e[2 * i])) await S.give(s, i, 0, 0); }, slot = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0 && IDS.includes(e[2 * i])) l.push(i); return l.length ? one(l) : -1; };
+  const audit = async () => {
+    for (let again = 0; again < 6; again++) {
+      const b = S.books(), body0 = JSON.stringify(sum([await S.bodyOf(s)])), bad = []; let stood = true; const night = R(2); await cmd(s, 3, night ? 33000 : 12000);
+      for (let i = 0; i < 2; i++) {
+        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night); stat.most = Math.max(stat.most, w.nets); const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) bad.push('base ' + i + ': ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn)); if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
+        await readInto(s, b); const p = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(p[3] - bases[i][0]) < 16 && Math.abs(p[5] - bases[i][1]) < 16;
+      }
+      const body = await S.bodyOf(s), c = sum([body]); if (!stood || IDS.some((i) => (c[i] || 0) !== (JSON.parse(body0)[i] || 0))) continue;
+      b.set('body', body); return { t: sum([...b.values()]), bad, b };
+    }
+    throw new Error('nobody could stand at the places to count');
+  };
+  const acts = []; let killing = false;
+  const act = async () => {
+    if (here < 0) await travel(R(2)); const a = R(100); stat.acts++; acts.push(a + '@' + here); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
+    if (a < 8) { await net(); await clean(); }
+    else if (a < 26) { const l = await find((v) => v === PULL || v === PULL + 1); if (l.length) { stat.pulls++; await use(s, ...one(l)); await run(s, R(60), 0); } }
+    else if (a < 42) { const [x, z] = one(lifts[here]), y = (await liftAt(s, x, z, FLOOR - 2, 14))[0]; if (y === undefined || await get(s, x, y + 1, z) || await get(s, x, y + 2, z)) return; stat.rides++; await cmd(s, 120, x, y + 1, z, 0, 0); await cmd(s, 815, (y + 1) * 256, x * 256 + 60 + R(118), z * 256 + 60 + R(136)); let v0 = (await tk(s, 0)).viol; if ((await tk(s, 0)).viol > v0) await cmd(s, 815, (y + 1) * 256, x * 256 + 128, z * 256 + 128); v0 = (await tk(s, 0)).viol; if ((await tk(s, 0)).viol > v0) return; if (R(4)) await use(s, x + 2, FLOOR, z); const y0 = (await body(s)).y; await run(s, R(90), 0); const y1 = (await body(s)).y; if (Math.abs(y1 - y0) > 200) stat.moved++; const v1 = (await tk(s, 0)).viol; if (v1 > v0 + 1) { stat.worst += v1 - v0; out.bad.push('in a block on a lift at ' + [x, y, z, y0 / 256, y1 / 256, v1 - v0]); } }
+    else if (a < 50) { const [x, z] = one(lifts[here]), y = (await liftAt(s, x, z, FLOOR - 2, 14))[0], k = await slot(); if (y === undefined || k < 0 || await get(s, x, y + 1, z)) return; stat.bundles++; await cmd(s, 712, k, x, y + 1, z); await run(s, R(40), 0); await use(s, x + 2, FLOOR, z); await run(s, R(90), 0); }
+    else if (a < 58) { const l = await find((v) => v === PLATE); if (!l.length) return; const [x, y, z] = one(l); if (await get(s, x, y + 1, z) || await get(s, x, y + 2, z)) return; stat.stood++; await cmd(s, 120, x, y + 1, z, 0, 0); await run(s, 6 + R(20), 0); if (R(3) === 0) { const k = await slot(); if (k >= 0) { stat.heaps++; await cmd(s, 705, k); } } if (R(2)) await spare(); await run(s, R(50), 0); }
+    else if (a < 66) { const l = (await find((v) => netty(v) || v === K.B_LAMP || v === K.B_LAMP_OUT || isDoor(v))).filter(([x, , z]) => !lifts[here].some(([c, d]) => Math.abs(x - c) < 3 && z === d)); if (!l.length) return; stat.dug++; const [x, y, z] = one(l); await cmd(s, 604, x, y, z); if (y === FLOOR && R(2)) await cmd(s, 16, x, y, z, K.B_BOARDS); await run(s, 30, 0); await clean(); }
+    else if (a < 72) { const l = (await S.landOf(s, 33)).filter((t) => Math.abs(t.x - bases[here][0]) < 16 && Math.abs(t.z - bases[here][1]) < 16); if (l.length) { const t = one(l); await cmd(s, 120, t.x, t.y, t.z, 0, 0); await run(s, 8 + R(20), 0); } }
+    else if (a < 74 && o.blasts) { stat.blasts++; const x = bases[here][0] - 9 + R(6), z = bases[here][1] + 1 + R(4); await cmd(s, 120, x + 9, F1, z, 0, 0); await cmd(s, 610, x, F1, z); await run(s, 20, 0); await cmd(s, 617); for (let dx = -4; dx < 5; dx++) for (let dz = -4; dz < 5; dz++) if (await get(s, x + dx, FLOOR, z + dz) === 0) await cmd(s, 16, x + dx, FLOOR, z + dz, K.B_BOARDS); await clean(); }
+    else if (a < 76) { stat.deaths++; await cmd(s, 618); await S.untilMode(s, 2, 4000); await run(s, 2, 0); await cmd(s, 617); here = -1; }
+    else if (a < 79) { stat.away++; await travel(R(2)); }
+    else if (a < 82) { stat.nights++; await cmd(s, 3, one([12000, 24800, 26900, 33000, 41000, 42700])); await cmd(s, 617); await run(s, R(120), 0); }
+    else if (a < 90) { if (killing && R(3) > 0) { if (R(3) > 0) host.be.landed = () => { S.setKill(R(5)); host.be.landed = null; }; else S.setKill(2 + R(60)); } await cmd(s, 17); await run(s, R(40), 0); }
+    else if (a < 92) { const f = await find(netty); if (f.length > 10) { const i = await info(s); if (i.held > 128 || i.lifts > 6) out.bad.push('too much in work ' + JSON.stringify(i)); } }
+    else { if (R(2)) await spare(); await run(s, 1 + R(300), 0); await cmd(s, 617); }
+  };
+  await S.save(s); let want = await audit(); if (want.bad.length) out.bad.push('at the beginning: ' + want.bad.join(' | '));
+  for (let r = 1; r <= rounds && out.bad.length < (o.stop || 3); r++) {
+    chaos(); const level = r % 3 === 2 ? 2 : 1, killIt = o.kills && r % 4 !== 0; S.setLevel(level); await cmd(s, 625, level); if (o.faults && R(3) === 0) { stat.faults++; const from = R(4), to = from + 1 + R(10), f = R(3); if (f !== 1) S.stretch(from, to)(host); if (f !== 0) S.refused(from, to)(host); }
+    S.setKill(killIt ? 1 + R(R(2) ? 2600 : 9000) : null); killing = killIt; let killed = false; try { for (let i = 0; i < (killIt ? 600 : 25); i++) await act(); } catch (e) { if (e !== S.KILLED) throw e; killed = true; stat.kills++; }
+    S.setKill(null); host.be.landed = null; host.be.fails = null; host.bs.refuse = null; calm(); if (killed) { await S.kill(s, host); s = await S.boot(host, src); await S.toPlay(s); here = -1; }
+    const now = await audit(), diff = IDS.filter((i) => (want.t[i] || 0) !== (now.t[i] || 0)); if (diff.length || now.bad.length) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + diff.map((i) => i + ' ' + want.t[i] + ' -> ' + now.t[i]).join(', ') + ' ' + now.bad.join(' | ')); if (process.env.VERBOSE) { const say = (b) => [...b].filter(([, v]) => v.length).map(([k, v]) => k + ' ' + JSON.stringify(v)).join(' | '); console.log('  .. before: ' + say(want.b) + '\n  .. now: ' + say(now.b) + '\n  .. acts ' + acts.slice(-40).join(',')); } }
+    want = now; if (process.env.VERBOSE) console.log('  . round ' + r + (killed ? ' killed' : '') + ' acts ' + stat.acts + ' bad ' + out.bad.length + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
+  }
+  end({ host }); return out;
+}
+async function randomSection() {
+  section('random');
+  const seeds = process.env.CORDS_SEED ? process.env.CORDS_SEED.split(',').map(Number) : [20270103];
+  for (const seed of seeds) { const r = await randomRun(CART, +(process.env.CORDS_ROUNDS || (QUICK ? 8 : 30)), seed, { kills: true, blasts: true, faults: true }); check(r.bad.length === 0, 'seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.kills + ' kills: every net is as its pulls say, the lifts are there, nobody stood in a block, every item is there, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
+  if (process.env.CORDS_SEED) return;
+  const wrong = [['a cord that is dug away and nobody is told', '    if (cd_is(id)) { cd_gone(x, y, z); }\n', ''], ['a bundle that goes with a lift and stays where it was, too', "if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); g_bd_n[i] = 0; }", "if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); }"]];
+  for (const [name, a, b] of wrong) { const c = await randomRun(mutate(CART, a, b), 30, +(process.env.CORDS_CSEED || 20270103), { kills: true, blasts: false, faults: false, stop: 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
+}
+
+// ================================================================ units
+async function unitsSection() {
+  section('units');
+  const day = async (src, how) => {
+    const g = await S.fresh(src), { s, bx, bz } = g; await S.floor(s, bx - 24, bz - 24, 48, 48); await S.go(s, bx, F1, bz); await S.floor(s, bx - 24, bz - 24, 48, 48); await cmd(s, 46, 0); const pulls = [];
+    if (how !== 'none') for (let k = 0; k < 12; k++) { const x = bx - 23, z = bz - 22 + k * 4; await place(s, PULL, x, FLOOR, z); pulls.push([x, FLOOR, z]); await cords(s, x + 1, FLOOR, z, 38, 0); for (let q = 0; q < 6; q++) await place(s, K.B_LAMP, x + 2 + 6 * q, FLOOR, z + 1); await cords(s, x + 38, F1, z, 6, 1); await cmd(s, 16, x + 39, FLOOR - 1, z, K.B_SLATE); await place(s, LIFT, x + 39, FLOOR, z); await place(s, PLATE, x + 20, FLOOR, z + 1); await place(s, K.B_DOOR, x + 10, F1, z); if (k % 4 === 3) { await S.save(s); await run(s, 100, 0); } }
+    await cmd(s, 120, bx, F1, bz + 1, 0, 0); await S.save(s); await run(s, 300, 0); await cmd(s, 617); const u = []; for (let i = 0; i < 900; i++) { if (how === 'busy' && i % 40 === 0) { for (const p of pulls) await use(s, ...p); } await tk(s, 0); u.push(s.units); if (i % 300 === 0) await cmd(s, 617); } u.sort((a, b) => a - b); end(g); return { mid: u[450], mean: Math.round(u.reduce((a, b) => a + b, 0) / 900), high: u[890], most: u[899] };
+  };
+  const off = mutate(CART, 'fn cd_tick() {\n', 'fn cd_tick() {\n    if (g_play_t >= 0) { return; }\n'), a = await day(off, 'rest'), b = await day(CART, 'rest'), c = await day(CART, 'busy'), d = await day(off, 'none'), e = await day(CART, 'none');
+  console.log('   twelve nets of 47 at rest: ' + JSON.stringify(b) + '; the same without this package\'s tick: ' + JSON.stringify(a) + '\n   all of them pulled and let go again and again, with 72 lamps, doors and lifts: ' + JSON.stringify(c) + '\n   no cords: ' + JSON.stringify(e) + '; without this package\'s tick: ' + JSON.stringify(d));
+  check(b.mid - a.mid < 3000 && e.mid - d.mid < 400, 'at rest twelve nets with their plates cost ' + (b.mid - a.mid) + ' units a tick, and who has none pays ' + (e.mid - d.mid)); check(c.most < 1000000, 'the dearest tick: ' + c.most);
+}
+
 async function main() {
   M = await S.open();
   if (want('words')) await wordsSection();
@@ -298,6 +379,8 @@ async function main() {
   if (want('border')) await borderSection();
   if (want('asleep')) await asleepSection();
   if (want('programs')) await programsSection();
+  if (want('random')) await randomSection();
+  if (want('units')) await unitsSection();
   for (const n of [...ONLY, ...SKIP]) check(asked.has(n), 'there is a section ' + n);
   if (fails) { console.log('cairnlight_cords_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
   else console.log('cairnlight_cords_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');

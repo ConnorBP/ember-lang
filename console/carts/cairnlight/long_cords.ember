@@ -255,7 +255,7 @@ fn cd_lands() {          // the first tick in a land: whoever was on a lift is o
 
 // ---- putting one down ----
 // into the ground, the floor or the wall one points at (with the careful button in front of it, like any block): the cell, or NONE
-fn cd_into() -> i64 { let c = hit_cell(); let v = is_none(c) ? 0 : vox_get(px_of(c), py_of(c), pz_of(c)); return !g_force_place && (be_soft(v) || v == B_BOARDS || v == B_BRICKS || v == B_SLATEBRICK || v == B_ROAD) ? c : NONE; }
+fn cd_into() -> i64 { let c = hit_cell(); let v = is_none(c) ? 0 : vox_get(px_of(c), py_of(c), pz_of(c)); return !g_force_place && (be_soft(v) || v == B_BOARDS || v == B_BRICKS || v == B_SLATEBRICK) ? c : NONE; }
 fn cd_more(id: i64) -> bool { return !cd_is(id) || (id == B_CORD && !is_none(cd_into())); }          // as long as the button stays down a cord goes on into what one points at; nothing is piled up
 fn cd_may(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (id != B_LIFT) { cd_stop(gd_key(x, y, z)); if (cd_n > CD_MAX) { say(M_CORD_LONG); return false; } }
