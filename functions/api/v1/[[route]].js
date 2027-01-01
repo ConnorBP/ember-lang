@@ -1196,25 +1196,31 @@ const INDEX_RECHECK_MS = 12 * 3600000;
 async function readSlugs(kv, env, sure, oldGone) {
   const [idx, next] = await Promise.all([kv.get('index:slugs', 'json'), S.getJson(kv, 'index:next')]);
   const slugs = (Array.isArray(idx) ? idx : []).filter(isValidSlug);
-  const due = !!next && Date.now() >= next.at;
-  if (!sure && !(due && (await S.mayWrite(kv, env, 2, 0.6)))) return slugs;
+  const now = Date.now();
+  const m = S.memoryOf(kv);
+  const due = !next || now >= next.at;
+  if (!sure && (!due || now - m.listing.get('index') < 60000)) return slugs;   // (one visitor of a moment does it)
+  S.noteListing(m, 'index', now);
   const keys = S.mayList(kv, sure) ? await S.listKeys(kv, 'meta:', 20000) : null;
   if (!keys) return slugs;
   const listed = keys.map((k) => k.name.slice('meta:'.length)).filter(isValidSlug);
   const missing = listed.filter((x) => !slugs.includes(x) && !oldGone.has(x));   // (an earlier version removed a cart by noting its name only)
   const all = slugs.concat(missing);
-  try {
-    if (missing.length) await kv.put('index:slugs', JSON.stringify(all));
-    if (due) await kv.put('index:next', JSON.stringify({ at: Date.now() + INDEX_RECHECK_MS }));
-  } catch (e) { /* the next reader */ }
+  if (sure || (await S.mayWrite(kv, env, 2, 0.6))) {
+    try {
+      if (missing.length) await kv.put('index:slugs', JSON.stringify(all));
+      if (due) await kv.put('index:next', JSON.stringify({ at: now + INDEX_RECHECK_MS }));
+    } catch (e) { /* the next reader */ }
+  }
   return all;
 }
 // A cart came (`add`) or went.
 async function changeSlugs(kv, slug, add) {
   const idx = await kv.get('index:slugs', 'json');
   const slugs = Array.isArray(idx) ? idx : [];
-  if (slugs.includes(slug) !== add) await kv.put('index:slugs', JSON.stringify(add ? slugs.concat([slug]) : slugs.filter((x) => x !== slug)));
-  await kv.put('index:next', JSON.stringify({ at: Date.now() + INDEX_SETTLE_MS }));
+  const put = async (key, v) => { try { await kv.put(key, JSON.stringify(v)); } catch (e) { /* (a key takes one write a second) the next reader compares */ } };
+  await put('index:next', { at: Date.now() + INDEX_SETTLE_MS });
+  if (slugs.includes(slug) !== add) await put('index:slugs', add ? slugs.concat([slug]) : slugs.filter((x) => x !== slug));
 }
 
 // Every record of a community cart (not its moderation tombstone, not its scoreboards, and not a decision that holds it back:
@@ -2214,10 +2220,12 @@ async function handlePostCart(request, env) {
   // an admin may have decided while this ran: the moderator's word stands over the state that was written here
   state = S.cartState(state, held || reviewing ? await S.getJson(kv, 'held:' + slug) : null, entry.version_code, policy.approval_queue);
 
-  const fresh = await changeStats(kv, (st) => { st.total_publishes = (st.total_publishes || 0) + 1; });
-  await appendAuditKv(kv, fresh, auth.authenticated ? auth.user : null,
-    reviewing ? (state.status === 'active' ? 'ai.review.approve' : 'ai.review.hold') : 'cart.publish',
-    slug, 'v' + version + ' status=' + state.status);
+  try {
+    const fresh = await changeStats(kv, (st) => { st.total_publishes = (st.total_publishes || 0) + 1; });
+    await appendAuditKv(kv, fresh, auth.authenticated ? auth.user : null,
+      reviewing ? (state.status === 'active' ? 'ai.review.approve' : 'ai.review.hold') : 'cart.publish',
+      slug, 'v' + version + ' status=' + state.status);
+  } catch (e) { /* the cart is published; a counter or a log entry does not change that */ }
 
   const enriched = Object.assign({}, entry, {
     status: state.status,

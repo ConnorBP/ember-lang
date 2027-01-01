@@ -17,7 +17,7 @@ function memoryOf(kv) {
       id: Math.random().toString(36).slice(2, 10),
       rates: new R.RateWindow(),
       boards: new Map(),                                   // board -> { until, value }
-      listing: new Map(),                                  // board -> since when a request here lists it
+      listing: new Map(),                                  // board (or "index") -> when a request here last listed it
       lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
       day: { name: '', mine: 0, told: 0, others: 0, readAt: 0 },
       newCarts: [],                                        // { slug, owner_id, status, at }: published here a moment ago, perhaps not in the list yet
@@ -454,6 +454,6 @@ async function removePlayer(kv, slug, board, tagUp, ownKeys) {
 
 module.exports = {
   getMany, personOf, readPerson, isHidden, isHeld: R.isHeld, newCartsBeside, forgetNewCart, cartState, approvalQueueOn, modOf, ownState, lookUp,
-  memoryOf, getJson, kvDelete, envNumber, csvSet, readBody, mayWrite, tellDay, mayCount, mayList, listKeys,
+  memoryOf, getJson, kvDelete, envNumber, csvSet, readBody, mayWrite, tellDay, mayCount, mayList, listKeys, noteListing,
   entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
 };

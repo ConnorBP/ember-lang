@@ -156,6 +156,8 @@ group('limits', async (code, say) => {
   say(tally(pub) === '{"401":10,"429":90}' && S.W.count.writes === 0, '100 carts without an account at the same moment: ten are looked at, none is kept, nothing is written (' + tally(pub) + ', ' + S.W.count.writes + ')');
   const tel = await many(60, () => S.call('POST', '/api/v1/telemetry/install', { ip: '192.0.2.9', body: { slug: 'shipped_one' } }));
   say(tally(tel) === '{"200":10,"429":50}', '60 reports of one sender at the same moment: ten are taken (' + tally(tel) + ')');
+  await S.slugs();
+  settle();
   for (const p of ['/api/v1/index.json', '/api/v1/auth/providers', '/api/v1/auth/me', '/api/v1/my-carts', '/api/v1/admin/stats', '/api/v1/carts/shipped_one.json', '/api/v1/carts/shipped_one/icon.bmp', '/api/v1/auth/login?provider=github', '/api/v1/auth/callback?code=x&state=y']) {
     S.W.reset();
     await S.call('GET', p);
@@ -439,7 +441,7 @@ group('at once', async (code, say) => {
   for (let i = 0; i < 200; i++) { pass(60000); await S.slugs({ place: i % 2 ? 'nyc' : 'fra', fresh: i % 7 === 0 }); }
   say(S.W.count.writes <= 2 && S.W.count.lists <= 2, 'two hundred looks at the list in three hours write and list next to nothing (' + JSON.stringify(S.W.count) + ')');
 }, [
-  ['the list is what was written down', [[ROUTE, "  if (!sure && !(due && (await S.mayWrite(kv, env, 2, 0.6)))) return slugs;", '  return slugs;']]],
+  ['the list is what was written down', [[ROUTE, "  if (!sure && (!due || now - m.listing.get('index') < 60000)) return slugs;", '  return slugs;']]],
   ['the accounts are what was written down', [[ROUTE, "  const ids = Array.from(new Set(noted.concat((keys || []).map((k) => k.name.slice('user:'.length)))));", '  const ids = noted;']]],
 ]);
 
@@ -569,6 +571,7 @@ group('costs', async (code, say) => {
     list.push(what + ' ' + got + ' (' + c.reads + ' reads)');
     say(got === want && !(r && r.status >= 400), what + ': ' + want + ' (' + got + (r && r.status >= 400 ? ', status ' + r.status : '') + ')');
   };
+  await is('the very first look at the list', '1/0/1', () => S.call('GET', '/api/v1/index.json'));
   await is('the list of carts', '0/0/0', () => S.call('GET', '/api/v1/index.json'));
   await is('a download', '1/0/0', () => S.call('GET', '/api/v1/carts/updraft/cart.ember'));
   await is('an install report', '1/0/0', () => S.call('POST', '/api/v1/telemetry/install', { body: { slug: 'updraft' } }));
