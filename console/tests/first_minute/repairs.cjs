@@ -272,7 +272,7 @@ module.exports = {
   ridge_run: {
     'the first steep hill says how it is climbed (gas alone stops at 54 metres)': {
       play(M, src) { const d = [1, 2, 3].map((n) => ridgeReader(M, src, n)); return d.every((x) => x >= 120) || 'the drivers come ' + d.join(', ') + ' metres far'; },
-      control: [['if (new_here && g_boost > 60 && steep_ahead()) {', 'if (false) {']],
+      control: [['    if (new_here && g_steep_t > 0 && !hangs_on_slope()) {', '    if (false) {']],
     },
     'who hangs on it, and who ran dry there, reads what was missing': {
       play(M, src) {
