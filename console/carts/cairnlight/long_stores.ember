@@ -31,7 +31,7 @@ global st_mg: i64 = 0;                   // entries that hold already what a thi
 global st_i: i64 = 0;                    // the entry that is looked at next (one a tick)
 global st_evq: i64 = 0;                  // the first block without the entries that had to go before their time (ST_NEVER: not written yet)
 global st_ld: i64 = 0;                   // entries (bits) whose thing the land has held, or may hold: such a bundle does not simply move (st_move)
-global st_gn: i64 = 0;                   // the entries of this round that a save brings on (a bundle counts three times: there are fewer hands for them)
+global st_gn: i64 = 0;                   // how many crates and bundles of this round a save brings on
 global st_sick: bool = false;            // the last entry that was asked for was refused because its land cannot be stored
 global st_orph: bool = false;            // a crate woke that wants a look: M without an entry, or no block
 global st_next: i64 = 0;                 // the hour the next light of the land goes out
@@ -486,20 +486,20 @@ fn st_visit(u: i64) {
     if (u == 15 || (u == g_bag_crate && s > 3)) { return; }          // (what one has open stays in hand)
     if (s == 4) { st_free(u); return; }
     let x: i64 = st_x(u); let z: i64 = st_z(u); let d: i64 = max(abs(x - (g_px >> 8)), abs(z - (g_pz >> 8)));
-    if (s < 2 && d > 40 && d < 200) { save_soon(); }          // you walk away from it: its block is written now, while its land is still here to take it (else it waits in the list until you come back)
+    if (s < 2 && d > 40 && d < 200 && (g_sv_state & 1) == 0) { save_soon(); }          // you walk away from it: its block is written now, while its land is still here to take it (else it waits in the list until you come back)
     if (u >= ST_F && g_f_k[u - ST_F] != FK_KILN) { if (st_apply(u)) { st_free(u); } return; }          // (a hearth, a rushlight, a lamp hold nothing one owns)
     let safe: bool = st_q[u] > 0 && blob_info(bslot(), 2) >= st_q[u];
     if (s == 5 && safe) { st_mark(u, false); st_free(u); return; }
     let un: i64 = s == 3 ? vox_unsaved(x, z) : 0;
     if (s == 3 && un <= g_play_t - st_q[u]) { st_s[u] = 6; }
-    if (s != 2 && un <= ST_SICK) { st_gn += u < ST_BD ? 1 : 3; }
+    if (s != 2 && un <= ST_SICK && u < ST_F) { st_gn += 1; }
     if (s == 1 && safe) { st_s[u] = 2; }
     if (st_s[u] == 2 && st_apply(u)) { st_s[u] = 3; st_q[u] = g_play_t; st_ld = st_ld | (1 << u); }
 }
 fn st_step() {
     if (st_on(st_i)) { st_visit(st_i); }          // (each is asked for here, not in itself: a function that is called costs its whole length)
     st_i = (st_i + 1) & 63;
-    if (st_i == ST_F) { if (st_gn > 12 && g_sv_state != 3) { save_soon(); } st_gn = 0; }          // (many hands are full: the saves that empty them come at once, not every 30 seconds)
+    if (st_i == ST_F) { if (st_gn > 0 && (g_sv_state & 1) == 0 && (st_hands(0, ST_BD) < 10 || st_hands(ST_BD, ST_F) < 4)) { save_soon(); } st_gn = 0; }          // (few hands are free: the saves that empty the others come at once, not every 30 seconds)
 }
 fn st_tick() {
     st_step();
@@ -513,7 +513,7 @@ fn st_rests() -> bool {
     if (g_save_req != 0 && g_sv_state != 1) { g_save_req = 0; save_world(); }
     for (let mut k: i64 = 0; k < 4; k += 1) { st_step(); }
     if (g_mt > 420 || g_sv_state == 3) { return false; }
-    for (let mut u: i64 = 0; u < ST_F; u += 1) { if (u != 15 && st_on(u) && st_s[u] < 3 && st_cover(st_x(u), st_z(u))) { return true; } }
+    for (let mut u: i64 = 0; u < ST_F; u += 1) { if (u != 15 && st_on(u) && st_s[u] < 2 && st_cover(st_x(u), st_z(u))) { return true; } }
     return false;
 }
 // The last place for what fits nowhere: a bundle set into the land itself, here or up to two pieces away

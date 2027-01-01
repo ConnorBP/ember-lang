@@ -157,6 +157,7 @@ async function save(s) {          // a save, and everything it waits for
   for (let i = 0; i < 400; i++) { const e = await cmd(s, 608); if (e[1] === 2 && (e[3] & 1) === 0) return true; if (e[1] === 2 && i > 90) return true; }
   return false;
 }
+const warm = async (s, n) => { for (; n > 0; n -= 1500) { await cmd(s, 617); await run(s, Math.min(n, 1500), 0); } };          // (time goes by and nobody freezes)
 const settle = async (s) => { for (let i = 0; i < 3; i++) { await save(s); await run(s, 140, 0); } };          // every entry has gone its way into the land
 
 // ---- the books: every item, wherever it lies ----
@@ -331,6 +332,10 @@ async function fullSection() {
   // one step into the next piece it goes
   await floor(s, px + 16, pz, 16, 16); await give(s, 0, K.B_CRATE, 3); const q = await put(s, K.B_CRATE, px + 17, pz + 2); check(q.ok, 'a step farther, in the next piece, the crate stands');
   g.host.drv.unbind();
+  // somebody fills crate after crate, one every second and a half, with a store that takes its time: there is always a hand free (the saves that empty the hands come by themselves)
+  { const q = await fresh(), t = q.s, at = (i) => [q.bx - 11 + 2 * (i % 10), q.bz - 11 + 2 * Math.floor(i / 10)]; for (let i = 0; i < 40; i++) { if (i % 20 === 0) await give(t, 0, K.B_CRATE, 50); await put(t, K.B_CRATE, ...at(i)); } await give(t, 0, 0, 0); await settle(t); q.host.be.slow = () => 30; t.slotDelay = () => 31; let refused = 0;
+    for (let i = 0; i < 40; i++) { await give(t, 5, K.I_RESIN, 50); const e = await cmd(t, 601, at(i)[0], FLOOR + 1, at(i)[1]); if (e[0] < 0) refused++; else { await cmd(t, 602, 5, 1); await cmd(t, 603); } await run(t, 86, 0); if (i % 15 === 0) await cmd(t, 617); }
+    const c = (await countHere(t))[K.I_RESIN]; check(refused === 0 && c === 2000, 'forty crates filled in a minute, one after the other: none is refused (' + refused + ', ' + c + ')'); q.host.drv.unbind(); }
   // the files of the land cannot be stored any more (the card is full), the game's block still can: what one puts into crates stays in the block, and when no hand is free a crate will not open, rather than forget one
   const sick = async (src) => {
     const q = await fresh(src), t = q.s; await give(t, 0, K.B_CRATE, 40); for (let i = 0; i < 30; i++) await put(t, K.B_CRATE, q.bx - 11 + (i % 20), q.bz - 11 + Math.floor(i / 20) * 2); for (let i = 1; i < 24; i++) await give(t, i, K.I_RESIN, 50); await settle(t);
@@ -348,7 +353,6 @@ async function fullSection() {
 async function openSection() {
   section('open');
   const ids = [K.I_TIN, K.I_RESIN, K.I_SILK];
-  const warm = async (s, n) => { for (; n > 0; n -= 1500) { await cmd(s, 617); await run(s, Math.min(n, 1500), 0); } };          // (nobody freezes here while the crate is open: that is the next test)
   const look = async (src, level, wait, way) => {
     LEVEL = level; const g = await fresh(src); let { s } = g; const { host, bx, bz } = g;
     await give(s, 23, K.B_CRATE, 1); await put(s, K.B_CRATE, bx + 2, bz + 2); await give(s, 23, 0, 0); await settle(s); await give(s, 0, K.I_TIN, 50); await give(s, 1, K.I_RESIN, 50); await cmd(s, 6, 0);
@@ -445,7 +449,7 @@ async function damagedSection() {
     for (const c of ['a', 'b']) host.be.m.set('h:reg:' + world + ':' + nx + ':' + rz + ':' + c, { world, rx: nx, rz, counter: 1, crc: 1, bytes: new Uint8Array(40) });
     s = await boot(host, src); await toPlay(s); let stuck = 0, msg = 0;
     if (inside) {          // crates in the damaged land itself: a good many of them work, and never so many that no hand is left for the rest of the land
-      await floor(s, there - 10, bz - 10, 20, 20); await go(s, there, FLOOR + 1, bz); await floor(s, there - 10, bz - 10, 20, 20); await give(s, 0, K.B_CRATE, 40); await run(s, 7400, 0); await cmd(s, 617);
+      await floor(s, there - 10, bz - 10, 20, 20); await go(s, there, FLOOR + 1, bz); await floor(s, there - 10, bz - 10, 20, 20); await go(s, there, FLOOR + 1, bz); await give(s, 0, K.B_CRATE, 40); await warm(s, 7400);
       for (let i = 0; i < 24; i++) { await put(s, K.B_CRATE, there - 9 + (i % 18), bz - 9 + 2 * Math.floor(i / 18)); await give(s, 1, K.I_TIN, 10); const e = await cmd(s, 601, there - 9 + (i % 18), FLOOR + 1, bz - 9 + 2 * Math.floor(i / 18)); if (e[0] >= 0) { stuck++; await cmd(s, 602, 1, 1); await cmd(s, 603); } else msg = (await cmd(s, 627))[1]; await give(s, 1, 0, 0); }
       await settle(s); }
     await go(s, bx, FLOOR + 1, bz); for (let i = 1; i < 24; i++) await give(s, i, K.I_RESIN, 50); let opened = 0; await cmd(s, 617);
