@@ -56,6 +56,9 @@ extern "C" {
 #include <vector>
 
 using namespace ember;
+// The loader refuses an unsigned IR module unless the host says so; these tests load what they wrote themselves.
+static const ember::EmLoadPolicy IR_POLICY = [] { ember::EmLoadPolicy p; p.allow_unsigned_ir = true; return p; }();
+static EmLoadPolicy ir_policy(uint32_t perms) { EmLoadPolicy p = IR_POLICY; p.module_permissions = perms; return p; }
 
 static int failures = 0;
 static void check(bool ok, const char* msg) {
@@ -241,7 +244,7 @@ static bool test_perm_ffi_v5_ir() {
     {
         LoadedModule lm;
         std::string lerr;
-        EmLoadPolicy no_ffi{0u, false};  // v5 IR (no raw-x86 needed), no PERM_FFI
+        EmLoadPolicy no_ffi = ir_policy(0u);  // v5 IR (no raw-x86 needed), no PERM_FFI
         bool ok = load_em_file(path.string().c_str(), lm, &lerr,
                                nullptr, &natives, nullptr, &no_ffi);
         bool rejected = !ok && lm.pages.empty();
@@ -256,7 +259,7 @@ static bool test_perm_ffi_v5_ir() {
     {
         LoadedModule lm;
         std::string lerr;
-        EmLoadPolicy with_ffi{PERM_FFI, false};  // v5 IR + PERM_FFI
+        EmLoadPolicy with_ffi = ir_policy(PERM_FFI);  // v5 IR + PERM_FFI
         bool ok = load_em_file(path.string().c_str(), lm, &lerr,
                                nullptr, &natives, nullptr, &with_ffi);
         bool accepted = ok && lm.pages.size() == 1;
@@ -396,11 +399,15 @@ static bool test_raw_x86_rejection() {
 
         LoadedModule lm;
         std::string lerr;
-        // NO EmLoadPolicy (nullptr = secure default) — v5 must be accepted.
+        // NO EmLoadPolicy (nullptr = secure default) — unsigned v5 is refused.
         bool ok = load_em_file(v5path.string().c_str(), lm, &lerr,
                                nullptr, &natives, nullptr, nullptr);
+        check(!ok && lm.pages.empty() && lerr.find("allow_unsigned_ir") != std::string::npos,
+              "(d) unsigned v5 .em rejected by default (no EmLoadPolicy)");
+        ok = load_em_file(v5path.string().c_str(), lm, &lerr,
+                          nullptr, &natives, nullptr, &IR_POLICY);
         bool accepted = ok && lm.pages.size() == 1 && lm.format_version == EM_VERSION_V5;
-        check(accepted, "(d) v5 .em accepted by default (no EmLoadPolicy needed)");
+        check(accepted, "(e) unsigned v5 .em accepted with allow_unsigned_ir=true");
         if (!accepted)
             std::printf("    err: %s\n", lerr.c_str());
         remove_quiet(v5path);
@@ -486,7 +493,7 @@ static bool load_v5_bytes(const EmModule& mod,
     std::vector<uint8_t> buf;
     std::string werr;
     if (!write_em_bytes_v5(mod, buf, &werr)) { lerr = "write: " + werr; return false; }
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
     return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, natives, nullptr, &pol);
 }
 
@@ -543,7 +550,7 @@ static bool test_v6_function_slot_oob() {
         bool wrote = write_em_bytes_v6(make_mod(0), buf, &werr);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr,
-                                         &natives, nullptr, nullptr, &caps);
+                                         &natives, nullptr, &IR_POLICY, &caps);
         check(ok && lm.pages.size() == 1, "(control) V6 identity module with slot 0 loads");
         if (!ok) std::printf("    err: %s %s\n", werr.c_str(), lerr.c_str());
     }
@@ -553,7 +560,7 @@ static bool test_v6_function_slot_oob() {
         bool wrote = write_em_bytes_v6(make_mod(5000), buf, &werr);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr,
-                                         &natives, nullptr, nullptr, &caps);
+                                         &natives, nullptr, &IR_POLICY, &caps);
         check(wrote && !ok && lm.pages.empty() && lm.signatures_by_slot.empty() &&
               lerr.find("logical slot range") != std::string::npos,
               "V6 function slot_index=5000 in a 1-slot module rejected (no OOB write)");
@@ -825,7 +832,7 @@ static bool load_v5_with_globals(const EmModule& mod, LoadedModule& lm, std::str
     std::string werr;
     if (!write_em_bytes_v5(mod, buf, &werr)) { lerr = "write: " + werr; return false; }
     std::unordered_map<std::string, NativeSig> natives;
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
     return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives, nullptr,
                          pol_in ? pol_in : &pol);
 }
@@ -1061,7 +1068,7 @@ static bool test_f67_v6_dispatch() {
         EmV6HostCaps caps = v6_caps(false);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives,
-                                         nullptr, nullptr, &caps);
+                                         nullptr, &IR_POLICY, &caps);
         bool good = wrote && !ok && lm.pages.empty() && lerr.find("identity") != std::string::npos;
         check(good, "identity V6 with physical_slot != logical_slot -> rejected");
         if (!good) {
@@ -1122,7 +1129,7 @@ static bool test_f67_v6_dispatch() {
         EmV6HostCaps caps = v6_caps(true);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives,
-                                         nullptr, nullptr, &caps);
+                                         nullptr, &IR_POLICY, &caps);
         if (!wrote) std::printf("    write err: %s\n", werr.c_str());
 #if !((defined(_WIN32) || defined(__linux__)) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP))
         // Keyed same-module call lowering exists only on Win64/Linux x86-64 JIT:
@@ -1212,7 +1219,7 @@ static bool test_r10_v6_padding_counts() {
         std::vector<uint8_t> buf; std::string werr;
         if (!write_em_bytes_v6(mod, buf, &werr)) { lerr = "write: " + werr; return false; }
         EmV6HostCaps caps = v6_caps(true);
-        return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives, nullptr, nullptr, &caps);
+        return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives, nullptr, &IR_POLICY, &caps);
     };
     {
         LoadedModule lm; std::string lerr;
@@ -1471,11 +1478,11 @@ static bool test_f164_signed_only_rejects_unsigned() {
         mod.entry_slot = 0; mod.name_table = {{"f", 0}};
         std::vector<uint8_t> v5; std::string werr;
         write_em_bytes_v5(mod, v5, &werr);
-        fx.push_back({"v5", v5, nullptr, false, true});
+        fx.push_back({"v5", v5, &IR_POLICY, false, true});
         mod.has_v6 = true;
         mod.v6 = v6_identity_meta({{0, 0}}, {"f"});
         std::vector<uint8_t> v6; write_em_bytes_v6(mod, v6, &werr);
-        fx.push_back({"v6", v6, nullptr, true, true});
+        fx.push_back({"v6", v6, &IR_POLICY, true, true});
     }
     EmV6HostCaps caps = v6_caps(false);
     for (auto& f : fx) {
@@ -1653,7 +1660,7 @@ static bool test_f124_guards() {
         mod.functions.push_back(ir_record("rec", uint32_t(slots["rec"]), blobs["rec"]));
         mod.entry_slot = 0;
         mod.name_table = {{"spin", uint32_t(slots["spin"])}, {"rec", uint32_t(slots["rec"])}};
-        EmLoadPolicy pol{PERM_FFI, false};
+        EmLoadPolicy pol = ir_policy(PERM_FFI);
         pol.context_reg_guards = true;
         LoadedModule lm; std::string lerr;
         bool ok = compiled && load_v5_with_globals(mod, lm, lerr, &pol);
@@ -1673,7 +1680,7 @@ static bool test_f124_guards() {
         mod.entry_slot = 0;
         mod.name_table = {{"spin", uint32_t(slots["spin"])}, {"rec", uint32_t(slots["rec"])}};
         LoadedModule lm; std::string lerr;
-        EmLoadPolicy pol{PERM_FFI, false};
+        EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
         pol.context_reg_guards = true;
         pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
@@ -1775,7 +1782,7 @@ static bool test_r1_catch_balance() {
         for (const char* n : {"leak", "tc", "nest", "main"})
             mod.name_table.push_back({n, uint32_t(slots[n])});
         for (int guards = 0; guards < 2; ++guards) {
-            EmLoadPolicy pol{PERM_FFI, false};
+            EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
             if (guards) { pol.context_reg_guards = true; pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap); }
 #else
@@ -1834,7 +1841,7 @@ static bool test_r6_signature_binding() {
         mod.entry_slot = 0;
         mod.name_table = {{fname, 0u}};
         LoadedModule lm;
-        bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         return ok && !lm.pages.empty();
     };
     Type sl = make_prim(Prim::Void); sl.is_slice = true; sl.elem = std::make_shared<Type>(make_prim(Prim::I64));
@@ -1877,7 +1884,7 @@ static bool test_r6_signature_binding() {
         mod.functions.push_back(ir_record("scal", 0, b2["scal"]));
         mod.entry_slot = 0; mod.name_table = {{"scal", 0u}};
         LoadedModule lm; std::string le;
-        bool ok = load_em_bytes_ok(mod, lm, le, EmLoadPolicy{PERM_FFI, false});
+        bool ok = load_em_bytes_ok(mod, lm, le, ir_policy(PERM_FFI));
         check(!ok && le.find("hidden struct pointer") != std::string::npos,
               "scalar-returning record over IR that writes through a hidden struct pointer -> rejected");
         if (ok || le.find("hidden struct pointer") == std::string::npos) std::printf("    err: %s\n", le.c_str());
@@ -1897,7 +1904,7 @@ static bool test_r6_signature_binding() {
         mod.functions.push_back(ir_record("scal", 0, b3["scal"]));
         mod.entry_slot = 0; mod.name_table = {{"scal", 0u}};
         LoadedModule lm; std::string le;
-        bool ok = load_em_bytes_ok(mod, lm, le, EmLoadPolicy{PERM_FFI, false});
+        bool ok = load_em_bytes_ok(mod, lm, le, ir_policy(PERM_FFI));
         check(!ok && lm.pages.empty() && le.find("struct_ret_ptr_offset") != std::string::npos,
               "round 3b: hidden struct pointer at struct_ret_ptr_offset 0 (x86 return reads [rbp+0]) -> rejected");
         if (ok || le.find("struct_ret_ptr_offset") == std::string::npos) std::printf("    err: %s\n", le.c_str());
@@ -1961,7 +1968,7 @@ static bool test_r2_call_layout() {
         }
         mod.entry_slot = uint32_t(slots["main"]);
         LoadedModule lm; std::string lerr;
-        const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        const bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         std::string what = std::string("(") + v.name + ") ";
         if (!v.mut) {
             check(ok && lm.pages.size() == 5, (what + "loads").c_str());
@@ -2015,7 +2022,7 @@ static bool test_r2_indirect_layout() {
         mod.name_table.push_back({n, uint32_t(slots[n])});
     }
     mod.entry_slot = uint32_t(slots["main"]);
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
     pol.context_reg_guards = true;
     pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
@@ -2130,7 +2137,7 @@ static bool test_cx20_allowlist_classes() {
         mod.name_table.push_back({n, uint32_t(slots[n])});
     }
     mod.entry_slot = uint32_t(slots["main"]);
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
     pol.context_reg_guards = true;
     pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
@@ -2193,7 +2200,7 @@ static bool test_r5_index_stride() {
         mod.functions.push_back(ir_record(n, 0, blobs[n]));
         mod.entry_slot = 0; mod.name_table = {{n, 0u}};
         LoadedModule lm; std::string lerr;
-        const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        const bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         std::string what = std::string("(honest) ") + n + " (stride > 8) loads";
         check(ok && lm.pages.size() == 1, what.c_str());
         if (!ok) { std::printf("    err: %s\n", lerr.c_str()); continue; }
@@ -2220,7 +2227,7 @@ static bool test_r5_index_stride() {
         put_u64(mod.globals, 48, uint64_t(uintptr_t(&r2_host_secret)));  // gsl[1] = {&secret, 1}
         put_u64(mod.globals, 56, 1);
         LoadedModule lm; std::string lerr;
-        const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        const bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         check(!ok && lm.pages.empty() && lerr.find("global array of slices") != std::string::npos,
               "global array of slices with an image-forged element header -> rejected");
         if (ok || lerr.find("global array of slices") == std::string::npos) std::printf("    ok=%d err: %s\n", int(ok), lerr.c_str());

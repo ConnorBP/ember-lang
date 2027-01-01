@@ -196,8 +196,14 @@ const ed25519::PubKey* match_trusted_key(const ed25519::PubKey& pk,
 
 std::string raw_x86_rejection_message(uint32_t version) {
     return "em_loader: format: raw x86 format v" + std::to_string(version) +
-           " rejected by default (only v5/v6 IR accepted); " +
+           " rejected by default; " +
            "pass EmLoadPolicy{allow_raw_x86=true} for back-compat";
+}
+
+std::string unsigned_ir_rejection_message(uint32_t version) {
+    return "em_loader: signature: unsigned v" + std::to_string(version) +
+           " module refused by default; sign it and give the loader the public key, or pass "
+           "EmLoadPolicy{allow_unsigned_ir=true} if you trust who made it";
 }
 
 // F141: signed-only mode authenticates BEFORE parsing. Only the 8-byte
@@ -1680,7 +1686,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                         const EmV6HostCaps* v6_caps,
                         LoadedPortableModule* portable_out = nullptr) {
     // EmLoadPolicy: null == the SECURE DEFAULT (module_permissions = 0,
-    // allow_raw_x86 = false). Resolve the effective values once so every
+    // allow_raw_x86 = false, allow_unsigned_ir = false). Resolve the effective values once so every
     // check below uses the same policy.
     const bool portable_mode = (portable_out != nullptr);
     const uint32_t module_permissions = load_policy ? load_policy->module_permissions : 0u;
@@ -1744,6 +1750,22 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         // F141: authenticate before parsing (see signed_only_precheck).
         if (!signed_only_precheck(file, verify, required_pk, allow_raw_x86, err)) return false;
     }
+    // Without a key only the host's word lets an IR module in (allow_raw_x86
+    // is the stronger grant and implies it, on the interpreter path too).
+    // Asked before parsing, so that under the default policy no byte behind
+    // the version word of such a module is looked at; asked once more below.
+    const bool unsigned_ir_ok = load_policy &&
+                                (load_policy->allow_unsigned_ir || load_policy->allow_raw_x86);
+    if (!need_sig && !unsigned_ir_ok && file.size() >= 8 && read_u32_le_at(file, 0) == EM_MAGIC) {
+        const uint32_t version = read_u32_le_at(file, 4);
+        if (version == EM_VERSION_V5 || version == EM_VERSION_V6) {
+            set_error(err, file_has_trailing_emsg(file)
+                ? "em_loader: signature: v" + std::to_string(version) +
+                  " module requires a verification key; host provided none (dev mode cannot run signed code unverified)"
+                : unsigned_ir_rejection_message(version));
+            return false;
+        }
+    }
 
     ParsedModule parsed;
     if (!parse_file(file, parsed, registry, natives, module_permissions, err)) return false;
@@ -1767,8 +1789,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // FIX 3 (EM_FORMAT_RED_TEAM 2026-07-11): reject raw-x86 formats (v1-v4)
     // by default. v1-v4 store raw x86 machine code — an arbitrary-code-
     // execution surface by construction (the loader maps the bytes executable
-    // with no validation). Only v5 (IR, re-emitted through emit_x64 + the
-    // structural validator) is accepted by default. A host that needs to load
+    // with no validation). A host that needs to load
     // existing v1-v4 artifacts passes EmLoadPolicy{allow_raw_x86=true} for
     // back-compat. This check runs BEFORE the signature/dev-mode policy so a
     // raw-x86 module is rejected regardless of its signature status.
@@ -1806,8 +1827,7 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
     // The secure default therefore rejects a v5 module that contains ANY
     // raw-x86 function, BEFORE any executable allocation and BEFORE the
     // signature/dev-mode policy, so a raw-x86-bearing v5 module is rejected
-    // regardless of its (unsigned, for Stage B) signature status. Only an
-    // all-IR v5 module is accepted by the secure default. A host that needs
+    // regardless of its signature status. A host that needs
     // to load mixed/raw v5 artifacts passes EmLoadPolicy{allow_raw_x86=true}
     // for back-compat (the explicit opt-in; under it the raw-x86 functions
     // load as raw x86 and the IR functions re-emit as usual). The explicit
@@ -2024,11 +2044,16 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         // Unsigned module (v1/v2/v3 or unsigned v5/v6). In signed-only /
         // required_pubkey mode the host mandated signed modules, so reject
         // (signed_only_precheck already did, before parsing; this is the
-        // backstop). In dev mode (no keys) accept. INVARIANT: no
+        // backstop). In dev mode (no keys) the load policy decides: raw code
+        // was asked above, IR here. INVARIANT: no
         // version-specific staging/publish path may be added above this gate.
         if (need_sig) {
             set_error(err, "em_loader: signature: host mandates signed modules; this is an unsigned v" +
                            std::to_string(parsed.version) + " module");
+            return false;
+        }
+        if (!unsigned_ir_ok && (parsed.version == EM_VERSION_V5 || parsed.version == EM_VERSION_V6)) {
+            set_error(err, unsigned_ir_rejection_message(parsed.version));
             return false;
         }
     }

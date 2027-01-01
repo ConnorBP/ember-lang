@@ -136,43 +136,33 @@
 // name directory (export table) exactly as v3/v4. It redesigns ONLY the per-
 // function record: an `is_ir` byte selects between an IR blob (the output of
 // serialize_thin_function, src/thin_ir_ser.hpp — OPAQUE to the .em container)
-// and a raw-x86 fallback (the v4 per-fn body). v5 is UNSIGNED for Stage B (NO
-// signature block) — the v3 "trailing bytes == 0" rule still holds. A v5-
-// signed variant (v5 + the additive Ed25519 block) is explicitly FUTURE work;
-// do not implement it in Stage B.
+// and a raw-x86 fallback (the v4 per-fn body). A v5/v6 file may end with the
+// same 104-byte Ed25519 signature block as v4 (after an optional EMDB section).
 //
 // v5 SECURITY MODEL: a v5 .em carries IR, NOT machine code. The loader
 // deserializes + validates the IR (structural well-formedness + a type-check
 // against the host native table) and re-lowers it to x86 via emit_x64
 // (src/thin_emit.hpp) BEFORE alloc_executable_rw — so a tampered or malformed
-// v5 .em is REJECTED at IR validation with NO executable page allocated. The
-// raw-x86 fallback (is_ir=0) is the v4 per-fn body, but v5 is UNSIGNED for
-// Stage B: a v5 module is NOT routed through the v4 Ed25519 verification
-// path (the loader checks version==4 for the signed path; v5 falls into the
-// unsigned branch). SECURE DEFAULT (EmLoadPolicy == nullptr,
-// allow_raw_x86 == false): the loader rejects a v5 module that contains ANY
-// raw-x86 fallback function (is_ir=0) BEFORE any executable allocation — a
-// raw-x86 function is an arbitrary-code-execution surface by construction
-// (the same surface FIX 3 rejects for v1-v4). Only an ALL-IR v5 module (every
-// function is_ir=1) is accepted by the secure default. In signed-only mode the
-// entire (unsigned) v5 module is rejected regardless. EXPLICIT OPT-IN
-// (EmLoadPolicy{allow_raw_x86=true}): the raw-x86 fallback functions load as
-// raw x86 (without signature verification, same as v3 in dev mode) alongside
-// the re-emitted IR functions (mixed mode) — the back-compat / dev-test path.
-// A v5-signed variant (v5 + the additive Ed25519 block) is FUTURE work that
-// would give the raw-x86 fallback v4-level content authentication. The
-// constants + the ir_blob field + this layout spec are the contract the
-// Stage-B writer/loader implement against (both have landed: write_em_file_v5
-// + the v5 parse/re-emit paths in em_loader.cpp).
+// v5 .em is REJECTED at IR validation with NO executable page allocated. That
+// check is not a proof of memory safety, so WHO made a module decides whether
+// it is loaded at all. SECURE DEFAULT (EmLoadPolicy == nullptr): only a module
+// whose signature verifies against a key of the host. EXPLICIT OPT-IN without
+// a signature: EmLoadPolicy{allow_unsigned_ir=true} takes an ALL-IR v5/v6
+// module (every function is_ir=1); EmLoadPolicy{allow_raw_x86=true} also takes
+// raw-x86 fallback functions (is_ir=0) — an arbitrary-code-execution surface
+// by construction — alongside the re-emitted IR functions (mixed mode, the
+// back-compat / dev-test path). In signed-only mode every unsigned module is
+// rejected regardless. The constants + the ir_blob field + this layout spec
+// are the contract the writer and the loader implement against.
 //
 // KEY MANAGEMENT (F2): the signing key stays OFF the host (the build tool that
 // emits `.em` signs it). The loader takes a set of TRUSTED verification public
 // keys (a keyring). Non-empty keyring -> SIGNED-ONLY (v1/v2/v3 unsigned modules
 // rejected; v4 loads only if its signature verifies). Empty keyring -> DEV MODE
-// (unsigned v1/v2/v3 accepted; v4 rejected with a clear error — a v4 module IS
+// (unsigned modules as far as EmLoadPolicy allows them, none by default; v4
+// rejected with a clear error — a v4 module IS
 // signed, so running it unverified is worse than honest unsigned dev code).
-// Mirrors secure-boot: keys present == signed-only; keys absent == unsigned
-// dev OK. See docs/spec/SAFETY_AND_SANDBOX.md §1 + docs/BUNDLING_AND_EM_MODULES.md
+// Mirrors secure-boot: keys present == signed-only. See docs/spec/SAFETY_AND_SANDBOX.md §1 + docs/BUNDLING_AND_EM_MODULES.md
 // §2.5.1.
 
 #pragma once

@@ -455,6 +455,9 @@ part of the artifact:
   stays reserved; any other bit makes the loader reject the file. The writer
   records the bit for every container version (`EmModule::checked_arith`), and
   `LoadedModule::checked_arith` exposes it after a load.
+- **Unsigned modules.** An unsigned `.em` is refused unless the host sets
+  `EmLoadPolicy::allow_unsigned_ir` (all-IR v5/v6) or `allow_raw_x86` (raw code
+  too); in `ember_cli` the flags are `--allow-unsigned-em` and `--allow-raw-em`.
 - **Load policy.** `EmLoadPolicy::arith_mode` (`EmArithMode::ReleaseOnly`,
   `DebugOnly`, `Any`) says which modes the host accepts. The default, and the
   meaning of a null policy, is `ReleaseOnly`. The LOADER refuses a mismatch
