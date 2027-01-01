@@ -3976,7 +3976,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_link_libraries(ember_pocket_native PRIVATE ember_pocket_display)
 
             # The backend choice (D1(b)), the JIT quarantine marker and the PERF lines: SDL-free C++ tests that also run under QEMU.
-            foreach(_pt pocket_backend pocket_jit_guard market_words)
+            foreach(_pt pocket_backend pocket_jit_guard market_words record_file)
                 add_executable(${_pt}_test console/tests/${_pt}_test.cpp
                     console/native/pocket_host.cpp console/native/pocket_backend.cpp console/native/pocket_jit_guard.cpp
                     console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
