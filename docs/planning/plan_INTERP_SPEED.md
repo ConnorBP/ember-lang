@@ -7,8 +7,8 @@ time has changed, and what is left.
 ## 1. What was found before anything was built
 
 `tools/perf/interp_stats.py` plays every bundled cart (900 ticks, `tools/perf/input.txt`) on a counting build (`-DEMBER_INTERP_STATS=1`,
-`src/thin_interp_stats.hpp`) and adds up which instructions run, in pairs and in threes. Every cart has the same weight. The counts come from the decoded
-functions, which are the same natively and in the web module (`Module._ember_interp_stats_report()` in a counting build of it).
+`src/thin_interp_stats.hpp`) and adds up which instructions run, in pairs and in threes. Every cart has the same weight. The web module runs the same instructions:
+`tools/perf/interp_stats_web.cjs` plays the same 900 ticks in a counting build of it, and every count, pair and triple of all 29 carts is equal.
 
 The ten most frequent of 627 million instructions, before (names in mixed case are ThinIR operations that ran on their slow general handler):
 
