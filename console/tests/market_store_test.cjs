@@ -150,6 +150,14 @@ group('limits', async (code, say) => {
   S.W.before = null;
   pass(11 * 60000); await load();
   say(tally(bad) === '{"200":3}' && installs() === '3510,3510', 'a counter that cannot be stored never holds up a download, and is stored later (' + installs() + ')');
+  // who has one: a day of one account leaves the others their writes
+  const anna = await S.login('anna');
+  S.W.reset();
+  const all = [];
+  for (let i = 0; i < 300; i++) { if (i % 9 === 0) pass(61000); all.push((await S.publish(anna, 'again', i + 1)).status); await S.call(i % 2 ? 'DELETE' : 'POST', '/api/v1/carts/again/star', { as: anna }); }
+  say(all.filter((s) => s < 300).length === 40 && S.W.count.writes <= 620, '300 versions and as many stars of one account in a day: 40 versions are taken, ' + S.W.count.writes + ' writes');
+  pass(86400000);
+  say((await S.publish(anna, 'again', 1000)).status === 200, 'and the next day goes on');
   // who has no account
   S.W.reset();
   const pub = await many(100, () => S.publish(null, 'nobody', 1, {}, { ip: '192.0.2.9' }));
@@ -169,8 +177,9 @@ group('limits', async (code, say) => {
     say(S.W.count.writes + S.W.count.deletes === 0, m + ' ' + p + ' without an account writes nothing');
   }
 }, [
-  ['a limiter that waits between looking and counting', [[ROUTE, "  if (!checkRateLimit(kv, 'tel:'", "  if (!(await kv.get('x').then(() => true)) || !(S.memoryOf(kv).rates.count('w', 60000) < 10 ? await kv.get('y').then(() => S.memoryOf(kv).rates.take('w', 1e9, 60000)) : false) && !checkRateLimit(kv, 'tel:'"], [ROUTE, 'function checkRateLimit(kv, key, max) {', "function checkRateLimit(kv, key, max) {\n  if (key.startsWith('tel:')) return true;"]]],
+  ['a limiter that waits between looking and counting', [[ROUTE, "  if (!checkRateLimit(kv, 'tel:'", "  if (!(await kv.get('x').then(() => true)) || !(S.memoryOf(kv).rates.count('w', 60000) < 10 ? await kv.get('y').then(() => S.memoryOf(kv).rates.take('w', 1e9, 60000)) : false) && !checkRateLimit(kv, 'tel:'"], [ROUTE, 'function checkRateLimit(kv, key, max, windowMs) {', "function checkRateLimit(kv, key, max, windowMs) {\n  if (key.startsWith('tel:')) return true;"]]],
   ['a write for each download', [[ROUTE, "  if (c.busy || !S.mayCount(kv) || !(await S.mayWrite(kv, env, 1, 0.5)) || c.busy) return;", '']]],
+  ['an account without an end to its day', [[ROUTE, "!checkRateLimit(kv, 'u:day:' + auth.user.id, PUBLISH_PER_DAY, DAY_MS)", 'false']]],
   ['counts that are dropped when the store refuses', [[ROUTE, '    c.waiting = now.concat(c.waiting);   // the next one stores them', '']]],
 ]);
 
@@ -480,7 +489,7 @@ group('log', async (code, say) => {
   const log = async () => (await S.call('GET', '/api/v1/admin/stats', { as: boss })).json.stats.recent_audit;
   say((await log())[0].action === 'admin.cart.update' && (await log())[0].target === 'logged', 'a decision is in the log');
   for (let i = 0; i < 120; i++) { if (i % 20 === 0) settle(); await S.login('anna'); }
-  for (let i = 0; i < 120; i++) { if (i % 5 === 0) pass(61000); await S.publish(anna, 'logged', i + 2); }
+  for (let i = 0; i < 120; i++) { pass(i % 40 === 0 ? 86400000 : 61000); await S.publish(anna, 'logged', i + 2); }
   const now = await log();
   say(now.some((e) => e.target === 'logged' && e.action === 'admin.cart.update' && e.detail === 'status=delisted'), 'after 120 sign-ins and 120 new versions of one author it is there still');
   say(old.filter((e) => e.action === 'admin.cart.update').every((e) => now.some((x) => x.id === e.id)), 'and so are the decisions of the earlier version');
@@ -600,7 +609,7 @@ group('costs', async (code, say) => {
   await is('a look at a board', '0/0/0', () => S.call('GET', '/api/v1/leaderboards/updraft', { fresh: true }));
   console.log('(info) writes/deletes/lists: ' + list.join('; '));
 }, [
-  ['a limiter in the store', [[ROUTE, '  if (!checkRateLimit(kv, \'star:\' + auth.user.id, STAR_RATE_MAX)) {', "  await kv.put('rl:star', '1'); if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX)) {"]]],
+  ['a limiter in the store', [[ROUTE, "  if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX) ||", "  await kv.put('rl:star', '1'); if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX) ||"]]],
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -19,6 +19,9 @@ const RUNTIME_URL = 'https://ember.segfault.site/';
 const RATE_MAX = 10;
 const RATE_WINDOW_SEC = 60;
 const STAR_RATE_MAX = RATE_MAX * 3; // star toggles: 3x the publish budget per user per window (30/min)
+const DAY_MS = 24 * 3600 * 1000;
+const PUBLISH_PER_DAY = 40;         // new versions of one account in a day (not for administrators), so that one account leaves the others their writes
+const STARS_PER_DAY = 100;
 const SESSION_TTL_SEC = 7 * 24 * 3600;
 const OAUTH_STATE_TTL_SEC = 600;
 const SESSION_COOKIE = 'ember_session';
@@ -1469,9 +1472,9 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
 
 // Counted in memory, without a wait between looking and counting (rules.cjs, RateWindow): requests of one moment are counted one by one,
 // and the store is not written for it. A refused request writes nothing; how many there were is stored with the next change of the counters.
-function checkRateLimit(kv, key, max) {
+function checkRateLimit(kv, key, max, windowMs) {
   const m = S.memoryOf(kv);
-  if (m.rates.take(key, max || RATE_MAX, RATE_WINDOW_SEC * 1000)) return true;
+  if (m.rates.take(key, max || RATE_MAX, windowMs || RATE_WINDOW_SEC * 1000)) return true;
   m.refused++;
   return false;
 }
@@ -1562,7 +1565,7 @@ async function handleStar(request, env, rawUrl, slug) {
     return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
   }
   const catalog = await loadMergedCatalog(env, rawUrl, false);
-  if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX)) {
+  if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX) || !checkRateLimit(kv, 'star:day:' + auth.user.id, STARS_PER_DAY, DAY_MS)) {
     return jsonResp(429, { ok: false, error: 'rate limit exceeded' }, request, env);
   }
   const hit = catalog.carts.find((c) => c.slug === slug);
@@ -2087,6 +2090,9 @@ async function handlePostCart(request, env) {
     return jsonResp(403, { ok: false, error: 'this author name is reserved' }, request, env);
   }
 
+  if (auth.authenticated && !isAdminSession && !checkRateLimit(kv, 'u:day:' + auth.user.id, PUBLISH_PER_DAY, DAY_MS)) {
+    return jsonResp(429, { ok: false, error: 'an account may publish ' + PUBLISH_PER_DAY + ' versions a day' }, request, env);
+  }
   const catalog = await loadMergedCatalog(env, request.url, true, true);
   if (auth.authenticated && !isAdminSession && !entry.official) {
     entry.author = R.authorOf(author, auth.user, catalog.carts);
