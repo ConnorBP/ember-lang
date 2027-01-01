@@ -22,6 +22,7 @@ import "long_keeper.ember";
 import "long_stores.ember";
 import "long_belts.ember";
 import "long_voices.ember";
+import "long_wild.ember";
 
 fn ll_load() { ld_load(); lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); kp_load(); be_load(); }                       // once, after load_looks(): pictures, blocks, models
 fn ll_new() { be_new(); st_new(); nt_new(); ld_new(); ob_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); kp_new(); }                            // a world begins from nothing: a new one, and each one before its save is read (ll_load_all), so that nothing of the world before goes into the next

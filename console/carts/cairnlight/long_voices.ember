@@ -7,46 +7,45 @@
 // meets. Nothing here asks rnd(): the sounds never change what the game does (hash of its own clock instead). Mute and volume are the console's: they hold for all of it.
 
 const VO_MAX: i64 = 6;
-global vo_t: i64 = 0;                                                       // ticks of play
-global vo_ut: i64[8]; global vo_uv: i64[8];                                // what sounds: until when, how loud
-fn vo_say(w: i64, v: i64, f0: i64, f1: i64, ms: i64) -> bool {
-    let mut sum: i64 = 0; let mut s: i64 = 0 - 1;
-    for (let mut i: i64 = 0; i < 8; i += 1) { if (vo_ut[i] > vo_t) { sum += vo_uv[i]; } else { s = i; } }
-    let u: i64 = min(v, VO_MAX - sum);
-    if (u <= 0 || s < 0) { return false; }
-    vo_ut[s] = vo_t + ms * 3 / 50 + 2; vo_uv[s] = u;
-    voice(w, u); tone(f0, f1, ms);
-    return true;
+global vo_t: i64 = 0;                                                      // ticks of play
+global vo_ut: i64[8]; global vo_uv: i64[8];                               // what sounds: until when, how loud
+fn vo_say(w: i64, v: i64, f0: i64, f1: i64, ms: i64) {
+ let mut u = VO_MAX; let mut s = -1;
+ for (let mut i = 0; i < 8; i += 1) { if (vo_ut[i] > vo_t) { u -= vo_uv[i]; } else { s = i; } }
+ u = min(u, v);
+ if (u <= 0 || s < 0) { return; }
+ vo_ut[s] = vo_t + ms * 3 / 50 + 2; vo_uv[s] = u;
+ voice(w, u); tone(f0, f1, ms);
 }
 
 // ---- the tunes ----
-global vo_b: u8[2400];
-// a tune's text: a row that ends in * goes on with the same bars until there are eight. The night is the same for all: it is put behind each
-fn vo_add(s: u8[], n0: i64) -> i64 {
-    let mut n: i64 = n0; let mut rs: i64 = n0;
-    for (let mut i: i64 = 0; i < s.len && n < 2200; i += 1) {
-        let c: u8 = s[i];
-        if (c == 42) { let w: i64 = n - rs + 1; while (n - rs < 135) { vo_b[n] = (n - rs) % w == w - 1 ? 124 : vo_b[rs + (n - rs) % w]; n += 1; } continue; }
-        vo_b[n] = c; n += 1;
-        if (c <= 32) { rs = n; }
-    }
-    return n;
+global vo_b: u8[2400]; global vo_bn: i64 = 0;
+// a tune's text (modes: 0 major, 1 dorian, 2 phrygian, 3 lydian, 4 mixolydian, 5 minor; waves: 0 square, 1 pulse, 2 triangle, 3 saw): a row that ends in * goes on with the same bars until there are eight
+fn vo_add(s: u8[]) {
+ let mut n = vo_bn; let mut a = n;
+ for (let mut i = 0; i < s.len; i += 1) {
+  let c = s[i];
+  if (c == 42) { let w = n - a + 1; while (n - a < 135) { vo_b[n] = (n - a) % w == w - 1 ? 124 : vo_b[a + (n - a) % w]; n += 1; } }
+  else { vo_b[n] = c; n += 1; if (c <= 32) { a = n; } }
+ }
+ vo_bn = n;
 }
+// the night is the same for all: it is put behind each. A tune that is called by night begins in it
 fn vo_play(s: u8[]) {
-    let mut n: i64 = vo_add(r"""
+ vo_bn = 0; vo_add(s);
+ vo_add(r"""
 section night
 bass r...............|f...............*
 arp ----------------*
 drums ................*
 pad c...............*
-""", vo_add(s, 0));
-    if (vo_low) { let q: u8[] = "order night"; for (let mut i: i64 = 0; i < q.len; i += 1) { vo_b[n] = q[i]; n += 1; } }          // (it begins in its other half)
-    let o: u8[] = vo_b[..];
-    music_queue(o[..n]);
+""");
+ if (vo_low) { vo_add("order night"); }
+ let o: u8[] = vo_b[..]; music_queue(o[..vo_bn]);
 }
 fn vo_song(k: i64) {
-    // the Meadows: an open road, the morning in front of one
-    if (k == 0) { vo_play(r"""tune meads tps 8 key D mode mixolydian lead pulse 6 bass saw 7
+ // the Meadows: an open road, the morning in front of one
+ if (k == 0) { vo_play(r"""tune meads tps 8 key D mode 4 lead 1 6 bass 3 7
 filter bass cascade12 cut 310 res 4 env 4 dec 220 drive 6 key 4
 lead 4..7..8.9.......|8..7..6.4.......|5..7..8.7...5...|4.......----4.5.|7..9..8.7...9...|a..9..8.6.......|a..9..7.5...7...|7.......--------
 bass r..r..f.o...f.t.|r..r..r.t...f...*
@@ -54,8 +53,8 @@ arp ----3...----3...*
 drums 1...4.1.2...4.4.|1...4...2.1.4...*
 chords 06300630
 """); }
-    // the Emberwood: quick feet between trunks
-    else if (k == 1) { vo_play(r"""tune wood tps 7 key A mode dorian lead saw 5 bass saw 7
+ // the Emberwood: quick feet between trunks
+ else if (k == 1) { vo_play(r"""tune wood tps 7 key A mode 1 lead 3 5 bass 3 7
 filter bass howl cut 300 res 6 env 5 dec 120 drive 5 key 4
 lead 7..8..9.7...4...|5..7..5.3.......|4..7..8.9...b...|a...8...6.......|b..b..a.9...7...|a..9..7.5.......|6..8..6.4...6...|7.......--------
 bass r.r.f.r.o.r.f.t.|r.r.f.r.r.f.t.f.*
@@ -63,16 +62,16 @@ arp --3.--3.--3.--3.*
 drums 5.4.6.4.1.5.6.4.*
 chords 03060340
 """); }
-    // the Low Fens: wide and flat, a drop now and then
-    else if (k == 2) { vo_play(r"""tune marsh tps 10 key E mode minor lead triangle 7 glide 180
+ // the Low Fens: wide and flat, a drop now and then
+ else if (k == 2) { vo_play(r"""tune marsh tps 10 key E mode 5 lead 2 7 glide 180
 lead 7...........6...|4.......2.......|3....~5.....3...|2...........----|4...........6...|9.......7.......|8....~6.....3...|4...........----
 bass r.......----f...|r.....r.t.......*
 arp 4...----4...----|4...----3...----*
 drums 4.......2.......|4.....4.2.....4.*
 chords 05300560
 """); }
-    // the Teeth: a march from crag to crag
-    else if (k == 3) { vo_play(r"""tune crags tps 7 key C mode lydian lead square 5 bass saw 7
+ // the Teeth: a march from crag to crag
+ else if (k == 3) { vo_play(r"""tune crags tps 7 key C mode 3 lead 0 5 bass 3 7
 filter bass howl cut 320 res 6 env 6 dec 150 drive 5 key 4
 lead 4...7.....8.9...|b.......9.......|a..9..8.5.......|8...a...8...----|7..8..9.b.......|c..a..8.a.......|b..8..6.4...6...|7.......--------
 bass r...r.f.r...f.o.|r...r.f.t...f...*
@@ -80,16 +79,16 @@ arp --2.--2.--2.--2.*
 drums 1.4.2.441.1.2.42*
 chords 00110140
 """); }
-    // the Rime: glass and much room
-    else if (k == 4) { vo_play(r"""tune white tps 10 key A mode minor lead triangle 7
+ // the Rime: glass and much room
+ else if (k == 4) { vo_play(r"""tune white tps 10 key A mode 5 lead 2 7
 lead b.......9.......|7.......5.......|9.....b.....9...|8...........----|b.......e.......|c.....b.9.......|b.......9...8...|8.......6...----
 bass r.......f...r...*
 arp 4...............*
 drums 4...4...2...4.4.*
 chords 05260526
 """); }
-    // the Pale Sands: round and round one note, sliding
-    else if (k == 5) { vo_play(r"""tune dunes tps 8 key B mode phrygian lead saw 5 bass saw 7 glide 110
+ // the Pale Sands: round and round one note, sliding
+ else if (k == 5) { vo_play(r"""tune dunes tps 8 key B mode 2 lead 3 5 bass 3 7 glide 110
 filter bass howl_late cut 230 res 7 env 3 dec 420 drive 5
 lead 7..8..7.4.......|5..7..8.9...8...|7..~b.......9...|a...8...6.......|b..c..b.9...7...|a..9..8.5.......|6..8..6.3...5...|4.......--------
 bass r..r..r.r..r..o.|r..r..r.r..f..t.*
@@ -97,16 +96,16 @@ arp 3.......--------|2.......--------*
 drums 1..41.2.1.4.2.4.*
 chords 01060160
 """); }
-    // the Kettles: everything hops
-    else if (k == 6) { vo_play(r"""tune steam tps 7 key G mode major lead square 5
+ // the Kettles: everything hops
+ else if (k == 6) { vo_play(r"""tune steam tps 7 key G mode 0 lead 0 5
 lead 4.7-9.7-4.7-9...|a.9-7.5-7.......|8.a-c.a-8...6...|7...9...7...----|5.7-9.7-5.7-9...|c.b-a.9-a.......|b.a-9.8-6.8.....|7.......--------
 bass r...o...r...o.f.|r...o...f...t.f.*
 arp --3.--3.--3.--3.*
 drums 1.4.2.4.1.4.2.44*
 chords 03405340
 """); }
-    // the Cinderlands: iron and hot ground
-    else { vo_play(r"""tune cinder tps 6 key E mode phrygian lead saw 5 bass saw 6
+ // the Cinderlands: iron and hot ground
+ else { vo_play(r"""tune cinder tps 6 key E mode 2 lead 3 5 bass 3 6
 filter bass howl cut 230 res 6 env 6 dec 100 drive 12
 lead 7..7..8.7...4...|2..3..2.0.......|8..8..a.8...5...|7.......4...----|b..a..9.7...9...|7..6..4.2.......|5..7..9.c.......|d..c..a.8.......
 bass r.r.r.r.o.r.f.r.|r.r.r.r.r.t.f.t.*
@@ -116,100 +115,95 @@ chords 00100056
 """); }
 }
 const VO_TPS: i64[8] = [8, 7, 10, 7, 10, 8, 7, 6];
-const VO_DRUM: i64[8] = [9, 10, 6, 11, 6, 9, 9, 12];                       // how loud the drums of a land are at noon
-global vo_k: i64 = 0 - 1;                                                  // the land whose tune plays (or is queued), -1: none yet
-global vo_off: i64 = 0;                                                    // ticks the ear has been in another land
-global vo_f: i64 = 15;                                                     // the fade: 15 all of it, 3 the lowest
-global vo_wait: bool = false;                                              // the next tune stands in the queue
-global vo_pos: i64 = 0; global vo_rd: i64 = 0;                             // the last place in the tune; its rounds
-global vo_low: bool = false; global vo_lt: i64 = 0;                        // the night's half plays; ticks the other one has been asked for
-global vo_lv: i64[5];                                                      // the volume of each lane as it was set
-fn vo_lane(l: i64, v: i64) { let u: i64 = (v * vo_f + 7) / 15; if (vo_lv[l] != u) { vo_lv[l] = u; music_lane(l, u); } }
+const VO_DRUM: i64[8] = [9, 10, 6, 11, 6, 9, 9, 12];                      // how loud the drums of a land are at noon
+global vo_k: i64 = 0;                                                     // the land whose tune plays (or is queued)
+global vo_off: i64 = 0;                                                   // ticks the ear has been in another land
+global vo_f: i64 = 15;                                                    // the fade: 15 all of it, 3 the lowest
+global vo_wait: bool = false;                                             // the next tune stands in the queue
+global vo_pos: i64 = 0; global vo_rd: i64 = 0;                            // the last place in the tune; its rounds
+global vo_low: bool = false; global vo_lt: i64 = 0;                       // the night's half plays; ticks the other one has been asked for
+global vo_lv: i64[5];                                                     // the volume of each lane as it was set
 fn vo_lanes(n: i64) {
-    let r: i64 = vo_rd & 3;
-    vo_lane(0, vo_low ? (vo_rd % 3 == 0 ? 9 : 0) : (r == 2 ? 0 : 15 - n / 2));          // (by day the melody rests one round in four)
-    vo_lane(1, vo_low ? 10 : 15 - n / 3);
-    vo_lane(2, r == 2 ? 15 : 11);
-    vo_lane(3, VO_DRUM[vo_k] * (15 - n) / 15);
-    vo_lane(4, 10);
-    music_tempo(VO_TPS[vo_k] + (vo_low ? 3 : n / 4));
+ let r = vo_rd & 3;
+ for (let mut l = 0; l < 5; l += 1) {          // (by day the melody rests one round in four, by night it comes one round in three)
+  let v = l == 0 ? (vo_low ? (vo_rd % 3 == 0 ? 9 : 0) : (r == 2 ? 0 : 15 - n / 2)) : (l == 1 ? (vo_low ? 10 : 15 - n / 3) : (l == 2 ? (r == 2 ? 15 : 11) : (l == 3 ? VO_DRUM[vo_k] * (15 - n) / 15 : 10)));
+  let u = (v * vo_f + 7) / 15; if (vo_lv[l] != u) { vo_lv[l] = u; music_lane(l, u); }
+ }
+ music_tempo(VO_TPS[vo_k] + (vo_low ? 3 : n / 4));
 }
-fn vo_fresh() { for (let mut l: i64 = 0; l < 5; l += 1) { vo_lv[l] = 0 - 1; } }
+fn vo_next(k: i64) { vo_k = k; vo_off = 0; vo_wait = music_pos() >= 0; vo_song(k); }          // (after silence it begins at once, else at the next bar line)
 fn vo_music() {
-    let k: i64 = fi_land_here(); let n: i64 = night_level();
-    if (g_music != 10) { g_music = 10; vo_k = k; vo_f = 3; vo_low = n >= 8 || g_under != 0; vo_wait = music_pos() >= 0; vo_song(k); vo_fresh(); vo_rd = 0; vo_pos = music_pos(); }          // from the title, or from a save
-    vo_off = k == vo_k ? 0 : vo_off + 1;
-    let p: i64 = music_pos(); let mut set: bool = vo_t % 16 == 3;
-    if (vo_wait) { if (p < vo_pos || p >> 4 != vo_pos >> 4) { vo_wait = false; vo_rd = 0; set = true; } }          // (a bar line: what was queued has begun)
-    else if (p < vo_pos) { vo_rd += 1; set = true; }
-    vo_pos = p;
-    if (!vo_wait) {
-        if (vo_off > 150 || (vo_f < 15 && vo_off > 0)) {          // three seconds in another land: the lanes sink, its tune is queued
-            if (vo_f > 3) { if (vo_t % 9 == 0) { vo_f -= 1; set = true; } }
-            else { vo_song(k); vo_wait = true; vo_k = k; vo_off = 0; set = true; }
-        } else if (vo_f < 15 && vo_t % 11 == 0) { vo_f += 1; set = true; }
-        // by night, and under the ground, its other half, from the same step on
-        let low: bool = n >= 8 || g_under != 0;
-        vo_lt = low == vo_low ? 0 : vo_lt + 1;
-        if (vo_lt > 90 && !vo_wait) { vo_low = low; vo_lt = 0; music_section(low ? "night" : "main", 0); set = true; }
-    }
-    if (set) { vo_lanes(n); }
+ let k = fi_land_here(); let n = night_level(); let low = n >= 8 || g_under != 0; let mut set = vo_t % 16 == 3;
+ if (g_music != 10) { g_music = 10; vo_f = 3; vo_low = low; vo_next(k); vo_rd = 0; for (let mut l = 0; l < 5; l += 1) { vo_lv[l] = -1; } set = true; }          // from the title, or from a save
+ vo_off = k == vo_k ? 0 : vo_off + 1;
+ let p = music_pos(); let bar = p < vo_pos || p >> 4 != vo_pos >> 4;
+ if (vo_wait) { if (bar) { vo_wait = false; vo_rd = 0; set = true; } }
+ else {
+  if (p < vo_pos) { vo_rd += 1; set = true; }
+  if (vo_off > 150 || (vo_f < 15 && vo_off > 0)) {          // three seconds in another land: the lanes sink, its tune is queued
+   if (vo_t % 9 == 0) { if (vo_f > 3) { vo_f -= 1; } else { vo_next(k); } set = true; }
+  } else if (vo_f < 15 && vo_t % 11 == 0) { vo_f += 1; set = true; }
+  vo_lt = low == vo_low ? 0 : vo_lt + 1;          // night, or under the ground: its other half, from the same step on
+  if (vo_lt > 90 && !vo_wait) { vo_low = low; vo_lt = 0; music_section(low ? "night" : "main", 0); set = true; }
+ }
+ vo_pos = p;
+ if (set) { vo_lanes(n); }
 }
 
 // ---- the places ----
-// Seldom sounds: a row for each: wave (+ 8 soft), volume, pitch, how far it may differ, where the pitch goes (in 16ths of it), ms, how many, ticks between them, each next one's pitch in 16ths of the last,
-// one in so many quarter minutes, the hours (1 day, 2 night, 3 both). The rows of land k stand from VO_FROM[k] to VO_FROM[k + 1]; 8 is under the ground, 9 a village that is awake
+// Seldom sounds, a row for each: wave (+ 8 soft), volume, pitch, how far it may differ, where the pitch goes (in 16ths of it), ms, how many, ticks between them, each next one's pitch in 16ths of the last,
+// how rare (one in so many turns), the hours (1 day, 2 night, 3 both). Three rows a group: the lands 0 to 7, 8 under the ground, 9 a village that is awake, 10 water near by, 11 the creatures'
 const VO_ROW: i64 = 11;
-const VO_ROWS: i64[363] = [
-    2, 2, 1250, 500, 19, 90, 2, 9, 13, 2, 1,      1, 1, 2300, 500, 16, 26, 4, 5, 16, 3, 1,      1, 1, 3000, 300, 16, 22, 3, 6, 16, 2, 2,                       // Meadows: a bird's two notes, a chirr in the grass, a cricket
-    2, 2, 420, 120, 8, 26, 5, 5, 16, 3, 1,        3, 1, 88, 30, 21, 420, 1, 0, 16, 3, 3,        10, 2, 330, 40, 14, 620, 2, 50, 14, 3, 2,                      // Emberwood: a beak on a trunk, wood that creaks, a low call by night
-    1, 2, 128, 40, 11, 70, 4, 8, 16, 2, 3,        2, 2, 240, 120, 32, 60, 2, 11, 18, 2, 3,      10, 2, 440, 60, 19, 1700, 1, 0, 16, 4, 2,                      // Low Fens: something croaks, a bubble, one long call over the water
-    4, 2, 520, 200, 6, 34, 4, 11, 12, 3, 3,       10, 1, 560, 180, 19, 2800, 1, 0, 16, 2, 3,    12, 2, 70, 20, 10, 2600, 1, 0, 16, 5, 3,                        // The Teeth: a stone falls, the wind whistles in a crack, rocks go down far away
-    2, 2, 1900, 900, 2, 130, 2, 7, 11, 2, 3,      10, 2, 74, 16, 13, 1900, 1, 0, 16, 3, 3,      2, 1, 2600, 600, 16, 110, 3, 9, 19, 4, 3,                       // The Rime: the ice cracks, and sings deep down; crystals
-    12, 1, 1700, 600, 11, 2600, 1, 0, 16, 2, 3,   10, 2, 86, 14, 15, 4200, 1, 0, 16, 5, 3,      1, 1, 2700, 400, 16, 18, 2, 4, 16, 3, 1,                       // Pale Sands: sand runs, a dune hums, a dry tick
-    2, 2, 220, 200, 30, 44, 6, 5, 17, 1, 3,       12, 2, 1500, 400, 20, 1900, 1, 0, 16, 2, 3,   10, 1, 900, 200, 22, 2300, 1, 0, 16, 4, 3,                     // The Kettles: it boils, steam goes out, a kettle sings
-    4, 2, 700, 400, 12, 14, 5, 4, 15, 1, 3,       12, 3, 46, 12, 14, 5200, 1, 0, 16, 2, 3,      2, 2, 190, 70, 7, 46, 2, 6, 14, 3, 3,                           // The Cinderlands: it crackles, the ground hums, an ember bursts
-    2, 2, 1500, 700, 10, 30, 3, 10, 16, 1, 3,     10, 2, 58, 10, 15, 6000, 1, 0, 16, 3, 3,      4, 1, 420, 200, 6, 26, 2, 9, 12, 5, 3,                          // under the ground: a drop that echoes, a hum, a pebble
-    2, 2, 620, 90, 8, 30, 2, 14, 16, 2, 1,        10, 2, 330, 120, 18, 260, 3, 13, 15, 1, 1,    12, 1, 380, 90, 12, 900, 1, 0, 16, 2, 2,                         // a village awake: a hammer, voices, by night a hearth
-    2, 1, 700, 300, 24, 40, 2, 8, 18, 1, 3,       12, 2, 520, 120, 11, 1500, 1, 0, 16, 1, 3,    12, 1, 380, 120, 13, 2100, 1, 0, 16, 1, 3 ];                     // water near by: a drip, two sorts of lapping
-global vo_r: i64 = 0; global vo_rn: i64 = 0; global vo_rt: i64 = 0; global vo_rf: i64 = 0;      // the row that sounds, how many more, when the next, its pitch
-global vo_wt: i64 = 200; global vo_wa: i64 = 0; global vo_dep: bool = false;      // the next gust; water near by was met (counts down); deep under the ground, not only under a roof
-const VO_WIND: i64[8] = [2, 2, 1, 5, 3, 3, 1, 2];                         // the wind of a land on its lowest ground
-const VO_AIR: i64[8] = [420, 800, 300, 250, 620, 1100, 340, 120];          // and what it blows through: leaves, sand, rock
+const VO_ROWS: i64[396] = [
+2,2,1250,500,19,90,2,9,13,2,1, 1,1,2300,500,16,26,4,5,16,3,1, 1,1,3000,300,16,22,3,6,16,2,2,                       // Meadows: a bird's two notes, a chirr in the grass, a cricket
+2,2,420,120,8,26,5,5,16,3,1, 3,1,88,30,21,420,1,0,16,3,3, 10,2,330,40,14,620,2,50,14,3,2,                          // Emberwood: a beak on a trunk, wood that creaks, a low call by night
+1,2,128,40,11,70,4,8,16,2,3, 2,2,240,120,32,60,2,11,18,2,3, 10,2,440,60,19,1700,1,0,16,4,2,                        // Low Fens: something croaks, a bubble, one long call over the water
+4,2,520,200,6,34,4,11,12,3,3, 10,1,560,180,19,2800,1,0,16,2,3, 12,2,70,20,10,2600,1,0,16,5,3,                      // the Teeth: a stone falls, the wind whistles in a crack, rocks go down far away
+2,2,1900,900,2,130,2,7,11,2,3, 10,2,74,16,13,1900,1,0,16,3,3, 2,1,2600,600,16,110,3,9,19,4,3,                      // the Rime: the ice cracks, and sings deep down; crystals
+12,1,1700,600,11,2600,1,0,16,2,3, 10,2,86,14,15,4200,1,0,16,5,3, 1,1,2700,400,16,18,2,4,16,3,1,                    // Pale Sands: sand runs, a dune hums, a dry tick
+2,2,220,200,30,44,6,5,17,1,3, 12,2,1500,400,20,1900,1,0,16,2,3, 10,1,900,200,22,2300,1,0,16,4,3,                   // the Kettles: it boils, steam goes out, a kettle sings
+4,2,700,400,12,14,5,4,15,1,3, 12,3,46,12,14,5200,1,0,16,2,3, 2,2,190,70,7,46,2,6,14,3,3,                           // the Cinderlands: it crackles, the ground hums, an ember bursts
+2,2,1500,700,10,30,3,10,16,1,3, 10,2,58,10,15,6000,1,0,16,3,3, 4,1,420,200,6,26,2,9,12,5,3,                        // under the ground: a drop that echoes, a hum, a pebble
+2,2,620,90,8,30,2,14,16,2,1, 10,2,330,120,18,260,3,13,15,1,1, 12,1,380,90,12,900,1,0,16,2,2,                       // a village awake: a hammer, voices, by night a hearth
+2,1,700,300,24,40,2,8,18,1,3, 12,2,520,120,11,1500,1,0,16,1,3, 12,1,380,120,13,2100,1,0,16,1,3,                    // water near by: a drip, two sorts of lapping
+2,0,0,0,14,60,3,7,16,0,0, 2,0,0,0,17,260,2,17,12,0,0, 4,0,0,0,10,18,6,5,17,0,0 ];                                  // a PIPER's alarm, its call, claws on a trunk
+global vo_r: i64 = 0; global vo_rn: i64 = 0; global vo_rt: i64 = 0; global vo_rf: i64 = 0; global vo_rv: i64 = 0;      // the row that sounds, how many more, when the next, its pitch and volume
+fn vo_go(row: i64, f: i64, v: i64) { vo_r = row * VO_ROW; vo_rn = VO_ROWS[vo_r + 6]; vo_rt = vo_t; vo_rf = f; vo_rv = v; }
 fn vo_h(n: i64, m: i64) -> i64 { return hash(vo_t, n) % m; }
 fn vo_start(g: i64) {          // a sound of group g, if the dice and the hour say so
-    let r: i64 = (g * 3 + vo_h(3, 3)) * VO_ROW;
-    if (((VO_ROWS[r + 10] >> (night_level() >= 8 ? 1 : 0)) & 1) == 0 || vo_h(5, VO_ROWS[r + 9]) != 0) { return; }
-    vo_r = r; vo_rn = VO_ROWS[r + 6]; vo_rt = vo_t; vo_rf = VO_ROWS[r + 2] + vo_h(7, VO_ROWS[r + 3]);
+ let w = g * 3 + vo_h(3, 3); let r = w * VO_ROW;
+ if (((VO_ROWS[r + 10] >> (night_level() >= 8 ? 1 : 0)) & 1) != 0 && vo_h(5, VO_ROWS[r + 9]) == 0) { vo_go(w, VO_ROWS[r + 2] + vo_h(7, VO_ROWS[r + 3]), VO_ROWS[r + 1]); }
 }
+global vo_wt: i64 = 200; global vo_wa: i64 = 0; global vo_dep: bool = false;      // the next gust; water near by was met (counts down); deep under the ground, not only under a roof
+const VO_WIND: i64[8] = [2, 2, 1, 5, 3, 3, 1, 2];                         // the wind of a land on its lowest ground
+const VO_AIR: i64[8] = [420, 800, 300, 250, 620, 1100, 340, 120];         // and what it blows through: leaves, sand, rock
 fn vo_gust(k: i64) {
-    let y: i64 = g_py >> 8; let roof: bool = g_under != 0;
-    let w: i64 = VO_WIND[k] + max(y - 24, 0) / 6 + (g_gale != 0 ? 3 : 0) - (roof ? 3 : 0);
-    vo_wt = vo_t + 110 + vo_h(1, 60 + 900 / (w + 2));
-    if (w < 1 || vo_dep) { return; }
-    let f: i64 = (roof ? VO_AIR[k] / 2 : VO_AIR[k]) * (12 + vo_h(2, 9)) / 16;
-    vo_say(12, min(1 + w / 4, 3), f, f * (12 + vo_h(4, 10)) / 16, 3200 + vo_h(6, 3600));
+ let roof = g_under != 0; let w = VO_WIND[k] + max((g_py >> 8) - 24, 0) / 6 + (g_gale != 0 ? 3 : 0) - (roof ? 3 : 0);
+ vo_wt = vo_t + 110 + vo_h(1, 60 + 900 / max(w + 2, 1));
+ let f = VO_AIR[k] * (12 + vo_h(2, 9)) / (roof ? 32 : 16);
+ if (w > 0 && !vo_dep) { vo_say(12, min(1 + w / 4, 3), f, f * (12 + vo_h(4, 10)) / 16, 3200 + vo_h(6, 3600)); }
 }
 fn vo_tick() {
-    vo_t += 1;
-    let k: i64 = fi_land_here();
-    if (vo_t % 10 == 1) {          // is there water near by? One look at a time, round about and farther out
-        let a: i64 = vo_t * 37; let d: i64 = 3 + (vo_t / 10) % 4 * 3; let x: i64 = (g_px >> 8) + (isin(a & 4095) * d >> 14); let z: i64 = (g_pz >> 8) + (icos(a & 4095) * d >> 14); let y: i64 = g_py >> 8;
-        if (is_water(vox_get(x, y - 1, z)) || is_water(vox_get(x, y - 2, z)) || (abs(y - LL_SEA) < 8 && is_water(vox_get(x, LL_SEA, z)))) { vo_wa = min(vo_wa + 60, 240); } else { vo_wa = max(vo_wa - 10, 0); }
-    }
-    if (g_wet == 2) { vo_rn = 0; if (vo_t >= vo_wt) { vo_wt = vo_t + 200; vo_say(12, 2, 52 + vo_h(1, 20), 44, 4600); } return; }          // under water: nothing but a deep hum
-    if (vo_t % 32 == 7) { vo_dep = g_under != 0 && (g_py >> 8) < ll_ground(g_px >> 8, g_pz >> 8) - 3; }
-    if (vo_t >= vo_wt) { vo_gust(k); }
-    if (vo_rn > 0) {
-        if (vo_t < vo_rt) { return; }
-        let r: i64 = vo_r; vo_rn -= 1; vo_rt = vo_t + VO_ROWS[r + 7];
-        vo_say(VO_ROWS[r], VO_ROWS[r + 1], vo_rf, vo_rf * VO_ROWS[r + 4] / 16, VO_ROWS[r + 5]);
-        vo_rf = vo_rf * VO_ROWS[r + 8] / 16;
-        return;
-    }
-    if (vo_t % 75 != 20) { return; }          // four times in five seconds: whose turn is it
-    let q: i64 = vo_t / 75 % 4;
-    if (q == 0 && vo_wa > 90) { vo_start(10); }
-    else if (q == 2 && fw_on != 0 && fw_ws == 2 && !vo_dep && abs(fw_vx - (g_px >> 8)) + abs(fw_vz - (g_pz >> 8)) < 60) { vo_start(9); }
-    else if (q != 1) { vo_start(vo_dep ? 8 : k); }
+ vo_t += 1;
+ let k = fi_land_here(); let px = g_px >> 8; let py = g_py >> 8; let pz = g_pz >> 8;
+ if (vo_t % 10 == 1) {          // is there water near by? One look at a time, round about and farther out
+  let a = vo_t * 37; let d = 3 + vo_t / 10 % 4 * 3; let x = px + (isin(a) * d >> 14); let z = pz + (icos(a) * d >> 14);
+  let wet = is_water(vox_get(x, py - 1, z)) || is_water(vox_get(x, py - 2, z)) || (abs(py - LL_SEA) < 8 && is_water(vox_get(x, LL_SEA, z)));
+  vo_wa = clamp(vo_wa + (wet ? 60 : -10), 0, 240);
+ }
+ if (g_wet == 2) { vo_rn = 0; if (vo_t >= vo_wt) { vo_wt = vo_t + 200; vo_say(12, 2, 52 + vo_h(1, 20), 44, 4600); } return; }          // under water: nothing but a deep hum
+ if (vo_t % 32 == 7) { vo_dep = g_under != 0 && py < ll_ground(px, pz) - 3; }
+ if (vo_t >= vo_wt) { vo_gust(k); }
+ if (vo_rn > 0) {
+  if (vo_t < vo_rt) { return; }
+  let r = vo_r; vo_rn -= 1; vo_rt = vo_t + VO_ROWS[r + 7];
+  vo_say(VO_ROWS[r], vo_rv, vo_rf, vo_rf * VO_ROWS[r + 4] / 16, VO_ROWS[r + 5]);
+  vo_rf = vo_rf * VO_ROWS[r + 8] / 16;
+  return;
+ }
+ if (vo_t % 75 != 20) { return; }          // four times in five seconds: whose turn is it
+ let q = vo_t / 75 % 4;
+ if (q == 0) { if (vo_wa > 90) { vo_start(10); } }
+ else if (q == 2 && fw_on != 0 && fw_ws == 2 && !vo_dep && abs(fw_vx - px) + abs(fw_vz - pz) < 60) { vo_start(9); }
+ else if (q != 1) { vo_start(vo_dep ? 8 : k); }
 }

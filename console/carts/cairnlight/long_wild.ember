@@ -1,0 +1,147 @@
+// THE LONG LAND: the small creatures of the lands that had none of their own (package ll-voices). None of them hurts anybody, none is saved: they come and go with their land, a whole group at a time.
+//   FLICK   Emberwood     a tail like a flame. When somebody comes it runs up the next trunk, drops the resin it carries, and looks down
+//   PIPER   the Teeth     stands on a crag and calls; the next one answers, a tone higher. Something cold near by: three short calls, and all of them are in their holes
+//   SLEEK   the Rime      four in a row; the first looks for a way down and goes on its belly, the others after it
+//   DIGGER  Pale Sands    sits up, dives, a wave runs through the sand, and it comes up elsewhere; now and then it throws up dry roots: KINDLING, where no wood grows
+//   SIMMER  the Kettles   lies on a warm pool, fills with steam, goes up with a low whistle and sinks again: where one rises the water is warm
+//   GLEED   Cinderlands   by day a black stone; at dusk the stones open, get up and walk in a file, and the glow between their shells lights the ground
+// They take places in the list of creatures.ember (kinds 10 to 15, bodies 24 to 39, at most eight peaceful ones) and think in turns with the others. c_st: 0 as they are, from 4 on what they do
+// (1 to 3 are the blow's); c_t the ticks of it; c_wind: where it looks, 4096 a turn; c_a: the one before it in the row + 1 (SLEEK, GLEED), or the time of the next gift. Drawn as boxes with model 7.
+const K_FLICK: i64 = 10; const K_PIPER: i64 = 11; const K_SLEEK: i64 = 12; const K_DIGGER: i64 = 13; const K_SIMMER: i64 = 14; const K_GLEED: i64 = 15;
+const WL_OF: i64[8] = [0, 10, 0, 11, 12, 13, 14, 15];          // by land
+const WL_N: i64[6] = [2, 3, 4, 2, 3, 4];                       // how many of a kind
+const H_WILD: i64 = 50;                                        // their hints: 50 to 55
+fn wl_hint(i: i64) -> i64 {
+ return fw_row("A FLICK. IT CLIMBS WHEN YOU COME.|PIPERS CALL FROM CRAG TO CRAG.|SLEEKS GO DOWN ONE BY ONE.|A DIGGER. IT SWIMS IN THE SAND.|A SIMMER. STEAM LIFTS IT.|GLEEDS. BY DAY THEY ARE STONES.|IT DROPS THE RESIN IT CARRIES|THREE SHORT CALLS: A COLD ONE IS NEAR|THEY FIND THE WAY DOWN|IT THROWS UP DRY ROOTS: KINDLING|WHERE IT LIES THE WATER IS WARM|BY NIGHT THEY LIGHT THE GROUND", i);
+}
+// ---- they come ----
+fn wl_spot(k: i64) -> i64 {          // a place for one of kind k, or NONE: the highest of four for a PIPER, sand for a DIGGER, the top of water for a SIMMER
+ let mut best = NONE;
+ for (let mut t = 0; t < 4; t += 1) {
+  let mut c = NONE;
+  if (k == K_SIMMER) {
+   let a = rnd(4096); let r = 12 + rnd(22); let x = (g_px >> 8) + (isin(a) * r >> 14); let z = (g_pz >> 8) + (icos(a) * r >> 14); let y = top_cell(x, z, 61);
+   if (y > 1 && is_water(vox_get(x, y, z)) && is_water(vox_get(x + 1, y, z)) && is_water(vox_get(x, y, z + 1))) { c = cell(x, y + 1, z); }
+  } else { c = spawn_spot(15, 32); if (!is_none(c) && k == K_DIGGER && vox_get(px_of(c), py_of(c) - 1, pz_of(c)) != B_SAND) { c = NONE; } }
+  if (!is_none(c) && (is_none(best) || (k == K_PIPER && py_of(c) > py_of(best)))) { best = c; }
+ }
+ return best;
+}
+fn wl_spawn() {
+ let k = WL_OF[fi_land_here()]; let n = k == 0 ? 0 : WL_N[k - 10];
+ if (c_count_kind(k) > 0 || c_count(false) + n > 8 || (k < K_SLEEK && night_level() > 5)) { return; }
+ let mut c = NONE; let mut last = -1;
+ for (let mut i = 0; i < n; i += 1) {
+  let row = k == K_SLEEK || k == K_GLEED;
+  if (i == 0 || !row) { c = wl_spot(k); }
+  if (is_none(c)) { continue; }
+  let j = c_spawn_cell(k, c); if (j < 0) { return; }
+  c_a[j] = row ? last + 1 : 0; c_wind[j] = rnd(4096); c_b[j] = c_y(j); last = j;
+  if (k == K_SIMMER) { body_size(24 + j, c_w(k), c_h(k), 8); c_t[j] = i * 190; }
+ }
+}
+// ---- what they do ----
+fn wl_st(i: i64, s: i64) { c_st[i] = s; c_t[i] = 0; }
+fn wl_look(i: i64, dx: i64, dz: i64) { let e = ((fi_bearing(dx, dz) - c_wind[i] + 2048) & 4095) - 2048; c_wind[i] = (c_wind[i] + clamp(e, -260, 260)) & 4095; }
+fn wl_go(i: i64, sp: i64) -> bool {          // toward its mark; true: it is there, or has tried long enough
+ let dx = c_hx[i] - c_x(i); let dz = c_hz[i] - c_z(i); wl_look(i, dx, dz); c_walk(i, c_hx[i], c_hz[i], sp, false);
+ return abs(dx) + abs(dz) < 280 || c_t[i] > 300;
+}
+fn wl_mark(i: i64, r: i64, away: bool) {          // a mark r blocks off: away from you, or anywhere
+ let a = away ? fi_bearing(c_x(i) - g_px, c_z(i) - g_pz) + rnd(900) - 450 : rnd(4096); c_hx[i] = c_x(i) + (isin(a) * r >> 6); c_hz[i] = c_z(i) + (icos(a) * r >> 6);
+}
+const WL_CALL: i64[4] = [1319, 1480, 1568, 1760];
+global wl_ct: i64 = 0; global wl_cn: i64 = 0; global wl_ci: i64 = 0;          // the PIPERS' next call, how many have called, who was the last
+fn wl_call(i: i64, d: i64) {
+ if (g_time < wl_ct && g_time > wl_ct - 2000) { return; }
+ let v = d < 3000 ? 3 : (d < 7000 ? 2 : 1);
+ if (creature_hostile_within(24 * 256)) { vo_go(33, 1760, v); wl_ct = g_time + 500; for (let mut j = 0; j < NC; j += 1) { if (c_k[j] == K_PIPER) { wl_st(j, 4); } } return; }
+ if (wl_ci == i && wl_cn > 0) { return; }
+ vo_go(34, WL_CALL[wl_cn], v); wl_ci = i; wl_cn = (wl_cn + 1) % 4; c_wind[i] = rnd(4096);
+ wl_ct = g_time + (wl_cn == 0 ? 700 + rnd(700) : 58);
+}
+fn wl_trunk(i: i64) -> bool {          // the nearest trunk within four blocks is its mark
+ let x = c_x(i) >> 8; let y = c_y(i) >> 8; let z = c_z(i) >> 8; let mut bd = 99;
+ for (let mut k = 0; k < 81; k += 1) { let a = k % 9 - 4; let b = k / 9 - 4; let d = a * a + b * b; if (d < bd && vox_get(x + a, y + 1, z + b) == B_WOOD) { bd = d; c_hx[i] = (x + a) * 256 + 128; c_hz[i] = (z + b) * 256 + 128; } }
+ return bd < 99;
+}
+fn wl_think(i: i64) {
+ let k = c_k[i]; let b = 24 + i; let d = isqrt(d2p(i)); c_t[i] += 1 + g_gap;
+ let st = c_st[i]; let t = c_t[i]; let near = d < 1500 || c_flash[i] > 0;
+ if (d < 24 * 256) { hint_show(H_WILD + k - 10); }
+ if (k == K_FLICK) {
+  if (st == 0) {
+   if (near) { if (wl_trunk(i)) { wl_st(i, 4); } else { wl_mark(i, 9, true); wl_go(i, 260); } }
+   else if (d < 2900) { wl_look(i, g_px - c_x(i), g_pz - c_z(i)); c_stand(i); }
+   else if (wl_go(i, t % 60 < 30 ? 150 : 0) || t < 3) { c_t[i] = 3; wl_mark(i, 4, false); }
+  } else if (st == 4) {
+   if (wl_go(i, 290)) { let up = t < 200; wl_st(i, up ? 5 : 0); if (up) { body_size(b, c_w(k), c_h(k), 8); vo_go(35, 900, 2); } }
+  } else if (st == 5) {
+   body_vel(b, 0, 210, 0);
+   if (t > 76) { wl_st(i, 6); body_vel(b, 0, 0, 0); if (c_a[i] == 0) { c_a[i] = 1; drop_out(I_RESIN, 1, c_x(i) >> 8, c_y(i) >> 8, c_z(i) >> 8); } }
+  } else { wl_look(i, g_px - c_x(i), g_pz - c_z(i)); if (t > 500 && d > 2300) { body_size(b, c_w(k), c_h(k), 1 | fl_carry()); wl_st(i, 0); } }
+ } else if (k == K_PIPER) {
+  c_stand(i);
+  if (st == 4) { if (t > 260 && d > 2200) { wl_st(i, 0); } } else if (near) { wl_st(i, 4); vo_go(33, 1760, 2); } else { wl_call(i, d); }
+ } else if (k == K_SLEEK || k == K_GLEED) {
+  let l = c_a[i] - 1; let slow = k == K_GLEED;
+  if (slow && (night_level() < 3 || d < 900)) { wl_st(i, 0); c_stand(i); }          // (shut: a stone)
+  else if (l >= 0 && c_k[l] != k) { c_a[i] = 0; }
+  else if (l >= 0) {
+   c_hx[i] = c_x(l); c_hz[i] = c_z(l); let e = abs(c_hx[i] - c_x(i)) + abs(c_hz[i] - c_z(i));
+   c_st[i] = slow ? 4 : (c_st[l] == 4 || e > 900 ? 4 : 0);
+   if (e > 420) { wl_go(i, slow ? 70 : (c_st[i] == 4 ? 360 : 90)); } else { c_stand(i); }
+  } else if (st == 0) {
+   c_stand(i);
+   if (t > (slow ? 60 : 200) || near) {          // the first one: where does it go down?
+    let mut low = 99; let mut x = 0; let mut z = 0;
+    for (let mut j = 0; j < (slow ? 1 : 4); j += 1) { wl_mark(i, 9 + rnd(6), near); let y = top_cell(c_hx[i] >> 8, c_hz[i] >> 8, 61); if (y < low) { low = y; x = c_hx[i]; z = c_hz[i]; } }
+    c_hx[i] = x; c_hz[i] = z; wl_st(i, 4); if (!slow) { vo_say(12, 1, 1500, 900, 900); }
+   }
+  } else if (wl_go(i, slow ? 60 : 330)) { wl_st(i, 0); }
+ } else if (k == K_DIGGER) {
+  if (st == 0) {
+   c_stand(i); if (hit_t(t, 90, 1)) { c_wind[i] = rnd(4096); }
+   if ((near || t > 330) && body_get(b, 6) == B_SAND) { wl_st(i, 4); wl_mark(i, 9, near); vo_say(4, 2, 900, 300, 130); }
+  } else if (wl_go(i, 240) || (t > 20 && body_get(b, 6) != B_SAND)) {
+   wl_st(i, 0); vo_say(4, 2, 500, 1100, 110);
+   if (g_time >= c_a[i] && rnd(3) == 0) { c_a[i] = g_time + 1800; drop_out(I_KINDLING, 1, c_x(i) >> 8, c_y(i) >> 8, c_z(i) >> 8); }
+  }
+ } else {          // SIMMER: 7 seconds to fill, 8 up, and down again to where it lay
+  let y = c_b[i];
+  if (st == 0) { body_vel(b, 0, 0, 0); c_wind[i] = (c_wind[i] + 2) & 4095; c_hx[i] = c_x(i); c_hz[i] = c_z(i); if (t > 420 || c_flash[i] > 0) { wl_st(i, 4); vo_say(10, 1, 620, 1100, 2600); } }
+  else if (st == 4) { body_vel(b, isin(t * 8) >> 9, t < 380 ? 48 : 0, 0); if (t > 520) { wl_st(i, 5); } }
+  else { body_vel(b, clamp(c_hx[i] - c_x(i), -20, 20), -60, clamp(c_hz[i] - c_z(i), -20, 20)); if (c_y(i) <= y + 12 || t > 700) { wl_st(i, 0); } }
+ }
+ if (c_k[i] != 0) { c_step(i); }
+}
+// ---- what they look like: boxes in sixteenths of a block, two corners and the picture (3 slate, 4 sand, 2 loam, 43 snow, 90 near black, 91 92 boards, 122 red leaf, 124 clinker, 125 slag, 126 salt) ----
+const WL_BOX: i64[245] = [ -2,2,-4,2,6,3,122, -2,6,2,2,10,6,122, -1,2,3,1,6,4,43, -2,10,3,-1,12,4,92, 1,10,3,2,12,4,92, -1,7,6,1,8,7,90, -2,0,-3,2,2,3,92,
+ -3,0,-3,3,10,3,3, -2,1,3,2,9,4,43, -3,10,-2,3,14,4,3, -1,11,4,1,13,6,90, -4,13,-1,-3,15,1,90, 3,13,-1,4,15,1,90,
+ -4,0,-3,4,11,3,90, -3,1,3,3,10,4,43, -3,11,-3,3,15,3,90, -1,12,3,1,13,6,91, -1,15,-4,1,18,1,122, -5,4,-1,5,9,1,90,
+ -4,0,-9,4,6,5,90, -3,2,5,3,7,10,90, -1,3,10,1,4,13,91, -1,7,3,1,9,8,122, -6,2,-3,6,3,1,90,
+ -4,1,-6,4,6,3,2, -3,3,3,3,8,8,2, -1,4,8,1,6,10,122, -5,0,2,-3,3,8,126, 3,0,2,5,3,8,126, -3,8,3,3,11,4,2,
+ -7,0,-7,7,2,7,4, -4,2,-5,4,5,5,4, -2,5,-2,2,6,3,4,
+ -5,0,-6,5,5,5,124, -3,5,-4,3,7,3,124 ];
+const WL_GL: i64[21] = [ -7,2,-6,-2,7,5,124, 2,2,-6,7,7,5,124, -2,1,-4,2,4,8,90 ];
+fn wl_rows(at: i64, n: i64) { let a = WL_BOX[..]; bm_rows(FW_MODEL, a[at * 7..], n, 0, 0); }
+global wl_lit: i64 = 0;
+fn wl_draw(i: i64) {
+ let k = c_k[i]; let st = c_st[i]; let t = c_t[i]; let far = d2p(i) > 6000 * 6000; let mut y = c_y(i); let mut tilt = 0; let mut l = bt_light(c_x(i) >> 8, (y + 90) >> 8, c_z(i) >> 8);
+ vox_model(FW_MODEL, -1, -1, 0);
+ if (k == K_FLICK) { wl_rows(0, far ? 2 : 7); let s = st == 0 ? isin(c_age[i] * 60) >> 13 : 2; bm(FW_MODEL, -2, 4, -7 - s, 2, 15, -4 - s, st > 4 && night_level() > 2 ? 125 : 122, night_level() > 2); if (st == 5) { tilt = 1024; } }
+ else if (k == K_PIPER) { if (st == 4) { if (t > 24) { return; } y -= t * 10; } wl_rows(7, far ? 3 : 6); }
+ else if (k == K_SLEEK) { if (st == 4) { wl_rows(19, far ? 2 : 5); } else { wl_rows(13, far ? 3 : 6); } }
+ else if (k == K_DIGGER) { if (st == 4) { wl_rows(30, 3); y += isin(t * 300) >> 10; } else { wl_rows(24, far ? 2 : 6); } }
+ else if (k == K_SIMMER) {
+  let w = 4 + (st == 0 ? t / 100 : (st == 4 ? 4 : max(4 - t / 50, 0)));
+  bm(FW_MODEL, 0 - w, 2, 2 - w, w, 2 * w, w - 2, 126, false); bm(FW_MODEL, 2 - w, 2, 0 - w, w - 2, 2 * w, w, 126, false); bm(FW_MODEL, 2 - w, 1, 2 - w, w - 2, 2 * w + 1, w - 2, 126, false);
+  bm(FW_MODEL, -2, w, w, -1, w + 2, w + 1, 90, false); bm(FW_MODEL, 1, w, w, 2, w + 2, w + 1, 90, false); bm(FW_MODEL, -1, 2 * w + 1, -1, 1, 2 * w + 3, 1, 122, false);
+  if (st == 4 && !far) { vox_at(c_x(i), y + w * 32 + 40, c_z(i)); vox_spr(53, 130 + (t % 40) * 4, 200, (t >> 4) & 1); }
+ } else if (st == 0) { wl_rows(33, 2); }
+ else {
+  let g = WL_GL[..]; bm_rows(FW_MODEL, g, 3, 0, 0); bm(FW_MODEL, -2, 2, -5, 2, 8, 4, 125, true); l = max(l, 50);
+  if (wl_lit < 2 && !far) { wl_lit += 1; lamp_moving(c_x(i), y + 170, c_z(i), 5, 6); }
+ }
+ vox_at(c_x(i), y, c_z(i)); vox_body(FW_MODEL, c_wind[i] + tilt * 65536, l);
+}

@@ -58,6 +58,7 @@ global g_gale_warn: i64 = 0;
 global g_light_viol: i64 = 0;      // times a Rimer stood in lamp light 8 or more while moving (the tests read it)
 global g_ord: i64[16];
 
+fn c_stand(i: i64) { body_vel(24 + i, 0, body_get(24 + i, 4), 0); }
 fn c_x(i: i64) -> i64 { return body_get(24 + i, 0); }
 fn c_y(i: i64) -> i64 { return body_get(24 + i, 1); }
 fn c_z(i: i64) -> i64 { return body_get(24 + i, 2); }
@@ -65,9 +66,9 @@ fn c_z(i: i64) -> i64 { return body_get(24 + i, 2); }
 // (the Rimer's 232: 3.4 blocks a second against the player's 4.2), the ticks of its wind-up
 const C_TAB: i64[70] = [ 420, 170, 180, 90, 200, 200, 300, 220, 120, 420,   300, 150, 520, 80, 110, 360, 300, 230, 400, 300,   99, 4, 5, 1, 4, 6, 3, 4, 3, 99,
     800, 330, 330, 230, 330, 280, 520, 330, 200, 800,   500, 250, 620, 150, 170, 390, 430, 330, 400, 500,   60, 100, 232, 110, 100, 60, 190, 110, 70, 60,   28, 28, 24, 28, 20, 28, 24, 28, 28, 28 ];
-fn c_w(k: i64) -> i64 { return C_TAB[k]; }
-fn c_h(k: i64) -> i64 { return C_TAB[10 + k]; }
-fn c_hp0(k: i64) -> i64 { return C_TAB[20 + k]; }
+fn c_w(k: i64) -> i64 { return k > 9 ? 150 : C_TAB[k]; }          // (from 10 on, long_wild.ember: all of one size)
+fn c_h(k: i64) -> i64 { return k > 9 ? 230 : C_TAB[10 + k]; }
+fn c_hp0(k: i64) -> i64 { return k > 9 ? 3 : C_TAB[20 + k]; }
 fn c_dw(k: i64) -> i64 { return C_TAB[30 + k]; }
 fn c_dh(k: i64) -> i64 { return C_TAB[40 + k]; }
 fn c_speed(k: i64) -> i64 { return C_TAB[50 + k]; }
@@ -263,7 +264,7 @@ fn spawn_peaceful() {
         }
     }
     // the Mossback of the knoll, once you are within reach of it (a tamed one comes with you)
-    if (g_world == 3) { return; }             // the knoll and the standing stones are places of the islands: nothing of theirs lives at those numbers in the Long Land
+    if (g_world == 3) { wl_spawn(); return; }             // the knoll and the standing stones are places of the islands: nothing of theirs lives at those numbers in the Long Land
     if (c_count_kind(K_MOSS) == 0) {
         if (g_ms_tame != 0) { c_add(K_MOSS, g_px + 400, g_py, g_pz + 400); }
         else if (abs_i64(cx(g_px) - KNOLL_X) < 40 && abs_i64(cx(g_pz) - KNOLL_Z) < 40) {
@@ -491,8 +492,9 @@ fn think_one(i: i64) {
     else if (k == K_DRIFT) { think_drift(i); }
     else if (k == K_SLAG) { think_slag(i); }
     else if (k == K_STILT) { think_stilt(i); }
+    else if (k > 9) { wl_think(i); }
     else { think_moss(i); }
-    if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k != K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
+    if (c_k[i] != 0 && g_time < g_alert_until && k != K_TOLL && k < K_MOSS && c_st[i] == 0 && !bites_kind(k)) { c_walk(i, g_px, g_pz, c_speed(k), false); }
 }
 fn creatures_tick() {
     weather_tick();
