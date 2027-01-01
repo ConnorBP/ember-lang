@@ -182,7 +182,7 @@ private:
     std::vector<uint32_t> first_id_;                        // the numbers of a block's instructions start here, eight for each
     uint32_t next_id_ = 1;
     std::map<std::pair<size_t, int64_t>, uint32_t> met_;    // (block, place) -> the sid of slices that meet there
-    struct Home { int64_t lo, hi; VReg v; };
+    struct Home { int64_t lo, hi; VReg v; bool written; };   // written: by the instruction that makes it (else: the variable it was read from)
     std::vector<Home> homes_;                               // where registers live in the frame, by lo
     std::vector<std::pair<int64_t, int64_t>> lent_;         // frame ranges somebody may write through a slice
     bool lent_more_ = false;
@@ -208,6 +208,7 @@ private:
         default: return 0;
         }
     }
+    bool empty_struct(const Type* t) const { return is_struct(t) && size_of(t) == 0 && layouts_.count(t->struct_name) != 0; }
     // The slices (and lambdas) inside a value of type `t` at `at`. False: too many, or a type that is not known.
     bool pairs_in(const Type* t, int64_t at, std::vector<std::pair<int64_t, const Type*>>& out, int depth = 0) const {
         if (!t) return true;
@@ -336,13 +337,18 @@ private:
         if (s.slots.size() >= kMaxSlots) { why_ = "too many frame slots to follow"; check_ = true; return; }
         s.slots[int32_t(at)] = x;
     }
-    // Bytes written through a pointer: the slots there, and every register that lives there (the code generators give a register a
-    // home of its own only when an instruction names the place directly).
-    void clobber(State& s, int64_t lo, int64_t hi) const {
+    // Bytes written through a pointer: the slots there, and every register that lives there.
+    void clobber(State& s, int64_t lo, int64_t hi) const { overwrite(s, lo, hi, 0, false); }
+    // Bytes an instruction names as its target, for the value of `self` if it makes one. A register read from a variable keeps its
+    // value when the variable is written (every back end sees to that). One that was written to a place of its own may be read back
+    // from there, by the interpreter at least.
+    void name(State& s, int64_t lo, int64_t hi, VReg self = 0) const { overwrite(s, lo, hi, self, true); }
+    void overwrite(State& s, int64_t lo, int64_t hi, VReg self, bool named) const {
+        if (hi <= lo) return;
         clear_slots(s, lo, hi);
         for (auto it = std::lower_bound(homes_.begin(), homes_.end(), lo - 15, [](const Home& h, int64_t v) { return h.lo < v; });
              it != homes_.end() && it->lo < hi; ++it)
-            if (lo < it->hi) set_reg(s, it->v, {});
+            if (lo < it->hi && !(named && (!it->written || it->v == self || (self && it->v == self + 1)))) set_reg(s, it->v, {});
     }
     // Somebody who holds a slice of the frame may have written it.
     void clobber_lent(State& s) const { for (const auto& r : lent_) clobber(s, r.first, r.second); }
@@ -518,10 +524,10 @@ void Fn::define(State& s, size_t b, size_t i, const ThinInstr& in, Val v) {
     int64_t lo = 0, hi = 0;
     if (thin_value_home(in, &lo, &hi) && !(in.op == ThinOp::LoadFrame && in.src1 == 0)) {
         if (!frame_ok(lo, hi)) no("a result is written outside frame or over saved register slot");      // eight bytes, whatever its type
-        clear_slots(s, lo, hi);
+        name(s, lo, hi, in.dst);
         if (number) set_slot(s, lo, v);
     } else if (in.meta.frame_off != 0 && !is_call(in.op) && in.op != ThinOp::LoadFrame && in.op != ThinOp::IndexAddr) {
-        clear_slots(s, in.meta.frame_off, int64_t(in.meta.frame_off) + 16);
+        name(s, in.meta.frame_off, int64_t(in.meta.frame_off) + 16, in.dst);
     }
 }
 void Fn::define_pair(State& s, const ThinInstr& in, const Pair& p) {
@@ -534,8 +540,8 @@ void Fn::define_pair(State& s, const ThinInstr& in, const Pair& p) {
     if (fo == 0 || in.op == ThinOp::MakeSlice || (in.op == ThinOp::LoadFrame && in.src1 == 0)) return;
     const bool written = in.op == ThinOp::Move || in.op == ThinOp::ConstStringRef || (in.op == ThinOp::StringDecrypt && in.meta.data_temp_off != 0) || is_call(in.op);
     if (!frame_ok(fo, fo + 16)) no("a result is written outside frame or over saved register slot");
+    name(s, fo, fo + 16, in.dst);
     if (written) set_slots(s, fo, p);
-    else clear_slots(s, fo, fo + 16);
 }
 
 Val Fn::add(State& s, const Val& x, const Val& y, const Type* t) {
@@ -641,7 +647,7 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
         const int32_t at = k < in.arg_frame_offs.size() ? in.arg_frame_offs[k] : -1;
         if (v == 0 && at != -1) {
             const uint64_t size = size_of(t);
-            if (size == 0 && is_struct(t) && layouts_.count(t->struct_name)) continue;      // a struct without fields
+            if (empty_struct(t)) continue;
             if (size == 0 || !frame_ok(at, int64_t(at) + int64_t(size))) return no("call argument outside frame");
             std::vector<std::pair<int64_t, const Type*>> in_it;
             if (!pairs_in(t, at, in_it)) return no("call argument of a type that cannot be followed");
@@ -675,11 +681,11 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
     bool made_in_frame = false;
     if (ret_agg) {
         const uint64_t size = size_of(in.ret_type);
-        if (size == 0 || !pairs_in(in.ret_type, 0, made)) return no("call result of a type that cannot be followed");
+        if ((size == 0 && !empty_struct(in.ret_type)) || !pairs_in(in.ret_type, 0, made)) return no("call result of a type that cannot be followed");
         const int32_t at = in.arg_frame_offs.empty() ? -1 : in.arg_frame_offs[0];
         const VReg v = in.args.empty() ? 0 : in.args[0];
         if (v == 0) {
-            if (at == -1 || !frame_ok(at, int64_t(at) + int64_t(size))) return no("call result outside frame");
+            if (size > 0 && (at == -1 || !frame_ok(at, int64_t(at) + int64_t(size)))) return no("call result outside frame");
             made_at = at; made_in_frame = true;
         } else {
             const Val p = reg(s, v);
@@ -691,7 +697,7 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
     }
     clobber_lent(s);      // what was lent now or before may be written by now
     if (made_in_frame) {
-        clear_slots(s, made_at, made_at + int64_t(size_of(in.ret_type)));
+        name(s, made_at, made_at + int64_t(size_of(in.ret_type)));
         uint32_t k = 0;
         for (const auto& q : made) {
             if (k < 3) set_slots(s, made_at + q.first, given(id(b, i, 5 + int(k)), q.second, life));      // more than three: not followed
@@ -725,8 +731,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         } else {
             const int64_t at = in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off;
             if (!frame_ok(at, at + p.ptr.len)) return no("StringDecrypt buffer outside frame");
-            clear_slots(s, at, at + p.ptr.len);
-            if (in.meta.data_temp_off == 0) clear_slots(s, at, at + 16);
+            name(s, at, at + std::max<int64_t>(p.ptr.len, in.meta.data_temp_off == 0 ? 16 : 0));
             lend(at, at + p.ptr.len);
             p.ptr.life = Life::Local;
         }
@@ -783,7 +788,15 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         const Cut c = cut_of(t);
         if (exact && c.bits != 64 && (in.src1 == 0 || span_of(in, true) == 8 || slot(s, at).kind == Kind::Const)) {
             v = slot(s, at);
-            if (v.kind == Kind::Any && v.vn == 0) { v.vn = id(b, i); set_slot(s, at, v); }
+            if (v.kind == Kind::Any && c.bits != 0 && v.cut != cut_code(c)) {
+                v = {};      // the eight bytes may hold more than this type: what is read is another number than the place
+            } else if (v.kind == Kind::Any && v.vn == 0) {
+                // The place holds the same number until somebody writes it. A field of a packed struct shares its eight bytes with its
+                // neighbours: then only the register gets the number.
+                auto near_by = s.slots.lower_bound(int32_t(at) - 7);
+                while (near_by != s.slots.end() && near_by->first == int32_t(at)) ++near_by;
+                if (near_by == s.slots.end() || near_by->first >= at + 8) { v.vn = id(b, i); set_slot(s, at, v); }
+            }
         }
         define(s, b, i, in, v);
         return true;
@@ -805,6 +818,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         if (is_pair(t) || (!t && v.kind == Kind::SlicePtr)) {
             Pair p;
             if (t) p = prove_regs(s, in.src1, in.src1 + 1, t, id(b, i));      // without a type: one word or two, so nothing is known
+            name(s, fo, fo + 16);
             set_slots(s, fo, p);
             return true;
         }
@@ -812,7 +826,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         const int w = in.meta.width;
         const int64_t width = in.meta.field_off != 0 && !(t && t->is_float()) && (w == 1 || w == 2 || w == 4) ? w : 8;
         const Val x = cut(v, t);
-        clear_slots(s, fo, fo + width);
+        name(s, fo, fo + width);
         if (width != 8 || (t && t->is_float())) return true;
         set_slot(s, fo, x);
         join_words(s, fo - 8, id(b, i, 2));
@@ -871,7 +885,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             to = p.lo;
         } else {
             if (len > 0 && !frame_ok(to, to + len)) return no("CopyBytes writes outside frame or over saved register slot");
-            clear_slots(s, to, to + len);
+            name(s, to, to + len);
         }
         if (to < src + len && src < to + len) return true;      // the two places overlap: what arrives is no copy of what was there
         for (const auto& m : moved) set_slot(s, to + m.first, m.second);
@@ -903,7 +917,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     case ThinOp::FieldAddr: {
         const int64_t at = fo + in.meta.field_off;
         if (!frame_ok(at, at + 1)) return no("FieldAddr target offset " + std::to_string(at) + " outside frame or overlaps saved register slot (RV10)");
-        if (fo != 0) clear_slots(s, fo, fo + 8);
+        if (fo != 0) name(s, fo, fo + 8, in.dst);
         define(s, b, i, in, Val::place(Kind::Frame, at, at));
         return true;
     }
@@ -948,6 +962,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             int64_t lo = 0, hi = 0;
             if (thin_value_home(in, &lo, &hi)) {
                 if (!frame_ok(lo, hi)) return no("a result is written outside frame or over saved register slot");
+                name(s, lo, hi, in.dst);
                 set_slot(s, lo, v);
             }
         }
@@ -955,7 +970,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     }
     case ThinOp::Not: {
         Val v = reg(s, in.src1);
-        if (v.kind == Kind::Cond) { v.opposite = !v.opposite; v.vn = id(b, i); set_reg(s, in.dst, v); clear_slots(s, fo, fo + 8 * (fo != 0)); }
+        if (v.kind == Kind::Cond) { v.opposite = !v.opposite; v.vn = id(b, i); set_reg(s, in.dst, v); if (fo != 0) name(s, fo, fo + 8, in.dst); }
         else define(s, b, i, in, {});
         return true;
     }
@@ -997,12 +1012,16 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: {
         const int64_t at = fo + in.meta.field_off;
         if (is_pair(t)) {
-            set_slots(s, at, prove_regs(s, in.src1, in.src1 + 1, t, id(b, i)));
+            const Pair p = prove_regs(s, in.src1, in.src1 + 1, t, id(b, i));
+            name(s, at, at + 16);
+            set_slots(s, at, p);
             return true;
         }
-        const int64_t width = size_of(t) > 0 ? int64_t(size_of(t)) : 8;
-        clear_slots(s, at, at + std::max<int64_t>(width, in.meta.width));
-        if (width == 8 && !(t && t->is_float())) set_slot(s, at, reg(s, in.src1));
+        if (empty_struct(t)) return true;
+        const int64_t width = size_of(t) > 0 ? std::min<int64_t>(int64_t(size_of(t)), 8) : 8;
+        const Val v = reg(s, in.src1);
+        name(s, at, at + width);
+        if (width == 8 && !(t && t->is_float())) set_slot(s, at, v);
         return true;
     }
     case ThinOp::GcDerefCheck:
@@ -1015,7 +1034,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         auto spot = [&](int64_t at, int64_t n) {
             if (at == 0) return true;
             if (!frame_ok(at, at + n)) return no("a thrown value outside frame or over saved register slot");
-            if (in.op == ThinOp::CatchEntry) clear_slots(s, at, at + n);
+            if (in.op == ThinOp::CatchEntry) name(s, at, at + n);
             return true;
         };
         if (in.op == ThinOp::CatchEntry) return spot(fo, 8) && spot(in.meta.field_off, 8) && spot(in.meta.data_temp_off, kPayload);
@@ -1024,7 +1043,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     default: {
         std::vector<ThinFrameWrite> writes;
         thin_frame_writes(in, writes);
-        for (const auto& w : writes) clear_slots(s, w.lo, w.hi);
+        for (const auto& w : writes) name(s, w.lo, w.hi, w.by);
         define(s, b, i, in, {});
         return true;
     }
@@ -1178,8 +1197,10 @@ void Fn::prepare() {
             if (in.op == ThinOp::TryCatch && in.meta.slot >= 0) { auto it = index_.find(uint32_t(in.meta.slot)); if (it != index_.end()) succs_[b].push_back(it->second); }
             if (in.op == ThinOp::CatchEntry) catches_[b] = 1;
             int64_t lo = 0, hi = 0;
-            if (thin_value_home(in, &lo, &hi)) homes_.push_back({lo, hi, in.dst});
-            if (is_pair(is_call(in.op) ? in.ret_type : in.meta.type) && in.dst && in.meta.frame_off != 0) homes_.push_back({in.meta.frame_off + 8, in.meta.frame_off + 16, in.dst + 1});
+            const bool written = !(in.op == ThinOp::LoadFrame && in.src1 == 0);
+            if (thin_value_home(in, &lo, &hi)) homes_.push_back({lo, hi, in.dst, written});
+            if (is_pair(is_call(in.op) ? in.ret_type : in.meta.type) && in.dst && in.meta.frame_off != 0)
+                homes_.push_back({in.meta.frame_off + 8, in.meta.frame_off + 16, in.dst + 1, written});
         }
         if (blk.term.kind == TermKind::Jmp) succs_[b].push_back(index_[blk.term.target]);
         if (blk.term.kind == TermKind::Branch) { succs_[b].push_back(index_[blk.term.target]); succs_[b].push_back(index_[blk.term.false_target]); }

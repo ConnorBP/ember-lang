@@ -61,7 +61,9 @@ struct Area { uint64_t base = 0; std::vector<uint8_t> bytes; bool alive = true; 
 
 class Machine {
 public:
-    Machine(const std::vector<ThinFunction>& fns, const ThinModuleFacts& facts, const std::vector<uint8_t>& globals, uint64_t seed, bool homes)
+    // homes: 0 registers are registers; 1 as the code generators keep them, in their place in the frame unless an instruction writes
+    // there; 2 as an interpreter may, which reads a result back from the place it was written to in any case.
+    Machine(const std::vector<ThinFunction>& fns, const ThinModuleFacts& facts, const std::vector<uint8_t>& globals, uint64_t seed, int homes)
         : fns_(fns), facts_(facts), r_(seed), homes_(homes) {
         globals_ = add_area(globals.size());
         areas_[globals_].bytes = globals;
@@ -105,7 +107,7 @@ private:
     const std::vector<ThinFunction>& fns_;
     const ThinModuleFacts& facts_;
     Rng r_;
-    const bool homes_;
+    const int homes_;
     std::vector<Area> areas_;
     size_t globals_ = 0;
     uint64_t next_ = uint64_t(1) << 32;
@@ -251,6 +253,7 @@ private:
             const int32_t o = place(in);
             if (!in.dst || !o || defs[in.dst] != 1) continue;
             bool own = false;
+            if (homes_ == 2 && !(in.op == ThinOp::LoadFrame && !in.src1)) { m[in.dst] = o; continue; }
             for (const auto& w : writes) if (w.lo < o + 8 && o < w.hi && w.by != in.dst) own = true;
             if (!own) m[in.dst] = o;
         }
@@ -708,10 +711,10 @@ std::vector<ThinFunction> copy(const std::vector<ThinFunction>& v) {      // Thi
 // Runs every function a few times, with registers that live in registers and with registers that live in the frame.
 bool clean(const std::vector<ThinFunction>& fns, const ThinModuleFacts& facts, const std::vector<uint8_t>& globals, uint64_t seed, std::string& why) {
     for (size_t i = 0; i < fns.size(); ++i)
-        for (int k = 0; k < 4; ++k) {
-            Machine m(fns, facts, globals, seed * 16 + i * 4 + uint64_t(k), k % 2 != 0);
+        for (int k = 0; k < 6; ++k) {
+            Machine m(fns, facts, globals, seed * 16 + i * 6 + uint64_t(k), k % 3);
             try { m.start(fns[i]); }
-            catch (const Violation& v) { why = fns[i].name + (k % 2 ? " (registers in the frame): " : ": ") + v.what; return false; }
+            catch (const Violation& v) { why = fns[i].name + (k % 3 == 2 ? " (results read back): " : k % 3 ? " (registers in the frame): " : ": ") + v.what; return false; }
         }
     return true;
 }
@@ -828,9 +831,13 @@ int main(int argc, char** argv) {
         ThinModuleFacts facts;
         if (!take(fns, out, facts, m.built->globals_image, fault, &err)) { ++refused; if (count == 1) std::printf("refused: %s (%s)\n", err.c_str(), what.c_str()); continue; }
         ++accepted;
+        if (count == 1) {
+            std::printf("accepted: %s\n", what.c_str());
+            for (const auto& f : out) if (what.find(f.name + " b") != std::string::npos) std::printf("%s\n", dump(f).c_str());
+            std::fflush(stdout);
+        }
         if (clean(out, facts, m.built->globals_image, k, why)) { if (interp && !interpret(out, *m.built, k, m.file)) ++late; continue; }
         ++found;
-        if (count == 1) for (const auto& f : out) if (what.find(f.name + " b") != std::string::npos) std::printf("%s\n", dump(f).c_str());
         std::printf("VIOLATION %s change %llu (%s)\n   %s\n", m.file.c_str(), (unsigned long long)k, what.c_str(), why.c_str());
         std::fflush(stdout);
         if (found >= 20) break;

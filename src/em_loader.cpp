@@ -2258,7 +2258,10 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         module_facts.native_reads_only = [natives](const std::string& name) {
             if (!natives) return false;
             auto it = natives->find(name);
-            return it != natives->end() && it->second.slice_readonly;
+            if (it == natives->end()) return false;
+            // the native that makes a `string` of a literal reads it, too: the lowering hands it the literal itself
+            const NativeSig& sig = it->second;
+            return sig.slice_readonly || (sig.ret.struct_name == "string" && sig.params.size() == 1 && sig.params[0].is_slice);
         };
         for (const auto& pf : parsed.functions)
             if (!pf.is_ir) module_facts.plain_functions.insert(pf.slot_index);      // raw code is trusted as it is
