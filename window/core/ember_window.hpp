@@ -305,7 +305,8 @@ struct EwGame;   // the notes of a game.wasm that this engine has been told of
 // ---- the C interface ------------------------------------------------------------------------------------------------------
 // One thread at a time per process (the frontend keeps process-wide tables); any number of runs, one after another or side by side.
 // A pointer that a function gives stays good until the next call with the same run. A source or log that is handed in is copied or done
-// with when the call returns. No function throws.
+// with when the call returns. No function throws. What was read from the last sources (four at most, 256 KiB of text together, a longer one alone) is kept for the next run of
+// the same source, and given back when there is no memory for something else: no run can notice it (window_kept.cpp).
 using ember::window::EwInput;
 using ember::window::EwLimits;
 using ember::window::EwRun;

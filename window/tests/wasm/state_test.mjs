@@ -53,11 +53,11 @@ export async function stateTests(s) {
   x.destroy(); s.ok(y.step() === 0 && z.step() === 0, 'and two go on when the third is destroyed'); y.destroy(); z.destroy();
   s.eq(shared.replay({ source: GAME, seed: 42, log: Uint8Array.from(JSON.parse(want)[5]) }).stateHash, JSON.parse(want)[2], 'the log of such a run replays to the same hash');
 
-  // memory: 200 games of every kind; the first ones may let it grow, the rest may not
+  // memory: 600 games of every kind; the first 240 may let it grow (the engine keeps the sources it read last, and it takes some rounds until every pair has met), the rest may not
   const all = Object.values(BEFORE).filter((_, i) => i !== 1);
-  const many = await api.createEngine({ module }); let after20 = 0;
-  for (let i = 0; i < 200; i++) { all[i % all.length](many); if (i === 39) after20 = many.memoryBytes(); }
-  s.ok(many.memoryBytes() === after20, `200 runs leave nothing behind (${after20 / 1048576} MiB after 40, ${many.memoryBytes() / 1048576} MiB after 200)`);
+  const many = await api.createEngine({ module }); let after240 = 0;
+  for (let i = 0; i < 600; i++) { all[i % all.length](many); if (i === 239) after240 = many.memoryBytes(); }
+  s.ok(many.memoryBytes() === after240, `600 runs leave nothing behind (${after240 / 1048576} MiB after 240, ${many.memoryBytes() / 1048576} MiB after 600)`);
   const leaky = await api.createEngine({ module }), was = leaky.memoryBytes(); let held = 0;
   s.eq(thrown(() => { for (;;) { leaky.start({ source: ARENA, seed: 1 }); held++; } }), 'memory', 'runs that are never destroyed fill the memory until start throws the code memory (' + held + ' of the sample at once)');
   s.control(held > 10 && leaky.memoryBytes() > was ? [1] : [], 'and the memory had grown');
