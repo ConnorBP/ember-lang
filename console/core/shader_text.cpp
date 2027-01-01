@@ -20,7 +20,7 @@ struct Tok {
 
 bool word_char(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
 bool digit(char c) { return c >= '0' && c <= '9'; }
-bool op_char(char c) { return c != '\0' && std::strchr("+-*/%<>=!&|^", c) != nullptr; }
+bool one_mark(char a, char b) { return a != '\0' && std::strchr("+-*/%<>=!&|^", a) && ((a == b && a != '*' && a != '%' && a != '!') || b == '=' || (a == '/' && b == '*')); }   // the two would read as one mark (`- -1`), or as a note
 
 std::vector<Tok> tokens(const std::string& g) {
     std::vector<Tok> out;
@@ -280,7 +280,7 @@ void glsl_tighten(std::string& g) {
             const Tok& k = p.t[i];
             if (before && before->at + before->len != k.at) {   // two words, or two operators that would read as one, need what stood between them
                 const char a = g[before->at + before->len - 1], b = g[k.at];
-                if ((word_char(a) && word_char(b)) || (op_char(a) && op_char(b)) || (before->kind == Tk::Num && b == '.')) out += ' ';
+                if ((word_char(a) && word_char(b)) || one_mark(a, b) || (before->kind == Tk::Num && b == '.')) out += ' ';
             }
             out.append(g, k.at, k.len);
             before = &k;
