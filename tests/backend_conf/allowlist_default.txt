@@ -456,7 +456,7 @@ valid_subslice_named_const_bounds.ember	refused:aggregate_slot
 valid_subslice_order.ember	refused:aggregate_param,aggregate_slot
 valid_subslice_order_leaf.ember	refused:aggregate_slot
 valid_text_conditional_literals.ember	refused:aggregate_param,aggregate_slot
-valid_text_literal_left.ember	frontend
+valid_text_literal_left.ember	refused:aggregate_slot
 valid_text_order.ember	refused:aggregate_param,aggregate_slot
 valid_text_order_assign.ember	refused:aggregate_param,aggregate_slot
 valid_threads.ember	frontend

@@ -10,7 +10,5 @@ fn main() -> i64 {
     if ("hi" != t) { bad += 4; }
     if (!("ho" == b[2..4])) { bad += 8; }
     if (!("ha" < t) || "hi" < t || !("hi" <= t) || "ha" > t) { bad += 16; }
-    let s: string = "hi";
-    if (!("hi" == s) || "ho" == s || !("ha" < s)) { bad += 32; }      // and with a handle on the right it is one
     return bad;
 }

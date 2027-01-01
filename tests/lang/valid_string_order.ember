@@ -16,5 +16,7 @@ fn main() -> i64 {
     if (sign(e, a) != -1) { bad += 16; }
     if (!(a < "b") || !("b" > a)) { bad += 32; }
     if (f"{10}" > f"{9}") { bad += 64; }
+    let h: string = a < z ? "handle" : "";           // a literal beside a handle is one, on either side and in a conditional
+    if (!("handle" == h) || "other" == h || !((a < z ? "handle" : "x") == h)) { bad += 128; }
     return bad;
 }

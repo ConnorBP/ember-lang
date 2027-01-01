@@ -15,7 +15,5 @@ fn main() -> i64 {
     if (r != "xyz" || s != "xyz") { bad += 4; }
     let g: Sign = Sign { text: n > 2 ? "go" : "stop" };
     if (g.text != "go") { bad += 8; }
-    let h: string = n > 2 ? "handle" : "";
-    if (!((n > 2 ? "handle" : "x") == h)) { bad += 16; }
     return bad;
 }
