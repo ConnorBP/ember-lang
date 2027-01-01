@@ -20,3 +20,19 @@ console/web_module_inputs.txt text eol=lf
 tools/*.sh text eol=lf
 console/shell/* text eol=lf
 console/tests/shell_layout_vectors.json text eol=lf
+# Ember Window: the hash of a game and of the engine must not depend on core.autocrlf. By type, never window/**: that would also take the
+# carriage returns out of a picture or a module on the way into the repository.
+window/**/*.ember text eol=lf
+window/**/*.cpp text eol=lf
+window/**/*.hpp text eol=lf
+window/**/*.txt text eol=lf
+window/**/*.mjs text eol=lf
+window/**/*.ts text eol=lf
+window/**/*.json text eol=lf
+window/**/*.jsonc text eol=lf
+window/**/*.html text eol=lf
+window/**/*.css text eol=lf
+window/**/*.md text eol=lf
+window/**/*.sh text eol=lf
+window/**/*.png binary
+window/**/*.wasm binary

@@ -1,0 +1,120 @@
+// numbers.ember - no game: whatever the language has that could come out differently in two places. Numbers (NaN of every make, -0, the smallest ones, sines and
+// powers), structures, enums with values, function values, lambdas, exceptions, deep recursion, sprites, sound and music. steps.txt holds what must come out after
+// every step; a changed byte here asks for a new one (tests/wasm/make_steps.mjs). @on_draw writes to all it can reach.
+enum Dir : u8 { N = 0, E = 1, S = 2, W = 3 }
+enum Shape { Circle { r: f32 }, Rect { w: i16, h: i16 }, Empty }
+enum Err { Bad { code: i64, f: f64 } }
+struct In { a: u8; b: f32; }
+struct Body { x: f64; y: f64; vx: f64; vy: f64; d: Dir; nn: In; hot: bool; tail: i16[3]; }
+namespace geo { fn dot(ax: f64, ay: f64, bx: f64, by: f64) -> f64 { return ax * bx + ay * by; } const K: i64 = 6 * 7; }
+global bodies: Body[..];
+global ring: Body[..6];
+global shape: Shape;
+global shapes: Shape[4];
+global f: f64 = -0.0;
+global nan: f64;
+global f3: f32[8];
+global acc: f64;
+global op: fn(i64, i64) -> i64 = &add;
+global ops: i64;
+global wrap8: i8;
+global wrapu: u16 = 65530;
+global grid: i32[5][4];
+global view_of: i32[];
+global tot: i64;
+global bits: u64;
+global bits32: u64;
+global caught: i64;
+global d: Dir;
+global small: f64 = 1.0e-310;
+global raw: u8[16];
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn mul(a: i64, b: i64) -> i64 { return a * b; }
+fn xr(a: i64, b: i64) -> i64 { return a ^ (b << 3); }
+fn pick(n: i64) -> fn(i64, i64) -> i64 { if (n == 0) { return &add; } if (n == 1) { return &mul; } return &xr; }
+fn deep(n: i64, x: f64) -> f64 { if (n <= 0) { return x; } let a: i64[3] = [n, n * 2, n * 3]; let y = deep(n - 1, x * 0.5 + (a[n % 3] as f64)); return y - 0.25; }
+fn ack(m: i64, n: i64) -> i64 { if (m == 0) { return n + 1; } if (n == 0) { return ack(m - 1, 1); } return ack(m - 1, ack(m, n - 1)); }
+fn risky(n: i64) -> i64 { defer note(n); if (n % 3 == 0) { throw Err::Bad { code: n * 7, f: 0.5 * (n as f64) }; } if (n % 5 == 0) { throw n; } return n; }
+fn note(n: i64) { caught = caught * 31 + n; }
+fn try_it(n: i64) -> i64 {
+    try { return risky(n); } catch (e: Err) { match (e) { Err::Bad { code, f } => { acc += f; return code; } } }
+    return -1;
+}
+fn try_any(n: i64) -> i64 { let mut r: i64 = 0; try { r = try_it(n); } catch (e) { r = 1000 + n; } return r; }
+fn side(b: Body) -> Body { b.x += 1.5; b.tail[1] += 1; return b; }
+@entry fn setup() {
+    view(320, 200, VIEW_FIT);
+    palette_set(3, 0xff0000ff);
+    sprite("01.\n2f3\n.45", 7);
+    image("some.png", 8);
+    voice(1, 9);
+    tone(440, 880, 50);
+    music(r"""tune t tps 7 key D mode minor lead triangle 6 bass saw 8
+lead 0...2...4.5...2.|7...5...4...2...
+bass r...r...o...r...|t...t...f...t...
+chords 05""");
+    for (let mut i: i64 = 0; i < 5; i += 1) {
+        push(bodies, Body { x: rnd(100) as f64, y: 0.0, vx: 0.1 * (i as f64), vy: -0.3, d: Dir::S, nn: In { a: 250 as u8, b: 0.1f }, hot: i % 2 == 0, tail: [1 as i16, 2 as i16, 3 as i16] });
+    }
+    view_of = grid[2][..];
+}
+@on_step fn tick() {
+    let s: i64 = step();
+    let z: f64 = 0.0;
+    nan = (s % 2 == 0) ? z / z : -(z / z);
+    if (s % 7 == 0) { nan = f64_from_bits(0xfff8000000001234 as u64); }
+    if (s % 7 == 3) { nan = f64_from_bits(0x7ff0000000000001 as u64) + 1.0; }
+    f3[s % 8] = (nan * 2.0) as f32;
+    f3[(s + 1) % 8] = -0.0f;
+    bits = bits ^ f64_bits(nan) ^ f64_bits(f);
+    bits32 = bits32 * 3 + f32_bits(f3[s % 8]) + f32_bits(f3[(s + 1) % 8]);
+    f = (s % 3 == 0) ? -0.0 : f * -1.0;
+    acc += sin_f64((s as f64) * 0.37) * cos_f64(acc) + sqrt_f64(abs_f64(acc)) - pow_f64(1.0001, s as f64) + atan2_f64(f, -1.0) + log_f64(1.0 + abs_f64(acc)) + exp_f64(-(s as f64) / 50.0);
+    acc = fmod_f64(acc, 1000.0) + (hypot_f64(3.0, acc) * 1.0e-3) + (tan((s as f32) * 0.01f) as f64) + (sin(s as f32) as f64) + (pow(1.01f, s as f32) as f64) * 1.0e-6;
+    small = small * 1.5; if (small > 1.0e-300) { small = 1.0e-310; }
+    tot += (acc * 1.0e18) as i64; tot = tot ^ ((nan as i64) + 5); tot += (acc * 100.0) as i32 as i64;
+    tot += min_f64(nan, 3.0) as i64 + max_f64(3.0, nan) as i64 + (clamp_f64(nan, 1.0, 2.0) as i64) + (round_f64(-0.5) as i64) + (min_f64(f, 0.0) < 0.0 ? 1 : 2);
+    if (nan == nan) { tot += 1000000; } if (nan != nan) { tot += 1; } if (nan < 1.0) { tot += 5; } if (!(nan >= 1.0)) { tot += 7; }
+    for (let mut i: i64 = 0; i < len(bodies); i += 1) {
+        bodies[i].x += bodies[i].vx; bodies[i].y += bodies[i].vy * (i as f64);
+        let dv = geo::dot(bodies[i].x, bodies[i].y, 0.001, -0.002); bodies[i].vx += dv;
+        bodies[i].d = ((s + i) % 4) as Dir; bodies[i].nn.a += 3; bodies[i].nn.b *= 1.1f; bodies[i].tail[s % 3] -= 1;
+        if (bodies[i].x > 1.0e6) { bodies[i].x = -0.0; bodies[i].vx = 0.0; }
+    }
+    if (len(ring) == cap(ring)) { remove(ring, 0); }
+    push(ring, side(bodies[s % len(bodies)]));
+    if (s % 11 == 0 && len(bodies) > 2) { remove(bodies, rnd(len(bodies))); }
+    if (s % 5 == 0 && len(bodies) < 40) { insert(bodies, rnd(len(bodies)), ring[0]); }
+    match (s % 3) { 0 => { shape = Shape::Circle { r: f3[0] }; }, 1 => { shape = Shape::Rect { w: s as i16, h: -(s as i16) }; }, _ => { shape = Shape::Empty; } }
+    shapes[s % 4] = shape;
+    match (shapes[(s + 1) % 4]) { Shape::Circle { r } => { tot += r as i64; }, Shape::Rect { w, h } => { tot += (w as i64) * (h as i64); }, Shape::Empty => { tot -= 1; } }
+    op = pick(s % 3);
+    let h1 = op; ops = h1(ops, s) + geo::K;
+    let mut cap_: i64 = s;
+    let g = fn[&cap_](x: i64) -> i64 { cap_ += x; return cap_ * 2; };
+    tot += g(3) + g(4) + cap_;
+    wrap8 += 13; wrapu += 7;
+    for (let mut i: i64 = 0; i < 4; i += 1) { for (let mut j: i64 = 0; j < 5; j += 1) { grid[i][j] = grid[i][j] * 3 + (i * j) as i32 + (rnd(5) as i32); } }
+    view_of = grid[s % 4][s % 3..5];
+    for (v in view_of) { tot += v as i64; }
+    acc += deep(60 + s % 40, acc) * 1.0e-9;
+    if (s % 13 == 0) { tot += ack(2, 6); }
+    caught += try_any(s);
+    d = Dir::W; switch (s % 6) { case 0 | 1: d = Dir::N; break; case 2..=3: d = Dir::E; break; default: break; }
+    raw[s % 16] = (s * 37) as u8;
+    if (keyp(KEY_SPACE)) { tone(100 + rnd(400), 900, 20); music_duck(50); }
+    if (s % 20 == 0) { music_tempo(5 + s % 7); music_lane(1, s % 9); }
+    if (s % 90 == 0) { music("tune u tps 9 key C\nlead 0.1.2.3.\nchords 0"); }
+    beep(200 + s, 10);
+    trace("s"); tracen(tot);
+    result(0, tot & 0xffffffff); result(1, ops & 0xfffffff); result(2, caught & 0xffffff); result(3, mouse_x()); result(4, wheel());
+    if (key(KEY_ESCAPE)) { finish(s); }
+}
+@on_draw fn paint() {
+    cls(0x102030ff);
+    for (b in bodies) { spr(7, b.x as i64, b.y as i64, (b.d as i64) & 3); }
+    for (let mut i: i64 = 0; i < len(bodies); i += 1) { bodies[i].x = nan; bodies[i].nn.a = 0; bodies[i].d = Dir::N; }
+    clear(ring); push(ring, Body { x: 1.0, y: 1.0, vx: 1.0, vy: 1.0, d: Dir::S, nn: In { a: 1, b: 1.0f }, hot: true, tail: [0 as i16, 0 as i16, 0 as i16] });
+    shape = Shape::Empty; op = &xr; let h2 = op; ops = h2(rnd(100), 3); acc = deep(100, 3.0); tot = 0; caught = 0; view_of[0] = 99; grid[1][1] = -1; view_of = grid[0][..]; tot = try_any(9);
+    text("score "); num(tot); circ(alpha(), 0, 5);
+}
