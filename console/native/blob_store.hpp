@@ -122,13 +122,15 @@ public:
     ~BlobHost() { stop(); }
 
     // A cart was loaded: forget the old one's pending work (it is finished first) and hand over the stored slots.
-    void bind(const SaveTarget& target) {
+    // knows_saves: the cart's text names blob_save, so leave() may ask it to save although it has not done so in this run.
+    void bind(const SaveTarget& target, bool knows_saves = false) {
         wait_idle(8000);
         drain_done();
         regions.wait_idle(8000);
         regions.drain_done();
         std::lock_guard<std::mutex> lk(m_);
         base_ = resolve_save_paths(target).primary;
+        knows_saves_ = knows_saves;
         regions.bind(base_);   // the regions of an endless block world are stored beside the save
         for (int s = 0; s < kBlobSlots; ++s) {
             BlobRead r;
@@ -147,6 +149,7 @@ public:
         drain_done();
         std::lock_guard<std::mutex> lk(m_);
         base_.clear();
+        knows_saves_ = false;
         regions.unbind();
     }
 
@@ -220,16 +223,27 @@ public:
     }
     // The host cannot close the cart before its big saves are safe: it sets leaving(), lets the cart run a few more ticks (the cart
     // saves, and says so), then waits for the thread. `tick` runs one cart tick.
+    // A cart that knows blob_save is asked also when it has not saved yet in this run, once it has run for a second (kLeaveAskTicks): the
+    // blocks of an endless world are written below, and its satchel and place have to go with them (Cairnlight left within half a minute
+    // kept the blocks and not the satchel). Not before that second: a game that has not loaded its own save yet would save an empty one over it.
+    static constexpr int kLeaveAskTicks = 60;
+    bool asks_on_leave() {
+        if (ec_blob_used()) return true;
+        std::lock_guard<std::mutex> lk(m_);
+        return knows_saves_ && !base_.empty() && ec_stat(0) >= kLeaveAskTicks;
+    }
     template <class Tick>
     void leave(Tick tick) {
+        const bool asks = asks_on_leave();   // (before the ticks of leaving count)
         regions.flush();   // the changes of an endless block world, whatever the cart did with blobs
-        if (!ec_blob_used()) return;
+        if (!asks) return;
         ec_set_leaving(1);
         for (int i = 0; i < 30; ++i) {
             tick();
             bool saved = false;
             for (int s = 0; s < kBlobSlots; ++s) saved = ec_blob_pending(s) || saved;
-            if (saved) regions.flush();   // (what the cart changed in the world in the ticks of leaving is stored before the save that speaks of it)
+            // The blocks first, then the save that speaks of them: what the cart changed up to its tick of leaving is stored before the save that speaks of it.
+            if (saved) regions.flush();
             poll();
             wait_idle(200);
             drain_done();
@@ -303,6 +317,7 @@ private:
     std::chrono::steady_clock::time_point last_write_[kBlobSlots] = {};
     fs::path base_;
     bool damaged_[kBlobSlots] = {};
+    bool knows_saves_ = false;
 };
 
 inline BlobHost& blob_host() {

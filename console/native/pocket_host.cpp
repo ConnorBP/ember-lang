@@ -598,7 +598,7 @@ bool load_cart_into_core(const CartSource& cart, const std::string& saves_dir, b
         ember::linux_save::blob_host().unbind();
         return false;
     }
-    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir));   // after ec_load: loading a cart clears the console's big-save slots
+    ember::linux_save::blob_host().bind(make_save_target(cart, saves_dir), cart.src.find("blob_save") != std::string::npos);   // after ec_load: loading a cart clears the console's big-save slots
     if (!quiet) {
         std::printf("BOOT %s (%d bytes, catalog=%d)\n",
                     cart.id.c_str(), len, ec_catalog_count());
