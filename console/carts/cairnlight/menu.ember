@@ -178,7 +178,8 @@ fn bag_select() -> bool {
 }
 fn bag_tick() {
     // the world goes on behind it, unless the world is QUIET
-    if (g_diff != 0) { world_tick(false); } else { static_view(); }
+    if (g_diff != 0) { world_tick(false); if (g_mode != M_BAG) { return; } } else { static_view(); }          // (one may fall while one looks into it)
+    if (g_bag_crate >= 0 && g_bag_crate != 15 && (g_cr_on[g_bag_crate] == 0 || vox_get(g_cr_x[g_bag_crate], g_cr_y[g_bag_crate], g_cr_z[g_bag_crate]) != B_CRATE)) { close_bag(); return; }          // (the crate one had open is gone)
     g_bag_t += 1;
     if (g_mt > 4 && (btnp(5) || btnp(6))) { close_bag(); return; }
     if (btnp(10)) { bag_page_step(0 - 1); } else if (btnp(11)) { bag_page_step(1); }

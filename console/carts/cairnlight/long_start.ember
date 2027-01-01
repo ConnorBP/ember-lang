@@ -157,7 +157,7 @@ fn ll_crate_use(x: i64, y: i64, z: i64) -> i64 {
     if (!ll_cache_done(x, y, z)) { ll_cache_open(x, y, z); return 0 - 1; }
     if (!st_crate_new(x, y, z)) { say(M_LAND_FULL); return 0 - 1; }          // a cache that was emptied is an empty crate: one's own from the moment one uses it
     let c: i64 = st_crate(x, y, z);
-    if (c < 0) { say(M_ST_WAIT); }
+    if (c < 0) { st_no(); }
     return c;
 }
 

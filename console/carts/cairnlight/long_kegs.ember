@@ -205,10 +205,11 @@ fn lk_put_bundle(id: i64, n: i64, x: i64, y: i64, z: i64) {
 // the free places of the bundles one can have in hand at once (one that does not lie anywhere yet has 48)
 fn lk_free_places() -> i64 {
     let mut free: i64 = 0;
-    for (let mut k: i64 = 0; k < NBD; k += 1) { free += g_bd_on[k] == 0 || (g_bd_on[k] == 1 && st_s[ST_BD + k] == 4) ? 48 : (g_bd_on[k] == 1 ? 48 - st_count(g_bd_n[k * 48 .. k * 48 + 48]) : 0); }
+    for (let mut k: i64 = 0; k < NBD; k += 1) { free += st_gives(ST_BD + k) ? 48 : (g_bd_on[k] == 1 ? 48 - st_count(g_bd_n[k * 48 .. k * 48 + 48]) : 0); }
     return free;
 }
 fn lk_settle_cell(x: i64, y: i64, z: i64, kind: i64, hx: i64, hy: i64, hz: i64) {   // the block that stood here is gone: the lists let go of it, its contents lie in a bundle
+    if (kind == B_SPROUT) { let t: i64 = st_at(K_CROP, x, y, z); if (t != 0) { lk_loot_add(seed_of(thing_get(t, 4)), 1); thing_del(t); } return; }
     if (kind == B_CRATE) {
         let c: i64 = crate_find(x, y, z);
         if (c >= 0) { st_spill(c, hx, hy, hz); }
@@ -307,7 +308,7 @@ fn lk_tamp(x: i64, y: i64, z: i64) {
 }
 // once: which kinds are there (two masks), which kegs are in reach (they follow: 6 to 18 ticks later), which sand stands over the hole (it comes down)
 global lk_sx: i64[32]; global lk_sy: i64[32]; global lk_sz: i64[32]; global lk_sn: i64 = 0;
-const LK_LISTED_L: i64 = (1 << B_CRATE) | (1 << B_HEARTH) | (1 << B_HEARTH_LIT) | (1 << B_KILN) | (1 << B_KILN_LIT) | (1 << B_LAMP) | (1 << B_RUSH) | (1 << B_RUSH_OUT) | (1 << B_LAMP_OUT);
+const LK_LISTED_L: i64 = (1 << B_CRATE) | (1 << B_HEARTH) | (1 << B_HEARTH_LIT) | (1 << B_KILN) | (1 << B_KILN_LIT) | (1 << B_LAMP) | (1 << B_RUSH) | (1 << B_RUSH_OUT) | (1 << B_LAMP_OUT) | (1 << B_SPROUT);
 fn lk_scan(cx0: i64, cy0: i64, cz0: i64) {
     let mut ml: i64 = 0; let mut mh: i64 = 0; let mut cache: bool = false;
     lk_sn = 0;
@@ -332,12 +333,11 @@ const LK_HOLD_L: i64 = (1 << B_CRATE) | (1 << B_KILN) | (1 << B_KILN_LIT);
 fn lk_lists(cx0: i64, cy0: i64, cz0: i64) {
     lk_ln2 = 0;
     if ((lk_ml & LK_LISTED_L) == 0) { return; }
-    for (let mut k: i64 = K_CRATE; k <= K_LIT; k += 1) {          // one's own crates, then the lights: each is a thing of the land (also what is in hand)
+    for (let mut k: i64 = K_CRATE; k <= K_CROP; k += 1) {          // one's own crates, the lights, what was sown: each is a thing of the land (also what is in hand)
         let n: i64 = thing_near(cx0, cz0, 5, k);
         for (let mut i: i64 = 0; i < n; i += 1) { let v: i64 = st_where(thing_nth(i)); if (abs(st_hx - cx0) <= 3 && abs(st_hy - cy0) <= 3 && abs(st_hz - cz0) <= 3) { lk_note(st_hx, st_hy, st_hz, v); } }
     }
-    let mut need: i64 = lk_ln2 >= 48 ? 1000 : 0; let mut hands: i64 = 0;          // (stacks for the bundles; crates that have to come into the hands for it)
-    for (let mut c: i64 = 0; c < ST_BD; c += 1) { if (c != 15 && (!st_on(c) || st_s[c] >= 3)) { hands += 1; } }
+    let mut need: i64 = lk_ln2 >= 48 ? 1000 : 0; let mut hands: i64 = st_hands(0, ST_BD);          // (stacks for the bundles; crates that have to come into the hands for it)
     for (let mut i: i64 = 0; i < lk_ln2; i += 1) {
         let n: i64 = lk_lk[i] == B_CRATE ? st_used(lk_lx[i], lk_ly[i], lk_lz[i]) : (((1 << lk_lk[i]) & LK_HOLD_L) != 0 ? 1 : 0);
         need += n; if (n > 0 && lk_lk[i] == B_CRATE && st_find(0, ST_BD, lk_lx[i], lk_ly[i], lk_lz[i]) < 0) { hands -= 1; }

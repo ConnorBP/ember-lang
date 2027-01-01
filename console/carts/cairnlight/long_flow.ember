@@ -105,7 +105,7 @@ fn fl_tick() {
         if (now == B_CLINKER) { fl_clinker += 1; let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
         else if (now == B_SRUN) { fl_burns(x, y, z); fl_crackle(x, y, z); }
         else if (now == B_RUN) { fl_wets(x, y, z); }
-        if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } }
+        if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } st_washed(was, x, y, z, now == B_RUN); }
     }
     let fx: i64 = g_px >> 8; let fz: i64 = g_pz >> 8;      // slag underfoot: an ember a second, and it throws you back
     if (is_slag(vox_get(fx, (g_py + 40) >> 8, fz)) || is_slag(vox_get(fx, (g_py - 20) >> 8, fz))) { if (fl_burn_t <= 0) { fl_burn_t = 60; let still: bool = g_vx == 0 && g_vz == 0; hit_player(1, still ? fx * 256 + 128 : g_px + g_vx, still ? fz * 256 + 128 : g_pz + g_vz, 300); } }

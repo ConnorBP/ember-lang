@@ -298,6 +298,7 @@ fn static_view() {
 @on_tick
 fn tick() {
     g_mt += 1;
+    if (g_mode != M_BAG) { g_bag_crate = 0 - 1; }          // (a crate is open as long as the satchel is, however one leaves it: a fall, sleep, another world)
     sv_poll();
     wd_er_step();
     // the console asks us to leave (the menu chord, a closed window or tab): save at once, once
@@ -403,8 +404,10 @@ fn tick() {
 }
 
 // your ember has gone out: a still moment, then dawn at the last hearth
+global g_dead_go: bool = false;          // the button was pressed
 fn dead_tick() {
     if (g_ll_wk != 0) { if (!ll_wake_wait()) { respawn(); } return; }      // (the Long Land: the land where you wake is made first)
+    let wait: bool = g_world == 3 && st_rests();          // (the land takes what you left here before you wake elsewhere)
     static_view();
     backlight(clamp_i64(100 - g_mt / 2, 35, 100));
     panel(10, 40, 140, 56);
@@ -412,6 +415,7 @@ fn dead_tick() {
     ctext(57, C_DIM, g_death_why == 2 ? "THE WATER TOOK IT" : (g_death_why == 3 ? "A BLOW TOOK IT" : (g_death_why == 4 ? "THE FALL TOOK IT" : "THE COLD TOOK IT")));
     ctext(68, C_TEXT, "YOUR THINGS LIE WHERE YOU FELL");
     ctext(77, C_DIM, "TOOLS STAY ON YOUR BELT");
-    if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
-    if (g_mt > 360 || (g_mt > 90 && btnp(4))) { backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
+    if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
+    if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
+    if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }

@@ -174,10 +174,10 @@ fn bundles_tick() {
 }
 fn bundle_tick(b: i64) { let bd_n: i64[] = g_bd_n[..]; let bd_i: i64[] = g_bd_id[..];
     // never buried: a block or water that comes over it lifts it to the nearest free cell (the Long Land's: long_stores.ember moves those that lie in the land)
-    if ((g_play_t & 31) == 0 && (g_world != 3 || st_at(K_BUNDLE, g_bd_x[b], g_bd_y[b], g_bd_z[b]) == 0)) {
+    if ((g_play_t & 31) == 0) {
         let mut c: i64 = NONE;
         if (g_world == 3) { c = st_rise(g_bd_x[b], g_bd_y[b], g_bd_z[b]); } else if (vox_get(g_bd_x[b], g_bd_y[b], g_bd_z[b]) != B_AIR) { c = bundle_cell(g_bd_x[b], g_bd_y[b], g_bd_z[b]); }
-        if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; }          // (its new place goes through the block first, like everything about it)
+        if (!is_none(c)) { if (g_world == 3) { st_move(b, c); if (g_bd_on[b] != 1) { return; } } else { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); } }
     }
     let dx: i64 = g_bd_x[b] * 256 + 128 - g_px;
     let dz: i64 = g_bd_z[b] * 256 + 128 - g_pz;
@@ -212,6 +212,7 @@ fn die(why: i64) {
     g_death_why = why;
     if (g_world == 3) { ld_death(); }
     bundle_drop_all();
+    g_bag_crate = 0 - 1; g_bag_lift = 0 - 1;
     g_mode = M_DEAD;
     g_mt = 0;
     g_deaths += 1; nt_in = false;          // (this night was not lived through)
