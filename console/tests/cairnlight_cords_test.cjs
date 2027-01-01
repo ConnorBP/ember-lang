@@ -189,7 +189,7 @@ async function duskSection() {
     // one is away when the night falls
     await S.go(s, bx + 400, 40, bz); await cmd(s, 3, 33000); await run(s, 30, 0); await S.go(s, bx, F1, bz); o.push(await n()); end(g); return o.join(''); };
   const a = await day(CART); check(a === '033003', 'the lamps on a dusk eye: by day, at nightfall, by night, in the morning, by day, and when one comes back by night (' + a + ')');
-  const b = await day(mutate(CART, 'else if (dusk && v == B_EYE) { cd_ask(k, 1);', 'else if (false) { cd_ask(k, 1);')); control(b !== '033003', 'a dusk eye that nobody asks at nightfall (' + b + ')');
+  const b = await day(mutate(CART, 'else if (dusk && v == B_EYE) {', 'else if (false) {')); control(b !== '033003', 'a dusk eye that nobody asks at nightfall (' + b + ')');
 }
 
 // ================================================================ the lift
@@ -285,7 +285,7 @@ async function borderSection() {
   const plans = [['every write works', () => {}], ['the second write of the land fails', S.nth(1)], ['the third and the fifth fail', S.nth(2, 4)], ['no land is written for a long while', S.stretch(0, 12)], ['the block is refused three times', S.refused(1, 4)], ['both fail for a while', (h) => { S.stretch(1, 6)(h); S.refused(1, 4)(h); }]]; let moments = 0;
   for (const [name, f] of process.env.CORDS_WRONG ? [] : process.env.CORDS_PLAN ? [plans[+process.env.CORDS_PLAN]] : QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, EVERY || (QUICK ? 4 : 1)); moments += q.n; check(q.bad.length === 0, name + ': a net over the border of two files, the battery dies at ' + q.n + ' moments (' + q.apart + ' with the net in two): every time lamps, door and cords are as their pulls say, there is one lift, and everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
   console.log('   ' + moments + ' moments at which the battery died');
-  if (EVERY) return;
+  if (EVERY || process.env.CORDS_PLAN) return;
   const wrong = [['a net that is only looked at when somebody pulls', 'if (j == cd_kn) { cd_ask(k, 0); }', 'if (j == cd_kn) { }', S.nth(1)], ['a bundle on a lift that leaves nothing behind in the block where it lay', 'if (((st_ld >> u) & 1) != 0) {\n        if (!st_cover', 'if (false) {\n        if (!st_cover', () => {}]];
   for (const [name, a, b, f] of process.env.CORDS_WRONG ? [wrong[+process.env.CORDS_WRONG]] : wrong) { const q = await over(mutate(CART, a, b), f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
 }

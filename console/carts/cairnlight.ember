@@ -6066,7 +6066,12 @@ fn free_cell(x: i64, y: i64, z: i64) -> bool {
 fn fall_check(x: i64, y: i64, z: i64) {
     if (y < 2 || y > g_wy - 5) { return; }
     let id: i64 = vox_get(x, y, z);
-    if (!falls(id) || be_sand(x, y, z, id) || !free_cell(x, y - 1, z)) { return; }
+    if (falls(id) && !be_sand(x, y, z, id)) { fall_go(x, y, z); }
+}
+
+fn fall_go(x: i64, y: i64, z: i64) {
+    let id: i64 = vox_get(x, y, z);
+    if (y < 2 || y > g_wy - 5 || !falls(id) || !free_cell(x, y - 1, z)) { return; }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         if (g_fl_id[f] == 0) {
             g_fl_id[f] = id;
@@ -17948,7 +17953,7 @@ fn be_sand(x: i64, y: i64, z: i64, id: i64) -> bool {
     if (g_world != 3 || !is_belt(vox_get(x, y - 1, z))) { return false; }
     if (!be_add(x, y, z, id | 256 | GD_LOOSE)) { be_wt = g_play_t + 64; return false; }
     vox_set(x, y, z, B_AIR); let mut n = y + 1; while (n < y + 12 && vox_get(x, n, z) == B_AIR) { n += 1; }
-    fall_check(x, n, z);
+    fall_go(x, n, z);
     return true;
 }
 
