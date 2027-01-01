@@ -25,7 +25,7 @@ constexpr uint32_t kIds = interp_bc::OP_COUNT + kThinOps;   // a FALLBACK counts
 
 inline const char* op_name(uint32_t id) {
     static const char* const bc[] = {
-#define EMBER_BC_NAME(n) #n,
+#define EMBER_BC_NAME(n, a, b, c, p) #n,
         EMBER_BC_OPS(EMBER_BC_NAME)
 #undef EMBER_BC_NAME
     };
@@ -80,7 +80,7 @@ struct Trail {
         ++c.calls; c.call_blocks += blocks; c.call_vregs += vregs; c.call_frame += frame;
     }
     void see(const interp_bc::BcInstr& ins, const ThinFunction& f) {
-        const uint32_t id = ins.op == interp_bc::OP_FALLBACK ? interp_bc::OP_COUNT + uint32_t(f.blocks[ins.dst].instrs[ins.src1].op) : ins.op;
+        const uint32_t id = ins.op == interp_bc::OP_FALLBACK ? interp_bc::OP_COUNT + uint32_t(f.blocks[size_t(ins.a)].instrs[size_t(ins.b)].op) : ins.op;
         Counts& c = counts();
         ++c.op[id];
         if (b < kIds) ++c.pair[size_t(b) * kIds + id];
