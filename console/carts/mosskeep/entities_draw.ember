@@ -404,8 +404,8 @@ fn draw_player() {
     if (player_near_stele() && g_stele_open < 0) {
         let rx: i64 = RM_STELE_TX[g_room] * TILE_PX - 6;
         let ry: i64 = RM_STELE_TY[g_room] * TILE_PX - 10;
-        color(VOID); rect(rx, ry, 26, 9);
-        color(TIDE); rectb(rx, ry, 26, 9);
+        color(VOID); rect(rx, ry, 27, 9);
+        color(TIDE); rectb(rx, ry, 27, 9);
         color(SPARK); cursor(rx + 2, ry + 2); text("B:READ");
     }
 }

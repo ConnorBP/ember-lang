@@ -105,7 +105,7 @@ module.exports = {
         const g = play(M, src, 'wait 60, a 2, wait 40, a 2');
         const a = within(g, 'wait 800', /FIND THE GOLD RELICS/, /B: SONAR SHOWS/, /A: THE HOOK/);
         const h = play(M, src, 'wait 60, a 2, wait 40, a 2, wait 30, r 60, wait 10', { inject: 'if (fmw_t > 150 && p_o2 > 200) { p_o2 = 200; }' });
-        return all(a, reads(h, /AIR IS LOW! BACK TO THE BELL/));
+        return all(a, reads(h, /AIR IS LOW! TO A DOME OR THE BELL/));
       },
       control: [['    draw_coach();\n', '']],
     },
@@ -272,7 +272,14 @@ module.exports = {
   ridge_run: {
     'the first steep hill says how it is climbed (gas alone stops at 54 metres)': {
       play(M, src) { const d = [1, 2, 3].map((n) => ridgeReader(M, src, n)); return d.every((x) => x >= 120) || 'the drivers come ' + d.join(', ') + ' metres far'; },
-      control: [['stage_best_m(0) < 100 && steep_ahead()', 'false']],
+      control: [['if (new_here && g_boost > 60 && steep_ahead()) {', 'if (false) {']],
+    },
+    'who hangs on it, and who ran dry there, reads what was missing': {
+      play(M, src) {
+        const g = play(M, src, 'wait 60, a 2, wait 40');
+        return all(within(g, 'a 420', /TOO SLOW: NITRO BEFORE THE HILL/), within(g, 'a 500', /UP BEFORE A HILL: NITRO/));
+      },
+      control: [['    } else if (new_here && hangs_on_slope()) {', '    } else if (false) {']],
     },
   },
   lantern_cross: { 'the end names what took the last life': lost('lantern_cross', [['    draw_last_why(60);\n', '']]) },
