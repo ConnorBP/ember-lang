@@ -56,7 +56,7 @@ export async function commandTests(s) {
   for (const f of ['ember_window.wasm', 'ember_window_compile.wasm', 'ember_window_compile.mjs']) fs.copyFileSync(path.join(DIST, f), at(f));
   const run = (...args) => runWith([], ...args), runWith = (flags, ...args) => { const r = spawnSync(process.execPath, [...flags, at('ember_window_compile.mjs'), ...args.map((a) => (a.startsWith('-') || path.isAbsolute(a) ? a : at(a)))], { encoding: 'utf8', cwd: os.tmpdir() }); return [r.status, (r.stdout + r.stderr).split(dir + path.sep).join('').trim()]; };
   const d = proofData(), sample = readSample(d.sample), engine = await api.createEngine({ module });
-  fs.writeFileSync(at('arena.ember'), d.sampleSource); fs.writeFileSync(at('run.log'), sample.log); fs.writeFileSync(at('bad.ember'), '@on_step fn t() {\n  oops();\n}'); fs.writeFileSync(at('try.ember'), '@on_step fn t() {\n  try { result(0, 1); } catch (e) {}\n}');
+  fs.writeFileSync(at('arena.ember'), d.sampleSource); fs.writeFileSync(at('run.log'), sample.log); fs.writeFileSync(at('bad.ember'), '@on_step fn t() {\n  oops();\n}'); fs.writeFileSync(at('try.ember'), '@on_step fn t() {\n  try { if (step() > 3) { throw 1; } result(0, 1); } catch (e) {}\n}');
   let r = run('arena.ember', 'arena.wasm', '--check', 'run.log');
   s.ok(r[0] === 0 && /in 1 played run$/.test(r[1]), 'the command makes a game.wasm out of the built files alone and checks it with a played run: ' + r[1], JSON.stringify(r));
   const got = engine.replay({ source: d.sampleSource, seed: sample.seed, limits: sample.limits, log: sample.log, anyEngine: true, compiled: mod(fs.readFileSync(at('arena.wasm'))) });

@@ -217,7 +217,7 @@ export async function memoryTests(s) {
 }
 
 const REFUSED = {
-  'try and catch': ['fn f() -> i64 {\n  try { return 1; } catch (e) { return 2; }\n}\n@on_step fn t() { result(0, f()); }', 2, 'try, catch and throw are not in compiled code'],
+  'try and catch': ['fn f() -> i64 {\n  try { return g(step()); } catch (e) { return 2; }\n}\nfn g(n: i64) -> i64 { if (n > 3) { throw 5; } return n; }\n@on_step fn t() { result(0, f()); }', 2, 'try, catch and throw are not in compiled code'],
   throw: ['@on_step fn t() {\n  if (step() > 3) {\n    throw 5;\n  }\n}', 3, 'try, catch and throw are not in compiled code'],
   lambda: ['fn f(g: fn(i64) -> i64) -> i64 { return g(1); }\n@on_step fn t() {\n  result(0, f(fn(x: i64) -> i64 { return x; }));\n}', 3, 'a lambda (a function written as a value) is not in compiled code; a function with a name and & is'],
 };
