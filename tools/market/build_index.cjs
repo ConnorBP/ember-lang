@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const M = require('./crypto.cjs');
+const { shellOf, resolveShell } = require('./rules.cjs');
 
 const SHIPPED_CART_META = {
   last_ember: { title: 'Last Ember', tag: 'ACTION', summary: 'Keep the flame alive through the storm in an endless runner.' },
@@ -40,28 +41,6 @@ const SHIPPED_CART_META = {
   hello: { title: 'Hello', tag: 'DEMO', summary: 'Minimal starter cart to remix in the Ember Pocket IDE.' },
 };
 
-function parseCartShellHeader(sourceText) {
-  if (typeof sourceText !== 'string') return '';
-  const lines = sourceText.split(/\r?\n/, 32);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
-    if (!m) continue;
-    const val = m[1].trim().toLowerCase();
-    if (val === 'pocket' || val === 'plus') return val;
-  }
-  return '';
-}
-
-function resolveCartShell(rawShell, sourceText) {
-  if (rawShell !== undefined && rawShell !== null && rawShell !== '') {
-    if (rawShell === 'pocket' || rawShell === 'plus') {
-      return { ok: true, shell: rawShell };
-    }
-    return { ok: false, status: 400, error: 'shell must be "pocket" or "plus"' };
-  }
-  return { ok: true, shell: parseCartShellHeader(sourceText) || 'pocket' };
-}
-
 function sortMarketItems(entries) {
   // Deterministic order: bootloader first, then official (non-preloaded updates before preloaded), then alphabetical by slug.
   entries.sort((a, b) => {
@@ -88,7 +67,7 @@ function loadShippedCartsFromDir(shippedDir) {
       throw new Error('invalid shipped cart "' + slug + '": ' + srcCheck.error);
     }
     const headers = M.parseCartHeaders(sourceBuf.toString('utf8'));
-    const shell = parseCartShellHeader(sourceBuf.toString('utf8')) || 'pocket';
+    const shell = shellOf(sourceBuf.toString('utf8')) || 'pocket';
     const dirIcon = path.join(rootCanon, slug, 'icon.bmp');
     const flatIcon = path.join(rootCanon, slug + '.bmp');
     const iconPath = fs.existsSync(dirIcon) ? dirIcon : (fs.existsSync(flatIcon) ? flatIcon : null);
@@ -170,7 +149,7 @@ function loadCatalogFromDir(cartsDir, officialPubKeys) {
     if (!check.ok) {
       throw new Error('invalid market cart "' + slug + '": ' + check.error);
     }
-    const shellCheck = resolveCartShell(raw.shell, sourceBuf.toString('utf8'));
+    const shellCheck = resolveShell(raw.shell, sourceBuf.toString('utf8'));
     if (!shellCheck.ok) {
       throw new Error('invalid market cart "' + slug + '": ' + shellCheck.error);
     }
@@ -306,8 +285,6 @@ if (require.main === module) {
 
 module.exports = {
   SHIPPED_CART_META,
-  parseCartShellHeader,
-  resolveCartShell,
   loadShippedCartsFromDir,
   loadCatalogFromDir,
   mergeCatalogEntries,

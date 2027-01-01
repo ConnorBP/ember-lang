@@ -247,7 +247,7 @@ function leadModel(m) {
   check((sv[1] & 63) === (1 | 30 | 32), 'the save holds intro seen, four songs cleared and the ending (' + sv[1] + ')');
   check(sv[6] === (3 | (3 << 2) | (3 << 4) | (3 << 6)), 'the save holds twelve stars');
   check(sv[2] === results[0].score && sv[5] === results[3].score, 'the save holds the best scores');
-  // the server's ceiling of each song board (tools/market/leaderboards.cjs, BOARD_MAX_SCORE) is exactly this perfect run: the game's best possible score
+  // the server's ceiling of each song board (tools/market/boards.json) is exactly this perfect run: the game's best possible score
   {
     const LB = require(path.join(REPO, 'tools', 'market', 'leaderboards.cjs'));
     const names = ['main', 'song2', 'song3', 'song4'];

@@ -4,6 +4,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { headOf, MAX_COMMUNITY_CARTS_DEFAULT, MAX_CARTS_PER_AUTHOR } = require('./rules.cjs');
 
 const OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
 const OFFICIAL_PUBKEYS = [OFFICIAL_PUBKEY_HEX];
@@ -189,13 +190,7 @@ function verifyCartMeta(meta) {
 
 function parseCartHeaders(sourceText) {
   const out = {};
-  if (typeof sourceText !== 'string') return out;
-  const lines = sourceText.split(/\r?\n/, 32);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\s*\/\/\s*@cart\.([a-z_]+)\s*:\s*(.+?)\s*$/.exec(lines[i]);
-    if (!m) continue;
-    const key = m[1];
-    const val = m[2].trim();
+  for (const [key, val] of headOf(sourceText)) {
     if (key === 'version_code' || key === 'min_runtime_version') {
       if (/^\d+$/.test(val)) out[key] = parseInt(val, 10);
     } else if (['title', 'author', 'tag', 'summary', 'changelog', 'version', 'kind', 'slug'].includes(key)) {
@@ -367,9 +362,6 @@ function validateAndNormalizeEntry(raw, sourceBuf, iconBuf, officialPubKeys) {
   return { ok: true, entry, sigVerified };
 }
 
-// Limits that keep the public list inside what the store and the clients accept (the Pages Function has the same numbers).
-const MAX_COMMUNITY_CARTS_DEFAULT = 300;
-const MAX_CARTS_PER_AUTHOR = 20;
 const AI_DAILY_PER_SENDER = 20;
 const AI_DAILY_ALL_DEFAULT = 300;
 const AI_STRING_MAX_CHARS = 4000;   // what the AI reviewer is shown of strings (the Pages Function has the same numbers)

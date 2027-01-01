@@ -220,7 +220,7 @@ function cookieHeaderOf(map) {
 
 const PROFILES = {
   code_alice: { sub: '101', handle: 'alice', name: 'Alice Dev', email: 'alice@example.com' },
-  code_bob: { sub: '202', handle: 'bob', name: 'Bob Dev', email: 'bob@example.com' },
+  code_bob: { sub: '202', handle: 'Bob Dev', name: 'Bob Dev', email: 'bob@example.com' },
   code_carol: { sub: '303', handle: 'carol', name: 'Carol Dev', email: 'carol@example.com' },
   code_erin: { sub: '505', handle: 'erin', name: 'Erin Dev', email: 'erin@example.com' },
   code_dave: { sub: '404', handle: 'dave', name: 'Dave Dev', email: 'dave@example.com' },
@@ -373,7 +373,9 @@ async function runScenario(S) {
   const pub = (u, slug, author, vc) => S.call('POST', '/api/v1/carts', { body: cartBody(slug, author, vc), cookie: u.cookie, csrf: u.csrf });
   check((await pub(alice, 'alpha_game', 'alice', 10000)).status === 201, tag + 'alice publishes alpha_game');
   check((await pub(alice, 'alpha_two', 'Alice', 10000)).status === 201, tag + 'alice publishes alpha_two (author spelled Alice)');
-  check((await pub(bob, 'beta_game', 'Bob Dev', 10000)).status === 201, tag + 'bob publishes beta_game');
+  check((await pub(bob, 'beta_game', 'alice', 10000)).status === 201, tag + 'bob publishes beta_game');
+  check((await S.call('GET', '/api/v1/carts/beta_game.json')).json.cart.author === 'Bob Dev', tag + 'the author of a cart is the handle of its account, whatever name the sender writes');
+  check((await S.call('GET', '/api/v1/carts/alpha_two.json')).json.cart.author === 'Alice', tag + 'spelled as the sender likes it');
 
   // ---- author filter ----
   const slugsOf = (r) => ((r.json && r.json.carts) || []).map((c) => c.slug).sort();

@@ -2,31 +2,19 @@
 // tools/market/sign_cart.cjs - CLI Ed25519 keygen, signer, and verifier for Ember Pocket Cart Market releases.
 // Usage:
 //   node tools/market/sign_cart.cjs --keygen
-//   node tools/market/sign_cart.cjs --sign --meta meta.json --cart cart.ember [--icon icon.bmp] --seed <hex|@file> [--words] [--out meta.json]
+//   node tools/market/sign_cart.cjs --sign --meta meta.json --cart cart.ember [--icon icon.bmp] --seed @file [--words] [--out meta.json]
 //   node tools/market/sign_cart.cjs --verify --meta meta.json --cart cart.ember [--icon icon.bmp] [--pubkey <hex>]
 'use strict';
 
 const fs = require('fs');
 const M = require('./crypto.cjs');
+const { shellOf } = require('./rules.cjs');
 
-function parseCartShellHeader(sourceText) {
-  if (typeof sourceText !== 'string') return '';
-  const lines = sourceText.split(/\r?\n/, 32);
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^\s*\/\/\s*@cart\.shell\s*:\s*(.+?)\s*$/.exec(lines[i]);
-    if (!m) continue;
-    const val = m[1].trim().toLowerCase();
-    if (val === 'pocket' || val === 'plus') return val;
-  }
-  return '';
-}
-
+// The seed is read from a file: a command line is seen by every program of the computer and kept in the shell's history.
 function readSeed(arg) {
   if (!arg) throw new Error('--seed is required');
-  if (arg.startsWith('@')) {
-    return fs.readFileSync(arg.slice(1), 'utf8').trim();
-  }
-  return arg.trim();
+  if (!arg.startsWith('@')) throw new Error('--seed takes a file: --seed @path/to/the/seed');
+  return fs.readFileSync(arg.slice(1), 'utf8').trim();
 }
 
 function parseArgs(argv) {
@@ -55,7 +43,7 @@ function main() {
     console.log(
       'Ember Pocket Cart Market Signer\n' +
       '  --keygen\n' +
-      '  --sign   --meta <json> --cart <.ember> [--icon <.bmp>] --seed <hex|@file> [--words] [--out <json>]\n' +
+      '  --sign   --meta <json> --cart <.ember> [--icon <.bmp>] --seed @file [--words] [--out <json>]\n' +
       '           --words also signs the title, author, tag, summary, changelog and shell (meta_signature)\n' +
       '  --verify --meta <json> --cart <.ember> [--icon <.bmp>] [--pubkey <hex>]'
     );
@@ -99,7 +87,7 @@ function main() {
         throw new Error('shell must be "pocket" or "plus"');
       }
     } else {
-      const hdrShell = parseCartShellHeader(cartBuf.toString('utf8'));
+      const hdrShell = shellOf(cartBuf.toString('utf8'));
       if (hdrShell) meta.shell = hdrShell;
     }
     const signed = M.signCartMeta(meta, seed);

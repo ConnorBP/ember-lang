@@ -10,9 +10,10 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const M = require('./crypto.cjs');
-const { loadCatalogFromDir, buildEnvelope, resolveCartShell } = require('./build_index.cjs');
+const { loadCatalogFromDir, buildEnvelope } = require('./build_index.cjs');
 const { createAuthAdmin } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
+const R = require('./rules.cjs');
 const aiReviewer = require('./ai_reviewer.cjs');
 
 const DEFAULT_MAX_BODY_BYTES = 1572864; // 1.5 MiB
@@ -46,6 +47,12 @@ function readBoundedBody(req, maxBytes) {
     const chunks = [];
     let total = 0;
     let settled = false;
+    if (Number(req.headers['content-length']) > maxBytes) {
+      settled = true;
+      req.resume();
+      reject(Object.assign(new Error('request body too large'), { status: 413 }));
+      return;
+    }
     req.on('data', (chunk) => {
       if (settled) return;
       total += chunk.length;
@@ -127,6 +134,8 @@ function createMarketServer(opts) {
     ? Number(envCfg.EMBER_AI_DAILY_MAX) : M.AI_DAILY_ALL_DEFAULT;
   const maxCommunityCarts = Number.isInteger(Number(envCfg.EMBER_MAX_COMMUNITY_CARTS)) && Number(envCfg.EMBER_MAX_COMMUNITY_CARTS) > 0
     ? Math.min(1000, Number(envCfg.EMBER_MAX_COMMUNITY_CARTS)) : M.MAX_COMMUNITY_CARTS_DEFAULT;
+
+  const newAuthorCarts = Number.isInteger(Number(envCfg.EMBER_NEW_AUTHOR_CARTS || NaN)) ? Number(envCfg.EMBER_NEW_AUTHOR_CARTS) : R.NEW_ACCOUNT_CARTS;
 
   // Paid reviews per day: a sender (account or address) and the whole Market each have a count.
   function checkAiDailyQuota(uid) {
@@ -464,7 +473,7 @@ function createMarketServer(opts) {
     if (!check.ok) {
       return sendJson(req, res, check.status || 400, { ok: false, error: check.error });
     }
-    const shellCheck = resolveCartShell(payload.shell, payload.source);
+    const shellCheck = R.resolveShell(payload.shell, payload.source);
     if (!shellCheck.ok) {
       return sendJson(req, res, shellCheck.status || 400, { ok: false, error: shellCheck.error });
     }
@@ -502,6 +511,11 @@ function createMarketServer(opts) {
     // Names that read as the Market's own are for official carts and admins only.
     if (M.isReservedAuthorName(entry.author) && !entry.official && !isAdminSession) {
       return sendJson(req, res, 403, { ok: false, error: 'this author name is reserved' });
+    }
+
+    if (auth.authenticated && !isAdminSession && !entry.official) {
+      entry.author = R.authorOf(entry.author, auth.user, loadCatalogAll().map((x) => x.entry));
+      if (M.isReservedAuthorName(entry.author)) return sendJson(req, res, 403, { ok: false, error: 'this author name is reserved' });
     }
 
     const slugDir = safeSlugDir(entry.slug);
@@ -546,35 +560,25 @@ function createMarketServer(opts) {
         return sendJson(req, res, 403, { ok: false, error: 'cart has no owner on record; ask an admin' });
       }
     } else {
-      // A removed name goes back only to the one who held it, to an admin or to an official release.
-      const tomb = aa.getTombstone(entry.slug);
-      if (tomb) {
-        const holder = !tomb.by_admin && tomb.owner_id && auth.authenticated && auth.user.id === tomb.owner_id;
-        if (!entry.official && !isAdminSession && !holder) {
-          return sendJson(req, res, 403, { ok: false, error: 'this name was used by another cart; ask an admin' });
-        }
+      if (R.isKeptName(entry.slug) && !entry.official && !isAdminSession) {
+        return sendJson(req, res, 403, { ok: false, error: 'this name is kept for a game of the site; choose another' });
       }
-      // The number of carts is bounded, so the public list always fits what the clients accept.
-      if (!entry.official && !isAdminSession) {
-        const all = loadCatalogAll().map((x) => x.entry);
-        if (all.filter((c) => !c.official).length >= maxCommunityCarts) {
-          return sendJson(req, res, 503, { ok: false, error: 'the Market has no room for another community cart right now' });
-        }
-        if (auth.authenticated && all.filter((c) => c.owner_id === auth.user.id).length >= M.MAX_CARTS_PER_AUTHOR) {
-          return sendJson(req, res, 429, { ok: false, error: 'an author may keep at most ' + M.MAX_CARTS_PER_AUTHOR + ' carts' });
-        }
-      }
+      const no = R.nameTaken(aa.getTombstone(entry.slug), { id: auth.authenticated ? auth.user.id : '', admin: isAdminSession }, entry) ||
+        (entry.official || isAdminSession ? null : R.roomFor(loadCatalogAll().map((x) => x.entry), auth.authenticated ? auth.user : null, maxCommunityCarts, newAuthorCarts));
+      if (no) return sendJson(req, res, no.status, { ok: false, error: no.error });
     }
 
     // The state is written before the cart is: a request that stops half way leaves the cart hidden, not public.
     const startIso = new Date().toISOString();
+    const was = aa.getTombstone(entry.slug);
     aa.unmarkCartDeleted(entry.slug);
+    // its author took it off and brings it back: held back then, held back now (an administrator's or an official one is another cart)
+    if (was && was.held && !entry.official && !isAdminSession) aa.setCartOverride(entry.slug, was.held);
     const prevOvr = aa.getCartOverride(entry.slug);
     const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
       (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
     // What a moderator decided stays: rejected and delisted carts, and a cart an admin put on hold, are changed by an admin only.
-    const heldByModerator = prevOvr.status === 'rejected' || prevOvr.status === 'delisted' ||
-      (prevOvr.status === 'pending' && prevOvr.decided_by === 'admin');
+    const heldByModerator = R.isHeld(prevOvr);
     const reviewing = approvalQueueEnabled && !bypassQueue && !heldByModerator;
     const ownerIdNow = existingAuth.owner_id || (auth.authenticated ? auth.user.id : '') || prevOvr.owner_id || '';
     const ownerHandleNow = existingAuth.owner_handle || (auth.authenticated ? auth.user.handle : '') || prevOvr.owner_handle || '';
@@ -731,7 +735,7 @@ function createMarketServer(opts) {
           rate_limit_rejections: aa.state.stats.rate_limit_rejections || 0,
           runtime_versions: Object.assign({}, aa.state.stats.runtime_versions || {}),
           top_carts: topCarts,
-          recent_audit: (aa.state.stats.audit_log || []).slice(0, 50),
+          recent_audit: R.recentLog(aa.state.stats.audit_log || []),
           providers: aa.getConfiguredProviders(req),
           review_policy: {
             approval_queue: approvalQueueEnabled,
@@ -834,7 +838,7 @@ function createMarketServer(opts) {
         if (slugDir && fs.existsSync(slugDir)) {
           fs.rmSync(slugDir, { recursive: true, force: true });
         }
-        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
+        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official });
         aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
         return sendJson(req, res, 200, { ok: true, deleted: slug });
       }
@@ -848,7 +852,7 @@ function createMarketServer(opts) {
         if (body.action === 'delete') {
           const slugDir = safeSlugDir(slug);
           if (slugDir && fs.existsSync(slugDir)) fs.rmSync(slugDir, { recursive: true, force: true });
-          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
+          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official });
           aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
           return sendJson(req, res, 200, { ok: true, deleted: slug });
         }
@@ -926,6 +930,9 @@ function createMarketServer(opts) {
         }
         if (target.id === auth.user.id && body.role !== 'admin') {
           return sendJson(req, res, 400, { ok: false, error: 'cannot demote yourself' });
+        }
+        if (body.role !== 'admin' && aa.isListedAdmin(target)) {
+          return sendJson(req, res, 400, { ok: false, error: 'the settings of the site name this account as an administrator; it is changed there' });
         }
         target.role = body.role;
         target.boot_admin = false;   // an admin's own decision now, not the list's
@@ -1061,7 +1068,6 @@ function createMarketServer(opts) {
           return sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' });
         }
         aa.revokeSession(auth.session.sid);
-        aa.appendAudit(auth.user, 'auth.logout', auth.user.id, '');
       }
       return sendJson(req, res, 200, { ok: true }, {
         'Set-Cookie': aa.clearSessionCookies(aa.isSecureRequest(req)),
@@ -1110,7 +1116,9 @@ function createMarketServer(opts) {
       if (slugDir && fs.existsSync(slugDir)) {
         fs.rmSync(slugDir, { recursive: true, force: true });
       }
-      aa.markCartDeleted(slug, { by_admin: hit.entry.owner_id !== auth.user.id, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
+      const e = hit.entry;
+      const held = e.owner_id === auth.user.id && R.isHeld(e) ? { status: e.status, review_status: e.review_status, review_note: e.review_note, decided_by: 'admin' } : undefined;
+      aa.markCartDeleted(slug, { by_admin: e.owner_id !== auth.user.id, owner_id: e.owner_id || '', version_code: e.version_code || 0, official: !!e.official, held });
       aa.appendAudit(auth.user, 'author.cart.delete', slug, 'removed by owner');
       return sendJson(req, res, 200, { ok: true, deleted: slug });
     }
@@ -1232,6 +1240,8 @@ function createMarketServer(opts) {
         sendJson: (r, status, obj) => sendJson(req, r, status, obj),
         readBoundedBody,
         slugExists: (slug) => loadCatalogPublic().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
+        cartText: (slug) => { try { return fs.readFileSync(path.join(safeSlugDir(slug), 'cart.ember'), 'utf8'); } catch (e) { return null; } },
+        originMayPost: (r) => aa.mayPostFrom(r),
       }).catch((err) => {
         sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
       });
