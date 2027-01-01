@@ -507,7 +507,6 @@ struct Decoder {
     bool has_try = false;
     const char* why = "";               // what made run() give up
     bool no(const char* w) { why = w; return false; }
-    std::vector<ThinFramePlan::Ext> exposed;   // parts of the frame whose address is taken
 
     std::vector<uint8_t> kind, norm, f32;     // per register
     std::vector<const Type*> type;
@@ -542,20 +541,31 @@ struct Decoder {
     // ── the frame: which bytes are places ──
     // A PLACE is what some operation loads, stores or addresses in the frame: locals, parameters, aggregates. The HOME of a register (meta.frame_off of
     // the operation that makes its value) is where the machine code keeps it; unless it is also a place, nobody but that register looks there, and the
-    // value stays in the register table. own[i] is for the byte at -i: 0 = no place, else the offset of the one whole word it always belongs to, or
-    // kShared when it is used in any other way.
-    static constexpr int32_t kShared = 1;
-    std::vector<int32_t> own;
+    // value stays in the register table.
+    // (A function can name large pieces of its frame many thousand times; every byte is marked only once.)
+    struct Marks {
+        std::vector<int32_t> next;   // the next byte at or after this one that is not marked
+        void clear(size_t n) { next.resize(n + 2); for (size_t i = 0; i < next.size(); ++i) next[i] = int32_t(i); }
+        int32_t find(int32_t i) { while (next[size_t(i)] != i) { next[size_t(i)] = next[size_t(next[size_t(i)])]; i = next[size_t(i)]; } return i; }
+        bool has(int32_t i) const { return next[size_t(i)] != i; }
+        void add(int32_t lo, int32_t hi) { for (int32_t i = find(lo); i <= hi; i = find(i)) next[size_t(i)] = i + 1; }
+    };
+    Marks odd;                          // by -offset: bytes that are used in any other way than as one whole word
+    Marks open;                         // by -offset: bytes whose address is taken
+    std::vector<int32_t> own;           // by -offset: the offset of the whole word that the byte was used as (0 = none)
     std::vector<uint8_t> narrow_as;     // by the slot's -offset: NormKind + 1 of every whole store into it, 255 = several; 0 = none (a cleared slot)
+    std::vector<int32_t> ext_of;        // by -offset: the described aggregate (1 + its index) that the byte lies in
     std::unordered_map<int32_t, int32_t> moved;   // a word at an odd offset that only whole loads and stores use lives in a register
-    void shared(int64_t off, int64_t len) {
-        for (int64_t o = std::max<int64_t>(off, -int64_t(fs)); o < off + len && o < 0; ++o) own[size_t(-o)] = kShared;
+    void mark(Marks& m, int64_t off, int64_t len) {
+        const int64_t lo = std::max<int64_t>(1, 1 - (off + len)), hi = std::min<int64_t>(fs, -off);
+        if (len > 0 && lo <= hi) m.add(int32_t(lo), int32_t(hi));
     }
+    void shared(int64_t off, int64_t len) { mark(odd, off, len); }
     void whole(int32_t off) {
         for (int32_t o = off; o < off + 8; ++o) {
             if (o >= 0 || o < -fs) continue;
             int32_t& w = own[size_t(-o)];
-            w = (w == 0 || w == off) ? off : kShared;
+            if (w == 0 || w == off) w = off; else odd.add(-o, -o);
         }
     }
     void stored_as(int32_t off, uint8_t what) {
@@ -563,22 +573,26 @@ struct Decoder {
         uint8_t& w = narrow_as[size_t(-off)];
         w = (w == 0 || w == what) ? what : uint8_t(255);
     }
-    void addressed(int32_t off) {   // (without a described extent: from there to the top, addresses only go up)
-        ThinFramePlan::Ext x{off, -off};
-        for (const auto& e : thf.frame.agg_exts) if (off >= e.off && off < e.off + e.size) { x = e; break; }
-        exposed.push_back(x);
+    // The aggregate at `off`; where none is described, everything from there to the top (addresses only go up).
+    ThinFramePlan::Ext aggregate(int32_t off) const {
+        if (off < 0 && off >= -fs && ext_of[size_t(-off)] != 0) return thf.frame.agg_exts[size_t(ext_of[size_t(-off)] - 1)];
+        return ThinFramePlan::Ext{off, -off};
+    }
+    void addressed(int32_t off) {
+        const ThinFramePlan::Ext x = aggregate(off);
+        mark(open, x.off, x.size);
         shared(x.off, x.size);
     }
     bool is_place(int32_t off, int32_t len) const {
-        for (int32_t o = off; o < off + len; ++o) if (o >= 0 || o < -fs || own[size_t(-o)] != 0) return true;
+        for (int32_t o = off; o < off + len; ++o) if (o >= 0 || o < -fs || own[size_t(-o)] != 0 || odd.has(-o)) return true;
         return false;
     }
     bool is_word(int32_t off) const {   // is [off, off + 8) always used as one word?
-        for (int32_t o = off; o < off + 8; ++o) if (o >= 0 || o < -fs || own[size_t(-o)] != off) return false;
+        for (int32_t o = off; o < off + 8; ++o) if (o >= 0 || o < -fs || own[size_t(-o)] != off || odd.has(-o)) return false;
         return true;
     }
     bool is_exposed(int32_t off, int32_t len) const {
-        for (const auto& e : exposed) if (off < e.off + e.size && e.off < off + len) return true;
+        for (int32_t o = off; o < off + len; ++o) if (o < 0 && o >= -fs && open.has(-o)) return true;
         return false;
     }
     bool stays_narrow(int32_t slot, uint8_t nk) const {
@@ -587,8 +601,15 @@ struct Decoder {
         return w == 0 || w == nk + 1;
     }
     void find_places() {
+        odd.clear(size_t(fs));
+        open.clear(size_t(fs));
         own.assign(size_t(fs) + 1, 0);
         narrow_as.assign(size_t(fs) + 1, 0);
+        ext_of.assign(size_t(fs) + 1, 0);
+        for (size_t n = 0; n < thf.frame.agg_exts.size(); ++n) {
+            const ThinFramePlan::Ext& e = thf.frame.agg_exts[n];
+            for (int64_t o = std::max<int64_t>(e.off, -int64_t(fs)); o < int64_t(e.off) + e.size && o < 0; ++o) ext_of[size_t(-o)] = int32_t(n + 1);
+        }
         for (const auto& p : thf.frame.params) {
             if (p.ty && p.nwords <= 1 && p.off % 8 == 0 && p.ty->array_len == 0 && !is_f32_bc(p.ty) && p.ty->prim != Prim::Void) whole(p.off);
             else shared(p.off, int64_t(std::max<int32_t>(2, p.nwords)) * 8);
@@ -641,9 +662,8 @@ struct Decoder {
                 }
                 for (int32_t ao : in.arg_frame_offs) {
                     if (ao == -1) continue;
-                    int64_t len = -int64_t(ao);
-                    for (const auto& e : thf.frame.agg_exts) if (ao >= e.off && ao < e.off + e.size) { len = int64_t(e.off) + e.size - ao; break; }
-                    shared(ao, len);
+                    const ThinFramePlan::Ext e = aggregate(ao);
+                    shared(e.off, e.size);
                 }
             }
     }
@@ -1839,7 +1859,7 @@ struct Decoder {
         layout();
         bc.n_regs = n_regs;
         bc.zero_bytes = 0;   // down to the lowest place (homes that are used count as places since place())
-        for (size_t i = size_t(fs); i > 0 && bc.zero_bytes == 0; --i) if (own[i] != 0) bc.zero_bytes = int32_t((i + 7) / 8 * 8);
+        for (size_t i = size_t(fs); i > 0 && bc.zero_bytes == 0; --i) if (own[i] != 0 || odd.has(int32_t(i))) bc.zero_bytes = int32_t((i + 7) / 8 * 8);
         if (bc.zero_bytes > fs) bc.zero_bytes = fs;
         if (!moved.empty()) {   // (a moved word starts as 0, as its slot did)
             bc.zero_from = INT32_MAX;
