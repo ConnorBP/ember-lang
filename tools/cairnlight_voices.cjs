@@ -15,7 +15,7 @@ const LANDS = ['meadows', 'emberwood', 'fens', 'teeth', 'rime', 'sands', 'kettle
 const OPS = `
     if (op == 700) { let k: i64 = load(51); let mut bd: i64 = 1 << 50; for (let mut a: i64 = 0 - 12; a <= 12; a += 1) { for (let mut b: i64 = 0 - 12; b <= 12; b += 1) { if (march_kind(a, b) == k && abs(a) + abs(b) > 1) { let d: i64 = a * a + b * b; if (d < bd) { bd = d; save(51, a); save(52, b); } } } } tracen(load(51)); tracen(load(52)); }
     if (op == 701) { g_time = load(51) + g_t0 + DAY_LEN * 2; g_wnext = g_time + 60; }
-    if (op == 702) { g_px = load(51); g_pz = load(52); g_py = (max(ll_ground(g_px >> 8, g_pz >> 8), LL_SEA + 1) + load(53)) * 256; g_vx = 0; g_vy = 0; g_vz = 0; player_place(); g_warm = 600; }
+    if (op == 702) { g_fall = 0; g_px = load(51); g_pz = load(52); g_py = (max(ll_ground(g_px >> 8, g_pz >> 8), LL_SEA + 1) + load(53)) * 256; g_vx = 0; g_vy = 0; g_vz = 0; player_place(); g_warm = 600; }
     if (op == 703) { tracen(vo_k); tracen(vo_f); tracen(fi_land_here()); tracen(music_pos()); tracen(vo_low ? 1 : 0); tracen(g_under); tracen(vo_dep ? 1 : 0); tracen(vo_rd); tracen(g_gale); tracen(g_sleet); }
     if (op == 704) { let mx: i64 = load(51); let mz: i64 = load(52); tracen(village_at(mx, mz) ? 1 : 0); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); tracen(fw_on); tracen(fw_ws); }
     if (op == 705) { for (let mut i: i64 = 0; i < NC; i += 1) { if (c_k[i] > 9) { tracen(i); tracen(c_k[i]); tracen(c_x(i)); tracen(c_y(i)); tracen(c_z(i)); tracen(c_st[i]); tracen(c_t[i]); } } }
@@ -60,7 +60,7 @@ async function scene(name, cart, module) {
     for (let j = 0; j < 900; j++) {
       const go = j < 660 || !q ? 0 : (j - 660) / 240, s = go * go * (3 - 2 * go), x = p.x + Math.min(j, 660) * 0.07, z = p.z;
       const tx = q ? x + (q.x - x) * s : x, tz = q ? z + (q.z - z) * s : z;
-      t++; b.s.cmd(702, Math.round(tx * 256), Math.round(tz * 256), go > 0 && go < 1 ? 12 : 0); await b.raw(0); drain(b.M, t, ev, fl);
+      t++; b.s.cmd(702, Math.round(tx * 256), Math.round(tz * 256), go > 0 && go < 1 ? 12 : 1)          /* (a block over the ground: nobody steps, lands or burns) */; await b.raw(0); drain(b.M, t, ev, fl);
       if (t % 20 === 0) { const e = await b.cmd(703); t++; j++; drain(b.M, t, ev, fl); if (e[0] !== heard) { heard = e[0]; walk.push((t / 60).toFixed(1) + ' s ' + LANDS[heard]); } }
     }
   }

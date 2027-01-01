@@ -74,12 +74,12 @@ async function crossing(src, ticks, back) {
 async function borderSection() {
   const a = await crossing(undefined, 500), f = a.log.map((s) => s.f), low = Math.min(...f), i = a.log.findIndex((s) => s.k === 7), sw = a.log.findIndex((s, j) => j > i && i >= 0 && s.pos < a.log[j - 1].pos);
   check(a.log[0].k === 1 && a.log[a.log.length - 1].k === 7 && f[f.length - 1] === 15, 'the Cinderlands\' tune plays after the border, at its full level (' + (a.log.findIndex((s) => s.k === 7 && s.f === 15) * 2 / 60).toFixed(1) + ' s after it)');
-  let jump = 0; for (let j = 1; j < f.length; j++) jump = Math.max(jump, Math.abs(f[j] - f[j - 1])); check(low === 3 && jump <= 1, 'the lanes sink and rise a step at a time (lowest ' + low + ' of 15, largest step ' + jump + ')');
+  let jump = 0; for (let j = 1; j < f.length; j++) jump = Math.max(jump, Math.abs(f[j] - f[j - 1])); check(low === 6 && jump <= 1, 'the lanes sink and rise a step at a time (lowest ' + low + ' of 15, largest step ' + jump + ')');
   check(a.gap < 60, 'and the music is never silent: the longest pause between two notes is ' + a.gap + ' ticks');
   const p = a.log[sw - 1]; check(sw > 0 && (p.pos & 15) === 15 && a.log[sw].pos <= 1, 'the next tune begins where a bar of the old one ends (step ' + (p && p.pos) + ')');
   const c = await crossing(undefined, 260, 120); check(c.log.every((s) => s.k === 1 && s.f === 15), 'two seconds over the border and back: nothing changes');
   let m = await crossing(mutate('vo_off > 150 ||', 'vo_off > 0 ||'), 260, 120); control(!m.log.every((s) => s.k === 1 && s.f === 15), 'a tune that follows each step');
-  m = await crossing(mutate('if (vo_f > 3) { vo_f -= 1; } else { vo_next(k); }', 'vo_f = 3; vo_next(k);'), 500); let j2 = 0; for (let j = 1; j < m.log.length; j++) j2 = Math.max(j2, Math.abs(m.log[j].f - m.log[j - 1].f)); control(j2 > 1, 'a tune that breaks in (a step of ' + j2 + ')');
+  m = await crossing(mutate('if (vo_f > 6) { vo_f -= 1; } else { vo_next(k); }', 'vo_f = 6; vo_next(k);'), 500); let j2 = 0; for (let j = 1; j < m.log.length; j++) j2 = Math.max(j2, Math.abs(m.log[j].f - m.log[j - 1].f)); control(j2 > 1, 'a tune that breaks in (a step of ' + j2 + ')');
   m = await crossing(mutate('music_queue(o[..vo_bn]);', 'music(o[..vo_bn]);'), 500); const q = m.log.findIndex((s) => s.k === 7); control(q > 0 && m.log[q].pos < 2 && (m.log[q - 1].pos & 15) !== 15, 'a tune that starts over in the middle of a bar (step ' + (q > 0 ? m.log[q - 1].pos : '') + ')');
 }
 

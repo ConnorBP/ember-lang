@@ -506,7 +506,7 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 | The Kettles | steam | G major | 128 | short notes that hop |
 | Cinderlands | cinder | E phrygian | 150 | low saw, bass in eighths, the fullest drums |
 
-- **Over a border:** after three seconds in another land the lanes sink step by step (1.8 s), the next tune begins where a bar ends, and the lanes rise (2.2 s). A step over the border and back changes nothing. Nothing ever starts over.
+- **Over a border:** after three seconds in another land the lanes sink step by step to two fifths (1.4 s), the next tune begins where a bar ends, and the lanes rise (1.7 s). A step over the border and back changes nothing. Nothing ever starts over.
 - **By night and under the ground** the same tune sleeps from the very step it is at: no drums, no arpeggio, long bass notes, a pad, slower, and its melody one round in three. By day the melody rests one round in four. The drums go down with the sun.
 - The title and the islands keep their tunes, note for note.
 

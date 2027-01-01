@@ -1,6 +1,6 @@
 // THE LONG LAND: what one hears (package ll-voices). With closed eyes one knows which of the eight lands one stands in.
 // The tunes: one for each land, and all eight are made of the same seven notes (two of them one note apart), each round another of them, so every border fits. Nobody hears a cut: near a border the
-// lanes sink, the next tune begins at a bar line (music_queue) and the lanes rise again, about six seconds for all of it. By night and under the ground the same tune sleeps: no drums, no arpeggio, long
+// lanes sink, the next tune begins at a bar line (music_queue) and the lanes rise again, about five seconds for all of it. By night and under the ground the same tune sleeps: no drums, no arpeggio, long
 // bass notes, a pad, slower, and its melody only one round in three. Whatever the land, the hour is in the volume of the lanes, which move a step at a time.
 // The places: wind by height and land (soft tones, voice(8 + wave): they swell and go, no edge), water that laps near by, and seldom a sound of the land from VO_ROWS: a bird, ice that cracks, a bubble.
 // THE RULE: every sound here goes through vo_say, and what sounds at one time is never louder together than VO_MAX of the 15 a single note may have. So nothing adds up to something loud, whatever
@@ -71,6 +71,7 @@ lead 7...........6...|4.......2.......|3....~5.....3...|2...........----|4......
 bass r.......----f...|r.....r.t.......*
 arp 4...----4...----|4...----3...----*
 drums 4.......2.......|4.....4.2.....4.*
+pad c.......c.......*
 chords 05300560
 """); }
  // the Teeth: a march from crag to crag
@@ -88,6 +89,7 @@ lead b.......9.......|7.......5.......|9.....b.....9...|8...........----|b......
 bass r.......f...r...*
 arp 4...............*
 drums 4...4...2...4.4.*
+pad c.......c.......*
 chords 05260526
 """); }
  // the Pale Sands: round and round one note, sliding
@@ -121,7 +123,7 @@ const VO_TPS: i64[8] = [8, 7, 10, 7, 10, 8, 7, 6];
 const VO_DRUM: i64[8] = [9, 10, 6, 11, 6, 9, 9, 12];                      // how loud the drums of a land are at noon
 global vo_k: i64 = 0;                                                     // the land whose tune plays (or is queued)
 global vo_off: i64 = 0;                                                   // ticks the ear has been in another land
-global vo_f: i64 = 15;                                                    // the fade: 15 all of it, 3 the lowest
+global vo_f: i64 = 15;                                                    // the fade: 15 all of it, 6 the lowest
 global vo_wait: bool = false;                                             // the next tune stands in the queue
 global vo_pos: i64 = 0; global vo_rd: i64 = 0;                            // the last place in the tune; its rounds
 global vo_low: bool = false; global vo_lt: i64 = 0;                       // the night's half plays; ticks the other one has been asked for
@@ -137,14 +139,14 @@ fn vo_lanes(n: i64) {
 fn vo_next(k: i64) { vo_k = k; vo_off = 0; vo_wait = music_pos() >= 0; vo_song(k); }          // (after silence it begins at once, else at the next bar line)
 fn vo_music() {
  let k = fi_land_here(); let n = night_level(); let low = n >= 8 || g_under != 0; let mut set = vo_t % 16 == 3;
- if (g_music != 10) { g_music = 10; vo_f = 3; vo_low = low; vo_next(k); vo_rd = 0; for (let mut l = 0; l < 5; l += 1) { vo_lv[l] = -1; } set = true; }          // from the title, or from a save
+ if (g_music != 10) { g_music = 10; vo_f = 6; vo_low = low; vo_next(k); vo_rd = 0; for (let mut l = 0; l < 5; l += 1) { vo_lv[l] = -1; } set = true; }          // from the title, or from a save
  vo_off = k == vo_k ? 0 : vo_off + 1;
  let p = music_pos(); let bar = p < vo_pos || p >> 4 != vo_pos >> 4;
  if (vo_wait) { if (bar) { vo_wait = false; vo_rd = 0; set = true; } }
  else {
   if (p < vo_pos) { vo_rd += 1; set = true; }
   if (vo_off > 150 || (vo_f < 15 && vo_off > 0)) {          // three seconds in another land: the lanes sink, its tune is queued
-   if (vo_t % 9 == 0) { if (vo_f > 3) { vo_f -= 1; } else { vo_next(k); } set = true; }
+   if (vo_t % 9 == 0) { if (vo_f > 6) { vo_f -= 1; } else { vo_next(k); } set = true; }
   } else if (vo_f < 15 && vo_t % 11 == 0) { vo_f += 1; set = true; }
   vo_lt = low == vo_low ? 0 : vo_lt + 1;          // night, or under the ground: its other half, from the same step on
   if (vo_lt > 90 && !vo_wait) { vo_low = low; vo_lt = 0; music_section(low ? "night" : "main", 0); set = true; }
