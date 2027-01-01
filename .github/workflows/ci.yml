@@ -375,7 +375,7 @@ jobs:
         run: |
           HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           HS="$HS" "$NODE22" window/tests/compiled/run.mjs
-          "$NODE20" window/tests/compiled/run.mjs made proof traps limits turns wrong memory refused stack command workers
+          "$NODE20" window/tests/compiled/run.mjs made proof traps limits turns wrong memory refused texts words views chains random stack command server workers
       - name: Speed (a report, never a verdict)
         run: '"$NODE22" window/tests/speed/run.mjs'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

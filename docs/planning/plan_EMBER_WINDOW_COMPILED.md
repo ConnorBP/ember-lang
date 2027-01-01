@@ -28,10 +28,10 @@ About 2 ms of every check of the sample, and about 35 ms of the first one in a p
 
 | Size | before | now |
 |---|---|---|
-| `ember_window.wasm` | 1,982,610 (611,916 compressed) | 1,984,807 (615,373) |
+| `ember_window.wasm` | 1,982,610 (611,916 compressed) | 1,986,942 (615,882) |
 | `ember_window.mjs` | 24,217 (8,573) | 30,875 (10,414) |
-| `game.wasm` of the sample, the two speed games | | 65,979, 7,147, 2,559 |
-| `ember_window_compile.wasm`, only for the developer | | 2,264,851 (691,444) |
+| `game.wasm` of the sample, the two speed games | | 66,011, 7,179, 2,591 |
+| `ember_window_compile.wasm`, only for the developer | | 2,275,764 (695,241) |
 
 **Sameness, looked at after every step** (status, units of the step and of the run, state hash, results, messages, trace, sounds, every seventh step the picture, then the log and both ways of playing it
 again): the sample's played run from `window/tests/sample_run.txt`, ending in the hash that stands there; both speed games; the two games "made of everything the language has" (`numbers`, `texts`)
@@ -272,7 +272,7 @@ The one who reviewed had not planned or built it. He wrote his own comparison an
 | 10 | `defer` was refused with words about `try`; `resize()` of floats with "overlapping frame slots at offset -56", line 0 | words, line, and the function's name | `words` |
 | 11 | The example server had already spent the player's ticket when its own `game.wasm` was stale: the second try was "refused" | the ticket is put back | `server` |
 
-What it looked at besides, and found nothing: the numbers are in the last lines of `README.md`'s tests and here. Every native in every phase with ordinary and extreme arguments (3,003 plays); every operation and conversion of every type of
+What else was looked at, without a difference: every native in every phase with ordinary and extreme arguments (3,003 plays); every operation and conversion of every type of
 number on its edges, every function of mathematics on 31 special numbers and all pairs of them (388 games); every single limit of work from 1,000 up for 134 random games (133,651 plays, 571 places); 120,000 random actions (start, step, draw,
 replay, end, a wrong module) on 41 random games in one engine; the engine's memory filled by lists; `try`, `throw` and lambdas put into 279 random games: always refused, with the right line.
 
