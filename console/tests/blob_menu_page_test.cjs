@@ -8,6 +8,7 @@
 //   3. a new game: with nothing stored it is asked and stored; over a stored save it is kept away from it until it has saved once itself
 //   4. a page that is closed while its saves are still being read, or that could not read them, writes nothing
 //   5. another tab has made the first save meanwhile: the tab with the menu does not write over it, and says that there is a newer one
+//   7. a game that loads in @entry gets its save there, on every start, after a Reset and after it was mended; a store that does not answer holds it no longer than before
 //   6. the page ends after every single thing that reaches the store: a save always loads, the stored one or the next one of the same game
 // Controls: the same page with the one line of each rule changed must lose the save. Node only. Without the rule in the module (a module older than it) the test says so and is skipped.
 'use strict';
@@ -80,7 +81,7 @@ function filled() { const w = makeBrowser(); w.data.set(KEY + '0a', rec(1, world
 const SOURCE = fs.readFileSync(APP, 'utf8');
 function once(src, a, b) { const n = src.split(a).length - 1; if (n !== 1) { console.log('FAIL app.js holds this ' + n + ' times, the test expects once: ' + a.slice(0, 90)); process.exit(1); } return src.replace(a, b); }
 let factory = null;
-async function page(w, change, game) {
+async function page(w, change, game, asThePage) {
   const M = await factory();
   const a = SOURCE.indexOf('const BLOB_DB'), b = SOURCE.indexOf('  // What the player has in hand (pad_caps)');
   let src = once(SOURCE.slice(a, b), 'const STORE_LIMIT = 3000;', 'const STORE_LIMIT = 300;');
@@ -90,8 +91,19 @@ async function page(w, change, game) {
   const sb = { indexedDB: w.indexedDB, IDBKeyRange: { bound: (lo, hi) => ({ lo, hi }) }, window: { EmberBlobLeave: BL, EmberBlobPacer: PACER }, document: { getElementById: (id) => elements.get(id) || null, createElement: element, body: element() },
     M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, crashed: false, loaded: true, trapped: false, idle: false, MID: '-', Date, setTimeout, clearTimeout, setImmediate, Promise, Uint8Array, ArrayBuffer, Uint32Array, console, PREVIEW_ID: '#link', store: { ls: () => w.localStorage },
     safe: (f) => f(), ABORT: {}, addLog: (t) => said.push(t), say2() {}, setStatus() {}, refreshChip() {}, refreshWorldSeed() {}, afterCall() {}, hideTrap() {}, showTrap() {}, powerCycle() {}, savesFresh: () => true, persistSaves() {}, stat: (n) => M._ec_stat(n), tickCore: (bits, ax) => M._ec_tick_ex(bits, ax[0], ax[1], ax[2], ax[3]) };
+  const traps = [];
+  Object.assign(sb, { enc: new TextEncoder(), parseDiag: (t) => t, markCompiling() {}, clearCompiling() {}, applyBackend() {}, webPadCaps: () => 384, newerBuildCheck() {}, showTrap: () => traps.push(M._ec_stat(11)), seam: { lastGood: { text: game || GAME } } });
+  const sa = SOURCE.indexOf('  function sendSource(text, flags) {'), sb_ = SOURCE.indexOf('  function ecLoad(proj, flags) {');
+  let send = SOURCE.slice(sa, sb_);
+  for (const [from, to] of (asThePage && asThePage.change) || []) send = once(send, from, to);
+  src += send;
   vm.createContext(sb);
-  const api = vm.runInContext(src + '\n({ blobBind, blobPoll, blobLeave, handOver, state: () => ({ wait: blobWait, store: storeState, busy: blobBusy }) })', sb);
+  const api = vm.runInContext(src + '\n({ blobBind, blobPoll, blobLeave, handOver, sendSource, coreReset, state: () => ({ wait: blobWait, store: storeState, busy: blobBusy }) })', sb);
+  if (asThePage) {
+    const r = api.sendSource(game || GAME, 1);
+    if (r.rc !== 0) { console.log('FAIL the game did not load: ' + r.diag); process.exit(1); }
+    return { M, api, said, traps, tick: (b) => { const rc = M._ec_tick_ex(b || 0, 0, 0, 0, 0); api.blobPoll(false); return rc; }, ready: () => until(() => !api.state().wait), still: () => until(() => api.state().busy === 0) };
+  }
   const bytes = new TextEncoder().encode(game || GAME), p = M._ec_src_buffer(bytes.length);
   M.HEAPU8.set(bytes, p);
   if (M._ec_load(bytes.length, 1) !== 0) { console.log('FAIL the game did not load: ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())); process.exit(1); }
@@ -221,6 +233,37 @@ async function newStart(w) { w.again(); const p = await page(w); await p.ready()
       check(bad.length === 0, '6: ' + what + ': the next start always finds a whole save, the stored one or the next (' + bad.join(' ') + ')');
     }
     check(ends > 20, '6: the page ended at ' + ends + ' different moments');
+  }
+  // ---- 7. a game that loads in @entry ----
+  {
+    const COUNT = 'global G: u8[64]; global b: i64 = 0;\n@entry fn boot() { if (blob_load(G[..], 0) > 0) { b = G[0] as i64; } }\n@on_tick fn tick() { cls(1); if (frame() == 5) { G[0] = (b + 1) as u8; blob_save(G[..], 64 << 4); } }\n';
+    const starts = async (asThePage) => { const w = makeBrowser(), got = []; for (let n = 0; n < 3; n++) { w.again(); const p = await page(w, null, COUNT, asThePage); await p.ready(); for (let i = 0; i < 20; i++) p.tick(); p.api.blobLeave(); await p.still(); got.push(goldOf(sorted(w, 0)[0])); } return got.join(); };
+    check(await starts({}) === '1,2,3', '7: a game that loads in @entry and counts its starts counts them');
+    control(await starts({ change: [['    holdStart(text);\n', '']] }) === '1,1,1', '7: with @entry run before the saves are in it begins again every time');
+    // a Reset, and a game whose @entry stopped and was mended while it ran
+    const w = makeBrowser(); w.data.set(KEY + '0a', rec(3, world(7)));
+    const p = await page(w, null, COUNT, {}); await p.ready();
+    const settled = () => until(() => !p.M._ec_blob_pending(0) && p.api.state().busy === 0);   // (a second save waits for its second)
+    for (let i = 0; i < 20; i++) p.tick();
+    await settled();
+    check(goldOf(sorted(w, 0)[0]) === 8, '7: the stored count goes on');
+    p.api.coreReset(); await p.ready(); for (let i = 0; i < 20; i++) p.tick(); await settled();
+    check(goldOf(sorted(w, 0)[0]) === 9, '7: and after a Reset, which starts the game again (' + goldOf(sorted(w, 0)[0]) + ')');
+    const BAD = COUNT.replace('global b: i64 = 0;', 'global b: i64 = 0; global z: i64 = 0;').replace('{ if (blob_load', '{ G[0] = 99; blob_save(G[..], 64 << 4); z = 1 / z; if (blob_load'), was = text(w, 0);
+    check(p.api.sendSource(BAD, 1).rc === 0, '7: a text whose @entry will stop is loaded');
+    await p.ready();
+    check(p.traps.length === 1 && p.tick() === 1, '7: its @entry stops when the saves are in, and the page shows it');
+    p.api.blobLeave(); await settled();
+    check(text(w, 0) === was, '7: nothing it saved before it stopped is stored');
+    check(p.api.sendSource(COUNT + '// mended', 0).rc === 0, '7: the mended text, swapped in, starts afresh');
+    await p.ready(); for (let i = 0; i < 20; i++) p.tick(); await settled();
+    check(goldOf(sorted(w, 0)[0]) === 10, '7: and goes on from the stored count (' + goldOf(sorted(w, 0)[0]) + ')');
+    // a store that does not answer
+    const s = makeBrowser(); s.data.set(KEY + '0a', rec(3, world(7))); s.hold = (k) => k === 'get';
+    const q = await page(s, null, COUNT, {}); await q.ready();
+    for (let i = 0; i < 20; i++) q.tick();
+    q.api.blobLeave(); await sleep(30);
+    check(q.api.state().store === 'late' && s.writes === 0, '7: a store that does not answer: the game starts after the limit without its save, and writes nothing over it');
   }
   if (failures) { console.log('blob_menu_page_test: FAIL (' + failures + ' of ' + checks + ')'); process.exit(1); }
   console.log('blob_menu_page_test: PASS (' + checks + ' checks)');

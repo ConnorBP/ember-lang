@@ -272,10 +272,13 @@
     markCompiling(cartId, bytes);
     applyBackend();
     if (flags & 1) handOver();   // a cold load ends the cart that ran: what it saved and built is handed to the store first
+    holdStart(text);
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
       const rc = M._ec_load(bytes.length, flags);
-      if (rc === 0 && (flags & 1)) { blobBind(cartId, text); regionBind(cartId); }   // a cold load clears the console's big-save slots: hand them over again
+      // A game that starts afresh (rc 0, also by a swap when the @entry before had stopped; or its @entry stopped just now) has empty big-save slots: they are handed over again
+      if (rc === 0 || (rc === -2 && M._ec_stat(12) !== 2)) { blobBind(cartId, text); regionBind(cartId); }
+      else if (rc === 1) blobSaves = BLOB_SAVES.test(text);
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
   }
@@ -751,6 +754,22 @@
     }
     return gen === blobGen ? got : null;
   }
+  // A game that uses the store starts when its saves are in: the core compiles it and stands before its @entry (holdStart), the slots are handed over (blobBind), and startHeld runs @entry,
+  // so blob_load works there. Nobody sees the wait: no tick ran in that time before, either, and a store that does not answer is waited for no longer than STORE_LIMIT.
+  function holdStart(text) { if (typeof M._ec_hold_start === 'function') M._ec_hold_start(typeof text === 'string' && STORE_WORDS.test(text) ? 1 : 0); }
+  function startHeld() {
+    blobWait = false;
+    if (typeof M._ec_begin !== 'function') return;
+    const rc = safe(function () { return M._ec_begin(); });
+    if (rc === ABORT) return;
+    afterCall();
+    if (rc !== -2) return;
+    for (let s = 0; s < BLOB_SLOTS; s++) if (M._ec_blob_pending(s)) { const c = M._ec_blob_counter(s) >>> 0; M._ec_blob_taken(s); M._ec_blob_done(s, c, 0); }   // what it saved before it stopped is not stored
+    if (stat(12) !== 0) { newerBuildCheck(); showTrap(); return; }
+    idle = true;
+    setStatus(['@entry declined to start']);
+    refreshChip();
+  }
   // At a cart load: hold the ticks until the cart's stored worlds are in the core.
   function blobBind(id, text) {
     const gen = ++blobGen;
@@ -758,7 +777,7 @@
     storeLine(null);
     storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeToldNewer = false; storeLooking = false;
     storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
-    blobSaves = typeof text !== 'string' || /\bblob_save\b/.test(text);
+    blobSaves = typeof text !== 'string' || BLOB_SAVES.test(text);
     blobWait = storeUsed;
     blobDamaged = blobSlotsOf(false);
     blobFirst = blobSlotsOf(false);
@@ -771,14 +790,14 @@
     blobKnown = blobSlotsOf(null);
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
     const go = typeof M._ec_blob_provide === 'function';
-    if (!go) { blobWait = false; return; }
+    if (!go) { startHeld(); return; }
     let over = false;
     const without = function () {            // the limit has passed: the cart is told "none" and starts
       over = true;
       if (gen !== blobGen) return;
       for (let s = 0; s < BLOB_SLOTS; s++) M._ec_blob_provide(s, 0, 0, 0);
-      blobWait = false;
       storeWithout(gen);
+      startHeld();
     };
     const stop = storeTimer(STORE_LIMIT, without, true);
     Promise.all(before).then(function () {
@@ -803,9 +822,9 @@
         } else if (r.damaged) { state = 4; blobDamaged[s] = true; }
         M._ec_blob_provide(s, len, state, counter);
       }
-      blobWait = false;
       lastMoment.forEach(function (x) { blobStoreEntry(id, x[0], x[1]); });
       if (got.some(slotUnread)) storeWithout(gen);
+      startHeld();
     }).catch(function () { stop(); if (!over) without(); });
   }
   // After each tick: take what the cart saved and store it.
@@ -813,6 +832,7 @@
   // The page leaving (force) takes at once.
   const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = blobSlotsOf(null);
   let blobTimer = 0;
+  const BLOB_SAVES = /\bblob_save\b/;
   let blobSaves = false;                         // the cart knows blob_save (blobLeave asks it to save)
   // While the game is asked to save (blobLeave) it may save in each of its last ticks. Those saves follow one another in one copy of the slot, and the copy from before stays: blobLeaveFrom
   // has the number of the first of them for each slot, and holds as long as no other tick has run since (a page is often left twice: hidden, then closed).
@@ -1067,7 +1087,9 @@
   // The build that runs, started again in the core. The core forgets the big saves and the regions with it, as at a cold load: they are handed over before and given again after.
   function coreReset() {
     handOver();
-    const rr = M._ec_reset(), good = seam.lastGood;
+    const good = seam.lastGood;
+    holdStart(good ? good.text : '');
+    const rr = M._ec_reset();
     blobBind(cartId, good ? good.text : undefined); regionBind(cartId);
     return rr;
   }
