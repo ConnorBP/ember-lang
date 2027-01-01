@@ -95,10 +95,10 @@ fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
     let sp = min(abs(run.x) + abs(run.z), 1.0);
     if (sp > 0.02) {
         run = run * 1.1; run.y = sp * 0.8;      // (the full speed: 1.1 blocks a second)
-        let c = t * 0.25 + s * 0.15; let m = abs(2.0 * fract(c) - 1.0);           // (0: the first look alone)
+        let c = t * 0.25 + s * 0.25; let m = abs(2.0 * fract(c) - 1.0);           // (0: the first look alone)
         let e = look(p, run, c); let h = look(p, run, c + 30.5); let u = rip(e, swell(e, s) * na, o, f, nb);
         q = (u + (rip(h, swell(h, s) * na, o, f, nb) - u) * m) * (1.0 + sp * m * (1.0 - m));
-        if (far < 18.0) { foam = gl_noise(e.x * 2.7, e.z * 2.7) * sp - m * 0.3 - far * 0.004; }      // (bits of foam go with it)
+        if (far < 18.0) { let k = m < 0.5 ? e : h; foam = gl_noise(k.x * 2.7, k.z * 2.7) * sp - min(m, 1.0 - m) * 0.27 - far * 0.004; }      // (bits of foam go with it)
     } else { q = rip(p, a, o, f, nb); }
     let b = q.z; let mut g = q.x; let am = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
     let mut w: Wave; w.crest = foam > 0.87 ? 1.7 : min(g + 0.35 * b, 1.4); w.sway = 0.7 * b + 0.6 * g;
