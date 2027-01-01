@@ -2015,6 +2015,7 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 - [x] Review: the slots of one leave are kept together or not at all, and not without the regions of an endless world that were handed over in the same call (`RegionStore.loose`; `worlds_check.mjs`, section 5).
 - [x] Review: with `localStorage` nearly full an entry took the room of the text typed last. Every other key goes first now.
 - [x] Older than the entries, found by playing Cairnlight: a game left before its first save of the run (half a minute) was not asked to save, its blocks were written without its satchel. It is asked now.
+- [ ] The handheld (`console/native/blob_store.hpp`, `leave`) has the same fault still: it asks only a game that has called `blob_save` in this run.
 - [ ] Another game picked with the mouse, Reset and a compile (`handOver`): the running game is not asked to save (the menu chord and a closed tab do ask), so an endless world keeps the blocks of the last moments and the satchel of the last save. As old as the regions.
 - [ ] Entries of a game that is never started again (the cart was deleted, the browser was changed) stay in `localStorage` (at most 655360 characters for the whole page, and they go when anything else needs the room).
 - [ ] The worlds export (`worldsOf`) reads the store only: an entry whose write did not answer is not in the file. `worldsSettle` waits for the writes first, so this is only so when the store refuses.
