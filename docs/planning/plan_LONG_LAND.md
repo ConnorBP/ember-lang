@@ -394,6 +394,56 @@ The owner: "queue up water physics ... so that it can spread around both the wat
 (Built on 5.1b by `ll-flow`; what it is good for: 5.2b.) The first plan: a list of at most 32 fronts, two of them looked at a tick (about 1,000 units [PC]). It runs down first, then up to three blocks sideways, a step every 24 ticks. A cell that found no way is an ordinary glowing block. Water beside it, or a bucket on it: CLINKER. It lights what burns, and standing in it costs an ember a second and throws you back.
 Each step is a lamp set: 0.24 to 0.93 ms for a crater full of them [H], so two a tick are safe. Its surface moves by the clock (the picture flag of 5.8).
 
+### 5.2b What slag and clinker are good for, and the three fires (as built, `ll-slag`, 2027-01-01)
+
+File: `long_slag.ember`; lines in `long_fires` (`fi_rule`, `lf_use`), `long_flow` (the bucket), `long_kegs`, `use` (kiln), `creatures` (a step ahead). Nothing of it is saved: what counts are blocks, the
+bucket was in the section `FLOW` before, and the jet begins anew when one comes near. So no world changes its number, and older programs play on in such a world. Fires that burn stay lit, whatever their tower looks like.
+
+**The three questions.** Each is a sight, not a list of steps, and each answer leaves something else behind.
+
+- **Cinderlands.** Slag in the 3 x 3 cells round the bowl and round the top of its post chokes a flame (`SLAG CHOKES A FLAME: 8 LEFT`). The stair ends under that slag, so one climbs outside. Then:
+  *water* into the bowl runs over all of it and sets it; the water is scooped up again, a flame lights the bowl, and the tower is a dry black platform for good. Poured on the outer rim it sets only that, and the slag inside is walled in.
+  *A bucket of slag* goes into the bowl: that is the fire, no flame, no water. But the rim has been touched, and from then on the tower runs with slag down its walls, and the gift at its foot waits until somebody has cooled the rim after all (`NO CRATE STANDS IN SLAG / COOL THE RIM, AND THE GIFT COMES`). Without that the quick way was the best in every place.
+  *A keg* in the bowl blows the slag out of its bed, if one is six blocks away by then, on a pillar. One keg from inside, under the slag, blows half of it away, and the rest comes down the stair after you.
+- **The Kettles.** Every 40 seconds a jet of hot water leaps out of the pool and rains on the tower; three seconds before, the pool boils and rumbles. The bowl takes a flame only in the ten seconds after a jet, and from dry hands: who stood in it is wet
+  for longer than that, and his pot is out. So one waits under the turn of the stair and runs up. Or the jet is stopped: a stone *that no keg breaks* (slate brick, brick, clinker) on the vent or over the bowl; any other it throws off,
+  and an emberstone left in the bowl, too (they lie beside it). Or the pool is let out by a ditch two deep. A tower whose jet was not stopped is the quickest to light and the worst to fill a pot at. The first jet comes 15 seconds after one has come near, so nobody finds the bowl open by chance.
+- **The Pale Sands.** More than 12 blocks of sand in the upper six steps of the stair choke the flame; 42 lie there. By day the wind brings one through each of the twelve gaps between the teeth of the rim in turn, one every 18 ticks, to the column of the stair nearest to it.
+  With a slate spade one digs as fast as that and never wins: shut gaps (anything that does not fall; six are enough for somebody patient), or dig by night, when the wind rests and the cold bites, or shut some, put a keg three deep and be back with the flame before the sand is. An emberstone may wait in the bowl; it catches at the 12th.
+
+**Good for.** A bucket of slag is a flame for *any* bowl; what that land asks stays. A kiln or a hearth with slag beside it is lit with empty hands and burns a day and a half. Nothing that walks steps into slag: a ditch of it is a moat that is also the lamp
+(light 12), and no Gutterwing snuffs it. A kiln, a moat and a bowl are three uses for the one bucket, and it holds one. Poured on a bank it runs three blocks out over the water and sets: a way across, three blocks at a time, with nothing else in the satchel (twelve blocks in about a minute; a boat is quicker, a bridge needs blocks).
+CLINKER holds what throws: kegs and jets. Eight lie in the crate of a Cinderlands tower, whose neighbours are Kettles. A village that orders BLACK POWDER wants eight ash and then a bucket of slag scooped in the Cinderlands: before, it wanted a burning leaf, in the one land without leaves, and did not say so.
+
+**Nothing is taken without a warning.** Poured where thatch, a curtain, a crop, a rushlight, a keg or the pot stands within three blocks, the bucket asks: `SLAG WOULD BURN 2 THINGS HERE / PRESS AGAIN TO POUR IT OUT`. Slag crawls (a block in 48 ticks), glows and crackles.
+No fire takes the place of something that lies in a bowl (`SOMETHING LIES IN THE BOWL / TAKE IT OUT FIRST`): until now a crate in a bowl was gone with what it held.
+
+**From the draft of 2026-12-29** (`feat/ll-slag`) come three ideas: a count of the slag round the bowl, a vent with a clock, and sand that runs back. Not taken, and why: a bucket of slag that cools to clinker after a minute (it would take the moat and the kiln away from everybody who does not live beside
+the Cinderlands, and it takes what one owns without a sign); slag beside the bowl lights it by itself (any block put down near the rim sets the slag going, so the tower lit itself: no question); two vents that open beside a plugged one (nobody could see it); sand written into the stair every 90 ticks, unseen, wherever no board stands beside a cell (boards *in* the stair, and the sand came from nowhere);
+a look at 243 cells round each Rimer for slag (its light of 12 keeps them off already); nine words in the save.
+
+**The balance,** played by bots with buttons and sticks (`cairnlight_slag_test.cjs`), from some ten blocks off to the burning bowl, and then reckoned over 200 arrivals (is there a river on the way, are there kegs in the satchel, is a hard stone at hand, what hour is it):
+
+| Fire | Answer | Played | with goods and circumstances, the mean of 200 | cheapest in |
+|---|---|---|---|---|
+| Cinderlands | water | 15 s | 52 s | 58 % |
+| | a bucket of slag (25 s for the gift that waits) | 10 s | 45 s | 19 % |
+| | a keg in the bowl | 15 s | 58 s | 24 % |
+| Kettles | after the jet, with the pot | 16 s | 16 s | 56 % |
+| | a slate brick on the vent | 10 s | 29 s | 44 % |
+| | the pool let out | 40 s | 40 s | 0 % (what it has for itself: a spade is enough, and the tower is quiet for good) |
+| Pale Sands | all gaps shut, then dig | 34 s | 44 s | 33 % |
+| | six gaps shut, a keg, and be quick | 16 s | 54 s | 50 % |
+| | dig by night | 27 s | 187 s, most of it waiting for the night | 17 % |
+
+No answer costs less than half of the second best (0.87, 0.54, 0.81), and in each land another one than the usual is the cheapest in four places of ten or more.
+
+**Costs.** Units a tick, middle: away from the three towers 249,076 before, 249,289 after (a bare floor, drawn by the processor); beside a tower of the Kettles 127,741 and 130,059 (1 in 100: 149,613 and 156,459), of the Pale Sands with the wind in the stair 127,916 and 129,835,
+of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood. **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
+Not measured on the handheld: `romi_work/slag/bench` is ready (a walk round each tower, and the jet and the wind without a pause).
+
+**Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; ten things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off. Each rule has a control.
+
 ### 5.3 Boat (wave 2)
 
 - 6 BOARDS + 1 RESIN (home's village gives both); or found. A thing that sleeps with its land. The model: twelve boxes in sixteenths, a lamp low on the stem, under the eye of whoever sits in it (light by 5.8). `vox_model` and `vox_body` are the trial's words.
