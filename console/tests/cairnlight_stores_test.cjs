@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+// cairnlight_stores_test.cjs <REPO> <module.js> [--quick]
+// THE LONG LAND, package ll-stores: crates, lit things, crops and bundles are things of the land (console/carts/cairnlight/long_stores.ember). What must never happen is that something one owns is lost or
+// doubled, so the game is played by thousands of random actions, killed at random ticks, loaded, and every item is counted. Sections:
+//   numbers   the things of the satchel are 128 to 146: names, uses, sources and pictures are those of 48 to 66 before; a save holds the old numbers
+//   basics    place, fill, empty, break; the way of a crate through the hand, the block and the land; kilns, hearths, rushlights, lamps, crops, bundles; more than the lists held
+//   full      a piece of land that holds 64 things: the next crate, light and seed are refused with a sentence, and nothing is taken
+//   away      what burns or grows while one is away and while one sleeps, against the same things with the player beside them
+//   random    thousands of actions in three places far apart, with kills at random ticks: the sum of every item stays what it was
+//   old       the saves of every version and a world with its lists full are carried over once; entries whose land is far away wait in the list
+//   programs  older programs meeting the new save: the one with the list of worlds shows the world and never plays it; the one from before it plays HOME on, and nothing is lost when the new game comes back
+// A control for each: a deliberately wrong step must make it fail. ASCII only. Prints "cairnlight_stores_test: PASS".
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const zlib = require('zlib');
+const L = require('./cairnlight_lib.cjs');
+const RS = require(path.join(__dirname, '..', '..', 'web', 'console', 'region_store.js'));
+const REPO = path.resolve(process.argv[2] || '.');
+const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
+const QUICK = process.argv.includes('--quick');
+const ONLY = (process.env.STORES_ONLY || '').split(',').filter(Boolean);
+const LONG = +(process.env.STORES_ROUNDS || (QUICK ? 24 : 120));
+let M, fails = 0, checks = 0;
+const t0 = Date.now();
+const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else if (process.env.VERBOSE) console.log('ok ' + name); return !!ok; };
+const control = (caught, name) => { checks++; if (caught) console.log('ok control ' + name + ': caught'); else { fails++; console.log('FAIL control not caught: ' + name); } };
+const section = (n) => console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+const want = (n) => ONLY.length === 0 || ONLY.includes(n);
+const turn = () => new Promise((r) => setImmediate(r));
+const CART = L.cartSource(REPO);
+const K = {};
+for (const m of CART.matchAll(/^const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/gm)) K[m[1]] = +m[2];
+const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 70) + '" occurs ' + n + ' times'); return src.replace(from, to); };
+const BTN = { A: 4, B: 5, START: 6, SELECT: 7, X: 8, Y: 9 };
+const bit = (b) => 1 << b;
+const rng = (seed) => { let x = seed >>> 0 || 1; return (n) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; }; };
+
+// ---- the cart with the driver's extra ops: everything goes through the game's own functions; only the crosshair is put where the test wants it ----
+const ST_OPS = `
+fn ts_words(t: i64) { for (let mut k: i64 = 4; k < 8; k += 1) { let w: i64 = thing_get(t, k); tracen(w & 0xFFFFFFFF); tracen((w >> 32) & 0xFFFFFFFF); } }
+fn ts_ops(op: i64) {
+    if (op == 600) {                                  // put down the thing a of the satchel on top of the cell (b, c, d) -> 1 when it was put
+        for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0 && g_inv_id[i] == load(51)) { g_sel = i; break; } }
+        g_face = 3; g_hit = at(load(52), load(53), load(54)); g_msg = 0;
+        let ok: bool = g_inv_id[g_sel] == load(51) && (seed_kind(load(51)) != 0 ? sow_selected() : place_block());
+        tracen(ok ? 1 : 0); tracen(g_msg); tracen(vox_get(load(52), load(53) + 1, load(54))); tracen(inv_count(load(51)));
+    }
+    if (op == 601) { g_bag_crate = ll_crate_use(load(51), load(52), load(53)); tracen(g_bag_crate); if (g_bag_crate >= 0) { open_bag(0); } }
+    if (op == 602) { tracen(crate_swap_stack(g_bag_crate, load(51), load(52) != 0) ? 1 : 0); }
+    if (op == 603) { if (g_mode == M_BAG) { close_bag(); } }
+    if (op == 604) { g_msg = 0; let c: i64 = at(load(51), load(52), load(53)); let was: i64 = vox_get(load(51), load(52), load(53)); break_block(c); tracen(was); tracen(vox_get(load(51), load(52), load(53))); tracen(g_msg); }
+    if (op == 605) {                                  // the things of the land that are awake (kind, cell, words), then what the lists hold
+        let n: i64 = thing_near(g_px >> 8, g_pz >> 8, 400, load(51)); tracen(n);
+        for (let mut i: i64 = 0; i < n; i += 1) { let t: i64 = thing_nth(i); tracen(thing_get(t, 0)); tracen(thing_get(t, 1)); tracen(thing_get(t, 2)); tracen(thing_get(t, 3)); ts_words(t); tracen(vox_get(thing_get(t, 1), thing_get(t, 2), thing_get(t, 3))); }
+    }
+    if (op == 606) {
+        for (let mut i: i64 = 0; i < NSLOT; i += 1) { tracen(g_inv_id[i]); tracen(g_inv_n[i]); }
+        for (let mut i: i64 = 0; i < NITEM; i += 1) { tracen(g_it_id[i]); tracen(g_it_id[i] != 0 ? g_it_n[i] : 0); }
+    }
+    if (op == 607) {                                  // the entries of the lists: number, step, cell, then (id, n) of its stacks, or what a light holds
+        let mut n: i64 = 0; for (let mut u: i64 = 0; u < 64; u += 1) { if (st_on(u)) { n += 1; } } tracen(n);
+        for (let mut u: i64 = 0; u < 64; u += 1) {
+            if (!st_on(u)) { continue; }
+            tracen(u); tracen(st_s[u]); tracen(st_x(u)); tracen(st_y(u)); tracen(st_z(u));
+            if (u < 24) { for (let mut q: i64 = u * 16; q < u * 16 + 16; q += 1) { tracen(g_cr_id[q]); tracen(g_cr_n[q]); } }
+            else if (u < 32) { for (let mut q: i64 = (u - 24) * 48; q < (u - 24) * 48 + 48; q += 1) { tracen(g_bd_id[q]); tracen(g_bd_n[q]); } }
+            else { tracen(g_f_k[u - 32]); tracen(g_f_t[u - 32]); tracen(g_f_a[u - 32]); tracen(g_f_b[u - 32]); tracen(g_f_c[u - 32]); }
+        }
+    }
+    if (op == 608) { tracen(vox_ready()); tracen(g_sv_state); tracen(blob_info(bslot(), 2)); tracen(vox_saved()); tracen(g_time); tracen(st_pn); tracen(st_nn); tracen(g_msg); tracen(wd_get(g_wd_cur, WF_VER)); tracen(g_sv_n); tracen(st_next); tracen(st_hn); }
+    if (op == 609) { lk_put_bundle(load(51), load(52), load(53), load(54), load(55)); }
+    if (op == 610) { tracen(keg_blast(load(51), load(52), load(53))); }
+    if (op == 611) { for (let mut y: i64 = load(52); y < load(52) + 12; y += 1) { vox_box(at(load(51), y, load(53)), at(load(51) + load(54) - 1, y, load(53) + load(55) - 1), y == load(52) ? B_BOARDS : 0, 0 - 1); } }      // a floor with air over it
+    if (op == 612) { g_face = 3; g_hit = at(load(51), load(52), load(53)); g_msg = 0; tracen(do_use_target() ? 1 : 0); tracen(g_msg); tracen(vox_get(load(51), load(52), load(53))); }
+    if (op == 613) { stations_scan(); tracen(make_one(load(51)) ? 1 : 0); tracen(g_msg); tracen(g_stn); }
+    if (op == 614) { tracen(burning_near(load(51), load(52), load(53), load(54)) ? 1 : 0); tracen(hearth_near(load(51), load(52), load(53), load(54)) ? 1 : 0); tracen(nearest_bundle()); tracen(nb_x); tracen(nb_z); tracen(lights_to_snuff()); }
+    if (op == 615) { thing_put(load(51), load(52), load(53), load(54), 1, 2, 3, load(55)); }
+    if (op == 616) { let t: i64 = st_at(load(51), load(52), load(53), load(54)); tracen(t); if (t != 0) { ts_words(t); } }
+    if (op == 617) { g_diff = 0; g_warm = WARM_MAX; g_bank = BANK_MAX; g_cr_next = g_time + 1000000; g_cr_next2 = g_time + 1000000; creatures_clear(false); fi_ps = FP_EMPTY; }      // nobody disturbs the count
+    if (op == 618) { die(1); }
+    if (op == 619) { for (let mut i: i64 = 0; i < NSLOT; i += 1) { if (g_inv_n[i] > 0) { tracen(g_inv_id[i]); } } }
+    if (op == 620) { cls(0); vox_icon(load(51), 8, 8, 0); for (let mut y: i64 = 8; y < 16; y += 1) { for (let mut x: i64 = 8; x < 16; x += 1) { tracen(pget(x, y)); } } cursor(0 - 400, 0); tracen(item_name(load(51))); cursor(0 - 400, 0); tracen(item_use(load(51))); cursor(0 - 400, 0); tracen(item_source(load(51))); tracen(side_tex(load(51))); tracen(is_thing(load(51)) ? 1 : 0); tracen(placeable(load(51)) ? 1 : 0); }
+    if (op == 622) { light_fire(load(51), load(52), load(53), load(54)); }
+    if (op == 621) { let was: i64 = g_time; g_time += load(51); tracen(was); }
+}
+`;
+function instrument(src) {
+  let out = src;
+  out = mutate(out, 'fn wd_back() { title_view(); }', 'fn wd_back() { cls(1); }');          // (the turning world of the title is dear on the interpreter, and no business of this test)
+  out = mutate(out, 'fn draw_title() {\n    title_view();', 'fn draw_title() {\n    cls(1);');
+  out = L.instrument(out, 3);
+  return mutate(out, '    cl_inner();\n    cl_check();', '    ts_ops(op);\n    cl_inner();\n    cl_check();') + ST_OPS;
+}
+
+// ---- the host: what a machine keeps. Every write takes its time; a kill loses what was on its way ----
+class Mem {
+  constructor() { this.m = new Map(); this.slow = () => 0; this.gen = 0; }
+  async wait() { const g = this.gen; for (let i = this.slow(); i >= 0; i--) await turn(); return g === this.gen; }
+  async get(k) { await turn(); return { ok: true, v: this.m.has(k) ? this.m.get(k) : undefined }; }
+  async put(k, v) { if (await this.wait()) this.m.set(k, v); return 0; }
+  async keys(p) { await turn(); return [...this.m.keys()].filter((k) => k.startsWith(p)); }
+  async del(k) { if (await this.wait()) this.m.delete(k); return true; }
+}
+class Host {
+  constructor() { this.be = new Mem(); this.bs = new L.BlobStore(); this.drv = null; this.slotDelay = null; }
+}
+async function boot(host, src, raw) {
+  if (host.drv) host.drv.unbind();
+  const s = new L.Sess(M);
+  s.host = host; if (host.slotDelay) s.slotDelay = host.slotDelay;
+  s.start(raw ? src : instrument(src || CART), 42, host.bs);
+  host.drv = new RS.RegionDriver(M, new RS.RegionStore(host.be, 'h:')); host.drv.bind();
+  return s;
+}
+const KILLED = { killed: true };
+let KILL_IN = null;
+const tk = async (s, mask) => {
+  if (KILL_IN !== null && --KILL_IN < 0) { KILL_IN = null; throw KILLED; }
+  const st = s.tick(mask || 0); if (s.host.drv) s.host.drv.poll(); await turn(); return st;
+};
+const run = async (s, n, mask) => { let st; for (let i = 0; i < n; i++) st = await tk(s, mask); return st; };
+async function cmd(s, op, ...a) { s.cmd(op, ...a); return (await tk(s, 0)).extra || []; }
+async function untilMode(s, mode, max) { let st = await tk(s, 0), n = 0; while (st.mode !== mode && n < (max || 4000)) { st = await tk(s, 0); n++; } if (st.mode !== mode) throw new Error('mode ' + mode + ' never came (' + st.mode + ')'); return st; }
+const press = async (s, b, hold) => { await tk(s, bit(b)); return run(s, hold || 3, 0); };
+async function toPlay(s) { await untilMode(s, 1); await run(s, 5, 0); await press(s, BTN.A, 4); await untilMode(s, 2, 6000); await run(s, 10, 0); await cmd(s, 617); }
+async function kill(s, host) { s.kill(true); host.be.gen++; host.drv.unbind(); host.drv = null; await turn(); await turn(); }      // the process is gone: what was on its way is torn or never happened
+async function go(s, x, y, z) {          // stands at (x, y, z) (a floor is there) when the land round it is made and its things are awake
+  for (let i = 0; i < 900; i++) { s.cmd(120, x, y, z, 0, 0); await tk(s, 0); if (i > 4 && M._ec_vox_info(9) >= 64) break; }
+  await cmd(s, 617); await run(s, 20, 0);
+}
+async function save(s) {          // a save, and everything it waits for
+  await cmd(s, 17);
+  for (let i = 0; i < 400; i++) { const e = await cmd(s, 608); if (e[1] === 2 && (e[3] & 1) === 0) return true; if (e[1] === 2 && i > 90) return true; }
+  return false;
+}
+const settle = async (s) => { for (let i = 0; i < 3; i++) { await save(s); await run(s, 140, 0); } };          // every entry has gone its way into the land
+
+// ---- the books: every item, wherever it lies ----
+const wordsOf = (e, b) => { const w = []; for (let k = 0; k < 4; k++) { w.push(e[b + 2 * k] >>> 0, e[b + 2 * k + 1] >>> 0); } return w; };
+const stacksOf = (w, from, n) => { const r = []; for (let k = 0; k < n; k++) { const h = w[from * 2 + (k >> 1)] >>> ((k & 1) * 16) & 65535; const c = (h >> 8) & 127; if (c) r.push([h & 255, c]); } return r; };
+async function listsOf(s) {
+  const e = await cmd(s, 607); let p = 1; const out = [];
+  for (let i = 0; i < e[0]; i++) {
+    const r = { u: e[p], step: e[p + 1], x: e[p + 2], y: e[p + 3], z: e[p + 4], st: [] }; p += 5;
+    if (r.u < 32) { const n = r.u < 24 ? 16 : 48; for (let q = 0; q < n; q++) if (e[p + 2 * q + 1] > 0) r.st.push([e[p + 2 * q], e[p + 2 * q + 1]]); p += 2 * n; r.kind = r.u < 24 ? 30 : 33; }
+    else { r.k = e[p]; r.t = e[p + 1]; r.kind = 31; if (e[p + 2]) r.st.push([e[p + 2], e[p + 3]]); r.ready = e[p + 4]; p += 5; }
+    out.push(r);
+  }
+  return out;
+}
+async function landOf(s, kind) {
+  const e = await cmd(s, 605, kind || 0), out = [];
+  for (let i = 0; i < e[0]; i++) { const b = 1 + i * 13; const w = wordsOf(e, b + 4); out.push({ kind: e[b], x: e[b + 1], y: e[b + 2], z: e[b + 3], w, v: e[b + 12], d: w[6] }); }
+  return out;
+}
+// what the land and the lists hold within reach: a list entry is right where both speak of a cell
+async function holdings(s, into) {
+  const key = (r) => r.kind + ':' + r.x + ':' + r.y + ':' + r.z;
+  const lists = await listsOf(s), over = new Set();
+  for (const r of lists) { if (r.u === 15) continue; over.add(key(r)); into.set('L' + key(r), r.st); if (r.kind === 30) into.crates.add(key(r)); }
+  for (const t of await landOf(s)) {
+    if (t.kind !== 30 && t.kind !== 31 && t.kind !== 33) continue;
+    if (t.kind === 30) into.crates.add(key(t));
+    if (over.has(key(t))) continue;
+    const st = t.kind === 30 ? stacksOf(t.w, 0, 16) : (t.kind === 33 ? stacksOf(t.w, 0, 12) : ((t.w[4] & 255) ? [[t.w[4] & 255, (t.w[4] >>> 8) & 255]] : []));
+    into.set(key(t) + ':' + (t.kind === 33 ? t.w[6] : 0), st);
+  }
+  return into;
+}
+async function bodyOf(s) { const e = await cmd(s, 606), r = []; for (let i = 0; i < 32; i++) if (e[2 * i + 1] > 0) r.push([e[2 * i], e[2 * i + 1]]); return r; }
+const sum = (lists) => { const t = {}; for (const st of lists) for (const [id, n] of st) t[id] = (t[id] || 0) + n; return t; };
+const same = (a, b, ids) => ids.every((i) => (a[i] || 0) === (b[i] || 0));
+const show = (t, ids) => ids.map((i) => i + ':' + (t[i] || 0)).join(' ');
+function books() { const m = new Map(); m.crates = new Set(); return m; }
+async function countHere(s) { const b = await holdings(s, books()); return sum([...b.values(), await bodyOf(s)]); }
+
+const FLOOR = 50;          // (high over the land: nothing of the land is in the way)
+async function floor(s, x, z, w, d) { await cmd(s, 611, x, FLOOR, z, w, d); }
+const give = (s, slot, id, n) => cmd(s, 4, slot, id, n);
+const put = async (s, id, x, z) => { const e = await cmd(s, 600, id, x, FLOOR, z); return { ok: e[0] === 1, msg: e[1], v: e[2], left: e[3] }; };
+const at616 = async (s, kind, x, z) => { const e = await cmd(s, 616, kind, x, FLOOR + 1, z); return e[0] ? { id: e[0], w: wordsOf(e, 1) } : null; };
+async function fresh(src, o) { const host = new Host(); const s = await boot(host, src); await toPlay(s); const e = await cmd(s, 121, 0, 0); const bx = e[3], bz = e[5]; const g = { host, s, bx, bz }; if (!o || !o.bare) { await floor(s, bx - 12, bz - 12, 24, 24); await go(s, bx, FLOOR + 1, bz); for (let i = 0; i < 24; i++) await give(s, i, 0, 0); } return g; }
+
+// ================================================================ numbers
+async function numbersSection() {
+  section('numbers');
+  check(K.I_FIRST === 128 && K.I_LAST === 146 && K.I_RESIN === 129 && K.I_BUCKET === 140 && K.I_KALE === 146, 'the nineteen things of the satchel are 128 to 146');
+  const g = await fresh(CART, { bare: true }); const bad = [];
+  const old = [];
+  for (let id = 1; id < 148; id++) {
+    const e = await cmd(g.s, 620, id); const pic = e.slice(0, 64), thing = e[68] === 1;
+    if (thing !== (id >= 128 && id <= 146)) bad.push('is_thing ' + id);
+    if (thing && (pic.every((c) => c === pic[0]) || e[64] + 400 < 8 || e[69] === 1)) bad.push('picture, name or placeable ' + id);
+    if (thing && e[67] !== 2 + id - 80) bad.push('texture ' + id);
+    if (id >= 48 && id <= 66 && pic.some((c) => c !== 0)) bad.push('48 to 66 still have a picture: ' + id);
+    old.push(e);
+  }
+  check(bad.length === 0, 'names, uses, pictures and is_thing for 1 to 147 (' + bad.slice(0, 5).join('; ') + ')');
+  // the block holds the old numbers, and they come back as the new ones
+  await give(g.s, 3, K.I_BRONZE, 7); await save(g.s);
+  const b = g.host.bs.best(3).bytes, w32 = (i) => b[i * 4] | (b[i * 4 + 1] << 8) | (b[i * 4 + 2] << 16) | (b[i * 4 + 3] << 24);
+  check(w32(22 + 6) === 54 && w32(23 + 6) === 7 && w32(1) === 4 && w32(1900 + 14) === 100 + K.LL_NEWEST, 'a save holds BRONZE as 54, as every save before it; header version 4, the number of the world ' + (100 + K.LL_NEWEST));
+  await kill(g.s, g.host); const s2 = await boot(g.host); await toPlay(s2);
+  const inv = await bodyOf(s2); check(inv.some(([i, n]) => i === K.I_BRONZE && n === 7), 'read again it is ' + K.I_BRONZE + ' (' + JSON.stringify(inv) + ')');
+  g.host.drv.unbind();
+}
+
+// ================================================================ basics
+async function basicsSection() {
+  section('basics');
+  const g = await fresh(); const { s, bx, bz } = g;
+  // a crate
+  await give(s, 0, K.B_CRATE, 50); await give(s, 1, K.I_RESIN, 30); await give(s, 2, K.I_TIN, 50); await give(s, 3, K.I_TIN, 20);
+  let r = await put(s, K.B_CRATE, bx + 3, bz + 3); check(r.ok && r.v === K.B_CRATE && r.left === 49, 'a crate is set');
+  let t = await at616(s, 30, bx + 3, bz + 3); check(t && t.w.every((x) => x === 0), 'it is a thing of the land (kind 30), empty');
+  let e = await cmd(s, 601, bx + 3, FLOOR + 1, bz + 3); check(e[0] >= 0, 'USE opens it');
+  await cmd(s, 602, 1, 1); await cmd(s, 602, 2, 1); await cmd(s, 602, 3, 1); await cmd(s, 603);
+  t = await at616(s, 30, bx + 3, bz + 3); check(t && stacksOf(t.w, 0, 16).length === 0 && (t.w[0] & 32768) !== 0, 'filled, it is in hand: the land does not say so yet, and is marked');
+  check((await listsOf(s)).some((x) => x.u < 24 && x.st.length === 3 && x.step === 0), 'the list holds what was put in');
+  await settle(s);
+  t = await at616(s, 30, bx + 3, bz + 3); check(t && JSON.stringify(stacksOf(t.w, 0, 16)) === JSON.stringify([[K.I_RESIN, 30], [K.I_TIN, 50], [K.I_TIN, 20]]) && (t.w[0] & 32768) === 0, 'after the saves it lies in the land, and nothing is in hand any more');
+  check((await listsOf(s)).filter((x) => x.u < 32).length === 0, 'the lists are empty');
+  e = await cmd(s, 604, bx + 3, FLOOR + 1, bz + 3); check(e[1] === K.B_CRATE && e[2] === K.M_CRATE_FULL, 'a crate with things in it cannot be broken');
+  await cmd(s, 601, bx + 3, FLOOR + 1, bz + 3); for (let k = 0; k < 3; k++) await cmd(s, 602, k, 0); await cmd(s, 603);
+  e = await cmd(s, 604, bx + 3, FLOOR + 1, bz + 3); check(e[1] === 0, 'emptied it can');
+  await run(s, 60, 0);
+  check((await cmd(s, 14, 0, 0, 0, K.I_TIN))[1] === 70, 'and everything is back in the satchel');
+  await settle(s); check(!(await at616(s, 30, bx + 3, bz + 3)), 'the thing of the land is gone with it');
+  // more than the lists held: 40 crates, 60 lamps
+  for (let i = 0; i < 40; i++) { if (i % 20 === 0) { await give(s, 0, K.B_CRATE, 50); await give(s, 4, K.B_LAMP, 50); await give(s, 5, K.B_LAMP, 50); } const q = await put(s, K.B_CRATE, bx - 11 + (i % 20), bz - 11 + Math.floor(i / 20)); if (!q.ok) check(false, 'crate ' + i + ' ' + JSON.stringify(q)); }
+  for (let i = 0; i < 60; i++) { const q = await put(s, K.B_LAMP, bx - 11 + 2 * (i % 11), bz - 8 + 2 * Math.floor(i / 11)); if (!q.ok) check(false, 'lamp ' + i + ' ' + JSON.stringify(q)); }
+  const land = await landOf(s); check(land.filter((x) => x.kind === 30).length === 40 && land.filter((x) => x.kind === 31).length === 60, '40 crates and 60 lamps stand (the lists held 15 and 32)');
+  // a hearth and a kiln
+  await give(s, 6, K.I_KINDLING, 20); await give(s, 7, K.B_BOARDS, 50); await give(s, 8, K.B_HEARTH, 3); await give(s, 9, K.B_KILN, 2); await give(s, 10, K.I_CLAY, 40); await cmd(s, 6, 7);
+  await put(s, K.B_HEARTH, bx + 4, bz + 4); e = await cmd(s, 612, bx + 4, FLOOR + 1, bz + 4); check(e[2] === K.B_HEARTH_LIT, 'a hearth is lit');
+  await run(s, 70, 0); let h = await at616(s, 31, bx + 4, bz + 4); const now = (await cmd(s, 608))[4];
+  check(h && (h.w[0] & 7) === 1 && h.w[2] > now && h.w[2] <= now + 2400, 'it is a thing of the land with the hour it goes out');
+  e = await cmd(s, 614, bx + 2, FLOOR + 1, bz + 2, 6); check(e[0] === 1 && e[1] === 1, 'it warms');
+  await cmd(s, 6, 7); await cmd(s, 622, bx + 4, FLOOR + 1, bz + 4, K.B_HEARTH); await run(s, 70, 0); let h2 = await at616(s, 31, bx + 4, bz + 4); check(h2.w[2] === h.w[2] + 2400, 'fed, it burns 40 seconds longer (' + h.w[2] + ', ' + h2.w[2] + ')');
+  await put(s, K.B_KILN, bx + 1, bz + 2); await cmd(s, 6, 7); e = await cmd(s, 612, bx + 1, FLOOR + 1, bz + 2); check(e[2] === K.B_KILN_LIT, 'a kiln is lit');
+  const rec = (out) => { const m = /const REC: i64\[351\] = \[([^\]]*)\]/.exec(CART)[1].split(',').map((x) => x.trim()); for (let q = 0; q < 39; q++) if (m[q * 9] === out) return q; return -1; };
+  await go(s, bx, FLOOR + 1, bz);
+  const clay0 = (await cmd(s, 14, 0, 0, 0, K.I_CLAY))[1];
+  e = await cmd(s, 613, rec('B_BRICKS')); check(e[0] === 1 && (await cmd(s, 14, 0, 0, 0, K.I_CLAY))[1] === clay0 - 2, 'work is given to the kiln (' + JSON.stringify(e) + ')');
+  e = await cmd(s, 613, rec('B_BRICKS')); check(e[0] === 0 && (await cmd(s, 14, 0, 0, 0, K.I_CLAY))[1] === clay0 - 2, 'a second time it is busy, and takes nothing (' + JSON.stringify(e) + ')');
+  await settle(s); let kl = await at616(s, 31, bx + 1, bz + 2); check(kl && (kl.w[4] & 255) === K.B_BRICKS && ((kl.w[4] >>> 8) & 255) === 2, 'the work lies in the land (' + JSON.stringify(kl && kl.w) + ')');
+  await run(s, 1700, 0); check((await cmd(s, 14, 0, 0, 0, K.B_BRICKS))[1] === 2, 'it is handed over when it is done');
+  await settle(s); await run(s, 900, 0); await settle(s); kl = await at616(s, 31, bx + 1, bz + 2); e = await cmd(s, 14, bx + 1, FLOOR + 1, bz + 2, 0); check(!kl && e[0] === K.B_KILN, 'the cold kiln with nothing in it is no thing of the land any more (' + JSON.stringify([kl && kl.w, e[0]]) + ')');
+  await run(s, 1500, 0); h = await at616(s, 31, bx + 4, bz + 4); e = await cmd(s, 14, bx + 4, FLOOR + 1, bz + 4, 0); check(!h && e[0] === K.B_HEARTH, 'the hearth has burnt down (' + e[0] + ')');
+  // crops: a rushlight near, a seed, a minute
+  await cmd(s, 16, bx - 2, FLOOR, bz + 3, K.B_LOAM); await give(s, 11, K.I_SEED_A, 3);
+  r = await put(s, K.I_SEED_A, bx - 2, bz + 3); check(r.ok && r.v === K.B_SPROUT && r.left === 2, 'a seed is sown in the Long Land, in the light of a lamp (' + JSON.stringify(r) + ')');
+  await run(s, 3590, 0); e = await cmd(s, 14, bx - 2, FLOOR + 1, bz + 3, 0); const early = e[0]; await run(s, 30, 0); e = await cmd(s, 14, bx - 2, FLOOR + 1, bz + 3, 0);
+  check(early === K.B_SPROUT && e[0] === K.B_ASHROOT && !(await at616(s, 32, bx - 2, bz + 3)), 'after 3,600 ticks it is ripe, and no thing any more (' + early + ', ' + e[0] + ')');
+  const had = (await cmd(s, 14, 0, 0, 0, K.I_SEED_A))[1]; await cmd(s, 604, bx - 2, FLOOR + 1, bz + 3); await run(s, 60, 0);
+  check((await cmd(s, 14, 0, 0, 0, K.I_SEED_A))[1] === had + 1, 'picked, it gives a seed back');
+  // a bundle
+  const before = await countHere(s); await cmd(s, 618); await run(s, 4, 0);
+  let lb = (await listsOf(s)).filter((x) => x.kind === 33); check(lb.length === 1, 'who falls leaves a bundle (in hand: it is in the block first)');
+  await untilMode(s, 2, 3000); await cmd(s, 617); await run(s, 10, 0);
+  let nb = await cmd(s, 614, 0, 0, 0, 1); check(nb[2] >= 0 && Math.abs(nb[3] - bx) < 8 && Math.abs(nb[4] - bz) < 8, 'the mark leads there');
+  await settle(s); const c2 = lb[0]; await go(s, c2.x + 6, FLOOR + 1, c2.z); await settle(s);
+  check((await listsOf(s)).filter((x) => x.kind === 33).length === 0 && (await landOf(s, 33)).length > 0, 'it lies in the land (kind 33, ' + (await landOf(s, 33)).length + ' parts)');
+  nb = await cmd(s, 614, 0, 0, 0, 1); check(nb[2] >= 8 && nb[3] === c2.x && nb[4] === c2.z, 'the mark still leads there');
+  await cmd(s, 120, c2.x, FLOOR + 1, c2.z, 0, 0); await run(s, 30, 0);
+  const after = await countHere(s); const ids = [...new Set([...Object.keys(before), ...Object.keys(after)])].map(Number);
+  check(same(before, after, ids) && (await cmd(s, 606)).length > 0, 'touched, everything is back (' + show(before, ids) + ' | ' + show(after, ids) + ')');
+  await settle(s); check((await landOf(s, 33)).length === 0 && (await cmd(s, 614, 0, 0, 0, 1))[2] < 0, 'and nothing of it is left in the land, nor a mark');
+  g.host.drv.unbind();
+}
+
+// ================================================================ a full piece of land
+async function fullSection() {
+  section('full');
+  const g = await fresh(); const { s, bx, bz } = g; const px = bx >> 4 << 4, pz = bz >> 4 << 4;
+  await floor(s, px, pz, 16, 16); await go(s, px + 8, FLOOR + 1, pz + 8);
+  const mine = (await landOf(s)).filter((t) => t.x >> 4 === px >> 4 && t.z >> 4 === pz >> 4).length;
+  for (let i = mine; i < 64; i++) await cmd(s, 615, 200, px + (i % 16), 5, pz + (i >> 4), 0);
+  await give(s, 0, K.B_CRATE, 3); await give(s, 1, K.B_LAMP, 3); await give(s, 2, K.B_RUSH, 3); await give(s, 3, K.I_SEED_A, 3); await give(s, 4, K.B_HEARTH, 1); await give(s, 5, K.I_KINDLING, 2); await give(s, 6, K.B_BOARDS, 5);
+  await cmd(s, 16, px + 3, FLOOR, pz + 3, K.B_LOAM); await cmd(s, 16, px + 3, FLOOR + 1, pz + 5, K.B_LAMP);
+  const before = await countHere(s);
+  for (const [id, n] of [[K.B_CRATE, 'crate'], [K.B_LAMP, 'lamp'], [K.B_RUSH, 'rushlight']]) { const r = await put(s, id, px + 2, pz + 2); check(!r.ok && r.msg === K.M_LAND_FULL && r.v === 0 && r.left === 3, 'a piece with 64 things refuses a ' + n + ' with a sentence, sets no block and takes nothing (' + JSON.stringify(r) + ')'); }
+  await cmd(s, 300); const r = await put(s, K.I_SEED_A, px + 3, pz + 3); check(r.v === 0 && r.left === 3, 'nor a seed (' + JSON.stringify(r) + ')');
+  let e = await put(s, K.B_HEARTH, px + 5, pz + 5); e = await cmd(s, 612, px + 5, FLOOR + 1, pz + 5); check(e[1] === K.M_LAND_FULL && e[2] === K.B_HEARTH && (await cmd(s, 14, 0, 0, 0, K.I_KINDLING))[1] === 2, 'nor is a hearth lit: no kindling is used (' + JSON.stringify(e) + ')');
+  // what has to go somewhere goes next door: a bundle of a full piece stays in the list, works from there, and what fits nowhere else is laid in the next piece
+  await cmd(s, 618); await run(s, 4, 0); await untilMode(s, 2, 3000); await go(s, px + 8, FLOOR + 1, pz + 8); await run(s, 20, 0);
+  await settle(s); const after = await countHere(s); const ids = [...new Set([...Object.keys(before), ...Object.keys(after)])].map(Number).filter((i) => i !== K.B_HEARTH);
+  check(same(before, after, ids), 'a bundle in a full piece: nothing is lost (' + show(before, ids) + ' | ' + show(after, ids) + ')');
+  // one step into the next piece it goes
+  await floor(s, px + 16, pz, 16, 16); await give(s, 0, K.B_CRATE, 3); const q = await put(s, K.B_CRATE, px + 17, pz + 2); check(q.ok, 'a step farther, in the next piece, the crate stands');
+  const bad = await (async () => { const g2 = await fresh(mutate(CART, 'id == B_CRATE && !st_crate_new(x, y, z)', 'id == B_CRATE && !st_crate_new(x, y, z) && false')); const x = g2.bx >> 4 << 4, z = g2.bz >> 4 << 4; await floor(g2.s, x, z, 16, 16); await go(g2.s, x + 8, FLOOR + 1, z + 8); for (let i = 0; i < 64; i++) await cmd(g2.s, 615, 200, x + (i % 16), 5, z + (i >> 4), 0); await give(g2.s, 0, K.B_CRATE, 3); const w = await put(g2.s, K.B_CRATE, x + 2, z + 2); g2.host.drv.unbind(); return w; })();
+  control(bad.ok, 'a crate that is set although the land holds no more');
+  g.host.drv.unbind();
+}
+
+async function main() {
+  M = await L.openModule(MODULE);
+  if (want('numbers')) await numbersSection();
+  if (want('basics')) await basicsSection();
+  if (want('full')) await fullSection();
+  if (fails) { console.log('cairnlight_stores_test: FAIL (' + fails + ' of ' + checks + ' checks)'); process.exitCode = 1; }
+  else console.log('cairnlight_stores_test: PASS (' + checks + ' checks) in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
+}
+main().catch((e) => { console.log('FAIL exception ' + (e && e.stack || JSON.stringify(e))); console.log('cairnlight_stores_test: FAIL'); process.exitCode = 1; });
