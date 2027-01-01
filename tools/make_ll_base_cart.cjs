@@ -4,7 +4,7 @@
 // (--base empty: the same floor with nothing on it), for a bench on the handheld (EMBER_POCKET_PERF=1) or a look at the units of a tick. Everything is set by the game's own functions, so a
 // game from before the stores lay in the land fills its lists (15 crates, 32 lights) and only sets the blocks of the rest.
 //   --base belts 32 lines of six and seven belts, each from a full crate through a spout to an empty one; --base still: the same with nothing in the crates, so the slats run and nothing rides
-//   --base cords 12 nets of 40 cells with a pull, a plate, six lamps, a door and a lift each, all at rest; --base pulled: every two seconds all of them are pulled or let go
+//   --base cords 12 nets of 40 cells with a pull, a plate, six lamps, a door and a lift each, all at rest; --base pulled: every two seconds all of them are pulled or let go, one a tick
 //   --do walk   the player walks a round through the base and looks about (what a tick costs)
 //   --do save   the same, with a stack moved into a crate and a save every 4 seconds (what a save costs)
 //   --do away   every 9 seconds the player is set 300 blocks away or back (what it costs when a base falls asleep and wakes)
@@ -44,7 +44,7 @@ fn bs_net(k: i64) {
     let z: i64 = 2 + k * 3; bs_part(B_PULL, 2, 0 - 1, z); for (let mut i: i64 = 0; i < 30; i += 1) { bs_part(B_CORD, 3 + i, 0 - 1, z); } for (let mut i: i64 = 0; i < 8; i += 1) { bs_part(B_CORD, 33, i - 1, z); }
     for (let mut i: i64 = 0; i < 6; i += 1) { bs_part(B_LAMP, 4 + i * 5, 0 - 1, z + 1); } bs_part(B_PLATE, 7, 0 - 1, z + 1); bs_part(B_DOOR, 12, 0, z); vox_set(bs_x + 34, bs_y - 1, bs_z + z, 0); bs_part(B_LIFT, 34, 0 - 1, z);
 }
-fn bs_pull() { for (let mut k: i64 = 0; k < 12; k += 1) { cd_use(vox_get(bs_x + 2, bs_y - 1, bs_z + 2 + k * 3), bs_x + 2, bs_y - 1, bs_z + 2 + k * 3); } }
+fn bs_pull(k: i64) { cd_use(vox_get(bs_x + 2, bs_y - 1, bs_z + 2 + k * 3), bs_x + 2, bs_y - 1, bs_z + 2 + k * 3); }
 ` : ''}fn bs_build(t: i64) {          // in steps, a few a tick
     if (t == 0) { bs_x = march_x(0, 0) + 24; bs_z = march_z(0, 0) + 24; bs_y = ll_ground(bs_x, bs_z); vox_box(at(bs_x, bs_y, bs_z), at(bs_x + 39, bs_y + 12, bs_z + 39), 0, 0 - 1); return; }
     if (t == 1) { vox_box(at(bs_x, bs_y - 3, bs_z), at(bs_x + 39, bs_y - 1, bs_z + 39), B_LOAM, 0 - 1); return; }
@@ -64,7 +64,7 @@ fn tick() {
         ${kind === 2 ? 'if (t % 540 == 539) { bs_far = 300 - bs_far; }' : ''}
         if (bs_n >= 60) { g_px = (bs_x + 19 + bs_far) * 256 + (isin(a) * 9) / 64; g_pz = (bs_z + 20) * 256 + (icos(a) * 9) / 64; g_py = (bs_far != 0 ? 58 : bs_y + 1) * 256; g_vy = 0; g_yaw16 = ((a + 1024) & 4095) * 16; g_pitch16 = 0 - 2600; player_place(); }
         ${kind === 1 ? 'if (t % 240 == 120) { g_inv_id[0] = B_BOARDS; g_inv_n[0] = 5; let c: i64 = crate_find(bs_x + 1 + t / 240 % 12, bs_y, bs_z + 2); if (c >= 0) { crate_swap_stack(c, t / 240 % 2 == 0 ? 0 : 0, true); } save_world(); }' : ''}
-        ${opt['--base'] === 'pulled' ? 'if (t % 120 == 60) { bs_pull(); }' : ''}
+        ${opt['--base'] === 'pulled' ? 'if (t % 120 < 12) { bs_pull(t % 120); }' : ''}
         bs_n += 1;
     }
     bs_inner();
