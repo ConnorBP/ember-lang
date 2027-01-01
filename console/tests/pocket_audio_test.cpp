@@ -557,6 +557,7 @@ static void voice_block_tests() {
                         if (nx() % 5 == 0) e0 |= AudioScheduler::kSlide;
                         if (nx() % 5 == 0) e0 |= AudioScheduler::kHold;
                         if (variant >= 2 && nx() % 4 == 0 && wave < 4) e0 |= AudioScheduler::kPad;
+                        if (variant >= 6 && nx() % 4 == 0) e0 |= AudioScheduler::kSoft;
                         if (hooked && nx() % 3 == 0 && wave < 4) e0 |= int(1 + nx() % 3) << AudioScheduler::kLaneShift;
                         rec[k * 5 + 0] = e0; rec[k * 5 + 1] = f0; rec[k * 5 + 2] = f1;
                         rec[k * 5 + 3] = 1 + int(nx() % 400); rec[k * 5 + 4] = 1 + int(nx() % 15);
@@ -609,8 +610,79 @@ static void user_gain_test() {
     CHECK(none == 0.0f, "user gain: volume 0 is silent (%g)", double(none));
 }
 
+// Soft tones, voice(wave + 8, vol): no edge anywhere, a pool of their own that never cuts a note and is never stolen from, gone with a mute and a new game.
+static float max_jump(const std::vector<float>& x) { float j = 0.0f; for (size_t i = 1; i < x.size(); ++i) j = std::max(j, std::fabs(x[i] - x[i - 1])); return j; }
+static std::vector<float> soft_play(AudioScheduler& a, const std::vector<int32_t>& rec, int samples, int64_t frame = 1) {
+    a.queue(rec.data(), int(rec.size() / 5), 99, frame);
+    std::vector<float> out;
+    for (int k = 0; k * 512 < samples; ++k) { std::vector<float> x(512, 0.0f); a.note_callback(512, int64_t(k) * 10000000); a.render(x.data(), 512); out.insert(out.end(), x.begin(), x.end()); }
+    return out;
+}
+static void soft_tone_tests() {
+    const int S = AudioScheduler::kSoft, sr = 48000;
+    for (int wave = 0; wave < 5; ++wave) {
+        // the first 8 ms and the last 8 ms of a second-long tone against its middle: a soft one is nearly nothing there, a hard one is at its full level in the first
+        float part[2][3];
+        for (int soft = 0; soft < 2; ++soft) {
+            AudioScheduler a(sr); a.set_master_stage(false);
+            const std::vector<float> x = soft_play(a, {wave | (soft ? S : 0), 300, 300, 1000, 15}, sr + 8192);
+            size_t i0 = 0; while (i0 < x.size() && x[i0] == 0.0f) ++i0;
+            auto pk = [&](size_t f, size_t n) { float p = 0.0f; for (size_t i = f; i < f + n && i < x.size(); ++i) p = std::max(p, std::fabs(x[i])); return p; };
+            part[soft][0] = pk(i0, 384); part[soft][1] = pk(i0 + size_t(sr * 4 / 10) - 384, 768); part[soft][2] = pk(i0 + size_t(sr) - 384, 768);
+        }
+        CHECK(part[1][1] > 0.03f && part[1][0] < part[1][1] * 0.06f && part[1][2] < part[1][1] * 0.06f, "soft tone, wave %d: it begins and ends at nothing (%g, middle %g, %g)", wave, double(part[1][0]), double(part[1][1]), double(part[1][2]));
+        CHECK(part[0][0] > part[0][1] * 0.3f, "soft tone, control: the same record without the flag begins at full level (%g of %g)", double(part[0][0]), double(part[0][1]));
+    }
+    {   // ten seconds are ten seconds; without the flag a note ends at two
+        AudioScheduler a(sr), b(sr); a.set_master_stage(false); b.set_master_stage(false);
+        const std::vector<float> x = soft_play(a, {2 | S, 200, 200, 99999, 15}, sr * 11), y = soft_play(b, {2, 200, 200, 99999, 15}, sr * 11);
+        auto last = [](const std::vector<float>& v) { size_t i = v.size(); while (i > 0 && std::fabs(v[i - 1]) < 1e-5f) --i; return double(i) / 48000.0; };
+        CHECK(last(x) > 9.9 && last(x) < 10.2 && last(y) < 2.1, "soft tone: ten seconds at most (%g), a note two (%g)", last(x), last(y));
+    }
+    {   // the pools: nine soft tones and eight notes at once: four soft ones sound, and all eight notes
+        AudioScheduler a(sr); a.set_master_stage(false);
+        std::vector<int32_t> rec;
+        for (int k = 0; k < 9; ++k) rec.insert(rec.end(), {2 | S, 100 + k, 100 + k, 3000, 5});
+        for (int k = 0; k < 8; ++k) rec.insert(rec.end(), {0, 500 + k, 500 + k, 1500, 5});
+        soft_play(a, rec, 8192);
+        int notes = 0, soft = 0; bool order = true;
+        for (int v = 0; v < AudioScheduler::kMaxVoices; ++v) notes += a.voice_for_test(v).active && a.voice_for_test(v).f0 >= 500 ? 1 : 0;
+        for (int v = 0; v < AudioScheduler::kMaxSoftVoices; ++v) { soft += a.soft_voice_for_test(v).active ? 1 : 0; order = order && a.soft_voice_for_test(v).f0 == 100 + v; }
+        CHECK(notes == 8 && soft == 4 && order, "soft tone: its own pool of four, the first four sound and no note is cut (%d notes, %d soft)", notes, soft);
+        // a ninth note takes a note's place, never a soft tone's
+        soft_play(a, {0, 900, 900, 500, 5}, 2048, 2);
+        soft = 0; for (int v = 0; v < AudioScheduler::kMaxSoftVoices; ++v) soft += a.soft_voice_for_test(v).active ? 1 : 0;
+        CHECK(soft == 4, "soft tone: a ninth note steals none of them (%d)", soft);
+        a.muted.store(true); { std::vector<float> x(512, 1.0f); a.render(x.data(), 512); float pk = 0; for (float v : x) pk = std::max(pk, std::fabs(v)); CHECK(pk == 0.0f, "soft tone: muted is silent (%g)", double(pk)); }
+        a.muted.store(false); { std::vector<float> x(48000, 1.0f); a.render(x.data(), 48000); float pk = 0; for (float v : x) pk = std::max(pk, std::fabs(v)); CHECK(pk == 0.0f, "soft tone: and gone after the unmute (%g)", double(pk)); }
+        soft_play(a, {4 | S, 300, 300, 3000, 15}, 8192, 3); a.clear_voices();
+        { std::vector<float> x(4096, 1.0f); a.render(x.data(), 4096); float pk = 0; for (float v : x) pk = std::max(pk, std::fabs(v)); CHECK(pk == 0.0f, "soft tone: a new game begins without it (%g)", double(pk)); }
+    }
+    {   // beside music through the glue and the reverb it goes round both: the same samples with and without the music's effects
+        auto with = [&](bool fx) {
+            AudioScheduler a(sr); a.set_master_stage(false); StubHook h;
+            const int32_t mixrow[16] = {3, 5, 8, 6, 6, 6, 6, 6, 4, 4, 0, 3, 100, 0, 0, 0};
+            if (fx) { a.set_lane_hook(&h); a.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); }
+            const int32_t rec[5] = {2 | S, 200, 260, 900, 9};
+            a.queue(rec, 1, 99, 1, 0, nullptr, fx ? mixrow : nullptr);
+            std::vector<float> x(48000, 0.0f); a.render(x.data(), 48000); return x;
+        };
+        const std::vector<float> x = with(false), y = with(true); long d = 0; float pk = 0; for (size_t i = 0; i < x.size(); ++i) { if (std::fabs(x[i] - y[i]) > 1e-7f) ++d; pk = std::max(pk, std::fabs(x[i])); }
+        CHECK(d == 0 && pk > 0.02f, "soft tone: the music's effects do not touch it (%ld samples differ, peak %g)", d, double(pk));
+    }
+    {   // two gusts of noise one after the other are not the same noise
+        AudioScheduler a(sr); a.set_master_stage(false);
+        const std::vector<float> x = soft_play(a, {4 | S, 300, 300, 200, 15}, sr / 2, 1), y = soft_play(a, {4 | S, 300, 300, 200, 15}, sr / 2, 40);
+        size_t i = 0, j = 0; while (i < x.size() && x[i] == 0.0f) ++i; while (j < y.size() && y[j] == 0.0f) ++j;
+        double e = 0, s = 0; for (size_t k = 0; k < 8000 && i + k < x.size() && j + k < y.size(); ++k) { e += double(x[i + k] - y[j + k]) * double(x[i + k] - y[j + k]); s += double(x[i + k]) * double(x[i + k]); }
+        CHECK(s > 0 && e > s * 0.5, "soft tone: the second gust is another noise (%g of %g)", e, s);
+    }
+    CHECK(max_jump({0.0f, 0.5f}) == 0.5f, "soft tone: the measure of a jump works");
+}
+
 int main() {
     user_gain_test();
+    soft_tone_tests();
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
         AudioScheduler a(L[0]);

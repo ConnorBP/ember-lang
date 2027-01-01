@@ -1071,7 +1071,9 @@ int64_t n_stick(int64_t n, int64_t axis) {
 
 // ---- audio ----
 void n_voice(int64_t wave, int64_t vol) {
-    g_dev.vwave = int(clampi(wave, 0, 4));
+    // wave + 8: the same wave, soft (kAudioSoft). What no wave is stays what it was: below 0 the square, 5 to 7 and above 15 the noise
+    const int w = int(clampi(wave, 0, 16));
+    g_dev.vwave = (w & 8) ? (std::min(w & 7, 4) | kAudioSoft) : std::min(w, 4);
     g_dev.vvol = int(clampi(vol, 0, 15));
 }
 void n_tone(int64_t f0, int64_t f1, int64_t ms) {
@@ -1080,7 +1082,7 @@ void n_tone(int64_t f0, int64_t f1, int64_t ms) {
     e[0] = g_dev.vwave;
     e[1] = int32_t(clampi(f0, 20, 20000));
     e[2] = int32_t(clampi(f1, 20, 20000));
-    e[3] = int32_t(clampi(ms, 1, 2000));
+    e[3] = int32_t(clampi(ms, 1, (g_dev.vwave & kAudioSoft) ? kSoftMaxMs : 2000));
     e[4] = g_dev.vvol;
     ++g_dev.aq_n;
 }

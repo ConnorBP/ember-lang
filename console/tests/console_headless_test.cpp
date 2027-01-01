@@ -7284,6 +7284,14 @@ static void sec_music(const std::string& ember_src, const std::string& home_src,
             sticky_ok = sticky_ok && seen > 0;
             check(sticky_ok, "sticky voice: the cart's records keep wave 3 and volume 5");
         }
+        {   // voice(wave + 8, vol) is the same wave, soft: bit 8 of field 0, up to 10 s long; every other number keeps the meaning it had
+            const MuTape tp = mu_run("@on_tick\nfn tick() {\n    for (let mut w: i64 = -1; w < 17; w += 1) { voice(w, 3); tone(200, 300, 60000); }\n}\n", 2);
+            using ember::console::kAudioSoft;
+            const int want[18] = {0, 0, 1, 2, 3, 4, 4, 4, 4, 0 | kAudioSoft, 1 | kAudioSoft, 2 | kAudioSoft, 3 | kAudioSoft, 4 | kAudioSoft, 4 | kAudioSoft, 4 | kAudioSoft, 4 | kAudioSoft, 4};
+            bool ok = tp.cart[1].size() == 18;
+            for (size_t k = 0; ok && k < 18; ++k) ok = tp.cart[1][k][0] == want[k] && tp.cart[1][k][3] == ((want[k] & kAudioSoft) ? 10000 : 2000) && tp.cart[1][k][1] == 200 && tp.cart[1][k][4] == 3;
+            check(ok, "soft tones: voice(8..12) marks the record and lets it last ten seconds, the other numbers are as before");
+        }
         {   // an idle cart (no @on_tick) has no ticks and so no music
             const MuTape tp = mu_run(mu_file("life_idle.ember"), 300);
             check(mu_count(tp, 0, 300) == 0, "an idle cart (no @on_tick): no music record");

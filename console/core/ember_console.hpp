@@ -40,7 +40,7 @@ constexpr int kMaxAudioEvents = 32;   // records a cart may queue per call windo
 constexpr int kMusicEvents = 12;      // slots after them for the music sequencer (up to 9 per tick with a pad triad)
 constexpr int kAudioFields = 5;
 // Audio record field 0 (plan_MUSIC_SLIDE 5.1, plan_MUSIC_MIX): bits 0-2 the wave (0..4); the music sequencer's lead records may add
-// slide flags above it. Cart tone/beep records never carry flags. Every reader masks the wave with kAudioWaveMask.
+// slide flags above it. Cart tone/beep records carry none but kAudioSoft. Every reader masks the wave with kAudioWaveMask.
 constexpr int kAudioWaveMask = 7;
 constexpr int kAudioHold = 8;                       // slurred onward: hold the peak past ms until continued, else release at ms + 60 ms
 constexpr int kAudioSlide = 16;                     // continue the held lead voice (legato), gliding f0 -> f1 over the glide time
@@ -49,6 +49,8 @@ constexpr int kAudioSlide = 16;                     // continue the held lead vo
 constexpr int kAudioMixLaneShift = 5;
 constexpr int kAudioMixLaneMask = 7 << kAudioMixLaneShift;
 constexpr int kAudioPad = 1 << 11;                  // sustained triad pad voice (dedicated 3-slot pool, never cuts SFX)
+constexpr int kAudioSoft = 1 << 8;                  // a cart's soft tone, voice(wave + 8, vol): it swells and fades over its whole length (pool of its own, never cuts a note)
+constexpr int kSoftMaxMs = 10000;                   // the longest soft tone; every other note ends at 2000 ms
 constexpr int kAudioGlideShift = 12;                // bits 12-21: the glide in ms (0..1000), on SLIDE records only
 constexpr int kAudioFlagMask = ~kAudioWaveMask & ((1 << 22) - 1);
 // Lane bits (plan_FILTER_LAB 6.1): bits 22-23 of a MUSIC record's field 0 hold lane + 1 (1 lead, 2 bass, 3 arpeggio) when that
