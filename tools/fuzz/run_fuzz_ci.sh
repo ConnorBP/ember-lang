@@ -7,7 +7,7 @@
 #   bits      seeds 1..300 with `--feature +floatbits`: the exact bits of every float are part of the result, and NaN are made in many
 #             ways. Its control: a host that shows a NaN with the sign an x86-64 processor gives it must be reported for at least
 #             a tenth of the programs that ran there.
-#   controls  the fuzzer must be able to fail: a deliberate fault in each back end (FUZZ_PERTURB=wasm|jit|tw|passes) must be
+#   controls  the fuzzer must be able to fail: a deliberate fault in each back end (FUZZ_PERTURB=wasm|jit|jit2|tw|passes) must be
 #             reported (exit 1); an empty run and a missing build must fail (exit 2); the same seed must give the same program.
 #   shrink    a difference is reduced: with a fault in the JIT a generated program of more than 100 lines must shrink to
 #             at most 12 lines and still show the difference.
@@ -46,7 +46,7 @@ fixed|quick)
   if [ "$mode" = quick ]; then count=150; minc=140; fi
   # every back end must really have run on most programs (a silent skip must not read as a pass); wasm is refused for the
   # one program in five that has a lambda
-  floors="--floor interp=$minc --floor jit=$minc --floor wasm=$((minc * 6 / 10))"
+  floors="--floor interp=$minc --floor jit=$minc --floor jit2=$minc --floor wasm=$((minc * 6 / 10))"
   [ -x "$build/math_matrix_runner" ] && floors="$floors --floor tw=$((minc * 4 / 10))"
   "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count "$count" --jobs "$JOBS" --out "$tmp/out" \
         --min-compared "$minc" --max-reject-pct 3 --no-shrink $floors
@@ -55,7 +55,7 @@ fixed|quick)
   ;;
 bits)
   "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 300 --jobs "$JOBS" --feature +floatbits --out "$tmp/out" \
-        --min-compared 280 --max-reject-pct 3 --no-shrink --floor interp=280 --floor jit=280 --floor wasm=180
+        --min-compared 280 --max-reject-pct 3 --no-shrink --floor interp=280 --floor jit=280 --floor jit2=280 --floor wasm=180
   rc=$?
   [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL the bits of floats, exit $rc"; fail=1; }
   CONF_RAW_NAN=1 "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 100 --jobs "$JOBS" --feature +floatbits --out "$tmp/o_raw" --no-shrink > "$tmp/c_raw.log" 2>&1
@@ -65,7 +65,7 @@ bits)
   else echo "run_fuzz_ci: ok a host with another NaN is reported for $n of 100 programs"; fi
   ;;
 controls)
-  for m in wasm jit tw passes; do
+  for m in wasm jit jit2 tw passes; do
     FUZZ_PERTURB=$m "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 25 --jobs "$JOBS" --out "$tmp/o_$m" --no-shrink > "$tmp/c_$m.log" 2>&1
     rc=$?
     if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL a fault in '$m' gave exit $rc, wanted 1"; tail -3 "$tmp/c_$m.log"; fail=1

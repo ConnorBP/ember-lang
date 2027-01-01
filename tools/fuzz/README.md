@@ -17,7 +17,7 @@ frame in a game a year later. It is also the evidence for compiling community ca
 
 For each program, with the pass settings `none`, `default` (the wasm recipe) and the full recipe:
 
-1. **Back ends at one pass setting**: the ThinIR interpreter, the native JIT, the WebAssembly module and (with `--a64`) the AArch64 JIT
+1. **Back ends at one pass setting**: the ThinIR interpreter, the native JIT at its code generation levels 0, 1 and 2 (lines `jit`, `jit1`, `jit2`; the handhelds run level 2), the WebAssembly module and (with `--a64`) the AArch64 JIT
    under qemu. The whole line must be equal: result bits or trap (reason, **line:column**, operands), the **budget units**, and a
    hash of the globals.
 2. **Pass settings**: result or trap reason and the globals must not change between `none` and the others (a changed place alone
@@ -50,7 +50,7 @@ ctest -R diff_fuzz            # the four CI tests
 
 Exit 0: no difference. 1: a difference (the shrunk programs are in `--out` as `diff_<seed>_<hash>.ember` with a `.txt` next to them).
 2: the harness failed (too few programs compared, too many rejected by the front end, a missing tool).
-`FUZZ_PERTURB=wasm|jit|tw|passes|a64` makes the driver flip a bit on that back end (the control).
+`FUZZ_PERTURB=wasm|jit|jit1|jit2|tw|passes|a64` makes the driver flip a bit on that back end (the control).
 
 ## Reading a difference
 
