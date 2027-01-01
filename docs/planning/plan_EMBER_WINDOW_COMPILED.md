@@ -272,8 +272,9 @@ The one who reviewed had not planned or built it. He wrote his own comparison an
 | 10 | `defer` was refused with words about `try`; `resize()` of floats with "overlapping frame slots at offset -56", line 0 | words, line, and the function's name | `words` |
 | 11 | The example server had already spent the player's ticket when its own `game.wasm` was stale: the second try was "refused" | the ticket is put back | `server` |
 
-What else was looked at, without a difference: every native in every phase with ordinary and extreme arguments (3,003 plays); every operation and conversion of every type of
-number on its edges, every function of mathematics on 31 special numbers and all pairs of them (388 games); every single limit of work from 1,000 up for 134 random games (133,651 plays, 571 places); 120,000 random actions (start, step, draw,
+What else was looked at, after the repairs without a difference: 98,000 random games of `gen_games.mjs` (557,000 plays, 4.6 million steps, more than two in five ended by a trap or a limit); the programs of `tests/lang` with a few random changes each (173,000 plays);
+60 random players of the sample, step by step; recursion in random graphs of functions with arrays and structures down to the greatest depth (2,479 plays, also with baseline code and a smaller stack); every native in every phase with ordinary and extreme arguments (3,003 plays); every operation and conversion of every type of
+number on its edges, every function of mathematics on 31 special numbers and all pairs of them (388 games); every single limit of work from 1,000 up for 134 random games (133,651 plays, 571 places); 160,000 random actions (start, step, draw,
 replay, end, a wrong module) on 41 random games in one engine; the engine's memory filled by lists; `try`, `throw` and lambdas put into 279 random games: always refused, with the right line.
 
 Steps 1, 6 and 7 of section 9 are done with this. In Firefox 128 the games give what they give in Node, and seven kinds of recursion end at the greatest depth in a trap of the game, in a page and in a Web Worker (in Chromium and workerd
