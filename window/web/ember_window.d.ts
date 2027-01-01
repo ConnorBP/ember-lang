@@ -33,6 +33,13 @@ export interface StartOptions {
   /** A whole number, 0 to 4294967295. The only source of chance. */
   seed: number;
   limits?: Limits;
+  /**
+   * The game compiled ahead of time: the game.wasm that ember_window_compile.mjs has made of this very source for this very engine, as a compiled module (on
+   * Workers `import game from './game.wasm'`). Everything stays the same (results, traps, units, state hash, log), only faster; the source is needed all
+   * the same. A module that does not belong to the source, the engine or the limits is refused with the code 'compiled', never used. Left out: the interpreter.
+   * It is code: take it only from your own build, never from a player.
+   */
+  compiled?: WebAssembly.Module | null;
   /** Keep the log. Default true. */
   record?: boolean;
   /** Make sound records. Default false; mountHost needs true for sound. */
@@ -44,12 +51,14 @@ export interface ReplayOptions {
   seed: number;
   limits?: Limits;
   log: Uint8Array | ArrayBuffer;
+  /** As in StartOptions. The log does not say how it was played: a page may interpret what a server compiles, and the other way round. */
+  compiled?: WebAssembly.Module | null;
   /** Take a log of another engine build. For tests and tools, never for a ranked run. Default false. */
   anyEngine?: boolean;
 }
 
 export interface Diagnostic {
-  kind: 'lex' | 'parse' | 'sema' | 'load' | 'lower' | 'internal' | 'warn' | 'trap' | 'draw';
+  kind: 'lex' | 'parse' | 'sema' | 'load' | 'lower' | 'internal' | 'warn' | 'trap' | 'draw' | 'compiled';
   /** From 1; 0 when there is no place. */
   line: number;
   column: number;
@@ -177,7 +186,7 @@ export interface Engine {
   start(options: StartOptions): Run;
   /**
    * Plays a log to its end, in one call. The log and the game never make it throw, a crash of the engine neither (REASON.ENGINE_STOPPED);
-   * only a wrong argument does (code 'use'). At most limits.workRun + limits.workStep units and one compile. For sources you trust, as start.
+   * only a wrong argument does (code 'use'; 'compiled' for a game.wasm that does not fit). At most limits.workRun + limits.workStep units and one compile. For sources you trust, as start.
    */
   replay(options: ReplayOptions): ReplayResult;
   /** Bytes of memory the engine holds (never shrinks). */
@@ -191,9 +200,10 @@ export declare class EmberWindowError extends Error {
    * 'memory'   the engine has no memory left for this run
    * 'use'      a wrong argument: a limit outside its range or unknown, a seed that is no whole number of 32 bits, a run that was destroyed
    * 'module'   the module does not fit this file (createEngine)
+   * 'compiled' the game.wasm does not fit: another source, another build of the engine, a depth below what it needs, or no game.wasm at all (start, replay)
    * 'crash'    the JavaScript engine stopped the module; the engine has already replaced itself, the runs it held are lost
    */
-  code: 'compile' | 'trap' | 'memory' | 'use' | 'module' | 'crash';
+  code: 'compile' | 'trap' | 'memory' | 'use' | 'module' | 'compiled' | 'crash';
   /** Never missing; empty where there is nothing to say. */
   diagnostics: Diagnostic[];
 }

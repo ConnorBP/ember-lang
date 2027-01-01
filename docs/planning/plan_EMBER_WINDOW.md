@@ -363,7 +363,7 @@ Three minutes of the game are about 2.9 s in Node and 3.1 s in workerd, plus 45 
 - **Not in version 1:** the passes (20 % for a fifth more download and a second place where a fault could sit).
 - **Worth doing apart from this, for the console too:** array elements in the bytecode. It changes `src/`, so it goes through the usual
   rebuild of the console's modules.
-- **The way to the target:** a game compiled ahead of time to its own `.wasm`, loaded as a second static module. The emitter is
+- **The way to the target** (built since: `plan_EMBER_WINDOW_COMPILED.md`, 0.001 to 0.002 ms a step): a game compiled ahead of time to its own `.wasm`, loaded as a second static module. The emitter is
   in the engine already and can place everything at addresses a host chooses (`WasmEmitOptions`: imported memory, `embed_data`).
   Version 1 keeps the door open and builds nothing: the state hash knows no addresses, units and traps are the same on every backend, the
   module exports its memory and function table, and the log has a bit for it (`kLogFlagCompiled`, refused today).

@@ -1,10 +1,10 @@
 // window_runtime.cpp - compiling a game, running its three functions, the status of a run. Plan 2.1 (what the console keeps) and 2.2.
 #include "window_internal.hpp"
 
+#include "ast_visitor.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "sema.hpp"
-#include "../../extensions/math/ext_math.hpp"
 #include "sema_guard.hpp"   // last: it renames suggest_nearest for everything after it
 
 #include <algorithm>
@@ -32,7 +32,10 @@ bool ew_test_fault(const char* name, bool on) {
                               {"static_leak", &Faults::static_leak}, {"no_repeat_rule", &Faults::no_repeat_rule},
                               {"no_input_check", &Faults::no_input_check}, {"hash_skip_last_field", &Faults::hash_skip_last_field},
                               {"sound_charges", &Faults::sound_charges}, {"no_list_memory", &Faults::no_list_memory},
-                              {"no_memory_note", &Faults::no_memory_note}, {"warnings_stay", &Faults::warnings_stay},
+                              {"no_memory_note", &Faults::no_memory_note}, {"native_no_memory", &Faults::native_no_memory},
+                              {"host_exception_traps", &Faults::host_exception_traps}, {"game_stays", &Faults::game_stays},
+                              {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay}, {"views_compare", &Faults::views_compare},
+                              {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"texts_half", &Faults::texts_half}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; return true; }
@@ -88,7 +91,7 @@ EwRun::EwRun() {
                                      0x3e1316ff, 0x8e1d19ff, 0xd4401cff, 0xf47b1bff, 0xffb53dff, 0xffe38bff, 0xfff8e7ff, 0x4b9bc9ff};
     std::memcpy(palette, pal, sizeof palette);
 }
-EwRun::~EwRun() = default;
+EwRun::~EwRun() { leave_area(*this); }
 
 // ---- random numbers (the header, "random numbers") -------------------------------------------------------------------------
 uint64_t next_rng(uint64_t& s) {
@@ -166,6 +169,21 @@ std::string constants_for(const std::unordered_set<std::string>& used) {
 }
 
 struct Ann { const char* name; uint32_t bit; };
+
+// The language compares two views (T[]) and two lambdas by the address where they lie; only two texts with == and != are compared by their letters (sema has made a call of
+// that: is_overload). An address depends on whatever else is in the memory: a page and a server would play two different games. Not in Ember Window.
+void refuse_addresses(const Program& prog, Diag& d) {
+    if (faults().views_compare) return;
+    AstVisitor look;
+    look.ef = [&](const Expr& e) {
+        const auto* b = ast_as<const BinExpr*>(&e);
+        if (!b || b->is_overload || b->op < BinExpr::Op::Eq || b->op > BinExpr::Op::Ge || !b->lhs || !b->lhs->ty || !(b->lhs->ty->is_slice || b->lhs->ty->is_lambda)) return;
+        const bool text = b->lhs->ty->is_slice && b->lhs->ty->elem && b->lhs->ty->elem->prim == Prim::U8;
+        d.add("load", e.loc.line, e.loc.col, text ? "two texts can only be compared with == and != in Ember Window: < and > would compare the places in the memory where they lie; compare their letters one by one"
+                                                  : "two views or lambdas cannot be compared in Ember Window: it would compare the places in the memory where they lie; compare their elements");
+    };
+    for (const FuncDecl& fn : prog.funcs) look.block(fn.body);
+}
 
 }  // namespace
 
@@ -247,11 +265,9 @@ bool compile_game(EwRun& r) {
 
     r.slots = assign_script_slots(r.prog);
     // natives: ext_math, the lists, the window's own
-    ext_math::register_natives(r.natives);
-    register_list_natives(r.natives);
-    register_window_natives(r.natives);
     {
-        const std::string bad = wrap_hidden_natives(r.natives);
+        std::string bad;
+        window_natives_of(r.natives, &bad);
         if (!bad.empty()) { d.add("internal", 0, 0, "natives: " + bad); return false; }
     }
     // a function of the game with the name of a native replaces it (so natives added later break no game)
@@ -288,6 +304,7 @@ bool compile_game(EwRun& r) {
     }
     for (const FuncDecl& fn : r.prog.funcs)
         if (fn.is_coroutine) d.add("load", fn.loc.line, fn.loc.col, "yield/coroutines are not available in Ember Window (fn '" + fn.name + "')");
+    refuse_addresses(r.prog, d);
     if (d.failed) return false;
 
     // the three functions, and what the host may call
@@ -316,7 +333,9 @@ bool compile_game(EwRun& r) {
     }
     if (!register_host_globals(r.prog, tgl, r.gb, &lerr)) { d.add("load", 0, 0, "globals layout: " + lerr); return false; }
     r.store.assign(size_t(tgl.total_size), 0);
-    r.gb.base = int64_t(reinterpret_cast<intptr_t>(r.store.data()));
+    // (the hashes in the notes were right, so only a damaged file gets here; a copy of the globals must not go past the area all the same)
+    if (r.game && !game_is_of(*r.game, r)) { d.add("compiled", 0, 0, "this game.wasm is damaged; make it again with ember_window_compile.mjs"); return false; }
+    r.gb.base = r.game ? game_globals(*r.game) : int64_t(reinterpret_cast<intptr_t>(r.store.data()));
     GlobalsGuard guard;
     g_globals_for_codegen = &r.gb;
     {
@@ -332,8 +351,13 @@ bool compile_game(EwRun& r) {
     if (!r.places.empty()) {
         r.quota = std::make_shared<StoreQuota>();
         r.quota->set_mem_limit(uint64_t(kMaxListBytes));
-        r.lists = std::make_unique<ListStore>(r.store.data(), r.store.size(), std::vector<ListPlace>(r.places), r.quota, &r.list_memory);
+        r.lists = std::make_unique<ListStore>(reinterpret_cast<uint8_t*>(intptr_t(r.gb.base)), r.store.size(), std::vector<ListPlace>(r.places), r.quota, &r.list_memory);
     }
+
+    std::string deepest;
+    if (types_too_deep(r, &deepest)) { d.add("load", 0, 0, "the type of the global '" + deepest + "' is nested too deeply"); return false; }
+    r.hashing = make_hashing(r);
+    if (r.game) return true;     // the code is in game.wasm; what is refused from here on was refused when that was made
 
     // lowering
     r.thfs.reserve(r.prog.funcs.size());
@@ -393,15 +417,11 @@ bool compile_game(EwRun& r) {
                 d.add("load", in.loc.line, in.loc.col, msg);
             }
     }
-    if (d.failed) return false;
-    std::string deepest;
-    if (types_too_deep(r, &deepest)) { d.add("load", 0, 0, "the type of the global '" + deepest + "' is nested too deeply"); return false; }
-    r.hashing = make_hashing(r);
-    return true;
+    return !d.failed;
 }
 
 // ---- calling ----------------------------------------------------------------------------------------------------------------
-static std::string trap_text(const context_t& ectx, const char* phase) {
+std::string trap_text(const context_t& ectx, const char* phase) {
     const std::string reason = trap_reason_str(effective_trap(ectx));
     const std::string& last = effective_trap_detail(ectx);
     std::string detail = reason;
@@ -409,10 +429,14 @@ static std::string trap_text(const context_t& ectx, const char* phase) {
     return std::string(phase) + ": " + detail;
 }
 
+const char* phase_name(uint32_t phase) { return phase == EW_IN_ENTRY ? "@entry" : phase == EW_IN_STEP ? "@on_step" : "@on_draw"; }
+
+static const char kHostException[] = "interpret_thin: host exception: ";      // thin_interp.cpp, host_exception_trap
+
 CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
+    if (r.game) return run_compiled(r, slot, phase, budget);
     CallOutcome out;
     if (slot < 0 || size_t(slot) >= r.dispatch.size() || !r.dispatch[size_t(slot)]) return out;
-    const char* phase_name = phase == EW_IN_ENTRY ? "@entry" : phase == EW_IN_STEP ? "@on_step" : "@on_draw";
     context_t ectx;
     ectx.budget_remaining = budget;
     ectx.max_call_depth = int32_t(r.limits.depth);
@@ -444,10 +468,11 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     out.used = uint64_t(std::max<int64_t>(0, budget - std::max<int64_t>(left, 0)));
     if (trapped) {
         out.trapped = true;
-        out.memory = out.memory || r.list_memory.ran_out;
+        // (a C++ exception that is no trap, out of a native or the interpreter itself: the engine had no memory for something. It is no verdict on the run)
+        out.memory = out.memory || r.list_memory.ran_out || (ectx.last_error.compare(0, sizeof kHostException - 1, kHostException) == 0 && !faults().host_exception_traps);
         out.loc = interp_last_trap_loc();
-        out.message = trap_text(ectx, phase_name);
-        if (out.memory) out.message = std::string(phase_name) + ": out of memory";
+        out.message = trap_text(ectx, phase_name(phase));
+        if (out.memory) out.message = std::string(phase_name(phase)) + ": out of memory";
     }
     return out;
 }
@@ -515,10 +540,11 @@ void play_step(EwRun& r) {
 }
 
 // ---- starting -----------------------------------------------------------------------------------------------------------------
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags) {
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game) {
     std::unique_ptr<EwRun> r(new (std::nothrow) EwRun);
     if (!r) return nullptr;
     try {
+        r->game = game;
         r->limits = limits ? *limits : kDefaultLimits;
         r->flags = flags;
         r->seed = seed;

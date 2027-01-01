@@ -42,6 +42,7 @@ struct Walk {
     const EwRun& r;
     Hashing& hs;
     H h;
+    const uint8_t* at;      // the globals block
     int depth = 0;
 
     size_t size_of(const Type* t) const {
@@ -89,7 +90,7 @@ struct Walk {
 
     void place(const uint8_t* p, const Type* t) {
         ListStore::View v;
-        const uint32_t off = uint32_t(p - r.store.data());
+        const uint32_t off = uint32_t(p - at);
         if (!r.lists || !r.lists->view(off, &v)) { h.i64(0); return; }
         auto it = r.layouts.find(t->struct_name);
         const Type *kt = nullptr, *vt = nullptr;
@@ -143,7 +144,7 @@ struct Walk {
             const bool inside = len >= 0 && esz > 0 && rel <= total && uint64_t(len) <= (total - rel) / esz && !(len == 0 && !top && rel > total);
             h.u64(inside ? rel : ~uint64_t(0));
             h.i64(len);
-            if (inside) for (int64_t i = 0; i < len; ++i) val(t->elem.get(), r.store.data() + rel + size_t(i) * esz, false);
+            if (inside) for (int64_t i = 0; i < len; ++i) val(t->elem.get(), at + rel + size_t(i) * esz, false);
             return;
         }
         if (!t->struct_name.empty() && t->prim == Prim::Void) {
@@ -223,7 +224,7 @@ std::shared_ptr<Hashing> make_hashing(const EwRun& r) {
 
 uint64_t compute_state_hash(const EwRun& r) {
     if (!r.hashing) return 0;
-    Walk w{r, *r.hashing, H{}};
+    Walk w{r, *r.hashing, H{}, block(const_cast<EwRun&>(r))};
     w.h.b("EWS1", 4);
     w.h.u32(r.steps);
     w.h.u8(r.finished ? 1 : 0);
@@ -235,7 +236,7 @@ uint64_t compute_state_hash(const EwRun& r) {
     std::memcpy(in, &r.in_now, sizeof in);
     w.h.b(in, sizeof in);
     w.h.u32(uint32_t(r.hashing->count));
-    for (const auto& g : r.hashing->globals) w.val(g.ty, r.store.data() + g.off, true);
+    for (const auto& g : r.hashing->globals) w.val(g.ty, w.at + g.off, true);
     return w.h.h;
 }
 

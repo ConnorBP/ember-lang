@@ -222,9 +222,10 @@ int check_head(const uint8_t* log, uint32_t n, const EwLimits& lim, uint32_t see
 }
 }  // namespace
 
-EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags) {
+EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const EwGame* game) {
     std::unique_ptr<EwRun> r(new (std::nothrow) EwRun);
     if (!r) return nullptr;
+    r->game = game;
     try {
         r->limits = limits ? *limits : kDefaultLimits;
         r->seed = seed;

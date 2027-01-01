@@ -5,7 +5,7 @@ import { DEFAULT_LIMITS, LIMIT_NAMES } from '../../web/ember_window_const.mjs';
 
 export async function createEngine({ module }) {
   let mem;
-  const imports = { env: { emscripten_notify_memory_growth() {} }, wasi_snapshot_preview1: {
+  const imports = { env: { emscripten_notify_memory_growth() {} }, ember_window: { game_call() { return 2; } }, wasi_snapshot_preview1: {
     environ_sizes_get(a, b) { const d = new DataView(mem.buffer); d.setUint32(a, 0, true); d.setUint32(b, 0, true); return 0; }, environ_get() { return 0; },
     fd_close() { return 0; }, fd_seek() { return 0; },
     fd_write(fd, iov, n, out) { const d = new DataView(mem.buffer); let t = 0; for (let i = 0; i < n; i++) t += d.getUint32(iov + i * 8 + 4, true); d.setUint32(out, t, true); return 0; } } };

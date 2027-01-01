@@ -278,7 +278,8 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh) {
     else { r.draw_w = int32_t(clampi(vw, r.view_w, 32767)); r.draw_h = int32_t(clampi(vh, r.view_h, 32767)); }
     if (r.draw_slot < 0) return 0;
     // what @on_draw could change and keep: the globals block, and the memory of the growable lists (a list's elements are not in the block)
-    r.draw_block = r.store;
+    const uint8_t* const at = block(r);
+    r.draw_block.assign(at, at + r.store.size());
     r.draw_spans.clear();
     r.draw_bytes.clear();
     if (r.lists && !faults().no_list_copy) {
@@ -294,7 +295,7 @@ int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh) {
         }
     }
     const CallOutcome o = run_call(r, r.draw_slot, EW_IN_DRAW, int64_t(r.limits.work_draw));
-    if (!r.draw_block.empty()) std::memcpy(r.store.data(), r.draw_block.data(), r.draw_block.size());
+    if (!r.draw_block.empty()) std::memcpy(block(r), r.draw_block.data(), r.draw_block.size());
     for (const auto& s : r.draw_spans) std::memcpy(s.p, r.draw_bytes.data() + s.off, s.len);
     r.units_last = uint32_t(std::min<uint64_t>(o.used, UINT32_MAX));
     if (o.trapped) {

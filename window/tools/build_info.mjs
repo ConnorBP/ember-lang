@@ -1,5 +1,5 @@
 // node window/tools/build_info.mjs DIST COMPILER - writes DIST/build.json (engine hash, interface version, compiler, SHA-256 and size of every file, plain and
-// compressed) and refuses a folder that holds anything but the six files of a build.
+// compressed) and refuses a folder that holds anything but the files of a build.
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { ABI_VERSION } from '../web/ember_window_const.mjs';
 import { hashOf } from './stamp_hash.mjs';
 
-export const DIST_FILES = Object.freeze(['build.json', 'ember_window.d.mts', 'ember_window.mjs', 'ember_window.wasm', 'ember_window_host.d.mts', 'ember_window_host.mjs']);
+export const DIST_FILES = Object.freeze(['build.json', 'ember_window.d.mts', 'ember_window.mjs', 'ember_window.wasm', 'ember_window_compile.d.mts',
+  'ember_window_compile.mjs', 'ember_window_compile.wasm', 'ember_window_host.d.mts', 'ember_window_host.mjs']);
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [dist, compiler = ''] = process.argv.slice(2);
