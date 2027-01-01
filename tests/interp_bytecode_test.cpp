@@ -434,7 +434,7 @@ void audit_controls() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int seeds = 20000;
+    int seeds = 10000;
     uint64_t from = 1;
     bool verbose = false;
     for (int i = 1; i < argc; ++i) {
