@@ -85,5 +85,5 @@ fn bn_game() {
 `;
   }
 }
-fs.writeFileSync(opt['--out'], src);
+fs.writeFileSync(opt['--out'], require('../console/tests/cart_text.cjs').fit(src));
 console.log('wrote ' + opt['--out'] + ' (' + src.length + ' bytes)');

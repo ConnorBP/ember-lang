@@ -146,7 +146,7 @@ const make = (name, sp, view, light, body) => {
   rep(HEAD, 'fn cl_inner_bench() {');
   s += head(sp) + body;
   const file = (name.startsWith('vs_') ? name : 'cl_' + name) + '_v' + [40, 80, 112][view] + '_' + (light ? 'plain' : 'full') + '.ember';
-  fs.writeFileSync(path.join(OUT, file), s);
+  fs.writeFileSync(path.join(OUT, file), require('../console/tests/cart_text.cjs').fit(s));
   made.push(file);
 };
 for (const [name, sp] of Object.entries(SCENES)) {

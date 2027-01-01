@@ -53,5 +53,5 @@ fn tick() {
     bs_inner();
 }
 `;
-fs.writeFileSync(opt['--out'], src);
+fs.writeFileSync(opt['--out'], require('../console/tests/cart_text.cjs').fit(src));
 console.log('wrote ' + opt['--out'] + ' (' + Buffer.byteLength(src) + ' bytes; the stores are ' + (land ? 'things of the land' : 'lists') + ')');
