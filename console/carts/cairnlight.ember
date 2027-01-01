@@ -18310,6 +18310,7 @@ fn cd_hold(k: i64, on: bool) {
     let mut i = 0; while (i < cd_hn && cd_hk[i] != k) { i += 1; }
     if (on == (i < cd_hn) || cd_hn == 128 && on) { return; }
     if (on) { cd_hk[cd_hn] = k; cd_hn += 1; cd_hm = cd_hm | (1 << (gd_hash(k) & 63)); return; }
+    let g = gd_find(gd_kx(k), (k & 127) + 1, gd_kz(k)); if (g >= 0) { gd_off(g); gd_at(g, 0); }
     cd_hn -= 1; cd_hk[i] = cd_hk[cd_hn]; cd_hm = 0; for (let mut j = 0; j < cd_hn; j += 1) { cd_hm = cd_hm | (1 << (gd_hash(cd_hk[j]) & 63)); }
 }
 fn cd_held(x: i64, y: i64, z: i64) -> bool {
