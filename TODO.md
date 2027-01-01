@@ -1993,6 +1993,38 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 - [ ] Trial with a weaker prompt (no skill loaded) and with a game of seven files; four trials so far (haiku), not a series.
 - [ ] Phase 2: the agent hands back a share link only; publishing a cart to the market from the kit is not done.
 
+## Ember Window: a second host for games in a browser window (2026-12-31, `feat/ember-window`)
+Plan: `docs/planning/plan_EMBER_WINDOW.md`; contract: `window/core/ember_window.hpp`, `window/web/*.d.ts`, `window/tests/contract/`.
+- [x] Plan, contract, vectors, and the proofs: own project file with the console's stamp unchanged, module without Emscripten's JavaScript, the same hash in Node and workerd as an independent twin.
+- [x] Contract round 2 after a critic (section 12 of the plan): what `@on_draw` may do with lists and maps, a run total for work, depth 512, a budget for unknown names, error codes, who bundles what. Frozen for the three packages.
+- [x] Package A, core: runtime, natives with phases, draw list, sound, log and replay, state hash, native tests, `docs/EMBER_WINDOW.md`.
+- [x] Package B, module: loader, `build_web.sh`, Node and workerd tests, changed logs, speed report, CI job.
+- [x] Package C, browser: WebGL2 host, input, loop, sound, the sample `arena.ember`, Chromium tests.
+- [ ] Later: games compiled ahead of time to their own `.wasm` (0.27 ms a step on the interpreter, 0.0035 ms compiled; the target is 0.1). The log has a bit for it.
+- [ ] Later, for the console too: elements of global arrays in the interpreter's bytecode (a trial gave 19 % on a game with 200 moving things; it changes `src/`, so the web modules must be rebuilt).
+- [ ] In `src/`, for every host (its own change, with the console's rebuild and stamp): `sema` looks for the nearest known name for every unknown one without any bound (2,000 unknown calls 6 s, one name of 400,000 letters over 40 s): a budget as in `window/core/sema_guard.hpp`, which can go then. Also quadratic: the locals and parameters of one function (50,000: 6 s natively), the `case` labels of one `switch` (40,000: 8 s). `window/tests/contract/hostile_sources.mjs` has the sources.
+
+## Ember Window: the three packages are one (2026-12-31, `feat/ember-window`)
+How to build and use it: `window/README.md`. What was measured: sections 1 and 7 of `docs/planning/plan_EMBER_WINDOW.md`; what is open: its section 11.
+- [x] `window/tools/build_web.sh` makes the six files a page or a server copies; two folders and a fresh clone give the same file.
+- [x] One run, played in the sample's page with real events, ends in the same state natively, in Node 20 and 22, in workerd and in Chromium (`window/tests/sample_run.txt`); nine windows, ratios and picture rates change nothing.
+- [x] 200,000 damaged logs, runs after every kind of end, 512 calls deep, 33 hostile sources, the engine stopped from outside: each with a control that must fail.
+- [x] Found at the join: the music charged a run for its work only while sound was attached, so page and server counted differently. Every sound native is now played both ways and must cost the same.
+- [x] Found at the join: the sample's beetles stood still, its aim passed 100 %, its tune was never read, two end screens lay on top of each other.
+- [x] The console is what it was: `src/`, `console/`, `extensions/`, `web/` and `CMakeLists.txt` have not changed by a byte, both input hashes are the committed ones.
+- [x] CI job `window`: native, ASan and UBSan, two equal builds, Node 22 and 20, workerd, Chromium; the built files are kept.
+- [ ] The first run of the job `window` on a runner (it was tried in a fresh clone here). Look at its time: the browser part takes 3.5 minutes on 16 threads with a software renderer.
+- [ ] Merge the newer `master` into the branch; then the console's hashes, the job and the coverage check once more.
+- [ ] A person plays the sample and hears it. A real graphics chip, Safari, and Firefox's pictures (its results and its input are tested).
+- [ ] A step costs 0.17 to 0.29 ms for 200 moving things in Node and workerd, the target was 0.1: the two "Later" points above.
+- [ ] When the types change next: a way for the host to ask for the core's font (`ew_font`), so that it needs no copy; and look at the greatest depth of 512, which leaves an old V8 (Node 20) a factor of 1.5 only.
+- [x] First review, safety and sameness (section 13 of the plan): six faults, all repaired with a test and a control. The two worst: an honest run was refused when the server's engine was full, and an input with a getter could write into memory that was no longer the run's.
+- [x] Second review, the user's side (section 14 of the plan): a page, a Worker and a test built from the six files and the documents alone; eleven faults of the host, the documents and the sample repaired, each with a test and a control. Engine hash unchanged.
+- [ ] When the types change next: `takeLog(): Uint8Array<ArrayBuffer>` (TypeScript 5.9 does not take a plain `Uint8Array` as the body of a `fetch`; the README says `.slice()`).
+- [ ] `window/tests/browser/firefox.mjs` is run by hand. Put it into the CI job once the job has run on a runner (which has a Firefox).
+- [ ] The wheel of a plain mouse on a Mac is known from other libraries only (`MAC_TICK` in `window/host/input.mjs`): turn one there.
+- [ ] A server's example keeps its tickets in memory (`window/sample/check_run.mjs`): the first user with several servers needs a table that takes a ticket out in one step.
+
 ## Agent kit phase 2: live page and reports (open)
 
 Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, last section). Still open:

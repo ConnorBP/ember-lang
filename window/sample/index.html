@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mothlight - a sample for Ember Window</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0e12; color: #fff3c4; font: 16px/1.4 system-ui, sans-serif; overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; touch-action: none; }
+  canvas.playing { cursor: none; }
+  .panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #0b0e12ee; border: 2px solid #ffc857; padding: 18px 26px; text-align: center; border-radius: 6px; max-width: min(90vw, 460px); }
+  .panel h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: 2px; color: #ffc857; }
+  .panel p { margin: 6px 0; color: #cfd8dc; }
+  .panel b { color: #fff3c4; }
+  .panel .keys { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 4px 28px; text-align: left; white-space: nowrap; }
+  .panel button { margin-top: 10px; font: inherit; font-weight: 600; padding: 8px 22px; border: 2px solid #ffc857; background: #2a3a4a; color: #fff3c4; border-radius: 4px; cursor: pointer; }
+  .panel button:hover, .panel button:focus-visible { background: #ffc857; color: #0b0e12; outline: none; }
+  /* the game shows the score itself, in the middle of the picture: this stands below it */
+  #over { top: auto; bottom: 10px; transform: translateX(-50%); padding: 8px 16px; width: max-content; }
+  #over p { margin: 0 0 6px; }
+  #over button { margin: 0; padding: 5px 18px; }
+  @media (max-width: 560px), (max-height: 420px) {
+    .panel { padding: 6px 10px; font-size: 12px; } .panel h1 { font-size: 16px; margin: 0; } .panel p { margin: 2px 0; } .panel button { margin-top: 4px; padding: 3px 14px; } .panel .keys { gap: 0 14px; }
+    #over { bottom: 2px; padding: 3px 8px; } #over p { margin: 0 0 2px; } #over button { padding: 1px 12px; }
+    .small, #mute, #status { font-size: 10px !important; } #status, #mute { bottom: 1px !important; }
+  }
+  .hidden { display: none; }
+  .small { font-size: 13px; color: #8ea0ae; }
+  #mute { position: fixed; right: 10px; bottom: 8px; font-size: 13px; color: #8ea0ae; cursor: pointer; user-select: none; }
+  #status { position: fixed; left: 10px; bottom: 8px; font-size: 13px; color: #8ea0ae; font-variant-numeric: tabular-nums; }
+  .err { color: #ff8a8a; white-space: pre-wrap; text-align: left; font: 13px/1.4 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+
+<div id="start" class="panel">
+  <h1>MOTHLIGHT</h1>
+  <p>You are a lamp. Moths come for your light. <b>60 seconds.</b></p>
+  <p class="keys"><span><b>WASD</b> move</span><span><b>Mouse</b> aim</span><span><b>Click</b> fire</span><span><b>Wheel</b>, <b>1 2 3</b> weapon</span></p>
+  <button id="go" disabled>Loading...</button>
+  <p class="small">A sample for Ember Window. Leaving the picture pauses the game.</p>
+</div>
+
+<div id="over" class="panel hidden">
+  <p class="small" id="overCheck"></p>
+  <button id="again">Play again (R)</button>
+</div>
+
+<div id="paused" class="panel hidden"><p><b>Paused</b></p><p>Click the picture to go on.</p></div>
+<div id="failed" class="panel hidden"><h1>Could not start</h1><p class="err" id="failedText"></p></div>
+<div id="status"></div>
+<div id="mute" title="M">sound on</div>
+
+<script type="module">
+  // The page: loads the engine and the host the build put in ../dist/, starts a run of arena.ember with a seed, shows it, and at the end replays the
+  // recorded log with the engine, as a server would, to show that the same input gives the same result.
+  import { createEngine } from '../dist/ember_window.mjs';
+  import { mountHost } from '../dist/ember_window_host.mjs';
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('screen');
+  const LIMITS = { steps: 3800, workStep: 1000000 };       // the sample's own: 60 seconds is 3600 steps, plus the lamp's last moments
+  let engine = null, source = '', picture = null, run = null, host = null, seed = 0, started = false, muted = false;
+
+  const show = (id, on) => $(id).classList.toggle('hidden', !on);
+  function fail(text) { $('failedText').textContent = text; show('start', false); show('failed', true); }
+
+  async function load() {
+    try {
+      const wasm = await WebAssembly.compileStreaming(fetch('../dist/ember_window.wasm'));
+      engine = await createEngine({ module: wasm });
+      source = await (await fetch('./arena.ember')).text();
+      const img = new Image(); img.src = './arena.png'; await img.decode(); picture = img;
+    } catch (e) { fail(String(e && e.message || e)); return false; }
+    $('go').disabled = false; $('go').textContent = 'Play';
+    return true;
+  }
+
+  // The run is made at once, so that the first picture of the game is behind the panel; it is held until the player says go.
+  function newRun() {
+    if (host) { host.destroy(); host = null; }
+    if (run) { run.destroy(); run = null; }
+    const q = new URLSearchParams(location.search);
+    seed = q.has('seed') ? Number(q.get('seed')) >>> 0 : (Math.random() * 4294967296) >>> 0;
+    try { run = engine.start({ source, seed, limits: LIMITS, sound: true }); }
+    catch (e) { fail((e.diagnostics && e.diagnostics.map((d) => `${d.line}:${d.column} ${d.text}`).join('\n')) || String(e.message || e)); return false; }
+    host = mountHost(canvas, run, {
+      images: { 'arena.png': picture },
+      volume: 0.7,
+      onFinish,
+      onError: (e) => { if (e.kind !== 'draw') $('status').textContent = e.kind + ': ' + e.text; },
+      onFocus: (f) => { if (f) go(); else if (started && !run.finished()) halt(); },
+      onStep: (n) => { if (n % 20 === 0) $('status').textContent = 'step ' + n + ' / seed ' + seed; },
+    });
+    host.setMuted(muted);
+    host.pause();
+    started = false;
+    show('over', false); show('paused', false);
+    return true;
+  }
+  // the player said go: the panels go, the clock starts
+  function go() {
+    if (!run || run.finished()) return;
+    started = true;
+    show('start', false); show('paused', false);
+    canvas.classList.add('playing');
+    host.resume();
+  }
+  // the window lost the focus: hold the game, say so
+  function halt() { host.pause(); show('paused', true); canvas.classList.remove('playing'); }
+
+  function onFinish(end) {
+    canvas.classList.remove('playing');
+    const score = end.results[0];
+    const log = run.takeLog();
+    // what a server does: play the recorded input again, from the log alone
+    const t0 = performance.now();
+    const check = engine.replay({ source, seed, limits: LIMITS, log });
+    const ms = performance.now() - t0;
+    const same = check.ok && check.stateHash === end.stateHash && check.results[0] === score;
+    $('overCheck').textContent = `${end.steps} steps in a log of ${log.length} bytes, replayed in ${ms.toFixed(0)} ms: ` + (same ? 'the same score.' : 'DIFFERENT (' + check.reasonName + ').');
+    setTimeout(() => show('over', true), 1200);       // the game's own end screen is seen first
+    window.sampleResult = { score, steps: end.steps, logBytes: log.length, replayOk: same, stateHash: end.stateHash };
+  }
+
+  const again = () => { if (newRun()) { started = true; go(); host.focus(); } };
+  $('go').addEventListener('click', () => { go(); host.focus(); });
+  $('again').addEventListener('click', again);
+  const toggleMute = () => { muted = !muted; if (host) host.setMuted(muted); $('mute').textContent = muted ? 'sound off' : 'sound on'; };
+  $('mute').addEventListener('click', toggleMute);
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'KeyM') toggleMute();
+    if (e.code === 'KeyR' && run && run.finished()) again();
+  });
+
+  window.sample = { get run() { return run; }, get host() { return host; }, get engine() { return engine; }, newRun, go, ready: null };
+  window.sample.ready = load().then((ok) => { if (ok) newRun(); window.TREADY = true; return ok; });
+</script>
+</body>
+</html>

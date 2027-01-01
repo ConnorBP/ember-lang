@@ -42,6 +42,7 @@ CLAIMS = [
     (r'^(coroutine_linux_arm64|jit_memory_linux_arm64)$', ['linux-arm64-qemu']),
     (r'^(console_abi|console_cart_wasm|console_region_store|console_market_words|console_warmlings|wasm_interp_acceptance)$', ['wasm']),
     (r'^vst3_', ['vst3-windows']),
+    (r'^window_', ['window']),      # window/CMakeLists.txt is a project of its own
     (r'^(fp|hb)_', []),
 ]
 
