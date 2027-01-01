@@ -819,6 +819,7 @@ class RegionHost {
     }
   }
 }
+const BLOB_MAX = 131072;   // the most one big save holds (console_blob.hpp)
 const REGION_MAX = 2 * 1024 * 1024, REGION_TOTAL = 64 * 1024 * 1024;   // the page's limits (region_store.js)
 
 /**
@@ -936,15 +937,17 @@ export class Game {
   // ---- saves: 64 numbers, and big blobs kept in memory (and in --saves DIR) ----
   slots() { const M = this.M, n = M._ec_save_count(), p = M._ec_saves() >> 2; return Array.from(M.HEAP32.subarray(p, p + n)); }
   writeSlots(a) { const M = this.M, n = M._ec_save_count(), p = M._ec_saves() >> 2; for (let i = 0; i < n; i++) M.HEAP32[p + i] = (a[i] | 0); }
+  /** A file of the saves folder, through the same check as every other file of the project. */
+  savesPath(name) { return this.env.root ? guardPath(this.env.root, path.join(this.savesDir, name)) : path.join(this.savesDir, name); }
   readSavesDir() {
-    try { const j = JSON.parse(fs.readFileSync(path.join(this.savesDir, 'slots.json'), 'utf8')); return { slots: Array.isArray(j.slots) ? j.slots : [] }; } catch { return { slots: [] }; }
+    try { const j = JSON.parse(fs.readFileSync(this.savesPath('slots.json'), 'utf8')); return { slots: Array.isArray(j.slots) ? j.slots : [] }; } catch (e) { if (e instanceof KitError) throw e; return { slots: [] }; }
   }
   provideBlobs(keep) {
     const M = this.M;
     if (typeof M._ec_blob_provide !== 'function') return;
     for (let s = 0; s < 16; s++) {
       let bytes = keep && keep.blobs ? keep.blobs[s] : null;
-      if (!bytes && this.savesDir && savesMode(this.savesDir) === 'dir') { try { bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin')); } catch { bytes = null; } }
+      if (!bytes && this.savesDir && savesMode(this.savesDir) === 'dir') { try { bytes = fs.readFileSync(this.savesPath('blob-' + s + '.bin')); } catch (e) { if (e instanceof KitError) throw e; bytes = null; } if (bytes && bytes.length > BLOB_MAX) throw new KitError('The big save ' + displayPath(this.savesPath('blob-' + s + '.bin')) + ' is larger than a game can keep (' + fmtInt(BLOB_MAX) + ' bytes).'); }
       if (bytes && bytes.length) { this.blobs[s] = bytes; M.HEAPU8.set(bytes, M._ec_blob_buffer(s)); M._ec_blob_provide(s, bytes.length, 2, 1); }
       else M._ec_blob_provide(s, 0, 0, 0);
     }
@@ -966,8 +969,8 @@ export class Game {
     if (savesMode(this.savesDir) === 'file') { writeSavesFile(this.env, this, this.savesDir); return; }
     this.handOver();
     fs.mkdirSync(this.savesDir, { recursive: true });
-    writeFileAtomic(path.join(this.savesDir, 'slots.json'), JSON.stringify({ slots: this.slots() }) + '\n', this.env.root);
-    this.blobs.forEach((b, s) => { if (b && b.length) writeFileAtomic(path.join(this.savesDir, 'blob-' + s + '.bin'), b, this.env.root); });
+    writeFileAtomic(this.savesPath('slots.json'), JSON.stringify({ slots: this.slots() }) + '\n', this.env.root);
+    this.blobs.forEach((b, s) => { if (b && b.length) writeFileAtomic(this.savesPath('blob-' + s + '.bin'), b, this.env.root); });
   }
 
   // ---- running ----
@@ -1721,7 +1724,7 @@ export async function cmdSoak(env, a) {
     const c = g.cost();
     worst = Math.max(worst, c.peakPct);
     const upTo = g.fault ? g.fault.tick : ranTo;
-    const repeat = 'node ember-kit.mjs play ' + project.name + ' --seed ' + seed + ' --ticks ' + upTo + ' --keys random:' + seed + ':' + ticks + (pad === 'plus' ? ':plus --pad plus' : '');
+    const repeat = 'node ember-kit.mjs play ' + shellWord(project.name) + ' --seed ' + seed + ' --ticks ' + upTo + ' --keys random:' + seed + ':' + ticks + (pad === 'plus' ? ':plus --pad plus' : '');
     if (g.fault) findings.push({ kind: 'fault', seed, tick: g.fault.tick, message: g.fault.message, at: g.fault.file + ':' + g.fault.line, repeat });
     else {
       if (c.peakPct > 90) { near++; findings.push({ kind: 'over-budget', seed, peakPct: c.peakPct, message: 'a tick used ' + fmtPct(c.peakPct) + ' of the budget', repeat }); }

@@ -220,6 +220,49 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
   check(!nix('a:b.ember') && nix('../x') && nix('a/../b'), 'the Windows rules do not reach other systems; ".." is refused everywhere');
 
   // ============================ who chooses the site ============================
+  console.log('-- the saves folder and the printed commands');
+  {
+    const SAVER2 = 'global best: i64 = 0;\n@entry fn boot() -> i64 { best = load(0); return 1; }\n@on_tick fn tick() { cls(1); }\n';
+    const setup = () => {
+      const base = fresh('saves-link'), d = path.join(base, 'proj');
+      write(path.join(base, 'outside', 'secret.bin'), 'TOPSECRET');
+      write(path.join(d, 'g.ember'), SAVER2);
+      fs.mkdirSync(path.join(d, 'saves'), { recursive: true });
+      fs.symlinkSync(path.join(base, 'outside', 'secret.bin'), path.join(d, 'saves', 'blob-0.bin'));
+      return d;
+    };
+    const tryKit = async (kit) => {
+      const d = setup();
+      const r = await run(kit, ['play', 'g.ember', '--keys', 'wait 2', '--saves', 'saves'], { cwd: d, cache: fresh('c-sv'), site: SITE });
+      let copied = false;
+      try { copied = !fs.lstatSync(path.join(d, 'saves', 'blob-0.bin')).isSymbolicLink() && /TOPSECRET/.test(fs.readFileSync(path.join(d, 'saves', 'blob-0.bin'), 'utf8')); } catch { copied = false; }
+      return { r, copied };
+    };
+    if (process.platform !== 'win32') {
+      const a = await tryKit(KIT);
+      check(a.r.code === 2 && /outside the project folder/.test(a.r.err) && !a.copied, 'saves: a big save that is a link out of the project is refused, and nothing is copied into the project');
+      const b = await tryKit(mutant('sv-guard', "bytes = fs.readFileSync(this.savesPath('blob-' + s + '.bin'))", "bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin'))"));
+      check(b.copied || b.r.code === 0, 'control: with the check cut out the file outside is read by the game');
+    }
+    const d2 = fresh('saves-big');
+    write(path.join(d2, 'g.ember'), SAVER2);
+    fs.mkdirSync(path.join(d2, 'saves'));
+    fs.writeFileSync(path.join(d2, 'saves', 'blob-0.bin'), Buffer.alloc(200000, 65));
+    const big = await run(KIT, ['play', 'g.ember', '--keys', 'wait 2', '--saves', 'saves'], { cwd: d2, cache: fresh('c-sv2'), site: SITE });
+    check(big.code === 2 && /larger than a game can keep/.test(big.err), 'saves: a big save over 131,072 bytes is refused');
+    const ok = await run(mutant('sv-size', "if (bytes && bytes.length > BLOB_MAX) throw", "if (false) throw"), ['play', 'g.ember', '--keys', 'wait 2', '--saves', 'saves'], { cwd: d2, cache: fresh('c-sv3'), site: SITE });
+    check(ok.code !== 2 || !/larger than a game can keep/.test(ok.err), 'control: with the size check cut out it goes through');
+    // a file name with shell characters in a printed command
+    const d3 = fresh('name-quote');
+    const odd = 'a b$(echo x).ember';
+    write(path.join(d3, odd), 'global g: i64[2];\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { g[5] = 1; cls(1); }\n');
+    const so = await run(KIT, ['soak', odd, '--runs', '1', '--ticks', '60'], { cwd: d3, cache: fresh('c-sv4'), site: SITE });
+    const line = (/repeat: (.*)/.exec(so.out) || [])[1] || '';
+    check(/play "a b\\\$\(echo x\)\.ember"/.test(line), 'soak: the file name in the repeat line is quoted for a shell (' + line.slice(0, 60) + ')');
+    const un = await run(mutant('sv-quote', "'node ember-kit.mjs play ' + shellWord(project.name) +", "'node ember-kit.mjs play ' + project.name +"), ['soak', odd, '--runs', '1', '--ticks', '60'], { cwd: d3, cache: fresh('c-sv5'), site: SITE });
+    check(/play a b\$\(echo x\)\.ember/.test((/repeat: (.*)/.exec(un.out) || [])[1] || ''), 'control: without the quoting the name stands bare in the line');
+  }
+
   console.log('-- a project that wants to choose the site');
   const evil = await serve(SITE_DIR);
   async function claims(kit) {
