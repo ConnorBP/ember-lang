@@ -162,6 +162,23 @@ async function recordsTests() {
     g = await go(taken); check(g === '[true,false,true,4,true,false,true,4]', 'the driver: another window has the world, its writes are refused (4): they stay loose: ' + g);
     g = await go(grants, class extends RegionDriver { lockHeld() { return false; } }); control(g.endsWith('true,false,false,1]'), 'a driver that always waits for the lock: nothing is in the journal when the call returns (a page that is ended then loses it)');
   }
+  // the lock of a world is asked for two seconds of the page's own free time: a page that was busy for longer hears the answer after that, and has the world
+  {
+    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'console', 'region_store.js'), 'utf8');
+    const driverOf = (change) => { if (src.split(change[0]).length !== 2) throw new Error('region_store.js does not hold this once: ' + change[0]); const m = { exports: {} }; new Function('module', 'window', src.replace(change[0], change[1]))(m, undefined); return m.exports.RegionDriver; };
+    let n = 0;
+    // after(gone): when the browser answers (never, when somebody else has the lock)
+    const ask = async (Driver, answers, busyMs) => {
+      const locks = { request: (name, o, f) => new Promise((ok, no) => { let gone = false; o.signal.addEventListener('abort', () => { gone = true; const e = new Error('given up'); e.name = 'AbortError'; no(e); }); if (answers) setImmediate(() => setImmediate(() => { if (!gone) { f({}); ok(); } })); }) };
+      const d = new Driver({}, {}, { locks, lockPrefix: 'busy' + (++n) + ':' }), got = d.haveLock('5');
+      await null; await null; const t0 = Date.now(); while (Date.now() - t0 < busyMs) { /* the page is busy */ }
+      return got;
+    };
+    check((await ask(RegionDriver, true, 2300)) === true, 'a page that is busy for 2.3 seconds while its lock is given: it has the world');
+    check((await ask(RegionDriver, false, 0)) === false, 'a world another window holds is given up');
+    const byClock = driverOf(['let timer = ac ? setTimeout(piece, 100) : null;', 'let timer = ac ? setTimeout(function () { ac.abort(); }, 2000) : null;']);
+    control((await ask(byClock, true, 2300)) === false, 'a limit by the clock alone refuses the busy page its own world');
+  }
   // erase takes one world's exact keys only
   const be4 = new MemBackend(); const rs4 = new RegionStore(be4, 'x:');
   await rs4.write('1', 0, 0, A); await rs4.write('12', 0, 0, A); await rs4.write('1', 5, -5, A);

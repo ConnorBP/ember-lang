@@ -228,9 +228,12 @@
       releasing.set(name, done);
       h.got = before.then(function () {
         return new Promise(function (resolve) {
-          // asked for 2 seconds: a window that was closed or reloaded a moment ago may not have let go yet
+          // asked for 2 seconds: a window that was closed or reloaded a moment ago may not have let go yet. The time is counted in pieces of a tenth of a second: a page that is busy (a big
+          // game being compiled, a slow phone) hears the answer as late as the clock, and a refusal holds for the whole session (nothing that is built is stored)
           const ac = typeof AbortController === 'function' ? new AbortController() : null;
-          const timer = ac ? setTimeout(function () { ac.abort(); }, 2000) : null;
+          let left = 20;
+          const piece = function () { if (--left <= 0) ac.abort(); else timer = setTimeout(piece, 100); };
+          let timer = ac ? setTimeout(piece, 100) : null;
           let req;
           try {
             req = locks.request(name, ac ? { signal: ac.signal } : { ifAvailable: true }, function (lock) {
