@@ -382,7 +382,7 @@ async function openSection() {
   };
   for (const [level, wait] of QUICK ? [[1, 4200]] : [[1, 1300], [1, 4200], [1, 9000], [2, 4200]]) for (const way of ['put', 'take']) {
     const q = await look(CART, level, wait, way); check(q.ok, (level === 1 ? 'NORMAL' : 'HARSH') + ': a crate that stays open for ' + Math.round(wait / 60) + ' seconds, then one more stack ' + (way === 'put' ? 'in' : 'out') + ': TIN ' + show(q.c, ids) + ', read again ' + show(q.d, ids)); }
-  { const q = await look(mutate(mutate(CART, '(u == g_bag_crate && s > 3)) { return; }', 'false) { return; }'), 'st_on(u) && u != g_bag_crate)', 'st_on(u))'), 1, 4200, 'put'); control(!q.ok, 'an open crate that is let go like any other (' + show(q.c, ids) + ', read again ' + show(q.d, ids) + ')'); }
+  { const q = await look(mutate(mutate(mutate(CART, '(u == g_bag_crate && s > 3)) { return; }', 'false) { return; }'), 'st_on(u) && u != g_bag_crate)', 'st_on(u))'), '(g_cr_on[g_bag_crate] == 0 || vox_get(', '(vox_get('), 1, 4200, 'put'); control(!q.ok && (q.c[K.I_RESIN] || 0) !== 50, 'an open crate that is let go like any other (' + show(q.c, ids) + ', read again ' + show(q.d, ids) + ')'); }
   // one falls while a crate is open, wakes, and opens the satchel a second or more than a minute later
   const fall = async (src, later, way) => {
     LEVEL = 1; const g = await fresh(src); const { s, host, bx, bz } = g; await give(s, 23, K.B_CRATE, 1); await put(s, K.B_CRATE, bx + 2, bz + 2); await give(s, 23, 0, 0); await settle(s); await give(s, 0, K.I_TIN, 50); await give(s, 1, K.I_SILK, 20); await cmd(s, 6, 0);
