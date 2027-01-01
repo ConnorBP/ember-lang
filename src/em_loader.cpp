@@ -57,8 +57,11 @@ constexpr const char* kCoroYieldNative = "__ember_coro_yield";
 // and `__ember_gc_write_barrier`) rely on compiler/emitter invariants (e.g. GC
 // frame-root maps) that loaded .em modules do not establish. Only
 // `__ember_coro_yield` (the lowering of `yield`, tracked via
-// `coroutine_body_slots`) is allowed in loaded modules.
+// `coroutine_body_slots`) is allowed in loaded modules, and the two behind
+// `a == b` and `a < b` of texts: they read two u8[] like any native that takes
+// a text, keep nothing and need nothing from the compiler.
 bool is_forbidden_internal_native(const std::string& name) {
+    if (name == "__ember_text_eq" || name == "__ember_text_cmp") return false;
     static constexpr const char kPrefix[] = "__ember_";
     static constexpr size_t kPrefixLen = sizeof(kPrefix) - 1;
     return name.size() >= kPrefixLen &&

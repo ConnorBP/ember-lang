@@ -1369,6 +1369,7 @@ void register_list_natives(std::unordered_map<std::string, NativeSig>& natives) 
     add2("__ember_map_found", (void*)&n_text_found, false);
     add2("__ember_map_set_text", (void*)&n_text_set, true);
     add2("__ember_text_eq", (void*)&n_text_eq, true);
+    natives["__ember_text_eq"].ret = type_bool();   // 0 or 1, as the call says that sema makes of `a == b` (a .em module is held to it when it is loaded)
     add2("__ember_text_cmp", (void*)&n_text_cmp, true);
 }
 
