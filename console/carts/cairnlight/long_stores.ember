@@ -290,6 +290,17 @@ fn st_near_scan() {
         if (!st_cell_taken(st_px[i], st_py[i], st_pz[i])) { st_place(st_px[i], st_py[i], st_pz[i], 0, 0 - 1, 0); return; }
     }
 }
+// a bundle of the land goes to another cell, whole or not at all (the piece it comes to may be full): it is set there, then taken away here
+fn st_bmove(x: i64, y: i64, z: i64, tx: i64, ty: i64, tz: i64) {
+    let n: i64 = thing_near(x, z, 0, K_BUNDLE); let mut ids: i64[8]; let mut m: i64 = 0; let mut ok: bool = true;
+    for (let mut i: i64 = 0; i < n && ok; i += 1) {
+        let t: i64 = thing_nth(i);
+        if (thing_get(t, 2) != y || m > 3) { continue; }
+        ids[m] = t; ids[m + 4] = thing_put(K_BUNDLE, tx, ty, tz, thing_get(t, 4), thing_get(t, 5), thing_get(t, 6), thing_get(t, 7)); ok = ids[m + 4] != 0; m += 1;
+    }
+    for (let mut i: i64 = 0; i < m; i += 1) { thing_del(ids[ok ? i : i + 4]); }
+    if (ok) { st_place(x, y, z, tx, ty, tz); }
+}
 fn st_bundles_tick() {          // every four ticks, before the list is looked at: a bundle of the land you touch is taken up, and none hangs in the air or lies under a block
     if (st_nf || (g_play_t & 15) == 0) { st_near_scan(); }
     for (let mut j: i64 = 0; j < st_nn; j += 1) {
@@ -298,9 +309,7 @@ fn st_bundles_tick() {          // every four ticks, before the list is looked a
             let v: i64 = vox_get(x, y, z); let mut to: i64 = NONE;
             if (v > 0) { to = st_bcell(x, y, z); } else if (v == B_AIR && y > 1 && vox_get(x, y - 1, z) == B_AIR && !st_cell_taken(x, y - 1, z)) { to = cell(x, y - 1, z); }
             if (!is_none(to)) {
-                let n: i64 = thing_near(x, z, 0, K_BUNDLE); let tx: i64 = px_of(to); let ty: i64 = py_of(to); let tz: i64 = pz_of(to); let mut ok: bool = tx >> 4 == x >> 4 && tz >> 4 == z >> 4;          // (all its parts go, or none: only inside its piece nothing can refuse)
-                for (let mut i: i64 = 0; i < n && ok; i += 1) { let t: i64 = thing_nth(i); if (thing_get(t, 2) == y) { thing_set(t, 1, tx); thing_set(t, 2, ty); thing_set(t, 3, tz); } }
-                if (ok) { st_place(x, y, z, tx, ty, tz); }
+                st_bmove(x, y, z, px_of(to), py_of(to), pz_of(to));
                 st_nf = true; return;
             }
         }

@@ -289,6 +289,13 @@ async function basicsSection() {
   const after = await countHere(s); const ids = [...new Set([...Object.keys(before), ...Object.keys(after)])].map(Number);
   check(same(before, after, ids) && (await cmd(s, 606)).length > 0, 'touched, everything is back (' + show(before, ids) + ' | ' + show(after, ids) + ')');
   await settle(s); check((await landOf(s, 33)).length === 0 && (await cmd(s, 614, 0, 0, 0, 1))[2] < 0, 'and nothing of it is left in the land, nor a mark');
+  // a bundle that is buried comes up, also over the border of a piece, and one that loses its ground sinks; whole
+  { const ex = ((bx >> 4) << 4) + 15, ez = bz - 4, lie = async () => { const t = await landOf(s, 33); return t.length ? [t[0].x, t[0].y, t[0].z, t.length, t[0].v, JSON.stringify(t.map((q) => stacksOf(q.w, 0, 12)))] : []; };
+    for (let dx = -3; dx < 5; dx++) for (let dz = -3; dz < 4; dz++) await cmd(s, 16, ex + dx, FLOOR + 1, ez + dz, 0);
+    for (let i = 0; i < 14; i++) await cmd(s, 609, 200 + i, 7 + i, ex, FLOOR + 1, ez); await settle(s); const a = await lie();
+    for (let dx = -2; dx < 1; dx++) for (let dz = -2; dz < 3; dz++) for (let y = 1; y < 12; y++) await cmd(s, 16, ex + dx, FLOOR + y, ez + dz, K.B_SLATE); await run(s, 80, 0); const b = await lie();
+    check(a.length && a[0] === ex && a[3] === 2 && b.length && b[0] > ex && b[4] === 0 && b[5] === a[5], 'a bundle of two parts that is buried at the border of a piece lies beside the rock afterwards, whole (' + JSON.stringify([a.slice(0, 5), b.slice(0, 5)]) + ')');
+    await cmd(s, 16, b[0], b[1] - 1, b[2], 0); await run(s, 40, 0); const c = await lie(); check(c.length && c[1] < b[1] && c[5] === b[5], 'where its ground is dug away it sinks (' + JSON.stringify(c.slice(0, 5)) + ')'); }
   g.host.drv.unbind();
 }
 
