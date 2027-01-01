@@ -49,6 +49,8 @@ fn more_ops(op: i64) {
     if (op == 714) { for (let mut i: i64 = 0; i < load(51); i += 1) { let e: i64 = wk_make(K_STOKE, load(52) + i, 40, load(53)); cs_put(e, load(54), 1); } }          // what many kilns there were given
     if (op == 709) { g_it_id[0] = load(51); g_it_n[0] = load(52); g_it_x[0] = load(53) * 256 + 128; g_it_y[0] = load(54) * 256 + 100; g_it_z[0] = load(55) * 256 + 128; g_it_t[0] = 0; g_it_hold[0] = 90; }          // something you let go of over a cell
     if (op == 710) { g_hint_seen = 0; g_set_hints = 1; }
+    if (op == 716) { let keep: i64 = g_world; g_world = load(51); tracen(rec_here(load(52)) ? 1 : 0); tracen(rec_here(load(53)) ? 1 : 0); let mut has: i64 = 0; for (let mut i: i64 = 0; i < NBUILD; i += 1) { if (BUILD_IDS[i] >= B_BELT && BUILD_IDS[i] <= B_SPOUT) { has = 1; } } tracen(has); g_world = keep; }
+    if (op == 717) { tracen(drop_of(load(51))); tracen(hardness(load(51))); tracen(tool_for(load(51))); }
     if (op == 715) { tracen(g_stk); }
     if (op == 712) { let i: i64 = load(51); let id: i64 = g_inv_id[i]; let n: i64 = g_inv_n[i]; g_inv_n[i] = 0; g_inv_id[i] = 0; lk_put_bundle(id, n, load(52), load(53), load(54)); }          // a stack of the satchel in a bundle, in one tick
     if (op == 713) { let mut c: i64 = 0; for (let mut i: i64 = NSLOT - 1; i >= 0; i -= 1) { if (g_inv_n[i] > 0 && (g_inv_id[i] == B_CRATE || g_inv_id[i] == B_SPOUT || g_inv_id[i] == B_BELT || g_inv_id[i] == B_KILN)) { g_inv_n[i] = 0; } if (g_inv_n[i] == 0) { g_inv_id[i] = 0; c += 1; if (c == 1) { g_inv_id[i] = load(51); g_inv_n[i] = 1; } else if (c == 2 && load(52) != 0) { g_inv_id[i] = load(52); g_inv_n[i] = 1; } } } tracen(c); }          // one of a thing (and of another) into places that are empty (what the test itself puts up is taken out first)
@@ -78,7 +80,6 @@ async function readInto(s, b) {
   return { lists, work, body };
 }
 async function countHere(s) { const b = S.books(), r = await readInto(s, b); return sum([...b.values(), r.body]); }
-// the count three times over one's shoulder: what is there stays there while the belts run
 const IDS = [K.I_RESIN, K.I_TIN, K.I_COPPER, K.I_BRONZE, K.I_SILK, K.I_SHARD];
 
 // ---- building ----
@@ -104,13 +105,13 @@ async function wordsSection() {
   section('words');
   const g = await S.fresh(CART), { s } = g;
   const a = await cmd(s, 124, BELT), b = await cmd(s, 124, SPOUT); check(a[0] + 400 === 16 && b[0] + 400 === 20 && a[1] + 400 > 40 && b[1] + 400 > 40, 'BELT and SPOUT have names and a line of use (' + a.concat(b) + ')');
-  for (let q = 0; q < 4; q++) { const e = await cmd(s, 604, 0, 0, 0); void e; }
   const r = S.recipe('B_BELT'), p = S.recipe('B_SPOUT'); await S.give(s, 0, K.I_BRONZE, 3); await S.give(s, 1, K.B_BOARDS, 5); await S.give(s, 2, K.B_WORKSTONE, 1); await S.put(s, K.B_WORKSTONE, g.bx + 1, g.bz + 1);
   const m1 = await cmd(s, 613, r), m2 = await cmd(s, 613, p), n = [(await cmd(s, 14, 0, 0, 0, BELT))[1], (await cmd(s, 14, 0, 0, 0, SPOUT))[1], (await cmd(s, 14, 0, 0, 0, K.I_BRONZE))[1], (await cmd(s, 14, 0, 0, 0, K.B_BOARDS))[1]];
   check(m1[0] === 1 && m2[0] === 1 && n.join() === '8,1,0,0', 'eight belts from 1 BRONZE and 2 BOARDS, a spout from 2 BRONZE and 3 BOARDS (' + n + ')'); end(g);
-  // the island knows neither
-  const old = mutate(CART, 'global g_world: i64 = 3;', 'global g_world: i64 = 3; global zz_isle: i64 = 0;');
-  void old;
+  // the islands and the Builder: no recipe, and not among what the Builder is given; every direction of a belt is the one thing BELT when it is dug
+  const isles = async (src) => { const h = await S.fresh(src, { bare: true }), o = []; for (const w of [0, 1, 2, 3]) o.push((await cmd(h.s, 716, w, r, p)).join('')); const same1 = []; for (let q = 0; q < 5; q++) same1.push((await cmd(h.s, 717, BELT + q)).join(':')); end(h); return [o.join(' '), same1.join(' ')]; };
+  const q = await isles(CART); check(q[0] === '000 000 000 110', 'only the Long Land makes belts and spouts, and the Builder is not given any (' + q[0] + ')'); check(q[1] === '48:30:2 48:30:2 48:30:2 48:30:2 52:30:2', 'dug with the hatchet, each way of a belt leaves a BELT (' + q[1] + ')');
+  const c = await isles(mutate(CART, ' || o == B_BELT || o == B_SPOUT) || g_world == 3', ') || g_world == 3')); control(c[0] !== '000 000 000 110', 'recipes that every world has (' + c[0] + ')');
 }
 
 // ================================================================ laying
