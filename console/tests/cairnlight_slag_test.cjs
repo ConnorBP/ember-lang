@@ -278,8 +278,8 @@ function balance(rows) {
     const names = Object.keys(MORE[kind]), sum = {}, won = {}; let n = 0; names.forEach((q) => { sum[q] = 0; won[q] = 0; });
     if (names.some((q) => !(rows[kind + q] || []).length)) continue;
     for (let s = 0; s < 200; s++) {          // two hundred arrivals: the played seconds of one of the seeds, and a place and an hour by a hash
-      const h = Math.imul(s + 7, 2654435761) >>> 0, p = { water: h % 10 < 6, kegs: ((h >> 5) & 1) === 1, stone: ((h >> 7) & 1) === 1, hour: (h >> 9) % 43200 }; let best = '', bc = 1e9;
-      for (const q of names) { const l = rows[kind + q], c = l[s % l.length], v = c.s + MORE[kind][q](p); sum[q] += v; if (v < bc) { bc = v; best = q; } }
+      let h = Math.imul(s + 7, 2654435761) >>> 0; const draw = (n) => { h = (Math.imul(h ^ (h >>> 15), 2246822519) + 101) >>> 0; return (h >>> 9) % n; }, p = { water: draw(10) < 6, kegs: draw(2) === 1, stone: draw(2) === 1, hour: draw(43200) }; let best = '', bc = 1e9;
+      for (const q of names) { const l = rows[kind + q], c = l[s % l.length], v = c.s + c.goods + MORE[kind][q](p); sum[q] += v; if (v < bc) { bc = v; best = q; } }
       won[best]++; n++;
     }
     const avg = names.map((q) => sum[q] / n).sort((a, b) => a - b), top = Math.max(...names.map((q) => won[q])) / n;
