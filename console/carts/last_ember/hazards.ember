@@ -201,6 +201,19 @@ fn eff_speed() -> i64 { return (g_speed * slow_scale(g_slow)) / 16; }
 
 fn pu_gap() -> i64 { return (PU_GAP_BASE + rnd(PU_GAP_RND)) * FP; }
 
+// what took the last of the heat, in words
+global g_why: i64 = K_NONE;
+fn draw_why(y: i64) {
+    if (g_why == K_PUDDLE)      { center_text("BY A PUDDLE: JUMP IT", y, FROST, -1); }
+    else if (g_why == K_SHARD)  { center_text("BY AN ICE SHARD: JUMP IT", y, FROST, -1); }
+    else if (g_why == K_DROP)   { center_text("BY A BIG RAINDROP", y, FROST, -1); }
+    else if (g_why == K_FLAKE)  { center_text("BY A SNOWFLAKE", y, FROST, -1); }
+    else if (g_why == K_HAIL)   { center_text("BY A HAILSTONE", y, FROST, -1); }
+    else if (g_why == K_WISP)   { center_text("BY A COLD WISP", y, FROST, -1); }
+    else if (g_why == K_ICICLE) { center_text("BY AN ICICLE", y, FROST, -1); }
+    else if (g_why == K_WAVE)   { center_text("BY A WAVE: JUMP IT", y, FROST, -1); }
+}
+
 fn hurt() {
     if (g_inv > 0) { return; }
     if (g_shield > 0) {
@@ -302,6 +315,7 @@ fn update_hazards(spd: i64, haz_step: bool) {
                     burst(PX + 4, top, 8, GLOW, 384);
                     play_seq(5);
                 } else {
+                    g_why = hz[i].kind;
                     hurt();
                 }
             }
