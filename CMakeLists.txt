@@ -1830,6 +1830,18 @@ foreach(t float_index_load global_narrow_fields global_slice_reassign
           licm_regalloc nan_compare slice_arg_homes try_regalloc)
     ember_passes_case(x86ir_${t} valid_fix_x86ir_${t}.ember 42 licm)
 endforeach()
+# Register allocation with the operand-aware code of JIT levels 1 and 2: `x = a + x` with x in a register.
+foreach(l 0 1 2)
+    ember_passes_case(operand_in_target_l${l} valid_fix_operand_in_target_register.ember 62 "constprop,cse,dce --jit-level ${l}")
+    ember_passes_case(operand_in_target_full_l${l} valid_fix_operand_in_target_register.ember 62
+        "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco --jit-level ${l}")
+endforeach()
+# A copy into a global carries a direction mark where other instructions name a value: the check after each pass must not read it.
+foreach(t "ssa" "inline,ssa,constprop,forward,copyprop,instcombine,cse,gvn,licm,lsr,bounds-elim,boolbranch,dce,dse,simplifycfg,spill_elim,peephole"
+          "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")
+    string(LENGTH "${t}" _ember_n)
+    ember_passes_case(global_copy_mark_${_ember_n} valid_fix_array_copied_into_global.ember 62 "${t}")
+endforeach()
 ember_passes_case(x86ir_float_mod valid_fix_x86ir_float_mod.ember 45 licm)
 # GA-LANG-03 (namespaced struct/enum types): full pass pipeline must match the no-pass result.
 ember_passes_case(b3_ns_struct_qualified valid_ns_struct_qualified.ember 60 "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco")

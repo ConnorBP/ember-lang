@@ -660,6 +660,20 @@ struct EmitCtx {
         fail_unhomed("int", v);
     }
 
+    // The register a scalar int VReg already lives in (its pool register, or the
+    // one its home slot is promoted to), or rax when reading it takes a load.
+    // Whoever writes an operand into a register of its own choice asks this
+    // about the operands that are still to be read.
+    Reg int_resident_reg(VReg v) const {
+        if (v == 0) return Reg::rax;
+        if (ra_in_reg(v)) return ra_reg(v);
+        auto it = vregs.find(v);
+        int32_t off = it != vregs.end() ? it->second.frame_off : 0;
+        if (is_emitter_slot(off)) return Reg::rax;
+        if (const int32_t ro = ra_frame_off(v); ro != 0) off = ro;
+        return off != 0 && ra_promoted_frame(off) ? ra_frame_reg(off) : Reg::rax;
+    }
+
     // ─── normalize rax to a type's int width (mirrors CG::normalize_rax) ───
     // A plain bool is a 1-byte value: zero-extend its low byte. Without this
     // an 8-byte frame read of a packed bool struct field (the ordinary
@@ -4517,14 +4531,16 @@ struct EmitCtx {
             };
             if (in.src2 != 0) {
                 load_int_vreg(in.src2);
-                e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
                 if (has_range_ops) {
-                    e.cmp_reg_reg(Reg::rcx, Reg::r9);
+                    // r9 stays as it is: one of the three numbers the trap
+                    // reports may live there (this check is its last use).
+                    e.cmp_reg_reg(Reg::rcx, Reg::rax);
                     Label ok = e.alloc_label();
                     e.jcc(Cond::b, ok);
                     emit_range_trap();
                     e.bind(ok);
                 } else {
+                    e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
                     emit_bounds_check_reg(Reg::rcx, Reg::r9, !in.meta.range_check);
                 }
             } else {
@@ -4785,7 +4801,11 @@ struct EmitCtx {
             }
         } else {
             const bool is_shift = in.op == ThinOp::Shl || in.op == ThinOp::Shr;
-            Reg lhs = resolve_int_operand(in.src1, out_reg, /*allow_rax_fwd=*/out_reg == Reg::rax);
+            // The left side is read first. out_reg may be the register the right
+            // side lives in (`x = a + x` with x promoted): then the left side
+            // goes through rax, and out_reg is written only when both are read.
+            const Reg lhs_tmp = int_resident_reg(in.src2) == out_reg ? Reg::rax : out_reg;
+            Reg lhs = resolve_int_operand(in.src1, lhs_tmp, /*allow_rax_fwd=*/lhs_tmp == Reg::rax);
             Reg rhs = resolve_int_operand(in.src2, Reg::rcx, /*allow_rax_fwd=*/out_reg != Reg::rax && lhs != Reg::rax);
             if (is_shift) {
                 if (lhs == Reg::rcx) { e.mov_reg_reg(Reg::rax, lhs); lhs = Reg::rax; }
@@ -4794,7 +4814,7 @@ struct EmitCtx {
                 emit_shift_reg_cl(out_reg, in.op == ThinOp::Shl ? 4 : (is_unsigned ? 5 : 7));
             } else if (out_reg == rhs && out_reg != lhs) {
                 // Avoid clobbering rhs when moving lhs into out_reg.
-                e.mov_reg_reg(Reg::rax, lhs);
+                if (lhs != Reg::rax) e.mov_reg_reg(Reg::rax, lhs);
                 emit_alu_reg_reg(in.op, Reg::rax, rhs);
                 e.mov_reg_reg(out_reg, Reg::rax);
             } else {

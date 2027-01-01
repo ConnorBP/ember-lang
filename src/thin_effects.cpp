@@ -1116,8 +1116,6 @@ bool verify_gc_roothome_cfg(const ThinFunction& f, std::string* err) {
             fe_uses(in, [&](VReg u) {
                 if (ok && !check_use(u, b, i, "instr")) ok = false;
             });
-            if (ok && in.op == ThinOp::CopyBytes && in.src1 != 0)
-                ok = check_use(in.src1, b, i, "CopyBytes src1");
             if (!ok) return false;
 
             // 2. Redefinition of dst (and dst+1 for a pair) kills prior facts.
