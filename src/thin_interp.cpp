@@ -424,7 +424,9 @@ size_t interp_side_fingerprint(const ThinFunction& f) {
     }
     return n;
 }
+#if !defined(__EMSCRIPTEN__)
 bool g_interp_audit = false;   // interp_set_audit_for_test
+#endif
 std::mutex g_interp_side_mu;   // building the tables (not reading them): two threads running the same function for the first time
 const ThinFunction::InterpSide& interp_side_slow(const ThinFunction& f, bool use_gc_env, uint64_t run);
 inline const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f, bool use_gc_env, uint64_t run) {
@@ -3049,7 +3051,7 @@ static void interpret_thin_impl(InterpCtx& ic) {
     BC_CASE(OP_LE)   { A_I(B_I <= C_I ? 1 : 0); BC_NEXT(); }
     BC_CASE(OP_LTU)  { A_I(B_U < C_U ? 1 : 0); BC_NEXT(); }
     BC_CASE(OP_LEU)  { A_I(B_U <= C_U ? 1 : 0); BC_NEXT(); }
-    BC_CASE(OP_LAND) { A_I((B_I != 0) & (C_I != 0) ? 1 : 0); BC_NEXT(); }
+    BC_CASE(OP_LAND) { A_I((B_I != 0) && (C_I != 0) ? 1 : 0); BC_NEXT(); }
     BC_CASE(OP_LOR)  { A_I((B_I | C_I) != 0 ? 1 : 0); BC_NEXT(); }
 
     // ── floats ──
@@ -3232,10 +3234,11 @@ static void place_trap(const InterpRun& run, InterpTrap& t) {
 } // anon namespace
 
 // ─── the public entry points ───
-void interp_set_audit_for_test(bool on) { g_interp_audit = on; }
 #if defined(__EMSCRIPTEN__)
+void interp_set_audit_for_test(bool) {}
 void interp_set_fault_for_test(int) {}
 #else
+void interp_set_audit_for_test(bool on) { g_interp_audit = on; }
 void interp_set_fault_for_test(int fault) { interp_bc::g_bc_fault = fault; }
 #endif
 InterpEpoch::InterpEpoch() : no(next_run()) {}
