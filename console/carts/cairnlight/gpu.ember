@@ -9,6 +9,7 @@
 import "long_light.ember";
 import "long_glass.ember";
 import "gpu_water.ember";
+import "long_drift.ember";
 import "gpu_track.ember";
 // the walk's hit as this cart reads it: the default Hit and `farx`, for a cell of the far map its sun byte (bits 0..7) and a lamp bit (bit 8); `panes`: how many blocks of glass or ice the look went through (0 to 3),
 // `pane`: the first one's word (its block 0..6, side 7..9, texel 12..17, an outer edge 21, the texel's colour 22..25, near 26, top row 27, diagonal 28..29; the hit's place and a miss's `out` are what lies behind it, bent)
@@ -134,6 +135,7 @@ fn gl_tick_setup(ex: i64, ey: i64, ez: i64) {
     gl_hue_fill();
     gl_tone_fill();
     water_tick(ex >> 8, ez >> 8);
+    drift_tick(ex, ez);          // the rivers' run, the rings, the wake (long_drift.ember)
     lm_frame(ex, ey, ez);   // the lamps that move (long_light.ember): the choice of this frame
     gl_reach = gl_reach_now();
     gl_fog_setup();
@@ -542,7 +544,7 @@ fn land(x: f32, y: f32) -> i64 {
             }
             // running water has streaks of its own (gl_streak); foam on the open sea; the path of the sun or the moon; a lamp's light on the crests near it
             if (run > 15 && s * 3.6 > 2.2) { if (s * 3.6 > 2.55) { col = C_MIST; } b = b * 1.2; }
-            if (crest > 1.5) { col = C_FROST; b = 0.25 + fb * 0.0075; }
+            if (crest > 1.5) { col = crest > 1.8 ? C_FROST : C_MIST; b = 0.25 + fb * 0.0075; }
             let shine: f32 = dot(sd, gl_shine);
             if (shine > 0.995 || (shine > 0.976 && gl_dusk > 0.2)) {
                 // Gate the sun path with the existing sun shadow map (hills, cliffs, overhangs); leave the moon path untouched.
