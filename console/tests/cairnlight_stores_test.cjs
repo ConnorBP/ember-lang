@@ -4,10 +4,12 @@
 // doubled, so the game is played by thousands of random actions, killed at random ticks, loaded, and every item is counted. Sections:
 //   numbers   the things of the satchel are 128 to 146: names, uses, sources and pictures are those of 48 to 66 before; a save holds the old numbers
 //   basics    place, fill, empty, break; the way of a crate through the hand, the block and the land; kilns, hearths, rushlights, lamps, crops, bundles; more than the lists held
+//   washed    a seedling the hand, running water or a keg takes gives its seed back, and its thing goes at once
 //   full      a piece of land that holds 64 things: the next crate, light and seed are refused with a sentence, and nothing is taken
 //   away      what burns or grows while one is away and while one sleeps, against the same things with the player beside them
 //   open      a crate that stays open for minutes while the world goes on behind it, a fall with a crate open, a keg that takes the crate one looks into
 //   failing   writes of the land that fail once and for minutes, a store that refuses the block: the battery dies at EVERY moment at which something has reached the store, and each time everything is there
+//   arrive    an entry that waits for its land does not go into it in the tick in which one arrives and the land is not made yet
 //   border    a bundle that is buried beside the border of two region files, the same way
 //   damaged   one region file that cannot be read: the crates of the rest of the land go on working
 //   kept      a kiln's work, heaps on the ground, a bundle with 48 kinds, twenty crates in hand: what the block holds comes back as it was
@@ -102,6 +104,7 @@ fn ts_ops(op: i64) {
     if (op == 623) { ts_said(load(51), 0); }
     if (op == 625) { ts_level = load(51); g_diff = ts_level; }
     if (op == 626) { drop_out(load(51), load(52), load(53), load(54), load(55)); }          // a heap on the ground
+    if (op == 628) { g_px = load(51) * 256 + 128; g_py = load(52) * 256; g_pz = load(53) * 256 + 128; for (let mut u: i64 = 0; u < 64; u += 1) { if (st_on(u)) { tracen(u); tracen(st_s[u]); st_visit(u); } } }          // one arrives somewhere, and every entry is asked before the eye is there
     if (op == 627) { tracen(g_bag_crate); tracen(g_msg); tracen(g_mode); }
     if (op == 621) { let was: i64 = g_time; g_time += load(51); tracen(was); }
 }
@@ -312,6 +315,20 @@ async function basicsSection() {
   g.host.drv.unbind();
 }
 
+// ================================================================ a seedling that is taken away: by the hand, by running water, by a keg (and a rushlight the water takes)
+async function washedSection() {
+  section('washed');
+  const gone = async (src, how) => {
+    LEVEL = 1; const g = await fresh(src), { s, host, bx, bz } = g; await give(s, 1, K.B_LAMP, 1); await put(s, K.B_LAMP, bx + 4, bz + 7); await cmd(s, 16, bx + 4, FLOOR, bz + 4, K.B_LOAM); await give(s, 0, K.I_SEED_A, 1); const sown = await put(s, K.I_SEED_A, bx + 4, bz + 4);
+    await give(s, 2, K.B_RUSH, 1); await put(s, K.B_RUSH, bx + 3, bz + 2); await cmd(s, 120, bx - 9, FLOOR + 1, bz - 9, 0, 0);
+    if (how === 'the hand') await cmd(s, 604, bx + 4, FLOOR + 1, bz + 4); else if (how === 'running water') await cmd(s, 16, bx + 1, FLOOR + 1, bz + 3, K.B_WATER); else await cmd(s, 610, bx + 4, FLOOR + 1, bz + 6);
+    await run(s, how === 'running water' ? 160 : 4, 0); const t = await countHere(s), crops = (await landOf(s, 32)).length, lights = (await landOf(s, 31)).filter((x) => x.v !== K.B_LAMP && x.v !== K.B_RUSH).length; host.drv.unbind();
+    return { ok: sown.ok && (t[K.I_SEED_A] || 0) === 1 && crops === 0 && lights === 0, seeds: t[K.I_SEED_A] || 0, crops, lights };
+  };
+  for (const how of ['the hand', 'running water', 'a keg']) { const q = await gone(CART, how); check(q.ok, 'a seedling that ' + how + ' takes gives its seed back, and is no thing of the land from then on (' + JSON.stringify(q) + ')'); }
+  const c = await gone(mutate(CART, 'st_washed(was, x, y, z, now == B_RUN);', ''), 'running water'); control(!c.ok, 'water that says nothing to the seedling it takes (' + JSON.stringify(c) + ')');
+}
+
 // ================================================================ a full piece of land
 async function fullSection() {
   section('full');
@@ -421,6 +438,21 @@ async function failingSection() {
     ['an entry that goes into the land before its block is safe', 'if (st_s[u] == 2 && st_apply(u))', 'if (st_s[u] <= 2 && st_apply(u))', refused(1, 4)],
   ];
   for (const [name, a, b, f] of wrong) { const q = await journey(mutate(CART, a, b), f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
+}
+
+// ================================================================ the tick in which one arrives somewhere: the land there is not here yet
+async function arriveSection() {
+  section('arrive');
+  const trip = async (src) => {
+    LEVEL = 1; const g = await fresh(src), { s, host, bx, bz } = g, x2 = bx + 300, ids = [K.I_RESIN, K.I_TIN, K.I_SILK]; await floor(s, x2 - 12, bz - 12, 24, 24); await go(s, x2, FLOOR + 1, bz); await floor(s, x2 - 12, bz - 12, 24, 24); await go(s, x2, FLOOR + 1, bz);
+    await give(s, 0, K.B_CRATE, 1); await put(s, K.B_CRATE, x2 + 3, bz + 3); await give(s, 0, K.I_TIN, 50); await cmd(s, 601, x2 + 3, FLOOR + 1, bz + 3); await cmd(s, 602, 0, 1); await cmd(s, 603); await cmd(s, 609, K.I_RESIN, 40, x2 + 7, FLOOR + 1, bz + 7); await cmd(s, 609, K.I_SILK, 5, x2 + 7, FLOOR + 1, bz + 7); await settle(s); const want = await countHere(s);
+    // over there a bundle is taken up and the crate emptied; the block is refused until one is back here: then it is safe, and its entries wait for their land
+    host.bs.refuse = (slot) => slot === 3; await cmd(s, 120, x2 + 7, FLOOR + 1, bz + 7, 0, 0); await run(s, 30, 0); await cmd(s, 601, x2 + 3, FLOOR + 1, bz + 3); await cmd(s, 602, 0, 0); await cmd(s, 603); await go(s, bx, FLOOR + 1, bz); host.bs.refuse = null; await settle(s);
+    const steps = (await cmd(s, 628, x2, FLOOR + 1, bz)).filter((_, i) => i % 2); await go(s, x2, FLOOR + 1, bz); await settle(s); const c = await countHere(s); await settle(s); await kill(s, host); const t = await boot(host, src); await toPlay(t); await go(t, x2, FLOOR + 1, bz); await settle(t); const d = await countHere(t); host.drv.unbind();
+    return { ok: steps.length === 2 && steps.every((v) => v === 2) && same(c, want, ids) && same(d, want, ids), steps, c: show(c, ids), d: show(d, ids), want: show(want, ids) };
+  };
+  const q = await trip(CART); check(q.ok, 'two entries wait for their land; in the tick in which one arrives there and the land is not made yet neither goes into it (' + JSON.stringify(q) + ')');
+  const c = await trip(mutate(CART, 'return max(abs(x - st_vx), abs(z - st_vz)) + 16 < vox_ready();', 'return max(abs(x - (g_px >> 8)), abs(z - (g_pz >> 8))) + 16 < vox_ready();')); control(!c.ok, 'land that is asked for from where one stands, not from where the eye was set to last (' + c.c + ' of ' + c.want + ')');
 }
 
 // ================================================================ a bundle beside the border of two region files
@@ -775,10 +807,12 @@ async function main() {
   M = await L.openModule(MODULE);
   if (want('numbers')) await numbersSection();
   if (want('basics')) await basicsSection();
+  if (want('washed')) await washedSection();
   if (want('full')) await fullSection();
   if (want('kept')) await keptSection();
   if (want('open')) await openSection();
   if (want('failing')) await failingSection();
+  if (want('arrive')) await arriveSection();
   if (want('border')) await borderSection();
   if (want('damaged')) await damagedSection();
   LEVEL = 1;

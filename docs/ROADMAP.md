@@ -4210,6 +4210,10 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Lesson about saves in two files:** "written in the same tick" had been true for the game's saves and not for the console's own clock beside them. Nobody had counted. Four of ten writes came between two saves.
 - **Lesson about tests of crashes:** kills at random moments found nothing wrong in a version that was wrong on purpose. Kills in the moment in which one file is stored and the other is not found it in six.
 - **Lesson about costs:** the dear part was not the new things but every old question ("is a boat near?") that looked at them. The console now answers a question for a kind nobody has without looking.
-- **Next:** the handheld says what a tick and a save cost there; then the belts of wave 5, for which 48 to 60 are free.
+- **Lesson about a test that plays too kindly:** every item was counted after thousands of actions, and two grave faults stood beside it. The test played in a world that stops while a crate is open, and with a store that never refused anything. What is never let fail is not tested. Now the battery dies at every moment at which something has reached the store, and every third write may fail.
+- **Lesson about asking too much at once:** "is everything stored?" was the wrong question. One damaged region far away answered it with no for ever. The console can say it of one place now (`vox_unsaved`), and each crate asks for its own.
+- **Lesson about a repair that breaks the net under it:** the land was written only with the game's saves, and the saves passed over a region that had failed once. Each was right by itself; together a region that failed once was never written again.
+- **On the handheld:** a tick in a full base costs 0.1 to 0.5 ms more than before, a later start 0.1 s.
+- **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".

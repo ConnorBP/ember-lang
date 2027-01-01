@@ -68,7 +68,7 @@ fn ll_load_step() {
         g_lt = 1;
         g_gen = 0;
     }
-    vox_cam(g_px, g_py + EYE + 2048, g_pz);
+    st_eye(g_px, g_py + EYE + 2048, g_pz);
     g_gen = min_i64(vox_ready(), LL_READY);
     if (g_lt == 1 && vox_ready() >= LL_READY) { g_lt = 2; }
     if (g_lt == 2 && gl_ready()) {

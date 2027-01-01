@@ -79,7 +79,7 @@ fn check_under() {
 fn view_dist() -> i64 { return 20; }
 fn view_setup(x: i64, y: i64, z: i64, yaw: i64, pitch: i64, pick: bool) {
     gl_decide();
-    vox_cam(x, y, z);
+    st_eye(x, y, z);
     // a sprint widens the view a step (normal to wide, narrow to normal)
     let fov: i64 = g_sprint == 2 ? (g_set_fov == 1 ? 0 : 2) : g_set_fov;
     // the shaders' reach, not the CPU renderer's: the core shows a sprite (a creature) only within what vox_look is given
