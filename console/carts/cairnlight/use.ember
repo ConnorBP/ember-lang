@@ -261,7 +261,6 @@ fn relight(x: i64, y: i64, z: i64, id: i64) {
     if (f_add(id == B_RUSH_OUT ? FK_RUSH : FK_LAMP, x, y, z, id == B_RUSH_OUT ? rush_expiry(g_time) : 0) < 0) { say(M_LAND_FULL); return; }
     inv_take(I_KINDLING, 1);
     vox_set(x, y, z, id == B_RUSH_OUT ? B_RUSH : B_LAMP);
-    if (g_world == 3 && id == B_RUSH_OUT) { lk_neighbours(x, y, z); }          // (a keg beside it)
     sfx_fire();
     say(M_LIT);
 }

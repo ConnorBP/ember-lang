@@ -337,12 +337,12 @@ fn lk_lists(cx0: i64, cy0: i64, cz0: i64) {
         for (let mut i: i64 = 0; i < n; i += 1) { let v: i64 = st_where(thing_nth(i)); if (abs(st_hx - cx0) <= 3 && abs(st_hy - cy0) <= 3 && abs(st_hz - cz0) <= 3) { lk_note(st_hx, st_hy, st_hz, v); } }
     }
     let mut need: i64 = lk_ln2 >= 48 ? 1000 : 0; let mut hands: i64 = 0;          // (stacks for the bundles; crates that have to come into the hands for it)
-    for (let mut c: i64 = 0; c < ST_BD; c += 1) { if (!st_on(c) || st_s[c] >= 3) { hands += 1; } }
+    for (let mut c: i64 = 0; c < ST_BD; c += 1) { if (c != 15 && (!st_on(c) || st_s[c] >= 3)) { hands += 1; } }
     for (let mut i: i64 = 0; i < lk_ln2; i += 1) {
         let n: i64 = lk_lk[i] == B_CRATE ? st_used(lk_lx[i], lk_ly[i], lk_lz[i]) : (((1 << lk_lk[i]) & LK_HOLD_L) != 0 ? 1 : 0);
-        need += n; if (n > 0) { hands -= 1; }
+        need += n; if (n > 0 && lk_lk[i] == B_CRATE && st_find(0, ST_BD, lk_lx[i], lk_ly[i], lk_lz[i]) < 0) { hands -= 1; }
     }
-    if (hands < 1) { need = 1000; }
+    if (hands < 0) { need = 1000; }
     if (need > 0 && need > lk_free_places()) { lk_ml = lk_ml & (0 - 1 - LK_HOLD_L); }
 }
 // one ball for each soft kind that is there; returns the cells changed

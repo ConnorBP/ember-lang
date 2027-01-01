@@ -315,7 +315,7 @@ fn st_burns(k: i64, v: i64) -> bool { return k == FK_LAMP ? v == B_LAMP || v == 
 fn st_light(k: i64, x: i64, y: i64, z: i64, until: i64) -> i64 {
     let mut t: i64 = st_at(K_LIT, x, y, z);
     if (t == 0) { t = thing_put(K_LIT, x, y, z, k, until, 0, 0); } else { thing_set(t, 4, k); thing_set(t, 5, until); }
-    if (t != 0) { st_due(until); if (k == FK_HEARTH) { st_hearth_add(t); } }
+    if (t != 0) { st_due(until); if (k == FK_HEARTH) { st_hearth_add(t); } if (k == FK_RUSH) { lk_neighbours(x, y, z); } }          // (a keg beside it)
     return t;
 }
 // the nearest light of the kinds in `mask` (a bit each) round a cell, r sideways and dy up and down: the thing, or 0; where it stands in st_hx, st_hy, st_hz. what: 0 any, -1 a kiln without work, -2 no glazed lamp, else its block

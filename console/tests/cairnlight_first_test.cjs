@@ -461,7 +461,7 @@ async function keptSection() {
     return { there: there && (await block(b, ...at)) === K.B_CRATE, got: b.st.found + b.st.inv };
   };
   const q = await crate(CART); check(q.there && q.got === 0, 'a kill between setting a crate and the next save: the crate stands and does not pay out as a cache (' + JSON.stringify(q) + ')');
-  const q2 = await crate(mutate(CART, "if (id == B_CRATE) { thing_put(K_DONE, x, y, z, 0, 0, 0, 0); }", '')); control(q2.there && q2.got > 0, 'a crate of one\'s own without its mark pays out (' + JSON.stringify(q2) + ')');
+  const q2 = await crate(mutate(CART, 'fn st_at(kind: i64, x: i64, y: i64, z: i64) -> i64 {', 'fn st_at(kind: i64, x: i64, y: i64, z: i64) -> i64 { if (kind == K_CRATE) { return 0; }')); control(q2.there && q2.got > 0, 'a crate of one\'s own without its mark pays out (' + JSON.stringify(q2) + ')');
 }
 
 // ---- the D-pad layout (a pad without sticks, the touch screen), and the pot in water ----
