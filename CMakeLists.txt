@@ -1265,6 +1265,13 @@ target_link_libraries(interp_side_table_test PRIVATE ember ember_frontend ember_
 add_test(NAME interp_side_table COMMAND interp_side_table_test)
 set_tests_properties(interp_side_table PROPERTIES TIMEOUT 60)
 
+# interp_bytecode_test: what the interpreter's decoder makes (src/thin_interp_bc.hpp) against the canonical handlers: functions by hand and
+# random ThinIR, the audit of every decoded function, and deliberate faults of the decoder that must be seen.
+add_executable(interp_bytecode_test tests/interp_bytecode_test.cpp)
+target_link_libraries(interp_bytecode_test PRIVATE ember ember_frontend ember_ed25519)
+add_test(NAME interp_bytecode COMMAND interp_bytecode_test)
+set_tests_properties(interp_bytecode PROPERTIES TIMEOUT 600)
+
 # stack_limit_test: GA-SAFE-06 / TC43, the byte-based stack limit (deep recursion with big frames traps StackOverflow on small stacks).
 if(NOT WIN32)
     add_executable(stack_limit_test examples/stack_limit_test.cpp)
@@ -1564,7 +1571,8 @@ if(UNIX)
     # The differential fuzzer (GA-COMP-06, tools/fuzz/README.md): generated programs on the interpreter, the JIT, the wasm module and
     # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
     # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
-    foreach(mode fixed controls shrink)
+    # hot, hot_controls: programs in the shape of a game's inner loops, for the interpreter's decoded instructions, and the faults of its decoder.
+    foreach(mode fixed controls shrink hot hot_controls)
         add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
         set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()
@@ -3743,6 +3751,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                      $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(console_cart_wasm_check PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
             if(EMBER_CONSOLE_JIT_HOST AND NOT CMAKE_CROSSCOMPILING)
+                # every cart on the interpreter: its decoder's output audited, and every tick as on the machine code
+                add_test(NAME console_cart_interp COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_cart_interp.sh
+                         $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_cart_interp PROPERTIES TIMEOUT 900)
                 add_test(NAME console_run_backend COMMAND ${EMBER_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tools/perf/test_console_run_backend.sh
                          $<TARGET_FILE:console_run> ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_run_backend PROPERTIES TIMEOUT 300)

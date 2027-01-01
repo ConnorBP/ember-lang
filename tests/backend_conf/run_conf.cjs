@@ -78,7 +78,7 @@ function parseLines(text) {
 async function runFile(o, file, wasmPath) {
   const src = fs.readFileSync(file, 'utf8');
   const cases = casesOf(src);
-  const args = ['--passes', o.passes, ...(o.imported ? ['--imported'] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
+  const args = ['--interp-audit', '--passes', o.passes, ...(o.imported ? ['--imported'] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
   const r = await sh(o.runner, args, o.timeout);
   const res = { file, cases, native: null, a64: null, wasm: null, status: 'ok', notes: [] };
   if (r.killed) { res.status = 'timeout'; return res; }

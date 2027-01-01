@@ -8,6 +8,10 @@
 #             reported (exit 1); an empty run and a missing build must fail (exit 2); the same seed must give the same program.
 #   shrink    a difference is reduced: with a fault in the JIT a generated program of more than 100 lines must shrink to
 #             at most 12 lines and still show the difference.
+#   hot       programs in the shape of a game's inner loops (gen_hot.py), seeds 1..1000, for the interpreter's decoded instructions: no
+#             difference, at least 950 compared on the interpreter, the JIT and the WebAssembly module, every decoded function audited.
+#   hot_controls  each deliberate fault of the interpreter's decoder that such programs can show must be found in them (the others, which only
+#             hand-made ThinIR can show, are in tests/interp_bytecode_test.cpp).
 #   quick     the first 150 seeds only (a few seconds; for a change to the generator).
 # Exit 0 pass, 1 fail, 77 skipped (no python3 or no node).
 mode=$1
@@ -21,7 +25,7 @@ if [ -z "$NODE" ]; then
   export NODE
 fi
 [ -n "$NODE" ] && [ -x "$NODE" ] || { echo "run_fuzz_ci: no node"; exit 77; }
-[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|controls|shrink|quick BUILD_DIR"; exit 2; }
+[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|controls|shrink|hot|hot_controls|quick BUILD_DIR"; exit 2; }
 tmp=$(mktemp -d)
 JOBS=${FUZZ_JOBS:-3}   # three processes at most unless FUZZ_JOBS says otherwise
 fail=0
@@ -79,6 +83,20 @@ controls)
   if ! cmp -s "$tmp/a.ember" "$tmp/b.ember"; then echo "run_fuzz_ci: FAIL the same seed gave two programs"; fail=1; fi
   if cmp -s "$tmp/a.ember" "$tmp/c.ember"; then echo "run_fuzz_ci: FAIL two seeds gave one program"; fail=1; fi
   ;;
+hot)
+  "$PY" "$here/fuzz.py" run --build "$build" --feature hot --seed 1 --count 1000 --jobs "$JOBS" --out "$tmp/out" \
+        --min-compared 950 --max-reject-pct 2 --no-shrink --floor interp=950 --floor jit=950 --floor wasm=950
+  rc=$?
+  [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL hot run exit $rc"; fail=1; }
+  ;;
+hot_controls)
+  for m in 3 4 5 6 8 10; do   # interp_bc::BcFault
+    "$PY" "$here/fuzz.py" run --build "$build" --feature hot --interp-fault $m --seed 1 --count 200 --stop-after 1 --jobs "$JOBS" --out "$tmp/o_$m" --no-shrink > "$tmp/h_$m.log" 2>&1
+    rc=$?
+    if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL fault $m of the interpreter's decoder gave exit $rc, wanted 1"; tail -3 "$tmp/h_$m.log"; fail=1
+    else echo "run_fuzz_ci: ok fault $m of the interpreter's decoder is found"; fi
+  done
+  ;;
 shrink)
   "$PY" "$here/gen.py" --seed 12 --size 5 > "$tmp/big.ember"
   before=$(wc -l < "$tmp/big.ember")
@@ -95,7 +113,7 @@ shrink)
   fi
   ;;
 *)
-  echo "usage: run_fuzz_ci.sh fixed|controls|shrink|quick BUILD_DIR"; exit 2 ;;
+  echo "usage: run_fuzz_ci.sh fixed|controls|shrink|hot|hot_controls|quick BUILD_DIR"; exit 2 ;;
 esac
 [ $fail -eq 0 ] && echo "run_fuzz_ci: $mode PASS" || echo "run_fuzz_ci: $mode FAIL"
 exit $fail
