@@ -79,5 +79,5 @@ export async function docsTests(s) {
   s.ok(readme.includes('```js\n' + text('sample/check_run.mjs').replace(/\r\n/g, '\n') + '```'), 'the server in the README is window/sample/check_run.mjs, letter for letter');
   s.eq(await scriptProblems({ README: readme, 'host/README': host, guide: doc }), [], 'what the JavaScript of the documents imports is there');
   s.control(await scriptProblems({ README: readme.replace('EmberWindowError }', 'WindowError }') }), 'the documents: an import that is not there');
-  s.eq(fs.readdirSync(DIST).sort(), ['build.json', 'ember_window.d.mts', 'ember_window.mjs', 'ember_window.wasm', 'ember_window_host.d.mts', 'ember_window_host.mjs'], 'dist holds the six files the README names');
+  s.eq(fs.readdirSync(DIST).sort(), ['build.json', 'ember_window.d.mts', 'ember_window.mjs', 'ember_window.wasm', 'ember_window_compile.d.mts', 'ember_window_compile.mjs', 'ember_window_compile.wasm', 'ember_window_host.d.mts', 'ember_window_host.mjs'], 'dist holds the six files the README names, and the three that compile a game');
 }

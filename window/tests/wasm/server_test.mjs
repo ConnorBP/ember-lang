@@ -40,7 +40,7 @@ export async function serverTests(s) {
   for (const [what, from, to] of [
     ['a ticket is good for ever', 'tickets.delete(id);                                  ', ';'], ['no look at the clock', "if (r.steps / STEPS_PER_SECOND", 'if (false && r.steps'], ['a run may come at any time', 'if (waited > mostMs)', 'if (false)'],
     ['the seed is the log\'s', 'seed: t.seed, limits, log', 'seed: new DataView(log.buffer).getUint32(16, true), limits, log'], ['any log counts', 'if (!r.ok)', 'if (false)'], ['a stop of the engine is the player\'s fault', "r.reasonName === 'MEMORY' ||", 'false &&'],
-    ['asked again for ever', '++t.stopped > 1', 'false'], ['no limits', 'limits, log })', 'log })'],
+    ['asked again for ever', '++t.stopped > 1', 'false'], ['no limits', 'limits, log, compiled })', 'log, compiled })'],
   ]) {
     if (!code.includes(from)) throw new Error('the control does not fit check_run.mjs any more: ' + what);
     let found; try { found = await attack(await load(code.replace(from, to))); } catch (e) { found = [String(e)]; }

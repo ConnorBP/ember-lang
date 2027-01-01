@@ -3,15 +3,30 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const roots = { '/sample/': here, '/dist/': path.resolve(process.env.EW_DIST || path.join(here, '..', '..', 'build_window_web', 'dist')) };
 const TYPES = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png', '.json': 'application/json', '.ember': 'text/plain' };
 
+/** /sample/game.wasm: made from arena.ember by the built compiler module (ember_window_compile.mjs of the dist folder), when that is there; otherwise the page plays interpreted */
+async function sampleGame(dist) {
+  try {
+    const { compileGame } = await import(pathToFileURL(path.join(dist, 'ember_window_compile.mjs')).href), at = (f) => fs.readFileSync(path.join(dist, f));
+    const m = await compileGame({ engine: await WebAssembly.compile(at('ember_window.wasm')), compiler: await WebAssembly.compile(at('ember_window_compile.wasm')), source: fs.readFileSync(path.join(here, 'arena.ember'), 'utf8') });
+    return m.wasm;
+  } catch (e) { return null; }
+}
+
 export function serve(port = 0) {
-  const server = http.createServer((req, res) => {
+  let game;
+  const server = http.createServer(async (req, res) => {
     const url = decodeURIComponent(req.url.split('?')[0]);
+    if (url === '/sample/game.wasm' && !fs.existsSync(path.join(here, 'game.wasm'))) {
+      game ??= await sampleGame(roots['/dist/']);
+      if (game === null) { res.writeHead(404); res.end('no game.wasm'); return; }
+      res.writeHead(200, { 'content-type': 'application/wasm', 'cache-control': 'no-store' }); res.end(game); return;
+    }
     if (url === '/') { res.writeHead(302, { location: '/sample/' }); res.end(); return; }
     for (const [prefix, dir] of Object.entries(roots)) {
       const p = url.endsWith('/') && url === prefix ? url + 'index.html' : url;

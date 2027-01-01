@@ -43,6 +43,17 @@ struct Faults {
     bool sound_charges = false;         // the music sequencer charges the run for its work, which only happens with sound attached
     bool no_list_memory = false;        // no fault but a state: the engine has no memory for a block of a list or map
     bool no_memory_note = false;        // that such a block was refused is not noted
+    bool native_no_memory = false;      // no fault but a state: trace() finds no memory
+    bool host_exception_traps = false;  // a C++ exception out of a native is taken for a trap of the game
+    bool game_stays = false;            // a compiled run finds in the area whatever the run before it left there
+    bool game_no_texts = false;         // the texts of a compiled game are not put into the area
+    bool game_fits_all = false;         // a game.wasm of another source, engine or depth is taken
+    bool game_sum_unseen = false;       // the sum at the end of the notes is not looked at
+    bool texts_unseen = false;          // (compiling) a text inside a structure that is handed to a function which writes into it is not copied first
+    bool texts_half = false;            // (compiling) of structures that hold views of each other an answer is kept that was not worked out to the end
+    bool long_chains = false;           // (compiling) a game with a very long chain of calls gets no depth checks either
+    bool other_names = false;           // (compiling) a trap calls a function by the emitter's name, and its words go past a \0
+    bool views_compare = false;         // two views may be compared, by their addresses
     bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
 };
 #ifdef EW_TEST_FAULTS
@@ -150,6 +161,10 @@ struct EwRun {
     std::vector<ember::ListPlace> places;
     int entry_slot = -1, step_slot = -1, draw_slot = -1;
     std::shared_ptr<ember::window::Hashing> hashing;
+    // ---- a game compiled ahead of time (window_game.cpp)
+    const ember::window::EwGame* game = nullptr;  // null: the run is interpreted, and `store` is its globals block. Else the block lies in the area while this
+                                                  // run is the one in it, and `store` keeps it for the rest of the time: always go through block()
+    std::vector<uint8_t> module;                  // what ew_compile made
     // ---- state of the run (what the hash covers)
     int32_t status = ember::window::EW_NOT_STARTED;
     int32_t reason = 0;
@@ -271,12 +286,22 @@ void play_step(EwRun& r);
 bool input_valid(const EwRun& r, const EwInput& in);
 void update_status_after_call(EwRun& r);
 void make_log_head(const EwRun& r, uint8_t* head, uint32_t steps, uint32_t body_bytes);
-EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags);   // null: no memory
+EwRun* make_run(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game = nullptr);   // null: no memory
 bool limits_ok(const EwLimits& l, std::string* why);
 uint64_t next_rng(uint64_t& s);
 int64_t rnd_from(uint64_t& s, int64_t n);
 void draw_reset(EwRun& r);
 int32_t draw_run(EwRun& r, int32_t alpha, int32_t vw, int32_t vh);
+
+// ---- the game compiled ahead of time (window_game.cpp)
+uint8_t* block(EwRun& r);                 // the globals block of the run, r.store.size() bytes; moves a compiled run into the area
+int64_t game_globals(const EwGame& g);    // the address its globals have while a run of it is in the area
+bool game_is_of(const EwGame& g, const EwRun& r);   // its notes say the same of the globals' size and the three functions as the source does
+CallOutcome run_compiled(EwRun& r, int slot, uint32_t phase, int64_t budget);
+void leave_area(EwRun& r);                // the run ends
+std::string trap_text(const context_t& ectx, const char* phase);
+const char* phase_name(uint32_t phase);
+void window_natives_of(std::unordered_map<std::string, NativeSig>& m, std::string* bad);   // every native a game can call, wrapped
 
 // ---- the hash (window_hash.cpp)
 std::shared_ptr<Hashing> make_hashing(const EwRun& r);   // walks the types of the globals once
@@ -289,7 +314,7 @@ uint64_t log_size_with(const EwRun& r, const EwInput& in);         // bytes the 
 InCode code_of(const EwInput& in);
 EwInput input_of(const InCode& c);
 const uint8_t* build_log(EwRun& r, uint32_t* len);
-EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags);
+EwRun* replay_log(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags, const EwGame* game = nullptr);
 const uint8_t* engine_hash();
 
 // ---- the sound (window_sound.cpp)

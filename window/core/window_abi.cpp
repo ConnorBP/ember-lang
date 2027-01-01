@@ -90,6 +90,21 @@ EW_API EwRun* ew_replay(const uint8_t* src, uint32_t len, uint32_t seed, const E
         return nullptr;
     }
 }
+EW_API EwRun* ew_start_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, uint32_t flags, const EwGame* game) {
+    try {
+        return make_run(src, len, seed, limits, flags, game);
+    } catch (...) {
+        return nullptr;
+    }
+}
+EW_API EwRun* ew_replay_game(const uint8_t* src, uint32_t len, uint32_t seed, const EwLimits* limits, const uint8_t* log, uint32_t log_len, uint32_t flags,
+                             const EwGame* game) {
+    try {
+        return replay_log(src, len, seed, limits, log, log_len, flags, game);
+    } catch (...) {
+        return nullptr;
+    }
+}
 EW_API int32_t ew_reason(const EwRun* run) { return run ? run->reason : int32_t(EW_R_MEMORY); }
 
 EW_API int32_t ew_draw(EwRun* run, int32_t alpha, int32_t view_w, int32_t view_h) {
