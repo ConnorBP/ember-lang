@@ -254,6 +254,7 @@ fn st_ap_bundle(b: i64) -> bool {          // the new parts are set beside the o
         if ((thing_get(t, 4) & ST_M) == 0 && full) { let c: i64 = st_bcell(x, y, z); if (!is_none(c)) { g_bd_x[b] = px_of(c); g_bd_y[b] = py_of(c); g_bd_z[b] = pz_of(c); st_s[ST_BD + b] = 0; } return false; }      // another one lies here: this one lies beside it
         turn = (thing_get(t, 7) & 4) ^ 4;
     }
+    if (full && n == 0 && vox_get(x, y, z) > 0 && !is_none(st_rise(x, y, z))) { return false; }          // (something came over it: bundle_tick moves it first)
     for (let mut p: i64 = 0; p < 4 && full && ok; p += 1) {
         let at: i64 = b * 48 + p * 12;
         if (st_count(g_bd_n[at .. at + 12]) > 0) { ok = thing_put(K_BUNDLE, x, y, z, st_pack(g_bd_id[..], g_bd_n[..], at) | ST_M, st_pack(g_bd_id[..], g_bd_n[..], at + 4), st_pack(g_bd_id[..], g_bd_n[..], at + 8), p | turn) != 0; }
@@ -290,6 +291,12 @@ fn st_near_scan() {
         if (!st_cell_taken(st_px[i], st_py[i], st_pz[i])) { st_place(st_px[i], st_py[i], st_pz[i], 0, 0 - 1, 0); return; }
     }
 }
+// where a bundle has to go: out of the block that came over it, or down to the ground it lost; NONE: it lies well (also where nothing better is near: in deep water)
+fn st_rise(x: i64, y: i64, z: i64) -> i64 {
+    let v: i64 = vox_get(x, y, z);
+    if (v > 0) { return bundle_cell(x, y, z) == cell(x, y, z) ? NONE : st_bcell(x, y, z); }
+    return v == B_AIR && y > 1 && vox_get(x, y - 1, z) == B_AIR && !st_cell_taken(x, y - 1, z) ? cell(x, y - 1, z) : NONE;
+}
 // a bundle of the land goes to another cell, whole or not at all (the piece it comes to may be full): it is set there, then taken away here
 fn st_bmove(x: i64, y: i64, z: i64, tx: i64, ty: i64, tz: i64) {
     let n: i64 = thing_near(x, z, 0, K_BUNDLE); let mut ids: i64[8]; let mut m: i64 = 0; let mut ok: bool = true;
@@ -306,8 +313,7 @@ fn st_bundles_tick() {          // every four ticks, before the list is looked a
     for (let mut j: i64 = 0; j < st_nn; j += 1) {
         let x: i64 = st_nx[j]; let y: i64 = st_ny[j]; let z: i64 = st_nz[j];
         if ((g_play_t & 31) == 0) {
-            let v: i64 = vox_get(x, y, z); let mut to: i64 = NONE;
-            if (v > 0) { to = st_bcell(x, y, z); } else if (v == B_AIR && y > 1 && vox_get(x, y - 1, z) == B_AIR && !st_cell_taken(x, y - 1, z)) { to = cell(x, y - 1, z); }
+            let to: i64 = st_rise(x, y, z);
             if (!is_none(to)) {
                 st_bmove(x, y, z, px_of(to), py_of(to), pz_of(to));
                 st_nf = true; return;
