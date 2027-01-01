@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.2.0';
+export const KIT_VERSION = '1.2.1';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)
@@ -188,7 +188,7 @@ export class Site {
   /** One file from the site: at most `limit` bytes; given up when nothing arrives for `idle` ms (a slow line is fine); tried again when it breaks. */
   async download(rel, { quiet = false, limit = 1 << 20, idle = 20000, tries = 3, version = '' } = {}) {
     if (this.refused) throw new KitError(this.refused);
-    const url = new URL(rel, this.base).toString();
+    const url = new URL(rel.replace(/(^|\/)index\.html$/, '$1'), this.base).toString();   // (the host sends /index.html on to /, and a redirect is refused below)
     if (!quiet) this.say('downloading ' + url);
     for (let n = 1; ; n++) {
       try { return await this.fetchOnce(url, version, limit, idle); } catch (e) {

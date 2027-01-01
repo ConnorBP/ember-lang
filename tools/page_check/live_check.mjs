@@ -39,6 +39,7 @@ const site = path.join(run, 'site');
 stage(site);
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.md': 'text/markdown', '.txt': 'text/plain', '.woff2': 'font/woff2' };
 const serveSite = (site) => http.createServer((q, r) => {   // "the site": what the kit fetches the web app's files from
+  if (/\/index\.html(\?|$)/.test(q.url)) { r.writeHead(308, { location: q.url.replace('/index.html', '/') }); r.end(); return; }   // as the live site's host does
   if (q.url === '/other-site.html') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>other</title><a id="l">the game</a>'); return; }   // a page of another web site (opened by another name)
   let f = path.join(site, decodeURIComponent(new URL(q.url, 'http://x').pathname));
   if (path.relative(site, f).startsWith('..')) { r.writeHead(404); r.end(); return; }

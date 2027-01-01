@@ -1993,37 +1993,6 @@ Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGE
 - [ ] Trial with a weaker prompt (no skill loaded) and with a game of seven files; four trials so far (haiku), not a series.
 - [ ] Phase 2: the agent hands back a share link only; publishing a cart to the market from the kit is not done.
 
-## Agent kit phase 2: live page and reports (open)
-
-Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, last section). Still open:
-
-- [ ] Antigravity was not tried with `live` (only the kit side and a real browser were); two trials with Claude Code (haiku) are in the plan.
-- [ ] A hot swap changes history: the report then holds only the last version, played from the start, and says so. A play through all versions (the old one up to the swap tick, then the new one) is not built; `live --restart`, or Reset in the page, gives the whole story.
-- [ ] Reports are said not to repeat for `gpu()` games (the kit answers 0; Cairnlight faults at the same tick with another picture), big saves/blobs, a gamepad plugged in or out, and a resume after a fault. All are named in the report; none are solved.
-- [ ] A report holds buttons, seed, saves, picture and the place of the fault, not the game's globals at the end (`play --watch` gives them when it repeats).
-- [ ] A page reload on the live address loses the saves of the game (they are in the page's memory, like the shared-link preview).
-- [ ] A long play of a heavy game is checked for 20 seconds at most; the report then says that it was not checked to the end.
-- [ ] `live` started again has another address (a free port); an open page says so but cannot find the new one.
-- [ ] Other programs and users of the same computer can open the live address. Said on the page and in the skill; a one-time key in the address would keep other users out.
-- [ ] Browsers: only Chromium was driven; Firefox and Safari send the same headers but were not tried.
-- [ ] `tools/check_console_web.sh` part list: `live_check.mjs` is registered in the ci.yml page-checks group beside `agent_kit_check.mjs`; the full gate was not run here.
-
-## A save of the last moment on a busy machine (2026-12-31)
-
-- [x] Big saves (`blob_save`): when the page is left (hidden, `pagehide`, another game, a restart) what waits, or whose write has not answered, is also put into `localStorage` (`web/console/blob_leave.js`, one entry for each game and slot); the next start of the game takes it, writes it to the store and removes it. Limits: 128 KB an entry, 655360 characters for the page. Tests: `blob_leave_test.cjs`, `blob_leave_page_test.cjs`, `blobs_check.mjs`.
-- [x] Review: an entry went by its number alone, and came over the later save of another tab, of an older version of the page and over worlds such a page had imported. An entry now names the saves it may follow (number and checksum); over anything else no entry of the game is taken.
-- [x] Review: the slots of one leave are kept together or not at all, and not without the regions of an endless world that were handed over in the same call (`RegionStore.loose`; `worlds_check.mjs`, section 5).
-- [x] Review: with `localStorage` nearly full an entry took the room of the text typed last. Every other key goes first now.
-- [x] Older than the entries, found by playing Cairnlight: a game left before its first save of the run (half a minute) was not asked to save, its blocks were written without its satchel. It is asked now.
-- [x] Also older, and the cause of torn worlds on a busy machine: the lock of an endless world was given up after two seconds by the clock, which a busy page lets pass before it hears the answer (then no block of the whole session was stored); and the big save of the last moment was sent before the blocks were in their journal. The limit counts the page's free time now, and leaving is: a tick, the blocks, the save. Cairnlight with two worlds on two busy cores: 9 leaves, 11 torn looks before, none now.
-- [ ] The handheld (`console/native/blob_store.hpp`, `leave`) has the same fault still: it asks only a game that has called `blob_save` in this run.
-- [ ] Another game picked with the mouse, Reset and a compile (`handOver`): the running game is not asked to save (the menu chord and a closed tab do ask), so an endless world keeps the blocks of the last moments and the satchel of the last save. As old as the regions.
-- [ ] Entries of a game that is never started again (the cart was deleted, the browser was changed) stay in `localStorage` (at most 655360 characters for the whole page, and they go when anything else needs the room).
-- [ ] The worlds export (`worldsOf`) reads the store only: an entry whose write did not answer is not in the file. `worldsSettle` waits for the writes first, so this is only so when the store refuses.
-- [ ] A damaged slot whose entry is whole is left damaged: the entry could bring the world back, and nobody is asked.
-- [ ] A region of an endless world too large for what is free in `localStorage` (it may be 2 MB) has no journal: a write the browser drops is lost, and the big save of that moment is not kept beside it either.
-- [ ] The big saves and the region journal of a shared-link preview lie in the browser under the id `#link` (IndexedDB, `localStorage`), though the page says that a preview is only in memory. As old as the big saves.
-
 ## Ember Window: a second host for games in a browser window (2026-12-31, `feat/ember-window`)
 Plan: `docs/planning/plan_EMBER_WINDOW.md`; contract: `window/core/ember_window.hpp`, `window/web/*.d.ts`, `window/tests/contract/`.
 - [x] Plan, contract, vectors, and the proofs: own project file with the console's stamp unchanged, module without Emscripten's JavaScript, the same hash in Node and workerd as an independent twin.
@@ -2055,3 +2024,34 @@ How to build and use it: `window/README.md`. What was measured: sections 1 and 7
 - [ ] `window/tests/browser/firefox.mjs` is run by hand. Put it into the CI job once the job has run on a runner (which has a Firefox).
 - [ ] The wheel of a plain mouse on a Mac is known from other libraries only (`MAC_TICK` in `window/host/input.mjs`): turn one there.
 - [ ] A server's example keeps its tickets in memory (`window/sample/check_run.mjs`): the first user with several servers needs a table that takes a ticket out in one step.
+
+## Agent kit phase 2: live page and reports (open)
+
+Reviewed on 31 December 2026 (what was found and mended: `docs/planning/plan_AGENT_KIT.md`, last section). Still open:
+
+- [ ] Antigravity was not tried with `live` (only the kit side and a real browser were); two trials with Claude Code (haiku) are in the plan.
+- [ ] A hot swap changes history: the report then holds only the last version, played from the start, and says so. A play through all versions (the old one up to the swap tick, then the new one) is not built; `live --restart`, or Reset in the page, gives the whole story.
+- [ ] Reports are said not to repeat for `gpu()` games (the kit answers 0; Cairnlight faults at the same tick with another picture), big saves/blobs, a gamepad plugged in or out, and a resume after a fault. All are named in the report; none are solved.
+- [ ] A report holds buttons, seed, saves, picture and the place of the fault, not the game's globals at the end (`play --watch` gives them when it repeats).
+- [ ] A page reload on the live address loses the saves of the game (they are in the page's memory, like the shared-link preview).
+- [ ] A long play of a heavy game is checked for 20 seconds at most; the report then says that it was not checked to the end.
+- [ ] `live` started again has another address (a free port); an open page says so but cannot find the new one.
+- [ ] Other programs and users of the same computer can open the live address. Said on the page and in the skill; a one-time key in the address would keep other users out.
+- [ ] Browsers: only Chromium was driven; Firefox and Safari send the same headers but were not tried.
+- [ ] `tools/check_console_web.sh` part list: `live_check.mjs` is registered in the ci.yml page-checks group beside `agent_kit_check.mjs`; the full gate was not run here.
+
+## A save of the last moment on a busy machine (2026-12-31)
+
+- [x] Big saves (`blob_save`): when the page is left (hidden, `pagehide`, another game, a restart) what waits, or whose write has not answered, is also put into `localStorage` (`web/console/blob_leave.js`, one entry for each game and slot); the next start of the game takes it, writes it to the store and removes it. Limits: 128 KB an entry, 655360 characters for the page. Tests: `blob_leave_test.cjs`, `blob_leave_page_test.cjs`, `blobs_check.mjs`.
+- [x] Review: an entry went by its number alone, and came over the later save of another tab, of an older version of the page and over worlds such a page had imported. An entry now names the saves it may follow (number and checksum); over anything else no entry of the game is taken.
+- [x] Review: the slots of one leave are kept together or not at all, and not without the regions of an endless world that were handed over in the same call (`RegionStore.loose`; `worlds_check.mjs`, section 5).
+- [x] Review: with `localStorage` nearly full an entry took the room of the text typed last. Every other key goes first now.
+- [x] Older than the entries, found by playing Cairnlight: a game left before its first save of the run (half a minute) was not asked to save, its blocks were written without its satchel. It is asked now.
+- [x] Also older, and the cause of torn worlds on a busy machine: the lock of an endless world was given up after two seconds by the clock, which a busy page lets pass before it hears the answer (then no block of the whole session was stored); and the big save of the last moment was sent before the blocks were in their journal. The limit counts the page's free time now, and leaving is: a tick, the blocks, the save. Cairnlight with two worlds on two busy cores: 9 leaves, 11 torn looks before, none now.
+- [ ] The handheld (`console/native/blob_store.hpp`, `leave`) has the same fault still: it asks only a game that has called `blob_save` in this run.
+- [ ] Another game picked with the mouse, Reset and a compile (`handOver`): the running game is not asked to save (the menu chord and a closed tab do ask), so an endless world keeps the blocks of the last moments and the satchel of the last save. As old as the regions.
+- [ ] Entries of a game that is never started again (the cart was deleted, the browser was changed) stay in `localStorage` (at most 655360 characters for the whole page, and they go when anything else needs the room).
+- [ ] The worlds export (`worldsOf`) reads the store only: an entry whose write did not answer is not in the file. `worldsSettle` waits for the writes first, so this is only so when the store refuses.
+- [ ] A damaged slot whose entry is whole is left damaged: the entry could bring the world back, and nobody is asked.
+- [ ] A region of an endless world too large for what is free in `localStorage` (it may be 2 MB) has no journal: a write the browser drops is lost, and the big save of that moment is not kept beside it either.
+- [ ] The big saves and the region journal of a shared-link preview lie in the browser under the id `#link` (IndexedDB, `localStorage`), though the page says that a preview is only in memory. As old as the big saves.
