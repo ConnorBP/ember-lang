@@ -940,6 +940,8 @@ class Gen:
                     self.emit(self.fold(f["ret"], call))
         for nm, at in self.rec_funcs:
             self.emit(self.fold("i64", f"{nm}({self.pick([0, 1, 5, 12, 40])}, {self.expr(at, env, 1)})"))
+            if self.has("defer") and self.chance(0.5):   # more defers in one run than may be open at once (256)
+                self.emit(f"for (let mut rq: i64 = 0; rq < 9; rq += 1) {{ {self.fold('i64', f'{nm}(35, {self.lit(at)})')} }}")
         for (q, ty, mu) in self.globals:
             if isinstance(ty, tuple):
                 for i in range(ty[2]):
