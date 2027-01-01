@@ -20,7 +20,12 @@ struct Tok {
     uint8_t binds = 0;    // an Op: see op_binds
 };
 
-bool word_char(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+struct WordChars {
+    bool is[256] = {};
+    constexpr WordChars() { for (int c = 0; c < 256; ++c) is[c] = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+};
+constexpr WordChars kWord;
+bool word_char(char c) { return kWord.is[uint8_t(c)]; }
 bool digit(char c) { return c >= '0' && c <= '9'; }
 bool mark_char(char c) {
     switch (c) { case '+': case '-': case '*': case '/': case '%': case '<': case '>': case '=': case '!': case '&': case '|': case '^': return true; default: return false; }
