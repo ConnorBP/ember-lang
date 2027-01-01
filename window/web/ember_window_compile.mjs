@@ -94,15 +94,15 @@ async function command(args) {
     console.error(sound ? 'not made: this game runs on the interpreter as it is, and cannot be compiled ahead of time' : 'not made: the source has errors');
     return sound ? 3 : 1;
   }
-  const compiled = await WebAssembly.compile(wasm); let idle = '600 steps without input';
+  const compiled = await WebAssembly.compile(wasm); let idle = '600 steps without input', note = '';
   for (const log of [null, ...logs]) {
     let parted, entry;
     try { ({ parted, entry } = await playedBothWays({ engine, source, compiled, params, log: log === null ? null : fs.readFileSync(log) })); } catch (e) { if (!(e instanceof EmberWindowError) || (log === null && e.code !== 'use')) throw e; console.error(`not made: ${log === null ? lists[0] : log}: ${e.message}`); return 1; }
-    if (log === null && entry !== '') idle = `a start that stopped at once (${entry})` + (params === null && /param\(/.test(entry) ? ': give it a list with --params' : '');
+    if (log === null && entry !== '') { idle = 'a start that stopped at once'; note = `\nthe start: ${entry}` + (params === null && /\bparam\(/.test(entry) ? '; give the game a list with --params' : ''); }
     if (parted !== '') { console.error(`not made: compiled and interpreted differ${log === null ? '' : ' in ' + log}: ${parted}\nPlease report this; the game runs on the interpreter.`); return 1; }
   }
   fs.writeFileSync(names[1], wasm);
-  console.log(`${names[1]}: ${wasm.length} bytes, the same as the interpreter in ${idle}${logs.length ? ` and in ${logs.length} played run${logs.length > 1 ? 's' : ''}` : ''}`);
+  console.log(`${names[1]}: ${wasm.length} bytes, the same as the interpreter in ${idle}${logs.length ? ` and in ${logs.length} played run${logs.length > 1 ? 's' : ''}` : ''}${note}`);
   return 0;
 }
 if (typeof process !== 'undefined' && /(^|[\\/])ember_window_compile\.mjs$/.test((process.argv || [])[1] || '')) {
