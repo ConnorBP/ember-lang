@@ -12,12 +12,12 @@
 // move or none of it. An entry goes into the land when the block that holds it is safe, and out of the block when the land's file holds it: one write that fails, or a damaged region, keeps it in the block. Nothing asks for
 // a save while the belts run; only who walks away from them does, once (wk_visit).
 // A crate is in work or in the player's hand, never both: opening it takes it over (wk_home), and a belt that wants it again takes it back once it is shut (wk_crate). While it is open the belts at it stand.
-// Belts run within 64 blocks. What is farther, or asleep, lies still and waits; nothing is caught up.
+// Belts run within 56 blocks. What is farther, or asleep, lies still and waits; nothing is caught up.
 
 const B_BELT: i64 = 48; const B_SPOUT: i64 = 52;
 const K_GOODS: i64 = 50; const K_SPOUT: i64 = 53; const K_STOKE: i64 = 54;
 const WK_N: i64 = 128;
-const WK_RUN: i64 = 64; const WK_OUT: i64 = 84;          // belts run within 64 blocks; from 84 on an entry goes into the land (what the last running belt pushes into has come to rest before that)
+const WK_RUN: i64 = 56; const WK_OUT: i64 = 76;          // belts run within 56 blocks; from 76 on an entry goes into the land (what the last running belt pushes into has come to rest before that)
 const BE_TAG: i64 = 0x544C4542;          // "BELT"
 const BE_T: i64 = 80;                    // pictures: 80 to 83 the tops, 84 a belt's side, 85 and 86 the spout
 const BE_GO: i64 = 24;                   // ticks a block

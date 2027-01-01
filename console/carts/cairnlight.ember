@@ -17596,7 +17596,7 @@ fn st_load_save(a: u8[], at0: i64, end: i64) {
 const B_BELT: i64 = 48; const B_SPOUT: i64 = 52;
 const K_GOODS: i64 = 50; const K_SPOUT: i64 = 53; const K_STOKE: i64 = 54;
 const WK_N: i64 = 128;
-const WK_RUN: i64 = 64; const WK_OUT: i64 = 84;
+const WK_RUN: i64 = 56; const WK_OUT: i64 = 76;
 const BE_TAG: i64 = 0x544C4542;
 const BE_T: i64 = 80;
 const BE_GO: i64 = 24;

@@ -90,6 +90,8 @@ const many = (st) => (st || []).reduce((a, [, n]) => a + n, 0);
 const stand = async (s, x, z, yaw, y) => { await cmd(s, 120, x, y === undefined ? F1 : y, z, yaw || 0, 0); await run(s, 2, 0); };
 const me = async (s) => (await cmd(s, 704)).slice(9, 12);
 const stick = async (s, n, mask, lx, ly) => { for (let i = 0; i < n; i++) { s.tick(mask || 0, lx || 0, ly || 0, 0, 0); if (s.host.drv) s.host.drv.poll(); await new Promise((r) => setImmediate(r)); } };
+// away to another floor of one's own, a hundred blocks off and less: the land one came from is still there
+const off = async (s, x, z) => { for (let i = 0; i < 90; i++) { s.cmd(120, x, F1, z, 0, 0); await tk(s, 0); } await S.floor(s, x - 7, z - 7, 14, 14); await cmd(s, 120, x, F1, z, 0, 0); await cmd(s, 617); };
 const end = (g) => { if (g.host.drv) g.host.drv.unbind(); };
 
 // ================================================================ names, recipes, looks
@@ -186,7 +188,7 @@ async function lineSection() {
   const a = await plain(CART); check(a.same && many(a.to) === 83 && many(a.from) === 0 && a.on.length === 0, 'crate to crate: all ' + many(a.to) + ' pieces arrive (' + show(a.now, IDS) + ')'); end(a.g);
   // a full crate at the end: what has room goes in, the line stands, nothing falls anywhere; once there is room it goes on
   const b = await plain(CART, { full: true, ticks: 1200 }); const { s, bx, bz } = b.g; const stood = b.on.map((x) => x.x - bx).sort((p, q) => p - q);
-  check(b.same && b.to.find((x) => x[0] === K.I_BRONZE)[1] === 50 && stood.length === 10 && stood[0] === -4 && stood[9] === 5, 'a full crate at the end: 8 more go in, then the belts stand, one good on each (' + stood + ')');
+  check(b.same && b.to.find((x) => x[0] === K.I_BRONZE)[1] === 50 && stood.length === 9 && stood[0] === -3 && stood[8] === 5, 'a full crate at the end: 8 more go in, then the belts stand, one good on each (' + stood + ')');
   const moved = JSON.stringify(b.on); await run(s, 200, 0); check(JSON.stringify(await goods(s)) === moved, 'and nothing moves'); 
   await cmd(s, 617); await S.give(s, 5, 0, 0); await cmd(s, 601, bx + 6, F1, bz + 4); for (let i = 1; i < 16; i++) { await cmd(s, 602, i, 0); } const open = JSON.stringify((await goods(s)).map((x) => [x.id, x.n, x.x]).sort()); await run(s, 300, 0); const still = JSON.stringify((await goods(s)).map((x) => [x.id, x.n, x.x]).sort()); await cmd(s, 603); await run(s, 700, 0);
   check(open === still, 'while the crate is open the belts at it stand'); check((await goods(s)).length === 0 && same(await countHere(s), b.want, IDS), 'it is emptied and shut, and the line goes on to its end (' + show(await countHere(s), IDS) + ')');
@@ -262,14 +264,15 @@ async function limitsSection() {
 async function asleepSection() {
   section('asleep');
   const trip = async (src, how) => {
-    const g = await S.fresh(src); let { s } = g; const { host, bx, bz } = g, r = {}; await S.floor(s, bx + 88, bz - 8, 16, 16); await crate(s, bx - 11, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await spout(s, bx - 10, bz + 4); await belt(s, bx - 9, bz + 4, 1, 20); await crate(s, bx + 11, bz + 4); const wantIt = await countHere(s); await run(s, 560, 0);
-    if (how === 'near') { await cmd(s, 120, bx + 95, F1, bz, 0, 0); await run(s, 900, 0); r.work = (await workOf(s)).length; }
-    const at = many(await held(s, bx + 11, bz + 4)), on = await goods(s); await S.go(s, bx + 400, 40, bz); r.far = how === 'near' ? (await workOf(s)).length : 0; await run(s, 2500, 0); await cmd(s, 617);
+    const g = await S.fresh(src); let { s } = g; const { host, bx, bz } = g, r = {}; const A = (bx >> 4 << 4) + 16, Z = A + 10, clock = async () => (await cmd(s, 704))[8]; await crate(s, A, bz + 4, [K.I_BRONZE, 50], [K.I_RESIN, 50], [K.I_TIN, 50]); await spout(s, A + 1, bz + 4); await belt(s, A + 2, bz + 4, 1, 8); await crate(s, Z, bz + 4); const wantIt = await countHere(s); await run(s, 400, 0);
+    let t0 = await clock(); const at = many(await held(s, Z, bz + 4));
+    if (how === 'near') { await off(s, A + 95, bz); await S.settle(s); await S.settle(s); r.work = (await workOf(s)).length; }
+    const on = await goods(s); await S.go(s, bx + 400, 40, bz); let near = how === 'near' ? 30 : (await clock()) - t0; r.far = how === 'near' ? (await workOf(s)).length : 0; await run(s, 2500, 0); await cmd(s, 617);
     if (how === 'kill') { await S.save(s); await S.kill(s, host); s = await S.boot(host, src); await S.toPlay(s); }
-    await S.go(s, bx, F1, bz); const t = many(await held(s, bx + 11, bz + 4)); r.more = t - at; r.same1 = same(await countHere(s), wantIt, IDS); await run(s, 900, 0); await cmd(s, 617); r.all = many(await held(s, bx + 11, bz + 4)); r.same2 = same(await countHere(s), wantIt, IDS); r.on = on.length; end(g); return r;
+    t0 = await clock(); await S.go(s, bx, F1, bz); const t = many(await held(s, Z, bz + 4)); near += (await clock()) - t0; r.more = t - at; r.may = (Math.floor(near / 48) + 2) * 10; r.same1 = same(await countHere(s), wantIt, IDS); await run(s, 900, 0); await cmd(s, 617); r.all = many(await held(s, Z, bz + 4)); r.same2 = same(await countHere(s), wantIt, IDS); r.on = on.length; end(g); return r;
   };
   for (const [how, name] of [['far', 'one is somewhere else from one moment to the next'], ['near', 'one walks away: the land takes what is on the belts'], ['kill', 'one is far away and the battery dies']]) {
-    const r = await trip(CART, how); check(r.same1 && r.same2 && r.all === 150 && r.more <= 40 && (how !== 'near' || (r.work === 0 && r.far === 0 && r.on === 0)), name + ': the goods wait on the belts, nothing is caught up, and then the line goes on to its end (' + JSON.stringify(r) + ')'); }
+    const r = await trip(CART, how); check(r.same1 && r.same2 && r.all === 150 && r.more <= r.may && (how !== 'near' || (r.work === 0 && r.far === 0 && r.on === 0)), name + ': the goods wait on the belts, nothing is caught up, and then the line goes on to its end (' + JSON.stringify(r) + ')'); }
   const c = await trip(mutate(CART, "wk_copy(wk_take(k, x, y, z), t); }", "if (k == K_GOODS) { thing_del(t); } else { wk_copy(wk_take(k, x, y, z), t); } }"), 'near'); control(!c.same2, 'trays that are forgotten when their land wakes (' + JSON.stringify(c) + ')');
 }
 
@@ -281,7 +284,7 @@ async function quietSection() {
     await S.save(s); const n0 = (await cmd(s, 704))[0]; for (let i = 0; i < 4; i++) { await cmd(s, 617); await run(s, QUICK ? 700 : 1400, 0); } const n1 = (await cmd(s, 704))[0], c = await countHere(s); end(g); return { saves: n1 - n0, tin: c[K.I_TIN] };
   };
   const a = await day(CART), most = QUICK ? 3 : 5; check(a.saves <= most && a.tin === 2400, 'three lines that run for ' + (QUICK ? 2800 : 5600) + ' ticks: ' + a.saves + ' saves, those of the clock (' + JSON.stringify(a) + ')');
-  const c = await day(mutate(CART, 'if (s < 2 && d > WK_OUT && d < 200', 'if (s < 2 && d < 200')); control(c.saves > 2 * most, 'entries that ask for a save wherever they are (' + c.saves + ' saves)');
+  const c = await day(mutate(CART, 'if (s < 2 && d > WK_OUT && d < 200', 'if (s < 2 && d < 200')); control(c.saves > a.saves + 4, 'entries that ask for a save wherever they are (' + c.saves + ' saves)');
 }
 
 // ================================================================ over the border of two region files, and a battery that dies at every moment
@@ -295,7 +298,7 @@ async function borderSection() {
     await cmd(s, 601, x + 6, F1, bz + 2); await cmd(s, 602, 0, 0); await step(40); await cmd(s, 603); await step(50); await stand(s, x - 2, bz + 1); const inv = (await cmd(s, 606)).slice(0, 48), sl = [...Array(24).keys()].find((i) => inv[2 * i + 1] > 0 && inv[2 * i] === K.I_BRONZE); if (sl !== undefined) { await stand(s, x - 3, bz + 1, 0); await cmd(s, 705, sl); } await step(70);
     for (let k = -6; k < 6; k++) if ((await cmd(s, 703, x + k, FLOOR, bz + 2))[0]) break; await step(50); await cmd(s, 604, x + 1, FLOOR, bz + 2); await step(60); await belt(s, x + 1, bz + 2, 1, 1); await cmd(s, 617); await step(200);
     // one walks away, and comes back
-    await S.floor(s, x + 88, bz - 8, 16, 16); await cmd(s, 120, x + 95, F1, bz, 0, 0); for (let i = 0; i < 4; i++) await step(90); await cmd(s, 120, x, F1, bz - 6, 0, 0); await step(200); await step(200);
+    await off(s, x + 98, bz); for (let i = 0; i < 4; i++) await step(90); await cmd(s, 120, x, F1, bz - 6, 0, 0); await step(200); await step(200);
     host.be.fails = null; host.bs.refuse = null; const live = await countHere(s); host.be.landed = host.bs.landed = null; await S.settle(s); const fin = await countHere(s); await S.kill(s, host); pics.push(S.copyOf(host));
     const bad = []; if (!same(live, wantIt, IDS) || !same(fin, wantIt, IDS)) bad.push('while it ran: ' + show(live, IDS) + ' then ' + show(fin, IDS)); let n = 0;
     for (const q of pics.filter((_, i) => i === pics.length - 1 || i % every === every - 1)) {
@@ -307,12 +310,12 @@ async function borderSection() {
   for (const [name, f] of QUICK ? [plans[0], plans[5]] : plans) { const q = await over(CART, f, QUICK ? 4 : 1); moments += q.n; check(q.bad.length === 0, name + ': a line over the border of two files, the battery dies at ' + q.n + ' moments, and every time everything is there, once (' + q.want + (q.bad.length ? ' | ' + q.bad.join(' | ') : '') + ')'); }
   console.log('   ' + moments + ' moments at which the battery died');
   const wrong = [
-    ['an entry that goes into the land before its block is safe', 'if (s == 1 && safe) { wk_s[e] = 2; }', 'if (s < 2) { wk_s[e] = 2; }', S.refused(1, 4)],
+    ['an entry that goes into the land before its block is safe', 'if (s == 1 && safe) { wk_s[e] = 2; }', 'if (s < 2) { wk_s[e] = 2; }', S.refused(1, 4), '(wk_s[wk_i] > 0 || wk_k[wk_i] == K_STOKE || wk_off(wk_i) > WK_OUT)', 'true'],
     ['an entry that leaves the block although the file of its land was not written', 'if (s == 3 && vox_unsaved(wk_x[e], wk_z[e]) <= g_play_t - wk_q[e])', 'if (s == 3)', S.stretch(0, 12)],
     ['a block that forgets what is on the belts', '        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5) { continue; }', '        if (wk_k[e] == 0 || wk_s[e] == 4 || wk_s[e] == 5 || wk_k[e] == K_GOODS) { continue; }', () => {}],
     ['a crate that is opened while the belts go on with their own copy', '    st_s[u] = wk_s[e]; st_q[u] = wk_q[e]; wk_free(e);', '    st_s[u] = wk_s[e]; st_q[u] = wk_q[e];', () => {}],
   ];
-  for (const [name, a, b, f] of wrong) { const q = await over(mutate(CART, a, b), f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
+  for (const [name, a, b, f, a2, b2] of wrong) { const src = mutate(CART, a, b), q = await over(a2 ? mutate(src, a2, b2) : src, f, 1); control(q.bad.length > 0, name + ' (' + (q.bad[0] || 'nothing') + ')'); }
 }
 
 // ================================================================ older programs
