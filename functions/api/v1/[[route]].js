@@ -1196,12 +1196,39 @@ async function takeAiQuota(kv, env, who) {
   return true;
 }
 
+// The names of the community carts. index:slugs is a list for quick reading; the truth are the keys meta:<slug>, which two authors of the same
+// moment cannot take from one another. After every change, and twice a day, the next reader (index:next says when) compares the two.
+const INDEX_SETTLE_MS = 3 * 60000;
+const INDEX_RECHECK_MS = 12 * 3600000;
+async function readSlugs(kv, env, sure, oldGone) {
+  const [idx, next] = await Promise.all([kv.get('index:slugs', 'json'), S.getJson(kv, 'index:next')]);
+  const slugs = (Array.isArray(idx) ? idx : []).filter(isValidSlug);
+  const due = !!next && Date.now() >= next.at;
+  if (!sure && !(due && (await S.mayWrite(kv, env, 2, 0.6)))) return slugs;
+  const keys = S.mayList(kv, sure) ? await S.listKeys(kv, 'meta:', 20000) : null;
+  if (!keys) return slugs;
+  const listed = keys.map((k) => k.name.slice('meta:'.length)).filter(isValidSlug);
+  const missing = listed.filter((x) => !slugs.includes(x) && !oldGone.has(x));   // (an earlier version removed a cart by noting its name only)
+  const all = slugs.concat(missing);
+  try {
+    if (missing.length) await kv.put('index:slugs', JSON.stringify(all));
+    if (due) await kv.put('index:next', JSON.stringify({ at: Date.now() + INDEX_RECHECK_MS }));
+  } catch (e) { /* the next reader */ }
+  return all;
+}
+// A cart came (`add`) or went.
+async function changeSlugs(kv, slug, add) {
+  const idx = await kv.get('index:slugs', 'json');
+  const slugs = Array.isArray(idx) ? idx : [];
+  if (slugs.includes(slug) !== add) await kv.put('index:slugs', JSON.stringify(add ? slugs.concat([slug]) : slugs.filter((x) => x !== slug)));
+  await kv.put('index:next', JSON.stringify({ at: Date.now() + INDEX_SETTLE_MS }));
+}
+
 // Every record of a community cart (not its moderation tombstone, not its scoreboards, and not a decision that holds it back:
 // whoever publishes the name again finds it as it was).
 async function removeCartRecords(kv, slug, keepHeld) {
   for (const k of ['cart:', 'icon:', 'meta:', 'auth:', 'status:'].concat(keepHeld ? [] : ['held:'])) await kvDelete(kv, k + slug);
-  const slugs = (await kv.get('index:slugs', 'json')) || [];
-  if (slugs.includes(slug)) await kv.put('index:slugs', JSON.stringify(slugs.filter((x) => x !== slug)));
+  await changeSlugs(kv, slug, false);
 }
 
 // The record an admin action starts from: the cart's state (an earlier version's included), with the fields filled in.
@@ -1363,8 +1390,7 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
 
   const rec = new Map();   // what the store holds of the community carts
   if (kv && typeof kv.get === 'function') {
-    const kvIdxRaw = await kv.get('index:slugs', 'json');
-    const slugs = (Array.isArray(kvIdxRaw) ? kvIdxRaw : []).filter(isValidSlug);
+    const slugs = await readSlugs(kv, env, !!withOwners, legacyDeleted);
     const kinds = ['meta:', 'status:', 'held:'].concat(withOwners ? ['auth:'] : []);
     for (const [k, v] of await S.getMany(kv, slugs.flatMap((slug) => kinds.map((kind) => kind + slug)))) rec.set(k, v);
     for (const slug of slugs) {
@@ -2181,11 +2207,7 @@ async function handlePostCart(request, env) {
   }
   await kv.put('auth:' + slug, JSON.stringify(newAuth));
 
-  const slugs = (await kv.get('index:slugs', 'json')) || [];
-  if (!slugs.includes(slug)) {
-    slugs.push(slug);
-    await kv.put('index:slugs', JSON.stringify(slugs));
-  }
+  if (!catalog._dyn.has(slug)) await changeSlugs(kv, slug, true);
   if (await kv.get('deleted:' + slug, 'json')) await kvDelete(kv, 'deleted:' + slug);
 
   let aiReport = null;
@@ -2238,7 +2260,10 @@ const LB_ADMIN_MAX_KEYS = 15;
 
 // Everybody who has an account, with what was decided about them.
 async function loadPeople(kv, env) {
-  const ids = ((await kv.get('users:ids', 'json')) || []).filter((x) => typeof x === 'string');
+  // every account has its key; users:ids, which earlier versions read, can lack one of two people who came at the same moment
+  const noted = ((await kv.get('users:ids', 'json')) || []).filter((x) => typeof x === 'string');
+  const keys = S.mayList(kv, true) ? await S.listKeys(kv, 'user:', 100000) : null;
+  const ids = Array.from(new Set(noted.concat((keys || []).map((k) => k.name.slice('user:'.length)))));
   const rec = await S.getMany(kv, ids.flatMap((id) => ['user:' + id, 'ban:' + id, 'role:' + id]));
   const isListed = (u) => isBootstrapAdmin(env, u.id, u.email, u.email_verified);
   return ids.map((id) => { const u = rec.get('user:' + id); return S.personOf(u, rec.get('ban:' + id), rec.get('role:' + id), !!u && isListed(u)); }).filter(Boolean);

@@ -410,6 +410,58 @@ group('names', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+group('at once', async (code, say) => {
+  const S = site(code, { world: { delay: 4 } });
+  const boss = await S.login('boss');
+  const names = Array.from({ length: 8 }, (_, i) => 'author' + i);
+  const who = await Promise.all(names.map((h, i) => S.login(h, i % 2 ? 'nyc' : 'fra')));
+  settle();
+  const users = (await S.call('GET', '/api/v1/admin/users', { as: boss })).json.users.map((u) => u.handle);
+  say(names.every((h) => users.includes(h)) && users.includes('boss') && users.length === 9, 'eight people who sign in at the same moment are all in the list of accounts (' + users.length + ' of 9)');
+  const rs = await Promise.all(who.map((u, i) => S.publish(u, 'cart_' + i, 100, {}, { place: i % 2 ? 'nyc' : 'fra' })));
+  say(rs.every((r) => r.status === 201), 'eight carts are published at the same moment');
+  settle();
+  for (const place of ['fra', 'nyc']) { await S.slugs({ place, fresh: true }); pass(61000); say((await S.slugs({ place, fresh: true })).length === 8, place + ': all eight are in the public list (' + (await S.slugs({ place })).length + ')'); }
+  const mine = (await S.call('GET', '/api/v1/my-carts', { as: who[3] })).json.carts;
+  say(mine.length === 1 && mine[0].slug === 'cart_3', 'and each author has his own');
+  // one goes while one comes
+  await Promise.all([S.call('DELETE', '/api/v1/my-carts/cart_0', { as: who[0] }), S.publish(who[1], 'cart_9', 1, {}, { place: 'nyc' })]);
+  settle();
+  await S.slugs({ fresh: true });
+  settle();
+  say((await S.slugs({ fresh: true })).sort().join() === ['cart_1', 'cart_2', 'cart_3', 'cart_4', 'cart_5', 'cart_6', 'cart_7', 'cart_9'].join(), 'a cart that goes and one that comes at the same moment (' + (await S.slugs()).length + ')');
+  settle();
+  S.W.reset();
+  for (let i = 0; i < 200; i++) { pass(60000); await S.slugs({ place: i % 2 ? 'nyc' : 'fra', fresh: i % 7 === 0 }); }
+  say(S.W.count.writes <= 2 && S.W.count.lists <= 2, 'two hundred looks at the list in three hours write and list next to nothing (' + JSON.stringify(S.W.count) + ')');
+}, [
+  ['the list is what was written down', [[ROUTE, "  if (!sure && !(due && (await S.mayWrite(kv, env, 2, 0.6)))) return slugs;", '  return slugs;']]],
+  ['the accounts are what was written down', [[ROUTE, "  const ids = Array.from(new Set(noted.concat((keys || []).map((k) => k.name.slice('user:'.length)))));", '  const ids = noted;']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('many accounts', async (code, say) => {
+  const S = site(code);
+  const ids = [];
+  for (let i = 0; i < 2500; i++) {
+    const id = 'github:n' + i;
+    ids.push(id);
+    S.W.seed('user:' + id, { id, provider: 'github', sub: 'n' + i, handle: 'n' + i, display_name: 'N ' + i, email: '', role: i === 7 ? 'trusted' : 'author', banned: i % 500 === 0, created_at: '2026-12-01T00:00:00.000Z', last_login_at: '2026-12-01T00:00:00.000Z' });
+  }
+  S.W.seed('users:ids', ids);
+  const boss = await S.login('boss');
+  for (const p of ['/api/v1/admin/users', '/api/v1/admin/stats']) {
+    S.W.reset();
+    const r = await S.call('GET', p, { as: boss });
+    const n = r.json.users ? r.json.users.length : r.json.stats.total_users;
+    const banned = r.json.users ? r.json.users.filter((u) => u.banned).length : r.json.stats.banned_users;
+    say(n === 2501 && banned === 5 && S.W.calls < 500, p + ' with 2501 accounts makes ' + S.W.calls + ' calls of the store, which allows 1000');
+  }
+}, [
+  ['one call for each account', [[KVS, "    if (part.length > 1) { try { got = await kv.get(part, 'json'); } catch (e) { got = null; } }", '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);
