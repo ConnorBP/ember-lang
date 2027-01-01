@@ -324,6 +324,18 @@ export class PageCode {
     this.ctx = { editor: w.EP.Editor, window: w };
     return this.ctx.editor;
   }
+  /** The page's own save formats (saves.js, world_file.js) and what gives the kit the same regions as the page keeps; null when the site's list does not have them (an older site). */
+  async worlds() {
+    if (this.worldParts !== undefined) return this.worldParts;
+    const files = (await this.site.manifest()).files || {};
+    if (!['saves.js', 'world_file.js'].every((f) => files[f])) return (this.worldParts = null);
+    const w = { addEventListener() {}, removeEventListener() {} };
+    const ctx = vm.createContext({ window: w, document: {}, btoa, atob, Uint8Array, DataView, BigInt, Date });
+    for (const f of ['saves.js', 'world_file.js']) {
+      vm.runInContext('(function (module) {' + (await this.site.bytes(f)).toString('utf8') + '\n})(undefined)', ctx, { filename: f });   // (no module: they put themselves on window.EP)
+    }
+    return (this.worldParts = { SF: w.EP.Saves, WF: w.EP.WorldFile });
+  }
   async docs() {   // EP.DOCS: the guide as pages of markdown
     if (this.docsData) return this.docsData;
     const w = {};
@@ -432,6 +444,14 @@ export function guardPath(root, p) {
 export const BUTTON_BITS = { left: 0, right: 1, up: 2, down: 3, a: 4, b: 5, start: 6, select: 7, x: 8, y: 9, l: 10, r: 11, l2: 12, r2: 13, l3: 18, r3: 19 };
 const MAX_KEY_TICKS = 1000000;
 const MENU_CHORD = 64 | 128;
+/** What pad_caps() says for a named pad: the keyboard and the mouse (the Pocket on a computer), or the Plus shell (both sticks, X Y, shoulders, triggers, D-pad, clicks). */
+export const PAD_CAPS = { pocket: 384, plus: 384 | 127 };
+export function padCapsOf(name, what = '--pad') {
+  if (name === undefined || name === null || name === '') return null;
+  const n = String(name).toLowerCase();
+  if (n in PAD_CAPS) return PAD_CAPS[n];
+  throw new KitError(what + ' is "pocket" (keyboard and mouse: the classic buttons), "plus" (both sticks, X Y, L R L2 R2 L3 R3) or "auto" for soak. Got "' + tame(name, 40) + '". A number works with --pad-caps.');
+}
 
 /** The left stick as directions (left 1, right 2, up 4, down 8), the page's own rule (foldDirs in app.js); `was` is the tick before. */
 export function foldStick(x, y, was) {
@@ -456,9 +476,9 @@ function splitTop(s, sep) {
 /** The segments of a key script: [{ mask, axes:[lx,ly,rx,ry], n }]. */
 export function parseKeys(text) {
   // "random:SEED[:TICKS]" is the player of soak with that seed (what a soak finding prints to repeat itself)
-  const rnd = /^\s*random:(\d+)(?::(\d+))?\s*$/.exec(String(text || ''));
+  const rnd = /^\s*random:(\d+)(?::(\d+))?(?::(plus))?\s*$/.exec(String(text || ''));
   if (rnd) {
-    const frames = randomPlayer(Number(rnd[1]), Number(rnd[2] || 3600));
+    const frames = randomPlayer(Number(rnd[1]), Number(rnd[2] || 3600), { plus: !!rnd[3] });
     const segs = [];
     for (const f of frames) {
       const last = segs[segs.length - 1];
@@ -695,6 +715,112 @@ async function bundleProject(env, project) {
   return { bundle: b, lookup: Bundle.lookup, errors: rows.filter((r) => r.kind === 'import'), warnings: rows.filter((r) => r.kind !== 'import') };
 }
 
+// ---- the saves file: what the page exports and imports ----
+//
+// `--saves PATH`. A folder (it exists, or the name has no dot) is the older form of this kit: slots.json and blob-N.bin. Any other path is a
+// FILE in the format of the page's own "worlds" export (world_file.js: the small slots, the big saves and the regions of endless worlds of one
+// game, as text), which the kit reads and writes with the page's own code. A save file of the page's Saves panel (ember-pocket-saves, slots of
+// many games) is read too, never written. The game is named "my_" and its own name: import such a file in the page with the same game open
+// under that name, or ask for the file of the page and play with it here.
+
+/** 'dir' or 'file' for the path given with --saves. */
+export function savesMode(p) {
+  try { return fs.statSync(p).isDirectory() ? 'dir' : 'file'; } catch { /* not there yet */ }
+  return /\.[A-Za-z0-9]{1,8}$/.test(path.basename(p)) ? 'file' : 'dir';
+}
+const cartIdOf = (project) => ('my_' + String(project.title || project.name || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')).slice(0, 32).replace(/_+$/, '') || 'my_game';
+
+async function readSavesFile(env, file) {
+  const parts = await env.page.worlds();
+  if (!parts) throw new KitError('--saves with a file needs a newer site (it has no save formats of the page yet). Run "node ember-kit.mjs update", or use a folder: --saves DIR.');
+  let st;
+  try { st = fs.statSync(file); } catch { return { saves: null, blobs: null, regions: [], info: { fresh: true } }; }   // the first run: nothing there yet
+  if (!st.isFile() || st.size > parts.WF.MAX_CHARS) throw new KitError('--saves ' + displayPath(file) + ' is not a save file of the page (too large, or not a file).');
+  const text = fs.readFileSync(file, 'utf8');
+  const w = parts.WF.read(text);
+  if (w.ok) {
+    const f = w.file, blobs = new Array(16).fill(null);
+    for (const b of f.blobs) blobs[b.slot] = b.bytes;
+    return { saves: f.slots.slice(0, 64), blobs, regions: f.regions, info: { kind: 'worlds', title: f.title, saved: f.saved, blobs: f.blobs.length, regions: f.regions.length } };
+  }
+  const sv = parts.SF.read(text);
+  if (sv.ok) {
+    const carts = sv.file.carts;
+    const mine = carts.length === 1 ? carts[0] : carts.find((c) => c.id.startsWith('my_'));
+    if (!mine) throw new KitError('--saves ' + displayPath(file) + ' is a save file of the page with ' + plural(carts.length, 'game') + ' (' + carts.slice(0, 8).map((c) => c.id).join(', ') + '); none is the one to play. Export the worlds of the game itself from the page ("Export worlds"), or keep only its entry.');
+    return { saves: mine.slots.slice(0, 64), blobs: null, regions: [], info: { kind: 'saves', title: mine.id, saved: sv.file.saved } };
+  }
+  throw new KitError('--saves ' + displayPath(file) + ' is neither a worlds file (' + w.error + ') nor a save file of the page (' + sv.error + '). Use a file exported from the page, or a name that does not exist yet.');
+}
+
+function writeSavesFile(env, g, file) {
+  const parts = g.env.page.worldParts;
+  if (!parts) return;   // (readSavesFile has fetched them: a game booted with a saves file has them)
+  g.handOver();
+  const blobs = [];
+  g.blobs.forEach((b, slot) => { if (b && b.length) blobs.push({ slot, bytes: new Uint8Array(b) }); });
+  const regions = g.regions ? g.regions.list() : [];
+  const cart = { id: cartIdOf(g.project), origin: 'local', title: String(g.project.title || g.project.name || 'game'), slots: g.slots().slice(0, 64) };
+  const text = parts.WF.build(cart, { blobs, regions }, new Date().toISOString()).join('');
+  if (text.length > parts.WF.MAX_CHARS) throw new KitError('The world has grown too large for a saves file (over 100 MB).');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeFileAtomic(file, text, env.root);
+}
+
+/**
+ * The regions of an endless block world, kept in memory for one game the way the page keeps them in its store: the engine asks for a region,
+ * hands one over, erases a world or asks which worlds there are (ec_reg_pull), and the answer is given in the same step (the page's own
+ * answers come a little later, from a database; here nothing waits, so a world grows and is stored while a test holds a button).
+ */
+class RegionHost {
+  constructor(M, preload) {
+    this.M = M; this.map = new Map(); this.total = 0; this.changed = false;
+    for (const r of preload || []) this.put(r.world, r.rx, r.rz, r.bytes);
+    this.changed = false;
+  }
+  static key(world, rx, rz) { return world + ':' + rx + ':' + rz; }
+  put(world, rx, rz, bytes) {
+    const k = RegionHost.key(world, rx, rz), was = this.map.get(k);
+    const next = this.total - (was ? was.bytes.length : 0) + bytes.length;
+    if (next > REGION_TOTAL) return false;
+    this.map.set(k, { world: String(world), rx, rz, bytes: Uint8Array.from(bytes) });
+    this.total = next; this.changed = true;
+    return true;
+  }
+  /** Every region as { world, rx, rz, bytes } (the shape of the page's worlds file). */
+  list() { return [...this.map.values()]; }
+  /** Answers every request the engine has made (a few at most, each answered at once). */
+  poll() {
+    const M = this.M;
+    for (let guard = 0; guard < 256; guard++) {
+      const kind = M._ec_reg_pull();
+      if (!kind) break;
+      const o = M._ec_reg_req() >> 2, I = M.HEAP32;
+      const lo = I[o], hi = I[o + 1], rx = I[o + 2], rz = I[o + 3], counter = I[o + 4], len = I[o + 5];
+      const world = BigInt.asIntN(64, (BigInt(hi >>> 0) << 32n) | BigInt(lo >>> 0)).toString();
+      if (kind === 1) {
+        const r = this.map.get(RegionHost.key(world, rx, rz));
+        if (r && r.bytes.length > 0 && r.bytes.length <= REGION_MAX) { M.HEAPU8.set(r.bytes, M._ec_reg_buffer()); M._ec_reg_loaded(lo, hi, rx, rz, 1, r.bytes.length); }
+        else M._ec_reg_loaded(lo, hi, rx, rz, r ? 2 : 0, 0);
+      } else if (kind === 2) {
+        const p = M._ec_reg_data();
+        const ok = len <= REGION_MAX && this.put(world, rx, rz, M.HEAPU8.slice(p, p + len));
+        M._ec_reg_written(lo, hi, rx, rz, counter, ok ? 0 : 6);   // 6: past the limit of what a cart may keep
+      } else if (kind === 4) {
+        const ws = [...new Set(this.list().map((r) => r.world))].map((w) => BigInt(w)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, 1024);
+        const dv = new DataView(M.HEAPU8.buffer, M._ec_reg_buffer(), ws.length * 8 || 8);
+        for (let i = 0; i < ws.length; i++) dv.setBigInt64(i * 8, ws[i], true);
+        M._ec_reg_listed(1, ws.length);
+      } else {
+        for (const [k, r] of [...this.map]) if (r.world === world) { this.total -= r.bytes.length; this.map.delete(k); }
+        this.changed = true;
+        M._ec_reg_erased(lo, hi, 1);
+      }
+    }
+  }
+}
+const REGION_MAX = 2 * 1024 * 1024, REGION_TOTAL = 64 * 1024 * 1024;   // the page's limits (region_store.js)
+
 /**
  * One running game. Make it with Game.boot(); then step() or run(). It never throws for a problem of the game (a compile error
  * or a fault): those are in .compile and .fault. It throws KitError for wrong use.
@@ -702,6 +828,7 @@ async function bundleProject(env, project) {
 export class Game {
   static async boot(env, project, { seed = 42, savesDir = null, keep = null, caps = null } = {}) {
     const g = new Game(env, project, { seed, savesDir });
+    if (savesDir && !keep && savesMode(savesDir) === 'file') { keep = await readSavesFile(env, savesDir); g.fromFile = keep.info; }
     g.capsOverride = caps;   // --pad-caps N: what the game is told the player holds (the live report says what the page told it)
     await g.start(keep);
     return g;
@@ -732,7 +859,7 @@ export class Game {
     if (typeof M._ec_set_backend === 'function') M._ec_set_backend(1);   // the interpreter: the same results as every backend, nothing to wait for
     this.padCaps([0, 0, 0, 0]);
     if (keep && keep.saves) this.writeSlots(keep.saves);
-    else if (this.savesDir) this.writeSlots(this.readSavesDir().slots);
+    else if (this.savesDir && savesMode(this.savesDir) === 'dir') this.writeSlots(this.readSavesDir().slots);
     const rc = M._ec_load(bytes.length, 1);
     this.compile.ms = Number(process.hrtime.bigint() - t0) / 1e6;
     const diag = parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
@@ -747,10 +874,27 @@ export class Game {
     this.budget = M._ec_stat(5) || this.budget;
     if (rc === -1 || errs.length) { this.compile.errors = errs.length ? errs : [{ file: this.project.name, line: 0, col: 0, kind: 'load', msg: 'the game did not load', hint: '' }]; return; }
     this.compile.ok = true;
+    if (typeof M._ec_reg_attach === 'function' && typeof M._ec_reg_pull === 'function') { this.regions = new RegionHost(M, keep && keep.regions); M._ec_reg_attach(1); }   // the page does it after every cold load
     if (rc === -2 || rc > 0) { this.faultFrom(diag, 'start'); }   // @entry itself failed
     this.provideBlobs(keep);
+    this.pollRegions();
     this.collect();
   }
+
+  pollRegions() { if (this.regions) this.regions.poll(); }
+  /** What the page does when a game is left: what changed in the world is handed over, then the saves of that moment. */
+  handOver() {
+    const M = this.M;
+    if (!this.loaded) return;
+    if (this.regions) { M._ec_reg_flush(); this.regions.poll(); }
+    const flag = typeof M._ec_set_leaving === 'function';
+    if (flag) M._ec_set_leaving(1);
+    this.pumpBlobs();
+    this.pollRegions();
+    if (flag) M._ec_set_leaving(0);
+  }
+  /** Everything a restart with keepSaves, or a saves file, must carry: small slots, big saves, regions. */
+  keepAll() { this.handOver(); return { saves: this.slots(), blobs: this.blobs, regions: this.regions ? this.regions.list() : [] }; }
 
   /** A line of the joined text as the file and line the person wrote. */
   where(line) {
@@ -778,7 +922,7 @@ export class Game {
     if (typeof M._ec_blob_provide !== 'function') return;
     for (let s = 0; s < 16; s++) {
       let bytes = keep && keep.blobs ? keep.blobs[s] : null;
-      if (!bytes && this.savesDir) { try { bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin')); } catch { bytes = null; } }
+      if (!bytes && this.savesDir && savesMode(this.savesDir) === 'dir') { try { bytes = fs.readFileSync(path.join(this.savesDir, 'blob-' + s + '.bin')); } catch { bytes = null; } }
       if (bytes && bytes.length) { this.blobs[s] = bytes; M.HEAPU8.set(bytes, M._ec_blob_buffer(s)); M._ec_blob_provide(s, bytes.length, 2, 1); }
       else M._ec_blob_provide(s, 0, 0, 0);
     }
@@ -797,6 +941,8 @@ export class Game {
   }
   persistSaves() {
     if (!this.savesDir || !this.loaded) return;
+    if (savesMode(this.savesDir) === 'file') { writeSavesFile(this.env, this, this.savesDir); return; }
+    this.handOver();
     fs.mkdirSync(this.savesDir, { recursive: true });
     writeFileAtomic(path.join(this.savesDir, 'slots.json'), JSON.stringify({ slots: this.slots() }) + '\n', this.env.root);
     this.blobs.forEach((b, s) => { if (b && b.length) writeFileAtomic(path.join(this.savesDir, 'blob-' + s + '.bin'), b, this.env.root); });
@@ -845,7 +991,9 @@ export class Game {
       for (let i = 0; i < heard && this.soundList.length < 200; i++) this.soundList.push({ tick: this.tick, wave: M.HEAP32[p + i * 5] & 7, f0: M.HEAP32[p + i * 5 + 1], f1: M.HEAP32[p + i * 5 + 2], ms: M.HEAP32[p + i * 5 + 3] });
     }
     this.collect();
+    this.pollRegions();
     this.pumpBlobs();
+    this.pollRegions();
     if (rc === 1) { this.faultFrom(parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())), 'tick'); return false; }
     if (rc === 2 && this.tick === 1) { this.fault = { tick: 1, message: 'the game has no @on_tick function, so nothing runs', file: this.project.name, line: 0, phase: 'tick', hint: '' }; return false; }
     return true;
@@ -873,7 +1021,7 @@ export class Game {
   }
   frameHash() { return this.M._ec_stat(3); }
 
-  /** A global of the game: number, bool, `name[i]` of an array, a list or a map (needs a module with ec_watch). */
+  /** A global of the game: number, bool, `name[i]` of an array, `name.field`, `name[i].field`, a list or a map (needs a module with ec_watch). */
   get(name) {
     const M = this.M;
     if (typeof M._ec_watch !== 'function') throw new KitError('This engine is too old to read game values (no ec_watch). Run "node ember-kit.mjs update" to fetch the current one.');
@@ -882,8 +1030,8 @@ export class Game {
     if (!p) throw new KitError('get(): the name is too long.');
     M.HEAPU8.set(bytes, p);
     const q = M._ec_watch(bytes.length);
-    if (!q && /\.\w+$/.test(String(name))) throw new KitError("get('" + tame(name, 80) + "'): the fields of a struct cannot be read from outside. Keep what a test needs in a global of its own (let the game copy it there each tick) or in arrays of numbers (global boatx: i64[4];).");
-    if (!q) throw new KitError("get('" + tame(name, 80) + "'): no readable global with that name. Numbers, bools, floats, array elements like name[3], lists and maps can be read; use the name as written in the game (a global of an imported file keeps its own name).");
+    if (!q && /\./.test(String(name))) throw new KitError("get('" + tame(name, 80) + "'): no readable field with that name. A field is read as get('boats[2].x') or get('player.pos.y'): the global, then the index or field names as written in the game, down to one number, a bool or an array of numbers (a whole struct is not printed: name a field). Is the spelling right, and is the index in range? If the engine is older than this kit it cannot read fields of structs at all: run \"node ember-kit.mjs update\".");
+    if (!q) throw new KitError("get('" + tame(name, 80) + "'): no readable global with that name. Numbers, bools, floats, array elements like name[3], fields like boat.x or boats[2].x, lists and maps can be read; use the name as written in the game (a global of an imported file keeps its own name).");
     return parseWatch(M.UTF8ToString(q));
   }
 
@@ -1049,6 +1197,7 @@ export async function cmdPlay(env, a) {
   }
   const project = loadProject(a.path, env.root);
   let caps = null;
+  if (a.pad !== undefined) { if (a.padCaps !== undefined) throw new KitError('play: give --pad or --pad-caps, not both.'); caps = padCapsOf(a.pad); }
   if (a.padCaps !== undefined) {
     caps = Number(a.padCaps);
     if (!Number.isInteger(caps) || caps < 0 || caps > 65535) throw new KitError('--pad-caps needs a whole number from 0 to 65535 (what the game is told the player holds: 384 is keyboard and mouse).');
@@ -1159,12 +1308,18 @@ export class TestGame {
   }
   /** Hold buttons for n ticks: hold('right+a', 30). Without n the first argument is a whole key script: hold('right 30, a 2'). */
   hold(keys, n) {
-    if (n !== undefined && /[\d,(]/.test(String(keys))) throw new KitError('hold("' + tame(keys, 60) + '", ' + tame(n, 20) + '): a whole key script stands alone, hold("right 30, a 2"); with a number only buttons are named, hold("right+a", 30).');
+    if (n !== undefined && /[,()]|\s\d/.test(String(keys))) throw new KitError('hold("' + tame(keys, 60) + '", ' + tame(n, 20) + '): a whole key script stands alone, hold("right 30, a 2"); with a number only buttons are named, hold("right+a", 30).');
     const text = n === undefined ? String(keys) : (Array.isArray(keys) ? keys.join('+') : String(keys)) + ' ' + n;
     this.alive();
     for (const f of keyFrames(parseKeys(text))) { if (!this.g.step(f.mask, f.axes)) break; }   // a fault stops it; look at game.fault
     return this;
   }
+  /** Holds the left stick for n ticks: stick(100, 0, 30) pushes it right (-127 to 127; y is down when positive). The game sees the directions too, as on the page. */
+  stick(x, y, n = 1) { return this.hold('ls=' + Math.round(Number(x)) + '/' + Math.round(Number(y)), n); }
+  /** The same for the right stick. */
+  aim(x, y, n = 1) { return this.hold('rs=' + Math.round(Number(x)) + '/' + Math.round(Number(y)), n); }
+  /** What the game is told the player holds (pad_caps()): pad('plus') for both sticks, X Y, shoulders, triggers; pad('pocket') for the classic buttons; a number for anything else. */
+  pad(kind) { this.g.capsOverride = typeof kind === 'number' ? kind : padCapsOf(kind, 'pad()'); this.g.padCaps([0, 0, 0, 0]); return this; }
   press(key) { this.hold(key, 1); return this.wait(1); }
   wait(n = 1) { return this.hold('wait', n); }
   get(name) { return this.g.get(name); }
@@ -1193,8 +1348,8 @@ export class TestGame {
   }
   /** A new game from the start, same seed. restart({ keepSaves: true }) keeps the save slots and big saves. */
   async restart({ keepSaves = false } = {}) {
-    const keep = keepSaves ? { saves: this.g.slots(), blobs: this.g.blobs } : null;
-    this.g = await Game.boot(this.env, this.g.project, { seed: this.g.seed, savesDir: null, keep });
+    const keep = keepSaves ? this.g.keepAll() : null;
+    this.g = await Game.boot(this.env, this.g.project, { seed: this.g.seed, savesDir: null, keep, caps: this.g.capsOverride });
     if (!this.g.loaded) throw new ExpectError('the game does not compile after restart');
     return this;
   }
@@ -1391,7 +1546,7 @@ async function testProcess() {
       send({ type: 'start', file: i, name });
       try {
         const project = await gameFor(i, typeof mod.game === 'string' ? mod.game : null);
-        const game = await Game.boot(env, project, { seed });
+        const game = await Game.boot(env, project, { seed, caps: typeof mod.pad === 'string' ? padCapsOf(mod.pad, 'export const pad') : null });
         if (!game.loaded) { result(name, false, 'the game does not compile:\n    ' + formatProblems(game.compile.errors, 5).join('\n    ')); continue; }
         const tg = new TestGame(env, game, { dir: out, test: name });
         await fn(tg, expect);
@@ -1444,19 +1599,42 @@ const SOAK_SECONDS = 90;
 /** A small repeatable random generator. */
 export function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-/** A random player: short holds of the buttons the cart might use (directions, A, B, sometimes Start). */
-export function randomPlayer(seed, ticks) {
+/**
+ * A random player: short holds of the buttons the cart might use (directions, A, B, X, Y, sometimes Start). With { plus: true } it holds
+ * a pad of the Plus shell: also L, R, L2, R2, L3, R3 and both sticks (spec "random:SEED:TICKS:plus"). Without it the player is the one of kit
+ * 1.2 and earlier, draw for draw, so that a finding printed by an older kit still repeats.
+ */
+export function randomPlayer(seed, ticks, { plus = false } = {}) {
   const r = rng(seed);
   const pool = ['up', 'down', 'left', 'right', 'a', 'b', 'x', 'y'];
+  const extra = ['l', 'r', 'l2', 'r2', 'l3', 'r3'];
   const frames = [];
+  const stickAt = () => {
+    const kind = r();
+    if (kind < 0.25) return [0, 0];                                        // back to the middle
+    if (kind < 0.85) { const a = Math.floor(r() * 8) * Math.PI / 4; const m = r() < 0.6 ? 127 : 40 + Math.floor(r() * 60); return [Math.round(Math.cos(a) * m), Math.round(Math.sin(a) * m)]; }   // eight directions, full or part way
+    return [Math.floor(r() * 255) - 127, Math.floor(r() * 255) - 127];     // anywhere
+  };
   while (frames.length < ticks) {
     const n = 1 + Math.floor(r() * 24);
     let mask = 0;
     if (r() < 0.8) { const k = 1 + Math.floor(r() * 2); for (let i = 0; i < k; i++) mask |= 1 << BUTTON_BITS[pool[Math.floor(r() * pool.length)]]; }
     if (r() < 0.03) mask |= 1 << BUTTON_BITS.start;
-    for (let i = 0; i < n && frames.length < ticks; i++) frames.push({ mask, axes: [0, 0, 0, 0] });
+    let axes = [0, 0, 0, 0];
+    if (plus) {
+      if (r() < 0.3) mask |= 1 << BUTTON_BITS[extra[Math.floor(r() * extra.length)]];
+      const left = r() < 0.5 ? stickAt() : [0, 0], right = r() < 0.35 ? stickAt() : [0, 0];
+      axes = [left[0], left[1], right[0], right[1]];
+    }
+    for (let i = 0; i < n && frames.length < ticks; i++) frames.push({ mask, axes });
   }
   return frames;
+}
+
+/** What pad a game seems to want, from its text: 'plus' when it asks for a stick, pad_caps() or a button of the Plus shell (X Y L R L2 R2 L3 R3). */
+export function padWanted(text) {
+  const code = String(text || '').replace(/\/\/.*$/gm, '');
+  return /\b(?:stick|pad_caps)\s*\(/.test(code) || /\bbtnp?\s*\(\s*(?:8|9|1[0-3]|1[89])\s*\)/.test(code) ? 'plus' : 'pocket';
 }
 
 export async function cmdSoak(env, a) {
@@ -1465,6 +1643,8 @@ export async function cmdSoak(env, a) {
   const seed0 = a.seed === undefined ? 1 : Number(a.seed);
   if (![runs, ticks, seed0].every(Number.isInteger) || runs < 1 || ticks < 1 || runs > 2000 || ticks > 300000) throw new KitError('soak: --runs 1..2000, --ticks 1..300000, --seed a whole number.');
   const project = loadProject(a.path, env.root);
+  const padAsked = a.pad === undefined || a.pad === 'auto' ? 'auto' : (padCapsOf(a.pad), String(a.pad).toLowerCase());
+  let pad = padAsked === 'auto' ? null : padAsked;   // 'auto' is settled from the game's text at the first run
   const editor = await env.page.editor();
   const findings = [];
   let still = 0, near = 0, slow = 0, worst = 0;
@@ -1474,9 +1654,14 @@ export async function cmdSoak(env, a) {
   let played = 0;
   for (let i = 0; i < runs && Date.now() < end; i++) {
     const seed = seed0 + i;
-    const g = await Game.boot(env, project, { seed });
+    if (!pad) {   // the game's text says what it reads: a stick or a Plus button
+      const first = await Game.boot(env, project, { seed });
+      if (!first.loaded) return { ok: false, code: 1, text: 'soak ' + project.name + ': does not compile.\n' + formatProblems(first.compile.errors).join('\n'), data: { ok: false, errors: first.compile.errors } };
+      pad = padWanted(first.bundle.text);
+    }
+    const g = await Game.boot(env, project, { seed, caps: PAD_CAPS[pad] });
     if (!g.loaded) return { ok: false, code: 1, text: 'soak ' + project.name + ': does not compile.\n' + formatProblems(g.compile.errors).join('\n'), data: { ok: false, errors: g.compile.errors } };
-    const frames = randomPlayer(seed, ticks);
+    const frames = randomPlayer(seed, ticks, { plus: pad === 'plus' });
     const hashes = new Set();
     let ranTo = 0;
     for (const f of frames) {
@@ -1489,7 +1674,7 @@ export async function cmdSoak(env, a) {
     const c = g.cost();
     worst = Math.max(worst, c.peakPct);
     const upTo = g.fault ? g.fault.tick : ranTo;
-    const repeat = 'node ember-kit.mjs play ' + project.name + ' --seed ' + seed + ' --ticks ' + upTo + ' --keys random:' + seed + ':' + ticks;
+    const repeat = 'node ember-kit.mjs play ' + project.name + ' --seed ' + seed + ' --ticks ' + upTo + ' --keys random:' + seed + ':' + ticks + (pad === 'plus' ? ':plus --pad plus' : '');
     if (g.fault) findings.push({ kind: 'fault', seed, tick: g.fault.tick, message: g.fault.message, at: g.fault.file + ':' + g.fault.line, repeat });
     else {
       if (c.peakPct > 90) { near++; findings.push({ kind: 'over-budget', seed, peakPct: c.peakPct, message: 'a tick used ' + fmtPct(c.peakPct) + ' of the budget', repeat }); }
@@ -1500,13 +1685,14 @@ export async function cmdSoak(env, a) {
   }
   const faults = findings.filter((f) => f.kind === 'fault');
   const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
+  lines.push('pad: ' + (pad === 'plus' ? 'Plus (both sticks, X Y, L R L2 R2 L3 R3 as well as the buttons)' : 'Pocket (the classic buttons only; --pad plus plays sticks and the Plus buttons too)') + (padAsked === 'auto' ? ', chosen from the game' : ''));
   lines.push(findings.length ? plural(faults.length, 'fault') + ', ' + plural(near, 'run') + ' near the budget, ' + plural(slow, 'run') + ' too slow for 60 frames a second, ' + plural(still, 'run') + ' with a frozen picture' : 'no faults, nothing near the budget, fast enough, the picture moves in every run');
   for (const f of findings.slice(0, 6)) lines.push('  seed ' + f.seed + ': ' + f.kind + (f.tick ? ' at tick ' + f.tick : '') + ': ' + f.message + (f.at ? '  at ' + f.at : '') + '\n    repeat: ' + f.repeat);
   if (findings.length > 6) lines.push('  ... and ' + (findings.length - 6) + ' more findings');
   if (played < runs) lines.push('stopped after ' + seconds + ' seconds: ' + played + ' of ' + runs + ' runs were played (--seconds N gives more time, --ticks N makes the runs shorter)');
   if (!played) lines[1] = 'nothing can be said yet: not one run was finished';
   const bad = faults.length > 0 || near > 0 || !played;
-  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst } };
+  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst, pad: pad || padAsked } };
 }
 
 // ---- docs ----
@@ -2634,13 +2820,14 @@ const MCP_TOOLS = [
       shots: { type: 'string', description: 'Ticks to photograph: "1,60,120" or "every:30" or "last" (default last). Several make one contact sheet.' },
       keys_file: { type: 'string', description: 'A file with the key script (for a long one, like keys.txt of a live report); instead of keys.' },
       saves_in: { type: 'string', description: 'A folder with slots.json to start from (a live report has one when the game had saves); read only.' },
+      pad: { type: 'string', enum: ['pocket', 'plus'], description: 'What the game is told the player holds: pocket (keyboard and mouse) or plus (both sticks, X Y, L R L2 R2 L3 R3). Sticks in a key script: "ls=100/0" (left) and "rs=0/-90" (right).' },
       pad_caps: { type: 'integer', description: 'What the game is told the player holds (a live report names it; 384 is keyboard and mouse).' },
       watch: { type: 'string', description: 'Comma list of game globals to read at each shot: "score,lives,grid[3]".' },
       pictures: { type: 'string', enum: ['sheet', 'none'], description: 'Send the picture back (default) or only write files.' } }, additionalProperties: false } },
   { name: 'ember_test', description: 'Run the game tests (tests/*.test.mjs, JavaScript) of the project; each test plays the game and checks values and pictures. They run in a process of their own' + (lockFlags() ? ' that is locked in: it reads only their folder, writes only pictures and starts no programs (the report\'s last line says what this Node locks).' : '. THIS NODE HAS NO LOCK for it: the tests run with all rights of the user, like any program.'),
     inputSchema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string' }, description: 'Test files (default all in tests/).' } }, additionalProperties: false } },
   { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Stops after 90 seconds and says how far it got.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 20.' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' } }, additionalProperties: false } },
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 20.' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' }, pad: { type: 'string', enum: ['auto', 'pocket', 'plus'], description: 'auto (default): the players use both sticks and the Plus buttons when the game reads them; plus or pocket to force one.' } }, additionalProperties: false } },
   { name: 'ember_live', description: 'Serve the real Ember Pocket web app on this computer with the project\'s game open (http://127.0.0.1:PORT/): the person watches and plays in the browser while you build; at every save of the game\'s files the page swaps to the new version by itself (or shows file:line and message when it does not compile). When the person wants to watch, call it FIRST, before you write the game (it can start with the game that is there), and write them the address at once, before your next call (they do not see the results of your tools). A second call gives the same address. With report=true: the last thing the person sent from the page; call it whenever they say "it crashed", "it broke" or "that was a bug" (a fault is sent by itself): what happened, file and line, tick, a picture, the ember_play call that repeats it, and whether it does. Ends with this server.',
     inputSchema: { type: 'object', properties: {
       path: { type: 'string', description: 'A .ember file or folder (default game).' },
@@ -2666,10 +2853,10 @@ export async function mcpCall(env, name, args) {
   let r;
   switch (name) {
     case 'ember_check': r = await cmdCheck(env, { path: defaultTarget(env.root, args.path) }); break;
-    case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch }); break;
+    case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, pad: args.pad, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch }); break;
     case 'ember_live': r = await cmdLive(env, { path: defaultTarget(env.root, args.path), restart: args.restart, report: args.report === true || Number.isInteger(args.report) ? args.report : undefined, stop: args.stop, mcp: true }); break;
     case 'ember_test': r = await cmdTest(env, { files: Array.isArray(args.files) ? args.files : [], seed: args.seed }); break;
-    case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 20 : args.runs, ticks: args.ticks, seed: args.seed }); break;
+    case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 20 : args.runs, ticks: args.ticks, seed: args.seed, pad: args.pad }); break;
     case 'ember_docs': r = await cmdDocs(env, { query: args.query }); break;
     case 'ember_link': r = await cmdLink(env, { path: defaultTarget(env.root, args.path) }); break;
     default: return null;
@@ -2738,9 +2925,9 @@ const HELP = `ember-kit ${KIT_VERSION} - make and test Ember Pocket games from a
   node ember-kit.mjs init [DIR]               set up a project: game, test, skills and settings for Claude Code and Antigravity
   node ember-kit.mjs check FILE|DIR           compile; problems as file:line:col message
   node ember-kit.mjs play FILE|DIR [--keys "right 30, a 2" | --keys-file FILE] [--ticks N] [--seed N] [--shots 1,60|every:30|last] [--pad-caps N]
-                          [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR | --saves-in DIR]
+                          [--pad pocket|plus] [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR | --saves-in DIR]
   node ember-kit.mjs test [FILES] [--seconds 120]   run tests/*.test.mjs, locked in (the report says what that covers)
-  node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1] [--seconds 90]
+  node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
   node ember-kit.mjs docs [WORDS] [--list]    search the guide and the console functions
   node ember-kit.mjs link FILE|DIR            the address that opens the game in the web app
   node ember-kit.mjs live [FILE|DIR] [--restart] [--port N]
@@ -2758,7 +2945,7 @@ Options for every command: --json (machine output), --site URL (or EMBER_SITE), 
 narrows that to a folder below it.
 Exit codes: 0 good, 1 the game failed, 2 wrong use, 3 the site or cache is not available.`;
 
-const VALUE_FLAGS = new Set(['keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'runs', 'site', 'out', 'root', 'max', 'columns', 'seconds']);
+const VALUE_FLAGS = new Set(['pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'runs', 'site', 'out', 'root', 'max', 'columns', 'seconds']);
 const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop']);
 
 export function parseArgs(argv) {
@@ -2840,9 +3027,9 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
         }
         break;
       }
-      case 'play': r = await cmdPlay(env, { path: pos[0], keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
+      case 'play': r = await cmdPlay(env, { path: pos[0], keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
       case 'test': r = await cmdTest(env, { files: pos, seed: flags.seed, seconds: flags.seconds }); break;
-      case 'soak': r = await cmdSoak(env, { path: pos[0], runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
+      case 'soak': r = await cmdSoak(env, { path: pos[0], pad: flags.pad, runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
       case 'docs': r = await cmdDocs(env, { query: pos.join(' '), list: flags.list, max: flags.max }); break;
       case 'link': r = await cmdLink(env, { path: pos[0] }); break;
       case 'update': r = await cmdUpdate(env, { dir: pos[0] }); break;
