@@ -104,7 +104,6 @@ struct Parsed {
     bool whole = true;   // false: a shape this file does not know (the text then stays as it is)
     std::string_view word(size_t i) const { return std::string_view(g).substr(t[i].at, t[i].len); }
     bool is(size_t i, std::string_view s) const { return i < t.size() && t[i].len == s.size() && word(i) == s; }
-    char one(size_t i) const { return i < t.size() ? t[i].one : '\0'; }
 
     explicit Parsed(const std::string& text) : g(text), t(tokens(text)) {
         for (size_t i = 0; i < t.size();) {

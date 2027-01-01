@@ -16,7 +16,8 @@ GlslText& glsl_text_kind();   // (a test may set it before it loads a cart)
 void glsl_drop_unreached(std::string& g);
 std::string glsl_reached(std::string g);   // the same as a value; as it was given when the text is to be long
 
-// No indentation, no spaces that separate nothing, no brackets that change nothing; one line for each function. `main`, `e_pget` and the declarations of
+// No indentation, no spaces that separate nothing, no brackets that change nothing; one line for each function. (A macro's arguments lose theirs, too: in a
+// `#define` every parameter stands in brackets.) `main`, `e_pget` and the declarations of
 // uniforms and outputs stay letter for letter: the hosts look for pieces of them (ShaderGl::add_program, fused_reads_planes, shader.js addProgram).
 void glsl_tighten(std::string& g);
 
