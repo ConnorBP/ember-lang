@@ -275,6 +275,7 @@ add_library(ember STATIC
     # per-function record carries) and back. Self-contained: touches Type only
     # via em_type_codec (emit_type/parse_type) + ThinFunction public members.
     src/thin_ir_ser.cpp
+    src/thin_ir_memory.cpp
     # Phase 2 (plan_POLYMORPHIC_CODE_ENGINE.md §6.1/§6.2): the shared
     # IR-authoring foundation. thin_effects.{hpp,cpp} is the public exhaustive
     # operation-effect model (replaces the private side-effect switch in
@@ -1512,6 +1513,20 @@ if(UNIX)
     add_executable(backend_conf_runner_mut tests/backend_conf/backend_conf_runner.cpp $<TARGET_OBJECTS:ember_wasm_mutant_objs>)
     target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+
+    # The memory check of loaded IR (src/thin_ir_memory.cpp) against changed modules, judged by a machine of its own. Longer runs:
+    # em_memory_fuzz tests/em_memory tests/lang --skip --interp --first N --minutes M (fuzz-nightly.yml).
+    add_executable(em_memory_fuzz tests/em_memory/em_memory_fuzz.cpp)
+    target_link_libraries(em_memory_fuzz PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+        ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+    add_test(NAME em_memory_fixed COMMAND em_memory_fuzz ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_memory ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang
+        --skip --interp --count 10000)
+    set_tests_properties(em_memory_fixed PROPERTIES TIMEOUT 900)
+    # controls: with a part of the check switched off the machine must find accesses outside
+    foreach(f 1 2)
+        add_test(NAME em_memory_fault_${f} COMMAND em_memory_fuzz ${CMAKE_CURRENT_SOURCE_DIR}/tests/em_memory --count 3000 --fault ${f})
+        set_tests_properties(em_memory_fault_${f} PROPERTIES TIMEOUT 600 PASS_REGULAR_EXPRESSION "VIOLATION")
+    endforeach()
 
     # The same runner with the list store's faults compiled in (tests/list_safety): each fault must kill a program on every back end.
     # list_store.cpp is compiled again here with EMBER_LIST_STORE_FAULTS, and its objects come first on the link line.

@@ -8,6 +8,7 @@
 #include "em_loader.hpp"
 #include "em_type_codec.hpp"  // shared .em canonical-type codec (parse_type/canonical_type_same/parse_signature)
 #include "binding_builder.hpp"  // PERM_FFI constant (Finding B: load-side permission gate)
+#include "thin_ir_memory.hpp"
 #include "thin_ir_ser.hpp"  // Stage B: deserialize_thin_function / validate_thin_function
 #include "thin_emit.hpp"    // Stage B: emit_x64 (re-emit deserialized IR -> x64)
 #include "codegen.hpp"      // Stage B: CodeGenCtx (the load-time re-emit context)
@@ -2253,6 +2254,14 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
         // ir_fns, index-parallel to parsed.functions) so call sites can be
         // checked against their callees (R2) before anything is emitted.
         std::vector<ThinFunction> ir_fns(parsed.functions.size());
+        ThinModuleFacts module_facts;
+        module_facts.native_reads_only = [natives](const std::string& name) {
+            if (!natives) return false;
+            auto it = natives->find(name);
+            return it != natives->end() && it->second.slice_readonly;
+        };
+        for (const auto& pf : parsed.functions)
+            if (!pf.is_ir) module_facts.plain_functions.insert(pf.slot_index);      // raw code is trusted as it is
         for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
             ParsedFn& pf = parsed.functions[fi];
             if (!pf.is_ir) continue;  // raw-x86 fallback — skip (re-emit IR only)
@@ -2467,12 +2476,9 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                     global_pair_refs.push_back(r);
                 }
             }
-            // GA-SAFE-07 / D1 / RV10: typed provenance, displacement-bounds,
-            // and BoundsCheck dominance verification on every loaded IR fn.
-            if (!verify_thin_ir_provenance(thf, &verr,
-                                           uint64_t(staged.globals.size()))) {
-                set_error(err, "em_loader: v5 IR: provenance verification failed for \"" +
-                               pf.name + "\": " + verr);
+            // GA-SAFE-07 / D1 / RV10: what the memory check below has to know of every function.
+            if (!add_module_facts(thf, module_facts, &verr)) {
+                set_error(err, "em_loader: v5 IR: provenance verification failed for \"" + pf.name + "\": " + verr);
                 return false;
             }
             if (coroutine_body) staged.coroutine_body_slots.push_back(pf.slot_index);
@@ -2569,6 +2575,21 @@ bool load_em_bytes_impl(const std::vector<uint8_t>& file, LoadedModule& out,
                         }
                     }
                 }
+            }
+        }
+
+        // GA-SAFE-07 / D1 / RV10: every memory access of every IR function is
+        // shown to stay inside what the function may touch. Needs the whole
+        // module (the slice globals) and the call sites checked above: a
+        // function takes its parameters for good because every caller had to
+        // prove what it passes.
+        for (size_t fi = 0; fi < parsed.functions.size(); ++fi) {
+            if (!parsed.functions[fi].is_ir) continue;
+            std::string why;
+            if (!verify_thin_ir_memory(ir_fns[fi], module_facts, &why, uint64_t(staged.globals.size()))) {
+                set_error(err, "em_loader: v5 IR: provenance verification failed for \"" +
+                               parsed.functions[fi].name + "\": " + why);
+                return false;
             }
         }
 

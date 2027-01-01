@@ -1,0 +1,39 @@
+// Handlers, texts and tables of structs: the second unchanged program of em_memory_fuzz.
+enum Trouble { Nothing, Code { n: i64 }, Where { row: i64, col: i32, ok: bool } }
+struct Row { id: i64; cells: i16[3]; on: bool; }
+global rows: Row[4];
+global log: i64[4];
+fn letters(s: u8[]) -> i64 { let mut t: i64 = 0; for (c in s) { t = t * 7 + c as i64; } return t; }
+fn risky(s: i64[], k: i64) -> i64 { if (k > 2) { throw k; } return s[k]; }
+fn guard(s: i64[], k: i64) -> i64 {
+    let mut r: i64 = 0;
+    let a: i64[3] = [k, k + 1, 5];
+    try { r = risky(a[..], k) + risky(s, k); log[k & 3] = r; }
+    catch (e) { r = len(s) + e; }
+    return r + s.len;
+}
+fn raise(k: i64, s: i64[]) -> i64 {
+    if (k == 1) { throw Trouble::Code { n: s[0] }; }
+    if (k == 2) { throw Trouble::Where { row: k, col: 7, ok: true }; }
+    return s[k % len(s)];
+}
+fn settle(k: i64, s: i64[]) -> i64 {
+    let mut r: i64 = 0;
+    try { r = raise(k, s); }
+    catch (t: Trouble) { match (t) { Trouble::Nothing => { r = 1; }, Trouble::Code { n } => { r = n; }, Trouble::Where { row, col, ok } => { r = row + col as i64 + (ok ? 1 : 0); }, } }
+    return r + s[0];
+}
+fn cell(i: i64, j: i64) -> i64 { rows[i].cells[j] = (i * j) as i16; rows[i].on = i > j; return rows[i].cells[j] as i64 + rows[i].id; }
+fn copy_row(i: i64) -> Row { let r = rows[i]; return r; }
+fn total(t: Row[]) -> i64 { let mut s: i64 = 0; for (r in t) { s += r.id + r.cells[1] as i64; } return s; }
+fn main() -> i64 {
+    let mut h: i64 = letters("some letters") + letters("");
+    let b: i64[5] = [3, 1, 4, 1, 5];
+    for (let mut i: i64 = 0; i < 4; i += 1) {
+        h = h * 31 + guard(b[i..], i) + cell(i, i % 3);
+        let r = copy_row(i);
+        h += settle(i, b[1..4]);
+        h += r.cells[2] as i64 + total(rows[..]);
+    }
+    return h;
+}

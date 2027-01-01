@@ -2658,6 +2658,77 @@ static bool test_tc71_tc72_checked_sign() {
 static int64_t bl11_stub1(int64_t x) { return x + 1; }
 static int64_t bl11_stub0() { return 7; }
 static int64_t bl11_stub2(int64_t a, int64_t b) { return a + b; }
+// What a function hands on has to be proven where it is handed on (thin_ir_memory.cpp): each case is accepted as the compiler
+// wrote it and refused with one thing changed. tests/em_memory looks for cases nobody thought of.
+static bool test_memory_hand_over() {
+    std::printf("Memory check: what a function hands on\n");
+    std::unordered_map<std::string, NativeSig> natives;
+    Type fn_type = make_prim(Prim::I64);
+    fn_type.is_fn_handle = true;
+    Type bytes;
+    bytes.is_slice = true;
+    bytes.elem = std::make_shared<Type>(make_prim(Prim::U8));
+    auto add_native = [&](const char* name, void* fn, std::vector<Type> params, bool reads_only) {
+        NativeSig ns;
+        ns.name = name; ns.fn_ptr = fn; ns.ret = make_prim(Prim::I64); ns.params = std::move(params); ns.slice_readonly = reads_only;
+        natives[name] = ns;
+    };
+    add_native("host_calls", reinterpret_cast<void*>(&bl11_stub1), {fn_type}, false);
+    add_native("host_reads", reinterpret_cast<void*>(&bl11_stub2), {bytes}, true);
+    auto const_before = [](ThinFunction& f, size_t b, size_t i, VReg v, int64_t n) {
+        ThinInstr c;
+        c.op = ThinOp::ConstInt; c.dst = v; c.imm.i = n; c.meta.type = &type_i64(); c.meta.width = 8;
+        f.blocks[b].instrs.insert(f.blocks[b].instrs.begin() + long(i), c);
+    };
+    // the k-th argument of the first call `op` in `fn` becomes the number n
+    auto number_for = [&](const char* fn, ThinOp op, size_t k, int64_t n) {
+        return [=](ThinFunction& f) {
+            if (f.name != fn) return;
+            for (size_t b = 0; b < f.blocks.size(); ++b) for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i) {
+                const ThinInstr& in = f.blocks[b].instrs[i];
+                if (in.op != op) continue;
+                const_before(f, b, i, in.args[k], n);
+                return;
+            }
+        };
+    };
+    auto returned = [&](ThinFunction& f) {
+        if (f.name != "tail") return;
+        for (size_t b = 0; b < f.blocks.size(); ++b)
+            if (f.blocks[b].term.kind == TermKind::Return) { const_before(f, b, f.blocks[b].instrs.size(), f.blocks[b].term.ret + 1, 1000); return; }
+    };
+    const std::string src =
+        "fn plain(x: i64) -> i64 { return x; }\n"
+        "fn first(s: i64[]) -> i64 { return s.len > 0 ? s[0] : 0; }\n"
+        "fn tail(s: i64[]) -> i64[] { return s[1..]; }\n"
+        "fn main() -> i64 { let a: i64[3] = [7, 8, 9]; return first(tail(a[..])) + host_calls(&plain) + host_reads(\"abc\"); }\n";
+    struct Case { const char* what; std::function<void(ThinFunction&)> change; bool loads; };
+    const Case cases[] = {
+        {"(control) the module as it was compiled loads", nullptr, true},
+        {"a slice argument with another pointer is refused", number_for("main", ThinOp::CallScript, 0, 4096), false},
+        {"a slice argument with a greater length is refused", number_for("main", ThinOp::CallScript, 1, 1000), false},
+        {"a slice argument with a smaller constant length loads", number_for("main", ThinOp::CallScript, 1, 2), true},
+        {"a returned slice with a greater length is refused", returned, false},
+        {"a native may not call a function that takes a slice", number_for("main", ThinOp::CallNative, 0, 1), false},
+    };
+    for (const Case& c : cases) {
+        std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+        std::unordered_map<std::string, int> slots;
+        if (!compile_blobs(src, natives, blobs, slots, c.change)) { check(false, "compile the memory cases"); return false; }
+        EmModule mod;
+        for (const char* n : {"plain", "first", "tail", "main"}) mod.functions.push_back(ir_record(n, uint32_t(slots[n]), blobs[n]));
+        mod.entry_slot = uint32_t(slots["main"]);
+        mod.name_table = {{"main", uint32_t(slots["main"])}};
+        LoadedModule lm;
+        std::string lerr;
+        const bool ok = load_v5_bytes(mod, &natives, lm, lerr);
+        const bool good = ok == c.loads && (ok || lerr.find("provenance") != std::string::npos);
+        check(good, c.what);
+        if (!good) std::printf("    ok=%d err: %s\n", int(ok), lerr.c_str());
+    }
+    return true;
+}
+
 static bool test_b_l11_internal_natives() {
     std::printf("B-L11: compiler-internal __ember_* natives rejected in loaded .em\n");
     std::unordered_map<std::string, NativeSig> natives;
@@ -2831,6 +2902,8 @@ int main() {
     test_tc71_tc72_checked_sign();
     std::printf("\n");
     test_b_l11_internal_natives();
+    std::printf("\n");
+    test_memory_hand_over();
 
     std::printf("\n%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;

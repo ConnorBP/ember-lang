@@ -595,7 +595,7 @@ bool fe_value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) {
     *hi = *lo + (fe_two_result(in) ? 16 : 8);
     return true;
 }
-struct FeWrite { int64_t lo, hi; VReg by; };
+using FeWrite = ThinFrameWrite;
 // emit_arm64 frame_writes: the frame bytes `in` writes directly.
 void fe_frame_writes(const ThinInstr& in, std::vector<FeWrite>& out) {
     auto add = [&](int64_t lo, int64_t len, VReg by = 0) {
@@ -660,6 +660,9 @@ void fe_uses(const ThinInstr& in, Fn&& use) {
 int64_t fe_gran(int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); }
 
 } // namespace
+
+void thin_frame_writes(const ThinInstr& in, std::vector<ThinFrameWrite>& out) { fe_frame_writes(in, out); }
+bool thin_value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) { return fe_value_home(in, lo, hi); }
 
 int64_t thin_estimated_private_homes(const ThinFunction& f) {
     struct Pos { uint32_t b, i; };
