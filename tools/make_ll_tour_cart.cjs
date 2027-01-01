@@ -18,7 +18,7 @@ for (let i = 0; i < args.length; i += 2) {
   if (!(args[i] in opt) || i + 1 >= args.length) { console.error('usage: make_ll_tour_cart.cjs [--cart FILE] [--views FILE | --walk N] [--out FILE] [--time T] [--hold N] [--wait N] [--x N --z N]'); process.exit(2); }
   opt[args[i]] = args[i + 1];
 }
-let src = fs.readFileSync(opt['--cart'], 'utf8');
+let src = require('../console/tests/cart_text.cjs').readCartFile(opt['--cart']);
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) { console.error('the cart has not exactly one @on_tick tick()'); process.exit(1); }
 src = src.replace(HEAD, 'fn cl_inner_tick() {');

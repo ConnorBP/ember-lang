@@ -19,6 +19,7 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import CT from '../../console/tests/cart_text.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -40,7 +41,7 @@ const NS = 'ember-pocket:v1:';
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 const load = () => os.loadavg()[0].toFixed(1);
-const cartText = (n) => fs.readFileSync(path.join(root, 'console', 'carts', n + '.ember'), 'utf8');
+const cartText = (n) => CT.readCartFile(path.join(root, 'console', 'carts', n + '.ember'));
 const HELLO = cartText('hello'), LAST = cartText('last_ember'), HOME = cartText('homefire');
 
 const stopShell = (port) => endBrowser(port);

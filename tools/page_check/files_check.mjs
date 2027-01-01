@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import CT from '../../console/tests/cart_text.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -461,10 +462,10 @@ async function runModule(tag, hash) {
   });
 
   await sect('shipped', async () => {
-    // what ec_load receives on a cold load, on Reset and on a hot swap: the cart's own bytes, as before the files were added
+    // what ec_load receives on a cold load, on Reset and on a hot swap: the cart's own text, indented as its author wrote it (the page is given it slim)
     const fnv1a = (b) => { let h = 0x811c9dc5; for (const c of b) h = Math.imul(h ^ c, 0x01000193) >>> 0; return h; };
     const PIN = {};
-    for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) { const b = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember')); PIN[id] = [b.length, fnv1a(b)]; }
+    for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) { const b = Buffer.from(CT.readCart(id, root), 'utf8'); PIN[id] = [b.length, fnv1a(b)]; }
     await ev(`(function () { const M = EP.App.M; window.__loads = []; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
       M._ec_src_buffer = function (n) { p = sb(n); return p; };
       M._ec_load = function (n, f) { window.__loads.push([n, EP.App.fnv1a(M.HEAPU8.subarray(p, p + n))]); return ld(n, f); }; })()`);
@@ -610,7 +611,7 @@ async function runModule(tag, hash) {
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'split: clean again');
 
     // a draft an older page kept (the whole cart in one file, no list of files) still opens, as one file
-    const one = fs.readFileSync(path.join(root, 'console', 'carts', 'homefire.ember'), 'utf8').split('\n').filter((l) => !/^\/\/ --- (begin|end) import: /.test(l)).join('\n') + '// my old edit\n';
+    const one = CT.readCart('homefire', root).split('\n').filter((l) => !/^\/\/ --- (begin|end) import: /.test(l)).join('\n') + '// my old edit\n';
     await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md');   // the page that is open would write its own list of files on its way out
     await ev(`localStorage.setItem(${JSON.stringify(NS + 'draft:homefire')}, ${JSON.stringify(one)})`);
     await g.nav(URL0);

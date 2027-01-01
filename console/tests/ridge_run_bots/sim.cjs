@@ -37,7 +37,7 @@ fn air_turn(gas: bool, brake: bool) {
 // o.module: the console module to play in; without it the cart runs as translated JavaScript (ember2js.cjs), 1000x faster
 async function openSim(o) {
   const M = o.module ? await require(path.resolve(o.module))() : null;
-  const src = instrument(fs.readFileSync(o.cart, 'utf8'), fs.readFileSync(path.join(__dirname, 'driver.ember.txt'), 'utf8'));
+  const src = instrument(require('../cart_text.cjs').readCartFile(o.cart), fs.readFileSync(path.join(__dirname, 'driver.ember.txt'), 'utf8'));
   const hasMag = /const SAV_LV_MAG: i64 = (\d+);/.exec(src), hasMagOn = /const SAV_MAG_ON: i64 = (\d+);/.exec(src);
   const slot = (n) => Number(new RegExp('const ' + n + ': i64 = (\\d+);').exec(src)[1]);
   const lvSlots = ['SAV_LV_ENG', 'SAV_LV_TIRE', 'SAV_LV_SUSP', 'SAV_LV_FUEL', 'SAV_LV_BOOST', 'SAV_LV_GYRO'].map(slot);

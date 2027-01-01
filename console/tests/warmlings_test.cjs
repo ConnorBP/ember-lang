@@ -24,7 +24,7 @@ const ONLY = args.indexOf('--houses') >= 0 ? args[args.indexOf('--houses') + 1].
 const TUNE_SEEDS = TUNE && args[args.indexOf('--tune') + 1] ? +args[args.indexOf('--tune') + 1] : 20;
 const MIN_GLINT_SEEDS = 80;
 const CART_PATH = path.join(REPO, 'console', 'carts', 'warmlings.ember');
-const SOURCE = fs.readFileSync(CART_PATH, 'utf8');
+const SOURCE = require('./cart_text.cjs').readCartFile(CART_PATH);
 
 const N = 8;
 const BTN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, A: 16, B: 32, START: 64, SELECT: 128 };

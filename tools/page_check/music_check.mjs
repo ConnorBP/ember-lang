@@ -40,6 +40,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import CT from '../../console/tests/cart_text.cjs';
 
 const GAMES = process.argv.includes('--games');                       // the games mode (MK 5.5): the shipped games with their music, in the real page
 const root = path.resolve(process.argv.slice(2).filter((a) => !a.startsWith('--'))[0] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
@@ -88,7 +89,7 @@ function bareCart(src) {
 }
 async function seedBareDrafts(ev) {
   for (const id of ['last_ember', 'homefire', 'warmlings']) {
-    const src = fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8');
+    const src = CT.readCartFile(path.join(root, 'console', 'carts', id + '.ember'));
     if (src.includes('// @tune ')) await ev(`localStorage.setItem('ember-pocket:v1:draft:${id}', ${JSON.stringify(bareCart(src))})`);
   }
 }
@@ -767,7 +768,7 @@ async function runModule(tag, hash, first, q) {
 // EMBER's in-game pause does what the user picked (U3: music_pause(1) on pause, music_pause(0) on resume, so no music records between two
 // START presses). The first music records after a cart switch back equal those of the first boot (the game starts its own tune again).
 // A music record is a record at or above ec_audio_music() in the window the page drains; the recorder below logs that split per drain.
-const GAME_LIST = [['last_ember', 'LAST EMBER'], ['homefire', 'HOMEFIRE'], ['warmlings', 'WARMLINGS']].filter(([id]) => fs.readFileSync(path.join(root, 'console', 'carts', id + '.ember'), 'utf8').includes('// @tune '));
+const GAME_LIST = [['last_ember', 'LAST EMBER'], ['homefire', 'HOMEFIRE'], ['warmlings', 'WARMLINGS']].filter(([id]) => CT.readCartFile(path.join(root, 'console', 'carts', id + '.ember')).includes('// @tune '));
 async function runGames(tag, hash) {
   const g = await launch(path.join(OUT, '.profile'), DBG, EXTRA_FLAGS);
   const T = (x) => tag + ': ' + x;

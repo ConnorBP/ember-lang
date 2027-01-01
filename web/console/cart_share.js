@@ -189,8 +189,11 @@
     return n;
   }
   var TOO_LONG = 'The cart is over ' + MAX_LINES + ' lines.', TOO_BIG = 'The cart is over ' + MAX_SOURCE_BYTES + ' bytes.';
-  // files of `total` bytes that no joined text of theirs brings under the limit
-  function overLimit(files, total) { return total > MAX_SOURCE_BYTES && Bundle.bundle({ files: files, entry: ENTRY }).bytes > MAX_SOURCE_BYTES; }
+  // files of `total` bytes that are over the limit without their indentation, too
+  function overLimit(files, total) {
+    if (total <= MAX_SOURCE_BYTES) return false;
+    return Object.keys(files).reduce(function (n, name) { return n + Bundle.utf8Len(Bundle.slim(files[name])); }, 0) > MAX_SOURCE_BYTES;
+  }
 
   // One validator for a link payload, a project file and a pasted JSON. The result is a fresh object: nothing of the input is kept.
   var BAD_NAME = 'A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).';

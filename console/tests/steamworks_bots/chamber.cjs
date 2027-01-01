@@ -95,7 +95,7 @@ fn tick() { pl_drive(); }
 async function open(o = {}) {
   const modPath = path.resolve(repo, o.module || 'web/console/ember_console.js');
   const items = all.map((l, i) => Object.assign({ kind: 'level', n: i + 1 }, l));
-  let src = fs.readFileSync(path.join(repo, 'console/carts/steamworks.ember'), 'utf8');
+  let src = require('../cart_text.cjs').readCart('steamworks', repo);
   const head = '@on_tick\nfn tick() {';
   if (src.indexOf(head) < 0) throw new Error('cannot find @on_tick fn tick()');
   src = src.replace(head, 'fn pl_inner() {');

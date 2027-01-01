@@ -15,7 +15,7 @@ const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } else console.log('ok   ' + msg); return !!c; };
-const REAL = process.env.CART_FILE ? require('fs').readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO);
+const REAL = process.env.CART_FILE ? require('./cart_text.cjs').readCartFile(process.env.CART_FILE) : L.cartSource(REPO);
 function edit(src, from, to) { if (src.split(from).length !== 2) throw new Error('text not found exactly once: ' + from); return src.replace(from, to); }
 
 // ---- the waves alone: every tick another place, height, look, hour, wind and swell; a pixel is lit where the field jumps ----

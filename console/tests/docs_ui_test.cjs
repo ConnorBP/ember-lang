@@ -208,7 +208,7 @@ section('insert placement');
   const closed = put(hello, hello.lastIndexOf('\n}') + 1, 'rect(x, y, w, h)', 'rect').split('\n');
   eq(closed.slice(-3, -1), ['    rect(x, y, w, h);', '}'], 'a caret on the closing brace of a function puts the statement inside it, above the brace');
   // where the text could not compile: after a return, between an if and its else, inside a switch, mid-expression
-  const cartText = (name) => fs.readFileSync(path.join(REPO, 'console', 'carts', name + '.ember'), 'utf8');
+  const cartText = (name) => require('./cart_text.cjs').readCartFile(path.join(REPO, 'console', 'carts', name + '.ember'));
   const at = (code, line, col) => code.split('\n').slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col;
   const placed = (code, line, col, text, what) => { const out = put(code, at(code, line, col), text, what).split('\n'); return { lines: out, at: out.findIndex((l) => l.trim() === text + ';') }; };
   const bootEnd = placed(hello, 25, 12, 'cls(c)', 'cls');

@@ -25,7 +25,7 @@ const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } 
 const t0 = Date.now();
 const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 
-const cartSrc = fs.readFileSync(path.join(REPO, 'console', 'carts', 'updraft.ember'), 'utf8');
+const cartSrc = require('./cart_text.cjs').readCart('updraft', REPO);
 const HEAD = '@on_tick\nfn tick() {';
 const OPS = `
 fn ud_dump_em() { tracen(g_em_n); for (let mut i: i64 = 0; i < g_em_n * 10; i += 1) { tracen(g_em[i]); } }

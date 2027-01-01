@@ -30,7 +30,7 @@ const want = (n) => WANT.length === 0 || WANT.includes(n);   // WK_ONLY=leave,wa
 let failures = 0, checks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const t0 = Date.now();
-const RAW = fs.readFileSync(process.env.WK_SRC || path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'), 'utf8');
+const RAW = require('./cart_text.cjs').readCartFile(process.env.WK_SRC || path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'));
 const SRC = lib.instrument(RAW);
 const M_TITLE = 0, M_DRIVER = 1, M_NEXT = 2, M_RACE = 3, M_RESULT = 4, M_FLAMES = 5, M_CUP = 6, M_PODIUM = 7, M_WHY = 8, M_ENDING = 9, M_RECORDS = 10, M_HOW = 11, M_ASK = 12;
 const maskOf = (inp) => (inp.dir < 0 ? L : inp.dir > 0 ? R : 0) | (inp.drift ? B : 0) | (inp.brake ? D : 0);

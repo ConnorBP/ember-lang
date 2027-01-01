@@ -38,7 +38,7 @@ const cart = HM.loadCart(REPO);
 const NAMES = cart.order, EXITS = cart.exits, NR = cart.nrooms;      // every room of the cart, from its source: a room added later is swept at once (loadCart throws on a room without a name or a literal)
 const VEIL_ROOMS = new Set(NAMES.map((n, i) => (cart.rooms[n].kinds.includes(11) ? i : -1)).filter((i) => i >= 0));
 const bundlePath = process.env.ROMI_STONE_BUNDLE ? path.resolve(process.env.ROMI_STONE_BUNDLE) : path.join(REPO, 'console', 'carts', 'romis_castle.ember');
-const INSTR = lib.instrument(fs.readFileSync(bundlePath, 'utf8'));
+const INSTR = lib.instrument(require('./cart_text.cjs').readCartFile(bundlePath));
 
 let failures = 0, checks = 0;
 // a failure is printed once per kind (the message with its numbers taken out), with how many there were: a sweep that fails at hundreds of spots stays readable

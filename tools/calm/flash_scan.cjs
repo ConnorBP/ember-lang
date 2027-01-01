@@ -45,7 +45,7 @@ function lcg(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
   const ids = fs.readdirSync(dir).filter((f) => f.endsWith('.ember')).map((f) => f.slice(0, -6)).filter((id) => !ONLY || ONLY.includes(id)).sort();
   const rows = [];
   for (const id of ids) {
-    const src = fs.readFileSync(path.join(dir, id + '.ember'), 'utf8');
+    const src = require('../../console/tests/cart_text.cjs').readCartFile(path.join(dir, id + '.ember'));
     const row = { id, best: 0, bestRed: 0, held: 0, err: '' };
     for (const mode of [0, 1]) {
       let s;

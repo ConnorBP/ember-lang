@@ -20,7 +20,7 @@ const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 let failures = 0;
 const check = (c, msg) => { if (!c) { failures++; console.log('FAIL ' + msg); } else console.log('ok   ' + msg); return !!c; };
-const REAL = process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO);
+const REAL = process.env.CART_FILE ? require('./cart_text.cjs').readCartFile(process.env.CART_FILE) : L.cartSource(REPO);
 function edit(from, to) {      // the cart with one text replaced; it must exist exactly once, else the control would be no control
   if (REAL.split(from).length !== 2) throw new Error('control text not found exactly once: ' + from);
   return REAL.replace(from, to);

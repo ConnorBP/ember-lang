@@ -11,7 +11,7 @@
  * the line of the file, and a bare text splits into bare files that join into the same text again.
  * A slim text (slim, unslim, below) is a joined text without the spaces its lines begin with. The shipped games are delivered so, and any cart whose joined text
  * would be over the console's limit otherwise. Its last line says so and holds what the rule cannot know: split() and unslim() give back the text byte for byte.
- * Nothing that starts inside a string or a comment is touched, no line is added before the last, and map.shift has the spaces each line lost: the column of a
+ * Nothing that starts inside a string or a comment is touched, no line is added before the last, and map.lost has the spaces each line lost: the column of a
  * message is the one in the file (shiftAt). */
 (function () {
   'use strict';
@@ -140,7 +140,7 @@
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (lead && !/^[ \t]*\/\//.test(line)) lead = false;
-      if (!lead && !(st.mode === CODE && (BEGIN_RE.test(line) || END_RE.test(line) || SKIP_RE.test(line) || TOOL_RE.test(line)))) lines[i] = bareLine(line, st);   // (a joined text joined again keeps its markers)
+      if (!lead && !(st.mode === CODE && (isMarker(line) || SLIM_RE.test(line) || TOOL_RE.test(line)))) lines[i] = bareLine(line, st);   // (a joined text joined again keeps its markers)
       scanLine(line, st);
     }
     return lines.length ? lines.join('\n') + (text.charAt(text.length - 1) === '\n' ? '\n' : '') : text;
@@ -274,7 +274,7 @@
 
   // ---- the line map ----
   // the spaces a line of a slim text lost (0 in any other text): what is added to a column of the joined text
-  function shiftAt(map, bundleLine) { return (map && map.shift && map.shift[bundleLine - 1]) || 0; }
+  function shiftAt(map, bundleLine) { return (map && map.lost && map.lost[bundleLine - 1]) || 0; }
   // lookup(map, bundleLine) -> { path, line } or null (line 0 and lines past the end have no file line); with shift where the line lost spaces
   function lookup(map, bundleLine) {
     if (!map || !(bundleLine >= 1)) return null;
@@ -375,9 +375,11 @@
     }
     var bytes = utf8Len(text), without = '';
     if (opts.slim || (bytes > MAX_BYTES && opts.slim !== false)) {
-      var thin = slimOf(text);
-      text = thin.text; map.shift = thin.shift; map.lines = thin.lines;
-      bytes = utf8Len(text); without = ' without its indentation';
+      var thin = slimOf(text), less = utf8Len(thin.text);
+      if (opts.slim || less < bytes) {
+        text = thin.text; map.lost = thin.shift; map.lines = thin.lines;
+        bytes = less; without = ' without its indentation';
+      }
     }
     if (bytes > MAX_BYTES) {
       var parts = [], k;

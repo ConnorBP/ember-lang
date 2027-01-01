@@ -186,7 +186,7 @@ async function buttons(modjs, bundle) {
 async function main() {
   lint();
   const modjs = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
-  const bundle = fs.readFileSync(path.join(root, 'console/carts/lantern_wall.ember'), 'utf8');
+  const bundle = require('./cart_text.cjs').readCart('lantern_wall', root);
 
   // ---- 2 + 4: the scripted run, then a restart ----
   const S = await lib.open(modjs);

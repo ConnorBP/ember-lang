@@ -10,7 +10,7 @@ const sel = (process.argv[3] || '1,3,5,8,11,13,20,21,22').split(',').map(Number)
 (async () => {
   const h = await open({});
   fs.mkdirSync(path.join(out, 'scripts'), { recursive: true });
-  const base = fs.readFileSync(path.join(root, 'console/carts/steamworks.ember'), 'utf8');
+  const base = require('../cart_text.cjs').readCart('steamworks', root);
   const head = '@on_tick\nfn tick() {';
   const list = [];
   for (const n of sel) {

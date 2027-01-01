@@ -17,7 +17,7 @@ const path = require('path');
 const REPO = path.resolve(process.argv[2] || '.');
 const MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js'));
 const { V, View, things, barrelX, roadEnds, CAMZ, HZ, ZK, SEG } = require(path.join(__dirname, 'wildfire_karts_bots', 'view.cjs'));
-const SRC = fs.readFileSync(process.env.WK_SRC || path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'), 'utf8');
+const SRC = require('./cart_text.cjs').readCartFile(process.env.WK_SRC || path.join(REPO, 'console', 'carts', 'wildfire_karts.ember'));
 
 let failures = 0, checks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };

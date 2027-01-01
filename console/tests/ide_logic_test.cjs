@@ -30,7 +30,7 @@ const ctx = vm.createContext({ window: {}, performance: performance, console: co
 const LOAD = ['ide_lex.js', 'ide_history.js', 'editor.js', 'ide_sym.js', 'ide_assist.js', 'ide_nav.js', 'ide_find.js', 'ide_md.js', 'ide_docs_data.js', 'ide_docs_ui.js'];
 for (const f of LOAD) {
   const p = path.join(WEB, f);
-  try { vm.runInContext(fs.readFileSync(p, 'utf8'), ctx, { filename: f }); }
+  try { vm.runInContext(require('./cart_text.cjs').readCartFile(p), ctx, { filename: f }); }
   catch (e) { console.log('FAIL loading ' + f + ': ' + (e && e.stack || e)); process.exit(1); }
 }
 const EP = ctx.window.EP;
@@ -40,7 +40,7 @@ const { Lex, History, Sym, Assist, Nav, Find, Md, Editor } = EP;
 
 // ---- helpers ---------------------------------------------------------------------------------------------------------
 function rngFor(seed) { let s = seed >>> 0; return (n) => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return (s >> 4) % n; }; }
-function readCart(name) { const p = path.join(REPO, 'console', 'carts', name + '.ember'); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; }
+function readCart(name) { const p = path.join(REPO, 'console', 'carts', name + '.ember'); return fs.existsSync(p) ? require('./cart_text.cjs').readCartFile(p) : null; }
 // the 2.14 stand-in: LAST EMBER five times with each copy's top-level names suffixed _2 .. _5
 function standIn(src) {
   const names = [];

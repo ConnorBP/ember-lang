@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import CT from '../../console/tests/cart_text.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -418,7 +419,7 @@ await sect('shipped', async () => {
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
   await clickSel('#btnShare'); await wait("!!document.querySelector('#sharePop:not([hidden]) .share-copy button')", 5000);
   await clickText('#sharePop .share-copy button', 'Copy whole cart'); await wait('window.__copied !== null', 2000);
-  check((await ev('window.__copied')) === fs.readFileSync(path.join(root, 'console', 'carts', 'homefire.ember'), 'utf8'), 'shipped: Copy whole cart on the stock cart copies the bundle the module embeds, byte for byte');
+  check((await ev('window.__copied')) === CT.readCart('homefire', root), 'shipped: Copy whole cart on the stock cart copies the files as their author wrote them, joined');
   await clickSel('#btnShare'); await wait("!document.querySelector('#sharePop:not([hidden])')", 5000);
   await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0);
   await wait('window.EP && EP.App && EP.App.state.loaded', 90000);

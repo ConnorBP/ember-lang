@@ -10,7 +10,7 @@ const cell = (x, y) => y * 10 + x;
 
 async function openCart(root) {
   const S = await lib.open(path.join(root, 'web/console/ember_console.js'));
-  const src = lib.instrument(fs.readFileSync(path.join(root, 'console/carts/lantern_wall.ember'), 'utf8'));
+  const src = lib.instrument(require('../cart_text.cjs').readCart('lantern_wall', root));
   S.start(src);
   return S;
 }

@@ -29,7 +29,7 @@ const { A, B, L, R, U, D, ST, SE } = lib;
 let failures = 0, checks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const t0 = Date.now();
-const SRC = fs.readFileSync(path.join(REPO, 'console', 'carts', 'spire_flight.ember'), 'utf8');
+const SRC = require('./cart_text.cjs').readCart('spire_flight', REPO);
 const INSTR = lib.instrument(SRC);
 
 (async () => {

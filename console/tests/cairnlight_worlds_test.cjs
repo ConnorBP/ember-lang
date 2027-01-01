@@ -29,7 +29,7 @@ const control = (caught, name) => { checks++; if (caught) console.log('ok contro
 const section = (n) => { LOOP = 0; console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)'); };
 const want = (n) => ONLY.length === 0 || ONLY.includes(n);
 const tick = () => new Promise((r) => setImmediate(r));
-const CART = process.env.WORLDS_CART ? fs.readFileSync(process.env.WORLDS_CART, 'utf8') : L.cartSource(REPO);
+const CART = process.env.WORLDS_CART ? require('./cart_text.cjs').readCartFile(process.env.WORLDS_CART) : L.cartSource(REPO);
 const K = {};
 for (const m of CART.matchAll(/^const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/gm)) K[m[1]] = +m[2];
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 60) + '" occurs ' + n + ' times'); return src.replace(from, to); };

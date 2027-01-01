@@ -18,7 +18,7 @@ function test(name, fn) {
   return Promise.resolve().then(fn).then(() => console.log('ok   ' + name), (e) => { failures++; console.log('FAIL ' + name + ': ' + String((e && e.message) || e).slice(0, 600)); });
 }
 const ch = (...codes) => String.fromCharCode(...codes);
-const cart = (n) => fs.readFileSync(path.join(REPO, 'console', 'carts', n + '.ember'), 'utf8');
+const cart = (n) => require('./cart_text.cjs').readCartFile(path.join(REPO, 'console', 'carts', n + '.ember'));
 const deflate = (bytes) => Promise.resolve(new Uint8Array(zlib.deflateRawSync(Buffer.from(bytes), { level: 6 })));
 const proj = (files, title) => ({ title: title || 'T', files });
 const BASE = 'https://ember.segfault.site/';
@@ -135,8 +135,8 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     assert(!ok({ 'main.ember': '', '../x.ember': '' }).ok, 'a folder name');
     assert(!ok({ 'main.ember': '', 'A.ember': '' }).ok, 'an upper case name');
     assert(!S.readProject(JSON.parse('{"format":"ember-cart","v":1,"entry":"main.ember","files":{"main.ember":"","__proto__":"x"}}')).ok, '__proto__ as a name');
-    const many = { 'main.ember': '' }; for (let i = 0; i < 32; i++) many['f' + i + '.ember'] = '';
-    assert(!ok(many).ok, '33 files');
+    const many = { 'main.ember': '' }; for (let i = 1; i < S.MAX_FILES; i++) many['f' + i + '.ember'] = '';
+    assert(ok(many).ok, 'as many files as a cart may hold'); many['one_more.ember'] = ''; assert(!ok(many).ok, 'one file more');
     assert(!ok({ 'main.ember': 5 }).ok, 'a file that is not text');
     assert(!ok({ 'main.ember': 'x'.repeat(600000), 'b.ember': 'y'.repeat(600000) }).ok, 'over 1 MiB in all');
     assert(!S.readProject({ format: 'other', v: 1, entry: 'main.ember', files: { 'main.ember': '' } }).ok, 'another format');

@@ -390,7 +390,7 @@ async function moduleSections(modPath) {
     return n + ' carts';
   });
   await asection('a shipped cart split in two files loads and plays the same' + tag, () => {
-    const src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'last_ember.ember'), 'utf8');
+    const src = require('./cart_text.cjs').readCart('last_ember', REPO);
     const lines = src.split('\n'), cut = Math.floor(lines.length / 2);
     // moving whole top level functions between files is what a user does: cut at the first blank line after the middle
     let c = cut; while (c < lines.length && lines[c] !== '') c++;

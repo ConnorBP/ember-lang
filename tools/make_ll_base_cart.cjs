@@ -18,7 +18,7 @@ for (let i = 0; i < args.length; i += 2) {
 }
 const kind = ['walk', 'save', 'away'].indexOf(opt['--do']);
 if (kind < 0 || !['full', 'empty'].includes(opt['--base'])) { console.error('--base full or empty, --do walk, save or away'); process.exit(2); }
-let src = fs.readFileSync(opt['--cart'], 'utf8');
+let src = require('../console/tests/cart_text.cjs').readCartFile(opt['--cart']);
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) { console.error('the cart has not exactly one @on_tick tick()'); process.exit(1); }
 const land = src.includes('fn st_sow(');          // are the stores things of the land in this game?

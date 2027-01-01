@@ -85,7 +85,7 @@ fn sw_drive() {
 fn tick() { sw_drive(); }
 `;
 function cartSource(items) {
-  let src = fs.readFileSync(path.join(root, 'console/carts/steamworks.ember'), 'utf8');
+  let src = require('../cart_text.cjs').readCart('steamworks', root);
   const head = '@on_tick\nfn tick() {';
   if (src.indexOf(head) < 0) throw new Error('cannot find @on_tick fn tick()');
   src = src.replace(head, 'fn sw_inner() {');

@@ -37,7 +37,7 @@ const SKIP = (process.env.STORES_SKIP || '').split(',').filter(Boolean), asked =
 const want = (n) => { asked.add(n); return (ONLY.length === 0 || ONLY.includes(n)) && !SKIP.includes(n); };
 let LEVEL = 1;          // NORMAL: the world goes on behind an open satchel (0 QUIET: it stops there, and a test that only plays so sees none of what may happen behind a crate; 2 HARSH)
 const turn = () => new Promise((r) => setImmediate(r));
-const CART = process.env.CART ? fs.readFileSync(process.env.CART, 'utf8') : L.cartSource(REPO);          // (CART: another bundle, for a look at a changed game)
+const CART = process.env.CART ? require('./cart_text.cjs').readCartFile(process.env.CART) : L.cartSource(REPO);          // (CART: another bundle, for a look at a changed game)
 const K = {};
 for (const m of CART.matchAll(/\bconst ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/g)) K[m[1]] = +m[2];
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 70) + '" occurs ' + n + ' times'); return src.replace(from, to); };

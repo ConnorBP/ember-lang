@@ -21,7 +21,7 @@ const Storm = require('./last_ember_bots/storm_model.cjs');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
-const newCart = fs.readFileSync(path.join(root, 'console/carts/last_ember.ember'), 'utf8');
+const newCart = require('./cart_text.cjs').readCart('last_ember', root);
 const oldCart = fs.readFileSync(path.join(__dirname, 'fixtures/last_ember_before_storm.ember'), 'utf8');
 
 const STORM_SCORE = 20000;

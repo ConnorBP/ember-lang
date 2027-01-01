@@ -20,7 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const REPO = path.resolve(process.argv.length > 3 ? process.argv[2] : '.');
 const OUT = path.resolve(process.argv[process.argv.length - 1]);
-let src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember'), 'utf8');
+let src = require('../console/tests/cart_text.cjs').readCart('cairnlight', REPO);
 if (process.env.CAIRN_BENCH_LONG_WORLD) src += '\nconst W_LONG: i64 = ' + Number(process.env.CAIRN_BENCH_LONG_WORLD) + ';\n';          // to try the Long Land tours before the game has its world
 const HEAD = '@on_tick\nfn tick() {';
 if (src.split(HEAD).length !== 2) throw new Error('cannot find the cart tick');

@@ -64,7 +64,7 @@ function runOnce(browser, query, waitMs, prefs) {
   const browsers = wanted.filter(have);
   if (!browsers.length) { console.log('cart_wasm_browser: SKIP (no ' + wanted.join(' or ') + ' installed)'); process.exit(77); }
   const Share = require(path.join(site, 'cart_share.js'));
-  const shareHash = (await Share.encode({ title: 'Linked', files: { 'main.ember': fs.readFileSync(path.join(root, 'console/carts/ember_pong.ember'), 'utf8') } }, (u8) => Promise.resolve(new Uint8Array(require('zlib').deflateRawSync(Buffer.from(u8)))))).fragment;
+  const shareHash = (await Share.encode({ title: 'Linked', files: { 'main.ember': require('./cart_text.cjs').readCart('ember_pong', root) } }, (u8) => Promise.resolve(new Uint8Array(require('zlib').deflateRawSync(Buffer.from(u8)))))).fragment;
   check(shareHash.indexOf('#share=') === 0, 'the test link was made');
   for (const b of browsers) {
     let r = await runOnce(b, '?cart=steamworks', 9000);

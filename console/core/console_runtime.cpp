@@ -1596,7 +1596,7 @@ std::string jit_emit_digest(int arch, const char* spec) {
     return "";
 #endif
 }
-std::string lowered_digest() {
+std::string lowered_digest(const std::vector<uint8_t>* shift) {
     if (!g_rt.mod) return "";
     uint64_t h = 14695981039346656037ULL;
     auto mix = [&](const void* p, size_t n) {
@@ -1618,7 +1618,7 @@ std::string lowered_digest() {
             for (const ThinInstr& in : b.instrs) {
                 num(int64_t(in.op)); num(in.dst); num(in.src1); num(in.src2); num(in.imm.i); mix(&in.imm.f, sizeof in.imm.f);
                 num(in.meta.frame_off); num(in.meta.width); num(in.meta.len); num(in.meta.slot); num(in.meta.field_off); num(in.meta.addend);
-                num(in.meta.trap_reason); num(in.meta.cmp); num(in.loc.line); num(in.loc.col); num(in.tc_scope);
+                num(in.meta.trap_reason); num(in.meta.cmp); num(in.loc.line); num(in.loc.col + (shift && in.loc.line >= 1 && in.loc.line <= shift->size() ? (*shift)[in.loc.line - 1] : 0)); num(in.tc_scope);
                 mix(in.meta.native_name.data(), in.meta.native_name.size());
                 if (!in.args.empty()) mix(in.args.data(), in.args.size() * sizeof in.args[0]);
                 if (!in.arg_frame_offs.empty()) mix(in.arg_frame_offs.data(), in.arg_frame_offs.size() * sizeof in.arg_frame_offs[0]);

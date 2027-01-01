@@ -30,7 +30,7 @@ if (require.main === module) (async () => {
   const scale = +opt('--scale', 4), modPath = path.resolve(opt('--module', path.join(repo, 'web/console/ember_console.js')));
   const ABI = require('./abi.cjs'), PB = require('./primer_bot.cjs'), { BTN, MODE } = ABI;
   const pieces = require(path.join(repo, 'console/tests/steamworks_ref/primer.js')), rooms = require(path.join(repo, 'console/tests/steamworks_ref/levels.js'));
-  const src = ABI.instrument(fs.readFileSync(path.join(repo, 'console/carts/steamworks.ember'), 'utf8'));
+  const src = ABI.instrument(require('../cart_text.cjs').readCart('steamworks', repo));
   const M = await require(modPath)(); const s = new ABI.Sess(M);
   const save = (name, scl) => fs.writeFileSync(path.join(out, name + '.png'), png(frame(M), scl || scale));
   const names = [];

@@ -28,7 +28,7 @@ const FIELDS = {
 const NAMES = Object.keys(FIELDS);
 const toState = (v) => { const s = {}; for (let i = 0; i < NAMES.length; i++) s[NAMES[i]] = v[i]; return s; };
 
-const readCart = (root) => fs.readFileSync(path.join(root, 'console', 'carts', 'ember_pinball.ember'), 'utf8');
+const readCart = (root) => require('../cart_text.cjs').readCart('ember_pinball', root);
 
 function jsCart(src, seed, opts) {
   const o = opts || {};
