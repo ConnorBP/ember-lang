@@ -1477,8 +1477,15 @@
     if (w.day > 0) bits.push('day ' + w.day);
     return bits.join(', ');
   }
+  // worlds that do not fit are refused before anything is asked, downloaded or changed
+  function tooLarge(f, name) {
+    const why = WF.replaceProblem(f);
+    if (why) { closeAsk(false); say('Could not import ' + name + ': ' + why + '. Nothing changed.'); }
+    return !!why;
+  }
   function openWorldReplaceAsk(id, f, name, any, when) {
     const t = titleOf(id);
+    if (tooLarge(f, name)) return;
     openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
       t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
   }
@@ -1590,6 +1597,7 @@
   async function takeWorlds(id, f, name) {
     const t = titleOf(id);
     let kept = '', done = false;
+    if (tooLarge(f, name)) return;
     say('Importing the worlds of ' + t + '.');
     try {
       await worldsSettle();
