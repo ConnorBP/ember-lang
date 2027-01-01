@@ -323,7 +323,7 @@ enum BcFault : int {
     BF_LoopStep = 10,          // the fused end of a loop steps one too far
     BF_Canonical = 100,        // (no fault: every function runs on its canonical handlers; what the others are compared with)
 };
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && !EMBER_INTERP_FAULTS   // (not in the web modules; a test built for the web sets EMBER_INTERP_FAULTS)
 constexpr int bc_fault() { return BF_None; }
 #else
 inline int g_bc_fault = BF_None;   // (set before anything is decoded)

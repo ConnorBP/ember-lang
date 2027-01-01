@@ -57,7 +57,7 @@ fi
 echo "serve: python3 -m http.server 8765 -d \"$ROOT/web/console\""
 rc=0
 if [ "$RUN_TESTS" = 1 ]; then
-  cmake --build "$B" --target console_headless_test
+  cmake --build "$B" --target console_headless_test console_interp_bytecode_test
   (cd "$B" && ctest -R '^console_' --output-on-failure) || rc=$?
   if [ "$rc" != 0 ]; then
     echo "ERROR: console tests failed in $B (web/console/$OUT was still updated)" >&2; fi

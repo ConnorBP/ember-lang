@@ -4263,6 +4263,17 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             -sSTACK_SIZE=4MB -sSTACK_OVERFLOW_CHECK=1)
         # add_test on an executable target prepends CMAKE_CROSSCOMPILING_EMULATOR (node) automatically.
 
+        # The interpreter's decoder and its loop in the form they have in this module (WebAssembly or JavaScript), against the canonical
+        # handlers: tests/interp_bytecode_test.cpp with an interpreter of its own, which has the deliberate faults the web modules lack.
+        add_executable(console_interp_bytecode_test tests/interp_bytecode_test.cpp src/thin_interp.cpp)
+        target_compile_definitions(console_interp_bytecode_test PRIVATE EMBER_INTERP_FAULTS=1 $<$<BOOL:${EMBER_CONSOLE_WASM2JS}>:EMBER_WASM2JS=1>)
+        target_link_libraries(console_interp_bytecode_test PRIVATE ember_frontend ember ember_ed25519)
+        target_compile_options(console_interp_bytecode_test PRIVATE -ffp-contract=off ${EMBER_WASM_EH_COMPILE})
+        target_link_options(console_interp_bytecode_test PRIVATE ${EMBER_WASM_EH_LINK} $<$<BOOL:${EMBER_CONSOLE_WASM2JS}>:-sWASM=0>
+            -sENVIRONMENT=node -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB)
+        add_test(NAME console_interp_bytecode COMMAND console_interp_bytecode_test --seeds 4000)
+        set_tests_properties(console_interp_bytecode PROPERTIES TIMEOUT 600)
+
         if(EMBER_WASM_EH STREQUAL "wasm" OR EMBER_CONSOLE_WASM2JS)
             add_executable(ember_console_web console/core/console_abi.cpp)
             target_compile_options(ember_console_web PRIVATE ${EMBER_WASM_EH_COMPILE})

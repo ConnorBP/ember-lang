@@ -424,7 +424,7 @@ size_t interp_side_fingerprint(const ThinFunction& f) {
     }
     return n;
 }
-#if !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__) || EMBER_INTERP_FAULTS
 bool g_interp_audit = false;   // interp_set_audit_for_test
 #endif
 std::mutex g_interp_side_mu;   // building the tables (not reading them): two threads running the same function for the first time
@@ -477,7 +477,7 @@ const ThinFunction::InterpSide& interp_side_slow(const ThinFunction& f, bool use
         ns->gc_map = std::make_shared<gc::GcFrameMap>();
     }
     ns->bc = interp_bc::predecode_function(f, ns->nv, use_gc_env);
-#if !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__) || EMBER_INTERP_FAULTS
     if (g_interp_audit) {
         const std::string wrong = interp_bc::audit(ns->bc, f);
         if (!wrong.empty()) {
@@ -3234,7 +3234,7 @@ static void place_trap(const InterpRun& run, InterpTrap& t) {
 } // anon namespace
 
 // ─── the public entry points ───
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && !EMBER_INTERP_FAULTS
 void interp_set_audit_for_test(bool) {}
 void interp_set_fault_for_test(int) {}
 #else

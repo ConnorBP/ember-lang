@@ -262,7 +262,7 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DEMBER_WASM_INTERP=ON -DEMBER_WASM_EH=wasm -DEMBER_BUILD_VST3=OFF -B build_wasm_console
-          cmake --build build_wasm_console -j "$(nproc)" --target ember_console_web console_headless_test
+          cmake --build build_wasm_console -j "$(nproc)" --target ember_console_web console_headless_test console_interp_bytecode_test
       - name: Console tests (headless + ABI)
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
