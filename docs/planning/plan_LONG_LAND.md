@@ -531,8 +531,9 @@ cracks and sings, a dune that hums, a pool that boils, ground that crackles. Cav
 
 | | before | after |
 |---|---|---|
-| Units of a tick, the middle of 40 s, by day [PC]: Meadows, Emberwood, Fens, Teeth | 151,500, 134,100, 127,500, 144,100 | 143,700, 132,400, 118,900, 143,300 |
-| Rime, Pale Sands, Kettles, Cinderlands | 126,700, 127,600, 148,100, 125,700 | 129,100, 124,400, 146,100, 125,300 |
+| Units of a tick, the middle of 40 s, by day [PC]: Meadows, Emberwood, Fens, Teeth | 151,500, 134,100, 127,500, 144,100 | 143,700, 132,400, 118,900, 144,000 |
+| Rime, Pale Sands, Kettles, Cinderlands | 126,700, 127,600, 148,100, 125,700 | 129,100, 124,700, 146,100, 125,300 |
+| the same by night | 127,100 to 157,500 | 8,900 less to 4,100 more; in the Rime 12,700 more, where a RIMER came in one of the two runs and not in the other (without it 3,900 less) |
 | the sounds and the tune alone | | 900 |
 | a block of sound, nanoseconds a sample [PC, the handheld's filter quality] | Ridge Run's four tunes 348 to 425 | lands with a filtered bass 270 to 315, without 50 to 60 |
 | the game's text, bytes | 948,571 | 960,123 |
