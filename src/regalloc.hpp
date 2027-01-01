@@ -39,6 +39,34 @@
 // slots for the callee-saved registers it uses. Value-preservation is
 // CRITICAL: the regalloc MUST NOT change the result of any script.
 //
+// WHAT IT TAKES FOR GRANTED, AND WHO KEEPS IT
+//   1. collect_refs names every VReg an instruction reads or makes (the second
+//      word of a pair, CopyBytes' target). Kept by: collect_refs itself; a new
+//      operation with an operand in another field has to be added there.
+//   2. A register of the pool is never a scratch register of the emitter. x64:
+//      emit_x64 uses rax, rcx, rdx, r10, r11 and xmm0-xmm2; r9 in a BoundsCheck
+//      with a dynamic length (hence crosses_r9) and r8, r9, rsi, rdi in calls
+//      and throws (crosses_call). Arm64: results are made in x9, scratch is
+//      x9-x15 and v0, v1, v16; the emitter's own short-lived values live in
+//      x16, x17, x4-x7 and v17-v31 (plan_temp_regs), never here.
+//   3. Host code is called only by the operations op_may_unwind_or_call lists.
+//      Kept by: the emitters. One that starts to call a helper (a barrier, a
+//      check) has to be listed.
+//   4. An operand is read before the result's register is written. An interval
+//      that ends where another begins never shares its register, so for VRegs
+//      this holds by itself. It does NOT hold for promoted slots: `x = a + x`
+//      reads and writes the register of x in one instruction. Kept by: the
+//      emitter, which asks int_resident_reg before it loads an operand into
+//      the target (emit_int_binop_operands) and goes through xmm1 / xmm2 for
+//      floats; emit_arm64 always computes in x9.
+//   5. A promoted slot is touched by plain scalar loads and stores only. Kept
+//      by: the `foreign` ranges below; an operation that names frame bytes in
+//      a new way has to be added there, in the float half, in thin_effects.cpp
+//      and in plan_frame of both emitters.
+//   6. Registers that a catch does not restore are not held across anything
+//      that can throw; functions with handlers are not allocated at all.
+//   tools/fuzz/jit_fuzz.py runs all of this at every level.
+//
 // Design refs:
 //   docs/spec/CODEGEN_OPTIMIZATION_DESIGN.md §4.3 (Stage-3 upgrade: SSA-lite
 //     rename + linear-scan regalloc, additive on top of the ThinOp spine)

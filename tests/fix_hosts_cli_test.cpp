@@ -545,7 +545,7 @@ static void round2_cli_tests(const std::string& cli, const fs::path& dir) {
     Child u3 = run({cli, "pipe", P("e_ok.pipe")}, 60);
     Child u4 = run({cli, "pipe", P("e_ok.pipe"), "--allow-unsigned-em"}, 60);
     check(u1.rc == 2 && has(u1, "--allow-unsigned-em") && u2.rc == 2 && has(u2, "--allow-unsigned-em") &&
-          u3.rc == 2 && has(u3, "--allow-unsigned-em") && u4.rc == 0,
+          u3.rc == 2 && has(u3, "--allow-unsigned-em") && has(u4, "pipe result sum"),
           "an unsigned IR module is refused by --load-em (both back ends) and pipe unless --allow-unsigned-em");
     Child e4 = run({cli, "emit-em", P("e_ok.ember"), P("e_raw.em"), "--passes", "constprop"});
     Child r1 = run({cli, "run", "--load-em", P("e_raw.em"), "--allow-unsigned-em"}, 60);

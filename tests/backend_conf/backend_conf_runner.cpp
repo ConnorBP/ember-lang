@@ -274,6 +274,7 @@ std::unique_ptr<ListStore> make_list_store(WasmBuildOutput& bo) {
 
 }  // namespace
 
+#ifndef CONF_RUNNER_PARTS_ONLY   // tools/fuzz/jit_runner.cpp takes the parts above and has a main of its own
 static int runner_main(int argc, char** argv) {
     if (const char* lf = std::getenv("EMBER_LOWER_FAULT")) g_thin_lower_fault = std::atoi(lf);   // a control of the statement scopes (thin_lower.hpp): must be caught by list_safety
     Opts o;
@@ -566,3 +567,4 @@ int main(int argc, char** argv) {
 #else
 int main(int argc, char** argv) { return runner_main(argc, argv); }
 #endif
+#endif  // CONF_RUNNER_PARTS_ONLY

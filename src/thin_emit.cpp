@@ -38,6 +38,16 @@
 #include <unordered_map>
 #include <unordered_set>
 
+// Deliberate faults for the fuzzer's controls (tools/fuzz/jit_fuzz.py), compiled in only for jit_runner_mut (EMBER_JIT_MUTANTS):
+// 1 the left operand is read into the register the right one lives in, 2 a copied struct or array loses its last byte,
+// 3 a thrown payload enum loses its last eight bytes, 4 a frame does not tell the collector of its last pointer.
+#ifdef EMBER_JIT_MUTANTS
+namespace ember { int g_jit_mutant = 0; }
+#define JIT_MUT(n) (::ember::g_jit_mutant == (n))
+#else
+#define JIT_MUT(n) false
+#endif
+
 namespace ember {
 
 namespace {
@@ -3334,6 +3344,7 @@ struct EmitCtx {
         if (gc_active() && thf.frame.gc_rec_off != 0 && !thf.frame.gc_ptr_frame_offs.empty()) {
             gc_map = std::make_shared<gc::GcFrameMap>();
             gc_map->offs = thf.frame.gc_ptr_frame_offs;
+            if (JIT_MUT(4) && !gc_map->offs.empty()) gc_map->offs.pop_back();
         } else if (gc_active() && thf.frame.gc_rec_off != 0) {
             // Reserve a map even when empty so the frame record's `map` field
             // is non-null (the collector iterates an empty map as no slots).
@@ -4174,7 +4185,7 @@ struct EmitCtx {
                     throw std::runtime_error("emit_x64: throw payload exceeds MAX_THROWN_PAYLOAD_BYTES");
                 mov_imm64(Reg::rax, in.meta.len);
                 e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
-                copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, in.meta.frame_off, in.meta.len);
+                copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, in.meta.frame_off, in.meta.len - (JIT_MUT(3) && in.meta.len > 8 ? 8 : 0));
             } else if (in.meta.frame_off != 0 && in.meta.len == 0) {
                 e.load_reg_mem(Reg::r8, Reg::rbp, in.meta.frame_off);
                 e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
@@ -4342,7 +4353,7 @@ struct EmitCtx {
             //   otherwise both sides are rbp-relative (copy_frame_frame /
             //   copy_frame_vptr). copy_bytes() touches only rax, so r10 (globals
             //   base) and r11 (vreg dest ptr) are safe as base registers here.
-            const int32_t len = in.meta.len;
+            const int32_t len = in.meta.len - (JIT_MUT(2) && in.meta.len > 8 ? 1 : 0);
             const bool dst_is_vreg  = (in.dst != 0);
             const bool global       = (in.meta.base_kind == AbsFixup::GlobalsBase);
             const bool src_is_global = global && (dst_is_vreg || in.src1 == 0);
@@ -4804,7 +4815,7 @@ struct EmitCtx {
             // The left side is read first. out_reg may be the register the right
             // side lives in (`x = a + x` with x promoted): then the left side
             // goes through rax, and out_reg is written only when both are read.
-            const Reg lhs_tmp = int_resident_reg(in.src2) == out_reg ? Reg::rax : out_reg;
+            const Reg lhs_tmp = int_resident_reg(in.src2) == out_reg && !JIT_MUT(1) ? Reg::rax : out_reg;
             Reg lhs = resolve_int_operand(in.src1, lhs_tmp, /*allow_rax_fwd=*/lhs_tmp == Reg::rax);
             Reg rhs = resolve_int_operand(in.src2, Reg::rcx, /*allow_rax_fwd=*/out_reg != Reg::rax && lhs != Reg::rax);
             if (is_shift) {

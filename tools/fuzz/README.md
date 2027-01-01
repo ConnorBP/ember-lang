@@ -34,6 +34,26 @@ no math natives, so programs that call one (about half) are not run on it. A flo
 `cn64`/`cn32` (a NaN becomes 0.0): the sign bit of a NaN is not defined by WebAssembly (V8 and the x86 JIT differ in it), so the globals hash
 would differ with no program able to tell.
 
+## Settings of the JIT
+
+`fuzz.py` compares the back ends at one setting of the code generator. `jit_fuzz.py` compares the settings with each other: levels 0, 1 and 2,
+each without and with register allocation, the option list `regs`, the tree-walking generator, four pass recipes, checked arithmetic and a
+call depth of four, all against the interpreter (`jit_runner.cpp`: one process for a batch of programs; x64, or AArch64 with `--emulator`;
+`--wasm` compares the WebAssembly module as well). Its programs are smaller and aim at one thing each:
+
+| Generator | What | Judge besides the interpreter |
+|---|---|---|
+| `gen_loop.py` | loops over a few variables and parameters of every width: what a register allocator, skipped loads and fused stores meet | |
+| `gen_agg.py` | structs, fixed arrays and payload enums as arguments, results, choices, assignments, thrown and matched | a model in Python (`// model: N`) |
+| `gen_gc.py` | pointers in variables, globals, structs by value and arguments whose neighbours collect, `delete` | a model: the result or `// model-trap: TEXT` |
+| `gen.py` | the programs of `fuzz.py` | |
+
+`ctest -R jit_fuzz` runs `jit_fuzz.py fixed` (fixed seeds; it also fails when register allocation changed too few functions, so a run that
+tests nothing does not pass) and `jit_fuzz.py controls`: `jit_runner_mut` has four faults built into the x64 emitter (`JIT_MUT` in
+`src/thin_emit.cpp`), and each must be found within a fixed number of programs.
+
+`tests/em_memory` is the fuzzer of the memory check for loaded modules (`src/thin_ir_memory.cpp`).
+
 ## Use
 
 ```
@@ -45,6 +65,9 @@ python3 tools/fuzz/fuzz.py shrink --build build --out small.ember p.ember
 # the AArch64 JIT, slower (about 1 program a second):
 python3 tools/fuzz/fuzz.py run --build build --a64 "qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib build_a64/backend_conf_runner" --seed 1 --count 200
 ctest -R diff_fuzz            # the three CI tests
+# every setting of the JIT, 20 minutes; then one seed by itself
+python3 tools/fuzz/jit_fuzz.py run --build build --seed 50000 --minutes 20 --wasm --out /tmp/jf_out
+python3 tools/fuzz/gen_agg.py --seed 50017 > p.ember && build/jit_runner p.ember
 ```
 
 Exit 0: no difference. 1: a difference (the shrunk programs are in `--out` as `diff_<seed>_<hash>.ember` with a `.txt` next to them).

@@ -1514,6 +1514,32 @@ if(UNIX)
     target_link_libraries(backend_conf_runner_mut PRIVATE Threads::Threads ember ember_frontend ember_import
         ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
 
+    # Programs under every setting of the JIT (levels, register allocation, passes) against the interpreter and a model in Python:
+    # tools/fuzz/jit_fuzz.py. jit_runner_mut has deliberate faults in the emitter; its objects come first on the link line.
+    add_executable(jit_runner tools/fuzz/jit_runner.cpp)
+    add_library(ember_jit_mutant_objs OBJECT src/thin_emit.cpp)
+    target_include_directories(ember_jit_mutant_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/extensions/audio)
+    add_executable(jit_runner_mut tools/fuzz/jit_runner.cpp $<TARGET_OBJECTS:ember_jit_mutant_objs>)
+    foreach(t ember_jit_mutant_objs jit_runner_mut)
+        target_compile_definitions(${t} PRIVATE EMBER_JIT_MUTANTS=1)
+    endforeach()
+    foreach(t jit_runner jit_runner_mut)
+        target_compile_options(${t} PRIVATE -Wno-unused-function -Wno-unused-variable)   # it takes more of backend_conf_runner.cpp than it uses
+        target_link_libraries(${t} PRIVATE Threads::Threads ember_wasm_build ember ember_frontend ember_import
+            ember_ext_vec ember_ext_quat ember_ext_mat ember_ext_string ember_ext_array ember_ext_map ember_ext_math ember_ext_audio ember_ext_opt ember_ext_gc)
+    endforeach()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_FOUND AND NOT CMAKE_CROSSCOMPILING)
+        set(_ember_jit_fuzz fixed)
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            list(APPEND _ember_jit_fuzz controls)      # the faults are in the x64 emitter
+        endif()
+        foreach(mode ${_ember_jit_fuzz})
+            add_test(NAME jit_fuzz_${mode} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/jit_fuzz.py ${mode} --build ${CMAKE_BINARY_DIR})
+            set_tests_properties(jit_fuzz_${mode} PROPERTIES TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
+        endforeach()
+    endif()
+
     # The memory check of loaded IR (src/thin_ir_memory.cpp) against changed modules, judged by a machine of its own. Longer runs:
     # em_memory_fuzz tests/em_memory tests/lang --skip --interp --first N --minutes M (fuzz-nightly.yml).
     add_executable(em_memory_fuzz tests/em_memory/em_memory_fuzz.cpp)
