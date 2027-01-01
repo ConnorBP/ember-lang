@@ -1,0 +1,318 @@
+// tools/market/kv_store.cjs - how the Pages Functions (functions/api/v1/) keep things in Cloudflare KV. Pure 7-bit ASCII.
+//
+// What KV is: a store of keys without "change this if nobody else did". An answer can be up to a minute old in another place, two
+// writers of one key leave the work of one of them, a key takes one write a second, and the free plan has 1,000 writes, 1,000 deletes
+// and 1,000 lists a day (100,000 reads). So: what may not get lost has a key of its own that is written once and never changed; what
+// is only quicker to read (a view) may be wrong for a moment and is made again from those keys.
+'use strict';
+
+const R = require('./rules.cjs');
+
+// ---- What this copy of the program remembers by itself (a few minutes to hours; each place in the world has its own) ----
+const memories = new WeakMap();
+function memoryOf(kv) {
+  let m = memories.get(kv);
+  if (!m) {
+    m = {
+      id: Math.random().toString(36).slice(2, 10),
+      rates: new R.RateWindow(),
+      boards: new Map(),                                   // board -> { until, value }
+      listing: new Map(),                                  // board -> since when a request here lists it
+      lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
+      day: { name: '', mine: 0, told: 0, others: 0, readAt: 0 },
+    };
+    memories.set(kv, m);
+  }
+  return m;
+}
+
+async function getJson(kv, key) {
+  const v = await kv.get(key, 'json');
+  return v && typeof v === 'object' ? v : null;
+}
+async function kvDelete(kv, key) {
+  if (kv && typeof kv.delete === 'function') await kv.delete(key);
+  else if (kv && typeof kv.put === 'function') await kv.put(key, 'null', { expirationTtl: 60 });
+}
+function envNumber(env, key, fallback) {
+  if (!env || env[key] === undefined || env[key] === '') return fallback;
+  const n = Number(env[key]);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+function csvSet(val) {
+  return new Set(typeof val === 'string' ? val.split(',').map((x) => x.trim()).filter(Boolean) : []);
+}
+
+// ---- The day's writes that need no account ----
+// Scores and the counters of downloads are written for anybody. Together they may take this many of the store's writes of a day (UTC),
+// so that signing in, publishing and the admin pages always have theirs. `share`: the part of it that this kind of write may fill, so that
+// scores have the rest (a view or a counter can wait). EMBER_ANON_WRITES_PER_DAY: another number, 0 for no limit.
+// The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another through the record
+// day:<date> every DAY_TELL writes, so together they can go past the limit by a little.
+const ANON_WRITES_PER_DAY = 750;
+const DAY_TELL = 10;
+async function mayWrite(kv, env, writes, share) {
+  const max = envNumber(env, 'EMBER_ANON_WRITES_PER_DAY', ANON_WRITES_PER_DAY);
+  if (max === 0) return true;
+  const now = Date.now();
+  const d = memoryOf(kv).day;
+  const name = new Date(now).toISOString().slice(0, 10);
+  if (d.name !== name) Object.assign(d, { name, mine: 0, told: 0, others: 0, readAt: 0 });
+  if (now - d.readAt > 60000) {
+    d.readAt = now;
+    try { d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id); } catch (e) { /* the old number */ }
+  }
+  if (d.others + d.mine + writes > max * (share || 1)) return false;
+  d.mine += writes;
+  return true;
+}
+function othersOf(rec, me) {
+  let n = 0;
+  if (rec) for (const k of Object.keys(rec)) if (k !== me && Number.isInteger(rec[k])) n += rec[k];
+  return n;
+}
+// after the writes: tell the other copies now and then. Each copy writes its own sum of the day, so a lost record is made good by the next one.
+async function tellDay(kv) {
+  const m = memoryOf(kv);
+  const d = m.day;
+  if (d.mine - d.told < DAY_TELL) return;
+  d.told = d.mine + 1;
+  d.mine += 1;
+  try {
+    const rec = (await getJson(kv, 'day:' + d.name)) || {};
+    d.others = othersOf(rec, m.id);
+    rec[m.id] = d.mine;
+    await kv.put('day:' + d.name, JSON.stringify(rec), { expirationTtl: 2 * 24 * 3600 });
+  } catch (e) { /* the next one tells it */ }
+}
+
+// ---- Lists ----
+// A list request is as rare as a write, so looking at a board must not cost one each time: at most LISTS_AT_ONCE in a row and one more every
+// LIST_EVERY_MS. A store that refuses is left alone for ten minutes; the views are shown meanwhile.
+const LISTS_AT_ONCE = 50;
+const LIST_EVERY_MS = 4 * 60000;
+function mayList(kv, always) {
+  const l = memoryOf(kv).lists;
+  const now = Date.now();
+  if (typeof kv.list !== 'function' || now < l.pausedUntil) return false;
+  if (always) return true;
+  l.left = Math.min(LISTS_AT_ONCE, l.left + (l.at ? (now - l.at) / LIST_EVERY_MS : 0));
+  l.at = now;
+  if (l.left < 1) return false;
+  l.left -= 1;
+  return true;
+}
+// Every key with this prefix, at most `maxKeys`; null when the store does not answer.
+async function listKeys(kv, prefix, maxKeys) {
+  const out = [];
+  let cursor;
+  try {
+    for (let page = 0; page < 1000; page++) {
+      const res = await kv.list(cursor ? { prefix, cursor } : { prefix });
+      for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
+        if (k && typeof k.name === 'string' && k.name.startsWith(prefix)) out.push(k);
+      }
+      if (!res || res.list_complete !== false || !res.cursor || out.length >= maxKeys) return out;
+      cursor = res.cursor;
+    }
+  } catch (e) {
+    memoryOf(kv).lists.pausedUntil = Date.now() + 10 * 60000;
+    return null;
+  }
+  return out;
+}
+
+// ---- Scoreboards ----
+//   lbe:<slug>:<board>:<h|l><ten digits>:<NAME>:<time>   one score of one player; the whole entry is the key, the value is nothing. Written once,
+//       never changed: two players cannot overwrite each other, and a lower score cannot overwrite a higher one. The digits are made so
+//       that the best score is the first key. The best entry of a name counts.
+//   lb:<slug>:<board>    the board as earlier versions wrote it. Its entries count as they are; only an administrator's removal changes it.
+//   lbv:<slug>:<board>   the best 50 as the last writer of a score knew them, and when that was.
+//   lbq:<slug>:<board>   the best 50 as a visitor found them in the keys, and when that was. It is right when that was three minutes or more after
+//       the last score (lbv): by then every place knows every key. Writers and visitors have a key each, so a visitor who has not heard of a
+//       score yet cannot hide it.
+//   lbx:<slug>:<board>   the names an administrator took off, with the time. Entries of that name up to this time are not shown.
+//   lbn:<slug>           the boards of a community cart that makes their names while it runs.
+const SCORES_OF_A_SENDER = 100;      // new bests one sender may store in a day (EMBER_LB_DAY_IP_MAX; 0 for no limit)
+const KEEP_NAMES = 200;              // a score that would be below this place is not kept
+const SETTLE_MS = 3 * 60000;         // after this time every place in the world knows a key
+const RECHECK_MS = 24 * 3600000;     // and what was found right is looked up again after this
+const BOARD_MEMORY_MS = 10000;
+
+function entryKey(slug, board, higher, score, tag, at) {
+  const n = higher ? R.MAX_SCORE - score : score - R.MIN_SCORE;
+  return 'lbe:' + slug + ':' + board + ':' + (higher ? 'h' : 'l') + String(n).padStart(10, '0') + ':' + tag + ':' + at.toString(36);
+}
+function readEntryKey(name) {
+  const m = /^lbe:([a-z0-9_-]+):([a-z0-9_-]+):([hl])(\d{10}):([A-Z0-9_-]{3,8}):([0-9a-z]{1,10})$/.exec(name);
+  if (!m) return null;
+  const higher = m[3] === 'h';
+  const at = parseInt(m[6], 36);
+  return { key: name, board: m[2], higher, score: higher ? R.MAX_SCORE - Number(m[4]) : Number(m[4]) + R.MIN_SCORE, tag: m[5], at, updated_at: new Date(at).toISOString() };
+}
+
+// Was the list of `found` made when everything up to `changed` was known everywhere, and not too long ago? (Both are records with a time `at`.)
+function isRight(changed, found, now) {
+  return !!found && now >= found.at && now - found.at < RECHECK_MS && !(changed && found.at < changed.at + SETTLE_MS);
+}
+
+async function readRecords(kv, slug, board) {
+  const name = slug + ':' + board;
+  const [base, view, found, gone] = await Promise.all([getJson(kv, 'lb:' + name), getJson(kv, 'lbv:' + name), getJson(kv, 'lbq:' + name), getJson(kv, 'lbx:' + name)]);
+  return { base, view, found, gone, lists: [base && base.entries, view && view.entries, found && found.entries] };
+}
+async function listEntries(kv, slug, board) {
+  const keys = await listKeys(kv, 'lbe:' + slug + ':' + board + ':', 1000);
+  return keys ? keys.map((k) => readEntryKey(k.name)).filter(Boolean) : null;
+}
+// Which way round a board is: as the table says, or as it was made.
+function directionOf(rule, recs, listed) {
+  if (rule) return rule.best !== 'low';
+  if (recs.base) return recs.base.higher_is_better !== false;
+  if (recs.view || recs.found) return (recs.view || recs.found).higher_is_better !== false;
+  if (listed && listed.length) return listed.reduce((a, b) => (b.at < a.at ? b : a)).higher;
+  return undefined;
+}
+function newestOf(entries) { return entries.reduce((t, e) => Math.max(t, Date.parse(e.updated_at) || 0), 0); }
+async function writeView(kv, key, slug, board, higher, entries, at) {
+  await kv.put(key + slug + ':' + board, JSON.stringify({ slug, board, higher_is_better: higher, entries: entries.slice(0, R.MAX_ENTRIES), at }));
+}
+
+// The board for a visitor. While the last score is younger than three minutes the keys are listed; the first visitor after that keeps what is found.
+async function readBoard(kv, env, slug, board) {
+  const name = slug + ':' + board;
+  const m = memoryOf(kv);
+  const now = Date.now();
+  const kept = m.boards.get(name);
+  if (kept && now < kept.until) return kept.value;
+  const rule = R.boardRule(slug, board);
+  const recs = await readRecords(kv, slug, board);
+  const { base, view, found, gone } = recs;
+  const right = isRight(view, found, now);
+  let listed = null;
+  // Visitors of the same moment are shown the records, one of them lists. A board that nobody has played is listed every ten minutes at most.
+  const any = base || view || found;
+  if (!right && (rule || any) && !(now - m.listing.get(name) < (any ? 5000 : 10 * 60000)) && mayList(kv)) {
+    noteListing(m, name, now);
+    listed = await listEntries(kv, slug, board);
+  }
+  const higher = directionOf(rule, recs, listed) !== false;
+  const entries = R.bestOfEach(recs.lists.concat([listed]), higher, gone).slice(0, R.MAX_ENTRIES);
+  const quiet = now - Math.max(newestOf(entries), (view && view.at) || 0) >= SETTLE_MS;
+  if (listed && quiet && entries.length && (await mayWrite(kv, env, 1, 0.6))) {
+    try { await writeView(kv, 'lbq:', slug, board, higher, entries, now); } catch (e) { /* the next visitor */ }
+    await tellDay(kv);
+  }
+  m.boards.delete(name);
+  m.boards.set(name, { until: Date.now() + BOARD_MEMORY_MS, value: entries });
+  while (m.boards.size > 500) m.boards.delete(m.boards.keys().next().value);
+  return entries;
+}
+function noteListing(m, name, now) {
+  m.listing.delete(name);
+  m.listing.set(name, now);
+  while (m.listing.size > 500) m.listing.delete(m.listing.keys().next().value);
+}
+
+// May this board take a score? A game of the site has the boards of the table. A community cart has those its text names, those it has already,
+// and up to MAX_BOARDS_MADE whose names it makes while it runs.
+async function boardIsOpen(kv, slug, board, rule, recs) {
+  if (rule || recs.base || recs.view || recs.found) return { ok: !!rule || !R.isShippedName(slug) };
+  const text = await kv.get('cart:' + slug, 'text');
+  if (text === null && R.isShippedName(slug)) return { ok: false };
+  const named = R.textNamesBoard(text, board);
+  if (named !== 'maybe') return { ok: named === 'yes' };
+  const names = await kv.get('lbn:' + slug, 'json');
+  const list = Array.isArray(names) ? names : [];
+  if (list.includes(board)) return { ok: true };
+  return list.length < R.MAX_BOARDS_MADE ? { ok: true, names: list.concat([board]) } : { ok: false };
+}
+
+// Takes one checked score (rules.checkSubmission). Returns { status, error } or { status: 200, rank, best_score, improved, entries }.
+async function submitScore(kv, env, slug, sub, sender) {
+  const { tag, board, score, rule } = sub;
+  const now = Date.now();
+  const m = memoryOf(kv);
+  const recs = await readRecords(kv, slug, board);
+  const open = await boardIsOpen(kv, slug, board, rule, recs);
+  if (!open.ok) return { status: 400, error: 'this game has no such board' };
+  let higher = directionOf(rule, recs, null);
+  let listed = null;
+  if (higher === undefined) {                               // a board without a record: perhaps somebody is making it at this moment
+    if (mayList(kv, true)) listed = await listEntries(kv, slug, board);
+    higher = directionOf(rule, recs, listed);
+    if (higher === undefined) higher = sub.higher !== false;
+  }
+  const known = recs.lists;
+  const mine = { tag, score, updated_at: new Date(now).toISOString() };
+  const answer = (ranked, improved) => {
+    const me = ranked.find((e) => e.tag === tag);
+    return { status: 200, rank: me && me.rank <= R.MAX_ENTRIES ? me.rank : 0, best_score: improved || !me ? score : me.score, improved, entries: ranked.slice(0, R.DEFAULT_LIMIT) };
+  };
+  const before = R.bestOfEach(known.concat([listed]), higher, recs.gone);
+  const old = before.find((e) => e.tag === tag);
+  if (old && !R.isBetter(score, old.score, higher)) return answer(before, false);
+  // Below the last place that is shown: kept as well, so that it moves up when somebody above is taken off, but not without end.
+  const place = R.bestOfEach(known.concat([listed, [mine]]), higher, recs.gone).find((e) => e.tag === tag).rank;
+  const shown = place <= R.MAX_ENTRIES;
+  if (!shown) {
+    if (!listed && mayList(kv)) listed = await listEntries(kv, slug, board);
+    const all = R.bestOfEach(known.concat([listed, [mine]]), higher, recs.gone);
+    const me = all.find((e) => e.tag === tag);
+    if (!listed || me.rank > KEEP_NAMES || me.score !== score) return answer(all, me.score === score);
+  }
+  if (sender !== undefined && !m.rates.take('lb:day:' + sender, envNumber(env, 'EMBER_LB_DAY_IP_MAX', SCORES_OF_A_SENDER) || Infinity, 24 * 3600000, now)) return { status: 429, error: 'rate limit exceeded (new bests of one day)' };
+  if (!(await mayWrite(kv, env, (shown ? 2 : 1) + (open.names ? 1 : 0)))) return { status: 503, error: 'the scoreboards take no more scores today; try again tomorrow' };
+  // (the player's own best may be one this place has not heard of yet: the list after the write tells)
+  try {
+    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');
+  } catch (e) {
+    return { status: 503, error: 'the score could not be stored; try again later' };
+  }
+  const after = shown && mayList(kv, true) ? await listEntries(kv, slug, board) : null;
+  const ranked = R.bestOfEach(known.concat([listed, after, [mine]]), higher, recs.gone);
+  try {
+    if (open.names) await kv.put('lbn:' + slug, JSON.stringify(open.names));
+    if (shown) await writeView(kv, 'lbv:', slug, board, higher, ranked, now);
+  } catch (e) { /* the score has its own key: the next visitor's list finds it */ }
+  m.boards.delete(slug + ':' + board);
+  if (after) await sweepOwn(kv, after, tag, higher, now);
+  await tellDay(kv);
+  const me = ranked.find((e) => e.tag === tag);
+  return answer(ranked, me.score === score);
+}
+
+// Older, lower scores of this player are not needed once a better one is known everywhere. At most two a time.
+async function sweepOwn(kv, listed, tag, higher, now) {
+  const own = listed.filter((e) => e.tag === tag && e.higher === higher).sort((a, b) => (R.isBetter(a.score, b.score, higher) ? -1 : (a.score === b.score ? a.at - b.at : 1)));
+  const sure = own.findIndex((e) => now - e.at > 10 * 60000);
+  if (sure < 0) return;
+  for (const e of own.slice(sure + 1, sure + 3)) {
+    try { await kvDelete(kv, e.key); } catch (err) { return; }
+  }
+}
+
+// An administrator takes a player off. The time is noted first: from then on no older entry of this name is shown, wherever it still stands.
+async function removePlayer(kv, slug, board, tagUp, ownKeys) {
+  const recs = await readRecords(kv, slug, board);
+  const is = (e) => !!e && typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp;
+  const gone = recs.gone || {};
+  const count = R.bestOfEach(recs.lists.concat([ownKeys]), true, gone).filter(is).length;
+  if (!count) return 0;
+  const name = slug + ':' + board;
+  const without = (rec, more) => JSON.stringify(Object.assign({}, rec, { entries: (rec.entries || []).filter((e) => !is(e)) }, more));
+  gone[tagUp] = Date.now();
+  await kv.put('lbx:' + name, JSON.stringify(gone));
+  if (recs.base && (recs.base.entries || []).some(is)) await kv.put('lb:' + name, without(recs.base));
+  // as after a score: the keys are looked up again, and who stood below the last place moves up
+  await kv.put('lbv:' + name, without(recs.view || recs.found || { slug, board, higher_is_better: directionOf(R.boardRule(slug, board), recs, ownKeys) !== false }, { at: Date.now() }));
+  for (const e of (ownKeys || []).slice(0, 20)) await kvDelete(kv, e.key);
+  memoryOf(kv).boards.delete(name);
+  return count;
+}
+
+module.exports = {
+  memoryOf, getJson, kvDelete, envNumber, csvSet, mayWrite, tellDay, mayList, listKeys,
+  entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
+};

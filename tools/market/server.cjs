@@ -1232,6 +1232,8 @@ function createMarketServer(opts) {
         sendJson: (r, status, obj) => sendJson(req, r, status, obj),
         readBoundedBody,
         slugExists: (slug) => loadCatalogPublic().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
+        cartText: (slug) => { try { return fs.readFileSync(path.join(safeSlugDir(slug), 'cart.ember'), 'utf8'); } catch (e) { return null; } },
+        originMayPost: (r) => aa.mayPostFrom(r),
       }).catch((err) => {
         sendJson(req, res, 500, { ok: false, error: err && err.message ? err.message : 'internal error' });
       });

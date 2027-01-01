@@ -1,0 +1,181 @@
+// tools/market/rules.cjs - the rules that the two Market servers share: the Pages Functions (functions/api/v1/, which import this file)
+// and the local server (tools/market/server.cjs). No storage and no HTTP here, and nothing that only Node has. Pure 7-bit ASCII.
+'use strict';
+
+const BOARD_TABLE = require('./boards.json');   // made from the games' sources by board_table.cjs
+
+// ---- Scoreboards: names, scores, the table ----
+const MIN_TAG_LEN = 3;
+const MAX_TAG_LEN = 8;
+const MAX_BOARD_LEN = 16;
+const MAX_ENTRIES = 50;
+const DEFAULT_LIMIT = 20;
+const MIN_SCORE = -2000000000;
+const MAX_SCORE = 2000000000;
+const MAX_LB_BODY_BYTES = 4096;
+const MAX_BOARDS_MADE = 16;   // boards of a community cart whose text does not name them (it makes the names while it runs)
+
+function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
+
+function isValidLeaderboardSlug(slug) {
+  return typeof slug === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(slug) && slug !== 'launcher' && slug !== 'bootloader';
+}
+
+function normalizePlayerTag(raw) {
+  if (typeof raw !== 'string' || raw.length < MIN_TAG_LEN || raw.length > MAX_TAG_LEN) return null;
+  const up = raw.toUpperCase();
+  return /^[A-Z0-9_-]{3,8}$/.test(up) ? up : null;
+}
+
+function normalizeBoard(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'main';
+  if (typeof raw !== 'string' || raw.length > MAX_BOARD_LEN) return null;
+  return /^[a-z0-9_-]{1,16}$/.test(raw) ? raw : null;
+}
+
+function validateScore(raw) {
+  if (typeof raw !== 'number' || !Number.isInteger(raw)) return null;
+  return raw < MIN_SCORE || raw > MAX_SCORE ? null : raw;
+}
+
+function clampLimit(raw) {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_LIMIT;
+  const n = Number(raw);
+  return !Number.isInteger(n) || n < 1 ? DEFAULT_LIMIT : Math.min(n, MAX_ENTRIES);
+}
+
+// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }.
+// max null: nobody can say what the highest score is (why says it in words), only the range above limits it.
+function isShippedName(slug) { return BOARD_TABLE.names.includes(slug); }
+function boardRule(slug, board) {
+  const g = has(BOARD_TABLE.games, slug) ? BOARD_TABLE.games[slug] : null;
+  return g && has(g, board) ? g[board] : null;
+}
+function boardMaxScore(slug, board) {
+  const r = boardRule(slug, board);
+  return r ? r.max : null;
+}
+
+// Does the text of a cart name this board? 'yes', 'no', or 'maybe' when it makes board names while it runs.
+function textNamesBoard(source, board) {
+  if (board === 'main') return 'yes';
+  if (typeof source !== 'string' || !source) return 'maybe';
+  if (source.includes('"' + board + '"')) return 'yes';
+  return /\blb_(?:board|fetch)\s*\(\s*[^"\s)]/.test(source.replace(/\bfn\s+lb_/g, 'fn ')) ? 'maybe' : 'no';
+}
+
+// What a sender posts, checked as far as it can be without the store.
+function checkSubmission(slug, payload) {
+  const no = (error) => ({ ok: false, status: 400, error });
+  if (!payload || typeof payload !== 'object') return no('invalid JSON body');
+  const tag = normalizePlayerTag(payload.tag);
+  if (!tag) return no('invalid player tag (must be 3..8 ASCII chars [A-Z0-9_-])');
+  const board = normalizeBoard(payload.board);
+  if (!board) return no('invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])');
+  const score = validateScore(payload.score);
+  if (score === null) return no('invalid score (must be integer in [-2000000000, 2000000000])');
+  const rule = boardRule(slug, board);
+  if (rule && (score < 0 || (rule.max !== null && score > rule.max))) {
+    return no('score is not possible on this board (must be in [0, ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
+  }
+  if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') return no('higher_is_better must be boolean');
+  if (payload.cart_sha256 !== undefined && payload.cart_sha256 !== '' && !(typeof payload.cart_sha256 === 'string' && /^[0-9a-f]{64}$/.test(payload.cart_sha256))) return no('invalid cart_sha256');
+  const vc = payload.version_code;
+  if (vc !== undefined && vc !== 0 && !(Number.isInteger(vc) && vc >= 0 && vc <= 2147483647)) return no('invalid version_code');
+  return { ok: true, tag, board, score, rule, higher: rule ? rule.best !== 'low' : payload.higher_is_better };
+}
+
+function isBetter(a, b, higherIsBetter) { return higherIsBetter !== false ? a > b : a < b; }
+
+// The best score of each name out of any number of lists, best first. A lower score never takes the place of a higher one. `removed`
+// holds, for a name an administrator took off the board, the time it was: what is not younger than that is left out.
+function bestOfEach(lists, higherIsBetter, removed) {
+  const best = new Map();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const e of list) {
+      if (!e || typeof e.tag !== 'string' || validateScore(e.score) === null) continue;
+      if (removed && has(removed, e.tag) && !(Date.parse(e.updated_at) > removed[e.tag])) continue;
+      const cur = best.get(e.tag);
+      if (!cur || isBetter(e.score, cur.score, higherIsBetter) || (e.score === cur.score && String(e.updated_at) < String(cur.updated_at))) {
+        best.set(e.tag, { tag: e.tag, score: e.score, updated_at: e.updated_at });
+      }
+    }
+  }
+  return rankAll(Array.from(best.values()), higherIsBetter);
+}
+
+function rankAll(list, higherIsBetter) {
+  return list.slice().sort((a, b) => {
+    if (a.score !== b.score) return isBetter(a.score, b.score, higherIsBetter) ? -1 : 1;
+    if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? -1 : 1;
+    return a.tag < b.tag ? -1 : (a.tag > b.tag ? 1 : 0);
+  }).map((e, i) => ({ rank: i + 1, tag: e.tag, score: e.score, updated_at: e.updated_at }));
+}
+function sortAndRankEntries(list, higherIsBetter) { return rankAll(list, higherIsBetter).slice(0, MAX_ENTRIES); }
+
+function upsertLeaderboardEntry(existingEntries, submission) {
+  const higher = submission.higherIsBetter !== false;
+  const now = submission.nowIso || new Date().toISOString();
+  const list = (Array.isArray(existingEntries) ? existingEntries : []).map((e) => ({ tag: e.tag, score: e.score, updated_at: e.updated_at || now }));
+  const prev = list.find((e) => e.tag === submission.tag);
+  const improved = !prev || isBetter(submission.score, prev.score, higher);
+  const entries = bestOfEach([list, [{ tag: submission.tag, score: submission.score, updated_at: now }]], higher).slice(0, MAX_ENTRIES);
+  const found = entries.find((e) => e.tag === submission.tag);
+  return { entries, bestScore: improved ? submission.score : prev.score, rank: found ? found.rank : 0, improved };
+}
+
+// ---- Limits ----
+// Counts of the last minutes in memory. take() has no wait in it, so requests that come at the same moment are counted one after the other.
+class RateWindow {
+  constructor(maxKeys) { this.map = new Map(); this.maxKeys = maxKeys || 5000; }
+  count(key, windowMs, now) {
+    const t = now === undefined ? Date.now() : now;
+    const recent = (this.map.get(key) || []).filter((x) => t - x < windowMs);
+    if (recent.length) this.map.set(key, recent); else this.map.delete(key);
+    return recent.length;
+  }
+  take(key, max, windowMs, now) {
+    const t = now === undefined ? Date.now() : now;
+    if (this.count(key, windowMs, t) >= max) return false;
+    const list = this.map.get(key) || [];
+    list.push(t);
+    this.map.delete(key);          // the newest key is last
+    this.map.set(key, list);
+    while (this.map.size > this.maxKeys) this.map.delete(this.map.keys().next().value);
+    return true;
+  }
+}
+
+// One sender: an IPv4 address, or the /64 network of an IPv6 one (a home is given the whole of it).
+function senderOf(ip) {
+  const s = String(ip || 'unknown').toLowerCase();
+  if (!s.includes(':')) return s;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (mapped) return mapped[1];
+  const [head, tail] = s.split('::');
+  const a = head ? head.split(':') : [];
+  const b = tail ? tail.split(':') : [];
+  const full = s.includes('::') ? a.concat(Array(Math.max(0, 8 - a.length - b.length)).fill('0'), b) : a;
+  return full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+
+// May a page of this origin send scores here? A program (the handheld) sends no Origin. Otherwise the site's own pages may, those the
+// settings name, and a page on this computer when the server runs on this computer.
+function isLoopbackHost(h) {
+  const x = String(h || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return x === 'localhost' || x === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(x);
+}
+function originMayPost(origin, ownOrigin, allowed) {
+  if (!origin) return true;
+  if (origin === ownOrigin || (allowed && allowed.has(origin))) return true;
+  try { return isLoopbackHost(new URL(origin).hostname) && isLoopbackHost(new URL(ownOrigin).hostname); } catch (e) { return false; }
+}
+
+module.exports = {
+  MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, MAX_BOARDS_MADE,
+  isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
+  BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
+  isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
+  RateWindow, senderOf, isLoopbackHost, originMayPost,
+};

@@ -1,0 +1,96 @@
+{
+  "made_by": "node tools/market/board_table.cjs (from the sources of the games; do not edit)",
+  "games": {
+    "blaze_maze": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "cinder_run": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "drift_rock": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "ember_pinball": {
+      "main": {"best":"high","max":null,"why":"the board of the first table, which an older copy of the game still plays; a ball can stay in play without end"},
+      "table2": {"best":"high","max":null,"why":"a ball can stay in play without end"}
+    },
+    "ember_pong": {
+      "main": {"best":"high","max":5045,"why":"the hardest tier, a shutout and the whole speed bonus"}
+    },
+    "ember_spark": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "glacier_slide": {
+      "main": {"best":"high","max":4000,"why":"100 points for each stage"}
+    },
+    "glasskey_hall": {
+      "main": {"best":"high","max":13950,"why":"the perfect run, played by glasskey_hall_test"},
+      "song2": {"best":"high","max":29900,"why":"the perfect run, played by glasskey_hall_test"},
+      "song3": {"best":"high","max":36550,"why":"the perfect run, played by glasskey_hall_test"},
+      "song4": {"best":"high","max":46900,"why":"the perfect run, played by glasskey_hall_test"}
+    },
+    "homefire": {
+      "fireflies": {"best":"high","max":900,"why":"all six fireflies in every swing of the jar"},
+      "main": {"best":"high","max":451,"why":"every star of the dream is a big one and is caught"},
+      "pillows": {"best":"high","max":300,"why":"a pillow in the middle every 12 ticks"},
+      "sheep": {"best":"high","max":360,"why":"a golden sheep every 20 ticks, each leapt at the mark"}
+    },
+    "iron_crater": {
+      "main": {"best":"high","max":null,"why":"a battle has no limit of turns"}
+    },
+    "kiln_stack": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "lantern_cross": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "lantern_wall": {
+      "main": {"best":"high","max":87992,"why":"the whole glow and every early point in each night"}
+    },
+    "last_ember": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "mosskeep": {
+      "main": {"best":"high","max":24250,"why":"every prize of every room and a victory in no time"}
+    },
+    "prism_break": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "ridge_run": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "romis_castle": {
+      "flight": {"best":"high","max":999999,"why":"the most the save keeps"},
+      "keys": {"best":"high","max":999999,"why":"the most the save keeps"},
+      "main": {"best":"high","max":112000,"why":"the castle lit in no time with every starmote and dew heart (pol_score)"},
+      "wall": {"best":"high","max":999999,"why":"the most the save keeps"}
+    },
+    "spire_flight": {
+      "main": {"best":"high","max":2999997,"why":"the most the save keeps for a stage, in every stage"}
+    },
+    "star_hopper": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "steamworks": {
+      "main": {"best":"high","max":19000,"why":"1000 points for each chamber"}
+    },
+    "sunward": {
+      "main": {"best":"high","max":799992,"why":"the most the save keeps for a stage, in every stage"}
+    },
+    "tidewatch": {
+      "main": {"best":"high","max":7400,"why":"the campaign in no time with every relic (tw_score_at)"}
+    },
+    "updraft": {
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    },
+    "warmlings": {
+      "main": {"best":"high","max":6553500,"why":"ten times what the save can hold of a house"}
+    },
+    "wyrm_grid": {
+      "duel": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"},
+      "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"},
+      "portals": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
+    }
+  },
+  "names": ["blaze_maze","cairnlight","cinder_run","drift_rock","ember_brawl","ember_pinball","ember_pong","ember_spark","glacier_slide","glasskey_hall","hello","homefire","iron_crater","kiln_stack","lantern_cross","lantern_wall","last_ember","launcher","mosskeep","prism_break","ridge_run","romis_castle","room_404","spire_flight","star_hopper","steamworks","sunward","tidewatch","updraft","warmlings","wildfire_karts","wyrm_grid"]
+}

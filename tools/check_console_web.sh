@@ -297,6 +297,9 @@ wave1_music_wasm_and_fast() {
   # market_robust_test: both Market servers, no network: a cart under review stays hidden, moderator decisions survive publishing again, what the reviewer is shown, public answers, admin rights and the dev sign-in, bounded lists and reviews, the state records and records of an earlier version, the rules that exist twice
   node "$ROOT/console/tests/market_robust_test.cjs" "$ROOT" > "$LOGDIR/market_robust.log" 2>&1 || { show_log 40 "$LOGDIR/market_robust.log"; echo "::error::market_robust_test failed"; sub_rc=1; }
   grep -q '^market_robust_test: PASS$' "$LOGDIR/market_robust.log" || { show_log 20 "$LOGDIR/market_robust.log"; echo "::error::market_robust_test printed no PASS line"; sub_rc=1; }
+  # market_boards_test: the scoreboards on a model of the store (late and old answers, limits of a day, writes that fail), and the table of boards against the games' sources
+  node "$ROOT/console/tests/market_boards_test.cjs" "$ROOT" > "$LOGDIR/market_boards.log" 2>&1 || { show_log 40 "$LOGDIR/market_boards.log"; echo "::error::market_boards_test failed"; sub_rc=1; }
+  grep -q '^market_boards_test: PASS$' "$LOGDIR/market_boards.log" || { show_log 20 "$LOGDIR/market_boards.log"; echo "::error::market_boards_test printed no PASS line"; sub_rc=1; }
   # last_ember_storm_test: LAST EMBER's late game played by bots (identical below 20,000 points, every pattern clearable, the solver to 100,000, a habit-bot that coasts on the old cart dies early); about 50 seconds, from the committed module
   t_ls=$SECONDS
   node "$ROOT/console/tests/last_ember_storm_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/last_ember_storm.log" 2>&1 || { show_log 40 "$LOGDIR/last_ember_storm.log"; echo "::error::last_ember_storm_test failed"; sub_rc=1; }
@@ -848,7 +851,7 @@ wave2_cairnlight_stores() {
 
 deploy_quick_tests() {
   local sub_rc=0 t module
-  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test docs_ui_test; do
+  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test docs_ui_test; do
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
     module=""; case "$t" in cart_market_test|market_words_test|leaderboard_test|market_audit_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"

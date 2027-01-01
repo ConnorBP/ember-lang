@@ -3,6 +3,9 @@
 // double-submit CSRF, authenticated publishing with ownership, telemetry/stats, and Admin API.
 // Merges static env.ASSETS catalog with optional env.EMBER_MARKET_KV dynamic uploads and falls back
 // cleanly to static read-only mode when KV is unbound. Pure 7-bit ASCII.
+// Rules shared with the local server are in tools/market/rules.cjs, the store in tools/market/kv_store.cjs.
+
+import S from '../../../tools/market/kv_store.cjs';
 
 const OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
 const MAX_SOURCE_BYTES = 1048576;
@@ -2516,47 +2519,57 @@ async function handleAdminRoute(request, env, url) {
       return jsonResp(400, { ok: false, error: 'invalid after (a board name, not combined with board)' }, request, env);
     }
     const slug = parts[0];
-    const keys = [];
+    const tagUp = parts[1].toUpperCase();
+    // the player's own keys on every board of the cart (kv_store.cjs says what stands where)
+    const own = new Map();
+    const canList = typeof kv.list === 'function';
+    const addOwn = async (prefix) => {
+      for (const k of (canList ? await S.listKeys(kv, prefix, 20000) : []) || []) {
+        const e = S.readEntryKey(k.name);
+        if (!e) continue;
+        if (!own.has(e.board)) own.set(e.board, []);
+        if (e.tag === tagUp) own.get(e.board).push(e);
+      }
+    };
+    let names = [];
     if (boardParam !== null) {
-      keys.push('lb:' + slug + ':' + boardParam);
+      names.push(boardParam);
+      await addOwn('lbe:' + slug + ':' + boardParam + ':');
     } else {
-      if (typeof kv.list !== 'function') {
+      if (!canList) {
         return jsonResp(503, { ok: false, error: 'admin storage cannot list boards (EMBER_MARKET_KV has no list)' }, request, env);
       }
-      const prefix = 'lb:' + slug + ':';
-      let cursor;
-      if (afterParam === null) keys.push('lb:' + slug);   // the old single-list key first
-      for (let page = 0; page < 50 && keys.length <= LB_ADMIN_MAX_KEYS; page++) {   // only the first keys are handled anyway
-        const res = await kv.list(cursor ? { prefix, cursor } : { prefix });
-        for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
-          const name = k && typeof k.name === 'string' ? k.name : '';
-          if (name.startsWith(prefix) && /^[a-z0-9_-]{1,16}$/.test(name.slice(prefix.length)) &&
-              (afterParam === null || name.slice(prefix.length) > afterParam)) keys.push(name);
-        }
-        if (!res || res.list_complete !== false || !res.cursor) break;
-        cursor = res.cursor;
+      const all = new Set();
+      for (const prefix of ['lb:' + slug + ':', 'lbv:' + slug + ':']) {
+        for (const k of (await S.listKeys(kv, prefix, 20000)) || []) all.add(k.name.slice(prefix.length));
       }
+      await addOwn('lbe:' + slug + ':');
+      for (const b of own.keys()) all.add(b);
+      names = Array.from(all).filter((b) => /^[a-z0-9_-]{1,16}$/.test(b) && (afterParam === null || b > afterParam)).sort();
+      if (afterParam === null) names.unshift('');   // the old single-list key first
     }
-    // A Worker may make only a limited number of KV calls per request (the limit depends on the plan): at most 15 keys (a get and maybe a put each)
-    // are handled per call, the rest is reported as `truncated` with `next_after`; the admin repeats the call with ?after=<next_after>.
-    const truncated = keys.length > LB_ADMIN_MAX_KEYS;
-    keys.length = Math.min(keys.length, LB_ADMIN_MAX_KEYS);
-    const nextAfter = truncated ? keys[keys.length - 1].slice(('lb:' + slug + ':').length) : null;
-    const tagUp = parts[1].toUpperCase();
-    const hit = (e) => !!e && ((typeof e.id === 'string' || typeof e.id === 'number') && String(e.id) === parts[1] ||
-      typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp);
+    // A Worker may make only a limited number of KV calls per request: at most 15 boards are handled per call, the rest is reported as
+    // `truncated` with `next_after`; the admin repeats the call with ?after=<next_after>.
+    const truncated = names.length > LB_ADMIN_MAX_KEYS;
+    names.length = Math.min(names.length, LB_ADMIN_MAX_KEYS);
+    const nextAfter = truncated ? names[names.length - 1] : null;
     const boards = [];
     let removedCount = 0;
-    for (const key of keys) {
-      const rec = await kv.get(key, 'json');
-      const isList = Array.isArray(rec);
-      const entries = isList ? rec : (rec && typeof rec === 'object' && Array.isArray(rec.entries) ? rec.entries : null);
-      if (!entries) continue;
-      const kept = entries.filter((e) => !hit(e));
-      if (kept.length === entries.length) continue;
-      removedCount += entries.length - kept.length;
-      boards.push(key === 'lb:' + slug ? '(legacy)' : key.slice(('lb:' + slug + ':').length));
-      await kv.put(key, JSON.stringify(isList ? kept : Object.assign({}, rec, { entries: kept })));
+    for (const name of names) {
+      if (name === '') {
+        const rec = await kv.get('lb:' + slug, 'json');
+        if (!Array.isArray(rec)) continue;
+        const kept = rec.filter((e) => !(e && ((typeof e.id === 'string' || typeof e.id === 'number') && String(e.id) === parts[1] || typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp)));
+        if (kept.length === rec.length) continue;
+        removedCount += rec.length - kept.length;
+        boards.push('(legacy)');
+        await kv.put('lb:' + slug, JSON.stringify(kept));
+        continue;
+      }
+      const n = await S.removePlayer(kv, slug, name, tagUp, own.get(name) || []);
+      if (!n) continue;
+      removedCount += n;
+      boards.push(name);
     }
     const removed = removedCount > 0;
     const stats = await loadStats(kv);

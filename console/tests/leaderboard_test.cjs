@@ -260,20 +260,16 @@ async function main() {
       const o = st.submitScore('1.1.1.1', 'glasskey_hall', { tag: 'BEE', board: b, score: m + 1 });
       check(a.ok === true && o.ok === false && o.status === 400, 'glasskey_hall ' + b + ': ' + m + ' accepted, ' + (m + 1) + ' refused');
     }
-    check(st.submitScore('1.1.1.1', 'ember_spark', { tag: 'ACE', board: 'main', score: 1500000000 }).ok === true, 'a board with no ceiling still takes any score in the range');
-    check(st.submitScore('1.1.1.1', 'ember_pong', { tag: 'ACE', board: 'other', score: 9000 }).ok === true, 'a board of a listed game that is not listed has no ceiling');
-    // the control: without its table entry the same score is accepted, so the refusal is the table's
-    const saved = LB.BOARD_MAX_SCORE.ember_pong;
-    delete LB.BOARD_MAX_SCORE.ember_pong;
-    check(st.submitScore('1.1.1.1', 'ember_pong', { tag: 'CEE', board: 'main', score: pongMax + 1 }).ok === true, 'control: with the table entry removed the over-ceiling score is accepted');
-    LB.BOARD_MAX_SCORE.ember_pong = saved;
-    // the Pages function carries the same table
-    const canon = (t) => JSON.stringify(Object.keys(t).sort().map((k) => [k, Object.keys(t[k]).sort().map((b) => [b, t[k][b]])]));
+    check(st.submitScore('1.1.1.1', 'ember_spark', { tag: 'ACE', board: 'main', score: 1500000000 }).ok === true, 'a board whose highest score nobody can name takes any score in the range');
+    check(st.submitScore('1.1.1.1', 'ember_pong', { tag: 'ACE', board: 'other', score: 9 }).status === 400, 'a game of the site has the boards of the table and no other');
+    // the control: with a higher limit in its row the same score is accepted, so the refusal is the table's
+    const row = LB.BOARD_TABLE.games.ember_pong.main;
+    row.max = pongMax + 1;
+    check(st.submitScore('1.1.1.1', 'ember_pong', { tag: 'CEE', board: 'main', score: pongMax + 1 }).ok === true, 'control: with another limit in the table the same score is accepted');
+    row.max = pongMax;
+    // the Pages function reads the same file of rules
     const cfText = fs.readFileSync(path.join(ROOT, 'functions', 'api', 'v1', 'leaderboards', '[[route]].js'), 'utf8');
-    const tbl = /const BOARD_MAX_SCORE = (\{[\s\S]*?\n\});/.exec(cfText);
-    let cfTable = null;
-    try { cfTable = tbl ? new Function('return ' + tbl[1])() : null; } catch (e) { cfTable = null; }
-    check(cfTable !== null && canon(cfTable) === canon(LB.BOARD_MAX_SCORE), 'the Pages function has the same BOARD_MAX_SCORE table');
+    check(/from '\.\.\/\.\.\/\.\.\/\.\.\/tools\/market\/rules\.cjs'/.test(cfText), 'the Pages function has the same rules and table (tools/market/rules.cjs)');
   }
   check(LB.validateScore(0) === 0, 'score 0 accepted');
   check(LB.validateScore(-2000000000) === -2000000000, 'min score accepted');
@@ -313,6 +309,10 @@ async function main() {
   console.log('-- 2. Live server.cjs GET/POST /api/v1/leaderboards/:slug');
   const cartsDir = path.join(scratch, 'carts');
   copyDirSync(path.join(ROOT, 'market', 'carts'), cartsDir);
+  // a cart of somebody else with boards of its own (the games of the site have those of the table)
+  fs.mkdirSync(path.join(cartsDir, 'time_trial'));
+  fs.writeFileSync(path.join(cartsDir, 'time_trial', 'cart.ember'), '@entry fn boot() -> i64 { return 1; }\nfn b(i: i64) -> i64 { return i == 0 ? lb_board("speedrun") : lb_board("table2"); }\n');
+  fs.writeFileSync(path.join(cartsDir, 'time_trial', 'meta.json'), JSON.stringify({ slug: 'time_trial', title: 'Time Trial', author: 'Somebody', version: '1.0.0', version_code: 100 }));
 
   const server = createMarketServer({
     cartsDir,
@@ -381,24 +381,28 @@ async function main() {
       'CONNOR 12000 beats P1-ACE and climbs to rank #1');
 
     // Custom ascending board (speedrun)
-    const sp1 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+    const sp1 = await httpReq(port, 'POST', '/api/v1/leaderboards/time_trial',
       JSON.stringify({ tag: 'ACE_99', score: 420, board: 'speedrun', higher_is_better: false }),
       { 'Content-Type': 'application/json' });
-    const sp2 = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+    const sp2 = await httpReq(port, 'POST', '/api/v1/leaderboards/time_trial',
       JSON.stringify({ tag: 'CONNOR', score: 380, board: 'speedrun', higher_is_better: false }),
       { 'Content-Type': 'application/json' });
     check(sp1.status === 200 && sp2.status === 200 && sp2.json.rank === 1 &&
           sp2.json.entries[0].tag === 'CONNOR' && sp2.json.entries[1].tag === 'ACE_99',
       'speedrun board with higher_is_better=false sorts ascending');
 
+    check((await httpReq(port, 'POST', '/api/v1/leaderboards/time_trial',
+      JSON.stringify({ tag: 'ACE_99', score: 420, board: 'nosuch' }), { 'Content-Type': 'application/json' })).status === 400,
+      'a board the text of the cart does not name is refused');
+
     // Ember Pinball's fresh board: "table2" is a valid board, and posting to it leaves "main" untouched
     check(CartMarket.defaultBoardFor('ember_pinball') === 'table2' && CartMarket.defaultBoardFor('ember_spark') === 'main'
           && CartMarket.isValidBoard('table2') && LB.normalizeBoard('table2') === 'table2',
       'pinball default board is table2 (valid), other carts main');
-    const t2a = await httpReq(port, 'POST', '/api/v1/leaderboards/ember_spark',
+    const t2a = await httpReq(port, 'POST', '/api/v1/leaderboards/time_trial',
       JSON.stringify({ tag: 'NEWTBL', score: 111, board: 'table2' }), { 'Content-Type': 'application/json' });
-    const t2b = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark?board=table2');
-    const t2m = await httpReq(port, 'GET', '/api/v1/leaderboards/ember_spark?board=main&limit=20');
+    const t2b = await httpReq(port, 'GET', '/api/v1/leaderboards/time_trial?board=table2');
+    const t2m = await httpReq(port, 'GET', '/api/v1/leaderboards/time_trial?board=main&limit=20');
     check(t2a.status === 200 && t2b.status === 200 && t2b.json.entries.length === 1 && t2b.json.entries[0].tag === 'NEWTBL'
           && !t2m.json.entries.some((e) => e.tag === 'NEWTBL'),
       'a post to board table2 appears there only, main is untouched');
@@ -453,6 +457,7 @@ async function main() {
           mockOn._state.entries[0].tag === 'WEB-01' && mockOn._state.entries[0].score === 15000,
       'submit response updates status=ready, my_rank=1, and top entries');
 
+    mktOn.setActiveCart('time_trial', '', 100);
     check(mockOn._queueFetch('speedrun') === 1, 'mock cart queues fetch for speedrun board');
     const pFetch = mktOn.pollLeaderboard();
     check(pFetch !== null && (await pFetch) === true, 'EP.CartMarket services queued fetch');
@@ -655,8 +660,8 @@ async function main() {
     const g1 = await post('glasskey_hall', 'song4', 46900, 'ACE');
     const g2 = await post('glasskey_hall', 'song4', 46901, 'BEE');
     check(g1.status === 200 && g2.status === 400, 'CF Function glasskey_hall song4: 46900 accepted, 46901 refused with 400');
-    const n = await post('ember_pong', 'other', 9000, 'CEE');
-    check(n.status === 200, 'CF Function: a board with no ceiling takes the score');
+    const n = await post('ember_pong', 'other', 9, 'CEE');
+    check(n.status === 400, 'CF Function: a game of the site has the boards of the table and no other');
   }
 
   const cfBadTag = await cfLb.onRequest({

@@ -118,7 +118,7 @@ function sha256B64url(str) {
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-const SAMPLE_SRC = '// @cart.title: Alpha Quest\n// @cart.version: 1.0.0\n// @cart.version_code: 10000\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\n';
+const SAMPLE_SRC = '// @cart.title: Alpha Quest\n// @cart.version: 1.0.0\n// @cart.version_code: 10000\n@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\nfn boards(i: i64) -> i64 { return i == 1 ? lb_board("table2") : lb_board("extra"); }\n';
 
 async function runNodeServerTests(scratch) {
   console.log('-- 2. Node server.cjs SSO/PKCE, CSRF, Ownership, Bans, Telemetry & Admin API');

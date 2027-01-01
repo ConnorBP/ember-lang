@@ -7,131 +7,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const MIN_TAG_LEN = 3;
-const MAX_TAG_LEN = 8;
-const MAX_BOARD_LEN = 16;
-const MAX_ENTRIES = 50;
-const DEFAULT_LIMIT = 20;
-const MIN_SCORE = -2000000000;
-const MAX_SCORE = 2000000000;
-const MAX_LB_BODY_BYTES = 4096;
+const R = require('./rules.cjs');
+const { MAX_LB_BODY_BYTES, DEFAULT_LIMIT, isValidLeaderboardSlug, normalizeBoard, clampLimit, sortAndRankEntries, upsertLeaderboardEntry } = R;
 
 const DEFAULT_IP_RATE_MAX = 30;
 const DEFAULT_TAG_RATE_MAX = 5;
 const DEFAULT_RATE_WINDOW_MS = 60000;
-
-function isValidLeaderboardSlug(slug) {
-  if (typeof slug !== 'string') return false;
-  if (!/^[a-z][a-z0-9_-]{0,31}$/.test(slug)) return false;
-  if (slug === 'launcher' || slug === 'bootloader') return false;
-  return true;
-}
-
-function normalizePlayerTag(raw) {
-  if (typeof raw !== 'string') return null;
-  if (raw.length < MIN_TAG_LEN || raw.length > MAX_TAG_LEN) return null;
-  const up = raw.toUpperCase();
-  if (!/^[A-Z0-9_-]{3,8}$/.test(up)) return null;
-  return up;
-}
-
-function normalizeBoard(raw) {
-  if (raw === undefined || raw === null || raw === '') return 'main';
-  if (typeof raw !== 'string') return null;
-  if (raw.length < 1 || raw.length > MAX_BOARD_LEN) return null;
-  if (!/^[a-z0-9_-]{1,16}$/.test(raw)) return null;
-  return raw;
-}
-
-function validateScore(raw) {
-  if (typeof raw !== 'number' || !Number.isInteger(raw)) return null;
-  if (raw < MIN_SCORE || raw > MAX_SCORE) return null;
-  return raw;
-}
-
-// The highest score a board can give: the best possible run of the game, read from its own rules (a game's spec or test pins
-// each number, see console/tests/leaderboard_test.cjs and glasskey_hall_test.cjs). A score above it is refused. A board that is not
-// listed is limited by the range above only. The same table is in tools/market/leaderboards.cjs (parity is tested).
-const BOARD_MAX_SCORE = {
-  ember_pong: { main: 5045 },
-  glasskey_hall: { main: 13950, song2: 29900, song3: 36550, song4: 46900 },
-};
-function boardMaxScore(slug, board) {
-  const t = Object.prototype.hasOwnProperty.call(BOARD_MAX_SCORE, slug) ? BOARD_MAX_SCORE[slug] : null;
-  if (!t || !Object.prototype.hasOwnProperty.call(t, board)) return null;
-  return t[board];
-}
-
-function isValidSha256Hex(s) {
-  return typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
-}
-
-function clampLimit(raw) {
-  if (raw === undefined || raw === null || raw === '') return DEFAULT_LIMIT;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) return DEFAULT_LIMIT;
-  return Math.min(n, MAX_ENTRIES);
-}
-
-function sortAndRankEntries(list, higherIsBetter) {
-  const desc = higherIsBetter !== false;
-  const sorted = list.slice().sort((a, b) => {
-    if (a.score !== b.score) return desc ? (b.score - a.score) : (a.score - b.score);
-    if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? -1 : 1;
-    return a.tag < b.tag ? -1 : (a.tag > b.tag ? 1 : 0);
-  });
-  const capped = sorted.slice(0, MAX_ENTRIES);
-  return capped.map((e, i) => ({
-    rank: i + 1,
-    tag: e.tag,
-    score: e.score,
-    updated_at: e.updated_at,
-  }));
-}
-
-function upsertLeaderboardEntry(existingEntries, submission) {
-  const higherIsBetter = submission.higherIsBetter !== false;
-  const nowIso = submission.nowIso || new Date().toISOString();
-  const tag = submission.tag;
-  const score = submission.score;
-
-  const list = Array.isArray(existingEntries)
-    ? existingEntries.map((e) => ({
-        tag: e.tag,
-        score: e.score,
-        updated_at: e.updated_at || nowIso,
-      }))
-    : [];
-
-  const idx = list.findIndex((e) => e.tag === tag);
-  let improved = false;
-  let bestScore = score;
-
-  if (idx >= 0) {
-    const prev = list[idx].score;
-    const isBetter = higherIsBetter ? (score > prev) : (score < prev);
-    if (isBetter) {
-      list[idx] = { tag, score, updated_at: nowIso };
-      improved = true;
-      bestScore = score;
-    } else {
-      bestScore = prev;
-    }
-  } else {
-    list.push({ tag, score, updated_at: nowIso });
-    improved = true;
-    bestScore = score;
-  }
-
-  const ranked = sortAndRankEntries(list, higherIsBetter);
-  const found = ranked.find((e) => e.tag === tag);
-  return {
-    entries: ranked,
-    bestScore,
-    rank: found ? found.rank : 0,
-    improved,
-  };
-}
 
 function atomicWriteJson(destPath, obj) {
   const dir = path.dirname(destPath);
@@ -155,8 +36,7 @@ function createLeaderboardStore(opts) {
   const rateWindowMs = options.rateLimitWindowMs || DEFAULT_RATE_WINDOW_MS;
 
   const memBoards = new Map(); // key: slug + ':' + board -> { higher_is_better, entries }
-  const ipBuckets = new Map();
-  const tagBuckets = new Map();
+  const rates = new R.RateWindow();
 
   function boardFilePath(slug, board) {
     if (!dataDirCanon) return null;
@@ -207,39 +87,21 @@ function createLeaderboardStore(opts) {
     }
   }
 
-  function checkBucket(map, key, maxCount, now) {
-    if (maxCount <= 0) return true;
-    const recent = (map.get(key) || []).filter((t) => now - t < rateWindowMs);
-    if (recent.length >= maxCount) {
-      map.set(key, recent);
-      return false;
-    }
-    recent.push(now);
-    map.set(key, recent);
-    return true;
+  function checkSubmitRateLimit(ip, slug, tag) {
+    const sender = R.senderOf(ip);
+    if (ipRateMax > 0 && rates.count('ip:' + sender, rateWindowMs) >= ipRateMax) return { ok: false, error: 'rate limit exceeded (ip)' };
+    if (tagRateMax > 0 && !rates.take('tag:' + sender + '|' + slug + '|' + tag, tagRateMax, rateWindowMs)) return { ok: false, error: 'rate limit exceeded (player tag)' };
+    if (ipRateMax > 0) rates.take('ip:' + sender, ipRateMax, rateWindowMs);
+    return { ok: true };
   }
 
-  function checkSubmitRateLimit(ip, slug, tag) {
-    const now = Date.now();
-    // Check tag bucket first so an IP check does not consume a token on failure
-    if (ipRateMax > 0) {
-      const recentIp = (ipBuckets.get(ip) || []).filter((t) => now - t < rateWindowMs);
-      if (recentIp.length >= ipRateMax) {
-        ipBuckets.set(ip, recentIp);
-        return { ok: false, error: 'rate limit exceeded (ip)' };
-      }
-    }
-    const tagKey = ip + '|' + slug + '|' + tag;
-    if (tagRateMax > 0) {
-      const recentTag = (tagBuckets.get(tagKey) || []).filter((t) => now - t < rateWindowMs);
-      if (recentTag.length >= tagRateMax) {
-        tagBuckets.set(tagKey, recentTag);
-        return { ok: false, error: 'rate limit exceeded (player tag)' };
-      }
-    }
-    checkBucket(ipBuckets, ip, ipRateMax, now);
-    checkBucket(tagBuckets, tagKey, tagRateMax, now);
-    return { ok: true };
+  // A game of the site has the boards of the table; another cart those its text names, those it has, and a few whose names it makes while it runs.
+  function boardIsOpen(slug, board, rule, rec, cartText) {
+    if (rule) return true;
+    if (rec.created && !R.isShippedName(slug)) return true;
+    if (!cartText && R.isShippedName(slug)) return false;
+    const named = R.textNamesBoard(cartText, board);
+    return named === 'yes' || (named === 'maybe' && listBoards(slug).length < R.MAX_BOARDS_MADE);
   }
 
   function getEntries(slug, board, limit) {
@@ -249,38 +111,10 @@ function createLeaderboardStore(opts) {
     return ranked.slice(0, lim);
   }
 
-  function submitScore(ip, slug, payload) {
-    if (!payload || typeof payload !== 'object') {
-      return { ok: false, status: 400, error: 'invalid JSON body' };
-    }
-    const tag = normalizePlayerTag(payload.tag);
-    if (!tag) {
-      return { ok: false, status: 400, error: 'invalid player tag (must be 3..8 ASCII chars [A-Z0-9_-])' };
-    }
-    const board = normalizeBoard(payload.board);
-    if (!board) {
-      return { ok: false, status: 400, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' };
-    }
-    const score = validateScore(payload.score);
-    if (score === null) {
-      return { ok: false, status: 400, error: 'invalid score (must be integer in [-2000000000, 2000000000])' };
-    }
-    const cap = boardMaxScore(slug, board);
-    if (cap !== null && (score < 0 || score > cap)) {
-      return { ok: false, status: 400, error: 'score is not possible on this board (must be in [0, ' + cap + '])' };
-    }
-    if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') {
-      return { ok: false, status: 400, error: 'higher_is_better must be boolean' };
-    }
-    if (payload.cart_sha256 !== undefined && payload.cart_sha256 !== '' && !isValidSha256Hex(payload.cart_sha256)) {
-      return { ok: false, status: 400, error: 'invalid cart_sha256' };
-    }
-    if (payload.version_code !== undefined && payload.version_code !== 0) {
-      if (typeof payload.version_code !== 'number' || !Number.isInteger(payload.version_code) ||
-          payload.version_code < 0 || payload.version_code > 2147483647) {
-        return { ok: false, status: 400, error: 'invalid version_code' };
-      }
-    }
+  function submitScore(ip, slug, payload, cartText) {
+    const sub = R.checkSubmission(slug, payload);
+    if (!sub.ok) return sub;
+    const { tag, board, score, rule } = sub;
 
     const rl = checkSubmitRateLimit(ip, slug, tag);
     if (!rl.ok) {
@@ -288,10 +122,9 @@ function createLeaderboardStore(opts) {
     }
 
     const rec = loadBoard(slug, board);
-    // The direction of a board is fixed by the first score that creates it; later senders cannot turn it round.
-    const higherIsBetter = (!rec.created && payload.higher_is_better !== undefined)
-      ? payload.higher_is_better
-      : rec.higher_is_better;
+    if (!boardIsOpen(slug, board, rule, rec, cartText)) return { ok: false, status: 400, error: 'this game has no such board' };
+    // The table says which way round a board is; that of another cart is fixed by the first score that creates it.
+    const higherIsBetter = rule ? rule.best !== 'low' : ((!rec.created && sub.higher !== undefined) ? sub.higher : rec.higher_is_better);
     const up = upsertLeaderboardEntry(rec.entries, {
       tag,
       score,
@@ -347,6 +180,9 @@ function createLeaderboardStore(opts) {
     }
 
     if (req.method === 'POST') {
+      if (deps.originMayPost && !deps.originMayPost(req)) {
+        return sendJson(res, 403, { ok: false, error: 'scores are taken from the site itself only' });
+      }
       let bodyBuf;
       try {
         bodyBuf = await readBoundedBody(req, MAX_LB_BODY_BYTES);
@@ -360,7 +196,7 @@ function createLeaderboardStore(opts) {
         return sendJson(res, 400, { ok: false, error: 'invalid JSON body' });
       }
       const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
-      const result = submitScore(ip, slug, payload);
+      const result = submitScore(ip, slug, payload, deps.cartText ? deps.cartText(slug) : null);
       if (!result.ok) {
         return sendJson(res, result.status || 400, { ok: false, error: result.error });
       }
@@ -374,7 +210,7 @@ function createLeaderboardStore(opts) {
   function listBoards(slug) {
     const names = new Set();
     for (const key of memBoards.keys()) {
-      if (key.startsWith(slug + ':')) names.add(key.slice(slug.length + 1));
+      if (key.startsWith(slug + ':') && memBoards.get(key).created) names.add(key.slice(slug.length + 1));
     }
     if (dataDirCanon && isValidLeaderboardSlug(slug)) {
       const slugDir = path.resolve(dataDirCanon, slug);
@@ -410,7 +246,6 @@ function createLeaderboardStore(opts) {
 
   return {
     getEntries,
-    removeEntry,
     submitScore,
     handleRequest,
     listBoards,
@@ -418,23 +253,4 @@ function createLeaderboardStore(opts) {
   };
 }
 
-module.exports = {
-  MIN_TAG_LEN,
-  MAX_TAG_LEN,
-  MAX_BOARD_LEN,
-  MAX_ENTRIES,
-  DEFAULT_LIMIT,
-  MIN_SCORE,
-  MAX_SCORE,
-  MAX_LB_BODY_BYTES,
-  isValidLeaderboardSlug,
-  normalizePlayerTag,
-  normalizeBoard,
-  validateScore,
-  BOARD_MAX_SCORE,
-  boardMaxScore,
-  clampLimit,
-  sortAndRankEntries,
-  upsertLeaderboardEntry,
-  createLeaderboardStore,
-};
+module.exports = Object.assign({ createLeaderboardStore }, R);

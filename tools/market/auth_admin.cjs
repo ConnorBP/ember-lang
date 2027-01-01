@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { originMayPost } = require('./rules.cjs');
 
 const SESSION_TTL_SEC = 7 * 24 * 3600; // 7 days
 const OAUTH_STATE_TTL_SEC = 600;       // 10 minutes
@@ -881,8 +882,14 @@ function createAuthAdmin(opts) {
     return null;
   }
 
+  // may a page of this origin send scores here? (rules.cjs; a program sends no Origin)
+  function mayPostFrom(req) {
+    return originMayPost(req && req.headers && req.headers.origin, requestOrigin(req, originOpts), allowedOrigins);
+  }
+
   return {
     state,
+    mayPostFrom,
     getConfiguredProviders,
     authenticateRequest,
     verifyCsrf,
