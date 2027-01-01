@@ -171,6 +171,168 @@ group('limits', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+group('decisions', async (code, say) => {
+  const S = site(code);
+  const boss = await S.login('boss');
+  const A = (m, p, body) => S.call(m, p, { as: boss, body });
+  const user = (h) => '/api/v1/admin/users/' + encodeURIComponent('github:' + person(h).sub);
+  const warm = async (h) => { await S.login(h, 'nyc'); await S.login(h, 'fra'); settle(); await S.login(h, 'nyc'); };   // nyc has a copy of the account
+  const roleOf = async (as, place) => { const r = await S.call('GET', '/api/v1/auth/me', { as, place }); return r.json.authenticated ? r.json.user.role : 'nobody'; };
+
+  // a ban, then a sign-in in a place that still has the copy of before
+  await warm('mallory');
+  say((await A('PATCH', user('mallory'), { banned: true })).status === 200, 'an administrator bans an account');
+  pass(3000);
+  await S.login('mallory', 'nyc');
+  settle();
+  for (const place of ['fra', 'nyc']) {
+    const again = await S.login('mallory', place);
+    say(again.status === 403, place + ': the ban holds after a sign-in that met the older copy (' + again.status + ')');
+  }
+  const listed = (await A('GET', '/api/v1/admin/users')).json.users.find((u) => u.handle === 'mallory');
+  say(listed && listed.banned === true, 'and the list of accounts shows it');
+  say((await A('PATCH', user('mallory'), { banned: false })).status === 200, 'the administrator lifts it');
+  settle();
+  const back = await S.login('mallory', 'nyc');
+  say(back.status === 302 && (await roleOf(back, 'nyc')) === 'author', 'and the person can sign in again');
+
+  // a right that was taken
+  for (const right of ['admin', 'trusted']) {
+    const h = 'helper' + right;
+    await S.login(h);
+    await A('PATCH', user(h), { role: right });
+    settle();
+    await S.login(h, 'nyc');
+    settle();
+    const s0 = await S.login(h, 'nyc');
+    say((await roleOf(s0, 'nyc')) === right, '(setup) ' + h + ' has the right');
+    await A('PATCH', user(h), { role: 'author' });
+    pass(3000);
+    await S.login(h, 'nyc');
+    settle();
+    const s1 = await S.login(h, 'nyc');
+    say((await roleOf(s1, 'nyc')) === 'author' && (await roleOf(s1, 'fra')) === 'author', 'the right of a ' + right + ' stays taken after a sign-in that met the older copy');
+  }
+
+  // a cart that was held back, then a new version from a place with the copy of before
+  const anna = await S.login('anna', 'nyc');
+  settle();
+  let n = 0;
+  for (const status of ['delisted', 'rejected', 'pending']) {
+    const slug = 'held_' + status;
+    await S.publish(anna, slug, 100, {}, { place: 'nyc' });
+    settle();
+    await S.slugs({ place: 'nyc' });
+    await S.call('GET', '/api/v1/carts/' + slug + '/cart.ember', { place: 'nyc' });
+    say((await A('PATCH', '/api/v1/admin/carts/' + slug, { status })).status === 200, 'an administrator sets a cart to ' + status);
+    pass(3000);
+    const r = await S.publish(anna, slug, 101, {}, { place: 'nyc' });
+    settle();
+    const shown = (await S.slugs({ place: 'fra' })).includes(slug) || (await S.slugs({ place: 'nyc' })).includes(slug);
+    const dl = await S.call('GET', '/api/v1/carts/' + slug + '/cart.ember');
+    const adm = (await A('GET', '/api/v1/admin/carts')).json.carts.find((c) => c.slug === slug);
+    say(!shown && dl.status === 404 && adm.status === status, 'a new version (' + r.status + ') of the minute after leaves it ' + status + ' (' + (adm && adm.status) + ', ' + dl.status + ')');
+    say((await S.call('POST', '/api/v1/leaderboards/' + slug, { body: { tag: 'ANNA', score: 5 } })).status === 404, 'and its scoreboard is closed');
+    if (status !== 'delisted') continue;
+    // the author takes it off himself and brings it back
+    await S.call('DELETE', '/api/v1/my-carts/' + slug, { as: anna });
+    settle();
+    const again = await S.publish(anna, slug, 102);
+    settle();
+    say(again.status === 201 && !(await S.slugs()).includes(slug), 'taken off and brought back by its author it is ' + status + ' still');
+    say((await A('PATCH', '/api/v1/admin/carts/' + slug, { status: 'active' })).status === 200 && (await S.slugs()).includes(slug), 'the administrator lists it again');
+    settle();
+    await S.publish(anna, slug, 103);
+    settle();
+    say((await S.list()).find((c) => c.slug === slug).version_code === 103, 'and after that its author\'s versions are public');
+    n++;
+  }
+  say(n === 1, '(setup) one cart was brought back');
+}, [
+  ['a ban that is only in the account', [[KVS, '  if (ban) {\n    p.banned', '  if (false) {\n    p.banned']]],
+  ['a right that is only in the account', [[KVS, '  else if (role) p.role = role.role;', '']]],
+  ['a decision about a cart that is only in its state', [[KVS, '  if (!held) return st;', '  return st;']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('old decisions', async (code, say) => {
+  // What earlier versions decided is in user:<account> and status:<slug>: it counts as it stands.
+  const S = site(code);
+  const u = (h, extra) => S.W.seed('user:github:x' + h, Object.assign({ id: 'github:x' + h, provider: 'github', sub: 'x' + h, handle: h, display_name: h, email: '', email_verified: false, boot_admin: false, avatar: '', role: 'author', banned: false, created_at: '2026-12-01T00:00:00.000Z', last_login_at: '2026-12-01T00:00:00.000Z' }, extra));
+  u('bad', { banned: true, sessions_revoked_at: 1 });
+  u('good', { role: 'trusted' });
+  u('chief', { role: 'admin' });
+  u('formerly', { role: 'admin', boot_admin: true });
+  S.W.seed('users:ids', ['github:xbad', 'github:xgood', 'github:xchief', 'github:xformerly']);
+  const meta = (slug) => ({ kind: 'game', slug, title: slug, author: 'good', tag: 'GAME', summary: '', changelog: '', version: '1.0.0', version_code: 100, min_runtime_version: 10000, shell: 'pocket', size_bytes: 9, sha256: 'a'.repeat(64), official: false, pubkey: '', signature: '' });
+  for (const [slug, st] of [['was_off', { status: 'delisted', decided_by: 'admin' }], ['was_on', { status: 'active', featured: true }]]) {
+    S.W.seed('meta:' + slug, meta(slug));
+    S.W.seed('cart:' + slug, SRC);
+    S.W.seed('auth:' + slug, { owner_id: 'github:xgood', owner_handle: 'good' });
+    S.W.seed('status:' + slug, Object.assign({ owner_id: 'github:xgood', owner_handle: 'good', updated_at: '2026-12-02T00:00:00.000Z' }, st));
+  }
+  S.W.seed('index:slugs', ['was_off', 'was_on']);
+  const two = await Promise.all([S.login('bad'), S.login('bad', 'nyc')]);
+  say(two.every((r) => r.status === 403), 'who was banned is banned, in two places at once');
+  settle();
+  say((await S.login('bad')).status === 403, 'and stays it');
+  const good = await S.login('good');
+  const chief = await S.login('chief');
+  const formerly = await S.login('formerly');
+  const role = async (as) => (await S.call('GET', '/api/v1/auth/me', { as })).json.user.role;
+  say((await role(good)) === 'trusted' && (await role(chief)) === 'admin' && (await role(formerly)) === 'author', 'rights that were given are there; one that came from the settings ends with them');
+  const list = await S.list();
+  say(list.length === 1 && list[0].slug === 'was_on' && list[0].featured === true, 'the carts are as they were');
+  await S.publish(good, 'was_off', 101);
+  settle();
+  say((await S.slugs()).join() === 'was_on', 'a new version of a cart that was held back leaves it so');
+  const users = (await S.call('GET', '/api/v1/admin/users', { as: chief })).json.users;
+  say(users.length === 4 && users.find((x) => x.handle === 'bad').banned === true && users.find((x) => x.handle === 'good').role === 'trusted' && users.every((x) => x.created_at === '2026-12-01T00:00:00.000Z'), 'the list of accounts has them all');
+  await S.call('PATCH', '/api/v1/admin/users/github%3Axbad', { as: chief, body: { banned: false } });
+  await S.call('PATCH', '/api/v1/admin/carts/was_off', { as: chief, body: { status: 'active' } });
+  settle();
+  say((await S.login('bad')).status === 302 && (await S.slugs()).sort().join() === 'was_off,was_on', 'an administrator can change both');
+  await S.call('PATCH', '/api/v1/admin/carts/was_off', { as: chief, body: { featured: true } });
+  settle();
+  const f = (await S.list()).find((c) => c.slug === 'was_off');
+  say(f && f.featured === true, 'a featured mark alone changes nothing else');
+}, [
+  ['the old ban forgotten', [[ROUTE, '    banned: person ? !!person.banned : false,', '    banned: false,']]],
+  ['the old state forgotten', [[KVS, '  if (dynamic && own) return own;', '']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('waiting carts', async (code, say) => {
+  // With the approval queue on: an approval is about the version the administrator saw.
+  const S = site(code, { env: { EMBER_APPROVAL_QUEUE: '1' } });
+  const boss = await S.login('boss');
+  const anna = await S.login('anna');
+  const approve = (q) => S.call('POST', '/api/v1/admin/carts/waits/review', Object.assign({ as: boss, body: { action: 'approve' } }, q || {}));
+  await S.publish(anna, 'waits', 100);
+  say(!(await S.slugs()).includes('waits'), 'a new cart waits');
+  await S.call('GET', '/api/v1/admin/review-queue', { as: boss, place: 'nyc' });
+  settle();
+  await S.call('GET', '/api/v1/admin/review-queue', { as: boss, place: 'nyc' });      // the administrator looks at version 100 in another place
+  await S.publish(anna, 'waits', 101, { source: SRC + '// not seen by anybody\n' });
+  pass(2000);
+  say((await approve({ place: 'nyc' })).status === 200, 'the administrator approves what he saw');
+  settle();
+  const text = (await S.call('GET', '/api/v1/carts/waits/cart.ember')).text;
+  say(!(await S.slugs()).includes('waits') && !/not seen/.test(text), 'the version that came meanwhile goes on waiting');
+  say((await approve()).status === 200 && (await S.slugs()).includes('waits'), 'until it is approved too');
+  settle();
+  await S.slugs({ place: 'nyc' });
+  await S.publish(anna, 'waits', 102, { source: SRC + '// third\n' });
+  // a place that hears of the new cart before it hears of its state
+  S.W.kept.get('nyc').delete('meta:waits');
+  S.W.kept.get('nyc').delete('cart:waits');
+  say(!(await S.slugs({ place: 'nyc' })).includes('waits'), 'a place that knows the new version but not its state yet does not show it');
+}, [
+  ['an approval for every version', [[KVS, "(held.status === 'active' && !(versionCode > held.version_code))", "held.status === 'active'"]]],
+  ['a state of any age', [[KVS, "  if (queueOn && st.status === 'active'", "  if (false && st.status === 'active'"]]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);

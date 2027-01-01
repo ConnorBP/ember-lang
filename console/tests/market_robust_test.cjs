@@ -99,6 +99,7 @@ class KV {
   constructor() { this.m = new Map(); this.gets = 0; this.puts = 0; this.hold = null; }
   async get(k, t) {
     this.gets++;
+    if (Array.isArray(k)) return new Map(k.map((x) => [x, this.m.has(x) ? JSON.parse(this.m.get(x)) : null]));   // up to 100 keys are one call, as in the real store
     if (this.hold) await this.hold(k);
     if (!this.m.has(k)) return null;
     const v = this.m.get(k);
@@ -553,6 +554,12 @@ async function scModeration(S) {
   tick();
   vc++;
   check((await publish(S, alice, 'held', vc)).status === 200 && (await publicSlugs(S)).includes('held'), t + 'after the admin approves, publishing again is public');
+  // what an admin holds back stays so when its author takes it off and brings it back
+  check((await A('PATCH', '/api/v1/admin/carts/held', { status: 'delisted' })).status === 200, t + 'the admin delists it again');
+  check((await S.call('DELETE', '/api/v1/my-carts/held', { cookie: alice.cookie, csrf: alice.csrf })).status === 200, t + 'alice removes the delisted cart');
+  tick();
+  check((await publish(S, alice, 'held', ++vc)).status === 201 && !(await publicSlugs(S)).includes('held') && (await adminCart(S, adm, 'held')).status === 'delisted', t + 'and publishes it again: it is still delisted');
+  check((await A('PATCH', '/api/v1/admin/carts/held', { status: 'active' })).status === 200 && (await publicSlugs(S)).includes('held'), t + 'until the admin lists it');
   // names
   check((await S.call('DELETE', '/api/v1/my-carts/held', { cookie: alice.cookie, csrf: alice.csrf })).status === 200, t + 'alice removes her cart');
   tick();

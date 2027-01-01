@@ -13,6 +13,7 @@ const M = require('./crypto.cjs');
 const { loadCatalogFromDir, buildEnvelope, resolveCartShell } = require('./build_index.cjs');
 const { createAuthAdmin } = require('./auth_admin.cjs');
 const { createLeaderboardStore } = require('./leaderboards.cjs');
+const R = require('./rules.cjs');
 const aiReviewer = require('./ai_reviewer.cjs');
 
 const DEFAULT_MAX_BODY_BYTES = 1572864; // 1.5 MiB
@@ -568,13 +569,14 @@ function createMarketServer(opts) {
 
     // The state is written before the cart is: a request that stops half way leaves the cart hidden, not public.
     const startIso = new Date().toISOString();
+    const was = aa.getTombstone(entry.slug);
     aa.unmarkCartDeleted(entry.slug);
+    if (was && was.held) aa.setCartOverride(entry.slug, was.held);   // its author took it off and brings it back: held back then, held back now
     const prevOvr = aa.getCartOverride(entry.slug);
     const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
       (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
     // What a moderator decided stays: rejected and delisted carts, and a cart an admin put on hold, are changed by an admin only.
-    const heldByModerator = prevOvr.status === 'rejected' || prevOvr.status === 'delisted' ||
-      (prevOvr.status === 'pending' && prevOvr.decided_by === 'admin');
+    const heldByModerator = R.isHeld(prevOvr);
     const reviewing = approvalQueueEnabled && !bypassQueue && !heldByModerator;
     const ownerIdNow = existingAuth.owner_id || (auth.authenticated ? auth.user.id : '') || prevOvr.owner_id || '';
     const ownerHandleNow = existingAuth.owner_handle || (auth.authenticated ? auth.user.handle : '') || prevOvr.owner_handle || '';
@@ -927,6 +929,9 @@ function createMarketServer(opts) {
         if (target.id === auth.user.id && body.role !== 'admin') {
           return sendJson(req, res, 400, { ok: false, error: 'cannot demote yourself' });
         }
+        if (body.role !== 'admin' && aa.isListedAdmin(target)) {
+          return sendJson(req, res, 400, { ok: false, error: 'the settings of the site name this account as an administrator; it is changed there' });
+        }
         target.role = body.role;
         target.boot_admin = false;   // an admin's own decision now, not the list's
         changes.push('role=' + body.role);
@@ -1110,7 +1115,9 @@ function createMarketServer(opts) {
       if (slugDir && fs.existsSync(slugDir)) {
         fs.rmSync(slugDir, { recursive: true, force: true });
       }
-      aa.markCartDeleted(slug, { by_admin: hit.entry.owner_id !== auth.user.id, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0 });
+      const e = hit.entry;
+      const held = e.owner_id === auth.user.id && R.isHeld(e) ? { status: e.status, review_status: e.review_status, review_note: e.review_note, decided_by: 'admin' } : undefined;
+      aa.markCartDeleted(slug, { by_admin: e.owner_id !== auth.user.id, owner_id: e.owner_id || '', version_code: e.version_code || 0, held });
       aa.appendAudit(auth.user, 'author.cart.delete', slug, 'removed by owner');
       return sendJson(req, res, 200, { ok: true, deleted: slug });
     }

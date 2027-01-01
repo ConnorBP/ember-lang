@@ -125,6 +125,12 @@ function upsertLeaderboardEntry(existingEntries, submission) {
   return { entries, bestScore: improved ? submission.score : prev.score, rank: found ? found.rank : 0, improved };
 }
 
+// ---- Moderation ----
+// Does an administrator hold this cart back? (A cart that waits for its review is pending too, but nobody decided that.)
+function isHeld(state) {
+  return !!state && (state.status === 'rejected' || state.status === 'delisted' || (state.status === 'pending' && state.decided_by === 'admin'));
+}
+
 // ---- Limits ----
 // Counts of the last minutes in memory. take() has no wait in it, so requests that come at the same moment are counted one after the other.
 class RateWindow {
@@ -177,5 +183,5 @@ module.exports = {
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
   BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
-  RateWindow, senderOf, isLoopbackHost, originMayPost,
+  isHeld, RateWindow, senderOf, isLoopbackHost, originMayPost,
 };

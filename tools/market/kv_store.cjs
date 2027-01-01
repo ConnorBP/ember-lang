@@ -132,6 +132,99 @@ async function listKeys(kv, prefix, maxKeys) {
   return out;
 }
 
+// ---- Many keys at once ----
+// Up to 100 keys are one call for the store (a request may make 1,000). Map key -> value or null.
+async function getMany(kv, keys) {
+  const out = new Map();
+  const parts = [];
+  for (let i = 0; i < keys.length; i += 100) parts.push(keys.slice(i, i + 100));
+  await Promise.all(parts.map(async (part) => {
+    let got = null;
+    if (part.length > 1) { try { got = await kv.get(part, 'json'); } catch (e) { got = null; } }
+    if (got && typeof got.get === 'function') for (const k of part) out.set(k, got.get(k) || null);
+    else await Promise.all(part.map(async (k) => { out.set(k, (await kv.get(k, 'json')) || null); }));
+  }));
+  return out;
+}
+
+// ---- What administrators decide ----
+// Each decision has a key that only administrators write. Signing in and publishing read it and never write it, so what they write, perhaps from
+// a copy a minute old, leaves the decision as it is.
+//   ban:<account>    { banned, at, revoked_at }   sessions from before revoked_at are over
+//   role:<account>   { role, at }
+//   held:<slug>      { status, review_status, review_note, featured, version_code, updated_at }   the state of a community cart
+// The same is noted in user:<account> and status:<slug> as well, where earlier versions kept it: it counts there while the key does not exist.
+
+// The account with what was decided about it. `listed`: the settings of the site name it as an administrator.
+function personOf(user, ban, role, listed) {
+  if (!user) return null;
+  const p = Object.assign({}, user);
+  if (ban) {
+    p.banned = ban.banned === true;
+    p.sessions_revoked_at = Math.max(user.sessions_revoked_at || 0, ban.revoked_at || 0);
+  }
+  if (listed) p.role = 'admin';
+  else if (role) p.role = role.role;
+  else if (user.boot_admin && user.role === 'admin') p.role = 'author';   // the right came from the settings and ends with them
+  return p;
+}
+async function readPerson(kv, id, isListed) {
+  const [user, ban, role] = await Promise.all([getJson(kv, 'user:' + id), getJson(kv, 'ban:' + id), getJson(kv, 'role:' + id)]);
+  return { user, ban, role, person: personOf(user, ban, role, !!user && !!isListed && isListed(user)) };
+}
+
+function isHidden(status) { return status === 'delisted' || status === 'rejected' || status === 'pending'; }
+
+// The state of a community cart: what publishing and the review wrote (`own`) under what an administrator decided (`held`).
+// An approval is about the version it was given for; a later one has the state its own publishing gave it. A state that is older than the
+// cart (another place may see the new cart before its state) is not taken for an approval when carts wait for one (`queueOn`).
+function cartState(own, held, versionCode, queueOn) {
+  if (!own && !held) return null;
+  const st = Object.assign({}, own || {});
+  if (queueOn && st.status === 'active' && Number.isInteger(st.version_code) && st.version_code < versionCode) Object.assign(st, { status: 'pending', review_status: 'in_review' });
+  if (!held) return st;
+  if (held.featured !== undefined) st.featured = !!held.featured;
+  const forThis = isHidden(held.status) || (held.status === 'active' && !(versionCode > held.version_code));
+  if (forThis) Object.assign(st, { status: held.status, review_status: held.review_status || (held.status === 'active' ? 'approved' : held.status), review_note: held.review_note || '', decided_by: 'admin' });
+  if (!st.updated_at || String(held.updated_at || '') > st.updated_at) st.updated_at = held.updated_at || '';
+  return st;
+}
+function modOf(raw) {
+  return {
+    overrides: (raw && raw.overrides && typeof raw.overrides === 'object') ? raw.overrides : {},
+    deleted: (raw && raw.deleted && typeof raw.deleted === 'object') ? raw.deleted : {},
+  };
+}
+// The state record of a cart: status:<slug> (`own`) of a community cart, mod:static of one that ships with the site, or what an earlier version
+// of the program kept in stats:v1.
+function ownState(own, stats, mod, slug, dynamic) {
+  if (dynamic && own) return own;
+  if (!dynamic && mod.overrides[slug]) return mod.overrides[slug];
+  const legacy = stats && stats.cart_overrides && stats.cart_overrides[slug];
+  return legacy && typeof legacy === 'object' ? legacy : null;
+}
+// One cart by its name: { meta: the store's record of it or null, open: may players have it? }.
+async function lookUp(kv, env, slug) {
+  const got = await getMany(kv, ['meta:' + slug, 'status:' + slug, 'held:' + slug, 'mod:static', 'stats:v1']);
+  const meta = got.get('meta:' + slug);
+  const own = got.get('status:' + slug);
+  const held = got.get('held:' + slug);
+  const mod = modOf(got.get('mod:static'));
+  const stats = got.get('stats:v1') || {};
+  let st;
+  if (own || held) {
+    st = cartState(ownState(own, stats, mod, slug, true), held, meta ? meta.version_code : 0, approvalQueueOn(env));
+  } else {
+    st = ownState(null, stats, mod, slug, false);
+    if (mod.deleted[slug] || (Array.isArray(stats.deleted_slugs) && stats.deleted_slugs.includes(slug) && !(st && st.status))) return { meta, open: false };
+  }
+  return { meta, open: !(st && st.status && st.status !== 'active') };
+}
+function approvalQueueOn(env) {
+  if (env && env.EMBER_APPROVAL_QUEUE !== undefined) return String(env.EMBER_APPROVAL_QUEUE) === '1';
+  return !!(env && typeof env.EMBER_OPENAI_API_KEY === 'string' && env.EMBER_OPENAI_API_KEY.trim());
+}
+
 // ---- Scoreboards ----
 //   lbe:<slug>:<board>:<h|l><ten digits>:<NAME>:<time>   one score of one player; the whole entry is the key, the value is nothing. Written once,
 //       never changed: two players cannot overwrite each other, and a lower score cannot overwrite a higher one. The digits are made so
@@ -322,6 +415,7 @@ async function removePlayer(kv, slug, board, tagUp, ownKeys) {
 }
 
 module.exports = {
+  getMany, personOf, readPerson, isHidden, isHeld: R.isHeld, cartState, approvalQueueOn, modOf, ownState, lookUp,
   memoryOf, getJson, kvDelete, envNumber, csvSet, mayWrite, tellDay, mayCount, mayList, listKeys,
   entryKey, readEntryKey, readBoard, submitScore, removePlayer, KEEP_NAMES, SETTLE_MS, RECHECK_MS, ANON_WRITES_PER_DAY,
 };

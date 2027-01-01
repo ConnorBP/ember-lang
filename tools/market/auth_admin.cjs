@@ -890,6 +890,7 @@ function createAuthAdmin(opts) {
   return {
     state,
     mayPostFrom,
+    isListedAdmin: (u) => isAdminIdentity(u.provider, u.sub, u.email, u.email_verified),
     getConfiguredProviders,
     authenticateRequest,
     verifyCsrf,

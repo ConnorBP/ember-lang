@@ -107,9 +107,7 @@ function getReviewPolicy(env) {
     ? env.EMBER_OPENAI_MODEL.trim() : AI_DEFAULT_MODEL;
   const baseUrl = (env && typeof env.EMBER_OPENAI_BASE_URL === 'string' && env.EMBER_OPENAI_BASE_URL.trim())
     ? env.EMBER_OPENAI_BASE_URL.trim().replace(/\/+$/, '') : AI_DEFAULT_BASE_URL;
-  const approvalQueue = (env && env.EMBER_APPROVAL_QUEUE !== undefined)
-    ? String(env.EMBER_APPROVAL_QUEUE) === '1'
-    : !!key;
+  const approvalQueue = S.approvalQueueOn(env);
   const useModeration = (env && env.EMBER_OPENAI_USE_MODERATION !== undefined)
     ? String(env.EMBER_OPENAI_USE_MODERATION) === '1'
     : baseUrl.startsWith('https://api.openai.com');
@@ -1070,8 +1068,10 @@ async function verifyToken(env, prefix, token) {
 
 // Where the Market keeps its state (every key has one writer kind, so a slow request cannot write an old state back):
 //   stats:v1      counters only (installs, publishes, runtime versions, star counts); written by many requests
-//   status:<slug> the moderation state of one community cart (status, featured, owner, review); written by publish and by admins
+//   status:<slug> the state of one community cart as publishing and its review left it (status, owner, review, the version it is about)
+//   held:<slug>   what an administrator decided about it; written by admins only and read over status:<slug> (kv_store.cjs)
 //   mod:static    the same for the carts that ship with the site (no per-cart key); written by admins only
+//   ban:<account>, role:<account>   what an administrator decided about a person; written by admins only
 //   deleted:<slug> a removed community cart: who held the name and the highest version it reached
 //   audit:v1      the audit log
 // Records written by earlier versions kept cart_overrides, deleted_slugs and audit_log inside stats:v1. They are only READ
@@ -1107,28 +1107,24 @@ async function saveStats(kv, stats) {
 }
 
 async function loadModStatic(kv) {
-  const raw = (kv && typeof kv.get === 'function') ? await kv.get('mod:static', 'json') : null;
-  return {
-    overrides: (raw && raw.overrides && typeof raw.overrides === 'object') ? raw.overrides : {},
-    deleted: (raw && raw.deleted && typeof raw.deleted === 'object') ? raw.deleted : {},
-  };
+  return S.modOf((kv && typeof kv.get === 'function') ? await kv.get('mod:static', 'json') : null);
 }
 
-// The state of one cart: its own key for a community cart, mod:static for a shipped one; a record of an earlier version otherwise.
-async function readCartState(kv, stats, mod, slug, dynamic) {
-  if (dynamic) {
-    const r = await kv.get('status:' + slug, 'json');
-    if (r && typeof r === 'object') return r;
-  } else if (mod.overrides[slug]) {
-    return mod.overrides[slug];
-  }
-  const legacy = stats.cart_overrides && stats.cart_overrides[slug];
-  return (legacy && typeof legacy === 'object') ? legacy : null;
+// The state of one cart: its own keys for a community cart, mod:static for a shipped one; a record of an earlier version otherwise.
+async function readCartState(kv, env, stats, mod, slug, dynamic, versionCode) {
+  if (!dynamic) return S.ownState(null, stats, mod, slug, false);
+  const [own, held] = await Promise.all([S.getJson(kv, 'status:' + slug), S.getJson(kv, 'held:' + slug)]);
+  return S.cartState(S.ownState(own, stats, mod, slug, true), held, versionCode, S.approvalQueueOn(env));
 }
 
-async function writeCartState(kv, slug, rec, dynamic) {
+// An administrator's decision (`what`: 'status', 'featured', or 'review' when the reviewer is asked again and its answer is to count).
+// `rec` is the whole state as it is to be. The state record gets it too, where an earlier version of the program would look.
+async function writeCartState(kv, slug, rec, dynamic, hit, what) {
   if (dynamic) {
-    await kv.put('status:' + slug, JSON.stringify(rec));
+    const held = what === 'featured' ? ((await S.getJson(kv, 'held:' + slug)) || {}) : { version_code: hit.version_code };
+    if (what === 'status') Object.assign(held, { status: rec.status, review_status: rec.review_status, review_note: rec.review_note });
+    await kv.put('held:' + slug, JSON.stringify(Object.assign(held, { featured: !!rec.featured, updated_at: rec.updated_at })));
+    await kv.put('status:' + slug, JSON.stringify(Object.assign({}, rec, { version_code: hit.version_code })));
     return;
   }
   const mod = await loadModStatic(kv);   // read again: the admin who writes this may have been slow
@@ -1165,8 +1161,8 @@ async function appendAuditKv(kv, stats, actor, action, target, detail) {
 }
 
 // ---- Limits that keep the public list inside what the store and the clients accept ----
-// A list answer costs two reads per community cart and about 1 KB each; the store allows 1000 operations per request and the
-// clients take 512 KiB, so 300 carts fit with room to spare. EMBER_MAX_COMMUNITY_CARTS lowers it (a plan with fewer operations).
+// A list answer is about 1 KB per community cart and the clients take 512 KiB, so 300 carts fit with room to spare.
+// EMBER_MAX_COMMUNITY_CARTS changes it.
 const MAX_COMMUNITY_CARTS_DEFAULT = 300;
 const MAX_CARTS_PER_AUTHOR = 20;
 function maxCommunityCarts(env) {
@@ -1200,9 +1196,10 @@ async function takeAiQuota(kv, env, who) {
   return true;
 }
 
-// Every record of a community cart (not its moderation tombstone, not its scoreboards).
-async function removeCartRecords(kv, slug) {
-  for (const k of ['cart:', 'icon:', 'meta:', 'auth:', 'status:']) await kvDelete(kv, k + slug);
+// Every record of a community cart (not its moderation tombstone, not its scoreboards, and not a decision that holds it back:
+// whoever publishes the name again finds it as it was).
+async function removeCartRecords(kv, slug, keepHeld) {
+  for (const k of ['cart:', 'icon:', 'meta:', 'auth:', 'status:'].concat(keepHeld ? [] : ['held:'])) await kvDelete(kv, k + slug);
   const slugs = (await kv.get('index:slugs', 'json')) || [];
   if (slugs.includes(slug)) await kv.put('index:slugs', JSON.stringify(slugs.filter((x) => x !== slug)));
 }
@@ -1226,8 +1223,13 @@ async function removeCart(kv, catalog, hit, byAdmin) {
   const stats = catalog._stats;
   const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0 };
   if (catalog._dyn.has(slug)) {
+    const held = !byAdmin && S.isHeld(hit);
+    if (held) {
+      const was = (await S.getJson(kv, 'held:' + slug)) || {};
+      if (!S.isHidden(was.status)) tomb.held = { status: hit.status, review_status: hit.review_status, review_note: hit.review_note };   // decided by an earlier version, which had no key for it
+    }
     await kv.put('deleted:' + slug, JSON.stringify(tomb));
-    await removeCartRecords(kv, slug);
+    await removeCartRecords(kv, slug, held);
     await purgeStars(kv, stats, slug);
     const fresh = await loadStats(kv);   // the star count is a counter: drop this cart's from the current record
     if (fresh.cart_stars[slug] !== undefined) await changeStats(kv, (st) => { delete st.cart_stars[slug]; });
@@ -1238,18 +1240,6 @@ async function removeCart(kv, catalog, hit, byAdmin) {
     delete mod.overrides[slug];
     await kv.put('mod:static', JSON.stringify(mod));
   }
-}
-
-// Is this cart's source and picture to be handed out? Not when it was removed, or a moderator or the review holds it back.
-async function cartIsServed(kv, stats, slug) {
-  const own = await kv.get('status:' + slug, 'json');
-  let st = own;
-  if (!own) {
-    const mod = await loadModStatic(kv);
-    st = mod.overrides[slug] || (stats.cart_overrides && stats.cart_overrides[slug]) || null;
-    if (mod.deleted[slug] || ((stats.deleted_slugs || []).includes(slug) && !(st && st.status))) return false;
-  }
-  return !(st && st.status && st.status !== 'active');
 }
 
 async function authenticateRequest(request, env) {
@@ -1267,7 +1257,7 @@ async function authenticateRequest(request, env) {
   if (!sess || !sess.exp || sess.exp <= nowSec) {
     return { hasCookie: true, authenticated: false, user: null, session: null, cookies, error: 'session revoked or expired' };
   }
-  const user = await kv.get('user:' + sess.user_id, 'json');
+  const { person: user } = await S.readPerson(kv, sess.user_id, (u) => isBootstrapAdmin(env, u.id, u.email, u.email_verified));
   if (!user) {
     return { hasCookie: true, authenticated: false, user: null, session: null, cookies, error: 'user not found' };
   }
@@ -1277,12 +1267,7 @@ async function authenticateRequest(request, env) {
       return { hasCookie: true, authenticated: false, user: null, session: null, cookies, error: 'session revoked or expired' };
     }
   }
-  // a right that came from the settings' list ends with the list, without waiting for the next sign-in
-  let effective = user;
-  if (user.boot_admin && user.role === 'admin' && !isBootstrapAdmin(env, user.id, user.email, user.email_verified)) {
-    effective = Object.assign({}, user, { role: 'author' });
-  }
-  return { hasCookie: true, authenticated: true, user: effective, session: sess, cookies };
+  return { hasCookie: true, authenticated: true, user, session: sess, cookies };
 }
 
 function verifyCsrf(request, auth) {
@@ -1348,7 +1333,7 @@ function publicCart(cart) {
 }
 
 // withOwners: also read the owner record of a cart whose state record has none (admin pages, the owner's own list). The public
-// list never needs it, which keeps it at two reads per community cart (meta and status).
+// list never needs it. The records are read a hundred at a time, each time one call for the store.
 async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners) {
   const staticIdx = await loadStaticIndex(env, requestUrl);
   const map = new Map();
@@ -1373,55 +1358,48 @@ async function loadMergedCatalog(env, requestUrl, includeAllStatuses, withOwners
   const legacyDeleted = new Set(stats.deleted_slugs || []);
   const dynSlugs = new Set();
 
+  const rec = new Map();   // what the store holds of the community carts
   if (kv && typeof kv.get === 'function') {
     const kvIdxRaw = await kv.get('index:slugs', 'json');
-    if (Array.isArray(kvIdxRaw)) {
-      for (const slug of kvIdxRaw) {
-        if (!isValidSlug(slug)) continue;
-        const meta = await kv.get('meta:' + slug, 'json');
-        if (!meta) continue;
-        dynSlugs.add(slug);
-        const prev = map.get(slug);
-        if (!prev || meta.version_code >= prev.version_code) {
-          map.set(slug, meta);
-        }
+    const slugs = (Array.isArray(kvIdxRaw) ? kvIdxRaw : []).filter(isValidSlug);
+    const kinds = ['meta:', 'status:', 'held:'].concat(withOwners ? ['auth:'] : []);
+    for (const [k, v] of await S.getMany(kv, slugs.flatMap((slug) => kinds.map((kind) => kind + slug)))) rec.set(k, v);
+    for (const slug of slugs) {
+      const meta = rec.get('meta:' + slug);
+      if (!meta) continue;
+      dynSlugs.add(slug);
+      const prev = map.get(slug);
+      if (!prev || meta.version_code >= prev.version_code) {
+        map.set(slug, meta);
       }
     }
   }
 
+  const queueOn = S.approvalQueueOn(env);
   const list = [];
   for (const raw of map.values()) {
     const dynamic = dynSlugs.has(raw.slug);
-    const ovr = (kv && typeof kv.get === 'function' ? await readCartState(kv, stats, mod, raw.slug, dynamic) : null) || {};
+    const own = S.ownState(rec.get('status:' + raw.slug), stats, mod, raw.slug, dynamic);
+    const ovr = (dynamic ? S.cartState(own, rec.get('held:' + raw.slug), raw.version_code, queueOn) : own) || {};
     // a shipped cart that an admin removed (a record of an earlier version lists it in deleted_slugs until a newer state exists)
     if (!dynamic && (mod.deleted[raw.slug] || (legacyDeleted.has(raw.slug) && !ovr.status))) continue;
     const status = ovr.status || 'active';
     if (!includeAllStatuses && status !== 'active') continue;
-    let ownerId = ovr.owner_id || '';
-    let ownerHandle = ovr.owner_handle || '';
-    let updatedAt = ovr.updated_at || '';
-    if (withOwners && (!ownerId || !updatedAt) && kv && typeof kv.get === 'function') {
-      const aMeta = await kv.get('auth:' + raw.slug, 'json');
-      if (aMeta) {
-        if (!ownerId && aMeta.owner_id) ownerId = aMeta.owner_id;
-        if (!ownerHandle && aMeta.owner_handle) ownerHandle = aMeta.owner_handle;
-        if (!updatedAt && aMeta.updated_at) updatedAt = aMeta.updated_at;
-      }
-    }
+    const aMeta = rec.get('auth:' + raw.slug) || {};
     list.push(Object.assign({}, raw, {
       shell: raw.shell === 'plus' ? 'plus' : 'pocket',
       status,
       featured: !!ovr.featured,
       installs: (stats.cart_installs && stats.cart_installs[raw.slug]) || 0,
       star_count: (stats.cart_stars && stats.cart_stars[raw.slug]) || 0,
-      owner_id: ownerId,
-      owner_handle: ownerHandle,
+      owner_id: ovr.owner_id || aMeta.owner_id || '',
+      owner_handle: ovr.owner_handle || aMeta.owner_handle || '',
       signed: !!(raw.pubkey && raw.signature),
       review_status: ovr.review_status || (status === 'active' ? 'approved' : status),
       review_note: ovr.review_note || '',
       ai_review: ovr.ai_review || null,
       decided_by: ovr.decided_by || '',
-      updated_at: updatedAt,
+      updated_at: ovr.updated_at || aMeta.updated_at || '',
     }));
   }
 
@@ -1848,13 +1826,10 @@ async function handleAuthCallback(request, env, url) {
   const id = tx.provider + ':' + sub;
   const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase().slice(0, 120) : '';
   const emailVerified = profile.email_verified === true;
-  const existing = await kv.get('user:' + id, 'json');
+  // What an administrator decided about the person is read here and not written: it has keys of its own (kv_store.cjs).
   const isBootAdmin = isBootstrapAdmin(env, id, email, emailVerified);
-
-  let role = existing ? existing.role : 'author';
-  // the right the list gave ends when the list no longer names the person
-  if (existing && existing.boot_admin && !isBootAdmin && role === 'admin') role = 'author';
-  if (isBootAdmin) role = 'admin';
+  const { user: existing, person } = await S.readPerson(kv, id, () => isBootAdmin);
+  let role = person ? person.role : (isBootAdmin ? 'admin' : 'author');
   if (!existing && tx.provider === 'dev' && String(env.EMBER_ALLOW_DEV_AUTH || '') === '1' && isLoopbackHostname(url.hostname) && profile.role === 'admin') {
     role = 'admin';
   }
@@ -1868,10 +1843,10 @@ async function handleAuthCallback(request, env, url) {
     display_name: sanitizeDisplayName(profile.name || profile.handle || '', 'Author'),
     email,
     email_verified: emailVerified,
-    boot_admin: isBootAdmin || !!(existing && existing.boot_admin && role === 'admin'),
+    boot_admin: isBootAdmin,
     avatar: (typeof profile.avatar === 'string' && /^https?:\/\//i.test(profile.avatar)) ? profile.avatar.slice(0, 256) : '',
     role,
-    banned: existing ? !!existing.banned : false,
+    banned: person ? !!person.banned : false,
     created_at: existing ? existing.created_at : nowIso,
     last_login_at: nowIso,
   };
@@ -2129,14 +2104,19 @@ async function handlePostCart(request, env) {
   const bypassQueue = !!entry.official || entry.kind === 'bootloader' ||
     (auth.authenticated && (auth.user.role === 'admin' || auth.user.role === 'trusted'));
   const wasDynamic = catalog._dyn.has(slug);
-  const prevState = (await readCartState(kv, catalog._stats, catalog._mod, slug, wasDynamic)) || {};
-  // What a moderator decided stays: rejected and delisted carts, and a cart an admin put on hold, are changed by an admin only.
-  const heldByModerator = prevState.status === 'rejected' || prevState.status === 'delisted' ||
-    (prevState.status === 'pending' && prevState.decided_by === 'admin');
+  const held = await S.getJson(kv, 'held:' + slug);
+  let prevState = (await readCartState(kv, env, catalog._stats, catalog._mod, slug, wasDynamic, existing ? existing.version_code : 0)) || {};
+  if (!existing && !S.isHidden(prevState.status)) {   // the name comes back after its author took it off: held back then, held back now
+    const tomb = await readTombstone(kv, slug);
+    prevState = S.cartState((tomb && tomb.held && Object.assign({ decided_by: 'admin' }, tomb.held)) || null, held, 0, false) || {};
+  }
+  // What a moderator decided stays: rejected and delisted carts, and a cart an admin put on hold, are changed by an admin only. The decision has a
+  // key of its own (held:<slug>) that is not written here; this state goes along with it.
+  const heldByModerator = S.isHeld(prevState);
   const reviewing = policy.approval_queue && !bypassQueue && !heldByModerator;
   const ownerId = existingAuth.owner_id || (auth.authenticated ? auth.user.id : '') || prevState.owner_id || '';
   const ownerHandle = existingAuth.owner_handle || (auth.authenticated ? auth.user.handle : '') || prevState.owner_handle || '';
-  const stateBase = { featured: !!prevState.featured, owner_id: ownerId, owner_handle: ownerHandle, updated_at: nowIso };
+  const stateBase = { featured: !!prevState.featured, owner_id: ownerId, owner_handle: ownerHandle, updated_at: nowIso, version_code: entry.version_code };
 
   // The state is written before the cart is: a request that stops half way leaves the cart hidden, not public.
   let state;
@@ -2198,17 +2178,14 @@ async function handlePostCart(request, env) {
     if (stored && (stored.version_code !== entry.version_code || stored.sha256 !== entry.sha256)) {
       return jsonResp(409, { ok: false, error: 'a newer version of this cart was published while this one was being reviewed' }, request, env);
     }
-    // an admin may have decided while the review ran: the moderator's word stands
-    const now = await kv.get('status:' + slug, 'json');
-    if (now && now.decided_by === 'admin' && String(now.updated_at || '') > nowIso) {
-      state = now;
-    } else if (await readTombstone(kv, slug)) {
+    if (await readTombstone(kv, slug)) {
       await removeCartRecords(kv, slug);   // removed while the review ran
       return jsonResp(409, { ok: false, error: 'the cart was removed while it was being reviewed' }, request, env);
-    } else {
-      await kv.put('status:' + slug, JSON.stringify(state));
     }
+    await kv.put('status:' + slug, JSON.stringify(state));
   }
+  // an admin may have decided while this ran: the moderator's word stands over the state that was written here
+  state = S.cartState(state, await S.getJson(kv, 'held:' + slug), entry.version_code, policy.approval_queue);
 
   const fresh = await changeStats(kv, (st) => { st.total_publishes = (st.total_publishes || 0) + 1; });
   await appendAuditKv(kv, fresh, auth.authenticated ? auth.user : null,
@@ -2232,6 +2209,14 @@ async function handlePostCart(request, env) {
 }
 
 const LB_ADMIN_MAX_KEYS = 15;
+
+// Everybody who has an account, with what was decided about them.
+async function loadPeople(kv, env) {
+  const ids = ((await kv.get('users:ids', 'json')) || []).filter((x) => typeof x === 'string');
+  const rec = await S.getMany(kv, ids.flatMap((id) => ['user:' + id, 'ban:' + id, 'role:' + id]));
+  const isListed = (u) => isBootstrapAdmin(env, u.id, u.email, u.email_verified);
+  return ids.map((id) => { const u = rec.get('user:' + id); return S.personOf(u, rec.get('ban:' + id), rec.get('role:' + id), !!u && isListed(u)); }).filter(Boolean);
+}
 
 async function handleAdminRoute(request, env, url) {
   const kv = env && env.EMBER_MARKET_KV;
@@ -2259,12 +2244,7 @@ async function handleAdminRoute(request, env, url) {
     const catalog = await loadMergedCatalog(env, request.url, true, true);
     const allCarts = catalog.carts;
     const stats = catalog._stats;
-    const userIds = (await kv.get('users:ids', 'json')) || [];
-    const users = [];
-    for (const uid of userIds) {
-      const u = await kv.get('user:' + uid, 'json');
-      if (u) users.push(u);
-    }
+    const users = await loadPeople(kv, env);
     const topCarts = allCarts
       .slice()
       .sort((a, b) => (b.installs || 0) - (a.installs || 0))
@@ -2343,7 +2323,7 @@ async function handleAdminRoute(request, env, url) {
       return jsonResp(e.status || 400, { ok: false, error: 'invalid JSON body' }, request, env);
     }
     const action = body && body.action;
-    const cur = adminStateOf(hit, await readCartState(kv, stats, catalog._mod, slug, dynamic));
+    const cur = adminStateOf(hit, await readCartState(kv, env, stats, catalog._mod, slug, dynamic, hit.version_code));
     const noteOf = (dflt) => (typeof body.note === 'string' ? body.note.replace(/[^\x20-\x7e]/g, '').slice(0, 200) : dflt);
     if (action === 'approve') {
       cur.status = 'active';
@@ -2351,7 +2331,7 @@ async function handleAdminRoute(request, env, url) {
       cur.review_note = noteOf('');
       cur.decided_by = 'admin';
       cur.updated_at = new Date().toISOString();
-      await writeCartState(kv, slug, cur, dynamic);
+      await writeCartState(kv, slug, cur, dynamic, hit, 'status');
       await appendAuditKv(kv, stats, auth.user, 'admin.review.approve', slug, cur.review_note || 'approved by admin');
       return jsonResp(200, { ok: true, cart: Object.assign({}, hit, cur) }, request, env);
     }
@@ -2361,7 +2341,7 @@ async function handleAdminRoute(request, env, url) {
       cur.review_note = noteOf('Rejected by moderator');
       cur.decided_by = 'admin';
       cur.updated_at = new Date().toISOString();
-      await writeCartState(kv, slug, cur, dynamic);
+      await writeCartState(kv, slug, cur, dynamic, hit, 'status');
       await appendAuditKv(kv, stats, auth.user, 'admin.review.reject', slug, cur.review_note);
       return jsonResp(200, { ok: true, cart: Object.assign({}, hit, cur) }, request, env);
     }
@@ -2374,7 +2354,7 @@ async function handleAdminRoute(request, env, url) {
       cur.ai_review = report;
       cur.decided_by = '';
       cur.updated_at = new Date().toISOString();
-      await writeCartState(kv, slug, cur, dynamic);
+      await writeCartState(kv, slug, cur, dynamic, hit, 'review');
       await appendAuditKv(kv, stats, auth.user, 'admin.review.rerun_ai', slug, 'decision=' + cur.status);
       return jsonResp(200, { ok: true, cart: Object.assign({}, hit, cur), ai_review: report }, request, env);
     }
@@ -2413,12 +2393,13 @@ async function handleAdminRoute(request, env, url) {
         await appendAuditKv(kv, stats, auth.user, 'admin.cart.delete', slug, 'removed by admin');
         return jsonResp(200, { ok: true, deleted: slug }, request, env);
       }
-      const cur = adminStateOf(hit, await readCartState(kv, stats, catalog._mod, slug, dynamic));
+      const cur = adminStateOf(hit, await readCartState(kv, env, stats, catalog._mod, slug, dynamic, hit.version_code));
       const changes = [];
       if (body.status !== undefined) {
         if (!['active', 'delisted', 'pending', 'rejected'].includes(body.status)) {
           return jsonResp(400, { ok: false, error: 'invalid status' }, request, env);
         }
+        if (cur.status !== body.status) cur.review_status = body.status === 'active' ? 'approved' : body.status;
         cur.status = body.status;
         cur.decided_by = 'admin';
         changes.push('status=' + body.status);
@@ -2434,7 +2415,7 @@ async function handleAdminRoute(request, env, url) {
         return jsonResp(400, { ok: false, error: 'no valid fields to update' }, request, env);
       }
       cur.updated_at = new Date().toISOString();
-      await writeCartState(kv, slug, cur, dynamic);
+      await writeCartState(kv, slug, cur, dynamic, hit, body.status !== undefined ? 'status' : 'featured');
       await appendAuditKv(kv, stats, auth.user, 'admin.cart.update', slug, changes.join(', '));
       return jsonResp(200, { ok: true, cart: Object.assign({}, hit, cur) }, request, env);
     }
@@ -2448,11 +2429,8 @@ async function handleAdminRoute(request, env, url) {
     for (const c of catalog.carts) {
       if (c.owner_id) countByOwner[c.owner_id] = (countByOwner[c.owner_id] || 0) + 1;
     }
-    const userIds = (await kv.get('users:ids', 'json')) || [];
     const users = [];
-    for (const uid of userIds) {
-      const u = await kv.get('user:' + uid, 'json');
-      if (!u) continue;
+    for (const u of await loadPeople(kv, env)) {
       users.push({
         id: u.id,
         handle: u.handle,
@@ -2475,13 +2453,15 @@ async function handleAdminRoute(request, env, url) {
     try { targetId = decodeURIComponent(pathname.slice('/api/v1/admin/users/'.length)); } catch (e) {
       return jsonResp(400, { ok: false, error: 'invalid user id' }, request, env);
     }
-    const target = await kv.get('user:' + targetId, 'json');
+    const isListed = (u) => isBootstrapAdmin(env, u.id, u.email, u.email_verified);
+    const { user: record, ban, person: target } = await S.readPerson(kv, targetId, isListed);
     if (!target) return jsonResp(404, { ok: false, error: 'user not found' }, request, env);
     let body;
     try { body = await readSmallJson(request); } catch (e) {
       return jsonResp(e.status || 400, { ok: false, error: 'invalid JSON body' }, request, env);
     }
     const changes = [];
+    const now = Date.now();
     if (body.role !== undefined) {
       if (body.role !== 'admin' && body.role !== 'author' && body.role !== 'trusted') {
         return jsonResp(400, { ok: false, error: 'role must be admin, trusted, or author' }, request, env);
@@ -2489,9 +2469,9 @@ async function handleAdminRoute(request, env, url) {
       if (target.id === auth.user.id && body.role !== 'admin') {
         return jsonResp(400, { ok: false, error: 'cannot demote yourself' }, request, env);
       }
-      target.role = body.role;
-      target.boot_admin = false;   // an admin's own decision now, not the list's
-      changes.push('role=' + body.role);
+      if (body.role !== 'admin' && isListed(record)) {
+        return jsonResp(400, { ok: false, error: 'the settings of the site name this account as an administrator; it is changed there' }, request, env);
+      }
     }
     if (body.banned !== undefined) {
       if (typeof body.banned !== 'boolean') {
@@ -2500,9 +2480,17 @@ async function handleAdminRoute(request, env, url) {
       if (target.id === auth.user.id && body.banned === true) {
         return jsonResp(400, { ok: false, error: 'cannot ban yourself' }, request, env);
       }
+    }
+    if (body.role !== undefined) {
+      await kv.put('role:' + target.id, JSON.stringify({ role: body.role, at: now }));
+      target.role = body.role;
+      changes.push('role=' + body.role);
+    }
+    if (body.banned !== undefined) {
+      await kv.put('ban:' + target.id, JSON.stringify({ banned: body.banned, at: now, revoked_at: body.banned ? now : ((ban && ban.revoked_at) || 0) }));
       target.banned = body.banned;
       if (body.banned) {
-        target.sessions_revoked_at = Date.now();
+        target.sessions_revoked_at = now;
         const sids = (await kv.get('user_sessions:' + target.id, 'json')) || [];
         for (const sid of sids) await kvDelete(kv, 'sess:' + sid);
         await kvDelete(kv, 'user_sessions:' + target.id);
@@ -2510,7 +2498,8 @@ async function handleAdminRoute(request, env, url) {
       changes.push('banned=' + String(body.banned));
     }
     if (!changes.length) return jsonResp(400, { ok: false, error: 'no valid fields to update' }, request, env);
-    await kv.put('user:' + target.id, JSON.stringify(target));
+    // the record of the account shows it too, where an earlier version of the program would look
+    await kv.put('user:' + target.id, JSON.stringify(Object.assign({}, target, { boot_admin: body.role !== undefined ? false : !!record.boot_admin })));
     const stats = await loadStats(kv);
     await appendAuditKv(kv, stats, auth.user, 'admin.user.update', target.id, changes.join(', '));
     return jsonResp(200, {
@@ -2818,8 +2807,7 @@ export async function onRequest(context) {
     if (parts.length === 2 && (parts[1] === 'cart.ember' || parts[1] === 'icon.bmp')) {
       const slug = parts[0];
       if (!isValidSlug(slug)) return jsonResp(400, { ok: false, error: 'invalid slug' }, request, env);
-      const stats = await loadStats(kv);
-      if (kv && typeof kv.get === 'function' && !(await cartIsServed(kv, stats, slug))) {
+      if (kv && typeof kv.get === 'function' && !(await S.lookUp(kv, env, slug)).open) {   // removed, or a moderator or the review holds it back
         return jsonResp(404, { ok: false, error: 'cart not found' }, request, env);
       }
 
