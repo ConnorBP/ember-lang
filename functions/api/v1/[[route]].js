@@ -2087,7 +2087,9 @@ async function handlePostCart(request, env) {
     if (isReservedAuthorName(entry.author)) return jsonResp(403, { ok: false, error: 'this author name is reserved' }, request, env);
   }
   const existing = catalog.carts.find((c) => c.slug === slug);
-  const existingAuth = (await kv.get('auth:' + slug, 'json')) || {};
+  // who has the cart: its owner record, or its state should that record be missing; a cart that is not there has nobody
+  const existingAuth = existing ? ((await S.getJson(kv, 'auth:' + slug)) || {}) : {};
+  if (existing && !existingAuth.owner_id && existing.owner_id) Object.assign(existingAuth, { owner_id: existing.owner_id, owner_handle: existing.owner_handle });
 
   if (catalog._behind.has(slug) && (entry.official || isAdminSession)) {
     return jsonResp(409, { ok: false, error: 'a community cart of this name is in the store behind the game of the site; remove it first' }, request, env);
@@ -2146,7 +2148,8 @@ async function handlePostCart(request, env) {
   const ownerHandle = existingAuth.owner_handle || (auth.authenticated ? auth.user.handle : '') || prevState.owner_handle || '';
   const stateBase = { featured: !!prevState.featured, owner_id: ownerId, owner_handle: ownerHandle, updated_at: nowIso, version_code: entry.version_code };
 
-  // The state is written before the cart is: a request that stops half way leaves the cart hidden, not public.
+  // The state and the owner are written before the cart is: a request that stops half way leaves the cart hidden, not public, and its author can
+  // publish it again.
   let state;
   if (heldByModerator) {
     state = Object.assign({}, stateBase, {
@@ -2162,14 +2165,6 @@ async function handlePostCart(request, env) {
   }
   await kv.put('status:' + slug, JSON.stringify(state));
 
-  await kv.put('cart:' + slug, payload.source);
-  if (iconU8) {
-    await kv.put('icon:' + slug, iconU8.buffer.slice(iconU8.byteOffset, iconU8.byteOffset + iconU8.byteLength));
-  } else {
-    await kvDelete(kv, 'icon:' + slug);   // a version without a picture does not keep the old one
-  }
-  await kv.put('meta:' + slug, JSON.stringify(entry));
-
   const newAuth = Object.assign({}, existingAuth, { updated_at: nowIso });
   if (!existing) {
     newAuth.published_at = nowIso;
@@ -2182,6 +2177,14 @@ async function handlePostCart(request, env) {
     newAuth.owner_handle = auth.user.handle;
   }
   await kv.put('auth:' + slug, JSON.stringify(newAuth));
+
+  await kv.put('cart:' + slug, payload.source);
+  if (iconU8) {
+    await kv.put('icon:' + slug, iconU8.buffer.slice(iconU8.byteOffset, iconU8.byteOffset + iconU8.byteLength));
+  } else {
+    await kvDelete(kv, 'icon:' + slug);   // a version without a picture does not keep the old one
+  }
+  await kv.put('meta:' + slug, JSON.stringify(entry));
 
   if (!catalog._dyn.has(slug)) await changeSlugs(kv, slug, true);
   if (await kv.get('deleted:' + slug, 'json')) await kvDelete(kv, 'deleted:' + slug);

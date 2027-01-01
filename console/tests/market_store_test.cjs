@@ -556,6 +556,112 @@ group('long requests', async (code, say) => {
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
+// What each request takes from the store: writes/deletes/lists. The numbers stand here so that a change shows.
+group('costs', async (code, say) => {
+  const S = site(code, { carts: [{ slug: 'updraft', title: 'U', kind: 'game', version_code: 1, official: true, author: 'Ember Team', summary: '' }], texts: { updraft: SRC } });
+  const list = [];
+  const is = async (what, want, fn) => {
+    settle();
+    S.W.reset();
+    const r = await fn();
+    const c = S.W.count;
+    const got = c.writes + '/' + c.deletes + '/' + c.lists;
+    list.push(what + ' ' + got + ' (' + c.reads + ' reads)');
+    say(got === want && !(r && r.status >= 400), what + ': ' + want + ' (' + got + (r && r.status >= 400 ? ', status ' + r.status : '') + ')');
+  };
+  await is('the list of carts', '0/0/0', () => S.call('GET', '/api/v1/index.json'));
+  await is('a download', '1/0/0', () => S.call('GET', '/api/v1/carts/updraft/cart.ember'));
+  await is('an install report', '1/0/0', () => S.call('POST', '/api/v1/telemetry/install', { body: { slug: 'updraft' } }));
+  await is('the start of a sign-in', '0/0/0', () => S.start());
+  let boss = null;
+  let anna = null;
+  await is('the first sign-in of a person', '3/0/0', async () => { anna = await S.login('anna'); });
+  await is('another sign-in of the same day', '1/0/0', async () => { anna = await S.login('anna'); });
+  boss = await S.login('boss');
+  await is('a new cart', '8/1/1', () => S.publish(anna, 'costly', 1));
+  await is('the list after a change', '1/0/1', () => S.call('GET', '/api/v1/index.json'));
+  await is('the list after that', '0/0/0', () => S.call('GET', '/api/v1/index.json'));
+  await is('a new version', '6/1/1', () => S.publish(anna, 'costly', 2));
+  await is('a star', '3/0/0', () => S.call('POST', '/api/v1/carts/costly/star', { as: anna }));
+  await is('the same star again', '0/0/0', () => S.call('POST', '/api/v1/carts/costly/star', { as: anna }));
+  await is('an author\'s own list', '0/0/1', () => S.call('GET', '/api/v1/my-carts', { as: anna }));
+  await is('the page of an administrator', '0/0/3', () => S.call('GET', '/api/v1/admin/stats', { as: boss }));
+  await is('a decision about a cart', '3/0/1', () => S.call('PATCH', '/api/v1/admin/carts/costly', { as: boss, body: { featured: true } }));
+  await is('a decision about a person', '3/0/0', () => S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(anna.id), { as: boss, body: { role: 'trusted' } }));
+  await is('a cart that is removed', '6/7/1', () => S.call('DELETE', '/api/v1/my-carts/costly', { as: anna }));
+  await is('a sign-out', '0/1/0', () => S.call('POST', '/api/v1/auth/logout', { as: anna }));
+  const post = (tag, score) => S.call('POST', '/api/v1/leaderboards/updraft', { body: { tag, score } });
+  await is('a new best', '2/0/1', () => post('ANNA', 10));
+  await is('a score that is not better', '0/0/0', () => post('ANNA', 9));
+  await is('the first look at the board after it', '1/0/1', () => S.call('GET', '/api/v1/leaderboards/updraft'));
+  await is('a look at a board', '0/0/0', () => S.call('GET', '/api/v1/leaderboards/updraft', { fresh: true }));
+  console.log('(info) writes/deletes/lists: ' + list.join('; '));
+}, [
+  ['a limiter in the store', [[ROUTE, '  if (!checkRateLimit(kv, \'star:\' + auth.user.id, STAR_RATE_MAX)) {', "  await kv.put('rl:star', '1'); if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX)) {"]]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The store stops at the n-th call of a request (from there on, or for that one call), for every n: a person, a cart or a decision is never lost.
+group('break', async (code, say) => {
+  const DO = {
+    'a sign-in': (S) => S.login('anna'),
+    'a new version': (S, w) => S.publish(w.anna, 'kept', 101),
+    'a new cart': (S, w) => S.publish(w.anna, 'fresh', 1),
+    'a decision about a cart': (S, w) => S.call('PATCH', '/api/v1/admin/carts/kept', { as: w.boss, body: { status: 'delisted' } }),
+    'a decision about a person': (S, w) => S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(w.bert.id), { as: w.boss, body: { banned: true } }),
+    'a removal': (S, w) => S.call('DELETE', '/api/v1/my-carts/kept', { as: w.anna }),
+  };
+  for (const [what, run] of Object.entries(DO)) {
+    const bad = [];
+    let steps = 0;
+    for (const mode of ['from', 'one']) {
+      for (let n = 1; n < 80; n++) {
+        const S = site(code);
+        const w = { boss: await S.login('boss'), anna: await S.login('anna'), bert: await S.login('bert') };
+        await S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(w.anna.id), { as: w.boss, body: { role: 'trusted' } });
+        await S.publish(w.anna, 'kept', 100);
+        await S.publish(w.bert, 'other', 7);
+        settle();
+        await S.slugs();
+        rename('anna');                            // the sign-in writes the account
+        let i = 0;
+        let hit = false;
+        S.W.before = async () => { i++; if (mode === 'one' ? i === n : i >= n) { hit = true; throw new Error('the store is gone'); } };
+        let r = { status: -1 };
+        try { r = await run(S, w); } catch (e) { /* the request ended */ }
+        S.W.before = null;
+        steps = Math.max(steps, i);
+        settle();
+        const boss = await S.login('boss');
+        const users = (await S.call('GET', '/api/v1/admin/users', { as: boss })).json.users;
+        const carts = (await S.call('GET', '/api/v1/admin/carts', { as: boss })).json.carts;
+        const u = (h) => users.find((x) => x.handle === h);
+        const kept = carts.find((c) => c.slug === 'kept');
+        const pub = await S.slugs();
+        const at = mode + ' ' + n + ': ';
+        if (users.length !== 3 || !u('anna') || u('anna').role !== 'trusted') bad.push(at + 'people ' + users.map((x) => x.handle + ' ' + x.role).join());
+        if (!pub.includes('other')) bad.push(at + 'somebody else\'s cart');
+        if (what !== 'a removal' && (!kept || kept.owner_handle !== 'anna')) bad.push(at + 'the cart');
+        if (what === 'a removal' && r.status === 200 && (kept || (await S.call('GET', '/api/v1/carts/kept/cart.ember')).status !== 404)) bad.push(at + 'removed and there');
+        if (what === 'a decision about a cart' && r.status === 200 && pub.includes('kept')) bad.push(at + 'the decision');
+        if (what === 'a decision about a person' && r.status === 200 && (!u('bert').banned || (await S.login('bert')).status !== 403)) bad.push(at + 'the ban');
+        if (what === 'a new cart' && r.status === 201 && !pub.includes('fresh')) bad.push(at + 'the new cart');
+        if (what === 'a new version' || what === 'a new cart' || what === 'a removal') {      // whoever does it again has it
+          const again = await S.login('anna');
+          const slug = what === 'a new cart' ? 'fresh' : 'kept';
+          if (what === 'a removal') { await S.call('DELETE', '/api/v1/my-carts/kept', { as: again }); settle(); if ((await S.slugs()).includes('kept')) bad.push(at + 'not removed the second time'); }
+          else { await S.publish(again, slug, 102); settle(); const t = await S.call('GET', '/api/v1/carts/' + slug + '/cart.ember'); if (!(await S.slugs()).includes(slug) || !t.text.includes(slug + ' 102')) bad.push(at + 'not published the second time'); }
+        }
+        if (!hit) break;
+      }
+    }
+    say(bad.length === 0 && steps >= 5, what + ', stopped at each of its ' + steps + ' calls of the store, loses nothing (' + bad.slice(0, 3).join('; ') + ')');
+  }
+}, [
+  ['the account written first and the decision not at all', [[ROUTE, "      await kv.put('ban:' + target.id,", "      if (false) await kv.put('ban:' + target.id,"], [ROUTE, "    await kv.put('user:' + target.id,", "    if (body.role !== undefined) await kv.put('user:' + target.id,"]]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
 async function main() {
   const only = process.env.GROUP ? process.env.GROUP.split(',') : null;
   for (const [title, fn, controls] of GROUPS) if (!only || only.includes(title)) await runGroup(title, fn, controls);
