@@ -1141,7 +1141,7 @@ export function gameHints(project) {
   }
   if (names.length === 1 && total > 150) hints.push('The whole game is one file of ' + total + ' lines. Keep main.ember for the shared state and the tick, and put the player, the world, the levels, the drawing, the words and the music in files of their own (the starter from init shows where each goes).');
   const all = names.map((f) => project.files[f]).join('\n');
-  if (!/\bmusic\s*\(|\bmusic_queue\s*\(|\bmusic_cue\s*\(/.test(all)) hints.push('The game has no music. A tune changes how it feels more than anything else you can add: read the ember-music skill, write the tune in music.ember as the Music tool writes it, and play it from boot(); then run node ember-kit.mjs music game.');
+  if (!/\bmusic\s*\(|\bmusic_queue\s*\(|\bmusic_cue\s*\(/.test(all)) hints.push('The game has no music. A tune changes how it feels more than anything else you can add: read the ember-music skill, write the tune in music.ember as the Music tab writes it, and play it from boot(); then run node ember-kit.mjs music game.');
   else hints.push('Music: run node ember-kit.mjs music game. You cannot hear it, so it draws the notes and says in words what is weak.');
   if (!/@shader|\blit\s*\(|\blight\s*\(/.test(all)) hints.push('The game has no light and no shader. Look is the next thing a player sees: read the ember-look skill; a sky, water, mist or glow (@shader, light()) costs a few lines and takes one of the five ready looks.');
   return hints;
@@ -1781,7 +1781,7 @@ export async function cmdSoak(env, a) {
 const KIT_TOPICS = [
   { first: true, keys: ['publish', 'share', 'sharing', 'market', 'login', 'upload', 'release', 'submit', 'slug'], text: '[kit] Publishing and sharing\n  Not published: link game gives an address (or .ember-kit/out/play.html for a long one) that carries the game itself; nothing is sent anywhere.\n  Published: node ember-kit.mjs login --slug NAME asks the site for a short code and prints what to tell the person (open the page /agent/login on the site and enter the code; they sign in there, see what is asked and say yes or no). Then node ember-kit.mjs login --wait gets the pass (one game, one hour). Then node ember-kit.mjs publish game --title "..." --summary "one sentence" gives the short link (an update when the name is already there). Only go on if the person asked for this.' },
   { keys: ['link', 'size', 'large', 'big', 'long', 'limit'], text: '[kit] How big a game may be for a link\n  A link holds about 2.5 bytes of source a character. Up to 2,000 characters (about 5 KB) it fits any chat and is printed; up to 32,000 (about 80 KB of source) it works, and link writes .ember-kit/out/play.html instead of printing it (link --full prints it); above that link refuses: share the .ember files (web app: Share menu, Open a file) or publish. The game itself may be up to 1 MiB of source.' },
-  { keys: ['music', 'tune', 'song', 'sound', 'audio', 'listen', 'hear'], text: '[kit] Music\n  node ember-kit.mjs music game reads every tune with the Music tool\'s reader, says what is weak, who plays it, and draws the notes as a picture (--wav also writes a sound file). The ember-music skill has the tune format and examples.' },
+  { keys: ['music', 'tune', 'song', 'sound', 'audio', 'listen', 'hear'], text: '[kit] Music\n  node ember-kit.mjs music game reads every tune with the Music tab\'s reader, says what is weak, who plays it, and draws the notes as a picture (--wav also writes a sound file). The ember-music skill has the tune format and examples.' },
   { keys: ['file', 'files', 'split', 'import', 'module', 'modules'], text: '[kit] Several files\n  game/main.ember imports the others: import "player.ember"; (flat names a-z 0-9 _ -, next to main.ember). One job a file; check says so when one passes 400 lines. See basics.md and the ember-game-maker skill.' },
 ];
 
@@ -2117,8 +2117,8 @@ fn draw_hud() {
 `,
   'music.ember': `// What one hears: the tune, and a sound for every action.
 //
-// A tune is written as the Music tool writes it: the lines "@tune NAME begin" and "@tune NAME end" (as comments) around fn tune_NAME().
-// The editor's Music tool finds such a block and opens it as a piano roll; leave the two lines as they are.
+// A tune is written as the Music tab writes it: the lines "@tune NAME begin" and "@tune NAME end" (as comments) around fn tune_NAME().
+// The editor's Music tab finds such a block and opens it as a piano roll; leave the two lines as they are.
 // Lanes: lead (the tune), bass (r root, t third, f fifth, o octave), arp, drums (1 kick 2 snare 4 hat, sums allowed), one row of 16 steps for each bar.
 
 // @tune rain begin  gen=1 mood=wistful seed=1 rolls=0.0.0.0.0
@@ -3102,7 +3102,7 @@ const MCP_TOOLS = [
       report: { type: ['boolean', 'integer'], description: 'true: the last report from the page; a number: that report (the last five are kept). Nothing is started.' },
       stop: { type: 'boolean', description: 'Stop serving.' },
       pictures: { type: 'string', enum: ['sheet', 'none'], description: 'With report: send the picture back (default) or not.' } }, additionalProperties: false } },
-  { name: 'ember_music', description: 'Check the music of the game: every tune text read with the Music tool\'s own reader, what is weak in plain words (a melody that wanders, a bass that never moves, drums on every step, a lead that is shrill, nothing that varies, a game with no music), which function plays which tune, and a PICTURE of each tune\'s notes (a piano roll per lane with the loudness under it) so that you can see the music. wav: also write a WAV.',
+  { name: 'ember_music', description: 'Check the music of the game: every tune text read with the Music tab\'s own reader, what is weak in plain words (a melody that wanders, a bass that never moves, drums on every step, a lead that is shrill, nothing that varies, a game with no music), which function plays which tune, and a PICTURE of each tune\'s notes (a piano roll per lane with the loudness under it) so that you can see the music. wav: also write a WAV.',
     inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'A .ember file or folder (default game).' }, tune: { type: 'string', description: 'Only this tune.' }, wav: { type: 'boolean', description: 'Also write a WAV file of one loop of each tune.' } }, additionalProperties: false } },
   { name: 'ember_docs', description: 'Search the Ember Pocket guide and the console functions (natives) with their signatures. Use words like "spr_fit", "sound", "save".',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false } },
@@ -3193,7 +3193,7 @@ export async function runMcp(env, { input = process.stdin, output = process.stdo
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Music: what an agent that cannot hear needs. `music` reads every tune text of the game with the Music tool's own reader (music_kit.js),
+// Music: what an agent that cannot hear needs. `music` reads every tune text of the game with the Music tab's own reader (music_kit.js),
 // says in plain words what is weak, draws the notes as a picture (a piano roll of each lane and how loud it is) and can write a WAV.
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -3442,14 +3442,14 @@ export async function cmdMusic(env, a) {
     const pt = M.parseText(t.text);
     if (pt.error) {
       problems++;
-      lines.push('  ' + t.name + ' (' + where + '): THE MUSIC TOOL CANNOT READ IT: ' + pt.error + '. The game may still play it, but the editor cannot show or change it. Use only the lines the ember-music skill shows (tps key mode lead bass glide, filter, duck, vary, section, order, and the lane rows); no reverb, glue, send or pad.');
+      lines.push('  ' + t.name + ' (' + where + '): THE MUSIC TAB CANNOT READ IT: ' + pt.error + '. The game may still play it, but the editor cannot show or change it. Look for a line the tab does not know (a misspelt word, a row of the wrong length); the lines the ember-music skill shows are all read.');
       rec.error = pt.error; data.tunes.push(rec); continue;
     }
     const tune = pt.tune;
     const bad = M.validate(tune) || [];
     if (bad.length) {
       problems++;
-      lines.push('  ' + t.name + ' (' + where + '): the Music tool reads it but marks a fault: ' + tame(bad.slice(0, 3).map((b) => b.msg).join('; '), 300) + '.');
+      lines.push('  ' + t.name + ' (' + where + '): the Music tab reads it but marks a fault: ' + tame(bad.slice(0, 3).map((b) => b.msg).join('; '), 300) + '.');
     }
     const parts = M.sectionNames(tune);
     const results = parts.map((pn) => analyzeTune(M, tune, pn));
@@ -3459,7 +3459,7 @@ export async function cmdMusic(env, a) {
     if (t.playedFrom.length) lines.push('    played from: ' + t.playedFrom.map((p) => p.fn + ' (' + p.file + ':' + p.line + ')').join(', '));
     else lines.push('    weak: nothing plays it. Nothing calls tune_' + t.name + '(): the tune is written but never heard.');
     if (!t.playedFrom.length) weakCount++;
-    if (!t.inBlock) { lines.push('    weak: it is not in the block form (no "// @tune ' + t.name + ' begin" and "// @tune ' + t.name + ' end" lines around fn tune_' + t.name + '() { music(r"""...""") }), so the editor\'s Music tool may not show it as a tune. Wrap it as in the ember-music skill.'); weakCount++; rec.weak.push('not in block form'); }
+    if (!t.inBlock) { lines.push('    weak: it is not in the block form (no "// @tune ' + t.name + ' begin" and "// @tune ' + t.name + ' end" lines around fn tune_' + t.name + '() { music(r"""...""") }), so the editor\'s Music tab may not show it as a tune. Wrap it as in the ember-music skill.'); weakCount++; rec.weak.push('not in block form'); }
     // the judgement: a cue is short on purpose
     for (const r of results) {
       for (const w of r.weak) { if (kind === 'cue' && /short|loop|nothing changes|few notes|lanes? in use|bass|chords|only \d+ different/.test(w)) continue; lines.push('    weak: ' + w); rec.weak.push(w); weakCount++; }
@@ -3489,7 +3489,7 @@ export async function cmdMusic(env, a) {
   for (const t of tunes) for (const p of t.playedFrom) { const m = momentOf(p.fn, t.name); moments.push((m || 'somewhere') + ': ' + (t.call === 'music_cue' ? 'cue ' : 'tune ') + t.name + ' (from ' + p.fn + ')'); }
   if (moments.length) lines.push('moments: ' + moments.join('; '));
   for (const g of game) { lines.push('game: ' + g); weakCount++; }
-  lines.push(problems ? 'verdict: ' + plural(problems, 'tune') + ' the Music tool cannot read or marks as faulty: fix those first.' : weakCount ? 'verdict: ' + plural(weakCount, 'weak point') + '. Fix them in music.ember, run music again, and look at the pictures.' : 'verdict: no weak points found. Look at the pictures once; the tool cannot judge taste.');
+  lines.push(problems ? 'verdict: ' + plural(problems, 'tune') + ' the Music tab cannot read or marks as faulty: fix those first.' : weakCount ? 'verdict: ' + plural(weakCount, 'weak point') + '. Fix them in music.ember, run music again, and look at the pictures.' : 'verdict: no weak points found. Look at the pictures once; the tool cannot judge taste.');
   data.problems = problems; data.weak = weakCount;
   return { ok: !problems, code: problems ? 1 : 0, text: lines.join('\n'), data, images };
 }

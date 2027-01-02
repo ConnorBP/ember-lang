@@ -1,6 +1,6 @@
-// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tool): DANGER / BOSS: a low riff, a bent step, growls; a second section surges. Switch to it when the danger starts.
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): DANGER / BOSS: a low riff, a bent step, growls; a second section surges. Switch to it when the danger starts.
 // Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
-// The editor's Music tool opens a block like this as a piano roll.
+// The editor's Music tab opens a block like this as a piano roll.
 
 // @tune basalt begin  gen=1 mood=tense seed=4 rolls=0.0.0.0.0
 // Basalt Bridge (F# phrygian, 180 bpm), 16 bars: main is a low half-time riff, the hook with its step turned up to the flat

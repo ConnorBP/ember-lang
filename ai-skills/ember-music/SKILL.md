@@ -11,9 +11,9 @@ A game without music feels unfinished; a game with one thin loop feels cheap. Wr
 
 1. Decide the MOMENTS of the game and a mood for each: title, play (maybe one per level or place), danger, win, lose. Most games need 3 tunes and 3 short cues.
 2. For each moment pick key, mode and speed from the table below, start from the nearest example in `tunes/`, and change the notes.
-3. Put each tune in music.ember in the block form (below), so that the editor's Music tool can open it as a piano roll. A game whose tunes are in that form shows its music in the editor; a tune written some other way may not be found.
+3. Put each tune in music.ember in the block form (below), so that the editor's Music tab can open it as a piano roll. A game whose tunes are in that form shows its music in the editor; a tune written some other way may not be found.
 4. Play it from the game: `tune_title();` in the title, `music_queue(...)` or `tune_play();` when play starts, and a CUE for every event (below).
-5. Look at it: `node ember-kit.mjs music game` lists every tune, checks each with the Music tool's own reader, says what is weak, and draws a piano roll you can read as a picture (you cannot hear it; the picture shows the notes, the bass, the drums and how loud each lane is). If `help` does not list `music`, run `node ember-kit.mjs update`.
+5. Look at it: `node ember-kit.mjs music game` lists every tune, checks each with the Music tab's own reader, says what is weak, and draws a piano roll you can read as a picture (you cannot hear it; the picture shows the notes, the bass, the drums and how loud each lane is). If `help` does not list `music`, run `node ember-kit.mjs update`.
 
 ## The block form (always write a tune like this)
 
@@ -105,4 +105,4 @@ The complete grammar, filters and limits: the `ember-console` skill, section 6, 
 
 ## What the editor can open
 
-The editor's Music tool reads, names and keeps every line the engine plays (`pad`, `reverb`, `send`, `glue`, `duck` too), so a tune written with them opens as a piano roll. One limit stays: listening inside the Music tab does not play `pad`, `reverb`, `send`, `glue` and `duck`; the game does. So to hear them, play the game. `node ember-kit.mjs music game` still names a tune the tool cannot read.
+The editor's Music tab reads, names and keeps every line the engine plays (`pad`, `reverb`, `send`, `glue`, `duck` too), so a tune written with them opens as a piano roll. One limit stays: listening inside the Music tab does not play `pad`, `reverb`, `send`, `glue` and `duck`; the game does. So to hear them, play the game. `node ember-kit.mjs music game` still names a tune the tool cannot read.

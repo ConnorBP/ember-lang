@@ -1,6 +1,6 @@
-// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tool): CALM / EXPLORE: the same hook slowed, a floating triangle lead, slides. Use where the player looks around.
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): CALM / EXPLORE: the same hook slowed, a floating triangle lead, slides. Use where the player looks around.
 // Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
-// The editor's Music tool opens a block like this as a piano roll.
+// The editor's Music tab opens a block like this as a piano roll.
 
 // @tune crater begin  gen=1 mood=wistful seed=3 rolls=0.0.0.0.0
 // Low-Grav Crater (D lydian, 129 bpm), 16 bars: main floats the drive hook at half speed, climbs to the raised fourth and

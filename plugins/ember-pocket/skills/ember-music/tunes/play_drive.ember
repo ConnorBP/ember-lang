@@ -1,6 +1,6 @@
-// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tool): PLAY: a long tune for the main part of a level: 32 bars, sections that alternate, a bass that walks, drums that leave room for the hook.
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): PLAY: a long tune for the main part of a level: 32 bars, sections that alternate, a bass that walks, drums that leave room for the hook.
 // Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
-// The editor's Music tool opens a block like this as a piano roll.
+// The editor's Music tab opens a block like this as a piano roll.
 
 // @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
 // Alpine Ridge (G mixolydian, 150 bpm), 32 bars: main (the hook in a 3-3-2 rhythm, answered by a run up to a crest and a

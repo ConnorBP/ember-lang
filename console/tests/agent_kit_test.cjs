@@ -1432,8 +1432,11 @@ global n: i64 = 0;
     await one(mk8({ lead: '4567456745674567' }), /plays a note on most steps/, 'a lead that plays on every step (a ringtone)');
     await one(mk8({ leadBars: ['4.5.6...7.......', '2..3...5...8...', '6.7.......4.5...', '3.....1.2.4.....', '8...6...4.......', '5.7...9.......3.', '1...2.3.....6...', '7.4.....8.5.....'] }), /no bar of the melody comes back/, 'a melody that wanders');
     // a tune the editor cannot read
-    const rv = await mus(game(good.replace(/\nchords/, '\nreverb 8 6 6\nchords')));
-    check(rv.code === 1 && /THE MUSIC TOOL CANNOT READ IT/.test(rv.out), 'music: a tune with a reverb line is named as one the editor cannot read (exit 1)');
+    const rv = await mus(game(good.replace(/\nchords/, '\nflurble 8 6 6\nchords')));
+    check(rv.code === 1 && /THE MUSIC TAB CANNOT READ IT/.test(rv.out), 'music: a tune with a line the tab does not know is named as one the editor cannot read (exit 1)');
+    // the Music tab reads every word of the engine now (pad, reverb, send, glue, duck): such a tune is readable
+    const rw = await mus(game(good.replace(/\nchords/, '\nreverb 8 6 6\nsend lead 5\nglue warm 12\nchords')));
+    check(!/CANNOT READ/.test(rw.out), 'music: a tune with reverb, send and glue lines is read by the tab (control: the unknown word above is not)');
     // not in the block form
     const nb = await mus(game(good.replace(/\/\/ @tune drive (begin|end)[^\n]*\n/g, '')));
     check(/not in the block form/.test(nb.out), 'music: a tune without the @tune block lines is named');

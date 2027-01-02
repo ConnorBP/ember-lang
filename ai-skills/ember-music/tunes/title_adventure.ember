@@ -1,6 +1,6 @@
-// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tool): TITLE / MENU: an upbeat, singable hook over a moving bass (D mixolydian). A second section (view) for a calmer screen. Rename the tune and keep the begin/end lines.
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): TITLE / MENU: an upbeat, singable hook over a moving bass (D mixolydian). A second section (view) for a calmer screen. Rename the tune and keep the begin/end lines.
 // Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
-// The editor's Music tool opens a block like this as a piano roll.
+// The editor's Music tab opens a block like this as a piano roll.
 
 // @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
 // Title and garage theme (D mixolydian, 112 bpm). The game's hook, a dip and a jump (tonic, step down, drop to the fifth,
