@@ -364,7 +364,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     const up = boot(okServe, [['ember-pocket-0000000000', old]]);
     await up.dispatch('install').done();
     const again = up.log.fetched.filter((u) => /\?v=[0-9a-f]{16}$/.test(u)), now = up.store.get('ember-pocket-' + VERSION);
-    check(now.size === precache.length && again.length === 0 && up.log.fetched.length === precache.filter((e) => !/\?v=[0-9a-f]{16}$/.test(e)).length, 'an update fetches neither the program nor a game that it has (' + up.log.fetched.length + ' of ' + precache.length + ' files are asked for)');
+    check(now.size === precache.length && again.length === 0 && up.log.fetched.length === precache.filter((e) => !/\?v=[0-9a-f]{16}$/.test(e)).length + 1 /* the page once more at the end */, 'an update fetches neither the program nor a game that it has (' + up.log.fetched.length + ' of ' + precache.length + ' files are asked for)');
     const g = precache.find((e) => /^carts\/hello\.ember/.test(e)), bad = new Map(old); bad.set(SCOPE + g, new Response('not that game'));
     const sick = boot(okServe, [['ember-pocket-0000000000', bad]]);
     await sick.dispatch('install').done();
@@ -392,6 +392,28 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     const late = boot(okServe); await late.dispatch('install').done(); const z = boot(asPage, [...late.store]), u = SCOPE + 'ember_console_js.js?v=' + VERSION;
     await z.fetchEvent(u).answer(); await z.fetchEvent(u).done(); await new Promise((ok) => setTimeout(ok, 5));
     check(!(await z.cacheOf('ember-pocket-' + VERSION).match(u)), 'nor is it kept when the fallback program is asked for the first time');
+  }
+  { // the site is updated while the worker installs: whatever came after that under this version's stamp is the next version's, so nothing of it may stay
+    const nextPage = '<meta name="ember-build" content="0000000000">', list = SCOPE + 'carts/index.json?v=' + VERSION, all = precache.length;
+    for (const [when, at] of [['after the page', 1], ['in the middle', all >> 1], ['before the last file', all - 1], ['after the last file', all]]) {
+      let n = 0; const x = boot((url) => { const late = n++ >= at; return late && url === SCOPE ? basic(new Response(nextPage)) : late && url === list ? basic(new Response('THE NEXT LIST')) : okServe(url); }); let why = '';
+      try { await x.dispatch('install').done(); } catch (e) { why = String(e && e.message); }
+      check(n > at && /the page on the server is not build/.test(why) && !x.store.has('ember-pocket-' + VERSION), 'an update of the site ' + when + ' of an install: it fails and leaves no cache (' + n + ' requests)');
+    }
+    let asked = []; const quiet = boot((url) => { asked.push(url); return okServe(url); }); await quiet.dispatch('install').done();
+    check(asked.filter((u) => u === SCOPE).length === 2 && asked[asked.length - 1] === SCOPE && asked.length === all + 1, 'for that the page is asked for once more when everything else is there');
+  }
+  { // who registers asks at once for a newer worker, when there is one from before: a short visit is enough to find it
+    const src = read(path.join(ROOT, 'tools', 'pwa', 'pwa_register.js'));
+    const run = async (reg) => {
+      let n = 0, sent = 0; const on = {}; if (reg) reg.update = () => { n++; return Promise.reject(new Error('no network')); };
+      const w = { location: { protocol: 'https:', hostname: 'x.example', search: '' }, navigator: { serviceWorker: { register: () => { sent++; return reg ? Promise.resolve(reg) : Promise.reject(new Error('refused')); } } }, document: { readyState: 'loading', addEventListener: (t, f) => { on[t] = f; } }, addEventListener: () => {}, setTimeout: () => 0 };
+      w.window = w; w.top = w; w.self = w; let loose = null; const see = (e) => { loose = e; }; process.on('unhandledRejection', see);
+      vm.runInNewContext(src, w); const before = sent; on['ember-shown'](); await new Promise((ok) => setTimeout(ok, 5)); process.off('unhandledRejection', see);
+      return [before, sent, n, loose ? 'loose' : 'quiet'].join();
+    };
+    check(await run({ active: {}, installing: null, waiting: null }) === '0,1,1,quiet', 'after the first picture the page asks the worker of an earlier visit for a newer one, and no network is no fault');
+    check(await run({ active: null, installing: {}, waiting: null }) === '0,1,0,quiet' && await run({ active: {}, installing: {}, waiting: null }) === '0,1,0,quiet' && await run({ active: {}, installing: null, waiting: {} }) === '0,1,0,quiet' && await run(null) === '0,1,0,quiet', 'not on the first visit, and not when a newer one is on its way or here already');
   }
   const wrongPage = boot((url) => new Response(url === SCOPE ? '<meta name="ember-build" content="0000000000">' : 'x'));
   let refused = false;

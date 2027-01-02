@@ -9,7 +9,7 @@
 // own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
 // server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
 // Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), halves (the program in two halves, whole and broken, in
-// an embed, so that no worker is registered yet), register, made, offline, js, clock (the first tick), oneversion (a page and the games of its version on a line that hangs), missing (an update that lacks a file), update.
+// an embed, so that no worker is registered yet), register, made, offline, js, clock (the first tick), oneversion (a page and the games of its version on a line that hangs), missing (an update that lacks a file), short (visits of a moment), update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -176,11 +176,13 @@ try {
   await sect('register', async () => {
     console.log('== the first visit installs the worker; the next load is controlled (load ' + load() + ')');
     seen.length = 0;
+    const spy = await g.send('Page.addScriptToEvaluateOnNewDocument', { source: "(function () { const P = window.ServiceWorkerRegistration && ServiceWorkerRegistration.prototype; window.__newer = 0; if (P) { const f = P.update; P.update = function () { window.__newer++; return f.apply(this, arguments); }; } })()" });
     await g.nav(APP);
     check(await booted(), 'the staged page loads');
     check(await ev("!!document.querySelector('link[rel=manifest]') && !!document.querySelector('link[rel=apple-touch-icon]') && document.querySelectorAll('meta[name=theme-color]').length === 2"), 'it links the manifest, the apple-touch-icon and two theme colours');
     check(await waitP("navigator.serviceWorker.getRegistration().then(function (r) { return !!r && !!r.active && r.active.state === 'activated'; })", 60000), 'the worker registers and activates');
     check(await ev('navigator.serviceWorker.controller === null'), 'the page that installed it is not taken over (no clients.claim)');
+    check(await ev('window.__newer') === 0, 'a first visit does not ask for a newer one');
     {
       const at = (n) => seen.findIndex((s) => s.path.startsWith('/app/' + n)), worker = at('sw.js');
       check(worker > at('ember_console.wasm') && worker > at('app.js') && worker > at('ember_console_page.js') && await ev('EP.App.shown === true'), 'it was fetched after everything the first picture needs, and the picture was there');
@@ -211,6 +213,7 @@ try {
     const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path) && !/^\/app\/carts\/\w+\.ember\?/.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose, and so do the games the page fetches quietly 1.2 s after its start (on a slow machine that is before this line)
     check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1, 'still one registration');
+    await g.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: spy.identifier });
   });
 
   await sect('made', async () => {
@@ -363,6 +366,26 @@ try {
     }
     await probe(); siteDir = site1; lost = null;
     check((await workerKeys()).join() === 'ember-pocket-' + V1, 'the version before is still the only one kept');
+    // the site is updated while a worker installs: the list of games comes from the next version, under the stamp of this one
+    await probe(); siteDir = site3; slow = (p) => { if (p === '/app/carts/index.json') siteDir = site2; return 0; };
+    const state = await install(), keys = (await workerKeys()).join(), turned = siteDir === site2;
+    siteDir = site1; slow = null;
+    check(turned && state === 'redundant' && keys === 'ember-pocket-' + V1, 'the site is updated while the new worker installs: it is not installed and keeps nothing (' + state + ', ' + keys + ')');
+  });
+
+  await sect('short', async () => {
+    console.log('== somebody who looks in for a moment each time gets the next version too (load ' + load() + ')');
+    // The page asks for a newer worker as soon as the picture is there (pwa_register.js; pwa_site_test has that call). When the browser gets to it is its own affair: on a busy machine it puts
+    // that work off while a game draws, and makes up for it when the page has been left. So what counts here is the version the visitor has in the end.
+    const V3 = versionOf(site3), ready = (v) => waitP("caches.keys().then(function (k) { return k.filter(function (n) { return n.startsWith('ember-pocket-'); }).join() === 'ember-pocket-" + v + "'; })", 90000);
+    await probe(); siteDir = site3;
+    for (let i = 0; i < 3; i++) { await g.nav(APP + '?cart=hello&look=' + i); await wait('window.EP && EP.App && EP.App.shown'); await g.nav('about:blank'); }
+    await probe(); check(await ready(V3), 'three short visits after an update: the next version is installed and the old one is gone (' + (await workerKeys()).join() + ')');
+    await setOffline(true); await g.nav(APP + '?cart=hello');
+    check(await booted() && await stampOf() === V3 && await ev("EP.App.session().texts[EP.App.session().entry].includes('the next version of this game') && EP.App.state.errCount === 0"), 'and without a network it is the next version with its own game');
+    await setOffline(false); await probe(); siteDir = site1;
+    await g.nav(APP + '?cart=hello'); await wait('window.EP && EP.App && EP.App.shown'); await probe();
+    check(await ready(V1), 'one short visit after going back to the version before: that one again (' + (await workerKeys()).join() + ')');
   });
 
   await sect('update', async () => {

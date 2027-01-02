@@ -573,7 +573,7 @@ await S.section('stranger', async () => {
   check(first && !first.desk && !first.top, 'stranger: on a slow line a phone never shows the page of a desktop ' + JSON.stringify(first));
   check(seen.length > 1 && seen.every((x, i) => i === 0 || x >= seen[i - 1]) && seen[seen.length - 1] > seen[0] && seen[seen.length - 1] <= 95, 'stranger: LOADING says how far it is, and only goes up (' + Array.from(new Set(seen)).join(', ') + ')');
   await loaded(); await ev("document.documentElement.classList.remove('ph', 'ph-bar', 'ph-soon')"); check(await ev("document.querySelector('.top').getClientRects().length > 0"), 'control: without what the head decides the page of a desktop is there'); await ev("document.documentElement.classList.add('ph', 'ph-bar', 'ph-soon')");
-  check(await wait("document.getElementById('ovLoading').hidden", 10000) && (await ev("document.getElementById('ovLoading').textContent")) === 'LOADING', 'stranger: and then the game runs');
+  check(await wait("document.getElementById('ovLoading').hidden && document.getElementById('ovLoading').textContent === 'LOADING'", 10000), 'stranger: and then the game runs');   // (page_first.js takes its line away when it looks the next time)
 });
 
 { const e = S.errs().filter((l) => !/Failed to load resource|40[134]/.test(l)); check(e.length === 0, 'no errors in the page\'s console' + (e.length ? ': ' + e.slice(0, 3).join(' | ') : '')); }

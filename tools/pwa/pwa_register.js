@@ -12,7 +12,13 @@
     // Not before the first picture of the game (app.js says 'ember-shown'): the worker fetches 4 MB, which took the line from the program and the game the player
     // waits for. A page whose console never shows anything registers it all the same, half a minute after it was loaded.
     let done = false;
-    const register = function () { if (done) return; done = true; navigator.serviceWorker.register('sw.js').catch(function () { /* no worker: the page still runs */ }); };
+    // A visitor who has a worker from before: it is asked for a newer one now. The browser does that by itself as well, but some time after the page, and not at all when the page is
+    // left before: somebody who looks in for a few seconds each time would stay on the old version's files. It costs one small request, which the server mostly answers with "unchanged".
+    const register = function () {
+      if (done) return;
+      done = true;
+      navigator.serviceWorker.register('sw.js').then(function (r) { if (r.active && !r.installing && !r.waiting) return r.update(); }).catch(function () { /* no worker, or no network: the page still runs */ });
+    };
     if (window.EP && EP.App && EP.App.shown) { register(); return; }
     document.addEventListener('ember-shown', register, { once: true });
     const late = function () { setTimeout(register, 30000); };

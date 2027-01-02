@@ -1,8 +1,8 @@
 /* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the two
  * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">) and PRECACHE (every staged file
  * except this one and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used).
- *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build or a file is not what its
- *             address says.
+ *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build (at the start and at the
+ *             end: the site may be updated in between) or a file is not what its address says.
  *   activate  deletes the caches of other versions. There is no skipWaiting and no clients.claim: a game that is open keeps the worker and
  *             the files it started with, and a new version takes over when the app is next opened.
  *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=), also when the network takes too long;
@@ -35,8 +35,13 @@ async function rightBytes(entry, response) {   // the response to keep, or null
 // Four files at a time, in the order of the list: the page that is open is being played. What the browser still has from loading that page is asked for with its tag
 // (cache: 'no-cache': the server says "unchanged" and sends nothing) and not fetched a second time, the program before all. What lies under digits of its own content is
 // taken from the version before when that one has it, and when it is right.
+// The site may be updated while this goes on. What is fetched after that under this version's stamp is the next version's, and nothing in it says so; but the page changes with
+// every update, so it is asked for once more when all the rest is there: still this version's page, then so is everything that came before it.
 async function precache() {
   const cache = await caches.open(CACHE);
+  const samePage = async function (response) {
+    if (!(await response.text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
+  };
   const one = async function (entry) {
     const url = new URL(entry, SCOPE);
     const old = DIGITS.test(entry) ? await caches.match(url.href, { ignoreVary: true }) : undefined;
@@ -44,7 +49,7 @@ async function precache() {
     if (!right) {
       const response = await fetch(new Request(url, { cache: 'no-cache' }));
       if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
-      if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
+      if (entry === './') await samePage(response.clone());
       right = await rightBytes(entry, response);
       if (!right) throw new Error(entry + ' is not what its address says');   // (a half-updated site cannot be installed)
     }
@@ -54,6 +59,7 @@ async function precache() {
     let next = 0, failed = false;
     const line = async function () { while (next < PRECACHE.length && !failed) { try { await one(PRECACHE[next++]); } catch (error) { failed = true; throw error; } } };
     await Promise.all([line(), line(), line(), line()]);
+    await samePage(await fetch(new Request(SCOPE, { cache: 'no-cache' })));
   } catch (error) {
     await caches.delete(CACHE);
     throw error;
