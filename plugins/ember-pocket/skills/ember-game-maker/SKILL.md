@@ -34,14 +34,15 @@ Rules: a NEW FILE for every job that grows past about 150 lines or that has its 
 4. **Play it and LOOK**: `ember_play` or `node ember-kit.mjs play game --keys "right 30, a 2" --shots 1,30,60 --sheet .ember-kit/sheet.png`. Open the PNG (the Read tool shows pictures). Is the thing you meant to draw there, readable, in the right place? Title, play, danger and end each get a picture before you call the game done.
 5. **Give it a look and a sound early**, not at the end: after the first playable version, take a look from `ember-look` and write the tunes from `ember-music` (title, play, danger, cues for win and lose) and a sound for every action. Look at the pictures again.
 6. **Test the rules** with `tests/*.test.mjs` and run `ember_test` / `node ember-kit.mjs test`. Test what the game promises (the score goes up when you catch the lamp, you lose a life when hit), not just that it runs.
-7. **Soak it**: `ember_soak` / `node ember-kit.mjs soak game`. Random players find faults and frozen states you did not think of. Each finding comes with the keys that repeat it.
-8. **Grow it** in small steps (levels, enemies, polish), repeating 3 to 7 after each step; every step ends with the game playable.
+7. **Soak it, ONCE, at the end** (after step 9's list is done and the game will not change any more): `ember_soak` / `node ember-kit.mjs soak game`. Random players find faults and frozen states you did not think of. It uses several processes: the 40 runs of a minute of play end in ONE call, well under two minutes. Do not run it after every step and do not split it into many small calls. When it says "enough" (40 runs, no fault), you are done with it; run it again only after a change of rules. Each finding comes with the keys that repeat it.
+8. **Grow it** in small steps (levels, enemies, polish), repeating 3 to 6 after each step (the soak waits for the end); every step ends with the game playable.
 9. **Go through the list "A game someone plays twice" below** with pictures, fix what is missing, and only then hand it over.
 10. **Give the person the link**: `ember_link` / `node ember-kit.mjs link game`. A short address (up to 2,000 characters) is printed: give it whole, unchanged. A long one is NOT printed: `link` writes `.ember-kit/out/play.html`, and the person opens that file in a browser, which sends them to the game (`link game --full` prints the address itself). Size: a link holds about 2.5 bytes of source per character, so a game up to about 80 KB of source (32,000 characters) works as a link, a game under 5 KB fits any chat. Above that `link` refuses; then share the `.ember` files (web app: Share > Download every file; the person opens them again with the game's name button at the top > Open) or publish it (`publish`, when the kit has it). The link carries the game itself; nothing is published by it.
 11. **Publish it, only if the person asks** ("publish it", "put it on the Market"). You cannot sign in for them, and you must not ask for their password or keys. Do this, each command on its own:
     - `node ember-kit.mjs login --slug NAME` (NAME: lower case letters, digits, - and _, the game's short name). It prints a short code and the words to say. Tell the person, in their chat, exactly what it printed: they open `/agent/login` on the site, sign in as usual, read that you ask to publish and update ONE game, for one hour, and say yes or no.
     - `node ember-kit.mjs login --wait` (up to 2 minutes; run it again if they are not done). On yes the kit keeps a pass in `.ember-kit` (never print it, never put it in a file of the game, a report or a link). On no, stop and do not ask again.
     - `node ember-kit.mjs publish game --title "Lamp Catcher" --summary "Catch the falling lamps before the night ends."` (title up to 32, the sentence up to 140, plain characters; `--changelog` says what is new). It counts the version up, takes the list picture from a short play, and prints the short link `.../?cart=NAME`. Give that link to the person. Run it again for an update.
+    - The last line of `publish` says who can open the link. On the real site it is "your friends can open this link": say that to the person in those words. On a Market copy on this computer the link works only here, and the kit says so.
     - Nothing goes out without their yes; the pass only publishes that one game and ends in an hour. `node ember-kit.mjs logout` removes it.
 
 **The live page while you work.** It is the real web app with the project's game. Every save that compiles goes there by itself: the running game goes on with its state (globals keep their values, so a changed starting value shows only after Reset), and starts again when its title or its `@entry` changed. A save that does not compile changes nothing there but a line with file, line and message. So save whole, working steps. A reload of the page starts the game's saves again. The address works only in a browser on the same computer; any program and any user of that computer can open it.
@@ -62,7 +63,7 @@ node ember-kit.mjs check game                       # compile; problems as file:
 node ember-kit.mjs play game --keys "right 30, right+a 4, wait 20, (left 5, a 2) x3" --shots 1,30,60 --sheet .ember-kit/sheet.png
 node ember-kit.mjs play game --keys "a 1" --ticks 600 --watch "score,lives,grid[3]"   # read game values at the shots
 node ember-kit.mjs test                             # tests/*.test.mjs
-node ember-kit.mjs soak game --runs 50 --ticks 3600   # add --pad plus for a game that uses sticks and the L/R/X/Y buttons (auto: chosen from the game)
+node ember-kit.mjs soak game                          # 40 runs of 3600 ticks, several at once, once at the end; add --pad plus for a game that uses sticks and the L/R/X/Y buttons (auto: chosen from the game)
 node ember-kit.mjs docs "spr_fit"                   # search the guide and the console functions
 node ember-kit.mjs link game
 node ember-kit.mjs live game                        # the web app on 127.0.0.1 with the game, swapped at every save (start it in the background)
@@ -136,6 +137,31 @@ Other facts that save a round trip:
 - `rnd(n)`, `frame()` (ticks so far), `clamp_i64`, `abs_i64`, `min_i64`, `max_i64` exist. There is no `rand`, `print`, `sqrt` on `i64` (use `sqrt` on `f32` or avoid).
 - Colliding boxes: `abs_i64(ax - bx) < w && abs_i64(ay - by) < h`.
 - Saves: `save(slot, v)` and `load(slot)` (slots 0 to 63, whole numbers).
+
+## Puzzle levels: made, solved and sorted by a solver
+
+Do not draw puzzle levels by hand and hope. A small solver is in `puzzle/solver.mjs` next to this file (`.claude/skills/ember-game-maker/puzzle/solver.mjs`): copy it to `tests/solver.mjs`. Do not write your own breadth-first search: the fast one is short and is already there (a state is ONE whole number, the queue is a list read with an index, a Map remembers what was seen, a limit stops a too big level, and the answer is the par).
+
+1. Write the rules of ONE move as a JavaScript function on the state number: `moves(s)` gives `[[name, nextState], ...]`. Pack the board into digits or bits (a 4 x 4 board of 3 kinds is `base 3`, 32 bits: fine).
+2. `solve({ start, moves, goals: [...] })` gives `par` (the fewest moves), `path` (the moves that win) and `why` (`won`, `unsolvable`, `limit`). A level that is `unsolvable` or `limit` is thrown away.
+3. MAKE levels with `solveAll({ start: solvedBoard, moves })` (moves that can be undone): it gives how far each state is from the solved board; take states that are far (hard) and near (easy) as starts. Or make them with a seeded random shuffle and keep what `solve` can win.
+4. SORT them with `sortByPar(levels, rules)`: the fewest moves first is the order the player meets them (the curve). Write the sorted list into `levels.ember` (the start boards and the par of each; show the par on screen: "MOVES 5 / 7").
+5. The TEST plays every solution in the game: for each level, start the game on it, press the keys of each move of `path` (one key per move, with a `wait` for the animation), and expect the win state and that the moves used equal the par. A level that the solver wins but the game does not is a bug in the game's rules (or in the solver's copy of them): this is the test that finds it. Also expect that doing nothing never wins.
+
+```js
+import { solve } from './solver.mjs';
+const KEYS = { 0: 'left', 1: 'right', 2: 'up', 3: 'down' };      // the name of a move -> the key that makes it
+export const tests = {
+  'every level is won by its solution': async (game, expect) => {
+    for (let level = 0; level < 12; level++) {
+      game.restart(); game.hold('a', 1); game.wait(5);             // open level `level` (however the game picks it)
+      const r = solve({ start: startOf(level), moves, goals: GOALS });   // the same rules as in the game, written once in JavaScript
+      for (const m of r.path) { game.hold(KEYS[m], 1); game.wait(8); }
+      expect(game.get('won')).toBe(1);
+    }
+  },
+};
+```
 
 ## Tests
 

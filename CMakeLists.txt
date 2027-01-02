@@ -4288,6 +4288,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_music_find
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/music_find_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_music_find PROPERTIES TIMEOUT 120)
+                # the small breadth-first solver of the game-maker skill (par, paths, limits)
+                add_test(NAME console_puzzle_solver
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/puzzle_solver_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_puzzle_solver PROPERTIES TIMEOUT 120)
                 # the same kit seen by somebody who wants to misuse it, and by somebody whose network, disk or folder is not as expected (each guard with a control)
                 add_test(NAME console_agent_kit_safety
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_safety_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})

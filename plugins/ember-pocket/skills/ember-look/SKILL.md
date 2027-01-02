@@ -62,6 +62,16 @@ Without a shader, the same idea with `light()`: `light(brightness)` before `rect
 
 `check` gives a hint when a game has no light or shader at all; it is a hint, not an error: a puzzle game may want a flat look. But decide it, do not forget it.
 
+## A picture needs a PLACE
+
+A pattern is not a picture. A noise or dither shader laid over the whole screen looks like camouflage: the player sees a texture and no world. Before you take a look, say where it is, in three things:
+
+1. **A horizon or a ground.** The screen has an up and a down: sky above a line, ground below it (or water, a floor, a wall and a floor). The line sits about a third or a half of the way down, not at the edge.
+2. **Something near and something far.** Far things are small, pale and slow (hills, stars, a tower); near things are large, dark or bright and fast (a fence, grass, the player). Two layers are enough; one is not.
+3. **One thing that moves by itself**, with nobody touching anything: a flame, a boat, a cloud, a blinking window. The title and the first night need it most.
+
+The pattern shader (noise, dither, waves) is the GROUND: it goes in the lower part of the picture, or in the sky as a faint texture, never over everything. `play` says so when the same kind of pattern covers 70 percent or more of the picture in every shot, and when the last picture is almost one colour. The first night is not an empty screen: it already has the place, the thing that moves, and the first thing the player must reach. Look at the `play` picture of the title, the first ten seconds and the end before you hand over.
+
 ## Not too dark
 
 A night look is a mood, not a black picture. At least a third of the picture, and all of it where the player looks, must be lighter than the middle of the palette: the player, what they must hit or avoid, and the way ahead. Check it on a `play` picture, not in your head: if you can barely see the ground, so can the player. Raise the pool of light round the player, give the sea or ground a second lighter colour, or lift the darkest palette colour. `play` says "this picture is very dark" when the mean light of the last picture is low.

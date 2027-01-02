@@ -513,6 +513,50 @@ global sx: i64 = 0;
   const skM = await soakScenario(mutant('soakfault', 'if (g.fault) findings.push(', 'if (false) findings.push('));
   check(skM.code === 0, 'control: a soak that does not count faults passes the buggy game (the scenario notices)');
 
+  // several workers: the same players as one worker, in one call; what is enough is said
+  {
+    const d = fresh('soakw');
+    write(path.join(d, 'dead.ember'), DEAD);
+    write(path.join(d, 'lamp.ember'), LAMP);
+    const T = (x) => x.out.replace(/, [\d.]+ s;/, ', T s;');
+    const one = await run(KIT, ['soak', 'dead.ember', '--runs', '6', '--ticks', '600', '--seed', '3', '--workers', '1'], baseOpts(d));
+    const three = await run(KIT, ['soak', 'dead.ember', '--runs', '6', '--ticks', '600', '--seed', '3', '--workers', '3'], baseOpts(d));
+    check(one.code === 1 && three.code === 1 && T(one) === T(three) && /seeds 3\.\.8/.test(three.out), 'soak: three workers play the same six seeds as one and say the same, word for word (' + (T(three).split('\n')[0] || '').slice(0, 90) + ')');
+    const mixed = await run(mutant('soakseeds', '      next += n;\n', ''), ['soak', 'dead.ember', '--runs', '6', '--ticks', '600', '--seed', '3', '--workers', '3'], baseOpts(d));
+    check(T(mixed) !== T(one), 'control: workers that all start at the same seed say something else (the check notices)');
+    const bad = await run(KIT, ['soak', 'dead.ember', '--workers', '0'], baseOpts(d));
+    check(bad.code !== 0 && /--workers 1\.\.16/.test(bad.out + bad.err), 'soak: --workers 0 is refused with the range');
+    const many = await run(KIT, ['soak', 'lamp.ember', '--ticks', '120', '--seconds', '100'], baseOpts(d));
+    check(many.code === 0 && /40 runs of 120 ticks \(seeds 1\.\.40\)/.test(many.out) && /enough: 40 runs without a fault/.test(many.out) && /change of rules/.test(many.out), 'soak: the default is 40 runs, and it says that 40 without a fault are enough (again only after a change of rules)');
+    const few = await run(KIT, ['soak', 'lamp.ember', '--runs', '4', '--ticks', '120'], baseOpts(d));
+    check(few.code === 0 && /not enough yet \(4 of 40 runs\)/.test(few.out) && !/\benough: 40/.test(few.out), 'soak: four runs are called not enough yet (control for the sentence above)');
+    const sick = await run(KIT, ['soak', 'dead.ember', '--ticks', '1200', '--seconds', '100'], baseOpts(d));
+    check(sick.code === 1 && !/enough: /.test(sick.out.replace(/not enough yet/g, '')), 'soak: a game with a fault is never called enough');
+  }
+
+  // the place of a picture
+  {
+    const W = 160, H = 144;
+    const pic = (f) => { const rgb = new Uint8Array(W * H * 3); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = f(x, y); const i = (y * W + x) * 3; rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } return { tick: 60, w: W, h: H, rgb }; };
+    const noise = (x, y) => { const v = ((x * 73856093) ^ (y * 19349663)) >>> 0; return [(v >> 3) & 255, (v >> 7) & 255, (v >> 11) & 255]; };
+    const camo = K.pictureNotes([pic(noise), pic((x, y) => noise(x + 5, y + 9))]);
+    check(camo.length === 1 && /same kind of pattern covers at least \d+ percent of the picture in every shot/.test(camo[0]) && /place/i.test(camo[0]), 'play: one pattern over the whole picture in every shot is named (and the fix is a place)');
+    const placed = K.pictureNotes([pic((x, y) => (y < 70 ? [20, 30, 90] : y < 72 ? [200, 200, 200] : noise(x, y))), pic((x, y) => (y < 70 ? [20, 30, 90] : noise(x, y + 3)))]);
+    check(placed.length === 0, 'play: a sky and a horizon with a pattern as the ground is not flagged (control: the same pattern over everything is)');
+    const sometimes = K.pictureNotes([pic(noise), pic(() => [20, 30, 90])]);
+    check(sometimes.every((n) => !/same kind of pattern/.test(n)), 'play: the pattern note needs it in EVERY shot, not in one');
+    const empty = K.pictureNotes([pic(() => [10, 10, 40])]);
+    check(empty.length === 1 && /almost empty/.test(empty[0]), 'play: a picture of one colour is called almost empty');
+    const some = K.pictureNotes([pic((x, y) => (x > 40 && x < 120 && y > 40 && y < 100 ? [250, 200, 0] : [10, 10, 40]))]);
+    check(some.length === 0, 'play: a picture with a shape in it is not called empty (control)');
+    const tick0 = K.pictureNotes([{ ...pic(() => [0, 0, 0]), tick: 0 }]);
+    check(tick0.length === 0, 'play: the picture at tick 0 (before the first draw) says nothing');
+  }
+  {
+    const real = K.linkSentence('https://ember.example', 'https://ember.example/?cart=lamp'), here = K.linkSentence('http://127.0.0.1:8080', 'http://127.0.0.1:8080/?cart=lamp');
+    check(/Your friends can open this link/.test(real) && !/only here/.test(real) && /only here/.test(here) && !/Your friends can open this link/.test(here), 'publish: on the real site the sentence says "your friends can open this link"; a copy on this computer says it opens only here');
+  }
+
   // ============================ sticks and the Plus buttons ============================
   if (sec('-- sticks and Plus buttons: soak, play, tests')) {
     // faults only when the left stick is pushed right AND L2 is held: a player with the classic buttons never finds it

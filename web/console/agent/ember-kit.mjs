@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.5.3';
+export const KIT_VERSION = '1.6.0';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)
@@ -1228,6 +1228,41 @@ function takeSwaps(env, given, ticks) {
   return out;
 }
 
+/**
+ * What the pictures of a play say about the PLACE: one pattern over the whole picture (a ground texture used as a picture), or
+ * an almost empty picture. Each is a note, not an error. A picture of `n` shots: busy = 8 x 8 blocks with a lot of change inside.
+ */
+export function pictureNotes(shots) {
+  const notes = [];
+  const made = [];
+  for (const s of shots) {
+    if (!s.w || !s.h || s.tick === 0) continue;   // (the picture at tick 0 is the empty screen before the first draw)
+    const { w, h, rgb } = s;
+    let busy = 0, blocks = 0;
+    const count = new Map();
+    for (let by = 0; by + 8 <= h; by += 8) for (let bx = 0; bx + 8 <= w; bx += 8) {
+      blocks++;
+      let change = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const i = ((by + y) * w + bx + x) * 3;
+        if (x < 7 && (rgb[i] !== rgb[i + 3] || rgb[i + 1] !== rgb[i + 4] || rgb[i + 2] !== rgb[i + 5])) change++;
+        if (y < 7 && (rgb[i] !== rgb[i + w * 3] || rgb[i + 1] !== rgb[i + w * 3 + 1] || rgb[i + 2] !== rgb[i + w * 3 + 2])) change++;
+      }
+      if (change >= 28) busy++;   // more than a fifth of the 112 neighbour pairs change: a texture, not a shape or an edge
+    }
+    for (let i = 0; i < rgb.length; i += 3) { const k = (rgb[i] << 16) | (rgb[i + 1] << 8) | rgb[i + 2]; count.set(k, (count.get(k) || 0) + 1); }
+    let top = 0;
+    for (const n of count.values()) if (n > top) top = n;
+    made.push({ busy: Math.round(busy / Math.max(1, blocks) * 100), one: Math.round(top / (w * h) * 100) });
+  }
+  if (!made.length) return notes;
+  const low = Math.min(...made.map((m) => m.busy));
+  if (low >= 70) notes.push('note: the same kind of pattern covers at least ' + low + ' percent of the picture in every shot (' + made.length + (made.length === 1 ? ' shot' : ' shots') + '). A pattern shader is a ground, not a picture: give the picture a PLACE (a horizon or a ground, something near and something far, one thing that moves by itself) and keep the pattern to the ground (ember-look, "A picture needs a place").');
+  const last = made[made.length - 1];
+  if (last.one >= 88) notes.push('note: the last picture is almost empty (' + last.one + ' percent is one colour). A first minute needs something to look at: the place, what moves, what the player must reach (ember-look, "A picture needs a place").');
+  return notes;
+}
+
 export async function cmdPlay(env, a) {
   if (!a.path) throw new KitError('play needs a game: play FILE --keys "right 30" ...');
   const seed = a.seed === undefined ? 42 : Number(a.seed);
@@ -1324,6 +1359,7 @@ export async function cmdPlay(env, a) {
     const mean = Math.round(sum / px * 100), share = Math.round(light / px * 100);
     if (share < 10 && mean < 14) lines.push('note: the last picture is very dark (mean light ' + mean + ' of 100; only ' + share + ' percent of it is light). A player sees only what is lit: at least a third of the picture, and all of it where the player looks, should be lighter than the middle of the palette (ember-look, "Not too dark").');
   }
+  for (const n of pictureNotes(shots)) lines.push(n);
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
   if (g.trace.length) {
     // the same line again and again (a game that traces every tick) is one line with a count
@@ -1675,6 +1711,9 @@ function takeWaysAway(print) {
 // ---- soak ----
 
 const SOAK_SECONDS = 90;
+const SOAK_RUNS = 40;         // enough: 40 runs of 3,600 ticks without a fault; again only after the rules of the game change
+const SOAK_ENOUGH = 40;
+const soakWorkersDefault = () => Math.max(1, Math.min(8, (os.availableParallelism ? os.availableParallelism() : os.cpus().length) - 1));
 
 /** A small repeatable random generator. */
 export function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -1718,8 +1757,8 @@ export function padWanted(text) {
 }
 
 export async function cmdSoak(env, a) {
-  if (!a.path) throw new KitError('soak needs a game: soak FILE [--runs 50] [--ticks 3600]');
-  const runs = a.runs === undefined ? 50 : Number(a.runs), ticks = a.ticks === undefined ? 3600 : Number(a.ticks);
+  if (!a.path) throw new KitError('soak needs a game: soak FILE [--runs 40] [--workers N] [--ticks 3600]');
+  const runs = a.runs === undefined ? SOAK_RUNS : Number(a.runs), ticks = a.ticks === undefined ? 3600 : Number(a.ticks);
   const seed0 = a.seed === undefined ? 1 : Number(a.seed);
   if (![runs, ticks, seed0].every(Number.isInteger) || runs < 1 || ticks < 1 || runs > 2000 || ticks > 300000) throw new KitError('soak: --runs 1..2000, --ticks 1..300000, --seed a whole number.');
   const project = loadProject(a.path, env.root);
@@ -1731,6 +1770,27 @@ export async function cmdSoak(env, a) {
   const seconds = a.seconds === undefined ? SOAK_SECONDS : Number(a.seconds);
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) throw new KitError('soak: --seconds needs a whole number from 1 to 3600.');
   const started = Date.now(), end = started + seconds * 1000;   // (an agent's shell gives up after two minutes: better a short answer than none)
+  const workersAsked = a.workers === undefined ? 0 : Number(a.workers);
+  if (a.workers !== undefined && (!Number.isInteger(workersAsked) || workersAsked < 1 || workersAsked > 16)) throw new KitError('soak: --workers 1..16 (default: the processors of this computer, at most 8).');
+  const workers = Math.min(workersAsked || soakWorkersDefault(), runs);
+  if (workers > 1) {
+    // several processes, each with its own seeds: 40 runs of an hour of play in one call, not 26 calls of four
+    const per = Math.floor(runs / workers), extra = runs % workers;
+    let next = seed0;
+    const jobs = [];
+    for (let w = 0; w < workers; w++) {
+      const n = per + (w < extra ? 1 : 0);
+      jobs.push(soakWorker(env, a, { runs: n, seed: next, ticks, seconds: Math.max(1, seconds - 3) }));
+      next += n;
+    }
+    const got = await Promise.all(jobs);
+    const bad = got.find((g) => g.ok === false && g.errors);
+    if (bad) return { ok: false, code: 1, text: 'soak ' + project.name + ': does not compile.\n' + formatProblems(bad.errors).join('\n'), data: { ok: false, errors: bad.errors } };
+    const findings = got.flatMap((g) => g.findings || []).sort((x, y) => x.seed - y.seed);
+    const kindN = (k) => findings.filter((f) => f.kind === k).length;
+    return soakReport(project, { played: got.reduce((n, g) => n + (g.runs || 0), 0), runs, ticks, seed0, seconds, started, findings, near: kindN('over-budget'), slow: kindN('slow'), still: kindN('frozen-picture'),
+      worst: Math.max(0, ...got.map((g) => g.worstPct || 0)), pad: got[0].pad || padAsked, padAsked, workers });
+  }
   let played = 0;
   for (let i = 0; i < runs && Date.now() < end; i++) {
     const seed = seed0 + i;
@@ -1763,6 +1823,27 @@ export async function cmdSoak(env, a) {
       if (ticks >= 300 && hashes.size <= 1) { still++; findings.push({ kind: 'frozen-picture', seed, message: 'the picture never changed in ' + ticks + ' ticks (is the game waiting for a button the random player never pressed? that is fine for a title screen)', repeat }); }
     }
   }
+  return soakReport(project, { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers: 1 });
+}
+
+/** One worker of a parallel soak: the kit again, for its own seeds, answering in JSON. */
+function soakWorker(env, a, part) {
+  const args = [SELF, 'soak', a.path, '--runs', String(part.runs), '--seed', String(part.seed), '--ticks', String(part.ticks), '--seconds', String(part.seconds), '--workers', '1', '--json', '--offline'];
+  if (a.pad !== undefined) args.push('--pad', String(a.pad));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { cwd: env.root || process.cwd(), env: { ...process.env, ...(env.site.base === DEFAULT_SITE ? {} : { EMBER_SITE: env.site.base }), EMBER_KIT_OFFLINE: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => reject(new KitError('soak: a worker could not be started (' + tame(e && e.message, 120) + '). Try --workers 1.')));
+    child.on('close', () => {
+      try { resolve(JSON.parse(out)); } catch { reject(new KitError('soak: a worker gave no answer (' + tame((err || out).trim().split('\n').pop() || 'nothing', 200) + '). Try --workers 1.')); }
+    });
+  });
+}
+
+function soakReport(project, r) {
+  const { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers } = r;
   const faults = findings.filter((f) => f.kind === 'fault');
   const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
   lines.push('pad: ' + (pad === 'plus' ? 'Plus (both sticks, X Y, L R L2 R2 L3 R3 as well as the buttons)' : 'Pocket (the classic buttons only; --pad plus plays sticks and the Plus buttons too)') + (padAsked === 'auto' ? ', chosen from the game' : ''));
@@ -1771,8 +1852,11 @@ export async function cmdSoak(env, a) {
   if (findings.length > 6) lines.push('  ... and ' + (findings.length - 6) + ' more findings');
   if (played < runs) lines.push('stopped after ' + seconds + ' seconds: ' + played + ' of ' + runs + ' runs were played (--seconds N gives more time, --ticks N makes the runs shorter)');
   if (!played) lines[1] = 'nothing can be said yet: not one run was finished';
+  // what is enough: the agent must not soak after every small change
+  if (!faults.length && !near && played >= SOAK_ENOUGH) lines.push('enough: ' + played + ' runs without a fault. Run soak again only after a change of rules, not after each small change; once, at the end, is the way.');
+  else if (!faults.length && !near && played > 0 && played < SOAK_ENOUGH) lines.push('not enough yet (' + played + ' of ' + SOAK_ENOUGH + ' runs): 40 runs without a fault are enough, once, at the end of the work. ' + (played < runs ? 'The time ran out first: --seconds 120 gives more (the tool of an agent usually allows 130), --ticks 1800 makes the runs shorter.' : 'Ask for --runs ' + SOAK_ENOUGH + '.'));
   const bad = faults.length > 0 || near > 0 || !played;
-  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst, pad: pad || padAsked } };
+  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst, pad: pad || padAsked, workers } };
 }
 
 // ---- docs ----
@@ -3093,8 +3177,8 @@ const MCP_TOOLS = [
       pictures: { type: 'string', enum: ['sheet', 'none'], description: 'Send the picture back (default) or only write files.' } }, additionalProperties: false } },
   { name: 'ember_test', description: 'Run the game tests (tests/*.test.mjs, JavaScript) of the project; each test plays the game and checks values and pictures. They run in a process of their own' + (lockFlags() ? ' that is locked in: it reads only their folder, writes only pictures and starts no programs (the report\'s last line says what this Node locks).' : '. THIS NODE HAS NO LOCK for it: the tests run with all rights of the user, like any program.'),
     inputSchema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string' }, description: 'Test files (default all in tests/).' } }, additionalProperties: false } },
-  { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Stops after 90 seconds and says how far it got.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 20.' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' }, pad: { type: 'string', enum: ['auto', 'pocket', 'plus'], description: 'auto (default): the players use both sticks and the Plus buttons when the game reads them; plus or pocket to force one.' } }, additionalProperties: false } },
+  { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Uses several processes, so 40 runs of a minute of play end in one call well under 100 seconds; says when that is enough. Stops after 90 seconds and says how far it got.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 40, which is enough: run it once, at the end.' }, workers: { type: 'integer', description: 'Processes at once (default: the processors here, at most 8).' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' }, pad: { type: 'string', enum: ['auto', 'pocket', 'plus'], description: 'auto (default): the players use both sticks and the Plus buttons when the game reads them; plus or pocket to force one.' } }, additionalProperties: false } },
   { name: 'ember_live', description: 'Serve the real Ember Pocket web app on this computer with the project\'s game open (http://127.0.0.1:PORT/): the person watches and plays in the browser while you build; at every save of the game\'s files the page swaps to the new version by itself (or shows file:line and message when it does not compile). When the person wants to watch, call it FIRST, before you write the game (it can start with the game that is there), and write them the address at once, before your next call (they do not see the results of your tools). A second call gives the same address. With report=true: the last thing the person sent from the page; call it whenever they say "it crashed", "it broke" or "that was a bug" (a fault is sent by itself): what happened, file and line, tick, a picture, the ember_play call that repeats it, and whether it does. Ends with this server.',
     inputSchema: { type: 'object', properties: {
       path: { type: 'string', description: 'A .ember file or folder (default game).' },
@@ -3131,7 +3215,7 @@ export async function mcpCall(env, name, args) {
     case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, pad: args.pad, swaps: args.swaps, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch }); break;
     case 'ember_live': r = await cmdLive(env, { path: defaultTarget(env.root, args.path), restart: args.restart, report: args.report === true || Number.isInteger(args.report) ? args.report : undefined, stop: args.stop, mcp: true }); break;
     case 'ember_test': r = await cmdTest(env, { files: Array.isArray(args.files) ? args.files : [], seed: args.seed }); break;
-    case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 20 : args.runs, ticks: args.ticks, seed: args.seed, pad: args.pad }); break;
+    case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 40 : args.runs, workers: args.workers, ticks: args.ticks, seed: args.seed, pad: args.pad }); break;
     case 'ember_docs': r = await cmdDocs(env, { query: args.query }); break;
     case 'ember_link': r = await cmdLink(env, { path: defaultTarget(env.root, args.path), full: args.full === true }); break;
     case 'ember_music': r = await cmdMusic(env, { path: defaultTarget(env.root, args.path), tune: args.tune, wav: args.wav }); break;
@@ -3631,6 +3715,13 @@ async function iconOf(env, project) {
 
 const bumpPatch = (v) => { const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v)); return m ? m[1] + '.' + m[2] + '.' + (Number(m[3]) + 1) : '1.0.1'; };
 
+/** What to tell the person about the link of a published game: on the real site it is for their friends; a Market on this computer is only a test copy. */
+export function linkSentence(origin, link) {
+  return 'Give the person this link: ' + link + '\n' + (onThisMachine(origin)
+    ? 'This Market is a copy on this computer, so the link opens only here. On the real site your friends can open a link like it.'
+    : 'Your friends can open this link, on any phone or computer, with nothing to install.');
+}
+
 export async function cmdPublish(env, a) {
   const origin = new URL(env.site.base).origin;
   const file = readKitJson(env, PASS_FILE);
@@ -3659,7 +3750,7 @@ export async function cmdPublish(env, a) {
   const r = await marketCall(env, 'POST', '/carts', payload, file.pass);
   if (r.status >= 200 && r.status < 300 && r.body.ok !== false) {
     const link = origin + '/?cart=' + encodeURIComponent(slug);
-    return { ok: true, code: 0, text: 'publish: "' + tame(title, 40) + '" ' + version + ' is on the Market' + (had ? ' (an update)' : '') + (file.handle ? ', under the name "' + tame(file.handle, 40) + '"' : '') + '.\nGive the person this link: ' + link + (icon ? '\n(the picture in the list was taken from a short play)' : '') + (r.body.status === 'pending' || r.body.review ? '\nIt may wait for a moderator before it shows.' : ''), data: { link, version, version_code: versionCode, slug } };
+    return { ok: true, code: 0, text: 'publish: "' + tame(title, 40) + '" ' + version + ' is on the Market' + (had ? ' (an update)' : '') + (file.handle ? ', under the name "' + tame(file.handle, 40) + '"' : '') + '.\n' + linkSentence(origin, link) + (icon ? '\n(the picture in the list was taken from a short play)' : '') + (r.body.status === 'pending' || r.body.review ? '\nIt may wait for a moderator before it shows.' : ''), data: { link, version, version_code: versionCode, slug } };
   }
   const why = tame(r.body.error || ('status ' + r.status), 200);
   let tip = '';
@@ -3681,7 +3772,7 @@ const HELP = `ember-kit ${KIT_VERSION} - make and test Ember Pocket games from a
   node ember-kit.mjs play FILE|DIR [--keys "right 30, a 2" | --keys-file FILE] [--ticks N] [--seed N] [--shots 1,60|every:30|last] [--pad-caps N]
                           [--pad pocket|plus] [--swap TICK=DIR ...] [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR | --saves-in DIR]
   node ember-kit.mjs test [FILES] [--seconds 120]   run tests/*.test.mjs, locked in (the report says what that covers)
-  node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
+  node ember-kit.mjs soak FILE|DIR [--runs 40] [--workers N] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
   node ember-kit.mjs docs [WORDS] [--list]    search the guide and the console functions
   node ember-kit.mjs login --slug NAME [--wait] [--status]   ask the person to let you publish ONE game: prints a code for them to enter on the site; --wait gets the pass
   node ember-kit.mjs publish FILE|DIR --title "..." --summary "one sentence" [--changelog "..."]   publish or update that game (needs a pass); prints the short link
@@ -3703,7 +3794,7 @@ Options for every command: --json (machine output), --site URL (or EMBER_SITE), 
 narrows that to a folder below it.
 Exit codes: 0 good, 1 the game failed, 2 wrong use, 3 the site or cache is not available.`;
 
-const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'runs', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
+const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'saves', 'runs', 'workers', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
 const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop', 'wav', 'full', 'wait', 'status']);
 
 export function parseArgs(argv) {
@@ -3787,7 +3878,7 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
       }
       case 'play': r = await cmdPlay(env, { path: gameOf(root, pos[0], 'play'), keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, swaps: flags.swap, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
       case 'test': r = await cmdTest(env, { files: pos, seed: flags.seed, seconds: flags.seconds }); break;
-      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
+      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, workers: flags.workers, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
       case 'docs': r = await cmdDocs(env, { query: pos.join(' '), list: flags.list, max: flags.max }); break;
       case 'link': r = await cmdLink(env, { path: gameOf(root, pos[0], 'link'), full: flags.full }); break;
       case 'login': r = await cmdLogin(env, { path: pos[0] ? gameOf(root, pos[0], 'login') : null, slug: flags.slug, wait: flags.wait, status: flags.status, seconds: flags.seconds }); break;

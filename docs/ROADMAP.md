@@ -4378,3 +4378,12 @@ Agents write music as `music(r"""tune NAME ...""")` in a function of their own, 
 - **Next:** hearing in the tab what the game plays, with pad and reverb.
 
 Open points: `TODO.md`, "The Music tab knows every tune of a game".
+
+## Agent kit round 6: time, looks, puzzles (2027-01-02, `feat/agent-kit-6`, kit 1.6.0)
+From the third trial round (two games made and published by agents alone; 56 minutes each, 26 soak calls of 4 runs for one game).
+- [x] `soak` plays its runs in several processes (`--workers`, default the processors here, at most 8), 40 runs by default, and says "enough: 40 runs without a fault; again only after a change of rules" or "not enough yet". The skill puts the soak ONCE at the end.
+- [x] `play` notes when the same pattern covers 70 percent or more of every picture, and when the last picture is almost one colour; ember-look has "A picture needs a PLACE" (horizon or ground, near and far, one thing that moves by itself).
+- [x] Puzzle levels: `puzzle/solver.mjs` (breadth first, one number per state, par, limit) and a recipe: levels are made, solved and sorted by the solver, the test plays each solution in the game (`console_puzzle_solver`).
+- [x] `publish` says on the real site "your friends can open this link"; a Market on this computer says the link opens only here.
+- [ ] Round 4 (coordinator): whether `check` can warn when a game has one tune for everything or none at all.
+- [ ] Soak is still slow per run on a busy machine (the engine's own tick is the cost); a faster tick for soak (no drawing between the frame hashes) is the next lever.
