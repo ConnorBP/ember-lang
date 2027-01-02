@@ -165,9 +165,10 @@ void hand_made() {
     }
     for (int how = 0; how < 2; ++how) {   // a slice is stored, or moved, to a place eight bytes on from its own: its length is read before it is written over
         Maker m;
+        for (int i = 0; i < 3; ++i) m.load(VReg(9 + i), -16 - 8 * i);   // (so that all three words are places, and the slice lies there)
         ThinInstr& g = m.op(ThinOp::LoadGlobal, 1, 0, 0, &kSliceI64); g.meta.base_kind = AbsFixup::GlobalsBase; g.meta.addend = 64; g.meta.frame_off = -32;
         if (how == 0) m.store(-24, 1, &kSliceI64);
-        else { m.load(9, -32); m.op(ThinOp::Move, 3, 1, 0, &kSliceI64).meta.frame_off = -24; }
+        else m.op(ThinOp::Move, 3, 1, 0, &kSliceI64).meta.frame_off = -24;
         m.load(5, -16); m.ret(5);
         by_hand(how == 0 ? "a slice stored over its own length" : "a slice moved over its own length", 0, m);
         ok(run({m.f}, bc::BF_None).value == g_globals[9], "the length of the slice arrives");
