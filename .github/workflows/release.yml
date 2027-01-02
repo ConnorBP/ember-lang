@@ -84,38 +84,18 @@ jobs:
 
   build-linux-arm64-portmaster:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    container: debian:bookworm      # one mirror holds both architectures in the same versions; on the runner's own system SDL for ARM64 wanted to take 108 packages back to older ones
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install ARM64 cross-toolchain, arm64 SDL2, and QEMU
         run: |
-          sudo dpkg --add-architecture arm64
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo python3 - <<'PY'
-          from pathlib import Path
-          p = Path('/etc/apt/sources.list.d/ubuntu.sources')
-          blocks = p.read_text().strip().split('\n\n')
-          out = []
-          for b in blocks:
-              # only an entry (it has a line "Types:"): the file may begin with a comment that stands alone
-              if any(l.startswith('Types:') for l in b.split('\n')) and 'Architectures:' not in b:
-                  b = b + '\nArchitectures: amd64'
-              out.append(b)
-          p.write_text('\n\n'.join(out) + '\n')
-          PY
-            CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-            sudo tee /etc/apt/sources.list.d/ubuntu-arm64.sources >/dev/null <<EOF
-          Types: deb
-          URIs: http://ports.ubuntu.com/ubuntu-ports
-          Suites: ${CODENAME} ${CODENAME}-updates ${CODENAME}-security
-          Components: main universe
-          Architectures: arm64
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          fi
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ zip unzip \
-            g++-aarch64-linux-gnu qemu-user libsdl2-dev:arm64
+          dpkg --add-architecture arm64
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ca-certificates curl git python3 file binutils \
+            cmake ninja-build make g++ zip unzip g++-aarch64-linux-gnu qemu-user libsdl2-dev:arm64
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Resolve version
         id: ver
         env:
