@@ -207,7 +207,7 @@ await scenario('A4', { mode: 'strict' }, async (h) => {
 });
 
 await scenario('A5', {}, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.suspendExt(); const a = await h.snap();
+  await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#btnFx'); await h.waitExpr("!!document.querySelector('.dlg-screen')", 3000); await h.suspendExt(); const a = await h.snap();   // Sound stands in the panel of the device's own button
   check(a.last === 'suspended' && a.note, 'A5 suspended, note up');
   const seen = [];
   await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.last === 'running' && !s.note, 5000));
@@ -220,7 +220,7 @@ await scenario('A5', {}, async (h) => {
 });
 
 await scenario('A6', {}, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#musicPanel > summary');
+  await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#tabMusic');
   for (let k = 0; k < 100 && !(await h.c.ev("!!document.querySelector('#musicBody button')")); k++) await h.sleep(100);
   await h.suspendExt();
   const pb = await h.c.ev(`(function () { var b = Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return /^(Play|Stop)$/.test(x.textContent); })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); var r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);

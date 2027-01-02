@@ -22,4 +22,4 @@ html.live.ph .live-bar { position: fixed; top: 6px; left: 6px; right: 6px; z-ind
 html.live.ph .live-problem { max-height: 4.6em; overflow: auto; }   /* a long message must not lie over the screen */
 @media (orientation: landscape) { html.live.ph .live-bar { right: auto; width: min(290px, calc(50vw - 134px)); } }
 /* what the live page has no use for: sharing and publishing (there is no Market here), and the list of games (there is one game) */
-html.live .tb-share, html.live .tb-publish, html.live #cartPick, html.live .top-auth { display: none; }
+html.live #btnShare, html.live #btnGame, html.live .top-auth, html.live #menuApp { display: none; }

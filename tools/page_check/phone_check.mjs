@@ -32,7 +32,7 @@ import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
 import { decodePng } from '../display/gl/png.mjs';
-import { openGame } from './person.mjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 // the number of files of HOMEFIRE is what its folder holds (the cart grows)
@@ -274,52 +274,56 @@ async function main() {
         check(JSON.stringify(await stack()) === (kind === 'bar' ? '["menu"]' : '["code","edmenu"]'), T('the menu opened (' + (kind === 'bar' ? 'More' : 'the editor overflow') + ')'));
         await shot('c_' + w + 'x' + h + '_menu');
         // every control of the menu
-        const hidden = await evj(`['cartPick','btnRun','btnReset','chkKeep','btnFx','btnSound','vol','btnCopy','btnRevert'].filter(function (id) { const e = document.getElementById(id); const r = e.getBoundingClientRect(); let n = e, hid = false; while (n && n !== document.body) { if (getComputedStyle(n).display === 'none' || getComputedStyle(n).visibility === 'hidden') hid = true; n = n.parentElement; } return hid || !e.closest(${JSON.stringify(M)}); })`);
-        check(hidden.length === 0, T('the cart picker, Pause, Reset, Keep, Screen, Sound, volume, Copy and Revert are in the menu' + (hidden.length ? ' (missing: ' + hidden.join(',') + ')' : '')));
+        const hidden = await evj(`['btnGame','btnRun','btnReset','btnShare','phScreen','chkKeep','btnRevert','btnDownload','btnAbout'].filter(function (id) { const e = document.getElementById(id); const r = e.getBoundingClientRect(); let n = e, hid = false; while (n && n !== document.body) { if (getComputedStyle(n).display === 'none' || getComputedStyle(n).visibility === 'hidden') hid = true; n = n.parentElement; } return hid || !e.closest(${JSON.stringify(M)}); })`);
+        check(hidden.length === 0, T('the game, Pause, Restart, Share, Screen and sound, Keep, the original, Download and About are in the menu' + (hidden.length ? ' (missing: ' + hidden.join(',') + ')' : '')));
         await tapSel('#btnRun'); await wait('EP.App.state.paused', 2000);
         const fp0 = await frame(); await sleep(400); const fp1 = await frame();
-        check((await ev('document.getElementById("btnRun").textContent')) === 'Run' && fp1 === fp0, T('Pause pauses the game and the button says Run (frame ' + fp1 + ')'));
+        check((await ev('document.getElementById("btnRun").textContent.trim()')) === 'Play' && fp1 === fp0, T('Pause pauses the game and the button says Play (frame ' + fp1 + ')'));
         await tapSel('#btnRun'); await wait('!EP.App.state.paused', 2000);
         const fr0 = await frame(); const tr0 = Date.now(); await wait(`EP.App.M._ec_stat(0) > ${fr0 + 10}`, 15000); const fr1 = await frame();
         info('the game under the sheet ran ' + (fr1 - fr0) + ' frames in ' + (Date.now() - tr0) + ' ms');   // the speed is told, that it runs is judged
-        check(fr1 > fr0 + 10, T('Run resumes it, and the game runs under the sheet (frame ' + fr0 + ' to ' + fr1 + ')'));
+        check(fr1 > fr0 + 10, T('Play resumes it, and the game runs under the sheet (frame ' + fr0 + ' to ' + fr1 + ')'));
         await tapSel('#btnReset'); await wait(`EP.App.M._ec_stat(0) < ${fr1}`, 5000);
         const fz = await frame();
-        check(fz < fr1, T('Reset restarts the cart (frame ' + fr1 + ' to ' + fz + ')'));
+        check(fz < fr1, T('Restart restarts the game (frame ' + fr1 + ' to ' + fz + ')'));
         const k0 = await ev('document.getElementById("chkKeep").checked'); await tapSel('#chkKeep'); await wait(`document.getElementById("chkKeep").checked !== ${k0}`, 2000);
         check((await ev('document.getElementById("chkKeep").checked')) !== k0, T('Keep state toggles'));
         await tapSel('#chkKeep'); await wait(`document.getElementById("chkKeep").checked === ${k0}`, 2000);
-        // Screen: a row in the sheet
-        await tapSel('#btnFx'); await wait('!document.getElementById("screenPop").hidden', 2000);
-        let sp = await vis('#screenPop');
-        check(!(await ev('document.getElementById("screenPop").hidden')) && sp.inView && !sp.hid, T('Screen opens as a row inside the sheet (' + Math.round(sp.w) + ' px wide, in view)'));
-        await tapSel('#screenPop input[value=crisp]'); await wait('document.getElementById("btnFx").getAttribute("aria-label").indexOf("Crisp") > 0', 2000);
-        check((await ev('document.getElementById("btnFx").getAttribute("aria-label")')).indexOf('Crisp') > 0, T('choosing Crisp changes the screen setting'));
-        await esc();
-        check((await ev('document.getElementById("screenPop").hidden')) && (await stack()).length === (kind === 'bar' ? 1 : 2), T('Esc closes the Screen row first and leaves the sheet'));
-        // Sound and volume
+        // Screen and sound: a sheet over the menu
+        await tapSel('#phScreen'); await wait("document.querySelector('.dlg-screen')", 2000); await still();
+        const sp = await vis('.dlg-screen');
+        check(sp.inView && !sp.hid && Math.abs(sp.b - h) < 1.5, T('Screen and sound opens as a sheet from below (' + Math.round(sp.w) + 'x' + Math.round(sp.h) + ', ends at ' + Math.round(sp.b) + ')'));
+        await tapSel('.dlg-screen input[value=crisp]'); await wait("document.getElementById('btnFx').getAttribute('aria-label').indexOf('Crisp') > 0", 2000);
+        check((await ev("document.querySelector('.dlg-screen input[value=crisp]').checked")) && (await ev("document.getElementById('btnFx').getAttribute('aria-label')")).indexOf('Crisp') > 0, T('choosing Crisp changes the screen setting'));
+        // sound and its strength
         const s0 = await ev('document.getElementById("btnSound").getAttribute("aria-pressed")'); await tapSel('#btnSound'); await wait(`document.getElementById("btnSound").getAttribute("aria-pressed") !== ${JSON.stringify(s0)}`, 2000);
         check((await ev('document.getElementById("btnSound").getAttribute("aria-pressed")')) !== s0, T('Sound toggles'));
         const vr = await rect('#vol'), v0 = await ev('document.getElementById("vol").value');
         await tap(vr.x + vr.w * 0.2, vr.cy); await wait(`document.getElementById("vol").value !== ${JSON.stringify(v0)}`, 2000);
         check(vr.h >= 44 && (await ev('document.getElementById("vol").value')) !== v0, T('the volume slider is at least 44 px high and a tap moves it (' + v0 + ' to ' + (await ev('document.getElementById("vol").value')) + ')'));
-        // Revert: a row with Cancel and Replace
-        await tapSel('#btnRevert'); await wait('!document.getElementById("confirmPop").hidden', 2000);
-        const rp = await vis('#confirmPop');
-        check(!(await ev('document.getElementById("confirmPop").hidden')) && rp.inView && !rp.hid, T('Revert opens its question as a row inside the sheet'));
-        await tapSel('#confirmNo'); await wait('document.getElementById("confirmPop").hidden', 2000);
-        check(await ev('document.getElementById("confirmPop").hidden'), T('Cancel closes it'));
-        // Copy
-        await ev('window.__copied = null'); await tapSel('#btnCopy'); await wait('window.__copied !== null', 2000);
-        check((await ev('window.__copied')) === (await ev('EP.App.editor().getValue()')), T('Copy puts the code on the clipboard'));
-        // the cart picker
-        const pickGap = await ev(`(function () { const s = document.getElementById('cartPick'); return Math.round(s.parentElement.getBoundingClientRect().right - s.getBoundingClientRect().right); })()`);
-        check(pickGap >= 0 && pickGap <= 20, T('the cart picker fills its row of the sheet (' + pickGap + ' px short of the row end)'));
-        // the launcher is first in the picker now and the cart opened is last_ember: take another one than that
+        await esc(); await wait("!document.querySelector('.dlg-screen')", 2000);
+        check((await ev("!document.querySelector('.dlg-screen')")) && (await stack()).length === (kind === 'bar' ? 1 : 2), T('Esc closes that sheet first and leaves the menu'));
+        // the original back: a question with Cancel
+        await tapSel('#btnRevert'); await wait("document.querySelector('.dlg-ask')", 2000); await still();
+        const rp = await vis('.dlg-ask');
+        check(rp.inView && !rp.hid, T('Put the original back asks first, in a sheet'));
+        await tapSel('.dlg-ask [data-value=cancel]'); await wait("!document.querySelector('.dlg-ask')", 2000);
+        check((await stack()).length === (kind === 'bar' ? 1 : 2), T('Cancel closes it and the menu stays'));
+        // the code on the clipboard: Share
+        await ev('window.__copied = null'); await tapSel('#btnShare'); await wait("document.querySelector('.dlg-share [data-act=code]')", 5000); await still();
+        await ev("document.querySelector('.dlg-share [data-act=code]').scrollIntoView({ block: 'center' })"); await still();
+        await tapSel('.dlg-share [data-act=code]'); await wait('window.__copied !== null', 5000);
+        check(String(await ev('window.__copied')).indexOf(await ev('EP.App.editor().getValue()')) >= 0, T('Copy the code in Share puts the code on the clipboard'));
+        await esc(); await wait("!document.querySelector('.dlg-share')", 2000);
+        // the game: its button opens the Open panel
+        await tapSel('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await still();
+        const og = await vis('.dlg-open-game');
+        check(og.inView && !og.hid && og.w === w, T('the name of the game opens the Open panel as a sheet (' + Math.round(og.w) + 'x' + Math.round(og.h) + ')'));
+        await esc(); await wait("!document.querySelector('.dlg-open-game')", 2000);
         await ev(openGame('hello'));
         await wait("EP.App.state.cartId !== 'last_ember'", 8000);
         const title = await ev(`document.querySelector('${M} .ph-mtitle').textContent`);
-        check((await ev('EP.App.state.cartId')) === (await ev("document.getElementById('cartPick').value")) && title.length > 0 && title !== 'LAST EMBER', T('the cart picker switches the cart (' + await ev('EP.App.state.cartId') + ')'));
+        check((await ev('EP.App.state.cartId')) === 'hello' && title === 'Hello', T('a game of that panel opens (' + title + ', ' + await ev('EP.App.state.cartId') + ')'));
         await ev(openGame('last_ember'));
         await wait("EP.App.state.cartId === 'last_ember' && EP.App.state.loaded", 8000);
 
@@ -477,15 +481,15 @@ async function main() {
         await esc(); await wait("document.querySelector('.ide-find').hidden", 2000);
         await openCode(); await tapSel('.ph-head > .ph-ibtn:last-child'); await wait("EP.App.phone.stack().join() === 'code,edmenu'", 5000); await still();
         const items = await evj(`Array.prototype.filter.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null; }).map(function (b) { return b.textContent.trim(); })`);
-        const want = ['Find', 'Go to', 'Sprite', 'Music', 'Undo', 'Redo'].concat(kind === 'bar' ? ['Pause'] : ['Pause', 'Reset', 'Saves', 'Log', 'Docs']);
+        const want = ['Find', 'Go to', 'Sprites', 'Music', 'Undo', 'Redo'].concat(kind === 'bar' ? ['Pause'] : ['Pause', 'Restart', 'Saves', 'Log', 'Docs']);
         check(want.every((t) => items.includes(t)), T('the overflow menu has ' + want.join(', ') + (kind === 'bar' ? '' : ' and the rest of the menu') + (want.every((t) => items.includes(t)) ? '' : ' (got ' + items.join(', ') + ')')));
         check(!items.includes('Files'), T('the overflow menu no longer has Files: its button is on the header'));
         await tapText('.ph-edmenu', 'Pause'); await wait('EP.App.state.paused', 2000);
-        check(await ev("(function () { return Array.prototype.some.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null && b.textContent.trim() === 'Run'; }); })()"), T('Pause in the sheet menu pauses the cart and the item says Run'));
-        // (the action closed the menu: it is opened again for Run)
+        check(await ev("(function () { return Array.prototype.some.call(document.querySelectorAll('.ph-edmenu button'), function (b) { return b.offsetParent !== null && b.textContent.trim() === 'Play'; }); })()"), T('Pause in the sheet menu pauses the game and the item says Play'));
+        // (the action closed the menu: it is opened again for Play)
         await openCode(); await tapSel('.ph-head > .ph-ibtn:last-child'); await wait("EP.App.phone.stack().join() === 'code,edmenu'", 5000);
-        await tapText('.ph-edmenu', 'Run');
-        check(await wait('!EP.App.state.paused', 10000), T('Run in the sheet menu lets it go on'));
+        await tapText('.ph-edmenu', 'Play');
+        check(await wait('!EP.App.state.paused', 10000), T('Play in the sheet menu lets it go on'));
         await shot('m3_' + w + 'x' + h + '_overflow');
         await closeAll();
         await openCode();
@@ -589,7 +593,7 @@ async function main() {
         check((await ev(`document.querySelector('${badgeSel}').textContent`)) === String(await ev('EP.App.state.errCount')) && (await vis(badgeSel)).w > 0, T('the Code button shows the error count'));
         await openCode();
         const status = await ev("document.getElementById('statusText').textContent");
-        check(/error/.test(status) && /#\d+/.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says the errors and the build number, and offers the jump (' + status + ')'));
+        check(/problem|error/i.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says what is wrong and offers the jump (' + status + ')'));
         await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
         const fit = await evj(`(function () { const t = document.getElementById('statusText'); return { sw: t.scrollWidth, cw: t.clientWidth, chip: getComputedStyle(document.getElementById('statusChip')).display }; })()`);
         check(fit.sw <= fit.cw && fit.chip === 'none', T('with errors the status line shows a three-digit build number whole (' + fit.sw + ' in ' + fit.cw + ', chip ' + fit.chip + ')'));
@@ -1082,13 +1086,12 @@ async function main() {
         const edf = await evj("parseFloat(getComputedStyle(EP.App.editor().textarea).fontSize)");
         check(edf >= 16, T('the code input surface is ' + edf + ' px'));
         await ev('EP.App.editor().textarea.blur()'); await keyboard(false);
-        for (const [btn, nm] of [['btnFind', 'Find'], ['btnGoto', 'Go to'], ['btnSprite', 'the sprite editor']]) {
-          await ev(`document.getElementById('${btn}').click()`); await ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'); await still();
+        for (const [btn, nm] of [['btnFind', 'Find'], ['btnGoto', 'Go to'], ['btnSprite', 'the sprites']]) {
+          await ev(btn === 'btnSprite' ? tool('sprites') : `document.getElementById('${btn}').click()`); await ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))'); await still();
           await walk(nm + ' open');
           const fz = (await evj(FIELDS)).filter((f) => f[1] < 16);
           check(fz.length === 0, T('with ' + nm + ' open every field is at least 16 px' + (fz.length ? ': ' + JSON.stringify(fz) : '')));
           await esc(); await ev('new Promise(r => requestAnimationFrame(r))');
-          if (btn === 'btnSprite') await ev(`(function () { const s = document.querySelector('.ide-spr'); if (s && !s.hidden) { const b = s.querySelector('[aria-label=Close], .ide-spr-close'); if (b) b.click(); } })()`);
         }
         await closeAll();
         await shot('ios_' + w + 'x' + h + '_' + label.replace(/[^a-z0-9]+/gi, '_'));
@@ -1258,7 +1261,7 @@ async function main() {
           const bar = (await evj('EP.App.phone.chrome()')) === 'bar';
           if (bar) await openSheet('menu'); else { await openSheet('code'); await openSheet('edmenu'); }
           const s = await evj(`(function () { const b = document.getElementById('btnShare'); b.scrollIntoView({ block: 'nearest' });
-            const r = b.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(b.querySelector('.share-label')); const t = range.getBoundingClientRect();
+            const r = b.getBoundingClientRect(), range = document.createRange(); range.selectNodeContents(b); const t = range.getBoundingClientRect();
             return { menu: !!b.closest(${JSON.stringify(bar ? '.ph-menu' : '.ph-edmenu')}), dx: (t.left + t.right - r.left - r.right) / 2, dy: (t.top + t.bottom - r.top - r.bottom) / 2,
               inside: t.left >= r.left && t.right <= r.right && t.top >= r.top && t.bottom <= r.bottom, text: [t.left, t.top, t.right, t.bottom].map(Math.round), button: [r.left, r.top, r.right, r.bottom].map(Math.round) }; })()`);
           check(s.menu && s.inside && Math.abs(s.dx) <= 2 && Math.abs(s.dy) <= 2, T('Share\'s label is inside its button in ' + (bar ? 'More' : 'the editor menu') + ' and centred (' + s.dx.toFixed(1) + ', ' + s.dy.toFixed(1) + ' px off; text ' + s.text.join(',') + ' in ' + s.button.join(',') + ')'));
@@ -1287,13 +1290,13 @@ async function main() {
     // ---- a rotation with a sheet open; leaving app mode puts every control back ----
     if (await boot(390, 844, { mobile: true })) {
       await sect('resize', async () => {
-        const sig = () => evj(`(function () { const kids = function (sel) { return Array.prototype.map.call(document.querySelector(sel).children, function (c) { return c.id || c.className || c.tagName; }); }; return { toolbar: kids('#toolbar'), work: kids('#workCol').filter(function (c) { return c.indexOf('ph-') < 0; }), sound: kids('.tb-sound'), screen: kids('.tb-screen'), revert: kids('.tb-revert'), field: kids('.tb-field') }; })()`);
+        const sig = () => evj(`(function () { const kids = function (sel) { return Array.prototype.map.call(document.querySelector(sel).children, function (c) { return c.id || c.className || c.tagName; }); }; return { toolbar: kids('#toolbar'), more: kids('#morePop'), code: kids('.codebar'), body: kids('#wsBody'), work: kids('#workCol').filter(function (c) { return c.indexOf('ph-') < 0; }) }; })()`);
         await tapSel('.ph-tab:nth-child(3)'); await wait("EP.App.phone.stack().join() === 'saves'", 3000); await still();
         await setViewport(844, 390, { mobile: true }); await wait("document.documentElement.classList.contains('ph-float')", 3000); await still();
         const s1 = await stack(), c1 = await ev("document.documentElement.classList.contains('ph-float')");
         check(JSON.stringify(s1) === '["saves"]' && c1 && (await ev('document.getElementById("savesPanel").open')), 'rotating to landscape keeps the Saves sheet open and switches to the floating button');
         await noScroll('landscape with a sheet');
-        const holds = (sel) => ev(`(function () { const s = document.querySelector(${JSON.stringify(sel)}); return !!s && s.classList.contains('ph-open') && ['btnRun', 'btnSound', 'cartPick'].every(function (id) { const e = document.getElementById(id); const r = e.getBoundingClientRect(); return s.contains(e) && r.width > 0 && r.height > 0; }); })()`);
+        const holds = (sel) => ev(`(function () { const s = document.querySelector(${JSON.stringify(sel)}); return !!s && s.classList.contains('ph-open') && ['btnRun', 'btnShare', 'btnGame'].every(function (id) { const e = document.getElementById(id); const r = e.getBoundingClientRect(); return s.contains(e) && r.width > 0 && r.height > 0; }); })()`);
         await closeAll(); await openMenu('float');
         check(await ev("!!document.getElementById('btnRun').closest('.ph-edmenu')"), 'in landscape the menu lives in the editor menu');
         await setViewport(390, 844, { mobile: true }); await still();

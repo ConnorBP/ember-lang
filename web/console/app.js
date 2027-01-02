@@ -4951,19 +4951,19 @@
   }
   function exportForHandheld() {
     const H = EP.HandheldExport;
-    if (!H) { refuse('Export for handheld', 'The export is not loaded in this page. Reload it and try again.'); return; }
+    if (!H) { refuse('Put on a handheld', 'This part of the page did not load. Reload the page and try again.'); return; }
     const io = H.browserIo(new URL('handheld/', document.baseURI).href);
     say2('Handheld export: checking the player program...');
     Promise.all([H.loadManifest(io), H.loadKit(io), allCartTexts()]).then(function (r) {
-      if (!r[1].ok) { refuse('Export for handheld', r[1].reason); return null; }
+      if (!r[1].ok) { refuse('Put on a handheld', r[1].reason); return null; }
       const games = handheldGames();
-      if (!games.length) { refuse('Export for handheld', 'There is no game to export.'); return null; }
+      if (!games.length) { refuse('Put on a handheld', 'There is no game to put on it.'); return null; }
       const have = r[0].ok, mb = have ? Math.round(r[0].manifest.size / 1e6) : 0;
       const choices = [];
       if (have) choices.push({ value: 'full', label: 'The player program and the games. Use this the first time (the page downloads about ' + mb + ' MB; the zip is about ' + Math.max(1, Math.round(mb * 0.35)) + ' MB).' });
       choices.push({ value: 'games', label: 'Only the games. Use this when Ember Pocket is on the card already.' });
       return EP.Ui.ask({
-        title: 'Export for handheld',
+        title: 'Put on a handheld',
         text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld. Games from the Market come with their record, and the handheld checks its signature again each time a game starts: a game that changed is run as a community game.' +
           (have ? '' : '\n\nThe player program is not on this site yet, so this export holds only the games: the card needs Ember Pocket on it already.'),
         checks: games.map(function (g) { return { value: g.id, label: g.title + (g.user ? '' : g.market ? (g.record && g.record.official ? ' (from the Market, official)' : ' (from the Market, community)') : ' (ready-made)'), checked: g.current }; }),
@@ -4981,10 +4981,10 @@
           const icon = g.current ? handheldPicture() : null;
           return { title: g.title, source: sourceOut(cartById(g.id), b), icon: icon, name: g.user ? undefined : (g.market ? g.slug : g.id), market: g.market, marketRecord: g.record };
         });
-        if (broken.length) { refuse('Export for handheld', 'An import is broken in ' + broken.join(', ') + ': fix it before the export.'); return null; }
+        if (broken.length) { refuse('Put on a handheld', 'An import is broken in ' + broken.join(', ') + '. Fix it first.'); return null; }
         say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about ' + mb + ' MB) and checking it...'));
         return (gamesOnly ? Promise.resolve({ ok: true, bytes: null }) : H.loadRuntime(io)).then(function (rt) {
-          if (!rt.ok) { refuse('Export for handheld', rt.reason); return null; }
+          if (!rt.ok) { refuse('Put on a handheld', rt.reason); return null; }
           const chosenSlugs = chosen.filter(function (g) { return g.market; }).map(function (g) { return g.slug; });
           const others = cartMarket && typeof cartMarket.installedSlugs === 'function' ? cartMarket.installedSlugs().filter(function (sl) { return chosenSlugs.indexOf(sl) < 0; }).map(function (sl) { return { name: sl, record: cartMarket.exportRecord(sl) }; }) : [];
           return H.build({ games: list, marketOthers: others, sha256Hex: EP.CartMarket && EP.CartMarket.sha256Hex, kit: r[1], runtime: rt.bytes, gamesOnly: gamesOnly, deflate: H.browserDeflate() }).then(function (out) {
@@ -5001,7 +5001,7 @@
           });
         });
       });
-    }).catch(function (e) { refuse('Export for handheld', 'The export failed: ' + String((e && e.message) || e)); });
+    }).catch(function (e) { refuse('Put on a handheld', 'That did not work: ' + String((e && e.message) || e)); });
   }
 
   const actions = {

@@ -33,7 +33,7 @@ for f in "${JSFILES[@]}"; do
   node --check "$f" > "$LOGDIR/check.out" 2>&1 || { cat "$LOGDIR/check.out"; echo "::error::node --check failed on ${f#$ROOT/}"; rc=1; }
 done
 # RC 4.B.13: page files are pure ASCII
-for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html" "$ROOT/web/console/admin/index.html" "$ROOT/web/console/admin/admin.css"; do
+for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ui_kit.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html" "$ROOT/web/console/admin/index.html" "$ROOT/web/console/admin/admin.css"; do
   [ -f "$f" ] || { echo "::error::${f#$ROOT/} is missing"; rc=1; continue; }
   n="$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$f" | wc -c | tr -d ' ')"
   [ "$n" = 0 ] || { echo "::error::${f#$ROOT/} holds $n non-ASCII or control bytes (page files are ASCII only, RC 4.B.13)"; rc=1; }
