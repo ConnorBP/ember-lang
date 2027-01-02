@@ -4435,7 +4435,7 @@ Open points: `TODO.md`, "Functions the interpreter did not decode".
 
 ## The web console: what a player waits for (2027-01-02, branch `perf/web-runtime`)
 The user, 22 December: "What can we do to optimize our web runtime?" The three steps that were left of the five are done or decided: `docs/planning/plan_WEB_RUNTIME.md`.
-- **For a player:** on a cheap phone with a slow line (measured in a slowed browser) the first picture of Ridge Run comes after 9.4 s instead of 14.4, at the next visit after 3.0 instead of 4.1, and at the first visit after an update of the site after 4.2 instead of 13.2. The first seconds of play no longer stutter.
+- **For a player** (measured in a browser slowed down to a phone; seconds to the first picture of Ridge Run): a phone on 4G 7.8 to 4.8, at the next visit 3.8 to 2.0, at the first visit after an update of the site 7.2 to 2.4; a cheap phone on a slow line 15.8 to 9.5, 4.5 to 3.1 and 13.9 to 4.2. The first seconds of play no longer stutter.
 - **How:** the program is a file of its own that the browser compiles while it arrives; nothing else uses the line before the first picture; less to fetch; and what a start works out about a game is kept.
 - **Not built, with numbers:** the console in a worker. It helps only when the page around it is busy, and a player's page is not any more.
 - **Lesson about measuring a slow line:** the browser's own slowed network gives every part of a page a line of its own. The worker that took the line from the program the player waited for was invisible until both went through one.

@@ -62,7 +62,7 @@ Measured in turns, median of three, `?cart=ridge_run`: the first visit on the ch
 
 ## 5. B: less to fetch
 
-- **The module** is 2.98 MB instead of 3.80; over the line 965 KB with its script instead of 1,485 as it was sent. What runs once for a game (reading, checking and lowering its text, its shaders' GLSL, the Market) is built with `-Oz`, what runs in every tick (the interpreter, lists, the console's drawing, the block world) with `-O3` as before. Everything at `-Oz` would be 2.40 MB, but the drawing took 10 to 50 % longer and the interpreter 15 to 40 %. Ticks measured on ten games: no difference. The fallback in plain JavaScript shrank from 8.98 to 6.92 MB.
+- **The module** is 2.98 MB instead of 3.80; over the line 965 KB with its script instead of 1,485 as it was sent. What runs once for a game (reading, checking and lowering its text, its shaders' GLSL, the Market) is built with `-Oz`, what runs in every tick (the interpreter, lists, the console's drawing, the block world) with `-O3` as before. Everything at `-Oz` would be 2.40 MB, but the drawing took 10 to 50 % longer and the interpreter 15 to 40 %. Ticks measured on ten games: no difference. The price: the first compile of Cairnlight's 950 KB of text takes 530 ms instead of 445 on the PC (Ridge Run and the small games: no difference). `-Os` would not have it, and weighs 93 KB more over the line: on a slow line that is more than it saves, on a fast one a little less. The fallback in plain JavaScript shrank from 8.98 to 6.92 MB.
 - **Scripts and styles** are published without comments and indentation (`tools/pwa/thin_scripts.py`): 414 and 32 KB became 295 and 26. Names, code and line breaks stay. `thin_scripts_test` compares every file with its source, by syntax tree where acorn is at hand and word by word with a second reader.
 - **The editor's parts** (assist, go to, find, sprites: 43 KB) after the first picture were built as a trial and measured: no difference that stands out from the noise, and checks that press keys right after the start would have to wait for them. Not done. `EP.Load.group([files], loadScript)` is there for it: a list of files that is loaded in order at its first use, from one place, whatever the page looks like.
 - **Left in the module, not worth its risk now:** the stream library behind the lexer's and the parser's messages (about 20 KB over the line), the first 4 KB of 27 games' texts (about 25).
@@ -124,16 +124,28 @@ A whole tick, drawing included, takes 0.02 to 0.1 ms at the median in every game
 
 ## 10. After
 
-The old site and the new one by turns on the same busy machine, `?cart=ridge_run`, first picture in seconds, median of three:
+The old site (`09935b0f`) and the new one by turns on the same busy machine (load 35 to 55), first picture in seconds, before and now. The middle one of one to seven pairs (Cairnlight on the phone seven, Ridge Run on the phones three, most others one or two): good for the direction and the size of a step, not for the last tenth.
 
-| | before | now |
+| | first visit | second visit | first visit after an update of the site |
+|---|---|---|---|
+| PC, launcher | 1.6 to 1.5 | 1.4 to 0.7 | 1.3 to 0.9 |
+| PC, Ridge Run | 2.6 to 1.7 | 1.6 to 0.9 | 2.2 to 0.8 |
+| PC, Cairnlight | 2.8 to 1.9 | 1.6 to 0.8 | 1.9 to 0.6 |
+| phone, launcher | 7.8 to 4.4 | 2.8 to 1.6 | 5.8 to 2.7 |
+| phone, Ridge Run | 7.8 to 4.8 | 3.8 to 2.0 | 7.2 to 2.4 |
+| phone, Cairnlight | 9.2 to 7.6 | 3.7 to 2.7 | 7.1 to 3.4 |
+| cheap phone, launcher | 14.6 to 9.3 | 4.4 to 3.2 | 13.3 to 4.3 |
+| cheap phone, Ridge Run | 15.8 to 9.5 | 4.5 to 3.1 | 13.9 to 4.2 |
+| cheap phone, Cairnlight | 20.3 to 14.3 | 6.7 to 3.5 | 16.0 to 5.7 |
+
+| over the line, KB | before | now |
 |---|---|---|
-| phone, first visit | 6.7 | 5.0 |
-| phone, second visit | 2.5 | 1.9 |
-| phone, first visit after an update of the site | 6.2 | 2.3 |
-| cheap phone, first visit | 14.4 | 9.4 |
-| cheap phone, second visit | 4.1 | 3.0 |
-| cheap phone, first visit after an update of the site | 13.2 | 4.2 |
+| until the first picture of Ridge Run | 2,080 (and up to 500 of the worker's in between) | 1,440 |
+| of it the program | 1,485 | 965 |
+| of it scripts and styles | 446 | 321 |
+| at the first visit after an update | 1,945 | 336 |
+
+**The first seconds of play,** tasks of the page over 50 ms in 8 to 12 seconds and what they add up to: Ridge Run on the phone 17 (1.8 s) to 2 (0.2 s), on the cheap phone 17 (2.2 s) to 9 (0.7 s); Cairnlight on the phone 12 (1.9 s) to 10 (1.3 s), which is its own world being made.
 
 ## 11. What is left
 
