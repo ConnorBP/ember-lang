@@ -6,8 +6,9 @@
 # usage: tools/test_console_inputs_hash.sh [REPO_ROOT]       prints one line per check and "test_console_inputs_hash: PASS" or exits 1
 set -euo pipefail
 ROOT="$(cd "${1:-$(dirname "$0")/..}" && pwd)"
-T="$(mktemp -d "${TMPDIR:-/tmp}/inputs_hash.XXXXXX")"
-trap 'rm -rf -- "$T"' EXIT INT TERM
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/test_tmp/tidy.sh"
+tidy_mk T inputs_hash
+trap 'exit 130' INT TERM
 cd "$T"
 git init -q .
 mkdir -p src extensions/math thirdparty/ed25519 thirdparty/musl_libm console/core console/kern console/carts tools

@@ -1028,6 +1028,7 @@
     self.setDiagnostics = function (records) {
       const seen = new Set();
       const lines = ta.value.split('\n');
+      const was = errors[errIdx] ? { k: errIdx, msg: errors[errIdx].msg } : null, wasPointed = pointed;
       errors = [];
       (records || []).forEach(function (r) {
         if (!ERROR_KINDS.has(r.kind) || !(r.line > 0) || seen.has(r.line)) return;
@@ -1035,7 +1036,12 @@
         errors.push({ line: r.line, col: r.col, idx: byteColToIndex(lines[r.line - 1] || '', r.col), msg: r.msg });
       });
       errors.sort(function (a, b) { return a.line - b.line; });
+      // A compile that ends after the caret was put on an error (a Log link, Next, the dot) must not take the bubble back to the first one: the
+      // bubble stays with the error the caret is on, and with the message a Log link pointed at when that error is the same.
       errIdx = 0; pointed = null;
+      const here = caretLine();
+      for (let k = 0; k < errors.length; k++) if (errors[k].line === here) { errIdx = k; break; }
+      if (was && wasPointed && wasPointed.k === was.k && errIdx === was.k && errors[errIdx].msg === was.msg) pointed = wasPointed;
       renderMarks();
     };
     self.jumpToError = function (k, said) {

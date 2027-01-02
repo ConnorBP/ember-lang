@@ -26,6 +26,7 @@ const { buildIndex, SHIPPED_CART_META } = require(path.join(ROOT, 'tools', 'mark
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
 const AuthPublishUi = require(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -96,7 +97,7 @@ function makeMemStore() {
 }
 
 async function main() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cart_market_test-'));
+  const scratch = tidy.mk('cart_market_test-');
   process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 
   const officialKp = MC.ed25519KeypairFromSeed('101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f');

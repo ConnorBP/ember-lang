@@ -942,7 +942,7 @@ if(EMBER_FILTER_LAB)
             ${CMAKE_CURRENT_SOURCE_DIR}/extensions/math)
         target_link_libraries(filter_lab PRIVATE ember ember_frontend ember_ext_audio ember_ext_math ember_ext_opt)
     endif()
-    set(FILTER_LAB_TIMEOUT 300)
+    set(FILTER_LAB_TIMEOUT 900)   # (a hang guard: the cascade took 220 s of the 300 on a busy machine)
     if(CMAKE_CROSSCOMPILING_EMULATOR)
         set(FILTER_LAB_TIMEOUT 900)
     endif()
@@ -1023,7 +1023,7 @@ if(TARGET vst3_stress_tests)
     add_test(NAME vst3_fuzz COMMAND vst3_stress_tests fuzz)
     add_test(NAME vst3_soak COMMAND vst3_stress_tests soak --seconds 30)
     set_tests_properties(vst3_stress vst3_realtime_contract vst3_hot_reload_soak vst3_fuzz PROPERTIES TIMEOUT 120)
-    set_tests_properties(vst3_soak PROPERTIES TIMEOUT 60 LABELS soak)
+    set_tests_properties(vst3_soak PROPERTIES TIMEOUT 180 LABELS soak)   # (it runs 30 s by design; 60 was half used on a busy machine)
 endif()
 
 # for_each_array_test: pins the iterable() hook's array<T> case (Tier 1) -
@@ -3912,6 +3912,20 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME blob_store COMMAND blob_store_test)
             set_tests_properties(blob_store PROPERTIES TIMEOUT 120)
 
+            # The helpers that take a test's scratch folders away when it passes (tools/test_tmp/).
+            add_executable(tidy_test tools/test_tmp/tidy_test.cpp)
+            add_test(NAME tidy_cpp COMMAND tidy_test)
+            set_tests_properties(tidy_cpp PROPERTIES TIMEOUT 60)
+            add_test(NAME tidy_sh COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_tmp/tidy_test.sh)
+            set_tests_properties(tidy_sh PROPERTIES TIMEOUT 60)
+            add_test(NAME tidy_sh_posix COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_tmp/tidy_test.sh)   # (the tests run by sh use it, too)
+            set_tests_properties(tidy_sh_posix PROPERTIES TIMEOUT 60)
+            find_program(EMBER_TIDY_NODE node)
+            if(EMBER_TIDY_NODE)
+                add_test(NAME tidy_cjs COMMAND ${EMBER_TIDY_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/test_tmp/tidy_test.cjs)
+                set_tests_properties(tidy_cjs PROPERTIES TIMEOUT 60)
+            endif()
+
             # Scripted stick input (plan_CONSOLE_STICKS 7, 9.5): console_run and the headless runner, with the stick probe cart.
             if(TARGET console_run)
                 find_program(EMBER_BASH_STICKS bash)
@@ -4169,7 +4183,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME pocket_shader_e2e
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_shader_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})
-                set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+                set_tests_properties(pocket_shader_e2e PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77)   # (274 s of the 600 on a busy machine)
                 # What a picture costs in GL work (draw calls, framebuffer switches, texture uploads, bytes) for every bundled game with a shader and every shader
                 # example, against the list console/tests/gl_counts.txt (--update rewrites it): a picture that takes the long way through the pipeline fails here.
                 add_test(NAME pocket_gl_counts
@@ -4186,7 +4200,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME pocket_messages_e2e
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_messages.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test>)
-                set_tests_properties(pocket_messages_e2e PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+                set_tests_properties(pocket_messages_e2e PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)   # (516 s of the 900 on a busy machine)
                 add_test(NAME pocket_overlap_e2e
                     COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/test_overlap_native.sh
                             $<TARGET_FILE:ember_pocket_native> $<TARGET_FILE:pocket_display_gl_test> ${CMAKE_CURRENT_SOURCE_DIR})

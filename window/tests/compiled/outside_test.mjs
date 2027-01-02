@@ -8,6 +8,7 @@ import { readSample } from '../wasm/proof.mjs';
 import { playBoth } from './both.mjs';
 import { make } from './games.mjs';
 import { mod, renamed } from './compiled_test.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 // The deepest calls that the notes of a game.wasm allow, with the baseline code only (--liftoff-only: every variable has its 8 bytes on the stack) and with the
 // optimised code only, in 700 of Node's 984 KB: a trap of the game, never a stop of the engine.
@@ -51,7 +52,7 @@ async function sweep(s, what, programs, least) {
 }
 
 export async function commandTests(s) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-compile-')), at = (f) => path.join(dir, f);
+  const dir = tidy.mk('ew-compile-'), at = (f) => path.join(dir, f);
   // only files of the built folder, copied: nothing of this repository is in reach
   for (const f of ['ember_window.wasm', 'ember_window_compile.wasm', 'ember_window_compile.mjs']) fs.copyFileSync(path.join(DIST, f), at(f));
   const run = (...args) => runWith([], ...args), runWith = (flags, ...args) => { const r = spawnSync(process.execPath, [...flags, at('ember_window_compile.mjs'), ...args.map((a) => (a.startsWith('-') || path.isAbsolute(a) ? a : at(a)))], { encoding: 'utf8', cwd: os.tmpdir() }); return [r.status, (r.stdout + r.stderr).split(dir + path.sep).join('').trim()]; };

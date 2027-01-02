@@ -15,11 +15,12 @@ import { proofOfCompiled } from '../compiled/both.mjs';
 import { games } from '../compiled/games.mjs';
 import { someGames } from '../compiled/games_test.mjs';
 import { gamesFolder, deepFindings } from '../compiled/workers_test.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 if (!process.env.FIREFOX || !process.env.EW_DIST) { console.error('set FIREFOX to the browser and EW_DIST to the built files'); process.exit(2); }
 
 async function firefox() {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-firefox-')), port = await freePort();
+  const profile = tidy.mk('ew-firefox-'), port = await freePort();
   const off = ['app.update.enabled', 'toolkit.telemetry.enabled', 'datareporting.policy.dataSubmissionEnabled', 'browser.shell.checkDefaultBrowser', 'network.captive-portal-service.enabled', 'network.connectivity-service.enabled'];
   fs.writeFileSync(path.join(profile, 'user.js'), off.map((p) => `user_pref("${p}", false);\n`).join('') + 'user_pref("webgl.force-enabled", true);\n');
   const p = spawn(process.env.FIREFOX, ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', String(port), 'about:blank'], { stdio: 'ignore', env: { ...process.env, MOZ_HEADLESS: '1', MOZ_HEADLESS_WIDTH: '1200', MOZ_HEADLESS_HEIGHT: '900' } });

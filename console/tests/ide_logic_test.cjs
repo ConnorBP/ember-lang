@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 const args = process.argv.slice(2);
 if (args.length < 1) { console.error('usage: ide_logic_test.cjs <REPO> [module.js ...]'); process.exit(2); }
@@ -1315,7 +1316,7 @@ section('markdown');
       // 11
       {
         const cp = require('child_process'), os = require('os');
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'embed-'));
+        const tmp = tidy.mk('embed-');
         try {
           const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
           mine.forEach((p) => copy(path.join(GUIDE, p), path.join(tmp, 'docs', 'guide', p)));

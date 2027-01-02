@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEngine as bareEngine } from './bare_engine.mjs';
 import { playSample } from './play_sample.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../..');
@@ -19,7 +20,7 @@ export async function wasmPath() {
 }
 export const realKind = () => (process.env.EW_DIST ? 'dist' : 'bare');
 /** a folder with proof.mjs' data as one file, for the page */
-export function proofFolder(data) { const dir = mkdtempSync(path.join(os.tmpdir(), 'ew-proof-')); writeFileSync(path.join(dir, 'data.json'), JSON.stringify(data)); return dir; }
+export function proofFolder(data) { const dir = tidy.mk('ew-proof-'); writeFileSync(path.join(dir, 'data.json'), JSON.stringify(data)); return dir; }
 
 export async function realTests(s, t) {
   const wp = await wasmPath();

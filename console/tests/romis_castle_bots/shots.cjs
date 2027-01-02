@@ -10,6 +10,7 @@ const want = (process.argv[4] || 'all');
 const BOTS = path.join(repo, 'console/tests/romis_castle_bots');
 const lib = require(path.join(BOTS, 'lib.cjs'));
 const HM = require(path.join(BOTS, 'hub_model.cjs'));
+const tidy = require('../../../tools/test_tmp/tidy.cjs');
 const cart = HM.loadCart(repo);
 const INSTR = lib.instrument(fs.readFileSync(process.env.ROMI_BUNDLE || path.join(repo, 'console/carts/romis_castle.ember'), 'utf8'));
 const TICKS = +(process.env.SHOT_TICKS || 40);
@@ -49,7 +50,7 @@ function spot(name) {
     frames.push({ name: String(r).padStart(2, '0') + '_' + name + (shots > 1 ? '_f' + String(k).padStart(2, '0') : ''), pal: Array.from(M.HEAPU8.slice(p, p + 64)), glow: Array.from(M.HEAPU8.slice(g, g + 32)), level: b[1], plane, fb: Buffer.from(S.fb()).toString('base64') });
     }
   }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shots.'));
+  const dir = tidy.mk('shots.');
   const html = path.join(dir, 'p.html');
   const disp = fs.readFileSync(path.join(repo, 'tools/display/display.js'), 'latin1');
   const presets = JSON.parse(fs.readFileSync(path.join(repo, 'tools/display/presets.json'), 'utf8')).presets;

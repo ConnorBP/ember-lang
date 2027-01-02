@@ -32,20 +32,8 @@ run_bin() {
 
 unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_display_e2e.XXXXXX")"
-# Cleanup deletes only the files this script creates, by name, then rmdirs the known directories. Nothing is deleted recursively;
-# a directory that still holds a file nobody listed (e.g. a save written by the binary) is simply left in place.
-TMP_FILES=("$TMP_DIR/dummy.ppm" "$TMP_DIR/off_dummy.ppm" "$TMP_DIR/off_offscreen.ppm"
-           "$TMP_DIR/scripts/win_cart.ember" "$TMP_DIR/scripts/gl_cart.ember" "$TMP_DIR/scripts/flip_cart.ember"
-           "$TMP_DIR/flip.ppm")
-TMP_DIRS=()   # directories made by the status-bar cases, deepest first
-cleanup() {
-    local f
-    for f in "${TMP_FILES[@]}"; do rm -f "$f"; done
-    for f in ${TMP_DIRS[@]+"${TMP_DIRS[@]}"}; do rmdir "$f" 2>/dev/null || true; done
-    rmdir "$TMP_DIR/scripts" "$TMP_DIR/saves" "$TMP_DIR" 2>/dev/null || true
-}
-trap cleanup EXIT
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk TMP_DIR ember_display_e2e
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # skip <why...>: exit 77 (ctest SKIP), or exit 1 when EMBER_REQUIRE_GL=1 (CI: the shader path must really run).

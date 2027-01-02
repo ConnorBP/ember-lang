@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from './server.mjs';
 import { launch, endBrowser, sleep } from '../../../tools/display/gl/cdp.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 export const WINDOW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export { sleep };
@@ -23,7 +24,7 @@ export async function session({ dist, flags = [], extra = {} } = {}) {
   if (typeof WebSocket === 'undefined') throw new Error('this Node has no WebSocket of its own: use Node 22, or node --experimental-websocket on Node 20');
   const srv = await serve(routes(dist, extra));
   const port = await freePort();
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-browser-'));
+  const profile = tidy.mk('ew-browser-');
   const g = await launch(path.join(profile, 'p'), port, ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...flags]);
   const waitFor = async (expr, ms = 60000) => { for (let t = 0; t < ms; t += 25) { let v; try { v = await g.ev('(' + expr + ')'); } catch (e) { v = false; } if (v) return v; await sleep(25); } throw new Error('timed out waiting for ' + expr); };
   const size = async (width, height, ratio = 1) => { await g.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: ratio, mobile: false }); };

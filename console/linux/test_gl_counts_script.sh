@@ -8,7 +8,8 @@
 set -uo pipefail
 SCRIPT="${1:-}"
 [ -f "$SCRIPT" ] || { echo "usage: $0 <test_gl_counts.sh>" >&2; exit 2; }
-T="$(mktemp -d "${TMPDIR:-/tmp}/ember_gl_counts_script.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk T ember_gl_counts_script
 mkdir -p "$T/repo/console/carts" "$T/repo/console/tests/shaders"
 for c in one two; do printf '@shader\nfn s(x: f32, y: f32) -> i64 { return 1; }\n\n@on_tick\nfn tick() { shade(s); }\n' > "$T/repo/console/tests/shaders/$c.ember"; done
 LIST="$T/repo/console/tests/gl_counts.txt"

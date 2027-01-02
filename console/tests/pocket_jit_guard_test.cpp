@@ -4,6 +4,7 @@
 #include "pocket_backend.hpp"
 #include "pocket_host.hpp"
 #include "pocket_jit_guard.hpp"
+#include "../../tools/test_tmp/tidy.h"
 
 #include <csignal>
 #include <cstdio>
@@ -31,12 +32,7 @@ static void check(bool ok, const std::string& what) {
 struct Saves {
     std::string dir;
     Saves() {
-        const char* base = std::getenv("TMPDIR");
-        std::string tmpl = std::string(base && *base ? base : "/tmp") + "/pocket_jit_guard_test.XXXXXX";
-        std::vector<char> buf(tmpl.begin(), tmpl.end());
-        buf.push_back(0);
-        if (!mkdtemp(buf.data())) { std::printf("FAIL mkdtemp\n"); std::exit(2); }
-        dir = buf.data();
+        dir = tidy::mk("pocket_jit_guard_test");
     }
     std::string path(const char* name) const { return dir + "/" + name; }
     bool has(const char* name) const { struct stat st; return ::stat(path(name).c_str(), &st) == 0; }
@@ -508,5 +504,5 @@ int main() {
     }
 
     std::printf("pocket_jit_guard_test: %d checks, %d failed\n", g_checks, g_fail);
-    return g_fail ? 1 : 0;
+    return tidy::done(g_fail ? 1 : 0);
 }

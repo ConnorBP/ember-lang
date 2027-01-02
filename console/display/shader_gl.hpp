@@ -165,6 +165,11 @@ class ShaderGl {
   const ShaderPace& pace() const { return pace_; }
   ShaderGuard& guard() { return guard_; }
   void test_judge_all(bool on) { judge_all_ = on; }
+  // (tests) the time the pace reads, and a fence that is held back: the judgement of a picture then goes by the numbers a test gives it, not by the clock of a busy machine
+  void test_clock(double (*fn)()) { clock_ = fn; }
+  void test_hold_fence(bool on) { hold_fence_ = on; }   // while on, a look finds the chip still at work
+  bool pace_waiting() const { return fence_ != nullptr; }   // a fence is out (no look has found it done yet)
+  void test_finish_fence() { if (fence_) g_.ClientWaitSync(fence_, 1u /* GL_SYNC_FLUSH_COMMANDS_BIT */, 10000000000ull); }   // the chip is done (real time, as long as it takes); no look is made
   const std::string& pace_key() const { return pace_key_; }   // the key of this cart on this driver (what the guard files name)
   int pace_skipped() const { return pace_skipped_; }
   // Forget every program (a new cart); the textures stay.
@@ -278,6 +283,9 @@ class ShaderGl {
   int links_ = 0, pace_links_ = 0;   // how many programs were built or loaded, and how many of them at the end of the picture before
   double pace_left_ = 0, pace_away_ms_ = 0;   // when the host turned to something else (0: it has not), and how long it was away since the chip was last seen at work
   bool judge_all_ = false;           // (tests: the fault again, builds and the host's own time counted)
+  double (*clock_)() = nullptr;      // (tests) the pace's time in ms; null: the steady clock
+  bool hold_fence_ = false;
+  double pace_now() const;
   bool pace_void();
   void pace_look(bool send);
   ProgramCache cache_;

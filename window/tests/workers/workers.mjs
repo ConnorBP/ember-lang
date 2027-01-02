@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { DIST, WINDOW, proofData } from '../wasm/data.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const START_MS = 180000;      // the first start unpacks and bundles; this is only the end of the patience
@@ -21,7 +22,7 @@ const OWN = () => ({
 export async function startWorker({ files = OWN(), main = 'worker.mjs' } = {}) {
   const wrangler = process.env.EW_WRANGLER, node = process.env.EW_WRANGLER_NODE || process.execPath;
   if (!wrangler || !fs.existsSync(path.join(wrangler, 'bin/wrangler.js'))) throw new Error('set EW_WRANGLER to the folder of the package wrangler (npm install wrangler@4.172.1)');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-worker-'));
+  const dir = tidy.mk('ew-worker-');
   for (const f of ['ember_window.mjs', 'ember_window.wasm']) fs.copyFileSync(path.join(DIST, f), path.join(dir, f));
   for (const [name, from] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });

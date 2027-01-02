@@ -9,6 +9,7 @@ import { proofOfCompiled } from './both.mjs';
 import { games } from './games.mjs';
 import { deepGames, someGames } from './games_test.mjs';
 import { memoryFiles, memoryFindings } from './compiled_test.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 /** The games that bring a module of their own (`of`: another one's). */
 const own = (list) => list.filter((g) => g.of === undefined || g.of === g.name);
@@ -23,7 +24,7 @@ async function deepFiles() { const list = await deepGames(); return { 'deep.json
 export const deepFindings = (d) => Object.entries(d).filter(([, [, compiled]]) => !/^2 .*depth/.test(compiled)).map(([name, v]) => `${name}: ${JSON.stringify(v)}`);
 /** The same as a folder, for a page. */
 export async function gamesFolder(list) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-games-')); for (const [name, bytes] of Object.entries({ ...await gameFiles(list), ...await memoryFiles(), ...await deepFiles() })) fs.writeFileSync(path.join(dir, name), bytes);
+  const dir = tidy.mk('ew-games-'); for (const [name, bytes] of Object.entries({ ...await gameFiles(list), ...await memoryFiles(), ...await deepFiles() })) fs.writeFileSync(path.join(dir, name), bytes);
   return dir;
 }
 

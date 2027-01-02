@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url)), ms = (v) => (v < 10 ? v.toFixed(2) : v.toFixed(0)) + ' ms', least = (l) => Math.min(...l), middle = (l) => [...l].sort((a, b) => a - b)[l.length >> 1];
 const PROCESSES = 7, STARTS = 3;
@@ -29,7 +30,7 @@ async function child(file) {
 
 /** games: as games() of tests/compiled/games.mjs gives them, with their logs: [{ name, source, seed, params, limits, wasm (bytes), log (hex) }] */
 export async function report(games, dist) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-check-')), plain = ({ name, source, seed, params, limits, log }) => ({ name, source, seed, params: params ?? [], limits, log });
+  const dir = tidy.mk('ew-check-'), plain = ({ name, source, seed, params, limits, log }) => ({ name, source, seed, params: params ?? [], limits, log });
   for (const g of games) for (const [how, compiled, warmed] of [['interpreted', false, false], ['compiled', true, false], ['compiled, warmed up', true, true]]) {
     const file = path.join(dir, 'ask.json'), wasm = path.join(dir, g.name + '.wasm'); fs.writeFileSync(wasm, g.wasm); fs.writeFileSync(file, JSON.stringify({ dist, warmed, game: { ...plain(g), wasm: compiled ? wasm : null } }));
     const all = Array.from({ length: compiled ? PROCESSES : 3 }, () => JSON.parse(spawnSync(process.execPath, [here('check.mjs'), 'child', file], { encoding: 'utf8' }).stdout)), of = (k) => `${ms(middle(all.map((x) => x[k])))} (least ${ms(least(all.map((x) => x[k])))})`;
