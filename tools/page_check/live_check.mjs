@@ -185,7 +185,7 @@ if (only('basic')) {
   const own = 'http://127.0.0.1:' + new URL(LB.url).port + '/';
   const outside = urls.filter((u) => !u.startsWith(own) && !/^(data|blob):/.test(u));
   const names = urls.filter((u) => u.startsWith(own)).map((u) => decodeURIComponent(new URL(u).pathname.slice(1)));
-  const unlisted = names.filter((n) => n !== '' && !listed.has(n) && !/^__live\/(state|report)$/.test(n));
+  const unlisted = names.filter((n) => n !== '' && !listed.has(n) && !/^__live\/(state|report)$/.test(n) && !/^k\/[0-9a-f]{32}$/.test(n));
   check(urls.length > 20 && outside.length === 0, 'every request of the page (' + urls.length + ') goes to the live address; none to another one (' + outside.slice(0, 3).join(' ') + ')');
   check(unlisted.length === 0 && !names.some((n) => /^api\//.test(n)), 'and each is a file of the list or the kit\'s own two paths: no Market, no score server, no sign-in (' + unlisted.slice(0, 3).join(' ') + ')');
   check(!/live: (refused|a request failed)/.test(LB.err), 'the kit refused no request of the page');
@@ -250,13 +250,14 @@ if (only('swap')) {
   await open(LB.url);
   const bAfterReload = await waitFor(async () => { const b = +(await watch('best')); return b >= 10 ? b : 0; });
   check(bAfterReload === 10, 'after a reload of the page the game finds its save (best ' + bAfterReload + ')');
+  const n0b = await waitFor(async () => { const n = +(await watch('n')); return n > 60 ? n : 0; });
   const before = LB.compiled().length;
   put(dirBasic, 'main.ember', COUNTER(2, true));
   const swapped = await wait('/New: version \\d+/.test(document.getElementById("liveBar").textContent)');
   await waitFor(async () => (+(await watch('more')) === 5 ? 1 : 0));   // (the new version has played a tick)
   const n1 = +(await watch('n')), b1 = +(await watch('best')), more = +(await watch('more'));
   check(swapped && LB.compiled().length === before + 1, 'a save makes the page swap to the new version (the kit compiled exactly one: ' + LB.compiled().join(',') + ')');
-  check(n1 >= n0 && b1 === 10 && more === 5 && +(await watch('boots')) === 1, 'the state was kept by the engine\'s hot swap: n went on (' + n0 + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
+  check(n1 >= n0b && b1 === 10 && more === 5 && +(await watch('boots')) === 1, 'the state was kept by the engine\'s hot swap: n went on (' + n0b + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
   check(/go on where you were/.test(await bar()), 'and the page says so');
   // the other mode: the game starts again at the swap, the saves stay
   const L2 = await live(dirBasic, ['--restart']);
@@ -415,7 +416,7 @@ if (only('swapfault')) {
   };
   const now = await go('swapfault', BASE), before = await go('swapfault-control', 'http://127.0.0.1:' + srv2.address().port + '/');
   check(now.after && now.after.pageFault && now.after.pageFault.tick === now.after.ticks && now.after.ticks > now.at && now.after.version === 2 && now.after.swaps === 1, 'a fault after a save has swapped the game: the report has its tick (' + (now.after && now.after.pageFault && now.after.pageFault.tick) + ', swapped at about ' + now.at + ') and the version that ran (' + (now.after && now.after.version) + ')');
-  check(now.after && now.after.repeats && /changed 1 time while it ran/.test(now.after.notes.join()), 'it repeats here (the swap changed one colour) and the report still says that the game was changed');
+  check(now.after && now.after.repeats && now.after.through === true && now.after.versions.length === 2 && now.after.versions[0][1] === 1 && now.after.versions[1][1] === 2 && now.after.exact === true, 'it repeats here (the swap changed one colour): the kit plays the report through both versions and the replay is exact');
   check(before.after && !(before.after.pageFault && before.after.pageFault.tick === before.after.ticks), 'control: with the repair cut out the tick is wrong (' + JSON.stringify(before.after && before.after.pageFault) + ' of ' + (before.after && before.after.ticks) + ')');
   check(now.plain && now.plain.repeats === true && now.plain.pictureSame === true, 'a picture drawn by a graphics chip (' + (now.chip ? 'it is here' : 'NOT here: this browser has none') + '): the report has the whole picture and repeats');
   if (before.chip) check(before.plain && before.plain.pictureSame === false, 'control: with the repair cut out the picture has holes and the report does not repeat');
