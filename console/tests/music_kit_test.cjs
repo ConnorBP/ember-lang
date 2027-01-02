@@ -2021,8 +2021,13 @@ async function moduleSections(modPath) {
     const TICKS = 1300;
     const SHOWCASE_PLAIN_MUSIC = new Set(['wyrm_grid', 'lantern_cross', 'kiln_stack', 'drift_rock', 'prism_break', 'room_404']);
     const FALLBACK_CARTS = new Set(['hello', 'last_ember', 'cinder_run', 'launcher']);
+    // The games that read music_pos(). The comparison below (the game with its music, muted, and without it) needs a game that goes the same way whether music plays or not, so a game that asks where its
+    // tune stands cannot be held to it as it is. The panel is right with it all the same: it never touches such a game's own calls (planInsert: a cart that calls a music native takes case 3, the block alone,
+    // or case 1, its own block renewed in place), which is proven here on the whole text. Then the part that does not ask is compared like every other game.
+    // CAIRNLIGHT asks in its endless world only, where the tune of the next land comes in at a bar line (long_voices.ember): its islands and their ten tune blocks are compared.
+    const ASKS_THE_PLACE = { cairnlight: [['global g_world: i64 = 3;', 'global g_world: i64 = 1;'], [/\bmusic_pos\(\)/g, '(0 - 1)']] };
     for (let i = 0; i < n; i++) {
-      const name = R.cartName(i), src = R.cartSrc(i);
+      const name = R.cartName(i); let src = R.cartSrc(i);
       const plan = M.planInsert(src, 0, hearth, { start: true, sym: EPX.Sym.index(src) });
       assert(plan.ok, name + ': planInsert refused: ' + plan.msg);
       // MK 5.2: a cart with no music of its own takes case 2 (block, call in @entry, call in @on_reload), and the music copy is that insert.
@@ -2042,6 +2047,15 @@ async function moduleSections(modPath) {
       } else {
         assert(plan.kase === 2, name + ': planInsert took case ' + plan.kase + ', want 2 (' + plan.msg + ')');
         assert(/^[ \t]*tune_town\(\);/m.test(apply(src, plan)), name + ': case 2 inserted no tune_town(); call');
+      }
+      if (ASKS_THE_PLACE[name]) {
+        assert(hasOwn && /\bmusic_pos\(\)/.test(src), name + ': it does not read music_pos() any more: take it out of ASKS_THE_PLACE');
+        assert(plan.del === '' && plan.ins.replace(M.print(hearth), '').trim() === '', name + ': the panel puts in more than the block');
+        for (const b of M.findBlocks(src)) {
+          const t = M.parse(src.slice(b.start, b.end)).tune, up = M.planInsert(src, 0, t, { start: true, sym: EPX.Sym.index(src) });
+          assert(up.ok && up.kase === 1 && up.at === b.start && up.del === src.slice(b.start, b.end), name + ': renewing the block ' + b.name + ' touches more than the block');
+        }
+        for (const [from, to] of ASKS_THE_PLACE[name]) { const was = src; src = src.replace(from, to); assert(src !== was, name + ': not found: ' + from); }
       }
       const music = hasOwn ? src : apply(src, plan);
       const blocks = M.findBlocks(music);
