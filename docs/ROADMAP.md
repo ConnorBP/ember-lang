@@ -4218,6 +4218,11 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## Audit of the open boxes, 2027-01 (`docs/todo-audit`)
+
+Every open box of `TODO.md` was looked at again on 2027-01-01 against the code, the history and the CI runs of master. 29 were ticked with their evidence, 521 stay open, ten "not pushed" headings name their pull request. What is open is in `docs/planning/plan_OPEN_2027-01.md`: the twenty most worthwhile, then twelve groups with what each gives the user, its size, what it needs (the owner's device, ears or a decision, or nothing) and which lanes can run at the same time; at the end one list for the owner, shortest first. New open items: the nightly `fuzz-arm64` finding and Firefox in the `window` CI job.
+- [ ] Reduce and fix the `fuzz-arm64` nightly finding (seed 28000113) and add Firefox to the `window` job.
+
 ## Tests That Clean Up After Themselves, and the Shaky Ones (2027-01-01)
 
 - **What is new:** a test that makes a scratch folder takes it away when it passes and keeps it, with its path printed, when it fails or when `EMBER_KEEP_TMP=1` is set. One small helper for each kind of test (`tools/test_tmp/`: node, shell for bash and plain sh, C++). The helper only removes what a test made itself, in a folder with a unique name directly under the temp directory; it never follows a link and never removes a whole folder in one command.
