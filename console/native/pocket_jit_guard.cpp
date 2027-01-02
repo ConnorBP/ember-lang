@@ -35,12 +35,16 @@ namespace {
 // What the crash handler may touch: plain static buffers set by arm() BEFORE g_armed is raised.
 char g_crash_path[1024];
 char g_crash_key[256];
+char g_marker_path[1024], g_booting_path[1024];
+std::atomic<bool> g_booting{false};
+void (*volatile g_crash_note)() = nullptr;
 volatile std::sig_atomic_t g_armed = 0;
 
 #if defined(__unix__) || defined(__APPLE__)
 alignas(16) char g_alt_stack[64 * 1024];
 
 void crash_handler(int sig) {
+    if (void (*note)() = g_crash_note) note();
     if (g_armed) {
         const int fd = ::open(g_crash_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
@@ -348,6 +352,7 @@ void JitGuard::arm(const std::string& key, int level) {
     if (cp.size() >= sizeof g_crash_path || key.size() >= sizeof g_crash_key) { armed_ = false; g_armed = 0; return; }   // (a cut path would write the marker somewhere else)
     std::snprintf(g_crash_path, sizeof g_crash_path, "%s", cp.c_str());
     std::snprintf(g_crash_key, sizeof g_crash_key, "%s", key.c_str());
+    std::snprintf(g_marker_path, sizeof g_marker_path, "%s", booting_path().c_str());
     std::atomic_signal_fence(std::memory_order_release);
     g_armed = 1;
     armed_ = true;
@@ -377,6 +382,24 @@ void JitGuard::tick_clean() {
     if (had_strikes || had_stale) save_list();   // a clean session resets the counts
     disarm();
 }
+
+void forget_marker() {
+#if defined(__unix__) || defined(__APPLE__)
+    if (g_booting.exchange(false)) ::unlink(g_booting_path);
+    if (!g_armed) return;
+    g_armed = 0;
+    ::unlink(g_marker_path);
+#endif
+}
+
+void set_boot_marker(const std::string& path) {
+    g_booting.store(false);
+    if (path.empty() || path.size() >= sizeof g_booting_path) return;
+    std::snprintf(g_booting_path, sizeof g_booting_path, "%s", path.c_str());
+    g_booting.store(true);
+}
+
+void set_crash_note(void (*fn)()) { g_crash_note = fn; }
 
 void install_crash_handler() {
 #if defined(__unix__) || defined(__APPLE__)

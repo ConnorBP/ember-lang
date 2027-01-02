@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>web_shader_ways_page</title></head><body><pre id="log">running</pre>
+<script src="../../web/console/ember_console.js"></script>
+<script src="../../web/console/display.js"></script>
+<script src="../../web/console/display_presets.js"></script>
+<script>window.EPS_PACE_OFF = true;   // the run time limit is tested in web_shader_pace_page, not here</script>
+<script src="../../web/console/shader.js"></script>
+<script src="../../web/console/render.js"></script>
+<script>
+// The page's display on every ground it has to stand on: WebGL 2, WebGL 1 (an older browser), none at all, each with pictures of real games and every look; the page made smaller and larger and back;
+// the context lost and restored. The window is the same each time. Prints PASS web_shader_ways_page; NO WEBGL2 when the browser has none.
+(async function () {
+  let fails = 0, checks = 0; const log = [];
+  const say = (s) => { log.push(s); document.getElementById('log').textContent = log.join('\n'); };
+  const ok = (c, m) => { checks++; if (!c) { fails++; say('FAIL ' + m); } };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    if (!document.createElement('canvas').getContext('webgl2')) { say('NO WEBGL2'); return; }
+    const M = await createEmberConsole();
+    const real = HTMLCanvasElement.prototype.getContext;
+    let refused = {};
+    HTMLCanvasElement.prototype.getContext = function (kind, o) { return refused[kind] ? null : real.call(this, kind, o); };
+    const make = (without) => {
+      refused = {}; for (const k of without) refused[k] = true;
+      const cv = document.createElement('canvas'); cv.width = 480; cv.height = 432;
+      const box = document.createElement('div'); box.appendChild(cv); document.body.appendChild(box);
+      const R = EP.Render.create(cv, null);
+      R.first = cv;
+      R.size = (s) => { R.resize(160 * s, 144 * s); R.w = 160 * s; R.h = 144 * s; };
+      R.size(3);
+      R.grab = () => {
+        if (!R.isGL) { const c = R.canvas.getContext('2d'); return c.getImageData(0, 0, R.canvas.width, R.canvas.height).data; }
+        const g = R.gl, px = new Uint8Array(R.w * R.h * 4); g.bindFramebuffer(g.FRAMEBUFFER, null); g.readPixels(0, 0, R.w, R.h, g.RGBA, g.UNSIGNED_BYTE, px); return px;
+      };
+      R.show = (p) => { R.draw(p.fb, { level: p.level, plane: p.plane }); return R.grab(); };   // (drawn and read in one task)
+      return R;
+    };
+    const far = (a, b) => { if (a.length !== b.length) return 999; let w = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d > w) w = d; } return w; };
+    const cols = (a) => { const s = new Set(); for (let i = 0; i < a.length; i += 4) s.add(a[i] << 16 | a[i + 1] << 8 | a[i + 2]); return s.size; };
+
+    // pictures of real games, as the core made them
+    const pics = [];
+    for (const [cart, ticks] of [['launcher', 90], ['ridge_run', 200], ['mosskeep', 120]]) {
+      const b = new TextEncoder().encode(await (await fetch('../carts/' + cart + '.ember')).text());
+      M.HEAPU8.set(b, M._ec_src_buffer(b.length));
+      ok(M._ec_load(b.length, 1) >= 0, cart + ' loads');
+      M._ec_shade_host(0);
+      for (let t = 0; t < ticks; t++) M._ec_tick(t % 40 < 4 ? 16 : 0);
+      const d = M._ec_display(), fp = M._ec_framebuffer(), lp = M._ec_light_plane(), pp = M._ec_palette_rgba();
+      pics.push({ cart, fb: M.HEAPU8.slice(fp, fp + 23040), level: M.HEAPU8[d + 1], plane: M.HEAPU8[d + 2] ? M.HEAPU8.slice(lp, lp + 23040) : null, pal: M.HEAPU8.slice(pp, pp + 64) });
+    }
+    const lit = pics[0].fb.slice(); for (let i = 0; i < 23040; i++) lit[i] = (i / 11 + i / 160 / 9) & 15;
+    pics.push({ cart: 'every colour', fb: lit, level: 80, plane: new Uint8Array(23040).map((_, i) => (i * 7) % 130 > 100 ? 255 : (i * 7) % 130), pal: pics[0].pal });
+
+    const two = make([]), one = make(['webgl2']), none = make(['webgl2', 'webgl', 'experimental-webgl']);
+    ok(two.isGL && two.gl.getParameter(two.gl.VERSION).indexOf('WebGL 2') === 0, 'the first is on WebGL 2');
+    ok(one.isGL && one.gl.getParameter(one.gl.VERSION).indexOf('WebGL 1') === 0, 'the second is on WebGL 1');
+    ok(!none.isGL, 'the third has no WebGL');
+    let worst = 0;
+    const want = new Map();
+    for (const p of pics) for (const look of ['off', 'crisp', 'soft', 'glow']) {
+      for (const R of [two, one, none]) { R.setScreen(look); R.setPalette(p.pal); }
+      const a = two.show(p), b = one.show(p), c = none.show(p), name = p.cart + ' ' + look;
+      want.set(name, a);
+      worst = Math.max(worst, far(a, b));
+      ok(far(a, b) <= 1, name + ': WebGL 1 draws what WebGL 2 does (' + far(a, b) + ')');
+      ok(cols(a) > 3 && cols(c) > 3, name + ': there is a picture, without WebGL too');
+      ok(two.gl.getError() === 0 && one.gl.getError() === 0, name + ': no GL error');
+    }
+    ok(far(want.get('ridge_run soft'), want.get('ridge_run crisp')) > 8, 'control: another look is another window');
+
+    // the page made smaller, larger and back: each size is what a display of that size draws that never had another, and the first size is as it was
+    for (const without of [[], ['webgl2']]) {
+      const R = without.length ? one : two, ground = without.length ? 'WebGL 1' : 'WebGL 2';
+      for (const s of [1, 5, 2, 4, 3]) {
+        const still = make(without);
+        R.size(s); still.size(s);
+        for (const p of [pics[1], pics[3]]) {
+          for (const Q of [R, still]) { Q.setScreen('soft'); Q.setPalette(p.pal); }
+          const a = R.show(p), b = still.show(p);
+          ok(R.first.width === 160 * s && R.first.height === 144 * s && a[a.length - 1] === 255, ground + ', the page at ' + s + ' pixels a cell: the canvas has that size, and its last corner is drawn');
+          ok(cols(a) > 3 && far(a, b) === 0, ground + ', the page at ' + s + ' pixels a cell: as if it had never been another (' + far(a, b) + ')');
+          if (s === 3) ok(far(a, want.get(p.cart + ' soft')) <= (without.length ? 1 : 0), ground + ', back at the first size: the first window');
+        }
+        still.gl.getExtension('WEBGL_lose_context').loseContext();   // (a browser keeps only so many)
+        await sleep(20);
+      }
+      ok(R.gl.getError() === 0, ground + ', after all sizes: no GL error');
+    }
+
+    // the context lost and restored, twice
+    for (const R of [two, one]) for (let round = 0; round < 2; round++) {
+      const ground = R === one ? 'WebGL 1' : 'WebGL 2', lose = R.gl.getExtension('WEBGL_lose_context'), ev = (n) => new Promise((r) => R.first.addEventListener(n, () => r(), { once: true })), p = pics[3];
+      const lost = ev('webglcontextlost'); lose.loseContext(); await lost; await sleep(50);
+      R.setScreen('glow'); R.setPalette(p.pal);
+      ok(!R.isGL && cols(R.show(p)) > 3, ground + ': a picture while the context is lost');
+      refused = R === one ? { webgl2: true } : {};
+      const back = ev('webglcontextrestored'); lose.restoreContext(); await back; await sleep(50);
+      R.size(3);
+      const a = R.show(p);
+      ok(R.isGL && far(a, want.get('every colour glow')) <= (R === one ? 1 : 0), ground + ': after the restore the window is as before (' + far(a, want.get('every colour glow')) + ')');
+      ok(R.gl.getError() === 0, ground + ': after the restore no GL error');
+    }
+    say('INFO WebGL 1 against WebGL 2: at most ' + worst + ' of 255; ' + checks + ' checks');
+  } catch (e) { fails++; say('FAIL exception ' + (e && e.stack || e)); }
+  say(fails ? 'FAILED ' + fails : 'PASS web_shader_ways_page');
+})();
+</script></body></html>

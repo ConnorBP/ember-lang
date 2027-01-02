@@ -26,7 +26,7 @@
 #include "display_core.hpp"
 #include "gles2_lite.hpp"
 #include "halo_cpu.hpp"
-#include "halo_trial.hpp"
+#include "display_way.hpp"
 #include "program_cache.hpp"
 
 namespace ember::display {
@@ -35,20 +35,34 @@ namespace ember::display {
 // anything else (unset, "gpu", "compute", any other word) keeps it on the GPU: in passes, or in one dispatch where the host asks for that (set_halo_compute).
 inline bool halo_cpu_from_env(const char* e) { return e && std::strcmp(e, "cpu") == 0; }
 inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HALO")); }
-// Where a host takes the halo in one compute dispatch without trying it first: the chip and driver it was measured and looked at on, a Mali-G31 with the r13p0 driver. Another Mali (an older
-// or newer driver, another core, the free driver that also names the chip) is tried once by the program itself (DisplayGl::choose_halo): the comparison sees a wrong halo, the clock a
-// slow one, and the note on the card a driver that stops in its compiler.
-// EMBER_HALO=compute asks for it on any chip, any other word (gpu, cpu) for none.
-inline bool halo_compute_wanted(const char* env, const std::string& renderer, const std::string& version) {
-  if (env && *env) return std::strcmp(env, "compute") == 0;
-  return renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos;
-}
-// May the program try the dispatch here? Not where a word was given (EMBER_HALO=try asks for a trial on any chip, also the known one), and not where the processor draws (nothing to win,
-// and the tests' pictures must not hang on a measured time).
-inline bool halo_trial_wanted(const char* env, const std::string& renderer) {
-  if (env && *env) return std::strcmp(env, "try") == 0;
-  for (const char* soft : {"llvmpipe", "softpipe", "swrast", "SwiftShader"}) if (renderer.find(soft) != std::string::npos) return false;
-  return true;
+// How a start comes to its way (display_way.hpp has the ways).
+struct WayWish {
+  enum Mode {
+    Pinned,   // `most`, whatever the chip is: a word was given (EMBER_HALO), a test, a run of a fixed number of ticks. Nothing is noted and nothing compared but the dispatch (see set_halo_compute)
+    Known,    // a chip and driver that were measured and looked at: the dispatch, compared once. Nothing is at risk and nothing is written but that answer
+    Learn     // any other: what the note says, and at the first start what is found out here. `most`: a start that took the place of one that hung goes no higher than this
+  };
+  Mode mode = Pinned;
+  Way most = Way::Three;
+  std::string dir, device;   // where the note lies (the folder of the saved programs; empty: no note), and this machine's own number
+};
+// The wish of a native host. `env` is EMBER_HALO: a way's name ("compute" the dispatch, "gpu" the three passes, "cpu" those and the halo on the processor), or "try": learn on any chip. Unset: the
+// chip it was measured and looked at on, a Mali-G31 with the r13p0 driver, is known; where the processor draws (nothing to win) and where the host asks for a run that is always the same (!may_try)
+// the three passes; every other chip learns (another Mali driver, another core, the free driver that also names the chip). `most_env` is EMBER_HALO_MOST, which a restart sets.
+inline WayWish way_wish(const char* env, const char* most_env, const std::string& renderer, const std::string& version, bool may_try) {
+  WayWish w;
+  const std::string e = env ? env : "";
+  if (e == "compute") { w.most = Way::Dispatch; return w; }
+  if (!e.empty() && e != "try") { way_from(e, w.most); return w; }
+  w.most = Way::Dispatch;
+  if (most_env) way_from(most_env, w.most);
+  if (e.empty()) {
+    if (renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos) { w.mode = WayWish::Known; return w; }
+    for (const char* soft : {"llvmpipe", "softpipe", "swrast", "SwiftShader"}) if (renderer.find(soft) != std::string::npos) may_try = false;
+    if (!may_try) { w.most = Way::Three; return w; }
+  }
+  w.mode = WayWish::Learn;
+  return w;
 }
 
 class DisplayGl : public Sink {
@@ -66,9 +80,24 @@ class DisplayGl : public Sink {
   DisplayGl(const DisplayGl&) = delete;
   DisplayGl& operator=(const DisplayGl&) = delete;
 
-  // Compile and link the programs, create the textures, targets and vertex buffer. A palette/look set before init is kept and
-  // uploaded here. On failure err says why and nothing is left allocated.
+  // Compile and link the programs of this start's way, create the textures, targets and vertex buffer. A palette/look set before init is kept and
+  // uploaded here. On failure err says why and nothing is left allocated: the host draws the flat picture (Way::Flat ends here too).
   bool init(const gl::Gles2& gl, std::string& err);
+  // Which way the pictures are drawn (display_way.hpp), before init. Without a word: the three passes, pinned.
+  void set_way(const WayWish& w) { wish_ = w; }
+  Way way() const { return halo_compute_on() ? Way::Dispatch : way_; }
+  const std::string& way_why() const { return way_why_; }                                      // why, in words for the log
+  // The note, for the watch. `step`: called when the thread that draws goes into a step of the display's that may not come back (what it is), and with nullptr when it is out of it again. Set
+  // only for a chip that learns (WayWish::Learn); a step inside a step is the same step, and each new part of init() is a step of its own.
+  WayKeeper& keeper() { return keeper_; }
+  void set_step(std::function<void(const char* what)> f) { step_ = std::move(f); }
+  void step(const char* what) { if (step_) { WayKeeper::inside(what != nullptr); step_(what); } }   // (the host's own part of a picture: the swap)
+  // The picture drawn last has come to the screen (after the swap). Only then a way counts as good.
+  void shown();
+  // The context was lost: everything on it is given up, and the next init() (the new context, in a game that runs) takes one step down where the chip learns, tries and compares nothing.
+  void context_lost();
+  void drop();   // the GL objects only: a new context that did not come up (the note stays as it is)
+  static constexpr int kThreeOff = 8;   // of 255, in the made-up picture with the strongest halo: what the three passes may be from the seven on a chip nobody has looked at
   // Saved programs (the same files as ShaderGl's, program_cache.hpp): call BEFORE init, which then loads each of its programs from a saved
   // binary when one fits (this driver, this build, this text) and else builds it and saves it. An empty dir, or a driver that cannot save
   // programs, leaves things as they were. Nothing here touches GL until init.
@@ -79,7 +108,7 @@ class DisplayGl : public Sink {
   bool binary_format_ok(uint32_t format) const;   // a format the driver lists for its program binaries
   struct CacheStats { int loaded = 0, built = 0, stored = 0, refused = 0; double load_ms = 0, build_ms = 0; };
   const CacheStats& cache_stats() const { return cstats_; }
-  // Free every GL object. Safe when not initialised; call it while the context is still current.
+  // Free every GL object; the program (or this window) is left in good order. Safe when not initialised; call it while the context is still current.
   void destroy();
   bool ready() const { return ready_; }
   const Info& info() const { return info_; }
@@ -121,17 +150,7 @@ class DisplayGl : public Sink {
   // cheap. A context without compute shaders (under ES 3.1), one that will not build the program, or one whose dispatch does not draw what its passes draw (compared
   // once, on a made-up picture) keeps the passes: halo_compute_on() says which way it went.
   void set_halo_compute(bool on);
-  // The same decided by this chip itself, called once after init. Passes: no dispatch. Known: it was measured on this chip and driver (halo_compute_wanted): compared with the passes at the
-  // first start. Try: a chip nobody has tried. One start there tries it: the picture against the passes', then the time of both ways, and takes it only when it is the same picture and
-  // clearly cheaper. `dir`: the folder of the saved programs, where the answer is noted for this driver and these programs, so that every later start only reads it, and where "trying" stands
-  // while it goes on and until the first pictures of the game are drawn: a start that finds that (the driver hung, the program was ended) keeps the passes for good (halo_trial.hpp). No folder, no room: no trial. True: the dispatch draws.
-  enum class HaloWay { Passes, Known, Try };
-  bool choose_halo(HaloWay way, const std::string& dir);
-  // The dispatch is new here (its first kTrialPictures pictures) and something happened that it may have caused, a lost context: the passes from the next start on.
-  void give_up_halo(const char* why);
-  static constexpr int kTrialPictures = 60;
-  const std::string& halo_why() const { return halo_why_; }                                    // why, in words for the log
-  void test_halo_clock(std::function<double(bool cpu)> ms) { halo_clock_ = std::move(ms); }    // tests: the trial's clocks in ms, the wall's and this thread's
+  void test_halo_clock(std::function<double(bool cpu)> ms) { halo_clock_ = std::move(ms); }    // tests: the clocks of the first start's measuring in ms, the wall's and this thread's
   bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
   // The context has compute shaders, and the dispatch still is not used: its program was not built, a GL error, or the comparison at the start found it apart from
   // the passes (halo_compute_apart(): by how much of 255; -1 before any comparison). A test must not take that for a context without compute shaders.
@@ -211,7 +230,28 @@ class DisplayGl : public Sink {
   bool make_halo_compute(bool compare);
   void made_up_picture(const std::function<void(const PassPlan&)>& f);
   int halo_compute_off();
-  void time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatch);
+  void time_halo_ways(WayCost& passes, WayCost& dispatch);
+  bool build_way(Way w, std::string& err);
+  bool make_things(std::string& err);
+  bool find_way(std::string& err);
+  bool first_picture();
+  int three_off(std::string& err);
+  static std::string way_texts();
+  std::string apart() const;
+  // The seven passes (display_seven.inc), call for call as they were drawn: made only when they draw, or for a comparison.
+  struct Seven {
+    Prog cells, emit, blur, halo;
+    int u_dst = -1, u_off = -1, u_b1 = -1, u_b2 = -1;
+    Target t_cells, a, b, c, d, t_halo;
+    unsigned black = 0;
+  };
+  bool build_seven(Seven& s, std::string& err);
+  bool seven_targets(Seven& s);
+  void free_seven(Seven& s);
+  void seven_blur(Seven& s, const Target& from, const Target& to, double ox, double oy, const double* w);
+  void seven_passes(Seven& s, const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
+  void free_target(Target& t);
+  void free_prog(Prog& p);
   struct Owed { int first = 144, last = -1; };
   struct Plane {               // the colours or the light of a picture in memory
     unsigned tex[2] = {0, 0};
@@ -223,7 +263,8 @@ class DisplayGl : public Sink {
   void send_plane(Plane& p, int unit, const uint8_t* rows);
   void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
   void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl);
-  void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
+  PassPlan plan(const DrawState& st, bool glows);
+  void passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
   void draw_border(int W, int H, int x, int y, int w, int h);
@@ -257,10 +298,25 @@ class DisplayGl : public Sink {
   int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
   unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
   int cs_at_ = 0;
-  std::unique_ptr<HaloTrial> trial_;   // a trial that went well and is not noted yet
-  int trial_left_ = 0;                 // the pictures until it is
   std::function<double(bool)> halo_clock_;
-  std::string halo_why_;
+  WayWish wish_;
+  WayKeeper keeper_;
+  Way way_ = Way::Three;     // the way that is built; the dispatch stands on the three passes and is told by halo_cs_
+  std::string way_why_;
+  Seven seven_;
+  std::function<void(const char*)> step_;
+  int in_step_ = 0;
+  struct Step {              // a step of the display's, as long as it lives
+    DisplayGl& d;
+    Step(DisplayGl& on, const char* what) : d(on) { if (d.in_step_++ == 0) d.step(what); }
+    ~Step() { if (--d.in_step_ == 0) d.step(nullptr); }
+    Step(const Step&) = delete;
+    Step& operator=(const Step&) = delete;
+  };
+  bool lost_ = false;        // the context was lost: the next init() belongs to a game that runs
+  bool counts_ = false;      // the pictures of this start still count for the note
+  bool fresh_picture_ = false;   // a picture was drawn since the last one that was shown
+  long long pictures_ = 0;   // drawn since init
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry
   int glow_mask_ = 0;        // which colours have one, a bit each

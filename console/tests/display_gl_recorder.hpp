@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "display_core.hpp"
+#include "display_seven.inc"
 #include "gles2_lite.hpp"
 
 namespace rec {
@@ -61,6 +62,7 @@ struct Rec {
   int max_tex = 4096;
   bool compile_ok = true;
   bool error_on_teximage = false; // the next TexImage2D raises GL_INVALID_VALUE (0x501)
+  bool keep_log = true;           // false: no line and no count for each call (a test that makes some ten thousand starts)
   // results
   std::vector<std::string> log;                     // one "Name(args)" line per call
   std::vector<std::string> lint;                    // strict-GLES2 violations
@@ -109,6 +111,7 @@ inline std::string fbo_role(unsigned f) {
 }
 inline void lint(const std::string& s) { g->lint.push_back(s); }
 inline void L(const char* fn, std::initializer_list<double> a = {}) {
+  if (!g->keep_log) return;
   std::string s = fn;
   s += "(";
   bool first = true;
@@ -249,7 +252,8 @@ inline void s_LinkProgram(GLuint p) {
     if (src.find("gl_Position") != std::string::npos) s.vs = src; else s.fs = src;
   }
   namespace G = ember::display::glsl;
-  const std::pair<const char*, const char*> roles[] = {{G::kFS_FIRST, "first"}, {G::kFS_ACROSS, "across"}, {G::kFS_DOWN, "down"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
+  namespace O = ember::display::glsl_seven;   // (the seven passes of 2026)
+  const std::pair<const char*, const char*> roles[] = {{O::kFS_CELLS, "cells"}, {O::kFS_EMIT, "emission"}, {O::kFS_BLUR, "blur"}, {O::kFS_HALO, "halo"}, {G::kFS_FIRST, "first"}, {G::kFS_ACROSS, "across"}, {G::kFS_DOWN, "down"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
   s.role = "blit";
   for (const auto& r : roles) if (s.fs == r.first) s.role = r.second;
 }

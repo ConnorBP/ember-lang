@@ -1076,7 +1076,7 @@ The driver's calls are 8.3 ms of the main thread in every picture, all real work
 | the order before | 17.1 |
 | **The tick really beside the chip.** `glFlush` starts the passes into textures, but the driver leaves the window's pass for the swap (6 ms after a flush the swap still took 2.4). A sync object asked with the flush bit starts it: `DisplayGl::begin_now` | 14.85 |
 | **The world's plan and uploads there, too**, before the swap (`world_early` in `pocket_sdl.cpp`) | 14.3 to 14.7 |
-| **The halo in one compute dispatch** (`DisplayGl::set_halo_compute`; on by itself only for the chip and driver measured here, a Mali-G31 with r13p0: `halo_compute_wanted`; `EMBER_HALO=compute` asks for it anywhere, `=gpu` keeps the passes): 3 ms of the driver's calls less | 12.7 |
+| **The halo in one compute dispatch** (`DisplayGl::set_halo_compute`; on by itself for the chip and driver measured here, a Mali-G31 with r13p0; every other chip finds out, 19.2): 3 ms of the driver's calls less | 12.7 |
 
 The planes in one texture (`ShaderGl::send_planes`) take 0.5 ms of the processor away; in the old order that changed nothing.
 In games that never needed the tick beside the chip the dispatch alone counts: Ridge Run 8.3 to 5.6 ms, Mosskeep 6.5 to 4.7, Wyrm Grid (a small shader) 8.7 to 7.0.
@@ -1129,29 +1129,66 @@ Measured in the real program on the ANS13 (RK3326, Mali-G31, driver r13p0), proc
 - **The plan's 4 ms of step 2 of `plan_ARM_SPEED.md` had come already on this handheld,** by the dispatch of section 18. The halo on the processor is dearer than that, and stays what it is: a switch (`EMBER_HALO=cpu`).
 - **On the two ArkOS handhelds nothing had come.** They have the same chip with another driver (r6p0, read from the backups of both cards), and the dispatch ran only on the driver it was measured on.
 
-### 19.2 A chip finds out by itself (`DisplayGl::choose_halo`, `halo_trial.hpp`)
+### 19.2 A chip finds its way by itself (`display_way.hpp`, `DisplayGl::find_way`, `driver_watch.hpp`)
 
-A dispatch that was never tried on a driver can hang in its compiler, draw something else or be slower. So the program tries it once, at its first start on a chip, and keeps the answer in a small file beside the saved programs, one for
-each driver and each text of the programs:
+A program that a driver has never seen can hang it, in its compiler or in a picture, draw something else, or be slower. That holds for the dispatch, and it holds for the three passes of 19.3 as well: the two ArkOS handhelds have drawn with
+the seven passes since there is a display, and with nothing else. So there are four ways, and a start that finds trouble on one goes to the next:
 
-1. It writes `trying` and makes sure that it is on the card. Where that fails (a full card, one that cannot be written) there is no trial.
-2. It builds the dispatch and draws one made-up picture both ways: at most 4 of 255 apart.
-3. It measures both ways, ten times in turn, each picture waited for: the time, and how long the drawing thread was at work. The dispatch is taken when both together are at most four fifths of the passes' and nobody waits more
-   than a quarter longer.
-4. A bad answer is written over `trying` at once, in the same bytes: that needs no room. A good one only when the dispatch has drawn the first 60 pictures of the game, or the program was left in good order before that: a driver
-   that stops on a real picture, or loses the context over it, is then known to the next start as well.
+| | What | Who takes it |
+|---|---|---|
+| dispatch | the glow in one dispatch, the rest in the passes of `three` | the known chip; any other where it is the same picture for clearly less |
+| three | three small passes and the window (19.3) | where the dispatch is not to be had |
+| seven | the seven passes of 2026, their texts frozen (`display_seven.inc`), the same bytes as the old program's; built only when they are needed | where the three hung, were refused, lost the context or drew something else; where no note can be written |
+| flat | no programs of ours: the picture without a look, as with `--display off` | where the seven hang, too |
 
-While this goes on a thread of its own counts the time (`restart_watch.hpp`): a driver that is not through after twenty seconds will not be, and the program starts itself again in its own place, with the passes. Nobody has to
-switch the handheld off before a dark screen.
+**The rule: whatever hangs or fails costs the player one start, never two, and never a file deleted by hand.**
 
-Every later start reads the answer and compares nothing. A start that finds `trying`, or anything it cannot read, keeps the passes for this driver. The chip that was measured (r13p0) is compared once and not timed.
-Runs of a fixed number of ticks (tests) and drivers that draw with the processor never try: their pictures must not hang on a measured time.
+*The note.* One line of 220 bytes in `shader_programs/dw_*.txt`, one file for each device, driver and text of the programs. A start writes what it is about to do before it does it, and waits until the card has it:
 
-`halo_trial_test` has a made-up driver: it ends the program at every one of the trial's calls and looks at the two starts after it, kills a real process, hangs for good, draws wrong, takes longer, spoils the note in every way, fills the card.
-On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255, and 1.8 ms (0.6 of them work of the drawing thread) against 2.9 (1.8) of the three passes below; against the seven it was 1.7 to 3.4. The first
-start takes 2.2 s longer, nearly all of it for building the program, which is saved; every later one brings the display up in 13 ms, where the comparison at each start had made it 66.
+| `at=` | Meaning | If the start ends here without a word |
+|---|---|---|
+| `build` | the way's programs are built; the first time its whole picture is drawn once, and held against the surer way's | one way down |
+| `compare` | the seven are built only to hold the three against them | the three stay, not compared |
+| `ready` | built, no picture in hand: the cart loads, or a game without any light is played | nothing |
+| `draw` | the first picture is in hand, or the first with a glow | one way down |
+| `shown` | a picture with a glow came to the screen and the chip was through with it | counted: the third such start in a row goes one way down |
+| `done` | 60 of them, or an orderly end after at least one: now the way is *good* | - |
+| `hung`, `crashed`, `refused`, `lost` | a fault that was seen | one way down at once |
 
-A note can be taken away by hand (`shader_programs/ht_*.txt`): the next start tries again. `DISPLAY halo=...` in the log says what was chosen and why.
+- **Nothing tells the power switch from a machine that stood still altogether.** So `build` and `draw` take the safe side. They stand for a few hundredths of a second in a start that has its programs on the card, and the player's switch
+  seldom meets them; what it costs then is some milliseconds a picture, not the picture. The one exception: the seven, once good, go down only for a fault that was seen or the third start in a row, because below them the looks are gone.
+- **A refused program costs nothing:** the next way is taken in the same start. Of the seven it is asked again at each start.
+- **A lost context** goes one way down in the game that runs: the new context builds the surer way, tries and compares nothing. Never below the seven.
+- **A new driver or new texts** have a note of their own. So has the other handheld when the card moves: the device's number is in the name.
+- **A note that cannot be read** means the seven, and is written anew. Where none can be written (a full card, one that is read only) nothing is tried: the seven.
+
+*The first start on a chip nobody has tried:* the three passes are built and drawn once; the seven are built and the same made-up picture held against them (at most 8 of 255 apart; it is 2); the dispatch is built and held against the
+three (at most 4); both are timed ten times in turn. The dispatch is taken when its time and its work for the processor together are at most four fifths of the passes' and nobody waits more than a quarter longer. Later starts build their
+own way and compare nothing.
+
+*The watch.* While a way is on trial the drawing thread says when it goes into a step of the display's and when it is out again: two numbers in memory. A thread looks at them once a second, after the first 60 pictures once in ten. Each
+program's build, each comparison, each picture and each swap is a step of its own. When one takes longer than fifteen seconds the thread writes `hung`; and as long as this start has shown no picture at all, it starts the program again in its own
+place (`execve`, every file of the old one closed), which then goes no higher than the next way, whatever the card says. Nobody has to switch the handheld off before a dark screen. A game that runs is never started again: its next start
+takes the surer way. A step that comes back after all takes the word back. A crash of the drawing thread inside a step is noted by the program's handler for crashes. What a cart's own
+shader does, also in the one pass it shares with the display, is no step of the display's and is never held against its way; but a context that is lost over it is, for nothing tells the two apart.
+
+*Why fifteen seconds.* Measured on the ANS13 as on a chip nobody has tried, with no saved program, nothing of the card in memory and the chip at rest: the longest step is the build of the dispatch, 1.2 s; the next are the builds of the
+three passes, 0.2 to 0.25 s each; the whole first start of the display 2.5 s. With six endless loops on its four cores the longest took 1.8 s, with twelve 4.1 s. So a step has thirteen times what it takes, and nearly four times the worst that could be made;
+what is left is for an older compiler and for a card that rests for some seconds while a program is saved. A step that is given up although it would have come back costs a start of the program's own and one way down. Every step has the whole time for itself: how many there are does not matter.
+A later start on such a chip brings the display up in 15 ms (13 on the known one) and writes its note five times; what that takes on a slow card was not measured, for the bench writes nothing to the card.
+
+*The known chip* (Mali-G31 with r13p0) is compared once, at its first start, and that is all that is ever written. There is no watch, and nothing takes the dispatch back: not the switch, and not a lost context (a cart's own shader
+that takes too long loses it just as well, and here the dispatch has been measured and looked at).
+Runs of a fixed number of ticks (tests) and drivers that draw with the processor take the three passes: their pictures must not hang on a measured time.
+
+*Words:* `EMBER_HALO=compute`, `=gpu` (the three), `=seven` or `=flat` says the way and nothing is noted; `=try` learns on any chip. `DISPLAY halo=...` in the log says what was chosen and why.
+
+*Tests.* `display_way_test` has a made-up driver. It stands a start on every rung, lets it hang at every call, seen by the watch and seen by nobody, in the first, second and third start of a row, and asks the next start for its pictures;
+lets each thing of the driver hang in every start; ends, kills and crashes; loses contexts at every age; spoils notes and cards in every way; and lets the real watch start a real process again. `pocket_display_gl_test` holds the seven to
+the reference's limits. Where the rule does not hold: a machine that stands still altogether, the
+watch with it, between the second picture with a glow and the sixtieth costs three starts, and one that does so later is never found out, for both look like a player who has had enough. Each of these starts showed pictures.
+
+On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255, and 1.8 ms (0.6 of them work of the drawing thread) against 2.9 (1.8) of the three passes; against the seven it was 1.7 to 3.4.
 
 ### 19.3 Three small passes instead of seven (the web page, and every chip without the dispatch)
 
