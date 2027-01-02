@@ -5,7 +5,8 @@
 // The names of the boards are read from the games' own sources (console/carts/*.ember and market/carts/*/cart.ember). What a program
 // cannot read there stands in RULES below, one line a board: which score is the best one and the highest score the game can give,
 // as a formula over the constants of the game, so a changed constant changes the table. A limit is generous: an honest run never
-// reaches past it. `max: null` says that nobody can name a highest score, and why.
+// reaches past it. `max: null` says that nobody can name a highest score, and why. Where the lowest value is the best one (`best: 'low'`, a time),
+// `min` is the time nobody can beat, and `max` the longest the game keeps.
 // A game with a board that has no line here is an error, and so is a line whose board no game has (but `earlier: true`).
 'use strict';
 
@@ -14,10 +15,29 @@ const path = require('path');
 
 const ENDLESS = 'the run goes on for as long as the player lasts';
 
+// Wildfire Karts: the ticks of a race nobody can beat. The way is the laps (the grid stands behind the line, which only adds to it); in a tick a kart goes at most
+// its speed, and that is never more than the top speed of the fastest driver with a push (kstep: every speed is held to its target), made longer by the
+// inside of the sharpest bend at the wall: spd + spd * (x * bend / 1000) / 800. As if it drove like that from the first tick to the last.
+function kartsFastest(c, t) {
+  let bend = 0, top = 0;
+  for (let i = 0; i < c('RUN_ROW') / 2; i++) bend = Math.max(bend, Math.abs(c('TRK_RUN', t * c('RUN_ROW') + i * 2 + 1)));
+  for (let d = 0; d < c('NDRV'); d++) top = Math.max(top, c('DRV_TOP', d));
+  const spd = Math.floor(Math.floor(c('TOP') * top / 100) * c('BOOST_PCT') / 100);
+  const step = spd + Math.floor(spd * Math.floor(c('WALL') * bend / 1000) / 800);
+  return Math.ceil(c('LAPS') * c('TRK_N', t) * c('SEG') * 256 / step);
+}
+const KARTS_RACE = (t) => ({ best: 'low', min: (c) => kartsFastest(c, t), max: (c) => c('SV_TIME') - 1, why: 'a time in ticks: at least the way at the highest speed there is, at most what the save keeps' });
+const KARTS_CUP = (heat) => ({ best: 'low', min: (c) => [0, 1, 2, 3].reduce((s, t) => s + kartsFastest(c, t), 0), max: (c) => c('SV_TIME') - 1, why: 'a time in ticks: the four races of the ' + heat + ' cup, each at least the way at the highest speed there is' });
+
 // c(NAME) is the value of `const NAME: i64 = ...;` in the game's source, c(NAME, i) the i-th number of a list
 const RULES = {
   blaze_maze: { main: { max: null, why: ENDLESS } },
   cinder_run: { main: { max: null, why: ENDLESS } },
+  ember_brawl: {
+    // eb_win: EB_FIGHT for each of the five fights, and the points, which the save stops at SV_TOP
+    main: { max: (c) => 5 * c('EB_FIGHT') + c('SV_TOP'), why: 'all five fights of the WARM ladder and the most points the save keeps' },
+    wild: { max: (c) => 5 * c('EB_FIGHT') + c('SV_TOP'), why: 'all five fights of the WILD ladder and the most points the save keeps' },
+  },
   drift_rock: { main: { max: null, why: ENDLESS } },
   ember_pinball: {
     main: { max: null, why: 'the board of the first table, which an older copy of the game still plays; a ball can stay in play without end', earlier: true },
@@ -63,6 +83,11 @@ const RULES = {
   tidewatch: { main: { max: (c) => 1000 + 10 * c('TW_PAR_SECS') + 250 * 16, why: 'the campaign in no time with every relic (tw_score_at)' } },
   updraft: { main: { max: null, why: ENDLESS } },
   warmlings: { main: { max: () => 10 * 655350, why: 'ten times what the save can hold of a house' } },
+  wildfire_karts: {
+    main: KARTS_CUP('WARM'),
+    wild: KARTS_CUP('WILD'),
+    track1: KARTS_RACE(0), track2: KARTS_RACE(1), track3: KARTS_RACE(2), track4: KARTS_RACE(3),
+  },
   wyrm_grid: {
     main: { max: null, why: ENDLESS },
     portals: { max: null, why: ENDLESS },
@@ -142,6 +167,12 @@ function makeTable(games, rules) {
       try { max = typeof r.max === 'function' ? r.max(c) : r.max; } catch (e) { problems.push(slug + ' ' + b + ': ' + e.message); continue; }
       if (max !== null && !(Number.isInteger(max) && max > 0 && max <= 2000000000)) { problems.push(slug + ' ' + b + ': no usable highest score (' + max + ')'); continue; }
       row[b] = { best: r.best === 'low' ? 'low' : 'high', max, why: r.why };
+      if (r.best === 'low') {
+        let min = null;
+        try { min = typeof r.min === 'function' ? r.min(c) : r.min; } catch (e) { problems.push(slug + ' ' + b + ': ' + e.message); continue; }
+        if (!(Number.isInteger(min) && min > 0 && (max === null || min < max))) { problems.push(slug + ' ' + b + ': the lowest value is the best one, so the line needs a min above 0 (' + min + ')'); continue; }
+        row[b] = { best: 'low', min, max, why: r.why };
+      }
     }
     if (Object.keys(row).length) table[slug] = Object.fromEntries(Object.keys(row).sort().map((k) => [k, row[k]]));
   }

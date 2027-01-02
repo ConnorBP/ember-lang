@@ -17,7 +17,7 @@ const RULES = [   // [what stands in v3, what stands here, how often]
   ['// One canonical file (console/shared/scoreboard_v3.ember). A cart that calls palette() carries a byte-identical copy as\n' +
    '// its scoreboard.ember; a cart that does not keeps overlay v2 (console/carts/last_ember/scoreboard.ember). Tests check both.\n',
    '// Made from console/shared/scoreboard_v3.ember by `node console/shared/scoreboard_own.cjs`; do not edit. The game draws its own\n' +
-   '// values, colour 15 is left to Romi, and light() is never called. Tests check it byte for byte.\n', 1],
+   '// values, colour 15 is left to Romi, and the light plane is never touched. Tests check it byte for byte.\n', 1],
   ['// The cart defines these four things in its own constants file, never here:\n', '// The cart defines these things in its own file, never here:\n', 1],
   ['// number of boards, 1..4 (board 0 is "main")\n', '// number of boards, 1..8 (board 0 is "main")\n', 1],
   ["//   fn lb_cart_board_label(i: i64) { text(\"MAIN\"); }               // draws board i's label at the cursor\n",

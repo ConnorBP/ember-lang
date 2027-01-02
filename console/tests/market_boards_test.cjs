@@ -91,6 +91,12 @@ function table() {
   check(!/mosskeep/.test(probs(change('mosskeep', (s) => s + '\n// lb_board("extra")\n'))), 'table: a board in a comment is none');
   check(T.makeTable(change('steamworks', (s) => s.replace(/const NUM_LEVELS: i64 = \d+;/, 'const NUM_LEVELS: i64 = 25;'))).games.steamworks.main.max === 25000, 'table, control: a changed game changes its row');
   check(/homefire: the game has no board "sheep"/.test(probs(change('homefire', (s) => s.replace(/lb_board\("sheep"\)/g, 'lb_board("main")')))), 'table, control: a board that is gone is noticed');
+  // the karts: a faster kart makes the time nobody can beat shorter, and a board of times without such a time is no row
+  const karts = (from, to) => T.makeTable(change('wildfire_karts', (s) => { if (!s.includes(from)) throw new Error('no ' + from); return s.replace(from, to); })).games.wildfire_karts.track1.min;
+  check(karts('const TOP: i64 = 3584;', 'const TOP: i64 = 4000;') < TABLE.games.wildfire_karts.track1.min, 'table, control: a faster kart lowers the time nobody can beat');
+  check(karts('const LAPS: i64 = 3;', 'const LAPS: i64 = 2;') < TABLE.games.wildfire_karts.track1.min, 'table, control: a shorter race lowers it too');
+  const bare = Object.assign({}, T.RULES, { wildfire_karts: Object.assign({}, T.RULES.wildfire_karts, { track1: { best: 'low', max: 5, why: 'a control without a least time' } }) });
+  check(/wildfire_karts track1: the lowest value is the best one, so the line needs a min/.test(T.makeTable(games, bare).problems.join('; ')), 'table, control: a board of times without a least time is noticed');
   // every row: the highest score is taken, one more is not (the local server; the other one reads the same row)
   const store = LB.createLeaderboardStore({ rateLimitIpMax: 0, rateLimitTagMax: 0 });
   for (const [slug, g] of Object.entries(TABLE.games)) {
@@ -99,6 +105,11 @@ function table() {
       const yes = store.submitScore('1.1.1.1', slug, { tag: 'TOP', board: b, score: top });
       const no = store.submitScore('1.1.1.1', slug, { tag: 'OVER', board: b, score: top + 1 });
       check(yes.ok && !no.ok && no.status === 400, 'table: ' + slug + ' ' + b + ' takes ' + top + ' and nothing above');
+      if (r.best !== 'low') continue;
+      // the lowest value is the best one: the least possible is taken and leads, one less is not
+      const fast = store.submitScore('1.1.1.1', slug, { tag: 'FAST', board: b, score: r.min });
+      const faster = store.submitScore('1.1.1.1', slug, { tag: 'UNDER', board: b, score: r.min - 1 });
+      check(fast.ok && fast.body.rank === 1 && !faster.ok && faster.status === 400, 'table: ' + slug + ' ' + b + ' takes ' + r.min + ' as the first place and nothing below');
     }
   }
 }
@@ -196,8 +207,9 @@ async function best(code, say) {
 // ---------------------------------------------------------------------------------------------------------------------
 function oldBoard(slug, board, n, seed) {
   const entries = [];
-  for (let i = 0; i < n; i++) entries.push({ rank: i + 1, tag: 'O' + String(seed).padStart(2, '0') + String(i).padStart(3, '0'), score: 200 - i * 2, updated_at: new Date(Date.UTC(2026, 11, 20, 10, i % 60, seed % 60)).toISOString() });
-  return { slug, board, higher_is_better: true, entries };
+  const low = ((TABLE.games[slug] || {})[board] || {}).best === 'low';
+  for (let i = 0; i < n; i++) entries.push({ rank: i + 1, tag: 'O' + String(seed).padStart(2, '0') + String(i).padStart(3, '0'), score: low ? 200 + i * 2 : 200 - i * 2, updated_at: new Date(Date.UTC(2026, 11, 20, 10, i % 60, seed % 60)).toISOString() });
+  return { slug, board, higher_is_better: !low, entries };
 }
 async function old(code, say) {
   const S = site(code);

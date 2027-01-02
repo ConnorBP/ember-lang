@@ -47,7 +47,8 @@ function clampLimit(raw) {
   return !Number.isInteger(n) || n < 1 ? DEFAULT_LIMIT : Math.min(n, MAX_ENTRIES);
 }
 
-// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }.
+// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }, and where the lowest value is the
+// best one (a time) also min: nobody can be faster.
 // max null: nobody can say what the highest score is (why says it in words), only the range above limits it.
 function isShippedName(slug) { return BOARD_TABLE.names.includes(slug); }
 function boardRule(slug, board) {
@@ -78,8 +79,9 @@ function checkSubmission(slug, payload) {
   const score = validateScore(payload.score);
   if (score === null) return no('invalid score (must be integer in [-2000000000, 2000000000])');
   const rule = boardRule(slug, board);
-  if (rule && (score < 0 || (rule.max !== null && score > rule.max))) {
-    return no('score is not possible on this board (must be in [0, ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
+  const least = (rule && rule.min) || 0;
+  if (rule && (score < least || (rule.max !== null && score > rule.max))) {
+    return no('score is not possible on this board (must be in [' + least + ', ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
   }
   if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') return no('higher_is_better must be boolean');
   if (payload.cart_sha256 !== undefined && payload.cart_sha256 !== '' && !(typeof payload.cart_sha256 === 'string' && /^[0-9a-f]{64}$/.test(payload.cart_sha256))) return no('invalid cart_sha256');
