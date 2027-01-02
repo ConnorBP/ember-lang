@@ -66,8 +66,9 @@ const atList = async (what) => { await ev(tool('music')); await wait("window.__s
 async function heard(text, ticks) {
   await setText('@on_tick\nfn tick() { cls(0); }\nfn theirs() {\n    music(r"""' + text + '""");\n}\n');
   await atList('#musicBody .mk-hear');
-  await ev('window.__tab = true; window.__asked = []; 1');
-  await S.pressEl("document.querySelector('#musicBody .mk-hear')", 'Hear');
+  // counted from the press on: until then the game plays, and it keeps its tune while its text is changed ("Keep playing while I edit")
+  await ev(`(function () { const b = document.querySelector('#musicBody .mk-hear'); b.addEventListener('click', function f() { b.removeEventListener('click', f, true); window.__tab = true; window.__asked = []; }, true); window.__asked = []; })()`);
+  await S.pressEl("document.querySelector('#musicBody .mk-hear')", 'Hear'); await wait('window.__tab === true', 5000);
   await wait(`window.__asked.length && window.__second._ec_stat(0) >= ${ticks}`, 60000);
   await S.pressEl("document.querySelector('#musicBody .mk-hear')", 'Stop');
   const l = (await evj('window.__asked')).filter((c) => c.t <= ticks); await ev('window.__tab = false; 1'); return l;
