@@ -19224,20 +19224,20 @@ cccaccca
 35555553
 33333333
 bbbbbbbb
-b822228b
+b222222b
 b82dd28b
 b82dd28b
 b823328b
 b823328b
-b822228b
+b222222b
 bbbbbbbb
 bbbbbbbb
-b822228b
+b222222b
 b823328b
 b823328b
 b82cc28b
 b82cc28b
-b822228b
+b222222b
 bbbbbbbb
 56666665
 6b8bb8b6
@@ -22437,4 +22437,4 @@ if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
 if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
 if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }
-// --- indentation left out (1:4d2b9e2a:2006m1759ie1i3e21ie6ieiei1355e2e4422b9b489e3872b9e41b26a240e521B2317e) ---
+// --- indentation left out (1:aa8458ca:2006m1759ie1i3e21ie6ieiei1355e2e4422b9b489e3872b9e41b26a240e521B2317e) ---
