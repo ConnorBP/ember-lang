@@ -67,6 +67,7 @@ fn tick() {
 `;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 let APP_PATCH = null;   // a control: [[from, to], ...] of the text of app.js as it is served
+const flush = (s) => s.replace(/^[ \t]+/gm, '');   // (it is published without its indentation, tools/pwa/thin_scripts.py)
 const BY_NUMBER = ['const d = BL.decide(x[1], got[x[0]].best);', "const d = x[1].counter > (got[x[0]].best ? got[x[0]].best.counter : 0) ? 'use' : 'drop';"];   // the rule without the line: the higher number is taken
 const site = path.join(OUT, 'site');   // the page as it is published
 execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, site], { stdio: 'ignore' });
@@ -77,7 +78,7 @@ http.createServer((q, r) => {
   if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end('not here'); return; }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   let body = fs.readFileSync(f);
-  if (APP_PATCH && /\/app\.js$/.test(f)) { let t = body.toString('utf8'); for (const [from, to] of APP_PATCH) { if (t.split(from).length !== 2) { console.log('FAIL the control patch does not fit app.js: ' + from); process.exit(1); } t = t.replace(from, () => to); } body = Buffer.from(t); }
+  if (APP_PATCH && /\/app\.js$/.test(f)) { let t = body.toString('utf8'); for (const [from, to] of APP_PATCH.map((x) => x.map(flush))) { if (t.split(from).length !== 2) { console.log('FAIL the control patch does not fit app.js: ' + from); process.exit(1); } t = t.replace(from, () => to); } body = Buffer.from(t); }
   r.end(body);
 }).listen(PORT, '127.0.0.1');
 const BASE = 'http://127.0.0.1:' + PORT + '/index.html';
