@@ -660,7 +660,7 @@ async function runModule(tag, hash, first, q) {
       const list = () => evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       const l1 = await list();
       check(l1.length === 1 && /^town - 4 bars/.test(l1[0]), T('cart switch: back on LAST EMBER the panel lists its tune (' + JSON.stringify(l1) + ')'));
-      await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
+      await mkOpen(); await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
       await pickCart('homefire');
       const l2 = await list();
       check(!(await playing()) && await ev('EP.App.state.paused') === false && l2.length === 1 && /No tunes/.test(l2[0]), T('cart switch: the cart picker ends the audition and the panel lists HOMEFIRE\'s tunes (' + JSON.stringify(l2) + ')'));
@@ -682,7 +682,7 @@ async function runModule(tag, hash, first, q) {
       // the boot opens the cart of a stuck draft; the Log's Restore link stays, so a restore after a pick of another cart switches carts through putInEditor
       check((await ev('EP.App.state.cartId')) === 'homefire', T('cart switch: the boot opened the cart of the stuck draft (HOMEFIRE)'));
       await pickCart('last_ember');
-      await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
+      await mkOpen(); await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
       await ev(tool('log'));
       await sleep(200);
       const linkTxt = await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent === 'Restore stuck draft'; })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); return b.textContent; })()`);

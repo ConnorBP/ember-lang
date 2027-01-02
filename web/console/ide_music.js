@@ -1506,7 +1506,11 @@
     // ---- the desk and the list ---------------------------------------------------------------------------------
     function changed() { return deskText !== '' && tuneText(tune) !== deskText; }
     function goHome() { stop(); desk = false; refreshBlocks(); if (ctl.another.focus && !some.hidden) ctl.another.focus(); }
-    function goDesk() { desk = true; showNone(); refreshAll(-1); }
+    function goDesk() {
+      var was = home.contains && home.contains(doc.activeElement);
+      desk = true; showNone(); refreshAll(-1);
+      if (was && ctl.play.focus) ctl.play.focus();                     // the button that was pressed is gone: its keys (Ctrl+Z, Esc) go on here
+    }
     // what is on the desk and not in the code is set aside, never thrown away
     function setAside() {
       if (!changed()) return;
