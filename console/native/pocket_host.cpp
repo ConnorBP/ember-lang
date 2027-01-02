@@ -22,6 +22,7 @@
 #include "codegen.hpp"   // resolve_codegen_spec: --jit-level, EMBER_JIT_LEVEL
 #include "save_format.hpp"
 #include "blob_store.hpp"
+#include "cart_store.hpp"
 #include "shell_raster.hpp"
 
 #include <algorithm>
@@ -1610,6 +1611,16 @@ int pocket_main(int argc, char** argv, const PlatformDefaults& defaults) {
     }
     jit_guard().init(opt.saves_dir);
     policy.guard = &jit_guard();
+    // The images of unchanged carts (cart_store.hpp), beside the saved shader programs. A run without a window (the tests, the tools) compiles every cart unless it asks for them.
+    CartStore images;
+    {
+        const char* e = std::getenv("EMBER_CART_IMAGES");
+        const std::string want = e ? e : "";
+        const std::string root = !opt.cache_dir.empty() ? opt.cache_dir : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
+        if (want != "off" && (!opt.headless || want == "on") && !root.empty() && images.open((std::filesystem::path(root) / "cart_images").string(), device_number(), program_build())) ember::console::set_cart_image_store(&images);
+    }
+    if (!jit_guard().interp_once_key().empty()) images.clear();   // the last run ended in a crash or was cut off: nothing it may have come from is used again
+    struct ImagesOff { const CartStore& s; ~ImagesOff() { ember::console::set_cart_image_store(nullptr); if (ember::lt_on()) std::fprintf(stderr, "LTCACHE cart images taken=%d refused=%d made=%d\n", s.stats().taken, s.stats().refused, s.stats().made); } } images_off{images};
     JitGuard::Scope guard_scope(jit_guard());   // every return of pocket_main clears the marker (a cart trap or a compile error is not a crash)
 
     ec_set_seed(opt.seed);

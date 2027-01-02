@@ -3540,6 +3540,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         console/core/console_vox_window.cpp
         console/core/console_vox_far.cpp
         console/core/console_vox_sun.cpp
+        console/core/cart_image.cpp
         console/core/console_land.cpp
         console/core/console_body.cpp
         console/core/console_blob.cpp
@@ -3766,6 +3767,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         target_link_libraries(load_threads_test PRIVATE ember_console_core ember_console_carts)
         add_test(NAME load_threads COMMAND load_threads_test)
         set_tests_properties(load_threads PROPERTIES TIMEOUT 600)
+        # A cart started from its image (cart_image.hpp, cart_store.hpp): the same messages, program, machine code and run as from its text, for every bundled cart; damaged and foreign files are not used.
+        add_executable(cart_image_test console/tests/cart_image_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
+        target_include_directories(cart_image_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/display)
+        target_link_libraries(cart_image_test PRIVATE ember_console_core ember_console_carts)
+        add_test(NAME cart_image COMMAND cart_image_test)
+        set_tests_properties(cart_image PROPERTIES TIMEOUT 900)
         # for_each_on when a helper thread cannot be started (its own operator new: no other test's code in it).
         add_executable(load_workers_test console/tests/load_workers_test.cpp)
         target_include_directories(load_workers_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/core)
@@ -3872,6 +3879,9 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 console/native/pocket_jit_guard.cpp console/native/pocket_message.cpp console/native/pocket_stop.cpp
                 console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(ember_pocket_native PRIVATE ember_console_core ember_console_carts ember_pocket_filters)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # the program's own number: the images of unchanged carts are bound to it (console/native/cart_store.hpp); without one there are none
+                target_link_options(ember_pocket_native PRIVATE "LINKER:--build-id=sha1")
+            endif()
             # Sound and screen code of the program: no fused multiply-add (plan_ARM_SPEED.md rule 3, F5); the ARM sound code had some.
             target_compile_options(ember_pocket_native PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern ${CMAKE_CURRENT_SOURCE_DIR}/console/tools

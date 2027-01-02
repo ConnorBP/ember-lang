@@ -133,7 +133,7 @@ class ProgramCache {
     for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
       const std::string n = it->path().filename().string();
       std::error_code e1, e2, e3;   // (one for each question: a file that cannot be measured, a link to nothing, is left alone; its error must not stop the walk or count as -1 bytes)
-      if (n.compare(0, 3, "sp_") != 0 || it->is_directory(e1)) continue;
+      if (n.compare(0, std::strlen(prefix_), prefix_) != 0 || it->is_directory(e1)) continue;
       const uint64_t sz = (uint64_t)it->file_size(e2);
       const auto tm = it->last_write_time(e3);
       if (e2 || e3) continue;
@@ -162,7 +162,7 @@ class ProgramCache {
  public:
   // tests: 1 = treat the folder as lying on a card without owners and modes, 0 = as on a filesystem with them, -1 = ask the system
   static int& test_modeless() { static int v = -1; return v; }
- private:
+ protected:   // (CartStore, console/native/cart_store.hpp, keeps its files by the same rules)
 #ifdef EMBER_PC_POSIX
   // True when `path` lies on a filesystem that keeps no owner and no mode for a file (FAT, exFAT, NTFS, also through FUSE).
   static bool modeless(const char* path) {
@@ -189,14 +189,15 @@ class ProgramCache {
     return true;
   }
   struct Reader {
-    std::string path; int fd = -1;
-    explicit Reader(const std::string& p) : path(p) {}
+    std::string path; int fd = -1; uint64_t most, size = 0;
+    explicit Reader(const std::string& p, uint64_t most_bytes = kCapBytes + sizeof(Head) + 1100) : path(p), most(most_bytes) {}
     ~Reader() { if (fd >= 0) ::close(fd); }
     bool open() {   // never through a link; a regular file of this user's, that nobody else can write, with one name
       fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
       if (fd < 0) return false;
       struct stat st;
-      bool good = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (uint64_t)st.st_size <= kCapBytes + sizeof(Head) + 1100;
+      bool good = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && (uint64_t)st.st_size <= most;
+      size = good ? (uint64_t)st.st_size : 0;
       if (good && !modeless(path.c_str())) good = st.st_uid == ::geteuid() && !(st.st_mode & 022);
       if (!good) { ::close(fd); fd = -1; return false; }
       return true;
@@ -229,10 +230,17 @@ class ProgramCache {
 #else
   bool dir_is_ours(bool) const { return true; }
   struct Reader {
-    std::string path; FILE* f = nullptr;
-    explicit Reader(const std::string& p) : path(p) {}
+    std::string path; FILE* f = nullptr; uint64_t most, size = 0;
+    explicit Reader(const std::string& p, uint64_t most_bytes = kCapBytes + sizeof(Head) + 1100) : path(p), most(most_bytes) {}
     ~Reader() { if (f) std::fclose(f); }
-    bool open() { f = std::fopen(path.c_str(), "rb"); return f != nullptr; }
+    bool open() {
+      f = std::fopen(path.c_str(), "rb");
+      if (!f) return false;
+      const long n = std::fseek(f, 0, SEEK_END) == 0 ? std::ftell(f) : -1;
+      if (n < 0 || (uint64_t)n > most || std::fseek(f, 0, SEEK_SET) != 0) return false;
+      size = (uint64_t)n;
+      return true;
+    }
     bool read(void* b, size_t n) { return std::fread(b, 1, n, f) == n; }
   };
   struct Writer {
@@ -247,6 +255,7 @@ class ProgramCache {
 #endif
   std::string dir_;
   uint64_t cap_ = kCapBytes;
+  const char* prefix_ = "sp_";   // what the names of our files begin with (trim touches no other)
 };
 
 }  // namespace ember::display

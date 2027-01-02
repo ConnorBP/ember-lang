@@ -97,6 +97,10 @@ constexpr uint32_t kDefaultSeed = 0xC0FFEEu;
 
 // ---- test / tool helpers (ember::console::debug) ----
 namespace debug {
+// The image of the current module (cart_image.hpp) as a host would store it, and whether that module itself came from one.
+bool cart_image(std::vector<uint8_t>* out, std::string* why);
+bool loaded_from_image();
+bool image_readable(const std::string& src, const std::vector<uint8_t>& bytes);   // could a module be made of these bytes? (it is thrown away, never run)
 // True while the 16 colours shown and their glow are the console palette's.
 bool palette_is_console();
 // Test hooks. The name rule (a cart's own function replaces a native added after runtime 1.2.0) is on; a test turns it off to
