@@ -1,4 +1,4 @@
-/* display.js - the final Ember Pocket display pipeline (SPEC.md sections 4-5; the passes: plan_DISPLAY.md section 17). Classic script, WebGL1 only, no
+/* display.js - the final Ember Pocket display pipeline (SPEC.md sections 4-5; the passes: plan_DISPLAY.md section 19). Classic script, WebGL1 only, no
    extensions, RGBA8 framebuffer objects only, ASCII. Written so web/console/render.js can lift it whole.
    Single source for: the integer LUT (EPD.buildLut), the GLSL (EPD.GLSL), the pipeline (EPD.create) and today's
    shader (EPD.TODAY_FS, verbatim from render.js at 5278811, for the comparison toggle). ref.py works out the same picture. */
@@ -309,7 +309,7 @@
   //   in red: the palette index 0..15, and the light plane 0..100 (255 = ambient; lvl null: no plane). glows: false when the caller
   //   knows that nothing on it gives off light (the halo passes are left out); the display cannot look by itself. BLEND, SCISSOR_TEST,
   //   DEPTH_TEST, CULL_FACE must be off, and in WebGL2 no vertex array, sampler or pixel buffer object bound. st.tex.fuse(level), when given,
-//   draws P0 itself (it writes this pipeline's `cells` target and idx and lvl together; pipe.fuseTargets() gives { cells, lut }) and must return true.
+//   makes the cells itself (it writes this pipeline's `cells` target and idx and lvl together; pipe.fuseTargets() gives { cells, lut }) and must return true.
   EPD.create = function (canvas, opts) {
     opts = opts || {};
     // WebGL2 first (plan_GPU_SHADERS 4.6): the pipeline below is GLSL ES 1.00 and runs in it unchanged, and the cart's @shader
@@ -412,8 +412,8 @@
       bindVertices();
       const own = !st.tex, inIdx = own ? tIdx : st.tex.idx, inLvl = own ? tLvl : st.tex.lvl || st.tex.idx, plane = own ? !!st.plane : !!st.tex.lvl;
       if (own) { bind(0, tIdx); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.LUMINANCE, gl.UNSIGNED_BYTE, st.fb); }
-      // A fused picture (st.tex.fuse, plan_GPU_SHADERS 7.3 D): the cart's shader, the merge and this pipeline's P0 in one pass, drawn here, now that the
-      // palette and the table of this frame are settled. It leaves idx and lvl as the merge would, and `cells` as P0 would.
+      // A fused picture (st.tex.fuse, plan_GPU_SHADERS 7.3 D): the cart's shader, the merge and this pipeline's cells in one pass, drawn here, now that the
+      // palette and the table of this frame are settled. It leaves idx and lvl as the merge would, and `cells` as P1 would.
       let fused = false;
       if (!own && st.tex.fuse) { fused = st.tex.fuse(level) === true; bindVertices(); }
       if (st.today) {                                         // today's shader: palette only, no backlight
@@ -460,7 +460,7 @@
     // The cart's shader picture (EPS.create(...).render): two textures, the colour index and the light in the red channel. While set,
     // draw() reads them through st.tex instead of uploading st.fb and st.plane. setOverride(null, null) goes back to the uploads.
     let ov = null;
-    // fuse(level) (optional): draws the picture and P0's cells together, see draw(); fuseTargets() are what it needs to know first.
+    // fuse(level) (optional): draws the picture and its cells together, see draw(); fuseTargets() are what it needs to know first.
     function setOverride(idx, lvl, fuse) { ov = idx ? { idx: idx, lvl: lvl || null, glows: true, fuse: fuse || null } : null; }
     function fuseTargets() { return { cells: cells.t, lut: tLut }; }
     function drawOv(st) { return draw(ov ? Object.assign({}, st, { tex: ov }) : st); }
