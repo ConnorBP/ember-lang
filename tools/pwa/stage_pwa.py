@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # cached the first time they are used: the fallback module, and the program in one file when the site has it in two halves (stage_program.py)
 # (the worker's own file is never cached)
 UNPRECACHED = {'ember_console_js.js'}
-STAMPED = ('.js', '.css')                        # the page asks for these as <name>?v=<stamp>
+STAMPED = ('.js', '.css', 'carts/index.json', 'examples/index.json')                        # the page asks for these as <name>?v=<stamp> (endings)
 HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#3a4254" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161a22" media="(prefers-color-scheme: dark)">
@@ -69,7 +69,6 @@ def after(site):
     if len(stamps) != 1:
         fail('the staged index.html needs exactly one ember-build stamp before the service worker is generated')
     stamp = stamps[0]
-    program = re.search(r'wasmBuild="([0-9a-f]{16})"', open(os.path.join(site, 'ember_console_page.js'), encoding='utf-8').read()).group(1) if os.path.isfile(os.path.join(site, 'ember_console.wasm')) else ''
     unprecached = UNPRECACHED | ({'ember_console.js'} if os.path.isfile(os.path.join(site, 'ember_console.wasm')) else set())
     entries, size, runtime = [], 0, {}
     for dirpath, dirs, files in os.walk(site):
@@ -85,14 +84,11 @@ def after(site):
                 runtime[rel] = bytes_
                 continue
             size += bytes_
-            if rel.startswith(('carts/', 'examples/')) and rel.endswith('.ember'):   # (the editor's examples are asked for the same way, examples/ID.ember?v=...)
-                # the page asks for a game as carts/NAME.ember?v=<start of its SHA-256> (web/console/cart_fetch.js): the worker keeps it under that address,
-                # and checks the bytes against it when it installs. carts/index.json is plain.
+            if (rel.startswith(('carts/', 'examples/')) and rel.endswith('.ember')) or rel in ('ember_console.wasm', 'ember_console_page.js'):
+                # the page asks for a game or an example as carts/NAME.ember?v=<start of its SHA-256> (web/console/cart_fetch.js), and for the two halves of the program in the
+                # same way (stage_program.py): the worker keeps them under that address, and checks the bytes against it
                 digest = hashlib.sha256(open(os.path.join(dirpath, name), 'rb').read()).hexdigest()
                 entries.append(rel + '?v=' + digest[:16])
-                continue
-            if program and rel in ('ember_console.wasm', 'ember_console_page.js'):   # (under digits of their own: stage_program.py)
-                entries.append(rel + '?v=' + program)
                 continue
             entries.append('./' if rel == 'index.html' else rel + '?v=' + stamp if rel.endswith(STAMPED) else rel)
     entries.sort(key=lambda e: (e != './', e))

@@ -4894,7 +4894,7 @@
   // as a My cart that belongs to the user: a copy of the text, a name that is free, nothing shared with the example.
   let exampleFetch = null;
   function examples() {
-    if (!exampleFetch && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) exampleFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex, dir: 'examples' });
+    if (!exampleFetch && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) exampleFetch = window.EmberCartFetch.create({ stamp: EP.Load.stamp(), fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex, dir: 'examples' });
     return exampleFetch;
   }
   // -> Promise<{ ok, id?, error? }>; asks nothing: the text is a copy and the name is the example's own, made free
@@ -5526,7 +5526,7 @@
         carts.push(text ? shippedCart(id, text) : lazyCart(id));
       }
       if (!LIVE && carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
-        cartFetch = window.EmberCartFetch.create({ fetch: EP.Load.fetch, sha256Hex: function (u8) { return EP.Load.sha256(u8, EP.CartMarket.sha256Hex); } });
+        cartFetch = window.EmberCartFetch.create({ stamp: EP.Load.stamp(), fetch: EP.Load.fetch, sha256Hex: function (u8) { return EP.Load.sha256(u8, EP.CartMarket.sha256Hex); } });
         baselinesP = giveBaselines();
         cartFetch.list().then(function (m) { m.forEach(function (e) { if (e.boards) gameBoards.set(e.id, e.boards); }); }).catch(function () { /* giveBaselines says it */ });
       }

@@ -61,6 +61,10 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     files.set(id + '.ember', new Uint8Array(fs.readFileSync(path.join(WC, id + '.ember'))));
     check((await f.text(id)).length > 0, 'and the right file is taken at the next try');
   }
+  { // the published page asks for its list under its own stamp (its worker tells by it whose list is wanted), and for the games as ever
+    const log = [], f = CF.create({ fetch: site(realFiles(), log), sha256Hex, stamp: 'abcdef0123' }), t = await f.text(id);
+    check(t.length > 0 && log[0] === 'carts/index.json?v=abcdef0123 [no-cache]' && /^carts\/hello\.ember\?v=[0-9a-f]{16}$/.test(log[1]) && (await f.urls())[0] === 'carts/index.json?v=abcdef0123', 'a page with a stamp asks for its list under it');
+  }
   { // a bad copy in a cache: the first answer is wrong, the one past the caches is right
     const log = [], f = CF.create({ fetch: site(realFiles(), log, id + '.ember'), sha256Hex });
     const t = await f.text(id);

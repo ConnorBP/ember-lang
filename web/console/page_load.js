@@ -1,6 +1,7 @@
 // page_load.js - what the page loads, and when (docs/planning/plan_WEB_RUNTIME.md). Nothing here knows the page's layout: app.js calls it.
 //   EP.Load.program(loadScript)   the console's program in two halves, as the staged page has it
 //   EP.Load.fetch(url, init)      like fetch, but takes the answer to a request the staged page made before any script was there
+//   EP.Load.stamp()               the stamp of the published page, '' where there is none
 //   EP.Load.sha256(bytes, own)    the browser's own SHA-256, which works beside the page's thread; own(bytes) where the address is no secure one
 //   EP.Load.group(files, load)    a function that loads these files, one after the other, when it is called first, and gives the same promise ever after
 //   EP.Load.made(build)           the compiled form of games, kept from one visit to the next (console/core/cart_image.hpp)
@@ -8,6 +9,11 @@
 (function (root) {
   'use strict';
   const START = function () { return root.EmberStart || null; };   // (tools/pwa/page_start.js; the page in web/console/ has none)
+
+  function stamp() {   // of the published page; '' for the page in web/console/
+    const m = root.document && root.document.querySelector ? root.document.querySelector('meta[name="ember-build"]') : null;
+    return m ? m.content : '';
+  }
 
   // The two halves are the WebAssembly module, which the browser has compiled while it arrived, and the script around it. Each carries the digits of the same build
   // (tools/pwa/stage_program.py); two that differ (a page from just before an update) are never put together: this is then refused, like anything else that fails,
@@ -96,17 +102,17 @@
       return -1;
     }
     function keep(id, bytes) {
-      return Promise.resolve().then(function () { return root.caches.open(name); }).then(function (c) {
+      return Promise.resolve().then(function () { return shelf.open(name); }).then(function (c) {
         return c.put(at(id), new root.Response(bytes, { headers: { 'content-type': 'application/octet-stream' } })).then(function () { return c.keys(); })
           .then(function (k) { return Promise.all(k.slice(0, Math.max(0, k.length - KEEP)).map(function (q) { return c.delete(q); })); });
-      }).then(function () { return root.caches.keys(); }).then(function (k) {
-        return Promise.all(k.filter(function (x) { return x.indexOf(PREFIX) === 0 && x !== name; }).map(function (x) { return root.caches.delete(x); }));
+      }).then(function () { return shelf.keys(); }).then(function (k) {
+        return Promise.all(k.filter(function (x) { return x.indexOf(PREFIX) === 0 && x !== name; }).map(function (x) { return shelf.delete(x); }));
       }).catch(function () { off = true; });                    // (no room, or no storage here: not tried again in this visit)
     }
     return { ready: ready, offer: offer, step: step, keep: keep };
   }
 
-  const api = { program: program, fetch: early, sha256: sha256, group: group, made: made };
+  const api = { stamp: stamp, program: program, fetch: early, sha256: sha256, group: group, made: made };
   if (typeof module !== 'undefined' && module.exports) module.exports = function (r) { root = r; return api; };   // tests give their own window
   else { root.EP = root.EP || {}; root.EP.Load = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

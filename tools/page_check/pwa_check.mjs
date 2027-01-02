@@ -9,7 +9,7 @@
 // own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
 // server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
 // Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), halves (the program in two halves, whole and broken, in
-// an embed, so that no worker is registered yet), register, offline, js, update.
+// an embed, so that no worker is registered yet), register, made, offline, js, oneversion (a page and the games of its version on a line that hangs), update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -19,6 +19,7 @@ if (typeof WebSocket === 'undefined') {
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
@@ -42,6 +43,15 @@ fs.rmSync(next, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'web', 'console'), path.join(next, 'web', 'console'), { recursive: true });
 fs.appendFileSync(path.join(next, 'web', 'console', 'display.js'), '\nvoid "the next deploy";\n');
 const site2 = stage(next, 'site2');
+// a third deploy in which a game has changed: HELLO says so in a line of its own (section "oneversion")
+const other = fs.mkdtempSync(path.join(OUT, 'other_root-'));
+fs.cpSync(path.join(root, 'web', 'console'), path.join(other, 'web', 'console'), { recursive: true });
+{
+  const dir = path.join(other, 'web', 'console', 'carts'), list = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')), text = Buffer.concat([fs.readFileSync(path.join(dir, 'hello.ember')), Buffer.from('// the next version of this game\n')]), e = list.carts.find((c) => c.id === 'hello');
+  e.len = text.length; e.sha256 = crypto.createHash('sha256').update(text).digest('hex');
+  fs.writeFileSync(path.join(dir, 'hello.ember'), text); fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(list));
+}
+const site3 = stage(other, 'site3');
 const versionOf = (site) => /^const VERSION = '([0-9a-f]+)';$/m.exec(fs.readFileSync(path.join(site, 'sw.js'), 'utf8'))[1];
 const V1 = versionOf(site1), V2 = versionOf(site2);
 
@@ -50,8 +60,12 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 let wasmAs = null;   // (bytes) -> { type, body, status }: what the server makes of ember_console.wasm in the section "halves"
 let siteDir = site1, offline = false;
 const seen = [];   // every request that reached the server: { at: 'online' | 'offline', path, mode }
-const srv = http.createServer((q, r) => {
+let slow = null;     // (path, mode) -> milliseconds the host takes before it answers (section "oneversion"), or -1: it has an error
+const srv = http.createServer(async (q, r) => {
   const url = new URL(q.url, 'http://x');
+  const late = slow ? slow(url.pathname, q.headers['sec-fetch-mode'] || '') : 0;
+  if (late < 0) { r.writeHead(503); r.end(); return; }
+  if (late) await sleep(late);
   seen.push({ at: offline ? 'offline' : 'online', path: url.pathname + url.search, mode: q.headers['sec-fetch-mode'] || '' });
   if (offline) { q.socket.destroy(); return; }
   if (url.pathname === '/__parent') {
@@ -100,6 +114,7 @@ const setOffline = async (on) => {   // the server drops every connection, and t
 };
 // the list of games (carts/index.json) has no stamp in its address, so the worker asks the network for it first, as it does for the page (a newer page must
 // not get an older list), and answers from its cache only when the network gives nothing: it reaches the server on purpose, like a navigation
+// (so it was until 2027-01: the list now carries the stamp of the page that asks, and this version's page has its list in the store. What is not in the store still asks.)
 const LIST = '/app/carts/index.json';
 // The Market's own requests (/api/: catalog, sign-in providers) are no files of the page: the launcher asks for them when it has been open for a moment, so a slow machine sees them here
 const strayRequests = () => seen.filter((s) => s.mode !== 'navigate' && s.path !== '/app/sw.js' && s.path !== LIST && !s.path.startsWith('/api/'));   // the browser's own update check of the worker is not a cache miss
@@ -280,6 +295,24 @@ try {
     await setOffline(false);
   });
 
+  await sect('oneversion', async () => {
+    console.log('== a page runs the games of its own version, whatever the line does (load ' + load() + ')');
+    const MARK = 'the next version of this game', V3 = versionOf(site3), says = () => ev('EP.App.session().texts[EP.App.session().entry].includes(' + JSON.stringify(MARK) + ')');
+    await g.nav(APP + '?cart=hello'); check(await booted() && await stampOf() === V1 && !(await says()), 'before the update: the first version and its HELLO');
+    await probe(); siteDir = site3;
+    const noWorker = (p) => p === '/app/sw.js' ? -1 : 0;   // (the next version's worker stays away: this is about the one that is here)
+    slow = (p, mode) => noWorker(p) || (mode === 'navigate' && p === '/app/' ? 9000 : 0);
+    await g.nav(APP + '?cart=hello');
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 60000) && await stampOf() === V1, 'the line hangs for the page and is fast for the rest: the page of the version before comes from the store');
+    check(!(await says()) && await ev("EP.App.state.cartId === 'hello' && EP.App.state.errCount === 0 && !EP.App.state.trapped"), 'and it runs the game of its own version, not the new one');
+    slow = null; await probe();
+    slow = (p) => noWorker(p) || (p === '/app/carts/index.json' ? 9000 : 0);
+    await g.nav(APP + '?cart=hello&other=1');   // (another address: the browser lets a second request for the same one wait for the first, which still hangs)
+    check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000) && await stampOf() === V3, 'the other way round, the page is fast and the list hangs: the page of the new version');
+    check(await says() && await ev("EP.App.state.cartId === 'hello' && EP.App.state.errCount === 0"), 'waits for the list of its own version and runs the new game');
+    slow = null; siteDir = site1; await probe();
+  });
+
   await sect('update', async () => {
     console.log('== a new deploy waits until the app is next opened (load ' + load() + ')');
     check(V1 !== V2, 'the next deploy has another version (' + V1 + ' then ' + V2 + ')');
@@ -315,8 +348,7 @@ try {
     check(await booted() && await stampOf() === V2, 'the next open runs the new build ' + V2);
     check(await ev('!!navigator.serviceWorker.controller'), 'and is controlled at once');
     const fromServer = seen.filter((s) => s.path !== '/app/' && s.path !== LIST && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
-    for (let t = 0; t < 15000 && !seen.some((s) => s.path === LIST); t += 100) await sleep(100);   // the list is asked after the boot: wait for the request itself
-    check(seen.some((s) => s.path === LIST), 'the list of games was asked from the server, like the page');
+    check(!seen.some((s) => s.path.startsWith(LIST)), 'and so did its list of games: it lies beside the page it belongs to');
     check(fromServer.length === 0, 'its files came from the new cache (' + fromServer.slice(0, 3).map((s) => s.path).join(' ') + ')');
     const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");
     check(oldLoad.ok && oldLoad.size > 10000, 'a lazy load that an older open page makes (stamp ' + V1 + ') falls back to the network and gets the file, not a 404 (' + oldLoad.status + ')');

@@ -10,8 +10,9 @@ larger over the line than the program itself, and the browser can begin to compi
   SITE/ember_console_page.js  ember_console.js without it; it carries the same digits (createEmberConsole.wasmBuild)
   SITE/index.html             the start script (page_start.js) in the head, before the first stylesheet
 
-The page asks for both under these digits and not under the stamp of the whole site: most updates of the site leave the program as it is, and a browser that has it
-then fetches none of it again (it is most of what a start weighs). The page compares the digits before it puts the two together, so the halves of two builds are never mixed (app.js, splitProgram). ember_console.js stays
+The page asks for each under the start of its own SHA-256, as for a game, and not under the stamp of the whole site: most updates of the site leave the program as it is,
+and a browser that has it then fetches none of it again (it is most of what a start weighs); and the worker can tell whether what it was given is what the address says.
+The page compares the digits inside before it puts the two together, so the halves of two builds are never mixed (app.js, splitProgram). ember_console.js stays
 on the site: the page falls back to it, and the agent kit takes it. A page whose ember_console.js holds no program (the small sites of the staging
 tests) is left as it is.
 """
@@ -71,7 +72,8 @@ def main(site):
     index = os.path.join(site, 'carts', 'index.json')
     if os.path.isfile(index):
         games = {c['id']: c['sha256'][:16] for c in json.load(open(index, encoding='utf-8'))['carts']}
-    for old, new in (('const PROGRAM = [];', 'const PROGRAM = ' + json.dumps([name + '?v=' + build for name in (SCRIPT, WASM)]) + ';'), ('const GAMES = {};', 'const GAMES = ' + json.dumps(games, separators=(',', ':')) + ';')):
+    addresses = [n + '?v=' + hashlib.sha256(open(os.path.join(site, n), 'rb').read()).hexdigest()[:16] for n in (SCRIPT, WASM)]
+    for old, new in (('const PROGRAM = [];', 'const PROGRAM = ' + json.dumps(addresses) + ';'), ('const GAMES = {};', 'const GAMES = ' + json.dumps(games, separators=(',', ':')) + ';')):
         if start.count(old) != 1:
             fail('page_start.js lacks the line ' + old)
         start = start.replace(old, new)

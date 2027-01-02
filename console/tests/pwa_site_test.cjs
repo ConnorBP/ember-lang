@@ -132,8 +132,9 @@ const precache = precacheOf(swText);
 check(versionOf(swText) === stamp, 'the worker version is the build stamp ' + stamp);
 check(!/skipWaiting\s*\(|clients\.claim\s*\(/.test(swText), 'the worker never calls skipWaiting or clients.claim');
 const plain = (e) => e.replace(/\?v=.*$/, '');
-const program = (/wasmBuild="([0-9a-f]{16})"/.exec(read(path.join(site, 'ember_console_page.js'))) || [])[1];   // the digits of the program's two halves (stage_program.py)
-const HALVES = ['ember_console_page.js?v=' + program, 'ember_console.wasm?v=' + program], own = (e) => HALVES.includes(e);
+const sha16 = (b) => require('crypto').createHash('sha256').update(b).digest('hex').slice(0, 16);
+const HALVES = ['ember_console_page.js', 'ember_console.wasm'].map((f) => f + '?v=' + sha16(fs.readFileSync(path.join(site, f)))), own = (e) => HALVES.includes(e);   // the program's two files lie under the start of their SHA-256
+const LISTS = ['carts/index.json', 'examples/index.json'];   // these under the site's stamp, like the scripts
 check(precache.every((e) => e === './' || staged.includes(plain(e))), 'every precache entry is a staged file');
 check(precache[0] === './' && new Set(precache).size === precache.length, 'the page is the first entry, once, and no entry repeats');
 check(precache.filter((e) => !own(e)).every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(plain(e)) && (!/\.(js|css)$/.test(plain(e)) || e.endsWith('?v=' + stamp))), 'every script and stylesheet is keyed as the page asks for it, with ?v=' + stamp);
@@ -150,17 +151,17 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
 { // the games the page fetches (carts/): precached under the addresses the page asks for, checked against them when the worker installs
   const games = staged.filter((f) => /^carts\/[a-z0-9_]+\.ember$/.test(f));
   const want = games.map((f) => f + '?v=' + require('crypto').createHash('sha256').update(fs.readFileSync(path.join(site, f))).digest('hex').slice(0, 16));
-  check(games.length >= 20 && want.every((e) => precache.includes(e)) && precache.includes('carts/index.json'),
+  check(games.length >= 20 && want.every((e) => precache.includes(e)) && precache.includes('carts/index.json?v=' + stamp) && !precache.includes('carts/index.json'),
     'the precache holds the list of games and each of the ' + games.length + ' games under the address the page asks for (carts/NAME.ember?v=<start of its SHA-256>)');
-  check(/does not match its address/.test(swText), 'the worker checks a game against its address when it installs');
+  check(/is not what its address says/.test(swText), 'the worker checks what it is given against its address when it installs');
   // the editor's examples (examples/) are asked for the same way: an author offline can still open one as a game
   const exs = staged.filter((f) => /^examples\/[a-z0-9_]+\.ember$/.test(f));
   const wantEx = exs.map((f) => f + '?v=' + require('crypto').createHash('sha256').update(fs.readFileSync(path.join(site, f))).digest('hex').slice(0, 16));
-  check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json') && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
+  check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json?v=' + stamp) && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
     'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
 const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
-const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : HALVES.map(plain).includes(f) ? f + '?v=' + program : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
+const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : HALVES.map(plain).includes(f) ? HALVES.find((e) => plain(e) === f) : /\.(js|css)$/.test(f) || LISTS.includes(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
   const kit = staged.filter((f) => f.startsWith('agent/'));
@@ -208,15 +209,19 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
     return { asked, links, start: w.EmberStart };
   };
   const plainPage = run(''), ridge = run('?cart=ridge_run'), js = run('?js=1');
-  check(plainPage.asked.join() === HALVES[1] + ',carts/index.json' && plainPage.start.script === HALVES[0], 'the plain page asks for the program and the list of games before anything else');
+  check(plainPage.asked.join() === HALVES[1] + ',carts/index.json?v=' + stamp && plainPage.start.script === HALVES[0], 'the plain page asks for the program and the list of games before anything else');
   check(ridge.asked[2] === 'carts/ridge_run.ember?v=' + games.ridge_run && ridge.asked.length === 3, 'a page with ?cart= for its game too');
   check(run('?cart=nosuchgame').asked.length === 2 && run('?cart=__proto__').asked.length === 2, 'a name that is no game asks for nothing more');
   check(ridge.links.length === 1 && ridge.links[0].rel === 'preload' && ridge.links[0].href === HALVES[0], 'the script around the program is fetched ahead, under the address app.js asks for');
   check(js.asked.length === 0 && js.links.length === 0 && !js.start && !run('', '#js').start && !run('', '#mock').start, 'a page that will not use the program asks for nothing');
   check(!run('', '', { WebAssembly: { validate: () => false } }).start, 'nor does a browser whose WebAssembly has no exceptions: app.js gives it the JavaScript form');
-  const first = ridge.start.take('carts/index.json');
-  check(first && !ridge.start.take('carts/index.json') && !ridge.start.take('carts/hello.ember'), 'each answer is given once');
-  first.catch(() => {}); ridge.start.program.catch(() => {});
+  const LIST = 'carts/index.json?v=' + stamp, first = ridge.start.take(LIST);
+  {
+    const asks = []; require(path.join(WEB, 'cart_fetch.js')).create({ stamp, sha256Hex: () => '', fetch: (u) => { asks.push(u); return Promise.reject(new Error('no network here')); } }).list().catch(() => {});
+    setTimeout(() => check(asks.join() === LIST, 'the page asks for the list under the very address the start script asked for (' + asks.join() + ')'), 0);
+  }
+  check(first && !ridge.start.take(LIST) && !ridge.start.take('carts/hello.ember'), 'each answer is given once');
+  if (first) first.catch(() => {}); ridge.start.program.catch(() => {});
 }
 
 { // ?worker=1 is a trial for the page in web/console/ (dev/worker_try.js): the published page has neither its files nor an ear for it
@@ -288,7 +293,7 @@ function boot(serve, before) {   // before: caches that are there already
   return { handlers, store, log, caches, dispatch, fetchEvent, cacheOf };
 }
 const basic = (res) => Object.defineProperty(res, 'type', { value: 'basic' });   // what a same-origin fetch gives; a constructed Response is 'default'
-const gameFile = (url) => { const m = /\/app\/(carts\/[a-z0-9_]+\.ember)\?v=/.exec(url); return m ? fs.readFileSync(path.join(site, m[1])) : null; };   // a game is served as it is: the worker checks its bytes
+const gameFile = (url) => { const m = /\/app\/((?:carts|examples)\/[a-z0-9_]+\.ember|ember_console(?:_page\.js|\.wasm))\?v=/.exec(url); return m ? fs.readFileSync(path.join(site, m[1])) : null; };   // a game is served as it is: the worker checks its bytes
 const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : gameFile(url) || 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
 (async () => {
   let w = boot(okServe);
@@ -307,27 +312,31 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     await w.fetchEvent(u + '&again=1').answer();
     check(w.log.fetched.length === before + 1, 'the second try (&again=1) is fetched, not taken from the worker\'s cache');
   }
-  { // the list of games has no stamp in its address: a newer build's page must get the server's list, not this version's (or it would run this version's games)
-    const u = SCOPE + 'carts/index.json';
-    const before = w.log.fetched.length;
-    const online = await (await w.fetchEvent(u, { cache: 'no-cache' }).answer()).text();
-    check(online === 'file ' + u && w.log.fetched.length === before + 1 && w.log.fetched[before] === u, 'online, the list of games comes from the network, not from the worker\'s cache');
-    const cached = new Map([[u, new Response('CACHED LIST')]]);
-    const off = boot(() => { throw new TypeError('Failed to fetch'); });
-    off.store.set('ember-pocket-' + VERSION, new Map(cached));
-    check((await (await off.fetchEvent(u, { cache: 'no-cache' }).answer()).text()) === 'CACHED LIST', 'offline, the list of games comes from the worker\'s cache');
-    const sick = boot(() => new Response('boom', { status: 503 }));
-    sick.store.set('ember-pocket-' + VERSION, new Map([[u, new Response('CACHED LIST')]]));
-    check((await (await sick.fetchEvent(u).answer()).text()) === 'CACHED LIST', 'and so it does when the server fails');
-    const none = boot(() => { throw new TypeError('Failed to fetch'); });
-    let failedList = false;
-    try { const r = await none.fetchEvent(u).answer(); failedList = r.type === 'error'; } catch (err) { failedList = true; }
-    check(failedList, 'offline with no copy the list fails like any request without a network');
+  // One version: a page runs the scripts, the list and the games of its own version, whatever the line does. The list is asked for under the stamp of the page, so the worker sees whose it is.
+  for (const dir of ['carts', 'examples']) {
+    const asks = (st) => { let u = ''; require(path.join(WEB, 'cart_fetch.js')).create({ dir, stamp: st, sha256Hex: () => '', fetch: (x) => { u = x; return new Promise(() => {}); } }).list(); return new Promise((ok) => setImmediate(() => ok(SCOPE + u))); };   // as the page itself asks
+    const MINE = await asks(VERSION), OTHER = await asks('0123456789'), BARE = SCOPE + dir + '/index.json', what = dir + '/index.json', KEPT = SCOPE + precache.find((e) => plain(e) === what);
+    const before = w.log.fetched.length, mine = await (await w.fetchEvent(MINE, { cache: 'no-cache' }).answer()).text();
+    check(mine === 'file ' + MINE && w.log.fetched.length === before, what + ': the page of this version gets the list that lies beside it, without a request');
+    let give = null; const stored = (serve) => { const x = boot(serve); x.store.set('ember-pocket-' + VERSION, new Map([[SCOPE, new Response('KEPT PAGE')], [KEPT, new Response('KEPT LIST')]])); return x; };
+    for (const [whose, url] of [['another version\'s', OTHER], ['one of before the stamp\'s', BARE]]) {
+      const x = stored(() => new Promise((ok) => { give = ok; })), e = x.fetchEvent(url, { cache: 'no-cache' }).answer();
+      for (const t of x.log.timers) t.ring();
+      await new Promise((ok) => setTimeout(ok, 5)); if (give) give(new Response('NEW LIST')); give = null;
+      check((await (await e).text()) === 'NEW LIST', what + ': ' + whose + ' page waits for the network\'s, however long that takes');
+      const off = stored(() => { throw new TypeError('Failed to fetch'); });
+      let got = ''; try { const a = await off.fetchEvent(url).answer(); got = a.type === 'error' ? 'nothing' : await a.text(); } catch (err) { got = 'nothing'; }
+      check(got === 'nothing', what + ': and without a network it gets none, never this version\'s (' + got + ')');
+    }
+    // the other way round: the line hangs for the page and is fast for the rest
+    const y = stored((url) => url === SCOPE ? new Promise(() => {}) : new Response('NEW LIST')), p = y.fetchEvent(SCOPE, { mode: 'navigate' }).answer();
+    y.log.timers[0].ring();
+    check((await (await p).text()) === 'KEPT PAGE' && (await (await y.fetchEvent(MINE, { cache: 'no-cache' }).answer()).text()) === 'KEPT LIST', what + ': a page that comes from the worker\'s store because the line hangs goes on with the list of its own version, not with the new one');
   }
   { // a half-updated site: a game that is not the one its address names cannot be installed
     const bad = boot((url) => { const g = gameFile(url); return g ? basic(new Response(Buffer.concat([g, Buffer.from(' ')]))) : okServe(url); });
     let refusedGame = false;
-    try { await bad.dispatch('install').done(); } catch (e) { refusedGame = /does not match its address/.test(String(e && e.message)); }
+    try { await bad.dispatch('install').done(); } catch (e) { refusedGame = /is not what its address says/.test(String(e && e.message)); }
     check(refusedGame && !bad.store.has('ember-pocket-' + VERSION), 'a game that does not match its address stops the install and leaves no cache');
   }
   { // an update: what lies under digits of its own content, the games and the program, is taken from the version before; everything else is fetched
@@ -342,16 +351,28 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     await sick.dispatch('install').done();
     check(sick.log.fetched.filter((u) => /\?v=[0-9a-f]{16}$/.test(u)).join() === SCOPE + g, 'but one whose copy is damaged is fetched again, and only that');
   }
-  { // a line that hangs: this version's page (and list) after a while, not a white screen for ever; the network's answer when it comes in time; and no copy: it is waited for
-    const LISTED = SCOPE + 'carts/index.json', kept = () => [['ember-pocket-' + VERSION, new Map([[SCOPE, new Response('KEPT PAGE')], [LISTED, new Response('KEPT LIST')]])]];
-    for (const [what, url, init, copy] of [['the page', SCOPE + '?cart=hello', { mode: 'navigate' }, 'KEPT PAGE'], ['the list of games', LISTED, {}, 'KEPT LIST']]) {
-      let give = null; const hang = () => new Promise((ok) => { give = ok; });
-      const w1 = boot(hang, kept()), a1 = w1.fetchEvent(url, init).answer();
-      check(w1.log.timers.length === 1 && w1.log.timers[0].ms >= 2000 && w1.log.timers[0].ms <= 10000, what + ': there is a limit (' + (w1.log.timers[0] || {}).ms + ' ms)');
-      w1.log.timers[0].ring(); check((await (await a1).text()) === copy, what + ': when the line hangs, the copy of this version');
-      const w2 = boot(hang, kept()), a2 = w2.fetchEvent(url, init).answer(); give(new Response('NEW')); check((await (await a2).text()) === 'NEW', what + ': the network\'s answer when it comes in time');
-      const w3 = boot(hang, []), a3 = w3.fetchEvent(url, init).answer(); w3.log.timers[0].ring(); setTimeout(() => give(new Response('LATE')), 20); check((await (await a3).text()) === 'LATE', what + ': without a copy it is waited for');
+  { // a line that hangs: this version's page after a while, not a white screen for ever; the network's when it comes in time; and with no copy it is waited for
+    const kept = () => [['ember-pocket-' + VERSION, new Map([[SCOPE, new Response('KEPT PAGE')]])]], url = SCOPE + '?cart=hello', init = { mode: 'navigate' };
+    let give = null; const hang = () => new Promise((ok) => { give = ok; });
+    const w1 = boot(hang, kept()), a1 = w1.fetchEvent(url, init).answer();
+    check(w1.log.timers.length === 1 && w1.log.timers[0].ms >= 2000 && w1.log.timers[0].ms <= 10000, 'the page: there is a limit (' + (w1.log.timers[0] || {}).ms + ' ms)');
+    w1.log.timers[0].ring(); check((await (await a1).text()) === 'KEPT PAGE', 'the page: when the line hangs, the copy of this version');
+    const w2 = boot(hang, kept()), a2 = w2.fetchEvent(url, init).answer(); give(new Response('NEW')); check((await (await a2).text()) === 'NEW', 'the page: the network\'s answer when it comes in time');
+    const w3 = boot(hang, []), a3 = w3.fetchEvent(url, init).answer(); w3.log.timers[0].ring(); setTimeout(() => give(new Response('LATE')), 20); check((await (await a3).text()) === 'LATE', 'the page: without a copy it is waited for');
+  }
+  { // a file the host does not have: many send their start page, with 200, in its place. Nothing of that kind is ever kept as a part of the page
+    const asPage = () => basic(new Response('<!DOCTYPE html><title>Ember Pocket</title>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }));
+    for (const f of [HALVES[0], HALVES[1], precache.find((e) => /^examples\/[a-z0-9_]+\.ember/.test(e)), precache.find((e) => /^carts\/hello\.ember/.test(e)), 'app.js?v=' + stamp, 'console.css?v=' + stamp, 'carts/index.json?v=' + stamp, 'fonts/archivo-latin.woff2']) {
+      const x = boot((url) => url === SCOPE + f ? asPage() : okServe(url)); let stopped = false;
+      try { await x.dispatch('install').done(); } catch (e) { stopped = /is not what its address says/.test(String(e && e.message)); }
+      check(stopped && !x.store.has('ember-pocket-' + VERSION), 'a web page in the place of ' + plain(f) + ' stops the install and leaves no cache');
+      if (!/\?v=[0-9a-f]{16}$/.test(f)) continue;
+      const poisoned = new Map(); poisoned.set(SCOPE + f, asPage()); const y = boot(okServe, [['ember-pocket-0000000000', poisoned]]); await y.dispatch('install').done();
+      check(y.log.fetched.includes(SCOPE + f) && !/DOCTYPE/.test(await y.store.get('ember-pocket-' + VERSION).get(SCOPE + f).clone().text()), 'and one that an older version kept there is not taken over: it is fetched again');
     }
+    const late = boot(okServe); await late.dispatch('install').done(); const z = boot(asPage, [...late.store]), u = SCOPE + 'ember_console_js.js?v=' + VERSION;
+    await z.fetchEvent(u).answer(); await z.fetchEvent(u).done(); await new Promise((ok) => setTimeout(ok, 5));
+    check(!(await z.cacheOf('ember-pocket-' + VERSION).match(u)), 'nor is it kept when the fallback program is asked for the first time');
   }
   const wrongPage = boot((url) => new Response(url === SCOPE ? '<meta name="ember-build" content="0000000000">' : 'x'));
   let refused = false;
