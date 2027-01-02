@@ -4593,9 +4593,11 @@
   // the handheld takes the width whose screen the picture fills exactly (ui_kit.js deviceWidth); on a phone the phone shell sizes it
   function fitDevice() {
     const st = el.shell.style;
-    if (inApp() || activeShell === 'plus') { st.removeProperty('--sw'); return; }      // (the Plus has its own measures in console.css: its shoulder buttons need the width)
+    if (inApp()) { st.removeProperty('--sw'); return; }
     const w = window.innerWidth, h = window.innerHeight, beside = w >= 980, top = beside ? Math.round(el.consoleCol.getBoundingClientRect().top + window.scrollY) : 0;
-    const px = EP.Ui.deviceWidth({ w: beside ? w * 0.44 : Math.min(w - 24, 560), h: beside ? h - Math.min(top, 90) - 20 : h * 0.8, dpr: window.devicePixelRatio || 1, share: 0.792, ratio: 1.585 });
+    let px = EP.Ui.deviceWidth({ w: beside ? w * 0.44 : Math.min(w - 24, 560), h: beside ? h - Math.min(top, 90) - 20 : h * 0.8, dpr: window.devicePixelRatio || 1, share: 0.792, ratio: 1.585 });
+    // the Plus is never narrower than console.css makes it: its shoulder buttons need the width
+    if (activeShell === 'plus') px = Math.max(px, beside ? Math.max(360, Math.min(w * 0.44, (h - 120) / 1.585, 560)) : Math.min(w - 12, 460, h * (h >= 700 ? 0.5 : 0.48)));
     if (px) st.setProperty('--sw', (Math.round(px * 100) / 100 + 0.05) + 'px'); else st.removeProperty('--sw');
   }
   function relayout() {
