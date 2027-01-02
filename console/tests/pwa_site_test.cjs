@@ -13,6 +13,7 @@ const vm = require('vm');
 const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 const tidy = require('../../tools/test_tmp/tidy.cjs');
+const pagesHost = require('../../tools/pwa/pages_host.cjs');   // what the public host makes of an address
 
 const args = process.argv.slice(2);
 if (args.length < 1) { console.error('usage: pwa_site_test.cjs <REPO>'); process.exit(2); }
@@ -60,6 +61,7 @@ try { execFileSync(process.execPath, [path.join(ROOT, 'tools', 'pwa', 'make_icon
 const site = stage(ROOT, 'site');
 const staged = files(site, '').sort();
 const index = read(path.join(site, 'index.html'));
+fs.copyFileSync(path.join(ROOT, 'tools', 'pages_404.html'), path.join(site, '404.html'));   // as tools/build_pages_site.sh does it, after the staging
 const stamp = (/<meta name="ember-build" content="([0-9a-f]+)">/.exec(index) || [])[1];
 check(!!stamp, 'the staged index.html has the build stamp');
 
@@ -136,6 +138,11 @@ const sha16 = (b) => require('crypto').createHash('sha256').update(b).digest('he
 const HALVES = ['ember_console_page.js', 'ember_console.wasm'].map((f) => f + '?v=' + sha16(fs.readFileSync(path.join(site, f)))), own = (e) => HALVES.includes(e);   // the program's two files lie under the start of their SHA-256
 const LISTS = ['carts/index.json', 'examples/index.json'];   // these under the site's stamp, like the scripts
 check(precache.every((e) => e === './' || staged.includes(plain(e))), 'every precache entry is a staged file');
+{ // the worker takes only what comes as it is: one file that the public host answers with a redirect, and no visitor ever gets a worker
+  const ask = (e) => pagesHost(site, e === './' ? '' : plain(e)), bent = precache.filter((e) => ask(e).status !== 200 || ask(e).file !== path.join(site, e === './' ? 'index.html' : plain(e)));
+  check(bent.length === 0, 'the public host gives every file of the precache list as it is, without a redirect (' + bent.join(', ') + ')');
+  check(pagesHost(site, 'admin/index.html').status === 308 && pagesHost(site, 'admin/').status === 200 && pagesHost(site, 'agent/login.html').to === 'agent/login' && pagesHost(site, 'nothing.js').status === 404, 'control: that host does redirect, and says 404 for what is not there');
+}
 check(precache[0] === './' && new Set(precache).size === precache.length, 'the page is the first entry, once, and no entry repeats');
 check(precache.filter((e) => !own(e)).every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(plain(e)) && (!/\.(js|css)$/.test(plain(e)) || e.endsWith('?v=' + stamp))), 'every script and stylesheet is keyed as the page asks for it, with ?v=' + stamp);
 {
@@ -160,7 +167,7 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
   check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json?v=' + stamp) && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
     'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !/^(agent|admin)\//.test(f));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : HALVES.map(plain).includes(f) ? HALVES.find((e) => plain(e) === f) : /\.(js|css)$/.test(f) || LISTS.includes(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
@@ -170,6 +177,7 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
   const off = listed.filter(([f, e]) => !at(f) || require('crypto').createHash('sha256').update(fs.readFileSync(at(f))).digest('hex') !== e.sha256).map(([f]) => f);
   check(listed.length > 5 && off.length === 0, 'the kit\'s list has the length and the hash of the files as they are served, after everything staging does to them (' + off.join(', ') + ' do not fit)');
   check(!precache.some((e) => e.startsWith('agent/') || e.includes('/agent/')), 'the precache holds none of the ' + kit.length + ' agent kit files');
+  check(staged.includes('admin/index.html') && !precache.some((e) => e.startsWith('admin/')), 'nor anything of admin/, for which the worker never answers');
   const control = staged.filter((f) => f.startsWith('agent/')).length > 0 && precache.length > 0;
   check(control, 'control: the kit files are staged and the precache is not empty, so the line above looks at something');
 }
@@ -314,7 +322,12 @@ function boot(serve, before) {   // before: caches that are there already
 const basic = (res) => Object.defineProperty(res, 'type', { value: 'basic' });   // what a same-origin fetch gives; a constructed Response is 'default'
 const gameFile = (url) => { const m = /\/app\/((?:carts|examples)\/[a-z0-9_]+\.ember|ember_console(?:_page\.js|\.wasm))\?v=/.exec(url); return m ? fs.readFileSync(path.join(site, m[1])) : null; };   // a game is served as it is: the worker checks its bytes
 const realFile = (url) => { const f = path.join(site, new URL(url).pathname.slice(new URL(SCOPE).pathname.length)); return new RegExp('[?]v=').test(url) && fs.existsSync(f) ? fs.readFileSync(f) : null; }, textOf = (url) => String(realFile(url));   // and so is whatever has a stamp
-const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : realFile(url) || 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
+const held = new Map(), bytesOf = (f) => { if (!held.has(f)) held.set(f, fs.readFileSync(f)); return held.get(f); };
+const okServe = (url) => {   // the staged site on a host that answers as the public one does; a redirect is followed, and the answer says so, as with a browser's fetch
+  const first = pagesHost(site, new URL(url).pathname.slice(new URL(SCOPE).pathname.length)), a = first.status === 308 ? pagesHost(site, first.to) : first;
+  const res = basic(new Response(bytesOf(a.file), { status: a.status, headers: { 'content-type': a.file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain' } }));
+  return first.status === 308 ? Object.defineProperty(res, 'redirected', { value: true }) : res;
+};
 (async () => {
   let w = boot(okServe);
   await w.dispatch('install').done();
@@ -443,7 +456,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
 
   const nav = (path, init) => w.fetchEvent(SCOPE + path, Object.assign({ mode: 'navigate' }, init));
   let e = nav('?cart=homefire');
-  check(e.used() && (await (await e.answer()).text()) === 'file ' + SCOPE + '?cart=homefire' && w.log.fetched.pop() === SCOPE + '?cart=homefire', 'online, a page navigation is answered by the network, query intact');
+  check(e.used() && (await (await e.answer()).text()) === index && w.log.fetched.pop() === SCOPE + '?cart=homefire', 'online, a page navigation is answered by the network, query intact');
   const offline = boot((url, req) => { throw new TypeError('Failed to fetch'); });
   await w.caches.open('x');
   offline.store.set('ember-pocket-' + VERSION, new Map([[SCOPE, new Response('CACHED PAGE')]]));
@@ -484,6 +497,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   check(!w.fetchEvent(SCOPE + 'app.js', { method: 'POST' }).used(), 'a POST is left alone');
   check(!w.fetchEvent('https://example.com/fonts.css').used() && !w.fetchEvent(ORIGIN + '/app.js?v=' + VERSION).used(), 'another origin and a path outside the scope are left alone');
   check(!w.fetchEvent(SCOPE + 'sw.js').used(), 'the worker\'s own file is left alone');
+  check(['admin', 'admin/', 'admin/index.html'].every((p) => !w.fetchEvent(SCOPE + p, { mode: 'navigate' }).used()) && !w.fetchEvent(SCOPE + 'admin/admin.js?v=' + VERSION).used(), 'and so is all of admin/, which is not in its list');
 
   if (failures) { console.log('pwa_site_test: FAILED ' + failures + ' of ' + checks); process.exit(1); }
   console.log('pwa_site_test: PASS (' + checks + ' checks)');

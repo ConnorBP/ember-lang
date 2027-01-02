@@ -2,7 +2,7 @@
 // chrome-headless-shell over CDP and checks the Progressive Web App parts against a real service worker.
 //   HS=/path/to/chrome-headless-shell OUT=/some/dir [PORT=9651 DBG=9653] [SHOTS=/dir for the pictures] [ONLY=<regex of section names>] node tools/page_check/pwa_check.mjs [repo_root]
 // It stages the repo's web/console/ twice into OUT (site1, and site2 from a copy with one file changed, the "next deploy") and serves
-// them on PORT as a Cloudflare Pages host would: the site at /app/ (a subpath, so the worker's scope is /app/ and it never controls the
+// them on PORT as the public host does (tools/pwa/pages_host.cjs: redirects, clean addresses, the 404 page): the site at /app/ (a subpath, so the worker's scope is /app/ and it never controls the
 // other pages), the repo's own web/console/ at /unstaged/, and a probe page at /probe.html that is outside every scope, so it can read the
 // registrations and caches of the origin without being a client that keeps a waiting worker waiting. "Offline" is the server dropping every
 // connection while counting what asks, and the page target is offline too (CDP Network.emulateNetworkConditions, which leaves the worker's
@@ -24,6 +24,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { openGame, tool } from './person.mjs';
+import pagesHost from '../pwa/pages_host.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -36,6 +37,7 @@ const stage = (from, name) => {
   const out = path.join(OUT, name);
   fs.rmSync(out, { recursive: true, force: true });
   execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), from, out], { stdio: ['ignore', 'ignore', 'inherit'] });
+  fs.copyFileSync(path.join(root, 'tools', 'pages_404.html'), path.join(out, '404.html'));   // as tools/build_pages_site.sh does it, after the staging
   return out;
 };
 const site1 = stage(root, 'site1');
@@ -89,12 +91,11 @@ const srv = http.createServer(async (q, r) => {
   if (url.pathname.startsWith('/app/')) { base = siteDir; rest = url.pathname.slice(5); }
   else if (url.pathname.startsWith('/unstaged/')) { base = path.join(root, 'web', 'console'); rest = url.pathname.slice(10); }
   if (base === null) { r.writeHead(404); r.end(); return; }
-  if (rest === 'index.html') { r.writeHead(308, { location: url.pathname.slice(0, -10) + url.search }); r.end(); return; }   // pretty URLs, as on Cloudflare Pages
   if (rest === 'sw.js' && swDir && base === siteDir) base = swDir;
-  const f = path.join(base, rest || 'index.html');
-  if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
+  const a = pagesHost(base, rest), f = a.file;
+  if (a.status === 308) { r.writeHead(308, { location: url.pathname.slice(0, url.pathname.length - rest.length) + a.to + url.search }); r.end(); return; }
   const as = lost && lost[0].includes(rest) ? lost[1]() : wasmAs && rest === half ? wasmAs(fs.readFileSync(f)) : null;
-  r.writeHead((as && as.status) || 200, { 'content-type': (as && as.type) || MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': as ? 'no-store' : 'public, max-age=0, must-revalidate' });
+  r.writeHead((as && as.status) || a.status, { 'content-type': (as && as.type) || MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': as ? 'no-store' : 'public, max-age=0, must-revalidate' });
   r.end(as && as.body ? as.body : fs.readFileSync(f));
 }).listen(PORT, '127.0.0.1');
 const ORIGIN = 'http://127.0.0.1:' + PORT, APP = ORIGIN + '/app/';
@@ -213,6 +214,13 @@ try {
     const served = (await evp("fetch('/app/sw.js').then(function (r) { return r.text(); })"));
     check(served.includes("'" + V1 + "'"), 'sw.js on the server is the same build');
 
+    {   // the host of this check is no kinder than the public one: what that one redirects is redirected here, so a list with such a file in it fails above
+      const ask = async (p) => { const r = await fetch(APP + p, { redirect: 'manual' }); return r.status + ' ' + (r.headers.get('location') || ''); };
+      check(await ask('admin/index.html?x=1') === '308 /app/admin/?x=1' && await ask('index.html') === '308 /app/' && await ask('agent/login.html') === '308 /app/agent/login' && await ask('admin/') === '200 ' && await ask('nothing.js') === '404 ', 'control: this host redirects as the public one does');
+      await g.nav(APP + 'admin/');
+      check(await ev("navigator.serviceWorker.controller !== null && /admin/i.test(document.title) && !!document.querySelector('script[src*=\"v=" + V1 + "\"]')") && !have.some((u) => u.includes('/admin/')) && seen.some((s) => s.path === '/app/admin/'), 'the admin page comes from the server, with its scripts, and nothing of it lies in the store');
+      await probe();
+    }
     seen.length = 0;
     await g.nav(APP);
     check(await booted(), 'the next load boots');

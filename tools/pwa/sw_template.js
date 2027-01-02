@@ -1,6 +1,6 @@
 /* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the three
  * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">), PRECACHE (every staged file
- * except this one and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used)
+ * except this one, the folders agent/ and admin/, and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used)
  * and SUMS (the start of the SHA-256 of every file that is asked for under VERSION).
  *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build or a file is not
  *             the one this build has (the site may be updated in between).
@@ -49,7 +49,7 @@ async function precache() {
     let right = old ? await rightBytes(entry, old) : null;
     if (!right) {
       const response = await fetch(new Request(url, { cache: 'no-cache' }));
-      if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
+      if (!response.ok || response.redirected) throw new Error(entry + (response.redirected ? ' was redirected' : ' answered ' + response.status));
       if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
       right = await rightBytes(entry, response);
       if (!right) throw new Error(entry + ' is not the one of build ' + VERSION);   // (a half-updated site cannot be installed)

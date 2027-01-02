@@ -47,7 +47,7 @@ pwa=$(cd "$(dirname "$0")/pwa" && pwd)
 python3 -I "$pwa/thin_scripts.py" "$out"
 
 # The agent kit's manifest and skills (tools/agent_kit/): before the hash is taken, so the stamp covers them. The kit's files are
-# not part of the offline store (tools/pwa/stage_pwa.py leaves agent/ out of the precache list).
+# not part of the offline store (tools/pwa/stage_pwa.py leaves agent/ and admin/ out of the precache list).
 if [ -f "$src/agent/ember-kit.mjs" ] && [ -d "$root/ai-skills" ]; then   # (the small fake sites of the staging tests have no kit)
   python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_agent_kit.py" "$root" "$out"
 fi
@@ -161,7 +161,7 @@ if os.path.isfile(admin_index):
         sys.exit(1)
 PY
 
-# The service worker's version is the stamp, its precache list every staged file but the fallback module.
+# The service worker's version is the stamp, its precache list every staged file but the fallback module and the folders agent/ and admin/. It fails on a file that the public host would answer with a redirect.
 python3 -I "$pwa/stage_pwa.py" after "$out"
 
 # Fail loudly if index.html points at a file that is not staged, or a module is missing.

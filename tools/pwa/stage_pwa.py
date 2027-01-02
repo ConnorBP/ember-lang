@@ -20,7 +20,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # cached the first time they are used: the fallback module, and the program in one file when the site has it in two halves (stage_program.py)
 # (the worker's own file is never cached)
 UNPRECACHED = {'ember_console_js.js'}
+# not in the worker's list at all: the agent kit (its own file, the manifest, the skills) is for people's coding agents, and for admin/ the worker never answers
+APART = ('agent/', 'admin/')
 STAMPED = ('.js', '.css', 'carts/index.json', 'examples/index.json')                        # the page asks for these as <name>?v=<stamp> (endings)
+HOSTS_OWN = {'_headers', '_redirects', '_routes.json', '_worker.js'}                         # read by the host, served to nobody (tools/pwa/pages_host.cjs has the rules of that host)
 HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#3a4254" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161a22" media="(prefers-color-scheme: dark)">
@@ -78,8 +81,12 @@ def after(site):
             bytes_ = os.path.getsize(os.path.join(dirpath, name))
             if rel == 'sw.js':
                 continue
-            if rel.startswith('agent/'):   # the agent kit (its own file, the manifest, the skills) is for people's coding agents, not for every player: never precached
+            if rel.startswith(APART):
                 continue
+            if rel != 'index.html' and rel.endswith('.html') or rel in HOSTS_OWN:
+                # One such file in the list, and no visitor ever gets the worker: it takes only files that come as they are, all or none. (So it was from 2026-12-15 to 2027-01-02, with admin/index.html.)
+                fail(rel + ' would be in the worker\'s list, and the public host ' + ('serves no file of that name' if rel in HOSTS_OWN else 'answers that address with a redirect (308)') +
+                     ': no visitor would get the worker. Put its folder into APART (tools/pwa/stage_pwa.py), or add it to the site after the staging (tools/build_pages_site.sh)')
             if rel.endswith(STAMPED) and rel != 'ember_console_page.js':
                 # asked for under the stamp of the site, which says nothing about the content: the worker gets the digits of each to compare. Never the page itself: the host may add
                 # something to it (the public one does); it says its stamp in its text.
