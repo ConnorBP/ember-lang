@@ -663,7 +663,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
       await pickCart('homefire');
       const l2 = await list();
-      check(!(await playing()) && await ev('EP.App.state.paused') === false && l2.length === 1 && /No tunes/.test(l2[0]), T('cart switch: the cart picker ends the audition and the panel lists HOMEFIRE\'s tunes (' + JSON.stringify(l2) + ')'));
+      check(!(await playing()) && await ev('EP.App.state.paused') === false && l2.length === 0 && (await ev("document.querySelector('#musicBody .mk-empty').getClientRects().length > 0")), T('cart switch: another game ends the audition, and the tab shows that it has no tune (' + JSON.stringify(l2) + ')'));
       await pickCart('last_ember');
       // the stuck-draft restore goes through putInEditor: stage a stuck draft of HOMEFIRE that holds a tune block, reload, restore it
       const blockSrc = await ev(`(function () { const M = EP.Music; return M.print(M.generate(M.presetParams(3, { name: 'restored' }))); })()`);
@@ -696,7 +696,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await ev("document.querySelector('#musicBody .mk-lane-in').focus()");
       await sleep(200);
       const l3 = await list();
-      check(l3.length >= 1 && /^restored - 4 bars/.test(l3[0]) && l3.slice(1).every((x) => /\.emberOpen$/.test(x)), T('cart switch: and, at the next interaction, the panel lists the restored tune first, then the tunes of the cart\'s other files (' + JSON.stringify(l3) + ')'));
+      check(l3.length >= 1 && /^restored - 4 bars/.test(l3[0]) && l3.slice(1).every((x) => /\.emberChange$/.test(x)), T('cart switch: and, at the next interaction, the panel lists the restored tune first, then the tunes of the cart\'s other files (' + JSON.stringify(l3) + ')'));
       await ev(tool('code'));
     });
 
