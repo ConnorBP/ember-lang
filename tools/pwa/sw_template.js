@@ -1,8 +1,9 @@
-/* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the two
- * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">) and PRECACHE (every staged file
- * except this one and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used).
- *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build (at the start and at the
- *             end: the site may be updated in between) or a file is not what its address says.
+/* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the three
+ * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">), PRECACHE (every staged file
+ * except this one and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used)
+ * and SUMS (the start of the SHA-256 of every file that is asked for under VERSION).
+ *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build or a file is not
+ *             the one this build has (the site may be updated in between).
  *   activate  deletes the caches of other versions. There is no skipWaiting and no clients.claim: a game that is open keeps the worker and
  *             the files it started with, and a new version takes over when the app is next opened.
  *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=), also when the network takes too long;
@@ -14,6 +15,7 @@
 'use strict';
 const VERSION = 'unstamped';
 const PRECACHE = [];
+const SUMS = {};
 const CACHE_PREFIX = 'ember-pocket-';
 const CACHE = CACHE_PREFIX + VERSION;
 const SCOPE = self.registration.scope;
@@ -21,27 +23,26 @@ const SCOPE_PATH = new URL(SCOPE).pathname;
 const PAGE_PATHS = [SCOPE_PATH, SCOPE_PATH + 'index.html'];
 const WORKER_PATH = new URL(self.location.href).pathname;
 
-// What may be kept under an address. One that ends with 16 digits names its content, the start of its SHA-256 (the games, the examples, the two halves of the program): only
-// those bytes. For any other: not a web page where none was asked for, which is what many hosts send, with 200, for a file they do not have.
+// What may be kept under an address: only the bytes that this version has there. An address with 16 digits names its content, the start of its SHA-256 (the games, the
+// examples, the two halves of the program); for what is asked for under the stamp of the site (scripts, styles, the lists of games and examples) the digits stand in SUMS. A site
+// that is being updated may give one file of this version and the next one of another, in any order, and nothing but the bytes tells them apart. For the rest (pictures, fonts):
+// not a web page where none was asked for, which is what many hosts send, with 200, for a file they do not have.
 const DIGITS = /\?v=([0-9a-f]{16})$/;
 async function rightBytes(entry, response) {   // the response to keep, or null
-  const want = DIGITS.exec(entry), type = response.headers.get('content-type') || '';
-  if (!want) return entry !== './' && !/\.html$/.test(entry) && /^text\/html\b/i.test(type) ? null : response;
+  const name = entry.replace(/\?.*$/, ''), named = DIGITS.exec(entry), type = response.headers.get('content-type') || '';
+  const want = named ? named[1] : Object.prototype.hasOwnProperty.call(SUMS, name) ? SUMS[name] : '';
+  if (!want) return entry !== './' && !/\.html$/.test(name) && /^text\/html\b/i.test(type) ? null : response;
   const bytes = await response.arrayBuffer();
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-  return digest.slice(0, 16) === want[1] ? new Response(bytes, { status: 200, headers: { 'content-type': type || 'text/plain' } }) : null;
+  return digest.slice(0, 16) === want ? new Response(bytes, { status: 200, headers: { 'content-type': type || 'text/plain' } }) : null;
 }
 
 // Four files at a time, in the order of the list: the page that is open is being played. What the browser still has from loading that page is asked for with its tag
 // (cache: 'no-cache': the server says "unchanged" and sends nothing) and not fetched a second time, the program before all. What lies under digits of its own content is
 // taken from the version before when that one has it, and when it is right.
-// The site may be updated while this goes on. What is fetched after that under this version's stamp is the next version's, and nothing in it says so; but the page changes with
-// every update, so it is asked for once more when all the rest is there: still this version's page, then so is everything that came before it.
+// The page is told by its stamp and not by digits: the host may add something to it. One file of another version, and nothing is installed.
 async function precache() {
   const cache = await caches.open(CACHE);
-  const samePage = async function (response) {
-    if (!(await response.text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
-  };
   const one = async function (entry) {
     const url = new URL(entry, SCOPE);
     const old = DIGITS.test(entry) ? await caches.match(url.href, { ignoreVary: true }) : undefined;
@@ -49,9 +50,9 @@ async function precache() {
     if (!right) {
       const response = await fetch(new Request(url, { cache: 'no-cache' }));
       if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
-      if (entry === './') await samePage(response.clone());
+      if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
       right = await rightBytes(entry, response);
-      if (!right) throw new Error(entry + ' is not what its address says');   // (a half-updated site cannot be installed)
+      if (!right) throw new Error(entry + ' is not the one of build ' + VERSION);   // (a half-updated site cannot be installed)
     }
     await cache.put(url, right);
   };
@@ -59,7 +60,6 @@ async function precache() {
     let next = 0, failed = false;
     const line = async function () { while (next < PRECACHE.length && !failed) { try { await one(PRECACHE[next++]); } catch (error) { failed = true; throw error; } } };
     await Promise.all([line(), line(), line(), line()]);
-    await samePage(await fetch(new Request(SCOPE, { cache: 'no-cache' })));
   } catch (error) {
     await caches.delete(CACHE);
     throw error;
@@ -86,8 +86,9 @@ async function asset(event, url) {
   if (hit) return hit;
   const response = await fetch(request);
   const cc = (response.headers.get('cache-control') || '').toLowerCase();
-  if (response.ok && response.type === 'basic' && url.searchParams.get('v') === VERSION && !/\b(?:no-store|private)\b/.test(cc) && !/^text\/html\b/i.test(response.headers.get('content-type') || '')) {
-    event.waitUntil(cache.put(request, response.clone()));
+  if (response.ok && response.type === 'basic' && url.searchParams.get('v') === VERSION && !/\b(?:no-store|private)\b/.test(cc)) {
+    const entry = url.pathname.slice(SCOPE_PATH.length) + url.search;   // (the two other forms of the program, above all)
+    event.waitUntil(rightBytes(entry, response.clone()).then(function (right) { return right ? cache.put(request, right) : undefined; }));
   }
   return response;
 }

@@ -153,7 +153,7 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
   const want = games.map((f) => f + '?v=' + require('crypto').createHash('sha256').update(fs.readFileSync(path.join(site, f))).digest('hex').slice(0, 16));
   check(games.length >= 20 && want.every((e) => precache.includes(e)) && precache.includes('carts/index.json?v=' + stamp) && !precache.includes('carts/index.json'),
     'the precache holds the list of games and each of the ' + games.length + ' games under the address the page asks for (carts/NAME.ember?v=<start of its SHA-256>)');
-  check(/is not what its address says/.test(swText), 'the worker checks what it is given against its address when it installs');
+  check(/is not the one of build/.test(swText), 'the worker checks what it is given when it installs');
   // the editor's examples (examples/) are asked for the same way: an author offline can still open one as a game
   const exs = staged.filter((f) => /^examples\/[a-z0-9_]+\.ember$/.test(f));
   const wantEx = exs.map((f) => f + '?v=' + require('crypto').createHash('sha256').update(fs.readFileSync(path.join(site, f))).digest('hex').slice(0, 16));
@@ -313,7 +313,8 @@ function boot(serve, before) {   // before: caches that are there already
 }
 const basic = (res) => Object.defineProperty(res, 'type', { value: 'basic' });   // what a same-origin fetch gives; a constructed Response is 'default'
 const gameFile = (url) => { const m = /\/app\/((?:carts|examples)\/[a-z0-9_]+\.ember|ember_console(?:_page\.js|\.wasm))\?v=/.exec(url); return m ? fs.readFileSync(path.join(site, m[1])) : null; };   // a game is served as it is: the worker checks its bytes
-const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : gameFile(url) || 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
+const realFile = (url) => { const f = path.join(site, new URL(url).pathname.slice(new URL(SCOPE).pathname.length)); return new RegExp('[?]v=').test(url) && fs.existsSync(f) ? fs.readFileSync(f) : null; }, textOf = (url) => String(realFile(url));   // and so is whatever has a stamp
+const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-build" content="' + VERSION + '">' : realFile(url) || 'file ' + url, { status: 200, headers: { 'content-type': 'text/plain' } }));
 (async () => {
   let w = boot(okServe);
   await w.dispatch('install').done();
@@ -336,7 +337,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     const asks = (st) => { let u = ''; require(path.join(WEB, 'cart_fetch.js')).create({ dir, stamp: st, sha256Hex: () => '', fetch: (x) => { u = x; return new Promise(() => {}); } }).list(); return new Promise((ok) => setImmediate(() => ok(SCOPE + u))); };   // as the page itself asks
     const MINE = await asks(VERSION), OTHER = await asks('0123456789'), BARE = SCOPE + dir + '/index.json', what = dir + '/index.json', KEPT = SCOPE + precache.find((e) => plain(e) === what);
     const before = w.log.fetched.length, mine = await (await w.fetchEvent(MINE, { cache: 'no-cache' }).answer()).text();
-    check(mine === 'file ' + MINE && w.log.fetched.length === before, what + ': the page of this version gets the list that lies beside it, without a request');
+    check(mine === textOf(KEPT) && w.log.fetched.length === before, what + ': the page of this version gets the list that lies beside it, without a request');
     let give = null; const stored = (serve) => { const x = boot(serve); x.store.set('ember-pocket-' + VERSION, new Map([[SCOPE, new Response('KEPT PAGE')], [KEPT, new Response('KEPT LIST')]])); return x; };
     for (const [whose, url] of [['another version\'s', OTHER], ['one of before the stamp\'s', BARE]]) {
       const x = stored(() => new Promise((ok) => { give = ok; })), e = x.fetchEvent(url, { cache: 'no-cache' }).answer();
@@ -355,7 +356,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   { // a half-updated site: a game that is not the one its address names cannot be installed
     const bad = boot((url) => { const g = gameFile(url); return g ? basic(new Response(Buffer.concat([g, Buffer.from(' ')]))) : okServe(url); });
     let refusedGame = false;
-    try { await bad.dispatch('install').done(); } catch (e) { refusedGame = /is not what its address says/.test(String(e && e.message)); }
+    try { await bad.dispatch('install').done(); } catch (e) { refusedGame = /is not the one of build/.test(String(e && e.message)); }
     check(refusedGame && !bad.store.has('ember-pocket-' + VERSION), 'a game that does not match its address stops the install and leaves no cache');
   }
   { // an update: what lies under digits of its own content, the games and the program, is taken from the version before; everything else is fetched
@@ -364,7 +365,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     const up = boot(okServe, [['ember-pocket-0000000000', old]]);
     await up.dispatch('install').done();
     const again = up.log.fetched.filter((u) => /\?v=[0-9a-f]{16}$/.test(u)), now = up.store.get('ember-pocket-' + VERSION);
-    check(now.size === precache.length && again.length === 0 && up.log.fetched.length === precache.filter((e) => !/\?v=[0-9a-f]{16}$/.test(e)).length + 1 /* the page once more at the end */, 'an update fetches neither the program nor a game that it has (' + up.log.fetched.length + ' of ' + precache.length + ' files are asked for)');
+    check(now.size === precache.length && again.length === 0 && up.log.fetched.length === precache.filter((e) => !/\?v=[0-9a-f]{16}$/.test(e)).length, 'an update fetches neither the program nor a game that it has (' + up.log.fetched.length + ' of ' + precache.length + ' files are asked for)');
     const g = precache.find((e) => /^carts\/hello\.ember/.test(e)), bad = new Map(old); bad.set(SCOPE + g, new Response('not that game'));
     const sick = boot(okServe, [['ember-pocket-0000000000', bad]]);
     await sick.dispatch('install').done();
@@ -383,7 +384,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     const asPage = () => basic(new Response('<!DOCTYPE html><title>Ember Pocket</title>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }));
     for (const f of [HALVES[0], HALVES[1], precache.find((e) => /^examples\/[a-z0-9_]+\.ember/.test(e)), precache.find((e) => /^carts\/hello\.ember/.test(e)), 'app.js?v=' + stamp, 'console.css?v=' + stamp, 'carts/index.json?v=' + stamp, 'fonts/archivo-latin.woff2']) {
       const x = boot((url) => url === SCOPE + f ? asPage() : okServe(url)); let stopped = false;
-      try { await x.dispatch('install').done(); } catch (e) { stopped = /is not what its address says/.test(String(e && e.message)); }
+      try { await x.dispatch('install').done(); } catch (e) { stopped = /is not the one of build/.test(String(e && e.message)); }
       check(stopped && !x.store.has('ember-pocket-' + VERSION), 'a web page in the place of ' + plain(f) + ' stops the install and leaves no cache');
       if (!/\?v=[0-9a-f]{16}$/.test(f)) continue;
       const poisoned = new Map(); poisoned.set(SCOPE + f, asPage()); const y = boot(okServe, [['ember-pocket-0000000000', poisoned]]); await y.dispatch('install').done();
@@ -393,15 +394,27 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     await z.fetchEvent(u).answer(); await z.fetchEvent(u).done(); await new Promise((ok) => setTimeout(ok, 5));
     check(!(await z.cacheOf('ember-pocket-' + VERSION).match(u)), 'nor is it kept when the fallback program is asked for the first time');
   }
-  { // the site is updated while the worker installs: whatever came after that under this version's stamp is the next version's, so nothing of it may stay
-    const nextPage = '<meta name="ember-build" content="0000000000">', list = SCOPE + 'carts/index.json?v=' + VERSION, all = precache.length;
-    for (const [when, at] of [['after the page', 1], ['in the middle', all >> 1], ['before the last file', all - 1], ['after the last file', all]]) {
-      let n = 0; const x = boot((url) => { const late = n++ >= at; return late && url === SCOPE ? basic(new Response(nextPage)) : late && url === list ? basic(new Response('THE NEXT LIST')) : okServe(url); }); let why = '';
-      try { await x.dispatch('install').done(); } catch (e) { why = String(e && e.message); }
-      check(n > at && /the page on the server is not build/.test(why) && !x.store.has('ember-pocket-' + VERSION), 'an update of the site ' + when + ' of an install: it fails and leaves no cache (' + n + ' requests)');
+  { // every file that is asked for under the stamp of the site has its digits in the worker: the stamp says nothing about the content
+    const sums = JSON.parse(/^const SUMS = (\{[\s\S]*?\n\});$/m.exec(swText)[1]), stamped = precache.filter((e) => e.endsWith('?v=' + VERSION)), want = stamped.map(plain).concat(['ember_console.js', 'ember_console_js.js']).sort();
+    check(stamped.length > 50 && Object.keys(sums).sort().join() === want.join() && want.every((f) => sums[f] === sha16(fs.readFileSync(path.join(site, f)))), 'the worker knows the digits of each of the ' + want.length + ' files under the stamp, the two other forms of the program too');
+    check(!('index.html' in sums) && !('./' in sums), 'and none of the page: a host may add something to it');
+    const more = boot((url) => url === SCOPE ? basic(new Response('<meta name="ember-build" content="' + VERSION + '"><script>/* added by the host */</script>')) : okServe(url)); await more.dispatch('install').done();
+    check(more.store.get('ember-pocket-' + VERSION).size === precache.length, 'so a page with something added installs as ever');
+    // A site that is being updated gives one file of this version and the next one of another, in any order. The page is this version's all the time here.
+    const other = (url) => basic(new Response(Buffer.concat([realFile(url), Buffer.from('\n')]), { headers: { 'content-type': 'text/plain' } })), kept = [];
+    for (const f of stamped) { const x = boot((url) => url === SCOPE + f ? other(url) : okServe(url)); let stopped = false; try { await x.dispatch('install').done(); } catch (e) { stopped = String(e && e.message).startsWith(f + ' is not the one of build'); } if (!stopped || x.store.has('ember-pocket-' + VERSION)) kept.push(plain(f)); }
+    check(kept.length === 0, 'one file of another version among those of this one, whichever of the ' + stamped.length + ' it is: nothing is installed' + (kept.length ? ' (kept: ' + kept.slice(0, 4).join(' ') + ' ... ' + kept.length + ')' : ''));
+    // and the site moves on for good while the worker installs
+    for (const [when, at, whole] of [['after the page', 1, false], ['in the middle', precache.length >> 1, false], ['before the last file', precache.length - 1, false], ['after the last file', precache.length, true]]) {
+      let n = 0; const x = boot((url) => n++ < at ? okServe(url) : url === SCOPE ? basic(new Response('<meta name="ember-build" content="0000000000">')) : /\?v=/.test(url) ? other(url) : okServe(url)); let stopped = false;
+      try { await x.dispatch('install').done(); } catch (e) { stopped = true; }
+      const have = x.store.get('ember-pocket-' + VERSION);
+      check(whole ? !stopped && have.size === precache.length && (await have.get(SCOPE + 'carts/index.json?v=' + VERSION).clone().text()) === textOf(SCOPE + 'carts/index.json?v=' + VERSION) : stopped && !have, 'the site is updated ' + when + ' of an install: ' + (whole ? 'this version is there, whole' : 'nothing is installed'));
     }
-    let asked = []; const quiet = boot((url) => { asked.push(url); return okServe(url); }); await quiet.dispatch('install').done();
-    check(asked.filter((u) => u === SCOPE).length === 2 && asked[asked.length - 1] === SCOPE && asked.length === all + 1, 'for that the page is asked for once more when everything else is there');
+    // the other forms of the program are kept at their first use: this version's only, though the page gets what the server has
+    const js = SCOPE + 'ember_console_js.js?v=' + VERSION, y = boot((url) => url === js ? other(url) : okServe(url)); await y.dispatch('install').done();
+    const e = y.fetchEvent(js), got = await (await e.answer()).text(); await e.done(); await new Promise((ok) => setTimeout(ok, 5));
+    check(got === textOf(js) + '\n' && !(await y.cacheOf('ember-pocket-' + VERSION).match(js)), 'the program for old browsers, asked for first when the site has moved on: the page gets it, and it is not kept as this version\'s');
   }
   { // who registers asks at once for a newer worker, when there is one from before: a short visit is enough to find it
     const src = read(path.join(ROOT, 'tools', 'pwa', 'pwa_register.js'));
@@ -451,18 +464,18 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
 
   const before = w.log.fetched.length;
   e = w.fetchEvent(SCOPE + 'app.js?v=' + VERSION);
-  check(e.used() && (await (await e.answer()).text()) === 'file ' + SCOPE + 'app.js?v=' + VERSION && w.log.fetched.length === before, 'a stamped script is answered from the cache with no network request');
+  check(e.used() && (await (await e.answer()).text()) === textOf(SCOPE + 'app.js?v=' + VERSION) && w.log.fetched.length === before, 'a stamped script is answered from the cache with no network request');
   e = w.fetchEvent(SCOPE + 'icons/icon-192.png');
   check(e.used() && w.log.fetched.length === before, 'an icon is answered from the cache');
   e = w.fetchEvent(SCOPE + 'ember_console_js.js?v=' + VERSION);
   const fallback = await (await e.answer()).text(); await e.done();
-  check(fallback.startsWith('file ') && w.log.fetched.length === before + 1 && (await w.cacheOf('ember-pocket-' + VERSION).match(SCOPE + 'ember_console_js.js?v=' + VERSION)), 'the wasm2js module goes to the network once and is cached');
+  check(fallback === textOf(SCOPE + 'ember_console_js.js?v=' + VERSION) && w.log.fetched.length === before + 1 && (await w.cacheOf('ember-pocket-' + VERSION).match(SCOPE + 'ember_console_js.js?v=' + VERSION)), 'the wasm2js module goes to the network once and is cached');
   e = w.fetchEvent(SCOPE + 'ember_console_js.js?v=' + VERSION);
   await e.answer();
   check(w.log.fetched.length === before + 1, 'then it comes from the cache');
   e = w.fetchEvent(SCOPE + 'ide_md.js?v=0123456789');
   const old = await (await e.answer()).text(); await e.done();
-  check(old.startsWith('file ') && w.log.fetched.length === before + 2 && !(await w.cacheOf('ember-pocket-' + VERSION).match(SCOPE + 'ide_md.js?v=0123456789')), 'an older page\'s stamped lazy load goes to the network and is not cached');
+  check(old === textOf(SCOPE + 'ide_md.js?v=0123456789') && w.log.fetched.length === before + 2 && !(await w.cacheOf('ember-pocket-' + VERSION).match(SCOPE + 'ide_md.js?v=0123456789')), 'an older page\'s stamped lazy load goes to the network and is not cached');
   const lone = boot(() => { throw new TypeError('Failed to fetch'); });
   rejected = false;
   try { await lone.fetchEvent(SCOPE + 'ide_md.js?v=' + VERSION).answer(); } catch (err) { rejected = true; }
