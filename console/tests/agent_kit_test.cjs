@@ -1277,6 +1277,46 @@ global a: i64[8];
     await LM.stop();
   }
 
+  console.log('-- live: a press and a fault right after a swap (the first, second and third tick, and a button that is already held)');
+  {
+    const lcache = path.join(scratch, 'cache-live-2');
+    const G = (colour, faulty) => `// @cart.title: Edge
+global n: i64 = 0;
+global a: i64[4];
+@entry fn boot() -> i64 { return 1; }
+@on_tick fn tick() { n += 1; ${faulty ? 'if (btn(4)) { a[n % 100 + 4] = 1; }' : ''} cls(${colour}); color(15); rect(n % 150, 60, 8, 8); }
+`;
+    const SWAP = 30;
+    const env = kitMod.makeEnv({ siteUrl: SITE });
+    const loadG = (colour, faulty) => { const dd = fresh('edge-v'); write(path.join(dd, 'game', 'main.ember'), G(colour, faulty)); return kitMod.loadProject(path.join(dd, 'game'), null); };
+    const rle = (masks) => { const r = []; for (const m of masks) { if (r.length && r[r.length - 1][0] === m) r[r.length - 1][1]++; else r.push([m, 1]); } return r; };
+    const cases = [['press in the first tick after the swap', SWAP, 5], ['press in the second tick', SWAP + 1, 5], ['press in the third tick', SWAP + 2, 5], ['button held since before the swap', SWAP - 10, 30], ['press in the last tick before the swap', SWAP - 1, 5]];
+    const late = mutant('swap-late', 'ran[at].at <= g.tick && !g.fault', 'ran[at].at < g.tick && !g.fault');
+    for (const [name, from, len, kitFile] of cases.map((c) => [...c, KIT]).concat([['CONTROL swap one tick late, press in the first tick', SWAP, 5, late]])) {
+      const d = fresh('live-edge');
+      write(path.join(d, 'game', 'main.ember'), G(1, false));
+      const L = await liveStart(kitFile, d, { cache: lcache, site: SITE });
+      write(path.join(d, 'game', 'main.ember'), G(2, true));
+      const st = await L.next(1);
+      const g = await kitMod.Game.boot(env, loadG(1, false), { seed: 5, caps: 384 });
+      const masks = [];
+      const press = (t) => (t >= from && t < from + len ? 16 : 0);
+      for (let t = 0; t < SWAP; t++) { masks.push(press(t)); g.step(press(t), [0, 0, 0, 0], true); }
+      const sw = await g.swap(loadG(2, true));
+      for (let t = SWAP; t < 200 && !g.fault; t++) { masks.push(press(t)); g.step(press(t), [0, 0, 0, 0], true); }
+      const M = g.M;
+      const truth = g.fault ? g.fault.tick : -1;
+      const body = { v: 1, reason: 'fault', start: 1, version: 2, seed: 5, caps: 384, capsVary: false, ticks: g.tick, cut: false, runs: rle(masks), swaps: [[SWAP, 2]], saves: new Array(64).fill(0), blobs: false, resumed: false,
+        fault: { tick: truth, phase: 'tick', line: M._ec_stat(11) }, fb: Buffer.from(M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + 160 * 144)).toString('base64'), pal: Buffer.from(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)).toString('base64'), plane: '', backlight: 100 };
+      const j = JSON.parse((await L.api('/__live/report', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })).body);
+      const data = JSON.parse(fs.readFileSync(path.join(d, '.ember-kit', 'out', 'live', 'report-1', 'report.json'), 'utf8'));
+      const same = st.ok && sw.ok && truth > 0 && j.ok && j.repeats === true && data.fault && data.fault.tick === truth && data.exact === true;
+      if (/^CONTROL/.test(name)) { check(!same, name + ': the edge check turns red (repeats ' + j.repeats + ')'); await L.stop(); continue; }
+      check(same, 'swap edge, ' + name + ': the fault at tick ' + truth + ' is repeated at the same tick (' + (data.fault && data.fault.tick) + ', repeats ' + j.repeats + ')');
+      await L.stop();
+    }
+  }
+
   console.log('-- live: buttons and sticks go in as they were recorded');
   {
     // what the game sees of the buttons: every bit, and the left stick (whose directions the page works out itself, with a memory of its own)
