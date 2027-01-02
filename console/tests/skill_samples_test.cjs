@@ -233,7 +233,7 @@ function blocks(md) {
   console.log('-- ember-game-maker');
   const maker = skill('ember-game-maker');
   await codeBlocks('ember-game-maker', maker);
-  const makerOk = (n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick', 'moves', 'solve', 'solveAll', 'sortByPar', 'startOf', 'page_text', 'board', 'sent', 'explore', 'everyEnding', 'answersThatMatter', 'dlg_keep', 'dlg_tick', 'dlg_start', 'dlg_draw', 'dlg_more', 'lb_available', 'lb_status', 'lb_submit', 'lb_fetch', 'toBe'].includes(n);
+  const makerOk = (n) => !['hold', 'press', 'ground_set', 'ground_draw', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick', 'moves', 'solve', 'solveAll', 'sortByPar', 'startOf', 'page_text', 'board', 'sent', 'explore', 'everyEnding', 'answersThatMatter', 'dlg_keep', 'dlg_tick', 'dlg_start', 'dlg_draw', 'dlg_more', 'lb_available', 'lb_status', 'lb_submit', 'lb_fetch', 'toBe'].includes(n);
   check(strange(maker).filter(makerOk).length === 0, 'every function the text names exists' + list(strange(maker).filter(makerOk)));
   // the table of messages: each row's first column fails with the second, the third column's form compiles
   const top = (s) => s + '\n' + inTick('');

@@ -4566,6 +4566,12 @@ A game from the community says at the top of its text what its scoreboards count
 Open points: `TODO.md`, same title.
 - [x] Kit 1.7 boards (`// @board` words of feat/boards-for-all, 8d6ed0b0 merged): game-maker skill text (put the lines first, time is ticks, no "100000 minus"), `check` hints (a board the game sends to with no line, a wrong line the Market would refuse, "big number minus the time"), the pretend board follows the lines (lowest first for time/fewest, refusals, status 3), `play` lists the refusals, board_words.js in PAGE_FILES, `publish` stops on a line the Market would refuse and prints the page's hint and the boards. Not tried end to end: publish to a live Market (no test Market holds a pass here).
 
+## Agent kit round 8 notes (2027-01-02, `feat/agent-kit-7`, kit 1.7.1): what round 6 showed
+- [x] The ground: `ember-look/looks/ground.ember` (snow, water, sand, grass, stone, sky; three palette colours; a speed), in the starter of `init` (the air between the trunks), one line in the game-maker checklist; `check` asks "Ground: flat or shader?" with the answer; `publish` asks again and goes on only with `--flat`.
+- [x] The hero cell: `// @hero sx sy` (two globals with the screen place), else globals that are on the screen and not over empty ground, else the thing near the middle that holds still while the rest changes; never an empty cell: "hero: NOT FOUND" and the way to say it.
+- [x] Taught: turns, a ghost and no game over for children; a test that presses every direction after every other for walking figures (the flashlight that pointed the old way); an `import` line takes no comment after it.
+- [ ] More kinds of ground (lava, ice, void) and a per-kind look of the same three colours; a title that uses the ground.
+
 ## The web console: what a player waits for (2027-01-02, branch `perf/web-runtime`)
 The user, 22 December: "What can we do to optimize our web runtime?" The three steps that were left of the five are done or decided: `docs/planning/plan_WEB_RUNTIME.md`.
 - **For a player** (measured in a browser slowed down to a phone; seconds until Ridge Run can be played): a phone on 4G 8.2 to 4.2, at the next visit 3.2 to 2.3, at the first visit after an update of the site 6.7 to 2.2; a cheap phone on a slow line 16.0 to 10.5, 5.7 to 2.4 and 15.1 to 4.1. Cairnlight, the largest: 13.8 to 7.9 and 29.7 to 14.3 at the first visit. The first seconds of play no longer stutter.

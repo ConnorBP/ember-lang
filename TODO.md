@@ -2593,6 +2593,12 @@ The plan, with what was decided: `docs/planning/plan_MORE_SCOREBOARDS.md`, secti
 - [ ] The agent kit (`ember-kit.mjs`) and the skill `ember-game-maker` learn the lines on their own branch.
 - [x] Kit 1.7 boards (`// @board` words of feat/boards-for-all, 8d6ed0b0 merged): game-maker skill text (put the lines first, time is ticks, no "100000 minus"), `check` hints (a board the game sends to with no line, a wrong line the Market would refuse, "big number minus the time"), the pretend board follows the lines (lowest first for time/fewest, refusals, status 3), `play` lists the refusals, board_words.js in PAGE_FILES, `publish` stops on a line the Market would refuse and prints the page's hint and the boards. Not tried end to end: publish to a live Market (no test Market holds a pass here).
 
+## Agent kit round 8 notes (2027-01-02, `feat/agent-kit-7`, kit 1.7.1): what round 6 showed
+- [x] The ground: `ember-look/looks/ground.ember` (snow, water, sand, grass, stone, sky; three palette colours; a speed), in the starter of `init` (the air between the trunks), one line in the game-maker checklist; `check` asks "Ground: flat or shader?" with the answer; `publish` asks again and goes on only with `--flat`.
+- [x] The hero cell: `// @hero sx sy` (two globals with the screen place), else globals that are on the screen and not over empty ground, else the thing near the middle that holds still while the rest changes; never an empty cell: "hero: NOT FOUND" and the way to say it.
+- [x] Taught: turns, a ghost and no game over for children; a test that presses every direction after every other for walking figures (the flashlight that pointed the old way); an `import` line takes no comment after it.
+- [ ] More kinds of ground (lava, ice, void) and a per-kind look of the same three colours; a title that uses the ground.
+
 ## The web console: what a player waits for (2027-01-02, `perf/web-runtime`)
 Measured first, then built in the order a player on a phone feels it; numbers, decisions and the trial of the worker: `docs/planning/plan_WEB_RUNTIME.md`.
 - [x] `tools/perf/web_load_bench.mjs`: first visit, second visit and the visit after an update, on a PC, a phone and a cheap phone, over one slowed line that the page and its worker share, with what hitches in play.

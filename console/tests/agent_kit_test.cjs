@@ -43,6 +43,28 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check((START_PAGE.toString().match(/<a class="(?:top-agent|tb-btn menu-i)" href="agent\/">Make games with your own AI agent<\/a>/g) || []).length === 2, 'the start page links to the agent page');
   const agentPage = fs.readFileSync(path.join(SITE_DIR, 'agent', 'index.html'), 'utf8');
   check(!/[^\x09\x0a\x20-\x7e]/.test(agentPage) && !/[^\x09\x0a\x20-\x7e]/.test(KIT_TEXT) && !/[^\x09\x0a\x20-\x7e]/.test(fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-game-maker', 'SKILL.md'), 'utf8')), 'the page, the kit and the new skill are ASCII only');
+  {
+    // the way to share is publish; the long link with the game inside comes after, as a draft (the owner's order, kept by this check)
+    const SKILL_MK = fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-game-maker', 'SKILL.md'), 'utf8');
+    const LLMS = fs.readFileSync(path.join(REPO, 'web', 'console', 'llms.txt'), 'utf8');
+    const order = (t, first, later) => { const a = t.indexOf(first), b = t.indexOf(later); return a >= 0 && b >= 0 && a < b; };
+    const pageOk = (t) => order(t, 'publishes it', '#share=') && order(t, 'publishes it', 'long link') && /<li>Make me a small game about a lighthouse and publish it\.<\/li>/.test(t) && !/<li>[^<]*\b(?:give me the link|and the link|a link)\b[^<]*<\/li>/i.test(t) && /<h2>Try it before you publish<\/h2>/.test(t) && order(t, 'How publishing works', 'Try it before you publish') && !/Nothing is published by that link: it carries/.test(t);
+    check(pageOk(agentPage), 'the page leads with publishing: it names "publishes it" before any link with the game inside, the example sentence asks to publish, no example asks for a link only, and "Try it before you publish" stands further down');
+    check(!pageOk(agentPage.replace('Make me a small game about a lighthouse and publish it.', 'Make me a small game about a lighthouse, test it, and give me the link.')) && !pageOk(agentPage.replace('<h2>Try it before you publish</h2>', '<h2>Try it</h2>')) && !pageOk(agentPage.replace('publishes it', 'makes it').replace('publish it', 'make it')), 'control: the page with a link-only example, without the draft section, or without the word publish is not accepted');
+    const skillOk = (t) => /^10\. \*\*Publish it, and give the short link/m.test(t) && !/Give the person the link/.test(t) && order(t, '10. **Publish it', '## Try it before you publish') && !/nothing is published by it\.\s*$/m.test(t.split('\n').filter((l) => /^10\./.test(l)).join('\n')) && /the person's yes in the browser IS the question/.test(t) && /\(`\?cart=NAME`\)/.test(t);
+    check(skillOk(SKILL_MK), 'the game-maker skill: step 10 is publish and the short link, the person\'s yes is the question, and the long link is "Try it before you publish" further down');
+    check(!skillOk(SKILL_MK.replace('10. **Publish it, and give the short link', '10. **Give the person the link')) && !skillOk(SKILL_MK.replace('## Try it before you publish', '## A draft')), 'control: the skill with the old step 10, or without the draft section, is not accepted');
+    const llmsOk = (t) => order(t, 'publish games', 'link (a long draft link') && /publish and give the short link/.test(t) && !/\bshare games\b/.test(t);
+    check(llmsOk(LLMS) && !llmsOk(LLMS.replace('publish games', 'share games')), 'llms.txt: agents make, play, test and PUBLISH games; link is named as a draft link (control: the old words are not accepted)');
+    const helpTxt = (await run(KIT, ['help'], baseOpts(fresh('helpmk')))).out;
+    check(/a long DRAFT address, for trying a game before publishing[^\n]*to share, publish/.test(helpTxt), 'help: link is a draft address and says that publish is the way to share');
+    const lk = fresh('linkfirst');
+    await run(KIT, ['init'], baseOpts(lk));
+    const lr = await run(KIT, ['link', 'game'], baseOpts(lk));
+    check(lr.code === 0 && /^link: this is a draft link, for trying the game before you publish it; to share it, publish it/.test(lr.out), 'link: its first line says it is a draft and names publish as the way to share');
+    const agents = fs.readFileSync(path.join(lk, 'AGENTS.md'), 'utf8');
+    check(order(agents, 'publish game --title', 'a long draft link') && /a long draft link, for trying the game before it is published/.test(agents) && /publish it \(ONE game\)/.test(agents), 'AGENTS.md (written by init): publish is the end of the work and link is a draft');
+  }
   const refs = [...agentPage.matchAll(/(?:src|href)="([^"#]+)["#]/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
   const missingRefs = refs.filter((r) => !fs.existsSync(path.join(SITE_DIR, 'agent', r.replace(/\?.*$/, ''))) && !fs.existsSync(path.join(SITE_DIR, 'agent', r, 'index.html')));
   check(refs.length >= 4 && missingRefs.length === 0, 'the agent page refers only to files of the site (' + refs.length + ' references; missing: ' + missingRefs.join(', ') + ')');
@@ -1562,23 +1584,24 @@ global n: i64 = 0;
     check(gr.code === 0 && /passed/.test(gr.out), 'ground: snow, water, sand, grass, stone and sky each draw three colours or more, snow water grass and sky move with a speed, and speed 0 stands still (control)' + (gr.code ? ': ' + gr.out.split('\n').filter((l) => /FAIL|expected|error/i.test(l)).join(' | ').slice(0, 300) : ''));
     // init's starter carries the ground and uses it; its check has no question about the ground
     const si = fresh('starter');
+    await run(KIT, ['init'], baseOpts(si));
     const siSt = path.join(si, 'game', 'ground.ember');
     check(fs.existsSync(siSt) && fs.readFileSync(siSt, 'utf8') === GROUND, 'starter: init writes the very ground.ember of ember-look/looks');
     const sc = await run(KIT, ['check', 'game'], baseOpts(si));
     check(sc.code === 0 && !/Ground: flat or shader/.test(sc.out) && /import "ground.ember"/.test(fs.readFileSync(path.join(si, 'game', 'main.ember'), 'utf8')), 'starter: the starter game has a ground shader, so check asks nothing about it');
     // the hero in the sheet: a world that scrolls under a hero who stays in the middle
-    const HERO = (decl, body) => '// @cart.title: Hero\n' + decl + 'import "ground.ember";\nglobal wx: i64 = 200;\nglobal px: i64 = 280;\nglobal py: i64 = 72;\n@entry fn boot() -> i64 { ' + PAL.trim() + ' ground_set(GROUND_SNOW, 3, 4, 7, 1); return 1; }\n@on_tick fn tick() {\n    wx += 2; px = wx + 80;\n    ground_draw(wx, 0);\n' + body + '}\n';
+    const HERO = (decl, body) => '// @cart.title: Hero\n' + decl + 'import "ground.ember";\nglobal wx: i64 = 200;\nglobal px: i64 = 280;\nglobal py: i64 = 72;\n@entry fn boot() -> i64 { ' + PAL.trim() + ' ground_set(GROUND_SNOW, 3, 4, 7, 1); return 1; }\n@on_tick fn tick() {\n    wx += 3; px = wx + 80;\n    ground_draw(wx, 0);\n' + body + '}\n';
     const DRAWHERO = '    color(8); rect(72, 62, 16, 20); color(15); rect(74, 64, 12, 6); color(6); rect(76, 72, 8, 8);\n';
-    const heroRun = async (name, text) => { const d = fresh(name); write(path.join(d, 'game', 'ground.ember'), GROUND); write(path.join(d, 'game', 'main.ember'), text); const r = await run(KIT, ['play', 'game', '--ticks', '60', '--shots', '20,40,60', '--sheet', 's.png'], baseOpts(d)); const png = pngInfo(fs.readFileSync(path.join(d, 's.png'))); return { r, png }; };
+    const heroRun = async (name, text) => { const d = fresh(name); write(path.join(d, 'game', 'ground.ember'), GROUND); write(path.join(d, 'game', 'main.ember'), text); const r = await run(KIT, ['play', 'game', '--ticks', '60', '--shots', '17,41,60', '--sheet', 's.png'], baseOpts(d)); const sp = path.join(d, 's.png'); const png = fs.existsSync(sp) ? pngInfo(fs.readFileSync(sp)) : { w: 0, h: 0 }; return { r, png }; };
     // (the import must come before the globals: the text above puts the @cart line first, then the import)
     const hScroll = await heroRun('hero_scroll', HERO('', DRAWHERO));
     check(hScroll.r.code === 0 && /hero: the last cell of the sheet shows 32 x 32 pixels around \(80, 72\), the thing near the middle that holds still/.test(hScroll.r.out), 'hero: in a world that scrolls (px,py are world places off the screen) the hero is found by what holds still in the middle');
     const hNone = await heroRun('hero_none', HERO('', ''));
-    check(/hero: NOT FOUND, so there is no hero cell in the sheet/.test(hNone.r.out) && /\/\/ @hero sx sy/.test(hNone.r.out) && hNone.png.h < hScroll.png.h, 'hero: with nothing that holds still it says NOT FOUND, shows no empty cell (the sheet is shorter: ' + hNone.png.h + ' against ' + hScroll.png.h + ') and names the comment line');
+    check(/hero: NOT FOUND, so there is no hero cell in the sheet/.test(hNone.r.out) && /\/\/ @hero sx sy/.test(hNone.r.out) && hNone.png.h < hScroll.png.h && hScroll.png.h > 0, 'hero: with nothing that holds still it says NOT FOUND, shows no empty cell (the sheet is shorter: ' + hNone.png.h + ' against ' + hScroll.png.h + ') and names the comment line');
     const hSays = await heroRun('hero_says', HERO('// @hero hsx hsy\n', '    color(8); rect(22, 92, 16, 20); color(15); rect(24, 94, 12, 6); color(6); rect(26, 102, 8, 8);\n').replace('global py: i64 = 72;\n', 'global py: i64 = 72;\nglobal hsx: i64 = 30;\nglobal hsy: i64 = 102;\n'));
     check(/hero: the last cell of the sheet shows 32 x 32 pixels around \(30, 102\), where the game says it is \(\/\/ @hero hsx hsy\)/.test(hSays.r.out), 'hero: a // @hero line names the two globals of the screen place, and is believed');
     const hEmpty = await heroRun('hero_empty', HERO('', DRAWHERO).replace('px = wx + 80;', 'px = 20; py = 20;'));
-    check(/the thing near the middle that holds still/.test(hEmpty.r.out) && !/around \(20, 20\)/.test(hEmpty.r.out), 'hero: px,py on the screen but on empty ground are not believed; the picture is looked at (control for the line above)');
+    check(/the thing near the middle that holds still/.test(hEmpty.r.out) && !/around \(20, 20\)/.test(hEmpty.r.out), 'hero: px,py on the screen but on empty ground are not believed; the picture is looked at (control for the line above)' + (/holds still/.test(hEmpty.r.out) ? '' : ' [' + hEmpty.r.out.split('\n').slice(0, 4).join(' | ').slice(0, 300) + ']'));
     const hBadSays = await heroRun('hero_badsays', HERO('// @hero px py\n', DRAWHERO));
     check(/hero: NOT FOUND[^\n]*names globals that do not hold a place on the screen/.test(hBadSays.r.out), 'hero: a // @hero line that names world places is said to be wrong, not guessed around');
   }
