@@ -3,6 +3,8 @@
 # Verifies scripts/ discovery, BMP icon decoding, cart_launch handoff, disk-backed saves,
 # PPM frame dump, determinism, and embedded cart boot without requiring SDL2 or a display.
 set -euo pipefail
+# (A line is looked for in a here-string, never with `echo | grep -q`: grep leaves at the first hit, and with pipefail the echo that is still
+# writing then counts as a failure, 1 time in 100 on a busy machine.)
 
 BIN="${1:-}"
 if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
@@ -113,14 +115,14 @@ OUT1="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAV
     --seed 42 --ticks 40 --input "10:16,11:0" --dump-ppm "$TMP_DIR/frame1.ppm")"
 echo "$OUT1"
 
-echo "$OUT1" | grep -q "BOOT launcher"
-echo "$OUT1" | grep -q "CATALOG_OK"
-echo "$OUT1" | grep -q "ICON_OK"
-echo "$OUT1" | grep -q "LAUNCH_REQ"
-echo "$OUT1" | grep -q "LAUNCH t=10 target=demo_game idx=0"
-echo "$OUT1" | grep -q "BOOT demo_game"
-echo "$OUT1" | grep -q "SAVE_WRITTEN"
-echo "$OUT1" | grep -q "DONE cart=demo_game ticks=40 launches=1"
+grep -q "BOOT launcher" <<< "$OUT1"
+grep -q "CATALOG_OK" <<< "$OUT1"
+grep -q "ICON_OK" <<< "$OUT1"
+grep -q "LAUNCH_REQ" <<< "$OUT1"
+grep -q "LAUNCH t=10 target=demo_game idx=0" <<< "$OUT1"
+grep -q "BOOT demo_game" <<< "$OUT1"
+grep -q "SAVE_WRITTEN" <<< "$OUT1"
+grep -q "DONE cart=demo_game ticks=40 launches=1" <<< "$OUT1"
 
 # Verify binary .epsav save file is created right next to demo_game.ember (276 bytes, EPSV magic, valid CRC32).
 test -f "$SCRIPTS_DIR/demo_game.epsav"
@@ -150,15 +152,15 @@ fi
 
 # Verify PPM output exists and has P6 header (480x432 at 3x scale).
 test -s "$TMP_DIR/frame1.ppm"
-head -n 2 "$TMP_DIR/frame1.ppm" | grep -q "^P6$"
-head -n 2 "$TMP_DIR/frame1.ppm" | grep -q "^480 432$"
+head -n 2 "$TMP_DIR/frame1.ppm" | grep "^P6$" > /dev/null
+head -n 2 "$TMP_DIR/frame1.ppm" | grep "^480 432$" > /dev/null
 
 # 5. Re-run directly into demo_game and verify save slot 0 is restored from disk.
 OUT2="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_DIR" --saves-dir "$SAVES_DIR" \
     --cart demo_game --seed 42 --ticks 15)"
 echo "$OUT2"
-echo "$OUT2" | grep -q "BOOT demo_game"
-echo "$OUT2" | grep -q "SAVE_LOADED"
+grep -q "BOOT demo_game" <<< "$OUT2"
+grep -q "SAVE_LOADED" <<< "$OUT2"
 
 # 6. Verify deterministic frame hash across identical runs (use clean scripts copy so .epsav starts empty).
 HASH1="$(echo "$OUT1" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
@@ -177,8 +179,8 @@ fi
 # 7. Verify booting an embedded cart works cleanly without --scripts-dir.
 OUT4="$(run_bin "$BIN" --headless --saves-dir "$SAVES_DIR2" --cart hello --seed 42 --ticks 20)"
 echo "$OUT4"
-echo "$OUT4" | grep -q "BOOT hello"
-echo "$OUT4" | grep -q "DONE cart=hello ticks=20"
+grep -q "BOOT hello" <<< "$OUT4"
+grep -q "DONE cart=hello ticks=20" <<< "$OUT4"
 
 # 8. Verify multi-cart Web PWA legacy ember-pocket-saves v1 JSON transparently migrates when .epsav is absent.
 SAVES_MULTI="$TMP_DIR/saves_multi"
@@ -199,7 +201,7 @@ EOF
 OUT5="$(run_bin "$BIN" --headless --scripts-dir "$SCRIPTS_LEGACY" --saves-dir "$SAVES_MULTI" \
     --cart demo_game --seed 42 --ticks 10)"
 echo "$OUT5"
-echo "$OUT5" | grep -q "SAVE_LOADED"
+grep -q "SAVE_LOADED" <<< "$OUT5"
 
 # 9. Verify CLI integer parsing rejects overflow, trailing garbage, whitespace, and negative ticks.
 for bad_ticks in "99999999999999999999" "10abc" " 10" "-1"; do
@@ -230,8 +232,8 @@ mkdir -p "$EMPTY_CWD/scripts"
 BIN_ABS="$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")"
 OUT6="$(cd "$EMPTY_CWD" && run_bin "$BIN_ABS" --headless --saves-dir "$SAVES_DIR2" --seed 42 --ticks 5)"
 echo "$OUT6"
-echo "$OUT6" | grep -q "BOOT launcher"
-echo "$OUT6" | grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9][0-9]*"
+grep -q "BOOT launcher" <<< "$OUT6"
+grep -qE "DONE cart=launcher ticks=5 launches=0 catalog=[1-9][0-9]*" <<< "$OUT6"
 
 # 12. Verify repo console/carts/ resolves flat bundled carts over unbundled source directories.
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -241,8 +243,8 @@ if [ -f "$REPO_ROOT/console/carts/homefire.ember" ]; then
     OUT7="$(run_bin "$BIN" --headless --scripts-dir "$REPO_ROOT/console/carts" --saves-dir "$SAVES_DIR2" \
         --cart homefire --seed 42 --ticks 10)"
     echo "$OUT7"
-    echo "$OUT7" | grep -q "BOOT homefire"
-    echo "$OUT7" | grep -q "DONE cart=homefire ticks=10"
+    grep -q "BOOT homefire" <<< "$OUT7"
+    grep -q "DONE cart=homefire ticks=10" <<< "$OUT7"
 fi
 
 # 13. If built with SDL2, exercise the SDL2 runtime (video, audio synth, launch handoff, PPM, SIGTERM)
@@ -255,7 +257,7 @@ SDL_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
     --seed 42 --ticks 40 --input "10:16,11:0" --dump-ppm "$TMP_DIR/sdl_frame.ppm" 2>&1)"
 SDL_RC=$?
 set -e
-if echo "$SDL_OUT" | grep -q "built without SDL2"; then
+if grep -q "built without SDL2" <<< "$SDL_OUT"; then
     echo "SDL2 smoke test skipped (headless-only build)"
 else
     if [ "$SDL_RC" -ne 0 ]; then
@@ -264,16 +266,16 @@ else
         exit 1
     fi
     echo "$SDL_OUT"
-    echo "$SDL_OUT" | grep -q "BOOT launcher"
-    echo "$SDL_OUT" | grep -q "LAUNCH t=10 target=demo_game idx=0"
-    echo "$SDL_OUT" | grep -q "DONE cart=demo_game ticks=40 launches=1"
+    grep -q "BOOT launcher" <<< "$SDL_OUT"
+    grep -q "LAUNCH t=10 target=demo_game idx=0" <<< "$SDL_OUT"
+    grep -q "DONE cart=demo_game ticks=40 launches=1" <<< "$SDL_OUT"
     SDL_HASH="$(echo "$SDL_OUT" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     if [ "$SDL_HASH" != "$HASH1" ]; then
         echo "error: SDL2 frame hash ($SDL_HASH) differed from headless ($HASH1)" >&2
         exit 1
     fi
     test -s "$TMP_DIR/sdl_frame.ppm"
-    head -n 2 "$TMP_DIR/sdl_frame.ppm" | grep -q "^480 432$"
+    head -n 2 "$TMP_DIR/sdl_frame.ppm" | grep "^480 432$" > /dev/null
 
     # Verify SIGTERM triggers clean shutdown + PPM flush in SDL2 mode.
     (
@@ -293,7 +295,7 @@ else
     kill -TERM "$SDL_PID"
     wait "$SDL_PID"
     test -s "$TMP_DIR/sdl_sigterm.ppm"
-    head -n 2 "$TMP_DIR/sdl_sigterm.ppm" | grep -q "^480 432$"
+    head -n 2 "$TMP_DIR/sdl_sigterm.ppm" | grep "^480 432$" > /dev/null
 
     # Fresh seed per cart load (console/native/cart_seed.hpp): two windowed runs with no --seed/--ticks/--input print two
     # different "SEED n" lines; --seed 42 (a repeatable run) prints none. Each run is ended by SIGTERM.
@@ -338,8 +340,8 @@ EOF
     set -e
     echo "$FS_OUT"
     [ "$FS_RC" -eq 0 ] || { echo "error: the failed start of a launched cart ended the run with rc=$FS_RC" >&2; exit 1; }
-    echo "$FS_OUT" | grep -q "back to the launcher"
-    echo "$FS_OUT" | grep -q "DONE cart=launcher"
+    grep -q "back to the launcher" <<< "$FS_OUT"
+    grep -q "DONE cart=launcher" <<< "$FS_OUT"
     FS_SLOT0="$(od -An -tu4 -j20 -N4 "$FAILSTART_SCRIPTS/alpha.epsav" | tr -d ' ')"
     if [ "$FS_SLOT0" != "111" ]; then
         echo "error: alpha's save slot 0 is '$FS_SLOT0' after beta failed to start (want 111)" >&2
@@ -386,8 +388,8 @@ if [ -f "$REPO_ROOT/tools/package_portmaster.sh" ]; then
         --scripts-dir "$PM_STAGE/emberpocket/scripts" \
         --saves-dir "$PM_STAGE/emberpocket/saves" \
         --seed 42 --ticks 15)"
-    echo "$OUT_PM" | grep -q "BOOT launcher"
-    echo "$OUT_PM" | grep -q "catalog=$GAMES"
+    grep -q "BOOT launcher" <<< "$OUT_PM"
+    grep -q "catalog=$GAMES" <<< "$OUT_PM"
 fi
 
 # SDL-free gate: the host layer and the shell library must never name SDL.
@@ -641,7 +643,7 @@ for b in handheld full; do
 done
 
 # SDL branch (dummy driver): the readback must equal the golden when the renderer is software and the size is as requested.
-if echo "$SDL_OUT" | grep -q "built without SDL2"; then
+if grep -q "built without SDL2" <<< "$SDL_OUT"; then
     echo "SDL window goldens skipped (headless-only build)"
 else
     for c in "${WIN_CASES[@]}"; do
@@ -713,17 +715,17 @@ ptr_run() {  # ptr_run <headless|sdl> <tag> [args...]: fresh scripts + saves, st
 }
 ptr_fb() { echo "$1" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p'; }
 ptr_have_sdl=1
-if echo "$SDL_OUT" | grep -q "built without SDL2"; then ptr_have_sdl=0; fi
+if grep -q "built without SDL2" <<< "$SDL_OUT"; then ptr_have_sdl=0; fi
 
 # (a) a pointer tap on A launches the cart exactly like the keyboard A at tick 10.
 out="$(ptr_run headless a --ticks 40 --pointer-script "10:$PTR_A,d;11:$PTR_A,u")"
-echo "$out" | grep -q "LAUNCH t=10 target=demo_game idx=0" || { echo "$out" >&2; echo "error: 16a: pointer A did not launch at t=10" >&2; exit 1; }
+grep -q "LAUNCH t=10 target=demo_game idx=0" <<< "$out" || { echo "$out" >&2; echo "error: 16a: pointer A did not launch at t=10" >&2; exit 1; }
 [ "$(ptr_fb "$out")" = "$HASH1" ] || { echo "error: 16a: fb_fnv $(ptr_fb "$out"), want $HASH1" >&2; exit 1; }
 
 # (b) the same through the SDL handler (dummy driver).
 if [ "$ptr_have_sdl" = 1 ]; then
     out="$(ptr_run sdl b --ticks 40 --pointer-script "10:$PTR_A,d;11:$PTR_A,u")"
-    echo "$out" | grep -q "LAUNCH t=10 target=demo_game idx=0" || { echo "$out" >&2; echo "error: 16b: SDL pointer A did not launch at t=10" >&2; exit 1; }
+    grep -q "LAUNCH t=10 target=demo_game idx=0" <<< "$out" || { echo "$out" >&2; echo "error: 16b: SDL pointer A did not launch at t=10" >&2; exit 1; }
     [ "$(ptr_fb "$out")" = "$HASH1" ] || { echo "error: 16b: SDL fb_fnv $(ptr_fb "$out"), want $HASH1" >&2; exit 1; }
 fi
 
@@ -735,22 +737,22 @@ ptr_got="$(ptr_run headless c2 --ticks 40 --pointer-script "10:$PTR_A,d;11:$PTR_
 
 # (d) simultaneous input: --input holds Left while the pointer holds A, in the same tick.
 out="$(ptr_run headless d --cart both_cart --ticks 10 --input "3:1" --pointer-script "3:$PTR_A,d")"
-echo "$out" | grep -q "BOTH" || { echo "$out" >&2; echo "error: 16d: headless Left+pointer A never reached the cart together" >&2; exit 1; }
+grep -q "BOTH" <<< "$out" || { echo "$out" >&2; echo "error: 16d: headless Left+pointer A never reached the cart together" >&2; exit 1; }
 out="$(ptr_run headless d0 --cart both_cart --ticks 10 --input "3:1")"
-if echo "$out" | grep -q "BOTH"; then echo "error: 16d: BOTH logged without the pointer" >&2; exit 1; fi
+if grep -q "BOTH" <<< "$out"; then echo "error: 16d: BOTH logged without the pointer" >&2; exit 1; fi
 if [ "$ptr_have_sdl" = 1 ]; then
     out="$(ptr_run sdl d --cart both_cart --ticks 10 --input "3:1" --pointer-script "3:$PTR_A,d")"
-    echo "$out" | grep -q "BOTH" || { echo "$out" >&2; echo "error: 16d: SDL Left+pointer A never reached the cart together" >&2; exit 1; }
+    grep -q "BOTH" <<< "$out" || { echo "$out" >&2; echo "error: 16d: SDL Left+pointer A never reached the cart together" >&2; exit 1; }
 fi
 
 if [ "$ptr_have_sdl" = 1 ]; then
     # (e) MENU held outside the launcher returns to it (the 24-tick chord): two BOOT launcher lines.
     out="$(ptr_run sdl e --ticks 60 --pointer-script "10:$PTR_A,d;11:$PTR_A,u;20:$PTR_MENU,d;50:$PTR_MENU,u")"
-    echo "$out" | grep -q "LAUNCH t=10 target=demo_game idx=0" || { echo "$out" >&2; echo "error: 16e: demo_game not launched" >&2; exit 1; }
+    grep -q "LAUNCH t=10 target=demo_game idx=0" <<< "$out" || { echo "$out" >&2; echo "error: 16e: demo_game not launched" >&2; exit 1; }
     [ "$(echo "$out" | grep -c 'BOOT launcher')" = 2 ] || { echo "$out" >&2; echo "error: 16e: MENU hold did not return to the launcher" >&2; exit 1; }
     # (f) MENU held in the launcher itself never quits (its bits are dropped in the bootloader).
     out="$(ptr_run sdl f --ticks 60 --pointer-script "10:$PTR_MENU,d;50:$PTR_MENU,u")"
-    echo "$out" | grep -q "DONE cart=launcher ticks=60 " || { echo "$out" >&2; echo "error: 16f: MENU in the launcher must not quit" >&2; exit 1; }
+    grep -q "DONE cart=launcher ticks=60 " <<< "$out" || { echo "$out" >&2; echo "error: 16f: MENU in the launcher must not quit" >&2; exit 1; }
     # A short MENU tap in a cart does not return either.
     out="$(ptr_run sdl e2 --ticks 60 --pointer-script "10:$PTR_A,d;11:$PTR_A,u;20:$PTR_MENU,d;30:$PTR_MENU,u")"
     [ "$(echo "$out" | grep -c 'BOOT launcher')" = 1 ] || { echo "$out" >&2; echo "error: 16e: a short MENU tap must not return to the launcher" >&2; exit 1; }
@@ -793,7 +795,7 @@ aud_line2="$(echo "$aud_out2" | grep '^AUDIO_DUMP ')"
 [ -n "$aud_line1" ] || { echo "$aud_out1" >&2; echo "error: 17: missing AUDIO_DUMP line" >&2; exit 1; }
 [ "$aud_line1" = "$aud_line2" ] || { echo "error: 17: AUDIO_DUMP mismatch: '$aud_line1' vs '$aud_line2'" >&2; exit 1; }
 cmp -s "$TMP_DIR/aud1.wav" "$TMP_DIR/aud2.wav" || { echo "error: 17: WAV dumps are not byte-identical" >&2; exit 1; }
-echo "$aud_line1" | grep -q '^AUDIO_DUMP frames=9600 rate=48000 fnv32=0x[0-9a-f]\{8\}$' || { echo "error: 17: unexpected AUDIO_DUMP format: $aud_line1" >&2; exit 1; }
+grep -q '^AUDIO_DUMP frames=9600 rate=48000 fnv32=0x[0-9a-f]\{8\}$' <<< "$aud_line1" || { echo "error: 17: unexpected AUDIO_DUMP format: $aud_line1" >&2; exit 1; }
 [ "$(wc -c < "$TMP_DIR/aud1.wav")" = 19244 ] || { echo "error: 17: WAV size $(wc -c < "$TMP_DIR/aud1.wav"), want 19244" >&2; exit 1; }
 [ "$(head -c 4 "$TMP_DIR/aud1.wav")" = "RIFF" ] || { echo "error: 17: WAV missing RIFF header" >&2; exit 1; }
 [ "$(dd if="$TMP_DIR/aud1.wav" bs=1 skip=8 count=4 2>/dev/null)" = "WAVE" ] || { echo "error: 17: WAV missing WAVE tag" >&2; exit 1; }
@@ -829,7 +831,7 @@ while read -r g_cart g_ticks g_frames g_rate g_fnv g_fnv_243 _rest; do
         g_expected_fnv="$g_fnv_243"
     fi
     g_want="AUDIO_DUMP frames=$g_frames rate=$g_rate fnv32=$g_expected_fnv"
-    echo "$g_line" | grep -qE "^AUDIO_DUMP frames=${g_frames} rate=${g_rate} fnv32=0x[0-9a-f]{8}$" || {
+    grep -qE "^AUDIO_DUMP frames=${g_frames} rate=${g_rate} fnv32=0x[0-9a-f]{8}$" <<< "$g_line" || {
         echo "error: 17: audio golden $g_cart (ticks=$g_ticks): unexpected format '$g_line'" >&2
         exit 1
     }
@@ -871,11 +873,11 @@ cmp -s "$TMP_DIR/aud_mute.pcm" <(head -c 19200 /dev/zero) || { echo "error: 17: 
 # EMBER_POCKET_AUDIO_RATE=44100 scales frames deterministically (12 * 735 = 8820).
 aud_44k_out="$(EMBER_POCKET_AUDIO_RATE=44100 run_bin "$BIN" --headless --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_44k.wav")"
 aud_44k_line="$(echo "$aud_44k_out" | grep '^AUDIO_DUMP ')"
-echo "$aud_44k_line" | grep -q '^AUDIO_DUMP frames=8820 rate=44100 fnv32=0x[0-9a-f]\{8\}$' || { echo "error: 17: unexpected 44.1k AUDIO_DUMP line: $aud_44k_line" >&2; exit 1; }
+grep -q '^AUDIO_DUMP frames=8820 rate=44100 fnv32=0x[0-9a-f]\{8\}$' <<< "$aud_44k_line" || { echo "error: 17: unexpected 44.1k AUDIO_DUMP line: $aud_44k_line" >&2; exit 1; }
 
 # --quiet suppresses AUDIO_DUMP line; --dump-audio without --headless exits 2.
 aud_quiet_out="$(run_bin "$BIN" --headless --quiet --scripts-dir "$AUDIO_SCRIPTS" --saves-dir "$AUDIO_SAVES" --cart audio_cart --seed 42 --ticks 12 --dump-audio "$TMP_DIR/aud_q.pcm")"
-if echo "$aud_quiet_out" | grep -q '^AUDIO_DUMP '; then echo "error: 17: --quiet must suppress AUDIO_DUMP" >&2; exit 1; fi
+if grep -q '^AUDIO_DUMP ' <<< "$aud_quiet_out"; then echo "error: 17: --quiet must suppress AUDIO_DUMP" >&2; exit 1; fi
 set +e
 run_bin "$BIN" --ticks 1 --dump-audio "$TMP_DIR/aud_bad.wav" >/dev/null 2>&1
 rc=$?
