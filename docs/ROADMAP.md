@@ -4365,3 +4365,10 @@ Agents write music as `music(r"""tune NAME ...""")` in a function of their own, 
 - **Next:** knobs for the pad, the reverb and the glue.
 
 Open points: `TODO.md`, "The Music tab knows every tune of a game".
+
+## Listening, Back, and a Phone Held Sideways (2027-01-02)
+Three small things that were each in the way every day: a tune that sounded otherwise in the tool than in the game, a Back button that left the page, and a handheld that used half of a phone held sideways.
+- **Lesson about the history of a page:** an address written while an extra entry is on top is written into that entry only, and going back brings the old one. Whoever adds entries has to carry the address too; a check that only asked "is the dialog gone" did not see it, one about something else did.
+- **Lesson about thumbs:** a button that leaves the game must not lie where a thumb rests, however good it looks there. The corners over the hands are free; the ones under them are not.
+
+Open points: `TODO.md`, "Listening, Back, and a phone held sideways".

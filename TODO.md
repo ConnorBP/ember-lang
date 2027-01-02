@@ -2305,7 +2305,8 @@ The user: the editor, Share and Publish were "a hot mess of vibe code changes st
 - [x] A link to a game of the Market plays it at once. An update keeps the picture, or makes one.
 - [x] `tools/page_check/ui_check.mjs`: rows at seven widths, every control by keyboard and by name, a game in the Market after at most five presses.
 - [x] The Back button of Android closes the dialog, the list or the sheet on top, and leaves nothing behind in the history (`EP.Ui.back`).
-- [ ] A phone held sideways: the menu is long and scrolls; the classic handheld could stand beside its tools there.
+- [x] A phone held sideways: a wide handheld, the picture in the middle and the buttons at the two hands (next section but one).
+- [ ] Held sideways the editor's menu is long and scrolls.
 - [x] The Music tab showed its whole desk at once: it begins with the tunes of the game now (next section).
 - [ ] The form for a new sprite in `ide_sprite_ui.js` is only reached by the test page with no wall: take it out with its tests.
 - [ ] Words in the code and the guide still say "cart" where the format is meant; where a person is spoken to it says "game". New text should keep to that.
@@ -2319,3 +2320,10 @@ The user, about a game an agent had written: "the music format wasn't the right 
 - [x] What one hears in the tab is the engine (`music_ear.js`): a second console plays the tune, its sounds go the way of the game's. Pad, reverb, sends, glue and ducking are heard.
 - [ ] Knobs for them: a pad lane in the roll first.
 - [ ] A game opened from a link keeps its small saves for the last 30 such games; the big ones (`blob_save`) it does not.
+
+## Listening, Back, and a phone held sideways (2027-01-02, `feat/music-listen`)
+- [x] The Music tab plays with the engine, in a second console (`music_ear.js`): the samples of ten tunes are the game's (`listen_check`), every sound of every shipped game's first tune is (`music_ear_test`).
+- [x] Back closes what is on top; the address the page wrote meanwhile stays (`EP.Ui.back`, `EP.Ui.address`).
+- [x] Held sideways the classic handheld is a wide one as the Plus is; the Code button is a round one among the small ones, away from the thumbs; the line of a linked game has a place where it covers nothing. `ui_check` section `side`.
+- [ ] On a phone under about 700 px held sideways the line of a linked game is not shown: there is no room beside SELECT.
+- [ ] `music --wav` of the agent kit still has a player of its own, without filters and reverb. It could use `music_ear.js`.

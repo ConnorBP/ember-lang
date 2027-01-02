@@ -1085,9 +1085,9 @@ html.ph-bar .ph-bar-el { display: flex; flex: none; box-sizing: border-box; heig
 .ph-badge { position: absolute; top: 5px; left: calc(50% + 6px); box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #ffb53d; color: #0b0e14; font: 800 10px/16px var(--sans); text-align: center; }
 .ph-badge:empty { display: none; }
 html[data-ph-bar-gone] .ph-bar-el { display: none; }
-html.ph-float .ph-fab { display: inline-flex; position: fixed; z-index: 30; right: calc(12px + var(--ph-r, 0px)); bottom: calc(12px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); align-items: center; gap: 6px; height: 48px; padding: 0 20px; border: 0; border-radius: 999px; background: #d4401c; color: #fff8e7; font: 800 13px var(--sans); cursor: pointer; box-shadow: 0 6px 18px rgba(0,0,0,.45); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.ph-fab .ph-ico { width: 18px; height: 18px; }
-.ph-fab .ph-badge { top: -6px; left: auto; right: -4px; }
+html.ph-float .ph-fab { display: inline-flex; position: fixed; z-index: 30; right: calc(12px + var(--ph-r, 0px)); bottom: calc(12px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: var(--dpad); color: var(--label); cursor: pointer; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.ph-fab .ph-ico { width: 22px; height: 22px; }
+.ph-fab .ph-badge { top: -4px; left: auto; right: -4px; z-index: 2; }
 
 /* the editor sheet: the work column, fixed, over the console */
 html.ph .work-col { height: auto; position: fixed; inset: var(--ph-kb-t, 0px) 0 var(--ph-kb-b, 0px); z-index: 35; display: flex; flex-direction: column; box-sizing: border-box; padding: var(--ph-t, 0px) var(--ph-r, 0px) 0 var(--ph-l, 0px); background: var(--page);
@@ -1897,103 +1897,121 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
   width: max(20px, calc(var(--u) * 6));
   height: max(20px, calc(var(--u) * 6));
 }
-.shell.shell-plus .set-btn { right: auto; left: calc(var(--u) * 41.3 - max(10px, var(--u) * 3)); top: calc(var(--u) * 15.3 - max(10px, var(--u) * 3)); }
-.shell.shell-plus.pw .controls .set-btn { display: none; }   /* (held sideways: in the More sheet) */
+.shell.shell-plus .set-btn { right: auto; left: calc(var(--u) * 35.9 - max(10px, var(--u) * 3)); top: calc(var(--u) * 49.2 - max(10px, var(--u) * 3)); }   /* between the D-pad and R3 */
 .shell.shell-plus .mute-btn { right: auto; left: calc(var(--u) * 50.3 - max(10px, var(--u) * 3)); top: calc(var(--u) * 5.3 - max(10px, var(--u) * 3)); }   /* between L3 and the face buttons */
 .shell.shell-plus .keymap {
   right: calc(var(--u) * -3);
   width: calc(var(--u) * 98);
 }
 
-/* ---- Ember Pocket Plus sideways: a wide handheld (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
+/* ---- A handheld held sideways, the Plus and the classic one (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
    The shell fills the safe area. Its body, the bezel, the shoulder buttons and the controls are placed by left, top, width and height from the layout:
    the shell body, the controls and the wings take no box of their own (display: contents) and everything sits in the shell. Small controls keep a
-   whole tap zone (the element's box) and draw their nub inside it (--dw by --dh). Only under .shell-plus.pw: the classic shell and the upright Plus are not touched. */
-.shell.shell-plus.pw {
+   whole tap zone (the element's box) and draw their nub inside it (--dw by --dh). Only under .pw (written twice, to weigh as much as the rules of the upright handhelds): upright nothing is touched. */
+.shell.pw.pw {
   --u: 4px;
   position: fixed; z-index: 1; box-sizing: border-box; border-radius: 0; margin: 0;
 }
-.shell.shell-plus.pw::before {
+.shell.pw.pw::before {
   content: ''; position: absolute; left: var(--pw-bx); top: var(--pw-by); width: var(--pw-bw); height: var(--pw-bh); z-index: 0;
   border-radius: 22px 22px 30px 30px;
   background: linear-gradient(180deg, var(--body-hi), var(--body));
   box-shadow: inset 0 2px 0 rgba(255,255,255,.52), inset 0 -3px 0 rgba(0,0,0,.18), inset 1px 0 0 rgba(255,255,255,.16), inset -1px 0 0 rgba(0,0,0,.16), 0 2px 0 rgba(0,0,0,.22), 0 10px 26px rgba(0,0,0,.32);
 }
-.shell.shell-plus.pw .shell-body, .shell.shell-plus.pw .controls, .shell.shell-plus.pw .plus-wing { display: contents; }
-.shell.shell-plus.pw .bezel {
+.shell.pw.pw .shell-body, .shell.pw.pw .controls, .shell.pw.pw .plus-wing { display: contents; }
+.shell.pw.pw .bezel {
   position: absolute; z-index: 1; box-sizing: border-box; padding: 8px 4px 5px; margin: 0;
   border-radius: 8px 8px 14px 8px;
 }
 /* in an embed frame the page's own two buttons stand in the free corner at the lower right (no Code button there), not on L2 and R2 */
-html.embed-shell .shell.shell-plus.pw .controls #btnSound { top: auto; bottom: 8px; right: 14px; }
-html.embed-shell .shell.shell-plus.pw .controls .embed-open { top: auto; bottom: 8px; left: auto; right: 88px; }
-.shell.shell-plus.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
-.shell.shell-plus.pw .stripe-name, .shell.shell-plus.pw .stripe-lines, .shell.shell-plus.pw .stripe-label { display: none; }
-.shell.shell-plus.pw .well { width: auto; aspect-ratio: auto; }
-.shell.shell-plus.pw .brand {
+html.embed-shell .shell.pw.pw .controls #btnSound { top: auto; bottom: 8px; right: 14px; }
+html.embed-shell .shell.pw.pw .controls .embed-open { top: auto; bottom: 8px; left: auto; right: 88px; }
+.shell.pw.pw .stripe { position: absolute; left: 7px; top: 1px; height: 6px; margin: 0; }
+.shell.pw.pw .stripe-name, .shell.pw.pw .stripe-lines, .shell.pw.pw .stripe-label { display: none; }
+.shell.pw.pw .well { width: auto; aspect-ratio: auto; }
+.shell.pw.pw .brand {
   position: absolute; z-index: 1; box-sizing: border-box; padding: 0 2px; container-type: inline-size; display: flex; align-items: center;
 }
-.shell.shell-plus.pw.pw-nobrand .brand { display: none; }
-.shell.shell-plus.pw .brand .wordmark { width: 100%; gap: 6px; justify-content: center; }
-.shell.shell-plus.pw .brand .wm-model { margin-left: 10px; }
-.shell.shell-plus.pw .brand .flame { width: 14px; }
-.shell.shell-plus.pw .brand .wm-ember { font-size: 21px; }
-.shell.shell-plus.pw .brand .wm-pocket { font-size: 9px; }
-.shell.shell-plus.pw .brand .wm-model { font-size: 8px; }
-.shell.shell-plus.pw .brand .tagline { display: none; }
-@container (max-width: 230px) { .shell.shell-plus.pw .brand .wm-ember { font-size: 15px; } .shell.shell-plus.pw .brand .wm-pocket { font-size: 7px; } .shell.shell-plus.pw .brand .wm-model { font-size: 7px; margin-left: 4px; } .shell.shell-plus.pw .brand .flame { width: 11px; } }
-@container (max-width: 150px) { .shell.shell-plus.pw .brand .wm-model { display: none; } }
-.shell.shell-plus.pw .grille { display: none; }
+.shell.pw.pw.pw-nobrand .brand { display: none; }
+.shell.pw.pw .brand .wordmark { width: 100%; gap: 6px; justify-content: center; }
+.shell.pw.pw .brand .wm-model { margin-left: 10px; }
+.shell.pw.pw .brand .flame { width: 14px; }
+.shell.pw.pw .brand .wm-ember { font-size: 21px; }
+.shell.pw.pw .brand .wm-pocket { font-size: 9px; }
+.shell.pw.pw .brand .wm-model { font-size: 8px; }
+.shell.pw.pw .brand .tagline { display: none; }
+@container (max-width: 230px) { .shell.pw.pw .brand .wm-ember { font-size: 15px; } .shell.pw.pw .brand .wm-pocket { font-size: 7px; } .shell.pw.pw .brand .wm-model { font-size: 7px; margin-left: 4px; } .shell.pw.pw .brand .flame { width: 11px; } }
+@container (max-width: 150px) { .shell.pw.pw .brand .wm-model { display: none; } }
+.shell.pw.pw .grille { display: none; }
 
 /* shoulder buttons: tabs on the top edge */
-.shell.shell-plus.pw .wing-btn {
+.shell.pw.pw .wing-btn {
   position: absolute; z-index: 2; box-sizing: border-box; margin: 0; flex: none; padding: 0; gap: 3px;
   border: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-top: 0;
   border-radius: 0 0 14px 14px;
   box-shadow: inset 0 -1px 0 rgba(255,255,255,.14), inset 0 -4px 8px rgba(0,0,0,.4), 0 3px 6px rgba(0,0,0,.32);
 }
-.shell.shell-plus.pw .wing-btn::before { top: 4px; bottom: auto; left: 24%; right: 24%; width: auto; height: 3px; }
-.shell.shell-plus.pw .plus-wing-l .wing-btn::before, .shell.shell-plus.pw .plus-wing-r .wing-btn::before { left: 24%; right: 24%; }
-.shell.shell-plus.pw .wing-key { display: none; }
-.shell.shell-plus.pw .wing-lbl { margin-top: 7px; }
-.shell.shell-plus.pw .plus-wing-l .wing-btn, .shell.shell-plus.pw .plus-wing-r .wing-btn, .shell.shell-plus.pw .plus-wing-l .wing-shld, .shell.shell-plus.pw .plus-wing-r .wing-shld {
+.shell.pw.pw .wing-btn::before { top: 4px; bottom: auto; left: 24%; right: 24%; width: auto; height: 3px; }
+.shell.pw.pw .plus-wing-l .wing-btn::before, .shell.pw.pw .plus-wing-r .wing-btn::before { left: 24%; right: 24%; }
+.shell.pw.pw .wing-key { display: none; }
+.shell.pw.pw .wing-lbl { margin-top: 7px; }
+.shell.pw.pw .plus-wing-l .wing-btn, .shell.pw.pw .plus-wing-r .wing-btn, .shell.pw.pw .plus-wing-l .wing-shld, .shell.pw.pw .plus-wing-r .wing-shld {
   padding: 0; border-radius: 0 0 14px 14px; border-left: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45)); border-right: 1px solid color-mix(in srgb, var(--bezel) 55%, rgba(0,0,0,.45));
 }
-.shell.shell-plus.pw .plus-wing-l .wing-btn.down, .shell.shell-plus.pw .plus-wing-l .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-l .wing-btn:active,
-.shell.shell-plus.pw .plus-wing-r .wing-btn.down, .shell.shell-plus.pw .plus-wing-r .wing-btn.is-active, .shell.shell-plus.pw .plus-wing-r .wing-btn:active {
+.shell.pw.pw .plus-wing-l .wing-btn.down, .shell.pw.pw .plus-wing-l .wing-btn.is-active, .shell.pw.pw .plus-wing-l .wing-btn:active,
+.shell.pw.pw .plus-wing-r .wing-btn.down, .shell.pw.pw .plus-wing-r .wing-btn.is-active, .shell.pw.pw .plus-wing-r .wing-btn:active {
   transform: translateY(1px); box-shadow: inset 0 3px 7px rgba(0,0,0,.6);
 }
 
 /* sticks, D-pad and the face buttons keep their drawing; the box is the layout's */
-.shell.shell-plus.pw .analog-stick, .shell.shell-plus.pw .dpad, .shell.shell-plus.pw .abtn { z-index: 2; margin: 0; }
-.shell.shell-plus.pw .analog-stick { padding: 5px; box-sizing: border-box; }
-.shell.shell-plus.pw .abtn { box-sizing: border-box; font-size: 17px; }
+.shell.pw.pw .analog-stick, .shell.pw.pw .dpad, .shell.pw.pw .abtn { z-index: 2; margin: 0; }
+.shell.pw.pw .analog-stick { padding: 5px; box-sizing: border-box; }
+.shell.pw.pw .abtn { box-sizing: border-box; font-size: 17px; }
 
 /* L3 R3 SELECT START and the ? button: the element is the tap zone, the nub is drawn inside it */
-.shell.shell-plus.pw .stick-click, .shell.shell-plus.pw .pill, .shell.shell-plus.pw .controls .info-btn {
+.shell.pw.pw .stick-click, .shell.pw.pw .pill, .shell.pw.pw .controls .info-btn {
   z-index: 2; margin: 0; padding: 0; box-sizing: border-box; background: none; border: 0; box-shadow: none; transform: none; filter: none;
 }
-.shell.shell-plus.pw .stick-click::before, .shell.shell-plus.pw .pill::before, .shell.shell-plus.pw .controls .info-btn::before {
+.shell.pw.pw .stick-click::before, .shell.pw.pw .pill::before, .shell.pw.pw .controls .info-btn::before {
   content: ''; position: absolute; left: 50%; top: 50%; width: var(--dw); height: var(--dh); margin: 0; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 999px;
   background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
   transition: transform 70ms ease, box-shadow 90ms ease;
 }
-.shell.shell-plus.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
-.shell.shell-plus.pw .pill::after, .shell.shell-plus.pw .info-btn::after, .shell.shell-plus.pw .stick-click::after, .shell.shell-plus.pw .abtn::after { content: none; }
-.shell.shell-plus.pw .pill i { display: none; }
-.shell.shell-plus.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
-.shell.shell-plus.pw .stick-click span, .shell.shell-plus.pw .info-btn span { position: relative; z-index: 1; }
-.shell.shell-plus.pw .stick-click { font-size: 10px; }
-.shell.shell-plus.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
-.shell.shell-plus.pw .mute-btn svg { width: 18px; height: 18px; }
-.shell.shell-plus.pw .controls .down, .shell.shell-plus.pw .stick-click.down, .shell.shell-plus.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
-.shell.shell-plus.pw .stick-click.down::before, .shell.shell-plus.pw .stick-click.is-active::before, .shell.shell-plus.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
-.shell.shell-plus.pw .keymap {
+.shell.pw.pw .pill::before { top: 13px; background: var(--pill); border: 0; box-shadow: 0 2px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.2); }
+.shell.pw.pw .pill::after, .shell.pw.pw .info-btn::after, .shell.pw.pw .stick-click::after, .shell.pw.pw .abtn::after { content: none; }
+.shell.pw.pw .pill i { display: none; }
+.shell.pw.pw .pill span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font: 800 8px/1 var(--sans); letter-spacing: .1em; }
+.shell.pw.pw .stick-click span, .shell.pw.pw .info-btn span { position: relative; z-index: 1; }
+.shell.pw.pw .stick-click { font-size: 10px; }
+.shell.pw.pw .controls .info-btn { display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.shell.pw.pw .mute-btn svg { width: 18px; height: 18px; }
+.shell.pw.pw .controls .down, .shell.pw.pw .stick-click.down, .shell.pw.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
+.shell.pw.pw .stick-click.down::before, .shell.pw.pw .stick-click.is-active::before, .shell.pw.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
+.shell.pw.pw .keymap {
   left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 16px); z-index: 40;
 }
 
-/* the floating Code button of the phone shell sits in the right hand's lower corner (the layout keeps it free) */
-html.plus-wide.ph-float .ph-fab { right: calc(6px + var(--ph-r, 0px)); bottom: calc(4px + var(--ph-b, 0px) + var(--ph-kb-b, 0px)); height: 44px; padding: 0 16px; }
+/* the classic one: bigger buttons, the keys' card in the middle, the line about the sound under the picture's upper edge */
+.shell:not(.shell-plus).pw.pw .abtn { font-size: 24px; }
+.shell.pw.pw .controls .set-btn .ico { width: 18px; height: 18px; }
+.shell:not(.shell-plus).pw.pw .pill::before { top: 14px; }
+.shell:not(.shell-plus).pw.pw .pill span { top: 29px; font-size: 9px; }
+html.ph .shell.pw.pw .controls .tb-note { top: 14px; right: auto; left: 50%; transform: translateX(-50%); }
+
+/* the Code button and the line of a link's game, where the layout puts them: the button looks like the other small ones, the line is a quiet one */
+html.plus-wide.ph-float .ph-fab { left: var(--pw-fab-x); top: var(--pw-fab-y); right: auto; bottom: auto; width: var(--pw-fab-w); height: var(--pw-fab-h); background: none; box-shadow: none; }
+html.plus-wide .ph-fab::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 50%;
+  background: var(--dpad); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 2px 0 rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16);
+}
+html.plus-wide .ph-fab .ph-ico { position: relative; z-index: 1; width: 18px; height: 18px; }
+html.plus-wide .ph-fab .ph-badge { top: 0; right: 0; }
+html.plus-wide.ph-float .ph-chip:not([hidden]) { left: var(--pw-line-x); top: var(--pw-line-y); bottom: auto; height: var(--pw-line-h); width: var(--pw-line-w); max-width: none; padding: 0 2px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; background: none; box-shadow: none; color: var(--ink); text-align: left; font-size: 12px; line-height: 1.2; }
+html.plus-wide .ph-chip-t { max-width: 100%; }
+html.plus-wide .ph-chip-p, html.plus-wide .ph-chip-d { display: none; }
+html.plus-wide .ph-chip-s { margin: 0; text-decoration: underline; text-underline-offset: 2px; font-size: 11px; }
+html.pw-noline.ph-float .ph-chip:not([hidden]) { display: none; }
+html.ph-chipped:not(.pw-noline) .shell.shell-plus.pw .brand { display: none; }
 
 /* ---- the Palette panel (ide_palette.js): the cart's 16 colours ---- */
 .pl { padding: 8px 4px; }
@@ -2036,6 +2054,7 @@ html.ph .gpu-try { min-height: 44px; }
 .store-line span { flex: 1 1 220px; }
 html.ph .store-line { top: calc(8px + env(safe-area-inset-top)); bottom: auto; }
 @media (orientation: landscape) { html.ph .store-line { top: auto; bottom: calc(8px + env(safe-area-inset-bottom)); max-width: 47vw; } }   /* below the top HUD strip and no wider than the picture: the shoulder buttons stand beside it */
+html.ph.plus-wide .store-line { left: var(--pw-pic-x); width: var(--pw-pic-w); max-width: none; transform: none; }   /* exactly as wide as the picture: SELECT and START stand beside it */
 .newer-build:not([hidden]) ~ .window-line { bottom: 96px; }   /* the line about another window (app.js windowLine) above one that is shown already */
 html.ph .newer-build:not([hidden]) ~ .window-line { top: calc(96px + env(safe-area-inset-top)); bottom: auto; }
 @media (pointer: coarse) { .store-line button { min-height: 44px; padding: 4px 14px; } }

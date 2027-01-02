@@ -316,6 +316,54 @@ await S.section('market', async () => {
   { const c = await inMarket('bare_bones'); check(!!c && c.has_icon === true && c.version === '2.0.0', 'market: and then it has one ' + JSON.stringify(c && [c.version, c.has_icon])); }
 });
 
+// a phone held sideways: the picture in the middle, the buttons beside it, the editor behind one button
+await S.section('side', async () => {
+  const IDS = ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'btnMute', 'btnFx', 'infoBtn'];
+  const LOOK = `(function () { const box = function (e) { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom, w: r.width, h: r.height }; }, bad = [], all = {};
+    const pic = box(document.querySelector('.bezel')), fab = box(document.querySelector('.ph-fab')), hit = function (a, b) { return a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b; };
+    ${JSON.stringify(IDS)}.forEach(function (id) { const e = document.getElementById(id), b = all[id] = box(e);
+      if (b.x < 0 || b.y < 0 || b.r > innerWidth || b.b > innerHeight) bad.push(id + ' is cut'); if (b.w < 44 || b.h < 44) bad.push(id + ' is small');
+      if (hit(b, pic)) bad.push(id + ' lies over the picture'); if (hit(b, fab)) bad.push(id + ' lies under the Code button');
+      Object.keys(all).forEach(function (o) { if (o !== id && hit(b, all[o])) bad.push(id + ' lies over ' + o); });
+      const at = document.elementFromPoint(b.x + b.w / 2, b.y + b.h / 2); if (!at || !(e === at || e.contains(at))) bad.push(id + ' cannot be touched'); });
+    Object.keys(all).forEach(function (id) { if (id !== 'btnStart' && all[id].x > innerWidth / 2 && all[id].y > all.btnB.b) bad.push(id + ' stands under A and B'); });
+    if (fab.b > all.btnA.y || fab.w < 44 || fab.h < 44 || fab.x < pic.r || fab.r > innerWidth) bad.push('the Code button is not in the corner over A');
+    const c = document.getElementById('screen').getBoundingClientRect(); if (Math.abs(c.x + c.width / 2 - innerWidth / 2) > 2) bad.push('the picture is not in the middle');
+    if (document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight) bad.push('the page scrolls');
+    return { bad: bad, pic: [Math.round(c.width), Math.round(c.height)], left: all.dpad.r < pic.x, right: all.btnB.x > pic.r }; })()`;
+  const touch = (type, pts) => S.g.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
+  for (const [w, h, least] of [[844, 390, 320], [740, 360, 320], [932, 430, 320], [667, 375, 320], [568, 320, 240]]) {
+    const T = (x) => 'side, ' + w + 'x' + h + ': ' + x;
+    await fresh(w, h, true); await still();
+    const v = await evj(LOOK); await S.shot('side_' + w + 'x' + h);
+    check(v.bad.length === 0 && v.left && v.right && v.pic[0] >= least, T('picture in the middle (' + v.pic.join('x') + '), the D-pad left of it, A and B right of it, nothing cut, small or over another ' + JSON.stringify(v.bad)));
+    // the line about saves (app.js storeLine) comes over the lower edge of the picture: it covers no button
+    const line = await evj(`(function () { const b = document.createElement('div'); b.className = 'newer-build store-line'; b.innerHTML = '<span>The saves of this game came late. Load them now, or keep what you have and replace them?</span><button type="button">Load my saves</button><button type="button">Replace my old saves</button>';
+      document.body.appendChild(b); const l = b.getBoundingClientRect(), over = ${JSON.stringify(IDS)}.filter(function (id) { const r = document.getElementById(id).getBoundingClientRect(); return l.left < r.right && l.right > r.left && l.top < r.bottom && l.bottom > r.top; }); b.remove(); return { over: over, inside: l.left >= 0 && l.top >= 0 && l.right <= innerWidth && l.bottom <= innerHeight, w: Math.round(l.width) }; })()`);
+    check(line.over.length === 0 && line.inside && line.w > 100, T('the line about saves covers no button ' + JSON.stringify(line)));
+    check(await ev("!document.getElementById('editor') || !document.getElementById('editor').checkVisibility() || document.getElementById('editor').getBoundingClientRect().top >= innerHeight"), T('the editor is not on the screen'));
+  }
+  // two thumbs at once, as the game gets them
+  await fresh(844, 390, true); await still();
+  await ev(`(function () { const M = EP.App.M; window.__bits = 0; ['_ec_tick', '_ec_tick_ex'].forEach(function (k) { const f = M[k]; if (f) M[k] = function (b) { window.__bits |= b; return f.apply(M, arguments); }; }); })()`);
+  const mid = async (id, dx) => evj(`(function () { const r = document.getElementById(${q(id)}).getBoundingClientRect(); return { x: r.x + r.width * ${dx || 0.5}, y: r.y + r.height / 2 }; })()`);
+  const right = Object.assign({ id: 1 }, await mid('dpad', 0.85)), a = Object.assign({ id: 2 }, await mid('btnA'));
+  await touch('touchStart', [right]); await touch('touchStart', [right, a]); await wait('window.__bits !== 0', 4000); await sleep(200); const both = await ev('window.__bits'); await touch('touchEnd', []); await sleep(200);
+  await ev('window.__bits = 0'); await sleep(200);
+  check(both === (2 | 16) && (await ev('window.__bits')) === 0, 'side: right on the D-pad and A at the same time reach the game, and nothing stays pressed (' + both + ')');
+  // the one button for the editor, and back
+  await press('.ph-fab'); check(await wait("EP.App.phone.stack().indexOf('code') >= 0 && document.getElementById('editor').checkVisibility()", 5000), 'side: the Code button brings the editor'); await sleep(400); await S.shot('side_code');
+  await ev('setTimeout(function () { history.back(); }, 0)'); check(await wait('EP.App.phone.stack().length === 0', 5000), 'side: Back brings the handheld again');
+  // turned upright: nothing of the sideways layout is left
+  await S.setViewport(390, 844, true); await wait("!document.documentElement.classList.contains('plus-wide')", 5000); await still();
+  const left = await ev(`${JSON.stringify(IDS)}.concat(['shell']).filter(function (id) { const e = document.getElementById(id); return e.style.left || e.style.top || e.style.height; }).concat(document.getElementById('shell').classList.contains('pw') ? ['pw'] : []).join()`);
+  check(left === '' && await ev("document.getElementById('btnA').getBoundingClientRect().top > document.querySelector('.bezel').getBoundingClientRect().bottom"), 'side: turned upright the buttons are under the picture again (' + left + ')');
+  // the control: a button moved over the picture, and one moved off the screen, are found
+  await S.setViewport(844, 390, true); await wait("document.documentElement.classList.contains('plus-wide')", 5000); await still();
+  await ev("document.getElementById('btnB').style.left = '400px'; document.getElementById('btnSelect').style.top = '380px'");
+  { const v = await evj(LOOK); check(v.bad.some((x) => /^btnB lies over the picture/.test(x)) && v.bad.some((x) => /^btnSelect is cut/.test(x)), 'control: a button over the picture and one that is cut are found ' + JSON.stringify(v.bad)); }
+});
+
 { const e = S.errs().filter((l) => !/Failed to load resource|40[134]/.test(l)); check(e.length === 0, 'no errors in the page\'s console' + (e.length ? ': ' + e.slice(0, 3).join(' | ') : '')); }
 market.close();
 S.finish('ui_check');

@@ -250,7 +250,8 @@
         b.addEventListener('click', tab.onTap); ui.tabs[tab.key] = b;
       });
       ui.tabBadge = make('span', 'ph-badge', ui.tabs.code);
-      ui.fab = button('ph-fab', page, null, 'code', 'Code');
+      ui.fab = button('ph-fab', page, 'Code', 'code');         // where there is no bar: a round button like the small ones of the handheld, out of the thumbs' way
+      ui.fab.title = 'Code';
       ui.fabBadge = make('span', 'ph-badge', ui.fab);
       ui.fab.addEventListener('click', function () { open('code'); });
       ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
@@ -577,9 +578,11 @@
     function showChip() {
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
+      root.classList.toggle('ph-chipped', !!chipTitle);
       ui.chipTitle.textContent = chipTitle;
       ui.chipPrefix.textContent = chipMore ? chipMore.before : 'Shared: ';
-      ui.chipAct.textContent = '\u00b7 ' + (chipMore ? chipMore.after : 'Save');
+      ui.chipAct.textContent = '';
+      make('span', 'ph-chip-d', ui.chipAct, '\u00b7 '); make('span', '', ui.chipAct, chipMore ? chipMore.after : 'Save');
       ui.chip.setAttribute('aria-label', chipTitle ? (chipMore ? chipMore.label : 'Shared game: ' + chipTitle + '. Save') : '');
       fitChip();
     }

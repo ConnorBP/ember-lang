@@ -4570,13 +4570,15 @@
     el.embedNote.hidden = false;
     addLog('embed: no game named ' + EMBED.cart + ' (games: ' + known + '), showing ' + r.id, 'warn');
   }
-  // The sideways Plus layout (plus_shell.js wideLayout): a Plus shell on a phone held wider than high (app mode), or in a wide embed frame that shows the handheld alone.
+  // The sideways layout (plus_shell.js wideLayout): a phone held wider than high (app mode) has the picture in the middle and the buttons beside it, on the Plus and on the classic
+  // handheld; so has a wide embed frame that shows the Plus alone.
   // Switching between it and the upright shell releases what the thumbs held (the buttons moved under them).
   let phoneView = null;                 // { w, h, ins }: the phone shell's layout viewport, while in app mode
   let plusWideOn = false;
   function applyPlusWide(embedPlan) {
     let L = null, tops = null;
-    if (activeShell === 'plus' && plusShell && typeof plusShell.setWide === 'function' && EP.PlusShell.wideLayout) {
+    const plain = activeShell !== 'plus';
+    if (plusShell && typeof plusShell.setWide === 'function' && EP.PlusShell.wideLayout && !(plain && EMBED)) {
       const dpr = window.devicePixelRatio || 1;
       if (EMBED) {
         const f = embedFrame();
@@ -4584,14 +4586,18 @@
         tops = { l: 0, t: 0 };
       } else if (inApp() && phoneView) {
         const i = phoneView.ins;
-        L = EP.PlusShell.wideLayout({ w: phoneView.w, h: phoneView.h, t: i.t, r: i.r, b: i.b, l: i.l, dpr: dpr, fab: true });
+        L = EP.PlusShell.wideLayout({ w: phoneView.w, h: phoneView.h, t: i.t, r: i.r, b: i.b, l: i.l, dpr: dpr, fab: true, plain: plain });
         tops = { l: i.l, t: i.t };
       }
     }
     const on = !!L;
     if (on !== plusWideOn) { plusWideOn = on; clearAllInput(); }
     if (plusShell && typeof plusShell.setWide === 'function') plusShell.setWide(L, tops);
-    document.documentElement.classList.toggle('plus-wide', on);
+    const root = document.documentElement;
+    root.classList.toggle('plus-wide', on); root.classList.toggle('pw-noline', on && !L.line);
+    [['fab', L && L.fab], ['line', L && L.line], ['pic', L && L.bezel]].forEach(function (x) {       // for what stands outside the shell: the Code button, the line of a link's game, the line about saves over the picture
+      ['x', 'y', 'w', 'h'].forEach(function (k) { const n = '--pw-' + x[0] + '-' + k; if (x[1]) root.style.setProperty(n, (x[1][k] + (k === 'x' ? tops.l : k === 'y' ? tops.t : 0)) + 'px'); else root.style.removeProperty(n); });
+    });
     if (plusShell && typeof plusShell.setWing === 'function') {                // upright: the wings give the screen the classic shell's size
       if (activeShell === 'plus' && !on && EP.PlusShell.uprightWing) plusShell.setWing(EP.PlusShell.uprightWing(el.shell.getBoundingClientRect().width, window.devicePixelRatio || 1).wing);
       else plusShell.setWing(null);
