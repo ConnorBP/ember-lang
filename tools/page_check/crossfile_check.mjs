@@ -51,7 +51,7 @@ const musicTab = async (prefix) => {
   await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0; })[0]; if (b) b.click(); })()`);
   await wait(`Array.prototype.some.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0 && (x.getAttribute('aria-selected') === 'true' || x.classList.contains('active')); })`, 5000);
 };
-const musicTextTab = () => musicTab('Text & Game');   // the tune list lives in the Text & Cart tab of the music tool
+const musicTextTab = () => ev("(function () { if (document.querySelector('#musicBody.mk-at-home')) return; const b = document.querySelector('#musicBody .mk-back'); if (b) b.click(); })()");   // the tunes of the game are the first page of the music tool
 // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => false });
 const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));

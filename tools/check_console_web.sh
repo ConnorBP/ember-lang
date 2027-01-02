@@ -283,6 +283,9 @@ wave1_music_wasm_and_fast() {
   # market_words_test: the second signature of a release (over its words) on the web client, from the committed module (skipped with a line while the module predates the call)
   node "$ROOT/console/tests/market_words_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/market_words.log" 2>&1 || { show_log 40 "$LOGDIR/market_words.log"; echo "::error::market_words_test failed"; sub_rc=1; }
   grep -q '^market_words_test: PASS' "$LOGDIR/market_words.log" || { show_log 20 "$LOGDIR/market_words.log"; echo "::error::market_words_test printed no PASS line"; sub_rc=1; }
+  # music_find_test: every tune text of a game's source is found, wherever it stands, and changed in place; node only
+  node "$ROOT/console/tests/music_find_test.cjs" "$ROOT" > "$LOGDIR/music_find.log" 2>&1 || { show_log 40 "$LOGDIR/music_find.log"; echo "::error::music_find_test failed"; sub_rc=1; }
+  grep -q '^music_find_test: .* 0 failed' "$LOGDIR/music_find.log" || { show_log 20 "$LOGDIR/music_find.log"; echo "::error::music_find_test printed no result"; sub_rc=1; }
   # publish_words_test: every answer of the Market to a game that is sent has a sentence of its own on the publish page; node only
   node "$ROOT/console/tests/publish_words_test.cjs" "$ROOT" > "$LOGDIR/publish_words.log" 2>&1 || { show_log 40 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test failed"; sub_rc=1; }
   grep -q '^publish_words_test: PASS' "$LOGDIR/publish_words.log" || { show_log 20 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test printed no PASS line"; sub_rc=1; }
