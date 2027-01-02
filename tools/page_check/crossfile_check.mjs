@@ -250,6 +250,7 @@ await sect('import', async () => {
 // (No Escape between two tries: with no list open it leads the focus out of the editor, and every later try goes to nobody. Ctrl+Space makes the list anew by itself.)
 async function popAsk(start) { for (let i = 0; i < 12; i++) { await ev('EP.App.editor().focus()'); await keyMod(' ', 'Space', 32, 2); if (await popHas(start)) return true; } return false; }
 await sect('completion', async () => {
+  await ev(tool('code'));
   await placeCaret('    cls(1);', 0);
   await insert('    cla'); await wait("EP.App.editor().getValue().indexOf('    cla') >= 0", 5000);
   await popAsk('clamp');

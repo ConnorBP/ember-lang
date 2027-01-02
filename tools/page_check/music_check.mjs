@@ -167,7 +167,9 @@ async function runModule(tag, hash, first, q) {
   const phoneApp = () => ev('!!(EP.App && EP.App.phone && EP.App.phone.active())');           // below 600 px the panel is a sheet of the phone shell: it opens through the shell
   // a game without a tune says what one is; "Write a tune" opens the desk
   const mkStart = async () => { if (await ev("(function () { const b = document.querySelector('#musicBody .mk-empty:not([hidden]) button'); return !!b && b.getClientRects().length > 0; })()")) await clickSel('#musicBody .mk-empty button'); };
-  const mkOpen = async () => { await mkPanel(); await mkStart(); };
+  const mkOpen = async () => { await mkPanel(); await wait("!!document.querySelector('#musicBody .mk-empty')", 30000); await mkStart(); };
+  // a button over the code, and back to the tune when it was on screen
+  const codeBtn = async (sel) => { const was = await ev("document.getElementById('musicPanel').open"); await ev(tool('code')); await clickSel(sel); if (was) await mkPanel(); };
   const mkPanel = async () => {
     if (await phoneApp()) { if (!(await ev("document.getElementById('musicPanel').open"))) { await ev("EP.App.phone.open('music')"); await wait("document.getElementById('musicPanel').open", 5000); await sheetsStill(); } return; }
     if (!(await ev("document.getElementById('musicPanel').open"))) { await ev(tool('music')); await wait("document.getElementById('musicPanel').open", 10000); }
@@ -420,9 +422,9 @@ async function runModule(tag, hash, first, q) {
       const blk = await evj(`(function () { const f = EP.Music.findBlocks; return { b: f(${JSON.stringify(before)})[0], a: f(${JSON.stringify(after)})[0] }; })()`);
       const outside = after.slice(0, blk.a.start) === before.slice(0, blk.b.start) && after.slice(blk.a.end) === before.slice(blk.b.end);
       check(after !== before && outside, T('round trip: Update changed only the block (a chord of bar 2) and nothing before or after it'));
-      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 10000);
+      await codeBtn('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 10000);
       check((await text()) === before, T('round trip: one Undo undoes the Update'));
-      await clickSel('#btnRedo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(after)}`, 10000);
+      await codeBtn('#btnRedo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(after)}`, 10000);
       check(await waitHot(hot0), T('round trip: the update hot-swapped'));
       // a row made too short in the panel: flagged, the tune is not changed; made too short in the code: warning, the game runs on
       await ev(`(function () { const i = document.querySelector('#musicBody .mk-lane-in'); i.value = i.value.slice(0, 20); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -442,7 +444,7 @@ async function runModule(tag, hash, first, q) {
       await ev("document.querySelector('#musicBody .mk-lane-in').dispatchEvent(new Event('focusin', { bubbles: true }))");
       const warnItem = await ev("(document.querySelector('#musicBody .mk-item') || { textContent: '' }).textContent");
       check(/cannot be read/.test(warnItem), T('round trip: the list shows the warning for the broken block (' + warnItem.slice(0, 90) + ')'));
-      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(good)}`, 5000);
+      await codeBtn('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(good)}`, 5000);
       check((await text()) === good, T('round trip: Undo brings the block back'));
     });
 
@@ -621,7 +623,7 @@ async function runModule(tag, hash, first, q) {
       check(t1.length > t0.length && /^\/\/ @tune town begin/m.test(t1), T('HOMEFIRE: the insert went in (+' + (t1.length - t0.length) + ' characters; apply ' + r.apply.toFixed(1) + ' ms)'));
       await waitHot(hot0, 40000);
       check((await chip()) === 'LIVE' || (await chip()) === 'IDLE', T('HOMEFIRE: the cart compiles and runs with the tune (chip ' + await chip() + ')'));
-      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000);
+      await codeBtn('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000);
       check((await text()) === t0, T('HOMEFIRE: one Undo restores the exact cart text'));
       await sleep(600);   // past the editor's 450 ms compile debounce before switching carts
     });
@@ -667,7 +669,7 @@ async function runModule(tag, hash, first, q) {
       const af = await evj('({ paused: EP.App.state.paused, chip: document.getElementById("statusChip").dataset.state, playing: !!Array.prototype.filter.call(document.querySelectorAll("#musicBody button"), function (b) { return b.textContent === "Stop"; })[0] })');
       check(!af.playing && af.paused === false, T('cart switch: a restore into another cart (putInEditor) ends the audition and leaves the console running (' + JSON.stringify(af) + ')'));
       // the restore replaces the text after the switch: the panel follows ext.version at its next interaction (2.7), here a focus into it
-      await ev("document.querySelector('#musicBody .mk-lane-in').focus()");
+      await mkOpen(); await ev("document.querySelector('#musicBody .mk-lane-in').focus()");
       await sleep(200);
       const l3 = await list();
       check(l3.length >= 1 && /^restored - 4 bars/.test(l3[0]) && l3.slice(1).every((x) => /\.emberOpen$/.test(x)), T('cart switch: and, at the next interaction, the panel lists the restored tune first, then the tunes of the cart\'s other files (' + JSON.stringify(l3) + ')'));

@@ -53,6 +53,7 @@ done < <(grep -oE "load(Script|Style)\('[^']*'\)" "$ROOT/web/console/app.js" | s
 node "$ROOT/tools/bundle_carts.cjs" --check "$ROOT" || { echo "::error::a committed cart bundle is stale: run node tools/bundle_carts.cjs"; rc=1; }
 bash "$ROOT/tools/test_console_inputs_hash.sh" "$ROOT" > "$LOGDIR/inputs_hash.out" 2>&1 || { cat "$LOGDIR/inputs_hash.out"; echo "::error::test_console_inputs_hash failed"; rc=1; }
 node "$ROOT/tools/build_web_carts.cjs" --check "$ROOT" || { echo "::error::web/console/carts is stale: run node tools/build_web_carts.cjs (the games the page fetches, and their list)"; rc=1; }
+node "$ROOT/tools/build_game_faces.cjs" --check || { echo "::error::web/console/game_faces.js is stale: run node tools/build_game_faces.cjs (the pictures of the games in the Open panel)"; rc=1; }
 node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
 
 # Run the independent Node test suites in two 4-way parallel waves (bash 3.2+ portable, buffered output per job)

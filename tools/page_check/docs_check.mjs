@@ -123,7 +123,7 @@ const nKeyRows = () => ev("Array.prototype.filter.call(document.querySelectorAll
 const nKeyGroups = () => ev("1 + Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length === 1; }).length");
 const HOME_PARTS = fs.readdirSync(path.join(root, 'console', 'carts', 'homefire')).filter((n) => /\.ember$/.test(n)).length;
 // (the insert message can lie over the tab for a few seconds: the press waits until it is gone)
-const showTab = async (name) => { await pressSel(tabBtn(name)); await wait(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`, 10000); };
+const showTab = async (name) => { if (!(await ev("document.getElementById('apiPanel').open"))) { await ev(tool('docs')); await wait("document.getElementById('apiPanel').open", 5000); } await pressSel(tabBtn(name)); await wait(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`, 10000); };
 const attr = (sel, a) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.getAttribute(${JSON.stringify(a)}) : null; })()`);
 const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 const text = (sel) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.textContent : null; })()`);

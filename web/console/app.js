@@ -2209,7 +2209,8 @@
     const errs = errorRows(rows), d = errs.filter(function (x) { return x.line > 0; })[0] || errs[0];
     if (!d) return [errorsText(rows) + '.'];
     const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, msg = d.msg.length > 110 ? d.msg.slice(0, 107) + '...' : d.msg;
-    return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.'] : [msg + '.'];
+    const more = errs.length > 1 ? ' (' + errorsText(rows) + ')' : '';
+    return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.' + more] : [msg + '.' + more];
   }
   function errorsText(rows) {
     const errs = errorRows(rows), where = {};
