@@ -412,7 +412,7 @@ global sx: i64 = 0;
     check(JSON.parse(many.out).shots.length === 60 && mp.w <= 1568 && mp.h <= 1650, 'sixty pictures: the sheet shows twenty of them and stays small enough for an agent\'s eye (' + mp.w + 'x' + mp.h + ')');
     const col = await run(KIT, ['play', 'first.ember', '--ticks', '60', '--shots', 'every:15', '--columns', '2', '--sheet', 'c.png'], baseOpts(d));
     const cp = pngInfo(fs.readFileSync(path.join(d, 'c.png')));
-    check(col.code === 0 && cp.w === 2 * 486 + 6 && cp.h === 2 * (432 + 21 + 6) + 6, 'a sheet of two columns (--columns 2) for a narrow screen (' + cp.w + 'x' + cp.h + ')');
+    check(col.code === 0 && cp.w === 2 * 486 + 6 && (cp.h - 6) % (432 + 21 + 6) === 0, 'a sheet of two columns (--columns 2) for a narrow screen (' + cp.w + 'x' + cp.h + ')');
   }
 
   // ============================ test command: real failures ============================

@@ -644,6 +644,7 @@ const SHEET_MAX = 20;
  */
 export function contactSheet(shots, columns = 0, hero = null) {
   if (shots.length > SHEET_MAX) shots = Array.from({ length: SHEET_MAX }, (_, i) => shots[Math.round(i * (shots.length - 1) / (SHEET_MAX - 1))]);
+  if (hero && shots.length > 4 && shots.length % (columns || 4) === 0 && shots.length === SHEET_MAX) shots = Array.from({ length: SHEET_MAX - 1 }, (_, i) => shots[Math.round(i * (shots.length - 1) / (SHEET_MAX - 2))]);   // a full sheet gives up one picture so that the hero has a cell and the sheet does not grow a row
   const real = shots.length;
   if (hero) shots = shots.concat([{ hero, w: shots[0].w, h: shots[0].h, tick: 'hero' }]);   // the last cell: the hero cut out, big
   const n = shots.length, cols = Math.min(columns || (real > 4 ? 4 : real), n), rows = Math.ceil(n / cols);   // (the layout is the pictures' own: the hero comes in the next cell, a new row if need be)
