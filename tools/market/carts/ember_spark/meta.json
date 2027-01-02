@@ -1,0 +1,12 @@
+{
+  "kind": "game",
+  "slug": "ember_spark",
+  "title": "Ember Spark",
+  "author": "Ember Team",
+  "tag": "ARCADE",
+  "summary": "Catch falling embers and gold sparks, dodge ash, and chain combos to keep the forge alive.",
+  "changelog": "The title says in plain words how to see the scores.",
+  "version": "1.2.3",
+  "version_code": 123,
+  "min_runtime_version": 10000
+}

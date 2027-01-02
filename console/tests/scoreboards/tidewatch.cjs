@@ -521,10 +521,10 @@ module.exports = async function run(ctx) {
     inFlight(h);
     s = toTitle(h);
     s = h.run(3, 0);
-    const awaited = H.rectHash(h.fb(), 24, 38, 112, 9), awaitedScore = s.lb.runScore, awaitedWait = s.wdwait, awaitedSaved = s.wdpost;
+    const awaited = H.rectHash(h.fb(), 47, 38, 65, 9), awaitedScore = s.lb.runScore, awaitedWait = s.wdwait, awaitedSaved = s.wdpost;
     const fresh = load(s0, true);
     fresh.tick(0); fresh.run(3, 0);
-    say(s.mode === M_TITLE && awaitedSaved === want && awaitedScore === want && awaitedWait === 1 && awaited === H.rectHash(fresh.fb(), 24, 38, 112, 9),
+    say(s.mode === M_TITLE && awaitedSaved === want && awaitedScore === want && awaitedWait === 1 && awaited === H.rectHash(fresh.fb(), 47, 38, 65, 9),
       'with the post awaited the title shows the plain hint, not the score (wait ' + awaitedWait + ', saved ' + awaitedSaved + ', run score ' + awaitedScore + ')');
   }
 
@@ -648,7 +648,7 @@ module.exports = async function run(ctx) {
       n.tick(0);
       reboot(n, sv);
       n.run(3, 0);
-      return H.rectHash(n.fb(), 24, 38, 112, 9);
+      return H.rectHash(n.fb(), 47, 38, 65, 9);
     };
     const t1 = title(s0, true, a.sv), t2 = title(s0, true, b.sv), t1b = title(s0, true, a.sv);
     say(t1 === t1b, 'the same saved score draws the same title strip');
@@ -673,7 +673,7 @@ module.exports = async function run(ctx) {
     s = c.tick(B);
     c.run(3, 0);
     say(s.mode === M_TITLE && !s.lb.runOpen && s.wdpost === 0 && c.saves()[10] === 0, 'the posted score is cleared and the title is reached without a reload');
-    say(H.rectHash(c.fb(), 24, 38, 112, 9) === plain, 'after an accepted post the title shows the plain hint again, as a fresh boot does');
+    say(H.rectHash(c.fb(), 47, 38, 65, 9) === plain, 'after an accepted post the title shows the plain hint again, as a fresh boot does');
     s = c.tick(SELECT);
     say(s.lb.open && !s.lb.runMode, 'and its SELECT is browse only');
   }
@@ -803,10 +803,10 @@ module.exports = async function run(ctx) {
   ]);
   // (z3) dark: the title shows no board hint and SELECT opens no board; with the flag on both work
   function chkTitleDark(s0, say) {
-    const hint = (cs) => { const c = load(cs, true); c.run(3, 0); return H.rectHash(c.fb(), 24, 38, 112, 9); };
+    const hint = (cs) => { const c = load(cs, true); c.run(3, 0); return H.rectHash(c.fb(), 47, 38, 65, 9); };
     const lit = H.patchSource(s0, GATE);
     const dark = s0;
-    const off = (() => { const c = load(dark, false); c.run(3, 0); return H.rectHash(c.fb(), 24, 38, 112, 9); })();
+    const off = (() => { const c = load(dark, false); c.run(3, 0); return H.rectHash(c.fb(), 47, 38, 65, 9); })();
     say(hint(dark) === off, 'dark and online: the title draws no board hint (the offline strip)');
     say(hint(lit) !== off, 'flag on and online: the title draws the hint');
     const c = load(dark, true);

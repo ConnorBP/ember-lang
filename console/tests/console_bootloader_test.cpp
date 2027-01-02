@@ -805,7 +805,13 @@ void test_market_tile_and_linked_shipped() {
     check(online_lib_hash != offline_hash, "online LIB renders distinct Market storefront tile at slot 0");
     maybe_dump_frame("lib_market_tile");
 
-    check(gsel_of() == 0 && tab_of() == 0, "online LIB starts focused on slot 0 (MARKET tile)");
+    check(gsel_of() == 1 && tab_of() == 0, "the mark begins on the first game, beside the tile of the Market");
+    press(16);  // the first press of A is a game, never the Market
+    char name_first[64] = {};
+    check(ec_take_pending_launch(name_first, int(sizeof name_first)) == 0 && std::string(name_first) == std::string(name_buf) && tab_of() == 0,
+          "A at once starts the first game");
+    press(1);   // LEFT (bit 0 = 1): the tile of the Market
+    check(gsel_of() == 0, "LEFT moves from the first game to the tile of the Market");
     press(16);  // A on slot 0 opens MKT tab and requests initial refresh
     check(tab_of() == 1, "pressing A on slot 0 opens MKT tab");
     check(ec_market_take_refresh_request() == 1, "opening MKT via slot 0 queues catalog refresh");

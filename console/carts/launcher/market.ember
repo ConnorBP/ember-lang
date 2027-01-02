@@ -8,6 +8,9 @@ global g_m_sel: i64 = 0;
 global g_m_scroll: i64 = 0;
 global g_inst_idx: i64 = -1;
 global g_auto_launch_idx: i64 = -1;
+global g_team_of: i64[2] = [-1, -1];      // the two entries on the screen, and whether their author reads EMBER TEAM
+global g_team_is: i64[2] = [0, 0];
+global g_team_n: i64 = -1;
 
 fn market_ui_boot() {
     g_tab = 0;
@@ -18,6 +21,7 @@ fn market_ui_boot() {
     g_m_scroll = 0;
     g_inst_idx = -1;
     g_auto_launch_idx = -1;
+    g_team_n = -1;
     g_m_filter = 0;
 }
 
@@ -248,9 +252,22 @@ fn draw_market_header(vcount: i64) {
     }
 }
 
-// What a game is to the player, on a plate that ends at the right edge of the card.
-fn draw_badge(right: i64, y: i64, paper: i64, ink: i64, words: u8[]) {
+// The name of a game, and what the game is to the player on a plate that ends at the right edge of the card. A name that does not fit before the plate ends in two dots.
+fn draw_name_and_badge(idx: i64, x: i64, right: i64, y: i64, card: i64, name_col: i64, paper: i64, ink: i64, words: u8[]) {
     let w: i64 = textw(words) + 4;
+    color(name_col);
+    let end: i64 = market_draw_name(idx, x, y + 1);
+    let room: i64 = right - w - 3 - x;
+    if (end - 1 - x > room) {
+        let cut: i64 = x + (room - 7) / 4 * 4;
+        color(0);
+        rect(right + 3, y, 160 - right - 3, 7);       // what ran over the edge of the card
+        color(card);
+        rect(cut, y, right + 2 - cut, 7);
+        color(name_col);
+        cursor(cut, y + 1);
+        text("..");
+    }
     color(paper);
     rect(right - w, y, w, 9);
     color(ink);
@@ -264,11 +281,10 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
     let mut w: i64 = 148;
     let mut h: i64 = 32;
 
-    let mut edge: i64 = 3;
     if (selected) {
         color(2);
         rect(x, y, w, h);
-        edge = ((g_tick / 9) % 2 == 0) ? 12 : 13;
+        let mut edge: i64 = ((g_tick / 9) % 2 == 0) ? 12 : 13;
         if (g_launch_flash > 0) { edge = 14; }
         color(edge);
         rectb(x, y, w, h);
@@ -290,30 +306,21 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
     }
 
     textscale(1);
-    color(selected ? 14 : 7);
-    market_draw_name(idx, x + 32, y + 4);
-    // a name that is too long ends before the plate and does not leave the card
-    color(0);
-    rect(x + w, y + 2, 160 - x - w, 9);
-    color(selected ? 2 : 1);
-    rect(x + 115, y + 2, w - 116, 10);
-    color(edge);
-    rect(x + w - 1, y + 2, 1, 10);
-
     let mut st: i64 = market_state();
     let mut inst: i64 = market_installed(idx);
     let mut min_rt: i64 = market_info(idx, 3);
     let mut kind: i64 = market_info(idx, 5);
     let mut bx: i64 = x + 145;
-    let mut by: i64 = y + 3;
     let blink: i64 = ((g_tick / 9) % 2 == 0) ? 15 : 13;
 
-    if (min_rt > runtime_version()) { draw_badge(bx, by, 9, 14, "TOO NEW"); }
-    else if (st == 4 && g_inst_idx == idx) { draw_badge(bx, by, 11, 0, "COMING"); }
-    else if (inst == 2 || (kind == 1 && inst != 1)) { draw_badge(bx, by, blink, 0, "UPDATE"); }
-    else if (inst == 1 && kind == 1) { draw_badge(bx, by, 13, 0, "OK"); }
-    else if (inst == 1) { draw_badge(bx, by, 13, 0, "PLAY"); }
-    else { draw_badge(bx, by, 12, 0, "GET"); }
+    let card: i64 = selected ? 2 : 1;
+    let ncol: i64 = selected ? 14 : 7;
+    if (min_rt > runtime_version()) { draw_name_and_badge(idx, x + 32, bx, y + 3, card, ncol, 9, 14, "TOO NEW"); }
+    else if (st == 4 && g_inst_idx == idx) { draw_name_and_badge(idx, x + 32, bx, y + 3, card, ncol, 11, 0, "COMING"); }
+    else if (inst == 2 || (kind == 1 && inst != 1)) { draw_name_and_badge(idx, x + 32, bx, y + 3, card, ncol, blink, 0, "UPDATE"); }
+    else if (inst == 1 && kind == 1) { draw_name_and_badge(idx, x + 32, bx, y + 3, card, ncol, 13, 0, "OK"); }
+    else if (inst == 1) { draw_name_and_badge(idx, x + 32, bx, y + 3, card, ncol, 13, 0, "PLAY"); }
+    else { draw_name_and_badge(idx, x + 32, bx, y + 3, card, ncol, 12, 0, "GET"); }
 
     // who stands behind it, and what kind of game it is
     let mut official: i64 = market_info(idx, 4);
@@ -330,6 +337,10 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
         text("OFFICIAL");
         color(6);
         market_draw_tag(idx, x + 76, y + 13);
+    } else if (g_team_is[row] != 0) {
+        // it says Ember Team, but this console cannot prove it (it is older than the game): no star, and nobody else's either
+        color(6);
+        market_draw_tag(idx, tx, y + 13);
     } else {
         color(5);
         cursor(tx, y + 13);
@@ -531,6 +542,29 @@ fn draw_market_footer() {
     }
 }
 
+// Who made the two games on the screen: the console draws an author's name but does not tell it, so it is read back as the name of a game is (menu.ember). Only when
+// another entry stands there, and before the screen is made anew.
+fn look_at_authors(mcount: i64) {
+    let mut r: i64 = 0;
+    while (r < 2) {
+        let idx: i64 = mkt_nth(mcount, g_m_filter, g_m_scroll + r);
+        if (idx != g_team_of[r] || mcount != g_team_n) {
+            g_team_of[r] = idx;
+            g_team_is[r] = 0;
+            if (idx >= 0 && market_info(idx, 4) == 0) {
+                key_paper();
+                market_draw_author(idx, 0, 0);
+                let who: i64 = read_key();
+                key_paper();
+                text("EMBER TEAM");
+                if (who == read_key()) { g_team_is[r] = 1; }
+            }
+        }
+        r += 1;
+    }
+    g_team_n = mcount;
+}
+
 fn market_ui_tick() {
     let mut mcount: i64 = market_count();
     if (mcount <= 0) { g_m_filter = 0; }
@@ -540,6 +574,7 @@ fn market_ui_tick() {
     let mut vcount: i64 = mkt_vcount(market_count(), g_m_filter);
     mcount = market_count();
     clamp_market_selection(vcount);
+    look_at_authors(mcount);
 
     cls(0);
     draw_particles();

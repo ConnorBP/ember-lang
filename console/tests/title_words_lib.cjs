@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const H = require('./scoreboards/harness.cjs');
 
-const CALLS = ['text', 'num', 'numz', 'cursor', 'textscale', 'camera', 'rect'];
+const CALLS = ['text', 'num', 'numz', 'cursor', 'textscale', 'camera', 'rect', 'cls'];
 const FOLLOW = `
 fn qw_text(s: u8[]) -> i64 { trace("#T"); trace(s); return text(s); }
 fn qw_num(v: i64) -> i64 { trace("#N"); tracen(v); return num(v); }
@@ -17,6 +17,7 @@ fn qw_numz(v: i64, w: i64) -> i64 { trace("#Z"); tracen(v); tracen(w); return nu
 fn qw_cursor(x: i64, y: i64) { trace("#C"); tracen(x); tracen(y); cursor(x, y); }
 fn qw_textscale(s: i64) { trace("#S"); tracen(s); textscale(s); }
 fn qw_camera(x: i64, y: i64) { trace("#M"); tracen(x); tracen(y); camera(x, y); }
+fn qw_cls(c: i64) { trace("#X"); cls(c); }
 fn qw_rect(x: i64, y: i64, w: i64, h: i64) { if (w >= 12 && h >= 5) { trace("#R"); tracen(x); tracen(y); tracen(w); tracen(h); } rect(x, y, w, h); }
 `;
 // The text of a game with every such call going through the lines above.
@@ -28,7 +29,7 @@ function followed(src) {
 function newPen() { return { x: 0, y: 0, x0: 0, s: 1, cx: 0, cy: 0 }; }
 // One tick's calls: { words: [{ t, x, y, w, h, n }], plates: [{ x, y, w, h, n }] } in screen pixels, n the order in which they were drawn.
 function placesOf(lines, pen) {
-  const words = [], plates = [];
+  let words = [], plates = [];
   let n = 0;
   const put = (t) => {
     for (const [i, part] of t.split('\n').entries()) {
@@ -40,7 +41,8 @@ function placesOf(lines, pen) {
   };
   for (let i = 0; i < lines.length;) {
     const k = lines[i++], num = () => Number(lines[i++]);
-    if (k === '#T') put(lines[i++] || '');
+    if (k === '#X') { words = []; plates = []; }          // the screen is made anew
+    else if (k === '#T') put(lines[i++] || '');
     else if (k === '#N') put(String(num()));
     else if (k === '#Z') { const v = num(), w = num(); put((v < 0 ? '-' : '') + String(Math.abs(v)).padStart(w, '0')); }
     else if (k === '#C') { pen.x = pen.x0 = num(); pen.y = num(); }
