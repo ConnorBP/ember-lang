@@ -518,7 +518,8 @@ async function main() {
   if (want('question')) await question();
   if (want('wrong')) await wrong();
   if (want('uses')) await uses();
-  if (want('random')) { await random(); if (want('controls')) { const e = await random(mutate('put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, fi_n);', 'put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, 0);'), true); control(/cold after the switch/.test(e), 'a save that forgets the fires (' + e + ')'); } }
+  if (want('random')) { await random(); if (want('controls')) { const e = await random(mutate('else if (v == B_FIRE) { let e: i64 = fi_add(', 'else if (v == 0 - 5) { let e: i64 = fi_add(', mutate('put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, fi_n);', 'put32(a, at + 1, 1 + fi_n * 2); put32(a, at + 2, 0);')), true);          // (the land alone would still know that it burns: both are taken away)
+     control(/cold after the switch/.test(e), 'a save that forgets the fires (' + e + ')'); } }
   if (want('answers')) { const rows = await answers(); if (!process.env.SLAG_ANSWER) { balance(rows); control(!balance(rows, Object.assign({}, MORE, { [K.LL_CINDER]: Object.assign({}, MORE[K.LL_CINDER], { slag: () => 0 }) }), true), 'a tower lit with slag that has its gift at once: that answer is always the best'); } }
   console.log('cairnlight_slag_test: ' + (fails ? 'FAIL (' + fails + ' of ' + checks + ')' : 'PASS ' + checks + ' checks') + ' in ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');
   process.exit(fails ? 1 : 0);
