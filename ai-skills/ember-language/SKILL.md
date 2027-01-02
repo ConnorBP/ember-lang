@@ -383,7 +383,7 @@ ember run <file.ember> [--fn NAME] [--dump] [--emit-em OUT.em] [--passes SPEC]
           [--strict-globals] [--debug] [--gc-env] [--ffi|--allow-io]
           [--module-path DIR] [--link-any-path] [--allow-unsigned-em]
           [--allow-raw-em|--deny-raw-em] [--tick [--tick-count N] [--tick-interval MS]]
-ember run --load-em <file.em> [--fn NAME]
+ember run --load-em <file.em> --allow-unsigned-em|--allow-raw-em [--fn NAME]
 ember emit-em <file.ember> <output.em>
 ember emit-wasm <file.ember> <output.wasm> [--profile script|audio]
           [--passes default|none|LIST] [--export NAME]... [--print-sites] [--print-imports]

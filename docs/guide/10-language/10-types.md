@@ -213,6 +213,10 @@ An index may call a function that changes the list: in `parts[spawn()]` the leng
 it pushed can be read at once. Two kinds of list are the exception, and there the length is still read first: a list inside a `*T` box,
 and a list inside an element of a growable list or a value of a map (the call could make that grow, and the element would move).
 
+An index inside such an element, `rooms[0].items[pick()]`, may call a function as well, as long as nothing that runs in it can make
+`rooms` itself longer, or take a key out of it if it is a map. Pushing to another list is fine. Otherwise the compiler refuses the
+line, because the write would go to the place where the element had been; compute the index first: `let i = pick(); rooms[0].items[i] = 5;`.
+
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.
 The frame bytes a `push`, a `for` walk or a map `put` needs are given back when that statement ends, so a function may hold hundreds of them.

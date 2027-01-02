@@ -38,6 +38,16 @@
 #include <unordered_map>
 #include <unordered_set>
 
+// Deliberate faults for the fuzzer's controls (tools/fuzz/jit_fuzz.py), compiled in only for jit_runner_mut (EMBER_JIT_MUTANTS):
+// 1 the left operand is read into the register the right one lives in, 2 a copied struct or array loses its last byte,
+// 3 a thrown payload enum loses its last eight bytes, 4 a frame does not tell the collector of its last pointer.
+#ifdef EMBER_JIT_MUTANTS
+namespace ember { int g_jit_mutant = 0; }
+#define JIT_MUT(n) (::ember::g_jit_mutant == (n))
+#else
+#define JIT_MUT(n) false
+#endif
+
 namespace ember {
 
 namespace {
@@ -658,6 +668,20 @@ struct EmitCtx {
             return scratch;
         }
         fail_unhomed("int", v);
+    }
+
+    // The register a scalar int VReg already lives in (its pool register, or the
+    // one its home slot is promoted to), or rax when reading it takes a load.
+    // Whoever writes an operand into a register of its own choice asks this
+    // about the operands that are still to be read.
+    Reg int_resident_reg(VReg v) const {
+        if (v == 0) return Reg::rax;
+        if (ra_in_reg(v)) return ra_reg(v);
+        auto it = vregs.find(v);
+        int32_t off = it != vregs.end() ? it->second.frame_off : 0;
+        if (is_emitter_slot(off)) return Reg::rax;
+        if (const int32_t ro = ra_frame_off(v); ro != 0) off = ro;
+        return off != 0 && ra_promoted_frame(off) ? ra_frame_reg(off) : Reg::rax;
     }
 
     // ─── normalize rax to a type's int width (mirrors CG::normalize_rax) ───
@@ -2042,6 +2066,7 @@ struct EmitCtx {
                 case ThinOp::CatchEntry:
                     write(in.meta.frame_off, 8, 0);
                     if (in.meta.field_off != 0) write(in.meta.field_off, 8, 0);
+                    if (in.meta.data_temp_off != 0) write(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES, 0);
                     break;
                 case ThinOp::StringDecrypt:
                     write(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off,
@@ -3320,6 +3345,7 @@ struct EmitCtx {
         if (gc_active() && thf.frame.gc_rec_off != 0 && !thf.frame.gc_ptr_frame_offs.empty()) {
             gc_map = std::make_shared<gc::GcFrameMap>();
             gc_map->offs = thf.frame.gc_ptr_frame_offs;
+            if (JIT_MUT(4) && !gc_map->offs.empty()) gc_map->offs.pop_back();
         } else if (gc_active() && thf.frame.gc_rec_off != 0) {
             // Reserve a map even when empty so the frame record's `map` field
             // is non-null (the collector iterates an empty map as no slots).
@@ -4160,7 +4186,7 @@ struct EmitCtx {
                     throw std::runtime_error("emit_x64: throw payload exceeds MAX_THROWN_PAYLOAD_BYTES");
                 mov_imm64(Reg::rax, in.meta.len);
                 e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
-                copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, in.meta.frame_off, in.meta.len);
+                copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, in.meta.frame_off, in.meta.len - (JIT_MUT(3) && in.meta.len > 8 ? 8 : 0));
             } else if (in.meta.frame_off != 0 && in.meta.len == 0) {
                 e.load_reg_mem(Reg::r8, Reg::rbp, in.meta.frame_off);
                 e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
@@ -4328,7 +4354,7 @@ struct EmitCtx {
             //   otherwise both sides are rbp-relative (copy_frame_frame /
             //   copy_frame_vptr). copy_bytes() touches only rax, so r10 (globals
             //   base) and r11 (vreg dest ptr) are safe as base registers here.
-            const int32_t len = in.meta.len;
+            const int32_t len = in.meta.len - (JIT_MUT(2) && in.meta.len > 8 ? 1 : 0);
             const bool dst_is_vreg  = (in.dst != 0);
             const bool global       = (in.meta.base_kind == AbsFixup::GlobalsBase);
             const bool src_is_global = global && (dst_is_vreg || in.src1 == 0);
@@ -4517,14 +4543,16 @@ struct EmitCtx {
             };
             if (in.src2 != 0) {
                 load_int_vreg(in.src2);
-                e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
                 if (has_range_ops) {
-                    e.cmp_reg_reg(Reg::rcx, Reg::r9);
+                    // r9 stays as it is: one of the three numbers the trap
+                    // reports may live there (this check is its last use).
+                    e.cmp_reg_reg(Reg::rcx, Reg::rax);
                     Label ok = e.alloc_label();
                     e.jcc(Cond::b, ok);
                     emit_range_trap();
                     e.bind(ok);
                 } else {
+                    e.mov_reg_reg(Reg::r9, Reg::rax);  // r9 = len
                     emit_bounds_check_reg(Reg::rcx, Reg::r9, !in.meta.range_check);
                 }
             } else {
@@ -4785,7 +4813,11 @@ struct EmitCtx {
             }
         } else {
             const bool is_shift = in.op == ThinOp::Shl || in.op == ThinOp::Shr;
-            Reg lhs = resolve_int_operand(in.src1, out_reg, /*allow_rax_fwd=*/out_reg == Reg::rax);
+            // The left side is read first. out_reg may be the register the right
+            // side lives in (`x = a + x` with x promoted): then the left side
+            // goes through rax, and out_reg is written only when both are read.
+            const Reg lhs_tmp = int_resident_reg(in.src2) == out_reg && !JIT_MUT(1) ? Reg::rax : out_reg;
+            Reg lhs = resolve_int_operand(in.src1, lhs_tmp, /*allow_rax_fwd=*/lhs_tmp == Reg::rax);
             Reg rhs = resolve_int_operand(in.src2, Reg::rcx, /*allow_rax_fwd=*/out_reg != Reg::rax && lhs != Reg::rax);
             if (is_shift) {
                 if (lhs == Reg::rcx) { e.mov_reg_reg(Reg::rax, lhs); lhs = Reg::rax; }
@@ -4794,7 +4826,7 @@ struct EmitCtx {
                 emit_shift_reg_cl(out_reg, in.op == ThinOp::Shl ? 4 : (is_unsigned ? 5 : 7));
             } else if (out_reg == rhs && out_reg != lhs) {
                 // Avoid clobbering rhs when moving lhs into out_reg.
-                e.mov_reg_reg(Reg::rax, lhs);
+                if (lhs != Reg::rax) e.mov_reg_reg(Reg::rax, lhs);
                 emit_alu_reg_reg(in.op, Reg::rax, rhs);
                 e.mov_reg_reg(out_reg, Reg::rax);
             } else {

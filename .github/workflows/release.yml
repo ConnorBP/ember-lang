@@ -66,7 +66,7 @@ jobs:
           expect 109 ./build_rel_linux_x64/ember_cli run hello.ember
           expect 177 ./build_rel_linux_x64/ember_cli run tests/lang/optimization_validation.ember --fn main
           expect 177 ./build_rel_linux_x64/ember_cli run tests/lang/optimization_validation.ember --fn main --passes constprop,forward,copyprop,instcombine,dce,licm,dse,simplifycfg,bounds-elim,sccp,unroll,spill_elim,peephole,lsr
-          expect 177 ./build_rel_linux_x64/ember_cli run --load-em "$RUNNER_TEMP/opt_x64.em" --fn main
+          expect 177 ./build_rel_linux_x64/ember_cli run --allow-unsigned-em --load-em "$RUNNER_TEMP/opt_x64.em" --fn main
           ctest --test-dir build_rel_linux_x64 -R '^vst3_' -LE soak --timeout 120 --output-on-failure
           bash console/linux/test_headless.sh build_rel_linux_x64/ember_pocket_native
           bash console/linux/test_market_live.sh build_rel_linux_x64/ember_pocket_native
@@ -84,43 +84,26 @@ jobs:
 
   build-linux-arm64-portmaster:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    container: debian:bookworm      # one mirror holds both architectures in the same versions; on the runner's own system SDL for ARM64 wanted to take 108 packages back to older ones
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install ARM64 cross-toolchain, arm64 SDL2, and QEMU
         run: |
-          sudo dpkg --add-architecture arm64
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo python3 - <<'PY'
-          from pathlib import Path
-          p = Path('/etc/apt/sources.list.d/ubuntu.sources')
-          blocks = p.read_text().strip().split('\n\n')
-          out = []
-          for b in blocks:
-              if 'Architectures:' not in b:
-                  b = b + '\nArchitectures: amd64'
-              out.append(b)
-          p.write_text('\n\n'.join(out) + '\n')
-          PY
-            CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-            sudo tee /etc/apt/sources.list.d/ubuntu-arm64.sources >/dev/null <<EOF
-          Types: deb
-          URIs: http://ports.ubuntu.com/ubuntu-ports
-          Suites: ${CODENAME} ${CODENAME}-updates ${CODENAME}-security
-          Components: main universe
-          Architectures: arm64
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          fi
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ zip unzip \
-            g++-aarch64-linux-gnu qemu-user libsdl2-dev:arm64
+          dpkg --add-architecture arm64
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ca-certificates curl git python3 file binutils \
+            cmake ninja-build make g++ zip unzip g++-aarch64-linux-gnu qemu-user libsdl2-dev:arm64
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Resolve version
         id: ver
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Cross-compile compilers & native handheld runtime (ARM64) + QEMU validation
+        env:
+          EMBER_QEMU_NO_GL: "1"      # the display is compared picture by picture on x64 in every ci run (linux-console)
         run: |
           bash console/linux/test_qemu_aarch64.sh --build-dir build_rel_arm64
           readelf -d build_rel_arm64/ember_pocket_native | grep -q "libSDL2"
@@ -147,7 +130,7 @@ jobs:
           expect 109 ./build_rel_arm64/ember_cli run hello.ember
           expect 177 ./build_rel_arm64/ember_cli run tests/lang/optimization_validation.ember --fn main
           expect 177 ./build_rel_arm64/ember_cli run tests/lang/optimization_validation.ember --fn main --passes constprop,forward,copyprop,instcombine,dce,licm,dse
-          expect 177 ./build_rel_arm64/ember_cli run --load-em "$RUNNER_TEMP/opt_arm64.em" --fn main
+          expect 177 ./build_rel_arm64/ember_cli run --allow-unsigned-em --load-em "$RUNNER_TEMP/opt_arm64.em" --fn main
           if readelf -n build_rel_arm64/ember_cli | grep -q 'BTI'; then
             # BTI-marked binary: only -cpu max enforces landing pads under qemu.
             QEMU_ARGS[1]=max; expect 109 ./build_rel_arm64/ember_cli run hello.ember
