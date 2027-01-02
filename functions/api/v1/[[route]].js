@@ -1948,7 +1948,12 @@ function agentIo(kv, env, request) {
     slugState: async (slug, userId) => {
       const catalog = await loadMergedCatalog(env, request.url, true, true);   // a game that waits for review or is hidden has its name too
       const hit = catalog.carts.find((c) => c.slug === slug);
-      if (!hit) return R.isKeptName(slug) || !isValidSlug(slug) || (await readTombstone(kv, slug)) ? 'others' : 'free';   // a name kept for the site, or taken off, is not free
+      if (!hit) {
+        if (R.isKeptName(slug) || !isValidSlug(slug)) return 'others';
+        const grave = await readTombstone(kv, slug);
+        // a game its owner took off may be published again by its owner (as by hand); for anybody else the name is taken
+        return grave ? (R.nameTaken(grave, { id: userId, admin: false }, {}) ? 'others' : 'free') : 'free';
+      }
       return !hit.official && hit.owner_id && hit.owner_id === userId ? 'yours' : 'others';
     },
   };

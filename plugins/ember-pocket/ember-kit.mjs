@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.5.2';
+export const KIT_VERSION = '1.5.3';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)
@@ -3507,6 +3507,10 @@ const PASS_FILE = 'agent-pass.json', PENDING_FILE = 'agent-login.json';
 function kitFile(env, name) {
   let real = env.root || process.cwd();
   try { real = fs.realpathSync(real); } catch { /* the name as it is */ }
+  // the private folder must lie outside the project (an agent started in the home folder, XDG_CACHE_HOME=. ...): a pass in a project could be read by it
+  let cacheReal = cacheRoot();
+  try { cacheReal = fs.realpathSync(cacheReal); } catch { /* not made yet: the name as it is */ }
+  if (isInside(real, cacheReal) || isInside(cacheReal, real)) throw new KitError('login needs the kit\'s cache folder (' + displayPath(cacheReal) + ') to lie outside this project and not around it. Set EMBER_KIT_CACHE to a folder of your own elsewhere, or start the agent in the project folder only. No pass was made or kept.');
   const dir = path.join(privateCache(), 'passes');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return path.join(dir, sha256(new URL(env.site.base).origin + '\0' + real).slice(0, 32) + '-' + name);
@@ -3555,6 +3559,7 @@ export async function cmdLogin(env, a) {
   const slug = String(a.slug || (project ? slugOfTitle(project.title) : ''));
   if (!slug) throw new KitError('login needs the name the game will have on the Market: login --slug lighthouse (lower case letters, digits, - and _)');
   if (!/^[a-z][a-z0-9_-]{0,31}$/.test(slug)) throw new KitError('The game name "' + tame(slug, 40) + '" is not allowed: lower case letters, digits, - and _, starting with a letter, at most 32.');
+  kitFile(env, PENDING_FILE);   // refuses (with one sentence) a cache folder that lies in the project, before anything is asked of the site
   const secret = crypto.randomBytes(32).toString('hex');
   const r = await marketCall(env, 'POST', '/agent/device', { slug, secret_hash: crypto.createHash('sha256').update(secret).digest('hex') });
   if (r.status !== 200 || !r.body.ok) return { ok: false, code: 1, text: 'login: the site said no (' + r.status + '): ' + tame(r.body.error || 'no reason given', 200), data: { ok: false } };

@@ -271,6 +271,35 @@ const codeOf = (i) => { const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = 
     check(got.join() === 'mosskeep=others,cairnlight=others,shipped_game=others,brandnew=free', 'names kept for the site and shipped games are not shown as free (' + got.join() + ')');
   }
 
+  console.log('-- third look: a switch for a bad day, and an owner who took their own game off');
+  {
+    const res = [];
+    for (const v of ['0', '', 'abc', '-3']) {
+      const s = await site({ EMBER_AGENT_CODES_PER_DAY: v });
+      M.morning();
+      const r = await s.start('fra', 'x', 'c'.repeat(64), '192.0.2.5');
+      res.push(v + '=' + r.status);
+      if (v === '0') check(r.status === 503 && /switched off/.test(r.json.error || '') && /publish by hand/.test(r.json.error || ''), 'EMBER_AGENT_CODES_PER_DAY=0 switches agent logins off with a friendly sentence (' + (r.json.error || '').slice(0, 70) + ')');
+    }
+    check(res.slice(1).join() === '=200,abc=200,-3=200', 'CONTROL: empty, text and negative keep the defaults (' + res.join(' ') + ')');
+  }
+  {
+    const s = await site();
+    const u = await s.login('fra', 'owner'), m = await s.login('fra', 'stranger');
+    const p = await s.call('fra', 'POST', '/api/v1/carts', { headers: u.headers, body: s.cart('gone', 1) });
+    const d = await s.call('fra', 'DELETE', '/api/v1/my-carts/gone', { headers: u.headers });
+    check(p.status < 300 && d.status === 200, 'the owner publishes a game and takes it off (' + p.status + ', ' + d.status + ')');
+    const a = await s.start('fra', 'gone', 'a'.repeat(64), '10.0.0.1');
+    const lo = await s.lookup('fra', u, a.json.user_code), ls = await s.lookup('fra', m, a.json.user_code);
+    check(lo.json.slug_state === 'free' && ls.json.slug_state === 'others', 'the name is free for the owner and taken for a stranger (' + lo.json.slug_state + ', ' + ls.json.slug_state + ')');
+    const g = await s.getPass('fra', u, 'gone', '10.0.0.2');
+    check(!g.err, 'the owner\'s yes makes a pass for the game they took off (' + (g.err ? g.err.status : 'pass made') + ')');
+    const q = g.err ? { status: 0 } : await s.pub('fra', g.bearer, s.cart('gone', 5));
+    check(q.status === 200 || q.status === 201, 'and it publishes through the agent (' + q.status + ')');
+    const gs = await s.getPass('fra', m, 'gone', '10.0.0.3');
+    check(!!gs.err && gs.err.status === 409, 'CONTROL: a stranger\'s yes for that name is refused (' + (gs.err ? gs.err.status : 'pass made') + ')');
+  }
+
   console.log(checks + ' checks' + (failures ? ', ' + failures + ' FAILED' : ''));
   console.log('agent_login_repairs_test: ' + (failures ? 'FAIL (' + failures + ')' : 'PASS'));
   process.exit(failures ? 1 : 0);

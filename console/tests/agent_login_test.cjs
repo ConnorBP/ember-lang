@@ -154,6 +154,13 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
     check(web.status === 403 && webPoll.status === 403, 'a code or a poll asked for by another web site (it has an Origin) is refused');
     const prog = await http('POST', '/api/v1/agent/device', { slug: 'progame', secret_hash: '2'.repeat(64) });
     check(prog.status === 200 && !!prog.json.user_code, 'CONTROL: the same start from a program (no Origin) gets a code');
+    {
+      const inside = fresh('cacheinside');
+      write(path.join(inside, 'game', 'main.ember'), LAMP);
+      const ci = await run(KIT, ['login', '--slug', 'lampgame'], { cwd: inside, cache: path.join(inside, 'mycache'), site: SITE });
+      const left = fs.existsSync(path.join(inside, 'mycache', 'passes')) ? fs.readdirSync(path.join(inside, 'mycache', 'passes')) : [];
+      check(ci.code !== 0 && /outside this project/.test(ci.out + ci.err) && left.length === 0, 'a cache folder inside the project: login refuses with one sentence and keeps nothing there (' + ci.code + ')');
+    }
     const evil = await kit(['login', '--slug', 'evil'], { site: 'https://evil.example' });
     const evilPub = await kit(['publish', 'game', '--title', 'X', '--summary', 'y'], { site: 'https://evil.example' });
     check(evil.code !== 0 && /not the public site/.test(evil.out + evil.err) && !/could not be reached/.test(evil.out + evil.err) && evilPub.code !== 0 && !/could not be reached/.test(evilPub.out + evilPub.err), 'login and publish refuse a site nobody agreed to, before any request goes out (as every other command does)');

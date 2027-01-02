@@ -420,6 +420,8 @@ function createMarketServer(opts) {
     return JSON.parse(buf.toString('utf8'));
   }
 
+  // a setting: a whole number from 0 up; empty, text and negative numbers keep the default
+  const agentSetting = (v, dflt) => { if (v === undefined || v === '') return dflt; const n = Number(v); return Number.isInteger(n) && n >= 0 ? n : dflt; };
   // ---- Agent passes (rules in agent_grants.cjs, shared with the Pages Functions); the store is this process's memory ----
   const agentStore = new Map();   // key -> { value, until }
   const agentRates = AG.makeLimiter();   // tables of their own: no other traffic can push an agent limit out
@@ -431,7 +433,7 @@ function createMarketServer(opts) {
     list: async (prefix) => { const out = []; for (const [k, e] of agentStore) if (k.startsWith(prefix) && e.until > Date.now()) out.push(JSON.parse(e.value)); return out; },
     limit: (key, max, windowMs) => agentRates(key, max, windowMs),
     mayWrite: async () => true,
-    config: { perDay: Number(envCfg.EMBER_AGENT_CODES_PER_DAY) || 0, perHome: Number(envCfg.EMBER_AGENT_CODES_PER_HOME) || 0 },
+    config: { perDay: agentSetting(envCfg.EMBER_AGENT_CODES_PER_DAY, 90), perHome: agentSetting(envCfg.EMBER_AGENT_CODES_PER_HOME, 12) },
     slugState: async (slug, userId) => {
       const x = loadCatalogAll().find((c) => c && c.entry && c.entry.slug === slug);
       const hit = x && x.entry;

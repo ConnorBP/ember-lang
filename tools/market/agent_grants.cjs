@@ -78,8 +78,9 @@ async function start(io, { slug, secretHash, sender, home }) {
   // one home a few a day, and all agents together a number of their own a day (not a share of what the site's scores write: a day on which players set bests
   // must not turn the logins off); the day's hard limit of writes of the whole site still stands in mayWrite
   const cfg = io.config || {};
+  if (cfg.perDay === 0) return { ok: false, status: 503, error: 'agent logins are switched off for now: the owner of this site did that on purpose. Try again another day, and publish by hand in the meantime.' };
   if (!io.limit('agentstarthome:' + String(home || sender || 'unknown'), cfg.perHome > 0 ? cfg.perHome : START_PER_HOME_DAY, DAY_MS)) return { ok: false, status: 429, error: 'too many codes from here today: try again tomorrow' };
-  if (!io.limit('agentstartday', cfg.perDay > 0 ? cfg.perDay : START_PER_DAY, DAY_MS)) return { ok: false, status: 503, error: 'agent logins are paused for today: try again tomorrow' };
+  if (!io.limit('agentstartday', Number.isInteger(cfg.perDay) && cfg.perDay > 0 ? cfg.perDay : START_PER_DAY, DAY_MS)) return { ok: false, status: 503, error: 'agent logins are paused for today: try again tomorrow' };
   // the count for everybody comes LAST: a home or a sender that is already over its own count must not use it up (one home could lock all others)
   if (!io.limit('agentstartall', 60, 10 * 60 * 1000)) return { ok: false, status: 429, error: 'too many requests: try again in a few minutes' };
   if (!(await io.mayWrite(1))) return { ok: false, status: 503, error: 'agent logins are paused for today: try again tomorrow' };
