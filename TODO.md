@@ -1831,7 +1831,7 @@ The owner's words: "Do that next [an endless world for Cairnlight], and look int
 - [x] `cairnlight_track_test` runs in the web gate; before, no gate ran it. The game's track files keep the limit of 600 lines.
 - [ ] No person has ridden it yet, and no person has listened to it: the feel of the pole, how loud the joints are.
 - [ ] The game starts 0.18 seconds later on the handheld (1.54 to 1.72 s): its text grew by an eighth, 130 functions. The next package of the Long Land has to win that back first.
-- [ ] The speed limit stays at 7 blocks a second until the horizon is made faster (`ll-fast`; one number, `CT_VMAX`).
+- [x] The speed limit stayed at 7 blocks a second until the horizon was made faster (`ll-fast`, 2027-01-01: 10 now; one number, `CT_VMAX`).
 - [ ] Wagons are drawn, they are no things: another cart runs through them and stops only at the cart in front.
 - [ ] A train cannot start up a hill, and one that stands in a flooded dip has to be uncoupled or the water let out.
 - [ ] A line laid straight through a ditch one block deep is a dam in it: a culvert, or a step up by itself.
@@ -2140,3 +2140,15 @@ What the player gets, how the goods are kept safe, costs and older programs: `do
 - [ ] The slats run on under goods that stand: a belt has no number for standing still.
 - [ ] `vox_draw` (no graphics chip) shows a sliding picture at rest, as it always did.
 - [ ] The old belt works (wave 6) are to be the place where one meets the first belt; until then it is the recipe and one line of help.
+
+## Cairnlight: fast land, carts at ten, a quick later start (2027-01-01, `feat/ll-fast`)
+How it works and the numbers: `docs/planning/plan_LONG_LAND.md`, 5.4b; the code: `console/core/console_vox_far.cpp`, the planner in `console/core/console_vox_gpu.cpp`, `console/core/cart_image.hpp`, `console/native/cart_store.hpp`.
+- [x] Rail carts go 10 blocks a second (`CT_VMAX`). Land and horizon stand ahead of them in every direction: `console/tests/vox_ride_test.cpp`, by units and without a clock.
+- [x] The far map makes the round that a view of 480 blocks can meet, not the square round it: 10.3 new cells a tick in every direction in place of 10.7 to 15.1. A far cell costs 2,811 units in place of 3,221, and the land is the same.
+- [x] The chip is sent the part of a piece that changed, and no piece that is still being made: a third to a quarter of the bytes while one rides.
+- [x] A later start of an unchanged cart takes its lowered program from an image beside the saved shader programs. No machine code is stored. Damaged, foreign and made-up files are not used (`console/tests/cart_image_test.cpp`).
+- [x] Sand that falls and sand that a belt takes no longer call each other in a circle: with that the game was not compiled for the browser.
+- [ ] On the handheld: a ride at 7 and at 10 blocks a second, straight and diagonal, and three starts, old and new. The bench is prepared, not run.
+- [ ] The sun map is the largest part of what is sent now: 32 KB a tick, also when one stands still, for the light moves a little in every tick. A sweep for every second of these steps would halve it; it changes how shade moves in every cart that uses it, so it is a decision of its own.
+- [ ] A first start (a new version, a changed cart) reads the whole text as before. Reading it on several threads would save about a quarter of a second of it on the handheld.
+- [ ] The web page has no images of carts: it starts on the interpreter and compiles beside the game.

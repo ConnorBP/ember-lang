@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// make_ll_tour_cart.cjs [--cart FILE] [--views FILE | --walk N] [--out FILE] [--time T] [--hold N] [--wait N]
+// make_ll_tour_cart.cjs [--cart FILE] [--views FILE | --walk N | --ride S [--way X,Z]] [--out FILE] [--time T] [--hold N] [--wait N]
 // Cairnlight's own text (the bundle console/carts/cairnlight.ember, or --cart) turned into a tour of the endless Long Land that draws only the world: no title, no creatures, no HUD.
 // The picture is made by gl_draw, the very program `land` and `sea`, over the land of long_land.ember, in an endless world (g_world 3: the view of 480 blocks).
 //   --walk N   a tour for the real program: after 300 ticks of loading the eye walks N / 256 blocks a tick in x and half of it in z, turning a little (the tours of plan_LONG_LAND 6.1)
+//   --ride S   the same at S blocks a second (the rail carts' top speed is 10) straight along --way X,Z (1,0 when it is not given; 1,1 the diagonal), the eye at a cart's height, looking ahead, a little to and fro
 //   --views F  views for a look-shot tool: one line each `name x z up yaw pitch time` (x, z in blocks from the world's origin, up in blocks over the ground, yaw in degrees,
 //              pitch in degrees up, time of day in ticks); the names go to OUT.names
 //   --game 1  the walk with what a real play adds (plan_LONG_LAND 6.6, measured first): 8 creatures round the eye, the HUD, 32 lamps and 24 shapes put down ahead of the eye
@@ -13,7 +14,7 @@ const fs = require('fs');
 const path = require('path');
 
 const args = process.argv.slice(2);
-const opt = { '--cart': path.join(__dirname, '..', 'console', 'carts', 'cairnlight.ember'), '--out': 'tour.ember', '--time': '9000', '--hold': '40', '--wait': '1100', '--walk': '', '--views': '', '--game': '0', '--x': '100005200', '--z': '-50002335' };
+const opt = { '--cart': path.join(__dirname, '..', 'console', 'carts', 'cairnlight.ember'), '--out': 'tour.ember', '--time': '9000', '--hold': '40', '--wait': '1100', '--walk': '', '--ride': '', '--way': '1,0', '--views': '', '--game': '0', '--x': '100005200', '--z': '-50002335' };
 for (let i = 0; i < args.length; i += 2) {
   if (!(args[i] in opt) || i + 1 >= args.length) { console.error('usage: make_ll_tour_cart.cjs [--cart FILE] [--views FILE | --walk N] [--out FILE] [--time T] [--hold N] [--wait N] [--x N --z N]'); process.exit(2); }
   opt[args[i]] = args[i + 1];
@@ -56,13 +57,17 @@ ${ifs}
   fs.writeFileSync(opt['--out'] + '.names', rows.map((v) => v[0]).join('\n') + '\n');
 } else {
   const walk = opt['--walk'] || '0';
+  const ride = Number(opt['--ride'] || 0), [wx, wz] = opt['--way'].split(',').map(Number), wl = Math.hypot(wx, wz) || 1;
+  const rv = [wx, wz].map((v) => Math.round((ride * 65536 * v) / wl / 60));          // 1/65,536 block a tick
+  const rideYaw = Math.round((Math.atan2(wx, wz) * 2048) / Math.PI) & 4095;
   src += `
 @on_tick
 fn tick() {
     gl_force = 1; if (bn_t == 0) { bn_begin(); bn_x = ${opt['--x']} * 256; bn_z = (${opt['--z']}) * 256; }
     bn_t += 1;
-    if (bn_t > 300) { bn_play += 1; bn_x += ${walk}; bn_z += ${walk} / 2; }
-    bn_draw(bn_x, bn_z, 0, 700 + isin(bn_play * 5) / 24, 0 - 60 + isin(bn_play * 9) / 200, ${opt['--time']});${opt['--game'] === '1' ? `
+${ride ? `    if (bn_t > 300) { bn_play += 1; bn_x = ${opt['--x']} * 256 + ((bn_play * ${rv[0]}) >> 8); bn_z = (${opt['--z']}) * 256 + ((bn_play * ${rv[1]}) >> 8); }
+    bn_draw(bn_x, bn_z, 0, ${rideYaw} + isin(bn_play * 5) / 60, 0 - 60 + isin(bn_play * 9) / 200, ${opt['--time']} + bn_play);` : `    if (bn_t > 300) { bn_play += 1; bn_x += ${walk}; bn_z += ${walk} / 2; }
+    bn_draw(bn_x, bn_z, 0, 700 + isin(bn_play * 5) / 24, 0 - 60 + isin(bn_play * 9) / 200, ${opt['--time']});`}${opt['--game'] === '1' ? `
     bn_game();` : ''}
 }
 `;

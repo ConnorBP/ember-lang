@@ -94,7 +94,7 @@ So the walk is not the dear part, and **the dearest thing about moving is sendin
 | **Only the player's changes on the card** | Land one looks at costs 0 bytes; stored whole, a walk of 2,000 blocks would be 0.4 to 0.9 MB [W] | 89 KB for 30 minutes of building [D] |
 | **A number of the land for every region** (wave 3, before the rule changes for the first time) | The changes are only true for the rule they were made against. A region built in under rule 1 keeps rule 1; one never built in takes the newest. **A file without a number means rule 1**, so wave 1 can ship without it, as long as nobody changes the rule | 2 bytes a region; where old and new meet there may be a cliff |
 | **Light only what a change touched** (trial commit `9f731e00`) | One removal and one spreading for all cells of a box or ball, instead of the whole window. It also repairs a fault: in an endless world drawn by a shader the near land vanished for good after a `vox_box` of more than 64 cells | radius 4: 0.24 ms, 0.93 with a lamp in it, before 59; sent 123 KB instead of 6,817 [H, PC] |
-| **Send what changed, not the piece** (the far map in wave 2, the rest in wave 4, before carts at 10 blocks a second) | One placed block sends 96 KB today: three copies of a piece. The far map goes up whole although 64 cells changed, and wave 2 doubles its bytes: so its part is built with that change, not after it | far map 88 KB a picture (176 with four bytes a cell) to about 2; a run 102 to about 55 KB [W] |
+| **Send what changed, not the piece** (the far map in wave 2, the rest in `ll-fast`, 2027-01-01: 5.4b) | One placed block sent 96 KB: three copies of a piece. The far map went up whole although 64 cells changed | far map 88 KB a picture to under 1; a ride at 10 blocks a second 58 to 18 KB a tick straight ahead, 101 to 26 on the diagonal [PC]. The sun map stays: 32 KB a tick, riding or standing |
 | **Things on the horizon and in villages by a rule of the place** | "Which march is this?" is a pure function, so nothing about villages is stored until somebody changes them | 0 bytes |
 
 ### 2.5 Chosen: light
@@ -421,7 +421,7 @@ As built (2026-12-28, `ll-track`; the first plan is below). Files: `long_track.e
 
 - **Price:** 16 pieces from 1 BRONZE and 2 BOARDS, not 8: ore for 8 would have been a week's digging for one march. CART 3 BRONZE and 4 BOARDS. A march takes 200 to 400 pieces and 2 to 5 minutes.
 - **Laying** shows nine pieces ahead and says why it stops. It steps one block in three, cuts up to three over the rail, fills one, goes in under a roof, under trees and through a tunnel. A gap gets a board under each piece and a trestle under every sixth. Over water that has run onto the ground the line goes up a step and lies dry. In a brook no board is laid: the water runs on under the rails. B gives everything back, still water too.
-- **The cart** is thing kind 11: a = the way along, exit, entry, and the bits ridden, strayed, held, backwards, stopped by water; b = speed; c = wagons (up to 3, drawn, no things of their own) and load. 7 blocks a second until `ll-fast` (`CT_VMAX`). Saved in section `TRAK`: ridden, the old line is built, the help lines already shown.
+- **The cart** is thing kind 11: a = the way along, exit, entry, and the bits ridden, strayed, held, backwards, stopped by water; b = speed; c = wagons (up to 3, drawn, no things of their own) and load. At most 10 blocks a second (`CT_VMAX`, 7 until `ll-fast`). Saved in section `TRAK`: ridden, the old line is built, the help lines already shown.
 - **Water** over its floor (three eighths) stops it softly; it goes on by itself when that is gone; the pole gives 1.6 blocks a second in it. **Slag** is a wall to it. A **keg** takes the track, never the cart: it goes to the nearest track within three blocks, or stands on the floor of the hole.
 - **Taking it along:** the button that digs, held on it for 0.4 s: the last wagon, the next, the cart.
 - **The old line** near home's fire is built once, when that fire burns, while the player is in the tower's stairwell or looks the other way: before the door first, behind the tower where that ground does not fit. In the first minute there is the pot, the stair and nothing else.
@@ -432,10 +432,38 @@ The first plan:
 
 - **A block with rails on its top**, laid *into* the ground: a cube, so it costs the picture nothing. It chooses its picture by its neighbours.
 - **Laying is a mode:** track in the hand, hold USE and walk; it is laid before you and digs or fills one block by itself. More than one block of height in three: `TOO STEEP: CUT, BANK OR BRIDGE`. So a line is a row of decisions: round the hill, over it, or through it with kegs. 8 pieces from 1 BRONZE and 2 BOARDS; a line across a march is 40 bronze, a third of that at the workshop of the Teeth.
-- **A cart is not a body on rails but a number:** which piece of track, and how far along it. It cannot leave them. Downhill it gains, uphill it loses, loads count, iron doubly; on the flat it rolls a hundred blocks. At most 10 blocks a second. 400 units a tick, 540 at most [PC].
+- **A cart is not a body on rails but a number:** which piece of track, and how far along it. It cannot leave them. Downhill it gains, uphill it loses, loads count, iron doubly; on the flat it rolls a hundred blocks (from 7 blocks a second; two hundred from 10). At most 10 blocks a second. 400 units a tick, 540 at most [PC].
 - **Points** are thrown by looking left or right as you come up; **the stop** holds a cart until you leave it. The cart stops at the edge of what is ready. One nobody sits in stops when its land sleeps.
 
 **Why 10 blocks a second is the limit for everything:** the horizon has to be made as fast as one rides. 10.7 far cells a tick are needed straight ahead and **15.1 on the diagonal**; 50,000 units pay for 11.9 at 4,190 units a cell, for 14.3 at 3,500. So the diagonal does not fit today's budget: 60,000 units give 17 cells only if a cell costs the 3,500 wanted from `ll-land`; at today's 4,190 they give 14.3, still too few. So `ll-fast` sets the budget while moving fast to what 16 cells cost by the rule's measured price (at most 70,000), and that step is not optional. The near land is made at about one piece in three ticks (64 blocks are ready after 190 to 245 ticks); 10 blocks a second need one in six straight and one in 4.2 on the diagonal: twice and 1.4 times what is needed, not more [W]. A dearer rule (rule 2, 480,000 units) must not add a tick to a piece.
+
+### 5.4b Fast land (as built, `ll-fast`, 2027-01-01)
+
+**What the player gets.** Rail carts go 10 blocks a second, and the land and the horizon stand ahead of them, on the diagonal too, in land 2 with its dear pieces. A later start of an unchanged game no longer reads, checks and lowers its text.
+
+**Why the diagonal was no question of money.** The paragraph above counts a square of far cells: 10.7 new ones a tick straight ahead, 15.1 on the diagonal. But a view of 480 blocks is round. What a ray can meet lies within 121.4 cells of the eye's cell, and a round of 123 sweeps **10.3 new cells a tick at 10 blocks a second in every direction** [PC]. The corners get their coarse cells as ever (the walk never meets a cell that is not there), and exact ones when the camera goes slower than 3 blocks a second.
+
+| [PC], 3,000 ticks at 10 blocks a second | before | now |
+|---|---|---|
+| a far cell, units, straight / diagonal | 3,221 / 3,322 | 2,811 / 2,864 |
+| far map, units a tick, straight / diagonal | 42,900 / 52,200 (all there was) | 31,300 / 37,400 |
+| exact cells round the eye, diagonal (120 are seen) | 113 and falling | 121 |
+| real blocks ready round the eye, straight / diagonal (96 are shown) | 105 / 106 | the same |
+| sent a tick without the sun map, straight / diagonal | 58 / 102 KB | 18.6 / 26.8 KB |
+| the far map's time a tick on the diagonal, of it the sweep of the sun's byte (a busy computer) | 0.096, 0.065 ms | 0.052, 0.028 ms |
+
+- **The price of a cell** fell by an eighth, nearly all of it in the rule: what is seldom (a tower, a village, water, the crowns beside a tree) lies in functions of its own, because a body is charged whole. A million cells of twenty seeds are the same as before. The order had to be watched: the rule finds out once what is near a piece, and the round filled by distance alone jumped from one flank to the other, 200 cells and another march away (3,580 units a cell on the diagonal). In shells of four cells, each along its arc, and a missing cell always with all of its 4 x 4, it is 3,210, and 2,860 with the new rule.
+- **Either would have done, both leave room.** With the cheaper rule alone the square just holds 10 blocks a second on the diagonal, with nothing left of the budget; the round holds it with a quarter of the budget free, for a dearer rule.
+- **The budget** stays at 50,000 units. Only where a rule is dear and the camera fast is it what the swept cells cost by the measured price and a quarter more, 70,000 at most (`kFarRideBudget`).
+- **Sending.** A piece that is still being made is not sent (it went up empty, then again in parts; no walk goes there before it is ready). Of a whole piece goes the rectangle of columns that changed; light that moved goes to the light's plane only, for the cells' plane is only asked which block a cell holds. The map of heights goes by sixteen columns, not by rows of 256. A host says that it can do this (`ec_vox_rects`); an older page with a newer module gets whole pieces as before.
+- **What limits the speed now:** the near land. At 14 blocks a second on the diagonal 96 blocks are still ready, at 16 only 86; the horizon holds at 16.
+- **Tests:** `vox_ride_test` rides 500 blocks in four directions over three seeds, by units, no clock: land and horizon ahead, the sun's byte against one worked out cell by cell, and three copies made from the planner's ops alone against the world. Controls: at 12 blocks a second the square does not hold the diagonal and the round does; a host that leaves out a column or a row is seen. A sweep of 100 rides over 25 seeds: never fewer than 101 blocks and 121 cells.
+
+**The start.** Most of a start was the front end: reading, checking and lowering 949 KB of text. None of it depends on anything but the text and the program. So the first start writes the lowered program with its tables as an **image** (`console/core/cart_image.cpp`, 2.4 MB for this game, beside the saved shader programs, written by a thread while the game already runs), and a later start reads it. Machine code is not in it: it is made at every start as ever.
+- **Cost:** on a computer from the text 235 ms, from the image 70, of which 53 are the machine code. The handheld's program under the emulator of its processor (its times are near the real ones): 1,915 and 550 ms. Writing the image takes 0.4 s there, on a thread that lets the game go first.
+- **The same program:** for all 29 games the cart from its image has the same messages, the same lowered program, the same machine code for both processors at two levels and the same run as the one from its text (`cart_image_test`).
+- **Nothing on a card is trusted.** A checksum would not do, for whoever can write the file can write its checksum, and the code runs without the checks of the front end. The file carries a keyed checksum. The key is made of 32 random bytes drawn on the device, of the device's own number, which does not lie on the games' card, and of the build of the program. A file that is damaged, made up, from another version or carried over from another device (its key file with it) does not fit, is removed, and the cart is compiled from its text. Where a device has no number there are no images. After a crash all of them are forgotten. `EMBER_CART_IMAGES=off` turns them off.
+- **Left out:** reading the text on several threads. It would save about 0.25 s of a *first* start only, and it lies in the language's parser, where every other host would carry it.
 
 ### 5.5 Belts, cords, lift, bells (wave 5)
 
@@ -511,7 +539,7 @@ As built (2026-12-28, `ll-glass`; the first plan was the trial's form f, commit 
 | Cairnlight today, without the view: middling / bad [PC] | 84,000 / 121,000 | 1.7 to 2.9 [D] |
 | the same with the view, 16 creatures at night [PC] | 249,000 / 357,000 | |
 | all new systems together, middling / bad [W] | + 40,000 / + 90,000 | + 0.2 / + 0.5 |
-| land and horizon at a walk (the console's own budget: 150,000 and 50,000) | not the game's | 0.4 to 0.5; one tick of 1.6 more where a piece is dear [W] |
+| land and horizon at a walk (the console's own budget: 150,000 and 50,000; used at 4.2 blocks a second 22,000 and 11,000, at 10 on the diagonal 80,000 and 37,000, 5.4b) | not the game's | 0.4 to 0.5; one tick of 1.6 more where a piece is dear [W] |
 | boats, carts in view [H] | | 0.3 to 0.8 |
 | light in the air, wave 5 [W] | | 0.25 |
 | sending at a walk [H] | | 1.1 |
@@ -554,6 +582,7 @@ No tick over 8 ms in a tour, none over 16.7 with a chain of twelve kegs.
 | the game's own block, slot 3 of the four of 128 KB (0 to 2 are the islands and the Builder) | 8 KB header, 32 KB fires (4,096), 8 KB for the systems' sections: 48 KB |
 | the cart's text (limit 1,048,576 bytes, comments included) | 405 KB today. The first two new files are 28 KB; 26 more of up to 600 lines follow: **+ 400 to 600 KB, about 800 to 1,000 KB at the end [W]**. An earlier "+ 150" had no ground. Every package gives the bundle's size before and after; a wave may add 120 KB; at 900 KB the main session decides before the next wave (the bundler leaves comments out, or the limit is raised: a change of the console and the Market). Reached by wave 4 and decided on 2027-01-01: the mark goes to 980,000 bytes; after the belts the bundler leaves the indentation out (about 65,000 bytes) and the editor indents again when it shows the files; the console's limit stays |
 | compiling the cart at its start | grows with the text, so about 2.5 times today's at the end [W]; not measured. Each wave measures title-to-picture on the handheld; the limit is 0.4 s over wave 0 for wave 1 and 1.5 s at the end |
+| a later start of an unchanged cart | from its image since `ll-fast` (5.4b): on a computer 70 ms in place of 235, under the emulator of the handheld's processor 550 in place of 1,915. The text still counts for the first start of each version |
 | a place in the header | `put32` holds a place in 1/256 block only to 8.4 million blocks. In version 4 every place of the Long Land is two words (the block and the part of it); tested at 100 million blocks |
 | regions: ordinary play / building without a pause | about 10 / 180 KB an hour [W / D] |
 | all region files together | 64 MiB for both copies: about 180 hours of building without a pause, thousands of ordinary play. When it is reached `vox_saved()` says so (16) and nothing stored is lost: the corner then reads `WORLD FILES FULL`, not a bare NOT SAVED |
@@ -667,7 +696,7 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 4 | `ll-track` | track, carts, points, stops, station | `long_track` | 8 |
 | 4 | `ll-places` | caves with signs, light doors, twelve small places (rule 2) | `long_land`, `long_caves` | 7 |
 | 4 | `ll-stores` (built 2027-01-01) | crates, lamps, crops, bundles as things; the satchel's numbers move; `vox_icon` by number; regions written only with the block | `long_stores`, `use`, `things`, `survive`, `year`, `save` | 7 |
-| 4 | `ll-fast` | send only what changed (the far map's part is in wave 2) | the planner and the hosts' upload | 6 |
+| 4 | `ll-fast` (built 2027-01-01) | the round horizon, parts of pieces sent, carts at 10 blocks a second, the image of a cart for its later starts (5.4b) | the planner, the hosts' upload, the loader | 6 |
 | 5 | `ll-belts` (built 2027-01-01) | belts, spouts, the speed of a sliding picture | `long_belts`, `long_stores` | 7 |
 | 5 | `ll-cords` | cords, plates, pulls, bells, lift, dusk eye | `long_cords` | 7 |
 | 5 | `ll-air` | mist, cloud shadows, light in the air | the picture | 8 |
