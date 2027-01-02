@@ -491,7 +491,9 @@ async function fullDraft(label, patch) {
 // 8. a game that is closed in its menu: the small cart with a menu (UP loads the save), which saves whatever it has in its hands when the console says it is leaving. The stored number
 // stays. Control: the same cart loads the save at its start and forgets it, so what it has in its hands goes over the number, and the same look sees it.
 async function inMenu(label, glance) {
-  const c = await start('', label), before = await number(c);
+  const c = await start('', label);
+  await c.ev('(function(){ EP.App.step(1,1); EP.App.step(0,1); })()');   // a hundred more, so that a game that begins at nothing is told from it
+  const before = await slot(c, 40);
   await sleep(1300);
   const text = SRC.replace('if (up == 0) {', (glance ? 'if (frame() == 1) { let g: u8[] = buf[..]; blob_load(g, 0); }\n    ' : '') + 'if (up == 0 && btnp(2)) {').replace('if (arm != 0 && leaving() != 0) { arm = 0; v += 999; put(); }', 'if (leaving() != 0) { put(); }');
   const typed = async (x) => { await x.c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()'); await x.c.send('Input.insertText', { text: x.text }); await wait(x.c, 'EP.App.editor().getValue() === ' + JSON.stringify(x.text), 10000); await x.c.ev("EP.App.compile('reset')"); await wait(x.c, 'EP.App.state.loaded && !EP.App.state.waitsForSaves'); };
@@ -509,9 +511,9 @@ async function inMenu(label, glance) {
 }
 {
   const m = await inMenu('closed in the menu', false);
-  check(m.before > 0 && m.after === m.before && m.up === 0, 'closed in its menu, a game leaves the save that it has not loaded as it was (' + m.before + ', then ' + m.after + ')');
+  check(m.before >= 100 && m.after === m.before && m.up === 0, 'closed in its menu, a game leaves the save that it has not loaded as it was (' + m.before + ', then ' + m.after + ')');
   const k = await inMenu('control: closed in the menu after a glance at the save', true);
-  control(k.before > 0 && k.after !== k.before && k.after <= 3, 'a game that has loaded the save and holds nothing of it saves that over it (' + k.before + ', then ' + k.after + ')');
+  control(k.before >= 100 && k.after < k.before - 50, 'a game that has loaded the save and holds nothing of it saves that over it (' + k.before + ', then ' + k.after + ')');
 }
 console.log(fails ? 'blobs_check: FAIL (' + fails + ')' : 'blobs_check: PASS');
 A.close();
