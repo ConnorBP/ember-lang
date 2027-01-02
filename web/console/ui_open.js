@@ -1,8 +1,9 @@
 /* EP.OpenUi: the panel behind the game's name: a new game, the visitor's own games, the games that come with the page, the examples, and what comes in from
  * outside (a file, a link, text). It owns no game: app.js hands in the lists and the actions. Every name goes in with textContent.
  *   create(env) -> { open, close }
- * env: { button, fileInput, maxBytes, games() -> [{ id, title, mine, now }], preview() -> title or '', examples() -> Promise<[{ id, title }]> or null, embed,
- *        act: { openGame(id), newGame(), example(id), importText(text, name), importRefused(why), paste(), rename(), remove() } } */
+ * env: { button, fileInput, maxBytes, games() -> [{ id, title, mine, now, at (the last change) }], preview() -> title or '', examples() -> Promise<[{ id, title }]> or null, embed,
+ *        faces() -> Promise<{ id: 576 digits }> (game_faces.js), face(id) -> the picture of an own game or null, startMenu() -> what opens the start menu, or null,
+ *        act: { openGame(id), newGame(), example(id), importText(text, name), importRefused(why), paste(), rename(id), copy(id), remove(id) } } */
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
@@ -18,13 +19,39 @@
       b.appendChild(U.icon(ico)); b.appendChild(h('span', '', label));
       return b;
     }
-    function row(title, attrs, fn, now) {
-      var b = U.btn(undefined, 'quiet', act(fn));
+    function row(title, attrs, fn, now, face, sub) {
+      var b = U.btn(undefined, 'quiet', act(fn)), t = h('span', 'og-t');
       b.classList.add('og-game');
       Object.keys(attrs).forEach(function (k) { b.dataset[k] = attrs[k]; });
-      b.appendChild(h('span', 'og-t', title));
+      if (face) b.appendChild(face);
+      t.appendChild(h('span', 'og-name', title));
+      if (sub) t.appendChild(h('span', 'og-sub', sub));
+      b.appendChild(t);
       if (now) { b.setAttribute('aria-current', 'true'); b.appendChild(h('span', 'og-now', 'open')); }
       return b;
+    }
+    // the picture of a game: a letter until its picture is in
+    function face(title) { var f = h('span', 'og-face', String(title).replace(/^The /, '').charAt(0).toUpperCase()); f.setAttribute('aria-hidden', 'true'); return f; }
+    var COLOURS = '0b0e14151b27212a3a323e534b5a7071819aa5b2c4dde5ee3e13168e1d19d4401cf47b1bffb53dffe38bfff8e74b9bc9';
+    function paint(f, digits) {
+      var c = h('canvas'), x = c.getContext('2d'), d = x.createImageData(24, 24);
+      c.width = c.height = 24;
+      for (var i = 0; i < 576; i++) {
+        var v = parseInt(digits.charAt(i), 16);
+        if (!(v >= 0)) continue;
+        for (var k = 0; k < 3; k++) d.data[i * 4 + k] = parseInt(COLOURS.substr(v * 6 + k * 2, 2), 16);
+        d.data[i * 4 + 3] = 255;
+      }
+      x.putImageData(d, 0, 0); f.textContent = ''; f.appendChild(c);
+    }
+    function when(at) {
+      if (!at) return '';
+      var s = (Date.now() - at) / 1000, n;
+      if (s < 90) return 'changed just now';
+      if (s < 5400) { n = Math.round(s / 60); return 'changed ' + n + ' minutes ago'; }
+      if (s < 86400) { n = Math.round(s / 3600); return 'changed ' + (n === 1 ? 'an hour' : n + ' hours') + ' ago'; }
+      if (s < 86400 * 14) { n = Math.round(s / 86400); return 'changed ' + (n === 1 ? 'yesterday' : n + ' days ago'); }
+      return 'changed on ' + new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
     }
     function section(body, title) {
       var s = h('section', 'og-sec'), list = h('div', 'og-list');
@@ -48,26 +75,31 @@
       body.appendChild(find);
       var none = h('p', 'dlg-note', 'No game of that name here. The Market may have it.'); none.hidden = true;
 
-      var all = env.games(), mine = all.filter(function (g) { return g.mine; }), theirs = all.filter(function (g) { return !g.mine; });
+      var all = env.games(), mine = all.filter(function (g) { return g.mine; }).sort(function (a, b) { return b.at - a.at; }), theirs = all.filter(function (g) { return !g.mine; });
       var shown = env.preview();
       if (shown) { var sh = section(body, 'From a link'); sh.list.appendChild(row(shown, { game: '' }, function () { /* it is open */ }, true)); }
       if (!env.embed) {
         var my = section(body, 'My games');
         if (!mine.length) my.el.appendChild(h('p', 'dlg-note', 'Nothing yet. New game makes the first one.'));
         mine.forEach(function (g) {
-          var r = h('div', 'og-row');
-          r.appendChild(row(g.title, { game: g.id }, function () { env.act.openGame(g.id); }, g.now));
-          if (g.now) {
-            var ren = U.btn('Rename', 'quiet', act(env.act.rename)), del = U.btn('Delete', 'quiet', act(env.act.remove));
-            ren.dataset.act = 'rename'; del.dataset.act = 'delete';
-            r.appendChild(ren); r.appendChild(del);
-          }
+          var r = h('div', 'og-row'), f = face(g.title), px = env.face(g.id);
+          if (px && EP.Publish) { var c = h('canvas'); EP.Publish.drawPicture(c, px); f.textContent = ''; f.appendChild(c); }
+          r.appendChild(row(g.title, { game: g.id }, function () { env.act.openGame(g.id); }, g.now, f, when(g.at)));
+          var box = h('span', 'og-more'), more = U.iconBtn('more', 'More for ' + g.title), pop = h('div', 'pop menu');
+          pop.hidden = true; pop.setAttribute('role', 'group'); pop.setAttribute('aria-label', g.title);
+          [['rename', 'Rename', env.act.rename], ['copy', 'Make a copy', env.act.copy], ['delete', 'Delete', env.act.remove]].forEach(function (m) {
+            var b = U.btn(m[1], '', act(function () { m[2](g.id); })); b.classList.add('menu-i'); b.dataset.act = m[0]; pop.appendChild(b);
+          });
+          box.appendChild(more); box.appendChild(pop); r.appendChild(box); U.menu(more, pop);
           my.list.appendChild(r);
         });
       }
-      var ready = section(body, 'Games that come with it');
+      var ready = section(body, 'Games that come with it'), faces = {};
       ready.list.classList.add('og-grid');
-      theirs.forEach(function (g) { ready.list.appendChild(row(g.title, { game: g.id }, function () { env.act.openGame(g.id); }, g.now)); });
+      theirs.forEach(function (g) { faces[g.id] = face(g.title); ready.list.appendChild(row(g.title, { game: g.id }, function () { env.act.openGame(g.id); }, g.now, faces[g.id])); });
+      env.faces().then(function (all) { Object.keys(faces).forEach(function (id) { if (all && all[id]) paint(faces[id], all[id]); }); }, function () { /* the letters stay */ });
+      var start = env.startMenu();
+      if (start) { var sm = U.btn('Go to the start menu of the handheld', 'quiet', act(start)); sm.classList.add('og-start'); sm.dataset.act = 'start'; ready.el.appendChild(sm); }
 
       var wait = env.embed ? null : env.examples();
       if (wait) {
@@ -104,9 +136,7 @@
       });
     }
     function open() {
-      dlg = U.open({ title: 'Open a game', cls: 'dlg-open-game', build: build, back: env.button, focus: '[aria-current=true]', onClose: function () { dlg = null; } });
-      var now = dlg.body.querySelector('[aria-current=true]');
-      if (now) now.scrollIntoView({ block: 'center' });
+      dlg = U.open({ title: 'Open a game', cls: 'dlg-open-game', build: build, back: env.button, focus: '.og-find', onClose: function () { dlg = null; } });
     }
     env.button.addEventListener('click', open);
 

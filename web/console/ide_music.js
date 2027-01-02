@@ -222,6 +222,18 @@
     for (i = 0; i < M.VARY_MODES.length; i++) varyModePairs.push([i, M.VARY_MODES[i]]);
 
     // === ZONE 1: TOP COMMAND & TRANSPORT BAR ===
+    // a game without a tune: what one is, and one button that opens the desk
+    var started = false, none = h('div', 'empty mk-empty');
+    none.appendChild(h('h3', '', 'No music yet'));
+    none.appendChild(h('p', '', 'A tune has chords, a melody, a bass and drums. You write it here and hear it at once; the game then plays it.'));
+    root.appendChild(none);
+    ctl.start = button(none, 'Write a tune', 'tb-btn tb-main');
+    on(ctl.start, 'click', function () { started = true; showNone(); });
+    function showNone() {
+      var empty = !started && blocks.length + elsewhere.length === 0;
+      none.hidden = !empty;
+      root.className = root.className.replace(/ ?mk-none/g, '') + (empty ? ' mk-none' : '');
+    }
     var topbar = h('div', 'mk-topbar');
     root.appendChild(topbar);
     var topRowA = h('div', 'mk-row mk-transport');
@@ -1373,6 +1385,7 @@
       clear(ctl.list);
       clear(ctl.tunesPick);
       var totalCount = blocks.length + elsewhere.length;
+      showNone();
       addOption(ctl.tunesPick, '', 'Tunes (' + totalCount + ')');
       clear(ctl.sbCueSel);
       var cueCount = 0;
@@ -1882,10 +1895,10 @@
       ctl.play.textContent = playing ? 'Stop' : 'Play';
       ctl.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
     }
-    var MUSIC_OFF_NOTE = 'Music is off in the toolbar; the audition still plays.';
+    var MUSIC_OFF_NOTE = 'Music is off; the tune still plays here.';
     function joinNotes(a, b) { return a ? a + (/\.$/.test(a) ? ' ' : '. ') + b : b; }
     function soundNote() {
-      var s = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : !host.audio.running() ? 'Tap to enable sound' : '';
+      var s = host.audio.muted() ? 'Sound is off. Press the speaker on the handheld to hear the tune.' : !host.audio.running() ? 'Tap to enable sound' : '';
       if (host.audio.musicOff && host.audio.musicOff()) s = joinNotes(s, MUSIC_OFF_NOTE);
       return s;
     }
@@ -1958,7 +1971,7 @@
       cartAtStart = host.cartId();
       playing = true;
       host.hold(true);
-      var note = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : '';
+      var note = host.audio.muted() ? 'Sound is off. Press the speaker on the handheld to hear the tune.' : '';
       if (host.audio.musicOff && host.audio.musicOff()) note = joinNotes(note, MUSIC_OFF_NOTE);
       ctl.sound.textContent = note;
       updatePlayButton();

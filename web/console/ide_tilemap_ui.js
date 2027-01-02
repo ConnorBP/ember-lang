@@ -216,6 +216,13 @@
       E.redoBtn = btn(top, 'tm-btn', 'Redo', 'Redo tilemap edit', function () { doUndoRedo(true); }, false);
       wrap.appendChild(top);
 
+      // a game without a map: what one is, and one button
+      E.empty = h('div', 'empty');
+      E.empty.appendChild(h('h3', '', 'No map yet'));
+      E.empty.appendChild(h('p', '', 'A map is a level laid out in tiles: floor, walls, doors. You paint it here, and the game draws it.'));
+      E.firstBtn = btn(E.empty, 'tb-btn tb-main', 'New map', 'Create a new tilemap', function () { toggleNewForm(true); }, true);
+      wrap.appendChild(E.empty);
+
       // Inline + New Map form
       var form = h('form', 'tm-new');
       form.setAttribute('novalidate', '');
@@ -232,11 +239,11 @@
       E.newName.type = 'text';
       E.newName.value = 'level1';
       E.newName.setAttribute('aria-label', 'New map name');
-      E.newW = addField(form, 'W', h('input', 'tm-in-num'));
+      E.newW = addField(form, 'Tiles across', h('input', 'tm-in-num'));
       E.newW.type = 'number'; E.newW.value = '20'; E.newW.setAttribute('aria-label', 'New map width');
-      E.newH = addField(form, 'H', h('input', 'tm-in-num'));
+      E.newH = addField(form, 'Tiles down', h('input', 'tm-in-num'));
       E.newH.type = 'number'; E.newH.value = '18'; E.newH.setAttribute('aria-label', 'New map height');
-      E.newTile = addField(form, 'Tile px', h('input', 'tm-in-num'));
+      E.newTile = addField(form, 'Pixels a tile', h('input', 'tm-in-num'));
       E.newTile.type = 'number'; E.newTile.value = '8'; E.newTile.setAttribute('aria-label', 'New map tile size');
       var fActions = h('div', 'tm-new-acts');
       E.createBtn = h('button', 'tm-btn tm-primary', 'Create');
@@ -439,7 +446,7 @@
       if (!grid) {
         ctx.fillStyle = '#9ba4b8';
         ctx.font = '12px monospace';
-        ctx.fillText('No tilemap selected. Click + New Map to create one.', 12, 24);
+        ctx.fillText('No map is chosen.', 12, 24);
         return;
       }
       var cp = cellPx(), w = grid.w, h = grid.h, x, y;
@@ -550,7 +557,14 @@
         refreshAll();
       }
     }
+    function showEmpty() {
+      var none = !cartScan.all.length;
+      E.wrap.className = 'tm-wrap' + (none ? ' tm-none' : '');
+      E.empty.hidden = !none || formOpen;
+      E.firstBtn.hidden = isReadOnly();
+    }
     function rebuildMapSelect() {
+      showEmpty();
       clear(E.mapSel);
       if (!cartScan.all.length) {
         var o0 = h('option', '', 'No maps in cart');
@@ -616,10 +630,6 @@
             return;
           }
         }
-      }
-      if (!cartScan.all.length && !isReadOnly()) {
-        toggleNewForm(true);
-        say('No maps in this cart yet. Create one below.');
       }
     }
 
@@ -942,6 +952,7 @@
     function toggleNewForm(on) {
       formOpen = !!on;
       E.newForm.hidden = !formOpen;
+      showEmpty();
       E.newErr.textContent = '';
       if (formOpen) {
         var base = 'level', n = 1;

@@ -110,7 +110,7 @@
 
       var mine = ++gen;
       makeLink(st, function (l) {
-        if (mine !== gen || !dlg) return;
+        if (mine !== gen) return;
         link = l;
         one.words.textContent = linkWords(l);
         copy.disabled = !l.url;

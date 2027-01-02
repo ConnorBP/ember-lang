@@ -157,7 +157,7 @@
     if (spec.node) { mark = document.createComment('dlg'); spec.node.parentNode.insertBefore(mark, spec.node); body.appendChild(spec.node); spec.node.hidden = false; }
     if (spec.build) spec.build(body, function (why) { d.close(why); }, d);
     if (EP.Ui.onDialogs) EP.Ui.onDialogs(stack.length);
-    var first = (spec.focus && card.querySelector(spec.focus)) || card.querySelector('.dlg-body [autofocus], .dlg-body .tb-main:not(:disabled), .dlg-body input:not([type=hidden]):not(:disabled), .dlg-body button:not(:disabled)') || x;
+    var first = (onPhone() && !spec.keys && x) || (spec.focus && card.querySelector(spec.focus)) || card.querySelector('.dlg-body [autofocus], .dlg-body .tb-main:not(:disabled), .dlg-body input:not([type=hidden]):not(:disabled), .dlg-body button:not(:disabled)') || x;
     try { first.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
     return d;
   }

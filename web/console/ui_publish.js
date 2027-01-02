@@ -9,7 +9,7 @@
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
   var API = EP.AuthPublishUi || (typeof require === 'function' ? require('./auth_publish_ui.js') : null);
 
-  var KINDS = [['GAME', 'Game'], ['ARCADE', 'Arcade'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['ACTION', 'Action'], ['DEMO', 'Demo'], ['TOOL', 'Tool'], ['MUSIC', 'Music']];
+  var KINDS = [['ARCADE', 'Arcade'], ['ACTION', 'Action'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['MUSIC', 'Music'], ['TOOL', 'Tool'], ['DEMO', 'Demo'], ['GAME', 'Something else']];
   var MAX_TITLE = 32, MAX_LINE = 140, MAX_AUTHOR = 20, MAX_BYTES = 1048576;
   function kindWord(tag) { var k = KINDS.filter(function (x) { return x[0] === tag; })[0]; return k ? k[1] : String(tag || ''); }
 
@@ -167,14 +167,14 @@
         line: draft.line !== undefined ? draft.line : plain(heads.summary || '').slice(0, MAX_LINE),
         kind: draft.kind || (KINDS.some(function (k) { return k[0] === String(heads.tag || '').toUpperCase(); }) ? heads.tag.toUpperCase() : 'GAME'),
         news: draft.news !== undefined ? draft.news : plain(heads.changelog || '').slice(0, MAX_LINE),
-        slug: draft.slug || (API.isValidSlug(heads.slug) ? heads.slug : ''), shell: draft.shell || '', live: draft.live || '', picture: null, own: draft.own || ''
+        slug: draft.slug || (API.isValidSlug(heads.slug) ? heads.slug : ''), shell: draft.shell || '', live: draft.live || '', picture: null
       };
       if (draft.picture) { try { v.picture = API.base64ToBytes(draft.picture); } catch (e) { v.picture = null; } }
-      if (!v.picture) v.picture = env.picture();
+      if (!v.picture) v.picture = env.bestPicture();
 
       function save() {
         clearTimeout(timer);
-        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, own: v.own, picture: v.own && v.picture ? API.bytesToBase64(v.picture) : undefined });
+        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, picture: v.picture && !v.letter ? API.bytesToBase64(v.picture) : undefined });
       }
       function saveSoon() { clearTimeout(timer); timer = setTimeout(save, 250); }
       function slug() { return v.live || v.slug || addressOf(v.title); }
@@ -209,12 +209,26 @@
         i.addEventListener('input', function () { on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
         return i;
       }
+      // a sentence: the field grows with it; the letters left are said when few are left
+      function lineIn(value, on) {
+        var i = h('textarea', 'dlg-input is-line'), left = h('span', 'pb-left');
+        i.rows = 1; i.maxLength = MAX_LINE; i.value = value; left.hidden = true;
+        function fit() {
+          i.style.height = 'auto'; i.style.height = i.scrollHeight + 2 + 'px';
+          var n = MAX_LINE - i.value.length; left.hidden = n > 30; left.textContent = n === 1 ? '1 letter left' : n + ' letters left';
+          if (!left.parentNode && i.parentNode) i.insertAdjacentElement('afterend', left);
+        }
+        i.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+        i.addEventListener('input', function () { if (/[\r\n]/.test(i.value)) i.value = i.value.replace(/\s*[\r\n]+\s*/g, ' '); fit(); on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
+        i.fit = fit;
+        return i;
+      }
       var inTitle = textIn('pb-title', MAX_TITLE, v.title, function (t) { v.title = t; });
       right.appendChild(field('title', 'Title', inTitle));
-      var inLine = textIn('', MAX_LINE, v.line, function (t) { v.line = t; });
+      var inLine = lineIn(v.line, function (t) { v.line = t; });
       inLine.placeholder = 'What do you do in it?';
       right.appendChild(field('line', 'One sentence about it', inLine));
-      var inNews = textIn('', MAX_LINE, v.news, function (t) { v.news = t; });
+      var inNews = lineIn(v.news, function (t) { v.news = t; });
       inNews.placeholder = 'New levels, a fixed jump...';
       var newsField = field('news', 'What is new?', inNews);
       right.appendChild(newsField);
@@ -223,27 +237,29 @@
       var again = U.btn('Take another', '', function () {
         var p = env.picture();
         if (!p) { mark('picture', 'The screen of the game is empty just now. Play a moment, then take it.'); return; }
-        v.picture = p; v.own = 'screen'; mark('picture', ''); draw(); save();
+        v.picture = p; v.letter = false; mark('picture', ''); draw(); save();
       });
       again.dataset.field = 'picture';
       var pick = U.btn('Choose a file', '', function () { file.value = ''; file.click(); });
       file.addEventListener('change', function () {
         if (!file.files || !file.files[0]) return;
-        fromFile(file.files[0]).then(function (p) { v.picture = p; v.own = 'file'; mark('picture', ''); draw(); save(); },
+        fromFile(file.files[0]).then(function (p) { v.picture = p; v.letter = false; mark('picture', ''); draw(); save(); },
           function () { mark('picture', 'This browser cannot read that file as a picture. A PNG, JPG or GIF works.'); });
       });
       pics.appendChild(again); pics.appendChild(pick); pics.appendChild(file);
       var picField = h('div', 'pb-field'), picErr = h('p', 'pb-err'); picErr.id = 'pb-picture-err'; picErr.hidden = true; picErr.setAttribute('role', 'alert');
       picField.appendChild(h('span', 'pb-label', 'Picture')); picField.appendChild(pics);
-      picField.appendChild(h('p', 'pb-hint', 'Taken from the game as it runs now.' + (env.playsBeside() ? ' Play on to the moment you like, then take another.' : '')));
+      picField.appendChild(h('p', 'pb-hint', env.playsBeside() ? 'From the game as it runs. Play on to a moment you like, then take another.' : 'From the game as it runs.'));
       picField.appendChild(picErr);
       right.appendChild(picField);
 
-      var inKind = h('select', 'dlg-input');
-      KINDS.forEach(function (k) { var o = h('option', '', k[1]); o.value = k[0]; inKind.appendChild(o); });
-      inKind.value = v.kind;
-      inKind.addEventListener('change', function () { v.kind = inKind.value; draw(); save(); });
-      right.appendChild(field('kind', 'Kind of game', inKind));
+      var kinds = h('fieldset', 'pb-field pb-kinds'), chips = h('div', 'chips'); kinds.appendChild(h('legend', 'pb-label', 'Kind of game'));
+      KINDS.forEach(function (k) {
+        var l = h('label', 'chip-pick'), r = h('input'); r.type = 'radio'; r.name = 'pb-kind'; r.value = k[0]; r.checked = k[0] === v.kind;
+        r.addEventListener('change', function () { v.kind = k[0]; draw(); save(); });
+        l.appendChild(r); l.appendChild(h('span', '', k[1])); chips.appendChild(l);
+      });
+      kinds.appendChild(chips); right.appendChild(kinds);
 
       // ---- details ----
       var det = h('details', 'pb-more'); det.appendChild(h('summary', '', 'Details'));
@@ -291,7 +307,7 @@
         var a = env.account(), o = owned(), title = plain(v.title).trim();
         var n = nextVersion(o ? o.version_code : 0);
         cardHost.textContent = '';
-        var pic = h('canvas', 'mk-pic'); if (!v.picture) v.picture = letterPicture(title || game.title); drawPicture(pic, v.picture);
+        var pic = h('canvas', 'gm-pic'); if (!v.picture || v.letter) { v.letter = true; v.picture = letterPicture(title || game.title); } drawPicture(pic, v.picture);
         cardHost.appendChild(API.card({ title: title || 'Your title', author: author() || 'your name', summary: plain(v.line).trim() || 'One sentence about it.', tag: v.kind, version: n.version, shell: shellNow() }, pic));
         small.textContent = '';
         var lc = h('canvas', 'pb-lc'), off = drawPicture(lc, v.picture, true);
@@ -300,6 +316,7 @@
         if (typed !== shown && typed.normalize('NFC') !== shown) say('The Market has plain letters only, so a few signs look different there: see the card.');
         d.title(o ? 'Update ' + o.title + ' (version ' + sayVersion(n.version) + ')' : 'Publish ' + (title || 'your game'));
         newsField.hidden = !o;
+        inLine.fit(); inNews.fit();
         if (document.activeElement !== inSlug) inSlug.value = slug();
         inSlug.readOnly = !!v.live || !!o;
         facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '');
@@ -328,7 +345,6 @@
         if (!a.user) { save(); env.signIn(); return; }
         var p = payload(), no = check(p, about());
         if (no) { tell(no); return; }
-        if (!v.own) v.own = 'screen';
         save(); busy = true; draw();
         say('Sending ' + p.title + '...');
         var resp = null, doc = null;
@@ -362,27 +378,28 @@
       body.classList.add('pb-done');
       var waits = cart.status === 'pending', held = cart.status === 'rejected' || cart.status === 'delisted';
       d.title(held ? 'Not in the Market' : waits ? 'Sent: it is being looked at' : update ? 'The update is out' : cart.title + ' is in the Market');
-      var pic = h('canvas', 'mk-pic'); drawPicture(pic, picture);
-      body.appendChild(API.card(cart, pic));
-      body.appendChild(h('p', 'dlg-text', held ? 'The people who run the Market keep this game back.' + (cart.review_note ? ' They wrote: "' + cart.review_note + '"' : ' Ask them why.') + ' Your new version is stored with them.'
+      var pic = h('canvas', 'gm-pic'), side = h('div'), acts = h('div', 'pb-acts');
+      drawPicture(pic, picture);
+      body.appendChild(API.card(cart, pic)); body.appendChild(side);
+      side.appendChild(h('p', 'dlg-text', held ? 'The people who run the Market keep this game back.' + (cart.review_note ? ' They wrote: "' + cart.review_note + '"' : ' Ask them why.') + ' Your new version is stored with them.'
         : waits ? 'Somebody looks at a game before everybody can see it. That takes a little while: My games tells you how far it is.' : 'Everybody can find it now. This is its link:'));
-      var foot = d.foot(); foot.textContent = '';
+      d.foot().remove();
       var link = env.cartLink(cart.slug), box = h('input', 'dlg-input pb-link'); box.type = 'text'; box.readOnly = true; box.value = link; box.setAttribute('aria-label', 'Link to the game');
       box.addEventListener('focus', function () { box.select(); });
+      if (!held) {
+        side.appendChild(box);
+        var copy = U.btn('Copy link', 'main', function () { env.copyOut(copy, 'Copy link', link); }); copy.dataset.act = 'copy';
+        acts.appendChild(copy);
+      }
       var see = U.btn(waits || held ? 'My games' : 'See it in the Market', '', function () { d.close('quiet'); if (waits || held) env.openMine(); else env.openMarket(cart.slug); });
       see.dataset.act = 'see';
-      foot.appendChild(see);
-      if (!held) {
-        body.appendChild(box);
-        var copy = U.btn('Copy link', 'main', function () { env.copyOut(copy, 'Copy link', link); }); copy.dataset.act = 'copy';
-        foot.appendChild(copy);
-      }
-      (foot.querySelector('.tb-main') || see).focus();
+      acts.appendChild(see); side.appendChild(acts);
+      (acts.querySelector('.tb-main') || see).focus();
     }
 
     return { open: open, isOpen: function () { return !!dlg; } };
   }
 
-  EP.Publish = { create: create, words: words, check: check, plain: plain, addressOf: addressOf, nextVersion: nextVersion, sayVersion: sayVersion, kindWord: kindWord, KINDS: KINDS, TROUBLE: TROUBLE };
+  EP.Publish = { create: create, words: words, check: check, plain: plain, addressOf: addressOf, nextVersion: nextVersion, sayVersion: sayVersion, kindWord: kindWord, KINDS: KINDS, TROUBLE: TROUBLE, drawPicture: drawPicture };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.Publish;
 })();

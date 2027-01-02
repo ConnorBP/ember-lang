@@ -176,7 +176,7 @@
       var row = info.bfOff + (info.topDown ? y : 23 - y) * info.rowBytes;
       for (var x = 0; x < 24; x++) {
         var at = info.bpp === 8 ? palOff + u8[row + x] * 4 : row + x * (info.bpp / 8), p = (y * 24 + x) * 4;
-        d[p] = u8[at + 2]; d[p + 1] = u8[at + 1]; d[p + 2] = u8[at]; d[p + 3] = 255;
+        d[p] = u8[at + 2]; d[p + 1] = u8[at + 1]; d[p + 2] = u8[at]; d[p + 3] = d[p] === 255 && d[p + 1] === 0 && d[p + 2] === 255 ? 0 : 255;   // (magenta is see-through)
       }
     }
     return d;
@@ -357,19 +357,19 @@
   // How a game looks in the Market: its picture, title, author, one sentence. Used for the list, for My games and for the preview while publishing.
   function card(c, picture, o) {
     o = o || {};
-    var P = EP.Publish, el = h('article', 'mk-card'), t = h('div', 'mk-t');
+    var P = EP.Publish, el = h('article', 'gm-card'), t = h('div', 'gm-t');
     if (picture) el.appendChild(picture);
-    t.appendChild(h('strong', 'mk-title', c.title || c.slug));
-    var by = h('p', 'mk-by');
+    t.appendChild(h('strong', 'gm-title', c.title || c.slug));
+    var by = h('p', 'gm-by');
     by.appendChild(document.createTextNode('by '));
     by.appendChild(o.author || h('span', '', c.author || 'somebody'));
     t.appendChild(by);
-    if (c.summary) t.appendChild(h('p', 'mk-sum', c.summary));
-    var tags = h('p', 'mk-tags');
-    if (c.official) tags.appendChild(h('span', 'mk-tag is-official', 'Ember Pocket team'));
-    if (c.tag) tags.appendChild(h('span', 'mk-tag', P.kindWord(c.tag)));
-    if (c.shell === 'plus') tags.appendChild(h('span', 'mk-tag', 'Two sticks'));
-    (o.facts || ['Version ' + P.sayVersion(c.version)]).forEach(function (f) { tags.appendChild(h('span', 'mk-fact', f)); });
+    if (c.summary) t.appendChild(h('p', 'gm-sum', c.summary));
+    var tags = h('p', 'gm-tags');
+    if (c.official) tags.appendChild(h('span', 'gm-tag is-official', 'Ember Pocket team'));
+    if (c.tag && c.tag !== 'GAME') tags.appendChild(h('span', 'gm-tag', P.kindWord(c.tag)));
+    if (c.shell === 'plus') tags.appendChild(h('span', 'gm-tag', 'Two sticks'));
+    (o.facts || ['Version ' + P.sayVersion(c.version)]).forEach(function (f) { tags.appendChild(h('span', 'gm-fact', f)); });
     t.appendChild(tags);
     el.appendChild(t);
     return el;
@@ -414,7 +414,7 @@
     var activeModal = null;
     function closeModal() { if (activeModal) activeModal.close('quiet'); }
     function openModal(title, buildBody, cls) {
-      closeModal();
+      EP.Ui.closeAll('quiet');
       activeModal = EP.Ui.open({ title: title, cls: 'dlg-market' + (cls ? ' ' + cls : ''), build: function (body, close) { buildBody(body, close); }, onClose: function () { activeModal = null; } });
     }
 
@@ -730,15 +730,14 @@
     function starWord(c) { var n = typeof c.star_count === 'number' ? c.star_count : 0; return (c.starred_by_me ? '\u2605 ' : '\u2606 ') + n; }
     // the picture of a game in the Market (24 x 24, shown large), or its first letter
     function pictureOf(c) {
-      if (c.icon_url || c.has_icon) {
-        var img = h('img', 'mk-pic'); img.alt = ''; img.loading = 'lazy'; img.width = 24; img.height = 24;
-        img.src = apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0);
-        img.addEventListener('error', function () { img.replaceWith(letter(c)); });
-        return img;
-      }
-      return letter(c);
+      if (!c.icon_url && !c.has_icon) return letter(c);
+      var pic = h('canvas', 'gm-pic');
+      pic.width = pic.height = 24;
+      fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
+        .then(function (b) { EP.Publish.drawPicture(pic, new Uint8Array(b)); }).catch(function () { pic.replaceWith(letter(c)); });
+      return pic;
     }
-    function letter(c) { var x = h('span', 'mk-pic mk-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }
+    function letter(c) { var x = h('span', 'gm-pic gm-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }
 
     function openMarketModal(openOpts) {
       var focusSlug = (openOpts && typeof openOpts.focus === 'string' && isValidSlug(openOpts.focus)) ? openOpts.focus : '';
@@ -757,7 +756,7 @@
         searchIn.setAttribute('aria-label', 'Find a game or an author');
         var filtSel = h('select', 'dlg-input ep-mkt-filter');
         filtSel.setAttribute('aria-label', 'Which games');
-        [['ALL', 'All games'], ['OFFICIAL', 'From the team'], ['COMMUNITY', 'From players'], ['STARRED', 'With my star']].concat(EP.Publish.KINDS).forEach(function (pair) {
+        [['ALL', 'All games'], ['OFFICIAL', 'From the team'], ['COMMUNITY', 'From players'], ['STARRED', 'With my star']].concat(EP.Publish.KINDS.map(function (k) { return k[0] === 'GAME' ? ['GAME', 'Other games'] : k; })).forEach(function (pair) {
           var o = h('option', '', pair[1]);
           o.value = pair[0];
           filtSel.appendChild(o);
@@ -850,7 +849,7 @@
             var facts = ['Version ' + EP.Publish.sayVersion(c.version)];
             if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
             var el = card(c, pictureOf(c), { author: authBtn, facts: facts });
-            if (isFocus) { el.classList.add('mk-focus'); el.setAttribute('data-focus', '1'); focusEl = el; }
+            if (isFocus) { el.classList.add('gm-focus'); el.setAttribute('data-focus', '1'); focusEl = el; }
             var acts = h('div', 'ep-pub-row-acts');
             if (onPlayMarketCart) {
               var playBtn = btn('Play', 'tb-main', async function () {
@@ -1005,10 +1004,10 @@
             if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
             var el = card(Object.assign({}, c, { official: false }), pictureOf(c), { facts: [STATE_WORDS[st] || st].concat(facts) });
             el.dataset.slug = c.slug; el.dataset.status = st;
-            if (c.review_note) el.querySelector('.mk-t').appendChild(h('p', 'dlg-note', 'They wrote: "' + c.review_note + '"'));
+            if (c.review_note) el.querySelector('.gm-t').appendChild(h('p', 'dlg-note', 'They wrote: "' + c.review_note + '"'));
             var acts = h('div', 'ep-pub-row-acts');
             if (asking === c.slug) {
-              el.querySelector('.mk-t').appendChild(h('p', 'dlg-note', 'Take ' + (c.title || c.slug) + ' off the Market? Your own copy stays with you.'));
+              el.querySelector('.gm-t').appendChild(h('p', 'dlg-note', 'Take ' + (c.title || c.slug) + ' off the Market? Your own copy stays with you.'));
               acts.appendChild(btn('Keep it', 'tb-quiet', function () { asking = ''; renderList(state.myCarts); }));
               acts.appendChild(btn('Take it off', 'tb-danger', function () { asking = ''; remove(c); }));
             } else {

@@ -201,8 +201,11 @@
   const origOf = function (c) { return c ? c.origFiles || c.orig : null; };   // what cartStore takes as a cart's original
   const origProject = function (c) { return c.origFiles ? { id: c.id, entry: EP.CartFiles.ENTRY, files: Object.assign({}, c.origFiles) } : EP.CartFiles.project(c.id, c.orig); };
   // a shipped cart is built from the text the module embeds: a bundle of several files comes apart into them, one file stays as it is
+  // how a game's name is written: from its file's name, where nothing better is known
+  const NAMES = { romis_castle: "Romi's Castle", launcher: 'Start menu' };
+  function nameOf(id) { return NAMES[id] || id.split('_').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' '); }
   function shippedCart(id, text) {
-    const full = EP.CartBundle.unslim(text), c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: full };
+    const full = EP.CartBundle.unslim(text), c = { id: id, title: nameOf(id), orig: full };
     if (full !== text) c.delivered = text;
     const sp = EP.CartBundle.split(full, EP.CartFiles.ENTRY);
     if (!sp.split) return c;
@@ -217,7 +220,7 @@
   // length and SHA-256, and a text is used only when both match). Such a cart is { lazy: true, orig: '' } until its text is in; nothing reads orig
   // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
   let cartFetch = null;
-  function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true, shipped: true }; }
+  function lazyCart(id) { return { id: id, title: nameOf(id), orig: '', lazy: true, shipped: true }; }
   function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
     if (!c.lazy) return;
     const f = shippedCart(c.id, text);
@@ -758,7 +761,7 @@
     idle = stat(4) === 2;
     if (r.rc === -2 && stat(12) !== 0) showTrap();
     powerCycle();
-    setStatus(['started again with your saves ' + MID + ' build #' + stat(10)]);
+    setStatus(['Started again with your saves.']);
     refreshChip();
   }
   function slotUnread(r) { return !r.asked || (r.failed && !r.best); }
@@ -1254,11 +1257,10 @@
     hideTrap();
     idle = stat(4) === 2;
     const id = stat(10);
-    setStatus([errCount > 0
-      ? errCount + (errCount === 1 ? ' error ' : ' errors ') + MID + ' restarted the last good build #' + id + ' with the new saves'
-      : 'restarted with new saves ' + MID + ' build #' + id]);
+    addLog('restarted with the new saves ' + MID + ' build #' + id, 'ok');
+    setStatus([errCount > 0 ? 'The last version without errors started again with the new saves.' : 'Started again with the new saves.']);
     if (rr === -2 && stat(12) !== 0) showTrap();
-    else if (rr === -2) { idle = true; setStatus(['@entry declined to start']); }
+    else if (rr === -2) { idle = true; setStatus(['The game did not want to start: its @entry function gave back something other than 1.']); }
     powerCycle();
     refreshChip();
     const said = typeof log === 'string' ? log.split('\n').filter(function (l) { return l; }).slice(0, 2)
@@ -2080,9 +2082,11 @@
     else if (paused) { label = 'PAUSED'; cls = 'chip-paused'; }
     else if (!loaded || idle) { label = 'IDLE'; cls = 'chip-idle'; }
     else { label = 'LIVE'; cls = 'chip-live'; }
-    el.chip.textContent = label;
+    const word = { STOPPED: 'The console stopped', TRAP: 'Stopped', ERRORS: errCount === 1 ? '1 error' : errCount + ' errors', PAUSED: 'Paused', IDLE: loaded ? 'Standing still' : 'Starting', LIVE: 'Running' }[label];
+    el.chip.dataset.state = label;
+    el.chip.textContent = word;
     el.chip.className = 'chip ' + cls;
-    if (phone) phone.status(errCount, label);
+    if (phone) phone.status(errCount, word);
     let ls = crashed ? 'off' : trapped ? 'trap' : (!loaded || idle) ? 'off' : paused ? 'pause' : 'running';
     if (trapped && !loaded && !crashed) ls = 'trap';
     el.led.className = 'led st-' + ls + (errCount > 0 && !trapped && !paused && !crashed && loaded ? ' has-errors' : '');
@@ -2095,16 +2099,18 @@
     markLog();
   }
   let insertNote = null;                   // { text, value }: what an Insert says about its check, kept in the status line until the text is edited
+  // the game runs and there is nothing to say: the line says only what the chip says (the numbers are in the Log)
+  function setQuiet() { setStatus([]); }
   // parts: array of strings or { link, line, col }
   function setStatus(parts) {
     const s = el.status;
     s.textContent = '';
     if (insertNote && editor.textarea.value !== insertNote.value) insertNote = null;
-    const noted = !!insertNote && parts.length > 0;
+    const noted = !!insertNote;
     s.classList.toggle('with-note', noted);
     if (noted) { parts = parts.slice(); parts.push(insertNote.text); }
     if (usingJS && M && parts.length && !parts.some(function (q) { return typeof q === 'string' && q.indexOf('pure-JS') >= 0; })) {
-      parts = parts.slice(); parts.push(' ' + MID + ' pure-JS console (slower)');
+      parts = parts.slice(); parts.push(' (the slow console of this browser)');
     }
     parts.forEach(function (p) {
       if (typeof p === 'string') { s.appendChild(document.createTextNode(p)); return; }
@@ -2172,7 +2178,8 @@
   function refreshFiles() {
     if (!fileUi) return;
     fileHost.hidden = false;
-    fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
+    fileHost.classList.toggle('ft-single', session.tabs.length < 2);     // the phone editor sheet spends no row on one file: its name stands in the head
+    if (phone) phone.headTitle(session.tabs.length < 2 ? session.active : el.gameTitle.textContent);
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = hasOriginal(cartById(cartId)) ? origFilesNow() : null;
     fileUi.render({
@@ -2196,6 +2203,13 @@
   }
   function setDiag(rows) { lastDiag = rows; applyMarks(); refreshFiles(); }
   function errorRows(rows) { return rows.filter(function (d) { return ERROR_KINDS.has(d.kind); }); }
+  // the first error in words, its place as a link
+  function firstError(rows) {
+    const errs = errorRows(rows), d = errs.filter(function (x) { return x.line > 0; })[0] || errs[0];
+    if (!d) return [errorsText(rows) + '.'];
+    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, msg = d.msg.length > 110 ? d.msg.slice(0, 107) + '...' : d.msg;
+    return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.'] : [msg + '.'];
+  }
   function errorsText(rows) {
     const errs = errorRows(rows), where = {};
     errs.forEach(function (d) { where[d.path || session.entry] = true; });
@@ -2244,7 +2258,6 @@
   function cartFnNames() { return EP.Sym.namesOf(EP.Sym.indexFor(editor.getValue()).all, 'fn'); }
   function showFile(path) {
     session.active = path;
-    if (phone) phone.fileName(path);
     editor.setBuffer(bufKey(path), session.texts[path], viewOf(path));
     lastCompiledSrc = null;
     applyMarks();
@@ -2384,7 +2397,7 @@
     session.texts[to] = text; delete session.texts[from];
     if (session.view[from]) { session.view[to] = session.view[from]; delete session.view[from]; }
     if (session.recovered.delete(from)) session.recovered.add(to);
-    if (session.active === from) { session.active = to; if (phone) phone.fileName(to); }
+    if (session.active === from) { session.active = to; }
     editor.renameBuffer(bufKey(from), bufKey(to));
     cartStore.renameFile(cartId, from, to, manifestNow(), cartOrig());
     refreshFiles();
@@ -2534,7 +2547,7 @@
     el.trap.hidden = false;
     if (LIVE) LIVE.trap();
     addLog('TRAP: ' + msg, 'err', line, 0, at.path);
-    setStatus(['trapped ' + MID + ' ' + msg]);
+    setStatus([msg]);
     refreshChip();
   }
   function hideTrap() {
@@ -2607,8 +2620,7 @@
     if (r.rc === -1) {
       errCount = errs.length;
       setDiag(diag);
-      setStatus([errorsText(diag) + ' ' + MID + ' ' +
-        (loaded ? 'still running build #' + id : 'nothing running yet')]);
+      setStatus(firstError(diag).concat([loaded ? ' The version before it runs on.' : '']));
       refreshChip();
       if (mode === 'boot') newerBuildCheck();
       return;
@@ -2623,33 +2635,25 @@
     if (r.rc === -2) {
       if (stat(12) !== 0) { if (mode === 'boot') newerBuildCheck(); showTrap(); return; }
       idle = true;
-      setStatus(['@entry declined to start']);
+      setStatus(['The game did not want to start: its @entry function gave back something other than 1.']);
       refreshChip();
       return;
     }
     if (r.rc === 0) {
-      setStatus(['restarted ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix()]);
+      setQuiet();
       addLog('compiled ' + MID + ' build #' + id + ' ' + MID + ' ' + (mode === 'boot' ? 'loaded' : 'restarted') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
     } else {
       const k = stat(7), a = stat(8), rs = stat(9);
       addLog('hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' kept ' + k + (a > 0 ? ', new ' + a : '') + (rs > 0 ? ', reset ' + rs : '') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
-      const parts = ['hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix() + ' ' + MID + ' kept\u00a0' + k];
-      if (a > 0) parts.push(' ' + MID + ' new ' + a);
       if (rs > 0) {
-        parts.push(' ' + MID + ' reset ' + rs + ': ');
         const recs = diag.filter(function (d) { return d.kind === 'reset'; });
-        recs.forEach(function (d, i) {
-          if (i) parts.push(', ');
-          parts.push({ link: d.msg, line: d.line, col: d.col, path: d.path });
-          addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col, d.path);
-        });
+        recs.forEach(function (d) { addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col, d.path); });
         const more = resetMoreText(rs, recs.length);
-        if (more) { parts.push(more); addLog('reset by the hot swap: ' + (rs - recs.length) + ' more (not listed)', 'warn'); }
-        if (rs > (k + rs) / 2) parts.push(' ' + MID + ' most state was reset: press Reset for a clean start');
+        if (more) addLog('reset by the hot swap: ' + (rs - recs.length) + ' more (not listed)', 'warn');
       }
-      setStatus(parts);
+      if (rs > (k + rs) / 2) setStatus(['Most of the game began anew with this change. Restart gives it a clean start.']); else setQuiet();
     }
-    if (idle) setStatus(['idle ' + MID + ' add an @on_tick function to run every frame']);
+    if (idle) setStatus(['Nothing moves yet: a game needs an @on_tick function, which runs 60 times a second.']);
     refreshChip();
   }
 
@@ -2730,7 +2734,7 @@
       hideTrap();
       idle = stat(4) === 2;
       if (rr === -2 && stat(12) !== 0) showTrap();
-      setStatus([errorsText(r.diag) + ' ' + MID + ' restarted the last good build #' + stat(10)]);
+      setStatus(firstError(r.diag).concat([' The last version without errors started again.']));
       refreshChip();
       return;
     }
@@ -2834,7 +2838,7 @@
       handleLoad(r, 'boot');
       errCount = bad.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length;
       setDiag(bad.diag);
-      setStatus([errorsText(bad.diag) + ' ' + MID + ' your saved draft did not compile; running the original, build #' + stat(10)]);
+      setStatus(firstError(bad.diag).concat([' The original runs until that is put right.']));
       refreshChip();
       return;
     }
@@ -3065,13 +3069,13 @@
     refreshChip();                                   // not loaded: chip STOPPED, LED off (4.B.4)
     if (now - lastRebootAt < 2000) {
       showCrash('it crashed again right after a reboot: ' + why, true);
-      setStatus(['console stopped ' + MID + ' your code is untouched']);
+      setStatus(['Your code is untouched. Reload the page to go on.']);
       refreshChip();
       newerBuildCheck();
       return;
     }
     showCrash('console crashed, rebooting', false);
-    setStatus(['console crashed ' + MID + ' rebooting']);
+    setStatus(['The console fell over and starts again. Your code is untouched.']);
     lastRebootAt = now;
     setTimeout(function () { reboot(false); }, 30);
   }
@@ -3125,7 +3129,7 @@
         if (badDiag) {
           logDiagnostics(badDiag);
           setDiag(badDiag);
-          setStatus([errorsText(badDiag) + ' ' + MID + ' rebooted after a crash, restarted the last good build #' + M._ec_stat(10)]);
+          setStatus(firstError(badDiag).concat([' The console started anew with the last version without errors.']));
         } else setDiag([]);
       }
       refreshChip();
@@ -3640,6 +3644,7 @@
   }
   function updatePerf(now) {
     perfAt = now;
+    keepPicture(now);
     if (!loaded || idle) { el.perf.textContent = ''; return; }
     const u = stat(1);
     const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
@@ -3865,15 +3870,19 @@
     return { ui: function () { return ui; }, onCartSwitch: function () { if (ui) ui.render(); } };
   }
   // ---- Palette panel hook: end ----
-  // the pixel editor lies over the code: its tab says so, however it was opened (the tab, the chip in the code, Alt+P) and closed
-  function followSprites() {
-    let was = false;
-    new MutationObserver(function () {
-      const on = !!el.editorWrap.querySelector('.ide-spr:not([hidden])');
-      if (on === was) return;
-      was = on;
-      if (on) workspace.follow('sprites'); else if (workspace.active() === 'sprites') workspace.follow('code');
-    }).observe(el.editorWrap, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  // the wall of sprites (ui_sprites.js), and the pixel editor over it. Opened from the code (the chip, Alt+P) the editor goes back to the code when it closes.
+  let spriteWall = null;
+  function installSprites() {
+    spriteWall = EP.SpriteWall.create({ body: $('spritesBody'), ext: editor.ext, readOnly: function () { return editor.ext.ta.readOnly; }, colours: function () { return palette().rgba; },
+      visible: function () { return !!$('spritesPanel').open; }, openFile: switchTo, edit: function (off) { EP.Sprite.openAt(off); },
+      files: function () { return { texts: currentProject().files, entry: session.entry, active: session.active }; } });
+    $('spritesPanel').addEventListener('toggle', function () { if ($('spritesPanel').open) spriteWall.show(); });
+  }
+  function onSprites(on, how, reason) {
+    if (on) { if (!$('spritesPanel').open) workspace.show('sprites'); return; }
+    if (reason === 'tab') { if ($('spritesPanel').open) spriteWall.show(); return; }
+    if (how === 'button') spriteWall.show();
+    else if (inApp()) phone.showCode(); else workspace.show('code');
   }
   function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
   function compileNow() { compile('edit'); }
@@ -3956,6 +3965,7 @@
       plusShell.setShell(activeShell, true);
     }
     syncShellRadios();
+    if (prev !== activeShell && phone) phone.resize();
     if (prev !== activeShell && renderer) relayout();
     return activeShell;
   }
@@ -3971,7 +3981,7 @@
     const may = twins.settle();
     const typed = draftDirty;
     draftDirty = false;
-    if (typed) session.texts[session.active] = editor.getValue();
+    if (typed) { session.texts[session.active] = editor.getValue(); if (cartId.indexOf('my_') === 0) store.set(keyChanged(cartId), String(Date.now())); }
     if (twins.gone()) return !typed || storeAgain();
     session.order.forEach(function (p) {
       if (!(typed && p === session.active) && !store.held(keyOfFile(p))) return;
@@ -4001,7 +4011,7 @@
       session.tabs = session.tabs.map(function (p) { return p === was && to ? to : p; });
       delete session.texts[was]; delete session.view[was]; session.recovered.delete(was);
       EP.Ui.closeAsk();
-      if (to) { editor.renameBuffer(bufKey(was), bufKey(to)); session.active = to; if (phone) phone.fileName(to); } else showFile(session.entry);
+      if (to) { editor.renameBuffer(bufKey(was), bufKey(to)); session.active = to; } else showFile(session.entry);
     } else if (Object.prototype.hasOwnProperty.call(plan.texts, was)) {
       session.texts[was] = plan.texts[was];
       editor.replaceAll(plan.texts[was], { notify: false, kind: 'other', follow: true });   // one undo step, the caret stays at its words
@@ -4252,7 +4262,7 @@
     if (rc === ABORT) return;
     hideTrap();
     idle = stat(4) === 2;
-    setStatus(['resumed ' + MID + ' build #' + stat(10)]);
+    setQuiet();
     refreshChip();
     try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
   });
@@ -4598,7 +4608,7 @@
   function logBadCarts(found) { if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn'); }
   function loadMyCarts() {
     const found = myCarts.list();
-    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, listed: !m.recovered }); });
+    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, at: m.at, listed: !m.recovered }); });
     logBadCarts(found);
     found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
   }
@@ -4768,7 +4778,7 @@
       say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
       return null;
     }
-    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true, from: spec.from, listed: true });
+    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true, from: spec.from, at: Date.now(), listed: true });
     rebuildPicker();
     return id;
   }
@@ -4910,6 +4920,34 @@
       return EP.HandheldExport.bmpFromIndexed(framebuffer(), 160, 144, shownRgb() || CONSOLE_RGB);
     } catch (e) { return null; }
   }
+  // One screen a second of the last dozen is kept, so that the publish page can propose the brightest and most colourful one (a title that fades in, a dark room).
+  const kept = [];
+  let keptAt = 0;
+  function keepPicture(now) {
+    if (now - keptAt < 1000 || crashed || cartId === 'launcher') return;
+    keptAt = now;
+    const rgb = shownRgb() || CONSOLE_RGB;
+    kept.push({ cart: cartId, fb: framebuffer().slice(), rgb: rgb.slice() });
+    if (kept.length > 12) kept.shift();
+  }
+  function bestPicture() {
+    let best = null, top = -1;
+    try {
+      kept.filter(function (k) { return k.cart === cartId; }).forEach(function (k) {
+        const n = new Uint32Array(16);
+        for (let i = 0; i < k.fb.length; i++) n[k.fb[i] & 15]++;
+        let light = 0, colour = 0, used = 0;
+        for (let c = 0; c < 16; c++) {
+          const v = k.rgb[c], r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255, share = n[c] / k.fb.length;
+          light += share * (0.3 * r + 0.59 * g + 0.11 * b); colour += share * (Math.max(r, g, b) - Math.min(r, g, b)); if (share > 0.01) used++;
+        }
+        const score = light + colour + 6 * used;       // (a screen of one bright colour says less than one with many)
+        if (score > top) { top = score; best = k; }
+      });
+      if (best) return EP.HandheldExport.bmpFromIndexed(best.fb, 160, 144, best.rgb) || handheldPicture();
+    } catch (e) { /* the screen as it is */ }
+    return handheldPicture();
+  }
   function exportForHandheld() {
     const H = EP.HandheldExport;
     if (!H) { refuse('Export for handheld', 'The export is not loaded in this page. Reload it and try again.'); return; }
@@ -5006,8 +5044,16 @@
     },
     importText: importText,
     importRefused: function (m) { refuse('Cannot import this', m); },
-    renameCart: function () {
-      const c = cartById(cartId);
+    // a copy of one of the visitor's games, next to it; its saves stay with the first
+    copyGame: function (id) {
+      const c = cartById(id);
+      if (!c || !c.user) return;
+      const here = id === cartId, held = here ? null : cartStore.read(id, origOf(c)), p = here ? currentProject() : cartStore.projectOf(id, held), title = freeTitle(c.title);
+      const made = createUserCart({ title: title, files: p.files, tabs: here ? session.tabs.slice() : held.tabs || [], active: here ? session.active : held.active || '', from: c.from || 'new' });
+      if (made) { openCart(made); say2('Made ' + title + ', a copy of ' + c.title + '.'); }
+    },
+    renameCart: function (id) {
+      const c = cartById(id || cartId);
       if (!c || !c.user) return;
       EP.Ui.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'rename') return;
@@ -5017,17 +5063,16 @@
         say2(t === asked ? 'Renamed to ' + t + '.' : 'Renamed to ' + t + ' (' + asked + ' was taken).');
       });
     },
-    deleteCart: function () {
-      const c = cartById(cartId);
+    deleteCart: function (id) {
+      const c = cartById(id || cartId);
       if (!c || !c.user) return;
-      const nameProblem = Share.nameProblem(screenProject());
-      const keepCopy = nameProblem ? nameProblem + ': rename it to download the project first.' : 'Download the project first to keep a copy.';
-      EP.Ui.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? ' + keepCopy + ' Only the last cart you delete can be put back.',
-        buttons: (nameProblem ? [] : [{ label: 'Download project', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
-        if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
+      const here = c.id === cartId, nameProblem = here ? Share.nameProblem(screenProject()) : 'x';
+      const keepCopy = here && !nameProblem ? ' Download it first if you want a copy.' : '';
+      EP.Ui.ask({ title: 'Delete ' + c.title + '?', text: 'The game and its saves go from this browser.' + keepCopy + ' You can put it back until you delete another one.',
+        buttons: (nameProblem ? [] : [{ label: 'Download it', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
+        if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(c.id); return; }
         if (res.value !== 'delete') return;
-        const back = carts.filter(function (x) { return !x.user; })[0].id;
-        pickCart(back);
+        if (here) pickCart(carts.filter(function (x) { return !x.user; })[0].id);
         if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
         carts = carts.filter(function (x) { return x.id !== c.id; });
         rebuildPicker(); refreshSavesUi();
@@ -5053,8 +5098,8 @@
         if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
         lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
         setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
-        EP.Ui.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or keep it deleted: Put back stays in the Log until you delete another cart.',
-          dismiss: 'Keep it deleted', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
+        EP.Ui.ask({ title: c.title + ' is deleted', text: 'You can still put it back, now or later from the Log, until you delete another one.',
+          dismiss: 'Done', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
       });
     },
     closePreview: function () { if (previewCart) pickCart(prefs.cart); },
@@ -5085,11 +5130,18 @@
   let openUi = null, publishUi = null;
   function installOpenUi() {
     openUi = EP.OpenUi.create({ button: el.game, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
-      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId }; }); },
+      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? +store.get(keyChanged(c.id)) || c.at || 0 : 0 }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
+      startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); } : null; },
+      faces: function () { return EP.GameFaces ? Promise.resolve(EP.GameFaces) : loadScript('game_faces.js').then(function () { return EP.GameFaces; }); }, face: gameFace,
       preview: function () { return previewCart ? previewCart.title : ''; },
       examples: function () { const f = myCarts && examples(); return f ? f.list().then(function (m) { return Array.from(m.values()).map(function (e) { return { id: e.id, title: e.title }; }); }) : null; },
       act: { openGame: function (id) { if (inApp()) phone.closeAll(); if (id !== cartId) openCart(id); else el.shell.focus({ preventScroll: true }); }, newGame: actions.newCart, example: openExampleAsGame, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
-        rename: actions.renameCart, remove: actions.deleteCart } });
+        rename: actions.renameCart, copy: actions.copyGame, remove: actions.deleteCart } });
+  }
+  // the picture of an own game: the one it has on its publish page, else its newest screen
+  function gameFace(id) {
+    try { const d = JSON.parse(store.get(keyPublish(id)) || 'null'); if (d && d.picture) return EP.AuthPublishUi.base64ToBytes(d.picture); } catch (e) { /* none */ }
+    return id === cartId ? bestPicture() : null;
   }
   function installMenu() {
     EP.Ui.menu($('btnMore'), $('morePop'));
@@ -5100,6 +5152,7 @@
   }
   const BUILD_NAME = (function () { const m = document.querySelector('meta[name="ember-build"]'); return m ? m.content : 'from the repository'; })();
   // what was typed on the publish page of a game, and the way back to it after signing in (the page is left for that)
+  const keyChanged = function (id) { return NS + 'changed:' + id; };
   const keyPublish = function (id) { return NS + 'publish:' + id; };
   const K_PUBLISH_BACK = NS + 'publish-back';
   function installPublish() {
@@ -5112,7 +5165,7 @@
       account: acc, refreshAccount: function () { return authUi.refreshAuth(); }, refreshMine: function () { return authUi.fetchMyCarts(); },
       signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.'); },
       send: function (p) { return authUi.send(p); },
-      picture: handheldPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
+      picture: handheldPicture, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
       keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
       pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },
@@ -5291,11 +5344,12 @@
     }
     workspace = EP.Workspace.create({
       tabs: { code: $('tabCode'), sprites: $('btnSprite'), map: $('btnMap'), palette: $('btnPalette'), music: $('tabMusic'), saves: $('btnSaves'), docs: $('tabDocs'), log: $('tabLog') },
-      panels: { code: $('codePanel'), map: $('tilemapPanel'), palette: $('palettePanel'), music: $('musicPanel'), saves: $('savesPanel'), docs: $('apiPanel'), log: $('logPanel') },
-      phone: function () { return inApp() ? phone : null; }, closeSprites: function () { if (EP.SpriteUI && EP.SpriteUI.isOpen()) EP.SpriteUI.close('tab'); } });
+      panels: { code: $('codePanel'), sprites: $('spritesPanel'), map: $('tilemapPanel'), palette: $('palettePanel'), music: $('musicPanel'), saves: $('savesPanel'), docs: $('apiPanel'), log: $('logPanel') },
+      phone: function () { return inApp() ? phone : null; }, leave: function (was) { if (was === 'sprites' && EP.SpriteUI && EP.SpriteUI.isOpen()) EP.SpriteUI.close('tab'); } });
+    $('btnSprite').addEventListener('click', function () { if (EP.SpriteUI && EP.SpriteUI.isOpen()) EP.SpriteUI.close('tab'); });   // a press on its own tab goes back to the wall
     el.logPanel.addEventListener('toggle', function () { if (el.logPanel.open) { logUnread = false; markLog(); el.logList.scrollTop = el.logList.scrollHeight; } });
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
-      openScreen: openScreen,
+      openScreen: openScreen, tall: function () { return activeShell === 'pocket'; },
       jumpToFirstError: goToFirstError,
       onPreviewChip: function () { actions.saveAs(); },
       onMode: function (on, host) {
@@ -5369,8 +5423,9 @@
       if (ev.key.length === 1 || ev.key === 'Backspace' || ev.key === 'Delete' || ev.key === 'Enter') refusePreviewEdit();
     });
     EP.IDE.attach(editor, { onNavigate: onNavigateFiles, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
-      palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
-    followSprites();
+      palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI,
+      showSprites: function () { workspace.show('sprites'); }, newSprite: function () { workspace.show('sprites'); spriteWall.show(); spriteWall.choose(); }, spriteHost: function () { return $('spritesPanel'); }, onSprites: onSprites });   // 2.13.3: a part that throws is skipped and logged
+    installSprites();
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     audioWake.start();
     installFilesUi();

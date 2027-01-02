@@ -1,7 +1,7 @@
 /* EP.Workspace: the tools of the page, one tab each (Code, Sprites, Map, Palette, Music, Saves, Docs, Log), one shown at a time.
  *   panel(node)                     gives a <section class="panel"> what its tool listens to: .open (true, false) and the event 'toggle'
  *   create({ tabs, panels, phone() }) -> { show(name), active(), mark(name, text, label), sync() }
- * tabs: { name: button }, panels: { name: section }. Sprites has no panel of its own: it is the code panel with the pixel editor over it.
+ * tabs: { name: button }, panels: { name: section }.
  * On a phone the same panels come up as sheets (phone_shell.js); show() hands over to it. */
 (function () {
   'use strict';
@@ -25,7 +25,6 @@
     var names = Object.keys(o.tabs), now = 'code', list = o.tabs.code.parentNode;
     Object.keys(o.panels).forEach(function (n) { panel(o.panels[n]); });
 
-    function panelOf(name) { return o.panels[name] || o.panels.code; }
     // the tabs and the panels as `now` says; on a phone the panels belong to its sheets
     function sync() {
       names.forEach(function (n) {
@@ -34,16 +33,17 @@
         o.tabs[n].tabIndex = on ? 0 : -1;
       });
       if (o.phone()) return;
-      var shown = panelOf(now);
+      var shown = o.panels[now];
       Object.keys(o.panels).forEach(function (n) { if (o.panels[n] !== shown) o.panels[n].open = false; });
       shown.open = true;
     }
     function show(name) {
       var ph = o.phone();
       if (ph) { ph.openTool(name); return; }
-      if (now === 'sprites' && name !== 'sprites' && o.closeSprites) o.closeSprites();
+      var was = now;
       now = name;
       sync();
+      if (o.leave && was !== name) o.leave(was);
     }
     function mark(name, text, label) {
       var m = o.tabs[name].querySelector('.ws-mark');
@@ -60,8 +60,7 @@
       o.tabs[names[(to + names.length) % names.length]].focus();
     });
     sync();
-    // followed: a tool that opened or closed by itself (the pixel editor by its chip, its key or its Close button)
-    return { show: show, active: function () { return now; }, follow: function (name) { if (now !== name) { now = name; sync(); } }, mark: mark, sync: sync };
+    return { show: show, active: function () { return now; }, mark: mark, sync: sync };
   }
 
   EP.Workspace = { panel: panel, create: create };

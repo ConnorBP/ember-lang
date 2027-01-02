@@ -25,6 +25,9 @@
     KEYBOARD_MIN: 120,            // a visual viewport this much shorter than the layout viewport (unzoomed) is a soft keyboard
     VIEWPORT_NOISE: 3             // a visual viewport this much shorter or less is rounding or a few px of slack (WebKit 300523), not a lost strip of the screen
   };
+  T.FRAME_SIDE = 14;              // at least this much shell and bezel on each side of the picture
+  T.TALL_EDGES = 44;              // px over and under the picture and at the two ends of the shell
+  T.TALL_MAX = 2.05;              // no longer than this, as a share of the width
   T.FAB_BAND = T.FAB_H + T.FAB_MARGIN + T.FAB_GAP;
 
   const NO_INSETS = { t: 0, r: 0, b: 0, l: 0 };
@@ -69,6 +72,19 @@
     return { chrome: 'float', sw: fit(availW, availH - T.FAB_BAND), gap: 0, barH: 0, padBottom: T.FAB_BAND, place: 'below' };
   }
 
+  // The classic handheld on a phone held upright takes the height there is: the picture gets the largest whole number of device pixels a cell that leaves a frame of
+  // FRAME_SIDE beside it, and the pad has the rest. sw: the shell's width, areaH: the height over the bar. null: the shell in its own proportions is the better one.
+  // All measures are those of console.css (html[data-ph-tall]): over and under the picture, the name, the pad (48 u) and the edges.
+  function tallShell(sw, areaH, dpr) {
+    const u = sw / 100, maxH = Math.min(areaH - 2 * T.SHELL_MARGIN, sw * T.TALL_MAX), rest = T.TALL_EDGES + 5.6 * u + 16.2 * u + 49 * u;
+    for (let cells = Math.floor((sw - 2 * T.FRAME_SIDE) * dpr / 160 + 1e-9); cells > 0; cells--) {
+      const pic = 160 * cells / dpr;
+      if (pic <= 0.792 * sw * 1.02) return null;
+      if (rest + pic * 0.9 <= maxH) return { pic: pic, h: maxH };
+    }
+    return null;
+  }
+
   // The room a soft keyboard leaves: the sheets sit inside the visual viewport. vv: { offsetTop, height, scale } or null; innerH: the layout viewport's height.
   function keyboardInset(vv, innerH) {
     if (!vv) return null;
@@ -94,9 +110,10 @@
     return w > h && ins.t ? { t: 0, r: ins.r, b: ins.b, l: ins.l } : ins;
   }
 
-  EP.Phone = { T: T, appMode: appMode, layout: layout, keyboardInset: keyboardInset, usableHeight: usableHeight, landscapeInsets: landscapeInsets, create: create };
+  EP.Phone = { T: T, appMode: appMode, layout: layout, tallShell: tallShell, keyboardInset: keyboardInset, usableHeight: usableHeight, landscapeInsets: landscapeInsets, create: create };
 
   const PANELS = {
+    sprites: { id: 'spritesPanel', title: 'Sprites' },
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
     docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' },
     map: { id: 'tilemapPanel', title: 'Map' }, palette: { id: 'palettePanel', title: 'Palette' }, files: { id: 'filesPanel', title: 'Files' }
@@ -170,6 +187,9 @@
       px('--ph-sw', L.sw); px('--ph-margin', T.SHELL_MARGIN); px('--ph-top', L.top == null ? T.SHELL_MARGIN : L.top); px('--ph-pad-bottom', L.padBottom + (L.chrome === 'float' ? ins.b : 0));
       applyInsets(ins);
       root.setAttribute('data-ph-place', L.place);
+      const tall = L.place === 'above' && opts.tall && opts.tall() ? tallShell(L.sw, h - ins.t - ins.b - L.barH - L.padBottom, window.devicePixelRatio || 1) : null;
+      root.toggleAttribute('data-ph-tall', !!tall);
+      if (tall) { px('--ph-pic', tall.pic); px('--ph-tall', tall.h); }
     }
     function applyLayout(w, h, ins, key) {
       const L = layout(w, h, ins, chrome, chipTitle ? T.CHIP_BAND : 0);
@@ -193,6 +213,7 @@
         render();
       }
     }
+    function resize() { if (active) { layoutKey = ''; lastW = -1; evaluate(); } }   // another handheld (classic, Plus) is shown
     function typing() {
       const a = doc.activeElement;
       return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|number|url|email)$/.test(a.type)));
@@ -309,11 +330,11 @@
       make('h4', '', section, title);
       return make('div', 'ph-grp' + (cls ? ' ' + cls : ''), section);
     }
-    // a button that opens a tool over the page; Sprites is the code with the pixel editor over it
+    // a button that opens a tool over the page
     function opener(parent, label, name, cls, iconName) {
       const b = button('tb-btn ph-opens' + (cls ? ' ' + cls : ''), parent, null, iconName, label);
       b.dataset.tool = name;
-      b.addEventListener('click', function () { if (name === 'sprites') showCode(function () { $('btnSprite').click(); }); else openFromMenu(name); });
+      b.addEventListener('click', function () { openFromMenu(name); });
       return b;
     }
     function sheetFrame(cls, label) {
@@ -381,7 +402,7 @@
     function topSheet() { return stack.length ? stack[stack.length - 1] : ''; }
     function isPanel(n) { return Object.prototype.hasOwnProperty.call(PANELS, n); }
     // what the page asks for by a tool's name (ui_workspace.js)
-    function openTool(name) { if (name === 'code' || name === 'sprites') showCode(); else openFromMenu(name); }
+    function openTool(name) { if (name === 'code') showCode(); else openFromMenu(name); }
     function isMenu(n) { return n === 'menu' || n === 'edmenu'; }
     function sheetOf(n) { return n === 'code' ? ui.work : n === 'menu' ? ui.menu : n === 'edmenu' ? ui.edmenu : ui.panel; }
     function remember(replace) {
@@ -472,7 +493,8 @@
       const t = topSheet();
       let f = null;
       if (!t) f = $('shell');
-      else if (t === 'code') f = doc.querySelector('.ide-spr:not([hidden]) button') || ui.head.querySelector('button');
+      else if (t === 'code') f = ui.head.querySelector('button');
+      else if (t === 'sprites') f = doc.querySelector('.ide-spr:not([hidden]) button') || ui.panelBack;
       else f = sheetOf(t).querySelector('button');
       if (f) { try { f.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     }
@@ -567,9 +589,9 @@
     }
     function refreshTitle() { status(lastStatus.errors, lastStatus.label); }
 
-    function fileName(path) {
-      shownFile = path;
-      if (built) ui.title.textContent = path;
+    function headTitle(text) {
+      shownFile = text;
+      if (built) ui.title.textContent = text;
     }
 
     function enter() {
@@ -583,16 +605,16 @@
       fitKeyboard();
       chrome = ''; layoutKey = ''; placeControls();
       render();
-      if (doc.querySelector('.ide-spr:not([hidden])')) open('code');
+      if (doc.querySelector('.ide-spr:not([hidden])')) open('sprites');
     }
     function leave() {
       closeAll();
       stack = [];
       active = false; chrome = ''; layoutKey = ''; lastLayout = null;
       root.classList.remove('ph', 'ph-bar', 'ph-float', 'ph-sheet-open');
-      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb'); root.removeAttribute('data-ph-tight');
+      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-tall'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb'); root.removeAttribute('data-ph-tight');
       keyboardKey = '';
-      ['--ph-kb-t', '--ph-kb-b', '--ph-h', '--ph-vh', '--ph-sw', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
+      ['--ph-kb-t', '--ph-kb-b', '--ph-h', '--ph-vh', '--ph-sw', '--ph-pic', '--ph-tall', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = false; n.classList.remove('ph-open'); });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
       Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
@@ -620,7 +642,7 @@
       chrome: function () { return chrome; },
       layout: function () { return lastLayout; },
       stack: function () { return stack.slice(); },
-      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, openTool: openTool, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, fileName: fileName, evaluate: evaluate,
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, openTool: openTool, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, headTitle: headTitle, evaluate: evaluate, resize: resize,
       headerSlot: function () { return ui.slot || null; }
     };
   }

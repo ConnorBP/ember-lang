@@ -344,7 +344,7 @@ html.embed .controls .mute-btn, html.embed .controls .set-btn { display: none !i
 html.ph .controls .tb-note { top: calc(var(--u) * -3.4); }
 .screen-pop fieldset { margin: 0 0 14px; padding: 0; border: 0; }
 .screen-pop legend { padding: 0; margin-bottom: 4px; font: 700 13px var(--sans); }
-.screen-pop label { display: flex; align-items: center; gap: 10px; min-height: 32px; font: 500 14px var(--sans); cursor: pointer; }
+.screen-pop label { display: flex; align-items: center; gap: 10px; min-height: var(--tap); font: 400 14px var(--read); cursor: pointer; }
 .screen-pop input[type=radio], .screen-pop input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
 .screen-pop small { margin-left: 4px; color: var(--muted); font-size: 12.5px; }
 .screen-pop .set-row { display: flex; flex-wrap: wrap; gap: 0 18px; }
@@ -388,28 +388,27 @@ html.ph .controls .tb-note { top: calc(var(--u) * -3.4); }
 #editor { height: 100%; }
 .statusbar { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; }
 .status-text { flex: 1 1 200px; color: var(--text); overflow-wrap: anywhere; }
-.perf { font: 400 12px var(--mono); color: var(--muted); white-space: nowrap; margin-left: auto; }
-/* The line keeps its height whatever it says: the meter has a row of its own, also while it is empty (its text grows four times a second and shrinks at every
-   build), and a message of two rows covers the meter. The line stands under the tool: one that grew by itself moved what is pressed above it. */
-html:not(.ph):not(.embed) .statusbar { display: grid; grid-template-columns: auto auto minmax(0, 1fr); grid-template-rows: minmax(20px, auto) 19px; gap: 0; align-items: start; }
-html:not(.ph):not(.embed) .statusbar .chip { grid-row: 1; margin-right: 10px; }
-html:not(.ph):not(.embed) .statusbar .status-text { grid-area: 1 / 3 / 3 / 4; z-index: 1; background: var(--page); line-height: 19.5px; }
-html:not(.ph):not(.embed) .statusbar .perf { grid-area: 2 / 1 / 3 / 4; align-self: end; justify-self: end; height: 16px; max-width: 100%; margin-left: 0; overflow: hidden; text-overflow: ellipsis; }
+.perf { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; font: 400 12px var(--mono); color: var(--muted); white-space: nowrap; }
+html:not(.ph):not(.embed) .statusbar { flex-wrap: nowrap; min-height: 20px; }
 .perf-warn { color: var(--accent); font-weight: 700; }
-.chip { flex: none; padding: 3px 10px; border-radius: 999px; font: 800 11px var(--sans); letter-spacing: .1em; }
-.chip-live { background: var(--accent); color: var(--page); }
-.chip-errors { background: #ffb53d; color: #0b0e14; box-shadow: 0 0 0 2px #ffb53d, 0 0 0 4px color-mix(in srgb, #ffb53d 35%, transparent); }
-.chip-trap { background: var(--led-trap); color: #fff; }
-.chip-paused { background: var(--led-pause); color: #0b0e14; }
-.chip-idle { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--muted); }
+.chip { flex: none; display: inline-flex; align-items: center; gap: 7px; font: 600 13px var(--sans); color: var(--muted); }
+.chip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.chip-live::before { background: #2e9d57; }
+.chip-errors { color: var(--bad); }
+.chip-trap { color: var(--bad); }
+.chip-paused::before { background: var(--led-pause); }
 
 .panel { display: none; flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--text) 3%, var(--page)); }
 .panel[open] { display: block; }
-#codePanel { border: 0; border-radius: 0; background: none; overflow: visible; }
-#codePanel[open], #logPanel[open] { display: flex; flex-direction: column; }
+/* every tool has the same place. The code keeps its box while another tool lies over it (only its paint goes): its scroll place and what is measured in it stay true. */
+.ws-body { flex: 1 1 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.ws-body > .panel { grid-area: 1 / 1; }
+#codePanel { display: flex; flex-direction: column; border: 0; border-radius: 0; background: none; overflow: visible; }
+#codePanel:not([open]) { visibility: hidden; }
+#logPanel[open] { display: flex; flex-direction: column; }
 #codePanel .editor-wrap { flex: 1 1 0; min-height: 0; }
 .panel .count { color: var(--muted); font-size: 13px; }
-.panel-bar { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px 14px; }
+.panel-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 8px 4px 14px; }
 .log { flex: 1 1 0; min-height: 0; list-style: none; margin: 0; padding: 4px 14px 12px; overflow: auto; overflow-anchor: none; font: 400 12.5px/1.55 var(--mono); }
 .log li { overflow-wrap: anywhere; }
 .log li.err { color: var(--accent); }
@@ -426,7 +425,7 @@ html:not(.ph):not(.embed) .statusbar .perf { grid-area: 2 / 1 / 3 / 4; align-sel
 .api-note { color: var(--muted); }
 /* saves panel (RC 4.B.14) */
 .saves { padding: 16px; max-width: 760px; font-size: 14px; }
-.saves .saves-have { margin-bottom: 4px; font-weight: 700; }
+.saves .saves-have { margin: 0 0 4px; font: 800 17px/1.3 var(--sans); }
 .saves p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .saves-where, .saves-keep, .saves-note { color: var(--muted); }
 .saves-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 8px; }
@@ -1067,6 +1066,13 @@ html.ph .grid { flex: 1 1 0; min-height: 0; display: flex; flex-direction: colum
 html.ph .console-col { position: static; flex: 1 1 0; min-height: 0; margin: 0; align-items: center; box-sizing: border-box; padding-bottom: var(--ph-pad-bottom, 0px); }
 html.ph .shell { --sw: var(--ph-sw, calc(100vw - 2 * var(--ph-margin, 6px))); z-index: 1; }
 html[data-ph-place=above-top] .console-col { align-items: flex-start; padding-top: var(--ph-top, var(--ph-margin)); }
+/* the classic handheld as tall as the phone: a larger picture with a narrower frame, the pad in the rest (phone_shell.js tallShell) */
+html[data-ph-tall] .shell:not(.shell-plus) { --side: calc((var(--sw) - var(--ph-pic)) / 2); }
+html[data-ph-tall] .shell:not(.shell-plus) .shell-body { box-sizing: border-box; display: flex; flex-direction: column; height: var(--ph-tall); padding: max(8px, calc(var(--side) * .4)) calc(var(--side) * .4) 10px; }
+html[data-ph-tall] .shell:not(.shell-plus) .bezel { padding: 6px calc(var(--side) * .6) 14px; }
+html[data-ph-tall] .shell:not(.shell-plus) .well { width: var(--ph-pic); }
+html[data-ph-tall] .shell:not(.shell-plus) .brand { padding-left: calc(var(--side) * .6); padding-right: calc(var(--side) * .6); }
+html[data-ph-tall] .shell:not(.shell-plus) .controls { flex: none; align-self: center; width: calc(var(--u) * 88); margin-top: auto; margin-bottom: auto; }
 html.ph .shell:focus:not(:focus-visible), html.ph .shell:focus-within:not(:has(:focus-visible)) { outline: none; }
 
 /* the bar, or the floating button */
@@ -1179,7 +1185,11 @@ html.ph-float .ph-edmenu .ph-mhead { margin-bottom: 8px; }
 .ph-sheet h4 { margin: 12px 0 6px; font: 800 11px var(--sans); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
 .ph-grp { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
 .ph-grp > .tb-btn { flex: 1 1 calc(50% - 8px); min-width: 0; }
-.ph-grp.three > .tb-btn { flex-basis: calc(33.33% - 8px); }
+.ph-game > .tb-btn, .ph-auth .tb-btn { border-color: color-mix(in srgb, var(--text) 24%, transparent); }
+.ph-game > .gb-name { flex: 1 1 100%; justify-content: space-between; }
+.ph-game > .tb-main { border-color: transparent; order: 3; flex: 1 1 100%; }
+.ph-grp > .tb-icon .lbl { position: static; width: auto; height: auto; clip: auto; }
+.ph-grp.ph-tools > .tb-btn { flex: 1 1 calc(33.33% - 8px); }
 .ph-tools .tb-btn { flex-direction: column; gap: 4px; min-height: 58px; padding: 8px 4px; font-size: 12.5px; }
 .ph-tools .tb-btn .ico { width: 20px; height: 20px; }
 .ph-grp .menu { position: static; display: flex; flex-direction: column; flex: 1 1 100%; width: auto; max-width: none; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
@@ -1196,7 +1206,8 @@ html.ph-float .ph-edmenu .ph-list .tb-btn { flex: 1 1 calc((100% - 24px) / 5); w
 html[data-ph-place=side] .ph-bottom { max-width: min(760px, calc(100vw - 24px - 2 * max(var(--ph-l, 0px), var(--ph-r, 0px)))); max-height: calc(100dvh - 24px - var(--ph-t, 0px) - var(--ph-kb-b, 0px) - var(--ph-kb-t, 0px)); max-height: calc(var(--ph-vh, 100dvh) - 24px - var(--ph-t, 0px) - var(--ph-kb-b, 0px) - var(--ph-kb-t, 0px)); margin: 0 auto; }
 html[data-ph-place=side] .ph-ctl { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; align-items: start; }
 html[data-ph-place=side] .ph-sec-more { grid-column: 1 / -1; }
-.ph-auth .top-auth { width: 100%; padding-top: 0; gap: 8px; }
+.ph-auth .acc { display: contents; } .ph-auth .acc-menu { position: static; flex: 1 1 100%; width: auto; max-width: none; padding: 0; border: 0; box-shadow: none; }
+.ph-auth .top-auth { flex-wrap: wrap; width: 100%; padding-top: 0; gap: 8px; }
 .ph-auth .top-auth .tb-btn { flex: 1 1 auto; min-height: 44px; justify-content: center; }
 html[data-ph-place=side] .ph-sheet h4 { margin: 8px 0 4px; }
 html[data-ph-place=side] .ph-edmenu .ph-list { margin-bottom: 0; }

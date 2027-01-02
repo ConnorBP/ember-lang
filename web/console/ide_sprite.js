@@ -253,7 +253,7 @@
     var out = [];
     ((idx && idx.others) || []).forEach(function (o) {
       if (!o.idx.spriteBlocks) o.idx.spriteBlocks = scanAll(o.text, o.idx.toks);
-      o.idx.spriteBlocks.forEach(function (b) { out.push({ path: o.path, block: b }); });
+      o.idx.spriteBlocks.forEach(function (b) { out.push({ path: o.path, text: o.text, block: b }); });
     });
     return out;
   }
@@ -754,11 +754,11 @@
     make: make, clone: clone, equal: equal, get: get, paint: paint, line: line, rect: rect, flood: flood,
     flipH: flipH, flipV: flipV, rot90: rot90, shift: shift, resize: resize, mirror: mirror,
     // helpers for the panel and the tests that are not part of the pinned API
-    _x: { lowestFreeId: lowestFreeId, litNote: litNote, NO_SPOT: NO_SPOT, WHERE_LABEL: WHERE_LABEL, cartBytes: cartBytes }
+    _x: { otherBlocks: otherBlocks, lowestFreeId: lowestFreeId, litNote: litNote, NO_SPOT: NO_SPOT, WHERE_LABEL: WHERE_LABEL, cartBytes: cartBytes }
   };
 
   // ---- 2.7 the hook part ---------------------------------------------------------------------------------------------------
-  // Caret in a block: show the Edit pixels chip. The chip, Alt+P and #btnSprite open the panel. No symbol index runs
+  // Caret in a block: show the Edit pixels chip. The chip, Alt+P and a picture of the Sprites tab (ui_sprites.js) open the panel; Alt+P outside a sprite shows that tab. No symbol index runs
   // on the caret path; findAt is called through EP.Sprite so it can be counted, and its last result is memoised per
   // ext.version.
   function attachSprite(ext, opts) {
@@ -815,6 +815,7 @@
       ext.flush();
       var b = EP.Sprite.findAt(ext.ta.value, ext.ta.selectionStart, ext.lex);
       var log = opts && opts.log ? opts.log : function () {};
+      if (!b && opts && opts.showSprites) { opts.showSprites(); return; }
       if (!opts || !opts.loadSpriteUI) { log('sprite editor could not load: no loader'); return; }
       var opener = how === 'button' && btn ? btn : ext.ta;
       opts.loadSpriteUI().then(function () {
@@ -829,7 +830,7 @@
     }
     var doc = ext.ta && ext.ta.ownerDocument;
     btn = doc && doc.getElementById ? doc.getElementById('btnSprite') : null;
-    if (btn) btn.addEventListener('click', function () { open('button'); });
+    EP.Sprite.openAt = function (off) { ext.ta.setSelectionRange(off, off); open('button'); };
 
     ext.on('caret', onCaret, 20);
     ext.on('scroll', function () { if (active && memo && memo.block && !panelOpen()) place(ext.metrics()); }, 20);

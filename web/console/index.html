@@ -192,7 +192,7 @@
 
       <div class="ws-tabs" id="wsTabs" role="tablist" aria-label="Tools">
         <button type="button" role="tab" class="ws-tab" id="tabCode" aria-controls="codePanel" aria-selected="true">Code</button>
-        <button type="button" role="tab" class="ws-tab" id="btnSprite" aria-controls="codePanel" aria-selected="false" aria-keyshortcuts="Alt+P">Sprites</button>
+        <button type="button" role="tab" class="ws-tab" id="btnSprite" aria-controls="spritesPanel" aria-selected="false" aria-keyshortcuts="Alt+P">Sprites</button>
         <button type="button" role="tab" class="ws-tab" id="btnMap" aria-controls="tilemapPanel" aria-selected="false" aria-keyshortcuts="Alt+M">Map</button>
         <button type="button" role="tab" class="ws-tab" id="btnPalette" aria-controls="palettePanel" aria-selected="false">Palette</button>
         <button type="button" role="tab" class="ws-tab" id="tabMusic" aria-controls="musicPanel" aria-selected="false">Music</button>
@@ -201,6 +201,7 @@
         <button type="button" role="tab" class="ws-tab" id="tabLog" aria-controls="logPanel" aria-selected="false">Log<span class="ws-mark" hidden></span></button>
       </div>
 
+      <div class="ws-body" id="wsBody">
       <section class="panel" id="codePanel" role="tabpanel" aria-labelledby="tabCode" open>
         <div class="codebar">
           <div class="codebar-tools" role="toolbar" aria-label="Edit">
@@ -213,9 +214,10 @@
         </div>
         <div class="editor-wrap" id="editorWrap"><div id="editor"></div></div>
       </section>
+      <section class="panel" id="spritesPanel" role="tabpanel" aria-labelledby="btnSprite"><div class="sw" id="spritesBody"></div></section>
       <section class="panel" id="savesPanel" role="tabpanel" aria-labelledby="btnSaves">
         <div class="saves" id="savesBody">
-          <p class="saves-have" id="savesCount"></p>
+          <h3 class="saves-have" id="savesCount"></h3>
           <p class="saves-where" id="savesWhere">Saves live in this browser, at this address only. To move them, export a save file here and import it at the other address or browser.</p>
           <div class="saves-row">
             <button type="button" class="tb-btn" id="btnSavesExport" disabled>Export save file</button>
@@ -257,7 +259,7 @@
         </div>
       </section>
       <section class="panel" id="logPanel" role="tabpanel" aria-labelledby="tabLog">
-        <div class="panel-bar"><span class="count" id="logCount"></span><button type="button" class="tb-btn tb-quiet" id="logClear">Clear</button></div>
+        <div class="panel-bar"><span class="count" id="logCount"></span><span class="perf" id="perf" title="units per tick and milliseconds per tick"></span><button type="button" class="tb-btn tb-quiet" id="logClear">Clear</button></div>
         <ul class="log" id="logList"></ul>
       </section>
 
@@ -336,11 +338,11 @@
       <section class="panel" id="tilemapPanel" role="tabpanel" aria-labelledby="btnMap"><div class="tm" id="tilemapBody"></div></section>
       <section class="panel" id="palettePanel" role="tabpanel" aria-labelledby="btnPalette"><div class="pl" id="paletteBody"></div></section>
 
+      </div>
       <div class="statusbar" id="statusbar">
         <span class="chip chip-idle" id="statusChip">IDLE</span>
         <span class="chip chip-paused" id="blChip" hidden title="The cart has set the screen backlight low. Reset restores 100.">backlight</span>
         <span class="status-text" id="statusText" aria-live="polite">loading the console</span>
-        <span class="perf" id="perf" title="units per tick and milliseconds per tick"></span>
       </div>
     </section>
   </main>
@@ -409,6 +411,7 @@
 <script src="files_ui.js"></script>
 <script src="handheld_export.js"></script>
 <script src="ui_open.js"></script>
+<script src="ui_sprites.js"></script>
 <script src="share_ui.js"></script>
 <script src="phone_shell.js"></script>
 <script src="embed.js"></script>
