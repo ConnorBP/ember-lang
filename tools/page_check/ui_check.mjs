@@ -619,11 +619,12 @@ await S.section('coming', async () => {
     await S.pressEl("document.querySelector('.ep-mkt-list [data-slug=dragon_hill] .tb-main')", 'Play'); const p = await watch((v) => v.hid && v.cart === 'dragon_hill' && v.ran, 20000), under = p.filter((v) => !v.hid && v.cart === 'last_ember');
     check(under.length > 10 && under.every((v) => v.sign && v.sign.title === 'Dragon Hill' && !v.dlg) && new Set(under.map((v) => v.tick)).size === 1 && up(under) && p[p.length - 1].cart === 'dragon_hill', T('Play in the Market: the window is gone, the sign is there, the game under it stands still (' + under.length + ' looks, ticks ' + Array.from(new Set(under.map((v) => v.tick))).join() + ')')); slow = null;
   }
-  // the console's own Market, in the start menu: it has a bar of its own, which moves with what has come
-  await fresh(1280, 800, false, '?first=1'); await ev('localStorage.clear()'); await go(''); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 10000); await sleep(2500); slow = LATE;
+  // the console's own Market, in the start menu: it has a bar of its own, which moves with what has come (SELECT shows the Market, A takes the first game)
+  await fresh(1280, 800, false, '?first=1'); await ev('localStorage.clear()'); await go(''); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 10000); await sleep(2500);
   await ev(`(function () { const M = EP.App.M, f = M._ec_market_set_progress; window.__pct = []; M._ec_market_set_progress = function (p) { window.__pct.push(p); return f.apply(M, arguments); }; })()`);
-  await S.pressSel('#screen'); await S.key('Shift', 'ShiftLeft', 16); await sleep(600); for (let i = 0; i < 8 && !(await ev('window.__pct.length')); i++) { await S.key('z', 'KeyZ', 90); await sleep(500); if (!(await ev('window.__pct.length'))) await S.key('ArrowDown', 'ArrowDown', 40); await sleep(200); }
-  await wait('window.__pct.indexOf(100) >= 0', 20000); const pct = await evj('window.__pct'); check(new Set(pct.filter((x) => x > 10 && x < 76)).size > 4 || pct.length === 0, 'coming: the bar of the start menu\'s Market moves with what has come (' + pct.slice(0, 12).join(', ') + ')'); await S.shot('coming_menu'); slow = null;
+  slow = (u) => (/cart\.ember/.test(u) ? { wait: 200, bits: 12, gap: 250 } : null);
+  await S.pressSel('#screen'); await S.key('Shift', 'ShiftLeft', 16); await sleep(1500); await ev('window.__pct.length = 0'); await S.key('z', 'KeyZ', 90); await sleep(1500); await S.shot('coming_menu'); await wait('window.__pct.indexOf(100) >= 0', 20000);
+  const pct = await evj('window.__pct'), steps = pct.filter((x) => x > 10 && x < 76); check(new Set(steps).size > 4 && steps.every((x, i) => i === 0 || x >= steps[i - 1]), 'coming: the bar of the start menu\'s own Market moves with what has come (' + pct.slice(0, 16).join(', ') + ')'); slow = null;
 });
 
 { const e = S.errs().filter((l) => !/Failed to load resource|40[134]/.test(l)); check(e.length === 0, 'no errors in the page\'s console' + (e.length ? ': ' + e.slice(0, 3).join(' | ') : '')); }

@@ -71,11 +71,14 @@
 
   // ---- how far ----
   function part(name, got, all) { if (s && s.parts[name]) { if (all > 0) s.parts[name].all = all; s.parts[name].got = Math.max(s.parts[name].got, got); } }
-  // the program's own files tell only when they are whole: what came since then is taken at the speed of before
+  // The program's own files tell only when they are whole. Between, what comes is taken at the best speed seen so far, over the whole time: a small file that is done meanwhile
+  // must not set it back. It may take longer than PROGRAM says: then slower and slower, and never at a stand.
   function program(now) {
-    var got = 0, last = 0;
+    var got = 0, last = 0, x;
     performance.getEntriesByType('resource').forEach(function (e) { if (e.responseEnd > 0 && e.name.indexOf('/api/') < 0) { got += e.encodedBodySize || 0; last = Math.max(last, e.responseEnd); } });
-    part('program', got ? Math.min(PROGRAM * 0.97, got + Math.min(got / last * (now - last), PROGRAM * 0.8)) : 0);
+    if (last > 800) s.speed = Math.max(s.speed || 0, got / last);
+    x = Math.max(got, (s.speed || 0) * now) / PROGRAM;
+    part('program', PROGRAM * (x < 0.7 ? x : 0.7 + 0.29 * (1 - Math.exp((0.7 - x) / 0.5))));
   }
   // Each part has its share of the bar: its bytes, and for what is asked of the Market also the time an answer takes (ASKED, as if it were bytes), for a small game is waited for
   // as long as a large one. A program that was here already (a second visit) took no time and gets a small share, or the bar would stand at the end while the Market is awaited.

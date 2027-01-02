@@ -128,7 +128,7 @@ try {
     srv2.close();
     check(lbNew === lbOld, 'H: the scoreboard and catalog answers of a fetched game equal those of a module that holds the text (' + lbNew + ' / ' + lbOld + ')');
   } else console.log('note H: ' + lbNew + ' (set SITE_OLD to a site with the module that holds every text to compare)');
-  // I: the player's own way: A in the launcher on the second tile (the first is the Market), while every game takes 6 s to come
+  // I: the player's own way: A in the launcher on the second tile, while every game takes 6 s to come
   const isGame = (u) => /^\/carts\/[a-z0-9_]+\.ember$/.test(u);
   const pressSecondTile = async () => {
     await sleep(2500);   // the launcher's own start
@@ -139,7 +139,7 @@ try {
   slow = (u) => isGame(u) ? 6000 : 0;
   await fresh();
   check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "launcher"'), 'I: the launcher starts while the games are slow to come');
-  check((await ev('document.getElementById("ovLoading").hidden')) === true, 'I: the screen shows the launcher, not LOADING, before a game is asked for');
+  check(await wait('document.getElementById("ovLoading").hidden', 2500), 'I: the screen shows the launcher, not LOADING, before a game is asked for');      // (the sign goes with the first picture, a moment after the load)
   await pressSecondTile();
   check(await wait('!document.getElementById("ovLoading").hidden && EP.App.state.cartId === "launcher"', 2500), 'I: after A on a game that is still on its way the screen says LOADING');
   await g.shot(path.join(OUT, 'i_loading.png'));
@@ -147,9 +147,10 @@ try {
   await g.key('right'); await sleep(150); await g.key('a'); await sleep(150); await g.key('a'); await sleep(350);
   check((await ev('!document.getElementById("ovLoading").hidden && EP.App.state.cartId === "launcher"')) === true, 'I: more presses while it waits leave LOADING on the screen');
   check(await wait('EP.App.state.loaded && EP.App.state.cartId !== "launcher"', 20000), 'I: then the game runs');
-  const ranI = (await state()).cartId, wantI = await ev('EP.App.M.UTF8ToString(EP.App.M._ec_catalog_name_ptr(0), EP.App.M._ec_catalog_name_len(0))');
-  check(ranI === wantI, 'I: it is the game that was first asked for (' + ranI + ', asked ' + wantI + '): the presses under the sign asked for no other');
-  check((await ev('document.getElementById("ovLoading").hidden')) === true, 'I: and LOADING is gone');
+  // what was asked for first is what the page said then ("Loading Homefire ..."); what runs is the name over the code
+  const wantI = ((await logText()).match(/Loading (.+?) \.\.\./) || [])[1], ranI = await ev('document.getElementById("gameTitle").textContent');
+  check(!!wantI && ranI === wantI, 'I: it is the game that was first asked for (' + ranI + ', asked ' + wantI + '): the presses under the sign asked for no other');
+  check(await wait('document.getElementById("ovLoading").hidden', 2500), 'I: and LOADING is gone');
   slow = null;
   // J: the game is gone from the server
   gone = isGame;
