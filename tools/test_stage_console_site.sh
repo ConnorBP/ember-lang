@@ -55,6 +55,22 @@ grep -qF "const VERSION = '$stamp';" "$work/forms/out/sw.js" && grep -qF "\"a.js
 grep -qF '"ember_console_js.js?v=' "$work/forms/out/sw.js" && { echo "FAIL forms: the fallback module is in the precache"; failures=$((failures + 1)); }
 node --check "$work/forms/out/sw.js" 2> /dev/null || echo "note: no node, sw.js not syntax checked"
 
+# What the public host answers with a redirect may not be in the worker's list: with one such file no visitor gets the worker. A page in a folder, a page beside the first one, a file of the host's own
+for page in help/index.html help.html deep/er/index.html _headers; do
+  name=bent_$(echo "$page" | tr '/.' '__')
+  fake_site "$name" '<script src="a.js"></script>'
+  mkdir -p "$(dirname "$work/$name/web/console/$page")"
+  echo '<!DOCTYPE html><title>another page</title>' > "$work/$name/web/console/$page"
+  expect "$name" fail "$page would be in the worker's list"
+done
+# control: the same pages in the folders that are kept out of the list
+fake_site apart '<script src="a.js"></script>'
+mkdir -p "$work/apart/web/console/admin" "$work/apart/web/console/agent"
+printf '<!DOCTYPE html>\n<meta charset="utf-8">\n<title>admin</title>\n' > "$work/apart/web/console/admin/index.html"
+echo '<!DOCTYPE html><title>login</title>' > "$work/apart/web/console/agent/login.html"
+expect apart pass 'admin/index.html'
+grep -qE '"(admin|agent)/' "$work/apart/out/sw.js" && { echo "FAIL apart: admin/ or agent/ is in the worker's list"; failures=$((failures + 1)); }
+
 fake_site ownsw '<script src="a.js"></script>'
 touch "$work/ownsw/web/console/sw.js"
 expect ownsw fail 'holds sw.js'

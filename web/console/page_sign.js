@@ -99,8 +99,12 @@
     return all ? got / all * 0.94 : 0;
   }
   function box() { return document.getElementById('ovLoading'); }
-  function place(o) {                                          // where the game's picture will be: whole pixels of the device to a pixel of the console (render.js)
+  // Where the game's picture will be: whole pixels of the device to a pixel of the console (render.js). It is asked when the browser has laid out the page by itself (ResizeObserver),
+  // and not at every turn: the question makes the browser lay out everything at once, and while the page's scripts are still being read that stopped the whole page for good now and
+  // then (Chromium 135 on Linux: the layout waited for a font, the font for a thread, and every thread for the page).
+  function place(o) {
     var r = o.getBoundingClientRect(), d = window.devicePixelRatio || 1, n = Math.max(1, Math.floor(Math.min(r.width * d / 160, r.height * d / 144) + 0.01)), w = 160 * n / d + 'px';
+    if (o.hidden || !r.width) return;
     if (canvas.style.width !== w) { canvas.style.width = w; canvas.style.height = 144 * n / d + 'px'; }
   }
   function turn() {
@@ -110,6 +114,7 @@
       canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 144; canvas.className = 'ov-sign'; canvas.setAttribute('aria-hidden', 'true');
       var frame = document.createElement('div'); frame.className = 'ov-frame'; frame.appendChild(canvas);
       o.textContent = 'LOADING'; o.classList.add('has-sign'); at = document.createElement('span'); o.appendChild(at); o.appendChild(frame);
+      if (window.ResizeObserver) new window.ResizeObserver(function () { place(o); }).observe(o);
     }
     if (o.hidden) return;
     if (s.parts.program) program(now);
@@ -117,7 +122,8 @@
     if (s.blind) s.to = Math.max(s.to, s.blind.from + (0.9 - s.blind.from) * (1 - Math.exp((s.blind.at - now) / 6000)));      // nobody can say how far it is: it moves on by time, and never to the end
     if (s.all && !s.failed) s.to = Math.min(0.99, Math.max(s.to, 0.94) + 0.0008);      // all is here and the game is being made ready: it creeps on
     s.shown += (s.to - s.shown) * (s.still ? 1 : 0.18);
-    place(o); draw(now);
+    if (!window.ResizeObserver) place(o);
+    draw(now);
     var over = document.getElementById('gameTitle'); if (over && (over.textContent === 'Loading' || over.textContent === named) && s.slug) over.textContent = named = s.title;      // (the button over the code)
     var said = now - s.since >= 2000 && !s.failed ? Math.min(95, Math.floor(s.shown * 20) * 5) + '%' : '';
     if (at.textContent !== said) at.textContent = said;

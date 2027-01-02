@@ -3,6 +3,9 @@
 //   [QUERY=worker=1] [TRACE=1] [PROF=1] [PORT=9811 DBG=9813] [JSON=<file for all numbers>]
 // How long a player waits. It opens the STAGED site (SITE, or the repository staged into OUT) as a host like Cloudflare Pages serves it: HTTP/2 over TLS, brotli 4,
 // the same Cache-Control, the service worker too. All connections of the browser, the page's and the worker's, go through ONE line: a proxy with one queue
+// (Redirects and files that are not there are answered as the public host answers them, tools/pwa/pages_host.cjs: a worker that is never installed there is not installed here either,
+// and the line of that visit says NO WORKER. STAY=<s>: stay that long after the 60th tick, and count what came over the line until then. AGED=1: who comes back does so more than
+// four hours later, when the browser asks again about every script it kept.)
 // that lets through LINKS' kbit/s and adds its round trip (the browser's own slowed network is given to each part alone, so a worker that fetches in the background would cost
 // nothing). CPUS slows the page's main thread (Emulation.setCPUThrottlingRate); other threads (the browser compiles WebAssembly on them) stay as fast as this machine.
 //   first    an empty browser;
@@ -18,9 +21,11 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import pagesHost from '../pwa/pages_host.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT to a fresh folder');
@@ -40,6 +45,7 @@ if (!site) {
 }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.ember': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown' };
 const PACKED = /\.(html|js|css|json|ember|wasm|webmanifest|txt|md)$/, files = new Map();
+const AGED = process.env.AGED === '1', STAY = +(process.env.STAY || 0) * 1000;
 const site1 = site, site2 = process.env.SITE2 ? path.resolve(process.env.SITE2) : '';
 function file(rel) {
   let f = files.get(site + '\n' + rel);
@@ -48,7 +54,7 @@ function file(rel) {
     if (p.startsWith(site + path.sep) && fs.existsSync(p) && fs.statSync(p).isFile()) {
       const raw = fs.readFileSync(p), ext = path.extname(p);
       const body = PACKED.test(p) ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : raw;
-      f = { raw: raw.length, body, headers: { 'content-type': MIME[ext] || 'application/octet-stream', etag: 'W/"' + zlib.crc32(raw).toString(16) + raw.length + '"', 'cache-control': /\.(js|css)$/.test(p) ? 'public, max-age=14400, must-revalidate' : 'public, max-age=0, must-revalidate', ...(PACKED.test(p) ? { 'content-encoding': 'br' } : {}) } };
+      f = { raw: raw.length, body, headers: { 'content-type': MIME[ext] || 'application/octet-stream', etag: 'W/"' + zlib.crc32(raw).toString(16) + raw.length + '"', 'cache-control': /\.(js|css|png|woff2)$/.test(p) && !AGED ? 'public, max-age=14400, must-revalidate' : 'public, max-age=0, must-revalidate', ...(PACKED.test(p) ? { 'content-encoding': 'br' } : {}) } };
     }
     files.set(site + '\n' + rel, f);
   }
@@ -58,13 +64,15 @@ for (const w of [site2, site1].filter(Boolean)) { site = w; for (const d of fs.r
 let asked = [];
 const key = path.join(OUT, 'key.pem'), cert = path.join(OUT, 'cert.pem');
 if (!fs.existsSync(key)) execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', '30', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
+// The browser is told to trust this one key. (With --ignore-certificate-errors it keeps nothing of such a site in its own store, so a visit without the worker would fetch all of it again.)
+const trust = '--ignore-certificate-errors-spki-list=' + crypto.createHash('sha256').update(crypto.createPublicKey(fs.readFileSync(cert)).export({ type: 'spki', format: 'der' })).digest('base64');
 const srv = http2.createSecureServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert), allowHTTP1: true }, (q, r) => {
-  let rel = decodeURIComponent(q.url.split('?')[0]).slice(1); if (rel === '' || rel.endsWith('/')) rel += 'index.html';
-  const f = file(rel), by = q.headers['sec-fetch-dest'] === 'empty' && q.headers.referer && /sw\.js/.test(q.headers.referer) ? 'worker' : 'page';
+  const a = pagesHost(site, decodeURIComponent(q.url.split('?')[0]).slice(1)), rel = a.status === 308 ? '' : path.relative(site, a.file).split(path.sep).join('/');
+  const f = a.status === 308 ? null : file(rel), by = q.headers['sec-fetch-dest'] === 'empty' && q.headers.referer && /sw\.js/.test(q.headers.referer) ? 'worker' : 'page';
   asked.push({ rel, by, bytes: f ? f.body.length : 0, at: Date.now() });
-  if (!f) { r.writeHead(404); r.end(); return; }
+  if (!f) { r.writeHead(308, { location: '/' + a.to + (q.url.includes('?') ? q.url.slice(q.url.indexOf('?')) : '') }); r.end(); return; }
   if (q.headers['if-none-match'] === f.headers.etag) { asked[asked.length - 1].bytes = 0; r.writeHead(304, f.headers); r.end(); return; }
-  r.writeHead(200, { ...f.headers, 'content-length': f.body.length }); r.end(f.body);
+  r.writeHead(a.status, { ...f.headers, 'content-length': f.body.length }); r.end(f.body);
 });
 srv.on('sessionError', () => {}); srv.on('error', (e) => { throw e; });
 await new Promise((ok) => srv.listen(PORT + 1, '127.0.0.1', ok));
@@ -167,6 +175,7 @@ async function visit(g, cart, label, rate) {
     for (let i = 0; Date.now() < end; i++) { await g.key(keys[i % keys.length], 250); await sleep(250); }
     await g.ev('window.__t.play = false, 0');
   }
+  if (STAY && first) { await sleep(STAY); rec.stayed = came - c0; }
   if (PROF) { const p = await g.send('Profiler.stop'); fs.writeFileSync(path.join(OUT, 'prof_' + cart + '_' + label + '_' + rate + '.json'), JSON.stringify({ first, profile: p.result.profile })); }
   rec.t = JSON.parse(await g.ev("(function () { var T = window.__t; T.res = performance.getEntriesByType('resource').map(function (e) { return { n: e.name.replace(/^.*?\\/\\/[^/]*\\//, '').replace(/\\?.*$/, ''), a: Math.round(e.startTime), b: Math.round(e.responseEnd), size: e.transferSize }; }); var p = performance.getEntriesByType('paint'); T.fcp = p.length ? p[p.length - 1].startTime : 0; return JSON.stringify(T); })()"));
   rec.image = await g.ev("(function () { var M = window.EP && EP.App && EP.App.M; return M && M._ec_image_used ? M._ec_image_used() : 0; })()");   // the game came from its kept form
@@ -188,20 +197,21 @@ function summary(ev) {
 const all = [];
 for (const linkName of LINK_NAMES) for (const rate of CPUS) for (const cart of CARTS) for (let run = 0; run < RUNS; run++) {
   link = null; free.down = free.up = 0;
-  const g = await launch(path.join(OUT, '.profile'), dbg++, ['--ignore-certificate-errors', '--enable-features=LongAnimationFrameTiming']);
+  const g = await launch(path.join(OUT, '.profile'), dbg++, [trust, '--enable-features=LongAnimationFrameTiming']);
   try {
     if (PHONE) { await g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }); await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }); }
     await g.send('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
     await g.send('Emulation.setCPUThrottlingRate', { rate });
     link = LINKS[linkName];
     site = site1;
+    let had = true;
     for (const label of ['first', 'second', 'updated']) {
       if (label !== 'first' && !VISITS.includes('second') && !VISITS.includes('updated')) break;
       if (label === 'updated') { if (!VISITS.includes('updated')) break; site = site2; await g.send('Page.navigate', { url: 'about:blank' }); await sleep(500); link = LINKS[linkName]; free.down = free.up = 0; }
       if (label === 'second' && !VISITS.includes('second')) continue;
       const rec = await visit(g, cart, label, rate);
       if (VISITS.includes(label)) {
-        const c = { link: linkName, cpu: rate, cart, visit: label, run, load1: r1(os.loadavg()[0]), ...rec };
+        const c = { link: linkName, cpu: rate, cart, visit: label, run, worker: had, load1: r1(os.loadavg()[0]), ...rec };
         if (label === 'first' && VISITS.length > 1) { link = null; }   // the worker takes the rest at once: how long it needs is not the question
         all.push(c); console.error([linkName, rate + 'x', cart, label, 'run ' + run, Math.round(rec.first) + ' ms', JSON.stringify(rec.asked)].join(' '));
       }
@@ -210,8 +220,9 @@ for (const linkName of LINK_NAMES) for (const rate of CPUS) for (const cart of C
         await g.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await g.ev('EP.App.step(0, 620)');
         if (await g.ev("typeof EP.App.M._ec_image_step === 'function'")) for (let t = 0; t < 60000 && !(await g.ev("caches.match(new URL('made/" + cart + "', location.origin + location.pathname).href).then(function (r) { return !!r; })")); t += 200) await sleep(200);
         await g.send('Emulation.setCPUThrottlingRate', { rate });
-        await g.ev("navigator.serviceWorker ? navigator.serviceWorker.ready.then(function () { return 1; }) : 1");
-        for (let t = 0; t < 120000; t += 200) { if (await g.ev("navigator.serviceWorker.getRegistration().then(function (r) { return !!(r && r.active && !r.installing); })")) break; await sleep(200); }
+        let worker = false;   // (its registration goes away again when it cannot be installed: ten seconds without one, and there will be none)
+        for (let t = 0, none = 0; t < 120000 && none < 10000 && !worker; t += 200) { const r = await g.ev("navigator.serviceWorker.getRegistration().then(function (r) { return !r ? 0 : r.active && !r.installing ? 2 : 1; })"); worker = r === 2; none = r ? 0 : none + 200; if (!worker) await sleep(200); }
+        had = worker;
         await sleep(1500);
         if (VISITS.includes('first')) all[all.length - 1].total = came - rec.c0;
         await g.send('Page.navigate', { url: 'about:blank' }); await sleep(500);
@@ -230,7 +241,7 @@ for (const c of all) { const k = [c.link, c.cpu, c.cart, c.visit].join(' '); if 
 for (const [k, g] of groups) {
   g.sort((a, b) => (a.first || 1e9) - (b.first || 1e9)); const c = g[g.length >> 1], t = c.t, m = t.marks, p = t.wasm.find((w) => w.end) || { at: 0, end: 0 }, ld = t.loads.filter((l) => l.at < (c.first || 1e9)).pop() || { ms: 0 };
   const res = (n) => t.res.find((e) => e.n === n), mod = t.res.filter((e) => /^ember_console/.test(e.n)), cartRes = res('carts/' + c.cart + '.ember');
-  console.log(k.padEnd(30) + ' first picture ' + String(Math.round(c.first)).padStart(6) + ' ms (' + g.map((x) => Math.round(x.first)).join(', ') + ')  first tick ' + Math.round(t.tick1 || 0) + '  tick 60 ' + Math.round(t.tick60 || 0) + '  line ' + kb(c.atFirst) + ' KB' + (c.total ? ' of ' + kb(c.total) : '') +
+  console.log(k.padEnd(30) + ' first picture ' + String(Math.round(c.first)).padStart(6) + ' ms (' + g.map((x) => Math.round(x.first)).join(', ') + ')  first tick ' + Math.round(t.tick1 || 0) + '  tick 60 ' + Math.round(t.tick60 || 0) + '  line ' + kb(c.atFirst) + ' KB' + (c.total ? ' of ' + kb(c.total) : '') + (c.stayed ? ', until ' + STAY / 1000 + ' s later ' + kb(c.stayed) + ' KB' : '') + (c.worker ? '' : ' NO WORKER') +
     ' | page shown ' + Math.round(t.fcp) + ', scripts run ' + Math.round(m['page read'] || 0) + ', program fetched ' + mod.map((e) => e.a + '-' + e.b).join(' ') + ', compiled ' + Math.round(p.at) + '-' + Math.round(p.end) + ', ready ' + Math.round(m['program ready'] || 0) +
     (cartRes ? ', game fetched ' + cartRes.a + '-' + cartRes.b : '') + (c.image ? ', game from its kept form in ' : ', game compiled in ') + Math.round(ld.ms) + ' | KB ' + Object.entries(c.asked).map(([n, v]) => n + ' ' + v).join(', '));
   if (PLAY) {
