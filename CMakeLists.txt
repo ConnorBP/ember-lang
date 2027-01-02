@@ -822,6 +822,28 @@ if(NOT EMBER_WASM_INTERP)
     set_tests_properties(sysv_x64_classify PROPERTIES TIMEOUT 30)
 endif()
 
+# Made-up functions with stack places outside their frame given straight to the ARM64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
+# must refuse them at every level. It only writes bytes, so the test runs on every machine. emit_places_test_mut leaves out one check at a time;
+# its object comes first on the link line.
+if(NOT EMBER_WASM_INTERP)
+    add_executable(emit_places_test tests/emit_places_test.cpp)
+    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp)
+    target_include_directories(ember_arm64_place_fault_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_executable(emit_places_test_mut tests/emit_places_test.cpp $<TARGET_OBJECTS:ember_arm64_place_fault_objs>)
+    foreach(t ember_arm64_place_fault_objs emit_places_test_mut)
+        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1)
+    endforeach()
+    foreach(t emit_places_test emit_places_test_mut)
+        target_link_libraries(${t} PRIVATE ember ember_frontend ember_ed25519)
+        if(NOT MSVC)
+            target_compile_options(${t} PRIVATE -Werror=switch)      # a new ThinOp: named_places() must say which places it names
+        endif()
+    endforeach()
+    add_test(NAME emit_places COMMAND emit_places_test)
+    add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    set_tests_properties(emit_places emit_places_controls PROPERTIES TIMEOUT 300)
+endif()
+
 if(EMBER_LINUX_ARM64)
     add_executable(emit_arm64_test tests/emit_arm64_test.cpp)
     target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
