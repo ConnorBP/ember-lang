@@ -12,6 +12,7 @@
 // A field expression is Ember code that evaluates to an integer; wrap a bool with sbx_b(...).
 // `inject` is Ember code that runs at the start of every tick, before the cart's own tick (it sees the cart's globals).
 // `extra` is Ember code appended to the cart (helper functions the field expressions can call).
+// `saves` is a list of [slot, value] that stand in the save before the cart starts (its @entry sees them).
 const fs = require('fs');
 const path = require('path');
 
@@ -88,6 +89,7 @@ function loadCart(M, opts) {
   // a fresh boot: no saves, the seed, leaderboards online or offline
   const sp = M._ec_saves() >> 2;
   for (let i = 0; i < M._ec_save_count(); i++) M.HEAP32[sp + i] = 0;
+  for (const [i, v] of o.saves || []) M.HEAP32[sp + i] = v;
   M._ec_saves_dirty();
   M._ec_set_bootloader_mode(0);
   M._ec_lb_reset();

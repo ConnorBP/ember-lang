@@ -18,14 +18,14 @@ const ENDLESS = 'the run goes on for as long as the player lasts';
 // Wildfire Karts: the ticks of a race nobody can beat. The way is the laps (the grid stands behind the line, which only adds to it); in a tick a kart goes at most
 // its speed, and that is never more than the top speed of the fastest driver with a push (kstep: every speed is held to its target), made longer by the
 // inside of the sharpest bend at the wall: spd + spd * (x * bend / 1000) / 800. As if it drove like that from the first tick to the last.
-function kartsFastest(c, t) {
+function kartsStep(c, t) {
   let bend = 0, top = 0;
   for (let i = 0; i < c('RUN_ROW') / 2; i++) bend = Math.max(bend, Math.abs(c('TRK_RUN', t * c('RUN_ROW') + i * 2 + 1)));
   for (let d = 0; d < c('NDRV'); d++) top = Math.max(top, c('DRV_TOP', d));
   const spd = Math.floor(Math.floor(c('TOP') * top / 100) * c('BOOST_PCT') / 100);
-  const step = spd + Math.floor(spd * Math.floor(c('WALL') * bend / 1000) / 800);
-  return Math.ceil(c('LAPS') * c('TRK_N', t) * c('SEG') * 256 / step);
+  return spd + Math.floor(spd * Math.floor(c('WALL') * bend / 1000) / 800);
 }
+function kartsFastest(c, t) { return Math.ceil(c('LAPS') * c('TRK_N', t) * c('SEG') * 256 / kartsStep(c, t)); }
 const KARTS_RACE = (t) => ({ best: 'low', min: (c) => kartsFastest(c, t), max: (c) => c('SV_TIME') - 1, why: 'a time in ticks: at least the way at the highest speed there is, at most what the save keeps' });
 const KARTS_CUP = (heat) => ({ best: 'low', min: (c) => [0, 1, 2, 3].reduce((s, t) => s + kartsFastest(c, t), 0), max: (c) => c('SV_TIME') - 1, why: 'a time in ticks: the four races of the ' + heat + ' cup, each at least the way at the highest speed there is' });
 
@@ -191,7 +191,7 @@ function build(root) {
   return { text, problems: t.problems, table: t.games, names };
 }
 
-module.exports = { RULES, PLANNED, withoutComments, boardsOf, constantsOf, readGames, makeTable, build };
+module.exports = { kartsStep, kartsFastest, RULES, PLANNED, withoutComments, boardsOf, constantsOf, readGames, makeTable, build };
 
 if (require.main === module) {
   const root = path.resolve(__dirname, '..', '..');

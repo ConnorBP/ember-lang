@@ -1,5 +1,5 @@
 'use strict';
-// node console/tests/scoreboards/pars/calibrate.cjs <repo root> <module.js> [ember_pong|mosskeep|tidewatch] [--workers n]
+// node console/tests/scoreboards/pars/calibrate.cjs <repo root> <module.js> [ember_pong|mosskeep|tidewatch|ember_brawl|wildfire_karts] [--workers n]
 // Measures a cart's par constant from simulated play (docs/ROADMAP.md, "Global Scoreboards for Every Game") and writes
 // console/tests/scoreboards/pars.json (the per-run rows, the rule, the models, the replay choice and the par). The runs
 // are fixed by their seeds, so the result does not depend on the worker count. Not part of the gate (minutes of play).
@@ -8,7 +8,7 @@ const path = require('path');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 const Hm = require('./human.cjs');
 
-const BOTS = { ember_pong: './pong_bot.cjs', mosskeep: './mosskeep_bot.cjs', tidewatch: './tidewatch_bot.cjs' };
+const BOTS = { ember_pong: './pong_bot.cjs', mosskeep: './mosskeep_bot.cjs', tidewatch: './tidewatch_bot.cjs', ember_brawl: './brawl_bot.cjs', wildfire_karts: './karts_bot.cjs' };
 
 if (!isMainThread) {
   // a worker: one module, many runs
@@ -212,8 +212,79 @@ async function mosskeepMain() {
   console.log('wrote ' + path.relative(root, OUT) + ' (mosskeep par ' + par + ')');
 }
 
+const pct = (a, n) => Math.round(a * 100 / Math.max(1, n));
+const ranks = (list) => { const s = list.slice().sort((a, b) => a - b); return [0.1, 0.5, 0.9].map((q) => Hm.nearestRank(s, q)).concat(s[s.length - 1]); };
+
+// Ember Brawl has no par in its formula: what is measured is whether the number of the board is fair. Every kind of player climbs by the model (the cart plays
+// the same fights, pin.cjs replays some), once without a second try and once with as many as it takes.
+function brawlMain() {
+  const bot = require('./brawl_bot.cjs'), P = bot.PARAMS;
+  const freshMax = +/^const EB_FRESH_MAX: i64 = (\d+);/m.exec(require('../harness.cjs').readCart(root, cart))[1];
+  const rows = [], again = [], stats = [];
+  for (const heat of [0, 1]) for (const kind of Object.keys(P.kinds)) {
+    const runs = [];
+    for (let f = 0; f < P.fighters; f++) for (let seed = 1; seed <= P.seeds; seed++) {
+      const r = bot.climb({ f, heat, kind, seed, tries: 0, freshMax });
+      runs.push(r); rows.push([heat, kind, f, seed, r.value, r.score, Math.round(r.ticks / 60)].join(' '));
+    }
+    const fights = runs.flatMap((r) => r.fights), took = [0, 1, 2, 3, 4].map((i) => fights.reduce((a, x) => a + x.took[i], 0)), all = took.reduce((a, b) => a + b, 0);
+    const lost = [0, 1, 2, 3, 4].map((k) => runs.filter((r) => r.step === k).length);
+    const s = {
+      heat, kind, climbs: runs.length, value: ranks(runs.map((r) => r.value)), fightsWon: +(runs.reduce((a, r) => a + r.step, 0) / runs.length).toFixed(1), king: pct(runs.filter((r) => r.step === 5).length, runs.length),
+      wonAtStep: [0, 1, 2, 3, 4].map((k) => { const t = fights.filter((x) => x.step === k); return t.length ? pct(t.filter((x) => x.won).length, t.length) : null; }), endsAtStep: lost,
+      fightSeconds: ranks(fights.map((x) => Math.round(x.struck / 60))), ladderMinutes: +(Hm.nearestRank(runs.map((r) => r.ticks / 3600).sort((a, b) => a - b), 0.5)).toFixed(1),
+      healthLostTo: took.map((x) => pct(x, all)), freshPerFight: ranks(fights.map((x) => x.fresh)), fightsOverTheCap: pct(fights.filter((x) => x.fresh > freshMax).length, fights.length),
+    };
+    stats.push(s);
+    console.log((heat ? 'WILD ' : 'WARM ') + kind.padEnd(9) + ' value ' + s.value.join('/') + '  won at step % ' + s.wonAtStep.map(fmt).join(' ') + '  fight s ' + s.fightSeconds.join('/') + '  ladder ' + s.ladderMinutes + ' min  took % ' + s.healthLostTo.join(' ') + '  fresh ' + s.freshPerFight.join('/'));
+  }
+  for (const heat of [0, 1]) for (const kind of P.again) {
+    const runs = [];
+    for (let f = 0; f < P.fighters; f++) for (let seed = 1; seed <= 5; seed++) runs.push(bot.climb({ f, heat, kind, seed, tries: P.tries, freshMax }));
+    const s = { heat, kind, climbs: runs.length, king: pct(runs.filter((r) => r.step === 5).length, runs.length), fightsLost: ranks(runs.map((r) => r.lost)), minutes: ranks(runs.map((r) => Math.round(r.ticks / 3600))), value: ranks(runs.map((r) => r.value)) };
+    again.push(s);
+    console.log((heat ? 'WILD ' : 'WARM ') + kind.padEnd(9) + ' with up to ' + P.tries + ' tries more: king ' + s.king + ' %, lost ' + s.fightsLost.join('/') + ', minutes ' + s.minutes.join('/') + ', value ' + s.value.join('/'));
+  }
+  const store = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
+  store.ember_brawl = {
+    constant: 'EB_PAR_MEASURED', file: 'console/carts/ember_brawl/board.ember',
+    rule: 'no par is in the formula; the measurement shows that the number of the board is fair: it rises with the kind of player, a fight more beats any points, and tapping the guard until the time is over does not pay (at most freshMax fresh guards of a fight count)',
+    freshMax, PARAMS: P, date: new Date().toISOString().slice(0, 10),
+    percentiles: '10, 50, 90 percent, highest', stats, again, rowsFormat: 'heat kind fighter seed value score seconds', rows,
+  };
+  fs.writeFileSync(OUT, JSON.stringify(store, null, 1) + '\n');
+  console.log('wrote ' + path.relative(root, OUT) + ' (ember_brawl, ' + rows.length + ' climbs)');
+}
+
+// Wildfire Karts: the number is a time, so there is no par in it either. Measured is what kinds of players drive, in the cart, and that none comes near the time nobody can beat
+async function kartsMain() {
+  const bot = require('./karts_bot.cjs'), P = bot.PARAMS, kinds = Object.keys(P.kinds), tasks = [];
+  for (const kind of kinds) {
+    for (let track = 0; track < 4; track++) for (let seed = 1; seed <= P.races; seed++) tasks.push({ kind, track, seed });
+    for (const heat of [0, 1]) for (let seed = 1; seed <= P.cups; seed++) tasks.push({ kind, heat, seed });
+  }
+  const got = new Map(), key = (t) => JSON.stringify(t);
+  await pool(WORKERS, tasks, (t, r) => { if (r.error) { console.error(r.error); process.exit(1); } got.set(key(t), r.row); });
+  const rows = tasks.map((t) => got.get(key(t))), stats = [];
+  for (const [cup, n] of [[0, 4], [1, 2]]) for (let i = 0; i < n; i++) for (const kind of kinds) {
+    const t = rows.filter((x) => x[0] === cup && x[1] === i && x[2] === kind), s = { board: cup ? (i ? 'wild' : 'main') : 'track' + (i + 1), kind, runs: t.length, ticks: ranks(t.map((x) => x[5])), fastest: Math.min(...t.map((x) => x[5])), place: +(t.reduce((a, x) => a + x[6], 0) / t.length).toFixed(1) };
+    stats.push(s);
+    console.log(s.board.padEnd(7) + kind.padEnd(9) + ' seconds fastest ' + (s.fastest / 60).toFixed(1) + ', 10/50/90 %/slowest ' + s.ticks.map((x) => (x / 60).toFixed(1)).join('/') + ', place ' + s.place);
+  }
+  const store = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
+  store.wildfire_karts = {
+    rule: 'the number is the time on the clock; the measurement shows that it rises with every kind of player that drives worse and stays above the least time of tools/market/boards.json',
+    PARAMS: JSON.parse(JSON.stringify(P, (k, v) => (v instanceof Set ? [...v] : v))), date: new Date().toISOString().slice(0, 10), module: path.relative(root, modulePath),
+    percentiles: '10, 50, 90 percent, slowest', stats, rowsFormat: 'cup track-or-heat kind seed driver ticks place grass', rows: rows.map((r) => r.join(' ')),
+  };
+  fs.writeFileSync(OUT, JSON.stringify(store, null, 1) + '\n');
+  console.log('wrote ' + path.relative(root, OUT) + ' (wildfire_karts, ' + rows.length + ' runs)');
+}
+
 (async () => {
   if (cart === 'ember_pong') await pongMain();
   else if (cart === 'tidewatch') await tidewatchMain();
   else if (cart === 'mosskeep') await mosskeepMain();
+  else if (cart === 'ember_brawl') brawlMain();
+  else if (cart === 'wildfire_karts') await kartsMain();
 })();

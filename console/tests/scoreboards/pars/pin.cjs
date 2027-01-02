@@ -1,5 +1,5 @@
 'use strict';
-// The pins of the measured pars (called from the specs ember_pong.cjs, tidewatch.cjs and mosskeep.cjs). Two checks each:
+// The pins of the measured pars (called from the specs ember_pong.cjs, tidewatch.cjs, mosskeep.cjs, ember_brawl.cjs and wildfire_karts.cjs). Two checks each:
 //   1. the par is the measured one (cheap): the constant in the cart equals the par in pars.json, the par recomputed from
 //      the committed per-run rows with the committed rule equals it, and the models and parameters that produced the rows
 //      are the ones the bots and human.cjs export now
@@ -89,7 +89,85 @@ function campaign(cart, constName, botFile, ctx) {
   ]);
 }
 
+// Ember Brawl: no par is in the formula. The record shows that the number of the board is fair, and the rows are climbs that can be made again at any time.
+function brawl(ctx) {
+  const { root, M, H, check, src } = ctx;
+  const bot = require('./brawl_bot.cjs'), lib = require('../../ember_brawl_bots/lib.cjs');
+  const rec = load(root, 'ember_brawl');
+  const capOf = (s) => { const m = /^const EB_FRESH_MAX: i64 = (\d+);/m.exec(s); return m ? +m[1] : -1; };
+  const median = (rows, heat, kind, of) => Hm.nearestRank(rows.filter((r) => r.heat === heat && r.kind === kind).map(of).sort((a, b) => a - b), 0.5);
+
+  function chkRows(s0, say) {
+    const cap = capOf(s0);
+    say(/^const EB_PAR_MEASURED: i64 = 1;/m.test(s0), 'the board is open');
+    say(cap === rec.freshMax, 'the cart counts as many fresh guards a fight as the record (' + cap + ', ' + rec.freshMax + '); ' + REDO('ember_brawl'));
+    say(same(rec.PARAMS, JSON.parse(JSON.stringify(bot.PARAMS))), 'the recorded players are the bot\'s now; ' + REDO('ember_brawl'));
+    const rows = rec.rows.map((r) => { const v = r.split(' '); return { heat: +v[0], kind: v[1], f: +v[2], seed: +v[3], value: +v[4], score: +v[5] }; });
+    say(rows.length === 2 * Object.keys(rec.PARAMS.kinds).length * 4 * rec.PARAMS.seeds, 'every climb is recorded (' + rows.length + ')');
+    let off = 0, n = 0;
+    const made = [];
+    for (const r of rows) {
+      if (r.seed > 5) continue;
+      n++;
+      const c = bot.climb({ f: r.f, heat: r.heat, kind: r.kind, seed: r.seed, tries: 0, freshMax: cap });
+      made.push({ heat: r.heat, kind: r.kind, value: c.value });
+      if (c.value !== r.value || c.score !== r.score) off++;
+    }
+    say(off === 0, n + ' recorded climbs come out again as they were (' + off + ' differ); ' + REDO('ember_brawl'));
+    // who plays better stands higher, on both ladders
+    const med = (heat, kind) => median(made, heat, kind, (r) => r.value);
+    say(med(0, 'first') < med(0, 'reader') && med(0, 'reader') < med(0, 'good'), 'WARM: the first evening, who reads the signs, who guards and strikes back: ' + ['first', 'reader', 'good'].map((k) => med(0, k)).join(' < '));
+    say(med(1, 'first') < med(1, 'reader') && med(1, 'reader') < med(1, 'good'), 'WILD: the same: ' + ['first', 'reader', 'good'].map((k) => med(1, k)).join(' < '));
+    // who taps the guard until the time is over has no higher value than the same player who fights: compared where both beat the king
+    const points = (kind) => made.filter((r) => r.heat === 0 && r.kind === kind && r.value >= 5 * bot.FIGHT).map((r) => r.value % bot.FIGHT).sort((a, b) => a - b);
+    const g = points('good'), t = points('tapper');
+    say(t.length >= 3 && Hm.nearestRank(t, 0.5) < Hm.nearestRank(g, 0.5) * 1.25, 'tapping the guard until the time is over does not pay: ' + Hm.nearestRank(t, 0.5) + ' points against ' + Hm.nearestRank(g, 0.5) + ' of the same player who fights');
+  }
+  H.verify(check, 'the Ember Brawl board is the measured one (players, climbs, fairness)', chkRows, src, [
+    { name: 'every fresh guard counting', patches: ['const EB_FRESH_MAX: i64 = ' + rec.freshMax + ';', 'const EB_FRESH_MAX: i64 = 1000;'] },
+    { name: 'the board switched off', patches: ['const EB_PAR_MEASURED: i64 = 1;', 'const EB_PAR_MEASURED: i64 = 0;'] },
+  ]);
+
+  // a climb in the cart, button for button: every fight ends as in the model, with the same score on the card and the same value in the save
+  function chkReplay(s0, say) {
+    const S = new lib.Sess(M);
+    S.start(lib.instrument(s0), { saves: [], seed: 41 }); S.noDraw(true);
+    const r = bot.replay(S, { f: 0, heat: 0, kind: 'first', seed: 3, tries: 1, freshMax: rec.freshMax });
+    say(r.bad.length === 0 && r.end.fights.length >= 3, 'the cart plays the climb of the model: ' + r.end.fights.map((x) => (x.won ? 'W' : 'L')).join('') + ', value ' + r.end.value + ' (' + r.bad.slice(0, 2).join('; ') + ')');
+  }
+  H.verify(check, 'an Ember Brawl climb by the model is the climb in the cart', chkReplay, src, [
+    { name: 'a lost try that does not halve the points of the board', patches: ['g_score = g_score / 2; g_btry += 1; begin_fight();', 'g_score = g_score / 2; begin_fight();'] },
+  ]);
+}
+
+// Wildfire Karts: the number is the time. The record shows that it follows the driving, and that nobody comes near the time the server takes as impossible.
+function karts(ctx) {
+  const { root, M, H, check, src } = ctx;
+  const bot = require('./karts_bot.cjs');
+  const rec = load(root, 'wildfire_karts');
+  const table = require(path.join(root, 'tools/market/boards.json')).games.wildfire_karts;
+  const rows = rec.rows.map((r) => { const v = r.split(' '); return { board: v[0] === '1' ? (v[1] === '1' ? 'wild' : 'main') : 'track' + (+v[1] + 1), cup: +v[0], at: +v[1], kind: v[2], seed: +v[3], ticks: +v[5] }; });
+  const med = (board, kind) => Hm.nearestRank(rows.filter((r) => r.board === board && r.kind === kind).map((r) => r.ticks).sort((a, b) => a - b), 0.5);
+  const plain = JSON.parse(JSON.stringify(bot.PARAMS, (k, v) => (v instanceof Set ? [...v] : v)));
+  check(same(rec.PARAMS, plain) && rows.length === Object.keys(plain.kinds).length * (4 * plain.races + 2 * plain.cups), 'the recorded karts players are the bot\'s now, every run is there (' + rows.length + '); ' + REDO('wildfire_karts'));
+  for (const b of Object.keys(table)) {
+    const t = rows.filter((r) => r.board === b).map((r) => r.ticks), lo = Math.min(...t), hi = Math.max(...t);
+    check(med(b, 'good') < med(b, 'careful') && med(b, 'careful') < med(b, 'first'), b + ': who reads the boards is faster than who only brakes, and he than who does neither (' + ['good', 'careful', 'first'].map((k) => (med(b, k) / 60).toFixed(1)).join(' < ') + ' s)');
+    check(lo > table[b].min * 1.1 && hi < table[b].max, b + ': the fastest run (' + lo + ') is well above the least time of the table (' + table[b].min + '), the slowest (' + hi + ') below the longest (' + table[b].max + ')');
+  }
+  // one recorded race comes out again in the cart to the tick
+  const again = rows.filter((r) => r.cup === 0 && r.at === 0 && r.kind === 'good' && r.seed === 1)[0];
+  function chkReplay(s0, say) {
+    const mod = Object.create(M); mod.wkSess = null; mod.wkSrc = null;
+    const got = bot.runOne(mod, H, s0, { kind: again.kind, track: again.at, seed: again.seed }).row;
+    say(got[5] === again.ticks, 'the recorded race of the good driver on the first track takes ' + again.ticks + ' ticks again (' + got[5] + '); ' + REDO('wildfire_karts'));
+  }
+  H.verify(check, 'a recorded race of Wildfire Karts replays exactly', chkReplay, src, [
+    { name: 'a weaker push after a drift', patches: ['const BOOST_T: i64[4] = [0, 32, 58, 92];', 'const BOOST_T: i64[4] = [0, 30, 54, 88];'] },
+  ]);
+}
+
 const tidewatch = (ctx) => campaign('tidewatch', 'TW_PAR_SECS', './tidewatch_bot.cjs', ctx);
 const mosskeep = (ctx) => campaign('mosskeep', 'MK_PAR_SECS', './mosskeep_bot.cjs', ctx);
 
-module.exports = { pong, tidewatch, mosskeep, load, REDO, same };
+module.exports = { pong, tidewatch, mosskeep, brawl, karts, load, REDO, same };
