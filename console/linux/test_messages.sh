@@ -283,7 +283,7 @@ grep -q '^DONE cart=launcher' <<< "$OUT" || fail "a hold of Select+Start must st
 echo "  [ok] a hold of Select+Start still goes to the launcher"
 
 # ---- 3b. the settings screen, the settings file, the focus pause and --watch -------------------------------------------------------------
-# SELECT alone on the pause screen opens SETTINGS (VOLUME, SCREEN LOOK, BORDER, CALM, SHOW SPEED, BACK); Left and Right change the row at once
+# SELECT alone on the pause screen opens SETTINGS (VOLUME, SCREEN LOOK, BORDER, CALM, SHOW SPEED, GLOW, BACK); Left and Right change the row at once
 # and each change is written to settings.txt beside the saves. Pad bits: left 1 right 2 up 4 down 8 A 16 B 32 start 64 select 128.
 SETIN="20:192,25:0,30:128,33:0,40:2,42:0,45:8,47:0,50:2,52:0,55:8,57:0,60:2,62:0,65:8,67:0,70:2,72:0,75:8,77:0,80:2,82:0"
 run "settings" dummy runner --ticks 90 "${ARGS[@]}" --input "$SETIN"
@@ -688,13 +688,19 @@ CART
             N=$((N + 1)); DIR="$TMP/c$N"; mkdir -p "$DIR/scripts" "$DIR/saves"; CASES+=("$DIR"); write_carts "$DIR/scripts"; PPM="$DIR/win.ppm"
             slow() { OUT="$( ( export SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy ${PACE[@]+"${PACE[@]}"}
                 timeout -k 5 120 "$BIN" --scripts-dir "$DIR/scripts" --saves-dir "$DIR/saves" --cart slowgpu --seed 42 --status off --dump-window-ppm "$PPM" "$@" 2>&1 ) )" || fail "guard slow: $OUT"; }
-            slow --ticks 60 "${GLA[@]}" --messages on
+            # (the guard judges pictures, and how many ticks lie between two of them is the machine's business: each run has 200 ticks for the message to come, and what follows is counted from there)
+            slow --ticks 200 "${GLA[@]}" --messages on
             grep -q 'the GPU path is off (off:' <<< "$OUT" || fail "guard slow: the guard did not switch the shaders off: $OUT"
             panel_shown || fail "guard slow: no NO GRAPHICS message in the window"
-            slow --ticks 90 "${GLA[@]}" --messages on --input "40:16,42:0"      # CARRY ON is the only choice
+            slow --ticks 255 "${GLA[@]}" --messages on --input "200:16,202:0"      # CARRY ON is the only choice
             no_panel || fail "guard slow: CARRY ON did not close the message"
-            [ "$(traced)" = "10 20 30 40 50 " ] || fail "guard slow: the game stopped or the message came again: '$(traced)'"
-            slow --ticks 60 "${GLA[@]}" --messages off
+            # The game stood from the message's tick to the press, and then ran its 55 ticks: the last number it says (every tenth tick) is 50 or 60 after the last before the message. Had it not stood, it
+            # would say 250; had it stopped for good, or the message come again, nothing after the press.
+            last="$(grep -E '^[0-9]+$' <<< "$OUT" | tail -n 1 || true)"
+            before="$(sed '/the GPU path is off/,$d' <<< "$OUT" | grep -E '^[0-9]+$' | tail -n 1 || true)"
+            ran=$(( ${last:-0} - ${before:-0} ))
+            [ "$ran" = 50 ] || [ "$ran" = 60 ] || fail "guard slow: the game stopped or the message came again: '$(traced)', the message after '${before:-0}'"
+            slow --ticks 200 "${GLA[@]}" --messages off
             no_panel || fail "guard slow control: the message is there with --messages off"
             grep -q 'the GPU path is off' <<< "$OUT" || fail "guard slow control: the stderr line is gone"
             echo "  [ok] the guard switched the graphics off for being too slow: NO GRAPHICS over the game, CARRY ON goes on (shown once), the control shows nothing but the log line"
