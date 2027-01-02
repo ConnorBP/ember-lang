@@ -31,8 +31,8 @@ sunward x64 c6517b11bd7893b4 fns=142 bytes=880176 hash=f24debee3bd14070
 sunward arm64 c6517b11bd7893b4 fns=142 bytes=794816 hash=e96a7827b6110a9e
 updraft x64 eac6b5ad5a6a8ae7 fns=125 bytes=559758 hash=31a3bc56f794e290
 updraft arm64 eac6b5ad5a6a8ae7 fns=125 bytes=502091 hash=6c50e2d673d351de
-cairnlight x64 c44b82d3340b8a67 fns=2050 bytes=8620477 hash=759c021eecea6d47
-cairnlight arm64 c44b82d3340b8a67 fns=2050 bytes=7841321 hash=65e0c724206ed670
+cairnlight x64 9f60f655cdef5dd2 fns=2054 bytes=8621472 hash=62cb5e6fa1b5d3f7
+cairnlight arm64 9f60f655cdef5dd2 fns=2054 bytes=7841057 hash=f1ea6fc0f5abc7ad
 glasskey_hall x64 c35d4a74e0084ab6 fns=190 bytes=810724 hash=99a7c3fa37e50f40
 glasskey_hall arm64 c35d4a74e0084ab6 fns=190 bytes=734596 hash=d76108f73f23ec26
 lantern_wall x64 e109c768089c3014 fns=283 bytes=1027865 hash=ecf70edec42aba5a
@@ -57,5 +57,5 @@ wildfire_karts x64 b3fd1339bf2bc211 fns=216 bytes=1229686 hash=a3c486fad2485eb3
 wildfire_karts arm64 b3fd1339bf2bc211 fns=216 bytes=1104567 hash=0f887c26e026acb4
 ember_brawl x64 5023287dc9f35a6f fns=236 bytes=1574321 hash=f65a2b2c579ca9f7
 ember_brawl arm64 5023287dc9f35a6f fns=236 bytes=1422464 hash=8af6e11a8923cb72
-launcher x64 31158f9d4c3f669b fns=44 bytes=285702 hash=cd23e5e78236296a
-launcher arm64 31158f9d4c3f669b fns=44 bytes=253199 hash=31b2ec9914ef0c32
+launcher x64 124dfac642da7503 fns=44 bytes=285676 hash=4eb50da8f99c2b89
+launcher arm64 124dfac642da7503 fns=44 bytes=253175 hash=66e56034a481a0d4
