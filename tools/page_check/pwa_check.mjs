@@ -288,10 +288,14 @@ try {
     check(await waitP("navigator.serviceWorker.getRegistration().then(function (r) { return !!r.waiting && r.waiting.state === 'installed'; })", 60000), 'the new worker installs and waits');
     const r1 = (await regs())[0];
     check(r1.active === 'activated' && r1.waiting === 'installed', 'the old worker is still the active one while the page is open ' + JSON.stringify(await regs()));
-    check(JSON.stringify((await cacheKeys()).sort()) === JSON.stringify(['ember-pocket-' + V1, 'ember-pocket-' + V2].sort()), 'both versions\' caches exist: the old one is kept for the open page');
+    check(JSON.stringify((await workerKeys()).sort()) === JSON.stringify(['ember-pocket-' + V1, 'ember-pocket-' + V2].sort()), 'both versions\' caches exist: the old one is kept for the open page');
     {
       const want2 = precacheOf(site2).map((e) => new URL(e, APP).href), have2 = await cacheUrls('ember-pocket-' + V2);
       check(want2.length === have2.length && want2.every((u) => have2.includes(u)), 'the new cache is complete (' + have2.length + ' of ' + want2.length + '; missing ' + want2.filter((u) => !have2.includes(u)).slice(0, 3).join(' ') + ')');
+    }
+    {
+      const again = seen.filter((s) => /^\/app\/(ember_console\.wasm|ember_console_page\.js|carts\/\w+\.ember)/.test(s.path));
+      check(again.length === 0 && seen.some((s) => s.path.startsWith('/app/app.js?')), 'an update that leaves the program and the games as they are fetches none of them again (' + seen.length + ' requests; ' + again.slice(0, 3).map((s) => s.path).join(' ') + ')');
     }
     seen.length = 0;
     await ev("document.getElementById('apiPanel').open = true; document.getElementById('musicPanel').open = true; 1");

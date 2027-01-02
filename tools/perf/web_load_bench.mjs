@@ -1,15 +1,17 @@
 // node tools/perf/web_load_bench.mjs [repo_root]   HS=/usr/bin/chromium OUT=<fresh empty folder>
-//   [SITE=<staged site folder>] [CARTS=launcher,ridge_run,cairnlight] [LINKS=none,4g,3g] [CPUS=1,4,6] [VISITS=first,second] [RUNS=3] [PLAY=0] [PHONE=1]
-//   [QUERY=worker=1] [TRACE=1] [PORT=9811 DBG=9813] [JSON=<file for all numbers>]
+//   [SITE=<staged site folder>] [SITE2=<the next one>] [CARTS=launcher,ridge_run,cairnlight] [LINKS=none,4g,3g] [CPUS=1,4,6] [VISITS=first,second] [RUNS=3] [PLAY=0] [PHONE=1]
+//   [QUERY=worker=1] [TRACE=1] [PROF=1] [PORT=9811 DBG=9813] [JSON=<file for all numbers>]
 // How long a player waits. It opens the STAGED site (SITE, or the repository staged into OUT) as a host like Cloudflare Pages serves it: HTTP/2 over TLS, brotli 4,
 // the same Cache-Control, the service worker too. All connections of the browser, the page's and the worker's, go through ONE line: a proxy with one queue
 // that lets through LINKS' kbit/s and adds its round trip (the browser's own slowed network is given to each part alone, so a worker that fetches in the background would cost
 // nothing). CPUS slows the page's main thread (Emulation.setCPUThrottlingRate); other threads (the browser compiles WebAssembly on them) stay as fast as this machine.
 //   first    an empty browser;
 //   second   the same browser again, once its worker has everything (the page left and opened anew);
+//   updated  the same once more, after the site was published anew (SITE2: the same staged site with a small change in one script);
 // For each: the time to the first picture of the game that was asked for (EP.App.state.loaded with it, and the picture after), what came over the line until then and in all,
 // the parts of the start, and with PLAY=<seconds> what playing is like: a tick, a picture (the page's frame), pictures a second, tasks over 50 ms and what they were.
-// The middle one of RUNS is printed; JSON keeps all. TRACE=1: the browser's own record of the main thread's time until the first picture, by kind and by file.
+// The middle one of RUNS is printed; JSON keeps all. TRACE=1: the browser's own record of the main thread's time until the first picture, by kind and by file; PROF=1: a profile
+// of the page's functions from the address to the end of the play, for a viewer of .cpuprofile files (both lie in OUT).
 // This machine is no phone and is shared: compare rows of one run, not of two days.
 import http2 from 'node:http2';
 import net from 'node:net';
@@ -26,7 +28,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const PORT = +(process.env.PORT || 9811), DBG = +(process.env.DBG || 9813);
 const list = (name, def) => (process.env[name] || def).split(',').filter(Boolean);
 const CARTS = list('CARTS', 'launcher,ridge_run,cairnlight'), LINK_NAMES = list('LINKS', 'none,4g,3g'), CPUS = list('CPUS', '1,4,6').map(Number), VISITS = list('VISITS', 'first,second');
-const RUNS = +(process.env.RUNS || 3), PLAY = +(process.env.PLAY || 0), PHONE = process.env.PHONE !== '0', QUERY = process.env.QUERY || '', TRACE = process.env.TRACE === '1';
+const RUNS = +(process.env.RUNS || 3), PLAY = +(process.env.PLAY || 0), PHONE = process.env.PHONE !== '0', QUERY = process.env.QUERY || '', TRACE = process.env.TRACE === '1', PROF = process.env.PROF === '1';
 // WebPageTest's profiles: kbit/s down and up, round trip in ms
 const LINKS = { none: null, '4g': { down: 9000, up: 9000, rtt: 170 }, '3g': { down: 1600, up: 768, rtt: 150 } };
 
@@ -38,8 +40,9 @@ if (!site) {
 }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.ember': 'text/plain; charset=utf-8', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown' };
 const PACKED = /\.(html|js|css|json|ember|wasm|webmanifest|txt|md)$/, files = new Map();
+const site1 = site, site2 = process.env.SITE2 ? path.resolve(process.env.SITE2) : '';
 function file(rel) {
-  let f = files.get(rel);
+  let f = files.get(site + '\n' + rel);
   if (f === undefined) {
     const p = path.join(site, rel); f = null;
     if (p.startsWith(site + path.sep) && fs.existsSync(p) && fs.statSync(p).isFile()) {
@@ -47,11 +50,11 @@ function file(rel) {
       const body = PACKED.test(p) ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : raw;
       f = { raw: raw.length, body, headers: { 'content-type': MIME[ext] || 'application/octet-stream', etag: 'W/"' + zlib.crc32(raw).toString(16) + raw.length + '"', 'cache-control': /\.(js|css)$/.test(p) ? 'public, max-age=14400, must-revalidate' : 'public, max-age=0, must-revalidate', ...(PACKED.test(p) ? { 'content-encoding': 'br' } : {}) } };
     }
-    files.set(rel, f);
+    files.set(site + '\n' + rel, f);
   }
   return f;
 }
-for (const d of fs.readdirSync(site, { recursive: true })) file(String(d).split(path.sep).join('/'));   // packed before anything is timed
+for (const w of [site2, site1].filter(Boolean)) { site = w; for (const d of fs.readdirSync(site, { recursive: true })) file(String(d).split(path.sep).join('/')); }   // packed before anything is timed
 let asked = [];
 const key = path.join(OUT, 'key.pem'), cert = path.join(OUT, 'cert.pem');
 if (!fs.existsSync(key)) execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', cert, '-days', '30', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
@@ -142,6 +145,7 @@ async function visit(g, cart, label, rate) {
   const from = asked.length, c0 = came, t0 = Date.now();
   const events0 = g.events.length;
   if (TRACE) await g.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'v8', 'disabled-by-default-v8.compile', 'v8.wasm', 'blink.user_timing'] } });
+  if (PROF) { await g.send('Profiler.enable'); await g.send('Profiler.setSamplingInterval', { interval: 500 }); await g.send('Profiler.start'); }
   const q2 = [cart === 'launcher' ? '' : 'cart=' + cart, QUERY].filter(Boolean).join('&');
   await g.send('Page.navigate', { url: ORIGIN + '/' + (q2 ? '?' + q2 : '') });
   let first = 0;
@@ -161,6 +165,7 @@ async function visit(g, cart, label, rate) {
     for (let i = 0; Date.now() < end; i++) { await g.key(keys[i % keys.length], 250); await sleep(250); }
     await g.ev('window.__t.play = false, 0');
   }
+  if (PROF) { const p = await g.send('Profiler.stop'); fs.writeFileSync(path.join(OUT, 'prof_' + cart + '_' + label + '_' + rate + '.json'), JSON.stringify({ first, profile: p.result.profile })); }
   rec.t = JSON.parse(await g.ev("(function () { var T = window.__t; T.res = performance.getEntriesByType('resource').map(function (e) { return { n: e.name.replace(/^.*?\\/\\/[^/]*\\//, '').replace(/\\?.*$/, ''), a: Math.round(e.startTime), b: Math.round(e.responseEnd), size: e.transferSize }; }); var p = performance.getEntriesByType('paint'); T.fcp = p.length ? p[p.length - 1].startTime : 0; return JSON.stringify(T); })()"));
   if (trace) rec.trace = summary(trace);
   return rec;
@@ -186,19 +191,22 @@ for (const linkName of LINK_NAMES) for (const rate of CPUS) for (const cart of C
     await g.send('Page.addScriptToEvaluateOnNewDocument', { source: PROBE });
     await g.send('Emulation.setCPUThrottlingRate', { rate });
     link = LINKS[linkName];
-    for (const label of ['first', 'second']) {
-      if (label === 'second' && !VISITS.includes('second')) break;
+    site = site1;
+    for (const label of ['first', 'second', 'updated']) {
+      if (label !== 'first' && !VISITS.includes('second') && !VISITS.includes('updated')) break;
+      if (label === 'updated') { if (!VISITS.includes('updated')) break; site = site2; await g.send('Page.navigate', { url: 'about:blank' }); await sleep(500); link = LINKS[linkName]; free.down = free.up = 0; }
+      if (label === 'second' && !VISITS.includes('second')) continue;
       const rec = await visit(g, cart, label, rate);
       if (VISITS.includes(label)) {
         const c = { link: linkName, cpu: rate, cart, visit: label, run, load1: r1(os.loadavg()[0]), ...rec };
-        if (label === 'first' && VISITS.includes('second')) { link = null; }   // the worker takes the rest at once: how long it needs is not the question
+        if (label === 'first' && VISITS.length > 1) { link = null; }   // the worker takes the rest at once: how long it needs is not the question
         all.push(c); console.error([linkName, rate + 'x', cart, label, 'run ' + run, Math.round(rec.first) + ' ms', JSON.stringify(rec.asked)].join(' '));
       }
-      if (label === 'first' && VISITS.includes('second')) {
+      if (label === 'first' && (VISITS.includes('second') || VISITS.includes('updated'))) {
         await g.ev("navigator.serviceWorker ? navigator.serviceWorker.ready.then(function () { return 1; }) : 1");
         for (let t = 0; t < 120000; t += 200) { if (await g.ev("navigator.serviceWorker.getRegistration().then(function (r) { return !!(r && r.active && !r.installing); })")) break; await sleep(200); }
         await sleep(1500);
-        all[all.length - 1].total = came - rec.c0;
+        if (VISITS.includes('first')) all[all.length - 1].total = came - rec.c0;
         await g.send('Page.navigate', { url: 'about:blank' }); await sleep(500);
         link = LINKS[linkName]; free.down = free.up = 0;
       }

@@ -3728,7 +3728,7 @@
     return new Promise(function (resolve, reject) {
       const s = document.createElement('script');
       const stamp = document.querySelector('meta[name="ember-build"]');   // set by the staging script; absent in the repo page
-      s.src = stamp ? src + '?v=' + encodeURIComponent(stamp.content) : src;
+      s.src = stamp && src.indexOf('?') < 0 ? src + '?v=' + encodeURIComponent(stamp.content) : src;
       s.onload = function () { resolve(); };
       s.onerror = function () { reject(new Error('could not load ' + src)); };
       document.head.appendChild(s);

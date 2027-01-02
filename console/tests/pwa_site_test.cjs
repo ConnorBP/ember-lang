@@ -132,9 +132,11 @@ const precache = precacheOf(swText);
 check(versionOf(swText) === stamp, 'the worker version is the build stamp ' + stamp);
 check(!/skipWaiting\s*\(|clients\.claim\s*\(/.test(swText), 'the worker never calls skipWaiting or clients.claim');
 const plain = (e) => e.replace(/\?v=.*$/, '');
+const program = (/wasmBuild="([0-9a-f]{16})"/.exec(read(path.join(site, 'ember_console_page.js'))) || [])[1];   // the digits of the program's two halves (stage_program.py)
+const HALVES = ['ember_console_page.js?v=' + program, 'ember_console.wasm?v=' + program], own = (e) => HALVES.includes(e);
 check(precache.every((e) => e === './' || staged.includes(plain(e))), 'every precache entry is a staged file');
 check(precache[0] === './' && new Set(precache).size === precache.length, 'the page is the first entry, once, and no entry repeats');
-check(precache.every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(plain(e)) && (!/\.(js|css)$/.test(plain(e)) || e.endsWith('?v=' + stamp))), 'every script and stylesheet is keyed as the page asks for it, with ?v=' + stamp);
+check(precache.filter((e) => !own(e)).every((e) => (/\.(js|css)\?v=/.test(e)) === /\.(js|css)$/.test(plain(e)) && (!/\.(js|css)$/.test(plain(e)) || e.endsWith('?v=' + stamp))), 'every script and stylesheet is keyed as the page asks for it, with ?v=' + stamp);
 {
   // the page's fonts are files of the site, offline too: no stylesheet, script or font URL points at another host
   const fcss = read(path.join(site, 'fonts.css'));
@@ -158,7 +160,7 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
     'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
 const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
-const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css|wasm)$/.test(f) ? f + '?v=' + stamp : f));
+const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : HALVES.map(plain).includes(f) ? f + '?v=' + program : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
   const kit = staged.filter((f) => f.startsWith('agent/'));
@@ -177,7 +179,7 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
   check(lazy.length >= 6 && lazyMissing.length === 0, 'the precache holds every lazily loaded part (' + lazy.length + ' named in app.js; missing: ' + lazyMissing.join(', ') + ')');
   const groups = [...app.matchAll(/EP\.Load\.group\(\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
   check(groups.every((f) => precache.includes(f + '?v=' + stamp)), 'and every file of the groups that are loaded later (' + groups.length + ')');
-  check(precache.includes('ember_console.wasm?v=' + stamp) && precache.includes('ember_console_page.js?v=' + stamp) && !precache.some((e) => plain(e) === 'ember_console.js'), 'the precache holds the program in two halves and not a second time in one file');
+  check(HALVES.every((e) => precache.includes(e)) && !precache.some((e) => plain(e) === 'ember_console.js'), 'the precache holds the program in two halves and not a second time in one file');
 }
 
 console.log('-- the program in two halves (tools/pwa/stage_program.py)');
@@ -186,7 +188,7 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
   check(whole === read(path.join(WEB, 'ember_console.js')), 'ember_console.js is on the site as it is (the agent kit takes it, and the page when something is wrong with the halves)');
   const text = whole.slice(whole.indexOf('base64Decode("') + 14), program = Buffer.from(text.slice(0, text.indexOf('"')), 'base64');
   check(program.length > 1e6 && wasm.subarray(0, program.length).equals(program), 'ember_console.wasm is the program of ember_console.js, byte by byte');
-  const digits = require('crypto').createHash('sha256').update(program).digest('hex').slice(0, 16);
+  const digits = require('crypto').createHash('sha256').update(program).update(half.replace(/createEmberConsole\.wasmBuild=.*\n$/, '')).digest('hex').slice(0, 16);
   check(wasm.subarray(program.length + 2).toString('latin1') === '\x0bember.build' + digits && WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'ember.build').length === 1, 'with the digits of its build at the end, in a section of their own');
   check(half.endsWith('createEmberConsole.wasmBuild="' + digits + '";\n') && half.length < 60000 && half.includes('base64Decode("")'), 'ember_console_page.js is the rest of it, with the same digits (' + half.length + ' bytes)');
   const at = index.indexOf('EmberStart = ');
@@ -203,10 +205,10 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
     return { asked, links, start: w.EmberStart };
   };
   const plainPage = run(''), ridge = run('?cart=ridge_run'), js = run('?js=1');
-  check(plainPage.asked.join() === 'ember_console.wasm?v=' + stamp + ',carts/index.json' && plainPage.start.script === 'ember_console_page.js', 'the plain page asks for the program and the list of games before anything else');
+  check(plainPage.asked.join() === HALVES[1] + ',carts/index.json' && plainPage.start.script === HALVES[0], 'the plain page asks for the program and the list of games before anything else');
   check(ridge.asked[2] === 'carts/ridge_run.ember?v=' + games.ridge_run && ridge.asked.length === 3, 'a page with ?cart= for its game too');
   check(run('?cart=nosuchgame').asked.length === 2 && run('?cart=__proto__').asked.length === 2, 'a name that is no game asks for nothing more');
-  check(ridge.links.length === 1 && ridge.links[0].rel === 'preload' && ridge.links[0].href === 'ember_console_page.js?v=' + stamp, 'the script around the program is fetched ahead, under the address app.js asks for');
+  check(ridge.links.length === 1 && ridge.links[0].rel === 'preload' && ridge.links[0].href === HALVES[0], 'the script around the program is fetched ahead, under the address app.js asks for');
   check(js.asked.length === 0 && js.links.length === 0 && !js.start && !run('', '#js').start && !run('', '#mock').start, 'a page that will not use the program asks for nothing');
   check(!run('', '', { WebAssembly: { validate: () => false } }).start, 'nor does a browser whose WebAssembly has no exceptions: app.js gives it the JavaScript form');
   const first = ridge.start.take('carts/index.json');
@@ -256,18 +258,18 @@ console.log('-- _headers');
 // ---- the worker's routing, in a fake worker scope ----
 console.log('-- sw.js in a fake scope');
 const ORIGIN = 'https://example.test', SCOPE = ORIGIN + '/app/', VERSION = versionOf(swText);
-function boot(serve) {
-  const handlers = {}, store = new Map(), log = { fetched: [] };
+function boot(serve, before) {   // before: caches that are there already
+  const handlers = {}, store = new Map(before || []), log = { fetched: [], timers: [] };
   const cacheOf = (name) => {
     if (!store.has(name)) store.set(name, new Map());
     const m = store.get(name);
     const keyOf = (r) => typeof r === 'string' ? new URL(r).href : (r.url || r.href);
     return { put: async (r, res) => { m.set(keyOf(r), res); }, match: async (r) => { const hit = m.get(keyOf(r)); return hit ? hit.clone() : undefined; }, keys: async () => [...m.keys()] };
   };
-  const caches = { open: async (n) => cacheOf(n), keys: async () => [...store.keys()], delete: async (n) => store.delete(n) };
+  const caches = { open: async (n) => cacheOf(n), keys: async () => [...store.keys()], delete: async (n) => store.delete(n), match: async (r) => { for (const m of store.values()) { const hit = m.get(typeof r === 'string' ? r : r.url); if (hit) return hit.clone(); } return undefined; } };
   const fetchFake = async (req) => { const url = new URL(typeof req === 'string' ? req : req.url).href; log.fetched.push(url); return serve(url, req); };
   const self = { registration: { scope: SCOPE }, location: { href: SCOPE + 'sw.js', origin: ORIGIN }, addEventListener: (t, f) => { handlers[t] = f; } };
-  vm.runInNewContext(swText, { self, caches, fetch: fetchFake, URL, Request, Response, Promise, Error, console, crypto: require('crypto').webcrypto, Uint8Array, Array }, { filename: 'sw.js' });
+  vm.runInNewContext(swText, { self, caches, fetch: fetchFake, URL, Request, Response, Promise, Error, console, crypto: require('crypto').webcrypto, Uint8Array, Array, setTimeout: (f, ms, x) => { log.timers.push({ ms, ring: () => f(x) }); } }, { filename: 'sw.js' });
   const dispatch = (type, extra) => {
     let waited = Promise.resolve(), answered, used = false;
     const event = Object.assign({ waitUntil: (p) => { waited = Promise.all([waited, p]); }, respondWith: (p) => { used = true; answered = Promise.resolve(p); } }, extra);
@@ -319,6 +321,29 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
     let refusedGame = false;
     try { await bad.dispatch('install').done(); } catch (e) { refusedGame = /does not match its address/.test(String(e && e.message)); }
     check(refusedGame && !bad.store.has('ember-pocket-' + VERSION), 'a game that does not match its address stops the install and leaves no cache');
+  }
+  { // an update: what lies under digits of its own content, the games and the program, is taken from the version before; everything else is fetched
+    const fresh = boot(okServe); await fresh.dispatch('install').done();
+    const old = new Map(); for (const [k, v] of fresh.store.get('ember-pocket-' + VERSION)) old.set(k.replace('?v=' + VERSION, '?v=0000000000'), new Response(Buffer.from(await v.arrayBuffer()), { headers: v.headers }));
+    const up = boot(okServe, [['ember-pocket-0000000000', new Map([...old].map(([k, v]) => [k, v.clone()]))]]);
+    await up.dispatch('install').done();
+    const again = up.log.fetched.filter((u) => /\?v=[0-9a-f]{16}$/.test(u)), now = up.store.get('ember-pocket-' + VERSION);
+    check(now.size === precache.length && again.length === 0 && up.log.fetched.length === precache.filter((e) => !/\?v=[0-9a-f]{16}$/.test(e)).length, 'an update fetches neither the program nor a game that it has (' + up.log.fetched.length + ' of ' + precache.length + ' files are asked for)');
+    const g = precache.find((e) => /^carts\/hello\.ember/.test(e)), bad = new Map(old); bad.set(SCOPE + g, new Response('not that game'));
+    const sick = boot(okServe, [['ember-pocket-0000000000', bad]]);
+    await sick.dispatch('install').done();
+    check(sick.log.fetched.filter((u) => /\?v=[0-9a-f]{16}$/.test(u)).join() === SCOPE + g, 'but one whose copy is damaged is fetched again, and only that');
+  }
+  { // a line that hangs: this version's page (and list) after a while, not a white screen for ever; the network's answer when it comes in time; and no copy: it is waited for
+    const LISTED = SCOPE + 'carts/index.json', kept = () => [['ember-pocket-' + VERSION, new Map([[SCOPE, new Response('KEPT PAGE')], [LISTED, new Response('KEPT LIST')]])]];
+    for (const [what, url, init, copy] of [['the page', SCOPE + '?cart=hello', { mode: 'navigate' }, 'KEPT PAGE'], ['the list of games', LISTED, {}, 'KEPT LIST']]) {
+      let give = null; const hang = () => new Promise((ok) => { give = ok; });
+      const w1 = boot(hang, kept()), a1 = w1.fetchEvent(url, init).answer();
+      check(w1.log.timers.length === 1 && w1.log.timers[0].ms >= 2000 && w1.log.timers[0].ms <= 10000, what + ': there is a limit (' + (w1.log.timers[0] || {}).ms + ' ms)');
+      w1.log.timers[0].ring(); check((await (await a1).text()) === copy, what + ': when the line hangs, the copy of this version');
+      const w2 = boot(hang, kept()), a2 = w2.fetchEvent(url, init).answer(); give(new Response('NEW')); check((await (await a2).text()) === 'NEW', what + ': the network\'s answer when it comes in time');
+      const w3 = boot(hang, []), a3 = w3.fetchEvent(url, init).answer(); w3.log.timers[0].ring(); setTimeout(() => give(new Response('LATE')), 20); check((await (await a3).text()) === 'LATE', what + ': without a copy it is waited for');
+    }
   }
   const wrongPage = boot((url) => new Response(url === SCOPE ? '<meta name="ember-build" content="0000000000">' : 'x'));
   let refused = false;

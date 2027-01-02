@@ -6,11 +6,12 @@
 web/console/ember_console.js holds the whole program as base64 text inside a script: one file, which every tool and every host can use, but a third
 larger over the line than the program itself, and the browser can begin to compile it only when all of it has come and been decoded. This step writes
 
-  SITE/ember_console.wasm     the program itself, with one custom section "ember.build" at its end: 16 digits of its SHA-256
+  SITE/ember_console.wasm     the program itself, with one custom section "ember.build" at its end: 16 digits of the SHA-256 of the two together
   SITE/ember_console_page.js  ember_console.js without it; it carries the same digits (createEmberConsole.wasmBuild)
   SITE/index.html             the start script (page_start.js) in the head, before the first stylesheet
 
-The page compares the digits before it puts the two together, so the halves of two builds are never mixed (app.js, splitProgram). ember_console.js stays
+The page asks for both under these digits and not under the stamp of the whole site: most updates of the site leave the program as it is, and a browser that has it
+then fetches none of it again (it is most of what a start weighs). The page compares the digits before it puts the two together, so the halves of two builds are never mixed (app.js, splitProgram). ember_console.js stays
 on the site: the page falls back to it, and the agent kit takes it. A page whose ember_console.js holds no program (the small sites of the staging
 tests) is left as it is.
 """
@@ -56,20 +57,21 @@ def main(site):
     wasm = base64.b64decode(text[a:b], validate=True)
     if wasm[:8] != b'\0asm\1\0\0\0' or 'Module["instantiateWasm"]' not in text or not text.startswith('var createEmberConsole='):
         fail('the program in ember_console.js is not one the page can take in two halves')
-    build = hashlib.sha256(wasm).hexdigest()[:16]
+    rest = text[:a] + text[b:].rstrip('\n') + '\n'
+    build = hashlib.sha256(wasm + rest.encode('ascii')).hexdigest()[:16]
     name = b'ember.build'
     body = uleb(len(name)) + name + build.encode('ascii')
     with open(os.path.join(site, WASM), 'wb') as f:
         f.write(wasm + b'\0' + uleb(len(body)) + body)
     with open(os.path.join(site, SCRIPT), 'w', encoding='ascii') as f:
-        f.write(text[:a] + text[b:].rstrip('\n') + '\ncreateEmberConsole.wasmBuild="' + build + '";\n')
+        f.write(rest + 'createEmberConsole.wasmBuild="' + build + '";\n')
 
     start = open(os.path.join(HERE, 'page_start.js'), encoding='utf-8').read()
     games = {}
     index = os.path.join(site, 'carts', 'index.json')
     if os.path.isfile(index):
         games = {c['id']: c['sha256'][:16] for c in json.load(open(index, encoding='utf-8'))['carts']}
-    for old, new in (('const PROGRAM = [];', 'const PROGRAM = ' + json.dumps([SCRIPT, WASM]) + ';'), ('const GAMES = {};', 'const GAMES = ' + json.dumps(games, separators=(',', ':')) + ';')):
+    for old, new in (('const PROGRAM = [];', 'const PROGRAM = ' + json.dumps([name + '?v=' + build for name in (SCRIPT, WASM)]) + ';'), ('const GAMES = {};', 'const GAMES = ' + json.dumps(games, separators=(',', ':')) + ';')):
         if start.count(old) != 1:
             fail('page_start.js lacks the line ' + old)
         start = start.replace(old, new)
