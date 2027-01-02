@@ -677,7 +677,7 @@ CartImageStore* g_image_store = nullptr;
 constexpr size_t kImageLeastText = 32 * 1024;   // a smaller cart is compiled as fast as its image is fetched
 // Everything besides the text that the front end and the lowering look at: an image is only right for the same. (The program itself is the store's business: it binds the bytes to its build.)
 std::string image_switches() {
-    return std::to_string(kCartImageFormat) + "," + std::to_string(g_shader_see_gpu) + "," + std::to_string(int(glsl_text_kind())) + "," + std::to_string(g_layout_check) + "," + std::to_string(native_is_overridable("stick"));
+    return std::to_string(kCartImageFormat) + "," + std::to_string(g_shader_see_gpu) + "," + std::to_string(int(glsl_text_kind())) + "," + std::to_string(g_layout_check) + "," + std::to_string(native_is_overridable("stick")) + "," + std::to_string(std::getenv("EMBER_SHADER_KEEP_PICTURE") != nullptr);
 }
 
 bool module_to_image(const Module& m, const std::string& warn_text, std::vector<uint8_t>* out, std::string* why) {

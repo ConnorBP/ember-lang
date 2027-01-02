@@ -267,6 +267,7 @@ void JitGuard::init(const std::string& saves_dir) {
     dir_ = saves_dir;
     interp_once_.clear();
     armed_ = false;
+    broke_ = false;
     std::error_code ec;
     if (dir_.empty()) { usable_ = false; return; }
     fs::create_directories(dir_, ec);
@@ -289,6 +290,7 @@ void JitGuard::init(const std::string& saves_dir) {
         read_clean_ticks();
         return;
     }
+    broke_ = had_marker || had_record;   // (a record alone: the marker could not be written)
     if (had_marker) {
         const bool matching_record = had_record && !stale_key.empty() && crash_key == stale_key;
         const int level = read_marker_level(booting_path());

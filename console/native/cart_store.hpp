@@ -5,6 +5,8 @@
 // can write a file can write its checksum. Every file carries a keyed checksum (SipHash-2-4, 128 bits). The key is made of 32 random bytes this program drew once (key.bin), of the
 // number of this very device, which is not on the games' card, and of this very build of the program: a file that was damaged, made up, written by another version or carried over from
 // another device (also together with its key.bin) does not fit and is thrown away, and the cart is compiled from its text as ever. Where no number of the device can be read there is no store.
+// A build has no use for the files of another, and every update of the program is another build: their names carry a mark of the build, and the first image a run stores takes the files
+// of other builds away. The saves come first: while the card has less than 64 MB free no image is stored.
 // What fits is read from memory, never twice from the card, and read as if it were wrong all the same (cart_image.cpp, validate_thin_function).
 //
 // Switches (environment, read once by the host): EMBER_CART_IMAGES=off none.
@@ -15,6 +17,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <mutex>
 #include <string>
@@ -128,7 +131,10 @@ class CartStore : public ember::console::CartImageStore, private ember::display:
 public:
     static constexpr uint64_t kCap = 32ull << 20;        // of all images together (Cairnlight's, the largest, is two)
     static constexpr uint64_t kMost = 16ull << 20;       // of one
+    static constexpr uint64_t kLeastFree = 64ull << 20;  // what stays free beside an image
     struct Stats { int taken = 0, refused = 0, made = 0; };
+    using ember::display::ProgramCache::set_cap;         // (tests use a small one)
+    std::function<uint64_t(const std::string&)> room = free_room;   // (tests: a card that is nearly full)
     // `dir`: the folder (made when the first image is stored). `device`, `build`: device_number() and program_build(); tests give their own. False: no store.
     bool open(const std::string& dir, const std::string& device, const std::string& build) {
         if (dir.empty() || device.empty() || build.empty()) return false;
@@ -136,6 +142,8 @@ public:
         set_cap(kCap);
         prefix_ = "ci_";
         device_ = device; build_ = build;
+        mark_ = ember::console::sha256_hex(reinterpret_cast<const uint8_t*>(build.data()), build.size()).substr(0, 8);
+        swept_ = false;
         return true;
     }
     Stats stats() const { std::lock_guard<std::mutex> g(mu_); return stats_; }
@@ -143,11 +151,7 @@ public:
     // Every image of ours goes, one by one, by name (key.bin stays).
     void clear() {
         std::lock_guard<std::mutex> g(mu_);
-        if (!enabled() || !dir_is_ours(false)) return;
-        std::vector<std::string> names;
-        std::error_code ec;
-        for (std::filesystem::directory_iterator it(dir(), ec), end; !ec && it != end; it.increment(ec)) { const std::string n = it->path().filename().string(); if (n.rfind(prefix_, 0) == 0) names.push_back(n); }
-        for (const std::string& n : names) std::filesystem::remove(dir() + "/" + n, ec);
+        forget(false);
     }
 
     bool get(const std::string& src, const std::string& switches, std::vector<uint8_t>& out) override {
@@ -171,14 +175,47 @@ public:
     }
     void put(const std::string& src, const std::string& switches, std::vector<uint8_t>&& bytes) override {
         std::lock_guard<std::mutex> g(mu_);
-        if (bytes.empty() || bytes.size() > kMost || !make_key(true)) return;
+        if (bytes.empty() || bytes.size() > kMost || !enabled()) return;
+        if (!swept_) { swept_ = true; forget(true); }
+        if (room(dir()) < kLeastFree + bytes.size() || !make_key(true)) return;
         if (write(name_tag(src, switches), bytes)) ++stats_.made;
     }
 
 private:
     static constexpr char kMagic[9] = "EMCI0001";
     struct Front { char magic[8]; Sip::Tag name; uint64_t len; Sip::Tag seal; };
-    static std::string file_name(const Sip::Tag& t) { char b[48]; std::snprintf(b, sizeof b, "ci_%016llx%016llx.bin", (unsigned long long)t[0], (unsigned long long)t[1]); return b; }
+    std::string file_name(const Sip::Tag& t) const { char b[64]; std::snprintf(b, sizeof b, "ci_%s_%016llx%016llx.bin", mark_.c_str(), (unsigned long long)t[0], (unsigned long long)t[1]); return b; }
+    // A name file_name makes, or the side name of one: "ci_", the build's mark of 8 digits and "_" (the first builds had none), 32 digits, ".bin", ".tmp".
+    static bool is_image_name(const std::string& n, std::string* mark) {
+        const auto digits = [&](size_t at, size_t count) { if (at + count > n.size()) return false; for (size_t i = at; i < at + count; ++i) if (!((n[i] >= '0' && n[i] <= '9') || (n[i] >= 'a' && n[i] <= 'f'))) return false; return true; };
+        size_t at = 3;
+        if (n.compare(0, 3, "ci_") != 0) return false;
+        mark->clear();
+        if (digits(at, 8) && n.size() > at + 8 && n[at + 8] == '_') { *mark = n.substr(at, 8); at += 9; }
+        if (!digits(at, 32)) return false;
+        const std::string end = n.substr(at + 32);
+        return end == ".bin" || end == ".bin.tmp";
+    }
+    void forget(bool others_only) const {   // the images of other builds, or all of them, one by one
+        if (!enabled() || !dir_is_ours(false)) return;
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(dir(), ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string n = it->path().filename().string();
+            std::string mark;
+            std::error_code e;
+            if (is_image_name(n, &mark) && !(others_only && mark == mark_) && !std::filesystem::is_directory(it->symlink_status(e))) names.push_back(n);
+        }
+        for (const std::string& n : names) std::filesystem::remove(dir() + "/" + n, ec);
+    }
+    // What is free on the card the folder lies on, or will lie on. 0: nobody knows.
+    static uint64_t free_room(const std::string& dir) {
+        std::error_code ec;
+        std::filesystem::path p = dir;
+        while (!p.empty() && !std::filesystem::exists(p, ec) && p.parent_path() != p) p = p.parent_path();
+        const std::filesystem::space_info s = std::filesystem::space(p.empty() ? std::filesystem::path(".") : p, ec);
+        return ec ? 0 : uint64_t(s.available);
+    }
     Sip::Tag name_tag(const std::string& src, const std::string& switches) const {
         const uint64_t n[2] = {src.size(), switches.size()};
         return Sip(key_).add("name", 4).add(n, sizeof n).add(src.data(), src.size()).add(switches.data(), switches.size()).done();
@@ -237,7 +274,8 @@ private:
         trim(file_name(name));
         return true;
     }
-    std::string device_, build_;
+    std::string device_, build_, mark_;
+    bool swept_ = false;
     Sip::Key key_{};
     bool have_key_ = false;
     Stats stats_;

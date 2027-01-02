@@ -3961,6 +3961,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(blob_store_test console/tests/blob_store_test.cpp)
             add_test(NAME blob_store COMMAND blob_store_test)
             set_tests_properties(blob_store PROPERTIES TIMEOUT 120)
+            # a world erased while the game's folder cannot be written, the program killed at every moment of it: land built afterwards is never taken
+            add_executable(region_places_test console/tests/region_places_test.cpp)
+            add_test(NAME region_places COMMAND region_places_test)
+            set_tests_properties(region_places PROPERTIES TIMEOUT 120)
 
             # The helpers that take a test's scratch folders away when it passes (tools/test_tmp/).
             add_executable(tidy_test tools/test_tmp/tidy_test.cpp)

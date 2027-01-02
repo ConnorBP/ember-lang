@@ -239,7 +239,7 @@ int main() {
             if (rng() % 2) { const int64_t x = rng() % 3; const int nv = ++v; steps.push_back([&, x, nv] { ls::region_write_places(p, kWorld, x, 0, bytes_of(nv), ls::region_default_writer); if (note) ls::note_saves_folder(tg); now.reg[{x, 0}] = nv; }); }
             if (rng() % 2) { const int nv = ++v; steps.push_back([&, nv] { ls::blob_write(p.base, 0, counter + 1, bytes_of(nv), nullptr); if (note) ls::note_saves_folder(tg); now.big = nv; }); }
             if (rng() % 2) { const int nv = ++v; steps.push_back([&, nv] { int32_t a[64] = {0}; a[0] = nv; ls::save_save_slots(tg, a, 64); now.small = nv; }); }
-            if (rng() % 12 == 0) steps.push_back([&] { ls::region_erase_places(p, kWorld); if (note) ls::note_saves_folder(tg); now.reg.clear(); });
+            if (rng() % 12 == 0) { steps.push_back([&] { ls::region_erase_places(p, kWorld); now.reg.clear(); }); if (note) steps.push_back([&] { ls::note_saves_folder(tg); }); }
             size_t stop = steps.size();
             if (rng() % 4 == 0) { stop = rng() % (steps.size() + 1); ++early; }
             for (size_t i = 0; i < stop; ++i) steps[i]();
