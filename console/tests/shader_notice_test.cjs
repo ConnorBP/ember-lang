@@ -15,6 +15,7 @@ check(!!EPS && !!EPS.Pace && !!EPS.notices, 'shader.js gives EPS.Pace and EPS.no
 const N = EPS.notices;
 check(['stopped', 'context', 'slow', 'refused'].every((k) => typeof N[k] === 'string' && N[k].length > 30 && N[k].length < 200 && /^[\x20-\x7e]*$/.test(N[k])), 'one plain text for each cause, short and ASCII');
 check(new Set(Object.values(N)).size === 4, 'the four texts are different');
+check(!/chip/.test(N.refused), 'a shader that could not be built: the text does not blame the chip (it can be our own doing; the Log has the reason)');
 { const p = EPS.Pace(); p.start(true, false); for (let i = 0; i < 200; i++) p.picture(5, i * 16); check(p.notice() === '', 'a good run says nothing'); }
 { const p = EPS.Pace(); p.start(false, true); check(p.notice() === 'stopped', 'a locked start (the record of a run that stopped the device) says stopped'); }
 { const p = EPS.Pace(); p.start(true, false); p.contextLost(); check(p.notice() === '', 'one lost context says nothing'); p.contextLost(); check(p.notice() === 'context', 'a second lost context says context'); }

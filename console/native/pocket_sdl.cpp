@@ -1303,7 +1303,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
-    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: the chip would not build them.
+    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: they could not be built (by the chip or by us).
     std::string notice_key;
     auto shader_notice = [&](int kind, const std::string& key) {
         if (key == notice_key) return;
@@ -1312,7 +1312,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         m.title = "NO GRAPHICS";
         m.add(kind == 0 ? "This game is drawn without its graphics, because they stopped the device last time."
               : kind == 1 ? "This game is drawn without its graphics, because they ran too slowly on this device."
-                          : "This game is drawn without its graphics, because the graphics chip would not build them.");
+                          : "This game is drawn without its graphics, because they could not be built here.");
         if (kind == 0) m.add("Try again to switch them on, or carry on without them.", Tone::Dim);
         else m.add("The game itself plays as before.", Tone::Dim);
         if (kind == 0) m.choices.push_back({"TRY AGAIN", kMsgUserBase});

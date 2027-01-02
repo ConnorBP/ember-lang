@@ -51,6 +51,12 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     const m = await CF.create({ fetch: site(files, []), sha256Hex }).list();
     check(made.carts.every((c) => JSON.stringify(m.get(c.id).boards) === JSON.stringify(c.boards || null)), 'the page finds them in the list');
   }
+  { // a game's `// @cart.` lines must stand where the console reads them (the first 32 lines and 4,096 bytes); the tool refuses a game where one does not
+    const lost = require('../../tools/build_web_carts.cjs').lostHeader, line = '// @cart.version_code: 7\n';
+    check(lost(Buffer.from('// a game\n' + line + 'fn a() { }\n')) === '' && lost(Buffer.from('//\n'.repeat(31) + line)) === '' && lost(Buffer.from('fn a() { let s: u8[] = "// @cart.x"; }\n'.repeat(50))) === '', 'a head in its place, one on line 32 and the word in a text are fine');
+    check(/line 33/.test(lost(Buffer.from('//\n'.repeat(32) + line))), 'a head on line 33 is refused: ' + lost(Buffer.from('//\n'.repeat(32) + line)));
+    check(/line 3 /.test(lost(Buffer.from('// ' + 'x'.repeat(4070) + '\n//\n' + line))), 'one that ends behind byte 4,096 is refused');
+  }
   const id = 'hello';
   { // one changed byte (same length)
     const files = realFiles(), b = Uint8Array.from(files.get(id + '.ember')); b[10] ^= 1; files.set(id + '.ember', b);

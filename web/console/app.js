@@ -3664,7 +3664,11 @@
     if (!kind || !window.EPS || !EPS.notices || !EPS.notices[kind] || !EPS.NoticeGate) { note.hidden = true; return; }
     if (!gpuGate) gpuGate = EPS.NoticeGate();
     const g = gpuGate.look(cartId, kind);
-    if (g.log) addLog(EPS.notices[kind], 'warn');
+    if (g.log) {
+      let why = '';      // for the author: what the browser's shader compiler, or our own renderer, said
+      try { why = kind === 'refused' && renderer.shadeInfo ? String(renderer.shadeInfo().error || '').split('\n')[0].slice(0, 200) : ''; } catch (e) { why = ''; }
+      addLog(EPS.notices[kind] + (why ? ' The reason: ' + why : ''), 'warn');
+    }
     if (!g.show) { note.hidden = true; return; }
     $('gpuMsg').textContent = EPS.notices[kind];
     note.dataset.kind = kind;

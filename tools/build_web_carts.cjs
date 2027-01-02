@@ -34,12 +34,28 @@ function boardsOf(table, id) {
   return Object.keys(out).length ? out : null;
 }
 
+// The console reads a cart's `// @cart.NAME: value` lines from its first 32 lines and first 4,096 bytes only (parse_cart_header_meta and its caller in
+// console/core/console_catalog.cpp; the web module keeps no more of a game than that). A line behind that is silently no line at all: the game would show as
+// version 1 and take the small shell. What is wrong with a text, or ''.
+function lostHeader(bytes) {
+  const text = bytes.toString('latin1');
+  let at = 0, no = 0;
+  for (const l of text.split('\n')) {
+    no++;
+    if (/^[ \t]*\/\/[ \t]*@cart\.[A-Za-z_]+[ \t]*:/.test(l) && (no > 32 || at + l.length > 4096)) return 'line ' + no + ' (`' + l.trim().slice(0, 40) + '`) stands behind the first 32 lines or 4,096 bytes, where the console does not look for it';
+    at += l.length + 1;
+  }
+  return '';
+}
+
 // { files: { 'NAME.ember': Buffer, 'index.json': Buffer } } of what the carts folder holds
 function build(repo) {
   const files = {}, list = [], table = JSON.parse(fs.readFileSync(path.join(repo, TABLE), 'utf8'));
   for (const id of cartIds(repo)) {
     if (KEEP.indexOf(id) >= 0) continue;
     const bytes = fs.readFileSync(path.join(repo, 'console', 'carts', id + '.ember'));
+    const lost = lostHeader(bytes);
+    if (lost) throw new Error('console/carts/' + id + '.ember: ' + lost);
     files[id + '.ember'] = bytes;
     const e = { id: id, len: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') }, boards = boardsOf(table, id);
     if (boards) e.boards = boards;
@@ -77,4 +93,4 @@ function main() {
   console.log('web carts: ' + (Object.keys(want).length - 1) + ' games in ' + out + (bad.length ? ', ' + bad.length + ' written' : ', unchanged'));
 }
 if (require.main === module) main();
-module.exports = { build, cartIds, boardsOf };
+module.exports = { build, cartIds, boardsOf, lostHeader };

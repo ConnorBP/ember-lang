@@ -110,7 +110,7 @@
     stopped: 'The graphics of this game stopped your device last time, so they are switched off and the game is drawn the plain way.',
     context: 'The graphics chip was reset twice while this game ran, so it is drawn the plain way now.',
     slow: 'The graphics of this game are too slow on this device: some pictures are skipped or the game is drawn the plain way.',
-    refused: 'The graphics chip refused to build this game\'s shader, so the game is drawn the plain way.'
+    refused: 'The graphics of this game could not be built here, so the game is drawn the plain way.'      // by the chip or by us: the Log has the reason
   };
   // When the page shows a text of EPS.notices, and when it writes it into the Log. The key names the game (the cart's id). A cause is written into the Log once
   // for a game; after CARRY ON the same cause is not shown again over that game (it plays on, drawn the plain way or with pictures left out), a new game starts fresh.

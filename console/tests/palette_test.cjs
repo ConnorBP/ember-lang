@@ -14,7 +14,7 @@ const eq = (a, b, m) => check(JSON.stringify(a) === JSON.stringify(b), m + (JSON
 
 const ctx = vm.createContext({ window: {}, console });
 ctx.window.window = ctx.window;
-vm.runInContext(fs.readFileSync(path.join(REPO, 'web', 'console', 'ide_palette.js'), 'utf8'), ctx, { filename: 'ide_palette.js' });
+for (const f of ['ide_lex.js', 'ide_palette.js']) vm.runInContext(fs.readFileSync(path.join(REPO, 'web', 'console', f), 'utf8'), ctx, { filename: f });
 const P = ctx.window.EP.Palette.pure;
 check(/^[\x00-\x7f]*$/.test(fs.readFileSync(path.join(REPO, 'web', 'console', 'ide_palette.js'), 'utf8')), 'ide_palette.js is ASCII only');
 check(!/innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(|new Function/.test(fs.readFileSync(path.join(REPO, 'web', 'console', 'ide_palette.js'), 'utf8')), 'ide_palette.js builds no HTML from text');
@@ -131,11 +131,30 @@ function apply(src, e) { return src.slice(0, e.from) + e.text + src.slice(e.to);
   }
 }
 
+// ---- "Show changes at once": an @on_reload for a cart that sets its palette at the start only ----
+{
+  const sixteen = Array(16).fill('101010').join(' ');
+  const art = 'fn load_art() {\n    palette("' + sixteen + '");\n}\n', start = '@entry\nfn boot() -> i64 { load_art(); return 1; }\n';
+  const r = P.addReload(art + start);
+  check(!!r && r.text === art + '@on_reload\nfn palette_reloaded() {\n    load_art();\n}\n\n' + start, 'the function is added before @entry and calls the one that sets the palette; nothing else moves');
+  check(P.addReload(r.text) === null, 'it is added once');
+  check(P.addReload(art + start + '@on_reload\nfn again() { }\n') === null, 'a cart with an @on_reload of its own is left alone');
+  check(P.addReload('@entry\nfn boot() -> i64 { palette("' + sixteen + '"); return 1; }\n') === null, 'a palette inside @entry itself: not done (the start would run again)');
+  check(P.addReload('fn load_art(n: i64) {\n    palette("' + sixteen + '");\n}\n@entry\nfn boot() -> i64 { load_art(1); return 1; }\n') === null, 'nor for a function that takes something');
+  check(P.addReload(art) === null && P.addReload('fn a() { }') === null, 'nor without an @entry or without a palette');
+  check(!!P.addReload(art + '// @on_reload comes later\n' + start), 'the word in a comment is no @on_reload');
+}
+
 // ---- judging ----
 {
   const CONSOLE = [0x0b0e14, 0x151b27, 0x212a3a, 0x323e53, 0x4b5a70, 0x71819a, 0xa5b2c4, 0xdde5ee, 0x3e1316, 0x8e1d19, 0xd4401c, 0xf47b1b, 0xffb53d, 0xffe38b, 0xfff8e7, 0x4b9bc9];
   const w = P.judge(CONSOLE);
   check(w.every((x) => ['same', 'cb', 'pen'].indexOf(x.kind) >= 0) && !w.some((x) => x.kind === 'pen'), 'the console palette: the pen reads on the background');
+  // right after "Give this cart a palette" nothing is wrong: its dark steps lie close together by design. One changed colour is judged against all others
+  check(w.length > 0, 'judged as a stranger\'s palette the console\'s own dark steps are close (' + w.length + ' notes)');
+  eq(P.judge(CONSOLE, CONSOLE), [], 'the console\'s own colours, untouched, are no reason for a warning');
+  { const one = CONSOLE.slice(); one[2] = 0x1c2433; const g = P.judge(one, CONSOLE); check(g.length > 0 && g.every((x) => x.a === 2 || x.b === 2), 'a changed colour is judged, and only the pairs it is in: ' + g.map((x) => x.a + '/' + x.b).join(' ')); }
+  { const d2 = CONSOLE.slice(); d2[7] = 0x1a2030; check(P.judge(d2, CONSOLE).some((x) => x.kind === 'pen'), 'a dark pen is still named'); }
   const twin = CONSOLE.slice(); twin[3] = twin[2] + 0x010101;
   check(P.judge(twin).some((x) => x.kind === 'same' && x.a === 2 && x.b === 3), 'two nearly equal colours are named');
   const cb = CONSOLE.slice(); cb[10] = 0xc04020; cb[4] = 0x609020;        // a red and a green of one lightness: fine for most players, not for a red-green blind one

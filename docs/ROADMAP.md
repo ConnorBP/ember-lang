@@ -4430,3 +4430,14 @@ Open points: `TODO.md`, same title.
 - **Lesson about falling back quietly:** a way back that is always right is never noticed. It has to say how often it is taken.
 
 Open points: `TODO.md`, "Functions the interpreter did not decode".
+
+## Open Points From "The Twenty Most Worth Doing" (2027-01-02)
+Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/open-twenty`).
+- **The handheld's sound** was named twice by the user in December, as chunky and as duller than the web's. Measured again over whole games, both are over: every note starts at its own sample, and the handheld is within 0.2 to 0.4 dB of the page in every game of ours. What was left was only to be heard in tunes that other people write, and in a game that stumbles. Both are repaired.
+- **Lesson about old lists:** of three entries that read like work for days, two were done and one half done; the same for five points of the command line. Measuring came first, and it also showed that the page, which was the model, is the less even one of the two today: its notes start when its loop comes round.
+- **Lesson about a limit set by speed:** the handheld filtered one lane because a lane took 45 % of a core. Three weeks later a lane took 1 to 4 % (counted under QEMU), and the limit still stood. A limit that comes from a cost should be looked at again when the cost falls.
+- **Lesson about a lock:** the game's thread waited for the sound thread's lock. Nobody has to wait who only wants to leave a note: an inbox that is emptied where the waiting one would have been let in keeps every sample as it was.
+- **Lists and maps** run as 32-bit WebAssembly in a test now, whole, with every fault of the store's own. The store was right; the WebAssembly command line did not know lists and maps at all.
+- **More machines for the same tests:** the console on ARM64 under QEMU, Ember Window in Firefox.
+
+Open points: `TODO.md`, "Open points from 'the twenty most worth doing'".
