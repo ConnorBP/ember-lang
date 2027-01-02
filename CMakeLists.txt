@@ -60,8 +60,8 @@ if(EMBER_WASM_INTERP)
 endif()
 
 # What code the native JIT writes for the console when nobody says otherwise (docs/planning/plan_ARM_SPEED.md section 4.1):
-# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It stays 0 until the list in
-# section 4.3 of the plan is done.
+# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It is 0; the programs
+# handed out for handhelds are built with 2 (tools/build_handheld_runtime.sh, the PortMaster zip in release.yml; section 12 of the plan).
 set(EMBER_JIT_LEVEL_DEFAULT 0 CACHE STRING "Default code generation level of the console JIT: 0, 1 or 2")
 set_property(CACHE EMBER_JIT_LEVEL_DEFAULT PROPERTY STRINGS 0 1 2)
 if(NOT EMBER_JIT_LEVEL_DEFAULT MATCHES "^[012]$")

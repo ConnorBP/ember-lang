@@ -235,7 +235,7 @@ Work: large, about 700 lines in the prototype, most of them in one file. Risk: m
 - **In the code.** The six options live in `CodeGenCtx::audio` (`src/codegen.hpp`). The new ones join the same struct, one `bool` each, all off by default, so the filters can take them too. A new `set_codegen_level(CodeGenCtx&, int)` fills them. **`inline_samples` is never set by a level:** it trusts the context pointer, which is wrong for a script of somebody else.
 - **For one module:** the fields of `CodeGenCtx` for programs that embed Ember, `ec_set_codegen_level(n)` for the console. It holds from the next load on, like `ec_set_backend`.
 - **For a whole run:** `EMBER_JIT_LEVEL=0`, `1` or `2`, or a list of option names to hunt a fault, with the words `EMBER_AUDIO_JIT` uses already. On the command line `--jit-level N` in `ember_pocket_native`, `console_run` and `ember_cli`; it beats the variable. The filters keep `EMBER_AUDIO_JIT`.
-- **The compiler flag:** the CMake option `EMBER_JIT_LEVEL_DEFAULT` sets what a build does when nobody says anything. It starts at 0 and becomes 2 when the list in 4.3 is done.
+- **The compiler flag:** the CMake option `EMBER_JIT_LEVEL_DEFAULT` sets what a build does when nobody says anything. It is 0, and 2 in the programs handed out for handhelds since the list in 4.3 is done (section 12).
 - **To see it:** the `backend:` line and the `PERF` lines name the level (`jit-arm64 level 2`).
 - **When a game crashes:** today a second crash puts a game on the interpreter (`jit_quarantine.txt`). With levels, the first crash means level 0 for that game and the second the interpreter. That costs a player far less.
 - **x64** takes the same switch. Level 1 there means `cmp_branch` and `layout`, which is all its generator knows; level 2 adds the shared clean-up of G4.
@@ -267,6 +267,8 @@ Work: large, about 700 lines in the prototype, most of them in one file. Risk: m
 4. The random-program comparison (still open as stage 4 of `plan_CONSOLE_JIT.md`) runs a night at level 2 without a difference.
 5. Loading is not slower than today on the handheld, in any game (the prototype is faster).
 6. The user has played a week of normal use on it.
+
+**State on 2027-01-02: section 12.**
 
 ### 4.4 And on x64?
 
@@ -439,3 +441,31 @@ Two parts, built side by side and joined without conflicts on `feat/arm2-generat
 Which of the five words costs it is not measured (a guess: the hash tables of `regs` and `consts` built for every block).
 
 **Level 2 is not the default.** Section 4.3 point 5 is not met (30 to 340 ms slower loading). With the new words none of these has run: the language suite under QEMU, 1,800 ticks of every game, a night of random programs, a Mac, all 26 games on the handheld; the owner's week of play has only seen the old words. The overlap switch (trips under 59.3 turns a second, never switches off within a game) was never measured on the two ArkOS handhelds; a panel slower than 59.3 Hz would switch it on for every game.
+
+## 12. Level 2 becomes the default on handhelds (2027-01-02, branch `feat/level-two`)
+
+The list of 4.3, point by point. "Handheld" is the ANS13 (Cortex-A35), in eleven bench visits (two of them measured nothing through a mistake in the script and were repeated); "QEMU" is `qemu-aarch64 -cpu cortex-a35`.
+
+| Point | Result |
+|---|---|
+| 1. Games, 1,800 ticks | **Holds.** All 29 bundled games and the three market games equal to the interpreter at levels 0, 1 and 2 on x64 and under QEMU; the 29 at levels 0 and 2 on the handheld and on a real Mac (CI run 53238318163, step "Games"). 191 other programs (the console's and the editor's examples, the music and shader test programs) equal at all levels under QEMU with fewer ticks. |
+| 2. The suites at both levels | **Holds.** The language suite at level 2 on arm64: 1,632 of 1,632; at levels 0, 1 and 2 on x64 the same. `emit_arm64_test` at 0, 1 and 2; the console's large test (`console_headless`, 21,905 checks), the indirect calls, the stack limit and the loading tests at level 2 on arm64. |
+| 3. Hostile games | **Holds.** In the real program on the handheld: eight games that trap, at level 2, with the interpreter's message, line and column; the program stays open and ends cleanly. 3,300 random nasty programs on the handheld, no difference. Made-up functions with places outside the frame: refused at every level, for every operation (`emit_places`). |
+| 4. A night of random programs | **Holds.** `run_night.sh` had run its eight hours on 2026-12-25 and 26 (1,422,600 programs natively, 124,800 on arm64). Again on today's state, on arm64 under QEMU, in pieces of 17 minutes (about six hours of machine time): 102,000 programs of `gen_hostile.py` at levels 0 and 2, and 1,206 of `tools/fuzz` at 0, 1 and 2, among them 282 with large structs; and every bundled game but the menu on seven random input scripts (2,400 to 6,000 ticks) at level 2. No difference |
+| 5. Loading | **Holds.** On the handheld, every game loaded eight times at each level in turn, middle values: all 29 together 9,417 ms at level 0 and 9,144 at level 2. The largest plus of a single game is 2.6 % (5 ms), and its fastest load is the same at both. The generator itself takes the same time. |
+| 6. A week of play | **Holds.** The owner's ANS13 has run at level 2 since 2026-12-23, without a fault. |
+
+**What the work found.**
+- **The skipped stack-place check of G2** (4.2) was mended on 2026-12-23 (18d69a26) and is held by `emit_arm64_test` 40c2 to 40c5. The rest of point 3, made-up functions for EVERY instruction that names a place, is
+  `tests/emit_places_test.cpp` now: a table of every operation, every field of it that names a place, and every way its result is used that a level treats in its own way, for the ARM64 and the x64 generator; and a reader of the ARM64
+  machine code that knows nothing of the table. Each of the checks left out on purpose is found. A new operation does not compile until somebody has said which places it names.
+- **Where no random program had been.** None ever made a struct above about 200 bytes. Now the fuzzers make large ones, with fields on both sides of every limit of an instruction's offset (`tools/fuzz/gen_far.py` on every back end,
+  `gen_hostile.py --only far` with the console's lists and maps), and four fixed programs go beyond the other limits of a short form: far globals, more than 4,095 functions, large frames, long branches
+  (`tests/hostile/gen_limits.py`). What they showed is repaired. They run on every push and for longer every night.
+
+**What a player can do, what the program does by itself:** `docs/LINUX_HANDHELD.md`, "The machine code of the games".
+
+**Speed on the handheld** (`console_run`, mean ms a tick over 1,800 ticks of scripted play, level 0 and level 2): Ridge Run 1.28, 0.57; Cinder Run 1.04, 0.46; Wildfire Karts 1.35, 0.60; Steamworks 0.78, 0.39; Mosskeep 0.92, 0.57; Room 404
+1.75, 1.09; Cairnlight 12.9, 11.6 (it gains least; why was not looked at). None is slower. Heat: 61 to 63 degrees after two minutes of Ridge Run at either level, no difference to be seen.
+
+**Not done:** x64 and the other builds keep level 0 (4.4: a PC game gains nothing a player could notice). The two ArkOS handhelds have the same chip but were not measured.
