@@ -4308,3 +4308,10 @@ The owner loved the new water and wished for more life in it (`feat/ll-water`). 
 - **Next:** drops in the air and mist over the water, with the weather.
 
 Open points: `TODO.md`, "Cairnlight: water that lives".
+
+## The picture on the chip: few stages, and depth for later stages (2027-01-01)
+The user asked for the whole way to the glass in shader stages. It is there already: palette, pixel cells with their gaps, glow, vignette and the scale to the window are drawn by the chip; the processor draws the 160 x 144 picture of games without a shader, and the border once.
+- **Lesson about stages:** on the Mali of the handhelds a small stage costs the processor about 0.5 ms in the driver, whatever it draws. Seven stages for the glow cost 5 ms a picture more than one compute dispatch, more even than working the glow out on the processor. So: everything on the chip, in as few stages as possible.
+- **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
+
+Open points: `TODO.md`, same title.
