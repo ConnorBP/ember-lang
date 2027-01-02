@@ -65,10 +65,10 @@ wave_part() {
   case "$1" in
     wave1_*) echo 1/8 ;;
     wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards) echo 2/8 ;;
-    wave2_cart_*|wave3_glasskey_hall|wave3_first_minute) echo 3/8 ;;
+    wave2_cart_*|wave3_glasskey_hall|wave3_first_minute|wave2_cairnlight_cords) echo 3/8 ;;
     wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
     wave2_cairnlight_hashes|wave2_cairnlight_long|wave2_cairnlight_fires|wave3_vox_wall) echo 5/8 ;;
-    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night|wave2_cairnlight_voices|wave2_cairnlight_slag|wave2_cairnlight_cords) echo 6/8 ;;
+    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night|wave2_cairnlight_voices|wave2_cairnlight_slag) echo 6/8 ;;
     wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake|wave2_cairnlight_belts) echo 7/8 ;;
     wave3_romis_castle|wave4_romis_sweeps|wave2_cairnlight_stores) echo 8/8 ;;
     *) echo none ;;
