@@ -75,7 +75,7 @@ const OPS = OPS_OLD.replace('if (op == 501) {', 'if (op == 501) { save(51, aw_ta
     if (op == 547) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); fw_st[load(51)] = W_DWELL; fw_tm[load(51)] = 60000; fw_in[load(51)] = 0 - 1; fw_gw = 9; }
     if (op == 548) { tracen(fw_sp_t); tracen(fw_sp_n); }
     if (op == 549) { for (let mut x: i64 = load(51); x <= load(54); x += 1) { for (let mut z: i64 = load(53); z <= load(56); z += 1) { for (let mut y: i64 = load(52); y <= load(55); y += 1) { vox_set(x, y, z, load(57)); } } } }
-    if (op == 550) { g_hint_seen = g_hint_seen | (1 << H_KEG) | (1 << H_SANDS); }
+    if (op == 550) { g_hint_seen = g_hint_seen | (1 << H_KEG) | (1 << H_SANDS) | (1 << H_DRIFT); }
     if (op == 551) { village_at(load(51), load(52)); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (op == 552) { tracen(lk_cache_kegs(load(51), load(53))); tracen(ll_is_hut(load(51), load(53)) ? 1 : 0); }
     if (op == 554) { g_dist_walked = 600; }
@@ -301,7 +301,10 @@ async function sands() {
   let far = 0, n = 0; const T = b.ticks; await b.look(16384, 0); while (b.ticks - T < 170) { const t = await b.raw(n++ % 40 === 0 ? 1 << 18 : (n % 30 < 3 ? bit(BTN.A) : 0), 0, -127, 0, 0); far = Math.max(far, Math.abs(t.px / 256 - m.x)); } await b.idle(90); const w1 = await well(), warm = (await b.state()).warm;
   check(far > 7 && warm > 200, 'three seconds are enough to get away (' + far.toFixed(1) + ' blocks, warmth ' + warm + ')');
   check(w1.sand <= w0.sand / 3 && w1.post === 3, 'both go off: the stairwell is open, its post and the tower stand (' + JSON.stringify(w1) + ')');
-  await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); check((await fire(b, m.mx, m.mz)).es >= 8, 'and the bowl takes the flame');
+  // (two kegs beside the bowl reach three deep, and it asks for six: the rest is dug, by night, when no wind blows. The ways a player has are played in cairnlight_slag_test)
+  await b.cmd(3, 30000); await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); const early = (await fire(b, m.mx, m.mz)).es;
+  for (let y = m.y - 6; y < m.y; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if ((await get(b, m.x + dx, y, m.z + dz)) === K.B_SAND) await b.cmd(500, m.x + dx, y, m.z + dz, 0);
+  await at(); await b.cmd(513, 1, 9000); await b.lookAt(m.x + 0.6, m.y + 0.05, m.z + 0.5); await b.press(BTN.L2, 4); check(early < 8 && (await fire(b, m.mx, m.mz)).es >= 8, 'with the sand that is left below it still chokes the flame (' + early + '); that dug out, too, the bowl takes it');
 }
 // ---- one press, one answer ----
 async function press() {

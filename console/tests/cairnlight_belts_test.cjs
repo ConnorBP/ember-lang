@@ -36,7 +36,7 @@ const section = (n) => console.log('-- ' + n + ' (' + ((Date.now() - t0) / 1000)
 const F1 = FLOOR + 1, BELT = K.B_BELT, SPOUT = K.B_SPOUT, DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0];
 
 // ---- the driver's further commands ----
-S.setMore(`
+const OPS = `
 fn more_ops(op: i64) {
     if (op == 700) {                 // what is in work: number, kind, step, cell, words
         tracen(wk_n); for (let mut e: i64 = 0; e < WK_N; e += 1) { if (wk_k[e] != 0) { tracen(e); tracen(wk_k[e]); tracen(wk_s[e]); tracen(wk_x[e]); tracen(wk_y[e]); tracen(wk_z[e]); for (let mut j: i64 = 0; j < 4; j += 1) { tracen(wk_w[e * 4 + j] & 0xFFFFFFFF); tracen((wk_w[e * 4 + j] >> 32) & 0xFFFFFFFF); } } }
@@ -60,7 +60,8 @@ fn more_ops(op: i64) {
     if (op == 713) { let mut c: i64 = 0; for (let mut i: i64 = NSLOT - 1; i >= 0; i -= 1) { if (g_inv_n[i] > 0 && (g_inv_id[i] == B_CRATE || g_inv_id[i] == B_SPOUT || g_inv_id[i] == B_BELT || g_inv_id[i] == B_KILN)) { g_inv_n[i] = 0; } if (g_inv_n[i] == 0) { g_inv_id[i] = 0; c += 1; if (c == 1) { g_inv_id[i] = load(51); g_inv_n[i] = 1; } else if (c == 2 && load(52) != 0) { g_inv_id[i] = load(52); g_inv_n[i] = 1; } } } tracen(c); }          // one of a thing (and of another) into places that are empty (what the test itself puts up is taken out first)
     if (op == 711) { for (let mut e: i64 = 0; e < WK_N; e += 1) { if (wk_k[e] != 0 && wk_x[e] > load(51)) { wk_free(e); } } }
 }
-`);
+`;
+S.setMore(OPS);
 
 // ---- what is in work, and the books of everything ----
 const words = (e, p) => { const w = []; for (let j = 0; j < 4; j++) w.push((BigInt(e[p + 2 * j + 1] >>> 0) << 32n) | BigInt(e[p + 2 * j] >>> 0)); return w; };
@@ -115,7 +116,7 @@ async function wordsSection() {
   // the islands and the Builder: no recipe, and not among what the Builder is given; every direction of a belt is the one thing BELT when it is dug
   const isles = async (src) => { const h = await S.fresh(src, { bare: true }), o = []; for (const w of [0, 1, 2, 3]) o.push((await cmd(h.s, 716, w, r, p)).join('')); const same1 = []; for (let q = 0; q < 5; q++) same1.push((await cmd(h.s, 717, BELT + q)).join(':')); end(h); return [o.join(' '), same1.join(' ')]; };
   const q = await isles(CART); check(q[0] === '000 000 000 110', 'only the Long Land makes belts and spouts, and the Builder is not given any (' + q[0] + ')'); check(q[1] === '48:30:2 48:30:2 48:30:2 48:30:2 52:30:2', 'dug with the hatchet, each way of a belt leaves a BELT (' + q[1] + ')');
-  const c = await isles(mutate(CART, ' || o == B_BELT || o == B_SPOUT) || g_world == 3', ') || g_world == 3')); control(c[0] !== '000 000 000 110', 'recipes that every world has (' + c[0] + ')');
+  const c = await isles(mutate(CART, ' || (o >= B_BELT && o <= B_EYE)) || g_world == 3', ') || g_world == 3')); control(c[0] !== '000 000 000 110', 'recipes that every world has (' + c[0] + ')');
 }
 
 // ================================================================ laying
@@ -347,7 +348,7 @@ async function bundlesSection() {
     await S.settle(s); const e = await countHere(s); if (!same(e, want, PLAIN)) bad.push('at the end ' + show(e, PLAIN)); end(g); return { bad, laid, land, n: Math.ceil(24 / every) };
   };
   const a = await lanes(CART, 1); check(a.bad.length === 0 && a.laid === a.n && a.land === a.n, a.n + ' bundles of the land, a line of belts laid under each with the button held, at every phase: none is there twice (' + JSON.stringify(a) + ')');
-  const c = await lanes(mutate(CART, 'let h: i64 = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }', ''), 2); control(c.bad.length > 0, 'a bundle that is in hand already and is taken from the land again (' + c.bad.length + ' of ' + c.n + ': ' + (c.bad[0] || 'nothing') + ')');
+  const c = await lanes(mutate(CART, 'let h = st_find(ST_BD, ST_F, x, y, z); if (h >= 0) { return h; }', ''), 2); control(c.bad.length > 0, 'a bundle that is in hand already and is taken from the land again (' + c.bad.length + ' of ' + c.n + ': ' + (c.bad[0] || 'nothing') + ')');
 }
 
 // ================================================================ kilns
@@ -646,7 +647,7 @@ async function unitsSection() {
   check(b.on >= 70 && b.mid - a.mid < 16000, '32 lines with ' + b.on + ' goods on 208 belts cost ' + (b.mid - a.mid) + ' units a tick (the middle; the mean ' + (b.mean - a.mean) + ')'); check(d.mid - c.mid < 400, 'who has no belts pays ' + (d.mid - c.mid) + ' units'); check(b.most < 1000000, 'the dearest tick: ' + b.most);
 }
 
-module.exports = { S, K, belt, crate, spout, held, goods, workOf, countHere, readInto, stand, stick, me, IDS, F1, many };
+module.exports = { OPS, sixteen, goodsOf, off, S, K, belt, crate, spout, held, goods, workOf, countHere, readInto, stand, stick, me, IDS, F1, many };
 async function main() {
   M = await S.open();
   if (want('words')) await wordsSection();
