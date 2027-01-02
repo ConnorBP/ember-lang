@@ -5665,5 +5665,5 @@
   };
 
   void hasFnNames; void logN;
-  boot();
+  if (QS.get('worker') !== '1' || document.querySelector('meta[name="ember-build"]')) boot(); else loadScript('dev/worker_try.js');   // (a trial, not on the published site)
 })();

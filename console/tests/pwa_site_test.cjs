@@ -174,7 +174,7 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
   const notIn = refs.filter((r) => !precache.includes(r));
   check(refs.length > 20 && notIn.length === 0, 'the precache holds everything index.html loads (' + refs.length + ' references; missing: ' + notIn.join(', ') + ')');
   const app = read(path.join(WEB, 'app.js'));
-  const lazy = [...app.matchAll(/load(?:Script|Style)\('([^']+)'\)/g)].map((m) => m[1]);
+  const lazy = [...app.matchAll(/load(?:Script|Style)\('([^']+)'\)/g)].map((m) => m[1]).filter((f) => !f.startsWith('dev/'));
   const lazyMissing = lazy.filter((f) => !precache.includes(f + '?v=' + stamp));
   check(lazy.length >= 6 && lazyMissing.length === 0, 'the precache holds every lazily loaded part (' + lazy.length + ' named in app.js; missing: ' + lazyMissing.join(', ') + ')');
   const groups = [...app.matchAll(/EP\.Load\.group\(\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
@@ -216,6 +216,10 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
   first.catch(() => {}); ridge.start.program.catch(() => {});
 }
 
+{ // ?worker=1 is a trial for the page in web/console/ (dev/worker_try.js): the published page has neither its files nor an ear for it
+  const line = (/^if\(?.*QS\.get\('worker'\).*$|^if \(QS\.get\('worker'\).*$/m.exec(read(path.join(site, 'app.js'))) || [''])[0];
+  check(!staged.some((f) => /worker_(try|run)\.js$/.test(f)) && /\|\| document\.querySelector\('meta\[name="ember-build"\]'\)\) boot\(\);/.test(line), 'the trial of the console in a worker is not on the site, and ?worker=1 does nothing there');
+}
 console.log('-- the version follows the files');
 {
   const copy = path.join(scratch, 'copy');
@@ -264,7 +268,8 @@ function boot(serve, before) {   // before: caches that are there already
     if (!store.has(name)) store.set(name, new Map());
     const m = store.get(name);
     const keyOf = (r) => typeof r === 'string' ? new URL(r).href : (r.url || r.href);
-    return { put: async (r, res) => { m.set(keyOf(r), res); }, match: async (r) => { const hit = m.get(keyOf(r)); return hit ? hit.clone() : undefined; }, keys: async () => [...m.keys()] };
+    return { put: async (r, res) => { const b = Buffer.from(await res.arrayBuffer()), init = { status: res.status, headers: [...res.headers] }; m.set(keyOf(r), { clone: () => new Response(b, init) }); },   // (the bytes, as a store has them: a Response of node's that was cloned may lose its body)
+      match: async (r) => { const hit = m.get(keyOf(r)); return hit ? hit.clone() : undefined; }, keys: async () => [...m.keys()] };
   };
   const caches = { open: async (n) => cacheOf(n), keys: async () => [...store.keys()], delete: async (n) => store.delete(n), match: async (r) => { for (const m of store.values()) { const hit = m.get(typeof r === 'string' ? r : r.url); if (hit) return hit.clone(); } return undefined; } };
   const fetchFake = async (req) => { const url = new URL(typeof req === 'string' ? req : req.url).href; log.fetched.push(url); return serve(url, req); };
@@ -324,8 +329,8 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   }
   { // an update: what lies under digits of its own content, the games and the program, is taken from the version before; everything else is fetched
     const fresh = boot(okServe); await fresh.dispatch('install').done();
-    const old = new Map(); for (const [k, v] of fresh.store.get('ember-pocket-' + VERSION)) old.set(k.replace('?v=' + VERSION, '?v=0000000000'), new Response(Buffer.from(await v.arrayBuffer()), { headers: v.headers }));
-    const up = boot(okServe, [['ember-pocket-0000000000', new Map([...old].map(([k, v]) => [k, v.clone()]))]]);
+    const old = new Map(); for (const [k, v] of fresh.store.get('ember-pocket-' + VERSION)) old.set(k.replace('?v=' + VERSION, '?v=0000000000'), v);
+    const up = boot(okServe, [['ember-pocket-0000000000', old]]);
     await up.dispatch('install').done();
     const again = up.log.fetched.filter((u) => /\?v=[0-9a-f]{16}$/.test(u)), now = up.store.get('ember-pocket-' + VERSION);
     check(now.size === precache.length && again.length === 0 && up.log.fetched.length === precache.filter((e) => !/\?v=[0-9a-f]{16}$/.test(e)).length, 'an update fetches neither the program nor a game that it has (' + up.log.fetched.length + ' of ' + precache.length + ' files are asked for)');
