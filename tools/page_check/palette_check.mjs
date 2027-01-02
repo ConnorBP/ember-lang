@@ -28,10 +28,10 @@ const typeHex = async (i, v) => {
   await sleep(300);
 };
 const focusEditor = () => ev('EP.App.editor().textarea.focus()');
-// (the phone's sheet covers the editor: its Undo is the editor's own undo, the one the phone's Undo button calls)
+// what a person presses in this tab: Ctrl+Z where the focus is, on a phone the button in the head of the sheet
 const undo = async () => {
   const prev = await text();
-  if (S.touch) await ev('EP.App.editor().ext.undo()'); else { await focusEditor(); await S.key('z', 'KeyZ', 90, 2); }
+  if (S.touch) await S.pressEl("document.querySelector('.ph-full .ph-head .ph-ibtn[aria-label^=Undo]')", 'Undo in the head of the sheet'); else await S.key('z', 'KeyZ', 90, 2);
   await wait('EP.App.editor().getValue() !== ' + JSON.stringify(prev), 5000);
   // Wait for the palette panel's debounced refresh so a stale .pl-hex cannot re-commit on blur.
   await wait(`(function () {

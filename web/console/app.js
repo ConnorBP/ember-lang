@@ -167,11 +167,11 @@
     trapLine: $('trapLine'), trapHint: $('trapHint'), trapResume: $('trapResume'), trapReset: $('trapReset'),
     crash: $('ovCrash'), crashTitle: $('crashTitle'), crashMsg: $('crashMsg'), crashBtn: $('crashBtn'),
     nosupport: $('ovNo'), noMsg: $('noMsg'),
-    dpad: $('dpad'), cart: $('cartPick'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'), interp: $('chkInterp'),
-    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), mute: $('btnMute'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'), copy: $('btnCopy'), copyCart: $('btnCopyCart'),
-    revert: $('btnRevert'), pop: $('confirmPop'), popText: $('confirmText'), popNo: $('confirmNo'), popYes: $('confirmYes'), popCart: $('confirmCart'),
+    dpad: $('dpad'), game: $('btnGame'), gameTitle: $('gameTitle'), run: $('btnRun'), reset: $('btnReset'), keep: $('chkKeep'), interp: $('chkInterp'),
+    fxBtn: $('btnFx'), screenPop: $('screenPop'), calmChk: $('chkCalm'), sound: $('btnSound'), mute: $('btnMute'), vol: $('vol'), soundNote: $('soundNote'), musicBtn: $('btnMusic'),
+    revert: $('btnRevert'),
     chip: $('statusChip'), blChip: $('blChip'), status: $('statusText'), perf: $('perf'), logList: $('logList'), logCount: $('logCount'),
-    logClear: $('logClear'), codeChip: $('codeChip'), editor: $('editor'), editorWrap: $('editorWrap'),
+    logClear: $('logClear'), logPanel: $('logPanel'), editor: $('editor'), editorWrap: $('editorWrap'),
     consoleCol: $('consoleCol'), info: $('infoBtn'), keymap: $('keymap'), undo: $('btnUndo'), redo: $('btnRedo'),
     musicPanel: $('musicPanel'), musicBody: $('musicBody'), tilemapPanel: $('tilemapPanel'), tilemapBody: $('tilemapBody'), btnMap: $('btnMap'), palettePanel: $('palettePanel'), paletteBody: $('paletteBody'), btnPalette: $('btnPalette'), embedNote: $('embedNote'), embedOpen: document.createElement('a'), statusbar: $('statusbar')
   };
@@ -180,6 +180,7 @@
   let M = null, factory = null, factoryName = '', usingJS = false;
   let renderer = null, audio = null, editor = null, audioWake = null;
   let musicHook = null;                 // the Music panel hook (plan_MUSIC_KIT 2.7), installed once the editor exists
+  let workspace = null;                 // EP.Workspace: the tabs over the tools
   let paletteHook = null;               // the Palette panel hook (ide_palette.js), lazy-loaded on first use
   let tilemapHook = null;               // the Tilemap panel hook, lazy-loaded on first use
   let phone = null;
@@ -194,14 +195,18 @@
   let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
   // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files.
   // delivered: the text as it came when that is a slim one (without the spaces its lines begin with, cart_bundle.js); orig and origFiles are indented as the author wrote them
+  let marketGame = null;                // { id, title, author, more() }: the game a link to the Market brought, while it is open
   let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
   const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
   const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
   const origOf = function (c) { return c ? c.origFiles || c.orig : null; };   // what cartStore takes as a cart's original
   const origProject = function (c) { return c.origFiles ? { id: c.id, entry: EP.CartFiles.ENTRY, files: Object.assign({}, c.origFiles) } : EP.CartFiles.project(c.id, c.orig); };
   // a shipped cart is built from the text the module embeds: a bundle of several files comes apart into them, one file stays as it is
+  // how a game's name is written: from its file's name, where nothing better is known
+  const NAMES = { romis_castle: "Romi's Castle", launcher: 'Start menu' };
+  function nameOf(id) { return NAMES[id] || id.split('_').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' '); }
   function shippedCart(id, text) {
-    const full = EP.CartBundle.unslim(text), c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: full };
+    const full = EP.CartBundle.unslim(text), c = { id: id, title: nameOf(id), orig: full };
     if (full !== text) c.delivered = text;
     const sp = EP.CartBundle.split(full, EP.CartFiles.ENTRY);
     if (!sp.split) return c;
@@ -217,7 +222,7 @@
   // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
   let cartFetch = null;
   const gameBoards = new Map();   // id -> { board: { best, show } } of the games whose boards are not plain numbers (the list of games): for the practice scoreboard
-  function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true, shipped: true }; }
+  function lazyCart(id) { return { id: id, title: nameOf(id), orig: '', lazy: true, shipped: true }; }
   function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
     if (!c.lazy) return;
     const f = shippedCart(c.id, text);
@@ -265,7 +270,7 @@
   function allCartTexts() {                             // every shipped game's text, for what walks all of them (export, a new cart from Hello)
     return Promise.all(carts.filter(function (c) { return c.lazy; }).map(function (c) { return cartTextReady(c).catch(function (e) { addLog('the text of ' + c.id + ' could not be fetched: ' + ((e && e.message) || e), 'warn'); }); }));
   }
-  const PREVIEW_READ_ONLY = LIVE ? 'the game is edited in the project\'s files by your agent, not here.' : 'a shared preview. Save as my cart to edit it.';
+  const PREVIEW_READ_ONLY = LIVE ? 'the game is edited in the project\'s files by your agent, not here.' : 'a shared preview. Save as my game to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'launcher';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
@@ -476,6 +481,7 @@
     const a = storedSaves(cartId);
     for (let i = 0; i < n; i++) a[i] = M.HEAP32[p + i] | 0;
     store.set(keySaves(cartId), JSON.stringify(a));
+    if (EP.Saves && EP.Saves.linkCheckOf(mine)) EP.Saves.touchLink(store, NS, mine.linkCheck);   // a link's game: the oldest of many is thrown out
   }
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
@@ -761,7 +767,7 @@
     idle = stat(4) === 2;
     if (r.rc === -2 && stat(12) !== 0) showTrap();
     powerCycle();
-    setStatus(['started again with your saves ' + MID + ' build #' + stat(10)]);
+    setStatus(['Started again with your saves.']);
     refreshChip();
   }
   function slotUnread(r) { return !r.asked || (r.failed && !r.best); }
@@ -1249,16 +1255,16 @@
     try {
       const durable = savesDurable();
       const have = carts.filter(function (c) { return slotsOf(c.id).length > 0; }).map(function (c) { return c.title; });
-      sv.count.textContent = !savesReady ? '' : !durable ? '(kept only until this page closes)' :
-        have.length ? '(' + have.join(', ') + ')' : '(nothing saved at this address)';
+      sv.count.textContent = !savesReady ? '' : !durable ? 'Saves are kept only until this page closes.' :
+        have.length ? 'Saved here: ' + have.join(', ') + '.' : 'Nothing is saved here yet.';
       sv.where.textContent = !durable
         ? 'Browser storage is blocked here, so saves last only until this page closes. Export a save file or copy the save text to keep them.'
         : 'Saves live in this browser, at this address only' + (location.host ? ' (' + location.host + ')' : '') +
-          '. To move them, export a save file here and import it at the other address or browser.' +
-          (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
-      sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
+          '. To move them, save them to a file here and bring that file in at the other place.' +
+          (savesReady && !have.length ? ' Did you play at another address before? Those saves are still there: open that address, save them to a file, and bring it in here.' : '');
+      sv.clear.textContent = savesReady ? 'Delete the saves of ' + titleOf(cartId) : "Clear this cart's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
-      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); refreshWorldSeed(); }
+      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Save the worlds of ' + titleOf(cartId) + ' to a file'; refreshWorldSeed(); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
       const pf = savesReady ? prevFile() : null;
       const cat = pf ? saveCatalog() : [];
@@ -1277,7 +1283,7 @@
   // coldLoadCart: the slots now in the module came from storage
   function savesOnCartLoad() {
     noteSavesLoaded();
-    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; resetAskOne(); say('Nothing changed: the cart changed while the question was open.'); }
+    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; resetAskOne(); say('Nothing changed: the game changed while the question was open.'); }
     refreshSavesUi();
   }
 
@@ -1298,11 +1304,10 @@
     hideTrap();
     idle = stat(4) === 2;
     const id = stat(10);
-    setStatus([errCount > 0
-      ? errCount + (errCount === 1 ? ' error ' : ' errors ') + MID + ' restarted the last good build #' + id + ' with the new saves'
-      : 'restarted with new saves ' + MID + ' build #' + id]);
+    addLog('restarted with the new saves ' + MID + ' build #' + id, 'ok');
+    setStatus([errCount > 0 ? 'The last version without errors started again with the new saves.' : 'Started again with the new saves.']);
     if (rr === -2 && stat(12) !== 0) showTrap();
-    else if (rr === -2) { idle = true; setStatus(['@entry declined to start']); }
+    else if (rr === -2) { idle = true; setStatus(['The game did not want to start: its @entry function gave back something other than 1.']); }
     powerCycle();
     refreshChip();
     const said = typeof log === 'string' ? log.split('\n').filter(function (l) { return l; }).slice(0, 2)
@@ -1412,9 +1417,9 @@
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
     const p = SF.plan(r.file, saveCatalog(), slotsOf);
     const extra = (p.same.length ? ' Already the same here: ' + SF.joinAnd(p.same.map(titleOf)) + '.' : '') +
-      (p.unknown.length ? ' Skipped carts this page does not have: ' + p.unknown.join(', ') + '.' : '');
+      (p.unknown.length ? ' Skipped games this page does not have: ' + p.unknown.join(', ') + '.' : '');
     if (!p.rows.length) {
-      say(r.file.carts.length ? 'Nothing imported from ' + name + '.' + extra : 'Nothing imported: ' + name + ' lists no carts.');
+      say(r.file.carts.length ? 'Nothing imported from ' + name + '.' + extra : 'Nothing imported: ' + name + ' lists no games.');
       return;
     }
     const go = function (rows) {
@@ -1427,7 +1432,7 @@
     if (!p.rows.some(function (x) { return x.replaces || x.id === cartId; })) { go(p.rows); return; }
     const when = SF.stamp(r.file.saved);
     openAsk((when ? 'This file was saved on ' + when + '. ' : '') +
-      'Replace the saves in this browser for the ticked carts? Put back previous saves undoes this. ' +
+      'Replace the saves in this browser for the ticked games? Put back previous saves undoes this. ' +
       'Close or reload any other tab of this page first, or it may write its old saves back.', p.rows, true, 'Replace', go, back);
   }
 
@@ -1613,7 +1618,7 @@
     say('Importing ' + wName + ' into ' + t + '.');
     try {
       await worldsSettle();
-      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      if (cartId !== id) { say('Nothing changed: the game changed while the worlds were being stored.'); return; }
       worldsHold = true;
       for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);
       if (!worldsIdle()) throw new Error('the store does not answer');
@@ -1641,7 +1646,7 @@
     const id = cartId, r = WF.read(text);
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
     const f = r.file;
-    if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that cart, then import the file there.'); return; }
+    if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that game, then import the file there.'); return; }
     let any = false;
     try { any = (await worldsOf(id)).any; } catch (e) { say('Could not import ' + name + ': ' + String((e && e.message) || e) + '.'); return; }
     if (cartId !== id) return;
@@ -1664,7 +1669,7 @@
     say('Importing the worlds of ' + t + '.');
     try {
       await worldsSettle();
-      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      if (cartId !== id) { say('Nothing changed: the game changed while the worlds were being stored.'); return; }
       worldsHold = true;
       for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);      // (writes that are on their way end first: none may land on the new worlds)
       if (!worldsIdle()) throw new Error('the store does not answer');
@@ -1813,18 +1818,9 @@
     });
     sv.panel.addEventListener('toggle', function () { if (sv.panel.open) refreshSavesUi(); else closeAsk(true); });
 
-    sv.btn.addEventListener('click', function () {
-      if (inApp()) { phone.open('saves'); return; }
-      sv.panel.open = true;
-      const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      sv.panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
-      const t = sv.exp.disabled ? sv.panel.querySelector('summary') : sv.exp;
-      try { t.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
-    });
-
     sv.exp.addEventListener('click', function () {
       const out = savesText();
-      if (!out.ids.length) { say('Nothing to export: no cart has saved anything in this browser at this address.'); return; }
+      if (!out.ids.length) { say('Nothing to export: no game has saved anything in this browser at this address.'); return; }
       const name = SF.fileName(new Date());
       try {
         const url = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
@@ -1857,7 +1853,7 @@
 
     sv.copyText.addEventListener('click', function () {
       const out = savesText();
-      if (!out.ids.length) { say('Nothing to copy: no cart has saved anything in this browser at this address.'); return; }
+      if (!out.ids.length) { say('Nothing to copy: no game has saved anything in this browser at this address.'); return; }
       sv.text.open = true;
       sv.textArea.value = out.text;
       const done = function () {
@@ -2056,8 +2052,17 @@
   // ---- log hold: end ----
   const logHold = makeLogHold(el.logList, document, window, 200, 600, function (n) {
     logN = n;
-    el.logCount.textContent = n ? '(' + n + ')' : '';
+    logCounted();
   });
+  function logCounted() { el.logCount.textContent = logN === 1 ? '1 line' : logN + ' lines'; }
+  // the mark on the Log tab: how many errors the code has, or that the Log got an error nobody has looked at
+  let logUnread = false;
+  function logShown() { return !!el.logPanel && !!el.logPanel.open; }
+  function markLog() {
+    if (!workspace) return;
+    const t = errCount > 0 ? (errCount > 99 ? '99+' : String(errCount)) : logUnread ? '!' : '';
+    workspace.mark('log', t, errCount > 0 ? 'Log, ' + (errCount === 1 ? '1 error' : errCount + ' errors') : logUnread ? 'Log, something went wrong' : '');
+  }
   function addLog(text, cls, line, col, path, msg) {
     const li = document.createElement('li');
     if (cls) li.className = cls;
@@ -2073,7 +2078,8 @@
     ul.appendChild(li); logN++;
     const stick = logHold.trim(wasBottom);
     logN = ul.children.length;
-    el.logCount.textContent = '(' + ul.children.length + ')';
+    logCounted();
+    if (cls === 'err' && !logShown()) { logUnread = true; markLog(); }
     if (stick) ul.scrollTop = ul.scrollHeight;
   }
 
@@ -2093,7 +2099,7 @@
     ul.appendChild(frag);
     const stick = logHold.trim(wasBottom);
     logN = ul.children.length;
-    el.logCount.textContent = '(' + ul.children.length + ')';
+    logCounted();
     if (stick) ul.scrollTop = ul.scrollHeight;
   }
 
@@ -2123,27 +2129,35 @@
     else if (paused) { label = 'PAUSED'; cls = 'chip-paused'; }
     else if (!loaded || idle) { label = 'IDLE'; cls = 'chip-idle'; }
     else { label = 'LIVE'; cls = 'chip-live'; }
-    el.chip.textContent = label;
+    const word = { STOPPED: 'The console stopped', TRAP: 'Stopped', ERRORS: errCount === 1 ? '1 error' : errCount + ' errors', PAUSED: 'Paused', IDLE: loaded ? 'Standing still' : 'Starting', LIVE: 'Running' }[label];
+    el.chip.dataset.state = label;
+    el.chip.textContent = word;
     el.chip.className = 'chip ' + cls;
-    if (phone) phone.status(errCount, label);
+    if (phone) phone.status(errCount, word);
     let ls = crashed ? 'off' : trapped ? 'trap' : (!loaded || idle) ? 'off' : paused ? 'pause' : 'running';
     if (trapped && !loaded && !crashed) ls = 'trap';
     el.led.className = 'led st-' + ls + (errCount > 0 && !trapped && !paused && !crashed && loaded ? ' has-errors' : '');
     el.pause.hidden = !(paused && !trapped && loaded);
-    el.run.textContent = paused ? 'Run' : 'Pause';
-    el.run.setAttribute('aria-label', paused ? 'Run' : 'Pause');
+    if (el.run.getAttribute('aria-label') !== (paused ? 'Play' : 'Pause')) {
+      el.run.setAttribute('aria-label', paused ? 'Play' : 'Pause'); el.run.title = paused ? 'Play' : 'Pause';
+      el.run.querySelector('.lbl').textContent = paused ? 'Play' : 'Pause';
+      EP.Ui.setIcon(el.run, paused ? 'play' : 'pause');
+    }
+    markLog();
   }
   let insertNote = null;                   // { text, value }: what an Insert says about its check, kept in the status line until the text is edited
+  // the game runs and there is nothing to say: the line says only what the chip says (the numbers are in the Log)
+  function setQuiet() { setStatus([]); }
   // parts: array of strings or { link, line, col }
   function setStatus(parts) {
     const s = el.status;
     s.textContent = '';
     if (insertNote && editor.textarea.value !== insertNote.value) insertNote = null;
-    const noted = !!insertNote && parts.length > 0;
+    const noted = !!insertNote;
     s.classList.toggle('with-note', noted);
     if (noted) { parts = parts.slice(); parts.push(insertNote.text); }
     if (usingJS && M && parts.length && !parts.some(function (q) { return typeof q === 'string' && q.indexOf('pure-JS') >= 0; })) {
-      parts = parts.slice(); parts.push(' ' + MID + ' pure-JS console (slower)');
+      parts = parts.slice(); parts.push(' (the slow console of this browser)');
     }
     parts.forEach(function (p) {
       if (typeof p === 'string') { s.appendChild(document.createTextNode(p)); return; }
@@ -2208,16 +2222,11 @@
     viewTimer = setTimeout(persistView, 800);
   }
   let fileUi = null, fileHost = null;
-  function fitPhoneActions() {
-    const group = el.copyCart.closest('.ph-grp');   // four buttons sit two by two, three in a row
-    if (group) { group.classList.toggle('two', multi()); group.classList.toggle('three', !multi()); }
-  }
   function refreshFiles() {
     if (!fileUi) return;
     fileHost.hidden = false;
-    fileHost.classList.toggle('ft-single', !multi());     // the phone editor sheet spends no row on one file
-    el.copyCart.hidden = !multi();
-    fitPhoneActions();
+    fileHost.classList.toggle('ft-single', session.tabs.length < 2);     // the phone editor sheet spends no row on one file: its name stands in the head
+    if (phone) phone.headTitle(session.active, session.tabs.length < 2 ? '' : el.gameTitle.textContent);
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = hasOriginal(cartById(cartId)) ? origFilesNow() : null;
     fileUi.render({
@@ -2241,6 +2250,14 @@
   }
   function setDiag(rows) { lastDiag = rows; applyMarks(); refreshFiles(); }
   function errorRows(rows) { return rows.filter(function (d) { return ERROR_KINDS.has(d.kind); }); }
+  // the first error in words, its place as a link
+  function firstError(rows) {
+    const errs = errorRows(rows), d = errs.filter(function (x) { return x.line > 0; })[0] || errs[0];
+    if (!d) return [errorsText(rows) + '.'];
+    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, room = inApp() ? 38 : 110, msg = d.msg.length > room ? d.msg.slice(0, room - 3) + '...' : d.msg;   // (a phone has two short lines for it, and the count on its Code button)
+    const more = errs.length > 1 && !inApp() ? ' (' + errorsText(rows) + ')' : '';
+    return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.' + more] : [msg + '.' + more];
+  }
   function errorsText(rows) {
     const errs = errorRows(rows), where = {};
     errs.forEach(function (d) { where[d.path || session.entry] = true; });
@@ -2250,20 +2267,22 @@
   function openAt(path, line, col, msg) {
     const go = function () {
       if (path && path !== session.active) {
-        if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
+        if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this game any more']); return; }
         switchTo(path);
       }
       const k = inApp() ? editor.errorOn(line) : -1;       // the phone bubble must show the message of the line it lands on
       const stillCurrent = !!msg && errorRows(rowsFor(session.active)).some(function (d) { return d.line === line && d.msg === msg; });   // an older Log row may name an error that is gone
       if (k >= 0) editor.jumpToError(k, stillCurrent ? { msg: msg, col: col } : null); else editor.jumpTo(line, col || 0);
     };
-    if (inApp()) phone.showCode(go); else go();      // in app mode the editor is a sheet: it has to be showing before it can take the caret
+    inCode(go);
   }
+  // the code has to be showing before it can take the caret: its tab, on a phone its sheet
+  function inCode(go) { if (inApp()) { phone.showCode(go); return; } workspace.show('code'); go(); }
   // the file with the first error is the one on screen if it has any, else the first in the cart's order
   function goToFirstError() {
     const path = [session.active].concat(session.order).find(function (p) { return errorRows(rowsFor(p)).length > 0; });
     if (!path) return;
-    phone.showCode(function () {
+    inCode(function () {
       if (path !== session.active) switchTo(path);
       if (editor.firstError()) editor.jumpToError(0);
     });
@@ -2278,7 +2297,7 @@
 
   // what the editor's tools know of the other files of the cart (EP.Sym) and how they open one
   function openFile(path, line, col) {
-    if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart']); return false; }
+    if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this game']); return false; }
     openAt(path, line, col);
     return true;
   }
@@ -2289,7 +2308,6 @@
   function cartFnNames() { return EP.Sym.namesOf(EP.Sym.indexFor(editor.getValue()).all, 'fn'); }
   function showFile(path) {
     session.active = path;
-    if (phone) phone.fileName(path);
     editor.setBuffer(bufKey(path), session.texts[path], viewOf(path));
     lastCompiledSrc = null;
     applyMarks();
@@ -2301,7 +2319,7 @@
     session.texts[session.active] = editor.getValue();
     saveView();
     if (session.tabs.indexOf(path) < 0) session.tabs.push(path);
-    closeConfirm();                                  // the Revert question was about the file that was on screen
+    EP.Ui.closeAsk();                                // a question about the file that was on screen
     showFile(path);
     persistView();
     refreshFiles();
@@ -2325,7 +2343,7 @@
   function reportStored(stored) {
     if (stored.badKey) logBadManifest();
     if (stored.badHeld) addLog('the saved list of files could not be read and browser storage has no room to set it aside, so it was left where it is: the files are shown as found, and the list is not rewritten until a reload finds room', 'err');
-    if (stored.recovered.length) addLog('recovered ' + stored.recovered.join(', ') + ': saved text that the list of files did not name, now files of this cart', 'warn');
+    if (stored.recovered.length) addLog('recovered ' + stored.recovered.join(', ') + ': saved text that the list of files did not name, now files of this game', 'warn');
     if (stored.missing.length) addLog('the list of files named ' + stored.missing.join(', ') + ', whose text is no longer in browser storage', 'warn');
     if (stored.skipped.length) addLog('browser storage holds text under a file name this page cannot show (' + stored.skipped.join(', ') + '); it was left alone', 'warn');
     if (stored.badKey || stored.recovered.length) persistView();
@@ -2405,7 +2423,7 @@
   // Each importer changed is one undo step in its own file; the renamed file keeps its history.
   function renameFile(from, to, updateImports) {
     if (lockedCart() || !settled()) return;
-    if (session.order.indexOf(from) < 0 || session.order.indexOf(to) >= 0) { refreshFiles(); setStatus(['the files of this cart were changed in another window a moment ago, so ' + from + ' was not renamed']); return; }
+    if (session.order.indexOf(from) < 0 || session.order.indexOf(to) >= 0) { refreshFiles(); setStatus(['the files of this game were changed in another window a moment ago, so ' + from + ' was not renamed']); return; }
     session.texts[session.active] = editor.getValue();
     if (!cartStore.stageFile(cartId, to, textOf(from))) {
       const m = 'browser storage did not take the renamed file, so ' + from + ' was not renamed: free some browser storage and try again';
@@ -2429,7 +2447,7 @@
     session.texts[to] = text; delete session.texts[from];
     if (session.view[from]) { session.view[to] = session.view[from]; delete session.view[from]; }
     if (session.recovered.delete(from)) session.recovered.add(to);
-    if (session.active === from) { session.active = to; if (phone) phone.fileName(to); }
+    if (session.active === from) { session.active = to; }
     editor.renameBuffer(bufKey(from), bufKey(to));
     cartStore.renameFile(cartId, from, to, manifestNow(), cartOrig());
     refreshFiles();
@@ -2478,7 +2496,7 @@
     if (!settled()) return;
     const kept = cartStore.keepProject(cartId, currentProject().files, origOf(c), holdsHungProject());
     if (kept === 'failed') {
-      const m = 'browser storage did not take the project, so Revert cart left it as it is: free some browser storage and try again';
+      const m = 'browser storage did not take the project, so it was left as it is: free some browser storage and try again';
       addLog(m, 'err'); setStatus([m]);
       return;
     }
@@ -2579,7 +2597,7 @@
     el.trap.hidden = false;
     if (LIVE) LIVE.trap();
     addLog('TRAP: ' + msg, 'err', line, 0, at.path);
-    setStatus(['trapped ' + MID + ' ' + msg]);
+    setStatus([msg]);
     refreshChip();
   }
   function hideTrap() {
@@ -2652,8 +2670,7 @@
     if (r.rc === -1) {
       errCount = errs.length;
       setDiag(diag);
-      setStatus([errorsText(diag) + ' ' + MID + ' ' +
-        (loaded ? 'still running build #' + id : 'nothing running yet')]);
+      setStatus(firstError(diag).concat([loaded && !inApp() ? ' The version before it runs on.' : '']));
       refreshChip();
       if (mode === 'boot') newerBuildCheck();
       return;
@@ -2668,33 +2685,25 @@
     if (r.rc === -2) {
       if (stat(12) !== 0) { if (mode === 'boot') newerBuildCheck(); showTrap(); return; }
       idle = true;
-      setStatus(['@entry declined to start']);
+      setStatus(['The game did not want to start: its @entry function gave back something other than 1.']);
       refreshChip();
       return;
     }
     if (r.rc === 0) {
-      setStatus(['restarted ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix()]);
+      setQuiet();
       addLog('compiled ' + MID + ' build #' + id + ' ' + MID + ' ' + (mode === 'boot' ? 'loaded' : 'restarted') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
     } else {
       const k = stat(7), a = stat(8), rs = stat(9);
       addLog('hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' kept ' + k + (a > 0 ? ', new ' + a : '') + (rs > 0 ? ', reset ' + rs : '') + ' ' + MID + ' ' + ms + ' ms' + compiledSizeLogSuffix(), 'ok');
-      const parts = ['hot-swapped ' + MID + ' build #' + id + ' ' + MID + ' ' + ms + ' ms' + compiledOpsSuffix() + ' ' + MID + ' kept\u00a0' + k];
-      if (a > 0) parts.push(' ' + MID + ' new ' + a);
       if (rs > 0) {
-        parts.push(' ' + MID + ' reset ' + rs + ': ');
         const recs = diag.filter(function (d) { return d.kind === 'reset'; });
-        recs.forEach(function (d, i) {
-          if (i) parts.push(', ');
-          parts.push({ link: d.msg, line: d.line, col: d.col, path: d.path });
-          addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col, d.path);
-        });
+        recs.forEach(function (d) { addLog('reset by the hot swap: ' + d.msg, 'warn', d.line, d.col, d.path); });
         const more = resetMoreText(rs, recs.length);
-        if (more) { parts.push(more); addLog('reset by the hot swap: ' + (rs - recs.length) + ' more (not listed)', 'warn'); }
-        if (rs > (k + rs) / 2) parts.push(' ' + MID + ' most state was reset: press Reset for a clean start');
+        if (more) addLog('reset by the hot swap: ' + (rs - recs.length) + ' more (not listed)', 'warn');
       }
-      setStatus(parts);
+      if (rs > (k + rs) / 2) setStatus(['Most of the game began anew with this change. Restart gives it a clean start.']); else setQuiet();
     }
-    if (idle) setStatus(['idle ' + MID + ' add an @on_tick function to run every frame']);
+    if (idle) setStatus(['Nothing moves yet: a game needs an @on_tick function, which runs 60 times a second.']);
     refreshChip();
   }
 
@@ -2775,7 +2784,7 @@
       hideTrap();
       idle = stat(4) === 2;
       if (rr === -2 && stat(12) !== 0) showTrap();
-      setStatus([errorsText(r.diag) + ' ' + MID + ' restarted the last good build #' + stat(10)]);
+      setStatus(firstError(r.diag).concat([' The last version without errors started again.']));
       refreshChip();
       return;
     }
@@ -2817,14 +2826,15 @@
       addLog('could not load ' + id + ': ' + why, 'err');
       say2('Could not load ' + c.title + ': ' + why + (hasLauncher ? ' Back at the launcher.' : ''), 'err');
       newerBuildCheck(id);
-      if (id !== 'launcher' && hasLauncher) { prefs.cart = 'launcher'; el.cart.value = 'launcher'; if (!runs) coldLoadCartNow('launcher'); rebuildPicker(); }
+      if (id !== 'launcher' && hasLauncher) { prefs.cart = 'launcher'; if (!runs) coldLoadCartNow('launcher'); rebuildPicker(); }
       // the Log and the status line are below the fold, and not there at all in a phone: the player is told on the page
-      if (shareUi && !EMBED) shareUi.ask({ title: 'Could not load ' + c.title, text: c.title + ' could not be fetched (' + why + '). Check your connection and open it again.', notice: true });
+      if (shareUi && !EMBED) EP.Ui.ask({ title: 'Could not load ' + c.title, text: c.title + ' could not be fetched (' + why + '). Check your connection and open it again.', notice: true });
     });
   }
   function coldLoadCartNow(id) {
-    if (shareUi) shareUi.closePop(false);
+    if (shareUi) { shareUi.close('quiet'); openUi.close('quiet'); }
     if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
+    if (marketGame && marketGame.id !== id) leaveMarketGame();
     const c = cartById(id) || carts[0];
     clearTimeout(compileTimer);
     endOfGame();
@@ -2834,6 +2844,7 @@
     editor.setReadOnly(!!c.preview && !EMBED, PREVIEW_READ_ONLY);
     document.documentElement.classList.toggle('previewing', lockedCart());
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
+    showGameName(cartId);
     refreshPreviewBar();
     setTimeout(syncMyCarts, 0);                      // a cart that was deleted in another window leaves the list when it is left
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
@@ -2879,7 +2890,7 @@
       handleLoad(r, 'boot');
       errCount = bad.diag.filter(function (d) { return ERROR_KINDS.has(d.kind); }).length;
       setDiag(bad.diag);
-      setStatus([errorsText(bad.diag) + ' ' + MID + ' your saved draft did not compile; running the original, build #' + stat(10)]);
+      setStatus(firstError(bad.diag).concat([' The original runs until that is put right.']));
       refreshChip();
       return;
     }
@@ -2928,7 +2939,7 @@
     if (cartId === id) return;
     if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
     persistView();
-    el.cart.value = id;
+    showGameName(id);
     if (id !== PREVIEW_ID) { prefs.cart = id; savePrefs(); }
     coldLoadCart(id);
   }
@@ -2954,6 +2965,7 @@
     editor.replaceAll(t, { notify: false, kind: 'restore' });   // one undo step; notify: false: nothing compiles until the next edit or Ctrl+S
     restoredPending = isStuck; heldKeptProject = false;
     if (!restoredPending) { draftDirty = true; persistDraft(); }   // ordinary text is saved at once, not at the next timer
+    if (!inApp()) workspace.show('code');
     editor.focus();
     return kept;
   }
@@ -3110,13 +3122,13 @@
     refreshChip();                                   // not loaded: chip STOPPED, LED off (4.B.4)
     if (now - lastRebootAt < 2000) {
       showCrash('it crashed again right after a reboot: ' + why, true);
-      setStatus(['console stopped ' + MID + ' your code is untouched']);
+      setStatus(['Your code is untouched. Reload the page to go on.']);
       refreshChip();
       newerBuildCheck();
       return;
     }
     showCrash('console crashed, rebooting', false);
-    setStatus(['console crashed ' + MID + ' rebooting']);
+    setStatus(['The console fell over and starts again. Your code is untouched.']);
     lastRebootAt = now;
     setTimeout(function () { reboot(false); }, 30);
   }
@@ -3170,7 +3182,7 @@
         if (badDiag) {
           logDiagnostics(badDiag);
           setDiag(badDiag);
-          setStatus([errorsText(badDiag) + ' ' + MID + ' rebooted after a crash, restarted the last good build #' + M._ec_stat(10)]);
+          setStatus(firstError(badDiag).concat([' The console started anew with the last version without errors.']));
         } else setDiag([]);
       }
       refreshChip();
@@ -3216,7 +3228,7 @@
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (!(e.code in KEYMAP) || !keyActive()) return;
-    if (e.target && e.target.id === 'kmMore') return;   // the card's "More keys" button: Enter and Space activate it, they do not play
+    if (e.target && (e.target.id === 'kmMore' || (e.target.id === 'btnFx' && (e.code === 'Enter' || e.code === 'Space')))) return;   // "More keys" and the settings button: Enter and Space press them, they do not play
     e.preventDefault();
     if (!keysDown.has(e.code)) {
       keysDown.add(e.code);
@@ -3689,6 +3701,7 @@
   }
   function updatePerf(now) {
     perfAt = now;
+    keepPicture(now);
     if (!loaded || idle) { el.perf.textContent = ''; return; }
     const u = stat(1);
     const us = u >= 1000 ? Math.round(u / 1000) + 'k' : String(u);
@@ -3700,7 +3713,7 @@
     }
     el.perf.textContent = txt;
     el.perf.classList.toggle('perf-warn', over !== '');
-    el.perf.title = over ? 'This cart\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
+    el.perf.title = over ? 'This game\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
       ' (estimated from its units: about 5.4 ns a unit on the ANS13, about ' + (stat(16) === 3 ? '1.3 ns in the browser, compiled to WebAssembly' : '22 ns in the browser, on the interpreter') + ').'
       : 'units of the last tick, the mean ms per tick here, and the p99 tick estimated on the handheld (about 5.4 ns a unit) and in the browser (about 22 ns a unit)';
     tickMsSum = 0; tickN = 0;
@@ -3782,14 +3795,15 @@
       log: function (m) { env.addLog(m, 'warn'); },
       palette: env.palette,
       otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
-      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); }
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); },
+      goTo: function (path, line) { if (env.goTo) env.goTo(path, line); }
     };
     el.musicPanel.addEventListener('toggle', function () {
       if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
       if (musicUI) { musicUI.show(); return; }
       if (musicLoading) return;
       musicLoading = true;
-      env.loadScript('music_kit.js').then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('music_find.js'); }).then(function () { return env.loadScript('ide_music.js'); }).then(function () {
         musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
         if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
       }).catch(function (e) {
@@ -3823,7 +3837,7 @@
     // Everything the hook touches comes through env so tests can run this block in an isolated vm context.
     // env = { EP, el: {tilemapPanel, tilemapBody, btnMap}, doc, isEmbed, loadScript(src) -> Promise, editor,
     //         getCartId(), getActivePath(), addLog(m, cls), palette(), otherFiles(), openFile(path, then),
-    //         jumpTo(line), compileNow(), openPhonePanel() -> bool }
+    //         jumpTo(line), compileNow(), show() }
     var EP = env.EP, el = env.el;
     var tilemapUI = null, loading = false, pendingCaret = false;
     var tilemapHost = {
@@ -3859,21 +3873,14 @@
     function openFromTrigger() {
       if (env.isEmbed) return;
       pendingCaret = true;
-      if (env.openPhonePanel && env.openPhonePanel()) {
-        el.tilemapPanel.open = true;
-      } else {
-        el.tilemapPanel.open = true;
-        if (el.tilemapPanel.scrollIntoView) el.tilemapPanel.scrollIntoView({ block: 'nearest' });
-      }
+      env.show();
       ensureLoaded();
     }
     el.tilemapPanel.addEventListener('toggle', function () {
       if (!el.tilemapPanel.open) { if (tilemapUI) tilemapUI.hide(); return; }
       ensureLoaded();
     });
-    if (el.btnMap) {
-      el.btnMap.addEventListener('click', openFromTrigger);
-    }
+    if (el.btnMap) el.btnMap.addEventListener('click', function () { pendingCaret = true; ensureLoaded(); });   // (the tab itself shows the panel)
     if (env.doc) {
       env.doc.addEventListener('keydown', function (ev) {
         if (!ev.altKey || ev.ctrlKey || ev.metaKey || env.isEmbed) return;
@@ -3918,17 +3925,23 @@
       });
     }
     el.palettePanel.addEventListener('toggle', function () { if (el.palettePanel.open) ensureLoaded(); });
-    function openFromTrigger() {
-      if (env.isEmbed) return;
-      if (env.openPhonePanel && env.openPhonePanel()) { el.palettePanel.open = true; return; }
-      el.palettePanel.open = true;
-      ensureLoaded();
-      if (el.palettePanel.scrollIntoView) el.palettePanel.scrollIntoView({ block: 'nearest' });
-    }
-    if (el.btnPalette) el.btnPalette.addEventListener('click', openFromTrigger);
-    return { open: openFromTrigger, ui: function () { return ui; }, onCartSwitch: function () { if (ui) ui.render(); } };
+    return { ui: function () { return ui; }, onCartSwitch: function () { if (ui) ui.render(); } };
   }
   // ---- Palette panel hook: end ----
+  // the wall of sprites (ui_sprites.js), and the pixel editor over it. Opened from the code (the chip, Alt+P) the editor goes back to the code when it closes.
+  let spriteWall = null;
+  function installSprites() {
+    spriteWall = EP.SpriteWall.create({ body: $('spritesBody'), ext: editor.ext, readOnly: function () { return editor.ext.ta.readOnly; }, colours: function () { return palette().rgba; },
+      visible: function () { return !!$('spritesPanel').open; }, openFile: switchTo, edit: function (off) { EP.Sprite.openAt(off); },
+      files: function () { return { texts: currentProject().files, entry: session.entry, active: session.active }; } });
+    $('spritesPanel').addEventListener('toggle', function () { if ($('spritesPanel').open) spriteWall.show(); });
+  }
+  function onSprites(on, how, reason) {
+    if (on) { if (!$('spritesPanel').open) workspace.show('sprites'); return; }
+    if (reason === 'tab') { if ($('spritesPanel').open) spriteWall.show(); return; }
+    if (how === 'button') spriteWall.show();
+    else if (inApp()) phone.showCode(); else workspace.show('code');
+  }
   function status() { return { chip: el.chip.textContent, text: el.status.textContent }; }
   function compileNow() { compile('edit'); }
   async function tryModule(file, name) {
@@ -4010,6 +4023,7 @@
       plusShell.setShell(activeShell, true);
     }
     syncShellRadios();
+    if (prev !== activeShell && phone) phone.resize();
     if (prev !== activeShell && renderer) relayout();
     return activeShell;
   }
@@ -4025,7 +4039,7 @@
     const may = twins.settle();
     const typed = draftDirty;
     draftDirty = false;
-    if (typed) session.texts[session.active] = editor.getValue();
+    if (typed) { session.texts[session.active] = editor.getValue(); if (cartId.indexOf('my_') === 0) store.set(keyChanged(cartId), String(Date.now())); }
     if (twins.gone()) return !typed || storeAgain();
     session.order.forEach(function (p) {
       if (!(typed && p === session.active) && !store.held(keyOfFile(p))) return;
@@ -4054,8 +4068,8 @@
       const to = session.order.find(function (p) { return p !== session.entry && session.texts[p] === text; });
       session.tabs = session.tabs.map(function (p) { return p === was && to ? to : p; });
       delete session.texts[was]; delete session.view[was]; session.recovered.delete(was);
-      closeConfirm();
-      if (to) { editor.renameBuffer(bufKey(was), bufKey(to)); session.active = to; if (phone) phone.fileName(to); } else showFile(session.entry);
+      EP.Ui.closeAsk();
+      if (to) { editor.renameBuffer(bufKey(was), bufKey(to)); session.active = to; } else showFile(session.entry);
     } else if (Object.prototype.hasOwnProperty.call(plan.texts, was)) {
       session.texts[was] = plan.texts[was];
       editor.replaceAll(plan.texts[was], { notify: false, kind: 'other', follow: true });   // one undo step, the caret stays at its words
@@ -4094,7 +4108,7 @@
     if (!c || !twins.settle(true)) { session.order.forEach(function (p) { store.hold(keyOfFile(p), session.texts[p]); }); return false; }
     if (c.user && !myCarts.has(c.id)) {
       c.title = freeTitle(c.title, c.id);
-      if (!myCarts.add({ id: c.id, title: c.title, from: c.from || 'import', at: Date.now() })) say2('Browser storage did not take ' + c.title + ' into My carts again: free some browser storage or delete a cart.', 'err');
+      if (!myCarts.add({ id: c.id, title: c.title, from: c.from || 'import', at: Date.now() })) say2('Browser storage did not take ' + c.title + ' into My games again: free some browser storage or delete a game.', 'err');
     }
     storeWhole();
     if (c.user) c.listed = myCarts.has(c.id);
@@ -4160,8 +4174,6 @@
   }
   let shownScreen = null;
   function applyScreen() {
-    el.fxBtn.textContent = 'Screen';                                  // short label (toolbar B); the look is in the name
-    el.fxBtn.setAttribute('aria-label', 'Screen: ' + SCREEN_LABEL[prefs.screen]);
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=scr]'), function (r) { r.checked = r.value === prefs.screen; });
     Array.prototype.forEach.call(el.screenPop.querySelectorAll('input[name=flr]'), function (r) { r.checked = +r.value === prefs.floor; });
     el.calmChk.checked = prefs.calm;
@@ -4172,7 +4184,7 @@
   }
   function applySoundButton() {
     el.sound.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
-    el.sound.textContent = prefs.muted ? 'Muted' : 'Sound';
+    el.sound.textContent = EMBED ? (prefs.muted ? 'Muted' : 'Sound') : prefs.muted ? 'Sound is off' : 'Sound is on';
     el.mute.setAttribute('aria-pressed', prefs.muted ? 'true' : 'false');
     el.mute.title = prefs.muted ? 'Sound on (M)' : 'Mute (M)';
     audio.setMuted(prefs.muted);
@@ -4195,18 +4207,10 @@
   el.reset.addEventListener('click', function (ev) { compile('reset'); handBack(ev); });
   el.keep.addEventListener('change', savePrefs);
   el.interp.addEventListener('change', function () { prefs.interp = el.interp.checked; applyBackend(); savePrefs(); });
-  function closeConfirm() { el.pop.hidden = true; }
-  function closeScreenPop(focus) {
-    if (el.screenPop.hidden) return;
-    el.screenPop.hidden = true; el.fxBtn.setAttribute('aria-expanded', 'false');
-    if (focus) el.fxBtn.focus();
-  }
-  el.fxBtn.addEventListener('click', function () {
-    const open = el.screenPop.hidden;
-    el.screenPop.hidden = !open; el.fxBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) closeConfirm();
-    if (open) { const c = el.screenPop.querySelector('input[name=scr]:checked'); if (c) c.focus(); }
-  });
+  // the handheld's own settings, beside the handheld: what is changed is seen at once
+  let screenDlg = null;
+  function openScreen(back) { if (!screenDlg) screenDlg = EP.Ui.open({ title: 'Screen and sound', cls: 'dlg-screen', node: el.screenPop, back: back || el.fxBtn, focus: 'input[name=scr]:checked', onClose: function () { screenDlg = null; } }); }
+  el.fxBtn.addEventListener('click', function () { if (screenDlg) screenDlg.close(); else openScreen(); });
   el.screenPop.addEventListener('change', function (ev) {
     const t = ev.target;
     if (t.name === 'scr') prefs.screen = t.value;
@@ -4222,25 +4226,13 @@
     }
     applyScreen(); savePrefs();
   });
-  // A popup over the page closes as a press outside it begins. In the phone's More sheet it stands between the other controls: closed at that moment it took the
-  // pressed button away from under the finger (a tap on Log paused the game, one on Music reset it), so there it closes with the click, which has its target.
-  const inFlow = function (pop) { return getComputedStyle(pop).position === 'static'; };
-  el.screenPop.parentNode.addEventListener('focusout', function (ev) {     // keyboard focus left the picker: close it
-    const to = ev.relatedTarget;
-    if (to && !ev.currentTarget.contains(to) && !inFlow(el.screenPop)) closeScreenPop(false);
-  });
-  ['pointerdown', 'click'].forEach(function (n) {
-    document.addEventListener(n, function (ev) {
-      if (!el.screenPop.hidden && !ev.target.closest('.tb-screen') && ev.isTrusted && inFlow(el.screenPop) === (n === 'click')) closeScreenPop(false);
-    }, true);
-  });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeScreenPop(true); });
   function toggleMute() {
     if (audioWake.soundClick()) { prefs.muted = !prefs.muted; applySoundButton(); savePrefs(); }
     audioWake.note();
   }
-  // the toolbar's Sound button and the speaker button on the console are one setting; M does the same while the game has the keys
-  [el.sound, el.mute].forEach(function (b) { b.addEventListener('click', function (ev) { toggleMute(); handBack(ev); }); });
+  // Sound in the settings and the speaker button on the handheld are one setting; M does the same while the game has the keys
+  el.sound.addEventListener('click', function (ev) { toggleMute(); if (EMBED) handBack(ev); });
+  el.mute.addEventListener('click', function (ev) { toggleMute(); handBack(ev); });
   document.addEventListener('keydown', function (e) {
     if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !keyActive()) return;
     e.preventDefault(); toggleMute();
@@ -4262,7 +4254,6 @@
     coldLoadCart(id);
     showKeptStuck(id);
   }
-  el.cart.addEventListener('change', function () { pickCart(el.cart.value); });
   { const gt = $('gpuTry'); if (gt) gt.addEventListener('click', gpuTryAgain); const gc = $('gpuCarry'); if (gc) gc.addEventListener('click', gpuCarryOn); }
   // runs inside a click handler (clipboard rule, RC 4.B.1); `fallback` is what a browser without the clipboard API gets
   // `manualTitle`: when the browser refuses the clipboard, a dialog shows the text selected under this title
@@ -4276,7 +4267,7 @@
     const failed = function () {
       show('Not copied', 1400);
       addLog('Copy: this browser refused the clipboard; select the text and press Ctrl+C', 'warn');
-      if (manualTitle && shareUi) shareUi.ask({ title: manualTitle, text: 'Select the text and press Ctrl+C.', input: { label: 'Text', multiline: true, value: text }, notice: true });
+      if (manualTitle && shareUi) EP.Ui.ask({ title: manualTitle, text: 'Select the text and press Ctrl+C.', input: { label: 'Text', multiline: true, value: text }, notice: true });
     };
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { fallback(done, failed); });
@@ -4290,74 +4281,60 @@
   // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
   function copyWholeCart(button, label) {
     const bundle = EP.CartFiles.bundleOf(currentProject());
-    copyOut(button, label, bundle.text, textCopyFallback(bundle.text), 'Copy whole cart');
-    if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
+    copyOut(button, label, bundle.text, textCopyFallback(bundle.text), 'Copy the code');
+    if (bundle.ok === false) addLog('Copy: an import in the game is broken, so the copy holds the files joined as far as they go', 'warn');
   }
-  el.copy.addEventListener('click', function () { copyCode(el.copy, 'Copy'); });
-  el.copyCart.addEventListener('click', function () { copyWholeCart(el.copyCart, 'Copy cart'); });
+  // Put the original back: the file on screen, or the whole game. What is replaced can be had back (Undo, and the Log for a whole game).
   el.revert.addEventListener('click', function () {
-    const c = carts.find(function (x) { return x.id === cartId; });
-    const undo = document.documentElement.classList.contains('ph') ? "Undo in the editor's ... menu" : 'Undo (Ctrl+Z)';
-    const name = c ? c.title : cartId, hasOrig = originalOfActive() !== undefined;
-    const keeps = ' Revert cart keeps the project it replaces in browser storage, and the Log offers it back.';
-    const origMulti = Object.keys(origFilesNow() || {}).length > 1;   // a one-file project of a cart that ships as several files can only go back whole
-    if (!multi() && origMulti) el.popText.textContent = name + ' ships as several files, so it goes back whole.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
-    else if (!multi()) el.popText.textContent = 'Replace your edits to ' + name + ' with the original? ' + undo + ' brings them back while this page stays open.';
-    else if (hasOrig) el.popText.textContent = 'Replace your edits to ' + session.active + ' with the original, or put the whole cart back to the original? ' + undo + ' brings a file back while this page stays open.' + keeps;
-    else el.popText.textContent = session.active + ' has no original.' + keeps.replace(' Revert cart keeps', ' Revert cart puts the whole cart back to the original and keeps');
-    el.popYes.textContent = multi() ? 'Revert file' : 'Replace';
-    el.popYes.hidden = !hasOrig || (!multi() && origMulti);
-    el.popCart.hidden = !multi() && !origMulti;
-    closeScreenPop(false);
-    el.pop.hidden = false;
-    el.popNo.focus();
+    const c = cartById(cartId), name = c ? c.title : cartId, file = session.active, hasOrig = originalOfActive() !== undefined, shown = editor.getValue();
+    const whole = Object.keys(origFilesNow() || {}).length > 1 || multi(), one = hasOrig && !(whole && !multi());
+    const back = inApp() ? "Undo in the editor's menu" : 'Undo (Ctrl+Z)', buttons = [];
+    if (one) buttons.push({ label: whole ? 'Only ' + file : 'Put it back', value: 'file', kind: 'danger' });
+    if (whole) buttons.push({ label: 'The whole game', value: 'game', kind: 'danger' });
+    EP.Ui.ask({ title: 'Put the original of ' + name + ' back?', buttons: buttons, dismiss: 'Keep mine',
+      text: (one ? 'Your changes' + (whole ? ' to ' + file : '') + ' are replaced. ' + back + ' brings them back for as long as this page is open.' : whole && !multi() ? name + ' has several files, so it goes back whole.' : file + ' is yours, it has no original.') +
+        (whole ? ' If the whole game goes back, your version of it is kept: the Log offers it again.' : '') }).then(function (a) {
+      if (cartById(cartId) !== c) return;
+      if (a.value === 'game') revertCart(); else if (a.value === 'file' && session.active === file) revertFile(shown);
+    });
   });
-  [[el.undo, 'undo'], [el.redo, 'redo']].forEach(function (p) {
-    p[0].addEventListener('pointerdown', function (ev) { ev.preventDefault(); });   // the textarea keeps focus (a phone keyboard stays up)
-    p[0].addEventListener('click', function () { if (editor) editor[p[1]](); });
-  });
-  el.popNo.addEventListener('click', function () { el.pop.hidden = true; el.revert.focus(); });
-  el.popCart.addEventListener('click', function () { el.pop.hidden = true; revertCart(); el.revert.focus(); });
-  el.popYes.addEventListener('click', function () {
-    el.pop.hidden = true;
-    const asked = session.active, shown = editor.getValue();
+  function revertFile(shown) {
     if (!settled()) return;
-    const origText = originalOfActive();
-    if (origText === undefined || session.active !== asked) return;
+    const origText = originalOfActive(), c = cartById(cartId);
+    if (origText === undefined || !hasOriginal(c)) return;
     if (editor.getValue() !== shown) cartStore.keepOther(cartId, currentProject().files, cartOrig());   // another window changed it since it was asked for
     clearTimeout(compileTimer);
-    const c = cartById(cartId);
-    if (!hasOriginal(c)) return;
     const onEntry = session.active === session.entry;
     twins.kv.del(keyOfFile(session.active));
     draftDirty = false;
     if (onEntry) restoredPending = false;            // the original does not descend from a restored stuck text: its stuck copy stays
     editor.replaceAll(origText, { notify: false, kind: 'revert' });   // one undo step
     compile('reset');
-    el.revert.focus();
+  }
+  [[el.undo, 'undo'], [el.redo, 'redo'], [$('wsUndo'), 'undo'], [$('wsRedo'), 'redo']].forEach(function (p) {
+    p[0].addEventListener('pointerdown', function (ev) { ev.preventDefault(); });   // the textarea keeps focus (a phone keyboard stays up)
+    p[0].addEventListener('click', function () { if (editor) editor[p[1]](); });
   });
+  // the last change of the game can be taken back from every tab; a field, a question and a tool with steps of its own (pixels, a map, a tune) take the keys first
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && !el.pop.hidden) { el.pop.hidden = true; el.revert.focus(); }
+    const k = String(e.key).toLowerCase();
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || !editor || lockedCart() || EP.Ui.depth()) return;
+    if (!e.ofTheGame && e.target && e.target.closest && e.target.closest('textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])')) return;
+    e.preventDefault(); editor[k === 'y' || e.shiftKey ? 'redo' : 'undo']();
   });
   el.trapResume.addEventListener('click', function () {
     const rc = safe(function () { return M._ec_resume(); });
     if (rc === ABORT) return;
     hideTrap();
     idle = stat(4) === 2;
-    setStatus(['resumed ' + MID + ' build #' + stat(10)]);
+    setQuiet();
     refreshChip();
     try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
   });
   el.trapReset.addEventListener('click', function () { compile('reset'); });
   el.logClear.addEventListener('click', function () {
-    el.logList.textContent = ''; el.logCount.textContent = ''; logN = 0; logHold.reset();
+    el.logList.textContent = ''; logN = 0; logCounted(); logHold.reset(); logUnread = false; markLog();
   });
-  el.codeChip.addEventListener('click', function () {
-    if (inApp()) { phone.open('code'); return; }
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.editorWrap.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-  });
-
   // ---- audio wake (spec 4.B.12): begin ----
   function installAudioWake(env) {
     // audio_wake_test runs this text in a vm. Gesture handlers stay on while the context is not running and after a
@@ -4504,17 +4481,17 @@
       if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
       if (!checker) return apply();
       const known = { errors: null }, found = newErrorOf(session.active, trialOf(plan), known), bad = found.bad;
-      if (!bad) return apply(found.blind ? ' - not compiled: the cart has a syntax error' : '');
+      if (!bad) return apply(found.blind ? ' - not compiled: the game has a syntax error' : '');
       const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, taken = Object.values(currentProject().files).join('\n');
       const alone = EP.DocsUI.pure.planProbe(value, text, what, taken);
-      if (newErrorOf(session.active, trialOf(alone), known).bad) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
-      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' + (alone.declaration ? 'It does compile at the end of the cart.' : 'It does compile in a function of its own.') };
+      if (newErrorOf(session.active, trialOf(alone), known).bad) return { ok: false, message: 'This does not compile in this game (' + said + ').' };
+      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' + (alone.declaration ? 'It does compile at the end of the game.' : 'It does compile in a function of its own.') };
     };
     return checker ? checked() : loadChecker().then(checked);
   }
   function showCodeFromDocs() {
     if (inApp() && phone.showCode()) return;
-    editor.textarea.scrollIntoView({ block: 'center' });
+    workspace.show('code');
     editor.focus();
   }
   function rememberDocsPlace(place) { store.set(K_DOCS, JSON.stringify(place)); }
@@ -4563,17 +4540,11 @@
   function openDocs(name) {
     const p = $('apiPanel');
     if (!p || EMBED) return Promise.resolve();       // a frame never loads the Docs
-    if (inApp()) phone.openFromMenu('docs');
-    p.open = true;
+    workspace.show('docs');
     return ensureDocs().then(function () {
       const t = docsUi && name ? docsTarget(name) : null;
       if (t) docsUi.open(t);
-      if (!inApp()) showPanel();
     });
-  }
-  function showPanel() {                             // the panel sits below the editor: bring it into view when it opened out of sight
-    const r = $('apiPanel').getBoundingClientRect();
-    if (r.top > window.innerHeight - 120 || r.bottom < 120) $('apiPanel').scrollIntoView({ block: 'start' });
   }
   $('apiPanel').addEventListener('toggle', function () { if ($('apiPanel').open) ensureDocs(); });
   // after a jump: jumped to <name> (line <n>) - Back to line <m>   (ASCII, like every page file); Back is a status link
@@ -4606,19 +4577,26 @@
   function placeEmbedButtons(p) {
     const soundHome = p.layout !== 'game' ? el.soundHome : p.shell ? $('controls') : el.well;
     const linkHome = p.layout !== 'game' ? el.statusbar : p.shell ? $('controls') : el.well;
-    if (el.sound.parentNode !== soundHome) { if (soundHome === el.soundHome) soundHome.insertBefore(el.sound, soundHome.firstChild); else soundHome.appendChild(el.sound); }
+    if (el.sound.parentNode !== soundHome) { if (soundHome === el.soundHome) soundHome.insertBefore(el.sound, el.reset.nextSibling); else soundHome.appendChild(el.sound); }
     if (el.embedOpen.parentNode !== linkHome) linkHome.appendChild(el.embedOpen);
     el.embedOpen.textContent = linkHome === el.statusbar || !p.shell ? 'Open in Ember Pocket' : 'Full page';
   }
   function startEmbed() {
     document.documentElement.classList.add('embed');
     prefs.muted = EMBED.muted;
-    el.soundHome = el.sound.parentNode;
+    el.soundHome = $('toolbar');
     el.well.addEventListener('pointerdown', function () { try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } });
     el.embedNote.addEventListener('click', function () { el.embedNote.hidden = true; });
     document.documentElement.classList.toggle('embed-nolink', !EMBED.link);
     el.embedOpen.className = 'embed-open'; el.embedOpen.target = '_blank'; el.embedOpen.rel = 'noopener';
     layoutEmbed();
+  }
+  function takePublishBack() {                       // the game whose publish page was left for signing in, if that is not long ago
+    if (EMBED || LIVE) return '';
+    let b = null;
+    try { b = JSON.parse(store.get(K_PUBLISH_BACK) || 'null'); } catch (e) { b = null; }
+    store.del(K_PUBLISH_BACK);
+    return b && Date.now() - b.at < 30 * 60000 && cartById(b.cart) ? b.cart : '';
   }
   function pickCartFromQuery() {
     const asked = QS.get('cart');
@@ -4632,9 +4610,9 @@
     el.embedOpen.href = location.origin + location.pathname + '?cart=' + encodeURIComponent(r.id);
     if (r.found) return;
     const known = carts.map(function (c) { return c.id; }).join(', ');
-    el.embedNote.textContent = 'No cart named ' + EMBED.cart + ' here, showing ' + r.id + '.';
+    el.embedNote.textContent = 'No game named ' + EMBED.cart + ' here, showing ' + r.id + '.';
     el.embedNote.hidden = false;
-    addLog('embed: no cart named ' + EMBED.cart + ' (carts: ' + known + '), showing ' + r.id, 'warn');
+    addLog('embed: no game named ' + EMBED.cart + ' (games: ' + known + '), showing ' + r.id, 'warn');
   }
   // The sideways Plus layout (plus_shell.js wideLayout): a Plus shell on a phone held wider than high (app mode), or in a wide embed frame that shows the handheld alone.
   // Switching between it and the upright shell releases what the thumbs held (the buttons moved under them).
@@ -4663,15 +4641,24 @@
       else plusShell.setWing(null);
     }
   }
+  // the handheld takes the width whose screen the picture fills exactly (ui_kit.js deviceWidth); on a phone the phone shell sizes it
+  function fitDevice() {
+    const st = el.shell.style;
+    if (inApp()) { st.removeProperty('--sw'); return; }
+    const w = window.innerWidth, h = window.innerHeight, beside = w >= 980, top = beside ? Math.round(el.consoleCol.getBoundingClientRect().top + window.scrollY) : 0;
+    let px = EP.Ui.deviceWidth({ w: beside ? w * 0.44 : Math.min(w - 24, 560), h: beside ? h - Math.min(top, 90) - 20 : h * 0.8, dpr: window.devicePixelRatio || 1, share: 0.792, ratio: 1.585 });
+    // the Plus is never narrower than console.css makes it: its shoulder buttons need the width
+    if (activeShell === 'plus') px = Math.max(px, beside ? Math.max(360, Math.min(w * 0.44, (h - 120) / 1.585, 560)) : Math.min(w - 12, 460, h * (h >= 700 ? 0.5 : 0.48)));
+    if (px) st.setProperty('--sw', (Math.round(px * 100) / 100 + 0.05) + 'px'); else st.removeProperty('--sw');
+  }
   function relayout() {
     let plan = null;
-    if (EMBED) plan = layoutEmbed();
+    if (EMBED) plan = layoutEmbed(); else fitDevice();
     applyPlusWide(plan);
     const cs = getComputedStyle(el.well);
     const w = el.well.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const h = el.well.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     if (renderer && w > 0 && h > 0) renderer.resize(w, h);
-    document.documentElement.style.setProperty('--console-h', el.consoleCol.offsetHeight + 'px');
   }
 
   // ---- sharing, import and export, My carts and the shared preview (plan 4.B.17) ---------------------------------------------
@@ -4685,44 +4672,37 @@
   const consumedLinks = new Set();      // checks of links saved or closed this session: going back to them opens nothing
   const framedPage = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
 
-  function logBadCarts(found) { if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn'); }
+  function logBadCarts(found) { if (found.movedBad) addLog('the list of your games could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the games were found again', 'warn'); }
   function loadMyCarts() {
     const found = myCarts.list();
-    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, listed: !m.recovered }); });
+    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, at: m.at, listed: !m.recovered }); });
     logBadCarts(found);
     found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
   }
-  function rebuildPicker() {
-    el.cart.textContent = '';
-    const mine = carts.filter(function (c) { return c.user; });
-    const group = function (label, list) {
-      if (!list.length) return;
-      const g = label ? document.createElement('optgroup') : el.cart;
-      if (label) g.label = label;
-      list.forEach(function (c) {
-        const o = document.createElement('option'); o.value = c.id; o.textContent = c.title; g.appendChild(o);
-      });
-      if (label) el.cart.appendChild(g);
-    };
-    const grouped = mine.length > 0 || !!previewCart;
-    group(grouped ? 'Carts' : '', carts.filter(function (c) { return !c.user; }));
-    group('My carts', mine);
-    if (previewCart) group('Shared link', [previewCart]);
-    const showing = cartReady ? cartId : prefs.cart;
-    el.cart.value = cartById(showing) ? showing : prefs.cart;
+  function showGameName(id) {
+    const c = cartById(id);
+    el.gameTitle.textContent = c ? c.title : id;
     if (phone) phone.refreshTitle();
   }
+  function rebuildPicker() { const showing = cartReady ? cartId : prefs.cart; showGameName(cartById(showing) ? showing : prefs.cart); }
   function refusePreviewEdit() {
     if (LIVE) { setStatus(['The game is edited in the project\'s files by your agent, not here.']); return; }
-    setStatus(['This is a read-only shared preview. ', { link: 'Save as my cart', fn: function () { actions.saveAs(); } }, ' to edit it.']);
+    setStatus(['This is a read-only shared preview. ', { link: 'Save as my game', fn: function () { actions.saveAs(); } }, ' to edit it.']);
     [$('previewBar'), $('previewBarMore')].forEach(function (bar) {
       bar.classList.remove('pv-pulse'); void bar.offsetWidth; bar.classList.add('pv-pulse');
     });
   }
   function refreshPreviewBar() {
     if (LIVE) return;                                // the live line (agent/live_page.js) says what there is to say
-    if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null);
-    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : '');
+    const fromMarket = !lockedCart() && marketGame && marketGame.id === cartId ? marketGame : null;
+    if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : fromMarket ? { title: fromMarket.title, author: fromMarket.author, more: fromMarket.more } : null);
+    const whose = fromMarket ? fromMarket.title + (fromMarket.author ? ' by ' + fromMarket.author : '') : '';
+    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : whose, fromMarket ? { before: '', after: 'Market', label: whose + '. More in the Market', tap: fromMarket.more } : null);
+  }
+  // another game than the one a link to the Market brought: its line goes, and its address with it, so that a reload opens what was open
+  function leaveMarketGame() {
+    marketGame = null;
+    try { const u = new URL(location.href); u.searchParams.delete('market_cart'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ }
   }
 
   const MAX_OPEN_TABS = 8;
@@ -4733,12 +4713,13 @@
     previewMem.clear();
     const p = r.project, rest = Object.keys(p.files).filter(function (n) { return n !== p.entry; });
     previewCart = { id: PREVIEW_ID, title: p.title, orig: '', preview: true };
+    if (!LIVE && r.check) previewCart.linkCheck = String(r.check);   // its small saves are kept in the browser under the link's check value (saves.js)
     previewLink = { check: r.check };
     cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
     rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
     if (rest.length) cartStore.writeManifest(PREVIEW_ID, { entry: p.entry, files: [p.entry].concat(rest), tabs: p.tabs.length ? p.tabs : openTabsOf(p.entry, rest), active: p.active, view: {} });
     rebuildPicker();
-    el.cart.value = PREVIEW_ID;
+    showGameName(PREVIEW_ID);
     coldLoadCart(PREVIEW_ID);
   }
   // ---- the live page (agent/live_page.js; `node ember-kit.mjs live`): the game of a project folder, swapped to every version that compiles ----
@@ -4817,7 +4798,7 @@
   }
   function say2(text, cls, more) { addLog(text, cls || 'ok'); setStatus([text].concat(more || [])); }
   // a refusal the visitor must see: the Log and status line sit below the fold on a desktop
-  function refuse(title, text) { say2(text, 'err'); return shareUi.ask({ title: title, text: text, notice: true }); }
+  function refuse(title, text) { say2(text, 'err'); return EP.Ui.ask({ title: title, text: text, notice: true }); }
   function download(name, text, mime) {
     try {
       const url = URL.createObjectURL(new Blob([text], { type: mime }));
@@ -4825,12 +4806,12 @@
       a.href = url; a.download = name; a.hidden = true;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-    } catch (e) { say2('Could not download here: ' + String((e && e.message) || e) + '. Copy cart puts the source on the clipboard instead.', 'warn'); return; }
-    say2('Downloading ' + name + (framedPage ? '. If nothing downloads, this framed copy of the page may block downloads: use Copy cart.' : '; check your downloads.'));
+    } catch (e) { say2('Could not download here: ' + String((e && e.message) || e) + '. Share has Copy the code instead.', 'warn'); return; }
+    say2('Downloading ' + name + (framedPage ? '. If nothing downloads, this framed copy of the page may block downloads: use Copy the code in Share.' : '; check your downloads.'));
   }
   function emberFile() {
     const p = screenProject(), b = EP.CartFiles.bundleOf(currentProject());
-    if (b.ok === false) addLog('Download .ember: an import in the cart is broken, so the file holds the files joined as far as they go', 'warn');
+    if (b.ok === false) addLog('Download .ember: an import in the game is broken, so the file holds the files joined as far as they go', 'warn');
     return { name: Share.slug(p.title) + '.ember', text: b.text };
   }
   function textCopyFallback(text) {
@@ -4858,9 +4839,9 @@
   function forgetKeys(id) { myCarts.keysOf(id).forEach(function (k) { store.del(k); }); }
   function openCart(id) {
     if (cartId === id) { clearTimeout(draftTimer); draftDirty = false; powerCycle(); coldLoadCart(id); showKeptStuck(id); return; }
-    el.cart.value = id; pickCart(id);
+    pickCart(id);
   }
-  const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' carts of your own here; delete one first.';
+  const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' games of your own here; delete one first.';
   // a new My cart; returns its id, or null (nothing registered) when storage or the list had no room
   function createUserCart(spec) {
     const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
@@ -4869,10 +4850,10 @@
     const ok = writeProjectTo(id, '', spec.files, spec.tabs, spec.active) && (spec.saves === undefined || spec.saves === null || (store.set(localSaveKey, spec.saves), store.durable(localSaveKey)));
     if (!ok || !myCarts.add({ id: id, title: spec.title, from: spec.from, at: Date.now() })) {
       forgetKeys(id);
-      say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
+      say2('Browser storage did not take the game, so nothing was saved: free some browser storage and try again.', 'err');
       return null;
     }
-    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true, from: spec.from, listed: true });
+    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true, from: spec.from, at: Date.now(), listed: true });
     rebuildPicker();
     return id;
   }
@@ -4894,7 +4875,7 @@
     }).then(function (r) {
       const title = freeTitle(r.e.title);
       const id = createUserCart({ title: title, files: EP.CartBundle.split(r.text, EP.CartFiles.ENTRY).files, tabs: [], active: '', from: 'new' });   // (an example of several files is them)
-      if (!id) return { ok: false, error: 'No room for another cart of your own.' };
+      if (!id) return { ok: false, error: 'No room for another game of your own.' };
       openCart(id);
       const made = 'Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.';
       say2(made);
@@ -4904,16 +4885,6 @@
       if (shareUi) refuse('Cannot open the example', m); else say2(m, 'err');   // the Log is below the fold: the reader is told where they are looking
       return { ok: false, error: m };
     });
-  }
-  function openExamplesDialog() {
-    const f = examples();
-    if (!f) { say2('Examples cannot be opened here.', 'err'); return; }
-    f.list().then(function (m) {
-      const rows = Array.from(m.values()), label = function (e) { return e.title; };
-      const choices = rows.map(function (e) { return { value: e.id, label: label(e) }; });
-      return shareUi.ask({ title: 'Examples', text: 'Opens a copy as a cart of your own. The example itself never changes.', choices: choices,
-        buttons: [{ label: 'Open as a game', value: 'open', kind: 'primary' }] }).then(function (res) { if (res.value === 'open') openExampleAsGame(res.choice); });
-    }).catch(function (err) { say2('The list of examples could not be fetched: ' + String((err && err.message) || err), 'err'); });
   }
   // a copy of a cart's saves goes to Put back previous saves: code that replaces the cart can write to them at once
   function setAsideSaves(id) {
@@ -4972,7 +4943,7 @@
   function importProject(project, name, kind) {
     const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
     const untitled = !project.title && !stem;
-    const title = untitled ? freeTitle('Imported cart') : ownTitle(project.title || stem);
+    const title = untitled ? freeTitle('Imported game') : ownTitle(project.title || stem);
     const byId = kind !== 'link' && project.id ? carts.filter(function (c) { return c.user && c.id === project.id; })[0] : null;
     const byTitle = titleClash(title, '');
     const clash = byId || (byTitle && byTitle.user ? byTitle : null), from = kind === 'link' ? 'link' : 'import';
@@ -4980,12 +4951,12 @@
       const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
       if (!id) return;
       openCart(id);
-      say2((project.title || stem ? 'Imported ' + t : 'Imported a new cart') + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
+      say2((project.title || stem ? 'Imported ' + t : 'Imported a new game') + ' as one of your games (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
     };
     if (!clash) { doNew(title); return; }
-    shareUi.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
+    EP.Ui.ask({ title: 'Import ' + title, text: 'You already have a game named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
       buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
-      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.', 'ok', restoreLink(clash.id)); }
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported game.', 'ok', restoreLink(clash.id)); }
       else if (res.value === 'copy') doNew(freeTitle(title));
     });
   }
@@ -5001,7 +4972,7 @@
       return;
     }
     if (r.unlikely) {
-      shareUi.ask({ title: 'Import this text?', text: 'This does not look like ember code: it has no fn, struct or global. Import it anyway?', buttons: [{ label: 'Import anyway', value: 'import', kind: 'primary' }] })
+      EP.Ui.ask({ title: 'Import this text?', text: 'This does not look like ember code: it has no fn, struct or global. Import it anyway?', buttons: [{ label: 'Import anyway', value: 'import', kind: 'primary' }] })
         .then(function (res) { if (res.value === 'import') importProject(r.project, name, r.kind); });
       return;
     }
@@ -5024,21 +4995,50 @@
       return EP.HandheldExport.bmpFromIndexed(framebuffer(), 160, 144, shownRgb() || CONSOLE_RGB);
     } catch (e) { return null; }
   }
+  // One screen a second of the last dozen is kept, so that the publish page can propose the brightest and most colourful one (a title that fades in, a dark room).
+  const kept = [];
+  let keptAt = 0;
+  function keepPicture(now) {
+    if (now - keptAt < 1000 || crashed || cartId === 'launcher') return;
+    keptAt = now;
+    const rgb = shownRgb() || CONSOLE_RGB;
+    kept.push({ cart: cartId, fb: framebuffer().slice(), rgb: rgb.slice() });
+    if (kept.length > 12) kept.shift();
+  }
+  function screenNow() { try { return !M || crashed || cartId === 'launcher' ? null : EP.Publish.screenPicture(framebuffer(), shownRgb() || CONSOLE_RGB); } catch (e) { return null; } }
+  function bestPicture() {
+    let best = null, top = -1;
+    try {
+      kept.filter(function (k) { return k.cart === cartId; }).forEach(function (k) {
+        const n = new Uint32Array(16);
+        for (let i = 0; i < k.fb.length; i++) n[k.fb[i] & 15]++;
+        let light = 0, colour = 0, used = 0;
+        for (let c = 0; c < 16; c++) {
+          const v = k.rgb[c], r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255, share = n[c] / k.fb.length;
+          light += share * (0.3 * r + 0.59 * g + 0.11 * b); colour += share * (Math.max(r, g, b) - Math.min(r, g, b)); if (share > 0.01) used++;
+        }
+        const score = light + colour + 6 * used;       // (a screen of one bright colour says less than one with many)
+        if (score > top) { top = score; best = k; }
+      });
+      if (best) return EP.Publish.screenPicture(best.fb, best.rgb);
+    } catch (e) { /* the screen as it is */ }
+    return screenNow();
+  }
   function exportForHandheld() {
     const H = EP.HandheldExport;
-    if (!H) { refuse('Export for handheld', 'The export is not loaded in this page. Reload it and try again.'); return; }
+    if (!H) { refuse('Put on a handheld', 'This part of the page did not load. Reload the page and try again.'); return; }
     const io = H.browserIo(new URL('handheld/', document.baseURI).href);
     say2('Handheld export: checking the player program...');
     Promise.all([H.loadManifest(io), H.loadKit(io), allCartTexts()]).then(function (r) {
-      if (!r[1].ok) { refuse('Export for handheld', r[1].reason); return null; }
+      if (!r[1].ok) { refuse('Put on a handheld', r[1].reason); return null; }
       const games = handheldGames();
-      if (!games.length) { refuse('Export for handheld', 'There is no game to export.'); return null; }
+      if (!games.length) { refuse('Put on a handheld', 'There is no game to put on it.'); return null; }
       const have = r[0].ok, mb = have ? Math.round(r[0].manifest.size / 1e6) : 0;
       const choices = [];
       if (have) choices.push({ value: 'full', label: 'The player program and the games. Use this the first time (the page downloads about ' + mb + ' MB; the zip is about ' + Math.max(1, Math.round(mb * 0.35)) + ' MB).' });
       choices.push({ value: 'games', label: 'Only the games. Use this when Ember Pocket is on the card already.' });
-      return shareUi.ask({
-        title: 'Export for handheld',
+      return EP.Ui.ask({
+        title: 'Put on a handheld',
         text: 'Makes one zip for the SD card of an ArkOS or EmuELEC handheld (R36S, RG36, ANS13 and the like). Tick the games to put on it; they show up in the Ember Pocket menu on the handheld. Games from the Market come with their record, and the handheld checks its signature again each time a game starts: a game that changed is run as a community game.' +
           (have ? '' : '\n\nThe player program is not on this site yet, so this export holds only the games: the card needs Ember Pocket on it already.'),
         checks: games.map(function (g) { return { value: g.id, label: g.title + (g.user ? '' : g.market ? (g.record && g.record.official ? ' (from the Market, official)' : ' (from the Market, community)') : ' (ready-made)'), checked: g.current }; }),
@@ -5056,15 +5056,15 @@
           const icon = g.current ? handheldPicture() : null;
           return { title: g.title, source: sourceOut(cartById(g.id), b), icon: icon, name: g.user ? undefined : (g.market ? g.slug : g.id), market: g.market, marketRecord: g.record };
         });
-        if (broken.length) { refuse('Export for handheld', 'An import is broken in ' + broken.join(', ') + ': fix it before the export.'); return null; }
+        if (broken.length) { refuse('Put on a handheld', 'An import is broken in ' + broken.join(', ') + '. Fix it first.'); return null; }
         say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about ' + mb + ' MB) and checking it...'));
         return (gamesOnly ? Promise.resolve({ ok: true, bytes: null }) : H.loadRuntime(io)).then(function (rt) {
-          if (!rt.ok) { refuse('Export for handheld', rt.reason); return null; }
+          if (!rt.ok) { refuse('Put on a handheld', rt.reason); return null; }
           const chosenSlugs = chosen.filter(function (g) { return g.market; }).map(function (g) { return g.slug; });
           const others = cartMarket && typeof cartMarket.installedSlugs === 'function' ? cartMarket.installedSlugs().filter(function (sl) { return chosenSlugs.indexOf(sl) < 0; }).map(function (sl) { return { name: sl, record: cartMarket.exportRecord(sl) }; }) : [];
           return H.build({ games: list, marketOthers: others, sha256Hex: EP.CartMarket && EP.CartMarket.sha256Hex, kit: r[1], runtime: rt.bytes, gamesOnly: gamesOnly, deflate: H.browserDeflate() }).then(function (out) {
             download('ember-pocket-handheld.zip', out.bytes, 'application/zip');
-            return shareUi.ask({
+            return EP.Ui.ask({
               title: 'Your handheld zip is ready',
               text: 'ember-pocket-handheld.zip holds ' + chosen.length + (chosen.length === 1 ? ' game' : ' games') + (gamesOnly ? '' : ' and the player program') + '.\n\n' +
                 '1. Switch the handheld off and put its SD card in your computer (the one with folders such as gba, snes and ports).\n' +
@@ -5076,12 +5076,13 @@
           });
         });
       });
-    }).catch(function (e) { refuse('Export for handheld', 'The export failed: ' + String((e && e.message) || e)); });
+    }).catch(function (e) { refuse('Put on a handheld', 'That did not work: ' + String((e && e.message) || e)); });
   }
 
   const actions = {
-    copyCode: function (b) { copyCode(b, 'Copy code'); },
-    copyCart: function (b) { copyWholeCart(b, 'Copy whole cart'); },
+    copyCode: function (b, label) { copyCode(b, label); },
+    copyCart: function (b, label) { copyWholeCart(b, label); },
+    firstError: goToFirstError,
     downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
     downloadProject: function () {
       const p = screenProject(), c = cartById(cartId), problem = Share.nameProblem(p);
@@ -5094,7 +5095,6 @@
       try { navigator.share({ files: [new File([f.text], f.name, { type: 'text/plain' })], title: screenProject().title }).catch(function () { /* cancelled */ }); }
       catch (e) { say2('This browser could not open the share sheet.', 'warn'); }
     },
-    examples: function () { openExamplesDialog(); },
     newCart: function () {
       const hello = carts.filter(function (c) { return c.id === 'hello'; })[0] || carts[0];
       const make = function (res) {
@@ -5103,7 +5103,7 @@
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? (compiledOrigin(cartById(cartId)) ? 'copy' : 'remix') : 'new' });
         if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
       };
-      shareUi.ask({ title: 'New cart', input: { label: 'Name', value: 'My cart', max: 48 },
+      EP.Ui.ask({ title: 'New game', input: { label: 'Name', value: 'My game', max: 48 },
         choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
         buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'create') return;
@@ -5115,15 +5115,23 @@
       });
     },
     pasteImport: function () {
-      shareUi.ask({ title: 'Paste a link or text', text: 'A share link, a project file (.cart.json) or ember source.', input: { label: 'Text', multiline: true, value: '' },
+      EP.Ui.ask({ title: 'Paste a link or text', text: 'A share link, a project file (.cart.json) or ember source.', input: { label: 'Text', multiline: true, value: '' },
         buttons: [{ label: 'Import', value: 'import', kind: 'primary' }] }).then(function (res) { if (res.value === 'import') importText(res.text, ''); });
     },
     importText: importText,
     importRefused: function (m) { refuse('Cannot import this', m); },
-    renameCart: function () {
-      const c = cartById(cartId);
+    // a copy of one of the visitor's games, next to it; its saves stay with the first
+    copyGame: function (id) {
+      const c = cartById(id);
       if (!c || !c.user) return;
-      shareUi.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
+      const here = id === cartId, held = here ? null : cartStore.read(id, origOf(c)), p = here ? currentProject() : cartStore.projectOf(id, held), title = freeTitle(c.title);
+      const made = createUserCart({ title: title, files: p.files, tabs: here ? session.tabs.slice() : held.tabs || [], active: here ? session.active : held.active || '', from: c.from || 'new' });
+      if (made) { openCart(made); say2('Made ' + title + ', a copy of ' + c.title + '.'); }
+    },
+    renameCart: function (id) {
+      const c = cartById(id || cartId);
+      if (!c || !c.user) return;
+      EP.Ui.ask({ title: 'Rename ' + c.title, input: { label: 'Name', value: c.title, max: 48 }, buttons: [{ label: 'Rename', value: 'rename', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'rename') return;
         const asked = Share.cleanTitle(res.text), t = freeTitle(asked, c.id);
         if (!myCarts.rename(c.id, t)) { say2('Browser storage did not take the new name.', 'err'); return; }
@@ -5131,25 +5139,23 @@
         say2(t === asked ? 'Renamed to ' + t + '.' : 'Renamed to ' + t + ' (' + asked + ' was taken).');
       });
     },
-    deleteCart: function () {
-      const c = cartById(cartId);
+    deleteCart: function (id) {
+      const c = cartById(id || cartId);
       if (!c || !c.user) return;
-      const nameProblem = Share.nameProblem(screenProject());
-      const keepCopy = nameProblem ? nameProblem + ': rename it to download the project first.' : 'Download the project first to keep a copy.';
-      shareUi.ask({ title: 'Delete ' + c.title + '?', text: 'Delete ' + c.title + ' and its saves from this browser? ' + keepCopy + ' Only the last cart you delete can be put back.',
-        buttons: (nameProblem ? [] : [{ label: 'Download project', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
-        if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(); return; }
+      const here = c.id === cartId, nameProblem = here ? Share.nameProblem(screenProject()) : 'x';
+      const keepCopy = !here ? '' : nameProblem ? ' (' + nameProblem + '. Rename that file if you want to download the game first.)' : ' Download it first if you want a copy.';
+      EP.Ui.ask({ title: 'Delete ' + c.title + '?', text: 'The game and its saves go from this browser.' + keepCopy + ' You can put it back until you delete another one.',
+        buttons: (nameProblem ? [] : [{ label: 'Download it', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
+        if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(c.id); return; }
         if (res.value !== 'delete') return;
-        const back = carts.filter(function (x) { return !x.user; })[0].id;
-        el.cart.value = back;
-        pickCart(back);
-        if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
+        if (here) pickCart(carts.filter(function (x) { return !x.user; })[0].id);
+        if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the game for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
         carts = carts.filter(function (x) { return x.id !== c.id; });
         rebuildPicker(); refreshSavesUi();
         const putBack = function () {
-          shareUi.closeAsk();
+          EP.Ui.closeAsk();
           const kept = myCarts.trashed();
-          if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last cart you delete can be put back.', 'warn'); return; }
+          if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last game you delete can be put back.', 'warn'); return; }
           if (!myCarts.putBack(c.id)) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
           const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
           if (!again) return;
@@ -5161,22 +5167,22 @@
           }
           rebuildPicker(); refreshSavesUi();
           openCart(again.id);
-          say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another cart has the name).');
+          say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another game has the name).');
           if (logButton) { logButton.disabled = true; logButton.textContent = 'put back'; }
         };
         let logButton = null;
         if (lastPutBack) { lastPutBack.disabled = true; lastPutBack.textContent = 'no longer kept'; }
         lastPutBack = logButton = addLogAction('deleted ' + c.title + ' and its saves.', 'ok', 'Put back ' + c.title, putBack);
         setStatus(['Deleted ' + c.title + ' and its saves. ', { link: 'Put back ' + c.title, fn: putBack }]);
-        shareUi.ask({ title: 'Deleted ' + c.title, text: c.title + ' and its saves are gone from this browser. Put it back now, or keep it deleted: Put back stays in the Log until you delete another cart.',
-          dismiss: 'Keep it deleted', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
+        EP.Ui.ask({ title: c.title + ' is deleted', text: 'You can still put it back, now or later from the Log, until you delete another one.',
+          dismiss: 'Done', buttons: [{ label: 'Put back ' + c.title, value: 'back', kind: 'primary' }] }).then(function (r) { if (r.value === 'back') putBack(); });
       });
     },
     closePreview: function () { if (previewCart) pickCart(prefs.cart); },
     saveAs: function () {
       if (!previewCart || !myCarts) return;
       const shown = previewCart;
-      shareUi.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
+      EP.Ui.ask({ title: 'Save as my game', text: 'A copy of this game goes into My games, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
         buttons: [{ label: 'Save', value: 'save', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'save' || previewCart !== shown) return;
         const title = ownTitle(res.text), same = titleClash(title, ''), clash = same && same.user ? same : null;
@@ -5185,22 +5191,99 @@
           clearTimeout(compileTimer);
           if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
           const p = screenProject(), saves = store.get(keySaves(PREVIEW_ID));
-          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.', 'ok', restoreLink(clash.id)); return; }
+          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared game.', 'ok', restoreLink(clash.id)); return; }
           const saved = mode === 'copy' ? freeTitle(title) : title;
           const id = createUserCart({ title: saved, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
-          if (id) { openCart(id); say2('Saved ' + saved + ' as one of your carts.'); }
+          if (id) { openCart(id); say2('Saved ' + saved + ' as one of your games.'); }
         };
         if (!clash) { finish('new'); return; }
-        shareUi.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a cart named ' + clash.title + '. Save this as a copy, or replace it? ' + REPLACE_NOTE,
+        EP.Ui.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a game named ' + clash.title + '. Save this as a copy, or replace it? ' + REPLACE_NOTE,
           buttons: [{ label: 'Save as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (r2) { if (r2.value === 'replace' || r2.value === 'copy') finish(r2.value); });
       });
     }
   };
+  let openUi = null, publishUi = null;
+  function installOpenUi() {
+    openUi = EP.OpenUi.create({ button: el.game, colours: CONSOLE_RGB, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
+      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? +store.get(keyChanged(c.id)) || c.at || 0 : 0 }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
+      startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); } : null; },
+      faces: function () { return EP.GameFaces ? Promise.resolve(EP.GameFaces) : loadScript('game_faces.js').then(function () { return EP.GameFaces; }); }, face: gameFace,
+      preview: function () { return previewCart ? previewCart.title : ''; },
+      examples: function () { const f = myCarts && examples(); return f ? f.list().then(function (m) { return Array.from(m.values()).map(function (e) { return { id: e.id, title: e.title }; }); }) : null; },
+      act: { openGame: function (id) { if (inApp()) phone.closeAll(); if (id !== cartId) openCart(id); else el.shell.focus({ preventScroll: true }); }, newGame: actions.newCart, example: openExampleAsGame, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
+        rename: actions.renameCart, copy: actions.copyGame, remove: actions.deleteCart } });
+  }
+  // the picture of an own game: the one it has on its publish page, else its newest screen
+  function gameFace(id) {
+    try { const d = JSON.parse(store.get(keyPublish(id)) || 'null'); if (d && d.picture) return EP.AuthPublishUi.base64ToBytes(d.picture); } catch (e) { /* none */ }
+    return id === cartId ? bestPicture() : null;
+  }
+  function installMenu() {
+    EP.Ui.menu($('btnMore'), $('morePop'));
+    $('btnDownload').addEventListener('click', function () { actions.downloadEmber(); });
+    $('btnAbout').addEventListener('click', function () {
+      EP.Ui.ask({ title: 'Ember Pocket', notice: true, text: 'A small handheld with a 160 x 144 screen and 16 colours that you program yourself, in the language ember. The games run right here in the browser, and on real handhelds too.\n\nYour games and saves stay in this browser until you share or publish them.\n\nThis is build ' + BUILD_NAME + '.' });
+    });
+  }
+  const BUILD_NAME = (function () { const m = document.querySelector('meta[name="ember-build"]'); return m ? m.content : 'from the repository'; })();
+  // what was typed on the publish page of a game, and the way back to it after signing in (the page is left for that)
+  const keyChanged = function (id) { return NS + 'changed:' + id; };
+  const keyPublish = function (id) { return NS + 'publish:' + id; };
+  const K_PUBLISH_BACK = NS + 'publish-back';
+  function installPublish() {
+    const button = EP.Ui.btn('Publish', '', function () { shareUi.close('quiet'); publishUi.open(); });
+    button.id = 'btnPublish';
+    const acc = function () { const st = authUi.getState(); return { online: st.online, providers: st.providers, user: st.authenticated ? st.user : null, mine: st.myCarts }; };
+    publishUi = EP.Publish.create({
+      game: function () { const c = cartById(cartId); return { id: cartId, title: c ? c.title : cartId }; },
+      bundle: function () { const p = currentProject(); return EP.CartBundle.bundle({ files: p.files, entry: p.entry }); },
+      account: acc, refreshAccount: function () { return authUi.refreshAuth(); }, refreshMine: function () { return authUi.fetchMyCarts(); },
+      signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.'); },
+      send: function (p) { return authUi.send(p); },
+      picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
+      kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
+      keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
+      oldPicture: function (c) { return authUi.pictureBytes(c); }, marketHost: foreignMarket,
+      pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },
+      goTo: function (path, line) { openAt(path, line, 0); }, backTo: function () { return $('btnShare'); },
+      cartLink: function (slug) { return authUi.cartLinkFor(slug, 'market'); }, openMarket: function (slug) { authUi.openMarketModal({ focus: slug }); }, openMine: function () { authUi.openMyCartsModal(); },
+      copyOut: function (b, label, text) { copyOut(b, label, text, textCopyFallback(text), label); },
+      published: function (cart) { addLog('Published ' + cart.title + ' (version ' + EP.Publish.sayVersion(cart.version) + ')' + (cart.status === 'pending' ? ': it is being looked at.' : '.'), 'ok'); if (cartMarket && cartMarket.refresh) cartMarket.refresh(); }
+    });
+    return button;
+  }
+  // a draft's scoreboard calls against made-up scores (the switch is under Details of the publish page)
+  function cartMarketSandbox() {
+    return {
+      get: function () { return !!(cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()); },
+      set: function (on) {
+        if (!cartMarket || !cartMarket.setDevSandbox) return false;
+        const c = cartById(cartId);
+        cartMarket.setDevSandbox(!!on, (c && (c.marketSlug || c.id)) || 'local_sandbox');
+        if (!on) syncLeaderboardCart(c, false);
+        return cartMarket.isDevSandbox();
+      }
+    };
+  }
+  // "Update" in My games: the game here that was published under this address, else the one that is open, said out loud
+  function updatePublished(c) {
+    const mine = carts.filter(function (x) { try { return (JSON.parse(store.get(keyPublish(x.id)) || 'null') || {}).live === c.slug; } catch (e) { return false; } })[0];
+    if (mine) { if (mine.id !== cartId) openCart(mine.id); setTimeout(function () { publishUi.open(); }, mine.id === cartId ? 0 : 600); return; }
+    const now = titleOf(cartId);
+    EP.Ui.ask({ title: 'Update ' + c.title, text: 'This browser does not know which of your games ' + c.title + ' is. The game that is open now is ' + now + '. Put ' + now + ' in its place? If not, open the right game first.',
+      buttons: [{ label: 'Yes, use ' + now, value: 'yes', kind: 'primary' }] }).then(function (a) {
+      if (a.value !== 'yes') return;
+      let d = {}; try { d = JSON.parse(store.get(keyPublish(cartId)) || 'null') || {}; } catch (e) { d = {}; }
+      d.live = c.slug; d.title = c.title; if (d.line === undefined) d.line = c.summary || ''; if (!d.kind) d.kind = c.tag;
+      store.set(keyPublish(cartId), JSON.stringify(d));
+      publishUi.open();
+    });
+  }
   function installShareUi() {
     const button = $('btnShare');
     if (!button || !EP.ShareUi || !Share) return;
-    shareUi = EP.ShareUi.create({ button: button, pop: $('sharePop'), bar: $('previewBar'), moreBars: [$('previewBarMore')], fileInput: $('cartFile'), state: shareState, framed: framedPage,
-      copyOut: copyOut, textFallback: textCopyFallback, act: actions, closeOthers: function () { closeScreenPop(false); closeConfirm(); } });
+    shareUi = EP.ShareUi.create({ button: button, publish: authUi ? installPublish() : null, bar: $('previewBar'), moreBars: [$('previewBarMore')], state: shareState, framed: framedPage,
+      copyOut: copyOut, textFallback: textCopyFallback, act: actions });
     window.addEventListener('hashchange', function (ev) {
       if (EMBED || LIVE || !cartReady) return;       // (the live page plays the project's game and nothing else)
       const r = Share.decodeHash(location.hash);
@@ -5212,7 +5295,7 @@
       if (previewLink && previewLink.check === r.check) return;
       if (consumedLinks.has(r.check)) {
         clearFragment();
-        setStatus(['That shared cart was closed. Reload the page to open it again.']);
+        setStatus(['That shared game was closed. Reload the page to open it again.']);
         return;
       }
       openPreview(r);
@@ -5222,11 +5305,11 @@
   // a shared link whose bundle hung the compiler last time: nothing compiles until the visitor chooses; the marker stays meanwhile
   function showHungLink(r) {
     const run = function () { heldLinkMarker = null; store.del(K_COMPILING); openPreview(r); };
-    const close = function () { heldLinkMarker = null; store.del(K_COMPILING); consumedLinks.add(r.check); clearFragment(); setStatus(['shared cart closed']); };
-    addLogAction('this shared cart hung the console the last time it was opened, so it was not run.', 'warn', 'Run it anyway', run);
+    const close = function () { heldLinkMarker = null; store.del(K_COMPILING); consumedLinks.add(r.check); clearFragment(); setStatus(['shared game closed']); };
+    addLogAction('this shared game hung the console the last time it was opened, so it was not run.', 'warn', 'Run it anyway', run);
     const li = el.logList.lastElementChild;
     if (li) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Close preview'; b.addEventListener('click', close); li.appendChild(document.createTextNode(' ')); li.appendChild(b); }
-    setStatus(['this shared cart hung the console the last time it was opened, so it was not run: ', { link: 'Run it anyway', fn: run }, ' or ', { link: 'Close preview', fn: close }]);
+    setStatus(['this shared game hung the console the last time it was opened, so it was not run: ', { link: 'Run it anyway', fn: run }, ' or ', { link: 'Close preview', fn: close }]);
   }
 
   // ---- boot -----------------------------------------------------------------------------------------------------------
@@ -5244,13 +5327,13 @@
         carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
       if (match && (!existing || (existing.marketVersionCode || 0) < (match.version_code || 0))) {
         const ok = await cartMarket.install(match._idx);
-        if (!ok && !existing) return { ok: false, error: 'Install or verification failed.' };
+        if (!ok && !existing) return { ok: false, error: 'This game did not arrive whole. Try it again in a moment.' };
       }
     }
     const hit = cartById(slug) ||
       (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
       carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
-    if (!hit) return { ok: false, error: 'Cart not available locally.' };
+    if (!hit) return { ok: false, gone: !!(cartMarket && cartMarket.entries && cartMarket.entries().length), error: 'The Market cannot be reached. Are you online?' };
     if (meta && (meta.shell === 'plus' || meta.shell === 'pocket')) hit.shell = meta.shell;
     coldLoadCart(hit.id);
     rebuildPicker();
@@ -5260,18 +5343,18 @@
   // Remix / Fork: a published cart's source becomes a new editable My cart (fresh my_<slug> id, so no save or draft is shared with the original).
   // spec.source already starts with the "// remix of <slug>@<version> by <author>" header (EP.CartMarket.buildRemixSource).
   function remixMarketCart(spec) {
-    if (!myCarts || !Share || !EP.CartFiles) return { ok: false, error: 'Remix needs your My carts list, which is not available here.' };
+    if (!myCarts || !Share || !EP.CartFiles) return { ok: false, error: 'Remix needs your My games list, which is not available here.' };
     if (!spec || typeof spec.source !== 'string' || !spec.source.length) return { ok: false, error: 'There is no source to remix.' };
     const files = EP.CartBundle.split(spec.source, EP.CartFiles.ENTRY).files;   // a game of several files comes apart into them, indented as it was written
     const title = freeTitle(String(spec.title || spec.slug || 'Cart') + ' remix');
     const id = createUserCart({ title: title, files: files, tabs: [], active: '', from: 'remix' });
-    if (!id) return { ok: false, error: 'The remix could not be saved: free some browser storage or delete one of your carts.' };
+    if (!id) return { ok: false, error: 'The remix could not be saved: free some browser storage or delete one of your games.' };
     openCart(id);
     say2('Remixed ' + spec.slug + ' as ' + title + '. This is your own editable copy; the original is unchanged.', 'ok');
     return { ok: true, id: id };
   }
 
-  // ?market_cart=<slug> opens the Market Browser on that cart; ?cart=<slug> plays a cart that is not already one of the page's own
+  // ?market_cart=<slug> plays that game of the Market and says whose it is; ?cart=<slug> plays a cart that is not already one of the page's own
   // (an installed cart is picked at boot by pickCartFromQuery). Both wait for the first catalog refresh and the sign-in check.
   function handleMarketDeepLinks() {
     if (EMBED || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function') return;
@@ -5280,8 +5363,8 @@
     const settled = Promise.resolve(marketBootRefresh).catch(function () { return false; })
       .then(function () { return authUi && authUi.ready; }).catch(function () { return null; });
     if (link.marketCart) {
-      if (!authUi || typeof authUi.openMarketModal !== 'function') return;
-      settled.then(function () { authUi.openMarketModal({ focus: link.marketCart }); });
+      say2('Opening a game of the Market...');
+      settled.then(function () { return openMarketLink(link.marketCart); });
       return;
     }
     const local = cartById(link.cart) || cartById(EP.CartMarket.sanitizeCartId(link.cart)) ||
@@ -5295,6 +5378,25 @@
     }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
   }
 
+  // the game a link names, opened and running at once; a sentence when it is not there
+  async function openMarketLink(slug) {
+    const more = function () { if (authUi) authUi.openMarketModal({ focus: slug }); };
+    let res = null;
+    try { res = await playMarketCart(slug); } catch (e) { res = null; }
+    if (res && res.ok) {
+      const e = ((cartMarket && cartMarket.entries && cartMarket.entries()) || []).filter(function (x) { return x && x.slug === slug; })[0] || {}, c = cartById(res.id);
+      marketGame = { id: res.id, title: e.title || (c && c.title) || slug, author: e.author || '', more: more };
+      refreshPreviewBar();
+      return;
+    }
+    const gone = !!(res && res.gone);
+    say2(gone ? 'There is no game at this link any more.' : 'The game of this link could not be opened.', 'err');
+    const a = await EP.Ui.ask({ title: gone ? 'This game is not there any more' : 'The game could not be opened', text: gone ? 'Its author may have taken it off the Market, or it is still being looked at.' : (res && res.error) || 'The Market cannot be reached. Are you online?',
+      buttons: [gone ? { label: 'See the Market', value: 'market', kind: 'primary' } : { label: 'Try again', value: 'again', kind: 'primary' }], dismiss: 'Close' });
+    if (a.value === 'market' && authUi) authUi.openMarketModal();
+    if (a.value === 'again') { if (cartMarket && cartMarket.refresh) await cartMarket.refresh(); return openMarketLink(slug); }
+  }
+
   // A link (?market=) that points the Market at another host: ask once with an in-page question that names the host, before
   // anything is fetched; the answer is kept for this visit only and never stored. Embedded pages never use such a host.
   let foreignMarketOk = false;
@@ -5302,45 +5404,33 @@
   function settleForeignMarket() {
     const host = (!EMBED && EP.CartMarket && EP.CartMarket.foreignMarketHost) ? EP.CartMarket.foreignMarketHost(location) : '';
     if (!host) return Promise.resolve();
-    return new Promise(function (resolve) {
-      const box = document.createElement('div');
-      box.setAttribute('role', 'alertdialog');
-      box.setAttribute('aria-modal', 'true');
-      box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.75)';
-      const card = document.createElement('div');
-      card.style.cssText = 'max-width:30em;margin:1em;padding:1em;background:#222;color:#eee;border:2px solid #c80;font:inherit';
-      const t1 = document.createElement('p');
-      t1.textContent = 'This link points the Market at ' + host + '.';
-      const t2 = document.createElement('p');
-      t2.textContent = 'Carts there are not from Ember Team and were not checked by us. Use that Market for this visit only?';
-      const no = document.createElement('button'), yes = document.createElement('button');
-      no.type = 'button'; yes.type = 'button';
-      no.textContent = 'No, use the Ember Market'; yes.textContent = 'Yes, use ' + host;
-      const done = function (ok) {
-        foreignMarketOk = ok;
-        if (box.parentNode) box.parentNode.removeChild(box);
-        if (ok) addLog('Market: using ' + host + ' (from the link) for this visit. It is not the Ember Market.', 'warn');
-        resolve();
-      };
-      no.addEventListener('click', function () { done(false); });
-      yes.addEventListener('click', function () { done(true); });
-      card.appendChild(t1); card.appendChild(t2); card.appendChild(no); card.appendChild(document.createTextNode(' ')); card.appendChild(yes);
-      box.appendChild(card);
-      document.body.appendChild(box);
-      no.focus();
+    return EP.Ui.ask({ title: 'This link leads to another Market', text: 'It points the Market at ' + host + '. The games there are not from the Ember Market and nobody here has looked at them. Use that Market, for this visit only?',
+      dismiss: 'No, use the Ember Market', buttons: [{ label: 'Yes, use ' + host, value: 'yes', kind: 'danger' }] }).then(function (a) {
+      foreignMarketOk = a.value === 'yes';
+      if (foreignMarketOk) addLog('Market: using ' + host + ' (from the link) for this visit. It is not the Ember Market.', 'warn');
     });
   }
+  function foreignMarket() { return foreignMarketOk && EP.CartMarket && EP.CartMarket.foreignMarketHost ? EP.CartMarket.foreignMarketHost(location) : ''; }
+  function leaveForeignMarket() { const u = new URL(location.href); u.searchParams.delete('market'); u.searchParams.delete('market_cart'); location.assign(u.pathname + u.search); }
 
   async function boot() {
     if (!EMBED && !LIVE && EP.CartMarket && EP.CartMarket.foreignMarketHost && EP.CartMarket.foreignMarketHost(location)) {
       await settleForeignMarket();                  // a ?market= link to another host is asked about before any request goes out
     }
+    workspace = EP.Workspace.create({
+      tabs: { code: $('tabCode'), sprites: $('btnSprite'), map: $('btnMap'), palette: $('btnPalette'), music: $('tabMusic'), saves: $('btnSaves'), docs: $('tabDocs'), log: $('tabLog') },
+      panels: { code: $('codePanel'), sprites: $('spritesPanel'), map: $('tilemapPanel'), palette: $('palettePanel'), music: $('musicPanel'), saves: $('savesPanel'), docs: $('apiPanel'), log: $('logPanel') },
+      phone: function () { return inApp() ? phone : null; }, leave: function (was) { if (was === 'sprites' && EP.SpriteUI && EP.SpriteUI.isOpen()) EP.SpriteUI.close('tab'); } });
+    $('btnSprite').addEventListener('click', function () { if (EP.SpriteUI && EP.SpriteUI.isOpen()) EP.SpriteUI.close('tab'); });   // a press on its own tab goes back to the wall
+    el.logPanel.addEventListener('toggle', function () { if (el.logPanel.open) { logUnread = false; markLog(); el.logList.scrollTop = el.logList.scrollHeight; } });
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
+      openScreen: openScreen, tall: function () { return activeShell === 'pocket' && !LIVE; },
       jumpToFirstError: goToFirstError,
       onPreviewChip: function () { actions.saveAs(); },
       onMode: function (on, host) {
         filesHost = on ? host : null;
-        if (on) { dockFiles(); fitPhoneActions(); } else { if (fileUi) fileUi.undock(); phoneView = null; if (renderer) relayout(); }
+        if (on) dockFiles(); else { if (fileUi) fileUi.undock(); phoneView = null; if (renderer) relayout(); }
+        if (workspace) workspace.sync();
       },
       onLayout: function (v) { phoneView = v; if (renderer) relayout(); },
       revealCaret: function () { editor.revealCaret(); }
@@ -5380,7 +5470,7 @@
       },   // snippet mode: a compile scheduled before the hold must not run on a half-filled snippet
       onNavigate: onNavigateFiles,
       otherFnNames: function () { return EP.Sym.otherNames('fn'); },
-      onHistory: function (canUndo, canRedo) { el.undo.disabled = !canUndo; el.redo.disabled = !canRedo; },
+      onHistory: function (canUndo, canRedo) { el.undo.disabled = $('wsUndo').disabled = !canUndo; el.redo.disabled = $('wsRedo').disabled = !canRedo; if (phone) phone.history(canUndo); },
       onCompileNow: function () { compile('edit'); },
       onReset: function () { compile('reset'); },
       onEscape: function () { if (inApp()) phone.closeAll(); else try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
@@ -5390,60 +5480,47 @@
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
-      openFile: function (path, then) { switchTo(path); then(); } });
+      openFile: function (path, then) { switchTo(path); then(); }, goTo: function (path, line) { openAt(path, line, 0); } });
     paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
       consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
       openFile: function (path, then) { switchTo(path); then(); },
-      reset: function () { const b = $('btnReset'); if (b) b.click(); },
-      openPhonePanel: function () { return inApp() ? phone.open('palette') : false; } });
+      reset: function () { compile('reset'); } });
     tilemapHook = installTilemapHook({ EP: EP, el: el, doc: document, isEmbed: !!EMBED, loadScript: loadScript,
       editor: editor, getCartId: function () { return cartId; }, getActivePath: function () { return session.active; },
       addLog: addLog, palette: palette, compileNow: compileNow,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
       openFile: function (path, then) { switchTo(path); then(); },
       jumpTo: function (line) { openAt(session.active, line, 0); },
-      openPhonePanel: function () { return inApp() ? phone.open('tilemap') : false; } });
+      show: function () { workspace.show('map'); } });
     editor.ext.ta.addEventListener('keydown', function (ev) {
       if (!lockedCart() || ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key.length === 1 || ev.key === 'Backspace' || ev.key === 'Delete' || ev.key === 'Enter') refusePreviewEdit();
     });
     EP.IDE.attach(editor, { onNavigate: onNavigateFiles, openFile: openFile, openDocs: openDocs, log: function (m) { addLog(m, 'warn'); },
-      palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI });   // 2.13.3: a part that throws is skipped and logged
+      palette: palette, status: status, compileNow: compileNow, loadSpriteUI: loadSpriteUI,
+      showSprites: function () { workspace.show('sprites'); }, newSprite: function () { workspace.show('sprites'); spriteWall.show(); spriteWall.choose(); }, spriteHost: function () { return $('spritesPanel'); }, onSprites: onSprites });   // 2.13.3: a part that throws is skipped and logged
+    installSprites();
     editor.setReadOnly(true);                       // until a cart is loaded the text belongs to no cart
     audioWake.start();
     installFilesUi();
-    if (!EMBED) installShareUi();
     if (!EMBED && !LIVE && EP.AuthPublishUi && EP.AuthPublishUi.create) {
       authUi = EP.AuthPublishUi.create({
         authBar: $('authBar'),
-        publishBtn: $('btnPublish'),
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location, askForeignMarket)) || '/api/v1',
-        getProject: function () { return currentProject(); },
         verifyOfficial: function (c) { return !!(cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(c)); },
         whenMarketReady: function () { return marketBootRefresh; },
-        marketHost: foreignMarketOk && EP.CartMarket && EP.CartMarket.foreignMarketHost ? EP.CartMarket.foreignMarketHost(location) : '',
-        getScreenCanvas: function () { return $('screen'); },
-        paletteIsConsole: function () { return paletteIsConsole(); },
-        getCartMeta: function () {
-          const c = cartById(cartId);
-          return { id: cartId, title: c ? c.title : cartId };
-        },
-        getErrCount: function () { return errCount; },
-        getDevSandbox: function () { return !!(cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()); },
-        setDevSandbox: function (on) {
-          if (!cartMarket || !cartMarket.setDevSandbox) return false;
-          var c = cartById(cartId);
-          cartMarket.setDevSandbox(!!on, (c && (c.marketSlug || c.id)) || 'local_sandbox');
-          if (!on) syncLeaderboardCart(c, false);
-          return cartMarket.isDevSandbox();
-        },
+        marketHost: foreignMarket(), leaveMarketHost: leaveForeignMarket,
         onPlayMarketCart: playMarketCart,
         onRemixCart: remixMarketCart,
+        onUpdate: updatePublished,
+        beforeSignIn: function () { persistDraft(); if (publishUi && publishUi.isOpen()) store.set(K_PUBLISH_BACK, JSON.stringify({ cart: cartId, at: Date.now() })); },
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
         onLog: addLog,
       });
     }
+    installOpenUi();
+    if (!EMBED) { installMenu(); installShareUi(); }
     loadPrefs();
     shellOverride = CONSOLE_PARAM || prefs.shellModel || 'auto';
     activeShell = computeShell(null, '');
@@ -5479,9 +5556,6 @@
       const mq = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
       if (mq.addEventListener) mq.addEventListener('change', relayout);
     } catch (e) { /* ignore */ }
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (es) { if (!inApp()) el.codeChip.classList.toggle('hide', es[0].intersectionRatio >= 0.25); }, { threshold: [0, 0.25, 0.5, 1] }).observe(el.editorWrap);
-    }
     requestAnimationFrame(frame);
 
     try {
@@ -5493,7 +5567,7 @@
       el.nosupport.hidden = false;
       const kept = store.get(keyDraft(prefs.cart));
       editor.setValue((typeof kept === 'string' && kept.length) ? kept :
-        '// The console could not start in this browser, so there is no cart to run.\n' +
+        '// The console could not start in this browser, so there is no game to run.\n' +
         '// You can still read code here.\n');
       setStatus(['no console ' + MID + ' ' + String((e && e.message) || e)]);
       refreshChip();
@@ -5605,6 +5679,8 @@
     if (stuck && (stuck.moved || stuck.notDurable)) { prefs.cart = stuck.cart; savePrefs(); }
     if (stuck && stuck.notDurable) heldBack.add(stuck.cart);
     if (EMBED) pickEmbedCart(); else pickCartFromQuery();
+    const publishBack = takePublishBack();
+    if (publishBack) prefs.cart = publishBack;
     if (!carts.some(function (c) { return c.id === prefs.cart; })) {
       prefs.cart = carts.some(function (c) { return c.id === 'launcher'; }) ? 'launcher' : (carts.length ? carts[0].id : 'last_ember');
     }
@@ -5617,7 +5693,7 @@
     } else coldLoadCart(prefs.cart);
     if (heldLinkMarker) showHungLink(bootLink);
     else if (!shared.ok && !shared.none) {
-      if (EMBED) { el.embedNote.textContent = 'This shared cart could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
+      if (EMBED) { el.embedNote.textContent = 'This shared game could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
       refuseLink(shared.reason);
     }
     if (stuck && stuck.notDurable) showStuckHeld(stuck.cart, stuck.marker);
@@ -5632,8 +5708,9 @@
     el.loading.hidden = true;
     fetchRestQuietly();
     if (!LIVE) handleMarketDeepLinks();
+    if (publishBack && publishUi) Promise.resolve(authUi.ready).then(function () { if (cartId === publishBack) setTimeout(function () { publishUi.open(); }, 700); });   // (a moment for the first picture)
     last = performance.now(); acc = 0;
-    if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
+    if (!EMBED && !EP.Ui.depth()) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
 
   EP.App = {

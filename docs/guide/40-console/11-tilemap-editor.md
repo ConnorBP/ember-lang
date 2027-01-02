@@ -8,11 +8,10 @@ For quick setup and the full native summary, see also [Ember Pocket](00-ember-po
 
 ## 1. Opening the Map Panel
 
-Open the tilemap editor in any of three ways:
+Open the tilemap editor in one of two ways:
 
-- Click **Map** in the top toolbar (`#btnMap`).
+- Press the **Map** tab over the editor (on a phone: **More**, then **Map**).
 - Press **Alt+M** from the code editor.
-- Expand the **Map** panel (`#tilemapPanel`) in the bottom drawer.
 
 When the panel opens, it scans every file in your cart (including multi-file projects) and selects the map
 at your editor caret, or the first map in the cart if the caret is outside a map. Use the **Map** dropdown

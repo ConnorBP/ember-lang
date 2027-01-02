@@ -1,0 +1,27 @@
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): CALM / EXPLORE: the same hook slowed, a floating triangle lead, slides. Use where the player looks around.
+// Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
+// The editor's Music tab opens a block like this as a piano roll.
+
+// @tune crater begin  gen=1 mood=wistful seed=3 rolls=0.0.0.0.0
+// Low-Grav Crater (D lydian, 129 bpm), 16 bars: main floats the drive hook at half speed, climbs to the raised fourth and
+// makes one slow octave jump; hover plays the hook at its own speed, up where the air is thin.
+fn tune_crater() {
+    music(r"""tune crater tps 7 key D mode lydian lead triangle 6 bass saw 7 glide 200
+filter bass howl_late cut 220 res 7 env 3 dec 480 drive 5
+lead   7.....6.....4..~|8...........----|9.....8.....6..~|a...........----|b.......9...--4.|5......~c.......|....9...7...5..~|3.......1...----
+bass   r.....o.....f...|r.....o...f.....|r.....o.....f...|r.....o...t...--|r.....f...o.....|r.......o.......|r.....f.....t...|r.....o...f...--
+arp    4...............|4...............|4...............|4...............|4...............|4...............|4...............|4.......--------
+drums  1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..1.2..4..4.|1..4..4.2..4..4.|1..4..4.2..4.2..
+chords 01210151
+vary bass every 16 for 16 mode drift seed 6311
+section hover tps 7 key D mode lydian lead triangle 6 glide 160
+lead   7..6..4~7.......|....8.a.....----|7..6..4~9.......|....a.c.....----|c......~9.......|..8.9...6...----|5..~8......~a...|....8...6...----
+bass   r..r..f.o.......|r.....f...o...--|r..r..f.o.......|r.....f...t...--|r.......f.......|r.....f...o.....|r...f...o...f...|r.....t...f...--
+arp    3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...--3...--3...|3...............|3.......--------
+drums  1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...4...|1...4.4.2...4.1.|1...4.4.2...2.2.
+chords 01015214
+vary drums every 15 for 1 mode fill seed 6337
+order  main:8 hover:8
+    """);
+}
+// @tune crater end

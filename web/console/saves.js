@@ -36,10 +36,28 @@
     var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : 'cart');
     return SLUG_RE.test(id) ? id : sanitizeId(id);
   }
+  // A game opened from a link keeps its small saves in the browser under the check value of the link (the same text has the same check), so that a best score
+  // survives a reload. They are kept for a number of games (LINK_SAVES_MAX): touchLink() throws the least recently used one out.
+  var LINK_SAVES_MAX = 30, LINK_CHECK_RE = /^[0-9a-f]{8}$/;
+  function linkCheckOf(cart) { return cart && typeof cart === 'object' && cartOrigin(cart) === 'preview' && LINK_CHECK_RE.test(String(cart.linkCheck || '')) ? String(cart.linkCheck) : ''; }
+  function touchLink(store, ns, check, max) {
+    if (!store || !LINK_CHECK_RE.test(String(check))) return [];
+    var key = (ns || '') + 'saves-link-index', list = [], dropped = [];
+    try { list = JSON.parse(store.get(key) || '[]'); } catch (e) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    list = list.filter(function (c) { return LINK_CHECK_RE.test(String(c)) && c !== check; });
+    list.push(check);
+    var cap = Math.max(1, max || LINK_SAVES_MAX);
+    while (list.length > cap) dropped.push(list.shift());
+    dropped.forEach(function (c) { store.del((ns || '') + 'saves:link:' + c); store.del((ns || '') + 'saves-stamp:link:' + c); });
+    store.set(key, JSON.stringify(list));
+    return dropped;
+  }
   function saveKey(ns, cart) {
     var prefix = ns || '';
     var orig = cartOrigin(cart);
     var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : '');
+    if (orig === 'preview' && linkCheckOf(cart)) return prefix + 'saves:link:' + linkCheckOf(cart);
     if (orig === 'preview') return prefix + 'saves:' + PREVIEW_ID;
     if (orig === 'market') return prefix + 'saves:market:' + marketSaveSlug(cart);
     if (orig === 'local') return prefix + 'saves:local:' + id;
@@ -56,6 +74,7 @@
     var prefix = ns || '';
     var orig = cartOrigin(cart);
     var id = typeof cart === 'string' ? cart : (cart && cart.id ? String(cart.id) : '');
+    if (orig === 'preview' && linkCheckOf(cart)) return prefix + 'saves-stamp:link:' + linkCheckOf(cart);
     if (orig === 'preview') return prefix + 'saves-stamp:' + PREVIEW_ID;
     if (orig === 'market') return prefix + 'saves-stamp:market:' + marketSaveSlug(cart);
     if (orig === 'local') return prefix + 'saves-stamp:local:' + id;
@@ -274,6 +293,6 @@
     SLUG_RE: SLUG_RE, ORIGINS: ORIGINS, TOO_BIG: TOO_BIG, cartOrigin: cartOrigin, saveKey: saveKey, legacySaveKey: legacySaveKey,
     stampKey: stampKey, readSlots: readSlots, writeSlots: writeSlots, resolveMarketUpsert: resolveMarketUpsert, matchCart: matchCart,
     clean: clean, isBlank: isBlank, same: same, build: build, read: read, plan: plan, joinAnd: joinAnd,
-    fileName: fileName, stamp: stamp };
+    fileName: fileName, stamp: stamp, touchLink: touchLink, linkCheckOf: linkCheckOf, LINK_SAVES_MAX: LINK_SAVES_MAX };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.Saves;
 })();

@@ -402,7 +402,7 @@
         else setHint('type a line number, 1 to ' + lines + ' (for example :120 or :120:5)');
       } else {
         st.rows = EP.Nav.pick(index(), q);
-        setHint(st.rows.length ? st.rows.length + (st.rows.length === 1 ? ' symbol' : ' symbols') : (q.trim() ? 'no symbol matches' : 'no symbols in this cart'));
+        setHint(st.rows.length ? st.rows.length + (st.rows.length === 1 ? ' symbol' : ' symbols') : (q.trim() ? 'no symbol matches' : 'no symbols in this game'));
       }
       var prevTop = st.top; st.sel = 0; st.top = 0;
       var n = st.rows.length;

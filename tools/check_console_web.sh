@@ -33,7 +33,7 @@ for f in "${JSFILES[@]}"; do
   node --check "$f" > "$LOGDIR/check.out" 2>&1 || { cat "$LOGDIR/check.out"; echo "::error::node --check failed on ${f#$ROOT/}"; rc=1; }
 done
 # RC 4.B.13: page files are pure ASCII
-for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html" "$ROOT/web/console/admin/index.html" "$ROOT/web/console/admin/admin.css"; do
+for f in "${JSFILES[@]}" "$ROOT/web/console/index.html" "$ROOT/web/console/console.css" "$ROOT/web/console/ui_kit.css" "$ROOT/web/console/ide_docs.css" "$ROOT/web/console/dev/ide_bench.html" "$ROOT/web/console/admin/index.html" "$ROOT/web/console/admin/admin.css"; do
   [ -f "$f" ] || { echo "::error::${f#$ROOT/} is missing"; rc=1; continue; }
   n="$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$f" | wc -c | tr -d ' ')"
   [ "$n" = 0 ] || { echo "::error::${f#$ROOT/} holds $n non-ASCII or control bytes (page files are ASCII only, RC 4.B.13)"; rc=1; }
@@ -56,6 +56,7 @@ node "$ROOT/tools/build_web_carts.cjs" --check "$ROOT" || { echo "::error::web/c
 # the interpreter's loop in the JavaScript fallback is below the size up to which V8 makes fast code of a function (control: a limit no loop can meet)
 node "$ROOT/tools/perf/fallback_loop_size.cjs" "$ROOT/web/console/ember_console_js.js" || { echo "::error::the interpreter's loop in ember_console_js.js is too large for V8's compiler: every game runs several times slower there (src/thin_interp.cpp, EMBER_OWN_FN)"; rc=1; }
 if node "$ROOT/tools/perf/fallback_loop_size.cjs" "$ROOT/web/console/ember_console_js.js" 100 > /dev/null; then echo "::error::fallback_loop_size.cjs passes a loop over its limit"; rc=1; fi
+node "$ROOT/tools/build_game_faces.cjs" --check || { echo "::error::web/console/game_faces.js is stale: run node tools/build_game_faces.cjs (the pictures of the games in the Open panel)"; rc=1; }
 node "$ROOT/tools/embed_console_docs.cjs" --check "$ROOT" || { echo "::error::ide_docs_data.js is stale: run node tools/embed_console_docs.cjs"; rc=1; }
 
 # Run the independent Node test suites in two 4-way parallel waves (bash 3.2+ portable, buffered output per job)
@@ -288,6 +289,15 @@ wave1_music_wasm_and_fast() {
   # market_words_test: the second signature of a release (over its words) on the web client, from the committed module (skipped with a line while the module predates the call)
   node "$ROOT/console/tests/market_words_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/market_words.log" 2>&1 || { show_log 40 "$LOGDIR/market_words.log"; echo "::error::market_words_test failed"; sub_rc=1; }
   grep -q '^market_words_test: PASS' "$LOGDIR/market_words.log" || { show_log 20 "$LOGDIR/market_words.log"; echo "::error::market_words_test printed no PASS line"; sub_rc=1; }
+  # music_find_test: every tune text of a game's source is found, wherever it stands, and changed in place; node only
+  node "$ROOT/console/tests/music_find_test.cjs" "$ROOT" > "$LOGDIR/music_find.log" 2>&1 || { show_log 40 "$LOGDIR/music_find.log"; echo "::error::music_find_test failed"; sub_rc=1; }
+  grep -q '^music_find_test: .* 0 failed' "$LOGDIR/music_find.log" || { show_log 20 "$LOGDIR/music_find.log"; echo "::error::music_find_test printed no result"; sub_rc=1; }
+  # music_rewrite_test: a tune is changed in the text it stands in and nothing else is touched; every word of the engine's reader is read and kept; node only
+  node "$ROOT/console/tests/music_rewrite_test.cjs" "$ROOT" > "$LOGDIR/music_rewrite.log" 2>&1 || { show_log 40 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test failed"; sub_rc=1; }
+  grep -q '^music_rewrite_test: PASS' "$LOGDIR/music_rewrite.log" || { show_log 20 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test printed no PASS line"; sub_rc=1; }
+  # publish_words_test: every answer of the Market to a game that is sent has a sentence of its own on the publish page; node only
+  node "$ROOT/console/tests/publish_words_test.cjs" "$ROOT" > "$LOGDIR/publish_words.log" 2>&1 || { show_log 40 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test failed"; sub_rc=1; }
+  grep -q '^publish_words_test: PASS' "$LOGDIR/publish_words.log" || { show_log 20 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test printed no PASS line"; sub_rc=1; }
   # market_auth_admin_test: SSO OAuth/PKCE, CSRF, session tamper, ownership, bans, Admin API & stats parity (Node + Pages Functions), and Web AuthPublishUi helpers
   node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { show_log 40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
   grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { show_log 20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }

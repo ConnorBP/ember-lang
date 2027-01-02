@@ -228,7 +228,7 @@
     if (!EP.App || !EP.App.liveShow || EP.App.liveShow({ title: st.title, files: st.files }, st.mode) === false) { good = before; say('Version ' + st.good + ' could not be opened here. Reload this page.', 'bad'); return; }
     if (rec && rec.faultTick !== null) return;       // it stopped at once: the report says so
     if (again) { say('Your agent\'s kit was started again and this page found it: version ' + st.good + ' of the game. It starts from the beginning; your saves stay.', 'ok'); return; }
-    say('New: version ' + st.good + ' of the game. ' + (st.mode === 'restart' || !before ? 'It starts from the beginning.' : 'You go on where you were; Reset starts it anew.'), 'ok');
+    say('New: version ' + st.good + ' of the game. ' + (st.mode === 'restart' || !before ? 'It starts from the beginning.' : 'You go on where you were; Restart starts it anew.'), 'ok');
   }
   // the same address answers with another start of the kit: its versions are numbered anew and what this page recorded belongs to the old ones, so the game
   // starts again from the newest version (the saves of the game are kept by the page, at this address)

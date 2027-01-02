@@ -992,7 +992,7 @@
         pushLbEntries(list);
         if (typeof M._ec_lb_set_my_rank === 'function') M._ec_lb_set_my_rank(myRank);
         if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
-        onLog('scoreboard sandbox [' + b + ']: ' + normTag + ' = ' + scoreWords(score, (boardFacts(slug, b) || {}).show) + (myRank ? (' (rank #' + myRank + ')') : ''), 'ok');
+        onLog('Made-up scores, board ' + b + ': ' + normTag + ' ' + scoreWords(score, (boardFacts(slug, b) || {}).show) + (myRank ? ', place ' + myRank : '') + '.', 'ok');
         return true;
       }
       if (!enabled || !M || !fetchFn || !baseUrl || !isValidLeaderboardSlug(slug)) {

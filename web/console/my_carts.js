@@ -11,7 +11,7 @@
 
   var PREFIX = 'my_', MAX_CARTS = 48;
   var FROM = ['new', 'copy', 'import', 'link', 'remix'];
-  var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves:local|saves-stamp|saves-stamp:local|prev|bad:files|bad:fstuck|who):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
+  var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves:local|saves-stamp|saves-stamp:local|prev|bad:files|bad:fstuck|who|publish|changed):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
 
   function isText(v) { return typeof v === 'string'; }
 
@@ -38,7 +38,7 @@
       var ids = {};
       kv.keys(ns).forEach(function (key) {
         var m = OWN_KEY.exec(key.slice(ns.length));
-        if (m && m[1] !== 'who' && Share.ID_RE.test(m[2])) ids[m[2]] = true;   // (who wrote a text, two_windows.js, is no text)
+        if (m && !/^(who|publish|changed)$/.test(m[1]) && Share.ID_RE.test(m[2])) ids[m[2]] = true;   // (who wrote a text, two_windows.js, is no text)
       });
       return Object.keys(ids).sort();
     }

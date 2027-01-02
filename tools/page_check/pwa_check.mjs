@@ -21,6 +21,7 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
+import { tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -196,7 +197,7 @@ try {
     check(await booted() && await ev("document.documentElement.classList.contains('embed')"), 'offline: an embed page loads');
     await g.nav(APP);
     check(await booted(), 'offline: the page boots');
-    await ev("document.getElementById('apiPanel').open = true; document.getElementById('musicPanel').open = true; 1");
+    await ev(tool('docs')); await ev(tool('music'));
     check(await wait('EP.DocsUI && EP.DocsUI.create && EP.DOCS && EP.Md && EP.Music && EP.MusicUI', 30000), 'offline: the lazy Docs and Music parts load from the cache');
     const strays = strayRequests();
     check(strays.length === 0 && seen.length > 0, 'offline: only page navigations reached the server (' + seen.length + ' of them, ' + strays.length + ' others: ' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
@@ -238,7 +239,7 @@ try {
       check(want2.length === have2.length && want2.every((u) => have2.includes(u)), 'the new cache is complete (' + have2.length + ' of ' + want2.length + '; missing ' + want2.filter((u) => !have2.includes(u)).slice(0, 3).join(' ') + ')');
     }
     seen.length = 0;
-    await ev("document.getElementById('apiPanel').open = true; document.getElementById('musicPanel').open = true; 1");
+    await ev(tool('docs')); await ev(tool('music'));
     check(await wait('EP.DocsUI && EP.DocsUI.create && EP.Music && EP.MusicUI', 30000), 'the open page still lazy loads its parts');
     check(!seen.some((s) => s.path.includes('v=' + V1)), 'those loads came from the old cache, not from the new deploy');
     check(await stampOf() === V1, 'the open page was not swapped');
