@@ -75,7 +75,7 @@ const OPS = OPS_OLD.replace('if (op == 501) {', 'if (op == 501) { save(51, aw_ta
     if (op == 547) { body_set(FW_BODY + load(51), load(52) * 256 + 128, load(53) * 256, load(54) * 256 + 128); body_vel(FW_BODY + load(51), 0, 0, 0); fw_st[load(51)] = W_DWELL; fw_tm[load(51)] = 60000; fw_in[load(51)] = 0 - 1; fw_gw = 9; }
     if (op == 548) { tracen(fw_sp_t); tracen(fw_sp_n); }
     if (op == 549) { for (let mut x: i64 = load(51); x <= load(54); x += 1) { for (let mut z: i64 = load(53); z <= load(56); z += 1) { for (let mut y: i64 = load(52); y <= load(55); y += 1) { vox_set(x, y, z, load(57)); } } } }
-    if (op == 550) { g_hint_seen = g_hint_seen | (1 << H_KEG) | (1 << H_SANDS); }
+    if (op == 550) { g_hint_seen = g_hint_seen | (1 << H_KEG) | (1 << H_SANDS) | (1 << H_DRIFT); }
     if (op == 551) { village_at(load(51), load(52)); tracen(g_vp_x); tracen(g_vp_y); tracen(g_vp_z); }
     if (op == 552) { tracen(lk_cache_kegs(load(51), load(53))); tracen(ll_is_hut(load(51), load(53)) ? 1 : 0); }
     if (op == 554) { g_dist_walked = 600; }
@@ -389,8 +389,8 @@ async function hints() {
   const host = new Host(); let b = await play(host); await b.press(BTN.A, 5); await b.cmd(550); await save(b); const a = await block(b);
   b = await play(host); await b.press(BTN.A, 5); await b.idle(2); const c = await block(b);
   check(((a.hintHi >> (K.H_KEG - 32)) & 1) === 1 && (c.hintHi & a.hintHi) === a.hintHi, 'the hints from the 33rd on are read again (' + a.hintHi + ', ' + c.hintHi + ')');
-  const src = mutate(CART, '& 0xFFFF) << 32)', '& 0xFF) << 32)'); b = await play(host, src); await b.press(BTN.A, 5); await b.idle(2); const d = await block(b);
-  control((d.hintHi & a.hintHi) !== a.hintHi, 'a load that keeps eight of them loses the newest');
+  const src = mutate(CART, '& 0xFFFFFF) << 32)', '& 0xFFFF) << 32)'); b = await play(host, src); await b.press(BTN.A, 5); await b.idle(2); const d = await block(b);
+  control((d.hintHi & a.hintHi) !== a.hintHi, 'a load that keeps sixteen of them loses the newest');
 }
 
 (async () => {
