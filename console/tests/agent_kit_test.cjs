@@ -20,7 +20,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   let secCount = 0;
   const secTotal = (require('fs').readFileSync(__filename, 'utf8').match(/^  if \(sec\(/gm) || []).length;
   const [partK, partN] = (process.env.KIT_TEST_PART || '').split('/').map(Number);
-  const sec = (name) => { const i = secCount++; const on = !partN || Math.floor(i * partN / secTotal) === partK - 1; if (on) console.log(name); return on; };
+  const only = process.env.KIT_TEST_ONLY || '';   // KIT_TEST_ONLY=words runs just the sections whose title holds them
+  const sec = (name) => { const i = secCount++; const on = only ? name.includes(only) : (!partN || Math.floor(i * partN / secTotal) === partK - 1); if (on) console.log(name); return on; };
   const kitMod = await import(pathToFileURL(KIT).href);
   const live = await serve(SITE_DIR);
   const SITE = live.url;
@@ -1577,7 +1578,7 @@ export const tests = {
     expect(all.missing).toEqual([]);
     expect(all.stuck).toEqual([]);
     expect(answersThatMatter(r).idle).toEqual([]);
-    expect(r.runs).toBe(12);
+    expect(r.results.length).toBe(12);
   },
   'a page that was read can be skipped with B, a new one cannot': async (game, expect) => {
     game.wait(2);
@@ -1590,7 +1591,7 @@ export const tests = {
     const mkstory = (name, ends, reader = READ) => { const d = fresh(name); fs.mkdirSync(path.join(d, 'tests'), { recursive: true }); write(path.join(d, 'game', 'main.ember'), STORY(ends)); fs.copyFileSync(path.join(SK, 'dialogue.ember'), path.join(d, 'game', 'dialogue.ember')); fs.copyFileSync(path.join(SK, 'readers.mjs'), path.join(d, 'tests', 'readers.mjs')); write(path.join(d, 'tests', 'story.test.mjs'), reader); return d; };
     const good = mkstory('story', 'a0 == 0 ? 1 + a2 : 3 + (a1 == 2 ? 1 : 0)');
     const sg = await run(KIT, ['test'], baseOpts(good));
-    check(sg.code === 0 && /2 tests? passed|passed/.test(sg.out), 'story: the readers reach all four endings in 12 runs, every answer changes one somewhere, and B does not skip a page not yet read (' + (sg.out.split('\n').filter((l) => /FAIL|fail|expected/.test(l))[0] || 'ok').slice(0, 160) + ')');
+    check(sg.code === 0 && /2 tests? passed|passed/.test(sg.out), 'story: the readers reach all four endings over 12 whole stories, every answer changes one somewhere, and B does not skip a page not yet read (' + (sg.out.split('\n').filter((l) => /FAIL|fail|expected|Error/.test(l)).join(' | ') || 'ok').slice(0, 500) + ')');
     const ck = await run(KIT, ['check', 'game'], baseOpts(good));
     check(ck.code === 0, 'story: dialogue.ember compiles with the game');
     const idle = await run(KIT, ['test'], baseOpts(mkstory('story2', 'a0 == 0 ? 1 : 3 + (a1 == 2 ? 1 : 0)')));

@@ -180,7 +180,7 @@ A story game is won by what the player says and where they go, not by reflexes. 
 ## A scoreboard you can try
 
 On your own computer `lb_available()` is 0, so a game that sends or shows scores cannot be tried. The kit has a PRETEND board: the game sees `lb_available() == 1`, its `lb_fetch` and `lb_submit` are answered 30 ticks later (`lb_status()` is 1 until then, then 2), and what it sent is written down. Modes: `on` (five names), `full` (twenty), `empty` (nobody yet), `broken` (every request fails: `lb_status()` is 3), `off` (the default).
-- From the shell: `node ember-kit.mjs play game --board full --ticks 300 --watch "st,cnt"` (`--board-delay N` changes the wait). It lists what was sent: "1 submission: PLAYER 9500 on "main" at tick 100".
+- From the shell: `node ember-kit.mjs play game --board full --ticks 300 --watch "lives,score"` (watch the globals where the game keeps the status and the count of the list) (`--board-delay N` changes the wait). It lists what was sent: "1 submission: PLAYER 9500 on "main" at tick 100".
 - In a test: `game.board('full'); ... expect(game.sent().length).toBe(1); expect(game.sent()[0].score).toBe(9500);` Try all four modes: sending (once per run, with a tag of 3 to 8 capitals), showing the list while it loads (status 1), an empty list, a full list, and a failed request (the game must go on and not wait for ever).
 - The board takes the HIGHEST score first. A time (lower is better) is sent as a number that rises when the time falls, for example `600000 - time_in_ticks`, and shown to the player turned back. Say which way it is in the words on the screen.
 
