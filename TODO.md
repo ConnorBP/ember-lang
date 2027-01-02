@@ -2128,4 +2128,4 @@ What was found in each game and what the test holds them to: `docs/planning/FIRS
 - [x] `console/tests/first_minute_test.cjs` over all games (in the web gate, part 3): a button that begins within ten seconds, no word off the screen or on another, a loss that says why and is two presses from the next try; 32 checks of the repairs, each with its control (the old texts fail 46).
 - [ ] Ember Spark (Market) was changed: it has to be signed again before it is published (`market/carts/ember_spark`).
 - [ ] The examples Endless and the shader pictures name no button. They belong to the guide, where the text beside them does.
-- [ ] Glacier Slide (Market): one line that one slides until something stops one, when it is signed for another reason.
+- [ ] Glacier Slide (Market): one line that one slides until something stops one, when it is signed for another reason; Star Hopper (Market) likewise: `PAUSED` names no button.

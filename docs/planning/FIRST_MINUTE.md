@@ -2,7 +2,7 @@
 
 Every game of the console and of the Market as somebody sees it who has never played it (1 January 2027; not Cairnlight, which has tests of its own). Each was played three ways without
 a screen: nobody touches a button; a newcomer who waits a little, walks about and presses A at what looks interesting; a reader who does what the words say. The strips of pictures
-were looked at one by one. What a machine can judge of it is a test for all games now: `console/tests/first_minute_test.cjs`.
+were looked at one by one. (The small examples and the shader pictures were played the first two ways only.) What a machine can judge of it is a test for all games now: `console/tests/first_minute_test.cjs`.
 
 Ranked by harm: **lie** (a sign or a picture that is not true), **dead end** (a newcomer cannot go on), **silence** (nobody says what it is about), **looks**.
 
@@ -34,7 +34,7 @@ Ranked by harm: **lie** (a sign or a picture that is not true), **dead end** (a 
 | Glasskey Hall, Lantern Wall, Romi's Castle, Room 404, Spire Flight, Steamworks, Sunward | The title named no button at all | silence | `UP DOWN: CHOOSE   A: GO` |
 | Drift Rock, Prism Break, Ember Pong, Updraft, Wyrm Grid | Goal, buttons, danger and way back are clear, and there is a reason for a second run | | unchanged |
 | Ember Brawl, Wildfire Karts | `FIRST TIME HERE?` and a lesson; the end of a fight explains the blow that hit. The kart drives by itself and says so | | unchanged |
-| Star Hopper, Glacier Slide (Market) | Clear enough. Glacier Slide does not say that one slides until something stops one: the first push shows it | | unchanged |
+| Star Hopper, Glacier Slide (Market) | Clear enough. Glacier Slide does not say that one slides until something stops one: the first push shows it. Star Hopper's `PAUSED` does not say that START goes on | | unchanged |
 | Endless, Voxel, Farm, the shader pictures | Examples of the guide. Farm leads by the hand. Endless and the shader pictures name no button | | unchanged |
 
 No rule, no difficulty, no score and no save changed: every new line stands only until a newcomer has managed the thing once, and that is read from what the save already holds.
