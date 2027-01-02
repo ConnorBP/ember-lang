@@ -258,7 +258,7 @@ const said = (c) => c.ev('document.getElementById("savesMsg").textContent');
 async function saysSoon(c, re, ms = 30000) { let t = ''; for (let i = 0; i < ms; i += 200) { t = await said(c); if (re.test(t)) return t; await sleep(200); } return 'NOT SAID, but: ' + t; }
 async function exported(c) {
   const n = await c.ev('window.__files.length');
-  await c.ev('document.getElementById("savesPanel").open = true, document.getElementById("btnWorldsExport").click()');
+  await c.ev('document.getElementById("btnWorldsExport").click()');
   if (!(await wait(c, 'window.__files.length > ' + n, 30000))) return '';
   return c.ev('window.__files[window.__files.length - 1]');
 }
@@ -287,7 +287,7 @@ check(/is damaged/.test(await saysSoon(u, /import/)) && !(await asked(u)), 'a fi
 await give(u, file1.slice(0, file1.length >> 1));
 check(/^Could not import/.test(await saysSoon(u, /import/)) && !(await asked(u)), 'a file that is cut off is refused: ' + (await said(u)));
 await give(u, file1.replace('"id":"hello"', '"id":"homefire"'));
-check(/Open that cart/.test(await saysSoon(u, /Open/)) && !(await asked(u)), 'the worlds of another cart are not taken here: ' + (await said(u)));
+check(/Open that game/.test(await saysSoon(u, /Open/)) && !(await asked(u)), 'the worlds of another cart are not taken here: ' + (await said(u)));
 check((await sum(u)) === fresh, 'and none of them changed a block');
 await give(u, file1);
 check(await wait(u, '!document.getElementById("savesAsk").hidden', 20000), 'the page asks before it imports');
