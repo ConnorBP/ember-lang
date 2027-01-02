@@ -153,7 +153,7 @@ fn lb_end_hint(y: i64) {
     if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
     color(0); rect(24, y, 112, 9);
     color(15); rectb(24, y, 112, 9);
-    color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+    color(14); cursor(31, y + 2); text("SELECT: SCORE "); num(g_lb_run_score);
 }
 const SAVE_MAGIC_VAL: i64   = 1398101591;
 

@@ -4531,6 +4531,15 @@ Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/op
 
 Open points: `TODO.md`, "Open points from 'the twenty most worth doing'".
 
+## The First Thing One Sees: Titles and the Start Menu (2027-01-02)
+A walk over the live page began where a player begins, and found two things no test had looked at (`fix/title-words`).
+- **The line about the scoreboard** lay over the game's own words on four titles. Each game now says where it stands, and a test follows every word of every title through cursor, camera and text size and tells which two lie over each other.
+- **The start menu** began on the Market, so the first press of A did not start a game. It begins on the game played last, and its words are for people.
+- **Lesson about a shared line:** the same place for all games was chosen when the line was new and has been wrong since the first title that wrote something there. What a shared part draws needs a place from each game, and a picture of each.
+- **Lesson about states:** three of the clashes show only after somebody has played. A title is looked at twice: as it is the first time, and with the widest numbers and all rows.
+
+Open points: `TODO.md`, same title.
+
 ## A Stranger's Walk over the Live Page (2027-01-02)
 All checks were green, and a walk of an hour over the live page found ten things.
 - **Lesson about checks and eyes:** the offer to install covered the whole bar of a phone. Its check listed what it must not cover and the bar was not on the list, because it stood there on purpose. Nobody who wrote the page had met it, for it comes after half a minute and only on the live site.

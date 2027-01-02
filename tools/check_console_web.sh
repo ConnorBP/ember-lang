@@ -141,6 +141,11 @@ wave1_music_wasm_and_fast() {
   grep -q '^display_lut_test: PASS$' "$LOGDIR/display_lut.log" || { show_log 20 "$LOGDIR/display_lut.log"; echo "::error::display_lut_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/display/gen_native_display.cjs" --check "$ROOT" > "$LOGDIR/display_native_gen.log" 2>&1 || { show_log 20 "$LOGDIR/display_native_gen.log"; echo "::error::gen_native_display --check failed (native shader/preset tables are stale)"; sub_rc=1; }
   node "$ROOT/tools/make_title_logos.cjs" --check "$ROOT" > "$LOGDIR/title_logos_gen.log" 2>&1 || { show_log 20 "$LOGDIR/title_logos_gen.log"; echo "::error::make_title_logos --check failed (a title_logo.ember is stale)"; sub_rc=1; }
+  # title_words_test: on the title of every game no word lies over another and the line of the scoreboard is there; start_menu_test: the first press starts a game, and the menu's words
+  for t in title_words_test start_menu_test; do
+    node "$ROOT/console/tests/$t.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/$t.log" 2>&1 || { show_log 40 "$LOGDIR/$t.log"; echo "::error::$t failed"; sub_rc=1; }
+    grep -q "^$t: PASS$" "$LOGDIR/$t.log" || { show_log 20 "$LOGDIR/$t.log"; echo "::error::$t printed no PASS line"; sub_rc=1; }
+  done
   node "$ROOT/console/tests/title_logo_test.cjs" "$ROOT" > "$LOGDIR/title_logo.log" 2>&1 || { show_log 40 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test failed"; sub_rc=1; }
   grep -q '^title_logo_test: PASS$' "$LOGDIR/title_logo.log" || { show_log 20 "$LOGDIR/title_logo.log"; echo "::error::title_logo_test printed no PASS line"; sub_rc=1; }
   node "$ROOT/tools/gen_vox_sin.cjs" --check "$ROOT" > "$LOGDIR/vox_sin.log" 2>&1 || { show_log 20 "$LOGDIR/vox_sin.log"; echo "::error::gen_vox_sin --check failed (console_vox_sin.inc is stale)"; sub_rc=1; }

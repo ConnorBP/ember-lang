@@ -58,7 +58,7 @@ function contrast(rgba, a, b) { const x = lum(rgba, a), y = lum(rgba, b); return
 // the frame really shows in its region come from the mapped slots and the two have 4.5:1.
 //   region = [x, y, w, h]: every index in it must be one of the mapped slots of `slots`
 const REGIONS = {
-  title:   [{ r: [24, 130, 112, 9], slots: [0, 15, 14] }],
+  title:   [{ r: [47, 130, 65, 9], slots: [0, 15, 14] }],
   browse:  [{ r: [7, 7, 146, 14], slots: [1, 13, 14, 15] }, { r: [10, 26, 140, 90], slots: [0, 2, 7, 12, 13, 14] }, { r: [7, 125, 146, 12], slots: [1, 6] }],
   offline: [{ r: [7, 7, 146, 14], slots: [1, 13, 6] }, { r: [10, 26, 140, 90], slots: [0, 6] }],
   error:   [{ r: [7, 7, 146, 14], slots: [1, 13, 10] }, { r: [10, 26, 140, 90], slots: [0, 6] }],

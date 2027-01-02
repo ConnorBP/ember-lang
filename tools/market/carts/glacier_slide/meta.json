@@ -1,0 +1,12 @@
+{
+  "kind": "game",
+  "slug": "glacier_slide",
+  "title": "Glacier Slide",
+  "author": "Ember Team",
+  "tag": "PUZZLE",
+  "summary": "Slide across 40 frozen glacier puzzles: grab frost gems, ride gusts and portals, kick ice blocks, and reach the beacon under par.",
+  "changelog": "The title says in plain words how to see the scores.",
+  "version": "1.2.2",
+  "version_code": 122,
+  "min_runtime_version": 10000
+}

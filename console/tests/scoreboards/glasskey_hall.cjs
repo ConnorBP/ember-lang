@@ -60,7 +60,7 @@ module.exports = async function run(ctx) {
 
   // (b) online title: SELECT opens the browse board of "main", the hall stands still, B closes it, the hint is drawn
   function chkTitle(s0, say) {
-    const strip = (online) => { const c = load(s0, online, -1, 1); c.run(3, 0); return H.rectHash(c.fb(), 24, 107, 112, 9); };
+    const strip = (online) => { const c = load(s0, online, -1, 1); c.run(3, 0); return H.rectHash(c.fb(), 47, 109, 65, 9); };
     say(strip(true) !== strip(false), 'online, the title draws the board hint (offline it does not)');
     const c = load(s0, true, -1, 1);
     let s = c.run(3, 0);
@@ -82,7 +82,7 @@ module.exports = async function run(ctx) {
   H.verify(check, 'glasskey_hall title: SELECT opens the board, the hall stands still, B closes it', chkTitle, src, [
     { name: 'no title SELECT branch', patches: ['if (in_press(SELECT) && lb_available() != 0) {\n        lb_ui_open_browse(0);', 'if (false) {\n        lb_ui_open_browse(0);'] },
     { name: 'the hall stepping under the board', patches: ['if (lb_ui_tick()) { lb_ui_draw(); }\n        return;\n    }\n    g_t += 1;', 'if (lb_ui_tick()) { lb_ui_draw(); }\n    }\n    g_t += 1;'] },
-    { name: 'no title hint', patches: ['    lb_ui_draw_hint(89 + 9 * n);\n', ''] },
+    { name: 'no title hint', patches: ['    lb_ui_draw_hint(91 + 9 * n);\n', ''] },
   ]);
 
   // (c) a cleared song: the latch opens with the song's score on the song's board; one request per press; the retry
@@ -121,9 +121,9 @@ module.exports = async function run(ctx) {
     }
     // the hint on the clear card
     const on = toEnd(s0, { song: 0, score: 777 });
-    const hOn = H.rectHash(on.c.fb(), 24, 129, 112, 9);
+    const hOn = H.rectHash(on.c.fb(), 47, 129, 65, 9);
     const off = toEnd(s0, { song: 0, score: 777, online: false });
-    say(hOn !== H.rectHash(off.c.fb(), 24, 129, 112, 9), 'online, the clear card draws the board hint (offline it does not)');
+    say(hOn !== H.rectHash(off.c.fb(), 47, 129, 65, 9), 'online, the clear card draws the board hint (offline it does not)');
   }
   H.verify(check, 'glasskey_hall: a cleared song posts its score to its own board, once', chkClear, src, [
     { name: 'the clear never ending the run', patches: ['    lb_ui_run_end_best(g_k_score, g_song, g_k_newbest);\n', ''] },

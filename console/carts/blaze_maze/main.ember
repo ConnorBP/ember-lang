@@ -134,19 +134,19 @@ fn tick_title() {
 
     // 4 Water Ghost Cast Roster (2x2 clean grid)
     let af: i64 = (frame() / 8) % 2;
-    spr(S_G0_A + af, 16, 75, 0);
-    color(TIDE);  cursor(29, 78); text("TIDAL");
-    spr(S_G1_A + af, 84, 75, 0);
-    color(MIST);  cursor(97, 78); text("MIST");
+    spr(S_G0_A + af, 16, 73, 0);
+    color(TIDE);  cursor(29, 76); text("TIDAL");
+    spr(S_G1_A + af, 84, 73, 0);
+    color(MIST);  cursor(97, 76); text("MIST");
 
-    spr(S_G2_A + af, 16, 89, 0);
-    color(FOG);   cursor(29, 92); text("SURGE");
-    spr(S_G3_A + af, 84, 89, 0);
-    color(FROST); cursor(97, 92); text("DRIP");
+    spr(S_G2_A + af, 16, 86, 0);
+    color(FOG);   cursor(29, 89); text("SURGE");
+    spr(S_G3_A + af, 84, 86, 0);
+    color(FROST); cursor(97, 89); text("DRIP");
 
     // Blinking prompt + persistent High Score & Best Stage
     if ((t / 18) % 2 == 0) {
-        center_txt("PRESS A OR START", 107, SPARK, VOID);
+        center_txt("PRESS A OR START", 99, SPARK, VOID);
     }
 
     color(AMBER);
@@ -161,7 +161,7 @@ fn tick_title() {
     num(g_best_stage > 0 ? g_best_stage : 1);
 
     center_txt("DPAD MOVE   START PAUSE", 128, FOG, -1);
-    lb_ui_draw_hint(96);
+    lb_ui_draw_hint(107);
 }
 
 // ---- Lifecycle entrypoints ----

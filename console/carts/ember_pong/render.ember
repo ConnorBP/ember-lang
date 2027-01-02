@@ -304,7 +304,7 @@ fn draw_fx() {
         }
     }
     for (let mut i: i64 = 0; i < MAX_POPS; i += 1) {
-        if (pp_act[i] == 0) { continue; }
+        if (pp_act[i] == 0 || g_mode == M_TITLE) { continue; }   // the title has words of its own
         let k: i64 = pp_kind[i];
         let x: i64 = pp_x[i];
         let y: i64 = pp_y[i];

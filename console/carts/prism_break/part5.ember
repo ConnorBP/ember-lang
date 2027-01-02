@@ -189,11 +189,11 @@ fn draw_title() {
     }
     color(C_MIST);
     if (lb_available() != 0) {
-        cursor((SCREEN_W - textw("SEL:BOARD  B:MUSIC")) / 2, 128);
-        text("SEL:BOARD  B:MUSIC");
+        cursor((SCREEN_W - textw("SELECT: SCORES  B: MUSIC")) / 2, 128);
+        text("SELECT: SCORES  B: MUSIC");
     } else {
-        cursor((SCREEN_W - textw("SEL:MUSIC  ARROWS/STICK")) / 2, 128);
-        text("SEL:MUSIC  ARROWS/STICK");
+        cursor((SCREEN_W - textw("SELECT: MUSIC   ARROWS: MOVE")) / 2, 128);
+        text("SELECT: MUSIC   ARROWS: MOVE");
     }
     light(-1);
 }

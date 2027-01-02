@@ -133,6 +133,15 @@ function loadCart(M, opts) {
       s.frame = frame;
       return s;
     },
+    // one tick, and what the cart traced in it, line by line (for a cart loaded without fields and with withLb: false)
+    lines(mask) {
+      if (M._ec_tick(mask || 0) !== 0) throw new Error('tick ' + frame + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      frame++;
+      const text = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+      M._ec_log_clear();
+      if (text.includes('[log full]')) throw new Error('tick ' + frame + ': more was traced than the log holds');
+      return text.split('\n').slice(0, -1);
+    },
     // run n ticks with a fixed mask (or a function of the tick number); returns the last dump
     run(n, mask) {
       let s = null;
@@ -190,13 +199,13 @@ function rectHash(fb, x, y, w, h) {
   return fnv1a(rows);
 }
 
-// The reference of a run-end hint check: the cart with the number of its `SEL: BOARD n` hint replaced by a literal.
+// The reference of a run-end hint check: the cart with the number of its `SELECT: SCORE n` hint replaced by a literal (`SEL: BOARD n` in the signed Market carts).
 // The same calls draw at the same cursor, so a cart whose hint prints the right number draws the same strip as the
 // reference and a cart that prints another number does not. Build it from the pristine source, never from a patched one.
 function hintRef(src, n) {
-  const re = /(text\("SEL: BOARD "\); num\()[^;]*(\);)/g;
+  const re = /(text\("(?:SELECT: SCORE|SEL: BOARD) "\); num\()[^;]*(\);)/g;
   const hits = src.match(re) || [];
-  if (hits.length !== 1) throw new Error('hintRef: the source must hold exactly one SEL: BOARD hint (' + hits.length + ')');
+  if (hits.length !== 1) throw new Error('hintRef: the source must hold exactly one SELECT: SCORE hint (' + hits.length + ')');
   return src.replace(re, (m, a, b) => a + n + b);
 }
 
