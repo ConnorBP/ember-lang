@@ -10,7 +10,7 @@ const fs = require('fs'), path = require('path');
 const REPO = path.resolve(process.argv[2] || '.'), MODULE = path.resolve(process.argv[3] || path.join(REPO, 'web', 'console', 'ember_console.js')), QUICK = process.argv.includes('--quick');
 const V = require(path.join(REPO, 'tools', 'cairnlight_voices.cjs'));
 const ONLY = process.env.VOICES_ONLY ? process.env.VOICES_ONLY.split(',') : null;
-const CART = fs.readFileSync(path.join(REPO, 'console', 'carts', 'cairnlight.ember'), 'utf8');
+const CART = require('./cart_text.cjs').readCart('cairnlight', REPO);          // (with the lines as they are written: the controls change whole lines)
 const mutate = (from, to, src) => { const s = src || CART; if (s.split(from).length !== 2) throw new Error('the line of a control is not there once: ' + from); return s.replace(from, to); };
 let fails = 0, checks = 0; const t0 = Date.now();
 const check = (ok, name) => { checks++; if (!ok) { fails++; console.log('FAIL ' + name); } else console.log('ok ' + name); return !!ok; };

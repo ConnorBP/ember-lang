@@ -298,7 +298,7 @@ class Sess {
     this.queue = [];
   }
   load(src, cold) {
-    const b = enc.encode(src), p = this.M._ec_src_buffer(b.length);
+    const b = enc.encode(require('./cart_text.cjs').fit(src)), p = this.M._ec_src_buffer(b.length);   // (with the driver the indented text may be over the limit)
     this.M.HEAPU8.set(b, p);
     const rc = this.M._ec_load(b.length, cold === undefined ? 1 : cold);
     return { rc, diag: this.M.UTF8ToString(this.M._ec_diag_ptr(), this.M._ec_diag_len()) };
@@ -372,7 +372,7 @@ async function openModule(modPath) {
 }
 // n bytes of the module's memory at the place a function gives: asked first, then read (the function may make the memory grow, and a view taken before it is gone then)
 function peekBytes(M, fn, n) { const p = M[fn](); return M.HEAPU8.slice(p, p + n); }
-function cartSource(repo) { return fs.readFileSync(path.join(repo, 'console', 'carts', 'cairnlight.ember'), 'utf8'); }
+function cartSource(repo) { return require('./cart_text.cjs').readCart('cairnlight', repo); }
 
 // the waves of the water alone (gpu_water.ember, from `struct Wave` to water_waves) for a small cart that draws them, with what the game tells them beside the wind and the swell: no river, no ring, no sleet, no boat
 // (a test that wants one sets gl_rv and gl_wat, gl_rg, gl_rain or gl_bw); gl_noise and gl_spot are the game's.

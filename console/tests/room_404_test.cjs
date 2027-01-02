@@ -117,7 +117,7 @@ const ok = (c, m) => {
 async function main() {
   const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
   const modPath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
-  const src = fs.readFileSync(path.join(root, 'console/carts/room_404.ember'), 'utf8');
+  const src = require('./cart_text.cjs').readCart('room_404', root);
   const factory = require(modPath);
   const S = new Sess(await factory());
 

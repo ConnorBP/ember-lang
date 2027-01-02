@@ -27,7 +27,7 @@ const want = (n) => WANT.length === 0 || WANT.includes(n);
 let failures = 0, checks = 0;
 const check = (c, msg) => { checks++; if (!c) { failures++; console.log('FAIL ' + msg); } return !!c; };
 const t0 = Date.now();
-const RAW = fs.readFileSync(process.env.EB_SRC || path.join(REPO, 'console', 'carts', 'ember_brawl.ember'), 'utf8');
+const RAW = require('./cart_text.cjs').readCartFile(process.env.EB_SRC || path.join(REPO, 'console', 'carts', 'ember_brawl.ember'));
 const SRC = lib.instrument(RAW);
 
 // the first difference between the cart's dump and the model's state, or null

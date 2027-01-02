@@ -1,0 +1,17 @@
+// a quote written as a character opens no string, so the imports behind it count
+fn quote() -> u8 {
+  return '"';
+}
+fn fa() {
+  trace("a");
+}
+fn more() -> u8 {
+  let a: u8 = '\''; let b: u8 = '\"'; let c: u8 = '\x22';
+  return a + b + c;
+}
+fn fb() -> u8 {
+  return '"';
+}
+fn text_with_marks() { trace("it's \" '"); }
+fn fc() {
+}

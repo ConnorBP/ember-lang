@@ -143,9 +143,9 @@ const char* tok_spelling(Tk k) {
 
 LexResult tokenize(std::string_view src, const char*) {
     LexResult r;
-    // Room for a token per three bytes: the bundled games have one per 3.2 to 8. A list that grows by doubling writes everything
+    // Room for a token per two and a half bytes: the bundled games have one per 2.8 to 8 (they come without indentation). A list that grows by doubling writes everything
     // twice, into pages nobody has touched before, and that was 40 % of the lexer's time; memory that is reserved and not used costs nothing.
-    r.toks.reserve(std::min<size_t>(src.size() / 3 + 16, size_t(1) << 20));   // (at most 1 Mi tokens up front: a long text of comments and blanks does not get 56 bytes for every third byte)
+    r.toks.reserve(std::min<size_t>(src.size() / 5 * 2 + 16, size_t(1) << 20));   // (at most 1 Mi tokens up front: a long text of comments and blanks does not get 56 bytes for every third byte)
     size_t i = 0;
     uint32_t line = 1, col = 1;
     auto adv = [&](size_t n){ i += n; col += uint32_t(n); };

@@ -49,7 +49,7 @@ const t0 = Date.now();
 const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 
 const CART_DIR = path.join(REPO, 'console', 'carts', 'romis_castle');
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 const INSTR = lib.instrument(bundle);
 const cart = HM.loadCart(REPO);
 const rooms_src = fs.readFileSync(path.join(CART_DIR, 'hub_rooms.ember'), 'utf8');

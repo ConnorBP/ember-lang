@@ -27,7 +27,7 @@ const HEADS = ['@on_tick\nfn tick() {', '@on_tick\nfn tick(){'];
 
 function readCart(root, id) {
   const bundled = path.join(root, 'console', 'carts', id + '.ember');
-  if (fs.existsSync(bundled)) return fs.readFileSync(bundled, 'utf8');
+  if (fs.existsSync(bundled)) return require('../cart_text.cjs').readCartFile(bundled);
   return fs.readFileSync(path.join(root, 'market', 'carts', id, 'cart.ember'), 'utf8');
 }
 

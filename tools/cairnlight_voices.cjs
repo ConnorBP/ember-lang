@@ -111,7 +111,7 @@ function picture(file, name, all, land, numbers) {
 async function main() {
   const o = {}; const a = process.argv.slice(2); for (let i = 0; i < a.length; i += 2) o[a[i].replace(/^--/, '')] = a[i + 1];
   if (!o.render || !o.out) { console.error('usage: cairnlight_voices.cjs --render BIN --out DIR [--cart FILE] [--module FILE] [--only NAME,NAME] [--quality 0|1]'); process.exit(2); }
-  const cart = fs.readFileSync(o.cart || path.join(REPO, 'console', 'carts', 'cairnlight.ember'), 'utf8'), module = path.resolve(o.module || path.join(REPO, 'web', 'console', 'ember_console.js')), out = path.resolve(o.out); fs.mkdirSync(out, { recursive: true });
+  const cart = require('../console/tests/cart_text.cjs').readCartFile(o.cart || path.join(REPO, 'console', 'carts', 'cairnlight.ember')), module = path.resolve(o.module || path.join(REPO, 'web', 'console', 'ember_console.js')), out = path.resolve(o.out); fs.mkdirSync(out, { recursive: true });
   let names = LANDS.map((l, i) => '0' + (i + 1) + '_' + l + '_day').concat(LANDS.map((l, i) => '0' + (i + 1) + '_' + l + '_night'), ['09_walk_through_all_eight', '10_village', '11_cave']);
   if (o.only) names = names.filter((n) => o.only.split(',').some((q) => n.includes(q)));
   let bad = 0; const rows = [];

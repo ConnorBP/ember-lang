@@ -152,8 +152,9 @@ std::string jit_code_map();
 // module is loaded or on the web; "error: ..." when the emitter refuses a function or the spec is bad.
 std::string jit_emit_digest(int arch, const char* spec);
 // Tests only: FNV-1a over the printed form (dump) of every lowered function of the current module and what the print leaves out of it (frame,
-// source places, scopes), in slot order: "fns=N instrs=I hash=H". Empty when no module is loaded.
-std::string lowered_digest();
+// source places, scopes), in slot order: "fns=N instrs=I hash=H". Empty when no module is loaded. With `shift` (shift[i]: the spaces line i + 1
+// of the text lost, console/native/cart_lines.hpp) every place counts as the one in the text with its spaces.
+std::string lowered_digest(const std::vector<uint8_t>* shift = nullptr);
 // How many threads the NEXT load (and jit_emit_digest) may use for its per-function work, the calling thread among them; 0 is the default
 // (EMBER_LOAD_THREADS, else all cores, 4 at most). The module, its code and its messages are the same for every number.
 void set_load_threads(int n);

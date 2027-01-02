@@ -90,7 +90,7 @@ const winMax = (a) => { let b = 0; for (let i = 0, j = 0; i < a.length; i++) { w
   const ids = fs.readdirSync(dir).filter((f) => f.endsWith('.ember')).map((f) => f.slice(0, -6)).filter((id) => !ONLY || ONLY.includes(id)).sort();
   console.log('cart'.padEnd(16), 'moved/s', KS.map((k) => 'K' + k + ' ev/s').join(' '));
   for (const id of ids) {
-    const src = fs.readFileSync(path.join(dir, id + '.ember'), 'utf8');
+    const src = require('../../console/tests/cart_text.cjs').readCartFile(path.join(dir, id + '.ember'));
     const out = { moved: 0 }; for (const k of KS) out[k] = 0;
     let err = '';
     for (const mode of [0, 1]) {

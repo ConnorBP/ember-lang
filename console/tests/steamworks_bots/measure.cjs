@@ -15,7 +15,7 @@ const lvs = []; for (const t of opt('--levels', '1-30').split(',')) { const m = 
 (async () => {
   const S = await L.open(mod);
   const M = S.M;
-  let cartSrc = fs.readFileSync(cart, 'utf8');
+  let cartSrc = require('../cart_text.cjs').readCartFile(cart);
   if (argv.includes('--norender')) cartSrc = cartSrc.replace('fn render_world(show_cursor: bool, show_hud: bool) {', 'fn render_world(show_cursor: bool, show_hud: bool) {\n    if (show_cursor || !show_cursor) { return; }');
   const src = L.instrument(cartSrc);
   const canC = typeof M._ec_wasm_step === 'function' && typeof M._ec_set_backend === 'function';

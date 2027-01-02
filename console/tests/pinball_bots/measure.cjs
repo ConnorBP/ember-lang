@@ -59,7 +59,7 @@ if (!isMainThread && workerData && workerData.jobs) {
   parentPort.postMessage(workerData.jobs.map(([p, s]) => one(workerData.src, p, s, workerData.opts)));
 } else if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
-  const src = fs.readFileSync(arg('--cart', path.join(__dirname, '..', '..', 'carts', 'ember_pinball.ember')), 'utf8');
+  const src = require('../cart_text.cjs').readCartFile(arg('--cart', path.join(__dirname, '..', '..', 'carts', 'ember_pinball.ember')));
   const players = arg('--players', 'idle,casual,practiced').split(',');
   const t0 = Date.now();
   runAll(src, players, +arg('--games', 100), +arg('--seed0', 1)).then((rows) => {

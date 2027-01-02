@@ -54,7 +54,10 @@ section('a cart directory is written as its bundle, with markers between the par
   const root = repoWith({ game: CART, hello: 'fn x() {}\n' });
   const r = run(root);
   eq(r.code, 0, 'exit ' + r.out);
-  eq(read(root, 'game'), BUNDLE, 'bundle');
+  const thin = read(root, 'game');
+  assert(thin.startsWith('// the game\n// the helper\n// --- begin import: helper.ember ---\nfn helper() {\ncolor(9);\n}\n') && !/^ /m.test(thin), 'the lines are not indented: ' + thin);
+  eq(Bundle.unslim(thin), BUNDLE, 'the bundle with its indentation');
+  eq(thin, Bundle.slim(BUNDLE), 'the bundle');
   assert(/wrote console\/carts\/game.ember \(3 files/.test(r.out), 'says what it wrote: ' + r.out);
 });
 section('a cart that asks for it is joined without its // comments (but for the marks the editor reads), every line in its place', () => {
@@ -63,7 +66,9 @@ section('a cart that asks for it is joined without its // comments (but for the 
   const root = repoWith({ game: { 'main.ember': main, 'helper.ember': helper } });
   const r = run(root); eq(r.code, 0, 'exit ' + r.out);
   const want = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n\n// --- begin import: helper.ember ---\n\n// @tune hearth begin  gen=1\n\n// @tune hearth end\n// @map-legend a=1\nfn helper() {\n  text("http://a // b");\n  sprite(r"""\n    // no comment\n  """, 1);\n  /* a // b\n  c // d */ color(9);\n}\n// --- end import: helper.ember ---\nfn two() {}\n';
-  eq(read(root, 'game'), want, 'the joined text');
+  const thin = read(root, 'game');
+  eq(Bundle.unslim(thin), want, 'the joined text');
+  assert(thin.includes('\n    // no comment\n  """, 1);\n') && thin.includes('\n  c // d */ color(9);\n') && thin.includes('\ntext("http://a // b");\n'), 'only lines that start in code lose their spaces: ' + thin);
   eq(run(root, '--check').code, 0, '--check');
   const files = { 'main.ember': main, 'helper.ember': helper }, b = Bundle.bundle({ files, entry: 'main.ember' }), full = Bundle.bundle({ files: Object.assign({}, files, { 'main.ember': main.replace('bundle: bare', 'bundle: full') }), entry: 'main.ember' });
   eq(b.text, want, 'the page joins the same text');
@@ -76,7 +81,8 @@ section('the bundle is what the page bundles, and splits back into the parts', (
   const root = repoWith({ game: CART });
   run(root);
   const b = Bundle.bundle({ files: CART, entry: 'main.ember' });
-  eq(read(root, 'game'), b.text, 'same text as cart_bundle.js');
+  eq(Bundle.unslim(read(root, 'game')), b.text, 'same text as cart_bundle.js');
+  eq(read(root, 'game'), Bundle.bundle({ files: CART, entry: 'main.ember', slim: true }).text, 'same slim text as cart_bundle.js');
   const back = Bundle.split(read(root, 'game'), 'main.ember');
   assert(back.split, 'splits');
   for (const f of Object.keys(CART)) eq(back.files[f], CART[f], 'part ' + f);
@@ -105,7 +111,7 @@ section('--check fails on a stale bundle and on a missing one, and does not repa
   const r = run(root, '--check');
   eq(r.code, 1, 'stale exit ' + r.out);
   assert(/console\/carts\/game.ember is stale: run node tools\/bundle_carts.cjs/.test(r.out), r.out);
-  eq(read(root, 'game'), BUNDLE, 'the stale file is not repaired by --check');
+  eq(read(root, 'game'), Bundle.slim(BUNDLE), 'the stale file is not repaired by --check');
   eq(run(root).code, 0, 'a plain run repairs it');
   eq(run(root, '--check').code, 0, 'and then the check passes');
   fs.rmSync(path.join(root, 'console', 'carts', 'game.ember'));
@@ -129,6 +135,7 @@ section('a directory that is not a well-formed cart is refused (exit 2, nothing 
     'a stray file': Object.assign({}, CART, { 'notes.txt': 'x\n' }),
     'a CR': { 'main.ember': 'import "a.ember";\n', 'a.ember': 'fn a() {\r\n}\r\n' },
     'no final newline': { 'main.ember': 'import "a.ember";\n', 'a.ember': 'fn a() {\n}' },
+    'a last line that says the text is slim': { 'main.ember': 'import "a.ember";\n' + Bundle.slim('fn m() {\n  a();\n}\n'), 'a.ember': 'fn a() {\n}\n' },
     'an import line the page would write differently': { 'main.ember': 'import   "a.ember" ;\n', 'a.ember': 'fn a() {\n}\n' }
   };
   for (const why of Object.keys(bad)) {

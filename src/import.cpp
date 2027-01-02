@@ -128,6 +128,20 @@ void scan_line(const std::string& line, ScanState& st) {
             continue;
         }
         if (c == '"') { st.mode = ScanState::PlainString; ++i; continue; }
+        if (c == '\'') {
+            // a character literal ('A', '\n', '\x41'): a quote in it opens no string
+            size_t e = i + 1;
+            if (e < n && line[e] == '\\') {
+                if (e + 3 < n && line[e + 1] == 'x' && std::isxdigit(static_cast<unsigned char>(line[e + 2])) &&
+                    std::isxdigit(static_cast<unsigned char>(line[e + 3]))) e += 4;
+                else e += 2;
+            } else if (e < n && line[e] != '\'') {
+                ++e;
+            } else {
+                e = n;
+            }
+            if (e < n && line[e] == '\'') { i = e + 1; continue; }
+        }
         ++i;
     }
 }

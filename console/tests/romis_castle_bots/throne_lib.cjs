@@ -57,7 +57,7 @@ async function open(REPO, opts) {
   const o = opts || {};
   const M = await require(path.join(REPO, 'web/console/ember_console.js'))();
   const S = new lib.Sess(M);
-  const bundle = fs.readFileSync(path.join(REPO, 'console/carts/romis_castle.ember'), 'utf8');
+  const bundle = require('../cart_text.cjs').readCart('romis_castle', REPO);
   const ins = instrument(bundle);
   const palPtr = M._ec_palette_rgba(); const pal = M.HEAPU8.slice(palPtr, palPtr + 64);
   const T = attach(S);

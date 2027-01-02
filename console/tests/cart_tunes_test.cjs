@@ -35,7 +35,7 @@ function cartFiles() {
 let found = 0, bad = 0;
 const re = /r"""([\s\S]*?)"""/g;
 for (const file of cartFiles()) {
-  const src = fs.readFileSync(file, 'utf8');
+  const src = require('./cart_text.cjs').readCartFile(file);
   let m;
   while ((m = re.exec(src))) {
     const text = m[1].replace(/^[ \t]*\r?\n/, '');

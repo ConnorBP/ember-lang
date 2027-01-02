@@ -1596,7 +1596,7 @@ std::string jit_emit_digest(int arch, const char* spec) {
     return "";
 #endif
 }
-std::string lowered_digest() {
+std::string lowered_digest(const std::vector<uint8_t>* shift) {
     if (!g_rt.mod) return "";
     uint64_t h = 14695981039346656037ULL;
     auto mix = [&](const void* p, size_t n) {
@@ -1608,6 +1608,16 @@ std::string lowered_digest() {
     for (const ThinFunction* f : g_rt.mod->dispatch) {
         if (!f) continue;
         ++fns;
+        ThinFunction moved;   // the places are in the printed form, too, so they are moved before it is made
+        if (shift) {
+            moved = *f;
+            auto move = [&](auto& loc) { if (loc.line >= 1 && loc.line <= shift->size()) loc.col += (*shift)[loc.line - 1]; };
+            for (ThinBlock& b : moved.blocks) {
+                for (ThinInstr& in : b.instrs) move(in.loc);
+                move(b.term.loc);
+            }
+            f = &moved;
+        }
         const std::string text = dump(*f);
         mix(text.data(), text.size());
         mix(f->rodata.data(), f->rodata.size());

@@ -56,7 +56,7 @@ function loadPure(web) {
 
 async function judgeCart(repo, file, withBlock, moduleFile, range) {
   const web = path.join(repo, 'web', 'console'), P = loadPure(web), J = require('./docs_insert_judge.cjs');
-  const code = fs.readFileSync(file, 'utf8'), name = path.basename(file), model = J.model(code, /_chars\.ember$/.test(name) ? { chars: true } : undefined);
+  const code = require('./cart_text.cjs').readCartFile(file), name = path.basename(file), model = J.model(code, /_chars\.ember$/.test(name) ? { chars: true } : undefined);
   const snippets = [{ id: 'call', text: 'cls(c)', what: 'cls' }, { id: 'declaration', text: 'fn zz_probe() {\n}', what: 'example', decl: true }];
   if (withBlock) snippets.push({ id: 'block', text: 'if (btn(0)) {\n    cls(1);\n}', what: 'example' });
   const stats = {}, refusals = {}, wrong = [];

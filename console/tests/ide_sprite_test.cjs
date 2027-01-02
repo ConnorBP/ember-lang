@@ -59,13 +59,13 @@ function gridEq(a, b) { // typed arrays from the vm realm: compare by loop
   return true;
 }
 function pxs(g) { return Array.from(g.px); }
-function readCartFile(file) { const p = path.join(CARTS, file); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; }
+function readCartFile(file) { const p = path.join(CARTS, file); return fs.existsSync(p) ? require('./cart_text.cjs').readCartFile(p) : null; }
 // every cart of CARTS; carts with identical text are listed once (the scratch layout keeps two copies of HOMEFIRE)
 const CART = {};
 {
   const seen = new Map();
   for (const f of fs.readdirSync(CARTS).filter((n) => n.endsWith('.ember')).sort()) {
-    let t = fs.readFileSync(path.join(CARTS, f), 'utf8');
+    let t = require('./cart_text.cjs').readCartFile(path.join(CARTS, f));
     // the title logo is generated (tools/make_title_logos.cjs): one-line sprite strings and a per-frame pixel list that the
     // sprite editor is not meant to rewrite, so its import region is left out of the shipped-cart rules below
     const gen = /^\/\/ --- begin import: title_logo\.ember ---\n[\s\S]*?^\/\/ --- end import: title_logo\.ember ---\n/m;

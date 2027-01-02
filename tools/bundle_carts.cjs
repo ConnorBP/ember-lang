@@ -3,7 +3,8 @@
 // A shipped cart may be a directory console/carts/<id>/ with main.ember and its part files (flat names, imported with
 // `import "part.ember";`). This writes the single file console/carts/<id>.ember that the console module embeds, joining the
 // directory with web/console/cart_bundle.js, the bundler the page itself uses. A cart with no directory (hello.ember) is left
-// alone. With --check nothing is written: exit 1 when a committed bundle is stale or missing, 2 when a directory is not a
+// alone. The bundle is slim: the spaces its lines begin with are left out, and its last line lets the page put them back (cart_bundle.js).
+// With --check nothing is written: exit 1 when a committed bundle is stale or missing, 2 when a directory is not a
 // well-formed cart (a bundler row, a file nothing imports, a name that is not a cart file name, a CR). Node only.
 'use strict';
 const fs = require('fs');
@@ -43,7 +44,7 @@ function readParts(dir) {
 // { id, text, files } for one cart directory; throws a message when the cart is not well formed
 function bundleCart(cart) {
   const files = readParts(cart.dir);
-  const b = Bundle.bundle({ files, entry: ENTRY });
+  const b = Bundle.bundle({ files, entry: ENTRY, slim: true });
   if (b.rows.length) throw new Error(b.rows.map((r) => r.path + ':' + r.line + ': ' + r.msg).join('\n'));
   const unused = Object.keys(files).filter((n) => b.included.indexOf(n) < 0);
   if (unused.length) throw new Error(unused.join(', ') + ': imported by no file of the cart');
@@ -51,7 +52,7 @@ function bundleCart(cart) {
   const names = Object.keys(files);
   const bare = Bundle.wantsBare(files[ENTRY]);        // (// @cart.bundle: bare: the joined text leaves the // comments out, line by line: cart_bundle.js)
   if (!back.split || Object.keys(back.files).length !== names.length || names.some((n) => back.files[n] !== (bare ? Bundle.bareText(files[n], n === ENTRY) : files[n]))) {
-    throw new Error('the bundle does not split back into the files of the directory (an import line must read exactly import "name.ember";)');
+    throw new Error('the bundle does not split back into the files of the directory (an import line must read exactly import "name.ember";, and the last line of main.ember cannot be one that says "indentation left out")');
   }
   return { id: cart.id, text: b.text, files, sub: cart.sub || 'carts' };
 }

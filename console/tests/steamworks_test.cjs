@@ -69,7 +69,7 @@ let seed = 99; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7ffff
   if (FULL) { const r = sub('sweep.cjs', ['--stride', '2']); console.log(r.out.split('\n').filter((l) => /^(FAIL|ok)/.test(l)).map((l) => '   ' + l).join('\n')); check(r.rc === 0, 'spot sweep'); }
   // ---- 4. the console ABI with real masks
   console.log('4. the console ABI');
-  const src = ABI.instrument(fs.readFileSync(path.join(root, 'console/carts/steamworks.ember'), 'utf8'));
+  const src = ABI.instrument(require('./cart_text.cjs').readCart('steamworks', root));
   const M = await require(modulePath)();
   const s = new ABI.Sess(M);
   const { BTN, MODE } = ABI;

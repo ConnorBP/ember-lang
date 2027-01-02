@@ -42,7 +42,7 @@ const t0 = Date.now();
 const cart = HM.loadCart(REPO);
 const C = cart.C;
 const NAMES = cart.order, EXITS = cart.exits, NR = cart.nrooms;      // every room of the cart, from its source (loadCart throws on a room without a name or a literal)
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 const INSTR = lib.instrument(bundle);
 
 // the standing spots of a room: every 2 px on every floor line, clear of stone, thorns and veils

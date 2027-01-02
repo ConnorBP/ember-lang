@@ -5,6 +5,23 @@
 
 namespace ember::pocket {
 
+// The line field of a record: "12", or "world.ember:12" when the game is made of several files.
+static void read_line(TrapInfo& t, const std::string& field) {
+    const size_t c = field.rfind(':');
+    const int line = std::atoi(field.c_str() + (c == std::string::npos ? 0 : c + 1));
+    if (line <= 0) return;
+    t.line = line;
+    t.file = c == std::string::npos ? std::string() : field.substr(0, c);
+}
+
+// "LINE 12", "LINE 12 OF world.ember", "LINE UNKNOWN", and the part of the game it happened in
+static std::string where_words(const TrapInfo& t) {
+    std::string w = t.line > 0 ? "LINE " + std::to_string(t.line) : "LINE UNKNOWN";
+    if (t.line > 0 && !t.file.empty()) w += " OF " + t.file;
+    if (!t.phase.empty()) w += " IN " + (t.phase[0] == '@' ? t.phase.substr(1) : t.phase);   // the font's @ is hard to read
+    return w;
+}
+
 TrapInfo parse_trap(const char* diag, int len, int stat_line) {
     TrapInfo t;
     t.line = stat_line > 0 ? stat_line : 0;
@@ -12,7 +29,6 @@ TrapInfo parse_trap(const char* diag, int len, int stat_line) {
     const std::string d(diag, size_t(len));
     size_t i = 0;
     std::string msg;
-    int line = 0;
     while (i < d.size()) {
         size_t e = d.find('\n', i);
         if (e == std::string::npos) e = d.size();
@@ -23,10 +39,9 @@ TrapInfo parse_trap(const char* diag, int len, int stat_line) {
         if (a == std::string::npos) continue;
         const size_t b = rec.find('\t', a + 1);
         if (b == std::string::npos) continue;
-        line = std::atoi(rec.substr(5, a - 5).c_str());
+        read_line(t, rec.substr(5, a - 5));
         msg = rec.substr(b + 1);
     }
-    if (line > 0) t.line = line;
     if (msg.empty()) return t;
     // "<phase>: <reason>": the phase is one word that starts with '@'
     if (msg[0] == '@') {
@@ -54,9 +69,7 @@ Message stop_message(const TrapInfo& t, const StopOptions& o) {
     m.add(plain_trap_words(t.reason));
     m.add("Saved progress is kept.", Tone::Dim);
     m.add("");
-    std::string where = t.line > 0 ? "LINE " + std::to_string(t.line) : "LINE UNKNOWN";
-    if (!t.phase.empty()) where += " IN " + (t.phase[0] == '@' ? t.phase.substr(1) : t.phase);   // the font's @ is hard to read
-    m.add(where, Tone::Accent);
+    m.add(where_words(t), Tone::Accent);
     m.add(t.reason.empty() ? std::string("No reason was reported.") : t.reason, Tone::Dim);
     if (o.quick_stops >= 2) {
         m.add("");
@@ -85,7 +98,8 @@ static void fill_first_error(TrapInfo& t, const char* diag, int len) {
         if (k == "warn" || k == "reset" || k == "trap") continue;
         const size_t b = rec.find('\t', a + 1), c = b == std::string::npos ? b : rec.find('\t', b + 1);
         if (c == std::string::npos) continue;
-        t.line = std::atoi(rec.substr(a + 1, b - a - 1).c_str());
+        t.line = 0;
+        read_line(t, rec.substr(a + 1, b - a - 1));
         t.reason = k + ": " + rec.substr(c + 1);
         break;
     }
@@ -103,9 +117,7 @@ Message start_failed_message(const std::string& cart_id, const char* diag, int l
           : in_code ? std::string("Its code has a mistake that stops it from starting.") : plain_trap_words(t.reason));
     m.add("You are back in the menu.", Tone::Dim);
     m.add("");
-    std::string where = t.line > 0 ? "LINE " + std::to_string(t.line) : "LINE UNKNOWN";
-    if (!t.phase.empty()) where += " IN " + (t.phase[0] == '@' ? t.phase.substr(1) : t.phase);
-    m.add(where, Tone::Accent);
+    m.add(where_words(t), Tone::Accent);
     m.add(t.reason.empty() ? std::string("No reason was reported.") : t.reason, Tone::Dim);
     m.choices.push_back({"OK", kMsgResume});
     m.cancel_id = kMsgResume;
@@ -119,7 +131,8 @@ Message swap_failed_message(const char* diag, int len) {
     m.title = "NOT SWAPPED";
     m.add("The new version has a mistake. The old one keeps running.");
     m.add("");
-    m.add(t.line > 0 ? "LINE " + std::to_string(t.line) : std::string("LINE UNKNOWN"), Tone::Accent);
+    t.phase.clear();
+    m.add(where_words(t), Tone::Accent);
     m.add(t.reason.empty() ? std::string("No reason was reported.") : t.reason, Tone::Dim);
     m.add("");
     m.add("Save the file again when it is fixed.", Tone::Dim);

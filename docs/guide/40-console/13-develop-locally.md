@@ -36,7 +36,8 @@ change you saved meanwhile is taken when the screen closes.
 ## 3. What to know
 
 - One file is watched: the game's own `.ember` file. A game made from several files is joined by the bundling
-  tool (`node tools/bundle_carts.cjs`); run `--watch` on the joined file it writes.
+  tool (`node tools/bundle_carts.cjs`); run `--watch` on the joined file it writes. The screens then name the
+  file and the line in it (`LINE 12 OF WORLD.EMBER`).
 - `--watch` works with a window (not `--headless`). `EMBER_POCKET_WATCH_MS` changes the 200 ms look (20 to 5000).
 - The settings of the screen (look, border, volume) are the player's own and are kept in `settings.txt` beside the
   saves; see [Ember Pocket](00-ember-pocket.md) and `docs/LINUX_HANDHELD.md`. **F2** opens them from the keyboard.

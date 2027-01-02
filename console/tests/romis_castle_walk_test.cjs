@@ -25,7 +25,7 @@ const START = 64;
 const BB = require(path.join(BOTS, 'bellmaw_bot.cjs'));
 const WANT = process.env.ROMI_WALK || 'all';
 const want = (k) => WANT === 'all' || WANT === k;
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('romis_castle', REPO);
 const INSTR = TL.instrument(bundle).replace('    } else {\n        rc_inner();', '    } else if (op == 40) {\n        tracen(g_hd_st); tracen(g_hd_cracks); tracen(g_hd_hits); tracen(g_hd_sp[0]); tracen(g_hd_sp[1]); tracen(g_hd_sp[2]); tracen(g_hd_stun); tracen(hd_bell_x());\n    } else {\n        rc_inner();');      // op 40: Bellmaw's state, for the fight bot
 if (INSTR.indexOf('op == 40') < 0) throw new Error('the harness op did not insert');
 const rooms_src = fs.readFileSync(path.join(REPO, 'console', 'carts', 'romis_castle', 'hub_rooms.ember'), 'utf8');

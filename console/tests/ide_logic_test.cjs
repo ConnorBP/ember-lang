@@ -41,7 +41,7 @@ const { Lex, History, Sym, Assist, Nav, Find, Md, Editor } = EP;
 
 // ---- helpers ---------------------------------------------------------------------------------------------------------
 function rngFor(seed) { let s = seed >>> 0; return (n) => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return (s >> 4) % n; }; }
-function readCart(name) { const p = path.join(REPO, 'console', 'carts', name + '.ember'); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; }
+function readCart(name) { const p = path.join(REPO, 'console', 'carts', name + '.ember'); return fs.existsSync(p) ? require('./cart_text.cjs').readCartFile(p) : null; }
 // the 2.14 stand-in: LAST EMBER five times with each copy's top-level names suffixed _2 .. _5
 function standIn(src) {
   const names = [];

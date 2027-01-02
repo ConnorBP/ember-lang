@@ -20,7 +20,7 @@ const tidy = require('../../tools/test_tmp/tidy.cjs');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
 const cartPath = path.join(root, 'console/carts/ridge_run.ember');
-const cart = fs.readFileSync(cartPath, 'utf8');
+const cart = require('./cart_text.cjs').readCartFile(cartPath);
 let failed = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { failed++; console.log('  FAIL ' + what); } };
 const sum = (a) => a.reduce((x, y) => x + y, 0);

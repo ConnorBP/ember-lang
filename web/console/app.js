@@ -190,7 +190,8 @@
   let bootWatchdogArmed = false;
   const inApp = function () { return !!phone && phone.active(); };
   let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
-  // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files
+  // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files.
+  // delivered: the text as it came when that is a slim one (without the spaces its lines begin with, cart_bundle.js); orig and origFiles are indented as the author wrote them
   let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
   const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
   const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
@@ -198,11 +199,12 @@
   const origProject = function (c) { return c.origFiles ? { id: c.id, entry: EP.CartFiles.ENTRY, files: Object.assign({}, c.origFiles) } : EP.CartFiles.project(c.id, c.orig); };
   // a shipped cart is built from the text the module embeds: a bundle of several files comes apart into them, one file stays as it is
   function shippedCart(id, text) {
-    const c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: text };
-    const sp = EP.CartBundle.split(text, EP.CartFiles.ENTRY);
+    const full = EP.CartBundle.unslim(text), c = { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: full };
+    if (full !== text) c.delivered = text;
+    const sp = EP.CartBundle.split(full, EP.CartFiles.ENTRY);
     if (!sp.split) return c;
     const b = EP.CartBundle.bundle({ files: sp.files, entry: sp.entry });
-    if (!b.ok || b.text !== text) return c;
+    if (!b.ok || (b.text !== full && b.text !== text)) return c;   // (a text over the limit with its indentation is joined slim again: that is the one that came)
     c.origFiles = {};
     b.included.forEach(function (p) { c.origFiles[p] = sp.files[p]; });
     c.orig = c.origFiles[EP.CartFiles.ENTRY];
@@ -218,7 +220,20 @@
     const f = shippedCart(c.id, text);
     c.orig = f.orig;
     if (f.origFiles) c.origFiles = f.origFiles;
+    if (f.delivered) c.delivered = f.delivered;
     c.lazy = false;
+  }
+  // a text the Market delivered: a slim one is shown as the files it was made of, any other as the one text it is. Its stored record keeps the bytes that are signed.
+  function takeMarketText(c, text) {
+    delete c.delivered;
+    if (!EP.CartBundle.isSlim(text)) return;
+    const f = shippedCart(c.id, text);
+    c.orig = f.orig; c.delivered = f.delivered;
+    if (f.origFiles) c.origFiles = f.origFiles;
+  }
+  // the text of a game that leaves the page for a console: as it was delivered (a Market game's signature is over those bytes) while nobody has changed it
+  function sourceOut(c, bundle) {
+    return c && c.delivered && EP.CartBundle.unslim(bundle.text) === EP.CartBundle.unslim(c.delivered) ? c.delivered : bundle.text;
   }
   // The module holds no text of a fetched game to hash, so the page gives it the SHA-256 of each one's baseline text (from the list that the fetched texts are
   // checked against): the Market's unsigned official entries of the shipped games read official by the console's own check as before. The Market's catalog
@@ -2796,7 +2811,7 @@
       const ovr = cartMarket.getBootloaderOverride();
       if (ovr && ovr.src) {
         cartMarket.armBootloaderWatchdog();
-        const ovrRes = ecLoad(EP.CartFiles.project('launcher', ovr.src), 1);
+        const ovrRes = ecLoad(origProject(shippedCart('launcher', ovr.src)), 1);
         if (ovrRes && ovrRes.rc === 0) {
           bootWatchdogArmed = true;
           handleLoad(ovrRes, 'boot');
@@ -4827,7 +4842,7 @@
       return f.text(exId).then(function (text) { return { e: e, text: text }; });
     }).then(function (r) {
       const title = freeTitle(r.e.title);
-      const id = createUserCart({ title: title, files: { 'main.ember': r.text }, tabs: [], active: '', from: 'new' });
+      const id = createUserCart({ title: title, files: EP.CartBundle.split(r.text, EP.CartFiles.ENTRY).files, tabs: [], active: '', from: 'new' });   // (an example of several files is them)
       if (!id) return { ok: false, error: 'No room for another cart of your own.' };
       openCart(id);
       const made = 'Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.';
@@ -4988,7 +5003,7 @@
           const b = EP.CartFiles.bundleOf(g.project);
           if (b.ok === false) broken.push(g.title);
           const icon = g.current ? handheldPicture() : null;
-          return { title: g.title, source: b.text, icon: icon, name: g.user ? undefined : (g.market ? g.slug : g.id), market: g.market, marketRecord: g.record };
+          return { title: g.title, source: sourceOut(cartById(g.id), b), icon: icon, name: g.user ? undefined : (g.market ? g.slug : g.id), market: g.market, marketRecord: g.record };
         });
         if (broken.length) { refuse('Export for handheld', 'An import is broken in ' + broken.join(', ') + ': fix it before the export.'); return null; }
         say2('Handheld export: ' + (gamesOnly ? 'packing the games...' : 'downloading the player program (about ' + mb + ' MB) and checking it...'));
@@ -5196,8 +5211,7 @@
   function remixMarketCart(spec) {
     if (!myCarts || !Share || !EP.CartFiles) return { ok: false, error: 'Remix needs your My carts list, which is not available here.' };
     if (!spec || typeof spec.source !== 'string' || !spec.source.length) return { ok: false, error: 'There is no source to remix.' };
-    const files = {};
-    files[EP.CartFiles.ENTRY] = spec.source;
+    const files = EP.CartBundle.split(spec.source, EP.CartFiles.ENTRY).files;   // a game of several files comes apart into them, indented as it was written
     const title = freeTitle(String(spec.title || spec.slug || 'Cart') + ' remix');
     const id = createUserCart({ title: title, files: files, tabs: [], active: '', from: 'remix' });
     if (!id) return { ok: false, error: 'The remix could not be saved: free some browser storage or delete one of your carts.' };
@@ -5477,7 +5491,10 @@
           }
         }
         if (targetCart) {
-          if (targetCart.lazy && targetCart.orig === rec.src) targetCart.lazy = false;   // the Market's text came first: the shipped one must not replace it
+          if (targetCart.orig === rec.src) {
+            targetCart.lazy = false;                     // the Market's text came first: the shipped one must not replace it
+            takeMarketText(targetCart, rec.src);
+          }
           targetCart.market = true;
           targetCart.marketSlug = rec.slug || targetCart.slug || targetCart.id;
           targetCart.marketSha256 = rec.sha256 || '';

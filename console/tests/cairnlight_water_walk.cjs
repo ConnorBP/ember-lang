@@ -17,7 +17,7 @@ const FROM = +(process.env.FROM || 0), TO = +(process.env.TO || N);   // only fr
   fs.mkdirSync(OUT, { recursive: true });
   const M = await L.openModule(MODULE);
   const s = new L.Sess(M);
-  s.start(L.instrument(process.env.CART_FILE ? fs.readFileSync(process.env.CART_FILE, 'utf8') : L.cartSource(REPO), 1));
+  s.start(L.instrument(process.env.CART_FILE ? require('./cart_text.cjs').readCartFile(process.env.CART_FILE) : L.cartSource(REPO), 1));
   let st = s.tick(0);
   while (st.mode === 0) st = s.tick(0);
   s.cmd(2); st = s.tick(0);

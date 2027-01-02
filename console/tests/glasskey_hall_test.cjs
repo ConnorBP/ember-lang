@@ -23,7 +23,7 @@ const t0 = Date.now();
 const section = (name) => console.log('-- ' + name + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
 
 const CART_DIR = path.join(REPO, 'console', 'carts', 'glasskey_hall');
-const bundle = fs.readFileSync(path.join(REPO, 'console', 'carts', 'glasskey_hall.ember'), 'utf8');
+const bundle = require('./cart_text.cjs').readCart('glasskey_hall', REPO);
 const audioSrc = fs.readFileSync(path.join(CART_DIR, 'audio.ember'), 'utf8');
 const chartSrc = fs.readFileSync(path.join(CART_DIR, 'charts_data.ember'), 'utf8');
 const constSrc = fs.readFileSync(path.join(CART_DIR, 'constants.ember'), 'utf8');

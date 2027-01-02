@@ -4218,6 +4218,17 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## Slim Bundles (2027-01-01)
+
+- **What is new:** a game of several files is delivered without the spaces its lines begin with, a tenth of its text. Cairnlight has 190,000 of 1,048,576 bytes free again (125,000 before). Whoever opens, copies, downloads, shares or imports a game sees the files as their authors wrote them, to the byte.
+- **How the spaces come back:** a rule that goes by the open brackets is right for all but 167 of our 134,000 lines. Those stand in the last line of the text: 398 bytes for 29 games. A rule alone would have asked every author to write as the rule does; a list alone would have cost as much as it saves.
+- **What it does not give:** much speed. Cairnlight's text is read into words in 10.6 ms instead of 12.4, of some 250 ms for the whole start (the least of 16 runs on a PC); and packed for the way the text is only 3 per cent smaller. It is about the limit.
+- **Lesson about measuring what "must" be faster:** at first the shorter text was read slower, 14.9 ms. The list of words had room for one in three bytes, and without the spaces two games have more than that, so it was copied whole into a larger one. One number in `src/lexer.cpp`.
+- **Lesson about a rule that is published:** texts that are signed today are read with it in five years. So the mark carries a number, the test holds a text from the first day, and the rule has a bound (51 spaces), since a text can also be written by somebody who means harm.
+- **Lesson about readers:** finding who reads a bundle was as much work as the code: seventy tests and tools read one, many of them for lines with their indentation, two places on the page showed a game of several files as one long text, and the import refused the three largest games for having more than 32 files.
+
+Open points: `TODO.md`, "Slim bundles".
+
 ## The First Minute of Every Game (2027-01-01)
 
 - **What is new:** somebody who starts a game for the first time is told which button begins, what the game wants, and after a loss what it was. 21 games were repaired, each in its own manner and without a change of rules, scores or saves; the new lines go away once the thing was managed.
