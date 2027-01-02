@@ -343,25 +343,30 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
 .mute-btn[aria-pressed=true] .mu-off { display: inline; }
 html.embed .controls .mute-btn, html.embed .controls .set-btn { display: none !important; }   /* a frame has its own Sound button */
 .keymap {
-  position: absolute; z-index: 40; right: calc(var(--u) * -4); width: calc(var(--u) * 92);
-  bottom: calc(100% - var(--u) * 1 + 8px); max-height: calc(var(--u) * 140); overflow: auto;
-  padding: 8px 12px 10px; border-radius: 10px; border: 2px solid var(--pill); background: var(--bezel); color: var(--label);
+  position: fixed; z-index: 60; box-sizing: border-box; width: max-content; overflow: auto;            /* where it lies: keys_card.js, never outside the window and never over the picture */
+  padding: 10px 12px; border-radius: 12px; border: 2px solid var(--pill); background: var(--bezel); color: var(--label);
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 10px 28px rgba(0,0,0,.5);
   font: 600 12.5px/1.35 var(--sans); text-align: left; cursor: default; touch-action: pan-y;
 }
-.km-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.km-title { font: 800 11px var(--sans); letter-spacing: .24em; color: var(--stripe-2); }
-.km-lines { flex: 1; display: grid; gap: 3px; }
-.km-lines i { display: block; height: 2px; border-radius: 1px; }
-.km-lines .s1 { background: var(--stripe-1); }
-.km-lines .s2 { background: var(--stripe-2); }
-.km-sub { margin: 8px 0 4px; font: 800 10px var(--sans); letter-spacing: .2em; text-transform: uppercase; color: var(--stripe-2); }
-.km-list { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0; align-items: center; }
-.km-list dt { font: 800 10.5px var(--sans); letter-spacing: .1em; color: var(--label); }
-.km-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+html.km-open .console-col { z-index: 30; } @media (max-width: 979px) { html.km-open .console-col { position: relative; } }      /* (beside the code it is sticky, and stays so) */
+.km-hands { display: flex; flex-wrap: wrap; gap: 10px 26px; }
+.km-hands[hidden], .km-row[hidden] { display: none; }
+.km-hand { display: flex; align-items: flex-end; gap: 16px; }
+.km-hand + .km-hand { padding-left: 24px; border-left: 1px solid color-mix(in srgb, var(--label) 22%, transparent); }
+.km-cluster { position: relative; display: flex; flex-direction: column; align-items: center; }
+.km-grid { display: grid; gap: 3px; }
+.km-key { display: flex; flex-direction: column; align-items: center; width: 26px; }
+.km-key b { min-height: 12px; font: 800 10px/12px var(--sans); color: var(--label); }
+.km-key b.is-ab { color: #ff8a6b; }
+.km-key.is-pad kbd { border-radius: 50%; }
+.km-cap { align-self: flex-start; width: 84px; text-align: center; margin-top: -11px; font: 600 11px/12px var(--sans); color: var(--label); opacity: .85; }
+.km-row { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--label) 22%, transparent); }
+.km-item { white-space: nowrap; font: 700 11.5px/1.5 var(--sans); } .km-item kbd { margin-right: 3px; } .km-item kbd + kbd { margin-left: 3px; }
+.km-words { display: inline; margin: 0 8px 0 0; font: 400 12.5px/1.5 var(--read); }
+.km-say { display: flex; flex-direction: column; gap: 2px; align-self: center; font: 400 12.5px/1.4 var(--read); }
 .keymap kbd {
-  display: inline-block; min-width: 1.6em; margin: 1px 1px; padding: 1px 5px; border-radius: 4px; text-align: center;
-  font: 600 11.5px/1.35 var(--mono); background: var(--body-hi); color: var(--ink);
+  box-sizing: border-box; display: inline-block; min-width: 24px; height: 22px; padding: 0 5px; border-radius: 5px; text-align: center;
+  font: 700 12px/20px var(--mono); background: var(--body-hi); color: var(--ink);
   box-shadow: 0 2px 0 rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.35);
 }
 
@@ -608,19 +613,11 @@ html:not(.ph):not(.embed) .statusbar .status-text { align-self: flex-end; z-inde
   .stack.cycle { animation: none; }
 }
 
-/* keymap card variants (2.13.5): keyboard rows on a fine pointer, touch rows on a coarse one */
-.keymap .km-touch, .keymap .km-ph { display: none; }
-@media (pointer: coarse) { .keymap .km-fine { display: none; } .keymap .km-touch { display: grid; } }
 .keymap .km-more {
-  position: static; touch-action: manipulation; display: block; margin: 8px 0 0; padding: 2px 0; border: 0; background: none; cursor: pointer; text-align: left;
+  position: static; touch-action: manipulation; display: inline-block; margin: 6px 0 0; padding: 2px 0; border: 0; background: none; cursor: pointer; text-align: left;
   font: 700 11.5px/1.35 var(--sans); color: var(--stripe-2); text-decoration: underline; text-underline-offset: 2px;
 }
 .keymap .km-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-
-/* short viewports (the 600-979 px band below 700 px tall caps the shell at 48vh): the keymap card goes two-column so it does not
-   scroll inside the small shell. Not at 980 px and up: there the shell sits in the left column and is at least 360 px
-   wide, and a 600 px card centred on it would spill off the left edge. */
-@media (min-width:600px) and (max-width:979px) and (max-height:699px){ .keymap:not([hidden]){display:grid;grid-template-columns:auto auto;column-gap:18px;align-items:start;width:min(600px,calc(100vw - 24px));left:50%;right:auto;transform:translateX(-50%);max-height:calc(100vh - 16px)} .km-head{grid-column:1/-1} .keymap>.km-game{grid-column:1;grid-row:2/5} .km-sub{grid-column:2;grid-row:2;margin-top:0} .keymap>.km-ed{grid-column:2;grid-row:3} .km-more{grid-column:2;grid-row:4} }
 
 /* go to symbol / line picker (F5): the top of .ed, outside the scrolled view */
 .ide-pick {
@@ -1231,8 +1228,6 @@ html.ph-float .ph-edmenu .ph-mhead { margin-bottom: 8px; }
 .ph-list .tb-btn .lbl { position: static; width: auto; height: auto; clip: auto; }
 .ph-list .tb-btn:disabled { opacity: .4; }
 html.ph-bar .ph-float-only, html.ph-float .ph-bar-only { display: none !important; }
-html.ph .keymap .km-ed.km-touch { display: none; }
-html.ph .keymap .km-ed.km-ph { display: grid; }
 html.ph-float .ph-edmenu .ph-list { flex-direction: row; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 html.ph-float .ph-edmenu .ph-list .tb-btn { flex: 1 1 calc((100% - 24px) / 5); width: auto; min-width: 0; justify-content: center; min-height: 44px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); border-radius: 8px; font-size: 13px; text-align: center; }
 @media (min-width: 560px) { html.ph .ph-bottom { max-width: 560px; margin: 0 auto; } }
@@ -1930,10 +1925,6 @@ html.ph .shell.shell-plus:focus-within:not(:has(:focus-visible)) > .shell-body {
 }
 .shell.shell-plus .set-btn { right: auto; left: calc(var(--u) * 35.9 - max(10px, var(--u) * 3)); top: calc(var(--u) * 49.2 - max(10px, var(--u) * 3)); }   /* between the D-pad and R3 */
 .shell.shell-plus .mute-btn { right: auto; left: calc(var(--u) * 50.3 - max(10px, var(--u) * 3)); top: calc(var(--u) * 5.3 - max(10px, var(--u) * 3)); }   /* between L3 and the face buttons */
-.shell.shell-plus .keymap {
-  right: calc(var(--u) * -3);
-  width: calc(var(--u) * 98);
-}
 
 /* ---- A handheld held sideways, the Plus and the classic one (plus_shell.js wideLayout puts every box inline; html.plus-wide, .shell.pw) ----
    The shell fills the safe area. Its body, the bezel, the shoulder buttons and the controls are placed by left, top, width and height from the layout:
@@ -2018,9 +2009,6 @@ html.embed-shell .shell.pw.pw .controls .embed-open { top: auto; bottom: 8px; le
 .shell.pw.pw .mute-btn svg { width: 18px; height: 18px; }
 .shell.pw.pw .controls .down, .shell.pw.pw .stick-click.down, .shell.pw.pw .stick-click.is-active { box-shadow: none; filter: none; transform: none; }
 .shell.pw.pw .stick-click.down::before, .shell.pw.pw .stick-click.is-active::before, .shell.pw.pw .pill.down::before { transform: translate(-50%, calc(-50% + 1px)); filter: brightness(.88); box-shadow: inset 0 2px 4px rgba(0,0,0,.6); }
-.shell.pw.pw .keymap {
-  left: 50%; top: 50%; right: auto; bottom: auto; transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 16px); z-index: 40;
-}
 
 /* the classic one: bigger buttons, the keys' card in the middle, the line about the sound under the picture's upper edge */
 .shell:not(.shell-plus).pw.pw .abtn { font-size: 24px; }

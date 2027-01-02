@@ -2838,7 +2838,7 @@
   }
   function signTurn(now, drew) {                    // once a picture (frame()); a game that waits for its worlds or its saves keeps the sign
     if (blobWait || worldsHold) { signEnds = now; return; }
-    if ((drew && stat(0) > 0) || now - signEnds > 1500 || trapped || idle || crashed) signOff();
+    if ((stat(0) > 0 && (drew || stat(0) > 12)) || now - signEnds > 1500 || trapped || idle || crashed) signOff();
   }
   // While a game's text is on its way the screen says LOADING, so that a press of A in the launcher is seen to have been taken (the status line is
   // not on screen in a phone or a frame). Only after a moment: a text that comes at once shows nothing. The page's own start keeps its sign.
@@ -3241,7 +3241,8 @@
     ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
     KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7,
     KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13,
-    KeyG: 18, KeyH: 19   // G sprints (the left stick's click) and H centres the view (the right stick's)
+    KeyG: 18, KeyH: 19,  // G sprints (the left stick's click) and H centres the view (the right stick's)
+    KeyU: 8, KeyI: 9     // two whole hands: W A S D with J K and U I above them, the arrows with Z X C V
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
@@ -3505,7 +3506,7 @@
   const mlBox = $('chkMouseLook');
   if (mlBox) {
     mlBox.checked = mouseLookPref;
-    mlBox.closest('.km-mouse').hidden = !mouseCapable;
+    mlBox.closest('.km-mouse').dataset.can = mouseCapable ? '1' : '';
     mlBox.addEventListener('change', function () {
       mouseLookPref = mlBox.checked;
       store.set(K_MOUSELOOK, mouseLookPref ? '1' : '0');
@@ -3556,10 +3557,19 @@
   // That is why keyboard users get the card on focus. Modes: 'hover' and 'focus' close when that cause ends;
   // 'pinned' (a click or tap) stays until a second click, Esc or a click outside.
   let kmMode = '', kmTimer = 0;
+  const keysCard = EP.KeysCard && EP.KeysCard.create({ card: el.keymap, keys: KEYMAP,
+    code: function () { try { const p = lockedCart() && previewCart ? previewCart.project : currentProject(); return Object.keys(p.files).map(function (n) { return p.files[n]; }).join('\n'); } catch (e) { return ''; } },
+    pad: function () { try { return Array.prototype.filter.call(navigator.getGamepads ? navigator.getGamepads() : [], function (g) { return g && g.connected && g.mapping === 'standard'; })[0] || null; } catch (e) { return null; } },
+    touch: function () { return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches; },      // (a tablet with a mouse or a keyboard case has the keys)
+    screen: function () { return el.well; }, shell: function () { return el.shell; }, button: function () { return el.info; },
+    safe: function () { return (inApp() && phoneView && phoneView.ins) || null; },
+    floor: function () { const bar = document.querySelector('.ph-bar-el'), r = bar && bar.getClientRects().length ? bar.getBoundingClientRect() : null; return r && r.top > window.innerHeight / 2 ? r.top : window.innerHeight; } });
   function kmSet(mode) {
     kmMode = mode;
     const open = mode !== '';
     el.keymap.hidden = !open;
+    document.documentElement.classList.toggle('km-open', open);      // (the handheld's column comes before the code then: the card lies over both)
+    if (open && keysCard) keysCard.draw();
     el.info.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
   function kmOpen(mode) { clearTimeout(kmTimer); if (kmMode === '') kmSet(mode); }
@@ -3567,7 +3577,7 @@
   function kmLeave() {
     if (kmMode !== 'hover') return;
     clearTimeout(kmTimer);
-    kmTimer = setTimeout(function () { if (kmMode === 'hover') kmSet(''); }, 220);
+    kmTimer = setTimeout(function () { if (kmMode === 'hover') kmSet(''); }, 400);      // (the way to the card beside the handheld)
   }
   // A finger does not hover and does not open the card by focus: the card may come up over the button (a phone held sideways), the rest of the tap
   // would land on the card, and it would close again at once. A tap opens it by its click alone.
@@ -5336,6 +5346,7 @@
   }
   function installMenu() {
     EP.Ui.menu($('btnMore'), $('morePop'));
+    Array.prototype.forEach.call($('morePop').querySelectorAll('[data-for]'), function (b) { b.addEventListener('click', function () { const t = $(b.dataset.for); if (!t.disabled) t.click(); }); });      // what the code's own row has, with its keys
     $('btnDownload').addEventListener('click', function () { actions.downloadEmber(); });
     $('btnAbout').addEventListener('click', function () {
       EP.Ui.ask({ title: 'Ember Pocket', notice: true, text: 'A small handheld with a 160 x 144 screen and 16 colours that you program yourself, in the language ember. The games run right here in the browser, and on real handhelds too.\n\nYour games and saves stay in this browser until you share or publish them.\n\nThis is build ' + BUILD_NAME + '.' });

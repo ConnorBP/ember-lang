@@ -1069,7 +1069,7 @@ readability.
 | B | X or K | the B button |
 | START | Enter | START |
 | SELECT | Shift | SELECT |
-| X / Y | C / V | a gamepad's X / Y |
+| X / Y | C / V, or U / I | a gamepad's X / Y |
 | L1 / R1 | Q / E | a gamepad's shoulders |
 | L2 / R2 | R / F | a gamepad's triggers (digital: down past half travel) |
 | left stick | W A S D (full deflection) | a gamepad's left stick |

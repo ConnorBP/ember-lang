@@ -4597,3 +4597,9 @@ Open points: `TODO.md`, "The sign of a game that is coming".
 - **Lesson about the installed app:** a link without a target takes the place of the app, and there is no address bar to come back with. Tried with a really installed app, not with a picture of one.
 
 Open points: `TODO.md`, "One's published games on every browser".
+
+## The Card of the Keys (2027-01-02)
+- **Lesson:** the card was a table of everything the console can do, and grew by a row with each thing. What a player needs is what THIS game reads, and the code says it: a walk over `btn()`, `btnp()` and `stick()` knows the buttons of every game of the page.
+- **Lesson about places:** a card fixed to its button goes where the button is, also out of the window. It now asks for the free side: beside the handheld, under the picture, beside it.
+
+Open points: `TODO.md`, "The card of the keys".

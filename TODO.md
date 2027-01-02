@@ -2638,5 +2638,12 @@ The user: "When I publish a cart from one browser and then open up the 'Open a g
 - [ ] Games that wait for their review open on another browser as soon as the servers of the drafts are live (`GET /api/v1/my-carts/SLUG/cart.ember`).
 - [ ] Drafts get their place in the same list ("Draft, version 6").
 
+## The card of the keys (2027-01-02, `fix/keys-card`)
+The user: the card behind the ? was "way too tall" (511 px, cut off at the top of a 768 px window), and where are X and Y, and why so far from J and K?
+- [x] U is X and I is Y, right above J and K, on the page and in the handheld's program on a computer. C and V stay.
+- [x] The card draws two hands as little keys, shows only what the game in hand reads, lies beside the handheld (or under the picture), never outside the window and never over the picture. A connected gamepad shows its buttons instead.
+- [x] The code's own keys stand in the menu of the three dots.
+- [ ] Cairnlight's hints name C, V, X and Z on a keyboard. They still work; U, I, J, K are not named there. Change it with the next version of the game (it is signed anew then).
+
 ## The store's numbers of the day (2027-01-02)
 - [x] The copies of the Market's program hear one another also when several places are busy at once: sixteen records instead of one (`fix/day-numbers`; `market_boards_test`, "places"). The record of earlier versions is the first of them and goes on counting.

@@ -601,6 +601,39 @@ await S.section('mine', async () => {
   two.close();
 });
 
+// the card behind the ?: inside the window, beside the picture, what this game reads; U and I; it closes
+await S.section('keyscard', async () => {
+  const LOOK = `(function () { const k = document.getElementById('keymap'), r = k.getBoundingClientRect(), s = document.getElementById('screen').getBoundingClientRect(), b = function (e) { return e.innerText.replace(/\\s+/g, ' ').trim(); }, mid = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), e2 = document.elementFromPoint(r.right - 6, r.bottom - 6);
+    return { open: !k.hidden, h: Math.round(r.height), w: Math.round(r.width), inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, over: !(r.right <= s.left || r.left >= s.right || r.bottom <= s.top || r.top >= s.bottom), whole: k.scrollHeight <= k.clientHeight + 1 && k.scrollWidth <= k.clientWidth + 1, top: k.contains(mid) && k.contains(e2), keys: Array.prototype.map.call(k.querySelectorAll('.km-key'), function (x) { return x.querySelector('kbd').textContent + x.querySelector('b').textContent; }).join(' '), text: b(k) }; })()`;
+  const PAD = "navigator.getGamepads = function () { return [window.__pad ? { connected: true, mapping: 'standard', id: window.__pad, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, function () { return { pressed: false, value: 0 }; }) } : null]; };";
+  for (const [w, h, phone, game, most] of [[1366, 768, false, 'ridge_run', 200], [1280, 600, false, 'cairnlight', 230], [1280, 600, false, 'ridge_run', 200], [1920, 1080, false, 'cairnlight', 230], [820, 700, false, 'ridge_run', 230], [390, 844, true, 'ridge_run', 120], [844, 390, true, 'cairnlight', 150]]) {
+    const T = (x) => 'keyscard, ' + w + 'x' + h + ', ' + game + ': ' + x;
+    await fresh(w, h, phone, '?cart=' + game); await sleep(700); await S.pressSel('#infoBtn'); await wait("!document.getElementById('keymap').hidden", 3000); await sleep(200); let l = await evj(LOOK);
+    check(l.open && l.inside && !l.over && l.whole && l.top && l.h <= most, T('the card is whole inside the window, beside the picture, in front of everything (' + l.w + ' x ' + l.h + ')')); await S.shot('keys_' + w + '_' + game);
+    if (!phone) check(game === 'cairnlight' ? /UX IY JA KB/.test(l.keys) && /QL1/.test(l.keys) && /CX VY/.test(l.keys) && /right stick/.test(l.text) : /JA KB/.test(l.keys) && !/[XY]$| (U|C|Q)\w/.test(l.keys) && !/stick/.test(l.text), T('it shows what this game reads (' + l.keys + ')'));
+    else check(!l.keys && /The buttons on the handheld play/.test(l.text), T('a finger is told about the buttons, not about keys'));
+    check(!/Undo|Find|editor/i.test(l.text), T('nothing of the editor is on it'));
+    await S.pressSel('#infoBtn'); check(await wait("document.getElementById('keymap').hidden", 2000), T('the same button closes it'));
+    await S.pressSel('#infoBtn'); await wait("!document.getElementById('keymap').hidden", 2000); const s = await evj("(function () { const r = document.getElementById('screen').getBoundingClientRect(); return [r.left + r.width / 2, r.top + 12]; })()"); await S.press(s[0], s[1]); check(await wait("document.getElementById('keymap').hidden", 2000), T('a press beside it closes it'));
+    if (phone) continue;
+    await S.pressSel('#infoBtn'); await wait("!document.getElementById('keymap').hidden", 2000); await esc(); check(await wait("document.getElementById('keymap').hidden", 2000), T('Esc closes it'));
+  }
+  // U and I are X and Y, for the game as well; the letters go into the code when one writes there
+  await fresh(1280, 800, false, '?cart=hello'); await ev("(function () { EP.App.editor().setValue('global g: i64 = 0;\\n@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(1); for (let mut b: i64 = 0; b < 10; b += 1) { if (btnp(b)) { g = g * 10 + b; } } num(g); }\\n'); })()"); await sleep(1500);
+  await S.pressSel('#screen'); await ev('EP.App.__b = []'); const seen = [];
+  for (const [k, code, vk] of [['j', 'KeyJ', 74], ['k', 'KeyK', 75], ['u', 'KeyU', 85], ['i', 'KeyI', 73], ['c', 'KeyC', 67], ['v', 'KeyV', 86]]) { await S.g.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk }); await sleep(60); seen.push(k + ((await ev('EP.App.state.buttons')) | 0)); await S.g.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk }); await sleep(40); }
+  check(seen.join() === 'j16,k32,u256,i512,c256,v512', 'keyscard: J K U I are A B X Y, and C V too (' + seen.join() + ')');
+  await S.pressSel('#infoBtn'); await wait("!document.getElementById('keymap').hidden", 2000); check(/UX IY JA KB/.test((await evj(LOOK)).keys), 'keyscard: a game that reads them has X and Y on its card'); await esc();
+  // a gamepad: its buttons instead; away again: the keys
+  await ev(PAD + "window.__pad = 'Xbox Controller'; window.dispatchEvent(new Event('gamepadconnected')); 1"); await S.pressSel('#infoBtn'); await wait("!document.getElementById('keymap').hidden", 2000); let p = await evj(LOOK);
+  check(/Your gamepad is connected/.test(p.text) && /AA BB XX YY/.test(p.keys) && p.inside && !p.over, 'keyscard: with a gamepad its buttons stand there (' + p.keys + ')'); await S.shot('keys_pad');
+  await ev("window.__pad = ''; window.dispatchEvent(new Event('gamepaddisconnected')); 1"); check(/JA KB/.test((await evj(LOOK)).keys), 'keyscard: and the keys again when it is gone'); await esc();
+  // the code's own keys: in the menu of the three dots
+  await S.pressSel('#btnMore'); await sleep(150); check(/Undo\s*Ctrl Z/.test(await ev("document.querySelector('.menu-keys').innerText")), 'keyscard: the keys of the code stand in the menu'); await S.shot('keys_menu'); await press('.menu-keys [data-for=btnFind]'); check(await wait("document.querySelector('.ide-find') && document.querySelector('.ide-find').getClientRects().length", 4000), 'keyscard: and Find there finds'); await esc();
+  // the control: a card pushed out of the window is seen
+  await S.pressSel('#infoBtn'); await wait("!document.getElementById('keymap').hidden", 2000); await ev("document.getElementById('keymap').style.top = '-40px'"); check(!(await evj(LOOK)).inside, 'control: a card that sticks out is found'); await esc();
+});
+
 // what a stranger meets on the live page: a name that is not there, a mistake, the first game, the first seconds on a slow line
 await S.section('stranger', async () => {
   const box = (sel) => evj(`(function () { const e = document.querySelector(${q(sel)}), r = e && e.getClientRects().length ? e.getBoundingClientRect() : null; return r && { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; })()`);
