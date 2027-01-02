@@ -2018,6 +2018,8 @@ async function publishCart(request, env, begun) {
   const sourceU8 = enc.encode(payload.source);
   if (sourceU8.length === 0) return jsonResp(400, { ok: false, error: 'empty cart source' }, request, env);
   if (sourceU8.length > MAX_SOURCE_BYTES) return jsonResp(413, { ok: false, error: 'source exceeds max size' }, request, env);
+  const shaderCheck = R.checkShaders(payload.source);
+  if (!shaderCheck.ok) return jsonResp(400, { ok: false, error: shaderCheck.error }, request, env);
   for (let i = 0; i < sourceU8.length; i++) {
     if (sourceU8[i] === 0) return jsonResp(400, { ok: false, error: 'source contains NUL byte' }, request, env);
   }

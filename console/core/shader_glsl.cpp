@@ -1069,11 +1069,7 @@ private:
         if (top) m += ". `" + top->name + "` is used in " + commas(most) + " places: call it in fewer places, or call it once and keep the result";
         refuse(cur_ ? cur_->loc : root_->loc, m);
     }
-    static std::string commas(int64_t v) {   // 91000 -> "91,000"
-        std::string d = std::to_string(v), r;
-        for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
-        return r;
-    }
+    static std::string commas(int64_t v) { return shaderkit::commas(v); }
     void check_cost() {
         if (cost_ / 10 > kShaderPixelCostLimit) {
             too_much(cost_ / 10);
@@ -1689,14 +1685,14 @@ private:
     }
 
     // `if (__turn(k) != 0) { break; }`: the first statement of a loop body in a cart prepared with the turn counter; k, or -1
-    static int turn_id(const IfStmt& x) {
+    int turn_id(const IfStmt& x) const {
         auto* be = ast_as<const BinExpr*>(x.cond.get());
         auto* ce = be ? ast_as<const CallExpr*>(be->lhs.get()) : nullptr;
         if (!ce || ce->name != "__turn" || ce->args.size() != 1) return -1;
         const Expr* a = ce->args[0].get();
         while (auto* c = ast_as<const CastExpr*>(a)) a = c->operand.get();
         auto* il = ast_as<const IntLit*>(a);
-        return il ? int(il->v) : -1;
+        return il && il->v >= 0 && il->v < out_.turn_count ? int(il->v) : -1;   // (only the pre-pass's own: the number sizes a table)
     }
 
     // `for (let mut i: i64 = A; i < B; i += C)` with constants.
