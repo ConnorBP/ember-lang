@@ -246,12 +246,13 @@ fn tick() {
 
 ## 9. Community Features: Deep Links, Author Filter, Stars & Remix
 
-The **Market** button at the top of the page opens the Market. Besides the search, the kinds and **Play**, every game offers:
+The **Market** button at the top of the page (on a phone: in the menu) opens the Market: the search, the kind of game, and behind **Filter** who made it, by whom and the order; the
+button wears a dot while something of that is set. **Play** starts the game and puts its link into the address bar. Besides, every game offers (on a phone behind its three dots):
 
 - **Copy link** copies a `?market_cart=<slug>` link: whoever opens it plays the game at once. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
 - **The star** with its number gives the game your star or takes it back. You need to be signed in; one star per user per cart. The count is public. **Most stars** orders the list by stars (installs break ties) and **With my star** shows only those you gave one.
 - **Remix** makes a copy of the published game that is yours to change (see below).
-- **Author filter:** the author list in the controls (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
+- **Author filter:** the author list behind **Filter** (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
 
 ### Deep links
 

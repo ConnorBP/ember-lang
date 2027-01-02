@@ -129,8 +129,8 @@ can set the screen's **backlight** (see `backlight` in section 3), which dims ev
 The Screen popover also holds the **Console shell** choice for the web page: Auto (the cart's `// @cart.shell:` header, see
 Cart Headers on the Cart Market page, decides), Pocket (the classic EP-16) or Plus (the EP-16+ with two analog sticks, X Y,
 L1 L2 R1 R2 and L3 R3 on screen). `?console=plus` or `?console=pocket` in the page address does the same and wins. On a
-phone held sideways the Plus shell becomes a wide handheld that fills the screen; upright it is as wide as the classic one,
-so its game screen is never smaller.
+phone held sideways both become a wide handheld that fills the screen: the picture in the middle, the buttons left and right of
+it, and the code behind the round `</>` button. Upright the Plus is as wide as the classic one, so its game screen is never smaller.
 The native app (`ember_pocket_native`, the Linux handheld and desktop build) has the same looks, drawn by the same
 shaders: it starts in Soft LCD, **F3** (or a quick **L1 + R1** press on a gamepad) cycles them, and `--display
 off|crisp|soft|glow` (or `EMBER_POCKET_DISPLAY`) picks one at start. The cell grid needs a screen scale of 3x or more.
@@ -1123,7 +1123,7 @@ A cart plays music with the music natives (`music`, `music_stop`, `music_pause`,
 `music_duck` and `music_pos`, listed under Sound above). A tune is plain text inside your cart. No audio
 files are involved.
 
-**Quick start.** Open the **Music** tab. It lists every tune of the game, also those you wrote by hand as `music(r"""tune NAME ...""")` in a function of your own: hear it, change it in place, or go to it in the code. A change goes into the text where it stands and touches nothing else; what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) it names and leaves as it is. Press **New tune** (**Write a tune** in a game without music), pick a preset and press **Play** to hear it.
+**Quick start.** Open the **Music** tab. It lists every tune of the game, also those you wrote by hand as `music(r"""tune NAME ...""")` in a function of your own: hear it, change it in place, or go to it in the code. A change goes into the text where it stands and touches nothing else; what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) it names and leaves as it is. What you hear in the tab is what the game plays. Press **New tune** (**Write a tune** in a game without music), pick a preset and press **Play** to hear it.
 Press **Insert into code** to put it in the cart. If the cart has no music yet, the box **Start it when the
 game starts** adds the calls for you: `tune_NAME();`, with the name you gave the tune, becomes the first line
 of `@entry` and of `@on_reload`. The music starts with the game and keeps playing after every edit.

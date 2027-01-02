@@ -229,7 +229,9 @@ async function main() {
           const fabBox = { x: fab.x, y: fab.y, r: fab.r, b: fab.b };
           const overlaps = Object.keys(pad).filter((k) => hit(fabBox, pad[k]));
           check(overlaps.length === 0, T('float: the Code button covers none of the pad, A, B, START, SELECT (their tap zones included)' + (overlaps.length ? ': ' + overlaps.join(',') : '')));
-          check(!hit(fabBox, { x: shellR.x, y: shellR.y, r: shellR.r, b: shellR.b }), T('float: the Code button does not overlap the shell (' + Math.round(shellR.b) + ' bottom of shell, ' + Math.round(fab.y) + ' top of button, left ' + Math.round(fab.x) + ' of ' + Math.round(shellR.r) + ')'));
+          const over = place === 'side' ? await evj(`(function () { const b = ${JSON.stringify(fabBox)}; return ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'btnMute', 'btnFx', 'infoBtn', 'screenWell'].filter(function (id) { const r = document.getElementById(id).getBoundingClientRect(); return b.x < r.right && b.r > r.left && b.y < r.bottom && b.b > r.top; }); })()`) : [];
+          if (place === 'side') check(over.length === 0 && fab.b <= pad.btnA.y, T('float: held sideways the Code button stands on the handheld, over A, and on no other button or the picture ' + JSON.stringify(over)));
+          else check(!hit(fabBox, { x: shellR.x, y: shellR.y, r: shellR.r, b: shellR.b }), T('float: the Code button does not overlap the shell (' + Math.round(shellR.b) + ' bottom of shell, ' + Math.round(fab.y) + ' top of button, left ' + Math.round(fab.x) + ' of ' + Math.round(shellR.r) + ')'));
           check(fab.x >= 0 && fab.r <= w && fab.y >= 0 && fab.b <= h && fab.h >= 44, T('float: the Code button is on the screen and at least 44 px high'));
         }
       });

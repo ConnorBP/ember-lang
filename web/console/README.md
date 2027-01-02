@@ -25,7 +25,7 @@ More switches are query parameters (also read once at load; they combine with ea
 | query | effect |
 |---|---|
 | `?even=1` | even tick timing: the ticks the page runs in one frame start on the 60 Hz grid instead of all at once, so a throttled tab keeps the music's rhythm (`audio.play(records, frame)`); music alone then steals no voice |
-| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the panel for screen and sound (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
+| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the panel for screen and sound (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`; the classic shell has the same form on a phone, with larger buttons); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
 | `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch beside the volume (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
 
 Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
@@ -79,10 +79,12 @@ said in a notice on the page, and a launcher that runs is left as it was.
   The Sprites tab is a wall of all sprites (`ui_sprites.js`); a tool with nothing in it says what it is for and has one button.
 - **The device's own settings** (the look of the screen, sound, volume, which handheld) are behind a button on the handheld.
 - **One kit** (`ui_kit.js`, `ui_kit.css`): three weights of buttons, the icons, and one dialog for everything. A dialog stands beside the handheld when there is room, so the game goes on; on a phone it is a sheet.
+- **Back** (Android's button, a swipe, Alt+Left) closes what is on top: while a dialog or a list is open the history has one entry more (`EP.Ui.back`), a phone's sheets have one each (`phone_shell.js`). The page writes its address with `EP.Ui.address(path)` and in no other way, or going back would bring the older one again.
   Esc and a press beside it close it, the focus goes in and comes back. `EP.Ui.ask` asks a question; nothing on the page draws a window of its own.
 - **Publishing** is one page (`ui_publish.js`): a title, a sentence, a picture, the kind. Everything else is worked out. What was typed is kept for each game until it is out. Every answer of the server has its own
   sentence there (`words`); `console/tests/publish_words_test.cjs` reads the answers out of the servers and fails when a new one has none.
-- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
+- **Opening a game on purpose** (from the Market, the Open panel, a file, a pasted link) ends with `arrive()` in `app.js`: every window, list and sheet over the handheld goes, and the game is in sight; a new game or a copy to change ends at its code.
+- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. After Play in the Market the same address stands in the address bar. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
 - The pictures of the games in the Open panel are `game_faces.js`, made by `node tools/build_game_faces.cjs` (`--check` in the web gate).
 - `tools/page_check/ui_check.mjs` checks the whole: nothing wraps or is cut off from 1920 down to 320 px, every control has a name and is reached with the keyboard, a game is in the Market after at most five presses.
 
@@ -128,7 +130,8 @@ Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves
 (`phone_shell.js`). The console fills it, the code editor slides over it, and Saves, Log, Docs, Music and the menu open as
 sheets; Back or Esc closes the top one. The editor's top bar holds Close, the open file's name, Find, Files and the overflow menu (a "Go to error" pill joins
 them while the key strip shows, and shrinks to a "!" below 420 px; an error in another file puts a small count on Files). A phone tall enough gets a bottom bar
-(Play, Code, Saves, Docs, More); a shorter one gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
+(Play, Code, Saves, Docs, More); a shorter one gets no bars, a round Code button, and the menu inside the editor's overflow menu. Held sideways the handheld fills the screen, the picture in the middle and the buttons at the two hands
+(`plus_shell.js` `wideLayout`, the classic one with `plain`): what leaves the game stands over the thumbs, nothing but START under A and B. The editor then comes only with the Code button. The rule is `EP.Phone.layout`, tested
 by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
 
 **iOS Safari** needs iOS 16.2 or later (`color-mix`; `@container` and `overflow-x: clip` 16.0, `inert` 15.5, `:has` and `dvh`
@@ -325,9 +328,10 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 ## Files
 
 `index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
-plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js` and `ide_music.js` (classic scripts, no external code;
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js`, `music_ear.js` and `ide_music.js` (classic scripts, no external code;
 no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
-**Music panel.** The Music tab loads `music_kit.js`, `music_find.js` and then `ide_music.js` the first time it is opened, and not before.
+**Music panel.** The Music tab loads `music_kit.js`, `music_find.js`, `music_ear.js` and then `ide_music.js` the first time it is opened, and not before.
+What one hears there is the console itself (`music_ear.js`): a second one, the one that checks the examples of the Docs, runs a small game that plays the tune, and its sounds go through `drainAudio` and `audio.js` like the game's.
 It begins with every tune of the game: the blocks it wrote itself (`// @tune`) and every text `r"""tune NAME ..."""` in a function of the author's own, in any file (`EP.MusicFind`). Each can be heard, changed in place and found in the code.
 A change is made in the text as it stands (`EP.Music.rewrite`): only the words that changed are written, and what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) is read, named and kept. `console/tests/music_rewrite_test.cjs` does it with every tune of every shipped game, and takes the list of words out of the engine's own reader.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and

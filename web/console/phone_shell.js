@@ -250,7 +250,8 @@
         b.addEventListener('click', tab.onTap); ui.tabs[tab.key] = b;
       });
       ui.tabBadge = make('span', 'ph-badge', ui.tabs.code);
-      ui.fab = button('ph-fab', page, null, 'code', 'Code');
+      ui.fab = button('ph-fab', page, 'Code', 'code');         // where there is no bar: a round button like the small ones of the handheld, out of the thumbs' way
+      ui.fab.title = 'Code';
       ui.fabBadge = make('span', 'ph-badge', ui.fab);
       ui.fab.addEventListener('click', function () { open('code'); });
       ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
@@ -409,10 +410,13 @@
     function remember(replace) {
       if (!canHistory) return;
       const state = { epPhone: stack.slice(), epLoad: LOAD };
-      try { if (replace) history.replaceState(state, ''); else history.pushState(state, ''); } catch (e) { canHistory = false; }
+      const over = EP.Ui.back.take();                 // the entry of a dialog that closes as this sheet opens becomes the sheet's
+      try { if (replace || over) history.replaceState(state, ''); else { EP.Ui.back.base(); history.pushState(state, ''); } } catch (e) { canHistory = false; }
     }
     function open(name, replace) {
       if (!active || !name) return false;
+      // one sheet in place of another just as a window closed: the window's entry goes first, or the old sheet's would stay under the new one's
+      if (replace && EP.Ui.back.leaving()) { setTimeout(function () { open(name, replace); }, 30); return true; }
       const at = stack.indexOf(name);
       if (at >= 0 && at === stack.length - 1) return true;
       if (at >= 0) { closeDown(stack.length - 1 - at, null); return true; }
@@ -421,7 +425,9 @@
       return true;
     }
     function openFromMenu(name) { return open(name, isMenu(topSheet()) || (isPanel(name) && isPanel(topSheet()))); }
+    EP.Ui.back.busy = function () { return popsPending > 0; };
     function closeDown(n, then) {
+      if (EP.Ui.back.pending()) { setTimeout(function () { closeDown(n, then); }, 30); return; }      // a dialog's entry is on its way out: one after the other
       n = Math.min(n, stack.length - popsPending);
       if (n <= 0) {
         if (popsPending > 0) { if (then) afterClose = then; return; }
@@ -433,7 +439,7 @@
         try {
           popsPending = n;
           clearTimeout(popTimer); popTimer = setTimeout(function () { popsPending = 0; }, 1500);
-          history.go(-n);
+          history.go(-n - EP.Ui.back.take());
           return;
         } catch (e) { popsPending = 0; canHistory = false; }
       }
@@ -455,6 +461,7 @@
     }
     function showCode(then) {
       if (!active) return false;
+      if (EP.Ui.back.leaving()) { setTimeout(function () { showCode(then); }, 30); return true; }
       const at = stack.indexOf('code');
       if (at >= 0) { closeDown(stack.length - 1 - at, then); return true; }
       open('code', isMenu(topSheet()) || isPanel(topSheet()));
@@ -574,9 +581,11 @@
     function showChip() {
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
+      root.classList.toggle('ph-chipped', !!chipTitle);
       ui.chipTitle.textContent = chipTitle;
       ui.chipPrefix.textContent = chipMore ? chipMore.before : 'Shared: ';
-      ui.chipAct.textContent = '\u00b7 ' + (chipMore ? chipMore.after : 'Save');
+      ui.chipAct.textContent = '';
+      make('span', 'ph-chip-d', ui.chipAct, '\u00b7 '); make('span', '', ui.chipAct, chipMore ? chipMore.after : 'Save');
       ui.chip.setAttribute('aria-label', chipTitle ? (chipMore ? chipMore.label : 'Shared game: ' + chipTitle + '. Save') : '');
       fitChip();
     }

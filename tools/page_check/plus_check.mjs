@@ -15,9 +15,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import { createRequire } from 'node:module';
 import tidy from '../test_tmp/tidy.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
+const PlusShell = createRequire(import.meta.url)(path.join(root, 'web', 'console', 'plus_shell.js'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
 const PORT = +(process.env.PORT || 9873), DBG = +(process.env.DBG || 9874);
 const SIZE = process.env.SIZE ? new RegExp(process.env.SIZE) : null;
@@ -57,7 +59,7 @@ const ZONE = `function zone(e) { const r = e.getBoundingClientRect(); let L = r.
     if ([l, t, w, h].every(isFinite) && w > 0 && h > 0) { const x0 = r.left + (parseFloat(es.borderLeftWidth) || 0) + l, y0 = r.top + (parseFloat(es.borderTopWidth) || 0) + t; L = Math.min(L, x0); T = Math.min(T, y0); R = Math.max(R, x0 + w); B = Math.max(B, y0 + h); } }
   return [L, T, R, B]; }`;
 const GEO = `(() => { ${ZONE}
-  const ids = 'stickL stickR dpad btnA btnB btnX btnY btnL1 btnL2 btnR1 btnR2 btnL3 btnR3 btnSelect btnStart infoBtn btnMute'.split(' ');
+  const ids = 'stickL stickR dpad btnA btnB btnX btnY btnL1 btnL2 btnR1 btnR2 btnL3 btnR3 btnSelect btnStart infoBtn btnMute btnFx'.split(' ');
   const o = { w: innerWidth, h: innerHeight, sw: document.documentElement.scrollWidth, sh: document.documentElement.scrollHeight, c: {}, z: {} };
   for (const i of ids) { const e = document.getElementById(i); if (!e) continue; const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue; o.c[i] = [r.left, r.top, r.right, r.bottom]; o.z[i] = zone(e); }
   const fab = document.querySelector('.ph-fab'); if (fab && fab.getBoundingClientRect().width) { const r = fab.getBoundingClientRect(); o.fab = [r.left, r.top, r.right, r.bottom]; }
@@ -129,7 +131,11 @@ async function layoutSection() {
     check(pl.mode === 'plus' && pl.loaded, `${tail}: Plus shell on and the cart loaded`);
     // a phone held upright gives the classic one all the height there is (data-ph-tall), and its picture goes past its usual frame: the Plus is held to that of its usual frame
     if (pk.tall) { const c = Math.floor(0.792 * pk.shell[2] * dpr / 160 + 1e-9) * 160 / dpr; pk.screen = [0, 0, c, c * 0.9]; }
-    check(pl.screen[2] >= pk.screen[2] - 0.5 && pl.screen[3] >= pk.screen[3] - 0.5, `${tail}: game screen Plus ${pl.screen[2].toFixed(0)}x${pl.screen[3].toFixed(0)} not smaller than classic ${pk.screen[2].toFixed(0)}x${pk.screen[3].toFixed(0)}`);
+    // held sideways both have the whole height for the picture. The Plus has two sticks, two triggers a side and four buttons beside it: it may be smaller than the classic one only
+    // where a picture one device pixel a cell larger would leave these no room at their smallest
+    const cells = Math.round(pl.screen[2] * dpr / 160), hand = (w - ins.l - ins.r - 12 - 8 - Math.ceil(160 * (cells + 1) / dpr)) / 2, room = side && !PlusShell.handsFit(Math.floor(hand), h - ins.t - ins.b - 8, true);
+    if (side && pl.screen[2] < pk.screen[2] - 0.5) check(room, `${tail}: game screen Plus ${pl.screen[2].toFixed(0)}x${pl.screen[3].toFixed(0)} is smaller than classic ${pk.screen[2].toFixed(0)}x${pk.screen[3].toFixed(0)} because its buttons need the room (${Math.floor(hand)} px a hand with a larger one)`);
+    else check(pl.screen[2] >= pk.screen[2] - 0.5 && pl.screen[3] >= pk.screen[3] - 0.5, `${tail}: game screen Plus ${pl.screen[2].toFixed(0)}x${pl.screen[3].toFixed(0)} not smaller than classic ${pk.screen[2].toFixed(0)}x${pk.screen[3].toFixed(0)}`);
     if (side && MIN_SIDE[w + 'x' + h]) check(pl.screen[2] >= MIN_SIDE[w + 'x' + h][0] - 0.01, `${tail}: sideways screen at least ${MIN_SIDE[w + 'x' + h].join('x')}`);
     if (mob) {
       // zones
@@ -272,7 +278,7 @@ async function rotateSection() {
   await waitFor('innerWidth === 844 && innerHeight === 390', 5000);
   await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   const c1 = await ev(GEO);
-  check(c0.shell.join() === c1.shell.join() && !/plus-wide/.test(c1.cls) && c1.mode === 'pocket', 'rotate: the classic shell comes back to the same box (' + c1.shell.map((x) => x.toFixed(0)).join('x') + ')');
+  check(c0.shell.join() === c1.shell.join() && JSON.stringify(c0.c) === JSON.stringify(c1.c) && /plus-wide/.test(c0.cls) && /plus-wide/.test(c1.cls) && c1.mode === 'pocket', 'rotate: the classic shell comes back to the same box, and every button to its place (' + c1.shell.map((x) => x.toFixed(0)).join('x') + ')');
 }
 
 // ---- caps: what pad_caps says about the Plus shell (bits 0 1 2 3 4 6 are the sticks, X Y, shoulders, triggers, stick clicks) ----

@@ -11,7 +11,11 @@
 
   var KINDS = [['ARCADE', 'Arcade'], ['ACTION', 'Action'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['MUSIC', 'Music'], ['TOOL', 'Tool'], ['DEMO', 'Demo'], ['GAME', 'Something else']];
   var MAX_TITLE = 32, MAX_LINE = 140, MAX_AUTHOR = 20, MAX_BYTES = 1048576;
-  function kindWord(tag) { var k = KINDS.filter(function (x) { return x[0] === tag; })[0]; return k ? k[1] : String(tag || ''); }
+  // a kind in words; one that is not on the list (an older game, a tool of somebody's own) is written as the others are: FIGHTING, fighting -> Fighting
+  function kindWord(tag) {
+    var t = String(tag || '').trim(), k = KINDS.filter(function (x) { return x[0] === t.toUpperCase(); })[0], w = t.replace(/[_-]+/g, ' ').trim().toLowerCase();
+    return k ? k[1] : w.charAt(0).toUpperCase() + w.slice(1);
+  }
 
   // ---- what is worked out -------------------------------------------------------------------------------------------
   // The Market's letters are plain ones (the handheld's font has no others): accents go, curly quotes and long dashes become straight and short ones.

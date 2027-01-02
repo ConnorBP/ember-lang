@@ -2478,8 +2478,9 @@ The user: the editor, Share and Publish were "a hot mess of vibe code changes st
 - [x] A wall of sprites; a tool with nothing in it says what it is for; a phone's handheld takes the height there is.
 - [x] A link to a game of the Market plays it at once. An update keeps the picture, or makes one.
 - [x] `tools/page_check/ui_check.mjs`: rows at seven widths, every control by keyboard and by name, a game in the Market after at most five presses.
-- [ ] The Back button of Android closes the sheets but not yet a dialog over them (`EP.Ui.onDialogs` is there for it).
-- [ ] A phone held sideways: the menu is long and scrolls; the classic handheld could stand beside its tools there.
+- [x] The Back button of Android closes the dialog, the list or the sheet on top, and leaves nothing behind in the history (`EP.Ui.back`).
+- [x] A phone held sideways: a wide handheld, the picture in the middle and the buttons at the two hands (next section but one).
+- [ ] Held sideways the editor's menu is long and scrolls.
 - [x] The Music tab showed its whole desk at once: it begins with the tunes of the game now (next section).
 - [ ] The form for a new sprite in `ide_sprite_ui.js` is only reached by the test page with no wall: take it out with its tests.
 - [ ] Words in the code and the guide still say "cart" where the format is meant; where a person is spoken to it says "game". New text should keep to that.
@@ -2490,9 +2491,18 @@ The user, about a game an agent had written: "the music format wasn't the right 
 - [x] The tool reads every word the engine reads. What it has no knob for it names ("Also in this tune: reverb 8 5 4") and keeps.
 - [x] A change is written into the text as it stands: one note changed is one letter changed (`music_rewrite_test`, all 246 tunes of the shipped games).
 - [x] What was changed and not written into the code is set aside when another tune is opened, and offered again.
-- [ ] The tool does not play `pad`, `reverb`, `send`, `glue` and `duck` when one listens in the tab; the game does. Its player (`createVaryPlayer`) would have to learn them, or the tab could listen to the engine itself.
+- [x] What one hears in the tab is the engine (`music_ear.js`): a second console plays the tune, its sounds go the way of the game's. Pad, reverb, sends, glue and ducking are heard.
 - [ ] Knobs for them: a pad lane in the roll first.
 - [ ] A game opened from a link keeps its small saves for the last 30 such games; the big ones (`blob_save`) it does not.
+
+## Listening, Back, and a phone held sideways (2027-01-02, `feat/music-listen`)
+- [x] The Music tab plays with the engine, in a second console (`music_ear.js`): the samples of ten tunes are the game's (`listen_check`), every sound of every shipped game's first tune is (`music_ear_test`).
+- [x] Back closes what is on top; the address the page wrote meanwhile stays (`EP.Ui.back`, `EP.Ui.address`).
+- [x] Held sideways the classic handheld is a wide one as the Plus is; the Code button is a round one among the small ones, away from the thumbs; the line of a linked game has a place where it covers nothing. `ui_check` section `side`.
+- [ ] On a phone under about 700 px held sideways the line of a linked game is not shown: there is no room beside SELECT.
+- [ ] `music --wav` of the agent kit still has a player of its own, without filters and reverb. It could use `music_ear.js`.
+- [x] A walk over the live page (phone): Play in the Market leaves nothing over the game, and so every other way to open one (`arrive()`, `ui_check` section `arrive`); the Market begins with its search and one row; a game's buttons are one row; kinds are written one way; the address is the game's own; My games says when a game has no picture (`ui_check` section `shop`).
+- [ ] A picture alone cannot be sent to the Market: "Take one" in My games leads to an update, which is a new version.
 
 ## Functions the interpreter did not decode (2027-01-01, `fix/interp-homes`)
 Why, how often and what is left: `docs/planning/plan_INTERP_SPEED.md`, 2.1.

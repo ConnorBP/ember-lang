@@ -180,7 +180,7 @@ function runPureTests() {
   check(/EP\.CartMarket\.parseDeepLink\(location\.search\)/.test(appJs), 'app.js parses the deep link query with EP.CartMarket.parseDeepLink');
   check(/openMarketLink\(link\.marketCart\)/.test(appJs) && /async function openMarketLink[\s\S]{0,300}playMarketCart\(slug\)/.test(appJs), 'app.js plays the game of ?market_cart= at once');
   check(/handleMarketDeepLinks\(\);/.test(appJs) && /playMarketCart\(link\.cart\)/.test(appJs), 'app.js plays ?cart=<slug> from the Market when it is not installed');
-  check(/onRemixCart:\s*remixMarketCart/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
+  check(/onRemixCart: function \(spec\) \{ const r = remixMarketCart\(spec\); if \(r\.ok\) arrive\('code'\); return r; \}/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
   const uiJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8');
   check(/'Copy link'/.test(uiJs) && !/play link/i.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'the Market window has Copy link (one link, which plays the game), Remix and stars');
 }
@@ -766,15 +766,21 @@ async function runMarketBrowserUi() {
   const sels = modal().all((n) => n.tagName === 'SELECT');
   const sortSel = sels.find((x) => x.classList.contains('ep-mkt-sort'));
   const authorSel = sels.find((x) => x.classList.contains('ep-mkt-author-sel'));
-  const filtSel = sels.find((x) => x.classList.contains('ep-mkt-filter') && !x.classList.contains('ep-mkt-sort') && !x.classList.contains('ep-mkt-author-sel'));
+  const whoSel = sels.find((x) => x.classList.contains('ep-mkt-who')), kindSel = sels.find((x) => x.classList.contains('ep-mkt-kind'));
+  // the kind stands beside the search; the rest is behind one button that wears a dot while something of it is set
+  const filterBtn = modal().byClass('mk-filter-btn')[0], filters = modal().byClass('mk-filters')[0], dot = modal().byClass('mk-dot')[0];
+  check(filters.hidden === true && dot.hidden === true && filterBtn.getAttribute('aria-expanded') === 'false' && filters.all((n) => n.tagName === 'SELECT').length === 3, 'who made it, by whom and the order are behind the Filter button, which has no dot');
+  click(filterBtn);
+  check(filters.hidden === false && filterBtn.getAttribute('aria-expanded') === 'true', 'the Filter button shows them');
   change(sortSel, 'stars');
   eq(cardsOf().map(slugOfCard), ['beta_game', 'alpha_two', 'alpha_game'], 'Sort: most starred orders the cards by star_count');
   click(buttonsIn(cardsOf().find((c) => slugOfCard(c) === 'alpha_game'), /^[\u2605\u2606]/)[0]);
   await settle();
   eq(cardsOf().map(slugOfCard), ['beta_game', 'alpha_two', 'alpha_game'], 'a star keeps the sort consistent');
-  change(filtSel, 'STARRED');
+  check(dot.hidden === false && /something is set/.test(filterBtn.getAttribute('aria-label')), 'an order that was chosen gives the button its dot');
+  change(whoSel, 'STARRED');
   eq(cardsOf().map(slugOfCard), ['alpha_game'], 'Starred by me shows only my stars');
-  change(filtSel, 'ALL');
+  change(whoSel, 'ALL');
 
   // -- author filter: select and click-on-name --
   const authorNames = authorSel.children.map((o) => o.value);
@@ -784,10 +790,16 @@ async function runMarketBrowserUi() {
   eq(cardsOf().map(slugOfCard).sort(), ['alpha_game', 'alpha_two'], 'the author filter keeps that author only (case-insensitive)');
   change(authorSel, '');
   eq(cardsOf().length, 3, 'All authors clears the filter');
+  check(dot.hidden === true, 'and with nothing set the dot is gone');
   const bobBtn = buttonsIn(cardsOf().find((c) => slugOfCard(c) === 'beta_game'), 'Bob Dev')[0];
   click(bobBtn);
   eq(cardsOf().map(slugOfCard), ['beta_game'], 'clicking an author name filters to that author');
-  check(authorSel.value === 'Bob Dev', 'the author select follows the click');
+  check(authorSel.value === 'Bob Dev' && dot.hidden === false, 'the author select follows the click, and the button has its dot');
+  click(buttonsIn(filters, 'Show all')[0]);
+  check(cardsOf().length === 3 && authorSel.value === '' && dot.hidden === true, 'Show all takes back what the button hides');
+  // the kinds are written one way, also one that is not on our list, and it can be chosen
+  const kindsSeen = kindSel.children.map((o) => [o.value, textOf(o)]);
+  check(kindsSeen.every((k) => !/^[A-Z]{2,}$/.test(k[1])) && kindsSeen[0][0] === 'ALL' && kindsSeen[kindsSeen.length - 1][0] === 'GAME', 'no kind is written in capitals ' + JSON.stringify(kindsSeen.map((k) => k[1])));
   closeAll();
 
   // -- Remix: download, SHA check, header, hand-off; tampered source is refused --
