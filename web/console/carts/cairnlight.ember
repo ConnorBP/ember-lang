@@ -2975,7 +2975,7 @@ fn item_use(id: i64) -> i64 {
 if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
 if (id == I_BUCKET) { return fl_bucket_use(); }
 if (id == B_BELL) { return text("RING IT, OR PULL A CORD"); }
-if (id >= B_BELT && id <= B_EYE) { return fw_row("CARRIES WHAT LIES ON IT||||POURS A CRATE ONTO A BELT|TAKES A PULL ALONG||PULLS UNDER A STEP||PULL IT WITH USE||CLIMBS THE CORD AT IT|PULLS ITS CORD BY NIGHT", id - B_BELT); }
+if (id >= B_BELT && id <= B_EYE) { return fw_row("CARRIES WHAT LIES ON IT||||POURS A CRATE ONTO A BELT|GOES INTO FLOOR AND WALL||PULLS UNDER A STEP||PULL IT WITH USE||CLIMBS THE CORD AT IT|PULLS ITS CORD BY NIGHT", id - B_BELT); }
 let r: i64 = row_of(id); let at: u8[] = "011200340000506070890:;0000000000<<=>000??@00000ABCDEF00000G00HIJKL00000000000000000000000000000M000O000000000N";
 return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||WALLS AND CRATES|||||||||WARMTH AND FOOD||||||||||LIGHT FOR ONE NIGHT||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STANDBEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES||||USE: SHARPENS TOOLS||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5|||||||||HALF A BLOCK: LOW OR HIGHWITH THE POT: LIGHT, RUN|NO KEG, NO JET MOVES IT||", 25, r >= 0 && r < len(at) ? (at[r] as i64) - 48 : 0);
 }
@@ -12388,7 +12388,7 @@ let bx: i64 = (g_px >> 8) - 16; let by: i64 = (g_py >> 8) - 6; let bz: i64 = (g_
 for (let mut k: i64 = 0; k < 8 && lk_bn < LK_BLZ; k += 1) {
 let h: i64 = ((lk_tk * 8 + k) * 5003) & 16383;
 let x: i64 = bx + (h & 31); let z: i64 = bz + ((h >> 5) & 31); let y: i64 = by + (h >> 10);
-let v: i64 = vox_get(x, y, z); if (v == B_CORD + 1 && (lk_tk & 2048) == 0) { cd_ask(gd_key(x, y, z), 0); }
+let v: i64 = vox_get(x, y, z); if ((lk_tk & 2048) == 0) { if (v == B_CORD + 1) { cd_ask(gd_key(x, y, z), 0); } else if (v == B_LIFT) { cd_again(gd_key(x, y, z)); } }
 if (v == B_BLAZE && !lk_listed(x, y, z)) { lk_bx[lk_bn] = x; lk_by[lk_bn] = y; lk_bz[lk_bn] = z; lk_ba[lk_bn] = 0; lk_bn += 1; }
 }
 }
@@ -17947,7 +17947,7 @@ let mut n = y + 1; while (n < y + 12 && !tk_open(vox_get(x, n, z))) { n += 1; }
 return n < y + 12 && gd_go(i, x, n, z, 0);
 }
 fn be_off(i: i64, x: i64, y: i64, z: i64) -> bool {
-let u = vox_get(x, y - 1, z); if ((u == B_LIFT && cd_ln == 0 || u == B_PLATE || u == B_PLATE + 1) && sp_out(x, y - 1, z)) { return gd_go(i, sp_cx, sp_cy, sp_cz, sp_f); }
+let u = vox_get(x, y - 1, z); if ((u == B_LIFT || u == B_PLATE || u == B_PLATE + 1) && sp_out(x, y - 1, z)) { return gd_go(i, sp_cx, sp_cy, sp_cz, sp_f); }
 let mut n = y; while (n > 1 && vox_get(x, n - 1, z) == B_AIR && gd_find(x, n - 1, z) < 0) { n -= 1; }
 if (n < y) { return gd_go(i, x, n, z, 64); }
 fall_check(x, y - 1, z);
@@ -18960,7 +18960,7 @@ return true;
 }
 fn cd_ask(k: i64, f: i64) {
 for (let mut j = 0; j < cd_qn; j += 1) { if (cd_q[j] == k) { cd_qf[j] = cd_qf[j] | f; return; } }
-if (cd_qn < 64) { cd_q[cd_qn] = k; cd_qf[cd_qn] = f; cd_qn += 1; }
+cd_qn = min(cd_qn + 1, 64); cd_q[cd_qn - 1] = k; cd_qf[cd_qn - 1] = f;
 }
 fn cd_drop(j: i64) { cd_qn -= 1; cd_q[j] = cd_q[cd_qn]; cd_qf[j] = cd_qf[cd_qn]; }
 fn cd_stop(k: i64) -> bool { if (cd_i < cd_n) { cd_ask(cd_c[0], cd_fr ? 3 : 2); } let here = cd_flood(k); cd_i = cd_n; return here; }
@@ -18982,7 +18982,7 @@ cd_s = cd_p && cd_n <= CD_MAX; cd_n = min(cd_n, CD_MAX); cd_i = 0; for (let mut 
 fn cd_run() {
 cd_b = 3;
 for (let mut j = 0; j < 12 && cd_i < cd_n; j += 1) {
-let k = cd_c[cd_i]; let v = cd_v(k); let to = cd_s ? B_CORD + 1 : B_CORD; if (v < B_PLATE && v != to) { cd_set(k, to); }
+let k = cd_c[cd_i]; let v = cd_v(k); let to = cd_s ? B_CORD + 1 : B_CORD; if ((v == B_CORD || v == B_CORD + 1) && v != to) { cd_set(k, to); }
 for (let mut d = 0; d < 6 && cd_net(v); d += 1) { let e = cd_at(k, d); let w = cd_v(e); if (cd_hears(w)) { cd_tell(e, w); } }
 if (cd_b <= 0) { return; }
 cd_i += 1;
@@ -19063,10 +19063,17 @@ return true;
 }
 
 
-fn cd_lift(k: i64, s: i64) {
-let mut j = 0 - 1; for (let mut i = 0; i < 16; i += 1) { if (cd_lk[i] == k) { cd_ls[i] = s; return; } if (cd_lk[i] == 0) { j = i; } }
-if (j >= 0) { cd_lk[j] = k; cd_ls[j] = s; cd_lt[j] = g_play_t + 9; cd_lw[j] = 1; cd_ln += 1; }
+fn cd_again(k: i64) {
+let s = cd_any(k) ? 1 : 0 - 1; for (let mut d = 0; d < 6; d += 1) { let e = cd_at(k, d); if ((d >> 1) != 1 && cd_net(cd_v(e)) && cd_net(cd_v(e + s))) { cd_ask(e, 4); } }
 }
+fn cd_boat(x: i64, y: i64, z: i64) -> bool { let n = thing_near(x, z, 1, BT_KIND); for (let mut i = 0; i < n; i += 1) { if (thing_get(thing_nth(i), 2) == y) { return true; } } return false; }
+fn cd_lift(k: i64, s: i64) {
+let mut j = 0 - 1; for (let mut i = 0; i < 16; i += 1) { if (cd_lk[i] == k) { cd_ls[i] = s; return; } if (cd_lk[i] == 0 || (j < 0 && cd_lw[i] > 4)) { j = i; } }
+if (j < 0) { cd_again(k); return; }
+if (cd_lk[j] == 0) { cd_ln += 1; } cd_lk[j] = k; cd_ls[j] = s; cd_lt[j] = g_play_t + 9; cd_lw[j] = 1;
+}
+
+fn cd_free(x: i64, y: i64, z: i64) -> bool { let v = vox_get(x, y, z); return v == B_AIR || v == B_RUN; }
 fn cd_size(b: i64) -> i64 {
 if (b == 0) { return 2 * HW | (BH << 12); }
 if (b < 16) { return b >= 8 && g_fl_id[b - 8] != 0 ? 230 | (230 << 12) : 0; }
@@ -19119,7 +19126,7 @@ st_place(x, y, z, x, to, z); st_nf = true;
 return true;
 }
 fn cd_step(k: i64, d: i64) -> bool {
-let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let top = (y + 1 + d) * 256; if (!free_cell(x, y + d, z)) { return false; }
+let x = gd_kx(k); let y = k & 127; let z = gd_kz(k); let top = (y + 1 + d) * 256; if (!cd_free(x, y + d, z) || (d > 0 && cd_lies(x, y + 1, z) && !cd_free(x, y + 2, z)) || cd_boat(x, y + d, z)) { return false; }
 let n = cd_bodies(k, (y + d) * 256, (y + d + 1) * 256); if (n < 0 || (d < 0 && (n > 0 || cd_lies(x, y - 1, z)))) { return false; }
 for (let mut i = 0; i < n; i += 1) { if (!cd_shift(cd_rb[i], 0, top - body_get(cd_rb[i], 1), 0, false)) { return false; } }
 if (!cd_goods(x, y + 1, y + 1 + d, z)) { return false; }
@@ -19168,7 +19175,7 @@ cd_look = true;
 }
 
 
-fn cd_hint(n: i64) -> i64 { return fw_row("A CORD TAKES A PULL ALONG.|A LIFT CLIMBS THE CORD BESIDE IT.|A DUSK EYE PULLS ITS CORD AT DUSK.|LAMPS, DOORS, BELTS, KEGS HEAR IT|UP WHILE IT IS PULLED, ELSE DOWN|AND LETS IT GO WHEN THE DAY COMES", n); }
+fn cd_hint(n: i64) -> i64 { return fw_row("A CORD TAKES A PULL ALONG.|A LIFT CLIMBS THE CORD BESIDE IT.|A DUSK EYE PULLS ITS CORD AT DUSK.|DOORS OPEN, LAMPS LIT, BELTS STOP|UP WHILE IT IS PULLED, ELSE DOWN|AND LETS IT GO WHEN THE DAY COMES", n); }
 fn cd_new() { cd_n = 0; cd_i = 0; cd_qn = 0; cd_kn = 0; cd_pn = 0; cd_look = true; cd_hn = 0; cd_fix = true; cd_ln = 0; for (let mut i = 0; i < 16; i += 1) { cd_lk[i] = 0; } }
 fn cd_tick() {
 let t = g_play_t;
@@ -22430,4 +22437,4 @@ if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
 if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
 if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }
-// --- indentation left out (1:12c9a4d7:2006m1759ie1i3e21ie6ieiei1355e2e4422b9b489e3872b9e41b26a240e515B2317e) ---
+// --- indentation left out (1:4d2b9e2a:2006m1759ie1i3e21ie6ieiei1355e2e4422b9b489e3872b9e41b26a240e521B2317e) ---
