@@ -429,6 +429,23 @@ const okServe = (url) => {   // the staged site on a host that answers as the pu
     const e = y.fetchEvent(js), got = await (await e.answer()).text(); await e.done(); await new Promise((ok) => setTimeout(ok, 5));
     check(got === textOf(js) + '\n' && !(await y.cacheOf('ember-pocket-' + VERSION).match(js)), 'the program for old browsers, asked for first when the site has moved on: the page gets it, and it is not kept as this version\'s');
   }
+  { // a worker that cannot be installed is tried again at every visit: that may cost one file's question, never the whole list again (for two weeks it cost everybody 3 MB at each visit)
+    const modes = [], serveAs = (answer) => (url, req) => { modes.push(req.cache); return answer(url, req); }, go = async (x) => { modes.length = 0; x.log.fetched.length = 0; try { await x.dispatch('install').done(); return true; } catch (e) { return false; } };
+    const late = precache.filter((e) => /\?v=/.test(e)).pop(), cases = [['gone', () => basic(new Response('no', { status: 404 }))], ['redirected', (url) => Object.defineProperty(okServe(url), 'redirected', { value: true })],
+      ['other bytes', () => basic(new Response('other'))], ['no answer', () => { throw new TypeError('Failed to fetch'); }]];
+    for (const [what, answer] of cases) {
+      let broken = true; const x = boot(serveAs((url) => broken && url === SCOPE + late ? answer(url) : okServe(url))), first = await go(x), n1 = x.log.fetched.length;
+      const second = await go(x), n2 = x.log.fetched.join(), third = await go(x), n3 = x.log.fetched.join(); await new Promise((ok) => setTimeout(ok, 5));
+      check(!first && n1 > precache.length - 8 && !second && !third && n2 === SCOPE + late && n3 === n2 && !modes.includes('reload') && !x.store.has('ember-pocket-' + VERSION), 'a file late in the list that is ' + what + ': the first try asks for the list, the next two for that file only (' + n1 + ', ' + n2.split(',').length + ', ' + n3.split(',').length + ')');
+      broken = false; const healed = await go(x);
+      check(healed && x.store.get('ember-pocket-' + VERSION).size === precache.length && x.log.fetched.length === precache.length && !x.store.has('ember-tried'), 'and when it is right again the worker is installed, whole, and the note is gone');
+      broken = true; await go(x); x.store.set('ember-tried', new Map([[SCOPE + 'tried', new Response('0000000000 ' + late)]])); broken = false; const other = await go(x);
+      check(other && x.log.fetched[0] === SCOPE, 'a note of another version is none');
+    }
+    // the browser's own store may hold damaged bytes under the right tag: it gives them for 'no-cache' (the server says "unchanged"), and only a request past it brings the file
+    const hurt = boot(serveAs((url, req) => url === SCOPE + 'app.js?v=' + VERSION && req.cache !== 'reload' ? basic(new Response('half a fi')) : okServe(url)));
+    check(await go(hurt) && modes.filter((m) => m === 'reload').length === 1 && hurt.store.get('ember-pocket-' + VERSION).size === precache.length, 'a damaged copy in the browser\'s own store is fetched once more past it, that file alone, and the worker is installed');
+  }
   { // who registers asks at once for a newer worker, when there is one from before: a short visit is enough to find it
     const src = read(path.join(ROOT, 'tools', 'pwa', 'pwa_register.js'));
     const run = async (reg) => {

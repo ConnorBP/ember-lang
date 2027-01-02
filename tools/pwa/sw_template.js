@@ -3,7 +3,7 @@
  * except this one, the folders agent/ and admin/, and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used)
  * and SUMS (the start of the SHA-256 of every file that is asked for under VERSION).
  *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build or a file is not
- *             the one this build has (the site may be updated in between).
+ *             the one this build has (the site may be updated in between). The next try, at the next visit, begins with the file that stopped it, and ends there when it still does.
  *   activate  deletes the caches of other versions. There is no skipWaiting and no clients.claim: a game that is open keeps the worker and
  *             the files it started with, and a new version takes over when the app is next opened.
  *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=), also when the network takes too long;
@@ -41,27 +41,39 @@ async function rightBytes(entry, response) {   // the response to keep, or null
 // (cache: 'no-cache': the server says "unchanged" and sends nothing) and not fetched a second time, the program before all. What lies under digits of its own content is
 // taken from the version before when that one has it, and when it is right.
 // The page is told by its stamp and not by digits: the host may add something to it. One file of another version, and nothing is installed.
+// A worker that cannot be installed is tried again at every visit, and must not cost every visit the whole list: what stopped it is written down (TRIED), and the next try asks for
+// that file first, and for nothing else while it is not right. Wrong bytes may also be the browser's own, damaged or cut off under the right tag: so the first time a file is
+// asked for once more past its store ('reload'), never again and never for the whole list: such a request that is cut off takes from the page what the browser had kept for it.
+const TRIED = 'ember-tried', NOTE = SCOPE + 'tried';
 async function precache() {
-  const cache = await caches.open(CACHE);
+  const cache = await caches.open(CACHE), tried = await caches.open(TRIED), note = await tried.match(NOTE), said = note ? await note.text() : '';
+  const stopped = PRECACHE.find(function (entry) { return said === VERSION + ' ' + entry; }) || '';
+  let fault = '';
   const one = async function (entry) {
     const url = new URL(entry, SCOPE);
     const old = DIGITS.test(entry) ? await caches.match(url.href, { ignoreVary: true }) : undefined;
     let right = old ? await rightBytes(entry, old) : null;
-    if (!right) {
-      const response = await fetch(new Request(url, { cache: 'no-cache' }));
+    for (const mode of entry === stopped ? ['no-cache'] : ['no-cache', 'reload']) {
+      if (right) break;
+      const response = await fetch(new Request(url, { cache: mode }));
       if (!response.ok || response.redirected) throw new Error(entry + (response.redirected ? ' was redirected' : ' answered ' + response.status));
       if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
       right = await rightBytes(entry, response);
-      if (!right) throw new Error(entry + ' is not the one of build ' + VERSION);   // (a half-updated site cannot be installed)
     }
+    if (!right) throw new Error(entry + ' is not the one of build ' + VERSION);   // (a half-updated site cannot be installed)
     await cache.put(url, right);
   };
+  const get = async function (entry) { try { await one(entry); } catch (error) { fault = fault || entry; throw error; } };
   try {
-    let next = 0, failed = false;
-    const line = async function () { while (next < PRECACHE.length && !failed) { try { await one(PRECACHE[next++]); } catch (error) { failed = true; throw error; } } };
+    if (stopped) await get(stopped);
+    const rest = PRECACHE.filter(function (entry) { return entry !== stopped; });
+    let next = 0;
+    const line = async function () { while (next < rest.length && !fault) await get(rest[next++]); };
     await Promise.all([line(), line(), line(), line()]);
+    await caches.delete(TRIED);
   } catch (error) {
     await caches.delete(CACHE);
+    await tried.put(NOTE, new Response(VERSION + ' ' + fault));
     throw error;
   }
 }
