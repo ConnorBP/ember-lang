@@ -3295,6 +3295,8 @@ color(k == 1 ? 0 : c); cursor(x + k, y + k);
 num(s / 60); text(":"); numz(s % 60, 2); text("."); num((t % 60) / 6);
 }
 }
+// a record that is not there yet
+fn clock_or_none(t: i64, x: i64, y: i64, c: i64) { if (t > 0) { clock_at(t, x, y, c); } else { color(6); cursor(x, y); text("-:--.-"); } }
 fn ordinal(p: i64) {
 if (p == 1) { text("ST"); } else if (p == 2) { text("ND"); } else if (p == 3) { text("RD"); } else { text("TH"); }
 }
@@ -3477,7 +3479,7 @@ textscale(2); color(7); cursor((160 - w) / 2, 31); track_name(g_trk); textscale(
 draw_map(g_trk, 14, 54, 7);
 color(6); cursor(72, 50); text("3 LAPS   8 KARTS");
 cursor(72, 62); text("TO BEAT"); clock_at(TRK_PAR[g_trk], 116, 62, 12);
-color(6); cursor(72, 72); text("YOUR BEST"); if (best > 0) { clock_at(best, 116, 72, 7); } else { cursor(116, 72); text("-:--.-"); }
+color(6); cursor(72, 72); text("YOUR BEST"); clock_or_none(best, 116, 72, 7);
 card_flames(flames, 82, 86);
 panel(4, 106, 152, 26, 11);
 color(11); cursor(10, 111); text("NEW"); color(7); track_news(g_trk, 28, 111);
@@ -4033,6 +4035,7 @@ foot("A: NEXT PAGE    B: BACK");
 // ---- records: best race, best lap and the three flames of every track, the best cup of each heat
 global g_rec_race: i64[4];
 global g_rec_lap: i64[4];
+global g_rec_seen: bool[4];       // it was driven, though perhaps never to the line
 global g_rec_fl: i64[4];
 global g_rec_cup: i64[2];         // best cup time in ticks, 0 = none
 global g_rec_place: i64[2];       // best cup place, 0 = none
@@ -4041,12 +4044,12 @@ cls(1); panel(3, 2, 154, 13, 12); color(12); cursor(8, 6); text("RECORDS"); colo
 for (let mut i: i64 = 0; i < 4; i += 1) {
 let y: i64 = 18 + i * 22;
 panel(3, y, 154, 21, 3); color(7); cursor(8, y + 4); track_name(i);
-if (g_rec_race[i] > 0) { clock_at(g_rec_race[i], 56, y + 11, 12); clock_at(g_rec_lap[i], 92, y + 11, 7); } else { color(6); cursor(56, y + 11); text("NOT DRIVEN YET"); }
+if (g_rec_seen[i]) { clock_or_none(g_rec_race[i], 56, y + 11, 12); clock_or_none(g_rec_lap[i], 92, y + 11, 7); } else { color(6); cursor(56, y + 11); text("NOT DRIVEN YET"); }
 for (let mut k: i64 = 0; k < 3; k += 1) { draw_flame(127 + k * 11, y + 11, ((g_rec_fl[i] >> k) & 1) != 0); }
 }
 for (let mut h: i64 = 0; h < 2; h += 1) {
 color(h == 0 ? 11 : 10); cursor(8, 110 + h * 10); if (h == 0) { text("WARM CUP"); } else { text("WILD CUP"); }
-if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_at(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(6); cursor(56, 110 + h * 10); text("-"); }
+if (g_rec_place[h] > 0) { color(7); cursor(56, 110 + h * 10); num(g_rec_place[h]); ordinal(g_rec_place[h]); clock_or_none(g_rec_cup[h], 92, 110 + h * 10, 12); } else { color(6); cursor(56, 110 + h * 10); text("-"); }
 }
 foot("B: BACK");
 }
@@ -4196,13 +4199,17 @@ fn audio_pepper(on: bool) { if (on) { music_filter(0, 4000, 6); } else { music_f
 // WILDFIRE KARTS - the save: slots 0 to 44 and a checksum in 44. A mirror lives in g_sv; the cart reads it at the start, writes it on events only
 // (before a race, after it, when a cup breaks off, a record), never every tick. 54 to 57 belong to the test harness, 58 to 63 to the scoreboard.
 //
-//   0 magic  1 version  2 driver  3 heat  4 bits: bit 0 WILD open, 1 to 8 tips read (2 bits each), 9 to 12 things explained, 13 every race of the cup under way was finished
+//   0 magic  1 version  2 driver  3 heat  4 bits: bit 0 WILD open, 1 to 8 tips read (2 bits each), 9 to 12 things explained,
+//      13 the cup under way was begun since LAST CALL is told from a finish, 14 LAST CALL ended a race of it, 15 to 18 the tracks that were driven
 //   5 cup under way: 0 none, else next race 1..4, +8 WILD, +16 * driver     6 to 13 cup points by driver     14 to 21 cup times by driver
 //   22 order of the last race 3 bits each    23 ticks driven in a race that was broken off    24 to 27 per race: place 4, grass seconds 10, hits 6, pushes 6 bits
 //   28 to 31 best race   32 to 35 best lap   36 to 39 flames (3 bits)   40, 41 best cup time WARM, WILD   42, 43 best cup place   44 checksum
 
 const SV_MAGIC: i64 = 0x574B31;
 const SV_LEN: i64 = 45;
+const BIT_CUP_TOLD: i64 = 13;             // slot 4, see above
+const BIT_CUP_CALLED: i64 = 14;
+const BIT_DRIVEN: i64 = 15;
 global g_sv: i64[45];
 
 fn sv_sum() -> i64 {
@@ -4218,7 +4225,7 @@ g_sv[0] = SV_MAGIC; g_sv[1] = 1;
 // becomes 0, which would read as no time at all and make a slow cup look like the fastest)
 fn sv_time(v: i64) -> i64 { return v < 0 ? 0 : (v > SV_TIME ? SV_TIME : v); }
 fn sv_clamp() {
-g_sv[2] = g_sv[2] & 7; g_sv[3] = g_sv[3] & 1; g_sv[4] = g_sv[4] & 0x3FFF;
+g_sv[2] = g_sv[2] & 7; g_sv[3] = g_sv[3] & 1; g_sv[4] = g_sv[4] & 0x7FFFF;
 if (g_sv[5] < 0 || g_sv[5] > 127 || (g_sv[5] & 7) < 1 || (g_sv[5] & 7) > 4) { g_sv[5] = 0; }      // next race 1 to 4, heat, driver 0 to 7
 for (let mut i: i64 = 6; i < 14; i += 1) { if (g_sv[i] < 0 || g_sv[i] > 99999) { g_sv[i] = 0; } }
 for (let mut i: i64 = 14; i < 22; i += 1) { g_sv[i] = sv_time(g_sv[i]); }
@@ -4238,6 +4245,23 @@ fn sv_load() {
 for (let mut i: i64 = 0; i < SV_LEN; i += 1) { g_sv[i] = load(i); }
 if (g_sv[0] != SV_MAGIC || g_sv[1] != 1 || g_sv[44] != sv_sum()) { sv_new(); }
 sv_clamp();
+sv_mend();
+}
+// Until 2027-01-01 the time at which LAST CALL stopped a race was kept as a best race, though nobody had crossed the line. It can be told from a real one: a race is
+// its three laps and nothing else, and no lap was ever shorter than the best lap, so a race under three best laps (or on a track without a single lap) was not
+// driven to its end. Such a time goes, and a best cup that is shorter than its four races can have been goes with it. A real time is never taken: the rule holds for
+// every race this game ever saved. The track stays open.
+fn sv_mend() {
+let mut least: i64 = 0;
+let mut laps: bool = true;
+for (let mut t: i64 = 0; t < 4; t += 1) {
+let three: i64 = g_sv[32 + t] * 3;
+if (g_sv[28 + t] > 0 || three > 0) { sv_setbit(BIT_DRIVEN + t); }
+if (g_sv[28 + t] > 0 && (three == 0 || g_sv[28 + t] < three)) { g_sv[28 + t] = 0; }
+if (three == 0) { laps = false; }
+least += g_sv[28 + t] > 0 ? g_sv[28 + t] : three;
+}
+for (let mut h: i64 = 40; h < 42; h += 1) { if (!laps || g_sv[h] < sv_time(least)) { g_sv[h] = 0; } }
 }
 fn sv_commit() {
 sv_clamp();
@@ -4246,6 +4270,7 @@ for (let mut i: i64 = 0; i < SV_LEN; i += 1) { save(i, g_sv[i]); }
 }
 fn sv_bit(b: i64) -> bool { return ((g_sv[4] >> b) & 1) != 0; }
 fn sv_setbit(b: i64) { g_sv[4] = g_sv[4] | (1 << b); }
+fn sv_clearbit(b: i64) { g_sv[4] = g_sv[4] & ~(1 << b); }
 // how often tip n was read (0 to 2)
 fn sv_tip(n: i64) -> i64 { return (g_sv[4] >> (1 + n * 2)) & 3; }
 fn sv_tip_read(n: i64) { let v: i64 = sv_tip(n); if (v < 2) { g_sv[4] = (g_sv[4] & ~(3 << (1 + n * 2))) | ((v + 1) << (1 + n * 2)); } }
@@ -4260,7 +4285,7 @@ fn sv_pack(place: i64, grass_s: i64, hits: i64, push: i64) -> i64 { return (plac
 //   - The cup counts when its fourth race is over: the four race times and every tick of a race that was broken off (slot 23, saved ahead of the clock).
 //   - The boards of the tracks take ONE RACE only. There everybody starts from the eighth place; in a cup the place depends on the race before, which is worth up to
 //     three quarters of a second.
-//   - A race that LAST CALL ended has no time. Neither it nor its cup can be sent, nor a cup begun before the game could tell (bit 13 of slot 4 is off).
+//   - A race that LAST CALL ended has no time. Neither it nor its cup can be sent, nor a cup begun before the game could tell (bits 13 and 14 of slot 4).
 
 const LB_SAV_TAG0: i64 = 58;
 const LB_BOARDS: i64 = 6;
@@ -4268,7 +4293,6 @@ const LB_LOW: bool = true;
 const BD_TRACK: i64 = 2;                  // board 0 the WARM cup, 1 the WILD cup, 2 to 5 the tracks
 const SV_TIME: i64 = 99999;               // the longest time the save keeps
 const AHEAD: i64 = 1200;                  // a race of a cup saves its clock this far ahead, so a console switched off never gives time back (at most 20 seconds are lost)
-const BIT_CUP_WHOLE: i64 = 13;            // slot 4: every race of the cup under way was driven to its end
 
 global g_lastcall: bool = false;          // LAST CALL ended this race for the player: the clock stands, but nobody crossed the line
 
@@ -4298,10 +4322,9 @@ lb_ui_run_end_best(ticks, BD_TRACK + g_trk, best);
 }
 // the cup is over
 fn bd_cup(ticks: i64, best: bool) {
-if (!sv_bit(BIT_CUP_WHOLE) || ticks >= SV_TIME || !bd_on()) { return; }
+if (!sv_bit(BIT_CUP_TOLD) || sv_bit(BIT_CUP_CALLED) || ticks >= SV_TIME || !bd_on()) { return; }
 lb_ui_run_end_best(ticks, g_heat, best);
 }
-fn sv_setwhole(on: bool) { if (on) { sv_setbit(BIT_CUP_WHOLE); } else { g_sv[4] = g_sv[4] & ~(1 << BIT_CUP_WHOLE); } }
 // SELECT: the name for a time that waits, else the list of board b
 fn bd_key(b: i64) -> bool {
 if (!btnp(7) || !bd_on()) { return false; }
@@ -5471,7 +5494,7 @@ for (let mut i: i64 = 0; i < 8; i += 1) { g_rord[i] = i; }
 cup_sort();
 grid_first();
 for (let mut i: i64 = 22; i < 28; i += 1) { g_sv[i] = 0; }
-sv_setwhole(true);
+sv_setbit(BIT_CUP_TOLD); sv_clearbit(BIT_CUP_CALLED);
 cup_save(1);
 }
 // the cup in slots 5 to 22; next = the race to come, 1 to 4 (0 = no cup under way)
@@ -5525,7 +5548,7 @@ for (let mut i: i64 = 0; i < 8; i += 1) { if (g_rord[i] == me) { place = i + 1; 
 g_s_place = place; g_s_time = g_time[me];                 // the race time is the race's alone; the ticks of a broken-off try count into the cup time only
 g_s_grass = g_k[me].grass; g_s_hits = g_k[me].hits; g_s_stut = g_k[me].stut; g_s_push = g_k[me].push;
 g_s_gap = place == 1 ? g_time[g_rord[1]] - g_time[me] : g_time[me] - g_time[g_rord[0]];
-g_s_beat = g_s_time < TRK_PAR[g_trk];
+g_s_beat = !g_lastcall && g_s_time < TRK_PAR[g_trk];
 // flames
 g_old_fl = g_sv[36 + g_trk] & 7;
 let mut nf: i64 = 0;
@@ -5536,10 +5559,11 @@ g_new_fl = nf & ~g_old_fl;
 g_sv[36 + g_trk] = g_old_fl | nf;
 g_flame_all = true;
 for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
-// records: best race and lap (all races), the cup afterwards
-let best: bool = g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk];
+// records: best race and lap (all races), the cup afterwards. A race that LAST CALL ended has laps, but no time
+let best: bool = !g_lastcall && (g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk]);
 if (best) { g_sv[28 + g_trk] = g_s_time; }
-if (g_cup && g_lastcall) { sv_setwhole(false); }
+if (g_cup && g_lastcall) { sv_setbit(BIT_CUP_CALLED); }
+sv_setbit(BIT_DRIVEN + g_trk);
 bd_race(g_s_time, best);
 if (g_lap_best > 0 && (g_sv[32 + g_trk] == 0 || g_lap_best < g_sv[32 + g_trk])) { g_sv[32 + g_trk] = g_lap_best; }
 if (g_cup) {
@@ -5561,7 +5585,7 @@ fn cup_finish() {
 cup_sort();
 g_cup_place = cup_place_of(g_me);
 let h: i64 = g_heat;
-let best: bool = g_sv[40 + h] == 0 || g_ctime[g_me] < g_sv[40 + h];
+let best: bool = !sv_bit(BIT_CUP_CALLED) && (g_sv[40 + h] == 0 || g_ctime[g_me] < g_sv[40 + h]);
 if (best) { g_sv[40 + h] = g_ctime[g_me]; }
 bd_cup(g_ctime[g_me], best);
 if (g_sv[42 + h] == 0 || g_cup_place < g_sv[42 + h]) { g_sv[42 + h] = g_cup_place; }
@@ -5607,10 +5631,10 @@ else { g_coach_kind = 4; }
 }
 global g_why_worst: i64 = 0;
 fn records_fill() {
-for (let mut i: i64 = 0; i < 4; i += 1) { g_rec_race[i] = g_sv[28 + i]; g_rec_lap[i] = g_sv[32 + i]; g_rec_fl[i] = g_sv[36 + i]; }
+for (let mut i: i64 = 0; i < 4; i += 1) { g_rec_race[i] = g_sv[28 + i]; g_rec_lap[i] = g_sv[32 + i]; g_rec_seen[i] = sv_bit(BIT_DRIVEN + i); g_rec_fl[i] = g_sv[36 + i]; }
 for (let mut h: i64 = 0; h < 2; h += 1) { g_rec_cup[h] = g_sv[40 + h]; g_rec_place[h] = g_sv[42 + h]; }
 }
-fn open_tracks() -> i64 { let mut n: i64 = 1; for (let mut t: i64 = 1; t < 4; t += 1) { if (g_sv[28 + t] > 0) { n = t + 1; } } return n; }
+fn open_tracks() -> i64 { let mut n: i64 = 1; for (let mut t: i64 = 1; t < 4; t += 1) { if (sv_bit(BIT_DRIVEN + t)) { n = t + 1; } } return n; }
 // --- end import: cup.ember ---
 // --- begin import: game.ember ---
 // WILDFIRE KARTS - the screens and how they follow each other: title, driver, next race, the race (lamps, run, the line, pause), result,
@@ -6004,4 +6028,4 @@ else if (g_mode == M_RECORDS) { records_tick(); }
 else if (g_mode == M_HOW) { how_tick(); }
 else { ask_tick(); }
 }
-// --- indentation left out (1:0c328cc2:491g) ---
+// --- indentation left out (1:bf32df67:491g) ---

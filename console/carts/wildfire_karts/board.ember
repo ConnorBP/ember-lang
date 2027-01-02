@@ -4,7 +4,7 @@
 //   - The cup counts when its fourth race is over: the four race times and every tick of a race that was broken off (slot 23, saved ahead of the clock).
 //   - The boards of the tracks take ONE RACE only. There everybody starts from the eighth place; in a cup the place depends on the race before, which is worth up to
 //     three quarters of a second.
-//   - A race that LAST CALL ended has no time. Neither it nor its cup can be sent, nor a cup begun before the game could tell (bit 13 of slot 4 is off).
+//   - A race that LAST CALL ended has no time. Neither it nor its cup can be sent, nor a cup begun before the game could tell (bits 13 and 14 of slot 4).
 
 const LB_SAV_TAG0: i64 = 58;
 const LB_BOARDS: i64 = 6;
@@ -12,7 +12,6 @@ const LB_LOW: bool = true;
 const BD_TRACK: i64 = 2;                  // board 0 the WARM cup, 1 the WILD cup, 2 to 5 the tracks
 const SV_TIME: i64 = 99999;               // the longest time the save keeps
 const AHEAD: i64 = 1200;                  // a race of a cup saves its clock this far ahead, so a console switched off never gives time back (at most 20 seconds are lost)
-const BIT_CUP_WHOLE: i64 = 13;            // slot 4: every race of the cup under way was driven to its end
 
 global g_lastcall: bool = false;          // LAST CALL ended this race for the player: the clock stands, but nobody crossed the line
 
@@ -42,10 +41,9 @@ fn bd_race(ticks: i64, best: bool) {
 }
 // the cup is over
 fn bd_cup(ticks: i64, best: bool) {
-    if (!sv_bit(BIT_CUP_WHOLE) || ticks >= SV_TIME || !bd_on()) { return; }
+    if (!sv_bit(BIT_CUP_TOLD) || sv_bit(BIT_CUP_CALLED) || ticks >= SV_TIME || !bd_on()) { return; }
     lb_ui_run_end_best(ticks, g_heat, best);
 }
-fn sv_setwhole(on: bool) { if (on) { sv_setbit(BIT_CUP_WHOLE); } else { g_sv[4] = g_sv[4] & ~(1 << BIT_CUP_WHOLE); } }
 // SELECT: the name for a time that waits, else the list of board b
 fn bd_key(b: i64) -> bool {
     if (!btnp(7) || !bd_on()) { return false; }

@@ -50,7 +50,7 @@ fn cup_new() {
     cup_sort();
     grid_first();
     for (let mut i: i64 = 22; i < 28; i += 1) { g_sv[i] = 0; }
-    sv_setwhole(true);
+    sv_setbit(BIT_CUP_TOLD); sv_clearbit(BIT_CUP_CALLED);
     cup_save(1);
 }
 // the cup in slots 5 to 22; next = the race to come, 1 to 4 (0 = no cup under way)
@@ -104,7 +104,7 @@ fn race_results() {
     g_s_place = place; g_s_time = g_time[me];                 // the race time is the race's alone; the ticks of a broken-off try count into the cup time only
     g_s_grass = g_k[me].grass; g_s_hits = g_k[me].hits; g_s_stut = g_k[me].stut; g_s_push = g_k[me].push;
     g_s_gap = place == 1 ? g_time[g_rord[1]] - g_time[me] : g_time[me] - g_time[g_rord[0]];
-    g_s_beat = g_s_time < TRK_PAR[g_trk];
+    g_s_beat = !g_lastcall && g_s_time < TRK_PAR[g_trk];
     // flames
     g_old_fl = g_sv[36 + g_trk] & 7;
     let mut nf: i64 = 0;
@@ -115,10 +115,11 @@ fn race_results() {
     g_sv[36 + g_trk] = g_old_fl | nf;
     g_flame_all = true;
     for (let mut t: i64 = 0; t < 4; t += 1) { if (g_sv[36 + t] != 7) { g_flame_all = false; } }
-    // records: best race and lap (all races), the cup afterwards
-    let best: bool = g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk];
+    // records: best race and lap (all races), the cup afterwards. A race that LAST CALL ended has laps, but no time
+    let best: bool = !g_lastcall && (g_sv[28 + g_trk] == 0 || g_s_time < g_sv[28 + g_trk]);
     if (best) { g_sv[28 + g_trk] = g_s_time; }
-    if (g_cup && g_lastcall) { sv_setwhole(false); }
+    if (g_cup && g_lastcall) { sv_setbit(BIT_CUP_CALLED); }
+    sv_setbit(BIT_DRIVEN + g_trk);
     bd_race(g_s_time, best);
     if (g_lap_best > 0 && (g_sv[32 + g_trk] == 0 || g_lap_best < g_sv[32 + g_trk])) { g_sv[32 + g_trk] = g_lap_best; }
     if (g_cup) {
@@ -140,7 +141,7 @@ fn cup_finish() {
     cup_sort();
     g_cup_place = cup_place_of(g_me);
     let h: i64 = g_heat;
-    let best: bool = g_sv[40 + h] == 0 || g_ctime[g_me] < g_sv[40 + h];
+    let best: bool = !sv_bit(BIT_CUP_CALLED) && (g_sv[40 + h] == 0 || g_ctime[g_me] < g_sv[40 + h]);
     if (best) { g_sv[40 + h] = g_ctime[g_me]; }
     bd_cup(g_ctime[g_me], best);
     if (g_sv[42 + h] == 0 || g_cup_place < g_sv[42 + h]) { g_sv[42 + h] = g_cup_place; }
@@ -186,7 +187,7 @@ fn why_fill() {
 }
 global g_why_worst: i64 = 0;
 fn records_fill() {
-    for (let mut i: i64 = 0; i < 4; i += 1) { g_rec_race[i] = g_sv[28 + i]; g_rec_lap[i] = g_sv[32 + i]; g_rec_fl[i] = g_sv[36 + i]; }
+    for (let mut i: i64 = 0; i < 4; i += 1) { g_rec_race[i] = g_sv[28 + i]; g_rec_lap[i] = g_sv[32 + i]; g_rec_seen[i] = sv_bit(BIT_DRIVEN + i); g_rec_fl[i] = g_sv[36 + i]; }
     for (let mut h: i64 = 0; h < 2; h += 1) { g_rec_cup[h] = g_sv[40 + h]; g_rec_place[h] = g_sv[42 + h]; }
 }
-fn open_tracks() -> i64 { let mut n: i64 = 1; for (let mut t: i64 = 1; t < 4; t += 1) { if (g_sv[28 + t] > 0) { n = t + 1; } } return n; }
+fn open_tracks() -> i64 { let mut n: i64 = 1; for (let mut t: i64 = 1; t < 4; t += 1) { if (sv_bit(BIT_DRIVEN + t)) { n = t + 1; } } return n; }

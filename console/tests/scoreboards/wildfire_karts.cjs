@@ -22,13 +22,14 @@ module.exports = async function run(ctx) {
   const src = H.readCart(root, 'wildfire_karts'), font = loadFont(root);
   const T = require(path.join(root, 'tools/market/board_table.cjs'));
   const noReq = (c) => c.takeRequest().type === 0;
-  // times[n]: the n-th race of the run is over at that tick (the player crosses the line); 0: LAST CALL ends it. free: the races run as they are
+  // times[n]: the n-th race of the run is over at that tick (the player crosses the line); 0: LAST CALL ends it at once, below 0: at that tick, with a
+  // best lap of 2300. free: the races run as they are
   function load(s0, o) {
     const times = o.times || [4500], n = times.length;
     const extra = 'global sbx_n: i64 = 0;\nconst SBX_T: i64[' + n + '] = [' + times.join(', ') + '];\nfn sbx_others() -> i64 { let mut h: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { h = (h * 31 + g_k[i].z + g_k[i].x * 7) & 0xFFFFFFF; } return h; }\n';
     const inject = o.free ? 'g_fast = 1; if (g_mode == M_RACE && g_rs == RS_LAMPS && g_pre < 170) { g_pre = 170; }' :
       'g_fast = 1; if (g_mode == M_RACE && g_rs == RS_LAMPS && g_pre < 170) { g_pre = 170; } if (g_mode == M_RACE && g_rs == RS_FINISH && g_fin_t < 149) { g_fin_t = 149; } ' +
-      'if (g_mode == M_RACE && g_rs == RS_RUN && g_race_t == 5 && sbx_n < ' + n + ') { if (SBX_T[sbx_n] == 0) { g_nfin = 7; g_count = 1199; } else { g_race_t = SBX_T[sbx_n] - 1; g_k[g_pk].lap = LAPS - 1; g_k[g_pk].z = g_len * 256 - 1; g_k[g_pk].spd = 3000; } sbx_n += 1; }';
+      'if (g_mode == M_RACE && g_rs == RS_RUN && g_race_t == 5 && sbx_n < ' + n + ') { if (SBX_T[sbx_n] <= 0) { g_nfin = 7; g_count = 1199; if (SBX_T[sbx_n] < 0) { g_race_t = 0 - SBX_T[sbx_n] - 1; g_lap_best = 2300; } } else { g_race_t = SBX_T[sbx_n] - 1; g_k[g_pk].lap = LAPS - 1; g_k[g_pk].z = g_len * 256 - 1; g_k[g_pk].spd = 3000; } sbx_n += 1; }';
     return H.loadCart(M, { src: s0, online: o.online !== false, seed: o.seed || 9, slug: 'wildfire_karts', fields: FIELDS, extra, inject, saves: o.saves || Bot.openSave() });
   }
   const until = (c, want, mask, max) => { let s = c.tick(0); for (let i = 0; i < (max || 1500) && s.mode !== want; i++) s = c.tick(typeof mask === 'function' ? mask(s, i) : (i % 12 === 5 ? mask : 0)); if (s.mode !== want) throw new Error('screen ' + want + ' was not reached (' + s.mode + ')'); return s; };
@@ -149,8 +150,43 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'wildfire_karts: a race that LAST CALL ended has no time, nor has its cup', chkLast, src, [
     { name: 'LAST CALL as a finish', patches: ['g_nfin += 1; g_lastcall = true; }', 'g_nfin += 1; }'] },
-    { name: 'the cup that forgets it', patches: ['if (g_cup && g_lastcall) { sv_setwhole(false); }', ''] },
-    { name: 'the save that forgets it', patches: ['g_sv[4] = g_sv[4] & 0x3FFF;', 'g_sv[4] = (g_sv[4] & 0x3FFF) | 0x2000;'] },
+    { name: 'the cup that forgets it', patches: ['if (g_cup && g_lastcall) { sv_setbit(BIT_CUP_CALLED); }', ''] },
+    { name: 'the save that forgets it', patches: ['g_sv[4] = g_sv[4] & 0x7FFFF;', 'g_sv[4] = g_sv[4] & 0x7BFFF;'] },
+  ]);
+
+  // (d2) the records: a race that LAST CALL ended is no best race and its cup no best cup, though the track is open afterwards and its laps count. What an older game
+  // saved as a best race after LAST CALL goes when it is loaded: a race is its three laps, so one under three best laps was never finished. A real one never goes
+  const rec = (c) => c.saves();
+  function chkRecords(s0, say) {
+    const none = { 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0, 35: 0 };
+    const a = load(s0, { times: [-6700], saves: Bot.openSave(none) }); oneRace(a, 0); until(a, M_RESULT, A); let v = rec(a);
+    say(v[28] === 0 && v[32] === 2300, 'one race ended by LAST CALL leaves no best race, but its best lap (' + v[28] + ', ' + v[32] + ')');
+    until(a, M_TITLE, A); a.run(3, 0); tap(a, D); let s = until(a, 10, A); a.run(3, 0);
+    const line = (x, y) => readLine(a.fb(), font, x, y, 0);
+    say(line(56, 29) === '-:--.-' && line(92, 29) === '0:38.3' && line(56, 51) === 'NOT DRIVEN YET', 'RECORDS: "' + line(56, 29) + '" with the lap ' + line(92, 29) + ', and "' + line(56, 51) + '" for the next track');
+    const b = load(s0, { times: [4500, -7000, 5400, 6000], saves: Bot.openSave(none) }); cup(b, 0); s = cupOn(b, () => {}); v = rec(b);
+    say(v[28] === 4500 && v[29] === 0 && v[30] === 5400 && v[40] === 0 && v[42] >= 1, 'a cup with such a race: the finished races are records, that one is none, nor is the cup; its place is (' + [v[28], v[29], v[30], v[40], v[42]] + ')');
+    const c = load(s0, { times: [-4300], saves: Bot.openSave({ 28: 4400, 32: 1400 }) }); oneRace(c, 0); until(c, M_RESULT, A);
+    say(rec(c)[28] === 4400, 'a best race that is there stays (' + rec(c)[28] + ')');
+    // saves of the game before: [best race, best lap, what is left]
+    for (const [race, lap, left] of [[6700, 2300, 0], [6700, 0, 0], [6899, 2300, 0], [6900, 2300, 6900], [4398, 1440, 4398], [99999, 33333, 99999]]) {
+      const o = load(s0, { saves: Bot.openSave({ 30: race, 34: lap }) }); s = oneRace(o, 2);
+      o.run(40, 0); const shown = readLine(o.fb(), font, 116, 72, 0), want = left ? Math.floor(left / 3600) + ':' + String(Math.floor(left / 60) % 60).padStart(2, '0') + '.' + Math.floor((left % 60) / 6) : '-:--.-';
+      say(s.trk === 2 && shown === want, 'saved ' + race + ' with a best lap of ' + lap + ': YOUR BEST ' + shown + ', and the track is open (' + (s.trk + 1) + ')');
+    }
+    // and its best cup: [the four races], [the four laps], cup, what is left
+    for (const [r, l, t, left] of [[[4500, 5600, 5400, 6000], [1450, 1800, 1750, 1950], 21500, 21500], [[4500, 5600, 5400, 7000], [1450, 1800, 1750, 2400], 22500, 0], [[4500, 5600, 5400, 7000], [1450, 1800, 1750, 2400], 22700, 22700], [[4500, 5600, 5400, 7000], [1450, 1800, 1750, 0], 22500, 0], [[99998, 99998, 99998, 99998], [33332, 33332, 33332, 33332], 99999, 99999]]) {
+      const o = load(s0, { saves: Bot.openSave({ 28: r[0], 29: r[1], 30: r[2], 31: r[3], 32: l[0], 33: l[1], 34: l[2], 35: l[3], 40: t, 42: 5 }) }); o.run(3, 0); tap(o, D); tap(o, D); until(o, 10, A); o.run(3, 0);
+      const shown = readLine(o.fb(), font, 92, 110, 1);
+      say((shown === '-:--.-') === (left === 0), 'a best cup of ' + t + ' over the races ' + r + ' with the laps ' + l + ': ' + shown);
+    }
+  }
+  H.verify(check, 'wildfire_karts: LAST CALL is no record, and an old one goes', chkRecords, src, [
+    { name: 'LAST CALL as a best race', patches: ['let best: bool = !g_lastcall && (g_sv[28', 'let best: bool = (g_sv[28'] },
+    { name: 'its cup as a best cup', patches: ['let best: bool = !sv_bit(BIT_CUP_CALLED) && (g_sv[40', 'let best: bool = (g_sv[40'] },
+    { name: 'the old times left where they are', patches: ['    sv_clamp();\n    sv_mend();\n', '    sv_clamp();\n'] },
+    { name: 'a rule that takes a real time', patches: ['g_sv[28 + t] < three)', 'g_sv[28 + t] <= three)'] },
+    { name: 'a track that closes with its time', patches: ['if (g_sv[28 + t] > 0 || three > 0) { sv_setbit(BIT_DRIVEN + t); }', 'if (g_sv[28 + t] > three) { sv_setbit(BIT_DRIVEN + t); }'] },
   ]);
 
   // (e) the clock of a cup: a race broken off, started again or cut off by the switch costs at least its ticks. Looked at after every single tick of a race that
