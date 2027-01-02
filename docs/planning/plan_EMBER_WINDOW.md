@@ -494,7 +494,7 @@ with the real core, `TODO.md`, `docs/ROADMAP.md`, sections 1, 7 and 11 here. Thi
   the sounds is the console's, unchanged; that the sample's tune can be read and gives notes is tested, how it sounds is not.
 - **A real graphics chip.** Chromium was measured with a software renderer: 60 pictures a second at 1280 x 720, fewer at 3440 x 1440. The pictures' cost on a real chip, and
   WebGL2 of other drivers, are not looked at.
-- Safari: the module uses nothing special, but it is not tested there. Firefox 128 was asked by hand (`window/tests/browser/firefox.mjs`): the same results, the greatest depth ends in a
+- Safari: the module uses nothing special, but it is not tested there. Firefox 128 and 162 were asked (`window/tests/browser/firefox.mjs`, in the CI job `window` since 2027-01-02): the same results, the greatest depth ends in a
   trap, sizes and input are right; its pictures were not seen, because a headless Firefox has no WebGL on this machine.
 - The number of units a real game may use a step is for its server to set (section 7).
 - **Depth on old engines:** at the most (512) a V8 as old as Node 20's keeps a factor of 1.5 instead of the 2.5 the limit was chosen for (section 1). If it is passed

@@ -369,6 +369,15 @@ jobs:
           HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           echo "browser: $HS $("$HS" --version)"
           HS="$HS" "$NODE22" window/tests/browser/run.mjs
+      # A second browser engine: its own WebAssembly compiler, its own depth of the stack, its own keys and mouse. The runner has Firefox; where a
+      # headless one gets no WebGL a stand-in takes the drawing calls and the last line says that no picture was looked at.
+      - name: Engine and host in Firefox
+        env:
+          CI: "true"
+        run: |
+          FIREFOX="$(command -v firefox)"
+          echo "browser: $FIREFOX $("$FIREFOX" --version)"
+          FIREFOX="$FIREFOX" "$NODE22" window/tests/browser/firefox.mjs
       - name: Games compiled ahead of time against the interpreter, in Node 22 and 20, workerd and a real browser
         env:
           CI: "true"
