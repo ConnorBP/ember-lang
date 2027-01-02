@@ -715,6 +715,14 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
 bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     const Type* t = in.meta.type;
     const int64_t fo = in.meta.frame_off;
+    // One word with the type of a struct or an array: the code generators need not agree on how many of its bytes are meant. Addresses
+    // name the type behind them, calls and copies have their own rules.
+    if (is_aggregate(in.meta.type) && !empty_struct(in.meta.type) && in.op != ThinOp::IndexAddr && in.op != ThinOp::FieldAddr && in.op != ThinOp::CopyBytes && !is_call(in.op))
+        return no("one word with the type of a struct or an array");
+    // The same for a handle that is not eight bytes wide: a load takes its bytes, a result is not cut to them.
+    const Type* const held = is_call(in.op) ? in.ret_type : in.meta.type;
+    if (held && !is_pair(held) && !is_aggregate(held) && (held->is_fn_handle || !held->struct_name.empty()) && size_of(held) != 8)
+        return no("a handle that is not eight bytes wide");
     switch (in.op) {
     case ThinOp::ConstInt:
         // one that does not fit its type is cut only on its way into the frame: which of the two a reader gets is open

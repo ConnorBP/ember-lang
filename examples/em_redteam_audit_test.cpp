@@ -2717,6 +2717,19 @@ static bool test_memory_hand_over() {
         if (f.name != "main") return;
         for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::ConstInt) { in.meta.type = &slice_type; return; }
     };
+    // `plain` loads its number with the type of an array, or of a handle of four bytes
+    static Type array_type, narrow_handle;
+    array_type = make_prim(Prim::Void);
+    array_type.array_len = 2;
+    array_type.elem = std::make_shared<Type>(make_prim(Prim::I64));
+    narrow_handle = make_prim(Prim::I32);
+    narrow_handle.struct_name = "string";
+    auto loaded_as = [](const Type* t) {
+        return [=](ThinFunction& f) {
+            if (f.name != "plain") return;
+            for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::LoadFrame && in.src1 == 0) { in.meta.type = t; return; }
+        };
+    };
     auto stored_narrow = [](ThinFunction& f) {
         if (f.name != "main") return;
         for (auto& b : f.blocks) for (auto& in : b.instrs)
@@ -2742,6 +2755,8 @@ static bool test_memory_hand_over() {
         {"a native may not call a function that takes a slice", number_for("main", ThinOp::CallNative, 0, 1), false},
         {"a number with the type of a slice is refused", typed_as_slice, false},
         {"a part of a struct stored at another width is refused", stored_narrow, false},
+        {"a number with the type of an array is refused", loaded_as(&array_type), false},
+        {"a handle of four bytes is refused", loaded_as(&narrow_handle), false},
         {"(control) a literal may go to a native that only reads", literal_to("host_reads"), true},
         {"a literal goes to no native that writes its slices", literal_to("host_fills"), false},
         {"a literal goes to no other native that makes a string", literal_to("host_names"), false},
