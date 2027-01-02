@@ -803,7 +803,7 @@
       if (eps) eps.paceForget();   // (nor is the picture that was out while the page was hidden, or a cart loaded, a slow one)
       if (reason === 'cart') {
         pacedKey = ''; shadeErr = '';
-        if (epsState) { epsState.prog = []; epsState.hash = []; epsState.error = ''; epsState.buildKey = ''; }
+        if (epsState) { epsState.prog = []; epsState.hash = []; epsState.error = ''; }
         if (eps && pipe && pipe.gl && !pipe.gl.isContextLost()) { eps.paceStop(); eps.clearPrograms(); }
         if (!eps) epsTried = false;   // a previous refusal dropped eps: let the next cart try again
         if (shadeActive) { shadeActive = false; if (pipe) pipe.setOverride(null, null); dirty = true; }
