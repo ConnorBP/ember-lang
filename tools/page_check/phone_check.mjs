@@ -982,6 +982,7 @@ async function main() {
       [667, 375, [0, 0, 21, 47], 'notch left', true], [667, 375, [0, 47, 21, 0], 'notch right', false]];
     const FIELDS = `Array.prototype.filter.call(document.querySelectorAll('input, textarea, select'), function (e) { return !/^(checkbox|radio|range|file|hidden|button)$/.test(e.type); }).map(function (e) { return [e.id || e.className || e.tagName, parseFloat(getComputedStyle(e).fontSize)]; })`;
     await g.send('Emulation.setUserAgentOverride', { userAgent: IOS_UA });
+    await g.send('Page.bringToFront');      // (an older Chromium takes the focus from the window with another user agent, and a field of a window without focus tells nobody that it lost it)
     // a browser without the override (Chromium 135 has none: env() stays 0) cannot run this section: say so and go on, the section needs the insets to be real
     await setInsets(47, 0, 34, 0); await g.nav('data:text/html,<body>');
     const insetsWork = (await ev("(function () { const d = document.createElement('div'); d.style.cssText = 'position:fixed;padding-top:env(safe-area-inset-top,0px)'; document.body.appendChild(d); const v = parseFloat(getComputedStyle(d).paddingTop); d.remove(); return v; })()")) === 47;
