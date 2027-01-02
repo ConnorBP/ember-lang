@@ -821,16 +821,16 @@ if(NOT EMBER_WASM_INTERP)
     set_tests_properties(sysv_x64_classify PROPERTIES TIMEOUT 30)
 endif()
 
-# Made-up functions with stack places outside their frame given straight to the ARM64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
+# Made-up functions with stack places outside their frame given straight to the ARM64 and the x64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
 # must refuse them at every level. It only writes bytes, so the test runs on every machine. emit_places_test_mut leaves out one check at a time;
-# its object comes first on the link line.
+# its objects come first on the link line.
 if(NOT EMBER_WASM_INTERP)
     add_executable(emit_places_test tests/emit_places_test.cpp)
-    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp)
+    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp src/thin_emit.cpp)
     target_include_directories(ember_arm64_place_fault_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_executable(emit_places_test_mut tests/emit_places_test.cpp $<TARGET_OBJECTS:ember_arm64_place_fault_objs>)
     foreach(t ember_arm64_place_fault_objs emit_places_test_mut)
-        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1)
+        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1 EMBER_JIT_MUTANTS=1)
     endforeach()
     foreach(t emit_places_test emit_places_test_mut)
         target_link_libraries(${t} PRIVATE ember ember_frontend ember_ed25519)
@@ -3822,6 +3822,12 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             set_tests_properties(hostile_programs_far_gen PROPERTIES FIXTURES_SETUP hostile_far)
             add_test(NAME hostile_programs_far COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
             set_tests_properties(hostile_programs_far PROPERTIES FIXTURES_REQUIRED hostile_far TIMEOUT 600)
+            # Programs beyond the reach of the short forms of an instruction: far globals, more than 4,095 functions, large frames, long branches.
+            add_test(NAME hostile_programs_limits_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_limits.py
+                     --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_limits.txt)
+            set_tests_properties(hostile_programs_limits_gen PROPERTIES FIXTURES_SETUP hostile_limits)
+            add_test(NAME hostile_programs_limits COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_limits.txt)
+            set_tests_properties(hostile_programs_limits PROPERTIES FIXTURES_REQUIRED hostile_limits TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
             # The statement scopes of list and map code (src/thin_lower.hpp): generated programs that crowd walks, pushes, puts, copies
