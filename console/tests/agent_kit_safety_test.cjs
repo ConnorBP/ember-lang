@@ -760,10 +760,10 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
       const txt = JSON.stringify(st) + page.body + L.out;
       const err = L.err;
       await gone(L);
-      return { leaked: /TOPSECRET/.test(txt), said: /outside the project folder/.test(JSON.stringify(st) + err + L.out) };
+      return { leaked: /TOPSECRET/.test(txt), said: /outside the project folder|not a game file/.test(JSON.stringify(st) + err + L.out) };
     };
     const pv = await partLive(KIT);
-    const pvM = await partLive(mutant2('live-part2', [['  const kind = (p) => { try { return fs.statSync(at(p)); }', '  const kind = (p) => { try { return fs.statSync(p); }'], ["return fs.readFileSync(at(p), 'utf8');", "return fs.readFileSync(p, 'utf8');"]]));
+    const pvM = await partLive(mutant2('live-part2', [['  const kind = (p) => { try { return fs.statSync(at(p)); }', '  const kind = (p) => { try { return fs.statSync(p); }'], ["return fs.readFileSync(at(p), 'utf8');", "return fs.readFileSync(p, 'utf8');"], ['const real = fs.realpathSync(at(p));', "const real = 'x.ember';"]]));
     check(!pv.leaked && pv.said && pvM.leaked, 'live: a part of the game that is a link out of its folder is refused (said in the error line) and its text never reaches the page; control: with the check cut out the secret is in the state');
     // 7b. requests that never end, many waiting pages, and the end as the page hears it (the server in this process: its limits are made short, and each check waits for the event itself)
     {
