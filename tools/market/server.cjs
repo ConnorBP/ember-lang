@@ -565,9 +565,12 @@ function createMarketServer(opts) {
     }
     const shaderCheck = R.checkShaders(payload.source);
     if (!shaderCheck.ok) return sendJson(req, res, 400, { ok: false, error: shaderCheck.error });
+    const boardCheck = R.checkBoards(payload.slug, payload.source);
+    if (!boardCheck.ok) return sendJson(req, res, 400, { ok: false, error: boardCheck.error });
 
     const entry = check.entry;
     entry.shell = shellCheck.shell;
+    if (boardCheck.boards.length) entry.boards = boardCheck.boards;
     if (!auth.authenticated && !allowAnonPublish && !entry.official) {
       return sendJson(req, res, 401, { ok: false, error: 'sign in to publish' });
     }
@@ -621,6 +624,7 @@ function createMarketServer(opts) {
       );
       const existing = existingCheck.ok ? existingCheck.entry : existingRaw;
       existingAuth = readAuthMeta(slugDir);
+      R.noteTurned(entry, existingRaw);
 
       if (entry.version_code <= existing.version_code) {
         return sendJson(req, res, 409, {
@@ -650,6 +654,7 @@ function createMarketServer(opts) {
       const no = R.nameTaken(aa.getTombstone(entry.slug), { id: auth.authenticated ? auth.user.id : '', admin: isAdminSession }, entry) ||
         (entry.official || isAdminSession ? null : R.roomFor(loadCatalogAll().map((x) => x.entry), auth.authenticated ? auth.user : null, maxCommunityCarts, newAuthorCarts));
       if (no) return sendJson(req, res, no.status, { ok: false, error: no.error });
+      R.noteTurned(entry, aa.getTombstone(entry.slug));
     }
 
     // The state is written before the cart is: a request that stops half way leaves the cart hidden, not public.
@@ -922,7 +927,7 @@ function createMarketServer(opts) {
         if (slugDir && fs.existsSync(slugDir)) {
           fs.rmSync(slugDir, { recursive: true, force: true });
         }
-        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official });
+        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official, boards: hit.entry.boards, boards_turned: hit.entry.boards_turned, version_top: hit.entry.version_top });
         aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
         return sendJson(req, res, 200, { ok: true, deleted: slug });
       }
@@ -936,7 +941,7 @@ function createMarketServer(opts) {
         if (body.action === 'delete') {
           const slugDir = safeSlugDir(slug);
           if (slugDir && fs.existsSync(slugDir)) fs.rmSync(slugDir, { recursive: true, force: true });
-          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official });
+          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official, boards: hit.entry.boards, boards_turned: hit.entry.boards_turned, version_top: hit.entry.version_top });
           aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
           return sendJson(req, res, 200, { ok: true, deleted: slug });
         }
@@ -1207,7 +1212,7 @@ function createMarketServer(opts) {
       }
       const e = hit.entry;
       const held = e.owner_id === auth.user.id && R.isHeld(e) ? { status: e.status, review_status: e.review_status, review_note: e.review_note, decided_by: 'admin' } : undefined;
-      aa.markCartDeleted(slug, { by_admin: e.owner_id !== auth.user.id, owner_id: e.owner_id || '', version_code: e.version_code || 0, official: !!e.official, held });
+      aa.markCartDeleted(slug, { by_admin: e.owner_id !== auth.user.id, owner_id: e.owner_id || '', version_code: e.version_code || 0, official: !!e.official, boards: e.boards, boards_turned: e.boards_turned, version_top: e.version_top, held });
       aa.appendAudit(auth.user, 'author.cart.delete', slug, 'removed by owner');
       return sendJson(req, res, 200, { ok: true, deleted: slug });
     }
@@ -1328,7 +1333,7 @@ function createMarketServer(opts) {
       leaderboards.handleRequest(req, res, urlObj, {
         sendJson: (r, status, obj) => sendJson(req, r, status, obj),
         readBoundedBody,
-        slugExists: (slug) => loadCatalogPublic().some((x) => x.entry.slug === slug && x.entry.kind !== 'bootloader'),
+        gameOf: (slug) => (loadCatalogAll().find((x) => x.entry.slug === slug && x.entry.status === 'active' && x.entry.kind !== 'bootloader') || {}).entry || null,
         cartText: (slug) => { try { return fs.readFileSync(path.join(safeSlugDir(slug), 'cart.ember'), 'utf8'); } catch (e) { return null; } },
         originMayPost: (r) => aa.mayPostFrom(r),
       }).catch((err) => {

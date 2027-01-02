@@ -593,7 +593,7 @@
       window.location.assign(apiBase + '/auth/login?provider=' + encodeURIComponent(providerId) + '&return_to=' + ret);
     }
 
-    // The boards of a game as the server names them (the table of boards): [{ board, label }], or null when it does not know them (a community cart).
+    // The boards of a game as the server names them (the table of boards, or the game's own `// @board` lines): [{ board, label }], or null when nobody has named them.
     function boardsFrom(doc) {
       if (!doc || !Array.isArray(doc.boards)) return null;
       return doc.boards.filter(function (b) { return b && /^[a-z0-9_-]{1,16}$/.test(b.board); })
@@ -623,7 +623,7 @@
             var held = typed && choice.contains && choice.contains(document.activeElement);
             typed = false;
             choice.textContent = '';
-            names = {};
+            names = Object.create(null);      // (a game may call a board what it likes, constructor too)
             boards.forEach(function (b) { names[b.board] = b.label; });
             if (boards.length && !names[board]) board = boards[0].board;
             if (boards.length < 2) return;

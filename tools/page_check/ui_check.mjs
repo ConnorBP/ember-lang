@@ -319,17 +319,20 @@ await S.section('market', async () => {
 });
 
 await S.section('scores', async () => {
-  // the two games of the site whose values are no plain numbers, beside the Market's own (one board each) and a game from the community, whose boards nobody can name
+  // the two games of the site whose values are no plain numbers, beside the Market's own (one board each) and two games from the community: one whose boards nobody can name, and one that
+  // names them at the top of its text
   const crypto = await import('node:crypto');
   const put = (slug, title, text) => { const dir = path.join(games, slug); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'cart.ember'), text);
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ kind: 'game', slug, title, author: 'check', tag: 'GAME', summary: 'For the scores.', version: '1.0.0', version_code: 10000, min_runtime_version: 10000, size_bytes: Buffer.byteLength(text), sha256: crypto.createHash('sha256').update(text).digest('hex') })); };
   for (const [slug, title] of [['wildfire_karts', 'Wildfire Karts'], ['ember_brawl', 'Ember Brawl']]) put(slug, title, fs.readFileSync(path.join(root, 'console', 'carts', slug + '.ember'), 'utf8'));
-  put('lap_trial', 'Lap Trial', '@on_tick fn tick() { cls(1); if (btnp(4)) { lb_board("lap"); lb_submit("AAA", 1); } }\n');
+  put('lap_trial', 'Lap Trial', '// @board main time "ONE LAP" from 600\n// @board wild points "WILD CUP"\n@on_tick fn tick() { cls(1); }\n');
+  put('plain_trial', 'Plain Trial', '@on_tick fn tick() { cls(1); if (btnp(4)) { lb_board("lap"); lb_submit("AAA", 1); } }\n');
   const post = async (slug, board, tag, score) => { const r = await fetch(SITE + 'api/v1/leaderboards/' + slug, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tag, board, score }) }); if (!r.ok) throw new Error(slug + ' ' + board + ': ' + await r.text()); };
   for (const [tag, v] of [['OWL', 22608], ['ACE', 20715], ['MOSS', 20823], ['KIT', 21073], ['TUX', 21222]]) await post('wildfire_karts', 'main', tag, v);
   for (const [tag, v] of [['ACE', 4398], ['EMB', 4457], ['ZED', 4801]]) await post('wildfire_karts', 'track1', tag, v);
   for (const [tag, v] of [['PIX', 304120], ['ACE', 507355], ['MOSS', 506355], ['ZED', 405010], ['IVY', 101085]]) await post('ember_brawl', 'main', tag, v);
   await post('star_hopper', 'main', 'ACE', 4210);
+  for (const [tag, v] of [['ACE', 1234], ['ZED', 987], ['EMB', 1100]]) await post('lap_trial', 'main', tag, v);
   const said = () => ev("Array.prototype.map.call(document.querySelectorAll('.dlg .ep-pub-table tr'), function (r) { return Array.prototype.map.call(r.children, function (c) { return c.textContent; }).join(' '); }).join(' | ')");
   // Scores of the first game in the list: beside Play on a wide page, behind the three dots of the game on a phone
   const pressScores = async (of) => {
@@ -357,7 +360,8 @@ await S.section('scores', async () => {
     await S.key('ArrowDown', 'ArrowDown', 40); check(await wait("document.querySelectorAll('.ep-pub-table tr').length === 4", 5000) && /1:13\.30/.test(await said()) && (await ev("document.activeElement.tagName === 'SELECT'")), at + 'another: HEARTH LANE, and the list keeps the focus (' + await said() + ')');
     await scores('Ember Brawl'); check(/KING 07355 \| #2 MOSS KING 06355 \| #3 ZED 4 WON 05010/.test(await said()) && (await ev("document.querySelectorAll('.dlg .ep-mkt-controls option').length")) === 2, at + 'a ladder as far as it came (' + await said() + ')'); await S.shot('scores_brawl_' + w + '_' + theme);
     await scores('Star Hopper'); check(/ACE 4210/.test(await said()) && !(await ev("!!document.querySelector('.dlg .ep-mkt-controls select, .dlg .ep-mkt-controls input')")), at + 'a game with one board: nothing to choose'); 
-    await scores('Lap Trial'); check((await ev("(document.querySelector('.dlg .ep-mkt-controls input') || {}).value")) === 'main' && !(await ev("!!document.querySelector('.dlg .ep-mkt-controls select')")), at + 'a game whose boards nobody knows: the field');
+    await scores('Lap Trial'); check((await said()) === '# Player Time | #1 ZED 0:16.45 | #2 EMB 0:18.33 | #3 ACE 0:20.56' && (await ev("Array.prototype.map.call(document.querySelectorAll('.dlg .ep-mkt-controls select option'), function (o) { return o.textContent; }).join()")) === 'ONE LAP,WILD CUP', at + 'a game from the community that names its boards: its times, the fastest first, and its names (' + await said() + ')'); await S.shot('scores_own_' + w + '_' + theme);
+    await scores('Plain Trial'); check((await ev("(document.querySelector('.dlg .ep-mkt-controls input') || {}).value")) === 'main' && !(await ev("!!document.querySelector('.dlg .ep-mkt-controls select')")), at + 'a game whose boards nobody knows: the field');
     await still(); { const bad = await evj(TROUBLE(phone ? 44 : 32)); check(bad.length === 0, at + 'the field and its button too' + (bad.length ? ': ' + bad.slice(0, 5).join('; ') : '')); }
   }
   // the control: a page that does not write the values as the game does is seen
@@ -376,6 +380,26 @@ await S.section('scores', async () => {
       return [27, 37, 47].map((y) => readLine(fb, font, 36, y, fb[y * 160 + 35]).slice(0, 3) + ' ' + readLine(fb, font, 94, y, fb[y * 160 + 93])).join(' | '); };
     await S.key('Shift', 'ShiftLeft', 16); let got = ''; for (let i = 0; i < 20 && got !== want; i++) { await sleep(150); got = await rows(); }
     check(got === want, 'scores: ' + game + ' with made-up scores (' + got + ')');
+  }
+  // the same with a game a person writes here: its boards are those its text names, before it was ever published
+  {
+    await fresh(1280, 900, false, '?cart=hello');
+    const mine = '// @board main time "BEST TIME" from 900\nglobal n: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(1); n = n + 1; if (n % 240 == 60) { lb_board("main"); lb_submit("ANA", 5400); } if (n % 240 == 120) { lb_board("main"); lb_submit("BEA", 5); } if (n % 240 == 180) { lb_board("nope"); lb_submit("CAT", 50); } }\n';
+    await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.select(); document.execCommand('insertText', false, ${q(mine)}); })()`);
+    await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 8000); await press('#btnPublish'); await publishOpen();
+    check(/Scoreboards: BEST TIME\./.test(await ev("document.querySelector('.dlg-publish').textContent")), 'scores: the publish page says which boards it read');
+    await ev("document.querySelector('.dlg-publish details').open = true"); await still(); await S.shot('scores_publish');
+    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.dlg-publish label'), function (l) { return /made-up scores/.test(l.textContent); })[0]", 'made-up scores'); await esc(); await wait("!document.querySelector('.dlg-shade')", 3000);
+    const log = () => ev("document.getElementById('logList').textContent"), seen = await wait("['board nope: 50 is refused', 'board main: 5 is refused', 'board main: ANA'].every(function (t) { return document.getElementById('logList').textContent.includes(t); })", 30000), text = await log();
+    check(seen && /board main: ANA 1:30\.00, place 1/.test(text) && /board main: 5 is refused, as the Market would: the lowest it can be is 900/.test(text), 'scores: made-up scores of a game of one\'s own: a time is a time, and what the Market would refuse is refused (' + (/Made-up scores.{0,160}/.exec(text) || [''])[0] + ')');
+    // a line the Market could not read is said before anything is sent
+    await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.select(); document.execCommand('insertText', false, ${q(mine.replace('main time', 'main tim'))}); })()`);
+    check(await wait("/@board in line 1: after the name of the board comes points, fewest or time/.test(document.getElementById('logList').textContent)", 10000), 'scores: a line that is not right is told in the log');
+    // a comment that only begins with the word: a hint in the publish page, and nothing is stopped
+    await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.select(); document.execCommand('insertText', false, ${q('// my game\n// @board is rebuilt here\n' + mine)}); })()`);
+    await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 8000); await press('#btnPublish'); await publishOpen();
+    const page = await ev("document.querySelector('.dlg-publish').textContent");
+    check(/A hint: line 2 begins with @board and names no scoreboard/.test(page) && /Scoreboards: BEST TIME\./.test(page), 'scores: a note that begins with @board is a hint there, and the board beside it is read'); await S.shot('scores_hint'); await esc();
   }
 });
 

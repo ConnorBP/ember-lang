@@ -594,7 +594,7 @@ async function runMarketBrowserUi() {
       }
       m = /^\/api\/v1\/leaderboards\/([a-z_]+)$/.exec(u.pathname);
       if (m) {
-        const board = u.searchParams.get('board'), facts = srv.silent ? {} : R.boardFacts(m[1], board);
+        const board = u.searchParams.get('board'), facts = srv.silent ? {} : R.boardFacts(m[1], board, srv.game);
         return json(200, Object.assign({ ok: true, slug: m[1], board }, facts, { entries: (srv.scores || []).map((v, i) => ({ rank: i + 1, tag: 'P' + i, score: v })) }));
       }
       return json(404, { ok: false, error: 'nope' });
@@ -677,6 +677,16 @@ async function runMarketBrowserUi() {
   eq([!!bd.sel(), bd.field() && bd.field().value, !!bd.load(), bd.said()], [false, 'main', true, 'No scores on board "main" yet. Play the game, then press SELECT to send yours.'], 'a community cart keeps the field');
   bd.field().value = ' Lap '; click(bd.load()); await settle();
   eq([bd.asked.join(), bd.field().value], ['main,lap', 'lap'], 'and what is typed there is asked for');
+  closeAll();
+  // a community cart that names its boards in its text: the list with its names and its times, as a game of the site (board_words.js, rules.cjs)
+  const named = { boards: require(path.join(ROOT, 'web', 'console', 'board_words.js')).boardsOf('// @board lap time "ONE LAP"\n// @board constructor points "BUILDER"\n').boards };
+  bd = await openBoard('alpha_game', { game: named });
+  eq([bd.sel() && bd.sel().all((n) => n.tagName === 'OPTION').map(textOf).join(), !!bd.field(), bd.asked.join(), bd.q('TD').map(textOf)[2], bd.q('TH').map(textOf)[2]], ['ONE LAP,BUILDER', false, 'main,lap', '1:14.28', 'Time'], 'a community cart that names its boards: its first one, with a list and its times');
+  bd.s.scores = []; change(bd.sel(), 'constructor'); await settle();
+  eq(bd.said(), 'No scores on BUILDER yet. Play the game, then press SELECT to send yours.', 'and the other one by its name');
+  closeAll();
+  bd = await openBoard('alpha_game', { game: { boards: named.boards.slice(0, 1) } });
+  eq([!!bd.sel(), !!bd.field(), bd.asked.join(), bd.q('TD').map(textOf)[2]], [false, false, 'main,lap', '1:14.28'], 'with one board: nothing to choose');
   closeAll();
   bd = await openBoard('wildfire_karts', { silent: true });
   check(!bd.sel() && bd.field(), 'control: a server that names no boards (an older one): the field as before');

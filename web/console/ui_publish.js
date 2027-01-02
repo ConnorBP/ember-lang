@@ -8,6 +8,7 @@
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
   var API = EP.AuthPublishUi || (typeof require === 'function' ? require('./auth_publish_ui.js') : null);
+  var Words = EP.BoardWords || (typeof require === 'function' ? require('./board_words.js') : null);
 
   var KINDS = [['ARCADE', 'Arcade'], ['ACTION', 'Action'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['MUSIC', 'Music'], ['TOOL', 'Tool'], ['DEMO', 'Demo'], ['GAME', 'Something else']];
   var MAX_TITLE = 32, MAX_LINE = 140, MAX_AUTHOR = 20, MAX_BYTES = 1048576;
@@ -58,6 +59,7 @@
     [/^this author name is reserved$/, function (a) { return 'The name ' + (a.name || 'of your account') + ' is kept for the makers of Ember Pocket. Sign in with another account to publish.'; }],
     [/^(invalid version|invalid version_code|version_code must be (strictly )?greater than)/, 'There is a newer version in the Market already, perhaps from another window. Press the button again to publish this one after it.', '', 'again'],
     [/^invalid min_runtime_version$/, 'The line @cart.min_runtime_version in your code needs a whole number, such as 10000.'],
+    [/^@board in line (\d+): (.+)$/, function (a, m) { return 'Line ' + m[1] + ' of your code names a scoreboard, but not so that the Market can read it: ' + m[2] + '.'; }],
     [/^shell must be/, 'Choose the handheld again, under Details.', 'shell'],
     [/(^icon |icon_bmp_base64|base64 icon|\bBMP\b)/, 'The picture did not arrive well. Take another one.', 'picture'],
     [/^official cart (requires|can only be updated with)/, function (a) { return a.title + ' is a game of the Ember Pocket team. Give yours another title.'; }, 'title'],
@@ -83,7 +85,7 @@
     for (var i = 0; i < WORDS.length; i++) {
       var w = WORDS[i], m = w[0].exec(e);
       if (!m) continue;
-      return { text: typeof w[1] === 'function' ? w[1](a) : w[1].replace('$1', m[1] || ''), field: w[2] || '', act: w[3] || '', known: true };
+      return { text: typeof w[1] === 'function' ? w[1](a, m) : w[1].replace('$1', m[1] || ''), field: w[2] || '', act: w[3] || '', known: true };
     }
     if (status === 401) return words(0, 'sign in to publish', a);
     if (status === 413) return words(0, 'source exceeds max size', a);
@@ -108,6 +110,8 @@
     if (!(f.version_code > 0)) return words(0, 'invalid version_code', about);
     if (!f.source) return words(0, 'empty cart source', about);
     if (about.bytes > MAX_BYTES) return words(0, 'source exceeds max size', about);
+    var boards = Words.boardsOf(f.source);
+    if (boards.error) return words(0, boards.error, about);
     return null;
   }
 
@@ -182,7 +186,7 @@
     }
 
     function form(body, d, game, bundled) {
-      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), bytes = new TextEncoder().encode(bundled.text).length;
+      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), named = Words.boardsOf(bundled.text), bytes = new TextEncoder().encode(bundled.text).length;
       var timer = 0, busy = false, retried = false;
       // what goes out, typed or worked out
       var v = {
@@ -354,7 +358,8 @@
         inLine.fit(); inNews.fit();
         if (document.activeElement !== inSlug) inSlug.value = slug();
         inSlug.readOnly = !!v.live || !!o;
-        facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '');
+        facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '')
+          + (named.boards.length ? ' Scoreboards: ' + named.boards.map(function (b) { return b.label; }).join(', ') + '.' : '');
         main.textContent = busy ? 'Publishing...' : !a.online ? 'Try again' : a.user ? (o ? 'Publish update' : 'Publish') : 'Sign in to publish';
         main.disabled = busy || (a.online && !a.user && !a.providers.length);
         how.hidden = !(a.online && !a.user && a.providers.length);
@@ -364,6 +369,7 @@
           else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');
           else if (env.errors() > 0) say('The code has ' + (env.errors() === 1 ? '1 error' : env.errors() + ' errors') + ': whoever plays it gets that, not the game.', 'bad');
           else if (API.hasUnconditionalTickLbSubmit(bundled.text)) say('The game sends a score 60 times a second. Send it once, when a round ends, or the scoreboard will refuse it.', 'bad');
+          else if (named.hint) say('A hint: ' + named.hint + '. If it is only a note, go on.');
         }
       }
       function shellNow() { return v.shell || (heads.shell === 'plus' ? 'plus' : 'pocket'); }
