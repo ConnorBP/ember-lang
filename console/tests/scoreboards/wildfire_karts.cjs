@@ -162,17 +162,17 @@ module.exports = async function run(ctx) {
     const a = load(s0, { times: [-6700], saves: Bot.openSave(none) }); oneRace(a, 0); until(a, M_RESULT, A); let v = rec(a);
     say(v[28] === 0 && v[32] === 2300, 'one race ended by LAST CALL leaves no best race, but its best lap (' + v[28] + ', ' + v[32] + ')');
     until(a, M_TITLE, A); a.run(3, 0); tap(a, D); let s = until(a, 10, A); a.run(3, 0);
-    const line = (x, y) => readLine(a.fb(), font, x, y, 0);
+    const line = (x, y) => readLine(a.fb(), font, x, y, 0).split('  ')[0];          // (the flames stand in the same row)
     say(line(56, 29) === '-:--.-' && line(92, 29) === '0:38.3' && line(56, 51) === 'NOT DRIVEN YET', 'RECORDS: "' + line(56, 29) + '" with the lap ' + line(92, 29) + ', and "' + line(56, 51) + '" for the next track');
     const b = load(s0, { times: [4500, -7000, 5400, 6000], saves: Bot.openSave(none) }); cup(b, 0); s = cupOn(b, () => {}); v = rec(b);
     say(v[28] === 4500 && v[29] === 0 && v[30] === 5400 && v[40] === 0 && v[42] >= 1, 'a cup with such a race: the finished races are records, that one is none, nor is the cup; its place is (' + [v[28], v[29], v[30], v[40], v[42]] + ')');
     const c = load(s0, { times: [-4300], saves: Bot.openSave({ 28: 4400, 32: 1400 }) }); oneRace(c, 0); until(c, M_RESULT, A);
     say(rec(c)[28] === 4400, 'a best race that is there stays (' + rec(c)[28] + ')');
-    // saves of the game before: [best race, best lap, what is left]
+    // saves of the game before: [best race, best lap, what is left] of the last track, which opens by having been driven
     for (const [race, lap, left] of [[6700, 2300, 0], [6700, 0, 0], [6899, 2300, 0], [6900, 2300, 6900], [4398, 1440, 4398], [99999, 33333, 99999]]) {
-      const o = load(s0, { saves: Bot.openSave({ 30: race, 34: lap }) }); s = oneRace(o, 2);
+      const o = load(s0, { saves: Bot.openSave({ 31: race, 35: lap }) }); s = oneRace(o, 3);
       o.run(40, 0); const shown = readLine(o.fb(), font, 116, 72, 0), want = left ? Math.floor(left / 3600) + ':' + String(Math.floor(left / 60) % 60).padStart(2, '0') + '.' + Math.floor((left % 60) / 6) : '-:--.-';
-      say(s.trk === 2 && shown === want, 'saved ' + race + ' with a best lap of ' + lap + ': YOUR BEST ' + shown + ', and the track is open (' + (s.trk + 1) + ')');
+      say(s.trk === 3 && shown === want, 'saved ' + race + ' with a best lap of ' + lap + ': YOUR BEST ' + shown + ', and the track is open (' + (s.trk + 1) + ')');
     }
     // and its best cup: [the four races], [the four laps], cup, what is left
     for (const [r, l, t, left] of [[[4500, 5600, 5400, 6000], [1450, 1800, 1750, 1950], 21500, 21500], [[4500, 5600, 5400, 7000], [1450, 1800, 1750, 2400], 22500, 0], [[4500, 5600, 5400, 7000], [1450, 1800, 1750, 2400], 22700, 22700], [[4500, 5600, 5400, 7000], [1450, 1800, 1750, 0], 22500, 0], [[99998, 99998, 99998, 99998], [33332, 33332, 33332, 33332], 99999, 99999]]) {
@@ -270,6 +270,9 @@ module.exports = async function run(ctx) {
     c.tick(SELECT); c.takeRequest(); c.setEntries([{ tag: 'ACE', score: 4321 }, { tag: 'EMB', score: 4400 }, { tag: 'ZED', score: 36061 }]); c.setStatus(2); c.run(12, 0);
     const line = (y, x) => readLine(c.fb(), font, x, y, c.fb()[y * 160 + x - 1]);
     say(line(57, 94) === '1:12.01' && line(67, 94) === '1:13.33' && line(77, 94) === '10:01.01', 'the list reads ' + [57, 67, 77].map((y) => line(y, 94)).join(' / '));
+    // the site's page writes them the same way, from the display that the table of boards names
+    const words = (v) => require(path.join(root, 'web/console/cart_market.js')).scoreWords(v, require(path.join(root, 'tools/market/boards.json')).games.wildfire_karts.main.show);
+    for (const [y, v] of [[57, 4321], [67, 4400], [77, 36061]]) say(line(y, 94).replace(/ +/g, ' ') === words(v), 'the page of the site shows ' + words(v) + ' for ' + line(y, 94));
     say(line(41, 13).startsWith('TIME 1:16.25'), 'the name stands over the time: "' + line(41, 13) + '"');
     c.tick(A); c.takeRequest(); c.setMyRank(2); c.setStatus(2); c.run(2, 0);
     say(line(28, 13) === 'YOUR BEST STAYS 1:13.33', 'a slower time: "' + line(28, 13) + '"');

@@ -259,7 +259,7 @@ Save (64 slots; 58 to 63 belong to the scoreboard, 54 to 57 to the test harness)
 |---|---|
 | 0, 1 | magic 0x574B31, version |
 | 2, 3 | driver, heat last chosen |
-| 4 | bits: WILD open, tips read (2 each), things explained (4), every race of the cup under way was finished (13) |
+| 4 | bits: WILD open, tips read (2 each), things explained (4), the cup under way was begun since LAST CALL is told from a finish (13), LAST CALL ended a race of it (14), the tracks that were driven (15 to 18) |
 | 5 | cup under way: 0 none, else next race 1 to 4; + 8 for WILD; + 16 * driver |
 | 6 to 13 | cup points by driver |
 | 14 to 21 | cup times by driver, ticks |
@@ -437,7 +437,7 @@ second ahead of the back: whoever came last before would have had it for nothing
 | stop the clock | it stands only in the pause, where the karts stand, too |
 | START AGAIN, LEAVE THE CUP | the ticks driven go into the time of the cup |
 | pull the plug in a race of a cup | slot 23 is saved up to 20 seconds ahead of the clock, so this costs something and never gives a tick back. **This was a hole:** before, the clock was saved at the lap lines only |
-| let LAST CALL end the race | such a race has a clock but nobody crossed the line: it has no time for the board, nor has its cup (bit 13 of slot 4, which a cup from before the board does not have either) |
+| let LAST CALL end the race | such a race has a clock but nobody crossed the line: it has no time for the board, nor has its cup (bit 14 of slot 4), nor a cup from before the board (bit 13 is off) |
 | send a time by hand | the server refuses what is below the least time: the way at the highest speed any kart can have, in the sharpest bend at the wall, from the first tick to the last |
 
 **What people drive** (120 runs of four kinds of players in the cart itself, by buttons, all eight drivers; `node console/tests/scoreboards/pars/calibrate.cjs . web/console/ember_console.js wildfire_karts`; the rows are in
@@ -453,4 +453,10 @@ second ahead of the back: whoever came last before would have had it for nothing
 | WILD cup | 251.5 | 357.0 (355.9) | 376.1 | 391.6 | 402.8 | |
 
 So the list rises with what the game teaches: 15 seconds of the cup for the first braking, 15 more for the hairpins, 20 for reading every board. WARM and WILD take the same time; WILD is harder to win, not slower to drive.
+
+**LAST CALL is no record either.** Until 2027-01-01 the clock at which it stopped a race was kept as the best race of the track, and its cup as a best cup. Now RECORDS and the card of ONE RACE show `-:--.-` until somebody has
+crossed the line; the laps that were driven count, and the track is open. **What an older game saved that way goes quietly when it is loaded** (`sv_mend`). It can be told without a doubt: a race is its three laps and nothing else, and
+none of them was ever shorter than the best lap, so a best race under three best laps was not driven to its end. That holds for every version that was ever out, so a real time is never taken. Slow players in the game
+of before (32 races, `-` to full brake) left 21 such times and 11 real ones: all 21 went, all 11 stayed. One that cannot be told stays: whoever drove a much better lap later and still never finished; the next race driven to its end
+puts it right. A best cup goes with it when it is shorter than its four races can have been. The flame TIME was never won that way (the earliest LAST CALL was after 105 seconds).
 

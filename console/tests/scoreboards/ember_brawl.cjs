@@ -190,6 +190,9 @@ module.exports = async function run(ctx) {
     c.tick(SELECT); c.takeRequest(); c.setEntries([{ tag: 'ACE', score: 507355 }, { tag: 'EMB', score: 403210 }, { tag: 'ZED', score: 100085 }]); c.setStatus(2); c.run(12, 0);
     const line = (y, x) => readLine(c.fb(), font, x, y, c.fb()[y * 160 + x - 1]);
     say(line(57, 94) === 'KING  07355' && line(67, 94) === '4 WON 03210' && line(77, 94) === '1 WON 00085', 'the list reads ' + [57, 67, 77].map((y) => line(y, 94)).join(' / '));
+    // the site's page writes them the same way, from the display that the table of boards names
+    const words = (v) => require(path.join(root, 'web/console/cart_market.js')).scoreWords(v, require(path.join(root, 'tools/market/boards.json')).games.ember_brawl.main.show);
+    for (const [y, v] of [[57, 507355], [67, 403210], [77, 100085]]) say(line(y, 94).replace(/ +/g, ' ') === words(v), 'the page of the site shows ' + words(v) + ' for ' + line(y, 94));
     c.tick(A); c.takeRequest(); c.setMyRank(2); c.setStatus(2); c.run(2, 0);
     say(line(28, 13) === 'YOUR BEST STAYS 4 WON 03210', 'a lower number: "' + line(28, 13) + '"');
     const fb = c.fb(); let tide = 0; for (let y = 6; y < 138; y++) for (let x = 6; x < 154; x++) if (fb[y * 160 + x] === 15) tide++;

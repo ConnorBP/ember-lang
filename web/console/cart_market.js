@@ -63,6 +63,26 @@
     return Object.prototype.hasOwnProperty.call(DEFAULT_BOARDS, slug) ? DEFAULT_BOARDS[slug] : 'main';
   }
 
+  // A value of a scoreboard in the words of its game. `show` comes from the table of boards (tools/market/board_table.cjs, with the answer of the server):
+  //   { as: 'time', per_second: 60 }                                                     4457 -> 1:14.28
+  //   { as: 'steps', step: 100000, word: 'WON', last: 5, last_word: 'KING', digits: 5 }  304120 -> 3 WON 04120, 506355 -> KING 06355
+  // Anything else (no display, one this page does not know, a value that does not fit) is the bare number.
+  function scoreWords(score, show) {
+    var v = Number(score), s = show && typeof show === 'object' ? show : {};
+    var bare = String(score === undefined || score === null ? 0 : score);
+    if (!Number.isInteger(v) || v < 0) return bare;
+    function pad(n, len) { var t = String(n); while (t.length < len) t = '0' + t; return t; }
+    if (s.as === 'time' && Number.isInteger(s.per_second) && s.per_second > 0) {
+      var secs = Math.floor(v / s.per_second);
+      return Math.floor(secs / 60) + ':' + pad(secs % 60, 2) + '.' + pad(Math.floor((v % s.per_second) * 100 / s.per_second), 2);
+    }
+    if (s.as === 'steps' && Number.isInteger(s.step) && s.step > 1 && Number.isInteger(s.last) && Number.isInteger(s.digits) && s.digits > 0 && s.digits < 10) {
+      var n = Math.floor(v / s.step);
+      return (n >= s.last ? String(s.last_word || '').slice(0, 12) : n + ' ' + String(s.word || '').slice(0, 12)) + ' ' + pad(v % s.step, s.digits);
+    }
+    return bare;
+  }
+
   function sanitizeCartId(slug) {
     var s = String(slug || '').toLowerCase().replace(/-/g, '_').replace(/[^a-z0-9_]/g, '');
     if (!s) return 'cart';
@@ -437,6 +457,8 @@
     var lbBusy = false;
     var lbEpoch = 0;
     var devSandbox = false;
+    // what the table says of a board of the site's games ({ best, show }), or null: the practice scoreboard is the same way round as the real one
+    var boardFacts = typeof opts.boardFacts === 'function' ? opts.boardFacts : function () { return null; };
     var sandboxBoards = {};
     var entriesCache = [];
     var enabled = false;
@@ -867,18 +889,25 @@
       }
     }
 
-    function defaultSandboxEntries() {
-      return [
-        { rank: 1, tag: 'ACE', score: 15000 },
-        { rank: 2, tag: 'EMB', score: 10000 },
-        { rank: 3, tag: 'PKT', score: 5000 },
-      ];
+    // three made-up players, best first: numbers that the game of the board can show
+    function defaultSandboxEntries(facts) {
+      var show = (facts && facts.show) || {};
+      var scores = lowIsBest(facts) ? [5000, 10000, 15000] : (show.as === 'steps' ? [show.last * show.step + 5000, 3 * show.step + 3000, show.step + 1000] : [15000, 10000, 5000]);
+      return ['ACE', 'EMB', 'PKT'].map(function (tag, i) { return { rank: i + 1, tag: tag, score: scores[i] }; });
+    }
+    function lowIsBest(facts) { return !!facts && facts.best === 'low'; }
+    function ranked(list, low) {
+      list.sort(function (x, y) { return low ? x.score - y.score : y.score - x.score; });
+      for (var i = 0; i < list.length; i++) list[i].rank = i + 1;
+      return list;
     }
 
-    function getSandboxList(board) {
-      var b = isValidBoard(board) ? board : 'main';
-      if (!sandboxBoards[b]) sandboxBoards[b] = defaultSandboxEntries();
-      return sandboxBoards[b];
+    // (the lists are kept by game and board: two games with a board of the same name have nothing to do with each other)
+    function getSandboxList(slug, board) {
+      var key = slug + ':' + board;
+      var facts = boardFacts(slug, board);
+      if (!sandboxBoards[key]) sandboxBoards[key] = defaultSandboxEntries(facts);
+      return ranked(sandboxBoards[key], lowIsBest(facts));
     }
 
     function setDevSandbox(on, slug) {
@@ -901,7 +930,7 @@
     async function lbFetch(slug, board) {
       var b = isValidBoard(board) ? board : 'main';
       if (devSandbox && M) {
-        var list = getSandboxList(b);
+        var list = getSandboxList(slug, b);
         pushLbEntries(list);
         if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
         return true;
@@ -945,10 +974,11 @@
           if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
           return false;
         }
-        var list = getSandboxList(b).slice();
+        var low = lowIsBest(boardFacts(slug, b));
+        var list = getSandboxList(slug, b).slice();
         var rec = { rank: 0, tag: normTag, score: score, _new: true };
         list.push(rec);
-        list.sort(function (x, y) { return y.score - x.score; });
+        ranked(list, low);
         if (list.length > 20) list.length = 20;
         var myRank = 0;
         for (var k = 0; k < list.length; k++) {
@@ -958,11 +988,11 @@
             delete list[k]._new;
           }
         }
-        sandboxBoards[b] = list;
+        sandboxBoards[slug + ':' + b] = list;
         pushLbEntries(list);
         if (typeof M._ec_lb_set_my_rank === 'function') M._ec_lb_set_my_rank(myRank);
         if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
-        onLog('scoreboard sandbox [' + b + ']: ' + normTag + ' = ' + score + (myRank ? (' (rank #' + myRank + ')') : ''), 'ok');
+        onLog('scoreboard sandbox [' + b + ']: ' + normTag + ' = ' + scoreWords(score, (boardFacts(slug, b) || {}).show) + (myRank ? (' (rank #' + myRank + ')') : ''), 'ok');
         return true;
       }
       if (!enabled || !M || !fetchFn || !baseUrl || !isValidLeaderboardSlug(slug)) {
@@ -1096,6 +1126,7 @@
     parseShellHeader: parseShellHeader,
     normalizeShell: normalizeShell,
     defaultBoardFor: defaultBoardFor,
+    scoreWords: scoreWords,
     sanitizeCartId: sanitizeCartId,
     sha256Hex: sha256Hex,
     isAllowedMarketUrl: isAllowedMarketUrl,

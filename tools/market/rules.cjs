@@ -69,6 +69,13 @@ function textNamesBoard(source, board) {
 }
 
 // What a sender posts, checked as far as it can be without the store.
+// What a page has to know of a board of the site's games to show it: which end is the good one, and how the game writes its values (the table's `show`).
+// Empty for a cart that is not in the table: bare numbers, and the way round its first score gave it.
+function boardFacts(slug, board) {
+  const r = boardRule(slug, board);
+  if (!r) return {};
+  return r.show ? { best: r.best, show: r.show } : { best: r.best };
+}
 function checkSubmission(slug, payload) {
   const no = (error) => ({ ok: false, status: 400, error });
   if (!payload || typeof payload !== 'object') return no('invalid JSON body');
@@ -293,7 +300,7 @@ function originMayPost(origin, ownOrigin, allowed) {
 module.exports = {
   MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, BOARDS_OF_A_SENDER, MAX_BOARDS_MADE,
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
-  BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
+  BOARD_TABLE, isShippedName, boardRule, boardFacts, boardMaxScore, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
   headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,
   nameTaken, roomFor, MAX_COMMUNITY_CARTS_DEFAULT, MAX_CARTS_PER_AUTHOR, NEW_ACCOUNT_CARTS, isHeld, RateWindow, senderOf, homeOf, isLoopbackHost, originMayPost,

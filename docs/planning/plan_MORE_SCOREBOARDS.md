@@ -68,4 +68,6 @@ The last two games that were meant to have a board and had none. What they count
   byte. A game says with `LB_LOW` which end of the board is the good one.
 - **The server** has known boards where less is better from the start; they had no lower end. Now a row with `best: "low"` needs a `min`, the time nobody can beat: the way, divided by the highest speed any kart can have,
   lengthened by the inside of the sharpest bend at the wall. The fastest bot is a third slower than that, and a time below it is refused.
+- **The pages of the site write the values as the game does.** A row may name its display (`show`): a time with so many ticks a second, or steps with points above them. The servers hand it on with every answer
+  (`boardFacts` in `rules.cjs`), `scoreWords` in `cart_market.js` writes it, and no game's name stands in the page. The practice scoreboard of the IDE asks no server: it has the same from `carts/index.json`.
 - **Six boards are not a menu:** LEFT and RIGHT turn the page of the same list, as in every other game with more than one board; the title opens the page one would look for (the cup of the chosen heat, or the tracks on ONE RACE).

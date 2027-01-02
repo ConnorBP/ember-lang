@@ -2323,7 +2323,11 @@ What they count and the numbers of the measurement: `docs/planning/design_EMBER_
 - [x] The clock of a cup is saved ahead of itself: a console switched off in the first lap used to give the ticks back. A race that LAST CALL ended has no time, nor has its cup.
 - [x] The server knows a least time for a board where less is better (`min` in `tools/market/boards.json`), worked out from the game's own numbers.
 - [ ] **Ember Brawl's third fight is where beginners stay** (15 % of them come past it at a try). By plan; the owner has not played it with that in mind yet. The number to turn and what it does stand in the design, 15.
-- [ ] Wildfire Karts: RECORDS takes the time of a race that LAST CALL ended for a best race, as it always did, though nobody crossed the line. The boards do not. To be repaired with care: a track opens by having such a time.
-- [ ] The Market's own page of a board (`openScoreboardModal` in `auth_publish_ui.js`) shows bare numbers: 4457 for 1:14.28, 506355 for KING 06355. It would have to know how a game writes its values.
-- [ ] The local scoreboard of the IDE (sandbox) sorts every board with the highest first, also one of times.
+- [x] Wildfire Karts: the time at which LAST CALL stopped a race is no best race any more (RECORDS, the card of ONE RACE), nor is its cup a best cup. What an older game saved that way is told by its laps and goes quietly when it is loaded; a real time never does, and the track stays open. On saves that slow players made with the game of before: 21 of 21 such times gone, 0 of 11 real ones.
+- [x] The Market's own page of a board writes the values as the game does (1:14.28, KING 06355). The board names its display in the table (`show` in `tools/market/board_table.cjs`: a time, or steps with points), the server says it with every answer, so the next game with a time needs one line there and nothing on the page.
+- [x] The local scoreboard of the IDE (sandbox) is the same way round as the real board: times with the lowest first, each game with its own lists. What it has to know comes with `carts/index.json`.
+- [x] The second place on the Market's page could not be seen in the light theme (near white on light grey, the first and third hardly): each theme has its own three colours now, all readable.
+- [ ] On the Market's page one still has to type the name of a board (`track1`) to see another than the first. The table knows them all.
+- [ ] A cart from the community cannot say that the lowest value is its best one: the real board and the practice board both put the highest first.
+- [ ] Wildfire Karts: standing still until LAST CALL wins the CLEAN flame, because nothing was driven through the grass.
 - [ ] A pause in Wildfire Karts stops the karts and the clock together, so a patient player can look at a corner as long as he likes. Accepted.

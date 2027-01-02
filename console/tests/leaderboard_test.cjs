@@ -433,6 +433,38 @@ async function main() {
     check(sbSubOk === true && mockOff._state.status === 2 && mockOff._state.myRank === 1
       && mockOff._state.entries[0].tag === 'DEV' && mockOff._state.entries[0].score === 22000,
       'Dev Sandbox lbSubmit uppercases tag, ranks #1, and updates entries locally');
+    // the practice board is the same way round as the real one: what the table says of a board of the site's games comes from the page (boardFacts)
+    const cases = [
+      ['times, the lowest first', { best: 'low', show: { as: 'time', per_second: 60 } }, [4457, 20000, 4400], [1, 5, 1], 'EMA4400 EMA4457 ACE5000 EMB10000 PKT15000 EMA20000'],
+      ['a ladder, the highest first', { best: 'high', show: { as: 'steps', step: 100000, word: 'WON', last: 5, last_word: 'KING', digits: 5 } }, [304120, 506355], [2, 1], 'EMA506355 ACE505000 EMA304120 EMB303000 PKT101000'],
+      ['a cart nobody knows, the highest first', null, [12000], [2], 'ACE15000 EMA12000 EMB10000 PKT5000'],
+    ];
+    const practice = async (CMod, facts, scores) => {
+      const mock = makeMockWasmModule(), asked = [], ranks = [];
+      const mkt = CMod.create({ M: mock, fetchFn: null, baseUrl: null, boardFacts: (slug, board) => { asked.push(slug + ':' + board); return facts; } });
+      mkt.setDevSandbox(true, 'some_game');
+      for (const v of scores) { await mkt.lbSubmit('some_game', 'lap', 'ema', v); ranks.push(mock._state.myRank); }
+      await mkt.lbFetch('some_game', 'lap');
+      return { order: mock._state.entries.map((e) => e.tag + e.score).join(' '), ranks, asked: asked.every((x) => x === 'some_game:lap') };
+    };
+    for (const [what, facts, scores, ranks, order] of cases) {
+      const r = await practice(CartMarket, facts, scores);
+      check(r.order === order && JSON.stringify(r.ranks) === JSON.stringify(ranks) && r.asked, 'practice scoreboard, ' + what + ': ' + r.order + ', ranks ' + r.ranks);
+    }
+    {   // controls: the same page with the one line changed
+      const text = fs.readFileSync(path.join(ROOT, 'web', 'console', 'cart_market.js'), 'utf8');
+      const changed = (from, to) => { if (text.split(from).length !== 2) throw new Error('control: ' + from); const m = { exports: {} }; new Function('module', 'exports', 'require', text.replace(from, () => to))(m, m.exports, (n) => require(path.join(ROOT, 'web', 'console', n))); return m.exports; };
+      const bad = await practice(changed("return !!facts && facts.best === 'low';", 'return false;'), cases[0][1], cases[0][2]);
+      check(bad.order !== cases[0][4] && bad.ranks[0] !== 1, 'control: with every board the highest first the times stand upside down (' + bad.order + ')');
+      const mixed = makeMockWasmModule(), two = CartMarket.create({ M: mixed, fetchFn: null, baseUrl: null, boardFacts: (slug) => (slug === 'karts' ? cases[0][1] : null) });
+      two.setDevSandbox(true, 'karts'); await two.lbSubmit('karts', 'main', 'ema', 4457); await two.lbFetch('other', 'main');
+      check(mixed._state.entries.map((e) => e.tag).join() === 'ACE,EMB,PKT', 'practice scoreboard: another game with a board of the same name has its own');
+    }
+    // the words of a value
+    const W = CartMarket.scoreWords, time = cases[0][1].show, steps = cases[1][1].show;
+    check(W(4457, time) === '1:14.28' && W(36061, time) === '10:01.01' && W(0, time) === '0:00.00' && W(59, time) === '0:00.98', 'a time: ' + [4457, 36061, 0, 59].map((v) => W(v, time)).join(' '));
+    check(W(506355, steps) === 'KING 06355' && W(304120, steps) === '3 WON 04120' && W(85, steps) === '0 WON 00085', 'a ladder: ' + [506355, 304120, 85].map((v) => W(v, steps)).join(' '));
+    check(W(4457) === '4457' && W(4457, null) === '4457' && W(-3, time) === '-3' && W(4457, { as: 'clock' }) === '4457' && W(4457, { as: 'time' }) === '4457' && W(4457, { as: 'steps', step: 0 }) === '4457' && W(undefined, time) === '0', 'a display that is missing, unknown or broken, and a value below 0, give the bare number');
     mktOff.setDevSandbox(false);
     check(mktOff.isDevSandbox() === false && mockOff._ec_lb_available() === 0,
       'Disabling Dev Sandbox restores offline lb_available() == 0');

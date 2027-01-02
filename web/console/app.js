@@ -214,6 +214,7 @@
   // length and SHA-256, and a text is used only when both match). Such a cart is { lazy: true, orig: '' } until its text is in; nothing reads orig
   // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
   let cartFetch = null;
+  const gameBoards = new Map();   // id -> { board: { best, show } } of the games whose boards are not plain numbers (the list of games): for the practice scoreboard
   function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true, shipped: true }; }
   function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
     if (!c.lazy) return;
@@ -5507,6 +5508,7 @@
       if (!LIVE && carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
         cartFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex });
         baselinesP = giveBaselines();
+        cartFetch.list().then(function (m) { m.forEach(function (e) { if (e.boards) gameBoards.set(e.id, e.boards); }); }).catch(function () { /* giveBaselines says it */ });
       }
       // Keep the bootloader first so it sits at the top of the cart picker and acts as the default embed cart.
       const li = carts.findIndex(function (c) { return c.id === 'launcher'; });
@@ -5552,6 +5554,7 @@
       };
       cartMarket = EP.CartMarket.create({
         M: M,
+        boardFacts: function (slug, board) { const g = gameBoards.get(slug); return g && Object.prototype.hasOwnProperty.call(g, board) ? g[board] : null; },
         store: store,
         ns: NS,
         confirmForeignMarket: askForeignMarket,
