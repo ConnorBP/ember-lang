@@ -26,9 +26,9 @@ function author(id, sub = 'carts') {
 const differs = (got, want) => { const a = Object.keys(got).sort(), b = Object.keys(want).sort(); if (a.join() !== b.join()) return 'files ' + a.length + ' of ' + b.length; for (const n of b) if (got[n] !== want[n]) return n; return ''; };
 const session = () => evj('EP.App.session()');
 const cartNow = () => ev('EP.App.state.cartId');
-const opened = (before) => wait(`EP.App.state.cartId !== ${JSON.stringify(before)} && EP.App.state.loaded && !document.querySelector('.ep-modal')`, 60000);
+const opened = (before) => wait(`EP.App.state.cartId !== ${JSON.stringify(before)} && EP.App.state.loaded && !document.querySelector('.dlg-ask')`, 60000);
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
-const share = async (label) => { if (!(await ev("!!document.querySelector('#sharePop:not([hidden])')"))) await S.pressSel('#btnShare'); await wait(byText('#sharePop button', label), 10000); await S.pressEl(byText('#sharePop button', label), label); };
+const share = async (act) => { if (!(await ev("!!document.querySelector('.dlg-share')"))) await S.pressSel('#btnShare'); await S.pressSel('.dlg-share [data-act=' + act + ']'); };   // one of the ways in the Share dialog
 const watchLoads = () => ev(`(function () { const M = EP.App.M; window.__sent = null; if (M.__slim) return; M.__slim = true; let p = 0; const sb = M._ec_src_buffer, ld = M._ec_load;
   M._ec_src_buffer = function (n) { p = sb(n); return p; }; M._ec_load = function (n, f) { window.__sent = new TextDecoder().decode(M.HEAPU8.slice(p, p + n)); return ld(n, f); }; })()`);
 const DL = path.join(S.OUT, 'dl'); fs.mkdirSync(DL, { recursive: true });
@@ -45,12 +45,12 @@ async function importFile(file) {
   await g.send('DOM.enable');
   const doc = await g.send('DOM.getDocument'), n = await g.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#cartFile' });
   await g.send('DOM.setFileInputFiles', { files: [file], nodeId: n.result.nodeId });
-  await wait(`document.querySelector('.ep-modal') || (EP.App.state.cartId !== ${JSON.stringify(before)} && EP.App.state.loaded)`, 60000);
-  const copy = byText('.ep-modal button', 'Import as a copy');
+  await wait(`document.querySelector('.dlg-ask') || (EP.App.state.cartId !== ${JSON.stringify(before)} && EP.App.state.loaded)`, 60000);
+  const copy = byText('.dlg-ask button', 'Import as a copy');
   if (await ev('!!' + copy)) await S.pressEl(copy, 'Import as a copy');
   await opened(before);
   const s = await session();
-  return { id: await cartNow(), texts: s.texts, say: await ev("(document.querySelector('.ep-modal') || {}).textContent || ''") };
+  return { id: await cartNow(), texts: s.texts, say: await ev("(document.querySelector('.dlg-ask') || {}).textContent || ''") };
 }
 
 for (const id of ['homefire', 'cairnlight']) await section(id, async () => {
@@ -61,13 +61,12 @@ for (const id of ['homefire', 'cairnlight']) await section(id, async () => {
   check(differs(s.texts, want) === '' && (await ev('EP.App.state.errCount')) === 0, id + ': the editor has the ' + Object.keys(want).length + ' files of its author, without errors (' + differs(s.texts, want) + ')');
   await S.shot(id + '_open');
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
-  await S.pressSel('#btnShare'); await wait(byText('#sharePop .share-copy button', 'Copy whole cart'), 10000);
-  await S.pressEl(byText('#sharePop .share-copy button', 'Copy whole cart'), 'Copy whole cart'); await wait('window.__copied !== null', 5000);
+  await share('code'); await wait('window.__copied !== null', 5000);
   check((await ev('window.__copied')) === joined, id + ': Copy whole cart copies it with its indentation');
   await S.key('Escape', 'Escape', 27);
-  const one = await download('Download .ember', id + '.ember');
+  const one = await download('ember', id + '.ember');
   check(one && fs.readFileSync(one, 'utf8') === joined, id + ': Download .ember too');
-  const proj = await download('Download project', id + '.cart.json');
+  const proj = await download('project', id + '.cart.json');
   check(proj && differs(JSON.parse(fs.readFileSync(proj, 'utf8')).files, want) === '', id + ': Download project holds its files');
   const raw = path.join(DL, id + '_delivered.ember'); fs.writeFileSync(raw, delivered(id));
   for (const [what, file] of [['the downloaded .ember', one], ['the project file', proj], ['the delivered file itself', raw]]) {
@@ -78,9 +77,7 @@ for (const id of ['homefire', 'cairnlight']) await section(id, async () => {
 
 await section('example', async () => {
   check(await S.boot(1280, 900, false, 'hello'), 'example: the page loads');
-  await share('Examples'); await wait("document.querySelector('.ep-modal .ep-modal-choice')", 10000);
-  await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal-choice'), function (l) { return /Cairnlight island/.test(l.textContent); })[0]", 'the block world');
-  await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0]", 'Open as a game');
+  await S.pressSel('#btnGame'); await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.dlg-open-game [data-example]'), function (l) { return /Cairnlight island/.test(l.textContent); })[0]", 'the block world');
   check(await opened('hello'), 'example: the block world opens');
   const d = differs((await session()).texts, author('voxel', 'examples'));
   check(d === '' && (await ev('EP.App.state.errCount')) === 0, 'example: as the files it was made of (' + d + ')');
@@ -103,10 +100,9 @@ await section('market', async () => {
   // the export for the handheld: what leaves the page is what was delivered
   await ev(`(function () { const H = EP.HandheldExport; window.__out = null; H.loadManifest = function () { return Promise.resolve({ ok: false }); }; H.loadKit = function () { return Promise.resolve({ ok: true }); };
     H.build = function (spec) { window.__out = spec.games.map(function (x) { return { name: x.name, source: x.source }; }); return new Promise(function () {}); }; })()`);
-  const label = await ev("(Array.prototype.filter.call(document.querySelectorAll('button'), function (b) { return /handheld/i.test(b.textContent); })[0] || {}).textContent || ''");
-  await share(label || 'Export for handheld'); await wait("document.querySelector('.ep-modal')", 60000);
-  await ev("Array.prototype.forEach.call(document.querySelectorAll('.ep-modal input[type=checkbox]'), function (c) { if (!c.checked && /Paddle|HOMEFIRE|Homefire/.test(c.closest('label').textContent)) c.click(); })");
-  await S.pressEl(byText('.ep-modal button', 'Make the zip'), 'Make the zip');
+  await share('handheld'); await wait("document.querySelector('.dlg-ask')", 60000);
+  await ev("Array.prototype.forEach.call(document.querySelectorAll('.dlg-ask input[type=checkbox]'), function (c) { if (!c.checked && /Paddle|HOMEFIRE|Homefire/.test(c.closest('label').textContent)) c.click(); })");
+  await S.pressEl(byText('.dlg-ask button', 'Make the zip'), 'Make the zip');
   check(await wait('window.__out !== null', 20000), 'market: the export is made');
   const out = await evj('window.__out'), mine = out.filter((x) => x.name === 'paddle_night')[0], home = out.filter((x) => x.name === 'homefire')[0];
   check(mine && mine.source === thin, 'market: it holds the delivered bytes, over which the signature is');

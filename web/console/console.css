@@ -389,7 +389,9 @@ html.ph .controls .tb-note { top: calc(var(--u) * -3.4); }
 .statusbar { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 0; font-size: 13px; }
 .status-text { flex: 1 1 200px; color: var(--text); overflow-wrap: anywhere; }
 .perf { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; font: 400 12px var(--mono); color: var(--muted); white-space: nowrap; }
-html:not(.ph):not(.embed) .statusbar { flex-wrap: nowrap; min-height: 20px; }
+/* one row, whatever it says: a longer message grows upwards over the tool, and nothing that could be pressed moves */
+html:not(.ph):not(.embed) .statusbar { flex-wrap: nowrap; height: 22px; }
+html:not(.ph):not(.embed) .statusbar .status-text { align-self: flex-end; z-index: 3; line-height: 20px; background: var(--page); }
 .perf-warn { color: var(--accent); font-weight: 700; }
 .chip { flex: none; display: inline-flex; align-items: center; gap: 7px; font: 600 13px var(--sans); color: var(--muted); }
 .chip::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }

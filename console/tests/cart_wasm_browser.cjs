@@ -24,7 +24,7 @@ setTimeout(function () {
   var out = {};
   try {
     out.perf = document.getElementById('perf').textContent;
-    out.chip = document.getElementById('statusChip').textContent;
+    out.chip = document.getElementById('statusChip').dataset.state;
     out.log = Array.prototype.map.call(document.querySelectorAll('#logList li, #logList > *'), function (e) { return e.textContent; }).filter(function (t) { return /backend:/.test(t); });
     out.preview = !document.getElementById('previewBar').hidden;
     out.interpBox = document.getElementById('chkInterp').checked;

@@ -92,8 +92,8 @@ const go = async (p, url) => {
   await p.g.nav('about:blank'); await p.g.nav(u.toString());
 };
 const fresh = async (p, url) => { await p.g.nav(BASE.replace('index.html', 'README.md')); await p.ev('localStorage.clear()'); p.cartId = null; await go(p, url); return ready(p); };
-const dialog = (p) => p.evj(`(function () { const m = document.querySelector('.ep-modal'); return m ? { title: m.querySelector('h3').textContent, text: (m.querySelector('.ep-modal-text') || {}).textContent || '', buttons: Array.prototype.map.call(m.querySelectorAll('.pop-actions button'), function (x) { return x.textContent; }) } : null; })()`);
-const fill = async (p, value) => { await p.wait("document.querySelector('.ep-modal-input')", 10000); await p.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.focus(); i.select(); })()`); await p.insert(value); };
+const dialog = (p) => p.evj(`(function () { const m = document.querySelector('.dlg-ask'); return m ? { title: m.querySelector('h3').textContent, text: (m.querySelector('.dlg-text') || {}).textContent || '', buttons: Array.prototype.map.call(m.querySelectorAll('.pop-actions button'), function (x) { return x.textContent; }) } : null; })()`);
+const fill = async (p, value) => { await p.wait("document.querySelector('.dlg-input')", 10000); await p.ev(`(function () { const i = document.querySelector('.dlg-input'); i.focus(); i.select(); })()`); await p.insert(value); };
 const nonPrefs = (d) => Object.keys(d).filter((k) => k.indexOf('prefs') < 0);
 
 // a project staged straight into storage as the files of one cart
@@ -144,7 +144,7 @@ async function runModule(tag, q) {
 
   await sect('preview', async () => {
     check(await fresh(b, U + LINK), tag + ' preview: the link opens in a fresh profile');
-    const st = await b.evj("({ cart: EP.App.state.cartId, ro: EP.App.editor().textarea.readOnly, bar: !document.getElementById('previewBar').hidden, barText: document.getElementById('previewBar').textContent, groups: Array.prototype.map.call(document.querySelectorAll('#cartPick optgroup'), function (g) { return g.label; }), chip: document.getElementById('statusChip').textContent, tabs: EP.App.session().order })");
+    const st = await b.evj("({ cart: EP.App.state.cartId, ro: EP.App.editor().textarea.readOnly, bar: !document.getElementById('previewBar').hidden, barText: document.getElementById('previewBar').textContent, groups: Array.prototype.map.call(document.querySelectorAll('#cartPick optgroup'), function (g) { return g.label; }), chip: document.getElementById('statusChip').dataset.state, tabs: EP.App.session().order })");
     check(st.cart === '#link' && st.ro && st.bar && /Shared cart: HELLO\./.test(st.barText) && /read-only preview/.test(st.barText), tag + ' preview: opens read-only with the banner ' + JSON.stringify(st.barText.slice(0, 60)));
     check(st.groups.join() === 'Carts,Shared link', tag + ' preview: the picker has the Shared link group ' + st.groups.join());
     check(st.tabs.join() === 'main.ember,util.ember,lonely.ember', tag + ' preview: every file of the cart travelled ' + st.tabs.join());
@@ -176,7 +176,7 @@ async function runModule(tag, q) {
     await b.clickText('#previewBar button', 'Save as my cart');
     check(!!(await dialog(b)) && (await dialog(b)).title === 'Save as my cart', tag + ' save-as: a dialog asks for the name');
     await fill(b, 'Wick' + "'" + 's garden');
-    await b.clickText('.ep-modal button', 'Save');
+    await b.clickText('.dlg-ask button', 'Save');
     check(await b.wait("EP.App.state.cartId === 'my_wick_s_garden'", 10000), tag + ' save-as: the page switches to the new cart ' + (await b.ev('EP.App.state.cartId')));
     await b.wait(`!!localStorage.getItem(${JSON.stringify(NS + 'mycarts')}) && !!localStorage.getItem(${JSON.stringify(NS + 'draft:my_wick_s_garden')}) && !!localStorage.getItem(${JSON.stringify(NS + 'fdraft:my_wick_s_garden:util.ember')}) && !!localStorage.getItem(${JSON.stringify(NS + 'files:my_wick_s_garden')}) && location.hash === '' && document.getElementById('previewBar').hidden`, 8000);
     const d = await b.lsDump(), reg = JSON.parse(d[NS + 'mycarts'] || 'null');
@@ -195,11 +195,11 @@ async function runModule(tag, q) {
     check(await b.wait("EP.App.state.cartId === '#link'", 10000), tag + ' hashchange: a link pasted into an open tab opens a preview');
     await b.clickText('#previewBar button', 'Save as my cart');
     await fill(b, "Wick's garden");
-    await b.clickText('.ep-modal button', 'Save');
-    await b.wait("!!document.querySelector('.ep-modal')", 5000);
+    await b.clickText('.dlg-ask button', 'Save');
+    await b.wait("!!document.querySelector('.dlg-ask')", 5000);
     const d1 = await dialog(b);
     check(d1 && /^Replace/.test(d1.title) && d1.buttons.join('|').indexOf('Save as a copy') >= 0, tag + ' conflicts: the same name asks Replace or copy ' + JSON.stringify(d1 && d1.buttons));
-    await b.clickText('.ep-modal button', 'Save as a copy');
+    await b.clickText('.dlg-ask button', 'Save as a copy');
     check(await b.wait("EP.App.state.cartId === 'my_wick_s_garden_2'", 10000), tag + ' conflicts: the copy gets _2 ' + (await b.ev('EP.App.state.cartId')));
     await b.ev('location.hash = ' + JSON.stringify(LINK));
     await sleep(500);   // negative control: confirm hashchange does not reopen a link that is already saved
@@ -215,8 +215,8 @@ async function runModule(tag, q) {
     const link2 = await b.ev('(async function () { const e = await EP.CartShare.encode({ title: "Wick\'s garden", files: { "main.ember": "// a different cart\\n" } }, null); return e.fragment; })()');
     await b.ev('location.hash = ' + JSON.stringify(link2));
     check(await b.wait("EP.App.state.cartId === '#link'", 10000), tag + ' conflicts: a second link opens');
-    await b.clickText('#previewBar button', 'Save as my cart'); await fill(b, "Wick's garden"); await b.clickText('.ep-modal button', 'Save'); await b.wait("!!document.querySelector('.ep-modal')", 5000);
-    await b.clickText('.ep-modal button', "Replace Wick's garden"); await b.wait("EP.App.state.cartId === 'my_wick_s_garden' && EP.App.editor().getValue() === '// a different cart\\n'", 10000);
+    await b.clickText('#previewBar button', 'Save as my cart'); await fill(b, "Wick's garden"); await b.clickText('.dlg-ask button', 'Save'); await b.wait("!!document.querySelector('.dlg-ask')", 5000);
+    await b.clickText('.dlg-ask button', "Replace Wick's garden"); await b.wait("EP.App.state.cartId === 'my_wick_s_garden' && EP.App.editor().getValue() === '// a different cart\\n'", 10000);
     const d = await b.lsDump();
     check(Object.keys(d).some((k) => k.indexOf(NS + 'prev:my_wick_s_garden:cart') === 0) && /my own words/.test(Object.keys(d).filter((k) => k.indexOf('prev:my_wick_s_garden:cart') > 0).map((k) => d[k]).join()), tag + ' conflicts: Replace keeps the replaced project under prev:');
     check((await b.ev('EP.App.editor().getValue()')) === '// a different cart\n', tag + ' conflicts: the replaced cart now holds the new files');
@@ -242,7 +242,7 @@ async function once() {
 
   await sect('cut', async () => {
     await fresh(b, BASE + LINK.slice(0, -30));
-    const st = await b.evj("({ cart: EP.App.state.cartId, bar: document.getElementById('previewBar').hidden, status: document.getElementById('statusText').textContent, chip: document.getElementById('statusChip').textContent })");
+    const st = await b.evj("({ cart: EP.App.state.cartId, bar: document.getElementById('previewBar').hidden, status: document.getElementById('statusText').textContent, chip: document.getElementById('statusChip').dataset.state })");
     check(st.cart !== '#link' && st.bar && /cut short or changed/.test(st.status) && st.chip === 'LIVE', 'cut: a cut link shows the reason and the visitor\'s own cart runs (' + st.cart + ', ' + st.chip + ')');
   });
 
@@ -287,7 +287,7 @@ async function once() {
 
   await sect('embed', async () => {
     check(await fresh(b, BASE + '?embed=1&view=code' + LINK), 'embed: a page at ?embed=1 with a fragment loads');
-    const st = await b.evj("({ cart: EP.App.state.cartId, ro: EP.App.editor().textarea.readOnly, open: document.querySelector('.embed-open').href, bar: document.getElementById('previewBar').hidden, chip: document.getElementById('statusChip').textContent, files: EP.App.session().order })");
+    const st = await b.evj("({ cart: EP.App.state.cartId, ro: EP.App.editor().textarea.readOnly, open: document.querySelector('.embed-open').href, bar: document.getElementById('previewBar').hidden, chip: document.getElementById('statusChip').dataset.state, files: EP.App.session().order })");
     check(st.cart === '#link' && !st.ro && st.chip === 'LIVE' && st.files.length === 3, 'embed: the shared cart runs, editable in memory (' + st.chip + ', ' + st.files.length + ' files)');
     check(/#share=1\./.test(st.open) && st.open.indexOf('embed') < 0, 'embed: Open in Ember Pocket carries the link ' + st.open.slice(0, 80));
     check(Object.keys(await b.lsDump()).length === 0, 'embed: storage is untouched');
@@ -383,36 +383,36 @@ async function once() {
     };
     const idBefore0 = await a.ev('EP.App.state.cartId');
     await pick(path.join(dl, 'hello.cart.json'));
-    await a.wait("!!document.querySelector('.ep-modal') || (EP.App.state.cartId !== " + JSON.stringify(idBefore0) + " && EP.App.state.loaded)", 10000);
+    await a.wait("!!document.querySelector('.dlg-ask') || (EP.App.state.cartId !== " + JSON.stringify(idBefore0) + " && EP.App.state.loaded)", 10000);
     const d1 = await dialog(a);
     check(d1 === null, 'downloads: a project file that names a shipped cart never offers to replace it ' + JSON.stringify(d1));
     await a.wait("/^my_hello/.test(EP.App.state.cartId) && EP.App.state.loaded", 10000);
     const s1 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
     check(/^my_hello/.test(s1.id) && Object.keys(s1.s.texts).join() === 'main.ember,util.ember,lonely.ember' && s1.s.texts['lonely.ember'] === THREE['lonely.ember'] && s1.s.texts['main.ember'] === MAIN3, 'downloads: the project imports back to the same files in a new cart ' + s1.id);
     await pick(path.join(dl, 'hello.ember'));
-    await a.wait("!!document.querySelector('.ep-modal') || (EP.App.state.cartId !== " + JSON.stringify(s1.id) + " && EP.App.state.loaded)", 10000);
+    await a.wait("!!document.querySelector('.dlg-ask') || (EP.App.state.cartId !== " + JSON.stringify(s1.id) + " && EP.App.state.loaded)", 10000);
     const d2 = await dialog(a);
-    if (d2) { await a.clickText('.ep-modal button', 'Import as a copy'); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s1.id) + " && EP.App.state.loaded && !document.querySelector('.ep-modal')", 10000); }
+    if (d2) { await a.clickText('.dlg-ask button', 'Import as a copy'); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s1.id) + " && EP.App.state.loaded && !document.querySelector('.dlg-ask')", 10000); }
     const s2 = await a.evj('({ id: EP.App.state.cartId, s: EP.App.session() })');
     check(s2.id !== s1.id && Object.keys(s2.s.texts).join() === 'main.ember,util.ember' && s2.s.texts['util.ember'] === UTIL, 'downloads: the .ember splits back into main and util ' + s2.id);
     await a.ev("window.__made = []; new MutationObserver(function (ms) { ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.nodeType === 1 && (/^(IMG|B|IFRAME|SCRIPT|STYLE|LINK)$/i.test(n.tagName))) window.__made.push(n.tagName); }); }); }).observe(document, { childList: true, subtree: true })");
     // the page's own markup, with the words that make text look like ember (the page's help says "global tile swap") taken out
     const html = fs.readFileSync(path.join(root, 'web', 'console', 'index.html'), 'utf8').replace(/\b(fn|struct|global|static_assert)\b/g, 'xx');
     const markup = path.join(OUT, 'markup.html'); fs.writeFileSync(markup, html);
-    await pick(markup); await a.wait("!!document.querySelector('.ep-modal')", 8000);
+    await pick(markup); await a.wait("!!document.querySelector('.dlg-ask')", 8000);
     check((await dialog(a) || {}).title === 'Import this text?', 'downloads: a file with no fn, struct or global asks before it is imported');
-    await a.clickText('.ep-modal button', 'Import anyway'); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s2.id) + " && EP.App.state.loaded && !document.querySelector('.ep-modal')", 10000);
+    await a.clickText('.dlg-ask button', 'Import anyway'); await a.wait("EP.App.state.cartId !== " + JSON.stringify(s2.id) + " && EP.App.state.loaded && !document.querySelector('.dlg-ask')", 10000);
     const s3 = await a.evj('({ id: EP.App.state.cartId, main: EP.App.session().texts["main.ember"], made: window.__made })');
     check(s3.id !== s2.id && /^my_/.test(s3.id) && s3.main === html && s3.made.length === 0, 'downloads: a file of another kind is read as source into a new cart and creates no element ' + s3.id + ' ' + JSON.stringify(s3.made));
     const slow = path.join(OUT, 'slow.ember'); fs.writeFileSync(slow, 'http://' + '?'.repeat(48000) + '#a#share=');
-    const t0 = Date.now(); await pick(slow); await a.wait("document.querySelector('.ep-modal')", 5000);
+    const t0 = Date.now(); await pick(slow); await a.wait("document.querySelector('.dlg-ask')", 5000);
     check(Date.now() - t0 < 2500 && /web address/.test((await dialog(a) || {}).text || ''), 'downloads: text with 48,000 ? and a #share= marker is refused as a web address in ' + (Date.now() - t0) + ' ms, not seconds');
-    await a.clickText('.ep-modal button', 'OK'); await a.wait("!document.querySelector('.ep-modal')", 5000);
+    await a.clickText('.dlg-ask button', 'OK'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
     const bad = path.join(OUT, 'bad.cart.json'); fs.writeFileSync(bad, JSON.stringify({ format: 'ember-cart', v: 1, title: 'x', entry: 'main.ember', files: { 'main.ember': 'x', '../evil.ember': 'y' } }));
-    await pick(bad); await a.wait("!!document.querySelector('.ep-modal')", 8000);
+    await pick(bad); await a.wait("!!document.querySelector('.dlg-ask')", 8000);
     const dn = await dialog(a);
     check(dn && dn.buttons.join() === 'OK' && /file name/.test(dn.text), 'downloads: a refused file is explained in a dialog with one OK button ' + JSON.stringify(dn && dn.buttons));
-    await a.clickText('.ep-modal button', 'OK');
+    await a.clickText('.dlg-ask button', 'OK');
   });
 
   await sect('hung', async () => {
@@ -457,9 +457,9 @@ async function once() {
 
   await sect('mine', async () => {
     await fresh(a, BASE);
-    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("!!document.querySelector('.ep-modal')", 5000);
+    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("!!document.querySelector('.dlg-ask')", 5000);
     check((await dialog(a)).title === 'New cart', 'mine: New cart asks for a name');
-    await fill(a, 'Garden'); await a.clickText('.ep-modal button', 'Create');
+    await fill(a, 'Garden'); await a.clickText('.dlg-ask button', 'Create');
     check(await a.wait("EP.App.state.cartId === 'my_garden'", 10000), 'mine: the new cart opens ' + (await a.ev('EP.App.state.cartId')));
     check(await a.ev("EP.App.editor().getValue().length > 100 && !EP.App.editor().textarea.readOnly"), 'mine: it starts from HELLO\'s code and is editable');
     await a.ev('EP.App.editor().focus(); EP.App.editor().selectAll()'); await a.insert('// garden notes\n' + HELLO);
@@ -468,22 +468,22 @@ async function once() {
     check((await a.ev('EP.App.state.cartId')) === 'my_garden' && (await a.ev('EP.App.editor().getValue().indexOf("garden notes") === 3')), 'mine: it survives a reload with its edits');
     let m = await openShare(a);
     check(!!btnOf(m, 'Rename') && !!btnOf(m, 'Delete'), 'mine: Rename and Delete show for one of My carts');
-    await a.clickText('#sharePop button', 'Rename'); await fill(a, 'Garden two'); await a.clickText('.ep-modal button', 'Rename');
+    await a.clickText('#sharePop button', 'Rename'); await fill(a, 'Garden two'); await a.clickText('.dlg-ask button', 'Rename');
     await a.wait("document.querySelector('#cartPick').selectedOptions[0].textContent === 'Garden two'", 5000);
     check((await a.ev("document.querySelector('#cartPick').selectedOptions[0].textContent")) === 'Garden two' && (await a.ev('EP.App.state.cartId')) === 'my_garden', 'mine: Rename keeps the id');
     await openShare(a); await a.clickText('#sharePop button', 'Delete');
     const dd = await dialog(a);
     check(dd && /its saves from this browser/.test(dd.text) && dd.buttons.indexOf('Download project') === 0, 'mine: Delete asks and offers the download first');
-    await a.clickText('.ep-modal button', 'Delete');
+    await a.clickText('.dlg-ask button', 'Delete');
     await a.wait("EP.App.state.cartId !== 'my_garden' && EP.App.state.loaded", 10000);
     const d = await a.lsDump();
     check((await a.ev('EP.App.state.cartId')) !== 'my_garden' && !Object.keys(d).some((k) => k.indexOf('my_garden') > 0 && k.indexOf('trash') < 0 && k.indexOf('mycarts') < 0), 'mine: deleted, the cart and its keys are gone');
     await a.ev(a.byText('#logList button.link', 'Put back Garden two') + '.click()');
     await a.wait("Array.prototype.some.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value === 'my_garden'; })", 5000);
     check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).indexOf('my_garden') >= 0, 'mine: the Log put it back');
-    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("!!document.querySelector('.ep-modal')", 5000);
-    await fill(a, 'fn plain() {}\n'); await a.ev(`document.querySelector('.ep-modal-input').value = ${JSON.stringify(BASE + LINK)}`);
-    await a.clickText('.ep-modal button', 'Import');
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("!!document.querySelector('.dlg-ask')", 5000);
+    await fill(a, 'fn plain() {}\n'); await a.ev(`document.querySelector('.dlg-input').value = ${JSON.stringify(BASE + LINK)}`);
+    await a.clickText('.dlg-ask button', 'Import');
     await a.wait("/^my_hello/.test(EP.App.state.cartId) && EP.App.state.loaded", 10000);
     const st = await a.evj('({ id: EP.App.state.cartId, n: EP.App.session().order.length })');
     check(/^my_hello/.test(st.id) && st.n === 3, 'mine: a pasted link imports as one of My carts, editable ' + st.id);
@@ -502,9 +502,9 @@ async function once() {
     for (const scheme of ['light', 'dark']) {
       await a.g.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
       await openShare(a);
-      const c = await a.rectOf("document.querySelector('#sharePop .share-primary')");
+      const c = await a.rectOf("document.querySelector('#sharePop .tb-main')");
       await a.g.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.cx, y: c.cy, button: 'none' }); await sleep(250);
-      const r = await a.ev("window.__ratio(document.querySelector('#sharePop .share-primary'))");
+      const r = await a.ev("window.__ratio(document.querySelector('#sharePop .tb-main'))");
       check(r >= 4.5, 'review1: a hovered primary button reads at contrast ' + r.toFixed(1) + ' in ' + scheme);
       if (scheme === 'light') await a.shot('fix1_hover_primary_light');
       await a.key('Escape', 'Escape', 27);
@@ -549,19 +549,19 @@ async function once() {
     await a.ev("Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('refused')) }, configurable: true }); document.execCommand = () => false");
     await openShare(a);
     await a.clickText('#sharePop button', 'Copy link');
-    await a.wait("document.querySelector('#sharePop .share-primary').textContent === 'Not copied' && !!document.querySelector('.ep-modal textarea')", 5000);
-    check((await a.ev("document.querySelector('#sharePop .share-primary').textContent")) === 'Not copied' && !!(await a.ev("document.querySelector('.ep-modal textarea')")), 'round42: with the clipboard and the fallback refused, Copy link says Not copied and shows the link to copy by hand');
-    const manual = await a.evj("(function () { const t = document.activeElement; return { box: t.matches('.ep-modal textarea'), from: t.selectionStart, to: t.selectionEnd, n: (t.value || '').length }; })()");
+    await a.wait("document.querySelector('#sharePop .tb-main').textContent === 'Not copied' && !!document.querySelector('.dlg-ask textarea')", 5000);
+    check((await a.ev("document.querySelector('#sharePop .tb-main').textContent")) === 'Not copied' && !!(await a.ev("document.querySelector('.dlg-ask textarea')")), 'round42: with the clipboard and the fallback refused, Copy link says Not copied and shows the link to copy by hand');
+    const manual = await a.evj("(function () { const t = document.activeElement; return { box: t.matches('.dlg-ask textarea'), from: t.selectionStart, to: t.selectionEnd, n: (t.value || '').length }; })()");
     check(manual.box && manual.n > 0 && manual.from === 0 && manual.to === manual.n, 'round43: the focus is in that dialog\'s text, all of it selected ' + JSON.stringify(manual));
     const tab = async (modifiers) => {
       const k = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers };
       await a.g.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, k)); await a.g.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, k)); await sleep(80);
-      return a.ev("(document.activeElement.closest('.ep-modal') ? '' : 'out:') + document.activeElement.tagName");
+      return a.ev("(document.activeElement.closest('.dlg-ask') ? '' : 'out:') + document.activeElement.tagName");
     };
     const tabbed = [];
     for (const shift of [0, 0, 0, 8, 8, 8]) tabbed.push(await tab(shift));
     check(tabbed.every((x) => !x.startsWith('out:')), 'round43: Tab and Shift+Tab stay in the dialog (' + tabbed.join(' ') + ')');
-    await a.clickText('.ep-modal button', 'OK'); await sleep(200);
+    await a.clickText('.dlg-ask button', 'OK'); await sleep(200);
     await a.key('Escape', 'Escape', 27);
 
     // the menu follows the keyboard: focus stays on the choice just changed, leaving the menu closes it, a cart switch closes it
@@ -593,8 +593,8 @@ async function once() {
 
     // the trash holds one cart: an older Put back says so and restores nothing
     await fresh(a, BASE);
-    const newCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.ep-modal button', 'Create'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId !== " + JSON.stringify(prev) + " && EP.App.state.loaded", 8000); };
-    const delCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.ep-modal')", 5000); await a.clickText('.ep-modal button', 'Delete'); await a.wait("/Deleted /.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000); await a.clickText('.ep-modal button', 'Keep it deleted'); await a.wait("!document.querySelector('.ep-modal')", 5000); };
+    const newCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.dlg-ask button', 'Create'); await a.wait("!document.querySelector('.dlg-ask') && EP.App.state.cartId !== " + JSON.stringify(prev) + " && EP.App.state.loaded", 8000); };
+    const delCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.dlg-ask')", 5000); await a.clickText('.dlg-ask button', 'Delete'); await a.wait("/Deleted /.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 8000); await a.clickText('.dlg-ask button', 'Keep it deleted'); await a.wait("!document.querySelector('.dlg-ask')", 5000); };
     await newCart('First one'); await delCart();
     check(/Deleted First one/.test(await a.ev("document.getElementById('statusText').textContent")) && !!(await a.ev("document.querySelector('#statusText button.link')")), 'review1: Delete says what happened on the status line, with Put back');
     await newCart('Second one'); await delCart();
@@ -611,17 +611,17 @@ async function once() {
     await newCart('Keeper');
     await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves:local:my_keeper')}, '[11,22,33]'); localStorage.setItem(${JSON.stringify(NS + 'saves-stamp:local:my_keeper')}, 'other-tab.1')`);
     const keeper = (files, extra) => JSON.stringify(Object.assign({ format: 'ember-cart', v: 1, title: 'Keeper', id: 'my_keeper', entry: 'main.ember', files }, extra || {}));
-    const pasteIn = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000); const prev = await a.ev('EP.App.state.cartId'); await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`); await a.clickText('.ep-modal button', 'Import'); await a.wait("!document.querySelector('.ep-modal-input') && (!!document.querySelector('.ep-modal') || (EP.App.state.cartId !== " + JSON.stringify(prev) + " && EP.App.state.loaded))", 8000); };
+    const pasteIn = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000); const prev = await a.ev('EP.App.state.cartId'); await a.ev(`(function () { const i = document.querySelector('.dlg-input'); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`); await a.clickText('.dlg-ask button', 'Import'); await a.wait("!document.querySelector('.dlg-input') && (!!document.querySelector('.dlg-ask') || (EP.App.state.cartId !== " + JSON.stringify(prev) + " && EP.App.state.loaded))", 8000); };
     await pasteIn(keeper({ 'main.ember': HELLO.replace('return 1;', 'save(0, 99); save(1, 99); return 1;') }));
     const dk = await dialog(a);
     check(dk && dk.buttons.join('|') === 'Import as a copy|Replace Keeper|Cancel', 'review1: the conflict lists the copy first ' + JSON.stringify(dk && dk.buttons));
     check(await a.ev("document.activeElement.textContent === 'Import as a copy'"), 'review1: and the copy has the focus, not Replace');
     check(/copy of its saves/.test(dk.text) && !/Saves are not touched/.test(dk.text), 'review1: the text says what happens to the saves');
-    const danger = await a.evj("(function () { const d = document.querySelector('.ep-modal .tb-danger'), s = getComputedStyle(d); return { bg: s.backgroundColor, copy: getComputedStyle(document.querySelector('.ep-modal .share-primary')).backgroundColor }; })()");
+    const danger = await a.evj("(function () { const d = document.querySelector('.dlg-ask .tb-danger'), s = getComputedStyle(d); return { bg: s.backgroundColor, copy: getComputedStyle(document.querySelector('.dlg-ask .tb-main')).backgroundColor }; })()");
     check(danger.bg === 'rgba(0, 0, 0, 0)' && danger.bg !== danger.copy, 'review1: Replace is an outline, the copy is the filled button ' + JSON.stringify(danger));
     await a.shot('fix1_import_conflict');
-    await a.clickText('.ep-modal button', 'Replace Keeper');
-    await a.wait(`!document.querySelector('.ep-modal') && !!localStorage.getItem(${JSON.stringify(NS + 'saves-prev')}) && /Restore the project/.test(document.getElementById('statusText').textContent || '')`, 10000);
+    await a.clickText('.dlg-ask button', 'Replace Keeper');
+    await a.wait(`!document.querySelector('.dlg-ask') && !!localStorage.getItem(${JSON.stringify(NS + 'saves-prev')}) && /Restore the project/.test(document.getElementById('statusText').textContent || '')`, 10000);
     const prev = JSON.parse(await a.ev(`localStorage.getItem(${JSON.stringify(NS + 'saves-prev')})`) || 'null');
     check(prev && prev.change === 'replace' && prev.carts.some((c) => c.id === 'my_keeper' && c.slots.join() === '11,22,33'), 'review1: Replace set the saves aside for Put back previous saves ' + JSON.stringify(prev && prev.carts));
     check((await a.ev(`Array.prototype.filter.call(document.querySelectorAll('#logList li'), function (li) { return /Restore the project/.test(li.textContent); }).length`)) === 1, 'review1: the kept project is offered once in the Log');
@@ -661,12 +661,12 @@ async function once() {
     const desk = async (p, w, h) => { await p.g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await p.g.send('Emulation.setEmulatedMedia', { features: [] }); };
     await desk(a, 1280, 900);
     const picker = () => a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })");
-    const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.ep-modal button', 'Create'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId !== " + JSON.stringify(prev), 8000); };
-    const renameTo = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'Rename'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, name); await a.clickText('.ep-modal button', 'Rename'); await a.wait("!document.querySelector('.ep-modal')", 8000); };
+    const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.dlg-ask button', 'Create'); await a.wait("!document.querySelector('.dlg-ask') && EP.App.state.cartId !== " + JSON.stringify(prev), 8000); };
+    const renameTo = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'Rename'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, name); await a.clickText('.dlg-ask button', 'Rename'); await a.wait("!document.querySelector('.dlg-ask')", 8000); };
     const saveAs = async (name) => {
       await go(a, BASE + (LINK || await hostileLink({ title: 'HELLO', files: { 'main.ember': HELLO } }))); await ready(a);
-      await a.clickText('#previewBar button', 'Save as my cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, name); await a.clickText('.ep-modal button', 'Save');
-      await a.wait("document.querySelector('.ep-modal') || EP.App.state.cartId !== '#link'", 8000);
+      await a.clickText('#previewBar button', 'Save as my cart'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, name); await a.clickText('.dlg-ask button', 'Save');
+      await a.wait("document.querySelector('.dlg-ask') || EP.App.state.cartId !== '#link'", 8000);
     };
     const status = () => a.ev("document.getElementById('statusText').textContent");
     await fresh(a, BASE);
@@ -678,30 +678,30 @@ async function once() {
     await saveAs('Racer');
     const d1 = await dialog(a);
     check(d1 && d1.title === 'Replace Racer?', 'review2: Save as the new name of a renamed cart asks to replace it ' + JSON.stringify(d1 && d1.title));
-    await a.clickText('.ep-modal button', 'Cancel'); await a.wait("!document.querySelector('.ep-modal')", 5000);
-    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000);
+    await a.clickText('.dlg-ask button', 'Cancel'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000);
     await fill(a, JSON.stringify({ format: 'ember-cart', v: 1, title: 'Racer', entry: 'main.ember', files: { 'main.ember': 'fn tick() {}\n' } }));
-    await a.clickText('.ep-modal button', 'Import'); await a.wait("/Import Racer/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 5000);
+    await a.clickText('.dlg-ask button', 'Import'); await a.wait("/Import Racer/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 5000);
     const d2 = await dialog(a);
     check(d2 && d2.title === 'Import Racer' && /Racer/.test(d2.text), 'review2: importing a project with the new name asks too ' + JSON.stringify(d2 && d2.title));
-    await a.clickText('.ep-modal button', 'Cancel'); await a.wait("!document.querySelector('.ep-modal')", 5000);
+    await a.clickText('.dlg-ask button', 'Cancel'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
     await makeCart('Third'); await renameTo('racer');
     const names = (await picker()).filter((x) => /=(racer|racer 2)$/i.test(x));
     check(names.length === 2 && new Set(names.map((x) => x.split('=')[1].toLowerCase())).size === 2, 'review2: Rename onto an existing title never makes two of one name ' + names.join('|'));
     check(/was taken/.test(await status()), 'review2: Rename says the name was taken: ' + (await status()));
 
-    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000);
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000);
     await fill(a, 'https://example.com/some/page');
-    await a.clickText('.ep-modal button', 'Import'); await a.wait("/Cannot import this/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 5000);
+    await a.clickText('.dlg-ask button', 'Import'); await a.wait("/Cannot import this/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 5000);
     const d3 = await dialog(a);
     check(d3 && d3.title === 'Cannot import this' && /web address/.test(d3.text), 'review2: a pasted web address is refused ' + JSON.stringify(d3 && d3.title));
-    await a.clickText('.ep-modal button', 'OK'); await a.wait("!document.querySelector('.ep-modal')", 5000);
-    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000);
+    await a.clickText('.dlg-ask button', 'OK'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000);
     await fill(a, 'just some words');
-    await a.clickText('.ep-modal button', 'Import'); await a.wait("/Import this text\\?/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 5000);
+    await a.clickText('.dlg-ask button', 'Import'); await a.wait("/Import this text\\?/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 5000);
     const d4 = await dialog(a);
     check(d4 && d4.title === 'Import this text?', 'review2: text with no fn, struct or global asks first ' + JSON.stringify(d4 && d4.title));
-    await a.clickText('.ep-modal button', 'Cancel'); await a.wait("!document.querySelector('.ep-modal')", 5000);
+    await a.clickText('.dlg-ask button', 'Cancel'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
 
     // the Share menu: This browser comes second and the last row of the menu is reachable at desktop heights
     for (const [w, h] of [[1280, 900], [980, 800]]) {
@@ -728,14 +728,14 @@ async function once() {
   await sect('round3', async () => {
     await a.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     const picker = () => a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })");
-    const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.ep-modal button', 'Create'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId !== " + JSON.stringify(prev), 8000); };
-    const deleteCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.ep-modal')", 5000); await a.clickText('.ep-modal button', 'Delete'); await a.wait("/Deleted /.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000); await a.clickText('.ep-modal button', 'Keep it deleted'); await a.wait("!document.querySelector('.ep-modal')", 5000); };
-    const pasteText = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, text); await a.clickText('.ep-modal button', 'Import'); await a.wait("!document.querySelector('.ep-modal-input')", 8000); };
+    const makeCart = async (name) => { await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, name); const prev = await a.ev('EP.App.state.cartId'); await a.clickText('.dlg-ask button', 'Create'); await a.wait("!document.querySelector('.dlg-ask') && EP.App.state.cartId !== " + JSON.stringify(prev), 8000); };
+    const deleteCart = async () => { await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.dlg-ask')", 5000); await a.clickText('.dlg-ask button', 'Delete'); await a.wait("/Deleted /.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 8000); await a.clickText('.dlg-ask button', 'Keep it deleted'); await a.wait("!document.querySelector('.dlg-ask')", 5000); };
+    const pasteText = async (text) => { await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, text); await a.clickText('.dlg-ask button', 'Import'); await a.wait("!document.querySelector('.dlg-input')", 8000); };
     const status = () => a.ev("document.getElementById('statusText').textContent");
     await fresh(a, BASE);
     await makeCart('Trashy'); await deleteCart();
     await makeCart('Other');
-    await openShare(a); await a.clickText('#sharePop button', 'Rename'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, 'Trashy'); await a.clickText('.ep-modal button', 'Rename'); await a.wait("!document.querySelector('.ep-modal')", 8000);
+    await openShare(a); await a.clickText('#sharePop button', 'Rename'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, 'Trashy'); await a.clickText('.dlg-ask button', 'Rename'); await a.wait("!document.querySelector('.dlg-ask')", 8000);
     await a.ev(a.byText('#logList button.link', 'Put back Trashy') + '.click()'); await a.wait("document.querySelectorAll('#cartPick option').length >= 2 && /back as Trashy 2/.test(document.getElementById('statusText').textContent || '')", 8000);
     const titles = (await picker()).filter((o) => /^my_/.test(o)).map((o) => o.split('=')[1]);
     check(titles.length === 2 && titles.indexOf('Trashy') >= 0 && titles.indexOf('Trashy 2') >= 0, 'round3: Put back under a name another cart took restores it as Trashy 2 ' + JSON.stringify(titles));
@@ -754,7 +754,7 @@ async function once() {
     await pasteText('http://example.com/?cart=nosuchcart');
     const refusal = await dialog(a);
     check(refusal && /web address/.test(refusal.text), 'round3: a stock link for a cart this page does not ship is still refused as a web address');
-    await a.clickText('.ep-modal button', 'OK'); await a.wait("!document.querySelector('.ep-modal')", 5000);
+    await a.clickText('.dlg-ask button', 'OK'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
 
     await fresh(a, BASE);
     await pasteText('fn tick() {}\n');
@@ -815,22 +815,22 @@ async function once() {
     await b.ev('EP.App.phone.closeAll()'); await b.wait('EP.App.phone.stack().length === 0', 3000);
     await b.ev("EP.App.phone.open('code')"); await b.wait("EP.App.phone.stack().slice(-1)[0] === 'code' && !document.getElementById('previewBar').hidden", 5000);
     check(await b.ev("(function () { const e = document.getElementById('previewBar'); return !e.hidden && e.getBoundingClientRect().height > 20; })()"), 'phone: the Code sheet carries the preview banner');
-    await b.clickText('#previewBar button', 'Save as my cart'); await b.wait("document.querySelector('.ep-modal-input')", 5000);
+    await b.clickText('#previewBar button', 'Save as my cart'); await b.wait("document.querySelector('.dlg-input')", 5000);
     await fill(b, 'Phone copy');
     await b.shot('final_save_as_phone');
-    await b.clickText('.ep-modal button', 'Save');
+    await b.clickText('.dlg-ask button', 'Save');
     check(await b.wait("EP.App.state.cartId === 'my_phone_copy'", 10000), 'phone: Save as my cart works inside the code sheet');
     await b.ev('EP.App.phone.closeAll()'); await b.wait("EP.App.phone.stack().length === 0 && location.hash === ''", 5000);
     check((await b.ev('location.hash')) === '', 'phone: the fragment is gone after the sheets unwind');
 
     // a dialog opened from the More sheet sits above the sheet: its first button is what a tap reaches
     const unwind = async (p) => { await p.ev('EP.App.phone.closeAll()'); await p.wait('EP.App.phone.stack().length === 0', 4000); };
-    const topmost = (p) => p.ev("(function () { const bs = document.querySelectorAll('.ep-modal button'); const first = Array.prototype.filter.call(bs, function (x) { return !x.disabled; })[0]; if (!first) return false; const r = first.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && !!hit.closest('.ep-modal'); })()");
+    const topmost = (p) => p.ev("(function () { const bs = document.querySelectorAll('.dlg-ask button'); const first = Array.prototype.filter.call(bs, function (x) { return !x.disabled; })[0]; if (!first) return false; const r = first.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && !!hit.closest('.dlg-ask'); })()");
     const moreAction = async (p, label) => {
       await unwind(p); await p.ev("EP.App.phone.open('menu')"); await p.wait("EP.App.phone.stack().slice(-1)[0] === 'menu'", 5000);
       if (await p.ev("document.getElementById('sharePop').hidden")) await p.clickEl("document.getElementById('btnShare')"); await p.wait("(function () { var m = document.querySelector('#sharePop .share-meter'); return !!m && m.getClientRects().length > 0; })()", 15000);
       if (!selectHeight) selectHeight = await p.ev("(function () { const o = document.querySelector('.share-opts select'); return o ? o.getBoundingClientRect().height : 0; })()");
-      await p.clickText('#sharePop button', label); await p.wait("document.querySelector('.ep-modal button')", 10000);
+      await p.clickText('#sharePop button', label); await p.wait("document.querySelector('.dlg-ask button')", 10000);
       await p.ev("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     };
     let selectHeight = 0;
@@ -839,45 +839,45 @@ async function once() {
     check(await topmost(a), 'phone: Paste a link or text from the More sheet opens above the sheet');
     await a.shot('fix1_phone_paste_above_sheet');
     check(selectHeight >= 44, 'phone: the embed view select is ' + selectHeight + ' px tall (44 or more)');
-    await a.clickText('.ep-modal button', 'Cancel');
-    check(await a.ev("document.querySelectorAll('.ep-modal').length === 0"), 'phone: a tap on Cancel closes it');
+    await a.clickText('.dlg-ask button', 'Cancel');
+    check(await a.ev("document.querySelectorAll('.dlg-ask').length === 0"), 'phone: a tap on Cancel closes it');
     await moreAction(a, 'New cart');
     check(await topmost(a), 'phone: New cart from the More sheet opens above the sheet');
-    await fill(a, 'Phone mine'); await a.clickText('.ep-modal button', 'Create');
+    await fill(a, 'Phone mine'); await a.clickText('.dlg-ask button', 'Create');
     check(await a.wait("EP.App.state.cartId === 'my_phone_mine'", 8000), 'phone: a tap on Create in that dialog makes the cart');
     await moreAction(a, 'Rename');
     check(await topmost(a), 'phone: Rename from the More sheet opens above the sheet');
-    await a.clickText('.ep-modal button', 'Cancel');
+    await a.clickText('.dlg-ask button', 'Cancel');
     await moreAction(a, 'Delete');
     check(await topmost(a), 'phone: Delete from the More sheet opens above the sheet');
-    await a.clickText('.ep-modal button', 'Cancel');
+    await a.clickText('.dlg-ask button', 'Cancel');
     const sheetTitle = () => a.ev("document.querySelector('.ph-menu .ph-mtitle').textContent + '|' + document.querySelector('#cartPick').selectedOptions[0].textContent");
-    await moreAction(a, 'Rename'); await fill(a, 'Phone racer'); await a.clickText('.ep-modal button', 'Rename'); await a.wait("!document.querySelector('.ep-modal')", 8000);
+    await moreAction(a, 'Rename'); await fill(a, 'Phone racer'); await a.clickText('.dlg-ask button', 'Rename'); await a.wait("!document.querySelector('.dlg-ask')", 8000);
     await unwind(a); await a.ev("EP.App.phone.open('menu')"); await a.wait("EP.App.phone.stack().slice(-1)[0] === 'menu'", 5000);
     check(await sheetTitle() === 'Phone racer|Phone racer', 'phone: the More sheet title follows Rename ' + await sheetTitle());
-    await moreAction(a, 'Delete'); await a.clickText('.ep-modal button', 'Delete'); await a.wait("/Deleted Phone racer/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000);
+    await moreAction(a, 'Delete'); await a.clickText('.dlg-ask button', 'Delete'); await a.wait("/Deleted Phone racer/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 8000);
     const gone = await dialog(a);
     check(gone && gone.title === 'Deleted Phone racer' && gone.buttons.join('|') === 'Put back Phone racer|Keep it deleted' && /Put back stays in the Log until you delete another cart/.test(gone.text), 'phone: Delete says so in a dialog with Put back and Keep it deleted ' + JSON.stringify(gone));
     await a.shot('fix2_phone_deleted_notice');
-    await a.clickText('.ep-modal button', 'Put back Phone racer'); await a.wait("!document.querySelector('.ep-modal') && Array.prototype.some.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value === 'my_phone_mine'; })", 8000);
+    await a.clickText('.dlg-ask button', 'Put back Phone racer'); await a.wait("!document.querySelector('.dlg-ask') && Array.prototype.some.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value === 'my_phone_mine'; })", 8000);
     check((await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value; })")).indexOf('my_phone_mine') >= 0, 'phone: Put back from that dialog brings the cart back');
     await unwind(a); await a.ev("EP.App.phone.open('menu')"); await a.wait("EP.App.phone.stack().slice(-1)[0] === 'menu'", 5000);
     const afterDelete = await sheetTitle();
     check(afterDelete.split('|')[0] === afterDelete.split('|')[1], 'phone: the More sheet title matches the picker after Put back ' + afterDelete);
     await unwind(a);
     await moreAction(a, 'Paste a link or text');
-    await a.ev(`(function () { const i = document.querySelector('.ep-modal-input'); i.value = ${JSON.stringify(JSON.stringify({ format: 'ember-cart', v: 1, title: 'Phone racer', entry: 'main.ember', files: { 'main.ember': '// x\n' } }))}; i.dispatchEvent(new Event('input')); })()`);
-    await a.clickText('.ep-modal button', 'Import'); await a.wait("/^Import/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000);
+    await a.ev(`(function () { const i = document.querySelector('.dlg-input'); i.value = ${JSON.stringify(JSON.stringify({ format: 'ember-cart', v: 1, title: 'Phone racer', entry: 'main.ember', files: { 'main.ember': '// x\n' } }))}; i.dispatchEvent(new Event('input')); })()`);
+    await a.clickText('.dlg-ask button', 'Import'); await a.wait("/^Import/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 8000);
     check((await dialog(a)) && /^Import/.test((await dialog(a)).title) && await topmost(a), 'phone: the import conflict opens above the sheet');
-    await a.clickText('.ep-modal button', 'Cancel');
+    await a.clickText('.dlg-ask button', 'Cancel');
     await unwind(a);
     await fresh(b, BASE + LINK);
     await b.ev("EP.App.phone.open('menu')"); await b.wait("EP.App.phone.stack().slice(-1)[0] === 'menu'", 5000);
-    await b.clickText('#previewBarMore button', 'Save as my cart'); await b.wait("document.querySelector('.ep-modal button')", 10000);
+    await b.clickText('#previewBarMore button', 'Save as my cart'); await b.wait("document.querySelector('.dlg-ask button')", 10000);
     await b.ev("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     check(await topmost(b), 'phone: Save as my cart from the preview line of the More sheet opens above the sheet');
-    check((await b.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'phone: one tap makes one dialog');
-    await b.clickText('.ep-modal button', 'Cancel');
+    check((await b.ev("document.querySelectorAll('.dlg-ask').length")) === 1, 'phone: one tap makes one dialog');
+    await b.clickText('.dlg-ask button', 'Cancel');
     await unwind(b);
     for (const p of [a, b]) { await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await p.g.send('Emulation.setEmulatedMedia', { features: [] }); await p.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); }
   });
@@ -886,11 +886,11 @@ async function once() {
     for (const p of [a, b]) { await p.g.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await p.g.send('Emulation.setEmulatedMedia', { features: [] }); await p.g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }); }   // the phone section may have ended on an error before its own reset
     const desk = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
     const cutLink = LINK.slice(0, -30);
-    const dialogSeen = (p) => p.evj(`(function () { const m = document.querySelector('.ep-modal'); if (!m) return null; const r = m.getBoundingClientRect();
+    const dialogSeen = (p) => p.evj(`(function () { const m = document.querySelector('.dlg-ask'); if (!m) return null; const r = m.getBoundingClientRect();
       return { title: m.querySelector('h3').textContent, text: m.textContent, inView: r.width > 100 && r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1, hash: location.hash }; })()`);
     for (const [label, metrics] of [['1280x900', desk], ['390x844', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }]]) {
       await b.g.send('Emulation.setDeviceMetricsOverride', metrics);
-      await fresh(b, BASE + cutLink); await b.wait("document.querySelector('.ep-modal h3')", 5000);
+      await fresh(b, BASE + cutLink); await b.wait("document.querySelector('.dlg-ask h3')", 5000);
       const d = await dialogSeen(b);
       check(!!d && d.title === 'Cannot open this link' && /cut short or changed/.test(d.text) && d.inView, 'round31: a cut link opens a dialog in view at ' + label + ' ' + JSON.stringify(d && d.title));
       check(!!d && d.hash === '', 'round31: and the fragment is gone, so a reload does not repeat it at ' + label);
@@ -946,7 +946,7 @@ async function once() {
 
     await fresh(a, BASE);
     const clip = 'fn a() {}\n// --- begin import: ' + 'a'.repeat(59) + '.ember ---\nfn b() {}\n// --- end import: ' + 'a'.repeat(59) + '.ember ---\n';
-    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, clip); await a.clickText('.ep-modal button', 'Import'); await a.wait("/Cannot import this/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000);
+    await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, clip); await a.clickText('.dlg-ask button', 'Import'); await a.wait("/Cannot import this/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 8000);
     const refused = await dialog(a);
     check(!!refused && refused.title === 'Cannot import this' && /at most 64 characters/.test(refused.text), 'round31: pasted source with a 65 character file name is refused ' + JSON.stringify(refused && refused.text.slice(0, 60)));
 
@@ -954,12 +954,12 @@ async function once() {
     const importTwice = async (title) => {
       const text = Share.projectFileText({ title: title, files: { 'main.ember': HELLO } });
       for (let i = 0; i < 2; i++) {
-        await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, text); await a.clickText('.ep-modal button', 'Import'); await a.wait("!document.querySelector('.ep-modal-input')", 8000);
+        await openShare(a); await a.clickText('#sharePop button', 'Paste a link or text'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, text); await a.clickText('.dlg-ask button', 'Import'); await a.wait("!document.querySelector('.dlg-input')", 8000);
       }
-      await a.clickText('.ep-modal button', 'Import as a copy');
+      await a.clickText('.dlg-ask button', 'Import as a copy');
       const t0 = Date.now();
       const answered = await Promise.race([a.ev('1 + 1').then(() => true), sleep(8000).then(() => false)]);
-      await a.wait("!document.querySelector('.ep-modal') && document.querySelectorAll('#cartPick option[value^=my_]').length >= 2", 8000);
+      await a.wait("!document.querySelector('.dlg-ask') && document.querySelectorAll('#cartPick option[value^=my_]').length >= 2", 8000);
       return { answered: answered, ms: Date.now() - t0, titles: (await a.evj("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.value + '=' + o.textContent; })")).filter((o) => /^my_/.test(o)).map((o) => o.split('=')[1]) };
     };
     for (const title of ['Run 9007199254740992', 'Level 100000000000000000000', 'Num 99999999999999999999999']) {
@@ -973,26 +973,26 @@ async function once() {
 
     await fresh(a, BASE);
     await stage(a, 'hello', { 'main.ember': 'import "' + LEGACY + '";\n' + HELLO, [LEGACY]: 'fn legacy() {}\n' }); await go(a, BASE); await ready(a);
-    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, 'Longy');
-    await a.ev("document.querySelectorAll('.ep-modal input[type=radio]')[1].click()");
-    await a.clickText('.ep-modal button', 'Create'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId === 'my_longy'", 8000);
+    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, 'Longy');
+    await a.ev("document.querySelectorAll('.dlg-ask input[type=radio]')[1].click()");
+    await a.clickText('.dlg-ask button', 'Create'); await a.wait("!document.querySelector('.dlg-ask') && EP.App.state.cartId === 'my_longy'", 8000);
     const longy = await openShare(a);
     check(btnOf(longy, 'Download project').d, 'round32: the Longy cart has the long name and no project download');
     await a.key('Escape', 'Escape', 27);
-    await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.ep-modal h3')", 5000);
+    await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.dlg-ask h3')", 5000);
     const del = await dialog(a);
-    check(!!del && /^Delete Longy/.test(del.title) && del.buttons.indexOf('Download project') < 0 && /rename it to download/.test(del.text) && (await a.ev("document.querySelectorAll('.ep-modal').length")) === 1, 'round32: Delete of a cart with a long file name offers no download and says why ' + JSON.stringify(del));
+    check(!!del && /^Delete Longy/.test(del.title) && del.buttons.indexOf('Download project') < 0 && /rename it to download/.test(del.text) && (await a.ev("document.querySelectorAll('.dlg-ask').length")) === 1, 'round32: Delete of a cart with a long file name offers no download and says why ' + JSON.stringify(del));
     await a.shot('r3_fix2_delete_long_name');
-    await a.clickText('.ep-modal button', 'Cancel'); await a.wait("!document.querySelector('.ep-modal')", 5000);
+    await a.clickText('.dlg-ask button', 'Cancel'); await a.wait("!document.querySelector('.dlg-ask')", 5000);
 
     await fresh(a, BASE);
-    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.ep-modal-input')", 5000); await fill(a, 'Trashy'); await a.clickText('.ep-modal button', 'Create'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId === 'my_trashy'", 8000);
-    await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.ep-modal h3')", 5000); await a.clickText('.ep-modal button', 'Delete'); await a.wait("/Deleted Trashy/.test((document.querySelector('.ep-modal h3') || {}).textContent || '')", 8000);
-    await a.clickText('.ep-modal button', 'Put back Trashy'); await a.wait("!document.querySelector('.ep-modal') && EP.App.state.cartId === 'my_trashy'", 8000);
+    await openShare(a); await a.clickText('#sharePop button', 'New cart'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, 'Trashy'); await a.clickText('.dlg-ask button', 'Create'); await a.wait("!document.querySelector('.dlg-ask') && EP.App.state.cartId === 'my_trashy'", 8000);
+    await openShare(a); await a.clickText('#sharePop button', 'Delete'); await a.wait("document.querySelector('.dlg-ask h3')", 5000); await a.clickText('.dlg-ask button', 'Delete'); await a.wait("/Deleted Trashy/.test((document.querySelector('.dlg-ask h3') || {}).textContent || '')", 8000);
+    await a.clickText('.dlg-ask button', 'Put back Trashy'); await a.wait("!document.querySelector('.dlg-ask') && EP.App.state.cartId === 'my_trashy'", 8000);
     check((await a.ev('EP.App.state.cartId')) === 'my_trashy' && (await a.ev("document.getElementById('cartPick').value")) === 'my_trashy', 'round32: Put back from the notice opens the cart it restored (' + await a.ev('EP.App.state.cartId') + ')');
 
     await fresh(b, BASE + LINK.slice(0, -30));
-    const boot = await b.evj("({ modal: !!document.querySelector('.ep-modal'), active: document.activeElement && document.activeElement.textContent })");
+    const boot = await b.evj("({ modal: !!document.querySelector('.dlg-ask'), active: document.activeElement && document.activeElement.textContent })");
     await b.shot('r3_fix2_boot_cut_link_focus');
     check(boot.modal && boot.active === 'OK', 'round32: a link that cannot be read leaves the focus on the dialog\'s OK, not the game ' + JSON.stringify(boot));
   });

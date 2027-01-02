@@ -32,6 +32,7 @@ import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
 import { decodePng } from '../display/gl/png.mjs';
+import { openGame } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 // the number of files of HOMEFIRE is what its folder holds (the cart grows)
@@ -315,11 +316,11 @@ async function main() {
         const pickGap = await ev(`(function () { const s = document.getElementById('cartPick'); return Math.round(s.parentElement.getBoundingClientRect().right - s.getBoundingClientRect().right); })()`);
         check(pickGap >= 0 && pickGap <= 20, T('the cart picker fills its row of the sheet (' + pickGap + ' px short of the row end)'));
         // the launcher is first in the picker now and the cart opened is last_ember: take another one than that
-        await ev(`(function () { const s = document.getElementById('cartPick'); s.value = Array.prototype.filter.call(s.options, function (o) { return o.value !== 'last_ember'; })[0].value; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await ev(openGame('hello'));
         await wait("EP.App.state.cartId !== 'last_ember'", 8000);
         const title = await ev(`document.querySelector('${M} .ph-mtitle').textContent`);
         check((await ev('EP.App.state.cartId')) === (await ev("document.getElementById('cartPick').value")) && title.length > 0 && title !== 'LAST EMBER', T('the cart picker switches the cart (' + await ev('EP.App.state.cartId') + ')'));
-        await ev(`(function () { const s = document.getElementById('cartPick'); s.value = 'last_ember'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await ev(openGame('last_ember'));
         await wait("EP.App.state.cartId === 'last_ember' && EP.App.state.loaded", 8000);
 
         // panels: Log and Music from the menu, Saves and Docs from the bar (or the menu)

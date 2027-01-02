@@ -24,6 +24,7 @@ const ROOT = path.resolve(args[0]);
 const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const AuthPublishUi = require(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'));
+const Publish = require(path.join(ROOT, 'web', 'console', 'ui_publish.js'));
 const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
@@ -48,7 +49,6 @@ function runIconPreviewTests() {
   const px = new Uint8ClampedArray([0xd4, 0x40, 0x1c, 255, 0x83, 0x99, 0x5e, 255, 255, 0, 255, 255]);
   const off = AuthPublishUi.launcherIconInPlace(px);
   check(off === 1 && px[0] === 0xd4 && px[4] !== 0x83 && px[11] === 0, 'icon preview: an exact colour stays, an off-palette one is replaced and counted, magenta becomes transparent');
-  check(AuthPublishUi.iconNote(0, true) === null && /own colours/.test(AuthPublishUi.iconNote(0, false)) && /3 of 576/.test(AuthPublishUi.iconNote(3, true)), 'icon preview: the note names off-palette pixels and a screen in the game\'s own colours, and is empty for a clean icon');
 }
 
 function makeBmp24(w, h) {
@@ -742,12 +742,9 @@ async function main() {
     'AuthPublishUi.isValidSlug validates slugs');
   check(AuthPublishUi.parseVersionCode('1.2.3') === 10203 && AuthPublishUi.parseVersionCode('bad') === 0,
     'AuthPublishUi.parseVersionCode computes monotonic version_code');
-  const bumped1 = AuthPublishUi.bumpSemver('1.0.0', 10000);
-  check(bumped1.version === '1.0.1' && bumped1.version_code === 10001,
-    'AuthPublishUi.bumpSemver increments patch and version_code');
-  const bumped2 = AuthPublishUi.bumpSemver('1.0.99', 10099);
-  check(bumped2.version === '1.1.0' && bumped2.version_code === 10100,
-    'AuthPublishUi.bumpSemver rolls patch 99 -> minor + 1');
+  const up = (code) => { const n = Publish.nextVersion(code); return n.version + ' ' + n.version_code; };
+  check(up(0) === '1.0.0 10000' && up(10000) === '2.0.0 20000' && up(10203) === '2.0.0 20000' && up(990000) === '99.0.1 990001' && up(990099) === '99.1.0 990100', 'a version is counted up by itself, and past 99 by its smaller numbers: ' + [0, 10000, 10203, 990000, 990099].map(up).join(', '));
+  check([0, 1, 9999, 10000, 10001, 989999, 990000, 995000].every((c) => { const n = Publish.nextVersion(c); return n.version_code > c && MC.isValidSemver(n.version) && MC.parseVersionCode(n.version) === n.version_code; }), 'the next version is higher than the last one, and its two forms agree');
   const rgba24 = new Uint8Array(24 * 24 * 4);
   for (let i = 0; i < rgba24.length; i += 4) { rgba24[i] = 255; rgba24[i + 1] = 128; rgba24[i + 2] = 32; rgba24[i + 3] = 255; }
   const encodedBmp = AuthPublishUi.encodeBmp24x24(rgba24);
@@ -763,23 +760,15 @@ async function main() {
     'AuthPublishUi.validateBmp24x24 accepts 24x24 and rejects 16x16');
   const shaJs = await AuthPublishUi.sha256Hex(new Uint8Array(Buffer.from(SAMPLE_SRC, 'utf8')));
   check(shaJs === MC.sha256Hex(SAMPLE_SRC), 'AuthPublishUi.sha256Hex matches Node crypto SHA-256');
-  check(AuthPublishUi.validatePublishForm({
-    slug: 'launcher', title: 'X', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
-  }, 100) !== null, 'AuthPublishUi rejects reserved bootloader slug');
-  check(AuthPublishUi.validatePublishForm({
-    slug: 'cool_game', title: 'Cool', author: 'Ember Team', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
-  }, 100) !== null, 'AuthPublishUi rejects reserved author name for non-admin');
-  check(AuthPublishUi.validatePublishForm({
-    slug: 'cool_game', title: 'Cool', author: 'Ember Team', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: '', changelog: '',
-  }, 100, { isAdmin: true }) === null, 'AuthPublishUi allows reserved author name for admin');
-  check(AuthPublishUi.validatePublishForm({
-    slug: 'cool_game', title: 'Cool', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: 'Hi', changelog: 'Init',
-  }, 100) === null, 'AuthPublishUi accepts valid publish form');
+  const good = { slug: 'cool_game', title: 'Cool', author: 'A', tag: 'GAME', version: '1.0.0', version_code: 10000, summary: 'Hi', changelog: '', source: 'x', shell: 'plus' };
+  const says = (over, about) => { const r = Publish.check(Object.assign({}, good, over), about); return r ? (r.field || 'page') + ': ' + r.text : null; };
+  check(says({}) === null, 'a good game may go');
+  check(/^title: .*menu of the console/.test(says({ slug: 'launcher' })), 'the name of the start menu is refused beside the title');
+  check(/^page: .*kept for the makers/.test(says({ author: 'Ember Team' })) && says({ author: 'Ember Team' }, { admin: true }) === null, 'the names of the makers are refused, but not to an administrator');
+  check(/^title: Your game needs a title/.test(says({ title: '' })) && /^slug: /.test(says({ slug: 'Bad Name' })) && /^shell: /.test(says({ shell: 'invalid' })) && /^line: /.test(says({ summary: 'x'.repeat(141) })), 'each refusal stands beside its field');
+  check(/^title: Cool comes with Ember Pocket/.test(says({}, { kept: ['cool_game'] })) && /^title: /.test(says({ slug: 'coolgame' }, { kept: ['cool_game'] })) && says({}, { kept: ['cool_game'], update: true }) === null, 'a name of a game that comes with the page is refused, also with other dashes, except to its own update');
+  check(/too big/.test(says({}, { bytes: 1048577, kb: '1,025' })) && says({}, { bytes: 1048576 }) === null, 'the size limit is the server\'s');
 
-  // Regression check: app.js must pass currentProject() (with entry path) to AuthPublishUi.create
-  const appJsText = fs.readFileSync(path.join(ROOT, 'web', 'console', 'app.js'), 'utf8');
-  check(/EP\.AuthPublishUi\.create\(\{[\s\S]{0,400}getProject:\s*function\s*\(\)\s*\{\s*return currentProject\(\);\s*\}/.test(appJsText),
-    'app.js passes currentProject() (with entry) to AuthPublishUi.create');
   check(AuthPublishUi.hasUnconditionalTickLbSubmit('@on_tick\nfn tick() { lb_submit("ACE", 10); }') === true,
     'AuthPublishUi flags unconditional lb_submit inside @on_tick');
   check(AuthPublishUi.hasUnconditionalTickLbSubmit('@on_tick\nfn tick() { if (btnp(4)) { lb_submit("ACE", 10); } }') === false,

@@ -107,6 +107,7 @@
       var box = h('div', 'sh-embed'); box.hidden = true; list.appendChild(box);
       var code = way(list, 'copy', 'Copy the code', st.multi ? 'All files of the game as one text.' : '', 'Copy', function () { if (st.multi) env.act.copyCart(code.button, 'Copy'); else env.act.copyCode(code.button, 'Copy'); });
       code.button.dataset.act = 'code';
+      if (st.multi) { var file = way(list, 'file', 'Copy one file', 'The file that is open in the editor: ' + st.project().active + '.', 'Copy', function () { env.act.copyCode(file.button, 'Copy'); }); file.button.dataset.act = 'onefile'; }
 
       var mine = ++gen;
       makeLink(st, function (l) {

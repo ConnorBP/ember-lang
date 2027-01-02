@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import { tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -104,7 +105,7 @@ async function boot(w, h, mobile, setup) {
   return ok;
 }
 const openDocs = async (phoneMode) => {
-  if (phoneMode) await ev("EP.App.phone.open('docs')"); else await ev("document.getElementById('apiPanel').open = true");
+  if (phoneMode) await ev("EP.App.phone.open('docs')"); else await ev(tool('docs'));
   const ok = await wait("document.querySelector('#docsRoot .dx-main')", 20000);
   await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   return ok;
@@ -496,9 +497,9 @@ async function desktop(label) {
     await insertWait('[data-probe=adddecl] .dx-act', false);
     check((await editorText()) === onHeader && /move the caret to an empty line between two declarations/.test((await toast()) || ''), T('a declaration on an Allman header is refused with the line it needs: ' + String(await toast()).slice(0, 120)));
     await shot('desktop_insert_declaration_refused');
-    await ev("document.getElementById('apiPanel').open = false"); await wait("document.querySelector('.dx-toast').hidden", 5000);
+    await ev(tool('code')); await wait("document.querySelector('.dx-toast').hidden", 5000);
     check(await ev("document.querySelector('.dx-toast').hidden"), T('closing the Docs panel closes the message'));
-    await ev("document.getElementById('apiPanel').open = true"); await wait("document.getElementById('apiPanel').open", 5000);
+    await ev(tool('docs')); await wait("document.getElementById('apiPanel').open", 5000);
     check(await ev("document.querySelector('.dx-toast').hidden"), T('reopening the panel does not show an old message'));
     const matchCart = '@entry fn boot() -> i64 { return 1; }\nfn size_word(n: i64) -> i64 {\n    match (n) {\n        0 => { return 10; },\n        _ => { return 12; }\n    }\n    return 0;\n}\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(matchCart);
@@ -605,7 +606,7 @@ async function desktop(label) {
   });
   await section(T('editor'), async () => {
     await ev("EP.App.editor().replaceAll('@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); if (true) { } }\\n', { notify: true, kind: 'cmd' })");
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('cls') + 1, ta.value.indexOf('cls') + 1); })()");
     await ev('window.scrollTo(0, 0)');
     await key('F12', 'F12', 123);
@@ -618,7 +619,7 @@ async function desktop(label) {
     await key('F12', 'F12', 123);
     await wait("document.querySelector('.dx-tab[aria-selected=true]').getAttribute('data-tab') === 'guide' && /Statements/.test((document.querySelector('.dx-crumb-now') || {}).textContent || '')", 5000);
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'guide' && /Statements/.test(await text('.dx-crumb-now')) && (await text('.dx-orow.on')).length > 0, T('F12 on a keyword opens its guide section: ' + await text('.dx-crumbs')));
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
     await ev('window.scrollTo(0, 0)');
     await pressSel('#infoBtn'); await wait("document.getElementById('kmMore') && !document.getElementById('keymap').hidden", 5000);
     await pressSel('#kmMore');
@@ -916,10 +917,10 @@ async function failures(label) {
       for (const f of ['ide_md.js', 'ide_docs_data.js']) await new Promise(function (ok, no) { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
       EP.DOCS.version = 'stale'; EP.DocsUI = { create: function () { throw new Error('first build fails'); } };
     })()`);
-    await ev("document.getElementById('apiPanel').open = true");
+    await ev(tool('docs'));
     check(await wait("/could not be shown/.test(document.getElementById('docsStatus').textContent)", 10000), T('a build that throws says so in the panel'));
     check(await ev("!document.getElementById('docsKeys').hidden && parseFloat(getComputedStyle(document.getElementById('docsKeys')).paddingLeft) >= 10"), T('the plain Keys table shows, padded like the status line'));
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
     await ev("window.__pages = EP.DOCS.pages; EP.DOCS.pages = []; delete EP.DocsUI; document.getElementById('apiPanel').open = true");
     check(await wait("/The guide has no pages/.test(document.getElementById('docsStatus').textContent)", 10000), T('a guide with no pages says so in the panel'));
     check(await ev("document.getElementById('logList') ? /docs: The guide has no pages/.test(document.getElementById('logList').textContent) : true"), T('and in the Log'));

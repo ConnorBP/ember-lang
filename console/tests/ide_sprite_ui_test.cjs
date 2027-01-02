@@ -55,8 +55,8 @@ const fb = CSS_ALL.indexOf(FENCE_BEGIN), fe = CSS_ALL.indexOf(FENCE_END);
 check(fb >= 0 && fe > fb, 'console.css has the sprite editor fence (begin and end comments, in that order)');
 if (!(fb >= 0 && fe > fb)) { console.log('ide_sprite_ui_test: FAIL'); process.exit(1); }
 // the toolbar button is the markup plan 2.8 pins (the same line as wave 0's dev page): no aria-label, a dialog popup hint
-check(read('index.html').indexOf('<button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>') >= 0,
-  'index.html: #btnSprite is the markup of plan 2.8 (aria-keyshortcuts, aria-haspopup=dialog, no aria-label)');
+check(/<button type="button" role="tab" class="ws-tab" id="btnSprite" aria-controls="spritesPanel"[^>]* aria-keyshortcuts="Alt\+P">Sprites<\/button>/.test(read('index.html')),
+  'index.html: #btnSprite is the tab of the sprites');
 const UI_SRC = read('ide_sprite_ui.js'), CSS_SRC = CSS_ALL.slice(fb, fe + FENCE_END.length);
 for (const [name, src] of [['ide_sprite_ui.js', UI_SRC], ['ide_sprite.js', read('ide_sprite.js')]]) {
   for (const bad of ['innerHTML', 'insertAdjacentHTML', 'outerHTML', 'document.write', 'eval(', 'new Function', 'alert(', 'confirm(', 'prompt(', 'window.open', 'clipboard', 'createObjectURL', 'download']) {
@@ -897,15 +897,17 @@ async function main() {
     T.st = T.ui._state();
     check(T.st.root.parentNode === T.X.wrap && T.st.block && T.st.block.open === TEXT.indexOf('r"""'), 'hook: the panel opened on the caret block');
     T.ui.close('user');
-    // the toolbar button opens it through the same path
-    T.btn.dispatchEvent(new T.env.Event('click'));
+    T.EP.Sprite.openAt(TEXT.indexOf('r"""') + 4);                // a picture of the wall was pressed
     await sleep(5);
-    check(T.ui.isOpen() && T.st.opener === T.btn, 'hook: the toolbar button opens with itself as the opener');
+    check(T.ui.isOpen() && T.st.opener === T.btn && T.st.block, 'hook: a sprite of the wall opens with the tab as the opener');
     T.ui.close('user');
+    // Alt+P where there is no sprite shows the wall of all sprites
+    let wall = 0;
+    T.opts.showSprites = () => { wall++; };
     T.ta.setSelectionRange(0);
-    T.btn.dispatchEvent(new T.env.Event('click'));
+    T.X.emit('keydown', new T.env.Event('keydown', { key: 'p', code: 'KeyP', altKey: true, ctrlKey: false, metaKey: false }));
     await sleep(5);
-    check(T.ui.isOpen() && T.st.formOpen && T.st.block === null, 'hook: no block at the caret opens the New form');
+    check(wall === 1 && !T.ui.isOpen(), 'hook: no block at the caret shows the sprites of the game');
   }
 
   console.log('checks: ' + checks + ', failures: ' + failures);

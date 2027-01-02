@@ -849,6 +849,7 @@
             var facts = ['Version ' + EP.Publish.sayVersion(c.version)];
             if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
             var el = card(c, pictureOf(c), { author: authBtn, facts: facts });
+            el.setAttribute('data-slug', c.slug);
             if (isFocus) { el.classList.add('gm-focus'); el.setAttribute('data-focus', '1'); focusEl = el; }
             var acts = h('div', 'ep-pub-row-acts');
             if (onPlayMarketCart) {
@@ -886,6 +887,7 @@
                 }
               });
               starBtn.setAttribute('aria-pressed', c.starred_by_me ? 'true' : 'false');
+              starBtn.title = 'Give ' + (c.title || c.slug) + ' a star';
               acts.appendChild(starBtn);
             }
             acts.appendChild(btn('Copy link', 'tb-quiet', async function () {
@@ -893,7 +895,13 @@
               if (!link) { note('There is no link for this game.', false); return; }
               if (await copyText(link)) note('Copied: ' + link, true);
               else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
-            }));
+            })).title = 'A link to this game in the Market';
+            acts.appendChild(btn('Copy play link', 'tb-quiet', async function () {
+              var link = cartLinkFor(c.slug, 'play');
+              if (!link) { note('There is no link for this game.', false); return; }
+              if (await copyText(link)) note('Copied play link: ' + link, true);
+              else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
+            })).title = 'A link that starts the game at once';
             if (onRemixCart) {
               var remixBtn = btn('Remix', 'tb-quiet', async function () {
                 remixBtn.disabled = true;
@@ -1003,7 +1011,7 @@
             var st = c.status || 'active', facts = ['Version ' + EP.Publish.sayVersion(c.version)];
             if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
             var el = card(Object.assign({}, c, { official: false }), pictureOf(c), { facts: [STATE_WORDS[st] || st].concat(facts) });
-            el.dataset.slug = c.slug; el.dataset.status = st;
+            el.setAttribute('data-slug', c.slug); el.setAttribute('data-status', st);
             if (c.review_note) el.querySelector('.gm-t').appendChild(h('p', 'dlg-note', 'They wrote: "' + c.review_note + '"'));
             var acts = h('div', 'ep-pub-row-acts');
             if (asking === c.slug) {

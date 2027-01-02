@@ -182,7 +182,7 @@ function runPureTests() {
   check(/handleMarketDeepLinks\(\);/.test(appJs) && /playMarketCart\(link\.cart\)/.test(appJs), 'app.js plays ?cart=<slug> from the Market when it is not installed');
   check(/onRemixCart:\s*remixMarketCart/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
   const uiJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8');
-  check(/'Copy Link'/.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'Market Browser has Copy Link, Remix and star controls');
+  check(/'Copy link'/.test(uiJs) && /'Copy play link'/.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'Market Browser has Copy Link, Remix and star controls');
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -543,10 +543,20 @@ async function runMarketBrowserUi() {
     if (sel.charAt(0) === '.') return this.byClass(sel.slice(1))[0] || null;
     return this.all((n) => n !== this && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(n.tagName))[0] || null;
   };
-  Object.defineProperty(env.Node.prototype, 'style', { get() { if (!this._style) this._style = {}; return this._style; } });
+  Object.defineProperty(env.Node.prototype, 'style', { get() { if (!this._style) this._style = { setProperty() {}, removeProperty() {} }; return this._style; } });
+  { const mk = env.document.createElement; env.document.createElement = (tag) => { const n = mk(tag), cl = n.classList; cl.toggle = (c, on) => { if (on === undefined ? !cl.contains(c) : on) cl.add(c); else cl.remove(c); }; return n; }; for (const e of [env.document.documentElement, env.document.body]) e.classList.toggle = () => {}; }
+  // ui_kit.js draws its icons and its dialog with these
+  env.document.createElementNS = (ns, tag) => env.document.createElement(tag);
+  env.document.createComment = () => env.document.createElement('#comment');
+  env.document.createTextNode = (text) => { const n = env.document.createElement('#text'); n.textContent = text; return n; };
+  env.Node.prototype.insertBefore = function (n, at) { if (n.parentNode) n.parentNode.removeChild(n); n.parentNode = this; const i = at ? this.children.indexOf(at) : -1; if (i < 0) this.children.push(n); else this.children.splice(i, 0, n); return n; };
+  env.Node.prototype.replaceWith = function (n) { const p = this.parentNode; if (p) { p.insertBefore(n, this); p.removeChild(this); } };
+  env.Node.prototype.getClientRects = function () { return this.parentNode ? [1] : []; };
+  env.Node.prototype.querySelectorAll = function (sel) { return this.all((n) => n !== this && sel.split(',').some((q) => (q.trim().charAt(0) === '.' ? n.classList.contains(q.trim().slice(1)) : n.tagName === q.trim().split(/[[:]/)[0].toUpperCase()))); };
+  Object.defineProperty(env.Node.prototype, 'isConnected', { get() { return env.document.documentElement.contains(this); } });
   Object.assign(G, { TextEncoder, TextDecoder, URL, URLSearchParams, console, crypto: require('crypto').webcrypto, setImmediate });
   const ctx = vm.createContext(G);
-  for (const f of ['cart_bundle.js', 'cart_market.js', 'auth_publish_ui.js']) {
+  for (const f of ['ui_kit.js', 'cart_bundle.js', 'cart_market.js', 'auth_publish_ui.js', 'ui_publish.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'web', 'console', f), 'utf8'), ctx, { filename: f });
   }
   const UI = G.EP.AuthPublishUi;
@@ -589,9 +599,9 @@ async function runMarketBrowserUi() {
 
   const textOf = (n) => n.textContent;
   const buttonsIn = (root, label) => root.all((n) => n.tagName === 'BUTTON' && (typeof label === 'string' ? textOf(n) === label : label.test(textOf(n))));
-  const modal = () => env.document.body.byClass('ep-modal')[0] || null;
-  const cardsOf = () => (modal() ? modal().byClass('ep-mkt-card') : []);
-  const slugOfCard = (card) => card.byClass('ep-pub-hint').map(textOf).find((t) => / \| \d+ installs/.test(t)).split(' |')[0];
+  const modal = () => env.document.body.byClass('dlg-shade')[0] || null;
+  const cardsOf = () => (modal() ? modal().byClass('gm-card') : []);
+  const slugOfCard = (card) => card.getAttribute('data-slug');
   const click = (b) => b.dispatchEvent(new env.Event('click'));
   const change = (sel, value) => { sel.value = value; sel.dispatchEvent(new env.Event('change')); };
 
@@ -613,26 +623,26 @@ async function runMarketBrowserUi() {
     await settle();
     return { ui, remixed, played, logs, authBar };
   }
-  const closeAll = () => { const m = modal(); if (m) m.remove(); };
+  const closeAll = () => G.EP.Ui.closeAll('quiet');
 
   // -- deep link focus: ?market_cart=beta_game pins and highlights that cart --
   let srv = makeServer(true);
   let t = await openUi(srv, { focus: 'beta_game' });
   let cards = cardsOf();
   eq(cards.map(slugOfCard), ['beta_game', 'alpha_game', 'alpha_two'], 'focused cart is first and the bootloader is never listed');
-  check(cards[0].classList.contains('ep-mkt-focus') && !cards[1].classList.contains('ep-mkt-focus'), 'the focused card is highlighted');
+  check(cards[0].classList.contains('gm-focus') && !cards[1].classList.contains('gm-focus'), 'the focused card is highlighted');
   check(cards[0]._scrolled === true, 'the focused card is scrolled into view');
   check(textOf(modal().byClass('ep-mkt-note')[0]) === '', 'no notice for a found cart');
   closeAll();
 
   // -- focus on an unknown cart: a notice, normal list --
   t = await openUi(srv, { focus: 'ghost_cart' });
-  check(/ghost_cart.*not found/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'an unknown ?market_cart= shows a not-found notice');
+  check(/no game at this link any more/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'an unknown ?market_cart= shows a not-found notice');
   eq(cardsOf().length, 3, 'an unknown focus still lists the catalog');
   closeAll();
   // a click handler passes an Event as the first argument; it must not count as a focus request
   t = await openUi(srv, new env.Event('click'));
-  check(!cardsOf().some((c) => c.classList.contains('ep-mkt-focus')), 'an Event argument is not a focus request');
+  check(!cardsOf().some((c) => c.classList.contains('gm-focus')), 'an Event argument is not a focus request');
   closeAll();
 
   // -- Copy Link: clipboard, then the read-only field fallback --
@@ -641,15 +651,15 @@ async function runMarketBrowserUi() {
   t = await openUi(srv);
   cards = cardsOf();
   let alpha = cards.find((c) => slugOfCard(c) === 'alpha_game');
-  click(buttonsIn(alpha, 'Copy Link')[0]);
+  click(buttonsIn(alpha, 'Copy link')[0]);
   await settle();
   eq(copied, 'https://ember.example/?market_cart=alpha_game', 'Copy Link copies the ?market_cart= link');
-  click(buttonsIn(alpha, 'Copy Play Link')[0]);
+  click(buttonsIn(alpha, 'Copy play link')[0]);
   await settle();
   eq(copied, 'https://ember.example/?cart=alpha_game', 'Copy Play Link copies the ?cart= link');
   check(/Copied play link/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'a copy is confirmed in the notice line');
   G.navigator = undefined;
-  click(buttonsIn(alpha, 'Copy Link')[0]);
+  click(buttonsIn(alpha, 'Copy link')[0]);
   await settle();
   const box = alpha.byClass('ep-mkt-linkbox')[0];
   check(box && box.value === 'https://ember.example/?market_cart=alpha_game' && box.readOnly === true, 'without a clipboard the link is shown in a read-only field');
@@ -658,17 +668,17 @@ async function runMarketBrowserUi() {
   // -- stars: toggle, count, CSRF header, sort-by-stars --
   t = await openUi(srv);
   alpha = cardsOf().find((c) => slugOfCard(c) === 'alpha_game');
-  let starBtn = buttonsIn(alpha, /^Star/)[0];
-  eq(textOf(starBtn), 'Star (0)', 'an unstarred cart offers Star (0)');
+  let starBtn = buttonsIn(alpha, /^[\u2605\u2606]/)[0];
+  eq(textOf(starBtn), '\u2606 0', 'an unstarred cart offers Star (0)');
   click(starBtn);
   await settle();
-  starBtn = buttonsIn(alpha, /^Star/)[0];
-  eq(textOf(starBtn), 'Starred (1)', 'starring updates the button and the count');
+  starBtn = buttonsIn(alpha, /^[\u2605\u2606]/)[0];
+  eq(textOf(starBtn), '\u2605 1', 'starring updates the button and the count');
   check(starBtn.getAttribute('aria-pressed') === 'true' && starBtn.classList.contains('ep-mkt-star-on'), 'a starred cart is aria-pressed');
   check(srv.calls.some((c) => c.startsWith('POST /api/v1/carts/alpha_game/star') && c.indexOf('tok123') >= 0), 'the star POST carries X-CSRF-Token');
   click(starBtn);
   await settle();
-  eq(textOf(buttonsIn(alpha, /^Star/)[0]), 'Star (0)', 'a second click removes the star');
+  eq(textOf(buttonsIn(alpha, /^[\u2605\u2606]/)[0]), '\u2606 0', 'a second click removes the star');
   check(srv.calls.some((c) => c.startsWith('DELETE /api/v1/carts/alpha_game/star')), 'removing a star uses DELETE');
   // sort by stars + starred filter
   const sels = modal().all((n) => n.tagName === 'SELECT');
@@ -677,7 +687,7 @@ async function runMarketBrowserUi() {
   const filtSel = sels.find((x) => x.classList.contains('ep-mkt-filter') && !x.classList.contains('ep-mkt-sort') && !x.classList.contains('ep-mkt-author-sel'));
   change(sortSel, 'stars');
   eq(cardsOf().map(slugOfCard), ['beta_game', 'alpha_two', 'alpha_game'], 'Sort: most starred orders the cards by star_count');
-  click(buttonsIn(cardsOf().find((c) => slugOfCard(c) === 'alpha_game'), /^Star/)[0]);
+  click(buttonsIn(cardsOf().find((c) => slugOfCard(c) === 'alpha_game'), /^[\u2605\u2606]/)[0]);
   await settle();
   eq(cardsOf().map(slugOfCard), ['beta_game', 'alpha_two', 'alpha_game'], 'a star keeps the sort consistent');
   change(filtSel, 'STARRED');
@@ -712,9 +722,9 @@ async function runMarketBrowserUi() {
   t = await openUi(srv);
   const two = cardsOf().find((c) => slugOfCard(c) === 'alpha_two');
   click(buttonsIn(two, 'Remix')[0]);
-  await waitFor(() => { const m = modal(); return m && /SHA-256/.test(textOf(m.byClass('ep-mkt-note')[0] || { })); });
+  await waitFor(() => { const m = modal(); return m && /not the one the Market promised/.test(textOf(m.byClass('ep-mkt-note')[0] || { })); });
   eq(t.remixed.length, 0, 'a source that fails its SHA-256 check is not remixed');
-  check(/SHA-256/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'the failed check is reported');
+  check(/not the one the Market promised/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'the failed check is reported');
   closeAll();
   t = await openUi(srv, undefined, { onRemixCart: null });
   check(buttonsIn(cardsOf()[0], 'Remix').length === 0, 'no Remix button when the page offers no remix hook');
@@ -723,7 +733,7 @@ async function runMarketBrowserUi() {
   // -- signed out: stars say so, nothing is sent --
   const srvOut = makeServer(false);
   t = await openUi(srvOut);
-  click(buttonsIn(cardsOf()[0], /^Star/)[0]);
+  click(buttonsIn(cardsOf()[0], /^[\u2605\u2606]/)[0]);
   await settle();
   check(/Sign in/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'starring while signed out asks to sign in');
   check(!srvOut.calls.some((c) => /\/star/.test(c)), 'no star request is sent while signed out');
@@ -733,7 +743,7 @@ async function runMarketBrowserUi() {
   const origFetch = roSrv.fetch;
   roSrv.fetch = async (url, o) => (String(url).indexOf('/auth/') >= 0 ? { ok: false, status: 404, json: async () => ({}) } : origFetch(url, o));
   t = await openUi(roSrv);
-  check(cardsOf().length === 3 && buttonsIn(modal(), /^Star/).length === 0, 'a read-only catalog host lists carts without star buttons');
+  check(cardsOf().length === 3 && buttonsIn(modal(), /^[\u2605\u2606]/).length === 0, 'a read-only catalog host lists carts without star buttons');
   closeAll();
 
   // -- account bar redraws when /auth/me answers without wiping unchanged buttons or active presses --
@@ -770,30 +780,30 @@ async function runMarketBrowserUi() {
       getLocation: () => ({ origin: 'https://ember.example', pathname: '/', search: '' }),
       onLog: () => {},
     });
-    await waitFor(() => /@alice/.test(textOf(bar)), 2000);
-    check(/@alice/.test(textOf(bar)) && /Sign Out/.test(textOf(bar)), 'account bar redraws as soon as /auth/me answers before /my-carts finishes');
-    const firstSignOut = buttonsIn(bar, 'Sign Out')[0];
+    await waitFor(() => /alice/.test(textOf(bar)), 2000);
+    check(/alice/.test(textOf(bar)) && /Sign out/.test(textOf(bar)), 'account bar redraws as soon as /auth/me answers before /my-carts finishes');
+    const firstSignOut = buttonsIn(bar, 'Sign out')[0];
     resolveCarts();
     await ui.ready;
-    check(buttonsIn(bar, 'Sign Out')[0] === firstSignOut, 'unchanged account bar keeps the same DOM button instance across /my-carts completion');
+    check(buttonsIn(bar, 'Sign out')[0] === firstSignOut, 'unchanged account bar keeps the same DOM button instance across /my-carts completion');
     await ui.refreshAuth();
-    check(buttonsIn(bar, 'Sign Out')[0] === firstSignOut, 'unchanged refreshAuth does not recreate account bar buttons');
+    check(buttonsIn(bar, 'Sign out')[0] === firstSignOut, 'unchanged refreshAuth does not recreate account bar buttons');
     // Holding pointerdown across a changed refreshAuth defers teardown until pointerup/click
     signed = false;
     bar.dispatchEvent(new env.Event('pointerdown'));
     await ui.refreshAuth();
-    check(/@alice/.test(textOf(bar)) && buttonsIn(bar, 'Sign Out')[0] === firstSignOut, 'account bar does not wipe buttons while pointerdown is held');
+    check(/alice/.test(textOf(bar)) && buttonsIn(bar, 'Sign out')[0] === firstSignOut, 'account bar does not wipe buttons while pointerdown is held');
     G.fireWindow('pointerup');
     env.runTimers(10);
     await settle();
-    check(/Sign In \(SSO\)/.test(textOf(bar)) && !/@alice/.test(textOf(bar)), 'account bar redraws to Sign In after pointerup releases');
+    check(/Sign in/.test(textOf(bar)) && !/alice/.test(textOf(bar)), 'account bar redraws to Sign in after pointerup releases');
     // 401 from /auth/me clears stale authenticated state
     signed = true;
     await ui.refreshAuth();
-    check(/@alice/.test(textOf(bar)), 'account bar redraws back to signed-in user');
+    check(/alice/.test(textOf(bar)), 'account bar redraws back to signed-in user');
     authStatus = 401;
     await ui.refreshAuth();
-    check(/Sign In \(SSO\)/.test(textOf(bar)) && !/@alice/.test(textOf(bar)), '401 from /auth/me clears stale account bar state');
+    check(/Sign in/.test(textOf(bar)) && !/alice/.test(textOf(bar)), '401 from /auth/me clears stale account bar state');
     G.window = prevWin;
   }
 }
