@@ -250,6 +250,7 @@ if (only('swap')) {
   await open(LB.url);
   const bAfterReload = await waitFor(async () => { const b = +(await watch('best')); return b >= 10 ? b : 0; });
   check(bAfterReload === 10, 'after a reload of the page the game finds its save (best ' + bAfterReload + ')');
+  const bootsReload = +(await watch('boots'));   // (every open of the page has started the game again, and the save of that count stayed: it is more than 1 now)
   const n0b = await waitFor(async () => { const n = +(await watch('n')); return n > 60 ? n : 0; });
   const before = LB.compiled().length;
   put(dirBasic, 'main.ember', COUNTER(2, true));
@@ -257,7 +258,8 @@ if (only('swap')) {
   await waitFor(async () => (+(await watch('more')) === 5 ? 1 : 0));   // (the new version has played a tick)
   const n1 = +(await watch('n')), b1 = +(await watch('best')), more = +(await watch('more'));
   check(swapped && LB.compiled().length === before + 1, 'a save makes the page swap to the new version (the kit compiled exactly one: ' + LB.compiled().join(',') + ')');
-  check(n1 >= n0b && b1 === 10 && more === 5 && +(await watch('boots')) === 2, 'the state was kept by the engine\'s hot swap: n went on, the reload before it started the game once more (boots 2) (' + n0b + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
+  const bootsNow = +(await watch('boots'));
+  check(n1 >= n0b && b1 === 10 && more === 5 && bootsNow === bootsReload && bootsReload > 1, 'the state was kept by the engine\'s hot swap: n went on, the game was not started again by the swap (boots ' + bootsReload + ', kept from earlier opens of the page) (' + n0b + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + '), boots ' + bootsNow);
   check(/go on where you were/.test(await bar()), 'and the page says so');
   // the other mode: the game starts again at the swap, the saves stay
   const L2 = await live(dirBasic, ['--restart']);
