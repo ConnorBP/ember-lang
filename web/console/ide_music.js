@@ -284,6 +284,8 @@
     ctl.insert = button(topRowB, 'Insert into code', 'mk-btn mk-primary');
     ctl.copy = button(topRowB, 'Copy');
 
+    ctl.also = h('p', 'mk-note mk-also'); ctl.also.hidden = true;
+    topbar.appendChild(ctl.also);
     ctl.nameMsg = h('p', 'mk-note mk-err');
     topbar.appendChild(ctl.nameMsg);
     ctl.paramMsg = h('p', 'mk-note mk-err mk-param-msg');
@@ -1241,7 +1243,9 @@
         return;
       }
       activeSection = 'main';
-      setTune(M.generate(p));
+      var made = M.generate(p), kept = activeSection === 'main' && tune.x ? M.resizeBars(Object.assign(M.getSectionTune(tune, 'main')), made.chords.length, 'main').x : null;
+      if (kept) made.x = kept;                         // what this tool has no knob for stays
+      setTune(made);
       setControlsFromTune(tune);
     }
     function randomSeed() { return Math.floor(Math.random() * 1000000) % 1000000; }
@@ -1347,6 +1351,9 @@
       ctl.insert.title = ro ? readOnlyWhy() : '';
     }
     function refreshAll(skipLane) {
+      var also = M.alsoIn(tune);
+      ctl.also.hidden = !also.length;
+      ctl.also.textContent = also.length ? 'Also in this tune: ' + also.join(', ') + '. The game plays it and it stays in the code; here the tune sounds without it.' : '';
       refreshLanes(skipLane);
       refreshChords();
       layout();
@@ -1373,23 +1380,16 @@
       var out = M.findBlocks(src);
       out.forEach(function (b) { b.path = path; b.src = src; });
       (EP.MusicFind ? EP.MusicFind.find(src) : []).forEach(function (t) {
-        if (t.inBlock) return;
+        // a block that was changed by hand until this tool no longer knows its form still holds a tune: that text is taken like any other
+        var blk = t.inBlock ? out.filter(function (b) { return !b.free && b.start < t.start && b.end > t.end; })[0] : null;
+        if (t.inBlock && (!blk || blk.ok || !M.parseText(t.text).tune)) return;
+        if (blk) out.splice(out.indexOf(blk), 1);
         var p = M.parseText(t.text);
         out.push({ name: t.name, path: path, src: src, line: t.line, start: t.start, end: t.end, ok: !!p.tune, error: p.tune ? null : { line: p.errLine || 1, msg: String(p.error).replace(/^line \d+: /, '') }, free: true, fn: t.fn, text: t.text });
       });
       return out.sort(function (a, b) { return a.start - b.start; });
     }
-    // a text may leave a lane out (the console is silent there); the desk has all of them, so it gets a row of rests
-    function whole(t) {
-      if (!t) return t;
-      [t].concat(t.sections || []).forEach(function (x, i) {
-        if (i && !x.lead && !x.bass && !x.arp && !x.drums) return;                       // a section that only changes the key or the chords plays the lanes of the tune
-        var rest = []; for (var k = 0; k < x.chords.length; k++) rest.push('................');
-        ['lead', 'bass', 'arp', 'drums'].forEach(function (ln) { if (!x[ln] && !i) x[ln] = ln === 'drums' ? rest.join('|').replace(/\./g, '0') : rest.join('|'); });
-      });
-      return t;
-    }
-    function tuneOf(b) { return b.free ? whole(M.parseText(b.text).tune) : M.parse(b.src.slice(b.start, b.end)).tune; }
+    function tuneOf(b) { var t = b.free ? M.parseText(b.text).tune : M.parse(b.src.slice(b.start, b.end)).tune; return t ? M.whole(t) : null; }
     function keyOf(b) { return (b.free ? 'f|' : 'b|') + b.path + '|' + b.name + '|' + b.line; }
     function describeBlock(b) {
       var text = b.name, warn = '';
@@ -1555,6 +1555,11 @@
       setResult('Opened ' + b.name + (b.fn ? ', which ' + b.fn + '() plays.' : '.'));
       goDesk();
     }
+    // what was written is what the desk holds from now on: a section that takes a lane or a filter from the tune has changed with it
+    function takeWritten(t) {
+      if (t) { t = M.whole(t); t.gen = tune.gen; t.mood = tune.mood; t.seed = tune.seed; t.rolls = tune.rolls; if (tuneText(t) !== tuneText(tune)) { tune = t; refreshAll(-1); } }
+      deskText = tuneText(tune);
+    }
     // the text of a tune in the author's own function, written over in place: what stands round it, and how far its lines go in, stay
     function writeFree() {
       syncSource();
@@ -1564,14 +1569,14 @@
       if (at.path) { if (host.openFile) host.openFile(at.path, writeFree); return; }
       if (host.readOnly()) { setResult(readOnlyWhy() + ' The tune cannot be changed.'); return; }
       if (!currentName()) { setResult('The tune name must be a lowercase letter followed by up to 23 lowercase letters, digits or _.'); return; }
-      var old = at.text, lead = /^\s*/.exec(old)[0], tail = /\s*$/.exec(old)[0], ind = /\n([ \t]*)\S/.exec(old.slice(lead.length));
-      var next = lead + M.printText(named()).replace(/\n+$/, '').split('\n').join('\n' + (ind ? ind[1] : '')) + tail;
+      var old = at.text, next = M.rewrite(old, named());
       if (next === old) { setResult(opened.name + ' is already like this in the code.'); return; }
       var r = EP.MusicFind.replace(at.src, at, next);
       if (r.error) { setResult(r.error); return; }
       ext.apply(at.start, at.end, next, at.start, at.start, 'music');
       codeUndoAt = ext.version; codeRedoAt = -1;
-      opened = { name: ctl.name.value, text: next, fn: at.fn }; deskText = tuneText(tune);
+      opened = { name: ctl.name.value, text: next, fn: at.fn };
+      takeWritten(M.parseText(next).tune);
       refreshBlocks();
       setResult('Changed ' + opened.name + (at.fn ? ' in ' + at.fn + '()' : '') + '. Ctrl+Z undoes it.');
     }
@@ -1592,7 +1597,7 @@
         if (!p.tune) { setResult('Line ' + p.error.line + ': ' + p.error.msg); return; }
         stop(); setAside();
         var undoAt = codeUndoAt, redoAt = codeRedoAt;
-        putOnDesk(p.tune, name, name, null);
+        putOnDesk(M.whole(p.tune), name, name, null);
         codeUndoAt = undoAt; codeRedoAt = redoAt;
         setResult('Opened tune_' + name + '.');
         goDesk();
@@ -2164,7 +2169,7 @@
       if (r.del === r.ins) { setResult('tune_' + currentName() + ' is already up to date.'); return; }
       applyPlan(r);
       codeUndoAt = ext.version; codeRedoAt = -1;
-      openedFrom = ctl.name.value; nameTouched = true; deskText = tuneText(tune);
+      openedFrom = ctl.name.value; nameTouched = true; takeWritten(M.parse(r.ins).tune);
       refreshBlocks();
       setResult(r.msg + (/[.]$/.test(r.msg) ? ' ' : '. ') + 'Ctrl+Z undoes it.');
     }

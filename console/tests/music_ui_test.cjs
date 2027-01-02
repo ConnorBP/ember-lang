@@ -166,6 +166,17 @@ section('tunes_of_the_game', () => {
   P.ui.destroy();
   // a game without a tune: what one is, and one button
   const E = page(); E.mount().show(); assert(!E.dom.byClass(E.root, 'mk-empty')[0].hidden, 'no tune: the tab says what one is'); click(E, btn(E, 'Write a tune')); assert(!/ mk-at-home/.test(E.root.className), 'and its button opens the desk'); E.ui.destroy();
+  // words this tool has no knob for (an agent writes them, the game plays them): the tune opens, they are named, and one changed note is one changed letter of the code
+  const rich = '@on_tick\nfn tick() {}\nfn storm_song() {\n    music(r"""tune gale tps 9 key D mode dorian lead pulse 9 pad saw\n      reverb 8 5 4\n      glue warm 11\n      lead 3...4...5.......\n      pad  0...............\n      chords 0\n    """);\n}\n';
+  const G = page({ src: rich }); G.mount().show(); const gi = G.dom.byClass(G.root, 'mk-item')[0];
+  assert(/^gale - 1 bar/.test(G.dom.byClass(gi, 'mk-item-t')[0].textContent) && !G.dom.byClass(gi, 'mk-badge').length, 'a tune with reverb, glue and a pad is listed without a complaint: ' + gi.textContent);
+  click(G, G.dom.byClass(gi, 'mk-open')[0]); const also = G.dom.byClass(G.root, 'mk-also')[0];
+  assert(!also.hidden && /^Also in this tune: a pad \(saw 6\), reverb 8 5 4, glue warm 11\./.test(also.textContent), 'and opened, with what the tool has no knob for: ' + also.textContent);
+  const l0 = lane(G, 0); l0.value = l0.value.replace('5', '6'); G.dom.fire(l0, 'input', {}); click(G, btn(G, 'Update in code'));
+  eq(G.ta.value, rich.replace('3...4...5', '3...4...6'), 'one note changed is one letter of the code changed'); G.ui.destroy();
+  // a block of this tool that was changed by hand until it is no longer one: its tune still opens
+  const handed = M0.print(t2).replace('""");', '""");\n    music_volume(9);'), H = page({ src: handed }); H.mount().show(); const hi = H.dom.byClass(H.root, 'mk-item');
+  eq([hi.length, H.dom.byClass(hi[0], 'mk-open')[0].disabled, H.dom.byClass(hi[0], 'mk-item-in')[0].textContent], [1, false, 'in tune_cave()'], 'a block with a line more in it is a tune in a function'); H.ui.destroy();
   // a text that is not a tune the console takes is listed with what is wrong, and cannot be opened
   const B = page({ src: 'fn a() { music(r"""tune odd tps 999\nlead x"""); }\n' }); B.mount().show(); const bi = B.dom.byClass(B.root, 'mk-item')[0];
   assert(/^odd/.test(bi.textContent.replace(/^Hear/, '')) && /cannot be read: line/.test(bi.textContent) && B.dom.byClass(bi, 'mk-open')[0].disabled, 'a broken text is shown as broken: ' + bi.textContent); B.ui.destroy();

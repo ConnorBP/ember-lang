@@ -857,6 +857,7 @@ html:not(.ph):not(.embed) .statusbar .status-text { align-self: flex-end; z-inde
 .mk-note { margin: 2px 0; font: 600 12px var(--sans); }
 .mk-sound, .mk-err { color: color-mix(in srgb, var(--text) 60%, var(--accent)); }
 .mk-err:empty { display: none; }
+.mk-also { color: var(--muted); font: 400 13px/1.4 var(--read); }
 .mk-hint { margin: 2px 0; font: 400 11px/1.35 var(--sans); color: var(--muted); }
 
 /* Zone 2: tonal context & song structure bar */
