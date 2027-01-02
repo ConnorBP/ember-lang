@@ -8,11 +8,11 @@
 
 const CT_KIND: i64 = 11;
 const CT_LEN: i64 = 65536;          // one block of path
-const CT_VMAX: i64 = 7648;           // 7 blocks a second (478 of 1/4,096 block a tick) until ll-fast lands; then 10 blocks a second (10923): this one number (plan 5.4)
+const CT_VMAX: i64 = 10923;          // 10 blocks a second: as fast as land and horizon are made, on the diagonal too (vox_ride_test)
 const CT_POLE: i64 = 4369;          // 4 blocks a second: what a pole from inside gives
 const CT_BLOW: i64 = 4369;          // above 4 blocks a second a cart is a blow, below it pushes aside
 const CT_G: i64 = 64;               // the pull of a slope a tick, for each half block a piece rises or falls
-const CT_FR: i64 = 9;               // the rolling friction of an empty cart: from full speed it rolls a hundred blocks
+const CT_FR: i64 = 9;               // the rolling friction of an empty cart: from 7 blocks a second it rolls a hundred blocks, from 10 two hundred
 const CT_MODEL: i64 = 1;
 const CT_WD: i64 = BT_T_DARK; const CT_IR: i64 = T_LL + 30; const CT_WH: i64 = T_LL + 31; const CT_RED: i64 = T_LL;      // dark boards (the boat's), iron, wheels and the pot, the red of the sleeves (the red leaf's corner)
 const CT_BODY_R: i64 = 40;          // carts within this many blocks run; at most CT_AWAKE of them
@@ -319,7 +319,7 @@ fn ct_clacks(v: i64, mine: bool) {
     ct_clack += 1;
     if (v < 700 || (ct_clack & 1) != 0) { return; }
     voice(4, mine ? 3 + v / 3800 : 2); tone(110 + v / 90, 60 + v / 160, 26);
-    if (mine) { ct_click_t = max(2, 30000 / v); }
+    if (mine && v < 9000) { ct_click_t = max(2, 30000 / v); }          // the second axle (faster, the two are one sound)
 }
 fn ct_step(id: i64) {
     let x: i64 = thing_get(id, 1); let y: i64 = thing_get(id, 2); let z: i64 = thing_get(id, 3);

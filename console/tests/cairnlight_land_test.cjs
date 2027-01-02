@@ -621,12 +621,12 @@ async function main() {
     s.other.push(...c.other);
   }
   await control('a far map without towers', mutate('long_far.ember', 'if (cd <= 14) { let t: i64 = ll_far_tower(', 'if (cd <= 0 - 1) { let t: i64 = ll_far_tower('), farTower);
-  await control('a far map without houses', mutate('long_far.ember', 'if (ll_o_v != 0) { return ll_far_village(x, z, h, b, ll_o_i); }', ''), farRoofs);
-  await control('a far map without trees', (tx, n) => (n === 'long_far.ember' ? tx.replace('if (!near && ll_tree(', 'if (h < 0 && ll_tree(').replace('if (b == LL_WOOD && !near && (', 'if (h < 0 && (') : undefined), farTrees);
-  await control('a far map without decks', mutate('long_far.ember', 'if (ll_far_deck(x, z)) { return far(LL_SEA + 3, B_BOARDS); }', ''), farDecks);
+  await control('a far map without houses', mutate('long_far.ember', 'if (ll_o_v != 0) { return ll_far_village(x, z, h, b, i); }', ''), farRoofs);
+  await control('a far map without trees', (tx, n) => (n === 'long_far.ember' ? tx.replace('if (near == 0) {', 'if (h < 0) {') : undefined), farTrees);
+  await control('a far map without decks', mutate('long_far.ember', 'll_far_deck(x, z) ? far(LL_SEA + 3, B_BOARDS) : far(', 'far('), farDecks);
   await control('a far map whose bridges have no gap', mutate('long_far.ember', 'return t < ll_bs_g0 || t >= ll_bs_g1 ? 1 : 0;', 'return 1;'), farDecks);
-  await control('a far map without the sand round the Sands\' tower', mutate('long_far.ember', 'if (b == LL_SANDS && cd <= 34) { return ll_far_sand(x, z, h, ll_o_i); }', ''), farSand);
-  await control('a far map with ice round every Rime tower', mutate('long_far.ember', 'if (ll_lake_here(ll_t_ax[ll_o_i], ll_t_az[ll_o_i])) { return far(fy, B_ICE); }', '{ return far(fy, B_ICE); }'), farRime);
+  await control('a far map without the sand round the Sands\' tower', mutate('long_far.ember', 'if (b == LL_SANDS) { return ll_far_sand(x, z, h, i); }', ''), farSand);
+  await control('a far map with ice round every Rime tower', mutate('long_far.ember', 'if (ll_lake_here(ll_t_ax[i], ll_t_az[i])) { return far(fy, B_ICE); }', '{ return far(fy, B_ICE); }'), farRime);
   // 8. order independence
   for (const seed of SEEDS.slice(0, QUICK ? 2 : 20)) {
     const a = await lib.session(REPO, MODULE, undefined, seed), b = await lib.session(REPO, MODULE, undefined, seed);

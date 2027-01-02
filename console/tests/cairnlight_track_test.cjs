@@ -28,7 +28,8 @@ for (const m of CART.matchAll(/^const ([A-Z][A-Z0-9_]*): i64 = (-?\d+);/gm)) K[m
 const mutate = (src, from, to) => { const n = src.split(from).length - 1; if (n !== 1) throw new Error('control: "' + from.slice(0, 60) + '" occurs ' + n + ' times'); return src.replace(from, to); };
 const BTN = { A: 4, B: 5, START: 6, SELECT: 7, X: 8, Y: 9, L1: 10, R1: 11, L2: 12, R2: 13, LEFT: 0, RIGHT: 1, UP: 2, DOWN: 3 };
 const bit = (b) => 1 << b;
-const VMAX = 7648;          // 7 blocks a second (478 of 1/4,096 block a tick) until ll-fast lands, in 1/65,536 block a tick
+const VMAX = 10923;         // 10 blocks a second, in 1/65,536 block a tick
+const V7 = 7648;            // 7 blocks a second
 const PY = 44;              // the field: a platform of stone at this height, in the air over the meadow of home
 
 
@@ -918,7 +919,7 @@ async function introScene(src) {
   for (let dx = -30; dx < 30; dx += 6) { const w = await E(s, 429, st[7], st[8], dx); out.pieces += w[0]; out.stops += w[1]; out.carts = w[2]; }
   return out;
 }
-// the land keeps up with 7 blocks a second along the diagonal (the player moves a block each way every 12 ticks)
+// the land keeps up with 10 blocks a second along the diagonal: 7.07 each way (the far map's part of it, and the real near view of 96: console/tests/vox_ride_test.cpp)
 async function diagScene(src, ticks) {
   const host = new Host();
   const s = await boot(host, src);
@@ -928,13 +929,14 @@ async function diagScene(src, ticks) {
   s.cmd(302); const e0 = (await tk(s, 0)).extra;
   let x = e0[0] + 40, z = e0[1] + 40;
   await hop(s, x, 60, z, 45, 0, 30);
-  await run(s, 60, 0);
-  let min = 1000, sum = 0, n = 0, units = 0, umax = 0;
+  let wait = 0; while (wait < 1500 && ready() < 113) { await hop(s, x, 60, z, 45, 0, 30); wait += 30; }          // (the whole window stands before one rides: 113 blocks or more)
+  let min = 1000, sum = 0, n = 0, units = 0, umax = 0, at = 0;
   for (let t = 0; t < ticks; t++) {
-    if (t % 12 === 0) { x++; z++; await tele(s, x, 60, z, 45, 0); } else { s.cmd(21, 600, 0); await tk(s, 0); }
-    if (t > 120) { const r = ready(); min = Math.min(min, r); sum += r; n++; units += s.units; umax = Math.max(umax, s.units); }
+    const on = Math.floor((t + 1) * 10 / Math.SQRT2 / 60) - Math.floor(t * 10 / Math.SQRT2 / 60);
+    if (on) { x += on; z += on; await tele(s, x, 60, z, 45, 0); } else { s.cmd(21, 600, 0); await tk(s, 0); }
+    if (t > 120) { const r = ready(); if (r < min) { min = r; at = t; } sum += r; n++; units += s.units; umax = Math.max(umax, s.units); }
   }
-  return { min, avg: Math.round(sum / n), blocks: x - e0[0] - 40, units: Math.round(units / n), umax };
+  return { min, at, wait, avg: Math.round(sum / n), blocks: x - e0[0] - 40, units: Math.round(units / n), umax };
 }
 // what six awake carts cost a tick, against the same field with none IN THE SAME TICKS (a run of its own). Against the ticks before them the carts got what else had ended meanwhile as a gift:
 // a hint that went away made them 311 units a cart cheaper than they are
@@ -1097,10 +1099,10 @@ async function main() {
   for (let i = 0; i < 150; i += 15) { for (let j = 0; j < 15; j++) { s.cmd(401, R.x0 + i + j, Y1, R.z0 + 2, K.B_TRACK + 1); await tk(s, 0); } }
   const c1 = (await E(s, 405, R.x0 + 2, Y1, R.z0 + 2, 1))[0];
   check(c1 > 0, 'a cart is set on a piece of track (thing ' + c1 + ')');
-  await E(s, 407, c1, 5, VMAX);
+  await E(s, 407, c1, 5, V7);
   const e = await runCart(s, c1, 6000);
   const flat = e.dist / 256;
-  check(flat > 85 && flat < 115 && e.vmax > VMAX - 50 && e.vmax <= VMAX, 'on the flat it rolls a hundred blocks from full speed (' + flat.toFixed(1) + ' blocks, fastest ' + e.vmax + ')');
+  check(flat > 85 && flat < 115 && e.vmax > V7 - 50 && e.vmax <= V7, 'on the flat it rolls a hundred blocks from 7 blocks a second (' + flat.toFixed(1) + ' blocks, fastest ' + e.vmax + ')');
   const t1 = await E(s, 406, c1);
   check(t1[5] === 0, 'and it stands still then (speed ' + t1[5] + ')');
   await scenes(R);
@@ -1296,10 +1298,10 @@ async function realScenes(src = CART) {
     check(r.pieces >= 10 && r.stops === 1 && r.carts === 1, 'with its pieces, its stop and one cart (' + r.pieces + ' pieces, ' + r.stops + ' stop, ' + r.carts + ' cart)');
   }
   if (want('diag')) {
-    section('the land at 7 blocks a second on the diagonal');
+    section('the land at 10 blocks a second on the diagonal');
     const r = await diagScene(CART, QUICK ? 900 : 2400);
     console.log('  ' + JSON.stringify(r));
-    check(r.min >= 48, 'vox_ready stays at 48 or more along the diagonal at 7 blocks a second (lowest ' + r.min + ', mean ' + r.avg + ', ' + r.blocks + ' blocks)');
+    check(r.min >= 96, 'vox_ready stays at 96 or more, the whole near view, along the diagonal at 10 blocks a second (lowest ' + r.min + ', mean ' + r.avg + ', ' + r.blocks + ' blocks)');
   }
   if (want('units')) {
     section('what the carts cost a tick');
