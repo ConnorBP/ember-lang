@@ -126,6 +126,8 @@ void set_jit_layout_check(bool on);
 // --watch of a growable list or map global (plan_MAP_STRING_KEYS.md 4): `nums` is `5[0,11,22]`, `stock` is `3{0:0,7:1}`, `ages` is
 // `1{"Romi":7}`, `nums[2]` / `stock[7]` / `ages[Romi]` is the value or `none`. False when `name` is not a list or a map.
 bool watch_value(const char* name, std::string* out);
+// The functions of the current module that the interpreter does not decode (`name: why`), whether they run or not; the number of all functions.
+std::vector<std::string> interp_canonical(int* functions);
 // What ec_watch reads: a scalar global (`score`: an integer or enum in decimal, a bool as 0 or 1, a float as %g), an element `grid[3]` of a fixed array,
 // a whole fixed array (`16[0,0,1,..]`), and what watch_value reads. Read only. False when the name is none of those or the index is out of range.
 bool watch_any(const char* name, std::string* out);

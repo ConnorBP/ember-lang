@@ -51,6 +51,7 @@ struct Opts {
     int64_t budget = 0;      // --budget N: run every back end with this instruction budget (0 = kBudget)
     bool debug = false;      // --debug: checked arithmetic (a signed overflow traps), as ember_cli --debug; the wasm emitter refuses it
     bool levels = false;     // --levels: the JIT also at code generation levels 1 and 2 (lines `jit1`, `jit2`): level 2 is what the handhelds run
+    bool audit = false;      // print which functions the interpreter does not decode, and why
     bool imported = false;   // --wasm-out gets the imported-memory module (a host with its own memory and natives), not the self-contained one
 };
 
@@ -284,7 +285,7 @@ static int runner_main(int argc, char** argv) {
         std::string a = argv[i];
         if (a == "--passes" && i + 1 < argc) o.passes = argv[++i];
         else if (a == "--mutant" && i + 1 < argc) o.mutant = std::atoi(argv[++i]);
-        else if (a == "--interp-audit") interp_set_audit_for_test(true);                                    // check what the interpreter's decoder makes of every function
+        else if (a == "--interp-audit") { o.audit = true; interp_set_audit_for_test(true); }                                    // check what the interpreter's decoder makes of every function
         else if (a == "--interp-fault" && i + 1 < argc) interp_set_fault_for_test(std::atoi(argv[++i]));   // a deliberate fault in the decoder (interp_bc::BcFault)
         else if (a == "--wasm-out" && i + 1 < argc) o.wasm_out = argv[++i];
         else if (a == "--cases" && i + 1 < argc) o.cases_arg = argv[++i];
@@ -428,6 +429,14 @@ static int runner_main(int argc, char** argv) {
         std::printf("SKIP jit synthetic-ir\n");
     }
     if (std::getenv("CONF_DUMP_IR")) for (auto& t : bo.thfs) std::fprintf(stderr, "%s\n", dump(t).c_str());
+
+    // INTERP <functions> <not decoded>, and the latter by name (they run several times slower)
+    if (o.audit) {
+        std::vector<std::string> left;
+        for (const ThinFunction& t : bo.thfs) { const std::string why = interp_canonical_reason(t, st.ctx.use_gc_env); if (!why.empty()) left.push_back(t.name + ": " + why); }
+        std::printf("INTERP %d %d\n", int(bo.thfs.size()), int(left.size()));
+        for (const std::string& l : left) std::printf("CANONICAL %s\n", l.c_str());
+    }
 
     // Programs on the tracing GC heap need the collector attached to every context; their natives are out of scope for the wasm
     // emitter (it refuses the heap natives), so only the front end and the refusal list are reported for them.

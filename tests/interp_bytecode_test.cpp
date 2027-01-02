@@ -136,6 +136,13 @@ struct Maker {
     void ret(VReg v) { f.blocks[cur].term.kind = TermKind::Return; f.blocks[cur].term.ret = v; }
 };
 
+// Writes zeros where the tables of the next run will lie: a register that a fault leaves unwritten must not hold what the run before left there.
+void wipe() {
+    Maker m(4096);
+    m.konst(1, 0); m.store(-4096, 1); m.load(2, -4096); m.ret(2);
+    run({m.f}, bc::BF_None);
+}
+
 // One function by hand: decoded it does what the canonical handlers do, and with the fault it does not.
 void by_hand(const char* what, int fault, const Maker& m, int64_t budget = 5000) {
     const std::vector<ThinFunction> fns{m.f};
@@ -145,6 +152,7 @@ void by_hand(const char* what, int fault, const Maker& m, int64_t budget = 5000)
     ok(wrong.empty(), std::string(what) + ": audit: " + wrong);
     const Outcome want = run(fns, bc::BF_Canonical, budget), got = run(fns, bc::BF_None, budget);
     ok(want == got, std::string(what) + ": canonical [" + want.text() + "], decoded [" + got.text() + "]");
+    wipe();
     if (fault) ok(!(run(fns, fault, budget) == want), std::string(what) + ": the control: fault " + std::to_string(fault) + " is not seen");
 }
 
@@ -214,6 +222,50 @@ void hand_made() {
         m.konst(1, 200, &kU8); m.op(ThinOp::Add, 2, 1, 1, &kU8); m.konst(3, 0); m.op(ThinOp::Add, 4, 2, 3); m.ret(4);
         by_hand("a narrow result", bc::BF_SkipNorm, m);
     }
+    // A general handler writes its result into the home that the lowering gave it. Behind a struct whose size is no multiple of eight that home lies at
+    // an odd offset, and the decoder keeps the register in the table and fetches it from there. (A global of 3, 5, 6 or 7 bytes is an operation that
+    // only the general handler knows; a struct by value as an argument, where games meet this, is in tests/backend_conf/imported/odd_homes.ember.)
+    for (int kind = 0; kind < 4; ++kind) {
+        Maker m;
+        const Type* t = kind == 1 ? &kI16 : &type_i64();
+        ThinInstr& g = m.op(ThinOp::LoadGlobal, 1, 0, 0, t);
+        g.meta.base_kind = AbsFixup::GlobalsBase; g.meta.addend = 32; g.meta.width = kind == 1 ? 3 : 5; g.meta.frame_off = -27;
+        if (kind < 2) { m.konst(2, 100); m.op(ThinOp::Mul, 3, 1, 2); m.op(ThinOp::Add, 4, 3, 1); m.ret(4); }
+        else {   // ... a float, in eight bytes and in four
+            const Type* ft = kind == 2 ? &type_f64() : &type_f32();
+            m.op(ThinOp::Cast, 2, 1, 0, ft).meta.frame_off = -35;
+            ThinInstr& x = m.op(ThinOp::FAdd, 3, 2, 2, ft); x.meta.frame_off = -43; x.meta.is_f32 = !x.meta.is_f32;   // (a width that is not its type's: the general handler)
+            m.op(ThinOp::FAdd, 4, 3, 2, ft); m.op(ThinOp::Cast, 5, 4, 0); m.ret(5);
+        }
+        by_hand("a result in a home at an odd offset", bc::BF_NotFetched, m);
+        ok(bc::predecode_function(m.f, 64, false).why[0] == 0, "a decoded function has a reason not to be");
+        bc::g_bc_fault = bc::BF_NoFetch;
+        ok(bc::predecode_function(m.f, 64, false).canonical, "the control: without the fetch the function is not decoded");
+        bc::g_bc_fault = bc::BF_None;
+    }
+    {   // the general handler writes it, a decoded instruction writes it again, a general handler reads it: that one would look in the home
+        Maker m;
+        ThinInstr& g = m.op(ThinOp::LoadGlobal, 1, 0, 0);
+        g.meta.base_kind = AbsFixup::GlobalsBase; g.meta.addend = 32; g.meta.width = 5; g.meta.frame_off = -27;
+        m.konst(1, 9); m.f.blocks[0].instrs.back().meta.frame_off = -27;
+        ThinInstr& st = m.op(ThinOp::StoreGlobal, 0, 1, 0); st.meta.base_kind = AbsFixup::GlobalsBase; st.meta.addend = 48; st.meta.width = 5;
+        m.ret(1);
+        const std::vector<ThinFunction> fns{m.f};
+        const Outcome want = run(fns, bc::BF_Canonical);
+        ok(want == run(fns, bc::BF_None), "a register that both kinds write and a general handler reads");
+        ok(!(want == run(fns, bc::BF_StaleHome)), "a register that both kinds write and a general handler reads: the control is not seen");
+    }
+    {   // the last field of a struct of two bytes: its load takes eight, and behind it lies the home of a result
+        Maker m;
+        m.konst(1, 1, &type_bool()); m.f.blocks[0].instrs.back().meta.frame_off = -24;
+        m.konst(2, -3, &kI8);
+        ThinInstr& s1 = m.op(ThinOp::StoreFrame, 0, 2, 0, &kI8); s1.meta.frame_off = -25; s1.meta.field_off = 1;
+        m.load(3, -25, &kI8); m.konst(4, 10); m.op(ThinOp::Mul, 5, 3, 4); m.op(ThinOp::Add, 6, 5, 1); m.ret(6);
+        by_hand("a narrow field before the home of another register", 0, m);
+        bc::g_bc_fault = bc::BF_WideLoad;
+        ok(bc::predecode_function(m.f, 64, false).canonical, "the control: with a load of eight bytes the function is not decoded");
+        bc::g_bc_fault = bc::BF_None;
+    }
     {   // a register written in two blocks and read in a third
         Maker m;
         const uint32_t a = m.block(), b = m.block(), c = m.block();
@@ -231,10 +283,12 @@ struct Random {
     Maker m;
     int n_regs, n_blocks;
     bool with_calls;
+    int odd = 0;             // homes at odd offsets, as behind a struct whose size is no multiple of eight, and operations that only the general handlers know
     std::vector<VReg> ints, flts, pairs;   // registers that hold something of the kind (mostly: some reads are of any register)
     explicit Random(uint64_t seed, bool callee) : g(seed * 2 + (callee ? 1 : 0)), m(320), with_calls(!callee) {
         n_regs = 8 + r(20);
         n_blocks = 1 + r(6);
+        if (ch(35)) odd = 1 + r(7);
     }
     int r(int n) { return int(g() % uint64_t(n)); }
     bool ch(int pct) { return r(100) < pct; }
@@ -254,7 +308,7 @@ struct Random {
     int32_t home(VReg v) {
         if (rare()) return ch(50) ? 0 : slot();
         auto it = homes.find(v);
-        if (it == homes.end()) it = homes.emplace(v, ch(40) ? 0 : ch(92) ? -(96 + 8 * int32_t(homes.size() % 27)) : slot()).first;
+        if (it == homes.end()) it = homes.emplace(v, ch(40) ? 0 : ch(92) ? -(96 + 8 * int32_t(homes.size() % 27)) - odd : slot()).first;
         return it->second;
     }
     // A new integer (float) register: mostly one of a part of the numbers that only ever holds that kind.
@@ -265,12 +319,33 @@ struct Random {
     VReg new_flt() { const VReg v = !rare() ? VReg(1 + n_regs * 2 / 3 + r(n_regs - n_regs * 2 / 3)) : reg(); flts.push_back(v); return v; }
     int64_t number() { return ch(70) ? r(20) - 4 : pick<int64_t>({255, 256, 65536, INT32_MAX, int64_t(INT32_MAX) + 1, INT64_MAX, INT64_MIN, -1, int64_t(1) << 61}); }
 
+    // What only the general handlers know: words of 3, 5, 6 and 7 bytes of the globals, and float operations of another width than their type's.
+    void general() {
+        const int k = r(100);
+        if (k < 80) {
+            const bool load = k < 45;
+            const VReg v = load ? new_int() : int_reg();
+            ThinInstr& i = m.op(load ? ThinOp::LoadGlobal : ThinOp::StoreGlobal, load ? v : 0, load ? 0 : v, 0, load ? type_for(v) : int_type());
+            i.meta.base_kind = AbsFixup::GlobalsBase; i.meta.addend = uint32_t(8 * r(60)); i.meta.width = pick({3, 5, 6, 7});
+            if (load) homed(i);
+        } else {
+            const Type* t = flt_type();
+            const VReg a = flt_reg(), b = flt_reg(), d = new_flt();
+            ThinInstr& i = m.op(pick({ThinOp::FAdd, ThinOp::FMul}), d, a, b, t);
+            i.meta.is_f32 = !i.meta.is_f32;
+            homed(i);
+        }
+    }
     void one() {
+        if (odd && ch(15)) { general(); return; }
         const int k = r(100);
         if (k < 14) { const VReg d = new_int(); m.konst(d, number(), type_for(d)); homed(last()); }
         else if (k < 16) { const Type* t = flt_type(); ThinInstr& i = m.op(ThinOp::ConstFloat, new_flt(), 0, 0, t); i.imm.f = pick({0.0, 1.5, -2.25, 1e300, 0.1}); homed(i); }
         else if (k < 30) { const VReg d = bare_int(); m.load(d, slot(), type_for(d)); }
-        else if (k < 42) m.store(slot(), int_reg(), int_type());
+        else if (k < 42) {
+            m.store(slot(), int_reg(), int_type());
+            if (odd && ch(40)) last().meta.field_off = 1;   // (a field of a struct: so many bytes as it has and no more)
+        }
         else if (k < 44) { const Type* t = flt_type(); m.load(bare_flt(), slot(), t); }
         else if (k < 46) { const Type* t = flt_type(); m.store(slot(), flt_reg(), t); }
         else if (k < 50) { m.loadg(new_int(), uint32_t(8 * r(64))); homed(last()); }
@@ -461,7 +536,7 @@ int main(int argc, char** argv) {
     // the programs must be worth something: not all traps, most of them decoded
     ok(t.trapped < t.total * 8 / 10, "too many of the random programs trap");
     ok(t.canonical < t.total * 6 / 10, "too many of the random programs are not decoded");
-    for (int fault : {bc::BF_ForwardPastStore, bc::BF_KeepSense, bc::BF_BoundsOneMore, bc::BF_SkipNorm, bc::BF_TrapPlace, bc::BF_DeadLiveOut}) {
+    for (int fault : {bc::BF_ForwardPastStore, bc::BF_KeepSense, bc::BF_BoundsOneMore, bc::BF_SkipNorm, bc::BF_TrapPlace, bc::BF_DeadLiveOut, bc::BF_NotFetched}) {
         const Tally c = random_ir(from, std::max(seeds, 3000), fault, verbose, 1);
         ok(c.differ > 0, "control: fault " + std::to_string(fault) + " changes nothing in the random programs");
         std::printf("control: fault %d is seen after %d programs\n", fault, c.total);

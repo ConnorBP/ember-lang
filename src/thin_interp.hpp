@@ -206,6 +206,9 @@ private:
 // the back ends, or the audit, must then fail. Functions that were decoded before keep what they have. Neither does anything in the web modules.
 void interp_set_audit_for_test(bool on);
 void interp_set_fault_for_test(int fault);
+// Why every operation of `f` runs on its general handler (several times slower), or "" when the function is decoded. Nothing is kept: for tests and
+// tools that count such functions (console_run and backend_conf_runner with --interp-audit).
+std::string interp_canonical_reason(const ThinFunction& f, bool use_gc_env);
 
 // Call a script fn returning i64 (int/bool/fn-handle/string-handle). Returns
 // the i64 result, or 0 if a trap was caught at the top level (ctx->last_trap

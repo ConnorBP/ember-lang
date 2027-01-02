@@ -1949,6 +1949,16 @@ int jit_module_functions() {
 #endif
 }
 void set_jit_layout_check(bool on) { g_layout_check = on; }
+std::vector<std::string> interp_canonical(int* functions) {
+    std::vector<std::string> out;
+    if (functions) *functions = g_rt.mod ? int(g_rt.mod->thfs.size()) : 0;
+    if (g_rt.mod)
+        for (const ThinFunction& f : g_rt.mod->thfs) {
+            const std::string why = interp_canonical_reason(f, g_rt.mod->ctx.use_gc_env);
+            if (!why.empty()) out.push_back(f.name + ": " + why);
+        }
+    return out;
+}
 int function_slot(const char* name) {
     if (!g_rt.mod || !name) return -1;
     const auto it = g_rt.mod->slots.find(name);
