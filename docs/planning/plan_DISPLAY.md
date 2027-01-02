@@ -1148,7 +1148,10 @@ Every later start reads the answer and compares nothing. A start that finds `try
 Runs of a fixed number of ticks (tests) and drivers that draw with the processor never try: their pictures must not hang on a measured time.
 
 `halo_trial_test` has a made-up driver: it ends the program at every one of the trial's calls and looks at the two starts after it, kills a real process, hangs for good, draws wrong, takes longer, spoils the note in every way, fills the card.
-On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255 and 1.74 ms against 3.43 of the seven passes.
+On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255, and 1.8 ms (0.6 of them work of the drawing thread) against 2.9 (1.8) of the three passes below; against the seven it was 1.7 to 3.4. The first
+start takes 2.2 s longer, nearly all of it for building the program, which is saved; every later one brings the display up in 13 ms, where the comparison at each start had made it 66.
+
+A note can be taken away by hand (`shader_programs/ht_*.txt`): the next start tries again. `DISPLAY halo=...` in the log says what was chosen and why.
 
 ### 19.3 Three small passes instead of seven (the web page, and every chip without the dispatch)
 
@@ -1164,7 +1167,7 @@ On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same p
   worked out before: 24 weights for each column and row, in a table texture of 12 x 112 (`haloTable`, `halo_table`). The edges need rows of their own: every step repeats its last texel there, and with one set of weights for
   all the window was up to 13 of 255 off at a border.
 - **The picture.** Against `ref.py` at most 3 of 255, and the mean difference where it glows is smaller than that of the seven passes. In the browser all test pictures, three looks, old against new: at most 2 of 255, 1.3 % of the
-  bytes differ at all. Worked out in light in one go the wide level came out a little brighter than through square roots step by step; `LEVEL2` (0.96) takes that away.
+  bytes differ at all. On the handheld's chip the same moment of Ridge Run, Mosskeep and Cinder Run: at most 2, 0.03 to 0.05 in the mean. Worked out in light in one go the wide level came out a little brighter than through square roots step by step; `LEVEL2` (0.96) takes that away.
 - **A picture that a shader drew** brings its cells along (the fused pass). Without a halo no small pass is left then. With one P1 is needed for the emission anyway and makes the cells once more beside it (23,040 cells are nothing for
   the chip), so that the window finds both where it always does, and the picture is byte for byte that of the separate passes.
 
