@@ -330,6 +330,11 @@ await S.section('scores', async () => {
   for (const [tag, v] of [['PIX', 304120], ['ACE', 507355], ['MOSS', 506355], ['ZED', 405010], ['IVY', 101085]]) await post('ember_brawl', 'main', tag, v);
   await post('star_hopper', 'main', 'ACE', 4210);
   const said = () => ev("Array.prototype.map.call(document.querySelectorAll('.dlg .ep-pub-table tr'), function (r) { return Array.prototype.map.call(r.children, function (c) { return c.textContent; }).join(' '); }).join(' | ')");
+  // Scores of the first game in the list: beside Play on a wide page, behind the three dots of the game on a phone
+  const pressScores = async (of) => {
+    if (await ev("(function () { const d = document.querySelector('.ep-mkt-list .gm-card .gm-rest > .tb-icon'); return !!d && d.getClientRects().length > 0; })()")) { await S.pressEl("document.querySelector('.ep-mkt-list .gm-card .gm-rest > .tb-icon')", 'the three dots of ' + of); await still(); }
+    await S.pressEl(`Array.prototype.filter.call(document.querySelectorAll('.ep-mkt-list .gm-card button'), function (b) { return b.textContent === 'Scores'; })[0]`, 'Scores of ' + of);
+  };
   const words = () => ev("(document.querySelector('.dlg .ep-mkt-lb-host') || {}).textContent || ''");
   for (const [w, h, phone] of [[1280, 800, false], [390, 844, true], [320, 568, true]]) for (const theme of ['light', 'dark']) {
     await fresh(w, h, phone, '?cart=hello'); await ev(`document.documentElement.setAttribute('data-theme', '${theme}')`);
@@ -339,7 +344,7 @@ await S.section('scores', async () => {
       if (await ev("!!document.querySelector('.ep-mkt-lb-host')")) await press('.dlg .ep-mkt-controls > button');        // back to the Market
       else { if (phone) { await press('.ph-tab:nth-child(5), .ph-fab'); if (await ev("!document.querySelector('.ph-menu.ph-open')")) await press('.ph-head > .ph-ibtn:last-child'); await still(); } await press('.auth-market-btn'); }
       await wait("document.querySelector('.ep-mkt-list .gm-card')", 10000); await type('.ep-mkt-search', title); await still();
-      await S.pressEl(`Array.prototype.filter.call(document.querySelectorAll('.ep-mkt-list button'), function (b) { return b.textContent === 'Scores'; })[0]`, 'Scores of ' + title);
+      await pressScores(title);
       return wait("document.querySelector('.ep-pub-table') || /No scores/.test((document.querySelector('.ep-mkt-lb-host') || {}).textContent || '')", 10000);
     };
     check(await scores('Wildfire Karts') && (await said()) === '# Player Time | #1 ACE 5:45.25 | #2 MOSS 5:47.05 | #3 KIT 5:51.21 | #4 TUX 5:53.70 | #5 OWL 6:16.80', at + 'the cup, the fastest first, as times (' + await said() + ')');
@@ -357,7 +362,7 @@ await S.section('scores', async () => {
   // the control: a page that does not write the values as the game does is seen
   await ev("(function () { const c = EP.CartMarket.scoreWords; EP.CartMarket.scoreWords = function (v) { return String(v); }; window.__words = c; })()");
   await ev(`Array.prototype.filter.call(document.querySelectorAll('.dlg .ep-mkt-controls > button'), function (b) { return /Back/.test(b.textContent); })[0].click()`); await wait("document.querySelector('.ep-mkt-list .gm-card')", 10000); await type('.ep-mkt-search', 'Wildfire Karts'); await still();
-  await S.pressEl(`Array.prototype.filter.call(document.querySelectorAll('.ep-mkt-list button'), function (b) { return b.textContent === 'Scores'; })[0]`, 'Scores'); await wait("document.querySelector('.ep-pub-table')", 10000);
+  await pressScores('Wildfire Karts'); await wait("document.querySelector('.ep-pub-table')", 10000);
   check(/#1 ACE 20715/.test(await said()), 'control: bare numbers are seen (' + (await said()).slice(0, 60) + ')');
   // trying a scoreboard with made-up scores (Publish, Details): the game's own list stands as the real board would, times with the fastest first
   const { loadFont, readLine } = createRequire(import.meta.url)(path.join(root, 'console', 'tests', 'scoreboards', 'best_stays.cjs')), font = loadFont(root);
