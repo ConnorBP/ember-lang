@@ -543,7 +543,7 @@ cracks and sings, a dune that hums, a pool that boils, ground that crackles. Cav
 - **Loudness** (the files of the tool, volume 7): by day -22 to -25 LUFS, by night -28 to -29.5; the sounds of a land alone 10 to 17 dB under its music. No note is ever pushed out by another.
 - **On the handheld:** not measured yet; the bench folder is ready (sound thread of each land beside Ridge Run's tune, tick old and new).
 
-**Tests:** `cairnlight_voices_test.cjs` (in the web gate, two processes): everything asked for at once, each land's own sounds and no neighbour's, the border at a bar line and a step over it and back, night and cave, the pause menu, the same game with and without sounds, each creature's work, the save, the units; a control for each. `pocket_audio_test` and `audio_test.cjs` hold the soft tones, native and web.
+**Tests:** `cairnlight_voices_test.cjs` (in the web gate, two processes): everything asked for at once, each land's own sounds and no neighbour's, the border at a bar line and a step over it and back, night and cave, the pause menu, the same game with and without sounds, each creature's work, the save, the units; a control for nearly every one. `pocket_audio_test` and `audio_test.cjs` hold the soft tones, native and web.
 
 **Left out:** the jets of the Kettles and the towers' own voices; a tune of its own for a village; creatures that are afraid of each other; names of the creatures on the screen beyond the one hint each.
 
