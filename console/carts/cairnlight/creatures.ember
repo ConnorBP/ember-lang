@@ -295,6 +295,7 @@ fn c_walk(i: i64, tx: i64, tz: i64, speed: i64, shy: bool) -> i64 {
     let vy: i64 = body_get(b, 4);
     if (d < 20) { body_vel(b, 0, vy, 0); return 0; }
     if (shy && lit_ahead(i, dx, dz, d)) { body_vel(b, 0, vy, 0); return 2; }
+    if (g_world == 3 && sl_shuns(i, dx, dz, d)) { body_vel(b, 0, vy, 0); return 2; }
     body_vel(b, (dx * speed) / d + c_kx[i], vy, (dz * speed) / d + c_kz[i]);
     return 1;
 }

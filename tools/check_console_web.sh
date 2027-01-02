@@ -66,10 +66,10 @@ wave_part() {
   case "$1" in
     wave1_*) echo 1/8 ;;
     wave2_mod_*|wave2_warmlings|wave2_updraft|wave2_pinball|wave2_lantern_wall|wave2_spire_flight|wave2_wildfire_karts|wave2_wildfire_karts_view|wave2_ember_brawl|wave2_showcase_carts|wave2_scoreboards|wave2_cairnlight_fires) echo 2/8 ;;
-    wave2_cart_*|wave3_glasskey_hall|wave3_first_minute) echo 3/8 ;;
+    wave2_cart_*|wave3_glasskey_hall|wave3_first_minute|wave2_cairnlight_cords) echo 3/8 ;;
     wave2_cairnlight_play|wave2_cairnlight_survive|wave2_cairnlight_wide) echo 4/8 ;;
     wave2_cairnlight_hashes|wave2_cairnlight_long|wave3_vox_wall) echo 5/8 ;;
-    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night|wave2_cairnlight_voices) echo 6/8 ;;
+    wave2_cairnlight_first|wave2_cairnlight_flame|wave2_cairnlight_night|wave2_cairnlight_voices|wave2_cairnlight_slag) echo 6/8 ;;
     wave2_cairnlight_boat|wave2_cairnlight_caves|wave2_cairnlight_awake|wave2_cairnlight_belts) echo 7/8 ;;
     wave3_romis_castle|wave4_romis_sweeps|wave2_cairnlight_stores) echo 8/8 ;;
     *) echo none ;;
@@ -907,6 +907,39 @@ wave2_cairnlight_belts() {
   return "$sub_rc"
 }
 
+wave2_cairnlight_slag() {
+  local sub_rc=0 t_cl=$SECONDS n pids=()
+  # the fires of the Cinderlands, the Kettles and the Pale Sands: no tower takes a flame as the land made it (1), what looks like an answer and is none (2), what slag and clinker are good for (3), random play
+  # with a machine that is switched off (4); a bot with buttons plays every answer, and the balance between them (5). Five processes side by side
+  for n in question,controls wrong,controls uses,controls random answers; do
+    SLAG_ONLY=$n node "$ROOT/console/tests/cairnlight_slag_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_slag_${n%%,*}.log" 2>&1 & pids+=($!)
+  done
+  local i=0
+  for n in question wrong uses random answers; do
+    wait "${pids[$i]}" || { show_log 40 "$LOGDIR/cairnlight_slag_$n.log"; echo "::error::cairnlight_slag_test ($n) failed"; sub_rc=1; }
+    grep -q '^cairnlight_slag_test: PASS' "$LOGDIR/cairnlight_slag_$n.log" || { show_log 20 "$LOGDIR/cairnlight_slag_$n.log"; echo "::error::cairnlight_slag_test ($n) printed no PASS line"; sub_rc=1; }
+    i=$((i + 1))
+  done
+  echo "== cairnlight_slag_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
+wave2_cairnlight_cords() {
+  local sub_rc=0 t_cl=$SECONDS n pids=() safe="riding,border,asleep,programs" lift="lift,units"
+  # cords, pulls, plates, the lift and the dusk eye: names, nets, doors, what hears them, where they go (1); a battery that dies during a ride and at every moment of a net over the border of two region files,
+  # land that is not made yet, older programs (2); the lift and what it carries, units (3); random play, every net and every item looked at (4). Four processes side by side
+  CORDS_SKIP="$safe,$lift,random" node "$ROOT/console/tests/cairnlight_cords_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_cords_1.log" 2>&1 & pids+=($!)
+  CORDS_ONLY="$safe" node "$ROOT/console/tests/cairnlight_cords_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_cords_2.log" 2>&1 & pids+=($!)
+  CORDS_ONLY="$lift" node "$ROOT/console/tests/cairnlight_cords_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_cords_3.log" 2>&1 & pids+=($!)
+  CORDS_ONLY=random node "$ROOT/console/tests/cairnlight_cords_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cairnlight_cords_4.log" 2>&1 & pids+=($!)
+  for n in 1 2 3 4; do
+    wait "${pids[$((n - 1))]}" || { show_log 40 "$LOGDIR/cairnlight_cords_$n.log"; echo "::error::cairnlight_cords_test ($n of 4) failed"; sub_rc=1; }
+    grep -q '^cairnlight_cords_test: PASS' "$LOGDIR/cairnlight_cords_$n.log" || { show_log 20 "$LOGDIR/cairnlight_cords_$n.log"; echo "::error::cairnlight_cords_test ($n of 4) printed no PASS line"; sub_rc=1; }
+  done
+  echo "== cairnlight_cords_test: $((SECONDS - t_cl)) s (time is information only)"
+  return "$sub_rc"
+}
+
 deploy_quick_tests() {
   local sub_rc=0 t module
   for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test two_windows_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test market_store_test docs_ui_test; do
@@ -929,7 +962,7 @@ run_wave wave2_mod_wasm2js wave2_mod_wasm wave2_warmlings wave2_updraft wave2_pi
 run_wave wave3_glasskey_hall wave3_first_minute
 # CAIRNLIGHT's long scenarios, side by side
 run_wave wave2_cairnlight_play wave2_cairnlight_survive wave2_cairnlight_wide wave2_cairnlight_hashes wave2_cairnlight_long
-run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts wave2_cairnlight_voices
+run_wave wave2_cairnlight_first wave2_cairnlight_fires wave2_cairnlight_boat wave2_cairnlight_caves wave2_cairnlight_awake wave2_cairnlight_flame wave2_cairnlight_night wave2_cairnlight_stores wave2_cairnlight_belts wave2_cairnlight_voices wave2_cairnlight_slag wave2_cairnlight_cords
 run_wave wave3_vox_wall   # measures time, so it runs alone
 run_wave wave3_romis_castle
 # a fourth wave: the Castle's room sweeps run many processes at once, so nothing else shares the machine with them

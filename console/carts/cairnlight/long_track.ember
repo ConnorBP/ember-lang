@@ -39,7 +39,7 @@ fn tk_offers(v: i64, d: i64) -> bool {
 }
 // the height of the piece next to (x, y, z) in direction d: 0 same, 1 one above, -1 one below, TK_NONE none
 fn tk_at(x: i64, y: i64, z: i64, d: i64) -> i64 {
-    let nx: i64 = x + TK_DX[d]; let nz: i64 = z + TK_DZ[d];
+    let nx = x + TK_DX[d]; let nz = z + TK_DZ[d];
     if (tk_is(vox_get(nx, y, nz))) { return 0; }
     if (tk_is(vox_get(nx, y + 1, nz))) { return 1; }
     if (tk_is(vox_get(nx, y - 1, nz))) { return 0 - 1; }
@@ -47,32 +47,32 @@ fn tk_at(x: i64, y: i64, z: i64, d: i64) -> i64 {
 }
 // how many of the exits in mask m lead to a piece that leads back
 fn tk_links(x: i64, y: i64, z: i64, m: i64) -> i64 {
-    let mut n: i64 = 0;
-    for (let mut d: i64 = 0; d < 4; d += 1) {
+    let mut n = 0;
+    for (let mut d = 0; d < 4; d += 1) {
         if (((m >> d) & 1) == 0) { continue; }
-        let dy: i64 = tk_at(x, y, z, d);
+        let dy = tk_at(x, y, z, d);
         if (dy != TK_NONE && tk_offers(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]), (d + 2) & 3)) { n += 1; }
     }
     return n;
 }
 // the exits a piece at (x, y, z) wants: every neighbour that leads to it, and (while that is fewer than two) the free end of a line next to it, which it takes up
 fn tk_cm(x: i64, y: i64, z: i64) -> i64 {
-    let mut pm: i64 = 0; let mut lm: i64 = 0;
-    for (let mut d: i64 = 0; d < 4; d += 1) {
-        let dy: i64 = tk_at(x, y, z, d);
+    let mut pm = 0; let mut lm = 0;
+    for (let mut d = 0; d < 4; d += 1) {
+        let dy = tk_at(x, y, z, d);
         if (dy == TK_NONE) { continue; }
-        let nx: i64 = x + TK_DX[d]; let ny: i64 = y + dy; let nz: i64 = z + TK_DZ[d];
-        let nv: i64 = vox_get(nx, ny, nz);
+        let nx = x + TK_DX[d]; let ny = y + dy; let nz = z + TK_DZ[d];
+        let nv = vox_get(nx, ny, nz);
         if (tk_offers(nv, (d + 2) & 3)) { pm = pm | (1 << d); }
         else if (tk_fixed(nv) && tk_links(nx, ny, nz, TK_MASK[nv - B_TRACK]) <= 1) { lm = lm | (1 << d); }
     }
-    let mut cm: i64 = pm;
-    for (let mut d: i64 = 0; d < 4; d += 1) { if (((lm >> d) & 1) != 0 && tk_pop(cm) < 2) { cm = cm | (1 << d); } }
+    let mut cm = pm;
+    for (let mut d = 0; d < 4; d += 1) { if (((lm >> d) & 1) != 0 && tk_pop(cm) < 2) { cm = cm | (1 << d); } }
     return cm;
 }
 // the piece that cm asks for, v being what stands there now
 fn tk_pick(cm: i64, v: i64) -> i64 {
-    let n: i64 = tk_pop(cm);
+    let n = tk_pop(cm);
     if (v == TK_STOP || tk_point(v) || n == 0) { return v; }       // (a point or a stop is the player's choice: only a cycle takes it away)
     if (n == 1) { return (cm & 5) != 0 ? B_TRACK : B_TRACK + 1; }
     if (n == 2) {
@@ -88,19 +88,19 @@ fn tk_pick(cm: i64, v: i64) -> i64 {
 // the exits of the piece at (x, y, z) (v its number): a fixed piece has its own; a point three of the neighbours that lead to it; a stop a straight line
 fn tk_mask(x: i64, y: i64, z: i64, v: i64) -> i64 {
     if (v >= B_TRACK && v <= TK_B30) { return TK_MASK[v - B_TRACK]; }
-    let cm: i64 = tk_cm(x, y, z);
-    let n: i64 = tk_pop(cm);
+    let cm = tk_cm(x, y, z);
+    let n = tk_pop(cm);
     if (v == TK_STOP) { return (cm & 10) != 0 && (cm & 5) == 0 ? 10 : 5; }
     if (n >= 3) { return cm; }        // (all four: two lines cross, long_cart.ember ct_exit_pt)
     // fewer than three lead here: it is still a point; the missing exits are the next free sides (the turn it would take is the next piece's business)
-    let mut m: i64 = cm;
-    for (let mut d: i64 = 0; d < 4; d += 1) { if (tk_pop(m) < 3 && ((m >> d) & 1) == 0) { m = m | (1 << d); } }
+    let mut m = cm;
+    for (let mut d = 0; d < 4; d += 1) { if (tk_pop(m) < 3 && ((m >> d) & 1) == 0) { m = m | (1 << d); } }
     return m;
 }
 fn tk_fit(x: i64, y: i64, z: i64) -> bool {
-    let v: i64 = vox_get(x, y, z);
+    let v = vox_get(x, y, z);
     if (!tk_is(v)) { return false; }
-    let nv: i64 = tk_pick(tk_cm(x, y, z), v);
+    let nv = tk_pick(tk_cm(x, y, z), v);
     if (nv == v) { return false; }
     vox_set(x, y, z, nv);
     return true;
@@ -111,20 +111,20 @@ fn tk_push(n: i64, x: i64, y: i64, z: i64) -> i64 {
 }
 // the track round (x, y, z) after the block there was set or broken: its own piece and every piece next to it settle (those that changed wake their neighbours, 96 pieces at most)
 fn tk_settle(x: i64, y: i64, z: i64) {
-    let mut n: i64 = tk_push(0, x, y, z);
-    for (let mut d: i64 = 0; d < 4; d += 1) { for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]))) { n = tk_push(n, x + TK_DX[d], y + dy, z + TK_DZ[d]); } } }
-    let mut i: i64 = 0;
+    let mut n = tk_push(0, x, y, z); cd_put(vox_get(x, y, z), gd_key(x, y, z));          // (a cord beside it: long_cords.ember)
+    for (let mut d = 0; d < 4; d += 1) { for (let mut dy = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(x + TK_DX[d], y + dy, z + TK_DZ[d]))) { n = tk_push(n, x + TK_DX[d], y + dy, z + TK_DZ[d]); } } }
+    let mut i = 0;
     while (i < n && i < 96) {
-        let cx: i64 = tk_qx[i]; let cy: i64 = tk_qy[i]; let cz: i64 = tk_qz[i];
+        let cx = tk_qx[i]; let cy = tk_qy[i]; let cz = tk_qz[i];
         i += 1;
         if (tk_fit(cx, cy, cz)) {
-            for (let mut d: i64 = 0; d < 4; d += 1) { for (let mut dy: i64 = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(cx + TK_DX[d], cy + dy, cz + TK_DZ[d]))) { n = tk_push(n, cx + TK_DX[d], cy + dy, cz + TK_DZ[d]); } } }
+            for (let mut d = 0; d < 4; d += 1) { for (let mut dy = 0 - 1; dy <= 1; dy += 1) { if (tk_is(vox_get(cx + TK_DX[d], cy + dy, cz + TK_DZ[d]))) { n = tk_push(n, cx + TK_DX[d], cy + dy, cz + TK_DZ[d]); } } }
         }
     }
 }
 // USE on a piece with the hand empty: a straight or bend becomes a point, a point (set one way, then the other) a stop, a stop a straight again
 fn tk_cycle(x: i64, y: i64, z: i64) {
-    let v: i64 = vox_get(x, y, z);
+    let v = vox_get(x, y, z);
     if (v == TK_STOP) { vox_set(x, y, z, B_TRACK); tk_fit(x, y, z); }
     else if (v == TK_P1) { vox_set(x, y, z, TK_STOP); }
     else if (v == TK_P0) { vox_set(x, y, z, TK_P1); }
@@ -136,7 +136,7 @@ fn tk_put(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z)
 fn tk_dug(id: i64, x: i64, y: i64, z: i64) { if (tk_is(id)) { tk_settle(x, y, z); } }
 // a keg blew a hole of three blocks round (x, y, z) and track was in it (long_kegs.ember): the pieces round the hole settle
 fn tk_blown(x: i64, y: i64, z: i64) {
-    for (let mut dx: i64 = 0 - 4; dx <= 4; dx += 1) { for (let mut dz: i64 = 0 - 4; dz <= 4; dz += 1) { for (let mut dy: i64 = 0 - 4; dy <= 4; dy += 1) { if (tk_is(vox_get(x + dx, y + dy, z + dz))) { tk_settle(x + dx, y + dy, z + dz); } } } }
+    for (let mut dx = 0 - 4; dx <= 4; dx += 1) { for (let mut dz = 0 - 4; dz <= 4; dz += 1) { for (let mut dy = 0 - 4; dy <= 4; dy += 1) { if (tk_is(vox_get(x + dx, y + dy, z + dz))) { tk_settle(x + dx, y + dy, z + dz); } } } }
 }
 
 // ---- the pictures ----
@@ -264,7 +264,7 @@ fn tk_load() {
         33533333
         33333333
     """, 31);
-    for (let mut v: i64 = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 0); }      // flag 0, a built thing: vox_skin keeps its lines at every distance (512, loose stuff, shifts the picture from block to block: a strip of patches)
+    for (let mut v = B_TRACK; v <= TK_STOP; v += 1) { vox_block(v, T_LL + TK_T_SIDE, T_LL + 20 + (v - B_TRACK), 0); }      // flag 0, a built thing: vox_skin keeps its lines at every distance (512, loose stuff, shifts the picture from block to block: a strip of patches)
     vox_block(B_CART, T_LL + 30, T_LL + 30, 0);
 }
 fn tk_new() { tk_have = false; tk_hn = 0; tk_msg_t = 0; tk_dy1 = 0; tk_dy2 = 0; tk_lay_t = 0; tk_span = 0; tf_t = 99; tg_n = 0; tg_why = 0; }

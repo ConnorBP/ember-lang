@@ -224,16 +224,18 @@ async function numbersSection() {
     if (thing !== (id >= 128 && id <= 146)) bad.push('is_thing ' + id);
     if (thing && (pic.every((c) => c === pic[0]) || e[64] + 400 < 8 || e[69] === 1)) bad.push('picture, name or placeable ' + id);
     if (thing && e[67] !== 2 + id - 80) bad.push('texture ' + id);
-    if (id >= 53 && id <= 66 && pic.some((c) => c !== 0)) bad.push('53 to 66 still have a picture: ' + id);
-    if (id >= 48 && id <= 52 && (pic.every((c) => c === pic[0]) || thing || e[69] !== 1)) bad.push('a belt or the spout without a picture, or not to be placed: ' + id);
+    if (id >= 61 && id <= 66 && pic.some((c) => c !== 0)) bad.push('61 to 66 still have a picture: ' + id);
+    if (id >= 48 && id <= 60 && (pic.every((c) => c === pic[0]) || thing || e[69] !== 1)) bad.push('a belt, the spout or a part of a cord without a picture, or not to be placed: ' + id);
     old.push(e);
   }
   check(bad.length === 0, 'names, uses, pictures and is_thing for 1 to 147 (' + bad.slice(0, 5).join('; ') + ')');
   // against the game of yesterday: the same words, the same pictures, the same digging for every number
+  // (the line of use of clinker, 100, and of the bell, 113, says more since the slag and the cords: not asked)
+  const same = (s, id) => { if (id !== 100 && id !== 113) return s; const a = JSON.parse(s); a[1] = 0; return JSON.stringify(a); };
   { const said = []; for (let id = 1; id < 148; id++) if (id < 48 || id > 66) said.push([id, JSON.stringify(await cmd(g.s, 623, id))]); await cmd(g.s, 64, 0); const isle = []; for (const [id] of said) isle.push(JSON.stringify(await cmd(g.s, 623, id)));
     const h = new Host(), o = await boot(h, older(OLDGAME), true); await untilMode(o, 1); await run(o, 5, 0); await press(o, BTN.A, 4); await untilMode(o, 2, 6000); const other = [];
-    for (const [id, v] of said) { const w = JSON.stringify(await cmd(o, 652, id)); if (w !== v && id !== 147) other.push(id + ': ' + v + ' was ' + w); } await cmd(o, 64, 0); said.forEach(([id], i) => { said[i].push(i); });
-    for (const [id, , i] of said) { const w = JSON.stringify(await cmd(o, 652, id)); if (w !== isle[i] && id !== 147) other.push('island ' + id + ': ' + isle[i] + ' was ' + w); }
+    for (const [id, v] of said) { const w = JSON.stringify(await cmd(o, 652, id)); if (same(w, id) !== same(v, id) && id !== 147) other.push(id + ': ' + v + ' was ' + w); } await cmd(o, 64, 0); said.forEach(([id], i) => { said[i].push(i); });
+    for (const [id, , i] of said) { const w = JSON.stringify(await cmd(o, 652, id)); if (same(w, id) !== same(isle[i], id) && id !== 147) other.push('island ' + id + ': ' + isle[i] + ' was ' + w); }
     const names = new Set(said.map((x) => JSON.parse(x[1])[0])).size; if (names < 70) other.push('only ' + names + ' different names: nothing was compared');
     check(other.length === 0, 'name, use, source, picture, hardness, tool, what it leaves, fuel, food and seed of ' + said.length + ' numbers are those of the game of yesterday, in the Long Land and on the islands (' + other.length + ': ' + other.slice(0, 3).join('; ') + ')');
     h.drv.unbind(); g.s = await boot(g.host); await toPlay(g.s); }
@@ -494,7 +496,7 @@ async function damagedSection() {
   };
   const a = await run1(CART, false); check(a.opened === 30 && (a.bits & 4) !== 0 && a.hand === 0 && a.had === a.now && a.had === 1150, 'a damaged region beside the base: all ' + a.opened + ' crates of the base work, nothing is left in hand, all is there after a battery that dies (' + JSON.stringify(a) + ')');
   if (!QUICK) { const b = await run1(CART, true); check(b.stuck >= 12 && b.stuck <= 17 && b.msg === K.M_ST_SICK && b.opened === 30 && b.hand === b.stuck && b.had === b.now, 'crates in the damaged land itself: ' + b.stuck + ' work (they stay in the block), then it says so, and the base goes on working (' + JSON.stringify(b) + ')'); }
-  const c = await run1(mutate(CART, 'let un: i64 = s == 3 ? vox_unsaved(x, z) : 0;', 'let un: i64 = s == 3 && vox_saved() != 0 ? 1 << 40 : 0;'), false); control(c.opened < 30 || c.hand > 0, 'all the land asked for at once, not the one place (' + JSON.stringify(c) + ')');
+  const c = await run1(mutate(CART, 'let un = s == 3 ? vox_unsaved(x, z) : 0;', 'let un: i64 = s == 3 && vox_saved() != 0 ? 1 << 40 : 0;'), false); control(c.opened < 30 || c.hand > 0, 'all the land asked for at once, not the one place (' + JSON.stringify(c) + ')');
 }
 
 // ================================================================ what the block holds besides crates
@@ -517,7 +519,7 @@ async function keptSection() {
   const wrong = [
     ['a kiln\'s work that is saved under its new number', 'put32(a, p + 6, sv_id(g_f_a[i]));', 'put32(a, p + 6, g_f_a[i]);', false],
     ['heaps that are saved under their new numbers', 'put32(a, 70 + 5 * i, sv_id(g_it_id[i]));', 'put32(a, 70 + 5 * i, g_it_id[i]);', false],
-    ['a bundle whose last twelve stacks are forgotten', 'for (let mut p: i64 = 0; p < 4 && full && ok; p += 1) {', 'for (let mut p: i64 = 0; p < 3 && full && ok; p += 1) {', true],
+    ['a bundle whose last twelve stacks are forgotten', 'for (let mut p = 0; p < 4 && full && ok; p += 1) {', 'for (let mut p = 0; p < 3 && full && ok; p += 1) {', true],
     ['the crates beyond the header\'s sixteen forgotten', 'if (l[p] >= 16) { p = take_crate(l, p, clamp(l[p], 16, 23)); }', 'if (l[p] >= 16) { p += 36; }', false],
   ];
   for (const [name, a, b, rest] of wrong) { const q = await keep(mutate(CART, a, b), rest); control(q.bad.length > 0 || q.ghost.length > 0, name + ' (' + q.bad.slice(0, 3).join(', ') + ' ' + q.ghost.join(',') + ')'); }
