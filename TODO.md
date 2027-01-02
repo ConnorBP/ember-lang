@@ -2149,7 +2149,9 @@ What the player gets, what was decided, costs and older programs: `docs/planning
 - [x] Nothing about a net is in the save: the sources' blocks are the truth, and a net is looked through when one of its sources comes near. So a battery that dies, two files of different age and land that slept are one case.
 - [x] Decided: a cord that would pull itself for ever (a lift and its own plate) comes to rest; blocks are no weight.
 - [x] A world with the first of these things is a land 3xx: the game of the belts shows it and does not play it.
-- [x] `console/tests/cairnlight_cords_test.cjs`, in the web gate.
+- [x] `console/tests/cairnlight_cords_test.cjs`, in the web gate: two worlds of 60 rounds of random play, a battery that dies at 151 chosen moments, every item counted; 19 controls.
+- [x] `fall_check` and `be_sand` called each other in a circle since the belts, and the game stayed on the interpreter in the browser: `fall_go` (interact.ember).
+- [ ] On the handheld nothing of this was measured yet. The bench is prepared (`tools/make_ll_base_cart.cjs --base cords` and `--base pulled`).
 - [ ] The slats of a belt that stands run on, as before: a belt has no number for standing still. 61 to 66 are free.
 - [ ] The block of the lift goes by steps of a whole block; the eye of whoever rides goes evenly, and whoever looks on sees the steps. Smooth: model 4 (kept free for it) drawn over the block while it is on its way.
 - [ ] Glazed lamps and windows do not hear a cord. A glazed lamp would need a number for being out.
