@@ -1127,7 +1127,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
     const uint8_t* disp = ec_display();
     if (ec_shade_count() != 1) { std::printf("FUSED %s: %d shade calls in the frame, skipped\n", tag.c_str(), ec_shade_count()); continue; }
     // each way draws the frame again from the same state; the display is fed as the host feeds it: set_override, draw with the core's picture
-    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now) -> bool {
+    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now, bool fx = true) -> bool {
       g_fuse_mode = mode;
       sg.clear_programs();
       std::vector<int> prog_of;
@@ -1142,7 +1142,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       if (pal_change) { for (int i = 0; i < 64; ++i) pal[i] = uint8_t(255 - pal[i]); dg.set_palette(pal, ec_palette_glow()); }   // taken over after the shader was prepared
       dg.set_override(sg.idx_tex(), sg.lvl_tex());
       DrawState st;
-      st.level = level; st.plane = true; st.s = 3; st.fx = true;
+      st.level = level; st.plane = true; st.s = 3; st.fx = fx;
       dg.draw(st, ec_framebuffer(), ec_light_plane());
       dg.clear_border();
       dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
@@ -1164,6 +1164,12 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       ok(eq_oa, "fused: " + tag + ": the new main with u_fuse 0 draws the old window");
       ok(eq_ob, "fused: " + tag + ": the fused pass draws the window of the separate passes, byte for byte");
       if (fb > 0) { ++fused_cases; ok(fo == 0 && fa == 0, "fused: " + tag + ": the other ways did not fuse"); }
+      {   // with a halo the display makes the cells itself, beside the emission; without one (the flat look) the window shows the cells the fused pass made
+        std::vector<uint8_t> F0, F1, F2;
+        long long n0 = 0, n1 = 0;
+        ok(window(0, level, pc, F0, &n0, false) && window(2, level, pc, F1, &n1, false) && F0 == F1 && n0 == 0 && n1 == fb && F0 != O, "fused: " + tag + ": the same in the flat look");
+        if (fb > 0 && variant == 0) ok(window(2, level, true, F2, nullptr, false) && F2 != F0, "fused control: " + tag + ": other cells are seen in the flat look");
+      }
       ++compared;
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
         std::vector<uint8_t> D;
