@@ -431,7 +431,7 @@ int main(int argc, char** argv) {
         for (const std::string& a : pass) cmd += " '" + a + "'";
         const int rc = std::system(cmd.c_str());
         const int code = rc > 255 ? rc >> 8 : rc;
-        if (code == 126 || code == 127) std::printf("the second process is skipped: this program cannot start itself here (an emulator)\n");
+        if (code == 126 || code == 127 || (code == 255 && !std::filesystem::exists(t + "/digests.txt"))) std::printf("the second process is skipped: this program cannot start itself here (an emulator)\n");   // 126, 127: the shell could not; 255: qemu-aarch64 found no loader for it, nothing was written
         else check(rc == 0 && read_text(t + "/digests.txt") == digests, "another process writes the same images");
     }
     if (!only_carts) {

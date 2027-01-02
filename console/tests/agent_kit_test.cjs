@@ -531,7 +531,7 @@ global sx: i64 = 0;
     check(many.code === 0 && /40 runs of 120 ticks \(seeds 1\.\.40\)/.test(many.out) && /enough: 40 runs without a fault/.test(many.out) && /change of rules/.test(many.out), 'soak: the default is 40 runs, and it says that 40 without a fault are enough (again only after a change of rules)');
     const few = await run(KIT, ['soak', 'lamp.ember', '--runs', '4', '--ticks', '120'], baseOpts(d));
     check(few.code === 0 && /not enough yet \(4 of 40 runs\)/.test(few.out) && !/\benough: 40/.test(few.out), 'soak: four runs are called not enough yet (control for the sentence above)');
-    const timed = async (kit) => { const r = await run(kit, ['soak', 'lamp.ember', '--ticks', '20000', '--seconds', '1'], baseOpts(d)); const m = /soak lamp\.ember: (\d+) runs? of 20,000 ticks/.exec(r.out); return { r, n: m ? Number(m[1]) : 0 }; };
+    const timed = async (kit) => { const r = await run(kit, ['soak', 'lamp.ember', '--ticks', '100000', '--seconds', '1', '--workers', '2'], baseOpts(d)); const m = /soak lamp\.ember: (\d+) runs? of 100,000 ticks/.exec(r.out); return { r, n: m ? Number(m[1]) : 0 }; };
     const tm = await timed(KIT);
     check(tm.r.code === 0 && tm.n >= 10 && tm.n < 40 && /enough: \d+ runs without a fault \(that many fit in 1 seconds here\)/.test(tm.r.out), 'soak: with no --runs the time is the measure: as many as fit (at least 10), and it says how many (' + tm.n + ')');
     const tmM = await timed(mutant('soakmin', ' || played < minRuns); i++) {', '); i++) {'));
