@@ -4218,6 +4218,15 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## The Same Numbers on Every Machine: NaN, and No Fused Products (2027-01-01)
+
+- **What was wrong:** x86-64 sets the sign of the NaN it makes, AArch64 does not, WebAssembly leaves it open. The language had always said that nobody may see that, and three places showed it: the bytes with which a global starts (folded by the compiler's own processor), the new natives `f64_bits` and `f32_bits`, and a NaN as text. Now a program knows one NaN. The arithmetic is as fast as before: the pattern is chosen where the bits are looked at.
+- **What was found beside it:** the products of `mat4` and `quat` had another last bit on AArch64, because GCC joins a product and a sum into one rounding there. A list of files that must not do so had been kept by hand; these two were not on it. It is a rule for the whole project now.
+- **Lesson about a red light nobody reads:** the nightly arm64 run was red from its first night. Each night named another seed, so it looked like a new fault each time; it was one. A job that has never been green says nothing when something new breaks.
+- **Lesson about the fuzzer:** its result held a float times sixteen, as a whole number. A wrong last bit could not be seen in it. With the bits themselves in the result every rounding counts.
+
+Open points: `TODO.md`, "The same numbers on every machine".
+
 ## Slim Bundles (2027-01-01)
 
 - **What is new:** a game of several files is delivered without the spaces its lines begin with, a tenth of its text. Cairnlight has 190,000 of 1,048,576 bytes free again (125,000 before). Whoever opens, copies, downloads, shares or imports a game sees the files as their authors wrote them, to the byte.

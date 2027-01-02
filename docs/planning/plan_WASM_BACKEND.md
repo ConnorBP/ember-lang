@@ -279,7 +279,7 @@ are already addresses in that memory, so nothing is copied.
 | Float compare | False with NaN, except `!=`; an f32 constant is rounded to f32 first; mixed widths widen | `f64.lt` and so on |
 | Float `%` | C `fmod` | Exact by definition, so a helper function in the module gives the same bits. Not needed by the filters |
 | Fused multiply-add | Never | Core wasm has none. Relaxed SIMD is not used |
-| NaN results | The sign and payload are **not** part of the contract: x64 and ARM64 already produce different default NaNs | Conformance compares any NaN as equal to any NaN |
+| NaN results | The sign and payload are **not** part of the contract: x64 and ARM64 already produce different default NaNs. No program sees them: `f64_bits`, `f32_bits`, text and the bytes a global starts with have one pattern (TYPE_SYSTEM.md, "NaN has one bit pattern") | Conformance compares any NaN as equal to any NaN |
 | Subnormals | Native keeps them, worklets flush them (1.5) | The scripts flush their own state (`fl_flush`). The native audio thread sets flush-to-zero to match (5.7) |
 
 **Look-alike instructions that are wrong:**

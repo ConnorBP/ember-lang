@@ -1,0 +1,45 @@
+// expect: 0
+// Every NaN has one bit pattern for a program, whoever made it: the compiler (a global, a const), the processor (x86-64 sets the sign
+// of the NaN it makes, AArch64 does not, WebAssembly leaves it open) or a native. The first global is the nightly fuzzer's own
+// reduced program (seed 28000113): a global that starts as a NaN had other bytes in memory on x86-64 than on AArch64.
+struct Pair { a: f32; b: f64; }
+const KD: f64 = 0.0 / 0.0;
+const KF: f32 = 0.0f / 0.0f;
+global g3: f64[5] = [0.0, 1e-300, 0.0, 0.0, (0.0 / 0.0)];
+global gd: f64 = -(0.0 / 0.0);
+global gf: f32 = (1e30f * 1e30f) - (1e30f * 1e30f);
+global gs: Pair = Pair { a: (0.0f / 0.0f), b: (1e300 * 1e300) * 0.0 };
+global zero: f64 = 0.0;
+global zerof: f32 = 0.0f;
+fn d_ok(x: f64) -> bool { return f64_bits(x) == (0x7ff8000000000000 as u64); }
+fn f_ok(x: f32) -> bool { return f32_bits(x) == (0x7fc00000 as u64); }
+fn main() -> i64 {
+    // where a global starts, and constants
+    if (!d_ok(g3[4])) { return 1; }
+    if (!d_ok(gd)) { return 2; }
+    if (!f_ok(gf)) { return 3; }
+    if (!f_ok(gs.a)) { return 4; }
+    if (!d_ok(gs.b)) { return 5; }
+    if (!d_ok(KD)) { return 6; }
+    if (!f_ok(KF)) { return 7; }
+    // made while it runs
+    if (!d_ok(zero / zero)) { return 8; }
+    if (!d_ok(-(zero / zero))) { return 9; }
+    if (!f_ok(zerof / zerof)) { return 10; }
+    if (!f_ok(-(zerof / zerof))) { return 11; }
+    if (!d_ok(sqrt_f64(zero - 1.0))) { return 12; }
+    if (!d_ok((zerof / zerof) as f64)) { return 13; }
+    if (!f_ok((zero / zero) as f32)) { return 14; }
+    // one that comes in with a sign and a payload, quiet and signalling
+    if (!d_ok(f64_from_bits(0xfff8000000001234 as u64))) { return 15; }
+    if (!d_ok(f64_from_bits(0x7ff0000000000001 as u64))) { return 16; }
+    if (!f_ok(f32_from_bits(0xffc01234 as u64))) { return 17; }
+    if (!f_ok(f32_from_bits(0x7f800001 as u64))) { return 18; }
+    // what is no NaN keeps every bit: infinities, both zeros, the smallest and the largest number
+    if (f64_bits(1.0 / zero) != (0x7ff0000000000000 as u64)) { return 19; }
+    if (f64_bits(-1.0 / zero) != (0xfff0000000000000 as u64)) { return 20; }
+    if (f64_bits(zero * -1.0) != (0x8000000000000000 as u64)) { return 21; }
+    if (f32_bits(f32_from_bits(0x80000001 as u64)) != (0x80000001 as u64)) { return 22; }
+    if (f64_bits(f64_from_bits(0x7fefffffffffffff as u64)) != (0x7fefffffffffffff as u64)) { return 23; }
+    return 0;
+}

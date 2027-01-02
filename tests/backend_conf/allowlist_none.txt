@@ -253,6 +253,7 @@ valid_fix_x86tw_postfix_aggregates.ember	refused:aggregate_slot
 valid_fix_x86tw_struct_copy_sites.ember	refused:CopyBytes,aggregate_param,struct_arg,struct_return
 valid_fix_x86tw_try_nested_constructs.ember	refused:Throw,aggregate_slot
 valid_fixed_array_by_value.ember	refused:CallIndirect,CallTargetGuard,CopyBytes,aggregate_param,struct_arg,struct_return
+valid_float_nan_one_pattern.ember	refused:native:f32_bits,native:f32_from_bits,native:f64_bits,native:f64_from_bits
 valid_fmt.ember	refused:ConstStringRef,native:fmt1,native:fmt2,native:fmt3,native:fmt4,native:string_from_slice,native:string_length
 valid_fn_types.ember	refused:CallIndirect,CallTargetGuard,aggregate_param,struct_arg
 valid_for_each.ember	refused:aggregate_slot
@@ -406,6 +407,7 @@ valid_map_view_const_literal_warns.ember	refused:aggregate_slot
 valid_map_view_to_reader.ember	refused:aggregate_param,aggregate_slot
 valid_map_zero_elements.ember	refused:native:map_contains,native:map_get,native:map_length,native:map_new
 valid_mat4_mul_realloc.ember	frontend
+valid_mat4_quat_one_rounding.ember	frontend
 valid_match_guards.ember	refused:aggregate_param,struct_arg
 valid_match_nested_in_for_each.ember	refused:aggregate_slot
 valid_match_struct_captures.ember	refused:aggregate_param,aggregate_slot

@@ -1719,10 +1719,10 @@ static bool watch_scalar_text(const Module& m, const Type* et, const uint8_t* p,
         char b[32];
         if (et->prim == Prim::F32) {
             float f = 0; std::memcpy(&f, p, 4);
-            std::snprintf(b, sizeof b, "%g", double(f));
+            std::snprintf(b, sizeof b, "%g", numconv::one_nan(f));   // "nan" on every machine, never "-nan"
         } else if (et->prim == Prim::F64) {
             double d = 0; std::memcpy(&d, p, 8);
-            std::snprintf(b, sizeof b, "%g", d);
+            std::snprintf(b, sizeof b, "%g", numconv::one_nan(d));
         } else return false;
         *s = b;
         return true;

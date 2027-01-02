@@ -7,7 +7,7 @@
   fuzz.py shrink --build DIR FILE [--out FILE]        reduce a program that shows a difference
 
 What is compared, per program (entry `main`, which folds everything into an i64):
-  * back ends, at one pass setting: the ThinIR interpreter, the native JIT, the WebAssembly module (the carts' imported-memory
+  * back ends, at one pass setting: the ThinIR interpreter, the native JIT at its levels 0, 1 and 2, the WebAssembly module (the carts' imported-memory
     form) and, when asked for, the AArch64 JIT under qemu. The whole line must be equal: result bits or trap (reason, line,
     column, operands), budget units, and a hash of the globals.
   * pass settings (none, default, the full recipe): result, trap reason and globals must not change.
@@ -37,6 +37,9 @@ import gen as genmod  # noqa: E402
 FULL = "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco"
 PASS_CONFIGS = ["none", "default", FULL]
 TIMEOUT = 30
+# The tree-walker's runner has twenty times the budget of the others (math_matrix_runner.cpp, kBudget in backend_conf_runner.cpp), so a program
+# that runs out of it there goes on to its result here: about one in a hundred thousand, and no difference (seeds 12073608 and 17062232).
+OUT_OF_BUDGET = "budget exceeded"
 
 
 def find_node():
@@ -122,7 +125,7 @@ def parse_native(text):
         elif line.startswith("jit-compile-failed"):
             per["jit"] = "JIT-COMPILE-FAILED " + line
         else:
-            m = re.match(r"^(interp|jit) (\S+) (.*)$", line)
+            m = re.match(r"^(interp|jit[12]?) (\S+) (.*)$", line)
             if m:
                 per[m.group(1)] = m.group(3)
     return per, info
@@ -138,7 +141,7 @@ def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
         mut += ["--budget", str(budget)]
     if debug:
         mut += ["--debug"]
-    rc, out, err = sh([tools.runner, "--imported", "--passes", passes, "--wasm-out", wasm, "--cases", "main", path] + mut)
+    rc, out, err = sh([tools.runner, "--imported", "--levels", "--passes", passes, "--wasm-out", wasm, "--cases", "main", path] + mut)
     if rc == 124:
         return {"interp": "TIMEOUT", "jit": "TIMEOUT"}, {"refused": [], "compile_error": None, "timeout": True}
     per, info = parse_native(out)
@@ -152,15 +155,13 @@ def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
     if tools.use_wasm and not debug and not info["refused"] and os.path.exists(wasm):
         per["wasm"] = tools.wasm_run(wasm, "main", depth, budget)
     if tools.a64:
-        rc2, out2, err2 = sh(tools.a64 + ["--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--budget", str(budget)] if budget else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
+        rc2, out2, err2 = sh(tools.a64 + ["--levels", "--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--budget", str(budget)] if budget else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
         p2, i2 = parse_native(out2)
         if rc2 != 0 and "jit" not in p2:
             per["a64-jit"] = f"RUNNER-EXIT {rc2}"
         else:
-            if "interp" in p2:
-                per["a64-interp"] = p2["interp"]
-            if "jit" in p2:
-                per["a64-jit"] = p2["jit"]
+            for n in p2:
+                per["a64-" + n] = p2[n]
     return per, info
 
 
@@ -216,12 +217,12 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
             res["diffs"].append(("harness:runner:TIMEOUT", f"passes={p if len(p) < 20 else 'full'}: the runner did not finish in {TIMEOUT} s"))
             return res
         want = os.environ.get("FUZZ_PERTURB", "")
-        if want in ("jit", "wasm") and want in per:
+        if want in ("jit", "jit1", "jit2", "wasm") and want in per:
             per[want] = perturb(per[want])
         if want == "passes" and p == configs[-1] and "interp" in per:
             per["interp"] = perturb(per["interp"])
-        if want == "a64" and "a64-jit" in per:
-            per["a64-jit"] = perturb(per["a64-jit"])
+        if want == "a64" and "a64-jit2" in per:
+            per["a64-jit2"] = perturb(per["a64-jit2"])
         cfgs[p] = per
         res.setdefault("ran", set()).update(per)
         if info["refused"]:
@@ -267,12 +268,12 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
                 b0 = split_line(per["interp"])
                 wantd = (f"RESULT {int(b0['value'], 16) - (1 << 64) if int(b0['value'], 16) >= 1 << 63 else int(b0['value'], 16)}"
                          if b0["kind"] == "result" else f"TRAP {b0.get('reason')}")
-                if twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
+                if b0.get("reason") != OUT_OF_BUDGET and twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
                     res["diffs"].append(("tw-debug:" + ("result" if b0["kind"] == "result" else "trap"), f"debug: interp [{per['interp']}] vs tree-walker [{twd}]"))
     # (1) back ends against each other at every pass setting
     for p, per in cfgs.items():
         pn = p if len(p) < 20 else "full"
-        names = [n for n in ("interp", "jit", "wasm", "a64-interp", "a64-jit") if n in per]
+        names = [n for n in ("interp", "jit", "jit1", "jit2", "wasm", "a64-interp", "a64-jit", "a64-jit1", "a64-jit2") if n in per]
         ref = names[0] if names else None
         for n in names[1:]:
             if per[n] != per[ref]:
@@ -320,7 +321,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
             else f"TRAP {b0.get('reason')}"
         if tw.startswith("TIMEOUT"):
             res["diffs"].append(("harness:tw:TIMEOUT", "the tree-walker timed out"))
-        elif tw != want and not (tw.startswith("TRAP") and want.startswith("TRAP") and b0.get("reason") in tw):
+        elif b0.get("reason") != OUT_OF_BUDGET and tw != want and not (tw.startswith("TRAP") and want.startswith("TRAP") and b0.get("reason") in tw):
             res["diffs"].append((f"tw:{'result' if b0['kind'] == 'result' else 'trap'}", f"interp none [{base}] vs tree-walker [{tw}]"))
     if res["diffs"]:
         res["status"] = "diff"

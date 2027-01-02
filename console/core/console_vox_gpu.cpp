@@ -355,6 +355,8 @@ int tex_of(int id, int side) {
     return (B.set && ti != kNoTex && ti < kTextures && S.texset[ti]) ? ti : 255;
 }
 inline float fract_f(float v) { return v - std::floor(v); }
+// the texel, 0 to 7, at a place 0 to 1 of a picture. Held before the cast: what a cast makes of a huge number (a ray that runs along a face) is the processor's choice.
+inline int texel_of(float u) { return int(std::min(std::max(0.0f, u * 8.0f), 7.0f)); }
 }  // namespace
 
 int block_flags(int id) {
@@ -373,7 +375,7 @@ int paint(int id, int side, float u, float v, bool near) {
     const int ti = tex_of(id, side);
     if (ti >= kTextures) return 6;
     if (!near) return state().texmain[ti];
-    const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    const int uu = texel_of(u), vv = texel_of(v);
     const int t = state().tex[ti][vv * 8 + uu];
     return t == 255 ? state().texmain[ti] : t;
 }
@@ -582,7 +584,7 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     if (ti >= kTextures) return 6 | 128;
     const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
     float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
-    int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    int uu = texel_of(u), vv = texel_of(v);
     if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every `slide` frames: the PLACE it is read at moves (block and texel), so at every
         const int q = flags_slide_side(state().blk[id].flags), go = frame / state().blk[id].slide, sl = q < 2 ? go : -go;   // distance the whole pattern of the ground moves as one piece (the size of a texel stays the place's own)
         int& at = (q & 1) != 0 ? uu : vv; int& block = (q & 1) != 0 ? x : z;

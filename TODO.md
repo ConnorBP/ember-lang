@@ -2123,6 +2123,16 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] The bundler leaves the indentation out (64,795 bytes), and the editor shows the files with it: "Slim bundles", below.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
 
+## The same numbers on every machine: NaN, and no fused products (2027-01-01, `fix/arm-fuzz`)
+The rule: `docs/spec/TYPE_SYSTEM.md`, "NaN has one bit pattern"; the fuzzer: `tools/fuzz/README.md`.
+- [x] The nightly job `fuzz-arm64` was red on every one of its eight nights, about 3 programs in 100, and only in the hash of the globals. One cause for all 414: a global that starts as `0.0 / 0.0` was worked out by the processor the compiler runs on, and x86-64 sets the sign of the NaN it makes, AArch64 does not. Now there is one pattern (`numconv::f64_bits`, `f32_bits`).
+- [x] The same NaN could be seen by a program with `f64_bits` and `f32_bits` (since 2026-12-30) and as text (`-nan` against `nan`): one pattern and one word now.
+- [x] Found beside it: GCC fused `a * b + c` on AArch64 in the products of `mat4` and `quat`, so the last bit was another one there. The whole project is built without that now, and the check of the object files looks at the language and its extensions too. Neither the console nor Ember Window has these two types.
+- [x] Found beside it: a NaN or an infinite number given to `noise`, `perlin` or `layers` was cast to a whole number as the processor likes, and a game's own code may call these. The lowest and the highest place now, as on the graphics chip. None of our games does it: they ask with places, in shaders only.
+- [x] A build that reports every float cast out of its range (`-fsanitize=float-cast-overflow`) over the console's tests found one more: the texel of a block's face for a ray that runs along the face (a pixel of the picture drawn by the processor). Held in its range now.
+- [x] The fuzzer: `--feature +floatbits` (the exact bits of every float are part of the result), a row in the tests with its control, a second run every night on arm64. The other red nights (x64, 26 and 31 December) were the fuzzer's own: the tree-walker's runner has twenty times the budget, so a very long program ended there and not on the others.
+- [ ] `vox_shapes_test 20000` (the suite runs 100000, another course of random rays, and passes) finds one ray in 20,000 that slips between two boxes: from 15.0, 9.174, 3.402 straight along x = 15. Older than this branch's repairs, not looked into.
+
 ## Slim bundles: a game is delivered without the spaces its lines begin with (2027-01-01, `feat/bundle-slim`)
 How it works, and whose text is slim: `web/console/README.md`, "Slim bundles"; the code: `web/console/cart_bundle.js` (`slim`, `unslim`), for the handheld `console/native/cart_lines.hpp`.
 - [x] The bundles of the 29 games of several files lose 10 per cent: 5,180,547 bytes are 4,664,539; Cairnlight 923,616 are 858,821 (the console takes 1,048,576). Packed for the way (gzip) it is 3 per cent: 1,279,810 to 1,240,238 for the games.

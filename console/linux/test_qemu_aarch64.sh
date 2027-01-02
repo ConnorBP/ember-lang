@@ -222,7 +222,7 @@ $QEMU_CMD "$BUILD_DIR/kern_test"
 $QEMU_CMD "$BUILD_DIR/pocket_audio_test"
 bash "$REPO_ROOT/tools/check_no_fma.sh" --selftest
 NOFMA_DIRS=()
-for d in ember_console_core ember_pocket_display ember_pocket_native pocket_audio_test; do
+for d in ember ember_frontend ember_ext_math ember_ext_mat ember_ext_quat ember_ext_vec ember_console_core ember_pocket_display ember_pocket_native pocket_audio_test; do
     [ -d "$BUILD_DIR/CMakeFiles/$d.dir" ] && NOFMA_DIRS+=("$BUILD_DIR/CMakeFiles/$d.dir")
 done
 bash "$REPO_ROOT/tools/check_no_fma.sh" "${NOFMA_DIRS[@]}"

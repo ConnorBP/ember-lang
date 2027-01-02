@@ -575,7 +575,14 @@ function makeHost(meta, mem) {
   const k = (v) => Number(BigInt.asIntN(64, v) & 15n);
   const I = (v) => BigInt.asIntN(64, v);
   const f32 = Math.fround;
+  // f64_bits and its three sisters (extensions/math): one pattern for every NaN, as natively. CONF_RAW_NAN=1 is the control: this host
+  // then shows a NaN with its sign set, as an x86-64 processor makes it, and the fuzzer's `bits` row has to notice.
+  const fb = new DataView(new ArrayBuffer(8)), rawNan = !!process.env.CONF_RAW_NAN;
   const nat = {
+    f64_bits: (x) => { if (x !== x) return rawNan ? 0xfff8000000000000n : 0x7ff8000000000000n; fb.setFloat64(0, x); return fb.getBigUint64(0); },
+    f32_bits: (x) => { if (x !== x) return rawNan ? 0xffc00000n : 0x7fc00000n; fb.setFloat32(0, x); return BigInt(fb.getUint32(0)); },
+    f64_from_bits: (b) => { fb.setBigUint64(0, BigInt.asUintN(64, b)); return fb.getFloat64(0); },
+    f32_from_bits: (b) => { fb.setUint32(0, Number(BigInt.asUintN(32, b))); return fb.getFloat32(0); },
     t_k0: () => 41n,
     t_clear: () => { st.tab.fill(0n); },
     t_get: (a) => st.tab[k(a)],

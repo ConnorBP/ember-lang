@@ -4,7 +4,10 @@
 #   fixed     a fixed run: seeds 1..1000 on the interpreter, the x64 JIT, the WebAssembly module and the tree-walker, with the
 #             passes none, default and full. No difference may appear, at least 930 programs must be compared on every back end and the front end
 #             may reject at most 3 percent (a generator that stops producing valid programs must not pass).
-#   controls  the fuzzer must be able to fail: a deliberate fault in each back end (FUZZ_PERTURB=wasm|jit|tw|passes) must be
+#   bits      seeds 1..300 with `--feature +floatbits`: the exact bits of every float are part of the result, and NaN are made in many
+#             ways. Its control: a host that shows a NaN with the sign an x86-64 processor gives it must be reported for at least
+#             a tenth of the programs that ran there.
+#   controls  the fuzzer must be able to fail: a deliberate fault in each back end (FUZZ_PERTURB=wasm|jit|jit2|tw|passes) must be
 #             reported (exit 1); an empty run and a missing build must fail (exit 2); the same seed must give the same program.
 #   shrink    a difference is reduced: with a fault in the JIT a generated program of more than 100 lines must shrink to
 #             at most 12 lines and still show the difference.
@@ -21,7 +24,7 @@ if [ -z "$NODE" ]; then
   export NODE
 fi
 [ -n "$NODE" ] && [ -x "$NODE" ] || { echo "run_fuzz_ci: no node"; exit 77; }
-[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|controls|shrink|quick BUILD_DIR"; exit 2; }
+[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|bits|controls|shrink|quick BUILD_DIR"; exit 2; }
 tmp=$(mktemp -d)
 JOBS=${FUZZ_JOBS:-3}   # three processes at most unless FUZZ_JOBS says otherwise
 fail=0
@@ -43,15 +46,26 @@ fixed|quick)
   if [ "$mode" = quick ]; then count=150; minc=140; fi
   # every back end must really have run on most programs (a silent skip must not read as a pass); wasm is refused for the
   # one program in five that has a lambda
-  floors="--floor interp=$minc --floor jit=$minc --floor wasm=$((minc * 6 / 10))"
+  floors="--floor interp=$minc --floor jit=$minc --floor jit2=$minc --floor wasm=$((minc * 6 / 10))"
   [ -x "$build/math_matrix_runner" ] && floors="$floors --floor tw=$((minc * 4 / 10))"
   "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count "$count" --jobs "$JOBS" --out "$tmp/out" \
         --min-compared "$minc" --max-reject-pct 3 --no-shrink $floors
   rc=$?
   [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL fixed run exit $rc"; fail=1; }
   ;;
+bits)
+  "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 300 --jobs "$JOBS" --feature +floatbits --out "$tmp/out" \
+        --min-compared 280 --max-reject-pct 3 --no-shrink --floor interp=280 --floor jit=280 --floor jit2=280 --floor wasm=180
+  rc=$?
+  [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL the bits of floats, exit $rc"; fail=1; }
+  CONF_RAW_NAN=1 "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 100 --jobs "$JOBS" --feature +floatbits --out "$tmp/o_raw" --no-shrink > "$tmp/c_raw.log" 2>&1
+  rc=$?
+  n=$(sed -n 's/^.*; differences \([0-9]*\) in .*$/\1/p' "$tmp/c_raw.log")
+  if [ $rc -ne 1 ] || [ "${n:-0}" -lt 10 ]; then echo "run_fuzz_ci: FAIL a host with another NaN gave exit $rc and ${n:-no} differences in 100 programs, wanted 1 and at least 10"; tail -3 "$tmp/c_raw.log"; fail=1
+  else echo "run_fuzz_ci: ok a host with another NaN is reported for $n of 100 programs"; fi
+  ;;
 controls)
-  for m in wasm jit tw passes; do
+  for m in wasm jit jit2 tw passes; do
     FUZZ_PERTURB=$m "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 25 --jobs "$JOBS" --out "$tmp/o_$m" --no-shrink > "$tmp/c_$m.log" 2>&1
     rc=$?
     if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL a fault in '$m' gave exit $rc, wanted 1"; tail -3 "$tmp/c_$m.log"; fail=1
@@ -95,7 +109,7 @@ shrink)
   fi
   ;;
 *)
-  echo "usage: run_fuzz_ci.sh fixed|controls|shrink|quick BUILD_DIR"; exit 2 ;;
+  echo "usage: run_fuzz_ci.sh fixed|bits|controls|shrink|quick BUILD_DIR"; exit 2 ;;
 esac
 [ $fail -eq 0 ] && echo "run_fuzz_ci: $mode PASS" || echo "run_fuzz_ci: $mode FAIL"
 exit $fail

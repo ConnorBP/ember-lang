@@ -1,5 +1,6 @@
 // num_convert.hpp - the one definition of float <-> integer conversion
-// semantics (D4, identical in debug and release, on every backend).
+// semantics (D4, identical in debug and release, on every backend), and of the
+// bits by which a program may know a float (every NaN has the same ones).
 //
 // Header-only, no dependencies, no undefined casts (an out-of-range
 // float->integer static_cast is UB in C++), no __int128 (MSVC and the WASM
@@ -12,8 +13,25 @@
 //   too small or -Inf -> target MIN (0 for unsigned; -0.5 and -0.999 -> 0).
 #pragma once
 #include <cstdint>
+#include <cstring>
 
 namespace ember { namespace numconv {
+
+// The bits of a float as a program may see them or find them in memory: every
+// NaN is the same one. x86-64 makes its NaN with the sign set, AArch64 without
+// it, WebAssembly leaves it open, and a payload depends on the order of the
+// operands; so the bits of a NaN are never passed on as they are (f64_bits and
+// f32_bits of ext_math, where a global starts, a constant in compiled code).
+inline uint64_t f64_bits(double v) {
+    if (v != v) return 0x7ff8000000000000ull;
+    uint64_t b; std::memcpy(&b, &v, 8); return b;
+}
+inline uint32_t f32_bits(float v) {
+    if (v != v) return 0x7fc00000u;
+    uint32_t b; std::memcpy(&b, &v, 4); return b;
+}
+// v itself, or the one NaN
+inline double one_nan(double v) { const uint64_t b = f64_bits(v); std::memcpy(&v, &b, 8); return v; }
 
 // v converted to a `bits`-wide (8/16/32/64) signed or unsigned integer,
 // returned as the canonical register image: signed values sign-extended to 64

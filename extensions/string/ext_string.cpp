@@ -229,9 +229,14 @@ extern "C" {
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
+    // A float as text. Every NaN is "nan": with its sign, which the processor chooses, C prints "-nan" on x86-64 and "nan" on AArch64.
+    static void float_text(char* buf, size_t size, double v) {
+        if (v != v) std::snprintf(buf, size, "nan");
+        else std::snprintf(buf, size, "%g", v);
+    }
     static int64_t n_string_from_f32(float v) {
         auto L = g_strings.lock();
-        char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
+        char buf[64]; float_text(buf, sizeof buf, v);
         try { return str_new(L, std::string(buf)); }
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
@@ -243,7 +248,7 @@ extern "C" {
     // separate gap is closed.
     static int64_t n_string_from_f64(double v) {
         auto L = g_strings.lock();
-        char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
+        char buf[64]; float_text(buf, sizeof buf, v);
         try { return str_new(L, std::string(buf)); }
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
@@ -513,7 +518,7 @@ extern "C" {
             case 'x': std::snprintf(buf, sizeof buf, "%llx", (long long)a); out += buf; break;
             case 'X': std::snprintf(buf, sizeof buf, "%llX", (long long)a); out += buf; break;
             case 'c': out.push_back(char(uint8_t(a))); break;
-            case 'f': { double d; std::memcpy(&d, &a, 8); std::snprintf(buf, sizeof buf, "%g", d); out += buf; break; }
+            case 'f': { double d; std::memcpy(&d, &a, 8); float_text(buf, sizeof buf, d); out += buf; break; }
             case 's': { auto* s = L.get(a); if (s) out += *s; break; }
             default: out.push_back('%'); out.push_back(spec); --ai; break;  // unknown spec: emit as-is, don't consume arg
             }

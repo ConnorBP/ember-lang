@@ -50,6 +50,7 @@ struct Opts {
     int depth = 0;           // --depth N: run every back end at this call-depth limit (the module was emitted for the default)
     int64_t budget = 0;      // --budget N: run every back end with this instruction budget (0 = kBudget)
     bool debug = false;      // --debug: checked arithmetic (a signed overflow traps), as ember_cli --debug; the wasm emitter refuses it
+    bool levels = false;     // --levels: the JIT also at code generation levels 1 and 2 (lines `jit1`, `jit2`): level 2 is what the handhelds run
     bool imported = false;   // --wasm-out gets the imported-memory module (a host with its own memory and natives), not the self-contained one
 };
 
@@ -183,6 +184,8 @@ void register_test_natives(std::unordered_map<std::string, NativeSig>& m) {
         m[kv.first] = kv.second;
         g_test_native_names.push_back(kv.first);
     }
+    // these four of ext_math have their twins in run_wasm.cjs: the fuzzer's `floatbits` programs read every float through them
+    for (const char* n : {"f64_bits", "f64_from_bits", "f32_bits", "f32_from_bits"}) g_test_native_names.push_back(n);
     // the natives that only read their slice say so; t_fill does not, and keeps the default
     for (const char* n : {"t_sum", "t_note_slice", "t_at"}) m[n].slice_readonly = true;
 }
@@ -284,6 +287,7 @@ static int runner_main(int argc, char** argv) {
         else if (a == "--wasm-out" && i + 1 < argc) o.wasm_out = argv[++i];
         else if (a == "--cases" && i + 1 < argc) o.cases_arg = argv[++i];
         else if (a == "--imported") o.imported = true;
+        else if (a == "--levels") o.levels = true;
         else if (a == "--debug") o.debug = true;
         else if (a == "--depth" && i + 1 < argc) o.depth = std::atoi(argv[++i]);
         else if (a == "--budget" && i + 1 < argc) {
@@ -295,7 +299,7 @@ static int runner_main(int argc, char** argv) {
         else if (a == "--no-interp") o.interp = false;
         else if (a == "--no-jit") o.jit = false;
         else if (!a.empty() && a[0] != '-' && o.file.empty()) o.file = a;
-        else { std::fprintf(stderr, "usage: backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--imported] [--cases a,b] [--depth N] [--budget N] [--no-interp] [--no-jit] FILE\n"); return 2; }
+        else { std::fprintf(stderr, "usage: backend_conf_runner [--passes SPEC] [--mutant N] [--wasm-out FILE] [--imported] [--cases a,b] [--depth N] [--budget N] [--levels] [--no-interp] [--no-jit] FILE\n"); return 2; }
     }
     if (o.file.empty()) { std::fprintf(stderr, "backend_conf_runner: no file\n"); return 2; }
 
@@ -497,9 +501,11 @@ static int runner_main(int argc, char** argv) {
     }
 
     // ----- the native JIT of this host (x64 or aarch64) -----
-    if (o.jit) {
+    for (int level = 0; o.jit && level <= (o.levels ? kCodegenLevelLean : kCodegenLevelPlain); ++level) {
+        const std::string jit_name = level ? "jit" + std::to_string(level) : std::string("jit");
         DispatchTable table(st.program.funcs.size());
         CodeGenCtx ctx = st.ctx;
+        if (level) set_codegen_level(ctx, level);
         ctx.dispatch_base = int64_t(table.base());
         ctx.trap_stub = reinterpret_cast<void*>(&conf_trap);
         ctx.debug_trap_locs = true;
@@ -519,7 +525,7 @@ static int runner_main(int argc, char** argv) {
             for (const auto& name : cases) {
                 CaseResult r;
                 const int slot = fn_slot(name);
-                if (slot < 0) { r.trapped = true; r.reason = TrapReason::IllegalInstruction; print_case("jit", name, r); continue; }
+                if (slot < 0) { r.trapped = true; r.reason = TrapReason::IllegalInstruction; print_case(jit_name.c_str(), name, r); continue; }
                 reset_globals(bo); conf_reset();
                 auto ectx = std::make_unique<context_t>();
                 g_cur_ctx = ectx.get();
@@ -539,7 +545,7 @@ static int runner_main(int argc, char** argv) {
                 }
                 r.units = run_budget - (r.pending ? ectx->pending_budget_left : ectx->budget_remaining);
                 r.ghash = globals_hash(bo);
-                print_case("jit", name, r);
+                print_case(jit_name.c_str(), name, r);
             }
         }
     }
