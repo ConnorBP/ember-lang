@@ -1737,6 +1737,54 @@ static bool watch_scalar_text(const Module& m, const Type* et, const uint8_t* p,
     *s = et->is_uint() ? std::to_string(x) : std::to_string(int64_t(x));
     return true;
 }
+// Fields of structs for ec_watch: `rest` is what follows the name of a global or an element of a list: `.x`, `[2].pos.y`, `.cells[3]`. `p` is where
+// the value of type `ty` lies and `avail` how many bytes of storage are left from there. Ends in one number (as watch_scalar_text) or in a whole fixed
+// array of numbers; a struct itself is not printed. False when a field or an index does not exist or lies outside the storage.
+static bool watch_walk(const Module& m, const Type* ty, const uint8_t* p, uint64_t avail, const std::string& rest, std::string* out, int depth = 0) {
+    if (!ty || !p || depth > 16 || ty->is_slice || ty->is_lambda) return false;
+    const uint64_t size = uint64_t(global_value_bytes(ty, &m.layouts));
+    if (size == 0 || size > avail) return false;
+    if (rest.empty()) {
+        if (ty->array_len > 0) {
+            if (!ty->elem) return false;
+            const uint64_t esz = uint64_t(global_value_bytes(ty->elem.get(), &m.layouts));
+            const uint64_t n = uint64_t(ty->array_len);
+            if (esz == 0 || n * esz > size) return false;
+            std::string r = std::to_string(n) + "[";
+            for (uint64_t i = 0; i < n && i < 8; ++i) {
+                std::string b;
+                if (!watch_scalar_text(m, ty->elem.get(), p + i * esz, &b)) return false;
+                r += (i ? "," : "") + b;
+            }
+            *out = r + (n > 8 ? "..]" : "]");
+            return true;
+        }
+        return watch_scalar_text(m, ty, p, out);
+    }
+    if (rest[0] == '[') {
+        const size_t close = rest.find(']');
+        if (ty->array_len <= 0 || !ty->elem || close == std::string::npos || close < 2) return false;
+        char* end = nullptr;
+        const std::string sub = rest.substr(1, close - 1);
+        const long long i = std::strtoll(sub.c_str(), &end, 10);
+        if (!end || *end || i < 0 || i >= ty->array_len) return false;
+        const uint64_t esz = uint64_t(global_value_bytes(ty->elem.get(), &m.layouts));
+        if (esz == 0 || (uint64_t(i) + 1) * esz > size) return false;
+        return watch_walk(m, ty->elem.get(), p + uint64_t(i) * esz, esz, rest.substr(close + 1), out, depth + 1);
+    }
+    if (rest[0] == '.') {
+        if (ty->array_len > 0 || ty->struct_name.empty()) return false;
+        size_t e = 1;
+        while (e < rest.size() && rest[e] != '.' && rest[e] != '[') ++e;
+        if (e == 1) return false;
+        const auto st = m.layouts.find(ty->struct_name);
+        if (st == m.layouts.end() || st->second.is_payload_enum) return false;
+        const auto f = st->second.fields.find(rest.substr(1, e - 1));
+        if (f == st->second.fields.end() || !f->second.ty || f->second.offset < 0 || uint64_t(f->second.offset) >= size) return false;
+        return watch_walk(m, f->second.ty, p + f->second.offset, size - uint64_t(f->second.offset), rest.substr(e), out, depth + 1);
+    }
+    return false;
+}
 // The value of a list or map global for --watch (plan_MAP_STRING_KEYS.md section 4): `nums` = `5[0,11,22,33,44]` (the first 8, then `..`),
 // `nums[2]` = `22` (`none` out of range), a map `stock` = `3{0:0,7:1,14:2}` (text keys in quotes), `stock[7]`, `ages[Romi]` = the value by
 // its key (`none` when it is not there). A list of structs prints its length only. A bounded list (`T[..N]`) prints like a growable one.
@@ -1748,12 +1796,16 @@ bool watch_value(const char* name, std::string* out) {
     std::string base = name, sub;
     bool indexed = false;
     const size_t lb = base.find('[');
+    std::string tail;   // `boats[2].x`: what follows the element (fields of a struct)
     if (lb != std::string::npos) {
-        if (base.size() < lb + 3 || base.back() != ']') return false;
-        sub = base.substr(lb + 1, base.size() - lb - 2);
+        const size_t rb = base.find(']', lb);
+        if (rb == std::string::npos || rb < lb + 2) return false;
+        sub = base.substr(lb + 1, rb - lb - 1);
+        tail = base.substr(rb + 1);
+        if (!tail.empty() && tail[0] != '.' && tail[0] != '[') return false;
         base.resize(lb);
         indexed = true;
-    }
+    } else if (base.find('.') != std::string::npos) return false;
     const auto t = m.gb.types.find(base);
     const auto o = m.gb.offsets.find(base);
     if (t == m.gb.types.end() || o == m.gb.offsets.end() || !t->second) return false;
@@ -1850,9 +1902,15 @@ bool watch_value(const char* name, std::string* out) {
             const long long i = std::strtoll(sub.c_str(), &end, 10);
             at = (!sub.empty() && end && !*end && i >= 0 && i < v.len) ? i : -1;
         }
+        if (!tail.empty()) {
+            if (at < 0) { *out = "none"; return true; }
+            if (text_vals || !vt || vt->struct_name.empty()) return false;
+            return watch_walk(m, vt, v.values + uint64_t(at) * v.esz, v.esz, tail, out);
+        }
         *out = (at >= 0 && val_at(at, &s)) ? s : "none";
         return true;
     }
+    if (!tail.empty()) return false;
     std::string r = std::to_string(v.len);
     std::string sv;
     const bool shown = v.len > 0 && val_at(0, &sv);
@@ -1893,6 +1951,19 @@ bool watch_any(const char* name, std::string* out) {
     std::string base = name;
     long long index = -1;
     const size_t lb = base.find('[');
+    const size_t dot = base.find('.');
+    if (dot != std::string::npos || (lb != std::string::npos && !base.empty() && base.back() != ']')) {
+        // fields of structs: `pos.x`, `boats[2].x` (a fixed array of structs), `world.cells[3]`
+        const size_t cut = std::min(dot, lb);
+        if (cut == 0 || cut == std::string::npos) return false;
+        const std::string head = base.substr(0, cut);
+        const auto t = m.gb.types.find(head);
+        const auto o = m.gb.offsets.find(head);
+        const auto sz = m.gb.sizes.find(head);
+        if (t == m.gb.types.end() || o == m.gb.offsets.end() || sz == m.gb.sizes.end() || !t->second) return false;
+        if (size_t(o->second) + sz->second > m.gb_store.size()) return false;
+        return watch_walk(m, t->second, m.gb_store.data() + o->second, sz->second, base.substr(cut), out);
+    }
     if (lb != std::string::npos) {
         if (base.size() < lb + 3 || base.back() != ']') return false;
         char* end = nullptr;

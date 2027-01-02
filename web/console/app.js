@@ -24,7 +24,9 @@
   const mem = new Map();
   const PREVIEW_ID = '#link';            // the id of an open shared cart: its keys never reach localStorage
   const previewMem = new Map();
-  const isPreviewKey = function (k) { const at = k.indexOf(':' + PREVIEW_ID); return at > 0 && /^:#link(:.*|\.[0-9]+)?$/.test(k.slice(at)); };
+  // The live page of the agent kit (agent/live_page.js) plays one game of the person's own project at an address of this computer: the small saves of that game are kept in the browser like
+  // those of any cart (they survive a reload and a restart of the kit at the same address); a shared link's are never kept
+  const isPreviewKey = function (k) { const at = k.indexOf(':' + PREVIEW_ID); return at > 0 && /^:#link(:.*|\.[0-9]+)?$/.test(k.slice(at)) && !(LIVE && /(?:^|:)saves(?:-stamp)?:#link$/.test(k)); };
   const memOnly = new Set();             // keys whose last localStorage write failed: memory is the newest copy
   // A write to localStorage that does not fit: the saves of the last moment (blob_leave.js), a second copy that is only there for a browser that drops a write, give their room to it
   function setWithRoom(l, k, v) {

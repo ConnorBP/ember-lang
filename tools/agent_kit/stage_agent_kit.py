@@ -17,7 +17,7 @@ import sys
 
 # what the kit reads from the page's own files (it runs them, so the bundler, the share links, the hints and the cost figures
 # are the page's, not a copy), and the two engines
-PAGE_FILES = ['ember_console.js', 'ember_console_js.js', 'cart_bundle.js', 'cart_share.js', 'ide_lex.js', 'editor.js', 'ide_docs_data.js']
+PAGE_FILES = ['ember_console.js', 'ember_console_js.js', 'cart_bundle.js', 'cart_share.js', 'ide_lex.js', 'editor.js', 'ide_docs_data.js', 'saves.js', 'world_file.js']
 KIT = 'agent/ember-kit.mjs'
 FORMAT = 'ember-agent-kit'
 

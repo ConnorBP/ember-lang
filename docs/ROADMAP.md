@@ -4218,6 +4218,12 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## Agent kit round 3 (2027-01-01)
+
+- **What is new:** the kit (1.3.0) plays sticks and the Plus buttons, reads fields of structs, keeps endless worlds between plays (`--saves FILE`, the page's own file), finds its old live page again after a restart, opens the live page only with a one-time key, and plays a report through all the versions of a hot swap.
+- **Safety:** the live address holds a key that is spent at first use and a cookie after; saves files go through the same folder check as every other file; printed commands quote file names.
+- **Open points:** `TODO.md`, "Agent kit round 3".
+
 ## Slim Bundles (2027-01-01)
 
 - **What is new:** a game of several files is delivered without the spaces its lines begin with, a tenth of its text. Cairnlight has 190,000 of 1,048,576 bytes free again (125,000 before). Whoever opens, copies, downloads, shares or imports a game sees the files as their authors wrote them, to the byte.

@@ -41,7 +41,7 @@ node ember-kit.mjs check game                       # compile; problems as file:
 node ember-kit.mjs play game --keys "right 30, right+a 4, wait 20, (left 5, a 2) x3" --shots 1,30,60 --sheet .ember-kit/sheet.png
 node ember-kit.mjs play game --keys "a 1" --ticks 600 --watch "score,lives,grid[3]"   # read game values at the shots
 node ember-kit.mjs test                             # tests/*.test.mjs
-node ember-kit.mjs soak game --runs 50 --ticks 3600
+node ember-kit.mjs soak game --runs 50 --ticks 3600   # add --pad plus for a game that uses sticks and the L/R/X/Y buttons (auto: chosen from the game)
 node ember-kit.mjs docs "spr_fit"                   # search the guide and the console functions
 node ember-kit.mjs link game
 node ember-kit.mjs live game                        # the web app on 127.0.0.1 with the game, swapped at every save (start it in the background)
@@ -151,7 +151,11 @@ export const tests = {
 };
 ```
 
-The game object: `hold(keys, n)`, `press(key)`, `wait(n)`, `get('name')` (a number, a bool as 1 or 0, `get('arr[3]')`, a list gives `{len, items}`), `pixel(x, y)`, `shot(name)`, `log()` (trace lines), `cost()` (`peakPct` is the share of the tick budget), `until(fn, maxTicks)` (tick until `fn(game)` is true), `saves` (the 64 slots), `restart({ keepSaves: true })`, `tick`, `fault` (null or `{message, file, line}`). `expect(v)` has `toBe`, `toEqual`, `toBeGreaterThan`, `toBeLessThan`, `toBeAtLeast`, `toBeAtMost` (also as `toBeGreaterThanOrEqual`, `toBeLessThanOrEqual`), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toContain`, and `.not`. A fault that no test asked about fails the test. Test names are plain sentences saying what the game promises.
+The game object: `hold(keys, n)`, `press(key)`, `wait(n)`, `get('name')` (a number, a bool as 1 or 0, `get('arr[3]')`, a field `get('boats[2].x')` or `get('player.pos.y')`, a list gives `{len, items}`), `pixel(x, y)`, `shot(name)`, `log()` (trace lines), `cost()` (`peakPct` is the share of the tick budget), `until(fn, maxTicks)` (tick until `fn(game)` is true), `saves` (the 64 slots), `restart({ keepSaves: true })`, `tick`, `fault` (null or `{message, file, line}`). `expect(v)` has `toBe`, `toEqual`, `toBeGreaterThan`, `toBeLessThan`, `toBeAtLeast`, `toBeAtMost` (also as `toBeGreaterThanOrEqual`, `toBeLessThanOrEqual`), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toContain`, and `.not`. A fault that no test asked about fails the test. Test names are plain sentences saying what the game promises.
+
+Sticks and Plus buttons in a test: `game.stick(x, y, n)` (left stick, -127..127, n ticks), `game.aim(x, y, n)` (right stick), `game.pad('plus')` (or `export const pad = 'plus'` in the file); keys scripts take `ls=X/Y`, `rs=X/Y`, `l`, `r`, `l2`, `r2`, `l3`, `r3`. An endless world survives between plays with `--saves FILE` (the file the page exports or imports) and `game.restart({keepSaves: true})`. A hot swap in a report is played through all its versions (`play vS --swap TICK=PATH`).
+
+`live` opens with a one-time address (`/k/KEY`): give the person that whole address; started again in the same folder it keeps its port, and the open page finds it again by itself.
 
 `get('name')` reads a global by the name it has in the game. Only `global`s can be read, not locals.
 
