@@ -515,6 +515,8 @@ private:
 void Fn::define(State& s, size_t b, size_t i, const ThinInstr& in, Val v) {
     if (in.dst == 0) return;
     const Type* t = is_call(in.op) ? in.ret_type : in.meta.type;
+    // One word with the type of two: the code generators would not agree on where it is written. An address names the type behind it.
+    if (is_pair(t) && in.op != ThinOp::IndexAddr && in.op != ThinOp::FieldAddr) { no("one word with the type of a slice"); return; }
     v = cut(v, t);
     v.paired = false;
     const bool number = !(t && t->is_float());
