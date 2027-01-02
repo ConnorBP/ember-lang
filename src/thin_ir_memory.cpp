@@ -446,11 +446,14 @@ private:
     // The second register of a slice gets a value of its own. The lowering only ever loads the same length once more. Another value would
     // be the slice's length for some (the decoder of the interpreter takes the register) and not for others (native code and the canonical
     // handlers take the word that came with the first one), so it is refused.
-    void anew(State& s, VReg d, const Val& v) {
-        if (d < 2 || !reg(s, d - 1).paired) return;
+    // (Every result of one word comes through here.)
+    void one_word(State& s, VReg d, const Val& v) {
+        if (d == 0) return;
+        if (!reg(s, d - 1).paired) { set_reg(s, d, v); return; }
         const Val was = reg(s, d);
         const bool same = v.kind == was.kind && ((v.kind == Kind::SliceLen && v.sid == was.sid) || (v.kind == Kind::Const && v.lo == was.lo) || (v.vn != 0 && v.vn == was.vn));
         if (!same) no("the second register of a slice gets another value");
+        set_reg(s, d, v);
     }
     // Two words that were stored one after the other and make a part of a slice: from now on a slice of its own.
     void join_words(State& s, int64_t at, uint32_t sid) {
@@ -557,8 +560,7 @@ void Fn::define(State& s, size_t b, size_t i, const ThinInstr& in, Val v) {
     const bool number = !(t && t->is_float());
     const bool plain = v.kind == Kind::Any || v.kind == Kind::Scaled || v.kind == Kind::PlusOne || v.kind == Kind::SubLen || v.kind == Kind::Cond;
     if (plain && v.vn == 0 && number) v.vn = id(b, i);
-    anew(s, in.dst, v);
-    set_reg(s, in.dst, v);
+    one_word(s, in.dst, v);
     int64_t lo = 0, hi = 0;
     if (value_home(in, &lo, &hi) && !(in.op == ThinOp::LoadFrame && in.src1 == 0)) {
         if (!frame_ok(lo, hi)) no("a result is written outside frame or over saved register slot");      // eight bytes, whatever its type
@@ -748,7 +750,7 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
             ++k;
         }
     }
-    if (in.dst == 0 || ret_agg) { if (in.dst) { anew(s, in.dst, {}); set_reg(s, in.dst, {}); } return true; }
+    if (in.dst == 0 || ret_agg) { one_word(s, in.dst, {}); return true; }
     if (is_pair(in.ret_type)) define_pair(s, in, given(id(b, i), in.ret_type, life));
     else define(s, b, i, in, {});
     return true;
@@ -997,7 +999,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         bool ok = false;
         const Val v = index(s, in, ok);
         if (!ok && check_) return false;
-        set_reg(s, in.dst, v);
+        one_word(s, in.dst, v);
         return true;
     }
     case ThinOp::BoundsCheck: {
@@ -1022,7 +1024,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         }
         if (in.dst) {
             if (v.kind == Kind::Any) v.vn = id(b, i);
-            set_reg(s, in.dst, v);
+            one_word(s, in.dst, v);
             int64_t lo = 0, hi = 0;
             if (thin_value_home(in, &lo, &hi)) {
                 if (!frame_ok(lo, hi)) return no("a result is written outside frame or over saved register slot");
@@ -1034,7 +1036,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     }
     case ThinOp::Not: {
         Val v = reg(s, in.src1);
-        if (v.kind == Kind::Cond) { v.opposite = !v.opposite; v.vn = id(b, i); set_reg(s, in.dst, v); if (fo != 0) name(s, fo, fo + 8, in.dst); }
+        if (v.kind == Kind::Cond) { v.opposite = !v.opposite; v.vn = id(b, i); one_word(s, in.dst, v); if (fo != 0) name(s, fo, fo + 8, in.dst); }
         else define(s, b, i, in, {});
         return true;
     }
@@ -1102,7 +1104,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             if (in.op == ThinOp::CatchEntry) name(s, at, at + n);
             return true;
         };
-        if (in.op == ThinOp::CatchEntry) { anew(s, in.dst, {}); set_reg(s, in.dst, {}); }
+        if (in.op == ThinOp::CatchEntry) one_word(s, in.dst, {});
         if (in.op == ThinOp::CatchEntry) return spot(fo, 8) && spot(in.meta.field_off, 8) && spot(in.meta.data_temp_off, kPayload);
         return spot(fo, in.meta.len > 0 ? int64_t(in.meta.len) : kPayload);
     }

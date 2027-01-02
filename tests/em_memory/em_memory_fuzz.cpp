@@ -933,9 +933,17 @@ Interp interpret_twice(const std::vector<ThinFunction>& fns, const WasmBuildOutp
     if (!decoded.loaded) { err = decoded.err; return Interp::Refused; }
     const Outcome canonical = interpret(bytes, true);
     if (decoded == canonical) return Interp::Same;
-    Outcome elsewhere;      // once more in a thread of its own: every frame lies at another address
-    std::thread([&] { elsewhere = interpret(bytes, true); }).join();
-    if (!(canonical == elsewhere)) return Interp::Address;
+    // Some times more, each in a thread of its own behind other blocks of memory: every frame and every text lies at another address. (Several
+    // times: a result that keeps only a few bits of an address is the same now and then.)
+    for (size_t n = 1; n <= 12; ++n) {
+        Outcome elsewhere;
+        std::thread([&] {
+            std::vector<std::unique_ptr<char[]>> before;
+            for (size_t size = 16; size <= 4096; size *= 2) for (size_t m = 0; m < n * 3 + size % 7; ++m) before.emplace_back(new char[size + n * 16]);
+            elsewhere = interpret(bytes, true);
+        }).join();
+        if (!(canonical == elsewhere)) return Interp::Address;
+    }
     err = "decoded: " + decoded.text() + ", canonical: " + canonical.text() + (decoded.globals != canonical.globals ? ", other globals" : "");
     return Interp::Differs;
 }
@@ -995,14 +1003,15 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto num = [&] { return i + 1 < argc ? std::atof(argv[++i]) : 0; };
-        if (a == "--first") first = uint64_t(num());
-        else if (a == "--count") count = uint64_t(num());
+        auto whole = [&] { return i + 1 < argc ? uint64_t(std::strtoull(argv[++i], nullptr, 10)) : 0; };
+        if (a == "--first") first = whole();
+        else if (a == "--count") count = whole();
         else if (a == "--minutes") minutes = num();
         else if (a == "--skip") skip = true;
         else if (a == "--interp") interp = true;
         else if (a == "--load") load = true;
         else if (a == "--fault") fault = int(num());
-        else if (a == "--one") { first = uint64_t(num()); count = 1; }
+        else if (a == "--one") { first = whole(); count = 1; }
         else if (std::filesystem::is_directory(a)) {
             const size_t n = files.size();
             for (const auto& f : std::filesystem::directory_iterator(a)) {
