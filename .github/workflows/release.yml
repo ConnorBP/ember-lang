@@ -102,6 +102,8 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: bash tools/ci/resolve_version.sh >> "$GITHUB_OUTPUT"
       - name: Cross-compile compilers & native handheld runtime (ARM64) + QEMU validation
+        env:
+          EMBER_QEMU_NO_GL: "1"      # the display is compared picture by picture on x64 in every ci run (linux-console)
         run: |
           bash console/linux/test_qemu_aarch64.sh --build-dir build_rel_arm64
           readelf -d build_rel_arm64/ember_pocket_native | grep -q "libSDL2"
