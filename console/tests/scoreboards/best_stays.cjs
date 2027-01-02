@@ -83,3 +83,5 @@ module.exports = async function run(ctx) {
     check(ctl !== 'YOUR BEST STAYS 17000' && /^POSTED! RANK #4$/.test(ctl), 'control (' + name + '): with the best-score branch removed the lower score reads "' + ctl + '"');
   }
 };
+module.exports.loadFont = loadFont;   // (the specs of the games that draw their own values read their banner with these)
+module.exports.readLine = readLine;

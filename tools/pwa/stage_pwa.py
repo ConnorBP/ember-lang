@@ -3,7 +3,7 @@
 
   stage_pwa.py before SITE   after the files are copied and before the content hash is taken: copies the manifest, the icons, the service
                              worker template and the install offer (pwa_install.js) into SITE and adds the manifest, theme colour and
-                             home-screen tags, the offer and the registration script to SITE/index.html, so the hash covers all of it
+                             home-screen tags and the registration script, which also loads the offer, to SITE/index.html, so the hash covers all of it
   stage_pwa.py after SITE    after index.html is stamped: fills the two constants of SITE/sw.js (the version, which is the stamp, and the
                              precache list)
 
@@ -17,8 +17,10 @@ import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-UNPRECACHED = {'ember_console_js.js'}   # the 3 MB fallback module is cached the first time it is used (the worker's own file is never cached)
-STAMPED = ('.js', '.css')                         # the page asks for these as <name>?v=<stamp>
+# cached the first time they are used: the fallback module, and the program in one file when the site has it in two halves (stage_program.py)
+# (the worker's own file is never cached)
+UNPRECACHED = {'ember_console_js.js'}
+STAMPED = ('.js', '.css', 'carts/index.json', 'examples/index.json')                        # the page asks for these as <name>?v=<stamp> (endings)
 HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#3a4254" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#161a22" media="(prefers-color-scheme: dark)">
@@ -31,12 +33,21 @@ HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
 '''
 
 
-INSTALL_TAG = '<script src="pwa_install.js"></script>\n'   # the offer to install the app; a file of its own, stamped like the others
-
 
 def fail(message):
     print('::error::' + message)
     sys.exit(1)
+
+
+def inside(site):
+    """the scripts that the page gets inside of another one (join_scripts.py): nobody asks for them by name but the agent kit"""
+    names = set()
+    for name in os.listdir(site):
+        if name.endswith('.js'):
+            with open(os.path.join(site, name), encoding='utf-8') as f:
+                held = re.match(r'/\* in this file: ([^*]*) \*/', f.readline())
+            names |= set(held.group(1).split()) - {name} if held else set()
+    return names
 
 
 def before(site):
@@ -57,7 +68,7 @@ def before(site):
     if not head or not body:
         fail('the staged index.html has no </head> or no </body> to add the PWA parts to')
     at = body[-1].start()
-    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + INSTALL_TAG + '<script>\n' + register + '</script>\n' + html[at:]
+    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + '<script>\n' + register + '</script>\n' + html[at:]
     open(path, 'w', encoding='utf-8').write(html)
 
 
@@ -67,7 +78,8 @@ def after(site):
     if len(stamps) != 1:
         fail('the staged index.html needs exactly one ember-build stamp before the service worker is generated')
     stamp = stamps[0]
-    entries, size, runtime = [], 0, {}
+    unprecached = UNPRECACHED | ({'ember_console.js'} if os.path.isfile(os.path.join(site, 'ember_console.wasm')) else set())
+    entries, size, runtime, sums, held = [], 0, {}, {}, inside(site)
     for dirpath, dirs, files in os.walk(site):
         dirs.sort()
         for name in sorted(files):
@@ -77,13 +89,19 @@ def after(site):
                 continue
             if rel.startswith('agent/'):   # the agent kit (its own file, the manifest, the skills) is for people's coding agents, not for every player: never precached
                 continue
-            if rel in UNPRECACHED:
+            if rel in held:
+                continue
+            if rel.endswith(STAMPED) and rel != 'ember_console_page.js':
+                # asked for under the stamp of the site, which says nothing about the content: the worker gets the digits of each to compare. Never the page itself: the host may add
+                # something to it (the public one does); it says its stamp in its text.
+                sums[rel] = hashlib.sha256(open(os.path.join(dirpath, name), 'rb').read()).hexdigest()[:16]
+            if rel in unprecached:
                 runtime[rel] = bytes_
                 continue
             size += bytes_
-            if rel.startswith(('carts/', 'examples/')) and rel.endswith('.ember'):   # (the editor's examples are asked for the same way, examples/ID.ember?v=...)
-                # the page asks for a game as carts/NAME.ember?v=<start of its SHA-256> (web/console/cart_fetch.js): the worker keeps it under that address,
-                # and checks the bytes against it when it installs. carts/index.json is plain.
+            if (rel.startswith(('carts/', 'examples/')) and rel.endswith('.ember')) or rel in ('ember_console.wasm', 'ember_console_page.js'):
+                # the page asks for a game or an example as carts/NAME.ember?v=<start of its SHA-256> (web/console/cart_fetch.js), and for the two halves of the program in the
+                # same way (stage_program.py): the worker keeps them under that address, and checks the bytes against it
                 digest = hashlib.sha256(open(os.path.join(dirpath, name), 'rb').read()).hexdigest()
                 entries.append(rel + '?v=' + digest[:16])
                 continue
@@ -92,7 +110,8 @@ def after(site):
     path = os.path.join(site, 'sw.js')
     worker = open(path, encoding='utf-8').read()
     for old, new in (("const VERSION = 'unstamped';", "const VERSION = '" + stamp + "';"),
-                     ('const PRECACHE = [];', 'const PRECACHE = ' + json.dumps(entries, indent=2) + ';')):
+                     ('const PRECACHE = [];', 'const PRECACHE = ' + json.dumps(entries, indent=2) + ';'),
+                     ('const SUMS = {};', 'const SUMS = ' + json.dumps(sums, sort_keys=True, indent=1) + ';')):
         if worker.count(old) != 1:
             fail('sw_template.js lacks the line ' + old)
         worker = worker.replace(old, new)

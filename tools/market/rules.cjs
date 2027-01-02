@@ -3,6 +3,7 @@
 'use strict';
 
 const BOARD_TABLE = require('./boards.json');   // made from the games' sources by board_table.cjs
+const W = require('../../web/console/board_words.js');   // the boards a game names itself: the page reads the same lines for the practice board
 
 // ---- Scoreboards: names, scores, the table ----
 const MIN_TAG_LEN = 3;
@@ -47,12 +48,62 @@ function clampLimit(raw) {
   return !Number.isInteger(n) || n < 1 ? DEFAULT_LIMIT : Math.min(n, MAX_ENTRIES);
 }
 
-// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }.
+// A game that ships with the site, and the row of one of its boards: { best: 'high' | 'low', max: number | null, why }, and where the lowest value is the
+// best one (a time) also min: nobody can be faster.
 // max null: nobody can say what the highest score is (why says it in words), only the range above limits it.
 function isShippedName(slug) { return BOARD_TABLE.names.includes(slug); }
-function boardRule(slug, board) {
+// Every other game may name its boards in its text (`// @board ...`, web/console/board_words.js); they are kept with its entry when it is published:
+// `boards`, and `boards_turned` (below). `game` is that entry, here and in what follows; for a name of the site it counts nothing, whatever stands in it.
+function ownBoards(slug, game) { return !isShippedName(slug) && game && Array.isArray(game.boards) ? game.boards : []; }
+function boardRule(slug, board, game) {
+  if (!isShippedName(slug)) return W.ruleFor(ownBoards(slug, game), board);
   const g = has(BOARD_TABLE.games, slug) ? BOARD_TABLE.games[slug] : null;
   return g && has(g, board) ? g[board] : null;
+}
+// The boards a text names, when it is published: { ok, boards } or { ok: false, error }.
+function checkBoards(slug, source) {
+  const r = isShippedName(slug) ? { boards: [], error: '' } : W.boardsOf(source);
+  return r.error ? { ok: false, error: r.error } : { ok: true, boards: r.boards };
+}
+// What players read of them: words of the author like the title, so whoever looks at the title looks at these too.
+function boardLabels(entry) { return entry && Array.isArray(entry.boards) ? entry.boards.map((b) => String(b.label)) : []; }
+// A list belongs to a kind of value. Points (and the boards of a game that names none) stand under the board's own name, `fewest` and `time` each beside it: when an
+// update changes the kind of a board, it begins with an empty list, and the old one stays as it is and comes back if the kind does.
+const SHELVES = { fewest: '.l', time: '.t' };
+const SHELF = /^[a-z0-9_-]{1,16}(?:\.[lt])?$/;
+function shelfOf(board, rule) { return board + ((rule && rule.own && SHELVES[rule.kind]) || ''); }
+function shelvesOf(board) { return [board, board + SHELVES.fewest, board + SHELVES.time]; }
+// Which of the scores of a list count on a board its game has named: those within what the game says is possible. (Each kind has a list of its own, so nobody asks which way
+// round the list was made: a stranger's first score may have said anything.) The others are left out of what is shown and nowhere else: limits can be a mistake.
+function counts(rule, score) {
+  return !rule || !rule.own || (score >= rule.min && (rule.max === null || score <= rule.max));
+}
+function countingOf(rule, rec) {
+  return rec && Array.isArray(rec.entries) ? rec.entries.filter((e) => !!e && counts(rule, e.score)) : [];
+}
+function restOf(rule, rec) {
+  return rec && Array.isArray(rec.entries) ? rec.entries.filter((e) => !!e && !counts(rule, e.score)) : [];
+}
+// The limits in short, for a list that is kept as it was seen under them; undefined where a game says none.
+function limitsOf(rule) { return rule && rule.own ? rule.min + ':' + rule.max : undefined; }
+// Players keep the version they have. One from before a board changed its kind still sends the old kind, so the entry says since which version a board counts what it
+// counts now, and a score of an earlier one is refused. `before` is what the entry takes the place of, or what was noted when the name was given up: a game that comes
+// back may begin with a lower number than it had, so the number that is noted is above every one before it, and checkSubmission lets the version of now pass by itself.
+const MAX_TURNED = 48;
+// The highest number this name ever had, also in a life before: kept (version_top) while the version of now is below it.
+function topOf(e) { return Math.max((e && e.version_top) || 0, (e && e.version_code) || 0); }
+function noteTurned(entry, before) {
+  delete entry.version_top;
+  if (topOf(before) > entry.version_code) entry.version_top = topOf(before);
+  const kinds = (e) => new Map(ownBoards(entry.slug, e).map((b) => [b.board, b.kind]));
+  const was = kinds(before);
+  const is = kinds(entry);
+  const turned = new Map(Object.entries((before && before.boards_turned) || {}));
+  for (const b of before ? new Set([...was.keys(), ...is.keys()]) : []) {
+    if ((was.get(b) || 'points') !== (is.get(b) || 'points')) turned.set(b, Math.max(entry.version_code, topOf(before) + 1));
+  }
+  delete entry.boards_turned;
+  if (turned.size) entry.boards_turned = Object.fromEntries(Array.from(turned).sort((a, b) => b[1] - a[1]).slice(0, MAX_TURNED));
 }
 function boardMaxScore(slug, board) {
   const r = boardRule(slug, board);
@@ -67,8 +118,22 @@ function textNamesBoard(source, board) {
   return /\blb_(?:board|fetch)\s*\(\s*[^"\s)]/.test(source.replace(/\bfn\s+lb_/g, 'fn ')) ? 'maybe' : 'no';
 }
 
-// What a sender posts, checked as far as it can be without the store.
-function checkSubmission(slug, payload) {
+// The boards of a game of the site as a player can choose from them, in the order of the game: [{ board, label }], the label being the game's own name for it
+// (a game with one board has none and needs none), or those another game names. null for a cart that names none.
+function boardList(slug, game) {
+  if (!isShippedName(slug)) { const own = ownBoards(slug, game); return own.length ? W.listOf(own) : null; }
+  const g = has(BOARD_TABLE.games, slug) ? BOARD_TABLE.games[slug] : {};
+  return Object.keys(g).filter((b) => !g[b].earlier).map((b) => (g[b].label ? { board: b, label: g[b].label } : { board: b }));
+}
+// What a page has to know of a board to show it: which end is the good one, how the game writes its values (the table's `show`), and the boards of the
+// game. Empty for a cart that is not in the table and names none: bare numbers, the way round its first score gave it, and nobody knows its boards.
+function boardFacts(slug, board, game) {
+  const r = boardRule(slug, board, game), boards = boardList(slug, game);
+  return Object.assign({}, r ? { best: r.best } : {}, r && r.show ? { show: r.show } : {}, boards ? { boards } : {});
+}
+// What a sender posts, checked as far as it can be without the store. `game` is the game's entry where it is known already; without it the boards a game
+// names itself are not looked at, so a server that looks the game up afterwards asks once more.
+function checkSubmission(slug, payload, game) {
   const no = (error) => ({ ok: false, status: 400, error });
   if (!payload || typeof payload !== 'object') return no('invalid JSON body');
   const tag = normalizePlayerTag(payload.tag);
@@ -77,14 +142,21 @@ function checkSubmission(slug, payload) {
   if (!board) return no('invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])');
   const score = validateScore(payload.score);
   if (score === null) return no('invalid score (must be integer in [-2000000000, 2000000000])');
-  const rule = boardRule(slug, board);
-  if (rule && (score < 0 || (rule.max !== null && score > rule.max))) {
-    return no('score is not possible on this board (must be in [0, ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
+  const rule = boardRule(slug, board, game);
+  if (!rule && ownBoards(slug, game).length) return no('this game has no such board');
+  const least = (rule && rule.min) || 0;
+  if (rule && (score < least || (rule.max !== null && score > rule.max))) {
+    return no('score is not possible on this board (must be in [' + least + ', ' + (rule.max === null ? MAX_SCORE : rule.max) + '])');
   }
   if (payload.higher_is_better !== undefined && typeof payload.higher_is_better !== 'boolean') return no('higher_is_better must be boolean');
   if (payload.cart_sha256 !== undefined && payload.cart_sha256 !== '' && !(typeof payload.cart_sha256 === 'string' && /^[0-9a-f]{64}$/.test(payload.cart_sha256))) return no('invalid cart_sha256');
   const vc = payload.version_code;
   if (vc !== undefined && vc !== 0 && !(Number.isInteger(vc) && vc >= 0 && vc <= 2147483647)) return no('invalid version_code');
+  const since = !isShippedName(slug) && game && game.boards_turned && has(game.boards_turned, board) ? game.boards_turned[board] : 0;
+  // the version that is in the Market counts whatever its number is, unless the sender says it plays another text
+  const now = !!game && vc === game.version_code;
+  const other = now && !!payload.cart_sha256 && !!game.sha256 && payload.cart_sha256 !== game.sha256;
+  if (since && (other || !(now || vc >= since))) return no('this board counts something else since version_code ' + since + ' of the game: the score is from an older version');
   return { ok: true, tag, board, score, rule, higher: rule ? rule.best !== 'low' : payload.higher_is_better };
 }
 
@@ -329,7 +401,7 @@ function checkShaders(source) {
 module.exports = {
   MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, BOARDS_OF_A_SENDER, MAX_BOARDS_MADE,
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
-  BOARD_TABLE, isShippedName, boardRule, boardMaxScore, textNamesBoard, checkSubmission,
+  BOARD_TABLE, isShippedName, boardRule, boardFacts, boardList, boardMaxScore, checkBoards, boardLabels, noteTurned, shelfOf, shelvesOf, SHELF, counts, countingOf, restOf, limitsOf, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
   MAX_SHADERS, countShaders, checkShaders,
   headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,

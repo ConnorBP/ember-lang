@@ -303,7 +303,7 @@ const LIMITS = {
     // a result that arrives after a hot swap is dropped
     fresh(B, 0, lim0); load(B, c.src, 1);
     for (let i = 0; i < 40; i++) B._ec_tick(0);
-    B._ec_wasm_step(1);                                   // emits and hands the module to the browser's compiler
+    for (let i = 0; i < 1000 && B._ec_wasm_stat(1) === 0; i++) B._ec_wasm_step(50);   // emits, in as many slices as it takes, and hands the module to the browser's compiler
     check(B._ec_wasm_stat(7) === 1, 'one compiled cart is alive while the compile runs');
     load(B, c.src, 0);                                    // a hot swap before the result arrives
     check(B._ec_wasm_stat(7) === 0, 'the swap freed the old build');
@@ -312,6 +312,33 @@ const LIMITS = {
     check(B._ec_wasm_step(1) <= 1 && backendOf(B) === 0, 'the new module starts again on the interpreter');
     console.log('ok a late result is dropped');
   }
+
+  // ---- 4b. the module is made in slices: cut anywhere, it ends the same; a hot swap in the middle takes the half-made one away ----------------------------------
+  for (const name of ['cairnlight', 'mosskeep', 'hello']) {
+    const c = all.find((x) => x.name === name); if (!c) continue;
+    const n = 90;
+    fresh(A, 1, lim0); load(A, c.src, 1); const ra = run(A, n);
+    const inUse = async () => { for (let i = 0; i < 6000 && B._ec_wasm_step(-1) !== 2; i++) await new Promise((r) => setTimeout(r, 5)); };   // the browser's compiler has it meanwhile
+    const settle = () => { fresh(B, 0, lim0); load(B, c.src, 1); return run(B, 32); };
+    let rb = settle(), slices = 0, half = false;
+    for (; slices < 100000 && B._ec_wasm_stat(1) === 0; slices++) { const st = B._ec_wasm_step(0); half = half || (st === 1 && B._ec_wasm_stat(0) === 1 && B._ec_wasm_stat(1) === 0); }
+    check(half || name === 'hello', name + ': a slice that is not the last leaves the module half made, and the meter says so');
+    check(slices >= (name === 'cairnlight' ? 10 : 1), name + ': made in ' + slices + ' slices');
+    const st = B._ec_wasm_step(-1);
+    check(st === 1 || st === 2, name + ': and goes on to the end (' + st + ')');
+    await inUse();
+    check(backendOf(B) === 3, name + ': made in slices, it is in use');
+    rb = rb.concat(run(B, n - 32, null, 32)); compareRuns(name + '/in slices', ra, rb);
+    rb = settle(); B._ec_wasm_step(0); B._ec_wasm_step(0);
+    check(B._ec_wasm_stat(7) === 1, name + ': one is being made');
+    fresh(B, 0, lim0); load(B, c.src, 1);
+    check(B._ec_wasm_stat(7) === 0 && B._ec_wasm_stat(0) === 0, name + ': a game loaded in the middle takes it away');
+    compareRuns(name + '/after a cut', ra, run(B, n));
+    fresh(B, 0, lim0); load(B, c.src, 1); rb = run(B, 32); B._ec_wasm_step(0); B._ec_wasm_step(-1); await inUse();
+    check(backendOf(B) === 3, name + ': begun in slices and finished at once');
+    rb = rb.concat(run(B, n - 32, null, 32)); compareRuns(name + '/begun in slices', ra, rb);
+  }
+  console.log('ok made in slices');
 
   // ---- 5. fallbacks ---------------------------------------------------------------------------------------------------------
   {

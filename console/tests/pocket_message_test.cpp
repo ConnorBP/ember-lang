@@ -113,7 +113,7 @@ int main() {
         CHECK(bottom < kMsgH - 1, "the panel ends inside the screen (%d)", bottom);
         CHECK(l.step(kMsgBtnA) == kMsgUserBase, "user ids come back");
     }
-    // the settings screen: six rows fit, Left and Right adjust the selected row once per press, a row's new value is drawn at once, nothing is cut off
+    // the settings screen: seven rows fit, Left and Right adjust the selected row once per press, a row's new value is drawn at once, nothing is cut off
     {
         SettingsView v;
         Message m = settings_message(v);
@@ -124,9 +124,16 @@ int main() {
         v.look = "glow"; v.calm = true;
         settings_row_text(v, kSetLook, l, val); CHECK(val == "GLOW", "look value '%s'", val.c_str());
         settings_row_text(v, kSetCalm, l, val); CHECK(val == "ON", "calm value '%s'", val.c_str());
+        for (const auto& g : std::vector<std::pair<int, std::string>>{{-1, "PROCESSOR"}, {0, "NONE"}, {1, "1 STEP"}, {3, "3 STEPS"}, {7, "7 STEPS"}}) {
+            v.glow_steps = g.first; v.glow_next.clear();
+            settings_row_text(v, kSetGlow, l, val); CHECK(l == "GLOW DRAWN IN" && val == g.second, "glow row '%s' '%s'", l.c_str(), val.c_str());
+        }
+        v.glow_next = "again"; settings_row_text(v, kSetGlow, l, val); CHECK(l == "GLOW NEXT TIME" && val == "TRY ANEW", "glow row '%s' '%s'", l.c_str(), val.c_str());
+        v.glow_next = "old"; settings_row_text(v, kSetGlow, l, val); CHECK(l == "GLOW NEXT TIME" && val == "OLD WAY", "glow row '%s' '%s'", l.c_str(), val.c_str());
+        CHECK(l.size() <= 14 && val.size() <= 10, "the row fits");
         MessageScreen ms;
         ms.open(m, nullptr, nullptr);
-        CHECK(ms.choice_count() == kSetRows, "all six rows kept (%d)", ms.choice_count());
+        CHECK(ms.choice_count() == kSetRows, "all seven rows kept (%d)", ms.choice_count());
         int row = -1;
         CHECK(ms.step(kMsgBtnRight) == kMsgNone && ms.take_adjust(&row) == 1 && row == 0, "Right adjusts row 0 by +1");
         CHECK(ms.take_adjust() == 0, "an adjustment is taken once");

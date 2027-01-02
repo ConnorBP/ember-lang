@@ -542,8 +542,14 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
                 clobber_r9_pos.push_back(pos.flat);
         }
     }
-    auto crosses_any = [](const std::vector<uint32_t>& pts, uint32_t lo, uint32_t hi) {
-        auto it = std::upper_bound(pts.begin(), pts.end(), lo);
+    // Does a clobber lie inside [lo, hi]? One at `hi` does not count: it reads
+    // the value before it clobbers. One at `lo` counts only when the value is
+    // already there (`live_at_lo`: the interval begins because the value is
+    // live into a block that is laid out before its definition), not when the
+    // instruction at `lo` makes the value.
+    auto crosses_any = [](const std::vector<uint32_t>& pts, uint32_t lo, uint32_t hi, bool live_at_lo) {
+        auto it = live_at_lo ? std::lower_bound(pts.begin(), pts.end(), lo)
+                             : std::upper_bound(pts.begin(), pts.end(), lo);
         return it != pts.end() && *it < hi;
     };
 
@@ -634,6 +640,13 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
     // Only VRegs whose EVERY definition is a scalar register candidate with a
     // consistent spill slot (and NOT live-in at function entry block 0, and
     // not touching unreachable blocks) enter linear scan.
+    // The VRegs whose interval begins at the head of a block they are live into.
+    std::unordered_set<VReg> live_at_start;
+    if (use_caller_saved)
+        for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi)
+            for (VReg v : live_in[bi])
+                if (auto it = intervals.find(v); it != intervals.end() && it->second.start == blk_start[bi])
+                    live_at_start.insert(v);
     std::vector<LiveInterval> candidates;
     for (auto& [v, li] : intervals) {
         if (!has_any_def[v]) continue;
@@ -644,8 +657,9 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
         if (fo == 0) continue;
         li.frame_off = fo;
         if (use_caller_saved) {
-            li.crosses_call = crosses_any(clobber_all_pos, li.start, li.end);
-            li.crosses_r9 = crosses_any(clobber_r9_pos, li.start, li.end);
+            const bool at_start = live_at_start.count(v) != 0;
+            li.crosses_call = crosses_any(clobber_all_pos, li.start, li.end, at_start);
+            li.crosses_r9 = crosses_any(clobber_r9_pos, li.start, li.end, at_start);
         }
         candidates.push_back(li);
     }
@@ -1125,18 +1139,6 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
             }
         }
 
-        // Track whether each VReg's interval starts at a block entry where it
-        // is live-in (so a call at blk_start[b] counts as crossing it).
-        std::unordered_set<VReg> fp_live_in_at_start;
-        for (uint32_t bi = 0; bi < uint32_t(num_blocks); ++bi) {
-            for (VReg v : live_in[bi]) {
-                auto it = intervals.find(v);
-                if (it != intervals.end() && it->second.start == blk_start[bi]) {
-                    fp_live_in_at_start.insert(v);
-                }
-            }
-        }
-
         struct FpLiveInterval {
             VReg vreg;
             uint32_t start;
@@ -1154,11 +1156,7 @@ void run_regalloc(ThinFunction& thf, int32_t num_regs, bool exclude_r15,
             if (unreachable_vregs.count(v)) continue;
             const int32_t fo = fp_cand_frame_off[v];
             if (fo == 0) continue;
-            const bool li_start = fp_live_in_at_start.count(v) != 0;
-            auto cit = li_start
-                ? std::lower_bound(clobber_all_pos.begin(), clobber_all_pos.end(), li.start)
-                : std::upper_bound(clobber_all_pos.begin(), clobber_all_pos.end(), li.start);
-            if (cit != clobber_all_pos.end() && *cit < li.end) continue; // crosses call/throw/fmod
+            if (crosses_any(clobber_all_pos, li.start, li.end, live_at_start.count(v) != 0)) continue;
             fp_cands.push_back({v, li.start, li.end, fo, li.weight, fp_cand_is_f64[v]});
         }
 

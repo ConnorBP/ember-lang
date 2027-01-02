@@ -5,8 +5,15 @@
 # plus Linux x86_64 Ubuntu CI (glibc 2.43).
 # ember_pocket_native builds with -ffp-contract=off, while pocket_audio{,_dsp}.hpp still call platform
 # libm (std::pow/log2/sin/cos/exp/log10/sqrt), so non-glibc platforms should verify before sharing rows.
+# Renewed 2027-01-01 (docs/planning/plan_SOUND_THREAD.md): voices, mixer and compressor count in floats four at a time and the filters' equations are
+# written with fewer divisions, so the last digits changed. 152 tunes were compared with the sound before: the largest single difference of each lies
+# 60 dB or more below the music. It can come out larger when the last digits change again: the master compressor decides every 32 samples whether it
+# takes the level back, and where that is a close call a last digit decides it. In an earlier state of this work Iron Crater's battle did that at one
+# place of its loop, every 9.6 s: 0.01 dB of level, above -60 dB for 24 ms, the largest single difference -47.6 dB. That was looked at and accepted;
+# in this state it does not happen. The same values on x64 and ARM64. The column for glibc 2.43 is empty until it is read from a run on such a system:
+# until then the test asks there only for the same sound twice.
 # Carts: homefire (music, no lane filter), ridge_run (music + cascade12 lane filter), cinder_run (music + cascade lane filter).
 # Columns: <cart> <ticks> <frames> <rate> <fnv32_glibc_2_36> [fnv32_glibc_2_43]
-homefire 60 48000 48000 0x8619a71a 0xf5d80ca2
-ridge_run 60 48000 48000 0x5de17d09 0xd2806ebd
-cinder_run 60 48000 48000 0xf495093d 0x38d30188
+homefire 60 48000 48000 0xcc0187b1
+ridge_run 60 48000 48000 0xd02129f8
+cinder_run 60 48000 48000 0x7a5580fd

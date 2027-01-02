@@ -59,7 +59,12 @@
     var cursor = { step: 0, row: 0 };
     var blocks = [], elsewhere = [];
     var openedFrom = null, nameTouched = false, lastCart = null, seenVersion = null;
-    var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, cartAtStart = null, playStep = -1;
+    var opened = null;                // the tune on the desk when it is a text in a function of the author's own: { name, text, path }; openedFrom is the name of a block of this tool
+    var desk = false;                 // the desk is shown, not the list of the game's tunes
+    var deskText = '', parked = [];   // what the desk held when it was opened; what was changed and not written into the code before another tune was opened
+    var ear = null, earAsked = false, earDone = false, earTune = null, wantPlay = false;      // the console that plays the tune (music_ear.js), and the text it has
+    var hearBtns = [], hearing = '', mineBack = null;   // a tune played from the list: its key, and what the desk gets back afterwards
+    var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, waking = 0, cartAtStart = null, playStep = -1;
     var cw = 14, rh = 12, dpr = 1, drawnStep = -2, drawnVaryKey = '';
     var liveState = {
       keyShift: 0, modeOvr: -1, tpsOvr: 0, laneVol: [15, 15, 15, 15],
@@ -175,7 +180,7 @@
       if (t.order && t.order.length) s += '|' + JSON.stringify(t.order);
       return s;
     }
-    function setResult(msg) { ctl.result.textContent = msg || ''; }
+    function setResult(msg) { ctl.result.textContent = msg || ''; ctl.homeNote.textContent = msg || ''; }
     function varyRuleOf(vt, lane) {
       if (!vt || !vt.vary) return null;
       for (var k = 0; k < vt.vary.length; k++) if (vt.vary[k].lane === lane) return vt.vary[k];
@@ -222,22 +227,33 @@
     for (i = 0; i < M.VARY_MODES.length; i++) varyModePairs.push([i, M.VARY_MODES[i]]);
 
     // === ZONE 1: TOP COMMAND & TRANSPORT BAR ===
-    // a game without a tune: what one is, and one button that opens the desk
-    var started = false, none = h('div', 'empty mk-empty');
+    // the tunes of the game come first: each can be heard, changed and found in the code. A game without one says what a tune is
+    var home = h('div', 'mk-home'), none = h('div', 'empty mk-empty');
+    root.appendChild(home);
     none.appendChild(h('h3', '', 'No music yet'));
     none.appendChild(h('p', '', 'A tune has chords, a melody, a bass and drums. You write it here and hear it at once; the game then plays it.'));
-    root.appendChild(none);
+    home.appendChild(none);
     ctl.start = button(none, 'Write a tune', 'tb-btn tb-main');
-    on(ctl.start, 'click', function () { started = true; showNone(); });
+    var some = h('div', 'mk-some');
+    home.appendChild(some);
+    ctl.list = h('ul', 'mk-list');
+    some.appendChild(ctl.list);
+    ctl.another = button(some, 'New tune', 'tb-btn mk-new');
+    ctl.homeNote = h('p', 'mk-note mk-home-note'); ctl.homeNote.setAttribute('role', 'status');
+    home.appendChild(ctl.homeNote);
+    on(ctl.start, 'click', newTune);
+    on(ctl.another, 'click', newTune);
     function showNone() {
-      var empty = !started && blocks.length + elsewhere.length === 0;
-      none.hidden = !empty;
-      root.className = root.className.replace(/ ?mk-none/g, '') + (empty ? ' mk-none' : '');
+      var empty = blocks.length + elsewhere.length + parked.length === 0 && !changed();
+      none.hidden = !empty; some.hidden = empty;
+      root.className = root.className.replace(/ ?mk-at-home/g, '') + (desk ? '' : ' mk-at-home');
     }
     var topbar = h('div', 'mk-topbar');
     root.appendChild(topbar);
     var topRowA = h('div', 'mk-row mk-transport');
     topbar.appendChild(topRowA);
+    ctl.back = button(topRowA, 'All tunes', 'mk-btn mk-back');
+    on(ctl.back, 'click', goHome);
     ctl.play = button(topRowA, 'Play', 'mk-btn mk-play');
     ctl.play.setAttribute('aria-pressed', 'false');
     var audSeg = h('div', 'mk-seg');
@@ -269,6 +285,8 @@
     ctl.insert = button(topRowB, 'Insert into code', 'mk-btn mk-primary');
     ctl.copy = button(topRowB, 'Copy');
 
+    ctl.also = h('p', 'mk-note mk-also'); ctl.also.hidden = true;
+    topbar.appendChild(ctl.also);
     ctl.nameMsg = h('p', 'mk-note mk-err');
     topbar.appendChild(ctl.nameMsg);
     ctl.paramMsg = h('p', 'mk-note mk-err mk-param-msg');
@@ -521,7 +539,7 @@
       ['compose', 'Compose & Generate'],
       ['vary', 'Vary Rules (0)'],
       ['sandbox', 'Live Sandbox'],
-      ['text', 'Text & Game (0)']
+      ['text', 'Text']
     ];
     tabDefs.forEach(function (td) {
       var tb = button(tablist, td[1], 'mk-tab');
@@ -786,7 +804,7 @@
     sbSnipBox.appendChild(ctl.sbSnippet);
     pSandbox.appendChild(sbSnipBox);
 
-    // Tab 4: Text & Game
+    // Tab 4: Text
     var pText = h('div', 'mk-tab-panel mk-tab-text');
     pText.setAttribute('role', 'tabpanel');
     pText.hidden = true;
@@ -826,12 +844,6 @@
       })(i);
     }
 
-    var listBox = h('div', 'mk-listbox');
-    pText.appendChild(listBox);
-    listBox.appendChild(h('h3', 'mk-h', 'Tunes in this game'));
-    ctl.list = h('ul', 'mk-list');
-    listBox.appendChild(ctl.list);
-
     ctl.copyArea = h('textarea', 'mk-copy');
     ctl.copyArea.readOnly = true; ctl.copyArea.hidden = true;
     ctl.copyArea.setAttribute('aria-label', 'Tune text to copy');
@@ -854,7 +866,6 @@
       var vc = (vt && vt.vary) ? vt.vary.length : 0;
       tabBtns.vary.textContent = 'Vary Rules (' + vc + ')';
       tabBtns.sandbox.textContent = hasLiveOverrides() ? 'Live Sandbox *' : 'Live Sandbox';
-      tabBtns.text.textContent = 'Text & Game (' + (blocks.length + elsewhere.length) + ')';
     }
     function updateLiveSnippet() {
       ctl.sbSnippet.textContent = M.formatLiveSnippet(liveState, tune);
@@ -957,7 +968,7 @@
         onList(secL, pb, 'click', function () {
           renamingSec = false; ctl.renBox.hidden = true;
           activeSection = nm;
-          if (playing && auditionMode === 'loop' && P && P.section) P.section(tune, activeSection, 0);
+          if (playing && auditionMode === 'loop') toSection(activeSection, 0);
           setControlsFromTune(tune);
           refreshAll(-1);
         });
@@ -1094,7 +1105,7 @@
       autoB.setAttribute('aria-pressed', !liveState.manualSec ? 'true' : 'false');
       onList(sbSecL, autoB, 'click', function () {
         liveState.manualSec = false; liveState.secName = '';
-        if (P && P.section) P.section(tune, '', liveState.quantized ? 1 : 0);
+        toSection('', liveState.quantized ? 1 : 0);
         ctl.sbQueued.hidden = true;
         refreshSandboxSections();
         updateLiveSnippet();
@@ -1105,7 +1116,7 @@
         onList(sbSecL, sb, 'click', function () {
           liveState.manualSec = true; liveState.secName = nm;
           if (P && P.section) {
-            P.section(tune, nm, liveState.quantized ? 1 : 0);
+            toSection(nm, liveState.quantized ? 1 : 0);
             ctl.sbQueued.hidden = !(P.dyn && P.dyn.pendingSec >= 0);
           }
           refreshSandboxSections();
@@ -1233,7 +1244,9 @@
         return;
       }
       activeSection = 'main';
-      setTune(M.generate(p));
+      var made = M.generate(p), kept = activeSection === 'main' && tune.x ? M.resizeBars(Object.assign(M.getSectionTune(tune, 'main')), made.chords.length, 'main').x : null;
+      if (kept) made.x = kept;                         // what this tool has no knob for stays
+      setTune(made);
       setControlsFromTune(tune);
     }
     function randomSeed() { return Math.floor(Math.random() * 1000000) % 1000000; }
@@ -1320,24 +1333,32 @@
       ctl.info.textContent = M.bpm(et) + ' bpm, loop ' + (ticks / 60).toFixed(1) + ' s' + varyTag + secTag;
       ctl.fit.disabled = !warn;
     }
+    // a block this tool wrote, by its name: the name decides which one "Update in code" means
     function tuneElsewhere(name) {
-      for (var k = 0; k < elsewhere.length; k++) if (elsewhere[k].name === name && elsewhere[k].ok) return elsewhere[k];
+      for (var k = 0; k < elsewhere.length; k++) if (!elsewhere[k].free && elsewhere[k].name === name && elsewhere[k].ok) return elsewhere[k];
       return null;
     }
     function tuneHere(name) {
-      for (var k = 0; k < blocks.length; k++) if (blocks[k].name === name && blocks[k].ok) return true;
+      for (var k = 0; k < blocks.length; k++) if (!blocks[k].free && blocks[k].name === name && blocks[k].ok) return true;
       return false;
     }
     function updateButtons() {
       var ro = !!host.readOnly();
-      var exists = tuneHere(ctl.name.value);
+      var exists = !!opened || tuneHere(ctl.name.value);
       var away = exists ? null : tuneElsewhere(ctl.name.value);
       ctl.insert.textContent = exists ? 'Update in code' : away ? 'Open ' + away.name + ' (' + away.path + ')' : 'Insert into code';
       ctl.insert.disabled = ro && !away;
       ctl.callBox.disabled = exists;
       ctl.insert.title = ro ? readOnlyWhy() : '';
     }
+    function refreshAlso() {
+      var also = M.alsoIn(tune);
+      ctl.also.hidden = !also.length;
+      ctl.also.textContent = also.length ? 'Also in this tune: ' + also.join(', ') + '. It is played and stays in the code; there is no knob for it here.' + (earFailed() ? ' This browser plays the tune without it here, the game plays it.' : '') : '';
+    }
+    function earFailed() { return earAsked && earDone && !ear; }
     function refreshAll(skipLane) {
+      refreshAlso();
       refreshLanes(skipLane);
       refreshChords();
       layout();
@@ -1358,62 +1379,211 @@
       for (var n = 2; n < 1000; n++) if (!used['song' + n]) return 'song' + n;
       return 'town';
     }
-    function describeBlock(b, src) {
+    // every tune of a file: the blocks this tool wrote (start..end is the whole block), and every text r"""tune NAME ...""" that stands in a function of the author's own
+    // (free: start..end is the text between the quotes)
+    function tunesIn(src, path) {
+      var out = M.findBlocks(src);
+      out.forEach(function (b) { b.path = path; b.src = src; });
+      (EP.MusicFind ? EP.MusicFind.find(src) : []).forEach(function (t) {
+        // a block that was changed by hand until this tool no longer knows its form still holds a tune: that text is taken like any other
+        var blk = t.inBlock ? out.filter(function (b) { return !b.free && b.start < t.start && b.end > t.end; })[0] : null;
+        if (t.inBlock && (!blk || blk.ok || !M.parseText(t.text).tune)) return;
+        if (blk) out.splice(out.indexOf(blk), 1);
+        var p = M.parseText(t.text);
+        out.push({ name: t.name, path: path, src: src, line: t.line, start: t.start, end: t.end, ok: !!p.tune, error: p.tune ? null : { line: p.errLine || 1, msg: String(p.error).replace(/^line \d+: /, '') }, free: true, fn: t.fn, text: t.text });
+      });
+      return out.sort(function (a, b) { return a.start - b.start; });
+    }
+    function tuneOf(b) { var t = b.free ? M.parseText(b.text).tune : M.parse(b.src.slice(b.start, b.end)).tune; return t ? M.whole(t) : null; }
+    function keyOf(b) { return (b.free ? 'f|' : 'b|') + b.path + '|' + b.name + '|' + b.line; }
+    function describeBlock(b) {
       var text = b.name, warn = '';
       if (!b.ok) warn = 'cannot be read: line ' + (b.error ? b.error.line : '?') + ': ' + (b.error ? b.error.msg : 'unknown');
       else {
-        var p = M.parse(src.slice(b.start, b.end));
-        if (p.tune) {
-          var nb = p.tune.chords.length;
-          text += ' - ' + nb + (nb === 1 ? ' bar, ' : ' bars, ') + M.bpm(p.tune.tps) + ' bpm' + ((p.tune.vary && p.tune.vary.length) ? ', vary' : '');
-          var errs = M.validate(p.tune);
+        var t = tuneOf(b);
+        if (t) {
+          var nb = t.chords.length;
+          text += ' - ' + nb + (nb === 1 ? ' bar, ' : ' bars, ') + M.bpm(t.tps) + ' bpm' + ((t.vary && t.vary.length) ? ', vary' : '');
+          var errs = M.validate(t);
           if (errs.length) warn = 'warning: ' + errs[0].msg;
         }
       }
       return { text: text, warn: warn };
     }
+    // where the game plays it: the functions that call the block, or the one the text stands in
+    function playedIn(b) {
+      if (b.free) return b.fn ? 'in ' + b.fn + '()' : '';
+      var fns = [], re = new RegExp('\\btune_' + b.name + '\\s*\\(', 'g');
+      [{ text: ext.ta.value }].concat(otherFiles()).forEach(function (f) {
+        var idx = null, m;
+        re.lastIndex = 0;
+        while ((m = re.exec(f.text))) {
+          idx = idx || (EP.Sym && EP.Sym.index ? EP.Sym.index(f.text) : null);
+          var fn = idx && EP.Sym.fnAt ? EP.Sym.fnAt(idx, m.index) : null;
+          if (fn && fn.name !== 'tune_' + b.name && fns.indexOf(fn.name) < 0) fns.push(fn.name);
+        }
+      });
+      return fns.length ? 'played in ' + fns.slice(0, 3).join('(), ') + '()' + (fns.length > 3 ? ' and more' : '') : 'not played yet: call tune_' + b.name + '()';
+    }
     function refreshBlocks() {
       var src = ext.ta.value;
       seenVersion = ext.version !== undefined ? ext.version : src;
-      blocks = M.findBlocks(src);
+      blocks = tunesIn(src, '');
       elsewhere = [];
-      otherFiles().forEach(function (f) {
-        M.findBlocks(f.text).forEach(function (b) { b.path = f.path; b.src = f.text; elsewhere.push(b); });
-      });
-      if (!nameTouched && openedFrom === null) ctl.name.value = nextFreeName();
-      offAll(listL);
+      otherFiles().forEach(function (f) { elsewhere = elsewhere.concat(tunesIn(f.text, f.path)); });
+      if (!nameTouched && openedFrom === null && !opened) ctl.name.value = nextFreeName();
+      var all = blocks.concat(elsewhere);
+      offAll(listL); hearBtns = [];
       clear(ctl.list);
       clear(ctl.tunesPick);
-      var totalCount = blocks.length + elsewhere.length;
       showNone();
-      addOption(ctl.tunesPick, '', 'Tunes (' + totalCount + ')');
+      addOption(ctl.tunesPick, '', 'Tunes (' + all.length + ')');
       clear(ctl.sbCueSel);
       var cueCount = 0;
-      function addRow(b, text, path) {
-        var d = describeBlock(b, text), li = h('li', 'mk-item');
-        li.appendChild(h('span', 'mk-item-t', d.text));
-        if (path) li.appendChild(h('span', 'mk-item-file', path));
-        if (d.warn) li.appendChild(h('span', 'mk-badge', d.warn));
-        var ob = button(li, 'Open', 'mk-btn mk-open');
-        ob.setAttribute('aria-label', 'Open ' + b.name + (path ? ' in ' + path : ''));
+      if (changed() && !desk) parkedRow({ name: ctl.name.value }, function () { goDesk(); });
+      parked.forEach(function (p, i) { parkedRow(p, function () { takeBack(i); }); });
+      all.forEach(function (b, i) {
+        var d = describeBlock(b), li = h('li', 'mk-item');
+        var hb = button(li, '', 'mk-btn mk-hear');
+        hb.setAttribute('data-key', keyOf(b)); hb.disabled = !b.ok;
+        hearBtns.push(hb);
+        onList(listL, hb, 'click', function () { hear(b); });
+        var body = h('div', 'mk-item-b'), more = h('div', 'mk-item-m'), where = [b.ok ? playedIn(b) : '', b.path].filter(Boolean).join(', ');
+        li.appendChild(body); body.appendChild(h('span', 'mk-item-t', d.text)); body.appendChild(more);
+        if (b.ok) more.appendChild(h('span', 'mk-item-in', playedIn(b)));
+        if (b.path) more.appendChild(h('span', 'mk-item-file', b.path));
+        if (d.warn) more.appendChild(h('span', 'mk-badge', d.warn));
+        var ob = button(li, 'Change', 'mk-btn mk-open');
+        ob.setAttribute('aria-label', 'Change ' + b.name + (where ? ', ' + where : ''));
         ob.disabled = !b.ok;
-        onList(listL, ob, 'click', function () { if (path) openElsewhere(path, b.name); else openBlock(b.name); });
+        onList(listL, ob, 'click', function () { openIt(b); });
+        if (host.goTo) { var gb = button(li, '', 'mk-btn mk-goto'); gb.title = 'Show it in the code'; gb.setAttribute('aria-label', 'Show ' + b.name + ' in the code'); if (EP.Ui && EP.Ui.icon) gb.appendChild(EP.Ui.icon('code')); onList(listL, gb, 'click', function () { host.goTo(b.path, b.line); }); }
         ctl.list.appendChild(li);
         if (b.ok) {
-          var val = path ? ('ext:' + path + '|' + b.name) : ('loc:' + b.name);
-          addOption(ctl.tunesPick, val, b.name + (path ? ' (' + path + ')' : ''));
-          addOption(ctl.sbCueSel, val, b.name + (path ? ' (' + path + ')' : ''));
+          var label = b.name + (b.path ? ' (' + b.path + ')' : '');
+          addOption(ctl.tunesPick, String(i), label);
+          addOption(ctl.sbCueSel, String(i), label);
           cueCount++;
         }
-      }
-      blocks.forEach(function (b) { addRow(b, src, ''); });
-      elsewhere.forEach(function (b) { addRow(b, b.src, b.path); });
-      if (!blocks.length && !elsewhere.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this game yet.'));
+      });
+      refreshHear();
       if (!cueCount) addOption(ctl.sbCueSel, '', 'No game stingers');
       ctl.sbCueBtn.disabled = cueCount === 0;
       ctl.tunesPick.value = '';
       updateButtons();
       updateTabBadges();
+    }
+    function parkedRow(p, go) {
+      var li = h('li', 'mk-item mk-parked');
+      var body = h('div', 'mk-item-b'), more = h('div', 'mk-item-m');
+      li.appendChild(body); body.appendChild(h('span', 'mk-item-t', p.name)); body.appendChild(more); more.appendChild(h('span', 'mk-item-in', 'changed, not in the code yet'));
+      onList(listL, button(li, 'Go on', 'mk-btn mk-open'), 'click', go);
+      ctl.list.appendChild(li);
+    }
+    function refreshHear() {
+      var l = hearBtns;
+      for (var k = 0; k < l.length; k++) {
+        var now = playing && l[k].getAttribute('data-key') === hearing, nm = l[k].getAttribute('data-key').split('|')[2];
+        clear(l[k]);
+        if (EP.Ui && EP.Ui.icon) l[k].appendChild(EP.Ui.icon(now ? 'stop' : 'play'));
+        l[k].setAttribute('aria-label', (now ? 'Stop ' : 'Hear ') + nm); l[k].setAttribute('aria-pressed', now ? 'true' : 'false');
+      }
+    }
+    // a tune of the list, played without putting it on the desk
+    function hear(b) {
+      var was = hearing;
+      stop();
+      if (was === keyOf(b)) return;
+      var t = tuneOf(b);
+      if (!t) return;
+      mineBack = { tune: tune, section: activeSection, mode: auditionMode };
+      tune = t; activeSection = 'main'; auditionMode = 'song'; hearing = keyOf(b);
+      play();
+      if (!playing) endHearing();
+      refreshHear();
+    }
+    function endHearing() {
+      if (!mineBack) return;
+      tune = mineBack.tune; activeSection = mineBack.section; auditionMode = mineBack.mode; mineBack = null; hearing = '';
+      refreshHear();
+    }
+
+    // ---- the desk and the list ---------------------------------------------------------------------------------
+    function changed() { return deskText !== '' && tuneText(tune) !== deskText; }
+    function goHome() { stop(); desk = false; refreshBlocks(); if (ctl.another.focus && !some.hidden) ctl.another.focus(); }
+    function goDesk() {
+      var was = home.contains && home.contains(doc.activeElement);
+      desk = true; showNone(); refreshAll(-1);
+      if (was && ctl.play.focus) ctl.play.focus();                     // the button that was pressed is gone: its keys (Ctrl+Z, Esc) go on here
+    }
+    // what is on the desk and not in the code is set aside, never thrown away
+    function setAside() {
+      if (!changed()) return;
+      parked.unshift({ name: ctl.name.value, tune: tune, openedFrom: openedFrom, opened: opened, text: deskText });
+      parked.length = Math.min(parked.length, 6);
+    }
+    function takeBack(i) {
+      var p = parked.splice(i, 1)[0];
+      stop(); setAside();
+      putOnDesk(p.tune, p.name, p.openedFrom, p.opened); deskText = p.text;
+      goDesk();
+    }
+    function putOnDesk(t, name, from, free) {
+      undo = M.makeUndo(UNDO_LIMIT);
+      openedFrom = from; opened = free; nameTouched = !!(from || free); activeSection = 'main';
+      ctl.name.value = name;
+      ctl.name.setAttribute('aria-invalid', 'false'); ctl.nameMsg.textContent = '';
+      ctl.preset.value = '';
+      setControlsFromTune(t);
+      setTune(t);
+      deskText = tuneText(tune);
+    }
+    function newTune() {
+      stop();
+      if (desk || openedFrom !== null || opened || changed()) {
+        setAside();
+        var nm = nextFreeName();
+        putOnDesk(M.generate(M.presetParams(0, { name: nm })), nm, null, null);
+        ctl.preset.value = '0';
+      }
+      goDesk();
+      if (ctl.preset.focus) ctl.preset.focus();
+    }
+    function openIt(b) {
+      if (b.free) openFree(b); else if (b.path) openElsewhere(b.path, b.name); else openBlock(b.name);
+    }
+    function openFree(b) {
+      var t = tuneOf(b);
+      if (!t) return;
+      stop(); setAside();
+      putOnDesk(t, b.name, null, { name: b.name, text: b.text, fn: b.fn });
+      setResult('Opened ' + b.name + (b.fn ? ', which ' + b.fn + '() plays.' : '.'));
+      goDesk();
+    }
+    // what was written is what the desk holds from now on: a section that takes a lane or a filter from the tune has changed with it
+    function takeWritten(t) {
+      if (t) { t = M.whole(t); t.gen = tune.gen; t.mood = tune.mood; t.seed = tune.seed; t.rolls = tune.rolls; if (tuneText(t) !== tuneText(tune)) { tune = t; refreshAll(-1); } }
+      deskText = tuneText(tune);
+    }
+    // the text of a tune in the author's own function, written over in place: what stands round it, and how far its lines go in, stay
+    function writeFree() {
+      syncSource();
+      var all = blocks.concat(elsewhere), at = null;
+      for (var k = 0; k < all.length && !at; k++) if (all[k].free && all[k].name === opened.name && all[k].text === opened.text) at = all[k];
+      if (!at) { setResult('This tune was changed in the code in the meantime. Open it from All tunes again; what you have here is kept there.'); return; }
+      if (at.path) { if (host.openFile) host.openFile(at.path, writeFree); return; }
+      if (host.readOnly()) { setResult(readOnlyWhy() + ' The tune cannot be changed.'); return; }
+      if (!currentName()) { setResult('The tune name must be a lowercase letter followed by up to 23 lowercase letters, digits or _.'); return; }
+      var old = at.text, next = M.rewrite(old, named());
+      if (next === old) { setResult(opened.name + ' is already like this in the code.'); return; }
+      var r = EP.MusicFind.replace(at.src, at, next);
+      if (r.error) { setResult(r.error); return; }
+      ext.apply(at.start, at.end, next, at.start, at.start, 'music');
+      codeUndoAt = ext.version; codeRedoAt = -1;
+      opened = { name: ctl.name.value, text: next, fn: at.fn };
+      takeWritten(M.parseText(next).tune);
+      refreshBlocks();
+      setResult('Changed ' + opened.name + (at.fn ? ' in ' + at.fn + '()' : '') + '. Ctrl+Z undoes it.');
     }
     function openElsewhere(path, name) {
       if (!host.openFile) return;
@@ -1427,20 +1597,15 @@
       syncSource();
       var src = ext.ta.value;
       for (var k = 0; k < blocks.length; k++) {
-        if (blocks[k].name !== name) continue;
+        if (blocks[k].free || blocks[k].name !== name) continue;
         var p = M.parse(src.slice(blocks[k].start, blocks[k].end));
         if (!p.tune) { setResult('Line ' + p.error.line + ': ' + p.error.msg); return; }
-        stop();
+        stop(); setAside();
         var undoAt = codeUndoAt, redoAt = codeRedoAt;
-        undo = M.makeUndo(UNDO_LIMIT);
-        openedFrom = name; nameTouched = true; activeSection = 'main';
-        ctl.name.value = name;
-        ctl.name.setAttribute('aria-invalid', 'false'); ctl.nameMsg.textContent = '';
-        ctl.preset.value = '';
-        setControlsFromTune(p.tune);
-        setTune(p.tune);
+        putOnDesk(M.whole(p.tune), name, name, null);
         codeUndoAt = undoAt; codeRedoAt = redoAt;
         setResult('Opened tune_' + name + '.');
+        goDesk();
         return;
       }
       setResult('That tune is no longer in the code.');
@@ -1902,21 +2067,55 @@
       if (host.audio.musicOff && host.audio.musicOff()) s = joinNotes(s, MUSIC_OFF_NOTE);
       return s;
     }
-    function checkSound() { ctl.sound.textContent = soundNote(); }
+    function checkSound() { ctl.sound.textContent = soundNote(); if (hearing) ctl.homeNote.textContent = ctl.sound.textContent; }
     function laneAudible(lane) {
       var anySolo = solos[0] || solos[1] || solos[2] || solos[3];
       if (anySolo) return !!solos[lane];
       return !mutes[lane];
     }
+    // the tune is played by a console of its own; until it is there, and where there is none, by the roll's player, which knows neither pad nor reverb
+    function askEar() {
+      if (earAsked || !EP.MusicEar || !host.audio.console) return;
+      earAsked = true;
+      host.audio.console().then(function (M2) {
+        earDone = true;
+        if (destroyed) return;
+        if (M2) ear = EP.MusicEar.create(M2);
+        if (wantPlay) { wantPlay = false; play(); }
+        refreshAlso();
+      }, function () { earDone = true; if (wantPlay) { wantPlay = false; play(); } });
+    }
+    function earText() { return M.printText(M.whole(tune)); }
+    function earLive() {
+      var solo = solos[0] || solos[1] || solos[2] || solos[3], v = [];
+      for (var l = 0; l < 4; l++) v.push(laneAudible(l) ? liveState.laneVol[l] : 0);
+      v.push(solo ? 0 : 15);
+      return { lanes: v, semi: liveState.keyShift, mode: liveState.modeOvr, tps: liveState.tpsOvr };
+    }
+    // a section for both: the one that is heard and the one that is shown
+    function toSection(name, q) {
+      if (P && P.section) P.section(tune, name, q);
+      if (ear && playing) ear.section(name, !!q);
+    }
+    function earTick() {
+      if (tune !== earTune && !tuneErrors().length) {             // a change is heard from the next step on; a row that is not finished yet waits
+        earTune = tune;
+        var r = ear.change(earText());
+        if (!r.ok) setResult('The console does not take this tune: ' + r.error + '.');
+      }
+      ear.tick(earLive());
+      host.audio.drain(ear.M);
+    }
     function tickOnce() {
       frame++;
       var ev = P.call(frame, tune), out = [];
+      if (ear) { earTick(); ev = []; }
       for (var k = 0; k < ev.length; k++) {
         var e = ev[k];
         if (e[5] >= 0 && e[5] < 4 && !laneAudible(e[5])) continue;
         out.push(e[0], e[1], e[2], e[3], e[4]);
       }
-      if (out.length) host.audio.play(new Int32Array(out), undefined, undefined, P.filters ? P.filters(true) : undefined);
+      if (out.length) host.audio.play(new Int32Array(out), undefined, undefined, P.filters ? P.filters(true) : undefined);      // (no second console: an old browser, or no room for one)
       var pSec = playingSecName();
       if (followPlay && auditionMode === 'song' && pSec !== activeSection) {
         activeSection = pSec;
@@ -1934,6 +2133,8 @@
       raf = 0;
       if (!playing || destroyed) return;
       if (host.cartId() !== cartAtStart || doc.hidden) { stop(); return; }
+      // the press woke the sound of a page that slept, and that takes a moment: the first note waits for it (three quarters of a second at most; then the line under the button says why)
+      if (rafFrames === 0 && waking < 45 && host.audio.running && !host.audio.running()) { if (++waking >= 2) checkSound(); raf = win.requestAnimationFrame(loop); return; }
       rafFrames++;
       if (lastT === null) { lastT = now; acc = 0; }
       else {
@@ -1943,7 +2144,7 @@
         if (acc >= TICK_MS) acc = 0;
       }
       if (rafFrames === 1) { tickOnce(); }
-      if (rafFrames >= 2) checkSound();
+      if (rafFrames >= 2 || waking) checkSound();
       var vs = (P && P.varyState) ? P.varyState() : null;
       var vKey = vs ? (vs.barCount + ':' + vs.bar + ':' + vs.active.join(',') + ':' + (P.dyn ? P.dyn.orderIdx + ':' + P.dyn.secBarsDone + ':' + P.dyn.pendingSec : '')) : '';
       if (vKey !== drawnVaryKey) {
@@ -1962,12 +2163,19 @@
     }
     function scrollToPlay() { if (playStep >= 0) scrollToStep(playStep); }
     function play() {
-      if (playing) return;
+      if (playing || wantPlay) return;
       var errs = tuneErrors();
       if (errs.length) { setResult('Fix the highlighted rows first: ' + errs[0].msg + '.'); return; }
+      if (!ear && EP.MusicEar && host.audio.console && !earFailed()) { wantPlay = true; askEar(); return; }      // pressed before the second console is there: it begins as soon as it is
+      wantPlay = false;
       drawnStep = -2; drawnVaryKey = '';
-      P = M.createVaryPlayer ? M.createVaryPlayer() : M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; playStep = -1;
+      P = M.createVaryPlayer ? M.createVaryPlayer() : M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; waking = 0; playStep = -1;
       applyLiveStateToPlayer();
+      if (ear) {
+        earTune = tune;
+        var r = ear.start(earText(), earLive(), auditionMode === 'loop' ? activeSection : liveState.manualSec && liveState.secName ? liveState.secName : '');
+        if (!r.ok) { P = null; setResult('The console does not take this tune: ' + r.error + '.'); return; }
+      }
       cartAtStart = host.cartId();
       playing = true;
       host.hold(true);
@@ -1978,6 +2186,7 @@
       raf = win.requestAnimationFrame(loop);
     }
     function stop() {
+      wantPlay = false;
       if (!playing) return;
       playing = false;
       if (raf && win.cancelAnimationFrame) win.cancelAnimationFrame(raf);
@@ -1986,6 +2195,7 @@
       ctl.sbQueued.hidden = true;
       host.hold(false);
       updatePlayButton();
+      endHearing();
       updateVaryBadges();
       if (tune.order && tune.order.length) refreshOrderStrip(tune);
       draw();
@@ -1996,6 +2206,7 @@
       ext.apply(r.at, r.at + r.del.length, r.ins, r.caret, r.caret, 'music');
     }
     function doInsert() {
+      if (opened) { writeFree(); return; }
       syncSource();
       var away = tuneHere(ctl.name.value) ? null : tuneElsewhere(ctl.name.value);
       if (away) { openElsewhere(away.path, away.name); return; }
@@ -2007,7 +2218,7 @@
       if (r.del === r.ins) { setResult('tune_' + currentName() + ' is already up to date.'); return; }
       applyPlan(r);
       codeUndoAt = ext.version; codeRedoAt = -1;
-      openedFrom = ctl.name.value; nameTouched = true;
+      openedFrom = ctl.name.value; nameTouched = true; takeWritten(M.parse(r.ins).tune);
       refreshBlocks();
       setResult(r.msg + (/[.]$/.test(r.msg) ? ' ' : '. ') + 'Ctrl+Z undoes it.');
     }
@@ -2123,23 +2334,19 @@
       auditionMode = 'loop';
       ctl.modeLoop.setAttribute('aria-pressed', 'true');
       ctl.modeSong.setAttribute('aria-pressed', 'false');
-      if (playing && P && P.section) P.section(tune, activeSection, 0);
+      if (playing) toSection(activeSection, 0);
     });
     on(ctl.modeSong, 'click', function () {
       auditionMode = 'song';
       ctl.modeLoop.setAttribute('aria-pressed', 'false');
       ctl.modeSong.setAttribute('aria-pressed', 'true');
-      if (playing && P && P.section && !liveState.manualSec) P.section(tune, '', 0);
+      if (playing && !liveState.manualSec) toSection('', 0);
     });
     on(ctl.tunesPick, 'change', function () {
       var v = ctl.tunesPick.value;
       ctl.tunesPick.value = '';
       if (!v) return;
-      if (v.indexOf('loc:') === 0) openBlock(v.slice(4));
-      else if (v.indexOf('ext:') === 0) {
-        var rest = v.slice(4), sep = rest.lastIndexOf('|');
-        if (sep > 0) openElsewhere(rest.slice(0, sep), rest.slice(sep + 1));
-      }
+      openIt(blocks.concat(elsewhere)[+v]);
     });
     on(ctl.preset, 'change', function () {
       if (ctl.preset.value === '') return;
@@ -2206,7 +2413,7 @@
     on(ctl.halveBars, 'click', function () { var nb = curView().chords.length; if (nb >= 2) doResizeBars(Math.max(1, Math.floor(nb / 2))); });
     on(ctl.section, 'change', function () {
       activeSection = ctl.section.value || 'main';
-      if (playing && auditionMode === 'loop' && P && P.section) P.section(tune, activeSection, 0);
+      if (playing && auditionMode === 'loop') toSection(activeSection, 0);
       setControlsFromTune(tune);
       refreshAll(-1);
     });
@@ -2273,27 +2480,19 @@
     on(ctl.sbMixCombat, 'click', function () { [15, 15, 14, 15].forEach(function (v, l) { setLiveLaneVol(l, v); }); });
     on(ctl.sbQuant, 'change', function () { liveState.quantized = ctl.sbQuant.checked; updateLiveSnippet(); });
     on(ctl.sbDuck, 'click', function () {
-      if (P && P.duck) { P.duck(400); setResult('Ducked arpeggio and drums for 400 ms.'); }
+      if (P && P.duck) { P.duck(400); if (ear && playing) ear.duck(400); setResult('Ducked arpeggio and drums for 400 ms.'); }
       else setResult('Start Play first to preview ducking.');
     });
     on(ctl.sbCueBtn, 'click', function () {
       var v = ctl.sbCueSel.value;
       if (!v) return;
-      var blkSrc = null;
-      if (v.indexOf('loc:') === 0) {
-        var nm = v.slice(4), src0 = ext.ta.value;
-        for (var k = 0; k < blocks.length; k++) if (blocks[k].name === nm && blocks[k].ok) { blkSrc = src0.slice(blocks[k].start, blocks[k].end); break; }
-      } else if (v.indexOf('ext:') === 0) {
-        var rest = v.slice(4), sep = rest.lastIndexOf('|'), pth = rest.slice(0, sep), nm2 = rest.slice(sep + 1);
-        for (var k2 = 0; k2 < elsewhere.length; k2++) if (elsewhere[k2].path === pth && elsewhere[k2].name === nm2 && elsewhere[k2].ok) { blkSrc = elsewhere[k2].src.slice(elsewhere[k2].start, elsewhere[k2].end); break; }
-      }
-      if (!blkSrc) return;
-      var parsed = M.parse(blkSrc);
-      if (!parsed.tune) { setResult('Selected cue block could not be parsed.'); return; }
+      var b = blocks.concat(elsewhere)[+v], cue = b ? tuneOf(b) : null;
+      if (!cue) { setResult('That tune cannot be read.'); return; }
       if (!playing) play();
       if (P && P.cue) {
-        P.cue(parsed.tune, playing, liveState.quantized ? 1 : 0);
-        setResult('Triggered cue ' + parsed.tune.name + (liveState.quantized ? ' (next bar).' : ' (immediate).'));
+        P.cue(cue, playing, liveState.quantized ? 1 : 0);
+        if (ear) ear.cue(M.printText(cue), liveState.quantized);
+        setResult('Triggered cue ' + b.name + (liveState.quantized ? ' (next bar).' : ' (immediate).'));
       }
     });
     on(ctl.sbCopy, 'click', function () {
@@ -2324,6 +2523,7 @@
     ctl.bars.value = String(pr0.bars); ctl.drums.checked = pr0.drums; ctl.arp.checked = pr0.arp;
     tune = M.generate(M.presetParams(0, { name: 'town' }));
     undo.push(tune);
+    deskText = tuneText(tune);
     setControlsFromTune(tune);
     refreshLanes(-1);
     refreshChords();
@@ -2338,12 +2538,13 @@
     function show() {
       if (destroyed) return;
       visible = true;
+      askEar();                                         // so that the first press of Play finds it ready
       if (!docListeners.length) onDoc('visibilitychange', function () { if (doc.hidden) stop(); });
       var cart = host.cartId();
-      if (cart !== lastCart) { lastCart = cart; openedFrom = null; nameTouched = false; }
+      if (cart !== lastCart) { if (lastCart !== null) { desk = false; deskText = ''; parked = []; } lastCart = cart; openedFrom = null; opened = null; nameTouched = false; }
       refreshBlocks();
       var cb = caretBlock();
-      if (cb && cb.name !== openedFrom) openBlock(cb.name);
+      if (cb && (cb.free ? !opened || opened.text !== cb.text : cb.name !== openedFrom)) openIt(cb);
       else refreshAll(-1);
     }
     function hide() {

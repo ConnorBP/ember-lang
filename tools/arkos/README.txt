@@ -43,7 +43,15 @@ Settings (optional)
     EMBER_POCKET_DISPLAY=soft       (soft, crt, or off: the look of the picture)
     EMBER_POCKET_BORDER=handheld    (handheld or full)
     EMBER_POCKET_STATUS=on          (on or off: the small status line)
+    EMBER_JIT_LEVEL=0               (only if a game closes by itself or shows faults it has nowhere else: the careful machine code,
+                                     slower, the same games; a game that crashed once is started that way by itself)
   Delete the file to go back to the defaults.
+  Faster glow, a trial: on the settings screen choose GLOW and press Right (TRY ANEW), or write the line EMBER_HALO=try. The
+  program then finds out at its next start whether this handheld can draw the glow in fewer steps (less work, longer battery).
+  That start takes some seconds longer; the row GLOW then says how many steps it is. If the screen stays dark or stands still,
+  wait half a minute or switch off and on. Back: GLOW, OLD WAY (or take the line out again).
+  Screen dark, or a wrong picture, although you asked for nothing: the line EMBER_HALO=flat draws the plain picture without
+  any of the program's own graphics (no glow, no grid).
   While you play: pause (Select+Start), then press Select. That screen sets the loudness, the look, the border and more,
   and keeps them (saves/settings.txt). A line in ember.conf wins over the choice made there.
 

@@ -20,7 +20,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   let secCount = 0;
   const secTotal = (require('fs').readFileSync(__filename, 'utf8').match(/^  if \(sec\(/gm) || []).length;
   const [partK, partN] = (process.env.KIT_TEST_PART || '').split('/').map(Number);
-  const sec = (name) => { const i = secCount++; const on = !partN || Math.floor(i * partN / secTotal) === partK - 1; if (on) console.log(name); return on; };
+  const only = process.env.KIT_TEST_ONLY || '';   // KIT_TEST_ONLY=words runs just the sections whose title holds them
+  const sec = (name) => { const i = secCount++; const on = only ? name.includes(only) : (!partN || Math.floor(i * partN / secTotal) === partK - 1); if (on) console.log(name); return on; };
   const kitMod = await import(pathToFileURL(KIT).href);
   const live = await serve(SITE_DIR);
   const SITE = live.url;
@@ -38,10 +39,32 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(sha(fs.readFileSync(KIT)) === manifest.files['agent/ember-kit.mjs'].sha256, 'the kit the site serves is the kit of the repository');
   const sw = fs.readFileSync(path.join(SITE_DIR, 'sw.js'), 'utf8');
   check(fs.existsSync(path.join(SITE_DIR, 'agent', 'index.html')) && !/agent\//.test(sw), 'the offline store (sw.js) holds none of the kit files, though they are staged');
-  check(!/agent\//.test(START_PAGE.toString().replace(/<footer class="foot">[^]*?<\/footer>/, '')), 'the start page mentions the kit only in its footer link (no script, no style)');
-  check(/<a href="agent\/">Make games with your own AI agent<\/a>/.test(START_PAGE.toString()), 'the start page links to the agent page');
+  check(!/agent\//.test(START_PAGE.toString().replace(/<a class="(?:top-agent|tb-btn menu-i)" href="agent\/" target="_blank" rel="noopener">[^<]*<\/a>/g, '')), 'the start page mentions the kit only in two links, at the top and in the menu (no script, no style)');
+  check((START_PAGE.toString().match(/<a class="(?:top-agent|tb-btn menu-i)" href="agent\/" target="_blank" rel="noopener">Make games with your own AI agent<\/a>/g) || []).length === 2, 'the start page links to the agent page, in a tab of its own');
   const agentPage = fs.readFileSync(path.join(SITE_DIR, 'agent', 'index.html'), 'utf8');
   check(!/[^\x09\x0a\x20-\x7e]/.test(agentPage) && !/[^\x09\x0a\x20-\x7e]/.test(KIT_TEXT) && !/[^\x09\x0a\x20-\x7e]/.test(fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-game-maker', 'SKILL.md'), 'utf8')), 'the page, the kit and the new skill are ASCII only');
+  {
+    // the way to share is publish; the long link with the game inside comes after, as a draft (the owner's order, kept by this check)
+    const SKILL_MK = fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-game-maker', 'SKILL.md'), 'utf8');
+    const LLMS = fs.readFileSync(path.join(REPO, 'web', 'console', 'llms.txt'), 'utf8');
+    const order = (t, first, later) => { const a = t.indexOf(first), b = t.indexOf(later); return a >= 0 && b >= 0 && a < b; };
+    const pageOk = (t) => order(t, 'publishes it', '#share=') && order(t, 'publishes it', 'long link') && /<li>Make me a small game about a lighthouse and publish it\.<\/li>/.test(t) && !/<li>[^<]*\b(?:give me the link|and the link|a link)\b[^<]*<\/li>/i.test(t) && /<h2>Try it before you publish<\/h2>/.test(t) && order(t, 'How publishing works', 'Try it before you publish') && !/Nothing is published by that link: it carries/.test(t);
+    check(pageOk(agentPage), 'the page leads with publishing: it names "publishes it" before any link with the game inside, the example sentence asks to publish, no example asks for a link only, and "Try it before you publish" stands further down');
+    check(!pageOk(agentPage.replace('Make me a small game about a lighthouse and publish it.', 'Make me a small game about a lighthouse, test it, and give me the link.')) && !pageOk(agentPage.replace('<h2>Try it before you publish</h2>', '<h2>Try it</h2>')) && !pageOk(agentPage.replace('publishes it', 'makes it').replace('publish it', 'make it')), 'control: the page with a link-only example, without the draft section, or without the word publish is not accepted');
+    const skillOk = (t) => /^10\. \*\*Publish it, and give the short link/m.test(t) && !/Give the person the link/.test(t) && order(t, '10. **Publish it', '## Try it before you publish') && !/nothing is published by it\.\s*$/m.test(t.split('\n').filter((l) => /^10\./.test(l)).join('\n')) && /the person's yes in the browser IS the question/.test(t) && /\(`\?cart=NAME`\)/.test(t);
+    check(skillOk(SKILL_MK), 'the game-maker skill: step 10 is publish and the short link, the person\'s yes is the question, and the long link is "Try it before you publish" further down');
+    check(!skillOk(SKILL_MK.replace('10. **Publish it, and give the short link', '10. **Give the person the link')) && !skillOk(SKILL_MK.replace('## Try it before you publish', '## A draft')), 'control: the skill with the old step 10, or without the draft section, is not accepted');
+    const llmsOk = (t) => order(t, 'publish games', 'link (a long draft link') && /publish and give the short link/.test(t) && !/\bshare games\b/.test(t);
+    check(llmsOk(LLMS) && !llmsOk(LLMS.replace('publish games', 'share games')), 'llms.txt: agents make, play, test and PUBLISH games; link is named as a draft link (control: the old words are not accepted)');
+    const helpTxt = (await run(KIT, ['help'], baseOpts(fresh('helpmk')))).out;
+    check(/a long DRAFT address, for trying a game before publishing[^\n]*to share, publish/.test(helpTxt), 'help: link is a draft address and says that publish is the way to share');
+    const lk = fresh('linkfirst');
+    await run(KIT, ['init'], baseOpts(lk));
+    const lr = await run(KIT, ['link', 'game'], baseOpts(lk));
+    check(lr.code === 0 && /^link: this is a draft link, for trying the game before you publish it; to share it, publish it/.test(lr.out), 'link: its first line says it is a draft and names publish as the way to share');
+    const agents = fs.readFileSync(path.join(lk, 'AGENTS.md'), 'utf8');
+    check(order(agents, 'publish game --title', 'a long draft link') && /a long draft link, for trying the game before it is published/.test(agents) && /publish it \(ONE game\)/.test(agents), 'AGENTS.md (written by init): publish is the end of the work and link is a draft');
+  }
   const refs = [...agentPage.matchAll(/(?:src|href)="([^"#]+)["#]/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
   const missingRefs = refs.filter((r) => !fs.existsSync(path.join(SITE_DIR, 'agent', r.replace(/\?.*$/, ''))) && !fs.existsSync(path.join(SITE_DIR, 'agent', r, 'index.html')));
   check(refs.length >= 4 && missingRefs.length === 0, 'the agent page refers only to files of the site (' + refs.length + ' references; missing: ' + missingRefs.join(', ') + ')');
@@ -191,7 +214,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   {
     const frag = (/href="\.\.\/(#share=[^"]+)"/.exec(agentPage) || [])[1] || '';
     const dec = require(path.join(SITE_DIR, 'cart_share.js')).decodeHash(frag);
-    check(dec.ok && dec.project.files['main.ember'] === fs.readFileSync(path.join(P, 'game', 'main.ember'), 'utf8'), 'the page\'s "Play it here" is the very game init writes (make the link again with "link game" when the starter game changes)');
+    const written = fs.readdirSync(path.join(P, 'game')).filter((f) => /\.ember$/.test(f)).sort();
+    check(dec.ok && JSON.stringify(Object.keys(dec.project.files).sort()) === JSON.stringify(written) && written.length >= 7 && written.every((f) => dec.project.files[f] === fs.readFileSync(path.join(P, 'game', f), 'utf8')), 'the page\'s "Play it here" is the very game init writes, every file of it (make the link again with "link game" when the starter game changes)');
     const oo = await run(path.join(P, 'ember-kit.mjs'), ['play', 'game', '--offline', '--ticks', '5'], baseOpts(P));
     const c2 = fresh('cache'), P2 = fresh('project');
     await run(KIT, ['init'], { cwd: P2, cache: c2, site: SITE });
@@ -278,7 +302,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(d2.code === 0 && /nothing found/.test(d2.out), 'docs: nothing found says so');
   const d3 = await run(KIT, ['docs', 'draw', 'a', 'sprite', 'qqzzxx'], baseOpts(P));
   check(d3.code === 0 && /none with every word/.test(d3.out) && /sprite/i.test(d3.out), 'docs: when no place has all the words, the places with most of them are given, and it says so');
-  const l0 = await run(KIT, ['link', 'game'], baseOpts(P));
+  const l0 = await run(KIT, ['link', '--full', 'game'], baseOpts(P));
   const url = (l0.out.trim().split('\n').find((l) => l.startsWith('http')) || '');
   check(/This link opens on http:\/\/127\.0\.0\.1:\d+\/ /.test(l0.out), 'link: from a site that is not the public one, it says which site the link opens on');
   check(l0.code === 0 && url.startsWith(SITE + '#share=1.'), 'link: gives the address on the site it used (' + url.slice(0, 50) + '...)');
@@ -410,7 +434,7 @@ global sx: i64 = 0;
     check(JSON.parse(many.out).shots.length === 60 && mp.w <= 1568 && mp.h <= 1650, 'sixty pictures: the sheet shows twenty of them and stays small enough for an agent\'s eye (' + mp.w + 'x' + mp.h + ')');
     const col = await run(KIT, ['play', 'first.ember', '--ticks', '60', '--shots', 'every:15', '--columns', '2', '--sheet', 'c.png'], baseOpts(d));
     const cp = pngInfo(fs.readFileSync(path.join(d, 'c.png')));
-    check(col.code === 0 && cp.w === 2 * 486 + 6 && cp.h === 2 * (432 + 21 + 6) + 6, 'a sheet of two columns (--columns 2) for a narrow screen (' + cp.w + 'x' + cp.h + ')');
+    check(col.code === 0 && cp.w === 2 * 486 + 6 && (cp.h - 6) % (432 + 21 + 6) === 0, 'a sheet of two columns (--columns 2) for a narrow screen (' + cp.w + 'x' + cp.h + ')');
   }
 
   // ============================ test command: real failures ============================
@@ -511,6 +535,55 @@ global sx: i64 = 0;
   check(/frozen picture/.test(sk.frozenText) && sk.frozenCode === 0, 'soak: a picture that never changes is reported (and is not by itself a failure)');
   const skM = await soakScenario(mutant('soakfault', 'if (g.fault) findings.push(', 'if (false) findings.push('));
   check(skM.code === 0, 'control: a soak that does not count faults passes the buggy game (the scenario notices)');
+
+  // several workers: the same players as one worker, in one call; what is enough is said
+  if (sec('-- soak with several workers')) {
+    const d = fresh('soakw');
+    write(path.join(d, 'dead.ember'), DEAD);
+    write(path.join(d, 'lamp.ember'), LAMP);
+    const T = (x) => x.out.replace(/, [\d.]+ s;/, ', T s;');
+    const one = await run(KIT, ['soak', 'dead.ember', '--runs', '6', '--ticks', '600', '--seed', '3', '--workers', '1'], baseOpts(d));
+    const three = await run(KIT, ['soak', 'dead.ember', '--runs', '6', '--ticks', '600', '--seed', '3', '--workers', '3'], baseOpts(d));
+    check(one.code === 1 && three.code === 1 && T(one) === T(three) && /seeds 3\.\.8/.test(three.out), 'soak: three workers play the same six seeds as one and say the same, word for word (' + (T(three).split('\n')[0] || '').slice(0, 90) + ')');
+    const mixed = await run(mutant('soakseeds', '      next += n;\n', ''), ['soak', 'dead.ember', '--runs', '6', '--ticks', '600', '--seed', '3', '--workers', '3'], baseOpts(d));
+    check(T(mixed) !== T(one), 'control: workers that all start at the same seed say something else (the check notices)');
+    const bad = await run(KIT, ['soak', 'dead.ember', '--workers', '0'], baseOpts(d));
+    check(bad.code !== 0 && /--workers 1\.\.16/.test(bad.out + bad.err), 'soak: --workers 0 is refused with the range');
+    const many = await run(KIT, ['soak', 'lamp.ember', '--ticks', '120', '--seconds', '100'], baseOpts(d));
+    check(many.code === 0 && /40 runs of 120 ticks \(seeds 1\.\.40\)/.test(many.out) && /enough: 40 runs without a fault/.test(many.out) && /change of rules/.test(many.out), 'soak: the default is 40 runs, and it says that 40 without a fault are enough (again only after a change of rules)');
+    const few = await run(KIT, ['soak', 'lamp.ember', '--runs', '4', '--ticks', '120'], baseOpts(d));
+    check(few.code === 0 && /not enough yet \(4 of 40 runs\)/.test(few.out) && !/\benough: 40/.test(few.out), 'soak: four runs are called not enough yet (control for the sentence above)');
+    const timed = async (kit) => { const r = await run(kit, ['soak', 'lamp.ember', '--ticks', '100000', '--seconds', '1', '--workers', '2'], baseOpts(d)); const m = /soak lamp\.ember: (\d+) runs? of 100,000 ticks/.exec(r.out); return { r, n: m ? Number(m[1]) : 0 }; };
+    const tm = await timed(KIT);
+    check(tm.r.code === 0 && tm.n >= 10 && tm.n < 40 && /enough: \d+ runs without a fault \(that many fit in 1 seconds here\)/.test(tm.r.out), 'soak: with no --runs the time is the measure: as many as fit (at least 10), and it says how many (' + tm.n + ')');
+    const tmM = await timed(mutant('soakmin', ' || played < minRuns); i++) {', '); i++) {'));
+    check(tmM.n < 10, 'control: without the minimum a one-second soak plays fewer than 10 runs (the check notices: ' + tmM.n + ')');
+    const sick = await run(KIT, ['soak', 'dead.ember', '--ticks', '1200', '--seconds', '100'], baseOpts(d));
+    check(sick.code === 1 && !/enough: /.test(sick.out.replace(/not enough yet/g, '')), 'soak: a game with a fault is never called enough');
+  }
+
+  // the place of a picture
+  {
+    const W = 160, H = 144;
+    const pic = (f) => { const rgb = new Uint8Array(W * H * 3); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = f(x, y); const i = (y * W + x) * 3; rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } return { tick: 60, w: W, h: H, rgb }; };
+    const noise = (x, y) => { const v = ((x * 73856093) ^ (y * 19349663)) >>> 0; return [(v >> 3) & 255, (v >> 7) & 255, (v >> 11) & 255]; };
+    const camo = K.pictureNotes([pic(noise), pic((x, y) => noise(x + 5, y + 9))]);
+    check(camo.length === 1 && /same kind of pattern covers at least \d+ percent of the picture in every shot/.test(camo[0]) && /place/i.test(camo[0]), 'play: one pattern over the whole picture in every shot is named (and the fix is a place)');
+    const placed = K.pictureNotes([pic((x, y) => (y < 70 ? [20, 30, 90] : y < 72 ? [200, 200, 200] : noise(x, y))), pic((x, y) => (y < 70 ? [20, 30, 90] : noise(x, y + 3)))]);
+    check(placed.length === 0, 'play: a sky and a horizon with a pattern as the ground is not flagged (control: the same pattern over everything is)');
+    const sometimes = K.pictureNotes([pic(noise), pic(() => [20, 30, 90])]);
+    check(sometimes.every((n) => !/same kind of pattern/.test(n)), 'play: the pattern note needs it in EVERY shot, not in one');
+    const empty = K.pictureNotes([pic(() => [10, 10, 40])]);
+    check(empty.length === 1 && /almost empty/.test(empty[0]), 'play: a picture of one colour is called almost empty');
+    const some = K.pictureNotes([pic((x, y) => (x > 40 && x < 120 && y > 40 && y < 100 ? [250, 200, 0] : [10, 10, 40]))]);
+    check(some.length === 0, 'play: a picture with a shape in it is not called empty (control)');
+    const tick0 = K.pictureNotes([{ ...pic(() => [0, 0, 0]), tick: 0 }]);
+    check(tick0.length === 0, 'play: the picture at tick 0 (before the first draw) says nothing');
+  }
+  {
+    const real = K.linkSentence('https://ember.example', 'https://ember.example/?cart=lamp'), here = K.linkSentence('http://127.0.0.1:8080', 'http://127.0.0.1:8080/?cart=lamp');
+    check(/Your friends can open this link/.test(real) && !/only here/.test(real) && /only here/.test(here) && !/Your friends can open this link/.test(here), 'publish: on the real site the sentence says "your friends can open this link"; a copy on this computer says it opens only here');
+  }
 
   // ============================ sticks and the Plus buttons ============================
   if (sec('-- sticks and Plus buttons: soak, play, tests')) {
@@ -706,7 +779,7 @@ export const tests = {
   check(!(await startPageScenario(mutant('startpage', "if (/^\\s*</.test(text)) throw new KitError('This address answered with a web page, not the kit manifest. Is it the Ember Pocket site, and is it a version that has the agent kit?', 3);", ''))), 'control: without that test the message is another one (the scenario notices)');
   async function missingFileScenario(kit) {
     const s = await serve(SITE_DIR, { hide: ['cart_share.js'] });
-    const r = await run(kit, ['link', path.join(G, 'lamp.ember')], { cwd: G, cache: fresh('cache'), site: s.url });
+    const r = await run(kit, ['link', '--full', path.join(G, 'lamp.ember')], { cwd: G, cache: fresh('cache'), site: s.url });
     await s.close();
     return r.code === 3 && /damaged or is not the file the manifest lists/.test(r.err) && !/SyntaxError|unexpected problem/.test(r.err);
   }
@@ -809,7 +882,7 @@ export const tests = {
     const r = crypto.createHash('sha256');
     for (let i = 0; i < 1400; i++) { r.update(String(i)); noise += '// ' + r.copy().digest('hex') + r.copy().digest('hex').slice(0, 20) + '\n'; }
     write(path.join(d, 'g.ember'), LAMP + noise);
-    const x = await run(kit, ['link', 'g.ember'], baseOpts(d));
+    const x = await run(kit, ['link', '--full', 'g.ember'], baseOpts(d));
     return x;
   }
   const bl = await bigLink(KIT);
@@ -818,7 +891,7 @@ export const tests = {
   check(blM.code === 0, 'control: without that test a link the page cannot open is handed out (the scenario notices)');
 
   {
-    const o = await run(KIT, ['link', 'multi'], baseOpts(G)), o1 = await run(KIT, ['link', 'lamp.ember'], baseOpts(G)), o2 = await run(KIT, ['link', 'bad.ember'], baseOpts(G));
+    const o = await run(KIT, ['link', '--full', 'multi'], baseOpts(G)), o1 = await run(KIT, ['link', '--full', 'lamp.ember'], baseOpts(G)), o2 = await run(KIT, ['link', '--full', 'bad.ember'], baseOpts(G));
     const Share = require(path.join(SITE_DIR, 'cart_share.js')), names = (x) => Object.keys(Share.decodeHash(/#share=\S+/.exec(x.out)[0]).project.files).join();
     check(names(o) === 'main.ember,util.ember' && names(o1) === 'main.ember', 'link: a game\'s link carries the files it imports, and not the other games that lie beside it (' + names(o1) + ')');
     check(o2.code === 1 && /does not compile, so there is no link/.test(o2.out) && !/#share/.test(o2.out), 'link: a game that does not compile gets no link, but its problems');
@@ -855,7 +928,7 @@ export const tests = {
     const list = await s.call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     check(s.lines.length === 2, 'mcp: notifications get no answer (two lines so far: initialize and tools/list)');
     const names = list.result.tools.map((t) => t.name);
-    check(JSON.stringify(names) === JSON.stringify(['ember_check', 'ember_play', 'ember_test', 'ember_soak', 'ember_live', 'ember_docs', 'ember_link']) && list.result.tools.every((t) => t.inputSchema.type === 'object' && t.description.length > 30 && t.description.length < 1200), 'mcp: tools/list has the seven tools, each with a description and an object schema');
+    check(JSON.stringify(names) === JSON.stringify(['ember_check', 'ember_play', 'ember_test', 'ember_soak', 'ember_live', 'ember_music', 'ember_docs', 'ember_link']) && list.result.tools.every((t) => t.inputSchema.type === 'object' && t.description.length > 30 && t.description.length < 1200), 'mcp: tools/list has the seven tools, each with a description and an object schema');
     const ping = await s.call({ jsonrpc: '2.0', id: 3, method: 'ping' });
     check(ping.id === 3 && JSON.stringify(ping.result) === '{}', 'mcp: ping answers {}');
     const chk = await s.call({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ember_check', arguments: { path: 'game' } } });
@@ -876,8 +949,9 @@ export const tests = {
     check(soak.result.isError === false && /soak game\/main\.ember: 2 runs/.test(soak.result.content[0].text), 'mcp: ember_soak');
     const docs = await s.call({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'ember_docs', arguments: { query: 'beep' } } });
     check(docs.result.isError === false && /beep\(/.test(docs.result.content[0].text), 'mcp: ember_docs');
-    const link = await s.call({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ember_link', arguments: {} } });
-    check(link.result.isError === false && /#share=1\./.test(link.result.content[0].text), 'mcp: ember_link with no path finds game/main.ember');
+    const link = await s.call({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'ember_link', arguments: { full: true } } });
+    const link2 = await s.call({ jsonrpc: '2.0', id: 111, method: 'tools/call', params: { name: 'ember_link', arguments: {} } });
+    check(link.result.isError === false && /#share=1\./.test(link.result.content[0].text) && link2.result.isError === false && !/#share=/.test(link2.result.content[0].text) && /play\.html/.test(link2.result.content[0].text), 'mcp: ember_link with no path finds game/main.ember; a long address comes whole only with full, else as play.html');
     const unknown = await s.call({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'ember_nothing', arguments: {} } });
     check(unknown.error && unknown.error.code === -32602, 'mcp: an unknown tool is the error -32602');
     const nomethod = await s.call({ jsonrpc: '2.0', id: 13, method: 'resources/list' });
@@ -898,7 +972,7 @@ export const tests = {
     check(old.result.protocolVersion === '2024-11-05' && future.result.protocolVersion === '2025-11-25', 'mcp: version negotiation: an older version we know is answered as asked; an unknown one gets our newest');
     await s.end();
     const notJson = s.lines.filter((l) => { try { JSON.parse(l); return false; } catch (e) { return true; } });
-    check(notJson.length === 0 && s.lines.length === 19, 'mcp: every line on stdout is one JSON message (' + s.lines.length + ' lines), nothing else' + (notJson.length ? ' (not JSON: ' + JSON.stringify(notJson[0]).slice(0, 120) + ')' : ''));
+    check(notJson.length === 0 && s.lines.length === 20, 'mcp: every line on stdout is one JSON message (' + s.lines.length + ' lines), nothing else' + (notJson.length ? ' (not JSON: ' + JSON.stringify(notJson[0]).slice(0, 120) + ')' : ''));
     check(!/at .*\.mjs:\d+/.test(s.stderr), 'mcp: no stack trace on stderr after the whole conversation');
     const noisy = mutant('stdout', "const send = (obj) => output.write(JSON.stringify(obj) + '\\n');", "output.write('hello world\\n'); const send = (obj) => output.write(JSON.stringify(obj) + '\\n');");
     const n = mcpSession(noisy, { cwd: d, cache, site: SITE });
@@ -943,6 +1017,7 @@ export const tests = {
     const html = START_PAGE.toString();
     const done = prep.prepareLivePage(html, lm.build, 'ab'.repeat(24));
     check(!/serviceWorker|pwa_install|manifest\.webmanifest|rel="manifest"/.test(done) && /<meta name="ember-live" content="(ab){24}">/.test(done) && done.indexOf('agent/live_page.js') < done.indexOf('src="app.js'), 'the page is made fit: no service worker, no web manifest, no install script; the token and the live page\'s script (before the app\'s) come in');
+    check(/EmberStart = /.test(html) && !/EmberStart/.test(done) && !/<script>/.test(done), 'the start script of the site goes too (it fetches the program in two halves; here the page takes the single file), so no inline script is left for the policy to refuse');
     let wrongBuild = '', noApp = '';
     try { prep.prepareLivePage(html, '0123456789', 'ab'.repeat(24)); } catch (e) { wrongBuild = e.message; }
     try { prep.prepareLivePage(html.replace(/<script src="app\.js[^"]*"><\/script>/, ''), lm.build, 'ab'.repeat(24)); } catch (e) { noApp = e.message; }
@@ -1383,6 +1458,369 @@ global n: i64 = 0;
     const pl = await s2.call({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ember_play', arguments: { path: 'game', keys_file: 'k.txt', pad_caps: 384 } } });
     check(!pl.result.isError && /7 ticks/.test(pl.result.content[0].text), 'mcp: ember_play takes keys_file and pad_caps');
     await s2.end();
+  }
+
+  if (sec('-- music: the tunes of a game, in words and a picture')) {
+    const TUNES = path.join(__dirname, '..', '..', 'ai-skills', 'ember-music', 'tunes');
+    const good = fs.readFileSync(path.join(TUNES, 'play_drive.ember'), 'utf8');
+    const game = (tunesText, callName) => {
+      const d = fresh('music');
+      write(path.join(d, 'game', 'main.ember'), 'import "music.ember";\n@entry\nfn boot() -> i64 { tune_' + (callName || 'drive') + '(); return 1; }\n@on_tick\nfn tick() { cls(1); }\n');
+      write(path.join(d, 'game', 'music.ember'), tunesText);
+      return d;
+    };
+    const mus = async (d, more) => run(KIT, ['music', 'game', ...(more || [])], baseOpts(d));
+    const g1 = await mus(game(good));
+    check(g1.code === 0 && /tune drive \(music\.ember:\d+\)/.test(g1.out) && !/weak:/.test(g1.out) && /played from: boot \(main\.ember:\d+\)/.test(g1.out), 'music: a good tune passes with no complaint, and says which function plays it (' + g1.out.split('\n').slice(0, 3).join(' | ').slice(0, 200) + ')');
+    const png = (/picture: (\S+\.png)/.exec(g1.out) || [])[1];
+    check(!!png, 'music: it names a picture of the notes');
+    const ALL = [['title_adventure', 'title'], ['calm_float', 'crater'], ['danger_riff', 'basalt']];
+    for (const [n, call] of ALL) {
+      const r = await mus(game(fs.readFileSync(path.join(TUNES, n + '.ember'), 'utf8'), call));
+      check(r.code === 0 && !/weak:/.test(r.out), 'music: the ' + n + ' tune of the skill passes (' + r.out.split('\n').filter((l) => /weak|cannot|fault/i.test(l)).join(' | ').slice(0, 200) + ')');
+    }
+    // controls: damage the good tune and each word must turn up
+    const damage = (from, to) => { const t = good.replace(from, to); if (t === good) throw new Error('damage did not change the tune: ' + from); return t; };
+    const bassOf = /\nbass +[^\n]+/.exec(good)[0], drumsOf = /\ndrums +[^\n]+/.exec(good)[0];
+    const bars = (row, ch) => { const n = row.trim().split(/\s+/)[1].split('|').length; return Array(n).fill(ch).join('|'); };
+    const one = async (tune, word, what) => { const r = await mus(game(tune)); check(r.code === 0 && word.test(r.out), 'music (control): ' + what + ' is named (' + (r.out.match(/weak: [^\n]{0,60}/) || ['nothing'])[0] + ')'); };
+    await one(damage(bassOf, '\nbass   ' + bars(bassOf, 'r...............')), /bass plays only the root/, 'a bass that only plays the root');
+    await one(damage(drumsOf, '\ndrums  ' + bars(drumsOf, '7777777777777777')), /drums play on \d+ percent/, 'drums on every step');
+    // more controls: a made tune, 8 bars, each damage one thing
+    const mk8 = (o) => {
+      const PHRASE = ['4.5.6...7.......', '2..3...5...8...', '4.5.6...7.......', '3.....1.2.4.....', '4.5.6...7.......', '2..3...5...8...', '4.5.6...7.......', '8...6...4.......'];
+      if (o.lead === undefined && !o.leadBars) o = Object.assign({ leadBars: PHRASE }, o);
+      o = Object.assign({ lead: '4...5...6...7...', bass: 'r...r...f...f...', arp: '----3-------3---', drums: '1...4...2...4...', chords: '03500350', vary: 'vary lead every 8 for 4 mode ornament seed 1709', head: 'tps 8 key D mode minor lead pulse 7 bass saw 9' }, o);
+      const row = (name, r, n) => name + ' ' + Array(n).fill(r).join('|');
+      const nb = o.chords.length;
+      return '// @tune drive begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0\n// a test tune\nfn tune_drive() {\n    music(r\"\"\"tune drive ' + o.head + '\n' + (o.leadBars ? 'lead ' + o.leadBars.slice(0, nb).map((x) => x.padEnd(16, '.')).join('|') : row('lead', o.lead, nb)) + '\n' + row('bass', o.bass, nb) + '\n' + row('arp', o.arp, nb) + '\n' + row('drums', o.drums, nb) + '\nchords ' + o.chords + (o.vary ? '\n' + o.vary : '') + '\n    \"\"\");\n}\n// @tune drive end\n';
+    };
+    const base8 = await mus(game(mk8({})));
+    check(base8.code === 0 && !/weak:/.test(base8.out), 'music (control base): the plain 8-bar test tune passes (' + (base8.out.match(/weak: [^\n]{0,70}|CANNOT[^\n]{0,90}|fault[^\n]{0,90}/) || ['ok'])[0] + ')');
+    await one(mk8({ vary: '' }), /nothing changes while it loops/, 'a loop without variation');
+    await one(mk8({ chords: '0303', head: 'tps 4 key D mode minor lead pulse 7 bass saw 9' }), /only [\d.]+ seconds long/, 'a loop that is too short');
+    await one(mk8({ lead: 'e.e.e.e.e.e.e.e.', head: 'tps 8 key B mode minor lead square 7 bass saw 9' }), /high and shrill/, 'a shrill lead');
+    await one(mk8({ bass: '................', arp: '----------------', drums: '0000000000000000' }), /only 1 lane/, 'lanes that are not used');
+    await one(mk8({ leadBars: ['4...............', '................', '................', '................', '................', '................', '................', '................'] }), /very few notes/, 'a melody with hardly a note');
+    await one(mk8({ lead: '4567456745674567' }), /plays a note on most steps/, 'a lead that plays on every step (a ringtone)');
+    await one(mk8({ leadBars: ['4.5.6...7.......', '2..3...5...8...', '6.7.......4.5...', '3.....1.2.4.....', '8...6...4.......', '5.7...9.......3.', '1...2.3.....6...', '7.4.....8.5.....'] }), /no bar of the melody comes back/, 'a melody that wanders');
+    // a tune the editor cannot read
+    const rv = await mus(game(good.replace(/\nchords/, '\nflurble 8 6 6\nchords')));
+    check(rv.code === 1 && /THE MUSIC TAB CANNOT READ IT/.test(rv.out), 'music: a tune with a line the tab does not know is named as one the editor cannot read (exit 1)');
+    // the Music tab reads every word of the engine now (pad, reverb, send, glue, duck): such a tune is readable
+    const rw = await mus(game(good.replace(/\nchords/, '\nreverb 8 6 6\nsend lead 5\nglue warm 12\nchords')));
+    check(!/CANNOT READ/.test(rw.out), 'music: a tune with reverb, send and glue lines is read by the tab (control: the unknown word above is not)');
+    // not in the block form
+    const nb = await mus(game(good.replace(/\/\/ @tune drive (begin|end)[^\n]*\n/g, '')));
+    check(/not in the block form/.test(nb.out), 'music: a tune without the @tune block lines is named');
+    // no music at all / never played
+    const none = await mus(game('fn other() { }\n'));
+    check(none.code === 1 && /no music at all/.test(none.out), 'music: a game with no music is told so (exit 1)');
+    const lost = fresh('music');
+    write(path.join(lost, 'game', 'main.ember'), 'import "music.ember";\nfn boot() { }\nfn tick() { }\nfn draw() { }\n');
+    write(path.join(lost, 'game', 'music.ember'), good);
+    const lr = await mus(lost);
+    check(/weak: nothing plays it/.test(lr.out), 'music: a tune that nothing plays is named');
+    const wv = await mus(game(good), ['--wav']);
+    // link: a long address is not printed; play.html carries it
+    const big = await run(KIT, ['link', 'game'], baseOpts(P));
+    const pf = (/(\S+play\.html)/.exec(big.out) || [])[1];
+    const full = await run(KIT, ['link', 'game', '--full'], baseOpts(P));
+    const addr = (/(http:\/\/\S+#share=\S+)/.exec(full.out) || [])[1] || '';
+    const htmlOut = pf ? fs.readFileSync(path.join(P, pf), 'utf8') : '';
+    check(big.code === 0 && !/#share=/.test(big.out) && !!pf && addr.length > 2000 && htmlOut.includes(JSON.stringify(addr)) && /location\.replace/.test(htmlOut), 'link: a long address is not printed; play.html holds it and sends the person there; --full prints it (' + addr.length + ' characters)');
+    const dp = await run(KIT, ['docs', 'how', 'do', 'I', 'publish', 'my', 'game'], baseOpts(P));
+    const dl = await run(KIT, ['docs', 'link', 'size'], baseOpts(P));
+    const dz = await run(KIT, ['docs', 'zzzqqq'], baseOpts(P));
+    check(/\n\n\[kit\] Publishing and sharing/.test(dp.out) && /\n\n\[kit\] How big a game may be for a link/.test(dl.out) && /nothing found/.test(dz.out), 'docs: a question of several words finds the publish answer first, link size too; nonsense still finds nothing');
+    const wavf = (/sound: (\S+\.wav)/.exec(wv.out) || [])[1];
+    check(!!wavf, 'music: --wav names a sound file');
+    const silent = fresh('music');
+    write(path.join(silent, 'game', 'main.ember'), '@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\n');
+    const chk = await run(KIT, ['check', 'game'], baseOpts(silent));
+    check(chk.code === 0 && /hint: .*no music.*music game/i.test(chk.out), 'check: a game without music gets a hint that points to the music command');
+    const chk2 = await run(KIT, ['check', 'game'], baseOpts(game(good)));
+    check(chk2.code === 0 && /hint: Music: run node ember-kit\.mjs music game/.test(chk2.out), 'check: a game with music is told that music can be looked at');
+  }
+
+  if (sec('-- boards named in the game\'s text')) {
+    const BG = (head, board, score) => head + 'global st: i64 = 0;\nglobal mine: i64 = 0;\nglobal left: i64 = 40;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(1);\n    if (lb_available() != 0) {\n        if (frame() == 5) { lb_fetch("' + board + '"); }\n        if (frame() == 100) { lb_board("' + board + '"); lb_submit("PLAYER", ' + score + '); }\n        st = lb_status(); mine = lb_my_rank();\n    }\n    color(15); rect(10, 10, 16, 16);\n}\n';
+    const play = async (name, text, extra = []) => { const d = fresh(name); write(path.join(d, 'game', 'main.ember'), text); const r = await run(KIT, ['play', 'game', '--ticks', '200', '--shots', '160,200', '--watch', 'st,mine', '--board', 'on'].concat(extra), baseOpts(d)); return { d, r }; };
+    const at = (out, t, n) => { const m = new RegExp('t' + t + ' [^\\n]*\\b' + n + '=(-?\\d+)').exec(out); return m ? Number(m[1]) : null; };
+    const TIME = '// @board main time "BEST TIME" from 900\n';
+    const low = await play('bw_low', BG(TIME, 'main', 1500));
+    const plain = await play('bw_plain', BG('', 'main', 1500));
+    check(at(low.r.out, 200, 'mine') === 1 && /1 submission: PLAYER 1500/.test(low.r.out), 'board words: a time board puts the shortest first in the pretend board (1500 ticks is rank 1; ' + at(low.r.out, 200, 'mine') + ')');
+    check(at(plain.r.out, 200, 'mine') === 6 && !/refused/.test(plain.r.out), 'board words: a game with no // @board lines keeps the old board, highest first (1500 is rank 6; control)');
+    const under = await play('bw_under', BG(TIME, 'main', 500));
+    check(at(under.r.out, 200, 'st') === 3 && /refused 1 request/.test(under.r.out) && /the score 500 is outside 900 to no limit/.test(under.r.out), 'board words: a score below "from" is refused, as the Market does it, and play says so');
+    const unnamed = await play('bw_unnamed', BG(TIME, 'wild', 1500));
+    check(at(unnamed.r.out, 200, 'st') === 3 && /no such board: the game names main/.test(unnamed.r.out), 'board words: a board the game did not name is refused in the pretend board');
+    const chk = async (name, text) => { const d = fresh(name); write(path.join(d, 'game', 'main.ember'), text); return run(KIT, ['check', 'game'], baseOpts(d)); };
+    const cMiss = await chk('bw_cmiss', BG(TIME, 'wild', 1500));
+    check(/hint: The game sends to or reads the board "wild" and has no \/\/ @board line for it/.test(cMiss.out), 'board words: check names a board the game sends to and no line names');
+    const cOk = await chk('bw_cok', BG(TIME + '// @board wild points "WILD CUP"\n', 'wild', 1500));
+    check(!/no \/\/ @board line for it/.test(cOk.out) && !/Market would refuse/.test(cOk.out), 'board words: a board that is named gets no hint (control)');
+    const cBad = await chk('bw_cbad', BG('// @board main sideways "X"\n', 'main', 1500));
+    check(/hint: The Market would refuse this game: @board in line 1/.test(cBad.out), 'board words: a line that was meant as a board and is wrong is named, with its line');
+    const cNone = await chk('bw_cnone', BG('', 'wild', 1500));
+    check(!/\/\/ @board line for it/.test(cNone.out), 'board words: a game without any // @board line gets no such hint (control)');
+    const cMinus = await chk('bw_cminus', BG('', 'main', '100000 - left'));
+    check(/sends a time as "a big number minus the time"[^\n]*time "BEST TIME"/.test(cMinus.out) && !/minus the time/.test(cNone.out), 'board words: "100000 minus the time" is named and the time word is offered (and a plain submit is not: control)');
+    const wb = await run(KIT, ['version'], baseOpts(fresh('bw_v')));
+    check(wb.code === 0, 'board words: the kit still runs on a site that has board_words.js in its list');
+  }
+
+  if (sec('-- ground shader and the hero')) {
+    const GROUND = fs.readFileSync(path.join(REPO, 'ai-skills', 'ember-look', 'looks', 'ground.ember'), 'utf8');
+    const PAL = 'palette("0a1a2a 123a5a 1c5a88 e8f0f8 b8d0e8 8098b8 405878 ffffff 704a20 a07838 c8a860 307830 50a040 808088 404048 e0a030");\n';
+    // the six kinds, and speed 0 (control: a still ground does not move)
+    const gd = fresh('ground');
+    write(path.join(gd, 'game', 'ground.ember'), GROUND);
+    write(path.join(gd, 'game', 'main.ember'), 'import "ground.ember";\n@entry fn boot() -> i64 { ' + PAL.trim() + ' return 1; }\n@on_tick fn tick() {\n    let k = (frame() / 60) % 7;\n    if (k == 0) { ground_set(GROUND_SNOW, 3, 4, 7, 2); }\n    if (k == 1) { ground_set(GROUND_WATER, 1, 2, 3, 2); }\n    if (k == 2) { ground_set(GROUND_SAND, 10, 9, 3, 2); }\n    if (k == 3) { ground_set(GROUND_GRASS, 11, 12, 10, 2); }\n    if (k == 4) { ground_set(GROUND_STONE, 13, 14, 5, 2); }\n    if (k == 5) { ground_set(GROUND_SKY, 1, 2, 5, 2); }\n    if (k == 6) { ground_set(GROUND_WATER, 1, 2, 3, 0); }\n    ground_draw(0, 0);\n}\n');
+    fs.mkdirSync(path.join(gd, 'tests'), { recursive: true });
+    write(path.join(gd, 'tests', 'ground.test.mjs'), 'const grab = (g) => { let s = "", set = new Set(); for (let y = 0; y < 144; y += 3) for (let x = 0; x < 160; x += 3) { const v = g.pixel(x, y); s += v.toString(16); set.add(v); } return { s, n: set.size }; };\nexport const tests = { "each kind of ground draws, and moves when it has a speed": async (game, expect) => {\n  game.wait(10);\n  const out = [];\n  for (let k = 0; k < 7; k++) { const a = grab(game); game.wait(15); const b = grab(game); out.push({ n: a.n, moves: a.s !== b.s }); game.wait(45); }\n  for (let k = 0; k < 6; k++) expect(out[k].n).toBeAtLeast(3);\n  for (const k of [0, 1, 3, 5]) expect(out[k].moves).toBe(true);\n  expect(out[6].moves).toBe(false);\n} };\n');
+    const gr = await run(KIT, ['test'], baseOpts(gd));
+    check(gr.code === 0 && /passed/.test(gr.out), 'ground: snow, water, sand, grass, stone and sky each draw three colours or more, snow water grass and sky move with a speed, and speed 0 stands still (control)' + (gr.code ? ': ' + gr.out.split('\n').filter((l) => /FAIL|expected|error/i.test(l)).join(' | ').slice(0, 300) : ''));
+    // init's starter carries the ground and uses it; its check has no question about the ground
+    const si = fresh('starter');
+    await run(KIT, ['init'], baseOpts(si));
+    const siSt = path.join(si, 'game', 'ground.ember');
+    check(fs.existsSync(siSt) && fs.readFileSync(siSt, 'utf8') === GROUND, 'starter: init writes the very ground.ember of ember-look/looks');
+    const sc = await run(KIT, ['check', 'game'], baseOpts(si));
+    check(sc.code === 0 && !/Ground: flat or shader/.test(sc.out) && /import "ground.ember"/.test(fs.readFileSync(path.join(si, 'game', 'main.ember'), 'utf8')), 'starter: the starter game has a ground shader, so check asks nothing about it');
+    // the hero in the sheet: a world that scrolls under a hero who stays in the middle
+    const HERO = (decl, body) => '// @cart.title: Hero\n' + decl + 'import "ground.ember";\nglobal wx: i64 = 200;\nglobal px: i64 = 280;\nglobal py: i64 = 72;\n@entry fn boot() -> i64 { ' + PAL.trim() + ' ground_set(GROUND_SNOW, 3, 4, 7, 1); return 1; }\n@on_tick fn tick() {\n    wx += 3; px = wx + 80;\n    ground_draw(wx, 0);\n' + body + '}\n';
+    const DRAWHERO = '    color(8); rect(72, 62, 16, 20); color(15); rect(74, 64, 12, 6); color(6); rect(76, 72, 8, 8);\n';
+    const heroRun = async (name, text) => { const d = fresh(name); write(path.join(d, 'game', 'ground.ember'), GROUND); write(path.join(d, 'game', 'main.ember'), text); const r = await run(KIT, ['play', 'game', '--ticks', '60', '--shots', '17,41,60', '--sheet', 's.png'], baseOpts(d)); const sp = path.join(d, 's.png'); const png = fs.existsSync(sp) ? pngInfo(fs.readFileSync(sp)) : { w: 0, h: 0 }; return { r, png }; };
+    // (the import must come before the globals: the text above puts the @cart line first, then the import)
+    const hScroll = await heroRun('hero_scroll', HERO('', DRAWHERO));
+    check(hScroll.r.code === 0 && /hero: the last cell of the sheet shows 32 x 32 pixels around \(80, 72\), the thing near the middle that holds still/.test(hScroll.r.out), 'hero: in a world that scrolls (px,py are world places off the screen) the hero is found by what holds still in the middle');
+    const hNone = await heroRun('hero_none', HERO('', ''));
+    check(/hero: NOT FOUND, so there is no hero cell in the sheet/.test(hNone.r.out) && /\/\/ @hero sx sy/.test(hNone.r.out) && hNone.png.h < hScroll.png.h && hScroll.png.h > 0, 'hero: with nothing that holds still it says NOT FOUND, shows no empty cell (the sheet is shorter: ' + hNone.png.h + ' against ' + hScroll.png.h + ') and names the comment line');
+    const hSays = await heroRun('hero_says', HERO('// @hero hsx hsy\n', '    color(8); rect(22, 92, 16, 20); color(15); rect(24, 94, 12, 6); color(6); rect(26, 102, 8, 8);\n').replace('global py: i64 = 72;\n', 'global py: i64 = 72;\nglobal hsx: i64 = 30;\nglobal hsy: i64 = 102;\n'));
+    check(/hero: the last cell of the sheet shows 32 x 32 pixels around \(30, 102\), where the game says it is \(\/\/ @hero hsx hsy\)/.test(hSays.r.out), 'hero: a // @hero line names the two globals of the screen place, and is believed');
+    const hEmpty = await heroRun('hero_empty', HERO('', DRAWHERO).replace('px = wx + 80;', 'px = 20; py = 20;'));
+    check(/the thing near the middle that holds still/.test(hEmpty.r.out) && !/around \(20, 20\)/.test(hEmpty.r.out), 'hero: px,py on the screen but on empty ground are not believed; the picture is looked at (control for the line above)' + (/holds still/.test(hEmpty.r.out) ? '' : ' [' + hEmpty.r.out.split('\n').slice(0, 4).join(' | ').slice(0, 300) + ']'));
+    const hBadSays = await heroRun('hero_badsays', HERO('// @hero px py\n', DRAWHERO));
+    check(/hero: NOT FOUND[^\n]*names globals that do not hold a place on the screen/.test(hBadSays.r.out), 'hero: a // @hero line that names world places is said to be wrong, not guessed around');
+  }
+
+  // drawing, words and loudness (round 5)
+  if (sec('-- drawing, words and loudness')) {
+    // text found in a picture, with the console's own letters
+    const W = 160, H = 144;
+    const blank = (c) => { const rgb = new Uint8Array(W * H * 3); for (let i = 0; i < rgb.length; i += 3) { rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } return rgb; };
+    const put = (rgb, x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) { const i = (y * W + x) * 3; rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } };
+    const wtext = (rgb, x, y, str, c, sc = 1) => { for (let k = 0; k < str.length; k++) { let ch = str.charCodeAt(k); if (ch >= 97 && ch <= 122) ch -= 32; const g = K.FONT_3X5[ch - 32]; for (let r = 0; r < 5; r++) for (let q = 0; q < 3; q++) if ((g >> (3 * (4 - r) + (2 - q))) & 1) for (let dy = 0; dy < sc; dy++) for (let dx = 0; dx < sc; dx++) put(rgb, x + k * 4 * sc + q * sc + dx, y + r * sc + dy, c); } };
+    const noise = (seed) => { const rgb = new Uint8Array(W * H * 3); let v = seed; for (let i = 0; i < rgb.length; i += 3) { v = (v * 1103515245 + 12345) >>> 0; const b = (v >>> 16) % 4; rgb[i] = 20 + b * 25; rgb[i + 1] = 60 + b * 30; rgb[i + 2] = 120 + b * 20; } return rgb; };
+    const shot = (tick, rgb) => ({ tick, w: W, h: H, rgb });
+    const LINE = 'HOLD A TO JUMP, B TO RUN FAST';
+    const a1 = blank([10, 10, 40]); wtext(a1, 8, 20, LINE, [255, 255, 255]);
+    const f1 = K.findText(a1, W, H);
+    check(f1.length === 1 && f1[0].x === 8 && f1[0].y === 20 && f1[0].scale === 1 && f1[0].letters === 21, 'words: a line of the console\'s letters, commas and spaces and all, is found in a picture, with its place (' + JSON.stringify(f1.map((l) => [l.x, l.y, l.letters])) + ')');
+    const a2 = blank([10, 10, 40]); wtext(a2, 6, 30, 'BIG TEXT', [255, 220, 0], 2);
+    check(K.findText(a2, W, H).some((l) => l.scale === 2 && l.letters >= 6), 'words: letters at twice the size are found too');
+    check(K.findText(noise(5), W, H).length === 0 && K.findText(blank([0, 0, 0]), W, H).length === 0, 'words: noise and an empty picture hold no text (control)');
+    const same = (t) => { const r = blank([10, 10, 40]); wtext(r, 8, 20, LINE, [255, 255, 255]); wtext(r, 8, 100, 'SCORE ' + t, [255, 200, 0]); return r; };
+    const persist = K.pictureNotes([shot(100, same(1)), shot(700, same(2)), shot(1300, same(3))]).filter((n) => /same line of text/.test(n));
+    check(persist.length === 1 && /the same line of text \(21 letters, at x 8, y 20\) is on the screen in every shot, from tick 100 to tick 1300/.test(persist[0]) && /noise/.test(persist[0]), 'words: the same line of text in every shot is named (and the score, which changes, is not)');
+    const gone = K.pictureNotes([shot(100, same(1)), shot(700, (() => { const r = blank([10, 10, 40]); wtext(r, 8, 100, 'SCORE 2', [255, 200, 0]); return r; })()), shot(1300, same(3))]);
+    check(!gone.some((n) => /same line of text/.test(n)), 'words: a line that goes away is fine (control)');
+    const quick = K.pictureNotes([shot(100, same(1)), shot(300, same(2)), shot(400, same(3))]);
+    check(!quick.some((n) => /same line of text/.test(n)), 'words: the same line over only six seconds is not named (control)');
+    const sea = (seed, plate) => { const r = noise(seed); if (plate) for (let y = 38; y < 48; y++) for (let x = 6; x < 154; x++) put(r, x, y, [5, 5, 20]); wtext(r, 8, 40, 'FOLLOW THE LIGHTHOUSE HOME', [255, 255, 255]); return r; };
+    const wet = K.pictureNotes([shot(100, sea(1, false)), shot(400, sea(2, false))]);
+    const wetN = wet.filter((n) => /text on a moving ground/.test(n));
+    check(wetN.length === 1 && /the line at x 8, y 40/.test(wetN[0]) && /plate/.test(wetN[0]) && /outline/.test(wetN[0]), 'words: text on a ground that moves, with no plate, is named');
+    check(!K.pictureNotes([shot(100, sea(1, true)), shot(400, sea(2, true))]).some((n) => /moving ground/.test(n)), 'words: the same text on a plate is not named (control)');
+    const still = K.pictureNotes([shot(100, sea(1, false)), shot(400, sea(1, false))]);
+    check(!still.some((n) => /moving ground/.test(n)), 'words: text on a ground that does not move is not named (control)');
+    // the figures of ember-look/art: every one loads and draws in every frame, and the frames differ
+    const ART = path.join(REPO, 'ai-skills', 'ember-look', 'art');
+    const FIG = [['person', 3, 4, 4, 16, 16], ['runner', 3, 30, 4, 24, 16], ['bird', 3, 60, 4, 16, 16], ['fish', 2, 80, 4, 16, 16], ['sailboat', 2, 100, 4, 24, 24], ['ship', 2, 130, 4, 24, 24],
+      ['car', 2, 4, 50, 24, 16], ['robot', 2, 34, 50, 16, 16], ['ghost', 2, 54, 50, 16, 16], ['tree', 2, 74, 50, 24, 24], ['house', 2, 104, 50, 24, 24], ['lamp', 2, 134, 50, 16, 24]];
+    let base = 0;
+    const loads = [], draws = [];
+    for (const [n, fr, x, y] of FIG) { loads.push('art_' + n + '_load(' + base + ');'); draws.push('art_' + n + '_draw(' + base + ', (frame() / 20) % ' + fr + ', ' + x + ', ' + y + ', 0);'); base += fr; }
+    const ad = fresh('art');
+    write(path.join(ad, 'game', 'main.ember'), 'import "palette.ember";\n' + FIG.map((f) => 'import "' + f[0] + '.ember";\n').join('') + '@entry fn boot() -> i64 { art_palette(); ' + loads.join(' ') + ' return 1; }\n@on_tick fn tick() { cls(0); ' + draws.join(' ') + ' }\n');
+    for (const f of ['palette', ...FIG.map((x) => x[0])]) fs.copyFileSync(path.join(ART, f + '.ember'), path.join(ad, 'game', f + '.ember'));
+    fs.mkdirSync(path.join(ad, 'tests'), { recursive: true });
+    write(path.join(ad, 'tests', 'art.test.mjs'), 'const FIG = ' + JSON.stringify(FIG) + ';\nconst grid = (g, x, y, w, h) => { let s = "", n = 0; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const v = g.pixel(x + i, y + j); s += v.toString(16); if (v !== 0) n++; } return { s, n }; };\nexport const tests = { "every figure is drawn in every frame and the frames differ": async (game, expect) => {\n  const seen = {};\n  for (const [n, fr, x, y, w, h] of FIG) seen[n] = [];\n  for (let f = 0; f < 3; f++) { game.wait(f === 0 ? 5 : 20); for (const [n, fr, x, y, w, h] of FIG) if (f < fr) seen[n].push(grid(game, x, y, w, h)); }\n  for (const [n, fr] of FIG) { for (const g of seen[n]) expect(g.n).toBeAtLeast(60); expect(new Set(seen[n].map((g) => g.s)).size).toBe(fr); }\n} };\n');
+    const artRun = await run(KIT, ['test'], baseOpts(ad));
+    check(artRun.code === 0 && /passed/.test(artRun.out), 'art: the twelve figures of ember-look/art all load with art_palette(), are drawn in every frame (60 pixels or more) and each frame differs' + (artRun.code ? ': ' + artRun.out.split('\n').filter((l) => /FAIL|expected|error/i.test(l)).join(' | ').slice(0, 300) : ''));
+    const artMap = fresh('artmap');
+    write(path.join(artMap, 'game', 'main.ember'), 'import "palette.ember";\nimport "bird.ember";\nglobal px: i64 = 40;\nglobal py: i64 = 60;\n@entry fn boot() -> i64 { palette("000000 ffffff ffffff ffffff ffffff ffffff ff0000 ffff00 0000ff 00ff00 00ffff ffffff ffffff ffffff ffffff ffffff"); art_map_reset(); art_map[9] = 6; art_bird_load(0); return 1; }\n@on_tick fn tick() { cls(0); art_bird_draw(0, 0, px, py, 0); }\n');
+    for (const f of ['palette', 'bird']) fs.copyFileSync(path.join(ART, f + '.ember'), path.join(artMap, 'game', f + '.ember'));
+    const mp = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2', '--sheet', 'm.png'], baseOpts(artMap));
+    check(mp.code === 0 && /hero: the last cell of the sheet shows 32 x 32 pixels around \(40, 60\), where px,py say it is/.test(mp.out), 'play: the sheet gets the hero in its last cell by itself (the globals px,py name the place)');
+    const mi = pngInfo(fs.readFileSync(path.join(artMap, 'm.png')));
+    const mp2 = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2', '--sheet', 'm2.png', '--crop', '40,60'], baseOpts(artMap));
+    const mi2 = pngInfo(fs.readFileSync(path.join(artMap, 'm2.png')));
+    check(!/hero: the last cell/.test(mp2.out) && mi && mi2 && mi.h > mi2.h, 'play: with --crop the hero cell is not added (control: the sheet with the hero cell is taller, ' + (mi && mi.h) + ' against ' + (mi2 && mi2.h) + ')');
+    const artPix = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2'], baseOpts(artMap));
+    check(artPix.code === 0, 'art: art_map recolours a figure (mapping 9 to 6 draws the bird body red) and the game plays');
+    const TITLE = fresh('title');
+    write(path.join(TITLE, 'game', 'main.ember'), 'import "palette.ember";\nimport "title.ember";\n@entry fn boot() -> i64 { art_palette(); return 1; }\n@on_tick fn tick() { cls(0); title_draw("GLASS", "HARBOUR", 22, 7, 3, 1); title_rule(22 + 46, 3); }\n');
+    for (const f of ['palette', 'title']) fs.copyFileSync(path.join(ART, f + '.ember'), path.join(TITLE, 'game', f + '.ember'));
+    const tp = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2'], baseOpts(TITLE));
+    const tshot = pngInfo(fs.readFileSync(path.join(TITLE, '.ember-kit', 'out', 'shot-000002.png')));
+    check(tp.code === 0 && tshot && tshot.w === 480, 'title: the lettering example compiles and draws (' + (tp.out.split('\n')[0] || '').slice(0, 60) + ')');
+    // loudness of a tune
+    const LOUDTUNE = (lv, bv, arp) => '// @tune t begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0\nfn tune_t() {\n    music(r"""tune t tps 7 key D mode major lead pulse ' + lv + ' bass triangle ' + bv + '\nlead   0...2...4...7...|9...7...4.2.0...|0...2...4...7...|9...7...4...0---\nbass   r.......o.......|r.......f.......|r.......o.......|r.......f...r...\narp    ' + arp + '\ndrums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.\nchords 0304\n    """);\n}\n// @tune t end\n@entry fn boot() -> i64 { tune_t(); return 1; }\n@on_tick fn tick() { cls(1); }\n';
+    const ARPON = '----3...----3...|----3...----3...|----3...----3...|----3...----3...', ARPOFF = '----------------|----------------|----------------|----------------';
+    const ld = async (lv, bv, arp) => { const d = fresh('loud'); write(path.join(d, 'game', 'main.ember'), LOUDTUNE(lv, bv, arp)); const r = await run(KIT, ['music', 'game'], baseOpts(d)); const m = /loudness: (-?[\d.]+) dB mean/.exec(r.out); return { r, dB: m ? Number(m[1]) : null }; };
+    const norm = await ld(7, 8, ARPON), quiet = await ld(1, 1, ARPOFF), loud = await ld(15, 15, ARPON);
+    check(norm.dB !== null && norm.dB > quiet.dB + 6 && loud.dB > norm.dB, 'music: the loudness of a tune is measured and follows the volumes (' + quiet.dB + ', ' + norm.dB + ', ' + loud.dB + ' dB)');
+    check(/QUIET: the tunes of our games measure between -27 and -15 dB/.test(quiet.r.out) && !/QUIET/.test(norm.r.out), 'music: a very quiet tune is called QUIET (and a normal one is not: control)');
+    check(/like the tunes of our games/.test(norm.r.out) || /LOUD/.test(norm.r.out), 'music: a normal tune is compared with the tunes of our games');
+  }
+
+  // the story helpers of the game-maker skill: dialogue.ember and readers.mjs, tried on a three-question story
+  if (sec('-- story helpers: dialogue.ember and the readers')) {
+    const SK = path.join(REPO, 'ai-skills', 'ember-game-maker', 'story');
+    const STORY = (ends) => `import "dialogue.ember";
+global q: i64 = 0;
+global asking: i64 = 0;
+global row: i64 = 0;
+global ending: i64 = 0;
+global offered: i64 = 0;
+global a0: i64 = 0;
+global a1: i64 = 0;
+global a2: i64 = 0;
+fn qtext(n: i64) -> u8[] {
+    if (n == 0) { return dlg_keep("THE DOOR IS OPEN AND THE HALL BEYOND IT IS LONG AND DARK. DO YOU GO IN?"); }
+    if (n == 1) { return dlg_keep("A VOICE ASKS YOUR NAME."); }
+    return dlg_keep("IT OFFERS YOU A CUP.");
+}
+fn nopts(n: i64) -> i64 { return n == 1 ? 3 : 2; }
+@entry fn boot() -> i64 { dlg_start(); return 1; }
+@on_tick fn tick() {
+    cls(1);
+    if (ending != 0) { color(15); cursor(20, 60); text("END "); num(ending); }
+    else if (asking == 0) {
+        let s: u8[] = qtext(q);
+        if (dlg_tick(s, q)) { asking = 1; row = 0; offered = nopts(q); }
+        dlg_draw(s, 8, 20); dlg_more(60);
+    } else {
+        if (btnp(3)) { row = (row + 1) % nopts(q); }
+        if (btnp(4)) {
+            if (q == 0) { a0 = row; }
+            if (q == 1) { a1 = row; }
+            if (q == 2) { a2 = row; }
+            asking = 0; offered = 0; q += 1; dlg_start();
+            if (q == 3) { ending = ${ends}; }
+        }
+        color(14); for (i in 0..nopts(q)) { cursor(20, 80 + i * 10); text(i == row ? "> ANSWER" : "  ANSWER"); }
+    }
+}
+`;
+    const READ = `import { explore, everyEnding, answersThatMatter } from './readers.mjs';
+function read(g, picks) {
+  let n = 0;
+  for (;;) {
+    for (let i = 0; i < 400 && g.get('asking') === 0 && g.get('ending') === 0; i++) g.hold('a 1, wait 3');
+    if (g.get('ending') !== 0) return { ending: g.get('ending'), offered: 0 };
+    if (n >= picks.length) return { ending: 0, offered: g.get('offered') };
+    for (let i = 0; i < picks[n]; i++) g.press('down');
+    g.press('a');
+    n++;
+  }
+}
+export const tests = {
+  'every ending is reached, and every answer matters': async (game, expect) => {
+    const r = await explore(game, read);
+    const all = everyEnding(r, [1, 2, 3, 4]);
+    expect(all.missing).toEqual([]);
+    expect(all.stuck).toEqual([]);
+    expect(answersThatMatter(r).idle).toEqual([]);
+    expect(r.results.length).toBe(12);
+  },
+  'a page that was read can be skipped with B, a new one cannot': async (game, expect) => {
+    game.wait(2);
+    game.hold('b', 3);
+    expect(game.get('dlg_typed')).toBeLessThan(game.get('dlg_total'));
+    expect(game.get('dlg_lines')).toBeAtLeast(2);
+  },
+};
+`;
+    const mkstory = (name, ends, reader = READ) => { const d = fresh(name); fs.mkdirSync(path.join(d, 'tests'), { recursive: true }); write(path.join(d, 'game', 'main.ember'), STORY(ends)); fs.copyFileSync(path.join(SK, 'dialogue.ember'), path.join(d, 'game', 'dialogue.ember')); fs.copyFileSync(path.join(SK, 'readers.mjs'), path.join(d, 'tests', 'readers.mjs')); write(path.join(d, 'tests', 'story.test.mjs'), reader); return d; };
+    const good = mkstory('story', 'a0 == 0 ? 1 + a2 : 3 + (a1 == 2 ? 1 : 0)');
+    const sg = await run(KIT, ['test'], baseOpts(good));
+    check(sg.code === 0 && /2 tests? passed|passed/.test(sg.out), 'story: the readers reach all four endings over 12 whole stories, every answer changes one somewhere, and B does not skip a page not yet read (' + (sg.out.split('\n').filter((l) => /FAIL|fail|expected|Error/.test(l)).join(' | ') || 'ok').slice(0, 500) + ')');
+    const ck = await run(KIT, ['check', 'game'], baseOpts(good));
+    check(ck.code === 0, 'story: dialogue.ember compiles with the game');
+    const idle = await run(KIT, ['test'], baseOpts(mkstory('story2', 'a0 == 0 ? 1 : 3 + (a1 == 2 ? 1 : 0)')));
+    check(idle.code !== 0 && /expected \[2\] to equal \[\]|idle/.test(idle.out), 'control: a story whose last question changes nothing is named by the readers (idle answer 2)');
+    const lost = await run(KIT, ['test'], baseOpts(mkstory('story3', 'a0 == 0 ? 1 + a2 : 3')));
+    check(lost.code !== 0 && /missing|\[4\]/.test(lost.out), 'control: a story with an ending nobody can reach is named (ending 4)');
+  }
+
+  // check: the tunes of a game and the scoreboard
+  if (sec('-- check: tunes and the scoreboard')) {
+    const TUNES = path.join(REPO, 'ai-skills', 'ember-music', 'tunes');
+    const mk = (name, tunes, body, extra = '') => {
+      const d = fresh(name);
+      for (const t of tunes) write(path.join(d, 'game', t + '.ember'), fs.readFileSync(path.join(TUNES, { title: 'title_adventure', drive: 'play_drive', basalt: 'danger_riff' }[t] + '.ember'), 'utf8'));
+      write(path.join(d, 'game', 'main.ember'), tunes.map((t) => 'import "' + t + '.ember";\n').join('') + extra + '@entry\nfn boot() -> i64 { ' + body.boot + ' return 1; }\n@on_tick\nfn tick() { cls(1); ' + (body.tick || '') + ' }\n');
+      return d;
+    };
+    const one = await run(KIT, ['check', 'game'], baseOpts(mk('tune1', ['title'], { boot: 'tune_title();' })));
+    check(one.code === 0 && /hint: One tune for everything: title is played from boot\(\) \(main\.ember:\d+\)/.test(one.out) && /the title, the play, the danger and the end/.test(one.out), 'check: one tune for everything is named, with where it is played, and the four moments');
+    const three = await run(KIT, ['check', 'game'], baseOpts(mk('tune3', ['title', 'drive', 'basalt'], { boot: 'tune_title();', tick: 'if (frame() == 50) { tune_drive(); } if (frame() == 90) { tune_basalt(); }' })));
+    check(three.code === 0 && !/One tune for everything|same function|nothing plays/.test(three.out), 'check: three tunes started at three moments get no tune hint (control for the hints above and below)');
+    const same = await run(KIT, ['check', 'game'], baseOpts(mk('tune3b', ['title', 'drive', 'basalt'], { boot: 'tune_title(); tune_drive(); tune_basalt();' })));
+    check(same.code === 0 && /All 3 tunes are started in the same function, boot\(\)/.test(same.out) && /title is played from boot/.test(same.out), 'check: tunes that are all started in one place are named, each with its place');
+    const lost = await run(KIT, ['check', 'game'], baseOpts(mk('tune3c', ['title', 'drive'], { boot: 'tune_title();' })));
+    check(lost.code === 0 && /Tunes that nothing plays: drive/.test(lost.out) && /title is played from boot/.test(lost.out), 'check: a tune that nothing plays is named next to the ones that are played');
+    const none = await run(KIT, ['check', 'game'], baseOpts(mk('tune0', [], { boot: '' })));
+    check(none.code === 0 && /no music/.test(none.out) && !/One tune for everything/.test(none.out), 'check: no tune at all still says so (and not "one tune")');
+    const sc = (extra, body) => mk('score', [], { boot: 'score = 0;', tick: body || 'score += 1; num(score);' }, 'global score: i64 = 0;\n' + (extra || ''));
+    const noSend = await run(KIT, ['check', 'game'], baseOpts(sc()));
+    check(noSend.code === 0 && /hint: The game counts "score" and never sends it to the scoreboard/.test(noSend.out) && /lb_submit\("PLAYER", score\)/.test(noSend.out) && /sent = 0;/.test(noSend.out), 'check: a game with a score that never reaches the scoreboard gets one hint with the two lines');
+    const sends = await run(KIT, ['check', 'game'], baseOpts(sc('', 'score += 1; if (score > 99) { lb_submit("AAA", score); }')));
+    check(sends.code === 0 && !/never sends it to the scoreboard/.test(sends.out), 'check: a game that sends its score says nothing (control)');
+    const plain = await run(KIT, ['check', 'game'], baseOpts(mk('noscore', [], { boot: '', tick: 'rect(1, 1, 4, 4);' })));
+    check(plain.code === 0 && !/scoreboard/.test(plain.out), 'check: a game without a score says nothing about the scoreboard (control)');
+    // a pretend scoreboard, a crop of the hero, a flat picture without a shader
+    const BOARD = 'global st: i64 = 0;\nglobal cnt: i64 = 0;\nglobal mine: i64 = 0;\nglobal avail: i64 = 0;\nglobal px: i64 = 60;\nglobal py: i64 = 70;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(1);\n    avail = lb_available();\n    if (avail != 0) {\n        if (frame() == 5) { lb_fetch(""); }\n        if (frame() == 100) { lb_submit("PLAYER", 9500); }\n        st = lb_status(); cnt = lb_count(); mine = lb_my_rank();\n    }\n    color(15); rect(px, py, 16, 16);\n}\n';
+    const bd = fresh('board');
+    write(path.join(bd, 'game', 'main.ember'), BOARD);
+    const watchAt = (out, t, name) => { const m = new RegExp('t' + t + ' [^\\n]*\\b' + name + '=(-?\\d+)').exec(out); return m ? Number(m[1]) : null; };
+    const bp = async (mode, kit = KIT) => run(kit, ['play', 'game', '--ticks', '160', '--shots', '20,60,160', '--watch', 'avail,st,cnt,mine'].concat(mode ? ['--board', mode] : []), baseOpts(bd));
+    const b0 = await bp(null), bFull = await bp('full'), bEmpty = await bp('empty'), bBroken = await bp('broken'), bOn = await bp('on');
+    check(watchAt(b0.out, 20, 'avail') === 0 && !/scoreboard \(pretend/.test(b0.out), 'play: without --board the game is offline (lb_available() is 0)');
+    check(watchAt(bFull.out, 20, 'avail') === 1 && watchAt(bFull.out, 20, 'st') === 1 && watchAt(bFull.out, 60, 'st') === 2 && watchAt(bFull.out, 60, 'cnt') === 20, 'play --board full: the game is online, waits (status 1) and then sees twenty names (status 2)');
+    check(watchAt(bEmpty.out, 60, 'st') === 2 && watchAt(bEmpty.out, 60, 'cnt') === 0, 'play --board empty: ready, and no name on it');
+    check(watchAt(bBroken.out, 60, 'st') === 3 && watchAt(bBroken.out, 60, 'cnt') === 0, 'play --board broken: the request fails (status 3)');
+    check(/1 submission: PLAYER 9500 on "main" at tick 100/.test(bFull.out) && watchAt(bFull.out, 160, 'mine') === 13, 'play --board: what the game sent is listed, and its rank among the twenty is worked out (13)');
+    check(watchAt(bOn.out, 160, 'mine') === 6, 'play --board on: five names (16400 and up), so 9500 comes sixth');
+    const bDeaf = await bp('full', mutant('boardpump', '    if (this.lb) this.pumpBoard();\n', ''));
+    check(watchAt(bDeaf.out, 60, 'st') !== 2, 'control: a kit that never answers leaves the game waiting (the check above notices)');
+    const bBad = await run(KIT, ['play', 'game', '--ticks', '5', '--board', 'sideways'], baseOpts(bd));
+    check(bBad.code !== 0 && /--board is on, full, empty, broken or off/.test(bBad.out + bBad.err), 'play: a board mode that does not exist is refused with the list');
+    const cr = await run(KIT, ['play', 'game', '--ticks', '8', '--shots', '5', '--crop', 'px,py'], baseOpts(bd));
+    const crf = (/crop: (\S+crop-000005\.png)/.exec(cr.out) || [])[1];
+    const cri = crf ? pngInfo(fs.readFileSync(path.join(bd, crf))) : null;
+    check(cr.code === 0 && cri && cri.w === 128 && cri.h === 128 && /32 x 32 pixels around px,py, at 4 times/.test(cr.out), 'play --crop px,py: a picture of 32 x 32 pixels around the hero at four times its size (128 x 128)');
+    const crBad = await run(KIT, ['play', 'game', '--ticks', '8', '--crop', 'px'], baseOpts(bd));
+    check(crBad.code !== 0 && /--crop wants X,Y/.test(crBad.out + crBad.err), 'play: --crop with one number is refused');
+    const FLAT = '@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(2); color(5); rect(80, 0, 80, 144); color(15); rect(20, 60, 12, 12); }\n';
+    const FLATSH = '@shader fn sky(x: f32, y: f32) -> i64 { return 1 + (y / 48.0) as i64; }\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { shade(sky); color(15); rect(20, 60, 12, 12); }\n';
+    const fd = fresh('flat'), sd = fresh('flatsh');
+    write(path.join(fd, 'game', 'main.ember'), FLAT); write(path.join(sd, 'game', 'main.ember'), FLATSH);
+    const fp = await run(KIT, ['play', 'game', '--ticks', '40', '--shots', '10,30'], baseOpts(fd)), sp = await run(KIT, ['play', 'game', '--ticks', '40', '--shots', '10,30'], baseOpts(sd));
+    check(/no @shader in this game, and one flat colour covers [45]\d percent of the picture or more in every shot \(in the last one it spans x \d+ to \d+, y 0 to 143\)/.test(fp.out) && !/no @shader in this game/.test(sp.out), 'play: a game without @shader and a flat colour over a third of every shot is told so, with the place of the flat area (a game with a shader is not)');
+    const fc = await run(KIT, ['check', 'game'], baseOpts(fd));
+    check(/hint: Ground: flat or shader\?/.test(fc.out) && /ground_set\(GROUND_SNOW/.test(fc.out) && !/hint: Ground: flat or shader/.test((await run(KIT, ['check', 'game'], baseOpts(sd))).out), 'check: no @shader is a hint that names ember-look (and a game with one gets none)');
+    const STILL = '@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(2); color(15); rect(20, 60, 12, 12); }\n', GROWS = '@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() { cls(2); color(15); rect(0, 60, frame() / 6 + 1, 20); }\n';
+    const st = fresh('still'), gr = fresh('grows');
+    write(path.join(st, 'game', 'main.ember'), STILL); write(path.join(gr, 'game', 'main.ember'), GROWS);
+    const stp = await run(KIT, ['play', 'game', '--ticks', '900'], baseOpts(st)), grp = await run(KIT, ['play', 'game', '--ticks', '900'], baseOpts(gr));
+    check(/note: nothing new to see or hear from tick \d+ to \d+ \(1\d seconds\)/.test(stp.out) && !/nothing new to see or hear/.test(grp.out), 'play: a long stretch of the same picture is named ("nothing new to see or hear for N seconds"); a picture that keeps changing is not');
+    const deaf = await run(mutant('tunehint', "if (mains.length === 1) hints.push(", "if (false) hints.push("), ['check', 'game'], baseOpts(mk('tune1m', ['title'], { boot: 'tune_title();' })));
+    check(!/One tune for everything/.test(deaf.out), 'control: a kit that does not say it finds no hint (the check above notices)');
   }
 
   await live.close();

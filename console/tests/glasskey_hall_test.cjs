@@ -513,7 +513,7 @@ function leadModel(m) {
     const g = new Game(S); g.st = S.tick(0);
     g.ticks(0, 5);
     const titleFb = FB();
-    check(countIn(titleFb, 48, 125, 64, 1, C.DUSK) === 64 && countIn(titleFb, 49, 126, 62, 11, C.VOID) > 400, 'G6: the title star count stands on a dark panel');
+    check(countIn(titleFb, 48, 129, 64, 1, C.DUSK) === 64 && countIn(titleFb, 49, 130, 62, 11, C.VOID) > 400, 'G6: the title star count stands on a dark panel');
     g.press(A); g.settle(); g.ticks(0, 3);
     check(g.st.mode === 4, 'G6: all four cleared and the ending unseen: continue opens the ending');
     g.ticks(0, 420);

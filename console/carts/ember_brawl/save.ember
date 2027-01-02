@@ -3,6 +3,7 @@
 //
 //   0 magic  1 version  2 bits: 0 WILD open, 1 the first-time question was asked, 2 practice done, 3 Romi's calls OFF, 4 last heat
 //   3 fighter last chosen   4 a ladder under way: 0 none, else step 1 to 5, + 8 WILD, + 16 * fighter   5 its score so far   6 longest chain ever
+//   7 what it is worth on the scoreboard so far (board.ember)
 //   8 to 23 records: per fighter WARM step, WARM score, WILD step, WILD score (step 6 = the king fell; the cards read them from rec)   24 checksum
 
 const SV_MAGIC: i64 = 0x45424C;
@@ -24,8 +25,8 @@ fn sv_new() {
 fn sv_clamp() {
     g_sv[2] = g_sv[2] & 31; g_sv[3] = sv_clampn(g_sv[3], 0, 3);
     let l: i64 = g_sv[4];
-    if (l < 0 || l > 63 || (l & 7) < 1 || (l & 7) > 5 || (l >> 4) > 3 || (l & 8) != 0 && ((g_sv[2] & 1) == 0)) { g_sv[4] = 0; g_sv[5] = 0; }
-    g_sv[5] = sv_clampn(g_sv[5], 0, SV_TOP); g_sv[6] = sv_clampn(g_sv[6], 0, 99);
+    if (l < 0 || l > 63 || (l & 7) < 1 || (l & 7) > 5 || (l >> 4) > 3 || (l & 8) != 0 && ((g_sv[2] & 1) == 0)) { g_sv[4] = 0; g_sv[5] = 0; g_sv[7] = 0; }
+    g_sv[5] = sv_clampn(g_sv[5], 0, SV_TOP); g_sv[6] = sv_clampn(g_sv[6], 0, 99); g_sv[7] = sv_clampn(g_sv[7], 0, 0x3FFFFFFF);
     for (let mut i: i64 = 8; i < 24; i += 1) {
         if (i % 2 == 0) { g_sv[i] = sv_clampn(g_sv[i], 0, 6); } else { g_sv[i] = sv_clampn(g_sv[i], 0, SV_TOP); }
     }

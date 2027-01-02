@@ -42,6 +42,21 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(log.length === n && f.loaded(idx.carts[0].id), 'a game that is in is not fetched again');
     check(log.every((u) => /index\.json( \[no-cache\])?$/.test(u) || /\.ember\?v=[0-9a-f]{16}$/.test(u)), 'a game is asked for with the start of its hash in the address (a new version is a new address)');
   }
+  { // what the page has to know of a game's boards comes with the list (for the practice scoreboard): the tool puts it there from the table, the page hands it on
+    const made = JSON.parse(require('../../tools/build_web_carts.cjs').build(REPO)['index.json'].toString('utf8')), rows = JSON.parse(fs.readFileSync(path.join(REPO, 'tools', 'market', 'boards.json'), 'utf8')).games;
+    const want = (g) => Object.fromEntries(Object.keys(rows[g] || {}).filter((b) => rows[g][b].best === 'low' || rows[g][b].show).map((b) => [b, rows[g][b].show ? { best: rows[g][b].best, show: rows[g][b].show } : { best: rows[g][b].best }]));
+    check(made.carts.every((c) => JSON.stringify(c.boards || {}) === JSON.stringify(want(c.id))), 'the list says of every board that is not a plain number what the table says');
+    check(made.carts.some((c) => c.boards) && made.carts.some((c) => !c.boards), 'some games have such boards, others none');
+    const files = realFiles(); files.set('index.json', new Uint8Array(Buffer.from(JSON.stringify(made))));
+    const m = await CF.create({ fetch: site(files, []), sha256Hex }).list();
+    check(made.carts.every((c) => JSON.stringify(m.get(c.id).boards) === JSON.stringify(c.boards || null)), 'the page finds them in the list');
+  }
+  { // a game's `// @cart.` lines must stand where the console reads them (the first 32 lines and 4,096 bytes); the tool refuses a game where one does not
+    const lost = require('../../tools/build_web_carts.cjs').lostHeader, line = '// @cart.version_code: 7\n';
+    check(lost(Buffer.from('// a game\n' + line + 'fn a() { }\n')) === '' && lost(Buffer.from('//\n'.repeat(31) + line)) === '' && lost(Buffer.from('fn a() { let s: u8[] = "// @cart.x"; }\n'.repeat(50))) === '', 'a head in its place, one on line 32 and the word in a text are fine');
+    check(/line 33/.test(lost(Buffer.from('//\n'.repeat(32) + line))), 'a head on line 33 is refused: ' + lost(Buffer.from('//\n'.repeat(32) + line)));
+    check(/line 3 /.test(lost(Buffer.from('// ' + 'x'.repeat(4070) + '\n//\n' + line))), 'one that ends behind byte 4,096 is refused');
+  }
   const id = 'hello';
   { // one changed byte (same length)
     const files = realFiles(), b = Uint8Array.from(files.get(id + '.ember')); b[10] ^= 1; files.set(id + '.ember', b);
@@ -52,6 +67,10 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     files.set(id + '.ember', new Uint8Array(fs.readFileSync(path.join(WC, id + '.ember'))));
     check((await f.text(id)).length > 0, 'and the right file is taken at the next try');
   }
+  { // the published page asks for its list under its own stamp (its worker tells by it whose list is wanted), and for the games as ever
+    const log = [], f = CF.create({ fetch: site(realFiles(), log), sha256Hex, stamp: 'abcdef0123' }), t = await f.text(id);
+    check(t.length > 0 && log[0] === 'carts/index.json?v=abcdef0123 [no-cache]' && /^carts\/hello\.ember\?v=[0-9a-f]{16}$/.test(log[1]) && (await f.urls())[0] === 'carts/index.json?v=abcdef0123', 'a page with a stamp asks for its list under it');
+  }
   { // a bad copy in a cache: the first answer is wrong, the one past the caches is right
     const log = [], f = CF.create({ fetch: site(realFiles(), log, id + '.ember'), sha256Hex });
     const t = await f.text(id);
@@ -59,6 +78,28 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(log.filter((u) => /hello\.ember/.test(u)).length === 2 && /\[reload\]$/.test(log[log.length - 1]), 'exactly one more request, with cache: reload');
     const u = await f.urls();
     check(u[0] === 'carts/index.json' && u.length === idx.carts.length + 1 && u.every((x) => /^carts\/(index\.json|[a-z0-9_]+\.ember\?v=[0-9a-f]{16})$/.test(x)), 'urls(): the list and every game, as the page asks for them');
+  }
+  { // fetched ahead: the bytes only. Nothing is hashed or read before the game is opened, and then it asks for nothing more
+    const run = async (make) => {
+      const log = []; let hashed = 0;
+      const f = make(CF.create({ fetch: site(realFiles(), log), sha256Hex: (b) => { hashed++; return Promise.resolve(sha256Hex(b)); } }));
+      for (const c of idx.carts) await f.ahead(c.id);
+      const before = hashed, n = log.length, t = await f.text(id);
+      return { before, more: log.length - n, asked: n, good: Buffer.from(t, 'utf8').equals(fs.readFileSync(path.join(REPO, 'console', 'carts', id + '.ember'))), after: hashed };
+    };
+    const r = await run((f) => f);
+    check(r.before === 0 && r.asked === idx.carts.length + 1, 'every game fetched ahead: one request each, none hashed');
+    check(r.more === 0 && r.good && r.after === 1, 'opened then: no request more, hashed once (a hash that comes as a promise), the right text');
+    const c = await run((f) => ({ ahead: (x) => f.text(x), text: f.text }));
+    check(c.before === idx.carts.length, 'control: fetched the old way all ' + c.before + ' are hashed before anybody opens one');
+    const log = [], f = CF.create({ fetch: site(realFiles(), log, id + '.ember'), sha256Hex });
+    await f.ahead(id); const t = await f.text(id);
+    check(t.length === idx.carts.find((e) => e.id === id).len && log.filter((u) => /hello\.ember/.test(u)).length === 2, 'a wrong copy that was fetched ahead is found out when the game is opened, and fetched again');
+    const files = realFiles(), b = Uint8Array.from(files.get(id + '.ember')); b[10] ^= 1; files.set(id + '.ember', b);
+    const g = CF.create({ fetch: site(files, []), sha256Hex }); await g.ahead(id);
+    check(/SHA-256/.test(await refused(g.text(id)) || ''), 'and is refused when it is wrong every time');
+    files.set(id + '.ember', new Uint8Array(fs.readFileSync(path.join(WC, id + '.ember'))));
+    check((await g.text(id)).length > 0, 'the right file is taken at the next try');
   }
   { // a cut text
     const files = realFiles(); files.set(id + '.ember', files.get(id + '.ember').slice(0, 100));

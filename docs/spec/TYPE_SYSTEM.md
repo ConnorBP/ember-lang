@@ -308,6 +308,18 @@ memory-indirection concept in the whole language.
   - `f64 as f32` rounds to nearest, ties to even; a magnitude above
     `f32` MAX becomes `+Inf`/`-Inf`; NaN stays NaN. `f32 as f64` is exact.
     Identical on every backend.
+  - **NaN has one bit pattern** for a program, on every backend and every
+    machine: `0x7ff8000000000000` as `f64`, `0x7fc00000` as `f32`. The
+    processors differ in the NaN they make (x86-64 sets its sign, AArch64
+    does not, WebAssembly leaves it open) and the arithmetic is not slowed
+    down to hide that; instead every way in which a program could see the
+    bits gives the one pattern: `f64_bits`, `f32_bits`, a float as text
+    (always `nan`, never `-nan`), and the bytes with which a global starts.
+    A sign or a payload put into a NaN with `f64_from_bits` is therefore
+    not read back. Two NaN written into globals while the program runs may
+    still differ in memory: whoever hashes or compares the globals' bytes
+    has to treat every NaN as the same (`ember::numconv::f64_bits` /
+    `f32_bits`, `src/num_convert.hpp`; `tests/lang/valid_float_nan_one_pattern.ember`).
   - float->int (`f32` or `f64` source, any plain `i8..i64` or `u8..u64`
     target - float to unsigned is allowed) is **saturating**, the same
     in debug and release, on every backend (x64, ARM64, the interpreter)
@@ -368,7 +380,13 @@ memory-indirection concept in the whole language.
   authors are not expected to reason about C's promotion rules, and
   removing them removes a class of silent-precision-loss bugs.)
 - Comparison (`< <= > >= == !=`) requires same-type operands (same
-  rule as arithmetic), produces `bool`.
+  rule as arithmetic), produces `bool`. Two texts (`u8[]`) compare by their
+  bytes: `==`/`!=` through `__ember_text_eq(u8[], u8[])`, and `a < b` (and the
+  other three) as `__ember_text_cmp(a, b) < 0`, which gives -1, 0 or 1 by the
+  first byte that differs, unsigned, then by the length, and is charged
+  `min(len a, len b) / 16` units. Two `string` handles do the same through
+  the overloads of the string extension. Two other slices and two lambdas are
+  refused: their address is all there would be to compare.
 - Logical (`&& || !`) requires `bool` operands, produces `bool`. No
   int-as-bool coercion (Section 6) reinforces this - `if (x)` where `x` is
   `i32` is a **compile error**, must write `if (x != 0)`.
@@ -1052,10 +1070,12 @@ no-fallthrough arms (unlike `switch`). The type rules:
   `switch` share the same integer-or-bool constraint — neither accepts floats
   or aggregates as a scrutinee in v1. (Struct destructure patterns are a later
   refinement; v1 patterns are literals + `_` only.)
-- **Pattern type.** Each non-wildcard pattern must be a **literal constant** —
-  an `IntLit` or a `BoolLit` (sema rejects a non-literal pattern with "match
-  pattern must be a literal constant (a number, `-number`, true or false, an enum
-  variant); a named const or an expression is not allowed here: write its value"). The pattern's type must **match the
+- **Pattern type.** Each non-wildcard pattern must be a **constant** — an
+  `IntLit`, a `BoolLit`, or the name of a `const` with a whole-number value, which
+  sema replaces by that value (anything else: "match pattern must be a literal
+  constant (...) or the name of a const that is a whole number; a variable or an
+  expression is not allowed here"; a const of another enum type is a type
+  mismatch). `switch` cases follow the same rule. The pattern's type must **match the
   subject**: either the same type, or both integer (an `i32` pattern against
   an `i64` subject is accepted since both are `is_int()`; a `bool` pattern
   against an `i64` subject is a type mismatch). A type mismatch is a compile
@@ -1566,6 +1586,15 @@ It is a compiler-known closed type like `T[..N]` (§16), not a generic.
 In a statement the value is worked out first, then the index, then the element is looked up; an index that calls a
 script function is an error (the list could move while it runs: compute it into a local first).
 
+An index (or the bound of a view) **inside** an element, `l[0].items[f()]`, may call a script function: the element is found first, then `f` runs. It is
+an error when `f` can move the elements of `l`: through `push`, `insert`, `reserve`, `resize`, a copy into it or a new key (the block moves), or by
+taking a key out of a map (the values behind it move up). This is decided after all functions have been checked, over everything the call can reach
+(`tc_check_moving_elements`): direct calls; a call through a local that only ever holds `&f` or a lambda runs just those; any other call through a handle
+or a lambda can run every function of that number of parameters whose handle is taken;
+for `coroutine_start`, `coroutine_next`, `thread_spawn` and `thread_join` every function whose handle is taken. A list is known by its type and by the
+global it lives in; a reference parameter stands for the lists that the calls hand it, and what is reached through a view counts as any list of its type
+that lies inside a struct or an array (a list that is a variable by itself is never behind a view).
+
 **Phase 4 forms (2026-12).** `for (i, x in l)` is the same loop as `for (x in l)` with `i` (an `i64`, a copy) declared first and `x` second; it is
 also accepted on a bounded list and a fixed array named by a variable path, and is an error on a slice or an expression
 (a loop with two variables walks a map or a list that is named by a path). `resize(l, n)` is a statement: for a growable list it is the
@@ -1699,7 +1728,7 @@ runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cj
 - **Natives.** `__ember_map_find_text`, `_at_text`, `_put_text`, `_remove_text` `(u8[] place, u8[] key) -> i64`, `__ember_map_found(u8[] place)`
   (the entry the last find or put found), `__ember_text_eq(u8[], u8[]) -> bool`. `m[k]` is `C.v[at_text(R, k)]`; `m[k] = v` is `put_text`
   then the store into `C.v`; `has` is `find_text >= 0`; `get` is `find_text >= 0 ? C.v[found(R)] : d`. A number native on a text map (and the
-  other way round) is refused. Two `u8[]` compare with `==` and `!=` by their letters through `__ember_text_eq`.
+  other way round) is refused. Two `u8[]` compare by their letters through `__ember_text_eq` and, for an order, `__ember_text_cmp` (section 7).
 - **Price.** A lookup is charged `(4 * slots probed + bytes hashed + bytes compared) / 16` units; the letters are compared only when
   hash and length are equal, so many keys with one hash cost what they cost to walk, and the lookup stops at the budget. Storing `n`
   letters costs `n / 16`; a move of the letters costs `live / 16 + entries / 2`. All of it is charged before anything changes.

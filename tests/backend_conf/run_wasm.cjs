@@ -415,6 +415,14 @@ function makeListStore(meta, mem, places, host) {
       for (let i = 0; i < n; ++i) if (m[ap + i] !== m[bp + i]) return 0n;
       return 1n;
     },
+    __ember_text_cmp: (ap, an, bp, bn) => {
+      const la = an < 0n ? 0 : Number(an), lb = bn < 0n ? 0 : Number(bn), n = Math.min(la, lb);
+      if (budget() !== 0x7fffffffffffffffn && !charge(Math.floor(n / 16))) return -1n;
+      const m = new Uint8Array(mem.buffer);
+      const at = process.env.CONF_TEXT_SIGNED ? (i) => m[i] << 24 >> 24 : (i) => m[i];   // the control: bytes above 127 taken for negative ones
+      for (let i = 0; i < n; ++i) if (m[ap + i] !== m[bp + i]) return at(ap + i) < at(bp + i) ? -1n : 1n;
+      return la < lb ? -1n : la > lb ? 1n : 0n;
+    },
     __ember_list_push: (place, plen) => {
       const pl = acquire(place, plen); if (!pl) return -1n;
       if (!ensure(pl, pl.len + 1, false)) return -1n;
@@ -575,7 +583,14 @@ function makeHost(meta, mem) {
   const k = (v) => Number(BigInt.asIntN(64, v) & 15n);
   const I = (v) => BigInt.asIntN(64, v);
   const f32 = Math.fround;
+  // f64_bits and its three sisters (extensions/math): one pattern for every NaN, as natively. CONF_RAW_NAN=1 is the control: this host
+  // then shows a NaN with its sign set, as an x86-64 processor makes it, and the fuzzer's `bits` row has to notice.
+  const fb = new DataView(new ArrayBuffer(8)), rawNan = !!process.env.CONF_RAW_NAN;
   const nat = {
+    f64_bits: (x) => { if (x !== x) return rawNan ? 0xfff8000000000000n : 0x7ff8000000000000n; fb.setFloat64(0, x); return fb.getBigUint64(0); },
+    f32_bits: (x) => { if (x !== x) return rawNan ? 0xffc00000n : 0x7fc00000n; fb.setFloat32(0, x); return BigInt(fb.getUint32(0)); },
+    f64_from_bits: (b) => { fb.setBigUint64(0, BigInt.asUintN(64, b)); return fb.getFloat64(0); },
+    f32_from_bits: (b) => { fb.setUint32(0, Number(BigInt.asUintN(32, b))); return fb.getFloat32(0); },
     t_k0: () => 41n,
     t_clear: () => { st.tab.fill(0n); },
     t_get: (a) => st.tab[k(a)],

@@ -1,0 +1,80 @@
+// LOOK: a ground that stays when you change the theme. One word picks the kind (snow, water, sand, grass, stone, sky), three colours of YOUR palette colour it,
+// and a speed moves it. It is one full-screen shader, cheap, and it is the game's floor: draw it first, then the things that stand on it.
+//   Use: import "ground.ember";
+//        boot():  ground_set(GROUND_SNOW, 7, 6, 5, 1);     // kind, colour A (the base), colour B (the shade), colour C (the glint), speed 0 (still) to 4
+//        tick():  ground_draw(camera_x, camera_y);         // BEFORE the player and things; the two numbers are how far the world has scrolled (0, 0 when it does not)
+// The colours are palette numbers 0..15 of the game's own palette: a light A with a mid B and a dark C, or the other way round for a night. Change the theme with
+// one line: ground_set(GROUND_WATER, 3, 2, 8, 2). Kinds: GROUND_SNOW flakes drift and drifts of B lie in A; GROUND_WATER rows of waves roll with glints of C;
+// GROUND_SAND ripples of B and grains of C; GROUND_GRASS blades of B, flowers of C; GROUND_STONE cracks of B and specks of C; GROUND_SKY a gradient from A (top)
+// to B (low) with stars or clouds of C. Cost: one full-screen shader.
+
+const GROUND_SNOW: i64 = 0;
+const GROUND_WATER: i64 = 1;
+const GROUND_SAND: i64 = 2;
+const GROUND_GRASS: i64 = 3;
+const GROUND_STONE: i64 = 4;
+const GROUND_SKY: i64 = 5;
+
+global ground_kind: i64 = 0;
+global ground_a: i64 = 1;
+global ground_b: i64 = 2;
+global ground_c: i64 = 3;
+global ground_speed: f32 = 1.0;
+global ground_t: f32 = 0.0;
+global ground_sx: f32 = 0.0;
+global ground_sy: f32 = 0.0;
+
+fn ground_set(kind: i64, a: i64, b: i64, c: i64, speed: i64) {
+    ground_kind = kind; ground_a = a; ground_b = b; ground_c = c; ground_speed = speed as f32;
+}
+
+@shader
+fn ground_shader(x: f32, y: f32) -> i64 {
+    let wx: f32 = x + ground_sx;
+    let wy: f32 = y + ground_sy;
+    let n: f32 = noise(wx * 0.05, wy * 0.05 + 3.0);
+    if (ground_kind == 0) {                                              // snow
+        if (n > 0.62) { return lit(ground_b, 100); }                     // the drifts
+        let cx: i64 = (wx / 3.0) as i64;
+        let fy: i64 = (wy + ground_t * 6.0) as i64;
+        if (hash(cx, (fy / 4) % 64) % 23 == 0 && fy % 4 < 2) { return lit(ground_c, 100); }   // a flake falls
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 1) {                                              // water
+        let ripple: f32 = sin(wy * 0.55 - ground_t * 1.6 + noise(wx * 0.03, wy * 0.1) * 5.0);
+        if (ripple > 0.93) { return lit(ground_c, 100); }
+        if (ripple > 0.2) { return lit(ground_b, 100); }
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 2) {                                              // sand
+        let ripple: f32 = sin((wy + n * 14.0) * 0.45 + wx * 0.02);
+        if (hash(wx as i64, wy as i64) % 29 == 0) { return lit(ground_c, 100); }
+        if (ripple > 0.75) { return lit(ground_b, 100); }
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 3) {                                              // grass
+        let sway: i64 = (sin(ground_t * 1.4 + wx * 0.2) * 1.5) as i64;
+        let h: i64 = hash((wx as i64) / 2, ((wy as i64) + sway) / 3);
+        if (h % 97 == 0) { return lit(ground_c, 100); }                  // a flower
+        if (h % 5 == 0 || n > 0.66) { return lit(ground_b, 100); }
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 4) {                                              // stone
+        let crack: f32 = abs(noise(wx * 0.07, wy * 0.07) - 0.5);
+        if (crack < 0.018) { return lit(ground_b, 100); }
+        if (hash(wx as i64, wy as i64) % 41 == 0) { return lit(ground_c, 100); }
+        return lit(ground_a, 100);
+    }
+    let low: f32 = y / 144.0;                                            // sky: a gradient, stars or clouds
+    let cl: f32 = noise(wx * 0.02 + ground_t * 0.4, wy * 0.03);
+    if (cl > 0.66) { return lit(ground_c, 100); }
+    if (low + (hash(x as i64, y as i64) % 7) as f32 * 0.02 > 0.55) { return lit(ground_b, 100); }
+    return lit(ground_a, 100);
+}
+
+fn ground_draw(scroll_x: i64, scroll_y: i64) {
+    ground_sx = scroll_x as f32;
+    ground_sy = scroll_y as f32;
+    ground_t += 0.03 * ground_speed;
+    shade(ground_shader);
+}

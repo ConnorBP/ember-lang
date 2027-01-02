@@ -11,6 +11,8 @@
 #include "thin_ir.hpp"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,7 @@ struct WasmEmitOptions {
     // Names to export. Empty: every function (Script) / the audio entry points (Audio).
     std::vector<std::string> exports;
     std::string extra_meta;                  // appended verbatim to the "ember.meta" custom section (a JSON object body)
+    bool meta = true;                        // false: no "ember.meta" section; a host that keeps WasmEmitResult::sites needs none (it was half of Cairnlight's module)
     bool allow_imports = true;               // false: a library native (sin, exp, ...) is refused instead of imported
     bool refuse_recursion = false;           // imported memory: refuse a module whose call graph recurses (the host keeps it on its interpreter)
     bool depth_elision = true;               // drop the depth checks when the call graph is acyclic and shallow
@@ -88,5 +91,21 @@ inline constexpr uint32_t kReserved = 1024;
 }
 
 WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt);
+
+// The same module, made in pieces, for a host whose thread also has a picture to draw: step() works until `enough` says so (asked after each function) and is true
+// when result() is complete. The functions and ctx must stay as they are meanwhile. Without `enough` one step does it all: that is emit_wasm_module.
+class WasmEmitJob {
+public:
+    WasmEmitJob(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt);
+    ~WasmEmitJob();
+    WasmEmitJob(const WasmEmitJob&) = delete;
+    WasmEmitJob& operator=(const WasmEmitJob&) = delete;
+    bool step(const std::function<bool()>& enough);
+    WasmEmitResult& result();
+
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
 
 }  // namespace ember

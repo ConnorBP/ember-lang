@@ -12,6 +12,7 @@
 // A field expression is Ember code that evaluates to an integer; wrap a bool with sbx_b(...).
 // `inject` is Ember code that runs at the start of every tick, before the cart's own tick (it sees the cart's globals).
 // `extra` is Ember code appended to the cart (helper functions the field expressions can call).
+// `saves` is a list of [slot, value] that stand in the save before the cart starts (its @entry sees them).
 const fs = require('fs');
 const path = require('path');
 
@@ -88,6 +89,7 @@ function loadCart(M, opts) {
   // a fresh boot: no saves, the seed, leaderboards online or offline
   const sp = M._ec_saves() >> 2;
   for (let i = 0; i < M._ec_save_count(); i++) M.HEAP32[sp + i] = 0;
+  for (const [i, v] of o.saves || []) M.HEAP32[sp + i] = v;
   M._ec_saves_dirty();
   M._ec_set_bootloader_mode(0);
   M._ec_lb_reset();
@@ -131,6 +133,15 @@ function loadCart(M, opts) {
       s.frame = frame;
       return s;
     },
+    // one tick, and what the cart traced in it, line by line (for a cart loaded without fields and with withLb: false)
+    lines(mask) {
+      if (M._ec_tick(mask || 0) !== 0) throw new Error('tick ' + frame + ' ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()));
+      frame++;
+      const text = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
+      M._ec_log_clear();
+      if (text.includes('[log full]')) throw new Error('tick ' + frame + ': more was traced than the log holds');
+      return text.split('\n').slice(0, -1);
+    },
     // run n ticks with a fixed mask (or a function of the tick number); returns the last dump
     run(n, mask) {
       let s = null;
@@ -164,6 +175,17 @@ function loadCart(M, opts) {
   return cart;
 }
 
+// answers the pending request of a cart as the page or the handheld does, from the local server's own store (tools/market/leaderboards.cjs: no network).
+// Returns what was asked, with the server's answer: { type, board, tag, score, status, body } (type 0: nothing was asked)
+function serve(cart, store, slug) {
+  const r = cart.takeRequest();
+  if (r.type !== 1 && r.type !== 2) return r;
+  const a = r.type === 1 ? { ok: true, status: 200, body: { entries: store.getEntries(slug, r.board, 20), rank: 0 } } : store.submitScore('198.18.0.1', slug, { tag: r.tag, board: r.board, score: r.score }, null);
+  if (a.ok) { cart.setEntries(a.body.entries); if (r.type === 2) cart.setMyRank(a.body.rank); }
+  cart.setStatus(a.ok ? 2 : 3);
+  return Object.assign(r, { status: a.status, body: a.body, error: a.error });
+}
+
 function fnv1a(bytes) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0; }
@@ -177,13 +199,13 @@ function rectHash(fb, x, y, w, h) {
   return fnv1a(rows);
 }
 
-// The reference of a run-end hint check: the cart with the number of its `SEL: BOARD n` hint replaced by a literal.
+// The reference of a run-end hint check: the cart with the number of its `SELECT: SCORE n` hint replaced by a literal (`SEL: BOARD n` in the signed Market carts).
 // The same calls draw at the same cursor, so a cart whose hint prints the right number draws the same strip as the
 // reference and a cart that prints another number does not. Build it from the pristine source, never from a patched one.
 function hintRef(src, n) {
-  const re = /(text\("SEL: BOARD "\); num\()[^;]*(\);)/g;
+  const re = /(text\("(?:SELECT: SCORE|SEL: BOARD) "\); num\()[^;]*(\);)/g;
   const hits = src.match(re) || [];
-  if (hits.length !== 1) throw new Error('hintRef: the source must hold exactly one SEL: BOARD hint (' + hits.length + ')');
+  if (hits.length !== 1) throw new Error('hintRef: the source must hold exactly one SELECT: SCORE hint (' + hits.length + ')');
   return src.replace(re, (m, a, b) => a + n + b);
 }
 
@@ -236,4 +258,4 @@ function verify(check, name, fn, src, controls) {
   }
 }
 
-module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };
+module.exports = { serve, BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };

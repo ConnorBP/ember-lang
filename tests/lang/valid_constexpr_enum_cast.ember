@@ -1,0 +1,9 @@
+// expect: 0
+// A cast to an enum inside a constexpr function is worked out when compiling, if the number is a value of the enum (the constant was refused).
+enum Dir : u8 { N = 0, E = 1, S = 2, W = 7 }
+constexpr fn mi(n: i64) -> i64 { return (n as Dir) as i64; }
+constexpr fn turned(n: i64) -> i64 { if ((n as Dir) == Dir::W) { return 0; } return mi(n) + 1; }
+const I: i64 = mi(2);
+const T: i64 = turned(7) * 10 + turned(1);
+static_assert(mi(7) == 7, "worked out");
+fn main() -> i64 { return (I == 2 && T == 2) ? 0 : 1; }

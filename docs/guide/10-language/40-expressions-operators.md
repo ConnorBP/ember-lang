@@ -51,6 +51,25 @@ if (x != 0) {             // correct
 }
 ```
 
+`=` is not `==`: `if (x = 5)` is an error that says so, and `if (done = true)`, which is a `bool`, gets a warning (it is always true).
+
+**Two texts** (`u8[]`: literals, views, the keys and texts of a map) and two `string` handles compare by their letters with all six signs. The order is
+that of a dictionary of bytes: the first byte that differs decides (0 to 255, so capitals come before small letters and `"10"` before `"9"`), and a text
+comes before every longer one that begins with it. Where the texts lie in memory plays no part, so it is the same on every device:
+
+```ember
+fn first_of(a: u8[], b: u8[]) -> u8[] { return a < b ? a : b; }
+fn main() -> i64 {
+    assert("apple" < "apples" && "Zebra" < "apple" && "" < "a");
+    assert(first_of("plum", "fig") == "fig");
+    return 0;
+}
+```
+
+Comparing `n` letters costs `n / 16` budget units. Any other two views (`i64[]` and the like), two lambdas, two arrays and two structs do not compare as
+a whole; the message says what to compare instead (see [Programs That Compiled Before](50-gotchas.md#programs-that-compiled-before)). Two function
+handles (`&f` and `&g`) do compare.
+
 ## Logical Operators
 
 `&&`, `||`, `!`

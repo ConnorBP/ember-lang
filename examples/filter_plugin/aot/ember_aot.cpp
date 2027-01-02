@@ -114,6 +114,8 @@ bool rewrite(Fn& f, const std::map<std::uint32_t, int>& cells, std::uint64_t mar
         }
     } else {
         // ARM64: ldr xN, <literal cell>  ->  ldr xN, [x19, #off]; the cell is zeroed
+        // every cell has one load; a constant of the function that happens to look like a second one (or hides the first) ends the build
+        std::map<std::uint32_t, int> loads;
         for (std::size_t p = 0; p + 4 <= b.size(); p += 4) {
             const std::uint32_t w = rd32(b, p);
             if ((w & 0xFF000000u) != 0x58000000u) continue;
@@ -125,7 +127,9 @@ bool rewrite(Fn& f, const std::map<std::uint32_t, int>& cells, std::uint64_t mar
             if (off > 32760) return fail("table offset beyond the reach of ldr in " + f.name);
             wr32(b, p, 0xF9400000u | std::uint32_t((off / 8) << 10) | (19u << 5) | (w & 31));
             ++patched;
+            ++loads[it->first];
         }
+        for (auto& [off, idx] : cells) { (void)idx; if (loads[off] != 1) return fail("an address cell with " + std::to_string(loads[off]) + " loads in " + f.name); }
         for (auto& [off, idx] : cells) { (void)idx; if (off + 8 > b.size()) return fail("cell outside code in " + f.name); std::memset(&b[off], 0, 8); }
         // trap sites: movz/movk x2 (detail) ; movz/movk xR = marker ; blr xR
         const std::uint32_t h[4] = {std::uint32_t(marker & 0xFFFF), std::uint32_t((marker >> 16) & 0xFFFF),
@@ -249,6 +253,9 @@ bool build(const std::string& src, int variant, Built& out, std::string& err) {
         std::string aerr;
         const char* spec = std::getenv("EMBER_AOT_JIT");
         if (!ember::apply_codegen_spec(ctx, spec && *spec ? spec : "2", nullptr, &aerr)) { err = "EMBER_AOT_JIT: " + aerr; return false; }
+        // ARM64: the filters' loops with every value in a register (thin_emit_arm64_num.cpp). A spec in EMBER_AOT_JIT leaves it out, and so gives the
+        // code to compare with.
+        ctx.audio.num = !(spec && *spec);
     }
     // Nothing in the module calls itself, no call is indirect and the chain is far below the limit: the depth count (about 9
     // instructions a call) can never fire, so the code leaves it out. aot_instance runs the code at the default limit.

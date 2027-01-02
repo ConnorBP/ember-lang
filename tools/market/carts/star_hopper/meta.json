@@ -1,0 +1,12 @@
+{
+  "kind": "game",
+  "slug": "star_hopper",
+  "title": "Star Hopper",
+  "author": "Ember Team",
+  "tag": "ACTION",
+  "summary": "Leap across drifting starfields in low gravity with bounce pads, star-hop jets, and comet hazards.",
+  "changelog": "The title says in plain words how to see the scores.",
+  "version": "1.2.2",
+  "version_code": 122,
+  "min_runtime_version": 10000
+}

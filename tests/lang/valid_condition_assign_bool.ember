@@ -1,0 +1,3 @@
+// expect: 1
+// Warned about, not refused: the condition sets `open`, so it is always true (ctest condition_assign_warning).
+fn main() -> i64 { let mut open: bool = false; if (open = true) { return 1; } return 0; }

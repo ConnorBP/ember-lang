@@ -1,0 +1,5 @@
+// expect-error: `=` sets a variable and `==` compares: write `x == ...` in this if condition
+// expect-error: `=` sets a variable and `==` compares: write `p.hp == ...` in this while condition
+// expect-error-count: 2
+struct P { hp: i64; }
+fn main() -> i64 { let mut x: i64 = 1; let mut p: P = P { hp: 1 }; if (x = 5) { return 1; } while (p.hp = 0) { return 2; } return 0; }

@@ -51,7 +51,7 @@ const musicTab = async (prefix) => {
   await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0; })[0]; if (b) b.click(); })()`);
   await wait(`Array.prototype.some.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0 && (x.getAttribute('aria-selected') === 'true' || x.classList.contains('active')); })`, 5000);
 };
-const musicTextTab = () => musicTab('Text & Game');   // the tune list lives in the Text & Cart tab of the music tool
+const musicTextTab = () => ev("(function () { if (document.querySelector('#musicBody.mk-at-home')) return; const b = document.querySelector('#musicBody .mk-back'); if (b) b.click(); })()");   // the tunes of the game are the first page of the music tool
 // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => false });
 const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
@@ -317,7 +317,7 @@ await sect('sprite', async () => {
 
 await sect('music', async () => {
   await ev(tool('music'));
-  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item")', 8000), 'music: the panel loads');
+  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item, #musicBody .mk-empty button")', 8000), 'music: the panel loads');
   const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
   await ev(tool('code'));
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');

@@ -18,13 +18,17 @@ inline uint32_t hh3(int32_t x, int32_t y, int32_t z) {
     h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
     return h ^ (h >> 13);
 }
-inline int32_t fl(float x) {   // floor as a whole number; far past 2^30 it stops (a graphics chip would not know)
+// What a float that is no number (or infinite) becomes is said here: C++ leaves it open, x86-64 and ARM64 give different whole numbers.
+inline int32_t fl(float x) {   // floor as a whole number; far past 2^30 it stops (a graphics chip would not know); a NaN is the lowest, as the chip's clamp has it
     const float f = std::floor(x);
-    return int32_t(f < -1073741824.0f ? -1073741824.0f : (f > 1073741824.0f ? 1073741824.0f : f));
+    return int32_t(!(f > -1073741824.0f) ? -1073741824.0f : (f > 1073741824.0f ? 1073741824.0f : f));
 }
 inline int32_t sm(int32_t w) { return ((w * w >> 12) * (12288 - 2 * w)) >> 12; }   // 3t^2 - 2t^3 in 1/4096
 inline int32_t lp(int32_t a, int32_t b, int32_t w) { return a + (((b - a) * w) >> 12); }
-inline int32_t fx12(float v) { return int32_t((v - std::floor(v)) * 4096.0f); }       // the part past the whole number, 0 to 4096
+inline int32_t fx12(float v) {   // the part past the whole number, 0 to 4096 (an infinity and a NaN have none: 0)
+    const float p = (v - std::floor(v)) * 4096.0f;
+    return p > 0.0f ? int32_t(p) : 0;
+}
 
 // value noise, 0 to 1
 inline float noise2(float x, float y) {

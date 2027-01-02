@@ -3348,8 +3348,14 @@ void ThinLowerer::store_value_to_frame(const Expr& value, const Type* t, int32_t
             return;
         }
         // Write a place (local, global, field or element) straight into
-        // dst_off instead of materializing an intermediate temp first (all
-        // callers pass a fresh, unaliased frame slot).
+        // dst_off instead of materializing an intermediate temp first. Taken
+        // for granted: nothing the value reads lies in dst_off. Every caller
+        // keeps it by passing bytes no name stands for yet: a temp it has just
+        // acquired, or the place of a `let` whose name is bound afterwards
+        // (an assignment goes through a temp). A literal is written field by
+        // field for the same reason; a throw in between leaves a place behind
+        // that nobody can name. In a loop a `let` gets the same bytes again:
+        // a view that outlived the block of the round before sees them change.
         const bool is_place_node = ast_as<const Ident*>(&value) ||
                                    ast_as<const FieldExpr*>(&value) ||
                                    ast_as<const IndexExpr*>(&value);

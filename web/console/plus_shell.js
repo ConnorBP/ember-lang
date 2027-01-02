@@ -122,7 +122,9 @@
     STICK: [96, 108], DPAD: [92, 100], FACE: [44, 50],   // diameter or side (min, preferred)
     ZW: 40, ZH: 40, ZC: 40,           // tap zones of SELECT START (wide, high) and of L3 R3 and the ? button
     GAP: 4, PAD_OUT: 6, PAD_IN: 3,
-    FAB_W: 112, FAB_H: 44, FAB_RIGHT: 6, FAB_BOTTOM: 4,   // the floating Code button (phone shell), kept free in the right hand's lower corner
+    LINE_MIN: 72,                     // a narrower line of a link's game says nothing: on a small phone it stands there only when the phone is upright
+    LOW: 44,                          // on a phone: the room under the lower row for screen and sound (left) and the code (right), in the inner column beside the picture, and for the line of a link's game
+    HAND_MIN: 160,                    // the picture leaves each hand at least this
     MIN_SCREEN_W: 160,                // a smaller game screen is not worth a wide layout: the upright one is used
     SCREEN_W: 160, SCREEN_H: 144,
     BRAND_H: 30
@@ -142,6 +144,7 @@
     return { wing: Math.max(UP.WING_MIN, Math.min(cap, room)), cells: cells, need: need, ok: room >= UP.WING_MIN };
   }
   const lerp = function (pair, t) { return pair[0] + (pair[1] - pair[0]) * t; };
+  const lineAt = function (x, y, w, h) { return w >= WIDE.LINE_MIN ? { x: x, y: y, w: w, h: h } : null; };
 
   // One hand, in its own coordinates (x = 0 at the outer edge, y = 0 at the top edge), sized by sc in 0..1 between the minimum and preferred sizes.
   // Returns { rects, h } or null when it does not fit hw x hh. right: true for the right hand (rows differ; x is mirrored by the caller).
@@ -153,13 +156,14 @@
     const rows = right ? [dia, st] : [st, dp];
     const rowW = right ? [dia + W.GAP + W.ZW, st + W.GAP + W.ZC] : [st + W.GAP + W.ZC, dp + W.GAP + W.ZW];
     if (Math.max.apply(null, rowW) + W.PAD_OUT + W.PAD_IN > hw) return null;
-    const bottom = right && fab ? W.FAB_H + W.FAB_BOTTOM + W.GAP : W.GAP + 2;
+    const bottom = fab ? W.LOW : W.GAP + 2;
     const used = sh + rows[0] + rows[1] + bottom;
     const slack = hh - used - 2 * W.GAP;
     if (slack < 0) return null;
     const gap = W.GAP + Math.min(14, Math.floor(slack / 2));
     const y1 = sh + gap, y2 = y1 + rows[0] + gap;
     const rects = {};
+    let code = null, line = null;                                                  // the Code button; where the line of a link's game may stand
     const put = function (id, x, y, w, h, dw, dh) { rects[id] = { x: x, y: y, w: w, h: h, dw: dw || w, dh: dh || h }; };
     const x0 = function (w) { return W.PAD_OUT + Math.max(0, Math.floor((hw - W.PAD_OUT - W.PAD_IN - w) * 0.45)); };
     const inner = function (gx, gw) { return gx + gw - W.ZW; };                // the inner column (toward the screen) of a row group of width gw at gx
@@ -177,6 +181,7 @@
       put('stickR', sx, y2, st, st);
       put('btnR3', sx + st + W.GAP, y2 + 2, W.ZC, W.ZC, 34, 20);
       put('btnMute', sx + st + W.GAP, y2 + st - W.ZC - 2, W.ZC, W.ZC, 28, 28);
+      if (fab) code = { x: sx + st + W.GAP, y: y2 + st + 2, w: W.ZC, h: W.ZC };
     } else {
       const sx = x0(rowW[0]);
       put('stickL', sx, y1, st, st);
@@ -185,21 +190,51 @@
       put('dpad', dx, y2, dp, dp);
       put('btnSelect', dx + dp + W.GAP, y2 + 2, W.ZW, W.ZH, 38, 13);
       put('infoBtn', dx + dp + W.GAP + (W.ZW - W.ZC) / 2, y2 + dp - W.ZC - 2, W.ZC, W.ZC, 28, 28);
+      if (fab) { put('btnFx', dx + dp + W.GAP + (W.ZW - W.ZC) / 2, y2 + dp + 2, W.ZC, W.ZC, 28, 28); line = lineAt(W.PAD_OUT + 4, hh - W.ZC - 2, dx + dp - W.PAD_OUT - 4 - W.GAP, W.ZC); }
     }
     void inner;
-    return { rects: rects, bottom: y2 + rows[1], h: hh };
+    return { rects: rects, bottom: y2 + rows[1] + (fab ? W.LOW : 0), h: hh, code: code, line: line };
   }
 
-  // v: { w, h: the viewport; t, r, b, l: safe-area insets; dpr; fab: leave room for the floating Code button (the phone shell) }.
+  // The same for the classic handheld: on the left the D-pad with SELECT under it and two small buttons (screen and sound, keys) over it, on the right A and B with START under them and
+  // the speaker and the code over them. The thumbs lie a little under the middle; what leaves the game is out of their reach.
+  const PLAIN = { HAND_MIN: 144, PAD_OUT: 16, PAD_IN: 10, TOP: 8, SMALL: 44, DPAD: [104, 160], FACE: [54, 78], FACE_GAP: 10, DROP: 0.5, PILL_W: 64, PILL_H: 44, BOTTOM: 6, CLEAR: 14 };
+  function plainRects(hw, hh, right, sc, fab) {
+    const P = PLAIN, W = WIDE, room = hw - P.PAD_OUT - P.PAD_IN, rects = {};
+    function put(id, x, y, w, h, dw, dh) { rects[id] = { x: Math.round(x), y: Math.round(y), w: w, h: h, dw: dw === undefined ? w : dw, dh: dh === undefined ? h : dh }; }
+    const top = P.TOP + P.SMALL, below = hh - P.BOTTOM - P.PILL_H, mid = (top + below) / 2 + 6;
+    let bottom, code = null, line = null;
+    if (right) {
+      const f = Math.round(lerp(P.FACE, sc)), w = 2 * f + P.FACE_GAP, h = Math.round(f * (1 + P.DROP));
+      if (w > room || h + 2 * P.CLEAR > below - top) return null;
+      const x = P.PAD_OUT + (room - w) / 2, y = mid - h / 2;
+      put('btnA', x, y, f, f); put('btnB', x + f + P.FACE_GAP, y + f * P.DROP, f, f);
+      put('btnMute', P.PAD_OUT, P.TOP, P.SMALL, P.SMALL, 30, 30);
+      put('btnStart', hw - P.PAD_IN - P.PILL_W, below, P.PILL_W, P.PILL_H, 48, 15);
+      if (fab) code = { x: P.PAD_OUT + P.SMALL + W.GAP, y: P.TOP, w: P.SMALL, h: P.SMALL };
+      bottom = below + P.PILL_H;
+    } else {
+      const d = Math.round(lerp(P.DPAD, sc));
+      if (d > room || d + 2 * P.CLEAR > below - top) return null;
+      put('dpad', P.PAD_OUT + (room - d) / 2, mid - d / 2, d, d);
+      put('btnFx', P.PAD_OUT, P.TOP, P.SMALL, P.SMALL, 30, 30); put('infoBtn', P.PAD_OUT + P.SMALL + W.GAP, P.TOP, P.SMALL, P.SMALL, 30, 30);
+      put('btnSelect', hw - P.PAD_IN - P.PILL_W, below, P.PILL_W, P.PILL_H, 48, 15);
+      if (fab) line = lineAt(P.PAD_OUT, below, hw - P.PAD_IN - P.PILL_W - 16 - P.PAD_OUT, P.PILL_H);
+      bottom = below + P.PILL_H;
+    }
+    return { rects: rects, bottom: bottom, h: hh, code: code, line: line };
+  }
+
+  // v: { w, h: the viewport; t, r, b, l: safe-area insets; dpr; fab: a phone, with a Code button and room for the line of a link's game; plain: the classic handheld }.
   // Returns null when the viewport is not for the wide layout, else { area: {w, h}, body, bezel, screen: {w, h, cells}, rects: {id: {x, y, w, h, dw, dh}}, brand }.
   function wideLayout(v) {
-    const W = WIDE;
+    const W = WIDE, hands = v && v.plain ? plainRects : handRects;
     if (!v || !(v.w > v.h)) return null;
     const ins = { t: v.t || 0, r: v.r || 0, b: v.b || 0, l: v.l || 0 }, dpr = v.dpr > 0 ? v.dpr : 1;
     const aw = v.w - ins.l - ins.r, ah = v.h - ins.t - ins.b;
     const body = { x: W.MARGIN_X, y: W.MARGIN_Y, w: aw - 2 * W.MARGIN_X, h: ah - 2 * W.MARGIN_Y };
     const maxH = body.h - 2 * W.BODY_PAD_Y - W.BEZ_TOP - W.BEZ_BOT;
-    let cells = Math.floor(Math.min(maxH * dpr / W.SCREEN_H, (body.w - 2 * 160) * dpr / W.SCREEN_W));
+    let cells = Math.floor(Math.min(maxH * dpr / W.SCREEN_H, (body.w - 2 * (v.plain ? PLAIN.HAND_MIN : W.HAND_MIN)) * dpr / W.SCREEN_W));
     const css = function (n, cell) { return Math.ceil(n * cells / dpr - 1e-9); };
     for (; cells >= 1; cells--) {
       const sw = css(W.SCREEN_W), sht = css(W.SCREEN_H);
@@ -208,9 +243,10 @@
       const bezW = sw + 2 * W.BEZ_X, bezH = sht + W.BEZ_TOP + W.BEZ_BOT, hw = Math.floor((body.w - bezW) / 2);
       for (let k = 20; k >= 0; k--) {
         const sc = k / 20;
-        const L = handRects(hw, body.h, false, sc, v.fab), R = handRects(hw, body.h, true, sc, v.fab);
+        const L = hands(hw, body.h, false, sc, v.fab), R = hands(hw, body.h, true, sc, v.fab);
         if (!L || !R) continue;
         const bezel = { x: body.x + hw, y: body.y + Math.floor((body.h - bezH) / 2), w: bezW, h: bezH };
+        if (v.plain && body.h - 2 * W.BODY_PAD_Y - bezH >= W.BRAND_H) bezel.y = body.y + W.BODY_PAD_Y + Math.floor((body.h - 2 * W.BODY_PAD_Y - bezH - W.BRAND_H) / 2);      // the name stands under the picture: both together are in the middle
         const rects = {};
         Object.keys(L.rects).forEach(function (id) { const r = L.rects[id]; rects[id] = { x: body.x + r.x, y: body.y + r.y, w: r.w, h: r.h, dw: r.dw, dh: r.dh }; });
         const rx = body.x + body.w - hw;
@@ -219,7 +255,8 @@
         let brand = slack >= W.BRAND_H ? { x: bezel.x, y: bezel.y + bezH + 2, w: bezW, h: W.BRAND_H } : null;
         if (!brand && body.h - L.bottom >= W.BRAND_H + 10 + W.GAP && hw >= 130) brand = { x: body.x + W.PAD_OUT, y: body.y + body.h - W.BRAND_H - 10, w: hw - W.PAD_OUT - W.PAD_IN, h: W.BRAND_H };   // else under the left hand
         return { area: { w: aw, h: ah }, body: body, bezel: bezel, screen: { w: sw, h: sht, cells: cells, x: bezel.x + W.BEZ_X, y: bezel.y + W.BEZ_TOP }, rects: rects, brand: brand, hand: hw, scale: sc,
-          fab: v.fab ? { x: aw - W.FAB_RIGHT - W.FAB_W, y: ah - W.FAB_BOTTOM - W.FAB_H, w: W.FAB_W, h: W.FAB_H } : null };
+fab: R.code ? { x: rx + hw - R.code.x - R.code.w, y: body.y + R.code.y, w: R.code.w, h: R.code.h } : null,
+          line: L.line ? { x: body.x + L.line.x, y: body.y + L.line.y, w: L.line.w, h: L.line.h } : null };
       }
     }
     return null;
@@ -441,7 +478,7 @@
 
 
     // ---- the sideways layout: wideLayout()'s rectangles onto the page's elements (inline left, top, width and height; the shell gets the class pw) ----
-    const WIDE_IDS = ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn', 'btnMute'];
+    const WIDE_IDS = ['stickL', 'stickR', 'dpad', 'btnA', 'btnB', 'btnX', 'btnY', 'btnL1', 'btnL2', 'btnR1', 'btnR2', 'btnL3', 'btnR3', 'btnSelect', 'btnStart', 'infoBtn', 'btnMute', 'btnFx'];
     let wideOn = false;
     function wideEl(id) { return (shellEl && shellEl.querySelector('#' + id)) || (doc ? doc.getElementById(id) : null); }
     function setBox(node, r, vars) {
@@ -456,8 +493,8 @@
     function setWide(L, tops) {
       if (!shellEl) return false;
       const bezel = shellEl.querySelector('.bezel'), well = shellEl.querySelector('.well'), brand = shellEl.querySelector('.brand');
-      if ((!!L && currentShell === 'plus') !== wideOn) clear();     // a rotation moves every control under the thumbs: what was held is released
-      if (!L || currentShell !== 'plus') {
+      if (!!L !== wideOn) clear();     // a rotation moves every control under the thumbs: what was held is released
+      if (!L) {
         if (wideOn || shellEl.classList.contains('pw')) {
           shellEl.classList.remove('pw', 'pw-nobrand');
           ['left', 'top', 'width', 'height'].forEach(function (k) { shellEl.style[k] = ''; });
@@ -477,7 +514,7 @@
       const st = shellEl.style;
       st.left = t.l + 'px'; st.top = t.t + 'px'; st.width = L.area.w + 'px'; st.height = L.area.h + 'px';
       st.setProperty('--pw-bx', L.body.x + 'px'); st.setProperty('--pw-by', L.body.y + 'px'); st.setProperty('--pw-bw', L.body.w + 'px'); st.setProperty('--pw-bh', L.body.h + 'px');
-      WIDE_IDS.forEach(function (id) { const e = wideEl(id); if (e && L.rects[id]) setBox(e, L.rects[id], true); });
+      WIDE_IDS.forEach(function (id) { const e = wideEl(id); if (e && L.rects[id]) setBox(e, L.rects[id], true); else if (e) clearBox(e); });
       if (bezel) setBox(bezel, L.bezel);
       if (well) { well.style.width = L.screen.w + 'px'; well.style.height = L.screen.h + 'px'; }
       if (brand && L.brand) setBox(brand, L.brand);
@@ -564,6 +601,7 @@
     PLUS_CAPS: PLUS_CAPS,
     WIDE: WIDE,
     wideLayout: wideLayout,
+    handsFit: function (hw, hh, fab, plain) { const f = plain ? plainRects : handRects; return !!(f(hw, hh, false, 0, fab) && f(hw, hh, true, 0, fab)); },      // do the smallest buttons fit beside the picture?
     uprightWing: uprightWing,
     create: create
   };

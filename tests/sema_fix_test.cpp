@@ -450,6 +450,40 @@ static void test_global_initializers() {
     check(inner[0] == 0 && inner[1] == 0, "K2: embedded slice header is never forged from literal data");
 }
 
+// ---------------------------------------------------------------- one NaN
+// The bytes a global starts with are the same on every machine: a NaN folded by the compiler is the one pattern, whatever the
+// processor makes of 0.0 / 0.0 (x86-64 sets the sign, so this test is red there without numconv::f64_bits / f32_bits).
+static void test_global_nan_bytes() {
+    const std::unordered_map<std::string, NativeSig> natives;
+    Program p;
+    check(parse_src("struct P { a: f32; b: f64; }\n"
+                    "global d: f64 = (0.0 / 0.0);\n"
+                    "global f: f32 = -(0.0f / 0.0f);\n"
+                    "global a: f64[2] = [1.5, (1e300 * 1e300) - (1e300 * 1e300)];\n"
+                    "global s: P = P { a: (0.0f / 0.0f), b: -(0.0 / 0.0) };\n"
+                    "fn main() -> i64 { return 0; }\n", p), "NaN: parse");
+    auto slots = slots_for(p);
+    auto layouts = build_struct_layouts(p);
+    check(sema(p, natives, slots, 0, nullptr, &layouts, nullptr).ok, "NaN: sema ok");
+    std::vector<uint8_t> block(48, 0);
+    std::unordered_map<std::string, uint32_t> index{{"d", 0}, {"f", 1}, {"a", 2}, {"s", 3}};
+    std::unordered_map<std::string, uint32_t> offsets{{"d", 0}, {"f", 8}, {"a", 16}, {"s", 32}}, sizes{{"d", 8}, {"f", 4}, {"a", 16}, {"s", 16}};
+    std::unordered_map<std::string, const Type*> types;
+    for (const auto& g : p.globals) types[g.name] = g.ty.get();
+    GlobalInitCtx gic{block, index, types};
+    gic.offsets = &offsets; gic.sizes = &sizes; gic.structs = &layouts;
+    eval_global_initializers(p, gic);
+    auto u64_at = [&](size_t o) { uint64_t v; std::memcpy(&v, block.data() + o, 8); return v; };
+    auto u32_at = [&](size_t o) { uint32_t v; std::memcpy(&v, block.data() + o, 4); return v; };
+    const uint64_t nan64 = 0x7ff8000000000000ull;
+    const uint32_t nan32 = 0x7fc00000u;
+    check(u64_at(0) == nan64, "NaN: an f64 global");
+    check(u32_at(8) == nan32, "NaN: an f32 global, with a minus in front");
+    check(u64_at(16) == 0x3ff8000000000000ull && u64_at(24) == nan64, "NaN: an element of an array, and its neighbour keeps its bits");
+    check(u32_at(32 + size_t(layouts.at("P").fields.at("a").offset)) == nan32 &&
+          u64_at(32 + size_t(layouts.at("P").fields.at("b").offset)) == nan64, "NaN: the fields of a struct");
+}
+
 // ---------------------------------------------------------------- K6
 static void test_globals_cap() {
     const std::unordered_map<std::string, NativeSig> natives;
@@ -1868,6 +1902,28 @@ static void test_layout_c() {
           "GA-LANG-17: validate_thin_function rejects size % alignment != 0");
 }
 
+// The body of a function literal is checked with the scopes put back that stood round it. A scope with many names is looked through by an index, and that index must be the
+// one of the same scope, not the one of whatever function was checked last.
+static void test_literal_scope_index() {
+    auto many = [](const char* letter, int n) {
+        std::string s;
+        for (int i = 0; i < n; ++i) s += std::string("    let ") + letter + std::to_string(i) + ": i64 = " + std::to_string(i) + ";\n";
+        return s;
+    };
+    for (const int place : {3, 71, 900}) {       // where the last function has a variable called like the global: inside the first function's list, at its end, far beyond it
+        const std::string src = "global helper: i64 = 7;\nfn take(f: fn(i64) -> i64) -> i64 { return f(1); }\n"
+            "fn first() -> i64 {\n" + many("a", 71) + "    return take(fn(q: i64) -> i64 { return helper + q; });\n}\n"
+            "fn last() -> i64 {\n" + many("b", place) + "    let helper: i64 = 5;\n" + many("c", 80) + "    return c1;\n}\n";
+        Program p;
+        if (!parse_src(src, p)) { check(false, "a literal's names after a function with many: parse"); continue; }
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        const SemaResult r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr, nullptr);
+        for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
+        check(r.ok && r.errors.empty(), "a literal finds the global it names, whatever the last function calls its variables");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1875,6 +1931,7 @@ int main() {
     test_xmod_callables();
     test_lambda_env_escape_marker();
     test_global_initializers();
+    test_global_nan_bytes();
     test_globals_cap();
     test_struct_chain();
     test_else_if_chain();
@@ -1890,6 +1947,7 @@ int main() {
     test_match_exhaustiveness_warning();
     test_const_view_warnings();
     test_layout_c();
+    test_literal_scope_index();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

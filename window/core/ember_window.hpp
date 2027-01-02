@@ -106,7 +106,7 @@ enum EwPhase : uint32_t { EW_IN_ENTRY = 1, EW_IN_STEP = 2, EW_IN_DRAW = 4 };
     X("__ember_list_push", 0) X("__ember_list_insert", 0) X("__ember_list_pop", 0) X("__ember_list_remove", 0) \
     X("__ember_list_remove_swap", 0) X("__ember_list_set_len", 0) X("__ember_list_reserve", 0) \
     X("__ember_map_find", 1) X("__ember_map_at", 1) X("__ember_map_found", 1) X("__ember_map_find_text", 1) X("__ember_map_at_text", 1) \
-    X("__ember_text_eq", 1) X("__ember_map_put", 2) X("__ember_map_put_text", 2) \
+    X("__ember_text_eq", 1) X("__ember_text_cmp", 1) X("__ember_map_put", 2) X("__ember_map_put_text", 2) \
     X("__ember_map_remove", 0) X("__ember_map_remove_text", 0) X("__ember_map_set_text", 0)
 
 // ---- one step's input ----------------------------------------------------------------------------------------------------

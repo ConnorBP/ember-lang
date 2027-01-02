@@ -1,0 +1,57 @@
+// TUNE EXAMPLE: ONE THEME, FOUR FORMS (our own, for this skill): the same two-bar motif as a title, a night, an ending and a chase.
+// Take it by copying the blocks you need into your game's music.ember, change the motif and the names, and call tune_NAME() where the moment starts.
+// The editor's Music tab opens each block as a piano roll. The motif is written once, as scale steps; what changes is mode, key, speed, wave, lanes.
+
+// The theme: a 2-bar motif written as scale steps: 0...2...4...7... then 9...7...4.2.0...
+// @tune hearth begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// The theme as it first sounds: D major, 128 bpm, 4 bars. Call tune_hearth(); in the title.
+fn tune_hearth() {
+    music(r"""tune hearth tps 7 key D mode major lead pulse 7 bass triangle 8
+lead   0...2...4...7...|9...7...4.2.0...|0...2...4...7...|9...7...4...0---
+bass   r.......o.......|r.......f.......|r.......o.......|r.......f...r...
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.
+chords 0304
+    """);
+}
+// @tune hearth end
+
+// @tune night begin  gen=1 mood=wistful seed=2 rolls=0.0.0.0.0
+// The same motif at night: the same steps, dorian, slower, a soft triangle, no drums. Call tune_night();.
+fn tune_night() {
+    music(r"""tune night tps 11 key D mode dorian lead triangle 6 bass triangle 7 glide 160
+lead   0...2...4...7...|9...7...4.2.0...|----------------|0...2...4...-...
+bass   r...............|r...............|r...............|f...............
+arp    ----------------|----------------|----------------|----------------
+drums  ................|................|................|................
+chords 0505
+    """);
+}
+// @tune night end
+
+// @tune farewell begin  gen=1 mood=wistful seed=3 rolls=0.0.0.0.0
+// The same motif at the end: minor, very slow, only its first bar, then it does not finish. Call tune_farewell();.
+fn tune_farewell() {
+    music(r"""tune farewell tps 13 key D mode minor lead triangle 6 bass triangle 6 glide 220
+lead   0.......2.......|4.......7...----|----------------|0...............
+bass   r...............|f...............|r...............|r...............
+arp    ----------------|----------------|----------------|----------------
+drums  ................|................|................|................
+chords 0545
+    """);
+}
+// @tune farewell end
+
+// @tune chase begin  gen=1 mood=tense seed=4 rolls=0.0.0.0.0
+// The same motif as a threat: phrygian, faster, played twice as quick by a buzzing saw over a driving bass, and it climbs.
+fn tune_chase() {
+    music(r"""tune chase tps 6 key D mode phrygian lead saw 6 bass saw 7
+lead   0.2.4.7.9.7.4.2.|0.2.4.7.9.7.4.2.|2.4.7.9.b.9.7.4.|2.4.7.9.b.9.7.4.|0.2.4.7.9.7.4.2.|0.2.4.7.9.7.4.2.|4.7.9.b.d.b.9.7.|9.b.d.e.d.b.9.7.
+bass   r.r.r.r.o.o.o.o.|r.r.r.r.f.f.f.f.|r.r.r.r.o.o.o.o.|r.r.r.r.f.f.f.f.|r.r.r.r.o.o.o.o.|r.r.r.r.f.f.f.f.|r.r.r.r.o.o.o.o.|r.r.r.r.f.f.r.r.
+arp    ----------------|----------------|----------------|----------------|----------------|----------------|----------------|----------------
+drums  1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.4.|1.4.2.4.1.4.2.7.
+chords 01010101
+vary lead every 8 for 4 mode ornament seed 1709
+    """);
+}
+// @tune chase end

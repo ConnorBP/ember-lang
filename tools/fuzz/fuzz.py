@@ -7,7 +7,7 @@
   fuzz.py shrink --build DIR FILE [--out FILE]        reduce a program that shows a difference
 
 What is compared, per program (entry `main`, which folds everything into an i64):
-  * back ends, at one pass setting: the ThinIR interpreter, the native JIT, the WebAssembly module (the carts' imported-memory
+  * back ends, at one pass setting: the ThinIR interpreter, the native JIT at its levels 0, 1 and 2, the WebAssembly module (the carts' imported-memory
     form) and, when asked for, the AArch64 JIT under qemu. The whole line must be equal: result bits or trap (reason, line,
     column, operands), budget units, and a hash of the globals.
   * pass settings (none, default, the full recipe): result, trap reason and globals must not change.
@@ -37,6 +37,9 @@ import gen as genmod  # noqa: E402
 FULL = "ssa,constprop,forward,copyprop,instcombine,dce,licm,dse,bounds-elim,simplifycfg,gvn,sccp,lsr,unroll,spill_elim,peephole,tco"
 PASS_CONFIGS = ["none", "default", FULL]
 TIMEOUT = 30
+# The tree-walker's runner has twenty times the budget of the others (math_matrix_runner.cpp, kBudget in backend_conf_runner.cpp), so a program
+# that runs out of it there goes on to its result here: about one in a hundred thousand, and no difference (seeds 12073608 and 17062232).
+OUT_OF_BUDGET = "budget exceeded"
 
 
 def find_node():
@@ -50,7 +53,8 @@ def find_node():
 
 
 class Tools:
-    def __init__(self, build, a64=None, node=None, use_tw=True, use_wasm=True, mutant=0):
+    def __init__(self, build, a64=None, node=None, use_tw=True, use_wasm=True, mutant=0, interp_fault=0):
+        self.interp_fault = interp_fault   # a deliberate fault in the interpreter's decoder (the control of the feature "hot")
         self.mutant = mutant    # backend_conf_runner_mut --mutant N: an emitter with a deliberate fault (the control of the campaign)
         self.runner = os.path.join(build, "backend_conf_runner_mut" if mutant else "backend_conf_runner")
         self.tw = os.path.join(build, "math_matrix_runner")
@@ -122,23 +126,37 @@ def parse_native(text):
         elif line.startswith("jit-compile-failed"):
             per["jit"] = "JIT-COMPILE-FAILED " + line
         else:
-            m = re.match(r"^(interp|jit) (\S+) (.*)$", line)
+            m = re.match(r"^(interp|jit[12]?) (\S+) (.*)$", line)
             if m:
                 per[m.group(1)] = m.group(3)
     return per, info
 
 
-def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
+# A struct among the globals that holds a slice holds its address, and that is another one on every back end: a program that says so in its first lines
+# (gen_far.py) is compared without the hash of the raw bytes of the globals. Its checksum covers every field of them.
+ADDRESSES = "// addresses among the globals"
+
+
+def run_config(tools, path, *a, **k):
+    per, info = run_config_raw(tools, path, *a, **k)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        if ADDRESSES in f.read(400):
+            per = {n: re.sub(r" GHASH [0-9a-f]+$", " GHASH 0", v) for n, v in per.items()}
+    return per, info
+
+
+def run_config_raw(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
     """One pass setting: interp, jit, wasm (and a64). Returns (dict backend -> text, info)."""
     wasm = os.path.join(tmp, f"{tag}.wasm")
     mut = ["--mutant", str(tools.mutant)] if tools.mutant else []
+    mut += ["--interp-fault", str(tools.interp_fault)] if tools.interp_fault else ["--interp-audit"]
     if depth:
         mut += ["--depth", str(depth)]
     if budget:
         mut += ["--budget", str(budget)]
     if debug:
         mut += ["--debug"]
-    rc, out, err = sh([tools.runner, "--imported", "--passes", passes, "--wasm-out", wasm, "--cases", "main", path] + mut)
+    rc, out, err = sh([tools.runner, "--imported", "--levels", "--passes", passes, "--wasm-out", wasm, "--cases", "main", path] + mut)
     if rc == 124:
         return {"interp": "TIMEOUT", "jit": "TIMEOUT"}, {"refused": [], "compile_error": None, "timeout": True}
     per, info = parse_native(out)
@@ -152,15 +170,13 @@ def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
     if tools.use_wasm and not debug and not info["refused"] and os.path.exists(wasm):
         per["wasm"] = tools.wasm_run(wasm, "main", depth, budget)
     if tools.a64:
-        rc2, out2, err2 = sh(tools.a64 + ["--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--budget", str(budget)] if budget else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
+        rc2, out2, err2 = sh(tools.a64 + ["--levels", "--passes", passes, "--cases", "main"] + (["--depth", str(depth)] if depth else []) + (["--budget", str(budget)] if budget else []) + (["--debug"] if debug else []) + [path], timeout=TIMEOUT * 6)
         p2, i2 = parse_native(out2)
         if rc2 != 0 and "jit" not in p2:
             per["a64-jit"] = f"RUNNER-EXIT {rc2}"
         else:
-            if "interp" in p2:
-                per["a64-interp"] = p2["interp"]
-            if "jit" in p2:
-                per["a64-jit"] = p2["jit"]
+            for n in p2:
+                per["a64-" + n] = p2[n]
     return per, info
 
 
@@ -201,6 +217,11 @@ def perturb(text):
     return text.replace("TRAP ", "TRAP x-", 1)
 
 
+def tw_lacks(line):
+    """The program uses something ember_cli does not offer its programs (a native of the test runner, growable lists): nothing to compare."""
+    return line.startswith("NO-OUTPUT") and ("unknown function" in line or "growable lists are not available here" in line)
+
+
 def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     """Run a program everywhere. Returns dict(status, diffs=[(signature, text)], lines, wasm_refused, first)."""
     res = {"status": "ok", "diffs": [], "lines": {}, "wasm_refused": None, "ran": set()}
@@ -216,12 +237,12 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
             res["diffs"].append(("harness:runner:TIMEOUT", f"passes={p if len(p) < 20 else 'full'}: the runner did not finish in {TIMEOUT} s"))
             return res
         want = os.environ.get("FUZZ_PERTURB", "")
-        if want in ("jit", "wasm") and want in per:
+        if want in ("jit", "jit1", "jit2", "wasm") and want in per:
             per[want] = perturb(per[want])
         if want == "passes" and p == configs[-1] and "interp" in per:
             per["interp"] = perturb(per["interp"])
-        if want == "a64" and "a64-jit" in per:
-            per["a64-jit"] = perturb(per["a64-jit"])
+        if want == "a64" and "a64-jit2" in per:
+            per["a64-jit2"] = perturb(per["a64-jit2"])
         cfgs[p] = per
         res.setdefault("ran", set()).update(per)
         if info["refused"]:
@@ -259,7 +280,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
         res["lines"]["none@debug"] = per
         if want_tw and tools.use_tw and "interp" in per:
             twd = run_tw(tools, path, debug=True)
-            if twd.startswith("NO-OUTPUT") and "unknown function" in twd:
+            if tw_lacks(twd):
                 twd = None
             if twd is not None:
                 res["ran"].add("tw-debug")
@@ -267,12 +288,12 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
                 b0 = split_line(per["interp"])
                 wantd = (f"RESULT {int(b0['value'], 16) - (1 << 64) if int(b0['value'], 16) >= 1 << 63 else int(b0['value'], 16)}"
                          if b0["kind"] == "result" else f"TRAP {b0.get('reason')}")
-                if twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
+                if b0.get("reason") != OUT_OF_BUDGET and twd != wantd and not (twd.startswith("TRAP") and wantd.startswith("TRAP") and b0.get("reason") in twd):
                     res["diffs"].append(("tw-debug:" + ("result" if b0["kind"] == "result" else "trap"), f"debug: interp [{per['interp']}] vs tree-walker [{twd}]"))
     # (1) back ends against each other at every pass setting
     for p, per in cfgs.items():
         pn = p if len(p) < 20 else "full"
-        names = [n for n in ("interp", "jit", "wasm", "a64-interp", "a64-jit") if n in per]
+        names = [n for n in ("interp", "jit", "jit1", "jit2", "wasm", "a64-interp", "a64-jit", "a64-jit1", "a64-jit2") if n in per]
         ref = names[0] if names else None
         for n in names[1:]:
             if per[n] != per[ref]:
@@ -303,7 +324,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     # (3) tree-walker
     if want_tw and tools.use_tw and base is not None:
         tw = run_tw(tools, path)
-        if tw.startswith("NO-OUTPUT") and "unknown function" in tw:
+        if tw_lacks(tw):
             tw = None                  # a math native: math_matrix_runner does not register them, so not run on the tree-walker
         elif not tw.startswith(("NO-OUTPUT", "TIMEOUT")):
             res["ran"].add("tw")
@@ -320,7 +341,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
             else f"TRAP {b0.get('reason')}"
         if tw.startswith("TIMEOUT"):
             res["diffs"].append(("harness:tw:TIMEOUT", "the tree-walker timed out"))
-        elif tw != want and not (tw.startswith("TRAP") and want.startswith("TRAP") and b0.get("reason") in tw):
+        elif b0.get("reason") != OUT_OF_BUDGET and tw != want and not (tw.startswith("TRAP") and want.startswith("TRAP") and b0.get("reason") in tw):
             res["diffs"].append((f"tw:{'result' if b0['kind'] == 'result' else 'trap'}", f"interp none [{base}] vs tree-walker [{tw}]"))
     if res["diffs"]:
         res["status"] = "diff"
@@ -457,7 +478,7 @@ def one_seed(tools, seed, size, feats, outdir):
 
 
 def cmd_run(a):
-    tools = Tools(a.build, a.a64, mutant=a.mutant)
+    tools = Tools(a.build, a.a64, mutant=a.mutant, interp_fault=a.interp_fault)
     feats = [x for x in a.feature.split(",") if x] or None
     outdir = a.out
     os.makedirs(outdir, exist_ok=True)
@@ -610,7 +631,8 @@ def main():
     r.add_argument("--stop-after", type=int, default=0, help="stop after this many programs with a difference (the mutant campaign)")
     r.add_argument("--shrink-seconds", type=int, default=240)
     r.add_argument("--min-compared", type=int, default=0)
-    r.add_argument("--mutant", type=int, default=0, help="run against backend_conf_runner_mut with fault N of the wasm emitter (1..22): it must be found")
+    r.add_argument("--mutant", type=int, default=0, help="run against backend_conf_runner_mut with fault N of the wasm emitter (1..27): it must be found")
+    r.add_argument("--interp-fault", type=int, default=0, help="run with fault N of the interpreter's decoder (interp_bc::BcFault): it must be found")
     r.add_argument("--floor", action="append", default=[], help="BACKEND=N: at least N programs must have run on that back end")
     r.add_argument("--max-reject-pct", type=float, default=None)
     f = sub.add_parser("file")

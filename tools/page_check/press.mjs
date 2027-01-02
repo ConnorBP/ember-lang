@@ -2,6 +2,8 @@
 //   before  the element is there and shown, it lies still over two pictures of the page (requestAnimationFrame, not a time: a busy machine draws two pictures
 //           in a second), no transition is running on it or on a sheet it lies in, and it is what lies under its own middle;
 //   after   the page got a click ON that element. A click that landed elsewhere, or none, is an error that says where the press went and where the element is now.
+//           { key: true } for the handheld's own buttons: they act when the finger goes down, so down and up ON the button are what counts. A browser on a busy
+//           machine takes a finger that lay there for half a second for a long one and sends no click at all; the button has done its work all the same.
 // A check must not press a second time when nothing came of a press: that hides a page that loses presses (2026-12: the status line under the editor
 // grew by a row four times a second and moved the panels' buttons away under the press; checks that pressed again called that luck).
 //   const press = makePress(g, { touch: () => false });      g: the session of ../display/gl/cdp.mjs
@@ -74,8 +76,9 @@ export function makePress(g, opts = {}) {
     await Promise.all(sent);
     // (no __press: the press opened another page)
     let seen = null;
-    for (let t = 0; t < (o.answer || 10000); t += 50) { seen = await g.ev('window.__press && window.__press.el ? window.__press.seen : { click: { on: true } }'); if (seen && seen.click) break; await sleep(50); }
-    if (!seen || !seen.click || !seen.click.on) {
+    for (let t = 0; t < (o.answer || 10000); t += 50) { seen = await g.ev('window.__press && window.__press.el ? window.__press.seen : { click: { on: true } }'); if (seen && (seen.click || (o.key && seen.pointerup))) break; await sleep(50); }
+    const got = seen && (o.key ? seen.pointerdown && seen.pointerdown.on && seen.pointerup : seen.click);
+    if (!got || !got.on) {
       const w = (k) => (seen && seen[k] ? seen[k].what : 'none');
       throw new Error('the press on ' + name + ' at ' + Math.round(r.x) + ',' + Math.round(r.y) + ' was lost: down on ' + w('pointerdown') + ', up on ' + w('pointerup') + ', click on ' + w('click') + '; the element is now ' + (await g.ev('window.__press ? window.__press.at() : "in another page"')));
     }

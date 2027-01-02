@@ -733,13 +733,16 @@ struct FnState {
 
 class Writer {
 public:
-    Writer(const Program& p, const GlobalsBlock& gb, const StructLayoutTable& lay, GlslOut& o) : prog_(p), gb_(gb), lay_(lay), out_(o) {}
+    Writer(const Program& p, const GlobalsBlock& gb, const StructLayoutTable& lay, GlslOut& o, const std::set<std::string>& marked) : prog_(p), gb_(gb), lay_(lay), out_(o), marked_(marked) {}
+
+    // The things of the game (GameName::id) whose names met another name in the text just written. Empty: every name is its own.
+    const std::set<std::string>& clashes() const { return clashes_; }
 
     bool run(const FuncDecl& root) {
         root_ = &root;
+        std::string root_name;
         try {
-            const std::string name = emit_fn(root);
-            (void)name;
+            root_name = emit_fn(root);
         } catch (Stop&) {
             return false;
         }
@@ -801,21 +804,22 @@ public:
         if (uses_umod_) g += "uint e_umod(uint a, uint b) { return b == 0u ? 0u : a % b; }\n";
         if (uses_noise_) { g += kNoiseGlsl; g += noise_layers3_glsl(); }
         if (!out_.turn_cost.empty()) g += "int e_left = " + std::to_string(kShaderTurnBudget) + ";   // the steps the loops with an exit may still take (plan 10.1)\n";
+        find_clashes(g);   // (all of the console's own text stands in g now, and nothing of the game yet)
         for (const ShaderArray& a : out_.arrays) {
             g += "uniform usampler2D " + a.glsl_name + ";\n";
-            g += "uint e_a_" + sanitize(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
+            g += "uint " + cells_name(a.key) + "(int i) { return (i >= 0 && i < " + std::to_string(a.len) + ") ? texelFetch(" + a.glsl_name +
                  ", ivec2(i & " + std::to_string(kArrayRow - 1) + ", i >> 11), 0).r : 0u; }\n";
         }
         if (uses_sget_)   // a pixel of sprite id: 0 to 15, -1 where it is clear or outside the sprite (the sheet holds 255 there), as the game's own sget
             g += "int e_sget(int id, int x, int y) {\n  if (id < 0 || id >= 64 || x < 0 || y < 0 || x >= 32 || y >= 32) return -1;\n  uint v = e_a_0sheet(id * 1024 + y * 32 + x);\n  return v < 16u ? int(v) : -1;\n}\n";
         for (const ShaderUniform& u : out_.uniforms)
-            g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " e_" + sanitize(u.key) + ";\n";
+            g += std::string("uniform ") + (u.kind == 0 ? "float" : "int") + " " + u.glsl_name + ";\n";
         g += struct_text_;
         for (const int slot : order_) g += fns_[slot].glsl;
         if (out_.grid_w > 0) {
             g += "void main() {\n";
             g += "  ivec2 p = ivec2(gl_FragCoord.xy);\n";
-            g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(e_" : "uint(e_") + sanitize(root.name) + "(p.x, p.y)), 0u, 0u, 1u);\n";
+            g += std::string("  o_grid = uvec4(") + (out_.grid_float ? "floatBitsToUint(" : "uint(") + root_name + "(p.x, p.y)), 0u, 0u, 1u);\n";
             g += "}\n";
             shorten(g);
             if (int64_t(g.size()) > kShaderTextLimit) {
@@ -832,7 +836,7 @@ public:
             else
                 g += "  float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
                      std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
-            g += "  int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+            g += "  int v = " + root_name + "(e_px, e_py);\n";
             if (may_leave)
                 g += "  if (v < 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); return; }\n";
             g += "  int dp = (v >> 16) & 32767, lb = (v >> 8) & 127, c = v & 15;\n";
@@ -853,7 +857,7 @@ public:
         else   // `@shader(w, h)`: every w x h block of the screen takes the value worked out at its corner (the CPU version does the same)
             g += "    float e_px = float(int(gl_FragCoord.x) / " + std::to_string(out_.pw) + " * " + std::to_string(out_.pw) + ") + u_view.x, e_py = float(int(gl_FragCoord.y) / " +
                  std::to_string(out_.ph) + " * " + std::to_string(out_.ph) + ") + u_view.y;\n";
-        g += "    int v = e_" + sanitize(root.name) + "(e_px, e_py);\n";
+        g += "    int v = " + root_name + "(e_px, e_py);\n";
         if (may_leave) {
             g += "    if (v < 0) {                                 // leave the pixel: the game's own, whatever it drew beneath the call\n";
             g += "      if (u_fuse == 0) { o_col = vec4(16.0 / 255.0, 1.0, 1.0, 1.0); o_idx = vec4(0.0); o_lvl = vec4(0.0); return; }   // the long way: red 16 (colours are 0..15), and the fix-up pass puts the pixel back\n";
@@ -922,8 +926,112 @@ private:
         std::string r;
         for (char c : s) r += (std::isalnum((unsigned char)c) || c == '_') ? c : '_';
         for (size_t i; (i = r.find("__")) != std::string::npos;) r.replace(i, 2, "_u");   // GLSL reserves names with two underscores
+        if (!r.empty() && r[0] == '_') r.insert(0, 1, 'u');                                 // (what stands before the name ends in one)
         return r;
     }
+
+    // ---- the names of the game in the chip's text ----
+    // A name of the game is "e_" and the name, as the console's own are. So it can meet one of those (a function `imod`, a local `lit`) or another of the game: functions of one name in two
+    // namespaces, `a__b` beside `a_ub`, a local `hero_x` beside the field `hero.x`. The writer notes who has which name; what has met another is written once more with a mark made of its
+    // whole name (shader_to_glsl). A shader whose names are all different, nearly every one, keeps its text to the letter, and the handheld the programs it has built.
+    struct GameName { std::string id, types; bool fn = false, global = false; };   // id: what it is in the game; types: of a function's parameters (GLSL tells functions of one name apart by them)
+    std::string marked(const std::string& base, const std::string& id) const {
+        if (!marked_.count(id)) return base;
+        uint32_t h = 2166136261u;
+        for (char c : id) h = (h ^ uint8_t(c)) * 16777619u;
+        char mark[16];
+        std::snprintf(mark, sizeof mark, "%sx%08x", base.back() == '_' ? "" : "_", unsigned(h));
+        return base + mark;
+    }
+    void note_name(const std::string& name, const GameName& who) {
+        std::vector<GameName>& v = names_[name];
+        for (GameName& o : v) if (o.id == who.id) { o.global = o.global || who.global; return; }
+        v.push_back(who);
+    }
+    std::string var_name(const std::string& key, bool global = false) {   // a local, a parameter, a global (by its key)
+        const std::string id = "v " + key, r = marked("e_" + sanitize(key), id);
+        note_name(r, {id, "", false, global});
+        return r;
+    }
+    std::string cells_name(const std::string& key) {   // the function that reads a cell of the array
+        const std::string id = "a " + key, r = marked("e_a_" + sanitize(key), id);
+        note_name(r, {id, "int,", true});
+        return r;
+    }
+    static std::string fn_id(const FuncDecl& fn) { return "f " + std::to_string(fn.slot) + " " + fn.name; }
+    // the library's vox_clear is a function of the console's own text, and so is its name (special_vox)
+    static bool is_library_clear(const FuncDecl& fn) {
+        if (fn.name != "vox_clear" || fn.params.size() != 3 || fn.body.stmts.empty()) return false;
+        auto* first = ast_as<const ExprStmt*>(static_cast<const Stmt*>(fn.body.stmts[0].get()));
+        auto* call = first ? ast_as<const CallExpr*>(static_cast<const Expr*>(first->expr.get())) : nullptr;
+        return call && call->name == "__vox_cfrom";
+    }
+    std::string fn_name(const FuncDecl& fn) const { return is_library_clear(fn) ? std::string("e_vox_clear") : marked("e_" + sanitize(fn.name), fn_id(fn)); }
+
+    // own: the console's part of the text. Its functions (name and the types of their parameters) and its variables, as far as they stand outside every function.
+    void find_clashes(const std::string& own) {
+        std::map<std::string, std::set<std::string>> fns;
+        std::set<std::string> vars, called;
+        std::vector<std::string> word;                    // the words since the last `;`, `}` or preprocessor line, outside braces and parentheses
+        int brace = 0;
+        auto is_word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+        for (const auto& f : fns_) {   // what the game's functions call: only there can a local hide a function
+            const std::string& t = f.second.glsl;
+            for (size_t i = t.find('('); i != std::string::npos; i = t.find('(', i + 1)) { size_t b = i; while (b > 0 && is_word(t[b - 1])) --b; if (b < i) called.insert(t.substr(b, i - b)); }
+        }
+        for (size_t i = 0; i < own.size();) {
+            const char c = own[i];
+            if (c == '/' && own.compare(i, 2, "//") == 0) { i = std::min(own.find('\n', i), own.size()); continue; }
+            if (c == '#') { do { i = std::min(own.find('\n', i), own.size()); } while (i < own.size() && own[i - 1] == '\\' && ++i); word.clear(); continue; }
+            if (c == '{') { ++brace; ++i; continue; }
+            if (c == '}') { if (brace > 0) --brace; word.clear(); ++i; continue; }
+            if (brace > 0) { ++i; continue; }
+            if (c == '(') {
+                int deep = 0;
+                size_t e = i;
+                do { if (own[e] == '(') ++deep; if (own[e] == ')') --deep; ++e; } while (e < own.size() && deep > 0);
+                size_t n = e;
+                while (n < own.size() && std::isspace((unsigned char)own[n])) ++n;
+                if (word.size() >= 2 && n < own.size() && own[n] == '{') {   // a function: the word before each parameter's name is its type
+                    std::string types;
+                    std::vector<std::string> w;
+                    for (size_t k = i + 1; k < e; ++k) {
+                        if (is_word(own[k])) { size_t z = k; while (is_word(own[z])) ++z; w.push_back(own.substr(k, z - k)); k = z - 1; }
+                        else if (own[k] == ',' || k + 1 == e) { if (w.size() >= 2) types += w[w.size() - 2] + ","; w.clear(); }
+                    }
+                    fns[word.back()].insert(types);
+                    word.clear();
+                }
+                i = e;
+                continue;
+            }
+            if (is_word(c)) {
+                size_t e = i;
+                while (e < own.size() && is_word(own[e])) ++e;
+                word.push_back(own.substr(i, e - i));
+                i = e;
+                continue;
+            }
+            if (c == ';' || c == '=' || c == ',' || c == '[') { if (!word.empty()) vars.insert(word.back()); if (c == ';') word.clear(); }
+            ++i;
+        }
+        for (const auto& n : names_) {
+            const bool made_up = n.first.size() > 4 && n.first.compare(0, 3, "e_S") == 0 && std::strchr("cvgk", n.first[3]) && std::isdigit((unsigned char)n.first[4]);   // the names a `switch` is written with
+            const auto con = fns.find(n.first);
+            std::set<std::string> seen;
+            size_t variables = 0;
+            for (const GameName& g : n.second) variables += g.fn ? 0 : 1;
+            for (const GameName& g : n.second) {
+                bool met = made_up || vars.count(n.first);
+                if (g.fn) met = met || (con != fns.end() && con->second.count(g.types)) || !seen.insert(g.types).second || n.first == "e_px" || n.first == "e_py";   // (main calls them so)
+                else met = met || (con != fns.end() && (g.global || called.count(n.first))) || variables > 1 || variables < n.second.size();   // (a variable hides every function of its name)
+                if (met) clashes_.insert(g.id);
+            }
+        }
+    }
+    const std::set<std::string>& marked_;
+    std::map<std::string, std::vector<GameName>> names_;
+    std::set<std::string> clashes_;
 
     [[noreturn]] void fail(const Loc& l, const std::string& m) {
         // a grid's own read and write functions are text the console wrote (shader_prep): what is wrong in one of them is wrong in the author's line that
@@ -996,9 +1104,10 @@ private:
             if (f.slot == slot) return &f;
         return nullptr;
     }
-    const GlobalDecl* find_global(const std::string& n) const {
+    // (by the key, `M::x`: the checker has put it in place of the name. By the bare name the first of two with one name was taken, whichever was meant)
+    const GlobalDecl* find_global(const std::string& key) const {
         for (const GlobalDecl& g : prog_.globals)
-            if (g.key() == n || g.name == n) return &g;
+            if (g.key() == key) return &g;
         return nullptr;
     }
     bool is_local(const std::string& n) const {
@@ -1148,7 +1257,7 @@ private:
 
     // ---- functions ----
     std::string emit_fn(const FuncDecl& fn) {
-        const std::string nm = "e_" + sanitize(fn.name);
+        const std::string nm = fn_name(fn);
         auto it = fns_.find(fn.slot);
         if (it != fns_.end() && it->second.done) return nm;
         for (size_t i = 0; i < stack_.size(); ++i)
@@ -1179,15 +1288,20 @@ private:
         const Type rt = fn.ret ? *fn.ret : type_void();
         if (glsl_lines()) s += "#line " + std::to_string(fn.loc.line) + "\n";
         s += gl_type(&rt, fn.loc) + " " + nm + "(";
+        std::vector<std::string> ptype;
+        for (const Param& p : fn.params) ptype.push_back(gl_type(p.ty.get(), p.loc));
+        std::string special, types;
+        const bool is_special = special_vox(fn, rt, special);   // (its text calls its parameters as the console does)
         for (size_t i = 0; i < fn.params.size(); ++i) {
             const Param& p = fn.params[i];
             if (i) s += ", ";
-            s += gl_type(p.ty.get(), p.loc) + " e_" + sanitize(p.name);
+            s += ptype[i] + " " + (is_special ? "e_" + sanitize(p.name) : var_name(p.name));
+            types += ptype[i] + ",";
             scopes_.back()[p.name] = Bounds::any();
         }
         s += ") {\n";
-        std::string special;
-        if (special_vox(fn, rt, special)) {   // the library's walk and clear, written straight in GLSL (see special_vox)
+        if (!is_library_clear(fn)) note_name(nm, {fn_id(fn), types, true});
+        if (is_special) {   // the library's walk and clear, written straight in GLSL (see special_vox)
             add_cost(12000);
             out_.uses_vox = true;
             if (fn.name == "vox_clear") s = "";   // the prelude's e_vox_clear(vec3, vec3, float) is the function
@@ -1355,7 +1469,7 @@ private:
             const Type* t = x->ty ? x->ty.get() : (x->init ? x->init->ty : nullptr);
             if (x->ty && x->ty->is_void() && x->init) t = x->init->ty;
             const std::string gt = gl_type(t, x->loc);
-            const std::string nm = "e_" + sanitize(x->name);
+            const std::string nm = var_name(x->name);
             const bool is_struct = t && !t->struct_name.empty();
             std::string init = x->init ? expr(*x->init) : (is_struct ? std::string() : (gt == "float" ? "0.0" : (gt == "bool" ? "false" : (gt == "uint" ? "0u" : "0"))));
             scopes_.back()[x->name] = x->is_const && x->init ? bounds(x->init.get()) : Bounds::any();
@@ -1638,7 +1752,7 @@ private:
         const std::string gt = gl_type(f.init->ty ? f.init->ty.get() : cb->lhs->ty, l);
         scopes_.emplace_back();
         scopes_.back()[f.init->name] = Bounds::any();
-        const std::string v = "e_" + sanitize(f.init->name);
+        const std::string v = var_name(f.init->name);
         const char* ops = op == BinExpr::Op::Lt ? "<" : (op == BinExpr::Op::Le ? "<=" : (op == BinExpr::Op::Gt ? ">" : ">="));
         std::string s = ind(d) + "for (" + gt + " " + v + " = " + std::to_string(a) + (gt == "uint" ? "u" : "") + "; " + v + " " + ops + " " +
                         std::to_string(b) + (gt == "uint" ? "u" : "") + "; " + v + " += " + std::to_string(c) + (gt == "uint" ? "u" : "") + ") {\n";
@@ -1709,7 +1823,7 @@ private:
                 fail(a.loc, "a shader can only work out a colour, it cannot change `" + id->name + "`. Change it in tick, before `shade`");
             fail(a.loc, "unknown name `" + id->name + "`");
         }
-        const std::string nm = "e_" + sanitize(id->name);
+        const std::string nm = var_name(id->name);
         add_cost(kCostStep);
         const std::string rhs = expr(*a.value);
         if (!a.compound) return nm + " = " + rhs;
@@ -1841,20 +1955,20 @@ private:
             if (g->ty->array_len > uint32_t(kArrayRow) * 4096u) fail(xp->loc, "`" + id->name + "` is too long for a shader (8,388,608 cells at most)");
             ShaderArray a;
             a.key = key;
-            a.glsl_name = "u_a_" + sanitize(key);
+            a.glsl_name = "u" + cells_name(key).substr(1);   // (the sampler is told apart as the function is)
             a.off = oi->second;
             a.len = g->ty->array_len;
             out_.arrays.push_back(a);
         }
         add_cost(kCostArray);
-        return "e_a_" + sanitize(key) + "(" + expr(*xp->index_) + ")";
+        return cells_name(key) + "(" + expr(*xp->index_) + ")";
     }
 
     // a global struct, sent as one uniform for each number in it, built back into the struct where it is read
     std::string leaf_uniform(const Type* t, const std::string& key, uint32_t off, const Loc& l) {
         ShaderUniform u;
         u.key = key;
-        u.glsl_name = "e_" + sanitize(key);
+        u.glsl_name = var_name(key, true);
         if (t->prim == Prim::F32) u.kind = 0;
         else if (t->prim == Prim::Bool) u.kind = 2;
         else if (t->is_int()) u.kind = 1;
@@ -1887,7 +2001,7 @@ private:
     }
 
     std::string ident(Ident& x) {
-        if (is_local(x.name)) return "e_" + sanitize(x.name);
+        if (is_local(x.name)) return var_name(x.name);
         const GlobalDecl* g = find_global(x.name);
         if (!g) fail(x.loc, "unknown name `" + x.name + "`");
         const std::string key = g->key();
@@ -1920,7 +2034,7 @@ private:
         }
         ShaderUniform u;
         u.key = key;
-        u.glsl_name = "e_" + sanitize(key);
+        u.glsl_name = var_name(key, true);
         if (g->ty->prim == Prim::F32) u.kind = 0;
         else if (g->ty->prim == Prim::Bool) u.kind = 2;
         else if (g->ty->is_int()) u.kind = 1;
@@ -1937,7 +2051,7 @@ private:
             out_.uniforms.push_back(u);
         }
         add_cost(kCostRead);
-        const std::string nm = "e_" + sanitize(key);
+        const std::string nm = u.glsl_name;
         if (u.kind == 2) return "(" + nm + " != 0)";
         return nm;
     }
@@ -2752,8 +2866,16 @@ std::string see_glsl_aimed(int kind) {
 }
 
 bool shader_to_glsl(const Program& prog, const FuncDecl& root, const GlobalsBlock& gb, const StructLayoutTable& layouts, GlslOut& out) {
-    Writer w(prog, gb, layouts, out);
-    return w.run(root) && out.errs.empty();
+    // A name that meets another (Writer::GameName) is written once more with a mark, which meets nothing in turn.
+    const GlslOut start = out;
+    std::set<std::string> marked;
+    for (int pass = 0;; ++pass) {
+        out = start;
+        Writer w(prog, gb, layouts, out, marked);
+        if (!w.run(root) || !out.errs.empty()) return false;
+        if (w.clashes().empty() || pass == 3) return true;
+        marked.insert(w.clashes().begin(), w.clashes().end());
+    }
 }
 
 }  // namespace ember::console

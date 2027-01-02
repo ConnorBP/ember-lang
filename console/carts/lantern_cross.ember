@@ -465,11 +465,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-lb_c(0); rect(24, y, 112, 9);
-lb_c(15); rectb(24, y, 112, 9);
-lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+lb_c(0); rect(47, y, 65, 9);
+lb_c(15); rectb(47, y, 65, 9);
+lb_c(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 // --- begin import: part1.ember ---
@@ -3232,4 +3233,4 @@ tl_frame = f;
 tl_draw_frame(f, x, y);
 }
 // --- end import: title_logo.ember ---
-// --- indentation left out (1:03a19688:) ---
+// --- indentation left out (1:a5cd2fa1:) ---

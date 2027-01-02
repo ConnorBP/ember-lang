@@ -39,14 +39,14 @@ async function shippedCart(env, requestUrl, slug) {
   }
 }
 
-// The cart whose scoreboard is asked for (kv_store.cjs, lookUp), or null. One that a moderator took off has no scoreboard.
+// The cart whose scoreboard is asked for (kv_store.cjs, lookUp, with `entry`, what it was published with), or null. One that a moderator took off has no scoreboard.
 async function findGame(env, requestUrl, slug) {
   const kv = env && env.EMBER_MARKET_KV;
   const look = kv && typeof kv.get === 'function' ? await S.lookUp(kv, env, slug, (s) => shippedCart(env, requestUrl, s)) : { meta: null, fromStore: false, open: true };
   if (!look.open) return null;
-  if (look.fromStore && look.meta && look.meta.slug === slug) return look.meta.kind !== 'bootloader' ? look : null;
+  if (look.fromStore && look.meta && look.meta.slug === slug) return look.meta.kind !== 'bootloader' ? Object.assign(look, { entry: look.meta }) : null;
   const c = await shippedCart(env, requestUrl, slug);
-  return c && c.kind !== 'bootloader' ? Object.assign(look, { fromStore: false }) : null;
+  return c && c.kind !== 'bootloader' ? Object.assign(look, { fromStore: false, entry: c }) : null;
 }
 
 // Counted in memory, all at once and before the store is asked anything: requests that come at the same moment are counted one by one.
@@ -90,15 +90,16 @@ export async function onRequest(context) {
   const unknownCart = () => jsonResp(404, { ok: false, error: 'cart not found in market catalog' });
 
   if (request.method === 'GET') {
-    if (!(await findGame(env, rawUrl, slug))) return unknownCart();
+    const game = await findGame(env, rawUrl, slug);
+    if (!game) return unknownCart();
     const boardParam = url.searchParams.get('board');
     const board = R.normalizeBoard(boardParam === null ? 'main' : boardParam);
     if (!board) {
       return jsonResp(400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' });
     }
     const limit = R.clampLimit(url.searchParams.get('limit'));
-    const entries = kv && typeof kv.get === 'function' ? (await S.readBoard(kv, env, slug, board)).slice(0, limit) : [];
-    return jsonResp(200, { ok: true, slug, board, entries });
+    const entries = kv && typeof kv.get === 'function' ? (await S.readBoard(kv, env, slug, board, game.entry)).slice(0, limit) : [];
+    return jsonResp(200, Object.assign({ ok: true, slug, board }, R.boardFacts(slug, board, game.entry), { entries }));
   }
 
   if (request.method === 'POST') {
@@ -121,7 +122,7 @@ export async function onRequest(context) {
     } catch (e) {
       return jsonResp(400, { ok: false, error: 'invalid JSON body' });
     }
-    const sub = R.checkSubmission(slug, payload);
+    let sub = R.checkSubmission(slug, payload);
     if (!sub.ok) return jsonResp(sub.status, { ok: false, error: sub.error });
 
     const sender = R.senderOf(request.headers.get('cf-connecting-ip'));
@@ -129,6 +130,8 @@ export async function onRequest(context) {
     if (limited) return jsonResp(429, { ok: false, error: limited });
     const game = await findGame(env, rawUrl, slug);
     if (!game) return unknownCart();
+    sub = R.checkSubmission(slug, payload, game.entry);   // once more: now the boards the game names itself are known
+    if (!sub.ok) return jsonResp(sub.status, { ok: false, error: sub.error });
 
     const r = await S.submitScore(kv, env, slug, sub, R.homeOf(request.headers.get('cf-connecting-ip')), game.fromStore);
     if (r.status !== 200) return jsonResp(r.status, { ok: false, error: r.error });

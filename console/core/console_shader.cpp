@@ -643,7 +643,7 @@ float f_pow(float b, float e) {
         const float ie = f_floor(e);
         if (ie != e) return 0.0f;
         const float r = f_exp(e * f_log(-b));
-        return (int32_t(ie) & 1) ? -r : r;
+        return (ie > -16777216.0f && ie < 16777216.0f && (int32_t(ie) & 1)) ? -r : r;   // from 2^24 on every float is even, and past 2^31 a cast is the processor's choice
     }
     return f_exp(e * f_log(b));
 }
@@ -679,7 +679,7 @@ extern "C" {
 float n_px_x() { return g_px_x; }
 float n_px_y() { return g_px_y; }
 float n_dither(float x, float y) {
-    const float fx = x < -1e9f ? -1e9f : (x > 1e9f ? 1e9f : x), fy = y < -1e9f ? -1e9f : (y > 1e9f ? 1e9f : y);
+    const float fx = !(x > -1e9f) ? -1e9f : (x > 1e9f ? 1e9f : x), fy = !(y > -1e9f) ? -1e9f : (y > 1e9f ? 1e9f : y);   // (a NaN too: its cast is another number on every processor)
     return (float(dither_value(int64_t(fx), int64_t(fy))) + 0.5f) / 64.0f;
 }
 // whole-number noise and hashes (plan 10.4): console_noise.hpp, the twin of the GLSL prelude
@@ -1374,8 +1374,17 @@ void shade_forget_last() {
     invalidate();
 }
 
+// What the staged words of the walks remember (direction, place, hit, light): a game that starts finds them as after the console was switched on, never as the game before left them.
+void words_clear() {
+    for (float* p : {g_vdir, g_vfrom, g_cfrom, g_cdir, g_vl, g_sun_n}) p[0] = p[1] = p[2] = 0.0f;
+    g_vdir[2] = g_cdir[1] = g_sun_n[1] = 1.0f;
+    g_vuv[0] = g_vuv[1] = g_vfar = g_vt0 = 0.0f;
+    g_vgroups = 48;
+    g_vhit = vox::WalkHit();
+}
 void shade_clear() {
     if (!g_ready) return;
+    words_clear();
     g_state_host = g_host_draws;
     for (GridBuf& gb : g_grids) std::fill(gb.cur.begin(), gb.cur.end(), 0u);
     g_fills.clear();

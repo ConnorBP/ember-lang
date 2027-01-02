@@ -63,6 +63,9 @@ public:
     bool armed() const { return armed_; }
     // The key whose JIT load crashed (or left a stale marker) at the previous run and has not been consumed yet.
     const std::string& interp_once_key() const { return interp_once_; }
+    // True when init found that the last run ended in a crash or was cut off while a cart was on the JIT, whatever that costs the cart (an interpreter load, a strike, the move to level 0)
+    // and at whatever level it was: nothing that run left behind and that code is made from is to be used again (the images of the carts, cart_store.hpp).
+    bool last_run_broke() const { return broke_; }
     int strikes(const std::string& key) const;
     // True when `key` has one stale marker without a crash record on file (kept in jit_quarantine.txt as "stale <key>").
     bool stale_marker(const std::string& key) const { return stale_.count(key) != 0; }
@@ -86,6 +89,7 @@ private:
     bool usable_ = false;
     bool warned_ = false;
     bool armed_ = false;
+    bool broke_ = false;
     std::string key_;            // the armed key
     std::set<std::string> level0_;   // keys that crashed above level 0 (persistent)
     std::set<std::string> stale_;    // keys with one stale marker without a crash record (a hang, a power cut): the second one is a strike
@@ -99,6 +103,13 @@ private:
 // async-signal-safe) then re-raise with the default action, so the exit status and core dumps are unchanged. Runs on a
 // sigaltstack (a JIT stack overflow is the likeliest crash). Call once (install_signal_handlers does).
 void install_crash_handler();
+// Called first by the crash handler, in the thread that crashed: what somebody else wants to note (the display: a graphics driver that crashes, console/display/display_way.hpp). Only what a
+// signal handler may do. True: it was not the cart's, and the cart's record and mark are left out.
+void set_crash_note(bool (*fn)());
+// The marks of a start that did not come to its end, jit.booting and the launcher's own (set_boot_marker; empty: it is gone), are taken away without a word, from any thread: the program
+// is about to start again in its own place for a reason that is neither the cart's nor the launcher's (a hanging graphics driver).
+void forget_marker();
+void set_boot_marker(const std::string& path);
 // The alternate signal stack of the calling thread (a thread other than the main one that may run cart code: the loader thread of a windowed start).
 void install_thread_altstack();
 // SS_DISABLE for the calling thread's alternate signal stack: the last thing a thread that called install_thread_altstack does.

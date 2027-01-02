@@ -21,7 +21,7 @@ fake_site() {
 expect() {
   local status=pass
   bash "$here/stage_console_site.sh" "$work/$1" "$work/$1/out" > "$work/$1.out" 2> "$work/$1.err" || status=fail
-  if [ "$status" != "$2" ] || ! cat "$work/$1.out" "$work/$1.err" | grep -qF -- "$3"; then
+  if [ "$status" != "$2" ] || ! grep -qF -- "$3" "$work/$1.out" "$work/$1.err"; then
     echo "FAIL $1: expected $2 matching '$3'"
     cat "$work/$1.out" "$work/$1.err"
     failures=$((failures + 1))
@@ -35,7 +35,7 @@ fake_site forms '<link href="c.css" rel="stylesheet">
 <script defer src='"'"'b.js'"'"'></script>
 <link rel="icon" href="a.js">
 <script src="https://example.com/x.js"></script>'
-expect forms pass 'stamped 6 script/style references'   # five of the page and the install offer (tools/pwa/pwa_install.js)
+expect forms pass 'stamped 5 script/style references'
 stamp=$(sed -n 's/.*name="ember-build" content="\([0-9a-f]*\)".*/\1/p' "$work/forms/out/index.html")
 for ref in 'href="c.css?v=' 'href="e.js?v=' 'href="d.css?v=' 'src="a.js?v=' 'src="b.js?v='; do
   grep -q "$ref$stamp\"" "$work/forms/out/index.html" || { echo "FAIL forms: $ref$stamp not in the staged index.html"; failures=$((failures + 1)); }
@@ -52,7 +52,7 @@ done
 [ -f "$work/forms/out/manifest.webmanifest" ] && [ -f "$work/forms/out/icons/icon-512.png" ] || { echo "FAIL forms: the manifest or an icon is not staged"; failures=$((failures + 1)); }
 grep -qF "const VERSION = '$stamp';" "$work/forms/out/sw.js" && grep -qF "\"a.js?v=$stamp\"" "$work/forms/out/sw.js" && grep -qF '"./"' "$work/forms/out/sw.js" ||
   { echo "FAIL forms: sw.js lacks the stamp as its version, or a stamped script or the page in its precache"; failures=$((failures + 1)); }
-grep -qF 'ember_console_js.js' "$work/forms/out/sw.js" && { echo "FAIL forms: the fallback module is in the precache"; failures=$((failures + 1)); }
+grep -qF '"ember_console_js.js?v=' "$work/forms/out/sw.js" && { echo "FAIL forms: the fallback module is in the precache"; failures=$((failures + 1)); }
 node --check "$work/forms/out/sw.js" 2> /dev/null || echo "note: no node, sw.js not syntax checked"
 
 fake_site ownsw '<script src="a.js"></script>'
@@ -61,6 +61,16 @@ expect ownsw fail 'holds sw.js'
 
 fake_site missing '<script src="nope.js"></script>'
 expect missing fail 'nope.js'
+
+fake_site together '<script src="a.js"></script>
+<script src="b.js"></script>'
+printf '(function () {\n"use strict";\n})();\n' | tr '"' "'" > "$work/together/web/console/a.js"
+expect together pass 'b.js holds 2 scripts'
+
+fake_site open '<script src="a.js"></script>
+<script src="b.js"></script>'
+echo 'const free = 1;' > "$work/open/web/console/a.js"
+expect open fail 'a.js cannot stand in one file'
 
 fake_site query '<script src="a.js?x=1"></script>'
 expect query fail 'a.js?x=1'

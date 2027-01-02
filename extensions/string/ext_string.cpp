@@ -229,9 +229,14 @@ extern "C" {
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
     }
+    // A float as text. Every NaN is "nan": with its sign, which the processor chooses, C prints "-nan" on x86-64 and "nan" on AArch64.
+    static void float_text(char* buf, size_t size, double v) {
+        if (v != v) std::snprintf(buf, size, "nan");
+        else std::snprintf(buf, size, "%g", v);
+    }
     static int64_t n_string_from_f32(float v) {
         auto L = g_strings.lock();
-        char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
+        char buf[64]; float_text(buf, sizeof buf, v);
         try { return str_new(L, std::string(buf)); }
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
@@ -243,7 +248,7 @@ extern "C" {
     // separate gap is closed.
     static int64_t n_string_from_f64(double v) {
         auto L = g_strings.lock();
-        char buf[64]; std::snprintf(buf, sizeof buf, "%g", v);
+        char buf[64]; float_text(buf, sizeof buf, v);
         try { return str_new(L, std::string(buf)); }
         catch (const std::bad_alloc&) { return str_fail(store_detail::FailAlloc); }
         catch (const std::length_error&) { return str_fail(store_detail::FailAlloc); }
@@ -303,6 +308,19 @@ extern "C" {
         auto* x = L.get(a); auto* y = L.get(b);
         return (x && y && *x == *y) ? 1 : 0;
     }
+    // The order of two strings is that of their bytes, as for two `u8[]` texts: the first byte that differs decides, and the beginning of a
+    // longer string comes before it (std::string compares bytes as unsigned). A handle that names no string has no order: false, whatever is asked.
+    static bool string_order(int64_t a, int64_t b, int& d) {
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(b);
+        if (!x || !y) return false;
+        d = x->compare(*y);
+        return true;
+    }
+    static int64_t n_string_lt(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d < 0 ? 1 : 0; }
+    static int64_t n_string_le(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d <= 0 ? 1 : 0; }
+    static int64_t n_string_gt(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d > 0 ? 1 : 0; }
+    static int64_t n_string_ge(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d >= 0 ? 1 : 0; }
     // string_find: returns the index of the first occurrence of substring b in
     // string a, or -1 if not found. Worst-case linear (two_way_find): the
     // store lock is held for O(len(a) + len(b)), never O(len(a) * len(b)).
@@ -513,7 +531,7 @@ extern "C" {
             case 'x': std::snprintf(buf, sizeof buf, "%llx", (long long)a); out += buf; break;
             case 'X': std::snprintf(buf, sizeof buf, "%llX", (long long)a); out += buf; break;
             case 'c': out.push_back(char(uint8_t(a))); break;
-            case 'f': { double d; std::memcpy(&d, &a, 8); std::snprintf(buf, sizeof buf, "%g", d); out += buf; break; }
+            case 'f': { double d; std::memcpy(&d, &a, 8); float_text(buf, sizeof buf, d); out += buf; break; }
             case 's': { auto* s = L.get(a); if (s) out += *s; break; }
             default: out.push_back('%'); out.push_back(spec); --ai; break;  // unknown spec: emit as-is, don't consume arg
             }
@@ -621,6 +639,10 @@ void register_overloads(OpOverloadTable& overloads) {
     BindingBuilder b;
     b.add_overload("string", int(BinExpr::Op::Add), bind_handle("string"), (void*)&n_string_concat);
     b.add_overload("string", int(BinExpr::Op::Eq),  type_bool(),           (void*)&n_string_eq);
+    b.add_overload("string", int(BinExpr::Op::Lt),  type_bool(),           (void*)&n_string_lt);
+    b.add_overload("string", int(BinExpr::Op::Le),  type_bool(),           (void*)&n_string_le);
+    b.add_overload("string", int(BinExpr::Op::Gt),  type_bool(),           (void*)&n_string_gt);
+    b.add_overload("string", int(BinExpr::Op::Ge),  type_bool(),           (void*)&n_string_ge);
     NativeTable t = b.build();
     for (auto& kv : t.overloads.entries) overloads.entries[kv.first] = std::move(kv.second);
 }

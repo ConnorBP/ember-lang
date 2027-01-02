@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 using ember::pocket::AudioScheduler;
@@ -304,6 +305,18 @@ static void timing_tests(int sr) {
         CHECKR(s.onsets.size() == 1, "plays again after unmute");
     }
 
+    // 5b) a new game begins on a clock of its own: after clear_voices the first note comes one lead after its tick, wherever the old game's anchor lay
+    {
+        Sim s(sr);
+        s.sch.set_buffer_samples(512);
+        s.queue_note(1000);
+        for (int i = 0; i < 4; ++i) s.render_block(512, i);
+        s.sch.clear_voices();
+        s.queue_note(1001);
+        CHECKR(s.sch.last_target_for_test() == s.sch.position() + s.sch.lead_samples(), "the first note of a new game: at %lld, want %lld",
+               (long long)s.sch.last_target_for_test(), (long long)(s.sch.position() + s.sch.lead_samples()));
+    }
+
     // 6) Pending queue overflow drops and counts, never blocks or allocates.
     {
         Sim s(sr);
@@ -335,13 +348,34 @@ static void timing_tests(int sr) {
         for (int i = 0; i < pre; ++i) r.render_block(512, i);
         for (int i = 0; i < 12; ++i) r.render_block(512, 10 + i);
         const int64_t s9 = int64_t(r.sch.lead_samples()) + r.sch.tick_offset(1);   // anchor (pos 0 + lead) + 735
-        // Before the 9th start, both outputs are identical (stealing did not happen at queue time).
+        // Before the 9th start, both outputs are the same (stealing did not happen at queue time): to the last digits, for the runs in which the
+        // voices are rendered are cut where a note starts.
+        auto off = [&](int64_t k) { return std::fabs(s.out[size_t(k)] - r.out[size_t(k)]); };
         bool same_before = true;
-        for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (s.out[size_t(k)] != r.out[size_t(k)]) { same_before = false; break; }
+        for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (off(k) > 2e-7f) { same_before = false; break; }
         CHECKR(same_before, "stealing must not happen before the 9th note's start sample");
         bool differs_after = false;
-        for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (s.out[size_t(k)] != r.out[size_t(k)]) { differs_after = true; break; }
+        for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (off(k) > 1e-3f) { differs_after = true; break; }
         CHECKR(differs_after, "the 9th note changes the mix from its start sample");
+    }
+
+    // 7b) ... and the victim is the music voice that has sounded longest, whatever place it has: an older effect stays, and so does a music voice
+    // in an earlier place that began later.
+    {
+        Sim s(sr);
+        s.sch.even = false;
+        auto note = [&](int f, int ms, bool music) { const int32_t rec[5] = {0, f, f, ms, 3}; s.sch.queue(rec, 1, music ? 0 : 99, 1); s.render_block(64, 0); };
+        for (int i = 0; i < 3; ++i) note(200 + i, 2000, false);      // three effects, the oldest of all
+        note(300, 20, true);                                         // a short music note: its place (3) is free again soon
+        for (int i = 0; i < 4; ++i) note(401 + i, 2000, true);       // places 4 to 7
+        for (int i = 0; i < 40; ++i) s.render_block(64, 0);
+        note(305, 2000, true);                                       // takes place 3, and is the youngest
+        bool full = true;
+        for (int v = 0; v < AudioScheduler::kMaxVoices; ++v) full = full && s.sch.voice_for_test(v).active;
+        note(500, 2000, true);                                       // the ninth
+        std::string left;
+        for (int v = 0; v < AudioScheduler::kMaxVoices; ++v) left += std::to_string(int(s.sch.voice_for_test(v).f0)) + " ";
+        CHECKR(full && left == "200 201 202 305 500 402 403 404 ", "the ninth note took the wrong place: %s", left.c_str());
     }
 
     // 8) Catch-up after a stall or a cart load: the main loop (accumulator, dt cap 0.1 s, at most 4
@@ -386,6 +420,7 @@ static void timing_tests(int sr) {
                         q_backlog.push_back(int(std::min(accum / (tick_us / 1e6), 8.0)));
                         ++frame;
                     }
+                    wall += steps * 4000.0;      // the turn lasts as long as its ticks: the next one's come after them
                 }
                 std::stable_sort(ev.begin(), ev.end(), [](const Event& a, const Event& b) { return a.t_us < b.t_us; });
                 for (const Event& e : ev) {
@@ -407,6 +442,79 @@ static void timing_tests(int sr) {
                 CHECKR(spacing_ok(tail, every, sr, 0, what), "%s: spacing", what);
             }
         }
+    }
+
+    // 8b) A game whose pictures come slower than its ticks: the loop runs two or three ticks in one turn (30 and 20 pictures a second, 45 to 60 mixed,
+    // 50 with no screen to wait for) or stands still for 50 ms now and then. Every note still comes at its tick's place on the clock, none at the next
+    // callback, and the anchor never moves. (Two ticks in one turn were thought to drop it: TODO "Tick-Timed Note Starts", open point 4.)
+    for (const Device& d : kDevices) {
+        struct Loop { const char* name; double turn_ms[4]; };
+        for (const Loop& lp : {Loop{"30 pictures", {33.34, 33.33, 33.33, 33.34}}, Loop{"20 pictures", {49.9, 50.1, 50.0, 50.0}}, Loop{"45 to 60 pictures", {16.7, 33.3, 16.7, 16.7}},
+                               Loop{"50 pictures", {20.3, 19.7, 20.4, 19.6}}, Loop{"a turn of 50 ms in four", {16.7, 16.6, 50.0, 16.7}}}) {
+            Sim s(sr);
+            s.sch.set_buffer_samples(d.block);
+            std::vector<Event> ev;
+            std::vector<int> backlog;
+            double deficit = 0;
+            for (double g = 0; g < 16e6; g += d.group_period * 1e6 / sr) {
+                int n_cb = d.per_group;
+                if (d.dmix) { deficit += d.group_period; n_cb = int(deficit / d.block); deficit -= n_cb * d.block; }
+                for (int k = 0; k < n_cb; ++k) ev.push_back({g + k * 100.0, 0, 0});
+            }
+            double wall = 400.0, accum = 0;
+            for (int i = 0; wall < 15000; ++i) {
+                const double turn = lp.turn_ms[i % 4], tick = 1000.0 / 60.0;
+                wall += turn;
+                accum += turn;
+                for (int st = 0; accum >= tick && st < 4; ++st) {
+                    accum -= tick;
+                    ev.push_back({(wall + 2.0 * (st + 1)) * 1000.0, 1, int64_t(backlog.size())});
+                    backlog.push_back(int(accum / tick));
+                }
+                accum = std::min(accum, tick);
+            }
+            std::stable_sort(ev.begin(), ev.end(), [](const Event& a, const Event& b) { return a.t_us < b.t_us; });
+            std::vector<int64_t> at;
+            const int32_t rec[5] = {0, 1000, 1000, 8, 15};
+            for (const Event& e : ev) {
+                if (e.kind == 0) { s.render_block(d.block, e.t_us); continue; }
+                s.sch.queue(rec, 1, 99, e.frame, backlog[size_t(e.frame)]);
+                at.push_back(s.sch.last_target_for_test());
+            }
+            // the first two seconds may still find the lead this loop needs; from there on each note stands one tick after the one before. (The device's
+            // rhythm and the loop's drift against each other, so a later turn can be the worst one so far: one such step is allowed.)
+            size_t off = 0;
+            for (size_t i = 121; i < at.size(); ++i) if (at[i] < 0 || at[i - 1] < 0 || std::llabs(at[i] - at[i - 1] - s.sch.tick_offset(1)) > (sr % 60 ? 1 : 0)) ++off;
+            const auto st = s.sch.starts();
+            char what[128];
+            std::snprintf(what, sizeof what, "%s on %s: %zu of %zu notes at a wrong distance, %lld late, %lld moves", lp.name, d.name, off, at.size(), (long long)st.late, (long long)st.moves);
+            CHECKR(at.size() > 700 && off <= 3 && st.late <= 6 && !s.sch.unstable(), "%s", what);
+            if (std::getenv("SHOW")) std::printf("  %d Hz: %s, %.1f ms\n", sr, what, st.delay_ms);
+        }
+    }
+
+    // 8c) The lead such a loop needed does not stay for good: a turn of 50 ms every second for five seconds, then a minute without. The notes come later
+    // for a while, the anchor creeps back without a step one could hear, and in the end there is nothing left of it.
+    {
+        Sim s(sr);
+        s.sch.set_buffer_samples(256);
+        const int32_t rec[5] = {0, 1000, 1000, 8, 15};
+        double audio = 0, wall = 300;
+        int64_t last = -1, widest = 0;
+        int most = 0, end = -1;
+        for (int f = 0; f < 4200; ++f) {
+            wall += 1000.0 / 60.0;
+            const double late = f < 300 && f % 60 == 50 ? 33.3 : f < 300 && f % 60 == 51 ? 16.6 : 0.0;   // three ticks at once
+            while (audio <= wall + late) { s.render_block(256, audio * 1000.0); audio += 256 * 1000.0 / sr; }
+            s.sch.queue(rec, 1, 99, f, late > 20 ? 2 : late > 0 ? 1 : 0);
+            const int64_t t = s.sch.last_target_for_test();
+            if (f > 320 && last >= 0) widest = std::max<int64_t>(widest, std::llabs(t - last - s.sch.tick_offset(1)));
+            last = t;
+            most = std::max(most, s.sch.extra_lead_for_test());
+            end = s.sch.extra_lead_for_test();
+        }
+        CHECKR(most > sr / 200 && end == 0, "the extra lead: at most %d samples, %d at the end", most, end);
+        CHECKR(widest > 0 && widest <= sr / AudioScheduler::kCreepDiv + 1, "the anchor creeps back in steps of up to %lld samples", (long long)widest);
     }
 
     // 9) exact grid with a known anchor: 61 consecutive ticks, one note each, never re-anchored
@@ -509,7 +617,8 @@ static void wrap_phase_tests() {
     CHECK(bad == 0, "F3: dsp::wrap_phase equals v - floor(v / size) * size bit for bit (%ld positions, %ld differ)", n, bad);
 }
 
-// The voice blocks (a voice rendered a block at a time) against the same scheduler rendering frame by frame: the samples must be equal bit for bit.
+// The voice blocks (a voice rendered in runs of up to 64 frames, in float and with a position of 32 bits) against the same scheduler rendering frame by
+// frame in double: no sample of the raw sum may be off by more than -55 dB of the loudest, the whole difference must lie 90 dB below the sound.
 // Notes of every wave, with sweeps, slides, holds, pads, lane-less music and sound effects, over odd block sizes that cut notes in the middle.
 // A deterministic stand-in for the lane filters, the reverb and the glue (stateful, so the order of the sums shows in the result).
 struct StubHook : ember::pocket::LaneHook {
@@ -531,20 +640,24 @@ struct StubHook : ember::pocket::LaneHook {
 static void voice_block_tests() {
     uint64_t seed = 0x2545F4914F6CDD1Dull;
     auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
-    long diff = 0, total = 0, loud = 0, lane_n = 0, rev_n = 0, glue_n = 0;
+    long total = 0, loud = 0, lane_n = 0, rev_n = 0, glue_n = 0;
+    long cut_n = 0, one_n = 0, other_n = 0;
+    uint64_t s3 = 0xD1B54A32D192ED03ull;
+    auto cut = [&s3]() { s3 ^= s3 << 13; s3 ^= s3 >> 7; s3 ^= s3 << 17; return s3; };
+    double raw_d = 0, raw_s = 0, raw_max = 0, raw_top = 0, full_d = 0, full_s = 0;
     for (int sr : {44100, 48000, 32000}) {
         for (int variant = 0; variant < 8; ++variant) {
-            AudioScheduler a(sr), b(sr);
+            AudioScheduler a(sr), b(sr), c(sr), one(sr);      // c and one: as a, but what a renders in one call they render in pieces, one of them frame by frame
             b.set_block_voices(false);
-            StubHook ha, hb;
+            StubHook ha, hb, hc, h1;
             const bool hooked = variant >= 4;
-            if (hooked) { a.set_lane_hook(&ha); b.set_lane_hook(&hb); a.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); b.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); }
+            if (hooked) { a.set_lane_hook(&ha); b.set_lane_hook(&hb); c.set_lane_hook(&hc); one.set_lane_hook(&h1); for (AudioScheduler* x : {&a, &b, &c, &one}) x->set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); }
             const int32_t filt[24] = {1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
             const int32_t mixrow[16] = {3, 5, 8, 6, 6, 6, 6, 6, 4, 4, 0, 3, 100, 0, 0, 0};
-            if (variant & 1) { a.set_master_stage(false); b.set_master_stage(false); }
+            if (variant & 1) for (AudioScheduler* x : {&a, &b, &c, &one}) x->set_master_stage(false);
             uint64_t s2 = seed + uint64_t(variant) * 977 + uint64_t(sr);
             auto nx = [&s2]() { s2 ^= s2 << 13; s2 ^= s2 >> 7; s2 ^= s2 << 17; return s2; };
-            std::vector<float> oa, ob;
+            std::vector<float> oa, ob, oc, o1;
             int64_t frame = 1;
             for (int blk = 0; blk < 260; ++blk) {
                 if (blk % 3 == 0) {
@@ -563,20 +676,26 @@ static void voice_block_tests() {
                         rec[k * 5 + 3] = 1 + int(nx() % 400); rec[k * 5 + 4] = 1 + int(nx() % 15);
                     }
                     const int mf = int(nx() % 3);
-                    a.queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
-                    b.queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
+                    for (AudioScheduler* x : {&a, &b, &c, &one}) x->queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
                     ++frame;
                 }
                 const int n = 1 + int(nx() % 1500);
                 std::vector<float> xa(static_cast<size_t>(n), 0.0f), xb(static_cast<size_t>(n), 0.0f);
-                a.note_callback(n, int64_t(blk) * 1000000); b.note_callback(n, int64_t(blk) * 1000000);
+                for (AudioScheduler* x : {&a, &b, &c, &one}) x->note_callback(n, int64_t(blk) * 1000000);
                 a.render(xa.data(), n); b.render(xb.data(), n);
+                std::vector<float> xc(static_cast<size_t>(n), 0.0f), x1(static_cast<size_t>(n), 0.0f);
+                for (int k = 0; k < n;) { const int m = std::min(n - k, 1 + int(cut() % (blk % 5 == 0 ? 7 : 211))); c.render(xc.data() + k, m); k += m; }
+                for (int k = 0; k < n; ++k) one.render(x1.data() + k, 1);
+                oc.insert(oc.end(), xc.begin(), xc.end()); o1.insert(o1.end(), x1.begin(), x1.end());
                 oa.insert(oa.end(), xa.begin(), xa.end()); ob.insert(ob.end(), xb.begin(), xb.end());
             }
             lane_n += ha.lane_n; rev_n += ha.rev_n; glue_n += ha.glue_n;
+            for (size_t i = 0; i < oa.size(); ++i) { if (std::memcmp(&oa[i], &oc[i], 4) != 0) ++cut_n; if (std::memcmp(&oa[i], &o1[i], 4) != 0) ++one_n; if (std::memcmp(&oa[i], &ob[i], 4) != 0) ++other_n; }
             total += long(oa.size());
             for (size_t i = 0; i < oa.size(); ++i) {
-                if (std::memcmp(&oa[i], &ob[i], 4) != 0) ++diff;
+                const double d = double(oa[i]) - ob[i], v = ob[i];
+                if (variant & 1) { raw_d += d * d; raw_s += v * v; raw_max = std::max(raw_max, std::fabs(d)); raw_top = std::max(raw_top, std::fabs(v)); }
+                else { full_d += d * d; full_s += v * v; }
                 if (oa[i] != 0.0f) ++loud;
             }
         }
@@ -584,7 +703,99 @@ static void voice_block_tests() {
     (void)seed; (void)next;
     CHECK(loud > 100000, "voice blocks: the test sound is not silent (%ld loud samples)", loud);
     CHECK(lane_n > 10000 && rev_n > 10000 && glue_n > 10000, "voice blocks: the filter, reverb and glue branches ran (%ld %ld %ld samples)", lane_n, rev_n, glue_n);
-    CHECK(diff == 0, "voice blocks: a block-wise voice renders the same samples as frame by frame (%ld of %ld differ)", diff, total);
+    const double raw = 10 * std::log10(raw_d / raw_s), peak = 20 * std::log10(raw_max / raw_top), full = 10 * std::log10(full_d / full_s);
+    std::printf("voice blocks against frame by frame, %ld samples: %.1f dB without the master stage (largest single difference %.1f dB), %.1f dB with it\n", total, raw, peak, full);
+    // exact: the sound does not depend on how the caller cuts it (the music plugin's bounce, and "stop and play again", rest on this)
+    std::printf("the same sound in other pieces: %ld of %ld samples differ, frame by frame %ld; control, the voices by the other arithmetic: %ld\n", cut_n, total, one_n, other_n);
+    CHECK(cut_n == 0, "voice blocks: blocks of any size give the same bits (%ld samples differ)", cut_n);
+    CHECK(one_n == 0, "voice blocks: one frame at a time gives the same bits (%ld samples differ)", one_n);
+    CHECK(other_n > 1000, "voice blocks, control: the comparison of bits sees another arithmetic (%ld samples)", other_n);
+    CHECK(raw < -120 && peak < -95, "voice blocks: a voice in runs sounds as frame by frame (%.1f dB, largest %.1f dB)", raw, peak);
+    CHECK(full < -120, "voice blocks: also behind the master compressor (%.1f dB)", full);
+}
+
+// The loops of pocket_audio_kern.hpp: the vector form and the plain one give the same bits (on a machine without NEON both are the plain one and
+// this only runs it), and each does what its plain words say.
+static void kern_tests() {
+    namespace kern = ember::pocket::kern;
+    uint64_t seed = 0x9E3779B97F4A7C15ull;
+    auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
+    auto unit = [&next]() { return float(double(next() >> 11) / 9007199254740992.0 * 2.0 - 1.0); };
+    const auto& tb = ember::pocket::detail::shared_for(48000).tables;
+    long bad = 0, runs = 0;
+    auto same = [&](const void* a, const void* b, size_t n) { ++runs; if (std::memcmp(a, b, n) != 0) ++bad; };
+    double worst = 0;
+    for (int round = 0; round < 4000; ++round) {
+        const int n = 4 * (1 + int(next() % 16)), odd = 1 + int(next() % 64);
+        float x[64], y[64], g[64], a[64], b[64], tfs[64];
+        for (int k = 0; k < 64; ++k) { x[k] = unit(); y[k] = unit(); g[k] = std::fabs(unit()); tfs[k] = std::fabs(unit()); }
+        kern::Tone t{};
+        const int shape = int(next() % 4), range = int(next() % uint64_t(tb.ranges - 1));
+        t.hi = tb.table(shape, range); t.lo = tb.table(shape, range + 1);
+        t.ph = uint32_t(next()); t.inc = uint32_t(next() >> 34); t.tf = std::fabs(unit()); t.bits = 12;
+        if (round & 1) { t.dinc = uint32_t(int32_t(next() >> 50) - 8192); t.tfs = tfs; }
+        kern::tone(t, a, n); kern::tone_plain(t, b, n); same(a, b, size_t(n) * 4);
+        // the same reading in double, to see that the loop does what it says
+        uint32_t ph = t.ph, inc = t.inc;
+        for (int k = 0; k < n; ++k) {
+            const double pos = double(ph) / double(1u << 20), fr = pos - std::floor(pos), tf = t.tfs ? tfs[k] : t.tf;
+            const size_t i = size_t(pos), j = (i + 1) & 4095;
+            const double want = (1 - tf) * ((1 - fr) * t.hi[i] + fr * t.hi[j]) + tf * ((1 - fr) * t.lo[i] + fr * t.lo[j]);
+            worst = std::max(worst, std::fabs(want - b[k]));
+            ph += inc; inc += t.dinc;
+        }
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::ramp(a, n, g[0], y[0] * 0.01f); kern::ramp_plain(b, n, g[0], y[0] * 0.01f); same(a, b, sizeof a);
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::decay(a, n, g, 0.99f); kern::decay_plain(b, n, g, 0.99f); same(a, b, sizeof a);
+        kern::warp(x, g, 1.7f, a, odd); kern::warp_plain(x, g, 1.7f, b, odd); same(a, b, size_t(odd) * 4);
+        for (int k = 0; k < odd; ++k) worst = std::max(worst, std::fabs(double(x[k]) * double(1.7f) * std::sin(1.5707963267948966 * double(g[k])) - b[k]));
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::add(a, y, odd); kern::add_plain(b, y, odd); same(a, b, sizeof a);
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::add_scaled(a, y, 0.3f, odd); kern::add_scaled_plain(b, y, 0.3f, odd); same(a, b, sizeof a);
+        kern::sum_scaled(a, x, y, 0.42f, odd); kern::sum_scaled_plain(b, x, y, 0.42f, odd); same(a, b, size_t(odd) * 4);
+        for (int k = 0; k < 64; ++k) a[k] = b[k] = x[k] * 1.5f;
+        kern::clip(a, odd); kern::clip_plain(b, odd); same(a, b, sizeof a);
+        const float p = kern::peak(x, odd), q = kern::peak_plain(x, odd); same(&p, &q, 4);
+        int32_t ia[128], ib[128];
+        for (int k = 0; k < 64; ++k) y[k] = k % 9 == 0 ? (k & 1 ? 1.0f : -1.0f) * (1.0f + std::fabs(y[k])) : k == 5 ? std::nanf("") : k == 6 ? 1.0f : k == 7 ? -1.0f : y[k];
+        kern::stereo32(y, ia, odd); kern::stereo32_plain(y, ib, odd); same(ia, ib, size_t(odd) * 8);
+    }
+    CHECK(bad == 0, "kern: the vector loops give the plain ones' bits (%ld of %ld runs differ)", bad, runs);
+    CHECK(worst < 1e-6, "kern: table reading and gain are right (worst %.3g)", worst);
+    int32_t s[6];
+    const float e[3] = {1.0f, -1.0f, 0.5f};
+    kern::stereo32(e, s, 3);
+    CHECK(s[0] == INT32_MAX && s[1] == INT32_MAX && s[2] == INT32_MIN && s[3] == INT32_MIN && s[4] == 1073741824 && s[5] == s[4], "kern: full scale and half of it as 32 bits");
+}
+
+// The compressor in runs against the compressor sample by sample: the same output to the last digits of a float, silent parts and the idle state included.
+static void compressor_block_tests() {
+    namespace dsp = ember::pocket::dsp;
+    for (int sr : {32000, 44100, 48000, 96000}) {
+        dsp::Compressor p, q;
+        p.init(float(sr)); q.init(float(sr));
+        unsigned s = 1;
+        auto next = [&s]() { s = s * 1664525u + 1013904223u; return s >> 8; };
+        double worst = 0, ph = 0, top = 0;
+        long n = 0, idle = 0, differ = 0;
+        for (int b = 0; b < 4000; ++b) {
+            float x[700];
+            const int k = 1 + int(next() % 700);
+            const double am = (b / 200) % 5 == 4 ? 0.0 : 0.05 * ((b / 200) % 5 + 1) * (b % 7 ? 1 : 3);
+            for (int i = 0; i < k; ++i) { ph += 0.0137; x[i] = am == 0.0 ? 0.0f : float(am * std::sin(ph * 6.28) + am * 0.3 * std::sin(ph * 41)); }
+            if (am == 0.0 && b % 200 == 190) x[int(next() % unsigned(k))] = 0.3f;      // one sample in the middle of the silence, when the compressor has come to rest
+            float y[700];
+            std::memcpy(y, x, sizeof(float) * size_t(k));
+            q.process_block(y, k);
+            for (int i = 0; i < k; ++i) { const float r = p.process(x[i]); worst = std::max(worst, std::fabs(double(r) - y[i])); top = std::max(top, std::fabs(double(r))); }
+            n += k;
+            if (p.idle()) ++idle;
+            if (p.idle() != q.idle()) ++differ;
+        }
+        CHECK(top > 0.3 && worst < 1e-6, "compressor: in runs as sample by sample at %d Hz (largest difference %.3g of %.3g in %ld samples)", sr, worst, top, n);
+        CHECK(idle > 50 && differ == 0, "compressor: it falls idle at the same blocks at %d Hz (%ld idle, %ld differ)", sr, idle, differ);
+    }
+    double rel = 0;
+    for (double y = 0; y > -60; y -= 0.00137) rel = std::max(rel, std::fabs(dsp::exp_neg(y) / std::exp(y) - 1));
+    CHECK(rel < 1e-12, "compressor: its exponential is right (relative error %.3g)", rel);
 }
 
 // The loudness choice of the settings screen: the user's gain is a plain factor on the master gain (volume 7 is 1.0 and leaves the sound as it was).
@@ -680,8 +891,57 @@ static void soft_tone_tests() {
     CHECK(max_jump({0.0f, 0.5f}) == 0.5f, "soft tone: the measure of a jump works");
 }
 
+// The game's thread does not wait for a block in work, and nothing it says meanwhile is lost or comes in another order.
+static void inbox_tests() {
+    const int32_t rec[5] = {0, 440, 440, 20, 5};
+    {   // a block that is held up in the middle of its work until queue() has come back: with one lock for both it never would
+        struct Gate { std::atomic<bool> inside{false}, queued{false}, in_vain{false}; } g;
+        StubHook h;
+        AudioScheduler a(48000);
+        a.set_lane_hook(&h);
+        a.set_clock_for_test([](void* u) -> int64_t {
+            auto& gt = *static_cast<Gate*>(u);
+            if (gt.inside.exchange(true)) return 0;
+            for (int i = 0; i < 10000 && !gt.queued.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!gt.queued.load()) gt.in_vain.store(true);
+            return 0;
+        }, &g);
+        std::vector<float> buf(512);
+        std::thread sound([&] { a.render(buf.data(), 512); });
+        while (!g.inside.load()) std::this_thread::yield();
+        for (int f = 1; f <= 3; ++f) a.queue(rec, 1, 0, f);
+        g.queued.store(true);
+        sound.join();
+        CHECK(!g.in_vain.load() && a.posted() == 3, "queue() waited for the block in work (%lld ticks left their notes)", (long long)a.posted());
+        // they were taken in at the end of that block, as if they had been queued after it: at the places a scheduler of its own gives them
+        AudioScheduler b(48000);
+        b.render(buf.data(), 512);
+        for (int f = 1; f <= 3; ++f) b.queue(rec, 1, 0, f);
+        CHECK(a.last_target_for_test() == b.last_target_for_test() && a.last_target_for_test() > 0, "a note that was left starts at %lld, want %lld", (long long)a.last_target_for_test(), (long long)b.last_target_for_test());
+    }
+    for (bool even : {true, false}) {   // two threads at full speed: every tick's note sounds once
+        AudioScheduler a(48000);
+        a.even = even;
+        a.set_master_stage(false);
+        std::atomic<bool> done{false};
+        std::thread sound([&] { std::vector<float> buf(128); while (!done.load()) a.render(buf.data(), 128); });
+        const int total = 20000;
+        for (int f = 1; f <= total; ++f) {
+            a.queue(rec, 1, 0, f);
+            while (f % 64 == 0 && a.begun_for_test() + 64 < uint64_t(f)) std::this_thread::yield();
+        }
+        done.store(true);
+        sound.join();
+        std::vector<float> buf(512);
+        for (int i = 0; i < 40; ++i) a.render(buf.data(), 512);
+        CHECK(a.begun_for_test() == uint64_t(total) && a.dropped() == 0, "two threads: %llu of %d notes began, %d dropped (%lld left in the inbox on the way)", (unsigned long long)a.begun_for_test(), total, a.dropped(), (long long)a.posted());
+        std::printf("  two threads, even=%d: %lld of %d ticks found a block in work\n", int(even), (long long)a.posted(), total);
+    }
+}
+
 int main() {
     user_gain_test();
+    inbox_tests();
     soft_tone_tests();
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {
@@ -699,6 +959,8 @@ int main() {
     alsa_hw_tests();
     wrap_phase_tests();
     voice_block_tests();
+    kern_tests();
+    compressor_block_tests();
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);

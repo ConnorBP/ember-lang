@@ -1,0 +1,39 @@
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): PLAY: a long tune for the main part of a level: 32 bars, sections that alternate, a bass that walks, drums that leave room for the hook.
+// Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
+// The editor's Music tab opens a block like this as a piano roll.
+
+// @tune drive begin  gen=1 mood=upbeat seed=2 rolls=0.0.0.0.0
+// Alpine Ridge (G mixolydian, 150 bpm), 32 bars: main (the hook in a 3-3-2 rhythm, answered by a run up to a crest and a
+// tumble down the far side), open (the same rhythm twice as slow, a soaring line over rolling octaves), main again, and
+// coast (the bass takes over and the lead rests).
+fn tune_drive() {
+    music(r"""tune drive tps 6 key G mode mixolydian lead pulse 9 bass saw 7 glide 90
+filter bass howl cut 310 res 7 env 5 dec 120 drive 5 key 4
+lead   7..6..4~7.......|..8.a..~d.....--|c..b..9~c.......|..b.9...4...----|7..6..4~9.......|..b.9..~e.....--|e...c.a...--8..~|a...8.6...------
+bass   r..r..f.o...f.t.|r..r..r.t...r...|r..r..f.o...f.t.|r...o.r.f...r.t.|r..r..f.o...f.t.|r..r..f.r...t...|r...f.o...f.t.r.|r...t.r...------
+arp    --2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--2.--2.|--2.--2.--------
+drums  5..16.5.4.5.6.4.|5...6.5.4.5.6.4.|5..16.5.4.5.6.4.|5...6.1.4.5.6.2.|5..16.5.4.5.6.4.|5...6.5.4.5.6.4.|5..16.5.4.5.6.4.|5...6.5.2...2.22
+chords 06300536
+vary bass every 16 for 16 mode ornament seed 6229
+vary drums every 7 for 1 mode fill seed 6217
+section open tps 6 key G mode mixolydian lead square 4 glide 120
+filter bass howl cut 310 res 7 env 5 dec 150 drive 5 key 4
+lead   9.....b.....c..~|e.......c...--a.|b.....9.....4..~|8.......a...----|9.....b.....c..~|e.....d.c...--a.|d.....c.a...8..~|b.......4...----
+bass   r...r.f.r.r.t.f.|r.f.o.f.r.f.t.r.|r.f.o.f.r.f.o.t.|r...r.t.r.r.t.r.|r...r.f.r.r.t.f.|r.f.o.f.r.f.t.f.|r...r.t.r.r.t.r.|r.f.r.t.f...r.t.
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.26|5.4.6.4.5.5.6.4.|5.4.6.5.4.5.6.4.|5.4.6.4.5.5.6.4.|5.4.6.4.5.2.6.22
+chords 53065364
+vary bass every 32 for 32 mode ornament seed 6247
+vary drums every 7 for 1 mode fill seed 6263
+section coast tps 6 key G mode mixolydian lead triangle 6 bass saw 6 glide 140
+filter bass howl cut 320 res 7 env 6 dec 150 drive 5 key 4
+lead   ----------------|----------4.7.9.|a......~c.......|....a...--------|----------------|----------9.7.4.|6......~8.......|b.....a.8.6.----
+bass   r..r..--f..o..f.|r..r..--t...r...|r..r..--f..o..f.|r..r..--t...f...|r..r..--f..o..f.|r..r..--t...f.r.|r.....r.t.....r.|r...f...o...f.t.
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|2...............|2...............
+drums  5...4...6...4.1.|5...4.1.6...4...|5...4...6...4.1.|5...4.1.6...4.4.|5...4...6...4.1.|5...4.1.6...4...|5...4...6...4.1.|5...4.1.2.4.2.22
+chords 00330064
+vary bass every 32 for 32 mode ornament seed 6271
+order  main:8 open:8 main:8 coast:8
+    """);
+}
+// @tune drive end

@@ -52,7 +52,7 @@ struct MessageChoice {
 struct Message {
     std::string title;                    // drawn at double size (up to 17 letters)
     std::vector<MessageLine> lines;
-    std::vector<MessageChoice> choices;   // one to three (adjustable: one to six)
+    std::vector<MessageChoice> choices;   // one to three (adjustable: one to seven)
     bool adjustable = false;              // a settings screen: Left and Right change the selected row (take_adjust), the rows show their value
     int first = 0;                        // the choice that is selected when the screen opens
     int cancel_id = kMsgNone;             // chosen by B; kMsgNone: B does nothing

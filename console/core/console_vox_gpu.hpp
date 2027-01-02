@@ -129,10 +129,13 @@ struct VoxOp { int kind = 0, copy = 0, row = 0, rows = 0; };   // kind 0: make c
                                                                // 3: (an endless world only) upload one piece: row = its slot (x >> 4) << 4 | z >> 4 of the physical columns, rows = 0 its cells, 1 their light plane.
                                                                // A piece is a rectangle of 1,024 x 16 texels at texel x = (z >> 4 & 1) * 1,024, texel row = (x >> 4) * 128 + (z >> 5) * 16 (+ 2,048 in the light plane),
                                                                // taken from the cells at byte (px0 * 256 + pz0) * 64 (+ the light plane's start, 4,194,304) with 16,384 bytes between rows (UNPACK_ROW_LENGTH).
+                                                               // 4: a part of a piece: row = its slot | the plane << 8, rows = x0 | x1 << 4 | z0 << 8 | z1 << 12 (its columns x0 .. x1 and z0 .. z1, all 64 cells each)
+                                                               // 5: a part of the map's rows: row the first, rows = their number | k << 16 | n << 24 (the texels k * 16 .. (k + n) * 16 - 1 of each). 4 and 5 only for a host that said gpu_rects(true)
                                                                // Row y of the rectangle is the column x = px0 + y, and along it z = pz0 .. + 15 with 64 cells each: texel x = (z & 31) * 64 + cell y
 // Decides what a GPU host must do this frame, at most `budget` bytes of rows. The result stays until the next call.
 int gpu_rows();   // rows of 2,048 bytes of the texture: the cells, and after them the light of the cross blocks when a block is defined as one (State::xl)
 int gpu_plan(int budget);
+void gpu_rects(bool on);    // the host can carry out ops of kinds 4 and 5
 int gpu_op_count();
 VoxOp gpu_op(int i);
 int gpu_display();          // the copy to draw from, -1 when none is complete yet

@@ -1,0 +1,19 @@
+// A small game for tools/perf/test_cart_interp.sh: its busy function passes a struct by value whose size is no multiple of eight and uses the result. All
+// that the lowering gives a place after that struct lies at an odd offset, and the interpreter left the whole function undecoded.
+struct Wind { on: bool; x: i64; y: i64; }
+struct Gust { a: f32; b: f32; c: f32; }
+global hist: i64[64];
+global level: i64 = 5;
+global sum: i64 = 0;
+fn push_of(w: Wind) -> i64 { return w.on ? w.x : w.y; }
+fn force(g: Gust) -> f32 { return g.a * 0.5f + g.c; }
+fn hot(n: i64) -> i64 {
+    let mut h: i64 = 0;
+    for (let mut i: i64 = 0; i < n; i += 1) {
+        hist[i & 63] += i;
+        if (hist[(i * 7) & 63] > h) { h = h + 3; } else { h -= level; }
+    }
+    h += push_of(Wind { on: h < level, x: h, y: 1 });
+    return h + (force(Gust { a: h as f32, b: 2.0f, c: 0.25f }) as i64);
+}
+@on_tick fn tick() { cls(0); sum = sum + hot(400); color(7); rect(8, 8, (sum & 63) + 1, 8); level = (sum & 7) + 1; }

@@ -1,0 +1,33 @@
+// LOOK: water under a bright sky, seen from above at a slant: the surface ripples, a path of light lies on it, a boat or the player may sit in it.
+//   Use: import "water.ember";   boot(): water_palette();   every tick, BEFORE the player and things:  water_draw(0);
+// The argument is a scroll in pixels (0 = still). Colours 0..9 are the look's; 10..15 are yours. Cost: one full-screen shader.
+
+global water_t: f32 = 0.0;
+global water_scroll: f32 = 0.0;
+
+fn water_palette() {
+    palette("0a2a4a 0f3e66 16567f 2272a0 3a90b8 62b0d0 9ad0e4 d0eef8 ffffff 1a7a6a 8fd8e8 ffe8b8 ffcf7a c8a070 6a8a4a 04121f");
+}
+
+@shader
+fn water_surface(x: f32, y: f32) -> i64 {
+    let horizon: f32 = 30.0;
+    if (y < horizon) {                                                // the sky and a bar of far land
+        if (y > horizon - 4.0) { return lit(14 - (hash((x / 5.0) as i64, 5) % 2) as i64 * 0, 80); }
+        return lit(7 - ((y / 10.0) as i64), 100);
+    }
+    let depth: f32 = (y - horizon) / 114.0;                           // 0 at the horizon, 1 at the bottom
+    let z: f32 = 1.0 / (0.1 + depth);                                 // nearer = bigger waves
+    let bend: f32 = noise((x + water_scroll) * 0.02 * z * 0.3, z * 0.2 + water_t * 0.1) * 4.0;
+    let ripple: f32 = sin(z * 2.2 - water_t * 1.6 + bend);            // rows of waves that roll towards you
+    let path: f32 = clamp(1.0 - abs(x - 80.0) / (8.0 + depth * 44.0), 0.0, 1.0);
+    if (ripple > 0.94 - path * 0.14 && path > 0.15) { return lit(path > 0.55 ? 8 : 7, 100); }   // glints of the sun's path
+    let base: i64 = 3 - ((depth * 3.2) as i64);                       // deeper blue near the bottom
+    return lit(clamp(base + (ripple * 1.2) as i64, 0, 6), 100);
+}
+
+fn water_draw(scroll: i64) {
+    water_scroll = scroll as f32;
+    water_t += 0.03;
+    shade(water_surface);
+}

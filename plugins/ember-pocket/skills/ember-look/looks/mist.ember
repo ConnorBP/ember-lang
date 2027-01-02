@@ -1,0 +1,31 @@
+// LOOK: mist over what you have drawn: the far is pale and the near is clear; a bank of fog drifts across.
+//   Use: import "mist.ember";   boot(): mist_palette() (or keep your own palette and set mist_tint to one of its colours)
+//   every tick, AFTER you draw the world and BEFORE the player's light and the words:  mist_draw(0);
+// It reads the picture (pget) and dims and tints it by fog; the argument is how thick it is, 0 (thin) to 100. Cost: one full-screen shader.
+
+global mist_t: f32 = 0.0;
+global mist_thick: f32 = 0.5;
+global mist_tint: i64 = 9;        // the palette colour of the fog
+
+fn mist_palette() {
+    palette("10141c 1c2430 2c3a48 445a66 66808a 8aa4ac b0c6c8 d4e2de e8f0ec 7a9a88 3e5a4a 22382c 5a7a5a c8b88a ffffff 000000");
+}
+
+@shader
+fn mist_fog(x: f32, y: f32) -> i64 {
+    let px: i64 = x as i64;
+    let py: i64 = y as i64;
+    let under: i64 = pget(px, py);
+    // thicker far away (higher on the screen), drifting sideways, in slow layers
+    let far: f32 = clamp(1.0 - y / 144.0, 0.0, 1.0);
+    let drift: f32 = layers(3, noise(x * 0.025 + mist_t * 0.4, y * 0.05 + mist_t * 0.1));
+    let d: f32 = clamp((far * 0.9 + drift * 0.6 - 0.25) * mist_thick * 1.6, 0.0, 1.0);
+    if (d > 0.72 && dither(x, y) < d) { return lit(mist_tint, 100); }
+    return lit(under, 100 - (d * 70.0) as i64);
+}
+
+fn mist_draw(thick: i64) {
+    mist_thick = clamp(thick as f32 / 100.0, 0.05, 1.0);
+    mist_t += 0.02;
+    shade(mist_fog);
+}

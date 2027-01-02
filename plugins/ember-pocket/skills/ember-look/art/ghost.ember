@@ -1,0 +1,50 @@
+// FIGURE ghost: a small ghost floating: 16 x 16, 2 frames (the hem waves).
+// Our own drawing. Copy it and palette.ember into game/, import "palette.ember"; and import "NAME.ember"; in main.ember, then:
+//   boot():  art_palette();  art_ghost_load(BASE);       (sprites BASE .. BASE+1; ids go 0 to 63)
+//   draw:    art_ghost_draw(BASE, frame, x, y, flags);      (frame 0..1, flags 0 or 1 = face the other way)
+// Made into something else: Map 5 (the sheet) to 9 for a blue ghost. Two dark eyes and a round mouth are all the face it has: change the mouth to a straight line and it is a sleepy one.
+// Colours are the art palette's numbers: 1 outline, 2 3 4 brown, 5 cream, 6 red, 7 yellow, 8 9 a blue, b skin, c d green, e f grey.
+
+fn art_ghost_load(base: i64) {
+    art_define(r"""
+        ................
+        ......11111.....
+        .....1555551....
+        ....155555551...
+        ...15555555551..
+        ..1555155515551.
+        ..1551155115551.
+        ..1551155115551.
+        ..1555555555551.
+        ..155551155551..
+        ..155551155551..
+        ..155555555551..
+        ..155555555551..
+        ..155555555551..
+        ...1155115511...
+        .....11..11.....
+    """, base + 0);
+    art_define(r"""
+        ................
+        ......11111.....
+        .....1555551....
+        ....155555551...
+        ...15555555551..
+        ..1555155515551.
+        ..1551155115551.
+        ..1551155115551.
+        ..1555555555551.
+        ..155551155551..
+        ..155551155551..
+        ..155555555551..
+        ..155555555551..
+        ..155555555551..
+        ..155115511551..
+        ...11..11..11...
+    """, base + 1);
+}
+
+fn art_ghost_draw(base: i64, frame: i64, x: i64, y: i64, flags: i64) {
+    spr(base + clamp_i64(frame, 0, 1), x, y, flags);
+}
+const ART_GHOST_FRAMES: i64 = 2;

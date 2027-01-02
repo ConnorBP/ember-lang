@@ -289,7 +289,7 @@ inline int run_dsp_tests(int sr) {
 
     // ---- the rate follows the scheduler: checks the A/B cannot make (a wrong rate in these two passes the 48 kHz A/B) ----
     {
-        // The noise voice equals a reference built from the dsp pieces at sr, bit for bit (same expressions as voice_sample):
+        // The noise voice equals a reference built from the dsp pieces at sr to the last digits (same expressions as voice_sample; the voice's envelope is a float):
         // 1760 Hz noise plays at rate 4 and wraps the 1 s buffer about 8 times, the lowpass sits at min(6 f, 12000) Hz and
         // the envelope is in seconds. A biquad, a buffer or an envelope at another rate changes the samples.
         const int frames = 2 * sr;
@@ -317,9 +317,9 @@ inline int run_dsp_tests(int sr) {
                 sum += float(double(yy) * e);
                 ref = std::clamp(sum * (0.7f * 0.6f), -1.0f, 1.0f);
             }
-            if (ref != x[size_t(n)]) ++ndiff;
+            if (std::fabs(ref - x[size_t(n)]) > 1e-7f) ++ndiff;
         }
-        F.check(ndiff == 0, "noise voice is bit-exact against its dsp-piece reference at this rate (samples differing)", double(ndiff), 0);
+        F.check(ndiff == 0, "noise voice equals its dsp-piece reference at this rate (samples off by more than 1e-7)", double(ndiff), 0);
 
         // The compressor runs at the scheduler's rate: a note queued at sample 0 is 0 at its frame 0 and audible from frame
         // 1, which the compressor delays by its pre-delay. Literal 265 / 289.

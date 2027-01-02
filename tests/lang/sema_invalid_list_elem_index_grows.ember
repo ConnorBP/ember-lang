@@ -1,0 +1,18 @@
+// expect-error: this index calls a function that can make a list longer
+// expect-error-count: 4
+// The element of the list was found before the index ran. When the call made the list longer, the element had moved, and the write was lost
+// (the read saw the old one). `more` grows the list through another function.
+struct Room { items: i64[4]; pool: i64[..4]; }
+global rooms: Room[..];
+global by_id: map[i64]Room;
+fn add() { let r: Room; push(rooms, r); by_id[len(rooms)] = r; }
+fn more() -> i64 { for (i in 0..100) { add(); } return 1; }
+fn main() -> i64 {
+    add();
+    rooms[0].items[more()] = 7;
+    by_id[1].items[more()] += 7;
+    push(rooms[0].pool, 1);
+    let a: i64 = rooms[0].pool[more() - 1];
+    let v: i64[] = rooms[0].items[more()..];
+    return a + v[0];
+}

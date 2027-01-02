@@ -444,18 +444,18 @@ static void usage(FILE* out) {
         "                     maps, vec/quat/mat, sync objects, ...): bytes, K/M/G\n"
         "                     suffixes, 0 = unlimited (default 256M). Exceeding it traps\n"
         "                     'out of memory'. Also `// flags: --mem-limit=N` in ember test\n"
-        "  --allow-unsigned-em let a script's `link \"x.em\"` load unsigned v5/v6 IR\n"
-        "                     modules (refused by default because loaded IR is not\n"
-        "                     provenance-verified; see docs/spec/SAFETY_AND_SANDBOX.md)\n"
-        "  --allow-raw-em     let a script's `link \"x.em\"` load RAW native code (v1-v4 /\n"
-        "                     v5 is_ir=0); implies --allow-unsigned-em\n"
+        "  --allow-unsigned-em load unsigned v5/v6 IR modules: --load-em, a pipe's .em\n"
+        "                     modules and a script's `link \"x.em\"` (refused by default:\n"
+        "                     such a module runs with the rights of this program, so only\n"
+        "                     for modules you trust; docs/spec/SAFETY_AND_SANDBOX.md)\n"
+        "  --allow-raw-em     also load RAW native code there (v1-v4 / v5 is_ir=0; emit-em\n"
+        "                     writes it for a --passes/--profile build or a module whose\n"
+        "                     IR the loader cannot re-emit); implies --allow-unsigned-em\n"
         "  --link-any-path    let a script's `link` path leave the script's directory\n"
         "  --module-path DIR  search DIR for foo.em to resolve bare `link \"foo\";` (repeatable,\n"
         "                     in order; names limited to [A-Za-z0-9_-]; .em policy still applies)\n"
-        "  --deny-raw-em      also refuse raw native .em for --load-em / pipe modules\n"
-        "                     (operator-chosen; allowed by default: emit-em writes raw\n"
-        "                     code for a --passes/--profile build or a module whose IR\n"
-        "                     the loader cannot re-emit)\n");
+        "  --deny-raw-em      refuse raw native .em for --load-em / pipe modules (the\n"
+        "                     default; wins over --allow-raw-em)\n");
 }
 
 // The TYPED globals-block layout (chunk c3) is computed by the shared,
@@ -870,20 +870,17 @@ static void cli_forget_script_workers() {
     g_cli_workers.clear();
 }
 
-// .em load policy (F90/F117, D1(d)). A `link "x.em"` directive is chosen by
-// the (untrusted) SCRIPT. Because the v5/v6 IR loader is not a full pointer-
-// provenance verifier and has no IR signature format yet, unsigned script
-// links are refused by default unless the operator passes --allow-unsigned-em
-// (all-IR v5/v6) or --allow-raw-em (raw native v1-v4 / v5 is_ir=0, which
-// implies --allow-unsigned-em). The path must stay inside the script's
-// directory unless --link-any-path.
-// `--load-em` and `pipe` .em modules are named by the OPERATOR and keep the
-// back-compat raw opt-in (the CLI's own emit-em still writes raw code for a
-// --passes/--profile build or IR the loader cannot re-emit; RC68) unless
-// --deny-raw-em asks for the secure default there too.
+// .em load policy (F90/F117, D1(d)). The v5/v6 IR loader is no proof of memory
+// safety and this program has no keyring, so every unsigned .em is refused
+// unless the operator passes --allow-unsigned-em (all-IR v5/v6) or
+// --allow-raw-em (raw native v1-v4 / v5 is_ir=0, which implies
+// --allow-unsigned-em): a script's `link "x.em"`, `--load-em` and the .em
+// modules of a pipe alike. A script's link path must also stay inside the
+// script's directory unless --link-any-path. --deny-raw-em keeps raw code out
+// of --load-em and pipe modules even under --allow-raw-em.
 struct CliEmPolicy {
-    bool allow_unsigned_script_links = false;  // --allow-unsigned-em (or --allow-raw-em)
-    bool allow_raw_script_links = false;       // --allow-raw-em
+    bool allow_unsigned = false;               // --allow-unsigned-em (or --allow-raw-em)
+    bool allow_raw = false;                    // --allow-raw-em
     bool link_any_path = false;                // --link-any-path
     bool deny_raw_operator = false;            // --deny-raw-em
 };
@@ -903,7 +900,7 @@ static int resolve_bare_link(const ember::ModuleRegistry& reg, const std::string
     }
     if (!ember::ModuleSearchPath::valid_bare_name(name, err)) return -1;
     if (!g_module_paths.resolve(name, path, err)) return -1;
-    if (!g_em_policy.allow_unsigned_script_links) {
+    if (!g_em_policy.allow_unsigned) {
         *err = "unsigned .em script links are disabled by default "
                "(pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)";
         return -1;
@@ -927,18 +924,27 @@ static bool g_cli_debug = false;
 // refused before any code is published (EmArithMode, em_loader.hpp).
 static ember::EmLoadPolicy cli_em_policy(uint32_t perms, bool allow_raw, bool debug) {
     ember::EmLoadPolicy p{perms, allow_raw};
+    p.allow_unsigned_ir = g_em_policy.allow_unsigned;
     p.arith_mode = debug ? ember::EmArithMode::DebugOnly : ember::EmArithMode::ReleaseOnly;
     p.context_reg_guards = true;
     p.trap_stub = reinterpret_cast<void*>(&ember_cli_trap);
     return p;
 }
 
-// A loader refusal for the arithmetic-mode mismatch (--debug vs release): returns
-// true after printing the CLI's actionable message, false when `lerr` is some
-// other load error.
-static bool report_em_arith_mismatch(const std::string& path, const std::string& lerr) {
+// A loader refusal that a flag of this program answers (unsigned IR, raw code,
+// the arithmetic mode --debug vs release): returns true after printing which
+// one, false when `lerr` is some other load error.
+static bool report_em_refusal(const std::string& path, const std::string& lerr) {
     const bool built_debug = lerr.find("compiled with --debug") != std::string::npos;
     const bool built_release = lerr.find("compiled without --debug") != std::string::npos;
+    const bool raw = lerr.find("allow_raw_x86=true") != std::string::npos;
+    if (raw || lerr.find("allow_unsigned_ir=true") != std::string::npos) {
+        std::fprintf(stderr, raw
+            ? "em: %s holds raw native code, which is refused by default (pass --allow-raw-em if you trust who made it)\n"
+            : "em: %s is unsigned, which is refused by default (pass --allow-unsigned-em if you trust who made it)\n",
+            path.c_str());
+        return true;
+    }
     if (!built_debug && !built_release) return false;
     const char* had = built_debug ? "with" : "without";
     std::fprintf(stderr, "em: %s was compiled %s --debug; rebuild it or run %s --debug\n",
@@ -1243,7 +1249,7 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                 std::fprintf(stderr, "ember: link '%s' rejected: %s\n", ld.target.c_str(), perr.c_str());
                 do_cleanup(); return {2};
             }
-            if (!g_em_policy.allow_unsigned_script_links) {
+            if (!g_em_policy.allow_unsigned) {
                 std::fprintf(stderr,
                     "ember: link '%s' rejected: unsigned .em script links are disabled by default "
                     "(pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)\n",
@@ -1253,9 +1259,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
             linked_ems.emplace_back();
             std::string lerr;
             EmLoadPolicy em_policy = cli_em_policy(opts.effective_perms(),
-                                                   g_em_policy.allow_raw_script_links, opts.debug);
+                                                   g_em_policy.allow_raw, opts.debug);
             if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
-                if (!report_em_arith_mismatch(path, lerr))
+                if (!report_em_refusal(path, lerr))
                     std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
                 do_cleanup(); return {2};
             }
@@ -1274,9 +1280,9 @@ static RunResult run_ember_file(const std::string& file, const RunOptions& opts)
                 linked_ems.emplace_back();
                 std::string lerr;
                 EmLoadPolicy em_policy = cli_em_policy(opts.effective_perms(),
-                                                       g_em_policy.allow_raw_script_links, opts.debug);
+                                                       g_em_policy.allow_raw, opts.debug);
                 if (!link_em_file(registry, path.c_str(), ld.alias, linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
-                    if (!report_em_arith_mismatch(path, lerr))
+                    if (!report_em_refusal(path, lerr))
                         std::fprintf(stderr, "ember: link '%s' failed: %s\n", ld.target.c_str(), lerr.c_str());
                     do_cleanup(); return {2};
                 }
@@ -3227,14 +3233,14 @@ static std::unique_ptr<CompiledScript> compile_script(
             if (!resolve_script_link_path(ld.target, base_dir, path, &perr)) {
                 err = "link '" + ld.target + "' rejected: " + perr; return nullptr;
             }
-            if (!g_em_policy.allow_unsigned_script_links) {
+            if (!g_em_policy.allow_unsigned) {
                 err = "link '" + ld.target + "' rejected: unsigned .em script links are disabled by default "
                       "(pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)";
                 return nullptr;
             }
             cs->linked_ems.emplace_back();
             std::string lerr;
-            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links, g_cli_debug);
+            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw, g_cli_debug);
             if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                 err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
             }
@@ -3249,7 +3255,7 @@ static std::unique_ptr<CompiledScript> compile_script(
                 if (!g.ok()) { err = "link '" + ld.target + "' rejected: circular link"; return nullptr; }
                 cs->linked_ems.emplace_back();
                 std::string lerr;
-                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw_script_links, g_cli_debug);
+                EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw, g_cli_debug);
                 if (!link_em_file(*cs->registry, path.c_str(), ld.alias, cs->linked_ems.back(), &lerr, &natives, nullptr, &em_policy)) {
                     err = "link '" + ld.target + "' failed: " + lerr; return nullptr;
                 }
@@ -3462,11 +3468,10 @@ static int run_pipe_command(const std::string& config_path) {
         if (ext == ".em") {
             em_mods.emplace_back();
             std::string lerr;
-            // Operator-chosen module path: raw native .em stays the back-compat
-            // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em.
-            EmLoadPolicy em_policy = cli_em_policy(0u, !g_em_policy.deny_raw_operator, g_cli_debug);
+            // Unsigned IR needs --allow-unsigned-em, raw code --allow-raw-em.
+            EmLoadPolicy em_policy = cli_em_policy(0u, g_em_policy.allow_raw && !g_em_policy.deny_raw_operator, g_cli_debug);
             if (!load_em_file(m.path.c_str(), em_mods.back(), &lerr, nullptr, &natives, nullptr, &em_policy)) {
-                if (!report_em_arith_mismatch(m.path, lerr))
+                if (!report_em_refusal(m.path, lerr))
                     std::fprintf(stderr, "ember pipe: module '%s' (.em load) failed: %s\n", m.alias.c_str(), lerr.c_str());
                 return 2;
             }
@@ -4090,16 +4095,14 @@ static int cli_main(int argc, char** argv) {
             // granting file, folder, process, or stdin permissions.
             allow_native_code = true;
         } else if (a == "--allow-unsigned-em") {
-            // D1(d): let a script's `link "x.em"` load unsigned v5/v6 IR
-            // modules. Off by default because the loader's IR validator does
-            // not verify pointer provenance for hostile unsigned IR.
-            g_em_policy.allow_unsigned_script_links = true;
+            // D1(d): load unsigned v5/v6 IR modules. Off by default: the
+            // loader's check of the IR is no proof of memory safety.
+            g_em_policy.allow_unsigned = true;
         } else if (a == "--allow-raw-em") {
-            // F90/F117: let a script's `link "x.em"` load RAW native code
-            // (v1-v4, v5 is_ir=0). Implies --allow-unsigned-em because raw
+            // F90/F117: load RAW native code (v1-v4, v5 is_ir=0). Implies --allow-unsigned-em because raw
             // native code is strictly more privileged than unsigned IR.
-            g_em_policy.allow_raw_script_links = true;
-            g_em_policy.allow_unsigned_script_links = true;
+            g_em_policy.allow_raw = true;
+            g_em_policy.allow_unsigned = true;
         } else if (a == "--module-path") {
             // Search dir for bare-name `link "foo";` (<dir>/foo.em); repeatable.
             if (++i >= argc) { std::fprintf(stderr, "ember: --module-path needs a directory\n"); return 2; }
@@ -4108,8 +4111,8 @@ static int cli_main(int argc, char** argv) {
             // Let a script's `link` path leave the script's directory tree.
             g_em_policy.link_any_path = true;
         } else if (a == "--deny-raw-em") {
-            // Secure .em default for the operator-chosen paths too
-            // (--load-em, pipe .em modules): refuse raw native code.
+            // Raw native code stays out of --load-em and pipe .em modules,
+            // also under --allow-raw-em.
             g_em_policy.deny_raw_operator = true;
         } else if (a == "--strict-expect") {
             // `ember test`: a Run test passes only if the entry's FULL return
@@ -4252,11 +4255,11 @@ static int cli_main(int argc, char** argv) {
         register_standard_bindings(load_natives);
         uint32_t load_perms = ((ffi_mode || allow_io_mode) ? PERM_FFI : 0u) |
                               (allow_native_code ? PERM_NATIVE_CODE : 0u);
-        EmLoadPolicy em_policy = cli_em_policy(load_perms, !g_em_policy.deny_raw_operator, debug);
+        EmLoadPolicy em_policy = cli_em_policy(load_perms, g_em_policy.allow_raw && !g_em_policy.deny_raw_operator, debug);
         if (g_cli_backend == "interp") {
             LoadedPortableModule loaded; std::string lerr;
             if (!load_em_file_portable(load_em_path.c_str(), loaded, &lerr, nullptr, &load_natives, nullptr, &em_policy)) {
-                if (!report_em_arith_mismatch(load_em_path, lerr))
+                if (!report_em_refusal(load_em_path, lerr))
                     std::fprintf(stderr, "ember: load failed: %s\n", lerr.c_str());
                 return 2;
             }
@@ -4342,7 +4345,7 @@ static int cli_main(int argc, char** argv) {
         LoadedModule loaded; std::string lerr;
         // Operator-chosen artifact: raw native .em stays the back-compat
         // opt-in (emit-em may write raw code, RC68) unless --deny-raw-em (F117).
-        if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){if(!report_em_arith_mismatch(load_em_path,lerr))std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
+        if(!load_em_file(load_em_path.c_str(),loaded,&lerr,nullptr,&load_natives,nullptr,&em_policy)){if(!report_em_refusal(load_em_path,lerr))std::fprintf(stderr,"ember: load failed: %s\n",lerr.c_str());return 2;}
         // Entry selection (K5 / RC59). The pointer that is CALLED and the slot
         // whose recorded signature is CHECKED come from one decision:
         //  - fn_name is in the export table: that row decides both (the first

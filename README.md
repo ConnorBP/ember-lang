@@ -185,7 +185,7 @@ ember emit-em <file.ember> <out.em>      # precompile without running (.em v4/v5
 ember emit-wasm <file.ember> <out.wasm> [--profile script|audio] [--passes P1,...] [--export NAME] [--max-call-depth N] [--print-sites] [--print-imports] [--no-depth-elision]
 ember bench <file.ember> [--fn NAME] [--iters N] [--warmup N]
 ember test [dir] [--trust-test-flags] [--shard K/N] [--in-process] [--strict-expect]
-ember run --load-em <file.em> [--fn NAME] [--allow-unsigned-em] [--allow-raw-em] [--deny-raw-em] [--module-path DIR] [--link-any-path]
+ember run --load-em <file.em> --allow-unsigned-em|--allow-raw-em [--fn NAME] [--deny-raw-em] [--module-path DIR] [--link-any-path]
 ember bundle <file.ember> <output.exe> [--stub <stub.exe>] [--fn NAME] [--permissions none|native-code|ffi] [--output-permissions stub|preserve]
 ember pipe <config>                     # dataflow pipeline runner (Family C): load N .em modules, stream i64s through it
 ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile on file change, show tick output evolve
@@ -232,7 +232,9 @@ ember live <file.ember> [--tick ...]    # live-coding/reload runner: recompile o
 
 `import "path";` is textual inclusion before lexing (cycle-detected, deduped),
 so multi-file scripts work. The CLI `run --load-em <file.em>` action loads a
-pre-compiled `.em` bundle (see the CLI reference above); the host
+pre-compiled `.em` bundle (see the CLI reference above); a `.em` nobody signed is
+refused, there and in `pipe` and `link`, unless `--allow-unsigned-em` (or
+`--allow-raw-em` for raw native code) says that its maker is trusted. The host
 `load_em_file`/`link_em_file` API and the `link "mod.em" as m;` source
 directive are the embedding-side equivalents. A v1 `.em` carries embedded
 process-local pointers, so it is ABI/process-trusted, not a portable

@@ -452,11 +452,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-lb_c(0); rect(24, y, 112, 9);
-lb_c(15); rectb(24, y, 112, 9);
-lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+lb_c(0); rect(47, y, 65, 9);
+lb_c(15); rectb(47, y, 65, 9);
+lb_c(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 // --- begin import: part1.ember ---
@@ -2498,11 +2499,11 @@ text("PRESS A OR START");
 }
 color(C_MIST);
 if (lb_available() != 0) {
-cursor((SCREEN_W - textw("SEL:BOARD  B:MUSIC")) / 2, 128);
-text("SEL:BOARD  B:MUSIC");
+cursor((SCREEN_W - textw("SELECT: SCORES  B: MUSIC")) / 2, 128);
+text("SELECT: SCORES  B: MUSIC");
 } else {
-cursor((SCREEN_W - textw("SEL:MUSIC  ARROWS/STICK")) / 2, 128);
-text("SEL:MUSIC  ARROWS/STICK");
+cursor((SCREEN_W - textw("SELECT: MUSIC   ARROWS: MOVE")) / 2, 128);
+text("SELECT: MUSIC   ARROWS: MOVE");
 }
 light(-1);
 }
@@ -3127,4 +3128,4 @@ tl_frame = f;
 tl_draw_frame(f, x, y);
 }
 // --- end import: title_logo.ember ---
-// --- indentation left out (1:255aaa45:619p152A1198y375z) ---
+// --- indentation left out (1:d2f7f7a8:620p152A1198y375z) ---

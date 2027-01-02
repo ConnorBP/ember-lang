@@ -237,7 +237,7 @@ if (frame() == 4400) { g_score0 = 6; g_score1 = 0; score_goal(0, 70, false); }`;
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the end screen', patches: ['{ lb_end_hint(124); }', '{ lb_ui_draw_hint(124); }'] },
-    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'a rematch resets the match clock', chkRematch, src, [
     { name: 'not resetting g_match_ticks in start_match', patches: ['    g_match_ticks = 0;\n    lb_ui_run_begin();', '    lb_ui_run_begin();'] },

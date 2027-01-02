@@ -217,13 +217,13 @@ constexpr int kHid = int(sizeof g_hid / sizeof g_hid[0]);
 // it: the globals of every compiled game lie at the same address (window_game.cpp), so an address does not tell two runs apart. The operation and its
 // words are the same. (`p` that is no place of this run's: the store says so itself.)
 enum HidOp : int {
-    O_push, O_insert, O_pop, O_remove, O_remove_swap, O_set_len, O_reserve, O_map_find, O_map_at, O_found, O_find_text, O_at_text, O_text_eq, O_map_put, O_put_text,
+    O_push, O_insert, O_pop, O_remove, O_remove_swap, O_set_len, O_reserve, O_map_find, O_map_at, O_found, O_find_text, O_at_text, O_text_eq, O_text_cmp, O_map_put, O_put_text,
     O_map_remove, O_remove_text, O_set_text
 };
 // in the order of EW_HIDDEN_NATIVE_LIST (checked with the names in wrap_hidden_natives)
 const char* const kHidOps[] = {"__ember_list_push", "__ember_list_insert", "__ember_list_pop", "__ember_list_remove", "__ember_list_remove_swap", "__ember_list_set_len",
                                "__ember_list_reserve", "__ember_map_find", "__ember_map_at", "__ember_map_found", "__ember_map_find_text", "__ember_map_at_text",
-                               "__ember_text_eq", "__ember_map_put", "__ember_map_put_text", "__ember_map_remove", "__ember_map_remove_text", "__ember_map_set_text"};
+                               "__ember_text_eq", "__ember_text_cmp", "__ember_map_put", "__ember_map_put_text", "__ember_map_remove", "__ember_map_remove_text", "__ember_map_set_text"};
 static_assert(sizeof kHidOps / sizeof *kHidOps == size_t(kHid), "EW_HIDDEN_NATIVE_LIST has another length: give the new name its operation");
 
 ListStore* store_of(const char* what) {
@@ -260,6 +260,7 @@ int64_t op3(int o, uint8_t* p, int64_t n, int64_t k) {
 }
 int64_t op4(int o, uint8_t* p, int64_t n, uint8_t* k, int64_t m) {
     if (o == O_text_eq) return ListStore::text_eq(p, n, k, m);
+    if (o == O_text_cmp) return faults().views_compare ? (p < k ? -1 : p > k ? 1 : 0) : ListStore::text_cmp(p, n, k, m);
     ListStore* s = store_of(kHidOps[o]);
     if (!s) return -1;
     switch (o) {

@@ -367,7 +367,7 @@
     if (c.summary) t.appendChild(h('p', 'gm-sum', c.summary));
     var tags = h('p', 'gm-tags');
     if (c.official) tags.appendChild(h('span', 'gm-tag is-official', 'Ember Pocket team'));
-    if (c.tag && c.tag !== 'GAME') tags.appendChild(h('span', 'gm-tag', P.kindWord(c.tag)));
+    if (c.tag && String(c.tag).toUpperCase() !== 'GAME') tags.appendChild(h('span', 'gm-tag', P.kindWord(c.tag)));
     if (c.shell === 'plus') tags.appendChild(h('span', 'gm-tag', 'Two sticks'));
     (o.facts || ['Version ' + P.sayVersion(c.version)]).forEach(function (f) { tags.appendChild(h('span', 'gm-fact', f)); });
     t.appendChild(tags);
@@ -403,7 +403,7 @@
         if (!err) return;
         u.searchParams.delete('auth_error');
         if (window.history && window.history.replaceState) {
-          window.history.replaceState(null, '', u.pathname + (u.search || '') + (u.hash || ''));
+          window.history.replaceState(window.history.state, '', u.pathname + (u.search || '') + (u.hash || ''));
         }
         var msg = err === 'access_denied' ? 'You did not sign in: it was cancelled.' : 'Signing in did not work (' + err + '). Try it once more.';
         onLog(msg, 'warn');
@@ -564,6 +564,31 @@
       return state.myCarts;
     }
 
+    // What one has in the Market, asked now: { state: 'in', carts }, { state: 'out', ways } (nobody is signed in; how many ways there are to) or { state: 'away', text? } (no answer)
+    async function askMine() {
+      var late = function (ms) { return new Promise(function (ok) { setTimeout(function () { ok(null); }, ms); }); };
+      var ask = async function () {
+        await authReady;
+        if (!state.online) await refreshAuth();
+        if (!state.online) return { state: 'away' };
+        for (var i = 0; i < 2; i++) {
+          if (!state.authenticated) return { state: 'out', ways: state.providers.length };
+          var r = await fetchFn(apiBase + '/my-carts', { method: 'GET', credentials: 'same-origin', cache: 'no-store' }), d = null;
+          try { d = await r.json(); } catch (e) { d = null; }
+          if (r.ok && d && d.ok && Array.isArray(d.carts)) { state.myCarts = d.carts; return { state: 'in', carts: d.carts }; }
+          if (r.status !== 401) return { state: 'away', text: r.status === 403 ? EP.Publish.words(r.status, d && d.error).text : '' };
+          await refreshAuth();                       // (signed out meanwhile, in another window)
+        }
+        return { state: 'away' };
+      };
+      try { return await Promise.race([ask(), late(12000)]) || { state: 'away' }; } catch (e) { return { state: 'away' }; }
+    }
+    // The text of one's own game, in any state (my-carts); a server that does not know that address yet gives what everybody gets. -> { ok, text } or { ok: false, error }
+    async function ownText(c, onBytes) {
+      var r = await fetchFn(apiBase + '/my-carts/' + encodeURIComponent(c.slug) + '/cart.ember', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+      return r && r.ok ? readSource(r, c, onBytes) : fetchCartSource(c, onBytes);
+    }
+
     function findOwnedCart(slug) {
       for (var i = 0; i < state.myCarts.length; i++) {
         if (state.myCarts[i] && state.myCarts[i].slug === slug) return state.myCarts[i];
@@ -593,6 +618,13 @@
       window.location.assign(apiBase + '/auth/login?provider=' + encodeURIComponent(providerId) + '&return_to=' + ret);
     }
 
+    // The boards of a game as the server names them (the table of boards, or the game's own `// @board` lines): [{ board, label }], or null when nobody has named them.
+    function boardsFrom(doc) {
+      if (!doc || !Array.isArray(doc.boards)) return null;
+      return doc.boards.filter(function (b) { return b && /^[a-z0-9_-]{1,16}$/.test(b.board); })
+        .map(function (b) { return { board: b.board, label: typeof b.label === 'string' && b.label ? b.label.slice(0, 24) : b.board }; });
+    }
+
     function openScoreboardModal(cart, returnToMarket) {
       var slug = cart && cart.slug ? cart.slug : '';
       var title = (cart && cart.title) || slug || 'Cart';
@@ -601,41 +633,92 @@
         if (returnToMarket) {
           topRow.appendChild(btn('Back to the Market', '', openMarketModal));
         }
-        var inBoard = h('input', 'dlg-input mono ep-mkt-board-in');
-        inBoard.type = 'text';
-        inBoard.maxLength = 16;
         var defBoard = (CM() && CM().defaultBoardFor) ? CM().defaultBoardFor(slug) : 'main';
-        inBoard.value = defBoard;
-        inBoard.placeholder = 'board (default: ' + defBoard + ')';
-        topRow.appendChild(inBoard);
+        var board = defBoard;      // the one that is shown or asked for
+        var names = null;          // board -> the name a player knows; null: nobody told this page (then the name is typed, as before)
+        var typed = false;         // the field is there (until an answer names the boards)
+        var choice = h('span', 'ep-mkt-choice');
+        var asked = 0;             // only the last question counts: a late answer never stands under another board's name
         var host = h('div', 'ep-mkt-lb-host');
 
+        // a list for a game with several boards, nothing for one with a single board, the field for a game whose boards nobody knows
+        function showChoice(boards) {
+          if (names || (typed && !boards)) return;
+          if (boards) {
+            var held = typed && choice.contains && choice.contains(document.activeElement);
+            typed = false;
+            choice.textContent = '';
+            names = Object.create(null);      // (a game may call a board what it likes, constructor too)
+            boards.forEach(function (b) { names[b.board] = b.label; });
+            if (boards.length && !names[board]) board = boards[0].board;
+            if (boards.length < 2) return;
+            var pick = h('label', 'ep-mkt-board-pick');
+            pick.appendChild(h('span', '', 'Board'));
+            var sel = h('select', 'dlg-input');
+            boards.forEach(function (b) {
+              var o = h('option', '', b.label);
+              o.value = b.board;
+              sel.appendChild(o);
+            });
+            sel.value = board;
+            sel.addEventListener('change', function () { board = sel.value; loadBoard(); });
+            pick.appendChild(sel);
+            choice.appendChild(pick);
+            if (held) sel.focus();
+            return;
+          }
+          typed = true;
+          var field = h('label', 'ep-mkt-board-pick');
+          field.appendChild(h('span', '', 'Board'));
+          var inBoard = h('input', 'dlg-input mono');
+          inBoard.type = 'text';
+          inBoard.maxLength = 16;
+          inBoard.value = board;
+          inBoard.placeholder = defBoard;
+          field.appendChild(inBoard);
+          choice.appendChild(field);
+          choice.appendChild(btn('Show', '', function () {
+            board = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
+            inBoard.value = board;
+            loadBoard();
+          }));
+        }
+        // ' on HEARTH LANE', ' on board "lap"', or nothing where there is only one
+        function onBoard() {
+          if (!names) return typed ? ' on board "' + board + '"' : '';
+          return Object.keys(names).length > 1 ? ' on ' + (names[board] || board) : '';
+        }
+
         async function loadBoard() {
-          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
-          inBoard.value = b;
+          var mine = ++asked, of = board;
           host.textContent = '';
-          host.appendChild(h('p', 'dlg-text', 'Loading "' + b + '" scores...'));
+          host.appendChild(h('p', 'dlg-text', 'Loading the scores' + onBoard() + '...'));
           try {
-            var r = await fetchFn(apiBase + '/leaderboards/' + encodeURIComponent(slug) + '?board=' + encodeURIComponent(b) + '&limit=20', {
+            var r = await fetchFn(apiBase + '/leaderboards/' + encodeURIComponent(slug) + '?board=' + encodeURIComponent(board) + '&limit=20', {
               method: 'GET',
               cache: 'no-store',
             });
             var doc = null;
             try { doc = await r.json(); } catch (e) { doc = null; }
+            if (mine !== asked) return;
+            showChoice(boardsFrom(doc));
+            if (board !== of) { loadBoard(); return; }      // the game has no board of the name asked for first: its own first one
             host.textContent = '';
             if (!r.ok || !doc || !doc.ok) {
-              host.appendChild(h('p', 'ep-pub-err', (doc && doc.error) || 'Scoreboard unavailable for this cart (HTTP ' + r.status + ').'));
+              host.appendChild(h('p', 'dlg-text is-bad', r.status === 404 ? 'This game is not in the Market any more.' : 'The scores of this game cannot be shown right now. Try it again in a moment.'));
               return;
             }
             var entries = Array.isArray(doc.entries) ? doc.entries : [];
             if (!entries.length) {
-              host.appendChild(h('p', 'dlg-text', 'No scores posted on board "' + b + '" yet. Play this cart and press SELECT to submit!'));
+              host.appendChild(h('p', 'dlg-text', 'No scores' + onBoard() + ' yet. Play the game, then press SELECT to send yours.'));
               return;
             }
             var tbl = h('table', 'ep-pub-table');
             var thead = h('thead');
             var trH = h('tr');
-            ['#', 'Player', 'Score'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
+            // the values as the game writes them: the server says how (the table of boards), so a game with a display of its own needs nothing here
+            var show = doc.show || null;
+            ['#', 'Player', show && show.as === 'time' ? 'Time' : 'Score'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
             thead.appendChild(trH);
             tbl.appendChild(thead);
             var tbody = h('tbody');
@@ -643,18 +726,20 @@
               var tr = h('tr', idx < 3 ? ('ep-mkt-rank-' + (idx + 1)) : '');
               tr.appendChild(h('td', 'mono', '#' + (e.rank || (idx + 1))));
               tr.appendChild(h('td', 'mono', String(e.tag || '---')));
-              tr.appendChild(h('td', 'mono', String(e.score || 0)));
+              tr.appendChild(h('td', 'mono', CM() && CM().scoreWords ? CM().scoreWords(e.score, show) : String(e.score || 0)));
               tbody.appendChild(tr);
             });
             tbl.appendChild(tbody);
             host.appendChild(tbl);
           } catch (e) {
+            if (mine !== asked) return;
+            showChoice(null);
             host.textContent = '';
-            host.appendChild(h('p', 'ep-pub-err', 'Could not reach the leaderboard API.'));
+            host.appendChild(h('p', 'dlg-text is-bad', 'The scores cannot be reached. Are you online?'));
           }
         }
 
-        topRow.appendChild(btn('Load', 'auth-btn', loadBoard));
+        topRow.appendChild(choice);
         body.appendChild(topRow);
         body.appendChild(host);
         loadBoard();
@@ -692,10 +777,17 @@
     }
 
     // Reads a published cart's source for Remix; verifies the catalog SHA-256 when it has one. Returns { ok, text } or { ok:false, error }.
-    async function fetchCartSource(c) {
+    async function fetchCartSource(c, onBytes) {
       var r = await fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/cart.ember', { method: 'GET', cache: 'no-store' });
+      return readSource(r, c, onBytes);
+    }
+    async function readSource(r, c, onBytes) {
       if (!r || !r.ok) return { ok: false, error: 'The code of this game could not be loaded. Try it again in a moment.' };
-      var bytes = new Uint8Array(await r.arrayBuffer());
+      var bytes = null, parts = [], n = 0;
+      if (onBytes && r.body && r.body.getReader) {
+        for (var rd = r.body.getReader(), x = await rd.read(); !x.done; x = await rd.read()) { parts.push(x.value); n += x.value.length; if (n > MAX_SOURCE_BYTES) break; onBytes(n, c.size_bytes || 0); }
+        bytes = new Uint8Array(n); n = 0; parts.forEach(function (p) { bytes.set(p, n); n += p.length; });
+      } else bytes = new Uint8Array(await r.arrayBuffer());
       if (!bytes.length || bytes.length > MAX_SOURCE_BYTES) return { ok: false, error: 'The code of this game is empty or too big.' };
       if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) {
         var got = await sha256Hex(bytes);
@@ -737,7 +829,7 @@
       return pic;
     }
     function pictureBytes(c) {
-      return fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
+      return fetchFn(apiBase + ((c.status || 'active') === 'active' ? '/carts/' : '/my-carts/') + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET', credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
         .then(function (b) { return new Uint8Array(b); });
     }
     function letter(c) { var x = h('span', 'gm-pic gm-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }
@@ -747,36 +839,52 @@
       openModal('Market', function (body, close) {
         var allCarts = [];
         var query = '';
-        var filter = 'ALL';
+        var kind = 'ALL', who = 'ALL';
         var author = '';
         var sortMode = 'default';
         var focusPending = !!focusSlug;
 
-        var controls = h('div', 'ep-mkt-controls');
+        // the search, then one row: the kind of game, and the rest behind one button, which wears a dot while something of it is set
+        var controls = h('div', 'ep-mkt-controls mk-find');
         var searchIn = h('input', 'dlg-input ep-mkt-search');
         searchIn.type = 'search';
         searchIn.placeholder = 'Find a game or an author';
         searchIn.setAttribute('aria-label', 'Find a game or an author');
-        var filtSel = h('select', 'dlg-input ep-mkt-filter');
-        filtSel.setAttribute('aria-label', 'Which games');
-        [['ALL', 'All games'], ['OFFICIAL', 'From the team'], ['COMMUNITY', 'From players'], ['STARRED', 'With my star']].concat(EP.Publish.KINDS.map(function (k) { return k[0] === 'GAME' ? ['GAME', 'Other games'] : k; })).forEach(function (pair) {
-          var o = h('option', '', pair[1]);
-          o.value = pair[0];
-          filtSel.appendChild(o);
-        });
-        var authorSel = h('select', 'dlg-input ep-mkt-filter ep-mkt-author-sel');
-        authorSel.setAttribute('aria-label', 'Filter by author');
-        var sortSel = h('select', 'dlg-input ep-mkt-filter ep-mkt-sort');
-        sortSel.setAttribute('aria-label', 'Order');
-        [['default', 'Picked for you'], ['stars', 'Most stars'], ['installs', 'Most played'], ['title', 'A to Z']].forEach(function (pair) {
-          var o = h('option', '', pair[1]);
-          o.value = pair[0];
-          sortSel.appendChild(o);
-        });
-        controls.appendChild(searchIn);
-        controls.appendChild(filtSel);
-        controls.appendChild(authorSel);
-        controls.appendChild(sortSel);
+        function choice(cls, label, pairs, set) {
+          var sel = h('select', 'dlg-input ep-mkt-filter ' + cls);
+          sel.setAttribute('aria-label', label);
+          fill(sel, pairs);
+          sel.addEventListener('change', function () { set(sel.value); changed(); });
+          return sel;
+        }
+        function fill(sel, pairs) {
+          sel.textContent = '';
+          pairs.forEach(function (pair) { var o = h('option', '', pair[1]); o.value = pair[0]; sel.appendChild(o); });
+        }
+        function kinds() {                       // those one can publish under, then what else the games here call themselves
+          var known = EP.Publish.KINDS, other = {};
+          allCarts.forEach(function (c) { var t = String((c && c.kind !== 'bootloader' && c.tag) || '').toUpperCase(); if (t && !known.some(function (k) { return k[0] === t; })) other[t] = true; });
+          return [['ALL', 'All kinds']].concat(known.filter(function (k) { return k[0] !== 'GAME'; }), Object.keys(other).sort().map(function (t) { return [t, EP.Publish.kindWord(t)]; }), [['GAME', 'Something else']]);
+        }
+        var kindSel = choice('ep-mkt-kind', 'Kind of game', kinds(), function (v) { kind = v; });
+        var whoSel = choice('ep-mkt-who', 'Which games', [['ALL', 'All games'], ['OFFICIAL', 'From the team'], ['COMMUNITY', 'From players'], ['STARRED', 'With my star']], function (v) { who = v; });
+        var authorSel = choice('ep-mkt-author-sel', 'By whom', [['', 'By anybody']], function (v) { author = v; });
+        var sortSel = choice('ep-mkt-sort', 'Order', [['default', 'Picked for you'], ['stars', 'Most stars'], ['installs', 'Most played'], ['title', 'A to Z']], function (v) { sortMode = v; });
+        var more = h('div', 'mk-filters'), moreBtn = btn(undefined, 'mk-filter-btn', function () { showFilters(more.hidden); }), dot = h('span', 'mk-dot');
+        var all = btn('Show all', 'tb-quiet', function () { whoSel.value = who = 'ALL'; authorSel.value = author = ''; sortSel.value = sortMode = 'default'; changed(); });
+        moreBtn.appendChild(h('span', '', 'Filter')); moreBtn.appendChild(dot);
+        more.hidden = true; dot.hidden = true; more.id = 'mkFilters'; more.setAttribute('role', 'group'); more.setAttribute('aria-label', 'Filter');
+        moreBtn.setAttribute('aria-controls', 'mkFilters');
+        [whoSel, authorSel, sortSel, all].forEach(function (x) { more.appendChild(x); });
+        function showFilters(on) { more.hidden = !on; moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false'); }
+        function changed() {
+          var set = who !== 'ALL' || !!author || sortMode !== 'default';
+          dot.hidden = !set; all.disabled = !set;
+          moreBtn.setAttribute('aria-label', set ? 'Filter, something is set' : 'Filter');
+          renderCards();
+        }
+        showFilters(false); all.disabled = true; moreBtn.setAttribute('aria-label', 'Filter');
+        [searchIn, kindSel, moreBtn, more].forEach(function (x) { controls.appendChild(x); });
         body.appendChild(controls);
 
         if (opts.marketHost) {
@@ -798,24 +906,19 @@
           noteLine.textContent = msg || '';
         }
 
-        function syncAuthorOptions() {
-          authorSel.textContent = '';
-          var allOpt = h('option', '', 'By anybody');
-          allOpt.value = '';
-          authorSel.appendChild(allOpt);
-          listMarketAuthors(allCarts).forEach(function (name) {
-            var o = h('option', '', name);
-            o.value = name;
-            authorSel.appendChild(o);
-          });
-          if (author && listMarketAuthors(allCarts).map(function (n) { return n.toLowerCase(); }).indexOf(author.toLowerCase()) < 0) author = '';
+        function syncChoices() {
+          var names = listMarketAuthors(allCarts);
+          fill(authorSel, [['', 'By anybody']].concat(names.map(function (n) { return [n, n]; })));
+          if (author && !names.some(function (n) { return n.toLowerCase() === author.toLowerCase(); })) author = '';
           authorSel.value = author;
+          fill(kindSel, kinds());
+          kindSel.value = kind;
         }
 
         function setAuthorFilter(name) {
           author = name || '';
           authorSel.value = author;
-          renderCards();
+          changed();
         }
 
         function showLinkField(el, link) {
@@ -832,7 +935,7 @@
 
         function renderCards() {
           listHost.textContent = '';
-          var shown = sortMarketCatalog(filterMarketCatalog(allCarts, query, filter, author), sortMode);
+          var shown = sortMarketCatalog(filterMarketCatalog(filterMarketCatalog(allCarts, query, kind, author), '', who), sortMode);
           if (focusSlug) {
             var fi = -1;
             for (var k = 0; k < shown.length; k++) { if (shown[k].slug === focusSlug) { fi = k; break; } }
@@ -883,7 +986,7 @@
                 var res = await toggleStar(c);
                 if (res.ok) note((c.title || c.slug) + (c.starred_by_me ? ' has your star.' : ' no longer has your star.'), true);
                 else note(res.error, false);
-                if (res.ok && (sortMode === 'stars' || filter === 'STARRED')) renderCards();
+                if (res.ok && (sortMode === 'stars' || who === 'STARRED')) renderCards();
                 else {
                   starBtn.textContent = starWord(c);
                   starBtn.classList.toggle('ep-mkt-star-on', !!c.starred_by_me);
@@ -895,14 +998,18 @@
               starBtn.title = 'Give ' + (c.title || c.slug) + ' a star';
               acts.appendChild(starBtn);
             }
-            acts.appendChild(btn('Copy link', 'tb-quiet', async function () {
+            // the rest: beside them where there is room, behind one button on a phone (ui_kit.css .gm-rest)
+            var rest = h('span', 'gm-rest'), dots = EP.Ui.iconBtn('more', 'More for ' + (c.title || c.slug)), list = h('div', 'pop menu');
+            list.hidden = true; list.setAttribute('role', 'group'); list.setAttribute('aria-label', c.title || c.slug);
+            list.appendChild(btn('Copy link', 'tb-quiet menu-i', async function () {
               var link = cartLinkFor(c.slug, 'market');
               if (!link) { note('There is no link for this game.', false); return; }
               if (await copyText(link)) note('Copied: ' + link, true);
               else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
             })).title = 'A link that opens this game';
-            if (onRemixCart) {
-              var remixBtn = btn('Remix', 'tb-quiet', async function () {
+            if (opts.onOwn && findOwnedCart(c.slug)) list.appendChild(btn('Open it to change it', 'tb-quiet menu-i', function () { opts.onOwn(c.slug); }));
+            else if (onRemixCart) {
+              var remixBtn = btn('Remix', 'tb-quiet menu-i', async function () {
                 remixBtn.disabled = true;
                 remixBtn.textContent = 'Remixing...';
                 try {
@@ -928,11 +1035,13 @@
                 }
               });
               remixBtn.title = 'Make a copy of this game that is yours to change';
-              acts.appendChild(remixBtn);
+              list.appendChild(remixBtn);
             }
-            acts.appendChild(btn('Scores', 'tb-quiet', function () {
+            list.appendChild(btn('Scores', 'tb-quiet menu-i', function () {
               openScoreboardModal(c, true);
             }));
+            rest.appendChild(dots); rest.appendChild(list); acts.appendChild(rest);
+            EP.Ui.menu(dots, list);
             el.appendChild(acts);
             listHost.appendChild(el);
           });
@@ -960,7 +1069,7 @@
             allCarts = allCarts.map(function (c) {
               return Object.assign({}, c, { official: typeof opts.verifyOfficial === 'function' ? !!opts.verifyOfficial(c) : false });
             });
-            syncAuthorOptions();
+            syncChoices();
             if (focusSlug) {
               var found = allCarts.some(function (c) { return c && c.slug === focusSlug && c.kind !== 'bootloader'; });
               if (!found) {
@@ -975,22 +1084,21 @@
         }
 
         searchIn.addEventListener('input', function () { query = searchIn.value; renderCards(); });
-        filtSel.addEventListener('change', function () { filter = filtSel.value; renderCards(); });
-        authorSel.addEventListener('change', function () { author = authorSel.value; renderCards(); });
-        sortSel.addEventListener('change', function () { sortMode = sortSel.value; renderCards(); });
         loadCatalog();
       });
     }
 
-    // one way to sign in: straight there; several: which one
-    function openLoginModal(why) {
-      if (state.providers.length === 1 && !opts.marketHost) { startSsoLogin(state.providers[0].id); return; }
+    // What comes, in a sentence, and a button for each way in. told: the window one comes from has said it already (the publish page), so with one way in it goes straight there.
+    function openLoginModal(why, told) {
+      var ways = state.providers;
+      if (told && ways.length === 1 && !opts.marketHost) { startSsoLogin(ways[0].id); return; }
       openModal('Sign in', function (body) {
+        body.appendChild(h('p', 'dlg-text auth-how', 'You sign in with ' + ways.map(function (p) { return p.name; }).join(' or ') + ' and come back here.'));
         body.appendChild(h('p', 'dlg-text', why || 'Signed in, you can publish games and give stars. Playing and making games works without.'));
         if (opts.marketHost) body.appendChild(h('p', 'dlg-warn', 'This signs you in at ' + opts.marketHost + ', not at the Ember Market.'));
         var list = h('div', 'auth-provider-list');
-        state.providers.forEach(function (p, i) {
-          list.appendChild(btn('Continue with ' + p.name, 'auth-provider-btn' + (i === 0 ? ' tb-main' : ''), function () { startSsoLogin(p.id); }));
+        ways.forEach(function (p, i) {
+          list.appendChild(btn('Sign in with ' + p.name, 'auth-provider-btn' + (i === 0 ? ' tb-main' : ''), function () { startSsoLogin(p.id); }));
         });
         body.appendChild(list);
       }, 'dlg-ask');
@@ -1012,6 +1120,11 @@
             if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
             var el = card(Object.assign({}, c, { official: false }), pictureOf(c), { facts: [STATE_WORDS[st] || st].concat(facts) });
             el.setAttribute('data-slug', c.slug); el.setAttribute('data-status', st);
+            if (!c.icon_url && !c.has_icon && opts.onUpdate && (st === 'active' || st === 'pending') && asking !== c.slug) {
+              var bare = h('p', 'dlg-note gm-bare', 'It has no picture yet. ');
+              bare.appendChild(btn('Take one', 'link', function () { closeModal(); opts.onUpdate(c); }));
+              el.querySelector('.gm-t').appendChild(bare);
+            }
             if (c.review_note) el.querySelector('.gm-t').appendChild(h('p', 'dlg-note', 'They wrote: "' + c.review_note + '"'));
             var acts = h('div', 'ep-pub-row-acts');
             if (asking === c.slug) {
@@ -1019,6 +1132,7 @@
               acts.appendChild(btn('Keep it', 'tb-quiet', function () { asking = ''; renderList(state.myCarts); }));
               acts.appendChild(btn('Take it off', 'tb-danger', function () { asking = ''; remove(c); }));
             } else {
+              if (opts.onOwn) acts.appendChild(btn('Open', '', function () { closeModal(); opts.onOwn(c.slug); }));
               if (opts.onUpdate) acts.appendChild(btn('Update', '', function () { closeModal(); opts.onUpdate(c); }));
               if ((!c.official && c.kind !== 'bootloader') || (state.user && state.user.role === 'admin')) acts.appendChild(btn('Take off', 'tb-quiet', function () { asking = c.slug; renderList(state.myCarts); }));
             }
@@ -1061,6 +1175,8 @@
       openLoginModal: openLoginModal,
       openMyCartsModal: openMyCartsModal,
       fetchMyCarts: fetchMyCarts,
+      askMine: askMine,
+      ownText: ownText,
       cartLinkFor: cartLinkFor,
       pictureBytes: pictureBytes,
       send: function (payload) {

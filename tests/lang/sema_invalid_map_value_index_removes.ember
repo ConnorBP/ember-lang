@@ -1,0 +1,15 @@
+// expect-error: this index calls a function that can take a key out of a map, and the value it looks into may move while it runs
+// expect-error-count: 1
+// The values behind a key that is taken out move up: the write went into the value of another key.
+struct Room { items: i64[4]; n: i64; }
+global by_id: map[i64]Room;
+global other: map[i64]Room;
+fn drop(k: i64) -> i64 { remove(by_id, k); return 1; }
+fn drop_other(k: i64) -> i64 { remove(other, k); return 1; }
+fn main() -> i64 {
+    let r: Room;
+    for (k in 0..3) { by_id[k] = r; other[k] = r; }
+    by_id[1].items[drop_other(0)] = 4;
+    by_id[1].items[drop(0)] = 5;
+    return by_id[1].items[1];
+}

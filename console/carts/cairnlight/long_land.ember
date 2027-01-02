@@ -121,9 +121,8 @@ fn ll_reaches(near: i64, i: i64, dd: i64) -> bool {
     let lx: i64 = ll_t_x[i] - ll_t_x[near]; let lz: i64 = ll_t_z[i] - ll_t_z[near];
     return dd < 146 * (ll_isq(lx * lx + lz * lz) + 1);
 }
-fn ll_gather(x: i64, z: i64) {               // for the piece that (x, z) lies in
-    let px: i64 = x >> 4; let pz: i64 = z >> 4;
-    if (px == ll_q_px && pz == ll_q_pz && ll_q_s == g_ll_seed) { return; }
+fn ll_gather(x: i64, z: i64) { if ((x >> 4) != ll_q_px || (z >> 4) != ll_q_pz || ll_q_s != g_ll_seed) { ll_gather_new(x >> 4, z >> 4); } }          // for the piece that (x, z) lies in (every far cell asks: two functions, for a body is charged whole)
+fn ll_gather_new(px: i64, pz: i64) {
     ll_q_px = px; ll_q_pz = pz; ll_q_s = g_ll_seed;
     let cx: i64 = px * 16 + 8; let cz: i64 = pz * 16 + 8;
     let mx: i64 = fdiv(cx, LL_MS); let mz: i64 = fdiv(cz, LL_MS);

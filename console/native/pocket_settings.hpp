@@ -8,6 +8,7 @@
 //     border=full     handheld or full
 //     calm=0          0 or 1
 //     speed=0         0 or 1 (the speed counter)
+//     glow=old        old (the way every driver draws that was not tried), try (the trial of the display is on) or again (a new trial at the next start)
 //
 // Rules (tested in console/tests/pocket_settings_test.cpp):
 //   - a line this program does not know (a comment, a key of a newer version, plain text) is kept, in its place, when the file is written again;
@@ -28,6 +29,8 @@
 #include <system_error>
 #include <vector>
 
+#include "side_file.hpp"
+
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
@@ -46,6 +49,7 @@ struct StoredSettings {
     std::optional<std::string> border;  // "handheld" "full"
     std::optional<bool> calm;
     std::optional<bool> speed;
+    std::optional<std::string> glow;    // "old" "try" "again"
 };
 
 namespace detail {
@@ -58,9 +62,10 @@ inline bool valid_value(const std::string& key, const std::string& v) {
     if (key == "look") return v == "off" || v == "crisp" || v == "soft" || v == "glow";
     if (key == "border") return v == "handheld" || v == "full";
     if (key == "calm" || key == "speed") return v == "0" || v == "1";
+    if (key == "glow") return v == "old" || v == "try" || v == "again";
     return false;
 }
-inline bool known_key(const std::string& k) { return k == "volume" || k == "look" || k == "border" || k == "calm" || k == "speed"; }
+inline bool known_key(const std::string& k) { return k == "volume" || k == "look" || k == "border" || k == "calm" || k == "speed" || k == "glow"; }
 inline std::string trim(const std::string& s) {
     size_t a = 0, b = s.size();
     while (a < b && (s[a] == ' ' || s[a] == '\t')) ++a;
@@ -110,6 +115,7 @@ public:
             else if (l.key == "border") s.border = l.value;
             else if (l.key == "calm") s.calm = l.value == "1";
             else if (l.key == "speed") s.speed = l.value == "1";
+            else if (l.key == "glow") s.glow = l.value;
         }
         return s;
     }
@@ -134,6 +140,7 @@ public:
         if (s.border) set("border", *s.border);
         if (s.calm) set("calm", *s.calm ? "1" : "0");
         if (s.speed) set("speed", *s.speed ? "1" : "0");
+        if (s.glow) set("glow", *s.glow);
     }
     std::string text() const {
         std::string t;
@@ -197,7 +204,13 @@ inline bool write_settings_text(const std::string& path, const std::string& text
     return true;
 #else
     const std::string tmp = path + ".new";
+#ifndef _WIN32
+    const int fd = ember::linux_save::open_side_file(tmp.c_str());
+    std::FILE* f = fd >= 0 ? ::fdopen(fd, "wb") : nullptr;
+    if (!f && fd >= 0) ::close(fd);
+#else
     std::FILE* f = std::fopen(tmp.c_str(), "wb");
+#endif
     if (!f) return false;
     bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = std::fflush(f) == 0 && ok;

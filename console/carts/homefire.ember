@@ -6351,11 +6351,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-color(0); rect(24, y, 112, 9);
-color(15); rectb(24, y, 112, 9);
-color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+color(0); rect(47, y, 65, 9);
+color(15); rectb(47, y, 65, 9);
+color(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 // the HELP panel, a new home, the tunes and the entry points (boot and tick)
@@ -6572,4 +6573,4 @@ run_tick();
 if (g_svp != 0) { let f: bool = g_svp == 2; g_svp = 0; flush_save(f); }
 }
 // --- end import: help_start.ember ---
-// --- indentation left out (1:2014eac4:325c565j3775e366c89e18c) ---
+// --- indentation left out (1:93e402e1:325c565j3775e367c89e18c) ---

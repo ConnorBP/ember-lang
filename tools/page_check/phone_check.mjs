@@ -109,8 +109,9 @@ const WALK = `(function (lim) {
   const name = function (el) { return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && el.className.baseVal === undefined && el.className ? '.' + String(el.className).split(' ')[0] : ''); };
   document.querySelectorAll(INTERACTIVE).forEach(function (el) {
     if (el.type === 'file' || !live(el)) return;
-    const pill = el.id === 'btnStart' || el.id === 'btnSelect';
-    add(name(el), el, el.getBoundingClientRect(), pill ? { x: 6, y: 16 } : null);
+    // the touch area of SELECT and START: upright it goes past the pill (its ::after, console.css), sideways it is the box itself
+    const after = getComputedStyle(el, '::after'), past = (el.id === 'btnStart' || el.id === 'btnSelect') && after.content !== 'none' && after.content !== 'normal';
+    add(name(el), el, el.getBoundingClientRect(), past ? { x: 6, y: 16 } : null);
   });
   const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
@@ -229,7 +230,9 @@ async function main() {
           const fabBox = { x: fab.x, y: fab.y, r: fab.r, b: fab.b };
           const overlaps = Object.keys(pad).filter((k) => hit(fabBox, pad[k]));
           check(overlaps.length === 0, T('float: the Code button covers none of the pad, A, B, START, SELECT (their tap zones included)' + (overlaps.length ? ': ' + overlaps.join(',') : '')));
-          check(!hit(fabBox, { x: shellR.x, y: shellR.y, r: shellR.r, b: shellR.b }), T('float: the Code button does not overlap the shell (' + Math.round(shellR.b) + ' bottom of shell, ' + Math.round(fab.y) + ' top of button, left ' + Math.round(fab.x) + ' of ' + Math.round(shellR.r) + ')'));
+          const over = place === 'side' ? await evj(`(function () { const b = ${JSON.stringify(fabBox)}; return ['dpad', 'btnA', 'btnB', 'btnStart', 'btnSelect', 'btnMute', 'btnFx', 'infoBtn', 'screenWell'].filter(function (id) { const r = document.getElementById(id).getBoundingClientRect(); return b.x < r.right && b.r > r.left && b.y < r.bottom && b.b > r.top; }); })()`) : [];
+          if (place === 'side') check(over.length === 0 && fab.b <= pad.btnA.y, T('float: held sideways the Code button stands on the handheld, over A, and on no other button or the picture ' + JSON.stringify(over)));
+          else check(!hit(fabBox, { x: shellR.x, y: shellR.y, r: shellR.r, b: shellR.b }), T('float: the Code button does not overlap the shell (' + Math.round(shellR.b) + ' bottom of shell, ' + Math.round(fab.y) + ' top of button, left ' + Math.round(fab.x) + ' of ' + Math.round(shellR.r) + ')'));
           check(fab.x >= 0 && fab.r <= w && fab.y >= 0 && fab.b <= h && fab.h >= 44, T('float: the Code button is on the screen and at least 44 px high'));
         }
       });
@@ -596,7 +599,7 @@ async function main() {
         check((await ev(`document.querySelector('${badgeSel}').textContent`)) === String(await ev('EP.App.state.errCount')) && (await vis(badgeSel)).w > 0, T('the Code button shows the error count'));
         await openCode();
         const status = await ev("document.getElementById('statusText').textContent");
-        check(/^(Line \d+|[\w.]+, line \d+): /.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says what is wrong and offers the jump (' + status + ')'));
+        check(/^(Line \d+|[\w.]+, line \d+): /.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 44 && (await ev("(function () { const t = document.getElementById('statusText'); return t.scrollHeight <= t.clientHeight + 1 && t.scrollWidth <= t.clientWidth; })()")), T('the status line says all of what is wrong and offers the jump (' + status + ')'));
         await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
         const fit = await evj(`(function () { const t = document.getElementById('statusText'); return { sw: t.scrollWidth, cw: t.clientWidth, chip: getComputedStyle(document.getElementById('statusChip')).display }; })()`);
         check(fit.sw <= fit.cw && fit.chip === 'none', T('with errors the status line shows a three-digit build number whole (' + fit.sw + ' in ' + fit.cw + ', chip ' + fit.chip + ')'));
@@ -961,7 +964,15 @@ async function main() {
     // Portrait: with the toolbar collapsed or standalone (a top inset and the 34 px home indicator) and with it expanded (no insets). Landscape: the island on the left, on the right, on both sides.
     // The Dynamic Island, notch and home indicator are only simulated here: no WebKit and no device was available (see the notes in the plan, 4.B.3).
     const IOS_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
-    const setInsets = (t, r, b, l) => g.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: t, right: r, bottom: b, left: l } });
+    // a browser that does not know the override: the page's own hook for the insets (--ph-inset-*, which .ph-probe reads in place of env()), put into every new document and the open one
+    let byHook = false, hookId = null;
+    const setInsets = async (t, r, b, l) => {
+      await g.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: t, right: r, bottom: b, left: l } });
+      if (!byHook) return;
+      const put = `(function () { const set = function () { const d = document.documentElement; if (!d) return; [['t', ${t}], ['r', ${r}], ['b', ${b}], ['l', ${l}]].forEach(function (x) { d.style.setProperty('--ph-inset-' + x[0], x[1] + 'px'); }); }; set(); new MutationObserver(function (m, o) { if (document.documentElement) { set(); o.disconnect(); } }).observe(document, { childList: true }); })()`;
+      if (hookId) await g.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: hookId });
+      hookId = ((await g.send('Page.addScriptToEvaluateOnNewDocument', { source: put })) || {}).identifier; await ev(put + ', 1');
+    };
     const IOS_CASES = [
       [390, 664, [47, 0, 34, 0], 'collapsed', true], [393, 740, [59, 0, 34, 0], 'standalone', true], [412, 780, [59, 0, 34, 0], 'collapsed', true], [390, 844, [59, 0, 34, 0], 'standalone', true],
       [375, 548, [47, 0, 34, 0], 'collapsed', true], [360, 560, [47, 0, 34, 0], 'collapsed', true],
@@ -971,11 +982,12 @@ async function main() {
       [667, 375, [0, 0, 21, 47], 'notch left', true], [667, 375, [0, 47, 21, 0], 'notch right', false]];
     const FIELDS = `Array.prototype.filter.call(document.querySelectorAll('input, textarea, select'), function (e) { return !/^(checkbox|radio|range|file|hidden|button)$/.test(e.type); }).map(function (e) { return [e.id || e.className || e.tagName, parseFloat(getComputedStyle(e).fontSize)]; })`;
     await g.send('Emulation.setUserAgentOverride', { userAgent: IOS_UA });
+    await g.send('Page.bringToFront');      // (an older Chromium takes the focus from the window with another user agent, and a field of a window without focus tells nobody that it lost it)
     // a browser without the override (Chromium 135 has none: env() stays 0) cannot run this section: say so and go on, the section needs the insets to be real
     await setInsets(47, 0, 34, 0); await g.nav('data:text/html,<body>');
     const insetsWork = (await ev("(function () { const d = document.createElement('div'); d.style.cssText = 'position:fixed;padding-top:env(safe-area-inset-top,0px)'; document.body.appendChild(d); const v = parseFloat(getComputedStyle(d).paddingTop); d.remove(); return v; })()")) === 47;
-    if (!insetsWork) console.log('SKIP ios: this browser ignores Emulation.setSafeAreaInsetsOverride (env(safe-area-inset-top) reads 0), the iPhone sections are not run');
-    for (const [w, h, ins, label, full] of (insetsWork ? IOS_CASES : [])) {
+    if (!insetsWork) { byHook = true; console.log('     ios: this browser ignores Emulation.setSafeAreaInsetsOverride (env(safe-area-inset-top) reads 0): the insets go in by the page\'s own hook, --ph-inset-*'); }
+    for (const [w, h, ins, label, full] of IOS_CASES) {
       const [it, ir, ib, il] = ins;
       const land = w > h, lim = { t: land ? 0 : it, r: ir, b: ib, l: il };
       const T = (x) => w + 'x' + h + ' iPhone ' + label + ' (insets ' + ins.join('/') + '): ' + x;
@@ -1005,6 +1017,9 @@ async function main() {
           check(r.bad.length === 0 && r.n > 0, T(what + ': every visible control and text is inside the safe area (' + r.n + ' checked' + (r.bad.length ? ', outside: ' + r.bad.join(' | ') : '') + ')'));
         };
         await walk('console');
+        // by the finger: the lowest place where SELECT and START answer, and their words, above the home indicator; the control: the place is found at all
+        const low = await evj(`['btnSelect', 'btnStart'].map(function (id) { const e = document.getElementById(id), r = e.getBoundingClientRect(), t = e.querySelector('span').getBoundingClientRect(); let y = -1; for (let k = Math.floor(r.top); k < innerHeight; k++) { const at = document.elementFromPoint(r.left + r.width / 2, k); if (at && (at === e || e.contains(at))) y = k; } return [y, Math.round(t.bottom)]; })`);
+        check(low.every((v) => v[0] > 0 && v[0] < h - ib + 0.5 && v[1] <= h - ib + 0.5), T('SELECT and START answer and are written above the home indicator (down to ' + low.map((v) => v.join(' and ')).join(', ') + ' of ' + (h - ib) + ')'));
         const kind = chrome === 'bar' ? 'bar' : 'float';
         const states = kind === 'bar' ? [['menu'], ['code'], ['code', 'edmenu'], ['saves'], ['log'], ['docs'], ['music']] : [['code'], ['code', 'edmenu'], ['saves'], ['log'], ['docs'], ['music']];
         for (const st of states) {
@@ -1108,7 +1123,7 @@ async function main() {
       const r = await evj(WALK + '(' + JSON.stringify(lim) + ')');
       check(r.bad.length === 0 && r.n > 0, T(what + ': every visible control and text is inside the safe area (' + r.n + ' checked' + (r.bad.length ? ', outside: ' + r.bad.join(' | ') : '') + ')'));
     };
-    for (const [w, h, from, to, label] of !insetsWork ? [] : [[844, 390, [0, 0, 21, 59], [0, 59, 21, 0], 'the island moves to the other side'], [390, 664, [0, 0, 0, 0], [47, 0, 34, 0], 'the toolbar minimises'], [390, 844, [0, 0, 0, 0], [59, 0, 34, 0], 'standalone insets appear']]) {
+    for (const [w, h, from, to, label] of [[844, 390, [0, 0, 21, 59], [0, 59, 21, 0], 'the island moves to the other side'], [390, 664, [0, 0, 0, 0], [47, 0, 34, 0], 'the toolbar minimises'], [390, 844, [0, 0, 0, 0], [59, 0, 34, 0], 'standalone insets appear']]) {
       const T = (x) => w + 'x' + h + ' (' + label + '): ' + x;
       await setInsets(...from);
       await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 3, mobile: true });
@@ -1140,7 +1155,7 @@ async function main() {
       { w: 375, h: 548, ins: [47, 0, 34, 0], files: 2, kb: 336, what: 'two files, rename util.ember' },
       { w: 844, h: 390, ins: [0, 0, 21, 59], files: 2, kb: 200, what: 'two files, landscape, rename util.ember' },
       { w: 390, h: 664, ins: [47, 0, 34, 0], files: 1, kb: 336, what: 'the Saves text' }];
-    for (const c of insetsWork ? keyboardCases : []) {   // these need the insets of the iPhone to be real too
+    for (const c of keyboardCases) {
       const { w, h, ins, kb } = c;
       const T = (x) => w + 'x' + h + ' (' + c.what + ', a ' + kb + ' px keyboard): ' + x;
       await setInsets(...ins);
@@ -1283,8 +1298,8 @@ async function main() {
         await sleep(300);
         await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
         const n = await evj(`(function () { const p = document.querySelector('.ph-errjump'), t = document.getElementById('statusText'); return { w: p.getBoundingClientRect().width, label: p.getAttribute('aria-label'), fs: getComputedStyle(p).fontSize, sw: t.scrollWidth, cw: t.clientWidth }; })()`);
-        check(n.w <= 70 && n.fs === '0px' && n.label === 'Go to error', '320x568: the pill reads Go to and is short (' + n.w.toFixed(0) + ' px wide, font ' + n.fs + ', label ' + n.label + ')');
-        check(n.sw <= n.cw, '320x568: the status text shows whole beside the pill (' + n.sw + ' in ' + n.cw + ')');
+        check(n.w >= 44 && n.w <= 50 && n.fs === '0px' && n.label === 'Go to error', '320x568: the way to the mistake is a round arrow (' + n.w.toFixed(0) + ' px wide, font ' + n.fs + ', label ' + n.label + ')');
+        check(n.sw <= n.cw, '320x568: the status text shows whole beside the arrow (' + n.sw + ' in ' + n.cw + ')');
         await shot('m3_320x568_error');
         await closeAll();
       });

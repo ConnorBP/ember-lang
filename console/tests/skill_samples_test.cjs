@@ -101,7 +101,7 @@ function blocks(md) {
     check(new RegExp('`' + c('kPadDpadUp') + '\\.\\.' + c('kPadDpadRight') + '` physical D-pad alone \\(Up/Down/Left/Right\\)').test(row) && c('kPadDpadDown') === c('kPadDpadUp') + 1 && c('kPadDpadLeft') === c('kPadDpadUp') + 2, 'and so are the four bits of the D-pad alone');
     const wrongComments = [...(con + skill('ember-game-maker')).matchAll(/btn\w?\((\d)\)[^\n]*\/\/\s*(Left|Right|Up|Down)\b/g)].filter((m) => want[m[2]] !== Number(m[1])).map((m) => m[0]);
     const lists = [...(con + skill('ember-game-maker')).matchAll(/0 (\w+) 1 (\w+) 2 (\w+) 3 (\w+) 4 a 5 b 6 (\w+) 7 (\w+)/gi)].map((m) => m.slice(1).join(' ').toLowerCase());
-    check(wrongComments.length === 0 && lists.length >= 2 && lists.every((l) => l === 'left right up down start select'), 'every list of buttons in a comment says the same (' + lists.length + ' lists)' + list(wrongComments));
+    check(wrongComments.length === 0 && lists.length >= 1 && lists.every((l) => l === 'left right up down start select'), 'every list of buttons in a comment says the same (' + lists.length + ' lists)' + list(wrongComments));
     const caps = (/^`pad_caps\(\)` bits: (.*)$/m.exec(con) || [])[1] || '';
     const capOff = [['left stick', 'kCapLeftStick'], ['right stick', 'kCapRightStick'], ['X/Y', 'kCapXY'], ['shoulders', 'kCapShoulders'], ['triggers', 'kCapTriggers'], ['D-pad', 'kCapDpad'], ['stick clicks', 'kCapClicks'], ['keyboard', 'kCapKeyboard'], ['mouse', 'kCapMouse'], ['touch', 'kCapTouch']].filter(([w, k]) => !caps.includes('`' + c(k) + '` ' + w)).map((x) => x[0]);
     check(capOff.length === 0, 'the bits of pad_caps()' + list(capOff));
@@ -125,6 +125,15 @@ function blocks(md) {
       if (!m) off.push('not in the skill: ' + re.source.slice(0, 40)); else if (N(m[1]) !== v) off.push(m[0].slice(0, 60) + ' (the engine: ' + v + ')');
     }
     check(off.length === 0, facts.length + ' limits and costs of the tables are the engine\'s constants' + list(off));
+    // ranges that only the function itself knows: [the words of the skill, the line of the engine that makes them true]
+    const dev = repo('console', 'core', 'console_device.cpp');
+    const ranges = [
+      [/light\(level: i64\)[^\n]*0\.\.100 \(-1 = follow the backlight again/, /g_dev\.dl = level < 0 \? 255 : uint8_t\(std::min<int64_t>\(level, 100\)\)/],
+      [/palette_fade\([^\n]*t: 0\.\.256, 256 = the target/, /const int64_t k = clampi\(t, 0, 256\)/],
+      [/`2` while a chip draws but the block world is still being sent/, /return \(!vox::has_world\(\) \|\| vox::gpu_settled\(\)\) \? 1 : 2;/],
+      [/spr_fit[\s\S]{0,120}w x h \(0\.\.4096\)/, /h = clampi\(h, 0, 4096\)/], [/textscale\(s: i64\)[^\n]*1\.\.4/, /tscale = int\(clampi\(s, 1, 4\)\)/], [/tone\([^\n]*\(20\.\.20000\), duration 1\.\.2000 ms/, /clampi\(f1, 20, 20000\)\);\s*e\[3\] = int32_t\(clampi\(ms, 1, \(g_dev\.vwave & kAudioSoft\) \? kSoftMaxMs : 2000\)\)/],
+    ].filter(([said, is]) => !said.test(con) || !is.test(dev)).map(([said]) => said.source.slice(0, 50));
+    check(ranges.length === 0, 'the ranges of light, palette_fade, gpu, spr_fit, textscale and tone are the ones the functions have' + list(ranges));
   }
   // the code blocks
   const TICKS = 'right 20, a 2, wait 20, left 10, up 5, b 2, down 5, start 2, wait 20';
@@ -152,9 +161,17 @@ function blocks(md) {
       else if (errors.length) bad.push(b.name + ': ' + errors[0]);
       else { const f = await playOut(g); if (f) bad.push(b.name + ': ' + f); if (kind === 'tune' && (g.get('ok') !== 1 || g.trace.length)) bad.push(b.name + ': the tune is refused: ' + g.trace.map((t) => t.text).join(' ')); }
     }
-    check(seen.length > 0 && bad.length === 0, which + ': all ' + seen.length + ' ember blocks are right (' + Object.entries(seen.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {})).map(([k, n]) => n + ' ' + k).join(', ') + ')' + list(bad));
+    check((seen.length > 0 || which === 'ember-game-maker') && bad.length === 0, which + ': all ' + seen.length + ' ember blocks are right (' + Object.entries(seen.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {})).map(([k, n]) => n + ' ' + k).join(', ') + ')' + list(bad));
   }
   await codeBlocks('ember-console', con);
+  {
+    // the big save of the skill, over two starts: what the first stores is there in the @entry of the second
+    const f = path.join(fresh('big'), 'main.ember');
+    write(f, blocks(con).find((b) => /@cart\.title: Big Save/.test(b.text)).text);
+    const play = async (keep, keys) => { const g = await K.Game.boot(env, K.loadProject(f), { seed: 42, keep }); const start = g.get('gold'); for (const k of K.keyFrames(K.parseKeys(keys))) if (!g.step(k.mask, k.axes)) break; return { g, start, end: g.get('gold'), said: g.trace.map((t) => t.text).join(' ') }; };
+    const a = await play(null, 'a 1, wait 2, a 1, wait 2, a 1, wait 1800'), b = await play({ saves: a.g.slots(), blobs: a.g.blobs }, 'wait 3');
+    check(a.start === 0 && a.end === 3 && b.start === 3 && a.said + b.said === '', 'the big save of the skill: three pieces of gold are there again when the next start has run its @entry (' + [a.start, a.end, b.start, a.said + b.said].join(', ') + ')');
+  }
   // the rules of section 2 and what the natives do: [words of the skill, what must fail or run, what must hold]
   const RULES = [
     ['no f-strings', inTick('let n = 3; text(f"HP {n}");'), 'f-strings are not available'],
@@ -190,7 +207,10 @@ function blocks(md) {
     ['returns 1 ok, 0 rejected + log line', 'global v: i64 = 5;\n' + ENTRY.replace('return', 'v = music("nonsense here"); return') + '@on_tick fn t_() { }', { v: 0 }],
     ['current step or -1', 'global v: i64 = 5;\n' + inTick('v = music_pos();'), { v: -1 }],
     ['`gpu()` returns `1` when GPU shaders are active, `0` on CPU fallback', 'global v: i64 = 5;\n' + inTick('v = gpu();'), { v: 0 }],
-    ['states: 0 none, 1 writing, 2 stored', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal b: u8[4];\nglobal n: i64 = 0;\n' + inTick('n += 1; if (n == 1) { v = blob_info(15, 0); blob_save(b[..], 15); } w = blob_info(15, 0);'), { v: 0, w: 2 }, 'wait 3'],
+    ['states: 0 none, 1 writing, 2 stored', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal b: u8[4];\nglobal n: i64 = 0;\n' + inTick('n += 1; if (n == 1) { v = blob_info(15, 0); blob_save(b[..], 15 + 16 * 4); } w = blob_info(15, 0);'), { v: 0, w: 2 }, 'wait 3'],
+    ['arg = slot + 16 * length in bytes!', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal x: i64 = 5;\nglobal b: u8[8];\nglobal c: u8[8];\n' + inTick('if (frame() == 1) { b[7] = 9; blob_save(b[..], 3 + 16 * 8); } v = blob_info(3, 1); w = blob_load(c[..], 3); x = c[7] as i64;'), { v: 8, w: 8, x: 9 }, 'wait 3'],
+    ['length 0 empties the slot', 'global v: i64 = 5;\nglobal w: i64 = 5;\nglobal b: u8[8];\n' + inTick('if (frame() == 1) { blob_save(b[..], 3 + 16 * 8); } if (frame() == 2) { v = blob_load(b[..], 3); blob_save(b[..], 3); } if (frame() == 3) { w = blob_load(b[..], 3); }'), { v: 8, w: 0 }, 'wait 4'],
+    ['minus the length if dst is too small', 'global v: i64 = 5;\nglobal b: u8[8];\nglobal c: u8[2];\n' + inTick('if (frame() == 1) { blob_save(b[..], 3 + 16 * 8); } v = blob_load(c[..], 3);'), { v: -8 }, 'wait 3'],
   ];
   const plain = con.replace(/\s+/g, ' ');
   async function rules(which, md, table) {
@@ -213,7 +233,8 @@ function blocks(md) {
   console.log('-- ember-game-maker');
   const maker = skill('ember-game-maker');
   await codeBlocks('ember-game-maker', maker);
-  check(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n)).length === 0, 'every function the text names exists' + list(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n))));
+  const makerOk = (n) => !['hold', 'press', 'ground_set', 'ground_draw', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick', 'moves', 'solve', 'solveAll', 'sortByPar', 'startOf', 'page_text', 'board', 'sent', 'explore', 'everyEnding', 'answersThatMatter', 'dlg_keep', 'dlg_tick', 'dlg_start', 'dlg_draw', 'dlg_more', 'lb_available', 'lb_status', 'lb_submit', 'lb_fetch', 'toBe'].includes(n);
+  check(strange(maker).filter(makerOk).length === 0, 'every function the text names exists' + list(strange(maker).filter(makerOk)));
   // the table of messages: each row's first column fails with the second, the third column's form compiles
   const top = (s) => s + '\n' + inTick('');
   const ROWS = {
@@ -236,7 +257,7 @@ function blocks(md) {
     'while (true) { }': [null, inTick('rect(0, 0, 160, 144);')],
   };
   {
-    const rows = maker.split('\n').filter((l) => /^\| /.test(l) && !/^\| You wrote|^\|---/.test(l)).map((l) => l.split(/(?<!\\)\|/).map((c) => c.trim()).slice(1, 4));
+    const rows = maker.split('\n').filter((l) => /^\| /.test(l) && !/^\| You wrote|^\|---|^\| File |^\| `\w+\.ember`/.test(l)).map((l) => l.split(/(?<!\\)\|/).map((c) => c.trim()).slice(1, 4));
     const off = [];
     let done = 0;
     for (const [wrote, says] of rows) {
@@ -278,7 +299,8 @@ function blocks(md) {
   {
     // the kit's commands and the sample test file, in a project with the skill's own smallest game
     const d = fresh('maker');
-    const smallest = blocks(maker).find((b) => b.lang === 'ember').text;
+    // (the skill no longer shows a game of its own: the smallest one that its sample test file is written for)
+    const smallest = 'global px: i64 = 80;\nglobal score: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    if (btn(0)) { px -= 1; }\n    if (btn(1)) { px += 1; }\n    if (btn(2)) { px -= 1; }\n    if (btnp(4)) { score += 1; }\n    cls(1); color(15); rect(px, 72, 8, 8);\n}\n';
     write(path.join(d, 'game', 'main.ember'), smallest);
     const o = { cwd: d, cache, site: site.url };
     const lines = [...new Set([...blocks(maker).filter((b) => !b.lang).map((b) => b.text).join('').split('\n'), ...[...maker.matchAll(/`(node ember-kit\.mjs [^`]+)`/g)].map((m) => m[1])].map((l) => l.replace(/\s+#.*$/, '').trim()).filter((l) => /^node ember-kit\.mjs (check|play|soak|docs|link)/.test(l)))];
@@ -291,7 +313,7 @@ function blocks(md) {
       if (r.code !== 0 || !wants) off.push(l + ' -> ' + r.code + ' ' + (r.err || r.out).slice(0, 120));
     }
     check(lines.length >= 6 && off.length === 0, 'the ' + lines.length + ' command lines of the skill run as they stand' + list(off));
-    const js = blocks(maker).filter((b) => b.lang === 'js');
+    const js = blocks(maker).filter((b) => b.lang === 'js' && /catching a lamp scores/.test(b.text));
     check(js.length === 1, 'the skill shows one test file');
     write(path.join(d, 'tests', 'sample.test.mjs'), js[0].text);
     const r = await run(KIT, ['test'], o);
@@ -427,10 +449,13 @@ function blocks(md) {
       ['ember-console', 'Button bits: `0` Left, `1` Right, `2` Up, `3` Down,', 'Button bits: `0` Up, `1` Down, `2` Left, `3` Right,', /Button bits/],
       ['ember-console', 'lead saw 7 bass saw 9\n', 'lead saw 7 bass saw 9 pad triangle 6\n', /too many words on the line/],
       ['ember-console', 'slots 0..15, up to 128 KiB', 'slots 0..3, up to 128 KiB', /slots 0\.\.3/],
+      ['ember-console', 'blob_save(sv[..], 0 + 16 * 16);', 'blob_save(sv[..], 0);', /big save of the skill/],
+      ['ember-console', '(-1 = follow the backlight again', '(255 = follow the backlight again', /ranges of light/],
+      ['ember-console', 't: 0..256, 256 = the target', 't: 0..255, 255 = the target', /ranges of light/],
       ['ember-console', 'rectb(x: i64, y: i64, w: i64, h: i64)', 'rectb(x: i64, y: i64, w: i64)', /rectb takes 4/],
       ['ember-console', '`abs_i64`, `min_i64`', '`absi_i64`, `min_i64`', /absi_i64/],
       ['ember-game-maker', '`expected parameter name`', '`no such words`', /the compiler says/],
-      ['ember-game-maker', 'px -= 2; }', 'px -= 2 }', /First Game|smallest game|ember blocks/i],
+      ['ember-game-maker', '`operator requires same-type operands`', '`operator is always fine`', /g = g \+ 1\.5|same-type/],
       ['ember-game-maker', '`shot(name)`', '`photo(name)`', /photo/],
       ...(CLI && fs.existsSync(CLI) ? [['ember-language', 'let arr : i64[8] = [0; 8];', 'let arr : i64[8] = 0;', /Slices \+ fixed arrays/], ['ember-language', '    defer close_it(1); ', '    defer { close_it(1); }', /Defer/], ['ember-language', '`peephole`', '`peepwhole`', /peepwhole/]] : []),
     ];

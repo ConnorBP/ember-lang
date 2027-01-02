@@ -39,9 +39,10 @@ function makeIdb(data) {
         get(key) { const r = {}; answer('get', () => { if (world.fail('get') || (world.failKey && world.failKey(key))) { r.onerror && r.onerror(); return; } r.result = world.data.get(key); r.onsuccess && r.onsuccess(); }); return r; },
         getAllKeys(range, n) { const r = {}; answer('get', () => { r.result = [...world.data.keys()].filter((k) => k >= range.lo && k <= range.hi).slice(0, n || 1e9); r.onsuccess && r.onsuccess(); }); return r; },
         put(value, key) { world.puts++; jobs.push(() => { world.data.set(key, value); world.writes.push(key); }); return {}; },
+        add(value, key) { world.puts++; jobs.push(() => { if (world.data.has(key)) { const e = new Error('the key is there'); e.name = 'ConstraintError'; throw e; } world.data.set(key, value); world.writes.push(key); }); return {}; },
         delete(key) { jobs.push(() => { world.data.delete(key); }); return {}; },
       });
-      if (mode === 'readwrite') { const dropped = world.hold('put'); setImmediate(() => { if (!dropped) answer('put', () => { if (world.fail('put')) { tx.onabort && tx.onabort(); return; } for (const j of jobs) j(); tx.oncomplete && tx.oncomplete(); }); }); }
+      if (mode === 'readwrite') { const dropped = world.hold('put'); setImmediate(() => { if (!dropped) answer('put', () => { if (world.fail('put')) { tx.onabort && tx.onabort(); return; } try { for (const j of jobs) j(); } catch (e) { tx.error = e; tx.onabort && tx.onabort(); return; } tx.oncomplete && tx.oncomplete(); }); }); }
       return tx;
     };
     return db;
@@ -86,7 +87,7 @@ function page(world, ls, change, opts) {
     _ec_blob_pending: (s) => slots[s].pending, _ec_blob_len: (s) => slots[s].bytes.length, _ec_blob_counter: (s) => slots[s].counter,
     _ec_blob_data(s) { M.HEAPU8.set(slots[s].bytes, 1000 + s * 1000); return 1000 + s * 1000; }, _ec_blob_taken(s) { slots[s].pending = false; },
     _ec_blob_done(s, c, ok) { if (c === slots[s].counter && !slots[s].pending) slots[s].state = ok ? 2 : 3; },
-    _ec_saves_dirty: () => 0, _ec_set_seed() {}, ticks: 0, frames: 1000, onTick: null, used: 1, _ec_blob_used: () => M.used, _ec_set_leaving() {},
+    _ec_saves_dirty: () => 0, _ec_set_seed() {}, ticks: 0, frames: 1000, onTick: null, used: 1, _ec_blob_used: () => M.used, asks: 1, _ec_blob_asks: () => M.asks, _ec_set_leaving() {},
   };
   const save = (s, bytes) => { slots[s] = { state: 1, len: bytes.length, counter: slots[s].counter + 1, bytes, pending: true }; };
   const lines = [], elements = new Map();
@@ -412,7 +413,7 @@ const drops = (w) => { w.hold = (k) => k === 'put'; };
     { const [n, e] = await early(null, null, (w) => { w.hold = () => true; }); check(n === 0 && !e, '9: nor one whose saves are not in yet (it would take "none" for a new game)'); }
     { const [n, e] = await early(null, null, null, 0); check(n === 0 && !e, '9: nor one that has not run yet (a tab nobody looked at): it has not loaded its save'); }
     { const [n] = await early([[' && stat(0) >= 60', '']], null, null, 0); control(n > 0, '9: without that rule its first tick is the tick of leaving'); }
-    { const [n, e] = await early([["(M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok' && stat(0) >= 60))", 'M._ec_blob_used()']]); control(n === 0 && !e, '9: without the rule a game that has not saved yet is not asked'); }
+    { const [n, e] = await early([["(M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok' && stat(0) >= 60 && blobAsks()))", 'M._ec_blob_used()']]); control(n === 0 && !e, '9: without the rule a game that has not saved yet is not asked'); }
     // the regions of the game that is left are asked, not those of the game that is loaded in the same call
     const w = makeIdb(), ls = makeLs(); const p = await start(w, ls); p.setRegions({ loose: () => true, flush() {}, release() {} }); drops(w); p.save(0, [1]); p.handOver(); p.setRegions(null); await turns();
     check(ls.m.size === 0, '9: another game is loaded in the same call: the regions of the game that is left are asked');

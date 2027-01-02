@@ -433,6 +433,47 @@ async function main() {
     check(sbSubOk === true && mockOff._state.status === 2 && mockOff._state.myRank === 1
       && mockOff._state.entries[0].tag === 'DEV' && mockOff._state.entries[0].score === 22000,
       'Dev Sandbox lbSubmit uppercases tag, ranks #1, and updates entries locally');
+    // the practice board is the same way round as the real one: what the table says of a board of the site's games comes from the page (boardFacts)
+    const cases = [
+      ['times, the lowest first', { best: 'low', show: { as: 'time', per_second: 60 } }, [4457, 20000, 4400], [1, 5, 1], 'EMA4400 EMA4457 ACE5000 EMB10000 PKT15000 EMA20000'],
+      ['a ladder, the highest first', { best: 'high', show: { as: 'steps', step: 100000, word: 'WON', last: 5, last_word: 'KING', digits: 5 } }, [304120, 506355], [2, 1], 'EMA506355 ACE505000 EMA304120 EMB303000 PKT101000'],
+      ['a cart nobody knows, the highest first', null, [12000], [2], 'ACE15000 EMA12000 EMB10000 PKT5000'],
+    ];
+    // and of a game that names its boards itself: as its own text says (board_words.js)
+    const BW = require(path.join(ROOT, 'web', 'console', 'board_words.js'));
+    const own = BW.boardsOf('// @board lap time "LAP" from 900\n// @board shots fewest "SHOTS"\n// @board wild points "WILD" to 7000\n').boards;
+    cases.push(['a game\'s own times', BW.ruleFor(own, 'lap'), [899, 950, 7000], [0, 1, 3], 'EMA950 ACE5900 EMA7000 EMB10900 PKT15900']);
+    cases.push(['a game\'s own shots, the fewest first', BW.ruleFor(own, 'shots'), [12, 40], [2, 5], 'ACE10 EMA12 EMB20 PKT30 EMA40']);
+    cases.push(['a game\'s own points, none above what it says is possible', BW.ruleFor(own, 'wild'), [7001, 6000], [0, 3], 'ACE7000 EMB7000 EMA6000 PKT5000']);
+    cases.push(['a board the game does not name', { closed: true }, [5], [0], 'ACE15000 EMB10000 PKT5000']);
+    const practice = async (CMod, facts, scores) => {
+      const mock = makeMockWasmModule(), asked = [], ranks = [];
+      const mkt = CMod.create({ M: mock, fetchFn: null, baseUrl: null, boardFacts: (slug, board) => { asked.push(slug + ':' + board); return facts; } });
+      mkt.setDevSandbox(true, 'some_game');
+      for (const v of scores) { await mkt.lbSubmit('some_game', 'lap', 'ema', v); ranks.push(mock._state.myRank); }
+      await mkt.lbFetch('some_game', 'lap');
+      return { order: mock._state.entries.map((e) => e.tag + e.score).join(' '), ranks, asked: asked.every((x) => x === 'some_game:lap') };
+    };
+    for (const [what, facts, scores, ranks, order] of cases) {
+      const r = await practice(CartMarket, facts, scores);
+      check(r.order === order && JSON.stringify(r.ranks) === JSON.stringify(ranks) && r.asked, 'practice scoreboard, ' + what + ': ' + r.order + ', ranks ' + r.ranks);
+    }
+    {   // controls: the same page with the one line changed
+      const text = fs.readFileSync(path.join(ROOT, 'web', 'console', 'cart_market.js'), 'utf8');
+      const changed = (from, to) => { if (text.split(from).length !== 2) throw new Error('control: ' + from); const m = { exports: {} }; new Function('module', 'exports', 'require', text.replace(from, () => to))(m, m.exports, (n) => require(path.join(ROOT, 'web', 'console', n))); return m.exports; };
+      const bad = await practice(changed("return !!facts && facts.best === 'low';", 'return false;'), cases[0][1], cases[0][2]);
+      const open = await practice(changed("        if (no) {\n          if (typeof", "        if (false) {\n          if (typeof"), cases[3][1], cases[3][2]);
+      check(open.order !== cases[3][4] && open.ranks[0] === 1, 'control: a practice board that takes what the Market refuses (' + open.order + ')');
+      check(bad.order !== cases[0][4] && bad.ranks[0] !== 1, 'control: with every board the highest first the times stand upside down (' + bad.order + ')');
+      const mixed = makeMockWasmModule(), two = CartMarket.create({ M: mixed, fetchFn: null, baseUrl: null, boardFacts: (slug) => (slug === 'karts' ? cases[0][1] : null) });
+      two.setDevSandbox(true, 'karts'); await two.lbSubmit('karts', 'main', 'ema', 4457); await two.lbFetch('other', 'main');
+      check(mixed._state.entries.map((e) => e.tag).join() === 'ACE,EMB,PKT', 'practice scoreboard: another game with a board of the same name has its own');
+    }
+    // the words of a value
+    const W = CartMarket.scoreWords, time = cases[0][1].show, steps = cases[1][1].show;
+    check(W(4457, time) === '1:14.28' && W(36061, time) === '10:01.01' && W(0, time) === '0:00.00' && W(59, time) === '0:00.98', 'a time: ' + [4457, 36061, 0, 59].map((v) => W(v, time)).join(' '));
+    check(W(506355, steps) === 'KING 06355' && W(304120, steps) === '3 WON 04120' && W(85, steps) === '0 WON 00085', 'a ladder: ' + [506355, 304120, 85].map((v) => W(v, steps)).join(' '));
+    check(W(4457) === '4457' && W(4457, null) === '4457' && W(-3, time) === '-3' && W(4457, { as: 'clock' }) === '4457' && W(4457, { as: 'time' }) === '4457' && W(4457, { as: 'steps', step: 0 }) === '4457' && W(undefined, time) === '0', 'a display that is missing, unknown or broken, and a value below 0, give the bare number');
     mktOff.setDevSandbox(false);
     check(mktOff.isDevSandbox() === false && mockOff._ec_lb_available() === 0,
       'Disabling Dev Sandbox restores offline lb_available() == 0');
@@ -510,6 +551,32 @@ async function main() {
         check(M._ec_tick(0) === 0, 'WASM tick 2 reads lb_my_rank/lb_count/lb_score');
         const logStr = M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len());
         check(logStr.includes('WASM_LB_OK'), 'WASM cart verified rank=1 and score=18000');
+
+        // 3d2. A game that names its boards at the top of its text: for the language the lines are comments, and what the game gets back is in the order they say
+        {
+          const plays = [['ANN', 5000, 1, 5000], ['BOB', 4000, 1, 4000], ['CAT', 4500, 2, 4000], ['DAN', 899, 0], ['EVE', 3999, 1, 3999]]        /* name, time, its place then, the time at the top */;
+          const src = ['// @cart.version: 1.0.0', '// @board lap time "ONE LAP" from 900', '// @board wild points "WILD CUP"', 'global g_n: i64 = 0;', 'global g_wait: i64 = 0;', '@entry fn boot() -> i64 { return 1; }', '@on_tick fn tick() {',
+            ].concat(plays.map(([, , place, top], i) => '  if (g_wait == 1 && lb_status() == 2 && g_n == ' + i + ' && lb_my_rank() == ' + place + ' && lb_score(0) == ' + (top || 0) + ') { trace("ok' + i + '"); }'), [
+            '  if (g_wait == 1 && lb_status() == 2) { g_wait = 0; g_n = g_n + 1; return; }', '  if (g_wait == 1 && lb_status() == 3) { trace("no"); g_wait = 0; g_n = g_n + 1; return; }', '  if (g_wait == 1) { return; }', '  lb_board("lap");'],
+            plays.map(([tag, v], i) => '  if (g_n == ' + i + ') { g_wait = lb_submit("' + tag + '", ' + v + '); return; }'), '}').join('\n');        // (what it reads is right: it says so; refused: no)
+          const dir = path.join(cartsDir, 'own_trial');
+          fs.mkdirSync(dir);
+          fs.writeFileSync(path.join(dir, 'cart.ember'), src);
+          fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ slug: 'own_trial', title: 'Own Trial', author: 'check', version: '1.0.0', version_code: 100 }));
+          const u8 = new TextEncoder().encode(src), at = M._ec_src_buffer(u8.length);
+          M.HEAPU8.set(u8, at);
+          mktW.setActiveCart('own_trial', '', 100);
+          check(M._ec_load(u8.length, 1) === 0, 'a game with the lines // @board compiles ' + M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len()).trim());
+          const said = [];
+          for (let i = 0; i < 40 && said.length < plays.length; i++) {
+            M._ec_tick(0);
+            said.push(...M.UTF8ToString(M._ec_log_ptr(), M._ec_log_len()).split('\n').map((l) => (/\b(ok\d|no)\b/.exec(l) || [])[1]).filter(Boolean));
+            M._ec_log_clear && M._ec_log_clear();
+            const p = mktW.pollLeaderboard();
+            if (p) await p;
+          }
+          check(said.join('|') === 'ok0|ok1|ok2|no|ok4', 'and sees its board of times the shortest first, and a time it calls impossible refused: ' + said.join('|'));
+        }
 
         // 3e. Verify every shipped cart with a Global Scoreboard opens, fetches board "main", renders, and closes it cleanly
         // (console carts are console/carts/<slug>.ember, market carts market/carts/<slug>/cart.ember)
