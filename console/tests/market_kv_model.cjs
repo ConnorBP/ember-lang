@@ -114,7 +114,7 @@ class World {
 // The two Functions, from `root`, or from a copy in a temporary folder with some text changed: the controls. Each patch is [file, from, to] and must fit.
 const made = [];              // files and folders of the controls, removed one by one at the end
 process.on('exit', () => { for (const p of made.reverse()) { try { if (fs.statSync(p).isDirectory()) fs.rmdirSync(p); else fs.unlinkSync(p); } catch (e) { /* gone */ } } });
-const PARTS = ['functions/api/v1/[[route]].js', 'functions/api/v1/leaderboards/[[route]].js', 'tools/market/rules.cjs', 'tools/market/kv_store.cjs', 'tools/market/boards.json'];
+const PARTS = ['functions/api/v1/[[route]].js', 'functions/api/v1/leaderboards/[[route]].js', 'tools/market/rules.cjs', 'tools/market/kv_store.cjs', 'tools/market/agent_grants.cjs', 'tools/market/boards.json'];
 async function loadFunctions(root, patches) {
   let base = root;
   if (patches) {
