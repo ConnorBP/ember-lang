@@ -59,7 +59,7 @@ fn fi_read(a: u8[], q0: i64, n: i64) {
     for (let mut i: i64 = 0; i < n && fi_n < FI_MAX; i += 1) {
         let mut x: i64 = (a[q] as i64) | ((a[q + 1] as i64) << 8) | ((a[q + 2] as i64) << 16); let mut z: i64 = (a[q + 4] as i64) | ((a[q + 5] as i64) << 8) | ((a[q + 6] as i64) << 16);
         if (x >= 8388608) { x -= 16777216; } if (z >= 8388608) { z -= 16777216; }
-        let st: i64 = ((a[q + 3] as i64) & 31) | (((a[q + 7] as i64) & 127) << 5);
+        let st: i64 = ((a[q + 3] as i64) & 31) | ((a[q + 7] as i64) << 5);
         q += 8;
         let mut s: i64 = hash(x + 77, z - 5) & 16383; let mut dup: bool = false;
         while (fi_slot[s] != 0) {
@@ -127,13 +127,14 @@ fn lf_fire_dist(x: i64, z: i64) -> i64 {       // blocks from (x, z) to the near
 // of eight columns round the tower, on top of what lies there. Its place is a number kept with the fire: 0 not set yet, else 1 + 14 x column + how high over the tower's foot ----
 const FI_CRX: i64[8] = [1, 0 - 1, 2, 0 - 2, 3, 0 - 3, 3, 0 - 3];
 const FI_CRZ: i64[8] = [0 - 3, 0 - 3, 0 - 3, 0 - 3, 0 - 1, 0 - 1, 1, 1];
-fn fi_code(i: i64) -> i64 { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e < 0 ? 0 : fi_es[e] >> 5; }
+const FI_HOT: i64 = 4096;          // ... and this bit beside it: it was lit with a bucket of slag, so its crate waits until the rim of its tower is cold (a game from before the bit drops it and sets the crate at once)
+fn fi_code(i: i64) -> i64 { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e < 0 ? 0 : (fi_es[e] >> 5) & 127; }
 fn fi_crate_x(i: i64) -> i64 { return ft_x[i] + FI_CRX[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL + (max(fi_code(i), 1) - 1) % 14; }
 fn fi_crate_z(i: i64) -> i64 { return ft_z[i] + FI_CRZ[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_put(i: i64) -> bool {               // sets the crate of a burning fire whose gift waits (its land is there); false: every place is taken, tried again later (fi_wait_poll)
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
-    if (e < 0 || (fi_es[e] & 24) != 8 || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }          // (no crate at a tower that runs with slag: long_slag.ember)
+    if (e < 0 || (fi_es[e] & 24) != 8 || ((fi_es[e] & FI_HOT) != 0 && sl_cells(i) > 0)) { return false; }          // (no crate at a tower that runs with slag and was lit with it: long_slag.ember. One lit otherwise, or in an older game, has its gift at once)
     let fy: i64 = ft_y[i] - LL_BOWL;
     for (let mut c: i64 = 0; c < 8; c += 1) {
         let x: i64 = ft_x[i] + FI_CRX[c]; let z: i64 = ft_z[i] + FI_CRZ[c]; let mut k: i64 = 0;
@@ -151,7 +152,7 @@ fn fi_gift_at(x: i64, y: i64, z: i64) -> i64 {
     let t: i64 = fi_ti(fdiv(x, LL_MS), fdiv(z, LL_MS));
     if (t < 0 || ft_b[t] == 0) { return 0 - 1; }
     let e: i64 = fi_find(ft_mx[t], ft_mz[t]);
-    return (e >= 0 && (fi_es[e] & 16) == 0 && (fi_es[e] >> 5) != 0 && fi_crate_x(t) == x && fi_crate_y(t) == y && fi_crate_z(t) == z) ? t : 0 - 1;
+    return (e >= 0 && (fi_es[e] & 16) == 0 && fi_code(t) != 0 && fi_crate_x(t) == x && fi_crate_y(t) == y && fi_crate_z(t) == z) ? t : 0 - 1;
 }
 
 // ---- the weather of the land (no seasons: the land is the weather). Pure functions of the land under the player, the day and the hour ----
@@ -357,6 +358,7 @@ fn fi_catch(i: i64, by_pot: bool) -> bool {
     let e: i64 = fi_add(mx, mz);
     if (e < 0) { fi_mp = FI_MAX; fi_say(FM_FULL); return false; }
     vox_set(ft_x[i], ft_y[i], ft_z[i], B_FIRE);
+    if (sl_hot && ft_k[i] == LL_CINDER && ft_g[i] == 0) { fi_es[e] = fi_es[e] | FI_HOT; }
     fi_crate_put(i);
     if (by_pot) { fi_ps = FP_EMPTY; g_pot = 0; }
     if (fi_n == 1) { fi_leap(); }          // the first of all gives a flame back
@@ -450,7 +452,7 @@ fn lf_wake(id: i64, kind: i64, slept: i64) { }
 fn fi_gift_waits(i: i64) -> bool {             // a burning fire whose crate could not be set, or is gone from its place, with its gift not taken
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
     if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
-    return (fi_es[e] >> 5) == 0 || vox_get(fi_crate_x(i), fi_crate_y(i), fi_crate_z(i)) != B_CRATE;
+    return fi_code(i) == 0 || vox_get(fi_crate_x(i), fi_crate_y(i), fi_crate_z(i)) != B_CRATE;
 }
 fn fi_wait_poll() {
     for (let mut i: i64 = 0; i < 25; i += 1) {
@@ -545,7 +547,7 @@ fn lf_save(a: u8[], at: i64) -> i64 {
     for (let mut i: i64 = 0; i < fi_n; i += 1) {          // 8 bytes a fire: the march x (24 bits), its bits, the march z (24 bits), the place of its crate
         let x: i64 = fi_ex[i]; let z: i64 = fi_ez[i];
         a[q] = (x & 255) as u8; a[q + 1] = ((x >> 8) & 255) as u8; a[q + 2] = ((x >> 16) & 255) as u8; a[q + 3] = (fi_es[i] & 31) as u8;
-        a[q + 4] = (z & 255) as u8; a[q + 5] = ((z >> 8) & 255) as u8; a[q + 6] = ((z >> 16) & 255) as u8; a[q + 7] = ((fi_es[i] >> 5) & 127) as u8;
+        a[q + 4] = (z & 255) as u8; a[q + 5] = ((z >> 8) & 255) as u8; a[q + 6] = ((z >> 16) & 255) as u8; a[q + 7] = ((fi_es[i] >> 5) & 255) as u8;
         q += 8;
     }
     let p: i64 = at + 3 + fi_n * 2;

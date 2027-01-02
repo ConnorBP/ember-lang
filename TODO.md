@@ -2246,7 +2246,8 @@ The three fires, what slag and clinker do, what was not taken from the draft of 
 - [x] Found on the way: a crate that stood in a bowl was gone with what it held when the bowl was lit.
 - [ ] No person has played the three fires yet: whether ten seconds after a jet are enough, whether the wind of the Sands is a nuisance or a thought.
 - [ ] The Meadows but for home ask nothing (the plan's "the stair has fallen" is in the land's rule for home only). The Fens and the Rime ask for dry and warm hands, which whoever comes dry and warm has.
-- [ ] How many of the twelve gaps in the rim of the Pale Sands a person has to shut is not known: the bot of the test wins with all of them shut, and with four or five open only sometimes (it digs about one and a half blocks a second).
+- [x] The wind of the Pale Sands (2027-01-01, after the review): with all twelve gaps open nobody digs the stair free, with six shut somebody who hurries does in about 40 seconds. Before, a quick digger won with every gap open, and a slow one lost with four.
+- [x] A fire of the Cinderlands that an older game had lit, its crate not set yet, gets its gift at once again; only a tower lit with a bucket of slag waits for a cold rim.
 - [ ] The bucket's picture is the same whether it is empty, holds water or slag; only its name says it.
 - [ ] One content for all the buckets one carries (as before).
 - [ ] Running water does not stop creatures yet, only slag does.
