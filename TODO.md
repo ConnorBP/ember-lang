@@ -2627,3 +2627,6 @@ The user, about links to a published game: "it just opens to the loader screen a
 - [x] From the first picture on the console's screen shows what is coming (`page_sign.js`), and nobody sees the start menu on the way. Failures on the same screen.
 - [x] The start menu's own Market has a sign of its own; its bar moves now with what has come (the size is taken from the list).
 - [ ] The program itself tells only when it is whole; between, the bar goes on at the speed of before.
+
+## The store's numbers of the day (2027-01-02)
+- [x] The copies of the Market's program hear one another also when several places are busy at once: sixteen records instead of one (`fix/day-numbers`; `market_boards_test`, "places"). The record of earlier versions is the first of them and goes on counting.

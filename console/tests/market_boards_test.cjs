@@ -340,6 +340,61 @@ async function limits(code, say) {
   }
 }
 
+// ---- the numbers of the day, when several places are busy at once: each hears the others in spite of answers that are a minute old ----
+async function places(code, say) {
+  let at = 1;
+  const chance = () => (at = (at * 48271) % 2147483647) / 2147483647;      // (the moments of the senders; the same in every run)
+  // each place has four senders and a score about every `every` seconds, until nothing is taken any more
+  const busy = async (S, n, every) => {
+    let refused = 0;
+    for (let i = 0; i < 5000 && refused < 60; i++) {
+      const p = Math.floor(chance() * n);
+      const r = await S.post('drift_rock', { tag: name(i % 9000), score: 1000 + i }, { ip: '192.0.' + (10 + p) + '.' + (1 + Math.floor(chance() * 4)), place: 'b' + p });
+      refused = r.status === 503 ? refused + 1 : 0;
+      pass((every * 1000 / n) * (0.5 + chance()));
+    }
+  };
+  for (const [n, every, most] of [[1, 3, 600], [2, 3, 680], [3, 3, 730], [6, 3, 870], [3, 20, 650], [3, 0.7, 950]]) {
+    let worst = 0, least = Infinity;
+    for (let round = 0; round < 3; round++) { const S = site(code); morning(); await busy(S, n, every); worst = Math.max(worst, S.W.count.writes); least = Math.min(least, S.W.count.writes); }
+    say(worst <= most && least >= 560, n + ' places, in each a score every ' + every + ' s: the 600 writes of the day are used and not many more (' + least + ' to ' + worst + ')');
+  }
+  {   // the day it goes live: what copies of the version before have told, and go on telling, in the one record there was
+    const S = site(code); morning();
+    const key = 'day:' + new Date(Date.now()).toISOString().slice(0, 10);
+    S.W.seed(key, { old00001: 300, old00002: 100 });
+    for (let i = 0; i < 40; i++) { await S.post('drift_rock', { tag: name(i), score: 1000 + i }, { ip: ip(), place: 'fra' }); pass(3000); }
+    const before = S.W.count.writes;
+    S.W.seed(key, { old00001: 480, old00002: 100 }); pass(61000);
+    let taken = 0; for (let i = 100; i < 160; i++) { if ((await S.post('drift_rock', { tag: name(i), score: 5000 + i }, { ip: ip(), place: 'fra' })).status === 200) taken++; pass(3000); }
+    say(before >= 80 && before <= 100 && taken === 0, 'what the version before has written that day counts, also what it goes on writing (' + before + ' writes beside its 400; ' + taken + ' scores beside its 580)');
+  }
+  {   // a copy that told its number and ended; others are busy for hours after it; then a new place begins
+    const S = site(code); morning();
+    for (let i = 0; i < 60; i++) { await S.post('drift_rock', { tag: name(i), score: 1000 + i }, { ip: ip(), place: 'early' }); pass(3000); }
+    const early = S.W.count.writes;
+    for (let i = 0; i < 190; i++) { pass(150000); await S.post('drift_rock', { tag: name(1000 + i), score: 3000 + i }, { ip: ip(), place: 'long' }); }
+    pass(61000); const all = S.W.count.writes;
+    const told = Object.values(S.W.json(S.W.log.filter(([w, k]) => w === 'put' && k.startsWith('day:')).pop()[1])).reduce((a, b) => a + b, 0);
+    say(told >= all - 40 && told <= all + 10, 'the newest telling says what all copies have written, not only its own (' + told + ' of ' + all + ')');
+    for (let i = 0; i < 300; i++) { await S.post('drift_rock', { tag: name(2000 + i), score: 9000 + i }, { ip: ip(), place: 'late' }); pass(1000); }
+    say(early >= 120 && all >= 520 && all < 590 && S.W.count.writes <= 630, 'a place that begins late knows what was written since the morning, also by copies that ended long ago (' + early + ', ' + all + ', ' + S.W.count.writes + ' writes)');
+  }
+  {   // a copy that has just begun, on a day that is nearly used up, and many at one moment
+    const S = site(code, { world: { delay: 5 } }); morning();
+    S.W.seed('day:' + new Date(Date.now()).toISOString().slice(0, 10) + ':7', { old00001: 590 });
+    const rs = await Promise.all(Array.from({ length: 100 }, (_, i) => S.post('drift_rock', { tag: name(i), score: 1000 + i }, { ip: ip() })));
+    say(S.W.count.writes <= 12 && rs.filter((r) => r.status === 503).length >= 94, 'a hundred at one moment in a place that has just begun, when 590 of the 600 are used: ' + S.W.count.writes + ' writes');
+  }
+  {   // what hearing costs
+    const S = site(code); morning();
+    await S.post('drift_rock', { tag: 'ANNA', score: 5 }, { ip: ip() }); S.W.reset();
+    await S.post('drift_rock', { tag: 'BERT', score: 6 }, { ip: ip(), fresh: true }); const first = [S.W.count.reads, S.W.calls]; S.W.reset();
+    await S.post('drift_rock', { tag: 'CLEO', score: 7 }, { ip: ip() }); const next = [S.W.count.reads, S.W.calls];
+    say(first[0] <= 30 && first[1] <= 14 && next[0] <= first[0] - 15, 'the first score of a copy reads the sixteen records in one call, the next one within the minute does not (' + first.join(' reads, ') + ' calls; then ' + next.join(' reads, ') + ' calls)');
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 async function open(code, say) {
   const S = site(code);
@@ -610,11 +665,20 @@ async function main() {
   ]);
   await group('limits', limits, [
     ['a limiter that waits between looking and counting', [[LBF, '    const limited = takeRate(kv, env, sender, slug, sub.tag);', "    const seen = S.memoryOf(kv).rates.count('lb:ip:' + sender, 60000); await kv.get('x'); const limited = seen >= 30 ? 'rate limit exceeded (ip)' : ''; S.memoryOf(kv).rates.take('lb:ip:' + sender, 1e9, 60000);"]]],
-    ['no limit of a day', [[KVS, '  if (d.others + d.mine + writes > max * (share || 1)) return false;', '']]],
-    ['copies that do not tell one another', [[KVS, "d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id);", 'd.others = 0;'], [KVS, '    d.others = othersOf(rec, m.id);', '']]],
+    ['no limit of a day', [[KVS, '  const full = (d) => d.others + d.mine + writes > max * (share || 1);', '  const full = () => false;']]],
+    ['copies that do not tell one another', [[KVS, '  if (all) for (const rec of all.values()) heard(d, rec, m.id);\n', ''], [KVS, '    heard(d, await getJson(kv, key), m.id);\n', '']]],
     ['a list for every look', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = false;']]],
     ['each network of a home for itself', [[LBF, "R.homeOf(request.headers.get('cf-connecting-ip'))", 'sender']]],
     ['copies that end and told nobody', [[KVS, '  if (untold < DAY_TELL && !drawn) return;', '  if (untold < DAY_TELL) return;']]],
+  ]);
+  await group('places', places, [
+    ['all copies in one record', [[KVS, 'const DAY_RECORDS = 16;', 'const DAY_RECORDS = 1;']]],
+    ['each copy in the same record all day', [[KVS, '  const at = free.length ? free[Math.floor(Math.random() * free.length)] : d.wrote.indexOf(Math.min(...d.wrote));', '  const at = 3;']]],
+    ['a telling that says its own number only', [[KVS, 'Object.assign({}, d.known, { [m.id]: d.told })', '{ [m.id]: d.told }']]],
+    ['the record of earlier versions left out', [[KVS, "'day:' + name + (i ? ':' + i : '')", "'day:' + name + ':' + i"]]],
+    ['a busy copy that tells without a pause', [[KVS, '  if (free.length <= DAY_RECORDS / 2 && untold < 4 * DAY_TELL) return;', '']]],
+    ['a copy that goes on before it has heard', [[KVS, '  if (!first) d.readAt = Date.now();', '  d.readAt = Date.now();']]],
+    ['one call for each record', [[KVS, 'all = await getMany(kv, Array.from({ length: DAY_RECORDS }, (_, i) => dayKey(name, i)));', 'all = new Map(); for (let i = 0; i < DAY_RECORDS; i++) all.set(i, await getJson(kv, dayKey(name, i)));']]],
   ]);
   await group('open', open, [
     ['any board taken', [[KVS, "  if (!open.ok) return { status: 400, error: 'this game has no such board' };", '']]],

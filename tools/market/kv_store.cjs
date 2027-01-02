@@ -19,7 +19,7 @@ function memoryOf(kv) {
       boards: new Map(),                                   // board -> { until, value }
       listing: new Map(),                                  // board (or "index") -> when a request here last listed it
       lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
-      day: { name: '', mine: 0, told: 0, drawn: 0, others: 0, readAt: 0 },
+      day: newDay(''),
       newCarts: [],                                        // { slug, owner_id, status, at }: published here a moment ago, perhaps not in the list yet
       refused: 0,                                          // requests over a limit, not stored yet
       installs: { waiting: [], busy: false, left: COUNTS_AT_ONCE, at: 0 },
@@ -75,47 +75,80 @@ async function readBody(request, max) {
 // Scores and the counters of downloads are written for anybody. Together they may take this many of the store's writes of a day (UTC),
 // so that signing in, publishing and the admin pages have theirs. `share`: the part of it that this kind of write may fill, so that
 // scores have the rest (a view or a counter can wait). EMBER_ANON_WRITES_PER_DAY: another number, 0 for no limit.
-// The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another through the record
-// day:<date>, each its own sum, every DAY_TELL writes. A copy may end before that (on a quiet site most do): until its first telling each
-// write is told with the chance of one in DAY_TELL, and then as DAY_TELL and the telling itself, so that on the whole as many are told as were
-// made. Together the copies can go past the limit by a little.
+// The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another their own sums of the day, every
+// DAY_TELL writes. A copy may end before that (on a quiet site most do): until its first telling each write is told with the chance of one in DAY_TELL,
+// and then as DAY_TELL and the telling itself, so that on the whole as many are told as were made.
+// Where they tell it: sixteen records, day:<date> (the only one of earlier versions, so it goes on counting) and day:<date>:1 to :15. A place sees for a
+// minute what it wrote itself, and not what another wrote over it: copies that always used the same record would never hear one another while they are
+// busy. So each telling goes to a record this copy has not written for a minute, and says all it knows of the others as well: what one telling writes
+// over stands in the next. Everybody reads all sixteen in one call: before its first write, and then once a minute while it is busy (ten writes since the last
+// time; a slow one every ten minutes). Who knows already that the day is used up need not ask again: the sums only grow.
+// Together the copies can go past the limit by a little.
 const ANON_WRITES_PER_DAY = 600;
 const DAY_TELL = 10;
+const DAY_RECORDS = 16;
+const DAY_HEAR_MS = 60000;
+const DAY_HEAR_SLOW_MS = 600000;
+const dayKey = (name, i) => 'day:' + name + (i ? ':' + i : '');
+function newDay(name) { return { name, mine: 0, told: 0, drawn: 0, others: 0, known: {}, readAt: 0, readMine: 0, wrote: new Array(DAY_RECORDS).fill(0) }; }
 async function mayWrite(kv, env, writes, share) {
   const max = envNumber(env, 'EMBER_ANON_WRITES_PER_DAY', ANON_WRITES_PER_DAY);
   if (max === 0) return true;
-  const now = Date.now();
-  const d = memoryOf(kv).day;
-  const name = new Date(now).toISOString().slice(0, 10);
-  if (d.name !== name) Object.assign(d, { name, mine: 0, told: 0, drawn: 0, others: 0, readAt: 0 });
-  if (now - d.readAt > 60000) {
-    d.readAt = now;
-    try { d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id); } catch (e) { /* the old number */ }
-  }
-  if (d.others + d.mine + writes > max * (share || 1)) return false;
+  const full = (d) => d.others + d.mine + writes > max * (share || 1);
+  if (full(today(kv))) return false;
+  const d = await hearDay(kv);
+  if (full(d)) return false;
   d.mine += writes;
   return true;
 }
-function othersOf(rec, me) {
-  let n = 0;
-  if (rec) for (const k of Object.keys(rec)) if (k !== me && Number.isInteger(rec[k])) n += rec[k];
-  return n;
+// this copy's numbers of the day
+function today(kv) {
+  const d = memoryOf(kv).day;
+  const name = new Date(Date.now()).toISOString().slice(0, 10);
+  if (d.name !== name) Object.assign(d, newDay(name));
+  return d;
 }
-// after the writes: tell the other copies now and then. Each copy writes its own sum of the day, so a lost record is made good by the next one.
+// the same, with what the others have told
+async function hearDay(kv) {
+  const m = memoryOf(kv);
+  const d = today(kv);
+  const name = d.name;
+  const first = d.readAt === 0;         // until the first answer is there, every request asks for itself: none may go on as if nobody had written anything
+  const age = Date.now() - d.readAt;
+  if (age <= DAY_HEAR_MS || (age <= DAY_HEAR_SLOW_MS && d.mine - d.readMine < DAY_TELL)) return d;
+  if (!first) d.readAt = Date.now();
+  d.readMine = d.mine;
+  let all = null;
+  try { all = await getMany(kv, Array.from({ length: DAY_RECORDS }, (_, i) => dayKey(name, i))); } catch (e) { /* what is known already */ }
+  if (d.name !== name) return d;        // (midnight went by)
+  if (all) for (const rec of all.values()) heard(d, rec, m.id);
+  if (first) d.readAt = Date.now();
+  return d;
+}
+// Sums only grow, so the largest one that was heard of a copy is the newest.
+function heard(d, rec, me) {
+  if (rec) for (const k of Object.keys(rec)) if (k !== me && Number.isInteger(rec[k]) && rec[k] > (d.known[k] || 0)) d.known[k] = rec[k];
+  d.others = Object.values(d.known).reduce((a, b) => a + b, 0);
+}
+// after the writes: tell the other copies now and then. Each copy writes its own sum of the day, so a lost telling is made good by the next one.
 async function tellDay(kv) {
   const m = memoryOf(kv);
   const d = m.day;
+  const now = Date.now();
   const untold = d.mine - d.told;
   const drawn = d.told === 0 && d.mine > d.drawn && Math.random() < (d.mine - d.drawn) / DAY_TELL;
   d.drawn = d.mine;
   if (untold < DAY_TELL && !drawn) return;
+  const free = d.wrote.map((t, i) => i).filter((i) => now - d.wrote[i] > DAY_HEAR_MS);
+  if (free.length <= DAY_RECORDS / 2 && untold < 4 * DAY_TELL) return;      // (in a storm more rarely: what it has just written itself it cannot hear others from)
   d.mine += 1;                          // this telling is a write too
   d.told = Math.max(d.mine, DAY_TELL + 1);
+  const at = free.length ? free[Math.floor(Math.random() * free.length)] : d.wrote.indexOf(Math.min(...d.wrote));
+  d.wrote[at] = now;
+  const key = dayKey(d.name, at);
   try {
-    const rec = (await getJson(kv, 'day:' + d.name)) || {};
-    d.others = othersOf(rec, m.id);
-    rec[m.id] = d.told;
-    await kv.put('day:' + d.name, JSON.stringify(rec), { expirationTtl: 2 * 24 * 3600 });
+    heard(d, await getJson(kv, key), m.id);
+    await kv.put(key, JSON.stringify(Object.assign({}, d.known, { [m.id]: d.told })), { expirationTtl: 2 * 24 * 3600 });
   } catch (e) { /* the next one tells it */ }
 }
 
