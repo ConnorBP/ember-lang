@@ -3532,7 +3532,8 @@ struct Checker {
     struct TcCalls {   // what an expression or a function can run
         struct Script { int slot; std::vector<std::pair<size_t, std::string>> lists; };   // a script function, and where the lists live that it is handed
         std::vector<Script> scripts;
-        std::vector<size_t> handles;   // calls through a handle or a lambda, by the number of arguments
+        struct Handle { size_t args; std::string local; };   // a call through a handle or a lambda; local: the name of the variable that holds it, if one does
+        std::vector<Handle> handles;
         bool any_handle = false;       // coroutine_next and the like: whatever function was handed over
     };
     struct TcMovingIndex { Loc loc; int slot; std::vector<TcListKey> lists; TcCalls calls; };   // slot: of the function it stands in
@@ -13714,7 +13715,8 @@ void Checker::tc_add_call(const CallExpr& c, const FuncDecl* f, TcCalls& out) co
     if (c.is_native) {   // a native runs no script code, except the four that hand the turn to a coroutine or a worker
         if (c.name == "coroutine_start" || c.name == "coroutine_next" || c.name == "thread_spawn" || c.name == "thread_join") out.any_handle = true;
     } else if (c.is_lambda_call || c.is_indirect || c.indirect_target || c.lambda_target) {
-        out.handles.push_back(c.args.size() + (c.receiver ? 1 : 0));   // (a function with a list among its parameters has no handle)
+        const auto* id = ast_as<const Ident*>(c.indirect_target ? c.indirect_target.get() : c.lambda_target.get());
+        out.handles.push_back({c.args.size() + (c.receiver ? 1 : 0), id ? id->name : std::string()});   // (a function that takes a list has no handle)
     } else if (c.module_alias.empty() && c.script_slot >= 0) {
         TcCalls::Script s{c.script_slot, {}};
         for (size_t i = 0; i < c.args.size(); ++i) {
@@ -13786,16 +13788,35 @@ void Checker::tc_check_moving_elements() {
     std::vector<TcCalls> calls(nf);
     struct Move { TcListKey list; bool out; };             // out: by taking a key out of a map
     std::vector<std::vector<Move>> moves(nf);              // the lists whose elements a function moves itself
-    const auto look = [&](const Expr& x) {
-        int slot = -1;
-        if (auto* fh = ast_as<const FnHandleExpr*>(&x)) slot = fh->is_cross_module ? -1 : fh->slot;
-        else if (auto* lam = ast_as<const LambdaExpr*>(&x)) slot = lam->slot;
-        if (const auto it = by_slot.find(slot); it != by_slot.end()) taken[it->second] = 1;
+    const auto slot_of = [](const Expr* x) {   // `&f` or `fn[](...) {...}`
+        if (auto* fh = ast_as<const FnHandleExpr*>(x)) return fh->is_cross_module ? -1 : fh->slot;
+        auto* lam = ast_as<const LambdaExpr*>(x);
+        return lam ? lam->slot : -1;
     };
+    const auto look = [&](const Expr& x) { if (const auto it = by_slot.find(slot_of(&x)); it != by_slot.end()) taken[it->second] = 1; };
+    std::unordered_map<int, std::vector<size_t>> indexes_in;   // by the slot of the function
+    for (size_t m = 0; m < tc_moving_indexes.size(); ++m) indexes_in[tc_moving_indexes[m].slot].push_back(m);
     for (size_t i = 0; i < nf; ++i) {
+        // what the local handles can be: `let h = &f;`. -1 among them: something that is not plain to see.
+        std::unordered_map<std::string, std::vector<int>> held;
+        std::unordered_set<std::string> declared;
+        const auto holds = [&](const std::string& name, const Expr* value) { held[name].push_back(value ? slot_of(value) : -1); };
+        for (const auto& p : prog->funcs[i].params) holds(p.name, nullptr);
         AstVisitor av;
+        av.sf = [&](const Stmt& st) {
+            if (auto* ls = ast_as<const LetStmt*>(&st)) { holds(ls->name, ls->init.get()); declared.insert(ls->name); }
+            else if (auto* fe = ast_as<const ForEachStmt*>(&st)) { holds(fe->var, nullptr); holds(fe->var2, nullptr); }
+            else if (auto* ms = ast_as<const MatchStmt*>(&st)) { for (const auto& arm : ms->arms) for (const auto& fd : arm.struct_pat.fields) holds(fd.name, nullptr); }
+            else if (auto* tr = ast_as<const TryCatchStmt*>(&st)) { for (const auto& cc : tr->catches) holds(cc.name, nullptr); }
+        };
         av.ef = [&](const Expr& x) {
             look(x);
+            if (auto* a = ast_as<const AssignExpr*>(&x)) {
+                if (auto* id = ast_as<const Ident*>(a->target.get())) holds(id->name, a->value.get());
+            } else if (auto* lam = ast_as<const LambdaExpr*>(&x)) {
+                for (const auto& name : lam->ref_capture_names) holds(name, nullptr);   // it can be set in there
+                for (size_t k = 0; k < lam->captures.size() && k < lam->capture_by_ref.size(); ++k) if (lam->capture_by_ref[k]) holds(lam->captures[k], nullptr);
+            }
             auto* c = ast_as<const CallExpr*>(&x);
             if (!c) return;
             tc_add_call(*c, &prog->funcs[i], calls[i]);
@@ -13810,6 +13831,18 @@ void Checker::tc_check_moving_elements() {
             for (auto& k : keys) moves[i].push_back({std::move(k), c->name.rfind("__ember_map_remove", 0) == 0});
         };
         av.block(prog->funcs[i].body);
+        const auto resolve = [&](TcCalls& c) {
+            std::vector<TcCalls::Handle> open;
+            for (auto& h : c.handles) {
+                const auto it = held.find(h.local);
+                if (it == held.end() || !declared.count(h.local) || !global_key_in(h.local, prog->funcs[i].ns).empty() ||
+                    std::count(it->second.begin(), it->second.end(), -1)) open.push_back(std::move(h));
+                else for (int slot : it->second) c.scripts.push_back({slot, {}});
+            }
+            c.handles = std::move(open);
+        };
+        resolve(calls[i]);
+        if (const auto it = indexes_in.find(prog->funcs[i].slot); it != indexes_in.end()) for (size_t m : it->second) resolve(tc_moving_indexes[m].calls);
     }
     for (const auto& g : prog->globals) if (g.init) { AstVisitor av; av.ef = look; av.expr(*g.init); }   // `global step: fn(i64) -> i64 = &slow;`
     std::vector<size_t> by_any;                            // what a call can run that does not name its function
@@ -13916,7 +13949,7 @@ void Checker::tc_check_moving_elements() {
                 for (const auto& l : s.lists) if (is_it(l.second, as)) to |= bit(l.first);
                 add(it->second, to);
             }
-            for (size_t n : c.handles) if (const auto it = by_args.find(n); it != by_args.end()) for (size_t f : it->second) add(f, 0);
+            for (const auto& h : c.handles) if (const auto it = by_args.find(h.args); it != by_args.end()) for (size_t f : it->second) add(f, 0);
             if (c.any_handle) for (size_t f : by_any) add(f, 0);
         };
         for (const Look& look_at : list.second) {

@@ -1589,7 +1589,8 @@ script function is an error (the list could move while it runs: compute it into 
 An index (or the bound of a view) **inside** an element, `l[0].items[f()]`, may call a script function: the element is found first, then `f` runs. It is
 an error when `f` can move the elements of `l`: through `push`, `insert`, `reserve`, `resize`, a copy into it or a new key (the block moves), or by
 taking a key out of a map (the values behind it move up). This is decided after all functions have been checked, over everything the call can reach
-(`tc_check_moving_elements`): direct calls; for a call through a handle or a lambda every function of that number of parameters whose handle is taken;
+(`tc_check_moving_elements`): direct calls; a call through a local that only ever holds `&f` or a lambda runs just those; any other call through a handle
+or a lambda can run every function of that number of parameters whose handle is taken;
 for `coroutine_start`, `coroutine_next`, `thread_spawn` and `thread_join` every function whose handle is taken. A list is known by its type and by the
 global it lives in; a reference parameter stands for the lists that the calls hand it, and what is reached through a view counts as any list of its type
 that lies inside a struct or an array (a list that is a variable by itself is never behind a view).

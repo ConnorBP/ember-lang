@@ -33,6 +33,8 @@ fn by_view(all: House[]) -> i64 { let r: Room; for (i in 0..40) { push(all[1].ro
 fn own() -> i64 { let work: Room[..]; return fill(work, 40); }
 fn into(l: Room[..]) { l[0].items[fill(spare, 40)] += 100; }   // `l` is only ever `rooms`
 fn mark() -> i64 { marks[3] = 1; let a = marks[3]; remove(marks, 3); return a; }
+fn add(a: i64) -> i64 { let r: Room; push(rooms, r); return a; }
+fn later() -> i64 { let h = &add; let lam = fn[](a: i64) -> i64 { return add(a); }; return h(1) + lam(1); }   // the same shape as `one` and `lam` in main
 fn grows(a: i64, b: i64) -> i64 { let r: Room; push(rooms, r); return a + b; }
 
 fn main() -> i64 {
@@ -55,5 +57,5 @@ fn main() -> i64 {
     rooms[0].items[one(1)] += 100;
     rooms[0].items[lam(1)] += 100;
     by_id[2].items[mark()] = n;
-    return rooms[0].items[1] + by_id[2].items[1] + n;
+    return rooms[0].items[1] + by_id[2].items[1] + n + later() - 2;
 }

@@ -1,5 +1,5 @@
 // expect-error: this index calls a function that can make a list longer
-// expect-error-count: 15
+// expect-error-count: 18
 // Every one of these wrote to the place where the element had been: the call behind the index made its list longer, through a handle, a lambda, a
 // parameter, a view of what holds the list, a coroutine, a copy, `reserve` or a new key. What may be called there: valid_list_elem_index_call_elsewhere.
 struct Room { items: i64[4]; n: i64; }
@@ -15,6 +15,7 @@ fn grow(a: i64) -> i64 { let r: Room; for (i in 0..40) { push(rooms, r); } retur
 global ops: Ops = Ops{ run: &grow, n: 0 };
 global step: fn(i64) -> i64 = &grow;
 
+fn low(a: i64) -> i64 { return a & 3; }
 fn by_field(a: i64) -> i64 { return ops.run(a); }
 fn into(l: Room[..]) -> i64 { let r: Room; for (i in 0..40) { push(l, r); } return 1; }
 fn by_view(all: House[]) -> i64 { let r: Room; for (i in 0..40) { push(all[0].rooms, r); } return 1; }
@@ -51,5 +52,13 @@ fn main() -> i64 {
     by_id[2].items[key()] = 5;                              // 13
     rooms[0].items[coroutine_next(c)] = 5;                  // 14
     floors[1][0].items[by_floors(floors[..])] = 5;          // 15
+    let mut late: fn(i64) -> i64 = &low;
+    for (i in 0..2) { rooms[0].items[late(1)] = 5; late = &grow; }   // 16: the second time round
+    let copied = g;
+    rooms[0].items[copied(1)] = 5;                          // 17
+    let mut set: fn(i64) -> i64 = &low;
+    let change = fn[&set](a: i64) -> i64 { set = &grow; return a; };
+    change(1);
+    rooms[0].items[set(1)] = 5;                             // 18
     return rooms[0].items[1];
 }
