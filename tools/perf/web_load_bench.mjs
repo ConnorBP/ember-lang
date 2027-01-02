@@ -8,8 +8,8 @@
 //   first    an empty browser;
 //   second   the same browser again, once its worker has everything (the page left and opened anew);
 //   updated  the same once more, after the site was published anew (SITE2: the same staged site with a small change in one script);
-// For each: the time to the first picture of the game that was asked for (EP.App.state.loaded with it, and the picture after), what came over the line until then and in all,
-// the parts of the start, and with PLAY=<seconds> what playing is like: a tick, a picture (the page's frame), pictures a second, tasks over 50 ms and what they were.
+// For each: the time to the first picture of the game that was asked for (EP.App.state.loaded with it, and the picture after), to the end of its first tick (from then on it is
+// the player's) and of its 60th (then it has found its pace), what came over the line until the picture and in all, the parts of the start, and with PLAY=<seconds> what playing is like: a tick, a picture (the page's frame), pictures a second, tasks over 50 ms and what they were.
 // The middle one of RUNS is printed; JSON keeps all. TRACE=1: the browser's own record of the main thread's time until the first picture, by kind and by file; PROF=1: a profile
 // of the page's functions from the address to the end of the play, for a viewer of .cpuprofile files (both lie in OUT).
 // This machine is no phone and is shared: compare rows of one run, not of two days.
@@ -113,8 +113,9 @@ const PROBE = `(function () {
   var timed = function (M, n, into) { var o = M[n]; if (typeof o !== 'function') return; M[n] = function () { var a = now(), r = o.apply(M, arguments), b = now(); into(a, b, arguments); return r; }; };
   var f; Object.defineProperty(window, 'createEmberConsole', { configurable: true, get: function () { return f; }, set: function (v) { mark('program read');
     f = function () { mark('program starts'); return v.apply(this, arguments).then(function (M) { mark('program ready');
-      timed(M, '_ec_load', function (a, b, x) { T.loads.push({ at: a, ms: b - a, bytes: x[0] }); });
-      ['_ec_tick', '_ec_tick_ex'].forEach(function (n) { timed(M, n, function (a, b) { if (T.play) T.ticks.push(b - a); }); });
+      var n = 0;
+      timed(M, '_ec_load', function (a, b, x) { T.loads.push({ at: a, ms: b - a, bytes: x[0] }); n = 0; });
+      ['_ec_tick', '_ec_tick_ex'].forEach(function (k) { timed(M, k, function (a, b) { n++; if (!T.tick60) { if (n === 1) T.tick1 = b; if (n === 60) T.tick60 = b; } if (T.play) T.ticks.push(b - a); }); });
       timed(M, '_ec_wasm_step', function (a, b) { if (b - a > 1) T.steps.push({ at: a, ms: b - a }); });
       return M; }); }; Object.assign(f, v); } });
   var raf = window.requestAnimationFrame.bind(window), lastFrame = 0;
@@ -159,6 +160,7 @@ async function visit(g, cart, label, rate) {
     trace = g.events.slice(events0).filter((e) => e.method === 'Tracing.dataCollected').flatMap((e) => e.params.value);
     fs.writeFileSync(path.join(OUT, 'trace_' + cart + '_' + label + '_' + rate + '.json'), JSON.stringify(trace));
   }
+  for (let t = 0; t < WAIT && first && !(await g.ev('window.__t.tick60 || 0')); t += 100) await sleep(100);
   if (PLAY && first) {
     await g.ev('window.__t.play = true, 0');
     const end = Date.now() + PLAY * 1000, keys = ['a', 'start', 'right', 'a', 'up', 'a', 'right', 'down', 'b', 'left'];
@@ -204,6 +206,10 @@ for (const linkName of LINK_NAMES) for (const rate of CPUS) for (const cart of C
         all.push(c); console.error([linkName, rate + 'x', cart, label, 'run ' + run, Math.round(rec.first) + ' ms', JSON.stringify(rec.asked)].join(' '));
       }
       if (label === 'first' && (VISITS.includes('second') || VISITS.includes('updated'))) {
+        // who comes back has played for a while (what the page keeps of a game for the next visit is made after its first ten seconds)
+        await g.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await g.ev('EP.App.step(0, 620)');
+        if (await g.ev("typeof EP.App.M._ec_image_step === 'function'")) for (let t = 0; t < 60000 && !(await g.ev("caches.match(new URL('made/" + cart + "', location.origin + location.pathname).href).then(function (r) { return !!r; })")); t += 200) await sleep(200);
+        await g.send('Emulation.setCPUThrottlingRate', { rate });
         await g.ev("navigator.serviceWorker ? navigator.serviceWorker.ready.then(function () { return 1; }) : 1");
         for (let t = 0; t < 120000; t += 200) { if (await g.ev("navigator.serviceWorker.getRegistration().then(function (r) { return !!(r && r.active && !r.installing); })")) break; await sleep(200); }
         await sleep(1500);
@@ -224,7 +230,7 @@ for (const c of all) { const k = [c.link, c.cpu, c.cart, c.visit].join(' '); if 
 for (const [k, g] of groups) {
   g.sort((a, b) => (a.first || 1e9) - (b.first || 1e9)); const c = g[g.length >> 1], t = c.t, m = t.marks, p = t.wasm.find((w) => w.end) || { at: 0, end: 0 }, ld = t.loads.filter((l) => l.at < (c.first || 1e9)).pop() || { ms: 0 };
   const res = (n) => t.res.find((e) => e.n === n), mod = t.res.filter((e) => /^ember_console/.test(e.n)), cartRes = res('carts/' + c.cart + '.ember');
-  console.log(k.padEnd(30) + ' first picture ' + String(Math.round(c.first)).padStart(6) + ' ms (' + g.map((x) => Math.round(x.first)).join(', ') + ')  line ' + kb(c.atFirst) + ' KB' + (c.total ? ' of ' + kb(c.total) : '') +
+  console.log(k.padEnd(30) + ' first picture ' + String(Math.round(c.first)).padStart(6) + ' ms (' + g.map((x) => Math.round(x.first)).join(', ') + ')  first tick ' + Math.round(t.tick1 || 0) + '  tick 60 ' + Math.round(t.tick60 || 0) + '  line ' + kb(c.atFirst) + ' KB' + (c.total ? ' of ' + kb(c.total) : '') +
     ' | page shown ' + Math.round(t.fcp) + ', scripts run ' + Math.round(m['page read'] || 0) + ', program fetched ' + mod.map((e) => e.a + '-' + e.b).join(' ') + ', compiled ' + Math.round(p.at) + '-' + Math.round(p.end) + ', ready ' + Math.round(m['program ready'] || 0) +
     (cartRes ? ', game fetched ' + cartRes.a + '-' + cartRes.b : '') + (c.image ? ', game from its kept form in ' : ', game compiled in ') + Math.round(ld.ms) + ' | KB ' + Object.entries(c.asked).map(([n, v]) => n + ' ' + v).join(', '));
   if (PLAY) {
