@@ -64,10 +64,16 @@ let wasmAs = null, half = 'ember_console.wasm';   // (bytes) -> { type, body, st
 const LOST = [['a 404', () => ({ status: 404, type: 'text/html', body: fs.readFileSync(path.join(root, 'tools', 'pages_404.html')) })], ['the start page and 200', () => ({ status: 200, type: 'text/html', body: fs.readFileSync(path.join(siteDir, 'index.html')) })]];
 let lost = null;     // [the files the host does not have, its answer] (section "missing")
 let siteDir = site1, offline = false;
+let swDir = null;    // the site whose worker file is given; null: that of siteDir. The page and the browser ask for it whenever they get to it, on a slow machine long after the page that
+                     // wanted it was left: a section that is not about installing the next version must not have that version's worker on the server, not even between two steps
 const seen = [];   // every request that reached the server: { at: 'online' | 'offline', path, mode }
 let slow = null;     // (path, mode) -> milliseconds the host takes before it answers (section "oneversion"), or -1: it has an error
+// LATE_SW, LATE_FILES: milliseconds that the worker's file, and each file the worker asks for, come late: a slow machine or line on purpose. The request then finds the site as it is at that time.
+const LATE_SW = +(process.env.LATE_SW || 0), LATE_FILES = +(process.env.LATE_FILES || 0);
 const srv = http.createServer(async (q, r) => {
   const url = new URL(q.url, 'http://x');
+  const behind = url.pathname === '/app/sw.js' ? LATE_SW : /\/app\/sw\.js$/.test(q.headers.referer || '') ? LATE_FILES : 0;
+  if (behind) await sleep(behind);
   const late = slow ? slow(url.pathname, q.headers['sec-fetch-mode'] || '') : 0;
   if (late < 0) { r.writeHead(503); r.end(); return; }
   if (late) await sleep(late);
@@ -84,6 +90,7 @@ const srv = http.createServer(async (q, r) => {
   else if (url.pathname.startsWith('/unstaged/')) { base = path.join(root, 'web', 'console'); rest = url.pathname.slice(10); }
   if (base === null) { r.writeHead(404); r.end(); return; }
   if (rest === 'index.html') { r.writeHead(308, { location: url.pathname.slice(0, -10) + url.search }); r.end(); return; }   // pretty URLs, as on Cloudflare Pages
+  if (rest === 'sw.js' && swDir && base === siteDir) base = swDir;
   const f = path.join(base, rest || 'index.html');
   if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
   const as = lost && lost[0].includes(rest) ? lost[1]() : wasmAs && rest === half ? wasmAs(fs.readFileSync(f)) : null;
@@ -332,23 +339,30 @@ try {
     console.log('== a page runs the games of its own version, whatever the line does (load ' + load() + ')');
     const MARK = 'the next version of this game', V3 = versionOf(site3), says = () => ev('EP.App.session().texts[EP.App.session().entry].includes(' + JSON.stringify(MARK) + ')');
     await g.nav(APP + '?cart=hello'); check(await booted() && await stampOf() === V1 && !(await says()), 'before the update: the first version and its HELLO');
-    await probe(); siteDir = site3;
-    const noWorker = (p) => p === '/app/sw.js' ? -1 : 0;   // (the next version's worker stays away: this is about the one that is here)
-    slow = (p, mode) => noWorker(p) || (mode === 'navigate' && p === '/app/' ? 9000 : 0);
+    await probe(); swDir = site1; siteDir = site3;   // (the next version's worker stays away: this is about the one that is here)
+    slow = (p, mode) => mode === 'navigate' && p === '/app/' ? 9000 : 0;
     await g.nav(APP + '?cart=hello');
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 60000) && await stampOf() === V1, 'the line hangs for the page and is fast for the rest: the page of the version before comes from the store');
     check(!(await says()) && await ev("EP.App.state.cartId === 'hello' && EP.App.state.errCount === 0 && !EP.App.state.trapped"), 'and it runs the game of its own version, not the new one');
     slow = null; await probe();
-    slow = (p) => noWorker(p) || (p === '/app/carts/index.json' ? 9000 : 0);
+    slow = (p) => p === '/app/carts/index.json' ? 9000 : 0;
     await g.nav(APP + '?cart=hello&other=1');   // (another address: the browser lets a second request for the same one wait for the first, which still hangs)
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000) && await stampOf() === V3, 'the other way round, the page is fast and the list hangs: the page of the new version');
     check(await says() && await ev("EP.App.state.cartId === 'hello' && EP.App.state.errCount === 0"), 'waits for the list of its own version and runs the new game');
-    slow = null; siteDir = site1; await probe();
+    slow = null; siteDir = site1; swDir = null; await probe();
+    check((await workerKeys()).join() === 'ember-pocket-' + V1, 'and the worker is still the one of the version before (' + (await workerKeys()).join() + ')');
   });
 
   await sect('missing', async () => {
     console.log('== the next version is on the server and a file of it is not: both answers a host may give (load ' + load() + ')');
-    const V3 = versionOf(site3), install = () => evp("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return r.update().then(function () { const w = r.installing || r.waiting; if (!w) return 'none came'; if (w.state !== 'installing') return w.state; return new Promise(function (ok) { w.addEventListener('statechange', function () { ok(w.state); }); }); }); })");
+    // what becomes of the next worker that installs. Another request for it may be on its way already (the page's, the browser's): then it is that one, and when that has just failed it is asked
+    // for again. 'none came' only when five requests brought none.
+    const V3 = versionOf(site3), install = () => evp(`navigator.serviceWorker.getRegistration('/app/').then(function (r) { return new Promise(function (ok) {
+      let over = false; const end = function (x) { over = true; ok(x); };
+      const see = function () { const w = r.installing; if (!w) return; const look = function () { if (w.state !== 'installing') end(w.state); }; w.addEventListener('statechange', look); look(); };
+      r.addEventListener('updatefound', see); see();
+      (async function () { for (let i = 0; i < 5 && !over; i++) { try { await r.update(); } catch (e) { /* asked again */ } for (let t = 0; t < 20 && !over && !r.installing; t++) await new Promise(function (f) { setTimeout(f, 100); }); while (!over && r.installing) await new Promise(function (f) { setTimeout(f, 100); }); } if (!over) end('none came'); })();
+    }); })`);
     for (const [what, answer] of LOST) for (const file of ['carts/hello.ember', 'app.js', 'carts/index.json']) {
       await probe(); siteDir = site3; lost = [[file], answer];
       const state = await install(), keys = (await workerKeys()).join();
@@ -366,10 +380,17 @@ try {
     }
     await probe(); siteDir = site1; lost = null;
     check((await workerKeys()).join() === 'ember-pocket-' + V1, 'the version before is still the only one kept');
-    // the site is updated while a worker installs: the list of games comes from the next version, under the stamp of this one
-    await probe(); siteDir = site3; slow = (p) => { if (p === '/app/carts/index.json') siteDir = site2; return 0; };
+    // a site that is being updated, or taken back: one file comes from another version, under the stamp of this one, and the page is this version's all the time
+    for (const file of ['carts/index.json', 'app.js']) {
+      await probe(); siteDir = site3; swDir = site3; lost = [[file], () => ({ status: 200, type: MIME[path.extname(file)], body: Buffer.concat([fs.readFileSync(path.join(site1, file)), Buffer.from(file === 'app.js' ? '\n' : '')]) })];
+      const state = await install(), keys = (await workerKeys()).join();
+      siteDir = site1; swDir = null; lost = null;
+      check(state === 'redundant' && keys === 'ember-pocket-' + V1, file + ' of the version before among the files of the next one: the new worker is not installed and keeps nothing (' + state + ', ' + keys + ')');
+    }
+    // the site is updated once more while a worker installs, for good
+    await probe(); siteDir = site3; swDir = site3; slow = (p) => { if (p === '/app/carts/index.json') siteDir = site2; return 0; };
     const state = await install(), keys = (await workerKeys()).join(), turned = siteDir === site2;
-    siteDir = site1; slow = null;
+    siteDir = site1; swDir = null; slow = null;
     check(turned && state === 'redundant' && keys === 'ember-pocket-' + V1, 'the site is updated while the new worker installs: it is not installed and keeps nothing (' + state + ', ' + keys + ')');
   });
 
@@ -415,14 +436,15 @@ try {
     check(await stampOf() === V1, 'the open page was not swapped');
 
     await probe();
-    check(await waitP("caches.keys().then(function (k) { k = k.filter(function (n) { return n.startsWith('ember-pocket-'); }); return k.length === 1 && k[0] === 'ember-pocket-" + V2 + "'; })", 30000), 'with the app closed the new worker activates and deletes the old cache');
+    check(await waitP("caches.keys().then(function (k) { k = k.filter(function (n) { return n.startsWith('ember-pocket-'); }); return k.length === 1 && k[0] === 'ember-pocket-" + V2 + "'; })", 90000), 'with the app closed the new worker activates and deletes the old cache');
     check(await waitP("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return !!r && !!r.active && r.active.state === 'activated' && !r.waiting && !r.installing; })", 30000), 'one active worker, none waiting ' + JSON.stringify(await regs()));
 
     seen.length = 0;
     await g.nav(APP);
     check(await booted() && await stampOf() === V2, 'the next open runs the new build ' + V2);
     check(await ev('!!navigator.serviceWorker.controller'), 'and is controlled at once');
-    const fromServer = seen.filter((s) => s.path !== '/app/' && s.path !== LIST && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
+    // (the worker's own file is no part of that: it never comes from a cache, and the page asks for it at every visit, pwa_register.js)
+    const fromServer = seen.filter((s) => s.path !== '/app/' && s.path !== '/app/sw.js' && s.path !== LIST && !/^\/app\/\?/.test(s.path) && !/^\/api\//.test(s.path));
     check(!seen.some((s) => s.path.startsWith(LIST)), 'and so did its list of games: it lies beside the page it belongs to');
     check(fromServer.length === 0, 'its files came from the new cache (' + fromServer.slice(0, 3).map((s) => s.path).join(' ') + ')');
     const oldLoad = await evp("fetch('ide_md.js?v=" + V1 + "').then(function (r) { return r.text().then(function (t) { return { ok: r.ok, status: r.status, size: t.length }; }); })");
