@@ -459,4 +459,5 @@ crossed the line; the laps that were driven count, and the track is open. **What
 none of them was ever shorter than the best lap, so a best race under three best laps was not driven to its end. That holds for every version that was ever out, so a real time is never taken. Slow players in the game
 of before (32 races, `-` to full brake) left 21 such times and 11 real ones: all 21 went, all 11 stayed. One that cannot be told stays: whoever drove a much better lap later and still never finished; the next race driven to its end
 puts it right. A best cup goes with it when it is shorter than its four races can have been. The flame TIME was never won that way (the earliest LAST CALL was after 105 seconds).
+The flame CLEAN was: who stood still until LAST CALL had no grass under the wheels. It is for a race that crossed the line now, and an old one goes where not one lap of the track was ever driven.
 

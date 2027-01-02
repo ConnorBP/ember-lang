@@ -99,9 +99,17 @@ function table() {
   const bare = Object.assign({}, T.RULES, { wildfire_karts: Object.assign({}, T.RULES.wildfire_karts, { track1: { best: 'low', max: 5, why: 'a control without a least time' } }) });
   check(/wildfire_karts track1: the lowest value is the best one, so the line needs a min/.test(T.makeTable(games, bare).problems.join('; ')), 'table, control: a board of times without a least time is noticed');
   // a display that is no display: every kind is looked at, so a typing mistake stops here and not on the page
-  const shown = (show) => T.makeTable(games, Object.assign({}, T.RULES, { ember_brawl: Object.assign({}, T.RULES.ember_brawl, { wild: { max: 5, why: 'a control of the display', show } }) })).problems.join('; ');
+  const shown = (show) => T.makeTable(games, Object.assign({}, T.RULES, { ember_brawl: Object.assign({}, T.RULES.ember_brawl, { wild: { label: 'WILD', max: 5, why: 'a control of the display', show } }) })).problems.join('; ');
   check(shown({ as: 'time', per_second: 60 }) === '' && shown({ as: 'steps', step: 1000, word: 'ROOMS', last: 9, last_word: 'ALL', digits: 3 }) === '', 'table: a new board may name either display without a line of code');
   for (const bad of [{ as: 'clock' }, { as: 'time' }, { as: 'time', per_second: 0 }, { as: 'time', per_second: 60, hours: 1 }, { as: 'steps', step: 1000, word: 'won', last: 9, last_word: 'ALL', digits: 3 }, { as: 'steps', step: 1000, word: 'WON', last: 9, digits: 3 }, null]) check(/ember_brawl wild: /.test(shown(bad)), 'table, control: the display ' + JSON.stringify(bad) + ' is refused');
+  // the names of the boards: a game with several needs one for each, in words that stand in it and differ
+  const named = (over) => T.makeTable(games, Object.assign({}, T.RULES, { ember_brawl: Object.assign({}, T.RULES.ember_brawl, { wild: Object.assign({}, T.RULES.ember_brawl.wild, over) }) })).problems.join('; ');
+  check(named({}) === '', 'table: the names as they are');
+  for (const [what, label] of [['no name', undefined], ['a name the game does not know', 'WILDEST'], ['the name of the other board', 'WARM'], ['small letters', 'Wild']]) check(/ember_brawl wild: .*label/.test(named({ label })), 'table, control: ' + what + ' is noticed (' + named({ label }) + ')');
+  for (const [slug, g] of Object.entries(TABLE.games)) {
+    const open = Object.values(g).filter((r) => !r.earlier);
+    check(open.length === 1 ? !open[0].label : open.every((r) => r.label), 'table: ' + slug + ', ' + open.length + ' boards to choose from, ' + (open.length === 1 ? 'no name needed' : open.map((r) => r.label).join(', ')));
+  }
   // every row: the highest score is taken, one more is not (the local server; the other one reads the same row)
   const store = LB.createLeaderboardStore({ rateLimitIpMax: 0, rateLimitTagMax: 0 });
   for (const [slug, g] of Object.entries(TABLE.games)) {
@@ -549,26 +557,31 @@ async function twin() {
 
 async function facts(code, say) {
   const S = site(code), local = LB.createLeaderboardStore({}), bad = [], apart = [];
-  const plain = (o) => JSON.stringify([o.best, o.show]);
+  const plain = (o) => JSON.stringify([o.best, o.show]), list = (o) => JSON.stringify(o.boards);
   for (const [slug, g] of Object.entries(TABLE.games)) for (const [b, r] of Object.entries(g)) {
     const a = (await S.call('GET', slug + '?board=' + b)).json;
     const l = await local.handleRequest({ method: 'GET' }, null, new URL('http://x/api/v1/leaderboards/' + slug + '?board=' + b), { sendJson: (res, status, o) => o, slugExists: () => true });
-    if (plain(a) !== plain(r)) bad.push(slug + ' ' + b + ' ' + plain(a));
-    if (plain(a) !== plain(l)) apart.push(slug + ' ' + b);
+    const want = JSON.stringify(Object.entries(g).filter(([, x]) => !x.earlier).map(([n, x]) => (x.label ? { board: n, label: x.label } : { board: n })));
+    if (plain(a) !== plain(r) || list(a) !== want) bad.push(slug + ' ' + b + ' ' + plain(a) + ' ' + list(a));
+    if (plain(a) !== plain(l) || list(a) !== list(l)) apart.push(slug + ' ' + b);
   }
   say(bad.length === 0, 'the answer for every board says what the table says (' + (bad[0] || 'all') + ')');
   say(apart.length === 0, 'and the local server says the same (' + (apart[0] || 'all') + ')');
   S.W.seed('meta:trial', { slug: 'trial', kind: 'game', version_code: 1 });
   S.W.seed('cart:trial', '@entry fn boot() -> i64 { lb_board("lap"); return 1; }');
   const t = (await S.call('GET', 'trial?board=lap')).json;
-  say(t.ok && t.best === undefined && t.show === undefined, 'a cart that is not in the table: nothing is said, its numbers are shown as they are');
+  const none = (await S.call('GET', 'room_404?board=main')).json;
+  say(!none || none.ok === false || (Array.isArray(none.boards) && none.boards.length === 0), 'a game of the site without a board names none');
+  say(t.ok && t.best === undefined && t.show === undefined && t.boards === undefined, 'a cart that is not in the table: nothing is said, its numbers are shown as they are');
 }
 
 async function main() {
   table();
   await group('facts', facts, [
     ['an answer without them', [[LBF, 'R.boardFacts(slug, board), { entries }', '{ entries }']]],
-    ['the display forgotten', [[RULES, '  return r.show ? { best: r.best, show: r.show } : { best: r.best };', '  return { best: r.best };']]],
+    ['the display forgotten', [[RULES, 'r && r.show ? { show: r.show } : {}, ', '']]],
+    ['the boards forgotten', [[RULES, ', boards ? { boards } : {});', ');']]],
+    ['a board of older copies in the list', [[RULES, "Object.keys(g).filter((b) => !g[b].earlier)", 'Object.keys(g)']]],
   ]);
   await group('together', together, [
     ['a score without a key of its own', [[KVS, "    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');", '']]],

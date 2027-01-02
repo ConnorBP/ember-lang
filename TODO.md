@@ -2327,7 +2327,7 @@ What they count and the numbers of the measurement: `docs/planning/design_EMBER_
 - [x] The Market's own page of a board writes the values as the game does (1:14.28, KING 06355). The board names its display in the table (`show` in `tools/market/board_table.cjs`: a time, or steps with points), the server says it with every answer, so the next game with a time needs one line there and nothing on the page.
 - [x] The local scoreboard of the IDE (sandbox) is the same way round as the real board: times with the lowest first, each game with its own lists. What it has to know comes with `carts/index.json`.
 - [x] The second place on the Market's page could not be seen in the light theme (near white on light grey, the first and third hardly): each theme has its own three colours now, all readable.
-- [ ] On the Market's page one still has to type the name of a board (`track1`) to see another than the first. The table knows them all.
+- [x] On the Market's page the boards of a game are a list with the game's own names (HEARTH LANE, CANDLESTEP, FLIES); a game with one board has nothing to choose, a cart from the community keeps the field. The names stand in the table (`label`), and `console/tests/scoreboards/board_names.cjs` holds them against what each game draws.
 - [ ] A cart from the community cannot say that the lowest value is its best one: the real board and the practice board both put the highest first.
-- [ ] Wildfire Karts: standing still until LAST CALL wins the CLEAN flame, because nothing was driven through the grass.
+- [x] Wildfire Karts: the CLEAN flame is for a race that crossed the line; standing still until LAST CALL won it before. One won that way in an older game goes where not a single lap of the track was ever driven; anywhere else nobody can say.
 - [ ] A pause in Wildfire Karts stops the karts and the clock together, so a patient player can look at a corner as long as he likes. Accepted.

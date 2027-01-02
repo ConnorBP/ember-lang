@@ -4250,7 +4250,7 @@ sv_mend();
 // Until 2027-01-01 the time at which LAST CALL stopped a race was kept as a best race, though nobody had crossed the line. It can be told from a real one: a race is
 // its three laps and nothing else, and no lap was ever shorter than the best lap, so a race under three best laps (or on a track without a single lap) was not
 // driven to its end. Such a time goes, and a best cup that is shorter than its four races can have been goes with it. A real time is never taken: the rule holds for
-// every race this game ever saved. The track stays open.
+// every race this game ever saved. The track stays open. Its flames go only where not one lap was ever driven: there nothing can have been won.
 fn sv_mend() {
 let mut least: i64 = 0;
 let mut laps: bool = true;
@@ -4258,7 +4258,7 @@ for (let mut t: i64 = 0; t < 4; t += 1) {
 let three: i64 = g_sv[32 + t] * 3;
 if (g_sv[28 + t] > 0 || three > 0) { sv_setbit(BIT_DRIVEN + t); }
 if (g_sv[28 + t] > 0 && (three == 0 || g_sv[28 + t] < three)) { g_sv[28 + t] = 0; }
-if (three == 0) { laps = false; }
+if (three == 0) { laps = false; g_sv[36 + t] = 0; }
 least += g_sv[28 + t] > 0 ? g_sv[28 + t] : three;
 }
 for (let mut h: i64 = 40; h < 42; h += 1) { if (!laps || g_sv[h] < sv_time(least)) { g_sv[h] = 0; } }
@@ -5554,7 +5554,7 @@ g_old_fl = g_sv[36 + g_trk] & 7;
 let mut nf: i64 = 0;
 if (place == 1) { nf |= 1; }
 if (g_s_beat) { nf |= 2; }
-if (g_s_grass < 60) { nf |= 4; }
+if (!g_lastcall && g_s_grass < 60) { nf |= 4; }              // (who stands still until LAST CALL has no grass either, but has not driven the race)
 g_new_fl = nf & ~g_old_fl;
 g_sv[36 + g_trk] = g_old_fl | nf;
 g_flame_all = true;
@@ -6028,4 +6028,4 @@ else if (g_mode == M_RECORDS) { records_tick(); }
 else if (g_mode == M_HOW) { how_tick(); }
 else { ask_tick(); }
 }
-// --- indentation left out (1:bf32df67:491g) ---
+// --- indentation left out (1:a8153918:491g) ---

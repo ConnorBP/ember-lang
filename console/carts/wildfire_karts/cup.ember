@@ -110,7 +110,7 @@ fn race_results() {
     let mut nf: i64 = 0;
     if (place == 1) { nf |= 1; }
     if (g_s_beat) { nf |= 2; }
-    if (g_s_grass < 60) { nf |= 4; }
+    if (!g_lastcall && g_s_grass < 60) { nf |= 4; }              // (who stands still until LAST CALL has no grass either, but has not driven the race)
     g_new_fl = nf & ~g_old_fl;
     g_sv[36 + g_trk] = g_old_fl | nf;
     g_flame_all = true;
