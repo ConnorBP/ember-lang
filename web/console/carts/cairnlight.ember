@@ -18697,7 +18697,8 @@ const SL_TAKE: i64 = 600;
 const SL_FIRST: i64 = 900;
 const SL_NEAR: i64 = 40;
 const SL_LOOSE: i64 = 12;
-const SL_WIND: i64 = 18;
+const SL_WIND: i64 = 60;
+const SL_DRAW: i64 = 4;
 
 const SL_GX: i64[12] = [3, 0, 0 - 3, 0, 3, 2, 0 - 3, 0 - 2, 3, 0 - 2, 0 - 3, 2];
 const SL_GZ: i64[12] = [0, 3, 0, 0 - 3, 2, 3, 0 - 2, 0 - 3, 0 - 2, 3, 2, 0 - 3];
@@ -18705,10 +18706,11 @@ global sl_jn: i64 = 0;
 global sl_jl: i64 = 0;
 global sl_hot: bool = false;
 global sl_gap: i64 = 0 - 1;
+global sl_wk: i64 = 0; global sl_wt: i64 = 0; global sl_wd: i64 = 1;
 global sl_ask: i64 = 0; global sl_ask_c: i64 = 0;
 global sl_thrown: i64 = 0; global sl_blown: i64 = 0;
 
-fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; }
+fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; sl_wt = 0; sl_wd = 1; }
 fn sl_beside(x: i64, y: i64, z: i64) -> bool { for (let mut d: i64 = 0; d < 6; d += 1) { if (is_slag(vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]))) { return true; } } return false; }
 fn sl_flame() -> bool { return fl_bucket == B_SLAG && inv_count(I_BUCKET) > 0; }
 
@@ -18753,7 +18755,7 @@ if (is_water(v)) { fi_mp = 1; fi_say(FM_POOL); return 1; }
 if (sl_held() && fl_bucket == B_WATER && v == 0 && ft_k[i] == LL_CINDER && sl_cells(i) > 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
 if (!sl_first()) { return 0; }
 sl_hot = true;
-if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER) { fi_say(FM_GIFT); } }
+if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER && ft_g[i] == 0) { fi_say(FM_GIFT); } }
 sl_hot = false;
 return 1;
 }
@@ -18787,17 +18789,23 @@ if (sl_soaks()) { g_wet_until = max(g_wet_until, g_time + SL_TAKE + 300); if (fi
 
 
 fn sl_open(k: i64) -> bool { let v: i64 = vox_get(ft_x[12] + SL_GX[k], ft_y[12], ft_z[12] + SL_GZ[k]); return v == 0 || falls(v); }
+
+fn sl_falls(x: i64, z: i64) -> bool { for (let mut f: i64 = 0; f < 8; f += 1) { if (g_fl_id[f] != 0 && cx(body_get(8 + f, 0)) == x && cx(body_get(8 + f, 2)) == z) { return true; } } return false; }
 fn sl_wind_tick() {
 if (ft_b[12] != 0 || fi_d2(12) > 144 || is_night()) { sl_gap = 0 - 1; return; }
-if (g_play_t % SL_WIND != 7) { return; }
+if (g_play_t >= sl_wt && g_play_t < sl_wt + sl_wd) { return; }
 let was: i64 = sl_gap; sl_gap = 0 - 1;
 let x: i64 = ft_x[12]; let y: i64 = ft_y[12]; let z: i64 = ft_z[12];
-if (was >= 0) {
-let wx: i64 = x + clamp(SL_GX[was], 0 - 1, 1); let wz: i64 = z + clamp(SL_GZ[was], 0 - 1, 1);
-if (vox_get(wx, y - 1, wz) == 0 && vox_get(wx, y, wz) == 0 && vox_get(wx, y + 1, wz) == 0 && falls_busy() < 8) { vox_set(wx, y + 1, wz, B_SAND); fall_go(wx, y + 1, wz); sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); }
+if (was >= 0 && falls_busy() < 8) {
+for (let mut q: i64 = 0 - 1; q < 9; q += 1) {
+let n: i64 = (was + q) % 9; let wx: i64 = x + (q < 0 ? clamp(SL_GX[was], 0 - 1, 1) : n % 3 - 1); let wz: i64 = z + (q < 0 ? clamp(SL_GZ[was], 0 - 1, 1) : n / 3 - 1);
+if ((wx == x && wz == z) || vox_get(wx, y - 1, wz) != 0 || vox_get(wx, y, wz) != 0 || vox_get(wx, y + 1, wz) != 0 || sl_falls(wx, wz)) { continue; }
+vox_set(wx, y + 1, wz, B_SAND); fall_go(wx, y + 1, wz); sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); break;
 }
-let k: i64 = (g_play_t / SL_WIND) % 12;
-if (sl_sand(12) < 42 && sl_open(k)) { sl_gap = k; }
+}
+let mut o: i64 = 0; for (let mut k: i64 = 0; k < 12; k += 1) { if (sl_open(k)) { o += 1; } }
+sl_wk = (sl_wk + 1) % 12; sl_wt = g_play_t; sl_wd = SL_WIND - SL_DRAW * o;
+if (sl_sand(12) < 42 && sl_open(sl_wk)) { sl_gap = sl_wk; }
 }
 
 fn sl_tick() {
@@ -18869,8 +18877,8 @@ else if (t > 24) { let w: i64 = u - 400; let r: i64 = (k * 5) % 7 - 3; vox_at(vx
 }
 }
 fn sl_draw_sand() {
-let a: i64 = (g_play_t + SL_WIND - 7) % SL_WIND; let gx: i64 = SL_GX[sl_gap]; let gz: i64 = SL_GZ[sl_gap]; let wx: i64 = clamp(gx, 0 - 1, 1); let wz: i64 = clamp(gz, 0 - 1, 1);
-vox_at(ft_x[12] * 256 + 128 + gx * 320 + ((wx * 256 - gx * 320) * a) / SL_WIND, ft_y[12] * 256 + 200 - a * 6, ft_z[12] * 256 + 128 + gz * 320 + ((wz * 256 - gz * 320) * a) / SL_WIND);
+let a: i64 = g_play_t - sl_wt; let gx: i64 = SL_GX[sl_gap]; let gz: i64 = SL_GZ[sl_gap]; let wx: i64 = clamp(gx, 0 - 1, 1); let wz: i64 = clamp(gz, 0 - 1, 1);
+vox_at(ft_x[12] * 256 + 128 + gx * 320 + ((wx * 256 - gx * 320) * a) / sl_wd, ft_y[12] * 256 + 200 - (a * 100) / sl_wd, ft_z[12] * 256 + 128 + gz * 320 + ((wz * 256 - gz * 320) * a) / sl_wd);
 vox_spr(64 + side_tex(B_SAND), 200, 150, 0);
 }
 // --- end import: long_slag.ember ---
@@ -20333,7 +20341,7 @@ let mut q: i64 = q0;
 for (let mut i: i64 = 0; i < n && fi_n < FI_MAX; i += 1) {
 let mut x: i64 = (a[q] as i64) | ((a[q + 1] as i64) << 8) | ((a[q + 2] as i64) << 16); let mut z: i64 = (a[q + 4] as i64) | ((a[q + 5] as i64) << 8) | ((a[q + 6] as i64) << 16);
 if (x >= 8388608) { x -= 16777216; } if (z >= 8388608) { z -= 16777216; }
-let st: i64 = ((a[q + 3] as i64) & 31) | (((a[q + 7] as i64) & 127) << 5);
+let st: i64 = ((a[q + 3] as i64) & 31) | ((a[q + 7] as i64) << 5);
 q += 8;
 let mut s: i64 = hash(x + 77, z - 5) & 16383; let mut dup: bool = false;
 while (fi_slot[s] != 0) {
@@ -20401,13 +20409,14 @@ return bd == 1 << 60 ? 100000 : isqrt(bd);
 
 const FI_CRX: i64[8] = [1, 0 - 1, 2, 0 - 2, 3, 0 - 3, 3, 0 - 3];
 const FI_CRZ: i64[8] = [0 - 3, 0 - 3, 0 - 3, 0 - 3, 0 - 1, 0 - 1, 1, 1];
-fn fi_code(i: i64) -> i64 { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e < 0 ? 0 : fi_es[e] >> 5; }
+const FI_HOT: i64 = 4096;
+fn fi_code(i: i64) -> i64 { let e: i64 = fi_find(ft_mx[i], ft_mz[i]); return e < 0 ? 0 : (fi_es[e] >> 5) & 127; }
 fn fi_crate_x(i: i64) -> i64 { return ft_x[i] + FI_CRX[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL + (max(fi_code(i), 1) - 1) % 14; }
 fn fi_crate_z(i: i64) -> i64 { return ft_z[i] + FI_CRZ[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_put(i: i64) -> bool {
 let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
-if (e < 0 || (fi_es[e] & 24) != 8 || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }
+if (e < 0 || (fi_es[e] & 24) != 8 || ((fi_es[e] & FI_HOT) != 0 && sl_cells(i) > 0)) { return false; }
 let fy: i64 = ft_y[i] - LL_BOWL;
 for (let mut c: i64 = 0; c < 8; c += 1) {
 let x: i64 = ft_x[i] + FI_CRX[c]; let z: i64 = ft_z[i] + FI_CRZ[c]; let mut k: i64 = 0;
@@ -20425,7 +20434,7 @@ fn fi_gift_at(x: i64, y: i64, z: i64) -> i64 {
 let t: i64 = fi_ti(fdiv(x, LL_MS), fdiv(z, LL_MS));
 if (t < 0 || ft_b[t] == 0) { return 0 - 1; }
 let e: i64 = fi_find(ft_mx[t], ft_mz[t]);
-return (e >= 0 && (fi_es[e] & 16) == 0 && (fi_es[e] >> 5) != 0 && fi_crate_x(t) == x && fi_crate_y(t) == y && fi_crate_z(t) == z) ? t : 0 - 1;
+return (e >= 0 && (fi_es[e] & 16) == 0 && fi_code(t) != 0 && fi_crate_x(t) == x && fi_crate_y(t) == y && fi_crate_z(t) == z) ? t : 0 - 1;
 }
 
 
@@ -20631,6 +20640,7 @@ if (fi_burns(mx, mz)) { return false; }
 let e: i64 = fi_add(mx, mz);
 if (e < 0) { fi_mp = FI_MAX; fi_say(FM_FULL); return false; }
 vox_set(ft_x[i], ft_y[i], ft_z[i], B_FIRE);
+if (sl_hot && ft_k[i] == LL_CINDER && ft_g[i] == 0) { fi_es[e] = fi_es[e] | FI_HOT; }
 fi_crate_put(i);
 if (by_pot) { fi_ps = FP_EMPTY; g_pot = 0; }
 if (fi_n == 1) { fi_leap(); }
@@ -20724,7 +20734,7 @@ fn lf_wake(id: i64, kind: i64, slept: i64) { }
 fn fi_gift_waits(i: i64) -> bool {
 let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
 if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
-return (fi_es[e] >> 5) == 0 || vox_get(fi_crate_x(i), fi_crate_y(i), fi_crate_z(i)) != B_CRATE;
+return fi_code(i) == 0 || vox_get(fi_crate_x(i), fi_crate_y(i), fi_crate_z(i)) != B_CRATE;
 }
 fn fi_wait_poll() {
 for (let mut i: i64 = 0; i < 25; i += 1) {
@@ -20819,7 +20829,7 @@ let mut q: i64 = (at + 3) * 4;
 for (let mut i: i64 = 0; i < fi_n; i += 1) {
 let x: i64 = fi_ex[i]; let z: i64 = fi_ez[i];
 a[q] = (x & 255) as u8; a[q + 1] = ((x >> 8) & 255) as u8; a[q + 2] = ((x >> 16) & 255) as u8; a[q + 3] = (fi_es[i] & 31) as u8;
-a[q + 4] = (z & 255) as u8; a[q + 5] = ((z >> 8) & 255) as u8; a[q + 6] = ((z >> 16) & 255) as u8; a[q + 7] = ((fi_es[i] >> 5) & 127) as u8;
+a[q + 4] = (z & 255) as u8; a[q + 5] = ((z >> 8) & 255) as u8; a[q + 6] = ((z >> 16) & 255) as u8; a[q + 7] = ((fi_es[i] >> 5) & 255) as u8;
 q += 8;
 }
 let p: i64 = at + 3 + fi_n * 2;
@@ -22420,4 +22430,4 @@ if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
 if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
 if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }
-// --- indentation left out (1:9084fc75:2006m1759ie1i3e21ie6ieiei1355e2e4422b9b489e3872b9e41b26a238e510B2315e) ---
+// --- indentation left out (1:12c9a4d7:2006m1759ie1i3e21ie6ieiei1355e2e4422b9b489e3872b9e41b26a240e515B2317e) ---
