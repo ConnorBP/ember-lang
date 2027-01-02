@@ -117,6 +117,8 @@ launch_input() {  # launch_input CART: Down once a row, Right once a column, the
     [ "$n" = 0 ] || t=$((t + 2))
     echo "$out$t:16,$((t + 1)):0"
 }
+# the start menu begins on the game it started last, and keeps that beside the carts: before each run that steers it by buttons it forgets
+first_game() { rm -f -- "$SCRIPTS/launcher.epsav"; }
 WHERE="aarch64/glibc2.28"; [ "$HOST" = 1 ] && WHERE="this machine's build"
 stale=""
 for cart in cairnlight glasskey_hall homefire sunward tidewatch updraft warmlings cinder_run lantern_wall ember_pinball spire_flight steamworks; do
@@ -125,6 +127,7 @@ for cart in cairnlight glasskey_hall homefire sunward tidewatch updraft warmling
     # the store answers (the same build gave two pictures at tick 55, about half the runs each). At tick 20 the cart has run three ticks and no land
     # can have been asked for yet: the bar is empty on every machine.
     ticks=55; [ "$cart" = cairnlight ] && ticks=20
+    first_game
     arm="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/arm_$cart" --seed 42 --ticks "$ticks" --input "$inp")"
     arm_fnv="$(echo "$arm" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
     [ -n "$arm_fnv" ] || { echo "FAIL: no fb_fnv for $cart" >&2; echo "$arm" >&2; exit 1; }
@@ -152,12 +155,12 @@ echo "== [4/6] real SDL2 2.0.9 (dummy video/audio) on the 720x720 ANS13 window"
 win="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sdl_sv" --width 720 --height 720 --border handheld --seed 42 --ticks 5 --dump-window-ppm "$TMP/sdl720.ppm" 2>&1)" || { echo "$win" >&2; echo "FAIL: SDL run" >&2; exit 1; }
 echo "$win" | grep -E 'WINDOW|warning' || true
 echo "$win" | grep -q 'WINDOW border=handheld mode=handheld size=720x720 cells=4 screen=40,104,640,576' || { echo "FAIL: unexpected 720x720 layout" >&2; exit 1; }
-hl="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/hl_sv" --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
-sd="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sd_sv" --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
+first_game; hl="$(qemu_q "$NATIVE" --headless --scripts-dir "$SCRIPTS" --saves-dir "$TMP/hl_sv" --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
+first_game; sd="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/sd_sv" --width 720 --height 720 --seed 42 --ticks 40 --input "10:8,11:0,14:8,15:0,20:16,21:0")"
 hf="$(echo "$hl" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"; sf="$(echo "$sd" | sed -n 's/.*fb_fnv=\([0-9a-f]\{8\}\).*/\1/p')"
 [ -n "$hf" ] && [ "$hf" = "$sf" ] || { echo "FAIL: SDL vs headless hash ($sf vs $hf)" >&2; exit 1; }
 echo "  [ok] SDL2 window run == headless (fb_fnv=$sf)"
-chord="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/ch_sv" --width 720 --height 720 --seed 42 --ticks 140 --input "10:8,11:0,14:8,15:0,20:16,21:0,40:192,66:0,70:192")"
+first_game; chord="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy qemu_q "$NATIVE" --scripts-dir "$SCRIPTS" --saves-dir "$TMP/ch_sv" --width 720 --height 720 --seed 42 --ticks 140 --input "10:8,11:0,14:8,15:0,20:16,21:0,40:192,66:0,70:192")"
 # two rows down, then A: the ninth game of the launcher's order (a fixed name here went stale when a game was added before it)
 chord_cart="$(echo "$ORDER" | sed -n 9p)"
 [ "$(echo "$chord" | grep -c 'BOOT launcher')" = 2 ] && echo "$chord" | grep -q "LAUNCH t=20 target=$chord_cart " || { echo "$chord" >&2; echo "FAIL: chord lifecycle" >&2; exit 1; }
