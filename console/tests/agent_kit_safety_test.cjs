@@ -168,7 +168,7 @@ export const tests = { 'helps itself': async (game, expect) => { assert.equal(tw
   const pl = await partLink(KIT);
   check(pl.refused && !pl.leaked, 'a part of a game that is a link out of the project is refused: its text does not end up in a share link');
   const plM = await partLink(mutant('part', "return fs.readFileSync(at(p), 'utf8');", "return fs.readFileSync(path.resolve(p), 'utf8');\n  };\n  const unused = () => {") );
-  const plM2 = await partLink(mutant2('part2', [['  const kind = (p) => { try { return fs.statSync(at(p)); }', '  const kind = (p) => { try { return fs.statSync(p); }'], ["return fs.readFileSync(at(p), 'utf8');", "return fs.readFileSync(p, 'utf8');"]]));
+  const plM2 = await partLink(mutant2('part2', [['  const kind = (p) => { try { return fs.statSync(at(p)); }', '  const kind = (p) => { try { return fs.statSync(p); }'], ["return fs.readFileSync(at(p), 'utf8');", "return fs.readFileSync(p, 'utf8');"], ['const real = fs.realpathSync(at(p));', "const real = 'x.ember';"]]));
   check(!plM.leaked && plM2.leaked, 'control: with the check of each file taken out (both places) the secret file is in the link');
   {
     const base = fresh('mainlink'), d = path.join(base, 'proj');
