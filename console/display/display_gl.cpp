@@ -299,9 +299,9 @@ void DisplayGl::bind(int unit, unsigned tex) {
 
 // display.js into(): every pass overwrites its whole target, so the clear changes no output; it tells a tile-based GPU (Mali) not
 // to load the target's old contents.
-void DisplayGl::into(unsigned fbo, int x, int w, int h) {
+void DisplayGl::into(unsigned fbo, int w, int h) {
   g_.bind_fbo(FRAMEBUFFER, fbo);
-  g_.Viewport(x, 0, w, h);
+  g_.Viewport(0, 0, w, h);
   g_.Clear(COLOR_BUFFER_BIT);
 }
 
@@ -406,7 +406,7 @@ int DisplayGl::halo_compute_off() {
   std::vector<uint8_t> a, b, c, d;
   bool ok = false;
   made_up_picture([&](const PassPlan& pl) {
-    small_passes(pl, idx_.now(), lvl_.now(), false);
+    small_passes(pl, idx_.now(), lvl_.now());
     ok = read_pixels(down_.fbo, 0, 0, 80, 72, a) && read_pixels(first_.fbo, 0, 0, kW, kH, c);
     unsigned fbo = 0;
     g_.GenFramebuffers(1, &fbo);
@@ -450,7 +450,7 @@ void DisplayGl::time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatc
       const int way = (i ^ (i >> 1)) & 1;   // passes, dispatch, dispatch, passes, ...
       const double t0 = wall(), c0 = cpu();
       if (way == 0) {
-        small_passes(pl, idx_.now(), lvl_.now(), false);
+        small_passes(pl, idx_.now(), lvl_.now());
         read_pixels(down_.fbo, 0, 0, 1, 1, px);
       } else {
         halo_compute(pl, idx_.now(), lvl_.now(), true);
@@ -631,8 +631,7 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   make_target(first_, 240, kH, NEAREST);
   make_target(across_, 120, 72, LINEAR);
   make_target(down_, 120, 72, LINEAR);
-  make_target(halo_, 80, 72, LINEAR);
-  info_.bloom_ok = across_.ok && down_.ok && halo_.ok;   // incomplete: no bloom
+  info_.bloom_ok = across_.ok && down_.ok;   // incomplete: no bloom
   if (!first_.ok) {
     err = "the 240x144 framebuffer is incomplete";
     free_all();
@@ -656,7 +655,7 @@ void DisplayGl::free_all() {
     if (t.fbo) { g_.DeleteFramebuffers(1, &t.fbo); t.fbo = 0; }
     t = Target();
   };
-  for (Target* t : {&first_, &across_, &down_, &halo_, &comp_t_}) del_target(*t);
+  for (Target* t : {&first_, &across_, &down_, &comp_t_}) del_target(*t);
   for (unsigned* t : {&idx_.tex[0], &idx_.tex[1], &lvl_.tex[0], &lvl_.tex[1], &t_lut_, &t_tab_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
@@ -867,20 +866,19 @@ void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glo
   last_ = pl;
   drawn_ = true;
   const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
-  cells_src_ = fused ? fused : 0;
+  cells_src_ = fused;
   halo_src_ = 0;
-  if (pl.bloom && halo_compute_on()) {
-    halo_compute(pl, idx, lvl, !fused);
-  } else small_passes(pl, idx, lvl, fused != 0);
+  if (pl.bloom && halo_compute_on()) { halo_compute(pl, idx, lvl, !fused); return; }
+  if (fused && !pl.bloom) return;   // a fused picture brings its cells, and nothing else is wanted
+  cells_src_ = 0;                   // with a halo P1 is needed anyway, and makes them once more beside the emission, where the window looks for both
+  small_passes(pl, idx, lvl);
 }
 
-// P1 to P3 (display.js draw()). have_cells: the cells are made already, in a texture of 160 x 144: P1 leaves them out, and the halo goes into a texture of 80 x 72, which the window reads with the
-// same coordinate. Otherwise cells and halo stand in the left two thirds of first_ and down_.
-void DisplayGl::small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool have_cells) {
-  if (have_cells && !pl.bloom) return;
+// P1 to P3 (display.js draw()): the cells and, with a halo, the halo, in the left two thirds of first_ and down_.
+void DisplayGl::small_passes(const PassPlan& pl, unsigned idx, unsigned lvl) {
   bind_vertices();
   g_.ClearColor(0, 0, 0, 1);
-  into(first_.fbo, have_cells ? 160 : 0, have_cells ? 80 : pl.bloom ? 240 : kW, have_cells ? 72 : kH);   // P1
+  into(first_.fbo, pl.bloom ? 240 : kW, kH);                                // P1
   g_.UseProgram(first_p_.id);
   bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
@@ -888,15 +886,14 @@ void DisplayGl::small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   cell_uniforms(first_p_, pl.u_level, pl.u_plane);
   g_.draw(TRIANGLE_STRIP, 0, 4);
   if (!pl.bloom) return;
-  into(across_.fbo, 0, pl.wide ? 120 : 80, 72);                             // P2
+  into(across_.fbo, pl.wide ? 120 : 80, 72);                                // P2
   sum_uniforms(across_p_, first_.tex, pl);
   g_.draw(TRIANGLE_STRIP, 0, 4);
   const double k = pl.u_k1 + pl.u_k2;
-  into(have_cells ? halo_.fbo : down_.fbo, 0, have_cells ? 80 : 81, 72);    // P3
+  into(down_.fbo, 81, 72);                                                  // P3
   sum_uniforms(down_p_, across_.tex, pl);
   set_f(down_p_, down_p_.u_k, {(float)(pl.u_k1 / k), (float)(kHaloLevel2 * pl.u_k2 / k)});
   g_.draw(TRIANGLE_STRIP, 0, 4);
-  if (have_cells) halo_src_ = halo_.tex;
 }
 
 // P4: the picture of the last draw() over the whole viewport in force
@@ -905,7 +902,7 @@ void DisplayGl::draw_window() {
   Prog& p = pl.bloom ? win_ : flat_;
   const bool fx = pl.u_fx > 0;
   g_.UseProgram(p.id);
-  // Cells and halo lie in textures of their own size (a fused picture's, the dispatch's, the processor's), or both in the left two thirds of the passes' targets.
+  // Cells and halo lie in textures of their own size (a fused picture's cells, what the dispatch or the processor made), or both in the left two thirds of the passes' targets.
   const bool own = cells_src_ != 0;
   bind(0, own ? cells_src_ : first_.tex);
   set_i(p, p.u_cells, 0);
@@ -996,7 +993,7 @@ void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, 
     pic = ensure_composite(s);
     if (pic) {
       g_.ClearColor(0, 0, 0, 1);
-      into(comp_t_.fbo, 0, comp_t_.w, comp_t_.h);
+      into(comp_t_.fbo, comp_t_.w, comp_t_.h);
       draw_window();
     }
   }

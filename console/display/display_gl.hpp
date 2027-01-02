@@ -200,7 +200,7 @@ class DisplayGl : public Sink {
   unsigned make_tex(int w, int h, unsigned fmt, unsigned filter, const void* data);
   void make_target(Target& t, int w, int h, unsigned filter);
   void bind(int unit, unsigned tex);
-  void into(unsigned fbo, int x, int w, int h);   // the whole target, or from column x on
+  void into(unsigned fbo, int w, int h);
   void bind_vertices();
   void upload_lut(const uint8_t* lut);
   void upload_table(const PresetDef& P);
@@ -222,7 +222,7 @@ class DisplayGl : public Sink {
   };
   void send_plane(Plane& p, int unit, const uint8_t* rows);
   void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
-  void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool have_cells);
+  void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
@@ -240,7 +240,7 @@ class DisplayGl : public Sink {
   Plane idx_, lvl_;
   double tab_sig_[2] = {-1, -1};   // the blurs t_tab_ was made for
   int n_verts_ = 0;
-  Target first_, across_, down_, halo_, comp_t_;
+  Target first_, across_, down_, comp_t_;
   unsigned ov_idx_ = 0, ov_lvl_ = 0;
   std::function<unsigned(unsigned, double)> p0_hook_;
   unsigned cells_src_ = 0;   // the cells P4 reads, 160x144: what the hook drew, the dispatch's, the processor's; 0: the left of first_

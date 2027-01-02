@@ -1165,7 +1165,8 @@ On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same p
   all the window was up to 13 of 255 off at a border.
 - **The picture.** Against `ref.py` at most 3 of 255, and the mean difference where it glows is smaller than that of the seven passes. In the browser all test pictures, three looks, old against new: at most 2 of 255, 1.3 % of the
   bytes differ at all. Worked out in light in one go the wide level came out a little brighter than through square roots step by step; `LEVEL2` (0.96) takes that away.
-- **A picture that a shader drew** brings its cells along (the fused pass): P1 then makes only the emission, and the halo goes into a target of its own size.
+- **A picture that a shader drew** brings its cells along (the fused pass). Without a halo no small pass is left then. With one P1 is needed for the emission anyway and makes the cells once more beside it (23,040 cells are nothing for
+  the chip), so that the window finds both where it always does, and the picture is byte for byte that of the separate passes.
 
 ### 19.4 Less for every picture, on every way
 

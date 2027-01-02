@@ -526,7 +526,7 @@ static void check_gl_passes(const jl::Value& N) {
   for (const auto& b : N.at("buffers").o) bufs[b.first] = decode_rle(b.second);
   for (const auto& p : N.at("palettes").o) pals[p.first] = unhex(p.second.s);
   const jl::Value& list = N.at("passes");
-  ok(list.size() >= 12, "pass vectors: scenarios");
+  ok(list.size() >= 11, "pass vectors: scenarios");
   {
     const std::vector<float> v = vertices();
     ok((int)v.size() == N.at("vertices").at("n").i() && fnv1a32((const uint8_t*)v.data(), v.size() * 4) == (uint32_t)N.at("vertices").at("fnv").n, "vertices() equals EPD.vertices");
@@ -678,7 +678,7 @@ static void check_gl_programs() {
   }
   ok(roles == std::map<std::string, int>({{"first", 1}, {"across", 1}, {"down", 1}, {"win", 1}, {"flat", 1}, {"blit", 1}}),
      "init links the five display.js programs (generated GLSL byte for byte) and the blit program");
-  ok(R.counts["GenTextures"] == 10 && R.counts["GenFramebuffers"] == 4 && R.counts["CheckFramebufferStatus"] == 4, "init: 10 textures, 4 targets, 4 completeness checks");
+  ok(R.counts["GenTextures"] == 9 && R.counts["GenFramebuffers"] == 3 && R.counts["CheckFramebufferStatus"] == 3, "init: 9 textures, 3 targets, 3 completeness checks");
   ok(dg.info().renderer == "rec renderer" && dg.info().version == "OpenGL ES 2.0 rec" && dg.info().highp && dg.info().max_tex == 4096 && dg.info().bloom_ok &&
          dg.info().init_gl_error == 0,
      "info()");
@@ -901,7 +901,7 @@ static void check_gl_edges() {
   {
     rec::Rec R;
     rec::g = &R;
-    R.fail_status.insert(4);   // the 7th check = the composite (after A..D, halo, cells)
+    R.fail_status.insert(3);   // the 4th check = the composite (after first, across, down)
     DisplayGl dg;
     dg.set_halo_cpu(false);   // these tests record the GPU passes
     ok(dg.init(rec::table(), err) && dg.info().bloom_ok, "incomplete-composite init");

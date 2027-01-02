@@ -172,7 +172,7 @@
     '  gl_FragColor = vec4(sqrt(s), 1.0);',
     '}'].join('\n');
   // P3 down, the halo, 80x72: both levels blurred downwards and added, light / (k1 + k2) so it fits 0..1, sqrt-coded (u_k = k1, k2 over their sum, the second times LEVEL2). Level 2 is read between its columns
-  // (LINEAR). Column 80, where a target has one, repeats column 79: the window reads between the columns, too.
+  // (LINEAR). Column 80 repeats column 79: the window reads between the columns, too.
   const FS_DOWN = HEAD + SUM + [
     'uniform vec2 u_k;',
     'vec3 light(float x, float y) { vec3 t = texture2D(u_src, vec2(x, clamp(y, 0.0, 71.0) + 0.5) / vec2(120.0, 72.0)).rgb; return t * t; }',
@@ -365,9 +365,8 @@
     const tIdx = tex(W, H, gl.LUMINANCE, gl.NEAREST), tLvl = tex(W, H, gl.LUMINANCE, gl.NEAREST);
     const tLut = tex(16, 256, gl.RGBA, gl.NEAREST), tPal = tex(16, 1, gl.RGBA, gl.NEAREST);
     const first = target(240, H, gl.NEAREST), across = target(120, 72), down = target(120, 72);
-    // a fused picture brings its cells in a texture of 160x144, and the window reads the halo with the same coordinate: then it has to be 80 wide
-    const halo = target(80, 72), cells = target(W, H, gl.NEAREST);
-    const bloomOk = across.ok && down.ok && halo.ok;        // incomplete: no bloom
+    const cells = target(W, H, gl.NEAREST);                 // the cells of a fused picture, which makes them itself
+    const bloomOk = across.ok && down.ok;                   // incomplete: no bloom
     if (!first.ok || !cells.ok) return null;                // no picture: the caller draws in 2D
     const tTab = tex(TABLE_W, TABLE_H, gl.RGBA, gl.NEAREST);
     let pal = null, glow = null, look = null, w1 = null, tabOf = null;
@@ -429,9 +428,9 @@
       const k1 = P.k1 * glow, k2 = P.k2 * glow, vig = st.fx ? P.vig : 0, gap = st.fx ? gapEff(P.gap, s) : 0;
       const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) &&
             (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false && anyLit), wide = bloom && k2 > 0;
-      const out = fused ? halo : down;
-      if (!fused || bloom) {                                                    // P1: the cells (a fused picture has them), the emission
-        into(first, fused ? 160 : 0, fused ? 80 : bloom ? 240 : W, fused ? 72 : H);
+      const theirs = fused && !bloom;                                           // a fused picture brings its cells: without a halo there is no small pass at all. With one P1 is
+      if (!theirs) {                                                            // needed anyway, and makes them once more beside the emission, where the window looks for both
+        into(first, 0, bloom ? 240 : W, H);                                     // P1: the cells, the emission
         gl.useProgram(pP.p); bind(0, inIdx); bind(1, tLut); bind(2, inLvl); cellUniforms(pP, level, plane);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
@@ -439,14 +438,14 @@
         const k = wide ? k1 + k2 : k1;
         into(across, 0, wide ? 120 : 80, 72); sum(pA, first);                   // P2
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        into(out, 0, fused ? 80 : 81, 72); sum(pD, across);                     // P3
+        into(down, 0, 81, 72); sum(pD, across);                                 // P3
         gl.uniform2f(pD.u.u_k, k1 / k, wide ? LEVEL2 * k2 / k : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
       const pr = bloom ? pW : pF;                                               // P4
       into(null); gl.useProgram(pr.p);
-      bind(0, fused ? cells.t : first.t); gl.uniform1i(pr.u.u_cells, 0); gl.uniform1f(pr.u.u_wide, fused ? 1 : 2 / 3);
-      if (bloom) { bind(1, out.t); gl.uniform1i(pr.u.u_halo, 1); }
+      bind(0, theirs ? cells.t : first.t); gl.uniform1i(pr.u.u_cells, 0); gl.uniform1f(pr.u.u_wide, theirs ? 1 : 2 / 3);
+      if (bloom) { bind(1, down.t); gl.uniform1i(pr.u.u_halo, 1); }
       gl.uniform2f(pr.u.u_v, vig, gain);
       gl.uniform4f(pr.u.u_gap, 1 / s, 1 - gap, Math.sqrt(1 - gap), bloom ? (wide ? k1 + k2 : k1) : 0);
       gl.drawArrays(gl.TRIANGLES, 4, verts.length / 4 - 4);

@@ -388,7 +388,7 @@ function buildVectors() {
 // ---------------------------------------------------------------------------------------------------------------------
 // "passes": tools/display/display.js EPD.create(fakeCanvas) on a recording mock WebGL1. The textures are named by ROLE (idx and lvl
 // are the first and second 160x144 LUMINANCE textures, lut is 16x256, tab the 12x112 table of weights, first the 240x144 target, across and down the
-// 120x72 ones in creation order, halo the 80x72 one, cells the 160x144 RGBA one; the 16x1 palette texture tPal is dropped together with every record that touches it), and only the samplers a program
+// 120x72 ones in creation order, cells the 160x144 RGBA one; the 16x1 palette texture tPal is dropped together with every record that touches it), and only the samplers a program
 // declares are reported, so the native present blit and its unit state cannot make a record differ.
 function buildPasses(bufArr, pals, pj) {
   const src = fs.readFileSync(path.join(root, 'tools/display/display.js')).toString('ascii');
@@ -448,7 +448,6 @@ function buildPasses(bufArr, pals, pj) {
         else if (w === 12 && h === 112) t.role = 'tab';
         else if (w === 240 && h === 144) t.role = 'first';
         else if (w === 120 && h === 72) t.role = cnt.wide++ === 0 ? 'across' : 'down';
-        else if (w === 80 && h === 72) t.role = 'halo';
         else if (fmt === GL.RGBA && w === 160 && h === 144) t.role = 'cells';
         else throw new Error('mock: an unexpected texture ' + w + 'x' + h);
       },
@@ -507,7 +506,6 @@ function buildPasses(bufArr, pals, pj) {
     draw('bands', 100, null, 2, true, 1, 1), draw('bands', 100, null, 5, true, 1, 1), draw('bands', 100, null, 3, true, 1, 1)]);
   add('incomplete_across', [1], [pal('page'), look('soft', 0, 0), draw('fire', 100, null, 3, true, 1, 1), draw('fire', 100, 'plane_a', 3, false, 1, 1)]);
   add('incomplete_down', [2], [pal('page'), look('glow', 0, 0), draw('fire', 100, null, 4, true, 1, 1)]);
-  add('incomplete_halo', [3], [pal('page'), look('soft', 0, 0), draw('bands', 100, null, 3, true, 1, 1)]);
   add('ladder_levels', [], [pal('page'), look('soft', 0, 0), draw('fire', 100, null, 3, true, 1, 1), look('soft', 1, 0), draw('fire', 100, null, 3, true, 1, 1),
     look('soft', 2, 0), draw('fire', 100, null, 3, true, 1, 1), look('glow', 1, 10), draw('fire', 80, 'plane_a', 4, true, 1, 1),
     look('crisp', 2, 0), draw('fire', 80, null, 4, true, 1, 1)]);
@@ -517,7 +515,7 @@ function buildPasses(bufArr, pals, pj) {
   const gpu = (idx, lvl, glows, level, s, fx, glow, gain, fuse) => ({ op: 'gpu', idx, lvl, glows, level, s, fx, glow, gain, fuse: !!fuse });
   add('gpu_picture', [], [pal('page'), look('soft', 0, 0), draw('fill1', 100, 'plane_a', 4, true, 1, 1), gpu(true, true, true, 80, 4, true, 1, 1), gpu(true, false, true, 70, 4, true, 0.5, 0.8),
     gpu(true, true, false, 80, 4, true, 1, 1), gpu(true, true, true, 80, 3, false, 1, 1), draw('fire', 100, 'plane_a', 4, true, 1, 1)]);
-  // the same with its cells made together with the picture (st.tex.fuse): the first pass only makes the emission, and nothing at all when nothing may glow
+  // the same with its cells made together with the picture (st.tex.fuse): the same passes with a halo, and no small pass at all when nothing may glow
   add('fused_picture', [], [pal('page'), look('soft', 0, 0), gpu(true, true, true, 80, 4, true, 1, 1, true), draw('fire', 100, 'plane_a', 4, true, 1, 1), gpu(true, true, false, 80, 4, true, 1, 1, true),
     look('crisp', 0, 0), gpu(true, true, true, 60, 3, true, 1, 1, true), gpu(true, true, true, 60, 3, false, 1, 1, true)]);
 

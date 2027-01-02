@@ -95,9 +95,9 @@ struct Rec {
 inline Rec* g = nullptr;
 
 inline std::string role_of(unsigned t) {
-  static const char* fixed[10] = {"idx", "idx", "lvl", "lvl", "lut", "first", "across", "down", "halo", "tab"};   // (the colours and the light of a picture: two copies each)
+  static const char* fixed[9] = {"idx", "idx", "lvl", "lvl", "lut", "first", "across", "down", "tab"};   // (the colours and the light of a picture: two copies each)
   if (t == 0) return "none";
-  if (t <= 10) return fixed[t - 1];  // init creates the first ten textures in this order
+  if (t <= 9) return fixed[t - 1];   // init creates the first nine textures in this order
   const auto named = g->theirs.find(t);
   if (named != g->theirs.end()) return named->second;
   return g->tex[t].fbo ? "canvas" : "border";

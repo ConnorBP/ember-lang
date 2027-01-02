@@ -1320,16 +1320,16 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
   if (s0.built == 0 && !start("d1", dir2, s1)) { ok(false, "display saved programs: starts with a cache"); }
   else if (s0.built == 0 && s1.built == 0 && s1.loaded == 0) { std::printf("SHADER_GL display program cache: SKIP (the driver has no program binaries)\n"); }
   else {
-    ok(s1.built == 7 && s1.stored == 7 && s1.loaded == 0, "display saved programs: the first start builds and writes the seven");
-    ok(int(files2().size()) == 7, "display saved programs: one file for each program");
-    ok(start("d1", dir2, s2) && s2.loaded == 7 && s2.built == 0, "display saved programs: the second start loads all seven and builds none");
+    ok(s1.built == 6 && s1.stored == 6 && s1.loaded == 0, "display saved programs: the first start builds and writes the six");
+    ok(int(files2().size()) == 6, "display saved programs: one file for each program");
+    ok(start("d1", dir2, s2) && s2.loaded == 6 && s2.built == 0, "display saved programs: the second start loads all six and builds none");
     const std::string victim = files2()[0];   // before another build writes its own files
     std::vector<uint8_t> orig;
     { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
     orig[orig.size() - 5] ^= 0x10;
     { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)orig.data(), (std::streamsize)orig.size()); }
-    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 7, "display saved programs: a flipped file is refused and that program is built again");
-    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 7, "display saved programs control: another driver finds nothing");
+    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 6, "display saved programs: a flipped file is refused and that program is built again");
+    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 6, "display saved programs control: another driver finds nothing");
   }
   for (const std::string& f : files2()) fs::remove(f);
   fs::remove(dir2);
