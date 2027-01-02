@@ -415,6 +415,8 @@
     }
     function open(name, replace) {
       if (!active || !name) return false;
+      // one sheet in place of another just as a window closed: the window's entry goes first, or the old sheet's would stay under the new one's
+      if (replace && EP.Ui.back.leaving()) { setTimeout(function () { open(name, replace); }, 30); return true; }
       const at = stack.indexOf(name);
       if (at >= 0 && at === stack.length - 1) return true;
       if (at >= 0) { closeDown(stack.length - 1 - at, null); return true; }
@@ -459,6 +461,7 @@
     }
     function showCode(then) {
       if (!active) return false;
+      if (EP.Ui.back.leaving()) { setTimeout(function () { showCode(then); }, 30); return true; }
       const at = stack.indexOf('code');
       if (at >= 0) { closeDown(stack.length - 1 - at, then); return true; }
       open('code', isMenu(topSheet()) || isPanel(topSheet()));

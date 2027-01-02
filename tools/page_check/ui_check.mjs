@@ -364,6 +364,75 @@ await S.section('side', async () => {
   { const v = await evj(LOOK); check(v.bad.some((x) => /^btnB lies over the picture/.test(x)) && v.bad.some((x) => /^btnSelect is cut/.test(x)), 'control: a button over the picture and one that is cut are found ' + JSON.stringify(v.bad)); }
 });
 
+// every way to open a game ends at the handheld with the game in sight (a new one, a copy to change: at its code), and nothing lies over it
+await S.section('arrive', async () => {
+  const AWAY = SITE + 'api/v1/index.json', NOW = `(function () { const c = document.getElementById('screenWell').getBoundingClientRect(), e = document.elementFromPoint(c.x + c.width / 2, c.y + c.height / 2), t = EP.App.editor().textarea, r = document.getElementById('editor').getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + 40);
+    return { game: EP.App.state.cartId, play: !!e && document.getElementById('screenWell').contains(e), code: !!at && document.getElementById('editor').contains(at), over: [].concat(document.documentElement.classList.contains('ph') ? EP.App.phone.stack() : [], Array.prototype.map.call(document.querySelectorAll('.dlg'), function (d) { return d.className; })).join() }; })()`;
+  for (const [w, h] of [[390, 844], [320, 568], [1280, 800]]) {
+    const phone = w < 600, T = (x) => 'arrive, ' + w + 'x' + h + ': ' + x;
+    await fresh(w, h, phone);
+    const more = async () => { if (!phone) return; await press('.ph-tab:nth-child(5), .ph-fab'); if (await ev("!document.querySelector('.ph-menu.ph-open')")) await press('.ph-head > .ph-ibtn:last-child'); await sleep(350); };
+    const shop = async () => { await more(); await press('.auth-market-btn'); await wait("document.querySelector('.ep-mkt-list [data-slug=star_hopper]')", 10000); await sleep(250); };
+    const panel = async () => { await more(); await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await sleep(250); };
+    const arrived = async (what, where, game) => { await wait(`EP.App.state.loaded && ${game}.test(EP.App.state.cartId)`, 15000); await wait(phone ? 'EP.App.phone.stack().length ' + (where === 'code' ? '=== 1' : '=== 0') : 'true', 4000); await sleep(450);
+      const n = await evj(NOW), ok = game.test(n.game) && (phone && where === 'code' ? n.code && n.over === 'code' : n.play && n.over === '');
+      check(ok, T(what + ': ' + (phone && where === 'code' ? 'the code is there, nothing over it ' : 'the game is in sight, nothing over it ') + JSON.stringify(n))); };
+    const inList = (slug) => `.ep-mkt-list [data-slug=${slug}]`;
+    await shop(); await S.shot('shop_' + w); await press(inList('star_hopper') + ' .tb-main'); await arrived('Play in the Market', 'play', /star_hopper/); await S.shot('arrive_play_' + w);
+    check(/[?&]market_cart=star_hopper(&|$)/.test(await ev('location.search')) && !/[?&]cart=/.test(await ev('location.search')), T('the address is the link to that game (' + await ev('location.search') + ')'));
+    await shop(); if (phone) { await press(inList('ember_spark') + ' .gm-rest .tb-icon'); await sleep(150); } await press(inList('ember_spark') + ' .gm-rest .menu-i:nth-child(2)', 'Remix'); await arrived('Remix in the Market', 'code', /^my_ember_spark/);
+    check(!/market_cart/.test(await ev('location.search')), T('and a copy of one\'s own has not the address of the other (' + await ev('location.search') + ')'));
+    if (phone) await ev('EP.App.phone.closeAll()'); await sleep(300);
+    await panel(); await press('.dlg-open-game [data-game=sunward]'); await arrived('Open, a game of the console', 'play', /^sunward$/);
+    await panel(); await press('.dlg-open-game [data-game^=my_ember_spark]'); await arrived('Open, a game of one\'s own', 'play', /^my_ember_spark/);
+    await panel(); await press('.dlg-open-game [data-act=new]'); await wait("document.querySelector('.dlg-ask .dlg-input')", 5000); await type('.dlg-ask .dlg-input', 'Arrival'); await press('.dlg-ask .tb-main'); await arrived('New game', 'code', /^my_arrival$/);
+    if (phone) await ev('EP.App.phone.closeAll()'); await sleep(300);
+    await panel(); await wait("document.querySelector('.dlg-open-game [data-example]')", 10000); await press('.dlg-open-game [data-example]'); await arrived('Open, an example', 'play', /^my_(?!arrival|ember_spark)/);
+    const link = '// @cart.title: Pasted\n@entry fn entry() { cls(3); }\n@on_tick fn tick() { cls(3); }\n';
+    await panel(); await press('.dlg-open-game [data-act=paste]'); await wait("document.querySelector('.dlg-ask textarea.dlg-input, .dlg-ask .dlg-input')", 5000); await type('.dlg-ask .dlg-input', link); await press('.dlg-ask .tb-main'); await arrived('a text that was pasted', 'play', /^my_(imported|pasted)/);
+    await panel(); await press('.dlg-open-game [data-act=start]'); await arrived('the start menu', 'play', /^launcher$/);
+    // Back after Play: as before it, the page is left
+    await S.g.nav(AWAY); await go(''); await S.press(5, 5); await shop(); await press(inList('star_hopper') + ' .tb-main'); await arrived('Play once more', 'play', /star_hopper/);
+    await ev('setTimeout(function () { history.back(); }, 0)'); check(await wait("document.contentType !== 'text/html' || !window.EP", 8000), T('Back leaves the page as before Play'));
+    // the control: a sheet or a window left open over the game is seen
+    await go('?cart=hello'); await more(); if (!phone) await press('#btnShare'); await sleep(300);
+    const n = await evj(NOW); check(n.over !== '', T('control: what is left open over the game is seen (' + n.over + ')'));
+  }
+});
+
+// the Market on a phone: what there is before the first game, one spelling of the kinds, the buttons of a game in one row
+await S.section('shop', async () => {
+  await fresh(1280, 800, false); await S.g.nav(SITE + 'api/v1/auth/login?provider=dev&return_to=%2F'); await loaded();
+  for (const [slug, title, tag] of [['fist_fight', 'Fist Fight', 'FIGHTING'], ['plain_one', 'Plain One', 'ARCADE']]) await ev(`(async function () { const me = await (await fetch('/api/v1/auth/me')).json(); const r = await fetch('/api/v1/carts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token || (me.user && me.user.csrf_token) || '' },
+    body: JSON.stringify({ kind: 'game', slug: ${q(slug)}, title: ${q(title)}, author: me.user.handle, tag: ${q(tag)}, version: '1.0.0', version_code: 10000, min_runtime_version: 10000, summary: 'A short line.', changelog: '', source: '@entry fn entry() { cls(3); }\\n@on_tick fn tick() { cls(3); }\\n' }) }); return r.status; })()`);
+  for (const [w, h] of [[390, 844], [320, 568], [1280, 800]]) {
+    const phone = w < 600, T = (x) => 'shop, ' + w + 'x' + h + ': ' + x;
+    await S.setViewport(w, h, phone); await go('?cart=hello'); await ev('EP.App.authUi ? 1 : 0'); await ev("document.querySelector('.auth-market-btn').click()"); await wait("document.querySelector('.ep-mkt-list [data-slug=fist_fight]')", 10000); await sleep(300);
+    const look = await evj(`(function () { const r = function (s) { const e = document.querySelector(s), b = e && e.getClientRects().length ? e.getBoundingClientRect() : null; return b && { y: Math.round(b.top), b: Math.round(b.bottom), x: Math.round(b.left), r: Math.round(b.right) }; };
+      const cards = Array.prototype.map.call(document.querySelectorAll('.ep-mkt-list .gm-card'), function (c) { const t = []; Array.prototype.forEach.call(c.querySelectorAll('.ep-pub-row-acts button'), function (b) { if (b.getClientRects().length) t.push(Math.round(b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2)); }); return Math.max.apply(null, t) - Math.min.apply(null, t); });
+      return { search: r('.ep-mkt-search'), kind: r('.ep-mkt-kind'), filter: r('.mk-filter-btn'), rest: r('.mk-filters'), first: r('.ep-mkt-list .gm-card'), rows: Math.max.apply(null, cards), tags: Array.from(new Set(Array.prototype.map.call(document.querySelectorAll('.gm-tag:not(.is-official)'), function (x) { return x.textContent; }))), kinds: Array.prototype.map.call(document.querySelectorAll('.ep-mkt-kind option'), function (o) { return o.textContent; }) }; })()`);
+    check(!look.rest && look.search && look.kind && look.filter && look.kind.y === look.filter.y && (phone ? look.search.b <= look.kind.y : look.search.y === look.kind.y) && look.first.y - look.search.y <= (phone ? 140 : 100), T('the search, one row, then the games (' + (look.first.y - look.search.y) + ' px from the search to the first game) ' + JSON.stringify([look.search, look.kind, look.filter])));
+    check(look.rows <= 2, T('the buttons of every game stand in one row (' + look.rows + ')'));
+    check(look.tags.indexOf('Fighting') >= 0 && look.kinds.indexOf('Fighting') >= 0 && look.tags.concat(look.kinds).every((x) => !/^[A-Z]{2,}$/.test(x)), T('the kinds are written one way ' + JSON.stringify(look.tags)));
+    await S.shot('market_' + w);
+    await press('.mk-filter-btn'); await ev("(function () { const s = document.querySelector('.ep-mkt-sort'); s.value = 'title'; s.dispatchEvent(new Event('change')); })()"); await sleep(100); await S.shot('market_filter_' + w);
+    check(await ev("document.querySelector('.mk-filters').getClientRects().length > 0 && document.querySelector('.mk-dot').getClientRects().length > 0 && /something is set/.test(document.querySelector('.mk-filter-btn').getAttribute('aria-label'))"), T('the Filter button opens the rest and wears a dot while something is set'));
+    const bad = await evj(`(function () { const d = document.querySelector('.dlg').getBoundingClientRect(); return Array.prototype.filter.call(document.querySelectorAll('.mk-find button, .mk-find select, .mk-find input'), function (e) { const r = e.getBoundingClientRect(); return e.getClientRects().length && (r.left < d.left || r.right > d.right || r.height < ${phone ? 44 : 28}); }).map(function (e) { return e.className; }); })()`);
+    check(bad.length === 0, T('nothing of it is cut or too small to press ' + JSON.stringify(bad)));
+    // what else one can do with a game: in the row on a wide page, behind three dots on a phone; the list of a game at the lower edge opens upward and is whole
+    const rest = (slug) => ev(`Array.prototype.map.call(document.querySelectorAll('.ep-mkt-list [data-slug=${slug}] .gm-rest .menu-i'), function (b) { const r = b.getBoundingClientRect(), d = document.querySelector('.dlg-market .dlg-body').getBoundingClientRect(); return b.getClientRects().length && r.top >= d.top - 1 && r.bottom <= Math.min(d.bottom, innerHeight) + 1 ? b.textContent : '-'; }).join()`);
+    const last = await ev("(function () { const l = document.querySelectorAll('.ep-mkt-list .gm-card'), e = l[l.length - 1]; e.scrollIntoView({ block: 'end' }); return e.getAttribute('data-slug'); })()"); await sleep(150);
+    if (phone) { const shut = await rest(last); await press(`.ep-mkt-list [data-slug=${last}] .gm-rest .tb-icon`); await sleep(150); const words = await rest(last); check(shut === '-,-,-' && words === 'Copy link,Remix,Scores', T('the rest of a game is behind its three dots, also of the last one at the lower edge (' + shut + ' | ' + words + ')')); await S.shot('market_rest_' + w); }
+    else { const words = await rest(last); check(words === 'Copy link,Remix,Scores', T('the rest of a game stands beside Play (' + words + ')')); }
+    await esc(); await esc(); await sleep(200);
+  }
+  // My games: a game without a picture says so, and the button leads to where it gets one
+  await S.setViewport(390, 844, true); await go('?cart=hello'); await ev("Array.prototype.filter.call(document.querySelectorAll('.acc-menu .menu-i'), function (b) { return b.textContent === 'My games in the Market'; })[0].click()");
+  check(await wait("document.querySelector('.dlg-market [data-slug=fist_fight] .gm-bare')", 8000) && /^It has no picture yet\. Take one$/.test(await ev("document.querySelector('.dlg-market [data-slug=fist_fight] .gm-bare').textContent")), 'shop: My games says that a game has no picture yet, with a button'); await sleep(200); await S.shot('my_games_bare');
+  await press('.dlg-market [data-slug=fist_fight] .gm-bare button'); check(await wait("/Fist Fight/.test((document.querySelector('.dlg-ask h2, .dlg-publish h2') || {}).textContent || '')", 8000), 'shop: and the button leads to the update of that game (' + await ev("(document.querySelector('.dlg h2') || {}).textContent") + ')');
+  await esc();
+});
+
 { const e = S.errs().filter((l) => !/Failed to load resource|40[134]/.test(l)); check(e.length === 0, 'no errors in the page\'s console' + (e.length ? ': ' + e.slice(0, 3).join(' | ') : '')); }
 market.close();
 S.finish('ui_check');

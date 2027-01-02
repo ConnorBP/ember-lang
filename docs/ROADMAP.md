@@ -4384,5 +4384,6 @@ Open points: `TODO.md`, "The Music tab knows every tune of a game".
 Three small things that were each in the way every day: a tune that sounded otherwise in the tool than in the game, a Back button that left the page, and a handheld that used half of a phone held sideways.
 - **Lesson about the history of a page:** an address written while an extra entry is on top is written into that entry only, and going back brings the old one. Whoever adds entries has to carry the address too; a check that only asked "is the dialog gone" did not see it, one about something else did.
 - **Lesson about thumbs:** a button that leaves the game must not lie where a thumb rests, however good it looks there. The corners over the hands are free; the ones under them are not.
+- **Lesson about ways in:** there were eight ways to open a game and each tidied up after itself, or did not. One function that says where the person stands afterwards is shorter than all of them, and the check walks every way.
 
 Open points: `TODO.md`, "Listening, Back, and a phone held sideways".

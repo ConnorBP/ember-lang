@@ -4657,7 +4657,7 @@
   }
   function refreshPreviewBar() {
     if (LIVE) return;                                // the live line (agent/live_page.js) says what there is to say
-    const fromMarket = !lockedCart() && marketGame && marketGame.id === cartId ? marketGame : null;
+    const fromMarket = !lockedCart() && marketGame && !marketGame.quiet && marketGame.id === cartId ? marketGame : null;
     if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : fromMarket ? { title: fromMarket.title, author: fromMarket.author, more: fromMarket.more } : null);
     const whose = fromMarket ? fromMarket.title + (fromMarket.author ? ' by ' + fromMarket.author : '') : '';
     if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : whose, fromMarket ? { before: '', after: 'Market', label: whose + '. More in the Market', tap: fromMarket.more } : null);
@@ -4805,6 +4805,13 @@
     pickCart(id);
   }
   const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' games of your own here; delete one first.';
+  // A game was opened on purpose: from the Market, the Open panel, a file, a link that was pasted. Everything that lies over the handheld goes (windows, lists, the sheets of a phone),
+  // and the person stands before what comes next: the game in sight, or its code ('code': a new game, a copy to change).
+  function arrive(where) {
+    EP.Ui.closeAll('quiet');
+    if (!inApp()) { if (where !== 'code') el.shell.focus({ preventScroll: true }); return; }
+    if (where === 'code') phone.showCode(); else phone.closeAll();
+  }
   // a new My cart; returns its id, or null (nothing registered) when storage or the list had no room
   function createUserCart(spec) {
     const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
@@ -4913,13 +4920,13 @@
     const doNew = function (t) {
       const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
       if (!id) return;
-      openCart(id);
+      openCart(id); arrive('play');
       say2((project.title || stem ? 'Imported ' + t : 'Imported a new game') + ' as one of your games (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
     };
     if (!clash) { doNew(title); return; }
     EP.Ui.ask({ title: 'Import ' + title, text: 'You already have a game named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
       buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
-      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported game.', 'ok', restoreLink(clash.id)); }
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) arrive('play'), say2('Replaced ' + clash.title + ' with the imported game.', 'ok', restoreLink(clash.id)); }
       else if (res.value === 'copy') doNew(freeTitle(title));
     });
   }
@@ -4929,7 +4936,7 @@
       const shipped = r.shipped ? cartById(r.shipped) : null;
       if (shipped && !shipped.user && !shipped.preview) {
         if (shipped.id === cartId) { say2('That is the link to ' + shipped.title + ', which is open now.'); return; }
-        openCart(shipped.id); say2('That is the link to ' + shipped.title + ': opened it.'); return;
+        openCart(shipped.id); arrive('play'); say2('That is the link to ' + shipped.title + ': opened it.'); return;
       }
       refuse('Cannot import this', r.reason);
       return;
@@ -5064,7 +5071,7 @@
         const title = freeTitle(res.text), p = screenProject();
         const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? (compiledOrigin(cartById(cartId)) ? 'copy' : 'remix') : 'new' });
-        if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
+        if (id) { openCart(id); arrive('code'); say2('Made ' + title + '. It is yours to edit.'); }
       };
       EP.Ui.ask({ title: 'New game', input: { label: 'Name', value: 'My game', max: 48 },
         choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
@@ -5169,11 +5176,11 @@
   function installOpenUi() {
     openUi = EP.OpenUi.create({ button: el.game, colours: CONSOLE_RGB, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
       games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? +store.get(keyChanged(c.id)) || c.at || 0 : 0 }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
-      startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); } : null; },
+      startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); arrive('play'); } : null; },
       faces: function () { return EP.GameFaces ? Promise.resolve(EP.GameFaces) : loadScript('game_faces.js').then(function () { return EP.GameFaces; }); }, face: gameFace,
       preview: function () { return previewCart ? previewCart.title : ''; },
       examples: function () { const f = myCarts && examples(); return f ? f.list().then(function (m) { return Array.from(m.values()).map(function (e) { return { id: e.id, title: e.title }; }); }) : null; },
-      act: { openGame: function (id) { if (inApp()) phone.closeAll(); if (id !== cartId) openCart(id); else el.shell.focus({ preventScroll: true }); }, newGame: actions.newCart, example: openExampleAsGame, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
+      act: { openGame: function (id) { if (id !== cartId) openCart(id); arrive('play'); }, newGame: actions.newCart, example: function (id) { openExampleAsGame(id).then(function (r) { if (r && r.ok) arrive('play'); }); }, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
         rename: actions.renameCart, copy: actions.copyGame, remove: actions.deleteCart } });
   }
   // the picture of an own game: the one it has on its publish page, else its newest screen
@@ -5341,15 +5348,22 @@
     }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
   }
 
+  // A game of the Market is on the screen: its address stands in the address bar, so that one can hand it on from there (written over the one before: Back leaves as it did).
+  // quiet: it was chosen in the Market, not brought by a link, and no line has to say whose it is.
+  function nameMarketGame(slug, id, quiet) {
+    const e = ((cartMarket && cartMarket.entries && cartMarket.entries()) || []).filter(function (x) { return x && x.slug === slug; })[0] || {}, c = cartById(id);
+    marketGame = { id: id, quiet: !!quiet, title: e.title || (c && c.title) || slug, author: e.author || '', more: function () { if (authUi) authUi.openMarketModal({ focus: slug }); } };
+    refreshPreviewBar();
+    if (foreignMarket()) return;                       // an address never hands on another Market
+    try { const u = new URL(location.href); u.searchParams.delete('cart'); u.searchParams.set('market_cart', slug); EP.Ui.address(u.pathname + u.search); } catch (e2) { /* the address stays */ }
+  }
+
   // the game a link names, opened and running at once; a sentence when it is not there
   async function openMarketLink(slug) {
-    const more = function () { if (authUi) authUi.openMarketModal({ focus: slug }); };
     let res = null;
     try { res = await playMarketCart(slug); } catch (e) { res = null; }
     if (res && res.ok) {
-      const e = ((cartMarket && cartMarket.entries && cartMarket.entries()) || []).filter(function (x) { return x && x.slug === slug; })[0] || {}, c = cartById(res.id);
-      marketGame = { id: res.id, title: e.title || (c && c.title) || slug, author: e.author || '', more: more };
-      refreshPreviewBar();
+      nameMarketGame(slug, res.id);
       return;
     }
     const gone = !!(res && res.gone);
@@ -5475,8 +5489,10 @@
         verifyOfficial: function (c) { return !!(cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(c)); },
         whenMarketReady: function () { return marketBootRefresh; },
         marketHost: foreignMarket(), leaveMarketHost: leaveForeignMarket,
-        onPlayMarketCart: playMarketCart,
-        onRemixCart: remixMarketCart,
+        onPlayMarketCart: function (slug, meta) {
+          return playMarketCart(slug, meta).then(function (r) { if (r && r.ok) { nameMarketGame(slug, r.id, true); arrive('play'); } return r; });
+        },
+        onRemixCart: function (spec) { const r = remixMarketCart(spec); if (r.ok) arrive('code'); return r; },
         onUpdate: updatePublished,
         beforeSignIn: function () { persistDraft(); if (publishUi && publishUi.isOpen()) store.set(K_PUBLISH_BACK, JSON.stringify({ cart: cartId, at: Date.now() })); },
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },

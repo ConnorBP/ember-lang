@@ -130,6 +130,7 @@
   var back = {
     busy: null,                                       // phone_shell.js
     pending: function () { return ours > 0; },
+    leaving: function () { return ours > 0 || (entry && !layers.length); },                     // all is closed, and our entry is about to go
     base: function () { if (!history.state) history.replaceState({ epBase: true }, ''); },      // the entry under ours carries a state too: see address()
     take: function () { if (!entry) return 0; entry = false; changed(); return marked() ? 1 : 0; }
   };
@@ -141,7 +142,7 @@
     if (layers.length) layers[layers.length - 1].close('back');
     changed();
   });
-  if (marked()) { entry = true; changed(); }          // loaded anew with a dialog open: its entry goes
+  try { if (marked()) { entry = true; changed(); } } catch (e) { framed = true; }          // loaded anew with a dialog open: its entry goes (framed: no history to write)
 
   var stack = [];                                   // the open dialogs, the last one on top
   function top() { return stack.length ? stack[stack.length - 1] : null; }
@@ -275,6 +276,11 @@
     function openIt() {
       if (o.onOpen) o.onOpen();
       pop.hidden = false; button.setAttribute('aria-expanded', 'true');
+      pop.classList.remove('pop-over');
+      if (!inFlow()) {                                   // near the lower edge of the window or of the dialog it opens upward, when there is more room
+        var box = pop.closest('.dlg-body'), edge = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }, b = button.getBoundingClientRect(), need = pop.offsetHeight + 8;
+        if (Math.min(edge.bottom, window.innerHeight) - b.bottom < need && b.top - Math.max(edge.top, 0) >= need) pop.classList.add('pop-over');
+      }
       if (!inFlow() && layers.indexOf(layer) < 0) { layers.push(layer); changed(); }
       var first = items()[0];
       if (first) first.focus({ preventScroll: true });

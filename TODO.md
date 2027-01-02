@@ -2358,3 +2358,5 @@ The user, about a game an agent had written: "the music format wasn't the right 
 - [x] Held sideways the classic handheld is a wide one as the Plus is; the Code button is a round one among the small ones, away from the thumbs; the line of a linked game has a place where it covers nothing. `ui_check` section `side`.
 - [ ] On a phone under about 700 px held sideways the line of a linked game is not shown: there is no room beside SELECT.
 - [ ] `music --wav` of the agent kit still has a player of its own, without filters and reverb. It could use `music_ear.js`.
+- [x] A walk over the live page (phone): Play in the Market leaves nothing over the game, and so every other way to open one (`arrive()`, `ui_check` section `arrive`); the Market begins with its search and one row; a game's buttons are one row; kinds are written one way; the address is the game's own; My games says when a game has no picture (`ui_check` section `shop`).
+- [ ] A picture alone cannot be sent to the Market: "Take one" in My games leads to an update, which is a new version.

@@ -83,7 +83,8 @@ said in a notice on the page, and a launcher that runs is left as it was.
   Esc and a press beside it close it, the focus goes in and comes back. `EP.Ui.ask` asks a question; nothing on the page draws a window of its own.
 - **Publishing** is one page (`ui_publish.js`): a title, a sentence, a picture, the kind. Everything else is worked out. What was typed is kept for each game until it is out. Every answer of the server has its own
   sentence there (`words`); `console/tests/publish_words_test.cjs` reads the answers out of the servers and fails when a new one has none.
-- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
+- **Opening a game on purpose** (from the Market, the Open panel, a file, a pasted link) ends with `arrive()` in `app.js`: every window, list and sheet over the handheld goes, and the game is in sight; a new game or a copy to change ends at its code.
+- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. After Play in the Market the same address stands in the address bar. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
 - The pictures of the games in the Open panel are `game_faces.js`, made by `node tools/build_game_faces.cjs` (`--check` in the web gate).
 - `tools/page_check/ui_check.mjs` checks the whole: nothing wraps or is cut off from 1920 down to 320 px, every control has a name and is reached with the keyboard, a game is in the Market after at most five presses.
 
