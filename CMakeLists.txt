@@ -4267,7 +4267,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_test(NAME program_cache COMMAND program_cache_test)
             set_tests_properties(program_cache PROPERTIES TIMEOUT 60)
             set_tests_properties(shader_depth PROPERTIES TIMEOUT 300)
-            set_tests_properties(shader_core PROPERTIES TIMEOUT 300)
+            set_tests_properties(shader_core PROPERTIES TIMEOUT 600)   # (three times that under the emulator, where it needs 890 s)
             # The generated GLSL of every bundled shader is pinned by hash (plan_GPU_SHADERS 10, rule 1).
             add_executable(shader_pins_test console/tests/shader_pins_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_pins_test PRIVATE ember_console_core ember_console_carts)
