@@ -34,7 +34,7 @@ const games = {};
 for (const f of fs.readdirSync(path.join(REPO, 'console', 'carts'))) if (f.endsWith('.ember')) games[f.slice(0, -6)] = path.join(REPO, 'console', 'carts', f);
 for (const d of fs.readdirSync(path.join(REPO, 'market', 'carts'))) { const f = path.join(REPO, 'market', 'carts', d, 'cart.ember'); if (fs.existsSync(f)) games[d] = f; }
 for (const n of NOT_HERE) delete games[n];
-const text = (id) => fs.readFileSync(DIR ? path.join(DIR, id + '.ember') : games[id], 'utf8');
+const text = (id) => require('./cart_text.cjs').readCartFile(DIR ? path.join(DIR, id + '.ember') : games[id]);      // (with the lines as they are written: the controls change whole lines)
 
 let failures = 0, checks = 0;
 const check = (ok, msg) => { checks++; if (!ok) { failures++; console.log('FAIL ' + msg); } return !!ok; };
