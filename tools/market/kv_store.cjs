@@ -14,12 +14,12 @@ function memoryOf(kv) {
   let m = memories.get(kv);
   if (!m) {
     m = {
-      id: Math.random().toString(36).slice(2, 10),
+      id: crypto.randomUUID().slice(0, 8),
       rates: new R.RateWindow(),
       boards: new Map(),                                   // board -> { until, value }
       listing: new Map(),                                  // board (or "index") -> when a request here last listed it
       lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
-      day: { name: '', mine: 0, told: 0, others: 0, readAt: 0 },
+      day: { name: '', mine: 0, told: 0, drawn: 0, others: 0, readAt: 0 },
       newCarts: [],                                        // { slug, owner_id, status, at }: published here a moment ago, perhaps not in the list yet
       refused: 0,                                          // requests over a limit, not stored yet
       installs: { waiting: [], busy: false, left: COUNTS_AT_ONCE, at: 0 },
@@ -76,7 +76,9 @@ async function readBody(request, max) {
 // so that signing in, publishing and the admin pages have theirs. `share`: the part of it that this kind of write may fill, so that
 // scores have the rest (a view or a counter can wait). EMBER_ANON_WRITES_PER_DAY: another number, 0 for no limit.
 // The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another through the record
-// day:<date> every DAY_TELL writes, so together they can go past the limit by a little.
+// day:<date>, each its own sum, every DAY_TELL writes. A copy may end before that (on a quiet site most do): until its first telling each
+// write is told with the chance of one in DAY_TELL, and then as DAY_TELL and the telling itself, so that on the whole as many are told as were
+// made. Together the copies can go past the limit by a little.
 const ANON_WRITES_PER_DAY = 600;
 const DAY_TELL = 10;
 async function mayWrite(kv, env, writes, share) {
@@ -85,7 +87,7 @@ async function mayWrite(kv, env, writes, share) {
   const now = Date.now();
   const d = memoryOf(kv).day;
   const name = new Date(now).toISOString().slice(0, 10);
-  if (d.name !== name) Object.assign(d, { name, mine: 0, told: 0, others: 0, readAt: 0 });
+  if (d.name !== name) Object.assign(d, { name, mine: 0, told: 0, drawn: 0, others: 0, readAt: 0 });
   if (now - d.readAt > 60000) {
     d.readAt = now;
     try { d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id); } catch (e) { /* the old number */ }
@@ -103,13 +105,16 @@ function othersOf(rec, me) {
 async function tellDay(kv) {
   const m = memoryOf(kv);
   const d = m.day;
-  if (d.mine - d.told < DAY_TELL) return;
-  d.told = d.mine + 1;
-  d.mine += 1;
+  const untold = d.mine - d.told;
+  const drawn = d.told === 0 && d.mine > d.drawn && Math.random() < (d.mine - d.drawn) / DAY_TELL;
+  d.drawn = d.mine;
+  if (untold < DAY_TELL && !drawn) return;
+  d.mine += 1;                          // this telling is a write too
+  d.told = Math.max(d.mine, DAY_TELL + 1);
   try {
     const rec = (await getJson(kv, 'day:' + d.name)) || {};
     d.others = othersOf(rec, m.id);
-    rec[m.id] = d.mine;
+    rec[m.id] = d.told;
     await kv.put('day:' + d.name, JSON.stringify(rec), { expirationTtl: 2 * 24 * 3600 });
   } catch (e) { /* the next one tells it */ }
 }
@@ -204,6 +209,7 @@ function newCartsBeside(kv, carts) {
   m.newCarts = m.newCarts.filter((c) => Date.now() - c.at < 10 * 60000);
   return m.newCarts.filter((c) => !carts.some((x) => x.slug === c.slug));
 }
+// (the cart did not come about, or is gone)
 function forgetNewCart(kv, slug) { const m = memoryOf(kv); m.newCarts = m.newCarts.filter((c) => c.slug !== slug); }
 
 function isHidden(status) { return status === 'delisted' || status === 'rejected' || status === 'pending'; }
@@ -217,7 +223,7 @@ function cartState(own, held, versionCode, queueOn) {
   if (queueOn && st.status === 'active' && Number.isInteger(st.version_code) && st.version_code < versionCode) Object.assign(st, { status: 'pending', review_status: 'in_review' });
   if (!held) return st;
   if (held.featured !== undefined) st.featured = !!held.featured;
-  const forThis = isHidden(held.status) || (held.status === 'active' && !(versionCode > held.version_code) && !(st.updated_at > held.updated_at));   // (a cart that was published after the approval, under a name that was free again, is another one)
+  const forThis = isHidden(held.status) || (held.status === 'active' && !(versionCode > held.version_code) && !(st.published_at > held.updated_at));   // (a cart that was published after the approval, under a name that was free again, is another one)
   if (forThis) Object.assign(st, { status: held.status, review_status: held.review_status || (held.status === 'active' ? 'approved' : held.status), review_note: held.review_note || '', decided_by: 'admin' });
   if (!st.updated_at || String(held.updated_at || '') > st.updated_at) st.updated_at = held.updated_at || '';
   return st;
@@ -273,7 +279,7 @@ function approvalQueueOn(env) {
 //       the last score (lbv): by then every place knows every key. Writers and visitors have a key each, so a visitor who has not heard of a
 //       score yet cannot hide it.
 //   lbx:<slug>:<board>   the names an administrator took off, with the time. Entries of that name up to this time are not shown.
-//   lbn:<slug>           the boards of a community cart that makes their names while it runs.
+//   lbn:<slug>           the boards of a community cart that makes their names while it runs: how many there are, no more.
 const SCORES_OF_A_SENDER = 150;      // new bests one sender may store in a day: at most half of what all may write together (EMBER_LB_DAY_IP_MAX; 0 for no limit)
 const KEEP_NAMES = 200;              // a score that would be below this place is not kept
 const SETTLE_MS = 3 * 60000;         // after this time every place in the world knows a key
@@ -356,7 +362,7 @@ function noteListing(m, name, now) {
 }
 
 // May this board take a score? A game of the site has the boards of the table. A cart of the store has those its text names, those it has already,
-// and up to MAX_BOARDS_MADE whose names it makes while it runs.
+// and up to MAX_BOARDS_MADE whose names it makes while it runs (`names`: the list with this one, a new one for the sender's count of the day).
 async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
   if (rule) return { ok: true };
   if (!fromStore) return { ok: false };
@@ -371,7 +377,7 @@ async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
 }
 
 // Takes one checked score (rules.checkSubmission). Returns { status, error } or { status: 200, rank, best_score, improved, entries }.
-async function submitScore(kv, env, slug, sub, sender, fromStore) {
+async function submitScore(kv, env, slug, sub, home, fromStore) {
   const { tag, board, score, rule } = sub;
   const now = Date.now();
   const m = memoryOf(kv);
@@ -403,8 +409,17 @@ async function submitScore(kv, env, slug, sub, sender, fromStore) {
     const me = all.find((e) => e.tag === tag);
     if (!listed || me.rank > KEEP_NAMES || me.score !== score) return answer(all, me.score === score);
   }
-  if (sender !== undefined && !m.rates.take('lb:day:' + sender, envNumber(env, 'EMBER_LB_DAY_IP_MAX', SCORES_OF_A_SENDER) || Infinity, 24 * 3600000, now)) return { status: 429, error: 'rate limit exceeded (new bests of one day)' };
+  const DAY = 24 * 3600000;
+  if (open.names && m.rates.count('lb:names:' + home, DAY, now) >= R.BOARDS_OF_A_SENDER) return { status: 429, error: 'rate limit exceeded (new boards of one day)' };
+  if (!m.rates.take('lb:day:' + home, envNumber(env, 'EMBER_LB_DAY_IP_MAX', SCORES_OF_A_SENDER) || Infinity, DAY, now)) return { status: 429, error: 'rate limit exceeded (new bests of one day)' };
+  if (open.names) m.rates.take('lb:names:' + home, R.BOARDS_OF_A_SENDER, DAY, now);
   if (!(await mayWrite(kv, env, (shown ? 2 : 1) + (open.names ? 1 : 0)))) return { status: 503, error: 'the scoreboards take no more scores today; try again tomorrow' };
+  // Nobody looks for the keys of a board that has no record yet: there the record comes first, so that a program that ends between the two
+  // writes leaves a score that is found.
+  let noted = false;
+  if (!recs.base && !recs.view && !recs.found) {
+    try { await writeView(kv, 'lbv:', slug, board, higher, R.bestOfEach([listed, [mine]], higher, recs.gone), now); noted = true; } catch (e) { /* after the score once more */ }
+  }
   // (the player's own best may be one this place has not heard of yet: the list after the write tells)
   try {
     await kv.put(entryKey(slug, board, higher, score, tag, now), '1');
@@ -414,8 +429,8 @@ async function submitScore(kv, env, slug, sub, sender, fromStore) {
   const after = shown && mayList(kv, true) ? await listEntries(kv, slug, board) : null;
   const ranked = R.bestOfEach(known.concat([listed, after, [mine]]), higher, recs.gone);
   try {
+    if (shown && !noted) await writeView(kv, 'lbv:', slug, board, higher, ranked, now);
     if (open.names) await kv.put('lbn:' + slug, JSON.stringify(open.names));
-    if (shown) await writeView(kv, 'lbv:', slug, board, higher, ranked, now);
   } catch (e) { /* the score has its own key: the next visitor's list finds it */ }
   m.boards.delete(slug + ':' + board);
   const goneAt = (recs.gone && recs.gone[tag]) || 0;   // what an administrator took off is no reason to drop a later score

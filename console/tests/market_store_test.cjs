@@ -8,7 +8,7 @@
 // Prints `market_store_test: PASS` or exits 1.
 const fs = require('fs');
 const path = require('path');
-const { World, pass, loadFunctions, request, answer, shipped } = require('./market_kv_model.cjs');
+const { World, pass, luck, loadFunctions, request, answer, shipped } = require('./market_kv_model.cjs');
 
 const ROOT = path.resolve(process.argv[2] || '.');
 const CODE = process.env.MARKET_CODE ? path.resolve(process.env.MARKET_CODE) : ROOT;
@@ -156,6 +156,12 @@ group('limits', async (code, say) => {
   const all = [];
   for (let i = 0; i < 300; i++) { if (i % 9 === 0) pass(61000); all.push((await S.publish(anna, 'again', i + 1)).status); await S.call(i % 2 ? 'DELETE' : 'POST', '/api/v1/carts/again/star', { as: anna }); }
   say(all.filter((s) => s < 300).length === 40 && S.W.count.writes <= 620, '300 versions and as many stars of one account in a day: 40 versions are taken, ' + S.W.count.writes + ' writes');
+  S.W.reset();
+  const own = [];
+  for (let i = 0; i < 1200; i++) { if (i % 30 === 0) pass(61000); own.push((await S.call('GET', '/api/v1/my-carts', { as: anna })).status); }
+  const gone = [];
+  for (let i = 0; i < 200; i++) { if (i % 10 === 0) pass(61000); gone.push((await S.call('DELETE', '/api/v1/my-carts/none_' + i, { as: anna })).status); }
+  say(own.filter((x) => x === 200).length === 500 && gone.filter((x) => x === 404).length === 40 && S.W.count.lists <= 45, '1200 looks at the own carts and 200 removals of carts that are not there: ' + S.W.count.lists + ' lists of keys');
   pass(86400000);
   say((await S.publish(anna, 'again', 1000)).status === 200, 'and the next day goes on');
   // who has no account
@@ -179,6 +185,7 @@ group('limits', async (code, say) => {
 }, [
   ['a limiter that waits between looking and counting', [[ROUTE, "  if (!checkRateLimit(kv, 'tel:'", "  if (!(await kv.get('x').then(() => true)) || !(S.memoryOf(kv).rates.count('w', 60000) < 10 ? await kv.get('y').then(() => S.memoryOf(kv).rates.take('w', 1e9, 60000)) : false) && !checkRateLimit(kv, 'tel:'"], [ROUTE, 'function checkRateLimit(kv, key, max, windowMs) {', "function checkRateLimit(kv, key, max, windowMs) {\n  if (key.startsWith('tel:')) return true;"]]],
   ['a write for each download', [[ROUTE, "  if (c.busy || !S.mayCount(kv) || !(await S.mayWrite(kv, env, 1, 0.5)) || c.busy) return;", '']]],
+  ['an own list from the keys each time', [[ROUTE, '    const catalog = await loadMergedCatalog(env, rawUrl, true, true);', '    const catalog = await loadMergedCatalog(env, rawUrl, true, true, true);']]],
   ['an account without an end to its day', [[ROUTE, "!checkRateLimit(kv, 'u:day:' + auth.user.id, PUBLISH_PER_DAY, DAY_MS)", 'false']]],
   ['counts that are dropped when the store refuses', [[ROUTE, '    c.waiting = now.concat(c.waiting);   // the next one stores them', '']]],
 ]);
@@ -343,7 +350,7 @@ group('waiting carts', async (code, say) => {
   S.W.kept.get('nyc').delete('cart:waits');
   say(!(await S.slugs({ place: 'nyc' })).includes('waits'), 'a place that knows the new version but not its state yet does not show it');
 }, [
-  ['an approval for every version', [[KVS, "(held.status === 'active' && !(versionCode > held.version_code) && !(st.updated_at > held.updated_at))", "held.status === 'active'"]]],
+  ['an approval for every version', [[KVS, "(held.status === 'active' && !(versionCode > held.version_code) && !(st.published_at > held.updated_at))", "held.status === 'active'"]]],
   ['a state of any age', [[KVS, "  if (queueOn && st.status === 'active'", "  if (false && st.status === 'active'"]]],
 ]);
 
@@ -533,12 +540,23 @@ group('room', async (code, say) => {
   say(rs.filter((r) => r.status === 201).length === 2, 'ten carts of a new account at the same moment: two are taken (' + rs.filter((r) => r.status === 201).length + ')');
   pass(660000);
   say((await S.publish(anna, 'quick_later', 1)).status === 429 && (await S.slugs()).length === 2, 'and no third ten minutes later');
+  // a cart that does not come about takes no place: the store fails in the middle, and the author tries again, also with another one
+  const T = site(code, { env: { EMBER_NEW_AUTHOR_CARTS: '2' } });
+  const bert = await T.login('bert');
+  say((await T.publish(bert, 'b_first', 1)).status === 201, '(setup) the first cart of a new account');
+  T.W.before = async (what, key) => { if (what === 'put' && key.startsWith('cart:')) throw new Error('the store is gone'); };
+  await T.publish(bert, 'b_second', 1).catch(() => null);
+  T.W.before = null;
+  const other = await T.publish(bert, 'b_other', 1);
+  say(other.status === 201, 'a second cart that failed half way does not stand in the way of another one (' + other.status + ')');
+  say((await T.publish(bert, 'b_third', 1)).status === 429, 'after that the two are there');
   let n = 0;
   let last = 0;
   for (let u = 0; u < 20 && last !== 503; u++) { const a = await S.login('crowd' + u); for (let i = 0; i < 4; i++) { last = (await S.publish(a, 'crowd_' + u + '_' + i, 1)).status; if (last === 201) n++; if (last === 503) break; } }
   say(n === 28 && last === 503, 'the Market of 30 carts is full after 14 more accounts, not after one (' + n + ' carts)');
 }, [
-  ['carts of one moment that are not counted', [[ROUTE, 'R.roomFor(all.concat(S.newCartsBeside(kv, all)),', 'R.roomFor(all,']]],
+  ['carts of one moment that are not counted', [[ROUTE, 'R.roomFor(all.concat(S.newCartsBeside(kv, all).filter((c) => c.slug !== slug)),', 'R.roomFor(all,']]],
+  ['a cart that failed and is counted', [[ROUTE, '    if (begun.slug && !(res && res.status < 300)) S.forgetNewCart(env.EMBER_MARKET_KV, begun.slug);', '']]],
   ['a new account like any other', [['tools/market/rules.cjs', '  if (young && mine >= newMax)', '  if (false)']]],
 ]);
 
@@ -570,6 +588,7 @@ group('long requests', async (code, say) => {
 // What each request takes from the store: writes/deletes/lists. The numbers stand here so that a change shows.
 group('costs', async (code, say) => {
   const S = site(code, { carts: [{ slug: 'updraft', title: 'U', kind: 'game', version_code: 1, official: true, author: 'Ember Team', summary: '' }], texts: { updraft: SRC } });
+  luck(0.99);
   const list = [];
   const is = async (what, want, fn) => {
     settle();
@@ -596,7 +615,7 @@ group('costs', async (code, say) => {
   await is('a new version', '6/1/1', () => S.publish(anna, 'costly', 2));
   await is('a star', '3/0/0', () => S.call('POST', '/api/v1/carts/costly/star', { as: anna }));
   await is('the same star again', '0/0/0', () => S.call('POST', '/api/v1/carts/costly/star', { as: anna }));
-  await is('an author\'s own list', '0/0/1', () => S.call('GET', '/api/v1/my-carts', { as: anna }));
+  await is('an author\'s own list', '0/0/0', () => S.call('GET', '/api/v1/my-carts', { as: anna }));
   await is('the page of an administrator', '0/0/3', () => S.call('GET', '/api/v1/admin/stats', { as: boss }));
   await is('a decision about a cart', '3/0/1', () => S.call('PATCH', '/api/v1/admin/carts/costly', { as: boss, body: { featured: true } }));
   await is('a decision about a person', '3/0/0', () => S.call('PATCH', '/api/v1/admin/users/' + encodeURIComponent(anna.id), { as: boss, body: { role: 'trusted' } }));
@@ -607,6 +626,7 @@ group('costs', async (code, say) => {
   await is('a score that is not better', '0/0/0', () => post('ANNA', 9));
   await is('the first look at the board after it', '1/0/1', () => S.call('GET', '/api/v1/leaderboards/updraft'));
   await is('a look at a board', '0/0/0', () => S.call('GET', '/api/v1/leaderboards/updraft', { fresh: true }));
+  luck();
   console.log('(info) writes/deletes/lists: ' + list.join('; '));
 }, [
   ['a limiter in the store', [[ROUTE, "  if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX) ||", "  await kv.put('rl:star', '1'); if (!checkRateLimit(kv, 'star:' + auth.user.id, STAR_RATE_MAX) ||"]]],
@@ -671,6 +691,97 @@ group('break', async (code, say) => {
   }
 }, [
   ['the account written first and the decision not at all', [[ROUTE, "      await kv.put('ban:' + target.id,", "      if (false) await kv.put('ban:' + target.id,"], [ROUTE, "    await kv.put('user:' + target.id,", "    if (body.role !== undefined) await kv.put('user:' + target.id,"]]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The author acts in the minute after a decision, in a place that has not heard of it: whatever he does, the decision is there in the end.
+group('the minute after', async (code, say) => {
+  const begin = async () => {
+    const S = site(code);
+    const w = { S, boss: await S.login('boss'), bob: await S.login('bob', 'nyc') };
+    await S.publish(w.bob, 'b_one', 1, {}, { place: 'nyc' });
+    settle();
+    await S.call('GET', '/api/v1/my-carts', { as: w.bob, place: 'nyc' });
+    await S.publish(w.bob, 'b_one', 1, {}, { place: 'nyc' });      // (refused: nyc has every record of the cart now)
+    return w;
+  };
+  const shown = async (S) => { let n = 0; for (const place of ['fra', 'nyc', 'syd']) if ((await S.slugs({ place, fresh: true })).includes('b_one') || (await S.call('GET', '/api/v1/carts/b_one/cart.ember', { place })).status === 200) n++; return n; };
+  const later = async (S) => { pass(600000); return shown(S); };
+  const offs = [['delisted', 'PATCH', { status: 'delisted' }], ['rejected', 'PATCH', { status: 'rejected' }], ['put on hold', 'PATCH', { status: 'pending' }], ['removed', 'DELETE']];
+  for (const [what, method, body] of offs) {
+    for (const wait of [5000, 120000]) {
+      for (const way of ['a new version', 'removes it and publishes the name again']) {
+        const { S, boss, bob } = await begin();
+        say((await S.call(method, '/api/v1/admin/carts/b_one', { as: boss, body })).status === 200, '(setup) an administrator acts');
+        pass(wait);
+        const r = [];
+        if (way !== 'a new version') r.push((await S.call('DELETE', '/api/v1/my-carts/b_one', { as: bob, place: 'nyc' })).status);
+        r.push((await S.publish(bob, 'b_one', 2, {}, { place: 'nyc' })).status);
+        const n = await later(S);
+        const again = (await S.publish(bob, 'b_one', 3, {}, { place: 'nyc' })).status;
+        const m = await later(S);
+        say(n === 0 && m === 0, what + ', ' + wait / 1000 + ' s later its author ' + (way === 'a new version' ? 'publishes ' : '') + way + ' (' + r.join() + ', later ' + again + '): it is not public (' + n + ', ' + m + ')');
+        if (wait === 5000 && way === 'a new version') {
+          // the administrators can bring it back
+          const done = what === 'removed' && !(await S.call('GET', '/api/v1/admin/carts', { as: boss })).json.carts.some((c) => c.slug === 'b_one')
+            ? await S.publish(boss, 'b_one', 9) : await S.call('PATCH', '/api/v1/admin/carts/b_one', { as: boss, body: { status: 'active' } });
+          say(done.status < 300 && (await later(S)) === 3, what + ': an administrator brings it back (' + done.status + ')');
+        }
+      }
+    }
+  }
+}, [
+  ['a removal that leaves no decision', [[ROUTE, "    if (byAdmin) await kv.put('held:' + slug,", "    if (false) await kv.put('held:' + slug,"]]],
+  ['a removal by the author that takes the decision along', [[ROUTE, '    await removeCartRecords(kv, slug, true);', '    await removeCartRecords(kv, slug, held);']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('a name that the site takes', async (code, say) => {
+  // somebody's cart was held back and is gone; later the site ships a game of that name
+  for (const how of ['delisted, then removed by its author', 'removed by an administrator', 'removed by its author']) {
+    const S = site(code);
+    const boss = await S.login('boss');
+    const bob = await S.login('bob');
+    await S.publish(bob, 'moon_base', 1);
+    if (how[0] === 'd') await S.call('PATCH', '/api/v1/admin/carts/moon_base', { as: boss, body: { status: 'delisted' } });
+    settle();
+    await (how === 'removed by an administrator' ? S.call('DELETE', '/api/v1/admin/carts/moon_base', { as: boss }) : S.call('DELETE', '/api/v1/my-carts/moon_base', { as: bob }));
+    settle();
+    S.carts.push({ slug: 'moon_base', title: 'Moon Base', kind: 'game', version_code: 1, official: true, author: 'Ember Team', summary: '' });
+    S.texts.moon_base = '// from the site';
+    const l = (await S.list()).find((c) => c.slug === 'moon_base');
+    const t = await S.call('GET', '/api/v1/carts/moon_base/cart.ember');
+    const b = await S.call('GET', '/api/v1/leaderboards/moon_base');
+    say(l && l.title === 'Moon Base' && t.text === '// from the site' && b.status === 200, how + ': the game of the site is listed, downloaded and has its scoreboard (' + (l && l.title) + ', ' + t.status + ', ' + b.status + ')');
+  }
+}, [
+  ['a decision that outlives its cart and meets another', [[KVS, 'meta ? R.storeWins(meta, shipped) : !shipped && !!(own || held);', 'meta ? R.storeWins(meta, shipped) : !!(own || held);']]],
+]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+group('approved while it is reviewed', async (code, say) => {
+  let go = null;
+  const gate = new Promise((r) => { go = r; });
+  const S = site(code, { env: { EMBER_APPROVAL_QUEUE: '1', EMBER_OPENAI_API_KEY: 'k', EMBER_OPENAI_USE_MODERATION: '0', __AI_FETCH: async () => { await gate; return Response.json({ choices: [{ message: { content: JSON.stringify({ code_risk: 'high', ux_hazards: [], content_flags: [], confidence: 0.9, summary: 'not sure' }) } }] }); } } });
+  const boss = await S.login('boss');
+  const anna = await S.login('anna');
+  const p = S.publish(anna, 'watched', 5);
+  while (!S.W.raw('meta:watched') || !S.W.raw('index:slugs')) await new Promise((r) => setTimeout(r, 5));
+  pass(2000);
+  say((await S.call('POST', '/api/v1/admin/carts/watched/review', { as: boss, body: { action: 'approve' } })).status === 200, 'an administrator approves a cart while the reviewer still reads it');
+  pass(2000);
+  go();
+  say((await p).json.cart.status === 'active', 'the reviewer is not sure; the cart is public');
+  settle();
+  say((await S.slugs()).includes('watched'), 'and stays so');
+  // the approval was for that cart: taken off and published again under the same name, also with a lower number, it waits anew
+  settle();
+  await S.call('DELETE', '/api/v1/my-carts/watched', { as: anna });
+  settle();
+  for (const vc of [3, 6]) { const r = await S.publish(anna, 'watched', vc); settle(); say(r.status < 300 && !(await S.slugs()).includes('watched'), 'taken off and published again with number ' + vc + ' it waits (' + r.status + ')'); }
+}, [
+  ['the time of the review taken for that of the publishing', [[KVS, '!(st.published_at > held.updated_at))', '!(st.updated_at > held.updated_at))']]],
+  ['an approval for the name', [[KVS, ' && !(st.published_at > held.updated_at))', ')']]],
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------

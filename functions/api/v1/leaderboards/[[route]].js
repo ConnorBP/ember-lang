@@ -130,7 +130,7 @@ export async function onRequest(context) {
     const game = await findGame(env, rawUrl, slug);
     if (!game) return unknownCart();
 
-    const r = await S.submitScore(kv, env, slug, sub, sender, game.fromStore);
+    const r = await S.submitScore(kv, env, slug, sub, R.homeOf(request.headers.get('cf-connecting-ip')), game.fromStore);
     if (r.status !== 200) return jsonResp(r.status, { ok: false, error: r.error });
     return jsonResp(200, {
       ok: true, slug, board: sub.board, tag: sub.tag,
