@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.5.3';
+export const KIT_VERSION = '1.6.0';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)
@@ -830,11 +830,12 @@ const REGION_MAX = 2 * 1024 * 1024, REGION_TOTAL = 64 * 1024 * 1024;   // the pa
  * or a fault): those are in .compile and .fault. It throws KitError for wrong use.
  */
 export class Game {
-  static async boot(env, project, { seed = 42, savesDir = null, keep = null, caps = null } = {}) {
+  static async boot(env, project, { seed = 42, savesDir = null, keep = null, caps = null, board = null } = {}) {
     const g = new Game(env, project, { seed, savesDir });
     if (savesDir && !keep && savesMode(savesDir) === 'file') { keep = await readSavesFile(env, savesDir); g.fromFile = keep.info; }
     g.capsOverride = caps;   // --pad-caps N: what the game is told the player holds (the live report says what the page told it)
     await g.start(keep);
+    if (board && g.loaded) g.setBoard(board.mode, board);
     return g;
   }
   constructor(env, project, { seed, savesDir }) {
@@ -1023,9 +1024,66 @@ export class Game {
     this.pollRegions();
     this.pumpBlobs();
     this.pollRegions();
+    if (this.lb) this.pumpBoard();
     if (rc === 1) { this.faultFrom(parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())), 'tick'); return false; }
     if (rc === 2 && this.tick === 1) { this.fault = { tick: 1, message: 'the game has no @on_tick function, so nothing runs', file: this.project.name, line: 0, phase: 'tick', hint: '' }; return false; }
     return true;
+  }
+
+  /**
+   * A pretend scoreboard, so that a game can be tried with lb_available() = 1: mode 'on' (five names), 'full' (twenty), 'empty' (none yet),
+   * 'broken' (every request fails: lb_status() becomes 3), 'off' (no board: lb_available() = 0, the default). The answer to a fetch or a
+   * submit comes `delay` ticks later (default 30), as it does over a network; the status is 1 until then. What the game sent is in
+   * this.lb.submits: { tick, board, tag, score }. The same player keeps the best score, as the site does.
+   */
+  setBoard(mode = 'on', opts = {}) {
+    const M = this.M;
+    if (mode === 'off' || mode === false || mode === null) { this.lb = null; this.boardSpec = null; if (typeof M._ec_lb_set_enabled === 'function') M._ec_lb_set_enabled(0); return this; }
+    if (!['on', 'full', 'empty', 'broken'].includes(mode)) throw new KitError('The pretend scoreboard is "on", "full", "empty", "broken" or "off", not "' + tame(mode, 30) + '".', 2);
+    if (typeof M._ec_lb_set_cart !== 'function') throw new KitError('This engine has no scoreboard to pretend with.', 1);
+    const delay = opts.delay === undefined ? 30 : Number(opts.delay);
+    if (!Number.isInteger(delay) || delay < 0 || delay > 3600) throw new KitError('The scoreboard answers after a whole number of ticks from 0 to 3600.', 2);
+    const names = ['ASH', 'BRAM', 'CORA', 'DEX', 'ELM', 'FOX', 'GUS', 'HANA', 'IVY', 'JET', 'KIT', 'LEO', 'MIA', 'NOX', 'OLA', 'PIP', 'QUIN', 'ROO', 'SOL', 'TAM'];
+    const count = mode === 'full' ? 20 : mode === 'on' ? 5 : 0;
+    const start = opts.entries ? opts.entries.map(([tag, score]) => ({ tag: String(tag).toUpperCase(), score: Number(score) })) : names.slice(0, count).map((tag, i) => ({ tag, score: 20000 - i * 900 }));
+    this.lb = { mode, delay, entries: start, pending: [], submits: [], fetches: 0, answered: 0 };
+    this.boardSpec = { mode, delay, entries: opts.entries };
+    const put = (list) => { const base = M._ec_market_buffer(list.reduce((n, t) => n + t.length + 1, 0)); const ptrs = []; let off = 0; for (const t of list) { const b = enc.encode(t); M.HEAPU8.set(b, base + off); M.HEAPU8[base + off + b.length] = 0; ptrs.push(base + off); off += b.length + 1; } return ptrs; };
+    const ptrs = put(['boardtest', '0'.repeat(64)]);
+    M._ec_lb_set_enabled(1);
+    M._ec_lb_set_cart(ptrs[0], ptrs[1], 1);
+    return this;
+  }
+
+  /** Takes the game's requests to the pretend scoreboard and answers the ones that are due. */
+  pumpBoard() {
+    const M = this.M, lb = this.lb;
+    const type = M._ec_lb_take_request();
+    if (type) {
+      const str = (ptr, len) => M.UTF8ToString(ptr, len);
+      const req = { type, due: this.tick + lb.delay, board: str(M._ec_lb_req_board_ptr(), M._ec_lb_req_board_len()), tag: str(M._ec_lb_req_tag_ptr(), M._ec_lb_req_tag_len()), score: M._ec_lb_req_score() };
+      if (type === 2) lb.submits.push({ tick: this.tick, board: req.board, tag: req.tag, score: req.score });
+      else lb.fetches++;
+      lb.pending.push(req);
+    }
+    while (lb.pending.length && lb.pending[0].due <= this.tick) {
+      const r = lb.pending.shift();
+      lb.answered++;
+      if (lb.mode === 'broken') { M._ec_lb_set_status(3); continue; }
+      let rank = 0;
+      if (r.type === 2) {
+        const at = lb.entries.find((e) => e.tag === r.tag);
+        if (at) at.score = Math.max(at.score, r.score); else lb.entries.push({ tag: r.tag, score: r.score });
+        lb.entries.sort((a, b) => b.score - a.score);
+        if (lb.entries.length > 20) lb.entries.length = 20;
+        rank = lb.entries.findIndex((e) => e.tag === r.tag) + 1;
+      }
+      M._ec_lb_clear_entries();
+      const base = M._ec_market_buffer(64);
+      lb.entries.forEach((e, i) => { const b = enc.encode(e.tag); M.HEAPU8.set(b, base); M.HEAPU8[base + b.length] = 0; M._ec_lb_add_entry(i + 1, base, e.score); });
+      if (r.type === 2) M._ec_lb_set_my_rank(rank);
+      M._ec_lb_set_status(2);
+    }
   }
 
   /** Runs every frame of a key script (and stops early at a fault). */
@@ -1144,7 +1202,37 @@ export function gameHints(project) {
   const all = names.map((f) => project.files[f]).join('\n');
   if (!/\bmusic\s*\(|\bmusic_queue\s*\(|\bmusic_cue\s*\(/.test(all)) hints.push('The game has no music. A tune changes how it feels more than anything else you can add: read the ember-music skill, write the tune in music.ember as the Music tab writes it, and play it from boot(); then run node ember-kit.mjs music game.');
   else hints.push('Music: run node ember-kit.mjs music game. You cannot hear it, so it draws the notes and says in words what is weak.');
-  if (!/@shader|\blit\s*\(|\blight\s*\(/.test(all)) hints.push('The game has no light and no shader. Look is the next thing a player sees: read the ember-look skill; a sky, water, mist or glow (@shader, light()) costs a few lines and takes one of the five ready looks.');
+  const code = all.replace(/\/\/[^\n]*/g, '');
+  if (!/@shader\b/.test(code)) hints.push('No @shader in this game.' + (/\blight\s*\(/.test(code) ? ' It has light(), which dims, but no picture of its own.' : ' It has no light either.') + ' The starter had one. Water, sky, light, fog, glass and ground look flat without: ember-look has five to copy (night, sunset, water, embers, mist), a few lines each. Decide it, do not forget it; the pictures of play say which area is flattest.');
+  const scoreName = scoreGlobal(project);
+  if (scoreName && !/\blb_submit\s*\(|\blb_ui_run_end\w*\s*\(/.test(all)) hints.push('The game counts "' + scoreName + '" and never sends it to the scoreboard, so nobody can compare. Two lines do it (and one global: global sent: i64 = 0;): where a run starts, `sent = 0;`; where the run ends (game over or win), `if (sent == 0 && lb_available() != 0) { sent = 1; lb_submit("PLAYER", ' + scoreName + '); }` (a tag of 3 to 8 capitals or digits; send once per finished run, never every tick). Offline it does nothing, so the game plays as before. More: docs "lb_submit".');
+  return hints;
+}
+
+/** The global a game counts points or time in (score, points, time ...), or '' when it has none. */
+export function scoreGlobal(project) {
+  const all = Object.values(project.files).join('\n').replace(/\/\/[^\n]*/g, '');
+  for (const m of all.matchAll(/\bglobal\s+(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(?:i64|i32|u32|f32)/g)) {
+    const n = m[1];
+    if (/^(score|points|pts|hiscore|high_?score|best|time|timer|elapsed|seconds|moves|steps|clock|time_left|best_time)$/i.test(n) || /score/i.test(n)) return n;
+  }
+  return '';
+}
+
+/** Hints about the tunes: none is said by gameHints; one tune for everything, tunes that are never played, or all started in one place. */
+export function tuneHints(tunes) {
+  const hints = [];
+  const mains = tunes.filter((t) => t.call !== 'music_cue');
+  if (!mains.length) return hints;
+  const where = (t) => t.name + (t.playedFrom.length ? ' is played from ' + t.playedFrom.map((p) => p.fn + '() (' + p.file + ':' + p.line + ')').join(', ') : ' is played from nowhere');
+  const listing = mains.map(where).join('; ');
+  if (mains.length === 1) hints.push('One tune for everything: ' + listing + '. A game has moments, and each wants its own tune: the title, the play, the danger and the end. Write three more in music.ember (ember-music) and start each where its moment starts (title in boot(), danger when the threat is close, end at game over or win), with music_cue() for a short jingle on win and lose.');
+  else {
+    const starts = new Set(mains.flatMap((t) => t.playedFrom.map((p) => p.fn)));
+    const never = mains.filter((t) => !t.playedFrom.length);
+    if (never.length) hints.push('Tunes that nothing plays: ' + never.map((t) => t.name).join(', ') + '. Where they are played: ' + listing + '. Start each where its moment starts, or take it out.');
+    else if (starts.size === 1) hints.push('All ' + mains.length + ' tunes are started in the same function, ' + [...starts][0] + '(): ' + listing + '. Tunes only change the feeling when they change with the moment: start the danger tune when the threat is close and the end tune at game over or win.');
+  }
   return hints;
 }
 
@@ -1158,6 +1246,7 @@ export async function cmdCheck(env, { path: target }) {
     const lines = ['check ' + g.project.name + ': ok (' + plural(files, 'file') + ', ' + fmtInt(g.bundle.bytes) + ' bytes, compiled in ' + Math.round(c.ms) + ' ms)'];
     if (c.warnings.length) lines.push(...formatProblems(c.warnings.map((w) => ({ ...w, msg: 'warning: ' + w.msg }))));
     const hints = gameHints(g.project);
+    try { const { MF } = await env.page.music(); hints.push(...tuneHints(tunesOfGame(MF, g.project))); } catch { /* a hint is never worth a failed check */ }
     for (const h of hints) lines.push('hint: ' + h);
     return { ok: true, code: 0, text: lines.join('\n'), data: { ok: true, files, ms: Date.now() - t0, warnings: c.warnings, hints } };
   }
@@ -1229,6 +1318,79 @@ function takeSwaps(env, given, ticks) {
   return out;
 }
 
+/** A picture as a short word: 10 x 9 cells of 16 x 16 pixels, each cell's mean light in eight steps. Two pictures with the same word look the same at a glance. */
+function coarsePicture(pic) {
+  const out = [];
+  for (let cy = 0; cy + 16 <= pic.h; cy += 16) for (let cx = 0; cx + 16 <= pic.w; cx += 16) {
+    let sum = 0;
+    for (let y = 0; y < 16; y += 2) for (let x = 0; x < 16; x += 2) { const i = ((cy + y) * pic.w + cx + x) * 3; sum += pic.rgb[i] * 3 + pic.rgb[i + 1] * 6 + pic.rgb[i + 2]; }
+    out.push(Math.min(7, Math.floor(sum / 64 / 10 / 255 * 8)));
+  }
+  return out.join('');
+}
+
+const CROP_SCALE = 4;
+/** --crop X,Y[,SIZE]: the centre as numbers or names of globals (px,py or boat.x,boat.y), the square in pixels (default 32, 8 to 80). */
+function parseCrop(text) {
+  const parts = String(text).split(',').map((x) => x.trim());
+  if (parts.length < 2 || parts.length > 3) throw new KitError('--crop wants X,Y or X,Y,SIZE: numbers or names of globals, e.g. --crop px,py or --crop 80,72,48.');
+  const size = parts[2] === undefined ? 32 : Number(parts[2]);
+  if (!Number.isInteger(size) || size < 8 || size > 80) throw new KitError('--crop SIZE is a whole number of pixels from 8 to 80.');
+  for (const n of parts.slice(0, 2)) if (!/^-?\d+$/.test(n) && !/^[A-Za-z_][\w.\[\]]*$/.test(n)) throw new KitError('--crop: "' + tame(n, 40) + '" is neither a number nor the name of a global.');
+  return { x: parts[0], y: parts[1], size, label: parts[0] + ',' + parts[1] };
+}
+
+/** The square of a picture around the place the crop names, cut out and made CROP_SCALE times bigger. */
+function cropAround(g, pic, crop) {
+  const val = (n) => { if (/^-?\d+$/.test(n)) return Number(n); const v = Number(g.get(n)); return Number.isFinite(v) ? v : 0; };
+  const cx = val(crop.x), cy = val(crop.y), size = Math.min(crop.size, pic.w, pic.h);
+  const x0 = Math.max(0, Math.min(pic.w - size, Math.round(cx - size / 2))), y0 = Math.max(0, Math.min(pic.h - size, Math.round(cy - size / 2)));
+  const out = new Uint8Array(size * size * 3);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const i = ((y0 + y) * pic.w + x0 + x) * 3, o = (y * size + x) * 3; out[o] = pic.rgb[i]; out[o + 1] = pic.rgb[i + 1]; out[o + 2] = pic.rgb[i + 2]; }
+  return { rgb: enlarge(out, size, size, CROP_SCALE), w: size * CROP_SCALE, h: size * CROP_SCALE, size, at: [x0, y0] };
+}
+
+/**
+ * What the pictures of a play say about the PLACE: one pattern over the whole picture (a ground texture used as a picture), or
+ * an almost empty picture. Each is a note, not an error. A picture of `n` shots: busy = 8 x 8 blocks with a lot of change inside.
+ */
+export function pictureNotes(shots, opts = {}) {
+  const notes = [];
+  const made = [];
+  for (const s of shots) {
+    if (!s.w || !s.h || s.tick === 0) continue;   // (the picture at tick 0 is the empty screen before the first draw)
+    const { w, h, rgb } = s;
+    let busy = 0, blocks = 0;
+    const count = new Map();
+    for (let by = 0; by + 8 <= h; by += 8) for (let bx = 0; bx + 8 <= w; bx += 8) {
+      blocks++;
+      let change = 0;
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const i = ((by + y) * w + bx + x) * 3;
+        if (x < 7 && (rgb[i] !== rgb[i + 3] || rgb[i + 1] !== rgb[i + 4] || rgb[i + 2] !== rgb[i + 5])) change++;
+        if (y < 7 && (rgb[i] !== rgb[i + w * 3] || rgb[i + 1] !== rgb[i + w * 3 + 1] || rgb[i + 2] !== rgb[i + w * 3 + 2])) change++;
+      }
+      if (change >= 28) busy++;   // more than a fifth of the 112 neighbour pairs change: a texture, not a shape or an edge
+    }
+    for (let i = 0; i < rgb.length; i += 3) { const k = (rgb[i] << 16) | (rgb[i + 1] << 8) | rgb[i + 2]; count.set(k, (count.get(k) || 0) + 1); }
+    let top = 0;
+    for (const n of count.values()) if (n > top) top = n;
+    let topKey = -1;
+    for (const [k, n] of count) if (n === top) { topKey = k; break; }
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let i = 0, px = 0; i < rgb.length; i += 3, px++) { if (((rgb[i] << 16) | (rgb[i + 1] << 8) | rgb[i + 2]) === topKey) { const x = px % w, y = (px / w) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+    made.push({ busy: Math.round(busy / Math.max(1, blocks) * 100), one: Math.round(top / (w * h) * 100), box: [x0, y0, x1, y1] });
+  }
+  if (!made.length) return notes;
+  const low = Math.min(...made.map((m) => m.busy));
+  if (low >= 70) notes.push('note: the same kind of pattern covers at least ' + low + ' percent of the picture in every shot (' + made.length + (made.length === 1 ? ' shot' : ' shots') + '). A pattern shader is a ground, not a picture: give the picture a PLACE (a horizon or a ground, something near and something far, one thing that moves by itself) and keep the pattern to the ground (ember-look, "A picture needs a place").');
+  const last = made[made.length - 1];
+  const flat = Math.min(...made.map((m) => m.one));
+  if (opts.hasShader === false && flat >= 35 && last.one < 88) notes.push('note: no @shader in this game, and one flat colour covers ' + flat + ' percent of the picture or more in every shot (in the last one it spans x ' + last.box[0] + ' to ' + last.box[2] + ', y ' + last.box[1] + ' to ' + last.box[3] + '). Water, sky, light, fog, glass and ground look flat without one: ember-look has five to copy, and the starter had one.');
+  if (last.one >= 88) notes.push('note: the last picture is almost empty (' + last.one + ' percent is one colour). A first minute needs something to look at: the place, what moves, what the player must reach (ember-look, "A picture needs a place").');
+  return notes;
+}
+
 export async function cmdPlay(env, a) {
   if (!a.path) throw new KitError('play needs a game: play FILE --keys "right 30" ...');
   const seed = a.seed === undefined ? 42 : Number(a.seed);
@@ -1267,17 +1429,24 @@ export async function cmdPlay(env, a) {
     if (!Number.isInteger(caps) || caps < 0 || caps > 65535) throw new KitError('--pad-caps needs a whole number from 0 to 65535 (what the game is told the player holds: 384 is keyboard and mouse).');
   }
   const swaps = takeSwaps(env, a.swaps, ticks);
-  const g = await Game.boot(env, project, { seed, savesDir, keep, caps });
+  let board = null;
+  if (a.board !== undefined) {
+    board = { mode: String(a.board), delay: a.boardDelay };
+    if (!['on', 'full', 'empty', 'broken', 'off'].includes(board.mode)) throw new KitError('--board is on, full, empty, broken or off (a pretend scoreboard the game can talk to), not "' + tame(board.mode, 30) + '".');
+  }
+  const crop = a.crop === undefined ? null : parseCrop(a.crop);
+  const g = await Game.boot(env, project, { seed, savesDir, keep, caps, board });
   if (!g.loaded) {
     return { ok: false, code: 1, text: 'play ' + g.project.name + ': does not compile.\n' + formatProblems(g.compile.errors).join('\n'), data: { ok: false, errors: g.compile.errors } };
   }
   const shots = [], watched = [];
   const snap = (t) => {
-    if (wanted.includes(t) && !shots.some((s) => s.tick === t)) shots.push({ tick: t, ...g.picture(1) });
+    if (wanted.includes(t) && !shots.some((s) => s.tick === t)) { const pic = g.picture(1); shots.push({ tick: t, ...pic, crop: crop ? cropAround(g, pic, crop) : null }); }
     if (watch.length && wanted.includes(t)) watched.push('t' + t + ' ' + listWatch(g, watch).join(' '));
   };
   snap(0);
   let next = 0;
+  const news = ticks >= 660 ? { seen: new Set(), lastNew: 0, soundsAt: 0, worst: { from: 0, to: 0 } } : null;   // "nothing new to see or hear": the longest stretch without a picture or a sound not met before
   for (let t = 0; t < ticks; t++) {
     while (next < swaps.length && swaps[next].tick <= g.tick) {   // the game changes under the player here, as in the live page
       const r = await g.swap(swaps[next].project);
@@ -1288,6 +1457,14 @@ export async function cmdPlay(env, a) {
     const f = frames[t] || { mask: 0, axes: [0, 0, 0, 0] };
     if (!g.step(f.mask, f.axes, f.raw)) break;
     snap(g.tick);
+    if (news && g.tick % 15 === 0) {
+      const key = coarsePicture(g.picture(1));
+      const fresh = !news.seen.has(key) || g.sounds > news.soundsAt;
+      news.soundsAt = g.sounds;
+      news.seen.add(key);
+      if (fresh) news.lastNew = g.tick;
+      else if (g.tick - news.lastNew > news.worst.to - news.worst.from) news.worst = { from: news.lastNew, to: g.tick };
+    }
   }
   if (!g.fault) while (next < swaps.length && swaps[next].tick <= g.tick) { await g.swap(swaps[next++].project); }   // (a swap after the last tick: its @on_reload can fail too)
   if (g.fault) { if (!shots.some((s) => s.tick === g.tick)) { wanted.push(g.tick); snap(g.tick); } }   // the picture at the fault is always kept
@@ -1300,6 +1477,14 @@ export async function cmdPlay(env, a) {
     writeFileAtomic(f, pngEncode(enlarge(s.rgb, s.w, s.h, 3), s.w * 3, s.h * 3), env.root);
     s.file = displayPath(f);
     files.push(s.file);
+  }
+  const cropFiles = [];
+  for (const s of shots) {
+    if (!s.crop) continue;
+    const f = path.join(dir, 'crop-' + String(s.tick).padStart(6, '0') + '.png');
+    writeFileAtomic(f, pngEncode(s.crop.rgb, s.crop.w, s.crop.h), env.root);
+    cropFiles.push(displayPath(f));
+    s.crop.file = displayPath(f);
   }
   let sheet = null, onSheet = 0;
   if (shots.length > 1 || a.sheet) {
@@ -1325,6 +1510,10 @@ export async function cmdPlay(env, a) {
     const mean = Math.round(sum / px * 100), share = Math.round(light / px * 100);
     if (share < 10 && mean < 14) lines.push('note: the last picture is very dark (mean light ' + mean + ' of 100; only ' + share + ' percent of it is light). A player sees only what is lit: at least a third of the picture, and all of it where the player looks, should be lighter than the middle of the palette (ember-look, "Not too dark").');
   }
+  if (news && news.worst.to - news.worst.from >= 600) lines.push('note: nothing new to see or hear from tick ' + news.worst.from + ' to ' + news.worst.to + ' (' + Math.round((news.worst.to - news.worst.from) / 60) + ' seconds): the pictures only repeat what came before and no new sound starts. A first minute needs something new every few seconds: a line, a new place, a sound, a choice.');
+  for (const n of pictureNotes(shots, { hasShader: /@shader\b/.test(g.bundle.text.replace(/\/\/.*$/gm, '')) })) lines.push(n);
+  if (cropFiles.length) lines.push('crop: ' + (cropFiles.length > 4 ? cropFiles.length + ' files in ' + displayPath(dir) : cropFiles.join(', ')) + ' (' + shots[0].crop.size + ' x ' + shots[0].crop.size + ' pixels around ' + crop.label + ', at ' + CROP_SCALE + ' times their size: is the thing the player steers recognisable without its title, and at least 16 pixels?)');
+  if (g.lb) lines.push('scoreboard (pretend, "' + g.lb.mode + '", answers after ' + g.lb.delay + ' ticks): ' + plural(g.lb.fetches, 'fetch', 'fetches') + ', ' + plural(g.lb.submits.length, 'submission') + (g.lb.submits.length ? ': ' + g.lb.submits.slice(0, 6).map((x) => x.tag + ' ' + x.score + ' on "' + x.board + '" at tick ' + x.tick).join(', ') + (g.lb.submits.length > 6 ? ', ...' : '') : ''));
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
   if (g.trace.length) {
     // the same line again and again (a game that traces every tick) is one line with a count
@@ -1407,6 +1596,10 @@ export class TestGame {
   pixel(x, y) { return this.g.pixel(x, y); }
   log() { return this.g.trace.map((t) => t.text); }
   cost() { return this.g.cost(); }
+  /** A pretend scoreboard: board('on' | 'full' | 'empty' | 'broken' | 'off', { delay: 30 }). The game sees lb_available() = 1 and is answered `delay` ticks after each request. */
+  board(mode = 'on', opts = {}) { this.alive(); this.g.setBoard(mode, opts); return this; }
+  /** What the game sent to the pretend scoreboard: [{ tick, board, tag, score }]. */
+  sent() { return this.g.lb ? this.g.lb.submits.map((x) => ({ ...x })) : []; }
   /** Saves a picture (3x) as .ember-kit/out/<test>-<name>.png and gives its path. */
   shot(name) {
     const clean = String(name || 'shot' + this.shotCount++).replace(/[^A-Za-z0-9_-]+/g, '_');
@@ -1430,7 +1623,7 @@ export class TestGame {
   /** A new game from the start, same seed. restart({ keepSaves: true }) keeps the save slots and big saves. */
   async restart({ keepSaves = false } = {}) {
     const keep = keepSaves ? this.g.keepAll() : null;
-    this.g = await Game.boot(this.env, this.g.project, { seed: this.g.seed, savesDir: null, keep, caps: this.g.capsOverride });
+    this.g = await Game.boot(this.env, this.g.project, { seed: this.g.seed, savesDir: null, keep, caps: this.g.capsOverride, board: this.g.boardSpec });
     if (!this.g.loaded) throw new ExpectError('the game does not compile after restart');
     return this;
   }
@@ -1676,6 +1869,9 @@ function takeWaysAway(print) {
 // ---- soak ----
 
 const SOAK_SECONDS = 90;
+const SOAK_RUNS = 40;         // enough: 40 runs of 3,600 ticks without a fault; again only after the rules of the game change
+const SOAK_ENOUGH = 40;
+const soakWorkersDefault = () => Math.max(1, Math.min(8, (os.availableParallelism ? os.availableParallelism() : os.cpus().length) - 1));
 
 /** A small repeatable random generator. */
 export function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -1719,8 +1915,8 @@ export function padWanted(text) {
 }
 
 export async function cmdSoak(env, a) {
-  if (!a.path) throw new KitError('soak needs a game: soak FILE [--runs 50] [--ticks 3600]');
-  const runs = a.runs === undefined ? 50 : Number(a.runs), ticks = a.ticks === undefined ? 3600 : Number(a.ticks);
+  if (!a.path) throw new KitError('soak needs a game: soak FILE [--runs 40] [--workers N] [--ticks 3600]');
+  const runs = a.runs === undefined ? SOAK_RUNS : Number(a.runs), ticks = a.ticks === undefined ? 3600 : Number(a.ticks);
   const seed0 = a.seed === undefined ? 1 : Number(a.seed);
   if (![runs, ticks, seed0].every(Number.isInteger) || runs < 1 || ticks < 1 || runs > 2000 || ticks > 300000) throw new KitError('soak: --runs 1..2000, --ticks 1..300000, --seed a whole number.');
   const project = loadProject(a.path, env.root);
@@ -1732,8 +1928,31 @@ export async function cmdSoak(env, a) {
   const seconds = a.seconds === undefined ? SOAK_SECONDS : Number(a.seconds);
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) throw new KitError('soak: --seconds needs a whole number from 1 to 3600.');
   const started = Date.now(), end = started + seconds * 1000;   // (an agent's shell gives up after two minutes: better a short answer than none)
+  // with no --runs given the time is the measure: as many of the 40 runs as fit, but at least 10 (a worker does its share of those first)
+  const minRuns = a.minRuns !== undefined ? Number(a.minRuns) : (a.runs === undefined ? Math.min(10, runs) : 0);
+  const workersAsked = a.workers === undefined ? 0 : Number(a.workers);
+  if (a.workers !== undefined && (!Number.isInteger(workersAsked) || workersAsked < 1 || workersAsked > 16)) throw new KitError('soak: --workers 1..16 (default: the processors of this computer, at most 8).');
+  const workers = Math.min(workersAsked || soakWorkersDefault(), runs);
+  if (workers > 1) {
+    // several processes, each with its own seeds: 40 runs of an hour of play in one call, not 26 calls of four
+    const per = Math.floor(runs / workers), extra = runs % workers;
+    let next = seed0;
+    const jobs = [];
+    for (let w = 0; w < workers; w++) {
+      const n = per + (w < extra ? 1 : 0);
+      jobs.push(soakWorker(env, a, { runs: n, seed: next, ticks, seconds: Math.max(1, seconds - 3), minRuns: Math.min(n, Math.ceil(minRuns / workers)) }));
+      next += n;
+    }
+    const got = await Promise.all(jobs);
+    const bad = got.find((g) => g.ok === false && g.errors);
+    if (bad) return { ok: false, code: 1, text: 'soak ' + project.name + ': does not compile.\n' + formatProblems(bad.errors).join('\n'), data: { ok: false, errors: bad.errors } };
+    const findings = got.flatMap((g) => g.findings || []).sort((x, y) => x.seed - y.seed);
+    const kindN = (k) => findings.filter((f) => f.kind === k).length;
+    return soakReport(project, { played: got.reduce((n, g) => n + (g.runs || 0), 0), runs, ticks, seed0, seconds, started, findings, near: kindN('over-budget'), slow: kindN('slow'), still: kindN('frozen-picture'),
+      worst: Math.max(0, ...got.map((g) => g.worstPct || 0)), pad: got[0].pad || padAsked, padAsked, workers, timed: a.runs === undefined });
+  }
   let played = 0;
-  for (let i = 0; i < runs && Date.now() < end; i++) {
+  for (let i = 0; i < runs && (Date.now() < end || played < minRuns); i++) {
     const seed = seed0 + i;
     if (!pad) {   // the game's text says what it reads: a stick or a Plus button
       const first = await Game.boot(env, project, { seed });
@@ -1748,7 +1967,7 @@ export async function cmdSoak(env, a) {
     for (const f of frames) {
       if (!g.step(f.mask, f.axes)) break;
       ranTo = g.tick;
-      if (g.tick % 30 === 0) { hashes.add(g.frameHash()); if (Date.now() > end) break; }
+      if (g.tick % 30 === 0) { hashes.add(g.frameHash()); if (Date.now() > end && played >= minRuns) break; }
     }
     if (g.fault || ranTo === ticks) played++;
     else break;   // out of time in the middle of a run: it does not count
@@ -1764,16 +1983,41 @@ export async function cmdSoak(env, a) {
       if (ticks >= 300 && hashes.size <= 1) { still++; findings.push({ kind: 'frozen-picture', seed, message: 'the picture never changed in ' + ticks + ' ticks (is the game waiting for a button the random player never pressed? that is fine for a title screen)', repeat }); }
     }
   }
+  return soakReport(project, { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers: 1, timed: a.runs === undefined });
+}
+
+/** One worker of a parallel soak: the kit again, for its own seeds, answering in JSON. */
+function soakWorker(env, a, part) {
+  const args = [SELF, 'soak', a.path, '--runs', String(part.runs), '--seed', String(part.seed), '--ticks', String(part.ticks), '--seconds', String(part.seconds), '--workers', '1', '--min-runs', String(part.minRuns), '--json', '--offline'];
+  if (a.pad !== undefined) args.push('--pad', String(a.pad));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { cwd: env.root || process.cwd(), env: { ...process.env, ...(env.site.base === DEFAULT_SITE ? {} : { EMBER_SITE: env.site.base }), EMBER_KIT_OFFLINE: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => reject(new KitError('soak: a worker could not be started (' + tame(e && e.message, 120) + '). Try --workers 1.')));
+    child.on('close', () => {
+      try { resolve(JSON.parse(out)); } catch { reject(new KitError('soak: a worker gave no answer (' + tame((err || out).trim().split('\n').pop() || 'nothing', 200) + '). Try --workers 1.')); }
+    });
+  });
+}
+
+function soakReport(project, r) {
+  const { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers, timed } = r;
+  const enoughRuns = timed ? 10 : SOAK_ENOUGH;   // the time is the measure when --runs is not given: as many as fit in the seconds, at least 10
   const faults = findings.filter((f) => f.kind === 'fault');
-  const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
+  const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (' + (played < runs && workers > 1 ? 'seeds from ' + seed0 + ', the workers got through different numbers of them' : 'seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1)) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
   lines.push('pad: ' + (pad === 'plus' ? 'Plus (both sticks, X Y, L R L2 R2 L3 R3 as well as the buttons)' : 'Pocket (the classic buttons only; --pad plus plays sticks and the Plus buttons too)') + (padAsked === 'auto' ? ', chosen from the game' : ''));
   lines.push(findings.length ? plural(faults.length, 'fault') + ', ' + plural(near, 'run') + ' near the budget, ' + plural(slow, 'run') + ' too slow for 60 frames a second, ' + plural(still, 'run') + ' with a frozen picture' : 'no faults, nothing near the budget, fast enough, the picture moves in every run');
   for (const f of findings.slice(0, 6)) lines.push('  seed ' + f.seed + ': ' + f.kind + (f.tick ? ' at tick ' + f.tick : '') + ': ' + f.message + (f.at ? '  at ' + f.at : '') + '\n    repeat: ' + f.repeat);
   if (findings.length > 6) lines.push('  ... and ' + (findings.length - 6) + ' more findings');
   if (played < runs) lines.push('stopped after ' + seconds + ' seconds: ' + played + ' of ' + runs + ' runs were played (--seconds N gives more time, --ticks N makes the runs shorter)');
   if (!played) lines[1] = 'nothing can be said yet: not one run was finished';
+  // what is enough: the agent must not soak after every small change
+  if (!faults.length && !near && played >= enoughRuns) lines.push('enough: ' + played + ' runs without a fault' + (played < runs ? ' (that many fit in ' + seconds + ' seconds here)' : '') + '. Run soak again only after a change of rules, not after each small change; once, at the end, is the way.');
+  else if (!faults.length && !near && played > 0) lines.push('not enough yet (' + played + ' of ' + enoughRuns + ' runs): run soak once, at the end of the work, with ' + (played < runs ? '--seconds 120 (the tool of an agent usually allows 130) or --ticks 1800 for shorter runs.' : '--runs ' + enoughRuns + ' or more.'));
   const bad = faults.length > 0 || near > 0 || !played;
-  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst, pad: pad || padAsked } };
+  return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst, pad: pad || padAsked, workers } };
 }
 
 // ---- docs ----
@@ -3082,6 +3326,8 @@ const MCP_TOOLS = [
     inputSchema: { type: 'object', properties: {
       path: { type: 'string', description: 'A .ember file or folder (default game).' },
       keys: { type: 'string', description: 'The key script. Empty means no buttons.' },
+      board: { type: 'string', enum: ['on', 'full', 'empty', 'broken', 'off'], description: 'A pretend scoreboard: the game sees lb_available() = 1 and is answered 30 ticks after each request; what it sent is listed.' },
+      crop: { type: 'string', description: 'X,Y or X,Y,SIZE (numbers or names of globals, e.g. px,py): a picture of the square around that place at four times its size, to see whether the hero is recognisable.' },
       ticks: { type: 'integer', description: 'How many ticks (60 per second). Default: the length of the keys, or 60.' },
       seed: { type: 'integer', description: 'Random seed (default 42). Same seed and keys give the same result.' },
       shots: { type: 'string', description: 'Ticks to photograph: "1,60,120" or "every:30" or "last" (default last). Several make one contact sheet.' },
@@ -3094,8 +3340,8 @@ const MCP_TOOLS = [
       pictures: { type: 'string', enum: ['sheet', 'none'], description: 'Send the picture back (default) or only write files.' } }, additionalProperties: false } },
   { name: 'ember_test', description: 'Run the game tests (tests/*.test.mjs, JavaScript) of the project; each test plays the game and checks values and pictures. They run in a process of their own' + (lockFlags() ? ' that is locked in: it reads only their folder, writes only pictures and starts no programs (the report\'s last line says what this Node locks).' : '. THIS NODE HAS NO LOCK for it: the tests run with all rights of the user, like any program.'),
     inputSchema: { type: 'object', properties: { files: { type: 'array', items: { type: 'string' }, description: 'Test files (default all in tests/).' } }, additionalProperties: false } },
-  { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Stops after 90 seconds and says how far it got.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 20.' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' }, pad: { type: 'string', enum: ['auto', 'pocket', 'plus'], description: 'auto (default): the players use both sticks and the Plus buttons when the game reads them; plus or pocket to force one.' } }, additionalProperties: false } },
+  { name: 'ember_soak', description: 'Run many repeatable random players against the game to find faults, ticks over the budget, slow games and frozen pictures; each finding comes with the keys that repeat it. Uses several processes, so 40 runs of a minute of play end in one call well under 100 seconds; says when that is enough. Stops after 90 seconds and says how far it got.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, runs: { type: 'integer', description: 'Default 40, which is enough: run it once, at the end.' }, workers: { type: 'integer', description: 'Processes at once (default: the processors here, at most 8).' }, ticks: { type: 'integer', description: 'Per run, default 3600 (one minute).' }, seed: { type: 'integer' }, pad: { type: 'string', enum: ['auto', 'pocket', 'plus'], description: 'auto (default): the players use both sticks and the Plus buttons when the game reads them; plus or pocket to force one.' } }, additionalProperties: false } },
   { name: 'ember_live', description: 'Serve the real Ember Pocket web app on this computer with the project\'s game open (http://127.0.0.1:PORT/): the person watches and plays in the browser while you build; at every save of the game\'s files the page swaps to the new version by itself (or shows file:line and message when it does not compile). When the person wants to watch, call it FIRST, before you write the game (it can start with the game that is there), and write them the address at once, before your next call (they do not see the results of your tools). A second call gives the same address. With report=true: the last thing the person sent from the page; call it whenever they say "it crashed", "it broke" or "that was a bug" (a fault is sent by itself): what happened, file and line, tick, a picture, the ember_play call that repeats it, and whether it does. Ends with this server.',
     inputSchema: { type: 'object', properties: {
       path: { type: 'string', description: 'A .ember file or folder (default game).' },
@@ -3129,10 +3375,10 @@ export async function mcpCall(env, name, args) {
   let r;
   switch (name) {
     case 'ember_check': r = await cmdCheck(env, { path: defaultTarget(env.root, args.path) }); break;
-    case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, pad: args.pad, swaps: args.swaps, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch }); break;
+    case 'ember_play': r = await cmdPlay(env, { path: defaultTarget(env.root, args.path), keys: args.keys, keysFile: args.keys_file, savesIn: args.saves_in, padCaps: args.pad_caps, pad: args.pad, swaps: args.swaps, ticks: args.ticks, seed: args.seed, shots: args.shots, watch: args.watch, board: args.board, crop: args.crop }); break;
     case 'ember_live': r = await cmdLive(env, { path: defaultTarget(env.root, args.path), restart: args.restart, report: args.report === true || Number.isInteger(args.report) ? args.report : undefined, stop: args.stop, mcp: true }); break;
     case 'ember_test': r = await cmdTest(env, { files: Array.isArray(args.files) ? args.files : [], seed: args.seed }); break;
-    case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 20 : args.runs, ticks: args.ticks, seed: args.seed, pad: args.pad }); break;
+    case 'ember_soak': r = await cmdSoak(env, { path: defaultTarget(env.root, args.path), runs: args.runs === undefined ? 40 : args.runs, workers: args.workers, ticks: args.ticks, seed: args.seed, pad: args.pad }); break;
     case 'ember_docs': r = await cmdDocs(env, { query: args.query }); break;
     case 'ember_link': r = await cmdLink(env, { path: defaultTarget(env.root, args.path), full: args.full === true }); break;
     case 'ember_music': r = await cmdMusic(env, { path: defaultTarget(env.root, args.path), tune: args.tune, wav: args.wav }); break;
@@ -3632,6 +3878,13 @@ async function iconOf(env, project) {
 
 const bumpPatch = (v) => { const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v)); return m ? m[1] + '.' + m[2] + '.' + (Number(m[3]) + 1) : '1.0.1'; };
 
+/** What to tell the person about the link of a published game: on the real site it is for their friends; a Market on this computer is only a test copy. */
+export function linkSentence(origin, link) {
+  return 'Give the person this link: ' + link + '\n' + (onThisMachine(origin)
+    ? 'This Market is a copy on this computer, so the link opens only here. On the real site your friends can open a link like it.'
+    : 'Your friends can open this link, on any phone or computer, with nothing to install.');
+}
+
 export async function cmdPublish(env, a) {
   const origin = new URL(env.site.base).origin;
   const file = readKitJson(env, PASS_FILE);
@@ -3660,7 +3913,7 @@ export async function cmdPublish(env, a) {
   const r = await marketCall(env, 'POST', '/carts', payload, file.pass);
   if (r.status >= 200 && r.status < 300 && r.body.ok !== false) {
     const link = origin + '/?cart=' + encodeURIComponent(slug);
-    return { ok: true, code: 0, text: 'publish: "' + tame(title, 40) + '" ' + version + ' is on the Market' + (had ? ' (an update)' : '') + (file.handle ? ', under the name "' + tame(file.handle, 40) + '"' : '') + '.\nGive the person this link: ' + link + (icon ? '\n(the picture in the list was taken from a short play)' : '') + (r.body.status === 'pending' || r.body.review ? '\nIt may wait for a moderator before it shows.' : ''), data: { link, version, version_code: versionCode, slug } };
+    return { ok: true, code: 0, text: 'publish: "' + tame(title, 40) + '" ' + version + ' is on the Market' + (had ? ' (an update)' : '') + (file.handle ? ', under the name "' + tame(file.handle, 40) + '"' : '') + '.\n' + linkSentence(origin, link) + (icon ? '\n(the picture in the list was taken from a short play)' : '') + (r.body.status === 'pending' || r.body.review ? '\nIt may wait for a moderator before it shows.' : ''), data: { link, version, version_code: versionCode, slug } };
   }
   const why = tame(r.body.error || ('status ' + r.status), 200);
   let tip = '';
@@ -3681,8 +3934,9 @@ const HELP = `ember-kit ${KIT_VERSION} - make and test Ember Pocket games from a
   node ember-kit.mjs check FILE|DIR           compile; problems as file:line:col message
   node ember-kit.mjs play FILE|DIR [--keys "right 30, a 2" | --keys-file FILE] [--ticks N] [--seed N] [--shots 1,60|every:30|last] [--pad-caps N]
                           [--pad pocket|plus] [--swap TICK=DIR ...] [--sheet out.png] [--columns N] [--watch "score,grid[3]"] [--saves DIR | --saves-in DIR]
+                          [--board on|full|empty|broken|off [--board-delay N]] [--crop px,py[,SIZE]]
   node ember-kit.mjs test [FILES] [--seconds 120]   run tests/*.test.mjs, locked in (the report says what that covers)
-  node ember-kit.mjs soak FILE|DIR [--runs 50] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
+  node ember-kit.mjs soak FILE|DIR [--runs 40] [--workers N] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
   node ember-kit.mjs docs [WORDS] [--list]    search the guide and the console functions
   node ember-kit.mjs login --slug NAME [--wait] [--status]   ask the person to let you publish ONE game: prints a code for them to enter on the site; --wait gets the pass
   node ember-kit.mjs publish FILE|DIR --title "..." --summary "one sentence" [--changelog "..."]   publish or update that game (needs a pass); prints the short link
@@ -3704,7 +3958,7 @@ Options for every command: --json (machine output), --site URL (or EMBER_SITE), 
 narrows that to a folder below it.
 Exit codes: 0 good, 1 the game failed, 2 wrong use, 3 the site or cache is not available.`;
 
-const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'runs', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
+const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'saves', 'runs', 'workers', 'min-runs', 'board', 'board-delay', 'crop', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
 const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop', 'wav', 'full', 'wait', 'status']);
 
 export function parseArgs(argv) {
@@ -3786,9 +4040,9 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
         }
         break;
       }
-      case 'play': r = await cmdPlay(env, { path: gameOf(root, pos[0], 'play'), keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, swaps: flags.swap, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
+      case 'play': r = await cmdPlay(env, { path: gameOf(root, pos[0], 'play'), keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, swaps: flags.swap, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves, board: flags.board, boardDelay: flags['board-delay'], crop: flags.crop }); break;
       case 'test': r = await cmdTest(env, { files: pos, seed: flags.seed, seconds: flags.seconds }); break;
-      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
+      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, workers: flags.workers, minRuns: flags['min-runs'], ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
       case 'docs': r = await cmdDocs(env, { query: pos.join(' '), list: flags.list, max: flags.max }); break;
       case 'link': r = await cmdLink(env, { path: gameOf(root, pos[0], 'link'), full: flags.full }); break;
       case 'login': r = await cmdLogin(env, { path: pos[0] ? gameOf(root, pos[0], 'login') : null, slug: flags.slug, wait: flags.wait, status: flags.status, seconds: flags.seconds }); break;

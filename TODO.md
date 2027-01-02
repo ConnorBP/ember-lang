@@ -2495,6 +2495,19 @@ The user, about a game an agent had written: "the music format wasn't the right 
 - [ ] Knobs for them: a pad lane in the roll first.
 - [ ] A game opened from a link keeps its small saves for the last 30 such games; the big ones (`blob_save`) it does not.
 
+## Agent kit round 6: time, looks, puzzles (2027-01-02, `feat/agent-kit-6`, kit 1.6.0)
+From the third trial round (two games made and published by agents alone; 56 minutes each, 26 soak calls of 4 runs for one game).
+- [x] `soak` plays its runs in several processes (`--workers`, default the processors here, at most 8), 40 runs by default, and says "enough: 40 runs without a fault; again only after a change of rules" or "not enough yet". The skill puts the soak ONCE at the end.
+- [x] `play` notes when the same pattern covers 70 percent or more of every picture, and when the last picture is almost one colour; ember-look has "A picture needs a PLACE" (horizon or ground, near and far, one thing that moves by itself).
+- [x] Puzzle levels: `puzzle/solver.mjs` (breadth first, one number per state, par, limit) and a recipe: levels are made, solved and sorted by the solver, the test plays each solution in the game (`console_puzzle_solver`).
+- [x] `publish` says on the real site "your friends can open this link"; a Market on this computer says the link opens only here.
+- [ ] Round 4 (coordinator): whether `check` can warn when a game has one tune for everything or none at all.
+- [ ] Soak is still slow per run on a busy machine (the engine's own tick is the cost); a faster tick for soak (no drawing between the frame hashes) is the next lever.
+- [x] (round 6, later) `check` warns when a game has one tune for everything, tunes that nothing plays, or all tunes started in one function (each with where it is played); and gives the two lines of the scoreboard when a game counts a score or a time and never sends it (`lb_submit`). `soak` takes the time as its measure when `--runs` is not given: as many of the 40 runs as fit in 90 s, at least 10, and says how many.
+- [x] (round 6, boats and post) `check` says "No @shader in this game" (and `play` names the flat area: one colour over 35% of every shot); ember-look: the hero is recognisable, `play --crop px,py` cuts it out at 4 times; a pretend scoreboard (`play --board on|full|empty|broken`, `game.board()`, `game.sent()`) so that sending and showing can be tried; skill: look at the published page before `logout`; a theme that returns (`tunes/theme.ember`), stories (`story/dialogue.ember`, `story/readers.mjs`, B skips only pages already read), and `play` says "nothing new to see or hear from tick A to B".
+- [ ] `// @board` lines (pars, feat/boards-for-all): when they stand, the scoreboard section of the game-maker skill changes (time kinds, no more "100000 minus the time"), `check` warns about a board without a line, `publish` prints `cart.boards`.
+- [ ] Later kit (idea from ux/coordinator): `music --wav` sounds exactly like the game when the console plays the tune: `EP.MusicEar.create(M)` (web/console/music_ear.js on feat/music-listen 9c23ad88) with `tick()` 60 times a second, reading `_ec_audio_ptr/_count`, `_ec_audio_filters`, `_ec_audio_mix` into an offline audio context (needs a browser or an offline audio context; node has none).
+
 ## Listening, Back, and a phone held sideways (2027-01-02, `feat/music-listen`)
 - [x] The Music tab plays with the engine, in a second console (`music_ear.js`): the samples of ten tunes are the game's (`listen_check`), every sound of every shipped game's first tune is (`music_ear_test`).
 - [x] Back closes what is on top; the address the page wrote meanwhile stays (`EP.Ui.back`, `EP.Ui.address`).
