@@ -2614,3 +2614,10 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 
 ## Drafts one can share (2027-01-02)
 - [ ] Servers and rules, page, kit, review: docs/planning/plan_DRAFTS.md
+
+## The sign of a game that is coming (2027-01-02, `fix/loading-sign`)
+The user, about links to a published game: "it just opens to the loader screen and doesn't give us any indication for a while until it suddenly opens".
+- [x] The cause of the long wait: the page fetched the pictures of all games of the Market, one after the other, before a linked game could start. The list comes first now, the linked game next, the pictures last.
+- [x] From the first picture on the console's screen shows what is coming (`page_sign.js`), and nobody sees the start menu on the way. Failures on the same screen.
+- [x] The start menu's own Market has a sign of its own; its bar moves now with what has come (the size is taken from the list).
+- [ ] The program itself tells only when it is whole; between, the bar goes on at the speed of before.

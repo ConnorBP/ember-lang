@@ -260,7 +260,13 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   text-align: center; color: #dde5ee; font: 600 12px/1.35 var(--mono); padding: 8px; gap: 6px; overflow: auto;
 }
 .ov-loading { background: #0b0e14; color: #ffb53d; font: 800 14px var(--sans); letter-spacing: .3em; }
-.ov-far { font-size: 13px; letter-spacing: .08em; }
+/* the sign of a game that is coming (page_sign.js): a picture of 160 x 144 where the game's will be; its words are there for a screen reader, its buttons lie over what is drawn */
+.ov-loading.has-sign { background: #151b27; padding: 0; gap: 0; font-size: 0; letter-spacing: 0; overflow: hidden; }
+.ov-loading.has-sign::after { content: none; }
+.ov-frame { position: relative; line-height: 0; }
+.ov-sign { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+.ov-press { position: absolute; left: 13.75%; width: 72.5%; height: 14.58%; padding: 0; border: 0; background: none; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.ov-press:focus-visible { outline: 2px solid #fff8e7; outline-offset: -3px; }
 .ov-loading::after { content: ''; display: block; width: 28px; height: 3px; background: #d4401c; animation: led-blink .8s step-end infinite; }
 .ov-pause { background: rgba(0,0,0,.55); font: 800 22px var(--sans); letter-spacing: .3em; color: #ffe38b; pointer-events: none; }
 .ov-trap, .ov-crash, .ov-nosupport { background: rgba(0,0,0,.9); }

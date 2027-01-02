@@ -19,9 +19,17 @@ const { createMarketServer } = createRequire(import.meta.url)(path.join(root, 't
 const games = fs.mkdtempSync(path.join(OUT, 'games.'));
 fs.cpSync(path.join(root, 'market', 'carts'), games, { recursive: true });
 const market = createMarketServer({ cartsDir: games, staticWebDir: path.join(root, 'web', 'console'), allowDevAuth: true, rateLimitMax: 1000, env: { EMBER_NEW_AUTHOR_CARTS: '50' } });   // (a new account may have two games in its first week: here one account makes them all)
+let slow = null;                                      // (url) => how this answer comes: { wait: ms } before it begins, { bits: n, gap: ms } in so many pieces, { dead: status }
 let refusal = null;                                   // what the Market says to the next games instead of taking them
 { const real = market.listeners('request'); market.removeAllListeners('request');
-  market.on('request', (a, b) => { if (/^\/two\/parts/.test(a.url)) { b.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'tools', 'pages_404.html'))); return; }      // (as the site's host does)
+  market.on('request', (a, b) => {
+    const how = slow && slow(a.url);
+    if (how && how.dead) { b.writeHead(how.dead); b.end(); return; }
+    if (how) {
+      if (how.bits) { const end = b.end.bind(b), write = b.write.bind(b), all = []; b.write = (x) => { all.push(Buffer.from(x)); return true; }; b.end = (x) => { if (x) all.push(Buffer.from(x)); const u = Buffer.concat(all), n = Math.ceil(u.length / how.bits); let k = 0; const next = () => { if (k >= u.length) { end(); return; } write(u.subarray(k, k + n)); k += n; setTimeout(next, how.gap); }; next(); }; }
+      if (how.wait) { setTimeout(() => real.forEach((f) => f.call(market, a, b)), how.wait); return; }
+    }
+    if (/^\/two\/parts/.test(a.url)) { b.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'tools', 'pages_404.html'))); return; }      // (as the site's host does)
     if (/^\/nothing-here(\?|$)/.test(a.url)) { b.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'web', 'console', 'index.html'))); return; } if (refusal && a.method === 'POST' && a.url.endsWith('/carts')) { a.resume(); b.writeHead(refusal.status, { 'content-type': 'application/json' }); b.end(JSON.stringify({ ok: false, error: refusal.error })); } else real.forEach((f) => f.call(market, a, b)); }); }
 await new Promise((ok) => market.listen(0, '127.0.0.1', ok));
 const SITE = 'http://127.0.0.1:' + market.address().port + '/';
@@ -574,6 +582,48 @@ await S.section('stranger', async () => {
   check(seen.length > 1 && seen.every((x, i) => i === 0 || x >= seen[i - 1]) && seen[seen.length - 1] > seen[0] && seen[seen.length - 1] <= 95, 'stranger: LOADING says how far it is, and only goes up (' + Array.from(new Set(seen)).join(', ') + ')');
   await loaded(); await ev("document.documentElement.classList.remove('ph', 'ph-bar', 'ph-soon')"); check(await ev("document.querySelector('.top').getClientRects().length > 0"), 'control: without what the head decides the page of a desktop is there'); await ev("document.documentElement.classList.add('ph', 'ph-bar', 'ph-soon')");
   check(await wait("document.getElementById('ovLoading').hidden && document.getElementById('ovLoading').textContent === 'LOADING'", 10000), 'stranger: and then the game runs');   // (page_first.js takes its line away when it looks the next time)
+});
+
+// a link to a game on a slow line: from the first picture on the console's screen shows what is coming, then the game; nobody sees the start menu on the way
+await S.section('coming', async () => {
+  const put = (slug, title, from) => { const dir = path.join(games, slug), text = fs.readFileSync(path.join(root, 'console', 'carts', from + '.ember')), icon = fs.readFileSync(path.join(root, 'market', 'carts', 'star_hopper', 'icon.bmp')); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'cart.ember'), text); fs.writeFileSync(path.join(dir, 'icon.bmp'), icon);
+    const sum = (b) => createRequire(import.meta.url)('node:crypto').createHash('sha256').update(b).digest('hex'); fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ kind: 'game', slug, title, author: 'somebody', tag: 'GAME', summary: 'Comes slowly.', version: '1.0.0', version_code: 10000, min_runtime_version: 10000, size_bytes: text.length, sha256: sum(text), has_icon: true, icon_size_bytes: icon.length, icon_sha256: sum(icon) })); };
+  put('dragon_hill', 'Dragon Hill', 'warmlings'); put('far_shore', 'Far Shore', 'last_ember');
+  const LATE = (u) => (/api\/v1\/index\.json/.test(u) ? { wait: 2500 } : /dragon_hill\/cart\.ember|far_shore\/cart\.ember/.test(u) ? { wait: 200, bits: 24, gap: 120 } : /icon\.bmp/.test(u) && !/v=/.test(u) ? { wait: 400 } : null);
+  const LOOK = "({ sign: window.EP && EP.Sign && EP.Sign.state(), hid: (document.getElementById('ovLoading') || { hidden: true }).hidden, drawn: !!document.querySelector('.ov-sign'), cart: window.EP && EP.App ? EP.App.state.cartId : '', ran: !!(window.EP && EP.App && EP.App.state.loaded && EP.App.M._ec_stat(0) > 0), dlg: !!document.querySelector('.dlg'), at: location.search, tick: window.EP && EP.App && EP.App.M ? EP.App.M._ec_stat(0) : 0, css: Array.prototype.filter.call(document.styleSheets, function (c) { return /(console|ui_kit|fonts)\\.css/.test(c.href || ''); }).length })";
+  // every 40 ms what is on the screen, until the game runs (or the sign asks)
+  const watch = async (until, ms = 30000) => { const seen = []; for (const t0 = Date.now(); Date.now() - t0 < ms;) { let v = null; try { v = await evj(LOOK); } catch (e) { /* between two pages */ } if (v && v.css >= 3) { seen.push(v); if (until(v)) break; } await sleep(40); } return seen; };
+  const up = (l) => l.map((v) => v.sign && v.sign.shown).filter((x) => typeof x === 'number').every((x, i, a) => i === 0 || x >= a[i - 1] - 1e-9);
+  for (const [w, h, phone] of [[390, 844, true], [844, 390, true], [1280, 800, false]]) {
+    const T = (x) => 'coming, ' + w + 'x' + h + ': ' + x;
+    await fresh(w, h, phone); await ev('localStorage.clear()'); await S.g.nav('about:blank'); slow = LATE;
+    S.g.send('Page.navigate', { url: SITE + '?market_cart=dragon_hill' });
+    const l = await watch((v) => v.hid && v.ran), before = l.filter((v) => !v.hid), named = l.filter((v) => v.sign && v.sign.by), last = l[l.length - 1];
+    check(before.length > 20 && l.every((v) => !v.hid || v.cart === 'dragon_hill') && last.cart === 'dragon_hill' && last.hid, T('the sign from the first picture on, then the game, and nothing else between (' + before.length + ' looks at the sign, then ' + last.cart + ')'));
+    check(before.every((v) => v.sign && v.sign.title === 'Dragon Hill') && named.length > 5 && named.every((v) => v.sign.by === 'somebody') && named.some((v) => v.sign.face), T('it has the name at once, then who made it and its picture'));
+    check(up(l) && new Set(before.map((v) => Math.round(v.sign.shown * 50))).size > 8, T('one bar for all of it, which only goes up (' + before.filter((v, i) => i % 12 === 0).map((v) => Math.round(v.sign.shown * 100)).join(', ') + ')'));
+    check(/market_cart=dragon_hill/.test(last.at) && !last.dlg, T('the address stays, and no window lies over the game'));
+    // the picture lies exactly where the game's will be
+    await S.g.nav('about:blank'); await ev('1'); S.g.send('Page.navigate', { url: SITE + '?market_cart=far_shore' }); await watch((v) => v.sign && v.sign.face && v.ran === false && v.cart !== '', 15000); await S.shot('coming_' + w);
+    const spot = () => evj("['.ov-sign', '#screen'].map(function (q) { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })"), at = await spot(); await watch((v) => v.hid && v.ran); const then = await evj("(function () { const r = document.getElementById('screen').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()");
+    check(w === 390 || at[0].every((x, i) => Math.abs(x - then[i]) <= 1), T('the sign stands where the game will stand ' + JSON.stringify([at[0], then])));      // (upright the line of the linked game comes under the handheld, and the handheld gives it room)
+    // it does not arrive: what happened, and two ways on, by the finger and by the buttons of the handheld
+    await ev('localStorage.clear()'); slow = (u) => (/dragon_hill\/cart\.ember/.test(u) ? { dead: 503 } : null); await go('?market_cart=dragon_hill&x=1').catch(() => 0); await watch((v) => v.sign && v.sign.failed, 15000);
+    const bad = await evj("({ s: EP.Sign.state(), b: Array.prototype.map.call(document.querySelectorAll('.ov-press'), function (x) { const r = x.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return [x.getAttribute('aria-label'), Math.round(r.height), e === x]; }) })");
+    check(/^The game did not arrive\. Are you online\?$/.test(bad.s && bad.s.failed) && bad.b.map((x) => x[0]).join() === 'Try again,Look in the Market' && bad.b.every((x) => x[2] && x[1] >= (phone ? 38 : 30)), T('it did not arrive: the sign says so, with two buttons that can be pressed ' + JSON.stringify(bad.b))); await S.shot('coming_failed_' + w);
+    slow = null; await S.pressEl("document.getElementById('btnA')", 'A'); const again = await watch((v) => v.hid && v.ran, 15000); check(again[again.length - 1].cart === 'dragon_hill', T('A tries again, and the game comes'));
+    await ev('localStorage.clear()'); slow = (u) => (/dragon_hill\/cart\.ember/.test(u) ? { dead: 503 } : null); await go('?market_cart=dragon_hill&x=2').catch(() => 0); await watch((v) => v.sign && v.sign.failed, 15000); await S.pressEl("document.querySelectorAll('.ov-press')[1]", 'Look in the Market');
+    check(await wait("!!document.querySelector('.ep-mkt-list .gm-card')", 10000) && (await ev('EP.App.state.cartId')) === 'launcher' && !/market_cart/.test(await ev('location.search')), T('the other button leads to the Market, with the start menu behind it')); slow = null; await esc();
+    // Play in the Market: its window goes at once, the game that was there stands still, and the sign shows what comes
+    await go('?cart=last_ember'); await ev("localStorage.removeItem('ember-pocket:v1:mcarts')"); await go('?cart=last_ember'); await ev("document.querySelector('.auth-market-btn').click(), 1"); await wait("!!document.querySelector('.ep-mkt-list [data-slug=dragon_hill]')", 10000); await sleep(300); slow = LATE;
+    await S.pressEl("document.querySelector('.ep-mkt-list [data-slug=dragon_hill] .tb-main')", 'Play'); const p = await watch((v) => v.hid && v.cart === 'dragon_hill' && v.ran, 20000), under = p.filter((v) => !v.hid && v.cart === 'last_ember');
+    check(under.length > 10 && under.every((v) => v.sign && v.sign.title === 'Dragon Hill' && !v.dlg) && new Set(under.map((v) => v.tick)).size === 1 && up(under) && p[p.length - 1].cart === 'dragon_hill', T('Play in the Market: the window is gone, the sign is there, the game under it stands still (' + under.length + ' looks, ticks ' + Array.from(new Set(under.map((v) => v.tick))).join() + ')')); slow = null;
+  }
+  // the console's own Market, in the start menu: it has a bar of its own, which moves with what has come
+  await fresh(1280, 800, false, '?first=1'); await ev('localStorage.clear()'); await go(''); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 10000); await sleep(2500); slow = LATE;
+  await ev(`(function () { const M = EP.App.M, f = M._ec_market_set_progress; window.__pct = []; M._ec_market_set_progress = function (p) { window.__pct.push(p); return f.apply(M, arguments); }; })()`);
+  await S.pressSel('#screen'); await S.key('Shift', 'ShiftLeft', 16); await sleep(600); for (let i = 0; i < 8 && !(await ev('window.__pct.length')); i++) { await S.key('z', 'KeyZ', 90); await sleep(500); if (!(await ev('window.__pct.length'))) await S.key('ArrowDown', 'ArrowDown', 40); await sleep(200); }
+  await wait('window.__pct.indexOf(100) >= 0', 20000); const pct = await evj('window.__pct'); check(new Set(pct.filter((x) => x > 10 && x < 76)).size > 4 || pct.length === 0, 'coming: the bar of the start menu\'s Market moves with what has come (' + pct.slice(0, 12).join(', ') + ')'); await S.shot('coming_menu'); slow = null;
 });
 
 { const e = S.errs().filter((l) => !/Failed to load resource|40[134]/.test(l)); check(e.length === 0, 'no errors in the page\'s console' + (e.length ? ': ' + e.slice(0, 3).join(' | ') : '')); }
