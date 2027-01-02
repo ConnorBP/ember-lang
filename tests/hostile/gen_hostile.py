@@ -1262,6 +1262,111 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H1 = mix(H1, %s(TK));" % fname)
 
+    def scn_far(self):
+        """Fields far inside the elements of an array: their offsets lie on both sides of every limit of an address form (255 and 256, 4095 and
+        4096, 32760), at odd places too. Every kind of field (all numbers, bool, a slice, a small struct, a small array) is written and read
+        through an index that is a value, in a global array, a local array and behind a slice, and whole elements are copied. After the changes
+        every field of every element goes into the checksum, so a write that lands on a neighbour shows. Asked for by `--only far`, never in a
+        random handful, so the programs of the older seeds stay as they were."""
+        sn, inner, base, arr = self.name("Far"), self.name("FIn"), self.name("FBa"), self.name("FAr")
+        self.decls.append("struct %s { a: u8; b: i64; c: i64[]; }" % inner)
+        self.decls.append("global %s: i64[16] = [%s];" % (base, ", ".join(str(self.r.randint(-99, 999)) for _ in range(16))))
+        small = self.chance(0.75)          # a local array of it must fit into a frame
+        limits = [255, 255, 255, 4095] if small else [255, 4095, 32760, 65535]
+        fields, off, pads = [], 0, 0
+        size = {"bool": 1, "i64[]": 16, inner: 25, "i32[3]": 12}
+        size.update({t: BITS[t] // 8 for t in SCALARS})
+        kinds = SCALARS + ["bool", "i64[]", "i64[]", "i64[]", inner, "i32[3]"]
+        for lim in sorted(set(self.r.sample(limits, self.r.randint(1, 2 if small else 3)))):
+            start = lim - self.r.randint(0, 40)
+            if start > off:
+                fields.append(("p%d" % pads, "u8[%d]" % (start - off)))
+                off, pads = start, pads + 1
+            for _ in range(self.r.randint(3, 7)):
+                t = self.pick(kinds)
+                fields.append(("f%d" % len(fields), t))
+                off += size[t]
+        self.decls.append("struct %s { %s }" % (sn, " ".join("%s: %s;" % f for f in fields)))
+        n = self.r.randint(2, 3)
+        self.decls.append("global %s: %s[%d];" % (arr, sn, n))
+        real = [f for f in fields if f[0][0] == "f"]
+
+        def fold(where):
+            out = []
+            for f, t in real:
+                x = "%s.%s" % (where, f)
+                if t in INTS:
+                    out.append("r = mix(r, %s as i64);" % x)
+                elif t in FLOATS:
+                    out.append("r = mix(r, fk(%s as f64));" % x)
+                elif t == "bool":
+                    out.append("r = mix(r, %s ? 3 : 4);" % x)
+                elif t == "i64[]":
+                    out.append("r = mix(r, %s.len); if (%s.len > 0) { r = mix(r, %s[%s.len - 1]); }" % (x, x, x, x))
+                elif t == inner:
+                    out.append("r = mix(r, (%s.a as i64) + %s.b * 3 + %s.c.len * 7);" % (x, x, x))
+                else:
+                    out.append("r = mix(r, (%s[0] as i64) + (%s[2] as i64) * 5);" % (x, x))
+            return " ".join(out)
+
+        def change(where):
+            f, t = self.pick(real)
+            x = "%s.%s" % (where, f)
+            lo = self.r.randint(0, 9)
+            view = "%s[%d..%s]" % (base, lo, self.pick([str(self.r.randint(lo, 16)), "(%d + (t & 3))" % (lo + 1)]))
+            if t in INTS:
+                return self.pick(["%s = (r as %s);" % (x, t), "%s += (t as %s);" % (x, t), "%s = %s;" % (x, self.lit(t))])
+            if t in FLOATS:
+                return "%s = %s;" % (x, self.pick([self.lit(t), "(t as %s) * (0.5 as %s)" % (t, t)]))
+            if t == "bool":
+                return "%s = (r & 1) == 0;" % x
+            if t == "i64[]":
+                return "%s = %s;" % (x, view)
+            if t == inner:
+                return self.pick(["%s.c = %s;" % (x, view), "%s.b = r;" % x, "%s.a = (r as u8);" % x, "%s = %s { a: 5, b: t, c: %s };" % (x, inner, view)])
+            return "%s[(t & 1)] = (r as i32);" % x
+
+        def read(where):
+            f, t = self.pick([x for x in real if x[1] in ("i64[]", inner)] or real)
+            x = "%s.%s" % (where, f)
+            if t == inner:
+                return "let v%d: %s = %s; r = mix(r, v%d.b + v%d.c.len);" % (self.next_far(), inner, x, self.farn, self.farn)
+            if t == "i64[]":
+                return "let v%d: i64[] = %s; r = mix(r, v%d.len); for (y in v%d) { r = mix(r, y); }" % (self.next_far(), x, self.farn, self.farn)
+            return "r = mix(r, t);"
+
+        idx = self.table(list(range(n)), [n, -1, 1 << 40], arm=0.25)
+        sumf, viaf, fname = self.name("fsum"), self.name("fvia"), self.name("sfar")
+        self.decls.append("fn %s(s: %s[], t: i64) -> i64 {\n    let mut r: i64 = t;\n    for (let mut k: i64 = 0; k < s.len; k += 1) { %s }\n    return r;\n}" % (sumf, sn, fold("s[k]")))
+        body = ["let mut r: i64 = t;"] + [self.pick([change, change, read])("s[i]") for _ in range(self.r.randint(2, 5))]
+        self.decls.append("fn %s(s: %s[], i: i64, t: i64) -> i64 {\n    %s\n    return r;\n}" % (viaf, sn, "\n    ".join(body)))
+        body = ["let mut r: i64 = t;", "let i: i64 = %s;" % self.q(idx), "let j: i64 = (t * 7 + 1) %% %d;" % n]
+        body += [self.pick([change, change, read])("%s[%s]" % (arr, self.pick(["i", "j"]))) for _ in range(self.r.randint(3, 8))]
+        body.append("r = mix(r, %s(%s[..], j, r));" % (viaf, arr))
+        body.append("r = mix(r, %s(%s[..], r));" % (sumf, arr))
+        if self.chance(0.5):
+            body.append("%s[j] = %s[i];" % (arr, arr))
+            body.append("r = mix(r, %s(%s[..], r));" % (sumf, arr))
+        if off < 4700:
+            if off > 1000:
+                self.depth = min(self.depth, 64)      # several such frames: the whole depth of them must fit onto the thread's stack
+            body.append("let mut l: %s[2];" % sn)
+            body.append("l[0] = %s[i]; l[1] = %s[j];" % (arr, arr))
+            body.append("let m: i64 = t & 1;")
+            body += [self.pick([change, change, read])("l[m]") for _ in range(self.r.randint(2, 6))]
+            body.append("r = mix(r, %s(l[..], 1 - m, r));" % viaf)
+            body.append("r = mix(r, %s(l[..], r));" % sumf)
+            body.append("let w: %s = l[m]; %s" % (sn, fold("w")))
+        body.append("return r;")
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H2 = mix(H2, %s(TK));" % fname)
+
+    farn = 0
+
+    def next_far(self):
+        self.farn += 1
+        return self.farn
+
     # ------------------------------------------------------------------------------------------------ the program
     SCENARIOS = ["index", "divshift", "float", "spill", "ctrl", "recur", "frame", "args", "trapexpr", "throw", "budget", "rand",
                  "cond", "alias", "copy", "narrow", "native", "list", "match", "misc", "trydeep"]
