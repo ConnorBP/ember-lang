@@ -1322,7 +1322,7 @@ section('markdown');
       const rend = (path_, applies) => { const d = fakeDoc(), f = GMd.render(ASTS[path_], d, Lex.lexBlock, { baseLevel: 3, toc: false, page: path_, paths: paths, openPage: () => {}, applies: applies === undefined ? DOCS.pages.find((p) => p.path === path_).applies : applies }); return { d: d, f: f }; };
       Tool.APPLIES.forEach((r) => { check(!!IDS[r.page] && (r.id === null || IDS[r.page].has(r.id)), 'whole guide: applicability row ' + r.page + '#' + r.id + ' exists'); });
       { const r = rend('20-api/10-io-debug.md'), k = r.f.children, h1i = k.findIndex((n) => n.tag === 'h3');
-        check(h1i >= 0 && k[h1i + 1] && k[h1i + 1].attrs.role === 'note' && /^Not in carts:/.test(noteText(k[h1i + 1])), 'whole guide: io debug has a Not in carts note right after its h1'); }
+        check(h1i >= 0 && k[h1i + 1] && k[h1i + 1].attrs.role === 'note' && /^Not in games:/.test(noteText(k[h1i + 1])), 'whole guide: io debug has a Not in games note right after its h1'); }
       { const r = rend('10-language/30-statements.md'); let notes = 0; walk(r.f, (n) => { if (n.attrs && n.attrs.role === 'note' && /^Out of date:/.test(noteText(n))) notes++; });
         eq(notes, 0, 'whole guide: statements has no Out of date note (the fallthrough section now says what the compiler does)'); }
       { const r = rend('40-console/00-ember-pocket.md'); let notes = 0; walk(r.f, (n) => { if (n.attrs && n.attrs.role === 'note') notes++; }); eq(notes, 0, 'whole guide: the console page has no notes'); }
