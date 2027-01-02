@@ -4323,3 +4323,9 @@ The user asked for the whole way to the glass in shader stages. It is there alre
 - **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
 
 Open points: `TODO.md`, same title.
+
+## Agent kit round 4 (2027-01-02)
+
+- **What is new:** `init` lays down a game in seven files (main, player, world, levels, art, hud, music); two new skills, `ember-music` (how a good tune is built, tunes to copy, cues, sound effects) and `ember-look` (five ready shader looks with pictures); the way of working starts with a plan and ends with a list every game goes through, with pictures.
+- **Why:** the owner's first game made with the kit was one file, its music poor, with no shader, and the editor did not see the tune.
+- **Open points:** `TODO.md`, "Agent kit round 4" (the `music` command, the editor finding any tune, login and publish, the page).

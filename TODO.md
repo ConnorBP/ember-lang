@@ -2256,3 +2256,14 @@ Measured on the ANS13 (processor time of all threads a picture, glow in one disp
 - [ ] A picture that is the same as the one before is not drawn again (menu, pause, a puzzle that waits).
 - [ ] **Depth for a later shader.** There is depth now: `deep(colour, brightness, d)` writes a distance a pixel, sprites and draws with `away(d)` are hidden by it, and the block world has a rough depth stage of its own before its rays. But no shader can READ the distance an earlier one wrote: the picture stage keeps it in two bytes of its target, and a grid (`@grid(160, 144) @shader`), which can hold a distance a pixel, may not ask the block world. Wanted: a word for the distance at a pixel and its neighbours (for instance `depth(x, y)`), on the chip from the target that exists already, the same number on the processor. For fog by distance, soft corners between blocks, outlines, mist over water, rays of the sun, a blur of what is far away.
 - [ ] After that: one effect of each kind measured on the ANS13 before Cairnlight takes any (its `land` has about 800 of 8,000 steps a pixel left, a later stage has its own count).
+
+## Agent kit round 4 (2027-01-02, `feat/agent-kit-4`, kit 1.4.0)
+After the owner's own first use: one file, poor music, no shaders, music the editor did not know, no way to publish. Round 1 trials are in the agent trials folder (lighthouse and fox).
+- [x] Several files from the first minute: `init` lays down main, player, world, levels, art, hud, music (small, working); the skill says what goes where; `check` hints at a file over 400 lines and at one long file.
+- [x] Music: a skill `ember-music` (how a tune is built, moods, cues, sound effects, mistakes) with tunes to copy (`ai-skills/ember-music/tunes/`); the starter has a real tune in the block form the editor's Music tool reads; `check` hints at a game with no music.
+- [x] Looks: a skill `ember-look` with five ready looks and a picture each (night sky with light, sunset city, water, heat and embers, mist); `check` hints at a game with no light or shader.
+- [x] The way of working: plan in ten lines, look and sound early, the list "A game someone plays twice" with pictures.
+- [ ] The kit command `music` (check, piano roll picture, WAV, which moment plays which tune); the Music panel finding and editing ANY tune literal (functions in `web/console/music_kit.js`, for the editor branch).
+- [ ] `login` and `publish` for an agent (device code, one game, one hour, the person says yes on the page), server side in `functions/api/v1/[[route]].js` and `tools/market/server.cjs`; the attacker's view in the local audit notes.
+- [ ] The page `/agent/`: shorter, two games made this way, the publish step, one line to paste.
+- [ ] Round 2 and 3 of the trials.
