@@ -114,6 +114,7 @@ const ev = (e) => g.ev(e);
 const evp = async (e) => JSON.parse(await g.ev('(async function () { return JSON.stringify(await (' + e + ')); })()'));   // an expression that may be a promise
 const wait = async (expr, ms = 60000) => { for (let t = 0; t < ms; t += 100) { if (await ev('!!(' + expr + ')')) return true; await sleep(100); } return false; };
 const waitP = async (expr, ms = 30000) => { for (let t = 0; t < ms; t += 200) { if (await evp('(async function () { return !!(await (' + expr + ')); })()')) return true; await sleep(200); } return false; };   // expr may be a promise
+let trial = 0;
 const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
 const booted = (ms) => wait('window.EP && EP.App && EP.App.state.loaded', ms);
 const sect = async (name, fn) => { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.stack || e).slice(0, 400)); } };
@@ -174,6 +175,18 @@ try {
     const said = () => ev("Array.from(document.querySelectorAll('#logList li')).some(function (l) { return /two halves/.test(l.textContent); })");
     check(await open((b) => ({ body: b })) && asked('ember_console.wasm') && asked('ember_console_page.js') && !asked('ember_console.js') && !(await said()), 'the page runs on ember_console.wasm and never asks for the single file');
     check(await ev("(function () { const e = performance.getEntriesByType('resource'), at = (n) => e.filter((x) => x.name.includes(n))[0]; return at('ember_console.wasm').startTime < performance.getEntriesByType('navigation')[0].domInteractive && at('ember_console.wasm').initiatorType === 'fetch'; })()"), 'it is asked for while the page is still being read, not when the scripts have run');
+    {   // a script file is read on a thread of the browser's pool, for which the page may have to wait (tools/pwa/join_scripts.py): beside app.js there is none
+      const early = await ev("(function () { const e = performance.getEntriesByType('resource'), load = performance.getEntriesByType('navigation')[0].loadEventStart; return e.filter(function (x) { return x.initiatorType === 'script' || x.initiatorType === 'link' && /[.]js([?]|$)/.test(x.name); }).filter(function (x) { return !load || x.startTime < load; }).map(function (x) { return x.name.replace(/^.*[/]|[?].*$/g, ''); }).join(' '); })()");
+      check(early === 'page_sign.js app.js', 'until the page is there it asks for two script files, the one in the head and app.js; the script around the program comes as text (' + early + ')');
+    }
+    {   // and what goes wrong in it is still told with its name and its line
+      half = 'ember_console_page.js';
+      const ok = await open((b) => ({ body: b.toString() + 'setTimeout(function () {\n  throw new Error("a trial");\n}, 0);\n' })), line = fs.readFileSync(path.join(site1, half), 'utf8').split('\n').length + 1;
+      const told = g.events.slice(0).filter((x) => x.method === 'Runtime.exceptionThrown').map((x) => x.params.exceptionDetails).filter((d) => /a trial/.test(JSON.stringify(d))).map((d) => String(d.url || ((d.stackTrace || {}).callFrames || [{}])[0].url) + ':' + (d.lineNumber + 1));
+      trial = told.length ? 1 : 0;
+      check(ok && told.length === 1 && /ember_console_page\.js\?v=[0-9a-f]{16}:/.test(told[0]) && told[0].endsWith(':' + line), 'an error in it says its file and its line (' + told.join(' ') + ', line ' + line + ')');
+      half = 'ember_console.wasm';
+    }
     check(await open((b) => ({ body: b, type: 'application/octet-stream' })) && !asked('ember_console.js'), 'a host that does not know what a .wasm file is changes nothing');
     const other = (b) => { const c = Buffer.from(b), at = c.lastIndexOf('ember.build') + 11; c[at] = c[at] === 0x30 ? 0x31 : 0x30; return { body: c }; };
     check(await open(other) && asked('ember_console.js') && await said(), 'a program of another build than its script is not used: the page takes the single file, and the log says why');
@@ -222,6 +235,10 @@ try {
     {
       const at = (n) => seen.findIndex((s) => s.path.startsWith('/app/' + n)), worker = at('sw.js');
       check(worker > at('ember_console.wasm') && worker > at('app.js') && worker > at('ember_console_page.js') && await ev('EP.App.shown === true'), 'it was fetched after everything the first picture needs, and the picture was there');
+    }
+    {   // the worker's list is most of what the page has just loaded: for those files the server says "unchanged"
+      const full = seen.filter((s) => s.bytes > 0 && s.path !== '/app/sw.js').map((s) => s.path), twice = full.filter((p, i) => full.indexOf(p) !== i), again = seen.filter((s) => !s.bytes).length;
+      check(full.length > 60 && twice.length === 0 && again >= 10, 'at a first visit no file is sent twice, to the page and to the worker (' + full.length + ' files sent, ' + again + ' times "unchanged"; twice: ' + (twice.join(' ') || 'none') + ')');
     }
     const stamp = await stampOf();
     check(stamp === V1, 'the page carries the build stamp ' + V1);
@@ -492,7 +509,44 @@ try {
     await setOffline(false);
   });
 
-  const e = errs().filter((l) => !(/ember_console_page\.js/.test(l) && /SyntaxError: Unexpected token '<'/.test(l)));   // (section "halves" gives a web page for that script once: the browser says so)
+  await sect('back', async () => {
+    // A worker that is out is in the visitors' browsers, and the page of a broken one may never come: then nothing of ours runs there. What takes it back is another sw.js, which the
+    // browser itself asks for at every visit. Without one the broken worker stays (tools/pwa/stage_pwa.py, check).
+    console.log('== a broken worker is taken back, and the worker as a whole (load ' + load() + ')');
+    const clean = async () => { await probe(); await evp("navigator.serviceWorker.getRegistrations().then(function (l) { return Promise.all(l.map(function (r) { return r.unregister(); })); }).then(function () { return caches.keys(); }).then(function (k) { return Promise.all(k.filter(function (n) { return n.startsWith('ember-pocket-'); }).map(function (n) { return caches.delete(n); })); })"); };
+    const active = () => waitP("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return !!r && !!r.active && r.active.state === 'activated' && !r.installing; })", 60000);
+    const good = fs.readFileSync(path.join(site1, 'sw.js'), 'utf8'), put = (text) => { const d = fs.mkdtempSync(path.join(OUT, 'sw-')); fs.writeFileSync(path.join(d, '404.html'), 'not here'); if (text) fs.writeFileSync(path.join(d, 'sw.js'), text); return d; };
+    const first = 'async function page(request) {'; if (good.split(first).length !== 2) throw new Error('the broken worker does not fit sw_template.js any more');
+    const broken = put(good.replace(first, first + " throw new Error('broken');")), nothing = put(null);
+    // one visit: is the page there? The browser asks for sw.js beside it; it has had that answer when the visit is over.
+    const visit = async () => {
+      await g.nav('about:blank'); await sleep(500); seen.length = 0; await g.send('Page.navigate', { url: APP + '?cart=hello&visit=' + Math.random() });
+      for (let i = 0; i < 150 && !seen.some((s) => s.path === '/app/sw.js'); i++) await sleep(200);
+      const there = await ev("!!document.querySelector('meta[name=\"ember-build\"]')") === true && await booted();
+      await sleep(2500); return there;
+    };
+    const visits = async (most) => { let n = 1; while (n <= most && !(await visit())) n++; return n; };
+    siteDir = site1;
+    for (const [what, after, cured] of [['the version before is published again', null, true], ['control: sw.js is only taken away', nothing, false]]) {
+      await clean(); swDir = broken; await g.nav(APP + '?cart=hello'); check(await booted() && await active(), 'a visitor gets a worker that answers the page with an error');
+      check(!(await visit()), 'and then no page comes any more'); swDir = after;
+      const n = await visits(4); check(cured ? n <= 3 : n > 4, what + ': ' + (n > 4 ? 'the page does not come back in four visits' : 'the page is back at visit ' + n));
+    }
+    await clean(); swDir = null; await g.nav(APP + '?cart=hello'); check(await booted() && await active(), 'a visitor with the worker of today');
+    await ev("localStorage.setItem('kept-by-the-visitor', 'yes')");
+    const off = path.join(fs.mkdtempSync(path.join(OUT, 'off-')), 'site');
+    execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, off], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, EMBER_WORKER: 'off' } }); fs.copyFileSync(path.join(root, 'tools', 'pages_404.html'), path.join(off, '404.html'));
+    siteDir = off; const made = (await cacheKeys()).filter((k) => !k.startsWith('ember-pocket-')).length;
+    check(await visit() && await stampOf() === versionOf(off), 'the worker is taken back (EMBER_WORKER=off): the page comes');
+    await probe(); const gone = () => waitP("Promise.all([navigator.serviceWorker.getRegistrations(), caches.keys()]).then(function (r) { return r[0].length === 0 && !r[1].some(function (k) { return k.startsWith('ember-pocket-'); }); })", 30000);
+    check(await gone(), 'and the worker and its store are gone after that one visit');
+    check(await visit() && await ev("navigator.serviceWorker.controller === null && localStorage.getItem('kept-by-the-visitor') === 'yes'") && (await cacheKeys()).filter((k) => !k.startsWith('ember-pocket-')).length >= made, 'the next visit has no worker; what the visitor and the page have kept is still there');
+    await probe(); check(await gone(), 'and none stays afterwards');
+    siteDir = site1; check(await visit() && await stampOf() === V1, 'the worker goes out again: the page comes'); await probe();
+    check(await active() && (await cacheUrls('ember-pocket-' + V1)).length === precacheOf(site1).length, 'and the visitor has the worker again, with its whole list');
+  });
+
+  const e = errs().filter((l) => !(/^EXC .*ember_console_page\.js/.test(l) && trial-- > 0));   // (section "halves" puts an error into the program's script once)
   check(e.length === 0, 'no console errors or exceptions overall' + (e.length ? ': ' + e[0] : ''));
 } catch (e) {
   check(false, 'threw ' + (e && e.stack));

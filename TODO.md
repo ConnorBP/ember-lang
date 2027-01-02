@@ -2621,6 +2621,7 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 - [x] The numbers for return visits and updates had the offline worker on both sides and so held for nobody on the public site; measured again as the public host serves the page (plan, 10, "On the public site").
 - [ ] **Cairnlight's first visit** is hardly shorter than before (14.7 s on the phone): most runs wait about 3 s after the compile for the first answer of the browser's store. Open it when the page starts, then measure.
 - [ ] **Before the offline worker goes out:** measure it with the joined page: no start may stand still (plan, 5, "One file for the page").
+- [ ] **After the offline worker is out:** `HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs` against the public site, at that go-live and at every later one. To take it back: `EMBER_WORKER=off`, never a site without `sw.js` (plan_WEB_RUNTIME.md, 4).
 - [ ] **After every go-live:** `HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs` (a fresh browser on the public site: is the worker there?).
 - [ ] The stream library behind the messages of the lexer and the parser weighs about 20 KB over the line, the first 4 KB of 27 games' texts in the module about 25.
 

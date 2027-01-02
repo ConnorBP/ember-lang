@@ -94,4 +94,7 @@ cat > "$out/_headers" <<'HEADERS'
   X-Frame-Options: DENY
   Content-Security-Policy: frame-ancestors 'none'
 HEADERS
+# whoever has the offline worker keeps it until the site gives another: never publish a site without sw.js
+python3 -I "$(cd "$(dirname "$0")/pwa" && pwd)/stage_pwa.py" check "$out"
+
 echo "built the site in $out (with _headers)"

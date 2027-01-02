@@ -203,4 +203,6 @@ if [ -f "$out/agent/live_page.js" ]; then
   python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_live_manifest.py" "$out"
 fi
 
+python3 -I "$pwa/stage_pwa.py" check "$out"
+
 (cd "$out" && find . -type f | LC_ALL=C sort)

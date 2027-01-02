@@ -293,6 +293,18 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
   const line = (/^if\(?.*QS\.get\('worker'\).*$|^if \(QS\.get\('worker'\).*$/m.exec(read(path.join(site, 'app.js'))) || [''])[0];
   check(!staged.some((f) => /worker_(try|run)\.js$/.test(f)) && /\|\| document\.querySelector\('meta\[name="ember-build"\]'\)\) boot\(\);/.test(line), 'the trial of the console in a worker is not on the site, and ?worker=1 does nothing there');
 }
+console.log('-- the site never goes out without a worker, and the worker can be taken back');
+{
+  const { spawnSync } = require('child_process'), pwa = path.join(ROOT, 'tools', 'pwa', 'stage_pwa.py'), last = (dir) => spawnSync('python3', ['-I', pwa, 'check', dir], { encoding: 'utf8' }), dir = path.join(scratch, 'without');
+  fs.mkdirSync(dir); fs.copyFileSync(path.join(site, 'index.html'), path.join(dir, 'index.html'));
+  const none = last(dir); check(none.status === 1 && /has no sw\.js/.test(none.stdout) && /EMBER_WORKER=off/.test(none.stdout), 'a site without sw.js stops the build, and the message says what to do instead');
+  fs.writeFileSync(path.join(dir, 'sw.js'), swText.replace(/^const VERSION = '[^']*';$/m, "const VERSION = '0123456789';")); check(last(dir).status === 1, 'so does a worker of another build than the page');
+  fs.writeFileSync(path.join(dir, 'sw.js'), swText); check(last(dir).status === 0, 'control: with the worker of its build it may go');
+  for (const sh of ['stage_console_site.sh', 'build_pages_site.sh']) check(/^python3 -I "[^\n]*stage_pwa\.py" check "\$out"$/m.test(read(path.join(ROOT, 'tools', sh))), 'tools/' + sh + ' asks for it at its end');
+  const off = path.join(scratch, 'off'), r = spawnSync('bash', [path.join(ROOT, 'tools', 'stage_console_site.sh'), ROOT, off], { encoding: 'utf8', env: { ...process.env, EMBER_WORKER: 'off' } }), t = r.status === 0 ? read(path.join(off, 'sw.js')) : '';
+  check(r.status === 0 && versionOf(t) === (/ember-build" content="([0-9a-f]+)/.exec(read(path.join(off, 'index.html'))) || [])[1] && !/PRECACHE|'fetch'/.test(t) && /skipWaiting\(\)/.test(t) && /unregister\(\)/.test(t), 'EMBER_WORKER=off publishes the worker that takes itself out, of the build of its page');
+  check(spawnSync('bash', [path.join(ROOT, 'tools', 'stage_console_site.sh'), ROOT, path.join(scratch, 'of')], { encoding: 'utf8', env: { ...process.env, EMBER_WORKER: 'of' } }).status !== 0, 'and a slip in that word stops the build');
+}
 console.log('-- the version follows the files');
 {
   const copy = path.join(scratch, 'copy');
