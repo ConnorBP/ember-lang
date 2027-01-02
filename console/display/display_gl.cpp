@@ -509,26 +509,21 @@ bool DisplayGl::choose_halo(HaloWay way, const std::string& dir) {
   return halo_cs_;
 }
 
-// One plane of a picture in memory (the colours, or the light), a byte a cell: only the rows that are not what this copy holds. The Mali's driver takes 0.26 ms of the processor for a whole
-// plane, by the texel, and in the moving games a tenth to a half of the rows change. Two copies take turns: a row is not written into what the chip may still read.
+// One plane of a picture in memory (the colours, or the light), a byte a cell: the rows from the first to the last that are not what this copy holds, in one call, and no call when it
+// holds them all. The Mali's driver takes 0.1 ms of the processor for the call, however little is sent, and as much again for a whole plane's cells. Two copies take turns: a row
+// is not written into what the chip may still read.
 void DisplayGl::send_plane(Plane& p, int unit, const uint8_t* rows) {
   for (int y = 0; y < kH; ++y) {
     const size_t at = size_t(y) * kW;
     if (std::memcmp(p.have.data() + at, rows + at, kW) == 0) continue;
     std::memcpy(p.have.data() + at, rows + at, kW);
-    p.owed[0][y] = p.owed[1][y] = true;
+    for (Owed& o : p.owed) { o.first = std::min(o.first, y); o.last = std::max(o.last, y); }
   }
   p.at ^= 1;
-  bool* owed = p.owed[p.at];
   bind(unit, p.now());
-  for (int y = 0; y < kH;) {
-    if (!owed[y]) { ++y; continue; }
-    int last = y;
-    for (int k = y + 1; k < kH && k - last <= 12; ++k) if (owed[k]) last = k;   // (a call costs as much as some rows)
-    g_.tex_sub(TEXTURE_2D, 0, 0, y, kW, last - y + 1, LUMINANCE, UNSIGNED_BYTE, p.have.data() + size_t(y) * kW);
-    std::fill(owed + y, owed + last + 1, false);
-    y = last + 1;
-  }
+  Owed& o = p.owed[p.at];
+  if (o.last >= o.first) g_.tex_sub(TEXTURE_2D, 0, 0, o.first, kW, o.last - o.first + 1, LUMINANCE, UNSIGNED_BYTE, p.have.data() + size_t(o.first) * kW);
+  o = Owed();
 }
 
 // The halo in one dispatch, and with `cells` the cells too, into the next of two pairs of textures.
@@ -619,7 +614,7 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   bind_vertices();
 
   for (Plane* p : {&idx_, &lvl_}) {
-    for (int i = 0; i < 2; ++i) { p->tex[i] = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr); std::fill(p->owed[i], p->owed[i] + kH, true); }
+    for (int i = 0; i < 2; ++i) { p->tex[i] = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr); p->owed[i].first = 0; p->owed[i].last = kH - 1; }
     p->have.assign((size_t)kW * kH, 0);
   }
   t_lut_ = make_tex(16, 256, RGBA, NEAREST, nullptr);

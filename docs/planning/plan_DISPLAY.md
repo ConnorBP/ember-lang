@@ -1105,3 +1105,66 @@ the old island 60.6 before and after. The whole program's processor time falls b
 - **No border, the look Crisp:** nothing in this game.
 - **The swap only before the next window pass:** 1.2 ms more (11.85), but the picture comes up to 8 ms later. Kept as a reserve.
 - **A thread of its own for the window's pass and the swap** (a second, shared context): not built; the same reserve without the delay, and the riskiest.
+
+## 19. Fewer stages: what the display asks of the processor (2027-01-01)
+
+The owner: "If possible, we should make all of that into shader stages to make everything as efficient as possible." The chip was never the cost. What a small pass costs is the processor time of the driver, half a millisecond for
+each on the Mali, in the game's thread and in one of the driver's own. So: everything on the chip, in as few stages as can be.
+
+### 19.1 What each way costs
+
+Measured in the real program on the ANS13 (RK3326, Mali-G31, driver r13p0), processor time of all threads for each sixtieth of a second in ms, with sound:
+
+| | The seven passes | One dispatch | The halo on the processor |
+|---|---|---|---|
+| Ridge Run | 13.5 | 8.1 | 8.8 |
+| Mosskeep | 10.0 | 4.9 | 5.7 |
+| The menu | 8.6 | 3.8 | 4.4 |
+
+- **The plan's 4 ms of step 2 of `plan_ARM_SPEED.md` had come already on this handheld,** by the dispatch of section 18. The halo on the processor is dearer than that, and stays what it is: a switch (`EMBER_HALO=cpu`).
+- **On the two ArkOS handhelds nothing had come.** They have the same chip with another driver (r6p0, read from the backups of both cards), and the dispatch ran only on the driver it was measured on.
+
+### 19.2 A chip finds out by itself (`DisplayGl::choose_halo`, `halo_trial.hpp`)
+
+A dispatch that was never tried on a driver can hang in its compiler, draw something else or be slower. So the program tries it once, at its first start on a chip, and keeps the answer in a small file beside the saved programs, one for
+each driver and each text of the programs:
+
+1. It writes `trying` and makes sure that it is on the card. Where that fails (a full card, one that cannot be written) there is no trial.
+2. It builds the dispatch and draws one made-up picture both ways: at most 4 of 255 apart.
+3. It measures both ways, ten times in turn, each picture waited for: the time, and how long the drawing thread was at work. The dispatch is taken when both together are at most four fifths of the passes' and nobody waits more
+   than a quarter longer.
+4. It writes the answer over `trying`, in the same bytes: that needs no room.
+
+Every later start reads the answer and compares nothing. A start that finds `trying`, or anything it cannot read, keeps the passes for this driver. The chip that was measured (r13p0) is compared once and not timed.
+Runs of a fixed number of ticks (tests) and drivers that draw with the processor never try: their pictures must not hang on a measured time.
+
+`halo_trial_test` has a made-up driver: it ends the program at every one of the trial's calls and looks at the two starts after it, kills a real process, draws wrong, takes longer, spoils the note in every way, fills the card.
+On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255 and 1.74 ms against 3.43 of the seven passes.
+
+### 19.3 Three small passes instead of seven (the web page, and every chip without the dispatch)
+
+| | Target | What |
+|---|---|---|
+| P1 first | 240x144 | left the cells, as before (the colour, and how much halo it takes); right of them the emission, 80x72 |
+| P2 across | 120x72 | both levels of the halo blurred sideways: left level 1, right level 2 in its 40 columns |
+| P3 down | 120x72 | both blurred downwards and added: the halo, in the left 80 columns |
+| P4 window | the window | as before (17.2) |
+
+- **What does not wait for each other shares a target.** Cells and halo take the same two thirds of their targets, so the window's pass reads both with the one coordinate it had, and costs the chip what it did.
+- **Level 2 in one go each way.** It was level 1 halved, blurred again and stretched: four steps, each waiting for the one before. What one column of the emission adds at the end is the product of these steps, so they can be
+  worked out before: 24 weights for each column and row, in a table texture of 12 x 112 (`haloTable`, `halo_table`). The edges need rows of their own: every step repeats its last texel there, and with one set of weights for
+  all the window was up to 13 of 255 off at a border.
+- **The picture.** Against `ref.py` at most 3 of 255, and the mean difference where it glows is smaller than that of the seven passes. In the browser all test pictures, three looks, old against new: at most 2 of 255, 1.3 % of the
+  bytes differ at all. Worked out in light in one go the wide level came out a little brighter than through square roots step by step; `LEVEL2` (0.96) takes that away.
+- **A picture that a shader drew** brings its cells along (the fused pass): P1 then makes only the emission, and the halo goes into a target of its own size.
+
+### 19.4 Less for every picture, on every way
+
+- The border's four strips are one draw.
+- Of a picture in memory the rows from the first to the last that are not what the chip has are sent, in one call, and two copies take turns. In the moving games a tenth to a half of the rows change. (Every stretch of rows in a
+  call of its own was no better than the whole picture: the driver takes 0.1 ms for the call, however small.)
+- A uniform that stands is not set again.
+- The loop waits for the next tick where the picture is done. It used to go round once more to find out that nothing was due, and asked the system for events and the pads for their state on the way.
+- **A picture that is the same as the one before does not go to the chip at all.** It was so before; on the pause screen the driver's threads do nothing. But the menu never had such a tick: its twelve sparks took turns, four in
+  every tick. Now they move together in every third, as fast as before, and the blinks change in such ticks too: the picture changes in 33 % of the ticks and not in 80 %.
+

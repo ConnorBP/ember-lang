@@ -209,9 +209,10 @@ class DisplayGl : public Sink {
   void made_up_picture(const std::function<void(const PassPlan&)>& f);
   int halo_compute_off();
   void time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatch);
+  struct Owed { int first = 144, last = -1; };
   struct Plane {               // the colours or the light of a picture in memory
     unsigned tex[2] = {0, 0};
-    bool owed[2][144] = {};    // the rows that changed since each of them was written
+    Owed owed[2];              // the rows that changed since each of them was written lie between these
     std::vector<uint8_t> have; // the plane that was sent last
     int at = 0;
     unsigned now() const { return tex[at]; }
