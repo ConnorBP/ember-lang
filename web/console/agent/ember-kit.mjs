@@ -1144,6 +1144,35 @@ export function gameHints(project) {
   if (!/\bmusic\s*\(|\bmusic_queue\s*\(|\bmusic_cue\s*\(/.test(all)) hints.push('The game has no music. A tune changes how it feels more than anything else you can add: read the ember-music skill, write the tune in music.ember as the Music tab writes it, and play it from boot(); then run node ember-kit.mjs music game.');
   else hints.push('Music: run node ember-kit.mjs music game. You cannot hear it, so it draws the notes and says in words what is weak.');
   if (!/@shader|\blit\s*\(|\blight\s*\(/.test(all)) hints.push('The game has no light and no shader. Look is the next thing a player sees: read the ember-look skill; a sky, water, mist or glow (@shader, light()) costs a few lines and takes one of the five ready looks.');
+  const scoreName = scoreGlobal(project);
+  if (scoreName && !/\blb_submit\s*\(|\blb_ui_run_end\w*\s*\(/.test(all)) hints.push('The game counts "' + scoreName + '" and never sends it to the scoreboard, so nobody can compare. Two lines do it (and one global: global sent: i64 = 0;): where a run starts, `sent = 0;`; where the run ends (game over or win), `if (sent == 0 && lb_available() != 0) { sent = 1; lb_submit("PLAYER", ' + scoreName + '); }` (a tag of 3 to 8 capitals or digits; send once per finished run, never every tick). Offline it does nothing, so the game plays as before. More: docs "lb_submit".');
+  return hints;
+}
+
+/** The global a game counts points or time in (score, points, time ...), or '' when it has none. */
+export function scoreGlobal(project) {
+  const all = Object.values(project.files).join('\n').replace(/\/\/[^\n]*/g, '');
+  for (const m of all.matchAll(/\bglobal\s+(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(?:i64|i32|u32|f32)/g)) {
+    const n = m[1];
+    if (/^(score|points|pts|hiscore|high_?score|best|time|timer|elapsed|seconds|moves|steps|clock|time_left|best_time)$/i.test(n) || /score/i.test(n)) return n;
+  }
+  return '';
+}
+
+/** Hints about the tunes: none is said by gameHints; one tune for everything, tunes that are never played, or all started in one place. */
+export function tuneHints(tunes) {
+  const hints = [];
+  const mains = tunes.filter((t) => t.call !== 'music_cue');
+  if (!mains.length) return hints;
+  const where = (t) => t.name + (t.playedFrom.length ? ' is played from ' + t.playedFrom.map((p) => p.fn + '() (' + p.file + ':' + p.line + ')').join(', ') : ' is played from nowhere');
+  const listing = mains.map(where).join('; ');
+  if (mains.length === 1) hints.push('One tune for everything: ' + listing + '. A game has moments, and each wants its own tune: the title, the play, the danger and the end. Write three more in music.ember (ember-music) and start each where its moment starts (title in boot(), danger when the threat is close, end at game over or win), with music_cue() for a short jingle on win and lose.');
+  else {
+    const starts = new Set(mains.flatMap((t) => t.playedFrom.map((p) => p.fn)));
+    const never = mains.filter((t) => !t.playedFrom.length);
+    if (never.length) hints.push('Tunes that nothing plays: ' + never.map((t) => t.name).join(', ') + '. Where they are played: ' + listing + '. Start each where its moment starts, or take it out.');
+    else if (starts.size === 1) hints.push('All ' + mains.length + ' tunes are started in the same function, ' + [...starts][0] + '(): ' + listing + '. Tunes only change the feeling when they change with the moment: start the danger tune when the threat is close and the end tune at game over or win.');
+  }
   return hints;
 }
 
@@ -1157,6 +1186,7 @@ export async function cmdCheck(env, { path: target }) {
     const lines = ['check ' + g.project.name + ': ok (' + plural(files, 'file') + ', ' + fmtInt(g.bundle.bytes) + ' bytes, compiled in ' + Math.round(c.ms) + ' ms)'];
     if (c.warnings.length) lines.push(...formatProblems(c.warnings.map((w) => ({ ...w, msg: 'warning: ' + w.msg }))));
     const hints = gameHints(g.project);
+    try { const { MF } = await env.page.music(); hints.push(...tuneHints(tunesOfGame(MF, g.project))); } catch { /* a hint is never worth a failed check */ }
     for (const h of hints) lines.push('hint: ' + h);
     return { ok: true, code: 0, text: lines.join('\n'), data: { ok: true, files, ms: Date.now() - t0, warnings: c.warnings, hints } };
   }
@@ -1770,6 +1800,8 @@ export async function cmdSoak(env, a) {
   const seconds = a.seconds === undefined ? SOAK_SECONDS : Number(a.seconds);
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) throw new KitError('soak: --seconds needs a whole number from 1 to 3600.');
   const started = Date.now(), end = started + seconds * 1000;   // (an agent's shell gives up after two minutes: better a short answer than none)
+  // with no --runs given the time is the measure: as many of the 40 runs as fit, but at least 10 (a worker does its share of those first)
+  const minRuns = a.minRuns !== undefined ? Number(a.minRuns) : (a.runs === undefined ? Math.min(10, runs) : 0);
   const workersAsked = a.workers === undefined ? 0 : Number(a.workers);
   if (a.workers !== undefined && (!Number.isInteger(workersAsked) || workersAsked < 1 || workersAsked > 16)) throw new KitError('soak: --workers 1..16 (default: the processors of this computer, at most 8).');
   const workers = Math.min(workersAsked || soakWorkersDefault(), runs);
@@ -1780,7 +1812,7 @@ export async function cmdSoak(env, a) {
     const jobs = [];
     for (let w = 0; w < workers; w++) {
       const n = per + (w < extra ? 1 : 0);
-      jobs.push(soakWorker(env, a, { runs: n, seed: next, ticks, seconds: Math.max(1, seconds - 3) }));
+      jobs.push(soakWorker(env, a, { runs: n, seed: next, ticks, seconds: Math.max(1, seconds - 3), minRuns: Math.min(n, Math.ceil(minRuns / workers)) }));
       next += n;
     }
     const got = await Promise.all(jobs);
@@ -1789,10 +1821,10 @@ export async function cmdSoak(env, a) {
     const findings = got.flatMap((g) => g.findings || []).sort((x, y) => x.seed - y.seed);
     const kindN = (k) => findings.filter((f) => f.kind === k).length;
     return soakReport(project, { played: got.reduce((n, g) => n + (g.runs || 0), 0), runs, ticks, seed0, seconds, started, findings, near: kindN('over-budget'), slow: kindN('slow'), still: kindN('frozen-picture'),
-      worst: Math.max(0, ...got.map((g) => g.worstPct || 0)), pad: got[0].pad || padAsked, padAsked, workers });
+      worst: Math.max(0, ...got.map((g) => g.worstPct || 0)), pad: got[0].pad || padAsked, padAsked, workers, timed: a.runs === undefined });
   }
   let played = 0;
-  for (let i = 0; i < runs && Date.now() < end; i++) {
+  for (let i = 0; i < runs && (Date.now() < end || played < minRuns); i++) {
     const seed = seed0 + i;
     if (!pad) {   // the game's text says what it reads: a stick or a Plus button
       const first = await Game.boot(env, project, { seed });
@@ -1807,7 +1839,7 @@ export async function cmdSoak(env, a) {
     for (const f of frames) {
       if (!g.step(f.mask, f.axes)) break;
       ranTo = g.tick;
-      if (g.tick % 30 === 0) { hashes.add(g.frameHash()); if (Date.now() > end) break; }
+      if (g.tick % 30 === 0) { hashes.add(g.frameHash()); if (Date.now() > end && played >= minRuns) break; }
     }
     if (g.fault || ranTo === ticks) played++;
     else break;   // out of time in the middle of a run: it does not count
@@ -1823,12 +1855,12 @@ export async function cmdSoak(env, a) {
       if (ticks >= 300 && hashes.size <= 1) { still++; findings.push({ kind: 'frozen-picture', seed, message: 'the picture never changed in ' + ticks + ' ticks (is the game waiting for a button the random player never pressed? that is fine for a title screen)', repeat }); }
     }
   }
-  return soakReport(project, { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers: 1 });
+  return soakReport(project, { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers: 1, timed: a.runs === undefined });
 }
 
 /** One worker of a parallel soak: the kit again, for its own seeds, answering in JSON. */
 function soakWorker(env, a, part) {
-  const args = [SELF, 'soak', a.path, '--runs', String(part.runs), '--seed', String(part.seed), '--ticks', String(part.ticks), '--seconds', String(part.seconds), '--workers', '1', '--json', '--offline'];
+  const args = [SELF, 'soak', a.path, '--runs', String(part.runs), '--seed', String(part.seed), '--ticks', String(part.ticks), '--seconds', String(part.seconds), '--workers', '1', '--min-runs', String(part.minRuns), '--json', '--offline'];
   if (a.pad !== undefined) args.push('--pad', String(a.pad));
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, args, { cwd: env.root || process.cwd(), env: { ...process.env, ...(env.site.base === DEFAULT_SITE ? {} : { EMBER_SITE: env.site.base }), EMBER_KIT_OFFLINE: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -1843,9 +1875,10 @@ function soakWorker(env, a, part) {
 }
 
 function soakReport(project, r) {
-  const { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers } = r;
+  const { played, runs, ticks, seed0, seconds, started, findings, near, slow, still, worst, pad, padAsked, workers, timed } = r;
+  const enoughRuns = timed ? 10 : SOAK_ENOUGH;   // the time is the measure when --runs is not given: as many as fit in the seconds, at least 10
   const faults = findings.filter((f) => f.kind === 'fault');
-  const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
+  const lines = ['soak ' + project.name + ': ' + plural(played, 'run') + ' of ' + fmtInt(ticks) + ' ticks (' + (played < runs && workers > 1 ? 'seeds from ' + seed0 + ', the workers got through different numbers of them' : 'seeds ' + seed0 + '..' + (seed0 + Math.max(played, 1) - 1)) + '), ' + ((Date.now() - started) / 1000).toFixed(1) + ' s; worst peak cost ' + fmtPct(worst) + ' of the budget'];
   lines.push('pad: ' + (pad === 'plus' ? 'Plus (both sticks, X Y, L R L2 R2 L3 R3 as well as the buttons)' : 'Pocket (the classic buttons only; --pad plus plays sticks and the Plus buttons too)') + (padAsked === 'auto' ? ', chosen from the game' : ''));
   lines.push(findings.length ? plural(faults.length, 'fault') + ', ' + plural(near, 'run') + ' near the budget, ' + plural(slow, 'run') + ' too slow for 60 frames a second, ' + plural(still, 'run') + ' with a frozen picture' : 'no faults, nothing near the budget, fast enough, the picture moves in every run');
   for (const f of findings.slice(0, 6)) lines.push('  seed ' + f.seed + ': ' + f.kind + (f.tick ? ' at tick ' + f.tick : '') + ': ' + f.message + (f.at ? '  at ' + f.at : '') + '\n    repeat: ' + f.repeat);
@@ -1853,8 +1886,8 @@ function soakReport(project, r) {
   if (played < runs) lines.push('stopped after ' + seconds + ' seconds: ' + played + ' of ' + runs + ' runs were played (--seconds N gives more time, --ticks N makes the runs shorter)');
   if (!played) lines[1] = 'nothing can be said yet: not one run was finished';
   // what is enough: the agent must not soak after every small change
-  if (!faults.length && !near && played >= SOAK_ENOUGH) lines.push('enough: ' + played + ' runs without a fault. Run soak again only after a change of rules, not after each small change; once, at the end, is the way.');
-  else if (!faults.length && !near && played > 0 && played < SOAK_ENOUGH) lines.push('not enough yet (' + played + ' of ' + SOAK_ENOUGH + ' runs): 40 runs without a fault are enough, once, at the end of the work. ' + (played < runs ? 'The time ran out first: --seconds 120 gives more (the tool of an agent usually allows 130), --ticks 1800 makes the runs shorter.' : 'Ask for --runs ' + SOAK_ENOUGH + '.'));
+  if (!faults.length && !near && played >= enoughRuns) lines.push('enough: ' + played + ' runs without a fault' + (played < runs ? ' (that many fit in ' + seconds + ' seconds here)' : '') + '. Run soak again only after a change of rules, not after each small change; once, at the end, is the way.');
+  else if (!faults.length && !near && played > 0) lines.push('not enough yet (' + played + ' of ' + enoughRuns + ' runs): run soak once, at the end of the work, with ' + (played < runs ? '--seconds 120 (the tool of an agent usually allows 130) or --ticks 1800 for shorter runs.' : '--runs ' + enoughRuns + ' or more.'));
   const bad = faults.length > 0 || near > 0 || !played;
   return { ok: !bad, code: bad ? 1 : 0, text: lines.join('\n'), data: { runs: played, asked: runs, ticks, findings, worstPct: worst, pad: pad || padAsked, workers } };
 }
@@ -3794,7 +3827,7 @@ Options for every command: --json (machine output), --site URL (or EMBER_SITE), 
 narrows that to a folder below it.
 Exit codes: 0 good, 1 the game failed, 2 wrong use, 3 the site or cache is not available.`;
 
-const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'saves', 'runs', 'workers', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
+const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'saves', 'runs', 'workers', 'min-runs', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
 const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop', 'wav', 'full', 'wait', 'status']);
 
 export function parseArgs(argv) {
@@ -3878,7 +3911,7 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
       }
       case 'play': r = await cmdPlay(env, { path: gameOf(root, pos[0], 'play'), keys: flags.keys, keysFile: flags['keys-file'], savesIn: flags['saves-in'], padCaps: flags['pad-caps'], pad: flags.pad, swaps: flags.swap, ticks: flags.ticks, seed: flags.seed, shots: flags.shots, sheet: flags.sheet, columns: flags.columns, watch: flags.watch, saves: flags.saves }); break;
       case 'test': r = await cmdTest(env, { files: pos, seed: flags.seed, seconds: flags.seconds }); break;
-      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, workers: flags.workers, ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
+      case 'soak': r = await cmdSoak(env, { path: gameOf(root, pos[0], 'soak'), pad: flags.pad, runs: flags.runs, workers: flags.workers, minRuns: flags['min-runs'], ticks: flags.ticks, seed: flags.seed, seconds: flags.seconds }); break;
       case 'docs': r = await cmdDocs(env, { query: pos.join(' '), list: flags.list, max: flags.max }); break;
       case 'link': r = await cmdLink(env, { path: gameOf(root, pos[0], 'link'), full: flags.full }); break;
       case 'login': r = await cmdLogin(env, { path: pos[0] ? gameOf(root, pos[0], 'login') : null, slug: flags.slug, wait: flags.wait, status: flags.status, seconds: flags.seconds }); break;

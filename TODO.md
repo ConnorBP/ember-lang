@@ -2359,3 +2359,4 @@ From the third trial round (two games made and published by agents alone; 56 min
 - [x] `publish` says on the real site "your friends can open this link"; a Market on this computer says the link opens only here.
 - [ ] Round 4 (coordinator): whether `check` can warn when a game has one tune for everything or none at all.
 - [ ] Soak is still slow per run on a busy machine (the engine's own tick is the cost); a faster tick for soak (no drawing between the frame hashes) is the next lever.
+- [x] (round 6, later) `check` warns when a game has one tune for everything, tunes that nothing plays, or all tunes started in one function (each with where it is played); and gives the two lines of the scoreboard when a game counts a score or a time and never sends it (`lb_submit`). `soak` takes the time as its measure when `--runs` is not given: as many of the 40 runs as fit in 90 s, at least 10, and says how many.

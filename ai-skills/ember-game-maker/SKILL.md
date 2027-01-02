@@ -97,6 +97,8 @@ Write the answer to each in one line in your final message, with the pictures (t
 - **Readable at 160 x 144.** Big shapes, strong contrast (use light colours on a dark ground), 1 to 3 colours per thing, text at least 3 x 5 pixels and few words. Check every picture you take.
 - **Feedback for every action**: a sound (`beep`, `tone`), a flash, a number that changes. A silent action feels broken.
 - **Fair and forgiving**: lose one life, not the game; restart in one button. Speeds of 1 to 3 pixels a tick feel right.
+- **A score goes somewhere.** A game that counts points or a time sends the result of a finished run to the scoreboard (`lb_submit`, once per run, at the end: `check` gives the two lines when it sees a score that is never sent). Without it nobody can beat anyone.
+- **A tune for each moment.** Title, play, danger and end each have their own (`check` says when one tune does everything, and where each tune is played).
 - **Always finishable and always movable**: no state where nothing can happen. Soak finds the frozen ones.
 
 Palette (the default 16 colours, indices for `color(c)` and `cls(c)`): 0 near black, 1 to 7 a dark-to-light slate ramp (1 dark navy, 5 mid grey-blue, 7 near white), 8 dark red, 9 red, 10 orange-red, 11 orange, 12 amber, 13 pale yellow, 14 cream, 15 sky blue. Use `pal`/`palette` only if you want your own.

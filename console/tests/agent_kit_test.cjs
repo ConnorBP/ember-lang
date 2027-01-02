@@ -514,7 +514,7 @@ global sx: i64 = 0;
   check(skM.code === 0, 'control: a soak that does not count faults passes the buggy game (the scenario notices)');
 
   // several workers: the same players as one worker, in one call; what is enough is said
-  {
+  if (sec('-- soak with several workers')) {
     const d = fresh('soakw');
     write(path.join(d, 'dead.ember'), DEAD);
     write(path.join(d, 'lamp.ember'), LAMP);
@@ -530,6 +530,11 @@ global sx: i64 = 0;
     check(many.code === 0 && /40 runs of 120 ticks \(seeds 1\.\.40\)/.test(many.out) && /enough: 40 runs without a fault/.test(many.out) && /change of rules/.test(many.out), 'soak: the default is 40 runs, and it says that 40 without a fault are enough (again only after a change of rules)');
     const few = await run(KIT, ['soak', 'lamp.ember', '--runs', '4', '--ticks', '120'], baseOpts(d));
     check(few.code === 0 && /not enough yet \(4 of 40 runs\)/.test(few.out) && !/\benough: 40/.test(few.out), 'soak: four runs are called not enough yet (control for the sentence above)');
+    const timed = async (kit) => { const r = await run(kit, ['soak', 'lamp.ember', '--ticks', '20000', '--seconds', '1'], baseOpts(d)); const m = /soak lamp\.ember: (\d+) runs? of 20,000 ticks/.exec(r.out); return { r, n: m ? Number(m[1]) : 0 }; };
+    const tm = await timed(KIT);
+    check(tm.r.code === 0 && tm.n >= 10 && tm.n < 40 && /enough: \d+ runs without a fault \(that many fit in 1 seconds here\)/.test(tm.r.out), 'soak: with no --runs the time is the measure: as many as fit (at least 10), and it says how many (' + tm.n + ')');
+    const tmM = await timed(mutant('soakmin', ' || played < minRuns); i++) {', '); i++) {'));
+    check(tmM.n < 10, 'control: without the minimum a one-second soak plays fewer than 10 runs (the check notices: ' + tmM.n + ')');
     const sick = await run(KIT, ['soak', 'dead.ember', '--ticks', '1200', '--seconds', '100'], baseOpts(d));
     check(sick.code === 1 && !/enough: /.test(sick.out.replace(/not enough yet/g, '')), 'soak: a game with a fault is never called enough');
   }
@@ -1512,6 +1517,36 @@ global n: i64 = 0;
     check(chk.code === 0 && /hint: .*no music.*music game/i.test(chk.out), 'check: a game without music gets a hint that points to the music command');
     const chk2 = await run(KIT, ['check', 'game'], baseOpts(game(good)));
     check(chk2.code === 0 && /hint: Music: run node ember-kit\.mjs music game/.test(chk2.out), 'check: a game with music is told that music can be looked at');
+  }
+
+  // check: the tunes of a game and the scoreboard
+  if (sec('-- check: tunes and the scoreboard')) {
+    const TUNES = path.join(REPO, 'ai-skills', 'ember-music', 'tunes');
+    const mk = (name, tunes, body, extra = '') => {
+      const d = fresh(name);
+      for (const t of tunes) write(path.join(d, 'game', t + '.ember'), fs.readFileSync(path.join(TUNES, { title: 'title_adventure', drive: 'play_drive', basalt: 'danger_riff' }[t] + '.ember'), 'utf8'));
+      write(path.join(d, 'game', 'main.ember'), tunes.map((t) => 'import "' + t + '.ember";\n').join('') + extra + '@entry\nfn boot() -> i64 { ' + body.boot + ' return 1; }\n@on_tick\nfn tick() { cls(1); ' + (body.tick || '') + ' }\n');
+      return d;
+    };
+    const one = await run(KIT, ['check', 'game'], baseOpts(mk('tune1', ['title'], { boot: 'tune_title();' })));
+    check(one.code === 0 && /hint: One tune for everything: title is played from boot\(\) \(main\.ember:\d+\)/.test(one.out) && /the title, the play, the danger and the end/.test(one.out), 'check: one tune for everything is named, with where it is played, and the four moments');
+    const three = await run(KIT, ['check', 'game'], baseOpts(mk('tune3', ['title', 'drive', 'basalt'], { boot: 'tune_title();', tick: 'if (frame() == 50) { tune_drive(); } if (frame() == 90) { tune_basalt(); }' })));
+    check(three.code === 0 && !/One tune for everything|same function|nothing plays/.test(three.out), 'check: three tunes started at three moments get no tune hint (control for the hints above and below)');
+    const same = await run(KIT, ['check', 'game'], baseOpts(mk('tune3b', ['title', 'drive', 'basalt'], { boot: 'tune_title(); tune_drive(); tune_basalt();' })));
+    check(same.code === 0 && /All 3 tunes are started in the same function, boot\(\)/.test(same.out) && /title is played from boot/.test(same.out), 'check: tunes that are all started in one place are named, each with its place');
+    const lost = await run(KIT, ['check', 'game'], baseOpts(mk('tune3c', ['title', 'drive'], { boot: 'tune_title();' })));
+    check(lost.code === 0 && /Tunes that nothing plays: drive/.test(lost.out) && /title is played from boot/.test(lost.out), 'check: a tune that nothing plays is named next to the ones that are played');
+    const none = await run(KIT, ['check', 'game'], baseOpts(mk('tune0', [], { boot: '' })));
+    check(none.code === 0 && /no music/.test(none.out) && !/One tune for everything/.test(none.out), 'check: no tune at all still says so (and not "one tune")');
+    const sc = (extra, body) => mk('score', [], { boot: 'score = 0;', tick: body || 'score += 1; num(score);' }, 'global score: i64 = 0;\n' + (extra || ''));
+    const noSend = await run(KIT, ['check', 'game'], baseOpts(sc()));
+    check(noSend.code === 0 && /hint: The game counts "score" and never sends it to the scoreboard/.test(noSend.out) && /lb_submit\("PLAYER", score\)/.test(noSend.out) && /sent = 0;/.test(noSend.out), 'check: a game with a score that never reaches the scoreboard gets one hint with the two lines');
+    const sends = await run(KIT, ['check', 'game'], baseOpts(sc('', 'score += 1; if (score > 99) { lb_submit("AAA", score); }')));
+    check(sends.code === 0 && !/never sends it to the scoreboard/.test(sends.out), 'check: a game that sends its score says nothing (control)');
+    const plain = await run(KIT, ['check', 'game'], baseOpts(mk('noscore', [], { boot: '', tick: 'rect(1, 1, 4, 4);' })));
+    check(plain.code === 0 && !/scoreboard/.test(plain.out), 'check: a game without a score says nothing about the scoreboard (control)');
+    const deaf = await run(mutant('tunehint', "if (mains.length === 1) hints.push(", "if (false) hints.push("), ['check', 'game'], baseOpts(mk('tune1m', ['title'], { boot: 'tune_title();' })));
+    check(!/One tune for everything/.test(deaf.out), 'control: a kit that does not say it finds no hint (the check above notices)');
   }
 
   await live.close();
