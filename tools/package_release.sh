@@ -54,6 +54,7 @@ STAGE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ember_rel.XXXXXX")"
 trap 'rm -rf "$STAGE_ROOT"' EXIT
 PKG_DIR="$STAGE_ROOT/$PKG_NAME"
 mkdir -p "$PKG_DIR/bin" "$PKG_DIR/carts" "$PKG_DIR/self_hosted" "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"   # zip runs in another folder below: a relative --out-dir must still be the same place
 
 copied_bins=0
 copy_bin() {
