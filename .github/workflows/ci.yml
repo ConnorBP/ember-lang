@@ -7,7 +7,7 @@
 #                  classifier, the darwin ctx-switch, x18 avoidance, the C++
 #                  ThinIR-interpreter test, the --gc-env/conc regressions and the
 #                  self-hosted differential corpus. Linux AArch64 runs the same
-#                  suites under qemu-user (linux-arm64-qemu, seven machines, not advisory).
+#                  suites under qemu-user (linux-arm64-qemu, nine machines, not advisory).
 #   wasm         — Emscripten build of the ThinIR-interpreter CLI (EMBER_WASM_INTERP)
 #                  + the wasm_interp_acceptance ctest under node, then the Ember Pocket
 #                  console web module (wasm EH) + the console_* ctests.
@@ -246,12 +246,12 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DEMBER_WASM_INTERP=ON -DEMBER_BUILD_VST3=OFF -B build_wasm
-          cmake --build build_wasm -j "$(nproc)" --target ember_wasm
-      - name: WASM interpreter acceptance
+          cmake --build build_wasm -j "$(nproc)" --target ember_wasm list_store_test list_store_faults_test
+      - name: WASM interpreter acceptance, and the store of lists and maps as 32-bit code
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           cd build_wasm
-          ctest -R '^wasm_interp_acceptance$' --output-on-failure
+          ctest -R '^(wasm_interp_acceptance|wasm_lists)$' --no-tests=error --output-on-failure
       # Ember Pocket console (docs/planning/plan_RETRO_CONSOLE.md): build the wasm-EH web module and run the
       # console ctests (console_headless under node, console_abi on the freshly built module). It is built in
       # its own tree and nothing is copied into web/console/, so it can never mask the committed-module gate
@@ -369,6 +369,15 @@ jobs:
           HS="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           echo "browser: $HS $("$HS" --version)"
           HS="$HS" "$NODE22" window/tests/browser/run.mjs
+      # A second browser engine: its own WebAssembly compiler, its own depth of the stack, its own keys and mouse. The runner has Firefox; where a
+      # headless one gets no WebGL a stand-in takes the drawing calls and the last line says that no picture was looked at.
+      - name: Engine and host in Firefox
+        env:
+          CI: "true"
+        run: |
+          FIREFOX="$(command -v firefox)"
+          echo "browser: $FIREFOX $("$FIREFOX" --version)"
+          FIREFOX="$FIREFOX" "$NODE22" window/tests/browser/firefox.mjs
       - name: Games compiled ahead of time against the interpreter, in Node 22 and 20, workerd and a real browser
         env:
           CI: "true"
@@ -951,13 +960,13 @@ jobs:
           bash tests/hostile/test_night.sh build_hostile/hostile_run build_hostile_arm64/hostile_run
 
   # ---- Linux AArch64 (glibc) native JIT under qemu-user ----
-  # It took 63 minutes in one piece, and math_semantics_matrix alone took 57 of them. Seven machines now (matrix `group`): the groups g1 to g6 run the two
+  # It took 63 minutes in one piece, and math_semantics_matrix alone took 57 of them. Nine machines now (matrix `group`): `console` and `worlds` build the console and run its tests, the groups g1 to g6 run the two
   # slowest ctests in sixths (`shard` K/6: MATH_MATRIX_SHARD for math_semantics_matrix, EMBER_TEST_SHARD for ember_test_cli, which `ember test` and
   # tests/run_math_matrix.sh read; the command lines in CMakeLists.txt stay as they are) next to one of the other slow tests each, and `rest` runs
   # everything else (a new test lands there by itself). tools/ci/check_ci_coverage.py fails when a sixth is missing, a test is in no group or in two.
   # Left out here because linux-arm64-bti, macos-arm64 or another job runs them: the benchmarks, in_context_threads (macos-arm64 runs it on a real core), and the filter lab suites
   # howl, cascade, prism, squelch and controls (macos-arm64 runs all of them on a real ARM64 core: 1 to 4 minutes each; emulated they took 17 to 45).
-  # filter_lab_selftest stays here. The compiler cache is restored in every group and saved by `rest` on a push to master.
+  # filter_lab_selftest stays here. The compiler cache is restored in every group and saved by `rest` (and `console`, which has one of its own) on a push to master.
   linux-arm64-qemu:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -986,6 +995,24 @@ jobs:
           - group: rest
             shard: ""
             ctest: "-E '^(math_semantics_matrix|ember_test_cli|fuzz_batch|fuzz_em_seeds|self_hosted_correctness|lang_suite|sema_fix|filter_lab_selftest|bench_ember_vs_as|bench_codegen_paths|in_context_threads|list_model(_fault_[0-9]+)?|filter_lab_(howl|cascade|prism|squelch|controls))$' -LE 'soak|backend_conf'"
+          # The console on ARM64 (a `catch` that jumped to a wrong place was once seen only there). Only these two machines build it, and only its tests, each run
+          # by its own program: `console` the runtime on both back ends, the synth, the loader and the small parts, `worlds` the block worlds and their pictures,
+          # which run natively on x64 only (linux-console). Left out: halo_trial and pocket_jit_guard start themselves again through /proc/self/exe, which is the
+          # emulator here; shader_core_vox loses 2 rays of 310,000 there (TODO.md: its random worlds differ by compiler, the lost rays are a known fault of the walk);
+          # what needs a window, a chip, Node or a shell script that starts the program runs in linux-console. Measured here with four at a time on a machine at twice
+          # its load: console_headless and console_headless_jit 11 minutes each, all of `console` about 12, vox_endless 16 and all of `worlds` with it.
+          - group: console
+            shard: ""
+            options: "-DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON"
+            targets: "--target alsa_out_test blob_store_test cart_image_test cart_seed_test console_bootloader_test console_headless_test halo_cpu_test hostile_run jit_call_layout_test jit_level_test kern_test linux_save_format_test load_threads_test load_workers_test market_words_test native_leave_saves_test native_leave_test pocket_audio_test pocket_backend_test pocket_display_test pocket_filters_test pocket_message_test pocket_overlap_test pocket_pad_test pocket_perf_test pocket_settings_test pocket_shell_test program_cache_test record_file_test region_places_test save_start_test shader_depth_test shader_pace_test shader_pins_test shader_text_test slim_program_test sound_compare tidy_test vox_body_test vox_draw_edge_test vox_shapes_test vox_sun_test"
+            cache: "console-"
+            ctest: "-R '^(alsa_out|blob_store|cart_image|cart_seed|console_bootloader|console_headless|console_headless_jit|halo_cpu|hostile_programs|hostile_programs_fixed|hostile_programs_gen|hostile_programs_tval|hostile_programs_tval_gen|hostile_scopes|hostile_scopes_fault|hostile_scopes_gen|jit_call_layout|jit_level|kern|kern_no_fma_selftest|linux_save_format|load_threads|load_workers|market_words|native_leave|native_leave_saves|pending_trap_writers|pocket_audio|pocket_backend|pocket_display|pocket_filters|pocket_message|pocket_overlap|pocket_pad|pocket_perf|pocket_settings|pocket_shell|prof_symbolize_names|program_cache|record_file|region_places|save_start|shader_depth|shader_pace|shader_pins|shader_text|slim_program|sound_compare|tidy_cpp|tidy_sh|tidy_sh_posix|vox_body|vox_draw_edge|vox_draw_edge_control|vox_shapes|vox_sun)$' --no-tests=error"
+          - group: worlds
+            shard: ""
+            options: "-DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON"
+            targets: "--target shader_core_test shader_endless_test vox_endless_test vox_far_test vox_flow_test vox_region_kill_test vox_region_test vox_ride_test"
+            cache: "console-"
+            ctest: "-R '^(shader_core|shader_endless|vox_endless|vox_far|vox_flow|vox_region|vox_region_kill|vox_ride)$' --no-tests=error"
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 600M
@@ -999,25 +1026,25 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
-          key: ccache-arm64-${{ github.sha }}
-          restore-keys: ccache-arm64-
+          key: ccache-${{ matrix.cache }}arm64-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.cache }}arm64-
       - name: Configure (coherent -L/-E runtime; never plain -L)
         run: |
           cmake -G Ninja -S . -B build_arm64 \
             -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
-            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_REQUIRE_JIT_HOST=ON \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_REQUIRE_JIT_HOST=ON ${{ matrix.options }} \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
       - name: Build
         run: |
-          cmake --build build_arm64 -j "$(nproc)"
+          cmake --build build_arm64 -j "$(nproc)" ${{ matrix.targets }}
           ccache -s
       - name: Save the compiler cache
-        if: matrix.group == 'rest' && github.event_name == 'push'
+        if: (matrix.group == 'rest' || matrix.group == 'console') && github.event_name == 'push'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
-          key: ccache-arm64-${{ github.sha }}
+          key: ccache-${{ matrix.cache }}arm64-${{ github.sha }}
       - name: ctest under qemu-aarch64 (${{ matrix.group }})
         env:
           MATH_MATRIX_SHARD: ${{ matrix.shard }}

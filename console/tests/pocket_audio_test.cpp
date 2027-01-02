@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 using ember::pocket::AudioScheduler;
@@ -304,6 +305,18 @@ static void timing_tests(int sr) {
         CHECKR(s.onsets.size() == 1, "plays again after unmute");
     }
 
+    // 5b) a new game begins on a clock of its own: after clear_voices the first note comes one lead after its tick, wherever the old game's anchor lay
+    {
+        Sim s(sr);
+        s.sch.set_buffer_samples(512);
+        s.queue_note(1000);
+        for (int i = 0; i < 4; ++i) s.render_block(512, i);
+        s.sch.clear_voices();
+        s.queue_note(1001);
+        CHECKR(s.sch.last_target_for_test() == s.sch.position() + s.sch.lead_samples(), "the first note of a new game: at %lld, want %lld",
+               (long long)s.sch.last_target_for_test(), (long long)(s.sch.position() + s.sch.lead_samples()));
+    }
+
     // 6) Pending queue overflow drops and counts, never blocks or allocates.
     {
         Sim s(sr);
@@ -344,6 +357,25 @@ static void timing_tests(int sr) {
         bool differs_after = false;
         for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (off(k) > 1e-3f) { differs_after = true; break; }
         CHECKR(differs_after, "the 9th note changes the mix from its start sample");
+    }
+
+    // 7b) ... and the victim is the music voice that has sounded longest, whatever place it has: an older effect stays, and so does a music voice
+    // in an earlier place that began later.
+    {
+        Sim s(sr);
+        s.sch.even = false;
+        auto note = [&](int f, int ms, bool music) { const int32_t rec[5] = {0, f, f, ms, 3}; s.sch.queue(rec, 1, music ? 0 : 99, 1); s.render_block(64, 0); };
+        for (int i = 0; i < 3; ++i) note(200 + i, 2000, false);      // three effects, the oldest of all
+        note(300, 20, true);                                         // a short music note: its place (3) is free again soon
+        for (int i = 0; i < 4; ++i) note(401 + i, 2000, true);       // places 4 to 7
+        for (int i = 0; i < 40; ++i) s.render_block(64, 0);
+        note(305, 2000, true);                                       // takes place 3, and is the youngest
+        bool full = true;
+        for (int v = 0; v < AudioScheduler::kMaxVoices; ++v) full = full && s.sch.voice_for_test(v).active;
+        note(500, 2000, true);                                       // the ninth
+        std::string left;
+        for (int v = 0; v < AudioScheduler::kMaxVoices; ++v) left += std::to_string(int(s.sch.voice_for_test(v).f0)) + " ";
+        CHECKR(full && left == "200 201 202 305 500 402 403 404 ", "the ninth note took the wrong place: %s", left.c_str());
     }
 
     // 8) Catch-up after a stall or a cart load: the main loop (accumulator, dt cap 0.1 s, at most 4
@@ -388,6 +420,7 @@ static void timing_tests(int sr) {
                         q_backlog.push_back(int(std::min(accum / (tick_us / 1e6), 8.0)));
                         ++frame;
                     }
+                    wall += steps * 4000.0;      // the turn lasts as long as its ticks: the next one's come after them
                 }
                 std::stable_sort(ev.begin(), ev.end(), [](const Event& a, const Event& b) { return a.t_us < b.t_us; });
                 for (const Event& e : ev) {
@@ -409,6 +442,79 @@ static void timing_tests(int sr) {
                 CHECKR(spacing_ok(tail, every, sr, 0, what), "%s: spacing", what);
             }
         }
+    }
+
+    // 8b) A game whose pictures come slower than its ticks: the loop runs two or three ticks in one turn (30 and 20 pictures a second, 45 to 60 mixed,
+    // 50 with no screen to wait for) or stands still for 50 ms now and then. Every note still comes at its tick's place on the clock, none at the next
+    // callback, and the anchor never moves. (Two ticks in one turn were thought to drop it: TODO "Tick-Timed Note Starts", open point 4.)
+    for (const Device& d : kDevices) {
+        struct Loop { const char* name; double turn_ms[4]; };
+        for (const Loop& lp : {Loop{"30 pictures", {33.34, 33.33, 33.33, 33.34}}, Loop{"20 pictures", {49.9, 50.1, 50.0, 50.0}}, Loop{"45 to 60 pictures", {16.7, 33.3, 16.7, 16.7}},
+                               Loop{"50 pictures", {20.3, 19.7, 20.4, 19.6}}, Loop{"a turn of 50 ms in four", {16.7, 16.6, 50.0, 16.7}}}) {
+            Sim s(sr);
+            s.sch.set_buffer_samples(d.block);
+            std::vector<Event> ev;
+            std::vector<int> backlog;
+            double deficit = 0;
+            for (double g = 0; g < 16e6; g += d.group_period * 1e6 / sr) {
+                int n_cb = d.per_group;
+                if (d.dmix) { deficit += d.group_period; n_cb = int(deficit / d.block); deficit -= n_cb * d.block; }
+                for (int k = 0; k < n_cb; ++k) ev.push_back({g + k * 100.0, 0, 0});
+            }
+            double wall = 400.0, accum = 0;
+            for (int i = 0; wall < 15000; ++i) {
+                const double turn = lp.turn_ms[i % 4], tick = 1000.0 / 60.0;
+                wall += turn;
+                accum += turn;
+                for (int st = 0; accum >= tick && st < 4; ++st) {
+                    accum -= tick;
+                    ev.push_back({(wall + 2.0 * (st + 1)) * 1000.0, 1, int64_t(backlog.size())});
+                    backlog.push_back(int(accum / tick));
+                }
+                accum = std::min(accum, tick);
+            }
+            std::stable_sort(ev.begin(), ev.end(), [](const Event& a, const Event& b) { return a.t_us < b.t_us; });
+            std::vector<int64_t> at;
+            const int32_t rec[5] = {0, 1000, 1000, 8, 15};
+            for (const Event& e : ev) {
+                if (e.kind == 0) { s.render_block(d.block, e.t_us); continue; }
+                s.sch.queue(rec, 1, 99, e.frame, backlog[size_t(e.frame)]);
+                at.push_back(s.sch.last_target_for_test());
+            }
+            // the first two seconds may still find the lead this loop needs; from there on each note stands one tick after the one before. (The device's
+            // rhythm and the loop's drift against each other, so a later turn can be the worst one so far: one such step is allowed.)
+            size_t off = 0;
+            for (size_t i = 121; i < at.size(); ++i) if (at[i] < 0 || at[i - 1] < 0 || std::llabs(at[i] - at[i - 1] - s.sch.tick_offset(1)) > (sr % 60 ? 1 : 0)) ++off;
+            const auto st = s.sch.starts();
+            char what[128];
+            std::snprintf(what, sizeof what, "%s on %s: %zu of %zu notes at a wrong distance, %lld late, %lld moves", lp.name, d.name, off, at.size(), (long long)st.late, (long long)st.moves);
+            CHECKR(at.size() > 700 && off <= 3 && st.late <= 6 && !s.sch.unstable(), "%s", what);
+            if (std::getenv("SHOW")) std::printf("  %d Hz: %s, %.1f ms\n", sr, what, st.delay_ms);
+        }
+    }
+
+    // 8c) The lead such a loop needed does not stay for good: a turn of 50 ms every second for five seconds, then a minute without. The notes come later
+    // for a while, the anchor creeps back without a step one could hear, and in the end there is nothing left of it.
+    {
+        Sim s(sr);
+        s.sch.set_buffer_samples(256);
+        const int32_t rec[5] = {0, 1000, 1000, 8, 15};
+        double audio = 0, wall = 300;
+        int64_t last = -1, widest = 0;
+        int most = 0, end = -1;
+        for (int f = 0; f < 4200; ++f) {
+            wall += 1000.0 / 60.0;
+            const double late = f < 300 && f % 60 == 50 ? 33.3 : f < 300 && f % 60 == 51 ? 16.6 : 0.0;   // three ticks at once
+            while (audio <= wall + late) { s.render_block(256, audio * 1000.0); audio += 256 * 1000.0 / sr; }
+            s.sch.queue(rec, 1, 99, f, late > 20 ? 2 : late > 0 ? 1 : 0);
+            const int64_t t = s.sch.last_target_for_test();
+            if (f > 320 && last >= 0) widest = std::max<int64_t>(widest, std::llabs(t - last - s.sch.tick_offset(1)));
+            last = t;
+            most = std::max(most, s.sch.extra_lead_for_test());
+            end = s.sch.extra_lead_for_test();
+        }
+        CHECKR(most > sr / 200 && end == 0, "the extra lead: at most %d samples, %d at the end", most, end);
+        CHECKR(widest > 0 && widest <= sr / AudioScheduler::kCreepDiv + 1, "the anchor creeps back in steps of up to %lld samples", (long long)widest);
     }
 
     // 9) exact grid with a known anchor: 61 consecutive ticks, one note each, never re-anchored
@@ -785,8 +891,57 @@ static void soft_tone_tests() {
     CHECK(max_jump({0.0f, 0.5f}) == 0.5f, "soft tone: the measure of a jump works");
 }
 
+// The game's thread does not wait for a block in work, and nothing it says meanwhile is lost or comes in another order.
+static void inbox_tests() {
+    const int32_t rec[5] = {0, 440, 440, 20, 5};
+    {   // a block that is held up in the middle of its work until queue() has come back: with one lock for both it never would
+        struct Gate { std::atomic<bool> inside{false}, queued{false}, in_vain{false}; } g;
+        StubHook h;
+        AudioScheduler a(48000);
+        a.set_lane_hook(&h);
+        a.set_clock_for_test([](void* u) -> int64_t {
+            auto& gt = *static_cast<Gate*>(u);
+            if (gt.inside.exchange(true)) return 0;
+            for (int i = 0; i < 10000 && !gt.queued.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!gt.queued.load()) gt.in_vain.store(true);
+            return 0;
+        }, &g);
+        std::vector<float> buf(512);
+        std::thread sound([&] { a.render(buf.data(), 512); });
+        while (!g.inside.load()) std::this_thread::yield();
+        for (int f = 1; f <= 3; ++f) a.queue(rec, 1, 0, f);
+        g.queued.store(true);
+        sound.join();
+        CHECK(!g.in_vain.load() && a.posted() == 3, "queue() waited for the block in work (%lld ticks left their notes)", (long long)a.posted());
+        // they were taken in at the end of that block, as if they had been queued after it: at the places a scheduler of its own gives them
+        AudioScheduler b(48000);
+        b.render(buf.data(), 512);
+        for (int f = 1; f <= 3; ++f) b.queue(rec, 1, 0, f);
+        CHECK(a.last_target_for_test() == b.last_target_for_test() && a.last_target_for_test() > 0, "a note that was left starts at %lld, want %lld", (long long)a.last_target_for_test(), (long long)b.last_target_for_test());
+    }
+    for (bool even : {true, false}) {   // two threads at full speed: every tick's note sounds once
+        AudioScheduler a(48000);
+        a.even = even;
+        a.set_master_stage(false);
+        std::atomic<bool> done{false};
+        std::thread sound([&] { std::vector<float> buf(128); while (!done.load()) a.render(buf.data(), 128); });
+        const int total = 20000;
+        for (int f = 1; f <= total; ++f) {
+            a.queue(rec, 1, 0, f);
+            while (f % 64 == 0 && a.begun_for_test() + 64 < uint64_t(f)) std::this_thread::yield();
+        }
+        done.store(true);
+        sound.join();
+        std::vector<float> buf(512);
+        for (int i = 0; i < 40; ++i) a.render(buf.data(), 512);
+        CHECK(a.begun_for_test() == uint64_t(total) && a.dropped() == 0, "two threads: %llu of %d notes began, %d dropped (%lld left in the inbox on the way)", (unsigned long long)a.begun_for_test(), total, a.dropped(), (long long)a.posted());
+        std::printf("  two threads, even=%d: %lld of %d ticks found a block in work\n", int(even), (long long)a.posted(), total);
+    }
+}
+
 int main() {
     user_gain_test();
+    inbox_tests();
     soft_tone_tests();
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {

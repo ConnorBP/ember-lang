@@ -1,6 +1,6 @@
 // expect: TRAP
 // expect-trap: the number is not a value of enum 'Level'
-// A number far above every variant (a u64 with the top bit set) is refused, not wrapped into a variant.
+// A number far above every variant (257 in a u64: its low byte alone would be a variant) is refused, not wrapped into one.
 enum Level : u8 { Low = 0, High = 1 }
 fn lv(n: u64) -> Level { return n as Level; }
 fn main() -> i64 { return lv(257) as i64; }

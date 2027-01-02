@@ -39,8 +39,8 @@ EXC_FILE = 'tools/ci/ci_coverage_exceptions.txt'
 CLAIMS = [
     (r'^(win64_abi|bundler_test|binding_abi|ember_cli_pipe_live|keyed_dispatch_(codegen|extensions|hot_reload|modules|outer_thunk)|polymorphic_(cli|pass)|v0_4_hardening|bench_ember_vs_as)$', ['build-test']),
     (r'^(aapcs64_classify|emit_arm64|x18_avoidance|keyed_dispatch_arm64_reject|coroutine_darwin|jit_memory_darwin)$', ['macos-arm64', 'linux-arm64-qemu']),
-    (r'^(coroutine_linux_arm64|jit_memory_linux_arm64)$', ['linux-arm64-qemu']),
-    (r'^(console_abi|console_interp_bytecode|console_cart_wasm|console_region_store|console_market_words|console_warmlings|wasm_interp_acceptance)$', ['wasm']),
+    (r'^(coroutine_linux_arm64|jit_memory_linux_arm64|emit_arm64_num)$', ['linux-arm64-qemu']),
+    (r'^(console_abi|console_interp_bytecode|console_cart_wasm|console_region_store|console_market_words|console_warmlings|wasm_interp_acceptance|wasm_lists)$', ['wasm']),
     (r'^vst3_', ['vst3-windows']),
     (r'^window_', ['window']),      # window/CMakeLists.txt is a project of its own
     (r'^(fp|hb)_', []),
@@ -145,9 +145,12 @@ def workflow_ctests():
     for job, jd in (doc.get('jobs') or {}).items():
         if jd.get('continue-on-error') is True:
             continue
-        jtext = yaml.safe_dump(jd)
-        console = bool(re.search(r'EMBER_BUILD_(LINUX_CONSOLE|POCKET_NATIVE)=ON', jtext))
         for entry in matrix_entries(jd):
+            # whether THIS machine of the job builds the console: one group of a matrix can do so while the others do not (linux-arm64-qemu)
+            jtext = yaml.safe_dump({k: v for k, v in jd.items() if k != 'strategy'}, width=10**9)
+            for k, v in entry.items():
+                jtext = jtext.replace('${{ matrix.%s }}' % k, str(v))
+            console = bool(re.search(r'EMBER_BUILD_(LINUX_CONSOLE|POCKET_NATIVE)=ON', jtext))
             for st in jd.get('steps', []):
                 if st.get('continue-on-error') is True or 'run' not in st:
                     continue
@@ -292,7 +295,8 @@ def main():
     job_vst3 = {j: 'EMBER_BUILD_VST3=ON' in yaml.safe_dump(jd) for j, jd in (yaml.safe_load(read(WORKFLOW)).get('jobs') or {}).items()}
     cmds = workflow_ctests()
     vst3_only = {n for n, body in stat_by_name.items() if re.search(r'#FILE examples/(filter_plugin|music_plugin)/', body)}
-    static_only = {n for n in names if n not in default and n not in console and n not in args('--inject-ctest')}
+    planted = {x.partition('@')[0] for x in args('--inject-ctest')}      # (with the @console of the self-test cut off, or the planted name would be red for another reason)
+    static_only = {n for n in names if n not in default and n not in console and n not in planted}
     covered = set()
     for n, labs in names.items():
         for job, needs_console, fl, _e in cmds:

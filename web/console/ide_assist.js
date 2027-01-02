@@ -82,6 +82,19 @@
     return out;
   }
 
+  // The help row of a word of the console. Ten names (sin, sqrt, abs, ...) have two: one for ordinary code and one for a shader; the function around
+  // the caret decides which. Without a place (off undefined) ordinary code is meant. null: no such word.
+  function inShader(idx, off) {
+    var f = idx && off !== undefined ? inBody(idx, ['fn'], off) : null;
+    return !!f && (f.anns || []).some(function (a) { return /^@shader\b/.test(a); });
+  }
+  var FOR_TICK = { shade: 1, fill: 1 };      // the two words of the shader list that stand in ordinary code
+  function rowFor(idx, name, off) {
+    var rows = nativeRows(), plain = null, shader = null;
+    for (var i = 0; i < rows.length; i++) if (rows[i].name === name) { if (rows[i].group === 'SHADER') shader = shader || rows[i]; else plain = plain || rows[i]; }
+    return inShader(idx, off) ? shader || plain : plain || shader;
+  }
+
   // ---- signatures -------------------------------------------------------------------------------------------
   // 'rect(x: i64, y: i64) -> i64' -> { label, params: [{ name, type, def, start, end }], ret }
   var sigMemo = Object.create(null), sigMemoN = 0;      // signatures repeat on every caret move inside a call; results are read-only
@@ -128,12 +141,9 @@
     return idx && idx.path && s.path && s.path !== idx.path ? 'in ' + s.path + (d ? ': ' + d : '') : d;
   }
 
-  function lookupCallee(idx, name) {
-    var rows = nativeRows(), i;
-    var own = idx && idx.byName.get(name);
-    for (i = 0; i < rows.length; i++) {
-      if (rows[i].name === name && !(rows[i].group === 'SHADER' && own && own.kind === 'fn')) return { kind: 'native', name: name, sig: rows[i].sig, doc: rows[i].desc, group: rows[i].group };   // a shader word of the console gives way to a function of the cart's own
-    }
+  function lookupCallee(idx, name, off) {
+    var own = idx && idx.byName.get(name), r = rowFor(idx, name, off);
+    if (r && !(r.group === 'SHADER' && own && own.kind === 'fn')) return { kind: 'native', name: name, sig: r.sig, doc: r.desc, group: r.group };   // a shader word of the console gives way to a function of the cart's own
     var s = idx && idx.byName.get(name);
     if (s && s.kind === 'fn') return { kind: 'fn', name: s.name, sig: s.sig.replace(/^fn /, ''), doc: docOf(idx, s), sym: s };
     return null;
@@ -153,7 +163,7 @@
   function signatureAt(ctx) {
     var call = EP.Sym.callAt(ctx.hl, ctx.text, ctx.off);
     if (!call) return null;
-    var ce = lookupCallee(ctx.idx, call.name);
+    var ce = lookupCallee(ctx.idx, call.name, ctx.off);
     if (!ce) return null;
     var ps = parseSig(ce.sig), active = call.arg;
     if (call.dot && ce.kind === 'fn') active += 1;
@@ -214,10 +224,11 @@
     }
     var loc = EP.Sym.findLocal(EP.Sym.locals(idx, text, off), w);
     if (loc) return { name: w, kind: loc.kind, title: (loc.kind === 'param' ? 'param ' : 'let ') + w + (loc.type ? ': ' + loc.type : ''), doc: '', lines: lines };
-    var rows = nativeRows(), s = idx.byName.get(w);
+    var s = idx.byName.get(w);
     if (!s) {
-      for (i = 0; i < rows.length; i++) if (rows[i].name === w) return { name: w, kind: 'native', title: rows[i].sig, doc: rows[i].desc, lines: lines };
-      return null;
+      var r = rowFor(idx, w, off);
+      if (r && r.group === 'SHADER' && !FOR_TICK[w] && !inShader(idx, off)) lines.push('only in a function marked @shader, and in what it calls');
+      return r ? { name: w, kind: 'native', title: r.sig, doc: r.desc, lines: lines } : null;
     }
     return cardFor(s);
   }

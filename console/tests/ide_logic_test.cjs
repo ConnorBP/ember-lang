@@ -254,6 +254,15 @@ section('lexer: the names of the cart colours (code colours)');
   eq(Object.keys(Lex.paletteSlots('x 123456:ONE 654321:TWO')), [], 'six-digit words outside a palette block are not slots');
   eq(Object.keys(Lex.paletteSlots(sixteen(['123456:lower', '123456:TOOLONGNAME1', '123456:OK']))), [], 'a text with a name that breaks the console rule is no palette (the console refuses it)');
   eq(Object.keys(Lex.paletteSlots('')), [], 'no text, no names');
+  { // a palette that stands in a comment or in a text gives no names; the real one after it does
+    const two = sixteen(['123456:ONE', '654321:TWO']), real = sixteen(['111111:REAL']);
+    for (const [what, dead] of [['a line comment', two.split('\n').map((x) => '// ' + x).join('\n')], ['a block comment', '/* ' + two + ' */'], ['a line that ends in a comment', '// palette(' + two.slice(two.indexOf('palette(') + 8).replace(/\n/g, ' ')]]) {
+      eq(Object.keys(Lex.paletteSlots(dead + '\n')), [], 'a palette in ' + what + ' is not the cart\'s');
+      eq(Object.keys(Lex.paletteSlots(dead + '\n' + real)), ['REAL'], 'the real one after ' + what + ' is');
+    }
+    eq(Object.keys(Lex.paletteSlots('let a: u8[] = "x";\n' + real)), ['REAL'], 'a text before the palette does not hide it');
+    eq(Object.keys(Lex.paletteSlots('let a: u8[] = r\"\"\" ' + two + ' \"\"\";\n' + real)), ['REAL'], 'a palette quoted in a text is not the cart\'s');
+  }
   check(Lex.setPaletteSlots(null) === false, 'no names and none before: no change');
   const before = fullLex(CART).html.join('\n');
   check(Lex.setPaletteSlots(slots) === true && Lex.setPaletteSlots(Lex.paletteSlots(CART)) === false, 'setPaletteSlots reports a change once');
@@ -697,6 +706,22 @@ section('suggestions, signature help, hover, snippets');
   eq(hov('let z = |k;').title, 'param k: i64', 'hover a parameter');
   eq(hov('q.|y = 1;').title, 'P.y: i64', 'hover a field');
   eq(hov('re|ct(1, 2, 3, 4);').title, 'rect(x: i64, y: i64, w: i64, h: i64)', 'hover a native');
+  { // ten words stand in both lists (sin, sqrt, abs, ...): the function around the caret decides which help one reads, on hover and in a call alike
+    const at = (marker) => { const m = atMarker(marker); return { hl: fullLex(m.text), text: m.text, off: m.off, idx: Sym.index(m.text) }; };
+    const row = (rows, w) => EP.Editor[rows].find((r) => r[0] === w)[2];
+    const both = EP.Editor.SHADER_FNS.map((r) => r[0]).filter((w) => EP.Editor.MATH.some((r) => r[0] === w));
+    check(both.length >= 10 && row('MATH', 'sin') !== row('SHADER_FNS', 'sin'), 'words in both lists: ' + both.join(' '));
+    for (const w of both) {
+      const shader = '@shader\nfn s(x: f32, y: f32) -> i64 { let a: f32 = ' + w + '(x|, 1.0); return 1; }\n@on_tick\nfn t() { shade(s); }', tick = '@shader\nfn s(x: f32, y: f32) -> i64 { return 1; }\n@on_tick\nfn t() { let a: f32 = ' + w + '(2.0|, 1.0); }';
+      const hoverOf = (src) => Assist.infoAt(at(src.replace('|', '').replace(w + '(', w + '|('))).doc;
+      eq([Assist.signatureAt(at(shader)).doc, hoverOf(shader)], [row('SHADER_FNS', w), row('SHADER_FNS', w)], w + ' in a shader: the shader help, both ways');
+      eq([Assist.signatureAt(at(tick)).doc, hoverOf(tick)], [row('MATH', w), row('MATH', w)], w + ' in ordinary code: the math help, both ways');
+    }
+    const lone = Assist.infoAt(at('fn t() { let a: f32 = smooth|step(0.0, 1.0, 0.5); }'));
+    check(lone.lines.length === 1 && /@shader/.test(lone.lines[0]), 'a shader word outside a shader says where it works');
+    eq(Assist.infoAt(at('@shader\nfn s(x: f32, y: f32) -> i64 { let a: f32 = smooth|step(0.0, 1.0, x); return 1; }')).lines, [], 'inside one it does not');
+    eq(Assist.infoAt(at('@shader\nfn s(x: f32, y: f32) -> i64 { return 1; }\nfn t() { sha|de(s); }')).lines, [], 'nor does shade() in a tick');
+  }
   eq(hov('// ad|d'), null, 'no hover in a comment');
   eq(hov('let s = "ad|d";'), null, 'no hover in a string');
   eq(hov('let x = 1 + 4|2;'), null, 'no hover on a number');

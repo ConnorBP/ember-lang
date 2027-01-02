@@ -217,7 +217,7 @@ void EmberLaneFilters::reverb_process(const float* in, float* out, int n, int si
     p[0] = float(std::clamp(size, 0, 15)) / 15.0f;   // Size
     p[1] = float(std::clamp(damp, 0, 15)) / 15.0f;   // Damp
     p[2] = 1.0f;                                     // Mix: 100% wet on the parallel send bus
-    p[5] = float(I.quality);                         // Quality: 0 Eco mono (handheld), 1 Good (desktop)
+    p[5] = 1.0f;                                     // Quality: with the diffusers, on every machine (see the header)
     p[8] = 0.0f;                                     // Bypass
     for (int off = 0; off < n; ) {
         const int chunk = std::min(n - off, int(Impl::PocketBlock));
@@ -267,7 +267,7 @@ void EmberLaneFilters::glue_process(float* buf, int n, int preset, int mix, int 
     // When glue is off and ducking runs alone, keep Mix at 1.0 so the duck envelope acts at full depth.
     p[10] = (preset <= 0) ? 1.0f : (float(std::clamp(mix, 0, 15)) / 15.0f);
     p[11] = 0.0f;
-    p[12] = float(I.quality);
+    p[12] = 1.0f;                                    // Quality: by level and peaks, on every machine (see the header)
     for (int off = 0; off < n; ) {
         const int chunk = std::min(n - off, int(Impl::PocketBlock));
         float* dst = buf + off;

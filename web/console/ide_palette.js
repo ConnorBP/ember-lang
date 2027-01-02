@@ -95,28 +95,8 @@
     return rows.join('\n');
   }
 
-  // The text with every comment and every string blanked (the same length, line ends kept), so that a word in a comment or in a text is not taken for code.
-  function mask(src) {
-    var out = [], i = 0, n = src.length, plain = 0, j, c;
-    function blank(to) { out.push(src.slice(plain, i), src.slice(i, to).replace(/[^\n]/g, ' ')); i = plain = to; }
-    while (i < n) {
-      c = src.charCodeAt(i);
-      if (c === 47 && src.charCodeAt(i + 1) === 47) { j = src.indexOf('\n', i); blank(j < 0 ? n : j); }
-      else if (c === 47 && src.charCodeAt(i + 1) === 42) { j = src.indexOf('*/', i + 2); blank(j < 0 ? n : j + 2); }
-      else if (c === 34) {
-        if (src.substr(i, 3) === '"""') { j = src.indexOf('"""', i + 3); blank(j < 0 ? n : j + 3); }
-        else {
-          var raw = i > 0 && src[i - 1] === 'r' && !(i > 1 && /[A-Za-z0-9_]/.test(src[i - 2]));
-          for (j = i + 1; j < n && src[j] !== '"' && src[j] !== '\n'; j++) if (src[j] === '\\' && !raw) j++;
-          blank(Math.min(n, j + 1));
-        }
-      }
-      else if (c === 39 && (src[i + 2] === "'" || (src[i + 1] === '\\' && src[i + 3] === "'"))) blank(i + (src[i + 2] === "'" ? 3 : 4));   // a character: '"' is no string
-      else i++;
-    }
-    out.push(src.slice(plain));
-    return out.join('');
-  }
+  // The text with every comment and every string blanked (ide_lex.js, which every page loads first).
+  function mask(src) { return EP.Lex.mask(src); }
   // an annotation that stands in the code at the start of a line, and the function it marks: index 2 is the opening `{` and all before it
   function annotated(masked, word) {
     var m = new RegExp('(^|\\n)([ \\t]*@' + word + '\\b[^{;]{0,400}?\\bfn\\s+[A-Za-z_]\\w*\\s*\\([^)]{0,2000}\\)[^{;]{0,200}\\{)').exec(masked);
@@ -153,6 +133,17 @@
     return { text: out };
   }
 
+  // A cart that sets its palette only in @entry shows a changed colour after Reset only. This adds the @on_reload that calls the palette's function at every
+  // hot swap, right before the function marked @entry. { text }, or null when it cannot be done plainly: an @on_reload is there, no @entry is, the palette
+  // stands in a function that takes something, or in the @entry function itself.
+  function addReload(src) {
+    src = String(src || '');
+    var f = find(src), code = mask(src), e = annotated(code, 'entry');
+    if (!f || !f.fn || !e || /(^|\n)[ \t]*@on_reload\b/.test(code) || /\bfn\s+palette_reloaded\b/.test(code)) return null;
+    if (!new RegExp('\\bfn\\s+' + f.fn + '\\s*\\(\\s*\\)').test(code) || new RegExp('\\bfn\\s+' + f.fn + '\\b').test(code.slice(e.at, e.bodyAt))) return null;
+    return { text: src.slice(0, e.at) + '@on_reload\nfn palette_reloaded() {\n    ' + f.fn + '();\n}\n\n' + src.slice(e.at) };
+  }
+
   // ---- judging colours ---------------------------------------------------------------------------------------------------
   function srgb(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
   function lin(rgb) { return [srgb((rgb >> 16) & 255), srgb((rgb >> 8) & 255), srgb(rgb & 255)]; }
@@ -179,12 +170,15 @@
   var SAME = 12, SAME_CB = 8;
   // rgb: 16 numbers. -> [{ kind: 'same' | 'cb' | 'pen', a, b, how, text }]: colours (slots) that can hardly be told apart, those that
   // can for most players but not for a colour-blind one, and the pen (slot 7) on the background (slot 0) under 4.5:1.
-  function judge(rgb) {
+  // own (optional): the console's own 16 colours. Two slots that still hold what the console gave them are not the author's doing (its dark colours 0 to 4
+  // are steps of one shade, made to lie close together), so nothing is said of such a pair; change one of the two and it is judged.
+  function judge(rgb, own) {
     var out = [], n = rgb.length, labs = [], i, j;
     for (i = 0; i < n; i++) labs.push(lab(lin(rgb[i])));
     var views = Object.keys(SIM).map(function (k) { return { how: k, labs: rgb.map(function (c) { return lab(simulate(lin(c), SIM[k])); }) }; });
     for (i = 0; i < n; i++) {
       for (j = i + 1; j < n; j++) {
+        if (own && rgb[i] === own[i] && rgb[j] === own[j]) continue;
         var d = dE(labs[i], labs[j]);
         if (d < SAME) { out.push({ kind: 'same', a: i, b: j, how: '', text: 'colours ' + i + ' and ' + j + ' look almost the same' }); continue; }
         for (var v = 0; v < views.length; v++) {
@@ -199,7 +193,7 @@
     return out;
   }
 
-  var pure = { find: find, mask: mask, setColour: setColour, minimalEdit: minimalEdit, addTo: addTo, defaultBody: defaultBody, judge: judge, parseHex: parseHex, hex6: hex6,
+  var pure = { find: find, mask: mask, setColour: setColour, minimalEdit: minimalEdit, addTo: addTo, addReload: addReload, defaultBody: defaultBody, judge: judge, parseHex: parseHex, hex6: hex6,
     contrast: contrast, nameOk: nameOk, SAME: SAME, SAME_CB: SAME_CB };
 
   // ---- the panel -------------------------------------------------------------------------------------------------------
@@ -217,6 +211,8 @@
     var acts = el('div', 'pl-acts', root);
     var addBtn = el('button', 'tb-btn pl-add', acts, 'Give this cart a palette'); addBtn.type = 'button'; addBtn.hidden = true;
     var resetBtn = el('button', 'tb-btn pl-reset', acts, 'Reset the game to see it'); resetBtn.type = 'button'; resetBtn.hidden = true;
+    var liveBtn = el('button', 'tb-btn pl-live', acts, 'Show changes at once'); liveBtn.type = 'button'; liveBtn.hidden = true;
+    liveBtn.title = 'adds a function marked @on_reload that sets the palette after every change; Undo removes it';
     var other = el('button', 'tb-btn pl-open', acts, 'Open the file'); other.type = 'button'; other.hidden = true;
 
     function rgbOf(tok) { return parseInt(tok.hex, 16); }
@@ -281,7 +277,7 @@
 
     function showWarnings() {
       warns.textContent = '';
-      var rgb = st.found.tokens.map(rgbOf), w = judge(rgb);
+      var rgb = st.found.tokens.map(rgbOf), cc = host.consoleColours && host.consoleColours(), w = judge(rgb, cc && cc.rgb);
       w.forEach(function (x) { el('li', 'pl-w pl-w-' + x.kind, warns, 'Warning: ' + x.text + '.'); });
       if (!w.length) el('li', 'pl-w pl-w-ok', warns, 'No two colours are hard to tell apart.');
     }
@@ -296,8 +292,8 @@
       if (!e) { hexField.value = h; return; }
       st.writing = true;
       try { ext.apply(e.from, e.to, e.text, e.from + e.text.length, e.from + e.text.length, 'palette'); } finally { st.writing = false; }
-      var offered = !resetBtn.hidden;                 // the press that left the field may be the one on Reset: it stays (checkLive judges it below)
-      render(); resetBtn.hidden = !offered;
+      var offered = !resetBtn.hidden, live = !liveBtn.hidden;      // the press that left the field may be the one on Reset: it stays (checkLive judges it below)
+      render(); resetBtn.hidden = !offered; liveBtn.hidden = !live;
       head.textContent = 'Colour ' + i + ' is ' + h + '. Undo takes it back.';
       checkLive(i, h);
     }
@@ -310,7 +306,8 @@
         var p = host.palette();
         if (!p || !p.rgba) return;
         var got = hex6((p.rgba[i * 4] << 16) | (p.rgba[i * 4 + 1] << 8) | p.rgba[i * 4 + 2]);
-        if (got !== h) { resetBtn.hidden = false; head.textContent = 'Colour ' + i + ' is ' + h + ' in the text. The game sets its palette only at start: Reset to see it.'; }
+        liveBtn.hidden = got === h || !addReload(host.text());
+        if (got !== h) { resetBtn.hidden = false; head.textContent = 'Colour ' + i + ' is ' + h + ' in the text. The game sets its palette only at start: Reset to see it' + (liveBtn.hidden ? '.' : ', or let it show changes at once. Both buttons are below the colours.'); }
         else resetBtn.hidden = true;
       }, 700);
     }
@@ -325,7 +322,16 @@
       render();
       head.textContent = 'The cart has a palette now: the console\'s own colours, named. Change any of them; Undo removes it.';
     });
-    resetBtn.addEventListener('click', function () { resetBtn.hidden = true; if (host.reset) host.reset(); });
+    resetBtn.addEventListener('click', function () { resetBtn.hidden = liveBtn.hidden = true; if (host.reset) host.reset(); });
+    liveBtn.addEventListener('click', function () {
+      var r = addReload(host.text()), e = r && minimalEdit(host.text(), r.text);
+      liveBtn.hidden = true;
+      if (!e) return;
+      st.writing = true;
+      try { ext.apply(e.from, e.to, e.text, e.from, e.from, 'palette'); } finally { st.writing = false; }
+      render(); resetBtn.hidden = true;
+      head.textContent = 'The game sets its palette after every change now. Undo removes the function.';
+    });
     other.addEventListener('click', function () { if (st.where && host.openFile) host.openFile(st.where, function () { render(); }); });
 
     // the text changes under the panel (typing, undo, another file): redraw, unless this panel is the one writing

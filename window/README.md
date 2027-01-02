@@ -313,7 +313,7 @@ node window/tests/compiled/run.mjs      # games compiled ahead of time against t
 EW_GAMES=5000 node window/tests/compiled/run.mjs random                       # more random games than the usual 150 (EW_GAMES_SEED: the first of them)
 EW_WRANGLER=.../node_modules/wrangler node window/tests/workers/run.mjs       # workerd; needs Node 22 (EW_WRANGLER_NODE)
 HS=/usr/bin/chromium node window/tests/browser/run.mjs                        # Chromium
-FIREFOX=/usr/bin/firefox node window/tests/browser/firefox.mjs                # Firefox, by hand: the engine, and the host's sizes and input
+FIREFOX=/usr/bin/firefox node window/tests/browser/firefox.mjs                # Firefox (the CI job runs it, too): the engine, and the host's sizes and input
 ```
 
 `window/tests/sample_run.txt` is a run that was played in the sample's page with real events; the native core, Node, workerd and Chromium all play it again to the same

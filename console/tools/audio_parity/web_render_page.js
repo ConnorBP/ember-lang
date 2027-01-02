@@ -121,18 +121,24 @@
       onLog: function (l) { say(l); } });
     audio.setVolume(r.volume != null ? r.volume : 0.7);
     if (!audio.unlock(false)) throw new Error('audio.js unlock failed');
-    if (stream.filters && !r.dry) await audio.prepareFilters();   // the lane nodes exist before the first note (a live page makes them as the tune loads)
+    if ((stream.filters || stream.mixes) && !r.dry) await audio.prepareFilters();   // the lane nodes exist before the first note (a live page makes them as the tune loads)
+    const mixTicks = Object.keys(stream.mixes || {}).map(Number).sort((a, b) => a - b);
+    let mixI = 0, mix = null;
     let i = 0;
     const next = () => {
       if (i >= rows.length) return;
       const row = rows[i];
-      const T = pad + (row[0] - from) / 60;
+      let T = pad + (row[0] - from) / 60;
+      if (r.clockStep) T = Math.ceil(T / r.clockStep - 1e-9) * r.clockStep;   // a live page's currentTime moves by the browser's audio buffer
       off.suspend(T).then(() => {
         const recs = new Int32Array(row.slice(3));
         log.plays.push([row[0], Math.round(off.currentTime * 1e7) / 1e7, log.starts.length]);
         log.inPlay = true;
         const flt = stream.filters && stream.filters[row[0]] && !r.dry ? new Int32Array(stream.filters[row[0]]) : undefined;
+        while (mixI < mixTicks.length && mixTicks[mixI] <= row[0]) mix = new Int32Array(stream.mixes[mixTicks[mixI++]]);
+        const mixOn = mix && !r.dry && ((mix[0] >= 0 && mix[2] > 0) || mix[8] > 0 || mix[11] > 0);   // app.js drainAudio() hands it over only then
         if (row[0] === 0) audio.play(recs);
+        else if (mixOn) audio.play(recs, row[1], row[2], flt, mix);
         else if (flt) audio.play(recs, row[1], row[2], flt);
         else audio.play(recs, row[1], row[2]);
         log.inPlay = false;

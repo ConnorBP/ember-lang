@@ -46,6 +46,8 @@ The state a plugin host saves keeps its layout.
 
 The sound is the same bit for bit on x64 and ARM64 (ten renderings compared).
 
+**The game does not wait for it** (2027-01-02). One lock guarded the synth, and a block holds it while it works. A tick of the game that came meanwhile stood still, in Ridge Run on the handheld for half a millisecond on average. Now such a tick leaves its records, filter row and mix row in an inbox (eight ticks; a copy of a few hundred bytes), and the block takes them in at its very end, under the lock, which is where the waiting tick would have been let in. So the anchor, the places of the notes and every sample are what they were; the three pins did not change. Two threads at full speed (20,000 ticks, half of them or more meeting a block in work) lose nothing and double nothing, ThreadSanitizer is silent.
+
 ## 5. The way to the speaker
 
 On the ANS13 our samples go through ALSA's `plug`, `softvol` (the control `Master`, which the system's volume keys turn as far as we can tell from the mixer's list; not tried) and `dmix`. With silence only, measured by a small program: 28 to 34 ms a second for every form through this way, 6 past it. About a quarter of the whole thread sits at one address in ALSA's library, which we read as the place where `dmix` reads the card's buffer back sample by sample. Going past it would most likely put the volume keys out of use, so it stays.

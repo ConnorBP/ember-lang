@@ -335,9 +335,10 @@ struct AudioSynth {
     }
 
     // The tune text's filter lines (docs/planning/plan_FILTER_LAB.md 6.1): the Ember filter scripts, made into machine
-    // code at build time (nothing is compiled at start), called from the audio thread. The handheld (aarch64) takes Quality 0 and
-    // ONE lane (the ANS13 measured 45 percent of a core for one lane, and two tripped the safety cut within 0.4 s); the first to
-    // sound is filtered, and a tune puts its bass first, then lead, then arp. EMBER_POCKET_FILTERS=0
+    // code at build time (nothing is compiled at start), called from the audio thread. Every machine filters all three lanes, as the web
+    // does; the handheld (aarch64) takes Quality 0. (Until 2027-01 it took ONE lane, when a lane cost 45 percent of its core: a tune with a filter on
+    // its lead or arp was up to 8 dB off the web's in some bands. A lane now takes 15 to 75 million instructions a second there, by the filter.) With fewer
+    // lanes the bass goes first, then lead, then arp. EMBER_POCKET_FILTERS=0
     // plays every tune dry, EMBER_POCKET_FILTER_QUALITY=0|1 and EMBER_POCKET_FILTER_LANES=1..3 override.
     // The settings of the lane filters, from the build and the environment (0 lanes: no filters at all).
     static void filter_plan(int& quality, int& lanes) {
@@ -345,7 +346,7 @@ struct AudioSynth {
         const char* off = std::getenv("EMBER_POCKET_FILTERS");
         if (off && std::strcmp(off, "0") == 0) return;
 #if defined(__aarch64__)
-        quality = 0; lanes = 1;
+        quality = 0; lanes = 3;
 #else
         quality = 1; lanes = 3;
 #endif
@@ -406,8 +407,8 @@ struct AudioSynth {
         if ((dev == 0 && !direct) || !sched) return;
         sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
         if (direct) direct->wake();
-        const auto ti = sched->trip_info();   // one lock hold, not four: the callback must find the lock free
-        if (ti.trips != logged_trips) {
+        if (sched->trips_now() != logged_trips) {   // (asked without the lock: a block in work would hold the game up)
+            const auto ti = sched->trip_info();
             logged_trips = ti.trips;
             std::fprintf(stderr, "audio: the filters took too much of the audio time (%.0f%%) at %.1f s; every lane plays dry %s\n",
                          100.0 * ti.load, ti.last_trip_s,
@@ -1307,7 +1308,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
-    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: the chip would not build them.
+    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: they could not be built (by the chip or by us).
     std::string notice_key;
     auto shader_notice = [&](int kind, const std::string& key) {
         if (key == notice_key) return;
@@ -1316,7 +1317,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         m.title = "NO GRAPHICS";
         m.add(kind == 0 ? "This game is drawn without its graphics, because they stopped the device last time."
               : kind == 1 ? "This game is drawn without its graphics, because they ran too slowly on this device."
-                          : "This game is drawn without its graphics, because the graphics chip would not build them.");
+                          : "This game is drawn without its graphics, because they could not be built here.");
         if (kind == 0) m.add("Try again to switch them on, or carry on without them.", Tone::Dim);
         else m.add("The game itself plays as before.", Tone::Dim);
         if (kind == 0) m.choices.push_back({"TRY AGAIN", kMsgUserBase});
@@ -2680,6 +2681,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     input.close_pad();
     synth.shutdown();
     if (!opt.quiet && synth.direct) std::printf("SOUND blocks=%lld sleeps=%lld underruns=%lld\n", (long long)synth.direct->blocks(), (long long)synth.direct->sleeps(), (long long)synth.direct->underruns());
+    if (!opt.quiet && synth.sched) {   // whether the notes came when the game asked for them: late and moves are 0 in a game that holds its 60 ticks
+        const auto st = synth.sched->starts();
+        if (st.ticks > 0) std::printf("NOTES ticks=%lld late=%lld moves=%lld delay_ms=%.1f posted=%lld\n", (long long)st.ticks, (long long)st.late, (long long)st.moves, st.delay_ms, (long long)synth.sched->posted());
+    }
     if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
         std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());
     }

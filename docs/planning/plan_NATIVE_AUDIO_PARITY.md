@@ -1010,3 +1010,38 @@ to the rate and stays open.
    the hat first.
 5. Optional: `/proc/asound/card0/pcm0p/sub0/hw_params` reads 48000 in both cases (dmix). With `EMBER_POCKET_AUDIO_RATE=44100` the `AUDIO` line
    shows `rate=44100 hw=48000` and the warning (the linear `plug` path); with the default it shows `rate=48000 hw=48000`.
+
+## 11. Is it still true? Measured again on 2027-01-02 (`fix/open-twenty`)
+
+**When a note starts.** A model of the main loop (accumulator, at most four ticks a turn) against a device that asks for its blocks as the ANS13's dmix does; the distance between two notes against one tick, in ms:
+
+| loop | notes at the next callback (December) | anchored, before | now |
+|---|---|---|---|
+| 60 pictures a second | 10.8 (at most 33) | 0 | 0 |
+| 45 to 60, 30, 20 pictures a second | 10.5 to 23.7 | 0, one step in 15 s | the same |
+| 20 pictures, a device block of 256 (a PC) | | 583 of 875 notes late | 3 late, all in the first half second |
+| a turn of 50 ms in every four, block of 256 | | 292 of 875 late | 2 late |
+| a turn of 66 ms every 1.5 s, dmix | 13.2 | 4.2 (73 wrong distances) | 2.5 (11) |
+| the page in Chromium as it plays today | 6.3 (half of them over 4.7, one in twenty over 15) | | |
+| the page with `?even=1` | 0 (on the loaded build machine a few jumps of 100 ms, when Chromium's audio thread itself got no time) | | |
+
+So the handheld is the even one of the two, and the web is not. The switch `?even=1` of the page is off "until the user rules" (`plan_MUSIC_KIT.md` 2.7).
+
+**How it sounds.** `console_run --audio --audio-mix`, `filter_stream.cjs` and `web_render.cjs` (which now plays the reverb, the glue and the ducking, too) against `pocket_sound_cost` with the handheld's settings; 0.4 s windows, mean distance of the thirds of an octave in dB, and the level:
+
+| | before | now |
+|---|---|---|
+| fast drums and arpeggio | 0.35, level +0.05 | the same |
+| Last Ember's storm with its thunder | 0.31, +0.01 | the same |
+| Ridge Run, Cinder Run, Glasskey Hall, Steamworks, Warmlings, Spire Flight, Romi's Castle, Cairnlight by day and by night | 0.21 to 0.91 (0.91 is one window in which one of the two was still silent, 0.35 without it), level within 0.12 | the same |
+| a tune with Howl on lead, bass and arpeggio | 2.05, -0.5 | 0.58, -0.1 |
+| the same with Cascade | 3.71, +2.1 | 0.55, -0.15 |
+| a tune with the glue | 2.48, -2.4 | 0.71, +0.04 |
+| filter, reverb, glue and ducking together | 1.78, -1.6 | 0.53, +0.2 |
+
+What was wrong was only to be heard in tunes that people write with the music kit; no game of ours uses these on the lead or the arpeggio:
+
+- The handheld filtered ONE lane and played the others with their plain wave (a lane took 45 % of a core in December). It filters all three now.
+- The glue at quality 0 went by the peaks alone and took 2.4 dB more than the web's. One logarithm every 32 samples was all that saved. The reverb had no diffusers at quality 0. Both are the web's on every machine now, and so is the pads' detune of 6 cents, which costs nothing.
+
+Millions of ARM instructions for a second of sound, handheld's settings, before and after: Ridge Run 63.7 and 63.7, Cinder Run 67.3 and 67.3, a night in Cairnlight 58.1 and 58.1; the glue 56.8 to 57.5, a tune with everything 94.1 to 97.4; three lanes of Howl 61 to 91, of Cascade 75 to 134, of Prism 130 to 270 (a million is about half a millisecond a second on the ANS13, so the dearest tune one can write stays below what Ridge Run took in December; the safety cut is still there).
