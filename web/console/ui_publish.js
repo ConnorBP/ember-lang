@@ -1,0 +1,388 @@
+/* EP.Publish: the page that puts a game into the Market: on the left how it will look there, on the right a title, one sentence, a picture and the kind of game.
+ * Everything else is worked out (the address from the title, the version counted up, the handheld from the code) and stands under Details.
+ *   create(env) -> { open(), resume() }       (env: see app.js, installPublish)
+ *   words(status, error, about) -> { text, field, act }      every answer of the server as a sentence that helps
+ *   check(fields, about) -> null or { text, field }          the same, before anything is sent
+ * What a person typed is kept for each game (env.keep) until the game is published: signing in, closing, an error and a reload lose nothing. */
+(function () {
+  'use strict';
+  var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
+  var API = EP.AuthPublishUi || (typeof require === 'function' ? require('./auth_publish_ui.js') : null);
+
+  var KINDS = [['GAME', 'Game'], ['ARCADE', 'Arcade'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['ACTION', 'Action'], ['DEMO', 'Demo'], ['TOOL', 'Tool'], ['MUSIC', 'Music']];
+  var MAX_TITLE = 32, MAX_LINE = 140, MAX_AUTHOR = 20, MAX_BYTES = 1048576;
+  function kindWord(tag) { var k = KINDS.filter(function (x) { return x[0] === tag; })[0]; return k ? k[1] : String(tag || ''); }
+
+  // ---- what is worked out -------------------------------------------------------------------------------------------
+  // The Market's letters are plain ones (the handheld's font has no others): accents go, curly quotes and long dashes become straight and short ones.
+  function plain(text) {
+    return String(text == null ? '' : text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u00df/g, 'ss').replace(/[\u2018\u2019\u201a\u00b4`]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"')
+      .replace(/[\u2010-\u2015]/g, '-').replace(/\u2026/g, '...').replace(/\u00e6/g, 'ae').replace(/\u00c6/g, 'AE').replace(/\u00f8/g, 'o').replace(/\u00d8/g, 'O').replace(/[^\x20-\x7e]/g, '');
+  }
+  function addressOf(title) {
+    return plain(title).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+/, '').slice(0, 32).replace(/_+$/, '') || 'my_game';
+  }
+  // Each time a game is published its version goes up by one: 1, 2, 3 (kept as 3.0.0). After 99 the smaller numbers count on.
+  function nextVersion(code) {
+    if (!(code > 0)) return { version: '1.0.0', version_code: 10000 };
+    var next = code >= 990000 ? code + 1 : (Math.floor(code / 10000) + 1) * 10000;
+    return { version: Math.floor(next / 10000) + '.' + Math.floor(next / 100) % 100 + '.' + next % 100, version_code: next };
+  }
+  function sayVersion(v) { return String(v || '1.0.0').replace(/(\.0){1,2}$/, ''); }
+
+  // ---- words ---------------------------------------------------------------------------------------------------------
+  // about: { title, slug, kb, name: the account's name, games: [the games it has] }. field: 'title' | 'line' | 'news' | 'picture' | 'kind' | 'slug' | 'shell'. act: 'signin' | 'again'.
+  var WORDS = [
+    [/^(sign in to publish|authentication required|invalid session|invalid or expired session|session revoked or expired|user not found)$/, 'You are no longer signed in. Sign in once more: what you typed stays here.', '', 'signin'],
+    [/CSRF/, 'Your sign-in changed in another window. Press the button once more.', '', 'again'],
+    [/banned/, 'This account can no longer publish. If you think that is a mistake, ask the people who run the Market.'],
+    [/^(session store unavailable|market storage is read-only|auth storage unavailable)/, 'The Market takes no games at the moment. Nothing you typed is lost: try again later.'],
+    [/^(user )?rate limit exceeded$/, 'That was a lot in a short time. Wait a minute, then press the button again.', '', 'again'],
+    [/^an account may publish (\d+) versions a day$/, 'You have published $1 times today, and that is the most for one day. What you typed is kept: go on tomorrow.'],
+    [/^(source exceeds max size|request body too large)$/, function (a) { return 'The game is too big for the Market: it is ' + a.kb + ' KB, and 1,024 KB is the most. Long tables and long texts are where the most can be saved.'; }],
+    [/^the request ended early$/, 'The connection broke while the game was being sent. Press the button again.', '', 'again'],
+    [/^(invalid JSON body|missing cart source string|invalid kind|sha256 mismatch|icon_sha256 mismatch)$/, 'The game did not arrive whole. Press the button again. If it happens twice, reload this page: what you typed stays.', '', 'again'],
+    [/^(empty cart source)$/, 'There is no code in this game yet. Write some, then publish.'],
+    [/^source contains NUL byte$/, 'There is a sign in the code that no game may have (an empty byte, often from a copied file). Type the last line you pasted by hand.'],
+    [/^(invalid slug)$/, 'The address has only small letters, digits, - and _, and begins with a letter.', 'slug'],
+    [/^(bootloader releases must use slug|reserved bootloader slug)/, 'This name belongs to the menu of the console. Give your game another title.', 'title'],
+    [/^invalid title$/, 'The title needs 1 to 32 letters, digits and signs, without emoji.', 'title'],
+    [/^invalid summary$/, 'The sentence can have up to 140 letters, digits and signs, without emoji.', 'line'],
+    [/^invalid changelog$/, 'This can have up to 140 letters, digits and signs, without emoji.', 'news'],
+    [/^invalid tag$/, 'Choose what kind of game it is.', 'kind'],
+    [/^invalid author$/, 'The name of your account cannot be shown in the Market: it needs 1 to 20 plain letters and digits. Change it where you sign in, then sign in again.'],
+    [/^this author name is reserved$/, function (a) { return 'The name ' + (a.name || 'of your account') + ' is kept for the makers of Ember Pocket. Sign in with another account to publish.'; }],
+    [/^(invalid version|invalid version_code|version_code must be greater than)/, 'There is a newer version in the Market already, perhaps from another window. Press the button again to publish this one after it.', '', 'again'],
+    [/^invalid min_runtime_version$/, 'The line @cart.min_runtime_version in your code needs a whole number, such as 10000.'],
+    [/^shell must be/, 'Choose the handheld again, under Details.', 'shell'],
+    [/^(invalid icon_bmp_base64|bad base64 icon|invalid BMP|BMP |truncated BMP|invalid 8-bit BMP)/, 'The picture did not arrive well. Take another one.', 'picture'],
+    [/^official cart requires official signature$/, function (a) { return a.title + ' is a game of the Ember Pocket team. Give yours another title.'; }, 'title'],
+    [/^(invalid Ed25519 signature|an official release must also be signed|official carts require admin|bootloader releases require official)/, 'Official games are not published from this page: they are signed first, with the signing tool.'],
+    [/^a community cart of this name is in the store behind/, 'A player\'s game of the same name stands behind this one. Take that one off in Admin first, then publish.'],
+    [/^cart slug is owned by another author$/, function (a) { return 'Somebody else has a game called ' + a.title + '. Give yours another title.'; }, 'title'],
+    [/^this name is kept for a game of the site/, function (a) { return a.title + ' comes with Ember Pocket. Give yours another title.'; }, 'title'],
+    [/^this name was used by another cart/, function (a) { return 'There was another game called ' + a.title + ' before. Give yours another title.'; }, 'title'],
+    [/^cart has no owner on record/, 'The Market does not know whose game this is, so it cannot be updated from here. Ask the people who run the Market.'],
+    [/^the Market has no room/, 'The Market is full at the moment. What you typed is kept: try again in a few days.'],
+    [/^an author may keep at most (\d+) carts$/, 'You have $1 games in the Market, and that is the most for one person. Take one off under My games, then publish this one.'],
+    [/^an account may have (\d+) carts in its first week$/, 'A new account can publish $1 games in its first week, and you have them. You can change those as often as you like, and publish more next week.'],
+    [/^a newer version of this cart was published while/, 'You published a newer version while this one was being looked at. The newer one counts.'],
+    [/^the cart was removed while/, 'The game was taken off the Market while it was being looked at. Publish it again if you want it back.', '', 'again']
+  ];
+  var TROUBLE = 'Something went wrong in the Market, and nothing was published. Press the button again in a minute: what you typed is kept.';
+  var OFFLINE = 'The Market cannot be reached. Are you online? What you typed is kept: press the button again.';
+  function words(status, error, about) {
+    var a = Object.assign({ title: 'this', slug: '', kb: 0, name: '' }, about || {}), e = String(error || '');
+    for (var i = 0; i < WORDS.length; i++) {
+      var w = WORDS[i], m = w[0].exec(e);
+      if (!m) continue;
+      return { text: typeof w[1] === 'function' ? w[1](a) : w[1].replace('$1', m[1] || ''), field: w[2] || '', act: w[3] || '', known: true };
+    }
+    if (status === 401) return words(0, 'sign in to publish', a);
+    if (status === 413) return words(0, 'source exceeds max size', a);
+    if (status === 429) return words(0, 'rate limit exceeded', a);
+    return { text: TROUBLE, field: '', act: 'again', known: false };
+  }
+  // before anything is sent. fields as they go out; about also { kept: [names of the games that come with the page], admin }
+  function check(f, about) {
+    about = about || {};
+    if (!f.title) return { field: 'title', text: 'Your game needs a title.' };
+    if (!/^[\x20-\x7e]{1,32}$/.test(f.title)) return words(0, 'invalid title', about);
+    if (!API.isValidSlug(f.slug)) return words(0, 'invalid slug', about);
+    if (f.slug === 'launcher' || f.slug === 'bootloader') return words(0, 'reserved bootloader slug', about);
+    var bare = function (s) { return String(s).replace(/[-_]/g, ''); };
+    if (!about.admin && !about.update && (about.kept || []).some(function (k) { return bare(k) === bare(f.slug); })) return words(0, 'this name is kept for a game of the site', Object.assign({}, about, { title: f.title }));
+    if (!/^[\x20-\x7e]{0,140}$/.test(f.summary)) return words(0, 'invalid summary', about);
+    if (!/^[\x20-\x7e]{0,140}$/.test(f.changelog)) return words(0, 'invalid changelog', about);
+    if (!KINDS.some(function (k) { return k[0] === f.tag; }) && !/^[A-Z0-9_-]{1,10}$/.test(f.tag || '')) return words(0, 'invalid tag', about);
+    if (!/^[\x20-\x7e]{1,20}$/.test(f.author || '')) return words(0, 'invalid author', about);
+    if (!about.admin && API.isReservedAuthorName(f.author)) return words(0, 'this author name is reserved', Object.assign({}, about, { name: f.author }));
+    if (f.shell !== undefined && f.shell !== 'pocket' && f.shell !== 'plus') return words(0, 'shell must be', about);
+    if (!(f.version_code > 0)) return words(0, 'invalid version_code', about);
+    if (!f.source) return words(0, 'empty cart source', about);
+    if (about.bytes > MAX_BYTES) return words(0, 'source exceeds max size', about);
+    return null;
+  }
+
+  // ---- the picture: 24 x 24, kept as the file the Market takes ---------------------------------------------------------
+  function drawPicture(canvas, bytes, launcher) {
+    var px = bytes && API.bmpPixels(bytes), ctx = canvas.getContext('2d');
+    canvas.width = 24; canvas.height = 24;
+    if (!px) return 0;
+    var off = launcher ? API.launcherIconInPlace(px) : 0, img = ctx.createImageData(24, 24);
+    img.data.set(px); ctx.putImageData(img, 0, 0);
+    return off;
+  }
+  // a picture of any size and shape: its middle square, made small in halves so that nothing flickers
+  function fromFile(file) {
+    return createImageBitmap(file).then(function (b) {
+      var side = Math.min(b.width, b.height), c = document.createElement('canvas'), x = c.getContext('2d'), n = Math.max(24, Math.min(side, 768));
+      c.width = c.height = n; x.imageSmoothingQuality = 'high';
+      x.drawImage(b, (b.width - side) / 2, (b.height - side) / 2, side, side, 0, 0, n, n);
+      while (n > 24) {
+        var m = Math.max(24, Math.floor(n / 2)), d = document.createElement('canvas'), y = d.getContext('2d');
+        d.width = d.height = m; y.imageSmoothingQuality = 'high'; y.drawImage(c, 0, 0, n, n, 0, 0, m, m);
+        c = d; n = m;
+      }
+      var flat = document.createElement('canvas'), z = flat.getContext('2d');
+      flat.width = flat.height = 24; z.fillStyle = '#0b0e14'; z.fillRect(0, 0, 24, 24); z.drawImage(c, 0, 0);
+      return API.encodeBmp24x24(z.getImageData(0, 0, 24, 24).data);
+    });
+  }
+  // a game without a picture gets its first letter
+  function letterPicture(title) {
+    var c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = c.height = 24;
+    x.fillStyle = '#212a3a'; x.fillRect(0, 0, 24, 24); x.fillStyle = '#d4401c'; x.fillRect(0, 21, 24, 3);
+    x.fillStyle = '#ffb53d'; x.font = '800 17px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText((plain(title).trim()[0] || '?').toUpperCase(), 12, 11.500);
+    return API.encodeBmp24x24(x.getImageData(0, 0, 24, 24).data);
+  }
+
+  function create(env) {
+    var U = EP.Ui, h = U.h, dlg = null;
+
+    function readDraft(id) { try { return JSON.parse(env.keep.get(id) || 'null') || {}; } catch (e) { return {}; } }
+    function writeDraft(id, d) { env.keep.set(id, JSON.stringify(d)); }
+
+    async function open() {
+      var game = env.game(), acc = env.account();
+      if (acc.user && !acc.mine.length) { await env.refreshMine(); acc = env.account(); }
+      var b = env.bundle();
+      if (!b.ok) { brokenImport(b); return; }
+      dlg = U.open({ title: 'Publish ' + game.title, cls: 'dlg-publish', back: env.backTo(), build: function (body, close, d) { form(body, d, game, b); }, focus: '.pb-title', onClose: function () { dlg = null; } });
+    }
+    function brokenImport(b) {
+      var r = (b.rows || []).filter(function (x) { return x && x.kind === 'import'; })[0];
+      U.ask({ title: 'One thing first', text: r ? 'Line ' + r.line + ' of ' + r.path + ' asks for a file that is not there. Put it right, then publish.' : 'A file of this game asks for another one that is not there. Put it right, then publish.',
+        buttons: r ? [{ label: 'Show me the line', value: 'go', kind: 'primary' }] : [], dismiss: 'Close' }).then(function (a) { if (a.value === 'go') env.goTo(r.path, r.line); });
+    }
+
+    function form(body, d, game, bundled) {
+      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), bytes = new TextEncoder().encode(bundled.text).length;
+      var timer = 0, busy = false, retried = false;
+      // what goes out, typed or worked out
+      var v = {
+        title: draft.title !== undefined ? draft.title : plain(heads.title || game.title).slice(0, MAX_TITLE),
+        line: draft.line !== undefined ? draft.line : plain(heads.summary || '').slice(0, MAX_LINE),
+        kind: draft.kind || (KINDS.some(function (k) { return k[0] === String(heads.tag || '').toUpperCase(); }) ? heads.tag.toUpperCase() : 'GAME'),
+        news: draft.news !== undefined ? draft.news : plain(heads.changelog || '').slice(0, MAX_LINE),
+        slug: draft.slug || (API.isValidSlug(heads.slug) ? heads.slug : ''), shell: draft.shell || '', live: draft.live || '', picture: null, own: draft.own || ''
+      };
+      if (draft.picture) { try { v.picture = API.base64ToBytes(draft.picture); } catch (e) { v.picture = null; } }
+      if (!v.picture) v.picture = env.picture();
+
+      function save() {
+        clearTimeout(timer);
+        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, own: v.own, picture: v.own && v.picture ? API.bytesToBase64(v.picture) : undefined });
+      }
+      function saveSoon() { clearTimeout(timer); timer = setTimeout(save, 250); }
+      function slug() { return v.live || v.slug || addressOf(v.title); }
+      function owned() { return env.account().mine.filter(function (c) { return c.slug === slug(); })[0] || null; }
+      function author() { var a = env.account(), o = owned(); return a.user ? (o && o.author && a.user.role === 'admin' ? o.author : a.user.handle.slice(0, MAX_AUTHOR)) : ''; }
+      function about() {
+        var a = env.account();
+        return { title: plain(v.title).trim() || 'this', slug: slug(), kb: Math.ceil(bytes / 1024).toLocaleString('en-US'), bytes: bytes, name: a.user ? a.user.handle : '', kept: env.kept(), admin: !!(a.user && a.user.role === 'admin'), update: !!owned() };
+      }
+
+      // ---- the two sides ----
+      var left = h('div', 'pb-look'), right = h('form', 'pb-form');
+      right.noValidate = true;
+      right.addEventListener('submit', function (e) { e.preventDefault(); main.click(); });
+      left.appendChild(h('h3', '', 'In the Market'));
+      var cardHost = h('div'); left.appendChild(cardHost);
+      var small = h('p', 'pb-small'); left.appendChild(small);
+      body.appendChild(left); body.appendChild(right);
+
+      function field(key, label, input, hint) {
+        var f = h('div', 'pb-field'), l = h('label', '', label), id = 'pb-' + key;
+        input.id = id; l.htmlFor = id; input.dataset.field = key;
+        var err = h('p', 'pb-err'); err.id = id + '-err'; err.hidden = true; err.setAttribute('role', 'alert');
+        f.appendChild(l); f.appendChild(input);
+        if (hint) { var n = h('p', 'pb-hint', hint); n.id = id + '-hint'; f.appendChild(n); }
+        f.appendChild(err);
+        input.setAttribute('aria-describedby', (hint ? id + '-hint ' : '') + id + '-err');
+        return f;
+      }
+      function textIn(cls, max, value, on) {
+        var i = h('input', 'dlg-input ' + cls); i.type = 'text'; i.maxLength = max; i.value = value; i.autocomplete = 'off';
+        i.addEventListener('input', function () { on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
+        return i;
+      }
+      var inTitle = textIn('pb-title', MAX_TITLE, v.title, function (t) { v.title = t; });
+      right.appendChild(field('title', 'Title', inTitle));
+      var inLine = textIn('', MAX_LINE, v.line, function (t) { v.line = t; });
+      inLine.placeholder = 'What do you do in it?';
+      right.appendChild(field('line', 'One sentence about it', inLine));
+      var inNews = textIn('', MAX_LINE, v.news, function (t) { v.news = t; });
+      inNews.placeholder = 'New levels, a fixed jump...';
+      var newsField = field('news', 'What is new?', inNews);
+      right.appendChild(newsField);
+
+      var pics = h('div', 'pb-pics'), file = h('input', 'sr'); file.type = 'file'; file.accept = 'image/*'; file.tabIndex = -1; file.setAttribute('aria-hidden', 'true');
+      var again = U.btn('Take another', '', function () {
+        var p = env.picture();
+        if (!p) { mark('picture', 'The screen of the game is empty just now. Play a moment, then take it.'); return; }
+        v.picture = p; v.own = 'screen'; mark('picture', ''); draw(); save();
+      });
+      again.dataset.field = 'picture';
+      var pick = U.btn('Choose a file', '', function () { file.value = ''; file.click(); });
+      file.addEventListener('change', function () {
+        if (!file.files || !file.files[0]) return;
+        fromFile(file.files[0]).then(function (p) { v.picture = p; v.own = 'file'; mark('picture', ''); draw(); save(); },
+          function () { mark('picture', 'This browser cannot read that file as a picture. A PNG, JPG or GIF works.'); });
+      });
+      pics.appendChild(again); pics.appendChild(pick); pics.appendChild(file);
+      var picField = h('div', 'pb-field'), picErr = h('p', 'pb-err'); picErr.id = 'pb-picture-err'; picErr.hidden = true; picErr.setAttribute('role', 'alert');
+      picField.appendChild(h('span', 'pb-label', 'Picture')); picField.appendChild(pics);
+      picField.appendChild(h('p', 'pb-hint', 'Taken from the game as it runs now.' + (env.playsBeside() ? ' Play on to the moment you like, then take another.' : '')));
+      picField.appendChild(picErr);
+      right.appendChild(picField);
+
+      var inKind = h('select', 'dlg-input');
+      KINDS.forEach(function (k) { var o = h('option', '', k[1]); o.value = k[0]; inKind.appendChild(o); });
+      inKind.value = v.kind;
+      inKind.addEventListener('change', function () { v.kind = inKind.value; draw(); save(); });
+      right.appendChild(field('kind', 'Kind of game', inKind));
+
+      // ---- details ----
+      var det = h('details', 'pb-more'); det.appendChild(h('summary', '', 'Details'));
+      var inSlug = h('input', 'dlg-input'); inSlug.type = 'text'; inSlug.maxLength = 32; inSlug.spellcheck = false; inSlug.autocapitalize = 'none';
+      inSlug.addEventListener('input', function () { v.slug = inSlug.value.trim(); mark('slug', ''); say(''); draw(); saveSoon(); });
+      var slugField = field('slug', 'Address in the Market', inSlug, 'Made from the title. Once the game is out it stays.');
+      var inShell = h('select', 'dlg-input');
+      [['', 'What the code asks for (' + (heads.shell === 'plus' ? 'Pocket Plus' : 'Pocket') + ')'], ['pocket', 'Pocket'], ['plus', 'Pocket Plus, with two sticks']].forEach(function (o) { var op = h('option', '', o[1]); op.value = o[0]; inShell.appendChild(op); });
+      inShell.value = v.shell;
+      inShell.addEventListener('change', function () { v.shell = inShell.value; mark('shell', ''); save(); draw(); });
+      det.appendChild(slugField); det.appendChild(field('shell', 'Handheld', inShell));
+      var facts = h('p', 'pb-hint'); det.appendChild(facts);
+      if (env.pretendScores) {
+        var ps = h('label', 'dlg-choice'), pc = h('input'); pc.type = 'checkbox'; pc.checked = env.pretendScores.get();
+        pc.addEventListener('change', function () { pc.checked = env.pretendScores.set(pc.checked); });
+        ps.appendChild(pc); ps.appendChild(h('span', '', 'Try the scoreboard here with made-up scores (nothing is sent)')); det.appendChild(ps);
+      }
+      det.appendChild(U.btn('Save as a Market file', 'quiet', function () {
+        var p = payload(), no = check(p, Object.assign(about(), { update: true }));
+        if (no) { tell(no); return; }
+        env.saveFile(p.slug + '-market.json', JSON.stringify(p, null, 2) + '\n'); say('Saved ' + p.slug + '-market.json.', 'ok');
+      }));
+      right.appendChild(det);
+
+      // ---- the foot: one button that says what happens ----
+      var foot = d.foot(), said = h('p', 'pb-said'); said.setAttribute('role', 'status');
+      var main = U.btn('Publish', 'main', go); main.dataset.act = 'publish';
+      foot.appendChild(said); foot.appendChild(main);
+      function say(t, kind) { said.textContent = t || ''; said.className = 'pb-said' + (kind ? ' is-' + kind : ''); }
+      function mark(key, text) {
+        var err = d.card.querySelector('#pb-' + key + '-err'), input = d.card.querySelector('[data-field="' + key + '"]');
+        if (err) { err.textContent = text || ''; err.hidden = !text; }
+        if (input && input.tagName !== 'BUTTON') { if (text) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
+      }
+      function tell(w) {
+        if (w.field) {
+          if (w.field === 'slug' || w.field === 'shell') det.open = true;
+          mark(w.field, w.text); say('');
+          var input = d.card.querySelector('[data-field="' + w.field + '"]');
+          if (input) { input.scrollIntoView({ block: 'nearest' }); input.focus(); }
+        } else say(w.text, 'bad');
+      }
+
+      function draw() {
+        var a = env.account(), o = owned(), title = plain(v.title).trim();
+        var n = nextVersion(o ? o.version_code : 0);
+        cardHost.textContent = '';
+        var pic = h('canvas', 'mk-pic'); if (!v.picture) v.picture = letterPicture(title || game.title); drawPicture(pic, v.picture);
+        cardHost.appendChild(API.card({ title: title || 'Your title', author: author() || 'your name', summary: plain(v.line).trim() || 'One sentence about it.', tag: v.kind, version: n.version, shell: shellNow() }, pic));
+        small.textContent = '';
+        var lc = h('canvas', 'pb-lc'), off = drawPicture(lc, v.picture, true);
+        if (off > 60) { small.appendChild(lc); small.appendChild(h('span', '', 'On the handheld the picture gets the console\'s 16 colours.')); }
+        var typed = v.title + v.line + v.news, shown = plain(typed);
+        if (typed !== shown && typed.normalize('NFC') !== shown) say('The Market has plain letters only, so a few signs look different there: see the card.');
+        d.title(o ? 'Update ' + o.title + ' (version ' + sayVersion(n.version) + ')' : 'Publish ' + (title || 'your game'));
+        newsField.hidden = !o;
+        if (document.activeElement !== inSlug) inSlug.value = slug();
+        inSlug.readOnly = !!v.live || !!o;
+        facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '');
+        main.textContent = busy ? 'Publishing...' : !a.online ? 'Try again' : a.user ? (o ? 'Publish update' : 'Publish') : 'Sign in to publish';
+        main.disabled = busy || (a.online && !a.user && !a.providers.length);
+        if (!said.textContent) {
+          if (!a.online) say(OFFLINE.replace('press the button again', 'try again when you are'), 'bad');
+          else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');
+          else if (env.errors() > 0) say('The code has ' + (env.errors() === 1 ? '1 error' : env.errors() + ' errors') + ': whoever plays it gets that, not the game.', 'bad');
+          else if (API.hasUnconditionalTickLbSubmit(bundled.text)) say('The game sends a score 60 times a second. Send it once, when a round ends, or the scoreboard will refuse it.', 'bad');
+        }
+      }
+      function shellNow() { return v.shell || (heads.shell === 'plus' ? 'plus' : 'pocket'); }
+      function payload() {
+        var o = owned(), n = nextVersion(o ? o.version_code : 0), p = {
+          kind: 'game', slug: slug(), title: plain(v.title).trim(), author: author() || 'Author', tag: v.kind, version: n.version, version_code: n.version_code,
+          min_runtime_version: heads.min_runtime_version > 0 ? heads.min_runtime_version : 10000, summary: plain(v.line).trim(), changelog: o ? plain(v.news).trim() : '', shell: shellNow(), source: bundled.text };
+        if (v.picture) p.icon_bmp_base64 = API.bytesToBase64(v.picture);
+        return p;
+      }
+
+      async function go() {
+        var a = env.account();
+        say('');
+        if (!a.online) { main.disabled = true; say('Looking for the Market...'); await env.refreshAccount(); say(''); draw(); return; }
+        if (!a.user) { save(); env.signIn(); return; }
+        var p = payload(), no = check(p, about());
+        if (no) { tell(no); return; }
+        if (!v.own) v.own = 'screen';
+        save(); busy = true; draw();
+        say('Sending ' + p.title + '...');
+        var resp = null, doc = null;
+        try {
+          p.sha256 = await API.sha256Hex(new TextEncoder().encode(p.source));
+          resp = await env.send(p);
+          try { doc = await resp.json(); } catch (e) { doc = null; }
+        } catch (e) { busy = false; say(''); draw(); say(OFFLINE, 'bad'); return; }
+        busy = false;
+        if (resp.ok && doc && doc.ok && doc.cart) {
+          v.live = doc.cart.slug; v.news = ''; v.slug = ''; save();
+          await env.refreshMine(); env.published(doc.cart);
+          done(body, d, doc.cart, v.picture, !!(p.version_code > 10000));
+          return;
+        }
+        var w = words(resp.status, doc && doc.error, about());
+        if (w.act === 'signin') { await env.refreshAccount(); }
+        if (w.act === 'again' && w.known && !retried && /CSRF|version_code/.test(String(doc && doc.error))) {   // put right by looking again: done once without asking
+          retried = true; await env.refreshAccount(); draw(); return go();
+        }
+        draw(); tell(w);
+        if (!w.field) main.focus();
+      }
+
+      draw();
+    }
+
+    // ---- it is out ----
+    function done(body, d, cart, picture, update) {
+      body.textContent = '';
+      body.classList.add('pb-done');
+      var waits = cart.status === 'pending', held = cart.status === 'rejected' || cart.status === 'delisted';
+      d.title(held ? 'Not in the Market' : waits ? 'Sent: it is being looked at' : update ? 'The update is out' : cart.title + ' is in the Market');
+      var pic = h('canvas', 'mk-pic'); drawPicture(pic, picture);
+      body.appendChild(API.card(cart, pic));
+      body.appendChild(h('p', 'dlg-text', held ? 'The people who run the Market keep this game back.' + (cart.review_note ? ' They wrote: "' + cart.review_note + '"' : ' Ask them why.') + ' Your new version is stored with them.'
+        : waits ? 'Somebody looks at a game before everybody can see it. That takes a little while: My games tells you how far it is.' : 'Everybody can find it now. This is its link:'));
+      var foot = d.foot(); foot.textContent = '';
+      var link = env.cartLink(cart.slug), box = h('input', 'dlg-input pb-link'); box.type = 'text'; box.readOnly = true; box.value = link; box.setAttribute('aria-label', 'Link to the game');
+      box.addEventListener('focus', function () { box.select(); });
+      var see = U.btn(waits || held ? 'My games' : 'See it in the Market', '', function () { d.close('quiet'); if (waits || held) env.openMine(); else env.openMarket(cart.slug); });
+      see.dataset.act = 'see';
+      foot.appendChild(see);
+      if (!held) {
+        body.appendChild(box);
+        var copy = U.btn('Copy link', 'main', function () { env.copyOut(copy, 'Copy link', link); }); copy.dataset.act = 'copy';
+        foot.appendChild(copy);
+      }
+      (foot.querySelector('.tb-main') || see).focus();
+    }
+
+    return { open: open, isOpen: function () { return !!dlg; } };
+  }
+
+  EP.Publish = { create: create, words: words, check: check, plain: plain, addressOf: addressOf, nextVersion: nextVersion, sayVersion: sayVersion, kindWord: kindWord, KINDS: KINDS, TROUBLE: TROUBLE };
+  if (typeof module === 'object' && module && module.exports) module.exports = EP.Publish;
+})();

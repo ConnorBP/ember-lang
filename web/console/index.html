@@ -7,15 +7,16 @@
 <meta name="claude:search" content="A tiny 160 by 144 handheld game console you program in the ember language, right in the page. Play Last Ember, an endless runner where a small flame hops puddles and ice shards on a rainy night, or Homefire, a cozy isometric game where you look after Wick, a little candle creature, and furnish his cottage. Or play Warmlings, a cozy puzzle where you swap treats to wake small ember creatures and light up the windows of a sleepy street. Edit the code and pixel art and watch the games change live. Looks like a retro pocket console with a d-pad, A and B buttons and an LCD-style screen effect.">
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="console.css">
+<link rel="stylesheet" href="ui_kit.css">
 </head>
 <body>
 <div class="page">
   <header class="top">
     <div class="top-brand">
       <h1>Ember Pocket</h1>
-      <p>A 160x144 handheld you program in ember, live.</p>
+      <p>A small handheld you program yourself.</p>
     </div>
-    <div class="top-auth" id="authBar" aria-label="Account"></div>
+    <div class="top-auth" id="authBar" role="group" aria-label="Market and account"></div>
   </header>
 
   <main class="grid" id="grid">
@@ -110,7 +111,9 @@
             <button type="button" class="pill pill-select" data-bit="7" id="btnSelect" aria-label="SELECT (Shift)"><i></i><span>SELECT</span></button>
             <button type="button" class="pill pill-start" data-bit="6" id="btnStart" aria-label="START (Enter)"><i></i><span>START</span></button>
             <div class="grille" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <button type="button" class="info-btn set-btn" id="btnFx" aria-label="Screen and sound" aria-haspopup="dialog" title="Screen and sound"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9M15.5 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5zM8.500 14.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5z"/></svg></button>
             <button type="button" class="info-btn mute-btn" id="btnMute" aria-label="Mute the sound" aria-pressed="false" title="Mute (M)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="mu-box" d="M3.5 9.4v5.2h3.7l4.8 4V5.4l-4.8 4z"/><path class="mu-on" d="M15 9.2a4 4 0 0 1 0 5.6M17.7 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="mu-off" d="M15.4 9.3l5.4 5.4M20.8 9.3l-5.4 5.4"/></svg></button>
+            <span class="tb-note" id="soundNote" hidden>tap to enable sound</span>
             <button type="button" class="info-btn" id="infoBtn" aria-label="Keys and controls" aria-expanded="false" aria-controls="keymap" aria-describedby="keymap"><span aria-hidden="true">?</span></button>
             <div class="keymap" id="keymap" role="region" aria-label="Keys and controls" hidden>
               <div class="km-head"><span class="km-title">KEYS</span><span class="km-lines" aria-hidden="true"><i class="s1"></i><i class="s2"></i></span></div>
@@ -143,7 +146,7 @@
                 <dt>Go to</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></dd>
               </dl>
               <dl class="km-list km-ed km-touch">
-                <dt>Buttons</dt><dd>Undo, Redo, Find and Go to sit above the editor</dd>
+                <dt>Buttons</dt><dd>Undo, Redo, Find and Go to line stand above the code</dd>
               </dl>
               <dl class="km-list km-ed km-ph">
                 <dt>Buttons</dt><dd>Undo, Redo, Find and Go to are in the editor's ... menu</dd>
@@ -164,87 +167,55 @@
     </section>
 
     <section class="work-col" id="workCol" aria-label="Code and tools">
-      <div class="toolbar" id="toolbar" role="toolbar" aria-label="Console toolbar">
-        <label class="tb-field"><span class="sr">Cart</span>
-          <select id="cartPick" aria-label="Cart"></select></label>
-        <button type="button" class="tb-btn" id="btnSaves" aria-controls="savesPanel">Saves</button>
-        <button type="button" class="tb-btn" id="btnRun" aria-label="Pause">Pause</button>
-        <button type="button" class="tb-btn" id="btnReset" aria-label="Reset">Reset</button>
-        <label class="tb-check"><input type="checkbox" id="chkKeep" checked> <span>Keep state</span></label>
-        <label class="tb-check" title="Run the cart on the interpreter instead of compiling it to WebAssembly in the background (also ?backend=interp)"><input type="checkbox" id="chkInterp"> <span>Interpreter</span></label>
-        <span class="tb-screen">
-          <button type="button" class="tb-btn tb-toggle" id="btnFx" aria-haspopup="dialog" aria-expanded="false" aria-controls="screenPop" aria-label="Screen: Soft LCD">Screen</button>
-          <div class="pop screen-pop" id="screenPop" hidden role="group" aria-label="Screen settings">
-            <fieldset><legend>Look</legend>
-              <label><input type="radio" name="scr" value="off"> Off <small>plain pixels</small></label>
-              <label><input type="radio" name="scr" value="crisp"> Crisp <small>clean, tight sparks</small></label>
-              <label><input type="radio" name="scr" value="soft" checked> Soft LCD <small>grid, soft halos</small></label>
-              <label><input type="radio" name="scr" value="glow"> Warm glow <small>the fire glows</small></label>
-            </fieldset>
-            <fieldset><legend>Dark floor <small>lifts the darkest level</small></legend>
-              <label><input type="radio" name="flr" value="0" checked> Off</label>
-              <label><input type="radio" name="flr" value="40"> 40</label>
-              <label><input type="radio" name="flr" value="55"> 55 readable</label>
-              <label><input type="radio" name="flr" value="70"> 70</label>
-            </fieldset>
-            <fieldset class="shell-pick"><legend>Console shell</legend>
-              <label><input type="radio" name="shellModel" value="auto" checked> Auto <small>cart default</small></label>
-              <label><input type="radio" name="shellModel" value="pocket"> Pocket <small>classic EP-16</small></label>
-              <label><input type="radio" name="shellModel" value="plus"> Plus <small>EP-16+ dual-stick</small></label>
-            </fieldset>
-            <label class="scr-calm"><input type="checkbox" id="chkCalm"> Calm <small>slower fades, half glow, flash limit</small></label>
+      <div class="gamebar" id="toolbar" role="toolbar" aria-label="Game">
+        <button type="button" class="tb-btn gb-name" id="btnGame" aria-haspopup="dialog" title="Open another game"><span class="gb-title" id="gameTitle">Loading</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg></button>
+        <button type="button" class="tb-btn tb-quiet tb-icon" id="btnRun" aria-label="Pause" title="Pause"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5v14M15.5 5v14"/></svg><span class="lbl">Pause</span></button>
+        <button type="button" class="tb-btn tb-quiet tb-icon" id="btnReset" aria-label="Restart" title="Restart the game (Ctrl+Shift+Enter)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 3.5v4.2h-4.2"/></svg><span class="lbl">Restart</span></button>
+        <span class="gb-gap"></span>
+        <button type="button" class="tb-btn tb-main" id="btnShare" aria-haspopup="dialog"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.5 7.5L12 3l4.5 4.5M5 12.5V20h14v-7.5"/></svg><span>Share</span></button>
+        <span class="gb-more">
+          <button type="button" class="tb-btn tb-quiet tb-icon" id="btnMore" aria-label="More" title="More" aria-controls="morePop"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+          <div class="pop menu" id="morePop" role="group" aria-label="More" hidden>
+            <button type="button" class="tb-btn menu-i" id="btnRevert" aria-haspopup="dialog">Put the original back</button>
+            <button type="button" class="tb-btn menu-i" id="btnDownload">Download the game</button>
+            <label class="menu-i tb-check" title="When the code changes, the game goes on where it is. Without this it starts again."><input type="checkbox" id="chkKeep" checked> <span>Keep playing when the code changes</span></label>
+            <label class="menu-i tb-check" title="The slow way to run a game, for looking for a fault in the fast one (also ?backend=interp)"><input type="checkbox" id="chkInterp"> <span>Run on the interpreter (slower)</span></label>
+            <span class="menu-app" id="menuApp"></span>
+            <button type="button" class="tb-btn menu-i" id="btnAbout" aria-haspopup="dialog">About Ember Pocket</button>
           </div>
         </span>
-        <span class="tb-sound">
-          <button type="button" class="tb-btn tb-toggle" id="btnSound" aria-pressed="false">Sound</button>
-          <input type="range" id="vol" min="0" max="100" value="70" aria-label="Volume">
-          <button type="button" class="tb-btn tb-toggle" id="btnMusic" aria-pressed="false" hidden>Music</button>
-          <span class="tb-note" id="soundNote" hidden>tap to enable sound</span>
-        </span>
-        <button type="button" class="tb-btn" id="btnCopy" title="Copy code">Copy</button>
-        <button type="button" class="tb-btn" id="btnCopyCart" title="Copy every file of the cart as one source, with the import markers" hidden>Copy cart</button>
-        <span class="tb-share">
-          <button type="button" class="tb-btn tb-toggle" id="btnShare" aria-haspopup="dialog" aria-expanded="false" aria-controls="sharePop"><span class="share-size" aria-hidden="true">Copy</span><span class="share-label">Share</span></button>
-          <div class="pop share-pop" id="sharePop" hidden role="group" aria-label="Share this cart"></div>
-        </span>
-        <button type="button" class="tb-btn tb-publish" id="btnPublish" aria-haspopup="dialog">Publish</button>
-        <span class="tb-revert">
-          <button type="button" class="tb-btn" id="btnRevert" aria-label="Revert to original">Revert</button>
-          <div class="pop" id="confirmPop" hidden role="alertdialog" aria-label="Confirm revert">
-            <p id="confirmText"></p>
-            <div class="pop-actions">
-              <button type="button" class="tb-btn" id="confirmNo">Cancel</button>
-              <button type="button" class="tb-btn tb-danger" id="confirmYes">Replace</button>
-              <button type="button" class="tb-btn tb-danger" id="confirmCart" hidden>Revert cart</button>
-            </div>
-          </div>
-        </span>
-        <button type="button" class="tb-btn" id="btnUndo" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" disabled>Undo</button>
-        <button type="button" class="tb-btn" id="btnRedo" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled>Redo</button>
-        <button type="button" class="tb-btn" id="btnFind" aria-label="Find and replace" aria-keyshortcuts="Control+F Meta+F">Find</button>
-        <button type="button" class="tb-btn" id="btnGoto" aria-label="Go to symbol or line" aria-keyshortcuts="Control+Shift+O Meta+Shift+O">Go to</button>
-        <button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>
-        <button type="button" class="tb-btn" id="btnMap" aria-keyshortcuts="Alt+M" aria-controls="tilemapPanel">Map</button>
-        <button type="button" class="tb-btn" id="btnPalette" aria-controls="palettePanel" title="The cart's 16 colours">Palette</button>
       </div>
 
       <div class="preview-bar" id="previewBar" role="status" hidden></div>
       <div class="preview-bar preview-bar-more" id="previewBarMore" role="status" hidden></div>
       <input type="file" id="cartFile" class="sr" tabindex="-1" aria-hidden="true" accept=".ember,.json,.txt,text/plain,application/json">
-      <div class="file-tabs-host" id="fileTabs" hidden></div>
-      <div class="editor-wrap" id="editorWrap"><div id="editor"></div></div>
-      <p class="ed-hint" id="edHint">Tab indents &middot; Ctrl+Z undoes &middot; Esc returns to the console &middot; Ctrl+S compiles now</p>
 
-      <div class="statusbar" id="statusbar">
-        <span class="chip chip-idle" id="statusChip">IDLE</span>
-        <span class="chip chip-paused" id="blChip" hidden title="The cart has set the screen backlight low. Reset restores 100.">backlight</span>
-        <span class="status-text" id="statusText" aria-live="polite">loading the console</span>
-        <span class="perf" id="perf" title="units per tick and milliseconds per tick"></span>
+      <div class="ws-tabs" id="wsTabs" role="tablist" aria-label="Tools">
+        <button type="button" role="tab" class="ws-tab" id="tabCode" aria-controls="codePanel" aria-selected="true">Code</button>
+        <button type="button" role="tab" class="ws-tab" id="btnSprite" aria-controls="codePanel" aria-selected="false" aria-keyshortcuts="Alt+P">Sprites</button>
+        <button type="button" role="tab" class="ws-tab" id="btnMap" aria-controls="tilemapPanel" aria-selected="false" aria-keyshortcuts="Alt+M">Map</button>
+        <button type="button" role="tab" class="ws-tab" id="btnPalette" aria-controls="palettePanel" aria-selected="false">Palette</button>
+        <button type="button" role="tab" class="ws-tab" id="tabMusic" aria-controls="musicPanel" aria-selected="false">Music</button>
+        <button type="button" role="tab" class="ws-tab" id="btnSaves" aria-controls="savesPanel" aria-selected="false">Saves</button>
+        <button type="button" role="tab" class="ws-tab" id="tabDocs" aria-controls="apiPanel" aria-selected="false">Docs</button>
+        <button type="button" role="tab" class="ws-tab" id="tabLog" aria-controls="logPanel" aria-selected="false">Log<span class="ws-mark" hidden></span></button>
       </div>
 
-      <details class="panel" id="savesPanel">
-        <summary>Saves <span class="count" id="savesCount"></span></summary>
+      <section class="panel" id="codePanel" role="tabpanel" aria-labelledby="tabCode" open>
+        <div class="codebar">
+          <div class="codebar-tools" role="toolbar" aria-label="Edit">
+            <button type="button" class="tb-btn tb-quiet tb-icon" id="btnUndo" aria-label="Undo" title="Undo (Ctrl+Z)" aria-keyshortcuts="Control+Z Meta+Z" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5L4 9.5 8.5 14M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3"/></svg><span class="lbl">Undo</span></button>
+            <button type="button" class="tb-btn tb-quiet tb-icon" id="btnRedo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5L20 9.5 15.5 14M19.5 9.5H10a5.5 5.5 0 0 0 0 11h3"/></svg><span class="lbl">Redo</span></button>
+            <button type="button" class="tb-btn tb-quiet tb-icon" id="btnFind" aria-label="Find and replace" title="Find and replace (Ctrl+F)" aria-keyshortcuts="Control+F Meta+F"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM15.5 15.5L20.5 20.5"/></svg><span class="lbl">Find</span></button>
+            <button type="button" class="tb-btn tb-quiet tb-icon" id="btnGoto" aria-label="Go to symbol or line" title="Go to a name or a line (Ctrl+Shift+O)" aria-keyshortcuts="Control+Shift+O Meta+Shift+O"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 18h16M4 12h7M15 9l3.5 3-3.5 3"/></svg><span class="lbl">Go to</span></button>
+          </div>
+          <div class="file-tabs-host" id="fileTabs" hidden></div>
+        </div>
+        <div class="editor-wrap" id="editorWrap"><div id="editor"></div></div>
+      </section>
+      <section class="panel" id="savesPanel" role="tabpanel" aria-labelledby="btnSaves">
         <div class="saves" id="savesBody">
+          <p class="saves-have" id="savesCount"></p>
           <p class="saves-where" id="savesWhere">Saves live in this browser, at this address only. To move them, export a save file here and import it at the other address or browser.</p>
           <div class="saves-row">
             <button type="button" class="tb-btn" id="btnSavesExport" disabled>Export save file</button>
@@ -284,15 +255,13 @@
           </details>
           <p class="saves-keep" id="savesKeep" hidden><span id="savesKeepText"></span> <button type="button" class="tb-btn" id="btnSavesKeep">Ask the browser to keep saves</button></p>
         </div>
-      </details>
-      <details class="panel" id="logPanel">
-        <summary>Log <span class="count" id="logCount"></span></summary>
-        <div class="panel-bar"><button type="button" class="tb-btn" id="logClear">Clear</button></div>
+      </section>
+      <section class="panel" id="logPanel" role="tabpanel" aria-labelledby="tabLog">
+        <div class="panel-bar"><span class="count" id="logCount"></span><button type="button" class="tb-btn tb-quiet" id="logClear">Clear</button></div>
         <ul class="log" id="logList"></ul>
-      </details>
+      </section>
 
-      <details class="panel" id="apiPanel">
-        <summary>Docs</summary>
+      <section class="panel" id="apiPanel" role="tabpanel" aria-labelledby="tabDocs">
         <div class="api" id="apiBody">
           <p class="doc-status" id="docsStatus" role="status">Loading the docs when this panel opens.</p>
           <div id="docsRoot"></div>
@@ -362,19 +331,55 @@
             </table>
           </section>
         </div>
-      </details>
-      <details class="panel" id="musicPanel"><summary>Music</summary><div class="mk" id="musicBody"></div></details>
-      <details class="panel" id="tilemapPanel"><summary>Map</summary><div class="tm" id="tilemapBody"></div></details>
-      <details class="panel" id="palettePanel"><summary>Palette</summary><div class="pl" id="paletteBody"></div></details>
+      </section>
+      <section class="panel" id="musicPanel" role="tabpanel" aria-labelledby="tabMusic"><div class="mk" id="musicBody"></div></section>
+      <section class="panel" id="tilemapPanel" role="tabpanel" aria-labelledby="btnMap"><div class="tm" id="tilemapBody"></div></section>
+      <section class="panel" id="palettePanel" role="tabpanel" aria-labelledby="btnPalette"><div class="pl" id="paletteBody"></div></section>
+
+      <div class="statusbar" id="statusbar">
+        <span class="chip chip-idle" id="statusChip">IDLE</span>
+        <span class="chip chip-paused" id="blChip" hidden title="The cart has set the screen backlight low. Reset restores 100.">backlight</span>
+        <span class="status-text" id="statusText" aria-live="polite">loading the console</span>
+        <span class="perf" id="perf" title="units per tick and milliseconds per tick"></span>
+      </div>
     </section>
   </main>
 
-  <footer class="foot">Ember Pocket runs ember's ThinIR interpreter compiled to WebAssembly. <a href="agent/">Make games with your own AI agent</a></footer>
+  <footer class="foot"><a href="agent/">Make games with your own AI agent</a></footer>
 </div>
 
-<button type="button" class="code-chip" id="codeChip" aria-label="Jump to the code editor">Code</button>
+<!-- what the dialog "Screen and sound" shows (ui_kit.js moves it in and back) -->
+<div class="screen-pop" id="screenPop" hidden>
+  <fieldset class="set-sound"><legend>Sound</legend>
+    <span class="tb-sound">
+      <button type="button" class="tb-btn tb-toggle" id="btnSound" aria-pressed="false">Sound</button>
+      <input type="range" id="vol" min="0" max="100" value="70" aria-label="Volume">
+      <button type="button" class="tb-btn tb-toggle" id="btnMusic" aria-pressed="false" hidden>Music</button>
+    </span>
+  </fieldset>
+  <fieldset><legend>Look of the screen</legend>
+    <label><input type="radio" name="scr" value="soft" checked> <span>Soft LCD <small>a fine grid, soft light</small></span></label>
+    <label><input type="radio" name="scr" value="glow"> <span>Warm glow <small>the fire glows</small></span></label>
+    <label><input type="radio" name="scr" value="crisp"> <span>Crisp <small>clean, tight sparks</small></span></label>
+    <label><input type="radio" name="scr" value="off"> <span>Plain <small>only the pixels</small></span></label>
+  </fieldset>
+  <fieldset class="set-row"><legend>Dark colours</legend>
+    <label><input type="radio" name="flr" value="0" checked> <span>As they are</span></label>
+    <label><input type="radio" name="flr" value="40"> <span>Lighter</span></label>
+    <label><input type="radio" name="flr" value="55"> <span>Easy to read</span></label>
+    <label><input type="radio" name="flr" value="70"> <span>Lightest</span></label>
+  </fieldset>
+  <fieldset class="set-row shell-pick"><legend>Handheld</legend>
+    <label><input type="radio" name="shellModel" value="auto" checked> <span>What the game wants</span></label>
+    <label><input type="radio" name="shellModel" value="pocket"> <span>Pocket</span></label>
+    <label><input type="radio" name="shellModel" value="plus"> <span>Plus <small>two sticks</small></span></label>
+  </fieldset>
+  <label class="scr-calm"><input type="checkbox" id="chkCalm"> <span>Calm <small>slower fades, half the glow, fewer flashes</small></span></label>
+</div>
 
 <noscript><p class="noscript">Ember Pocket needs JavaScript.</p></noscript>
+<script src="ui_kit.js"></script>
+<script src="ui_workspace.js"></script>
 <script src="display.js"></script>
 <script src="display_presets.js"></script>
 <script src="shader.js"></script>
@@ -403,11 +408,13 @@
 <script src="my_carts.js"></script>
 <script src="files_ui.js"></script>
 <script src="handheld_export.js"></script>
+<script src="ui_open.js"></script>
 <script src="share_ui.js"></script>
 <script src="phone_shell.js"></script>
 <script src="embed.js"></script>
 <script src="cart_market.js"></script>
 <script src="auth_publish_ui.js"></script>
+<script src="ui_publish.js"></script>
 <script src="plus_shell.js"></script>
 <script src="app.js"></script>
 </body>

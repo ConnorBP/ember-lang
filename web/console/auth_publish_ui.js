@@ -1,14 +1,11 @@
-/* EP.AuthPublishUi: Secure SSO login bar, My Carts drawer, and Publish-to-Market modal
- * for the Ember Pocket Web Code Editor. Pure 7-bit ASCII, DOM-only textContent rendering. */
+/* EP.AuthPublishUi: the Market in the page (the list of games, scoreboards, My games) and the account (signing in and out). Publishing itself is ui_publish.js,
+ * which asks here who is signed in and how a game looks in the Market. Pure 7-bit ASCII, DOM-only textContent rendering. */
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
 
   var MAX_SOURCE_BYTES = 1048576;
   var MAX_ICON_BYTES = 262144;
-  var TAGS = ['GAME', 'ARCADE', 'PUZZLE', 'RPG', 'ACTION', 'DEMO', 'TOOL', 'MUSIC'];
-
-  var enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
 
   // EP.CartMarket owns the pure deep link and remix helpers; resolved lazily because the page loads it before this file
   var CartMarketMod = null;
@@ -35,11 +32,6 @@
     return typeof s === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(s);
   }
 
-  function sanitizeSlug(raw) {
-    var s = String(raw || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, '').slice(0, 32);
-    return s || 'my_cart';
-  }
-
   function isValidSemver(v) {
     if (typeof v !== 'string') return false;
     var m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(v);
@@ -50,21 +42,6 @@
     if (!isValidSemver(v)) return 0;
     var p = v.split('.').map(Number);
     return p[0] * 10000 + p[1] * 100 + p[2];
-  }
-
-  function bumpSemver(ver, prevCode) {
-    var maj = 1, min = 0, pat = 0;
-    if (isValidSemver(ver)) {
-      var p = ver.split('.').map(Number);
-      maj = p[0]; min = p[1]; pat = p[2] + 1;
-      if (pat > 99) { pat = 0; min += 1; }
-      if (min > 99) { min = 0; maj = Math.min(99, maj + 1); }
-    }
-    var nextVer = maj + '.' + min + '.' + pat;
-    var vc = parseVersionCode(nextVer);
-    var minCode = (typeof prevCode === 'number' && Number.isInteger(prevCode) && prevCode > 0) ? (prevCode + 1) : 10000;
-    if (vc < minCode) vc = minCode;
-    return { version: nextVer, version_code: vc };
   }
 
   function encodeBmp24x24(rgba) {
@@ -99,38 +76,6 @@
       }
     }
     return buf;
-  }
-
-  function captureCanvasToBmp24x24(srcCanvas) {
-    if (!srcCanvas || typeof document === 'undefined') return null;
-    var tmp = document.createElement('canvas');
-    tmp.width = 24;
-    tmp.height = 24;
-    var ctx = tmp.getContext('2d');
-    if (!ctx) return null;
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, 24, 24);
-    try {
-      ctx.drawImage(srcCanvas, 0, 0, srcCanvas.width || 160, srcCanvas.height || 144, 0, 0, 24, 24);
-      var img = ctx.getImageData(0, 0, 24, 24);
-      return encodeBmp24x24(img.data);
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function isPrintableAscii(str, minLen, maxLen) {
-    if (typeof str !== 'string' || str.length < minLen || str.length > maxLen) return false;
-    for (var i = 0; i < str.length; i++) {
-      var c = str.charCodeAt(i);
-      if (c < 0x20 || c > 0x7e) return false;
-    }
-    return true;
-  }
-
-  function isValidTag(tag) {
-    return typeof tag === 'string' && /^[A-Z0-9_-]{1,10}$/.test(tag);
   }
 
   function parseCartHeaders(src) {
@@ -221,49 +166,20 @@
     }
     return off;
   }
-  // what to tell the author about an icon: null when the launcher shows it as it is
-  function iconNote(off, livePaletteIsConsole) {
-    var m = [];
-    if (off > 0) m.push(off + ' of 576 pixels are not console colours: the launcher shows the nearest console colour, as drawn here');
-    if (livePaletteIsConsole === false) m.push('the screen uses this game\'s own colours, but icons stay in the console colours (greens and purples turn grey and amber): draw the icon with the console palette');
-    return m.length ? m.join('. ') : null;
-  }
 
-  function renderBmpToCanvas(u8, info, canvas) {
-    if (!canvas || !canvas.getContext) return;
-    var ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    var img = ctx.createImageData(24, 24);
-    var d = img.data;
-    var palOff = 14 + info.biSize;
+  // the 24 x 24 picture of a game as RGBA bytes, or null when the file is none
+  function bmpPixels(u8) {
+    var info = validateBmp24x24(u8);
+    if (!info.ok) return null;
+    var d = new Uint8ClampedArray(24 * 24 * 4), palOff = 14 + info.biSize;
     for (var y = 0; y < 24; y++) {
-      var srcY = info.topDown ? y : (23 - y);
-      var row = info.bfOff + srcY * info.rowBytes;
+      var row = info.bfOff + (info.topDown ? y : 23 - y) * info.rowBytes;
       for (var x = 0; x < 24; x++) {
-        var r = 0, g = 0, b = 0, a = 255;
-        if (info.bpp === 8) {
-          var idx = u8[row + x];
-          b = u8[palOff + idx * 4];
-          g = u8[palOff + idx * 4 + 1];
-          r = u8[palOff + idx * 4 + 2];
-        } else if (info.bpp === 24) {
-          b = u8[row + x * 3];
-          g = u8[row + x * 3 + 1];
-          r = u8[row + x * 3 + 2];
-        } else {
-          b = u8[row + x * 4];
-          g = u8[row + x * 4 + 1];
-          r = u8[row + x * 4 + 2];
-          a = 255;
-        }
-        var p = (y * 24 + x) * 4;
-        d[p] = r; d[p + 1] = g; d[p + 2] = b; d[p + 3] = a;
+        var at = info.bpp === 8 ? palOff + u8[row + x] * 4 : row + x * (info.bpp / 8), p = (y * 24 + x) * 4;
+        d[p] = u8[at + 2]; d[p + 1] = u8[at + 1]; d[p + 2] = u8[at]; d[p + 3] = 255;
       }
     }
-    var off = launcherIconInPlace(d);                  // the canvas shows the launcher's version
-    ctx.clearRect(0, 0, 24, 24);
-    ctx.putImageData(img, 0, 0);
-    return off;
+    return d;
   }
 
   function bytesToHex(u8) {
@@ -282,6 +198,12 @@
     var bin = '';
     for (var i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
     return btoa(bin);
+  }
+
+  function base64ToBytes(text) {
+    var bin = atob(text), u8 = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
   }
 
   // Pure-JS SHA-256 fallback when crypto.subtle is unavailable (e.g. non-localhost HTTP)
@@ -432,39 +354,31 @@
     return !!RESERVED_AUTHOR_NAMES[String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')];
   }
 
-  function validatePublishForm(fields, sourceBytes, opts) {
-    if (!isValidSlug(fields.slug)) return 'Slug must match ^[a-z][a-z0-9_-]{0,31}$ (lowercase letters, digits, _ or -).';
-    if (fields.slug === 'launcher' || fields.slug === 'bootloader') return 'Slugs "launcher" and "bootloader" are reserved.';
-    if (!isPrintableAscii(fields.title, 1, 32)) return 'Title must be 1..32 printable ASCII characters.';
-    if (!isPrintableAscii(fields.author, 1, 20)) return 'Author must be 1..20 printable ASCII characters.';
-    if (!(opts && opts.isAdmin) && isReservedAuthorName(fields.author)) return 'This author name is reserved.';
-    if (!isValidTag(fields.tag)) return 'Tag must be 1..10 uppercase letters, digits, _ or -.';
-    if (!isValidSemver(fields.version)) return 'Version must be MAJOR.MINOR.PATCH (e.g. 1.0.0).';
-    if (!(typeof fields.version_code === 'number' && Number.isInteger(fields.version_code) && fields.version_code > 0)) {
-      return 'version_code must be a positive integer.';
-    }
-    if (!isPrintableAscii(fields.summary, 0, 140)) return 'Summary must be 0..140 printable ASCII characters.';
-    if (!isPrintableAscii(fields.changelog, 0, 140)) return 'Changelog must be 0..140 printable ASCII characters.';
-    if (fields.shell !== undefined && fields.shell !== '' && fields.shell !== 'pocket' && fields.shell !== 'plus') {
-      return 'Shell must be "pocket" or "plus".';
-    }
-    if (!sourceBytes || sourceBytes <= 0) return 'Cart source is empty.';
-    if (sourceBytes > MAX_SOURCE_BYTES) return 'Cart source exceeds 1 MiB limit (' + sourceBytes + ' bytes).';
-    return null;
+  // How a game looks in the Market: its picture, title, author, one sentence. Used for the list, for My games and for the preview while publishing.
+  function card(c, picture, o) {
+    o = o || {};
+    var P = EP.Publish, el = h('article', 'mk-card'), t = h('div', 'mk-t');
+    if (picture) el.appendChild(picture);
+    t.appendChild(h('strong', 'mk-title', c.title || c.slug));
+    var by = h('p', 'mk-by');
+    by.appendChild(document.createTextNode('by '));
+    by.appendChild(o.author || h('span', '', c.author || 'somebody'));
+    t.appendChild(by);
+    if (c.summary) t.appendChild(h('p', 'mk-sum', c.summary));
+    var tags = h('p', 'mk-tags');
+    if (c.official) tags.appendChild(h('span', 'mk-tag is-official', 'Ember Pocket team'));
+    if (c.tag) tags.appendChild(h('span', 'mk-tag', P.kindWord(c.tag)));
+    if (c.shell === 'plus') tags.appendChild(h('span', 'mk-tag', 'Two sticks'));
+    (o.facts || ['Version ' + P.sayVersion(c.version)]).forEach(function (f) { tags.appendChild(h('span', 'mk-fact', f)); });
+    t.appendChild(tags);
+    el.appendChild(t);
+    return el;
   }
 
   function create(opts) {
     var authBar = opts.authBar;
-    var publishBtn = opts.publishBtn;
     var apiBase = (opts.apiBase || '/api/v1').replace(/\/+$/, '');
     var fetchFn = opts.fetchFn || (typeof fetch === 'function' ? fetch.bind(window) : null);
-    var getProject = opts.getProject;
-    var getCartMeta = opts.getCartMeta;
-    var getScreenCanvas = opts.getScreenCanvas || function () { return null; };
-    var livePaletteIsConsole = typeof opts.paletteIsConsole === 'function' ? opts.paletteIsConsole : function () { return true; };
-    var getErrCount = opts.getErrCount || function () { return 0; };
-    var getDevSandbox = opts.getDevSandbox || function () { return false; };
-    var setDevSandbox = opts.setDevSandbox || null;
     var onPlayMarketCart = typeof opts.onPlayMarketCart === 'function' ? opts.onPlayMarketCart : null;
     var onRemixCart = typeof opts.onRemixCart === 'function' ? opts.onRemixCart : null;
     var getLocation = typeof opts.getLocation === 'function' ? opts.getLocation : function () { return (typeof window !== 'undefined' ? window.location : null); };
@@ -491,65 +405,17 @@
         if (window.history && window.history.replaceState) {
           window.history.replaceState(null, '', u.pathname + (u.search || '') + (u.hash || ''));
         }
-        var msg = err === 'access_denied'
-          ? 'Sign-in was cancelled at the SSO provider.'
-          : ('SSO sign-in failed (' + err + ').');
+        var msg = err === 'access_denied' ? 'You did not sign in: it was cancelled.' : 'Signing in did not work (' + err + '). Try it once more.';
         onLog(msg, 'warn');
       } catch (e) { /* ignore */ }
     }
 
+    // one dialog at a time, in the page's one look (ui_kit.js)
     var activeModal = null;
-
-    function closeModal() {
-      if (activeModal) {
-        activeModal.close();
-        activeModal = null;
-      }
-    }
-
-    function openModal(title, buildBody) {
+    function closeModal() { if (activeModal) activeModal.close('quiet'); }
+    function openModal(title, buildBody, cls) {
       closeModal();
-      var back = document.activeElement;
-      var shade = h('div', 'ep-modal ep-pub-modal');
-      var card = h('div', 'ep-modal-card ep-pub-card');
-      card.setAttribute('role', 'dialog');
-      card.setAttribute('aria-modal', 'true');
-      card.setAttribute('aria-label', title);
-
-      var head = h('div', 'ep-pub-head');
-      head.appendChild(h('h3', '', title));
-      var xBtn = btn('Close', 'ep-pub-x', function () { closeModal(); });
-      xBtn.setAttribute('aria-label', 'Close dialog');
-      head.appendChild(xBtn);
-      card.appendChild(head);
-
-      var body = h('div', 'ep-pub-body');
-      card.appendChild(body);
-      shade.appendChild(card);
-
-      function onKey(e) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          closeModal();
-        }
-      }
-      shade.addEventListener('pointerdown', function (ev) {
-        if (ev.target === shade) closeModal();
-      });
-
-      function close() {
-        shade.remove();
-        document.removeEventListener('keydown', onKey, true);
-        try { if (back && back.focus) back.focus(); } catch (e) { /* ignore */ }
-      }
-
-      document.body.appendChild(shade);
-      document.addEventListener('keydown', onKey, true);
-      activeModal = { close: close, card: card, body: body };
-      buildBody(body, close);
-      var first = card.querySelector('input:not([type=hidden]), select, textarea, button');
-      if (first) try { first.focus(); } catch (e) { /* ignore */ }
+      activeModal = EP.Ui.open({ title: title, cls: 'dlg-market' + (cls ? ' ' + cls : ''), build: function (body, close) { buildBody(body, close); }, onClose: function () { activeModal = null; } });
     }
 
     var lastAuthSig = null;
@@ -615,35 +481,24 @@
       }
       lastAuthSig = sig;
       authBar.textContent = '';
-      if (state.marketOnline) {
-        authBar.appendChild(btn('Market', 'auth-btn auth-market-btn', openMarketModal));
-      }
+      if (state.marketOnline) authBar.appendChild(btn('Market', 'tb-quiet auth-btn auth-market-btn', openMarketModal));
       if (state.authenticated && state.user) {
-        var pill = h('span', 'auth-pill');
-        pill.appendChild(h('span', 'auth-handle', '@' + state.user.handle));
-        var roleKind = state.user.role === 'admin' ? 'admin' : (state.user.role === 'trusted' ? 'trusted' : 'author');
-        var roleLabel = roleKind === 'admin' ? 'ADMIN' : (roleKind === 'trusted' ? 'TRUSTED' : 'AUTHOR');
-        var badge = h('span', 'auth-role auth-role-' + roleKind, roleLabel);
-        pill.appendChild(badge);
-        authBar.appendChild(pill);
-
-        authBar.appendChild(btn('My Carts', 'auth-btn', openMyCartsModal));
-
+        var wrap = h('span', 'acc'), who = btn(undefined, 'tb-quiet auth-btn acc-btn'), list = h('div', 'pop menu acc-menu');
+        who.appendChild(EP.Ui.icon('user')); who.appendChild(h('span', 'acc-name', state.user.handle));
+        who.setAttribute('aria-label', 'Account of ' + state.user.handle);
+        list.hidden = true; list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Account');
+        list.appendChild(btn('My games in the Market', 'menu-i', openMyCartsModal));
         if (state.user.role === 'admin') {
-          var adminLink = h('a', 'tb-btn auth-btn auth-admin-link', 'Admin');
+          var adminLink = h('a', 'tb-btn menu-i auth-admin-link', 'Admin');
           adminLink.href = 'admin/';
-          authBar.appendChild(adminLink);
+          list.appendChild(adminLink);
         }
-
-        authBar.appendChild(btn('Sign Out', 'auth-btn', doLogout));
+        list.appendChild(btn('Sign out', 'menu-i', doLogout));
+        wrap.appendChild(who); wrap.appendChild(list); authBar.appendChild(wrap);
+        EP.Ui.menu(who, list);
         return;
       }
-
-      if (state.online && state.providers.length > 0) {
-        authBar.appendChild(btn('Sign In (SSO)', 'auth-btn auth-signin', openLoginModal));
-      } else if (state.online) {
-        authBar.appendChild(h('span', 'auth-offline-note', 'Market Read-Only'));
-      }
+      if (state.online && state.providers.length > 0) authBar.appendChild(btn('Sign in', 'auth-btn auth-signin', function () { openLoginModal(); }));
     }
 
     async function refreshAuth() {
@@ -729,10 +584,11 @@
       state.user = null;
       state.csrfToken = '';
       renderAuthBar();
-      onLog('Signed out of Ember Market.', 'ok');
+      onLog('Signed out.', 'ok');
     }
 
     function startSsoLogin(providerId) {
+      if (opts.beforeSignIn) opts.beforeSignIn();
       var ret = encodeURIComponent(safeReturnTo(window.location));
       window.location.assign(apiBase + '/auth/login?provider=' + encodeURIComponent(providerId) + '&return_to=' + ret);
     }
@@ -740,12 +596,12 @@
     function openScoreboardModal(cart, returnToMarket) {
       var slug = cart && cart.slug ? cart.slug : '';
       var title = (cart && cart.title) || slug || 'Cart';
-      openModal(title + ' - Global Scoreboard', function (body) {
+      openModal(title + ': scores', function (body) {
         var topRow = h('div', 'ep-mkt-controls');
         if (returnToMarket) {
-          topRow.appendChild(btn('Back to Market', 'auth-btn', openMarketModal));
+          topRow.appendChild(btn('Back to the Market', '', openMarketModal));
         }
-        var inBoard = h('input', 'ep-modal-input mono ep-mkt-board-in');
+        var inBoard = h('input', 'dlg-input mono ep-mkt-board-in');
         inBoard.type = 'text';
         inBoard.maxLength = 16;
         var defBoard = (CM() && CM().defaultBoardFor) ? CM().defaultBoardFor(slug) : 'main';
@@ -758,7 +614,7 @@
           var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
           inBoard.value = b;
           host.textContent = '';
-          host.appendChild(h('p', 'ep-modal-text', 'Loading "' + b + '" scores...'));
+          host.appendChild(h('p', 'dlg-text', 'Loading "' + b + '" scores...'));
           try {
             var r = await fetchFn(apiBase + '/leaderboards/' + encodeURIComponent(slug) + '?board=' + encodeURIComponent(b) + '&limit=20', {
               method: 'GET',
@@ -773,7 +629,7 @@
             }
             var entries = Array.isArray(doc.entries) ? doc.entries : [];
             if (!entries.length) {
-              host.appendChild(h('p', 'ep-modal-text', 'No scores posted on board "' + b + '" yet. Play this cart and press SELECT to submit!'));
+              host.appendChild(h('p', 'dlg-text', 'No scores posted on board "' + b + '" yet. Play this cart and press SELECT to submit!'));
               return;
             }
             var tbl = h('table', 'ep-pub-table');
@@ -838,18 +694,18 @@
     // Reads a published cart's source for Remix; verifies the catalog SHA-256 when it has one. Returns { ok, text } or { ok:false, error }.
     async function fetchCartSource(c) {
       var r = await fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/cart.ember', { method: 'GET', cache: 'no-store' });
-      if (!r || !r.ok) return { ok: false, error: 'Could not download the cart source (HTTP ' + (r ? r.status : 0) + ').' };
+      if (!r || !r.ok) return { ok: false, error: 'The code of this game could not be loaded. Try it again in a moment.' };
       var bytes = new Uint8Array(await r.arrayBuffer());
-      if (!bytes.length || bytes.length > MAX_SOURCE_BYTES) return { ok: false, error: 'The cart source is empty or larger than 1 MiB.' };
+      if (!bytes.length || bytes.length > MAX_SOURCE_BYTES) return { ok: false, error: 'The code of this game is empty or too big.' };
       if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) {
         var got = await sha256Hex(bytes);
-        if (got !== c.sha256) return { ok: false, error: 'The downloaded source failed its SHA-256 check; remix cancelled.' };
+        if (got !== c.sha256) return { ok: false, error: 'The code that arrived is not the one the Market promised, so no copy was made. Try it again.' };
       }
       return { ok: true, text: new TextDecoder().decode(bytes) };
     }
 
     async function toggleStar(c) {
-      if (!state.authenticated) return { ok: false, error: 'Sign in (SSO) to star carts.' };
+      if (!state.authenticated) return { ok: false, error: 'Sign in to give a star.' };
       var want = !c.starred_by_me;
       try {
         var r = await fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/star', {
@@ -861,19 +717,32 @@
         var doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }
         if (!r.ok || !doc || !doc.ok) {
-          return { ok: false, error: (doc && doc.error) ? ('Star failed: ' + doc.error) : ('Star failed (HTTP ' + r.status + ').') };
+          return { ok: false, error: EP.Publish.words(r.status, doc && doc.error, { title: c.title }).text };
         }
         c.starred_by_me = !!doc.starred;
         c.star_count = typeof doc.star_count === 'number' ? doc.star_count : c.star_count;
         return { ok: true };
       } catch (e2) {
-        return { ok: false, error: 'Could not reach the Market to update your star.' };
+        return { ok: false, error: 'The Market cannot be reached. Are you online?' };
       }
     }
 
+    function starWord(c) { var n = typeof c.star_count === 'number' ? c.star_count : 0; return (c.starred_by_me ? '\u2605 ' : '\u2606 ') + n; }
+    // the picture of a game in the Market (24 x 24, shown large), or its first letter
+    function pictureOf(c) {
+      if (c.icon_url || c.has_icon) {
+        var img = h('img', 'mk-pic'); img.alt = ''; img.loading = 'lazy'; img.width = 24; img.height = 24;
+        img.src = apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0);
+        img.addEventListener('error', function () { img.replaceWith(letter(c)); });
+        return img;
+      }
+      return letter(c);
+    }
+    function letter(c) { var x = h('span', 'mk-pic mk-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }
+
     function openMarketModal(openOpts) {
       var focusSlug = (openOpts && typeof openOpts.focus === 'string' && isValidSlug(openOpts.focus)) ? openOpts.focus : '';
-      openModal('Ember Cart Market', function (body, close) {
+      openModal('Market', function (body, close) {
         var allCarts = [];
         var query = '';
         var filter = 'ALL';
@@ -882,20 +751,22 @@
         var focusPending = !!focusSlug;
 
         var controls = h('div', 'ep-mkt-controls');
-        var searchIn = h('input', 'ep-modal-input ep-mkt-search');
+        var searchIn = h('input', 'dlg-input ep-mkt-search');
         searchIn.type = 'search';
-        searchIn.placeholder = 'Search carts, authors, tags...';
-        var filtSel = h('select', 'ep-modal-input ep-mkt-filter');
-        ['ALL', 'OFFICIAL', 'COMMUNITY', 'STARRED'].concat(TAGS).forEach(function (opt) {
-          var o = h('option', '', opt === 'ALL' ? 'All carts' : (opt === 'STARRED' ? 'Starred by me' : opt));
-          o.value = opt;
+        searchIn.placeholder = 'Find a game or an author';
+        searchIn.setAttribute('aria-label', 'Find a game or an author');
+        var filtSel = h('select', 'dlg-input ep-mkt-filter');
+        filtSel.setAttribute('aria-label', 'Which games');
+        [['ALL', 'All games'], ['OFFICIAL', 'From the team'], ['COMMUNITY', 'From players'], ['STARRED', 'With my star']].concat(EP.Publish.KINDS).forEach(function (pair) {
+          var o = h('option', '', pair[1]);
+          o.value = pair[0];
           filtSel.appendChild(o);
         });
-        var authorSel = h('select', 'ep-modal-input ep-mkt-filter ep-mkt-author-sel');
+        var authorSel = h('select', 'dlg-input ep-mkt-filter ep-mkt-author-sel');
         authorSel.setAttribute('aria-label', 'Filter by author');
-        var sortSel = h('select', 'ep-modal-input ep-mkt-filter ep-mkt-sort');
-        sortSel.setAttribute('aria-label', 'Sort carts');
-        [['default', 'Sort: featured'], ['stars', 'Sort: most starred'], ['installs', 'Sort: most installs'], ['title', 'Sort: title A-Z']].forEach(function (pair) {
+        var sortSel = h('select', 'dlg-input ep-mkt-filter ep-mkt-sort');
+        sortSel.setAttribute('aria-label', 'Order');
+        [['default', 'Picked for you'], ['stars', 'Most stars'], ['installs', 'Most played'], ['title', 'A to Z']].forEach(function (pair) {
           var o = h('option', '', pair[1]);
           o.value = pair[0];
           sortSel.appendChild(o);
@@ -904,30 +775,28 @@
         controls.appendChild(filtSel);
         controls.appendChild(authorSel);
         controls.appendChild(sortSel);
-        var refBtn = btn('Refresh', 'auth-btn', function () { loadCatalog(); });
-        controls.appendChild(refBtn);
         body.appendChild(controls);
 
         if (opts.marketHost) {
           // the name of a Market that came from a link stays on screen for as long as the window is open
-          body.appendChild(h('p', 'ep-pub-hint', 'Market host: ' + opts.marketHost + ' (from the link; this is not the Ember Market)'));
+          body.appendChild(h('p', 'ep-pub-hint', 'These games are at ' + opts.marketHost + ' (from the link). It is not the Ember Market.'));
         }
-        var statusLine = h('p', 'ep-pub-hint', 'Loading catalog...');
+        var statusLine = h('p', 'dlg-note', 'Loading the games...');
         body.appendChild(statusLine);
-        var noteLine = h('p', 'ep-pub-hint ep-mkt-note', '');
+        var noteLine = h('p', 'dlg-note ep-mkt-note', '');
         noteLine.setAttribute('role', 'status');
         body.appendChild(noteLine);
         var listHost = h('div', 'ep-mkt-list');
         body.appendChild(listHost);
 
         function note(msg, ok) {
-          noteLine.className = 'ep-mkt-note ' + (ok ? 'ep-pub-ok' : 'ep-pub-err');
+          noteLine.className = 'dlg-note ep-mkt-note ' + (ok ? 'is-ok' : 'is-bad');
           noteLine.textContent = msg || '';
         }
 
         function syncAuthorOptions() {
           authorSel.textContent = '';
-          var allOpt = h('option', '', 'All authors');
+          var allOpt = h('option', '', 'By anybody');
           allOpt.value = '';
           authorSel.appendChild(allOpt);
           listMarketAuthors(allCarts).forEach(function (name) {
@@ -945,15 +814,15 @@
           renderCards();
         }
 
-        function showLinkField(card, link) {
-          var old = card.querySelector('.ep-mkt-linkbox');
+        function showLinkField(el, link) {
+          var old = el.querySelector('.ep-mkt-linkbox');
           if (old) old.remove();
-          var box = h('input', 'ep-modal-input mono ep-mkt-linkbox');
+          var box = h('input', 'dlg-input mono ep-mkt-linkbox');
           box.type = 'text';
           box.readOnly = true;
           box.value = link;
           box.setAttribute('aria-label', 'Link to copy');
-          card.appendChild(box);
+          el.appendChild(box);
           try { box.focus(); box.select(); } catch (e) { /* ignore */ }
         }
 
@@ -965,72 +834,54 @@
             for (var k = 0; k < shown.length; k++) { if (shown[k].slug === focusSlug) { fi = k; break; } }
             if (fi > 0) shown.unshift(shown.splice(fi, 1)[0]);
           }
-          statusLine.textContent = shown.length + ' cart' + (shown.length === 1 ? '' : 's') + ' shown';
+          statusLine.textContent = shown.length === 1 ? '1 game' : shown.length + ' games';
           if (!shown.length) {
-            listHost.appendChild(h('p', 'ep-modal-text', 'No matching carts found.'));
+            listHost.appendChild(h('p', 'dlg-text', 'No game fits that. Search for something else, or show all games.'));
             return;
           }
           var focusEl = null;
           shown.forEach(function (c) {
             var isFocus = !!focusSlug && c.slug === focusSlug;
-            var card = h('div', 'ep-mkt-card' + (isFocus ? ' ep-mkt-focus' : ''));
-            if (isFocus) { card.setAttribute('data-focus', '1'); focusEl = card; }
-            var top = h('div', 'ep-mkt-card-top');
-            var titleWrap = h('div', 'ep-mkt-title-wrap');
-            titleWrap.appendChild(h('strong', '', c.title || c.slug));
-            titleWrap.appendChild(h('span', 'ep-pub-hint mono', ' v' + (c.version || '1.0.0') + ' by '));
-            var authorName = c.author || 'Community';
-            var authBtn = btn(authorName, 'ep-mkt-author-btn', function () { setAuthorFilter(authorName); });
-            authBtn.title = 'Show only carts by ' + authorName;
-            titleWrap.appendChild(authBtn);
-            top.appendChild(titleWrap);
-
-            var badges = h('div', 'ep-mkt-badges');
-            badges.appendChild(h('span', 'ep-pub-status ' + (c.official ? 'ep-pub-status-active' : ''), c.official ? 'OFFICIAL' : 'COMMUNITY'));
-            if (c.tag) badges.appendChild(h('span', 'ep-pub-status', c.tag));
-            if (c.shell === 'plus') badges.appendChild(h('span', 'ep-pub-status ep-pub-status-plus', 'PLUS'));
-            top.appendChild(badges);
-            card.appendChild(top);
-
-            if (c.summary) card.appendChild(h('p', 'ep-mkt-sum', c.summary));
-
-            var foot = h('div', 'ep-mkt-foot');
+            var authorName = c.author || 'somebody';
+            var authBtn = h('button', 'link', authorName); authBtn.type = 'button';
+            authBtn.addEventListener('click', function () { setAuthorFilter(authorName); });
+            authBtn.title = 'Only games by ' + authorName;
             var stars = typeof c.star_count === 'number' ? c.star_count : 0;
-            var metaTxt = c.slug + (typeof c.installs === 'number' ? (' | ' + c.installs + ' installs') : '') + ' | ' + stars + (stars === 1 ? ' star' : ' stars');
-            foot.appendChild(h('span', 'ep-pub-hint mono', metaTxt));
-
+            var facts = ['Version ' + EP.Publish.sayVersion(c.version)];
+            if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
+            var el = card(c, pictureOf(c), { author: authBtn, facts: facts });
+            if (isFocus) { el.classList.add('mk-focus'); el.setAttribute('data-focus', '1'); focusEl = el; }
             var acts = h('div', 'ep-pub-row-acts');
             if (onPlayMarketCart) {
-              var playBtn = btn('Play / Install', 'share-primary auth-btn', async function () {
+              var playBtn = btn('Play', 'tb-main', async function () {
                 playBtn.disabled = true;
                 playBtn.textContent = 'Loading...';
                 try {
                   var res = await onPlayMarketCart(c.slug, { shell: c.shell === 'plus' ? 'plus' : 'pocket', cart: c });
                   if (res && res.ok) {
-                    onLog('Loaded market cart: ' + (c.title || c.slug), 'ok');
+                    onLog('Loaded ' + (c.title || c.slug) + ' from the Market.', 'ok');
                     close();
                     return;
                   }
-                  statusLine.textContent = (res && res.error) || 'Failed to install cart.';
+                  note((res && res.error) || 'This game could not be loaded. Try it again in a moment.', false);
                 } catch (e) {
-                  statusLine.textContent = 'Error installing cart.';
+                  note('This game could not be loaded. Are you online?', false);
                 }
                 playBtn.disabled = false;
-                playBtn.textContent = 'Play / Install';
+                playBtn.textContent = 'Play';
               });
               acts.appendChild(playBtn);
             }
             if (state.online || state.authenticated) {
-              var starBtn = btn((c.starred_by_me ? 'Starred' : 'Star') + ' (' + stars + ')', 'auth-btn ep-mkt-star' + (c.starred_by_me ? ' ep-mkt-star-on' : ''), async function () {
+              var starBtn = btn(starWord(c), 'tb-quiet ep-mkt-star' + (c.starred_by_me ? ' ep-mkt-star-on' : ''), async function () {
                 starBtn.disabled = true;
                 var res = await toggleStar(c);
-                if (res.ok) note(c.starred_by_me ? ('Starred ' + (c.title || c.slug) + '.') : ('Removed your star from ' + (c.title || c.slug) + '.'), true);
+                if (res.ok) note((c.title || c.slug) + (c.starred_by_me ? ' has your star.' : ' no longer has your star.'), true);
                 else note(res.error, false);
                 if (res.ok && (sortMode === 'stars' || filter === 'STARRED')) renderCards();
                 else {
-                  var n = typeof c.star_count === 'number' ? c.star_count : 0;
-                  starBtn.textContent = (c.starred_by_me ? 'Starred' : 'Star') + ' (' + n + ')';
-                  starBtn.className = 'tb-btn auth-btn ep-mkt-star' + (c.starred_by_me ? ' ep-mkt-star-on' : '');
+                  starBtn.textContent = starWord(c);
+                  starBtn.classList.toggle('ep-mkt-star-on', !!c.starred_by_me);
                   starBtn.setAttribute('aria-pressed', c.starred_by_me ? 'true' : 'false');
                   starBtn.disabled = false;
                 }
@@ -1038,53 +889,46 @@
               starBtn.setAttribute('aria-pressed', c.starred_by_me ? 'true' : 'false');
               acts.appendChild(starBtn);
             }
-            acts.appendChild(btn('Copy Link', 'auth-btn', async function () {
+            acts.appendChild(btn('Copy link', 'tb-quiet', async function () {
               var link = cartLinkFor(c.slug, 'market');
-              if (!link) { note('Could not build a link for this cart.', false); return; }
-              if (await copyText(link)) note('Copied link: ' + link, true);
-              else { note('Copy failed; select the link below.', false); showLinkField(card, link); }
-            }));
-            acts.appendChild(btn('Copy Play Link', 'auth-btn', async function () {
-              var link = cartLinkFor(c.slug, 'play');
-              if (!link) { note('Could not build a link for this cart.', false); return; }
-              if (await copyText(link)) note('Copied play link: ' + link, true);
-              else { note('Copy failed; select the link below.', false); showLinkField(card, link); }
+              if (!link) { note('There is no link for this game.', false); return; }
+              if (await copyText(link)) note('Copied: ' + link, true);
+              else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
             }));
             if (onRemixCart) {
-              var remixBtn = btn('Remix', 'auth-btn', async function () {
+              var remixBtn = btn('Remix', 'tb-quiet', async function () {
                 remixBtn.disabled = true;
                 remixBtn.textContent = 'Remixing...';
                 try {
                   var src = await fetchCartSource(c);
                   if (!src.ok) { note(src.error, false); return; }
                   var text = CM() ? CM().buildRemixSource(src.text, { slug: c.slug, version: c.version, author: c.author }) : null;
-                  if (!text) { note('This cart cannot be remixed.', false); return; }
+                  if (!text) { note('This game cannot be remixed.', false); return; }
                   var res = await onRemixCart({
                     slug: c.slug, version: c.version || '1.0.0', author: c.author || '', title: c.title || c.slug,
                     shell: c.shell === 'plus' ? 'plus' : 'pocket', source: text,
                   });
                   if (res && res.ok) {
-                    onLog('Remixed ' + (c.title || c.slug) + ' into your carts.', 'ok');
+                    onLog('Remixed ' + (c.title || c.slug) + ': the copy is one of your games.', 'ok');
                     close();
                     return;
                   }
-                  note((res && res.error) || 'Remix failed.', false);
+                  note((res && res.error) || 'The copy could not be made. Try it again in a moment.', false);
                 } catch (e) {
-                  note('Remix failed: could not reach the Market.', false);
+                  note('The Market cannot be reached. Are you online?', false);
                 } finally {
                   remixBtn.disabled = false;
                   remixBtn.textContent = 'Remix';
                 }
               });
-              remixBtn.title = 'Copy this cart into an editable draft of your own';
+              remixBtn.title = 'Make a copy of this game that is yours to change';
               acts.appendChild(remixBtn);
             }
-            acts.appendChild(btn('Scores', 'auth-btn', function () {
+            acts.appendChild(btn('Scores', 'tb-quiet', function () {
               openScoreboardModal(c, true);
             }));
-            foot.appendChild(acts);
-            card.appendChild(foot);
-            listHost.appendChild(card);
+            el.appendChild(acts);
+            listHost.appendChild(el);
           });
           if (focusEl && focusPending) {
             focusPending = false;
@@ -1093,12 +937,12 @@
         }
 
         async function loadCatalog() {
-          statusLine.textContent = 'Loading catalog...';
+          statusLine.textContent = 'Loading the games...';
           listHost.textContent = '';
           try {
             var r = await fetchFn(apiBase + '/index.json', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
             if (!r.ok) {
-              statusLine.textContent = 'Catalog unavailable (HTTP ' + r.status + ').';
+              statusLine.textContent = 'The Market does not answer properly just now. Try it again in a minute.';
               return;
             }
             var doc = await r.json();
@@ -1114,13 +958,13 @@
             if (focusSlug) {
               var found = allCarts.some(function (c) { return c && c.slug === focusSlug && c.kind !== 'bootloader'; });
               if (!found) {
-                note('Cart "' + focusSlug + '" was not found in the Market (it may have been removed or is awaiting review).', false);
+                note('There is no game at this link any more. Its author may have taken it off, or it is still being looked at.', false);
                 focusSlug = '';
               }
             }
             renderCards();
           } catch (e) {
-            statusLine.textContent = 'Could not reach Cart Market catalog.';
+            statusLine.textContent = 'The Market cannot be reached. Are you online? Close this and open it again to try once more.';
           }
         }
 
@@ -1132,480 +976,71 @@
       });
     }
 
-    function openLoginModal() {
-      openModal('Sign In to Ember Market', function (body) {
-        body.appendChild(h('p', 'ep-modal-text', 'Choose a Single Sign-On provider to publish carts and manage your releases.'));
-        if (!state.providers.length) {
-          body.appendChild(h('p', 'ep-pub-err', 'No SSO providers are configured on this server. You can still export Market Bundles offline from the Publish dialog.'));
-          return;
-        }
+    // one way to sign in: straight there; several: which one
+    function openLoginModal(why) {
+      if (state.providers.length === 1) { startSsoLogin(state.providers[0].id); return; }
+      openModal('Sign in', function (body) {
+        body.appendChild(h('p', 'dlg-text', why || 'Signed in, you can publish games and give stars. Playing and making games works without.'));
         var list = h('div', 'auth-provider-list');
-        state.providers.forEach(function (p) {
-          var b = btn('Continue with ' + p.name, 'share-primary auth-provider-btn', function () {
-            startSsoLogin(p.id);
-          });
-          list.appendChild(b);
+        state.providers.forEach(function (p, i) {
+          list.appendChild(btn('Continue with ' + p.name, 'auth-provider-btn' + (i === 0 ? ' tb-main' : ''), function () { startSsoLogin(p.id); }));
         });
         body.appendChild(list);
-      });
+      }, 'dlg-ask');
     }
 
+    var STATE_WORDS = { active: 'In the Market', pending: 'Being looked at', rejected: 'Kept back', delisted: 'Taken off' };
     function openMyCartsModal() {
-      openModal('My Published Carts', function (body) {
-        var pendingDeleteSlug = '';
-
-        function renderList(carts, msgText, msgCls) {
+      openModal('My games in the Market', function (body) {
+        var asking = '';
+        function renderList(carts, said, ok) {
           body.textContent = '';
-          if (msgText) {
-            body.appendChild(h('p', msgCls || 'ep-pub-ok', msgText));
-          }
+          if (said) { var line = h('p', 'dlg-note ' + (ok ? 'is-ok' : 'is-bad'), said); line.setAttribute('role', 'status'); body.appendChild(line); }
           if (!carts.length) {
-            body.appendChild(h('p', 'ep-modal-text', 'You have not published any carts yet. Click Publish in the toolbar to share your first cart!'));
+            body.appendChild(h('p', 'dlg-text', 'You have no game in the Market yet. Open one of yours, press Share, then Publish.'));
             return;
           }
-          var tbl = h('table', 'ep-pub-table');
-          var thead = h('thead');
-          var trH = h('tr');
-          ['Slug', 'Version', 'Status', 'Installs', 'Actions'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
-          thead.appendChild(trH);
-          tbl.appendChild(thead);
-          var tbody = h('tbody');
           carts.forEach(function (c) {
-            var tr = h('tr');
-            tr.appendChild(h('td', 'mono', c.slug));
-            tr.appendChild(h('td', 'mono', c.version + ' (' + c.version_code + ')'));
-            var tdSt = h('td', '');
-            var stVal = c.status || 'active';
-            tdSt.appendChild(h('span', 'ep-pub-status ep-pub-status-' + stVal, stVal));
-            if (c.review_note) {
-              tdSt.appendChild(h('div', 'ep-pub-note', 'Note: ' + c.review_note));
-            } else if (stVal === 'pending') {
-              tdSt.appendChild(h('div', 'ep-pub-note', 'Awaiting review'));
+            var st = c.status || 'active', facts = ['Version ' + EP.Publish.sayVersion(c.version)];
+            if (c.installs > 0) facts.push('Played ' + (c.installs === 1 ? 'once' : c.installs + ' times'));
+            var el = card(Object.assign({}, c, { official: false }), pictureOf(c), { facts: [STATE_WORDS[st] || st].concat(facts) });
+            el.dataset.slug = c.slug; el.dataset.status = st;
+            if (c.review_note) el.querySelector('.mk-t').appendChild(h('p', 'dlg-note', 'They wrote: "' + c.review_note + '"'));
+            var acts = h('div', 'ep-pub-row-acts');
+            if (asking === c.slug) {
+              el.querySelector('.mk-t').appendChild(h('p', 'dlg-note', 'Take ' + (c.title || c.slug) + ' off the Market? Your own copy stays with you.'));
+              acts.appendChild(btn('Keep it', 'tb-quiet', function () { asking = ''; renderList(state.myCarts); }));
+              acts.appendChild(btn('Take it off', 'tb-danger', function () { asking = ''; remove(c); }));
+            } else {
+              if (opts.onUpdate) acts.appendChild(btn('Update', '', function () { closeModal(); opts.onUpdate(c); }));
+              if ((!c.official && c.kind !== 'bootloader') || (state.user && state.user.role === 'admin')) acts.appendChild(btn('Take off', 'tb-quiet', function () { asking = c.slug; renderList(state.myCarts); }));
             }
-            tr.appendChild(tdSt);
-            tr.appendChild(h('td', 'mono', String(c.installs || 0)));
-            var tdAct = h('td', 'ep-pub-row-acts');
-            tdAct.appendChild(btn('Update', 'auth-btn', function () {
-              openPublishModal(c);
-            }));
-            var canDel = (!c.official && c.kind !== 'bootloader') || (state.user && state.user.role === 'admin');
-            if (canDel) {
-              if (pendingDeleteSlug === c.slug) {
-                tdAct.appendChild(btn('Confirm Delete', 'tb-danger auth-btn', async function () {
-                  try {
-                    var delRes = await fetchFn(apiBase + '/my-carts/' + encodeURIComponent(c.slug), {
-                      method: 'DELETE',
-                      credentials: 'same-origin',
-                      headers: { 'X-CSRF-Token': state.csrfToken },
-                    });
-                    var delDoc = await delRes.json();
-                    if (!delRes.ok || !delDoc.ok) {
-                      pendingDeleteSlug = '';
-                      renderList(state.myCarts, (delDoc && delDoc.error) || ('Delete failed (HTTP ' + delRes.status + ')'), 'ep-pub-err');
-                      return;
-                    }
-                    pendingDeleteSlug = '';
-                    await fetchMyCarts();
-                    onPublished(null);
-                    onLog('Removed ' + c.slug + ' from Ember Market.', 'ok');
-                    renderList(state.myCarts, 'Removed ' + c.slug + ' from the market.', 'ep-pub-ok');
-                  } catch (e) {
-                    pendingDeleteSlug = '';
-                    renderList(state.myCarts, 'Network error deleting cart.', 'ep-pub-err');
-                  }
-                }));
-                tdAct.appendChild(btn('Cancel', 'auth-btn', function () {
-                  pendingDeleteSlug = '';
-                  renderList(state.myCarts);
-                }));
-              } else {
-                tdAct.appendChild(btn('Delete', 'auth-btn', function () {
-                  pendingDeleteSlug = c.slug;
-                  renderList(state.myCarts);
-                }));
-              }
-            }
-            tr.appendChild(tdAct);
-            tbody.appendChild(tr);
+            el.appendChild(acts);
+            body.appendChild(el);
           });
-          tbl.appendChild(tbody);
-          body.appendChild(tbl);
         }
-
-        body.appendChild(h('p', 'ep-modal-text', 'Loading your published carts...'));
+        async function remove(c) {
+          var r = null, doc = null;
+          try {
+            r = await fetchFn(apiBase + '/my-carts/' + encodeURIComponent(c.slug), { method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': state.csrfToken } });
+            try { doc = await r.json(); } catch (e) { doc = null; }
+          } catch (e) { renderList(state.myCarts, 'The Market cannot be reached, so the game is still there. Are you online?', false); return; }
+          if (!r.ok || !doc || !doc.ok) { renderList(state.myCarts, EP.Publish.words(r.status, doc && doc.error, { title: c.title }).text, false); return; }
+          await fetchMyCarts();
+          onPublished(null);
+          onLog('Took ' + (c.title || c.slug) + ' off the Market.', 'ok');
+          renderList(state.myCarts, (c.title || c.slug) + ' is no longer in the Market.', true);
+        }
+        body.appendChild(h('p', 'dlg-note', 'Loading...'));
         fetchFn(apiBase + '/my-carts', { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
-          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+          .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
           .then(function (res) {
-            if (!res.ok || !res.data || !res.data.ok) {
-              body.textContent = '';
-              body.appendChild(h('p', 'ep-pub-err', (res.data && res.data.error) || 'Failed to load carts.'));
-              return;
-            }
+            if (!res.data || !res.data.ok) { body.textContent = ''; body.appendChild(h('p', 'dlg-note is-bad', EP.Publish.words(res.status, res.data && res.data.error).text)); return; }
             state.myCarts = res.data.carts || [];
             renderList(state.myCarts);
           })
-          .catch(function () {
-            body.textContent = '';
-            body.appendChild(h('p', 'ep-pub-err', 'Could not reach the market backend.'));
-          });
+          .catch(function () { body.textContent = ''; body.appendChild(h('p', 'dlg-note is-bad', 'The Market cannot be reached. Are you online?')); });
       });
-    }
-
-    function downloadBundleJson(slug, payload) {
-      var blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
-      var url = URL.createObjectURL(blob);
-      var a = document.createElement('a');
-      a.href = url;
-      a.download = slug + '-market.json';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    }
-
-    async function openPublishModal(prefill) {
-      var proj = getProject ? getProject() : null;
-      var meta = getCartMeta ? getCartMeta() : { id: 'my_cart', title: 'My Cart' };
-      if (!proj || !EP.CartBundle) {
-        onLog('Cannot publish: cart bundler unavailable.', 'err');
-        return;
-      }
-      if (state.authenticated && !state.myCarts.length) {
-        await fetchMyCarts();
-      }
-      var entryPath = proj.entry || (EP.CartFiles && EP.CartFiles.ENTRY) || (proj.files && Object.keys(proj.files)[0]) || 'cart.ember';
-      var bundled = EP.CartBundle.bundle({ files: proj.files, entry: entryPath });
-      var srcText = bundled.text || '';
-      var srcBytes = enc ? enc.encode(srcText) : new Uint8Array(0);
-      var srcSha = await sha256Hex(srcBytes);
-      var hdrs = parseCartHeaders(srcText);
-      var errCount = getErrCount();
-      var initSlug = sanitizeSlug((prefill && prefill.slug) || hdrs.slug || meta.id || meta.title);
-      var owned = (prefill && prefill.slug) ? prefill : findOwnedCart(initSlug);
-
-      openModal('Publish Cart to Market', function (body, close) {
-        if (!bundled.ok) {
-          var firstErr = bundled.rows && bundled.rows.find(function (r) { return r && r.kind === 'import'; });
-          var detail = firstErr ? (' (' + firstErr.path + ':' + firstErr.line + ': ' + firstErr.msg + ')') : '';
-          body.appendChild(h('p', 'ep-pub-err', 'Bundling failed due to import errors' + detail + '. Fix imports before publishing.'));
-          return;
-        }
-        if (errCount > 0) {
-          body.appendChild(h('p', 'ep-pub-warn', 'Warning: this cart currently has ' + errCount + ' compiler error(s).'));
-        }
-        if (hasUnconditionalTickLbSubmit(srcText)) {
-          body.appendChild(h('p', 'ep-pub-warn', 'Warning: unconditional lb_submit() inside @on_tick will trigger the market anti-spam pre-gate. Guard lb_submit() with an if (...) condition (e.g. on game over or button press).'));
-        }
-        if (setDevSandbox) {
-          var sbLabel = h('label', 'ep-modal-choice');
-          var sbChk = document.createElement('input');
-          sbChk.type = 'checkbox';
-          sbChk.checked = !!getDevSandbox();
-          sbChk.addEventListener('change', function () {
-            var on = setDevSandbox(sbChk.checked);
-            onLog(on
-              ? 'Local Scoreboard Sandbox ON: lb_* runs against offline demo scores for draft testing.'
-              : 'Local Scoreboard Sandbox OFF: lb_* uses live market leaderboards.', 'ok');
-          });
-          sbLabel.appendChild(sbChk);
-          sbLabel.appendChild(h('span', '', 'Local Scoreboard Sandbox (test lb_* on drafts offline)'));
-          body.appendChild(sbLabel);
-        }
-        if (!state.online) {
-          body.appendChild(h('p', 'ep-pub-hint', 'Market API is offline; you can export a signed-ready Market Bundle JSON locally.'));
-        } else if (!state.authenticated && state.providers.length === 0) {
-          body.appendChild(h('p', 'ep-pub-hint', 'This host is in read-only catalog mode (no SSO/KV storage configured). Export a Market Bundle to submit via PR or self-hosted server.'));
-        }
-
-        var metaBar = h('div', 'ep-pub-meta');
-        metaBar.appendChild(h('span', '', 'Files: ' + bundled.included.length));
-        metaBar.appendChild(h('span', '', 'Size: ' + srcBytes.length + ' B'));
-        metaBar.appendChild(h('span', 'mono', 'SHA-256: ' + srcSha.slice(0, 16) + '...'));
-        body.appendChild(metaBar);
-
-        var form = h('form', 'ep-pub-form');
-        form.setAttribute('novalidate', 'novalidate');
-
-        function mkField(label, inputEl, hint) {
-          var wrap = h('label', 'ep-pub-field');
-          wrap.appendChild(h('span', 'ep-pub-label', label));
-          wrap.appendChild(inputEl);
-          if (hint) wrap.appendChild(h('small', 'ep-pub-hint', hint));
-          return wrap;
-        }
-
-        var inSlug = h('input', 'ep-modal-input mono');
-        inSlug.type = 'text';
-        inSlug.maxLength = 32;
-        inSlug.value = initSlug;
-
-        var inTitle = h('input', 'ep-modal-input');
-        inTitle.type = 'text';
-        inTitle.maxLength = 32;
-        inTitle.value = ((prefill && prefill.title) || hdrs.title || meta.title || 'My Cart').replace(/[^\x20-\x7e]/g, '').slice(0, 32);
-
-        var inAuthor = h('input', 'ep-modal-input');
-        inAuthor.type = 'text';
-        inAuthor.maxLength = 20;
-        inAuthor.value = ((state.user && state.user.handle) || (prefill && prefill.author) || hdrs.author || 'Author').replace(/[^\x20-\x7e]/g, '').slice(0, 20);
-
-        var inTag = h('select', 'ep-modal-input');
-        TAGS.forEach(function (t) {
-          var o = h('option', '', t);
-          o.value = t;
-          inTag.appendChild(o);
-        });
-        var initTag = ((prefill && prefill.tag) || hdrs.tag || '').toUpperCase();
-        if (initTag && TAGS.indexOf(initTag) >= 0) inTag.value = initTag;
-
-        var inShell = h('select', 'ep-modal-input');
-        [['', 'Auto (from @cart.shell)'], ['pocket', 'Ember Pocket'], ['plus', 'Ember Pocket Plus']].forEach(function (pair) {
-          var o = h('option', '', pair[1]);
-          o.value = pair[0];
-          inShell.appendChild(o);
-        });
-        if (!hdrs.shell && prefill && (prefill.shell === 'pocket' || prefill.shell === 'plus')) {
-          inShell.value = prefill.shell;
-        }
-        var shellHint = hdrs.shell
-          ? ('Detected @cart.shell: ' + hdrs.shell)
-          : 'Defaults to Ember Pocket (pocket)';
-
-        var initVer = isValidSemver(hdrs.version) ? hdrs.version : '1.0.0';
-        var initVCode = hdrs.version_code || parseVersionCode(initVer) || 10000;
-        if (owned && owned.version_code >= initVCode) {
-          var bumped = bumpSemver(owned.version, owned.version_code);
-          initVer = bumped.version;
-          initVCode = bumped.version_code;
-        }
-
-        var inVer = h('input', 'ep-modal-input mono');
-        inVer.type = 'text';
-        inVer.maxLength = 11;
-        inVer.value = initVer;
-
-        var inVCode = h('input', 'ep-modal-input mono');
-        inVCode.type = 'number';
-        inVCode.min = '1';
-        inVCode.value = String(initVCode);
-        inVer.addEventListener('input', function () {
-          var vc = parseVersionCode(inVer.value.trim());
-          if (vc > 0) inVCode.value = String(vc);
-        });
-
-        var ownedNote = h('p', 'ep-pub-hint', '');
-        function refreshOwnedNote() {
-          var hit = findOwnedCart(inSlug.value.trim());
-          if (hit) {
-            ownedNote.textContent = 'Updating existing cart "' + hit.slug + '" (published v' + hit.version + ', code ' + hit.version_code + ').';
-            var curVc = parseInt(inVCode.value, 10) || 0;
-            if (curVc <= hit.version_code) {
-              var next = bumpSemver(hit.version, hit.version_code);
-              inVer.value = next.version;
-              inVCode.value = String(next.version_code);
-            }
-          } else {
-            ownedNote.textContent = '';
-          }
-        }
-        inSlug.addEventListener('input', refreshOwnedNote);
-        refreshOwnedNote();
-
-        var inSummary = h('input', 'ep-modal-input');
-        inSummary.type = 'text';
-        inSummary.maxLength = 140;
-        inSummary.value = ((prefill && prefill.summary) || hdrs.summary || '').replace(/[^\x20-\x7e]/g, '').slice(0, 140);
-        inSummary.placeholder = 'Short description (up to 140 ASCII chars)';
-
-        var inChangelog = h('input', 'ep-modal-input');
-        inChangelog.type = 'text';
-        inChangelog.maxLength = 140;
-        inChangelog.value = (hdrs.changelog || '').replace(/[^\x20-\x7e]/g, '').slice(0, 140);
-        inChangelog.placeholder = 'What changed in this version?';
-
-        var row1 = h('div', 'ep-pub-row');
-        row1.appendChild(mkField('Slug', inSlug, 'lowercase a-z, 0-9, _ or -'));
-        row1.appendChild(mkField('Title', inTitle, '1..32 ASCII chars'));
-        form.appendChild(row1);
-        form.appendChild(ownedNote);
-
-        var row2 = h('div', 'ep-pub-row');
-        row2.appendChild(mkField('Author', inAuthor, '1..20 ASCII chars'));
-        row2.appendChild(mkField('Tag', inTag));
-        form.appendChild(row2);
-
-        var row3 = h('div', 'ep-pub-row');
-        row3.appendChild(mkField('Version', inVer, 'MAJOR.MINOR.PATCH'));
-        row3.appendChild(mkField('Version Code', inVCode, 'Must increase per release'));
-        form.appendChild(row3);
-
-        form.appendChild(mkField('Console shell', inShell, shellHint));
-        form.appendChild(mkField('Summary', inSummary));
-        form.appendChild(mkField('Changelog', inChangelog));
-
-        // Optional 24x24 BMP icon upload OR 1-click capture from live console screen
-        var iconState = { bytes: null, b64: '', sha: 'none' };
-        var iconRow = h('div', 'ep-pub-icon-row');
-        var iconFile = h('input', '');
-        iconFile.type = 'file';
-        iconFile.accept = '.bmp,image/bmp';
-        var iconCanvas = h('canvas', 'ep-pub-icon-prev');
-        iconCanvas.width = 24;
-        iconCanvas.height = 24;
-        iconCanvas.hidden = true;
-        var iconMsg = h('span', 'ep-pub-hint', 'Optional 24x24 uncompressed BMP');
-        async function applyIconBytes(u8, label, fromScreen) {
-          var chk = validateBmp24x24(u8);
-          if (!chk.ok) {
-            iconState.bytes = null; iconState.b64 = ''; iconState.sha = 'none';
-            iconCanvas.hidden = true;
-            iconMsg.textContent = 'Error: ' + chk.error;
-            return;
-          }
-          iconState.bytes = u8;
-          iconState.b64 = bytesToBase64(u8);
-          iconState.sha = await sha256Hex(u8);
-          var off = renderBmpToCanvas(u8, chk, iconCanvas);
-          iconCanvas.hidden = false;
-          var note = iconNote(off, fromScreen ? livePaletteIsConsole() : true);
-          iconMsg.textContent = label + ' (' + u8.length + ' B)' + (note ? '. Launcher preview: ' + note : '. Launcher preview: exact');
-        }
-        iconFile.addEventListener('change', function () {
-          var f = iconFile.files && iconFile.files[0];
-          if (!f) {
-            iconState.bytes = null; iconState.b64 = ''; iconState.sha = 'none';
-            iconCanvas.hidden = true;
-            iconMsg.textContent = 'Optional 24x24 uncompressed BMP';
-            return;
-          }
-          f.arrayBuffer().then(function (ab) {
-            applyIconBytes(new Uint8Array(ab), '24x24 BMP valid');
-          });
-        });
-        iconRow.appendChild(iconCanvas);
-        iconRow.appendChild(iconFile);
-        var liveCanvas = getScreenCanvas();
-        if (liveCanvas) {
-          iconRow.appendChild(btn('Capture Screen', 'auth-btn', function () {
-            var bmp = captureCanvasToBmp24x24(getScreenCanvas());
-            if (!bmp) {
-              iconMsg.textContent = 'Error: could not capture console screen';
-              return;
-            }
-            applyIconBytes(bmp, 'Captured 24x24 BMP', true);
-          }));
-        }
-        iconRow.appendChild(iconMsg);
-        form.appendChild(mkField('Cart Icon (24x24 BMP)', iconRow));
-
-        var feedback = h('p', 'ep-pub-feedback', '');
-        form.appendChild(feedback);
-
-        function buildPayload() {
-          var fields = {
-            kind: 'game',
-            slug: inSlug.value.trim(),
-            title: inTitle.value.trim(),
-            author: inAuthor.value.trim(),
-            tag: inTag.value.trim().toUpperCase(),
-            version: inVer.value.trim(),
-            version_code: parseInt(inVCode.value, 10),
-            min_runtime_version: (typeof hdrs.min_runtime_version === 'number' && hdrs.min_runtime_version > 0) ? hdrs.min_runtime_version : 10000,
-            summary: inSummary.value.trim(),
-            changelog: inChangelog.value.trim(),
-            source: srcText,
-            sha256: srcSha,
-          };
-          var chosenShell = inShell.value;
-          if (chosenShell === 'pocket' || chosenShell === 'plus') {
-            fields.shell = chosenShell;
-          } else if (hdrs.shell === 'pocket' || hdrs.shell === 'plus') {
-            fields.shell = hdrs.shell;
-          }
-          if (iconState.b64) {
-            fields.icon_bmp_base64 = iconState.b64;
-            fields.icon_sha256 = iconState.sha;
-          }
-          var err = validatePublishForm(fields, srcBytes.length, { isAdmin: !!(state.user && state.user.role === 'admin') });
-          return { err: err, payload: fields };
-        }
-
-        var acts = h('div', 'pop-actions ep-pub-actions');
-
-        if (state.online && state.authenticated) {
-          var pubBtn = btn('Publish to Market', 'share-primary', async function () {
-            var built = buildPayload();
-            if (built.err) {
-              feedback.className = 'ep-pub-err';
-              feedback.textContent = built.err;
-              return;
-            }
-            pubBtn.disabled = true;
-            feedback.className = 'ep-pub-hint';
-            feedback.textContent = 'Publishing to market...';
-            try {
-              var resp = await fetchFn(apiBase + '/carts', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'X-CSRF-Token': state.csrfToken,
-                },
-                body: JSON.stringify(built.payload),
-              });
-              var doc = await resp.json();
-              if (!resp.ok || !doc.ok) {
-                feedback.className = 'ep-pub-err';
-                feedback.textContent = (doc && doc.error) ? ('Publish failed: ' + doc.error) : ('HTTP ' + resp.status);
-                pubBtn.disabled = false;
-                return;
-              }
-              var isPending = doc.cart && doc.cart.status === 'pending';
-              if (isPending) {
-                feedback.className = 'ep-pub-warn';
-                feedback.textContent = 'Submitted ' + doc.cart.slug + ' v' + doc.cart.version + ' for review! Track its status in My Carts.';
-                onLog('Submitted ' + doc.cart.slug + ' v' + doc.cart.version + ' to Ember Market review queue.', 'ok');
-              } else {
-                feedback.className = 'ep-pub-ok';
-                feedback.textContent = 'Published ' + doc.cart.slug + ' v' + doc.cart.version + '!';
-                onLog('Published ' + doc.cart.slug + ' v' + doc.cart.version + ' to Ember Market.', 'ok');
-              }
-              await fetchMyCarts();
-              onPublished(doc.cart);
-              setTimeout(close, isPending ? 1800 : 900);
-            } catch (e) {
-              feedback.className = 'ep-pub-err';
-              feedback.textContent = 'Network error while publishing. You can export the Market Bundle offline.';
-              pubBtn.disabled = false;
-            }
-          });
-          acts.appendChild(pubBtn);
-        } else if (state.online && state.providers.length > 0) {
-          acts.appendChild(btn('Sign In (SSO) to Publish', 'share-primary', function () {
-            openLoginModal();
-          }));
-        }
-
-        acts.appendChild(btn('Export Market Bundle', '', function () {
-          var built = buildPayload();
-          if (built.err) {
-            feedback.className = 'ep-pub-err';
-            feedback.textContent = built.err;
-            return;
-          }
-          downloadBundleJson(built.payload.slug, built.payload);
-          feedback.className = 'ep-pub-ok';
-          feedback.textContent = 'Exported ' + built.payload.slug + '-market.json for offline upload/signing.';
-        }));
-
-        acts.appendChild(btn('Cancel', '', close));
-        form.appendChild(acts);
-        body.appendChild(form);
-      });
-    }
-
-    if (publishBtn) {
-      publishBtn.addEventListener('click', function () { openPublishModal(); });
     }
 
     consumeAuthErrorParam();
@@ -1617,8 +1052,12 @@
       openMarketModal: openMarketModal,
       openScoreboardModal: openScoreboardModal,
       openLoginModal: openLoginModal,
-      openPublishModal: openPublishModal,
       openMyCartsModal: openMyCartsModal,
+      fetchMyCarts: fetchMyCarts,
+      cartLinkFor: cartLinkFor,
+      send: function (payload) {
+        return fetchFn(apiBase + '/carts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrfToken }, body: JSON.stringify(payload) });
+      },
       getState: function () { return Object.assign({}, state); },
     };
   }
@@ -1626,20 +1065,19 @@
   var api = {
     create: create,
     isValidSlug: isValidSlug,
-    sanitizeSlug: sanitizeSlug,
     isValidSemver: isValidSemver,
     parseVersionCode: parseVersionCode,
-    bumpSemver: bumpSemver,
     encodeBmp24x24: encodeBmp24x24,
-    isPrintableAscii: isPrintableAscii,
-    isValidTag: isValidTag,
     parseCartHeaders: parseCartHeaders,
     safeReturnTo: safeReturnTo,
     validateBmp24x24: validateBmp24x24,
     nearestConsoleColour: nearestConsoleColour,
     launcherIconInPlace: launcherIconInPlace,
-    iconNote: iconNote,
-    validatePublishForm: validatePublishForm,
+    bmpPixels: bmpPixels,
+    bytesToBase64: bytesToBase64,
+    base64ToBytes: base64ToBytes,
+    isReservedAuthorName: isReservedAuthorName,
+    card: card,
     hasUnconditionalTickLbSubmit: hasUnconditionalTickLbSubmit,
     filterMarketCatalog: filterMarketCatalog,
     sortMarketCatalog: sortMarketCatalog,
