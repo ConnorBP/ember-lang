@@ -85,47 +85,56 @@ function page(program, glue) {   // a window with the start script's results; gl
         match: async (u, q) => { if (o.slow) return new Promise(() => {}); if (o.fail === 'match') throw new Error('broken'); const c = all.get(q.cacheName); return c && c.has(u) ? c.get(u).clone() : undefined; } };
       return o;
     };
-    const engine = () => { const M = { HEAPU8: new Uint8Array(4096), build: 1, left: 2, offered: null, steps: 0, _ec_stat: () => M.build, _ec_image_buffer: (n) => { M.offered = n; return 100; }, _ec_image_step: () => { M.steps++; return M.left-- > 0 ? 0 : 5; }, _ec_image_made: () => 200, _ec_image_drop: () => { M.dropped = true; } }; M.HEAPU8.set([9, 8, 7, 6, 5], 200); return M; };
+    const engine = () => { const M = { HEAPU8: new Uint8Array(4096), build: 1, left: 2, offered: null, steps: 0, ticks: 1000, _ec_stat: (k) => k === 0 ? M.ticks : M.build, _ec_image_buffer: (n) => { M.offered = n; return 100; }, _ec_image_step: () => { M.steps++; return M.left-- > 0 ? 0 : 5; }, _ec_image_made: () => 200, _ec_image_drop: () => { M.dropped = true; } }; M.HEAPU8.set([9, 8, 7, 6, 5], 200); return M; };
     const win = (sh) => ({ caches: sh && sh.caches, Response, URL, setTimeout: (f) => setTimeout(f, 20), location: { origin: 'https://x.test', pathname: '/app/' } });
     const rest = () => new Promise((ok) => setTimeout(ok, 30));
     const sh = shelf(), first = load(win(sh)).made('b1'), M = engine();
     await first.ready('hello'); first.offer(M, 'hello');
     check(M.offered === null, 'the first visit has nothing to offer');
-    check(first.step(M, 2) === 0 && first.step(M, 2) === 0 && first.step(M, 2) === -1 && M.dropped === true, 'the entry is made a piece at a time beside the game');
+    check(first.step(M, 2, true) === 0 && first.step(M, 2, true) === 0 && first.step(M, 2, true) === -1 && M.dropped === true, 'the entry is made a piece at a time beside the game');
     await rest();
     check(sh.all.has('ember-made-b1') && [...sh.all.get('ember-made-b1').keys()].join() === 'https://x.test/app/made/hello', 'and kept under the game\'s name, in the cache of this build');
-    check(first.step(M, 2) === -1 && M.steps === 3, 'once is enough');
+    check(first.step(M, 2, true) === -1 && M.steps === 3, 'once is enough');
     const next = load(win(sh)).made('b1'), N = engine(); N.HEAPU8.fill(0);
     await next.ready('hello'); next.offer(N, 'hello');
     check(N.offered === 5 && N.HEAPU8.slice(100, 105).join() === '9,8,7,6,5', 'the next visit offers the same bytes');
     N.offered = null; next.offer(N, 'hello');
     check(N.offered === 5, 'and, as it is small, again when the game is opened a second time in the same visit');
     { const L = engine(); L.HEAPU8 = new Uint8Array(400000); await next.keep('big', new Uint8Array(300000)); await next.ready('big'); next.offer(L, 'big'); const one = L.offered; L.offered = null; next.offer(L, 'big'); check(one === 300000 && L.offered === null, 'a large one is offered once and not held in memory');
-      const was = (await next.ready('hello'), next.offer(N, 'hello'), N.offered); N.left = 0; N.HEAPU8.set([1, 1, 1, 1, 1], 200); N.build++; next.offer(N, 'hello'); while (next.step(N, 2) === 0); N.HEAPU8.fill(0); next.offer(N, 'hello'); check(was === 5 && N.HEAPU8.slice(100, 105).join() === '1,1,1,1,1', 'one that was made anew takes the place of the one at hand'); await rest(); }
+      const was = (await next.ready('hello'), next.offer(N, 'hello'), N.offered); N.left = 0; N.HEAPU8.set([1, 1, 1, 1, 1], 200); N.build++; next.offer(N, 'hello'); while (next.step(N, 2, true) === 0); N.HEAPU8.fill(0); next.offer(N, 'hello'); check(was === 5 && N.HEAPU8.slice(100, 105).join() === '1,1,1,1,1', 'one that was made anew takes the place of the one at hand'); await rest(); }
+    { // the start is the player's: nothing is made before the game has run a while, nor after a picture that left no room
+      const E = engine(), e = load(win(sh)).made('b1'); await e.ready('pong'); e.offer(E, 'pong');
+      const at = (t, room) => { E.ticks = t; return e.step(E, 2, room) + ':' + E.steps; };
+      check(at(0, true) === '0:0' && at(1, true) === '0:0' && at(599, true) === '0:0', 'nothing is made in the first ten seconds of a game');
+      check(at(600, false) === '0:0' && at(7199, false) === '0:0', 'nor after a picture that left no room for it');
+      check(at(600, true) === '0:1', 'then it is'); check(at(7200, false) === '0:2', 'and a game that never leaves room has its turn in the end');
+    }
     const other = load(win(sh)).made('b2'), O = engine();
     await other.ready('hello'); other.offer(O, 'hello');
     check(O.offered === null, 'a program of another build finds nothing');
-    while (other.step(O, 2) === 0); await rest();
+    while (other.step(O, 2, true) === 0); await rest();
     check([...sh.all.keys()].join() === 'ember-made-b2', 'and takes the old build\'s cache away when it keeps its first');
     sh.all.set('ember-pocket-v1', new Map());
-    const P = engine(); await other.ready('pong'); other.offer(P, 'pong'); while (other.step(P, 2) === 0); await rest();
+    const P = engine(); await other.ready('pong'); other.offer(P, 'pong'); while (other.step(P, 2, true) === 0); await rest();
     check(sh.all.has('ember-pocket-v1'), 'the worker\'s cache is not touched');
-    { const E = engine(), e = load(win(sh)).made('b2'); e.offer(E, 'hello'); e.step(E, 2); E.build = 2; check(e.step(E, 2) === -1 && E.steps === 1, 'a game whose code is changed meanwhile is not kept'); }
-    { const E = engine(), e = load(win(sh)).made('b2'); e.offer(E, null); check(e.step(E, 2) === -1 && E.steps === 0, 'nor one that is not the page\'s to keep'); }
+    { const E = engine(), e = load(win(sh)).made('b2'); e.offer(E, 'hello'); e.step(E, 2, true); E.build = 2; check(e.step(E, 2, true) === -1 && E.steps === 1, 'a game whose code is changed meanwhile is not kept'); }
+    { const E = engine(), e = load(win(sh)).made('b2'); e.offer(E, null); check(e.step(E, 2, true) === -1 && E.steps === 0, 'nor one that is not the page\'s to keep'); }
     { const many = load(win(sh)).made('b2'); for (let i = 0; i < 45; i++) await many.keep('g' + i, new Uint8Array([1])); const k = [...sh.all.get('ember-made-b2').keys()]; check(k.length === 40 && k[39].endsWith('/g44') && !k.some((u) => u.endsWith('/hello')), 'forty are kept, the oldest go'); }
     for (const how of ['open', 'put']) {
       const bad = shelf(); bad.fail = how; const e = load(win(bad)).made('b1'), E = engine();
-      await e.ready('hello'); e.offer(E, 'hello'); while (e.step(E, 2) === 0); await rest();
-      E.left = 2; const n = E.steps; e.offer(E, 'pong'); check(e.step(E, 2) === -1 && E.steps === n, 'a storage that refuses (' + how + ') is asked once and the game goes on');
+      await e.ready('hello'); e.offer(E, 'hello'); while (e.step(E, 2, true) === 0); await rest();
+      E.left = 2; const n = E.steps; e.offer(E, 'pong'); check(e.step(E, 2, true) === -1 && E.steps === n, 'a storage that refuses (' + how + ') is asked once and the game goes on');
     }
     { const bad = shelf(); bad.fail = 'match'; const e = load(win(bad)).made('b1'), E = engine(); check((await why(e.ready('hello'))) === '', 'a storage that cannot be read is no error'); e.offer(E, 'hello'); check(E.offered === null, 'and gives nothing'); }
     { const slow = shelf(); slow.slow = true; check((await why(load(win(slow)).made('b1').ready('hello'))) === '', 'one that never answers is not waited for'); }
-    { const box = win(shelf()); box.top = {}; box.self = box; const f = load(box).made('b1'), E = engine(); await f.ready('hello'); f.offer(E, 'hello'); check(f.step(E, 2) === -1 && E.steps === 0, 'a page in a frame keeps nothing'); }
+    { const box = win(shelf()); box.top = {}; box.self = box; const f = load(box).made('b1'), E = engine(); await f.ready('hello'); f.offer(E, 'hello'); check(f.step(E, 2, true) === -1 && E.steps === 0, 'a page in a frame keeps nothing'); }
     { const sh2 = shelf(), w2 = win(sh2), ears = []; w2.document = { visibilityState: 'visible', addEventListener: (n, f) => ears.push(f) };
-      const e = load(w2).made('b1'), E = engine(); E.left = 50; await e.ready('hello'); e.offer(E, 'hello'); e.step(E, 2);
+      const e = load(w2).made('b1'), E = engine(); E.left = 50; E.ticks = 700; await e.ready('hello'); e.offer(E, 'hello'); e.step(E, 2, true); E.ticks = 30;   // (a page that is left early, too)
       ears[0](); check(E.steps === 1, 'a page that comes into view finishes nothing at once'); w2.document.visibilityState = 'hidden'; ears[0](); await rest();
-      check(E.steps === 51 && sh2.all.has('ember-made-b1') && e.step(E, 2) === -1, 'one that is left finishes the entry'); }
-    { const none = load(win(null)).made('b1'), E = engine(); await none.ready('hello'); none.offer(E, 'hello'); check(none.step(E, 2) === -1 && E.steps === 0, 'a browser without such a storage makes none'); }
+      check(E.steps === 51 && sh2.all.has('ember-made-b1') && e.step(E, 2, true) === -1, 'one that is left finishes the entry'); }
+    { const odd = win(shelf()); Object.defineProperty(odd, 'caches', { get: () => { throw new Error('SecurityError'); } }); let e = null; try { e = load(odd).made('b1'); } catch (x) { /* the check says it */ }
+      const E = engine(); if (e) { await e.ready('hello'); e.offer(E, 'hello'); } check(!!e && e.step(E, 2, true) === -1, 'a browser that throws at the question whether it has one makes none, and the page goes on'); }
+    { const none = load(win(null)).made('b1'), E = engine(); await none.ready('hello'); none.offer(E, 'hello'); check(none.step(E, 2, true) === -1 && E.steps === 0, 'a browser without such a storage makes none'); }
   }
   console.log(checks + ' checks, ' + fails + ' failed');
   console.log('page_load_test: ' + (fails ? 'FAIL' : 'PASS'));

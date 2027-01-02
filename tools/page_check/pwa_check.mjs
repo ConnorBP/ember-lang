@@ -212,12 +212,16 @@ try {
     const open = async (q) => { await g.nav('about:blank'); await g.nav(APP + q); return await booted(); };
     const used = () => ev('EP.App.M._ec_image_used()');
     if (!(await ev("typeof EP.App.M._ec_image_used === 'function'"))) { console.log('note: this web module keeps no compiled games'); return; }
+    await open(''); await ev('EP.App.step(0, 600)');
+    check(await waitP(entry('launcher') + '.then(function (x) { return !!(x && x.r); })'), 'a launcher that has been on the screen for a while has its entry');
     check(await open('?cart=ember_pong') && await used() === 0, 'the first visit to a game makes it from its text');
+    check(await ev('EP.App.M._ec_stat(0)') < 600 && !(await evp(entry('ember_pong') + '.then(function (x) { return !!(x && x.r); })')), 'nothing is kept while the game begins');
+    await ev('EP.App.step(0, 600)');   // (the page waits until a game has run ten seconds: these are they)
     check(await waitP(entry('ember_pong') + '.then(function (x) { return !!(x && x.r); })'), 'and keeps what came of it, beside the running game');
     const whole = () => evp(entry('ember_pong') + ".then(function (x) { return x && x.r ? x.r.arrayBuffer().then(function (b) { return Array.from(new Uint8Array(b)); }) : []; })");
     const old = await whole(), same = (b) => b.length === old.length && b.every((v, i) => v === old[i]);
     check(old.length > 20000, 'the entry is the whole of it (' + old.length + ' bytes)');
-    const renewed = async () => { for (let t = 0; t < 30000; t += 300) { if (same(await whole())) return true; await sleep(300); } return false; };
+    const renewed = async () => { await ev('EP.App.step(0, 600)'); for (let t = 0; t < 30000; t += 300) { if (same(await whole())) return true; await sleep(300); } return false; };
     await setOffline(true);
     check(await open('?cart=ember_pong') && await used() === 1 && await ev('EP.App.step(2, 60)') === 60 && await ev('!EP.App.state.trapped && EP.App.state.errCount === 0'), 'the next visit starts from it, offline too, and the game runs');
     await wait('EP.App.shown === true'); await sleep(3000);   // (the launcher's entry is read after the first picture; nothing on the page says when)

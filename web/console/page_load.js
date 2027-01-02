@@ -65,22 +65,26 @@
   // one keeps its first. No storage, a full disk, a private window: nothing is kept, and every start is made from the text.
   //   ready(id)          a promise that settles when the entry is here or there is none (never an error, never longer than a second)
   //   offer(M, id)       before a cold load; id null: this game is not kept (a shared cart, a frame)
-  //   step(M, ms)        beside the running game: makes its entry, a piece at a time; 0: there is more to do, -1: nothing (left)
+  //   step(M, ms, room)  beside the running game: makes its entry, a piece at a time; 0: there is more to do, -1: nothing (left). Not before the game has run AFTER ticks (the
+  //                      start is the player's), and then only after a picture that left room for it; a game that never leaves any has its turn after ANYWAY ticks
+  const AFTER = 600, ANYWAY = 7200;
   const KEEP = 40, PREFIX = 'ember-made-', HOLD = 200000;   // (one of up to HOLD bytes stays at hand for the next time in the same visit: the launcher, above all)
   function made(build) {
     const have = new Map(), name = PREFIX + build;
-    let now = null, off = !build || !root.caches || !root.Response || root.top !== root.self;   // (a page in a frame keeps nothing)
+    let now = null, shelf = null;
+    try { shelf = root.top === root.self && root.Response ? root.caches : null; } catch (e) { shelf = null; }   // (a page in a frame keeps nothing; a browser may throw at the mere question)
+    let off = !build || !shelf;
     const at = function (id) { return new URL('made/' + encodeURIComponent(id), root.location.origin + root.location.pathname).href; };
     function ready(id) {
       if (off || have.has(id)) return Promise.resolve();
-      const read = Promise.resolve().then(function () { return root.caches.match(at(id), { cacheName: name }); })
+      const read = Promise.resolve().then(function () { return shelf.match(at(id), { cacheName: name }); })
         .then(function (r) { return r ? r.arrayBuffer() : null; }).then(function (b) { if (b && b.byteLength) have.set(id, new Uint8Array(b)); }).catch(function () { /* there is none */ });
       return Promise.race([read, new Promise(function (ok) { root.setTimeout(ok, 1000); })]);
     }
     let engine = null;
     // who leaves before the entry is made: the rest of it at once, for nobody looks at the page now
     if (!off && root.document && root.document.addEventListener) root.document.addEventListener('visibilitychange', function () {
-      try { if (root.document.visibilityState === 'hidden' && now && engine && engine._ec_stat(0) > 0) while (step(engine, 1000) === 0) { /* on */ } } catch (e) { now = null; }
+      try { if (root.document.visibilityState === 'hidden' && now && engine && engine._ec_stat(0) > 0) while (work(engine, 1000) === 0) { /* on */ } } catch (e) { now = null; }
     });
     function offer(M, id) {
       now = null; engine = M;
@@ -90,8 +94,12 @@
       if (b && b.length > HOLD) have.delete(id);
       if (p) M.HEAPU8.set(b, p);
     }
-    function step(M, ms) {
+    function step(M, ms, room) {
       if (off || !now) return -1;
+      const ticks = M._ec_stat(0);
+      return ticks < AFTER || (!room && ticks < ANYWAY) ? 0 : work(M, ms);
+    }
+    function work(M, ms) {
       const b = M._ec_stat(10);
       if (now.build < 0) now.build = b;
       if (now.build !== b) { now = null; return -1; }          // its text was changed since: what is edited is not kept

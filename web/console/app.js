@@ -360,9 +360,9 @@
   // 4 ms, or a slow phone would play a large game on the interpreter for a quarter of a minute
   function compileStep(spent) {
     if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
-    const ms = Math.max(4, Math.min(10, Math.floor(13 - spent)));
-    if (madeGames && safe(function () { return madeGames.step(M, ms); }) === 0) return;   // what is kept of the game comes first: it is soon done, and who leaves early has it the next time
+    const room = Math.floor(13 - spent), ms = Math.max(4, Math.min(10, room));
     const st = safe(function () { return M._ec_wasm_step(ms); });
+    if (st !== 1 && st !== ABORT && madeGames) safe(function () { madeGames.step(M, ms, room >= 4); });
     if (st !== 2 && st !== 3) return;
     const key = cartId + ':' + st;
     if (key === backendLogged) return;
