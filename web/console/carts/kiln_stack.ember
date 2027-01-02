@@ -2196,9 +2196,9 @@ fn draw_hearth_footer() {
     // Compact control legend on left & right footers (cleanly fits 40px each!)
     color(C_LOAM);
     cursor(3, hy + 3);
-    let _a: i64 = text("A:ROT B:HLD");
+    let _a: i64 = text("A/SEL:TURN");
     cursor(114, hy + 3);
-    let _b: i64 = text("U:DRP S:CCW");
+    let _b: i64 = text("UP:DROP IT");
 }
 
 fn draw_header_bar() {
@@ -2233,7 +2233,7 @@ fn draw_side_panels() {
         rectb(LEFT_PX, WELL_Y, PANEL_W, 34);
     }
     light(100);
-    draw_text_shadow("HOLD", LEFT_PX + 12, WELL_Y + 3, g_hold_flash > 0 ? C_WHITEH : C_BISQUE);
+    draw_text_shadow("B: HOLD", LEFT_PX + 6, WELL_Y + 3, g_hold_flash > 0 ? C_WHITEH : C_BISQUE);
     if (g_hold_piece >= 0) {
         if (g_hold_used) {
             pal(C_CELADN, C_LOAM); pal(C_OCHRE, C_LOAM); pal(C_PLUM, C_LOAM);
@@ -2319,6 +2319,10 @@ fn draw_side_panels() {
         let _n: i64 = num(g_combo);
     } else if (g_b2b) {
         draw_text_shadow("B2B ON", RIGHT_PX + 4, WELL_Y + 104, C_EMBER);
+    } else if (g_lines == 0) {
+        // nothing fired yet: what the game is about
+        draw_text_shadow("FILL A", RIGHT_PX + 4, WELL_Y + 104, C_PORCEL);
+        if (!g_danger_mode) { draw_text_shadow("ROW!", RIGHT_PX + 4, WELL_Y + 112, C_PORCEL); }
     } else {
         draw_text_shadow("READY", RIGHT_PX + 4, WELL_Y + 104, C_LOAM);
     }
@@ -2326,7 +2330,7 @@ fn draw_side_panels() {
     if (g_b2b) {
         draw_text_shadow("B2B!", RIGHT_PX + 4, WELL_Y + 112, C_WHITEH);
     } else if (g_danger_mode && (frame() & 16) == 0) {
-        draw_text_shadow("HOT!", RIGHT_PX + 4, WELL_Y + 112, C_VERMLN);
+        draw_text_shadow("TOO HIGH", RIGHT_PX + 4, WELL_Y + 112, C_VERMLN);
     }
 }
 

@@ -1759,7 +1759,7 @@ fn toast_text(id: i64, v: i64) -> i64 {
     case 36: return text("B: OPEN THE CATALOG");
     case 37: return text("MOVE, THEN A TO PLACE");
     case 38: return text("START > LETTER: TODAYS GOALS");
-    case 39: return text("A IN THE GRAIN ZONE TO CUT");
+    case 39: return text("A WHEN THE LINE IS IN THE ORANGE");
     case 40: return text("WORK IS 08:00 TO 13:00");
     case 41: return text("WICK FOUND A SCARF");
     case 42: return text("WICK FOUND A LANTERN");

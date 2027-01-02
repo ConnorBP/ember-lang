@@ -210,6 +210,13 @@ fn draw_plate(y: i64, h: i64) {
 fn draw_caption() {
     draw_plate(122, 21);
     draw_tip_icon(g_cap / 4, 4, 127);
+    // away from the marked pair the first lesson says the way back: A does nothing useful elsewhere
+    let at_c: i64 = g_cy * N + g_cx;
+    if (g_cap == 0 && g_ptr >= 0 && g_phase == P_IDLE && at_c != g_ptr / 64 && at_c != g_ptr % 64) {
+        at(17, 126, GLOW);
+        text("GO TO THE TWO IN ORANGE CORNERS.\nA ON ONE, THEN PUSH TO THE OTHER.");
+        return;
+    }
     at(17, 126, MIST);
     tip_text(g_cap);
 }

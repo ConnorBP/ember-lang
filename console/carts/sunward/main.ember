@@ -214,6 +214,7 @@ fn start_stage(st: i64, from_camp: bool) {
     save_progress();
     music_enter_battle(from_camp);
     begin_player_phase();
+    g_goal_card = sw_new();
 }
 
 fn begin_player_phase() {
@@ -385,6 +386,9 @@ fn tick_battle() {
     }
 
     if (g_banner_t > 0) { g_banner_t -= 1; }
+    if (g_goal_card) {
+        for (let mut b: i64 = 0; b < 8; b += 1) { if (btnp(b)) { g_goal_card = false; } }
+    }
 
     if (g_state == ST_ANIM) {
         if (g_anim_t > 0) { g_anim_t -= 1; return; }

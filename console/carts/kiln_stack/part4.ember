@@ -403,9 +403,9 @@ fn draw_hearth_footer() {
     // Compact control legend on left & right footers (cleanly fits 40px each!)
     color(C_LOAM);
     cursor(3, hy + 3);
-    let _a: i64 = text("A:ROT B:HLD");
+    let _a: i64 = text("A/SEL:TURN");
     cursor(114, hy + 3);
-    let _b: i64 = text("U:DRP S:CCW");
+    let _b: i64 = text("UP:DROP IT");
 }
 
 fn draw_header_bar() {

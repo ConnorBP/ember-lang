@@ -313,13 +313,13 @@ const SAVE = (extra) => lib.validBlock(Object.assign({ 1: 15 | (1 << 10) | (1 <<
     const done = subtitle(S.fb(), 13);
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30);
     const open = subtitle(S.fb(), 13), fog = subtitle(S.fb(), 5);
-    // an old finished save has no best time: the title says BEST: PLAY AGAIN (63 px wide), a new game says nothing there, and a time is never made up
+    // an old finished save has no best time: the title says BEST: PLAY AGAIN (63 px wide), an unfinished one names the buttons there (UP DOWN: CHOOSE   A: GO, 91 px wide), and a time is never made up
     const bestRow = (f) => { let n = 0, x0 = 999, x1 = 0; for (let y = 134; y < 144; y++) for (let x = 0; x < 160; x++) if (f[y * 160 + x] !== 0 && f[y * 160 + x] === 5) { n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); } return { n, w: n ? x1 - x0 + 1 : 0 }; };
     const FIN = 15 | (1 << 10) | (1 << 15) | (1 << 21) | (1 << 9);
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: FIN }) }); S.idle(30); const noBest = bestRow(S.fb());
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: FIN, 6: 3725 }) }); S.idle(30); const withBest = bestRow(S.fb());
     S.start(INSTR, { seed: 1, saves: SAVE({ 1: 15 | (1 << 10) | (1 << 15) | (1 << 21) }) }); S.idle(30); const unfinished = bestRow(S.fb());
-    check(noBest.w === 63 && withBest.w > 0 && withBest.w !== 63 && unfinished.n === 0, 'finish: an old finished save without a best time says BEST: PLAY AGAIN (' + noBest.w + ' px wide, ' + noBest.n + ' px), one with a time shows the time (' + withBest.w + ' px), an unfinished one nothing (' + unfinished.n + ')');
+    check(noBest.w === 63 && withBest.w > 0 && withBest.w !== 63 && unfinished.w === 91, 'finish: an old finished save without a best time says BEST: PLAY AGAIN (' + noBest.w + ' px wide, ' + noBest.n + ' px), one with a time shows the time (' + withBest.w + ' px), an unfinished one names the buttons (' + unfinished.n + ')');
     check(done >= 30 && open === 0 && fog >= 30, 'finish: the finished badge: the title of a lit castle says so in glow (' + done + ' px against ' + open + '), an unfinished one keeps its grey subtitle (' + fog + ' px)');
   }
 

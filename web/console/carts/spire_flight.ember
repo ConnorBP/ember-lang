@@ -2129,6 +2129,8 @@ global g_dropped: i64 = 0;         // dropped enemy-bullet spawns (the tests ass
 global g_graze_t: i64 = 0;
 global g_note_t: i64 = 0;          // a banner (checkpoint, the boss' phase) shows while > 0
 global g_note: i64 = 0;
+global g_quiet: i64 = 0;           // ticks without A on the first night (-1 once A was held)
+global g_held: i64 = 0;
 global g_pk_t: i64 = 0;            // a pick-up banner (what it did) shows while > 0, apart from the boss banner
 global g_pk: i64 = 0;              // 20 THISTLE, 21 MOONBEAM, 22 FIREFLY, 23 +1 LIFE, 24 +1 BLOOM, 25 SHOT WEAKER
 global g_gust_seen: bool = false;   // the first gust lane of a stage run names itself once
@@ -2915,7 +2917,23 @@ fn fl_spawn_script() {
     }
 }
 
+// no stage was ever won: the card waits longer, and who does not fire is told how
+fn fl_first_night() -> bool { return g_stage == 0 && sv_cleared() == 0; }
+
+fn fl_teach_fire() {
+    if (!fl_first_night() || g_quiet < 0) { return; }
+    if ((g_in_now & (1 << BTN_A)) != 0) {
+        g_held += 1;
+        if (g_held > 30) { g_quiet = -1; }      // held once: understood
+        return;
+    }
+    g_held = 0;
+    g_quiet += 1;
+    if (g_quiet >= 120 && g_pk_t <= 0) { g_quiet = 0; g_pk = 27; g_pk_t = 100; }
+}
+
 fn fl_tick_play() {
+    fl_teach_fire();
     fl_move();
     fl_fire();
     fl_bloom();
@@ -2952,7 +2970,7 @@ fn fl_tick() {
     if (g_fs == FS_CARD) {
         fl_parts_step();
         g_scroll += 1;
-        if (g_fs_t > 90 || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
+        if (g_fs_t > (fl_first_night() ? 360 : 90) || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
     } else if (g_fs == FS_PLAY) {
         if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
         fl_tick_play();
@@ -3358,6 +3376,7 @@ fn rd_pk_note() {
     else if (g_pk == 23) { rd_banner("+1 LIFE", 34, GLOW); }
     else if (g_pk == 24) { rd_banner("+1 BLOOM", 34, GLOW); }
     else if (g_pk == 25) { rd_banner("SHOT WEAKER", 34, FLAME); }
+    else if (g_pk == 27) { rd_banner("HOLD A: FIRE", 34, GLOW); }
     else if (g_pk == 26) { rd_banner("GUST: FLY OUT OF THE WIND", 34, FROST); }
 }
 
@@ -3423,7 +3442,8 @@ fn rd_overlay() {
         num(g_stage + 1);
         rd_stage_name(g_stage, 58, GLOW);
         rd_stage_goal(g_stage, 72);
-        ui_text_c("A FIRE   B BLOOM   START PAUSE", 90, FOG);
+        ui_text_c("HOLD A: FIRE   B: CLEAR THE SKY", 90, FROST);
+        if (fl_first_night()) { ui_text_c("A: GO", 108, GLOW); }
     } else if (g_fs == FS_WARN) {
         // the box stays; only the word blinks (amber on red was unreadable when the box blinked away)
         color(VOID);
@@ -4136,6 +4156,7 @@ fn title_draw() {
             else if (r == R_OPT) { ui_menu_row("OPTIONS", 84 + i * 10, g_row == i); }
             else { ui_menu_row("SCOREBOARD", 84 + i * 10, g_row == i); }
         }
+        if (g_nrows < 4) { ui_text_c("UP DOWN: CHOOSE   A: GO", 96 + g_nrows * 10, FOG); }
         if (g_sv_notice > 0) { ui_text_c("NEW SAVE: THE OLD ONE WAS UNREADABLE", 134, FLAME); }
         else if (g_sv[SAV_CLEARS] == 0) { ui_text_c("GOAL: STOP THE GREY LAMPLIGHTER", 134, FOG); }
         else if (g_sv[SAV_CLEAN] == 0 && g_sv[SAV_NOCONT] == 1) { ui_text_c("GOAL: ALL STAGES WITHOUT A CONTINUE", 134, AMBER); }

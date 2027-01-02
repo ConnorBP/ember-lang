@@ -1964,7 +1964,9 @@ fn draw_over_overlay() {
     center_label_num("BANK  ", g_bank, " COINS", 70, SPARK);
     center_label_num("STAGE BEST ", stage_best_m(g_stage), "M", 79, MIST);
 
-    if (g_new_best && (g_t / 10) % 2 == 0) {
+    if (g_over_why == OVER_FUEL && g_stage == 0 && g_dist_m < 100) {
+        center_text("UP BEFORE A HILL: NITRO", 89, GLOW, -1);
+    } else if (g_new_best && (g_t / 10) % 2 == 0) {
         center_text("NEW BEST!", 89, GLOW, -1);
     }
 
@@ -2014,6 +2016,26 @@ fn draw_debug() {
     text(" F:"); num(g_fuel / 100);
     text(" B:"); num(g_bob_x / 256); text(","); num(g_bob_y / 256);
     text(" G"); num(g_lv_gyro);
+}
+
+global g_steep_t: i64 = 0;      // ticks the sign of a steep hill still stands
+
+// somewhere in the next 150 pixels the ground rises by more than half its length (early enough to read the sign and press)
+fn steep_ahead() -> bool {
+    for (let mut k: i64 = 0; k <= 96; k += 16) {
+        if (terrain_y(g_cx + k * FP) - terrain_y(g_cx + (k + 56) * FP) > 30 * FP) { return true; }
+    }
+    return false;
+}
+
+fn hint_bar(s: u8[], col: i64) {
+    color(VOID); rect((160 - textw(s)) / 2 - 3, 23, textw(s) + 6, 9);
+    center_text(s, 25, col, -1);
+}
+
+// the car hangs on a slope and hardly moves: the nitro does not help any more, a run-up is what was missing
+fn hangs_on_slope() -> bool {
+    return g_vx < 60 && g_dist_m > 5 && terrain_y(g_cx - 8 * FP) - terrain_y(g_cx + 8 * FP) > 5 * FP;
 }
 
 // ---- Active gameplay HUD ----
@@ -2097,8 +2119,15 @@ fn draw_hud() {
         color(AMBER); cursor(px + 2, 18); text("+25F");
     }
 
-    // Low-fuel blinking banner
-    if (g_mode == M_PLAY && !g_paused && g_fuel < flow && (g_t / 12) % 2 == 0) {
+    // Gas alone does not climb the first steep hill: until somebody has driven 100 metres the nitro says so before a climb
+    let new_here: bool = g_mode == M_PLAY && !g_paused && g_fuel > 0 && g_stage == 0 && stage_best_m(0) < 100;
+    if (new_here && g_boost > 60 && steep_ahead()) { g_steep_t = 40; }      // (it stays long enough to be read)
+    else if (g_steep_t > 0 && !g_paused) { g_steep_t -= 1; }
+    if (new_here && g_steep_t > 0 && !hangs_on_slope()) {
+        hint_bar("STEEP! HOLD UP: NITRO", ((g_t / 8) % 2 == 0) ? SPARK : GLOW);
+    } else if (new_here && hangs_on_slope()) {
+        hint_bar("TOO SLOW: NITRO BEFORE THE HILL", GLOW);
+    } else if (g_mode == M_PLAY && !g_paused && g_fuel < flow && (g_t / 12) % 2 == 0) {
         center_text(g_fuel == 0 ? "NO FUEL - COAST!" : "LOW FUEL!", 25, FLAME, VOID);
     }
 }

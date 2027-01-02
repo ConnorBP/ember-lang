@@ -3,38 +3,38 @@
  "carts": [
   {
    "id": "last_ember",
-   "len": 70991,
-   "sha256": "a119ec1a462be7cf730d2876aba670b0ee245d880532d37221caa864928cd37a"
+   "len": 71833,
+   "sha256": "ca09c9d6a4d0352c30487e53c15b50771cc407f803d85e64dfe998c6e5501064"
   },
   {
    "id": "hello",
-   "len": 1424,
-   "sha256": "ad0df3d80ff707bd80e77f001f8a3251756537690706e3c5f9cc2a61466623fb"
+   "len": 1503,
+   "sha256": "dbcbeba0dfcbe4c952fe218f50b443334e1e14275de427a0b5e82e53e270f515"
   },
   {
    "id": "homefire",
-   "len": 235931,
-   "sha256": "02d66ffadb144f5e12f5226e85e1cd884be8a00ae6ca56d497b0b58cd895120b"
+   "len": 235937,
+   "sha256": "7aefe0684e12e3a709ce31d50915d08ba4fd2a221f3dd0fd992ed4d71f63837e"
   },
   {
    "id": "warmlings",
-   "len": 177839,
-   "sha256": "69533fc1e713f765e01a38c0a85410581430adcfc2607850f71ea0571d90658b"
+   "len": 178527,
+   "sha256": "dbddbbc811739232c441edb63274f865307c0c43f4ee054756412873d3ec268f"
   },
   {
    "id": "ridge_run",
-   "len": 173728,
-   "sha256": "10e15ec9542dc4a438195805ef2fbe71400ce8585172a5f3258f62e7ed52e874"
+   "len": 175283,
+   "sha256": "a47fc26234ba5080aa4ce125f42ce5bb1d576bedcae2b7d3550c6d1a3ffecdf4"
   },
   {
    "id": "mosskeep",
-   "len": 225781,
-   "sha256": "64cd4ffc464d004b487f01d70fa0f3d58c1720225d21f575c4908f57781bb9c8"
+   "len": 226906,
+   "sha256": "e129c513b5ab074f3c3a348ab137f3fce6ca5cd9414d740d157b1d7f1f6c9174"
   },
   {
    "id": "iron_crater",
-   "len": 87138,
-   "sha256": "7beaa457f6a2c0bcf105d1330fa4001c8bbe9189f3dd4b206bcc77b61d077551"
+   "len": 87967,
+   "sha256": "f3891e0a703c5f161dc32fa014d02b027d7aa12d4cefcb0c1395f9d64a1861a4"
   },
   {
    "id": "ember_pong",
@@ -43,33 +43,33 @@
   },
   {
    "id": "cinder_run",
-   "len": 121869,
-   "sha256": "b75b7855b3bd811af896d3c98bb207140e37bcc5c1a1a6bf783007681e66da7b"
+   "len": 125541,
+   "sha256": "e855b1dd579581e6e09de449813dbb68727d3f0677f494cb54829d994d1322a0"
   },
   {
    "id": "ember_pinball",
-   "len": 122046,
-   "sha256": "7631b41788135cbf34be4c0358e9398a96d3a1852bfedb5348938f2c4828e20e"
+   "len": 122197,
+   "sha256": "01607dd491b00073433971766de7a1509230b741e40119bbe8e82a0626546cee"
   },
   {
    "id": "blaze_maze",
-   "len": 97986,
-   "sha256": "2141ab503c7f7abb012c1eaeb1dea0bb85cddb9fcfd40e0943f7532045ae895b"
+   "len": 98107,
+   "sha256": "0fe433c772dff7e3958f2ce0d696d3fe3c9d857916cddf742dc7579c705d0866"
   },
   {
    "id": "steamworks",
-   "len": 271551,
-   "sha256": "2d411d0103d479b5ddf2a0dfa7c4a15481e400770913566d675e0e6078df9c23"
+   "len": 272255,
+   "sha256": "c8d559725242cdcea3a84e0af7817c230b456cd8c43df6c6b08469a3ca1d90c3"
   },
   {
    "id": "tidewatch",
-   "len": 144298,
-   "sha256": "2010a84649236abcfa588333dc79b89a96999b0f36345ec9c8e982117790c224"
+   "len": 146025,
+   "sha256": "0e357d27caaa700e4b4627636e0dbfa95e0f41489b1ed92c068c07a4f5232b7c"
   },
   {
    "id": "sunward",
-   "len": 145517,
-   "sha256": "836cbf43e90eaf9e6b256328e506d58fcc30ce0eec6f44cec176f4e8d8d6012e"
+   "len": 147220,
+   "sha256": "24b4a1ad3c2820fcc3b6d78db53710309473c9123eb870472e2dee32b13a6f36"
   },
   {
    "id": "updraft",
@@ -83,23 +83,23 @@
   },
   {
    "id": "glasskey_hall",
-   "len": 149678,
-   "sha256": "bf3a89b91823e8141aa71626a5fe599df428be6bf7ca1847951b0575f9c98c7a"
+   "len": 149810,
+   "sha256": "d4cc37a5282bbaf31a6418465cf6a6c41c709cf652c4dad412f3e9648e75b331"
   },
   {
    "id": "lantern_wall",
-   "len": 167059,
-   "sha256": "578764e4ffa31c9309481a67b861a4d8bc16ecea1971cdda506b644f8f724d48"
+   "len": 167406,
+   "sha256": "22fb86566eea0ab85916fe8377ce6f31ff244a029830054578419ca6fb7ac7a9"
   },
   {
    "id": "spire_flight",
-   "len": 168784,
-   "sha256": "479b861fb82ba593e9b32c67601424d8e59b22c285d0b57a3a552be4391dad6c"
+   "len": 169684,
+   "sha256": "1da9303290bcccae9bdee23bdbef7bd8f3311b2a6ed8ef67d503d1eb338ef077"
   },
   {
    "id": "romis_castle",
-   "len": 370525,
-   "sha256": "69a42e1db020994f8fbd37676a74b3901f2a24738fa854edd04b88a61a7b8d81"
+   "len": 370995,
+   "sha256": "dc3c8549aa0280fb91b52b63366aaf50f62a3172d6b629e6aca775ab30613c04"
   },
   {
    "id": "wyrm_grid",
@@ -108,13 +108,13 @@
   },
   {
    "id": "lantern_cross",
-   "len": 104218,
-   "sha256": "3d8f2fc216f09f84abc894fc023de4f2196ebb96498fcbeaa8ba4c378386ec57"
+   "len": 104861,
+   "sha256": "6142d9af9b56f73bf046f312cb2e66c35914c18ac18901e47a6183dcf52e5074"
   },
   {
    "id": "kiln_stack",
-   "len": 99477,
-   "sha256": "3a7b71a77445378ab2a5210e88867bb5fd151d340740e64db7f60f26eb35235f"
+   "len": 99735,
+   "sha256": "25a1805dcb7e763c63e69c420a23483b65303482ed803f5e78c5782dc0a3f2f4"
   },
   {
    "id": "drift_rock",
@@ -128,8 +128,8 @@
   },
   {
    "id": "room_404",
-   "len": 179122,
-   "sha256": "186a46c1b61fe488a5d4a216491985d6655738a26ad5176b0e1aaf2e3d36c11b"
+   "len": 179253,
+   "sha256": "78d2c7c3e21a46bdf979570e23ce37a4a98858e9c6eaa6346ce59abf3d549e89"
   },
   {
    "id": "wildfire_karts",

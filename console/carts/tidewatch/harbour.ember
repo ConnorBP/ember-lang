@@ -567,6 +567,9 @@ fn draw_summary() {
     cursor(104, 92);
     num(g_best_score);
 
+    if (g_dive_why == 1) { ui_center_text("OUT OF AIR: HALF THE PEARLS LOST", 102, FLAME, VOID); }
+    else if (g_dive_why == 2) { ui_center_text("HULL GONE: HALF THE PEARLS LOST", 102, FLAME, VOID); }
+
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }

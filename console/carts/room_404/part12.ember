@@ -279,12 +279,16 @@ fn draw_title_screen() {
     }
 
     color(C_FOG);
-    cursor(14, 131);
-    text("END ");
+    cursor(80 - textw("UP DOWN: CHOOSE   A: GO") / 2, 127);
+    color(C_MIST);
+    text("UP DOWN: CHOOSE   A: GO");
+    color(C_FOG);
+    cursor(30, 136);
+    text("ENDINGS ");
     num(count_endings());
-    text("/4  STMP ");
+    text("/4  STAMPS ");
     num(count_stamps());
-    text("/2  SEL:C");
+    text("/2");
 }
 
 fn draw_ending_screen() {

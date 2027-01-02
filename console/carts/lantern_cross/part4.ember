@@ -241,6 +241,18 @@ fn tell_line() {
     }
 }
 
+// what took the last life, under DUSK FALLS
+fn draw_last_why(y: i64) {
+    color(15);
+    match (g_why) {
+        0 => { cursor((SCREEN_W - textw("RUN OVER ON THE ROAD")) / 2, y); text("RUN OVER ON THE ROAD"); },
+        1 => { cursor((SCREEN_W - textw("FELL IN THE RIVER")) / 2, y); text("FELL IN THE RIVER"); },
+        2 => { cursor((SCREEN_W - textw("THE TURTLES DIVED")) / 2, y); text("THE TURTLES DIVED"); },
+        3 => { cursor((SCREEN_W - textw("CARRIED OFF THE EDGE")) / 2, y); text("CARRIED OFF THE EDGE"); },
+        _ => { cursor((SCREEN_W - textw("OUT OF TIME")) / 2, y); text("OUT OF TIME"); }
+    }
+}
+
 fn tell_w() -> i64 {
     match (g_why) {
         0 => { return textw("RUN OVER: DODGE THE TRAFFIC"); },

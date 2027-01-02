@@ -410,10 +410,10 @@ fn draw_inspector() {
     if (g_state == ST_AIM) {
         if (!pv_valid) {
             color(C_FOG);
-            text("AIM TARGET  B:UNDO MOVE");
+            text(sw_new() ? "POINT AT A RED ONE   B:UNDO MOVE" : "AIM TARGET  B:UNDO MOVE");
         } else if (pv_wait) {
             color(C_MIST);
-            text("A:WAIT HERE  B:UNDO MOVE");
+            text(sw_new() ? "POINT AT A RED ONE   A:ONLY WAIT" : "A:WAIT HERE  B:UNDO MOVE");
         } else if (pv_ringout) {
             color(C_SPARK);
             text("PUSH->CHASM: RING-OUT KO!");
@@ -428,12 +428,38 @@ fn draw_inspector() {
             if (pv_ko) { text(" KO!"); }
         }
     } else if (g_state == ST_MOVE) {
-        color(C_TIDE);
-        text("A:MOVE HERE  B:CANCEL");
+        let can: bool = g_reach[map_idx(g_cx, g_cy)] != 0 && (occ < 0 || occ == g_sel_u);
+        color(can ? C_TIDE : C_MIST);
+        if (can) { text(occ == g_sel_u ? "A:STAY HERE  B:CANCEL" : "A:MOVE HERE  B:CANCEL"); }
+        else { text(sw_new() ? "NOT THERE: CHOOSE A BLUE SQUARE" : "NOT THERE  B:CANCEL"); }
+    } else if (sw_new()) {
+        color(C_SPARK);
+        if (occ >= 0 && u_team[occ] == 0 && u_acted[occ] == 0) { text("A:USE THIS FIGHTER"); }
+        else { text("GO TO A BLUE FIGHTER   START:MENU"); }
     } else {
         color(C_MIST);
         text("A:ACT START:MENU SEL:ORD");
     }
+}
+
+// Until the first stage is won the game says what it wants: the goal once, over the board, and the next button below it.
+fn sw_new() -> bool { return g_stat_wins == 0; }
+
+fn draw_goal_card() {
+    color(C_VOID);
+    rect(20, 46, 120, 42);
+    color(C_AMBER);
+    rectb(20, 46, 120, 42);
+    color(C_SPARK);
+    cursor(34, 51);
+    text("KEEP THE LAMPS ALIGHT");
+    color(C_MIST);
+    cursor(36, 60);
+    text("FOR FIVE TURNS. STOP");
+    cursor(32, 68);
+    text("THE RED ONES: HIT THEM");
+    cursor(36, 76);
+    text("OR PUSH THEM IN A PIT");
 }
 
 fn draw_overlays() {
@@ -469,8 +495,10 @@ fn draw_overlays() {
         }
     }
 
-    // Sliding Parchment Turn Banner
-    if (g_banner_t > 0) {
+    // Sliding Parchment Turn Banner (for a newcomer's first turn: the goal, until a button is pressed)
+    if (g_goal_card) {
+        draw_goal_card();
+    } else if (g_banner_t > 0) {
         color(C_VOID);
         rect(16, 56, 128, 22);
         color(C_AMBER);

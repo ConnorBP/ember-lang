@@ -138,6 +138,7 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
+    if (!pol_finished()) { ui_text_c("UP DOWN: CHOOSE   A: GO", 135, FOG); }
     // under the panel: the best finishing time, once the castle has been lit (an old finished save has none: it says so)
     if (pol_finished()) { pol_best_line(); }
 }

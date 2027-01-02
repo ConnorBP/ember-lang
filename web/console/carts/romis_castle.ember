@@ -1846,6 +1846,7 @@ fn title_menu_draw() {
             ui_menu_row("SCORES", y, sel);
         }
     }
+    if (!pol_finished()) { ui_text_c("UP DOWN: CHOOSE   A: GO", 135, FOG); }
     // under the panel: the best finishing time, once the castle has been lit (an old finished save has none: it says so)
     if (pol_finished()) { pol_best_line(); }
 }
@@ -9897,6 +9898,12 @@ fn hub_draw_toast() {
         ui_toast(g_hub_msg);
     } else if (g_hub_name_t > 0) {
         hub_name_c(g_hub_room, 5, g_hub_name_t > 14 ? FROST : FOG);
+    } else if (g_hub_room == 0 && !hub_ability(AB_FLUTTER)) {
+        // the garden, before the first gift: the two buttons, the way, and where the goal is written
+        let k: i64 = (g_t / 200) % 3;
+        if (k == 0) { ui_text_band("A JUMP B CAST", 5, FROST); }
+        else if (k == 1) { ui_text_band("< TO THE HALL", 5, FROST); }
+        else { ui_text_band("START: GOAL", 5, FROST); }
     }
 }
 
