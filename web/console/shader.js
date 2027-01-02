@@ -322,11 +322,12 @@
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
     const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0], sunTex = [null, null, null], SUN_W = 512, SUN_ROWS = 256, SUN_ZERO = new Float32Array(9);   // the sun map (vox_sunlit): three R32UI textures of 512 x 256, a row of the map a row
-    let farCell = 4, sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
-    function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
+    let farCell = 4, sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, noHeights = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
+    function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 576 whatever the world's size (7.3 A); as in the program every texel is 0, 0, 255, 0 (no block, nothing hangs)
+      if (!noHeights) { noHeights = new Uint8Array(VH_W * VH_H * 4); for (let i = 2; i < noHeights.length; i += 4) noHeights[i] = 255; }   // until its rows arrive: those beside a small world and those of running liquid are not sent
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, noHeights);
       return t;
     }
     function voxFrame(v) {
@@ -438,10 +439,7 @@
       if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks, and a map without a column (every texel 0, 0, 255, 0)
         blankTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(ROW));
-        blankVh = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankVh);
-        const z = new Uint8Array(VH_W * VH_H * 4);
-        for (let i = 0; i < VH_W * VH_H; i++) z[i * 4 + 2] = 255;
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, z);
+        blankVh = newVh();
       }
       const oldDisplay = voxDisplay, oldDims = voxDims;
       voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display] && vhTex[v.display]) ? v.display : -1;

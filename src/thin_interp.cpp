@@ -2347,19 +2347,15 @@ EMBER_OWN_FN static void exec_fallback_instr(InterpCtx& ic, const ThinInstr& in,
                 marshal_call_args(ic, in, ret_struct, mc);
 
                 if (in.op == ThinOp::CallNative) {
+                    // (a result of two words does not come back through call_native: the second would be whatever the register held)
+                    if (in.dst != 0 && in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda))
+                        EMBER_INTERP_TRAP_THROW(TrapReason::IllegalInstruction, "interpret_thin: a native that returns a slice");
                     const NativeCallResult ncr = run_native(ic, in, mc.words.data(), mc.words.size());
                     ic.run.arena.rewind(call_mark);
                     // place the result
                     if (in.dst != 0 && !ret_struct) {
                         if (in.ret_type && in.ret_type->is_float()) {
                             ic.write_float_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.f);
-                        } else if (in.ret_type && (in.ret_type->is_slice || in.ret_type->is_lambda)) {
-                            // native slice return: the result is {ptr, len} in 2
-                            // words, but call_native_typed returns a single int64_t.
-                            // Slice-returning natives are not in the standard set;
-                            // treat the int result as the ptr. This case is not
-                            // exercised by the tests.
-                            ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.i);
                         } else if (!in.ret_type || !in.ret_type->is_void()) {
                             ic.write_int_dst(in.dst, in.meta.frame_off, in.ret_type, ncr.i);
                         }
