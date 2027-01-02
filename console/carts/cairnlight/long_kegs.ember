@@ -181,7 +181,7 @@ fn lk_orphans() {
     for (let mut k: i64 = 0; k < 8 && lk_bn < LK_BLZ; k += 1) {
         let h: i64 = ((lk_tk * 8 + k) * 5003) & 16383;          // (an odd step: each of the 16,384 cells once in 2,048 ticks)
         let x: i64 = bx + (h & 31); let z: i64 = bz + ((h >> 5) & 31); let y: i64 = by + (h >> 10);
-        let v: i64 = vox_get(x, y, z); if (v == B_CORD + 1 && (lk_tk & 2048) == 0) { cd_ask(gd_key(x, y, z), 0); }          // (a pulled cord that lost its pull: long_cords.ember; in every second round, for a net that is pulled is looked at each time)
+        let v: i64 = vox_get(x, y, z); if ((lk_tk & 2048) == 0) { if (v == B_CORD + 1) { cd_ask(gd_key(x, y, z), 0); } else if (v == B_LIFT) { cd_again(gd_key(x, y, z)); } }          // (a pulled cord that lost its pull, and a lift that was left half way when its net did: long_cords.ember; in every second round, for a net that is pulled is looked at each time)
         if (v == B_BLAZE && !lk_listed(x, y, z)) { lk_bx[lk_bn] = x; lk_by[lk_bn] = y; lk_bz[lk_bn] = z; lk_ba[lk_bn] = 0; lk_bn += 1; }
     }
 }

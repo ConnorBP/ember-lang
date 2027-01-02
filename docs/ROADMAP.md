@@ -4301,6 +4301,7 @@ Cords, pulls, plates, the lift and the dusk eye in the Long Land (`feat/ll-cords
 - **Lesson about lifts:** the two marks need no block and no setting. The cord beside the shaft is the way, and its ends are the marks.
 - **Lesson about things that run for ever:** the only one that was left came from a heap that lay half on a plate and half on a lift. Taking whoever stands on the edge to the middle is what a player wants anyway, and it ends the circle.
 - **Lesson about "is it pulled?":** a cord shows the state of its net, a pull and a plate show only their own. One place asked the picture where it had to ask the net, and random play needed 45 rounds to meet it.
+- **Lesson about work that is spread over ticks:** what was looked through in one tick and written in the next may have changed in between. A net writes only where a cord still is. And a control must not hang on what a seed happens to do: the scene that shows the fault is played before the random rounds.
 - **Next:** sounds and weather of wave 5; the old belt works of wave 6 as the place where one meets belts and cords.
 
 Open points: `TODO.md`, "Cairnlight: cords, plates, pulls, the lift, the dusk eye".
