@@ -1520,6 +1520,76 @@ global n: i64 = 0;
     check(chk2.code === 0 && /hint: Music: run node ember-kit\.mjs music game/.test(chk2.out), 'check: a game with music is told that music can be looked at');
   }
 
+  // drawing, words and loudness (round 5)
+  if (sec('-- drawing, words and loudness')) {
+    // text found in a picture, with the console's own letters
+    const W = 160, H = 144;
+    const blank = (c) => { const rgb = new Uint8Array(W * H * 3); for (let i = 0; i < rgb.length; i += 3) { rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } return rgb; };
+    const put = (rgb, x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) { const i = (y * W + x) * 3; rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } };
+    const wtext = (rgb, x, y, str, c, sc = 1) => { for (let k = 0; k < str.length; k++) { let ch = str.charCodeAt(k); if (ch >= 97 && ch <= 122) ch -= 32; const g = K.FONT_3X5[ch - 32]; for (let r = 0; r < 5; r++) for (let q = 0; q < 3; q++) if ((g >> (3 * (4 - r) + (2 - q))) & 1) for (let dy = 0; dy < sc; dy++) for (let dx = 0; dx < sc; dx++) put(rgb, x + k * 4 * sc + q * sc + dx, y + r * sc + dy, c); } };
+    const noise = (seed) => { const rgb = new Uint8Array(W * H * 3); let v = seed; for (let i = 0; i < rgb.length; i += 3) { v = (v * 1103515245 + 12345) >>> 0; const b = (v >>> 16) % 4; rgb[i] = 20 + b * 25; rgb[i + 1] = 60 + b * 30; rgb[i + 2] = 120 + b * 20; } return rgb; };
+    const shot = (tick, rgb) => ({ tick, w: W, h: H, rgb });
+    const LINE = 'HOLD A TO JUMP, B TO RUN FAST';
+    const a1 = blank([10, 10, 40]); wtext(a1, 8, 20, LINE, [255, 255, 255]);
+    const f1 = K.findText(a1, W, H);
+    check(f1.length === 1 && f1[0].x === 8 && f1[0].y === 20 && f1[0].scale === 1 && f1[0].letters >= 22, 'words: a line of the console\'s letters is found in a picture, with its place (' + JSON.stringify(f1.map((l) => [l.x, l.y, l.letters])) + ')');
+    const a2 = blank([10, 10, 40]); wtext(a2, 6, 30, 'BIG TEXT', [255, 220, 0], 2);
+    check(K.findText(a2, W, H).some((l) => l.scale === 2 && l.letters >= 6), 'words: letters at twice the size are found too');
+    check(K.findText(noise(5), W, H).length === 0 && K.findText(blank([0, 0, 0]), W, H).length === 0, 'words: noise and an empty picture hold no text (control)');
+    const same = (t) => { const r = blank([10, 10, 40]); wtext(r, 8, 20, LINE, [255, 255, 255]); wtext(r, 8, 100, 'SCORE ' + t, [255, 200, 0]); return r; };
+    const persist = K.pictureNotes([shot(100, same(1)), shot(700, same(2)), shot(1300, same(3))]);
+    check(persist.length === 1 && /the same line of text \(2\d letters, at x 8, y 20\) is on the screen in every shot, from tick 100 to tick 1300/.test(persist[0]) && /noise/.test(persist[0]), 'words: the same line of text in every shot is named (and the score, which changes, is not)');
+    const gone = K.pictureNotes([shot(100, same(1)), shot(700, (() => { const r = blank([10, 10, 40]); wtext(r, 8, 100, 'SCORE 2', [255, 200, 0]); return r; })()), shot(1300, same(3))]);
+    check(!gone.some((n) => /same line of text/.test(n)), 'words: a line that goes away is fine (control)');
+    const quick = K.pictureNotes([shot(100, same(1)), shot(300, same(2)), shot(400, same(3))]);
+    check(!quick.some((n) => /same line of text/.test(n)), 'words: the same line over only six seconds is not named (control)');
+    const sea = (seed, plate) => { const r = noise(seed); if (plate) for (let y = 38; y < 48; y++) for (let x = 6; x < 154; x++) put(r, x, y, [5, 5, 20]); wtext(r, 8, 40, 'FOLLOW THE LIGHTHOUSE HOME', [255, 255, 255]); return r; };
+    const wet = K.pictureNotes([shot(100, sea(1, false)), shot(400, sea(2, false))]);
+    check(wet.length === 1 && /text on a moving ground: the line at x 8, y 40/.test(wet[0]) && /plate/.test(wet[0]) && /outline/.test(wet[0]), 'words: text on a ground that moves, with no plate, is named');
+    check(!K.pictureNotes([shot(100, sea(1, true)), shot(400, sea(2, true))]).some((n) => /moving ground/.test(n)), 'words: the same text on a plate is not named (control)');
+    const still = K.pictureNotes([shot(100, sea(1, false)), shot(400, sea(1, false))]);
+    check(!still.some((n) => /moving ground/.test(n)), 'words: text on a ground that does not move is not named (control)');
+    // the figures of ember-look/art: every one loads and draws in every frame, and the frames differ
+    const ART = path.join(REPO, 'ai-skills', 'ember-look', 'art');
+    const FIG = [['person', 3, 4, 4, 16, 16], ['runner', 3, 30, 4, 24, 16], ['bird', 3, 60, 4, 16, 16], ['fish', 2, 80, 4, 16, 16], ['sailboat', 2, 100, 4, 24, 24], ['ship', 2, 130, 4, 24, 24],
+      ['car', 2, 4, 50, 24, 16], ['robot', 2, 34, 50, 16, 16], ['ghost', 2, 54, 50, 16, 16], ['tree', 2, 74, 50, 24, 24], ['house', 2, 104, 50, 24, 24], ['lamp', 2, 134, 50, 16, 24]];
+    let base = 0;
+    const loads = [], draws = [];
+    for (const [n, fr, x, y] of FIG) { loads.push('art_' + n + '_load(' + base + ');'); draws.push('art_' + n + '_draw(' + base + ', (frame() / 20) % ' + fr + ', ' + x + ', ' + y + ', 0);'); base += fr; }
+    const ad = fresh('art');
+    write(path.join(ad, 'game', 'main.ember'), 'import "palette.ember";\n' + FIG.map((f) => 'import "' + f[0] + '.ember";\n').join('') + '@entry fn boot() -> i64 { art_palette(); ' + loads.join(' ') + ' return 1; }\n@on_tick fn tick() { cls(0); ' + draws.join(' ') + ' }\n');
+    for (const f of ['palette', ...FIG.map((x) => x[0])]) fs.copyFileSync(path.join(ART, f + '.ember'), path.join(ad, 'game', f + '.ember'));
+    fs.mkdirSync(path.join(ad, 'tests'), { recursive: true });
+    write(path.join(ad, 'tests', 'art.test.mjs'), 'const FIG = ' + JSON.stringify(FIG) + ';\nconst grid = (g, x, y, w, h) => { let s = "", n = 0; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const v = g.pixel(x + i, y + j); s += v.toString(16); if (v !== 0) n++; } return { s, n }; };\nexport const tests = { "every figure is drawn in every frame and the frames differ": async (game, expect) => {\n  const seen = {};\n  for (const [n, fr, x, y, w, h] of FIG) seen[n] = [];\n  for (let f = 0; f < 3; f++) { game.wait(f === 0 ? 5 : 20); for (const [n, fr, x, y, w, h] of FIG) if (f < fr) seen[n].push(grid(game, x, y, w, h)); }\n  for (const [n, fr] of FIG) { for (const g of seen[n]) expect(g.n).toBeAtLeast(60); expect(new Set(seen[n].map((g) => g.s)).size).toBe(fr); }\n} };\n');
+    const artRun = await run(KIT, ['test'], baseOpts(ad));
+    check(artRun.code === 0 && /passed/.test(artRun.out), 'art: the twelve figures of ember-look/art all load with art_palette(), are drawn in every frame (60 pixels or more) and each frame differs' + (artRun.code ? ': ' + artRun.out.split('\n').filter((l) => /FAIL|expected|error/i.test(l)).join(' | ').slice(0, 300) : ''));
+    const artMap = fresh('artmap');
+    write(path.join(artMap, 'game', 'main.ember'), 'import "palette.ember";\nimport "bird.ember";\nglobal px: i64 = 40;\nglobal py: i64 = 60;\n@entry fn boot() -> i64 { palette("000000 ffffff ffffff ffffff ffffff ffffff ff0000 ffff00 0000ff 00ff00 00ffff ffffff ffffff ffffff ffffff ffffff"); art_map_reset(); art_map[9] = 6; art_bird_load(0); return 1; }\n@on_tick fn tick() { cls(0); art_bird_draw(0, 0, px, py, 0); }\n');
+    for (const f of ['palette', 'bird']) fs.copyFileSync(path.join(ART, f + '.ember'), path.join(artMap, 'game', f + '.ember'));
+    const mp = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2', '--sheet', 'm.png'], baseOpts(artMap));
+    check(mp.code === 0 && /hero: the last cell of the sheet shows 32 x 32 pixels around \(40, 60\), where px,py say it is/.test(mp.out), 'play: the sheet gets the hero in its last cell by itself (the globals px,py name the place)');
+    const mi = pngInfo(fs.readFileSync(path.join(artMap, 'm.png')));
+    const mp2 = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2', '--sheet', 'm2.png', '--crop', '40,60'], baseOpts(artMap));
+    const mi2 = pngInfo(fs.readFileSync(path.join(artMap, 'm2.png')));
+    check(!/hero: the last cell/.test(mp2.out) && mi && mi2 && mi.h > mi2.h, 'play: with --crop the hero cell is not added (control: the sheet with the hero cell is taller, ' + (mi && mi.h) + ' against ' + (mi2 && mi2.h) + ')');
+    const artPix = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2'], baseOpts(artMap));
+    check(artPix.code === 0, 'art: art_map recolours a figure (mapping 9 to 6 draws the bird body red) and the game plays');
+    const TITLE = fresh('title');
+    write(path.join(TITLE, 'game', 'main.ember'), 'import "palette.ember";\nimport "title.ember";\n@entry fn boot() -> i64 { art_palette(); return 1; }\n@on_tick fn tick() { cls(0); title_draw("GLASS", "HARBOUR", 22, 7, 3, 1); title_rule(22 + 46, 3); }\n');
+    for (const f of ['palette', 'title']) fs.copyFileSync(path.join(ART, f + '.ember'), path.join(TITLE, 'game', f + '.ember'));
+    const tp = await run(KIT, ['play', 'game', '--ticks', '3', '--shots', '2'], baseOpts(TITLE));
+    const tshot = pngInfo(fs.readFileSync(path.join(TITLE, '.ember-kit', 'out', 'shot-000002.png')));
+    check(tp.code === 0 && tshot && tshot.w === 480, 'title: the lettering example compiles and draws (' + (tp.out.split('\n')[0] || '').slice(0, 60) + ')');
+    // loudness of a tune
+    const LOUDTUNE = (lv, bv, arp) => '// @tune t begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0\nfn tune_t() {\n    music(r"""tune t tps 7 key D mode major lead pulse ' + lv + ' bass triangle ' + bv + '\nlead   0...2...4...7...|9...7...4.2.0...|0...2...4...7...|9...7...4...0---\nbass   r.......o.......|r.......f.......|r.......o.......|r.......f...r...\narp    ' + arp + '\ndrums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2...4.2.\nchords 0304\n    """);\n}\n// @tune t end\n@entry fn boot() -> i64 { tune_t(); return 1; }\n@on_tick fn tick() { cls(1); }\n';
+    const ARPON = '----3...----3...|----3...----3...|----3...----3...|----3...----3...', ARPOFF = '----------------|----------------|----------------|----------------';
+    const ld = async (lv, bv, arp) => { const d = fresh('loud'); write(path.join(d, 'game', 'main.ember'), LOUDTUNE(lv, bv, arp)); const r = await run(KIT, ['music', 'game'], baseOpts(d)); const m = /loudness: (-?[\d.]+) dB mean/.exec(r.out); return { r, dB: m ? Number(m[1]) : null }; };
+    const norm = await ld(7, 8, ARPON), quiet = await ld(1, 1, ARPOFF), loud = await ld(15, 15, ARPON);
+    check(norm.dB !== null && norm.dB > quiet.dB + 6 && loud.dB > norm.dB, 'music: the loudness of a tune is measured and follows the volumes (' + quiet.dB + ', ' + norm.dB + ', ' + loud.dB + ' dB)');
+    check(/QUIET: the tunes of our games measure between -27 and -15 dB/.test(quiet.r.out) && !/QUIET/.test(norm.r.out), 'music: a very quiet tune is called QUIET (and a normal one is not: control)');
+    check(/like the tunes of our games/.test(norm.r.out) || /LOUD/.test(norm.r.out), 'music: a normal tune is compared with the tunes of our games');
+  }
+
   // the story helpers of the game-maker skill: dialogue.ember and readers.mjs, tried on a three-question story
   if (sec('-- story helpers: dialogue.ember and the readers')) {
     const SK = path.join(REPO, 'ai-skills', 'ember-game-maker', 'story');

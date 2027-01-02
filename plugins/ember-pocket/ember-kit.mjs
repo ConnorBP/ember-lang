@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.6.0';
+export const KIT_VERSION = '1.7.0';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)
@@ -642,20 +642,30 @@ const SHEET_MAX = 20;
  * 3 times as large, four 2 times: the sheet stays under the 1,568 pixels to which an agent's pictures are shrunk, so pixels stay square.
  * More than 20 pictures: 20 of them, evenly spread, the first and the last among them.
  */
-export function contactSheet(shots, columns = 0) {
+export function contactSheet(shots, columns = 0, hero = null) {
   if (shots.length > SHEET_MAX) shots = Array.from({ length: SHEET_MAX }, (_, i) => shots[Math.round(i * (shots.length - 1) / (SHEET_MAX - 1))]);
-  const n = shots.length, cols = Math.min(columns || (n > 4 ? 4 : n), n), rows = Math.ceil(n / cols);
-  const k = cols > 3 || rows > 3 ? 2 : 3, w = shots[0].w * k, h = shots[0].h * k, pad = 6, label = 21;
+  const real = shots.length;
+  if (hero) shots = shots.concat([{ hero, w: shots[0].w, h: shots[0].h, tick: 'hero' }]);   // the last cell: the hero cut out, big
+  const n = shots.length, cols = Math.min(columns || (real > 4 ? 4 : real), n), rows = Math.ceil(n / cols);   // (the layout is the pictures' own: the hero comes in the next cell, a new row if need be)
+  const k = cols > 3 || Math.ceil(real / cols) > 3 ? 2 : 3, w = shots[0].w * k, h = shots[0].h * k, pad = 6, label = 21;
   const cw = w + pad, ch = h + label + pad;
   const iw = cols * cw + pad, ih = rows * ch + pad;
   const img = new Uint8Array(iw * ih * 3).fill(24);
   shots.forEach((s, i) => {
     const cx = pad + (i % cols) * cw, cy = pad + Math.floor(i / cols) * ch;
+    if (s.hero) {
+      const sc = Math.max(1, Math.floor(Math.min(w, h) / s.hero.size)), bw = s.hero.size * sc;
+      const big = enlarge(s.hero.rgb, s.hero.size, s.hero.size, sc);
+      const ox = Math.floor((w - bw) / 2), oy = Math.floor((h - bw) / 2);
+      for (let y = 0; y < bw; y++) img.set(big.subarray(y * bw * 3, (y + 1) * bw * 3), ((cy + oy + y) * iw + cx + ox) * 3);
+      drawText(img, iw, cx, cy + h + 4, 'hero x' + sc, 3, [255, 220, 120]);
+      return;
+    }
     const big = enlarge(s.rgb, s.w, s.h, k);
     for (let y = 0; y < h; y++) img.set(big.subarray(y * w * 3, (y + 1) * w * 3), ((cy + y) * iw + cx) * 3);
     drawText(img, iw, cx, cy + h + 4, 't' + s.tick, 3, [235, 235, 235]);
   });
-  return { rgb: img, w: iw, h: ih, shown: n };
+  return { rgb: img, w: iw, h: ih, shown: real };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1328,6 +1338,107 @@ function coarsePicture(pic) {
   return out.join('');
 }
 
+/** The hero for the sheet: where the player's thing is on the last picture. A pair of globals that is on the screen (px,py ...), else the middle of the picture, where a camera that follows it keeps it. */
+function autoHero(g, shot) {
+  const num = (n) => { try { const v = Number(g.get(n)); return Number.isFinite(v) ? v : null; } catch { return null; } };
+  const owners = ['player', 'hero', 'boat', 'ship', 'fox', 'car', 'bird', 'fish', 'me', 'p'];
+  const pairs = [['px', 'py'], ['player_x', 'player_y'], ['hero_x', 'hero_y'], ['hx', 'hy'], ['boat_x', 'boat_y'], ['ship_x', 'ship_y'], ['fox_x', 'fox_y'], ['car_x', 'car_y'], ['bx', 'by'], ['x', 'y'],
+    ...owners.flatMap((o) => [[o + '.x', o + '.y'], [o + '.pos.x', o + '.pos.y']])];
+  let x = Math.round(shot.w / 2), y = Math.round(shot.h / 2), how = 'the middle of the picture (where a camera that follows the hero keeps it)';
+  for (const [nx, ny] of pairs) {
+    const vx = num(nx), vy = num(ny);
+    if (vx === null || vy === null) continue;
+    if (vx >= 0 && vx < shot.w && vy >= 0 && vy < shot.h) { x = Math.round(vx); y = Math.round(vy); how = 'where ' + nx + ',' + ny + ' say it is'; }
+    break;   // (the first pair that exists is the hero's; when it is outside the screen it is a place in the world)
+  }
+  const size = 32;
+  const x0 = Math.max(0, Math.min(shot.w - size, x - size / 2)), y0 = Math.max(0, Math.min(shot.h - size, y - size / 2));
+  const rgb = new Uint8Array(size * size * 3);
+  for (let yy = 0; yy < size; yy++) for (let xx = 0; xx < size; xx++) { const i = ((y0 + yy) * shot.w + x0 + xx) * 3, o = (yy * size + xx) * 3; rgb[o] = shot.rgb[i]; rgb[o + 1] = shot.rgb[i + 1]; rgb[o + 2] = shot.rgb[i + 2]; }
+  return { x, y, how, cut: { rgb, size } };
+}
+
+// The console's own 3 x 5 letters (ASCII 32 to 126; row 0 is the top, bit 2 of a row is its left pixel): with them `play` can find text in a picture.
+export const FONT_3X5 = [0x0000, 0x2482, 0x5a00, 0x5f7d, 0x3c9e, 0x52a5, 0x2aab, 0x2400, 0x1491, 0x4494, 0x0aa8, 0x05d0, 0x0014, 0x01c0, 0x0002, 0x12a4, 0x7b6f, 0x2c97, 0x62a7, 0x628e, 0x5bc9, 0x798e, 0x39ef, 0x7292, 0x7bef, 0x7bce, 0x0410, 0x0414, 0x1511, 0x0e38, 0x4454, 0x6282, 0x2be3, 0x2bed, 0x6bae, 0x3923, 0x6b6e, 0x79a7, 0x79a4, 0x396b, 0x5bed, 0x7497, 0x126a, 0x5bad, 0x4927, 0x5fed, 0x6b6d, 0x2b6a, 0x6ba4, 0x2b73, 0x6bad, 0x388e, 0x7492, 0x5b6f, 0x5b6a, 0x5bfd, 0x5aad, 0x5a92, 0x72a7, 0x6926, 0x4889, 0x324b, 0x2a00, 0x0007, 0x4400, 0x2bed, 0x6bae, 0x3923, 0x6b6e, 0x79a7, 0x79a4, 0x396b, 0x5bed, 0x7497, 0x126a, 0x5bad, 0x4927, 0x5fed, 0x6b6d, 0x2b6a, 0x6ba4, 0x2b73, 0x6bad, 0x388e, 0x7492, 0x5b6f, 0x5b6a, 0x5bfd, 0x5aad, 0x5a92, 0x72a7, 0x3593, 0x2492, 0x64d6, 0x09c8];
+
+/**
+ * Finds lines of text (scale 1 to 3) in a picture by matching the console's letters: a run of at least 6 letters at a pitch of 4 x scale pixels,
+ * every inked pixel of one colour, every other pixel of the letter's cell another. Gives [{ x, y, scale, colour, letters, cells, ink }].
+ */
+export function findText(rgb, w, h) {
+  const at = (x, y) => (rgb[(y * w + x) * 3] << 16) | (rgb[(y * w + x) * 3 + 1] << 8) | rgb[(y * w + x) * 3 + 2];
+  const lines = [];
+  for (let scale = 1; scale <= 3; scale++) {
+    const pitch = 4 * scale;
+    // does the cell at (x, y) hold the letter `code` in colour `c`? (code 0 is a space: no pixel of colour c)
+    const cell = (x, y, code, c) => {
+      const g = FONT_3X5[code];
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 3; k++) {
+        const on = (g >> (3 * (4 - r) + (2 - k))) & 1;
+        for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) { const same = at(x + k * scale + dx, y + r * scale + dy) === c; if (same !== !!on) return false; }
+      }
+      return true;
+    };
+    const inkOf = FONT_3X5.map((g) => { let n = 0; for (let b = 0; b < 15; b++) n += (g >> b) & 1; return n; });
+    const best = (x, y) => {   // a letter with at least 4 inked pixels that fits here, as { code, colour }
+      if (x + 3 * scale > w || y + 5 * scale > h) return null;
+      const seen = new Set();
+      for (let code = 1; code < 95; code++) {
+        if (inkOf[code] < 4) continue;
+        const g = FONT_3X5[code];
+        let first = -1;
+        for (let b = 14; b >= 0 && first < 0; b--) if ((g >> b) & 1) first = b;
+        const r = 4 - Math.floor(first / 3), k = 2 - (first % 3);
+        const c = at(x + k * scale, y + r * scale);
+        const key = code * 16777216 + c;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (cell(x, y, code, c)) return { code, colour: c };
+      }
+      return null;
+    };
+    for (let y = 0; y + 5 * scale <= h; y++) {
+      let x = 0;
+      while (x + 3 * scale <= w) {
+        const m = best(x, y);
+        if (!m) { x++; continue; }
+        // follow the run: a letter or a space every pitch pixels, in the same colour
+        let cells = 1, letters = 1, cx = x + pitch, lastLetter = x;
+        while (cx + 3 * scale <= w) {
+          const n = best(cx, y);
+          if (n && n.colour === m.colour) { letters++; cells++; lastLetter = cx; cx += pitch; continue; }
+          if (cell(cx, y, 0, m.colour)) { cells++; cx += pitch; continue; }   // a space
+          break;
+        }
+        cells = (lastLetter - x) / pitch + 1;
+        if (letters >= 6) { lines.push({ x, y, scale, colour: m.colour, letters, cells }); x = lastLetter + 3 * scale; } else x++;
+      }
+    }
+  }
+  // the same line found at a neighbouring y (one row up or down matches a run of thin letters) is one line: keep the first
+  return lines.filter((l, i) => !lines.some((o, j) => j < i && o.scale === l.scale && Math.abs(o.y - l.y) < 3 * l.scale && o.x < l.x + 4 * l.scale * l.cells && l.x < o.x + 4 * o.scale * o.cells));
+}
+
+/** What a line of text stands on: the share of the pixels touching its letters that is one colour (1 means a plate or an outline), and what the letters are. */
+function textGround(rgb, w, h, ln) {
+  const at = (x, y) => (rgb[(y * w + x) * 3] << 16) | (rgb[(y * w + x) * 3 + 1] << 8) | rgb[(y * w + x) * 3 + 2];
+  const s = ln.scale, x1 = ln.x + ln.cells * 4 * s;
+  const ring = new Map();
+  let total = 0, ink = '';
+  for (let y = Math.max(0, ln.y - 1); y < Math.min(h, ln.y + 5 * s + 1); y++) for (let x = Math.max(0, ln.x - 1); x < Math.min(w, x1); x++) {
+    const c = at(x, y);
+    if (c === ln.colour) { ink += x + ',' + y + ';'; continue; }
+    // only the pixels next to a letter pixel: its ring
+    let near = false;
+    for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1 && !near; dx++) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < w && yy < h && at(xx, yy) === ln.colour) near = true; }
+    if (!near) continue;
+    ring.set(c, (ring.get(c) || 0) + 1); total++;
+  }
+  let top = 0;
+  for (const n of ring.values()) if (n > top) top = n;
+  return { share: total ? top / total : 1, ink };
+}
+
 const CROP_SCALE = 4;
 /** --crop X,Y[,SIZE]: the centre as numbers or names of globals (px,py or boat.x,boat.y), the square in pixels (default 32, 8 to 80). */
 function parseCrop(text) {
@@ -1383,6 +1494,34 @@ export function pictureNotes(shots, opts = {}) {
   if (!made.length) return notes;
   const low = Math.min(...made.map((m) => m.busy));
   if (low >= 70) notes.push('note: the same kind of pattern covers at least ' + low + ' percent of the picture in every shot (' + made.length + (made.length === 1 ? ' shot' : ' shots') + '). A pattern shader is a ground, not a picture: give the picture a PLACE (a horizon or a ground, something near and something far, one thing that moves by itself) and keep the pattern to the ground (ember-look, "A picture needs a place").');
+  // words: a line of instructions that never goes away, and small text on a ground that moves
+  const seen = shots.filter((s) => s.w && s.h && s.tick > 0 && s.rgb);
+  if (seen.length >= 2 && !opts.noText) {
+    const found = seen.map((s) => ({ s, lines: findText(s.rgb, s.w, s.h) }));
+    const lastF = found[found.length - 1], firstF = found[0];
+    const span = lastF.s.tick - firstF.s.tick;
+    for (const ln of lastF.lines) {
+      if (ln.cells < 14) continue;
+      const mine = textGround(lastF.s.rgb, lastF.s.w, lastF.s.h, ln).ink;
+      if (span >= 600 && found.every((f) => f.lines.some((o) => o.x === ln.x && o.y === ln.y && o.scale === ln.scale && o.cells === ln.cells && textGround(f.s.rgb, f.s.w, f.s.h, o).ink === mine))) {
+        notes.push('note: the same line of text (' + ln.letters + ' letters, at x ' + ln.x + ', y ' + ln.y + ') is on the screen in every shot, from tick ' + firstF.s.tick + ' to tick ' + lastF.s.tick + '. How to play stands for the first seconds, or until it was done once, and then goes: a line that stays all game is noise.');
+        break;
+      }
+    }
+    let changed = 0;
+    const a = firstF.s.rgb, b = lastF.s.rgb;
+    for (let i = 0; i < a.length; i += 3) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) changed++;
+    if (changed / (a.length / 3) >= 0.2) {
+      for (const ln of lastF.lines) {
+        if (ln.scale !== 1) continue;
+        const g = textGround(lastF.s.rgb, lastF.s.w, lastF.s.h, ln);
+        if (g.share < 0.7) {
+          notes.push('note: text on a moving ground: the line at x ' + ln.x + ', y ' + ln.y + ' (' + ln.letters + ' letters) has no plate and no outline, so the ground runs through the letters (only ' + Math.round(g.share * 100) + ' percent of what touches them is one colour). Put a plate under text (a dark rect a little larger than the line) or draw the same text four times one pixel up, down, left and right in a dark colour first.');
+          break;
+        }
+      }
+    }
+  }
   const last = made[made.length - 1];
   const flat = Math.min(...made.map((m) => m.one));
   if (opts.hasShader === false && flat >= 35 && last.one < 88) notes.push('note: no @shader in this game, and one flat colour covers ' + flat + ' percent of the picture or more in every shot (in the last one it spans x ' + last.box[0] + ' to ' + last.box[2] + ', y ' + last.box[1] + ' to ' + last.box[3] + '). Water, sky, light, fog, glass and ground look flat without one: ember-look has five to copy, and the starter had one.');
@@ -1485,9 +1624,11 @@ export async function cmdPlay(env, a) {
     cropFiles.push(displayPath(f));
     s.crop.file = displayPath(f);
   }
-  let sheet = null, onSheet = 0;
+  let sheet = null, onSheet = 0, heroNote = null;
   if (shots.length > 1 || a.sheet) {
-    const sh = contactSheet(shots, columns);
+    const heroAt = crop || !shots.length ? null : autoHero(g, shots[shots.length - 1]);
+    const sh = contactSheet(shots, columns, heroAt ? heroAt.cut : null);
+    if (heroAt) heroNote = heroAt;
     const sheetFile = a.sheet ? inEnv(env, a.sheet) : path.join(dir, 'sheet.png');
     writeFileAtomic(sheetFile, pngEncode(sh.rgb, sh.w, sh.h), env.root);
     sheet = displayPath(sheetFile);
@@ -1511,6 +1652,7 @@ export async function cmdPlay(env, a) {
   }
   if (news && news.worst.to - news.worst.from >= 600) lines.push('note: nothing new to see or hear from tick ' + news.worst.from + ' to ' + news.worst.to + ' (' + Math.round((news.worst.to - news.worst.from) / 60) + ' seconds): the pictures only repeat what came before and no new sound starts. A first minute needs something new every few seconds: a line, a new place, a sound, a choice.');
   for (const n of pictureNotes(shots, { hasShader: /@shader\b/.test(g.bundle.text.replace(/\/\/.*$/gm, '')) })) lines.push(n);
+  if (heroNote) lines.push('hero: the last cell of the sheet shows ' + heroNote.cut.size + ' x ' + heroNote.cut.size + ' pixels around (' + heroNote.x + ', ' + heroNote.y + '), ' + heroNote.how + ', big. Look at it: is the thing the player steers recognisable without a name, and at least 16 pixels? (--crop X,Y picks another place)');
   if (cropFiles.length) lines.push('crop: ' + (cropFiles.length > 4 ? cropFiles.length + ' files in ' + displayPath(dir) : cropFiles.join(', ')) + ' (' + shots[0].crop.size + ' x ' + shots[0].crop.size + ' pixels around ' + crop.label + ', at ' + CROP_SCALE + ' times their size: is the thing the player steers recognisable without its title, and at least 16 pixels?)');
   if (g.lb) lines.push('scoreboard (pretend, "' + g.lb.mode + '", answers after ' + g.lb.delay + ' ticks): ' + plural(g.lb.fetches, 'fetch', 'fetches') + ', ' + plural(g.lb.submits.length, 'submission') + (g.lb.submits.length ? ': ' + g.lb.submits.slice(0, 6).map((x) => x.tag + ' ' + x.score + ' on "' + x.board + '" at tick ' + x.tick).join(', ') + (g.lb.submits.length > 6 ? ', ...' : '') : ''));
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
@@ -3594,7 +3736,8 @@ export function renderRoll(analysis) {
 }
 
 /** A WAV of one loop of a tune part (mono, 22,050 Hz): square, pulse, triangle, saw and noise voices from the notes the tune plays. An approximation of the console's sound (no filters, no reverb). */
-export function renderWav(analysis, seconds = 40) {
+/** The mix of a tune as the kit plays it (one loop, 22,050 samples a second): { mix, RATE, loopSamples }. */
+export function renderMix(analysis, seconds = 40) {
   const { part, sim } = analysis, RATE = 22050;
   const loop = analysis.info.bars * 16 * part.tps / 60;
   const total = Math.min(seconds, loop + 1.2);
@@ -3617,6 +3760,21 @@ export function renderWav(analysis, seconds = 40) {
       mix[start + i] += s * vol * env;
     }
   }
+  return { mix, RATE, n, loopSamples: Math.min(n, Math.ceil(loop * RATE)) };
+}
+
+/** How loud a tune is: the mean level (RMS) of its loop in dB below full scale, as the kit plays it. Our own games' tunes lie between about -27 and -15 (see LOUD_RANGE). */
+export function loudnessOf(analysis) {
+  const { mix, loopSamples } = renderMix(analysis);
+  let sum = 0;
+  for (let i = 0; i < loopSamples; i++) sum += mix[i] * mix[i];
+  const rms = Math.sqrt(sum / Math.max(1, loopSamples));
+  return rms > 0 ? Math.round(20 * Math.log10(rms) * 10) / 10 : -99;
+}
+export const LOUD_RANGE = [-27, -15];   // what the tunes of the games that ship with the site measure with the kit's player: less is quiet, more is loud
+
+export function renderWav(analysis, seconds = 40) {
+  const { mix, RATE, n } = renderMix(analysis, seconds);
   const out = Buffer.alloc(44 + n * 2);
   out.write('RIFF', 0); out.writeUInt32LE(36 + n * 2, 4); out.write('WAVEfmt ', 8); out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22);
   out.writeUInt32LE(RATE, 24); out.writeUInt32LE(RATE * 2, 28); out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34); out.write('data', 36); out.writeUInt32LE(n * 2, 40);
@@ -3712,6 +3870,13 @@ export async function cmdMusic(env, a) {
       if (kind === 'tune') for (const f of r.fine) { rec.fine.push(f); }
     }
     if (kind === 'tune' && rec.fine.length) lines.push('    fine: ' + rec.fine.slice(0, 4).join(' '));
+    {
+      const dB = loudnessOf(main);
+      rec.loudness = dB;
+      const note = dB < LOUD_RANGE[0] ? 'QUIET: the tunes of our games measure between ' + LOUD_RANGE[0] + ' and ' + LOUD_RANGE[1] + ' dB and this is ' + (LOUD_RANGE[0] - dB).toFixed(1) + ' dB below. Raise the lead and bass volumes (lead WAVE 7, bass WAVE 8), add an arp or chords, or a lane that is still empty.' : dB > LOUD_RANGE[1] ? 'LOUD: the tunes of our games measure between ' + LOUD_RANGE[0] + ' and ' + LOUD_RANGE[1] + ' dB and this is ' + (dB - LOUD_RANGE[1]).toFixed(1) + ' dB above. Lower the volumes a step or thin the busiest lane; a tune that is louder than the sounds of the game hides them.' : 'like the tunes of our games';
+      lines.push('    loudness: ' + dB + ' dB mean (as the kit plays it, without filters)' + (kind === 'tune' ? ' - ' + note : ''));
+      if (kind === 'tune' && (dB < LOUD_RANGE[0] || dB > LOUD_RANGE[1])) { rec.weak.push(note); weakCount++; }
+    }
     if (picked < 8) {
       const img = renderRoll(main);
       const f = outPath(env, 'music-' + (picked + 1) + '-' + safeName(t.name) + '.png');

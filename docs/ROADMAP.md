@@ -4391,3 +4391,12 @@ From the third trial round (two games made and published by agents alone; 56 min
 - [x] (round 6, boats and post) `check` says "No @shader in this game" (and `play` names the flat area: one colour over 35% of every shot); ember-look: the hero is recognisable, `play --crop px,py` cuts it out at 4 times; a pretend scoreboard (`play --board on|full|empty|broken`, `game.board()`, `game.sent()`) so that sending and showing can be tried; skill: look at the published page before `logout`; a theme that returns (`tunes/theme.ember`), stories (`story/dialogue.ember`, `story/readers.mjs`, B skips only pages already read), and `play` says "nothing new to see or hear from tick A to B".
 - [ ] `// @board` lines (pars, feat/boards-for-all): when they stand, the scoreboard section of the game-maker skill changes (time kinds, no more "100000 minus the time"), `check` warns about a board without a line, `publish` prints `cart.boards`.
 - [ ] Later kit: `music --wav` through the console itself (`EP.MusicEar`, feat/music-listen 9c23ad88), see TODO.md.
+
+## Agent kit round 7: drawing, words, loudness (2027-01-02, `feat/agent-kit-7`, kit 1.7.0)
+From round 5 with the smallest model: both games finished and published; what was weak was drawing.
+- [x] A box of twelve figures of our own (`ai-skills/ember-look/art/`: person, runner, bird, fish, sailboat, ship, car, robot, ghost, tree, house, lamp; 2 to 3 frames, outline, tones), `palette.ember` with `art_palette()` and `art_map` to recolour, one sentence in each on turning it into something else; not in the game until copied and imported. `title.ember`: big two-row lettering with a shadow.
+- [x] `play` puts the hero (the pair of globals `px,py` on the screen, else the middle) at 12 times its size in the last cell of its sheet by itself.
+- [x] Words: `play` finds the console's letters in its pictures (`findText`) and says when a long line of text stays in every shot, and when small text stands on a moving ground without a plate or an outline; rules in ember-look.
+- [x] `music` measures the mean level of each tune (as the kit plays it) and says QUIET or LOUD against the tunes of our games (-27 to -15 dB).
+- [ ] The hero from the sprite drawn most often near the middle needs a draw-call record in the engine (the kit only sees pixels and globals); today it is the globals or the middle.
+- [ ] pars' `// @board` words (see above).

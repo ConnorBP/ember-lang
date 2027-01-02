@@ -72,6 +72,8 @@ Because `lead` rows are scale steps, the SAME row of digits sounds different whe
 
 ## What makes a tune good (and what makes it cheap)
 
+Loudness counts: `node ember-kit.mjs music game` prints the mean level of each tune (`loudness: -23 dB`) and says QUIET or LOUD against the tunes of our games (between -27 and -15 dB as the kit plays them). A quiet tune is usually a lead at volume 5 or less over a thin bass: lead at 7, bass at 8, and an arp or chords fill it out.
+
 - **A melody is a phrase and an answer.** Bars 1-2 say something; bars 3-4 say the same opening and end somewhere else; bars 5-8 go higher or lower and come home to the key note on the last bar. Repeat the first idea; do not write eight different bars.
 - **Few notes, long notes.** Most steps of a lead are holds (`.`) and rests. A lead that plays a note on every step sounds like a ringtone. Leave the last bar of a phrase quiet (`----`) so the tune breathes.
 - **The bass moves.** Root on the beat, then the fifth or the octave off the beat, the third on the turn (`r...r.f.r...o.f.`). A bass that is `r` on every beat for eight bars is the mark of a cheap tune.
