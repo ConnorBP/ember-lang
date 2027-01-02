@@ -1,6 +1,6 @@
 /* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the three
  * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">), PRECACHE (every staged file
- * except this one, the folders agent/ and admin/, and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used)
+ * except this one, the agent kit's folder and the admin page's, and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used)
  * and SUMS (the start of the SHA-256 of every file that is asked for under VERSION).
  *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build or a file is not
  *             the one this build has (the site may be updated in between). The next try, at the next visit, begins with the file that stopped it, and ends there when it still does.
