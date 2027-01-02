@@ -1167,11 +1167,15 @@ three (at most 4); both are timed ten times in turn. The dispatch is taken when 
 own way and compare nothing.
 
 *The watch.* While a way is on trial the drawing thread says when it goes into a step of the display's and when it is out again: two numbers in memory. A thread looks at them once a second, after the first 60 pictures once in ten. Each
-program's build, each comparison, each picture and each swap is a step of its own. When one takes longer than @STEP@ the thread writes `hung`; and as long as this start has shown no picture at all, it starts the program again in its own
+program's build, each comparison, each picture and each swap is a step of its own. When one takes longer than fifteen seconds the thread writes `hung`; and as long as this start has shown no picture at all, it starts the program again in its own
 place (`execve`, every file of the old one closed), which then goes no higher than the next way, whatever the card says. Nobody has to switch the handheld off before a dark screen. A game that runs is never started again: its next start
-takes the surer way. A step that comes back after all takes the word back. A crash of the drawing thread inside a step is noted by the program's handler for crashes.
+takes the surer way. A step that comes back after all takes the word back. A crash of the drawing thread inside a step is noted by the program's handler for crashes. What a cart's own
+shader does, also in the one pass it shares with the display, is no step of the display's and is never held against its way; but a context that is lost over it is, for nothing tells the two apart.
 
-@TIME@
+*Why fifteen seconds.* Measured on the ANS13 as on a chip nobody has tried, with no saved program, nothing of the card in memory and the chip at rest: the longest step is the build of the dispatch, 1.2 s; the next are the builds of the
+three passes, 0.2 to 0.25 s each; the whole first start of the display 2.5 s. With six endless loops on its four cores the longest took 1.8 s, with twelve 4.1 s. So a step has thirteen times what it takes, and nearly four times the worst that could be made;
+what is left is for an older compiler and for a card that rests for some seconds while a program is saved. A step that is given up although it would have come back costs a start of the program's own and one way down. Every step has the whole time for itself: how many there are does not matter.
+A later start on such a chip brings the display up in 15 ms (13 on the known one) and writes its note five times; what that takes on a slow card was not measured, for the bench writes nothing to the card.
 
 *The known chip* (Mali-G31 with r13p0) is compared once, at its first start, and that is all that is ever written. There is no watch, and nothing takes the dispatch back: not the switch, and not a lost context (a cart's own shader
 that takes too long loses it just as well, and here the dispatch has been measured and looked at).

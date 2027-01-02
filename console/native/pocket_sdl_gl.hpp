@@ -50,7 +50,7 @@ class GlPresenter {
   bool notify_ = true;   // the context was made with reset notifications asked for
   bool bring_up(std::string& stage, std::string& reason);
   void watch();
-  static constexpr int kStepMs = 20000;
+  static constexpr int kStepMs = 15000;
   bool may_try_ = false, running_ = false;   // running_: a picture of a game may have been shown (recover): never start again
   std::string device_;
   std::function<void()> before_restart_;

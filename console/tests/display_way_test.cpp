@@ -498,6 +498,26 @@ int main(int argc, char** argv) {
     }
   }
 
+  for (const bool fuses : {true, false}) {   // the cart's own shader, that draws the cells in one pass with its picture (or does not): it runs outside of the display's steps and before the note says that a picture is in hand
+    rec::Rec R; rec::g = &R;
+    Driver s = good; D = &s;
+    DisplayGl dg;
+    s.dg = &dg;
+    WayWish w; w.mode = WayWish::Learn; w.most = Way::Dispatch; w.dir = fresh();
+    dg.set_way(w);
+    bool in = false; int asked = 0, in_display = 0, at_risk = 0, noted = 0;
+    dg.set_step([&](const char* what) { in = what != nullptr; });
+    uint8_t pal[64]; std::memset(pal, 200, sizeof pal); dg.set_palette(pal); dg.set_look(kPresets[kDefaultPreset], 0);
+    std::string err;
+    ok(dg.init(table(), err), "a display for a cart's shader: " + err);
+    dg.set_p0_hook([&](unsigned, double) { ++asked; in_display += in; at_risk += dg.keeper().in_hand(); return fuses ? 901u : 0u; });
+    DrawState ds; ds.s = 4;
+    for (int i = 0; i < 70; ++i) { dg.draw_gpu(ds, 901, 902, true); noted += dg.keeper().in_hand(); dg.present(0, 720, 720, 40, 72, 640, 576, true); dg.shown(); }
+    ok(asked == 70 && in_display == 0 && at_risk == 0 && noted == 1 && !in && dg.keeper().settled(), "a cart's shader " + std::string(fuses ? "fused" : "not fused") + ": its work is no step of the display's (" + std::to_string(in_display) + ", " + std::to_string(at_risk) + "), the display's is noted after it, and the way becomes good");
+    dg.destroy();
+    rec::g = nullptr; D = nullptr;
+  }
+
   {   // 8
     const std::string d = card(note(Way::Three, true)), file = notes(d).at(0), whole = text_of(file);
     ok(whole.size() == WayNote::kBytes && start(good, d).way == Way::Three, "unreadable, control: the whole note is taken");

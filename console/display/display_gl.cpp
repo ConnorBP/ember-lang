@@ -1027,6 +1027,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   if (halo_cpu_ && !force_bloom_ && way_ != Way::Seven) { draw_cpu(st, fb, plane); return; }
   const PassPlan pl = plan(st, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
+  if (counts_) keeper_.drawing(pl.bloom);   // (the note says what is in hand before the driver hears of it)
   send_plane(idx_, kTexUnitIdx, fb);
   if (st.plane) send_plane(lvl_, kTexUnitLvl, plane);
   passes(pl, idx_.now(), lvl_.now());
@@ -1088,10 +1089,9 @@ void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, boo
   passes(plan(st, glows), idx, lvl ? lvl : idx, lvl != 0);
 }
 
-// What this picture takes; while the pictures count, the note says so before the driver hears of it.
+// What this picture takes.
 PassPlan DisplayGl::plan(const DrawState& st, bool glows) {
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
-  if (counts_) keeper_.drawing(pl.bloom);
   fresh_picture_ = true;
   ++pictures_;
   return pl;
@@ -1101,7 +1101,13 @@ PassPlan DisplayGl::plan(const DrawState& st, bool glows) {
 void DisplayGl::passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool hook) {
   last_ = pl;
   drawn_ = true;
-  const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
+  unsigned fused = 0;
+  if (hook && p0_hook_) {   // the cart's own shader, its build too: what becomes of it is not held against the display's way
+    step(nullptr);
+    fused = p0_hook_(t_lut_, pl.u_level);
+    step("a picture of the display's");
+  }
+  if (counts_) keeper_.drawing(pl.bloom);
   cells_src_ = fused;
   halo_src_ = 0;
   if (way_ == Way::Seven) {

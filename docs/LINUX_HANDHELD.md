@@ -406,7 +406,7 @@ DISPLAY ladder level=<0|1|2> state=<state> mean=<ms> F=<ms>
 - `DISPLAY halo=dispatch|passes|seven passes|processor (why)` says how the glow is drawn: in one compute dispatch, in three small passes, or in the seven of 2026. A tile chip's driver (the Mali of these handhelds) takes half a millisecond of the
   processor for each pass, so the fewest are taken that draw the same picture. The program finds that out by itself at its first start on a handheld (some seconds longer, once) and keeps it in a small file, `dw_*.txt` in `shader_programs`. Whatever
   it is about to try is written there first; a start that hangs, crashes or loses its picture is known to the next one, which takes the surer way, in the end the flat screen. When a driver does not come back before anything was shown, the
-  program starts itself again after @STEP@ and says so here: `display: the graphics driver hangs in this step: ...`. Nothing has to be deleted. `EMBER_HALO=compute`, `=gpu` (the three passes), `=seven` or `=flat` says the way; `=try` asks for the whole
+  program starts itself again after fifteen seconds and says so here: `display: the graphics driver hangs in this step: ...`. Nothing has to be deleted. `EMBER_HALO=compute`, `=gpu` (the three passes), `=seven` or `=flat` says the way; `=try` asks for the whole
   trial, also in a run with `--ticks`. The rules: `docs/planning/plan_DISPLAY.md`, 19.2.
 - `DISPLAY ladder` is printed each time the quality ladder changes level (`0` full, `1` the wide halo dropped, `2` bloom dropped), with its state and the mean frame interval and the learned frame period `F`, in milliseconds. A handheld that keeps printing `level=2` is too slow for the bloom; the grid is never dropped, and if it is still slow use `--display off`.
 
