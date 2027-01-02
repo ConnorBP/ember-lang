@@ -157,14 +157,18 @@ void ImageWriter::fn(const ThinFunction& f) {
     }
 }
 void ImageWriter::fns(const std::vector<ThinFunction>& v) {
-    std::vector<uint8_t> before;
-    before.swap(out_);
-    std::vector<size_t> len;
-    for (const ThinFunction& f : v) { const size_t at = out_.size(); fn(f); len.push_back(out_.size() - at); }
-    before.swap(out_);   // (`before` holds the functions now)
-    num(v.size());
-    for (size_t n : len) num(n);   // the lengths first: a reader takes the functions on several threads
-    out_.insert(out_.end(), before.begin(), before.end());
+    fns_begin();
+    for (const ThinFunction& f : v) fns_one(f);
+    fns_end();
+}
+void ImageWriter::fns_begin() { before_.swap(out_); fn_len_.clear(); }
+void ImageWriter::fns_one(const ThinFunction& f) { const size_t at = out_.size(); fn(f); fn_len_.push_back(out_.size() - at); }
+void ImageWriter::fns_end() {
+    before_.swap(out_);   // (`before_` holds the functions now)
+    num(fn_len_.size());
+    for (size_t n : fn_len_) num(n);   // the lengths first: a reader takes the functions on several threads
+    out_.insert(out_.end(), before_.begin(), before_.end());
+    std::vector<uint8_t>().swap(before_);
 }
 void ImageWriter::structs(const StructLayoutTable& t) {
     std::map<std::string, const StructLayout*> in_order;

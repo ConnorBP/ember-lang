@@ -89,6 +89,7 @@ const sect = async (name, fn) => { if (process.env.ONLY && !new RegExp(process.e
 
 const regs = () => evp('navigator.serviceWorker.getRegistrations().then(function (rs) { return rs.map(function (r) { return { scope: r.scope, active: r.active && r.active.state, waiting: r.waiting && r.waiting.state, installing: r.installing && r.installing.state }; }); })');
 const cacheKeys = () => evp('caches.keys()');
+const workerKeys = async () => (await cacheKeys()).filter((k) => k.startsWith('ember-pocket-'));   // (the page keeps the compiled form of games in caches of its own, ember-made-*)
 const cacheUrls = (name) => evp('caches.open(' + JSON.stringify(name) + ').then(function (c) { return c.keys(); }).then(function (ks) { return ks.map(function (k) { return k.url; }); })');
 const stampOf = () => ev("(document.querySelector('meta[name=ember-build]') || {}).content");
 const setOffline = async (on) => {   // the server drops every connection, and the page's own requests fail too: the worker answers from its cache
@@ -174,7 +175,7 @@ try {
     const inst = await g.send('Page.getInstallabilityErrors');
     if (inst.result && Array.isArray(inst.result.installabilityErrors)) check(inst.result.installabilityErrors.length === 0, 'the browser lists no installability errors ' + JSON.stringify(inst.result.installabilityErrors.map((x) => x.errorId)));
     else console.log('note: Page.getInstallabilityErrors is not offered by this browser');
-    check(JSON.stringify(await cacheKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'one cache, named for the version');
+    check(JSON.stringify(await workerKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'one cache, named for the version');
     const want = precacheOf(site1).map((e) => new URL(e, APP).href).sort();
     const have = (await cacheUrls('ember-pocket-' + V1)).sort();
     check(JSON.stringify(want) === JSON.stringify(have), 'the cache holds exactly what sw.js lists (' + have.length + ' files)');
@@ -188,6 +189,38 @@ try {
     const fromServer = seen.filter((s) => !/^\/app\/\?/.test(s.path) && s.path !== '/app/' && s.path !== LIST && !/^\/api\//.test(s.path) && !/^\/app\/carts\/\w+\.ember\?/.test(s.path));   // the Market's own requests (catalog, sign-in providers) go to the network on purpose, and so do the games the page fetches quietly 1.2 s after its start (on a slow machine that is before this line)
     check(fromServer.length === 0, 'only the page itself came from the server, every script, style and icon from the cache (' + fromServer.map((s) => s.path).join(' ') + ')');
     check((await regs()).length === 1, 'still one registration');
+  });
+
+  await sect('made', async () => {
+    console.log('== the compiled form of a game is kept for the next visit (EP.Load.made; load ' + load() + ')');
+    const entry = (id) => "caches.keys().then(function (k) { return k.filter(function (n) { return n.startsWith('ember-made-'); }); }).then(function (k) { return k.length === 1 ? caches.open(k[0]) : null; }).then(function (c) { return c ? c.match('" + APP + 'made/' + id + "').then(function (r) { return { c: c, r: r }; }) : null; })";
+    const open = async (q) => { await g.nav('about:blank'); await g.nav(APP + q); return await booted(); };
+    const used = () => ev('EP.App.M._ec_image_used()');
+    if (!(await ev("typeof EP.App.M._ec_image_used === 'function'"))) { console.log('note: this web module keeps no compiled games'); return; }
+    check(await open('?cart=ember_pong') && await used() === 0, 'the first visit to a game makes it from its text');
+    check(await waitP(entry('ember_pong') + '.then(function (x) { return !!(x && x.r); })'), 'and keeps what came of it, beside the running game');
+    const whole = () => evp(entry('ember_pong') + ".then(function (x) { return x && x.r ? x.r.arrayBuffer().then(function (b) { return Array.from(new Uint8Array(b)); }) : []; })");
+    const old = await whole(), same = (b) => b.length === old.length && b.every((v, i) => v === old[i]);
+    check(old.length > 20000, 'the entry is the whole of it (' + old.length + ' bytes)');
+    const renewed = async () => { for (let t = 0; t < 30000; t += 300) { if (same(await whole())) return true; await sleep(300); } return false; };
+    await setOffline(true);
+    check(await open('?cart=ember_pong') && await used() === 1 && await ev('EP.App.step(2, 60)') === 60 && await ev('!EP.App.state.trapped && EP.App.state.errCount === 0'), 'the next visit starts from it, offline too, and the game runs');
+    await setOffline(false);
+    const put = async (bytes) => { await probe(); await evp(entry('ember_pong') + ".then(function (x) { return x.c.put('" + APP + "made/ember_pong', new Response(new Uint8Array(" + JSON.stringify(bytes) + "))); }).then(function () { return 1; })"); };   // (from a page that writes none itself)
+    for (const [what, bytes] of [['one byte of it is changed', old.map((v, i) => i === old.length >> 1 ? v ^ 4 : v)], ['it was cut short', old.slice(0, 5000)], ['it is of no form at all', Array.from(Buffer.from('<!DOCTYPE html>'))]]) {
+      await put(bytes);
+      check(await open('?cart=ember_pong') && await used() === 0 && await ev('EP.App.step(2, 60)') === 60 && await ev('!EP.App.state.trapped && EP.App.state.errCount === 0'), 'when ' + what + ' the game is made from its text and runs');
+      check(await renewed(), 'and the entry is made anew');
+    }
+    // what the visitor types is kept by the page itself; then the entry of the old text is put back
+    await ev("(function () { const ta = EP.App.editor().ext.ta; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); return document.execCommand('insertText', false, '\\n// mine\\n'); })()");
+    check(await wait("Object.keys(localStorage).some(function (k) { return /draft:ember_pong/.test(k) && /mine/.test(localStorage.getItem(k)); })", 20000), 'the visitor writes a line into the game');
+    await put(old);
+    await open('?cart=ember_pong');
+    const now = [await ev("/mine/.test(EP.App.editor().getValue())"), await ev('EP.App.state.errCount'), await used()].join();
+    check(now === 'true,0,0', 'a game the visitor has changed since is not started from the entry of the old text (' + now + ')');
+    await ev("localStorage.clear(); 1");
+    await probe();
   });
 
   await sect('offline', async () => {
@@ -223,7 +256,7 @@ try {
     check(await wait('EP.DocsUI && EP.DocsUI.create && EP.DOCS && EP.Md && EP.Music && EP.MusicUI', 30000), 'offline: the lazy Docs and Music parts load from the cache');
     const strays = strayRequests();
     check(strays.length === 0 && seen.length > 0, 'offline: only page navigations reached the server (' + seen.length + ' of them, ' + strays.length + ' others: ' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
-    check((await regs()).length === 1 && JSON.stringify(await cacheKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'offline: the registration and the cache are unchanged');
+    check((await regs()).length === 1 && JSON.stringify(await workerKeys()) === JSON.stringify(['ember-pocket-' + V1]), 'offline: the registration and the cache are unchanged');
     await setOffline(false);
     await g.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
   });
@@ -267,7 +300,7 @@ try {
     check(await stampOf() === V1, 'the open page was not swapped');
 
     await probe();
-    check(await waitP("caches.keys().then(function (k) { return k.length === 1 && k[0] === 'ember-pocket-" + V2 + "'; })", 30000), 'with the app closed the new worker activates and deletes the old cache');
+    check(await waitP("caches.keys().then(function (k) { k = k.filter(function (n) { return n.startsWith('ember-pocket-'); }); return k.length === 1 && k[0] === 'ember-pocket-" + V2 + "'; })", 30000), 'with the app closed the new worker activates and deletes the old cache');
     check(await waitP("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return !!r && !!r.active && r.active.state === 'activated' && !r.waiting && !r.installing; })", 30000), 'one active worker, none waiting ' + JSON.stringify(await regs()));
 
     seen.length = 0;

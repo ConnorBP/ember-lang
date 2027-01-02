@@ -3,6 +3,7 @@
 //   EP.Load.fetch(url, init)      like fetch, but takes the answer to a request the staged page made before any script was there
 //   EP.Load.sha256(bytes, own)    the browser's own SHA-256, which works beside the page's thread; own(bytes) where the address is no secure one
 //   EP.Load.group(files, load)    a function that loads these files, one after the other, when it is called first, and gives the same promise ever after
+//   EP.Load.made(build)           the compiled form of games, kept from one visit to the next (console/core/cart_image.hpp)
 // Pure but for what it is given and window; console/tests/page_load_test.cjs plays the cases.
 (function (root) {
   'use strict';
@@ -10,7 +11,7 @@
 
   // The two halves are the WebAssembly module, which the browser has compiled while it arrived, and the script around it. Each carries the digits of the same build
   // (tools/pwa/stage_program.py); two that differ (a page from just before an update) are never put together: this is then refused, like anything else that fails,
-  // and the page takes ember_console.js, one file with everything in it. Resolves to { M, make }: the console, and a function that makes another one of the same program.
+  // and the page takes ember_console.js, one file with everything in it. Resolves to { M, make, build }: the console, a function that makes another one of the same program, and the digits.
   function program(loadScript) {
     const S = START();
     if (!S || !S.program) return Promise.reject(new Error('the page has no program in two halves'));
@@ -22,7 +23,7 @@
           f({ instantiateWasm: function (imports, done) { WebAssembly.instantiate(mod, imports).then(done, reject); return {}; } }).then(resolve, reject);
         });
       };
-      return make().then(function (M) { return { M: M, make: make }; });
+      return make().then(function (M) { return { M: M, make: make, build: f.wasmBuild }; });
     });
   }
 
@@ -50,7 +51,57 @@
     };
   }
 
-  const api = { program: program, fetch: early, sha256: sha256, group: group };
+  // ---- the compiled form of a game ----
+  // Reading, checking and lowering a game's text is most of a start, and the browser compiles each function of that part of the program when it is called first: a second
+  // on a slow phone, every time. So the page keeps what came of it, in a cache of its own (Cache Storage, not the worker's), and offers it to the console just before it
+  // loads the same game again. The console takes it only when the text, its switches and every byte fit (ec_image_buffer, console_runtime.cpp) and compiles the text
+  // otherwise, so an old, a foreign or a damaged entry costs nothing but its reading. The cache is named for the build of the program; those of other builds go when this
+  // one keeps its first. No storage, a full disk, a private window: nothing is kept, and every start is made from the text.
+  //   ready(id)          a promise that settles when the entry is here or there is none (never an error, never longer than a second)
+  //   offer(M, id)       before a cold load; id null: this game is not kept (a shared cart, a frame)
+  //   step(M, ms)        beside the running game, once nothing else is to do: makes its entry, a piece at a time. -1: nothing (left) to do
+  const KEEP = 40, PREFIX = 'ember-made-';
+  function made(build) {
+    const have = new Map(), name = PREFIX + build;
+    let now = null, off = !build || !root.caches || !root.Response || root.top !== root.self;   // (a page in a frame keeps nothing)
+    const at = function (id) { return new URL('made/' + encodeURIComponent(id), root.location.origin + root.location.pathname).href; };
+    function ready(id) {
+      if (off || have.has(id)) return Promise.resolve();
+      const read = Promise.resolve().then(function () { return root.caches.match(at(id), { cacheName: name }); })
+        .then(function (r) { return r ? r.arrayBuffer() : null; }).then(function (b) { if (b && b.byteLength) have.set(id, new Uint8Array(b)); }).catch(function () { /* there is none */ });
+      return Promise.race([read, new Promise(function (ok) { root.setTimeout(ok, 1000); })]);
+    }
+    function offer(M, id) {
+      now = null;
+      if (off || id === null || typeof M._ec_image_buffer !== 'function') return;
+      now = { id: id, build: -1 };
+      const b = have.get(id), p = b ? M._ec_image_buffer(b.length) : 0;
+      have.delete(id);
+      if (p) M.HEAPU8.set(b, p);
+    }
+    function step(M, ms) {
+      if (off || !now) return -1;
+      const b = M._ec_stat(10);
+      if (now.build < 0) now.build = b;
+      if (now.build !== b) { now = null; return -1; }          // its text was changed since: what is edited is not kept
+      const n = M._ec_image_step(ms);
+      if (n === 0) return 0;
+      const id = now.id; now = null;
+      if (n > 0) { const p = M._ec_image_made(), bytes = M.HEAPU8.slice(p, p + n); M._ec_image_drop(); keep(id, bytes); }
+      return -1;
+    }
+    function keep(id, bytes) {
+      return Promise.resolve().then(function () { return root.caches.open(name); }).then(function (c) {
+        return c.put(at(id), new root.Response(bytes, { headers: { 'content-type': 'application/octet-stream' } })).then(function () { return c.keys(); })
+          .then(function (k) { return Promise.all(k.slice(0, Math.max(0, k.length - KEEP)).map(function (q) { return c.delete(q); })); });
+      }).then(function () { return root.caches.keys(); }).then(function (k) {
+        return Promise.all(k.filter(function (x) { return x.indexOf(PREFIX) === 0 && x !== name; }).map(function (x) { return root.caches.delete(x); }));
+      }).catch(function () { off = true; });                    // (no room, or no storage here: not tried again in this visit)
+    }
+    return { ready: ready, offer: offer, step: step, keep: keep };
+  }
+
+  const api = { program: program, fetch: early, sha256: sha256, group: group, made: made };
   if (typeof module !== 'undefined' && module.exports) module.exports = function (r) { root = r; return api; };   // tests give their own window
   else { root.EP = root.EP || {}; root.EP.Load = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

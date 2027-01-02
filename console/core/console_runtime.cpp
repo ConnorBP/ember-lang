@@ -120,6 +120,10 @@ struct Module {
     std::vector<std::string> natives_gone;
     std::vector<ListPlace> places;
     std::vector<std::pair<uint32_t, uint32_t>> inner_slices;
+#if defined(EMBER_CART_IMAGES) && defined(__EMSCRIPTEN__)
+    struct ImageWork;
+    std::shared_ptr<ImageWork> image_work;   // the image of this game while it is made (image_step)
+#endif
     std::vector<std::shared_ptr<Type>> image_types;
     bool from_image = false;
 #if defined(EMBER_LOAD_HAS_THREADS)
@@ -680,8 +684,33 @@ std::string image_switches() {
     return std::to_string(kCartImageFormat) + "," + std::to_string(g_shader_see_gpu) + "," + std::to_string(int(glsl_text_kind())) + "," + std::to_string(g_layout_check) + "," + std::to_string(native_is_overridable("stick")) + "," + std::to_string(std::getenv("EMBER_SHADER_KEEP_PICTURE") != nullptr);
 }
 
-bool module_to_image(const Module& m, const std::string& warn_text, std::vector<uint8_t>* out, std::string* why) {
-    ImageWriter w(m.natives);
+#if defined(__EMSCRIPTEN__)
+// (no address of this program may lie in the globals' first values but the ones of `inner_slices`. Addresses are small numbers here, and looking for one among the bytes finds
+// plain numbers of the game: so the globals are asked by their types. One that can hold an address is a slice whose place is known, or holds nothing yet.)
+bool type_may_point(const Type* t, const StructLayoutTable& structs, int depth = 0) {
+    if (!t) return false;
+    if (t->is_slice || t->is_lambda || t->is_fn_handle || t->is_cross_module_handle || t->is_gc_ref || depth > 32) return true;
+    if (t->array_len > 0) return type_may_point(t->elem.get(), structs, depth + 1);
+    if (t->struct_name.empty()) return false;
+    const auto it = structs.find(t->struct_name);
+    if (it == structs.end()) return true;
+    for (const auto& f : it->second.fields) if (type_may_point(f.second.ty, structs, depth + 1)) return true;
+    for (const auto& v : it->second.variants) for (const auto& f : v.fields) if (type_may_point(f.ty, structs, depth + 1)) return true;
+    return false;
+}
+bool globals_hold_addresses(const Module& m, const std::vector<uint8_t>& block) {
+    for (const auto& kv : m.gb.types) {
+        const auto o = m.gb.offsets.find(kv.first), z = m.gb.sizes.find(kv.first);
+        if (o == m.gb.offsets.end() || z == m.gb.sizes.end() || uint64_t(o->second) + z->second > block.size()) return true;
+        if (!type_may_point(kv.second, m.layouts)) continue;
+        if (kv.second->is_slice && std::any_of(m.inner_slices.begin(), m.inner_slices.end(), [&](const auto& s) { return s.first == o->second; })) continue;
+        for (uint32_t i = 0; i < z->second; ++i) if (block[o->second + i]) return true;
+    }
+    return false;
+}
+#endif
+
+void image_front(ImageWriter& w, const Module& m, const std::string& warn_text) {   // what comes before the functions
     w.num(m.src.size());
     w.u8(m.shader_natives); w.u8(m.land_natives);
     w.num(m.natives_gone.size()); for (const std::string& s : m.natives_gone) w.str(s);
@@ -700,11 +729,15 @@ bool module_to_image(const Module& m, const std::string& warn_text, std::vector<
         if (at != m.gb.base + int64_t(s.second)) { w.refuse("a slice global that points elsewhere"); break; }
         std::memset(&block[s.first], 0, 8);
     }
+#if defined(__EMSCRIPTEN__)
+    if (globals_hold_addresses(m, block)) w.refuse("an address in the globals");
+#else
     for (size_t i = 0; i + 8 <= block.size(); ++i) {   // no other address may lie in it
         int64_t v;
         std::memcpy(&v, &block[i], 8);
         if (v >= m.gb.base && v <= m.gb.base + int64_t(block.size())) { w.refuse("an address in the globals"); break; }
     }
+#endif
     w.bytes(block);
     w.num(m.inner_slices.size());
     for (const auto& s : m.inner_slices) { int64_t at = 0; if (size_t(s.first) + 8 <= m.initial_image.size()) std::memcpy(&at, &m.initial_image[s.first], 8); w.num(s.first); w.num(s.second); w.u8(at != 0); }
@@ -723,7 +756,8 @@ bool module_to_image(const Module& m, const std::string& warn_text, std::vector<
     w.num(m.prog.globals.size()); for (const GlobalDecl& g : m.prog.globals) { w.str(g.name); w.str(g.ns); w.num(g.loc.line); w.num(g.loc.col); w.u8(g.is_const); }
     { const std::map<uint64_t, std::string> v(m.prog.index_names.begin(), m.prog.index_names.end()); w.num(v.size()); uint64_t last = 0; for (const auto& kv : v) { w.num(kv.first - last); last = kv.first; w.str(kv.second); } }
     w.num(m.dispatch.size());
-    w.fns(m.thfs);
+}
+void image_back(ImageWriter& w, const Module& m) {   // what comes after them
     w.num(m.shaders.list.size());
     for (const ShaderEntry& e : m.shaders.list) {
         w.str(e.name); w.snum(e.fn_slot); w.snum(e.drv_slot); w.num(e.loc.line); w.num(e.loc.col); w.snum(e.pw); w.snum(e.ph); w.u64(e.hash); w.u8(e.needs_pic); w.snum(e.twin); w.u8(e.for_endless); w.snum(e.grid); w.snum(e.gw); w.snum(e.gh); w.u8(e.gfloat);
@@ -736,6 +770,12 @@ bool module_to_image(const Module& m, const std::string& warn_text, std::vector<
         w.num(g.turn_cost.size()); for (const auto& kv : g.turn_cost) { w.snum(kv.first); w.snum(kv.second); }
     }
     w.num(m.shaders.turn_cost.size()); for (int v : m.shaders.turn_cost) w.snum(v);
+}
+bool module_to_image(const Module& m, const std::string& warn_text, std::vector<uint8_t>* out, std::string* why) {
+    ImageWriter w(m.natives);
+    image_front(w, m, warn_text);
+    w.fns(m.thfs);
+    image_back(w, m);
     *out = w.finish();
     if (!w.ok()) { if (why) *why = w.why(); return false; }
     return true;
@@ -843,7 +883,11 @@ bool jit_missing(const Module& m) {
 std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_jit) {
     try {
 #if defined(EMBER_CART_IMAGES)
+#if defined(__EMSCRIPTEN__)
+        const bool store = g_image_store != nullptr;   // (small games too: a browser compiles each function of the front end when it is called first, which costs more than the work itself)
+#else
         const bool store = want_jit && g_image_store && src.size() >= kImageLeastText;
+#endif
         if (store) {
             std::vector<uint8_t> bytes;
             LtMark lt;
@@ -871,7 +915,7 @@ std::unique_ptr<Module> compile(const std::string& src, DiagSink& d, bool want_j
         if (m) {
             // everything recorded so far is non-blocking
             m->warn_text = d.text;
-#if defined(EMBER_CART_IMAGES)
+#if defined(EMBER_CART_IMAGES) && !defined(__EMSCRIPTEN__)
             if (store && !jit_missing(*m)) {   // (a third of a second on the handheld for the largest game: beside the game, not before its first picture)
                 const auto job = [mod = m.get(), to = g_image_store, switches = image_switches()] {
                     try {
@@ -1401,6 +1445,84 @@ void wait_cart_image() {
 void set_cart_image_store(CartImageStore* s) { wait_cart_image(); g_image_store = s; }
 #endif
 
+#if defined(EMBER_CART_IMAGES) && defined(__EMSCRIPTEN__)
+// The images the web page keeps (docs/planning/plan_WEB_RUNTIME.md, 7). What the page gets begins with what it belongs to: the switches, a mark of the text and one of the
+// bytes that follow. What it offers is right for the next load only, and is used when all of it fits. That program and image are of one build is the page's to see (it
+// knows the build, this code does not); the marks are against a mix-up and against damage, not against malice: whoever can write into the page's store is the page.
+namespace {
+constexpr char kOfferMagic[8] = {'E', 'M', 'O', 'F', 'F', 'E', 'R', '1'};
+uint64_t bytes_mark(const uint8_t* p, size_t n) {
+    uint64_t h = 0x9E3779B97F4A7C15ull ^ n, v = 0;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) { std::memcpy(&v, p + i, 8); h = (h ^ v) * 0xFF51AFD7ED558CCDull; h ^= h >> 32; }
+    v = 0;
+    if (i < n) std::memcpy(&v, p + i, n - i);
+    h = (h ^ v) * 0xC4CEB9FE1A85EC53ull;
+    return h ^ (h >> 29);
+}
+std::vector<uint8_t> offer_head(const std::string& src, const std::string& switches) {
+    std::vector<uint8_t> h(kOfferMagic, kOfferMagic + 8);
+    for (const uint64_t v : {uint64_t(switches.size()), bytes_mark(reinterpret_cast<const uint8_t*>(src.data()), src.size())}) { const uint8_t* p = reinterpret_cast<const uint8_t*>(&v); h.insert(h.end(), p, p + 8); }
+    h.insert(h.end(), switches.begin(), switches.end());
+    return h;
+}
+struct OfferStore : CartImageStore {
+    std::vector<uint8_t> offered;
+    bool get(const std::string& src, const std::string& switches, std::vector<uint8_t>& out) override {
+        const std::vector<uint8_t> h = offer_head(src, switches);
+        const size_t at = h.size() + 8;
+        if (offered.size() <= at || !std::equal(h.begin(), h.end(), offered.begin())) return false;
+        uint64_t mark = 0;
+        std::memcpy(&mark, &offered[h.size()], 8);
+        if (mark != bytes_mark(&offered[at], offered.size() - at)) return false;
+        out.assign(offered.begin() + std::ptrdiff_t(at), offered.end());
+        return true;
+    }
+    void put(const std::string&, const std::string&, std::vector<uint8_t>&&) override {}
+};
+OfferStore g_offer;
+}  // namespace
+// The image of the running game while it is made, one function at a time. It goes with the module.
+struct Module::ImageWork {
+    ImageWriter w;
+    size_t next = 0;
+    std::vector<uint8_t> made;
+    explicit ImageWork(const Module& m) : w(m.natives) { image_front(w, m, m.warn_text); w.fns_begin(); }
+};
+uint8_t* image_buffer(int n) {
+    if (n <= 0 || n > 64 * 1024 * 1024) return nullptr;
+    g_offer.offered.assign(size_t(n), 0);
+    return g_offer.offered.data();
+}
+int image_step(int max_ms) {
+    if (!g_rt.mod || g_rt.mod->from_image) return -1;
+    Module& m = *g_rt.mod;
+    const double end = emscripten_get_now() + max_ms;
+    if (!m.image_work) { m.image_work = std::make_shared<Module::ImageWork>(m); if (emscripten_get_now() >= end) return 0; }
+    Module::ImageWork& k = *m.image_work;
+    if (!k.w.ok()) return -1;
+    if (k.made.empty()) {
+        while (k.next < m.thfs.size()) { k.w.fns_one(m.thfs[k.next++]); if (emscripten_get_now() >= end) return k.w.ok() ? 0 : -1; }
+        k.w.fns_end();
+        image_back(k.w, m);
+        if (!k.w.ok()) return -1;
+        const std::vector<uint8_t> body = k.w.finish();
+        k.made = offer_head(m.src, image_switches());
+        const uint64_t mark = bytes_mark(body.data(), body.size());
+        k.made.insert(k.made.end(), reinterpret_cast<const uint8_t*>(&mark), reinterpret_cast<const uint8_t*>(&mark) + 8);
+        k.made.insert(k.made.end(), body.begin(), body.end());
+    }
+    return int(k.made.size());
+}
+const uint8_t* image_made() { return g_rt.mod && g_rt.mod->image_work ? g_rt.mod->image_work->made.data() : nullptr; }
+void image_drop() { if (g_rt.mod) g_rt.mod->image_work.reset(); }
+bool image_used() { return g_rt.mod && g_rt.mod->from_image; }
+struct OfferScope {   // what was offered is for one load, however it ends
+    OfferScope() { g_image_store = g_offer.offered.empty() ? nullptr : &g_offer; }
+    ~OfferScope() { g_image_store = nullptr; std::vector<uint8_t>().swap(g_offer.offered); }
+};
+#endif
+
 int runtime_load_bad_length() {
     Runtime& R = g_rt;
     R.diag.clear();
@@ -1417,6 +1539,9 @@ int runtime_load(const char* src, size_t len, int flags) {
     R.kept = R.added = R.reset_n = 0;
     DiagSink sink;
     std::unique_ptr<Module> nm;
+#if defined(EMBER_CART_IMAGES) && defined(__EMSCRIPTEN__)
+    const OfferScope offer;
+#endif
     if (len > size_t(kMaxSourceBytes)) {
         sink.add("load", 0, 0,
                  "source too large (" + std::to_string(len) + " bytes, max " + std::to_string(kMaxSourceBytes) + ")");

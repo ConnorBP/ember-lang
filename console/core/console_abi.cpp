@@ -10,6 +10,7 @@
 #include "ember_console.hpp"
 #include "console_blob.hpp"
 #include "console_vox_region.hpp"
+#include "cart_image.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -52,6 +53,16 @@ EC_API int ec_load(int len, int flags) {
     if (len < 0 || len > g_src_cap || g_src.empty()) return ember::console::runtime_load_bad_length();
     return ember::console::runtime_load(g_src.data(), size_t(len), flags);
 }
+
+#if defined(EMBER_CART_IMAGES) && defined(__EMSCRIPTEN__)
+// The compiled form of a game (cart_image.hpp): the page fills ec_image_buffer(n) just before the ec_load of the same text, and has the one of the running game made by
+// ec_image_step beside the game, to keep it for the next visit.
+EC_API uint8_t* ec_image_buffer(int n) { return ember::console::image_buffer(n); }
+EC_API int ec_image_step(int max_ms) { return ember::console::image_step(max_ms); }
+EC_API const uint8_t* ec_image_made(void) { return ember::console::image_made(); }
+EC_API void ec_image_drop(void) { ember::console::image_drop(); }
+EC_API int ec_image_used(void) { return ember::console::image_used() ? 1 : 0; }
+#endif
 
 EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry) {
     const int axes[4] = {lx, ly, rx, ry};

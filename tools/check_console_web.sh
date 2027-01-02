@@ -763,6 +763,10 @@ wave2_cart_wasm() {
   grep -q '^cart_wasm_test: PASS$' "$LOGDIR/cart_wasm.log" || { show_log 20 "$LOGDIR/cart_wasm.log"; echo "::error::cart_wasm_test printed no PASS line"; sub_rc=1; }
   grep -q 'ok limits: .* compiled' "$LOGDIR/cart_wasm.log" || { echo "::error::cart_wasm_test compiled no cart (every check passes when everything falls back to the interpreter)"; sub_rc=1; }
   echo "== cart_wasm_test: $((SECONDS - t_cw)) s (time is information only)"
+  # cart_image_web_test: the compiled form of a game that the page keeps for the next visit, every game from it against the same from its text (the whole of it is a ctest of
+  # the module's build); skips itself on a module that keeps none
+  node "$ROOT/console/tests/cart_image_web_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" --quick > "$LOGDIR/cart_image_web.log" 2>&1 || { show_log 40 "$LOGDIR/cart_image_web.log"; echo "::error::cart_image_web_test failed"; sub_rc=1; }
+  grep -q '^cart_image_web_test: \(PASS$\|SKIP\)' "$LOGDIR/cart_image_web.log" || { show_log 20 "$LOGDIR/cart_image_web.log"; echo "::error::cart_image_web_test printed no PASS line"; sub_rc=1; }
   return "$sub_rc"
 }
 

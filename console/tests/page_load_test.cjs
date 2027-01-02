@@ -76,6 +76,51 @@ function page(program, glue) {   // a window with the start script's results; gl
     await g(); await Promise.all([g(), g()]);
     check(seen.join() === 'one.js,two.js,three.js', 'the next use loads the group, in its order, and it is loaded once');
   }
+  // ---- the compiled form of games, kept (EP.Load.made): a storage and a console that only note what they are asked ----
+  {
+    const shelf = () => {   // Cache Storage in memory; fail: what throws
+      const all = new Map(), o = { all, fail: '', slow: false };
+      const cache = (n) => ({ put: async (u, r) => { if (o.fail === 'put') throw new Error('QuotaExceededError'); all.get(n).delete(u); all.get(n).set(u, r); }, keys: async () => [...all.get(n).keys()], delete: async (u) => all.get(n).delete(u) });
+      o.caches = { open: async (n) => { if (o.fail === 'open') throw new Error('SecurityError'); if (!all.has(n)) all.set(n, new Map()); return cache(n); }, keys: async () => [...all.keys()], delete: async (n) => all.delete(n),
+        match: async (u, q) => { if (o.slow) return new Promise(() => {}); if (o.fail === 'match') throw new Error('broken'); const c = all.get(q.cacheName); return c && c.has(u) ? c.get(u).clone() : undefined; } };
+      return o;
+    };
+    const engine = () => { const M = { HEAPU8: new Uint8Array(4096), build: 1, left: 2, offered: null, steps: 0, _ec_stat: () => M.build, _ec_image_buffer: (n) => { M.offered = n; return 100; }, _ec_image_step: () => { M.steps++; return M.left-- > 0 ? 0 : 5; }, _ec_image_made: () => 200, _ec_image_drop: () => { M.dropped = true; } }; M.HEAPU8.set([9, 8, 7, 6, 5], 200); return M; };
+    const win = (sh) => ({ caches: sh && sh.caches, Response, URL, setTimeout: (f) => setTimeout(f, 20), location: { origin: 'https://x.test', pathname: '/app/' } });
+    const rest = () => new Promise((ok) => setTimeout(ok, 30));
+    const sh = shelf(), first = load(win(sh)).made('b1'), M = engine();
+    await first.ready('hello'); first.offer(M, 'hello');
+    check(M.offered === null, 'the first visit has nothing to offer');
+    check(first.step(M, 2) === 0 && first.step(M, 2) === 0 && first.step(M, 2) === -1 && M.dropped === true, 'the entry is made a piece at a time beside the game');
+    await rest();
+    check(sh.all.has('ember-made-b1') && [...sh.all.get('ember-made-b1').keys()].join() === 'https://x.test/app/made/hello', 'and kept under the game\'s name, in the cache of this build');
+    check(first.step(M, 2) === -1 && M.steps === 3, 'once is enough');
+    const next = load(win(sh)).made('b1'), N = engine(); N.HEAPU8.fill(0);
+    await next.ready('hello'); next.offer(N, 'hello');
+    check(N.offered === 5 && N.HEAPU8.slice(100, 105).join() === '9,8,7,6,5', 'the next visit offers the same bytes');
+    N.offered = null; next.offer(N, 'hello');
+    check(N.offered === null, 'for one load');
+    const other = load(win(sh)).made('b2'), O = engine();
+    await other.ready('hello'); other.offer(O, 'hello');
+    check(O.offered === null, 'a program of another build finds nothing');
+    while (other.step(O, 2) === 0); await rest();
+    check([...sh.all.keys()].join() === 'ember-made-b2', 'and takes the old build\'s cache away when it keeps its first');
+    sh.all.set('ember-pocket-v1', new Map());
+    const P = engine(); await other.ready('pong'); other.offer(P, 'pong'); while (other.step(P, 2) === 0); await rest();
+    check(sh.all.has('ember-pocket-v1'), 'the worker\'s cache is not touched');
+    { const E = engine(), e = load(win(sh)).made('b2'); e.offer(E, 'hello'); e.step(E, 2); E.build = 2; check(e.step(E, 2) === -1 && E.steps === 1, 'a game whose code is changed meanwhile is not kept'); }
+    { const E = engine(), e = load(win(sh)).made('b2'); e.offer(E, null); check(e.step(E, 2) === -1 && E.steps === 0, 'nor one that is not the page\'s to keep'); }
+    { const many = load(win(sh)).made('b2'); for (let i = 0; i < 45; i++) await many.keep('g' + i, new Uint8Array([1])); const k = [...sh.all.get('ember-made-b2').keys()]; check(k.length === 40 && k[39].endsWith('/g44') && !k.some((u) => u.endsWith('/hello')), 'forty are kept, the oldest go'); }
+    for (const how of ['open', 'put']) {
+      const bad = shelf(); bad.fail = how; const e = load(win(bad)).made('b1'), E = engine();
+      await e.ready('hello'); e.offer(E, 'hello'); while (e.step(E, 2) === 0); await rest();
+      E.left = 2; const n = E.steps; e.offer(E, 'pong'); check(e.step(E, 2) === -1 && E.steps === n, 'a storage that refuses (' + how + ') is asked once and the game goes on');
+    }
+    { const bad = shelf(); bad.fail = 'match'; const e = load(win(bad)).made('b1'), E = engine(); check((await why(e.ready('hello'))) === '', 'a storage that cannot be read is no error'); e.offer(E, 'hello'); check(E.offered === null, 'and gives nothing'); }
+    { const slow = shelf(); slow.slow = true; check((await why(load(win(slow)).made('b1').ready('hello'))) === '', 'one that never answers is not waited for'); }
+    { const box = win(shelf()); box.top = {}; box.self = box; const f = load(box).made('b1'), E = engine(); await f.ready('hello'); f.offer(E, 'hello'); check(f.step(E, 2) === -1 && E.steps === 0, 'a page in a frame keeps nothing'); }
+    { const none = load(win(null)).made('b1'), E = engine(); await none.ready('hello'); none.offer(E, 'hello'); check(none.step(E, 2) === -1 && E.steps === 0, 'a browser without such a storage makes none'); }
+  }
   console.log(checks + ' checks, ' + fails + ' failed');
   console.log('page_load_test: ' + (fails ? 'FAIL' : 'PASS'));
   process.exit(fails ? 1 : 0);

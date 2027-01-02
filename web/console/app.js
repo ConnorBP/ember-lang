@@ -216,6 +216,8 @@
   // length and SHA-256, and a text is used only when both match). Such a cart is { lazy: true, orig: '' } until its text is in; nothing reads orig
   // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
   let cartFetch = null;
+  let madeGames = null;           // the compiled form of games, kept from one visit to the next (page_load.js); null where nothing is kept
+  const isKept = function (c) { return !!c && (!!c.shipped || c.id === 'launcher'); };
   const gameBoards = new Map();   // id -> { board: { best, show } } of the games whose boards are not plain numbers (the list of games): for the practice scoreboard
   function lazyCart(id) { return { id: id, title: id.toUpperCase().replace(/_/g, ' '), orig: '', lazy: true, shipped: true }; }
   function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
@@ -260,7 +262,7 @@
   function cartTextReady(c) {                           // a Promise that settles when the text of c is in (rejects with a reason when it cannot be had)
     if (!c || !c.lazy) return Promise.resolve(c);
     if (!cartFetch) return Promise.reject(new Error('the games cannot be fetched here'));
-    return cartFetch.text(c.id).then(function (text) { fillShipped(c, text); return c; });
+    return Promise.all([cartFetch.text(c.id), madeGames && madeGames.ready(c.id)]).then(function (r) { fillShipped(c, r[0]); return c; });
   }
   function allCartTexts() {                             // every shipped game's text, for what walks all of them (export, a new cart from Hello)
     return Promise.all(carts.filter(function (c) { return c.lazy; }).map(function (c) { return cartTextReady(c).catch(function (e) { addLog('the text of ' + c.id + ' could not be fetched: ' + ((e && e.message) || e), 'warn'); }); }));
@@ -307,6 +309,7 @@
     holdStart(text);
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
+      if (madeGames && (flags & 1)) madeGames.offer(M, isKept(cartById(cartId)) ? cartId : null);
       const rc = M._ec_load(bytes.length, flags);
       // A game that starts afresh (rc 0, also by a swap when the @entry before had stopped; or its @entry stopped just now) has empty big-save slots: they are handed over again
       if (rc === 0 || (rc === -2 && M._ec_stat(12) !== 2)) { blobBind(cartId, text); regionBind(cartId); }
@@ -358,6 +361,7 @@
   function compileStep(spent) {
     if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
     const st = safe(function () { return M._ec_wasm_step(Math.max(4, Math.min(10, Math.floor(13 - spent)))); });
+    if (st !== 1 && st !== ABORT && madeGames) safe(function () { madeGames.step(M, 2); });
     if (st !== 2 && st !== 3) return;
     const key = cartId + ':' + st;
     if (key === backendLogged) return;
@@ -2591,9 +2595,10 @@
   }
 
   function shortCount(n) { return n < 1000 ? String(n) : (Math.round(n / 100) / 10) + 'k'; }
+  function byThousands(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, ','); }   // (toLocaleString sets up the browser's languages first: 50 ms on a slow phone)
   function compiledSizeLogSuffix() {
     const ops = stat(14);
-    return ops > 0 ? ' ' + MID + ' ' + ops.toLocaleString('en-US') + ' ops, ' + stat(15).toLocaleString('en-US') + ' literal bytes' : '';
+    return ops > 0 ? ' ' + MID + ' ' + byThousands(ops) + ' ops, ' + byThousands(stat(15)) + ' literal bytes' : '';
   }
   function compiledOpsSuffix() {
     const ops = stat(14);
@@ -3947,7 +3952,7 @@
     if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
     if (HASH !== '#js' && QS.get('js') !== '1') {
       if (window.EmberStart && EmberStart.program) {
-        try { const p = await EP.Load.program(loadScript); factory = p.make; factoryName = 'createEmberConsole'; return p.M; }
+        try { const p = await EP.Load.program(loadScript); factory = p.make; factoryName = 'createEmberConsole'; if (!EMBED && !LIVE && store.ls()) madeGames = EP.Load.made(p.build); return p.M; }
         catch (e) { addLog('the program in two halves: ' + String((e && e.message) || e) + '; taking the single file', 'warn'); }
       }
       try { return await tryModule('ember_console.js', 'createEmberConsole'); }
@@ -5622,7 +5627,7 @@
     else if (bootLink && !heldLinkMarker && !LIVE) {
       startPreview(bootLink);
       if (EMBED) el.embedOpen.href = Share.shareBase(location, false) + location.hash;
-    } else coldLoadCart(prefs.cart);
+    } else { if (madeGames) await madeGames.ready(prefs.cart); coldLoadCart(prefs.cart); }
     if (heldLinkMarker) showHungLink(bootLink);
     else if (!shared.ok && !shared.none) {
       if (EMBED) { el.embedNote.textContent = 'This shared cart could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
