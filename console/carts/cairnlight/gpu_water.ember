@@ -6,6 +6,7 @@
 // One number says what water it is, gl_wide (water_tick): a pond hardly moves, a lake has the wind's patches, the open sea has swell and lines of foam.
 // What lives on it (the game's half is long_drift.ember): in a river the ripples drift along the bed, rings spread where something falls in or wades and where sleet falls, the boat you row draws its wake.
 // (What it costs on the handheld's chip is decided less by these sums than by how many numbers live at once in `land`: the water has a way of its own there, beside the land's.)
+// (How long the chip BUILDS it, about six seconds, is measured with one version of `land` a start: several in one cart build one after another, and then one of them takes 20 to 29 s whatever its text is.)
 
 global gl_wide: f32;           // the water round the player: 0 a pond, 1 a lake or a river, 2 the open sea; it changes slowly
 global gl_wind: f32;           // (from it) how strongly the wind ruffles the water
@@ -40,32 +41,25 @@ fn hump(x: f32) -> f32 { return max(1.0 - abs(x), 0.0); }
 // how a river runs, in sevenths of its full speed: at a place of gl_wat, and between two of them
 fn run_at(x: f32, z: f32) -> vec3 { let b = gl_wat[(floor(x) as i64 & 15) + (floor(z) as i64 & 15) * 16] as i64; return vec3((b & 15) as f32 - 8.0, 0.0, (b >> 4) as f32 - 8.0); }
 fn river(x: f32, z: f32) -> vec3 { let a = run_at(x, z); return a + (run_at(x + 1.0, z) - a) * fract(x); }
-// In a river the place itself drifts: each pixel looks a little upstream, farther and farther, for four seconds, then begins anew, somewhere else across the river; two such looks, half a turn apart, take over from each other, each
-// gone when it begins anew. So the ripples are never torn, however the river winds, nothing comes back, and where it does not run both are the still water's own. The wind has less hold there (run.y: the time lags).
-// p: the place and the time (y); c: the turns of the look so far
-fn look(p: vec3, run: vec3, c: f32) -> vec3 { let j = fract(floor(c) * 0.618034) * 6.0 - 3.0; return p - run * (fract(c) * 4.0 - 2.0) + vec3(-run.z, 0.0, run.x) * j; }
-fn swell(p: vec3, s: f32) -> f32 { return sin(p.x * 0.417243 + p.z * 0.220893 - p.y * 0.8 + 1.3 * s); }
+// a bit of foam in one cell of m + 1
+fn fleck(x: f32, z: f32, big: f32, m: i64) -> bool {
+    let i = floor(x) as i64; let j = floor(z) as i64; let h = (i * 73856093) ^ (j * 83492791); let u = fract(x) - 0.5; let v = fract(z) - 0.5;
+    return ((h ^ (h >> 13)) & m) == 0 && u * u + v * v < big;
+}
 // the ripples at a place and a time: how high they stand, the part of their slopes across the wind, and the wave of the wind that carries them
 fn rip(w: vec3, a: f32, o: f32, f: f32, nb: f32) -> vec3 {
     let b = sin(w.x * 1.055379 - w.z * 0.220893 - w.y * 1.2 + 1.2 * a) * nb; let odd = (o as i64 & 1) == 1;
     let k = (1 << (o as i64 + 3)) as f32 * 0.0030679616; let u = w.x * k; let v = w.z * k; let be = 1.2 * b + a - w.y * 0.24 * (o + 4.0);
-    let p = sin((odd ? u * 2.0 + v * 2.5 : u * 3.0 + v * 0.5) + be) * (1.0 - f);
-    let r = sin((odd ? u * 3.0 - v * 4.0 : u * 5.0 - v * 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
-    let q = sin((odd ? u * 6.0 + v : u * 4.0 + v * 5.0) + be - w.y * 0.24) * f;
+    let p = sin(u * (odd ? 2.0 : 3.0) + v * (odd ? 2.5 : 0.5) + be) * (1.0 - f);
+    let r = sin(u * (odd ? 3.0 : 5.0) - v * (odd ? 4.0 : 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
+    let q = sin(u * (odd ? 6.0 : 4.0) + v * (odd ? 1.0 : 5.0) + be - w.y * 0.24) * f;
     return vec3(p + q + r, (odd ? p - q : q - p) * 0.31 - r * 0.7, b);      // (they do not run the same way)
 }
-// the slopes the rings give (x, z): three crests behind a front that runs a block a second
-fn ring_way(x: f32, q: i64) -> f32 { return fract(x * 0.015625 - gl_wat[q] as f32 * 0.00390625 + 0.5) * 64.0 - 32.0; }
-fn rings(x: f32, z: f32) -> vec3 {
-    let mut s: vec3;
-    for (let mut q = 256; q < 280; q += 4) {
-        let u = ring_way(x, q);
-        if (abs(u) < 3.5) {
-            let v = vec3(u, 0.0, ring_way(z, q + 1)); let d = length(v) + 0.01; let r = (((frame() >> 1) - gl_wat[q + 2] as i64) & 255) as f32 * 0.03125;      // (how far its front has come)
-            s = s + v * (sin((d - r) * 15.0) * hump((d - r + 0.35) * 2.2) * clamp(gl_wat[q + 3] as f32 * 0.005 - r * 0.32, 0.0, 0.5) / d);
-        }
-    }
-    return s;
+// the slopes a ring gives a place (x, z) seen from the eye: three crests behind a front that runs a block a second
+fn ring_at(q: Ring, x: f32, z: f32) -> vec3 {
+    let u = x - q.x; let v = z - q.z; let d = sqrt(u * u + v * v) + 0.01; let e = (d - q.r + 0.35) * 2.2;
+    if (abs(e) > 1.0 || q.h <= 0.0) { return vec3(0.0, 0.0, 0.0); }
+    return vec3(u, 0.0, v) * (sin(e * 6.818 - 5.25) * (1.0 - abs(e)) * q.h / d);
 }
 // sleet: a net of cells turned by (c, s), in each a drop now and then, somewhere else every time, and the slopes of its small ring
 fn drops(x: f32, z: f32, c: f32, s: f32, t: f32) -> vec3 {
@@ -75,55 +69,57 @@ fn drops(x: f32, z: f32, c: f32, s: f32, t: f32) -> vec3 {
 }
 
 // x, z: the true place modulo 4,096. Every wave has a whole number of turns there, so nothing jumps when the window of the endless land moves.
-// (The order is the price: as few numbers as possible live at once here, one more has cost the chip half a millisecond a picture.)
+// (The order is the price: as few numbers as possible live at once here, one more has cost the chip half a millisecond a picture. So what lives on the water comes first, behind one question, and the wind, the distance and
+// the place are brought to five numbers before the ripples: am how high they stand, ph the turn of their strength, lo the tone of the wind's patch, th the crest from which a line of foam shows, calm.)
 fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
-    let t = frame() as f32 * 0.0167; let row = far * 0.009 / max(-d.y, 0.01);      // how many blocks of water a row of the picture covers here
-    let s = sin(z * 0.196350 - x * 0.073631 + t * 0.1); let l0 = 2.75 - log(row) * 1.442695; let fa = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);      // where a row covers a whole patch of wind there are none
+    let t = frame() as f32 * 0.0167; let mut w: Wave; let mut sx = 0.0; let mut sz = 0.0; let mut up = 0.0; w.crest = -9.0;
+    if (gl_live > 0 && far < 17.0) {          // what lives on the water near by
+        let i = d.x * far; let j = d.z * far;
+        if (i > gl_box.x && i < gl_box.r && j > gl_box.z && j < gl_box.h) {
+            let r = ring_at(gl_r0, i, j) + ring_at(gl_r1, i, j) + ring_at(gl_r2, i, j) + ring_at(gl_r3, i, j) + ring_at(gl_r4, i, j) + ring_at(gl_r5, i, j); sx += r.x; sz += r.z;
+        }
+        // (sleet: two nets, askew to each other and to the land)
+        if (gl_rain > 0.0) { let r = (drops(x, z, 1.0, 0.75, t) + drops(x, z, 0.5, -1.0, t)) * gl_rain * clamp(1.3 - far * 0.075, 0.0, 0.8); sx += r.x; sz += r.z; }
+        if (gl_bw > 0.0) {          // the wake: two arms from the bow, each a row of short waves, and the stirred water behind the stern (e: how far behind the bow, l: how far beside the way the boat came)
+            let e = 1.4 - i * gl_bs - j * gl_bc; let k = max(e - 1.4, 0.0); let l = abs(i * gl_bc - j * gl_bs - k * k * gl_bb);
+            if (e > 0.0 && e < 16.0 && l < 0.7 + e * 0.38) {
+                let h = gl_bw * min(e, 1.0 - e * 0.0625); let v = h * hump(l / (0.6 + k * 0.05)) * clamp(k - 0.8, 0.0, 1.0);
+                up = h * hump((l - 0.3 - e * 0.33) / (0.25 + e * 0.05) + 0.7) * (0.15 + 0.45 * cos(e * 5.4 - l * 3.8));
+                if (fleck(x * 3.0, z * 3.0, v * 0.25, 3)) { w.crest = v > 0.6 ? 2.0 : 1.7; }
+            }
+        }
+    }
+    let row = far * 0.009 / max(-d.y, 0.01);      // how many blocks of water a row of the picture covers here
+    let s = sin(z * 0.196350 - x * 0.073631 + t * 0.1); let l0 = 2.75 - log(row) * 1.442695; let o = clamp(floor(l0), -3.0, 6.0); let f = clamp(l0 - o, 0.0, 1.0);
+    let fa = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);      // where a row covers a whole patch of wind there are none
     let gust = clamp(0.5 + 2.0 * fa * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
     // the swell and the waves of the wind; each is gone where it is seven rows of the picture long: finer than that it would only tear the ripples
-    let p = vec3(x, t, z); let mut a = swell(p, s);
+    let mut a = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s);
     // lines of foam on the crests of the swell, on wide water only: one or two pixels wide, where the wind blows; they thin out toward the eye and are gone at eight blocks, and far off, where they would be dashes
-    let fo = a + 0.04 * gust + 0.16 * gl_swell - 1.2 - max(0.13 - far * 0.01, 0.0);
-    let na = clamp(1.4 - row * 0.73, 0.0, 1.0);
-    a = a * na; let nb = clamp(1.4 - row * 1.7, 0.0, 1.0);
-    // the ripples: two waves, the second half as long as the first, and a third across them where they change over
-    let o = clamp(floor(l0), -3.0, 6.0); let f = clamp(l0 - o, 0.0, 1.0); let mut q: vec3; let mut run: vec3; let mut foam = 0.0;
+    let c = d.x * 0.88 + d.z * 0.47;      // (how wide a pixel is across the crest: seen along it, a line would be a bar)
+    let th = (1.2 + max(0.13 - far * 0.01, 0.0) - a - 0.04 * gust - 0.16 * gl_swell) / (max(min(mix(far * far * 0.00008, row * row, c * c), clamp(1.6 - row, 0.0, 0.5)), 0.0001) * 0.06) - 1.0;
+    let mut am = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))); let lo = (0.5 - gust) * 0.36 * gl_wind; let nb = clamp(1.4 - row * 1.7, 0.0, 1.0); let ph = x * 0.220893 + z * 0.343612 - t * 0.4;
+    a = a * clamp(1.4 - row * 0.73, 0.0, 1.0);
+    // In a river the place itself drifts: each pixel looks a little upstream, farther and farther, for five seconds, then begins anew somewhere else across the river. Round that moment the ripples lie down there: a calm
+    // band that runs over the water, as rivers have them. So they are never torn, however the river winds, nothing comes back, and where the river does not run it is the still water's picture. The wind has less hold there.
+    // (Two such looks that fade into each other cost the handheld's chip 1.7 ms a picture, this one half a millisecond.)
+    let mut p = vec3(x, t, z); let mut calm = 1.0;
     if (gl_rv > 0 && gl_light == 0 && far < 48.0) {
-        let u = x * 0.125; let v = z * 0.125; run = river(u, v); run = (run + (river(u, v + 1.0) - run) * fract(v)) * clamp(0.43 - far * 0.009, 0.0, 0.143);
+        let u = x * 0.125; let v = z * 0.125; let mut run = river(u, v); run = (run + (river(u, v + 1.0) - run) * fract(v)) * clamp(0.473 - far * 0.0099, 0.0, 0.157);      // (the full speed: 1.1 blocks a second)
+        let sp = min(abs(run.x) + abs(run.z), 1.0); let c = t * 0.2 + s * 0.25; let k = fract(c); let j = fract(floor(c) * 0.618034) * 6.0 - 3.0; run.y = sp * 0.8;
+        p = p - run * (k * 5.0 - 2.5) + vec3(-run.z, 0.0, run.x) * j; calm = 1.0 - min(sp * 20.0, 1.0) * max(1.0 - min(k, 1.0 - k) * 8.0, 0.0);
+        if (far < 18.0 && sp > 0.9 && fleck(p.x * 3.0, p.z * 3.0, calm * 0.06, 63)) { w.crest = 1.7; }      // (bits of foam go with it)
     }
-    let sp = min(abs(run.x) + abs(run.z), 1.0);
-    if (sp > 0.02) {
-        run = run * 1.1; run.y = sp * 0.8;      // (the full speed: 1.1 blocks a second)
-        let c = t * 0.25 + s * 0.25; let m = abs(2.0 * fract(c) - 1.0);           // (0: the first look alone)
-        let e = look(p, run, c); let h = look(p, run, c + 30.5); let u = rip(e, swell(e, s) * na, o, f, nb);
-        q = (u + (rip(h, swell(h, s) * na, o, f, nb) - u) * m) * (1.0 + sp * m * (1.0 - m));
-        if (far < 18.0) { let k = m < 0.5 ? e : h; foam = gl_noise(k.x * 2.7, k.z * 2.7) * sp - min(m, 1.0 - m) * 0.27 - far * 0.004; }      // (bits of foam go with it)
-    } else { q = rip(p, a, o, f, nb); }
-    let b = q.z; let mut g = q.x; let am = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
-    let mut w: Wave; w.crest = foam > 0.87 ? 1.7 : min(g + 0.35 * b, 1.4); w.sway = 0.7 * b + 0.6 * g; let c = d.x * 0.88 + d.z * 0.47;      // (how wide a pixel is across the crest: seen along it, a line would be a bar)
-    if (fo + min(mix(far * far * 0.00008, row * row, c * c), clamp(1.6 - row, 0.0, 0.5)) * (0.06 + 0.06 * w.crest) > 0.0) { w.crest = 2.0; }      // (the ripples break it)
-    g = g * am; let hi = a * (0.03 + 0.11 * gl_swell); let mut up = 0.0;
-    let mut sx = hi * 0.88 + b * 0.05 + g * 0.8 - q.y * am * 0.5; let mut sz = hi * 0.47 - b * 0.01 + g * 0.47 + q.y * am;
-    if (frame() < gl_rg && far < 14.0) { let r = rings(x, z); sx += r.x; sz += r.z; }
-    // (sleet: two nets, askew to each other and to the land)
-    if (gl_rain > 0.0 && far < 17.0) { let r = (drops(x, z, 1.0, 0.75, t) + drops(x, z, 0.5, -1.0, t)) * gl_rain * clamp(1.3 - far * 0.075, 0.0, 0.8); sx += r.x; sz += r.z; }
-    if (gl_bw > 0.0) {          // the wake: two arms from the bow, each a row of short waves, and the stirred water behind the stern (e: how far behind the bow, l: how far beside the way the boat came)
-        let i = d.x * far; let j = d.z * far; let e = 1.4 - i * gl_bs - j * gl_bc; let k = max(e - 1.4, 0.0); let l = abs(i * gl_bc - j * gl_bs - k * k * gl_bb);
-        let h = gl_bw * clamp(e, 0.0, 1.0 - e * 0.0625); let v = h * hump(l / (0.6 + k * 0.05)) * clamp(k - 0.8, 0.0, 1.0);
-        up = h * hump((l - 0.3 - e * 0.33) / (0.25 + e * 0.05) + 0.7) * (0.15 + 0.45 * cos(e * 5.4 - l * 3.8));
-        if (v > 0.05 && v + gl_noise(x * 3.3, z * 3.3) > 1.25) { w.crest = v > 0.6 ? 2.0 : 1.7; }
-    }
+    // the ripples: two waves, the second half as long as the first, and a third across them where they change over
+    let q = rip(p, a, o, f, nb) * calm; let b = q.z; am = am * (1.0 + 0.6 * nb * sin(ph + 1.5 * b)); let g = q.x * am; am = am * q.y;
+    let cr = min(q.x + 0.35 * b, 1.4); w.sway = 0.7 * b + 0.6 * q.x; w.crest = max(w.crest, cr > th ? 2.0 : cr);      // (the ripples break the lines)
+    let hi = a * (0.03 + 0.11 * gl_swell); sx += hi * 0.88 + b * 0.05 + g * 0.8 - am * 0.5; sz += hi * 0.47 - b * 0.01 + g * 0.47 + am;
     let ws = d.x * sx + d.z * sz; w.dir = vec3(d.x - 2.0 * d.y * sx, abs(2.0 * ws - d.y) + 0.07, d.z - 2.0 * d.y * sz);
-    let e = 1.0 - clamp(-d.y - ws * 1.5, 0.0, 1.0); w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + (0.5 - gust) * 0.36 * gl_wind + up, 1.0, e * e * e); return w;
+    let e = 1.0 - clamp(-d.y - ws * 1.5, 0.0, 1.0); w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + lo + up, 1.0, e * e * e); return w;
 }
 
-// how light the water is by its depth: four looks along the bent ray, a block deeper each, and every one that meets the ground adds a small step (in hundredths, times 128): so a bed of
-// uneven blocks is a soft tint and no pattern of cells. With it the ground's block id where it lies one block under the surface (it shows through there), else 0. The reads are independent of each other, so the chip issues them together.
-fn bed_at(at: vec3, hy: i64, sx: f32, sz: f32, k: f32, n: i64) -> i64 {
-    let i = vox[floor(at.x + sx * k) as i64, hy - k as i64, floor(at.z + sz * k) as i64] as i64;
-    return i == 0 || i == B_WATER || i == B_RUN || gl_plant(i) ? 0 : (k < 1.0 ? n + i : n);
-}
-fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 { return bed_at(at, hy, sx, sz, 0.5, 1024) + bed_at(at, hy, sx, sz, 1.5, 896) + bed_at(at, hy, sx, sz, 2.5, 512) + bed_at(at, hy, sx, sz, 3.5, 384); }
+// the block at a place under water, 0 for water, air and reeds
+fn bed_at(x: f32, y: i64, z: f32) -> i64 { let i = vox[floor(x) as i64, y, floor(z) as i64] as i64; return i == 0 || i == B_WATER || i == B_RUN || i == B_REEDS ? 0 : i; }
 // the main colour of the ground seen through water (a block's own picture is only known for the block that was hit)
 fn ground_colour(id: i64) -> i64 {
     return id == B_SAND || id == B_ROAD || id == B_PLASTER ? C_SAND : (id == B_TURF ? C_LICHEN : (id == B_LOAM || id == B_WOOD || id == B_BOARDS ? C_TIMBER : (id == B_LEAF || id == B_RLEAF ? C_MOSS :
