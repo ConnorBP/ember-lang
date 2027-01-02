@@ -52,6 +52,9 @@ if [ -f "$src/agent/ember-kit.mjs" ] && [ -d "$root/ai-skills" ]; then   # (the 
   python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_agent_kit.py" "$root" "$out"
 fi
 
+# The page's scripts in two files instead of 46 (tools/pwa/join_scripts.py): after the kit's manifest, which lists some of them as they are.
+python3 -I "$pwa/join_scripts.py" "$out"
+
 # The program in two halves and the start script in the page's head: a smaller download, compiled while it arrives (tools/pwa/stage_program.py).
 python3 -I "$pwa/stage_program.py" "$out"
 

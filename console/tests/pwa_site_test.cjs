@@ -70,7 +70,14 @@ check(/<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/.test(i
 check(/name="apple-mobile-web-app-capable" content="yes"/.test(index) && /name="apple-mobile-web-app-title" content="Ember Pocket"/.test(index), 'index.html has the Apple home-screen tags');
 check(/navigator\.serviceWorker\.register\('sw\.js'\)/.test(index) && /isEmbed|EP\.Embed\.parse/.test(index) && /window\.top !== window\.self/.test(index), 'index.html registers sw.js, not in an embed or a frame');
 check((index.match(/<script>/g) || []).length === 2, 'exactly two inline scripts were added: the start script and the registration');
-check((index.match(/<script src="pwa_install\.js\?v=[0-9a-f]+"><\/script>/g) || []).length === 1 && staged.includes('pwa_install.js'), 'index.html loads the install offer once, stamped');
+{ // the install offer comes after everything else, and a dialog the browser offered before that is kept for it
+  const run = (o) => { const on = {}, added = [], window = { addEventListener: (k, f) => { (on[k] = on[k] || []).push(f); } }; window.self = window; window.top = o.framed ? {} : window; if (o.embed) window.EP = { Embed: { parse: () => ({}) } };
+    const document = { readyState: 'loading', querySelector: () => ({ content: 'abc123' }), createElement: () => ({}), body: { appendChild: (s) => added.push(s.src) }, addEventListener() {} };
+    require('vm').runInNewContext(read(path.join(ROOT, 'tools', 'pwa', 'pwa_register.js')), { window, EP: window.EP, document, navigator: {}, location: { search: '', hostname: 'x', protocol: 'https:' }, setTimeout() {} }); const before = added.length; const e = { stopped: false, preventDefault() { e.stopped = true; } }; (on.beforeinstallprompt || []).forEach((f) => f(e)); (on.load || []).forEach((f) => f()); return { before, added: added.join(), kept: window.EmberInstall === e && e.stopped }; };
+  const a = run({});
+  check(a.before === 0 && a.added === 'pwa_install.js?v=abc123' && a.kept && !/<script[^>]*src="pwa_install/.test(index) && /pwa_install\.js/.test(index) && staged.includes('pwa_install.js'), 'the page loads the install offer once, stamped, when everything else is here, and keeps the browser\'s dialog for it ' + JSON.stringify(a));
+  check(run({ framed: true }).added === '' && run({ embed: true }).added === '', 'and not in a frame');
+}
 check(!fs.existsSync(path.join(WEB, 'pwa_install.js')) && !read(path.join(WEB, 'index.html')).includes('pwa_install'), 'the page in web/console/ has no install offer');
 
 console.log('-- manifest');
@@ -160,7 +167,10 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
   check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json?v=' + stamp) && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
     'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
+// the scripts the page gets inside of another one (tools/pwa/join_scripts.py): on the site under their own names for the agent kit, and nothing a player fetches twice
+const INSIDE = staged.filter((f) => /^[^/]+\.js$/.test(f)).flatMap((f) => (/^\/\* in this file: ([^*]*) \*\//.exec(read(path.join(site, f))) || ['', ''])[1].split(' ').filter((n) => n && n !== f));
+check(INSIDE.length > 35 && INSIDE.every((f) => staged.includes(f)) && !precache.some((e) => INSIDE.includes(plain(e))) && !INSIDE.some((f) => swText.includes('"' + f + '"')), 'the ' + INSIDE.length + ' scripts that stand inside of another one are on the site by their own names, and the worker neither fetches nor keeps them');
+const must = staged.filter((f) => !INSIDE.includes(f) && f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
 const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : HALVES.map(plain).includes(f) ? HALVES.find((e) => plain(e) === f) : /\.(js|css)$/.test(f) || LISTS.includes(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
@@ -176,7 +186,7 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
 {
   const refs = [...index.matchAll(/<(?:script src|link [^>]*href)="([^":]+)"/g)].map((m) => m[1]).filter((r) => !/^https?:/.test(r));
   const notIn = refs.filter((r) => !precache.includes(r));
-  check(refs.length > 20 && notIn.length === 0, 'the precache holds everything index.html loads (' + refs.length + ' references; missing: ' + notIn.join(', ') + ')');
+  check(refs.length > 7 && notIn.length === 0, 'the precache holds everything index.html loads (' + refs.length + ' references; missing: ' + notIn.join(', ') + ')');
   const app = read(path.join(WEB, 'app.js'));
   const lazy = [...app.matchAll(/load(?:Script|Style)\('([^']+)'\)/g)].map((m) => m[1]).filter((f) => !f.startsWith('dev/'));
   const lazyMissing = lazy.filter((f) => !precache.includes(f + '?v=' + stamp));
@@ -184,6 +194,35 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
   const groups = [...app.matchAll(/EP\.Load\.group\(\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
   check(groups.every((f) => precache.includes(f + '?v=' + stamp)), 'and every file of the groups that are loaded later (' + groups.length + ')');
   check(HALVES.every((e) => precache.includes(e)) && !precache.some((e) => plain(e) === 'ember_console.js'), 'the precache holds the program in two halves and not a second time in one file');
+}
+
+console.log('-- the page\'s scripts in few files (tools/pwa/join_scripts.py)');
+{
+  // Every script file the page names is a thread of the browser's pool while the page starts; with many of them every thread is taken, and the page can stand still for good. Not more
+  // than two: what stands in the head, which has run before there is anything to lay out, and the page itself. The script of the program comes beside that one (page_start.js).
+  const MOST = 2, tags = (html) => [...html.replace(/<!--[^]*?-->/g, '').matchAll(/<script\b[^>]*\bsrc\s*=\s*"?([^"?\s>]+)/g)].map((m) => m[1]), source = read(path.join(WEB, 'index.html')), few = (html) => tags(html).length <= MOST;
+  check(few(index) && tags(index).join() === 'page_sign.js,app.js', 'the staged page names ' + tags(index).length + ' script files, not more than ' + MOST + ' (' + tags(index).join(' ') + ')');
+  check(!few(source), 'control: the page in web/console/ names ' + tags(source).length + ', and staged as it is it would be too many');
+  const held = (f) => (/^\/\* in this file: ([^*]*) \*\//.exec(read(path.join(site, f))) || ['', ''])[1].split(' ');
+  check([...held('page_sign.js'), ...held('app.js')].join() === tags(source).join(), 'the two hold every script of web/console/index.html once, in the same order');
+  for (const f of ['page_sign.js', 'app.js']) {
+    const all = read(path.join(site, f)), names = held(f); let at = all.indexOf('\n') + 1, ok = true;
+    for (const n of names) { const own = (n === f ? execFileSync('python3', ['-I', path.join(ROOT, 'tools', 'pwa', 'thin_scripts.py'), '--print', path.join(WEB, n)], { encoding: 'utf8', maxBuffer: 1e8 }) : read(path.join(site, n))).replace(/\n+$/, ''), head = '/* ' + n + ' */\ntry {\n'; if (!all.startsWith(head + own, at)) { ok = false; break; } const end = '\n} catch (e) { setTimeout(function () { throw e; }, 0); }\n'; at += head.length + own.length; if (!own || !all.startsWith(end, at)) { ok = false; break; } at += end.length; }
+    check(ok && at === all.length, f + ': each of its ' + names.length + ' parts is the file of that name, letter by letter');
+  }
+  // what the step takes, and what it stops at: every file has to be closed in itself
+  const good = "(function () {\n'use strict';\nwindow.ran.push(NAME);\n})();\n", join = (files) => {
+    const dir = fs.mkdtempSync(path.join(scratch, 'join-')), names = Object.keys(files); for (const [n, t] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), t.replace('NAME', JSON.stringify(n)));
+    fs.writeFileSync(path.join(dir, 'index.html'), '<head><script src="alone.js"></script>\n</head><body>\n' + names.map((n) => '<script src="' + n + '"></script>').join('\n') + '\n</body>'); fs.writeFileSync(path.join(dir, 'alone.js'), 'let free = 1;\n');
+    const r = require('child_process').spawnSync('python3', ['-I', path.join(ROOT, 'tools', 'pwa', 'join_scripts.py'), dir], { encoding: 'utf8' }); return { code: r.status, said: r.stdout + r.stderr, page: read(path.join(dir, 'index.html')), last: read(path.join(dir, names[names.length - 1])) }; };
+  const run = (text) => { const window = { ran: [] }, late = []; window.window = window; let thrown = null; try { require('vm').runInNewContext(text, { window, setTimeout: (f) => late.push(f) }); } catch (e) { thrown = e; } return { ran: window.ran.join(), late: late.map((f) => { try { f(); } catch (e) { return String(e.message || e); } return ''; }).join(), thrown, window }; };
+  { const r = join({ 'a.js': good, 'b.js': 'window.DATA = {"x":[1,"}"]};\n', 'c.js': "(function (root) {\n'use strict';\nconst re = /[)(/]\\)/g, t = `a${'}' + `)`}(`; root.ran.push(NAME, re.test('/)'), t);\n})(typeof window !== 'undefined' ? window : this);\n" }), x = run(r.last);
+    check(r.code === 0 && tags(r.page).join() === 'alone.js,c.js' && x.ran === 'a.js,c.js,true,a})(' && x.window.DATA.x[1] === '}', 'scripts that stand together become the last of them and run in their order; one that stands alone stays as it is (' + x.ran + ')'); }
+  { const r = join({ 'a.js': good.replace('window.ran', 'throw new Error("no store"); window.ran'), 'b.js': good }), x = run(r.last);
+    check(r.code === 0 && x.ran === 'b.js' && x.late === 'no store' && !x.thrown, 'one that throws does not take the next one with it, and its error still reaches the console'); }
+  for (const [text, why] of [["const free = 1;\n" + good, 'a name at the top level'], ["'use strict';\n" + good, 'strict mode at the head of the file'], [good.replace("'use strict';", ''), 'a function that is not strict'], ["(function () {\n'use strict';\n});\n", 'a function that nobody calls'],
+    [good + 'void 1;\n', 'something after the function'], [good.replace('NAME', 'document.currentScript'), 'a script that asks for its own tag'], ['window.DATA = { x: load() };\n', 'a value that is code'], ["(function () {\n'use strict';\n", 'a file without an end'], ['function free() {}\n', 'a function of the page'], [good.replace(';\n})();', ';\n})()'), 'an end without a semicolon']]) {
+    const r = join({ 'first.js': good, 'bad_one.js': text, 'last.js': good }); check(r.code === 1 && /::error::bad_one\.js cannot stand in one file/.test(r.said), 'the staging stops at ' + why + ' and names the file (' + r.said.trim().slice(0, 130) + ')'); }
 }
 
 console.log('-- the program in two halves (tools/pwa/stage_program.py)');
@@ -240,7 +279,7 @@ console.log('-- the version follows the files');
   fs.cpSync(WEB, path.join(copy, 'web', 'console'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'ai-skills'), path.join(copy, 'ai-skills'), { recursive: true });   // the skills the agent kit's manifest is made from
   const same = versionOf(read(path.join(stage(copy, 'same'), 'sw.js')));
-  fs.appendFileSync(path.join(copy, 'web', 'console', 'display.js'), '\nvoid 1;\n');
+  { const f = path.join(copy, 'web', 'console', 'display.js'); fs.writeFileSync(f, read(f).replace("'use strict';", "'use strict';\n  void 1;")); }
   const changed = versionOf(read(path.join(stage(copy, 'changed'), 'sw.js')));
   check(same === stamp, 'the same files give the same version in another checkout');
   check(!!changed && changed !== stamp, 'a changed page file gives a new version (' + stamp + ' -> ' + changed + ')');
@@ -396,7 +435,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   }
   { // every file that is asked for under the stamp of the site has its digits in the worker: the stamp says nothing about the content
     const sums = JSON.parse(/^const SUMS = (\{[\s\S]*?\n\});$/m.exec(swText)[1]), stamped = precache.filter((e) => e.endsWith('?v=' + VERSION)), want = stamped.map(plain).concat(['ember_console.js', 'ember_console_js.js']).sort();
-    check(stamped.length > 50 && Object.keys(sums).sort().join() === want.join() && want.every((f) => sums[f] === sha16(fs.readFileSync(path.join(site, f)))), 'the worker knows the digits of each of the ' + want.length + ' files under the stamp, the two other forms of the program too');
+    check(stamped.length > 20 && Object.keys(sums).sort().join() === want.join() && want.every((f) => sums[f] === sha16(fs.readFileSync(path.join(site, f)))), 'the worker knows the digits of each of the ' + want.length + ' files under the stamp, the two other forms of the program too');
     check(!('index.html' in sums) && !('./' in sums), 'and none of the page: a host may add something to it');
     const more = boot((url) => url === SCOPE ? basic(new Response('<meta name="ember-build" content="' + VERSION + '"><script>/* added by the host */</script>')) : okServe(url)); await more.dispatch('install').done();
     check(more.store.get('ember-pocket-' + VERSION).size === precache.length, 'so a page with something added installs as ever');
@@ -432,7 +471,7 @@ const okServe = (url) => basic(new Response(url === SCOPE ? '<meta name="ember-b
   let refused = false;
   try { await wrongPage.dispatch('install').done(); } catch (e) { refused = true; }
   check(refused && !wrongPage.store.has('ember-pocket-' + VERSION), 'install fails, leaving no cache, when the server page is another build');
-  const broken = boot((url) => url.includes('editor.js') ? new Response('nope', { status: 404 }) : okServe(url));
+  const broken = boot((url) => url.includes('music_kit.js') ? new Response('nope', { status: 404 }) : okServe(url));
   refused = false;
   try { await broken.dispatch('install').done(); } catch (e) { refused = true; }
   check(refused && !broken.store.has('ember-pocket-' + VERSION), 'install fails, leaving no cache, when one file is missing');

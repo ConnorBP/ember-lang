@@ -195,6 +195,7 @@
       asked = true; win.clearInterval(timer); show();
     }
 
+    if (win.EmberInstall) s.dialog = win.EmberInstall;       // the browser offered its dialog before this file was here (pwa_register.js kept it)
     win.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); s.dialog = e; s.installed = false; refresh(); });
     win.addEventListener('appinstalled', function () { s.installed = true; s.dialog = null; refresh(); });
     if (s.asApp) {

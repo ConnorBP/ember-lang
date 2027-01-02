@@ -3,7 +3,7 @@
 
   stage_pwa.py before SITE   after the files are copied and before the content hash is taken: copies the manifest, the icons, the service
                              worker template and the install offer (pwa_install.js) into SITE and adds the manifest, theme colour and
-                             home-screen tags, the offer and the registration script to SITE/index.html, so the hash covers all of it
+                             home-screen tags and the registration script, which also loads the offer, to SITE/index.html, so the hash covers all of it
   stage_pwa.py after SITE    after index.html is stamped: fills the two constants of SITE/sw.js (the version, which is the stamp, and the
                              precache list)
 
@@ -33,12 +33,21 @@ HEAD_TAGS = '''<link rel="manifest" href="manifest.webmanifest">
 '''
 
 
-INSTALL_TAG = '<script src="pwa_install.js"></script>\n'   # the offer to install the app; a file of its own, stamped like the others
-
 
 def fail(message):
     print('::error::' + message)
     sys.exit(1)
+
+
+def inside(site):
+    """the scripts that the page gets inside of another one (join_scripts.py): nobody asks for them by name but the agent kit"""
+    names = set()
+    for name in os.listdir(site):
+        if name.endswith('.js'):
+            with open(os.path.join(site, name), encoding='utf-8') as f:
+                held = re.match(r'/\* in this file: ([^*]*) \*/', f.readline())
+            names |= set(held.group(1).split()) - {name} if held else set()
+    return names
 
 
 def before(site):
@@ -59,7 +68,7 @@ def before(site):
     if not head or not body:
         fail('the staged index.html has no </head> or no </body> to add the PWA parts to')
     at = body[-1].start()
-    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + INSTALL_TAG + '<script>\n' + register + '</script>\n' + html[at:]
+    html = html[:head.start()] + HEAD_TAGS + html[head.start():at] + '<script>\n' + register + '</script>\n' + html[at:]
     open(path, 'w', encoding='utf-8').write(html)
 
 
@@ -70,7 +79,7 @@ def after(site):
         fail('the staged index.html needs exactly one ember-build stamp before the service worker is generated')
     stamp = stamps[0]
     unprecached = UNPRECACHED | ({'ember_console.js'} if os.path.isfile(os.path.join(site, 'ember_console.wasm')) else set())
-    entries, size, runtime, sums = [], 0, {}, {}
+    entries, size, runtime, sums, held = [], 0, {}, {}, inside(site)
     for dirpath, dirs, files in os.walk(site):
         dirs.sort()
         for name in sorted(files):
@@ -79,6 +88,8 @@ def after(site):
             if rel == 'sw.js':
                 continue
             if rel.startswith('agent/'):   # the agent kit (its own file, the manifest, the skills) is for people's coding agents, not for every player: never precached
+                continue
+            if rel in held:
                 continue
             if rel.endswith(STAMPED) and rel != 'ember_console_page.js':
                 # asked for under the stamp of the site, which says nothing about the content: the worker gets the digits of each to compare. Never the page itself: the host may add

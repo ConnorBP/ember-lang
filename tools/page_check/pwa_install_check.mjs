@@ -39,7 +39,8 @@ await cdp('Page.enable'); await cdp('Runtime.enable');
 const inPage = function () {
   let flag = ''; try { flag = sessionStorage.getItem('t') || ''; } catch (e) { /* the blank page */ }
   if (flag === 'app') { const mm = window.matchMedia.bind(window); window.matchMedia = (q) => /display-mode: standalone/.test(q) ? { matches: true, addEventListener() {} } : mm(q); }
-  window.addEventListener('beforeinstallprompt', (e) => { if (!e.mine && sessionStorage.getItem('t') === 'block') { e.preventDefault(); e.stopImmediatePropagation(); } });
+  window.addEventListener('beforeinstallprompt', (e) => { if (!e.mine && /^(block|early)$/.test(sessionStorage.getItem('t'))) { e.preventDefault(); e.stopImmediatePropagation(); } });
+  if (flag === 'early') document.addEventListener('DOMContentLoaded', () => { window.before = !document.querySelector('script[src*="pwa_install"]'); window.offerDialog('accepted'); });
   const every = window.setInterval; window.setInterval = (f, t, ...a) => every(f, t === 1000 ? 50 : t, ...a);
   window.offerDialog = (outcome) => {
     const e = new Event('beforeinstallprompt', { cancelable: true }); e.mine = true; window.opened = 0;
@@ -70,7 +71,7 @@ async function open(w, h, mobile, who, keep) {
   await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/icons/icon-192.png' });
   await waitFor("location.pathname === '/icons/icon-192.png' && document.readyState === 'complete'", 5000);
   if (!keep) await run('localStorage.clear()');
-  await run("sessionStorage.setItem('t', '" + (who === 'app' ? 'app' : who === 'chrome' ? '' : 'block') + "')");
+  await run("sessionStorage.setItem('t', '" + (who === 'app' || who === 'early' ? who : who === 'chrome' ? '' : 'block') + "')");
   await cdp('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/?cart=glasskey_hall' });
   await waitFor("window.EP && EP.App && EP.App.state.loaded", 30000);
 }
@@ -103,6 +104,7 @@ await open(1280, 860, false, 'mac'); await cardShown(); await click('.pwa-go'); 
 await open(1280, 860, false, 'none'); await run("offerDialog('accepted')"); await cardShown(); await run("document.querySelector('.pwa-go').focus()");
 for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' });
 await waitFor("window.opened === 1 && (!document.querySelector('.pwa-card') || document.querySelector('.pwa-card').hidden)", 5000); ok('Enter on Install opens the dialog once; once installed all of it is gone', [await run('opened'), await card(), await button()], [1, false, false]);
+await open(1280, 860, false, 'early'); await cardShown(); ok('a dialog the browser offers before our script is here is kept for it', [await run('before'), await card(), await button()], [true, true, true]); await click('.pwa-go'); await waitFor('window.opened === 1', 5000); ok('and Install opens it', await run('opened'), 1);
 await open(1280, 860, false, 'none'); await run("offerDialog('dismissed')"); await cardShown(); await click('.pwa-go'); await waitFor("!!localStorage.getItem('ember-pocket.install')", 5000); ok('declining in the dialog counts as not now', await run("JSON.parse(localStorage.getItem('ember-pocket.install')).no"), 1);
 await open(1280, 860, false, 'chrome'); await cardShown(); await run("document.querySelector('.pwa-go').focus()"); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await waitFor("(() => { const e = document.querySelector('.pwa-card'); return !e || e.hidden || e.getClientRects().length === 0; })()", 5000); ok('Escape closes it', await card(), false);
 await open(1280, 860, false, 'app'); await sleep(WAIT); ok('running as the installed app: nothing is shown', [await card(), await button()], [false, false]);

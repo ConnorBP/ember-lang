@@ -72,6 +72,15 @@ Measured in turns, median of three, `?cart=ridge_run`: the first visit on the ch
 - **The editor's parts** (assist, go to, find, sprites: 43 KB) after the first picture were built as a trial and measured: no difference that stands out from the noise, and checks that press keys right after the start would have to wait for them. Not done. `EP.Load.group([files], loadScript)` is there for it: a list of files that is loaded in order at its first use, from one place, whatever the page looks like.
 - **Left in the module, not worth its risk now:** the stream library behind the lexer's and the parser's messages (about 20 KB over the line), the first 4 KB of 27 games' texts (about 25).
 
+### One file for the page
+
+The staging puts script tags that stand directly one after the other into one file, the last of them (`tools/pwa/join_scripts.py`): `app.js` of the published page holds 44 scripts, `page_sign.js` two. In `web/console/` nothing changes, and every script stays on the site under its own name, because the agent kit fetches some of them; the worker and the kit's `live` no longer do.
+
+- **The reason is not speed.** A browser that has kept a page's scripts in compiled form reads each of them on a thread of its pool. In Chromium on Linux such a thread can wait for the page's own thread, while that one is laying out the page and waits for a font, for which it needs a thread of the same pool. With 46 scripts every thread was taken, and the page stood still for good: no time, no error, no way on but a reload. Seen without the offline worker in 1 of about 160 starts, with it in 1 of 20 to 30. With a test script that makes the layouts long, by turns: separate files 4 of 28 and (four cores, three threads) 2 of 23, joined 0 of 28 and 0 of 22.
+- **Not more than two script files on their way while the page has a body to lay out:** the smallest pool has three threads. The two are `app.js` and the script of the program. What stands in the head has run before there is a body, and the offer to install the app is loaded when the page is there; a dialog the browser offers before that is kept for it.
+- **Joining is only right for files that are closed in themselves.** The step reads every file and stops the staging with its name when it is not one function called at once with its strict mode inside (or one value for `window.NAME`), or asks for its own tag. Each part stands in a `try` of its own, so one that throws does not take the next ones with it, as before, and its error still reaches the console.
+- **Why under the name `app.js`:** the agent kits that are out there look for that tag in the page, and the page finds its own folder by it.
+
 ## 6. C: no hitch in play
 
 - The other games are fetched ahead as bytes; they are checked and read when somebody opens one, with the browser's own SHA-256 beside the page's thread. A frame fetches none ahead.

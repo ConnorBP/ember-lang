@@ -2605,6 +2605,7 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 - [x] The program is a file of its own on the site, asked for before any script runs and compiled while it arrives; the worker waits for the first picture.
 - [x] An update of the site no longer makes the next visit a first visit: the program and the games lie under their own digits.
 - [x] The module a fifth smaller, the published scripts without comments and indentation.
+- [x] The published page names two script files instead of 46: with many of them Chromium on Linux could stand still for good at a start (plan, 5, "One file for the page"). A new script of the page needs nothing but its tag; the staging stops when it is not closed in itself.
 - [x] No hitch in the first seconds of play from fetching the other games or from making the game's WebAssembly.
 - [x] The checked and lowered form of a game is kept from one visit to the next.
 - [x] A game stood still after its first picture for as long as its compile had taken (since the page's first day): repaired, with a check that counts pictures. The bench has the first tick and the sixtieth as columns.

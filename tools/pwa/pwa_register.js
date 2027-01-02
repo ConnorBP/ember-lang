@@ -1,8 +1,21 @@
-/* Registers the service worker of the staged site. tools/pwa/stage_pwa.py inlines this file at the end of the staged index.html; the page
+/* Loads the offer to install the app and registers the service worker of the staged site. tools/pwa/stage_pwa.py inlines this file at the end of the staged index.html; the page
  * in web/console/ never has it, so a dev server, the page checks and the artifact mirror never meet a worker. Not for an embed, not in a
  * frame, and only where browsers allow workers (https or localhost). The page works the same without a worker. */
 (function () {
   'use strict';
+  try {
+    if (window.top === window.self && !(window.EP && EP.Embed && EP.Embed.parse(location.search))) {
+      // The offer to install the app (pwa_install.js) comes when everything else is here: a third script beside app.js and the program's could take the last thread of a small
+      // browser's pool while the page is being laid out (tools/pwa/join_scripts.py). The browser may offer its dialog before that: it is kept for the offer.
+      window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.EmberInstall = e; });
+      const offer = function () {
+        const s = document.createElement('script'), build = document.querySelector('meta[name="ember-build"]');
+        s.src = 'pwa_install.js' + (build ? '?v=' + build.content : '');
+        document.body.appendChild(s);
+      };
+      if (document.readyState === 'complete') offer(); else window.addEventListener('load', offer);
+    }
+  } catch (e) { /* no offer: the page works the same */ }
   try {
     if (!('serviceWorker' in navigator)) return;
     const localhost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);

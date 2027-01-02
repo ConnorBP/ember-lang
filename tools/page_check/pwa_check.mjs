@@ -42,7 +42,7 @@ const site1 = stage(root, 'site1');
 const next = path.join(OUT, 'next_root');
 fs.rmSync(next, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'web', 'console'), path.join(next, 'web', 'console'), { recursive: true });
-fs.appendFileSync(path.join(next, 'web', 'console', 'display.js'), '\nvoid "the next deploy";\n');
+{ const f = path.join(next, 'web', 'console', 'display.js'); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace("'use strict';", "'use strict';\n  void 'the next deploy';")); }
 const site2 = stage(next, 'site2');
 // a third deploy in which a game has changed: HELLO says so in a line of its own (section "oneversion")
 const other = fs.mkdtempSync(path.join(OUT, 'other_root-'));

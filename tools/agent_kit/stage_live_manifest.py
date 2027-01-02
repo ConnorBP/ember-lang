@@ -13,7 +13,8 @@ meta tag, so that a list and a page of two deployments are not mixed.
 What is left out: the service worker and everything that only installs the page (sw.js, pwa_install.js, the web manifest), the
 shipped games and examples (the live page opens the project's game, not the launcher's list), the admin page, the kit itself and
 the files of the agent page. What is in: index.html, every script and style, the fonts, the icons, the engine, and the two files of
-the live page itself (agent/live_page.js and agent/live_page.css).
+the live page itself (agent/live_page.js and agent/live_page.css). A script that the page gets inside of another one (tools/pwa/join_scripts.py)
+is left out too: the page does not ask for it.
 """
 import hashlib
 import json
@@ -43,12 +44,18 @@ def main(site):
     if not stamp:
         fail('the staged index.html has no build stamp')
     entries = {}
+    inside = set()
+    for name in os.listdir(site):
+        if name.endswith('.js'):
+            with open(os.path.join(site, name), encoding='utf-8') as f:
+                held = re.match(r'/\* in this file: ([^*]*) \*/', f.readline())
+            inside |= set(held.group(1).split()) - {name} if held else set()
     for dirpath, dirs, files in os.walk(site):
         dirs.sort()
         for name in sorted(files):
             path = os.path.join(dirpath, name)
             rel = os.path.relpath(path, site).replace(os.sep, '/')
-            if rel in LEFT_OUT_FILES or rel == 'agent/live_manifest.json':
+            if rel in LEFT_OUT_FILES or rel in inside or rel == 'agent/live_manifest.json':
                 continue
             if rel.startswith(LEFT_OUT_DIRS) and rel not in LIVE_PIECES:
                 continue
