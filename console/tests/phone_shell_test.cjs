@@ -156,5 +156,18 @@ for (let w = 568; w <= 932; w += 4) {
 check(sides > 0 && reach === 0, 'with a home indicator inset SELECT\'s tap zone ends above it at every landscape size (' + sides + ' sizes, ' + reach + ' reach into it)');
 eq(P.layout(844, 390, { t: 0, r: 0, b: 0, l: 0 }, '').sw, P.layout(844, 390, null, '').sw, 'no bottom inset: the landscape shell keeps the size it had');
 
+console.log('-- the head of index.html decides as appMode does');
+{
+  const fsx = require('fs'), px = require('path'), vm = require('vm'), html = fsx.readFileSync(px.join(px.resolve(process.argv[2] || px.join(__dirname, '..', '..')), 'web', 'console', 'index.html'), 'utf8');
+  const code = (/<head>[^]*?<script>([^]*?ph-soon[^]*?)<\/script>/.exec(html) || [])[1];
+  const soon = (w, h, coarse, search) => { let on = false; vm.runInNewContext(code, { innerWidth: w, innerHeight: h, location: { search: search || '' }, matchMedia: () => ({ matches: coarse }), document: { documentElement: { classList: { add: (c) => { on = on || c === 'ph-soon'; } } } } }); return on; };
+  let n = 0, other = [];
+  for (let w = 300; w <= 1400; w += 13) for (let h = 280; h <= 1000; h += 17) for (const coarse of [false, true]) { n++; if (soon(w, h, coarse) !== P.appMode(w, h, coarse)) other.push(w + 'x' + h + ' ' + coarse); }
+  for (const [w, h] of [[599, 900], [600, 900], [844, 499], [844, 500]]) { n++; if (soon(w, h, true) !== P.appMode(w, h, true)) other.push(w + 'x' + h); }
+  check(code && other.length === 0, 'at ' + n + ' sizes: ' + other.slice(0, 4).join(', '));
+  eq([soon(390, 844, true, '?embed=1'), soon(390, 844, true, '?cart=hello&embed'), soon(390, 844, true, '?cart=hello')], [false, false, true], 'a frame in another page is no phone page');
+  check(code && html.indexOf(code) < html.indexOf('<link rel="stylesheet"'), 'it stands before the first style sheet, so the first picture has it');
+}
+
 if (failures) { console.log('phone_shell_test: FAILED ' + failures + ' of ' + checks); process.exit(1); }
 console.log('phone_shell_test: PASS (' + checks + ' checks)');

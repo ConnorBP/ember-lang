@@ -211,13 +211,13 @@
     var v = o.version;
     if (typeof v !== 'number' || !isFinite(v) || Math.floor(v) !== v || v < 1) return fail('its format version is missing or not a whole number');
     if (v > VERSION) return fail('it was made by a newer Ember Pocket (save format ' + v + '); this page reads format ' + VERSION);
-    if (!Array.isArray(o.carts)) return fail('it has no list of carts');
+    if (!Array.isArray(o.carts)) return fail('it has no list of games');
     if (o.carts.length > MAX_CARTS) return fail('it lists more than ' + MAX_CARTS + ' carts');
     var carts = [], seen = Object.create(null);
     for (var i = 0; i < o.carts.length; i++) {
       var c = o.carts[i], n = i + 1;
-      if (!c || typeof c !== 'object' || Array.isArray(c)) return fail('cart entry ' + n + ' is not an object');
-      if (typeof c.id !== 'string' || !ID_RE.test(c.id)) return fail('cart entry ' + n + ' has a bad cart id');
+      if (!c || typeof c !== 'object' || Array.isArray(c)) return fail('game ' + n + ' in it is not an object');
+      if (typeof c.id !== 'string' || !ID_RE.test(c.id)) return fail('game ' + n + ' in it has a bad name');
       var orig = validOrigin(c.origin);
       var dedup = (orig ? orig + ':' : '') + c.id;
       if (seen[dedup]) return fail('it lists ' + c.id + ' twice');

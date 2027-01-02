@@ -1265,7 +1265,7 @@
         : 'Saves live in this browser, at this address only' + (location.host ? ' (' + location.host + ')' : '') +
           '. To move them, save them to a file here and bring that file in at the other place.' +
           (savesReady && !have.length ? ' Did you play at another address before? Those saves are still there: open that address, save them to a file, and bring it in here.' : '');
-      sv.clear.textContent = savesReady ? 'Delete the saves of ' + titleOf(cartId) : "Clear this cart's saves";
+      sv.clear.textContent = savesReady ? 'Delete the saves of ' + titleOf(cartId) : "Clear this game's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
       if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Save the worlds of ' + titleOf(cartId) + ' to a file'; refreshWorldSeed(); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
@@ -2059,7 +2059,7 @@
   });
   function logCounted() { el.logCount.textContent = logN === 1 ? '1 line' : logN + ' lines'; }
   // the mark on the Log tab: how many errors the code has, or that the Log got an error nobody has looked at
-  let logUnread = false;
+  let logUnread = false;                 // true, or 'code': nothing but mistakes in the code, and these go when they are put right
   function logShown() { return !!el.logPanel && !!el.logPanel.open; }
   function markLog() {
     if (!workspace) return;
@@ -2164,6 +2164,7 @@
     }
     parts.forEach(function (p) {
       if (typeof p === 'string') { s.appendChild(document.createTextNode(p)); return; }
+      if (p.help) { const t = document.createElement('span'); t.className = 'st-help'; t.textContent = p.help; s.appendChild(document.createTextNode(' ')); s.appendChild(t); return; }
       const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
       b.textContent = p.link;
       b.addEventListener('click', function () { if (p.fn) p.fn(); else openAt(p.path, p.line, p.col); });
@@ -2257,9 +2258,13 @@
   function firstError(rows) {
     const errs = errorRows(rows), d = errs.filter(function (x) { return x.line > 0; })[0] || errs[0];
     if (!d) return [errorsText(rows) + '.'];
-    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, room = inApp() ? 38 : 110, msg = d.msg.length > room ? d.msg.slice(0, room - 3) + '...' : d.msg;   // (a phone has two short lines for it, and the count on its Code button)
+    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, full = (t) => t + (/[.?!]$/.test(t) ? '' : '.');
     const more = errs.length > 1 && !inApp() ? ' (' + errorsText(rows) + ')' : '';
-    return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.' + more] : [msg + '.' + more];
+    // "unknown function 'clss'; did you mean 'cls'?": what is wrong, and the help, which has a line of its own on a phone
+    const cut = d.msg.search(/; (?=did you mean|use |write |declare |add |call |give )/i), said = cut > 0 ? d.msg.slice(0, cut) : d.msg, help = cut > 0 ? d.msg.charAt(cut + 2).toUpperCase() + d.msg.slice(cut + 3) : '';
+    const parts = d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + full(said)] : [full(said)];
+    if (help) parts.push({ help: full(help) });
+    return more ? parts.concat([more]) : parts;
   }
   function errorsText(rows) {
     const errs = errorRows(rows), where = {};
@@ -2563,10 +2568,13 @@
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
     const key = errs.map(function (d) { return d.path + ':' + d.line + ':' + d.col + ':' + d.msg; }).join('|');
     if (key && key !== lastErrKey) {
+      const other = logUnread === true;                // something else went wrong before: that stays marked
       errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col, d.path, d.msg); });
       if (errs.length > 5) addLog('(' + (errs.length - 5) + ' more errors)', 'err');
+      if (logUnread && !other) { logUnread = 'code'; markLog(); }
     }
     lastErrKey = key;
+    if (!key && logUnread === 'code') { logUnread = false; markLog(); }          // the mistake in the code is put right: nothing is wrong any more
     const warns = diag.filter(function (d) { return d.kind === 'warn'; });
     const wkey = warns.map(function (d) { return d.path + ':' + d.line + ':' + d.msg; }).join('|');
     if (wkey && wkey !== lastWarnKey) {
@@ -4689,7 +4697,7 @@
     const found = myCarts.list();
     found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, at: m.at, listed: !m.recovered }); });
     logBadCarts(found);
-    found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
+    found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your games: it is listed as ' + m.title, 'warn'); });
   }
   function showGameName(id) {
     const c = cartById(id);
@@ -5123,7 +5131,7 @@
         if (id) { openCart(id); arrive('code'); say2('Made ' + title + '. It is yours to edit.'); }
       };
       EP.Ui.ask({ title: 'New game', input: { label: 'Name', value: 'My game', max: 48 },
-        choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
+        choices: cartId === 'launcher' ? undefined : [{ value: 'hello', label: "Start from " + hello.title + ", the small first game" }, { value: 'screen', label: 'Start from a copy of ' + titleOf(cartId) }],      // (nobody wants a copy of the start menu)
         buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'create') return;
         if (res.choice !== 'screen' && hello.lazy) {      // Hello's text is fetched first
@@ -5378,7 +5386,9 @@
   function handleMarketDeepLinks() {
     if (EMBED || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function') return;
     const link = EP.CartMarket.parseDeepLink(location.search);
-    if (!link.marketCart && !link.cart) return;
+    const stray = strayAddress(), odd = QS.get('cart');
+    if (stray) { sayMissing('There is nothing at ' + stray.slice(0, 60), ''); return; }
+    if (!link.marketCart && !link.cart) { if (odd && !cartById(odd.toLowerCase()) && !EP.Embed.resolveCart(odd, carts.map(function (c) { return c.id; })).found) sayMissing('There is no game called ' + odd.slice(0, 40) + ' here', 'cart'); return; }
     const settled = Promise.resolve(marketBootRefresh).catch(function () { return false; })
       .then(function () { return authUi && authUi.ready; }).catch(function () { return null; });
     if (link.marketCart) {
@@ -5392,10 +5402,24 @@
       if (cartId !== local.id && !previewCart && cartReady) { coldLoadCart(local.id); rebuildPicker(); }
       return;
     }
-    settled.then(function () { return playMarketCart(link.cart); }).then(function (res) {
-      if (!res || !res.ok) addLog('?cart=' + link.cart + ' is not installed and could not be loaded from the Market' + (res && res.error ? ': ' + res.error : '.'), 'warn');
-    }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
+    settled.then(function () { return playMarketCart(link.cart); }).catch(function () { return null; }).then(function (res) {
+      if (res && res.ok) return;
+      addLog('?cart=' + link.cart + ' is not installed and could not be loaded from the Market' + (res && res.error ? ': ' + res.error : '.'), 'warn');
+      if (!res || res.gone) sayMissing('There is no game called ' + link.cart + ' here', 'cart');
+      else sayMissing(link.cart + ' is not on this console, and the Market cannot be reached', 'cart', 'Are you online?');
+    });
   }
+  // An address that leads nowhere says so, over the start menu, with the way to the Market. The address goes: a reload opens what was open.
+  function sayMissing(title, param, text) {
+    say2(title + '.', 'err');
+    try { const u = new URL(location.href); if (param) u.searchParams.delete(param); EP.Ui.address((param ? u.pathname : pageBase()) + u.search); } catch (e) { /* the address stays */ }
+    const market = !!(authUi && authUi.getState().marketOnline) && !text;
+    EP.Ui.ask({ title: title, text: text || (market ? 'Look in the Market?' : 'Perhaps the name is written differently: the list of games is behind the name over the code.'), dismiss: market ? 'Stay here' : 'OK', notice: !market,
+      buttons: market ? [{ label: 'Look in the Market', value: 'market', kind: 'primary' }] : undefined }).then(function (a) { if (a && a.value === 'market' && authUi) authUi.openMarketModal(); });
+  }
+  // the folder this page is served from: where its own script comes from. A site that answers every address with this page is asked for things that are not there.
+  function pageBase() { const s = document.querySelector('script[src*="app.js"]'); return s ? new URL('.', s.src).pathname : location.pathname; }
+  function strayAddress() { const p = location.pathname, b = pageBase(); return !EMBED && !LIVE && p !== b && p !== b + 'index.html' ? p : ''; }
 
   // A game of the Market is on the screen: its address stands in the address bar, so that one can hand it on from there (written over the one before: Back leaves as it did).
   // quiet: it was chosen in the Market, not brought by a link, and no line has to say whose it is.

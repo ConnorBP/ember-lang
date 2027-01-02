@@ -236,12 +236,12 @@
   // ---- snippets (every expanded form compiles on the console; see ide_logic_test) -----------------------------
   // scope: 'top' (outside function bodies), 'stmt' (at a statement start inside a function body)
   var SNIPPETS = [
-    { name: 'cart', scope: 'top', desc: 'a cart skeleton',
+    { name: 'cart', scope: 'top', desc: 'the frame of a game',
       body: '@entry\nfn boot() -> i64 {\n    return 1;\n}\n\n@on_reload\nfn reloaded() {\n}\n\n@on_tick\nfn tick() {\n    cls(${1:1});\n    $0\n}\n' },
     { name: 'fn', scope: 'top', desc: 'a function', body: 'fn ${1:name}(${2}) {\n    $0\n}\n' },
     { name: 'struct', scope: 'top', desc: 'a struct', body: 'struct ${1:Name} { ${2:x}: ${3:i64}; }\n$0' },
     { name: 'enum', scope: 'top', desc: 'an enum', body: 'enum ${1:Name} { ${2:A}, ${3:B} }\n$0' },
-    { name: 'enumval', scope: 'top', desc: 'numbered constants (the carts use these as enums)',
+    { name: 'enumval', scope: 'top', desc: 'numbered constants (the games use these as enums)',
       body: 'const ${1:M_A}: i64 = ${2:0};\nconst ${3:M_B}: i64 = ${4:1};\n$0' },
     { name: 'global', scope: 'top', desc: 'a global variable (kept across hot swaps)', body: 'global ${1:name}: ${2:i64} = ${3:0};\n$0' },
     { name: 'const', scope: 'top', desc: 'a constant', body: 'const ${1:NAME}: ${2:i64} = ${3:0};\n$0' },

@@ -1,21 +1,22 @@
 # Ember Pocket: the retro console
 
-Ember Pocket (model EP-16) is a tiny handheld that lives in your browser. You play games on it, and you make them:
-the code of the game stands beside it, and what you change runs in the game about half a second after you stop
-typing, without starting it again. In the guide a game is also called a *cart*, as on the handhelds of old. A cart is one
-`.ember` file, or several that belong together.
+Ember Pocket is a tiny handheld that lives in your browser. You play games on it, and you make them yourself: the code of
+a game stands beside it.
 
-- **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
-- **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
-  network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
-- **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
-  cannot freeze the page.
+**Your first game, in four steps:**
 
-**Begin here.** The button with the game's name, over the code, opens the list of games: **New game** makes one of your
-own, and every game that comes with the console can be opened, read and changed. Good ones to begin with: `HELLO` (a short
-starter), `LAST EMBER` (a complete endless runner), `HOMEFIRE` (a cosy house-and-pet game) and `WARMLINGS` (a swap-and-merge
-puzzle with friends who live on the board). **Share** gives your game to others: as a link, or in the Market (see the
-[Market guide](12-cart-market.md)).
+1. **Make it.** Press the name of the game over the code (on a phone: **More**, then the name), then **New game**. It is yours:
+   a small spark that moves with the arrows.
+2. **Change a line.** Near the end of the code stands `cls(1);`. It paints the whole screen in colour 1, a dark night. Write
+   `cls(9);` instead.
+3. **See it.** Half a second after you stop typing the night is red. The game did not start again, it went on. A mistake does no
+   harm: the game runs on as it was, and the line under the code says what is wrong and where.
+4. **Share it.** Press **Share**, then **Copy link**: whoever has the link can play it. **Publish** puts it into the Market, where
+   everybody finds it (the [Market guide](12-cart-market.md)).
+
+After that: every game that comes with the console can be opened, read and changed. Good ones to begin with are `HELLO` (a short
+starter), `LAST EMBER` (an endless runner), `HOMEFIRE` (a cosy house-and-pet game) and `WARMLINGS` (a swap-and-merge puzzle with
+friends who live on the board).
 
 | On the page | What is there |
 |---|---|
@@ -33,6 +34,9 @@ them with the browser, but Safari keeps a Home Screen app's data apart, so move 
 **Bring in a file**. A copy of the page on another address, or one run from a dev server, is an ordinary page and not an app.
 
 ## 1. The shape of a cart
+
+In the guide a game is also called a *cart*, as on the handhelds of old. A cart is one `.ember` file, or several that belong together.
+The console is the model EP-16.
 
 ```ember
 global x: i64 = 76;
@@ -70,6 +74,14 @@ fn tick() {
 | `@on_tick` | every frame, 60 times a second | optional but expected; without it nothing runs each frame |
 
 Only one function may carry each annotation. A coroutine (`yield`) function cannot be a host entry point.
+
+### What a game has, and what it has not
+
+- **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
+- **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
+  network and no clock. It can only call the console natives listed below and the pure `ext_math` functions.
+- **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
+  cannot freeze the page.
 
 ### What happens when you edit
 

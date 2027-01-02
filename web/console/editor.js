@@ -74,7 +74,7 @@
     ['music_cue', 'music_cue(tune: u8[], quantized: i64) -> i64', 'play a one-shot stinger tune and resume main tune cleanly'],
     ['runtime_version', 'runtime_version() -> i64', 'console runtime version code (MAJOR*10000 + MINOR*100 + PATCH)'],
     ['runtime_draw_version', 'runtime_draw_version(x: i64, y: i64) -> i64', 'draw the current runtime version string (e.g. v1.3.0) at (x, y)'],
-    ['lb_available', 'lb_available() -> i64', '1 when running a market-synced cart online with leaderboards enabled, else 0'],
+    ['lb_available', 'lb_available() -> i64', '1 when running a game of the Market online with leaderboards enabled, else 0'],
     ['lb_status', 'lb_status() -> i64', 'leaderboard request state: 0 idle, 1 loading, 2 ready, 3 error'],
     ['lb_board', 'lb_board(name: u8[]) -> i64', 'select active leaderboard board name (1..16 [a-z0-9_-], default "main")'],
     ['lb_fetch', 'lb_fetch(board: u8[]) -> i64', 'fetch top scores for board ("" keeps current board); 1 queued, 0 busy/offline'],
@@ -118,7 +118,7 @@
     ['blob_load', 'blob_load(dst: u8[], slot: i64) -> i64', 'stored length, 0 none, minus the length if dst is too small'],
     ['blob_info', 'blob_info(slot: i64, what: i64) -> i64', '0 state (0 none or not readable yet, 1 writing, 2 stored, 3 failed, 4 damaged), 1 length, 2 save number'],
     ['pad_caps', 'pad_caps() -> i64', 'what the player holds: 1 left stick, 2 right stick, 4 X Y, 8 shoulders, 16 triggers, 32 D-pad, 64 clicks, 128 keyboard, 256 mouse, 512 touch'],
-    ['leaving', 'leaving() -> i64', '1 while the console waits for the cart to save before closing it'],
+    ['leaving', 'leaving() -> i64', '1 while the console waits for the game to save before closing it'],
     ['gpu', 'gpu() -> i64', '0 the console draws shaders itself (use vox_draw), 1 a graphics chip draws them, 2 it does but the world is still being sent'],
     ['away', 'away(d: i64)', 'what is drawn next stands d away (1/256 block): land a shader drew nearer covers it; away(-1) ends it'],
     ['vox_view', 'vox_view() -> i64', 'the camera of this tick is known without vox_draw (a shader draws the world), so vox_spr and vox_pick work; 1 when there is a world'],
@@ -127,22 +127,22 @@
     ['vox_ready', 'vox_ready() -> i64', 'how many blocks around the camera have their cells made (up to about 128); 0 while light is owed and in a world from vox_new'],
     ['vox_face', 'vox_face() -> i64', 'the face the last vox_pick found: 0 -x, 1 +x, 2 bottom, 3 top, 4 -z, 5 +z'],
     ['far', 'far(h: i64, block: i64) -> i64', 'what an @far function returns for a cell of 4 x 4 blocks: h is 1 plus the y of its highest block, block its id'],
-    ['vox_saved', 'vox_saved() -> i64', 'in an endless world: 0 when everything the player changed is safely stored, else bits: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory and are tried again), 4 a stored region is damaged and not overwritten, 8 some changes could not be kept, 16 the cart\'s world files reached their total (new regions are not stored)'],
+    ['vox_saved', 'vox_saved() -> i64', 'in an endless world: 0 when everything the player changed is safely stored, else bits: 1 changes are waiting or being written, 2 the store is full or refuses them (they stay in memory and are tried again), 4 a stored region is damaged and not overwritten, 8 some changes could not be kept, 16 the game\'s world files reached their total (new regions are not stored)'],
     ['vox_unsaved', 'vox_unsaved(x: i64, z: i64) -> i64', 'in an endless world: for how many ticks the land at block (x, z) (its region of 512 x 512 blocks) has changes that are not stored yet: 0 when all of it is stored, 1 << 40 when that land cannot be stored (its file is damaged). What you changed there t ticks ago is stored when the answer is t or less'],
     ['vox_world', 'vox_world(id: i64) -> i64', 'the number the next vox_endless world is stored under (default: its seed); call it before vox_endless. Returns 1'],
     ['vox_world_erase', 'vox_world_erase(id: i64) -> i64', 'forgets everything stored for world id (the world in play starts again from the land rule); returns 1'],
     ['vox_flow', 'vox_flow(source: i64, running: i64, how: i64, meets: i64) -> i64', 'from now on the block source runs as the block running (water that goes down hills and fills hollows, slag): two liquids at most, after vox_new or vox_endless; how: blocks on flat ground 1..7 | ticks a block << 4 | largest hollow << 12 | channel << 24 | pond that runs out << 28 | bit 40 tell every arrival; meets: other source | block both make << 8. Returns 1, or 0 with a log line'],
     ['vox_level', 'vox_level(x: i64, y: i64, z: i64) -> i64', 'what runs in the cell: 0 nothing, else the height in eighths (1..8) + 16 when it falls + 32 for a source, the way it runs << 8'],
-    ['vox_land', 'vox_land(n: i64) -> i64', 'the land rule the next vox_endless world is held at: land nobody has changed there is made with rule n (at most the cart\'s newest), so a world keeps the land it was made with; 0 is the newest. Call it before vox_endless. Returns 1'],
+    ['vox_land', 'vox_land(n: i64) -> i64', 'the land rule the next vox_endless world is held at: land nobody has changed there is made with rule n (at most the game\'s newest), so a world keeps the land it was made with; 0 is the newest. Call it before vox_endless. Returns 1'],
     ['vox_dip', 'vox_dip(x: i64, y: i64, z: i64) -> i64', 'a bucket dipped into the cell: the source\'s block, or 0. Running water is taken without loss; a still body gives one source unless two others stand beside it'],
     ['flow_next', 'flow_next() -> i64', 'the next place (a vox_at place) where running liquid washed a plant away, made a block, or came to (bit 40 of how); -1 for none. Ask until -1'],
     ['flow_was', 'flow_was() -> i64', 'what stood at the place flow_next just gave (0: free air)'],
     ['vox_sun', 'vox_sun(x: i64, y: i64, z: i64) -> i64', 'the direction towards the light that throws shadows, in thousandths of a unit (only the ratios count); call it once a tick: it works one slice of the sun map and returns 1 once a map is ready, 0 before. A shader reads the map with vox_sunlit(h)'],
-    ['vox_world_count', 'vox_world_count() -> i64', 'how many worlds this cart has stored (for a menu of saved worlds); -1 until the store has answered (ask again next tick), 0 when nothing is stored or there is no store'],
+    ['vox_world_count', 'vox_world_count() -> i64', 'how many worlds this game has stored (for a menu of saved worlds); -1 until the store has answered (ask again next tick), 0 when nothing is stored or there is no store'],
     ['vox_world_nth', 'vox_world_nth(i: i64) -> i64', 'the number of the i-th stored world, the smallest first (0 past the end); ask vox_world_count first'],
     ['vox_model', 'vox_model(m: i64, lo: i64, hi: i64, tex: i64)', 'adds a box to model m (0..7, 16 boxes each): corners in sixteenths of a block from the foot, x | y << 8 | z << 16 each plus 128; tex: side | top << 8, plus 65536 for a box that glows; both corners negative forget the model'],
     ['vox_body', 'vox_body(m: i64, turn: i64, light: i64) -> i64', 'draws model m where vox_at says, turned (yaw | pitch << 16 | roll << 32, 4096 to a turn), light 0..100; every pixel has its own distance, land in front hides it; returns the pixels drawn'],
-    ['thing_put', 'thing_put(kind: i64, x: i64, y: i64, z: i64, a: i64, b: i64, c: i64, d: i64) -> i64', 'in an endless world: makes (or, for the same kind, block and d, replaces) a thing kept with the land it stands on; kind 1 to 255 means something to the cart only. Returns its id (1 or more), or 0 when the piece is not here or its table is full (64 things a piece, 8,192 a region)'],
+    ['thing_put', 'thing_put(kind: i64, x: i64, y: i64, z: i64, a: i64, b: i64, c: i64, d: i64) -> i64', 'in an endless world: makes (or, for the same kind, block and d, replaces) a thing kept with the land it stands on; kind 1 to 255 means something to the game only. Returns its id (1 or more), or 0 when the piece is not here or its table is full (64 things a piece, 8,192 a region)'],
     ['thing_get', 'thing_get(id: i64, field: i64) -> i64', 'field 0 kind, 1 to 3 the block, 4 to 7 the four words, 8 the ticks since it last ran (what it slept); 0 for an id that is gone'],
     ['thing_set', 'thing_set(id: i64, field: i64, value: i64) -> i64', 'changes a word (4 to 7), the ticks since it ran (8) or moves it (1 to 3: into a piece that is here and has room); returns 1, or 0 when refused'],
     ['thing_del', 'thing_del(id: i64) -> i64', 'removes a thing; returns 1, or 0 when it was gone'],
@@ -307,7 +307,7 @@
     }
     if (/this shader may take/.test(msg)) return 'Fewer loop turns or fewer texture reads in the shader: the cost adds up for every pixel. Use fewer steps in a ray walk.';
     if (/`shade` needs the name/.test(msg)) return 'Mark the function `@shader` and give shade() its name: `shade(plasma);`.';
-    if (/an index with commas/.test(msg)) return 'Mark the array `@grid(w, h, d)` and give the cart an `@shader`: `a[x, y, z]` reads a grid.';
+    if (/an index with commas/.test(msg)) return 'Mark the array `@grid(w, h, d)` and give the game an `@shader`: `a[x, y, z]` reads a grid.';
     if (/expects (\d+) arg/.test(msg)) {
       const q = /'(\w+)'/.exec(msg);
       if (q && NATIVE_BY_NAME[q[1]]) return NATIVE_BY_NAME[q[1]][1] + ': ' + NATIVE_BY_NAME[q[1]][2];
@@ -323,7 +323,7 @@
       return '`yield` needs coroutines, which the console does not have: keep state in globals and advance it each tick.';
     }
     if (/`(new|delete)` is not available/.test(msg)) {
-      return 'A cart has no heap: declare `global pool: Node[64];` and hand out indexes, with a `used` flag per slot.';
+      return 'A game has no heap: declare `global pool: Node[64];` and hand out indexes, with a `used` flag per slot.';
     }
     if (/same-type operands/.test(msg)) return 'Cast one side with `as`; integer literals are i64.';
     if (/budget exceeded/.test(msg)) return 'This frame ran more than 2,000,000 steps: an endless loop, or too much drawing?';
@@ -333,7 +333,7 @@
     if (/division overflow/.test(msg)) return 'MIN / -1 does not fit the type.';
     if (/integer overflow/.test(msg)) return 'A signed result did not fit its type (debug build).';
     if (/out of memory/.test(msg)) return 'The script used more memory than its limit.';
-    if (/assertion failed/.test(msg)) return 'An assert(...) in the cart saw a false condition: the text after the colon (if any) says what must hold.';
+    if (/assertion failed/.test(msg)) return 'An assert(...) in the game saw a false condition: the text after the colon (if any) says what must hold.';
     if (/missing return/.test(msg)) return 'A function with a result reached its end without `return`: end every path with `return value;` (the name in the message is the function).';
     return null;
   }
@@ -408,7 +408,7 @@
     const marks = document.createElement('div'); marks.className = 'ed-marks';
     const layer = document.createElement('div'); layer.className = 'ed-marks ed-xlayer';   // for the parts (bracket boxes); renderMarks never clears it
     const ta = document.createElement('textarea'); ta.className = 'ed-in';
-    ta.setAttribute('aria-label', 'Cart source code');
+    ta.setAttribute('aria-label', 'Code of the game');
     ta.setAttribute('aria-describedby', 'edHint');
     ta.spellcheck = false;
     ta.setAttribute('autocapitalize', 'off');
