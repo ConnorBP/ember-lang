@@ -129,9 +129,11 @@ class ProgramRestart {
   ProgramRestart& operator=(const ProgramRestart&) = delete;
 
   [[noreturn]] void go(const char* what, ember::display::Way next) {
-#if !defined(_WIN32)
     char t[240];
     const int n = std::snprintf(t, sizeof t, "display: the graphics driver hangs in this step: %s. The program starts again and draws another way (%s)\n", what, ember::display::way_name(next));
+#if defined(_WIN32)
+    if (n > 0) std::fputs(t, stderr);
+#else
     if (n > 0) { const ssize_t r = ::write(2, t, std::min(size_t(n), sizeof t - 1)); (void)r; }
 #endif
 #if defined(__linux__)
