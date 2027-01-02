@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -291,6 +292,26 @@ int main() {
         std::string why;
         check(g4.quarantined(K1, &why), "a marker naming a dead pid is stale");
         ::close(up[0]); ::close(up[1]); ::close(down[0]); ::close(down[1]);
+    }
+
+    // ---- the program starts again in its own place because the graphics driver hangs (driver_watch.hpp): from a thread that is not the cart's, and the next start knows nothing of it ----
+    for (const bool told : {true, false}) {
+        Saves s;
+        in_child([&] {
+            JitGuard g;
+            g.init(s.dir);
+            g.arm(K1, 2);
+            s.write("launcher.booting", "booting\n");
+            ember::pocket::set_boot_marker(s.dir + "/launcher.booting");
+            if (told) std::thread([] { ember::pocket::forget_marker(); }).join();
+            std::_Exit(86);
+        });
+        JitGuard g;
+        g.init(s.dir);
+        std::string why;
+        check(g.quarantined(K1, &why) == !told && g.stale_marker(K1) == !told && g.last_run_broke() == !told, told ? "a restart that is not the cart's fault leaves no marker" : "control: without the word the marker is stale");
+        check(s.has("launcher.booting") == !told, told ? "nor one against the launcher" : "control: nor does the launcher's go by itself");
+        std::remove((s.dir + "/launcher.booting").c_str());
     }
 
     // ---- power cut / SIGKILL: a marker with no crash record costs one interpreter load and no strike ----

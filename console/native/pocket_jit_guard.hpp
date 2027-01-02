@@ -103,6 +103,13 @@ private:
 // async-signal-safe) then re-raise with the default action, so the exit status and core dumps are unchanged. Runs on a
 // sigaltstack (a JIT stack overflow is the likeliest crash). Call once (install_signal_handlers does).
 void install_crash_handler();
+// Called first by the crash handler, in the thread that crashed: what somebody else wants to note (the display: a graphics driver that crashes, console/display/display_way.hpp). Only what a
+// signal handler may do.
+void set_crash_note(void (*fn)());
+// The marks of a start that did not come to its end, jit.booting and the launcher's own (set_boot_marker; empty: it is gone), are taken away without a word, from any thread: the program
+// is about to start again in its own place for a reason that is neither the cart's nor the launcher's (a hanging graphics driver).
+void forget_marker();
+void set_boot_marker(const std::string& path);
 // The alternate signal stack of the calling thread (a thread other than the main one that may run cart code: the loader thread of a windowed start).
 void install_thread_altstack();
 // SS_DISABLE for the calling thread's alternate signal stack: the last thing a thread that called install_thread_altstack does.

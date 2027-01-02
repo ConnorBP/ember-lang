@@ -2,11 +2,14 @@
 // DisplayGl. SDL is included here and in pocket_sdl*.cpp only; DisplayGl itself (console/display) stays SDL-free.
 #pragma once
 
+#include <functional>
+#include <memory>
 #include <string>
 
 #include <SDL.h>
 
 #include "display_gl.hpp"
+#include "driver_watch.hpp"
 #include "shader_gl.hpp"
 
 namespace ember::pocket {
@@ -36,13 +39,23 @@ class GlPresenter {
   bool recover(std::string& stage, std::string& reason);
   // before open(): the folder of the saved GPU programs; bring_up (open and recover) hands it to the display and the shader pipeline
   void set_program_dir(const std::string& d) { program_dir_ = d; }
-  void set_may_try(bool on) { may_try_ = on; }   // before open: a chip nobody has tried may be tried for the halo's dispatch (not in a run of a fixed number of ticks: a test's pictures must not hang on a measured time)
+  // before open(): this machine's own number (the card may go to another one: what one of them learned is not the other's), and what is to be done before the program starts again in its own place
+  void set_device(const std::string& d) { device_ = d; }
+  void set_before_restart(std::function<void()> f) { before_restart_ = std::move(f); }
+  void set_may_try(bool on) { may_try_ = on; }   // before open: a chip nobody has tried may find out its way (not in a run of a fixed number of ticks: a test's pictures must not hang on a measured time)
+  void swap();   // the picture to the screen, and the display is told that it is there
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
  private:
   bool notify_ = true;   // the context was made with reset notifications asked for
   bool bring_up(std::string& stage, std::string& reason);
-  bool may_try_ = false;
+  void watch();
+  static constexpr int kStepMs = 20000;
+  bool may_try_ = false, running_ = false;   // running_: a picture of a game may have been shown (recover): never start again
+  std::string device_;
+  std::function<void()> before_restart_;
+  std::unique_ptr<ProgramRestart> restart_;
+  std::unique_ptr<DriverWatch> watch_;   // (last: its thread looks at the others)
   std::string program_dir_;   // where the saved GPU programs are (empty: none); applied in bring_up
   bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, int major, std::string& stage, std::string& reason);
 };

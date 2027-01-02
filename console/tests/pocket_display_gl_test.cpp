@@ -378,6 +378,20 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
   std::printf("-- (a) expected images, FX on (non-bloom: max<=2 mean<=0.08; bloom: max<=4 mean<=0.75)\n");
   const jl::Value& cases = meta.at("cases");
   std::vector<std::pair<std::string, Stats>> all_stats;
+  Rig seven;   // the seven passes of 2026, what a start falls back to (display_way.hpp): the same reference, the same limits, and close to the three
+  {
+    seven.g = rig.g;
+    WayWish w;
+    w.most = Way::Seven;
+    seven.dg.set_way(w);
+    ok(seven.dg.init(seven.g, err) && seven.dg.way() == Way::Seven && seven.dg.info().bloom_ok, "a display that draws by the seven passes: " + err);
+    std::memcpy(seven.pal, palb.data(), 64);
+    std::memcpy(seven.plane, planeb.data(), planeb.size());
+    seven.dg.set_palette(seven.pal);
+    seven.dg.set_halo_cpu(false);
+  }
+  Cleanup cleanup7{seven.dg};
+  int seven_apart = 0;
   for (size_t ci = 0; ci < cases.size(); ++ci) {
     const jl::Value& cj = cases.at(ci);
     Case c;
@@ -413,6 +427,27 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     std::printf("%-34s non-bloom max %d mean %.4f (%ld) | bloom max %d mean %.4f (%ld) | all mean %.4f\n", c.name.c_str(), S.max_plain,
                 S.mean_plain(), S.n_plain / 3, S.max_bloom, S.mean_bloom(), S.n_bloom / 3, S.mean_all());
     all_stats.emplace_back(c.name, S);
+    {
+      const bool was_cpu = rig.dg.halo_cpu();
+      rig.dg.set_halo_cpu(false);
+      seven.set_look(look);
+      std::vector<uint8_t> old, three;
+      const bool made = render_composite(seven, st, fb.data(), c.plane ? seven.plane : nullptr, old) && render_composite(rig, st, fb.data(), c.plane ? rig.plane : nullptr, three);
+      rig.dg.set_halo_cpu(was_cpu);
+      ok(made && old.size() == img.rgba.size() && three.size() == old.size(), c.name + ": the seven passes render");
+      Stats T;
+      for (size_t p = 0; made && p < size_t(img.w) * img.h; ++p) {
+        const bool bloom = img.rgba[p * 4 + 3] == 254;
+        for (int ch = 0; ch < 3; ++ch) {
+          const int d = std::abs(int(old[p * 4 + ch]) - int(img.rgba[p * 4 + ch]));
+          if (bloom) { T.sum_bloom += d; ++T.n_bloom; T.max_bloom = std::max(T.max_bloom, d); }
+          else { T.sum_plain += d; ++T.n_plain; T.max_plain = std::max(T.max_plain, d); }
+          seven_apart = std::max(seven_apart, std::abs(int(old[p * 4 + ch]) - int(three[p * 4 + ch])));
+        }
+      }
+      std::printf("%-34s  the seven passes: non-bloom max %d mean %.4f | bloom max %d mean %.4f\n", "", T.max_plain, T.mean_plain(), T.max_bloom, T.mean_bloom());
+      ok(T.max_plain <= 2 && T.mean_plain() <= 0.08 && T.max_bloom <= 4 && T.mean_bloom() <= 0.75, c.name + ": the seven passes keep the limits");
+    }
     // the same picture with the halo in one compute dispatch, against the reference with the same limits
     {
       const bool was_cpu = rig.dg.halo_cpu();
@@ -461,6 +496,7 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     }
   }
   ok(all_stats.size() == cases.size() && cases.size() >= 6, "every expected case was compared");
+  ok(seven_apart <= 3, "the seven passes and the three are at most 3 of 255 apart (" + std::to_string(seven_apart) + ")");
   for (const auto& ns : all_stats) {
     const Stats& S = ns.second;
     ok(S.max_plain <= 2, ns.first + ": non-bloom max " + std::to_string(S.max_plain) + " > 2");
@@ -750,12 +786,32 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       wrong.test_halo_fault(true);
       wrong.set_halo_compute(true);   // wished before init, made by it
       right.set_halo_compute(true);
+      {   // a comparison in a display that has a look already (a context made again): the look's own table is back after it, when the passes stay. (soft: its blurs are not the strongest look's)
+        std::vector<uint8_t> fb1, plain, after;
+        Rig r1;
+        r1.g = rig.g;
+        std::memcpy(r1.pal, rig.pal, 64);
+        ok(load_frame(repo, cases.at(0).at("frame").s, fb1) && r1.dg.init(r1.g, e2), "a display for the comparison with a look");
+        r1.dg.set_halo_cpu(false);
+        r1.dg.set_palette(r1.pal);
+        int soft_look = 0;
+        parse_look("soft", soft_look);
+        r1.set_look(soft_look);
+        DrawState s1;
+        s1.s = 4;
+        const bool p0 = render_composite(r1, s1, fb1.data(), nullptr, plain);
+        r1.dg.test_halo_fault(true);
+        r1.dg.set_halo_compute(true);
+        const bool p1 = render_composite(r1, s1, fb1.data(), nullptr, after);
+        ok(p0 && p1 && r1.dg.halo_compute_refused() && plain == after, "after a comparison that kept the passes they draw the look as before, byte for byte");
+        r1.dg.destroy();
+      }
       ok(wrong.init(rig.g, e2) && !wrong.halo_compute_on() && wrong.halo_compute_refused() && wrong.halo_compute_apart() > 4, "a dispatch with a wrong weight is found out at the start");
       ok(right.init(rig.g, e2) && right.halo_compute_on() && !right.halo_compute_refused() && right.halo_compute_apart() >= 0 && right.halo_compute_apart() <= 4, "the right one is kept");
       wrong.destroy();
       right.destroy();
 #if defined(__unix__) || defined(__APPLE__)
-      // a chip that tries the dispatch by itself (halo_trial_test has the mishaps): the trial's own calls on a real context, with a clock that counts draw calls, and the next start by its note
+      // a chip that finds its way by itself (display_way_test has the mishaps): the first start's own calls on a real context, with a clock that counts draw calls, and the next start by its note
       {
         const std::string dir = tidy::mk("ember_halo_gl");
         for (int start = 0; start < 2; ++start) {
@@ -763,7 +819,11 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
           std::string e3;
           dg.test_halo_clock([](bool) { return double(gl::g_counts.draws); });
           const long long d0 = gl::g_counts.draws;
-          ok(dg.init(rig.g, e3) && dg.choose_halo(DisplayGl::HaloWay::Try, dir) && dg.halo_compute_on(), std::string(start ? "the next start takes it" : "a chip that tries the dispatch takes it") + ": " + dg.halo_why());
+          WayWish w;
+          w.mode = WayWish::Learn; w.most = Way::Dispatch; w.dir = dir;
+          dg.set_way(w);
+          ok(dg.init(rig.g, e3) && dg.way() == Way::Dispatch && dg.way_why().find("of 255 from the seven") != std::string::npos, std::string(start ? "the next start takes it" : "a chip that learns takes the dispatch") + ": " + dg.way_why());
+          std::printf("%s\n", dg.way_why().c_str());
           ok(rig.g.GetError() == gl::NO_ERROR_ && (gl::g_counts.draws == d0) == (start == 1), start ? "without a draw" : "after both ways were drawn, without a GL error");
           dg.destroy();
         }

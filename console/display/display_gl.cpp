@@ -9,6 +9,8 @@
 #include <cstring>
 #include <ctime>
 
+#include "display_seven.inc"
+
 namespace ember::display {
 
 using namespace gl;
@@ -261,6 +263,7 @@ bool DisplayGl::link_cached(const std::string& vs, const std::string& fs, unsign
 
 bool DisplayGl::make_prog(const char* what, const std::string& vs, const std::string& fs, Prog& p, std::string& err) {
   unsigned id = 0;
+  if (in_step_) step(what);   // (each program is a step of its own for the watch)
   if (!link_cached(vs, fs, id, err, what)) return false;
   p.id = id;
   return true;
@@ -316,7 +319,7 @@ void DisplayGl::bind_vertices() {
 void DisplayGl::set_halo_compute(bool on) {
   halo_cs_ = on;
   if (on && ready_) make_halo_compute(true);
-  halo_why_ = on ? "asked for" : "";
+  way_why_ = on ? "asked for" : "";
 }
 
 // Compute shaders are there, and groups of 80: nothing is made or built here.
@@ -438,7 +441,7 @@ static double thread_cpu_ms() {
 
 // The median cost of one picture each way: each picture is waited for (one pixel is read back), the two ways take turns and the first two of each do not count (a driver puts its
 // programs together when they are first used).
-void DisplayGl::time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatch) {
+void DisplayGl::time_halo_ways(WayCost& passes, WayCost& dispatch) {
   auto wall = [&]() { return halo_clock_ ? halo_clock_(false) : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   auto cpu = [&]() { return halo_clock_ ? halo_clock_(true) : thread_cpu_ms(); };
   std::vector<double> took[2], worked[2];
@@ -468,54 +471,186 @@ void DisplayGl::time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatc
   dispatch = {median(took[1]), median(worked[1])};
 }
 
-// Which way this chip draws the halo from now on (display_gl.hpp); the words for the log are in halo_why().
-bool DisplayGl::choose_halo(HaloWay way, const std::string& dir) {
+// The whole way once, before a start that has never drawn a game by it says that it is ready: the made-up picture, and the window with and without a halo, into a texture, and waited for. What
+// hangs in it hangs while nothing was shown yet, so that the watch can start the program again. False: a GL error.
+bool DisplayGl::first_picture() {
+  bool good = false;
+  made_up_picture([&](const PassPlan& pl) {
+    step("the first picture of this way");
+    passes(pl, idx_.now(), lvl_.now());
+    Target t;
+    make_target(t, kW, kH, NEAREST);
+    std::vector<uint8_t> px;
+    good = true;
+    for (const bool halo : {true, false}) {
+      if (!halo) last_.bloom = last_.wide = false;
+      bind_vertices();
+      into(t.fbo, t.w, t.h);
+      draw_window();
+      good = read_pixels(t.fbo, 0, 0, 1, 1, px) && good;
+    }
+    free_target(t);
+    g_.bind_fbo(FRAMEBUFFER, 0);
+    last_ = PassPlan();
+    drawn_ = false;
+  });
+  return good;
+}
+
+// How far the three passes are from the seven on this very chip and driver, for the made-up picture: 256 after a GL error of the three, -1 when the seven cannot be had. From `compare` on what goes
+// wrong is the seven's.
+int DisplayGl::three_off(std::string& err) {
+  std::vector<uint8_t> a, b, c, d;
+  int off = 256;
+  made_up_picture([&](const PassPlan& pl) {
+    step("the picture of the three passes, for the comparison");
+    small_passes(pl, idx_.now(), lvl_.now());
+    if (!read_pixels(down_.fbo, 0, 0, 80, 72, a) || !read_pixels(first_.fbo, 0, 0, kW, kH, c)) return;
+    off = -1;
+    step("the note");
+    if (!keeper_.comparing()) return;
+    step("the seven passes, for the comparison");
+    Seven s;
+    if (build_seven(s, err) && seven_targets(s)) {
+      step("the picture of the seven passes, for the comparison");
+      seven_passes(s, pl, idx_.now(), lvl_.now(), true);
+      if (read_pixels(s.t_halo.fbo, 0, 0, 80, 72, b) && read_pixels(s.t_cells.fbo, 0, 0, kW, kH, d)) {
+        off = c == d ? 0 : 255;
+        for (size_t i = 0; i < a.size(); ++i) off = std::max(off, std::abs((int)a[i] - (int)b[i]));
+      }
+    }
+    free_seven(s);
+    g_.bind_fbo(FRAMEBUFFER, 0);
+    g_.GetError();
+  });
+  return off;
+}
+
+// The programs and targets of this start's way, by the wish (display_gl.hpp) and, on a chip that learns, by the note (display_way.hpp). Each stage is noted before it is touched. A program
+// the driver refuses costs nothing: the next surer way is taken in this same start. False: no way is left, or the flat picture is this driver's way.
+bool DisplayGl::find_way(std::string& err) {
+  counts_ = false;
+  halo_cs_ = halo_cs_ || (wish_.mode == WayWish::Pinned && wish_.most == Way::Dispatch);
+  way_why_.clear();
+  if (wish_.mode != WayWish::Learn) {
+    way_ = surer(wish_.most, Way::Three);
+    if (way_ == Way::Flat) { err = "the flat picture was asked for"; return false; }
+    if (!build_way(way_, err) || !make_things(err)) { free_all(); return false; }
+    if (wish_.mode == WayWish::Pinned) {
+      if (halo_cs_) make_halo_compute(true);
+      way_why_ = "asked for";
+      return true;
+    }
+    if (!can_dispatch()) { way_why_ = "no compute shaders"; return true; }
+    const WayNote n = keeper_.open(wish_.dir, wish_.device, driver_tag(), way_texts());
+    const bool told = !keeper_.fresh() && n.good && int(n.way) >= int(Way::Three);
+    halo_cs_ = told ? n.way == Way::Dispatch && make_halo_compute(false) : make_halo_compute(true);
+    way_why_ = told ? n.why : (halo_cs_ ? "known, " : "") + apart();
+    if (!told) keeper_.record(halo_cs_ ? Way::Dispatch : Way::Three, way_why_);
+    return true;
+  }
   halo_cs_ = false;
-  if (!ready_ || way == HaloWay::Passes) { halo_why_ = "asked for"; return false; }
-  if (!can_dispatch()) { halo_why_ = "no compute shaders"; return false; }
-  std::string text = kHaloCS;
-  for (const char* t : {glsl::kFS_FIRST, glsl::kFS_ACROSS, glsl::kFS_DOWN}) { text += '\n'; text += t; }
-  HaloTrial trial(dir, driver_tag(), text);
-  const bool keeps = !dir.empty();
-  auto apart = [&]() { return cs_apart_ < 0 ? std::string("not built") : cs_apart_ > 255 ? std::string("a GL error") : std::to_string(cs_apart_) + " of 255 from the passes"; };
-  const HaloTrial::Answer a = keeps ? trial.look() : HaloTrial::kAsk;
-  if (a == HaloTrial::kDispatch) {   // tried before on this driver with these programs: nothing is compared again
-    halo_why_ = trial.why();
-    halo_cs_ = make_halo_compute(false);
-    if (!halo_cs_) halo_why_ = "not built any more";
-    return halo_cs_;
+  WayNote n = lost_ ? keeper_.now() : keeper_.open(wish_.dir, wish_.device, driver_tag(), way_texts());
+  auto lower = [&](Way w, const std::string& why) { n = WayNote(); n.way = w; n.held = true; n.why = why; };
+  if (int(n.way) > int(wish_.most)) lower(wish_.most, std::string("the start before this one hung above the way ") + way_name(wish_.most));
+  std::string seen;   // what the comparisons and clocks of this start say
+  for (;;) {
+    way_ = surer(n.way, Way::Three);
+    way_why_ = n.why;
+    if (way_ == Way::Flat) { err = "none of the display's programs is used on this driver: " + n.why; return false; }
+    WayNote b = n;   // the dispatch stands on the three passes: they are at risk first
+    if (way_ != n.way) { b = WayNote(); b.way = way_; b.held = n.held; }
+    step("the note");
+    if (!keeper_.begin(b) && int(n.way) > int(Way::Seven)) { lower(Way::Seven, "no place for a note, and nothing is tried without one"); continue; }
+    std::string e;
+    if (!build_way(way_, e) || !make_things(e)) {
+      free_all();
+      std::fprintf(stderr, "display: %s\n", e.c_str());
+      const bool last = way_ == Way::Seven;
+      n = keeper_.fault(WayNote::Refused, e);
+      if (last) { err = e; return false; }
+      continue;
+    }
+    const bool been = b.good || (way_ != n.way && n.held) || lost_;   // (under a dispatch that was tried the three passes have been through this)
+    if (!been && !first_picture() && way_ == Way::Three) {
+      free_all();
+      n = keeper_.fault(WayNote::Refused, "a GL error in its first picture");
+      continue;
+    }
+    if (way_ == Way::Three && !b.held) {   // nobody has seen these passes here
+      const int off = three_off(e);
+      if (off > kThreeOff) {
+        free_all();
+        lower(Way::Seven, off > 255 ? std::string("the three passes end in a GL error") : "the three passes are " + std::to_string(off) + " of 255 from the seven");
+        continue;
+      }
+      seen = off < 0 ? "three not compared, the seven cannot be had" : "three passes " + std::to_string(off) + " of 255 from the seven";
+      b.held = true;
+      step("the note");
+      keeper_.begin(b);
+    }
+    break;
   }
-  if (way == HaloWay::Known) {       // measured on such a chip and driver: compared with the passes, and that it held is noted for the next start
-    if (a == HaloTrial::kPasses && trial.note().compare(0, 7, "passes ") == 0) { halo_why_ = trial.why(); return false; }
-    halo_cs_ = make_halo_compute(true);
-    halo_why_ = (halo_cs_ ? "known, " : "") + apart();
-    if (keeps && trial.begin()) trial.finish(halo_cs_, halo_why_);
-    return halo_cs_;
+  Way way = n.way;
+  std::string why = n.why;
+  auto add = [](const std::string& a, const std::string& b) { return a.empty() ? b : b.empty() ? a : a + "; " + b; };
+  if (way == Way::Dispatch && !can_dispatch()) { way = Way::Three; why = add(seen, "no compute shaders"); }
+  if (way == Way::Dispatch) {
+    step("the note");
+    if (!keeper_.begin(n)) { way = Way::Three; why = add(seen, "no place for a note, and nothing is tried without one"); }
   }
-  if (a == HaloTrial::kPasses) { halo_why_ = trial.note() == "trying" ? "the trial did not come to its end" : trial.why(); return false; }
-  if (!keeps || !trial.begin()) { halo_why_ = "no place for the trial's note"; return false; }
-  // From here to finish() a hang of the driver or the end of the program leaves "trying" on the card.
-  halo_cs_ = make_halo_compute(true);
-  if (!halo_cs_) halo_why_ = apart();
-  else {
-    HaloTrial::Cost p, d;
-    time_halo_ways(p, d);
-    halo_cs_ = HaloTrial::cheaper(p, d) && g_.GetError() == NO_ERROR_;
-    char b[128];
-    std::snprintf(b, sizeof b, "%d of 255 from the passes, %.2f ms (%.2f at work), the passes %.2f ms (%.2f)", cs_apart_, d.wall_ms, d.cpu_ms, p.wall_ms, p.cpu_ms);
-    halo_why_ = b;
-  }
-  if (!halo_cs_) { trial.finish(false, halo_why_); return false; }
-  // A good answer is not written yet: first it draws the game's pictures (halo_compute), so that a driver that stops on one of those is found out by the next start as well.
-  trial_ = std::make_unique<HaloTrial>(trial);
-  trial_left_ = kTrialPictures;
+  if (way == Way::Dispatch) {
+    step("the halo in one dispatch");
+    halo_cs_ = make_halo_compute(!n.held);
+    if (!halo_cs_) why = add(seen, "the dispatch: " + apart());
+    else if (!n.held) {
+      step("the clocks of the dispatch and the passes");
+      WayCost p, d;
+      time_halo_ways(p, d);
+      halo_cs_ = clearly_cheaper(p, d) && g_.GetError() == NO_ERROR_;
+      char t[128];
+      std::snprintf(t, sizeof t, "dispatch %d of 255 from the passes, %.2f ms (%.2f at work), the passes %.2f ms (%.2f)", cs_apart_, d.wall_ms, d.cpu_ms, p.wall_ms, p.cpu_ms);
+      why = add(t, seen);
+    }
+    if (!halo_cs_) way = Way::Three;
+  } else if (why.empty()) why = seen;
+  way_why_ = why;
+  step("the note");
+  keeper_.ready(way, why);
+  counts_ = true;
   return true;
 }
 
-void DisplayGl::give_up_halo(const char* why) {
-  if (!trial_) return;
-  trial_->finish(false, why);
-  trial_.reset();
+// What the note's answer is good for: every text that can hang a driver.
+std::string DisplayGl::way_texts() {
+  std::string t = kHaloCS;
+  for (const char* p : {glsl::kVS, glsl::kFS_FIRST, glsl::kFS_ACROSS, glsl::kFS_DOWN, glsl::kVS_WIN, glsl::kFS_WIN, glsl::kFS_FLAT, kBlitVS, kBlitFSBody}) { t += '\n'; t += p; }
+  return t;
+}
+
+std::string DisplayGl::apart() const { return cs_apart_ < 0 ? std::string("not built") : cs_apart_ > 255 ? std::string("a GL error") : std::to_string(cs_apart_) + " of 255 from the passes"; }
+
+void DisplayGl::shown() {
+  if (!counts_ || !fresh_picture_) return;
+  fresh_picture_ = false;
+  if (keeper_.in_hand()) {   // a swap may come back before the chip has drawn what it swaps: one pixel is asked for, which waits
+    Step s(*this, "the first picture");
+    std::vector<uint8_t> px;
+    read_pixels(0, 0, 0, 1, 1, px);
+  }
+  keeper_.shown(last_.bloom);
+  if (keeper_.settled()) counts_ = false;
+}
+
+void DisplayGl::context_lost() {
+  if (ready_ && wish_.mode == WayWish::Learn) keeper_.fault(WayNote::Lost, "after " + std::to_string(pictures_) + " pictures of this start");
+  lost_ = true;
+  drop();
+}
+
+void DisplayGl::drop() {
+  if (g_.complete()) free_all();
+  ready_ = false;
 }
 
 // One plane of a picture in memory (the colours, or the light), a byte a cell: the rows from the first to the last that are not what this copy holds, in one call, and no call when it
@@ -561,7 +696,6 @@ void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   g_.MemBarrier(TEXTURE_FETCH_BARRIER_BIT);
   halo_src_ = cs_halo_[cs_at_];
   if (cells) cells_src_ = cs_cells_[cs_at_];
-  if (trial_ && --trial_left_ <= 0) { trial_->finish(true, halo_why_, false); trial_.reset(); }   // (the calls before this one came back, and their pictures were shown)
 }
 
 bool DisplayGl::init(const Gles2& gl, std::string& err) {
@@ -569,6 +703,7 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   if (ready_) destroy();
   g_ = gl;
   if (!g_.complete()) { err = "the GL function table is incomplete"; return false; }
+  Step all(*this, "the driver's first answers");
   g_.GetError();   // drop whatever the frontend left behind
   cstats_ = CacheStats();
   cache_.set_dir(g_.can_save_programs() ? want_cache_dir_ : std::string());
@@ -596,66 +731,159 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   g_.PixelStorei(PACK_ALIGNMENT, 1);
   g_.ClearColor(0, 0, 0, 1);
 
-  std::string e;
-  const std::string vs = glsl::kVS;
-  const std::string win = glsl::kVS_WIN;
-  if (!make_prog("first", vs, glsl::kFS_FIRST, first_p_, e) || !make_prog("across", vs, glsl::kFS_ACROSS, across_p_, e) || !make_prog("down", vs, glsl::kFS_DOWN, down_p_, e) ||
-      !make_prog("window", win, glsl::kFS_WIN, win_, e) || !make_prog("window without halo", win, glsl::kFS_FLAT, flat_, e) ||
-      !make_prog("blit", kBlitVS, std::string(glsl::kHEAD) + kBlitFSBody, blit_, e)) {
-    err = e;
-    free_all();
-    return false;
-  }
-  // uniform locations, looked up once
+  lut_.assign(kLutBytes, 0);
+  if (!find_way(err)) return false;
+  if (have_look_) { upload_lut(nullptr); upload_table(P_); }
+  info_.init_gl_error = g_.GetError();
+  lost_ = false;
+  fresh_picture_ = false;
+  pictures_ = 0;
+  return true;
+}
+
+// The programs of a way, and their uniform locations, looked up once.
+bool DisplayGl::build_way(Way w, std::string& err) {
+  const std::string vs = glsl::kVS, win = w == Way::Seven ? glsl_seven::kVS_WIN : glsl::kVS_WIN;
+  const bool ok = (w == Way::Seven ? build_seven(seven_, err)
+                                   : make_prog("first", vs, glsl::kFS_FIRST, first_p_, err) && make_prog("across", vs, glsl::kFS_ACROSS, across_p_, err) && make_prog("down", vs, glsl::kFS_DOWN, down_p_, err)) &&
+                  make_prog("window", win, glsl::kFS_WIN, win_, err) && make_prog("window without halo", win, glsl::kFS_FLAT, flat_, err) &&
+                  make_prog("blit", kBlitVS, std::string(glsl::kHEAD) + kBlitFSBody, blit_, err);
+  if (!ok) return false;
   auto U = [&](const Prog& p, const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
-  first_p_.u_idx = U(first_p_, "u_idx"); first_p_.u_lut = U(first_p_, "u_lut"); first_p_.u_lvl = U(first_p_, "u_lvl");
-  first_p_.u_level = U(first_p_, "u_level"); first_p_.u_plane = U(first_p_, "u_plane");
-  for (Prog* p : {&across_p_, &down_p_}) { p->u_src = U(*p, "u_src"); p->u_tab = U(*p, "u_tab"); p->u_w0 = U(*p, "u_w0"); p->u_w = U(*p, "u_w"); }
-  down_p_.u_k = U(down_p_, "u_k");
-  for (Prog* p : {&win_, &flat_}) { p->u_cells = U(*p, "u_cells"); p->u_wide = U(*p, "u_wide"); p->u_v = U(*p, "u_v"); p->u_gap = U(*p, "u_gap"); }
+  if (w != Way::Seven) {
+    first_p_.u_idx = U(first_p_, "u_idx"); first_p_.u_lut = U(first_p_, "u_lut"); first_p_.u_lvl = U(first_p_, "u_lvl");
+    first_p_.u_level = U(first_p_, "u_level"); first_p_.u_plane = U(first_p_, "u_plane");
+    for (Prog* p : {&across_p_, &down_p_}) { p->u_src = U(*p, "u_src"); p->u_tab = U(*p, "u_tab"); p->u_w0 = U(*p, "u_w0"); p->u_w = U(*p, "u_w"); }
+    down_p_.u_k = U(down_p_, "u_k");
+  }
+  for (Prog* p : {&win_, &flat_}) { p->u_cells = U(*p, "u_cells"); p->u_wide = U(*p, "u_wide"); p->u_v = U(*p, "u_v"); p->u_gap = U(*p, "u_gap"); }   // (the seven's window has no u_wide: -1, which GL ignores)
   win_.u_halo = U(win_, "u_halo");
   blit_.u_tex = U(blit_, "u_tex"); blit_.u_xf = U(blit_, "u_xf");
+  return true;
+}
 
+// The vertex buffer, the textures and the targets of the way that is built; then it can draw (ready_).
+bool DisplayGl::make_things(std::string& err) {
+  if (in_step_) step("the display's textures");
   const std::vector<float> vtx = vertices();
   n_verts_ = (int)(vtx.size() / 4);
   g_.GenBuffers(1, &verts_);
   g_.BindBuffer(ARRAY_BUFFER, verts_);
   g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)(vtx.size() * sizeof(float)), vtx.data(), STATIC_DRAW);
   bind_vertices();
-
   for (Plane* p : {&idx_, &lvl_}) {
     for (int i = 0; i < 2; ++i) { p->tex[i] = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr); p->owed[i].first = 0; p->owed[i].last = kH - 1; }
     p->have.assign((size_t)kW * kH, 0);
   }
   t_lut_ = make_tex(16, 256, RGBA, NEAREST, nullptr);
-  make_target(first_, 240, kH, NEAREST);
-  make_target(across_, 120, 72, LINEAR);
-  make_target(down_, 120, 72, LINEAR);
-  info_.bloom_ok = across_.ok && down_.ok;   // incomplete: no bloom
-  if (!first_.ok) {
-    err = "the 240x144 framebuffer is incomplete";
-    free_all();
-    return false;
+  if (way_ == Way::Seven) {
+    if (!seven_targets(seven_)) { err = "the 160x144 framebuffer is incomplete"; return false; }
+    const Seven& s = seven_;
+    info_.bloom_ok = s.a.ok && s.b.ok && s.c.ok && s.d.ok && s.t_halo.ok;   // incomplete: no bloom
+  } else {
+    make_target(first_, 240, kH, NEAREST);
+    make_target(across_, 120, 72, LINEAR);
+    make_target(down_, 120, 72, LINEAR);
+    info_.bloom_ok = across_.ok && down_.ok;
+    if (!first_.ok) { err = "the 240x144 framebuffer is incomplete"; return false; }
+    t_tab_ = make_tex(kHaloTableW, kHaloTableH, RGBA, NEAREST, nullptr);
   }
-  t_tab_ = make_tex(kHaloTableW, kHaloTableH, RGBA, NEAREST, nullptr);
   tab_sig_[0] = tab_sig_[1] = -1;
-
   ready_ = true;
-  lut_.assign(kLutBytes, 0);
-  if (halo_cs_) make_halo_compute(true);
-  if (have_look_) { upload_lut(nullptr); upload_table(P_); }
-  info_.init_gl_error = g_.GetError();
   return true;
+}
+
+// ---- the seven passes (display_seven.inc), as display.js drew them until the end of 2026: P0 the cells, P1 the emission, P2 to P5 the blurs of both levels, P6 the halo, P7 the window ----
+bool DisplayGl::build_seven(Seven& s, std::string& err) {
+  const std::string vs = glsl::kVS;
+  if (!make_prog("cells", vs, glsl_seven::kFS_CELLS, s.cells, err) || !make_prog("emission", vs, glsl_seven::kFS_EMIT, s.emit, err) ||
+      !make_prog("blur", vs, glsl_seven::kFS_BLUR, s.blur, err) || !make_prog("halo", vs, glsl_seven::kFS_HALO, s.halo, err)) return false;
+  auto U = [&](const Prog& p, const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
+  for (Prog* p : {&s.cells, &s.emit}) { p->u_idx = U(*p, "u_idx"); p->u_lut = U(*p, "u_lut"); p->u_lvl = U(*p, "u_lvl"); p->u_level = U(*p, "u_level"); p->u_plane = U(*p, "u_plane"); }
+  s.blur.u_tex = U(s.blur, "u_tex"); s.u_dst = U(s.blur, "u_dst"); s.u_off = U(s.blur, "u_off"); s.blur.u_w0 = U(s.blur, "u_w0"); s.blur.u_w = U(s.blur, "u_w");
+  s.u_b1 = U(s.halo, "u_b1"); s.u_b2 = U(s.halo, "u_b2"); s.halo.u_k = U(s.halo, "u_k");
+  return true;
+}
+
+bool DisplayGl::seven_targets(Seven& s) {
+  make_target(s.t_cells, kW, kH, NEAREST);
+  make_target(s.a, 80, 72, LINEAR);
+  make_target(s.b, 80, 72, LINEAR);
+  make_target(s.c, 40, 36, LINEAR);
+  make_target(s.d, 40, 36, LINEAR);
+  make_target(s.t_halo, 80, 72, LINEAR);
+  const uint8_t black[4] = {0, 0, 0, 255};
+  s.black = make_tex(1, 1, RGBA, NEAREST, black);
+  return s.t_cells.ok;
+}
+
+void DisplayGl::free_seven(Seven& s) {
+  for (Target* t : {&s.t_cells, &s.a, &s.b, &s.c, &s.d, &s.t_halo}) free_target(*t);
+  for (Prog* p : {&s.cells, &s.emit, &s.blur, &s.halo}) free_prog(*p);
+  if (s.black) g_.DeleteTextures(1, &s.black);
+  s = Seven();
+}
+
+void DisplayGl::seven_blur(Seven& s, const Target& from, const Target& to, double ox, double oy, const double* w) {
+  into(to.fbo, to.w, to.h);
+  g_.UseProgram(s.blur.id);
+  bind(0, from.tex);
+  set_i(s.blur, s.blur.u_tex, 0);
+  set_f(s.blur, s.u_dst, {(float)to.w, (float)to.h});
+  set_f(s.blur, s.u_off, {(float)ox, (float)oy});
+  set_f(s.blur, s.blur.u_w0, {(float)w[0]});
+  set_f(s.blur, s.blur.u_w, {(float)w[1], (float)w[2], (float)w[3], (float)w[4]});
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+}
+
+// cells: P0 too (else somebody made them: a fused picture).
+void DisplayGl::seven_passes(Seven& s, const PassPlan& pl, unsigned idx, unsigned lvl, bool cells) {
+  bind_vertices();
+  g_.ClearColor(0, 0, 0, 1);
+  auto from_cells = [&](const Target& to, Prog& p) {
+    into(to.fbo, to.w, to.h);
+    g_.UseProgram(p.id);
+    bind(kTexUnitIdx, idx);
+    bind(kTexUnitLut, t_lut_);
+    bind(kTexUnitLvl, lvl);
+    cell_uniforms(p, pl.u_level, pl.u_plane);
+    g_.draw(TRIANGLE_STRIP, 0, 4);
+  };
+  if (cells) from_cells(s.t_cells, s.cells);
+  if (!pl.bloom) return;
+  from_cells(s.a, s.emit);
+  seven_blur(s, s.a, s.b, 1.0 / 80, 0, pl.w1);
+  seven_blur(s, s.b, s.a, 0, 1.0 / 72, pl.w1);           // level 1 in a
+  if (pl.wide) {
+    seven_blur(s, s.a, s.c, 2.0 / 80, 0, pl.w2);         // the means of 2 x 2
+    seven_blur(s, s.c, s.d, 0, 1.0 / 36, pl.w2);         // level 2 in d
+  }
+  const double k = pl.u_k1 + pl.u_k2;
+  into(s.t_halo.fbo, s.t_halo.w, s.t_halo.h);
+  g_.UseProgram(s.halo.id);
+  bind(0, s.a.tex);
+  bind(1, pl.wide ? s.d.tex : s.black);
+  set_i(s.halo, s.u_b1, 0);
+  set_i(s.halo, s.u_b2, 1);
+  set_f(s.halo, s.halo.u_k, {(float)(pl.u_k1 / k), (float)(pl.u_k2 / k)});
+  g_.draw(TRIANGLE_STRIP, 0, 4);
+}
+
+void DisplayGl::free_target(Target& t) {
+  if (t.tex) g_.DeleteTextures(1, &t.tex);
+  if (t.fbo) g_.DeleteFramebuffers(1, &t.fbo);
+  t = Target();
+}
+
+void DisplayGl::free_prog(Prog& p) {
+  if (p.id) g_.DeleteProgram(p.id);
+  p = Prog();
 }
 
 void DisplayGl::free_all() {
   auto del_tex = [&](unsigned& t) { if (t) { g_.DeleteTextures(1, &t); t = 0; } };
-  auto del_target = [&](Target& t) {
-    del_tex(t.tex);
-    if (t.fbo) { g_.DeleteFramebuffers(1, &t.fbo); t.fbo = 0; }
-    t = Target();
-  };
-  for (Target* t : {&first_, &across_, &down_, &comp_t_}) del_target(*t);
+  for (Target* t : {&first_, &across_, &down_, &comp_t_}) free_target(*t);
+  free_seven(seven_);
   for (unsigned* t : {&idx_.tex[0], &idx_.tex[1], &lvl_.tex[0], &lvl_.tex[1], &t_lut_, &t_tab_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
@@ -665,10 +893,7 @@ void DisplayGl::free_all() {
   if (cs_buf_) { g_.DeleteBuffers(1, &cs_buf_); cs_buf_ = 0; }
   cs_state_ = 0;
   cs_apart_ = -1;
-  for (Prog* p : {&first_p_, &across_p_, &down_p_, &win_, &flat_, &blit_, &cs_p_}) {
-    if (p->id) g_.DeleteProgram(p->id);
-    *p = Prog();
-  }
+  for (Prog* p : {&first_p_, &across_p_, &down_p_, &win_, &flat_, &blit_, &cs_p_}) free_prog(*p);
   comp_s_ = 0;
   comp_ok_ = false;
   drawn_ = false;
@@ -678,9 +903,9 @@ void DisplayGl::free_all() {
 }
 
 void DisplayGl::destroy() {
-  if (trial_) { trial_->finish(true, halo_why_); trial_.reset(); }   // the program is left in good order
-  if (g_.complete()) free_all();
-  ready_ = false;
+  keeper_.close();
+  counts_ = lost_ = false;
+  drop();
 }
 
 void DisplayGl::upload_lut(const uint8_t* lut) {
@@ -696,7 +921,7 @@ void DisplayGl::upload_lut(const uint8_t* lut) {
 
 // The weights of the halo's level 2 for the passes, made again when a look has other blurs.
 void DisplayGl::upload_table(const PresetDef& P) {
-  if (!ready_ || (tab_sig_[0] == P.sig1 && tab_sig_[1] == P.sig2)) return;
+  if (!ready_ || !t_tab_ || (tab_sig_[0] == P.sig1 && tab_sig_[1] == P.sig2)) return;
   tab_sig_[0] = P.sig1;
   tab_sig_[1] = P.sig2;
   std::vector<uint8_t> t((size_t)kHaloTableW * kHaloTableH * 4);
@@ -795,14 +1020,16 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     return;
   }
   if (!ready_ || !fb || st_in.s < 1) return;
+  Step s(*this, "a picture of the display's");
   DrawState st = st_in;
   st.plane = st.plane && plane != nullptr;
   st.level = std::max(0, std::min(100, st.level));
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-  if (halo_cpu_ && !force_bloom_) { draw_cpu(st, fb, plane); return; }
+  if (halo_cpu_ && !force_bloom_ && way_ != Way::Seven) { draw_cpu(st, fb, plane); return; }
+  const PassPlan pl = plan(st, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
   send_plane(idx_, kTexUnitIdx, fb);
   if (st.plane) send_plane(lvl_, kTexUnitLvl, plane);
-  passes(st, idx_.now(), lvl_.now(), st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
+  passes(pl, idx_.now(), lvl_.now());
 }
 
 // The picture of a frame in memory without a small pass: the cells (160x144) and, when something glows, the halo (80x72) are worked out by HaloCpu and
@@ -857,17 +1084,32 @@ void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, boo
   if (!ready_ || !idx || st_in.s < 1) return;
   DrawState st = st_in;
   st.plane = lvl != 0;
-  passes(st, idx, lvl ? lvl : idx, glows, lvl != 0);
+  Step s(*this, "a picture of the display's");
+  passes(plan(st, glows), idx, lvl ? lvl : idx, lvl != 0);
+}
+
+// What this picture takes; while the pictures count, the note says so before the driver hears of it.
+PassPlan DisplayGl::plan(const DrawState& st, bool glows) {
+  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
+  if (counts_) keeper_.drawing(pl.bloom);
+  fresh_picture_ = true;
+  ++pictures_;
+  return pl;
 }
 
 // The small passes from the index and level textures; present() draws the window from what they leave
-void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook) {
-  const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
+void DisplayGl::passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool hook) {
   last_ = pl;
   drawn_ = true;
   const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
   cells_src_ = fused;
   halo_src_ = 0;
+  if (way_ == Way::Seven) {
+    seven_passes(seven_, pl, idx, lvl, !fused);
+    if (!fused) cells_src_ = seven_.t_cells.tex;
+    if (pl.bloom) halo_src_ = seven_.t_halo.tex;
+    return;
+  }
   if (pl.bloom && halo_compute_on()) { halo_compute(pl, idx, lvl, !fused); return; }
   if (fused && !pl.bloom) return;   // a fused picture brings its cells, and nothing else is wanted
   cells_src_ = 0;                   // with a halo P1 is needed anyway, and makes them once more beside the emission, where the window looks for both
@@ -985,6 +1227,7 @@ void DisplayGl::draw_border(int W, int H, int x, int y, int w, int h) {
 
 void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, int h, bool nearest) {
   if (!ready_) return;
+  Step in(*this, "the window's picture");
   bind_vertices();
   const int s = (int)last_.u_s;
   bool pic = drawn_ && w > 0 && h > 0;
@@ -1015,6 +1258,7 @@ void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, 
 
 bool DisplayGl::begin_now() {
   if (!ready_ || !g_.can_fence()) return false;
+  Step in(*this, "the window's picture");
   if (begun_) g_.DeleteSync(begun_);
   begun_ = g_.FenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0);
   if (!begun_) { g_.GetError(); return false; }
@@ -1024,6 +1268,7 @@ bool DisplayGl::begin_now() {
 
 bool DisplayGl::begun_done(double wait_s) {
   if (!begun_) return true;
+  Step in(*this, "the wait for the chip");
   const GLenum r = g_.ClientWaitSync(begun_, 0, wait_s > 0.0 ? (GLuint64)(wait_s * 1e9) : 0);
   g_.DeleteSync(begun_);
   begun_ = nullptr;

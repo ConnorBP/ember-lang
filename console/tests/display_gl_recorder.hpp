@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "display_core.hpp"
+#include "display_seven.inc"
 #include "gles2_lite.hpp"
 
 namespace rec {
@@ -249,7 +250,8 @@ inline void s_LinkProgram(GLuint p) {
     if (src.find("gl_Position") != std::string::npos) s.vs = src; else s.fs = src;
   }
   namespace G = ember::display::glsl;
-  const std::pair<const char*, const char*> roles[] = {{G::kFS_FIRST, "first"}, {G::kFS_ACROSS, "across"}, {G::kFS_DOWN, "down"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
+  namespace O = ember::display::glsl_seven;   // (the seven passes of 2026)
+  const std::pair<const char*, const char*> roles[] = {{O::kFS_CELLS, "cells"}, {O::kFS_EMIT, "emission"}, {O::kFS_BLUR, "blur"}, {O::kFS_HALO, "halo"}, {G::kFS_FIRST, "first"}, {G::kFS_ACROSS, "across"}, {G::kFS_DOWN, "down"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
   s.role = "blit";
   for (const auto& r : roles) if (s.fs == r.first) s.role = r.second;
 }

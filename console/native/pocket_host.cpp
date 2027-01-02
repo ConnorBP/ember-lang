@@ -655,6 +655,7 @@ bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, boo
         static const char kBooting[] = "booting\n";
         ember::linux_save::atomic_write_file(wd, reinterpret_cast<const uint8_t*>(kBooting), sizeof kBooting - 1);
         watchdog_armed = true;
+        set_boot_marker(wd.string());
         if (load_cart_into_core(cart, saves_dir, quiet, market)) {
             return true;
         }
@@ -673,6 +674,7 @@ bool load_cart_with_watchdog(CartSource& cart, const std::string& saves_dir, boo
 void clear_bootloader_watchdog(const CartSource& cart, bool& watchdog_armed) {
     if (!watchdog_armed) return;
     watchdog_armed = false;
+    set_boot_marker(std::string());
     if (!cart.override_dir.empty()) {
         std::error_code ec;
         fs::remove(bootloader_watchdog_path(cart.override_dir), ec);

@@ -396,17 +396,18 @@ The launcher tees the app's output into `emberpocket/log.txt`. With the looks ru
 
 ```text
 DISPLAY gles2 renderer=<GL_RENDERER> version=<GL_VERSION> rgb=<r><g><b> highp=<0|1> vsync=<0|1> bloom=<0|1> max_tex=<N>
-DISPLAY halo=<dispatch|passes|processor> (<why>)
+DISPLAY halo=<dispatch|passes|seven passes|processor> (<why>)
 DISPLAY look=<off|crisp|soft|glow>
 DISPLAY ladder level=<0|1|2> state=<state> mean=<ms> F=<ms>
 ```
 
 - The `DISPLAY gles2` line is printed once at start: the GL renderer and version strings (spaces become `_`), the colour bits of the window (`rgb=888` or `rgb=565`), whether the fragment shader has `highp` floats, whether the swap interval (vsync) took, whether the halo's targets are framebuffer-complete (`bloom=0` means no bloom is possible), and `GL_MAX_TEXTURE_SIZE`.
 - `DISPLAY look=` is printed each time `F3` / L1+R1 changes the look.
-- `DISPLAY halo=dispatch|passes|processor (why)` says how the glow is drawn: in one compute dispatch, or in three small passes. A tile chip's driver (the Mali of these handhelds) takes half a millisecond of the processor for each pass, so the
-  dispatch is taken where it draws the same picture for clearly less. The program finds that out by itself, once: at its first start on a chip it notes `trying` in a small file (`ht_*.txt`, beside the saved programs in `shader_programs`), draws one
-  made-up picture both ways, compares and times them and writes the answer over the note. Later starts read it. A driver that is not through after twenty seconds is given up: the program starts again by itself. A start that finds `trying` without an answer
-  (the driver hung, the handheld was switched off) keeps the passes for this driver; delete the file to have it tried again. `EMBER_HALO=compute` or `=gpu` (the passes) skips all of it, `=try` asks for the trial also in a run with `--ticks`.
+- `DISPLAY halo=dispatch|passes|seven passes|processor (why)` says how the glow is drawn: in one compute dispatch, in three small passes, or in the seven of 2026. A tile chip's driver (the Mali of these handhelds) takes half a millisecond of the
+  processor for each pass, so the fewest are taken that draw the same picture. The program finds that out by itself at its first start on a handheld (some seconds longer, once) and keeps it in a small file, `dw_*.txt` in `shader_programs`. Whatever
+  it is about to try is written there first; a start that hangs, crashes or loses its picture is known to the next one, which takes the surer way, in the end the flat screen. When a driver does not come back before anything was shown, the
+  program starts itself again after @STEP@ and says so here: `display: the graphics driver hangs in this step: ...`. Nothing has to be deleted. `EMBER_HALO=compute`, `=gpu` (the three passes), `=seven` or `=flat` says the way; `=try` asks for the whole
+  trial, also in a run with `--ticks`. The rules: `docs/planning/plan_DISPLAY.md`, 19.2.
 - `DISPLAY ladder` is printed each time the quality ladder changes level (`0` full, `1` the wide halo dropped, `2` bloom dropped), with its state and the mean frame interval and the learned frame period `F`, in milliseconds. A handheld that keeps printing `level=2` is too slow for the bloom; the grid is never dropped, and if it is still slow use `--display off`.
 
 If `log.txt` has no `DISPLAY gles2` line but a `warning: display: OpenGL ES 2.0 unavailable` line, the device fell back to the flat screen.

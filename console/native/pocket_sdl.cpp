@@ -26,6 +26,7 @@
 #include "pad_map.hpp"
 #include "save_format.hpp"
 #include "blob_store.hpp"
+#include "cart_store.hpp"
 #include "shell_raster.hpp"
 
 #include <algorithm>
@@ -759,6 +760,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             }
         }
         glp.set_may_try(!opt.explicit_ticks);
+        glp.set_device(device_number());
+        glp.set_before_restart(&ember::pocket::forget_marker);   // (the driver hangs, not the cart's code)
+        ember::pocket::set_crash_note(&ember::display::WayKeeper::crashed);
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
         if (use_gl) {
             int dw = 0, dh = 0;
@@ -936,7 +940,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::printf("DISPLAY gles2 renderer=%s version=%s rgb=%d%d%d highp=%d vsync=%d bloom=%d max_tex=%d\n", tok(gi.renderer).c_str(),
                     tok(gi.version).c_str(), glp.rgb[0], glp.rgb[1], glp.rgb[2], gi.highp ? 1 : 0, glp.vsync ? 1 : 0,
                     gi.bloom_ok ? 1 : 0, gi.max_tex);
-        std::printf("DISPLAY halo=%s%s%s%s\n", glp.dg.halo_compute_on() ? "dispatch" : glp.dg.halo_cpu() ? "processor" : "passes", glp.dg.halo_why().empty() ? "" : " (", glp.dg.halo_why().c_str(), glp.dg.halo_why().empty() ? "" : ")");
+        std::printf("DISPLAY halo=%s%s%s%s\n", glp.dg.way() == ember::display::Way::Dispatch ? "dispatch" : glp.dg.halo_cpu() ? "processor" : glp.dg.way() == ember::display::Way::Seven ? "seven passes" : "passes",
+                    glp.dg.way_why().empty() ? "" : " (", glp.dg.way_why().c_str(), glp.dg.way_why().empty() ? "" : ")");
         std::fflush(stdout);
     }
 
@@ -1168,7 +1173,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (swap) {
             const uint64_t sw0 = SDL_GetPerformanceCounter();
-            SDL_GL_SwapWindow(win);
+            glp.swap();
             { static bool once = false; ember::lt_event_once("first_swap", once); }
             glp.sg.pace_leave();
             const uint64_t sw1 = SDL_GetPerformanceCounter();
@@ -2360,7 +2365,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             glp.sg.pace_poll();   // from here the host waits for the chip
             const bool chip_done = glp.dg.begun_done(ember::pocket::OverlapSwitch::kChipWaitSeconds);
             turn_chip_s = ember::pocket::OverlapSwitch::chip_rest_s(chip_done, double(SDL_GetPerformanceCounter() - begun_at) / freq);
-            SDL_GL_SwapWindow(win);
+            glp.swap();
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_leave();
             const uint64_t s1 = SDL_GetPerformanceCounter();
