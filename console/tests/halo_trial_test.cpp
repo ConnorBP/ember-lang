@@ -2,7 +2,7 @@
 // display_gl_recorder.hpp with compute shaders added, whose pictures, times and mishaps the test decides.
 //   1. the same picture and clearly faster: the dispatch, noted; later starts read the note and compare nothing
 //   2. slower, as fast, a little faster: the passes, noted; later starts build nothing
-//   3. a wrong halo, wrong cells, a wrong halo only for a shader's picture, a program that is not built, a GL error: the passes, noted
+//   3. a wrong halo, wrong cells, a program that is not built, a GL error: the passes, noted
 //   4. the driver hangs, or the program is ended: at EVERY call the trial makes to the driver, one start each. The next start keeps the passes and gives the driver nothing of the dispatch, and
 //      the one after it too. Once with a real process that is killed
 //   5. the note cannot be read (rubbish, empty, cut off anywhere, a folder or a link in its place, not ours to read): the passes, nothing built, the file left alone
@@ -35,8 +35,8 @@ static void ok(bool c, const std::string& what) { ++g_checks; if (!c) { ++g_fail
 struct Ended {};   // thrown out of a call: the program is over, nothing of it runs any more
 struct Driver {
   std::string version = "OpenGL ES 3.2 v1.r6p0-01rel0.0123456789abcdef";
-  double pass_ms = 1.0, dispatch_ms = 1.0, now = 0;   // a picture by the passes is seven of them
-  int wrong = 0;                    // 1 the halo of the dispatch, 2 its cells, 3 its halo when the picture came as two textures
+  double pass_ms = 7.0 / 3, dispatch_ms = 1.0, now = 0;   // a picture by the passes is three of them: 7 ms
+  int wrong = 0;                    // 1 the halo of the dispatch, 2 its cells
   bool builds = true, error = false;
   long end_at = -1;                 // the trial's call at which the program ends, counted from the first after the note was written
   bool kill = false;                // ... by a real SIGKILL
@@ -44,7 +44,6 @@ struct Driver {
   // what it was asked to do
   long calls = 0, dispatches = 0, compute_programs = 0, reads = 0;
   bool counting = false;
-  bool words = false;               // the last dispatch read the picture in memory
   std::set<unsigned> images;        // the textures a shader writes: cs_halo_ and cs_cells_
   std::set<unsigned> halos;
   unsigned attached = 0;            // the texture a framebuffer got last
@@ -72,7 +71,7 @@ static void d_TexImage2D(gl::GLenum, gl::GLint, gl::GLint, gl::GLsizei, gl::GLsi
 static void d_TexSubImage2D(gl::GLenum, gl::GLint, gl::GLint, gl::GLint, gl::GLsizei, gl::GLsizei, gl::GLenum, gl::GLenum, const void*) { call(); }
 static void d_TexStorage(gl::GLenum, gl::GLsizei, gl::GLenum f, gl::GLsizei w, gl::GLsizei) { call(); if (f == gl::RGBA8) { D->images.insert(rec::g->units[rec::g->unit]); if (w == 80) D->halos.insert(rec::g->units[rec::g->unit]); } }
 static void d_FramebufferTexture2D(gl::GLenum, gl::GLenum, gl::GLenum, gl::GLuint t, gl::GLint) { D->attached = t; }
-static void d_Uniform4iv(gl::GLint, gl::GLsizei, const gl::GLint* v) { D->words = v[3] != 0; }
+static void d_Uniform4iv(gl::GLint, gl::GLsizei, const gl::GLint*) {}
 static void d_Uniform1fv(gl::GLint, gl::GLsizei, const gl::GLfloat*) {}
 static void d_BindImage(gl::GLuint, gl::GLuint, gl::GLint, gl::GLboolean, gl::GLint, gl::GLenum, gl::GLenum) {}
 static void d_BindBase(gl::GLenum, gl::GLuint, gl::GLuint) {}
@@ -85,7 +84,7 @@ static void d_ReadPixels(gl::GLint, gl::GLint, gl::GLsizei w, gl::GLsizei h, gl:
   uint8_t* o = (uint8_t*)to;
   for (long i = 0; i < (long)w * h * 4; ++i) o[i] = uint8_t(i * 7 + w);      // one picture, whoever drew it
   const bool image = D->images.count(D->attached) != 0, halo = D->halos.count(D->attached) != 0;
-  if (image && ((D->wrong == 1 && halo) || (D->wrong == 2 && !halo) || (D->wrong == 3 && halo && !D->words))) o[w * 4 * (h / 2) + 5] ^= 16;   // one byte of it
+  if (image && ((D->wrong == 1 && halo) || (D->wrong == 2 && !halo))) o[w * 4 * (h / 2) + 5] ^= 16;   // one byte of it
 }
 static gl::Gles2 table() {
   gl::Gles2 t = rec::table();
@@ -142,7 +141,7 @@ int main() {
   if (root.empty()) { std::printf("no scratch folder\n"); return 1; }
   int n_dir = 0;
   auto fresh = [&]() { return root + "/d" + std::to_string(++n_dir); };
-  Driver good;   // seven passes of 1 ms against one dispatch of 2
+  Driver good;   // passes of 7 ms against one dispatch of 2
   good.dispatch_ms = 2.0;
 
   {   // 1
@@ -162,19 +161,19 @@ int main() {
     ok(!b.on && b.built == 0 && b.calls == 0, "and the next start gives the driver nothing of it");
   }
   ok(HaloTrial::faster(10, 8) && !HaloTrial::faster(10, 8.1) && !HaloTrial::faster(0, 0) && !HaloTrial::faster(10, 0) && !HaloTrial::faster(0, 1), "clearly faster: four fifths at most, and a time that was measured");
-  for (int k = 1; k <= 5; ++k) {   // 3
-    const std::string d = fresh(), what = k == 1 ? "a wrong halo" : k == 2 ? "wrong cells" : k == 3 ? "a wrong halo for a shader's picture" : k == 4 ? "a program that is not built" : "a GL error";
+  for (int k = 1; k <= 4; ++k) {   // 3
+    const std::string d = fresh(), what = k == 1 ? "a wrong halo" : k == 2 ? "wrong cells" : k == 3 ? "a program that is not built" : "a GL error";
     Driver s = good;
-    if (k <= 3) s.wrong = k;
-    s.builds = k != 4;
-    s.error = k == 5;
+    if (k <= 2) s.wrong = k;
+    s.builds = k != 3;
+    s.error = k == 4;
     const Start a = start(s, d), b = start(good, d);
     ok(!a.on && a.built == 1, what + ": the passes (" + a.why + ")");
     ok(!b.on && b.built == 0 && b.dispatches == 0, what + ": and the next start gives the driver nothing of it (" + b.why + ")");
   }
   {   // 4
     const long n = start(good, fresh()).calls;
-    ok(n > 100, "the trial makes many calls to the driver");
+    ok(n > 60, "the trial makes many calls to the driver (" + std::to_string(n) + ")");
     long wrong = 0, lost = 0;
     for (long k = 0; k < n; ++k) {
       const std::string d = fresh();
@@ -268,9 +267,9 @@ int main() {
     const std::string d = fresh();
     Driver slow = good; slow.dispatch_ms = 30;   // (the known chip is not timed)
     const Start a = start(slow, d, Way::Known), b = start(slow, d, Way::Known);
-    ok(a.on && a.reads == 5 && b.on && b.reads == 0, "a known chip: compared at the first start, not at the next (" + a.why + "; " + b.why + ")");
+    ok(a.on && a.reads == 4 && b.on && b.reads == 0, "a known chip: compared at the first start, not at the next (" + a.why + "; " + b.why + ")");
     write(notes(d).at(0), "rubbish");
-    { const Start s = start(slow, d, Way::Known); ok(s.on && s.reads == 5, "a known chip with a note that cannot be read: compared again"); }
+    { const Start s = start(slow, d, Way::Known); ok(s.on && s.reads == 4, "a known chip with a note that cannot be read: compared again"); }
     ok(start(slow, d, Way::Known).reads == 0, "and noted again");
     const std::string e = fresh();
     Driver bad = good; bad.wrong = 1;

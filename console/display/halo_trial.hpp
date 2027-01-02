@@ -33,7 +33,8 @@ class HaloTrial : private ProgramCache {
     file_ = dir + "/ht_" + n.substr(3, 32) + ".txt";
   }
   const std::string& file() const { return file_; }
-  const std::string& note() const { return note_; }   // what look() read, for the log
+  const std::string& note() const { return note_; }   // what look() read
+  std::string why() const { const size_t i = note_.find(' '); return "noted: " + (note_.compare(0, 9, "dispatch ") == 0 || note_.compare(0, 7, "passes ") == 0 ? note_.substr(i + 1) : note_); }   // for the log
 
   Answer look() {
     note_.clear();

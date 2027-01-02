@@ -5,9 +5,9 @@
 //
 // What it owns:
 //   draw(), draw_gpu()
-//              the small passes, from a picture in memory or one already on the GPU: P0 the cells (160x144) and, when something glows, P1..P6 the halo (80x72 / 40x36). They keep their
+//              the small passes, from a picture in memory or one already on the GPU: P1 the cells (160x144) and, when something glows, the emission beside them, P2 and P3 the halo (80x72). They keep their
 //              contents, so present() may be called again without a draw().
-//   present()  clears a target framebuffer to the bare colour, draws the border texture (if any) where the picture is not, and P7,
+//   present()  clears a target framebuffer to the bare colour, draws the border texture (if any) where the picture is not, and P4,
 //              the picture, straight into the screen rect. Only a rect that is not 160s x 144s (--fit) goes through a composite FBO
 //              of that size, blitted LINEAR. The border stays CPU-rasterised by the caller and arrives through set_border /
 //              update_border_rect.
@@ -55,7 +55,7 @@ class DisplayGl : public Sink {
     std::string renderer, version;
     bool highp = false;     // the fragment shader has highp floats (GL_FRAGMENT_PRECISION_HIGH)
     int max_tex = 0;
-    bool bloom_ok = false;  // the five bloom targets are framebuffer-complete
+    bool bloom_ok = false;  // the halo's targets are framebuffer-complete
     unsigned init_gl_error = 0;  // a GL error left over after init (not fatal), 0 = none
   };
 
@@ -93,7 +93,7 @@ class DisplayGl : public Sink {
   //     CLAMP_TO_EDGE, row 0 = the top row (a pass that draws them with gl_FragCoord.y = 0 as the top row gives that).
   //   - idx: the palette index 0..15 in red, as a byte (index / 255). lvl: the light plane in red, 0..100, 255 = follow the
   //     backlight st.level; 0 for lvl = there is no light plane (st.plane is not looked at).
-  //   - glows = false when the caller knows that nothing on the picture gives off light: the halo passes (P1..P6) are left out. The
+  //   - glows = false when the caller knows that nothing on the picture gives off light: the halo passes (P2, P3) are left out. The
   //     display cannot look by itself; true is always right, only dearer.
   //   - then present() as usual. The textures may be drawn into again after draw_gpu(); present() does not read them.
   //   - BLEND, SCISSOR_TEST, DEPTH_TEST, CULL_FACE and DITHER must be off again, and in an ES 3 context no vertex array, sampler or
@@ -108,12 +108,12 @@ class DisplayGl : public Sink {
   // Set once the cart is known (ec_shader_count() > 0); a cart without a shader keeps the exact test (glows()).
   void set_force_bloom(bool on) { force_bloom_ = on; }
   // Where the cells and the halo of a picture in memory (draw() with an fb) are worked out. true (only when EMBER_HALO=cpu is in the environment
-  // when the display is made; the default is the GPU passes until the look gate has the user's yes): on the processor, plain C++ in halo_cpu.hpp, two small uploads and no small pass. false: the GPU passes P0..P6. A picture that
+  // when the display is made; the default is the GPU passes until the look gate has the user's yes): on the processor, plain C++ in halo_cpu.hpp, two small uploads and no small pass. false: the GPU passes P1..P3. A picture that
   // only exists on the GPU (draw_gpu, a cart with a shader: set_force_bloom) always takes the passes. The two ways make the same picture to within the limits
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }
   bool halo_cpu() const { return halo_cpu_; }
-  // The halo (P1..P6, and P0 when nobody else made the cells) in one compute dispatch instead of up to seven small passes: the same picture (on the handheld up to 1.8 percent
+  // The halo (and the cells when nobody else made them) in one compute dispatch instead of up to three small passes: the same picture (on the handheld up to 1.8 percent
   // of the window's bytes differ, by 1, a few by 2 or 3 of 255; it is nearer to the reference than the passes, which take LINEAR's rounding).
   // Off unless a host turns it on (with the context current, before or after init): every small pass costs the Mali's driver half a millisecond of the processor, elsewhere passes are
   // cheap. A context without compute shaders (under ES 3.1), one that will not build the program, or one whose dispatch does not draw what its passes draw (compared
@@ -133,10 +133,10 @@ class DisplayGl : public Sink {
   bool halo_compute_refused() const { return cs_state_ == -2; }
   int halo_compute_apart() const { return cs_apart_; }
   void test_halo_fault(bool on) { cs_fault_ = on; }   // tests only, before set_halo_compute: a wrong weight in the dispatch, which the comparison must see
-  // The first pass (P0, the cells) of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
-  // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P0 would run, after the look and
-  // the palette of this frame are in; it returns the texture it drew the cells into (what P0 writes: the shown colour in RGB, the glow in A), or 0 when it
-  // did not, and then P0 runs. It must draw into the idx and lvl textures given to draw_gpu too (the halo passes read them) and must leave no
+  // The cells of a picture that is already on the GPU (draw_gpu) may be made by someone else, in one pass with the shader that drew
+  // the picture (ShaderGl::draw_fused): the hook is called with this frame's colour table and backlight level where P1 would run, after the look and
+  // the palette of this frame are in; it returns the texture it drew the cells into (what P1 writes: the shown colour in RGB, the glow in A), or 0 when it
+  // did not, and then P1 makes them. It must draw into the idx and lvl textures given to draw_gpu too (the halo passes read them) and must leave no
   // framebuffer, program or vertex state the display relies on: the display sets its own again after the call.
   void set_p0_hook(std::function<unsigned(unsigned lut_tex, double level)> h) { p0_hook_ = std::move(h); }
 
@@ -177,10 +177,10 @@ class DisplayGl : public Sink {
   struct Target { unsigned tex = 0, fbo = 0; int w = 0, h = 0; bool ok = false; };
   struct Prog {
     unsigned id = 0;
-    int u_idx = -1, u_lut = -1, u_lvl = -1, u_level = -1, u_plane = -1;   // cell uniforms (cells, emit)
-    int u_b1 = -1, u_b2 = -1, u_k = -1;                                    // halo
-    int u_cells = -1, u_halo = -1, u_v = -1, u_gap = -1;                   // win, flat
-    int u_tex = -1, u_dst = -1, u_off = -1, u_w0 = -1, u_w = -1;          // blur (u_tex also blit)
+    int u_idx = -1, u_lut = -1, u_lvl = -1, u_level = -1, u_plane = -1;   // first
+    int u_src = -1, u_tab = -1, u_w0 = -1, u_w = -1, u_k = -1;             // across, down (u_k: down, and the dispatch)
+    int u_cells = -1, u_halo = -1, u_wide = -1, u_v = -1, u_gap = -1;      // win, flat
+    int u_tex = -1;                                                        // blit
     int u_xf = -1;                                                         // blit
   };
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
@@ -190,22 +190,28 @@ class DisplayGl : public Sink {
   unsigned make_tex(int w, int h, unsigned fmt, unsigned filter, const void* data);
   void make_target(Target& t, int w, int h, unsigned filter);
   void bind(int unit, unsigned tex);
-  void into(unsigned fbo, int w, int h);
+  void into(unsigned fbo, int x, int w, int h);   // the whole target, or from column x on
   void bind_vertices();
   void upload_lut(const uint8_t* lut);
+  void upload_table(const PresetDef& P);
   void cell_uniforms(const Prog& p, double level, double plane);
-  void blur(const Target& src, const Target& dst, const BlurPass& b);
+  void sum_uniforms(const Prog& p, unsigned src, const PassPlan& pl);
   void blit(unsigned tex, const float xf[4]);
   bool can_dispatch();
   bool make_halo_compute(bool compare);
   void made_up_picture(const std::function<void(const PassPlan&)>& f);
   int halo_compute_off();
   void time_halo_ways(double& passes_ms, double& dispatch_ms);
-  void send_picture(const uint8_t* fb, const uint8_t* plane);
+  struct Plane {               // the colours or the light of a picture in memory
+    unsigned tex[2] = {0, 0};
+    bool owed[2][144] = {};    // the rows that changed since each of them was written
+    std::vector<uint8_t> have; // the plane that was sent last
+    int at = 0;
+    unsigned now() const { return tex[at]; }
+  };
+  void send_plane(Plane& p, int unit, const uint8_t* rows);
   void halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells);
-  void cells_pass(const PassPlan& pl);
-  void halo_passes(const PassPlan& pl);
-  void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells, bool halo = true);
+  void small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, bool have_cells);
   void passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook = false);
   void draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane);
   void draw_window();
@@ -218,14 +224,16 @@ class DisplayGl : public Sink {
   std::string want_cache_dir_, driver_id_;
   CacheStats cstats_;
   Info info_;
-  Prog cells_p_, emit_, blur_, halo_p_, win_, flat_, blit_;
-  unsigned verts_ = 0, t_idx_ = 0, t_lvl_ = 0, t_lut_ = 0, t_black_ = 0;
+  Prog first_p_, across_p_, down_p_, win_, flat_, blit_;
+  unsigned verts_ = 0, t_lut_ = 0, t_tab_ = 0;
+  Plane idx_, lvl_;
+  double tab_sig_[2] = {-1, -1};   // the blurs t_tab_ was made for
   int n_verts_ = 0;
-  Target A_, B_, C_, D_, halo_, cells_, comp_t_;
+  Target first_, across_, down_, halo_, comp_t_;
   unsigned ov_idx_ = 0, ov_lvl_ = 0;
   std::function<unsigned(unsigned, double)> p0_hook_;
-  unsigned cells_src_ = 0;   // the texture P7 reads: the cells target, or what the hook drew, or the processor's cells
-  unsigned halo_src_ = 0;    // the halo texture P7 reads: the halo target, or the processor's
+  unsigned cells_src_ = 0;   // the cells P4 reads, 160x144: what the hook drew, the dispatch's, the processor's; 0: the left of first_
+  unsigned halo_src_ = 0;    // the halo P4 reads, 80x72; 0: the left of down_
   bool halo_cpu_ = halo_cpu_default();
   std::unique_ptr<HaloCpu> hc_;   // made at the first picture of the processor's halo (about 200 KB)
   unsigned cpu_cells_[2] = {}, cpu_halo_[2] = {};   // the uploads, one pair for each of two frames
@@ -238,10 +246,6 @@ class DisplayGl : public Sink {
   int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
   unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
   int cs_at_ = 0;
-  struct PicTex { unsigned tex = 0; bool owed[144] = {}; };   // a copy of pic_words_ on the chip, 40 x 144 texels of four words, and the rows that changed since it was written
-  PicTex pics_[2];
-  int pic_at_ = 0;
-  std::vector<uint32_t> pic_words_;   // the picture in memory as the dispatch reads it (plane_words.hpp)
   std::function<double()> halo_clock_;
   std::string halo_why_;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;

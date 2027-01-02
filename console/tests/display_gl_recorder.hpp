@@ -26,7 +26,8 @@ struct DrawRec {
   int vp[4] = {0, 0, 0, 0};
   std::map<std::string, std::pair<int, std::string>> smp;   // sampler -> (unit, role of the texture bound there)
   std::map<std::string, std::vector<float>> f;
-  std::vector<Up> up;
+  std::vector<Up> up;             // (not the planes of a picture, which are sent in rows: `holds` says what came of them)
+  std::map<std::string, uint32_t> holds;   // the fnv of the whole idx and lvl texture bound at this draw
   int step = 0;
 };
 struct BlitRec {                  // a draw of the native-only blit program
@@ -44,6 +45,7 @@ struct Tex {
   unsigned fmt = 0;
   bool sized = false;
   unsigned fbo = 0;   // the framebuffer it is attached to, 0 = none
+  std::vector<uint8_t> lum;   // what a LUMINANCE texture holds
 };
 struct ProgSt {
   std::string role, vs, fs;
@@ -93,7 +95,7 @@ struct Rec {
 inline Rec* g = nullptr;
 
 inline std::string role_of(unsigned t) {
-  static const char* fixed[10] = {"idx", "lvl", "lut", "A", "B", "C", "D", "halo", "cells", "black"};
+  static const char* fixed[10] = {"idx", "idx", "lvl", "lvl", "lut", "first", "across", "down", "halo", "tab"};   // (the colours and the light of a picture: two copies each)
   if (t == 0) return "none";
   if (t <= 10) return fixed[t - 1];  // init creates the first ten textures in this order
   const auto named = g->theirs.find(t);
@@ -195,13 +197,13 @@ inline void s_DrawArrays(GLenum mode, GLint first, GLsizei count) {
   d.target = g->fbo == 0 ? "window" : fbo_role(g->fbo);
   std::memcpy(d.vp, g->vp, sizeof d.vp);
   d.prog = p.role;
-  static const std::map<std::string, std::vector<std::string>> samplers = {{"cells", {"u_idx", "u_lut", "u_lvl"}}, {"emit", {"u_idx", "u_lut", "u_lvl"}},
-      {"blur", {"u_tex"}}, {"halo", {"u_b1", "u_b2"}}, {"win", {"u_cells", "u_halo"}}, {"flat", {"u_cells"}}};
+  static const std::map<std::string, std::vector<std::string>> samplers = {{"first", {"u_idx", "u_lut", "u_lvl"}}, {"across", {"u_src", "u_tab"}}, {"down", {"u_src", "u_tab"}}, {"win", {"u_cells", "u_halo"}}, {"flat", {"u_cells"}}};
   const auto used = samplers.find(p.role);
   for (const std::string& s : used == samplers.end() ? std::vector<std::string>() : used->second) {
     const auto it = p.ints.find(s);
     const int u = it == p.ints.end() ? -1 : it->second;
     d.smp[s] = {u, (u >= 0 && u < 8) ? role_of(g->units[u]) : "none"};
+    if (u >= 0 && u < 8 && (d.smp[s].second == "idx" || d.smp[s].second == "lvl")) { const std::vector<uint8_t>& v = g->tex[g->units[u]].lum; d.holds[d.smp[s].second] = ember::display::fnv1a32(v.data(), v.size()); }
   }
   d.f = p.floats;
   d.up = g->pending;
@@ -247,7 +249,7 @@ inline void s_LinkProgram(GLuint p) {
     if (src.find("gl_Position") != std::string::npos) s.vs = src; else s.fs = src;
   }
   namespace G = ember::display::glsl;
-  const std::pair<const char*, const char*> roles[] = {{G::kFS_CELLS, "cells"}, {G::kFS_EMIT, "emit"}, {G::kFS_BLUR, "blur"}, {G::kFS_HALO, "halo"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
+  const std::pair<const char*, const char*> roles[] = {{G::kFS_FIRST, "first"}, {G::kFS_ACROSS, "across"}, {G::kFS_DOWN, "down"}, {G::kFS_WIN, "win"}, {G::kFS_FLAT, "flat"}};
   s.role = "blit";
   for (const auto& r : roles) if (s.fs == r.first) s.role = r.second;
 }
@@ -300,6 +302,12 @@ inline void s_TexSubImage2D(GLenum t, GLint lvl, GLint x, GLint y, GLsizei w, GL
   const uint32_t fnv = ember::display::fnv1a32((const uint8_t*)d, (size_t)w * h * bpp(fmt));
   const std::string role = role_of(id);
   if (role == "border") { g->border_ups.push_back({x, y, w, h, fnv}); return; }
+  if (role == "idx" || role == "lvl") {
+    std::vector<uint8_t>& v = g->tex[id].lum;
+    v.resize(size_t(tx.w) * tx.h, 0xEE);   // (a row that was never sent is not a picture's)
+    for (int r = 0; r < h; ++r) std::memcpy(&v[size_t(y + r) * tx.w + x], (const uint8_t*)d + size_t(r) * w, (size_t)w);
+    return;
+  }
   Up u;
   u.role = role; u.fmt = fmt == LUMINANCE ? "lum" : "rgba"; u.w = w; u.h = h; u.fnv = fnv;
   g->pending.push_back(u);

@@ -1,5 +1,5 @@
-// The cells and the halo of a picture in memory, worked out on the processor (plan_ARM_SPEED.md P1 and P1n): display.js P0..P6 in floats, so that
-// a picture the processor made needs two small uploads and one pass instead of seven. cells = 160x144 RGBA (the look-up table's colours), halo = 80x72 RGBA.
+// The cells and the halo of a picture in memory, worked out on the processor (plan_ARM_SPEED.md P1 and P1n): the passes of display.js and ref.py in floats, so that
+// a picture the processor made needs two small uploads and one pass. cells = 160x144 RGBA (the look-up table's colours), halo = 80x72 RGBA.
 //
 // cells(): the colours through kern::pal_rgba (NEON 16 pixels at a time, with its plain twin), then the light each 80x72 texel gives off, added up in
 // whole numbers (the 4 emissions squared, at most 4 x 65025) and turned into a float once. It has a plain twin of its own, cells_plain(), that the other

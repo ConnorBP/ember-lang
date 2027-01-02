@@ -102,7 +102,7 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
     const ember::display::DisplayGl::Info& chip = dg.info();
     if (env && std::strcmp(env, "compute") == 0) dg.set_halo_compute(true);
     else if (ember::display::halo_compute_wanted(env, chip.renderer, chip.version)) dg.choose_halo(Way::Known, program_dir_);
-    else if (ember::display::halo_trial_wanted(env, chip.renderer) && (may_try_ || env)) dg.choose_halo(Way::Try, program_dir_);
+    else if (ember::display::halo_trial_wanted(env, chip.renderer) && (may_try_ || (env && *env))) dg.choose_halo(Way::Try, program_dir_);
   }
   ember::lt_event("gl_display_init");
   if (es_major >= 3) {

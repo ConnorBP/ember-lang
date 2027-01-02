@@ -649,7 +649,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // still gets its GL context and shows the flat look through it, so the row can go on to crisp, soft and glow without a restart.
     if (opt.look != ember::display::kLookOff || opt.look_stored) {
         std::string stage, reason;
-        {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
+        {   // saved GPU programs: the display's own six and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
             const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
                 : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());

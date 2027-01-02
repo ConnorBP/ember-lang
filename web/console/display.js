@@ -65,6 +65,43 @@
     for (let k = 0; k < 5; k++) { w[k] = Math.exp(-(k * k) / (2 * sigma * sigma)); sum += k ? 2 * w[k] : w[k]; }
     return w.map(function (x) { return x / sum; });
   }
+  // The weights of the halo's level 2, for display passes 2 and 3 (16 bits each, two a texel: 12 x 112 RGBA). Level 2 is level 1 (sig1) halved and blurred again (sig2), and then stretched to
+  // 80 x 72; what the emission of a column or a row adds to it is the product of those steps, each with the edge texel repeated as CLAMP_TO_EDGE does, so near an edge every row of
+  // the table is another one. Rows 0..39: column X of level 2 from the 80 columns of the emission, the 24 from 2X - 11 on. Rows 40..111: row y of the halo from the 72 rows, the 24
+  // from y - 12 (y even) or y - 11 (odd) on. What falls outside the 24 goes to the outermost; a weight for a column or row that does not exist is 0.
+  const TABLE_W = 12, TABLE_H = 112, TAPS = 24;
+  function haloTable(sig1, sig2) {
+    const w1 = gauss9(sig1), w2 = gauss9(sig2), out = new Uint8Array(TABLE_W * TABLE_H * 4);
+    const at = function (i, n) { return i < 0 ? 0 : i >= n ? n - 1 : i; };
+    // what texel i of level 1 (n texels) takes from the emission, times w, into acc
+    const one = function (acc, i, n, w) { for (let k = -4; k <= 4; k++) acc[at(i + k, n)] += w * w1[Math.abs(k)]; };
+    const put = function (row, acc, n, first) {
+      const v = new Float64Array(TAPS);
+      for (let i = 0; i < n; i++) v[at(i - first, TAPS)] += acc[i];
+      // whole numbers that add up to 65535: what rounding leaves over goes to the largest
+      let sum = 0, big = 0;
+      const q = [];
+      for (let t = 0; t < TAPS; t++) { q[t] = Math.floor(v[t] * 65535 + 0.5); sum += q[t]; if (q[t] > q[big]) big = t; }
+      q[big] += 65535 - sum;
+      for (let t = 0; t < TAPS; t++) { const o = row * TABLE_W * 4 + t * 2; out[o] = q[t] >> 8; out[o + 1] = q[t] & 255; }
+    };
+    for (let X = 0; X < 40; X++) {
+      const acc = new Float64Array(80);
+      for (let k = -4; k <= 4; k++) { const c = 2 * (X + k) + 1, w = 0.5 * w2[Math.abs(k)]; one(acc, at(c - 1, 80), 80, w); one(acc, at(c, 80), 80, w); }
+      put(X, acc, 80, 2 * X - 11);
+    }
+    for (let y = 0; y < 72; y++) {
+      const acc = new Float64Array(72), m = y >> 1, odd = y & 1;
+      for (const half of [[at(m, 36), 0.75], [at(odd ? m + 1 : m - 1, 36), 0.25]])    // LINEAR between the 36 rows
+        for (let k = -4; k <= 4; k++) { const r = at(half[0] + k, 36), w = 0.5 * half[1] * w2[Math.abs(k)]; one(acc, 2 * r, 72, w); one(acc, 2 * r + 1, 72, w); }
+      put(40 + y, acc, 72, y - 12 + odd);
+    }
+    return out;
+  }
+  EPD.haloTable = haloTable;
+  // Worked out in light and in one go, level 2 comes out a little brighter than halved, blurred and stretched as square roots, step by step, which is how the looks were made (ref.py): this takes
+  // the difference away (mean of all test pictures and looks; without it up to 325 pixels in ten million were 3 of 255 off, with it 3).
+  const LEVEL2 = 0.96;
   // the cell gap darkens the first device row and column of each cell; scaled so its mean cost equals the 6x cost
   // (11/36 of the cell) at every scale, off below 3x
   function gapEff(gap, s) { return s < 3 ? 0 : gap * Math.min(1, (11 / 36) * s * s / (2 * s - 1)); }
@@ -94,30 +131,63 @@
   ].join('\n') + '\n';
   const VS = 'attribute vec2 a_pos; void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }';
 
-  // P1 emit, 80x72: the 4 game pixels' emission, averaged as light (decode v*v), stored sqrt-coded
-  const FS_EMIT = HEAD + CELL + [
+  // The small passes. Each costs a tile chip's driver half a millisecond of the processor, whatever it draws, so there are three and no more (docs/planning/plan_DISPLAY.md section 19):
+  // what does not wait for each other shares a target side by side, and the halo's level 2 is worked out from the emission in one go each way, with a table of weights.
+
+  // P1 first, 240x144. Left 160x144, the cells: each cell's LUT entry, the exact bytes: shown colour, a = accept. Right of them 80x72, the emission: the 4 game pixels', averaged as light
+  // (decode v*v), stored sqrt-coded. Row y = game row y, and rows 2y and 2y+1. The viewport leaves a part out that nobody wants.
+  const FS_FIRST = HEAD + CELL + [
     'vec3 em(vec2 c) { vec3 e = lut(idxAt(c), 128.0 + levelAt(c)).rgb; return e * e; }',
     'void main() {',
-    '  vec2 g = floor(gl_FragCoord.xy) * 2.0;',                             // FBO row y = game rows 2y, 2y+1
+    '  vec2 p = floor(gl_FragCoord.xy);',
+    '  if (p.x < 159.5) { gl_FragColor = lut(idxAt(p), levelAt(p)); return; }',
+    '  if (p.y > 71.5) { gl_FragColor = vec4(0.0); return; }',
+    '  vec2 g = vec2(p.x - 160.0, p.y) * 2.0;',
     '  vec3 s = em(g) + em(g + vec2(1.0, 0.0)) + em(g + vec2(0.0, 1.0)) + em(g + vec2(1.0, 1.0));',
     '  gl_FragColor = vec4(sqrt(0.25 * s), 1.0);',
     '}'].join('\n');
 
-  // P2..P5 blur: 9 taps on u_off steps, decoded before weighting, re-encoded. P4 reads the 80x72 level at 2x2
-  // texel corners (u_off = 2 texels), so each LINEAR tap is the block mean.
-  const FS_BLUR = HEAD + [
-    'uniform sampler2D u_tex;',
-    'uniform vec2 u_dst, u_off;',
+  // light(p): what the texel p of a target holds, as light; weight(i, row): two weights of the table
+  const SUM = [
+    'uniform sampler2D u_src, u_tab;',
     'uniform float u_w0;',
-    'uniform vec4 u_w;',
-    'vec3 tap(vec2 uv) { vec3 t = texture2D(u_tex, uv).rgb; return t * t; }',
+    'uniform vec4 u_w;',                                                    // level 1: nine taps, these five weights
+    'vec2 weight(float i, float row) { vec4 q = texture2D(u_tab, vec2((i + 0.5) / 12.0, (row + 0.5) / 112.0)); return q.rb * (65280.0 / 65535.0) + q.ga * (255.0 / 65535.0); }'
+  ].join('\n') + '\n';
+  // P2 across, 120x72, from the emission: left 80 columns level 1, right 40 level 2, both blurred sideways only. sqrt-coded
+  const FS_ACROSS = HEAD + SUM + [
+    'vec3 light(float x, float y) { vec3 t = texture2D(u_src, vec2(clamp(x, 0.0, 79.0) + 160.5, y) / vec2(240.0, 144.0)).rgb; return t * t; }',
     'void main() {',
-    '  vec2 uv = gl_FragCoord.xy / u_dst;',
-    '  vec3 s = u_w0 * tap(uv)',
-    '         + u_w.x * (tap(uv + u_off) + tap(uv - u_off))',
-    '         + u_w.y * (tap(uv + 2.0 * u_off) + tap(uv - 2.0 * u_off))',
-    '         + u_w.z * (tap(uv + 3.0 * u_off) + tap(uv - 3.0 * u_off))',
-    '         + u_w.w * (tap(uv + 4.0 * u_off) + tap(uv - 4.0 * u_off));',
+    '  float x = floor(gl_FragCoord.x), y = gl_FragCoord.y;',
+    '  vec3 s;',
+    '  if (x < 79.5) {',
+    '    s = u_w0 * light(x, y)',
+    '      + u_w.x * (light(x + 1.0, y) + light(x - 1.0, y)) + u_w.y * (light(x + 2.0, y) + light(x - 2.0, y))',
+    '      + u_w.z * (light(x + 3.0, y) + light(x - 3.0, y)) + u_w.w * (light(x + 4.0, y) + light(x - 4.0, y));',
+    '  } else {',
+    '    x -= 80.0;',
+    '    s = vec3(0.0);',
+    '    for (int i = 0; i < 12; i++) { vec2 w = weight(float(i), x); float c = 2.0 * (x + float(i)) - 11.0; s += w.x * light(c, y) + w.y * light(c + 1.0, y); }',
+    '  }',
+    '  gl_FragColor = vec4(sqrt(s), 1.0);',
+    '}'].join('\n');
+  // P3 down, the halo, 80x72: both levels blurred downwards and added, light / (k1 + k2) so it fits 0..1, sqrt-coded (u_k = k1, k2 over their sum, the second times LEVEL2). Level 2 is read between its columns
+  // (LINEAR). Column 80, where a target has one, repeats column 79: the window reads between the columns, too.
+  const FS_DOWN = HEAD + SUM + [
+    'uniform vec2 u_k;',
+    'vec3 light(float x, float y) { vec3 t = texture2D(u_src, vec2(x, clamp(y, 0.0, 71.0) + 0.5) / vec2(120.0, 72.0)).rgb; return t * t; }',
+    'void main() {',
+    '  float c = min(floor(gl_FragCoord.x), 79.0), x = c + 0.5, y = floor(gl_FragCoord.y);',
+    '  vec3 s = u_w0 * light(x, y)',
+    '         + u_w.x * (light(x, y + 1.0) + light(x, y - 1.0)) + u_w.y * (light(x, y + 2.0) + light(x, y - 2.0))',
+    '         + u_w.z * (light(x, y + 3.0) + light(x, y - 3.0)) + u_w.w * (light(x, y + 4.0) + light(x, y - 4.0));',
+    '  s *= u_k.x;',
+    '  if (u_k.y > 0.0) {',
+    '    float x2 = clamp(80.0 + 0.5 * x, 80.5, 119.5), r = y - 12.0 + mod(y, 2.0);',
+    '    vec3 b = vec3(0.0);',
+    '    for (int i = 0; i < 12; i++) { vec2 w = weight(float(i), 40.0 + y); float q = r + 2.0 * float(i); b += w.x * light(x2, q) + w.y * light(x2, q + 1.0); }',
+    '    s += u_k.y * b;',
+    '  }',
     '  gl_FragColor = vec4(sqrt(s), 1.0);',
     '}'].join('\n');
 
@@ -126,32 +196,20 @@
   // v = vignette x Calm gain, k1 and k2 = the look's bloom gains:
   //   light = v * (1 - (1 - g * shown^2) * (1 - min((k1 * b1^2 + k2 * b2^2) * accept, 1))),   on the screen: sqrt(light)
 
-  // P0 cells, 160x144: each cell's LUT entry, the exact bytes: shown colour, a = accept
-  const FS_CELLS = HEAD + CELL + 'void main() { vec2 cell = floor(gl_FragCoord.xy); gl_FragColor = lut(idxAt(cell), levelAt(cell)); }';
-
-  // P6 halo, 80x72: both bloom levels as one, light / (k1 + k2) so it fits 0..1, sqrt-coded (u_k = k1, k2 over their sum)
-  const FS_HALO = HEAD + [
-    'uniform sampler2D u_b1, u_b2;',
-    'uniform vec2 u_k;',
-    'void main() {',
-    '  vec2 uv = gl_FragCoord.xy / (R * 0.5);',
-    '  vec3 b1 = texture2D(u_b1, uv).rgb, b2 = texture2D(u_b2, uv).rgb;',
-    '  gl_FragColor = vec4(sqrt(u_k.x * b1 * b1 + u_k.y * b2 * b2), 1.0);',
-    '}'].join('\n');
-
-  // P7 the window, drawn as 8x8-cell tiles: a_pos in cells, a_loc = the place inside the tile, 0..8, small enough for 16-bit floats
+  // P4 the window, drawn as 8x8-cell tiles: a_pos in cells, a_loc = the place inside the tile, 0..8, small enough for 16-bit floats
   // to find the first device row and column of a cell at any scale. v_loc.z = v and v_loc.w = sqrt(v), straight between a tile's corners.
   const VS_WIN = [
     'attribute vec2 a_pos, a_loc;',
     'uniform vec2 u_v;',                                                   // vignette, gain
+    'uniform float u_wide;',                                               // how much of their width the cells and the halo take in their textures: 2/3 (240 and 120 wide), or 1
     'varying vec2 v_uv;',
     'varying vec4 v_loc;',
     'void main() {',
-    '  v_uv = a_pos / vec2(160.0, 144.0);',
-    '  vec2 d = v_uv - 0.5;',
+    '  vec2 p = a_pos / vec2(160.0, 144.0), d = p - 0.5;',
+    '  v_uv = vec2(p.x * u_wide, p.y);',
     '  float v = (1.0 - u_v.x * dot(d, d)) * u_v.y;',
     '  v_loc = vec4(a_loc, v, sqrt(v));',
-    '  gl_Position = vec4(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0, 0.0, 1.0);',   // row 0 is the top
+    '  gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);',   // row 0 is the top
     '}'].join('\n');
   // Only the texture coordinate needs more than 16 bits, and it goes to the texture unit untouched.
   const WIN = [
@@ -219,7 +277,7 @@
     '  gl_FragColor = vec4(min(col, vec3(1.0)), 1.0);',
     '}'
   ].join('\n');
-  EPD.GLSL = { VS: VS, HEAD: HEAD, CELL: CELL, FS_CELLS: FS_CELLS, FS_EMIT: FS_EMIT, FS_BLUR: FS_BLUR, FS_HALO: FS_HALO,
+  EPD.GLSL = { VS: VS, HEAD: HEAD, CELL: CELL, FS_FIRST: FS_FIRST, FS_ACROSS: FS_ACROSS, FS_DOWN: FS_DOWN,
                VS_WIN: VS_WIN, FS_WIN: FS_WIN, FS_FLAT: FS_FLAT, TODAY_VS: TODAY_VS, TODAY_FS: TODAY_FS };
 
   // ------------------------------------------------------------------ the vertices: x, y, a, b each
@@ -294,7 +352,7 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { t: t, f: f, w: w, h: h, ok: ok };
     }
-    const pP = prog(VS, FS_CELLS), pE = prog(VS, FS_EMIT), pB = prog(VS, FS_BLUR), pH = prog(VS, FS_HALO);
+    const pP = prog(VS, FS_FIRST), pA = prog(VS, FS_ACROSS), pD = prog(VS, FS_DOWN);
     const pW = prog(VS_WIN, FS_WIN), pF = prog(VS_WIN, FS_FLAT), pT = prog(TODAY_VS, TODAY_FS);
     const buf = gl.createBuffer(), verts = vertices();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -306,19 +364,20 @@
     }
     const tIdx = tex(W, H, gl.LUMINANCE, gl.NEAREST), tLvl = tex(W, H, gl.LUMINANCE, gl.NEAREST);
     const tLut = tex(16, 256, gl.RGBA, gl.NEAREST), tPal = tex(16, 1, gl.RGBA, gl.NEAREST);
-    const A = target(80, 72), B = target(80, 72), C = target(40, 36), D = target(40, 36);
+    const first = target(240, H, gl.NEAREST), across = target(120, 72), down = target(120, 72);
+    // a fused picture brings its cells in a texture of 160x144, and the window reads the halo with the same coordinate: then it has to be 80 wide
     const halo = target(80, 72), cells = target(W, H, gl.NEAREST);
-    const bloomOk = A.ok && B.ok && C.ok && D.ok && halo.ok;   // incomplete: no bloom
-    if (!cells.ok) return null;                             // no picture: the caller draws in 2D
-    const black = tex(1, 1, gl.RGBA, gl.NEAREST, new Uint8Array([0, 0, 0, 255]));
-    let pal = null, glow = null, look = null, w1 = null, w2 = null;
+    const bloomOk = across.ok && down.ok && halo.ok;        // incomplete: no bloom
+    if (!first.ok || !cells.ok) return null;                // no picture: the caller draws in 2D
+    const tTab = tex(TABLE_W, TABLE_H, gl.RGBA, gl.NEAREST);
+    let pal = null, glow = null, look = null, w1 = null, tabOf = null;
     const lutBytes = new Uint8Array(16 * 256 * 4);
     let anyLit = false;
 
     function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); }
     // every pass covers its whole target: the clear changes no output, it tells a tile-based GPU not to load the old contents
-    function into(tg) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.f : null); gl.viewport(0, 0, tg ? tg.w : canvas.width, tg ? tg.h : canvas.height);
+    function into(tg, x, w, h) {                            // x, w, h: only that part of it
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tg ? tg.f : null); gl.viewport(x || 0, 0, w || (tg ? tg.w : canvas.width), h || (tg ? tg.h : canvas.height));
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
     function setPalette(p64, glow32, noRebuild) {             // noRebuild: the caller sends setLook(P, floor, lut) next
@@ -333,18 +392,20 @@
       anyLit = false;                                          // does any table entry give off light? (a shader's picture cannot be looked at per cell)
       for (let k = 0, o = 128 * 16 * 4; k < 101 * 16 && !anyLit; k++, o += 4) anyLit = (lutBytes[o] | lutBytes[o + 1] | lutBytes[o + 2]) !== 0;
       bind(0, tLut); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 16, 256, gl.RGBA, gl.UNSIGNED_BYTE, lutBytes);
-      w1 = gauss9(P.sig1); w2 = gauss9(P.sig2);
+      w1 = gauss9(P.sig1);
+      if (!tabOf || tabOf[0] !== P.sig1 || tabOf[1] !== P.sig2) {
+        tabOf = [P.sig1, P.sig2];
+        bind(0, tTab); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TABLE_W, TABLE_H, gl.RGBA, gl.UNSIGNED_BYTE, haloTable(P.sig1, P.sig2));
+      }
     }
     function cellUniforms(pr, level, plane) {
       gl.uniform1i(pr.u.u_idx, 0); gl.uniform1i(pr.u.u_lut, 1); gl.uniform1i(pr.u.u_lvl, 2);
       gl.uniform1f(pr.u.u_level, level); gl.uniform1f(pr.u.u_plane, plane ? 1 : 0);
     }
-    function blur(src, dst, ox, oy, w) {
-      into(dst); gl.useProgram(pB.p);
-      bind(0, src.t); gl.uniform1i(pB.u.u_tex, 0);
-      gl.uniform2f(pB.u.u_dst, dst.w, dst.h); gl.uniform2f(pB.u.u_off, ox, oy);
-      gl.uniform1f(pB.u.u_w0, w[0]); gl.uniform4f(pB.u.u_w, w[1], w[2], w[3], w[4]);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    function sum(pr, src) {                                 // what P2 and P3 have in common
+      gl.useProgram(pr.p);
+      bind(0, src.t); gl.uniform1i(pr.u.u_src, 0); bind(1, tTab); gl.uniform1i(pr.u.u_tab, 1);
+      gl.uniform1f(pr.u.u_w0, w1[0]); gl.uniform4f(pr.u.u_w, w1[1], w1[2], w1[3], w1[4]);
     }
     function draw(st) {
       const s = st.s | 0, level = Math.max(0, Math.min(100, st.level | 0));
@@ -368,31 +429,24 @@
       const k1 = P.k1 * glow, k2 = P.k2 * glow, vig = st.fx ? P.vig : 0, gap = st.fx ? gapEff(P.gap, s) : 0;
       const bloom = !!st.fx && bloomOk && (k1 > 0 || k2 > 0) &&
             (own ? glows(lutBytes, st.fb, level, st.plane) : st.tex.glows !== false && anyLit), wide = bloom && k2 > 0;
-      bind(0, inIdx); bind(1, tLut); bind(2, inLvl);
-      if (!fused) {
-        into(cells); gl.useProgram(pP.p); cellUniforms(pP, level, plane);      // P0
+      const out = fused ? halo : down;
+      if (!fused || bloom) {                                                    // P1: the cells (a fused picture has them), the emission
+        into(first, fused ? 160 : 0, fused ? 80 : bloom ? 240 : W, fused ? 72 : H);
+        gl.useProgram(pP.p); bind(0, inIdx); bind(1, tLut); bind(2, inLvl); cellUniforms(pP, level, plane);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
       if (bloom) {
-        into(A); gl.useProgram(pE.p); cellUniforms(pE, level, plane);       // P1
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        blur(A, B, 1 / 80, 0, w1);                                              // P2
-        blur(B, A, 0, 1 / 72, w1);                                              // P3: level 1 in A
-        if (wide) {
-          blur(A, C, 2 / 80, 0, w2);                                            // P4: 2x2 block means, 40x36
-          blur(C, D, 0, 1 / 36, w2);                                            // P5: level 2 in D
-        }
         const k = wide ? k1 + k2 : k1;
-        into(halo); gl.useProgram(pH.p);                                        // P6
-        bind(0, A.t); bind(1, wide ? D.t : black);
-        gl.uniform1i(pH.u.u_b1, 0); gl.uniform1i(pH.u.u_b2, 1);
-        gl.uniform2f(pH.u.u_k, k1 / k, wide ? k2 / k : 0);
+        into(across, 0, wide ? 120 : 80, 72); sum(pA, first);                   // P2
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        into(out, 0, fused ? 80 : 81, 72); sum(pD, across);                     // P3
+        gl.uniform2f(pD.u.u_k, k1 / k, wide ? LEVEL2 * k2 / k : 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-      const pr = bloom ? pW : pF;                                               // P7
+      const pr = bloom ? pW : pF;                                               // P4
       into(null); gl.useProgram(pr.p);
-      bind(0, cells.t); gl.uniform1i(pr.u.u_cells, 0);
-      if (bloom) { bind(1, halo.t); gl.uniform1i(pr.u.u_halo, 1); }
+      bind(0, fused ? cells.t : first.t); gl.uniform1i(pr.u.u_cells, 0); gl.uniform1f(pr.u.u_wide, fused ? 1 : 2 / 3);
+      if (bloom) { bind(1, out.t); gl.uniform1i(pr.u.u_halo, 1); }
       gl.uniform2f(pr.u.u_v, vig, gain);
       gl.uniform4f(pr.u.u_gap, 1 / s, 1 - gap, Math.sqrt(1 - gap), bloom ? (wide ? k1 + k2 : k1) : 0);
       gl.drawArrays(gl.TRIANGLES, 4, verts.length / 4 - 4);

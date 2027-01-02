@@ -10,7 +10,8 @@
 //       handheld 720x720 and full 1080x1920 hints; FX on keeps the CPU border outside the screen rect and the bare picture (within 1) inside;
 //       update_border_rect on the controls band after a pressed-state change equals a full border upload.
 //   (e) draw_gpu(): a picture a shader drew into two textures (index, light plane) gives the same bytes as the same picture uploaded.
-//   (f) set_halo_compute(): the halo in one compute dispatch against the reference of (a) and against the six passes (at most 3 of 255 apart).
+//   (f) set_halo_compute(): the halo in one compute dispatch against the reference of (a) and against the passes (at most 3 of 255 apart).
+//   (h) a film: only the rows that changed are sent; each picture byte for byte the one a display draws that has seen nothing, and the dispatch beside it.
 //   (g) begin_now() / begun_done(): the chip is told to begin with a big picture; asked with a wait it is through, asked at once it is not always.
 // Exit 77 (ctest SKIP) when no GL context can be made (the reason is printed); EMBER_REQUIRE_GL=1 turns that into exit 1.
 // Prints "pocket_display_gl_test: PASS" on success.
@@ -701,7 +702,7 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
   }
 
   // ---- (f) the halo in one compute dispatch ----
-  std::printf("-- (f) the halo in one compute dispatch against the six passes: every expected frame, three looks, two levels, with and without the light plane, Calm\n");
+  std::printf("-- (f) the halo in one compute dispatch against the passes: every expected frame, three looks, two levels, with and without the light plane, Calm\n");
   {
     rig.dg.set_halo_compute(true);
     // a context that has compute shaders must take the dispatch: one that builds it and then finds it apart from its passes would otherwise pass every check below unseen
@@ -753,39 +754,6 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
       ok(right.init(rig.g, e2) && right.halo_compute_on() && !right.halo_compute_refused() && right.halo_compute_apart() >= 0 && right.halo_compute_apart() <= 4, "the right one is kept");
       wrong.destroy();
       right.destroy();
-      // a game that runs: the dispatch gets only the rows that changed, in two copies that take turns. Every picture against the passes, which get all of it
-      {
-        std::vector<uint8_t> fb, lp(rig.plane, rig.plane + kW * kH), a, b, before;
-        ok(load_frame(repo, frames.at(0), fb), "load " + frames.at(0));
-        uint32_t r = 7;
-        auto next = [&r](uint32_t n) { r = r * 1664525u + 1013904223u; return (r >> 12) % n; };
-        long long sent = 0, whole = 0;
-        int film_worst = 0, stale_seen = 0, films = 0;
-        rig.set_look(soft);
-        for (int i = 0; i < 60; ++i) {
-          const uint32_t k = next(10);
-          const int y0 = int(next(kH)), h = 1 + int(next(k < 7 ? 6 : 60)), x0 = int(next(kW - 20));
-          for (int y = y0; i && y < std::min(kH, y0 + h); ++y) for (int x = x0; x < x0 + 20; ++x) (k < 5 || i % 20 > 12 ? fb : lp)[size_t(y * kW + x)] = uint8_t(k < 5 || i % 20 > 12 ? 8 + next(8) : next(101));
-          DrawState st;
-          st.s = 4; st.level = i > 40 ? 60 : 100; st.plane = i % 20 <= 12;    // (the light plane goes and comes back)
-          rig.dg.set_halo_compute(false);
-          ok(render_composite(rig, st, fb.data(), st.plane ? lp.data() : nullptr, a), "film: readback (passes)");
-          rig.dg.set_halo_compute(true);
-          const long long b0 = gl::g_counts.bytes;
-          ok(render_composite(rig, st, fb.data(), st.plane ? lp.data() : nullptr, b), "film: readback (dispatch)");
-          if (i > 1) { sent += gl::g_counts.bytes - b0; whole += kW * kH * 4; }
-          int w = 0, stale = 0;
-          for (size_t j = 0; j < a.size(); ++j) { w = std::max(w, std::abs(int(a[j]) - int(b[j]))); if (!before.empty()) stale = std::max(stale, std::abs(int(a[j]) - int(before[j]))); }
-          film_worst = std::max(film_worst, w);
-          stale_seen += stale > 3;
-          before = b;
-          ++films;
-        }
-        std::printf("a film of %d pictures: at most %d beside the passes, %lld of %lld bytes sent\n", films, film_worst, sent, whole);
-        ok(film_worst <= 3, "a film drawn from the rows that changed is the film (" + std::to_string(film_worst) + ")");
-        ok(stale_seen > films / 2, "control: a picture that had stayed what it was would be seen (" + std::to_string(stale_seen) + " of " + std::to_string(films) + ")");
-        ok(sent * 2 < whole, "fewer than half of the bytes are sent");
-      }
 #if defined(__unix__) || defined(__APPLE__)
       // a chip that tries the dispatch by itself (halo_trial_test has the mishaps): the trial's own calls on a real context, with a clock that counts draw calls, and the next start by its note
       {
@@ -807,6 +775,55 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
     }
     rig.dg.set_halo_compute(false);
     rig.dg.set_halo_cpu(was_cpu);
+  }
+
+  // ---- (h) a game that runs: only the rows of a picture that changed are sent, in two copies that take turns ----
+  std::printf("-- (h) a film of pictures, each from the rows that changed, against the same picture drawn by a display that has seen nothing\n");
+  {
+    const bool was_cpu = rig.dg.halo_cpu();
+    rig.dg.set_halo_cpu(false);
+    std::vector<uint8_t> fb, lp(rig.plane, rig.plane + kW * kH), a, b, c, before;
+    ok(load_frame(repo, cases.at(0).at("frame").s, fb), "load the film's first picture");
+    uint32_t r = 7;
+    auto next = [&r](uint32_t n) { r = r * 1664525u + 1013904223u; return (r >> 12) % n; };
+    long long sent = 0, whole = 0;
+    int films = 0, wrong = 0, worst = 0, stale = 0;
+    rig.set_look(soft);
+    for (int i = 0; i < 40; ++i) {
+      const bool colours = next(2) == 0;
+      const int y0 = int(next(kH)), h = 1 + int(next(i % 5 ? 6 : 60)), x0 = int(next(kW - 20));
+      for (int y = y0; i && i % 7 && y < std::min(kH, y0 + h); ++y) for (int x = x0; x < x0 + 20; ++x) (colours ? fb : lp)[size_t(y * kW + x)] = uint8_t(colours ? 8 + next(8) : next(101));   // (every seventh is the one before)
+      DrawState st;
+      st.s = 4; st.level = i > 30 ? 60 : 100; st.plane = i % 20 <= 12;     // (the light plane goes and comes back)
+      const uint8_t* pl = st.plane ? lp.data() : nullptr;
+      Rig fresh;
+      fresh.g = rig.g;
+      std::string e2;
+      ok(fresh.dg.init(fresh.g, e2), "a fresh display: " + e2);
+      fresh.dg.set_halo_cpu(false);
+      fresh.dg.set_palette(rig.pal);
+      fresh.set_look(soft);
+      ok(render_composite(fresh, st, fb.data(), pl, a), "film: readback (fresh)");
+      fresh.dg.destroy();
+      const long long b0 = gl::g_counts.bytes;
+      rig.dg.set_halo_compute(false);
+      ok(render_composite(rig, st, fb.data(), pl, b), "film: readback (passes)");
+      if (i > 1) { sent += gl::g_counts.bytes - b0; whole += kW * kH * (st.plane ? 2 : 1); }
+      rig.dg.set_halo_compute(true);
+      ok(!rig.dg.halo_compute_on() || render_composite(rig, st, fb.data(), pl, c), "film: readback (dispatch)");
+      wrong += a != b;
+      for (size_t k = 0; rig.dg.halo_compute_on() && k < a.size(); ++k) worst = std::max(worst, std::abs(int(a[k]) - int(c[k])));
+      stale += !before.empty() && before != a;
+      before = b;
+      ++films;
+    }
+    rig.dg.set_halo_compute(false);
+    rig.dg.set_halo_cpu(was_cpu);
+    std::printf("%d pictures, %d not the same byte for byte, the dispatch at most %d beside, %lld of %lld bytes sent\n", films, wrong, worst, sent, whole);
+    ok(wrong == 0, "a picture made of the rows that changed is the picture");
+    ok(worst <= 3, "and by the dispatch, too");
+    ok(stale > films / 2, "control: a picture that had stayed what it was would be seen (" + std::to_string(stale) + " of " + std::to_string(films) + ")");
+    ok(sent * 2 < whole, "fewer than half of the bytes are sent");
   }
 
   // ---- (g) the chip is told to begin (begin_now) and asked for its rest (begun_done) ----
