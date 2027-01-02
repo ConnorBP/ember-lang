@@ -30,21 +30,22 @@ fn init_particles() {
     }
 }
 
+// All of them move in the same tick, every third: in the two ticks between nothing on the screen changes, so a handheld draws a third of the pictures and its
+// graphics chip sleeps (each spark is as fast as when they took turns). The blinks and bobs of the menu change in such ticks, too: their times are multiples of three.
 fn update_particles() {
+    if (g_tick % 3 != 0) { return; }
     let mut i: i64 = 0;
     while (i < 12) {
-        if ((g_tick + i) % 3 == 0) {
-            p_y[i] -= p_vy[i];
-            if ((g_tick + i * 7) % 10 == 0) {
-                p_x[i] += rnd(3) - 1;
-            }
-            if (p_y[i] < 2) {
-                p_y[i] = 132 + rnd(10);
-                p_x[i] = rnd(156) + 2;
-            }
-            if (p_x[i] < 2) { p_x[i] = 2; }
-            if (p_x[i] > 157) { p_x[i] = 157; }
+        p_y[i] -= p_vy[i];
+        if ((g_tick + i * 7) % 10 == 0) {
+            p_x[i] += rnd(3) - 1;
         }
+        if (p_y[i] < 2) {
+            p_y[i] = 132 + rnd(10);
+            p_x[i] = rnd(156) + 2;
+        }
+        if (p_x[i] < 2) { p_x[i] = 2; }
+        if (p_x[i] > 157) { p_x[i] = 157; }
         i += 1;
     }
 }
@@ -205,7 +206,7 @@ fn draw_card(slot: i64, x: i64, y: i64, selected: bool, mkt_on: i64) {
     let mut is_mkt: bool = (mkt_on != 0 && slot == 0);
     let mut lift: i64 = 0;
     if (selected) {
-        if ((g_tick / 14) % 2 == 0) { lift = -1; }
+        if ((g_tick / 15) % 2 == 0) { lift = -1; }
         // Outer glow shadow
         color(0);
         rect(x + 1, y + 2, 32, 32);
@@ -214,7 +215,7 @@ fn draw_card(slot: i64, x: i64, y: i64, selected: bool, mkt_on: i64) {
         rect(x, y + lift, 32, 32);
         // Animated golden (or sky-amber for Market) border
         let mut bcol: i64 = is_mkt ? 15 : 12;
-        if ((g_tick / 8) % 2 == 1) { bcol = 13; }
+        if ((g_tick / 9) % 2 == 1) { bcol = 13; }
         if (g_launch_flash > 0) { bcol = 14; }
         color(bcol);
         rectb(x - 1, y - 1 + lift, 34, 34);
@@ -284,7 +285,7 @@ fn draw_grid(count: i64, mkt_on: i64) {
     // Scroll arrows and vertical row indicator pips if catalog spans > 2 rows
     let mut total_rows: i64 = (total + 3) / 4;
     if (total_rows > 2) {
-        let mut blink: i64 = (g_tick / 16) % 2;
+        let mut blink: i64 = (g_tick / 15) % 2;
         if (g_scroll_row > 0) {
             color(blink == 0 ? 12 : 13);
             cursor(152, 29);
@@ -345,7 +346,7 @@ fn draw_selected_banner(count: i64, mkt_on: i64) {
     }
 
     // Animated selection arrow next to title
-    let mut arrow_off: i64 = (g_tick / 10) % 2;
+    let mut arrow_off: i64 = (g_tick / 9) % 2;
     if (tx - 9 >= 10) {
         spr(2, tx - 9 + arrow_off, 110, 0);
     }
