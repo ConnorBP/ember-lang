@@ -2616,6 +2616,8 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 - [ ] After an update a returning player still fetches all scripts and styles (330 KB) although one line changed: digits of their own for each file, as the program has.
 - [ ] Editing a large game while it runs: a hot swap stops the picture while it compiles (Cairnlight 0.2 to 0.4 s on a desktop). A compile in a worker that hands back the image of the game is the way, not the whole console in a worker.
 - [x] Every file under the stamp of the site is compared with the digits of this version before the worker keeps it, the two fallback programs too: a host that is distributing an update can mix two versions.
+- [x] No visitor of the public site got the offline worker from 2026-12-15 to 2027-01-02 (one file of its list is redirected there), and every return visit fetched 3 MB again because of it. The list, the staging, both test hosts and the worker's next try are repaired.
+- [ ] **After every go-live:** `HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs` (a fresh browser on the public site: is the worker there?).
 - [ ] The stream library behind the messages of the lexer and the parser weighs about 20 KB over the line, the first 4 KB of 27 games' texts in the module about 25.
 
 ## Drafts one can share (2027-01-02)

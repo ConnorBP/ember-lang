@@ -2230,7 +2230,9 @@ User request: "add Progressive Web App compatibility": Ember Pocket installs as 
   takes no script from the server; offline (the server drops every connection and counts, and the page target is offline with its HTTP cache off, so no web font loads) the page, `?cart=` links, an embed, the Docs and Music parts and the cached wasm2js
   module work and only navigations reach the server; a new deploy installs and waits, the open page keeps its files, closing the app activates it and deletes the old cache, an
   old stamp falls back to the network. Not in `check_console_web.sh` or CI, like the other page checks.
-- **Not covered.** A real Cloudflare Pages deploy, Safari and iOS standalone mode (the tags follow Apple's documentation), and the browsers' own install prompts.
+- **Correction (2027-01-02).** On the public site the worker of this plan was never installed from 2026-12-15 on: `admin/index.html` had come into the precache list, and Pages redirects it. Since then
+  `agent/` and `admin/` stay out of the list, files are asked for with `no-cache`, and the test hosts follow the rules of the public one; what the worker does today: `plan_WEB_RUNTIME.md`, section 4.
+- **Not covered.** A real Cloudflare Pages deploy (since 2027-01-02: `tools/page_check/live_worker_check.mjs`, by hand after a go-live), Safari and iOS standalone mode (the tags follow Apple's documentation), and the browsers' own install prompts.
 
 ### 4.C Group C: game, starter cart, docs
 

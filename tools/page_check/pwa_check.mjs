@@ -9,7 +9,7 @@
 // own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
 // server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
 // Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), halves (the program in two halves, whole and broken, in
-// an embed, so that no worker is registered yet), register, made, offline, js, clock (the first tick), oneversion (a page and the games of its version on a line that hangs), missing (an update that lacks a file), short (visits of a moment), update.
+// an embed, so that no worker is registered yet), refused (a worker that cannot be installed, visit after visit), register, made, offline, js, clock (the first tick), oneversion (a page and the games of its version on a line that hangs), missing (an update that lacks a file), short (visits of a moment), update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -79,7 +79,8 @@ const srv = http.createServer(async (q, r) => {
   const late = slow ? slow(url.pathname, q.headers['sec-fetch-mode'] || '') : 0;
   if (late < 0) { r.writeHead(503); r.end(); return; }
   if (late) await sleep(late);
-  seen.push({ at: offline ? 'offline' : 'online', path: url.pathname + url.search, mode: q.headers['sec-fetch-mode'] || '' });
+  const asked = { at: offline ? 'offline' : 'online', path: url.pathname + url.search, mode: q.headers['sec-fetch-mode'] || '', worker: /\/app\/sw\.js$/.test(q.headers.referer || ''), bytes: 0 };
+  seen.push(asked);
   if (offline) { q.socket.destroy(); return; }
   if (url.pathname === '/__parent') {
     r.writeHead(200, { 'content-type': 'text/html' });
@@ -95,8 +96,11 @@ const srv = http.createServer(async (q, r) => {
   const a = pagesHost(base, rest), f = a.file;
   if (a.status === 308) { r.writeHead(308, { location: url.pathname.slice(0, url.pathname.length - rest.length) + a.to + url.search }); r.end(); return; }
   const as = lost && lost[0].includes(rest) ? lost[1]() : wasmAs && rest === half ? wasmAs(fs.readFileSync(f)) : null;
-  r.writeHead((as && as.status) || a.status, { 'content-type': (as && as.type) || MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': as ? 'no-store' : 'public, max-age=0, must-revalidate' });
-  r.end(as && as.body ? as.body : fs.readFileSync(f));
+  const body = as && as.body ? as.body : fs.readFileSync(f), tag = 'W/"' + crypto.createHash('sha256').update(body).digest('hex').slice(0, 20) + '"';   // (a tag, as the public host gives one: what the browser has kept is not sent again)
+  if (!as && a.status === 200 && q.headers['if-none-match'] === tag) { r.writeHead(304, { etag: tag, 'cache-control': 'public, max-age=0, must-revalidate' }); r.end(); return; }
+  asked.bytes = body.length;
+  r.writeHead((as && as.status) || a.status, { ...(as ? {} : { etag: tag }), 'content-type': (as && as.type) || MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': as ? 'no-store' : 'public, max-age=0, must-revalidate' });
+  r.end(body);
 }).listen(PORT, '127.0.0.1');
 const ORIGIN = 'http://127.0.0.1:' + PORT, APP = ORIGIN + '/app/';
 
@@ -179,6 +183,30 @@ try {
     half = 'ember_console.wasm';
     await probe();
     check((await regs()).length === 0, 'no worker yet');
+  });
+
+  await sect('refused', async () => {
+    console.log('== a worker that cannot be installed costs the next visits nothing (load ' + load() + ')');
+    // One file of the list is not there, and it is none the page itself needs. What the page has fetched once stays in the browser's own store, and the worker asks for that one file only.
+    // (From 2026-12-15 to 2027-01-02 every visit to the public site fetched its 3 MB again: the worker asked for its whole list past that store, and was then refused.)
+    lost = [['llms.txt'], LOST[0][1]];
+    const visit = async (n) => {
+      seen.length = 0; await g.nav('about:blank'); await g.nav(APP + '?cart=hello&visit=' + n); const ok = await booted() && await wait('EP.App.shown', 60000);
+      const end = async () => { for (let t = 0; t < 60000; t += 100) { if (seen.some((s) => s.path === '/app/llms.txt')) return true; await sleep(100); } return false; }, came = await end();
+      await waitP('navigator.serviceWorker.getRegistration().then(function (r) { return !r; })', 30000); await probe();
+      const own = seen.filter((s) => !s.worker && s.path.startsWith('/app/')), by = seen.filter((s) => s.worker);
+      return { ok: ok && came, worker: by.map((s) => s.path), full: own.filter((s) => s.bytes > 0 && s.path !== '/app/sw.js').length, kb: Math.round(own.reduce((a, s) => a + s.bytes, 0) / 1024) };
+    };
+    const v1 = await visit(1), v2 = await visit(2), v3 = await visit(3);
+    check(v1.ok && v1.worker.length > 10 && (await regs()).length === 0 && (await workerKeys()).length === 0, 'the first visit: the page runs, the worker asks for its list and is refused (' + v1.worker.length + ' files)');
+    for (const [n, v] of [['second', v2], ['third', v3]]) {
+      check(v.ok && v.worker.join() === '/app/llms.txt', 'the ' + n + ' visit: it asks for the file that stopped it and for nothing else (' + v.worker.length + ': ' + v.worker.slice(0, 3).join(' ') + ')');
+      check(v.kb < 100, 'and the page has its files from the browser\'s own store (' + v.full + ' sent in full, ' + v.kb + ' KB)');
+    }
+    lost = null; await g.nav(APP + '?cart=hello&visit=4'); await booted();
+    check(await waitP("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return !!r && !!r.active && r.active.state === 'activated'; })", 60000) && (await cacheUrls('ember-pocket-' + V1)).length === precacheOf(site1).length, 'when the file is there the worker is installed, with its whole list');
+    await probe(); await evp("navigator.serviceWorker.getRegistrations().then(function (l) { return Promise.all(l.map(function (r) { return r.unregister(); })); }).then(function () { return caches.keys(); }).then(function (k) { return Promise.all(k.map(function (n) { return caches.delete(n); })); })");
+    check((await regs()).length === 0 && (await cacheKeys()).length === 0, 'and all of it is taken away again for what follows');
   });
 
   await sect('register', async () => {
