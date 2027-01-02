@@ -435,7 +435,7 @@ async function importCase(label, patch) {
   const r = await importCase('an import', null);
   check(r.got === r.N1 && r.again === r.N1 && r.N1 !== 7777, 'an old entry does not overtake the imported save (the cart shows ' + r.got + ' and then ' + r.again + ', the import held ' + r.N1 + ', the entry 7777)');
   // (an app.js that goes by the number alone and clears nothing: two rules guard an import, either of them is enough)
-  const k = await importCase('control: by the number alone', [['lsDropGame(id);                                                          // (the worlds of the file', '// (the worlds of the file'], BY_NUMBER]);
+  const k = await importCase('control: by the number alone', [['done = true;\nlsDropGame(id);', 'done = true;'], BY_NUMBER]);
   control(k.again === 7777 || k.got === 7777, 'an app.js that takes the higher number and does not clear the entries at an import lets the old entry overtake the imported save (the cart shows ' + k.got + ', then ' + k.again + ')');
   APP_PATCH = null;
 }
