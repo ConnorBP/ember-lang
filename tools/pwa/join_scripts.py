@@ -142,7 +142,7 @@ def main(site):
         said.append(names[-1] + ' holds ' + str(len(names)) + ' scripts')
         return '<script src="' + names[-1] + '"></script>'
 
-    html = RUN.sub(join, html)
+    html = re.sub(r'<!--.*?-->|' + RUN.pattern, lambda m: m.group(0) if m.group(0).startswith('<!--') else join(m), html, flags=re.S)
     open(path, 'w', encoding='utf-8').write(html)
     print('joined: ' + ('; '.join(said) or 'nothing, no two scripts stand together'), file=sys.stderr)
 
