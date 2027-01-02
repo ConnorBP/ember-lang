@@ -2536,5 +2536,6 @@ The plan, with what was decided: `docs/planning/plan_MORE_SCOREBOARDS.md`, secti
 - [x] A board that changes its kind in an update begins with an empty list; the numbers of players with the older version are refused there.
 - [x] The publish page says which boards it read, and a line that is not right is told before anything is sent.
 - [ ] The games that are in the Market already and send "100000 minus the time" stay boards of points until their authors publish an update with the line. Nobody has told them.
+- [ ] For up to 60 seconds after an update that changes the kind of a board, a place that still has the old entry puts a score into the old list (the plan, "Known and left").
 - [ ] A `time` counts ticks of 1/60 second. A game that measures in milliseconds has to divide; a second unit was left out until somebody needs it.
 - [ ] The agent kit (`ember-kit.mjs`) and the skill `ember-game-maker` learn the lines on their own branch.

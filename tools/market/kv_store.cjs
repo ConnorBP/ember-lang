@@ -143,7 +143,8 @@ function mayList(kv, always) {
   return always ? true : takeOne(l, LISTS_AT_ONCE, LIST_EVERY_MS);
 }
 // Every key with this prefix, at most `maxKeys`; null when the store does not answer.
-async function listKeys(kv, prefix, maxKeys) {
+// enough: ends earlier, when this says so of what was found.
+async function listKeys(kv, prefix, maxKeys, enough) {
   const out = [];
   let cursor;
   try {
@@ -152,7 +153,7 @@ async function listKeys(kv, prefix, maxKeys) {
       for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
         if (k && typeof k.name === 'string' && k.name.startsWith(prefix)) out.push(k);
       }
-      if (!res || res.list_complete !== false || !res.cursor || out.length >= maxKeys) return out;
+      if (!res || res.list_complete !== false || !res.cursor || out.length >= maxKeys || (enough && enough(out))) return out;
       cursor = res.cursor;
     }
   } catch (e) {
@@ -311,8 +312,11 @@ async function readRecords(kv, slug, board, rule) {
   return { base, view, found, gone, lists: [base, view, found].map((rec) => R.countingOf(rule, rec)) };
 }
 async function listEntries(kv, slug, board, rule) {
-  const keys = await listKeys(kv, 'lbe:' + slug + ':' + board + ':', 1000);
-  return keys ? keys.map((k) => readEntryKey(k.name)).filter((e) => e && R.counts(rule, e.higher, e.score)) : null;
+  const read = (keys) => keys.map((k) => readEntryKey(k.name)).filter((e) => e && R.counts(rule, e.score));
+  // the best keys come first. Where a game says what is possible, those that are not may stand before all that count: then a few pages more
+  const limited = !!rule && !!rule.own;
+  const keys = await listKeys(kv, 'lbe:' + slug + ':' + board + ':', limited ? 5000 : 1000, limited ? (found) => read(found).length >= KEEP_NAMES : undefined);
+  return keys ? read(keys) : null;
 }
 // Which way round a board is: as the table says, or as it was made.
 function directionOf(rule, recs, listed) {
@@ -323,8 +327,8 @@ function directionOf(rule, recs, listed) {
   return undefined;
 }
 function newestOf(entries) { return entries.reduce((t, e) => Math.max(t, Date.parse(e.updated_at) || 0), 0); }
-async function writeView(kv, key, slug, board, higher, entries, at) {
-  await kv.put(key + slug + ':' + board, JSON.stringify({ slug, board, higher_is_better: higher, entries: entries.slice(0, R.MAX_ENTRIES), at }));
+async function writeView(kv, key, slug, board, higher, entries, at, rule) {
+  await kv.put(key + slug + ':' + board, JSON.stringify({ slug, board, higher_is_better: higher, entries: entries.slice(0, R.MAX_ENTRIES), at, limits: R.limitsOf(rule) }));
 }
 
 // The board for a visitor. While the last score is younger than three minutes the keys are listed; the first visitor after that keeps what is found.
@@ -338,11 +342,12 @@ async function readBoard(kv, env, slug, boardName, game) {
   if (kept && now < kept.until) return kept.value;
   const recs = await readRecords(kv, slug, board, rule);
   const { base, view, found, gone } = recs;
-  const right = isRight(view, found, now);
+  const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);      // (seen under other limits it is not right any more)
   let listed = null;
-  // Visitors of the same moment are shown the records, one of them lists. A board that nobody has played is listed every ten minutes at most.
+  // Visitors of the same moment are shown the records, one of them lists. A board of the site that nobody has played is listed every ten minutes at most, one that
+  // another game names not at all: its first score writes a record before its key.
   const any = base || view || found;
-  if (!right && (rule || any) && !(now - m.listing.get(name) < (any ? 5000 : 10 * 60000)) && mayList(kv)) {
+  if (!right && ((rule && !rule.own) || any) && !(now - m.listing.get(name) < (any ? 5000 : 10 * 60000)) && mayList(kv)) {
     noteListing(m, name, now);
     listed = await listEntries(kv, slug, board, rule);
   }
@@ -350,7 +355,7 @@ async function readBoard(kv, env, slug, boardName, game) {
   const entries = R.bestOfEach(recs.lists.concat([listed]), higher, gone).slice(0, R.MAX_ENTRIES);
   const quiet = now - Math.max(newestOf(entries), (view && view.at) || 0) >= SETTLE_MS;
   if (listed && quiet && entries.length && (await mayWrite(kv, env, 1, 0.6))) {
-    try { await writeView(kv, 'lbq:', slug, board, higher, entries, now); } catch (e) { /* the next visitor */ }
+    try { await writeView(kv, 'lbq:', slug, board, higher, entries, now, rule); } catch (e) { /* the next visitor */ }
     await tellDay(kv);
   }
   m.boards.delete(name);

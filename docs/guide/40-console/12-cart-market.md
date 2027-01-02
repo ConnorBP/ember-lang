@@ -283,13 +283,13 @@ fn tick() {
 
 - A **time** is counted in ticks, 60 a second: count one up in every `tick()` and send that. It is 1 or more.
 - **LABEL** is what a player reads: 1 to 16 plain letters, digits and signs, and no two boards with the same. The Market's page shows the boards as a list with these names, in the order of the lines.
-- **`from` and `to`** are the lowest and the highest value your game can give. A score outside is refused, and one that is on the list already is not shown any more when an update says so. Leave them out when you do not know: a limit that is wrong turns honest players away.
+- **`from` and `to`** are the lowest and the highest value your game can give. A score outside is refused, and one that is on the list already is not shown any more when an update says so (it is kept, and comes back when the limits are put right). Leave them out when you do not know: a limit that is wrong turns honest players away.
 - **With such lines the game has the boards they name and no others**, so `main` needs a line too if you use it. At most 12 boards. Without any such line everything stays as described above.
-- The lines are read among the first 32 lines of the game, so they stand in its first file, before any `import`. A line that is not right stops the publishing, and the page says which line it is and what is missing.
+- The lines are read among the first 32 lines of the game, so they stand in its first file, before any `import`. A line that is not right stops the publishing, and the page says which line it is and what is missing; so does any comment line that only looks like one (`// @Board`, `/// @board`, one further down). `/*` and `*/` around a line do not switch it off: take the line out.
 - `lb_rank`, `lb_score` and `lb_my_rank` follow the board: place 1 is the shortest time. Your game draws a time itself, from the ticks.
 - **Try it before you publish:** **Share > Publish > Details > Try the scoreboard here with made-up scores**. The made-up board follows the lines and refuses what the Market would refuse; the Log says so.
 
-**When an update changes the kind of a board** (points before, times now), the board begins with an empty list: old points are never read as times. The old list is kept and comes back if the board does. Players who still have the older version play on, but what they send to that board is refused until they update. A new name or other limits change nothing of this.
+**When an update changes the kind of a board** (points before, times now), the board begins with an empty list: old points are never read as times. The old list is kept and comes back if the board does. Players who still have the older version play on, but what they send to that board is refused until they update. (For up to a minute after the update a score can still be taken into the old list.) A game that is taken off and published again keeps its lists, and its new text counts at once. A new name or other limits change nothing of this.
 
 ## 9. Community Features: Deep Links, Author Filter, Stars & Remix
 

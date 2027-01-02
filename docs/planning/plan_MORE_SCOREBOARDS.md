@@ -91,12 +91,12 @@ read when the game is published and kept with its entry (`boards`); from there `
 | Which kinds | `points` (the highest first), `fewest` (the lowest first, a number: strokes, moves), `time` (the lowest first, ticks of 1/60 s, shown as a time). Without `fewest` a golf game would have to call its strokes a time. |
 | How many boards | 12. Our own games have 6 at the most, and the lines must fit into the first 32 lines of the text, where the `@cart` lines are read. |
 | Names | The name a player reads: 1 to 16 printable plain letters (ours have 14 at the most), no two alike in one game. It is as public as the title, so the reviewers of a new game are shown it. |
-| Limits | A time is 1 or more in any case. `from` and `to` say what else the game knows to be impossible. They count for what is on the board, too: an update can take impossible times off. |
-| A line that is not right | The game is not published, and the answer names the line and what is missing. Nothing is guessed, and a line too far down is not passed over in silence. |
+| Limits | A time is 1 or more in any case. `from` and `to` say what else the game knows to be impossible. They count for what is on the board, too: an update can take impossible times off what is shown. Nothing is thrown away by them, for limits can be a mistake: what does not count is kept, and is back when they are put right. |
+| A line that is not right | The game is not published, and the answer names the line and what is missing. Nothing is guessed, and nothing is passed over in silence: a comment line that only looks like one (`@Board`, three strokes, a sign that ends a line for some programs, too far down, too long) is a mistake, too. |
 | Boards without a line, in a game that has lines | Closed. The lines are the whole list, as the table is for our games. |
 | A game without lines | As it was, in everything. |
 | A board that changes its kind in an update | It begins with an empty list, and the old one stays beside it (`shelfOf`: `main`, `main.l`, `main.t`) and comes back with the kind. Refusing the update would have been simpler, but then nobody could repair a board that was points by mistake, and that is every board of times there is today. |
-| Players who still have the older version | They send the old kind to the same name. The entry notes since which version a board counts what it counts (`boards_turned`), and a score of an earlier version, or one that does not say its version, is refused there. The note outlives an update without lines and a game that is taken off and brought back. |
+| Players who still have the older version | They send the old kind to the same name. The entry notes since which version a board counts what it counts (`boards_turned`), and a score of an earlier version, or one that does not say its version, is refused there. The note outlives an update without lines and a game that is taken off and brought back. Such a game begins at version 10000 again, so numbers alone are not enough: the version that is in the Market now counts whatever its number is, unless the sender gives the hash of another text (page and handheld both send it). |
 | Names for points that had none | The list stays: a board without a line counted points. |
 | The games of the site | Nothing in a text or an entry touches their boards: every question asks for the name of the game first. |
 
@@ -106,3 +106,8 @@ read when the game is published and kept with its entry (`boards`); from there `
 
 Tests: `market_board_words_test` tells the life of one game to both servers (published, turned into points, back into times, without lines, taken off, brought back, a player taken off), with 14 rules taken out one at a time; 10 more for the
 reader. `market_boards_test` sends 700 random scores to both servers. `leaderboard_test` plays such a game on the real module; `ui_check`, section `scores`, looks at the page.
+
+**Looked at by somebody who wanted to break it** (2027-01-02). Repaired, each with a test: a game taken off and published again was shut for its own players, or took the old kind; narrow limits lost scores on the local server and hid
+them for a day on the site; looking at boards nobody has played used up the day's lists of the store; 1,000 impossible scores hid the real ones (now 5,000 would). Known and left:
+- For up to 60 seconds after an update another place in the world still has the old entry. A score of the new version that arrives there goes into the old list: the player's time is missing until they are faster or play again.
+- An administrator who takes a player off one board costs three of the day's 1,000 lists, before one.

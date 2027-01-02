@@ -73,15 +73,22 @@ const SHELVES = { fewest: '.l', time: '.t' };
 const SHELF = /^[a-z0-9_-]{1,16}(?:\.[lt])?$/;
 function shelfOf(board, rule) { return board + ((rule && rule.own && SHELVES[rule.kind]) || ''); }
 function shelvesOf(board) { return [board, board + SHELVES.fewest, board + SHELVES.time]; }
-// Which of the scores of a list count on a board its game has named: those of its way round, within what the game says is possible.
-function counts(rule, higher, score) {
-  return !rule || !rule.own || (higher === (rule.best !== 'low') && score >= rule.min && (rule.max === null || score <= rule.max));
+// Which of the scores of a list count on a board its game has named: those within what the game says is possible. (Each kind has a list of its own, so nobody asks which way
+// round the list was made: a stranger's first score may have said anything.) The others are left out of what is shown and nowhere else: limits can be a mistake.
+function counts(rule, score) {
+  return !rule || !rule.own || (score >= rule.min && (rule.max === null || score <= rule.max));
 }
 function countingOf(rule, rec) {
-  return rec && Array.isArray(rec.entries) ? rec.entries.filter((e) => !!e && counts(rule, rec.higher_is_better !== false, e.score)) : [];
+  return rec && Array.isArray(rec.entries) ? rec.entries.filter((e) => !!e && counts(rule, e.score)) : [];
 }
+function restOf(rule, rec) {
+  return rec && Array.isArray(rec.entries) ? rec.entries.filter((e) => !!e && !counts(rule, e.score)) : [];
+}
+// The limits in short, for a list that is kept as it was seen under them; undefined where a game says none.
+function limitsOf(rule) { return rule && rule.own ? rule.min + ':' + rule.max : undefined; }
 // Players keep the version they have. One from before a board changed its kind still sends the old kind, so the entry says since which version a board counts what it
-// counts now, and a score of an earlier one is refused. `before` is what the entry takes the place of, or what was noted when the name was given up.
+// counts now, and a score of an earlier one is refused. `before` is what the entry takes the place of, or what was noted when the name was given up: a game that comes
+// back may begin with a lower number than it had, so the number that is noted is above every one before it, and checkSubmission lets the version of now pass by itself.
 const MAX_TURNED = 48;
 function noteTurned(entry, before) {
   const kinds = (e) => new Map(ownBoards(entry.slug, e).map((b) => [b.board, b.kind]));
@@ -89,7 +96,7 @@ function noteTurned(entry, before) {
   const is = kinds(entry);
   const turned = new Map(Object.entries((before && before.boards_turned) || {}));
   for (const b of before ? new Set([...was.keys(), ...is.keys()]) : []) {
-    if ((was.get(b) || 'points') !== (is.get(b) || 'points')) turned.set(b, entry.version_code);
+    if ((was.get(b) || 'points') !== (is.get(b) || 'points')) turned.set(b, Math.max(entry.version_code, ((before && before.version_code) || 0) + 1));
   }
   delete entry.boards_turned;
   if (turned.size) entry.boards_turned = Object.fromEntries(Array.from(turned).sort((a, b) => b[1] - a[1]).slice(0, MAX_TURNED));
@@ -142,7 +149,10 @@ function checkSubmission(slug, payload, game) {
   const vc = payload.version_code;
   if (vc !== undefined && vc !== 0 && !(Number.isInteger(vc) && vc >= 0 && vc <= 2147483647)) return no('invalid version_code');
   const since = !isShippedName(slug) && game && game.boards_turned && has(game.boards_turned, board) ? game.boards_turned[board] : 0;
-  if (since && !(vc >= since)) return no('this board counts something else since version_code ' + since + ' of the game: the score is from an older version');
+  // the version that is in the Market counts whatever its number is, unless the sender says it plays another text
+  const now = !!game && vc === game.version_code;
+  const other = now && !!payload.cart_sha256 && !!game.sha256 && payload.cart_sha256 !== game.sha256;
+  if (since && (other || !(now || vc >= since))) return no('this board counts something else since version_code ' + since + ' of the game: the score is from an older version');
   return { ok: true, tag, board, score, rule, higher: rule ? rule.best !== 'low' : payload.higher_is_better };
 }
 
@@ -387,7 +397,7 @@ function checkShaders(source) {
 module.exports = {
   MIN_TAG_LEN, MAX_TAG_LEN, MAX_BOARD_LEN, MAX_ENTRIES, DEFAULT_LIMIT, MIN_SCORE, MAX_SCORE, MAX_LB_BODY_BYTES, BOARDS_OF_A_SENDER, MAX_BOARDS_MADE,
   isValidLeaderboardSlug, normalizePlayerTag, normalizeBoard, validateScore, clampLimit,
-  BOARD_TABLE, isShippedName, boardRule, boardFacts, boardList, boardMaxScore, checkBoards, boardLabels, noteTurned, shelfOf, shelvesOf, SHELF, counts, countingOf, textNamesBoard, checkSubmission,
+  BOARD_TABLE, isShippedName, boardRule, boardFacts, boardList, boardMaxScore, checkBoards, boardLabels, noteTurned, shelfOf, shelvesOf, SHELF, counts, countingOf, restOf, limitsOf, textNamesBoard, checkSubmission,
   isBetter, bestOfEach, rankAll, sortAndRankEntries, upsertLeaderboardEntry,
   MAX_SHADERS, countShaders, checkShaders,
   headOf, shellOf, resolveShell, MAX_DECISIONS, MAX_EVENTS, isDecision, trimLog, recentLog, isKeptName, storeWins, authorOf,

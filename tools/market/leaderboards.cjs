@@ -109,7 +109,7 @@ function createLeaderboardStore(opts) {
     const rule = R.boardRule(slug, board, game);
     const rec = loadBoard(slug, R.shelfOf(board, rule));
     const lim = clampLimit(limit);
-    const ranked = sortAndRankEntries(R.countingOf(rule, rec), rule && rule.own ? rule.best !== 'low' : rec.higher_is_better);
+    const ranked = rule && rule.own ? R.bestOfEach([R.countingOf(rule, rec)], rule.best !== 'low') : sortAndRankEntries(rec.entries, rec.higher_is_better);
     return ranked.slice(0, lim);
   }
 
@@ -128,7 +128,8 @@ function createLeaderboardStore(opts) {
     if (!boardIsOpen(slug, board, rule, rec, cartText, ip)) return { ok: false, status: 400, error: 'this game has no such board' };
     // The table says which way round a board is; that of another cart is fixed by the first score that creates it.
     const higherIsBetter = rule ? rule.best !== 'low' : ((!rec.created && sub.higher !== undefined) ? sub.higher : rec.higher_is_better);
-    const up = upsertLeaderboardEntry(R.countingOf(rule, rec), {
+    const own = rule && rule.own;
+    const up = upsertLeaderboardEntry(own ? R.bestOfEach([R.countingOf(rule, rec)], higherIsBetter) : rec.entries, {
       tag,
       score,
       higherIsBetter,
@@ -136,7 +137,7 @@ function createLeaderboardStore(opts) {
     });
     saveBoard(slug, shelf, {
       higher_is_better: higherIsBetter,
-      entries: up.entries,
+      entries: own ? up.entries.concat(R.restOf(rule, rec).slice(0, 4 * R.MAX_ENTRIES)) : up.entries,      // (limits that are a mistake take nobody's score away)
     });
     return {
       ok: true,

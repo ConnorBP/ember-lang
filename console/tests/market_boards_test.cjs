@@ -599,8 +599,8 @@ async function main() {
   ]);
   await group('together', together, [
     ['a score without a key of its own', [[KVS, "    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');", '']]],
-    ['a visitor who writes where the players write', [[KVS, "await writeView(kv, 'lbq:', slug,", "await writeView(kv, 'lbv:', slug,"], [KVS, 'const right = isRight(view, found, now);', 'const right = !!view && now - view.at > SETTLE_MS;']]],
-    ['a view that is always believed', [[KVS, "const right = isRight(view, found, now);", 'const right = !!(view || found);']]],
+    ['a visitor who writes where the players write', [[KVS, "await writeView(kv, 'lbq:', slug,", "await writeView(kv, 'lbv:', slug,"], [KVS, 'const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);', 'const right = !!view && now - view.at > SETTLE_MS;']]],
+    ['a view that is always believed', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = !!(view || found);']]],
   ]);
   await group('best', best, [
     ['the last score of a name taken for its best', [[RULES, '      if (!cur || isBetter(e.score, cur.score, higherIsBetter) ||', '      if (true ||']]],
@@ -612,7 +612,7 @@ async function main() {
     ['a limiter that waits between looking and counting', [[LBF, '    const limited = takeRate(kv, env, sender, slug, sub.tag);', "    const seen = S.memoryOf(kv).rates.count('lb:ip:' + sender, 60000); await kv.get('x'); const limited = seen >= 30 ? 'rate limit exceeded (ip)' : ''; S.memoryOf(kv).rates.take('lb:ip:' + sender, 1e9, 60000);"]]],
     ['no limit of a day', [[KVS, '  if (d.others + d.mine + writes > max * (share || 1)) return false;', '']]],
     ['copies that do not tell one another', [[KVS, "d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id);", 'd.others = 0;'], [KVS, '    d.others = othersOf(rec, m.id);', '']]],
-    ['a list for every look', [[KVS, "const right = isRight(view, found, now);", 'const right = false;']]],
+    ['a list for every look', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = false;']]],
     ['each network of a home for itself', [[LBF, "R.homeOf(request.headers.get('cf-connecting-ip'))", 'sender']]],
     ['copies that end and told nobody', [[KVS, '  if (untold < DAY_TELL && !drawn) return;', '  if (untold < DAY_TELL) return;']]],
   ]);
@@ -631,7 +631,7 @@ async function main() {
     ['a score that could not be stored and is called stored', [[KVS, "  try {\n    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');\n  } catch (e) {\n    return { status: 503, error: 'the score could not be stored; try again later' };\n  }", "  try {\n    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');\n  } catch (e) { /* said to be stored all the same */ }"]]],
   ]);
   await group('day', day, [
-    ['a list for every look', [[KVS, "const right = isRight(view, found, now);", 'const right = false;']]],
+    ['a list for every look', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = false;']]],
   ]);
   if (!process.env.MARKET_CODE) await twin();
   console.log(checks + ' checks, ' + failures + ' failed');

@@ -8,7 +8,7 @@
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { World, pass, copyWith, loadFunctions, request, answer, shipped } = require('./market_kv_model.cjs');
+const { World, pass, morning, copyWith, loadFunctions, request, answer, shipped } = require('./market_kv_model.cjs');
 const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 const ROOT = path.resolve(process.argv[2] || '.');
@@ -37,7 +37,8 @@ function reading(W, say) {
     ['// @board a points "A" from -5\r\n// @board b fewest "B" to -1\r\n', 'a:points:A:-5 b:fewest:B:-1', 'lines that end as Windows writes them; numbers below zero'],
     ['// @board __proto__ points "P"\n// @board constructor time "C"', '__proto__:points:P constructor:time:C', 'names that JavaScript knows are names like any other'],
     ['// @board a points "  A  "', 'a:points:A', 'blanks round the name a player reads'],
-    ['', '', 'an empty text'], ['// @boards a b\n// the @board stands here\nlet x = "// @board";\n', '', 'words that only look like it'],
+    ['', '', 'an empty text'], ['// @boardgame a b\n// the @board stands here\nlet x = "// @board";\nlet y = 1; // @board main\n/* @board */ / @board\n', '', 'words that are no such line'],
+    ['// @board a time "A"\r\r\n// @board b time "B"\r\r\n', 'a:time:A b:time:B', 'line ends that a careless program has doubled'],
     ['\n'.repeat(31) + '// @board a time "A"', 'a:time:A', 'the last line that is read, the 32nd'],
   ];
   const bad = [
@@ -47,6 +48,10 @@ function reading(W, say) {
     ['// @board a time "A" to 9 from 3', 'no 1'], ['// @board a time "A" from 1.5', 'no 1'], ['// @board a time "A" from 0', 'no 1'], ['// @board a time "A" to 0', 'no 1'], ['// @board a points "A" from 9 to 3', 'no 1'],
     ['// @board a points "A" to 2000000001', 'no 1'], ['// @board a points "A" from -2000000001', 'no 1'], ['\n// @board a time "A"\n// @board a points "B"', 'no 3'], ['// @board a time "Lap"\n// @board b time "LAP"', 'no 2'],
     ['\n'.repeat(32) + '// @board a time "A"', 'no 33'], ['// @board a time "A"\n' + '\n'.repeat(60) + '  // @board b time "B"', 'no 62'],
+    // what looks like such a line and is none is never passed over
+    ['// @Board main time "A"', 'no 1'], ['//@BOARD main time "A"', 'no 1'], ['// @boards main time "A"', 'no 1'], ['/// @board main time "A"', 'no 1'], ['\n\n//// @board main time "A"', 'no 3'], ['\u00a0// @board main time "A"', 'no 1'],
+    ['// a\u2028// @board main time "A"', 'no 1'], ['// @board main time "A"\u2028', 'no 1'], ['// @board a time "A"\u2029// @board b time "B"', 'no 1'], ['// a\r// @board main time "A"\r// b', 'no 1'], ['\n'.repeat(40) + '// @board main tim A', 'no 41'],
+    ['// @board main points "A"' + ' '.repeat(170) + 'to 90000', 'no 1'],
     [Array.from({ length: 13 }, (_, i) => '// @board b' + i + ' time "B ' + i + '"').join('\n'), 'no 13'],
   ];
   for (const [text, want, what] of good) eq(text, want, what);
@@ -151,6 +156,80 @@ async function life(S, say) {
   say((await look('plain_game', 'main')).on === '' && /^400 this board counts/.test(await post('plain_game', 'main', 'CARA', 99992, 200)), 'but the numbers it had are no times, and do not become any');
 }
 
+// what is played is sent with its number and the SHA-256 of its text, as the page and the handheld do it
+const hash = (text) => require('crypto').createHash('sha256').update(text).digest('hex');
+const TIMES = '// @board main time "TIME"\n', POINTS = '// @board main points "POINTS"\n';
+function tools(S, anna) {
+  const T = {
+    put: async (slug, vc, head) => { const r = await S.call('POST', '/api/v1/carts', { as: anna, body: { slug, title: 'Trial ' + slug, version: '1.0.0', version_code: vc, source: HEAD + head + SRC } }); pass(300000); return r.status; },
+    off: async (slug) => { const r = await S.call('DELETE', '/api/v1/my-carts/' + slug, { as: anna }); pass(300000); return r.status; },
+    send: async (slug, tag, score, vc, head, more) => { pass(20000); const r = await S.call('POST', '/api/v1/leaderboards/' + slug, { body: Object.assign({ tag, board: 'main', score }, vc ? { version_code: vc } : {}, head === undefined ? {} : { cart_sha256: hash(HEAD + head + SRC) }, more || {}) }); return r.status === 200 ? 'yes' : r.status + ' ' + r.json.error.slice(0, 32); },
+    on: async (slug, wait) => { pass(wait || 300000); return ((await S.call('GET', '/api/v1/leaderboards/' + slug + '?board=main')).json.entries || []).map((e) => e.tag + e.score).join(' '); },
+  };
+  return T;
+}
+const OLD_KIND = '400 this board counts something else';
+
+// A game that is taken off and comes back begins at version_code 10000 once more: that is what the publish page gives it.
+async function again(S, say) {
+  const X = tools(S, await S.login('anna')), is = (got, want, what) => say(J(got) === J(want), what + (J(got) === J(want) ? '' : ': ' + J(got) + ', not ' + J(want)));
+  await X.put('one', 10000, POINTS); await X.put('one', 20000, TIMES);
+  is([await X.send('one', 'ANNA', 5400, 20000, TIMES), await X.off('one'), await X.put('one', 10000, TIMES)], ['yes', 200, 201], '(setup) points, then times, taken off and published again with the number it began with');
+  is([await X.send('one', 'BERT', 5000, 10000, TIMES), await X.send('one', 'CARA', 5200, 10000), await X.on('one')], ['yes', 'yes', 'BERT5000 CARA5200 ANNA5400'], 'who plays the game as it is in the Market now is heard, whatever its number is');
+  is([await X.send('one', 'OLLI', 12, 10000, POINTS), await X.on('one')], [OLD_KIND, 'BERT5000 CARA5200 ANNA5400'], 'the first text of the same number is another game: its points are no times');
+  is([await X.put('one', 20000, TIMES + '// more\n'), await X.send('one', 'DORA', 4900, 20000, TIMES + '// more\n'), await X.send('one', 'OLLI', 12, 10000, POINTS)], [200, 'yes', OLD_KIND], 'and so it goes on after the next update');
+  for (const [slug, head, what] of [['two', POINTS, 'named points'], ['three', '', 'not named']]) {
+    await X.put(slug, 10000, head); await X.send(slug, 'OLLI', 12, 10000, head); await X.off(slug); await X.put(slug, 10000, TIMES);
+    is([await X.send(slug, 'OLLI', 12, 10000, head), await X.send(slug, 'ANNA', 5400, 10000, TIMES), await X.on(slug)], [OLD_KIND, 'yes', 'ANNA5400'], 'a game whose board was ' + what + ' comes back with times under the same number: the old text is not heard');
+  }
+  await X.put('five', 10000, POINTS); await X.put('five', 20000, POINTS + '// more\n'); await X.off('five'); await X.put('five', 10000, TIMES);
+  is([await X.send('five', 'OLLI', 12, 20000, POINTS + '// more\n'), await X.send('five', 'ANNA', 5400, 10000, TIMES), await X.on('five')], [OLD_KIND, 'yes', 'ANNA5400'], 'a text of before whose number is higher than the one of now is not heard either');
+  // the handheld, with a file that was copied there by hand: it says the number of the Market and the hash of its own text
+  await X.put('four', 10000, POINTS); await X.put('four', 20000, TIMES);
+  is([await X.send('four', 'OLLI', 12, 20000, POINTS), await X.send('four', 'OLLI', 12), await X.send('four', 'ANNA', 5400, 20000, TIMES)], [OLD_KIND, OLD_KIND, 'yes'], 'an older text that is sent with the number of now is told by its hash');
+}
+
+// An author who writes 1000 for 100 and puts it right: nobody's score may be gone.
+async function mistake(S, say) {
+  const X = tools(S, await S.login('anna')), head = (n) => '// @board main time "BEST"' + n + '\n', is = (got, want, what) => say(got === want, what + (got === want ? '' : ': ' + got + ', not ' + want));
+  await X.put('lap', 1, head(''));
+  for (const [t, v] of [['ANNA', 500], ['BERT', 700], ['CARA', 1200]]) await X.send('lap', t, v, 1);
+  is(await X.on('lap'), 'ANNA500 BERT700 CARA1200', '(setup) three times');
+  await X.put('lap', 2, head(' from 1000'));
+  is(await X.on('lap'), 'CARA1200', 'limits that are too narrow take two of them off what is shown');
+  await X.send('lap', 'DORA', 1100, 2); await X.send('lap', 'ANNA', 1300, 2);
+  is(await X.on('lap'), 'DORA1100 CARA1200 ANNA1300', 'and the board goes on');
+  is(await X.on('lap', 3600000), 'DORA1100 CARA1200 ANNA1300', '(an hour later, when the list is kept as it was found)');
+  await X.put('lap', 3, head(' from 100'));
+  is(await X.on('lap', 1000), 'ANNA500 BERT700 DORA1100 CARA1200', 'put right, all of them are back at once, each name with its best');
+  await X.put('lap', 4, head('')); is(await X.on('lap', 1000), 'ANNA500 BERT700 DORA1100 CARA1200', 'also without any limit');
+  // a stranger who was first on a board without a name, and said that less is better
+  await X.put('open', 1, '');
+  await X.send('open', 'EVE', 1, 1, undefined, { higher_is_better: false }); await X.send('open', 'ANNA', 50, 1); await X.send('open', 'BERT', 70, 1);
+  await X.put('open', 2, POINTS);
+  is(await X.on('open'), 'BERT70 ANNA50 EVE1', 'a stranger who was first and said that less is better: named as points the board is the right way round, and nobody is missing');
+  await X.send('open', 'CARA', 60, 2); is(await X.on('open'), 'BERT70 CARA60 ANNA50 EVE1', 'and stays so');
+}
+
+// What it costs to look, and a flood. Only the store of the Pages Functions has these questions.
+async function cost(S, say) {
+  const X = tools(S, await S.login('anna')), twelve = Array.from({ length: 12 }, (_, i) => '// @board b' + i + ' ' + ['points', 'time', 'fewest'][i % 3] + ' "B ' + i + '"').join('\n') + '\n';
+  const K = require(path.join(ROOT, KVS)), look = (slug, b) => S.call('GET', '/api/v1/leaderboards/' + slug + '?board=' + b);
+  await X.put('twelve', 1, twelve); morning(); pass(3600000);
+  S.W.reset();
+  for (let i = 0; i < 120; i++) { for (let b = 0; b < 12; b++) await look('twelve', 'b' + b); pass(60000); }
+  say(S.W.count.lists === 0 && S.W.count.writes === 0, 'two hours of looking at twelve boards nobody has played: ' + J(S.W.count));
+  pass(20000); const r = await S.call('POST', '/api/v1/leaderboards/twelve', { body: { tag: 'ANNA', board: 'b1', score: 777, version_code: 1 } }); pass(300000);
+  say(r.status === 200 && ((await look('twelve', 'b1')).json.entries[0] || {}).score === 777, 'and the first score of one of them is there');
+  await X.put('flood', 1, ''); const at = Date.now() - 3600000;
+  for (let i = 0; i < 2300; i++) S.W.seed(K.entryKey('flood', 'main', true, 2000000000 - i, 'E' + String(i).padStart(5, '0'), at), '1');
+  for (let i = 0; i < 5; i++) S.W.seed(K.entryKey('flood', 'main', true, 5000 + i, 'OK' + i + 'X', at), '1');
+  S.W.seed('lbv:flood:main', { slug: 'flood', board: 'main', higher_is_better: true, entries: [], at });
+  await X.put('flood', 2, '// @board main points "POINTS" to 9000\n');
+  const on = await X.on('flood');
+  say(on === 'OK4X5004 OK3X5003 OK2X5002 OK1X5001 OK0X5000', 'behind 2,300 impossible scores the five real ones are found (' + on.slice(0, 80) + ')');
+}
+
 // what the reviewer is shown: a name a player reads is as public as the title
 async function reviewed(S, say) {
   const anna = await S.login('anna');
@@ -204,6 +283,7 @@ async function pages(patches, queue) {
   const env = Object.assign({ EMBER_MARKET_KV: W.place('fra'), ASSETS: shipped([], {}), EMBER_SESSION_SECRET: SECRET, EMBER_APPROVAL_QUEUE: queue ? '1' : '0', __OAUTH_EXCHANGE: async (q) => person(q.code), __AI_FETCH: (u, i) => S.ai(u, i) },
     ENV, queue ? { EMBER_OPENAI_API_KEY: 'sk-test', EMBER_AI_REVIEW_MODE: 'balanced' } : {});
   S.close = async () => {};
+  S.W = W;
   return faced(S, async (method, p, body, headers) => {
     const waits = [];
     const res = await (p.startsWith('/api/v1/leaderboards/') ? code.lb : code.route).onRequest({ request: request(method, p, { ip: ip(), body, headers }), env, waitUntil: (w) => waits.push(w) });
@@ -256,11 +336,15 @@ async function main() {
     ['a time with the highest first', "time: { best: 'low'", "time: { best: 'high'"],
     ['a time of nothing', "(row.kind === 'time' ? 1 : LOWEST)", 'LOWEST'],
     ['a kind looked up in the wrong place', '!has(KINDS, m[1])', '!KINDS[m[1]]'],
-    ['two boards of one name', 'if (boards[k].board === row.board)', 'if (false)'],
-    ['two boards that read the same', 'if (boards[k].label.toUpperCase() === row.label.toUpperCase())', 'if (false)'],
+    ['two boards of one name', 'if (boards[b].board === row.board)', 'if (false)'],
+    ['two boards that read the same', 'if (boards[b].label.toUpperCase() === row.label.toUpperCase())', 'if (false)'],
     ['boards without end', 'if (boards.length === MAX_BOARDS)', 'if (false)'],
-    ['a line too far down passed over in silence', 'if (low) return', 'if (false) return'],
-    ['a line less', 'i <= HEAD_LINES', 'i < HEAD_LINES'],
+    ['a line too far down passed over in silence', 'if (line > HEAD_LINES) return', 'if (line > HEAD_LINES) continue; if (false) return'],
+    ['a line less', 'if (line > HEAD_LINES)', 'if (line >= HEAD_LINES)'],
+    ['capitals passed over', 'var mark = /@board/gi', 'var mark = /@board/g'],
+    ['three strokes passed over', 'if (strokes < 2 ||', 'if (strokes !== 2 ||'],
+    ['a line behind a sign that ends one for some programs', '!ENDS.test(text.charAt(k - 1))', "text.charAt(k - 1) !== '\\n'"],
+    ['a line cut off in silence', 'if (whole.length > LINE_CHARS) return', 'whole = whole.slice(0, LINE_CHARS); if (false) return'],
     ['what follows the quotes passed over', "if (!m) return 'behind the quotes", "if (!m) m = []; if (false) return 'behind the quotes"],
     ['limits the wrong way round', '(r.max < r.min || ', '('],
   ]) {
@@ -281,13 +365,15 @@ async function main() {
     console.log('-- a life, ' + name);
     await told(life, make, null, false, (ok, what) => check(ok, name + ': ' + what));
     await told(reviewed, make, null, true, (ok, what) => check(ok, name + ': ' + what));
+    for (const story of [again, mistake].concat(name === 'pages' ? [cost] : [])) await told(story, make, null, false, (ok, what) => check(ok, name + ', ' + story.name + ': ' + what));
   }
   const on = (p, l) => ({ pages: p, local: l });
   const both = (...patch) => on([patch], [patch]);
-  for (const [what, patches, queue] of [
+  const WAY = [RULES, 'rec.entries.filter((e) => !!e && counts(rule, e.score))', "rec.entries.filter((e) => !!e && (!rule || !rule.own || (rec.higher_is_better !== false) === (rule.best !== 'low')) && counts(rule, e.score))"];
+  for (const [what, patches, story] of [
     ['one list for all a board ever counted', both(RULES, "((rule && rule.own && SHELVES[rule.kind]) || '')", "''")],
-    ['older versions heard', both(RULES, 'if (since && !(vc >= since))', 'if (false)')],
-    ['a version that is not named heard', both(RULES, 'if (since && !(vc >= since))', 'if (since && vc < since)')],
+    ['older versions heard', both(RULES, 'if (since && (other || !(now || vc >= since)))', 'if (false)')],
+    ['a version that is not named heard', both(RULES, 'if (since && (other || !(now || vc >= since)))', 'if (since && vc < since)')],
     ['what an update turned not noted', on([[ROUTE, '  if (existing) R.noteTurned(entry, existing);', '']], [[LOCAL, '      R.noteTurned(entry, existingRaw);\n', '']])],
     ['what was turned forgotten with the next update', both(RULES, 'new Map(Object.entries((before && before.boards_turned) || {}))', 'new Map()')],
     ['what was turned forgotten when the game is taken off', on([[ROUTE, '    R.noteTurned(entry, grave);\n', '']], [[LOCAL, '      R.noteTurned(entry, aa.getTombstone(entry.slug));\n', '']])],
@@ -298,11 +384,20 @@ async function main() {
     ['the boards in the list of all games', on([[ROUTE, '  delete out.boards; ', '  ']], [[CRYPTO, '  delete out.boards; ', '  ']])],
     ['a player taken off one list of a board', both(RULES, 'return [board, board + SHELVES.fewest, board + SHELVES.time];', 'return [board];')],
     ['a page not told', on([[LBF, 'R.boardFacts(slug, board, game.entry)', 'R.boardFacts(slug, board)']], [[LLB, 'R.boardFacts(slug, board, game)', 'R.boardFacts(slug, board)']])],
-    ['names nobody looks at', both(RULES, 'entry.boards.map((b) => String(b.label))', '[]'), true],
+    ['names nobody looks at', both(RULES, 'entry.boards.map((b) => String(b.label))', '[]'), reviewed],
+    ['numbers compared and nothing else', both(RULES, 'if (since && (other || !(now || vc >= since)))', 'if (since && !(vc >= since))'), again],
+    ['the hash of the text not looked at', both(RULES, 'if (since && (other || !(now || vc >= since)))', 'if (since && !(now || vc >= since))'), again],
+    ['the number a game had forgotten', both(RULES, 'Math.max(entry.version_code, ((before && before.version_code) || 0) + 1)', 'entry.version_code'), again],
+    ['what does not count thrown away', on(null, [[LLB, 'own ? up.entries.concat(R.restOf(rule, rec).slice(0, 4 * R.MAX_ENTRIES)) : up.entries', 'up.entries']]), mistake],
+    ['a list believed that was seen under other limits', on([[KVS, ' && found.limits === R.limitsOf(rule)', '']], null), mistake],
+    ['the way round of the first score asked', on([WAY, [KVS, 'filter((e) => e && R.counts(rule, e.score))', "filter((e) => e && (!rule || !rule.own || e.higher === (rule.best !== 'low')) && R.counts(rule, e.score))"]], [WAY]), mistake],
+    ['a board nobody has played listed', on([[KVS, '((rule && !rule.own) || any)', '(rule || any)']], null), cost],
+    ['one page of keys', on([[KVS, 'limited ? 5000 : 1000', '1000']], null), cost],
   ]) {
     for (const [name, make] of SERVERS) {
+      if (!patches[name]) continue;
       const bad = [];
-      await told(queue ? reviewed : life, make, patches[name], !!queue, (ok, w) => { if (!ok) bad.push(w); });
+      await told(story || life, make, patches[name], story === reviewed, (ok, w) => { if (!ok) bad.push(w); });
       noticed(name + ', ' + what, bad);
     }
   }

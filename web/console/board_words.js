@@ -15,7 +15,7 @@
   var KINDS = { points: { best: 'high' }, fewest: { best: 'low' }, time: { best: 'low', show: { as: 'time', per_second: 60 } } };
   var EXAMPLE = '// @board main time "BEST TIME"';
   var LINE = /^[ \t]*\/\/[ \t]*@board(?![A-Za-z0-9_])(.*)$/;
-  var TOO_LOW = /^[ \t]*\/\/[ \t]*@board[ \t]+[a-z0-9_-]{1,16}[ \t]+(?:points|fewest|time)[ \t]+"/m;
+  var ENDS = /[\n\r\v\f\u0085\u2028\u2029]/, BLANK = /[ \t\u00a0\ufeff]/;      // what ends a line for some program or other; what is nothing to see
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
   // one line behind its `@board`: the row, or a sentence that says what is wrong with it
@@ -41,27 +41,35 @@
   }
 
   // The boards a text names, in its order: { boards: [{ board, kind, label, from?, to? }], error }. With an error there are none: nothing is taken by halves.
+  // Every comment line of the text that begins like such a line is looked at, in capitals, with three strokes or a hundred lines down, too: what is not a line for a
+  // board is a mistake with a number, and never passed over. (One walk over the text; no expression in it goes over the same signs twice.)
   function boardsOf(text) {
     var boards = [], no = function (line, why) { return { boards: [], error: '@board in line ' + line + ': ' + why }; };
-    if (typeof text !== 'string' || text.indexOf('@board') < 0) return { boards: boards, error: '' };
-    var at = 0;
-    for (var i = 1; i <= HEAD_LINES && at <= text.length; i++) {
-      var end = text.indexOf('\n', at);
-      if (end < 0) end = text.length;
-      var m = LINE.exec(text.slice(at, Math.min(end, at + LINE_CHARS)).replace(/\r$/, ''));
-      at = end + 1;
-      if (!m) continue;
-      var row = rowOf(m[1]);
-      if (typeof row === 'string') return no(i, row);
-      for (var k = 0; k < boards.length; k++) {
-        if (boards[k].board === row.board) return no(i, 'there is a board "' + row.board + '" already');
-        if (boards[k].label.toUpperCase() === row.label.toUpperCase()) return no(i, 'two boards called "' + row.label + '" cannot be told apart');
+    if (typeof text !== 'string') return { boards: boards, error: '' };
+    var mark = /@board/gi, hit, line = 1, start = 0, last = 0;      // start: where the line with the number `line` begins; last: the line that gave the board before
+    while ((hit = mark.exec(text))) {
+      var k = hit.index, strokes = 0, next = text.charAt(hit.index + 6);
+      if (/s/i.test(next)) next = text.charAt(hit.index + 7);
+      if (/[a-z0-9_]/i.test(next)) continue;                        // another word
+      while (k > 0 && BLANK.test(text.charAt(k - 1))) k--;
+      while (k > 0 && text.charAt(k - 1) === '/') { k--; strokes++; }
+      while (k > 0 && BLANK.test(text.charAt(k - 1))) k--;
+      if (strokes < 2 || (k > 0 && !ENDS.test(text.charAt(k - 1)))) continue;      // not the beginning of a comment line
+      for (var n = text.indexOf('\n', start); n >= 0 && n < hit.index; n = text.indexOf('\n', start)) { line++; start = n + 1; }
+      if (line > HEAD_LINES) return no(line, 'this is too far down to be read. The boards stand in the first ' + HEAD_LINES + ' lines, before any import');
+      if (k !== start || line === last) return no(line, 'a sign before it ends a line for some programs and not for others. Write the line anew, on a line of its own');
+      var end = text.indexOf('\n', start), whole = text.slice(start, end < 0 ? text.length : end).replace(/\r+$/, '');
+      if (whole.length > LINE_CHARS) return no(line, 'the line is longer than ' + LINE_CHARS + ' signs');
+      var m = LINE.exec(whole), row = m ? rowOf(m[1]) : 'write it like ' + EXAMPLE;
+      if (typeof row === 'string') return no(line, row);
+      for (var b = 0; b < boards.length; b++) {
+        if (boards[b].board === row.board) return no(line, 'there is a board "' + row.board + '" already');
+        if (boards[b].label.toUpperCase() === row.label.toUpperCase()) return no(line, 'two boards called "' + row.label + '" cannot be told apart');
       }
-      if (boards.length === MAX_BOARDS) return no(i, 'a game has ' + MAX_BOARDS + ' boards at the most');
+      if (boards.length === MAX_BOARDS) return no(line, 'a game has ' + MAX_BOARDS + ' boards at the most');
       boards.push(row);
+      last = line;
     }
-    var low = at < text.length ? TOO_LOW.exec(text.slice(at)) : null;
-    if (low) return no(text.slice(0, at + low.index).split('\n').length, 'this is too far down to be read. The boards stand in the first ' + HEAD_LINES + ' lines, before any import');
     return { boards: boards, error: '' };
   }
 
