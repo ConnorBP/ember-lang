@@ -13,6 +13,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import { openGame, GAMES } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -64,7 +65,7 @@ class Tab {
   shows(word) { return this.until(`EP.App.editor().getValue().indexOf(${JSON.stringify(word)}) >= 0`); }
   line() { return this.ev("(function () { const b = document.getElementById('windowLine'); return b && !b.hidden ? b.firstChild.textContent : ''; })()"); }
   says(part) { return this.until(`(function () { const b = document.getElementById('windowLine'); return b && !b.hidden && b.firstChild.textContent.indexOf(${JSON.stringify(part)}) >= 0; })()`); }
-  async press(label) { const ok = await this.ev(`(function () { const b = Array.prototype.find.call(document.querySelectorAll('#windowLine button, .share-ask button, [role=dialog] button, #fileTabs button, #confirmPop button'), function (x) { return x.textContent === ${JSON.stringify(label)} && x.getClientRects().length > 0; }); if (b) b.click(); return !!b; })()`); if (!ok) throw new Error('no button ' + label); }
+  async press(label) { const ok = await this.ev(`(function () { const b = Array.prototype.find.call(document.querySelectorAll('#windowLine button, .share-ask button, [role=dialog] button, #fileTabs button'), function (x) { return x.textContent === ${JSON.stringify(label)} && x.getClientRects().length > 0; }); if (b) b.click(); return !!b; })()`); if (!ok) throw new Error('no button ' + label); }
   // the page's clocks stand still: what is typed is stored when the window is left (leave) and not by itself, and nothing of the other window is taken over before go.
   // So two windows have typed without hearing of each other on a slow machine as well
   async hold() { await this.ev('window.__setTimeout = window.__setTimeout || window.setTimeout; window.setTimeout = function () { return 0; }; 1'); }
@@ -198,19 +199,20 @@ await section('files', async () => {
   check(await b.until("EP.App.session().order.join() === 'main.ember'") && await b.until("EP.App.editor().getValue().indexOf('main two') >= 0"), 'deleted when nobody types in it: gone in both, window two shows main.ember');
 });
 
-const picker = (t) => t.ev("Array.prototype.map.call(document.querySelectorAll('#cartPick option'), function (o) { return o.textContent; }).join('|')");
+const picker = (t) => t.ev(GAMES + ".map(function (g) { return g.title; }).join('|')");
+const lists = (word) => GAMES + `.some(function (g) { return g.mine && g.title.indexOf(${JSON.stringify(word)}) >= 0; })`;   // the Open panel has an own game of that name
 const importFile = async (t, project) => { await t.ev(`(function () { const d = new DataTransfer(); d.items.add(new File([${JSON.stringify(JSON.stringify(project))}], 'x.cart.json', { type: 'application/json' })); const i = document.getElementById('cartFile'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })); })()`); };
 const cartFile = (title, texts) => ({ format: 'ember-cart', v: 1, title, entry: 'main.ember', files: texts });
 await section('mycarts', async () => {
   const [a, b] = await fresh(2);
   await importFile(a, cartFile('Night Shop', { 'main.ember': 'import "shelf.ember";\n' + game('SHOP'), 'shelf.ember': 'fn shelf() {}\n' }));
   check(await a.until("EP.App.state.cartId === 'my_night_shop'"), 'window one has a cart of its own ' + await a.ev('EP.App.state.cartId') + ' ' + (await a.log()).slice(-200));
-  check(await b.until("document.querySelector('#cartPick').textContent.indexOf('Night Shop') >= 0"), 'window two lists it');
-  await b.ev("(function () { const s = document.getElementById('cartPick'); s.value = 'my_night_shop'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  check(await b.until(lists('Night Shop')), 'window two lists it');
+  await b.ev(openGame('my_night_shop'));
   check(await b.until("EP.App.state.cartId === 'my_night_shop' && EP.App.state.loaded") && await b.shows('SHOP'), 'and opens it');
   await a.ev("(function () { const r = JSON.parse(localStorage.getItem('" + NS + "mycarts')); r.carts[0].title = 'Day Shop'; localStorage.setItem('" + NS + "mycarts', JSON.stringify(r)); })()");
-  check(await b.until("document.querySelector('#cartPick').textContent.indexOf('Day Shop') >= 0"), 'a new name is shown there too: ' + await picker(b));
-  await a.ev("(function () { const s = document.getElementById('cartPick'); s.value = 'hello'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  check(await b.until(lists('Day Shop')), 'a new name is shown there too: ' + await picker(b));
+  await a.ev(openGame('hello'));
   await a.until("EP.App.state.cartId === 'hello' && EP.App.state.loaded");
   // what Delete does in the store (my_carts.js remove), from window one
   const gone = () => a.ev(`EP.MyCarts.create(EP.App.store, '${NS}').remove('my_night_shop')`);
@@ -221,19 +223,19 @@ await section('mycarts', async () => {
   check((await keys('draft:my_')) + (await keys('fdraft:my_')) + (await keys('files:my_')) + (await keys('saves:local:my_')) === 0, 'looking at it does not store it again');
   await b.typeAt(0, '// one more line\n');
   check(await inStore('draft:my_night_shop', 'one more line') && await inStore('fdraft:my_night_shop:shelf.ember', 'shelf'), 'typing in it brings it back whole');
-  check(await inStore('mycarts', 'my_night_shop') && await a.until("document.querySelector('#cartPick').textContent.indexOf('Shop') >= 0"), 'into the list of both windows: ' + await picker(a));
+  check(await inStore('mycarts', 'my_night_shop') && await a.until(lists('Shop')), 'into the list of both windows: ' + await picker(a));
   await gone(); await b.says('was deleted in another window'); await b.press('Keep it');
   check(await inStore('draft:my_night_shop', 'one more line') && await inStore('mycarts', 'my_night_shop'), 'Keep it does the same');
 });
 await section('replace', async () => {
   const [a, b] = await fresh(2);
   await a.write(game('MY HELLO')); await b.shows('MY HELLO');
-  await a.ev("document.getElementById('btnRevert').click()"); await a.press('Replace');
+  await a.ev("document.getElementById('btnRevert').click()"); await a.press('Put it back');
   check(await b.until("EP.App.editor().getValue().indexOf('MY HELLO') < 0") && (await stored('draft:hello')) === null, 'Revert in window one: window two shows the original as well');
   check(!(await b.line()) && !(await a.line()), 'and no line comes');
   await importFile(a, cartFile('Shop', { 'main.ember': game('SHOP ONE') })); await a.until("EP.App.state.cartId === 'my_shop'");
-  await b.until("document.querySelector('#cartPick').textContent.indexOf('Shop') >= 0");
-  await b.ev("(function () { const s = document.getElementById('cartPick'); s.value = 'my_shop'; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await b.shows('SHOP ONE');
+  await b.until(lists('Shop'));
+  await b.ev(openGame('my_shop')); await b.shows('SHOP ONE');
   await importFile(a, cartFile('Shop', { 'main.ember': 'import "more.ember";\n' + game('SHOP TWO'), 'more.ember': 'fn more() {}\n' }));
   await a.until("Array.prototype.some.call(document.querySelectorAll('button'), function (x) { return x.textContent === 'Replace Shop'; })");
   await b.typeAt('SHOP ONE', ' AND A WORD TYPED JUST NOW');
@@ -318,8 +320,8 @@ await section('alone', async () => {
   await a.go(SITE + 'index.html?cart=hello'); await a.shows('ALONE'); await a.typeAt('ALONE', ' AGAIN'); await inStore('draft:hello', 'ALONE AGAIN');
   await newFile(a, 'util.ember'); await a.write('fn helper() {}\n'); await inStore('fdraft:hello:util.ember', 'helper');
   await a.go(SITE + 'index.html?cart=hello'); await a.until("EP.App.session().active === 'util.ember'"); await a.write('// all new\n'); await inStore('fdraft:hello:util.ember', 'all new');
-  await a.ev("(function () { const s = document.getElementById('cartPick'); s.value = 'launcher'; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await a.until("EP.App.state.cartId === 'launcher'");
-  await a.ev("(function () { const s = document.getElementById('cartPick'); s.value = 'hello'; s.dispatchEvent(new Event('change', { bubbles: true })); })()"); await a.until("EP.App.state.cartId === 'hello' && EP.App.state.loaded");
+  await a.ev(openGame('launcher')); await a.until("EP.App.state.cartId === 'launcher'");
+  await a.ev(openGame('hello')); await a.until("EP.App.state.cartId === 'hello' && EP.App.state.loaded");
   await a.ev("window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'))"); await sleep(400);
   check((await keys('prev:')) === 0 && (await a.ev("!document.getElementById('windowLine')")) && !/another window/.test(await a.log()), 'one window, reloaded, with files and two carts: nothing is put aside and nothing is said');
 });

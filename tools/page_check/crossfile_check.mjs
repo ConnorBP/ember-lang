@@ -14,6 +14,7 @@ import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
 import CT from '../../console/tests/cart_text.cjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -50,7 +51,7 @@ const musicTab = async (prefix) => {
   await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0; })[0]; if (b) b.click(); })()`);
   await wait(`Array.prototype.some.call(document.querySelectorAll('#musicBody .mk-tab'), function (x) { return x.textContent.indexOf(${JSON.stringify(prefix)}) === 0 && (x.getAttribute('aria-selected') === 'true' || x.classList.contains('active')); })`, 5000);
 };
-const musicTextTab = () => musicTab('Text & Cart');   // the tune list lives in the Text & Cart tab of the music tool
+const musicTextTab = () => ev("(function () { if (document.querySelector('#musicBody.mk-at-home')) return; const b = document.querySelector('#musicBody .mk-back'); if (b) b.click(); })()");   // the tunes of the game are the first page of the music tool
 // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => false });
 const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
@@ -70,13 +71,13 @@ const names = async () => (await tabs()).map((t) => t.name);
 const keys = () => evj(`Object.keys(localStorage).filter(function (k) { return k.indexOf(${JSON.stringify(NS)}) === 0 && k.indexOf('prefs') < 0 && k.indexOf('saves') < 0; }).map(function (k) { return k.slice(${NS.length}); }).sort()`);
 const text = () => ev('EP.App.editor().getValue()');
 const status = () => ev("document.getElementById('statusText').textContent");
-const chip = () => ev("document.getElementById('statusChip').textContent");
+const chip = () => ev("document.getElementById('statusChip').dataset.state");
 const selectAllAndType = async (t) => { await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
 const openList = async () => { if (!(await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) { await clickSel('#fileTabs .ft-files'); await wait("!!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const closeList = async () => { if (await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')")) { await key('Escape', 'Escape', 27); await wait("!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const waitActive = (name, ms = 8000) => wait(`Array.prototype.some.call(document.querySelectorAll('#fileTabs .ft-tab.active .ft-label'), function (e) { return e.textContent === ${JSON.stringify(name)}; })`, ms);
 const logLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; })`);
-const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); };
+const pickCart = async (id) => { await ev(openGame(id)); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); };
 const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
 const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.message).slice(0, 300)); } };
 const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
@@ -94,7 +95,7 @@ const stage = (files, active) => ev(`(function () { const f = ${JSON.stringify(f
   localStorage.setItem(ns + 'draft:hello', f['main.ember']);
   order.forEach(function (p) { if (p !== 'main.ember') localStorage.setItem(ns + 'fdraft:hello:' + p, f[p]); });
   localStorage.setItem(ns + 'files:hello', JSON.stringify({ v: 1, entry: 'main.ember', files: order, tabs: order, active: ${JSON.stringify(active)}, view: {} })); })()`);
-const restage = async (files, active) => { await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0); await stage(files, active); await reload(); await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await pickCart('hello'); await wait("document.getElementById('statusChip') && document.getElementById('statusChip').textContent === 'LIVE'", 30000); };
+const restage = async (files, active) => { await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0); await stage(files, active); await reload(); await wait('window.EP && EP.App && EP.App.state.loaded', 90000); await pickCart('hello'); await wait("document.getElementById('statusChip') && document.getElementById('statusChip').dataset.state === 'LIVE'", 30000); };
 
 const UTIL = `// helpers shared by the whole cart
 const SPARK: i64 = 0;
@@ -176,7 +177,7 @@ check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'boot: th
 await restage({ 'main.ember': MAIN, 'util.ember': UTIL, 'art.ember': ART }, 'main.ember');
 check(await wait('EP.App.state.loaded', 60000), 'staged: a three-file cart opens');
 check((await names()).join() === 'main.ember,util.ember,art.ember', 'staged: three tabs ' + (await names()).join());
-check((await ev("document.getElementById('statusChip').textContent")) === 'LIVE', 'staged: the cart compiles and runs (chip ' + (await chip()) + ', ' + (await status()) + ' ' + (await ev("(function () { const l = document.getElementById('logList'); return Array.prototype.map.call(l.querySelectorAll('li, div, p'), function (n) { return n.textContent; }).slice(0, 8).join(' / ').slice(0, 600); })()")) + ')');
+check((await ev("document.getElementById('statusChip').dataset.state")) === 'LIVE', 'staged: the cart compiles and runs (chip ' + (await chip()) + ', ' + (await status()) + ' ' + (await ev("(function () { const l = document.getElementById('logList'); return Array.prototype.map.call(l.querySelectorAll('li, div, p'), function (n) { return n.textContent; }).slice(0, 8).join(' / ').slice(0, 600); })()")) + ')');
 
 await sect('goto', async () => {
   await ev('EP.App.editor().focus()');
@@ -249,6 +250,7 @@ await sect('import', async () => {
 // (No Escape between two tries: with no list open it leads the focus out of the editor, and every later try goes to nobody. Ctrl+Space makes the list anew by itself.)
 async function popAsk(start) { for (let i = 0; i < 12; i++) { await ev('EP.App.editor().focus()'); await keyMod(' ', 'Space', 32, 2); if (await popHas(start)) return true; } return false; }
 await sect('completion', async () => {
+  await ev(tool('code'));
   await placeCaret('    cls(1);', 0);
   await insert('    cla'); await wait("EP.App.editor().getValue().indexOf('    cla') >= 0", 5000);
   await popAsk('clamp');
@@ -288,43 +290,38 @@ await sect('hint', async () => {
   check(/did you mean .clamp/i.test(hint), 'hint: an unknown clmp() suggests clamp from util.ember (' + hint + ' | ' + bad + ')');
   await ev("(function () { const e = EP.App.editor(); e.selectAll(); })()");
   await insert(MAIN);
-  await wait("document.getElementById('statusChip') && document.getElementById('statusChip').textContent === 'LIVE'", 30000);
+  await wait("document.getElementById('statusChip') && document.getElementById('statusChip').dataset.state === 'LIVE'", 30000);
 });
 
 await sect('sprite', async () => {
-  await placeCaret('    cls(1);', 0);
-  await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 5000);
-  await wait('EP.SpriteUI._state().formOpen', 5000);   // (the caret is in no sprite: the panel opens with its New form)
-  const id = await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); return i ? i.value : null; })()");
-  check(id === '2', 'sprite: the New form proposes id 2, since art.ember uses 0 and 1 (got ' + id + ')');
-  const tickNotes = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
-  check(/your sprites are in art\.ember, fn load_sprites/.test(tickNotes), 'sprite: from tick() the form names where the sprites are loaded (' + tickNotes.slice(0, 200) + ')');
-  await ev("(function () { const i = document.querySelector('input[aria-label=\"Sprite id\"]'); i.value = '1'; i.dispatchEvent(new Event('input', { bubbles: true })); })()");
-  await wait("/id 1 is already defined at art\\.ember line \\d+/.test(Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | '))", 5000);
-  const notes = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
-  check(/id 1 is already defined at art\.ember line \d+/.test(notes), 'sprite: id 1 is reported as defined in art.ember (' + notes.slice(0, 160) + ')');
-  await key('Escape', 'Escape', 27);
-  if (await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) await key('Escape', 'Escape', 27);
-  await wait('!(EP.SpriteUI && EP.SpriteUI.isOpen())', 5000);
+  // the Sprites tab shows the sprites of every file, and a new one goes where the others are, whatever file is open and wherever the caret stands
   await placeCaret('global px', 0);
-  await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 5000);
-  await wait('EP.SpriteUI._state().formOpen', 5000);
-  const spot = await ev("Array.prototype.map.call(document.querySelectorAll('.ide-spr-note'), function (n) { return n.textContent; }).join(' | ')");
-  check(/then try again; your sprites are in art\.ember, fn load_sprites\.$/.test(spot), 'sprite: with no function under the caret the hint is one sentence naming art.ember (' + spot.slice(0, 220) + ')');
-  check(await ev("Array.prototype.some.call(document.querySelectorAll('.ide-spr button'), function (b) { return b.textContent === 'Open art.ember at load_sprites'; })"), 'sprite: and offers a link to open it');
-  await ev("Array.prototype.filter.call(document.querySelectorAll('.ide-spr button'), function (b) { return /^Open art/.test(b.textContent); })[0].click()"); await waitActive('art.ember');
-  check((await activeName()) === 'art.ember', 'sprite: the link shows art.ember (' + (await activeName()) + ')');
-  check(!(await ev('EP.SpriteUI && EP.SpriteUI.isOpen()')) && !(await ev("/the cart text was replaced/.test(document.getElementById('logList').textContent)")), 'sprite: the link closes the editor without logging that the text was replaced');
-  await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
+  await clickSel('#btnSprite'); await wait("document.querySelectorAll('#spritesBody .sw-one').length === 2", 5000);
+  const wall = await evj("Array.prototype.map.call(document.querySelectorAll('#spritesBody .sw-one'), function (b) { return b.dataset.id + ' ' + b.querySelectorAll('canvas').length; })");
+  check(wall.join() === '0 1,1 1', 'sprite: the two sprites of art.ember are shown as pictures with their numbers (' + wall.join() + ')');
+  await clickSel('#spritesBody .sw-one', 1); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 8000);
+  check((await activeName()) === 'art.ember' && (await ev('EP.SpriteUI._state().info ? EP.SpriteUI._state().info.id : -1')) === 1, 'sprite: a press on the second one opens the pixel editor on it, in its file');
+  await key('Escape', 'Escape', 27); await wait('!EP.SpriteUI.isOpen()', 5000);
+  check(await ev("document.getElementById('btnSprite').getAttribute('aria-selected') === 'true'"), 'sprite: Esc goes back to the wall');
+  await clickText('.ws-tab', 'Code'); await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
+  await clickSel('#btnSprite'); await clickSel('#spritesBody .sw-new'); await clickSel('#spritesBody [data-size="16x16"]'); await wait('EP.SpriteUI.isOpen()', 8000);
+  const made = await evj("(function () { const b = EP.Sprite.scanAll(EP.App.editor().getValue()), l = b[b.length - 1], p = EP.Sprite.parse(EP.App.editor().getValue().slice(l.body[0], l.body[1])); return { file: EP.App.session().active, n: b.length, id: l.idText, w: p.w, h: p.h }; })()");
+  check(made.file === 'art.ember' && made.n === 3 && made.id === '2' && made.w === 16 && made.h === 16, 'sprite: New sprite, 16 x 16: it stands behind the others in art.ember, with the next number ' + JSON.stringify(made));
+  await wait("document.getElementById('statusChip').dataset.state === 'LIVE'", 20000);
+  check((await ev('EP.App.state.errCount')) === 0, 'sprite: and the game still compiles');
+  await key('Escape', 'Escape', 27); await wait('!EP.SpriteUI.isOpen()', 5000);
+  check((await ev("document.querySelectorAll('#spritesBody .sw-one').length")) === 3, 'sprite: the wall shows it');
+  await clickText('.ws-tab', 'Code'); await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
+  await restage({ 'main.ember': MAIN, 'util.ember': UTIL, 'art.ember': ART }, 'main.ember');
 });
 
 await sect('music', async () => {
-  await ev("document.getElementById('musicPanel').open = true");
-  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item")', 8000), 'music: the panel loads');
+  await ev(tool('music'));
+  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item, #musicBody .mk-empty button")', 8000), 'music: the panel loads');
   const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
-  await ev("document.getElementById('musicPanel').open = false");
+  await ev(tool('code'));
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
-  await ev("document.getElementById('musicPanel').open = true");
+  await ev(tool('music'));
   await musicTextTab();
   await wait('document.querySelector("#musicBody .mk-item")', 8000);
   const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return li.textContent; })`);
@@ -335,15 +332,15 @@ await sect('music', async () => {
   const mrows = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return li.textContent; })`);
   check(mrows.length === 1 && !/util\.ember/.test(mrows[0]), 'music: with util.ember on screen its tune carries no file name (' + mrows.join(' | ').slice(0, 100) + ')');
   check((await ev("document.querySelector('#musicBody .mk-result').textContent")).indexOf('Opened tune_dusk') === 0, 'music: and the tune is loaded in the tool');
-  await ev("document.getElementById('musicPanel').open = false");
+  await ev(tool('code'));
   await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
 });
 
 await sect('music_same_name', async () => {
-  await ev("document.getElementById('musicPanel').open = false");
+  await ev(tool('code'));
   const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
   await restage({ 'main.ember': MAIN + '\n' + tune, 'util.ember': UTIL, 'art.ember': ART, 'spare.ember': tune }, 'main.ember');
-  await ev("document.getElementById('musicPanel').open = true");
+  await ev(tool('music'));
   await musicTextTab();
   await wait('document.querySelector("#musicBody .mk-item")', 8000);
   const here = await evj(`(function () { const lis = Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (li) { return !li.querySelector('.mk-item-file'); }); return lis.length; })()`);
@@ -360,30 +357,28 @@ await sect('music_same_name', async () => {
   const result = await ev("document.querySelector('#musicBody .mk-result').textContent");
   check(!/^Opened tune_dusk/.test(result), 'music: and it did not switch to the other tune (' + result.slice(0, 90) + ')');
   check(/^Updated tune_dusk/.test(result) && !/already used/.test(result) && (await ev('EP.App.session().texts["main.ember"]')) !== before, 'music: the update works and changes main.ember although spare.ember holds a tune of that name (' + result.slice(0, 90) + ')');
-  await ev("document.getElementById('musicPanel').open = false");
+  await ev(tool('code'));
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
 });
 
 await sect('copy', async () => {
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
-  const copyBtns = () => ev("Array.prototype.map.call(document.querySelectorAll('#sharePop .share-copy button'), function (b) { return b.textContent; }).join('|')");
-  await clickSel('#btnShare'); await wait("!!document.querySelector('#sharePop:not([hidden]) .share-copy button')", 5000);
-  check((await copyBtns()) === 'Copy code|Copy whole cart', 'copy: the Share menu opens with Copy code and Copy whole cart for a cart of three files (' + await copyBtns() + ')');
-  check(await ev("getComputedStyle(document.getElementById('btnCopy')).display === 'none' && getComputedStyle(document.getElementById('btnCopyCart')).display === 'none'"), 'copy: the toolbar itself has no Copy buttons on the desktop');
-  await clickText('#sharePop .share-copy button', 'Copy whole cart'); await wait('window.__copied !== null', 2000);
+  const copy = async (act) => { await clickSel('.dlg-share [data-act=' + act + ']'); await wait('window.__copied !== null', 2000); };
+  const word = (act) => ev("document.querySelector('.dlg-share [data-act=" + act + "]').textContent");
+  await clickSel('#btnShare'); await wait("document.querySelector('.dlg-share [data-act=code]')", 5000);
+  await copy('code');
   const copied = await ev('window.__copied');
   const same = await ev(`(function () { const s = EP.App.session(), want = EP.CartFiles.bundleOf({ id: 'hello', entry: 'main.ember', files: s.texts }).text; return window.__copied === want; })()`);
-  check(same && /^\/\/ --- begin import: util\.ember ---$/m.test(copied) && /^\/\/ --- begin import: art\.ember ---$/m.test(copied), 'copy: the clipboard holds the bundle with both begin markers');
+  check(same && /^\/\/ --- begin import: util\.ember ---$/m.test(copied) && /^\/\/ --- begin import: art\.ember ---$/m.test(copied), 'copy: Copy the code of a game of three files holds the bundle with both begin markers');
   const back = await ev(`(function () { const r = EP.CartBundle.split(window.__copied, 'main.ember'); const s = EP.App.session(); return r.split && Object.keys(s.texts).every(function (p) { return r.files[p] === s.texts[p]; }); })()`);
   check(back, 'copy: pasted back, the markers split it into the same three files');
-  check((await ev("document.querySelectorAll('#sharePop .share-copy button')[1].textContent")) === 'Copied', 'copy: the button says Copied');
-  await wait("Array.prototype.map.call(document.querySelectorAll('#sharePop .share-copy button'), function (b) { return b.textContent; }).join('|') === 'Copy code|Copy whole cart'", 3000);
-  check((await copyBtns()) === 'Copy code|Copy whole cart', 'copy: and goes back to its label');
+  check((await word('code')) === 'Copied', 'copy: the button says Copied');
+  await wait("document.querySelector('.dlg-share [data-act=code]').textContent === 'Copy'", 3000);
+  check((await word('code')) === 'Copy', 'copy: and goes back to its word');
   await ev('window.__copied = null');
-  await clickText('#sharePop .share-copy button', 'Copy code'); await wait('window.__copied !== null', 2000);
-  check((await ev('window.__copied')) === (await text()), 'copy: Copy code still copies only the file on screen');
-  check((await ev("document.querySelectorAll('#sharePop .share-copy button')[0].textContent")) === 'Copied', 'copy: Copy code says Copied');
-  await clickSel('#btnShare'); await wait("!document.querySelector('#sharePop:not([hidden])')", 5000);
+  await copy('onefile');
+  check((await ev('window.__copied')) === (await text()) && (await word('onefile')) === 'Copied', 'copy: Copy one file copies only the file on screen, and says so');
+  await key('Escape', 'Escape', 27); await wait("!document.querySelector('.dlg-share')", 5000);
   await openList();
   await shot('f3_files_open');
   await closeList();
@@ -417,10 +412,9 @@ await sect('shipped', async () => {
   check((await activeName()) === 'room.ember' && (await caretLine()) === lineOf(part('room.ember'), 'fn make_path'), 'shipped: F12 on a call in actions.ember opens its fn in room.ember (' + (await activeName()) + ':' + (await caretLine()) + ')');
   await shot('shipped_goto_room');
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
-  await clickSel('#btnShare'); await wait("!!document.querySelector('#sharePop:not([hidden]) .share-copy button')", 5000);
-  await clickText('#sharePop .share-copy button', 'Copy whole cart'); await wait('window.__copied !== null', 2000);
-  check((await ev('window.__copied')) === CT.readCart('homefire', root), 'shipped: Copy whole cart on the stock cart copies the files as their author wrote them, joined');
-  await clickSel('#btnShare'); await wait("!document.querySelector('#sharePop:not([hidden])')", 5000);
+  await clickSel('#btnShare'); await clickSel('.dlg-share [data-act=code]'); await wait('window.__copied !== null', 2000);
+  check((await ev('window.__copied')) === CT.readCart('homefire', root), 'shipped: Copy whole game on the stock cart copies the files as their author wrote them, joined');
+  await key('Escape', 'Escape', 27); await wait("!document.querySelector('.dlg-share')", 5000);
   await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0);
   await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
 });
@@ -429,31 +423,20 @@ await sect('phone', async () => {
   await g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL, 'art.ember': ART }, 'main.ember');
-  await clickSel('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu') && document.getElementById('btnCopyCart').getBoundingClientRect().height > 0", 5000);
-  const geo = () => evj(`(function () { const b = document.getElementById('btnCopyCart'), m = document.querySelector('.ph-menu'), r = b.getBoundingClientRect(), mr = m.getBoundingClientRect(); return { display: getComputedStyle(b).display, inMenu: m.contains(b), w: r.width, h: r.height, inside: r.left >= mr.left - 1 && r.right <= mr.right + 1 && r.top >= mr.top - 1 && r.bottom <= mr.bottom + 1 }; })()`);
-  const three = await geo();
-  check(three.display !== 'none' && three.inMenu && three.inside && three.h >= 36, 'phone: Copy cart shows in the More menu for three files, inside it and a tap target ' + JSON.stringify(three));
+  await clickSel('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 5000); await sleep(400);
+  await clickSel('#btnShare'); await wait("document.querySelector('.dlg-share [data-act=code]')", 5000); await sleep(300);
+  const geo = (act) => evj(`(function () { const b = document.querySelector('.dlg-share [data-act=${act}]'); if (!b) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(), m = document.querySelector('.dlg-share').getBoundingClientRect(); return { w: r.width, h: r.height, inside: r.left >= m.left - 1 && r.right <= m.right + 1 && r.top >= m.top - 1 && r.bottom <= m.bottom + 1 }; })()`);
+  const three = [await geo('code'), await geo('onefile')];
+  check(three.every((b) => b && b.inside && b.h >= 44), 'phone: both copies are in the Share sheet for three files, inside it and tap targets ' + JSON.stringify(three));
   await shot('f3_phone_more');
-  const rowsOf = "(function () { const g = document.getElementById('btnCopyCart').closest('.ph-grp'), tops = []; Array.from(g.querySelectorAll('.tb-btn')).forEach((k) => { const b = k.getBoundingClientRect(); if (b.width > 0 && tops.indexOf(Math.round(b.top)) < 0) tops.push(Math.round(b.top)); }); return { rows: tops.length, last: Array.from(g.querySelectorAll('.tb-btn')).filter((k) => k.getBoundingClientRect().width > 0).pop().getBoundingClientRect().width, grp: g.getBoundingClientRect().width }; })()";
-  const rows = await evj(rowsOf);
-  check(rows.rows === 3, 'phone: five cart action buttons (Copy, Copy cart, Share, Publish, Revert) sit two by two, Revert alone on the last row ' + JSON.stringify(rows));
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
-  await clickSel('#btnCopyCart'); await wait('window.__copied !== null', 2000);
-  check((await ev('window.__copied || ""')).indexOf('// --- begin import: util.ember ---') >= 0, 'phone: a tap on Copy cart copies the bundle');
+  await clickSel('.dlg-share [data-act=code]'); await wait('window.__copied !== null', 2000);
+  check((await ev('window.__copied || ""')).indexOf('// --- begin import: util.ember ---') >= 0, 'phone: a tap on Copy copies the bundle');
   await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0); await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
   await pickCart('hello');
-  await clickSel('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu') && document.querySelector('.ph-menu').getBoundingClientRect().height > 0", 5000);
-  const one = await geo();
-  check(one.display === 'none', 'phone: Copy cart is not displayed for a cart of one file ' + JSON.stringify(one));
-  await g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
-  await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-  await restage({ 'main.ember': MAIN, 'util.ember': UTIL, 'art.ember': ART }, 'main.ember');
-  await g.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await g.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-  await wait("innerWidth === 390 && document.documentElement.classList.contains('ph')", 5000);
-  await clickSel('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu') && document.getElementById('btnCopyCart').getBoundingClientRect().height > 0", 5000);
-  const narrowed = await evj(rowsOf);
-  check(narrowed.rows === 3, 'phone: a window narrowed into phone mode after a three-file cart loaded also sits two by two ' + JSON.stringify(narrowed));
+  await clickSel('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 5000); await sleep(400);
+  await clickSel('#btnShare'); await wait("document.querySelector('.dlg-share [data-act=code]')", 5000);
+  check((await geo('code')) && !(await geo('onefile')), 'phone: a game of one file has one Copy');
   await g.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await g.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 });

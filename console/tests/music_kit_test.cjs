@@ -752,7 +752,7 @@ section('insert', () => {
   const T2 = M.revoice(T, { key: 7, tps: 8 });
   const upd = run('update in place', base, 5, START, base.replace(PRINT, M.print(T2)), T2);
   assert(upd.kase === 1 && upd.del === PRINT && upd.ins === M.print(T2), 'update replaces exactly the block');
-  assert(/^Updated tune_town\. It plays at the next hot swap if @on_reload calls tune_town\(\); otherwise press Reset\.$/.test(upd.msg), 'update message: ' + upd.msg);
+  assert(/^Updated tune_town\. It plays at the next hot swap if @on_reload calls tune_town\(\); otherwise press Restart\.$/.test(upd.msg), 'update message: ' + upd.msg);
   run('update to identical text', base, 0, {}, base);
   const rr = M.reroll(T, 1);
   run('update after a re-roll writes the counters', base, 0, {}, base.replace(PRINT, M.print(rr)), rr);

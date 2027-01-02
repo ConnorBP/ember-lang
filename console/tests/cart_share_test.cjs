@@ -149,9 +149,9 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
   await test('cleanTitle and slug', () => {
     eq(S.cleanTitle(' a  b\n'), 'a b', 'whitespace');
     eq(S.cleanTitle('x' + ch(0x202e) + 'y' + ch(0x200b) + 'z' + ch(0xfeff) + ch(0x2066) + ch(0x85)), 'xyz', 'bidi, zero-width and controls');
-    eq(S.cleanTitle(''), 'Shared cart', 'empty');
-    eq(S.cleanTitle(ch(0x202e)), 'Shared cart', 'only invisible');
-    eq(S.cleanTitle(42), 'Shared cart', 'not text');
+    eq(S.cleanTitle(''), 'Shared game', 'empty');
+    eq(S.cleanTitle(ch(0x202e)), 'Shared game', 'only invisible');
+    eq(S.cleanTitle(42), 'Shared game', 'not text');
     const pair = ch(0xd83d, 0xdd25);
     const t = S.cleanTitle('a'.repeat(47) + pair);
     eq(t.length, 47, 'a surrogate pair is not split');
@@ -233,11 +233,11 @@ function rnd(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 166452
     const link = '#share=1.z.' + json.length + '.' + hex + '.' + S.b64urlEncode(new Uint8Array(zlib.deflateRawSync(json, { level: 9 })));
     assert(link.length < S.READ_FRAGMENT_MAX, 'the hostile link is short enough to be read');
     const d = cpuMs(() => S.decodeHash(link));
-    eq(d.v.ok, false, 'a nested link is refused'); eq(d.v.reason, 'This is not an Ember Pocket cart.', 'as not a cart');
+    eq(d.v.ok, false, 'a nested link is refused'); eq(d.v.reason, 'This is not an Ember Pocket game.', 'as not a cart');
     const parsedLink = cpuMs(() => { try { JSON.parse(json.toString('latin1')); } catch (e) { /* too deep: also a price */ } });
     assert(d.ms < 0.5 * parsedLink.ms, 'a nested link takes ' + d.ms + ' ms of CPU, parsing it ' + parsedLink.ms);
     const small = '{"a":' + '['.repeat(9) + ']'.repeat(9) + '}';
-    eq(S.readImport(small), { kind: 'none', reason: 'This is not an Ember Pocket cart.' }, 'a small project file nested 9 deep is not a cart, and is not read as source');
+    eq(S.readImport(small), { kind: 'none', reason: 'This is not an Ember Pocket game.' }, 'a small project file nested 9 deep is not a cart, and is not read as source');
     const real = await S.encode({ title: 'T', files: { 'main.ember': 'fn a() {}\n', 'util.ember': 'fn b() {}\n' } }, deflate);
     eq(S.decodeHash(real.fragment).ok, true, 'a real link still reads');
     eq(S.readImport(S.projectFileText({ title: 'T', files: { 'main.ember': 'fn a() {}\n' } }, { tabs: ['main.ember'], active: 'main.ember' })).kind, 'project', 'a real project file still reads');

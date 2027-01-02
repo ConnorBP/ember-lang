@@ -59,17 +59,13 @@ section('static gates');
     check(!/(^|[^.\w$])navigator\b/.test(noCom), name + ' has zero global navigator references');
   }
   // HTML pins
-  const sprBtn = '<button type="button" class="tb-btn" id="btnSprite" aria-keyshortcuts="Alt+P" aria-haspopup="dialog">Sprite</button>';
-  const mapBtn = '<button type="button" class="tb-btn" id="btnMap" aria-keyshortcuts="Alt+M" aria-controls="tilemapPanel">Map</button>';
-  check(html.indexOf(sprBtn) >= 0, 'index.html preserves #btnSprite verbatim');
-  check(html.indexOf(sprBtn) < html.indexOf(mapBtn) && html.indexOf(mapBtn) >= 0, 'index.html places #btnMap right after #btnSprite');
-  const musPan = '<details class="panel" id="musicPanel"><summary>Music</summary><div class="mk" id="musicBody"></div></details>';
-  const mapPan = '<details class="panel" id="tilemapPanel"><summary>Map</summary><div class="tm" id="tilemapBody"></div></details>';
-  check(html.indexOf(musPan) >= 0 && html.indexOf(mapPan) > html.indexOf(musPan), 'index.html places #tilemapPanel right after #musicPanel');
+  const order = Array.from(html.matchAll(/role="tab" class="ws-tab" id="(\w+)" aria-controls="(\w+)"/g)).map((m) => m[1] + '>' + m[2]);
+  check(order.join(' ').indexOf('btnSprite>spritesPanel btnMap>tilemapPanel btnPalette>palettePanel') >= 0, 'index.html: the tab Map stands after Sprites and opens its panel (' + order.join(' ') + ')');
+  check(/<section class="panel" id="tilemapPanel" role="tabpanel" aria-labelledby="btnMap"><div class="tm" id="tilemapBody"><\/div><\/section>/.test(html), 'index.html holds the panel of the Map');
   check(html.indexOf('<strong>Tilemap editor</strong>') > html.indexOf('id="docsKeysTable"'), 'index.html adds Tilemap shortcuts to #docsKeysTable');
 
   // CSS pins
-  check(/html\.embed\b[^}]*#btnMap\b/.test(css), 'console.css hides #btnMap in embed mode');
+  check(/html\.embed\b[^}]*\.ws-row\b/.test(css), 'console.css hides the tabs in embed mode');
   const cb = css.indexOf('/* ---- Tilemap panel: begin ---- */'), ce = css.indexOf('/* ---- Tilemap panel: end ---- */');
   check(cb >= 0 && ce > cb, 'console.css has Tilemap panel fence');
   const tmCss = css.slice(cb, ce);
@@ -83,8 +79,8 @@ section('static gates');
     'app.js uses single-quoted loadScript literals for precache coverage');
 
   // phone_shell.js wiring
-  check(phone.indexOf("tilemap: { id: 'tilemapPanel', title: 'Map' }") >= 0, 'phone_shell.js registers tilemap panel');
-  check(phone.indexOf("'btnMap'") >= 0, 'phone_shell.js adopts btnMap in edmenu');
+  check(phone.indexOf("map: { id: 'tilemapPanel', title: 'Map' }") >= 0, 'phone_shell.js registers tilemap panel');
+  check(phone.indexOf("['Map', 'map', 'map']") >= 0, 'phone_shell.js has Map in its menus');
 
   // Bare load preserves EP.IDE.parts === 'assist,nav,find,sprite'
   const ctx = vm.createContext({ window: {}, performance, console });
@@ -427,6 +423,7 @@ async function testHook() {
   const panel = { open: false, addEventListener: (ty, fn) => panelL.push([ty, fn]), scrollIntoView: () => {} };
   const body = { textContent: '' };
   const btnMap = { addEventListener: (ty, fn) => btnL.push([ty, fn]) };
+  btnL.push(['click', () => { panel.open = true; }]);        // the tabs (ui_workspace.js) show the panel, and are asked first
   const doc = { addEventListener: (ty, fn) => docL.push([ty, fn]) };
   const fakeEP = {};
   const hook = installTilemapHook({
@@ -463,7 +460,7 @@ async function testHook() {
     openFile: () => {},
     jumpTo: () => {},
     compileNow: () => {},
-    openPhonePanel: () => false
+    show: () => { panel.open = true; }
   });
 
   // Race: open then close before scripts finish -> mounts, does NOT show
@@ -478,7 +475,7 @@ async function testHook() {
   eq([mounted, shown], [1, 0], 'hook race: closed while loading mounts without showing');
 
   // #btnMap click opens and calls selectAtCaret
-  btnL.find((x) => x[0] === 'click')[1]();
+  btnL.filter((x) => x[0] === 'click').forEach((x) => x[1]());
   eq([panel.open, shown, selectedAtCaret], [true, 1, 1], '#btnMap opens panel, shows and selects at caret');
 
   // Alt+M shortcut

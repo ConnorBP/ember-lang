@@ -16,6 +16,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import { openGame, GAMES } from '../page_check/person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT to a fresh folder');
@@ -51,7 +52,7 @@ const fresh = async (query) => {   // a new visit: empty storage, the server as 
   await g.send('Page.navigate', { url: ORIGIN + '/index.html' + (query || '') });
 };
 const state = () => ev('JSON.stringify(EP.App.state)').then(JSON.parse);
-const pick = (id) => ev("(function () { var s = document.getElementById('cartPick'); s.value = '" + id + "'; s.dispatchEvent(new Event('change')); return s.value; })()");
+const pick = (id) => ev(openGame(id));
 // counts the page's hand-over of the games' baseline hashes to the module (app.js giveBaselines): the module holds no text to hash
 await g.send('Page.enable');
 // and the games the page itself asks for (window.fetch): the server also sees the worker's own requests when it installs, which say nothing about the page
@@ -69,7 +70,7 @@ try {
   check(await ev('EP.App.M._ec_cart_src_len(1)') === 0, 'A: the module holds no text of the second game (it is a lazy module)');
   const asked0 = await ev('window.__pageAsked.length');
   check(asked0 === 0, 'A: the page asked for no game before the first picture (' + asked0 + ' so far)');
-  check(await wait('document.getElementById("cartPick").options.length >= ' + (N + 1)), 'A: the picker lists the launcher and all ' + N + ' games');
+  check(await wait(GAMES + '.length >= ' + N), 'A: the Open panel lists all ' + N + ' games');
   await wait('window.__pageGames.length >= ' + N, 90000); await sleep(400);
   const names = JSON.parse(await ev('JSON.stringify(window.__pageGames)')), askedA = await ev('window.__pageAsked.length');
   check(names.length === N && new Set(names).size === N && askedA === N, 'A: the page fetched every game once, quietly (' + names.length + ' of ' + N + ', ' + askedA + ' requests)');
@@ -156,11 +157,11 @@ try {
   check(await wait('window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === "launcher"'), 'J: the launcher starts with every game gone from the server');
   const b0 = await builds();
   await pressSecondTile();
-  check(await wait('document.querySelector(".ep-modal") && /could not/i.test(document.querySelector(".ep-modal").textContent)', 8000), 'J: a notice on the page says that the game could not be loaded');
+  check(await wait('document.querySelector(".dlg-ask") && /could not/i.test(document.querySelector(".dlg-ask").textContent)', 8000), 'J: a notice on the page says that the game could not be loaded');
   await g.shot(path.join(OUT, 'j_notice.png'));
   await sleep(600);
   const askedJ = ((await logText()).match(/Loading /g) || []).length;
-  check((await ev('document.querySelectorAll(".ep-modal").length')) === 1 && askedJ === 1, 'J: one notice and one request (' + askedJ + '), although A was still held when the answer came');
+  check((await ev('document.querySelectorAll(".dlg-ask").length')) === 1 && askedJ === 1, 'J: one notice and one request (' + askedJ + '), although A was still held when the answer came');
   const sj = await state();
   check(sj.cartId === 'launcher' && sj.loaded && (await builds()) === b0, 'J: the launcher goes on as it was, it is not started again (' + b0 + ' / ' + (await builds()) + ' loads)');
   check((await ev('document.getElementById("ovLoading").hidden')) === true, 'J: and the screen does not say LOADING any more');

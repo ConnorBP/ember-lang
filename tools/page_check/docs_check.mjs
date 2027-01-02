@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import { tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -73,6 +74,7 @@ let touch = false;
 // one press on a thing that lies still and is not covered, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => touch });
 const pressSel = async (sel, nth = 0) => {
+  if (/^(#dx|\.dx|\[data-probe)/.test(sel) && !(await ev("EP.App.phone.active() || document.getElementById('apiPanel').open"))) await ev(tool('docs'));   // a thing of the Docs: their tab first
   try { await pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : '')); }
   catch (e) { throw new Error(e.message + ' (' + (await ev(`document.querySelectorAll(${JSON.stringify(sel)}).length + ' found, first nat ' + (document.querySelector('.dx-nat') || {}).id + ', acts ' + document.querySelectorAll('.dx-act').length + ', tab ' + (document.querySelector('.dx-tab[aria-selected=true]') || {}).id`)) + ')'); }
 };
@@ -104,7 +106,7 @@ async function boot(w, h, mobile, setup) {
   return ok;
 }
 const openDocs = async (phoneMode) => {
-  if (phoneMode) await ev("EP.App.phone.open('docs')"); else await ev("document.getElementById('apiPanel').open = true");
+  if (phoneMode) await ev("EP.App.phone.open('docs')"); else await ev(tool('docs'));
   const ok = await wait("document.querySelector('#docsRoot .dx-main')", 20000);
   await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
   return ok;
@@ -122,7 +124,7 @@ const nKeyRows = () => ev("Array.prototype.filter.call(document.querySelectorAll
 const nKeyGroups = () => ev("1 + Array.prototype.filter.call(document.querySelectorAll('#docsKeysTable tr'), function (tr) { return tr.children.length === 1; }).length");
 const HOME_PARTS = fs.readdirSync(path.join(root, 'console', 'carts', 'homefire')).filter((n) => /\.ember$/.test(n)).length;
 // (the insert message can lie over the tab for a few seconds: the press waits until it is gone)
-const showTab = async (name) => { await pressSel(tabBtn(name)); await wait(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`, 10000); };
+const showTab = async (name) => { if (!(await ev("document.getElementById('apiPanel').open"))) { await ev(tool('docs')); await wait("document.getElementById('apiPanel').open", 5000); } await pressSel(tabBtn(name)); await wait(`document.querySelector(${JSON.stringify(tabBtn(name))}).getAttribute('aria-selected') === 'true'`, 10000); };
 const attr = (sel, a) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.getAttribute(${JSON.stringify(a)}) : null; })()`);
 const count = (sel) => ev(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
 const text = (sel) => ev(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); return e ? e.textContent : null; })()`);
@@ -437,10 +439,10 @@ async function desktop(label) {
     await setCart(brokenCart);
     await caretEnd();
     await insertWait('#dx-n-rect .dx-act', true);
-    check(/Inserted at line/.test((await toast()) || '') && /not compiled: the cart has a syntax error/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
-    const noteGone = "!/not compiled: the cart has a syntax error/.test(document.getElementById('statusText').textContent)";
+    check(/Inserted at line/.test((await toast()) || '') && /not compiled: the game has a syntax error/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
+    const noteGone = "!/not compiled: the game has a syntax error/.test(document.getElementById('statusText').textContent)";
     check(await wait("!/inserted at line/.test(document.getElementById('statusText').textContent)", 15000), T('the compile status replaces the Inserted line'));
-    check(/not compiled: the cart has a syntax error/.test((await text('#statusText')) || ''), T('the note stays in the status line after the compile status: ' + String(await text('#statusText')).slice(0, 120)));
+    check(/not compiled: the game has a syntax error/.test((await text('#statusText')) || ''), T('the note stays in the status line after the compile status: ' + String(await text('#statusText')).slice(0, 120)));
     await ev("EP.App.editor().textarea.focus(); EP.App.editor().insertAtCaret(' ')");
     check(await wait(noteGone, 15000), T('the note goes at the next edit'));
     const clash = 'fn other() {\n    let a: i64 = 1;\n    cls(1);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
@@ -459,7 +461,7 @@ async function desktop(label) {
     check(await markExample('/spr\\(0, x, y, 0\\)/', 'unrelated'), T('the console page has an example that draws at x and y'));
     await caretAt('cls(0)', 2);
     await insertWait('[data-probe=unrelated] .dx-act', false);
-    check((await editorText()).indexOf('spr(0, x, y, 0)') < 0 && /does not compile in this cart/.test((await toast()) || '') && !/caret/.test((await toast()) || ''), T('an example that fails wherever it goes says so, without advice about the caret: ' + String(await toast()).slice(0, 160)));
+    check((await editorText()).indexOf('spr(0, x, y, 0)') < 0 && /does not compile in this game/.test((await toast()) || '') && !/caret/.test((await toast()) || ''), T('an example that fails wherever it goes says so, without advice about the caret: ' + String(await toast()).slice(0, 160)));
     await shot('desktop_insert_unrelated');
     const tickLocal = '@entry fn boot() -> i64 { return 1; }\nfn retry() {\n    cls(1);\n}\n@on_tick fn tick() {\n    let mut tries: i64 = 0;\n    cls(0);\n}\n';
     await setCart(tickLocal);
@@ -496,9 +498,9 @@ async function desktop(label) {
     await insertWait('[data-probe=adddecl] .dx-act', false);
     check((await editorText()) === onHeader && /move the caret to an empty line between two declarations/.test((await toast()) || ''), T('a declaration on an Allman header is refused with the line it needs: ' + String(await toast()).slice(0, 120)));
     await shot('desktop_insert_declaration_refused');
-    await ev("document.getElementById('apiPanel').open = false"); await wait("document.querySelector('.dx-toast').hidden", 5000);
+    await ev(tool('code')); await wait("document.querySelector('.dx-toast').hidden", 5000);
     check(await ev("document.querySelector('.dx-toast').hidden"), T('closing the Docs panel closes the message'));
-    await ev("document.getElementById('apiPanel').open = true"); await wait("document.getElementById('apiPanel').open", 5000);
+    await ev(tool('docs')); await wait("document.getElementById('apiPanel').open", 5000);
     check(await ev("document.querySelector('.dx-toast').hidden"), T('reopening the panel does not show an old message'));
     const matchCart = '@entry fn boot() -> i64 { return 1; }\nfn size_word(n: i64) -> i64 {\n    match (n) {\n        0 => { return 10; },\n        _ => { return 12; }\n    }\n    return 0;\n}\n@on_tick fn tick() {\n    cls(0);\n}\n';
     await setCart(matchCart);
@@ -535,7 +537,7 @@ async function desktop(label) {
     await wait("!/Compiling|Checking/i.test(document.getElementById('statusText').textContent || '')", 8000);
     check((await editorText()).indexOf('    """, 0);\n    rect(x, y, w, h);\n}') > 0 && !/bad char|parse error/.test(await logText()), T('a caret in the sprite art puts the call after the art, and the art still compiles: ' + (await logText()).slice(0, 120) + ' | ' + (await editorText()).slice(300, 420).replace(/\n/g, '/')));
     await caretAt('rect(x, y, w, h);', 0);
-    await ev("EP.App.editor().textarea.focus()");
+    await ev(tool('code')); await ev("EP.App.editor().textarea.focus()");
     await typeText('x');
     check(await ev("document.querySelector('.dx-toast').hidden"), T('typing in the editor closes the insert message'));
     await reset();
@@ -543,7 +545,7 @@ async function desktop(label) {
     await showTab('ref');
     await pressSel('#dx-n-circ .dx-act'); await wait("!document.querySelector('.dx-toast').hidden", 5000);
     check(!!(await toast()), T('Insert shows the message'));
-    await ev("EP.App.editor().textarea.focus()");
+    await ev(tool('code')); await ev("EP.App.editor().textarea.focus()");
     await key('Tab', 'Tab', 9); await wait("document.querySelector('.dx-toast').hidden", 5000);
     check(await ev("document.querySelector('.dx-toast').hidden"), T('a Tab in the editor, which fires no input event, closes the insert message too'));
     await reset();
@@ -605,7 +607,7 @@ async function desktop(label) {
   });
   await section(T('editor'), async () => {
     await ev("EP.App.editor().replaceAll('@entry fn entry() -> i64 { return 1; }\\n@on_tick fn tick() { cls(0); if (true) { } }\\n', { notify: true, kind: 'cmd' })");
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('cls') + 1, ta.value.indexOf('cls') + 1); })()");
     await ev('window.scrollTo(0, 0)');
     await key('F12', 'F12', 123);
@@ -614,11 +616,12 @@ async function desktop(label) {
     await wait("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= -2 && r.top < innerHeight - 100; })()", 5000);
     check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= -2 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after F12 (top ' + await ev("Math.round(document.getElementById('apiPanel').getBoundingClientRect().top) + ' of ' + innerHeight + ', scrollY ' + Math.round(scrollY)") + ')'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'ref' && (await ev("document.getElementById('dx-n-cls').classList.contains('dx-hit')")), T('F12 on cls lands on its Reference entry, highlighted'));
+    await ev(tool('code'));
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('if (') + 1, ta.value.indexOf('if (') + 1); })()");
     await key('F12', 'F12', 123);
     await wait("document.querySelector('.dx-tab[aria-selected=true]').getAttribute('data-tab') === 'guide' && /Statements/.test((document.querySelector('.dx-crumb-now') || {}).textContent || '')", 5000);
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'guide' && /Statements/.test(await text('.dx-crumb-now')) && (await text('.dx-orow.on')).length > 0, T('F12 on a keyword opens its guide section: ' + await text('.dx-crumbs')));
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
     await ev('window.scrollTo(0, 0)');
     await pressSel('#infoBtn'); await wait("document.getElementById('kmMore') && !document.getElementById('keymap').hidden", 5000);
     await pressSel('#kmMore');
@@ -821,8 +824,8 @@ async function phone(label) {
     check(/inserted at line 4/.test(said), T('the status line says where: ' + said.slice(0, 40)));
     await shot('phone_insert_ok');
     const brokenCart = '@entry fn boot() -> i64 { return 1; }\nglobal mut n: i64 = 0;\n@on_tick fn tick() {\n    n = n + 1;\n    cls(0);\n}\n';
-    const noteRe = /not compiled: the cart has a syntax error/;
-    const noteGone = "!/not compiled: the cart has a syntax error/.test(document.getElementById('statusText').textContent)";
+    const noteRe = /not compiled: the game has a syntax error/;
+    const noteGone = "!/not compiled: the game has a syntax error/.test(document.getElementById('statusText').textContent)";
     await ev("EP.App.editor().replaceAll(" + JSON.stringify(brokenCart) + ", { notify: true, kind: 'cmd' })"); await wait("EP.App.editor().getValue() === " + JSON.stringify(brokenCart), 5000);
     await ev("EP.App.phone.open('docs')"); await wait("EP.App.phone.stack().slice(-1)[0] === 'docs'", 5000);
     await showTab('ref');
@@ -916,10 +919,10 @@ async function failures(label) {
       for (const f of ['ide_md.js', 'ide_docs_data.js']) await new Promise(function (ok, no) { const s = document.createElement('script'); s.src = f; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
       EP.DOCS.version = 'stale'; EP.DocsUI = { create: function () { throw new Error('first build fails'); } };
     })()`);
-    await ev("document.getElementById('apiPanel').open = true");
+    await ev(tool('docs'));
     check(await wait("/could not be shown/.test(document.getElementById('docsStatus').textContent)", 10000), T('a build that throws says so in the panel'));
     check(await ev("!document.getElementById('docsKeys').hidden && parseFloat(getComputedStyle(document.getElementById('docsKeys')).paddingLeft) >= 10"), T('the plain Keys table shows, padded like the status line'));
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
     await ev("window.__pages = EP.DOCS.pages; EP.DOCS.pages = []; delete EP.DocsUI; document.getElementById('apiPanel').open = true");
     check(await wait("/The guide has no pages/.test(document.getElementById('docsStatus').textContent)", 10000), T('a guide with no pages says so in the panel'));
     check(await ev("document.getElementById('logList') ? /docs: The guide has no pages/.test(document.getElementById('logList').textContent) : true"), T('and in the Log'));

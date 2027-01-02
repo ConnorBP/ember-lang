@@ -12,7 +12,7 @@
   var Bundle = typeof module === 'object' && module && module.exports ? require('./cart_bundle.js') : EP.CartBundle;
 
   var SITE = 'https://ember.segfault.site/';
-  var FORMAT = 'ember-cart', ENTRY = 'main.ember', TITLE_MAX = 48, DEFAULT_TITLE = 'Shared cart';
+  var FORMAT = 'ember-cart', ENTRY = 'main.ember', TITLE_MAX = 48, DEFAULT_TITLE = 'Shared game';
   // the console's limit is on the joined text, which leaves the indentation out where that is what it takes to fit (cart_bundle.js): files may be larger by that much
   var MAX_FILES = 128, MAX_SOURCE_BYTES = Bundle.MAX_BYTES, MAX_JSON_BYTES = MAX_SOURCE_BYTES + 524288, MAX_TAB_ENTRIES = 4 * MAX_FILES;
   var READ_FRAGMENT_MAX = 65536, MAX_LINES = 65536, LINK_MAX = 32000, FITS_ANYWHERE = 2000, MAX_IMPORT_BYTES = 2 * MAX_SOURCE_BYTES;
@@ -188,7 +188,7 @@
     while ((at = text.indexOf('\n', at + 1)) >= 0) n++;
     return n;
   }
-  var TOO_LONG = 'The cart is over ' + MAX_LINES + ' lines.', TOO_BIG = 'The cart is over ' + MAX_SOURCE_BYTES + ' bytes.';
+  var TOO_LONG = 'The game is over ' + MAX_LINES + ' lines.', TOO_BIG = 'The game is over ' + MAX_SOURCE_BYTES + ' bytes.';
   // files of `total` bytes that are over the limit without their indentation, too
   function overLimit(files, total) {
     if (total <= MAX_SOURCE_BYTES) return false;
@@ -196,25 +196,25 @@
   }
 
   // One validator for a link payload, a project file and a pasted JSON. The result is a fresh object: nothing of the input is kept.
-  var BAD_NAME = 'A file name in the cart is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).';
+  var BAD_NAME = 'A file name in the game is not valid (a name is lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters).';
   function readProject(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return bad(NOT_A_CART);
-    if (obj.format !== FORMAT || obj.v !== 1) return bad('This is not an Ember Pocket cart of a version this page reads.');
-    if (obj.entry !== ENTRY) return bad('The cart does not start from main.ember.');
+    if (obj.format !== FORMAT || obj.v !== 1) return bad('This is not an Ember Pocket game of a version this page reads.');
+    if (obj.entry !== ENTRY) return bad('The game does not start from main.ember.');
     var raw = obj.files;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('The cart has no files.');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('The game has no files.');
     var names = Object.keys(raw), files = {}, total = 0, lines = 0, i;
-    if (names.length < 1 || names.length > MAX_FILES) return bad('A cart holds 1 to ' + MAX_FILES + ' files; this one holds ' + names.length + '.');
+    if (names.length < 1 || names.length > MAX_FILES) return bad('A game holds 1 to ' + MAX_FILES + ' files; this one holds ' + names.length + '.');
     for (i = 0; i < names.length; i++) {
       if (!Bundle.shareableName(names[i])) return bad(BAD_NAME);
-      if (typeof raw[names[i]] !== 'string') return bad('A file of the cart is not text.');
+      if (typeof raw[names[i]] !== 'string') return bad('A file of the game is not text.');
       total += utf8(raw[names[i]]).length;
       if (total > MAX_JSON_BYTES) return bad(TOO_BIG);
       lines += lineCount(raw[names[i]]);
       if (lines > MAX_LINES) return bad(TOO_LONG);
       files[names[i]] = raw[names[i]];
     }
-    if (!Object.prototype.hasOwnProperty.call(files, ENTRY)) return bad('The cart has no main.ember.');
+    if (!Object.prototype.hasOwnProperty.call(files, ENTRY)) return bad('The game has no main.ember.');
     if (overLimit(files, total)) return bad(TOO_BIG);
     var tabs = [], seenTab = Object.create(null);
     if (Array.isArray(obj.tabs)) {
@@ -237,7 +237,7 @@
     for (i = 0; i < names.length; i++) {
       if (Bundle.shareableName(names[i])) continue;
       shown = names[i].length > 40 ? names[i].slice(0, 40) + '...' : names[i];
-      return shown + ' is not a file name a cart can carry (lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters)';
+      return shown + ' is not a file name a game can carry (lowercase letters, digits, _ and - followed by .ember, at most ' + Bundle.MAX_NAME_CHARS + ' characters)';
     }
     return '';
   }
@@ -278,17 +278,17 @@
     }
     return true;
   }
-  var NOT_A_CART = 'This is not an Ember Pocket cart.';
+  var NOT_A_CART = 'This is not an Ember Pocket game.';
 
   // hash is location.hash. { ok:false, none:true } when it is no share link at all.
   function decodeHash(hash) {
     if (typeof hash !== 'string' || hash.indexOf('#share=') !== 0) return { ok: false, none: true, reason: '' };
-    var cut = 'This link was cut short or changed on the way, so its cart does not check out. Ask for the link again, or for the .ember file.';
+    var cut = 'This link was cut short or changed on the way, so its game does not check out. Ask for the link again, or for the .ember file.';
     if (hash.length > READ_FRAGMENT_MAX) return { ok: false, reason: 'This link is too long for this page to open. Ask for the .ember file instead.' };
     var m = HASH_RE.exec(hash);
     if (!m) return { ok: false, reason: 'This is not a link this page can read: ' + cut };
     var want = +m[2], data = b64urlDecode(m[4]), json;
-    if (want > MAX_JSON_BYTES) return { ok: false, reason: 'This link says its cart is larger than a cart can be.' };
+    if (want > MAX_JSON_BYTES) return { ok: false, reason: 'This link says its game is larger than a game can be.' };
     if (!data) return { ok: false, reason: cut };
     if (m[1] === 'z') {
       try { json = inflateRaw(data, want); } catch (e) { return { ok: false, reason: cut }; }
@@ -359,7 +359,7 @@
   // { kind: 'project'|'source'|'link', project } or { kind:'none', reason }. The size is checked before anything is parsed.
   function readImport(text, base) {
     if (typeof text !== 'string') return { kind: 'none', reason: 'Nothing to read.' };
-    if (text.length > MAX_IMPORT_BYTES) return { kind: 'none', reason: 'This is larger than a cart can be (' + MAX_IMPORT_BYTES + ' characters at most).' };
+    if (text.length > MAX_IMPORT_BYTES) return { kind: 'none', reason: 'This is larger than a game can be (' + MAX_IMPORT_BYTES + ' characters at most).' };
     var t = stripBom(text).trim(), r;
     if (!t) return { kind: 'none', reason: 'There is nothing to import: the text is empty.' };
     if (t.charAt(0) === '{') {
@@ -381,7 +381,7 @@
     var s = Bundle.split(stripBom(text), ENTRY), names = Object.keys(s.files), total = 0, i;
     var lines = 0;
     for (i = 0; i < names.length; i++) { total += utf8(s.files[names[i]]).length; lines += lineCount(s.files[names[i]]); }
-    if (names.length > MAX_FILES || overLimit(s.files, total)) return { kind: 'none', reason: 'This is larger than a cart can be.' };
+    if (names.length > MAX_FILES || overLimit(s.files, total)) return { kind: 'none', reason: 'This is larger than a game can be.' };
     for (i = 0; i < names.length; i++) if (!Bundle.shareableName(names[i])) return { kind: 'none', reason: BAD_NAME };
     if (lines > MAX_LINES) return { kind: 'none', reason: TOO_LONG };
     return { kind: 'source', unlikely: !/\b(fn|struct|global|static_assert)\b/.test(text), project: { title: '', id: '', entry: ENTRY, files: s.files, tabs: [], active: ENTRY, bytes: total } };

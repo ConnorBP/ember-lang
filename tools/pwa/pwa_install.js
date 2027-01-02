@@ -9,7 +9,7 @@
  *
  * Gentle: a small card, after WAIT_FIRST ms of looking at the page (WAIT_AGAIN on a later visit), never over the game or its buttons, never taking
  * the focus. "Not now" keeps it away for SNOOZE_DAYS[0] days, a second time for SNOOZE_DAYS[1], and a third time for good. The button "Install app"
- * (page header; the menu on a phone) stays for as long as the app can be installed. The rules above create() are tested in pwa_install_test.cjs.
+ * (the menu of the three dots) stays for as long as the app can be installed. The rules above create() are tested in pwa_install_test.cjs.
  * ASCII only. */
 (function () {
   'use strict';
@@ -67,7 +67,7 @@
     '.pwa-card { position: fixed; z-index: 30; right: 16px; bottom: 16px; width: min(390px, calc(100vw - 32px)); box-sizing: border-box; padding: 12px;',
     '  display: grid; grid-template-columns: 44px 1fr auto auto; gap: 4px 10px; align-items: center; border-radius: 14px; color: #e6e8ec; background: #161a22;',
     '  border: 1px solid rgba(255,255,255,.14); box-shadow: 0 8px 28px rgba(0,0,0,.35); font: 500 13px/1.35 var(--sans, system-ui, sans-serif); }',
-    '.pwa-card[hidden], .pwa-btn[hidden], .pwa-sec[hidden], .pwa-steps[hidden] { display: none; }',
+    '.pwa-card[hidden], .pwa-btn[hidden], .pwa-steps[hidden] { display: none; }',
     '@media (prefers-reduced-motion: no-preference) { .pwa-card { animation: pwa-in .35s ease; } @keyframes pwa-in { from { opacity: 0; transform: translateY(12px); } } }',
     '.pwa-card img { width: 44px; height: 44px; border-radius: 10px; }',
     '.pwa-text b { display: block; font: 800 14px/1.25 var(--sans, system-ui, sans-serif); }',
@@ -77,10 +77,6 @@
     '.pwa-go:focus-visible, .pwa-no:focus-visible { outline: 2px solid #ffb53d; outline-offset: 2px; }',
     '.pwa-steps { grid-column: 1 / -1; margin: 6px 0 0; padding: 8px 0 0 20px; border-top: 1px solid rgba(255,255,255,.14); }',
     '.pwa-steps li { margin: 4px 0; }',
-    '.top .pwa-btn { margin-left: auto; min-height: 36px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--text) 25%, transparent); border-radius: 999px; background: none; color: var(--text);',
-    '  font: 700 13px var(--sans); cursor: pointer; }',
-    '.top .pwa-btn + .top-auth { margin-left: 0; }',
-    '.ph-sec .pwa-btn { width: 100%; }',
     /* a phone with the bar: the card takes the bar\'s place, so it never covers the console */
     'html.ph-bar .pwa-card { left: 0; right: 0; bottom: 0; width: auto; min-height: calc(var(--ph-bar, 58px) + var(--ph-b, 0px)); padding: 6px 10px calc(6px + var(--ph-b, 0px)); border-radius: 0; border-width: 1px 0 0;',
     '  grid-template-columns: 36px 1fr auto auto; box-shadow: none; }',
@@ -101,7 +97,7 @@
   function create(win) {
     const doc = win.document, nav = win.navigator;
     const s = { asApp: runsAsApp(win), installed: false, dialog: null, family: family(nav) };
-    let memory = { no: 0, until: 0, seen: false }, card = null, btn = null, sec = null, waited = 0, timer = 0, asked = false;
+    let memory = { no: 0, until: 0, seen: false }, card = null, btn = null, waited = 0, timer = 0, asked = false;
 
     function load() { try { memory = readMemory(win.localStorage.getItem(KEY)); } catch (e) { /* no storage: asks once a visit */ } }
     function save() { try { win.localStorage.setItem(KEY, JSON.stringify(memory)); } catch (e) { /* as above */ } }
@@ -113,29 +109,17 @@
       return e;
     }
 
-    // ---- the button that stays: in the page header, or at the top of the phone's menu ----
+    // ---- the button that stays: in the menu of the three dots (on a phone that menu stands in the More sheet) ----
     function placeButton() {
-      if (!btn) return;
-      const phone = doc.documentElement.classList.contains('ph'), ctl = phone ? doc.querySelector('.ph-ctl') : null;
-      if (ctl) {
-        if (!sec) { sec = make('div', 'ph-sec pwa-sec'); make('h4', '', sec, 'App'); make('div', 'ph-grp', sec); }
-        sec.hidden = btn.hidden;
-        btn.className = 'tb-btn pwa-btn';
-        if (btn.parentNode !== sec.lastChild) sec.lastChild.appendChild(btn);
-        if (ctl.firstChild !== sec) ctl.insertBefore(sec, ctl.firstChild);
-        return;
-      }
-      if (sec && sec.parentNode) sec.parentNode.removeChild(sec);
-      const top = doc.querySelector('.top'), auth = doc.querySelector('.top > .top-auth');
-      btn.className = 'pwa-btn';
-      if (top && btn.parentNode !== top) top.insertBefore(btn, auth);
+      const home = doc.getElementById('menuApp');
+      if (btn && home && btn.parentNode !== home) home.appendChild(btn);
     }
 
     function refresh() {
       const w = way(s);
       if (w && !btn) {
         const style = make('style', '', doc.head); style.textContent = CSS;
-        btn = make('button', 'pwa-btn', null, 'Install app'); btn.type = 'button';
+        btn = make('button', 'tb-btn menu-i pwa-btn', null, 'Install app'); btn.type = 'button';
         btn.addEventListener('click', function () { act(true); });
       }
       if (!btn) return;
@@ -217,7 +201,6 @@
       nav.getInstalledRelatedApps().then(function (apps) { if (apps && apps.length && !s.dialog) { s.installed = true; refresh(); } }).catch(function () { /* unknown */ });
     }
     try { win.matchMedia('(display-mode: standalone)').addEventListener('change', function (e) { if (e.matches) { s.asApp = true; refresh(); } }); } catch (e) { /* an old browser */ }
-    new win.MutationObserver(placeButton).observe(doc.documentElement, { attributes: true, attributeFilter: ['class'] });
     refresh();
     timer = win.setInterval(tick, 1000);
     return s;
