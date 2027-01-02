@@ -1153,6 +1153,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto vox_gpu_frame = [&]() {
         if (!ec_vox_info(0)) return;
         const double tv0 = draw_trace ? tnow() : 0.0;
+        static const bool parts = [] { const char* e = std::getenv("EMBER_VOX_RECTS"); return !(e && std::string(e) == "0"); }();   // (measuring: 0 sends whole pieces, as before)
+        ec_vox_rects(parts ? 1 : 0);
         const int nops = ec_vox_plan(vox_budget);
         if (draw_trace) { dtr.up_calls += ec_vox_stat(0); dtr.up_bytes += ec_vox_stat(1); }
         std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));

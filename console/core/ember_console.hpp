@@ -333,6 +333,7 @@ EC_API const uint8_t* ec_vox_heights(void);             // the map of heights, 2
 EC_API const uint8_t* ec_vox_look(void);                // 256 x ec_vox_info(12) bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
 EC_API int ec_vox_plan(int budget);                     // what to upload this frame, at most `budget` bytes; returns the number of ops
 EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's textures: 2,048 x rows R8UI and the maps 256 x 320 RGBA8UI, no data; 1 upload cell rows; 2 upload rows of ec_vox_heights(), 1,024 bytes a row), 1 copy 0..2, 2 first row, 3 rows
+EC_API void ec_vox_rects(int on);                       // 1: this host carries out the ops of kinds 4 and 5, too (console_vox_gpu.hpp VoxOp): only what changed of a piece and of the map's rows is sent
 EC_API void ec_vox_gpu_reset(void);                     // the host lost its textures (context loss): every copy is made again
 EC_API int ec_vox_stat(int which);                      // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows
 EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...
