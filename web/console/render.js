@@ -654,6 +654,12 @@
       if (shadeM !== M) modGen++;
       if (on !== hostOn || shadeM !== M) { M._ec_shade_host(on ? 1 : 0); hostOn = on; shadeM = M; }
     }
+    // The chip's side is given up with an answer (a shader it will not build, too many programs): a clean end. The run time limit's marker goes, or the next start of the cart would take it
+    // for one that stopped the machine, and so do the programs.
+    function dropEps() {
+      if (eps) { try { eps.paceStop(); eps.clearPrograms(); } catch (e) { /* a context that is gone has neither */ } }
+      eps = null;
+    }
     // before(): a cart that reads the picture of the tick before needs the picture of EVERY tick on the chip (plan_GPU_SHADERS 10.11). The app calls hostBeforeTick
     // before a tick, so that the core does not work the picture out on the processor, and shadeTick after a tick that another tick follows before the frame is drawn.
     function hostBeforeTick(M) {
@@ -708,7 +714,7 @@
           }
           if (r !== true) gerr = String(r);
         } catch (e) { gerr = String(e); }
-        if (gerr) { shadeErr = gerr; eps = null; setHost(M, false); pipe.setOverride(null, null); shadeActive = false; dirty = true; return false; }
+        if (gerr) { shadeErr = gerr; dropEps(); setHost(M, false); pipe.setOverride(null, null); shadeActive = false; dirty = true; return false; }
       }
       // (asked after the fills: a picture the run time limit leaves out must not leave out the tick's fills, or the grids would depend on the frame rate)
       if (paced && eps.paceSkip() && shadeActive) return true;   // the picture before stays
@@ -720,7 +726,7 @@
       }
       let calls;
       try { calls = EPS.frame(M, eps, epsState); } catch (e) { shadeErr = String(e); calls = null; }
-      if (!calls || epsState.error) { shadeErr = shadeErr || epsState.error; eps = null; setHost(M, false); pipe.setOverride(null, null); return false; }
+      if (!calls || epsState.error) { shadeErr = shadeErr || epsState.error; dropEps(); setHost(M, false); pipe.setOverride(null, null); return false; }
       const fp = M._ec_framebuffer(), lp = M._ec_light_plane();
       const fb = M.HEAPU8.subarray(fp, fp + W * H), pl = disp && disp.plane ? M.HEAPU8.subarray(lp, lp + W * H) : null;
       // The fused pass (plan_GPU_SHADERS 7.3 D): the display draws it where it would draw its first pass, so the palette and the table of this
@@ -797,7 +803,7 @@
       if (eps) eps.paceForget();   // (nor is the picture that was out while the page was hidden, or a cart loaded, a slow one)
       if (reason === 'cart') {
         pacedKey = ''; shadeErr = '';
-        if (epsState) { epsState.prog = []; epsState.hash = []; epsState.error = ''; }
+        if (epsState) { epsState.prog = []; epsState.hash = []; epsState.error = ''; epsState.buildKey = ''; }
         if (eps && pipe && pipe.gl && !pipe.gl.isContextLost()) { eps.paceStop(); eps.clearPrograms(); }
         if (!eps) epsTried = false;   // a previous refusal dropped eps: let the next cart try again
         if (shadeActive) { shadeActive = false; if (pipe) pipe.setOverride(null, null); dirty = true; }

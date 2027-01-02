@@ -2291,6 +2291,10 @@ Measured on the ANS13 (processor time of all threads a picture, glow in one disp
 - [ ] **Depth for a later shader.** There is depth now: `deep(colour, brightness, d)` writes a distance a pixel, sprites and draws with `away(d)` are hidden by it, and the block world has a rough depth stage of its own before its rays. But no shader can READ the distance an earlier one wrote: the picture stage keeps it in two bytes of its target, and a grid (`@grid(160, 144) @shader`), which can hold a distance a pixel, may not ask the block world. Wanted: a word for the distance at a pixel and its neighbours (for instance `depth(x, y)`), on the chip from the target that exists already, the same number on the processor. For fog by distance, soft corners between blocks, outlines, mist over water, rays of the sun, a blur of what is far away.
 - [ ] After that: one effect of each kind measured on the ANS13 before Cairnlight takes any (its `land` has about 800 of 8,000 steps a pixel left, a later stage has its own count).
 
+## Limits for shaders (2027-01-02)
+- [x] A game may have 32 `@shader` functions and 1 MB of chip text; names with two leading underscores belong to the console; builds in one run are counted. Held by the console and asked by the Market when a game is published.
+- [ ] The guide and the skill name these limits (comes with the depth words).
+
 ## The console page, laid out anew (2027-01-02, `feat/editor-overhaul`)
 The user: the editor, Share and Publish were "a hot mess of vibe code changes stacked on eachother". Where everything stands now: `web/console/README.md`, "The page: where things are".
 - [x] One row over the editor (the game's name, Pause, Restart, Share, a menu of three dots), tabs for the tools, the handheld's own settings on the handheld. Nothing wraps from 1920 down to 320 px.

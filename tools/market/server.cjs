@@ -477,6 +477,8 @@ function createMarketServer(opts) {
     if (!shellCheck.ok) {
       return sendJson(req, res, shellCheck.status || 400, { ok: false, error: shellCheck.error });
     }
+    const shaderCheck = R.checkShaders(payload.source);
+    if (!shaderCheck.ok) return sendJson(req, res, 400, { ok: false, error: shaderCheck.error });
 
     const entry = check.entry;
     entry.shell = shellCheck.shell;
