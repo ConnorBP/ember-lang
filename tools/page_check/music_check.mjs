@@ -498,7 +498,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 10. Esc ------------------------------------------------------------------------------------------------------------------------
     await sect('esc', async () => {
       await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
-      await mkHome();
+      await mkTab('Text');
       await mkClick('Play');
       await wait('window.__plays.length > 0', 5000);
       const card = () => ev("!document.getElementById('keymap').hidden");

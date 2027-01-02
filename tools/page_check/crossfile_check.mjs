@@ -317,7 +317,7 @@ await sect('sprite', async () => {
 
 await sect('music', async () => {
   await ev(tool('music'));
-  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item")', 8000), 'music: the panel loads');
+  check(await wait('EP.MusicUI && document.querySelector("#musicBody .mk-item, #musicBody .mk-empty button")', 8000), 'music: the panel loads');
   const tune = await ev("(function () { const M = EP.Music; return M.print(M.generate({ name: 'dusk', key: 5, mode: 6, mood: 'calm', tps: 10, bars: 2, seed: 3, drums: false, arp: true, lw: 1, lv: 7 })); })()");
   await ev(tool('code'));
   await restage({ 'main.ember': MAIN, 'util.ember': UTIL + '\n' + tune, 'art.ember': ART }, 'main.ember');
