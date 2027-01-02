@@ -306,6 +306,9 @@ wave1_music_wasm_and_fast() {
   # music_rewrite_test: a tune is changed in the text it stands in and nothing else is touched; every word of the engine's reader is read and kept; node only
   node "$ROOT/console/tests/music_rewrite_test.cjs" "$ROOT" > "$LOGDIR/music_rewrite.log" 2>&1 || { show_log 40 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test failed"; sub_rc=1; }
   grep -q '^music_rewrite_test: PASS' "$LOGDIR/music_rewrite.log" || { show_log 20 "$LOGDIR/music_rewrite.log"; echo "::error::music_rewrite_test printed no PASS line"; sub_rc=1; }
+  # page_sign_test: the sign of a game that is coming: the console's letters, a bar that only goes up, what a link asks for at once
+  node "$ROOT/console/tests/page_sign_test.cjs" "$ROOT" > "$LOGDIR/page_sign.log" 2>&1 || { show_log 40 "$LOGDIR/page_sign.log"; echo "::error::page_sign_test failed"; sub_rc=1; }
+  grep -q '^page_sign_test: PASS' "$LOGDIR/page_sign.log" || { show_log 20 "$LOGDIR/page_sign.log"; echo "::error::page_sign_test printed no PASS line"; sub_rc=1; }
   # page_words_test: the page says "game" to a person, "cart" only where the file format is meant
   node "$ROOT/console/tests/page_words_test.cjs" "$ROOT" > "$LOGDIR/page_words.log" 2>&1 || { show_log 40 "$LOGDIR/page_words.log"; echo "::error::page_words_test failed"; sub_rc=1; }
   grep -q '^page_words_test: PASS' "$LOGDIR/page_words.log" || { show_log 20 "$LOGDIR/page_words.log"; echo "::error::page_words_test printed no PASS line"; sub_rc=1; }

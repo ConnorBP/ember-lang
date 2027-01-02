@@ -384,7 +384,8 @@
     return M._ec_catalog_upsert_cart(namePtr, titlePtr, srcPtr, srcU8.length, versionCode | 0, iconPtr, iconLen) === 1;
   }
 
-  async function fetchBounded(fetchFn, url, maxBytes, onProgress) {
+  // size: how long it will be, where the list says so (a packed answer has no length, or the packed one's); onProgress(per cent up to 75, bytes)
+  async function fetchBounded(fetchFn, url, maxBytes, onProgress, size) {
     var resp = await fetchFn(url, { method: 'GET', cache: 'no-store' });
     if (!resp || !resp.ok) {
       var err = new Error('HTTP ' + (resp ? resp.status : 0));
@@ -417,8 +418,8 @@
           throw eOver;
         }
         chunks.push(val);
-        if (onProgress && cl > 0) {
-          onProgress(Math.min(75, Math.floor((total * 75) / cl)));
+        if (onProgress && (size > 0 || cl > 0)) {
+          onProgress(Math.min(75, Math.floor((total * 75) / (size > 0 ? size : cl))), total);
         }
       }
       var merged = new Uint8Array(total);
@@ -447,6 +448,7 @@
     var onInstallCart = typeof opts.onInstallCart === 'function' ? opts.onInstallCart : null;
     var onInstallBootloader = typeof opts.onInstallBootloader === 'function' ? opts.onInstallBootloader : null;
     var onCatalogReady = typeof opts.onCatalogReady === 'function' ? opts.onCatalogReady : null;
+    var onBytes = typeof opts.onBytes === 'function' ? opts.onBytes : null;          // (slug, bytes, size): a game is arriving
     var onLog = typeof opts.onLog === 'function' ? opts.onLog : function () {};
 
     var K_MCARTS = ns + 'mcarts';
@@ -671,9 +673,33 @@
       return out;
     }
 
-    async function refresh() {
-      if (!enabled || !M || !fetchFn || !baseUrl || busy) return false;
-      busy = true;
+    // The pictures of the games come after the list, six at a time: nobody waits for them (a link's game starts as soon as the list is here; the start menu shows its
+    // own picture until theirs is there). iconOf() asks for one picture once, whoever wants it first.
+    var listed = null, round = 0;
+    function iconOf(item) {
+      if (!item.has_icon) return Promise.resolve(null);
+      if (!item._icon) {
+        item._icon = fetchBounded(fetchFn, baseUrl + '/carts/' + item.slug + '/icon.bmp', MAX_ICON_BYTES, null).then(function (ib) {
+          var ip = entriesCache[item._at] === item ? M._ec_market_buffer(ib.length) : 0;
+          if (ip) { M.HEAPU8.set(ib, ip); if (M._ec_market_set_entry_icon(item._idx, ip, ib.length) === 1) item._iconBytes = ib; }
+          return item._iconBytes;
+        }).catch(function () { return null; /* its own picture stays */ });
+      }
+      return item._icon;
+    }
+    async function icons(mine) {
+      var todo = entriesCache.slice();
+      async function some() { while (todo.length && mine === round) await iconOf(todo.shift()); }
+      await Promise.all([some(), some(), some(), some(), some(), some()]);
+    }
+    function refresh() {
+      var mine = null;
+      if (!enabled || !M || !fetchFn || !baseUrl || busy) return Promise.resolve(false);
+      listed = readList();
+      return listed.then(function (ok) { mine = round; return ok ? icons(mine).then(function () { return true; }) : false; });
+    }
+    async function readList() {
+      busy = true; round++;
       M._ec_market_set_state(1, 0);
       M._ec_market_set_progress(10);
       try {
@@ -726,18 +752,7 @@
             }
             item.meta_signature = wordsState === 1 ? c.meta_signature : '';
             if (wordsState === 2) onLog('market: ' + c.slug + ': the signature over its title, author, tag, summary, changelog and shell does not match what the Market sent; the game is not shown as official', 'warn');
-            if (c.has_icon) {
-              try {
-                var ib = await fetchBounded(fetchFn, baseUrl + '/carts/' + c.slug + '/icon.bmp', MAX_ICON_BYTES, null);
-                var ip = M._ec_market_buffer(ib.length);
-                if (ip) {
-                  M.HEAPU8.set(ib, ip);
-                  if (M._ec_market_set_entry_icon(idx, ip, ib.length) === 1) {
-                    item._iconBytes = ib;
-                  }
-                }
-              } catch (e) { /* fallback icon will be shown */ }
-            }
+            item._at = entriesCache.length;
             entriesCache.push(item);
           }
         }
@@ -754,11 +769,14 @@
       }
     }
 
+    var why = 0;                                               // why the last install() failed, as the start menu's numbers
+    function failed(code) { why = code; M._ec_market_set_state(3, code); }
     async function install(idx) {
+      why = 0;
       if (!enabled || !M || !fetchFn || !baseUrl) return false;
       var entry = entriesCache[idx];
       if (!entry || !isValidSlug(entry.slug)) {
-        M._ec_market_set_state(3, ERR_BAD_JSON);
+        failed(ERR_BAD_JSON);
         return false;
       }
       busy = true;
@@ -769,18 +787,20 @@
           fetchFn,
           baseUrl + '/carts/' + entry.slug + '/cart.ember',
           MAX_SOURCE_BYTES,
-          function (pct) { M._ec_market_set_progress(pct); }
+          function (pct, bytes) { M._ec_market_set_progress(pct); if (onBytes) onBytes(entry.slug, bytes, entry.size_bytes | 0); },
+          entry.size_bytes | 0
         );
+        await iconOf(entry);
         M._ec_market_set_progress(80);
         var p = M._ec_market_buffer(srcU8.length);
         if (!p) {
-          M._ec_market_set_state(3, ERR_STORAGE);
+          failed(ERR_STORAGE);
           return false;
         }
         M.HEAPU8.set(srcU8, p);
         var vrc = M._ec_market_verify_download(idx, p, srcU8.length);
         if (vrc !== 0) {
-          M._ec_market_set_state(3, vrc);
+          failed(vrc);
           return false;
         }
         M._ec_market_set_progress(92);
@@ -793,7 +813,7 @@
           if (store) {
             store.set(K_BOOT_OVR, JSON.stringify(ovr));
             if (store.durable && !store.durable(K_BOOT_OVR)) {
-              M._ec_market_set_state(3, ERR_STORAGE);
+              failed(ERR_STORAGE);
               return false;
             }
           }
@@ -824,7 +844,7 @@
         var map = readInstalledMap();
         map[entry.slug] = rec;
         if (store && !writeInstalledMap(map)) {
-          M._ec_market_set_state(3, ERR_STORAGE);
+          failed(ERR_STORAGE);
           return false;
         }
         upsertCartInCore(M, entry.slug, rec.title, srcText, vc, entry._iconBytes);
@@ -834,7 +854,7 @@
         if (onCatalogReady) onCatalogReady(entriesCache.slice());
         return true;
       } catch (e) {
-        M._ec_market_set_state(3, (e && e.code) ? e.code : ERR_NETWORK);
+        failed((e && e.code) ? e.code : ERR_NETWORK);
         return false;
       } finally {
         busy = false;
@@ -1091,6 +1111,8 @@
       enabled: function () { return enabled; },
       baseUrl: function () { return baseUrl; },
       entries: function () { return entriesCache.slice(); },
+      why: function () { return why; },
+      listed: function () { return listed || Promise.resolve(false); },      // the list of the last refresh() is here (true), or did not come (false); its pictures may still be on their way
       // True only when the console's own signature check (the pinned official key) accepted this exact catalog entry.
       // The server's "official" field is never used.
       verifiedOfficial: function (c) {

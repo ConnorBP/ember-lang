@@ -4582,3 +4582,11 @@ The user, 22 December: "What can we do to optimize our web runtime?" The three s
 - **Lesson about old plans:** the list had the worker before loading because a tick took 7 ms when it was written. The step before it had made that 0.05.
 
 Open points: `TODO.md`, "The web console: what a player waits for".
+- **Drafts (2027-01-02, in work):** one short link for a game in the making, in no list, gone after 7 days (docs/planning/plan_DRAFTS.md).
+
+## The Sign of a Game That Is Coming (2027-01-02)
+Whoever opened a link to a published game saw the start menu for seconds, and then suddenly the game.
+- **Lesson about "it needs a sign":** before drawing one, look what is waited for. 31 pictures were fetched one after another, and the game had to wait for the last of them. With the order put right most openings take under a second, and the sign is for the slow line it was meant for.
+- **Lesson about bars:** bytes alone are a bad measure. On a second visit the program is there at once, and the bar would have stood at nine tenths while the Market was awaited. Waiting for an answer counts as a share too.
+
+Open points: `TODO.md`, "The sign of a game that is coming".

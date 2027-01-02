@@ -178,8 +178,8 @@ function runPureTests() {
   // app.js wiring (regression guards: the page reads the deep links and hands Remix to the Market Browser)
   const appJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'app.js'), 'utf8');
   check(/EP\.CartMarket\.parseDeepLink\(location\.search\)/.test(appJs), 'app.js parses the deep link query with EP.CartMarket.parseDeepLink');
-  check(/openMarketLink\(link\.marketCart\)/.test(appJs) && /async function openMarketLink[\s\S]{0,300}playMarketCart\(slug\)/.test(appJs), 'app.js plays the game of ?market_cart= at once');
-  check(/handleMarketDeepLinks\(\);/.test(appJs) && /playMarketCart\(link\.cart\)/.test(appJs), 'app.js plays ?cart=<slug> from the Market when it is not installed');
+  check(/const coming = publishBack \|\| bootLink \|\| heldLinkMarker \? null : await linkedGame\(\);\s*if \(coming && coming\.id\) prefs\.cart = coming\.id;/.test(appJs), 'app.js fetches the game of ?market_cart= and ?cart= before anything is opened');
+  check(/link\.marketCart \|\| \(link\.cart && !gameHere\(link\.cart\) \? link\.cart : ''\)/.test(appJs) && /handleMarketDeepLinks\(coming\);/.test(appJs), 'app.js takes ?cart=<slug> from the Market when it is not installed');
   check(/onRemixCart: function \(spec\) \{ const r = remixMarketCart\(spec\); if \(r\.ok\) arrive\('code'\); return r; \}/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
   const uiJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8');
   check(/'Copy link'/.test(uiJs) && !/play link/i.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'the Market window has Copy link (one link, which plays the game), Remix and stars');
