@@ -324,6 +324,16 @@ export class PageCode {
     this.ctx = { editor: w.EP.Editor, window: w };
     return this.ctx.editor;
   }
+  /** EP.BoardWords (board_words.js): the `// @board` lines of a game, read as the Market reads them; null when the site's list does not have it (an older site). */
+  async boardWords() {
+    if (this.boardParts !== undefined) return this.boardParts;
+    const files = (await this.site.manifest()).files || {};
+    if (!files['board_words.js']) return (this.boardParts = null);
+    const w = { addEventListener() {}, removeEventListener() {} };
+    const ctx = vm.createContext({ window: w, document: {} });
+    vm.runInContext((await this.site.bytes('board_words.js')).toString('utf8'), ctx, { filename: 'board_words.js' });
+    return (this.boardParts = w.EP.BoardWords || null);
+  }
   /** The page's own save formats (saves.js, world_file.js) and what gives the kit the same regions as the page keeps; null when the site's list does not have them (an older site). */
   async worlds() {
     if (this.worldParts !== undefined) return this.worldParts;
@@ -844,6 +854,7 @@ export class Game {
   static async boot(env, project, { seed = 42, savesDir = null, keep = null, caps = null, board = null } = {}) {
     const g = new Game(env, project, { seed, savesDir });
     if (savesDir && !keep && savesMode(savesDir) === 'file') { keep = await readSavesFile(env, savesDir); g.fromFile = keep.info; }
+    try { g.boardWords = await env.page.boardWords(); } catch { g.boardWords = null; }
     g.capsOverride = caps;   // --pad-caps N: what the game is told the player holds (the live report says what the page told it)
     await g.start(keep);
     if (board && g.loaded) g.setBoard(board.mode, board);
@@ -1057,7 +1068,8 @@ export class Game {
     const names = ['ASH', 'BRAM', 'CORA', 'DEX', 'ELM', 'FOX', 'GUS', 'HANA', 'IVY', 'JET', 'KIT', 'LEO', 'MIA', 'NOX', 'OLA', 'PIP', 'QUIN', 'ROO', 'SOL', 'TAM'];
     const count = mode === 'full' ? 20 : mode === 'on' ? 5 : 0;
     const start = opts.entries ? opts.entries.map(([tag, score]) => ({ tag: String(tag).toUpperCase(), score: Number(score) })) : names.slice(0, count).map((tag, i) => ({ tag, score: 20000 - i * 900 }));
-    this.lb = { mode, delay, entries: start, pending: [], submits: [], fetches: 0, answered: 0 };
+    const bw = this.boardWords || null, named = bw ? bw.boardsOf(this.bundle ? this.bundle.text : '') : { boards: [], error: '' };
+    this.lb = { mode, delay, entries: start, pending: [], submits: [], fetches: 0, answered: 0, refused: [], lists: new Map(), boards: named.error ? [] : named.boards, bw };
     this.boardSpec = { mode, delay, entries: opts.entries };
     const put = (list) => { const base = M._ec_market_buffer(list.reduce((n, t) => n + t.length + 1, 0)); const ptrs = []; let off = 0; for (const t of list) { const b = enc.encode(t); M.HEAPU8.set(b, base + off); M.HEAPU8[base + off + b.length] = 0; ptrs.push(base + off); off += b.length + 1; } return ptrs; };
     const ptrs = put(['boardtest', '0'.repeat(64)]);
@@ -1081,17 +1093,28 @@ export class Game {
       const r = lb.pending.shift();
       lb.answered++;
       if (lb.mode === 'broken') { M._ec_lb_set_status(3); continue; }
+      // the rule of the board asked for: a game that names its boards has those and no others (a refused request is status 3, as the Market's answer is)
+      let rule = null;
+      if (lb.boards.length) {
+        rule = lb.bw.ruleFor(lb.boards, r.board);
+        if (!rule) { lb.refused.push({ tick: this.tick, board: r.board, why: 'no such board: the game names ' + lb.boards.map((b) => b.board).join(', ') }); M._ec_lb_set_status(3); continue; }
+        if (r.type === 2 && (r.score < rule.min || (rule.max !== null && r.score > rule.max))) { lb.refused.push({ tick: this.tick, board: r.board, why: 'the score ' + r.score + ' is outside ' + rule.min + ' to ' + (rule.max === null ? 'no limit' : rule.max) }); M._ec_lb_set_status(3); continue; }
+      }
+      const low = !!rule && rule.best === 'low';
+      // each board has its own list; a board that was not seen yet starts as the mode says (highest first, or lowest first for a time or a fewest)
+      if (!lb.lists.has(r.board)) lb.lists.set(r.board, low && lb.mode !== 'empty' ? lb.entries.map((e, i) => ({ tag: e.tag, score: 3000 + i * 600 })) : lb.entries.map((e) => ({ ...e })));
+      const list = lb.lists.get(r.board);
       let rank = 0;
       if (r.type === 2) {
-        const at = lb.entries.find((e) => e.tag === r.tag);
-        if (at) at.score = Math.max(at.score, r.score); else lb.entries.push({ tag: r.tag, score: r.score });
-        lb.entries.sort((a, b) => b.score - a.score);
-        if (lb.entries.length > 20) lb.entries.length = 20;
-        rank = lb.entries.findIndex((e) => e.tag === r.tag) + 1;
+        const at = list.find((e) => e.tag === r.tag);
+        if (at) at.score = low ? Math.min(at.score, r.score) : Math.max(at.score, r.score); else list.push({ tag: r.tag, score: r.score });
+        list.sort((a, b) => (low ? a.score - b.score : b.score - a.score));
+        if (list.length > 20) list.length = 20;
+        rank = list.findIndex((e) => e.tag === r.tag) + 1;
       }
       M._ec_lb_clear_entries();
       const base = M._ec_market_buffer(64);
-      lb.entries.forEach((e, i) => { const b = enc.encode(e.tag); M.HEAPU8.set(b, base); M.HEAPU8[base + b.length] = 0; M._ec_lb_add_entry(i + 1, base, e.score); });
+      list.forEach((e, i) => { const b = enc.encode(e.tag); M.HEAPU8.set(b, base); M.HEAPU8[base + b.length] = 0; M._ec_lb_add_entry(i + 1, base, e.score); });
       if (r.type === 2) M._ec_lb_set_my_rank(rank);
       M._ec_lb_set_status(2);
     }
@@ -1201,7 +1224,7 @@ function boot(env, target, opts = {}) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Kind words about how the game is made (never an error): one long file, no music, no light. `project.files` holds the text of every file. */
-export function gameHints(project) {
+export function gameHints(project, boardInfo = null) {
   const hints = [];
   const names = Object.keys(project.files);
   const lines = (t) => t.split('\n').length;
@@ -1217,6 +1240,20 @@ export function gameHints(project) {
   if (!/@shader\b/.test(code)) hints.push('No @shader in this game.' + (/\blight\s*\(/.test(code) ? ' It has light(), which dims, but no picture of its own.' : ' It has no light either.') + ' The starter had one. Water, sky, light, fog, glass and ground look flat without: ember-look has five to copy (night, sunset, water, embers, mist), a few lines each. Decide it, do not forget it; the pictures of play say which area is flattest.');
   const scoreName = scoreGlobal(project);
   if (scoreName && !/\blb_submit\s*\(|\blb_ui_run_end\w*\s*\(/.test(all)) hints.push('The game counts "' + scoreName + '" and never sends it to the scoreboard, so nobody can compare. Two lines do it (and one global: global sent: i64 = 0;): where a run starts, `sent = 0;`; where the run ends (game over or win), `if (sent == 0 && lb_available() != 0) { sent = 1; lb_submit("PLAYER", ' + scoreName + '); }` (a tag of 3 to 8 capitals or digits; send once per finished run, never every tick). Offline it does nothing, so the game plays as before. More: docs "lb_submit".');
+  // the game's own // @board lines, as the Market reads them (boardInfo: what EP.BoardWords.boardsOf says of the joined text, or null on an older site)
+  if (boardInfo) {
+    if (boardInfo.error) hints.push('The Market would refuse this game: ' + boardInfo.error + '. Write the lines like // @board main time "BEST TIME" at the top of game/main.ember, before any import.');
+    else if (boardInfo.hint) hints.push('Not a scoreboard line (the Market leaves it alone): ' + boardInfo.hint);
+    if (!boardInfo.error && boardInfo.boards.length) {
+      const named = new Set(boardInfo.boards.map((b) => b.board));
+      const used = new Set();
+      for (const m of code.matchAll(/\b(?:lb_board|lb_fetch)\s*\(\s*"([^"]*)"/g)) used.add(m[1]);
+      if (/\blb_submit\s*\(/.test(code) && !/\blb_board\s*\(/.test(code)) used.add('main');
+      const missing = [...used].filter((n) => !named.has(n));
+      if (missing.length) hints.push('The game sends to or reads the board ' + missing.map((n) => '"' + n + '"').join(', ') + ' and has no // @board line for it. A game with // @board lines has those boards and no others: add // @board ' + missing[0] + ' points "LABEL" (or time, or fewest) at the top of game/main.ember, or send to one of ' + [...named].join(', ') + '.');
+    }
+  }
+  if (/\blb_submit\s*\([^;]*?\b\d{4,}\s*-\s*[A-Za-z_]/.test(code)) hints.push('The game sends a time as "a big number minus the time". A board knows about time: write // @board main time "BEST TIME" at the top of game/main.ember and send the time itself in ticks (shortest is best); the Market shows it as a time.');
   return hints;
 }
 
@@ -1256,7 +1293,9 @@ export async function cmdCheck(env, { path: target }) {
   if (c.ok) {
     const lines = ['check ' + g.project.name + ': ok (' + plural(files, 'file') + ', ' + fmtInt(g.bundle.bytes) + ' bytes, compiled in ' + Math.round(c.ms) + ' ms)'];
     if (c.warnings.length) lines.push(...formatProblems(c.warnings.map((w) => ({ ...w, msg: 'warning: ' + w.msg }))));
-    const hints = gameHints(g.project);
+    let boardInfo = null;
+    try { const bw = await env.page.boardWords(); boardInfo = bw ? bw.boardsOf(g.bundle.text) : null; } catch { boardInfo = null; }
+    const hints = gameHints(g.project, boardInfo);
     try { const { MF } = await env.page.music(); hints.push(...tuneHints(tunesOfGame(MF, g.project))); } catch { /* a hint is never worth a failed check */ }
     for (const h of hints) lines.push('hint: ' + h);
     return { ok: true, code: 0, text: lines.join('\n'), data: { ok: true, files, ms: Date.now() - t0, warnings: c.warnings, hints } };
@@ -1667,6 +1706,7 @@ export async function cmdPlay(env, a) {
   if (heroNote) lines.push('hero: the last cell of the sheet shows ' + heroNote.cut.size + ' x ' + heroNote.cut.size + ' pixels around (' + heroNote.x + ', ' + heroNote.y + '), ' + heroNote.how + ', big. Look at it: is the thing the player steers recognisable without a name, and at least 16 pixels? (--crop X,Y picks another place)');
   if (cropFiles.length) lines.push('crop: ' + (cropFiles.length > 4 ? cropFiles.length + ' files in ' + displayPath(dir) : cropFiles.join(', ')) + ' (' + shots[0].crop.size + ' x ' + shots[0].crop.size + ' pixels around ' + crop.label + ', at ' + CROP_SCALE + ' times their size: is the thing the player steers recognisable without its title, and at least 16 pixels?)');
   if (g.lb) lines.push('scoreboard (pretend, "' + g.lb.mode + '", answers after ' + g.lb.delay + ' ticks): ' + plural(g.lb.fetches, 'fetch', 'fetches') + ', ' + plural(g.lb.submits.length, 'submission') + (g.lb.submits.length ? ': ' + g.lb.submits.slice(0, 6).map((x) => x.tag + ' ' + x.score + ' on "' + x.board + '" at tick ' + x.tick).join(', ') + (g.lb.submits.length > 6 ? ', ...' : '') : ''));
+  if (g.lb && g.lb.refused.length) lines.push('scoreboard refused ' + plural(g.lb.refused.length, 'request') + ' (the Market would too): ' + g.lb.refused.slice(0, 4).map((x) => 'tick ' + x.tick + ', "' + x.board + '": ' + x.why).join('; ') + '. Fix the // @board lines at the top of game/main.ember or the name the game sends to.');
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
   if (g.trace.length) {
     // the same line again and again (a game that traces every tick) is one line with a count
@@ -4084,12 +4124,16 @@ export async function cmdPublish(env, a) {
   const versionCode = had ? Number(had.version_code) + 1 : 10000;
   let icon = null;
   try { icon = await iconOf(env, g.project); } catch { icon = null; }
+  let boardNote = '';
+  try { const bw = await env.page.boardWords(); if (bw) { const bi = bw.boardsOf(g.bundle.text); if (bi.error) return { ok: false, code: 1, text: 'publish: the Market would refuse the game: ' + bi.error + '. Fix the // @board lines at the top of game/main.ember (check says more).', data: { ok: false } }; if (bi.hint) boardNote = '\nnote: ' + bi.hint; } } catch { boardNote = ''; }
   const payload = { slug, kind: 'game', title, summary, changelog: changelog || (had ? '' : 'First version.'), version, version_code: versionCode, source: g.bundle.text };
   if (icon) payload.icon_bmp_base64 = icon.toString('base64');
   const r = await marketCall(env, 'POST', '/carts', payload, file.pass);
   if (r.status >= 200 && r.status < 300 && r.body.ok !== false) {
     const link = origin + '/?cart=' + encodeURIComponent(slug);
-    return { ok: true, code: 0, text: 'publish: "' + tame(title, 40) + '" ' + version + ' is on the Market' + (had ? ' (an update)' : '') + (file.handle ? ', under the name "' + tame(file.handle, 40) + '"' : '') + '.\n' + linkSentence(origin, link) + (icon ? '\n(the picture in the list was taken from a short play)' : '') + (r.body.status === 'pending' || r.body.review ? '\nIt may wait for a moderator before it shows.' : ''), data: { link, version, version_code: versionCode, slug } };
+    const got = (r.body.cart && r.body.cart.boards) || r.body.boards;
+    const boards = Array.isArray(got) ? got.filter((b) => b && typeof b === 'object') : [];
+    return { ok: true, code: 0, text: 'publish: "' + tame(title, 40) + '" ' + version + ' is on the Market' + (had ? ' (an update)' : '') + (file.handle ? ', under the name "' + tame(file.handle, 40) + '"' : '') + '.\n' + linkSentence(origin, link) + (icon ? '\n(the picture in the list was taken from a short play)' : '') + (r.body.status === 'pending' || r.body.review ? '\nIt may wait for a moderator before it shows.' : '') + boardNote + (boards.length ? '\nscoreboards of the game: ' + boards.map((b) => tame(String(b.board), 20) + ' (' + tame(String(b.label || ''), 20) + ')').join(', ') : ''), data: { link, version, version_code: versionCode, slug, boards } };
   }
   const why = tame(r.body.error || ('status ' + r.status), 200);
   let tip = '';

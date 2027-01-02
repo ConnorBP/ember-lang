@@ -4561,3 +4561,4 @@ A game from the community says at the top of its text what its scoreboards count
 - **Lesson about a list everybody reads:** what is kept with every game is not free to send with every game. The list of all games has a limit to its size in every player's program, so the boards stay out of it.
 
 Open points: `TODO.md`, same title.
+- [x] Kit 1.7 boards (`// @board` words of feat/boards-for-all, 8d6ed0b0 merged): game-maker skill text (put the lines first, time is ticks, no "100000 minus"), `check` hints (a board the game sends to with no line, a wrong line the Market would refuse, "big number minus the time"), the pretend board follows the lines (lowest first for time/fewest, refusals, status 3), `play` lists the refusals, board_words.js in PAGE_FILES, `publish` stops on a line the Market would refuse and prints the page's hint and the boards. Not tried end to end: publish to a live Market (no test Market holds a pass here).

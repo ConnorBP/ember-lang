@@ -1520,6 +1520,34 @@ global n: i64 = 0;
     check(chk2.code === 0 && /hint: Music: run node ember-kit\.mjs music game/.test(chk2.out), 'check: a game with music is told that music can be looked at');
   }
 
+  if (sec('-- boards named in the game\'s text')) {
+    const BG = (head, board, score) => head + 'global st: i64 = 0;\nglobal mine: i64 = 0;\nglobal left: i64 = 40;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(1);\n    if (lb_available() != 0) {\n        if (frame() == 5) { lb_fetch("' + board + '"); }\n        if (frame() == 100) { lb_board("' + board + '"); lb_submit("PLAYER", ' + score + '); }\n        st = lb_status(); mine = lb_my_rank();\n    }\n    color(15); rect(10, 10, 16, 16);\n}\n';
+    const play = async (name, text, extra = []) => { const d = fresh(name); write(path.join(d, 'game', 'main.ember'), text); const r = await run(KIT, ['play', 'game', '--ticks', '200', '--shots', '160,200', '--watch', 'st,mine', '--board', 'on'].concat(extra), baseOpts(d)); return { d, r }; };
+    const at = (out, t, n) => { const m = new RegExp('t' + t + ' [^\\n]*\\b' + n + '=(-?\\d+)').exec(out); return m ? Number(m[1]) : null; };
+    const TIME = '// @board main time "BEST TIME" from 900\n';
+    const low = await play('bw_low', BG(TIME, 'main', 1500));
+    const plain = await play('bw_plain', BG('', 'main', 1500));
+    check(at(low.r.out, 200, 'mine') === 1 && /1 submission: PLAYER 1500/.test(low.r.out), 'board words: a time board puts the shortest first in the pretend board (1500 ticks is rank 1; ' + at(low.r.out, 200, 'mine') + ')');
+    check(at(plain.r.out, 200, 'mine') === 6 && !/refused/.test(plain.r.out), 'board words: a game with no // @board lines keeps the old board, highest first (1500 is rank 6; control)');
+    const under = await play('bw_under', BG(TIME, 'main', 500));
+    check(at(under.r.out, 200, 'st') === 3 && /refused 1 request/.test(under.r.out) && /the score 500 is outside 900 to no limit/.test(under.r.out), 'board words: a score below "from" is refused, as the Market does it, and play says so');
+    const unnamed = await play('bw_unnamed', BG(TIME, 'wild', 1500));
+    check(at(unnamed.r.out, 200, 'st') === 3 && /no such board: the game names main/.test(unnamed.r.out), 'board words: a board the game did not name is refused in the pretend board');
+    const chk = async (name, text) => { const d = fresh(name); write(path.join(d, 'game', 'main.ember'), text); return run(KIT, ['check', 'game'], baseOpts(d)); };
+    const cMiss = await chk('bw_cmiss', BG(TIME, 'wild', 1500));
+    check(/hint: The game sends to or reads the board "wild" and has no \/\/ @board line for it/.test(cMiss.out), 'board words: check names a board the game sends to and no line names');
+    const cOk = await chk('bw_cok', BG(TIME + '// @board wild points "WILD CUP"\n', 'wild', 1500));
+    check(!/no \/\/ @board line for it/.test(cOk.out) && !/Market would refuse/.test(cOk.out), 'board words: a board that is named gets no hint (control)');
+    const cBad = await chk('bw_cbad', BG('// @board main sideways "X"\n', 'main', 1500));
+    check(/hint: The Market would refuse this game: @board in line 1/.test(cBad.out), 'board words: a line that was meant as a board and is wrong is named, with its line');
+    const cNone = await chk('bw_cnone', BG('', 'wild', 1500));
+    check(!/\/\/ @board line for it/.test(cNone.out), 'board words: a game without any // @board line gets no such hint (control)');
+    const cMinus = await chk('bw_cminus', BG('', 'main', '100000 - left'));
+    check(/sends a time as "a big number minus the time"[^\n]*time "BEST TIME"/.test(cMinus.out) && !/minus the time/.test(cNone.out), 'board words: "100000 minus the time" is named and the time word is offered (and a plain submit is not: control)');
+    const wb = await run(KIT, ['version'], baseOpts(fresh('bw_v')));
+    check(wb.code === 0, 'board words: the kit still runs on a site that has board_words.js in its list');
+  }
+
   // drawing, words and loudness (round 5)
   if (sec('-- drawing, words and loudness')) {
     // text found in a picture, with the console's own letters
