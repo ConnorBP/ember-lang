@@ -2974,8 +2974,8 @@ fn item_use(id: i64) -> i64 {
     if (id == B_STONE) { return g_world == 3 ? text("LIGHTS ONE COLD BOWL") : text("HEARTH, LAMP, FUEL"); }
     if (id == I_BUCKET) { return fl_bucket_use(); }
     if (id == B_BELT) { return text("CARRIES WHAT LIES ON IT"); } if (id == B_SPOUT) { return text("POURS A CRATE ONTO A BELT"); }
-    let r: i64 = row_of(id); let at: u8[] = "011200340000506070890:;0000000000<<=>000??@00000ABCDEF00000G00HIJKL00000000000000000000000000000M0000000000000N";
-    return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||WALLS AND CRATES|||||||||WARMTH AND FOOD||||||||||LIGHT FOR ONE NIGHT||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STANDBEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES||||USE: SHARPENS TOOLS||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5|||||||||HALF A BLOCK: LOW OR HIGHWITH THE POT: LIGHT, RUN|", 25, r >= 0 && r < len(at) ? (at[r] as i64) - 48 : 0);
+    let r: i64 = row_of(id); let at: u8[] = "011200340000506070890:;0000000000<<=>000??@00000ABCDEF00000G00HIJKL00000000000000000000000000000M000O000000000N";
+    return fw_pad("|||||||||||||||||||||||||BUILD, FILL, BRICKS||||||TOOLS AND WALLS||||||||||BOARDS, TOOLS, FUEL||||||KINDLING|||||||||||||||||WALLS AND CRATES|||||||||WARMTH AND FOOD||||||||||LIGHT FOR ONE NIGHT||||||KEEPS 16 THINGS||||||||||RUSHLIGHTS, BEDROLL||||||SKIPS THE NIGHT||||||||||ROAST IT|||||||||||||||||USE TO OPEN AND SHUT|||||PUSH AGAINST IT TO CLIMB|RISE THE WAY YOU LOOK||||BUILD, FILL||||||||||||||CRACKS UNDER A LONG STANDBEDROLL, STUFFING||||||||GLUE AND LIGHTS||||||||||LIGHTS FIRES|||||||||||||FOR GLASS||||||||||||||||EAT: WARMTH +1|||||||||||EAT: WARMTH +5, DRIES||||USE: SHARPENS TOOLS||||||SOW NEAR A FIRE||||||||||SOW IN THE DARK||||||||||SOW IN THE COLD||||||||||THE BEST PICK||||||||||||EAT: WARMTH +1.5|||||||||HALF A BLOCK: LOW OR HIGHWITH THE POT: LIGHT, RUN|NO KEG, NO JET MOVES IT||", 25, r >= 0 && r < len(at) ? (at[r] as i64) - 48 : 0);
 }
 
 
@@ -3513,11 +3513,11 @@ fn light_fire(x: i64, y: i64, z: i64, id: i64) {
     if (i < 0) { say(g_world == 3 ? M_LAND_FULL : M_TOO_MANY); return; }
     if (g_f_t[i] <= g_time) {
 
-        if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
-        let fu: i64 = pick_fuel();
+        let hot: bool = g_world == 3 && sl_beside(x, y, z);
+        if (!hot && inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
+        let fu: i64 = hot ? B_STONE : pick_fuel();
         if (fu == 0) { say(M_NEED_FUEL); if (g_f_a[i] == 0) { f_del(i); } return; }
-        inv_take(I_KINDLING, 1);
-        inv_take(fu, 1);
+        if (!hot) { inv_take(I_KINDLING, 1); inv_take(fu, 1); }
         g_f_t[i] = g_time + fuel_of(fu); f_changed(i);
         vox_set(x, y, z, id == B_HEARTH ? B_HEARTH_LIT : B_KILN_LIT);
         if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; fi_hw = 1; hint_show(H_HEARTH); }
@@ -5028,6 +5028,7 @@ fn c_walk(i: i64, tx: i64, tz: i64, speed: i64, shy: bool) -> i64 {
     let vy: i64 = body_get(b, 4);
     if (d < 20) { body_vel(b, 0, vy, 0); return 0; }
     if (shy && lit_ahead(i, dx, dz, d)) { body_vel(b, 0, vy, 0); return 2; }
+    if (g_world == 3 && sl_shuns(i, dx, dz, d)) { body_vel(b, 0, vy, 0); return 2; }
     body_vel(b, (dx * speed) / d + c_kx[i], vy, (dz * speed) / d + c_kz[i]);
     return 1;
 }
@@ -5539,20 +5540,25 @@ const H_WOKE: i64 = 40;
 const H_SANDS: i64 = 41;
 const H_BELT: i64 = 42;
 const H_SPOUT: i64 = 43;
-const NHINT: i64 = 44;
+const H_KETTLE: i64 = 44;
+const H_CINDER: i64 = 45;
+const H_CLINK: i64 = 46;
+const H_SCOOP: i64 = 47;
+const H_DRIFT: i64 = 48;
+const NHINT: i64 = 49;
 const HINT_TICKS: i64 = 400;
 
 
 fn hint_l1(h: i64) -> i64 {
     let at: u8[] = "0000000000000000000000000100023405000";
     if (g_world != 3 && h < 37 && at[h] != 48) { return fw_pad("EMBERSTONE: ONE FIRE OR THE CAIRN.THE FEN. A CAIRN IN THE POOL.|||||THE TEETH. A CAIRN ON THE TOOTH.||THE RIME. A CAIRN ON THE LAKE.||||THE PEAK. THE GREAT CAIRN.||||||||", 34, (at[h] as i64) - 49); }
-    return fw_pad("NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: A FLAME THAT STAYS.|||ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE LOW FENS. A TOWER IN A POOL.||THE TEETH. THE WIND NEVER RESTS.||THE RIME. THE COLDEST LAND.|||||||THE LONG NIGHT.|||||||||||||||||||THE EMBERWOOD. RED LEAVES BURN.|||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||A KEG BLOWS A HOLE IN THE LAND.|||A BOAT. A FLAME STAYS DRY IN IT.||A VILLAGE SLEEPS IN THE COLD.|||||THE VILLAGE WAKES WITH ITS FIRE.||THE PALE SANDS BURY THEIR TOWER.||A BELT RUNS THE WAY YOU LOOK.|||||A SPOUT EMPTIES A CRATE OR A KILN.", 34, h);
+    return fw_pad("NIGHT IS COMING.||||||||||||||||||THE COLD TAKES YOUR WARMTH.|||||||A RIMER. IT WALKS TO YOU.|||||||||SLATE AND WOOD MAKE A WORKSTONE.||IT HIT YOU. HIT BACK.|||||||||||||A TUFT. IT BOLTS IF YOU HURRY.||||THE HATCHET FREES RESIN.||||||||||A BEDROLL SKIPS THE NIGHT.||||||||YOUR THINGS LIE IN A BUNDLE.||||||FOOD BANKS WARMTH.||||||||||||||||A CRATE KEEPS 16 THINGS.||||||||||THE KILN WORKS BY THE CLOCK.||||||A TOOL HAS GONE DULL.|||||||||||||YOUR BREATH IS GOING.|||||||||||||A GALE. DRIFTS BLOW IN.|||||||||||A GUTTERWING PUTS LIGHTS OUT.|||||A GNAWL. IT EATS THROUGH EARTH.|||A TOLL RINGS WHEN IT SEES YOU.||||A SLAGLING. WATER COOLS IT.|||||||A STILT DIGS CLAY AS IT GOES.|||||THE MOSSBACK FOLLOWS YOU NOW.|||||A RUSHLIGHT BURNS ONE NIGHT.||||||A HEARTH WARMS WITHIN 4 BLOCKS.|||THE RIGHT TOOL COMES TO HAND.|||||THE SATCHEL IS FULL.||||||||||||||EMBERSTONE: A FLAME THAT STAYS.|||ASHROOT ROASTS AT A HEARTH.|||||||A SEEDLING.|||||||||||||||||||||||SLEET IS COMING.||||||||||||||||||THE LOW FENS. A TOWER IN A POOL.||THE TEETH. THE WIND NEVER RESTS.||THE RIME. THE COLDEST LAND.|||||||THE LONG NIGHT.|||||||||||||||||||THE EMBERWOOD. RED LEAVES BURN.|||A WAYSTONE MARKS AN OLD ROAD.|||||THE FROST. LONG NIGHTS.|||||||||||THE ASH. THE DAYS ARE DIM.||||||||A KEG BLOWS A HOLE IN THE LAND.|||A BOAT. A FLAME STAYS DRY IN IT.||A VILLAGE SLEEPS IN THE COLD.|||||THE VILLAGE WAKES WITH ITS FIRE.||THE PALE SANDS BURY THEIR TOWER.||A BELT RUNS THE WAY YOU LOOK.|||||A SPOUT EMPTIES A CRATE OR A KILN.HOT WATER LEAPS OVER THIS BOWL.|||THE CINDERLANDS. A BOWL IN SLAG.||CLINKER: SLAG THAT MET WATER.|||||SLAG: NO NIGHT CREATURE CROSSES ITTHE WIND POURS SAND BACK IN.||||||", 34, h);
 }
 fn hint_l2(h: i64) -> i64 {
     if (h == H_HURT && g_world == 3 && lf_busy()) { text("SET THE POT DOWN. AIM, HOLD "); return hint_mine(); }
     let at: u8[] = "1000000000000020000000000300456708000";
     if (g_world != 3 && h < 37 && at[h] != 48) { return fw_pad("A HEARTH KEEPS THE COLD OFF|||||||||||||GET INDOORS: THEY SMOTHER FIRES|||||||||THE CAIRN KEEPS THE COLD FAR OFF||||||||RUSHLIGHTS GO OUT: GET UNDER A ROOF|||||WET HANDS CANNOT STRIKE A SPARK|||||||||THE WIND NEEDS ALL FOUR SIDES CLOSED||||WARM HANDS ARE STEADY. ICE CRACKS|||||||IT WANTS ALL FOUR BURNING|||||||||||||||", 40, (at[h] as i64) - 49); }
-    return fw_pad("SIT BY A FIRE: IT KEEPS YOU WARM||||||||FIND A WALL, A ROOF OR A FIRE|||||||||||IT WILL NOT STEP INTO LAMP LIGHT||||||||MAKE IT FROM THE SATCHEL||||||||||||||||AIM AT IT AND HOLD THE MINE BUTTON||||||WALK SLOWLY UP TO IT, THEN USE||||||||||RUSHLIGHTS AND BLADES NEED IT|||||||||||NEEDS A LIT HEARTH AND A ROOF|||||||||||THE MARKER LEADS YOU TO IT||||||||||||||THE COLD TAKES HALF WHILE IT LASTS||||||YOUR OWN DEATH CANNOT TAKE THEM|||||||||LEAVE AND IT IS DONE WHEN YOU COME||||||USE A WORKSTONE WITH ONE SLATE||||||||||SWIM UP: HOLD A|||||||||||||||||||||||||GET INDOORS. AT DAWN THE WIND RESTS|||||GLASS OVER A LAMP STOPS IT||||||||||||||SLATE AND STONE STOP IT|||||||||||||||||DOWN IN ITS MOUTH STILLS IT|||||||||||||LEAD IT INTO THE LAKE|||||||||||||||||||FOLLOW IT FOR CLAY||||||||||||||||||||||IT CARRIES 16 THINGS: USE IT||||||||||||KINDLING LIGHTS IT AGAIN||||||||||||||||AND IS WHERE YOU WAKE|||||||||||||||||||FOR WHAT YOU POINT AT|||||||||||||||||||MAKE ROOM, OR USE A CRATE|||||||||||||||SET IT IN A COLD BOWL: A FIRE BURNS|||||EAT FROM THE SATCHEL OR X|||||||||||||||IT RIPENS BY THE CLOCK, EVEN AWAY|||||||IT PUTS YOUR FLAME OUT: FIND A ROOF|||||WET HANDS STRIKE NO SPARK|||||||||||||||A BOWL WANTS ALL 4 SIDES CLOSED|||||||||COLD HANDS LIGHT NO FIRE. EAT|||||||||||RING THE PLAZA WITH LIGHT|||||||||||||||CUT THEM ROUND THE BOWL FIRST|||||||||||THE NEXT ONE IS NEVER FAR|||||||||||||||THE LAKES FREEZE: NEW WAYS OPEN|||||||||DARK DAYS: KEEP A LIGHT|||||||||||||||||LIGHT IT WITH THE POT, THEN RUN|||||||||GET IN FROM THE BANK. IT WAITS||||||||||LIGHT ITS FIRE, AND IT WAKES||||||||||||SPEAK TO THEM. THEY KNOW THE LAND|||||||WALK UP THE DUNE TO ITS BOWL||||||||||||HOLD THE BUTTON, AND THE LINE GOES ON|||BETWEEN IT AND A BELT. CRATES FILL, TOO|", 40, h);
+    return fw_pad("SIT BY A FIRE: IT KEEPS YOU WARM||||||||FIND A WALL, A ROOF OR A FIRE|||||||||||IT WILL NOT STEP INTO LAMP LIGHT||||||||MAKE IT FROM THE SATCHEL||||||||||||||||AIM AT IT AND HOLD THE MINE BUTTON||||||WALK SLOWLY UP TO IT, THEN USE||||||||||RUSHLIGHTS AND BLADES NEED IT|||||||||||NEEDS A LIT HEARTH AND A ROOF|||||||||||THE MARKER LEADS YOU TO IT||||||||||||||THE COLD TAKES HALF WHILE IT LASTS||||||YOUR OWN DEATH CANNOT TAKE THEM|||||||||LEAVE AND IT IS DONE WHEN YOU COME||||||USE A WORKSTONE WITH ONE SLATE||||||||||SWIM UP: HOLD A|||||||||||||||||||||||||GET INDOORS. AT DAWN THE WIND RESTS|||||GLASS OVER A LAMP STOPS IT||||||||||||||SLATE AND STONE STOP IT|||||||||||||||||DOWN IN ITS MOUTH STILLS IT|||||||||||||LEAD IT INTO THE LAKE|||||||||||||||||||FOLLOW IT FOR CLAY||||||||||||||||||||||IT CARRIES 16 THINGS: USE IT||||||||||||KINDLING LIGHTS IT AGAIN||||||||||||||||AND IS WHERE YOU WAKE|||||||||||||||||||FOR WHAT YOU POINT AT|||||||||||||||||||MAKE ROOM, OR USE A CRATE|||||||||||||||SET IT IN A COLD BOWL: A FIRE BURNS|||||EAT FROM THE SATCHEL OR X|||||||||||||||IT RIPENS BY THE CLOCK, EVEN AWAY|||||||IT PUTS YOUR FLAME OUT: FIND A ROOF|||||WET HANDS STRIKE NO SPARK|||||||||||||||A BOWL WANTS ALL 4 SIDES CLOSED|||||||||COLD HANDS LIGHT NO FIRE. EAT|||||||||||RING THE PLAZA WITH LIGHT|||||||||||||||CUT THEM ROUND THE BOWL FIRST|||||||||||THE NEXT ONE IS NEVER FAR|||||||||||||||THE LAKES FREEZE: NEW WAYS OPEN|||||||||DARK DAYS: KEEP A LIGHT|||||||||||||||||LIGHT IT WITH THE POT, THEN RUN|||||||||GET IN FROM THE BANK. IT WAITS||||||||||LIGHT ITS FIRE, AND IT WAKES||||||||||||SPEAK TO THEM. THEY KNOW THE LAND|||||||WALK UP THE DUNE TO ITS BOWL||||||||||||HOLD THE BUTTON, AND THE LINE GOES ON|||BETWEEN IT AND A BELT. CRATES FILL, TOO|SHELTER IN THE STAIR, THEN BE QUICK|||||BRING A BUCKET: OF WATER, OR OF SLAG||||NO KEG, NO JET MOVES IT. A WAY ACROSS|||IT LIGHTS A BOWL, AND FEEDS A KILN||||||SHUT THE GAPS IN THE RIM. NIGHTS REST|||", 40, h);
 }
 
 
@@ -5584,13 +5590,14 @@ fn hint_found(id: i64) {
     if (id == B_ASHROOT) { hint_show(H_ASHROOT); }
     if (id == I_DOWN) { hint_show(H_BED); }
     if (id == B_KEG && g_world == 3) { hint_show(H_KEG); }
+    if (id == B_CLINKER) { hint_show(H_CLINK); }
 }
 
 fn hint_watch() {
     if (night_level() >= 2 && night_level() < 14) { hint_show(H_NIGHT); }
     if (inv_count(B_SLATE) >= 6 && inv_count(B_WOOD) >= 2) { hint_show(H_WORKSTONE); }
     if (inv_stacks() >= NSLOT) { hint_show(H_FULL); }
-    if ((g_world == 1 || g_world == 3) && (g_time & 31) == 5) { region_hints(); }
+    if (g_world == 3 ? g_play_t % 480 == 3 : g_world == 1 && (g_time & 31) == 5) { region_hints(); }
 }
 fn draw_hint() {
     if (g_hint_now < 0 || g_set_hints == 0 || g_mode != M_PLAY || (g_world == 3 && (ct_on || st_on))) { return; }
@@ -5607,6 +5614,7 @@ fn draw_hint() {
 fn region_hints() {
     let r: i64 = region_of(cx(g_px), cx(g_pz));
     if (g_world == 3 && march_kind(g_ma_x, g_ma_z) == LL_SANDS) { hint_show(H_SANDS); }
+    if (g_world == 3 && march_kind(g_ma_x, g_ma_z) == LL_CINDER) { hint_show(H_CINDER); }
     if (g_world == 3 && march_kind(g_ma_x, g_ma_z) == LL_WOOD) { hint_show(H_PEAK); }
     if (r == 1) { hint_show(H_FEN); }
     if (r == 2) { hint_show(H_TEETH); }
@@ -6050,7 +6058,12 @@ fn free_cell(x: i64, y: i64, z: i64) -> bool {
 fn fall_check(x: i64, y: i64, z: i64) {
     if (y < 2 || y > g_wy - 5) { return; }
     let id: i64 = vox_get(x, y, z);
-    if (!falls(id) || be_sand(x, y, z, id) || !free_cell(x, y - 1, z)) { return; }
+    if (falls(id) && !be_sand(x, y, z, id)) { fall_go(x, y, z); }
+}
+
+fn fall_go(x: i64, y: i64, z: i64) {
+    let id: i64 = vox_get(x, y, z);
+    if (y < 2 || y > g_wy - 5 || !falls(id) || !free_cell(x, y - 1, z)) { return; }
     for (let mut f: i64 = 0; f < 8; f += 1) {
         if (g_fl_id[f] == 0) {
             g_fl_id[f] = id;
@@ -6614,7 +6627,7 @@ fn apply_save() {
     g_home = ld[147]; g_home_x = ld[148]; g_home_y = ld[149]; g_home_z = ld[150];
     g_deaths = ld[151]; g_wood_taken = ld[152]; g_logs = ld[153];
     for (let mut q: i64 = 0; q < 4; q += 1) { g_tool[q] = ld[154 + q]; g_edge[q] = ld[158 + q]; }
-    g_hint_seen = g_world == 3 ? (ld[162] & 0xFFFFFFFF) | ((ld[EXT0 + 16] & 0xFFFF) << 32) : ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
+    g_hint_seen = g_world == 3 ? (ld[162] & 0xFFFFFFFF) | ((ld[EXT0 + 16] & 0xFFFFFF) << 32) : ld[162]; g_hint_q = ld[163]; g_sow = ld[164];
     g_toll_stuffed = ld[165]; g_ms_fed = ld[166]; g_ms_day = ld[167]; g_ms_tame = ld[168]; g_toll_gone = ld[169]; g_slag_gone = ld[170];
     g_rim_day = ld[172]; g_rim_used = ld[173]; g_stat_made = ld[174]; g_stat_found = ld[175]; g_stat_used = ld[176];
     g_kills = ld[177]; g_blows = ld[178]; g_sleep_to = ld[179];
@@ -12180,7 +12193,7 @@ fn lk_hard(k: i64) -> bool {
     return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || is_water(k) || k == B_POT || is_slag(k) || k == B_BELL || k == B_BOARD;
 }
 fn lk_soft(k: i64) -> bool { return k > 0 && k < 128 && !lk_hard(k) && hardness(k) > 0; }
-fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && !is_water(v) && v != B_KEG && v != B_POT; }
+fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && !is_water(v) && !is_slag(v) && v != B_KEG && v != B_POT; }
 fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || is_slag(v) || v == B_POT || v == B_RUSH; }
 fn lk_hash(x: i64, y: i64, z: i64) -> i64 { return hash(x * 31 + y, z * 17 + lk_tk) & 0xFFFF; }
 
@@ -12441,11 +12454,11 @@ fn lk_balls(cx0: i64, cy0: i64, cz0: i64) -> i64 {
             if (((m >> b) & 1) == 0) { continue; }
             m = m & (0 - 1 - (1 << b));
             let kind: i64 = half * 64 + b;
-            if (!lk_soft(kind)) { continue; }
+            if (!lk_soft(kind) && !is_slag(kind)) { continue; }
             lk_kinds += 1;
             let n: i64 = vox_ball(cell(cx0, cy0, cz0), 12, B_AIR, kind);
             changed += n;
-            if (n > 0) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
+            if (n > 0 && !is_slag(kind)) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
         }
     }
     return changed;
@@ -12713,7 +12726,7 @@ fn fw_line(n: i64, who: i64, t: i64) -> i64 {
         return fw_row("|OUR FIRE BURNS. WE WAKE.|THE NIGHT IS LONG HERE.|KEEP A LAMP BEHIND GLASS.|GUTTERWINGS SNUFF US OUT.|A FLAME WAKES A GREY ONE.|GLASS KEEPS WINGS OFF.|ONE OF US WATCHES AT NIGHT|COLD TURNS A HOOD GREY.|WE GO IN WHEN DUSK COMES.|WE COME OUT AT DAWN.|ROADS RUN EAST AND SOUTH.|A BRIDGE MAY HAVE A GAP.|STONE RINGS HOLD BRONZE.|A STAR CRATER HIDES IRON.|HUTS KEEP A CRATE.|A WATCH POST SEES FAR.|GREY SMOKE: A FIRE ANSWERS|A GREAT CAIRN WANTS FOUR.|FILL YOUR POT AT A FIRE.|OUR BELL RINGS FOR YOU.|WE WARM AT YOUR HEARTH.|A BOAT KEEPS A FLAME DRY.", n);
     }
     if (n < 31) {
-        return fw_row("MEADOWS: MEND THE STAIR|EMBERWOOD: CUT THE LEAVES|FENS: KEEP YOUR HANDS DRY|TEETH: WALL IN THE FLAME|RIME: WARM YOUR HANDS|SANDS: WALK UP THE DUNE|KETTLES: MIND THE HOT JET|CINDERS: BRIDGE THE SLAG", n - 23);
+        return fw_row("MEADOWS: MEND THE STAIR|EMBERWOOD: CUT THE LEAVES|FENS: KEEP YOUR HANDS DRY|TEETH: WALL IN THE FLAME|RIME: WARM YOUR HANDS|SANDS: DIG THE STAIR FREE|KETTLES: MIND THE HOT JET|CINDERS: BRING A BUCKET", n - 23);
     }
     if (n == 31) { text("NEXT: "); return t >= 0 ? land_name(ft_k[t]) : text("THE FIRES AHEAD"); }
     if (n == 32) { text("SMOKE RISES "); return t >= 0 ? fi_dir(ft_x[t] - (g_px >> 8), ft_z[t] - (g_pz >> 8)) : text("FAR"); }
@@ -13346,7 +13359,7 @@ fn fl_tick() {
         let c: i64 = flow_next();
         if (c == 0 - 1) { break; }
         let was: i64 = flow_was(); let x: i64 = px_of(c); let y: i64 = py_of(c); let z: i64 = pz_of(c); let now: i64 = vox_get(x, y, z);
-        if (now == B_CLINKER) { fl_clinker += 1; let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
+        if (now == B_CLINKER) { fl_clinker += 1; if (fl_d2(x, y, z) < 145) { hint_show(H_CLINK); } let i: i64 = fl_sn & 3; fl_sn += 1; fl_st[i] = FL_STEAM; fl_sx[i] = x; fl_sy[i] = y; fl_sz[i] = z; if (n == 0) { sfx_hiss(); } }
         else if (now == B_SRUN) { fl_burns(x, y, z); fl_crackle(x, y, z); }
         else if (now == B_RUN) { fl_wets(x, y, z); }
         if (was == B_POT) { sfx_hiss(); } else if (was != 0 && !is_slag(was)) { fl_washed += 1; if (now == B_RUN) { drop_out(drop_of(was), 1, x, y, z); } st_washed(was, x, y, z, now == B_RUN); }
@@ -13384,10 +13397,11 @@ fn fl_use_bucket() -> bool {
     if (fl_bucket == 0) {
         let c: i64 = fl_aimed(); if (is_none(c)) { return false; }
         let id: i64 = vox_dip(px_of(c), py_of(c), pz_of(c)); if (id == 0) { return false; }
-        fl_bucket = id; sfx_pickup(); g_lab_t = 120; return true;
+        fl_bucket = id; sfx_pickup(); g_lab_t = 120; sl_scooped(id); return true;
     }
     let t: i64 = place_target(); if (is_none(t)) { return false; }
-    vox_set(px_of(t), py_of(t), pz_of(t), fl_bucket); fl_bucket = 0; sfx_place(); g_lab_t = 120; return true;
+    if (!sl_may(t)) { return true; }
+    let id: i64 = fl_bucket; vox_set(px_of(t), py_of(t), pz_of(t), id); fl_bucket = 0; sfx_place(); g_lab_t = 120; sl_poured(t, id); return true;
 }
 
 
@@ -15086,7 +15100,7 @@ fn ld_dug(id: i64, x: i64, y: i64, z: i64) {
     else if (l == LL_SANDS && id == B_SAND) { g = 5; }
     else if (l == LL_KETTLE && id == B_CRUST) { g = 6; }
     else if (l == LL_CINDER && id == B_ASH) { g = 7; }
-    else if (l == LL_CINDER && id == B_BLAZE) { if (!ld_ordered(7)) { return; } ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
+    else if (l == LL_CINDER && (id == B_BLAZE || id == B_SLAG)) { if (!ld_ordered(7)) { return; } ld_coal = 1; if (ld_cnt[7] >= LD_NEED[7]) { ld_make(7); } return; }
     if (g < 0 || !ld_ordered(g)) { return; }
     ld_cnt[g] += 1;
     if (g == 7) { if (ld_cnt[7] >= LD_NEED[7] && ld_coal > 0) { ld_make(7); return; } ld_cnt[7] = min(ld_cnt[7], LD_NEED[7]); }
@@ -15376,8 +15390,8 @@ fn ld_plate(y: i64, c: i64, m: i64) {
 fn ld_msg_text(m: i64) -> i64 {
     let g: i64 = ld_mg;
     if (m == LD_M_LOST) { return fw_pad("THE GRAIN IS SPOILED. CUT 8 MORE SODS||THE LOAD IS LOST. WORK ANOTHER|||||||||THE BALES BURNED. CUT 12 MORE REEDS||||THE LOAD IS LOST. WORK ANOTHER|||||||||THE ICE MELTED. CUT 4, CARRY BY NIGHT||THE SAND RAN OUT: 12 MORE, WALK SMOOTH|THE SALT DISSOLVED. SCRAPE 8 MORE CRUSTTHE LOAD IS LOST. WORK ANOTHER|||||||||", 39, g); }
-    if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); return num(LD_NEED[g]); }
-    let x: i64 = fw_pad("||||||||||||||||||||||||||||||||||||||A LOAD OF ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||POT DOWN FIRST: A LOAD NEEDS BOTH ARMSNO ROOM FOR IT||||||||||||||||||||||||YOU LET GO OF IT TO SWIM||||||||||||||A LOAD CANNOT CLIMB. YOU SET IT DOWN||IT RIDES IN THE BOAT||||||||||||||||||A CART CARRIES ONE KIND AT A TIME|||||THE POWDER WENT OFF: 8 ASH AND A BLAZE||||||||||||||||||||||||||||||||||||||THE LOADS ARE SET ASHORE||||||||||||||NO ROOM TO SET IT DOWN HERE|||||||||||SPRAY WETS IT: A SHORT CROSSING ONLY||IT RIDES IN THE CART||||||||||||||||||", 38, m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
+    if (m == LD_M_WORK) { ld_work_name(g); text(" "); num(ld_mn); text("/"); let x1: i64 = num(LD_NEED[g]); return g == 7 && ld_mn >= LD_NEED[7] ? text(". NOW A BUCKET OF SLAG") : x1; }
+    let x: i64 = fw_pad("||||||||||||||||||||||||||||||||||||||A LOAD OF ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||POT DOWN FIRST: A LOAD NEEDS BOTH ARMSNO ROOM FOR IT||||||||||||||||||||||||YOU LET GO OF IT TO SWIM||||||||||||||A LOAD CANNOT CLIMB. YOU SET IT DOWN||IT RIDES IN THE BOAT||||||||||||||||||A CART CARRIES ONE KIND AT A TIME|||||THE POWDER WENT OFF: 8 ASH, THEN SLAG|||||||||||||||||||||||||||||||||||||||THE LOADS ARE SET ASHORE||||||||||||||NO ROOM TO SET IT DOWN HERE|||||||||||SPRAY WETS IT: A SHORT CROSSING ONLY||IT RIDES IN THE CART||||||||||||||||||", 38, m == LD_M_BOAT && (g == 0 || g == 6) ? 14 : (m == LD_M_CART && ld_mn > 0 ? 15 : m));
     if (m != LD_M_GOT) { return x; }
     ld_good_name(g); text(": "); return ld_fear(g);
 }
@@ -17924,7 +17938,7 @@ fn be_sand(x: i64, y: i64, z: i64, id: i64) -> bool {
     if (g_world != 3 || !is_belt(vox_get(x, y - 1, z))) { return false; }
     if (!be_add(x, y, z, id | 256 | GD_LOOSE)) { be_wt = g_play_t + 64; return false; }
     vox_set(x, y, z, B_AIR); let mut n = y + 1; while (n < y + 12 && vox_get(x, n, z) == B_AIR) { n += 1; }
-    fall_check(x, n, z);
+    fall_go(x, n, z);
     return true;
 }
 
@@ -18147,11 +18161,204 @@ bbbbbbbb
     vox_block(B_SPOUT, BE_T + 5, BE_T + 6, 0);
 }
 // --- end import: long_belts.ember ---
+// --- begin import: long_slag.ember ---
 
-fn ll_load() { ld_load(); lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); kp_load(); be_load(); }
-fn ll_new() { be_new(); st_new(); nt_new(); ld_new(); ob_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); kp_new(); }
-fn ll_tick() { st_tick(); nt_tick(); ld_tick(); ob_tick(); lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); kp_tick(); be_tick(); }
-fn ll_draw() { ld_draw(); cw_draw(); lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); kp_draw(); be_draw(); ll_ghosts_draw(); }
+
+
+
+
+
+
+
+const SL_JET: i64 = 2400;
+const SL_UP: i64 = 150;
+const SL_WARN: i64 = 180;
+const SL_TAKE: i64 = 600;
+const SL_FIRST: i64 = 900;
+const SL_NEAR: i64 = 40;
+const SL_LOOSE: i64 = 12;
+const SL_WIND: i64 = 18;
+
+const SL_GX: i64[12] = [3, 0, 0 - 3, 0, 3, 2, 0 - 3, 0 - 2, 3, 0 - 2, 0 - 3, 2];
+const SL_GZ: i64[12] = [0, 3, 0, 0 - 3, 2, 3, 0 - 2, 0 - 3, 0 - 2, 3, 2, 0 - 3];
+global sl_jn: i64 = 0;
+global sl_jl: i64 = 0;
+global sl_hot: bool = false;
+global sl_gap: i64 = 0 - 1;
+global sl_ask: i64 = 0; global sl_ask_c: i64 = 0;
+global sl_thrown: i64 = 0; global sl_blown: i64 = 0;
+
+fn sl_new() { sl_jn = 0; sl_jl = 0; sl_gap = 0 - 1; sl_ask = 0; }
+fn sl_beside(x: i64, y: i64, z: i64) -> bool { for (let mut d: i64 = 0; d < 6; d += 1) { if (is_slag(vox_get(x + LK_DX[d], y + LK_DY[d], z + LK_DZ[d]))) { return true; } } return false; }
+fn sl_flame() -> bool { return fl_bucket == B_SLAG && inv_count(I_BUCKET) > 0; }
+
+fn sl_first() -> bool { return sl_flame() && (sl_held() || inv_count(B_STONE) == 0 || ft_k[12] == LL_CINDER); }
+fn sl_held() -> bool { return g_inv_n[g_sel] > 0 && g_inv_id[g_sel] == I_BUCKET; }
+
+
+fn sl_cells(i: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 18; k += 1) { if (is_slag(vox_get(ft_x[i] + k % 3 - 1, ft_y[i] - k / 9, ft_z[i] + (k / 3) % 3 - 1))) { n += 1; } }
+    return n;
+}
+fn sl_sand(i: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 54; k += 1) { if (falls(vox_get(ft_x[i] + k % 3 - 1, ft_y[i] - 1 - k / 9, ft_z[i] + (k / 3) % 3 - 1))) { n += 1; } }
+    return n;
+}
+fn sl_vent(i: i64) -> bool {
+    let x: i64 = ft_x[i] + LL_POOL_DX; let y: i64 = ft_y[i] - LL_BOWL - 2; let z: i64 = ft_z[i];
+    let a: i64 = vox_get(x, y, z); let b: i64 = vox_get(x, y + 1, z);
+    if (lk_wall(a) || lk_wall(b)) { return false; }
+    return is_water(a) || is_water(b) || is_water(vox_get(x + 1, y, z)) || is_water(vox_get(x - 1, y, z)) || is_water(vox_get(x, y, z + 1)) || is_water(vox_get(x, y, z - 1));
+}
+fn sl_roof(i: i64) -> bool { for (let mut k: i64 = 1; k <= 4; k += 1) { if (lk_wall(vox_get(ft_x[i], ft_y[i] + k, ft_z[i]))) { return true; } } return false; }
+fn sl_rule(i: i64) -> i64 {
+    let k: i64 = ft_k[i];
+    if (k == LL_CINDER && !sl_hot) { let n: i64 = sl_cells(i); if (n > 0) { fi_mp = n; return FM_SLAG; } }
+    if (k == LL_SANDS) { let n: i64 = sl_sand(i) - SL_LOOSE; if (n > 0) { fi_mp = n; return FM_SAND; } }
+    if (k == LL_KETTLE && sl_vent(i) && !sl_roof(i)) {
+        if (g_wet != 0 || g_time < g_wet_until) { return FM_WET; }
+        if (sl_jl == 0 || g_time - sl_jl > SL_TAKE) { fi_mp = sl_jn == 0 ? SL_JET / 60 : clamp((sl_jn - g_time + 59) / 60, 0, 99); return FM_JET; }
+    }
+    let v: i64 = vox_get(ft_x[i], ft_y[i], ft_z[i]);
+    fi_mp = is_water(v) ? 1 : 0;
+    return v > 0 && v != B_STONE && !is_slag(v) ? FM_POOL : FM_NONE;
+}
+
+fn sl_bowl(i: i64) -> i64 {
+    let x: i64 = ft_x[i]; let y: i64 = ft_y[i]; let z: i64 = ft_z[i]; let v: i64 = vox_get(x, y, z);
+    if (sl_held() && fl_bucket == 0 && (is_water(v) || is_slag(v))) { return 2; }
+    if (is_water(v)) { fi_mp = 1; fi_say(FM_POOL); return 1; }
+    if (sl_held() && fl_bucket == B_WATER && v == 0 && ft_k[i] == LL_CINDER && sl_cells(i) > 0) { vox_set(x, y, z, B_WATER); fl_bucket = 0; sfx_place(); return 1; }
+    if (!sl_first()) { return 0; }
+    sl_hot = true;
+    if (fi_try(i, false, false)) { fl_bucket = 0; if (v == B_STONE) { ll_give(B_STONE, 1); } if (ft_k[i] == LL_CINDER) { fi_say(FM_GIFT); } }
+    sl_hot = false;
+    return 1;
+}
+
+
+fn sl_throw(x: i64, y: i64, z: i64) {
+    let v: i64 = vox_get(x, y, z);
+    if (!lk_soft(v) || (v < 64 && ((LK_LISTED_L >> v) & 1) != 0)) { return; }
+    on_broken(v, x, y, z); vox_set(x, y, z, B_AIR); ll_dug(v, x, y, z); drop_out(drop_of(v), 1, x, y + 1, z);
+    sl_thrown += 1; fi_mp = 0; fi_say(FM_THROWN);
+}
+fn sl_soaks() -> bool {
+    let x: i64 = (g_px >> 8) - ft_x[12]; let y: i64 = (g_py >> 8) - ft_y[12]; let z: i64 = (g_pz >> 8) - ft_z[12];
+    if (abs(z) > 3 || !((abs(x) <= 3 && y > 0 - 5) || (abs(x - LL_POOL_DX) <= 2 && y > 0 - 16))) { return false; }
+    return !roof_over(g_px >> 8, (g_py >> 8) + 1, g_pz >> 8);
+}
+fn sl_jet_tick() {
+    if (sl_jn == 0) { sl_jn = g_time + SL_FIRST; sl_jl = 0; if (ft_b[12] == 0) { hint_show(H_KETTLE); } }
+    if (!sl_vent(12)) { sl_gap = 0 - 1; sl_jn = max(sl_jn, g_time + SL_WARN); return; }
+    let t: i64 = g_time - sl_jn;
+    if (t < 0 - SL_WARN) { return; }
+    if (t < 0) { if (t % 15 == 0) { voice(4, 9 + t / 30); tone(70 + (t + SL_WARN) / 4, 50, 220); } return; }
+    if (t < 24 && sl_gap < 0) {
+        sl_gap = 0; sfx_hiss(); voice(4, 11); tone(240, 420, 700);
+        for (let mut k: i64 = 1; k <= 2; k += 1) { sl_throw(ft_x[12] + LL_POOL_DX, ft_y[12] - LL_BOWL - k, ft_z[12]); }
+        if (ft_b[12] == 0 && !sl_roof(12)) { for (let mut k: i64 = 0; k <= 4; k += 1) { sl_throw(ft_x[12], ft_y[12] + k, ft_z[12]); } }
+    }
+    if (t >= SL_UP) { sl_gap = 0 - 1; sl_jl = g_time; sl_jn += SL_JET; return; }
+    if (sl_soaks()) { g_wet_until = max(g_wet_until, g_time + SL_TAKE + 300); if (fi_ps == FP_HAND && fi_n > 0) { fi_pot_out(1); } }
+}
+
+
+fn sl_open(k: i64) -> bool { let v: i64 = vox_get(ft_x[12] + SL_GX[k], ft_y[12], ft_z[12] + SL_GZ[k]); return v == 0 || falls(v); }
+fn sl_wind_tick() {
+    if (ft_b[12] != 0 || fi_d2(12) > 144 || is_night()) { sl_gap = 0 - 1; return; }
+    if (g_play_t % SL_WIND != 7) { return; }
+    let was: i64 = sl_gap; sl_gap = 0 - 1;
+    let x: i64 = ft_x[12]; let y: i64 = ft_y[12]; let z: i64 = ft_z[12];
+    if (was >= 0) {
+        let wx: i64 = x + clamp(SL_GX[was], 0 - 1, 1); let wz: i64 = z + clamp(SL_GZ[was], 0 - 1, 1);
+        if (vox_get(wx, y - 1, wz) == 0 && vox_get(wx, y, wz) == 0 && vox_get(wx, y + 1, wz) == 0 && falls_busy() < 8) { vox_set(wx, y + 1, wz, B_SAND); fall_go(wx, y + 1, wz); sl_blown += 1; voice(4, 3); tone(420, 260, 50); hint_show(H_DRIFT); }
+    }
+    let k: i64 = (g_play_t / SL_WIND) % 12;
+    if (sl_sand(12) < 42 && sl_open(k)) { sl_gap = k; }
+}
+
+fn sl_tick() {
+    if (fi_d2(12) > SL_NEAR * SL_NEAR || ft_g[12] != 0) { sl_jn = 0; sl_gap = 0 - 1; return; }
+    if (ft_k[12] == LL_KETTLE) { sl_jet_tick(); } else if (ft_k[12] == LL_SANDS) { sl_wind_tick(); }
+}
+
+
+
+fn sl_risk(x: i64, y: i64, z: i64) -> i64 {
+    let mut n: i64 = 0;
+    for (let mut k: i64 = 0; k < 245; k += 1) {
+        let v: i64 = vox_get(x + k % 7 - 3, y + 1 - k / 49, z + (k / 7) % 7 - 3);
+        if (v == B_SPROUT || v == B_ASHROOT || v == B_CELLARCAP || v == B_RIMEKALE || v == B_THATCH || v == B_CURTAIN || v == B_RUSH || v == B_POT || v == B_KEG) { n += 1; }
+    }
+    return n;
+}
+fn sl_may(c: i64) -> bool {
+    if (fl_bucket != B_SLAG) { return true; }
+    let n: i64 = sl_risk(px_of(c), py_of(c), pz_of(c));
+    if (n == 0 || (sl_ask >= g_play_t && sl_ask_c == c)) { sl_ask = 0; return true; }
+    sl_ask = g_play_t + 240; sl_ask_c = c; fi_mp = n; fi_say(FM_BURN);
+    return false;
+}
+fn sl_poured(c: i64, id: i64) { if (id == B_SLAG) { fl_burns(px_of(c), py_of(c), pz_of(c)); } }
+fn sl_scooped(id: i64) {
+    if (id != B_SLAG) { return; }
+    hint_show(H_SCOOP);
+    if (fi_land_here() == LL_CINDER) { ld_dug(B_SLAG, 0, 0, 0); }
+}
+
+fn sl_shuns(i: i64, dx: i64, dz: i64, d: i64) -> bool {
+    let y: i64 = cx(c_y(i));
+    if (c_k[i] != K_MOSS && is_slag(vox_get(cx(c_x(i)), y, cx(c_z(i))))) { c_kill(i, false); sfx_hiss(); return true; }
+    let x: i64 = cx(c_x(i) + (dx * 200) / max(d, 1)); let z: i64 = cx(c_z(i) + (dz * 200) / max(d, 1));
+    return is_slag(vox_get(x, y, z)) || is_slag(vox_get(x, y - 1, z));
+}
+
+
+fn sl_load() {
+    sprite(r"""
+        ....f..f....
+        ..f.77.7f...
+        .f7777777f..
+        ..f777f777f.
+        f.7777777f..
+        .f777f7777f.
+        ..f7777777f.
+        .f77777f77f.
+        f.7777777f..
+        .f777f7777f.
+        ..f777777f..
+        .f.77777.f..
+        ...f77f.f...
+        .....f......
+    """, 61);
+}
+fn sl_draw() { if (sl_jn != 0) { sl_draw_jet(); } else if (sl_gap >= 0) { sl_draw_sand(); } }
+fn sl_draw_jet() {
+    let t: i64 = g_time - sl_jn; if (t < 0 - SL_WARN) { return; }
+    let vx: i64 = (ft_x[12] + LL_POOL_DX) * 256 + 128; let vy: i64 = (ft_y[12] - LL_BOWL) * 256; let vz: i64 = ft_z[12] * 256 + 128;
+    if (!sl_vent(12)) { return; }
+    if (t < 0) { let h: i64 = 60 + (t + SL_WARN) * 2; for (let mut k: i64 = 0; k < 3; k += 1) { vox_at(vx + isin(k * 1365 + t * 90) / 90, vy - 30, vz + icos(k * 1365 + t * 90) / 90); vox_spr(61, 200, h, (t >> 3) & 1); } return; }
+    let top: i64 = (LL_BOWL + 5) * 256; let up: i64 = min(t * 220, top);
+    for (let mut k: i64 = 0; k < 28; k += 1) {
+        let u: i64 = (g_play_t * 14 + k * 37) & 1023;
+        if (u < 400) { let h: i64 = (up * u) / 400; vox_at(vx - (h * h) / 24000 + isin(k * 900) / 300, vy + h - 200, vz + isin(k * 700 + g_play_t * 40) / 260); vox_spr(61, 210 + u / 3, 700, k & 1); }
+        else if (t > 24) { let w: i64 = u - 400; let r: i64 = (k * 5) % 7 - 3; vox_at(vx - 760 - (w * (3 + abs(r))) / 2, vy + top - (w * w) / 260, vz + r * w / 2); vox_spr((k & 1) == 0 ? 61 : 57, 330, 330, 0); }
+    }
+}
+fn sl_draw_sand() {
+    let a: i64 = (g_play_t + SL_WIND - 7) % SL_WIND; let gx: i64 = SL_GX[sl_gap]; let gz: i64 = SL_GZ[sl_gap]; let wx: i64 = clamp(gx, 0 - 1, 1); let wz: i64 = clamp(gz, 0 - 1, 1);
+    vox_at(ft_x[12] * 256 + 128 + gx * 320 + ((wx * 256 - gx * 320) * a) / SL_WIND, ft_y[12] * 256 + 200 - a * 6, ft_z[12] * 256 + 128 + gz * 320 + ((wz * 256 - gz * 320) * a) / SL_WIND);
+    vox_spr(64 + side_tex(B_SAND), 200, 150, 0);
+}
+// --- end import: long_slag.ember ---
+
+fn ll_load() { ld_load(); lf_load(); bo_load(); lk_load(); lw_load(); fl_load(); tk_load(); ct_load(); kp_load(); be_load(); sl_load(); }
+fn ll_new() { be_new(); st_new(); nt_new(); ld_new(); ob_new(); lf_new(); bo_new(); lk_new(); lw_new(); fl_new(); tk_new(); ct_new(); kp_new(); sl_new(); }
+fn ll_tick() { st_tick(); nt_tick(); ld_tick(); ob_tick(); lf_tick(); bo_tick(); lk_tick(); lw_tick(); fl_tick(); tk_tick(); ct_tick(); ck_tick(); hb_tick(); kp_tick(); be_tick(); sl_tick(); }
+fn ll_draw() { ld_draw(); cw_draw(); lf_draw(); lw_draw(); bo_draw(); lk_draw(); fl_draw(); ct_draw(); tk_draw(); hb_draw(); kp_draw(); be_draw(); sl_draw(); ll_ghosts_draw(); }
 fn ll_hud() { ld_hud(); ob_hud(); lf_hud(); lw_hud(); bo_hud(); ct_hud(); tk_hud(); kp_hud(); }
 fn ll_busy() -> bool { return ld_busy() || lf_busy() || bo_busy() || ct_busy() || kp_busy(); }
 fn ll_use(id: i64, x: i64, y: i64, z: i64) -> bool { return ct_on || ct_out_t == g_play_t || ob_use(id, x, y, z) || ld_use(id, x, y, z) || hb_use(id, x, y, z) || ct_bell(id, x, y, z) || bo_use(id, x, y, z) || lw_use(id, x, y, z) || lk_use(id, x, y, z) || kp_use(id, x, y, z) || lf_use(id, x, y, z) || ct_use(id, x, y, z) || tk_use(id, x, y, z) || be_use(id, x, y, z); }
@@ -19173,7 +19380,7 @@ const FI_STEP: i64 = 40;
 const FI_BANNER: i64 = 420;
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24; const FM_SLAG: i64 = 25; const FM_JET: i64 = 26; const FM_SAND: i64 = 27; const FM_BURN: i64 = 28; const FM_THROWN: i64 = 29; const FM_POOL: i64 = 30; const FM_GIFT: i64 = 31;
 
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -19291,7 +19498,7 @@ fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL + (max(fi_code(i), 1) - 
 fn fi_crate_z(i: i64) -> i64 { return ft_z[i] + FI_CRZ[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_put(i: i64) -> bool {
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
-    if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
+    if (e < 0 || (fi_es[e] & 24) != 8 || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }
     let fy: i64 = ft_y[i] - LL_BOWL;
     for (let mut c: i64 = 0; c < 8; c += 1) {
         let x: i64 = ft_x[i] + FI_CRX[c]; let z: i64 = ft_z[i] + FI_CRZ[c]; let mut k: i64 = 0;
@@ -19434,7 +19641,7 @@ fn fi_pots_tick() {
         save_soon();
     }
 }
-fn fi_hasflame() -> bool { return fi_ps == FP_HAND || inv_count(B_STONE) > 0; }
+fn fi_hasflame() -> bool { return fi_ps == FP_HAND || inv_count(B_STONE) > 0 || sl_flame(); }
 
 
 global fi_mp: i64 = 0;
@@ -19460,7 +19667,7 @@ fn fi_rule(i: i64) -> i64 {
     if (k == LL_FEN && (g_wet != 0 || g_time < g_wet_until)) { return FM_WET; }
     if (k == LL_TEETH && !ll_calm()) { let n: i64 = fi_closed(ft_x[i], ft_y[i], ft_z[i]); if (n < 4) { fi_mp = n; return FM_WIND; } }
     if (k == LL_RIME && g_warm < WARM_MAX / 2) { return FM_COLD; }
-    return FM_NONE;
+    return sl_rule(i);
 }
 
 
@@ -19507,6 +19714,7 @@ fn fi_gift_fill(k: i64, great: bool, home: bool) {
     if (k == LL_RIME) { fi_gi[0] = I_SHARD; fi_gn[0] = 4; fi_gi[1] = I_WHET; fi_gn[1] = 1; return; }
     if (k == LL_SANDS) { fi_gi[0] = B_GLASS; fi_gn[0] = 12; return; }
     fi_gi[0] = B_STONE; fi_gn[0] = 2;
+    if (k == LL_CINDER) { fi_gi[1] = B_CLINKER; fi_gn[1] = 8; }
 }
 fn fi_catch(i: i64, by_pot: bool) -> bool {
     let mx: i64 = ft_mx[i]; let mz: i64 = ft_mz[i];
@@ -19580,6 +19788,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
             g_pot = FI_POT_MAX; fi_ps = FP_HAND; fi_outf = 0; fi_gdirty = 1; fi_say(FM_FILLED); sfx_light(); return true;
         }
         if (fi_ps == FP_HAND) { if (!fi_anyway(b)) { fi_try(b, true, false); } return true; }
+        let s: i64 = sl_bowl(b); if (s != 0) { return s == 1; }
         if (inv_count(B_STONE) == 0) { fi_say(FM_NOFLAME); return true; }
         return fi_set_stone(b);
     }
@@ -20401,14 +20610,20 @@ fn fi_msg1(m: i64, p: i64) -> i64 {
     if (m == FM_LEAVES) { text("SPARKS WOULD CATCH: "); num(p); return text(p == 1 ? " LEAF LEFT" : " LEAVES LEFT"); }
     if (m == FM_WIND) { text("THE WIND TAKES IT: "); num(p); return text(" OF 4 SIDES CLOSED"); }
     if (m == FM_GREAT) { text("A GREAT CAIRN NEEDS 4 FIRES: "); num(p % 10); return text(" LEFT"); }
-    return fw_pad("||||||||||||||||||||||||||||||||||||NO FLAME IN YOUR POT||||||||||||||||||||||||||||||||||||||||||||||||||||WET HANDS STRIKE NO SPARK|||||||||||||||||||||||||||||||||||||||||||||||TOO COLD FOR A STEADY HAND||||||||||||||||||||||||||||||||||||||||||||||THE LIST OF FIRES IS FULL|||||||||||YOUR POT STANDS ELSEWHERE|||||||||||THE CRATE GIVES ITS GIFT||||||||||||THE FLAME IN YOUR POT IS OUT||||||||THE POT IS FULL|||||||||||||||||||||BOARDS AND FOOD FOR THE WAY|||||||||NO ROOM FOR THE POT HERE||||||||||||THE POT STANDS BELOW||||||||||||||||ITS VILLAGE STILL SLEEPS IN THE COLDLIGHT IT ANYWAY? PRESS ONCE MORE||||THE KEG NEEDS A FLAME|||||||||||||||TOO MANY KEGS ARE LIT|||||||||||||||THE KEG HISSES||||||||||||||||||||||A FLAME LEAPS BACK INTO YOUR POT||||A PICK IS QUICK ON SLATE||||||||||||A WORN SLATE PICK. IT IS YOURS||||||THE SUN RISES|||||||||||||||||||||||THE LAND HAS GROWN||||||||||||||||||", 36, m);
+    if (m == FM_SLAG) { text("SLAG CHOKES A FLAME: "); num(p); return text(" LEFT"); }
+    if (m == FM_JET) { text("THE JET WOULD DROWN IT IN "); num(p); return text(" SECONDS"); }
+    if (m == FM_SAND) { text("SAND CHOKES A FLAME: "); num(p); return text(" TOO MUCH"); }
+    if (m == FM_POOL && p == 1) { return text("WATER STANDS IN THE BOWL"); }
+    if (m == FM_BURN) { text("SLAG WOULD BURN "); num(p); return text(p == 1 ? " THING HERE" : " THINGS HERE"); }
+    return fw_pad("||||||||||||||||||||||||||||||||||||NO FLAME IN YOUR POT||||||||||||||||||||||||||||||||||||||||||||||||||||WET HANDS STRIKE NO SPARK|||||||||||||||||||||||||||||||||||||||||||||||TOO COLD FOR A STEADY HAND||||||||||||||||||||||||||||||||||||||||||||||THE LIST OF FIRES IS FULL|||||||||||YOUR POT STANDS ELSEWHERE|||||||||||THE CRATE GIVES ITS GIFT||||||||||||THE FLAME IN YOUR POT IS OUT||||||||THE POT IS FULL|||||||||||||||||||||BOARDS AND FOOD FOR THE WAY|||||||||NO ROOM FOR THE POT HERE||||||||||||THE POT STANDS BELOW||||||||||||||||ITS VILLAGE STILL SLEEPS IN THE COLDLIGHT IT ANYWAY? PRESS ONCE MORE||||THE KEG NEEDS A FLAME|||||||||||||||TOO MANY KEGS ARE LIT|||||||||||||||THE KEG HISSES||||||||||||||||||||||A FLAME LEAPS BACK INTO YOUR POT||||A PICK IS QUICK ON SLATE||||||||||||A WORN SLATE PICK. IT IS YOURS||||||THE SUN RISES|||||||||||||||||||||||THE LAND HAS GROWN||||||||||||||||||THE JET THREW THE STONE OFF|||||||||SOMETHING LIES IN THE BOWL||||||||||NO CRATE STANDS IN SLAG|||||||||||||", 36, m >= FM_THROWN ? m - 4 : m);
 }
 fn fi_msg2(m: i64, p: i64) -> i64 {
     if (m == FM_LEAVES) { return lf_busy() ? text("CUT THEM. OR PRESS AGAIN: THEY BURN") : text("CUT THE LEAVES NEAR THE BOWL"); }
     if (m == FM_GREAT) { text("LIGHT THE FIRE TO THE "); let s: i64 = p / 10; return s == 0 ? text("NORTH") : (s == 1 ? text("WEST") : (s == 2 ? text("EAST") : text("SOUTH"))); }
     if (m == FM_OUT) { return fi_fs == FS_HUT ? text("A HUT'S CRATE HAS AN EMBERSTONE") : text("A FIRE THAT BURNS HAS MORE"); }
     if (m == FM_VILLAGE) { text("IT WAKES WHEN YOU COME: "); return fi_way_word(p); }
-    return fw_pad("||||||||||||||||||||||||||||||||||||||FILL IT AT A FIRE THAT BURNS||||||||||||||||||||||||||||||||||||||||||||||||DRY OFF BY A FIRE, OR CROSS DRY|||||||CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|||WARM UP AT A HEARTH, OR EAT|||||||||||||||||||||||||||||||||||||||||||||||||4096 FIRES BURN. NO BOWL TAKES MORE|||TAKE IT UP WITH USE FIRST|||||||||||||GOODS HERE, AND ONE FOR ANOTHER LAND||||||||||||||||||||||||||||||||||||||||IT LASTS TWO MINUTES AND A HALF|||||||A BRIDGE MAY HAVE A GAP. COLD BITES|||STAND ON DRY FLAT GROUND||||||||||||||AT THE FOOT OF THE STAIR||||||||||||||||||||||||||||||||||||||||||||||||||||THE LEAVES BURN. THE WOOD STAYS BARE||USE IT WITH THE POT IN YOUR HANDS|||||WAIT FOR THEM TO GO OFF|||||||||||||||RUN. THREE SECONDS||||||||||||||||||||ANY FIRE THAT BURNS FILLS IT AGAIN||||4 SLATE, 1 WOOD, AT A WORKSTONE|||||||THE WORKSTONE MAKES YOU MORE TOOLS||||THE NIGHT IS OVER|||||||||||||||||||||LOOK FOR CAVES FAR FROM WHAT YOU BUILT", 38, m);
+    if (m == FM_POOL && p == 1) { return text("SCOOP IT UP, THEN LET IT RUN DRY"); }
+    return fw_pad("||||||||||||||||||||||||||||||||||||||FILL IT AT A FIRE THAT BURNS||||||||||||||||||||||||||||||||||||||||||||||||DRY OFF BY A FIRE, OR CROSS DRY|||||||CLOSE ALL 4 SIDES, OR WAIT FOR DAWN|||WARM UP AT A HEARTH, OR EAT|||||||||||||||||||||||||||||||||||||||||||||||||4096 FIRES BURN. NO BOWL TAKES MORE|||TAKE IT UP WITH USE FIRST|||||||||||||GOODS HERE, AND ONE FOR ANOTHER LAND||||||||||||||||||||||||||||||||||||||||IT LASTS TWO MINUTES AND A HALF|||||||A BRIDGE MAY HAVE A GAP. COLD BITES|||STAND ON DRY FLAT GROUND||||||||||||||AT THE FOOT OF THE STAIR||||||||||||||||||||||||||||||||||||||||||||||||||||THE LEAVES BURN. THE WOOD STAYS BARE||USE IT WITH THE POT IN YOUR HANDS|||||WAIT FOR THEM TO GO OFF|||||||||||||||RUN. THREE SECONDS||||||||||||||||||||ANY FIRE THAT BURNS FILLS IT AGAIN||||4 SLATE, 1 WOOD, AT A WORKSTONE|||||||THE WORKSTONE MAKES YOU MORE TOOLS||||THE NIGHT IS OVER|||||||||||||||||||||LOOK FOR CAVES FAR FROM WHAT YOU BUILTCOOL IT WITH WATER, OR POUR SLAG IN|||LIGHT IT RIGHT AFTER, OR SHUT THE VENTDIG THE STAIR FREE. MIND THE WIND|||||PRESS AGAIN TO POUR IT OUT||||||||||||WHAT NO KEG BREAKS HOLDS THE JET||||||TAKE IT OUT FIRST|||||||||||||||||||||COOL THE RIM, AND THE GIFT COMES||||||", 38, m);
 }
 fn fi_mw(m: i64, p: i64, line: i64) -> i64 {
     cursor(0 - 400, 0 - 30);
@@ -20544,7 +20759,7 @@ fn fires_line2(y: i64) -> i64 {
     if (t < 0 && g != G_NIGHT) { return text("LOOK FOR SMOKE ON THE HORIZON"); }
     if (g == G_NIGHT && nt_v != NV_LIGHT) { return nt_line2(); }
     if (ft_b[t] == 0 && fi_d2(t) < 14 * 14) {
-        if ((g_py >> 8) < ft_y[t] - 3) { return ft_k[t] == LL_SANDS ? text("WALK UP THE DUNE TO ITS BOWL") : text("INTO THE TOWER AND UP ITS STAIR"); }
+        if ((g_py >> 8) < ft_y[t] - 3) { return ft_k[t] == LL_SANDS ? text("WALK UP THE DUNE TO ITS BOWL") : (ft_k[t] == LL_CINDER && sl_cells(t) > 7 ? text("SLAG SHUTS THE STAIR: CLIMB OUTSIDE") : text("INTO THE TOWER AND UP ITS STAIR")); }
         if (fi_d2(t) <= 9) { text("POINT AT THE BOWL: "); return hint_place(); }
     }
     return fi_at(t);
@@ -20792,7 +21007,7 @@ fn ll_ghost(x: i64, y: i64, z: i64) {
 }
 fn ll_bowl_ghost() {
     let i: i64 = fi_gt;
-    if (i < 0 || ft_b[i] != 0 || fi_d2(i) > 9 || g_py >> 8 < ft_y[i] - 2 || !(fi_ps == FP_HAND || inv_count(B_STONE) > 0) || vox_get(ft_x[i], ft_y[i], ft_z[i]) != 0) { return; }
+    if (i < 0 || ft_b[i] != 0 || fi_d2(i) > 9 || g_py >> 8 < ft_y[i] - 2 || !fi_hasflame() || vox_get(ft_x[i], ft_y[i], ft_z[i]) != 0) { return; }
     fi_cam(); ll_ghost(ft_x[i], ft_y[i] - 1, ft_z[i]);
 }
 fn ll_ghosts_draw() {
@@ -20858,7 +21073,7 @@ fn ll_prompt() -> bool {
     if (a == LP_GIFT) { ll_key2("OPEN THE CRATE"); return true; }
     if (a == LP_BELL) { ll_key2("RING THE BELL"); return true; }
     if (a == LP_KEG) { ll_key2("LIGHT IT AND RUN"); return true; }
-    if (a == LP_COLD) { if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
+    if (a == LP_COLD) { if (sl_first()) { ll_key2("POUR THE SLAG IN"); } else if (sl_held() && fl_bucket == B_WATER && ft_k[12] == LL_CINDER && sl_cells(12) > 0) { ll_key2("POUR THE WATER IN"); } else if (inv_count(B_STONE) > 0) { ll_key2("SET THE EMBERSTONE"); } else { ctext(80, C_TEXT, "A COLD BOWL. IT WANTS A FLAME"); } return true; }
     let c: i64 = hit_cell(); if (!is_none(c) && be_aim(vox_get(px_of(c), py_of(c), pz_of(c)), px_of(c), py_of(c), pz_of(c)) >= 0) { ll_key2("TAKE IT"); return true; }
     if (!ll_busy()) {
         if (!ll_holds_block()) { return false; }
