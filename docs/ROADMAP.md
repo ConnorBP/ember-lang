@@ -4364,3 +4364,11 @@ The owner loved the new water and wished for more life in it (`feat/ll-water`). 
 - **Next:** drops in the air and mist over the water, with the weather.
 
 Open points: `TODO.md`, "Cairnlight: water that lives".
+
+## Functions the Interpreter Did Not Decode (2027-01-01)
+
+- **What is new:** games that hand small structs to their functions are as fast on the interpreter as all others. Such a function had become slower than before the rewrite, up to 2.4 times.
+- **Lesson about counting what runs:** the rewrite was checked with "every function that the carts run is decoded". True, and no help to somebody who writes another game. The count now takes every function of every cart and of the language tests, whether it runs or not, and fails at the first one that is left out.
+- **Lesson about falling back quietly:** a way back that is always right is never noticed. It has to say how often it is taken.
+
+Open points: `TODO.md`, "Functions the interpreter did not decode".

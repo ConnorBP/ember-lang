@@ -2312,3 +2312,11 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 - [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
 - [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.
 - [ ] `EMBER_GLSL_TEXT=long` (for a person who reads a driver's log) refuses Cairnlight's `land` now: as it is written it is over 65,536 bytes, and the limit is asked of that text, too. `reached` works. The limit should hold for the short text alone (`console/core/shader_glsl.cpp`, with the next change that rebuilds the web modules).
+
+## Functions the interpreter did not decode (2027-01-01, `fix/interp-homes`)
+Why, how often and what is left: `docs/planning/plan_INTERP_SPEED.md`, 2.1.
+- [x] A function that passes a struct by value whose size is no multiple of eight, and uses the result, ran on the general handlers as a whole: up to 2.4 times slower than before the rewrite. It is decoded now (a small cart of that kind: 3.1 ms a tick before the rewrite, 5.3 after it, 0.11 now). Cairnlight had seven such functions.
+- [x] The same for a small struct with a narrow last field behind a condition with `&&` or `||`.
+- [x] Counted over all functions of the 32 carts, the language tests and the programs of the review: none is left. `console_cart_interp` and `backend_conf_corpus` keep it so, with controls.
+- [ ] With the tracing collector on, a function that loads a lambda from its slot is still not decoded (639 of 18,226). Worth it when a host that plays games uses the collector.
+- [ ] A call with a struct by value is itself still made by the general handler (its arguments are gathered anew at every call). Count how much of a game's time that is before giving it a plan like the other calls.

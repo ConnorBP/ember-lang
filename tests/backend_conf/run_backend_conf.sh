@@ -46,7 +46,7 @@ corpus)
   # case below its smallest safe limit, so those are skipped and counted; one with them reads the limit at run time)
   for ps in none default; do
     "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported $idirs --tmp "$tmp" --passes $ps --jobs "${JOBS:-6}" \
-      --allowlist "$here/allowlist_imported_$ps.txt" --floor 350 || fail=1
+      --allowlist "$here/allowlist_imported_$ps.txt" --floor 350 --max-canonical 0 || fail=1
   done
   "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --depth 6 --dir "$here/matrix" --dir "$here/imported" --tmp "$tmp" \
     --passes default --jobs "${JOBS:-6}" || fail=1 ;;
@@ -56,12 +56,16 @@ controls)
     echo "FAIL: an empty corpus passed"; fail=1; else echo "ok: an empty corpus fails"; fi
   if CONF_PERTURB=jit "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the JIT is reported"; else echo "FAIL: a deliberate difference was not reported"; fail=1; fi
-  # a function that the interpreter does not decode is counted: without the fetch of registers from odd homes (interp_bc::BF_NoFetch) odd_homes.ember has eight
-  if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --max-canonical 0 >/dev/null 2>&1 &&
-     "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --max-canonical 0 --interp-fault 101 2>/dev/null | grep -q '^FAIL: 8 functions run on its general handlers'; then
-    echo "ok: functions that the interpreter does not decode are counted"; else echo "FAIL: functions that the interpreter does not decode are not counted"; fail=1; fi
-  if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --file "$here/matrix/odd_homes.ember" --tmp "$tmp" --interp-fault 11 --expect-mismatch >/dev/null 2>&1; then
-    echo "ok: a register that is not fetched from its odd home is reported (fault 11)"; else echo "FAIL: fault 11 of the decoder was not reported"; fail=1; fi
+  # a function that the interpreter does not decode is counted: without the fetch of registers from homes at odd offsets (interp_bc::BF_NoFetch), and
+  # with a narrow load that counts as eight bytes (BF_WideLoad), odd_homes.ember has some
+  for f in 0 101 102; do
+    "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --file "$here/imported/odd_homes.ember" --tmp "$tmp" --max-canonical 0 --interp-fault $f >"$tmp/f$f.log" 2>&1; rc=$?
+    n=$(sed -n 's/^FAIL: \([0-9]*\) functions run on its general handlers.*/\1/p' "$tmp/f$f.log")
+    if { [ $f = 0 ] && [ $rc = 0 ] && grep -q '^the interpreter decodes \([0-9][0-9]*\) of \1 functions' "$tmp/f$f.log"; } || { [ $f != 0 ] && [ $rc = 1 ] && [ "${n:-0}" -ge 1 ]; }; then
+      echo "ok: functions that the interpreter does not decode are counted (fault $f: ${n:-0})"; else echo "FAIL: functions that the interpreter does not decode are not counted (fault $f)"; fail=1; fi
+  done
+  if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --imported --file "$here/imported/odd_homes.ember" --tmp "$tmp" --interp-fault 11 --expect-mismatch >/dev/null 2>&1; then
+    echo "ok: a register that is not fetched from its home is reported (fault 11)"; else echo "FAIL: fault 11 of the decoder was not reported"; fail=1; fi
   if CONF_PERTURB=interp "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the interpreter is reported"; else echo "FAIL: a deliberate difference on the interpreter was not reported"; fail=1; fi
   if CONF_PERTURB=wasm "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then

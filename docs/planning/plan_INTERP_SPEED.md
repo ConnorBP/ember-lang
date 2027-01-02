@@ -45,7 +45,7 @@ Four things stood out, and only the last one had been expected:
 - **One address space for operands.** Frame, registers and constants of a call lie in one block, an operand is a distance from the frame's top. An
   instruction reads a local, a constant or a register alike and writes its result where it is stored. Loads and stores of locals vanish.
 - **The decoder shows what the handlers used to check.** Every read comes after a write of the same kind on every path, or the function runs on the general
-  ("canonical") handlers as before, with a tag for every register. All 3,218 functions that the carts run are decoded; damaged or hand-made code is not.
+  ("canonical") handlers as before, with a tag for every register. Which functions that are is in 2.1.
 - **Calls.** What a call site found out (the native's function and shape, the slots of a callee's parameters) is kept as a plan. A host that no longer changes a
   module holds an `InterpEpoch`: then a function and a native are looked at once and not once in every run. The console and Ember Window do.
 - **No `try` and no destructor on the way of a call** (`InterpRun`): a trap is given its place, and everything left behind is put right, where the run ends.
@@ -84,6 +84,42 @@ The ten most frequent now, of 213 million:
 | JMP | 3.30 % | 6.6 % (ember_pong) |
 | BEQ | 3.19 % | 16.4 % (hello) |
 
+### 2.1 Functions that are not decoded
+
+A function that stays on the general handlers as a whole runs 40 to 50 times slower than its decoded twin in the WebAssembly module, and 1.5 to 2.4 times slower than before the
+rewrite, because these handlers now have a function call of their own each. The first version left two kinds of ordinary functions there; a review found
+the first, looking for more of them found the second:
+
+1. **A struct whose size is no multiple of eight, passed by value, and the call's result used.** The lowering puts every place it gives out after that struct at
+   an odd offset, also the home of the result; the call belongs to a general handler, which writes the result there, and a decoded instruction reads whole
+   slots only. Now the register stays in the table and is fetched from its home after that handler. Two things must hold: nothing else uses the home, and no
+   general handler reads the register after a decoded instruction wrote it (it would look in the home). `place()`, `can_fetch`, `take_results`.
+2. **A small struct with a narrow last field, behind a condition with `&&` or `||`.** The load of a narrow field takes eight bytes and keeps the low ones. It
+   counted as a use of all eight, and so of the home that lies behind the field. Now it counts as a use of the field (`find_places`).
+
+Functions that are not decoded, of all functions and not only of those that run:
+
+| what | functions | before | now |
+|---|---|---|---|
+| 29 bundled and 3 market carts | 7,237 | 7 (all in Cairnlight) | 0 |
+| language tests, corpus of the back ends, examples | 4,566 | 28 | 0 |
+| the programs of the review and of its generators | 13,660 | 289 | 0 |
+| the last two with the tracing collector on (`use_gc_env`; neither the console nor Ember Window) | 18,226 | 887 | 639 |
+
+On a small cart of the first kind a tick in the WebAssembly module took 3.1 ms before the rewrite, 5.3 after it, and takes 0.11 now.
+
+What is left, by the decoder's own words (`interp_canonical_reason`):
+
+- *A register with and without a home*, with the collector on: a function that loads a lambda from its slot. The general handler makes the slot itself the home of
+  both words, and the second word is loaded once more by itself. No host that plays games does this.
+- *A type that depends on the path, a read that a path reaches before any write, two homes for one register, a home for two widths, a narrow home that others write, a
+  branch on a float, a pair in two places, a jump out of the function*: only random and damaged ThinIR, never the lowering's.
+- *Too many registers read across blocks* (more than 2^26 for blocks times registers) and *the flow of registers does not settle*: a bound for hostile programs.
+
+`console_run --interp-audit` and `backend_conf_runner --interp-audit` print how many functions are left and why. `console_cart_interp` wants none in any cart (with a small
+cart of the first kind, `tools/perf/struct_arg.ember`), `backend_conf_corpus` none in the language tests (`--max-canonical 0`, with `imported/odd_homes.ember`).
+Their controls switch the two repairs off (`BF_NoFetch`, `BF_WideLoad`): then such functions must be counted.
+
 ## 3. What has not changed, and how that is known
 
 - **Units.** The budget checks stay where the lowering put them, and the charge at a function's entry is counted on the ThinIR. A fused loop end does
@@ -104,7 +140,9 @@ The ten most frequent now, of 213 million:
 | `console_abi_test.cjs`, `cairnlight_test.cjs --hashes`, `scoreboards_test.cjs` and others of the web gate | both web modules against the pictures on record | pass |
 | 40 ctests that run the interpreter or the console core (collector, traps, recursion, hostile programs, console with interpreter and JIT) | | 39 pass; `backend_conf_mutants` (faults of the WebAssembly emitter) was cut off on the full machine and is left to the CI |
 
-The controls: ten deliberate faults of the decoder (`interp_bc::BcFault`: a value read after its place was written, a branch with the wrong sense, a length one
+| every budget and every depth of calls (after 2.1) | 237 programs that held a function which was not decoded before and 170 others, at every budget up to their whole cost: result, units, trap with place, operands and callers, globals, against the interpreter of before the rewrite | @SWEEP@ |
+
+The controls: twelve deliberate faults of the decoder (`interp_bc::BcFault`: a value read after its place was written, a branch with the wrong sense, a length one
 too large, a lost budget check, ...). Each must be seen by a hand-made function, and each that the language can show by the random programs too.
 
 **What the tests found while it was built**, all repaired. The random ThinIR: two registers that share a home while both are alive; a register that is read as a

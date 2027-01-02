@@ -136,6 +136,13 @@ struct Maker {
     void ret(VReg v) { f.blocks[cur].term.kind = TermKind::Return; f.blocks[cur].term.ret = v; }
 };
 
+// Writes zeros where the tables of the next run will lie: a register that a fault leaves unwritten must not hold what the run before left there.
+void wipe() {
+    Maker m(4096);
+    m.konst(1, 0); m.store(-4096, 1); m.load(2, -4096); m.ret(2);
+    run({m.f}, bc::BF_None);
+}
+
 // One function by hand: decoded it does what the canonical handlers do, and with the fault it does not.
 void by_hand(const char* what, int fault, const Maker& m, int64_t budget = 5000) {
     const std::vector<ThinFunction> fns{m.f};
@@ -145,6 +152,7 @@ void by_hand(const char* what, int fault, const Maker& m, int64_t budget = 5000)
     ok(wrong.empty(), std::string(what) + ": audit: " + wrong);
     const Outcome want = run(fns, bc::BF_Canonical, budget), got = run(fns, bc::BF_None, budget);
     ok(want == got, std::string(what) + ": canonical [" + want.text() + "], decoded [" + got.text() + "]");
+    wipe();
     if (fault) ok(!(run(fns, fault, budget) == want), std::string(what) + ": the control: fault " + std::to_string(fault) + " is not seen");
 }
 
@@ -216,7 +224,7 @@ void hand_made() {
     }
     // A general handler writes its result into the home that the lowering gave it. Behind a struct whose size is no multiple of eight that home lies at
     // an odd offset, and the decoder keeps the register in the table and fetches it from there. (A global of 3, 5, 6 or 7 bytes is an operation that
-    // only the general handler knows; a struct by value as an argument, where games meet this, is in tests/backend_conf/matrix/odd_homes.ember.)
+    // only the general handler knows; a struct by value as an argument, where games meet this, is in tests/backend_conf/imported/odd_homes.ember.)
     for (int kind = 0; kind < 4; ++kind) {
         Maker m;
         const Type* t = kind == 1 ? &kI16 : &type_i64();
