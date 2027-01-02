@@ -252,7 +252,7 @@
     ctl.name.setAttribute('autocomplete', 'off'); ctl.name.setAttribute('spellcheck', 'false');
     field(topRowA, 'Name', ctl.name, 'mk-f-inline');
     ctl.tunesPick = h('select', 'mk-tunes-pick');
-    ctl.tunesPick.setAttribute('aria-label', 'Tunes in cart');
+    ctl.tunesPick.setAttribute('aria-label', 'Tunes in game');
     addOption(ctl.tunesPick, '', 'Tunes (0)');
     topRowA.appendChild(ctl.tunesPick);
 
@@ -521,7 +521,7 @@
       ['compose', 'Compose & Generate'],
       ['vary', 'Vary Rules (0)'],
       ['sandbox', 'Live Sandbox'],
-      ['text', 'Text & Cart (0)']
+      ['text', 'Text & Game (0)']
     ];
     tabDefs.forEach(function (td) {
       var tb = button(tablist, td[1], 'mk-tab');
@@ -769,8 +769,8 @@
     sbNav.appendChild(ctl.sbSecBtns);
     var sbCueRow = h('div', 'mk-row');
     ctl.sbCueSel = h('select');
-    ctl.sbCueSel.setAttribute('aria-label', 'Cart stinger tune');
-    addOption(ctl.sbCueSel, '', 'No cart stingers');
+    ctl.sbCueSel.setAttribute('aria-label', 'Game stinger tune');
+    addOption(ctl.sbCueSel, '', 'No game stingers');
     sbCueRow.appendChild(ctl.sbCueSel);
     ctl.sbCueBtn = button(sbCueRow, 'Trigger Cue', 'mk-btn mk-sm');
     sbNav.appendChild(sbCueRow);
@@ -828,7 +828,7 @@
 
     var listBox = h('div', 'mk-listbox');
     pText.appendChild(listBox);
-    listBox.appendChild(h('h3', 'mk-h', 'Tunes in this cart'));
+    listBox.appendChild(h('h3', 'mk-h', 'Tunes in this game'));
     ctl.list = h('ul', 'mk-list');
     listBox.appendChild(ctl.list);
 
@@ -854,7 +854,7 @@
       var vc = (vt && vt.vary) ? vt.vary.length : 0;
       tabBtns.vary.textContent = 'Vary Rules (' + vc + ')';
       tabBtns.sandbox.textContent = hasLiveOverrides() ? 'Live Sandbox *' : 'Live Sandbox';
-      tabBtns.text.textContent = 'Text & Cart (' + (blocks.length + elsewhere.length) + ')';
+      tabBtns.text.textContent = 'Text & Game (' + (blocks.length + elsewhere.length) + ')';
     }
     function updateLiveSnippet() {
       ctl.sbSnippet.textContent = M.formatLiveSnippet(liveState, tune);
@@ -1408,8 +1408,8 @@
       }
       blocks.forEach(function (b) { addRow(b, src, ''); });
       elsewhere.forEach(function (b) { addRow(b, b.src, b.path); });
-      if (!blocks.length && !elsewhere.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this cart yet.'));
-      if (!cueCount) addOption(ctl.sbCueSel, '', 'No cart stingers');
+      if (!blocks.length && !elsewhere.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this game yet.'));
+      if (!cueCount) addOption(ctl.sbCueSel, '', 'No game stingers');
       ctl.sbCueBtn.disabled = cueCount === 0;
       ctl.tunesPick.value = '';
       updateButtons();

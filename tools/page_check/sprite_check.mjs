@@ -498,10 +498,10 @@ async function runModule(tag, hash, first) {
 
     await sect('revert and cart switch', async () => {
       await openPanel('mid'); await pickCol(7); await stroke([[0, 0]]);
-      const l0 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the cart text was replaced').length - 1");
+      const l0 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the game text was replaced').length - 1");
       await clickSel('#btnMore'); await clickSel('#btnRevert'); await clickSel('.dlg-ask [data-value=file]');
       await wait('!(EP.SpriteUI && EP.SpriteUI.isOpen())', 5000);
-      const l1 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the cart text was replaced').length - 1");
+      const l1 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the game text was replaced').length - 1");
       check(!(await panelOpen()) && l1 === l0 + 1, T('Revert: replaces the text, closes the panel and logs why'));
       await ev('EP.App.editor().setValue(' + JSON.stringify(orig) + ')'); await wait('EP.App.editor().getValue() === ' + JSON.stringify(orig), 5000);
       await openPanel('mid');

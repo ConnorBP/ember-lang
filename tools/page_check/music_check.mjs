@@ -400,7 +400,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
       await mkTab('Text & Cart');
       const items = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
-      check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this cart" lists the inserted block (' + JSON.stringify(items) + ')'));
+      check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this game" lists the inserted block (' + JSON.stringify(items) + ')'));
       await clickSel('#musicBody .mk-open');
       await wait("document.querySelectorAll('#musicBody .mk-lane-in').length > 0", 5000);
       const opened = await lanes();

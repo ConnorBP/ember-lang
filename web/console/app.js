@@ -268,7 +268,7 @@
   function allCartTexts() {                             // every shipped game's text, for what walks all of them (export, a new cart from Hello)
     return Promise.all(carts.filter(function (c) { return c.lazy; }).map(function (c) { return cartTextReady(c).catch(function (e) { addLog('the text of ' + c.id + ' could not be fetched: ' + ((e && e.message) || e), 'warn'); }); }));
   }
-  const PREVIEW_READ_ONLY = LIVE ? 'the game is edited in the project\'s files by your agent, not here.' : 'a shared preview. Save as my cart to edit it.';
+  const PREVIEW_READ_ONLY = LIVE ? 'the game is edited in the project\'s files by your agent, not here.' : 'a shared preview. Save as my game to edit it.';
   const lockedCart = function () { return !!previewCart && cartId === PREVIEW_ID && !EMBED; };   // a shared cart in the full page is read-only
   let cartId = 'launcher';
   const SCREENS = ['off', 'crisp', 'soft', 'glow'], FLOORS = [0, 40, 55, 70];
@@ -1213,11 +1213,11 @@
       sv.where.textContent = !durable
         ? 'Browser storage is blocked here, so saves last only until this page closes. Export a save file or copy the save text to keep them.'
         : 'Saves live in this browser, at this address only' + (location.host ? ' (' + location.host + ')' : '') +
-          '. To move them, export a save file here and import it at the other address or browser.' +
-          (savesReady && !have.length ? ' Played at another address before? Those saves are still there: open that address, export them, and import the file here.' : '');
-      sv.clear.textContent = savesReady ? 'Clear ' + titleOf(cartId) + ' saves' : "Clear this cart's saves";
+          '. To move them, save them to a file here and bring that file in at the other place.' +
+          (savesReady && !have.length ? ' Did you play at another address before? Those saves are still there: open that address, save them to a file, and bring it in here.' : '');
+      sv.clear.textContent = savesReady ? 'Delete the saves of ' + titleOf(cartId) : "Clear this cart's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
-      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Export the worlds of ' + titleOf(cartId); refreshWorldSeed(); }
+      if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Save the worlds of ' + titleOf(cartId) + ' to a file'; refreshWorldSeed(); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
       const pf = savesReady ? prevFile() : null;
       const cat = pf ? saveCatalog() : [];
@@ -1236,7 +1236,7 @@
   // coldLoadCart: the slots now in the module came from storage
   function savesOnCartLoad() {
     noteSavesLoaded();
-    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; resetAskOne(); say('Nothing changed: the cart changed while the question was open.'); }
+    if (SAVES_UI && savesAsk) { savesAsk = null; sv.ask.hidden = true; resetAskOne(); say('Nothing changed: the game changed while the question was open.'); }
     refreshSavesUi();
   }
 
@@ -1370,9 +1370,9 @@
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
     const p = SF.plan(r.file, saveCatalog(), slotsOf);
     const extra = (p.same.length ? ' Already the same here: ' + SF.joinAnd(p.same.map(titleOf)) + '.' : '') +
-      (p.unknown.length ? ' Skipped carts this page does not have: ' + p.unknown.join(', ') + '.' : '');
+      (p.unknown.length ? ' Skipped games this page does not have: ' + p.unknown.join(', ') + '.' : '');
     if (!p.rows.length) {
-      say(r.file.carts.length ? 'Nothing imported from ' + name + '.' + extra : 'Nothing imported: ' + name + ' lists no carts.');
+      say(r.file.carts.length ? 'Nothing imported from ' + name + '.' + extra : 'Nothing imported: ' + name + ' lists no games.');
       return;
     }
     const go = function (rows) {
@@ -1385,7 +1385,7 @@
     if (!p.rows.some(function (x) { return x.replaces || x.id === cartId; })) { go(p.rows); return; }
     const when = SF.stamp(r.file.saved);
     openAsk((when ? 'This file was saved on ' + when + '. ' : '') +
-      'Replace the saves in this browser for the ticked carts? Put back previous saves undoes this. ' +
+      'Replace the saves in this browser for the ticked games? Put back previous saves undoes this. ' +
       'Close or reload any other tab of this page first, or it may write its old saves back.', p.rows, true, 'Replace', go, back);
   }
 
@@ -1571,7 +1571,7 @@
     say('Importing ' + wName + ' into ' + t + '.');
     try {
       await worldsSettle();
-      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      if (cartId !== id) { say('Nothing changed: the game changed while the worlds were being stored.'); return; }
       worldsHold = true;
       for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);
       if (!worldsIdle()) throw new Error('the store does not answer');
@@ -1599,7 +1599,7 @@
     const id = cartId, r = WF.read(text);
     if (!r.ok) { say('Could not import ' + name + ': ' + r.error + '.'); return; }
     const f = r.file;
-    if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that cart, then import the file there.'); return; }
+    if (!SF.matchCart({ id: f.id, origin: f.origin, slug: f.slug }, saveDescriptor(cartById(id)))) { say(name + ' holds the worlds of ' + f.title + '. Open that game, then import the file there.'); return; }
     let any = false;
     try { any = (await worldsOf(id)).any; } catch (e) { say('Could not import ' + name + ': ' + String((e && e.message) || e) + '.'); return; }
     if (cartId !== id) return;
@@ -1622,7 +1622,7 @@
     say('Importing the worlds of ' + t + '.');
     try {
       await worldsSettle();
-      if (cartId !== id) { say('Nothing changed: the cart changed while the worlds were being stored.'); return; }
+      if (cartId !== id) { say('Nothing changed: the game changed while the worlds were being stored.'); return; }
       worldsHold = true;
       for (let i = 0; i < 100 && !worldsIdle(); i++) await later(100);      // (writes that are on their way end first: none may land on the new worlds)
       if (!worldsIdle()) throw new Error('the store does not answer');
@@ -1773,7 +1773,7 @@
 
     sv.exp.addEventListener('click', function () {
       const out = savesText();
-      if (!out.ids.length) { say('Nothing to export: no cart has saved anything in this browser at this address.'); return; }
+      if (!out.ids.length) { say('Nothing to export: no game has saved anything in this browser at this address.'); return; }
       const name = SF.fileName(new Date());
       try {
         const url = URL.createObjectURL(new Blob([out.text], { type: 'application/json' }));
@@ -1806,7 +1806,7 @@
 
     sv.copyText.addEventListener('click', function () {
       const out = savesText();
-      if (!out.ids.length) { say('Nothing to copy: no cart has saved anything in this browser at this address.'); return; }
+      if (!out.ids.length) { say('Nothing to copy: no game has saved anything in this browser at this address.'); return; }
       sv.text.open = true;
       sv.textArea.value = out.text;
       const done = function () {
@@ -2219,7 +2219,7 @@
   function openAt(path, line, col, msg) {
     const go = function () {
       if (path && path !== session.active) {
-        if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart any more']); return; }
+        if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this game any more']); return; }
         switchTo(path);
       }
       const k = inApp() ? editor.errorOn(line) : -1;       // the phone bubble must show the message of the line it lands on
@@ -2247,7 +2247,7 @@
 
   // what the editor's tools know of the other files of the cart (EP.Sym) and how they open one
   function openFile(path, line, col) {
-    if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this cart']); return false; }
+    if (session.order.indexOf(path) < 0) { setStatus([path + ' is not a file of this game']); return false; }
     openAt(path, line, col);
     return true;
   }
@@ -2293,7 +2293,7 @@
   function reportStored(stored) {
     if (stored.badKey) logBadManifest();
     if (stored.badHeld) addLog('the saved list of files could not be read and browser storage has no room to set it aside, so it was left where it is: the files are shown as found, and the list is not rewritten until a reload finds room', 'err');
-    if (stored.recovered.length) addLog('recovered ' + stored.recovered.join(', ') + ': saved text that the list of files did not name, now files of this cart', 'warn');
+    if (stored.recovered.length) addLog('recovered ' + stored.recovered.join(', ') + ': saved text that the list of files did not name, now files of this game', 'warn');
     if (stored.missing.length) addLog('the list of files named ' + stored.missing.join(', ') + ', whose text is no longer in browser storage', 'warn');
     if (stored.skipped.length) addLog('browser storage holds text under a file name this page cannot show (' + stored.skipped.join(', ') + '); it was left alone', 'warn');
     if (stored.badKey || stored.recovered.length) persistView();
@@ -2373,7 +2373,7 @@
   // Each importer changed is one undo step in its own file; the renamed file keeps its history.
   function renameFile(from, to, updateImports) {
     if (lockedCart() || !settled()) return;
-    if (session.order.indexOf(from) < 0 || session.order.indexOf(to) >= 0) { refreshFiles(); setStatus(['the files of this cart were changed in another window a moment ago, so ' + from + ' was not renamed']); return; }
+    if (session.order.indexOf(from) < 0 || session.order.indexOf(to) >= 0) { refreshFiles(); setStatus(['the files of this game were changed in another window a moment ago, so ' + from + ' was not renamed']); return; }
     session.texts[session.active] = editor.getValue();
     if (!cartStore.stageFile(cartId, to, textOf(from))) {
       const m = 'browser storage did not take the renamed file, so ' + from + ' was not renamed: free some browser storage and try again';
@@ -2446,7 +2446,7 @@
     if (!settled()) return;
     const kept = cartStore.keepProject(cartId, currentProject().files, origOf(c), holdsHungProject());
     if (kept === 'failed') {
-      const m = 'browser storage did not take the project, so Revert cart left it as it is: free some browser storage and try again';
+      const m = 'browser storage did not take the project, so it was left as it is: free some browser storage and try again';
       addLog(m, 'err'); setStatus([m]);
       return;
     }
@@ -3656,7 +3656,7 @@
     }
     el.perf.textContent = txt;
     el.perf.classList.toggle('perf-warn', over !== '');
-    el.perf.title = over ? 'This cart\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
+    el.perf.title = over ? 'This game\'s p99 tick is over one frame (16.7 ms) on the ' + (over === 'both' ? 'handheld and in the browser' : over) +
       ' (estimated from its units: about 5.4 ns a unit on the ANS13, about ' + (stat(16) === 3 ? '1.3 ns in the browser, compiled to WebAssembly' : '22 ns in the browser, on the interpreter') + ').'
       : 'units of the last tick, the mean ms per tick here, and the p99 tick estimated on the handheld (about 5.4 ns a unit) and in the browser (about 22 ns a unit)';
     tickMsSum = 0; tickN = 0;
@@ -4050,7 +4050,7 @@
     if (!c || !twins.settle(true)) { session.order.forEach(function (p) { store.hold(keyOfFile(p), session.texts[p]); }); return false; }
     if (c.user && !myCarts.has(c.id)) {
       c.title = freeTitle(c.title, c.id);
-      if (!myCarts.add({ id: c.id, title: c.title, from: c.from || 'import', at: Date.now() })) say2('Browser storage did not take ' + c.title + ' into My carts again: free some browser storage or delete a cart.', 'err');
+      if (!myCarts.add({ id: c.id, title: c.title, from: c.from || 'import', at: Date.now() })) say2('Browser storage did not take ' + c.title + ' into My games again: free some browser storage or delete a game.', 'err');
     }
     storeWhole();
     if (c.user) c.listed = myCarts.has(c.id);
@@ -4223,8 +4223,8 @@
   // the whole cart as one source: what the compiler is sent, with the begin and end markers a later import can split again
   function copyWholeCart(button, label) {
     const bundle = EP.CartFiles.bundleOf(currentProject());
-    copyOut(button, label, bundle.text, textCopyFallback(bundle.text), 'Copy whole cart');
-    if (bundle.ok === false) addLog('Copy cart: an import in the cart is broken, so the copy holds the files joined as far as they go', 'warn');
+    copyOut(button, label, bundle.text, textCopyFallback(bundle.text), 'Copy the code');
+    if (bundle.ok === false) addLog('Copy: an import in the game is broken, so the copy holds the files joined as far as they go', 'warn');
   }
   // Put the original back: the file on screen, or the whole game. What is replaced can be had back (Undo, and the Log for a whole game).
   el.revert.addEventListener('click', function () {
@@ -4416,11 +4416,11 @@
       if (ta.value !== value) return { ok: false, message: 'The code changed while the Insert was being checked; press Insert again.' };
       if (!checker) return apply();
       const known = { errors: null }, found = newErrorOf(session.active, trialOf(plan), known), bad = found.bad;
-      if (!bad) return apply(found.blind ? ' - not compiled: the cart has a syntax error' : '');
+      if (!bad) return apply(found.blind ? ' - not compiled: the game has a syntax error' : '');
       const said = bad.length > 90 ? bad.slice(0, 87) + '...' : bad, taken = Object.values(currentProject().files).join('\n');
       const alone = EP.DocsUI.pure.planProbe(value, text, what, taken);
-      if (newErrorOf(session.active, trialOf(alone), known).bad) return { ok: false, message: 'This does not compile in this cart (' + said + ').' };
-      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' + (alone.declaration ? 'It does compile at the end of the cart.' : 'It does compile in a function of its own.') };
+      if (newErrorOf(session.active, trialOf(alone), known).bad) return { ok: false, message: 'This does not compile in this game (' + said + ').' };
+      return { ok: false, message: 'This does not fit at the caret (' + said + '). ' + (alone.declaration ? 'It does compile at the end of the game.' : 'It does compile in a function of its own.') };
     };
     return checker ? checked() : loadChecker().then(checked);
   }
@@ -4545,9 +4545,9 @@
     el.embedOpen.href = location.origin + location.pathname + '?cart=' + encodeURIComponent(r.id);
     if (r.found) return;
     const known = carts.map(function (c) { return c.id; }).join(', ');
-    el.embedNote.textContent = 'No cart named ' + EMBED.cart + ' here, showing ' + r.id + '.';
+    el.embedNote.textContent = 'No game named ' + EMBED.cart + ' here, showing ' + r.id + '.';
     el.embedNote.hidden = false;
-    addLog('embed: no cart named ' + EMBED.cart + ' (carts: ' + known + '), showing ' + r.id, 'warn');
+    addLog('embed: no game named ' + EMBED.cart + ' (games: ' + known + '), showing ' + r.id, 'warn');
   }
   // The sideways Plus layout (plus_shell.js wideLayout): a Plus shell on a phone held wider than high (app mode), or in a wide embed frame that shows the handheld alone.
   // Switching between it and the upright shell releases what the thumbs held (the buttons moved under them).
@@ -4605,7 +4605,7 @@
   const consumedLinks = new Set();      // checks of links saved or closed this session: going back to them opens nothing
   const framedPage = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
 
-  function logBadCarts(found) { if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn'); }
+  function logBadCarts(found) { if (found.movedBad) addLog('the list of your games could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the games were found again', 'warn'); }
   function loadMyCarts() {
     const found = myCarts.list();
     found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, at: m.at, listed: !m.recovered }); });
@@ -4620,7 +4620,7 @@
   function rebuildPicker() { const showing = cartReady ? cartId : prefs.cart; showGameName(cartById(showing) ? showing : prefs.cart); }
   function refusePreviewEdit() {
     if (LIVE) { setStatus(['The game is edited in the project\'s files by your agent, not here.']); return; }
-    setStatus(['This is a read-only shared preview. ', { link: 'Save as my cart', fn: function () { actions.saveAs(); } }, ' to edit it.']);
+    setStatus(['This is a read-only shared preview. ', { link: 'Save as my game', fn: function () { actions.saveAs(); } }, ' to edit it.']);
     [$('previewBar'), $('previewBarMore')].forEach(function (bar) {
       bar.classList.remove('pv-pulse'); void bar.offsetWidth; bar.classList.add('pv-pulse');
     });
@@ -4731,12 +4731,12 @@
       a.href = url; a.download = name; a.hidden = true;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
-    } catch (e) { say2('Could not download here: ' + String((e && e.message) || e) + '. Copy cart puts the source on the clipboard instead.', 'warn'); return; }
-    say2('Downloading ' + name + (framedPage ? '. If nothing downloads, this framed copy of the page may block downloads: use Copy cart.' : '; check your downloads.'));
+    } catch (e) { say2('Could not download here: ' + String((e && e.message) || e) + '. Share has Copy the code instead.', 'warn'); return; }
+    say2('Downloading ' + name + (framedPage ? '. If nothing downloads, this framed copy of the page may block downloads: use Copy the code in Share.' : '; check your downloads.'));
   }
   function emberFile() {
     const p = screenProject(), b = EP.CartFiles.bundleOf(currentProject());
-    if (b.ok === false) addLog('Download .ember: an import in the cart is broken, so the file holds the files joined as far as they go', 'warn');
+    if (b.ok === false) addLog('Download .ember: an import in the game is broken, so the file holds the files joined as far as they go', 'warn');
     return { name: Share.slug(p.title) + '.ember', text: b.text };
   }
   function textCopyFallback(text) {
@@ -4766,7 +4766,7 @@
     if (cartId === id) { clearTimeout(draftTimer); draftDirty = false; powerCycle(); coldLoadCart(id); showKeptStuck(id); return; }
     pickCart(id);
   }
-  const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' carts of your own here; delete one first.';
+  const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' games of your own here; delete one first.';
   // a new My cart; returns its id, or null (nothing registered) when storage or the list had no room
   function createUserCart(spec) {
     const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
@@ -4775,7 +4775,7 @@
     const ok = writeProjectTo(id, '', spec.files, spec.tabs, spec.active) && (spec.saves === undefined || spec.saves === null || (store.set(localSaveKey, spec.saves), store.durable(localSaveKey)));
     if (!ok || !myCarts.add({ id: id, title: spec.title, from: spec.from, at: Date.now() })) {
       forgetKeys(id);
-      say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
+      say2('Browser storage did not take the game, so nothing was saved: free some browser storage and try again.', 'err');
       return null;
     }
     carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true, from: spec.from, at: Date.now(), listed: true });
@@ -4800,7 +4800,7 @@
     }).then(function (r) {
       const title = freeTitle(r.e.title);
       const id = createUserCart({ title: title, files: EP.CartBundle.split(r.text, EP.CartFiles.ENTRY).files, tabs: [], active: '', from: 'new' });   // (an example of several files is them)
-      if (!id) return { ok: false, error: 'No room for another cart of your own.' };
+      if (!id) return { ok: false, error: 'No room for another game of your own.' };
       openCart(id);
       const made = 'Made ' + title + ' from the example. It is yours to edit; the example itself is not changed.';
       say2(made);
@@ -4868,7 +4868,7 @@
   function importProject(project, name, kind) {
     const stem = String(name || '').replace(/\.[^.]*$/, '').replace(/[._-]+/g, ' ').trim();
     const untitled = !project.title && !stem;
-    const title = untitled ? freeTitle('Imported cart') : ownTitle(project.title || stem);
+    const title = untitled ? freeTitle('Imported game') : ownTitle(project.title || stem);
     const byId = kind !== 'link' && project.id ? carts.filter(function (c) { return c.user && c.id === project.id; })[0] : null;
     const byTitle = titleClash(title, '');
     const clash = byId || (byTitle && byTitle.user ? byTitle : null), from = kind === 'link' ? 'link' : 'import';
@@ -4876,12 +4876,12 @@
       const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
       if (!id) return;
       openCart(id);
-      say2((project.title || stem ? 'Imported ' + t : 'Imported a new cart') + ' as one of your carts (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
+      say2((project.title || stem ? 'Imported ' + t : 'Imported a new game') + ' as one of your games (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
     };
     if (!clash) { doNew(title); return; }
-    EP.Ui.ask({ title: 'Import ' + title, text: 'You already have a cart named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
+    EP.Ui.ask({ title: 'Import ' + title, text: 'You already have a game named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
       buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
-      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported cart.', 'ok', restoreLink(clash.id)); }
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported game.', 'ok', restoreLink(clash.id)); }
       else if (res.value === 'copy') doNew(freeTitle(title));
     });
   }
@@ -5028,7 +5028,7 @@
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? (compiledOrigin(cartById(cartId)) ? 'copy' : 'remix') : 'new' });
         if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
       };
-      EP.Ui.ask({ title: 'New cart', input: { label: 'Name', value: 'My cart', max: 48 },
+      EP.Ui.ask({ title: 'New game', input: { label: 'Name', value: 'My game', max: 48 },
         choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
         buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'create') return;
@@ -5068,19 +5068,19 @@
       const c = cartById(id || cartId);
       if (!c || !c.user) return;
       const here = c.id === cartId, nameProblem = here ? Share.nameProblem(screenProject()) : 'x';
-      const keepCopy = here && !nameProblem ? ' Download it first if you want a copy.' : '';
+      const keepCopy = !here ? '' : nameProblem ? ' (' + nameProblem + '. Rename that file if you want to download the game first.)' : ' Download it first if you want a copy.';
       EP.Ui.ask({ title: 'Delete ' + c.title + '?', text: 'The game and its saves go from this browser.' + keepCopy + ' You can put it back until you delete another one.',
         buttons: (nameProblem ? [] : [{ label: 'Download it', value: 'download' }]).concat([{ label: 'Delete', value: 'delete', kind: 'danger' }]) }).then(function (res) {
         if (res.value === 'download') { actions.downloadProject(); actions.deleteCart(c.id); return; }
         if (res.value !== 'delete') return;
         if (here) pickCart(carts.filter(function (x) { return !x.user; })[0].id);
-        if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the cart for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
+        if (!myCarts.remove(c.id)) { say2('Browser storage did not take a copy of the game for the trash, so it was not deleted.', 'err'); openCart(c.id); return; }
         carts = carts.filter(function (x) { return x.id !== c.id; });
         rebuildPicker(); refreshSavesUi();
         const putBack = function () {
           EP.Ui.closeAsk();
           const kept = myCarts.trashed();
-          if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last cart you delete can be put back.', 'warn'); return; }
+          if (!kept || kept.id !== c.id) { say2(c.title + ' is no longer kept: only the last game you delete can be put back.', 'warn'); return; }
           if (!myCarts.putBack(c.id)) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
           const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
           if (!again) return;
@@ -5092,7 +5092,7 @@
           }
           rebuildPicker(); refreshSavesUi();
           openCart(again.id);
-          say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another cart has the name).');
+          say2(again.title === c.title ? 'Put ' + again.title + ' back.' : 'Put ' + c.title + ' back as ' + again.title + ' (another game has the name).');
           if (logButton) { logButton.disabled = true; logButton.textContent = 'put back'; }
         };
         let logButton = null;
@@ -5107,7 +5107,7 @@
     saveAs: function () {
       if (!previewCart || !myCarts) return;
       const shown = previewCart;
-      EP.Ui.ask({ title: 'Save as my cart', text: 'A copy of this cart goes into My carts, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
+      EP.Ui.ask({ title: 'Save as my game', text: 'A copy of this game goes into My games, with the saves you made here. It is yours to edit.', input: { label: 'Name', value: ownTitle(shown.title), max: 48 },
         buttons: [{ label: 'Save', value: 'save', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'save' || previewCart !== shown) return;
         const title = ownTitle(res.text), same = titleClash(title, ''), clash = same && same.user ? same : null;
@@ -5116,13 +5116,13 @@
           clearTimeout(compileTimer);
           if (M && !crashed && savesFresh()) safe(function () { persistSaves(); });
           const p = screenProject(), saves = store.get(keySaves(PREVIEW_ID));
-          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared cart.', 'ok', restoreLink(clash.id)); return; }
+          if (mode === 'replace') { if (replaceCartWith(clash, p)) say2('Replaced ' + clash.title + ' with the shared game.', 'ok', restoreLink(clash.id)); return; }
           const saved = mode === 'copy' ? freeTitle(title) : title;
           const id = createUserCart({ title: saved, files: p.files, tabs: p.tabs, active: p.active, from: 'link', saves: saves });
-          if (id) { openCart(id); say2('Saved ' + saved + ' as one of your carts.'); }
+          if (id) { openCart(id); say2('Saved ' + saved + ' as one of your games.'); }
         };
         if (!clash) { finish('new'); return; }
-        EP.Ui.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a cart named ' + clash.title + '. Save this as a copy, or replace it? ' + REPLACE_NOTE,
+        EP.Ui.ask({ title: 'Replace ' + clash.title + '?', text: 'You already have a game named ' + clash.title + '. Save this as a copy, or replace it? ' + REPLACE_NOTE,
           buttons: [{ label: 'Save as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (r2) { if (r2.value === 'replace' || r2.value === 'copy') finish(r2.value); });
       });
     }
@@ -5220,7 +5220,7 @@
       if (previewLink && previewLink.check === r.check) return;
       if (consumedLinks.has(r.check)) {
         clearFragment();
-        setStatus(['That shared cart was closed. Reload the page to open it again.']);
+        setStatus(['That shared game was closed. Reload the page to open it again.']);
         return;
       }
       openPreview(r);
@@ -5230,11 +5230,11 @@
   // a shared link whose bundle hung the compiler last time: nothing compiles until the visitor chooses; the marker stays meanwhile
   function showHungLink(r) {
     const run = function () { heldLinkMarker = null; store.del(K_COMPILING); openPreview(r); };
-    const close = function () { heldLinkMarker = null; store.del(K_COMPILING); consumedLinks.add(r.check); clearFragment(); setStatus(['shared cart closed']); };
-    addLogAction('this shared cart hung the console the last time it was opened, so it was not run.', 'warn', 'Run it anyway', run);
+    const close = function () { heldLinkMarker = null; store.del(K_COMPILING); consumedLinks.add(r.check); clearFragment(); setStatus(['shared game closed']); };
+    addLogAction('this shared game hung the console the last time it was opened, so it was not run.', 'warn', 'Run it anyway', run);
     const li = el.logList.lastElementChild;
     if (li) { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Close preview'; b.addEventListener('click', close); li.appendChild(document.createTextNode(' ')); li.appendChild(b); }
-    setStatus(['this shared cart hung the console the last time it was opened, so it was not run: ', { link: 'Run it anyway', fn: run }, ' or ', { link: 'Close preview', fn: close }]);
+    setStatus(['this shared game hung the console the last time it was opened, so it was not run: ', { link: 'Run it anyway', fn: run }, ' or ', { link: 'Close preview', fn: close }]);
   }
 
   // ---- boot -----------------------------------------------------------------------------------------------------------
@@ -5258,7 +5258,7 @@
     const hit = cartById(slug) ||
       (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
       carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
-    if (!hit) return { ok: false, error: 'Cart not available locally.' };
+    if (!hit) return { ok: false, error: 'Game not available locally.' };
     if (meta && (meta.shell === 'plus' || meta.shell === 'pocket')) hit.shell = meta.shell;
     coldLoadCart(hit.id);
     rebuildPicker();
@@ -5268,12 +5268,12 @@
   // Remix / Fork: a published cart's source becomes a new editable My cart (fresh my_<slug> id, so no save or draft is shared with the original).
   // spec.source already starts with the "// remix of <slug>@<version> by <author>" header (EP.CartMarket.buildRemixSource).
   function remixMarketCart(spec) {
-    if (!myCarts || !Share || !EP.CartFiles) return { ok: false, error: 'Remix needs your My carts list, which is not available here.' };
+    if (!myCarts || !Share || !EP.CartFiles) return { ok: false, error: 'Remix needs your My games list, which is not available here.' };
     if (!spec || typeof spec.source !== 'string' || !spec.source.length) return { ok: false, error: 'There is no source to remix.' };
     const files = EP.CartBundle.split(spec.source, EP.CartFiles.ENTRY).files;   // a game of several files comes apart into them, indented as it was written
     const title = freeTitle(String(spec.title || spec.slug || 'Cart') + ' remix');
     const id = createUserCart({ title: title, files: files, tabs: [], active: '', from: 'remix' });
-    if (!id) return { ok: false, error: 'The remix could not be saved: free some browser storage or delete one of your carts.' };
+    if (!id) return { ok: false, error: 'The remix could not be saved: free some browser storage or delete one of your games.' };
     openCart(id);
     say2('Remixed ' + spec.slug + ' as ' + title + '. This is your own editable copy; the original is unchanged.', 'ok');
     return { ok: true, id: id };
@@ -5320,7 +5320,7 @@
       const t1 = document.createElement('p');
       t1.textContent = 'This link points the Market at ' + host + '.';
       const t2 = document.createElement('p');
-      t2.textContent = 'Carts there are not from Ember Team and were not checked by us. Use that Market for this visit only?';
+      t2.textContent = 'Games there are not from Ember Team and were not checked by us. Use that Market for this visit only?';
       const no = document.createElement('button'), yes = document.createElement('button');
       no.type = 'button'; yes.type = 'button';
       no.textContent = 'No, use the Ember Market'; yes.textContent = 'Yes, use ' + host;
@@ -5493,7 +5493,7 @@
       el.nosupport.hidden = false;
       const kept = store.get(keyDraft(prefs.cart));
       editor.setValue((typeof kept === 'string' && kept.length) ? kept :
-        '// The console could not start in this browser, so there is no cart to run.\n' +
+        '// The console could not start in this browser, so there is no game to run.\n' +
         '// You can still read code here.\n');
       setStatus(['no console ' + MID + ' ' + String((e && e.message) || e)]);
       refreshChip();
@@ -5617,7 +5617,7 @@
     } else coldLoadCart(prefs.cart);
     if (heldLinkMarker) showHungLink(bootLink);
     else if (!shared.ok && !shared.none) {
-      if (EMBED) { el.embedNote.textContent = 'This shared cart could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
+      if (EMBED) { el.embedNote.textContent = 'This shared game could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
       refuseLink(shared.reason);
     }
     if (stuck && stuck.notDurable) showStuckHeld(stuck.cart, stuck.marker);

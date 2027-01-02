@@ -1,6 +1,6 @@
 // node slim_check.mjs : the slim bundles (web/console/cart_bundle.js: a game's text without the spaces its lines begin with) on the REAL console page.
 //   HS=/usr/bin/chromium OUT=/some/dir [PORT=9581 DBG=9583] node tools/page_check/slim_check.mjs [repo_root]
-// Checks: a shipped game opens as the files its author wrote, CAIRNLIGHT with its 81 files too; Copy whole cart, Download .ember and Download project give them, and all of it
+// Checks: a shipped game opens as the files its author wrote, CAIRNLIGHT with its 81 files too; Copy whole game, Download .ember and Download project give them, and all of it
 // (and the delivered file itself) imports back as the same files; an example of several files opens as them; a game of the Market whose signed text is slim shows its files, its
 // stored record is not touched and the handheld export holds the delivered bytes again; a cart of the visitor's own is stored, sent and kept as he wrote it; one that is over the
 // limit with its indentation runs, and a message names the line and the column of his file. Pictures go to OUT/shots.
@@ -62,7 +62,7 @@ for (const id of ['homefire', 'cairnlight']) await section(id, async () => {
   await S.shot(id + '_open');
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
   await share('code'); await wait('window.__copied !== null', 5000);
-  check((await ev('window.__copied')) === joined, id + ': Copy whole cart copies it with its indentation');
+  check((await ev('window.__copied')) === joined, id + ': Copy whole game copies it with its indentation');
   await S.key('Escape', 'Escape', 27);
   const one = await download('ember', id + '.ember');
   check(one && fs.readFileSync(one, 'utf8') === joined, id + ': Download .ember too');

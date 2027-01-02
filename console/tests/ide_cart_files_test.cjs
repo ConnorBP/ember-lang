@@ -2,7 +2,7 @@
 // ide_cart_files_test.cjs <REPO>
 // The editor's tools across the files of a cart (plan_RETRO_CONSOLE phase F3): the symbol index over every file, go to
 // symbol and definition, completion and hints, the sprite tool's ids, consts and byte budget, the Music panel's tunes,
-// the import path jump and Copy whole cart. The page's pure parts are vm-loaded in page order (no DOM at load time).
+// the import path jump and Copy whole game. The page's pure parts are vm-loaded in page order (no DOM at load time).
 // Prints `ok <name>` or `FAIL <name>`, then `ide_cart_files_test: PASS` or `FAIL`. ASCII only.
 'use strict';
 const fs = require('fs');
@@ -248,7 +248,7 @@ section('inserting a tune is refused when another file already has that name, an
   const alone = M.planInsert(main, main.length, t, { start: true, sym: Sym.indexFor(main) });
   assert(alone.ok && alone.kase === 2 && /@entry/.test(alone.ins), 'in a one-file cart the same call adds @entry');
 });
-section('Copy whole cart is the bundle: every file, with markers a later import can split again', () => {
+section('Copy whole game is the bundle: every file, with markers a later import can split again', () => {
   const proj = { id: 'c', entry: 'main.ember', files: { 'main.ember': MAIN, 'util.ember': UTIL } };
   const b = EP.CartFiles.bundleOf(proj);
   assert(b.text.indexOf('// --- begin import: util.ember ---') >= 0 && b.text.indexOf('fn helper') > 0 && b.text.indexOf('fn start') > 0, 'both files are in it');

@@ -128,11 +128,11 @@
   // @on_reload when it has none. Only annotations in the code count: `@entry` in a comment is a word. { text } or { error }.
   function addTo(src, rgb, names) {
     src = String(src || '');
-    if (find(src)) return { error: 'This cart already has a palette.' };
+    if (find(src)) return { error: 'This game already has a palette.' };
     var code = mask(src);
-    if (/\bfn\s+load_palette\b/.test(code)) return { error: 'The cart has a function called load_palette already: give its palette text 16 colours or rename it.' };
+    if (/\bfn\s+load_palette\b/.test(code)) return { error: 'The game has a function called load_palette already: give its palette text 16 colours or rename it.' };
     var e = annotated(code, 'entry'), r = annotated(code, 'on_reload'), tick = /(^|\n)[ \t]*@on_tick\b/.exec(code);
-    if (!e && !tick) return { error: 'The cart has no @entry and no @on_tick function to set a palette beside (is this the main file?).' };
+    if (!e && !tick) return { error: 'The game has no @entry and no @on_tick function to set a palette beside (is this the main file?).' };
     var body = defaultBody(rgb, names, '        ');
     var fnText = 'fn load_palette() {\n    palette(r"""\n' + body + '\n    """);\n}\n\n';
     var call = '\n    load_palette();', edits = [];
@@ -140,7 +140,7 @@
       edits.push({ at: e.at, text: fnText }, { at: e.bodyAt, text: call });
       if (r) edits.push({ at: r.bodyAt, text: call });
     } else {
-      if (/\bfn\s+palette_(boot|reloaded)\b/.test(code)) return { error: 'The cart has a function called palette_boot or palette_reloaded already: rename it.' };
+      if (/\bfn\s+palette_(boot|reloaded)\b/.test(code)) return { error: 'The game has a function called palette_boot or palette_reloaded already: rename it.' };
       var at = tick.index + tick[1].length;
       fnText += '@entry\nfn palette_boot() -> i64 {\n    load_palette();\n    return 1;\n}\n\n';
       if (r) edits.push({ at: r.bodyAt, text: call });
@@ -212,7 +212,7 @@
     root.textContent = '';
     root.classList.add('pl');
     var head = el('p', 'pl-status', root); head.setAttribute('role', 'status');
-    var list = el('ul', 'pl-list', root); list.setAttribute('aria-label', 'The 16 colours of the cart');
+    var list = el('ul', 'pl-list', root); list.setAttribute('aria-label', 'The 16 colours of the game');
     var warns = el('ul', 'pl-warn', root); warns.setAttribute('aria-label', 'Colours that are hard to tell apart');
     var acts = el('div', 'pl-acts', root);
     var addBtn = el('button', 'tb-btn tb-main pl-add', acts, 'Give it its own colours'); addBtn.type = 'button'; addBtn.hidden = true;
@@ -324,7 +324,7 @@
       st.writing = true;
       try { ext.apply(e.from, e.to, e.text, e.from, e.from, 'palette'); } finally { st.writing = false; }
       render();
-      head.textContent = 'The cart has a palette now: the console\'s own colours, named. Change any of them; Undo removes it.';
+      head.textContent = 'The game has a palette now: the console\'s own colours, named. Change any of them; Undo removes it.';
     });
     resetBtn.addEventListener('click', function () { resetBtn.hidden = true; if (host.reset) host.reset(); });
     other.addEventListener('click', function () { if (st.where && host.openFile) host.openFile(st.where, function () { render(); }); });

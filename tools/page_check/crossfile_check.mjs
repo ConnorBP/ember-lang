@@ -14,6 +14,7 @@ import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
 import CT from '../../console/tests/cart_text.cjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -129,7 +130,6 @@ const ART = `fn load_sprites() {
 `;
 const MAIN = `import "util.ember";
 import "art.ember";
-import { openGame, tool } from './person.mjs';
 
 global px: i64 = 76;
 
@@ -412,7 +412,7 @@ await sect('shipped', async () => {
   await shot('shipped_goto_room');
   await ev("(function () { window.__copied = null; navigator.clipboard.writeText = function (t) { window.__copied = t; return Promise.resolve(); }; })()");
   await clickSel('#btnShare'); await clickSel('.dlg-share [data-act=code]'); await wait('window.__copied !== null', 2000);
-  check((await ev('window.__copied')) === CT.readCart('homefire', root), 'shipped: Copy whole cart on the stock cart copies the files as their author wrote them, joined');
+  check((await ev('window.__copied')) === CT.readCart('homefire', root), 'shipped: Copy whole game on the stock cart copies the files as their author wrote them, joined');
   await key('Escape', 'Escape', 27); await wait("!document.querySelector('.dlg-share')", 5000);
   await g.nav('http://127.0.0.1:' + PORT + '/web/console/README.md'); await wipeKeys(); await g.nav(URL0);
   await wait('window.EP && EP.App && EP.App.state.loaded', 90000);

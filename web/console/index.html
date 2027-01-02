@@ -218,19 +218,19 @@
       <section class="panel" id="savesPanel" role="tabpanel" aria-labelledby="btnSaves">
         <div class="saves" id="savesBody">
           <h3 class="saves-have" id="savesCount"></h3>
-          <p class="saves-where" id="savesWhere">Saves live in this browser, at this address only. To move them, export a save file here and import it at the other address or browser.</p>
+          <p class="saves-where" id="savesWhere">Saves live in this browser, at this address only. To move them, save them to a file here and bring that file in at the other place.</p>
           <div class="saves-row">
-            <button type="button" class="tb-btn" id="btnSavesExport" disabled>Export save file</button>
-            <button type="button" class="tb-btn" id="btnSavesImport" disabled>Import save file</button>
-            <button type="button" class="tb-btn" id="btnSavesClear" disabled>Clear this cart's saves</button>
+            <button type="button" class="tb-btn" id="btnSavesExport" disabled>Save them to a file</button>
+            <button type="button" class="tb-btn" id="btnSavesImport" disabled>Bring in a file</button>
+            <button type="button" class="tb-btn" id="btnSavesClear" disabled>Delete this game's saves</button>
             <input type="file" id="savesFile" class="sr" tabindex="-1" aria-hidden="true">
           </div>
           <div class="saves-row" id="worldsRow" hidden>
-            <button type="button" class="tb-btn" id="btnWorldsExport">Export this cart's worlds</button>
-            <button type="button" class="tb-btn" id="btnWorldsImport">Import worlds</button>
+            <button type="button" class="tb-btn" id="btnWorldsExport">Save its worlds to a file</button>
+            <button type="button" class="tb-btn" id="btnWorldsImport">Bring in worlds</button>
             <button type="button" class="tb-btn" id="btnWorldsSeed" hidden>Copy seed</button>
             <input type="file" id="worldsFile" class="sr" tabindex="-1" aria-hidden="true">
-            <span class="saves-note" id="worldsNote">Worlds you built are too large for the save file: they go in a file of their own, one for each cart.</span>
+            <span class="saves-note" id="worldsNote">Worlds you built are too large for that file: they go in one of their own, one for each game.</span>
           </div>
           <div class="saves-row" id="savesPrevRow" hidden>
             <button type="button" class="tb-btn" id="btnSavesPrev">Put back previous saves</button>
@@ -289,7 +289,7 @@
             <tr><td class="kk"><kbd>Tab</kbd><span class="kor">/</span><kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>indent / dedent</td></tr>
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>/</kbd></td><td>comment lines</td></tr>
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>S</kbd> <span class="kor">or</span> <kbd>Ctrl/Cmd</kbd>+<kbd>Enter</kbd></td><td>compile now</td></tr>
-            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>reset the cart</td></tr>
+            <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>restart the game</td></tr>
             <tr><td class="kk"><kbd>Esc</kbd></td><td>close, in order: suggestions, snippet mode, the find bar or go to box, the info card; otherwise back to the console</td></tr>
             <tr><td colspan="2"><strong>Sprite editor</strong> (the single-key rows work only while its canvas has focus)</td></tr>
             <tr><td class="kk"><kbd>Alt</kbd>+<kbd>P</kbd> <em>focus in the code; Option+P on macOS</em></td><td>open the sprite editor on the sprite at the caret, or its New form when the caret is not in one</td></tr>
@@ -341,7 +341,7 @@
       </div>
       <div class="statusbar" id="statusbar">
         <span class="chip chip-idle" id="statusChip">IDLE</span>
-        <span class="chip chip-paused" id="blChip" hidden title="The cart has set the screen backlight low. Reset restores 100.">backlight</span>
+        <span class="chip chip-paused" id="blChip" hidden title="The game has turned the light of the screen down. Restart brings it back.">backlight</span>
         <span class="status-text" id="statusText" aria-live="polite">loading the console</span>
       </div>
     </section>

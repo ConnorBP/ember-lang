@@ -567,7 +567,7 @@
       showEmpty();
       clear(E.mapSel);
       if (!cartScan.all.length) {
-        var o0 = h('option', '', 'No maps in cart');
+        var o0 = h('option', '', 'No maps in game');
         o0.value = '-1';
         E.mapSel.appendChild(o0);
         return;

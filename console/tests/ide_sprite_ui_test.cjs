@@ -286,7 +286,7 @@ async function main() {
     // read-only
     const R = setup(TEXT, { readOnly: true });
     R.open();
-    check(/read-only: no cart is loaded/.test(R.status()), 'read-only: the note');
+    check(/read-only: no game is loaded/.test(R.status()), 'read-only: the note');
     R.stroke([[0, 0], [3, 0]]);
     eq(R.applies().length, 0, 'read-only: a stroke writes nothing');
     check(R.st.els.newBtn.disabled && R.st.tools['tool-pen'].disabled, 'read-only: New and the tools are disabled');
@@ -508,7 +508,7 @@ async function main() {
     const s = T.ta.value.indexOf('sprite(r"""');
     T.X.typeAt(s, 6, 'sprint');
     check(!T.ui.isOpen(), 'edit: breaking the call closes the panel');
-    check(T.calls.logs.some((m) => m === 'sprite editor closed: the cart text was replaced'), 'edit: the close is reported');
+    check(T.calls.logs.some((m) => m === 'sprite editor closed: the game text was replaced'), 'edit: the close is reported');
     // buffer switch
     const B = setup(TEXT); B.open();
     B.X.setBuffer('fn x() {}\n');
