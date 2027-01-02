@@ -24,6 +24,7 @@
 //     may live in a register, and a home nobody names is not written at all (addressed, needs_no_home): the memory check.
 //   * agg_exts holds every byte an address into a described aggregate can reach. It is not serialized; a loaded function has none, and then
 //     everything from the address to the top counts as reached (aggregate).
+//   * a place may be written while another word is still read from it: two words are read before either is written (ahead_of).
 //   * every register is written before it is read, holds one kind of value and has one home; a pair lies in two neighbours: facts, reads_ok,
 //     place. Otherwise the function runs canonically.
 //   * an operation whose meaning hangs on a type has one: thin_defs for those with a target register, step for the others.
@@ -976,6 +977,20 @@ struct Decoder {
     int32_t at(VReg v) const { return v == 0 ? 0 : loc[v]; }
     int32_t at2(VReg v) const { return loc[v] + 8; }   // the second word of a pair (registers are neighbours in the table, slots in the frame)
     int32_t to(VReg v) { return v == 0 ? (dry() ? 8 : scratch()) : loc[v]; }
+    // Two words move as one: both are read before either is written. They move one after the other, so where the first write meets what is still
+    // to be read (places of loaded code may overlap; the lowering never makes them so), that is taken into a scratch register before.
+    int32_t ahead_of(int32_t written, int32_t l) {
+        if (is_const(l) || l == 0 || written >= l + 8 || l >= written + 8) return l;
+        const int32_t t = scratch();
+        put(l % 8 == 0 ? OP_MOV : OP_LDFW, t, l);
+        return t;
+    }
+    int32_t out_of_frame(int32_t l) {   // ... and the first write may go anywhere in the frame
+        if (l >= 0) return l;
+        const int32_t t = scratch();
+        put(OP_MOV, t, l);
+        return t;
+    }
     // A float register in the frame holds an f32 there as four bytes: it is read into and written from a scratch register.
     int32_t at_flt(VReg v) {
         if (dry() || v == 0 || loc[v] >= 0 || !f32[v]) return at(v);
@@ -1035,7 +1050,7 @@ struct Decoder {
         case ThinOp::Move:
             if (is_pair_bc(ty)) {
                 if (!is_two(in.src1) || d == 0 || d == in.src1 + 1) return false;
-                if (!dry()) { put(OP_MOV, at(d), at(in.src1)); put(OP_MOV, at2(d), at2(in.src1)); }
+                if (!dry()) { const int32_t second = ahead_of(at(d), at2(in.src1)); put(OP_MOV, at(d), at(in.src1)); put(OP_MOV, at2(d), second); }
             } else if (is_float_bc(ty)) {
                 if (!is_flt(in.src1)) return false;
                 if (!dry()) {
@@ -1231,10 +1246,9 @@ struct Decoder {
             if (gc && (ty->is_lambda || is_root(o + 8))) return false;
             if (!frame_slot_ok(fs, o, 16)) return false;
             if (dry()) return true;
-            for (int i = 0; i < 2; ++i) {
-                const int32_t a = i ? at2(d) : at(d), l = slot_loc(o + 8 * i);
-                if (l) put(OP_MOV, a, l); else put(OP_LDFW, a, o + 8 * i);
-            }
+            const int32_t l0 = slot_loc(o), l1 = slot_loc(o + 8), second = ahead_of(at(d), l1 ? l1 : o + 8);
+            if (l0) put(OP_MOV, at(d), l0); else put(OP_LDFW, at(d), o);
+            if (second % 8 == 0) put(OP_MOV, at2(d), second); else put(OP_LDFW, at2(d), second);
             return true;
         }
         if ((gc && o != 0 && is_root(o)) || !frame_slot_ok(fs, o, 8)) return false;
@@ -1260,10 +1274,9 @@ struct Decoder {
         if (is_pair_bc(ty)) {
             if (!is_two(in.src1) || !frame_slot_ok(fs, o, 16)) return false;
             if (dry()) return true;
-            for (int i = 0; i < 2; ++i) {
-                const int32_t b = i ? at2(in.src1) : at(in.src1), l = slot_loc(o + 8 * i);
-                if (l) put(OP_MOV, l, b); else put(OP_STFW, o + 8 * i, b, 0, 0, 8);
-            }
+            const int32_t l0 = slot_loc(o), l1 = slot_loc(o + 8), second = ahead_of(l0 ? l0 : o, at2(in.src1));
+            if (l0) put(OP_MOV, l0, at(in.src1)); else put(OP_STFW, o, at(in.src1), 0, 0, 8);
+            if (l1) put(OP_MOV, l1, second); else put(OP_STFW, o + 8, second, 0, 0, 8);
             return true;
         }
         if (!is_int(in.src1)) return false;
@@ -1292,7 +1305,7 @@ struct Decoder {
         }
         if (is_pair_bc(ty)) {
             if (d == 0 || d == in.src1 || o > INT32_MAX - 8) return false;
-            if (!dry()) { put(OP_LDA, at(d), at(in.src1), o); put(OP_LDA, at2(d), at(in.src1), o + 8); }
+            if (!dry()) { const int32_t b = ahead_of(at(d), at(in.src1)); put(OP_LDA, at(d), b, o); put(OP_LDA, at2(d), b, o + 8); }
             return true;
         }
         const int32_t w = in.meta.width;
@@ -1315,7 +1328,10 @@ struct Decoder {
         }
         if (is_pair_bc(ty)) {
             if (!is_two(in.src1) || o > INT32_MAX - 8) return false;
-            if (!dry()) { put(OP_STA, at(in.src2), at(in.src1), o); put(OP_STA, at(in.src2), at2(in.src1), o + 8); }
+            if (!dry()) {
+                const int32_t to_ = out_of_frame(at(in.src2)), second = out_of_frame(at2(in.src1));
+                put(OP_STA, to_, at(in.src1), o); put(OP_STA, to_, second, o + 8);
+            }
             return true;
         }
         const int32_t w = in.meta.width;

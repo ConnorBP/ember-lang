@@ -163,6 +163,15 @@ void hand_made() {
         by_hand("a cast without a type and without a target", 0, m);
         ok(run({m.f}, bc::BF_None).trapped, "a cast without a type traps");
     }
+    for (int how = 0; how < 2; ++how) {   // a slice is stored, or moved, to a place eight bytes on from its own: its length is read before it is written over
+        Maker m;
+        ThinInstr& g = m.op(ThinOp::LoadGlobal, 1, 0, 0, &kSliceI64); g.meta.base_kind = AbsFixup::GlobalsBase; g.meta.addend = 64; g.meta.frame_off = -32;
+        if (how == 0) m.store(-24, 1, &kSliceI64);
+        else { m.load(9, -32); m.op(ThinOp::Move, 3, 1, 0, &kSliceI64).meta.frame_off = -24; }
+        m.load(5, -16); m.ret(5);
+        by_hand(how == 0 ? "a slice stored over its own length" : "a slice moved over its own length", 0, m);
+        ok(run({m.f}, bc::BF_None).value == g_globals[9], "the length of the slice arrives");
+    }
     {   // two words do not come back from a native: the register behind the result keeps what it held
         Maker m;
         m.konst(3, 1000); m.konst(1, 1); m.native("add3", 2, {1, 1, 1}, &kSliceI64); m.ret(3);

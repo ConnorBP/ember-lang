@@ -27,6 +27,7 @@
 //   * an address in the frame only goes up from where it was taken (may_touch, add): below it the decoder keeps words in registers;
 //   * a number is loaded or stored behind an address with a width of 1, 2, 4 or 8, and an index has a step of at least 1;
 //   * a cast names its type;
+//   * a result is not read after another instruction has written over its place (native code keeps the value, the interpreter may not);
 //   * the second word of a slice that is passed is the register behind the first one, or that one is as good (call).
 #include "thin_ir_memory.hpp"
 
@@ -84,6 +85,7 @@ struct Val {
     bool is_unsigned = false; // Cond
     bool opposite = false;    // Cond
     bool nonneg_b = false;    // Cond: b is not negative
+    bool lost = false;        // Any: a result whose place another instruction has written over since; it may not be read any more
     bool paired = false;      // SlicePtr in a register that was defined together with the next one, as two words
     uint8_t cut = 0;          // Any: the number is known to fit this type (cut_code), 0: only 64 bits
     uint8_t pred = 0;         // Cond
@@ -94,7 +96,7 @@ struct Val {
     Term a, b;
     bool operator==(const Val& o) const {
         return kind == o.kind && life == o.life && read_only == o.read_only && nonneg == o.nonneg && is_unsigned == o.is_unsigned &&
-               opposite == o.opposite && nonneg_b == o.nonneg_b && paired == o.paired && cut == o.cut && pred == o.pred && lo == o.lo && hi == o.hi && len == o.len && esz == o.esz && vn == o.vn &&
+               opposite == o.opposite && nonneg_b == o.nonneg_b && lost == o.lost && paired == o.paired && cut == o.cut && pred == o.pred && lo == o.lo && hi == o.hi && len == o.len && esz == o.esz && vn == o.vn &&
                sid == o.sid && a == o.a && b == o.b;
     }
     bool operator!=(const Val& o) const { return !(*this == o); }
@@ -380,7 +382,11 @@ private:
         clear_slots(s, lo, hi);
         for (auto it = std::lower_bound(homes_.begin(), homes_.end(), lo - 15, [](const Home& h, int64_t v) { return h.lo < v; });
              it != homes_.end() && it->lo < hi; ++it)
-            if (lo < it->hi && !(named && (!it->written || it->v == self || (two && it->v == self + 1)))) set_reg(s, it->v, {});
+            if (lo < it->hi && !(named && (!it->written || it->v == self || (two && it->v == self + 1)))) {
+                Val gone;
+                gone.lost = named;
+                set_reg(s, it->v, gone);
+            }
     }
     // Somebody who holds a slice of the frame may have written it.
     void clobber_lent(State& s) const { for (const auto& r : lent_) clobber(s, r.first, r.second); }
@@ -769,6 +775,9 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
 bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     const Type* t = in.meta.type;
     const int64_t fo = in.meta.frame_off;
+    bool lost = reg(s, thin_src1_use(in)).lost || reg(s, in.src2).lost || (in.op == ThinOp::CopyBytes && reg(s, in.dst).lost);
+    for (VReg v : in.args) lost |= reg(s, v).lost;
+    if (lost) return no("reads a result whose place was written over");
     // One word with the type of a struct or an array: the code generators need not agree on how many of its bytes are meant. Addresses
     // name the type behind them, calls and copies have their own rules.
     if (is_aggregate(in.meta.type) && !empty_struct(in.meta.type) && in.op != ThinOp::IndexAddr && in.op != ThinOp::FieldAddr && in.op != ThinOp::CopyBytes && !is_call(in.op))
@@ -1167,6 +1176,7 @@ void Fn::branch(State& s, const Val& c, bool taken) const {
 Val Fn::meet(const Val& x, const Val& y) const {
     if (x == y) return x;
     Val r;
+    if (x.lost || y.lost) { r.lost = true; return r; }
     r.nonneg = x.nonneg && y.nonneg;
     if (x.vn == y.vn) r.vn = x.vn;
     auto fits = [](const Val& v, uint8_t code) {
@@ -1481,6 +1491,9 @@ bool Fn::run(std::string* err) {
         for (size_t i = 0; i < f_.blocks[b].instrs.size(); ++i)
             if (!step(s, b, i, f_.blocks[b].instrs[i]) || !why_.empty())
                 return refuse((why_.empty() ? std::string("refused") : why_) + " (block " + std::to_string(f_.blocks[b].id) + ", instruction " + std::to_string(i) + ")");
+        const ThinTerm& end = f_.blocks[b].term;
+        if ((end.kind == TermKind::Branch && reg(s, end.cond).lost) || (end.kind == TermKind::Return && !f_.frame.returns_struct_by_ptr && f_.ret_type && !f_.ret_type->is_void() && reg(s, end.ret).lost))
+            return refuse("reads a result whose place was written over");
         if (!leave(s, f_.blocks[b].term)) return refuse(why_);
     }
     return true;
