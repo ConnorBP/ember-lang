@@ -194,7 +194,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `page_first.js`, `page_sign.js`, `console.css`, `ui_kit.css`, `page_load.js`, `ui_kit.js`, `ui_workspace.js`, `my_published.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
+  today that is `index.html`, `page_first.js`, `page_sign.js`, `console.css`, `ui_kit.css`, `page_load.js`, `ui_kit.js`, `ui_workspace.js`, `keys_card.js`, `my_published.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
   the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -312,9 +312,13 @@ iframes with the portfolio's attributes, at the card's real sizes too.
 | D-pad | arrow keys or W A S D |
 | A | Z, J or Space |
 | B | X or K |
+| X, Y | C or U, V or I |
+| L1 R1, L2 R2, L3 R3 | Q E, R F, G H |
 | START | Enter |
 | SELECT | Shift |
 
+Two whole hands that each lie together: W A S D with J K and U I above them, or the arrows with Z X C V. The card behind the **?** (`keys_card.js`) draws them as little keys: only what the
+game in hand reads (`usesOf()` goes through its code), the buttons of a gamepad instead when one is connected, always inside the window and never over the picture (`place()`).
 Keys work while the console (or the page body) has focus; Esc in the editor returns focus to the console.
 Touch and mouse work on the on-screen buttons, several fingers at once.
 
@@ -350,7 +354,7 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 
 ## Files
 
-`index.html`, `page_first.js`, `page_sign.js`, `console.css`, `ui_kit.css`, `page_load.js`, `ui_kit.js`, `ui_workspace.js`, `my_published.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
+`index.html`, `page_first.js`, `page_sign.js`, `console.css`, `ui_kit.css`, `page_load.js`, `ui_kit.js`, `ui_workspace.js`, `keys_card.js`, `my_published.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
 plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js`, `music_ear.js` and `ide_music.js` (classic scripts, no external code;
 no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
 **Music panel.** The Music tab loads `music_kit.js`, `music_find.js`, `music_ear.js` and then `ide_music.js` the first time it is opened, and not before.

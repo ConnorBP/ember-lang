@@ -25,7 +25,7 @@
   <main class="grid" id="grid">
     <section class="console-col" id="consoleCol" aria-label="Console">
       <div class="shell" id="shell" tabindex="0" role="application" data-console-shell="pocket"
-           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, C and V for X and Y, Q and E for L1 and R1, R and F for L2 and R2, G and H for L3 and R3, Enter for START, Shift for SELECT. W A S D is also the left stick and the arrow keys the right stick. Any standard gamepad works too.">
+           aria-label="Ember Pocket console. Keys: arrow keys or W A S D for the d-pad, Z, J or Space for A, X or K for B, C or U for X, V or I for Y, Q and E for L1 and R1, R and F for L2 and R2, G and H for L3 and R3, Enter for START, Shift for SELECT. W A S D is also the left stick and the arrow keys the right stick. Any standard gamepad works too.">
         <aside class="plus-wing plus-wing-l plus-only" id="wingL" aria-label="Left shoulder buttons">
           <button type="button" class="wing-btn wing-trig wing-l2 plus-only" data-bit="12" id="btnL2" aria-label="L2 trigger (R)">
             <span class="wing-key" aria-hidden="true">R</span>
@@ -103,8 +103,8 @@
               <span class="arm arm-l"></span><span class="arm arm-r"></span><span class="arm arm-u"></span><span class="arm arm-d"></span>
               <span class="hub"></span>
             </button>
-            <button type="button" class="abtn btn-x plus-only" data-bit="8" id="btnX" aria-label="X button (C)"><span>X</span></button>
-            <button type="button" class="abtn btn-y plus-only" data-bit="9" id="btnY" aria-label="Y button (V)"><span>Y</span></button>
+            <button type="button" class="abtn btn-x plus-only" data-bit="8" id="btnX" aria-label="X button (C or U)"><span>X</span></button>
+            <button type="button" class="abtn btn-y plus-only" data-bit="9" id="btnY" aria-label="Y button (V or I)"><span>Y</span></button>
             <button type="button" class="abtn btn-b" data-bit="5" id="btnB" aria-label="B button (X or K)"><span>B</span></button>
             <button type="button" class="abtn btn-a" data-bit="4" id="btnA" aria-label="A button (Z, J or Space)"><span>A</span></button>
             <button type="button" class="stick-click btn-r3 plus-only" data-bit="19" id="btnR3" aria-label="R3 right stick click (H)"><span>R3</span></button>
@@ -119,42 +119,11 @@
             <span class="tb-note" id="soundNote" hidden>tap to enable sound</span>
             <button type="button" class="info-btn" id="infoBtn" aria-label="Keys and controls" aria-expanded="false" aria-controls="keymap" aria-describedby="keymap"><span aria-hidden="true">?</span></button>
             <div class="keymap" id="keymap" role="region" aria-label="Keys and controls" hidden>
-              <div class="km-head"><span class="km-title">KEYS</span><span class="km-lines" aria-hidden="true"><i class="s1"></i><i class="s2"></i></span></div>
-              <dl class="km-list km-game km-fine">
-                <dt>D-pad</dt><dd><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
-                <dt>A</dt><dd><kbd>Z</kbd> <kbd>J</kbd> or <kbd>Space</kbd></dd>
-                <dt>B</dt><dd><kbd>X</kbd> or <kbd>K</kbd></dd>
-                <dt>START</dt><dd><kbd>Enter</kbd></dd>
-                <dt>SELECT</dt><dd><kbd>Shift</kbd></dd>
-                <dt>X / Y</dt><dd><kbd>C</kbd> <kbd>V</kbd></dd>
-                <dt>L1 / R1</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd>
-                <dt>L2 / R2</dt><dd><kbd>R</kbd> <kbd>F</kbd></dd>
-                <dt>L3 / R3</dt><dd><kbd>G</kbd> <kbd>H</kbd></dd>
-                <dt>Left stick</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dd>
-                <dt>Right stick</dt><dd><kbd>&larr;</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></dd>
-                <dt>Gamepad</dt><dd>any standard controller</dd>
-                <dt>Mute</dt><dd><kbd>M</kbd> or the speaker button</dd>
-                <dt>Menu</dt><dd><kbd>Shift</kbd>+<kbd>Enter</kbd> (Select+Start)</dd>
-              </dl>
+              <div class="km-hands"></div>
+              <div class="km-row"></div>
               <div class="km-mouse"><label><input type="checkbox" id="chkMouseLook"> Mouse look (click the screen; Esc leaves)</label></div>
-              <dl class="km-list km-game km-touch">
-                <dt>Touch</dt><dd>D-pad, A, B, START and SELECT: the buttons on the console</dd>
-                <dt>Mute</dt><dd>the speaker button on the console</dd>
-              </dl>
-              <div class="km-sub">In the editor</div>
-              <dl class="km-list km-ed km-fine">
-                <dt>Undo</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Z</kbd></dd>
-                <dt>Redo</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></dd>
-                <dt>Find</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>F</kbd></dd>
-                <dt>Go to</dt><dd><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd></dd>
-              </dl>
-              <dl class="km-list km-ed km-touch">
-                <dt>Buttons</dt><dd>Undo, Redo, Find and Go to line stand above the code</dd>
-              </dl>
-              <dl class="km-list km-ed km-ph">
-                <dt>Buttons</dt><dd>Undo, Redo, Find and Go to are in the editor's ... menu</dd>
-              </dl>
-              <button type="button" class="km-more" id="kmMore">More keys: Docs &gt; Keys</button>
+              <p class="km-words"></p>
+              <button type="button" class="km-more" id="kmMore">More keys</button>
             </div>
           </div>
         </div>
@@ -184,6 +153,12 @@
             <label class="menu-i tb-check" title="When the code changes, the game goes on where it is. Without this it starts again."><input type="checkbox" id="chkKeep" checked> <span>Keep playing while I edit</span></label>
             <label class="menu-i tb-check" title="The slow way to run a game, for looking for a fault in the fast one (also ?backend=interp)"><input type="checkbox" id="chkInterp"> <span>Run on the interpreter (slower)</span></label>
             <span class="menu-app" id="menuApp"></span>
+            <div class="menu-keys" role="group" aria-label="In the code">
+              <button type="button" class="tb-btn menu-i" data-for="btnUndo">Undo <kbd>Ctrl Z</kbd></button>
+              <button type="button" class="tb-btn menu-i" data-for="btnRedo">Redo <kbd>Ctrl Shift Z</kbd></button>
+              <button type="button" class="tb-btn menu-i" data-for="btnFind">Find and replace <kbd>Ctrl F</kbd></button>
+              <button type="button" class="tb-btn menu-i" data-for="btnGoto">Go to a name or a line <kbd>Ctrl Shift O</kbd></button>
+            </div>
             <a class="tb-btn menu-i" href="agent/" target="_blank" rel="noopener">Make games with your own AI agent</a>
             <button type="button" class="tb-btn menu-i" id="btnAbout" aria-haspopup="dialog">About Ember Pocket</button>
           </div>
@@ -278,7 +253,7 @@
           <p class="doc-status" id="docsStatus" role="status">Loading the docs when this panel opens.</p>
           <div id="docsRoot"></div>
           <section id="docsKeys" class="docs-keys" hidden>
-            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, C and V, Q and E, R and F, G and H, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
+            <p class="api-note" id="docsKeysNote">Game keys (arrows or WASD, Z or J, X or K, C or U, V or I, Q and E, R and F, G and H, Enter, Shift) work while the console has focus, not while you type in the editor, the find bar or the go to box.</p>
             <table class="api-table" id="docsKeysTable">
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>undo</td></tr>
             <tr><td class="kk"><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> <span class="kor">or</span> <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>redo</td></tr>
@@ -420,6 +395,7 @@
 <script src="my_carts.js"></script>
 <script src="files_ui.js"></script>
 <script src="handheld_export.js"></script>
+<script src="keys_card.js"></script>
 <script src="my_published.js"></script>
 <script src="ui_open.js"></script>
 <script src="ui_sprites.js"></script>

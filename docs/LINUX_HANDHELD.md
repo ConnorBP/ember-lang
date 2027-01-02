@@ -226,7 +226,7 @@ Testing without a display: `--pointer-script "t:x,y,d|m|u;..."` feeds a scripted
 | D-Pad | D-Pad or Left Analog Stick (past 12,000 of 32,767) | Arrow keys or `WASD` |
 | Left stick (`stick(0, ..)`) | Left analog stick, -127..127 after a deadzone (default 4096 raw, `EMBER_POCKET_STICK_DEADZONE` overrides) | `W A S D` |
 | Right stick (`stick(1, ..)`) | Right analog stick | Arrow keys |
-| **X** / **Y** (buttons 8, 9) | `X` (west) / `Y` (north) | `C` / `V` |
+| **X** / **Y** (buttons 8, 9) | `X` (west) / `Y` (north) | `C` / `V` or `U` / `I` |
 | **L1** / **R1** (buttons 10, 11) | Shoulders | `Q` / `E` |
 | **L2** / **R2** (buttons 12, 13) | Triggers (digital on the ANS13; an analog trigger counts past half travel) | `R` / `F` |
 | **A** | South (`A`) | `Z`, `J`, or `Space` |

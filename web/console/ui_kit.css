@@ -63,6 +63,8 @@ html.ph { --tap: 44px; }
 .menu-i.tb-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
 @media (hover: hover) { .menu-i:hover { background: color-mix(in srgb, var(--text) 9%, transparent) !important; } }
 .menu-app { display: contents; }
+.menu-keys { margin: 4px 0; padding: 4px 0; border: solid var(--line); border-width: 1px 0; } .menu-keys .menu-i { display: flex; justify-content: space-between; gap: 12px; }
+.menu-keys kbd { font: 500 12px var(--mono); color: var(--muted); } html.ph .menu-keys { display: none; }
 .acc-name { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- the dialog ---- */

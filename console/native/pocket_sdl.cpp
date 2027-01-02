@@ -539,8 +539,8 @@ struct InputState {
             case SDL_SCANCODE_X:      case SDL_SCANCODE_K: bit = kBtnB;      break;
             case SDL_SCANCODE_RETURN:                      bit = kBtnStart;  break;
             case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: bit = kBtnSelect; break;
-            case SDL_SCANCODE_C: bit = kPadX;  break;
-            case SDL_SCANCODE_V: bit = kPadY;  break;
+            case SDL_SCANCODE_C: case SDL_SCANCODE_U: bit = kPadX; break;   // (U I lie above J K: W A S D and these are two whole hands, like the arrows and Z X C V)
+            case SDL_SCANCODE_V: case SDL_SCANCODE_I: bit = kPadY; break;
             case SDL_SCANCODE_Q: bit = kPadL1; break;
             case SDL_SCANCODE_E: bit = kPadR1; break;
             case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_G: bit = kPadL3; break;   // sprint (the left stick's click)
