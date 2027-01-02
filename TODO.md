@@ -2346,12 +2346,20 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 
 ## The glow in few stages (2027-01-01, `perf/halo-cpu`)
 What a stage costs and how a chip finds its way: `docs/planning/plan_DISPLAY.md`, section 19; the code: `console/display/display_gl.cpp` (`find_way`, `small_passes`), `console/display/display_way.hpp`, `console/native/driver_watch.hpp`, `tools/display/display.js`.
-Measured on the ANS13, processor time of all threads a picture, sound on, before and after: with the passes, which the ArkOS handhelds take, Ridge Run 13.5 to 10.1 ms, Mosskeep 9.9 to 6.6, the menu 8.6 to 2.7; with the dispatch Ridge Run 8.0 both times, Mosskeep 4.9 to 4.7, the menu 3.8 to 2.0.
-- [x] A chip nobody has tried finds its way by itself: the dispatch, three passes, the seven of 2026, the flat screen. Each start notes what it is about to do; whatever hangs, crashes, is refused or loses its context costs one start and the next takes the surer way (`display_way_test`: a hang at every call, from every way, in each of three starts). A driver that hangs before anything was shown is left by a start of the program's own.
+Measured on the ANS13, processor time of all threads a picture, sound on, before and after: with the passes (seven before, three after) Ridge Run 13.5 to 10.1 ms, Mosskeep 9.9 to 6.6, the menu 8.6 to 2.7; with the dispatch Ridge Run 8.0 both times, Mosskeep 4.9 to 4.7, the menu 3.8 to 2.0.
+- [x] A driver nobody has tried draws as it always did, with the seven passes: no trial, no note, no watch. The ANS13's driver draws with the dispatch. `EMBER_HALO=try` in `emberpocket/ember.conf` asks for the trial, without the line the old way is back (`display_way_test` 11 to 13, `test_display_gl.sh` 5).
+- [x] The trial: dispatch, three passes, the seven, the flat screen. Each start notes what it is about to do; whatever hangs, crashes, is refused or loses its context costs one start and the next takes the surer way (`display_way_test`: a hang at every call, from every way, in each of three starts). A driver that hangs before anything was shown is left by a start of the program's own.
+- [ ] The trial for everybody (`perf/halo-trial`). Before that:
+  - [ ] Writing the note is no step of the driver: a slow card must change nothing.
+  - [ ] A way that was good goes down only after two failures in a row; a power switch in the first pictures counts only when nothing else explains it; one lost context costs nothing, a second in the same start does.
+  - [ ] A way that was lost is tried again after an update of the program and after twenty good starts on the lower one, at most three times; the settings screen says what is drawn and can ask for a new trial.
+  - [ ] A driver's crash in a step of the display's is not written against the game.
+  - [ ] A test that runs the real program's watch and restart, with faults switched at the driver's calls.
+  - [ ] Two programs at once on one folder.
 - [x] Three small passes instead of seven, native and on the web page, with the same picture: 2 of 255 from the old one at most, on the handheld too.
 - [x] The border in one draw, only the rows of a picture that changed, no uniform twice, no turn of the loop for nothing.
 - [x] The menu's sparks and blinks change together in every third tick: two ticks of three nothing goes to the chip.
-- [ ] On the two ArkOS handhelds (Mali-G31, driver r6p0): their first start with this version tries the three passes against the seven they have, then the dispatch. The line `DISPLAY halo=...` in `log.txt` says what came of it. It takes some seconds longer, once.
+- [ ] On the two ArkOS handhelds (Mali-G31, driver r6p0): the trial by hand, with `EMBER_HALO=try`. The line `DISPLAY halo=...` in `log.txt` says what came of it. Until then they gain nothing by the fewer stages.
 - [ ] The games' title screens that move something in every tick (Ridge Run, Blaze Maze, Kiln Stack and others) could rest like the menu does now.
 - [ ] The display still takes about 1.9 ms of the game's thread for each picture with the dispatch: the swap 0.55, the dispatch 0.31, the picture's rows 0.23, the window with its border and clearing 0.42. All of it is the driver's own work for a call; only a picture less makes it less.
 - [ ] In Ridge Run the game's thread waits 0.5 ms in every tick for the sound thread's lock (`AudioSynth::queue_events`): no work, but time.

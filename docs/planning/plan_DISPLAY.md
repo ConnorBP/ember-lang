@@ -1076,7 +1076,7 @@ The driver's calls are 8.3 ms of the main thread in every picture, all real work
 | the order before | 17.1 |
 | **The tick really beside the chip.** `glFlush` starts the passes into textures, but the driver leaves the window's pass for the swap (6 ms after a flush the swap still took 2.4). A sync object asked with the flush bit starts it: `DisplayGl::begin_now` | 14.85 |
 | **The world's plan and uploads there, too**, before the swap (`world_early` in `pocket_sdl.cpp`) | 14.3 to 14.7 |
-| **The halo in one compute dispatch** (`DisplayGl::set_halo_compute`; on by itself for the chip and driver measured here, a Mali-G31 with r13p0; every other chip finds out, 19.2): 3 ms of the driver's calls less | 12.7 |
+| **The halo in one compute dispatch** (`DisplayGl::set_halo_compute`; on by itself for the chip and driver measured here, a Mali-G31 with r13p0; any other only after a trial that was asked for, 19.2): 3 ms of the driver's calls less | 12.7 |
 
 The planes in one texture (`ShaderGl::send_planes`) take 0.5 ms of the processor away; in the old order that changed nothing.
 In games that never needed the tick beside the chip the dispatch alone counts: Ridge Run 8.3 to 5.6 ms, Mosskeep 6.5 to 4.7, Wyrm Grid (a small shader) 8.7 to 7.0.
@@ -1129,14 +1129,30 @@ Measured in the real program on the ANS13 (RK3326, Mali-G31, driver r13p0), proc
 - **The plan's 4 ms of step 2 of `plan_ARM_SPEED.md` had come already on this handheld,** by the dispatch of section 18. The halo on the processor is dearer than that, and stays what it is: a switch (`EMBER_HALO=cpu`).
 - **On the two ArkOS handhelds nothing had come.** They have the same chip with another driver (r6p0, read from the backups of both cards), and the dispatch ran only on the driver it was measured on.
 
-### 19.2 A chip finds its way by itself (`display_way.hpp`, `DisplayGl::find_way`, `driver_watch.hpp`)
+### 19.2 Who draws how, and how a chip finds its way when it is asked to (`display_way.hpp`, `DisplayGl::find_way`, `driver_watch.hpp`)
+
+**Without a word (the package of 2027-01-02):**
+
+| Who | Draws with |
+|---|---|
+| the chip and driver that were measured and looked at (Mali-G31 with r13p0: the ANS13) | the one dispatch |
+| every other driver, the two ArkOS handhelds (r6p0) among them | the seven passes of 2026, as it always did: no trial, no note, no watch |
+| the web page | the three passes (19.3) |
+
+The rest of this section's gain is everybody's: only the rows that changed are sent, the border is one draw, no uniform twice, a picture that did not change does not go to the chip.
+
+**The trial below runs only where it is asked for:** `EMBER_HALO=try` in the environment, or as a line in `emberpocket/ember.conf` on a handheld. Without the line the old way is back with the next start, whatever the trial found; its note
+stays on the card for the next time. It is not for everybody yet, because a healthy driver can lose a way in it without need and for good: by a power switch in the wrong tenth of a second, a slow card, one lost context. What is missing stands
+in `TODO.md`, "The glow in few stages".
+
+*The trial:*
 
 A program that a driver has never seen can hang it, in its compiler or in a picture, draw something else, or be slower. That holds for the dispatch, and it holds for the three passes of 19.3 as well: the two ArkOS handhelds have drawn with
 the seven passes since there is a display, and with nothing else. So there are four ways, and a start that finds trouble on one goes to the next:
 
 | | What | Who takes it |
 |---|---|---|
-| dispatch | the glow in one dispatch, the rest in the passes of `three` | the known chip; any other where it is the same picture for clearly less |
+| dispatch | the glow in one dispatch, the rest in the passes of `three` | where it is the same picture for clearly less |
 | three | three small passes and the window (19.3) | where the dispatch is not to be had |
 | seven | the seven passes of 2026, their texts frozen (`display_seven.inc`), the same bytes as the old program's; built only when they are needed | where the three hung, were refused, lost the context or drew something else; where no note can be written |
 | flat | no programs of ours: the picture without a look, as with `--display off` | where the seven hang, too |
@@ -1179,7 +1195,7 @@ A later start on such a chip brings the display up in 15 ms (13 on the known one
 
 *The known chip* (Mali-G31 with r13p0) is compared once, at its first start, and that is all that is ever written. There is no watch, and nothing takes the dispatch back: not the switch, and not a lost context (a cart's own shader
 that takes too long loses it just as well, and here the dispatch has been measured and looked at).
-Runs of a fixed number of ticks (tests) and drivers that draw with the processor take the three passes: their pictures must not hang on a measured time.
+It has a note of its own: what a trial found on this chip (`EMBER_HALO=try`) counts for the next trial and for nothing else.
 
 *Words:* `EMBER_HALO=compute`, `=gpu` (the three), `=seven` or `=flat` says the way and nothing is noted; `=try` learns on any chip. `DISPLAY halo=...` in the log says what was chosen and why.
 
@@ -1190,7 +1206,7 @@ watch with it, between the second picture with a glow and the sixtieth costs thr
 
 On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255, and 1.8 ms (0.6 of them work of the drawing thread) against 2.9 (1.8) of the three passes; against the seven it was 1.7 to 3.4.
 
-### 19.3 Three small passes instead of seven (the web page, and every chip without the dispatch)
+### 19.3 Three small passes instead of seven (the web page; natively after a trial)
 
 | | Target | What |
 |---|---|---|
@@ -1228,7 +1244,7 @@ The same program before and after in turn on the ANS13, sound on, processor time
 | Mosskeep | 9.9 | 6.6 | 4.9 | 4.7 |
 | The menu | 8.6 | 2.7 | 3.8 | 2.0 |
 
-(4.2 ms of Ridge Run are its music.) So the ArkOS handhelds save 3.3 ms a picture at the least, and about 5.3 when their trial finds the dispatch good; the menu's wakes fall from 237 to 82 a second in the driver's thread.
+(4.2 ms of Ridge Run are its music.) The ArkOS handhelds would save 3.3 ms a picture with the three passes and about 5.3 with the dispatch, once the trial has been made there (19.2); without it they draw as before; the menu's wakes fall from 237 to 82 a second in the driver's thread.
 
 **What the game's thread does for a picture,** ms, Ridge Run and the menu, with a clock at every step (the clock itself is in the numbers, about 0.1 in all):
 

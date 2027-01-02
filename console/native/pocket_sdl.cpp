@@ -759,7 +759,6 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
             }
         }
-        glp.set_may_try(!opt.explicit_ticks);
         glp.set_device(device_number());
         glp.set_before_restart(&ember::pocket::forget_marker);   // (the driver hangs, not the cart's code)
         ember::pocket::set_crash_note(&ember::display::WayKeeper::crashed);

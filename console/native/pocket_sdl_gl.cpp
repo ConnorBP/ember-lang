@@ -93,7 +93,7 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
   // Which way this chip draws (console/display/display_way.hpp): known, learned by the note, or pinned by a word.
   {
     auto str = [&](unsigned name) { const unsigned char* v = gl.GetString(name); return std::string(v ? reinterpret_cast<const char*>(v) : ""); };
-    ember::display::WayWish w = ember::display::way_wish(std::getenv("EMBER_HALO"), std::getenv("EMBER_HALO_MOST"), str(ember::display::gl::RENDERER), str(ember::display::gl::VERSION), may_try_);
+    ember::display::WayWish w = ember::display::way_wish(std::getenv("EMBER_HALO"), std::getenv("EMBER_HALO_MOST"), str(ember::display::gl::RENDERER), str(ember::display::gl::VERSION));
     w.dir = program_dir_;
     w.device = device_;
     if (w.mode == ember::display::WayWish::Learn) watch();

@@ -30,7 +30,7 @@ run_bin() {
     fi
 }
 
-unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
+unset EMBER_HALO EMBER_HALO_MOST EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
 tidy_mk TMP_DIR ember_display_e2e
@@ -220,5 +220,22 @@ r="$(run_bin "$GLTEST" --compare-window "$STILL_PPM" --state "$STILL_STATE" --bo
     || { echo "$r" >&2; fail "the still picture: the window does not show the new minute"; }
 printf '14:32\n' > "$SBR/clock"
 echo "  [ok] still picture: the bar change reached the screen ($n_up upload(s)) and the window equals the shaders with 14:33"
+
+# ---- 5. how this driver draws: nobody has tried it, so the seven passes, without a trial, a note or a comparison; the trial where it is asked for (EMBER_HALO=try), and back again without the word ----
+way_run() {  # way_run [NAME=VALUE]: the DISPLAY halo line of one start
+    local o
+    o="$(if [ -n "${1:-}" ]; then export "${1?}"; fi; sdl_run offscreen gl_cart --ticks 100 --display soft --width 640 --height 480 --border handheld --status off)" || fail "the run with '${1:-no word}' exited non-zero: $o"
+    sed -n 's/^DISPLAY halo=//p' <<<"$o"
+}
+notes() { find "$TMP_DIR" -name 'dw_*' | wc -l; }
+[ "$(notes)" = 0 ] || fail "the runs above left $(notes) notes of a trial that nobody asked for"
+w="$(way_run)"
+case "$w" in "seven passes (the way every driver draws that was not tried; "*) ;; *) fail "a driver nobody has tried draws with: $w" ;; esac
+[ "$(notes)" = 0 ] || fail "a start without the word left a note"
+t="$(way_run EMBER_HALO=try)"
+case "$t" in "dispatch ("*"of 255 from the seven)"|"passes ("*) ;; *) fail "the trial says: $t" ;; esac
+[ "$(notes)" = 1 ] || fail "the trial left $(notes) notes, want 1"
+[ "$(way_run)" = "$w" ] || fail "without the word again the seven passes do not come back"
+echo "  [ok] no word: $w"; echo "  [ok] EMBER_HALO=try: $t; and back without it"
 
 echo "test_display_gl: PASS"

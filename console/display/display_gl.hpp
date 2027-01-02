@@ -38,30 +38,30 @@ inline bool halo_cpu_default() { return halo_cpu_from_env(std::getenv("EMBER_HAL
 // How a start comes to its way (display_way.hpp has the ways).
 struct WayWish {
   enum Mode {
-    Pinned,   // `most`, whatever the chip is: a word was given (EMBER_HALO), a test, a run of a fixed number of ticks. Nothing is noted and nothing compared but the dispatch (see set_halo_compute)
+    Pinned,   // `most`, whatever the chip is: the seven passes on a driver nobody has tried, a word that was given (EMBER_HALO), a test. Nothing is noted, watched or compared but the dispatch (see
+              // set_halo_compute)
     Known,    // a chip and driver that were measured and looked at: the dispatch, compared once. Nothing is at risk and nothing is written but that answer
-    Learn     // any other: what the note says, and at the first start what is found out here. `most`: a start that took the place of one that hung goes no higher than this
+    Learn     // a trial that somebody asked for: what the note says, and at the first start what is found out here. `most`: a start that took the place of one that hung goes no higher than this
   };
   Mode mode = Pinned;
   Way most = Way::Three;
+  std::string why = "asked for";   // (Pinned: for the log)
   std::string dir, device;   // where the note lies (the folder of the saved programs; empty: no note), and this machine's own number
 };
-// The wish of a native host. `env` is EMBER_HALO: a way's name ("compute" the dispatch, "gpu" the three passes, "cpu" those and the halo on the processor), or "try": learn on any chip. Unset: the
-// chip it was measured and looked at on, a Mali-G31 with the r13p0 driver, is known; where the processor draws (nothing to win) and where the host asks for a run that is always the same (!may_try)
-// the three passes; every other chip learns (another Mali driver, another core, the free driver that also names the chip). `most_env` is EMBER_HALO_MOST, which a restart sets.
-inline WayWish way_wish(const char* env, const char* most_env, const std::string& renderer, const std::string& version, bool may_try) {
+// The wish of a native host. `env` is EMBER_HALO. Unset: the chip and driver that were measured and looked at, a Mali-G31 with r13p0, draw with the dispatch; EVERY OTHER DRIVER DRAWS WITH THE SEVEN
+// PASSES, as every handheld did until the end of 2026: no trial, no note, no watch. "try" asks for the trial, on any chip (emberpocket/ember.conf on a handheld). A way's name ("compute" the dispatch,
+// "gpu" the three passes, "cpu" those and the halo on the processor, "seven", "flat") is taken as it is. `most_env` is EMBER_HALO_MOST, which the restart of a trial sets.
+inline WayWish way_wish(const char* env, const char* most_env, const std::string& renderer, const std::string& version) {
   WayWish w;
   const std::string e = env ? env : "";
-  if (e == "compute") { w.most = Way::Dispatch; return w; }
-  if (!e.empty() && e != "try") { way_from(e, w.most); return w; }
-  w.most = Way::Dispatch;
-  if (most_env) way_from(most_env, w.most);
-  if (e.empty()) {
-    if (renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos) { w.mode = WayWish::Known; return w; }
-    for (const char* soft : {"llvmpipe", "softpipe", "swrast", "SwiftShader"}) if (renderer.find(soft) != std::string::npos) may_try = false;
-    if (!may_try) { w.most = Way::Three; return w; }
-  }
-  w.mode = WayWish::Learn;
+  if (e == "try") {
+    w.mode = WayWish::Learn;
+    w.most = Way::Dispatch;
+    if (most_env) way_from(most_env, w.most);
+  } else if (e == "compute") w.most = Way::Dispatch;
+  else if (!e.empty()) way_from(e, w.most);
+  else if (renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos) { w.mode = WayWish::Known; w.most = Way::Dispatch; }
+  else { w.most = Way::Seven; w.why = "the way every driver draws that was not tried; EMBER_HALO=try asks for a trial"; }
   return w;
 }
 

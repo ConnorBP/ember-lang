@@ -251,7 +251,7 @@ int main(int argc, char** argv) {
       if (dg->keeper().hung(what, still, next) && !dg->keeper().any_shown()) again.go(what, next);
     }, [&] { dg->keeper().came_back(); });
     dg->set_step([&](const char* what) { watch.step(what); });
-    WayWish w = way_wish(nullptr, most, "Mali-G31", d.version, true);
+    WayWish w = way_wish("try", most, "Mali-G31", d.version);
     w.dir = argv[2];
     dg->set_way(w);
     std::string err;
@@ -638,23 +638,73 @@ int main(int argc, char** argv) {
     ok(acted == 1 && back == 1, "steps that come back are left alone");
   }
 
-  {   // what the host asks for
+  {   // 11. what the host asks for
     const char* r13 = "OpenGL ES 3.2 v1.r13p0-01rel0.0123456789abcdef"; const char* r6 = "OpenGL ES 3.2 v1.r6p0-01rel0.0123456789abcdef";
     auto is = [](const WayWish& w, WayWish::Mode m, Way most) { return w.mode == m && w.most == most; };
-    for (const char* e : {(const char*)nullptr, ""}) ok(is(way_wish(e, nullptr, "Mali-G31", r13, true), WayWish::Known, Way::Dispatch), "the chip and driver that were measured are known");
-    for (const char* v : {"OpenGL ES 3.2 v1.r12p0-01rel0.0123", "OpenGL ES 3.2 v1.r20p0-01rel0.0123", "OpenGL ES 3.2 v1.g2p0-01eac0.0123", "OpenGL ES 3.1 Mesa 22.3.6", r6, ""})
-      ok(is(way_wish(nullptr, nullptr, "Mali-G31", v, true), WayWish::Learn, Way::Dispatch), std::string("another driver of the same chip learns: ") + v);
-    for (const char* r : {"Mali-G52", "Mali-400 MP", "Mali-T860", "AMD Radeon Graphics", "Adreno (TM) 630", ""}) {
-      ok(is(way_wish(nullptr, nullptr, r, r13, true), WayWish::Learn, Way::Dispatch), std::string("another chip learns: ") + r);
-      ok(is(way_wish(nullptr, nullptr, r, r13, false), WayWish::Pinned, Way::Three), std::string("and does not in a run of a fixed number of ticks: ") + r);
+    for (const char* e : {(const char*)nullptr, ""}) {
+      ok(is(way_wish(e, nullptr, "Mali-G31", r13), WayWish::Known, Way::Dispatch), "the chip and driver that were measured are known: the dispatch");
+      for (const char* v : {r6, "OpenGL ES 3.2 v1.r12p0-01rel0.0123", "OpenGL ES 3.2 v1.r20p0-01rel0.0123", "OpenGL ES 3.2 v1.g2p0-01eac0.0123", "OpenGL ES 3.1 Mesa 22.3.6", ""})
+        ok(is(way_wish(e, nullptr, "Mali-G31", v), WayWish::Pinned, Way::Seven), std::string("another driver of the same chip draws as it did, with the seven passes: ") + v);
+      for (const char* r : {"Mali-G52", "Mali-400 MP", "Mali-T860", "AMD Radeon Graphics", "Adreno (TM) 630", "llvmpipe (LLVM 15.0.6, 256 bits)", "Google SwiftShader", ""})
+        ok(is(way_wish(e, "dispatch", r, r13), WayWish::Pinned, Way::Seven), std::string("another chip as well, whatever a restart once said: ") + r);
     }
-    for (const char* r : {"llvmpipe (LLVM 15.0.6, 256 bits)", "softpipe", "Google SwiftShader"}) ok(is(way_wish(nullptr, nullptr, r, r6, true), WayWish::Pinned, Way::Three), std::string("where the processor draws there is nothing to learn: ") + r);
-    for (const char* r : {"Mali-G31", "llvmpipe"}) {
+    for (const char* r : {"Mali-G31", "llvmpipe"}) for (const char* v : {r13, r6}) {
       for (const auto& w : std::vector<std::pair<const char*, Way>>{{"compute", Way::Dispatch}, {"dispatch", Way::Dispatch}, {"gpu", Way::Three}, {"cpu", Way::Three}, {"three", Way::Three}, {"seven", Way::Seven}, {"flat", Way::Flat}})
-        ok(is(way_wish(w.first, "flat", r, r13, true), WayWish::Pinned, w.second), std::string("a word is taken as it is: ") + w.first);
-      ok(is(way_wish("try", nullptr, r, r13, false), WayWish::Learn, Way::Dispatch), "EMBER_HALO=try learns on any chip");
+        ok(is(way_wish(w.first, "flat", r, v), WayWish::Pinned, w.second), std::string("a word is taken as it is: ") + w.first);
+      ok(is(way_wish("try", nullptr, r, v), WayWish::Learn, Way::Dispatch) && is(way_wish("try", "seven", r, v), WayWish::Learn, Way::Seven), "EMBER_HALO=try asks for the trial on any chip; the program that took the place of one that hung goes no higher");
     }
-    ok(is(way_wish(nullptr, "seven", "Mali-G31", r6, true), WayWish::Learn, Way::Seven), "the program that took the place of one that hung goes no higher");
+  }
+  {   // 12. a driver nobody has tried, and no word: the old seven passes and nothing else, in every start
+    const std::string dir = fresh();
+    fs::create_directory(dir);
+    Driver d = good;   // (r6p0, the two ArkOS handhelds')
+    const WayWish asked = way_wish(nullptr, nullptr, "Mali-G31", d.version);
+    ok(start(good, dir).way == Way::Dispatch && notes(dir).size() == 1, "(a trial was asked for here once, and its note is on the card)");
+    const std::string left = text_of(notes(dir).at(0));
+    std::vector<std::string> first;
+    for (int again = 0; again < 3; ++again) {
+      rec::Rec R; rec::g = &R; D = &d;
+      d.calls = d.reads = d.dispatches = 0; d.built.clear(); d.things.clear(); d.of.clear();
+      DisplayGl dg;
+      d.dg = &dg;
+      WayWish w = asked; w.dir = dir; w.device = "this one";
+      dg.set_way(w);
+      int steps = 0;
+      dg.set_step([&](const char*) { ++steps; });
+      uint8_t pal[64]; std::memset(pal, 200, sizeof pal); dg.set_palette(pal); dg.set_look(kPresets[kDefaultPreset], 0);
+      std::string err;
+      ok(dg.init(table(), err) && dg.way() == Way::Seven, "no word: the seven passes (" + dg.way_why() + ")");
+      const std::map<std::string, long> want = {{"blit", 1}, {"blur", 1}, {"cells", 1}, {"emission", 1}, {"flat", 1}, {"halo", 1}, {"vertex", 7}, {"win", 1}};
+      ok(d.built == want, "no word: the programs of the seven passes are built, and no other");
+      ok(d.reads == 0 && std::count_if(d.things.begin(), d.things.end(), [](const std::string& t) { return t.compare(0, 4, "draw") == 0; }) == 0, "no word: nothing is drawn, read back or compared at a start");
+      std::vector<uint8_t> fb(160 * 144, 12);
+      DrawState ds; ds.s = 4;
+      for (int i = 0; i < 70; ++i) {
+        fb[size_t(i)] = 13;
+        const size_t at = d.things.size();
+        dg.draw(ds, fb.data(), nullptr); dg.present(0, 720, 720, 40, 72, 640, 576, true); dg.shown();
+        std::string drew;
+        for (size_t k = at; k < d.things.size(); ++k) if (d.things[k].compare(0, 5, "draw ") == 0) drew += d.things[k].substr(5) + " ";
+        if (i < 2 || i == 69) ok(drew == "cells emission blur blur blur blur halo win " || drew == "cells emission blur blur halo win ", "no word: a picture is the seven passes (" + drew + ")");
+      }
+      if (again == 1) {   // a lost context: the same again
+        dg.context_lost();
+        R = rec::Rec(); d.of.clear(); d.built.clear();
+        ok(dg.init(table(), err) && dg.way() == Way::Seven && d.built == want, "no word, a lost context: the seven again");
+      }
+      ok(d.reads == 0 && d.dispatches == 0, "no word: no picture is read back or waited for");
+      dg.destroy();
+      if (again == 0) first = d.things; else if (again == 2) ok(d.things == first, "no word: every start makes the same calls");
+      rec::g = nullptr; D = nullptr;
+      ok(notes(dir).size() == 1 && text_of(notes(dir).at(0)) == left, "no word: no note is written, and the one a trial left is not touched");
+    }
+    ok(start(good, dir).reads == 0, "and the trial, asked for again, goes on from its note");
+  }
+  {   // 13. what a trial leaves is the trial's: the known chip has a note of its own
+    const std::string dir = fresh();
+    Driver d = good; d.hang_on = "build dispatch";
+    Plan known; known.mode = WayWish::Known;
+    ok(start(d, dir).way == Way::Three && start(good, dir, known).way == Way::Dispatch && start(good, dir).way == Way::Three, "a trial that went wrong on the known chip: without the word it draws with the dispatch as before");
   }
 
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
