@@ -9,7 +9,7 @@
 // own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
 // server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
 // Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), halves (the program in two halves, whole and broken, in
-// an embed, so that no worker is registered yet), register, made, offline, js, clock (the first tick), oneversion (a page and the games of its version on a line that hangs), update.
+// an embed, so that no worker is registered yet), register, made, offline, js, clock (the first tick), oneversion (a page and the games of its version on a line that hangs), missing (an update that lacks a file), update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -58,7 +58,11 @@ const V1 = versionOf(site1), V2 = versionOf(site2);
 
 // ---- the host ----
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm' };
-let wasmAs = null;   // (bytes) -> { type, body, status }: what the server makes of ember_console.wasm in the section "halves"
+let wasmAs = null, half = 'ember_console.wasm';   // (bytes) -> { type, body, status }: what the server makes of that half of the program in the section "halves"
+// What a host says for a file it does not have: an honest 404 with a page of its own (the site has one, tools/pages_404.html), or, without such a page, the start page with 200.
+// The second answer may lie in a visitor's stores for a long time, so the page and its worker have to live with both.
+const LOST = [['a 404', () => ({ status: 404, type: 'text/html', body: fs.readFileSync(path.join(root, 'tools', 'pages_404.html')) })], ['the start page and 200', () => ({ status: 200, type: 'text/html', body: fs.readFileSync(path.join(siteDir, 'index.html')) })]];
+let lost = null;     // [the files the host does not have, its answer] (section "missing")
 let siteDir = site1, offline = false;
 const seen = [];   // every request that reached the server: { at: 'online' | 'offline', path, mode }
 let slow = null;     // (path, mode) -> milliseconds the host takes before it answers (section "oneversion"), or -1: it has an error
@@ -82,7 +86,7 @@ const srv = http.createServer(async (q, r) => {
   if (rest === 'index.html') { r.writeHead(308, { location: url.pathname.slice(0, -10) + url.search }); r.end(); return; }   // pretty URLs, as on Cloudflare Pages
   const f = path.join(base, rest || 'index.html');
   if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
-  const as = wasmAs && rest === 'ember_console.wasm' ? wasmAs(fs.readFileSync(f)) : null;
+  const as = lost && lost[0].includes(rest) ? lost[1]() : wasmAs && rest === half ? wasmAs(fs.readFileSync(f)) : null;
   r.writeHead((as && as.status) || 200, { 'content-type': (as && as.type) || MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': as ? 'no-store' : 'public, max-age=0, must-revalidate' });
   r.end(as && as.body ? as.body : fs.readFileSync(f));
 }).listen(PORT, '127.0.0.1');
@@ -163,6 +167,8 @@ try {
     check(await open(other) && asked('ember_console.js') && await said(), 'a program of another build than its script is not used: the page takes the single file, and the log says why');
     check(await open((b) => ({ body: b.subarray(0, b.length >> 1) })) && asked('ember_console.js'), 'the same for one that was cut short');
     check(await open(() => ({ status: 404, body: 'gone' })) && asked('ember_console.js'), 'and for one that is not there');
+    for (half of ['ember_console.wasm', 'ember_console_page.js']) for (const [what, answer] of LOST) check(await open(answer) && asked(half) && asked('ember_console.js') && await said(), what + ' in the place of ' + half + ': the page runs from the single file');
+    half = 'ember_console.wasm';
     await probe();
     check((await regs()).length === 0, 'no worker yet');
   });
@@ -337,6 +343,28 @@ try {
     slow = null; siteDir = site1; await probe();
   });
 
+  await sect('missing', async () => {
+    console.log('== the next version is on the server and a file of it is not: both answers a host may give (load ' + load() + ')');
+    const V3 = versionOf(site3), install = () => evp("navigator.serviceWorker.getRegistration('/app/').then(function (r) { return r.update().then(function () { const w = r.installing || r.waiting; if (!w) return 'none came'; if (w.state !== 'installing') return w.state; return new Promise(function (ok) { w.addEventListener('statechange', function () { ok(w.state); }); }); }); })");
+    for (const [what, answer] of LOST) for (const file of ['carts/hello.ember', 'app.js', 'carts/index.json']) {
+      await probe(); siteDir = site3; lost = [[file], answer];
+      const state = await install(), keys = (await workerKeys()).join();
+      check(state === 'redundant' && keys === 'ember-pocket-' + V1, what + ' in the place of ' + file + ': the new worker is not installed and keeps nothing (' + state + ', ' + keys + ')');
+      siteDir = site1; lost = null;   // (the browser looks for a new worker by itself, too: the next version is only there while something of it is missing)
+      await setOffline(true); await g.nav(APP + '?cart=hello');
+      check(await booted() && await stampOf() === V1 && await ev("EP.App.state.cartId === 'hello' && EP.App.state.errCount === 0"), 'and the version before goes on without a network');
+      await setOffline(false);
+    }
+    for (const [what, answer] of LOST) {
+      await probe(); siteDir = site3; lost = [['carts/hello.ember', 'sw.js'], answer]; await g.nav(APP + '?cart=hello');
+      check(await booted() && await stampOf() === V3 && await ev("EP.App.state.cartId === 'launcher' && !EP.App.state.crashed"), what + ' for the game that was asked for: the launcher, and no page taken for a game');
+      await probe(); lost = [['sw.js'], LOST[0][1]]; await g.nav(APP + '?cart=hello&again=1');
+      check(await booted() && await stampOf() === V3 && await ev("EP.App.state.cartId === 'hello' && EP.App.state.errCount === 0"), 'and when the host has it, it runs: the wrong answer was not kept');
+    }
+    await probe(); siteDir = site1; lost = null;
+    check((await workerKeys()).join() === 'ember-pocket-' + V1, 'the version before is still the only one kept');
+  });
+
   await sect('update', async () => {
     console.log('== a new deploy waits until the app is next opened (load ' + load() + ')');
     check(V1 !== V2, 'the next deploy has another version (' + V1 + ' then ' + V2 + ')');
@@ -383,7 +411,7 @@ try {
     await setOffline(false);
   });
 
-  const e = errs();
+  const e = errs().filter((l) => !(/ember_console_page\.js/.test(l) && /SyntaxError: Unexpected token '<'/.test(l)));   // (section "halves" gives a web page for that script once: the browser says so)
   check(e.length === 0, 'no console errors or exceptions overall' + (e.length ? ': ' + e[0] : ''));
 } catch (e) {
   check(false, 'threw ' + (e && e.stack));
