@@ -217,6 +217,21 @@ public:
     double filter_load() { std::lock_guard<std::mutex> lk(mtx_); return load_ewma_; }   // filter time over audio time, smoothed
     int64_t filter_ns_total() { std::lock_guard<std::mutex> lk(mtx_); return filter_ns_; }
 
+    // Nothing sounds and nothing is about to: no voice, no note that waits, no tail of a filter, the reverb or the glue (or the sound is muted). What
+    // render() gives from here on is silence, but for the 6 ms that lie in the master compressor.
+    bool at_rest() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (muted.load(std::memory_order_relaxed)) return true;
+        if (pend_n_ > 0 || rev_ringing_ || glue_ringing_ || fade_left_ > 0) return false;
+        for (int l = 0; l < 3; ++l) if (ringing_[l]) return false;
+        for (int v = 0; v < kMaxVoices; ++v) if (voices_[v].active && voices_[v].n < voices_[v].env.stop) return false;
+        for (int v = 0; v < kMaxPadVoices; ++v) if (pad_voices_[v].active && pad_voices_[v].n < pad_voices_[v].env.stop) return false;
+        for (int v = 0; v < kMaxSoftVoices; ++v) if (soft_voices_[v].active && soft_voices_[v].n < soft_voices_[v].env.stop) return false;
+        return true;
+    }
+    // Audio thread: the next calls fill an empty buffer, so their rhythm says nothing about the device's (as in the first 300 ms after the start).
+    void forget_burst() { if (first_ns_ >= 0) { first_ns_ = -1; last_ns_ = -1; run_ = 0; } }
+
     // Samples rendered so far (the audio clock).
     int64_t position() { std::lock_guard<std::mutex> lk(mtx_); return pos_; }
     int lead_samples() const {
@@ -367,7 +382,7 @@ public:
     // not inflate the lead for the whole session. The first 300 ms are ignored (the device
     // prefills its buffer at open). Only the audio thread calls this.
     void note_callback(int nsamples, int64_t now_ns) {
-        if (first_ns_ < 0) { first_ns_ = now_ns; win_ns_ = now_ns; }
+        if (first_ns_ < 0) { first_ns_ = now_ns; if (win_ns_ == 0) win_ns_ = now_ns; }
         if (last_ns_ >= 0 && now_ns - last_ns_ < 2000000) run_ += nsamples; else run_ = nsamples;
         last_ns_ = now_ns;
         if (now_ns - win_ns_ >= kBurstWindowNs) {
