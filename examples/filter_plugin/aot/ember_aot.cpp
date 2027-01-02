@@ -249,6 +249,9 @@ bool build(const std::string& src, int variant, Built& out, std::string& err) {
         std::string aerr;
         const char* spec = std::getenv("EMBER_AOT_JIT");
         if (!ember::apply_codegen_spec(ctx, spec && *spec ? spec : "2", nullptr, &aerr)) { err = "EMBER_AOT_JIT: " + aerr; return false; }
+        // ARM64: the filters' loops with every value in a register (thin_emit_arm64_num.cpp). A spec in EMBER_AOT_JIT leaves it out, and so gives the
+        // code to compare with.
+        ctx.audio.num = !(spec && *spec);
     }
     // Nothing in the module calls itself, no call is indirect and the chain is far below the limit: the depth count (about 9
     // instructions a call) can never fire, so the code leaves it out. aot_instance runs the code at the default limit.

@@ -9,6 +9,7 @@
 //                     [--script FILE]  things that happen between two ticks, one a line: "TICK mute", "TICK unmute", "TICK clear" (a game change),
 //                                      "TICK pause MS" (the device stops), "TICK gain G" (the player's loudness)
 //                     [--once]         one round, for counting instructions
+//                     [--raw]          with --out: without the master compressor (it can answer a difference in the last digit with one of 0.01 dB for a moment)
 //
 // One line: "COST label ms_per_s=.. voices=.. lanes=.. reverb=.. glue=.. master=.. blocks=N worst_ms=.. late=N". Every figure is milliseconds of one core for one
 // second of sound; lanes/reverb/glue are measured around the scripts, master is the difference to a run without the master compressor, voices the rest.
@@ -161,7 +162,7 @@ Cost play(const std::vector<Tick>& ticks, const std::vector<Event>& script, doub
 
 int main(int argc, char** argv) {
     double secs = 0; int quality = 0, lanes = 1, block = 512, rate = 48000, core = -1, rounds = 3;
-    bool once = false;
+    bool once = false, raw = false;
     std::string dump, label = "tune", out, out_pcm, script;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -178,6 +179,7 @@ int main(int argc, char** argv) {
         else if (a == "--out-pcm") out_pcm = next();
         else if (a == "--script") script = next();
         else if (a == "--once") once = true;
+        else if (a == "--raw") raw = true;
         else if (!a.empty() && a[0] != '-' && dump.empty()) dump = a;
         else { std::fprintf(stderr, "pocket_sound_cost: unknown argument %s\n", a.c_str()); return 2; }
     }
@@ -194,7 +196,7 @@ int main(int argc, char** argv) {
     if (!filters.init(rate, quality, err)) { std::fprintf(stderr, "pocket_sound_cost: %s\n", err.c_str()); return 3; }
     if (!out.empty() || !out_pcm.empty()) {
         std::vector<float> pcm;
-        play(ticks, events, secs, block, rate, lanes, true, filters, &pcm);
+        play(ticks, events, secs, block, rate, lanes, !raw, filters, &pcm);
         bool ok = true;
         if (!out.empty()) { std::FILE* f = std::fopen(out.c_str(), "wb"); ok = f && std::fwrite(pcm.data(), 4, pcm.size(), f) == pcm.size(); if (f) ok = std::fclose(f) == 0 && ok; }
         if (!out_pcm.empty()) {

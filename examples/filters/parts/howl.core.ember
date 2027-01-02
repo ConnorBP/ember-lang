@@ -63,8 +63,8 @@ fn howl_classic(b: i64, cnt: i64, sh: i64, k: f64, hp: i64, fixed: i64) -> void 
         sg = (q1 + m1) * c1 * (e1 * inv);
         let q: f64 = qn * d0 * ie;
         let p: f64 = (r1 * (d0 * (1.0 + g) - gn) - (g4 * k * n0 - g * 0.3333333333333333 * d0) * s2) * ie;
-        s1 = fl_small(2.0 * p - s1);
-        s2 = fl_small(2.0 * q - s2);
+        s1 = (2.0 * p - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * q - s2 + 1e-8) - 1e-8;
         if (hp == 1) {
             let ks: f64 = k * n0 / d0;
             let node: f64 = p + ks * q;
@@ -116,8 +116,8 @@ fn howl_late(b: i64, cnt: i64, sh: i64, k: f64, hp: i64, fixed: i64) -> void {
         sg = 0.25 + 0.75 * ((q1 + m1) * c1 * (e1 * inv));
         let v1: f64 = (gp * d0 * r1 - gn * s2) * ie;
         let v2: f64 = ((gp * d0 - gn) * s2 + g * d0 * r1) * ie;
-        s1 = fl_small(2.0 * v1 - s1);
-        s2 = fl_small(2.0 * v2 - s2);
+        s1 = (2.0 * v1 - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * v2 - s2 + 1e-8) - 1e-8;
         if (hp == 1) { fx_u[j] = x - v1 + k * n0 / d0 * (v1 - v2); } else { fx_u[j] = v2; }
         j = j + 1;
     }

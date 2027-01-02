@@ -415,6 +415,7 @@ set_source_files_properties(src/codegen_level.cpp PROPERTIES COMPILE_DEFINITIONS
 list(APPEND EMBER_FRONTEND_SOURCES
     src/thin_emit.cpp
     src/thin_emit_arm64.cpp
+    src/thin_emit_arm64_num.cpp
     src/thin_emit_wasm.cpp
     src/module_build.cpp
     src/keyed_hot_reload.cpp

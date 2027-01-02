@@ -38,6 +38,8 @@
 #include <cstring>
 #include <vector>
 
+#include "pocket_audio_kern.hpp"
+
 namespace ember::pocket::dsp {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -79,14 +81,15 @@ public:
     static constexpr int kShapes = 4;   // 0 square, 1 pulse 25% (32 harmonics), 2 triangle, 3 sawtooth
     int size = 4096, ranges = 36;
     double lowest = 0, rate_scale = 0;
-    std::vector<float> t;   // [shape][range][size]
+    static constexpr int kGuard = 4;   // behind every table its first sample once more, so "this entry and the next" is one read at the end too
+    std::vector<float> t;   // [shape][range][size + kGuard]
 
     void build(int sample_rate) {
         size = sample_rate <= 24000 ? 2048 : sample_rate <= 88200 ? 4096 : 16384;
         ranges = int(0.5 + 3 * std::log2(double(size)));
         lowest = 0.5 * sample_rate / (size / 2);
         rate_scale = double(size) / sample_rate;
-        t.assign(size_t(kShapes) * ranges * size, 0.0f);
+        t.assign(size_t(kShapes) * ranges * (size + kGuard), 0.0f);
         const int half = size / 2;
         std::vector<double> b(size_t(half), 0.0);
         for (int shape = 0; shape < kShapes; ++shape) {
@@ -113,7 +116,7 @@ public:
                 for (int n = 1; n < keep_to && n < half; ++n) X[n] = std::complex<double>(0, -float(b[n]));
                 for (int n = 1; n < half; ++n) X[size - n] = std::conj(X[n]);
                 ifft(X);
-                float* dst = &t[(size_t(shape) * ranges + r) * size];
+                float* dst = &t[(size_t(shape) * ranges + r) * (size + kGuard)];
                 for (int k = 0; k < size; ++k) dst[k] = float(X[k].real());
                 if (r == 0) {
                     float mx = 0;
@@ -121,10 +124,11 @@ public:
                     if (mx > 0) norm = 1.0f / mx;
                 }
                 for (int k = 0; k < size; ++k) dst[k] *= norm;
+                for (int k = 0; k < kGuard; ++k) dst[size + k] = dst[k];
             }
         }
     }
-    const float* table(int shape, int range) const { return &t[(size_t(shape) * ranges + range) * size]; }
+    const float* table(int shape, int range) const { return &t[(size_t(shape) * ranges + range) * (size + kGuard)]; }
 
     // pitch range for a frequency (Chromium WaveDataForFundamentalFrequency)
     float pitch(float f) const {
@@ -157,6 +161,21 @@ private:
         }
     }
 };
+
+// exp(y) for y from -700 to 0, relative error under 1e-12: rounded to a float it is libm's value but for one in about 100,000. The compressor asks for
+// it at every loud sample, and libm's call costs more there than all the rest of the sample.
+inline double exp_neg(double y) {
+    static constexpr double kT[16] = {1.0, 1.0442737824274138, 1.0905077326652577, 1.1387886347566916, 1.189207115002721, 1.241857812073484,
+                                      1.2968395546510096, 1.3542555469368927, 1.4142135623730951, 1.4768261459394993, 1.5422108254079407,
+                                      1.6104903319492543, 1.681792830507429, 1.7562521603732995, 1.8340080864093424, 1.9152065613971474};   // 2^(i / 16)
+    const int64_t n = int64_t(y * 23.083120654223414 - 0.5);                                       // y * 16 / ln 2, to the nearest
+    const double r = y - double(n) * 0.043321698784996581;
+    const double e = 1.0 + r * (1.0 + r * (0.5 + r * (1.0 / 6 + r * (1.0 / 24 + r * (1.0 / 120)))));
+    double scale;
+    const uint64_t bits = uint64_t(1023 + (n >> 4)) << 52;
+    std::memcpy(&scale, &bits, 8);
+    return e * kT[n & 15] * scale;
+}
 
 // ---- Chromium's DynamicsCompressor with the default parameters (mono: the detector sees |x|) ----
 class Compressor {
@@ -261,6 +280,60 @@ public:
         return y;
     }
 
+    // n samples in place: what n calls of process() give, to within the last digits of a float (-130 dB: the sine of the gain is a polynomial
+    // here). The detector and the gain feed back from sample to sample and stay one chain each; what they are multiplied into is done four at a time.
+    void process_block(float* b, int n) {
+        float g[32], past[32];
+        for (int i = 0; i < n;) {
+            const int m = std::min(n - i, 32 - int(frame_ & 31));       // to the end of this division
+            float* x = b + i;
+            int last = -1;                                               // the last input that is not bitwise +0.0f
+            for (int k = 0; k < m; ++k) { uint32_t u; std::memcpy(&u, x + k, 4); if (u != 0) last = k; }
+            const bool pz = last < 0 || [&] { uint32_t u; std::memcpy(&u, x, 4); return u == 0; }();
+            if (!pz) { zero_run_ = 0; idle_ = false; have_last_ = false; }
+            if ((frame_ & 31) == 0) {
+                const State s{detector_average_, compressor_gain_, envelope_rate_, scaled_desired_gain_, max_attack_diff_db_};
+                if (pz && have_last_ && zero_run_ >= 1024 && std::memcmp(&s, &last_div_, sizeof s) == 0) idle_ = true;
+                last_div_ = s;
+                have_last_ = true;
+                begin_division();
+            }
+            frame_ += uint64_t(m);
+            if (last >= 1) { idle_ = false; have_last_ = false; }
+            zero_run_ = last >= 0 ? m - 1 - last : std::min(1 << 30, zero_run_ + m);
+            float avg = detector_average_, gain = compressor_gain_;
+            const float rate = envelope_rate_, want = scaled_desired_gain_;
+            const bool attack = rate < 1;
+            for (int k = 0; k < m; ++k) {
+                const float a = std::fabs(x[k]);
+                float att = 1, r;
+                if (a < linear_threshold_) r = att > avg ? sat_rate_floor_ : 1;
+                else {
+                    const float shaped = saturate(a, k_);
+                    att = a <= 0.0001f ? 1 : shaped / a;
+                    if (!(att > avg)) r = 1;
+                    else if (att > 0.7945f) r = sat_rate_floor_;            // less than 2 dB: the floor of the rate, without its logarithm and power
+                    else r = db2lin(std::max(2.0f, -lin2db(att)) / sat_release_frames_) - 1;
+                }
+                avg += (att - avg) * r;
+                avg = std::min(1.0f, avg);                                  // (also what a value that is not a number becomes)
+                if (attack) gain += (want - gain) * rate; else { gain *= rate; gain = std::min(1.0f, gain); }
+                g[k] = gain;
+            }
+            detector_average_ = avg; compressor_gain_ = gain;
+            // the delay line: the new samples go in, those of 6 ms ago come out (at least 192 samples behind, so the two never meet)
+            const int w1 = std::min(m, 1024 - write_), r1 = std::min(m, 1024 - read_);
+            std::memcpy(delay_ + write_, x, size_t(w1) * sizeof(float));
+            if (w1 < m) std::memcpy(delay_, x + w1, size_t(m - w1) * sizeof(float));
+            const float* from = delay_ + read_;
+            if (r1 < m) { std::memcpy(past, from, size_t(r1) * sizeof(float)); std::memcpy(past + r1, delay_, size_t(m - r1) * sizeof(float)); from = past; }
+            kern::warp(from, g, post_gain_, x, m);
+            read_ = (read_ + m) & 1023;
+            write_ = (write_ + m) & 1023;
+            i += m;
+        }
+    }
+
     // Idle skip (silence): true when the last >= 1024 inputs were +0.0f and the detector and gain sit at a fixed point.
     // On silence they converge to a point that is not gain 1 (the average sticks where (1 - avg) * rate falls below half
     // an ulp), so the "gain == 1" shortcut above never fires at idle and every idle sample would pay a sin.
@@ -279,7 +352,8 @@ private:
     static float lin2db(float x) { return x > 0 ? 20.0f * std::log10(x) : -1000.0f; }
     float knee_curve(float x, float k) const {
         if (x < linear_threshold_) return x;
-        return linear_threshold_ + (1 - float(std::exp(double(-k * (x - linear_threshold_))))) / k;
+        const float y = -k * (x - linear_threshold_);
+        return linear_threshold_ + (1 - float(y > -700.0f ? exp_neg(double(y)) : std::exp(double(y)))) / k;
     }
     float saturate(float x, float k) const {
         if (x < knee_threshold_) return knee_curve(x, k);
@@ -408,6 +482,7 @@ struct Envelope {
     void init_ext(double peak_, double from_, int ms, bool hold_, double lin_ms, int sample_rate) {
         peak = peak_;
         ext = true;
+        tail_mul = 0;
         hold = hold_;
         from = from_;
         d = std::max(0.001, ms / 1000.0) * sample_rate;
@@ -424,6 +499,7 @@ struct Envelope {
     void init_soft(double peak_, int ms, int sample_rate) {
         peak = peak_;
         ext = true;
+        tail_mul = 0;
         soft = true;
         d = std::max(0.001, ms / 1000.0) * sample_rate;
         h = d;
@@ -434,6 +510,7 @@ struct Envelope {
     void init_pad(double peak_, int ms, int sample_rate) {
         peak = peak_;
         ext = true;
+        tail_mul = 0;
         hold = true;
         from = 0.0;
         d = std::max(0.001, ms / 1000.0) * sample_rate;
@@ -458,6 +535,36 @@ struct Envelope {
         if (x < d) return peak * std::pow(0.0001 / peak, (x - h) / (d - h));
         return 0.0001;
     }
+
+    // The envelope from frame t on as one piece: a straight line v0 + k * dv, or (mul != 1) a decay v0 * mul^k, for the next n frames. None (n = 0) for
+    // the notes of 1 to 4 ms, whose pieces overlap: those go frame by frame through next().
+    struct Piece { double v0 = 0, dv = 0, mul = 1; int64_t n = 0; };
+    Piece piece(int64_t t) {
+        const double x = double(t);
+        auto until = [&](double end) { return std::max<int64_t>(1, int64_t(std::ceil(end - 1e-9)) - t); };
+        constexpr int64_t kForever = int64_t(1) << 40;
+        if (!ext) {
+            if (h < a) return {};
+            if (x < a) return {peak * x / a, peak / a, 1, until(a)};
+            if (x < h) return {peak, 0, 1, until(h)};
+            if (x < d) return {peak * std::pow(0.0001 / peak, (x - h) / (d - h)), 0, emul, until(d)};
+            return {0.0001, 0, 1, kForever};
+        }
+        if (soft) {
+            if (x < lin_n) return {peak * x / lin_n, peak / lin_n, 1, until(lin_n)};
+            if (x < d) return {peak * (d - x) / (d - lin_n), -peak / (d - lin_n), 1, until(d)};
+            return {0, 0, 1, kForever};
+        }
+        if (x < lin_n) return {from + (peak - from) * x / lin_n, (peak - from) / lin_n, 1, until(lin_n)};
+        const double down = hold ? hold_end : h, len = hold ? rel_n : d - h;
+        if (x < down) return {peak, 0, 1, until(down)};
+        if (x < down + len) {
+            if (tail_mul == 0) tail_mul = std::pow(0.0001 / peak, 1.0 / len);
+            return {peak * std::pow(0.0001 / peak, (x - down) / len), 0, tail_mul, until(down + len)};
+        }
+        return {0.0001, 0, 1, kForever};
+    }
+    double tail_mul = 0;      // the decay of the legato and pad tails, worked out when it is first needed
 
     double next(int64_t t) {
         if (ext) return next_ext(t);

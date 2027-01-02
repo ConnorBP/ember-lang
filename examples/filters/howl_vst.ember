@@ -62,10 +62,8 @@ fn fl_flush(x: f64) -> f64 {
     return x;
 }
 
-// The same for the filter states inside a loop, with no branch: what is smaller than about 1e-24 becomes 0, everything else
-// keeps all its digits but the last (1e-8 added and taken away again leaves a grid of 1.7e-24).
-@realtime
-fn fl_small(x: f64) -> f64 { return (x + 1e-8) - 1e-8; }
+// Inside a loop the filter states are flushed without a branch and without a call: (x + 1e-8) - 1e-8. What is smaller than about
+// 1e-24 becomes 0, everything else keeps all its digits but the last (the sum is a multiple of 1.7e-24).
 
 // Half-band FIR for the 2x oversampler: 71 taps, Kaiser beta 8, passband edge 0.42 fs, stopband from 0.58 fs
 // (passband ripple 0.00074 dB, rejection 81.4 dB, latency 35 base-rate samples). Made by
@@ -254,8 +252,8 @@ fn howl_classic(b: i64, cnt: i64, sh: i64, k: f64, hp: i64, fixed: i64) -> void 
         sg = (q1 + m1) * c1 * (e1 * inv);
         let q: f64 = qn * d0 * ie;
         let p: f64 = (r1 * (d0 * (1.0 + g) - gn) - (g4 * k * n0 - g * 0.3333333333333333 * d0) * s2) * ie;
-        s1 = fl_small(2.0 * p - s1);
-        s2 = fl_small(2.0 * q - s2);
+        s1 = (2.0 * p - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * q - s2 + 1e-8) - 1e-8;
         if (hp == 1) {
             let ks: f64 = k * n0 / d0;
             let node: f64 = p + ks * q;
@@ -307,8 +305,8 @@ fn howl_late(b: i64, cnt: i64, sh: i64, k: f64, hp: i64, fixed: i64) -> void {
         sg = 0.25 + 0.75 * ((q1 + m1) * c1 * (e1 * inv));
         let v1: f64 = (gp * d0 * r1 - gn * s2) * ie;
         let v2: f64 = ((gp * d0 - gn) * s2 + g * d0 * r1) * ie;
-        s1 = fl_small(2.0 * v1 - s1);
-        s2 = fl_small(2.0 * v2 - s2);
+        s1 = (2.0 * v1 - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * v2 - s2 + 1e-8) - 1e-8;
         if (hp == 1) { fx_u[j] = x - v1 + k * n0 / d0 * (v1 - v2); } else { fx_u[j] = v2; }
         j = j + 1;
     }
@@ -412,7 +410,15 @@ fn fx_cutoff(n: i64, tc: f64, depth: f64, dec: f64, a: f64, yo: f64) -> void {
             let te: f64 = min_f64(max_f64(tc + depth * e, 2.995732273553991), 9.903487552536127);
             s = s + (te - s) * a;
             e = e * dec;
-            fx_gv[i] = fx_gain(min_f64(s + yo, 0.34622218963162854));
+            // fx_gain, written out (a call for every frame costs as much as the sum)
+            let y: f64 = max_f64(min_f64(s + yo, 0.34622218963162854), -11.0);
+            let m: i64 = (y * 1.4426950408889634 + 16.5) as i64;
+            let r: f64 = y - ((m - 16) as f64) * 0.6931471805599453;
+            let r2: f64 = r * r;
+            let x: f64 = (1.0 + r) + r2 * ((0.5 + r * 0.16666666666666666) + r2 * ((0.041666666666666664 + r * 0.008333333333333333) + r2 * (0.001388888888888889 + r * 0.0001984126984126984)));
+            let w: f64 = x * FX_P2[m];
+            let z: f64 = w * w;
+            fx_gv[i] = w * (10395.0 + z * (z * 21.0 - 1260.0)) / (10395.0 + z * (z * (210.0 - z) - 4725.0));
             i = i + 1;
         }
     }
@@ -547,7 +553,7 @@ fn fx_run(ctx: i64, frames: i64, wide: i64) -> void {
                     fx_reset_ch(ch);
                     v = 0.0;
                 }
-                let y: f64 = fl_small(v) * gout;
+                let y: f64 = ((v + 1e-8) - 1e-8) * gout;
                 if (wide == 1) { audio_store_sample_f64(ctx, ch, i + j, y); } else { audio_store_sample(ctx, ch, i + j, y as f32); }
                 j = j + 1;
             }

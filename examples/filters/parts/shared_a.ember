@@ -34,10 +34,8 @@ fn fl_flush(x: f64) -> f64 {
     return x;
 }
 
-// The same for the filter states inside a loop, with no branch: what is smaller than about 1e-24 becomes 0, everything else
-// keeps all its digits but the last (1e-8 added and taken away again leaves a grid of 1.7e-24).
-@realtime
-fn fl_small(x: f64) -> f64 { return (x + 1e-8) - 1e-8; }
+// Inside a loop the filter states are flushed without a branch and without a call: (x + 1e-8) - 1e-8. What is smaller than about
+// 1e-24 becomes 0, everything else keeps all its digits but the last (the sum is a multiple of 1.7e-24).
 
 // Half-band FIR for the 2x oversampler: 71 taps, Kaiser beta 8, passband edge 0.42 fs, stopband from 0.58 fs
 // (passband ripple 0.00074 dB, rejection 81.4 dB, latency 35 base-rate samples). Made by

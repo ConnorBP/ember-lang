@@ -335,12 +335,14 @@ static void timing_tests(int sr) {
         for (int i = 0; i < pre; ++i) r.render_block(512, i);
         for (int i = 0; i < 12; ++i) r.render_block(512, 10 + i);
         const int64_t s9 = int64_t(r.sch.lead_samples()) + r.sch.tick_offset(1);   // anchor (pos 0 + lead) + 735
-        // Before the 9th start, both outputs are identical (stealing did not happen at queue time).
+        // Before the 9th start, both outputs are the same (stealing did not happen at queue time): to the last digits, for the runs in which the
+        // voices are rendered are cut where a note starts.
+        auto off = [&](int64_t k) { return std::fabs(s.out[size_t(k)] - r.out[size_t(k)]); };
         bool same_before = true;
-        for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (s.out[size_t(k)] != r.out[size_t(k)]) { same_before = false; break; }
+        for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (off(k) > 1e-5f) { same_before = false; break; }
         CHECKR(same_before, "stealing must not happen before the 9th note's start sample");
         bool differs_after = false;
-        for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (s.out[size_t(k)] != r.out[size_t(k)]) { differs_after = true; break; }
+        for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (off(k) > 1e-3f) { differs_after = true; break; }
         CHECKR(differs_after, "the 9th note changes the mix from its start sample");
     }
 
@@ -509,7 +511,8 @@ static void wrap_phase_tests() {
     CHECK(bad == 0, "F3: dsp::wrap_phase equals v - floor(v / size) * size bit for bit (%ld positions, %ld differ)", n, bad);
 }
 
-// The voice blocks (a voice rendered a block at a time) against the same scheduler rendering frame by frame: the samples must be equal bit for bit.
+// The voice blocks (a voice rendered in runs of up to 64 frames, in float and with a position of 32 bits) against the same scheduler rendering frame by
+// frame in double: no sample of the raw sum may be off by more than -55 dB of the loudest, the whole difference must lie 90 dB below the sound.
 // Notes of every wave, with sweeps, slides, holds, pads, lane-less music and sound effects, over odd block sizes that cut notes in the middle.
 // A deterministic stand-in for the lane filters, the reverb and the glue (stateful, so the order of the sums shows in the result).
 struct StubHook : ember::pocket::LaneHook {
@@ -531,7 +534,8 @@ struct StubHook : ember::pocket::LaneHook {
 static void voice_block_tests() {
     uint64_t seed = 0x2545F4914F6CDD1Dull;
     auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
-    long diff = 0, total = 0, loud = 0, lane_n = 0, rev_n = 0, glue_n = 0;
+    long total = 0, loud = 0, lane_n = 0, rev_n = 0, glue_n = 0;
+    double raw_d = 0, raw_s = 0, raw_max = 0, raw_top = 0, full_d = 0, full_s = 0;
     for (int sr : {44100, 48000, 32000}) {
         for (int variant = 0; variant < 8; ++variant) {
             AudioScheduler a(sr), b(sr);
@@ -576,7 +580,9 @@ static void voice_block_tests() {
             lane_n += ha.lane_n; rev_n += ha.rev_n; glue_n += ha.glue_n;
             total += long(oa.size());
             for (size_t i = 0; i < oa.size(); ++i) {
-                if (std::memcmp(&oa[i], &ob[i], 4) != 0) ++diff;
+                const double d = double(oa[i]) - ob[i], v = ob[i];
+                if (variant & 1) { raw_d += d * d; raw_s += v * v; raw_max = std::max(raw_max, std::fabs(d)); raw_top = std::max(raw_top, std::fabs(v)); }
+                else { full_d += d * d; full_s += v * v; }
                 if (oa[i] != 0.0f) ++loud;
             }
         }
@@ -584,7 +590,95 @@ static void voice_block_tests() {
     (void)seed; (void)next;
     CHECK(loud > 100000, "voice blocks: the test sound is not silent (%ld loud samples)", loud);
     CHECK(lane_n > 10000 && rev_n > 10000 && glue_n > 10000, "voice blocks: the filter, reverb and glue branches ran (%ld %ld %ld samples)", lane_n, rev_n, glue_n);
-    CHECK(diff == 0, "voice blocks: a block-wise voice renders the same samples as frame by frame (%ld of %ld differ)", diff, total);
+    const double raw = 10 * std::log10(raw_d / raw_s), peak = 20 * std::log10(raw_max / raw_top), full = 10 * std::log10(full_d / full_s);
+    std::printf("voice blocks against frame by frame, %ld samples: %.1f dB without the master stage (largest single difference %.1f dB), %.1f dB with it\n", total, raw, peak, full);
+    // (the largest single difference sits at the edge of a saw or a square: voice_sample rounds its position to a float, as Chromium does, which is
+    // half a thousandth of an entry at most)
+    CHECK(raw < -90 && peak < -55, "voice blocks: a voice in runs sounds as frame by frame (%.1f dB, largest %.1f dB)", raw, peak);
+    CHECK(full < -60, "voice blocks: also behind the master compressor (%.1f dB)", full);
+}
+
+// The loops of pocket_audio_kern.hpp: the vector form and the plain one give the same bits (on a machine without NEON both are the plain one and
+// this only runs it), and each does what its plain words say.
+static void kern_tests() {
+    namespace kern = ember::pocket::kern;
+    uint64_t seed = 0x9E3779B97F4A7C15ull;
+    auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
+    auto unit = [&next]() { return float(double(next() >> 11) / 9007199254740992.0 * 2.0 - 1.0); };
+    const auto& tb = ember::pocket::detail::shared_for(48000).tables;
+    long bad = 0, runs = 0;
+    auto same = [&](const void* a, const void* b, size_t n) { ++runs; if (std::memcmp(a, b, n) != 0) ++bad; };
+    double worst = 0;
+    for (int round = 0; round < 4000; ++round) {
+        const int n = 4 * (1 + int(next() % 16)), odd = 1 + int(next() % 64);
+        float x[64], y[64], g[64], a[64], b[64], tfs[64];
+        for (int k = 0; k < 64; ++k) { x[k] = unit(); y[k] = unit(); g[k] = std::fabs(unit()); tfs[k] = std::fabs(unit()); }
+        kern::Tone t{};
+        const int shape = int(next() % 4), range = int(next() % uint64_t(tb.ranges - 1));
+        t.hi = tb.table(shape, range); t.lo = tb.table(shape, range + 1);
+        t.ph = uint32_t(next()); t.inc = uint32_t(next() >> 34); t.tf = std::fabs(unit()); t.bits = 12;
+        if (round & 1) { t.dinc = uint32_t(int32_t(next() >> 50) - 8192); t.tfs = tfs; }
+        kern::tone(t, a, n); kern::tone_plain(t, b, n); same(a, b, size_t(n) * 4);
+        // the same reading in double, to see that the loop does what it says
+        uint32_t ph = t.ph, inc = t.inc;
+        for (int k = 0; k < n; ++k) {
+            const double pos = double(ph) / double(1u << 20), fr = pos - std::floor(pos), tf = t.tfs ? tfs[k] : t.tf;
+            const size_t i = size_t(pos), j = (i + 1) & 4095;
+            const double want = (1 - tf) * ((1 - fr) * t.hi[i] + fr * t.hi[j]) + tf * ((1 - fr) * t.lo[i] + fr * t.lo[j]);
+            worst = std::max(worst, std::fabs(want - b[k]));
+            ph += inc; inc += t.dinc;
+        }
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::ramp(a, n, g[0], y[0] * 0.01f); kern::ramp_plain(b, n, g[0], y[0] * 0.01f); same(a, b, sizeof a);
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::decay(a, n, g, 0.99f); kern::decay_plain(b, n, g, 0.99f); same(a, b, sizeof a);
+        kern::warp(x, g, 1.7f, a, odd); kern::warp_plain(x, g, 1.7f, b, odd); same(a, b, size_t(odd) * 4);
+        for (int k = 0; k < odd; ++k) worst = std::max(worst, std::fabs(double(x[k]) * double(1.7f) * std::sin(1.5707963267948966 * double(g[k])) - b[k]));
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::add(a, y, odd); kern::add_plain(b, y, odd); same(a, b, sizeof a);
+        std::memcpy(a, x, sizeof a); std::memcpy(b, x, sizeof b); kern::add_scaled(a, y, 0.3f, odd); kern::add_scaled_plain(b, y, 0.3f, odd); same(a, b, sizeof a);
+        kern::sum_scaled(a, x, y, 0.42f, odd); kern::sum_scaled_plain(b, x, y, 0.42f, odd); same(a, b, size_t(odd) * 4);
+        for (int k = 0; k < 64; ++k) a[k] = b[k] = x[k] * 1.5f;
+        kern::clip(a, odd); kern::clip_plain(b, odd); same(a, b, sizeof a);
+        const float p = kern::peak(x, odd), q = kern::peak_plain(x, odd); same(&p, &q, 4);
+        int32_t ia[128], ib[128];
+        for (int k = 0; k < 64; ++k) y[k] = k % 9 == 0 ? (k & 1 ? 1.0f : -1.0f) * (1.0f + std::fabs(y[k])) : k == 5 ? std::nanf("") : k == 6 ? 1.0f : k == 7 ? -1.0f : y[k];
+        kern::stereo32(y, ia, odd); kern::stereo32_plain(y, ib, odd); same(ia, ib, size_t(odd) * 8);
+    }
+    CHECK(bad == 0, "kern: the vector loops give the plain ones' bits (%ld of %ld runs differ)", bad, runs);
+    CHECK(worst < 1e-6, "kern: table reading and gain are right (worst %.3g)", worst);
+    int32_t s[6];
+    const float e[3] = {1.0f, -1.0f, 0.5f};
+    kern::stereo32(e, s, 3);
+    CHECK(s[0] == INT32_MAX && s[1] == INT32_MAX && s[2] == INT32_MIN && s[3] == INT32_MIN && s[4] == 1073741824 && s[5] == s[4], "kern: full scale and half of it as 32 bits");
+}
+
+// The compressor in runs against the compressor sample by sample: the same output to the last digits of a float, silent parts and the idle state included.
+static void compressor_block_tests() {
+    namespace dsp = ember::pocket::dsp;
+    for (int sr : {32000, 44100, 48000, 96000}) {
+        dsp::Compressor p, q;
+        p.init(float(sr)); q.init(float(sr));
+        unsigned s = 1;
+        auto next = [&s]() { s = s * 1664525u + 1013904223u; return s >> 8; };
+        double worst = 0, ph = 0, top = 0;
+        long n = 0, idle = 0, differ = 0;
+        for (int b = 0; b < 4000; ++b) {
+            float x[700];
+            const int k = 1 + int(next() % 700);
+            const double am = (b / 200) % 5 == 4 ? 0.0 : 0.05 * ((b / 200) % 5 + 1) * (b % 7 ? 1 : 3);
+            for (int i = 0; i < k; ++i) { ph += 0.0137; x[i] = am == 0.0 ? 0.0f : float(am * std::sin(ph * 6.28) + am * 0.3 * std::sin(ph * 41)); }
+            float y[700];
+            std::memcpy(y, x, sizeof(float) * size_t(k));
+            q.process_block(y, k);
+            for (int i = 0; i < k; ++i) { const float r = p.process(x[i]); worst = std::max(worst, std::fabs(double(r) - y[i])); top = std::max(top, std::fabs(double(r))); }
+            n += k;
+            if (p.idle()) ++idle;
+            if (p.idle() != q.idle()) ++differ;
+        }
+        CHECK(top > 0.3 && worst < 1e-6, "compressor: in runs as sample by sample at %d Hz (largest difference %.3g of %.3g in %ld samples)", sr, worst, top, n);
+        CHECK(idle > 50 && differ == 0, "compressor: it falls idle at the same blocks at %d Hz (%ld idle, %ld differ)", sr, idle, differ);
+    }
+    double rel = 0;
+    for (double y = 0; y > -60; y -= 0.00137) rel = std::max(rel, std::fabs(dsp::exp_neg(y) / std::exp(y) - 1));
+    CHECK(rel < 1e-12, "compressor: its exponential is right (relative error %.3g)", rel);
 }
 
 // The loudness choice of the settings screen: the user's gain is a plain factor on the master gain (volume 7 is 1.0 and leaves the sound as it was).
@@ -699,6 +793,8 @@ int main() {
     alsa_hw_tests();
     wrap_phase_tests();
     voice_block_tests();
+    kern_tests();
+    compressor_block_tests();
     for (int sr : {44100, 48000, 32000}) timing_tests(sr);
     // web-parity synth: unit tests, then the A/B against the web engine (plan_NATIVE_AUDIO_PARITY.md)
     for (int sr : {44100, 48000, 32000}) g_fail += audiodsp::run_dsp_tests(sr);

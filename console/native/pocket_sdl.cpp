@@ -43,6 +43,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -132,6 +133,19 @@ static int pick_audio_buffer(bool quiet) {
     return 512;
 }
 
+// The format asked of the device. On the handhelds the sound goes through ALSA's plug, which turned our mono floats into the card's stereo whole numbers one
+// sample at a time; there the synth does it itself, four at a time and with the same rounding (kern::stereo32). EMBER_POCKET_AUDIO_FORMAT=float|s32 overrides;
+// a device that refuses 32-bit stereo gets the floats as before.
+static bool pick_audio_s32() {
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_FORMAT"); e && *e) return std::strcmp(e, "s32") == 0;
+#if defined(__aarch64__) && defined(__linux__)
+    const char* drv = SDL_GetCurrentAudioDriver();
+    return drv && std::strcmp(drv, "alsa") == 0;
+#else
+    return false;
+#endif
+}
+
 struct AudioSynth {
     std::unique_ptr<ember::pocket::EmberLaneFilters> filters;   // the music's lane filters (Ember scripts); declared before sched: it outlives it
     int logged_trips = 0;      // the cut trips already reported on stderr
@@ -142,6 +156,8 @@ struct AudioSynth {
     SDL_AudioSpec have{};
     int hw_rate = 0;                         // ALSA: the hardware stream's rate (0 = unknown)
     bool hw_own = false;                     // hw_rate is this process's stream (false: a hardware stream, maybe another process's)
+    bool s32 = false;                        // the device takes 32-bit whole numbers in stereo (pick_audio_s32); else mono floats
+    float block[1024];                       // s32: the samples of one callback (or a part of it) before they are turned
 
     int scheduler_rate() const { return sched ? sched->sample_rate() : 0; }
 
@@ -163,8 +179,9 @@ struct AudioSynth {
         const RatePick pick = pick_audio_rate(quiet);
         SDL_AudioSpec want{};
         want.freq = pick.rate;
-        want.format = AUDIO_F32SYS;
-        want.channels = 1;
+        s32 = pick_audio_s32();
+        want.format = s32 ? AUDIO_S32SYS : AUDIO_F32SYS;
+        want.channels = s32 ? 2 : 1;
         want.samples = Uint16(pick_audio_buffer(quiet));
         want.callback = &AudioSynth::sdl_callback;
         want.userdata = this;
@@ -175,6 +192,12 @@ struct AudioSynth {
         before = alsa_hw::snapshot();   // the driver name is only known once a device is open: snapshot unconditionally (cheap)
 #endif
         dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, pick.forced ? 0 : SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        if (dev == 0 && s32) {
+            s32 = false;
+            want.format = AUDIO_F32SYS;
+            want.channels = 1;
+            dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, pick.forced ? 0 : SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        }
         if (dev != 0 && (have.freq < AudioScheduler::kMinRate || have.freq > AudioScheduler::kMaxRate)) {
             SDL_CloseAudioDevice(dev);   // e.g. a 192 kHz mix format: let SDL convert from 48 kHz instead
             want.freq = 48000;
@@ -322,13 +345,18 @@ struct AudioSynth {
     static void sdl_callback(void* userdata, Uint8* stream, int len) {
         if (!userdata || !stream || len <= 0) return;
         auto* self = static_cast<AudioSynth*>(userdata);
-        const int n = len / int(sizeof(float));
+        const int frame = self->s32 ? 2 * int(sizeof(int32_t)) : int(sizeof(float)), n = len / frame;
         const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         if (!self->sched) { std::memset(stream, 0, size_t(len)); return; }
         self->sched->note_callback(n, ns);
-        self->sched->render(reinterpret_cast<float*>(stream), n);
-        if (n * int(sizeof(float)) < len) std::memset(stream + n * sizeof(float), 0, size_t(len) - size_t(n) * sizeof(float));
+        if (!self->s32) self->sched->render(reinterpret_cast<float*>(stream), n);
+        else for (int i = 0; i < n; i += int(std::size(self->block))) {
+            const int m = std::min(n - i, int(std::size(self->block)));
+            self->sched->render(self->block, m);
+            ember::pocket::kern::stereo32(self->block, reinterpret_cast<int32_t*>(stream) + 2 * i, m);
+        }
+        if (n * frame < len) std::memset(stream + n * frame, 0, size_t(len - n * frame));
     }
 };
 
@@ -847,9 +875,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!opt.quiet) {
                 // rate= is the scheduler's (what the synth renders at), have= what SDL reports, hw= the ALSA hardware
                 // stream's own rate (0 = not known): all three equal means nothing resamples. buffer= is the callback size.
-                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d\n", SDL_GetCurrentAudioDriver(),
+                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d format=%s\n", SDL_GetCurrentAudioDriver(),
                             synth.scheduler_rate(), synth.requested, synth.have.freq, synth.hw_rate, synth.rate_source,
-                            int(synth.have.samples));
+                            int(synth.have.samples), synth.s32 ? "s32x2" : "f32");
                 std::fflush(stdout);
                 if (synth.hw_rate != 0 && synth.hw_rate != synth.scheduler_rate()) {
                     if (synth.hw_own) {   // the game's own stream (a forced EMBER_POCKET_AUDIO_RATE, or a hardware rate outside the synth's range)

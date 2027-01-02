@@ -112,12 +112,12 @@ fn fx_core(ch: i64, cnt: i64, sh: i64) -> void {
             }
             pass = pass + 1;
         }
-        s1 = fl_small(2.0 * y1 - s1);
-        s2 = fl_small(2.0 * y2 - s2);
-        s3 = fl_small(2.0 * y3 - s3);
-        s4 = fl_small(2.0 * y4 - s4);
+        s1 = (2.0 * y1 - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * y2 - s2 + 1e-8) - 1e-8;
+        s3 = (2.0 * y3 - s3 + 1e-8) - 1e-8;
+        s4 = (2.0 * y4 - s4 + 1e-8) - 1e-8;
         // the feedback high-pass's low-pass state: lp = (sh + gh y4) / (1 + gh), sh <- 2 lp - sh
-        sh9 = fl_small(2.0 * (sh9 + gh * y4) * kap - sh9);
+        sh9 = (2.0 * (sh9 + gh * y4) * kap - sh9 + 1e-8) - 1e-8;
         fx_u[j] = y4;
         j = j + 1;
     }
