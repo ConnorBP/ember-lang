@@ -166,7 +166,9 @@ async function runModule(tag, hash, first, q) {
   const sheetsStill = () => wait("document.getAnimations().filter(function (a) { return a instanceof CSSTransition && a.playState === 'running'; }).length === 0", 6000);   // a taken rect is wrong while a sheet is still sliding in
   const phoneApp = () => ev('!!(EP.App && EP.App.phone && EP.App.phone.active())');           // below 600 px the panel is a sheet of the phone shell: it opens through the shell
   // a game without a tune says what one is; "Write a tune" opens the desk
-  const mkStart = async () => { if (await ev("(function () { const b = document.querySelector('#musicBody .mk-empty:not([hidden]) button'); return !!b && b.getClientRects().length > 0; })()")) await clickSel('#musicBody .mk-empty button'); };
+  // the desk: a new tune from the list of the game's tunes, or the first one of a game that has none
+  const mkStart = async () => { if (await ev("document.getElementById('musicBody').classList.contains('mk-at-home')")) await pressEl("Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-empty button, #musicBody .mk-new'), function (b) { return b.getClientRects().length; })[0]", 'New tune'); };
+  const mkHome = async () => { if (!(await ev("document.getElementById('musicBody').classList.contains('mk-at-home')"))) await clickSel('#musicBody .mk-back'); };
   const mkOpen = async () => { await mkPanel(); await wait("!!document.querySelector('#musicBody .mk-empty')", 30000); await mkStart(); };
   // a button over the code, and back to the tune when it was on screen
   const codeBtn = async (sel) => { const was = await ev("document.getElementById('musicPanel').open"); await ev(tool('code')); await clickSel(sel); if (was) await mkPanel(); };
@@ -400,7 +402,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 8. round trip ------------------------------------------------------------------------------------------------------------------
     await sect('roundtrip', async () => {
       await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
-      await mkTab('Text & Game');
+      await mkHome();
       const items = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this game" lists the inserted block (' + JSON.stringify(items) + ')'));
       await clickSel('#musicBody .mk-open');
@@ -496,7 +498,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 10. Esc ------------------------------------------------------------------------------------------------------------------------
     await sect('esc', async () => {
       await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
-      await mkTab('Text & Game');
+      await mkTab('Text');
       await mkClick('Play');
       await wait('window.__plays.length > 0', 5000);
       const card = () => ev("!document.getElementById('keymap').hidden");
@@ -629,18 +631,39 @@ async function runModule(tag, hash, first, q) {
       await sleep(600);   // past the editor's 450 ms compile debounce before switching carts
     });
 
+    // ---- every tune of a game: also the ones in functions of its author, heard and changed in place -------------------------------------------------------
+    await sect('all tunes', async () => {
+      await pickCart('sunward'); await mkPanel(); await wait("document.querySelectorAll('#musicBody .mk-item').length > 4", 20000);
+      const list = await evj("Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return [l.querySelector('.mk-item-t').textContent.split(' - ')[0], l.querySelector('.mk-item-in').textContent, !!l.querySelector('.mk-badge')]; })");
+      check(list.some((x) => x[0] === 'horn' && x[1] === 'in cue_turn_banner()') && list.some((x) => x[0] === 'camp' && /^played in /.test(x[1])) && !list.some((x) => x[2]), T('all tunes: SUNWARD\'s tunes are listed with where they play, the ones in its own functions too, none with a warning (' + JSON.stringify(list).slice(0, 200) + ')'));
+      const row = (n) => `Array.prototype.filter.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.querySelector('.mk-item-t').textContent.indexOf('${n} - ') === 0; })[0]`;
+      await installRecorder(); const p0 = await ev('window.__plays.length');
+      await pressEl(row('horn') + ".querySelector('.mk-hear')", 'Hear horn'); await wait(`window.__plays.length > ${p0}`, 10000);
+      check((await ev('window.__plays.length')) > p0 && (await ev(row('horn') + ".querySelector('.mk-hear').getAttribute('aria-label')")) === 'Stop horn', T('all tunes: one is heard from the list, and its button stops it'));
+      await pressEl(row('horn') + ".querySelector('.mk-hear')", 'Stop horn'); check((await ev('EP.App.state.paused')) === false, T('all tunes: stopped, the game goes on'));
+      await pressEl(row('horn') + ".querySelector('.mk-open')", 'Change horn');
+      const was = JSON.stringify((await evj('EP.App.session()')).texts), hot0 = await hotCount(), tps = await ev(mkField('Tempo') + '.value');
+      await mkSet('Tempo', tps === '8' ? 9 : 8); await mkClick('Update in code'); await wait("/^Changed horn/.test(document.querySelector('#musicBody .mk-result').textContent)", 10000);
+      const now = (await evj('EP.App.session()')).texts, old = JSON.parse(was), diff = Object.keys(now).filter((p) => now[p] !== old[p]);
+      const a = old[diff[0]] || '', b = now[diff[0]] || ''; let i = 0, j = 0; while (i < a.length && a[i] === b[i]) i++; while (j < a.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+      check(diff.length === 1 && /cue_turn_banner/.test(b) && a.lastIndexOf('fn ', i) === a.indexOf('fn cue_turn_banner'), T('all tunes: the change went into cue_turn_banner and nowhere else (' + diff.join() + ', ' + (a.length - i - j) + ' characters)'));
+      check(await waitHot(hot0), T('all tunes: and the game runs on with it'));
+      await codeBtn('#btnUndo'); await sleep(200);
+      check(JSON.stringify((await evj('EP.App.session()')).texts) === was, T('all tunes: one Undo takes it back'));
+    });
+
     // ---- 16. cart switches: the picker, and the stuck-draft restore (putInEditor) -------------------------------------------------------------------------------
     await sect('cartswitch', async () => {
       await pickCart('last_ember');
       await mkOpen(); await sleep(300);
-      await mkTab('Text & Game');
+      await mkHome();
       const list = () => evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       const l1 = await list();
       check(l1.length === 1 && /^town - 4 bars/.test(l1[0]), T('cart switch: back on LAST EMBER the panel lists its tune (' + JSON.stringify(l1) + ')'));
-      await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
+      await mkOpen(); await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
       await pickCart('homefire');
       const l2 = await list();
-      check(!(await playing()) && await ev('EP.App.state.paused') === false && l2.length === 1 && /No tunes/.test(l2[0]), T('cart switch: the cart picker ends the audition and the panel lists HOMEFIRE\'s tunes (' + JSON.stringify(l2) + ')'));
+      check(!(await playing()) && await ev('EP.App.state.paused') === false && l2.length === 0 && (await ev("document.querySelector('#musicBody .mk-empty').getClientRects().length > 0")), T('cart switch: another game ends the audition, and the tab shows that it has no tune (' + JSON.stringify(l2) + ')'));
       await pickCart('last_ember');
       // the stuck-draft restore goes through putInEditor: stage a stuck draft of HOMEFIRE that holds a tune block, reload, restore it
       const blockSrc = await ev(`(function () { const M = EP.Music; return M.print(M.generate(M.presetParams(3, { name: 'restored' }))); })()`);
@@ -655,11 +678,11 @@ async function runModule(tag, hash, first, q) {
       await installRecorder();
       await mkOpen();
       check(await wait('document.querySelector("#musicBody .mk-canvas")', 15000), T('cart switch: the panel opens after the reload'));
-      await mkTab('Text & Game');
+      await mkHome();
       // the boot opens the cart of a stuck draft; the Log's Restore link stays, so a restore after a pick of another cart switches carts through putInEditor
       check((await ev('EP.App.state.cartId')) === 'homefire', T('cart switch: the boot opened the cart of the stuck draft (HOMEFIRE)'));
       await pickCart('last_ember');
-      await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
+      await mkOpen(); await mkClick('Play'); await wait('window.__plays.length > 0', 5000);
       await ev(tool('log'));
       await sleep(200);
       const linkTxt = await ev(`(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent === 'Restore stuck draft'; })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); return b.textContent; })()`);
@@ -673,7 +696,7 @@ async function runModule(tag, hash, first, q) {
       await mkOpen(); await ev("document.querySelector('#musicBody .mk-lane-in').focus()");
       await sleep(200);
       const l3 = await list();
-      check(l3.length >= 1 && /^restored - 4 bars/.test(l3[0]) && l3.slice(1).every((x) => /\.emberOpen$/.test(x)), T('cart switch: and, at the next interaction, the panel lists the restored tune first, then the tunes of the cart\'s other files (' + JSON.stringify(l3) + ')'));
+      check(l3.length >= 1 && /^restored - 4 bars/.test(l3[0]) && l3.slice(1).every((x) => /\.emberChange$/.test(x)), T('cart switch: and, at the next interaction, the panel lists the restored tune first, then the tunes of the cart\'s other files (' + JSON.stringify(l3) + ')'));
       await ev(tool('code'));
     });
 

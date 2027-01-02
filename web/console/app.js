@@ -477,6 +477,7 @@
     const a = storedSaves(cartId);
     for (let i = 0; i < n; i++) a[i] = M.HEAP32[p + i] | 0;
     store.set(keySaves(cartId), JSON.stringify(a));
+    if (EP.Saves && EP.Saves.linkCheckOf(mine)) EP.Saves.touchLink(store, NS, mine.linkCheck);   // a link's game: the oldest of many is thrown out
   }
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
@@ -3745,14 +3746,15 @@
       log: function (m) { env.addLog(m, 'warn'); },
       palette: env.palette,
       otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
-      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); }
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); },
+      goTo: function (path, line) { if (env.goTo) env.goTo(path, line); }
     };
     el.musicPanel.addEventListener('toggle', function () {
       if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
       if (musicUI) { musicUI.show(); return; }
       if (musicLoading) return;
       musicLoading = true;
-      env.loadScript('music_kit.js').then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('music_find.js'); }).then(function () { return env.loadScript('ide_music.js'); }).then(function () {
         musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
         if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
       }).catch(function (e) {
@@ -4612,7 +4614,8 @@
 
   // ---- sharing, import and export, My carts and the shared preview (plan 4.B.17) ---------------------------------------------
   // A shared link or imported file is untrusted: it is decoded and checked by EP.CartShare, opens as a read-only preview whose keys
-  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import.
+  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import. Its small saves are the exception: they are kept
+  // under the check value of the link (saves.js linkCheckOf), and Clear in the Saves panel takes them away.
   const Share = EP.CartShare;
   const myCarts = EP.MyCarts && !EMBED ? EP.MyCarts.create(store, NS) : null;
   let shareUi = null;
@@ -4662,6 +4665,7 @@
     previewMem.clear();
     const p = r.project, rest = Object.keys(p.files).filter(function (n) { return n !== p.entry; });
     previewCart = { id: PREVIEW_ID, title: p.title, orig: '', preview: true };
+    if (!LIVE && r.check) previewCart.linkCheck = String(r.check);   // its small saves are kept in the browser under the link's check value (saves.js)
     previewLink = { check: r.check };
     cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
     rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
@@ -5428,7 +5432,7 @@
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
-      openFile: function (path, then) { switchTo(path); then(); } });
+      openFile: function (path, then) { switchTo(path); then(); }, goTo: function (path, line) { openAt(path, line, 0); } });
     paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
       consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },

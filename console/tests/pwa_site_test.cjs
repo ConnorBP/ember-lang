@@ -209,6 +209,11 @@ console.log('-- _headers');
     check(r.includes('X-Frame-Options: DENY') && /frame-ancestors 'none'/.test(csp), 'the rule for ' + k + ' forbids framing');
     check(/script-src 'self'(;|$)/.test(csp) && /default-src 'self'/.test(csp) && !/script-src[^;]*unsafe-inline/.test(csp), 'the rule for ' + k + ' lets only the page\'s own scripts run');
   }
+  for (const k of ['/agent/login', '/agent/login.html']) {
+    const r = rules[k] || [];
+    check(r.includes('X-Frame-Options: DENY') && r.some((l) => /^Content-Security-Policy: .*frame-ancestors 'none'/.test(l)), 'the rule for ' + k + ' (where a person says yes to an agent) forbids framing');
+  }
+  check(!('/agent/*' in rules) && !('/agent/index.html' in rules), 'the other pages of /agent/ are not affected by the framing rule (they are shown in other pages on purpose)');
   // the admin page has no inline script or handler for that policy to break
   {
     const page = read(path.join(ROOT, 'web', 'console', 'admin', 'index.html'));

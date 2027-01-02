@@ -27,7 +27,7 @@
       t.appendChild(h('span', 'og-name', title));
       if (sub) t.appendChild(h('span', 'og-sub', sub));
       b.appendChild(t);
-      if (now) { b.setAttribute('aria-current', 'true'); b.appendChild(h('span', 'og-now', 'open')); }
+      if (now) { b.setAttribute('aria-current', 'true'); var on = h('span', 'og-now'); on.appendChild(U.icon('check')); on.title = 'It is open'; b.appendChild(on); }
       return b;
     }
     // the picture of a game: a letter until its picture is in
