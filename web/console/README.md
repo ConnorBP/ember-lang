@@ -169,7 +169,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
   today that is `index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
-  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
   environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
@@ -325,9 +325,11 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 ## Files
 
 `index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
-plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js` and `ide_music.js` (classic scripts, no external code;
 no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
-**Music panel.** The Music tab loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
+**Music panel.** The Music tab loads `music_kit.js`, `music_find.js` and then `ide_music.js` the first time it is opened, and not before.
+It begins with every tune of the game: the blocks it wrote itself (`// @tune`) and every text `r"""tune NAME ..."""` in a function of the author's own, in any file (`EP.MusicFind`). Each can be heard, changed in place and found in the code.
+A change is made in the text as it stands (`EP.Music.rewrite`): only the words that changed are written, and what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) is read, named and kept. `console/tests/music_rewrite_test.cjs` does it with every tune of every shipped game, and takes the list of words out of the engine's own reader.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
 inserts it into the cart as a `// @tune` block and, when "Start it when the game starts" is ticked and the cart has no music of its own, the calls that start it. Nothing in it writes a cart's frames.
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by

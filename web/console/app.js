@@ -3746,14 +3746,15 @@
       log: function (m) { env.addLog(m, 'warn'); },
       palette: env.palette,
       otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
-      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); }
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); },
+      goTo: function (path, line) { if (env.goTo) env.goTo(path, line); }
     };
     el.musicPanel.addEventListener('toggle', function () {
       if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
       if (musicUI) { musicUI.show(); return; }
       if (musicLoading) return;
       musicLoading = true;
-      env.loadScript('music_kit.js').then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('music_find.js'); }).then(function () { return env.loadScript('ide_music.js'); }).then(function () {
         musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
         if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
       }).catch(function (e) {
@@ -5430,7 +5431,7 @@
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
-      openFile: function (path, then) { switchTo(path); then(); } });
+      openFile: function (path, then) { switchTo(path); then(); }, goTo: function (path, line) { openAt(path, line, 0); } });
     paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
       consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },

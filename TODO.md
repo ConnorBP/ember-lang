@@ -2337,6 +2337,16 @@ The user: the editor, Share and Publish were "a hot mess of vibe code changes st
 - [x] `tools/page_check/ui_check.mjs`: rows at seven widths, every control by keyboard and by name, a game in the Market after at most five presses.
 - [ ] The Back button of Android closes the sheets but not yet a dialog over them (`EP.Ui.onDialogs` is there for it).
 - [ ] A phone held sideways: the menu is long and scrolls; the classic handheld could stand beside its tools there.
-- [ ] The Music tab shows its whole desk at once. It could begin with the tune of the game and three buttons.
+- [x] The Music tab showed its whole desk at once: it begins with the tunes of the game now (next section).
 - [ ] The form for a new sprite in `ide_sprite_ui.js` is only reached by the test page with no wall: take it out with its tests.
 - [ ] Words in the code and the guide still say "cart" where the format is meant; where a person is spoken to it says "game". New text should keep to that.
+
+## The Music tab knows every tune of a game (2027-01-02, `feat/music-tab`)
+The user, about a game an agent had written: "the music format wasn't the right format for the editor to know the cart has music". The tab looked for its own `// @tune` blocks only, and refused tunes with words it had no knob for.
+- [x] The tab begins with all tunes of the game, in every file, also the ones in functions of the author's own: where each is played, hear it, change it, show it in the code. New tune is a button below.
+- [x] The tool reads every word the engine reads. What it has no knob for it names ("Also in this tune: reverb 8 5 4") and keeps.
+- [x] A change is written into the text as it stands: one note changed is one letter changed (`music_rewrite_test`, all 246 tunes of the shipped games).
+- [x] What was changed and not written into the code is set aside when another tune is opened, and offered again.
+- [ ] The tool does not play `pad`, `reverb`, `send`, `glue` and `duck` when one listens in the tab; the game does. Its player (`createVaryPlayer`) would have to learn them, or the tab could listen to the engine itself.
+- [ ] Knobs for them: a pad lane in the roll first.
+- [ ] A game opened from a link keeps its small saves for the last 30 such games; the big ones (`blob_save`) it does not.

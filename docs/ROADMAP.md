@@ -4370,3 +4370,11 @@ The editor page had grown by addition: two rows of buttons that wrapped, a Share
 - **Next:** Android's Back button for dialogs, a phone held sideways, a calmer first look at Music.
 
 Open points: `TODO.md`, "The console page, laid out anew".
+
+## The Music Tab Knows Every Tune of a Game (2027-01-02)
+Agents write music as `music(r"""tune NAME ...""")` in a function of their own, and use all the engine can do. The tab only knew what it had written itself.
+- **Lesson about two readers of one format:** the tool's copy of the engine's reader had fallen behind by five words, and nothing noticed, because both were only tested with the tool's own tunes. The list of words is now taken out of the engine's source by the test.
+- **Lesson about writing into somebody's text:** printing it anew is easy and loses what one did not know was there. Comparing what the tune said before with what it says now, and changing only those words, keeps the rest without having to understand it.
+- **Next:** hearing in the tab what the game plays, with pad and reverb.
+
+Open points: `TODO.md`, "The Music tab knows every tune of a game".
