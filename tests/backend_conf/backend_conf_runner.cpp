@@ -217,7 +217,7 @@ WasmEmitResult emit_imported(const std::vector<const ThinFunction*>& fns, WasmBu
     while (!job.step([] { return true; })) ++pieces;
     const WasmEmitResult& r = job.result();
     const bool same = r.bytes == whole.bytes && r.refusals == whole.refusals && r.sites.size() == whole.sites.size() && r.fn_param_types == whole.fn_param_types && r.fn_warm_safe == whole.fn_warm_safe;
-    if (!same || (whole.ok() && pieces != fns.size() + 2)) {
+    if (!same || (whole.ok() && pieces != 2 * fns.size() + 4)) {
         std::fprintf(stderr, "the module made in %zu pieces is not the one made at once (%zu and %zu bytes, %zu functions)\n", pieces, r.bytes.size(), whole.bytes.size(), fns.size());
         std::exit(3);
     }

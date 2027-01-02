@@ -2173,8 +2173,8 @@ bool depth_checks_unneeded(const Module& M) {
 // ---------------------------------------------------------------------------------------------------------------------
 // the module
 // ---------------------------------------------------------------------------------------------------------------------
-// The work in three parts, so that a host can have it done in pieces (WasmEmitJob): what has to be known of all functions, one function after the other, and the
-// sections around them.
+// The work in three parts, so that a host can have it done in pieces (WasmEmitJob): what has to be known of all functions, one function after the other (read
+// first, then emitted), and the sections around them.
 namespace {
 struct EmitBody { Code code; Bytes locals; FuncType ft; };
 }
@@ -2187,9 +2187,17 @@ struct WasmEmitJob::State {
     std::vector<EmitBody> bodies;
     std::vector<bool> fn_ok;
     uint32_t next = 0;
-    bool begun = false, done = false;
+    int begun = 0;     // 1: it is known who calls whom, 2: what the module as a whole needs, too
+    bool planned = false, done = false;
+    // what reading the functions finds
+    std::set<std::string> imports;
+    std::vector<std::vector<uint32_t>> text_from;   // for each function those that hand it a text
+    bool has_fmod = false;
     State(const std::vector<const ThinFunction*>& f, const CodeGenCtx& c, const WasmEmitOptions& o) : fns(f), ctx(c), opt(o), M(ctx, opt) {}
+    void who_calls();
     bool begin();      // false: refused as a whole
+    void read(uint32_t i);
+    void plan();
     void function(uint32_t i);
     void finish();
 };
@@ -2202,9 +2210,24 @@ bool WasmEmitJob::step(const std::function<bool()>& enough) {
     g_mutant = S.opt.mutant;
 #endif
     if (S.done) return true;
-    if (!S.begun) {
-        S.begun = true;
+    if (S.begun == 0) {
+        S.begun = 1;
+        S.who_calls();
+        if (enough && enough()) return false;
+    }
+    if (S.begun == 1) {
+        S.begun = 2;
         if (!S.begin()) return S.done = true;
+        S.text_from.resize(S.fns.size());
+        if (enough && enough()) return false;
+    }
+    if (!S.planned) {
+        while (S.next < S.fns.size()) {
+            S.read(S.next++);
+            if (enough && enough()) return false;
+        }
+        S.plan();
+        S.planned = true; S.next = 0;
         if (enough && enough()) return false;
     }
     while (S.next < S.fns.size()) {
@@ -2220,14 +2243,16 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     return std::move(job.result());
 }
 
-bool WasmEmitJob::State::begin() {
+void WasmEmitJob::State::who_calls() {
     M.fns = fns;
     M.audio = opt.profile == WasmEmitOptions::Profile::Audio;
     M.imp = opt.memory == WasmEmitOptions::Memory::Imported;
     for (uint32_t i = 0; i < fns.size(); ++i) M.slot_to_fn[fns[i]->slot] = i;
+    // The limit is the host's to change after a load, so a module without depth checks records the smallest limit at which none could fire.
+    if (M.imp) imp_worst = call_graph_depth(M);
+}
+bool WasmEmitJob::State::begin() {
     if (M.imp) {
-        // The limit is the host's to change after a load, so a module without depth checks records the smallest limit at which none could fire.
-        imp_worst = call_graph_depth(M);
         M.elide_depth = opt.depth_elision && imp_worst >= 0;
         plan_handlers(M, imp_worst);
         if (M.elide_depth) M.min_depth = imp_worst + 3;
@@ -2236,35 +2261,7 @@ bool WasmEmitJob::State::begin() {
         if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return false; }
         if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return false; }
         if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return false; }
-        // a string literal may have to be copied: the function writes through a pointer, or hands a byte slice to something that may
         M.lit_copy.assign(fns.size(), 0);
-        for (size_t fi = 0; fi < fns.size(); ++fi)
-            for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
-                if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) M.lit_copy[fi] = 1;
-                else if (in.op == ThinOp::CallNative) {
-                    const NativeSig* sg = nullptr;
-                    if (ctx.natives) { auto q = ctx.natives->find(in.meta.native_name); if (q != ctx.natives->end()) sg = &q->second; }
-                    if (!sg) M.lit_copy[fi] = 1;   // unknown: assume it writes
-                    else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (MUT(23) ? p.is_slice : holds_text(&p, ctx.structs)) M.lit_copy[fi] = 1;
-                }
-            }
-        for (bool ch = true; ch;) {
-            ch = false;
-            for (size_t fi = 0; fi < fns.size(); ++fi) if (!M.lit_copy[fi])
-                for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
-                    if (in.op == ThinOp::CallIndirect) {   // any target that copies its literals
-                        bool hit = false;
-                        for (uint32_t c : indirect_candidates(M.fns, in)) hit = hit || M.lit_copy[c];
-                        if (hit) for (const Type* at : in.arg_types) if ((MUT(23) ? (at && at->is_slice && at->elem && at->elem->byte_size() == 1) : holds_text(at, ctx.structs))) { M.lit_copy[fi] = 1; ch = true; break; }
-                        continue;
-                    }
-                    if (in.op != ThinOp::CallScript) continue;
-                    auto q = M.slot_to_fn.find(in.meta.slot);
-                    if (q == M.slot_to_fn.end() || !M.lit_copy[q->second]) continue;
-                    for (const Type* at : in.arg_types) if ((MUT(23) ? (at && at->is_slice && at->elem && at->elem->byte_size() == 1) : holds_text(at, ctx.structs))) { M.lit_copy[fi] = 1; ch = true; break; }
-                }
-        }
-        for (auto x : M.lit_copy) M.res.literal_copies += x;
         if (opt.embed_data) {
             uint32_t at = (opt.rodata_base + 15u) & ~15u;
             for (const ThinFunction* f : fns) { M.rod_pos.push_back(at); at += (uint32_t(f->rodata.size()) + 15u) & ~15u; }
@@ -2302,20 +2299,47 @@ bool WasmEmitJob::State::begin() {
         M.add_helper(std::move(h));
     }
 
-    // Discover imports first: they take the lowest function indices. A throwaway pass over the calls.
-    for (const ThinFunction* f : fns)
-        for (const auto& b : f->blocks) for (const auto& in : b.instrs)
-            if (in.op == ThinOp::CallNative) {
-                const NativeInfo& ni = classify_native(M, in.meta.native_name, f->name.c_str(), in.loc.line);
-                if (ni.kind == NK::Import && std::find(M.import_names.begin(), M.import_names.end(), in.meta.native_name) == M.import_names.end())
-                    M.import_names.push_back(in.meta.native_name);
-            }
-    if (M.imp)   // the remainder of a float division is C's fmod, which the host provides exactly
-        for (const ThinFunction* f : fns) {
-            bool has = false;
-            for (const auto& b : f->blocks) for (const auto& in : b.instrs) if (in.op == ThinOp::FMod) has = true;
-            if (has) { M.import_names.push_back("$fmod"); break; }
+    return true;
+}
+
+// One function read through before any is emitted: which natives it calls (the imports take the lowest function indices, so all of them have to be known first), and
+// whether a string literal of its own may have to be copied: it writes through a pointer, or hands a text to something that may.
+void WasmEmitJob::State::read(uint32_t i) {
+    const auto text = [&](const Type* t) { return MUT(23) ? (t && t->is_slice && t->elem && t->elem->byte_size() == 1) : holds_text(t, ctx.structs); };
+    for (const auto& b : fns[i]->blocks) for (const auto& in : b.instrs) {
+        if (in.op == ThinOp::CallNative) {
+            const NativeInfo& ni = classify_native(M, in.meta.native_name, fns[i]->name.c_str(), in.loc.line);
+            if (ni.kind == NK::Import) imports.insert(in.meta.native_name);
         }
+        if (!M.imp) continue;
+        if (in.op == ThinOp::FMod) has_fmod = true;   // the remainder of a float division is C's fmod, which the host provides exactly
+        if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) M.lit_copy[i] = 1;
+        else if (in.op == ThinOp::CallNative) {
+            const NativeSig* sg = nullptr;
+            if (ctx.natives) { auto q = ctx.natives->find(in.meta.native_name); if (q != ctx.natives->end()) sg = &q->second; }
+            if (!sg) M.lit_copy[i] = 1;   // unknown: assume it writes
+            else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (MUT(23) ? p.is_slice : holds_text(&p, ctx.structs)) M.lit_copy[i] = 1;
+        } else if ((in.op == ThinOp::CallScript || in.op == ThinOp::CallIndirect) && std::any_of(in.arg_types.begin(), in.arg_types.end(), text)) {   // it copies when one that it hands a text to does
+            if (in.op == ThinOp::CallIndirect) { for (uint32_t c : indirect_candidates(M.fns, in)) text_from[c].push_back(i); continue; }
+            const auto q = M.slot_to_fn.find(in.meta.slot);
+            if (q != M.slot_to_fn.end()) text_from[q->second].push_back(i);
+        }
+    }
+}
+
+// what has been read, put together
+void WasmEmitJob::State::plan() {
+    if (M.imp) {
+        std::vector<uint32_t> todo;
+        for (uint32_t i = 0; i < fns.size(); ++i) if (M.lit_copy[i]) todo.push_back(i);
+        while (!todo.empty()) {
+            const uint32_t c = todo.back(); todo.pop_back();
+            for (uint32_t i : text_from[c]) if (!M.lit_copy[i]) { M.lit_copy[i] = 1; todo.push_back(i); }
+        }
+        for (auto x : M.lit_copy) M.res.literal_copies += x;
+        if (has_fmod) imports.insert("$fmod");
+    }
+    M.import_names.assign(imports.begin(), imports.end());
     std::sort(M.import_names.begin(), M.import_names.end());
     if (M.imp) { auto q = std::find(M.import_names.begin(), M.import_names.end(), "$fmod"); if (q != M.import_names.end()) M.fmod_import = uint32_t(q - M.import_names.begin()); }
     M.n_imports = uint32_t(M.import_names.size());
@@ -2329,7 +2353,6 @@ bool WasmEmitJob::State::begin() {
 
     bodies.resize(fns.size());
     fn_ok.assign(fns.size(), true);
-    return true;
 }
 
 void WasmEmitJob::State::function(uint32_t i) {
