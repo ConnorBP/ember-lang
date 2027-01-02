@@ -76,269 +76,269 @@ global g_lb_t: i64 = 0;
 global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
 
 fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
-    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
-    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
-    if (idx == 37) { return 95; }                     // '_'
-    if (idx == 38) { return 45; }                     // '-'
-    return 32;                                        // ' '
+if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+if (idx == 37) { return 95; }                     // '_'
+if (idx == 38) { return 45; }                     // '-'
+return 32;                                        // ' '
 }
 
 fn lb_ui_load_tag() {
-    if (g_lb_inited) { return; }
-    g_lb_inited = true;
-    let c0: i64 = load(LB_SAV_TAG0);
-    let c1: i64 = load(LB_SAV_TAG0 + 1);
-    let c2: i64 = load(LB_SAV_TAG0 + 2);
-    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
-        g_lb_ch[0] = c0;
-        g_lb_ch[1] = c1;
-        g_lb_ch[2] = c2;
-        for (let mut i: i64 = 3; i < 6; i += 1) {
-            let v: i64 = load(LB_SAV_TAG0 + i);
-            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
-        }
-    } else {
-        g_lb_ch[0] = 5;  // E
-        g_lb_ch[1] = 13; // M
-        g_lb_ch[2] = 2;  // B
-        g_lb_ch[3] = 0;
-        g_lb_ch[4] = 0;
-        g_lb_ch[5] = 0;
-    }
+if (g_lb_inited) { return; }
+g_lb_inited = true;
+let c0: i64 = load(LB_SAV_TAG0);
+let c1: i64 = load(LB_SAV_TAG0 + 1);
+let c2: i64 = load(LB_SAV_TAG0 + 2);
+if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+g_lb_ch[0] = c0;
+g_lb_ch[1] = c1;
+g_lb_ch[2] = c2;
+for (let mut i: i64 = 3; i < 6; i += 1) {
+let v: i64 = load(LB_SAV_TAG0 + i);
+g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+}
+} else {
+g_lb_ch[0] = 5;  // E
+g_lb_ch[1] = 13; // M
+g_lb_ch[2] = 2;  // B
+g_lb_ch[3] = 0;
+g_lb_ch[4] = 0;
+g_lb_ch[5] = 0;
+}
 }
 
 fn lb_ui_save_tag() {
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
-    }
+for (let mut i: i64 = 0; i < 6; i += 1) {
+save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+}
 }
 
 fn lb_ui_tag_len() -> i64 {
-    let mut n: i64 = 3;
-    if (g_lb_ch[3] > 0) {
-        n = 4;
-        if (g_lb_ch[4] > 0) {
-            n = 5;
-            if (g_lb_ch[5] > 0) {
-                n = 6;
-            }
-        }
-    }
-    return n;
+let mut n: i64 = 3;
+if (g_lb_ch[3] > 0) {
+n = 4;
+if (g_lb_ch[4] > 0) {
+n = 5;
+if (g_lb_ch[5] > 0) {
+n = 6;
+}
+}
+}
+return n;
 }
 
 // The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
 fn lb_ui_submit_now() -> i64 {
-    lb_ui_save_tag();
-    lb_cart_board(g_lb_run_board);
-    let n: i64 = lb_ui_tag_len();
-    if (n == 3) {
-        let mut b3: u8[3] = [65, 65, 65];
-        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
-        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
-        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
-        return lb_submit(b3[..], g_lb_run_score);
-    }
-    if (n == 4) {
-        let mut b4: u8[4] = [65, 65, 65, 65];
-        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
-        return lb_submit(b4[..], g_lb_run_score);
-    }
-    if (n == 5) {
-        let mut b5: u8[5] = [65, 65, 65, 65, 65];
-        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
-        return lb_submit(b5[..], g_lb_run_score);
-    }
-    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
-    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
-    return lb_submit(b6[..], g_lb_run_score);
+lb_ui_save_tag();
+lb_cart_board(g_lb_run_board);
+let n: i64 = lb_ui_tag_len();
+if (n == 3) {
+let mut b3: u8[3] = [65, 65, 65];
+b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+return lb_submit(b3[..], g_lb_run_score);
+}
+if (n == 4) {
+let mut b4: u8[4] = [65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b4[..], g_lb_run_score);
+}
+if (n == 5) {
+let mut b5: u8[5] = [65, 65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b5[..], g_lb_run_score);
+}
+let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b6[..], g_lb_run_score);
 }
 
 // A run starts: its score cannot be submitted until it ends.
 fn lb_ui_run_begin() {
-    g_lb_run_open = false;
-    g_lb_sub_wait = false;
-    g_lb_sent = false;
-    g_lb_failed = false;
-    g_lb_auto_pending = false;
-    g_lb_auto_t = 0;
-    g_lb_is_new_best = false;
-    g_lb_auto_opened = false;
+g_lb_run_open = false;
+g_lb_sub_wait = false;
+g_lb_sent = false;
+g_lb_failed = false;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+g_lb_is_new_best = false;
+g_lb_auto_opened = false;
 }
 
 // A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
 fn lb_ui_run_end(score: i64, board: i64) {
-    g_lb_run_open = score > 0;
-    g_lb_run_score = score;
-    g_lb_run_board = board;
-    g_lb_sub_wait = false;
-    g_lb_sent = false;
-    g_lb_failed = false;
-    g_lb_auto_pending = false;
-    g_lb_auto_t = 0;
-    g_lb_is_new_best = false;
-    g_lb_auto_opened = false;
+g_lb_run_open = score > 0;
+g_lb_run_score = score;
+g_lb_run_board = board;
+g_lb_sub_wait = false;
+g_lb_sent = false;
+g_lb_failed = false;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+g_lb_is_new_best = false;
+g_lb_auto_opened = false;
 }
 
 // A run ended, flagging whether this score beat the player's previous personal best.
 // When online and is_new_best, arms a short countdown that auto-opens the submit overlay.
 fn lb_ui_run_end_best(score: i64, board: i64, is_new_best: bool) {
-    lb_ui_run_end(score, board);
-    g_lb_is_new_best = is_new_best && score > 0;
-    if (g_lb_is_new_best && lb_available() != 0) {
-        g_lb_auto_pending = true;
-        g_lb_auto_t = 45;
-    }
+lb_ui_run_end(score, board);
+g_lb_is_new_best = is_new_best && score > 0;
+if (g_lb_is_new_best && lb_available() != 0) {
+g_lb_auto_pending = true;
+g_lb_auto_t = 45;
+}
 }
 
 // Call once per tick on the run-end screen (while !g_lb_open) before checking restart input.
 // Returns true when it auto-opens the submit overlay (consume the tick so the score is not lost).
 fn lb_ui_auto_tick() -> bool {
-    if (!g_lb_auto_pending || g_lb_open) { return false; }
-    if (!g_lb_run_open || lb_available() == 0) {
-        g_lb_auto_pending = false;
-        g_lb_auto_t = 0;
-        return false;
-    }
-    if (g_lb_auto_t < 30 && (btnp(4) || btnp(6))) {
-        g_lb_auto_t = 0;
-    } else if (g_lb_auto_t > 0) {
-        g_lb_auto_t -= 1;
-    }
-    if (g_lb_auto_t <= 0) {
-        g_lb_auto_pending = false;
-        g_lb_auto_opened = true;
-        lb_ui_open_run();
-        return true;
-    }
-    return false;
+if (!g_lb_auto_pending || g_lb_open) { return false; }
+if (!g_lb_run_open || lb_available() == 0) {
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+return false;
+}
+if (g_lb_auto_t < 30 && (btnp(4) || btnp(6))) {
+g_lb_auto_t = 0;
+} else if (g_lb_auto_t > 0) {
+g_lb_auto_t -= 1;
+}
+if (g_lb_auto_t <= 0) {
+g_lb_auto_pending = false;
+g_lb_auto_opened = true;
+lb_ui_open_run();
+return true;
+}
+return false;
 }
 
 // A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
 fn lb_ui_poll_sub() {
-    if (!g_lb_sub_wait) { return; }
-    let st: i64 = lb_status();
-    if (st == 2) {
-        g_lb_sub_wait = false;
-    } else if (st == 3) {
-        g_lb_sub_wait = false;
-        g_lb_run_open = true;
-        g_lb_sent = false;
-        g_lb_failed = true;
-    }
+if (!g_lb_sub_wait) { return; }
+let st: i64 = lb_status();
+if (st == 2) {
+g_lb_sub_wait = false;
+} else if (st == 3) {
+g_lb_sub_wait = false;
+g_lb_run_open = true;
+g_lb_sent = false;
+g_lb_failed = true;
+}
 }
 
 fn lb_ui_fetch() {
-    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
-        lb_cart_board(g_lb_board);
-        lb_fetch("");
-    }
+if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+lb_cart_board(g_lb_board);
+lb_fetch("");
+}
 }
 
 fn lb_ui_open_at(run_mode: bool, board: i64) {
-    lb_ui_load_tag();
-    g_lb_open = true;
-    g_lb_t = 0;
-    g_lb_cur = 0;
-    g_lb_run_mode = run_mode;
-    g_lb_board = board;
-    g_lb_auto_pending = false;
-    g_lb_auto_t = 0;
-    lb_ui_poll_sub();
-    lb_ui_fetch();
-    voice(1, 7);
-    tone(520, 780, 45);
+lb_ui_load_tag();
+g_lb_open = true;
+g_lb_t = 0;
+g_lb_cur = 0;
+g_lb_run_mode = run_mode;
+g_lb_board = board;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+lb_ui_poll_sub();
+lb_ui_fetch();
+voice(1, 7);
+tone(520, 780, 45);
 }
 
 fn lb_ui_open_browse(board: i64) {
-    lb_ui_open_at(false, board);
+lb_ui_open_at(false, board);
 }
 
 fn lb_ui_open_run() {
-    lb_ui_open_at(true, g_lb_run_board);
+lb_ui_open_at(true, g_lb_run_board);
 }
 
 fn lb_ui_close() {
-    g_lb_open = false;
-    g_lb_auto_opened = false;
-    voice(1, 6);
-    tone(480, 320, 40);
+g_lb_open = false;
+g_lb_auto_opened = false;
+voice(1, 6);
+tone(480, 320, 40);
 }
 
 // Initials entry is showing: opened on the run-end screen while the run's latch is open.
 fn lb_ui_entry() -> bool {
-    return g_lb_run_mode && g_lb_run_open;
+return g_lb_run_mode && g_lb_run_open;
 }
 
 fn lb_ui_tick() -> bool {
-    if (!g_lb_open) { return false; }
-    g_lb_t += 1;
-    lb_ui_poll_sub();
+if (!g_lb_open) { return false; }
+g_lb_t += 1;
+lb_ui_poll_sub();
 
-    if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {
-        lb_ui_close();
-        return false;
-    }
-    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
-        lb_ui_fetch();
-        voice(1, 6);
-        beep(660, 35);
-    }
+if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {
+lb_ui_close();
+return false;
+}
+if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+lb_ui_fetch();
+voice(1, 6);
+beep(660, 35);
+}
 
-    if (lb_ui_entry()) {
-        if (btnp(0)) {
-            g_lb_cur = (g_lb_cur + 5) % 6;
-            voice(0, 6); beep(440, 22);
-        } else if (btnp(1)) {
-            g_lb_cur = (g_lb_cur + 1) % 6;
-            voice(0, 6); beep(480, 22);
-        } else if (btnp(2)) {
-            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
-            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
-            if (v >= LB_ALPHA_COUNT) { v = min_v; }
-            g_lb_ch[g_lb_cur] = v;
-            voice(0, 6); beep(560, 20);
-        } else if (btnp(3)) {
-            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
-            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
-            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
-            g_lb_ch[g_lb_cur] = v;
-            voice(0, 6); beep(420, 20);
-        } else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (btnp(4) || btnp(6))) {
-            if (lb_available() != 0 && lb_status() != 1) {
-                let ok: i64 = lb_ui_submit_now();
-                if (ok != 0) {
-                    g_lb_run_open = false;
-                    g_lb_sub_wait = true;
-                    g_lb_sent = true;
-                    g_lb_failed = false;
-                    voice(1, 10);
-                    tone(520, 1040, 110);
-                } else {
-                    voice(0, 8);
-                    tone(240, 160, 70);
-                }
-            }
-        }
-    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
-        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
-        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
-        lb_ui_fetch();
-        voice(1, 6);
-        beep(600, 25);
-    }
-    return true;
+if (lb_ui_entry()) {
+if (btnp(0)) {
+g_lb_cur = (g_lb_cur + 5) % 6;
+voice(0, 6); beep(440, 22);
+} else if (btnp(1)) {
+g_lb_cur = (g_lb_cur + 1) % 6;
+voice(0, 6); beep(480, 22);
+} else if (btnp(2)) {
+let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+if (v >= LB_ALPHA_COUNT) { v = min_v; }
+g_lb_ch[g_lb_cur] = v;
+voice(0, 6); beep(560, 20);
+} else if (btnp(3)) {
+let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+g_lb_ch[g_lb_cur] = v;
+voice(0, 6); beep(420, 20);
+} else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (btnp(4) || btnp(6))) {
+if (lb_available() != 0 && lb_status() != 1) {
+let ok: i64 = lb_ui_submit_now();
+if (ok != 0) {
+g_lb_run_open = false;
+g_lb_sub_wait = true;
+g_lb_sent = true;
+g_lb_failed = false;
+voice(1, 10);
+tone(520, 1040, 110);
+} else {
+voice(0, 8);
+tone(240, 160, 70);
+}
+}
+}
+} else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+lb_ui_fetch();
+voice(1, 6);
+beep(600, 25);
+}
+return true;
 }
 
 // The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
 // holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
 fn lb_ui_my_best() -> i64 {
-    let mr: i64 = lb_my_rank();
-    if (mr <= 0) { return -1; }
-    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
-        if (lb_rank(i) == mr) { return lb_score(i); }
-    }
-    return -1;
+let mr: i64 = lb_my_rank();
+if (mr <= 0) { return -1; }
+for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+if (lb_rank(i) == mr) { return lb_score(i); }
+}
+return -1;
 }
 
 // v3: every colour goes through palette_ui(), so the overlay reads in whatever 16 colours the game set. On the console
@@ -346,130 +346,130 @@ fn lb_ui_my_best() -> i64 {
 fn lb_c(slot: i64) { color(palette_ui(slot)); }
 
 fn lb_ui_draw() {
-    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
-    lb_c(0); rect(6, 6, 148, 132);
-    lb_c(1); rect(7, 7, 146, 14);
-    lb_c(12); rectb(6, 6, 148, 132);
+camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+lb_c(0); rect(6, 6, 148, 132);
+lb_c(1); rect(7, 7, 146, 14);
+lb_c(12); rectb(6, 6, 148, 132);
 
-    lb_c(13); cursor(12, 11);
-    if (lb_ui_entry() && g_lb_is_new_best) { text("NEW BEST!"); }
-    else { text("GLOBAL TOP 10"); }
-    if (LB_BOARDS > 1) {
-        lb_c(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
-    }
-    let st: i64 = lb_status();
-    if (lb_available() == 0) {
-        lb_c(6); cursor(116, 11); text("OFFLINE");
-    } else if (st == 1) {
-        lb_c(12); cursor(120, 11); text("SYNC..");
-    } else if (st == 3) {
-        lb_c(10); cursor(124, 11); text("ERROR");
-    } else {
-        lb_c(15); cursor(124, 11); text("LIVE");
-    }
+lb_c(13); cursor(12, 11);
+if (lb_ui_entry() && g_lb_is_new_best) { text("NEW BEST!"); }
+else { text("GLOBAL TOP 10"); }
+if (LB_BOARDS > 1) {
+lb_c(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+}
+let st: i64 = lb_status();
+if (lb_available() == 0) {
+lb_c(6); cursor(116, 11); text("OFFLINE");
+} else if (st == 1) {
+lb_c(12); cursor(120, 11); text("SYNC..");
+} else if (st == 3) {
+lb_c(10); cursor(124, 11); text("ERROR");
+} else {
+lb_c(15); cursor(124, 11); text("LIVE");
+}
 
-    let mut list_y: i64 = 27;
-    let mut max_rows: i64 = 9;
-    let entry: bool = lb_ui_entry();
-    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
-    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+let mut list_y: i64 = 27;
+let mut max_rows: i64 = 9;
+let entry: bool = lb_ui_entry();
+// the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
 
-    if (entry) {
-        lb_c(2); rect(11, 24, 138, 28);
-        lb_c(11); rectb(11, 24, 138, 28);
-        lb_c(14); cursor(15, 28); text("TAG:");
-        let mut ch: u8[1] = [65];
-        for (let mut i: i64 = 0; i < 6; i += 1) {
-            let cx: i64 = 36 + i * 10;
-            let active: bool = (i == g_lb_cur);
-            lb_c(active ? 14 : 1);
-            rect(cx - 1, 27, 8, 9);
-            if (active && (g_lb_t / 8) % 2 == 0) {
-                lb_c(13); rect(cx - 1, 36, 8, 1);
-            }
-            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
-            ch[0] = ((code == 32) ? 46 : code) as u8;
-            lb_c(active ? 0 : ((code == 32) ? 5 : 13));
-            cursor(cx + 1, 29);
-            text(ch[..]);
-        }
-        lb_c(7); cursor(15, 41); text("PTS ");
-        lb_c(13); num(g_lb_run_score);
-        if (g_lb_failed) {
-            lb_c(10); cursor(76, 41); text("FAILED");
-            lb_c(12); cursor(106, 41); text("A:RETRY");
-        } else {
-            lb_c(12); cursor(106, 41); text("A:SEND");
-        }
-        list_y = 57;
-        max_rows = 6;
-    } else if (posted) {
-        lb_c(2); rect(11, 24, 138, 12);
-        lb_c(15); rectb(11, 24, 138, 12);
-        let mr: i64 = lb_my_rank();
-        if (st == 1) {
-            lb_c(12); cursor(42, 28); text("SUBMITTING...");
-        } else if (mr > 0) {
-            let best: i64 = lb_ui_my_best();
-            if (best > g_lb_run_score) {
-                let mut nd: i64 = 1;
-                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
-                lb_c(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
-            } else {
-                lb_c(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
-            }
-        } else if (st == 3) {
-            lb_c(10); cursor(38, 28); text("SUBMIT FAILED");
-        } else {
-            lb_c(14); cursor(48, 28); text("SUBMITTED!");
-        }
-        list_y = 41;
-        max_rows = 8;
-    }
+if (entry) {
+lb_c(2); rect(11, 24, 138, 28);
+lb_c(11); rectb(11, 24, 138, 28);
+lb_c(14); cursor(15, 28); text("TAG:");
+let mut ch: u8[1] = [65];
+for (let mut i: i64 = 0; i < 6; i += 1) {
+let cx: i64 = 36 + i * 10;
+let active: bool = (i == g_lb_cur);
+lb_c(active ? 14 : 1);
+rect(cx - 1, 27, 8, 9);
+if (active && (g_lb_t / 8) % 2 == 0) {
+lb_c(13); rect(cx - 1, 36, 8, 1);
+}
+let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+ch[0] = ((code == 32) ? 46 : code) as u8;
+lb_c(active ? 0 : ((code == 32) ? 5 : 13));
+cursor(cx + 1, 29);
+text(ch[..]);
+}
+lb_c(7); cursor(15, 41); text("PTS ");
+lb_c(13); num(g_lb_run_score);
+if (g_lb_failed) {
+lb_c(10); cursor(76, 41); text("FAILED");
+lb_c(12); cursor(106, 41); text("A:RETRY");
+} else {
+lb_c(12); cursor(106, 41); text("A:SEND");
+}
+list_y = 57;
+max_rows = 6;
+} else if (posted) {
+lb_c(2); rect(11, 24, 138, 12);
+lb_c(15); rectb(11, 24, 138, 12);
+let mr: i64 = lb_my_rank();
+if (st == 1) {
+lb_c(12); cursor(42, 28); text("SUBMITTING...");
+} else if (mr > 0) {
+let best: i64 = lb_ui_my_best();
+if (best > g_lb_run_score) {
+let mut nd: i64 = 1;
+for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+lb_c(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+} else {
+lb_c(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+}
+} else if (st == 3) {
+lb_c(10); cursor(38, 28); text("SUBMIT FAILED");
+} else {
+lb_c(14); cursor(48, 28); text("SUBMITTED!");
+}
+list_y = 41;
+max_rows = 8;
+}
 
-    let cnt: i64 = lb_count();
-    let my_r: i64 = lb_my_rank();
-    if (cnt <= 0) {
-        lb_c(6);
-        cursor(24, list_y + 18);
-        if (st == 1) { text("LOADING SCORES..."); }
-        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
-        else { text("NO SCORES YET!"); }
-    } else {
-        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
-            let ry: i64 = list_y + i * 10;
-            let rk: i64 = lb_rank(i);
-            let is_me: bool = posted && my_r > 0 && rk == my_r;
-            if (is_me) {
-                lb_c(2); rect(11, ry - 1, 138, 9);
-                lb_c(15); rectb(11, ry - 1, 138, 9);
-            }
-            lb_c(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
-            cursor(14, ry); text("#"); num(rk);
-            lb_c(14);
-            lb_draw_name(i, 36, ry);
-            lb_c(is_me ? 13 : ((rk == 1) ? 13 : 12));
-            cursor(94, ry); num(lb_score(i));
-        }
-    }
+let cnt: i64 = lb_count();
+let my_r: i64 = lb_my_rank();
+if (cnt <= 0) {
+lb_c(6);
+cursor(24, list_y + 18);
+if (st == 1) { text("LOADING SCORES..."); }
+else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+else { text("NO SCORES YET!"); }
+} else {
+for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+let ry: i64 = list_y + i * 10;
+let rk: i64 = lb_rank(i);
+let is_me: bool = posted && my_r > 0 && rk == my_r;
+if (is_me) {
+lb_c(2); rect(11, ry - 1, 138, 9);
+lb_c(15); rectb(11, ry - 1, 138, 9);
+}
+lb_c(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+cursor(14, ry); text("#"); num(rk);
+lb_c(14);
+lb_draw_name(i, 36, ry);
+lb_c(is_me ? 13 : ((rk == 1) ? 13 : 12));
+cursor(94, ry); num(lb_score(i));
+}
+}
 
-    lb_c(1); rect(7, 125, 146, 12);
-    lb_c(6);
-    if (entry) {
-        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
-    } else if (LB_BOARDS > 1) {
-        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
-    } else {
-        cursor(20, 128); text("SEL:REFRESH   B:BACK");
-    }
-    light(-1);
+lb_c(1); rect(7, 125, 146, 12);
+lb_c(6);
+if (entry) {
+cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+} else if (LB_BOARDS > 1) {
+cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+} else {
+cursor(20, 128); text("SEL:REFRESH   B:BACK");
+}
+light(-1);
 }
 
 fn lb_ui_draw_hint(y: i64) {
-    if (lb_available() == 0) { return; }
-    lb_c(0); rect(24, y, 112, 9);
-    lb_c(15); rectb(24, y, 112, 9);
-    lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+if (lb_available() == 0) { return; }
+lb_c(0); rect(24, y, 112, 9);
+lb_c(15); rectb(24, y, 112, 9);
+lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
 // --- begin import: part1.ember ---
@@ -570,11 +570,11 @@ const S_RUNNER_B: i64 = 45;
 const S_RICKSHAW: i64 = 46;
 
 constexpr fn row_y(r: i64) -> i64 {
-    return 12 + r * 12;
+return 12 + r * 12;
 }
 
 constexpr fn alcove_cx(idx: i64) -> i64 {
-    return 16 + idx * 32;
+return 16 + idx * 32;
 }
 
 const RIVER_Y: i64 = row_y(1);
@@ -591,10 +591,10 @@ static_assert(12 + 11 * 12 == 144, "HUD + 11 rows == 144px");
 static_assert(4 * 12 == 48, "river band covers 4 rows");
 
 constexpr fn lane_kind_id(r: i64) -> i64 {
-    if (r == 0) { return 3; }
-    if (r >= 1 && r <= 4) { return 2; }
-    if (r >= 6 && r <= 9) { return 1; }
-    return 0;
+if (r == 0) { return 3; }
+if (r >= 1 && r <= 4) { return 2; }
+if (r >= 6 && r <= 9) { return 1; }
+return 0;
 }
 
 static_assert(lane_kind_id(0) == 3, "row 0 is shrine");
@@ -606,75 +606,75 @@ static_assert(lane_kind_id(10) == 0, "row 10 is start bank");
 // ---- Namespace with types & typed enums ------------------------------------
 
 namespace Marsh {
-    enum LaneKind : i32 {
-        Safe = 0,
-        Road = 1,
-        River = 2,
-        Shrine = 3
-    }
+enum LaneKind : i32 {
+Safe = 0,
+Road = 1,
+River = 2,
+Shrine = 3
+}
 
-    enum Scene : i32 {
-        Title = 0,
-        Play = 1,
-        Pause = 2,
-        StageClear = 3,
-        GameOver = 4
-    }
+enum Scene : i32 {
+Title = 0,
+Play = 1,
+Pause = 2,
+StageClear = 3,
+GameOver = 4
+}
 
-    enum Dir : i32 {
-        Up = 0,
-        Right = 1,
-        Down = 2,
-        Left = 3
-    }
+enum Dir : i32 {
+Up = 0,
+Right = 1,
+Down = 2,
+Left = 3
+}
 
-    struct Entity {
-        x: i64;      // fixed-point pixels * FP
-        y: i64;      // screen row top in pixels
-        w: i64;      // pixel width
-        vx: i64;     // fixed-point velocity per tick
-        kind: i64;   // K_*
-        phase: i64;  // dive / anim offset
-        row: i64;    // grid row 0..10
-    }
+struct Entity {
+x: i64;      // fixed-point pixels * FP
+y: i64;      // screen row top in pixels
+w: i64;      // pixel width
+vx: i64;     // fixed-point velocity per tick
+kind: i64;   // K_*
+phase: i64;  // dive / anim offset
+row: i64;    // grid row 0..10
+}
 
-    struct Particle {
-        x: i64;      // fixed-point
-        y: i64;      // fixed-point
-        vx: i64;
-        vy: i64;
-        life: i64;
-        max_life: i64;
-        col: i64;
-        kind: i64;
-    }
+struct Particle {
+x: i64;      // fixed-point
+y: i64;      // fixed-point
+vx: i64;
+vy: i64;
+life: i64;
+max_life: i64;
+col: i64;
+kind: i64;
+}
 
-    struct Popup {
-        x: i64;
-        y: i64;
-        vy: i64;
-        life: i64;
-        val: i64;
-        col: i64;
-    }
+struct Popup {
+x: i64;
+y: i64;
+vy: i64;
+life: i64;
+val: i64;
+col: i64;
+}
 
-    struct Firefly {
-        x: i64;
-        y: i64;
-        phase: i64;
-    }
+struct Firefly {
+x: i64;
+y: i64;
+phase: i64;
+}
 
-    fn lane_kind(r: i64) -> i64 {
-        return lane_kind_id(r);
-    }
+fn lane_kind(r: i64) -> i64 {
+return lane_kind_id(r);
+}
 
-    fn is_river(r: i64) -> bool {
-        return lane_kind(r) == (LaneKind::River as i64);
-    }
+fn is_river(r: i64) -> bool {
+return lane_kind(r) == (LaneKind::River as i64);
+}
 
-    fn is_road(r: i64) -> bool {
-        return lane_kind(r) == (LaneKind::Road as i64);
-    }
+fn is_road(r: i64) -> bool {
+return lane_kind(r) == (LaneKind::Road as i64);
+}
 }
 
 // ---- Global Scoreboard (the overlay itself is scoreboard.ember): one board, the score ----
@@ -754,7 +754,7 @@ static_assert(cap(g_particles) == 48, "particle pool cap");
 // ---- Palette (Twilight Marsh & Glowing Paper Lanterns) ---------------------
 
 fn load_palette() {
-    palette(r"""
+palette(r"""
         060a10:ABYSS  0c1522:MARSH  142638:DEEP   1d3b4c:POOL
         2c5d6b:STREAM 253629:MOSS   42663c:REED   78a852:FERN
         3a281e:BARK   6b462e:CEDAR  9e724b:SAND   b8c8d4:MIST
@@ -763,46 +763,46 @@ fn load_palette() {
 }
 
 fn apply_stage_atmosphere() {
-    // Cycle dusk -> monsoon storm dusk -> crimson lantern dawn across stages.
-    let cycle: i64 = (g_stage - 1) % 3;
-    let pulse: i64 = ((sin(g_sh_time * 0.4) * 16.0) as i64);
-    if (cycle == 0) {
-        palette_fade(r"""
+// Cycle dusk -> monsoon storm dusk -> crimson lantern dawn across stages.
+let cycle: i64 = (g_stage - 1) % 3;
+let pulse: i64 = ((sin(g_sh_time * 0.4) * 16.0) as i64);
+if (cycle == 0) {
+palette_fade(r"""
             040810 0a1220 122234 1b3648 2a5666 233326 3d6038 72a24e
             38261c 66422a 986e48 b4c4d2 c93a2b*2 f27b1d*4 ffc842*5 fff6cf*6
         """, clamp_i64(40 + pulse, 0, 256));
-        g_sh_stage_tint = 0.0;
-        backlight(76);
-    } else if (cycle == 1) {
-        // Monsoon dusk: deeper indigo water & mist, brighter glow contrast
-        palette_fade(r"""
+g_sh_stage_tint = 0.0;
+backlight(76);
+} else if (cycle == 1) {
+// Monsoon dusk: deeper indigo water & mist, brighter glow contrast
+palette_fade(r"""
             04060d 090e20 0f1b38 182b52 2d4d7c 1c2b2c 315046 5e8f66
             2e2022 54362c 7e6252 9eb4cc d24034*3 ff8622*5 ffd24e*5 fffae0*6
         """, clamp_i64(195 + pulse, 0, 256));
-        g_sh_stage_tint = 1.0;
-        // Occasional soft lightning shimmer during monsoon
-        let bolt: i64 = (g_tick_count % 290);
-        if (bolt == 0 || bolt == 1 || bolt == 4) {
-            backlight(96);
-        } else {
-            backlight(66);
-        }
-    } else {
-        // Crimson lantern dawn: warm plum sky & golden-lit marsh water
-        palette_fade(r"""
+g_sh_stage_tint = 1.0;
+// Occasional soft lightning shimmer during monsoon
+let bolt: i64 = (g_tick_count % 290);
+if (bolt == 0 || bolt == 1 || bolt == 4) {
+backlight(96);
+} else {
+backlight(66);
+}
+} else {
+// Crimson lantern dawn: warm plum sky & golden-lit marsh water
+palette_fade(r"""
             0c0710 1d1224 231c36 33284a 4e3e60 2f3428 4f623c 8ab058
             422820 754830 b07a52 d6c6bc e04832*3 ff8c28*5 ffd54f*6 fff8dc*6
         """, clamp_i64(210 + pulse, 0, 256));
-        g_sh_stage_tint = 2.0;
-        backlight(80);
-    }
+g_sh_stage_tint = 2.0;
+backlight(80);
+}
 }
 
 // ---- Sprites ---------------------------------------------------------------
 
 fn load_sprites_actors() {
-    // 0: Frog idle UP (12x11)
-    sprite(r"""
+// 0: Frog idle UP (12x11)
+sprite(r"""
         ..0..00..0..
         .0f0.67.0f0.
         .0766e76670.
@@ -816,8 +816,8 @@ fn load_sprites_actors() {
         ..00....00..
     """, S_FROG_U);
 
-    // 1: Frog hop UP (12x11)
-    sprite(r"""
+// 1: Frog hop UP (12x11)
+sprite(r"""
         ..0f.67.f0..
         ..076e7670..
         .067eefe760.
@@ -831,8 +831,8 @@ fn load_sprites_actors() {
         .00......00.
     """, S_FROG_UH);
 
-    // 2: Frog idle DOWN (12x11)
-    sprite(r"""
+// 2: Frog idle DOWN (12x11)
+sprite(r"""
         ..00....00..
         ..056..650..
         ...056650...
@@ -846,8 +846,8 @@ fn load_sprites_actors() {
         ..0..00..0..
     """, S_FROG_D);
 
-    // 3: Frog hop DOWN (12x11)
-    sprite(r"""
+// 3: Frog hop DOWN (12x11)
+sprite(r"""
         .00......00.
         .070....070.
         .0760..0670.
@@ -861,8 +861,8 @@ fn load_sprites_actors() {
         ..0f.67.f0..
     """, S_FROG_DH);
 
-    // 4: Frog idle LEFT (12x11)
-    sprite(r"""
+// 4: Frog idle LEFT (12x11)
+sprite(r"""
         ...000000...
         ..07766570..
         .0f06766760.
@@ -876,8 +876,8 @@ fn load_sprites_actors() {
         ............
     """, S_FROG_L);
 
-    // 5: Frog hop LEFT (12x11)
-    sprite(r"""
+// 5: Frog hop LEFT (12x11)
+sprite(r"""
         ...000......
         ..07660000..
         .0f06766760.
@@ -891,8 +891,8 @@ fn load_sprites_actors() {
         ............
     """, S_FROG_LH);
 
-    // 6: Frog idle RIGHT (12x11)
-    sprite(r"""
+// 6: Frog idle RIGHT (12x11)
+sprite(r"""
         ...000000...
         ..07566770..
         .06766760f0.
@@ -906,8 +906,8 @@ fn load_sprites_actors() {
         ............
     """, S_FROG_R);
 
-    // 7: Frog hop RIGHT (12x11)
-    sprite(r"""
+// 7: Frog hop RIGHT (12x11)
+sprite(r"""
         ......000...
         ..00006670..
         .06766760f0.
@@ -924,8 +924,8 @@ fn load_sprites_actors() {
 // --- end import: part1.ember ---
 // --- begin import: part2.ember ---
 fn load_sprites_world() {
-    // 17: Koi fish beneath water (12x7)
-    sprite(r"""
+// 17: Koi fish beneath water (12x7)
+sprite(r"""
         .4..0c00....
         4..cdefc0.0.
         ..cffffffc0c
@@ -935,8 +935,8 @@ fn load_sprites_world() {
         ............
     """, S_KOI);
 
-    // 18: Golden Dragonfly bonus (12x9)
-    sprite(r"""
+// 18: Golden Dragonfly bonus (12x9)
+sprite(r"""
         .b..000..b..
         bff0efe0ffb.
         .0f0fef0f0..
@@ -948,8 +948,8 @@ fn load_sprites_world() {
         .....0......
     """, S_DRAGONFLY);
 
-    // 19: Lit Shrine Lantern (12x12)
-    sprite(r"""
+// 19: Lit Shrine Lantern (12x12)
+sprite(r"""
         .0000000000.
         0c9c9c9c9c90
         000898988000
@@ -964,8 +964,8 @@ fn load_sprites_world() {
         000000000000
     """, S_SHRINE_LIT);
 
-    // 20: Unlit Shrine Lantern (12x12): grey paper, dark inside
-    sprite(r"""
+// 20: Unlit Shrine Lantern (12x12): grey paper, dark inside
+sprite(r"""
         .0000000000.
         089898989890
         000888888000
@@ -980,8 +980,8 @@ fn load_sprites_world() {
         000000000000
     """, S_SHRINE_OFF);
 
-    // 21: Stone Path Lantern (8x10)
-    sprite(r"""
+// 21: Stone Path Lantern (8x10)
+sprite(r"""
         ..0000..
         .0abbaa0
         00b88b00
@@ -994,8 +994,8 @@ fn load_sprites_world() {
         00000000
     """, S_STONE_LANTERN);
 
-    // 22: Mini Frog Life icon (7x6)
-    sprite(r"""
+// 22: Mini Frog Life icon (7x6)
+sprite(r"""
         .0f.f0.
         0766670
         067e760
@@ -1004,8 +1004,8 @@ fn load_sprites_world() {
         00...00
     """, S_LIFE);
 
-    // 23: Firefly core (5x5)
-    sprite(r"""
+// 23: Firefly core (5x5)
+sprite(r"""
         ..e..
         .efe.
         efcfe
@@ -1017,7 +1017,7 @@ fn load_sprites_world() {
 // ---- Dynamic Multi-Section Music -------------------------------------------
 
 fn tune_marsh_main() {
-    music(r"""tune marsh_cross tps 10 key D mode minor_pentatonic lead triangle 8 glide 75
+music(r"""tune marsh_cross tps 10 key D mode minor_pentatonic lead triangle 8 glide 75
 vary lead every 2 for 1 mode ornament seed 3
 vary drums every 4 for 1 mode fill seed 7
 lead   0...2..~4...7..~|5...4...2...0---|2...4..~5...7..~|9...7...5...4.--
@@ -1036,7 +1036,7 @@ order main:4
 }
 
 fn cue_shrine_lit() {
-    music_cue(r"""tune cue_shrine tps 5 key D mode pentatonic lead pulse 9
+music_cue(r"""tune cue_shrine tps 5 key D mode pentatonic lead pulse 9
 lead   0.2.4.7.9...----
 bass   r...f...o...----
 arp    2...2...--------
@@ -1046,7 +1046,7 @@ chords 0
 }
 
 fn cue_stage_clear() {
-    music_cue(r"""tune cue_clear tps 5 key D mode major lead pulse 9
+music_cue(r"""tune cue_clear tps 5 key D mode major lead pulse 9
 lead   0.2.4.7.9.b.e...|e...------------
 bass   r...f...o...----|r...------------
 arp    2...2...2...----|----------------
@@ -1056,72 +1056,72 @@ chords 04
 }
 
 fn sync_music_state() {
-    if (g_muted != 0) {
-        music_volume(0);
-    } else {
-        music_volume(11);
-    }
-    let trans: i64 = clamp_i64(g_stage - 1, 0, 7);
-    music_transpose(trans, -1);
-    if (g_hurry != 0) {
-        music_section("hurry", 1);
-        music_tempo(clamp_i64(7 - (g_stage - 1) / 2, 5, 7));
-    } else {
-        music_section("main", 1);
-        music_tempo(clamp_i64(10 - (g_stage - 1) / 2, 7, 10));
-    }
+if (g_muted != 0) {
+music_volume(0);
+} else {
+music_volume(11);
+}
+let trans: i64 = clamp_i64(g_stage - 1, 0, 7);
+music_transpose(trans, -1);
+if (g_hurry != 0) {
+music_section("hurry", 1);
+music_tempo(clamp_i64(7 - (g_stage - 1) / 2, 5, 7));
+} else {
+music_section("main", 1);
+music_tempo(clamp_i64(10 - (g_stage - 1) / 2, 7, 10));
+}
 }
 
 // ---- Sound Effects ---------------------------------------------------------
 
 fn sfx_hop() {
-    voice(2, 8);
-    tone(290, 560, 55);
+voice(2, 8);
+tone(290, 560, 55);
 }
 
 fn sfx_progress() {
-    voice(1, 5);
-    beep(660, 28);
+voice(1, 5);
+beep(660, 28);
 }
 
 fn sfx_bump() {
-    voice(0, 7);
-    tone(200, 120, 65);
+voice(0, 7);
+tone(200, 120, 65);
 }
 
 fn sfx_bonk() {
-    voice(3, 10);
-    tone(260, 75, 190);
-    voice(4, 9);
-    tone(900, 180, 140);
+voice(3, 10);
+tone(260, 75, 190);
+voice(4, 9);
+tone(900, 180, 140);
 }
 
 fn sfx_splash() {
-    voice(4, 11);
-    tone(2200, 320, 260);
-    voice(2, 7);
-    tone(320, 140, 160);
+voice(4, 11);
+tone(2200, 320, 260);
+voice(2, 7);
+tone(320, 140, 160);
 }
 
 fn sfx_dive_warning() {
-    // the turtles under him are about to go: five knocks, a second and a quarter
-    voice(1, 8);
-    tone(520, 390, 60);
+// the turtles under him are about to go: five knocks, a second and a quarter
+voice(1, 8);
+tone(520, 390, 60);
 }
 
 fn sfx_dragonfly() {
-    voice(1, 9);
-    tone(880, 1540, 95);
+voice(1, 9);
+tone(880, 1540, 95);
 }
 
 fn sfx_shrine_bell() {
-    voice(2, 10);
-    tone(587, 1175, 180);
+voice(2, 10);
+tone(587, 1175, 180);
 }
 
 fn sfx_hurry_tick() {
-    voice(0, 6);
-    beep(920, 30);
+voice(0, 6);
+beep(920, 30);
 }
 
 // ---- @shader: clear, painted river water ------------------------------------
@@ -1131,171 +1131,171 @@ fn sfx_hurry_tick() {
 
 // two noises that bend each other and drift the same way: 0 (trough) to 1 (crest)
 fn rv_swell(u: f32, v: f32, t: f32) -> f32 {
-    let bend: f32 = noise(u * 0.6 + t * 0.2, v * 0.6) * 1.6;
-    return noise(u * 0.9 + bend - t * 0.45, v * 1.5 + t * 0.2) * 0.6 + noise(u * 2.2 - t * 0.6, v * 2.8 - bend + t * 0.3) * 0.4;
+let bend: f32 = noise(u * 0.6 + t * 0.2, v * 0.6) * 1.6;
+return noise(u * 0.9 + bend - t * 0.45, v * 1.5 + t * 0.2) * 0.6 + noise(u * 2.2 - t * 0.6, v * 2.8 - bend + t * 0.3) * 0.4;
 }
 
 // how deep the bed is here: shallow at the banks, deeper toward the middle, with slow hollows and bars
 fn rv_bed(u: f32, v: f32, dist: f32) -> f32 {
-    return 0.1 + dist * 0.07 + (noise(u * 1.2 + 3.0, v * 1.2) - 0.5) * 1.7 + (noise(u * 2.6, v * 2.6 + 5.0) - 0.5) * 0.4;
+return 0.1 + dist * 0.07 + (noise(u * 1.2 + 3.0, v * 1.2) - 0.5) * 1.7 + (noise(u * 2.6, v * 2.6 + 5.0) - 0.5) * 0.4;
 }
 
 @shader
 fn river_water(x: f32, y: f32) -> i64 {
-    let t: f32 = g_sh_time;
-    let wy: f32 = y - 24.0;
+let t: f32 = g_sh_time;
+let wy: f32 = y - 24.0;
 
-    // Expanding ripple ring centered where the frog last landed/splashed
-    let dx: f32 = x - g_sh_ripple_x;
-    let dy: f32 = (y - g_sh_ripple_y) * 1.45;
-    let dist_r: f32 = sqrt(dx * dx + dy * dy);
-    let rip_rad: f32 = g_sh_ripple_t * 1.35;
-    let rip_diff: f32 = abs(dist_r - rip_rad);
-    if (g_sh_ripple_t < 20.0 && rip_diff < 1.05) {
-        return lit(11, clamp((88.0 - g_sh_ripple_t * 2.6) as i64, 42, 90));
-    }
+// Expanding ripple ring centered where the frog last landed/splashed
+let dx: f32 = x - g_sh_ripple_x;
+let dy: f32 = (y - g_sh_ripple_y) * 1.45;
+let dist_r: f32 = sqrt(dx * dx + dy * dy);
+let rip_rad: f32 = g_sh_ripple_t * 1.35;
+let rip_diff: f32 = abs(dist_r - rip_rad);
+if (g_sh_ripple_t < 20.0 && rip_diff < 1.05) {
+return lit(11, clamp((88.0 - g_sh_ripple_t * 2.6) as i64, 42, 90));
+}
 
-    // Warm vertical lantern reflections below any lit shrine alcoves (bitmask)
-    if (wy < 15.0) {
-        let sway: f32 = sin(wy * 0.8 + t * 4.5) * 1.6;
-        let rx: f32 = x + sway;
-        let mut lit_ref: i64 = 0;
-        if (((g_sh_lit_mask & 1) != 0) && abs(rx - 16.0) < 5.0) { lit_ref = 1; }
-        else if (((g_sh_lit_mask & 2) != 0) && abs(rx - 48.0) < 5.0) { lit_ref = 1; }
-        else if (((g_sh_lit_mask & 4) != 0) && abs(rx - 80.0) < 5.0) { lit_ref = 1; }
-        else if (((g_sh_lit_mask & 8) != 0) && abs(rx - 112.0) < 5.0) { lit_ref = 1; }
-        else if (((g_sh_lit_mask & 16) != 0) && abs(rx - 144.0) < 5.0) { lit_ref = 1; }
-        if (lit_ref != 0) {
-            let shimmer: f32 = sin(wy * 1.4 - t * 6.0 + x * 0.4);
-            if (shimmer > 0.35 && wy < 9.0) { return lit(14, 92); }
-            if (shimmer > -0.15) { return lit(13, 76); }
-        }
-    }
+// Warm vertical lantern reflections below any lit shrine alcoves (bitmask)
+if (wy < 15.0) {
+let sway: f32 = sin(wy * 0.8 + t * 4.5) * 1.6;
+let rx: f32 = x + sway;
+let mut lit_ref: i64 = 0;
+if (((g_sh_lit_mask & 1) != 0) && abs(rx - 16.0) < 5.0) { lit_ref = 1; }
+else if (((g_sh_lit_mask & 2) != 0) && abs(rx - 48.0) < 5.0) { lit_ref = 1; }
+else if (((g_sh_lit_mask & 4) != 0) && abs(rx - 80.0) < 5.0) { lit_ref = 1; }
+else if (((g_sh_lit_mask & 8) != 0) && abs(rx - 112.0) < 5.0) { lit_ref = 1; }
+else if (((g_sh_lit_mask & 16) != 0) && abs(rx - 144.0) < 5.0) { lit_ref = 1; }
+if (lit_ref != 0) {
+let shimmer: f32 = sin(wy * 1.4 - t * 6.0 + x * 0.4);
+if (shimmer > 0.35 && wy < 9.0) { return lit(14, 92); }
+if (shimmer > -0.15) { return lit(13, 76); }
+}
+}
 
-    let u: f32 = x * 0.05;                                        // river units of 20 pixels
-    let v: f32 = wy * 0.05;
-    let dist: f32 = min(wy, 47.0 - wy);                           // pixels to the nearer bank, exactly
+let u: f32 = x * 0.05;                                        // river units of 20 pixels
+let v: f32 = wy * 0.05;
+let dist: f32 = min(wy, 47.0 - wy);                           // pixels to the nearer bank, exactly
 
-    // foam along both banks, cut into two flat steps (never blended)
-    let foam: f32 = 1.15 - dist * 0.3 - noise(u * 5.0 + t * 0.3, v * 5.0 - t * 0.2) * 0.8 + 0.12 * sin(t * 1.3 + x * 0.09);
-    if (foam > 0.42) { return lit(11, 100); }
-    if (foam > 0.22) { return lit(11, 58); }
+// foam along both banks, cut into two flat steps (never blended)
+let foam: f32 = 1.15 - dist * 0.3 - noise(u * 5.0 + t * 0.3, v * 5.0 - t * 0.2) * 0.8 + 0.12 * sin(t * 1.3 + x * 0.09);
+if (foam > 0.42) { return lit(11, 100); }
+if (foam > 0.22) { return lit(11, 58); }
 
-    // the waves, and their slope (a little to the east and to the north)
-    let w: f32 = rv_swell(u, v, t);
-    let sx: f32 = rv_swell(u + 0.12, v, t) - w;
-    let sz: f32 = rv_swell(u, v + 0.12, t) - w;
+// the waves, and their slope (a little to the east and to the north)
+let w: f32 = rv_swell(u, v, t);
+let sx: f32 = rv_swell(u + 0.12, v, t) - w;
+let sz: f32 = rv_swell(u, v + 0.12, t) - w;
 
-    // the bed seen through the water: bent by the slope, more the deeper it is
-    let first: f32 = rv_bed(u, v, dist);
-    let bent: f32 = clamp(first, 0.0, 1.4) * 1.6;
-    let depth: f32 = rv_bed(u + sx * bent, v + sz * bent, dist) + (w - 0.5) * 0.2;
+// the bed seen through the water: bent by the slope, more the deeper it is
+let first: f32 = rv_bed(u, v, dist);
+let bent: f32 = clamp(first, 0.0, 1.4) * 1.6;
+let depth: f32 = rv_bed(u + sx * bent, v + sz * bent, dist) + (w - 0.5) * 0.2;
 
-    // sun glints on crests only, as sparse isolated dots (a lattice that a crest lets through)
-    if (sx * 5.0 + sz * 3.0 > 0.5 && w * w * 1.6 > 0.5) {
-        if (((x as i64) + (y as i64) * 2) % 5 == 0) { return lit(11, 88); }
-    }
+// sun glints on crests only, as sparse isolated dots (a lattice that a crest lets through)
+if (sx * 5.0 + sz * 3.0 > 0.5 && w * w * 1.6 > 0.5) {
+if (((x as i64) + (y as i64) * 2) % 5 == 0) { return lit(11, 88); }
+}
 
-    // light lines on the shallow bed: where two noises cross; none in the deep
-    let la: f32 = abs(noise(u * 2.6 + t * 0.35, v * 2.6 + t * 0.15) - 0.5);
-    let lb: f32 = abs(noise(u * 3.2 - t * 0.25, v * 3.0 + t * 0.3 + 7.0) - 0.5);
-    let glow: f32 = clamp(1.0 - (la + lb) * 5.0, 0.0, 1.0) * smoothstep(1.5, 0.4, depth);
+// light lines on the shallow bed: where two noises cross; none in the deep
+let la: f32 = abs(noise(u * 2.6 + t * 0.35, v * 2.6 + t * 0.15) - 0.5);
+let lb: f32 = abs(noise(u * 3.2 - t * 0.25, v * 3.0 + t * 0.3 + 7.0) - 0.5);
+let glow: f32 = clamp(1.0 - (la + lb) * 5.0, 0.0, 1.0) * smoothstep(1.5, 0.4, depth);
 
-    // depth decides the colour: 4 shallow ... 1 deep; a crest is lighter
-    let grain: f32 = (((x as i64) * 2 + (y as i64) * 3) % 4) as f32 * 0.25 - 0.375;
-    let tone: f32 = 3.6 - clamp(depth, 0.0, 2.2) * 1.5 + glow * 2.0 + (w - 0.5) * 0.6;
-    return 1 + clamp(floor(tone + grain * 0.12 + 0.5), 1.0, 3.0) as i64;      // colours 2 to 4: colour 1 stays the shadows' own, so they show on the deepest water
+// depth decides the colour: 4 shallow ... 1 deep; a crest is lighter
+let grain: f32 = (((x as i64) * 2 + (y as i64) * 3) % 4) as f32 * 0.25 - 0.375;
+let tone: f32 = 3.6 - clamp(depth, 0.0, 2.2) * 1.5 + glow * 2.0 + (w - 0.5) * 0.6;
+return 1 + clamp(floor(tone + grain * 0.12 + 0.5), 1.0, 3.0) as i64;      // colours 2 to 4: colour 1 stays the shadows' own, so they show on the deepest water
 }
 
 // ---- Slice & helper utilities ----------------------------------------------
 
 fn count_lit(shrines: i64[]) -> i64 {
-    let mut n: i64 = 0;
-    for (s in shrines) {
-        if (s != 0) { n += 1; }
-    }
-    return n;
+let mut n: i64 = 0;
+for (s in shrines) {
+if (s != 0) { n += 1; }
+}
+return n;
 }
 
 fn build_lit_mask() -> i64 {
-    let view: i64[] = g_shrines[..];
-    let mut m: i64 = 0;
-    for (let mut i: i64 = 0; i < view.len; i += 1) {
-        if (view[i] != 0) {
-            m = m | (1 << i);
-        }
-    }
-    return m;
+let view: i64[] = g_shrines[..];
+let mut m: i64 = 0;
+for (let mut i: i64 = 0; i < view.len; i += 1) {
+if (view[i] != 0) {
+m = m | (1 << i);
+}
+}
+return m;
 }
 
 fn any_first_three_lit() -> bool {
-    let first_three: i64[] = g_shrines[0..3];
-    return count_lit(first_three) > 0;
+let first_three: i64[] = g_shrines[0..3];
+return count_lit(first_three) > 0;
 }
 
 fn frog_cx() -> i64 {
-    return g_fx / FP;
+return g_fx / FP;
 }
 
 fn trigger_ripple(px: i64, py: i64) {
-    g_sh_ripple_x = px as f32;
-    g_sh_ripple_y = py as f32;
-    g_sh_ripple_t = 0.0;
+g_sh_ripple_x = px as f32;
+g_sh_ripple_y = py as f32;
+g_sh_ripple_t = 0.0;
 }
 
 fn spawn_particle(px: i64, py: i64, vx: i64, vy: i64, life: i64, col: i64, kind: i64) {
-    if (g_particles.len >= cap(g_particles)) {
-        remove_swap(g_particles, 0);
-    }
-    g_particles.push(Marsh::Particle {
-        x: px * FP, y: py * FP, vx: vx, vy: vy,
-        life: life, max_life: life, col: col, kind: kind
-    });
+if (g_particles.len >= cap(g_particles)) {
+remove_swap(g_particles, 0);
+}
+g_particles.push(Marsh::Particle {
+x: px * FP, y: py * FP, vx: vx, vy: vy,
+life: life, max_life: life, col: col, kind: kind
+});
 }
 
 fn spawn_burst(px: i64, py: i64, count: i64, col1: i64, col2: i64, kind: i64) {
-    for (let mut i: i64 = 0; i < count; i += 1) {
-        let vx: i64 = (rnd(180) - 90) * 2;
-        let vy: i64 = (rnd(160) - 95) * 2;
-        let c: i64 = ((i & 1) == 0) ? col1 : col2;
-        spawn_particle(px, py, vx, vy, 16 + rnd(16), c, kind);
-    }
+for (let mut i: i64 = 0; i < count; i += 1) {
+let vx: i64 = (rnd(180) - 90) * 2;
+let vy: i64 = (rnd(160) - 95) * 2;
+let c: i64 = ((i & 1) == 0) ? col1 : col2;
+spawn_particle(px, py, vx, vy, 16 + rnd(16), c, kind);
+}
 }
 
 fn spawn_popup(px: i64, py: i64, val: i64, col: i64) {
-    if (g_popups.len >= cap(g_popups)) {
-        remove_swap(g_popups, 0);
-    }
-    g_popups.push(Marsh::Popup {
-        x: clamp_i64(px, 10, SCREEN_W - 18),
-        y: clamp_i64(py, HUD_H + 2, SCREEN_H - 12),
-        vy: -1,
-        life: 40,
-        val: val,
-        col: col
-    });
+if (g_popups.len >= cap(g_popups)) {
+remove_swap(g_popups, 0);
+}
+g_popups.push(Marsh::Popup {
+x: clamp_i64(px, 10, SCREEN_W - 18),
+y: clamp_i64(py, HUD_H + 2, SCREEN_H - 12),
+vy: -1,
+life: 40,
+val: val,
+col: col
+});
 }
 
 fn add_score(pts: i64) {
-    g_score += pts;
-    if (g_score > g_hi_score) {
-        g_hi_score = g_score;
-        g_new_best = 1;
-        save(0, g_hi_score);
-    }
+g_score += pts;
+if (g_score > g_hi_score) {
+g_hi_score = g_score;
+g_new_best = 1;
+save(0, g_hi_score);
+}
 }
 
 // ---- Level generation ------------------------------------------------------
 
 fn init_fireflies() {
-    clear(g_fireflies);
-    for (let mut i: i64 = 0; i < 7; i += 1) {
-        g_fireflies.push(Marsh::Firefly {
-            x: 12 + rnd(SCREEN_W - 24),
-            y: 16 + rnd(SCREEN_H - 28),
-            phase: rnd(120)
-        });
-    }
+clear(g_fireflies);
+for (let mut i: i64 = 0; i < 7; i += 1) {
+g_fireflies.push(Marsh::Firefly {
+x: 12 + rnd(SCREEN_W - 24),
+y: 16 + rnd(SCREEN_H - 28),
+phase: rnd(120)
+});
+}
 }
 
 // --- end import: part2.ember ---
@@ -1305,579 +1305,579 @@ fn init_fireflies() {
 fn stage_pace(stage: i64) -> i64 { return 80 + clamp_i64(stage - 1, 0, 10) * 14; }     // percent
 fn turtle_w(stage: i64) -> i64 { return stage < 3 ? 36 : 24; }
 fn row4_dive(stage: i64, i: i64) -> i64 {
-    if (stage >= 2 && i == 0) { return 0; }
-    if (stage >= 3 && i == 2) { return DIVE_CYCLE / 2; }
-    return -1;
+if (stage >= 2 && i == 0) { return 0; }
+if (stage >= 3 && i == 2) { return DIVE_CYCLE / 2; }
+return -1;
 }
 fn row2_dive(stage: i64, i: i64) -> i64 {
-    if (i == 1) { return 10; }
-    if (stage >= 5 && i == 2) { return 10 + DIVE_CYCLE / 2; }
-    return -1;
+if (i == 1) { return 10; }
+if (stage >= 5 && i == 2) { return 10 + DIVE_CYCLE / 2; }
+return -1;
 }
 
 fn build_stage_lanes() {
-    clear(g_entities);
-    let sp_pct: i64 = stage_pace(g_stage);
-    let tw: i64 = turtle_w(g_stage);
+clear(g_entities);
+let sp_pct: i64 = stage_pace(g_stage);
+let tw: i64 = turtle_w(g_stage);
 
-    // Row 1 (River top): Fast cedar logs moving RIGHT (3 logs)
-    let r1_v: i64 = (150 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 78 + 6) * FP, y: row_y(1) + 1, w: 36,
-            vx: r1_v, kind: K_LOG, phase: i * 17, row: 1
-        });
-    }
+// Row 1 (River top): Fast cedar logs moving RIGHT (3 logs)
+let r1_v: i64 = (150 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 3; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 78 + 6) * FP, y: row_y(1) + 1, w: 36,
+vx: r1_v, kind: K_LOG, phase: i * 17, row: 1
+});
+}
 
-    // Row 2 (River): Diving lotus-turtles moving LEFT (3 groups; 1 dives!)
-    let r2_v: i64 = -(118 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 74 + 14) * FP, y: row_y(2) + 1, w: tw,
-            vx: r2_v, kind: K_TURTLE, phase: row2_dive(g_stage, i), row: 2
-        });
-    }
+// Row 2 (River): Diving lotus-turtles moving LEFT (3 groups; 1 dives!)
+let r2_v: i64 = -(118 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 3; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 74 + 14) * FP, y: row_y(2) + 1, w: tw,
+vx: r2_v, kind: K_TURTLE, phase: row2_dive(g_stage, i), row: 2
+});
+}
 
-    // Row 3 (River): Long lotus rafts / cedar logs moving RIGHT (2 wide logs + koi)
-    let r3_v: i64 = (100 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 2; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 110 + 8) * FP, y: row_y(3) + 1, w: 48,
-            vx: r3_v, kind: K_LOG, phase: i * 29, row: 3
-        });
-    }
-    // Decorative swimming koi below the water surface
-    g_entities.push(Marsh::Entity {
-        x: 30 * FP, y: row_y(3) + 3, w: 12,
-        vx: -90, kind: K_KOI, phase: 0, row: 3
-    });
+// Row 3 (River): Long lotus rafts / cedar logs moving RIGHT (2 wide logs + koi)
+let r3_v: i64 = (100 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 2; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 110 + 8) * FP, y: row_y(3) + 1, w: 48,
+vx: r3_v, kind: K_LOG, phase: i * 29, row: 3
+});
+}
+// Decorative swimming koi below the water surface
+g_entities.push(Marsh::Entity {
+x: 30 * FP, y: row_y(3) + 3, w: 12,
+vx: -90, kind: K_KOI, phase: 0, row: 3
+});
 
-    // Row 4 (River bottom): the first platforms he meets, lotus-turtles moving LEFT (4 groups; from stage 2 some dive)
-    let r4_v: i64 = -(96 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 56 + 4) * FP, y: row_y(4) + 1, w: tw,
-            vx: r4_v, kind: K_TURTLE, phase: row4_dive(g_stage, i), row: 4
-        });
-    }
+// Row 4 (River bottom): the first platforms he meets, lotus-turtles moving LEFT (4 groups; from stage 2 some dive)
+let r4_v: i64 = -(96 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 4; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 56 + 4) * FP, y: row_y(4) + 1, w: tw,
+vx: r4_v, kind: K_TURTLE, phase: row4_dive(g_stage, i), row: 4
+});
+}
 
-    // Row 6 (Road top): Fast motor carriages moving RIGHT
-    let r6_v: i64 = (210 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 64 + 8) * FP, y: row_y(6) + 1, w: 16,
-            vx: r6_v, kind: K_CART, phase: i, row: 6
-        });
-    }
+// Row 6 (Road top): Fast motor carriages moving RIGHT
+let r6_v: i64 = (210 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 3; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 64 + 8) * FP, y: row_y(6) + 1, w: 16,
+vx: r6_v, kind: K_CART, phase: i, row: 6
+});
+}
 
-    // Row 7 (Road): Heavy ox-wagons moving LEFT
-    let r7_v: i64 = -(108 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 2; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 100 + 20) * FP, y: row_y(7) + 1, w: 31,
-            vx: r7_v, kind: K_WAGON, phase: i, row: 7
-        });
-    }
+// Row 7 (Road): Heavy ox-wagons moving LEFT
+let r7_v: i64 = -(108 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 2; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 100 + 20) * FP, y: row_y(7) + 1, w: 31,
+vx: r7_v, kind: K_WAGON, phase: i, row: 7
+});
+}
 
-    // Row 8 (Road): Brisk rickshaws moving LEFT
-    let r8_v: i64 = -(178 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 66 + 10) * FP, y: row_y(8) + 1, w: 19,
-            vx: r8_v, kind: K_RICKSHAW, phase: i, row: 8
-        });
-    }
+// Row 8 (Road): Brisk rickshaws moving LEFT
+let r8_v: i64 = -(178 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 3; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 66 + 10) * FP, y: row_y(8) + 1, w: 19,
+vx: r8_v, kind: K_RICKSHAW, phase: i, row: 8
+});
+}
 
-    // Row 9 (Road bottom): Steady motor carriages moving RIGHT
-    let r9_v: i64 = (132 * sp_pct) / 100;
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        g_entities.push(Marsh::Entity {
-            x: (i * 60 + 2) * FP, y: row_y(9) + 1, w: 16,
-            vx: r9_v, kind: K_CART, phase: i, row: 9
-        });
-    }
+// Row 9 (Road bottom): Steady motor carriages moving RIGHT
+let r9_v: i64 = (132 * sp_pct) / 100;
+for (let mut i: i64 = 0; i < 3; i += 1) {
+g_entities.push(Marsh::Entity {
+x: (i * 60 + 2) * FP, y: row_y(9) + 1, w: 16,
+vx: r9_v, kind: K_CART, phase: i, row: 9
+});
+}
 }
 
 fn dive_clock(phase: i64) -> i64 { return (g_tick_count + phase) % DIVE_CYCLE; }
 
 fn turtle_state(phase: i64) -> i64 {
-    // Returns: 0 = surface (safe), 1 = blinking before the dive, or coming up (safe), 2 = submerged (hazard)
-    if (phase < 0) { return 0; }
-    let cyc: i64 = dive_clock(phase);
-    if (cyc < DIVE_WARN_AT) { return 0; }
-    if (cyc >= DIVE_AT && cyc < DIVE_RISE_AT) { return 2; }
-    return 1;
+// Returns: 0 = surface (safe), 1 = blinking before the dive, or coming up (safe), 2 = submerged (hazard)
+if (phase < 0) { return 0; }
+let cyc: i64 = dive_clock(phase);
+if (cyc < DIVE_WARN_AT) { return 0; }
+if (cyc >= DIVE_AT && cyc < DIVE_RISE_AT) { return 2; }
+return 1;
 }
 
 fn reset_frog() {
-    g_crossings += 1;
-    g_row = 10;
-    g_fx = 80 * FP;
-    g_dir = Marsh::Dir::Up as i64;
-    g_hop_t = 0;
-    g_hop_from_x = g_fx;
-    g_hop_from_y = row_y(10) * FP;
-    g_hop_to_x = g_fx;
-    g_hop_to_y = row_y(10) * FP;
-    g_max_row = 10;
-    g_riding = 0;
-    g_die_t = 0;
-    g_settle = 0;
-    g_next_dir = -1;
-    g_push_dir = -1;             // a direction still held from the life before hops only when it is pushed anew
-    g_push_t = 99;
-    g_push_away = 99;
+g_crossings += 1;
+g_row = 10;
+g_fx = 80 * FP;
+g_dir = Marsh::Dir::Up as i64;
+g_hop_t = 0;
+g_hop_from_x = g_fx;
+g_hop_from_y = row_y(10) * FP;
+g_hop_to_x = g_fx;
+g_hop_to_y = row_y(10) * FP;
+g_max_row = 10;
+g_riding = 0;
+g_die_t = 0;
+g_settle = 0;
+g_next_dir = -1;
+g_push_dir = -1;             // a direction still held from the life before hops only when it is pushed anew
+g_push_t = 99;
+g_push_away = 99;
 }
 
 fn start_new_game() {
-    g_scene = Marsh::Scene::Play as i64;
-    g_score = 0;
-    g_stage = 1;
-    g_lives = START_LIVES;
-    g_time = MAX_STAGE_TIME;
-    g_hurry = 0;
-    g_new_best = 0;
-    lb_ui_run_begin();
-    g_df_slot = -1;
-    g_df_timer = 140;
-    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-        g_shrines[i] = 0;
-    }
-    g_sh_lit_mask = 0;
-    clear(g_particles);
-    clear(g_popups);
-    g_tell_t = 0;
-    build_stage_lanes();
-    reset_frog();
-    g_crossings = 0;
-    music_pause(0);
-    sync_music_state();
+g_scene = Marsh::Scene::Play as i64;
+g_score = 0;
+g_stage = 1;
+g_lives = START_LIVES;
+g_time = MAX_STAGE_TIME;
+g_hurry = 0;
+g_new_best = 0;
+lb_ui_run_begin();
+g_df_slot = -1;
+g_df_timer = 140;
+for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+g_shrines[i] = 0;
+}
+g_sh_lit_mask = 0;
+clear(g_particles);
+clear(g_popups);
+g_tell_t = 0;
+build_stage_lanes();
+reset_frog();
+g_crossings = 0;
+music_pause(0);
+sync_music_state();
 }
 
 fn advance_stage() {
-    g_stage += 1;
-    if (g_stage > g_hi_stage) {
-        g_hi_stage = g_stage;
-        save(1, g_hi_stage);
-    }
-    g_time = MAX_STAGE_TIME;
-    g_hurry = 0;
-    g_df_slot = -1;
-    g_df_timer = 110;
-    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-        g_shrines[i] = 0;
-    }
-    g_sh_lit_mask = 0;
-    build_stage_lanes();
-    reset_frog();
-    g_scene = Marsh::Scene::Play as i64;
-    sync_music_state();
+g_stage += 1;
+if (g_stage > g_hi_stage) {
+g_hi_stage = g_stage;
+save(1, g_hi_stage);
+}
+g_time = MAX_STAGE_TIME;
+g_hurry = 0;
+g_df_slot = -1;
+g_df_timer = 110;
+for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+g_shrines[i] = 0;
+}
+g_sh_lit_mask = 0;
+build_stage_lanes();
+reset_frog();
+g_scene = Marsh::Scene::Play as i64;
+sync_music_state();
 }
 
 // ---- Gameplay updates ------------------------------------------------------
 
 fn fresh_dir() -> i64 {
-    // buttons and keys: the direction pressed on this tick, UP before a side, and the way back last
-    if (btnp(BTN_UP)) { return Marsh::Dir::Up as i64; }
-    if (btnp(BTN_RIGHT)) { return Marsh::Dir::Right as i64; }
-    if (btnp(BTN_LEFT)) { return Marsh::Dir::Left as i64; }
-    if (btnp(BTN_DOWN)) { return Marsh::Dir::Down as i64; }
-    return -1;
+// buttons and keys: the direction pressed on this tick, UP before a side, and the way back last
+if (btnp(BTN_UP)) { return Marsh::Dir::Up as i64; }
+if (btnp(BTN_RIGHT)) { return Marsh::Dir::Right as i64; }
+if (btnp(BTN_LEFT)) { return Marsh::Dir::Left as i64; }
+if (btnp(BTN_DOWN)) { return Marsh::Dir::Down as i64; }
+return -1;
 }
 
 fn dir_held(d: i64) -> bool {
-    if (d == (Marsh::Dir::Up as i64)) { return btn(BTN_UP); }
-    if (d == (Marsh::Dir::Down as i64)) { return btn(BTN_DOWN); }
-    if (d == (Marsh::Dir::Right as i64)) { return btn(BTN_RIGHT); }
-    if (d == (Marsh::Dir::Left as i64)) { return btn(BTN_LEFT); }
-    return false;
+if (d == (Marsh::Dir::Up as i64)) { return btn(BTN_UP); }
+if (d == (Marsh::Dir::Down as i64)) { return btn(BTN_DOWN); }
+if (d == (Marsh::Dir::Right as i64)) { return btn(BTN_RIGHT); }
+if (d == (Marsh::Dir::Left as i64)) { return btn(BTN_LEFT); }
+return false;
 }
 
 fn stick_way(sx: i64, sy: i64) -> i64 {
-    // a stick means the way it leans most; the way it leaned before needs a quarter less, so near the diagonal it does not change its mind
-    let was_side: bool = g_stick_dir == (Marsh::Dir::Left as i64) || g_stick_dir == (Marsh::Dir::Right as i64);
-    let ax: i64 = abs_i64(sx) * (was_side ? 5 : 4);
-    let ay: i64 = abs_i64(sy) * ((g_stick_dir >= 0 && !was_side) ? 5 : 4);
-    if (ay >= ax) { return sy < 0 ? (Marsh::Dir::Up as i64) : (Marsh::Dir::Down as i64); }
-    return sx < 0 ? (Marsh::Dir::Left as i64) : (Marsh::Dir::Right as i64);
+// a stick means the way it leans most; the way it leaned before needs a quarter less, so near the diagonal it does not change its mind
+let was_side: bool = g_stick_dir == (Marsh::Dir::Left as i64) || g_stick_dir == (Marsh::Dir::Right as i64);
+let ax: i64 = abs_i64(sx) * (was_side ? 5 : 4);
+let ay: i64 = abs_i64(sy) * ((g_stick_dir >= 0 && !was_side) ? 5 : 4);
+if (ay >= ax) { return sy < 0 ? (Marsh::Dir::Up as i64) : (Marsh::Dir::Down as i64); }
+return sx < 0 ? (Marsh::Dir::Left as i64) : (Marsh::Dir::Right as i64);
 }
 
 fn read_push() -> i64 {
-    // One push of the thumb is one direction, and it is given once. Returns -1 when there is none.
-    g_push_t = min_i64(g_push_t + 1, 99);
-    let away: i64 = g_push_away;                 // for how long the last direction was let go before this tick
-    g_push_away = dir_held(g_push_dir) ? 0 : min_i64(g_push_away + 1, 99);
-    let held: bool = btn(BTN_UP) || btn(BTN_DOWN) || btn(BTN_LEFT) || btn(BTN_RIGHT);
-    let sx: i64 = stick(0, 0);
-    let sy: i64 = stick(0, 1);
-    let pad: bool = btn(14) || btn(15) || btn(16) || btn(17);
-    let mut d: i64 = -1;
-    if (!held) {
-        g_stick_dir = -1;
-        return -1;
-    }
-    let by_stick: bool = !pad && abs_i64(sx) != abs_i64(sy);       // equal values are keys, which count one by one
-    if (by_stick) {
-        let way: i64 = stick_way(sx, sy);
-        if (way == g_stick_dir) { return -1; }
-        d = way;
-    } else {
-        d = fresh_dir();
-        if (d < 0) { return -1; }
-    }
-    if (g_push_t >= ROLL_TICKS || away >= AWAY_TICKS) {
-        g_stick_dir = d;
-        g_push_dir = d;
-        g_push_t = 0;
-        g_push_away = 0;
-        return d;
-    }
-    if (d == (Marsh::Dir::Up as i64) && g_push_t <= TURN_TICKS && g_hop_t > 0 && g_hop_to_y == g_hop_from_y) {
-        // he has only just begun to hop to a side and now UP comes: the push was UP
-        g_fx = g_hop_from_x;
-        g_hop_t = 0;
-        g_stick_dir = d;
-        g_push_dir = d;
-        g_push_t = 0;
-        g_push_away = 0;
-        return d;
-    }
-    return -1;
+// One push of the thumb is one direction, and it is given once. Returns -1 when there is none.
+g_push_t = min_i64(g_push_t + 1, 99);
+let away: i64 = g_push_away;                 // for how long the last direction was let go before this tick
+g_push_away = dir_held(g_push_dir) ? 0 : min_i64(g_push_away + 1, 99);
+let held: bool = btn(BTN_UP) || btn(BTN_DOWN) || btn(BTN_LEFT) || btn(BTN_RIGHT);
+let sx: i64 = stick(0, 0);
+let sy: i64 = stick(0, 1);
+let pad: bool = btn(14) || btn(15) || btn(16) || btn(17);
+let mut d: i64 = -1;
+if (!held) {
+g_stick_dir = -1;
+return -1;
+}
+let by_stick: bool = !pad && abs_i64(sx) != abs_i64(sy);       // equal values are keys, which count one by one
+if (by_stick) {
+let way: i64 = stick_way(sx, sy);
+if (way == g_stick_dir) { return -1; }
+d = way;
+} else {
+d = fresh_dir();
+if (d < 0) { return -1; }
+}
+if (g_push_t >= ROLL_TICKS || away >= AWAY_TICKS) {
+g_stick_dir = d;
+g_push_dir = d;
+g_push_t = 0;
+g_push_away = 0;
+return d;
+}
+if (d == (Marsh::Dir::Up as i64) && g_push_t <= TURN_TICKS && g_hop_t > 0 && g_hop_to_y == g_hop_from_y) {
+// he has only just begun to hop to a side and now UP comes: the push was UP
+g_fx = g_hop_from_x;
+g_hop_t = 0;
+g_stick_dir = d;
+g_push_dir = d;
+g_push_t = 0;
+g_push_away = 0;
+return d;
+}
+return -1;
 }
 
 fn take_push() {
-    let d: i64 = read_push();
-    if (d < 0 || g_settle > 0) { return; }
-    if (g_hop_t == 0) { g_next_dir = d; return; }
-    // In the air: only the last moment before the landing counts, and never on the way from the bank to the first platform.
-    let onto_water: bool = Marsh::is_river(g_row) && g_hop_from_y == row_y(5) * FP;
-    if (g_hop_t <= EARLY_TICKS && !onto_water) { g_next_dir = d; }
+let d: i64 = read_push();
+if (d < 0 || g_settle > 0) { return; }
+if (g_hop_t == 0) { g_next_dir = d; return; }
+// In the air: only the last moment before the landing counts, and never on the way from the bank to the first platform.
+let onto_water: bool = Marsh::is_river(g_row) && g_hop_from_y == row_y(5) * FP;
+if (g_hop_t <= EARLY_TICKS && !onto_water) { g_next_dir = d; }
 }
 
 fn alcove_near(cx: i64) -> i64 {
-    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-        if (abs_i64(cx - alcove_cx(i)) <= 13) { return i; }
-    }
-    return -1;
+for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+if (abs_i64(cx - alcove_cx(i)) <= 13) { return i; }
+}
+return -1;
 }
 
 fn try_launch_hop() {
-    if (g_hop_t != 0 || g_die_t != 0 || g_next_dir < 0) { return; }
-    let d: i64 = g_next_dir;
-    g_next_dir = -1;
+if (g_hop_t != 0 || g_die_t != 0 || g_next_dir < 0) { return; }
+let d: i64 = g_next_dir;
+g_next_dir = -1;
 
-    let mut target_row: i64 = g_row;
-    let mut target_fx: i64 = g_fx;
-    if (d == (Marsh::Dir::Up as i64)) {
-        target_row = g_row - 1;
-    } else if (d == (Marsh::Dir::Down as i64)) {
-        target_row = g_row + 1;
-    } else if (d == (Marsh::Dir::Left as i64)) {
-        target_fx = g_fx - CELL_X * FP;
-    } else if (d == (Marsh::Dir::Right as i64)) {
-        target_fx = g_fx + CELL_X * FP;
-    }
+let mut target_row: i64 = g_row;
+let mut target_fx: i64 = g_fx;
+if (d == (Marsh::Dir::Up as i64)) {
+target_row = g_row - 1;
+} else if (d == (Marsh::Dir::Down as i64)) {
+target_row = g_row + 1;
+} else if (d == (Marsh::Dir::Left as i64)) {
+target_fx = g_fx - CELL_X * FP;
+} else if (d == (Marsh::Dir::Right as i64)) {
+target_fx = g_fx + CELL_X * FP;
+}
 
-    // Clamp cleanly to screen bounds
-    if (target_row > 10) { target_row = 10; sfx_bump(); return; }
-    if (target_row < 0) { return; }
-    if (target_fx < 10 * FP) { target_fx = 10 * FP; }
-    if (target_fx > (SCREEN_W - 10) * FP) { target_fx = (SCREEN_W - 10) * FP; }
+// Clamp cleanly to screen bounds
+if (target_row > 10) { target_row = 10; sfx_bump(); return; }
+if (target_row < 0) { return; }
+if (target_fx < 10 * FP) { target_fx = 10 * FP; }
+if (target_fx > (SCREEN_W - 10) * FP) { target_fx = (SCREEN_W - 10) * FP; }
 
-    if (target_row == 0) {
-        // Only a dark shrine takes him in. Between two shrines is a pillar and a lit one is full: he stays on his log.
-        let idx: i64 = alcove_near(frog_cx());
-        if (idx < 0 || g_shrines[idx] != 0) {
-            g_dir = d;
-            sfx_bump();
-            if (idx >= 0) { spawn_popup(alcove_cx(idx) - 10, row_y(0) + 12, 0, 11); }
-            return;
-        }
-        target_fx = alcove_cx(idx) * FP;
-    }
+if (target_row == 0) {
+// Only a dark shrine takes him in. Between two shrines is a pillar and a lit one is full: he stays on his log.
+let idx: i64 = alcove_near(frog_cx());
+if (idx < 0 || g_shrines[idx] != 0) {
+g_dir = d;
+sfx_bump();
+if (idx >= 0) { spawn_popup(alcove_cx(idx) - 10, row_y(0) + 12, 0, 11); }
+return;
+}
+target_fx = alcove_cx(idx) * FP;
+}
 
-    g_dir = d;
-    g_hop_from_x = g_fx;
-    g_hop_from_y = row_y(g_row) * FP;
-    g_hop_to_x = target_fx;
-    g_hop_to_y = row_y(target_row) * FP;
-    g_row = target_row;
-    g_fx = target_fx;
-    g_hop_t = HOP_TICKS;
-    sfx_hop();
+g_dir = d;
+g_hop_from_x = g_fx;
+g_hop_from_y = row_y(g_row) * FP;
+g_hop_to_x = target_fx;
+g_hop_to_y = row_y(target_row) * FP;
+g_row = target_row;
+g_fx = target_fx;
+g_hop_t = HOP_TICKS;
+sfx_hop();
 }
 
 fn lose_life(why: i64) {
-    if (g_die_t != 0) { return; }
-    g_why = why;
-    if (g_told[why] < 2) {
-        g_told[why] = g_told[why] + 1;
-        g_tell_t = TELL_TICKS;
-    }
-    kill_frog(why == WHY_WATER || why == WHY_DIVE || why == WHY_EDGE);
+if (g_die_t != 0) { return; }
+g_why = why;
+if (g_told[why] < 2) {
+g_told[why] = g_told[why] + 1;
+g_tell_t = TELL_TICKS;
+}
+kill_frog(why == WHY_WATER || why == WHY_DIVE || why == WHY_EDGE);
 }
 
 fn kill_frog(splash: bool) {
-    if (g_die_t != 0) { return; }
-    g_die_t = DIE_TICKS;
-    g_lives -= 1;
-    g_shake = 8;
-    g_flash = 6;
-    g_next_dir = -1;
-    g_wet = splash;
-    let cx: i64 = frog_cx();
-    let cy: i64 = row_y(g_row) + 6;
-    if (splash) {
-        sfx_splash();
-        trigger_ripple(cx, cy);
-        spawn_burst(cx, cy, 16, 11, 4, P_SPLASH);
-    } else {
-        sfx_bonk();
-        spawn_burst(cx, cy, 14, 14, 12, P_SPARK);
-    }
+if (g_die_t != 0) { return; }
+g_die_t = DIE_TICKS;
+g_lives -= 1;
+g_shake = 8;
+g_flash = 6;
+g_next_dir = -1;
+g_wet = splash;
+let cx: i64 = frog_cx();
+let cy: i64 = row_y(g_row) + 6;
+if (splash) {
+sfx_splash();
+trigger_ripple(cx, cy);
+spawn_burst(cx, cy, 16, 11, 4, P_SPLASH);
+} else {
+sfx_bonk();
+spawn_burst(cx, cy, 14, 14, 12, P_SPARK);
+}
 }
 
 fn handle_shrine_landing() {
-    // the hop only starts toward a dark shrine (try_launch_hop), so there is one here
-    let hit_idx: i64 = clamp_i64(alcove_near(frog_cx()), 0, SHRINE_COUNT - 1);
+// the hop only starts toward a dark shrine (try_launch_hop), so there is one here
+let hit_idx: i64 = clamp_i64(alcove_near(frog_cx()), 0, SHRINE_COUNT - 1);
 
-    // Light the shrine!
-    g_shrines[hit_idx] = 1;
-    g_sh_lit_mask = build_lit_mask();
-    let time_bonus: i64 = (g_time / 60) * 10;
-    let mut pts: i64 = 100 + time_bonus;
-    if (g_df_slot == hit_idx) {
-        pts += 200;
-        g_df_slot = -1;
-        sfx_dragonfly();
-        spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 18, 15, 14, P_SPARK);
-    } else {
-        spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 14, 14, 13, P_SPARK);
-    }
-    add_score(pts);
-    spawn_popup(alcove_cx(hit_idx) - 8, row_y(1) + 4, pts, 14);
-    trigger_ripple(alcove_cx(hit_idx), row_y(1) + 4);
-    sfx_shrine_bell();
-    g_flash = 4;
+// Light the shrine!
+g_shrines[hit_idx] = 1;
+g_sh_lit_mask = build_lit_mask();
+let time_bonus: i64 = (g_time / 60) * 10;
+let mut pts: i64 = 100 + time_bonus;
+if (g_df_slot == hit_idx) {
+pts += 200;
+g_df_slot = -1;
+sfx_dragonfly();
+spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 18, 15, 14, P_SPARK);
+} else {
+spawn_burst(alcove_cx(hit_idx), row_y(0) + 6, 14, 14, 13, P_SPARK);
+}
+add_score(pts);
+spawn_popup(alcove_cx(hit_idx) - 8, row_y(1) + 4, pts, 14);
+trigger_ripple(alcove_cx(hit_idx), row_y(1) + 4);
+sfx_shrine_bell();
+g_flash = 4;
 
-    if (count_lit(g_shrines[..]) >= SHRINE_COUNT) {
-        let stage_bonus: i64 = 500 + (g_time / 60) * 15;
-        g_last_clear_bonus = stage_bonus;
-        add_score(stage_bonus);
-        g_clear_t = CLEAR_TICKS;
-        g_scene = Marsh::Scene::StageClear as i64;
-        cue_stage_clear();
-        for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-            spawn_burst(alcove_cx(i), row_y(0) + 6, 8, 15, 14, P_SPARK);
-        }
-    } else {
-        cue_shrine_lit();
-        g_time = MAX_STAGE_TIME;
-        g_hurry = 0;
-        sync_music_state();
-        reset_frog();
-    }
+if (count_lit(g_shrines[..]) >= SHRINE_COUNT) {
+let stage_bonus: i64 = 500 + (g_time / 60) * 15;
+g_last_clear_bonus = stage_bonus;
+add_score(stage_bonus);
+g_clear_t = CLEAR_TICKS;
+g_scene = Marsh::Scene::StageClear as i64;
+cue_stage_clear();
+for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+spawn_burst(alcove_cx(i), row_y(0) + 6, 8, 15, 14, P_SPARK);
+}
+} else {
+cue_shrine_lit();
+g_time = MAX_STAGE_TIME;
+g_hurry = 0;
+sync_music_state();
+reset_frog();
+}
 }
 
 fn update_entities() {
-    let wrap_pad: i64 = 52;
-    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-        let mut e: Marsh::Entity = g_entities[i];
-        e.x += e.vx;
-        let px: i64 = e.x / FP;
-        if (e.vx > 0 && px > SCREEN_W + 12) {
-            e.x = -(e.w + wrap_pad - 24) * FP;
-        } else if (e.vx < 0 && px + e.w < -12) {
-            e.x = (SCREEN_W + wrap_pad - 24) * FP;
-        }
-        g_entities[i] = e;
-    }
+let wrap_pad: i64 = 52;
+for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+let mut e: Marsh::Entity = g_entities[i];
+e.x += e.vx;
+let px: i64 = e.x / FP;
+if (e.vx > 0 && px > SCREEN_W + 12) {
+e.x = -(e.w + wrap_pad - 24) * FP;
+} else if (e.vx < 0 && px + e.w < -12) {
+e.x = (SCREEN_W + wrap_pad - 24) * FP;
+}
+g_entities[i] = e;
+}
 }
 
 fn update_collisions() {
-    if (g_die_t != 0) { return; }
-    let cx: i64 = frog_cx();
-    let lane_k: i64 = Marsh::lane_kind(g_row);
+if (g_die_t != 0) { return; }
+let cx: i64 = frog_cx();
+let lane_k: i64 = Marsh::lane_kind(g_row);
 
-    if (lane_k == (Marsh::LaneKind::Road as i64)) {
-        for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-            let ent: Marsh::Entity = g_entities[i];
-            if (ent.row == g_row && ent.kind <= K_WAGON) {
-                let ex: i64 = ent.x / FP;
-                if (cx + 3 >= ex + 1 && cx - 3 <= ex + ent.w - 1) {
-                    lose_life(WHY_CART);
-                    return;
-                }
-            }
-        }
-    } else if (lane_k == (Marsh::LaneKind::River as i64) && g_hop_t == 0) {
-        let mut on: i64 = -1;
-        let mut dived: bool = false;
-        for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-            let ent: Marsh::Entity = g_entities[i];
-            if (ent.row != g_row || (ent.kind != K_LOG && ent.kind != K_TURTLE)) { continue; }
-            let ex: i64 = ent.x / FP;
-            if (cx < ex - FROG_REACH || cx >= ex + ent.w + FROG_REACH) { continue; }
-            if (ent.kind == K_TURTLE && turtle_state(ent.phase) == 2) { dived = true; } else { on = i; }
-        }
-        if (on < 0) {
-            lose_life(dived ? WHY_DIVE : WHY_WATER);
-            return;
-        }
-        let ride: Marsh::Entity = g_entities[on];
-        g_riding = 1;
-        g_fx += ride.vx;
-        // half beside the platform he pulls himself onto it, a pixel a tick
-        let left: i64 = ride.x / FP + FROG_SEAT;
-        let right: i64 = ride.x / FP + ride.w - FROG_SEAT;
-        if (frog_cx() < left) { g_fx += FP; } else if (frog_cx() >= right) { g_fx -= FP; }
-        if (ride.phase >= 0 && ride.kind == K_TURTLE) {
-            let c: i64 = dive_clock(ride.phase);
-            if (c >= DIVE_WARN_AT && c < DIVE_AT && (c - DIVE_WARN_AT) % 15 == 0) { sfx_dive_warning(); }
-        }
-        if (frog_cx() < 3 || frog_cx() > SCREEN_W - 3) {
-            lose_life(WHY_EDGE);
-        }
-    } else {
-        g_riding = 0;
-    }
+if (lane_k == (Marsh::LaneKind::Road as i64)) {
+for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+let ent: Marsh::Entity = g_entities[i];
+if (ent.row == g_row && ent.kind <= K_WAGON) {
+let ex: i64 = ent.x / FP;
+if (cx + 3 >= ex + 1 && cx - 3 <= ex + ent.w - 1) {
+lose_life(WHY_CART);
+return;
+}
+}
+}
+} else if (lane_k == (Marsh::LaneKind::River as i64) && g_hop_t == 0) {
+let mut on: i64 = -1;
+let mut dived: bool = false;
+for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+let ent: Marsh::Entity = g_entities[i];
+if (ent.row != g_row || (ent.kind != K_LOG && ent.kind != K_TURTLE)) { continue; }
+let ex: i64 = ent.x / FP;
+if (cx < ex - FROG_REACH || cx >= ex + ent.w + FROG_REACH) { continue; }
+if (ent.kind == K_TURTLE && turtle_state(ent.phase) == 2) { dived = true; } else { on = i; }
+}
+if (on < 0) {
+lose_life(dived ? WHY_DIVE : WHY_WATER);
+return;
+}
+let ride: Marsh::Entity = g_entities[on];
+g_riding = 1;
+g_fx += ride.vx;
+// half beside the platform he pulls himself onto it, a pixel a tick
+let left: i64 = ride.x / FP + FROG_SEAT;
+let right: i64 = ride.x / FP + ride.w - FROG_SEAT;
+if (frog_cx() < left) { g_fx += FP; } else if (frog_cx() >= right) { g_fx -= FP; }
+if (ride.phase >= 0 && ride.kind == K_TURTLE) {
+let c: i64 = dive_clock(ride.phase);
+if (c >= DIVE_WARN_AT && c < DIVE_AT && (c - DIVE_WARN_AT) % 15 == 0) { sfx_dive_warning(); }
+}
+if (frog_cx() < 3 || frog_cx() > SCREEN_W - 3) {
+lose_life(WHY_EDGE);
+}
+} else {
+g_riding = 0;
+}
 }
 
 fn update_dragonfly() {
-    g_df_timer -= 1;
-    if (g_df_timer <= 0) {
-        if (g_df_slot >= 0) {
-            g_df_slot = -1;
-            g_df_timer = 150 + rnd(150);
-        } else {
-            // Pick a random unlit shrine alcove
-            let start: i64 = rnd(SHRINE_COUNT);
-            let mut chosen: i64 = -1;
-            for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-                let idx: i64 = (start + i) % SHRINE_COUNT;
-                if (g_shrines[idx] == 0 && chosen < 0) {
-                    chosen = idx;
-                }
-            }
-            if (chosen >= 0) {
-                g_df_slot = chosen;
-                g_df_timer = 260;
-            } else {
-                g_df_timer = 90;
-            }
-        }
-    }
+g_df_timer -= 1;
+if (g_df_timer <= 0) {
+if (g_df_slot >= 0) {
+g_df_slot = -1;
+g_df_timer = 150 + rnd(150);
+} else {
+// Pick a random unlit shrine alcove
+let start: i64 = rnd(SHRINE_COUNT);
+let mut chosen: i64 = -1;
+for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+let idx: i64 = (start + i) % SHRINE_COUNT;
+if (g_shrines[idx] == 0 && chosen < 0) {
+chosen = idx;
+}
+}
+if (chosen >= 0) {
+g_df_slot = chosen;
+g_df_timer = 260;
+} else {
+g_df_timer = 90;
+}
+}
+}
 }
 
 fn update_particles_and_popups() {
-    // Ambient monsoon rain streaks on Stage 2 / 5 / ...
-    if (g_sh_stage_tint == 1.0 && (g_tick_count & 1) == 0 && g_particles.len < 42) {
-        spawn_particle(rnd(SCREEN_W), HUD_H, -120, 760, 26, 4, P_RAIN);
-    }
+// Ambient monsoon rain streaks on Stage 2 / 5 / ...
+if (g_sh_stage_tint == 1.0 && (g_tick_count & 1) == 0 && g_particles.len < 42) {
+spawn_particle(rnd(SCREEN_W), HUD_H, -120, 760, 26, 4, P_RAIN);
+}
 
-    let mut i: i64 = 0;
-    while (i < g_particles.len) {
-        let mut p: Marsh::Particle = g_particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        if (p.kind != P_RAIN) {
-            p.vy += 12;
-        }
-        p.life -= 1;
-        if (p.life <= 0) {
-            remove_swap(g_particles, i);
-        } else {
-            g_particles[i] = p;
-            i += 1;
-        }
-    }
+let mut i: i64 = 0;
+while (i < g_particles.len) {
+let mut p: Marsh::Particle = g_particles[i];
+p.x += p.vx;
+p.y += p.vy;
+if (p.kind != P_RAIN) {
+p.vy += 12;
+}
+p.life -= 1;
+if (p.life <= 0) {
+remove_swap(g_particles, i);
+} else {
+g_particles[i] = p;
+i += 1;
+}
+}
 
-    let mut j: i64 = 0;
-    while (j < g_popups.len) {
-        let mut pop: Marsh::Popup = g_popups[j];
-        if ((g_tick_count & 1) == 0) {
-            pop.y += pop.vy;
-        }
-        pop.life -= 1;
-        if (pop.life <= 0) {
-            remove_swap(g_popups, j);
-        } else {
-            g_popups[j] = pop;
-            j += 1;
-        }
-    }
+let mut j: i64 = 0;
+while (j < g_popups.len) {
+let mut pop: Marsh::Popup = g_popups[j];
+if ((g_tick_count & 1) == 0) {
+pop.y += pop.vy;
+}
+pop.life -= 1;
+if (pop.life <= 0) {
+remove_swap(g_popups, j);
+} else {
+g_popups[j] = pop;
+j += 1;
+}
+}
 }
 
 fn update_play() {
-    if (btnp(BTN_START)) {
-        g_scene = Marsh::Scene::Pause as i64;
-        music_pause(1);
-        return;
-    }
+if (btnp(BTN_START)) {
+g_scene = Marsh::Scene::Pause as i64;
+music_pause(1);
+return;
+}
 
-    // The picture stands still while he dies: one sees what hit him, and no log drifts over the place where he went under.
-    if (g_die_t == 0) { update_entities(); }
-    update_dragonfly();
-    if (g_tell_t > 0) { g_tell_t -= 1; }
-    if (g_tell_t > 0 && g_die_t == 0 && g_row <= 6) { g_tell_t = 0; }      // the line stands on the middle bank: it goes before he gets there
+// The picture stands still while he dies: one sees what hit him, and no log drifts over the place where he went under.
+if (g_die_t == 0) { update_entities(); }
+update_dragonfly();
+if (g_tell_t > 0) { g_tell_t -= 1; }
+if (g_tell_t > 0 && g_die_t == 0 && g_row <= 6) { g_tell_t = 0; }      // the line stands on the middle bank: it goes before he gets there
 
-    if (g_die_t > 0) {
-        g_die_t -= 1;
-        if (g_die_t == 0) {
-            if (g_lives <= 0) {
-                g_scene = Marsh::Scene::GameOver as i64;
-                lb_ui_run_end_best(g_score, 0, g_new_best != 0);
-                music_pause(0);
-                music_section("main", 0);
-                music_tempo(12);
-            } else {
-                g_time = MAX_STAGE_TIME;
-                g_hurry = 0;
-                sync_music_state();
-                reset_frog();
-            }
-        }
-        return;
-    }
+if (g_die_t > 0) {
+g_die_t -= 1;
+if (g_die_t == 0) {
+if (g_lives <= 0) {
+g_scene = Marsh::Scene::GameOver as i64;
+lb_ui_run_end_best(g_score, 0, g_new_best != 0);
+music_pause(0);
+music_section("main", 0);
+music_tempo(12);
+} else {
+g_time = MAX_STAGE_TIME;
+g_hurry = 0;
+sync_music_state();
+reset_frog();
+}
+}
+return;
+}
 
-    // Stage timer & dynamic hurry music transition
-    g_time -= 1;
-    if (g_time <= HURRY_TIME && g_hurry == 0) {
-        g_hurry = 1;
-        sync_music_state();
-    }
-    if (g_time > 0 && g_time <= 300 && (g_time % 60) == 0) {
-        sfx_hurry_tick();
-    }
-    if (g_time <= 0) {
-        lose_life(WHY_TIME);
-        return;
-    }
+// Stage timer & dynamic hurry music transition
+g_time -= 1;
+if (g_time <= HURRY_TIME && g_hurry == 0) {
+g_hurry = 1;
+sync_music_state();
+}
+if (g_time > 0 && g_time <= 300 && (g_time % 60) == 0) {
+sfx_hurry_tick();
+}
+if (g_time <= 0) {
+lose_life(WHY_TIME);
+return;
+}
 
-    // One push, one hop & tween
-    if (g_settle > 0) { g_settle -= 1; }
-    take_push();
-    if (g_hop_t > 0) {
-        g_hop_t -= 1;
-        if (g_hop_t == 0) {
-            // Landed!
-            if (g_row < g_max_row && g_row >= 1) {
-                g_max_row = g_row;
-                add_score(10);
-                sfx_progress();
-            }
-            if (g_row == 0) {
-                handle_shrine_landing();
-                return;
-            } else if (Marsh::is_river(g_row)) {
-                if (g_hop_from_y == row_y(5) * FP) { g_settle = SETTLE_TICKS; }
-                trigger_ripple(frog_cx(), row_y(g_row) + 6);
-                spawn_burst(frog_cx(), row_y(g_row) + 7, 4, 11, 4, P_RIPPLE);
-            }
-        }
-    }
-    try_launch_hop();
-    update_collisions();
+// One push, one hop & tween
+if (g_settle > 0) { g_settle -= 1; }
+take_push();
+if (g_hop_t > 0) {
+g_hop_t -= 1;
+if (g_hop_t == 0) {
+// Landed!
+if (g_row < g_max_row && g_row >= 1) {
+g_max_row = g_row;
+add_score(10);
+sfx_progress();
+}
+if (g_row == 0) {
+handle_shrine_landing();
+return;
+} else if (Marsh::is_river(g_row)) {
+if (g_hop_from_y == row_y(5) * FP) { g_settle = SETTLE_TICKS; }
+trigger_ripple(frog_cx(), row_y(g_row) + 6);
+spawn_burst(frog_cx(), row_y(g_row) + 7, 4, 11, 4, P_RIPPLE);
+}
+}
+}
+try_launch_hop();
+update_collisions();
 }
 
 // --- end import: part3.ember ---
@@ -1885,600 +1885,600 @@ fn update_play() {
 // ---- Drawing ---------------------------------------------------------------
 
 fn draw_river_background() {
-    // River shader draws strictly over rows 1..4 (y = 24..71) - ultra fast!
-    shade(0, RIVER_Y, SCREEN_W, RIVER_H, river_water);
-    // Crisp dark shoreline edges (the foam is in the shader)
-    color(0);
-    rect(0, RIVER_Y, SCREEN_W, 1);
-    rect(0, RIVER_Y + RIVER_H - 1, SCREEN_W, 1);
+// River shader draws strictly over rows 1..4 (y = 24..71) - ultra fast!
+shade(0, RIVER_Y, SCREEN_W, RIVER_H, river_water);
+// Crisp dark shoreline edges (the foam is in the shader)
+color(0);
+rect(0, RIVER_Y, SCREEN_W, 1);
+rect(0, RIVER_Y + RIVER_H - 1, SCREEN_W, 1);
 }
 
 fn draw_banks_and_road() {
-    // Shrine alcove top bank (row 0, y=12..23)
-    color(5);
-    rect(0, row_y(0), SCREEN_W, CELL_Y);
-    // Mossy stone pillars dividing the 5 shrine alcoves
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        let px: i64 = i * 32;
-        if (i == 0) {
-            color(0); rect(0, row_y(0), 5, CELL_Y);
-            color(6); rect(0, row_y(0), 4, 3);
-        } else if (i == 5) {
-            color(0); rect(SCREEN_W - 5, row_y(0), 5, CELL_Y);
-            color(6); rect(SCREEN_W - 4, row_y(0), 4, 3);
-        } else {
-            color(0); rect(px - 6, row_y(0), 12, CELL_Y);
-            color(5); rect(px - 5, row_y(0) + 1, 10, CELL_Y - 1);
-            color(6); rect(px - 4, row_y(0) + 1, 8, 3);
-            color(10); pset(px - 2, row_y(0) + 6, 10); pset(px + 1, row_y(0) + 6, 10);
-        }
-    }
-    // Alcove dark recessed pools & glowing shrine lanterns
-    for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
-        let cx: i64 = alcove_cx(i);
-        color(1);
-        rect(cx - 10, row_y(0) + 1, 20, CELL_Y - 1);
-        color(8);
-        rect(cx - 10, row_y(0) + 10, 20, 2);          // a wooden step to land on
-        color(0);
-        rect(cx - 10, row_y(0), 20, 1);
-        if (g_shrines[i] != 0) {
-            // Organic soft amber halo behind lit shrine (no harsh box)
-            light(64);
-            color(13);
-            rect(cx - 7, row_y(0) + 3, 14, 6);
-            rect(cx - 6, row_y(0) + 2, 12, 8);
-            light(84);
-            color(14);
-            pset(cx - 8, row_y(0) + 5, 13);
-            pset(cx + 7, row_y(0) + 5, 13);
-            pset(cx - 5, row_y(0) + 10, 13);
-            pset(cx + 4, row_y(0) + 10, 13);
-            light(100);
-            spr(S_SHRINE_LIT, cx - 6, row_y(0), 0);
-            spr(S_LIFE, cx - 3, row_y(0) + 6, 0);        // a frog sits in it: this one is taken
-            // Tiny flickering flame pixel
-            if (((g_tick_count / 6) + i) % 2 == 0) {
-                pset(cx, row_y(0) + 4, 15);
-            }
-            light(-1);
-        } else {
-            light(62);
-            spr(S_SHRINE_OFF, cx - 6, row_y(0), 0);
-            // near the top of the river the free ones beckon: an arrow into the dark lantern
-            if (g_scene == (Marsh::Scene::Play as i64) && g_row >= 1 && g_row <= 2 && (g_tick_count / 12) % 2 == 0) {
-                light(100);
-                color(14);
-                for (let mut k: i64 = 0; k < 3; k += 1) { rect(cx - k, row_y(0) + 8 + k, 1 + k * 2, 1); }
-            }
-            light(-1);
-        }
-        // Bonus golden dragonfly perched on an unlit alcove
-        if (g_df_slot == i) {
-            let bob: i64 = ((g_tick_count / 8) & 1);
-            light(100);
-            spr(S_DRAGONFLY, cx - 6, row_y(0) + 1 + bob, 0);
-            light(-1);
-        }
-    }
+// Shrine alcove top bank (row 0, y=12..23)
+color(5);
+rect(0, row_y(0), SCREEN_W, CELL_Y);
+// Mossy stone pillars dividing the 5 shrine alcoves
+for (let mut i: i64 = 0; i < 6; i += 1) {
+let px: i64 = i * 32;
+if (i == 0) {
+color(0); rect(0, row_y(0), 5, CELL_Y);
+color(6); rect(0, row_y(0), 4, 3);
+} else if (i == 5) {
+color(0); rect(SCREEN_W - 5, row_y(0), 5, CELL_Y);
+color(6); rect(SCREEN_W - 4, row_y(0), 4, 3);
+} else {
+color(0); rect(px - 6, row_y(0), 12, CELL_Y);
+color(5); rect(px - 5, row_y(0) + 1, 10, CELL_Y - 1);
+color(6); rect(px - 4, row_y(0) + 1, 8, 3);
+color(10); pset(px - 2, row_y(0) + 6, 10); pset(px + 1, row_y(0) + 6, 10);
+}
+}
+// Alcove dark recessed pools & glowing shrine lanterns
+for (let mut i: i64 = 0; i < SHRINE_COUNT; i += 1) {
+let cx: i64 = alcove_cx(i);
+color(1);
+rect(cx - 10, row_y(0) + 1, 20, CELL_Y - 1);
+color(8);
+rect(cx - 10, row_y(0) + 10, 20, 2);          // a wooden step to land on
+color(0);
+rect(cx - 10, row_y(0), 20, 1);
+if (g_shrines[i] != 0) {
+// Organic soft amber halo behind lit shrine (no harsh box)
+light(64);
+color(13);
+rect(cx - 7, row_y(0) + 3, 14, 6);
+rect(cx - 6, row_y(0) + 2, 12, 8);
+light(84);
+color(14);
+pset(cx - 8, row_y(0) + 5, 13);
+pset(cx + 7, row_y(0) + 5, 13);
+pset(cx - 5, row_y(0) + 10, 13);
+pset(cx + 4, row_y(0) + 10, 13);
+light(100);
+spr(S_SHRINE_LIT, cx - 6, row_y(0), 0);
+spr(S_LIFE, cx - 3, row_y(0) + 6, 0);        // a frog sits in it: this one is taken
+// Tiny flickering flame pixel
+if (((g_tick_count / 6) + i) % 2 == 0) {
+pset(cx, row_y(0) + 4, 15);
+}
+light(-1);
+} else {
+light(62);
+spr(S_SHRINE_OFF, cx - 6, row_y(0), 0);
+// near the top of the river the free ones beckon: an arrow into the dark lantern
+if (g_scene == (Marsh::Scene::Play as i64) && g_row >= 1 && g_row <= 2 && (g_tick_count / 12) % 2 == 0) {
+light(100);
+color(14);
+for (let mut k: i64 = 0; k < 3; k += 1) { rect(cx - k, row_y(0) + 8 + k, 1 + k * 2, 1); }
+}
+light(-1);
+}
+// Bonus golden dragonfly perched on an unlit alcove
+if (g_df_slot == i) {
+let bob: i64 = ((g_tick_count / 8) & 1);
+light(100);
+spr(S_DRAGONFLY, cx - 6, row_y(0) + 1 + bob, 0);
+light(-1);
+}
+}
 
-    draw_grass_bank(MEDIAN_Y);
-    draw_road();
-    draw_grass_bank(START_Y);
+draw_grass_bank(MEDIAN_Y);
+draw_road();
+draw_grass_bank(START_Y);
 
-    // Carved glowing stone lanterns on median and start bank edges
-    draw_stone_lantern(6, MEDIAN_Y + 1);
-    draw_stone_lantern(SCREEN_W - 14, MEDIAN_Y + 1);
-    draw_stone_lantern(76, MEDIAN_Y + 1);
-    draw_stone_lantern(10, START_Y + 1);
-    draw_stone_lantern(SCREEN_W - 18, START_Y + 1);
+// Carved glowing stone lanterns on median and start bank edges
+draw_stone_lantern(6, MEDIAN_Y + 1);
+draw_stone_lantern(SCREEN_W - 14, MEDIAN_Y + 1);
+draw_stone_lantern(76, MEDIAN_Y + 1);
+draw_stone_lantern(10, START_Y + 1);
+draw_stone_lantern(SCREEN_W - 18, START_Y + 1);
 }
 
 fn draw_stone_lantern(x: i64, y: i64) {
-    // Soft rounded lantern pool
-    light(58);
-    pset(x, y + 3, 13);
-    pset(x + 7, y + 3, 13);
-    pset(x, y + 5, 13);
-    pset(x + 7, y + 5, 13);
-    light(78);
-    color(13);
-    rect(x + 1, y + 3, 6, 3);
-    light(100);
-    spr(S_STONE_LANTERN, x, y, 0);
-    if (((g_tick_count / 7) + x) % 2 == 0) {
-        pset(x + 4, y + 4, 15);
-    }
-    light(-1);
+// Soft rounded lantern pool
+light(58);
+pset(x, y + 3, 13);
+pset(x + 7, y + 3, 13);
+pset(x, y + 5, 13);
+pset(x + 7, y + 5, 13);
+light(78);
+color(13);
+rect(x + 1, y + 3, 6, 3);
+light(100);
+spr(S_STONE_LANTERN, x, y, 0);
+if (((g_tick_count / 7) + x) % 2 == 0) {
+pset(x + 4, y + 4, 15);
+}
+light(-1);
 }
 
 // He goes under in the river: drawn before the platforms, so it is plain that he is in the water beside them.
 fn draw_drowning() {
-    if (g_die_t == 0 || !g_wet) { return; }
-    let t: i64 = DIE_TICKS - g_die_t;
-    let cx: i64 = frog_cx();
-    let cy: i64 = row_y(g_row) + 6;
-    light(100);
-    if (t < 20) {
-        light(clamp_i64(100 - t * 4, 20, 100));
-        spr(S_FROG_UH, cx - 6, row_y(g_row) + 1 + t / 6, 0);
-    }
-    light(100);
-    color(11);
-    circb(cx, cy, 5 + t / 5);
-    if (t > 8) { circb(cx, cy, 3 + (t - 8) / 6); }
-    light(-1);
+if (g_die_t == 0 || !g_wet) { return; }
+let t: i64 = DIE_TICKS - g_die_t;
+let cx: i64 = frog_cx();
+let cy: i64 = row_y(g_row) + 6;
+light(100);
+if (t < 20) {
+light(clamp_i64(100 - t * 4, 20, 100));
+spr(S_FROG_UH, cx - 6, row_y(g_row) + 1 + t / 6, 0);
+}
+light(100);
+color(11);
+circb(cx, cy, 5 + t / 5);
+if (t > 8) { circb(cx, cy, 3 + (t - 8) / 6); }
+light(-1);
 }
 
 fn draw_frog() {
-    if (g_die_t > 0) {
-        if (g_wet) { return; }
-        // run over: he lies flat on the road
-        color(0); rect(frog_cx() - 7, row_y(g_row) + 6, 15, 4);
-        light(100);
-        color(6); rect(frog_cx() - 6, row_y(g_row) + 7, 13, 2);
-        color(7); rect(frog_cx() - 3, row_y(g_row) + 6, 7, 3);
-        // Quick fade-out spiral ring
-        let cx: i64 = frog_cx();
-        let cy: i64 = row_y(g_row) + 6;
-        let r: i64 = (DIE_TICKS - g_die_t) / 4;
-        light(100);
-        color(14);
-        circb(cx, cy, r);
-        if ((g_die_t & 3) < 2) {
-            color(15);
-            pset(cx - 2, cy - 2, 15);
-            pset(cx + 2, cy + 2, 15);
-        }
-        light(-1);
-        return;
-    }
+if (g_die_t > 0) {
+if (g_wet) { return; }
+// run over: he lies flat on the road
+color(0); rect(frog_cx() - 7, row_y(g_row) + 6, 15, 4);
+light(100);
+color(6); rect(frog_cx() - 6, row_y(g_row) + 7, 13, 2);
+color(7); rect(frog_cx() - 3, row_y(g_row) + 6, 7, 3);
+// Quick fade-out spiral ring
+let cx: i64 = frog_cx();
+let cy: i64 = row_y(g_row) + 6;
+let r: i64 = (DIE_TICKS - g_die_t) / 4;
+light(100);
+color(14);
+circb(cx, cy, r);
+if ((g_die_t & 3) < 2) {
+color(15);
+pset(cx - 2, cy - 2, 15);
+pset(cx + 2, cy + 2, 15);
+}
+light(-1);
+return;
+}
 
-    let mut draw_x: i64 = frog_cx();
-    let mut draw_y: i64 = row_y(g_row);
-    let mut hopping: bool = false;
-    let mut arc_lift: i64 = 0;
+let mut draw_x: i64 = frog_cx();
+let mut draw_y: i64 = row_y(g_row);
+let mut hopping: bool = false;
+let mut arc_lift: i64 = 0;
 
-    if (g_hop_t > 0) {
-        hopping = true;
-        let p: i64 = HOP_TICKS - g_hop_t;
-        draw_x = (g_hop_from_x + ((g_hop_to_x - g_hop_from_x) * p) / HOP_TICKS) / FP;
-        draw_y = (g_hop_from_y + ((g_hop_to_y - g_hop_from_y) * p) / HOP_TICKS) / FP;
-        arc_lift = (p * (HOP_TICKS - p)) / 2;
-    }
+if (g_hop_t > 0) {
+hopping = true;
+let p: i64 = HOP_TICKS - g_hop_t;
+draw_x = (g_hop_from_x + ((g_hop_to_x - g_hop_from_x) * p) / HOP_TICKS) / FP;
+draw_y = (g_hop_from_y + ((g_hop_to_y - g_hop_from_y) * p) / HOP_TICKS) / FP;
+arc_lift = (p * (HOP_TICKS - p)) / 2;
+}
 
-    // Drop shadow grounded under the hopping arc
-    color(0);
-    rect(draw_x - 3, draw_y + 9, 6, 2);
+// Drop shadow grounded under the hopping arc
+color(0);
+rect(draw_x - 3, draw_y + 9, 6, 2);
 
-    // Subtle soft spirit-lantern glow flecks (keeps frog silhouette crisp!)
-    let shimmer: i64 = ((g_tick_count / 8) & 1);
-    light(70);
-    pset(draw_x - 6, draw_y + 3 - arc_lift + shimmer, 13);
-    pset(draw_x + 6, draw_y + 3 - arc_lift + (1 - shimmer), 13);
-    pset(draw_x - 5, draw_y + 8 - arc_lift, 14);
-    pset(draw_x + 5, draw_y + 8 - arc_lift, 14);
-    light(100);
+// Subtle soft spirit-lantern glow flecks (keeps frog silhouette crisp!)
+let shimmer: i64 = ((g_tick_count / 8) & 1);
+light(70);
+pset(draw_x - 6, draw_y + 3 - arc_lift + shimmer, 13);
+pset(draw_x + 6, draw_y + 3 - arc_lift + (1 - shimmer), 13);
+pset(draw_x - 5, draw_y + 8 - arc_lift, 14);
+pset(draw_x + 5, draw_y + 8 - arc_lift, 14);
+light(100);
 
-    let mut sid: i64 = S_FROG_U;
-    match (g_dir) {
-        0 => { sid = hopping ? S_FROG_UH : S_FROG_U; },
-        1 => { sid = hopping ? S_FROG_RH : S_FROG_R; },
-        2 => { sid = hopping ? S_FROG_DH : S_FROG_D; },
-        3 => { sid = hopping ? S_FROG_LH : S_FROG_L; },
-        _ => { sid = S_FROG_U; }
-    }
-    spr(sid, draw_x - 6, draw_y + 1 - arc_lift, 0);
-    light(-1);
+let mut sid: i64 = S_FROG_U;
+match (g_dir) {
+0 => { sid = hopping ? S_FROG_UH : S_FROG_U; },
+1 => { sid = hopping ? S_FROG_RH : S_FROG_R; },
+2 => { sid = hopping ? S_FROG_DH : S_FROG_D; },
+3 => { sid = hopping ? S_FROG_LH : S_FROG_L; },
+_ => { sid = S_FROG_U; }
+}
+spr(sid, draw_x - 6, draw_y + 1 - arc_lift, 0);
+light(-1);
 }
 
 fn draw_fireflies_and_particles() {
-    light(100);
-    for (let mut i: i64 = 0; i < g_fireflies.len; i += 1) {
-        let ff: Marsh::Firefly = g_fireflies[i];
-        let fx: i64 = ff.x + ((sin(g_sh_time * 1.1 + (ff.phase as f32)) * 6.0) as i64);
-        let fy: i64 = ff.y + ((cos(g_sh_time * 0.9 + (ff.phase as f32)) * 4.0) as i64);
-        let blink: i64 = (g_tick_count + ff.phase) % 90;
-        if (blink < 50) {
-            spr(S_FIREFLY, fx - 2, fy - 2, 0);
-        } else {
-            pset(fx, fy, 14);
-        }
-    }
+light(100);
+for (let mut i: i64 = 0; i < g_fireflies.len; i += 1) {
+let ff: Marsh::Firefly = g_fireflies[i];
+let fx: i64 = ff.x + ((sin(g_sh_time * 1.1 + (ff.phase as f32)) * 6.0) as i64);
+let fy: i64 = ff.y + ((cos(g_sh_time * 0.9 + (ff.phase as f32)) * 4.0) as i64);
+let blink: i64 = (g_tick_count + ff.phase) % 90;
+if (blink < 50) {
+spr(S_FIREFLY, fx - 2, fy - 2, 0);
+} else {
+pset(fx, fy, 14);
+}
+}
 
-    for (let mut i: i64 = 0; i < g_particles.len; i += 1) {
-        let p: Marsh::Particle = g_particles[i];
-        let px: i64 = p.x / FP;
-        let py: i64 = p.y / FP;
-        if (p.kind == P_RAIN) {
-            light(55);
-            color(4);
-            line(px, py, px - 1, py + 4);
-        } else {
-            light(100);
-            pset(px, py, p.col);
-        }
-    }
+for (let mut i: i64 = 0; i < g_particles.len; i += 1) {
+let p: Marsh::Particle = g_particles[i];
+let px: i64 = p.x / FP;
+let py: i64 = p.y / FP;
+if (p.kind == P_RAIN) {
+light(55);
+color(4);
+line(px, py, px - 1, py + 4);
+} else {
+light(100);
+pset(px, py, p.col);
+}
+}
 
-    light(100);
-    textscale(1);
-    for (let mut i: i64 = 0; i < g_popups.len; i += 1) {
-        let pop: Marsh::Popup = g_popups[i];
-        if (pop.val > 0) {
-            color(0); cursor(pop.x + 1, pop.y + 1); text("+"); num(pop.val);
-            color(pop.col); cursor(pop.x, pop.y); text("+"); num(pop.val);
-        } else {
-            color(0); cursor(pop.x + 1, pop.y + 1); text("TAKEN");
-            color(pop.col); cursor(pop.x, pop.y); text("TAKEN");
-        }
-    }
-    light(-1);
+light(100);
+textscale(1);
+for (let mut i: i64 = 0; i < g_popups.len; i += 1) {
+let pop: Marsh::Popup = g_popups[i];
+if (pop.val > 0) {
+color(0); cursor(pop.x + 1, pop.y + 1); text("+"); num(pop.val);
+color(pop.col); cursor(pop.x, pop.y); text("+"); num(pop.val);
+} else {
+color(0); cursor(pop.x + 1, pop.y + 1); text("TAKEN");
+color(pop.col); cursor(pop.x, pop.y); text("TAKEN");
+}
+}
+light(-1);
 }
 
 fn tell_line() {
-    match (g_why) {
-        0 => { text("RUN OVER: DODGE THE TRAFFIC"); },
-        1 => { text("FELL IN THE RIVER: RIDE THE LOGS"); },
-        2 => { text("THE TURTLES DIVED: THEY BLINK FIRST"); },
-        3 => { text("CARRIED OFF THE EDGE"); },
-        _ => { text("OUT OF TIME: DUSK CAME"); }
-    }
+match (g_why) {
+0 => { text("RUN OVER: DODGE THE TRAFFIC"); },
+1 => { text("FELL IN THE RIVER: RIDE THE LOGS"); },
+2 => { text("THE TURTLES DIVED: THEY BLINK FIRST"); },
+3 => { text("CARRIED OFF THE EDGE"); },
+_ => { text("OUT OF TIME: DUSK CAME"); }
+}
 }
 
 // what took the last life, under DUSK FALLS
 fn draw_last_why(y: i64) {
-    color(15);
-    match (g_why) {
-        0 => { cursor((SCREEN_W - textw("RUN OVER ON THE ROAD")) / 2, y); text("RUN OVER ON THE ROAD"); },
-        1 => { cursor((SCREEN_W - textw("FELL IN THE RIVER")) / 2, y); text("FELL IN THE RIVER"); },
-        2 => { cursor((SCREEN_W - textw("THE TURTLES DIVED")) / 2, y); text("THE TURTLES DIVED"); },
-        3 => { cursor((SCREEN_W - textw("CARRIED OFF THE EDGE")) / 2, y); text("CARRIED OFF THE EDGE"); },
-        _ => { cursor((SCREEN_W - textw("OUT OF TIME")) / 2, y); text("OUT OF TIME"); }
-    }
+color(15);
+match (g_why) {
+0 => { cursor((SCREEN_W - textw("RUN OVER ON THE ROAD")) / 2, y); text("RUN OVER ON THE ROAD"); },
+1 => { cursor((SCREEN_W - textw("FELL IN THE RIVER")) / 2, y); text("FELL IN THE RIVER"); },
+2 => { cursor((SCREEN_W - textw("THE TURTLES DIVED")) / 2, y); text("THE TURTLES DIVED"); },
+3 => { cursor((SCREEN_W - textw("CARRIED OFF THE EDGE")) / 2, y); text("CARRIED OFF THE EDGE"); },
+_ => { cursor((SCREEN_W - textw("OUT OF TIME")) / 2, y); text("OUT OF TIME"); }
+}
 }
 
 fn tell_w() -> i64 {
-    match (g_why) {
-        0 => { return textw("RUN OVER: DODGE THE TRAFFIC"); },
-        1 => { return textw("FELL IN THE RIVER: RIDE THE LOGS"); },
-        2 => { return textw("THE TURTLES DIVED: THEY BLINK FIRST"); },
-        3 => { return textw("CARRIED OFF THE EDGE"); },
-        _ => { return textw("OUT OF TIME: DUSK CAME"); }
-    }
+match (g_why) {
+0 => { return textw("RUN OVER: DODGE THE TRAFFIC"); },
+1 => { return textw("FELL IN THE RIVER: RIDE THE LOGS"); },
+2 => { return textw("THE TURTLES DIVED: THEY BLINK FIRST"); },
+3 => { return textw("CARRIED OFF THE EDGE"); },
+_ => { return textw("OUT OF TIME: DUSK CAME"); }
+}
 }
 
 // The first two crossings of a run say what each half wants, on the bank he stands on, beside him
 fn draw_hint() {
-    if (g_stage != 1 || g_crossings >= 2 || g_die_t > 0) { return; }
-    textscale(1);
-    if (g_row == 1 || g_row == 2) {
-        light(100);
-        let s: i64 = textw("HOP INTO A DARK SHRINE");
-        color(0); rect((SCREEN_W - s) / 2 - 3, MEDIAN_Y + 1, s + 6, 10);
-        color(14); rectb((SCREEN_W - s) / 2 - 3, MEDIAN_Y + 1, s + 6, 10);
-        color(15); cursor((SCREEN_W - s) / 2, MEDIAN_Y + 4); text("HOP INTO A DARK SHRINE");
-        light(-1);
-        return;
-    }
-    if (g_hop_t > 0 || (g_row != 10 && g_row != 5)) { return; }
-    let road: bool = g_row == 10;
-    let w: i64 = road ? textw("ROAD: DODGE THEM") : textw("RIVER: RIDE THEM");
-    let x: i64 = frog_cx() >= SCREEN_W / 2 ? 2 : SCREEN_W - w - 8;
-    let y: i64 = row_y(g_row) + 1;
-    light(100);
-    color(0); rect(x, y, w + 6, 10);
-    color(road ? 12 : 7); rectb(x, y, w + 6, 10);
-    color(15); cursor(x + 3, y + 3);
-    if (road) { text("ROAD: DODGE THEM"); } else { text("RIVER: RIDE THEM"); }
-    light(-1);
+if (g_stage != 1 || g_crossings >= 2 || g_die_t > 0) { return; }
+textscale(1);
+if (g_row == 1 || g_row == 2) {
+light(100);
+let s: i64 = textw("HOP INTO A DARK SHRINE");
+color(0); rect((SCREEN_W - s) / 2 - 3, MEDIAN_Y + 1, s + 6, 10);
+color(14); rectb((SCREEN_W - s) / 2 - 3, MEDIAN_Y + 1, s + 6, 10);
+color(15); cursor((SCREEN_W - s) / 2, MEDIAN_Y + 4); text("HOP INTO A DARK SHRINE");
+light(-1);
+return;
+}
+if (g_hop_t > 0 || (g_row != 10 && g_row != 5)) { return; }
+let road: bool = g_row == 10;
+let w: i64 = road ? textw("ROAD: DODGE THEM") : textw("RIVER: RIDE THEM");
+let x: i64 = frog_cx() >= SCREEN_W / 2 ? 2 : SCREEN_W - w - 8;
+let y: i64 = row_y(g_row) + 1;
+light(100);
+color(0); rect(x, y, w + 6, 10);
+color(road ? 12 : 7); rectb(x, y, w + 6, 10);
+color(15); cursor(x + 3, y + 3);
+if (road) { text("ROAD: DODGE THEM"); } else { text("RIVER: RIDE THEM"); }
+light(-1);
 }
 
 // What took the life, in one line on the middle bank (the first two times of each kind)
 fn draw_tell() {
-    if (g_tell_t <= 0) { return; }
-    textscale(1);
-    let w: i64 = tell_w();
-    let x: i64 = (SCREEN_W - w) / 2;
-    light(100);
-    color(0); rect(x - 4, MEDIAN_Y + 1, w + 8, 10);
-    color(13); rectb(x - 4, MEDIAN_Y + 1, w + 8, 10);
-    color(15); cursor(x, MEDIAN_Y + 4);
-    tell_line();
-    light(-1);
+if (g_tell_t <= 0) { return; }
+textscale(1);
+let w: i64 = tell_w();
+let x: i64 = (SCREEN_W - w) / 2;
+light(100);
+color(0); rect(x - 4, MEDIAN_Y + 1, w + 8, 10);
+color(13); rectb(x - 4, MEDIAN_Y + 1, w + 8, 10);
+color(15); cursor(x, MEDIAN_Y + 4);
+tell_line();
+light(-1);
 }
 
 fn draw_hud() {
-    light(100);
-    color(0);
-    rect(0, 0, SCREEN_W, HUD_H);
-    color(9);
-    rect(0, HUD_H - 1, SCREEN_W, 1);
+light(100);
+color(0);
+rect(0, 0, SCREEN_W, HUD_H);
+color(9);
+rect(0, HUD_H - 1, SCREEN_W, 1);
 
-    textscale(1);
-    // Score (left)
-    color(11); cursor(2, 2); text("SC");
-    color(15); cursor(12, 2); numz(g_score, 5);
+textscale(1);
+// Score (left)
+color(11); cursor(2, 2); text("SC");
+color(15); cursor(12, 2); numz(g_score, 5);
 
-    // Stage badge
-    color(13); cursor(36, 2); text("S"); num(g_stage);
+// Stage badge
+color(13); cursor(36, 2); text("S"); num(g_stage);
 
-    // Lives as glowing mini-frog icons
-    for (let mut i: i64 = 0; i < g_lives; i += 1) {
-        spr(S_LIFE, 50 + i * 8, 2, 0);
-    }
+// Lives as glowing mini-frog icons
+for (let mut i: i64 = 0; i < g_lives; i += 1) {
+spr(S_LIFE, 50 + i * 8, 2, 0);
+}
 
-    // Timer bar (right-center)
-    let bar_x: i64 = 78;
-    let bar_w: i64 = 46;
-    let fill_w: i64 = clamp_i64((g_time * bar_w) / MAX_STAGE_TIME, 0, bar_w);
-    color(2);
-    rect(bar_x, 3, bar_w, 5);
-    color(g_hurry != 0 ? (((g_tick_count & 8) == 0) ? 12 : 14) : 7);
-    if (fill_w > 0) {
-        rect(bar_x, 3, fill_w, 5);
-    }
-    color(11);
-    rectb(bar_x - 1, 2, bar_w + 2, 7);
+// Timer bar (right-center)
+let bar_x: i64 = 78;
+let bar_w: i64 = 46;
+let fill_w: i64 = clamp_i64((g_time * bar_w) / MAX_STAGE_TIME, 0, bar_w);
+color(2);
+rect(bar_x, 3, bar_w, 5);
+color(g_hurry != 0 ? (((g_tick_count & 8) == 0) ? 12 : 14) : 7);
+if (fill_w > 0) {
+rect(bar_x, 3, fill_w, 5);
+}
+color(11);
+rectb(bar_x - 1, 2, bar_w + 2, 7);
 
-    // Hi-score (far right)
-    color(14); cursor(128, 2); text("HI");
-    color(15); cursor(138, 2); numz(g_hi_score, 5);
-    light(-1);
+// Hi-score (far right)
+color(14); cursor(128, 2); text("HI");
+color(15); cursor(138, 2); numz(g_hi_score, 5);
+light(-1);
 }
 
 // Online, SELECT opens the Global Scoreboard on the title and the game-over screen, so the mute toggle moves to B there
 // (during play and on pause SELECT still mutes). Offline nothing changes.
 fn lb_screen() -> bool {
-    return lb_available() != 0 && (g_scene == (Marsh::Scene::Title as i64) || g_scene == (Marsh::Scene::GameOver as i64));
+return lb_available() != 0 && (g_scene == (Marsh::Scene::Title as i64) || g_scene == (Marsh::Scene::GameOver as i64));
 }
 
 fn draw_board_hints(y: i64) {
-    if (!lb_screen()) { return; }
-    light(100);
-    lb_ui_draw_hint(y);
-    color(11);
-    let mw: i64 = textw("B: UNMUTE");
-    if (g_scene == (Marsh::Scene::Title as i64)) {
-        // the title's lanes drive past behind this line: a dark pill keeps it readable
-        color(0);
-        rect((SCREEN_W - mw) / 2 - 3, y + 10, mw + 6, 11);
-        color(11);
-    }
-    cursor((SCREEN_W - mw) / 2, y + 12);
-    text(g_muted != 0 ? "B: UNMUTE" : "B: MUTE");
-    light(-1);
+if (!lb_screen()) { return; }
+light(100);
+lb_ui_draw_hint(y);
+color(11);
+let mw: i64 = textw("B: UNMUTE");
+if (g_scene == (Marsh::Scene::Title as i64)) {
+// the title's lanes drive past behind this line: a dark pill keeps it readable
+color(0);
+rect((SCREEN_W - mw) / 2 - 3, y + 10, mw + 6, 11);
+color(11);
+}
+cursor((SCREEN_W - mw) / 2, y + 12);
+text(g_muted != 0 ? "B: UNMUTE" : "B: MUTE");
+light(-1);
 }
 
 fn draw_title_overlay() {
-    // A calm dark ground for the hand-lettered logo (title_logo.ember): the lantern hangs from the T, the frog watches the light
-    light(100);
-    color(0);
-    rect(0, 12, SCREEN_W, 76);
-    title_logo_draw(2, 13, g_tick_count);
+// A calm dark ground for the hand-lettered logo (title_logo.ember): the lantern hangs from the T, the frog watches the light
+light(100);
+color(0);
+rect(0, 12, SCREEN_W, 76);
+title_logo_draw(2, 13, g_tick_count);
 
-    textscale(1);
-    let sub: i64 = textw("LIGHT ALL 5 SHRINES");
-    color(11); cursor((SCREEN_W - sub) / 2, 72); text("LIGHT ALL 5 SHRINES");
+textscale(1);
+let sub: i64 = textw("LIGHT ALL 5 SHRINES");
+color(11); cursor((SCREEN_W - sub) / 2, 72); text("LIGHT ALL 5 SHRINES");
 
-    if ((g_tick_count % 40) < 26) {
-        let pr: i64 = textw("PRESS A OR START");
-        color(14); cursor((SCREEN_W - pr) / 2, 80); text("PRESS A OR START");
-    }
+if ((g_tick_count % 40) < 26) {
+let pr: i64 = textw("PRESS A OR START");
+color(14); cursor((SCREEN_W - pr) / 2, 80); text("PRESS A OR START");
+}
 
-    // Bottom badge: Best score & stage
-    color(0);
-    rect(24, 92, 112, 13);
-    color(9);
-    rectb(24, 92, 112, 13);
-    color(11); cursor(31, 96); text("BEST ");
-    color(15); num(g_hi_score);
-    color(13); text("  STG ");
-    color(15); num(g_hi_stage);
-    light(-1);
-    draw_board_hints(108);
+// Bottom badge: Best score & stage
+color(0);
+rect(24, 92, 112, 13);
+color(9);
+rectb(24, 92, 112, 13);
+color(11); cursor(31, 96); text("BEST ");
+color(15); num(g_hi_score);
+color(13); text("  STG ");
+color(15); num(g_hi_stage);
+light(-1);
+draw_board_hints(108);
 }
 
 fn draw_pause_overlay() {
-    light(100);
-    color(0); rect(38, 52, 84, 38);
-    color(14); rectb(38, 52, 84, 38);
-    textscale(2);
-    let pw: i64 = textw("PAUSED");
-    color(15); cursor((SCREEN_W - pw) / 2, 59); text("PAUSED");
-    textscale(1);
-    let hw: i64 = textw("START TO RESUME");
-    color(11); cursor((SCREEN_W - hw) / 2, 78); text("START TO RESUME");
-    light(-1);
+light(100);
+color(0); rect(38, 52, 84, 38);
+color(14); rectb(38, 52, 84, 38);
+textscale(2);
+let pw: i64 = textw("PAUSED");
+color(15); cursor((SCREEN_W - pw) / 2, 59); text("PAUSED");
+textscale(1);
+let hw: i64 = textw("START TO RESUME");
+color(11); cursor((SCREEN_W - hw) / 2, 78); text("START TO RESUME");
+light(-1);
 }
 
 fn draw_stage_clear_overlay() {
-    light(100);
-    color(0); rect(20, 48, 120, 46);
-    color(14); rectb(20, 48, 120, 46);
-    color(13); rectb(22, 50, 116, 42);
-    textscale(2);
-    let cw: i64 = textw("STAGE ");
-    color(14); cursor((SCREEN_W - cw - 12) / 2, 56); text("STAGE "); num(g_stage);
-    textscale(1);
-    let bw: i64 = textw("ALL SHRINES LIT!");
-    color(15); cursor((SCREEN_W - bw) / 2, 73); text("ALL SHRINES LIT!");
-    color(14); cursor(52, 83); text("BONUS +"); num(g_last_clear_bonus);
-    light(-1);
+light(100);
+color(0); rect(20, 48, 120, 46);
+color(14); rectb(20, 48, 120, 46);
+color(13); rectb(22, 50, 116, 42);
+textscale(2);
+let cw: i64 = textw("STAGE ");
+color(14); cursor((SCREEN_W - cw - 12) / 2, 56); text("STAGE "); num(g_stage);
+textscale(1);
+let bw: i64 = textw("ALL SHRINES LIT!");
+color(15); cursor((SCREEN_W - bw) / 2, 73); text("ALL SHRINES LIT!");
+color(14); cursor(52, 83); text("BONUS +"); num(g_last_clear_bonus);
+light(-1);
 }
 
 // --- end import: part4.ember ---
 // --- begin import: part5.ember ---
 fn draw_game_over_overlay() {
-    light(100);
-    color(0); rect(22, 42, 116, 58);
-    color(12); rectb(22, 42, 116, 58);
-    color(14); rectb(24, 44, 112, 54);
-    textscale(2);
-    let gw: i64 = textw("DUSK FALLS");
-    color(12); cursor((SCREEN_W - gw) / 2, 47); text("DUSK FALLS");
-    textscale(1);
-    draw_last_why(60);
-    color(11); cursor(42, 68); text("SCORE ");
-    color(15); num(g_score);
-    color(14); cursor(42, 77); text("BEST  ");
-    color(15); num(g_hi_score);
-    if (g_new_best != 0) {
-        color(14); cursor(106, 77); text("NEW!");
-    }
-    if ((g_tick_count % 36) < 24) {
-        let rw: i64 = textw("A / START RETRY");
-        color(14); cursor((SCREEN_W - rw) / 2, 89); text("A / START RETRY");
-    }
-    light(-1);
-    draw_board_hints(104);
+light(100);
+color(0); rect(22, 42, 116, 58);
+color(12); rectb(22, 42, 116, 58);
+color(14); rectb(24, 44, 112, 54);
+textscale(2);
+let gw: i64 = textw("DUSK FALLS");
+color(12); cursor((SCREEN_W - gw) / 2, 47); text("DUSK FALLS");
+textscale(1);
+draw_last_why(60);
+color(11); cursor(42, 68); text("SCORE ");
+color(15); num(g_score);
+color(14); cursor(42, 77); text("BEST  ");
+color(15); num(g_hi_score);
+if (g_new_best != 0) {
+color(14); cursor(106, 77); text("NEW!");
+}
+if ((g_tick_count % 36) < 24) {
+let rw: i64 = textw("A / START RETRY");
+color(14); cursor((SCREEN_W - rw) / 2, 89); text("A / START RETRY");
+}
+light(-1);
+draw_board_hints(104);
 }
 
 // ---- Lifecycle entry points ------------------------------------------------
 
 fn load_assets() {
-    load_palette();
-    load_sprites_actors();
-    load_sprites_world();
-    load_sprites_traffic();
-    load_sprites_river();
-    title_logo_load();
+load_palette();
+load_sprites_actors();
+load_sprites_world();
+load_sprites_traffic();
+load_sprites_river();
+title_logo_load();
 }
 
 @entry
 fn boot() -> i64 {
-    load_assets();
-    g_hi_score = max_i64(0, load(0));
-    let saved_stage: i64 = load(1);
-    g_hi_stage = (saved_stage >= 1) ? saved_stage : 1;
-    init_fireflies();
-    build_stage_lanes();
-    // Light two shrines on the live title backdrop for warm visual allure!
-    g_shrines[1] = 1;
-    g_shrines[3] = 1;
-    g_sh_lit_mask = build_lit_mask();
-    reset_frog();
-    tune_marsh_main();
-    sync_music_state();
-    return 1;
+load_assets();
+g_hi_score = max_i64(0, load(0));
+let saved_stage: i64 = load(1);
+g_hi_stage = (saved_stage >= 1) ? saved_stage : 1;
+init_fireflies();
+build_stage_lanes();
+// Light two shrines on the live title backdrop for warm visual allure!
+g_shrines[1] = 1;
+g_shrines[3] = 1;
+g_sh_lit_mask = build_lit_mask();
+reset_frog();
+tune_marsh_main();
+sync_music_state();
+return 1;
 }
 
 @on_reload
 fn reloaded() {
-    load_assets();
-    sync_music_state();
+load_assets();
+sync_music_state();
 }
 
 @on_tick
 fn tick() {
-    if (g_lb_open) {
-        // the Global Scoreboard is open: the game does not step, the screen stays as it was
-        if (lb_ui_tick()) { lb_ui_draw(); }
-        return;
-    }
-    g_tick_count += 1;
-    g_sh_time += 0.016;
-    g_sh_ripple_t += 1.0;
+if (g_lb_open) {
+// the Global Scoreboard is open: the game does not step, the screen stays as it was
+if (lb_ui_tick()) { lb_ui_draw(); }
+return;
+}
+g_tick_count += 1;
+g_sh_time += 0.016;
+g_sh_ripple_t += 1.0;
 
-    // Global mute shortcut (SELECT; B on the title and game-over screens while the Global Scoreboard is online)
-    if (lb_screen()) {
-        if (btnp(BTN_SELECT)) {
-            if (g_scene == (Marsh::Scene::GameOver as i64)) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
-            lb_ui_draw();
-            return;
-        }
-        if (btnp(BTN_B)) {
-            g_muted = 1 - g_muted;
-            music_volume(g_muted != 0 ? 0 : 11);
-        }
-    } else if (btnp(BTN_SELECT)) {
-        g_muted = 1 - g_muted;
-        music_volume(g_muted != 0 ? 0 : 11);
-    }
+// Global mute shortcut (SELECT; B on the title and game-over screens while the Global Scoreboard is online)
+if (lb_screen()) {
+if (btnp(BTN_SELECT)) {
+if (g_scene == (Marsh::Scene::GameOver as i64)) { lb_ui_open_run(); } else { lb_ui_open_browse(0); }
+lb_ui_draw();
+return;
+}
+if (btnp(BTN_B)) {
+g_muted = 1 - g_muted;
+music_volume(g_muted != 0 ? 0 : 11);
+}
+} else if (btnp(BTN_SELECT)) {
+g_muted = 1 - g_muted;
+music_volume(g_muted != 0 ? 0 : 11);
+}
 
-    if (g_scene == (Marsh::Scene::Title as i64)) {
-        update_entities();
-        if (btnp(BTN_A) || btnp(BTN_START)) {
-            start_new_game();
-        }
-    } else if (g_scene == (Marsh::Scene::Play as i64)) {
-        update_play();
-    } else if (g_scene == (Marsh::Scene::Pause as i64)) {
-        if (btnp(BTN_START) || btnp(BTN_A)) {
-            g_scene = Marsh::Scene::Play as i64;
-            music_pause(0);
-        }
-    } else if (g_scene == (Marsh::Scene::StageClear as i64)) {
-        update_entities();
-        g_clear_t -= 1;
-        if (g_clear_t <= 0) {
-            advance_stage();
-        }
-    } else if (g_scene == (Marsh::Scene::GameOver as i64)) {
-        update_entities();
-        if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
-        if (btnp(BTN_A) || btnp(BTN_START)) {
-            start_new_game();
-        }
-    }
+if (g_scene == (Marsh::Scene::Title as i64)) {
+update_entities();
+if (btnp(BTN_A) || btnp(BTN_START)) {
+start_new_game();
+}
+} else if (g_scene == (Marsh::Scene::Play as i64)) {
+update_play();
+} else if (g_scene == (Marsh::Scene::Pause as i64)) {
+if (btnp(BTN_START) || btnp(BTN_A)) {
+g_scene = Marsh::Scene::Play as i64;
+music_pause(0);
+}
+} else if (g_scene == (Marsh::Scene::StageClear as i64)) {
+update_entities();
+g_clear_t -= 1;
+if (g_clear_t <= 0) {
+advance_stage();
+}
+} else if (g_scene == (Marsh::Scene::GameOver as i64)) {
+update_entities();
+if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
+if (btnp(BTN_A) || btnp(BTN_START)) {
+start_new_game();
+}
+}
 
-    update_particles_and_popups();
+update_particles_and_popups();
 
-    // Update screen shake & stage atmosphere
-    let mut cam_x: i64 = 0;
-    let mut cam_y: i64 = 0;
-    if (g_shake > 0) {
-        g_shake -= 1;
-        cam_x = rnd(5) - 2;
-        cam_y = rnd(3) - 1;
-    }
-    if (g_flash > 0) { g_flash -= 1; }
+// Update screen shake & stage atmosphere
+let mut cam_x: i64 = 0;
+let mut cam_y: i64 = 0;
+if (g_shake > 0) {
+g_shake -= 1;
+cam_x = rnd(5) - 2;
+cam_y = rnd(3) - 1;
+}
+if (g_flash > 0) { g_flash -= 1; }
 
-    apply_stage_atmosphere();
+apply_stage_atmosphere();
 
-    // ---- Draw pass ---------------------------------------------------------
-    camera(cam_x, cam_y);
-    light(-1);
-    cls(1);
-    zmode(0);
+// ---- Draw pass ---------------------------------------------------------
+camera(cam_x, cam_y);
+light(-1);
+cls(1);
+zmode(0);
 
-    draw_river_background();
-    draw_banks_and_road();
-    draw_drowning();
-    draw_entities();
-    if (g_scene != (Marsh::Scene::Title as i64)) {
-        draw_frog();
-    } else {
-        // Live demo frog sitting calmly on the stone start steps
-        light(70);
-        pset(73, START_Y + 4, 13);
-        pset(86, START_Y + 4, 13);
-        pset(74, START_Y + 9, 14);
-        pset(85, START_Y + 9, 14);
-        light(100);
-        spr(S_FROG_U, 74, START_Y + 1, 0);
-        light(-1);
-    }
-    draw_fireflies_and_particles();
+draw_river_background();
+draw_banks_and_road();
+draw_drowning();
+draw_entities();
+if (g_scene != (Marsh::Scene::Title as i64)) {
+draw_frog();
+} else {
+// Live demo frog sitting calmly on the stone start steps
+light(70);
+pset(73, START_Y + 4, 13);
+pset(86, START_Y + 4, 13);
+pset(74, START_Y + 9, 14);
+pset(85, START_Y + 9, 14);
+light(100);
+spr(S_FROG_U, 74, START_Y + 1, 0);
+light(-1);
+}
+draw_fireflies_and_particles();
 
-    // Subtle flash tint on shrine-lit or collision hit
-    if (g_flash > 0 && (g_flash & 1) == 0 && any_first_three_lit()) {
-        light(100);
-        color(14);
-        rectb(0, HUD_H, SCREEN_W, SCREEN_H - HUD_H);
-        light(-1);
-    }
+// Subtle flash tint on shrine-lit or collision hit
+if (g_flash > 0 && (g_flash & 1) == 0 && any_first_three_lit()) {
+light(100);
+color(14);
+rectb(0, HUD_H, SCREEN_W, SCREEN_H - HUD_H);
+light(-1);
+}
 
-    camera(0, 0);
-    if (g_scene == (Marsh::Scene::Play as i64)) { draw_hint(); draw_tell(); }
-    draw_hud();
+camera(0, 0);
+if (g_scene == (Marsh::Scene::Play as i64)) { draw_hint(); draw_tell(); }
+draw_hud();
 
-    match (g_scene) {
-        0 => { draw_title_overlay(); },
-        2 => { draw_pause_overlay(); },
-        3 => { draw_stage_clear_overlay(); },
-        4 => { draw_game_over_overlay(); },
-        _ => {}
-    }
+match (g_scene) {
+0 => { draw_title_overlay(); },
+2 => { draw_pause_overlay(); },
+3 => { draw_stage_clear_overlay(); },
+4 => { draw_game_over_overlay(); },
+_ => {}
+}
 }
 // --- end import: part5.ember ---
 // --- begin import: part6.ember ---
@@ -2488,8 +2488,8 @@ fn tick() {
 // sawn log or a swimming turtle: it carries him. The banks are grass: there nothing happens.
 
 fn load_sprites_traffic() {
-    // a motor carriage to the right: roof, windows, the driver at the front one, a lamp (16x9)
-    sprite(r"""
+// a motor carriage to the right: roof, windows, the driver at the front one, a lamp (16x9)
+sprite(r"""
         ...00000000.....
         ..0bbbbbbbb0....
         ..0440440a40....
@@ -2500,24 +2500,24 @@ fn load_sprites_traffic() {
         0888888888888889
         .0000000000000..
     """, S_CAR);
-    // a spoked wheel, two pictures that turn (5x5)
-    sprite(r"""
+// a spoked wheel, two pictures that turn (5x5)
+sprite(r"""
         .000.
         0b0b0
         00e00
         0b0b0
         .000.
     """, S_WHEEL_A);
-    // (5x5)
-    sprite(r"""
+// (5x5)
+sprite(r"""
         .000.
         00b00
         0beb0
         00b00
         .000.
     """, S_WHEEL_B);
-    // the ox to the left: horns, patches, a yoke (14x8)
-    sprite(r"""
+// the ox to the left: horns, patches, a yoke (14x8)
+sprite(r"""
         .f...f........
         .ff.ff.0000000
         ..0bb00bbb88b0
@@ -2527,20 +2527,20 @@ fn load_sprites_traffic() {
         .0000b9b888bb0
         ....0bbbbbbbb0
     """, S_OX);
-    // his legs, two steps (14x3)
-    sprite(r"""
+// his legs, two steps (14x3)
+sprite(r"""
         .0b00b..0b0b0.
         .0b0.0b0b0.0b0
         .00..0000..000
     """, S_OX_LEGS_A);
-    // (14x3)
-    sprite(r"""
+// (14x3)
+sprite(r"""
         ..0bb0..0bb0..
         ..0b0b0.0b0b0.
         ..000000000000
     """, S_OX_LEGS_B);
-    // the wagon he draws: a canvas on hoops (16x8)
-    sprite(r"""
+// the wagon he draws: a canvas on hoops (16x8)
+sprite(r"""
         ..000000000000..
         .0bbbbbbbbbbbb0.
         0bb9bbb9bbb9bbb0
@@ -2550,8 +2550,8 @@ fn load_sprites_traffic() {
         0a99a99a99a99a90
         0888888888888880
     """, S_WAGON);
-    // a runner with a straw hat, two steps (7x10)
-    sprite(r"""
+// a runner with a straw hat, two steps (7x10)
+sprite(r"""
         ..aa...
         .aeea..
         aaaaaa.
@@ -2563,8 +2563,8 @@ fn load_sprites_traffic() {
         0a0.0a.
         00...00
     """, S_RUNNER_A);
-    // (7x10)
-    sprite(r"""
+// (7x10)
+sprite(r"""
         ..aa...
         .aeea..
         aaaaaa.
@@ -2576,8 +2576,8 @@ fn load_sprites_traffic() {
         ..0a0..
         ..000..
     """, S_RUNNER_B);
-    // and his rickshaw (12x8)
-    sprite(r"""
+// and his rickshaw (12x8)
+sprite(r"""
         .....00000..
         ...00ccccc0.
         ..0cccccccc0
@@ -2590,8 +2590,8 @@ fn load_sprites_traffic() {
 }
 
 fn load_sprites_river() {
-    // a cedar log: the back end (13x7)
-    sprite(r"""
+// a cedar log: the back end (13x7)
+sprite(r"""
         ..0000000000.
         .0aaa9aaaaa9.
         0a999999a999.
@@ -2600,8 +2600,8 @@ fn load_sprites_river() {
         0889999999988
         .08888888888.
     """, S_LOG_L);
-    // bark (12x7)
-    sprite(r"""
+// bark (12x7)
+sprite(r"""
         0000.0000000
         aa90760aaaaa
         9999076999a9
@@ -2610,8 +2610,8 @@ fn load_sprites_river() {
         999889999889
         888888888888
     """, S_LOG_M);
-    // the sawn end with its rings (12x7)
-    sprite(r"""
+// the sawn end with its rings (12x7)
+sprite(r"""
         0000000000..
         aa9aaa00000.
         999990aaaaa0
@@ -2620,8 +2620,8 @@ fn load_sprites_river() {
         99980a99999a
         888880aaaaa0
     """, S_LOG_R);
-    // a turtle to the left: head, four legs, shell; two strokes (12x9)
-    sprite(r"""
+// a turtle to the left: head, four legs, shell; two strokes (12x9)
+sprite(r"""
         ...77...77..
         ...7000077..
         .7709a9a90..
@@ -2632,8 +2632,8 @@ fn load_sprites_river() {
         ...7000077..
         ...77...77..
     """, S_TURTLE_A);
-    //  (12x9)
-    sprite(r"""
+//  (12x9)
+sprite(r"""
         .....77..77.
         ..770000.77.
         .7709a9a90..
@@ -2644,8 +2644,8 @@ fn load_sprites_river() {
         ..770000.77.
         .....77..77.
     """, S_TURTLE_B);
-    // only the shell is out: head and legs drawn in (12x9)
-    sprite(r"""
+// only the shell is out: head and legs drawn in (12x9)
+sprite(r"""
         ............
         ....4444....
         ...405504...
@@ -2659,212 +2659,212 @@ fn load_sprites_river() {
 }
 
 fn draw_grass_bank(y: i64) {
-    color(5);
-    rect(0, y, SCREEN_W, CELL_Y);
-    color(6);
-    for (let mut x: i64 = 3; x < SCREEN_W; x += 13) {
-        // tufts of grass, no two the same way
-        let k: i64 = (x * 7 + y) % 5;
-        rect(x + k, y + 3 + k % 3, 1, 3);
-        rect(x + k + 2, y + 4 + k % 2, 1, 2);
-        rect(x + k + 6, y + 8 - k % 2, 1, 2);
-        if (k == 1 || k == 4) { pset(x + k + 1, y + 8, 11); pset(x + k + 9, y + 3, 7); }
-    }
-    color(7);
-    for (let mut x: i64 = 0; x < SCREEN_W; x += 4) { rect(x, y, 3, 1); }
-    color(0);
-    rect(0, y + CELL_Y - 1, SCREEN_W, 1);
+color(5);
+rect(0, y, SCREEN_W, CELL_Y);
+color(6);
+for (let mut x: i64 = 3; x < SCREEN_W; x += 13) {
+// tufts of grass, no two the same way
+let k: i64 = (x * 7 + y) % 5;
+rect(x + k, y + 3 + k % 3, 1, 3);
+rect(x + k + 2, y + 4 + k % 2, 1, 2);
+rect(x + k + 6, y + 8 - k % 2, 1, 2);
+if (k == 1 || k == 4) { pset(x + k + 1, y + 8, 11); pset(x + k + 9, y + 3, 7); }
+}
+color(7);
+for (let mut x: i64 = 0; x < SCREEN_W; x += 4) { rect(x, y, 3, 1); }
+color(0);
+rect(0, y + CELL_Y - 1, SCREEN_W, 1);
 }
 
 fn draw_kerb(y: i64) {
-    color(0);
-    rect(0, y, SCREEN_W, 3);
-    light(82);
-    color(11);
-    for (let mut x: i64 = 0; x < SCREEN_W; x += 8) { rect(x, y, 7, 2); }
-    light(-1);
+color(0);
+rect(0, y, SCREEN_W, 3);
+light(82);
+color(11);
+for (let mut x: i64 = 0; x < SCREEN_W; x += 8) { rect(x, y, 7, 2); }
+light(-1);
 }
 
 fn draw_road() {
-    // packed earth, lighter than anything in the river
-    light(58);
-    color(10);
-    rect(0, ROAD_Y, SCREEN_W, ROAD_H);
-    for (let mut r: i64 = 6; r <= 9; r += 1) {
-        let y: i64 = row_y(r);
-        // two ruts that the wheels have cut, broken here and there
-        light(44);
-        for (let mut x: i64 = (r * 11) % 23 - 23; x < SCREEN_W; x += 23) {
-            rect(x, y + 6, 19, 1);
-            rect(x + 8, y + 10, 18, 1);
-        }
-        // pebbles
-        light(76);
-        for (let mut x: i64 = (r * 17) % 31; x < SCREEN_W; x += 31) { rect(x, y + 3, 2, 1); pset(x + 13, y + 8, 10); }
-        // white marks between the lanes
-        if (r < 9) {
-            light(88);
-            color(11);
-            for (let mut x: i64 = 2; x < SCREEN_W; x += 16) { rect(x, y + CELL_Y - 1, 9, 1); }
-            color(10);
-        }
-    }
-    light(-1);
-    draw_kerb(ROAD_Y);
-    draw_kerb(ROAD_Y + ROAD_H - 3);
+// packed earth, lighter than anything in the river
+light(58);
+color(10);
+rect(0, ROAD_Y, SCREEN_W, ROAD_H);
+for (let mut r: i64 = 6; r <= 9; r += 1) {
+let y: i64 = row_y(r);
+// two ruts that the wheels have cut, broken here and there
+light(44);
+for (let mut x: i64 = (r * 11) % 23 - 23; x < SCREEN_W; x += 23) {
+rect(x, y + 6, 19, 1);
+rect(x + 8, y + 10, 18, 1);
+}
+// pebbles
+light(76);
+for (let mut x: i64 = (r * 17) % 31; x < SCREEN_W; x += 31) { rect(x, y + 3, 2, 1); pset(x + 13, y + 8, 10); }
+// white marks between the lanes
+if (r < 9) {
+light(88);
+color(11);
+for (let mut x: i64 = 2; x < SCREEN_W; x += 16) { rect(x, y + CELL_Y - 1, 9, 1); }
+color(10);
+}
+}
+light(-1);
+draw_kerb(ROAD_Y);
+draw_kerb(ROAD_Y + ROAD_H - 3);
 }
 
 // the light of a lamp on the road ahead: the same earth, brighter, wider the farther it is, and warm close to the lamp
 fn draw_lamp_light(x: i64, y: i64, way: i64) {
-    for (let mut i: i64 = 0; i < 12; i += 1) {
-        light(100 - i * 3);
-        color(10);
-        rect(x + i * way, y - 1 - i / 4, 1, 3 + i / 3);
-        if (i < 7) {
-            light(84 - i * 5);
-            pset(x + i * way, y + (i & 1), 14);
-            if (i > 2) { pset(x + i * way, y - 1 + (i & 1) * 3, 14); }
-        }
-    }
+for (let mut i: i64 = 0; i < 12; i += 1) {
+light(100 - i * 3);
+color(10);
+rect(x + i * way, y - 1 - i / 4, 1, 3 + i / 3);
+if (i < 7) {
+light(84 - i * 5);
+pset(x + i * way, y + (i & 1), 14);
+if (i > 2) { pset(x + i * way, y - 1 + (i & 1) * 3, 14); }
+}
+}
 }
 
 // dust that the wheels leave behind
 fn draw_dust(x: i64, y: i64, back: i64) {
-    light(84);
-    for (let mut i: i64 = 0; i < 3; i += 1) {
-        let k: i64 = (g_tick_count / 3 + i * 3) % 9;
-        pset(x + back * (1 + k), y - k / 3 - i % 2, 10);
-        if (k < 5) { pset(x + back * (2 + k), y - k / 3, 11); }
-    }
+light(84);
+for (let mut i: i64 = 0; i < 3; i += 1) {
+let k: i64 = (g_tick_count / 3 + i * 3) % 9;
+pset(x + back * (1 + k), y - k / 3 - i % 2, 10);
+if (k < 5) { pset(x + back * (2 + k), y - k / 3, 11); }
+}
 }
 
 fn draw_car(px: i64, y: i64) {
-    draw_lamp_light(px + 16, y + 6, 1);
-    draw_dust(px, y + 9, -1);
-    light(100);
-    let w: i64 = ((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B;
-    spr(S_CAR, px, y, 0);
-    spr(w, px + 2, y + 6, 0);
-    spr(w, px + 10, y + 6, 0);
-    light(-1);
+draw_lamp_light(px + 16, y + 6, 1);
+draw_dust(px, y + 9, -1);
+light(100);
+let w: i64 = ((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B;
+spr(S_CAR, px, y, 0);
+spr(w, px + 2, y + 6, 0);
+spr(w, px + 10, y + 6, 0);
+light(-1);
 }
 
 fn draw_ox_wagon(px: i64, y: i64) {
-    draw_dust(px + 31, y + 9, 1);
-    light(100);
-    color(9);
-    rect(px + 12, y + 6, 5, 1);                      // the shaft from the yoke to the wagon
-    let w: i64 = ((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B;
-    spr(S_WAGON, px + 15, y, 0);
-    spr(w, px + 17, y + 6, 0);
-    spr(w, px + 25, y + 6, 0);
-    spr(((px / 4) % 2 == 0) ? S_OX_LEGS_A : S_OX_LEGS_B, px, y + 8, 0);
-    spr(S_OX, px, y, 0);
-    light(-1);
+draw_dust(px + 31, y + 9, 1);
+light(100);
+color(9);
+rect(px + 12, y + 6, 5, 1);                      // the shaft from the yoke to the wagon
+let w: i64 = ((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B;
+spr(S_WAGON, px + 15, y, 0);
+spr(w, px + 17, y + 6, 0);
+spr(w, px + 25, y + 6, 0);
+spr(((px / 4) % 2 == 0) ? S_OX_LEGS_A : S_OX_LEGS_B, px, y + 8, 0);
+spr(S_OX, px, y, 0);
+light(-1);
 }
 
 fn draw_rickshaw(px: i64, y: i64) {
-    draw_dust(px + 19, y + 9, 1);
-    light(100);
-    spr(S_RICKSHAW, px + 7, y, 0);
-    spr(((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B, px + 12, y + 6, 0);
-    spr(((px / 4) % 2 == 0) ? S_RUNNER_A : S_RUNNER_B, px, y, 0);
-    light(-1);
+draw_dust(px + 19, y + 9, 1);
+light(100);
+spr(S_RICKSHAW, px + 7, y, 0);
+spr(((px / 3) % 2 == 0) ? S_WHEEL_A : S_WHEEL_B, px + 12, y + 6, 0);
+spr(((px / 4) % 2 == 0) ? S_RUNNER_A : S_RUNNER_B, px, y, 0);
+light(-1);
 }
 
 // The water line of what floats: a dark edge under it, ripples that run along it, and a small bow wave where it is going.
 fn draw_ripples(px: i64, y: i64, w: i64, vx: i64) {
-    let run: i64 = (g_tick_count / 7) % 8;
-    color(1);
-    rect(px + 1, y, w - 2, 1);
-    color(4);
-    for (let mut x: i64 = 0; x < w - 2; x += 8) {
-        rect(px + 1 + (x + run) % (w - 2), y + 1, 3, 1);
-    }
-    let bow: i64 = vx > 0 ? px + w : px - 1;
-    let d: i64 = vx > 0 ? 1 : -1;
-    let wob: i64 = (g_tick_count / 9) % 2;
-    pset(bow, y - 1 - wob, 11); pset(bow + d, y - 3 + wob, 11); pset(bow, y - 5 - wob, 4); pset(bow - d, y + 1, 11);
+let run: i64 = (g_tick_count / 7) % 8;
+color(1);
+rect(px + 1, y, w - 2, 1);
+color(4);
+for (let mut x: i64 = 0; x < w - 2; x += 8) {
+rect(px + 1 + (x + run) % (w - 2), y + 1, 3, 1);
+}
+let bow: i64 = vx > 0 ? px + w : px - 1;
+let d: i64 = vx > 0 ? 1 : -1;
+let wob: i64 = (g_tick_count / 9) % 2;
+pset(bow, y - 1 - wob, 11); pset(bow + d, y - 3 + wob, 11); pset(bow, y - 5 - wob, 4); pset(bow - d, y + 1, 11);
 }
 
 fn draw_log(px: i64, y: i64, w: i64, vx: i64) {
-    draw_ripples(px, y + 9, w, vx);
-    let segs: i64 = w / 12;
-    for (let mut s: i64 = 0; s < segs; s += 1) {
-        let sid: i64 = (s == 0) ? S_LOG_L : ((s == segs - 1) ? S_LOG_R : S_LOG_M);
-        spr(sid, px + s * 12, y + 2, 0);
-    }
-    pset(px + 15, y + 1, 8); pset(px + 16, y, 7); pset(px + 17, y, 7);      // a twig with a leaf
+draw_ripples(px, y + 9, w, vx);
+let segs: i64 = w / 12;
+for (let mut s: i64 = 0; s < segs; s += 1) {
+let sid: i64 = (s == 0) ? S_LOG_L : ((s == segs - 1) ? S_LOG_R : S_LOG_M);
+spr(sid, px + s * 12, y + 2, 0);
+}
+pset(px + 15, y + 1, 8); pset(px + 16, y, 7); pset(px + 17, y, 7);      // a twig with a leaf
 }
 
 // Turtles under water: a small dark shape deep down for each shell and a few bubbles. Nothing to stand on may be read into it.
 fn draw_dived(px: i64, py: i64, w: i64, clock: i64) {
-    for (let mut x: i64 = px; x < px + w; x += 12) {
-        color(1);
-        rect(x + 4, py + 4, 5, 3);
-        let b: i64 = ((clock + x) / 5) % 4;
-        light(80);
-        pset(x + 3 + b, py + 6 - b, 4);
-        pset(x + 8 - b, py + 7 - b, 11);
-        light(-1);
-    }
+for (let mut x: i64 = px; x < px + w; x += 12) {
+color(1);
+rect(x + 4, py + 4, 5, 3);
+let b: i64 = ((clock + x) / 5) % 4;
+light(80);
+pset(x + 3 + b, py + 6 - b, 4);
+pset(x + 8 - b, py + 7 - b, 11);
+light(-1);
+}
 }
 
 fn draw_turtles(px: i64, e: Marsh::Entity) {
-    let st: i64 = turtle_state(e.phase);
-    if (st == 2) { draw_dived(px, e.y, e.w, dive_clock(e.phase)); return; }
-    let mut low: bool = false;
-    let mut dy: i64 = 1;
-    if (st == 1) {
-        // the warning: they draw in head and legs and come out again, faster toward the end, a pixel deeper; coming up: still drawn in
-        let into: i64 = dive_clock(e.phase) - DIVE_WARN_AT;
-        let beat: i64 = into < 45 ? 8 : 4;
-        low = into >= DIVE_AT - DIVE_WARN_AT || (into / beat) % 2 == 0;
-        if (into > 38) { dy = 2; }
-    }
-    draw_ripples(px, e.y + 9, e.w, e.vx);
-    for (let mut x: i64 = 0; x < e.w; x += 12) {
-        let stroke: i64 = ((g_tick_count / 10) + x / 12) % 2;
-        spr(low ? S_TURTLE_LOW : (stroke == 0 ? S_TURTLE_A : S_TURTLE_B), px + x, e.y + dy, 0);
-    }
-    if (low && dive_clock(e.phase) < DIVE_AT) {
-        light(100);
-        color(11);
-        for (let mut x: i64 = 0; x < e.w; x += 12) { circb(px + x + 6, e.y + 5, 5); }
-        light(-1);
-    }
+let st: i64 = turtle_state(e.phase);
+if (st == 2) { draw_dived(px, e.y, e.w, dive_clock(e.phase)); return; }
+let mut low: bool = false;
+let mut dy: i64 = 1;
+if (st == 1) {
+// the warning: they draw in head and legs and come out again, faster toward the end, a pixel deeper; coming up: still drawn in
+let into: i64 = dive_clock(e.phase) - DIVE_WARN_AT;
+let beat: i64 = into < 45 ? 8 : 4;
+low = into >= DIVE_AT - DIVE_WARN_AT || (into / beat) % 2 == 0;
+if (into > 38) { dy = 2; }
+}
+draw_ripples(px, e.y + 9, e.w, e.vx);
+for (let mut x: i64 = 0; x < e.w; x += 12) {
+let stroke: i64 = ((g_tick_count / 10) + x / 12) % 2;
+spr(low ? S_TURTLE_LOW : (stroke == 0 ? S_TURTLE_A : S_TURTLE_B), px + x, e.y + dy, 0);
+}
+if (low && dive_clock(e.phase) < DIVE_AT) {
+light(100);
+color(11);
+for (let mut x: i64 = 0; x < e.w; x += 12) { circb(px + x + 6, e.y + 5, 5); }
+light(-1);
+}
 }
 
 fn draw_entities() {
-    // Pass 1: underwater koi swim BELOW logs and lotus-turtles!
-    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-        let e: Marsh::Entity = g_entities[i];
-        if (e.kind == K_KOI) {
-            let px: i64 = e.x / FP;
-            if (px + e.w >= -16 && px <= SCREEN_W + 16) {
-                let sway: i64 = ((g_tick_count / 10) & 1);
-                light(34);
-                spr(S_KOI, px, e.y + sway, 0);
-                light(-1);
-            }
-        }
-    }
+// Pass 1: underwater koi swim BELOW logs and lotus-turtles!
+for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+let e: Marsh::Entity = g_entities[i];
+if (e.kind == K_KOI) {
+let px: i64 = e.x / FP;
+if (px + e.w >= -16 && px <= SCREEN_W + 16) {
+let sway: i64 = ((g_tick_count / 10) & 1);
+light(34);
+spr(S_KOI, px, e.y + sway, 0);
+light(-1);
+}
+}
+}
 
-    // Pass 2: logs, turtles and the traffic
-    for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
-        let e: Marsh::Entity = g_entities[i];
-        if (e.kind == K_KOI) { continue; }
-        let px: i64 = e.x / FP;
-        if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
-        match (e.kind) {
-            0 => { draw_car(px, e.y); },
-            1 => { draw_rickshaw(px, e.y); },
-            2 => { draw_ox_wagon(px, e.y); },
-            3 => { draw_log(px, e.y, e.w, e.vx); },
-            4 => { draw_turtles(px, e); },
-            _ => {}
-        }
-    }
+// Pass 2: logs, turtles and the traffic
+for (let mut i: i64 = 0; i < g_entities.len; i += 1) {
+let e: Marsh::Entity = g_entities[i];
+if (e.kind == K_KOI) { continue; }
+let px: i64 = e.x / FP;
+if (px + e.w < -16 || px > SCREEN_W + 16) { continue; }
+match (e.kind) {
+0 => { draw_car(px, e.y); },
+1 => { draw_rickshaw(px, e.y); },
+2 => { draw_ox_wagon(px, e.y); },
+3 => { draw_log(px, e.y, e.w, e.vx); },
+4 => { draw_turtles(px, e); },
+_ => {}
+}
+}
 }
 // --- end import: part6.ember ---
 // --- begin import: title_logo.ember ---
@@ -2878,7 +2878,7 @@ const TL_H: i64 = 58;
 global tl_frame: i64 = -1;
 
 fn title_logo_load() {
-    sprite(r""".00000000...............00000
+sprite(r""".00000000...............00000
 .0cccccc0..............00cccc
 .0cddddc0.............00cdddd
 .0cdeedc0............00cdeeee
@@ -2904,8 +2904,8 @@ fn title_logo_load() {
 .08888888888888880088888880..
 .08888888888888880088888880..
 .00000000000000000000000000..""", 24);
-    sprite(r"""000000""", 25);
-    sprite(r"""0000.......00000000...00000000..
+sprite(r"""000000""", 25);
+sprite(r"""0000.......00000000...00000000..
 ccc00......0cccccc00..0cccccc0..
 dddc00.....0cdddddc0..0cddddc0.0
 eeedc00....0cdeeedc00.0cdeedc0.0
@@ -2931,8 +2931,8 @@ ccdeefedc00cdeffedc8cdeeeffedc0.
 .088888880.08888880..088888880..
 .088888880.08888880..008888880..
 .000000000.00000000...00000000..""", 26);
-    sprite(r"""000000.....00000000000000000""", 27);
-    sprite(r""".00000000000000000000000000...00
+sprite(r"""000000.....00000000000000000""", 27);
+sprite(r""".00000000000000000000000000...00
 00cccccccccccccccccccccccc00..0c
 0cddddddddddddddddddddddddc00.0c
 cdeeeeeeeeeeeeeeeeeeeeeeeedc0.0c
@@ -2961,7 +2961,7 @@ cdeeeeeeeeeeeeeeeeeeeeeeeedc000c
 .......00000000000000...........
 .......0eeeeeeeeeeee0...........
 .......09999999999990...........""", 28);
-    sprite(r"""000000000000000.000000000000000.
+sprite(r"""000000000000000.000000000000000.
 cccccccccccccc0.0ccccccccccccc00
 dddddddddddddc0.0cddddddddddddc0
 deeeeeeeeeeedc0.0cdeeeeeeeeeeedc
@@ -2987,8 +2987,8 @@ cccccccccccccc0.0cccccc0008ccccc
 888888888888880.08888880.0888888
 888888888888880.08888880.0088888
 000000000000000.00000000..000000""", 29);
-    sprite(r"""0000000000000.......000000000000""", 30);
-    sprite(r"""....00000000...00000000.
+sprite(r"""0000000000000.......000000000000""", 30);
+sprite(r"""....00000000...00000000.
 ....0cccccc00..0cccccc0.
 0...0cdddddc0..0cddddc0.
 00..0cdeeedc00.0cdeedc0.
@@ -3014,8 +3014,8 @@ cc0.0cccccc0.008cccccc0.
 880.08888880..088888880.
 880.08888880..008888880.
 000.00000000...00000000.""", 31);
-    sprite(r"""0""", 32);
-    sprite(r""".......................009aaaa
+sprite(r"""0""", 32);
+sprite(r""".......................009aaaa
 ...........000........009aaaaa
 ...........060.......009aaaaaa
 ..........00600.....009aaaaaaa
@@ -3043,7 +3043,7 @@ cc0.0cccccc0.008cccccc0.
 .........667622444444444444222
 222222222222622222333333333333
 ..............2222222222222244""", 33);
-    sprite(r"""aaaad00....09ddddddddddddee00...
+sprite(r"""aaaad00....09ddddddddddddee00...
 aaaaad00...09aaaaaaaaaaaddee00..
 aaaaaad00..09aaaaa999999addee00.
 aaaaaaad00.09aaaaaaaaaaaaaddee00
@@ -3072,7 +3072,7 @@ aaaaad9800.09aaaaad00099aaaade00
 33333333332222222222222222222222
 4444444444442222222222222222222c
 ..222222223333333333333333222222""", 34);
-    sprite(r"""......0088888888888800.........0
+sprite(r"""......0088888888888800.........0
 ...0000000000000000000000.....00
 .000cccccccccccccccccccc000..00e
 .0cccccccccccccccccccccccc0..0ee
@@ -3101,7 +3101,7 @@ ddddddd08888888888880ddddddd2222
 2222eee00000000000000eee22222222
 cccccccccc2222ddddddddddddd22222
 222222eeeeeeeeeeeeeee22222222222""", 35);
-    sprite(r"""0eedddddddd900.....00daaaaaaaaa9
+sprite(r"""0eedddddddd900.....00daaaaaaaaa9
 eeddaaaaaaaa900...00daaaaaaaaaaa
 eddaaaaaaaaaa900.00daaaa9999999a
 ddaaaaaaaaaaaa9000daaaaaaaaaaaaa
@@ -3130,14 +3130,14 @@ edaaaaaaaaaa99800089daaaaaaaaaaa
 22222222222222223333333333333333
 22224444444444442222222222333333
 2233333333333333333322222222....""", 36);
-    sprite(r"""00...
+sprite(r"""00...
 900..
 a900.
 aa900
 99990
 99990
 00000""", 37);
-    sprite(r"""00000.......................
+sprite(r"""00000.......................
 aaa90.......................
 aaa90.......0000............
 aaa90......077770...........
@@ -3157,7 +3157,7 @@ a9980.....0eeee6777777760...
 2222206666666666666666666660
 2222200055555555555555555000
 33332220000000000000000000..""", 38);
-    tl_frame = -1;
+tl_frame = -1;
 }
 
 fn tl_load_frame(f: i64) {
@@ -3165,70 +3165,71 @@ fn tl_load_frame(f: i64) {
 
 // scattered pixels: three characters each, (y * 156 + x) * 16 + colour in base 64 (the digit 0 is the character 0)
 fn tl_dots(d: u8[], x: i64, y: i64) {
-    for (let mut i: i64 = 0; i + 2 < d.len; i += 3) {
-        let v: i64 = ((d[i] as i64) - 48) * 4096 + ((d[i + 1] as i64) - 48) * 64 + ((d[i + 2] as i64) - 48);
-        let p: i64 = v / 16;
-        pset(x + p % 156, y + p / 156, v % 16);
-    }
+for (let mut i: i64 = 0; i + 2 < d.len; i += 3) {
+let v: i64 = ((d[i] as i64) - 48) * 4096 + ((d[i + 1] as i64) - 48) * 64 + ((d[i + 2] as i64) - 48);
+let p: i64 = v / 16;
+pset(x + p % 156, y + p / 156, v % 16);
+}
 }
 
 fn tl_draw_frame(f: i64, x: i64, y: i64) {
-    if (f == 0) {
-        tl_dots(r"""F?_FfoICOISPJ;0PnBQ1DR?DQ3RQ7TQ:2QanQA=QCRRPdQH4RVCQfbRBbRSbRXb""", x, y);
-    }
-    if (f == 1) {
-        tl_dots(r"""F?_FfoICOISPJ;0QUcQ[BRBbQanQfbQlcRSbR0bR?DRGbRJ\RKRRNmRPdRVCRXb""", x, y);
-    }
-    if (f == 2) {
-        tl_dots(r"""F?OFfOH4?H5>ISPJ;0JQOK8?PPSPZlQUcQ[BRiRQlcR0bRGbRJ\RKRRNmRmSS0NS42S7RS<3""", x, y);
-    }
-    if (f == 3) {
-        tl_dots(r"""F?OFfOH4?H5>ISPJ;0JQOK8?PZlPn4QUcQ12Q3DQ7BQ9mQ@bQCDQGbQ[BQlcR0bS0NS42""", x, y);
-    }
-    if (f == 4) {
-        tl_dots(r"""FfOFf^GMnH4?H5>HZoH\>ISPJ;0Pn4Q12R?RQ3DQ7BQ9mQ@bQg>QCDRQ2QGbRVRQb2RC4RT4RY3""", x, y);
-    }
-    if (f == 5) {
-        tl_dots(r"""IR7IRGIRWIS0J9@J:PJQOPPBQ7BPn4Q12Q3DQCDQGbQb2Qg>RNRRG\RJBRKMRiCRmBS7CS;b""", x, y);
-    }
-    if (f == 6) {
-        tl_dots(r"""F?_FfoICOISPJ;0PPBPZRQV2Q[SRiCQm2S;bR13RG\RJBS0RRKMRNRRmBS4NS7C""", x, y);
-    }
-    if (f == 7) {
-        tl_dots(r"""ISPJ;0JQOPPBPZRQA=Q:2R?DRBbRiCRPdS7CRSbRVCRXbRmBS0RS4NS;b""", x, y);
-    }
+if (f == 0) {
+tl_dots(r"""F?_FfoICOISPJ;0PnBQ1DR?DQ3RQ7TQ:2QanQA=QCRRPdQH4RVCQfbRBbRSbRXb""", x, y);
+}
+if (f == 1) {
+tl_dots(r"""F?_FfoICOISPJ;0QUcQ[BRBbQanQfbQlcRSbR0bR?DRGbRJ\RKRRNmRPdRVCRXb""", x, y);
+}
+if (f == 2) {
+tl_dots(r"""F?OFfOH4?H5>ISPJ;0JQOK8?PPSPZlQUcQ[BRiRQlcR0bRGbRJ\RKRRNmRmSS0NS42S7RS<3""", x, y);
+}
+if (f == 3) {
+tl_dots(r"""F?OFfOH4?H5>ISPJ;0JQOK8?PZlPn4QUcQ12Q3DQ7BQ9mQ@bQCDQGbQ[BQlcR0bS0NS42""", x, y);
+}
+if (f == 4) {
+tl_dots(r"""FfOFf^GMnH4?H5>HZoH\>ISPJ;0Pn4Q12R?RQ3DQ7BQ9mQ@bQg>QCDRQ2QGbRVRQb2RC4RT4RY3""", x, y);
+}
+if (f == 5) {
+tl_dots(r"""IR7IRGIRWIS0J9@J:PJQOPPBQ7BPn4Q12Q3DQCDQGbQb2Qg>RNRRG\RJBRKMRiCRmBS7CS;b""", x, y);
+}
+if (f == 6) {
+tl_dots(r"""F?_FfoICOISPJ;0PPBPZRQV2Q[SRiCQm2S;bR13RG\RJBS0RRKMRNRRmBS4NS7C""", x, y);
+}
+if (f == 7) {
+tl_dots(r"""ISPJ;0JQOPPBPZRQA=Q:2R?DRBbRiCRPdS7CRSbRVCRXbRmBS0RS4NS;b""", x, y);
+}
 }
 
 fn title_logo_draw(x: i64, y: i64, t: i64) {
-    spr(24, x + 3, y + 0, 0);
-    spr(25, x + 26, y + 28, 0);
-    spr(26, x + 32, y + 0, 0);
-    spr(27, x + 32, y + 28, 0);
-    spr(28, x + 64, y + 0, 0);
-    spr(29, x + 96, y + 0, 0);
-    spr(30, x + 96, y + 28, 0);
-    spr(31, x + 128, y + 0, 0);
-    spr(32, x + 128, y + 28, 0);
-    spr(33, x + 2, y + 29, 0);
-    spr(34, x + 32, y + 29, 0);
-    spr(35, x + 64, y + 29, 0);
-    spr(36, x + 96, y + 29, 0);
-    spr(37, x + 128, y + 29, 0);
-    spr(38, x + 128, y + 37, 0);
-    let u: i64 = t % 56;
-    let mut f: i64 = 0;
-    if (u < 7) { f = 0; }
-    else if (u < 14) { f = 1; }
-    else if (u < 21) { f = 2; }
-    else if (u < 28) { f = 3; }
-    else if (u < 35) { f = 4; }
-    else if (u < 42) { f = 5; }
-    else if (u < 49) { f = 6; }
-    else { f = 7; }
-    if (f != tl_frame) {
-        tl_load_frame(f);
-        tl_frame = f;
-    }
-    tl_draw_frame(f, x, y);
+spr(24, x + 3, y + 0, 0);
+spr(25, x + 26, y + 28, 0);
+spr(26, x + 32, y + 0, 0);
+spr(27, x + 32, y + 28, 0);
+spr(28, x + 64, y + 0, 0);
+spr(29, x + 96, y + 0, 0);
+spr(30, x + 96, y + 28, 0);
+spr(31, x + 128, y + 0, 0);
+spr(32, x + 128, y + 28, 0);
+spr(33, x + 2, y + 29, 0);
+spr(34, x + 32, y + 29, 0);
+spr(35, x + 64, y + 29, 0);
+spr(36, x + 96, y + 29, 0);
+spr(37, x + 128, y + 29, 0);
+spr(38, x + 128, y + 37, 0);
+let u: i64 = t % 56;
+let mut f: i64 = 0;
+if (u < 7) { f = 0; }
+else if (u < 14) { f = 1; }
+else if (u < 21) { f = 2; }
+else if (u < 28) { f = 3; }
+else if (u < 35) { f = 4; }
+else if (u < 42) { f = 5; }
+else if (u < 49) { f = 6; }
+else { f = 7; }
+if (f != tl_frame) {
+tl_load_frame(f);
+tl_frame = f;
+}
+tl_draw_frame(f, x, y);
 }
 // --- end import: title_logo.ember ---
+// --- indentation left out (1:03a19688:) ---
