@@ -53,9 +53,9 @@ prism_break x64 5d9ea21b4b095be3 fns=127 bytes=614677 hash=642c993ae2dc4f04
 prism_break arm64 5d9ea21b4b095be3 fns=127 bytes=554752 hash=a8331371c9750a85
 room_404 x64 3c0fb3ef35932660 fns=124 bytes=1128392 hash=a31ce402f9eae55c
 room_404 arm64 3c0fb3ef35932660 fns=124 bytes=1091188 hash=b880a8010069ede2
-wildfire_karts x64 b3fd1339bf2bc211 fns=216 bytes=1229686 hash=a3c486fad2485eb3
-wildfire_karts arm64 b3fd1339bf2bc211 fns=216 bytes=1104567 hash=0f887c26e026acb4
-ember_brawl x64 5023287dc9f35a6f fns=236 bytes=1574321 hash=f65a2b2c579ca9f7
-ember_brawl arm64 5023287dc9f35a6f fns=236 bytes=1422464 hash=8af6e11a8923cb72
-launcher x64 31158f9d4c3f669b fns=44 bytes=285702 hash=cd23e5e78236296a
-launcher arm64 31158f9d4c3f669b fns=44 bytes=253199 hash=31b2ec9914ef0c32
+wildfire_karts x64 26c5e5261f1b1325 fns=250 bytes=1377879 hash=5ffb5274cb3e0662
+wildfire_karts arm64 26c5e5261f1b1325 fns=250 bytes=1241192 hash=10f5c60eca123b53
+ember_brawl x64 483863fd863aaee2 fns=270 bytes=1712130 hash=683e34db4168f54b
+ember_brawl arm64 483863fd863aaee2 fns=270 bytes=1548100 hash=6c366ab73df8096a
+launcher x64 124dfac642da7503 fns=44 bytes=285676 hash=4eb50da8f99c2b89
+launcher arm64 124dfac642da7503 fns=44 bytes=253175 hash=66e56034a481a0d4
