@@ -4283,8 +4283,8 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 ENVIRONMENT "WEB_SHADER_PAGE_SECONDS=480")
             # the endless worlds' pages and the one with running water: heavy for a software GPU, so with a limit of their own
             add_test(NAME web_shader_endless COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
-            set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
-                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_far_page web_shader_flow_page;WEB_SHADER_PAGE_SECONDS=580")
+            set_tests_properties(web_shader_endless PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77
+                ENVIRONMENT "WEB_SHADER_PAGES=web_shader_endless_page web_shader_endless2_page web_shader_ride_page web_shader_far_page web_shader_flow_page;WEB_SHADER_PAGE_SECONDS=580")
             # The shaders with memory (the picture before, filled grids): a test of their own, the pages of web_shader fill its ten minutes
             add_test(NAME web_shader_memory COMMAND /bin/bash ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/test_web_shader.sh ${CMAKE_CURRENT_SOURCE_DIR})
             set_tests_properties(web_shader_memory PROPERTIES TIMEOUT 1500 SKIP_RETURN_CODE 77
