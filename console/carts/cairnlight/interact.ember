@@ -319,7 +319,7 @@ fn place_block() -> bool {
     let z: i64 = pz_of(t);
     if (!is_none(m) && (cell_hits_body(x, y, z) || creature_in_cell(x, y, z))) { return false; }   // the half becomes a whole block: not round you (you stand on the half) or a creature
     if (!place_ok(id, x, y, z)) { return false; }
-    vox_set(x, y, z, !is_none(m) ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
+    vox_set(x, y, z, !is_none(m) && !cd_is(id) ? (id == B_SLAB ? B_BOARDS : B_SLATE) : placed_id(id, x, y, z));
     if (g_world != 2) { g_inv_n[g_sel] -= 1; }
     if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
     g_n_placed += 1;
@@ -367,7 +367,7 @@ fn place_tick(held: bool, pressed: bool) {
     if (g_place_t > 0) { g_place_t -= 1; }
     if (be_button(held, pressed)) { return; }
     if (pressed) { if (place_or_use()) { g_place_t = 16; } else { g_place_t = 0; } }
-    else if (held && g_place_t == 0) { if (place_block()) { g_place_t = 10; } }
+    else if (held && g_place_t == 0 && cd_more(g_inv_id[g_sel])) { if (place_block()) { g_place_t = 10; } }
     if (!held) { g_place_t = 0; }
 }
 
