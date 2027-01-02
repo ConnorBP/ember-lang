@@ -677,7 +677,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // still gets its GL context and shows the flat look through it, so the row can go on to crisp, soft and glow without a restart.
     if (opt.look != ember::display::kLookOff || opt.look_stored) {
         std::string stage, reason;
-        {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
+        {   // saved GPU programs: the display's own six and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
             const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
                 : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
@@ -686,6 +686,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
             }
         }
+        glp.set_may_try(!opt.explicit_ticks);
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
         if (use_gl) {
             int dw = 0, dh = 0;
@@ -863,6 +864,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::printf("DISPLAY gles2 renderer=%s version=%s rgb=%d%d%d highp=%d vsync=%d bloom=%d max_tex=%d\n", tok(gi.renderer).c_str(),
                     tok(gi.version).c_str(), glp.rgb[0], glp.rgb[1], glp.rgb[2], gi.highp ? 1 : 0, glp.vsync ? 1 : 0,
                     gi.bloom_ok ? 1 : 0, gi.max_tex);
+        std::printf("DISPLAY halo=%s%s%s%s\n", glp.dg.halo_compute_on() ? "dispatch" : glp.dg.halo_cpu() ? "processor" : "passes", glp.dg.halo_why().empty() ? "" : " (", glp.dg.halo_why().c_str(), glp.dg.halo_why().empty() ? "" : ")");
         std::fflush(stdout);
     }
 
@@ -2463,6 +2465,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             // Sleep to the deadline of the next tick in one go (it was 1 to 8 ms at a time, about 3.5 turns a tick): the turns in between draw nothing and
             // tick nothing, and events are read at the top of the turn that ticks. 0.1 to 0.2 ms a frame (plan_ARM_SPEED.md open question 3).
             const double rest = tick_sec - accum;
+            if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
+        } else if (!overlap_pending && !fixed_step && running) {
+            // The picture is out (or needed none) and the next tick is not due: wait for it here. The turn that would find this out first asks the system for events, the pads for their
+            // state and the driver for its health, and the turn that ticks asks it all again: on the handheld 0.1 ms of the processor for each picture.
+            const double rest = tick_sec - accum - double(SDL_GetPerformanceCounter() - prev_counter) / freq;
             if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
         }
     }

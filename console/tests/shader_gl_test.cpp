@@ -1127,7 +1127,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
     const uint8_t* disp = ec_display();
     if (ec_shade_count() != 1) { std::printf("FUSED %s: %d shade calls in the frame, skipped\n", tag.c_str(), ec_shade_count()); continue; }
     // each way draws the frame again from the same state; the display is fed as the host feeds it: set_override, draw with the core's picture
-    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now) -> bool {
+    auto window = [&](int mode, int level, bool pal_change, std::vector<uint8_t>& out, long long* fused_now, bool fx = true) -> bool {
       g_fuse_mode = mode;
       sg.clear_programs();
       std::vector<int> prog_of;
@@ -1142,7 +1142,7 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       if (pal_change) { for (int i = 0; i < 64; ++i) pal[i] = uint8_t(255 - pal[i]); dg.set_palette(pal, ec_palette_glow()); }   // taken over after the shader was prepared
       dg.set_override(sg.idx_tex(), sg.lvl_tex());
       DrawState st;
-      st.level = level; st.plane = true; st.s = 3; st.fx = true;
+      st.level = level; st.plane = true; st.s = 3; st.fx = fx;
       dg.draw(st, ec_framebuffer(), ec_light_plane());
       dg.clear_border();
       dg.present(win.fbo, win.w, win.h, 0, 0, win.w, win.h, true);
@@ -1164,6 +1164,12 @@ void fuse_tests(gl::Gles2& table, Egl& egl, ShaderGl& sg, const std::string& rep
       ok(eq_oa, "fused: " + tag + ": the new main with u_fuse 0 draws the old window");
       ok(eq_ob, "fused: " + tag + ": the fused pass draws the window of the separate passes, byte for byte");
       if (fb > 0) { ++fused_cases; ok(fo == 0 && fa == 0, "fused: " + tag + ": the other ways did not fuse"); }
+      {   // with a halo the display makes the cells itself, beside the emission; without one (the flat look) the window shows the cells the fused pass made
+        std::vector<uint8_t> F0, F1, F2;
+        long long n0 = 0, n1 = 0;
+        ok(window(0, level, pc, F0, &n0, false) && window(2, level, pc, F1, &n1, false) && F0 == F1 && n0 == 0 && n1 == fb && F0 != O, "fused: " + tag + ": the same in the flat look");
+        if (fb > 0 && variant == 0) ok(window(2, level, true, F2, nullptr, false) && F2 != F0, "fused control: " + tag + ": other cells are seen in the flat look");
+      }
       ++compared;
       if (variant == 0 && fb > 0) {   // control: the comparison sees a backlight that differs
         std::vector<uint8_t> D;
@@ -1320,16 +1326,16 @@ void program_cache_tests(gl::Gles2& table, const std::string& repo) {
   if (s0.built == 0 && !start("d1", dir2, s1)) { ok(false, "display saved programs: starts with a cache"); }
   else if (s0.built == 0 && s1.built == 0 && s1.loaded == 0) { std::printf("SHADER_GL display program cache: SKIP (the driver has no program binaries)\n"); }
   else {
-    ok(s1.built == 7 && s1.stored == 7 && s1.loaded == 0, "display saved programs: the first start builds and writes the seven");
-    ok(int(files2().size()) == 7, "display saved programs: one file for each program");
-    ok(start("d1", dir2, s2) && s2.loaded == 7 && s2.built == 0, "display saved programs: the second start loads all seven and builds none");
+    ok(s1.built == 6 && s1.stored == 6 && s1.loaded == 0, "display saved programs: the first start builds and writes the six");
+    ok(int(files2().size()) == 6, "display saved programs: one file for each program");
+    ok(start("d1", dir2, s2) && s2.loaded == 6 && s2.built == 0, "display saved programs: the second start loads all six and builds none");
     const std::string victim = files2()[0];   // before another build writes its own files
     std::vector<uint8_t> orig;
     { std::ifstream in(victim, std::ios::binary); orig.assign(std::istreambuf_iterator<char>(in), {}); }
     orig[orig.size() - 5] ^= 0x10;
     { std::ofstream o(victim, std::ios::binary | std::ios::trunc); o.write((const char*)orig.data(), (std::streamsize)orig.size()); }
-    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 7, "display saved programs: a flipped file is refused and that program is built again");
-    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 7, "display saved programs control: another driver finds nothing");
+    ok(start("d1", dir2, s4) && s4.built >= 1 && s4.loaded + s4.built == 6, "display saved programs: a flipped file is refused and that program is built again");
+    ok(start("d2", dir2, s3) && s3.loaded == 0 && s3.built == 6, "display saved programs control: another driver finds nothing");
   }
   for (const std::string& f : files2()) fs::remove(f);
   fs::remove(dir2);

@@ -145,10 +145,12 @@ i += 1;
 }
 }
 
+// All of them move in the same tick, every third: in the two ticks between nothing on the screen changes, so a handheld draws a third of the pictures and its
+// graphics chip sleeps (each spark is as fast as when they took turns). The blinks and bobs of the menu change in such ticks, too: their times are multiples of three.
 fn update_particles() {
+if (g_tick % 3 != 0) { return; }
 let mut i: i64 = 0;
 while (i < 12) {
-if ((g_tick + i) % 3 == 0) {
 p_y[i] -= p_vy[i];
 if ((g_tick + i * 7) % 10 == 0) {
 p_x[i] += rnd(3) - 1;
@@ -159,7 +161,6 @@ p_x[i] = rnd(156) + 2;
 }
 if (p_x[i] < 2) { p_x[i] = 2; }
 if (p_x[i] > 157) { p_x[i] = 157; }
-}
 i += 1;
 }
 }
@@ -320,7 +321,7 @@ fn draw_card(slot: i64, x: i64, y: i64, selected: bool, mkt_on: i64) {
 let mut is_mkt: bool = (mkt_on != 0 && slot == 0);
 let mut lift: i64 = 0;
 if (selected) {
-if ((g_tick / 14) % 2 == 0) { lift = -1; }
+if ((g_tick / 15) % 2 == 0) { lift = -1; }
 // Outer glow shadow
 color(0);
 rect(x + 1, y + 2, 32, 32);
@@ -329,7 +330,7 @@ color(2);
 rect(x, y + lift, 32, 32);
 // Animated golden (or sky-amber for Market) border
 let mut bcol: i64 = is_mkt ? 15 : 12;
-if ((g_tick / 8) % 2 == 1) { bcol = 13; }
+if ((g_tick / 9) % 2 == 1) { bcol = 13; }
 if (g_launch_flash > 0) { bcol = 14; }
 color(bcol);
 rectb(x - 1, y - 1 + lift, 34, 34);
@@ -399,7 +400,7 @@ r += 1;
 // Scroll arrows and vertical row indicator pips if catalog spans > 2 rows
 let mut total_rows: i64 = (total + 3) / 4;
 if (total_rows > 2) {
-let mut blink: i64 = (g_tick / 16) % 2;
+let mut blink: i64 = (g_tick / 15) % 2;
 if (g_scroll_row > 0) {
 color(blink == 0 ? 12 : 13);
 cursor(152, 29);
@@ -460,7 +461,7 @@ cart_draw_name(cidx);
 }
 
 // Animated selection arrow next to title
-let mut arrow_off: i64 = (g_tick / 10) % 2;
+let mut arrow_off: i64 = (g_tick / 9) % 2;
 if (tx - 9 >= 10) {
 spr(2, tx - 9 + arrow_off, 110, 0);
 }
@@ -830,7 +831,7 @@ fn draw_filter_pill() {
 let mut f: i64 = g_m_filter;
 let mut bcol: i64 = 4;
 if (f == 1) { bcol = 13; }
-else if (f == 2) { bcol = ((g_tick / 10) % 2 == 0) ? 15 : 13; }
+else if (f == 2) { bcol = ((g_tick / 9) % 2 == 0) ? 15 : 13; }
 else if (f == 3) { bcol = 12; }
 color(2);
 rect(54, 5, 58, 12);
@@ -907,7 +908,7 @@ let mut h: i64 = 32;
 if (selected) {
 color(2);
 rect(x, y, w, h);
-let mut bcol: i64 = ((g_tick / 8) % 2 == 0) ? 12 : 13;
+let mut bcol: i64 = ((g_tick / 9) % 2 == 0) ? 12 : 13;
 if (g_launch_flash > 0) { bcol = 14; }
 color(bcol);
 rectb(x, y, w, h);
@@ -953,13 +954,13 @@ color(0);
 cursor(bx - 2, by + 2);
 text("[INST]");
 } else if (kind == 1 && inst != 1) {
-color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+color(((g_tick / 9) % 2 == 0) ? 15 : 13);
 rect(bx - 4, by, 29, 9);
 color(0);
 cursor(bx - 2, by + 2);
 text("[BOOT]");
 } else if (inst == 2) {
-color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+color(((g_tick / 9) % 2 == 0) ? 15 : 13);
 rect(bx, by, 25, 9);
 color(0);
 cursor(bx + 2, by + 2);
@@ -1017,7 +1018,7 @@ color(5);
 draw_vcode(ivc, x + 32, y + 22);
 color(12);
 text(" -> ");
-color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+color(((g_tick / 9) % 2 == 0) ? 15 : 13);
 market_draw_version(idx, x + 32 + vcode_width(ivc) + 16, y + 22);
 } else {
 color(12);
@@ -1092,7 +1093,7 @@ return;
 
 let mut latest_rt: i64 = market_info(-1, 0);
 if (latest_rt > runtime_version()) {
-color(((g_tick / 14) % 2 == 0) ? 10 : 13);
+color(((g_tick / 15) % 2 == 0) ? 10 : 13);
 cursor(12, 102);
 text("NEWER RUNTIME AVAILABLE!");
 } else if (mcount <= 0) {
@@ -1174,7 +1175,7 @@ r += 1;
 }
 
 if (vcount > 2) {
-let mut blink: i64 = (g_tick / 16) % 2;
+let mut blink: i64 = (g_tick / 15) % 2;
 if (g_m_scroll > 0) {
 color(blink == 0 ? 15 : 13);
 cursor(155, 26);
@@ -1211,7 +1212,7 @@ text(":GO");
 
 // Runtime version, or a pulsing alert when the market lists a newer runtime
 if (market_info(-1, 0) > runtime_version()) {
-color(((g_tick / 10) % 2 == 0) ? 10 : 13);
+color(((g_tick / 9) % 2 == 0) ? 10 : 13);
 cursor(126, 136);
 text("NEW RT!");
 } else {
@@ -1255,4 +1256,4 @@ load_sprites();
 fn tick() {
 menu_tick();
 }
-// --- indentation left out (1:553e3884:) ---
+// --- indentation left out (1:97f1e73d:) ---

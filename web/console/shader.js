@@ -7,7 +7,7 @@
    The fused pass (7.3 D): a frame with one shade call (the whole screen or a rectangle) is drawn in place of the
    display's first pass, with three attachments: the display's cells, the colour index and the light. The caller asks for it with
    frame.defer = pipe.fuseTargets() of the display; render then only prepares and returns { idx, lvl, fuse(level) }, and the display calls
-   fuse(level) where it would draw P0. Without WebGL2 (EPS.create gives null), without three colour attachments, with a program that has no
+   fuse(level) where it would make the cells (P1). Without WebGL2 (EPS.create gives null), without three colour attachments, with a program that has no
    u_fuse or no u_snap in its text (an older module), with Calm or a second call, everything runs as before. A call with a picture under it (a shader that may leave a pixel, or reads one with pget) fuses too: the program reads the game's pixel from a snapshot texture (u_snap) where it returns a negative number. */
 (function () {
   'use strict';

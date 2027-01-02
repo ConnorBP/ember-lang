@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 namespace ember::display {
 
@@ -14,16 +15,16 @@ using namespace gl;
 
 namespace {
 constexpr int kW = ScreenModel::W, kH = ScreenModel::H;
-constexpr int kTexUnitIdx = 0, kTexUnitLut = 1, kTexUnitLvl = 2;   // display.js units of P0 and P1
+constexpr int kTexUnitIdx = 0, kTexUnitLut = 1, kTexUnitLvl = 2;   // display.js units of P1
 
 // The native-only present shaders. The fragment shader takes display.js's precision header (highp where the driver has it): a bare
 // `precision mediump float` is fp16 on some GPUs and cannot address texels exactly at 1920 px.
 const char kBlitVS[] =
     "attribute vec2 a_pos; uniform vec4 u_xf; varying vec2 v;"
     " void main() { v = (a_pos * 0.5 + 0.5) * u_xf.xy + u_xf.zw; gl_Position = vec4(a_pos, 0.0, 1.0); }";
-// The halo (P1 to P6) in ONE compute dispatch, for a tile chip whose driver takes half a millisecond of the processor for every small pass (display_gl.hpp,
-// set_halo_compute). The same sums as the six passes, rounded to 8 bits where they wrote a target (q8): P1 emission of 2 x 2 cells, P2 and P3 the level 1 blur sideways
-// and down, P4 and P5 the level 2 blur of the means of 2 x 2, P6 both levels as one. u_mode.w: also P0, the cells of a picture in memory. One work group of 80, a thread for
+// The halo in ONE compute dispatch, for a tile chip whose driver takes half a millisecond of the processor for every small pass (display_gl.hpp,
+// set_halo_compute). The sums of ref.py step by step, rounded to 8 bits where it writes a target (q8): the emission of 2 x 2 cells, the level 1 blur sideways and down, the
+// level 2 blur of the means of 2 x 2, both levels as one. u_mode.w: also the cells. One work group of 80, a thread for
 // each column of the halo (four neighbours read what lies side by side); the steps wait for each other at sync().
 // ga .. gd are the targets A to D. They hold numbers and not bytes, because unpacking is dear here; where the next step wants light (a tap squared) the square is stored.
 // gm holds the squared means of 2 x 2 texels of A with four columns more on either side (the edge texel twice, as CLAMP_TO_EDGE reads it).
@@ -314,19 +315,25 @@ void DisplayGl::bind_vertices() {
 
 void DisplayGl::set_halo_compute(bool on) {
   halo_cs_ = on;
-  if (on && ready_) make_halo_compute();
+  if (on && ready_) make_halo_compute(true);
+  halo_why_ = on ? "asked for" : "";
 }
 
-// The halo's compute program, its buffer and its textures, made once and compared with the passes. False: this context cannot, and the passes draw the halo for good.
-bool DisplayGl::make_halo_compute() {
-  if (cs_state_ != 0) return cs_state_ > 0;
-  cs_state_ = -1;
+// Compute shaders are there, and groups of 80: nothing is made or built here.
+bool DisplayGl::can_dispatch() {
   const char* v = std::strstr(info_.version.c_str(), "OpenGL ES 3.");
   if (!info_.bloom_ok || !g_.can_compute() || !g_.Uniform1fv || !g_.Uniform4iv || !v || v[12] < '1' || v[12] > '9') return false;
   g_.GetError();
   GLint most = 0;
   g_.GetIntegerv(MAX_COMPUTE_WORK_GROUP_INVOCATIONS, &most);
-  if (most < 80) return false;
+  return most >= 80;
+}
+
+// The halo's compute program, its buffer and its textures, made once and (with `compare`) held against the passes. False: this context cannot, and the passes draw the halo for good.
+bool DisplayGl::make_halo_compute(bool compare) {
+  if (cs_state_ != 0) return cs_state_ > 0;
+  cs_state_ = -1;
+  if (!can_dispatch()) return false;
   cs_state_ = -2;            // from here on the context could: what stops the dispatch now is a fault, not a lack
   cs_apart_ = -1;
   std::string e;
@@ -351,63 +358,184 @@ bool DisplayGl::make_halo_compute() {
     g_.TexStorage(TEXTURE_2D, 1, RGBA8, w, h);
     return t;
   };
-  for (int i = 0; i < 2; ++i) { cs_halo_[i] = image(80, 72, LINEAR); cs_cells_[i] = image(kW, kH, NEAREST); }
+  for (int i = 0; i < 2; ++i) {
+    cs_halo_[i] = image(80, 72, LINEAR);
+    cs_cells_[i] = image(kW, kH, NEAREST);
+  }
   if (g_.GetError() != NO_ERROR_) return false;
-  const int off = halo_compute_off();
-  cs_apart_ = off;
-  if (off > 4) { std::fprintf(stderr, "display: the halo in one dispatch is not the passes' on this chip (%d of 255 apart): the passes draw it\n", off); return false; }
+  if (compare) {
+    const int off = halo_compute_off();
+    cs_apart_ = off;
+    if (off > 4) { std::fprintf(stderr, "display: the halo in one dispatch is not the passes' on this chip (%d of 255 apart): the passes draw it\n", off); return false; }
+  }
   cs_state_ = 1;
   return true;
 }
 
-// How far the dispatch is from the passes on this very chip and driver, for one made-up picture (every colour and level, a dark band across the middle), 256 after a GL error.
-// Two small read-backs, once a start: no other driver than the one handheld's could be tried, and a wrong halo has nothing else that would notice it.
-int DisplayGl::halo_compute_off() {
+// One made-up picture (every colour and level, a dark band across the middle) with a made-up table, for the comparison and the timing at the start; f gets its plan. The look's own table is
+// put back after it.
+void DisplayGl::made_up_picture(const std::function<void(const PassPlan&)>& f) {
   const std::vector<uint8_t> look = lut_;
   const int mask = glow_mask_;
-  std::vector<uint8_t> idx((size_t)kW * kH), lvl(idx.size()), a, b, c, d;
+  std::vector<uint8_t> idx((size_t)kW * kH), lvl(idx.size());
   uint32_t r = 1;
   auto next = [&]() { r = r * 1664525u + 1013904223u; return r >> 16; };
   for (size_t i = 0; i < idx.size(); ++i) { const size_t y = i / kW; idx[i] = (uint8_t)(y >= 40 && y < 110 ? next() % 8 : next() % 16); lvl[i] = (uint8_t)(next() % 3 == 0 ? 255 : next() % 101); }
   for (size_t i = 0; i < lut_.size(); ++i) lut_[i] = (uint8_t)((i / 4 & 15) < 8 && i >= 128 * 16 * 4 ? 0 : next());   // colours 0 to 7 give off no light
   glow_mask_ = 0xff00;
-  bind(kTexUnitIdx, t_idx_);
-  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, idx.data());
-  bind(kTexUnitLvl, t_lvl_);
-  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, lvl.data());
+  send_plane(idx_, kTexUnitIdx, idx.data());
+  send_plane(lvl_, kTexUnitLvl, lvl.data());
   bind(kTexUnitLut, t_lut_);
   g_.tex_sub(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
+  const PresetDef& P = kPresets[kPresetCount - 1];   // the strongest halo
+  upload_table(P);
   DrawState st;
   st.level = 70; st.plane = true; st.s = 1; st.fx = true;
-  const PassPlan pl = plan_passes(st, kPresets[kPresetCount - 1], 0, true);
-  bind_vertices();
-  g_.ClearColor(0, 0, 0, 1);
-  cells_pass(pl);
-  halo_passes(pl);
-  bool ok = read_pixels(halo_.fbo, 0, 0, 80, 72, a) && read_pixels(cells_.fbo, 0, 0, kW, kH, c);
-  halo_compute(pl, t_idx_, t_lvl_, true);
-  unsigned fbo = 0;
-  g_.GenFramebuffers(1, &fbo);
-  g_.bind_fbo(FRAMEBUFFER, fbo);
-  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cs_halo_[cs_at_], 0);
-  ok = ok && read_pixels(fbo, 0, 0, 80, 72, b);
-  g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cs_cells_[cs_at_], 0);
-  ok = ok && read_pixels(fbo, 0, 0, kW, kH, d);
-  g_.bind_fbo(FRAMEBUFFER, 0);
-  g_.DeleteFramebuffers(1, &fbo);
-  ok = g_.GetError() == NO_ERROR_ && ok;
+  f(plan_passes(st, P, 0, true));
+  if (have_look_) upload_table(P_);
   cells_src_ = halo_src_ = 0;
   lut_ = look;
   glow_mask_ = mask;
   bind(kTexUnitIdx, t_lut_);
   g_.tex_sub(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
+}
+
+// How far the dispatch is from the passes on this very chip and driver, for the made-up picture, 256 after a GL error. Some small read-backs: no other driver than the one handheld's
+// could be tried, and a wrong halo has nothing else that would notice it.
+int DisplayGl::halo_compute_off() {
+  std::vector<uint8_t> a, b, c, d;
+  bool ok = false;
+  made_up_picture([&](const PassPlan& pl) {
+    small_passes(pl, idx_.now(), lvl_.now());
+    ok = read_pixels(down_.fbo, 0, 0, 80, 72, a) && read_pixels(first_.fbo, 0, 0, kW, kH, c);
+    unsigned fbo = 0;
+    g_.GenFramebuffers(1, &fbo);
+    auto read = [&](unsigned tex, int w, int h, std::vector<uint8_t>& to) {
+      g_.bind_fbo(FRAMEBUFFER, fbo);
+      g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, tex, 0);
+      return read_pixels(fbo, 0, 0, w, h, to);
+    };
+    halo_compute(pl, idx_.now(), lvl_.now(), true);
+    ok = ok && read(cs_halo_[cs_at_], 80, 72, b) && read(cs_cells_[cs_at_], kW, kH, d);
+    g_.bind_fbo(FRAMEBUFFER, 0);
+    g_.DeleteFramebuffers(1, &fbo);
+    ok = g_.GetError() == NO_ERROR_ && ok;
+  });
   if (!ok) return 256;
   int worst = c == d ? 0 : 255;   // (the cells are copied out of the table: equal or wrong)
   for (size_t i = 0; i < a.size(); ++i) worst = std::max(worst, std::abs((int)a[i] - (int)b[i]));
   return worst;
 }
 
-// P1 to P6 (and P0 with `cells`) in one dispatch, into the next of two pairs of textures.
+// This thread's own processor time in ms (0 where the system does not say).
+static double thread_cpu_ms() {
+#if defined(CLOCK_THREAD_CPUTIME_ID) && !defined(_WIN32)
+  timespec t;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0) return double(t.tv_sec) * 1e3 + double(t.tv_nsec) * 1e-6;
+#endif
+  return 0;
+}
+
+// The median cost of one picture each way: each picture is waited for (one pixel is read back), the two ways take turns and the first two of each do not count (a driver puts its
+// programs together when they are first used).
+void DisplayGl::time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatch) {
+  auto wall = [&]() { return halo_clock_ ? halo_clock_(false) : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  auto cpu = [&]() { return halo_clock_ ? halo_clock_(true) : thread_cpu_ms(); };
+  std::vector<double> took[2], worked[2];
+  made_up_picture([&](const PassPlan& pl) {
+    unsigned fbo = 0;
+    std::vector<uint8_t> px;
+    g_.GenFramebuffers(1, &fbo);
+    for (int i = 0; i < 2 * 10; ++i) {
+      const int way = (i ^ (i >> 1)) & 1;   // passes, dispatch, dispatch, passes, ...
+      const double t0 = wall(), c0 = cpu();
+      if (way == 0) {
+        small_passes(pl, idx_.now(), lvl_.now());
+        read_pixels(down_.fbo, 0, 0, 1, 1, px);
+      } else {
+        halo_compute(pl, idx_.now(), lvl_.now(), true);
+        g_.bind_fbo(FRAMEBUFFER, fbo);
+        g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cs_halo_[cs_at_], 0);
+        read_pixels(fbo, 0, 0, 1, 1, px);
+      }
+      if (i >= 4) { took[way].push_back(wall() - t0); worked[way].push_back(cpu() - c0); }
+    }
+    g_.bind_fbo(FRAMEBUFFER, 0);
+    g_.DeleteFramebuffers(1, &fbo);
+  });
+  auto median = [](std::vector<double>& v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+  passes = {median(took[0]), median(worked[0])};
+  dispatch = {median(took[1]), median(worked[1])};
+}
+
+// Which way this chip draws the halo from now on (display_gl.hpp); the words for the log are in halo_why().
+bool DisplayGl::choose_halo(HaloWay way, const std::string& dir) {
+  halo_cs_ = false;
+  if (!ready_ || way == HaloWay::Passes) { halo_why_ = "asked for"; return false; }
+  if (!can_dispatch()) { halo_why_ = "no compute shaders"; return false; }
+  std::string text = kHaloCS;
+  for (const char* t : {glsl::kFS_FIRST, glsl::kFS_ACROSS, glsl::kFS_DOWN}) { text += '\n'; text += t; }
+  HaloTrial trial(dir, driver_tag(), text);
+  const bool keeps = !dir.empty();
+  auto apart = [&]() { return cs_apart_ < 0 ? std::string("not built") : cs_apart_ > 255 ? std::string("a GL error") : std::to_string(cs_apart_) + " of 255 from the passes"; };
+  const HaloTrial::Answer a = keeps ? trial.look() : HaloTrial::kAsk;
+  if (a == HaloTrial::kDispatch) {   // tried before on this driver with these programs: nothing is compared again
+    halo_why_ = trial.why();
+    halo_cs_ = make_halo_compute(false);
+    if (!halo_cs_) halo_why_ = "not built any more";
+    return halo_cs_;
+  }
+  if (way == HaloWay::Known) {       // measured on such a chip and driver: compared with the passes, and that it held is noted for the next start
+    if (a == HaloTrial::kPasses && trial.note().compare(0, 7, "passes ") == 0) { halo_why_ = trial.why(); return false; }
+    halo_cs_ = make_halo_compute(true);
+    halo_why_ = (halo_cs_ ? "known, " : "") + apart();
+    if (keeps && trial.begin()) trial.finish(halo_cs_, halo_why_);
+    return halo_cs_;
+  }
+  if (a == HaloTrial::kPasses) { halo_why_ = trial.note() == "trying" ? "the trial did not come to its end" : trial.why(); return false; }
+  if (!keeps || !trial.begin()) { halo_why_ = "no place for the trial's note"; return false; }
+  // From here to finish() a hang of the driver or the end of the program leaves "trying" on the card.
+  halo_cs_ = make_halo_compute(true);
+  if (!halo_cs_) halo_why_ = apart();
+  else {
+    HaloTrial::Cost p, d;
+    time_halo_ways(p, d);
+    halo_cs_ = HaloTrial::cheaper(p, d) && g_.GetError() == NO_ERROR_;
+    char b[128];
+    std::snprintf(b, sizeof b, "%d of 255 from the passes, %.2f ms (%.2f at work), the passes %.2f ms (%.2f)", cs_apart_, d.wall_ms, d.cpu_ms, p.wall_ms, p.cpu_ms);
+    halo_why_ = b;
+  }
+  if (!halo_cs_) { trial.finish(false, halo_why_); return false; }
+  // A good answer is not written yet: first it draws the game's pictures (halo_compute), so that a driver that stops on one of those is found out by the next start as well.
+  trial_ = std::make_unique<HaloTrial>(trial);
+  trial_left_ = kTrialPictures;
+  return true;
+}
+
+void DisplayGl::give_up_halo(const char* why) {
+  if (!trial_) return;
+  trial_->finish(false, why);
+  trial_.reset();
+}
+
+// One plane of a picture in memory (the colours, or the light), a byte a cell: the rows from the first to the last that are not what this copy holds, in one call, and no call when it
+// holds them all. The Mali's driver takes 0.1 ms of the processor for the call, however little is sent, and as much again for a whole plane's cells. Two copies take turns: a row
+// is not written into what the chip may still read.
+void DisplayGl::send_plane(Plane& p, int unit, const uint8_t* rows) {
+  for (int y = 0; y < kH; ++y) {
+    const size_t at = size_t(y) * kW;
+    if (std::memcmp(p.have.data() + at, rows + at, kW) == 0) continue;
+    std::memcpy(p.have.data() + at, rows + at, kW);
+    for (Owed& o : p.owed) { o.first = std::min(o.first, y); o.last = std::max(o.last, y); }
+  }
+  p.at ^= 1;
+  bind(unit, p.now());
+  Owed& o = p.owed[p.at];
+  if (o.last >= o.first) g_.tex_sub(TEXTURE_2D, 0, 0, o.first, kW, o.last - o.first + 1, LUMINANCE, UNSIGNED_BYTE, p.have.data() + size_t(o.first) * kW);
+  o = Owed();
+}
+
+// The halo in one dispatch, and with `cells` the cells too, into the next of two pairs of textures.
 void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, bool cells) {
   cs_at_ ^= 1;
   g_.UseProgram(cs_p_.id);
@@ -415,19 +543,17 @@ void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   bind(kTexUnitLut, t_lut_);
   bind(kTexUnitLvl, lvl);
   const GLint mode[4] = {(GLint)pl.u_level, pl.u_plane > 0.5 ? 1 : 0, pl.wide ? 1 : 0, cells ? 1 : 0};
-  g_.Uniform4iv(cs_mode_, 1, mode);
-  g_.Uniform1i(cs_glow_, glow_mask_);
+  if (!cs_p_.stands(cs_mode_, mode, sizeof mode)) g_.Uniform4iv(cs_mode_, 1, mode);
+  set_i(cs_p_, cs_glow_, glow_mask_);
   float w[2][5] = {};
   for (int l = 0; l < (pl.wide ? 2 : 1); ++l) {
-    const BlurPass& b = pl.blur[l * 2];
-    w[l][0] = (float)b.w0;
-    for (int i = 0; i < 4; ++i) w[l][i + 1] = (float)b.w[i];
+    for (int i = 0; i < 5; ++i) w[l][i] = (float)(l ? pl.w2 : pl.w1)[i];
   }
   if (cs_fault_) w[0][0] *= 0.8f;
-  g_.Uniform1fv(cs_w1_, 5, w[0]);
-  g_.Uniform1fv(cs_w2_, 5, w[1]);
+  if (!cs_p_.stands(cs_w1_, w[0], sizeof w[0])) g_.Uniform1fv(cs_w1_, 5, w[0]);
+  if (!cs_p_.stands(cs_w2_, w[1], sizeof w[1])) g_.Uniform1fv(cs_w2_, 5, w[1]);
   const double k = pl.u_k1 + pl.u_k2;
-  g_.Uniform2f(cs_p_.u_k, (float)(pl.u_k1 / k), (float)(pl.u_k2 / k));
+  set_f(cs_p_, cs_p_.u_k, {(float)(pl.u_k1 / k), (float)(pl.u_k2 / k)});
   g_.BindBase(SHADER_STORAGE_BUFFER, 0, cs_buf_);
   g_.BindImage(0, cs_halo_[cs_at_], 0, FALSE_, 0, WRITE_ONLY, RGBA8);
   g_.BindImage(1, cs_cells_[cs_at_], 0, FALSE_, 0, WRITE_ONLY, RGBA8);
@@ -435,6 +561,7 @@ void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   g_.MemBarrier(TEXTURE_FETCH_BARRIER_BIT);
   halo_src_ = cs_halo_[cs_at_];
   if (cells) cells_src_ = cs_cells_[cs_at_];
+  if (trial_ && --trial_left_ <= 0) { trial_->finish(true, halo_why_, false); trial_.reset(); }   // (the calls before this one came back, and their pictures were shown)
 }
 
 bool DisplayGl::init(const Gles2& gl, std::string& err) {
@@ -472,8 +599,7 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   std::string e;
   const std::string vs = glsl::kVS;
   const std::string win = glsl::kVS_WIN;
-  if (!make_prog("cells", vs, glsl::kFS_CELLS, cells_p_, e) || !make_prog("emit", vs, glsl::kFS_EMIT, emit_, e) ||
-      !make_prog("blur", vs, glsl::kFS_BLUR, blur_, e) || !make_prog("halo", vs, glsl::kFS_HALO, halo_p_, e) ||
+  if (!make_prog("first", vs, glsl::kFS_FIRST, first_p_, e) || !make_prog("across", vs, glsl::kFS_ACROSS, across_p_, e) || !make_prog("down", vs, glsl::kFS_DOWN, down_p_, e) ||
       !make_prog("window", win, glsl::kFS_WIN, win_, e) || !make_prog("window without halo", win, glsl::kFS_FLAT, flat_, e) ||
       !make_prog("blit", kBlitVS, std::string(glsl::kHEAD) + kBlitFSBody, blit_, e)) {
     err = e;
@@ -482,14 +608,11 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   }
   // uniform locations, looked up once
   auto U = [&](const Prog& p, const char* n) { return (int)g_.GetUniformLocation(p.id, n); };
-  for (Prog* p : {&cells_p_, &emit_}) {
-    p->u_idx = U(*p, "u_idx"); p->u_lut = U(*p, "u_lut"); p->u_lvl = U(*p, "u_lvl");
-    p->u_level = U(*p, "u_level"); p->u_plane = U(*p, "u_plane");
-  }
-  blur_.u_tex = U(blur_, "u_tex"); blur_.u_dst = U(blur_, "u_dst"); blur_.u_off = U(blur_, "u_off");
-  blur_.u_w0 = U(blur_, "u_w0"); blur_.u_w = U(blur_, "u_w");
-  halo_p_.u_b1 = U(halo_p_, "u_b1"); halo_p_.u_b2 = U(halo_p_, "u_b2"); halo_p_.u_k = U(halo_p_, "u_k");
-  for (Prog* p : {&win_, &flat_}) { p->u_cells = U(*p, "u_cells"); p->u_v = U(*p, "u_v"); p->u_gap = U(*p, "u_gap"); }
+  first_p_.u_idx = U(first_p_, "u_idx"); first_p_.u_lut = U(first_p_, "u_lut"); first_p_.u_lvl = U(first_p_, "u_lvl");
+  first_p_.u_level = U(first_p_, "u_level"); first_p_.u_plane = U(first_p_, "u_plane");
+  for (Prog* p : {&across_p_, &down_p_}) { p->u_src = U(*p, "u_src"); p->u_tab = U(*p, "u_tab"); p->u_w0 = U(*p, "u_w0"); p->u_w = U(*p, "u_w"); }
+  down_p_.u_k = U(down_p_, "u_k");
+  for (Prog* p : {&win_, &flat_}) { p->u_cells = U(*p, "u_cells"); p->u_wide = U(*p, "u_wide"); p->u_v = U(*p, "u_v"); p->u_gap = U(*p, "u_gap"); }
   win_.u_halo = U(win_, "u_halo");
   blit_.u_tex = U(blit_, "u_tex"); blit_.u_xf = U(blit_, "u_xf");
 
@@ -500,28 +623,27 @@ bool DisplayGl::init(const Gles2& gl, std::string& err) {
   g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)(vtx.size() * sizeof(float)), vtx.data(), STATIC_DRAW);
   bind_vertices();
 
-  t_idx_ = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr);
-  t_lvl_ = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr);
+  for (Plane* p : {&idx_, &lvl_}) {
+    for (int i = 0; i < 2; ++i) { p->tex[i] = make_tex(kW, kH, LUMINANCE, NEAREST, nullptr); p->owed[i].first = 0; p->owed[i].last = kH - 1; }
+    p->have.assign((size_t)kW * kH, 0);
+  }
   t_lut_ = make_tex(16, 256, RGBA, NEAREST, nullptr);
-  make_target(A_, 80, 72, LINEAR);
-  make_target(B_, 80, 72, LINEAR);
-  make_target(C_, 40, 36, LINEAR);
-  make_target(D_, 40, 36, LINEAR);
-  make_target(halo_, 80, 72, LINEAR);
-  make_target(cells_, kW, kH, NEAREST);
-  info_.bloom_ok = A_.ok && B_.ok && C_.ok && D_.ok && halo_.ok;   // incomplete: no bloom
-  if (!cells_.ok) {
-    err = "the 160x144 framebuffer is incomplete";
+  make_target(first_, 240, kH, NEAREST);
+  make_target(across_, 120, 72, LINEAR);
+  make_target(down_, 120, 72, LINEAR);
+  info_.bloom_ok = across_.ok && down_.ok;   // incomplete: no bloom
+  if (!first_.ok) {
+    err = "the 240x144 framebuffer is incomplete";
     free_all();
     return false;
   }
-  const uint8_t black[4] = {0, 0, 0, 255};
-  t_black_ = make_tex(1, 1, RGBA, NEAREST, black);
+  t_tab_ = make_tex(kHaloTableW, kHaloTableH, RGBA, NEAREST, nullptr);
+  tab_sig_[0] = tab_sig_[1] = -1;
 
   ready_ = true;
   lut_.assign(kLutBytes, 0);
-  if (halo_cs_) make_halo_compute();
-  if (have_look_) upload_lut(nullptr);
+  if (halo_cs_) make_halo_compute(true);
+  if (have_look_) { upload_lut(nullptr); upload_table(P_); }
   info_.init_gl_error = g_.GetError();
   return true;
 }
@@ -533,15 +655,17 @@ void DisplayGl::free_all() {
     if (t.fbo) { g_.DeleteFramebuffers(1, &t.fbo); t.fbo = 0; }
     t = Target();
   };
-  for (Target* t : {&A_, &B_, &C_, &D_, &halo_, &cells_, &comp_t_}) del_target(*t);
-  for (unsigned* t : {&t_idx_, &t_lvl_, &t_lut_, &t_black_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
+  for (Target* t : {&first_, &across_, &down_, &comp_t_}) del_target(*t);
+  for (unsigned* t : {&idx_.tex[0], &idx_.tex[1], &lvl_.tex[0], &lvl_.tex[1], &t_lut_, &t_tab_, &border_tex_, &cpu_cells_[0], &cpu_cells_[1], &cpu_halo_[0], &cpu_halo_[1], &cs_halo_[0], &cs_halo_[1], &cs_cells_[0], &cs_cells_[1]}) del_tex(*t);
   cells_src_ = halo_src_ = 0;
   if (verts_) { g_.DeleteBuffers(1, &verts_); verts_ = 0; }
+  if (border_verts_) { g_.DeleteBuffers(1, &border_verts_); border_verts_ = 0; }
+  n_border_verts_ = 0;
   if (begun_) { g_.DeleteSync(begun_); begun_ = nullptr; }
   if (cs_buf_) { g_.DeleteBuffers(1, &cs_buf_); cs_buf_ = 0; }
   cs_state_ = 0;
   cs_apart_ = -1;
-  for (Prog* p : {&cells_p_, &emit_, &blur_, &halo_p_, &win_, &flat_, &blit_, &cs_p_}) {
+  for (Prog* p : {&first_p_, &across_p_, &down_p_, &win_, &flat_, &blit_, &cs_p_}) {
     if (p->id) g_.DeleteProgram(p->id);
     *p = Prog();
   }
@@ -554,6 +678,7 @@ void DisplayGl::free_all() {
 }
 
 void DisplayGl::destroy() {
+  if (trial_) { trial_->finish(true, halo_why_); trial_.reset(); }   // the program is left in good order
   if (g_.complete()) free_all();
   ready_ = false;
 }
@@ -569,6 +694,17 @@ void DisplayGl::upload_lut(const uint8_t* lut) {
   g_.tex_sub(TEXTURE_2D, 0, 0, 0, 16, 256, RGBA, UNSIGNED_BYTE, lut_.data());
 }
 
+// The weights of the halo's level 2 for the passes, made again when a look has other blurs.
+void DisplayGl::upload_table(const PresetDef& P) {
+  if (!ready_ || (tab_sig_[0] == P.sig1 && tab_sig_[1] == P.sig2)) return;
+  tab_sig_[0] = P.sig1;
+  tab_sig_[1] = P.sig2;
+  std::vector<uint8_t> t((size_t)kHaloTableW * kHaloTableH * 4);
+  halo_table(P.sig1, P.sig2, t.data());
+  bind(0, t_tab_);
+  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kHaloTableW, kHaloTableH, RGBA, UNSIGNED_BYTE, t.data());
+}
+
 void DisplayGl::set_palette(const uint8_t pal64[64], const uint8_t glow32[32], bool rebuild) {
   std::memcpy(pal_, pal64, 64);
   std::memcpy(glow_, glow32 ? glow32 : kDefaultGlow, 32);
@@ -580,6 +716,7 @@ void DisplayGl::set_look(const PresetDef& P_eff, int floor, const uint8_t* lut) 
   floor_ = floor;
   have_look_ = true;
   upload_lut(lut);
+  upload_table(P_eff);
 }
 
 bool DisplayGl::ensure_composite(int s) {
@@ -605,29 +742,53 @@ bool DisplayGl::ensure_composite(int s) {
   return comp_ok_;
 }
 
-void DisplayGl::cell_uniforms(const Prog& p, double level, double plane) {
-  g_.Uniform1i(p.u_idx, kTexUnitIdx);
-  g_.Uniform1i(p.u_lut, kTexUnitLut);
-  g_.Uniform1i(p.u_lvl, kTexUnitLvl);
-  g_.Uniform1f(p.u_level, (float)level);
-  g_.Uniform1f(p.u_plane, (float)plane);
+// A uniform belongs to its program, and nobody else sets these: what stands already is not handed to the driver again (it would copy the program's whole block for the next draw).
+bool DisplayGl::Prog::stands(int loc, const void* v, size_t n) {
+  for (Held& h : held)
+    if (h.loc == loc) {
+      if (h.n == n && std::memcmp(h.v, v, n) == 0) return true;
+      h.n = n;
+      std::memcpy(h.v, v, n);
+      return false;
+    }
+  Held h;
+  h.loc = loc;
+  h.n = n;
+  std::memcpy(h.v, v, n);
+  held.push_back(h);
+  return false;
+}
+void DisplayGl::set_i(Prog& p, int loc, int v) { if (!p.stands(loc, &v, sizeof v)) g_.Uniform1i(loc, v); }
+void DisplayGl::set_f(Prog& p, int loc, std::initializer_list<float> v) {
+  if (p.stands(loc, v.begin(), v.size() * sizeof(float))) return;
+  const float* f = v.begin();
+  if (v.size() == 1) g_.Uniform1f(loc, f[0]);
+  else if (v.size() == 2) g_.Uniform2f(loc, f[0], f[1]);
+  else g_.Uniform4f(loc, f[0], f[1], f[2], f[3]);
 }
 
-void DisplayGl::blur(const Target& src, const Target& dst, const BlurPass& b) {
-  into(dst.fbo, dst.w, dst.h);
-  g_.UseProgram(blur_.id);
-  bind(0, src.tex);
-  g_.Uniform1i(blur_.u_tex, 0);
-  g_.Uniform2f(blur_.u_dst, (float)dst.w, (float)dst.h);
-  g_.Uniform2f(blur_.u_off, (float)b.off_x, (float)b.off_y);
-  g_.Uniform1f(blur_.u_w0, (float)b.w0);
-  g_.Uniform4f(blur_.u_w, (float)b.w[0], (float)b.w[1], (float)b.w[2], (float)b.w[3]);
-  g_.draw(TRIANGLE_STRIP, 0, 4);
+void DisplayGl::cell_uniforms(Prog& p, double level, double plane) {
+  set_i(p, p.u_idx, kTexUnitIdx);
+  set_i(p, p.u_lut, kTexUnitLut);
+  set_i(p, p.u_lvl, kTexUnitLvl);
+  set_f(p, p.u_level, {(float)level});
+  set_f(p, p.u_plane, {(float)plane});
+}
+
+// What P2 and P3 have in common: the texture they read, the table, the weights of level 1.
+void DisplayGl::sum_uniforms(Prog& p, unsigned src, const PassPlan& pl) {
+  g_.UseProgram(p.id);
+  bind(0, src);
+  set_i(p, p.u_src, 0);
+  bind(1, t_tab_);
+  set_i(p, p.u_tab, 1);
+  set_f(p, p.u_w0, {(float)pl.w1[0]});
+  set_f(p, p.u_w, {(float)pl.w1[1], (float)pl.w1[2], (float)pl.w1[3], (float)pl.w1[4]});
 }
 
 void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
   if (ov_idx_) {
-    // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P1..P6) is not known without reading the picture back, and the
+    // A shader frame has no bytes to look at, so whether a cell glows (the halo passes P2 and P3) is not known without reading the picture back, and the
     // look must not change: the halo is drawn. EMBER_SHADER_NOHALO=1 leaves it out, to measure what it costs (that changes the look).
     static const bool no_halo = std::getenv("EMBER_SHADER_NOHALO") != nullptr;
     draw_gpu(st_in, ov_idx_, ov_lvl_, !no_halo && lut_glow_);
@@ -639,17 +800,13 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   st.level = std::max(0, std::min(100, st.level));
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
   if (halo_cpu_ && !force_bloom_) { draw_cpu(st, fb, plane); return; }
-  bind(kTexUnitIdx, t_idx_);
-  g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, fb);
-  if (st.plane) {
-    bind(kTexUnitLvl, t_lvl_);
-    g_.tex_sub(TEXTURE_2D, 0, 0, 0, kW, kH, LUMINANCE, UNSIGNED_BYTE, plane);
-  }
-  passes(st, t_idx_, t_lvl_, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
+  send_plane(idx_, kTexUnitIdx, fb);
+  if (st.plane) send_plane(lvl_, kTexUnitLvl, plane);
+  passes(st, idx_.now(), lvl_.now(), st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
 }
 
 // The picture of a frame in memory without a small pass: the cells (160x144) and, when something glows, the halo (80x72) are worked out by HaloCpu and
-// uploaded, and P7 reads them. What P0..P6 would make, to within the limits of pocket_display_gl_test. Two pairs of textures take turns, so an upload does
+// uploaded, and P4 reads them. What P1..P3 would make, to within the limits of pocket_display_gl_test. Two pairs of textures take turns, so an upload does
 // not wait for the frame before it. EMBER_HALO_STAT=1 prints the mean time of the cells and of the halo every 120 pictures.
 void DisplayGl::draw_cpu(const DrawState& st, const uint8_t* fb, const uint8_t* plane) {
   static const bool stat = std::getenv("EMBER_HALO_STAT") != nullptr;
@@ -703,69 +860,60 @@ void DisplayGl::draw_gpu(const DrawState& st_in, unsigned idx, unsigned lvl, boo
   passes(st, idx, lvl ? lvl : idx, glows, lvl != 0);
 }
 
-// P0..P6 from the index and level textures; present() draws P7 from what they leave
+// The small passes from the index and level textures; present() draws the window from what they leave
 void DisplayGl::passes(const DrawState& st, unsigned idx, unsigned lvl, bool glows, bool hook) {
   const PassPlan pl = plan_passes(st, P_, floor_, info_.bloom_ok && glows);
   last_ = pl;
   drawn_ = true;
   const unsigned fused = hook && p0_hook_ ? p0_hook_(t_lut_, pl.u_level) : 0;
-  cells_src_ = fused ? fused : cells_.tex;
+  cells_src_ = fused;
   halo_src_ = 0;
   if (pl.bloom && halo_compute_on()) { halo_compute(pl, idx, lvl, !fused); return; }
+  if (fused && !pl.bloom) return;   // a fused picture brings its cells, and nothing else is wanted
+  cells_src_ = 0;                   // with a halo P1 is needed anyway, and makes them once more beside the emission, where the window looks for both
+  small_passes(pl, idx, lvl);
+}
+
+// P1 to P3 (display.js draw()): the cells and, with a halo, the halo, in the left two thirds of first_ and down_.
+void DisplayGl::small_passes(const PassPlan& pl, unsigned idx, unsigned lvl) {
   bind_vertices();
   g_.ClearColor(0, 0, 0, 1);
+  into(first_.fbo, pl.bloom ? 240 : kW, kH);                                // P1
+  g_.UseProgram(first_p_.id);
   bind(kTexUnitIdx, idx);
   bind(kTexUnitLut, t_lut_);
   bind(kTexUnitLvl, lvl);
-  if (!fused) cells_pass(pl);
-  if (pl.bloom) halo_passes(pl);
-}
-
-// (the index, the table and the levels are bound to their units, the vertices and the clear colour set)
-void DisplayGl::cells_pass(const PassPlan& pl) {
-  into(cells_.fbo, cells_.w, cells_.h);                                     // P0
-  g_.UseProgram(cells_p_.id);
-  cell_uniforms(cells_p_, pl.u_level, pl.u_plane);
+  cell_uniforms(first_p_, pl.u_level, pl.u_plane);
   g_.draw(TRIANGLE_STRIP, 0, 4);
-}
-
-void DisplayGl::halo_passes(const PassPlan& pl) {
-  into(A_.fbo, A_.w, A_.h);                                                 // P1
-  g_.UseProgram(emit_.id);
-  cell_uniforms(emit_, pl.u_level, pl.u_plane);
+  if (!pl.bloom) return;
+  into(across_.fbo, pl.wide ? 120 : 80, 72);                                // P2
+  sum_uniforms(across_p_, first_.tex, pl);
   g_.draw(TRIANGLE_STRIP, 0, 4);
-  blur(A_, B_, pl.blur[0]);                                                 // P2
-  blur(B_, A_, pl.blur[1]);                                                 // P3: level 1 in A
-  if (pl.wide) {
-    blur(A_, C_, pl.blur[2]);                                               // P4: 2x2 block means, 40x36
-    blur(C_, D_, pl.blur[3]);                                               // P5: level 2 in D
-  }
   const double k = pl.u_k1 + pl.u_k2;
-  into(halo_.fbo, halo_.w, halo_.h);                                        // P6
-  g_.UseProgram(halo_p_.id);
-  bind(0, A_.tex);
-  bind(1, pl.wide ? D_.tex : t_black_);
-  g_.Uniform1i(halo_p_.u_b1, 0);
-  g_.Uniform1i(halo_p_.u_b2, 1);
-  g_.Uniform2f(halo_p_.u_k, (float)(pl.u_k1 / k), (float)(pl.u_k2 / k));
+  into(down_.fbo, 81, 72);                                                  // P3
+  sum_uniforms(down_p_, across_.tex, pl);
+  set_f(down_p_, down_p_.u_k, {(float)(pl.u_k1 / k), (float)(kHaloLevel2 * pl.u_k2 / k)});
   g_.draw(TRIANGLE_STRIP, 0, 4);
 }
 
-// P7: the picture of the last draw() over the whole viewport in force
+// P4: the picture of the last draw() over the whole viewport in force
 void DisplayGl::draw_window() {
   const PassPlan& pl = last_;
-  const Prog& p = pl.bloom ? win_ : flat_;
+  Prog& p = pl.bloom ? win_ : flat_;
   const bool fx = pl.u_fx > 0;
   g_.UseProgram(p.id);
-  bind(0, cells_src_ ? cells_src_ : cells_.tex);
-  g_.Uniform1i(p.u_cells, 0);
+  // Cells and halo lie in textures of their own size (a fused picture's cells, what the dispatch or the processor made), or both in the left two thirds of the passes' targets.
+  const bool own = cells_src_ != 0;
+  bind(0, own ? cells_src_ : first_.tex);
+  set_i(p, p.u_cells, 0);
+  set_f(p, p.u_wide, {own ? 1.0f : 2.0f / 3.0f});
   if (pl.bloom) {
-    bind(1, halo_src_ ? halo_src_ : halo_.tex);
-    g_.Uniform1i(p.u_halo, 1);
+    bind(1, halo_src_ ? halo_src_ : down_.tex);
+    set_i(p, p.u_halo, 1);
   }
-  g_.Uniform2f(p.u_v, fx ? (float)pl.u_vig : 0.0f, (float)pl.u_gain);
+  set_f(p, p.u_v, {fx ? (float)pl.u_vig : 0.0f, (float)pl.u_gain});
   const double lit = 1 - (fx ? pl.u_gap : 0.0);
-  g_.Uniform4f(p.u_gap, (float)(1 / pl.u_s), (float)lit, (float)std::sqrt(lit), (float)(pl.u_k1 + pl.u_k2));
+  set_f(p, p.u_gap, {(float)(1 / pl.u_s), (float)lit, (float)std::sqrt(lit), (float)(pl.u_k1 + pl.u_k2)});
   g_.draw(TRIANGLES, 4, n_verts_ - 4);
 }
 
@@ -800,21 +948,39 @@ bool DisplayGl::update_border_rect(const uint32_t* abgr, int W, int x0, int y0, 
 
 void DisplayGl::blit(unsigned tex, const float xf[4]) {
   bind(0, tex);
-  g_.Uniform1i(blit_.u_tex, 0);
-  g_.Uniform4f(blit_.u_xf, xf[0], xf[1], xf[2], xf[3]);
+  set_i(blit_, blit_.u_tex, 0);
+  set_f(blit_, blit_.u_xf, {xf[0], xf[1], xf[2], xf[3]});
   g_.draw(TRIANGLE_STRIP, 0, 4);
 }
 
-// The border texture, only where the picture x, y, w, h is not: four strips, each sampled texel for pixel.
+// The border texture, only where the picture x, y, w, h is not: four strips in one draw (each draw call is 0.12 ms of the main thread on the Mali's driver), sampled texel for
+// pixel. The corners are made when the window or the picture's place changes.
 void DisplayGl::draw_border(int W, int H, int x, int y, int w, int h) {
-  g_.UseProgram(blit_.id);
-  const int strip[4][4] = {{0, 0, W, y}, {0, y + h, W, H - y - h}, {0, y, x, h}, {x + w, y, W - x - w, h}};   // y down
-  for (const auto& r : strip) {
-    if (r[2] <= 0 || r[3] <= 0) continue;
-    g_.Viewport(r[0], H - r[1] - r[3], r[2], r[3]);
-    const float xf[4] = {(float)r[2] / W, -(float)r[3] / H, (float)r[0] / W, (float)(r[1] + r[3]) / H};   // texture row 0 is the window's top
-    blit(border_tex_, xf);
+  const int at[6] = {W, H, x, y, w, h};
+  if (!border_verts_) g_.GenBuffers(1, &border_verts_);
+  g_.BindBuffer(ARRAY_BUFFER, border_verts_);
+  if (!n_border_verts_ || std::memcmp(at, border_at_, sizeof at) != 0) {
+    const int strip[4][4] = {{0, 0, W, y}, {0, y + h, W, H - y - h}, {0, y, x, h}, {x + w, y, W - x - w, h}};   // y down
+    std::vector<float> v;
+    for (const auto& r : strip) {
+      if (r[2] <= 0 || r[3] <= 0) continue;
+      const float l = 2.0f * r[0] / W - 1, t = 1 - 2.0f * r[1] / H, e = 2.0f * (r[0] + r[2]) / W - 1, b = 1 - 2.0f * (r[1] + r[3]) / H;
+      for (const float q : {l, b, e, b, l, t, l, t, e, b, e, t}) v.push_back(q);
+    }
+    g_.BufferData(ARRAY_BUFFER, (GLsizeiptr)(v.size() * sizeof(float)), v.data(), STATIC_DRAW);
+    n_border_verts_ = (int)(v.size() / 2);
+    std::memcpy(border_at_, at, sizeof at);
   }
+  if (n_border_verts_ > 0) {
+    g_.VertexAttribPointer(0, 2, FLOAT, 0, 0, nullptr);
+    g_.UseProgram(blit_.id);
+    bind(0, border_tex_);
+    set_i(blit_, blit_.u_tex, 0);
+    set_f(blit_, blit_.u_xf, {1, -1, 0, 1});                                    // texture row 0 is the window's top
+    g_.draw(TRIANGLES, 0, n_border_verts_);
+  }
+  g_.BindBuffer(ARRAY_BUFFER, verts_);
+  g_.VertexAttribPointer(0, 2, FLOAT, FALSE_, 16, nullptr);
 }
 
 void DisplayGl::present(unsigned target_fbo, int W, int H, int x, int y, int w, int h, bool nearest) {

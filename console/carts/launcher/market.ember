@@ -188,7 +188,7 @@ fn draw_filter_pill() {
     let mut f: i64 = g_m_filter;
     let mut bcol: i64 = 4;
     if (f == 1) { bcol = 13; }
-    else if (f == 2) { bcol = ((g_tick / 10) % 2 == 0) ? 15 : 13; }
+    else if (f == 2) { bcol = ((g_tick / 9) % 2 == 0) ? 15 : 13; }
     else if (f == 3) { bcol = 12; }
     color(2);
     rect(54, 5, 58, 12);
@@ -265,7 +265,7 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
     if (selected) {
         color(2);
         rect(x, y, w, h);
-        let mut bcol: i64 = ((g_tick / 8) % 2 == 0) ? 12 : 13;
+        let mut bcol: i64 = ((g_tick / 9) % 2 == 0) ? 12 : 13;
         if (g_launch_flash > 0) { bcol = 14; }
         color(bcol);
         rectb(x, y, w, h);
@@ -311,13 +311,13 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
         cursor(bx - 2, by + 2);
         text("[INST]");
     } else if (kind == 1 && inst != 1) {
-        color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+        color(((g_tick / 9) % 2 == 0) ? 15 : 13);
         rect(bx - 4, by, 29, 9);
         color(0);
         cursor(bx - 2, by + 2);
         text("[BOOT]");
     } else if (inst == 2) {
-        color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+        color(((g_tick / 9) % 2 == 0) ? 15 : 13);
         rect(bx, by, 25, 9);
         color(0);
         cursor(bx + 2, by + 2);
@@ -375,7 +375,7 @@ fn draw_market_card(idx: i64, row: i64, selected: bool) {
         draw_vcode(ivc, x + 32, y + 22);
         color(12);
         text(" -> ");
-        color(((g_tick / 10) % 2 == 0) ? 15 : 13);
+        color(((g_tick / 9) % 2 == 0) ? 15 : 13);
         market_draw_version(idx, x + 32 + vcode_width(ivc) + 16, y + 22);
     } else {
         color(12);
@@ -450,7 +450,7 @@ fn draw_market_banner(mcount: i64, vcount: i64) {
 
     let mut latest_rt: i64 = market_info(-1, 0);
     if (latest_rt > runtime_version()) {
-        color(((g_tick / 14) % 2 == 0) ? 10 : 13);
+        color(((g_tick / 15) % 2 == 0) ? 10 : 13);
         cursor(12, 102);
         text("NEWER RUNTIME AVAILABLE!");
     } else if (mcount <= 0) {
@@ -532,7 +532,7 @@ fn draw_market_list(mcount: i64, vcount: i64) {
     }
 
     if (vcount > 2) {
-        let mut blink: i64 = (g_tick / 16) % 2;
+        let mut blink: i64 = (g_tick / 15) % 2;
         if (g_m_scroll > 0) {
             color(blink == 0 ? 15 : 13);
             cursor(155, 26);
@@ -569,7 +569,7 @@ fn draw_market_footer() {
 
     // Runtime version, or a pulsing alert when the market lists a newer runtime
     if (market_info(-1, 0) > runtime_version()) {
-        color(((g_tick / 10) % 2 == 0) ? 10 : 13);
+        color(((g_tick / 9) % 2 == 0) ? 10 : 13);
         cursor(126, 136);
         text("NEW RT!");
     } else {

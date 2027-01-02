@@ -3,6 +3,8 @@
 **Status:** plan, 2026-12-23, changed the same day after its review. Built the same day on `feat/arm-speed` (section 10): steps 1, 3, 4, 5a, 6, the halo of step 2 and 5b without G4. Not merged. Open: the user's yes on the picture pairs (step 2), the battery run (M), G4, and section 4.3 before level 2 becomes the default. In the sections above, every number is from a prototype
 or a bench program on the user's handheld unless it says otherwise.
 
+**Since 2027-01-01 step 2 is closed another way:** the halo stays on the chip, in one dispatch where a chip can, in three passes elsewhere (`plan_DISPLAY.md`, section 19). On this chip the dispatch costs 0.6 to 0.9 ms a picture less than the halo on the processor, which remains as a switch (`EMBER_HALO=cpu`).
+
 **Why:** the user, 2026-12-23: "I bet that the arm chips that these game consoles use have modern instructions for matrix multiplication and other such optimizations we can use", and after the first results: "Shaving off 1ms is HUGE! and a 5% win is not nothing. Are there any tradeoffs? Maybe we can make it an optional compiler flag?"
 
 **Measured on:** Gaminja ANS13, Rockchip RK3326, four Cortex-A35 cores at a fixed 1.296 GHz, Mali-G31, old-glibc cross build with gcc 12.2, `-O3`. The two ArkOS handhelds have the same chip. A frame is 16.7 ms.

@@ -36,11 +36,13 @@ class GlPresenter {
   bool recover(std::string& stage, std::string& reason);
   // before open(): the folder of the saved GPU programs; bring_up (open and recover) hands it to the display and the shader pipeline
   void set_program_dir(const std::string& d) { program_dir_ = d; }
+  void set_may_try(bool on) { may_try_ = on; }   // before open: a chip nobody has tried may be tried for the halo's dispatch (not in a run of a fixed number of ticks: a test's pictures must not hang on a measured time)
   static void* get_proc(const char* name, void*) { return SDL_GL_GetProcAddress(name); }
 
  private:
   bool notify_ = true;   // the context was made with reset notifications asked for
   bool bring_up(std::string& stage, std::string& reason);
+  bool may_try_ = false;
   std::string program_dir_;   // where the saved GPU programs are (empty: none); applied in bring_up
   bool attempt(const char* title, int x, int y, int w, int h, Uint32 flags, bool full_attrs, int major, std::string& stage, std::string& reason);
 };

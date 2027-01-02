@@ -23,6 +23,8 @@
 
 namespace ember::display::today {
 
+struct BlurPass { double off_x = 0, off_y = 0, w0 = 0, w[4] = {0, 0, 0, 0}; };   // one of the four blur passes of then
+
 class DisplayGl {
  public:
   struct Info {

@@ -84,6 +84,36 @@ void gauss9(double sigma, double out[5]) {
   for (int k = 0; k < 5; ++k) out[k] /= sum;
 }
 
+void halo_table(double sig1, double sig2, uint8_t out[kHaloTableW * kHaloTableH * 4]) {
+  constexpr int kTaps = 24;
+  double w1[5], w2[5];
+  gauss9(sig1, w1);
+  gauss9(sig2, w2);
+  auto at = [](int i, int n) { return i < 0 ? 0 : i >= n ? n - 1 : i; };
+  auto one = [&](double* acc, int i, int n, double w) { for (int k = -4; k <= 4; ++k) acc[at(i + k, n)] += w * w1[std::abs(k)]; };
+  auto put = [&](int row, const double* acc, int n, int first) {
+    double v[kTaps] = {};
+    for (int i = 0; i < n; ++i) v[at(i - first, kTaps)] += acc[i];
+    int q[kTaps], sum = 0, big = 0;
+    for (int t = 0; t < kTaps; ++t) { q[t] = (int)std::floor(v[t] * 65535 + 0.5); sum += q[t]; if (q[t] > q[big]) big = t; }
+    q[big] += 65535 - sum;
+    for (int t = 0; t < kTaps; ++t) { uint8_t* o = out + row * kHaloTableW * 4 + t * 2; o[0] = (uint8_t)(q[t] >> 8); o[1] = (uint8_t)(q[t] & 255); }
+  };
+  for (int X = 0; X < 40; ++X) {
+    double acc[80] = {};
+    for (int k = -4; k <= 4; ++k) { const int c = 2 * (X + k) + 1; const double w = 0.5 * w2[std::abs(k)]; one(acc, at(c - 1, 80), 80, w); one(acc, at(c, 80), 80, w); }
+    put(X, acc, 80, 2 * X - 11);
+  }
+  for (int y = 0; y < 72; ++y) {
+    double acc[72] = {};
+    const int m = y >> 1, odd = y & 1;
+    const struct { int row; double part; } half[2] = {{at(m, 36), 0.75}, {at(odd ? m + 1 : m - 1, 36), 0.25}};
+    for (const auto& h : half)
+      for (int k = -4; k <= 4; ++k) { const int r = at(h.row + k, 36); const double w = 0.5 * h.part * w2[std::abs(k)]; one(acc, 2 * r, 72, w); one(acc, 2 * r + 1, 72, w); }
+    put(40 + y, acc, 72, y - 12 + odd);
+  }
+}
+
 double gap_eff(double gap, int s) {
   return s < 3 ? 0.0 : gap * std::min(1.0, (11.0 / 36) * s * s / (2 * s - 1));
 }
@@ -148,24 +178,8 @@ PassPlan plan_passes(const DrawState& st, const PresetDef& eff, int /*floor*/, b
   p.u_vig = eff.vig;
   p.u_k1 = p.bloom ? k1 : 0;
   p.u_k2 = p.wide ? k2 : 0;
-  if (p.bloom) {
-    double w1[5], w2[5];
-    gauss9(eff.sig1, w1);
-    gauss9(eff.sig2, w2);
-    auto set = [](BlurPass& b, double ox, double oy, int dw, int dh, const double* w) {
-      b.off_x = ox; b.off_y = oy; b.dst_w = dw; b.dst_h = dh;
-      b.w0 = w[0];
-      for (int i = 0; i < 4; ++i) b.w[i] = w[i + 1];
-    };
-    set(p.blur[0], 1.0 / 80, 0, 80, 72, w1);   // P2 A -> B
-    set(p.blur[1], 0, 1.0 / 72, 80, 72, w1);   // P3 B -> A (level 1 in A)
-    p.n_blur = 2;
-    if (p.wide) {
-      set(p.blur[2], 2.0 / 80, 0, 40, 36, w2); // P4 A -> C: 2x2 block means
-      set(p.blur[3], 0, 1.0 / 36, 40, 36, w2); // P5 C -> D (level 2 in D)
-      p.n_blur = 4;
-    }
-  }
+  if (p.bloom) gauss9(eff.sig1, p.w1);
+  if (p.wide) gauss9(eff.sig2, p.w2);
   return p;
 }
 
