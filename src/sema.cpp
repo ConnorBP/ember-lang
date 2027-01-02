@@ -3524,16 +3524,22 @@ struct Checker {
     bool tc_holds_list(const Type* t, int depth = 0);
     void tc_reject_list_holder(const Type* t, const std::string& what, const Loc& loc);
     bool tc_may_run_code(const Expr& e) const;
-    // Which script functions may make a list or a map longer, themselves or through what they call (tc_find_growers; only filled when the program has lists)
-    std::vector<uint8_t> tc_growers;
-    void tc_find_growers();
-    bool tc_may_grow(const Expr& e) const;
-    // `es[0].pool[f()]`: the element of the list was found before f() ran; when f() makes the list longer, the element lies somewhere else by then
-    void tc_refuse_growing_index(const Expr& base, const Expr& index) {
-        if (!tc_growers.empty() && tc_list_storage(base) && tc_may_run_code(index) && tc_may_grow(index))
-            sema_err("this index calls a function that can make a list longer, and the list element it looks into may move while it runs: compute it into a "
-                     "local first (`let i = f(); es[0].pool[i]`)", index.loc.line, index.loc.col);
-    }
+    // `es[0].pool[f()]`: the element of the list is found before f() runs. When f() makes the list longer the element lies somewhere else by then, and the
+    // write is lost. Whether f() can do that is known when every function has been checked: the places are noted here, and tc_check_moving_elements decides.
+    // A list is known by its type and by where it lives: the global that holds it, "#2" for the third parameter of the function, "*" when that is not plain.
+    struct TcListKey { std::string core, root; };
+    struct TcCalls {   // what an expression or a function can run
+        struct Script { int slot; std::vector<std::pair<size_t, std::string>> lists; };   // a script function, and where the lists live that it is handed
+        std::vector<Script> scripts;
+        std::vector<size_t> handles;   // calls through a handle or a lambda, by the number of arguments
+        bool any_handle = false;       // coroutine_next and the like: whatever function was handed over
+    };
+    struct TcMovingIndex { Loc loc; int slot; std::vector<TcListKey> lists; TcCalls calls; };   // slot: of the function it stands in
+    std::vector<TcMovingIndex> tc_moving_indexes;
+    void tc_add_call(const CallExpr& c, const FuncDecl* f, TcCalls& out) const;
+    void tc_list_keys(const Expr& path, const FuncDecl* f, bool innermost, std::vector<TcListKey>& out) const;
+    void tc_note_moving_index(const Expr& base, const Expr& index);
+    void tc_check_moving_elements();
     bool tc_empty_value(const Type& t) const;
     std::unordered_map<std::string, bool> tc_holds_cache;
     bool tc_any_map_known = false, tc_any_map_val = false;
@@ -7247,8 +7253,9 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
             // two texts were dealt with above. What is left would compare where the two lie in memory (and never how long they are)
             sema_err(lt->is_slice
                 ? "two views (" + lt->to_string() + " and " + rt->to_string() + ") cannot be compared as a whole: it would compare where they lie in memory, "
-                  "not what they hold; compare len(...) and then the elements"
-                : std::string("two lambdas cannot be compared: each holds its own captured values; keep a number or an enum beside them that says which one it is"),
+                  "not what they hold; compare the lengths, `len(a) == len(b)`, and then the elements in a loop, `a[i] == b[i]`"
+                : std::string("two lambdas cannot be compared: each holds its own captured values; keep a number or an enum beside each that says which one it is, "
+                              "and compare that (two function handles, `&f` and `&g`, can be compared)"),
                 b->loc.line, b->loc.col);
             e.ty = &type_bool(); return e.ty;
         }
@@ -7834,7 +7841,7 @@ const Type* Checker::check_index_expr(Expr& e, IndexExpr* ix) {
     const Type* it = pre_it ? pre_it : check_expr(*ix->index);
     if (!is_num_int(it))
         sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
-    if (!ix->tc_list) tc_refuse_growing_index(*ix->base, *ix->index);
+    if (!ix->tc_list) tc_note_moving_index(*ix->base, *ix->index);
     if (ix->tc_list && tc_may_run_code(*ix->index))
         sema_err("the index of a list calls a function, and the list may move while it runs: compute it into a local first "
             "(`let i = f(); xs[i]`)", ix->index->loc.line, ix->index->loc.col);
@@ -7939,7 +7946,7 @@ const Type* Checker::check_view_expr(Expr& e, ViewExpr* v) {
         if (!is_num_int(it))
             sema_err("sub-slice bound must be an integer (got " + (it ? it->to_string() : "?") + ")",
                 (*bound)->loc.line, (*bound)->loc.col);
-        else tc_refuse_growing_index(*v->base, **bound);
+        else tc_note_moving_index(*v->base, **bound);
     }
     if (bt && bt->is_slice && bt->elem) {
         e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
@@ -12753,7 +12760,6 @@ SemaResult sema(Program& prog,
 
     c.fn_err_start = c.errs.size();
     try {
-    c.tc_find_growers();
     for (auto& f : prog.funcs) {
         if (!f.is_lambda) c.check_func(f);
     }
@@ -12805,6 +12811,7 @@ SemaResult sema(Program& prog,
     if (c.len_struct_callable) c.resolve_pending_len_calls();
     c.resolve_tc_calls();   // GA-LANG-14: any handled len / cap call still nested in an expression
     c.tc_check_list_reentry();   // GA-LANG-14 phase 2: a local list is one hidden global: no re-entry, no yield
+    c.tc_check_moving_elements();   // `es[0].pool[f()]` where f makes es longer
     for (auto& hg : c.tc_hidden_globals) prog.globals.push_back(std::move(hg));   // the hosts size the globals block from these
     c.tc_hidden_globals.clear();
     {   // A host without lists or maps: say that once per type, and drop what only follows from it (the natives the rewrites call
@@ -13134,10 +13141,11 @@ void Checker::tc_check_callable_type(const Type* t, const Loc& loc, int depth) {
 const Type* Checker::tc_peek(const Expr& path) {
     ExprPtr clone = tc::clone_pure(path);
     if (!clone) return nullptr;
-    const size_t e0 = errs.size(), w0 = warns.size();
+    const size_t e0 = errs.size(), w0 = warns.size(), m0 = tc_moving_indexes.size();
     const Type* t = check_expr(*clone);
     errs.resize(e0);
     warns.resize(w0);
+    tc_moving_indexes.resize(m0);
     tc_probes.push_back(std::move(clone));
     return t;
 }
@@ -13699,108 +13707,235 @@ bool Checker::tc_may_run_code(const Expr& e) const {
     return found;
 }
 
-// Before any body is checked (so that the answer does not depend on the order of the functions): who calls push, insert, resize or reserve on a
-// growable list, puts a key into a map or copies a list; then everybody who calls those, by name. What cannot be told counts as "may grow".
-void Checker::tc_find_growers() {
-    tc_growers.clear();
-    if (!prog) return;
-    bool any = false;
-    for (const auto& sd : prog->structs) any = any || (sd.synthesized && tc::is_growable_name(sd.name));
-    if (!any) return;
-    const size_t n = prog->funcs.size();
-    tc_growers.assign(n, 0);
-    std::unordered_map<std::string, std::vector<uint32_t>> by_name;
-    for (uint32_t i = 0; i < n; ++i) if (!prog->funcs[i].is_lambda) by_name[prog->funcs[i].name].push_back(i);
-    std::vector<std::vector<uint32_t>> callers(n);
-    std::vector<uint32_t> todo;
-    for (uint32_t i = 0; i < n; ++i) {
-        const FuncDecl& f = prog->funcs[i];
-        std::unordered_map<std::string, const Type*> own;   // the names of this function; null: some local
-        AstVisitor names;
-        names.sf = [&](const Stmt& st) {
-            if (auto* ls = ast_as<const LetStmt*>(&st)) own[ls->name] = nullptr;
-            else if (auto* fe = ast_as<const ForEachStmt*>(&st)) { own[fe->var] = nullptr; if (!fe->var2.empty()) own[fe->var2] = nullptr; }
-        };
-        names.block(f.body);
-        for (const auto& p : f.params) own[p.name] = p.ty.get();
-        // the type of a path, or null when it is not plain to see (a local variable, a name that is unknown)
-        std::function<const Type*(const Expr&)> type_of = [&](const Expr& e) -> const Type* {
-            if (auto* id = ast_as<const Ident*>(&e)) {
-                if (auto o = own.find(id->name); o != own.end()) return o->second;
-                const std::string key = global_key_in(id->name, f.ns);
-                return key.empty() ? nullptr : globals.find(key)->second.ty;
-            }
-            if (auto* fl = ast_as<const FieldExpr*>(&e)) {
-                const Type* b = type_of(*fl->base);
-                if (b && b->is_gc_ref) b = b->elem.get();
-                if (!b || !structs || !structs->count(b->struct_name)) return nullptr;
-                const auto& fs = structs->at(b->struct_name).fields;
-                const auto it = fs.find(fl->field);
-                return it == fs.end() ? nullptr : it->second.ty;
-            }
-            if (auto* ix = ast_as<const IndexExpr*>(&e)) {
-                const Type* b = type_of(*ix->base);
-                if (!b) return nullptr;
-                if (tc::is_growable(b) || b->list_ref) return tc_glist_elem(b);
-                if (const Type* items = tc_items(b)) return items->elem.get();
-                return b->elem.get();
-            }
-            return nullptr;
-        };
-        bool grows = false;
-        AstVisitor av;
-        av.ef = [&](const Expr& x) {
-            if (grows) return;
-            if (auto* a = ast_as<const AssignExpr*>(&x)) {
-                if (auto* ix = ast_as<const IndexExpr*>(a->target.get())) {
-                    const Type* t = type_of(*ix->base);
-                    grows = t ? tc::is_map(t) || (t->list_ref && t->elem && tc_gmap_key(t)) : tc_any_map();
-                } else {
-                    const Type* t = type_of(*a->target);
-                    grows = t && (tc::is_growable(t) || t->list_ref);
-                }
-                return;
-            }
-            auto* c = ast_as<const CallExpr*>(&x);
-            if (!c) return;
-            if (!c->module_alias.empty() || c->indirect_target || c->lambda_target || own.count(c->name)) { grows = true; return; }
-            if (c->name == "push" || c->name == "insert" || c->name == "resize" || c->name == "reserve") {
-                const Expr* at = c->receiver ? c->receiver.get() : c->args.empty() ? nullptr : c->args[0].get();
-                const Type* t = at ? type_of(*at) : nullptr;
-                if (!(t && tc_items(t))) grows = true;   // a bounded list has its room inside: nothing moves
-                return;
-            }
-            const size_t q = c->name.rfind("::");
-            const auto it = by_name.find(q == std::string::npos ? c->name : c->name.substr(q + 2));
-            if (it != by_name.end()) { for (uint32_t k : it->second) callers[k].push_back(i); return; }
-            if (!natives || !natives->count(c->name)) {   // a built-in word, or a name that holds a function
-                static const std::unordered_set<std::string> words = {"len", "cap", "has", "get", "remove", "remove_swap", "pop", "clear", "keys", "values", "assert"};
-                if (!words.count(c->name) && !global_key_in(c->name, f.ns).empty()) grows = true;
-            } else if (c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" || c->name == "thread_join") grows = true;
-        };
-        av.block(f.body);
-        if (grows) { tc_growers[i] = 1; todo.push_back(i); }
-    }
-    while (!todo.empty()) {
-        const uint32_t k = todo.back(); todo.pop_back();
-        for (uint32_t i : callers[k]) if (!tc_growers[i]) { tc_growers[i] = 1; todo.push_back(i); }
+// What one call in a checked expression of `f` can run. Another module is left out: a .em module has no lists, and is never handed one.
+void Checker::tc_add_call(const CallExpr& c, const FuncDecl* f, TcCalls& out) const {
+    if (c.tc_lowered) return;
+    if (c.is_native) {   // a native runs no script code, except the four that hand the turn to a coroutine or a worker
+        if (c.name == "coroutine_start" || c.name == "coroutine_next" || c.name == "thread_spawn" || c.name == "thread_join") out.any_handle = true;
+    } else if (c.is_lambda_call || c.is_indirect || c.indirect_target || c.lambda_target) {
+        out.handles.push_back(c.args.size() + (c.receiver ? 1 : 0));   // (a function with a list among its parameters has no handle)
+    } else if (c.module_alias.empty() && c.script_slot >= 0) {
+        TcCalls::Script s{c.script_slot, {}};
+        for (size_t i = 0; i < c.args.size(); ++i) {
+            if (!c.args[i] || !tc_is_listref(c.args[i]->ty)) continue;
+            std::vector<TcListKey> keys;
+            tc_list_keys(*c.args[i], f, true, keys);
+            for (auto& k : keys) s.lists.push_back({i, std::move(k.root)});
+        }
+        out.scripts.push_back(std::move(s));
     }
 }
-bool Checker::tc_may_grow(const Expr& e) const {
-    bool found = false;
-    AstVisitor av;
-    av.ef = [&](const Expr& x) {
-        auto* c = ast_as<const CallExpr*>(&x);
-        if (!c || c->tc_lowered) return;
-        if (c->is_native) {
-            if (c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" || c->name == "thread_join") found = true;
-            return;
+
+// The lists and maps on the way of a checked path of `f`, from its end to its root (only the last one with `innermost`).
+void Checker::tc_list_keys(const Expr& path, const FuncDecl* f, bool innermost, std::vector<TcListKey>& out) const {
+    std::vector<std::string> cores, roots;
+    const Expr* x = &path;
+    bool plain = true;   // no view and no reference on the way: what such a one shows can live anywhere
+    for (;;) {
+        const auto* fl = ast_as<const FieldExpr*>(x);
+        const auto* v = ast_as<const ViewExpr*>(x);
+        if (x->ty && tc_is_list(x->ty)) {
+            if (const Type* core = tc_glist_core(x->ty); core && (cores.empty() || !innermost)) cores.push_back(core->struct_name);
+        } else if (x->ty && (x->ty->is_gc_ref || (x->ty->is_slice && !v && !(fl && fl->tc_internal)))) plain = false;
+        const Expr* next = nullptr;
+        if (fl) next = fl->base.get();
+        else if (v) next = v->base.get();
+        else if (auto* ix = ast_as<const IndexExpr*>(x)) next = ix->base.get();
+        else if (auto* c = ast_as<const CallExpr*>(x)) next = c->tc_lowered.get();
+        if (!next) break;
+        x = next;
+    }
+    if (const auto* id = ast_as<const Ident*>(x); id && plain) {
+        if (!tc_is_listref(id->ty)) {   // (only a global holds a list by value)
+            std::string key = global_key_in(id->name, f ? f->ns : current_ns);
+            if (!key.empty()) roots.push_back(std::move(key));
+        } else if (f) {   // a parameter, or a local list, which is a hidden global of its own (two blocks may use one name)
+            for (const TcLocalList& ll : tc_local_lists) if (ll.func == f && ll.name == id->name) roots.push_back(ll.hidden);
+            for (size_t i = 0; i < f->params.size(); ++i) if (f->params[i].name == id->name) roots.push_back("#" + std::to_string(i));
         }
-        const auto it = c->script_slot >= 0 && c->module_alias.empty() && !c->is_indirect && !c->is_lambda_call ? rt_slot_to_func_idx.find(c->script_slot) : rt_slot_to_func_idx.end();
-        if (it == rt_slot_to_func_idx.end() || it->second >= tc_growers.size() || tc_growers[it->second]) found = true;
+    }
+    if (roots.empty()) roots.push_back("*");
+    for (const auto& c : cores) for (const auto& r : roots) out.push_back({c, r});
+}
+
+void Checker::tc_note_moving_index(const Expr& base, const Expr& index) {
+    if (!current_func || !tc_list_storage(base) || !tc_may_run_code(index)) return;
+    TcMovingIndex m;
+    m.loc = index.loc;
+    m.slot = current_func->slot;
+    AstVisitor av;
+    av.ef = [&](const Expr& x) { if (auto* c = ast_as<const CallExpr*>(&x)) tc_add_call(*c, current_func, m.calls); };
+    av.expr(index);
+    tc_list_keys(base, current_func, false, m.lists);
+    tc_moving_indexes.push_back(std::move(m));
+}
+
+// Refuses every noted index whose call can move the elements of the list or map it looks into: by push, insert, reserve, resize, a copy or a new key
+// (the block moves), or by taking a key out of a map (the values behind it move up). All functions are checked now, so the list each of these works on
+// is known: a call that fills another list, or a bounded one, is none of our business.
+void Checker::tc_check_moving_elements() {
+    if (tc_moving_indexes.empty() || !prog) return;
+    const size_t nf = prog->funcs.size();
+    std::unordered_map<int, size_t> by_slot;
+    for (size_t i = 0; i < nf; ++i) if (prog->funcs[i].slot >= 0) by_slot[prog->funcs[i].slot] = i;
+    bool host_handle = false;
+    if (natives) for (const auto& kv : *natives) host_handle = host_handle || kv.second.ret.is_fn_handle || kv.second.ret.is_lambda;
+    std::vector<uint8_t> taken(nf, host_handle ? 1 : 0);   // a handle of it can exist (one that the host gives can be of any function)
+    std::vector<TcCalls> calls(nf);
+    struct Move { TcListKey list; bool out; };             // out: by taking a key out of a map
+    std::vector<std::vector<Move>> moves(nf);              // the lists whose elements a function moves itself
+    const auto look = [&](const Expr& x) {
+        int slot = -1;
+        if (auto* fh = ast_as<const FnHandleExpr*>(&x)) slot = fh->is_cross_module ? -1 : fh->slot;
+        else if (auto* lam = ast_as<const LambdaExpr*>(&x)) slot = lam->slot;
+        if (const auto it = by_slot.find(slot); it != by_slot.end()) taken[it->second] = 1;
     };
-    av.expr(e);
-    return found;
+    for (size_t i = 0; i < nf; ++i) {
+        AstVisitor av;
+        av.ef = [&](const Expr& x) {
+            look(x);
+            auto* c = ast_as<const CallExpr*>(&x);
+            if (!c) return;
+            tc_add_call(*c, &prog->funcs[i], calls[i]);
+            static const std::unordered_set<std::string> moving = {
+                "__ember_list_push", "__ember_list_insert", "__ember_list_reserve", "__ember_list_set_len", "__ember_map_put", "__ember_map_put_text",
+                "__ember_map_set_text", "__ember_map_remove", "__ember_map_remove_text"};
+            if (!c->is_native || c->args.empty() || !moving.count(c->name)) return;
+            if (c->name == "__ember_list_set_len" && c->args.size() == 2)
+                if (auto* n = ast_as<const IntLit*>(c->args[1].get()); n && n->v == 0) return;   // clear
+            std::vector<TcListKey> keys;
+            tc_list_keys(*c->args[0], &prog->funcs[i], true, keys);
+            for (auto& k : keys) moves[i].push_back({std::move(k), c->name.rfind("__ember_map_remove", 0) == 0});
+        };
+        av.block(prog->funcs[i].body);
+    }
+    for (const auto& g : prog->globals) if (g.init) { AstVisitor av; av.ef = look; av.expr(*g.init); }   // `global step: fn(i64) -> i64 = &slow;`
+    std::vector<size_t> by_any;                            // what a call can run that does not name its function
+    std::map<size_t, std::vector<size_t>> by_args;
+    for (size_t i = 0; i < nf; ++i) {
+        const FuncDecl& f = prog->funcs[i];
+        if (!taken[i]) continue;
+        by_any.push_back(i);
+        by_args[f.params.size() - (f.env_param_prepended && !f.params.empty() ? 1 : 0)].push_back(i);
+    }
+    // A program built to keep us busy ends the search here; what was not looked at counts as "may move".
+    constexpr size_t most_steps = 20'000'000;
+    size_t steps = 0;
+    // Where the list behind a parameter can live: backwards through the calls that hand it over, and only for the functions that are asked about.
+    using Param = std::pair<size_t, size_t>;
+    const auto param_of = [](const std::string& root) { return size_t(std::strtoul(root.c_str() + 1, nullptr, 10)); };
+    std::map<Param, std::set<std::string>> handed, known_lives;
+    std::map<Param, std::vector<Param>> handed_by;
+    for (size_t i = 0; i < nf; ++i) for (const auto& s : calls[i].scripts) for (const auto& l : s.lists) {
+        const auto it = by_slot.find(s.slot);
+        if (it == by_slot.end()) continue;
+        if (l.second[0] == '#') handed_by[{it->second, l.first}].push_back({i, param_of(l.second)});
+        else handed[{it->second, l.first}].insert(l.second);
+    }
+    const auto lives = [&](size_t f, size_t param) -> const std::set<std::string>& {
+        const auto [known, fresh] = known_lives.emplace(Param{f, param}, std::set<std::string>());
+        if (!fresh) return known->second;
+        std::set<Param> met{{f, param}};
+        std::vector<Param> todo{{f, param}};
+        while (!todo.empty()) {
+            const Param at = todo.back(); todo.pop_back();
+            if (const auto it = handed.find(at); it != handed.end()) for (const auto& root : it->second) { steps += 16; known->second.insert(root); }
+            if (const auto it = handed_by.find(at); it != handed_by.end())
+                for (const Param& from : it->second) { steps += 16; if (met.insert(from).second) todo.push_back(from); }
+            if (steps > most_steps) { known->second = {"*"}; break; }
+        }
+        return known->second;
+    };
+    // Which lists are looked into, and by which of the noted indexes. `as`: the parameters of the function around the index that are this list (bit 63:
+    // every one from there on).
+    const auto bit = [](size_t param) { return uint64_t(1) << std::min<size_t>(param, 63); };
+    struct Look { size_t index; uint64_t as; };
+    std::map<std::pair<std::string, std::string>, std::vector<Look>> by_list;
+    for (size_t m = 0; m < tc_moving_indexes.size(); ++m) {
+        const TcMovingIndex& mi = tc_moving_indexes[m];
+        const auto home = by_slot.find(mi.slot);
+        if (home == by_slot.end()) continue;
+        const auto stands_for = [&](const std::string& root) {
+            uint64_t as = 0;
+            for (const auto& s : mi.calls.scripts) for (const auto& l : s.lists) {   // (only a parameter that is handed on matters)
+                steps += 4;
+                if (l.second[0] != '#' || (as & bit(param_of(l.second)))) continue;
+                const auto& at = lives(home->second, param_of(l.second));
+                if (root == "*" || at.count(root) || at.count("*")) as |= bit(param_of(l.second));
+            }
+            return as;
+        };
+        for (const auto& k : mi.lists) {
+            if (k.root[0] != '#') { by_list[{k.core, k.root}].push_back({m, stands_for(k.root)}); continue; }
+            for (const auto& r : lives(home->second, param_of(k.root))) {   // (a function that nobody calls looks into nothing)
+                steps += 16;
+                if (steps > most_steps) { by_list[{k.core, "*"}].push_back({m, 0}); break; }
+                by_list[{k.core, r}].push_back({m, stands_for(r)});
+            }
+        }
+    }
+    std::set<std::pair<std::string, std::string>> moved;   // what anybody moves at all: most lists that are looked into need no search
+    for (const auto& of : moves) for (const auto& mv : of) moved.insert({mv.list.core, mv.list.root[0] == '#' ? "*" : mv.list.root});
+    // For each list: from the calls of its indexes through everything they can run. A state is a function and those of its parameters that are this list.
+    using State = std::pair<size_t, uint64_t>;
+    enum : uint8_t { Harmless, Grows, Removes };
+    std::vector<uint8_t> found(tc_moving_indexes.size(), Harmless);
+    std::vector<uint8_t> seen(nf, 0);                      // states without such a parameter (most of them); the others:
+    std::set<State> seen_as;
+    std::vector<State> todo, trail;
+    size_t n_found = 0;
+    for (const auto& list : by_list) {
+        const std::string &core = list.first.first, &where = list.first.second;
+        if (where != "*" && !moved.count(list.first) && !moved.count({core, "*"})) continue;
+        const auto is_it = [&](const std::string& root, uint64_t as) {
+            return root == "*" || where == "*" || (root[0] == '#' ? (as & bit(param_of(root))) != 0 : root == where);
+        };
+        const auto add = [&](size_t f, uint64_t as) {
+            steps += as ? 16 : 1;
+            if (as ? !seen_as.insert({f, as}).second : seen[f] != 0) return;
+            if (!as) seen[f] = 1;
+            todo.push_back({f, as});
+            trail.push_back({f, as});
+        };
+        const auto run = [&](const TcCalls& c, uint64_t as) {
+            for (const auto& s : c.scripts) {
+                const auto it = by_slot.find(s.slot);
+                if (it == by_slot.end()) continue;
+                uint64_t to = 0;
+                for (const auto& l : s.lists) if (is_it(l.second, as)) to |= bit(l.first);
+                add(it->second, to);
+            }
+            for (size_t n : c.handles) if (const auto it = by_args.find(n); it != by_args.end()) for (size_t f : it->second) add(f, 0);
+            if (c.any_handle) for (size_t f : by_any) add(f, 0);
+        };
+        for (const Look& look_at : list.second) {
+            if (found[look_at.index] || n_found >= 100) continue;   // (a hundred messages are enough to read)
+            const size_t before = trail.size();
+            uint8_t what = Harmless;
+            todo.clear();
+            run(tc_moving_indexes[look_at.index].calls, look_at.as);
+            while (!todo.empty() && !what) {
+                const State st = todo.back(); todo.pop_back();
+                for (const auto& mv : moves[st.first]) if (!what && mv.list.core == core && is_it(mv.list.root, st.second)) what = mv.out ? Removes : Grows;
+                if (steps > most_steps) what = Grows;
+                if (!what) run(calls[st.first], st.second);
+            }
+            if (!what) continue;                                    // what was seen is harmless for the next index of this list as well
+            found[look_at.index] = what; ++n_found;
+            for (size_t i = before; i < trail.size(); ++i) { if (trail[i].second) seen_as.erase(trail[i]); else seen[trail[i].first] = 0; }
+            trail.resize(before);
+        }
+        for (const State& st : trail) seen[st.first] = 0;
+        trail.clear(); seen_as.clear();
+    }
+    std::set<std::pair<uint32_t, uint32_t>> said;                   // (an expression may have been checked twice)
+    for (size_t m = 0; m < found.size(); ++m) {
+        const Loc l = tc_moving_indexes[m].loc;
+        if (found[m] && said.insert({l.line, l.col}).second)
+            sema_err(std::string("this index calls a function that can ") +
+                     (found[m] == Removes ? "take a key out of a map, and the value" : "make a list longer, and the list element") +
+                     " it looks into may move while it runs: compute it into a local first (`let i = f(); es[0].pool[i]`)", l.line, l.col);
+    }
 }
 
 // Does a value of this type contain a growable list (a struct with a list field, an array of those)?

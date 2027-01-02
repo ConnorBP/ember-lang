@@ -338,6 +338,7 @@ valid_list_both_args.ember	refused:aggregate_param,aggregate_slot
 valid_list_copy_between.ember	refused:aggregate_slot
 valid_list_copy_same_list.ember	refused:aggregate_param,aggregate_slot
 valid_list_elem_index_call.ember	refused:aggregate_slot
+valid_list_elem_index_call_elsewhere.ember	refused:aggregate_slot
 valid_list_elem_kinds.ember	refused:aggregate_slot
 valid_list_global.ember	refused:aggregate_slot
 valid_list_local_beside_coroutine.ember	frontend

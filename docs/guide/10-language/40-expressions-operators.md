@@ -67,7 +67,8 @@ fn main() -> i64 {
 ```
 
 Comparing `n` letters costs `n / 16` budget units. Any other two views (`i64[]` and the like), two lambdas, two arrays and two structs do not compare as
-a whole; the message says what to compare instead.
+a whole; the message says what to compare instead (see [Programs That Compiled Before](50-gotchas.md#programs-that-compiled-before)). Two function
+handles (`&f` and `&g`) do compare.
 
 ## Logical Operators
 

@@ -1586,6 +1586,13 @@ It is a compiler-known closed type like `T[..N]` (§16), not a generic.
 In a statement the value is worked out first, then the index, then the element is looked up; an index that calls a
 script function is an error (the list could move while it runs: compute it into a local first).
 
+An index (or the bound of a view) **inside** an element, `l[0].items[f()]`, may call a script function: the element is found first, then `f` runs. It is
+an error when `f` can move the elements of `l`: through `push`, `insert`, `reserve`, `resize`, a copy into it or a new key (the block moves), or by
+taking a key out of a map (the values behind it move up). This is decided after all functions have been checked, over everything the call can reach
+(`tc_check_moving_elements`): direct calls; for a call through a handle or a lambda every function of that number of parameters whose handle is taken;
+for `coroutine_start`, `coroutine_next`, `thread_spawn` and `thread_join` every function whose handle is taken. A list is known by its type and by the
+global it lives in; a reference parameter stands for the lists that the calls hand it, and what is reached through a view counts as any list of its type.
+
 **Phase 4 forms (2026-12).** `for (i, x in l)` is the same loop as `for (x in l)` with `i` (an `i64`, a copy) declared first and `x` second; it is
 also accepted on a bounded list and a fixed array named by a variable path, and is an error on a slice or an expression
 (a loop with two variables walks a map or a list that is named by a path). `resize(l, n)` is a statement: for a growable list it is the
