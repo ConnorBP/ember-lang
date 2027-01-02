@@ -33,6 +33,7 @@ const SHOTS = process.env.SHOTS || path.join(OUT, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
 // ---- the two builds of the site ----
+process.env.EMBER_WORKER = 'on';   // (whatever tools/pwa/worker_mode says: this is about the worker; the section "off" is about the site without it)
 const stage = (from, name) => {
   const out = path.join(OUT, name);
   fs.rmSync(out, { recursive: true, force: true });
@@ -510,6 +511,23 @@ try {
     await setOffline(false);
   });
 
+  await sect('off', async () => {
+    // the site as it is published while tools/pwa/worker_mode says off: who has no worker never meets one. (Who has one is freed of it: section "back".)
+    console.log('== the site without a worker (load ' + load() + ')');
+    const off = path.join(fs.mkdtempSync(path.join(OUT, 'off-')), 'site');
+    execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, off], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, EMBER_WORKER: 'off' } }); fs.copyFileSync(path.join(root, 'tools', 'pages_404.html'), path.join(off, '404.html'));
+    const none = async () => (await regs()).length === 0 && (await workerKeys()).length === 0, pages = () => seen.filter((s) => s.mode === 'navigate').length;
+    await probe(); await evp("navigator.serviceWorker.getRegistrations().then(function (l) { return Promise.all(l.map(function (r) { return r.unregister(); })); }).then(function () { return caches.keys(); }).then(function (k) { return Promise.all(k.filter(function (n) { return n.startsWith('ember-pocket-'); }).map(function (n) { return caches.delete(n); })); })");
+    swDir = null; siteDir = off; await g.send('Network.clearBrowserCache'); seen.length = 0;
+    await g.nav(APP + '?cart=hello'); check(await booted() && await stampOf() === versionOf(off), 'a first visit: the page works');
+    check(await waitP("new Promise(function (ok) { ok(EP.App.shown === true && EP.App.M._ec_stat(0) > 120); })", 60000), 'the game runs'); await sleep(4000);
+    const full = seen.filter((s) => s.bytes > 0).map((s) => s.path), twice = full.filter((p, i) => full.indexOf(p) !== i);
+    check(await none() && !seen.some((s) => s.path === '/app/sw.js'), 'no worker is registered, and nobody asks for one');
+    check(pages() === 1 && full.length > 10 && twice.length === 0, 'the page is loaded once and no file is sent twice (' + full.length + ' files; twice: ' + (twice.join(' ') || 'none') + ')');
+    seen.length = 0; await g.nav('about:blank'); await g.nav(APP + '?cart=hello'); check(await booted(), 'the next visit: the page works'); await sleep(3000);
+    check(await none() && pages() === 1 && seen.filter((s) => s.bytes > 0).length === 0, 'again no worker, one page, and every file comes from the browser\'s own store (' + seen.filter((s) => s.bytes > 0).map((s) => s.path).join(' ') + ')');
+  });
+
   await sect('back', async () => {
     // A worker that is out is in the visitors' browsers, and the page of a broken one may never come: then nothing of ours runs there. What takes it back is another sw.js, which the
     // browser itself asks for at every visit. Without one the broken worker stays (tools/pwa/stage_pwa.py, check).
@@ -519,6 +537,8 @@ try {
     const good = fs.readFileSync(path.join(site1, 'sw.js'), 'utf8'), put = (text) => { const d = fs.mkdtempSync(path.join(OUT, 'sw-')); fs.writeFileSync(path.join(d, '404.html'), 'not here'); if (text) fs.writeFileSync(path.join(d, 'sw.js'), text); return d; };
     const first = 'async function page(request) {'; if (good.split(first).length !== 2) throw new Error('the broken worker does not fit sw_template.js any more');
     const broken = put(good.replace(first, first + " throw new Error('broken');")), nothing = put(null);
+    const list = 'const PRECACHE = ['; if (good.split(list).length !== 2) throw new Error('the refused worker does not fit sw_template.js any more');
+    const refused = put(good.replace(list, list + '\n  "admin/index.html",')), out = put(fs.readFileSync(path.join(root, 'tools', 'pwa', 'sw_off.js'), 'utf8'));
     // one visit: is the page there? The browser asks for sw.js beside it; it has had that answer when the visit is over.
     const visit = async () => {
       await g.nav('about:blank'); await sleep(500); seen.length = 0; await g.send('Page.navigate', { url: APP + '?cart=hello&visit=' + Math.random() });
@@ -528,7 +548,8 @@ try {
     };
     const visits = async (most) => { let n = 1; while (n <= most && !(await visit())) n++; return n; };
     siteDir = site1;
-    for (const [what, after, cured] of [['the version before is published again', null, true], ['control: sw.js is only taken away', nothing, false]]) {
+    for (const [what, after, cured] of [['the version before is published again', null, true], ['the worker that takes itself out is published', out, true],
+      ['control: sw.js is only taken away', nothing, false], ['control: the version before has a worker that the host refuses, as all had until 2027-01-02', refused, false]]) {
       await clean(); swDir = broken; await g.nav(APP + '?cart=hello'); check(await booted() && await active(), 'a visitor gets a worker that answers the page with an error');
       check(!(await visit()), 'and then no page comes any more'); swDir = after;
       const n = await visits(4); check(cured ? n <= 3 : n > 4, what + ': ' + (n > 4 ? 'the page does not come back in four visits' : 'the page is back at visit ' + n));
@@ -538,7 +559,7 @@ try {
     const off = path.join(fs.mkdtempSync(path.join(OUT, 'off-')), 'site');
     execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, off], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, EMBER_WORKER: 'off' } }); fs.copyFileSync(path.join(root, 'tools', 'pages_404.html'), path.join(off, '404.html'));
     siteDir = off; const made = (await cacheKeys()).filter((k) => !k.startsWith('ember-pocket-')).length;
-    check(await visit() && await stampOf() === versionOf(off), 'the worker is taken back (EMBER_WORKER=off): the page comes');
+    check(await visit() && await stampOf() === versionOf(off), 'the worker is taken back (EMBER_WORKER=off): the page comes'); check(seen.filter((s) => s.mode === 'navigate').length === 1, 'once: nothing loads it anew');
     await probe(); const gone = () => waitP("Promise.all([navigator.serviceWorker.getRegistrations(), caches.keys()]).then(function (r) { return r[0].length === 0 && !r[1].some(function (k) { return k.startsWith('ember-pocket-'); }); })", 30000);
     check(await gone(), 'and the worker and its store are gone after that one visit');
     check(await visit() && await ev("navigator.serviceWorker.controller === null && localStorage.getItem('kept-by-the-visitor') === 'yes'") && (await cacheKeys()).filter((k) => !k.startsWith('ember-pocket-')).length >= made, 'the next visit has no worker; what the visitor and the page have kept is still there');

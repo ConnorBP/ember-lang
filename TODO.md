@@ -2620,8 +2620,8 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 - [x] No visitor of the public site got the offline worker from 2026-12-15 to 2027-01-02 (one file of its list is redirected there), and every return visit fetched 3 MB again because of it. The list, the staging, both test hosts and the worker's next try are repaired.
 - [x] The numbers for return visits and updates had the offline worker on both sides and so held for nobody on the public site; measured again as the public host serves the page (plan, 10, "On the public site").
 - [ ] **Cairnlight's first visit** is hardly shorter than before (14.7 s on the phone): most runs wait about 3 s after the compile for the first answer of the browser's store. Open it when the page starts, then measure.
-- [ ] **Before the offline worker goes out:** measure it with the joined page: no start may stand still (plan, 5, "One file for the page").
-- [ ] **After the offline worker is out:** `HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs` against the public site, at that go-live and at every later one. To take it back: `EMBER_WORKER=off`, never a site without `sw.js` (plan_WEB_RUNTIME.md, 4).
+- [ ] **The offline worker goes out in two steps:** first the site with `tools/pwa/worker_mode` at `off`, then `on` in a pull request of that one line, when every line of the list in plan_WEB_RUNTIME.md ("Before the offline worker goes out") holds.
+- [ ] **After each of the two, and after every later go-live:** `HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs`. In a hurry: the head of `tools/build_pages_site.sh`.
 - [ ] **After every go-live:** `HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs` (a fresh browser on the public site: is the worker there?).
 - [ ] The stream library behind the messages of the lexer and the parser weighs about 20 KB over the line, the first 4 KB of 27 games' texts in the module about 25.
 

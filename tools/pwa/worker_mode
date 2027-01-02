@@ -1,0 +1,3 @@
+# Does the published site have the offline worker? One word, on or off; EMBER_WORKER in the environment wins.
+# off is the way to take it back: tools/build_pages_site.sh, "IN A HURRY".
+off

@@ -11,6 +11,19 @@
 # Manual deploy of a local build:  npx wrangler pages deploy <OUT_DIR> --project-name=ember-lang --branch=<name>
 # (--branch=master is production; any other name is a preview at <name>.ember-lang.pages.dev).
 #
+# IN A HURRY: the offline worker (sw.js) is broken, visitors see an old page, an error or nothing at all.
+#   1. Write off into tools/pwa/worker_mode, nothing else, and push that to master. Cloudflare builds and publishes it (up to 20 minutes). Every visitor's browser then
+#      gets a sw.js that clears what the worker has kept and takes itself out; saves stay. It helps whatever is wrong with the worker.
+#   2. Quicker: dashboard > Workers & Pages > ember-lang > Deployments > "Rollback to this deployment", but only to one that helps. Look at its sw.js first:
+#        curl -s https://<deployment>.ember-lang.pages.dev/sw.js | grep -e '^const VERSION' -e '"admin/index.html"'
+#      One line, const VERSION: good. No line: it has no worker file, NO. Also a line with "admin/index.html": NO. That is a version from before the repair of 2027-01-02:
+#      no browser can install its worker, and the broken one stays with everybody who has it.
+#   3. See that it worked:  HS=/usr/bin/chromium node tools/page_check/live_worker_check.mjs     (from a tree whose worker_mode says what the site is meant to be)
+#      A visitor is free of the old worker at the first or second visit. Only one that never answers the page holds them longer: not free after five visits in three
+#      minutes, free at the first visit six minutes later (the browser waits for its answer that long).
+#   Never take sw.js away: then everybody keeps the worker they have, for good. This script stops when the site has none.
+#   EMBER_WORKER=on or off in the environment wins over the file: for trials, not for the settings of the public build, where nobody would look for it.
+#
 # Steps, all of which must pass:
 #   1. tools/check_console_web.sh with CONSOLE_WEB_DEPLOY_CHECK: static checks on the page files, the node ABI test on
 #      both committed modules against console/tests/golden.txt, the stale-embed and build-input stamp checks and the

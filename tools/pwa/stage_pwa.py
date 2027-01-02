@@ -8,8 +8,8 @@
                              precache list)
   stage_pwa.py check SITE    last, also of the site as it is published: it has a sw.js, of the page's build
 
-With EMBER_WORKER=off in the environment SITE/sw.js is sw_off.js, which clears the store and takes itself out of the browser. That is the way to take the worker
-back: a site without sw.js leaves every visitor with the worker they have.
+Whether the site has the worker says the file worker_mode beside this one (on or off), or EMBER_WORKER in the environment. With off SITE/sw.js is sw_off.js, which clears
+the store and takes itself out of the browser, and the page registers no worker. That is the way to take it back: a site without sw.js leaves every visitor with the worker they have.
 
 The page in web/console/ is never touched: only the staged copy gets these parts.
 """
@@ -59,9 +59,13 @@ def inside(site):
 
 
 def which_worker():
-    which = os.environ.get('EMBER_WORKER') or 'on'
+    which, where = os.environ.get('EMBER_WORKER'), 'EMBER_WORKER'
+    if not which:
+        where = 'tools/pwa/worker_mode'
+        with open(os.path.join(HERE, 'worker_mode'), encoding='utf-8') as f:
+            which = ' '.join(line.strip() for line in f if line.strip() and not line.startswith('#'))
     if which not in WORKERS:
-        fail('EMBER_WORKER is ' + which + ': on or off')
+        fail(where + ' says "' + which + '": on or off')
     return which
 
 
@@ -74,6 +78,9 @@ def before(site):
     shutil.copytree(os.path.join(HERE, 'icons'), os.path.join(site, 'icons'))
     shutil.copy(os.path.join(HERE, 'pwa_install.js'), site)
     register = open(os.path.join(HERE, 'pwa_register.js'), encoding='utf-8').read()
+    if register.count("const WORKER = 'on';") != 1:
+        fail('pwa_register.js lacks its line for the worker')
+    register = register.replace("const WORKER = 'on';", "const WORKER = '" + which_worker() + "';")
     if '</script' in register.lower():
         fail('pwa_register.js holds a closing script tag')
     path = os.path.join(site, 'index.html')
@@ -93,14 +100,6 @@ def after(site):
     if len(stamps) != 1:
         fail('the staged index.html needs exactly one ember-build stamp before the service worker is generated')
     stamp = stamps[0]
-    if which_worker() == 'off':
-        path = os.path.join(site, 'sw.js')
-        text = open(path, encoding='utf-8').read()
-        if text.count("const VERSION = 'unstamped';") != 1:
-            fail('sw_off.js lacks its line for the version')
-        open(path, 'w', encoding='utf-8').write(text.replace("const VERSION = 'unstamped';", "const VERSION = '" + stamp + "';"))
-        print('service worker ' + stamp + ': OFF, it clears its store and takes itself out of every browser that has it', file=sys.stderr)
-        return
     unprecached = UNPRECACHED | ({'ember_console.js'} if os.path.isfile(os.path.join(site, 'ember_console.wasm')) else set())
     entries, size, runtime, sums, held = [], 0, {}, {}, inside(site)
     for dirpath, dirs, files in os.walk(site):
@@ -134,6 +133,14 @@ def after(site):
                 continue
             entries.append('./' if rel == 'index.html' else rel + '?v=' + stamp if rel.endswith(STAMPED) else rel)
     entries.sort(key=lambda e: (e != './', e))
+    if which_worker() == 'off':   # (the list is made all the same: what would stop the worker is found before it is turned on)
+        path = os.path.join(site, 'sw.js')
+        text = open(path, encoding='utf-8').read()
+        if text.count("const VERSION = 'unstamped';") != 1:
+            fail('sw_off.js lacks its line for the version')
+        open(path, 'w', encoding='utf-8').write(text.replace("const VERSION = 'unstamped';", "const VERSION = '" + stamp + "';"))
+        print('service worker ' + stamp + ': OFF, it clears its store and takes itself out of every browser that has it', file=sys.stderr)
+        return
     path = os.path.join(site, 'sw.js')
     worker = open(path, encoding='utf-8').read()
     for old, new in (("const VERSION = 'unstamped';", "const VERSION = '" + stamp + "';"),
@@ -152,7 +159,7 @@ def check(site):
     # that answered the page with an error.
     path = os.path.join(site, 'sw.js')
     if not os.path.isfile(path):
-        fail('the site has no sw.js, and whoever has the offline worker would keep the one they have for good. To take it back, stage with EMBER_WORKER=off: that publishes a worker that clears its store and takes itself out')
+        fail('the site has no sw.js, and whoever has the offline worker would keep the one they have for good. To take it back, write off into tools/pwa/worker_mode: that publishes one that clears its store and takes itself out')
     version = re.findall(r"^const VERSION = '([^']*)';$", open(path, encoding='utf-8').read(), re.M)
     stamps = re.findall(r'<meta\s+name="ember-build"\s+content="([0-9a-f]+)"', open(os.path.join(site, 'index.html'), encoding='utf-8').read())
     if not stamps or version != stamps:

@@ -6,6 +6,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
+export EMBER_WORKER=on   # (the cases below are about the worker's list; the case "off" says so itself)
 trap 'rm -rf "$work"' EXIT
 failures=0
 
@@ -74,6 +75,17 @@ grep -qE '"(admin|agent)/' "$work/apart/out/sw.js" && { echo "FAIL apart: admin/
 fake_site ownsw '<script src="a.js"></script>'
 touch "$work/ownsw/web/console/sw.js"
 expect ownsw fail 'holds sw.js'
+
+# without the worker (tools/pwa/worker_mode): a sw.js that takes itself out, a page that registers none, and still a stop for what would keep the worker from the visitors once it is on
+fake_site off '<script src="a.js"></script>'
+EMBER_WORKER=off expect off pass 'OFF, it clears its store'
+grep -qF 'registration.unregister()' "$work/off/out/sw.js" && ! grep -qF 'PRECACHE' "$work/off/out/sw.js" && grep -qF "const WORKER = 'off';" "$work/off/out/index.html" ||
+  { echo "FAIL off: sw.js is not the one that takes itself out, or the page registers a worker"; failures=$((failures + 1)); }
+fake_site offlist '<script src="a.js"></script>'
+mkdir -p "$work/offlist/web/console/sub"; echo '<!DOCTYPE html>' > "$work/offlist/web/console/sub/index.html"
+EMBER_WORKER=off expect offlist fail "would be in the worker's list"
+fake_site word '<script src="a.js"></script>'
+EMBER_WORKER=of expect word fail 'EMBER_WORKER says "of": on or off'
 
 fake_site missing '<script src="nope.js"></script>'
 expect missing fail 'nope.js'

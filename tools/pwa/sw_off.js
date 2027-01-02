@@ -1,4 +1,4 @@
-/* Ember Pocket: the worker that takes the offline worker back. EMBER_WORKER=off tools/stage_console_site.sh ... puts this file in the place of sw.js (tools/pwa/stage_pwa.py).
+/* Ember Pocket: the worker that takes the offline worker back. It is the site's sw.js while tools/pwa/worker_mode says off (tools/pwa/stage_pwa.py).
  * A browser that has the offline worker keeps it until the site gives it another one: when sw.js is only taken away, the visitor keeps the old one for good, also when that one is
  * broken and no page comes any more. This one does not wait for the open pages to be closed, clears what the worker has kept (not the saves and not what the page keeps
  * itself) and takes itself out. It answers nothing, so every request goes to the server. */

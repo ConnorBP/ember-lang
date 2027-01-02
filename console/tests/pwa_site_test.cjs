@@ -19,6 +19,7 @@ const args = process.argv.slice(2);
 if (args.length < 1) { console.error('usage: pwa_site_test.cjs <REPO>'); process.exit(2); }
 const ROOT = path.resolve(args[0]);
 const WEB = path.join(ROOT, 'web', 'console');
+process.env.EMBER_WORKER = 'on';   // the site with its worker is what is looked at here, whatever tools/pwa/worker_mode says; the site without it has a part of its own
 const scratch = tidy.mk('pwa_site_test-');
 process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 
@@ -297,10 +298,20 @@ console.log('-- the site never goes out without a worker, and the worker can be 
 {
   const { spawnSync } = require('child_process'), pwa = path.join(ROOT, 'tools', 'pwa', 'stage_pwa.py'), last = (dir) => spawnSync('python3', ['-I', pwa, 'check', dir], { encoding: 'utf8' }), dir = path.join(scratch, 'without');
   fs.mkdirSync(dir); fs.copyFileSync(path.join(site, 'index.html'), path.join(dir, 'index.html'));
-  const none = last(dir); check(none.status === 1 && /has no sw\.js/.test(none.stdout) && /EMBER_WORKER=off/.test(none.stdout), 'a site without sw.js stops the build, and the message says what to do instead');
+  const none = last(dir); check(none.status === 1 && /has no sw\.js/.test(none.stdout) && /write off into tools\/pwa\/worker_mode/.test(none.stdout), 'a site without sw.js stops the build, and the message says what to do instead');
   fs.writeFileSync(path.join(dir, 'sw.js'), swText.replace(/^const VERSION = '[^']*';$/m, "const VERSION = '0123456789';")); check(last(dir).status === 1, 'so does a worker of another build than the page');
   fs.writeFileSync(path.join(dir, 'sw.js'), swText); check(last(dir).status === 0, 'control: with the worker of its build it may go');
   for (const sh of ['stage_console_site.sh', 'build_pages_site.sh']) check(/^python3 -I "[^\n]*stage_pwa\.py" check "\$out"$/m.test(read(path.join(ROOT, 'tools', sh))), 'tools/' + sh + ' asks for it at its end');
+  {   // the switch: one word in a file of the repository, and the environment wins
+    const tools = path.join(scratch, 'pwa_copy'), env = { ...process.env }; delete env.EMBER_WORKER; fs.cpSync(path.join(ROOT, 'tools', 'pwa'), tools, { recursive: true });
+    const mode = (text, e) => { const d = fs.mkdtempSync(path.join(scratch, 'mode-')); fs.writeFileSync(path.join(d, 'index.html'), '<!DOCTYPE html><html><head><title>x</title></head><body></body></html>'); fs.writeFileSync(path.join(tools, 'worker_mode'), text);
+      const r = spawnSync('python3', ['-I', path.join(tools, 'stage_pwa.py'), 'before', d], { encoding: 'utf8', env: { ...env, ...e } }); if (r.status !== 0) return r.stdout.trim();
+      const sw = read(path.join(d, 'sw.js')), page = (/const WORKER = '(\w+)';/.exec(read(path.join(d, 'index.html'))) || [])[1]; return page === (/unregister\(\)/.test(sw) ? 'off' : 'on') ? page : 'page and worker differ'; };
+    const got = [mode('# a word\non\n'), mode('# a word\noff\n'), mode('off\n', { EMBER_WORKER: 'on' }), mode('on\n', { EMBER_WORKER: 'off' })];
+    check(got.join() === 'on,off,on,off', 'tools/pwa/worker_mode says whether the site has the worker, EMBER_WORKER wins, and page and sw.js agree (' + got.join() + ')');
+    check(/^::error::/.test(mode('')) && /^::error::/.test(mode('on\noff\n')) && /^::error::/.test(mode('yes\n')), 'no word, two words or another one stop the staging');
+    const now = read(path.join(ROOT, 'tools', 'pwa', 'worker_mode')); check(['on', 'off'].includes(mode(now)), 'and the one of this repository is a word it knows: ' + mode(now));
+  }
   const off = path.join(scratch, 'off'), r = spawnSync('bash', [path.join(ROOT, 'tools', 'stage_console_site.sh'), ROOT, off], { encoding: 'utf8', env: { ...process.env, EMBER_WORKER: 'off' } }), t = r.status === 0 ? read(path.join(off, 'sw.js')) : '';
   check(r.status === 0 && versionOf(t) === (/ember-build" content="([0-9a-f]+)/.exec(read(path.join(off, 'index.html'))) || [])[1] && !/PRECACHE|'fetch'/.test(t) && /skipWaiting\(\)/.test(t) && /unregister\(\)/.test(t), 'EMBER_WORKER=off publishes the worker that takes itself out, of the build of its page');
   check(spawnSync('bash', [path.join(ROOT, 'tools', 'stage_console_site.sh'), ROOT, path.join(scratch, 'of')], { encoding: 'utf8', env: { ...process.env, EMBER_WORKER: 'of' } }).status !== 0, 'and a slip in that word stops the build');

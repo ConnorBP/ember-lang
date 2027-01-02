@@ -24,12 +24,14 @@
     if (window.EP && EP.Embed && EP.Embed.parse(location.search)) return;
     // Not before the first picture of the game (app.js says 'ember-shown'): the worker fetches 4 MB, which took the line from the program and the game the player
     // waits for. A page whose console never shows anything registers it all the same, half a minute after it was loaded.
+    const WORKER = 'on';   // ('off' when the site is published without the worker, tools/pwa/worker_mode: then nothing is registered, and who has one is given the sw.js that takes it out)
     let done = false;
     // A visitor who has a worker from before: it is asked for a newer one now. The browser does that by itself as well, but some time after the page, and not at all when the page is
     // left before: somebody who looks in for a few seconds each time would stay on the old version's files. It costs one small request, which the server mostly answers with "unchanged".
     const register = function () {
       if (done) return;
       done = true;
+      if (WORKER === 'off') { navigator.serviceWorker.getRegistration().then(function (r) { if (r) return r.update(); }).catch(function () { /* the browser asks by itself, too */ }); return; }
       navigator.serviceWorker.register('sw.js').then(function (r) { if (r.active && !r.installing && !r.waiting) return r.update(); }).catch(function () { /* no worker, or no network: the page still runs */ });
     };
     if (window.EP && EP.App && EP.App.shown) { register(); return; }
