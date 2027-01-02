@@ -131,7 +131,7 @@ function blocks(md) {
       [/light\(level: i64\)[^\n]*0\.\.100 \(-1 = follow the backlight again/, /g_dev\.dl = level < 0 \? 255 : uint8_t\(std::min<int64_t>\(level, 100\)\)/],
       [/palette_fade\([^\n]*t: 0\.\.256, 256 = the target/, /const int64_t k = clampi\(t, 0, 256\)/],
       [/`2` while a chip draws but the block world is still being sent/, /return \(!vox::has_world\(\) \|\| vox::gpu_settled\(\)\) \? 1 : 2;/],
-      [/spr_fit[\s\S]{0,120}w x h \(0\.\.4096\)/, /h = clampi\(h, 0, 4096\)/], [/textscale\(s: i64\)[^\n]*1\.\.4/, /tscale = int\(clampi\(s, 1, 4\)\)/], [/tone\([^\n]*\(20\.\.20000\), duration 1\.\.2000 ms/, /clampi\(f1, 20, 20000\)\);\s*e\[3\] = int32_t\(clampi\(ms, 1, 2000\)\)/],
+      [/spr_fit[\s\S]{0,120}w x h \(0\.\.4096\)/, /h = clampi\(h, 0, 4096\)/], [/textscale\(s: i64\)[^\n]*1\.\.4/, /tscale = int\(clampi\(s, 1, 4\)\)/], [/tone\([^\n]*\(20\.\.20000\), duration 1\.\.2000 ms/, /clampi\(f1, 20, 20000\)\);\s*e\[3\] = int32_t\(clampi\(ms, 1, \(g_dev\.vwave & kAudioSoft\) \? kSoftMaxMs : 2000\)\)/],
     ].filter(([said, is]) => !said.test(con) || !is.test(dev)).map(([said]) => said.source.slice(0, 50));
     check(ranges.length === 0, 'the ranges of light, palette_fade, gpu, spr_fit, textscale and tone are the ones the functions have' + list(ranges));
   }
