@@ -2615,7 +2615,7 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 - [ ] **On a real phone** (and once in Safari): the first visit, the second, and the first key press, which starts the sound.
 - [ ] After an update a returning player still fetches all scripts and styles (330 KB) although one line changed: digits of their own for each file, as the program has.
 - [ ] Editing a large game while it runs: a hot swap stops the picture while it compiles (Cairnlight 0.2 to 0.4 s on a desktop). A compile in a worker that hands back the image of the game is the way, not the whole console in a worker.
-- [ ] The two fallback programs (one file, plain JavaScript) lie under the stamp of the site and are kept at their first use. A page that is still open when the site is updated, and needs one of them only then, would keep the next version's. Only a browser without WebAssembly exceptions, or a broken half, comes there.
+- [x] Every file under the stamp of the site is compared with the digits of this version before the worker keeps it, the two fallback programs too: a host that is distributing an update can mix two versions.
 - [ ] The stream library behind the messages of the lexer and the parser weighs about 20 KB over the line, the first 4 KB of 27 games' texts in the module about 25.
 
 ## Drafts one can share (2027-01-02)

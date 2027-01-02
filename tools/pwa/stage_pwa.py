@@ -70,7 +70,7 @@ def after(site):
         fail('the staged index.html needs exactly one ember-build stamp before the service worker is generated')
     stamp = stamps[0]
     unprecached = UNPRECACHED | ({'ember_console.js'} if os.path.isfile(os.path.join(site, 'ember_console.wasm')) else set())
-    entries, size, runtime = [], 0, {}
+    entries, size, runtime, sums = [], 0, {}, {}
     for dirpath, dirs, files in os.walk(site):
         dirs.sort()
         for name in sorted(files):
@@ -80,6 +80,10 @@ def after(site):
                 continue
             if rel.startswith('agent/'):   # the agent kit (its own file, the manifest, the skills) is for people's coding agents, not for every player: never precached
                 continue
+            if rel.endswith(STAMPED) and rel != 'ember_console_page.js':
+                # asked for under the stamp of the site, which says nothing about the content: the worker gets the digits of each to compare. Never the page itself: the host may add
+                # something to it (the public one does); it says its stamp in its text.
+                sums[rel] = hashlib.sha256(open(os.path.join(dirpath, name), 'rb').read()).hexdigest()[:16]
             if rel in unprecached:
                 runtime[rel] = bytes_
                 continue
@@ -95,7 +99,8 @@ def after(site):
     path = os.path.join(site, 'sw.js')
     worker = open(path, encoding='utf-8').read()
     for old, new in (("const VERSION = 'unstamped';", "const VERSION = '" + stamp + "';"),
-                     ('const PRECACHE = [];', 'const PRECACHE = ' + json.dumps(entries, indent=2) + ';')):
+                     ('const PRECACHE = [];', 'const PRECACHE = ' + json.dumps(entries, indent=2) + ';'),
+                     ('const SUMS = {};', 'const SUMS = ' + json.dumps(sums, sort_keys=True, indent=1) + ';')):
         if worker.count(old) != 1:
             fail('sw_template.js lacks the line ' + old)
         worker = worker.replace(old, new)
