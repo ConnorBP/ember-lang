@@ -2130,6 +2130,8 @@ How it works, and whose text is slim: `web/console/README.md`, "Slim bundles"; t
 - [x] Messages name the file, the line and the column of the file: on the page, in the agent's kit, and now on the handheld too ("LINE 12 OF WORLD.EMBER"; it had named the line of the joined text).
 - [x] A cart of a visitor's own is stored, sent, copied and published as he wrote it. Only one that would be over the limit is sent without its indentation, and then it runs, where it was refused before.
 - [x] Signatures: nothing that is published was touched; a slim release is signed over the delivered bytes, kept as those bytes and exported to the handheld as those bytes.
+- [x] Time to compile: the words of Cairnlight are read in 10.6 ms (12.4 before, the least of 16 runs each), the rest of its start is the same. Without more room for the list of words (`src/lexer.cpp`) it would have been 14.9.
+- [ ] On the handheld: `old` and `slim` text in turn, one visit (the folder is prepared, nothing has run yet).
 - [x] Found on the way: a game of more than 32 files (Cairnlight, Ember Brawl, Romi's Castle) could be downloaded but not imported again: 128 now. The line scanner of the imports took the quote in `'"'` for the start of a string (`cart_bundle.js` and `src/import.cpp`). An example and a remix of a game of several files opened as one long text: now as its files.
 - [ ] A test or a tool that looks for several lines of a game reads them through `console/tests/cart_text.cjs` (`readCart`); the file in `console/carts` has no indentation.
 - [ ] Left in Cairnlight's text if it gets tight again: 4,500 empty lines (they keep the line numbers) and the marks between the files.
