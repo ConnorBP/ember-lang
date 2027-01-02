@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 using ember::pocket::AudioScheduler;
@@ -890,8 +891,57 @@ static void soft_tone_tests() {
     CHECK(max_jump({0.0f, 0.5f}) == 0.5f, "soft tone: the measure of a jump works");
 }
 
+// The game's thread does not wait for a block in work, and nothing it says meanwhile is lost or comes in another order.
+static void inbox_tests() {
+    const int32_t rec[5] = {0, 440, 440, 20, 5};
+    {   // a block that is held up in the middle of its work until queue() has come back: with one lock for both it never would
+        struct Gate { std::atomic<bool> inside{false}, queued{false}, in_vain{false}; } g;
+        StubHook h;
+        AudioScheduler a(48000);
+        a.set_lane_hook(&h);
+        a.set_clock_for_test([](void* u) -> int64_t {
+            auto& gt = *static_cast<Gate*>(u);
+            if (gt.inside.exchange(true)) return 0;
+            for (int i = 0; i < 10000 && !gt.queued.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!gt.queued.load()) gt.in_vain.store(true);
+            return 0;
+        }, &g);
+        std::vector<float> buf(512);
+        std::thread sound([&] { a.render(buf.data(), 512); });
+        while (!g.inside.load()) std::this_thread::yield();
+        for (int f = 1; f <= 3; ++f) a.queue(rec, 1, 0, f);
+        g.queued.store(true);
+        sound.join();
+        CHECK(!g.in_vain.load() && a.posted() == 3, "queue() waited for the block in work (%lld ticks left their notes)", (long long)a.posted());
+        // they were taken in at the end of that block, as if they had been queued after it: at the places a scheduler of its own gives them
+        AudioScheduler b(48000);
+        b.render(buf.data(), 512);
+        for (int f = 1; f <= 3; ++f) b.queue(rec, 1, 0, f);
+        CHECK(a.last_target_for_test() == b.last_target_for_test() && a.last_target_for_test() > 0, "a note that was left starts at %lld, want %lld", (long long)a.last_target_for_test(), (long long)b.last_target_for_test());
+    }
+    for (bool even : {true, false}) {   // two threads at full speed: every tick's note sounds once
+        AudioScheduler a(48000);
+        a.even = even;
+        a.set_master_stage(false);
+        std::atomic<bool> done{false};
+        std::thread sound([&] { std::vector<float> buf(128); while (!done.load()) a.render(buf.data(), 128); });
+        const int total = 20000;
+        for (int f = 1; f <= total; ++f) {
+            a.queue(rec, 1, 0, f);
+            while (f % 64 == 0 && a.begun_for_test() + 64 < uint64_t(f)) std::this_thread::yield();
+        }
+        done.store(true);
+        sound.join();
+        std::vector<float> buf(512);
+        for (int i = 0; i < 40; ++i) a.render(buf.data(), 512);
+        CHECK(a.begun_for_test() == uint64_t(total) && a.dropped() == 0, "two threads: %llu of %d notes began, %d dropped (%lld left in the inbox on the way)", (unsigned long long)a.begun_for_test(), total, a.dropped(), (long long)a.posted());
+        std::printf("  two threads, even=%d: %lld of %d ticks found a block in work\n", int(even), (long long)a.posted(), total);
+    }
+}
+
 int main() {
     user_gain_test();
+    inbox_tests();
     soft_tone_tests();
     const int lit[3][5] = {{44100, 735, 529, 1500, 4410}, {48000, 800, 576, 1632, 4800}, {32000, 534, 384, 1088, 3200}};
     for (const auto& L : lit) {

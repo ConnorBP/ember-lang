@@ -406,8 +406,8 @@ struct AudioSynth {
         if ((dev == 0 && !direct) || !sched) return;
         sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
         if (direct) direct->wake();
-        const auto ti = sched->trip_info();   // one lock hold, not four: the callback must find the lock free
-        if (ti.trips != logged_trips) {
+        if (sched->trips_now() != logged_trips) {   // (asked without the lock: a block in work would hold the game up)
+            const auto ti = sched->trip_info();
             logged_trips = ti.trips;
             std::fprintf(stderr, "audio: the filters took too much of the audio time (%.0f%%) at %.1f s; every lane plays dry %s\n",
                          100.0 * ti.load, ti.last_trip_s,
@@ -2678,7 +2678,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     if (!opt.quiet && synth.direct) std::printf("SOUND blocks=%lld sleeps=%lld underruns=%lld\n", (long long)synth.direct->blocks(), (long long)synth.direct->sleeps(), (long long)synth.direct->underruns());
     if (!opt.quiet && synth.sched) {   // whether the notes came when the game asked for them: late and moves are 0 in a game that holds its 60 ticks
         const auto st = synth.sched->starts();
-        if (st.ticks > 0) std::printf("NOTES ticks=%lld late=%lld moves=%lld delay_ms=%.1f\n", (long long)st.ticks, (long long)st.late, (long long)st.moves, st.delay_ms);
+        if (st.ticks > 0) std::printf("NOTES ticks=%lld late=%lld moves=%lld delay_ms=%.1f posted=%lld\n", (long long)st.ticks, (long long)st.late, (long long)st.moves, st.delay_ms, (long long)synth.sched->posted());
     }
     if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
         std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());

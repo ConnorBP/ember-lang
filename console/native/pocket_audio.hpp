@@ -19,7 +19,9 @@
 //
 // Over-budget loops (two re-anchors < 120 ticks apart, the first anchor after a reset not counted) fall back to next-callback starts.
 // Threads: queue()/clear_voices() run on the main thread, render()/note_callback() on the audio
-// thread. One short mutex guards the voices, the pending queue and the anchor; nothing allocates.
+// thread. One mutex guards the voices, the pending queue and the anchor; nothing allocates. render() holds it while it works, half a millisecond and more on a
+// handheld, and the game's thread is not made to wait for that: a tick that finds a block in work leaves its records in an inbox, and the block takes them in at
+// its very end, where the waiting tick would have been let in. So what sounds is the same.
 #pragma once
 
 #include <algorithm>
@@ -226,6 +228,7 @@ public:
     // render() gives from here on is silence, but for the 6 ms that lie in the master compressor.
     bool at_rest() {
         std::lock_guard<std::mutex> lk(mtx_);
+        { std::lock_guard<std::mutex> in(in_mtx_); if (in_n_ > 0) return false; }
         if (muted.load(std::memory_order_relaxed)) return true;
         if (pend_n_ > 0 || rev_ringing_ || glue_ringing_ || fade_left_ > 0) return false;
         for (int l = 0; l < 3; ++l) if (ringing_[l]) return false;
@@ -254,6 +257,7 @@ public:
     int64_t last_target_for_test() const { return last_target_; }
     int extra_lead_for_test() { std::lock_guard<std::mutex> lk(mtx_); return extra_; }   // samples the notes come later than usual, for a loop that stumbles
     int dropped() { std::lock_guard<std::mutex> lk(mtx_); return dropped_; }
+    uint64_t begun_for_test() { std::lock_guard<std::mutex> lk(mtx_); return seq_; }   // notes that began to sound
     // How the notes were begun since the start: `ticks` that had any, `late` of them at the next block because their place on the clock had passed (or
     // the loop does not keep up), `moves` of the clock's anchor (each one a gap or a squeeze between two notes), and the mean way from the tick to its note.
     struct Starts { int64_t ticks = 0, late = 0, moves = 0; double delay_ms = 0.0; };
@@ -267,6 +271,7 @@ public:
 
     void clear_voices() {
         std::lock_guard<std::mutex> lk(mtx_);
+        { std::lock_guard<std::mutex> in(in_mtx_); in_n_ = 0; }
         for (int i = 0; i < kMaxVoices; ++i) voices_[i].active = false;
         for (int i = 0; i < kMaxPadVoices; ++i) pad_voices_[i].active = false;
         for (int i = 0; i < kMaxSoftVoices; ++i) soft_voices_[i].active = false;
@@ -300,19 +305,62 @@ public:
     // mix: ec_audio_mix() (16 int32) or null; configures shared reverb, sends, glue compressor, and kick ducking.
     void queue(const int32_t* aq, int count, int music_from, int64_t frame, int backlog = 0,
                const int32_t* filters = nullptr, const int32_t* mix = nullptr) {
-        if (!aq || count <= 0) {
-            if (mix) {
-                std::lock_guard<std::mutex> lk(mtx_);
-                apply_mix_locked(mix);
+        if (!aq || count <= 0) { aq = nullptr; count = 0; if (!mix) return; }
+        if (filters && hook_ && count > 0) hook_->prepare(filters);
+        if (busy_.load(std::memory_order_acquire) && count <= Posted::kRecs) {
+            std::lock_guard<std::mutex> in(in_mtx_);
+            if (busy_.load(std::memory_order_relaxed) && in_n_ < kInbox) {   // (still: the block clears it and empties the inbox under this lock)
+                Posted& q = inbox_[in_n_++];
+                if (count > 0) std::memcpy(q.recs, aq, size_t(count) * kFields * sizeof(int32_t));
+                q.count = count; q.music_from = music_from; q.backlog = backlog; q.frame = frame;
+                q.has_filters = filters != nullptr; q.has_mix = mix != nullptr;
+                if (filters) std::memcpy(q.filters, filters, sizeof q.filters);
+                if (mix) std::memcpy(q.mix, mix, sizeof q.mix);
+                posted_.fetch_add(1, std::memory_order_relaxed);
+                return;
             }
-            return;
         }
-        if (muted.load(std::memory_order_relaxed)) {
-            if (mix) { std::lock_guard<std::mutex> lk(mtx_); apply_mix_locked(mix); }   // the mix follows the tune while muted
-            return;
-        }
-        if (filters && hook_) hook_->prepare(filters);
         std::lock_guard<std::mutex> lk(mtx_);
+        { std::lock_guard<std::mutex> in(in_mtx_); empty_inbox_locked(); }      // (only ever holds something here when a block had to leave it: older ticks first)
+        queue_locked(aq, count, music_from, frame, backlog, filters, mix);
+    }
+    int64_t posted() const { return posted_.load(std::memory_order_relaxed); }   // ticks that did not wait for a block in work
+    int trips_now() const { return trips_pub_.load(std::memory_order_relaxed); }   // filter_trips() without the lock
+
+private:
+    // A tick's queue() call, kept until the block in work is done.
+    struct Posted {
+        static constexpr int kRecs = 64;
+        int count = 0, music_from = 0, backlog = 0;
+        int64_t frame = 0;
+        bool has_filters = false, has_mix = false;
+        int32_t recs[kRecs * 5], filters[24], mix[16];
+    };
+    static constexpr int kInbox = 8;      // ticks; the longest block asked for (1632 samples) is two ticks long
+    // The end of a block: what was posted meanwhile is taken in, and from then on queue() goes the direct way. The lock is held by the game's thread for a copy
+    // of a few hundred bytes; should it have been put to sleep with it, the block does not wait for that: busy_ stays set and the next block empties the inbox.
+    void take_posted_locked() {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int tries = 0; !in_mtx_.try_lock(); ++tries) {
+            for (int k = 0; k < 32; ++k) cpu_relax();
+            if ((tries & 15) == 15 && std::chrono::steady_clock::now() - t0 > std::chrono::nanoseconds(kLockSpinNs)) return;
+        }
+        empty_inbox_locked();
+        busy_.store(false, std::memory_order_release);
+        in_mtx_.unlock();
+    }
+    void empty_inbox_locked() {      // (both locks are held)
+        for (int i = 0; i < in_n_; ++i) {
+            const Posted& q = inbox_[i];
+            queue_locked(q.count > 0 ? q.recs : nullptr, q.count, q.music_from, q.frame, q.backlog, q.has_filters ? q.filters : nullptr, q.has_mix ? q.mix : nullptr);
+        }
+        in_n_ = 0;
+    }
+    void queue_locked(const int32_t* aq, int count, int music_from, int64_t frame, int backlog, const int32_t* filters, const int32_t* mix) {
+        if (count <= 0 || muted.load(std::memory_order_relaxed)) {
+            if (mix) apply_mix_locked(mix);   // the mix follows the tune while muted
+            return;
+        }
         if (mix) {
             // a kick of this tick: a music record of the kick lane (the console counts a kick in the tick in which it queues that record)
             bool kick = false;
@@ -406,6 +454,7 @@ public:
         }
     }
 
+public:
     // Audio thread. Optional burst measurement: callbacks arriving within ~2 ms of the previous
     // one form a burst; the largest recent burst (in samples, clamped to max_burst_) grows the
     // re-anchor lead. The maximum is windowed (current + previous 5 s window) so one hiccup does
@@ -432,6 +481,7 @@ public:
     void render(float* out, int nsamples) {
         if (!out || nsamples <= 0) return;
         std::memset(out, 0, size_t(nsamples) * sizeof(float));
+        busy_.store(true, std::memory_order_release);      // from here on a tick's records go into the inbox
         std::unique_lock<std::mutex> lk(mtx_, std::try_to_lock);
         if (!lk.owns_lock()) {
             const auto t0 = std::chrono::steady_clock::now();
@@ -439,7 +489,7 @@ public:
                 if (lk.try_lock()) break;
                 for (int k = 0; k < 32; ++k) cpu_relax();
             } while (std::chrono::steady_clock::now() - t0 < std::chrono::nanoseconds(kLockSpinNs));
-            if (!lk.owns_lock()) {
+            if (!lk.owns_lock()) {      // (busy_ stays set: what is posted now is taken in by the next block)
                 missed_samples_.fetch_add(nsamples, std::memory_order_relaxed);
                 lock_misses_.fetch_add(1, std::memory_order_relaxed);
                 return;
@@ -453,6 +503,7 @@ public:
             mute_dropped_ = true;
             pend_n_ = 0;
             pos_ += nsamples;
+            take_posted_locked();
             return;
         }
         if (mute_dropped_) {
@@ -489,7 +540,7 @@ public:
                 // the whole callback matters too: one that takes longer than its buffer is an underrun on a device
                 overrun_score_ = overrun_score_ * 0.99 + (double(total_ns) > double(nsamples) * 1e9 / double(sr_) ? 1.0 : 0.0);
                 if (!cut_ && (over_run_ >= cut_calls_ || overrun_score_ >= 1.9)) {
-                    cut_ = true; fade_left_ = kFadeFrames; fade_in_left_ = 0; cut_pos_ = pos_; ++trips_;
+                    cut_ = true; fade_left_ = kFadeFrames; fade_in_left_ = 0; cut_pos_ = pos_; ++trips_; trips_pub_.store(trips_, std::memory_order_relaxed);
                     if (first_trip_pos_ < 0) first_trip_pos_ = pos_;
                 }
             } else {
@@ -515,6 +566,7 @@ public:
                 }
             }
         }
+        take_posted_locked();
     }
 
 private:
@@ -1255,6 +1307,12 @@ private:
     const detail::Shared* const sh_;
     const int table_bits_;           // the wave tables have 1 << table_bits_ entries
     std::mutex mtx_;
+    std::mutex in_mtx_;              // the inbox; taken for a copy only, and after mtx_ where both are held
+    std::atomic<bool> busy_{false};  // a block is in work (or had to leave the inbox as it was)
+    std::atomic<int64_t> posted_{0};
+    std::atomic<int> trips_pub_{0};
+    int in_n_ = 0;
+    Posted inbox_[kInbox];
     bool master_stage_ = true;
     bool idle_skip_ = true;
     dsp::Compressor comp_;
