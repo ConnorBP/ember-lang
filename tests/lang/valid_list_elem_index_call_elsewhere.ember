@@ -1,0 +1,61 @@
+// expect: 1110
+// The index of an element inside a growable list may call whatever leaves THAT list alone: a push to a bounded list, to another list or map (also one
+// of the same type), to a list that is handed over, a call through a handle or a lambda. Only what can move the elements of the list itself is refused
+// (sema_invalid_list_elem_index_grows_far).
+struct Room { items: i64[4]; pool: i64[..4]; }
+struct Box { q: i64[..4]; n: i64; }
+struct House { rooms: Room[..]; n: i64; }
+global rooms: Room[..];
+global spare: Room[..];
+global seen: i64[..];
+global by_id: map[i64]Room;
+global marks: map[i64]i64;
+global box: Box;
+global houses: House[2];
+
+fn bounded() -> i64 { let mut tmp: i64[..4]; push(tmp, 3); push(tmp, 1); return tmp[1]; }
+fn inferred(b: i64) -> i64 {
+    let mut t: Box;
+    push(t.q, b); clear(box.q);
+    for (x in t.q) { push(box.q, x); }
+    return box.q[0];
+}
+fn low(a: i64) -> i64 { return a & 3; }
+fn by_handle(b: i64) -> i64 { let mut h: fn(i64) -> i64 = &low; let g = &low; return h(b) + g(0); }
+fn elsewhere() -> i64 {
+    let r: Room;
+    for (i in 0..40) { push(spare, r); push(seen, i); by_id[i] = r; }
+    return len(spare) - 39;
+}
+fn fill(l: Room[..], n: i64) -> i64 { let r: Room; for (i in 0..n) { push(l, r); } return 1; }
+fn deeper(l: Room[..], n: i64) -> i64 { if (n == 0) { return 1; } return fill(l, 3) * deeper(l, n - 1); }
+fn by_view(all: House[]) -> i64 { let r: Room; for (i in 0..40) { push(all[1].rooms, r); } return 1; }   // never a list that is a variable by itself
+fn own() -> i64 { let work: Room[..]; return fill(work, 40); }
+fn into(l: Room[..]) { l[0].items[fill(spare, 40)] += 100; }   // `l` is only ever `rooms`
+fn mark() -> i64 { marks[3] = 1; let a = marks[3]; remove(marks, 3); return a; }
+fn add(a: i64) -> i64 { let r: Room; push(rooms, r); return a; }
+fn later() -> i64 { let h = &add; let lam = fn[](a: i64) -> i64 { return add(a); }; return h(1) + lam(1); }   // the same shape as `one` and `lam` in main
+fn grows(a: i64, b: i64) -> i64 { let r: Room; push(rooms, r); return a + b; }
+
+fn main() -> i64 {
+    let r: Room;
+    push(rooms, r);
+    rooms[0].items[bounded()] += 100;
+    rooms[0].items[inferred(1)] += 100;
+    rooms[0].items[by_handle(5)] += 100;
+    rooms[0].items[elsewhere()] += 100;
+    clear(spare);
+    rooms[0].items[fill(spare, 40)] += 100;
+    rooms[0].items[deeper(spare, 20)] += 100;
+    rooms[0].items[own()] += 100;
+    rooms[0].items[by_view(houses[..])] += 100;
+    into(rooms);
+    let two: fn(i64, i64) -> i64 = &grows;     // a handle with two parameters is not the one that is called below
+    let n = two(2, 3);
+    let one: fn(i64) -> i64 = &low;
+    let lam = fn[](a: i64) -> i64 { return low(a); };
+    rooms[0].items[one(1)] += 100;
+    rooms[0].items[lam(1)] += 100;
+    by_id[2].items[mark()] = n;
+    return rooms[0].items[1] + by_id[2].items[1] + n + later() - 2;
+}

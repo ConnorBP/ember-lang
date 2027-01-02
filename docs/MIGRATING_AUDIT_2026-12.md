@@ -743,6 +743,9 @@ Why and what to do: `sema()` takes a trailing `SemaLimits`; setting `SemaLimits:
 
 ## Not covered here
 
+What the compiler refuses since January 2027 (`==` on two views or two lambdas, and an index that moves the list element it looks into) is in the
+guide, [Programs That Compiled Before](guide/10-language/50-gotchas.md#programs-that-compiled-before).
+
 Section 5 of the audit backlog also lists loader and validator checks,
 resource caps, runtime semantics that now agree across backends, and new
 public symbols. They are not covered with snippets here. Read it before
