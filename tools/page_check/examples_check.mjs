@@ -1,23 +1,24 @@
 // node examples_check.mjs : the examples of console/examples/ open as carts of the user's own, on the REAL console page: from the guide
-// (OPEN AS A GAME beside every example the GPU Shaders page names) and from the Share menu (Examples). Desktop 1280x900 and a phone 390x844.
+// (OPEN AS A GAME beside every example the GPU Shaders page names) and from the Open panel (Examples). Desktop 1280x900 and a phone 390x844.
 //   HS=/usr/bin/chromium OUT=/some/dir [PORT=9571 DBG=9573] node tools/page_check/examples_check.mjs [repo_root]
 // Checks: the buttons are there; one click makes a My cart whose text is the example's text byte for byte; the example file itself is not touched;
-// a second click makes a second cart with another name; the menu's dialog lists every example and opens the one picked; a failing fetch says so
+// a second click makes a second cart with another name; the panel lists every example and opens the one picked; a failing fetch says so
 // and makes no cart. Pictures go to OUT/shots.
 import fs from 'node:fs';
 import path from 'node:path';
 import { start, sleep } from './lib_author.mjs';
+import { GAMES, tool } from './person.mjs';
 
 const S = start(9571, 9573);
 await S.begin();
 const { check, ev, evj, wait, section } = S;
 const exFile = (id) => fs.readFileSync(path.join(S.root, 'web', 'console', 'examples', id + '.ember'), 'utf8');
-const userCarts = () => ev("(function () { const o = document.querySelectorAll('#cartPick option'); return Array.prototype.map.call(o, function (x) { return x.textContent; }).join('|'); })()");
+const userCarts = async () => (await evj(GAMES)).map((x) => x.title).join('|');
 const editorText = () => ev('EP.App.editor().getValue()');
-const pickValue = () => ev("document.getElementById('cartPick').value");
+const pickValue = () => ev('EP.App.state.cartId');
 
 async function openGuide(phone) {
-  if (phone) await ev("EP.App.phone.open('docs')"); else await ev("document.getElementById('apiPanel').open = true");
+  if (phone) await ev("EP.App.phone.open('docs')"); else await ev(tool('docs'));
   check(await wait("document.querySelector('#docsRoot .dx-main')", 20000), 'the Docs build');
   // the page's row in the list of pages, once (on a phone the list is behind a button: the row is clicked where it is)
   const row = "Array.prototype.filter.call(document.querySelectorAll('.dx-prow'), function (x) { return /GPU Shaders/.test(x.querySelector('.dx-rtxt').textContent); })[0]";
@@ -38,8 +39,8 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     const before = await userCarts();
     const idx = names.indexOf('shader_mist');
     await S.pressSel('.dx-openex', idx);
-    check(await wait("document.getElementById('cartPick').value !== 'hello'", 15000), T('a click opens a new cart'));
-    await wait("EP.App.state.loaded && EP.App.state.cartId === document.getElementById('cartPick').value", 15000);
+    check(await wait("EP.App.state.cartId !== 'hello'", 15000), T('a click opens a new cart'));
+    await wait("EP.App.state.loaded", 15000);
     const val = await pickValue();
     check(/^[a-z0-9_-]+$/.test(val) && (await userCarts()) !== before, T('the cart picker lists it (' + val + ')'));
     check((await editorText()) === exFile('shader_mist'), T('its text is the example, byte for byte'));
@@ -49,8 +50,8 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     // again: another cart, another name
     await openGuide(mobile);
     await S.pressSel('.dx-openex', idx);
-    check(await wait("document.getElementById('cartPick').value !== " + JSON.stringify(val), 15000), T('a second click makes a second cart'));
-    await wait("EP.App.state.loaded && EP.App.state.cartId === document.getElementById('cartPick').value", 15000);
+    check(await wait("EP.App.state.cartId !== " + JSON.stringify(val), 15000), T('a second click makes a second cart'));
+    await wait("EP.App.state.loaded", 15000);
     const t = await userCarts(); const first = t.split('|').filter((x) => /mist/i.test(x));
     check(first.length === 2 && first[0] !== first[1], T('with another name: ' + first.join(' / ')));
     check(fs.readFileSync(path.join(S.root, 'console', 'examples', 'shaders', 'mist.ember'), 'utf8') === exFile('shader_mist'), T('the example file is untouched'));
@@ -58,29 +59,24 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
   await section(T('menu'), async () => {
     check(await S.boot(w, h, mobile), T('the page loads again'));
     if (mobile) { await ev("EP.App.phone.open('menu')"); await wait("document.getElementById('btnShare') && document.getElementById('btnShare').getClientRects().length > 0", 10000); }
-    await S.pressSel('#btnShare');
-    check(await wait("!!Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0]", 10000), T('the Share menu has Examples'));
-    await ev("Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0].scrollIntoView({ block: 'center' })");
-    const pos = await evj("(function () { const b = Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0], r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; })()");
-    check(pos.h >= (mobile ? 40 : 20), T('the button is a real target (' + Math.round(pos.h) + ' px)'));
-    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('#sharePop button'), function (b) { return b.textContent === 'Examples'; })[0]", 'Examples in the Share menu');
-    check(await wait("document.querySelector('.ep-modal .ep-modal-choice')", 10000), T('the dialog opens'));
-    const n = await ev("document.querySelectorAll('.ep-modal .ep-modal-choice').length"), want = JSON.parse(fs.readFileSync(path.join(S.root, 'web', 'console', 'examples', 'index.json'), 'utf8')).carts.length;
+    await S.pressSel('#btnGame');
+    check(await wait("document.querySelector('.dlg-open-game [data-example]')", 10000), T('the Open panel has the examples'));
+    const n = await ev("document.querySelectorAll('.dlg-open-game [data-example]').length"), want = JSON.parse(fs.readFileSync(path.join(S.root, 'web', 'console', 'examples', 'index.json'), 'utf8')).carts.length;
     check(n === want, T('it lists every example (' + n + ' of ' + want + ')'));
-    check(await ev("(function () { const l = document.querySelector('.ep-modal .ep-modal-list'); return !!l && l.scrollHeight > l.clientHeight; })()"), T('the long list scrolls inside the dialog'));
-    check(await ev("(function () { const r = document.querySelector('.ep-modal-card').getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1; })()"), T('the dialog fits the window'));
-    // pick plasma by keyboard-free click on its radio
-    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal-choice'), function (l) { return /Plasma/.test(l.textContent); })[0]", 'the example Plasma');
+    check(await ev("(function () { const l = document.querySelector('.dlg-open-game .dlg-body'); return !!l && l.scrollHeight > l.clientHeight; })()"), T('the long list scrolls inside the panel'));
+    check(await ev("(function () { const r = document.querySelector('.dlg-open-game').getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1 && r.left >= 0 && r.top >= 0; })()"), T('the panel fits the window'));
+    const plasma = "Array.prototype.filter.call(document.querySelectorAll('.dlg-open-game [data-example]'), function (b) { return /Plasma/.test(b.textContent); })[0]";
+    await ev('(' + plasma + ").scrollIntoView({ block: 'center' })");
+    const high = await ev('(' + plasma + ').getBoundingClientRect().height');
+    check(high >= (mobile ? 44 : 32), T('the button is a real target (' + Math.round(high) + ' px)'));
     await S.shot(label + '_menu_dialog');
-    if (!mobile) {   // keyboard: arrows move the radio, Tab reaches the primary button, Enter on it opens the pick (Enter on a radio does nothing)
-      await ev("document.querySelector('.ep-modal-choice input:checked').focus()");
-      await S.key('ArrowUp', 'ArrowUp', 38); await sleep(150);
-      check(await ev("document.activeElement.type === 'radio' && document.activeElement.checked"), T('arrow keys move the radio choice'));
-      await S.key('ArrowDown', 'ArrowDown', 40); await sleep(150);
-    }
-    await S.pressEl("Array.prototype.filter.call(document.querySelectorAll('.ep-modal button'), function (b) { return /Open as a game/.test(b.textContent); })[0]", 'Open as a game');
-    check(await wait("document.getElementById('cartPick').value !== 'hello'", 15000), T('the pick opens as a cart'));
-    await wait("EP.App.state.loaded && EP.App.state.cartId === document.getElementById('cartPick').value", 15000);
+    if (!mobile) {   // keyboard: a word in the field leaves what fits, Enter opens the first of it
+      await ev("(function () { const f = document.querySelector('.og-find'); f.focus(); f.value = 'plasma'; f.dispatchEvent(new Event('input')); })()");
+      check((await ev("Array.prototype.filter.call(document.querySelectorAll('.dlg-open-game .og-game'), function (b) { return b.getClientRects().length > 0; }).length")) === 1, T('the field leaves the one that fits'));
+      await S.key('Enter', 'Enter', 13);
+    } else await S.pressEl(plasma, 'the example Plasma');
+    check(await wait("EP.App.state.cartId !== 'hello'", 15000), T('the pick opens as a cart'));
+    await wait("EP.App.state.loaded", 15000);
     check((await editorText()) === exFile('shader_plasma'), T('its text is the plasma example, byte for byte'));
     check(await ev("EP.App.state.errCount === 0"), T('it compiles'));
     await S.shot(label + '_menu_opened');
@@ -88,9 +84,9 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
   await section(T('refused'), async () => {
     // an example the server lacks: the page says so and makes no cart
     check(await S.boot(w, h, mobile), T('the page loads once more'));
-    const before = await userCarts();
     await ev("window.__f = window.fetch; window.fetch = function (u, o) { return /examples\\//.test(String(u)) ? Promise.resolve({ ok: false, status: 404 }) : window.__f(u, o); }");
-    await ev("document.getElementById('apiPanel') && (document.getElementById('apiPanel').open = false)");
+    const before = await userCarts();          // (the Open panel fetches the list of examples: only after the server lacks them)
+    await ev(tool('code'));
     await openGuide(mobile);
     await S.pressSel('.dx-openex', 0);
     check(await wait("/could not be opened/.test(document.body.innerText + ' ' + (document.getElementById('status') ? document.getElementById('status').textContent : ''))", 10000), T('the page says the example could not be opened'));

@@ -122,15 +122,13 @@ The Bootloader itself (`console/carts/launcher.ember`) can be updated over the C
 2. Before saving the override (`ember-pocket:v1:bootloader:override`), the console hashes the download and dry-run compiles it.
 3. **Watchdog fallback:** Before cold-loading a bootloader override, `EP.CartMarket` sets a watchdog flag (`ember-pocket:v1:bootloader:booting = "1"`). Once the new bootloader boots cleanly, the flag is cleared. If the override crashes, traps, or hangs before completing boot, the next load detects the armed watchdog, quarantines the override, logs a warning, and transparently falls back to the built-in launcher cart.
 
-## 5. SSO Login, Publishing from the Web IDE & My Carts
+## 5. Signing in, publishing a game and My games
 
-Use the **Sign In (SSO)** button in the top header and the **Publish** button in the Web IDE toolbar:
-
-1. **SSO Sign-In:** Choose an enabled Single Sign-On provider (GitHub OAuth 2.0, Google OIDC, or generic OIDC — all using PKCE `S256` and single-use `state` cookies). Sessions are `HttpOnly; SameSite=Lax; Secure` HMAC-signed tokens backed by revocable server/KV storage, with double-submit `X-CSRF-Token` protection on every state-changing request. Cancelling at the provider redirects cleanly back with a status notice.
-2. **Publish to Market:** Fill in **Slug**, **Title**, **Author** (the Market lists the cart under the handle of your account), **Tag** (`GAME`, `ARCADE`, `PUZZLE`, `RPG`, `ACTION`, `DEMO`, `TOOL`, `MUSIC`), **Version**, and **Summary** (plus optional **Changelog**). The IDE bundles multi-file projects into one `.ember` file, reads `@cart.*` headers (including `min_runtime_version`), computes the SHA-256 hash locally, and automatically suggests the next bumped `version` / `version_code` when updating a cart you already own.
-3. **24x24 BMP Icon:** Upload an uncompressed 24x24 BMP or click **Capture Screen** to encode the live console screen directly into a valid 24x24 24-bit BMP icon with live preview.
-4. **My Carts Management:** Click **My Carts** in the header to view installs/status for your published carts, open a pre-filled **Update** release dialog, or **Delete** your own community cart (`DELETE /api/v1/my-carts/:slug`).
-5. **Offline Bundle Export:** Even when offline or connected to a read-only catalog host, **Export Market Bundle** downloads `<slug>-market.json` for offline signing or pull-request submission (`market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`):
+1. **Publish:** open your game and press **Share**, then **Publish**. The page shows on the left how the game will look in the Market. On the right it asks for a **Title**, **One sentence about it**, a **Picture** and the **Kind of game**; an update also asks **What is new?**. Everything else is worked out and stands under **Details**: the address (from the title; it stays once the game is out), the version (1, 2, 3, ...), the handheld (from the code). The files of a game are put together into one, `@cart.*` lines in the code are read (also `min_runtime_version`), and the SHA-256 is computed in the browser.
+2. **The picture** is taken from the running game. **Take another** takes the screen as it is now, **Choose a file** takes any picture a browser can read and makes it 24 x 24. An update keeps the picture the game has; a game that has none gets one.
+3. **Signing in** happens when it is needed: the button then says **Sign in to publish**, and afterwards the same page is open again with everything you typed. Sign-in goes through GitHub (OAuth 2.0), Google or another OIDC provider, all with PKCE `S256` and single-use `state` cookies. Sessions are `HttpOnly; SameSite=Lax; Secure` HMAC-signed tokens backed by revocable server/KV storage, with double-submit `X-CSRF-Token` protection on every state-changing request. The Market shows your game under the name of your account.
+4. **My games** (press your name at the top) lists what you have published, how far it is and how often it was played, with **Update** and **Take off** (`DELETE /api/v1/my-carts/:slug`).
+5. **Without a server:** **Details > Save as a Market file** writes `<address>-market.json` for signing offline or for a pull request (`market/carts/<slug>/{meta.json,cart.ember[,icon.bmp]}`):
 
 ```bash
 node tools/market/build_index.cjs --carts-dir market/carts --out _site/api/v1
@@ -247,18 +245,18 @@ fn tick() {
 
 ## 9. Community Features: Deep Links, Author Filter, Stars & Remix
 
-The **Market** button in the Web IDE header opens the **Ember Cart Market** browser. Besides search, tag filters and **Play / Install**, every cart card offers:
+The **Market** button at the top of the page opens the Market. Besides the search, the kinds and **Play**, every game offers:
 
-- **Copy Link** copies a shareable `?market_cart=<slug>` link. **Copy Play Link** copies a `?cart=<slug>` link. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
-- **Star / Starred (N)** toggles your star on the cart. You need to be signed in; one star per user per cart. The count is public. **Sort: most starred** orders the list by stars (installs break ties) and **Starred by me** in the filter list shows only your stars.
-- **Remix** clones the published cart into a new editable **My cart** draft (see below).
+- **Copy link** copies a `?market_cart=<slug>` link: whoever opens it plays the game at once. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
+- **The star** with its number gives the game your star or takes it back. You need to be signed in; one star per user per cart. The count is public. **Most stars** orders the list by stars (installs break ties) and **With my star** shows only those you gave one.
+- **Remix** makes a copy of the published game that is yours to change (see below).
 - **Author filter:** the author list in the controls (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
 
 ### Deep links
 
 | Link | What it does |
 |---|---|
-| `?market_cart=<slug>` | Opens the Market Browser with that cart pinned at the top and highlighted. An unknown or removed slug shows a notice instead. |
+| `?market_cart=<slug>` | Plays the game at once, installed from the Market first when this browser does not have it (or has an older version). A line over the tools says its name, its author and **More in the Market**. An unknown or removed slug says so and offers the Market. |
 | `?cart=<slug>` | Plays the cart. A cart you already have (installed, or shipped) loads at once; otherwise the console installs it from the Market first (SHA-256 and signature checks apply as for **Play / Install**). |
 
 Slugs must match `^[a-z][a-z0-9_-]{0,31}$`; anything else in these parameters is ignored. A `?market=<url>` override on the page is carried into copied links, so a link made on a self-hosted market reaches the same market. If both parameters are present, `?market_cart=` wins. Embedded frames (`?embed=1`) ignore `?market_cart=`.

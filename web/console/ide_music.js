@@ -222,6 +222,18 @@
     for (i = 0; i < M.VARY_MODES.length; i++) varyModePairs.push([i, M.VARY_MODES[i]]);
 
     // === ZONE 1: TOP COMMAND & TRANSPORT BAR ===
+    // a game without a tune: what one is, and one button that opens the desk
+    var started = false, none = h('div', 'empty mk-empty');
+    none.appendChild(h('h3', '', 'No music yet'));
+    none.appendChild(h('p', '', 'A tune has chords, a melody, a bass and drums. You write it here and hear it at once; the game then plays it.'));
+    root.appendChild(none);
+    ctl.start = button(none, 'Write a tune', 'tb-btn tb-main');
+    on(ctl.start, 'click', function () { started = true; showNone(); });
+    function showNone() {
+      var empty = !started && blocks.length + elsewhere.length === 0;
+      none.hidden = !empty;
+      root.className = root.className.replace(/ ?mk-none/g, '') + (empty ? ' mk-none' : '');
+    }
     var topbar = h('div', 'mk-topbar');
     root.appendChild(topbar);
     var topRowA = h('div', 'mk-row mk-transport');
@@ -240,7 +252,7 @@
     ctl.name.setAttribute('autocomplete', 'off'); ctl.name.setAttribute('spellcheck', 'false');
     field(topRowA, 'Name', ctl.name, 'mk-f-inline');
     ctl.tunesPick = h('select', 'mk-tunes-pick');
-    ctl.tunesPick.setAttribute('aria-label', 'Tunes in cart');
+    ctl.tunesPick.setAttribute('aria-label', 'Tunes in game');
     addOption(ctl.tunesPick, '', 'Tunes (0)');
     topRowA.appendChild(ctl.tunesPick);
 
@@ -509,7 +521,7 @@
       ['compose', 'Compose & Generate'],
       ['vary', 'Vary Rules (0)'],
       ['sandbox', 'Live Sandbox'],
-      ['text', 'Text & Cart (0)']
+      ['text', 'Text & Game (0)']
     ];
     tabDefs.forEach(function (td) {
       var tb = button(tablist, td[1], 'mk-tab');
@@ -757,8 +769,8 @@
     sbNav.appendChild(ctl.sbSecBtns);
     var sbCueRow = h('div', 'mk-row');
     ctl.sbCueSel = h('select');
-    ctl.sbCueSel.setAttribute('aria-label', 'Cart stinger tune');
-    addOption(ctl.sbCueSel, '', 'No cart stingers');
+    ctl.sbCueSel.setAttribute('aria-label', 'Game stinger tune');
+    addOption(ctl.sbCueSel, '', 'No game stingers');
     sbCueRow.appendChild(ctl.sbCueSel);
     ctl.sbCueBtn = button(sbCueRow, 'Trigger Cue', 'mk-btn mk-sm');
     sbNav.appendChild(sbCueRow);
@@ -774,7 +786,7 @@
     sbSnipBox.appendChild(ctl.sbSnippet);
     pSandbox.appendChild(sbSnipBox);
 
-    // Tab 4: Text & Cart
+    // Tab 4: Text & Game
     var pText = h('div', 'mk-tab-panel mk-tab-text');
     pText.setAttribute('role', 'tabpanel');
     pText.hidden = true;
@@ -816,7 +828,7 @@
 
     var listBox = h('div', 'mk-listbox');
     pText.appendChild(listBox);
-    listBox.appendChild(h('h3', 'mk-h', 'Tunes in this cart'));
+    listBox.appendChild(h('h3', 'mk-h', 'Tunes in this game'));
     ctl.list = h('ul', 'mk-list');
     listBox.appendChild(ctl.list);
 
@@ -842,7 +854,7 @@
       var vc = (vt && vt.vary) ? vt.vary.length : 0;
       tabBtns.vary.textContent = 'Vary Rules (' + vc + ')';
       tabBtns.sandbox.textContent = hasLiveOverrides() ? 'Live Sandbox *' : 'Live Sandbox';
-      tabBtns.text.textContent = 'Text & Cart (' + (blocks.length + elsewhere.length) + ')';
+      tabBtns.text.textContent = 'Text & Game (' + (blocks.length + elsewhere.length) + ')';
     }
     function updateLiveSnippet() {
       ctl.sbSnippet.textContent = M.formatLiveSnippet(liveState, tune);
@@ -1373,6 +1385,7 @@
       clear(ctl.list);
       clear(ctl.tunesPick);
       var totalCount = blocks.length + elsewhere.length;
+      showNone();
       addOption(ctl.tunesPick, '', 'Tunes (' + totalCount + ')');
       clear(ctl.sbCueSel);
       var cueCount = 0;
@@ -1395,8 +1408,8 @@
       }
       blocks.forEach(function (b) { addRow(b, src, ''); });
       elsewhere.forEach(function (b) { addRow(b, b.src, b.path); });
-      if (!blocks.length && !elsewhere.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this cart yet.'));
-      if (!cueCount) addOption(ctl.sbCueSel, '', 'No cart stingers');
+      if (!blocks.length && !elsewhere.length) ctl.list.appendChild(h('li', 'mk-item mk-none', 'No tunes in this game yet.'));
+      if (!cueCount) addOption(ctl.sbCueSel, '', 'No game stingers');
       ctl.sbCueBtn.disabled = cueCount === 0;
       ctl.tunesPick.value = '';
       updateButtons();
@@ -1882,10 +1895,10 @@
       ctl.play.textContent = playing ? 'Stop' : 'Play';
       ctl.play.setAttribute('aria-pressed', playing ? 'true' : 'false');
     }
-    var MUSIC_OFF_NOTE = 'Music is off in the toolbar; the audition still plays.';
+    var MUSIC_OFF_NOTE = 'Music is off; the tune still plays here.';
     function joinNotes(a, b) { return a ? a + (/\.$/.test(a) ? ' ' : '. ') + b : b; }
     function soundNote() {
-      var s = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : !host.audio.running() ? 'Tap to enable sound' : '';
+      var s = host.audio.muted() ? 'Sound is off. Press the speaker on the handheld to hear the tune.' : !host.audio.running() ? 'Tap to enable sound' : '';
       if (host.audio.musicOff && host.audio.musicOff()) s = joinNotes(s, MUSIC_OFF_NOTE);
       return s;
     }
@@ -1958,7 +1971,7 @@
       cartAtStart = host.cartId();
       playing = true;
       host.hold(true);
-      var note = host.audio.muted() ? 'Sound is off. Turn on Sound in the toolbar to hear the tune.' : '';
+      var note = host.audio.muted() ? 'Sound is off. Press the speaker on the handheld to hear the tune.' : '';
       if (host.audio.musicOff && host.audio.musicOff()) note = joinNotes(note, MUSIC_OFF_NOTE);
       ctl.sound.textContent = note;
       updatePlayButton();

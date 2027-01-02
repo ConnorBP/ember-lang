@@ -63,7 +63,7 @@ const GEO = `(() => { ${ZONE}
   const fab = document.querySelector('.ph-fab'); if (fab && fab.getBoundingClientRect().width) { const r = fab.getBoundingClientRect(); o.fab = [r.left, r.top, r.right, r.bottom]; }
   const s = document.getElementById('screen'), sr = s.getBoundingClientRect(); o.screen = [sr.left, sr.top, sr.width, sr.height];
   const sh = document.getElementById('shell').getBoundingClientRect(); o.shell = [sh.left, sh.top, sh.width, sh.height];
-  o.mode = document.getElementById('shell').dataset.consoleShell; o.cls = document.documentElement.className; o.scroll = [scrollX, scrollY]; o.dpr = devicePixelRatio;
+  o.mode = document.getElementById('shell').dataset.consoleShell; o.cls = document.documentElement.className; o.scroll = [scrollX, scrollY]; o.dpr = devicePixelRatio; o.tall = document.documentElement.hasAttribute('data-ph-tall');
   o.loaded = !!(window.EP && EP.App && EP.App.state.loaded);
   return o; })()`;
 
@@ -127,7 +127,9 @@ async function layoutSection() {
     const pk = row.pocket, pl = row.plus, tag = pl.tag, side = w > h && h <= 500 && mob;
     const tail = `${tag} ${name}`;
     check(pl.mode === 'plus' && pl.loaded, `${tail}: Plus shell on and the cart loaded`);
-    check(pl.screen[2] >= pk.screen[2] - 0.01 && pl.screen[3] >= pk.screen[3] - 0.01, `${tail}: game screen Plus ${pl.screen[2].toFixed(0)}x${pl.screen[3].toFixed(0)} not smaller than classic ${pk.screen[2].toFixed(0)}x${pk.screen[3].toFixed(0)}`);
+    // a phone held upright gives the classic one all the height there is (data-ph-tall), and its picture goes past its usual frame: the Plus is held to that of its usual frame
+    if (pk.tall) { const c = Math.floor(0.792 * pk.shell[2] * dpr / 160 + 1e-9) * 160 / dpr; pk.screen = [0, 0, c, c * 0.9]; }
+    check(pl.screen[2] >= pk.screen[2] - 0.5 && pl.screen[3] >= pk.screen[3] - 0.5, `${tail}: game screen Plus ${pl.screen[2].toFixed(0)}x${pl.screen[3].toFixed(0)} not smaller than classic ${pk.screen[2].toFixed(0)}x${pk.screen[3].toFixed(0)}`);
     if (side && MIN_SIDE[w + 'x' + h]) check(pl.screen[2] >= MIN_SIDE[w + 'x' + h][0] - 0.01, `${tail}: sideways screen at least ${MIN_SIDE[w + 'x' + h].join('x')}`);
     if (mob) {
       // zones

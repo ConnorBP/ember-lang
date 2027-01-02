@@ -2294,3 +2294,18 @@ Measured on the ANS13 (processor time of all threads a picture, glow in one disp
 ## Limits for shaders (2027-01-02)
 - [x] A game may have 32 `@shader` functions and 1 MB of chip text; names with two leading underscores belong to the console; builds in one run are counted. Held by the console and asked by the Market when a game is published.
 - [ ] The guide and the skill name these limits (comes with the depth words).
+
+## The console page, laid out anew (2027-01-02, `feat/editor-overhaul`)
+The user: the editor, Share and Publish were "a hot mess of vibe code changes stacked on eachother". Where everything stands now: `web/console/README.md`, "The page: where things are".
+- [x] One row over the editor (the game's name, Pause, Restart, Share, a menu of three dots), tabs for the tools, the handheld's own settings on the handheld. Nothing wraps from 1920 down to 320 px.
+- [x] The Open panel: new game, one's own games with a picture, a time and a small menu, the games of the console, a file, a link.
+- [x] Share is one dialog with two choices; Publish is one page that asks for a title, a sentence, a picture and the kind. The rest is worked out. Nothing typed is lost by signing in, closing, a reload or a refusal.
+- [x] Every refusal of the Market has a sentence of its own (`publish_words_test` reads them out of both servers).
+- [x] A wall of sprites; a tool with nothing in it says what it is for; a phone's handheld takes the height there is.
+- [x] A link to a game of the Market plays it at once. An update keeps the picture, or makes one.
+- [x] `tools/page_check/ui_check.mjs`: rows at seven widths, every control by keyboard and by name, a game in the Market after at most five presses.
+- [ ] The Back button of Android closes the sheets but not yet a dialog over them (`EP.Ui.onDialogs` is there for it).
+- [ ] A phone held sideways: the menu is long and scrolls; the classic handheld could stand beside its tools there.
+- [ ] The Music tab shows its whole desk at once. It could begin with the tune of the game and three buttons.
+- [ ] The form for a new sprite in `ide_sprite_ui.js` is only reached by the test page with no wall: take it out with its tests.
+- [ ] Words in the code and the guide still say "cart" where the format is meant; where a person is spoken to it says "game". New text should keep to that.

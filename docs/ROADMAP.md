@@ -4346,3 +4346,13 @@ The user asked for the whole way to the glass in shader stages. It is there alre
 
 Open points: `TODO.md`, same title.
 - **Limits for shaders (2027-01-02):** 32 shaders and 1 MB of chip text in a game, the console's own names closed to games, builds counted; the Market asks the same.
+
+## The Console Page, Laid Out Anew (2027-01-02)
+The editor page had grown by addition: two rows of buttons that wrapped, a Share menu with twenty entries in five groups, a Publish form with ten fields that spoke the server's language. It was planned anew from what a person wants to do, and the old parts were taken out rather than covered.
+- **Lesson about menus:** most of the old buttons were answers to "where do I put this?". Asked the other way round (what does somebody do here?), three places were enough: the game (its name), the tools (tabs), giving it away (Share).
+- **Lesson about forms:** eight of the ten fields of the old Publish form could be worked out. What is left are the four things only the author knows.
+- **Lesson about messages:** the sentences for refusals are tested against the servers' own source. The test found ten answers without words on its first run.
+- **Lesson about page checks:** they had pressed things behind the page (`select.value = ...`, `panel.open = true`). Rewritten to press what a person presses, they found real faults at once: a link in the Log that did not bring up the code, a game opened under the name of the one before it, Copy link offered for a link that no browser takes.
+- **Next:** Android's Back button for dialogs, a phone held sideways, a calmer first look at Music.
+
+Open points: `TODO.md`, "The console page, laid out anew".

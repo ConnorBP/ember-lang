@@ -798,7 +798,7 @@ function hookChecks() {
     const DOC = { createElement: mkEl, getElementById: (id) => (id === 'btnSprite' ? btn : null) };
     btn.ownerDocument = DOC;
     const layer = mkEl('div'); layer.ownerDocument = DOC;
-    const ta = { value: text, selectionStart: 0, selectionEnd: 0, ownerDocument: DOC, readOnly: false };
+    const ta = { value: text, selectionStart: 0, selectionEnd: 0, ownerDocument: DOC, readOnly: false, setSelectionRange(a, z) { this.selectionStart = a; this.selectionEnd = z; } };
     const ext = {
       ta, version: 1, lex: fullLex(text), layer, btn, scrollTop: 0, flushes: 0,
       flush() { this.flushes++; this.lex.update(ta.value); },
@@ -815,10 +815,11 @@ function hookChecks() {
   const opts = { log: (m) => logs.push(m), loadSpriteUI: () => { loads++; return Promise.resolve(); } };
   const domBefore = created.length;
   part.attach(ext, opts);
+  const openIt = S.openAt;                           // of this editor: a later attach has its own
   check(ext.layer.children.length === 0 && created.length === domBefore, 'attach builds no DOM (the chip is created the first time it shows)');
   eq(Object.keys(ext.handlers).sort(), ['blur', 'buffer', 'caret', 'keydown', 'scroll'], 'the part registers caret, scroll, buffer, blur and keydown');
   eq([ext.handlers.caret[0].prio, ext.handlers.scroll[0].prio, ext.handlers.buffer[0].prio, ext.handlers.blur[0].prio, ext.handlers.keydown[0].prio], [20, 20, 20, 20, 45], 'handler priorities 20, 20, 20, 20 and 45');
-  check((btn.listeners.click || []).length === 1, '#btnSprite is wired when present');
+  check((btn.listeners.click || []).length === 0, '#btnSprite is the tab of the sprites: the page wires it, not the pixel editor');
   const bl = S.scanAll(text), b = bl[2], inside = b.body[0] + 10, outside = text.indexOf('fn ') + 1;
   EP.SpriteUI = { isOpen: () => false, open: (c) => { opened.push(c); } };
   const origFind = S.findAt; let findCalls = 0;
@@ -893,14 +894,14 @@ function hookChecks() {
   check(key({ altKey: true, ctrlKey: true, code: 'KeyP' }) === false && key({ altKey: true, metaKey: true, code: 'KeyP' }) === false && key({ code: 'KeyP' }) === false && key({ altKey: true, code: 'KeyQ' }) === false && key({ altKey: true, code: 'KeyP', isComposing: true }) === false, 'Ctrl/Cmd+Alt+P, P alone, other keys and composition are not consumed');
   chip.hidden = false;
   chip.listeners.click[0]();
-  btn.fire('click');
+  openIt(inside);
   let pd = 0; chip.fire('pointerdown', { preventDefault() { pd++; } });
   check(pd === 1, 'the chip prevents the default of pointerdown (the textarea keeps focus)');
   return done().then(() => {
-    check(loads === 3 && opened.length === 3 && ext.flushes === 3 && chip.hidden === true, 'Alt+P, the chip and the button each flush, hide the chip and load the panel (' + loads + ' loads, ' + opened.length + ' opens)');
+    check(loads === 3 && opened.length === 3 && ext.flushes === 3 && chip.hidden === true, 'Alt+P, the chip and a picture of the Sprites tab each flush, hide the chip and load the panel (' + loads + ' loads, ' + opened.length + ' opens, ' + ext.flushes + ' flushes, chip ' + chip.hidden + ')');
     eq(opened.map((c) => c.how), ['key', 'chip', 'button'], 'open(how): key, chip, button');
     check(opened[0].block && opened[0].block.open === b.open && opened[0].ext === ext && opened[0].opts === opts, 'the panel gets the block found at the caret, ext and opts');
-    check(opened[0].opener === ext.ta && opened[1].opener === ext.ta && opened[2].opener === btn, 'opener: the textarea for Alt+P and the chip, the button for the button');
+    check(opened[0].opener === ext.ta && opened[1].opener === ext.ta && opened[2].opener === btn, 'opener: the textarea for Alt+P and the chip, the tab for a picture');
     ext.ta.selectionStart = outside; opened.length = 0; key({ altKey: true, code: 'KeyP' });
     return done();
   }).then(() => {

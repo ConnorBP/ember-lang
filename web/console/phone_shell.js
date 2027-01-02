@@ -25,6 +25,9 @@
     KEYBOARD_MIN: 120,            // a visual viewport this much shorter than the layout viewport (unzoomed) is a soft keyboard
     VIEWPORT_NOISE: 3             // a visual viewport this much shorter or less is rounding or a few px of slack (WebKit 300523), not a lost strip of the screen
   };
+  T.FRAME_SIDE = 14;              // at least this much shell and bezel on each side of the picture
+  T.TALL_EDGES = 44;              // px over and under the picture and at the two ends of the shell
+  T.TALL_MAX = 2.05;              // no longer than this, as a share of the width
   T.FAB_BAND = T.FAB_H + T.FAB_MARGIN + T.FAB_GAP;
 
   const NO_INSETS = { t: 0, r: 0, b: 0, l: 0 };
@@ -69,6 +72,19 @@
     return { chrome: 'float', sw: fit(availW, availH - T.FAB_BAND), gap: 0, barH: 0, padBottom: T.FAB_BAND, place: 'below' };
   }
 
+  // The classic handheld on a phone held upright takes the height there is: the picture gets the largest whole number of device pixels a cell that leaves a frame of
+  // FRAME_SIDE beside it, and the pad has the rest. sw: the shell's width, areaH: the height over the bar. null: the shell in its own proportions is the better one.
+  // All measures are those of console.css (html[data-ph-tall]): over and under the picture, the name, the pad (48 u) and the edges.
+  function tallShell(sw, areaH, dpr) {
+    const u = sw / 100, maxH = Math.min(areaH - 2 * T.SHELL_MARGIN, sw * T.TALL_MAX), rest = T.TALL_EDGES + 5.6 * u + 16.2 * u + 49 * u;
+    for (let cells = Math.floor((sw - 2 * T.FRAME_SIDE) * dpr / 160 + 1e-9); cells > 0; cells--) {
+      const pic = 160 * cells / dpr;
+      if (pic <= 0.792 * sw * 1.02) return null;
+      if (rest + pic * 0.9 <= maxH) return { pic: pic, h: maxH };
+    }
+    return null;
+  }
+
   // The room a soft keyboard leaves: the sheets sit inside the visual viewport. vv: { offsetTop, height, scale } or null; innerH: the layout viewport's height.
   function keyboardInset(vv, innerH) {
     if (!vv) return null;
@@ -94,24 +110,13 @@
     return w > h && ins.t ? { t: 0, r: ins.r, b: ins.b, l: ins.l } : ins;
   }
 
-  EP.Phone = { T: T, appMode: appMode, layout: layout, keyboardInset: keyboardInset, usableHeight: usableHeight, landscapeInsets: landscapeInsets, create: create };
+  EP.Phone = { T: T, appMode: appMode, layout: layout, tallShell: tallShell, keyboardInset: keyboardInset, usableHeight: usableHeight, landscapeInsets: landscapeInsets, create: create };
 
-  const SVGNS = 'http://www.w3.org/2000/svg';
-  const ICONS = {
-    down: 'M5 9l7 7 7-7',
-    find: 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l5 5',
-    more: 'M5 12h.01M12 12h.01M19 12h.01',
-    code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
-    play: 'M7 4l13 8-13 8z',
-    saves: 'M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6',
-    log: 'M5 6h14M5 12h14M5 18h9',
-    docs: 'M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z',
-    files: 'M9 3h6l4 4v10H9zM15 3v4h4M5 7v14h10'
-  };
   const PANELS = {
+    sprites: { id: 'spritesPanel', title: 'Sprites' },
     saves: { id: 'savesPanel', title: 'Saves' }, log: { id: 'logPanel', title: 'Log' },
     docs: { id: 'apiPanel', title: 'Docs' }, music: { id: 'musicPanel', title: 'Music' },
-    tilemap: { id: 'tilemapPanel', title: 'Map' }, palette: { id: 'palettePanel', title: 'Palette' }, files: { id: 'filesPanel', title: 'Files' }
+    map: { id: 'tilemapPanel', title: 'Map' }, palette: { id: 'palettePanel', title: 'Palette' }, files: { id: 'filesPanel', title: 'Files' }
   };
 
   function create(opts) {
@@ -122,8 +127,8 @@
     const homes = [];                 // [{ node, mark }]: where each moved node lives outside app mode
     const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
-    let lastStatus = { errors: 0, label: '' }, lastOtherFiles = { errors: 0, trap: false }, chipTitle = '';
-    let shownFile = '';
+    let lastStatus = { errors: 0, label: '' }, lastOtherFiles = { errors: 0, trap: false }, chipTitle = '', chipMore = null;
+    let shownFile = '', shownGame = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
     let ui = {}, viewportFrame = 0, keyboardKey = '', layoutKey = '';
 
@@ -135,9 +140,8 @@
       return e;
     }
     function icon(name, parent) {
-      const s = doc.createElementNS(SVGNS, 'svg'), p = doc.createElementNS(SVGNS, 'path');
-      s.setAttribute('class', 'ph-ico'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
-      p.setAttribute('d', ICONS[name]); s.appendChild(p);
+      const s = EP.Ui.icon(name);
+      s.classList.add('ph-ico');
       if (parent) parent.appendChild(s);
       return s;
     }
@@ -183,6 +187,9 @@
       px('--ph-sw', L.sw); px('--ph-margin', T.SHELL_MARGIN); px('--ph-top', L.top == null ? T.SHELL_MARGIN : L.top); px('--ph-pad-bottom', L.padBottom + (L.chrome === 'float' ? ins.b : 0));
       applyInsets(ins);
       root.setAttribute('data-ph-place', L.place);
+      const tall = L.place === 'above' && opts.tall && opts.tall() ? tallShell(L.sw, h - ins.t - ins.b - L.barH - L.padBottom, window.devicePixelRatio || 1) : null;
+      root.toggleAttribute('data-ph-tall', !!tall);
+      if (tall) { px('--ph-pic', tall.pic); px('--ph-tall', tall.h); }
     }
     function applyLayout(w, h, ins, key) {
       const L = layout(w, h, ins, chrome, chipTitle ? T.CHIP_BAND : 0);
@@ -206,6 +213,7 @@
         render();
       }
     }
+    function resize() { if (active) { layoutKey = ''; lastW = -1; evaluate(); } }   // another handheld (classic, Plus) is shown
     function typing() {
       const a = doc.activeElement;
       return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|number|url|email)$/.test(a.type)));
@@ -247,10 +255,9 @@
       ui.fab.addEventListener('click', function () { open('code'); });
       ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
       ui.chipPrefix = make('span', 'ph-chip-p', ui.chip);
-      ui.chipPrefix.textContent = 'Shared: ';
       ui.chipTitle = make('span', 'ph-chip-t', ui.chip);
-      make('span', 'ph-chip-s', ui.chip).textContent = '\u00b7 Save';
-      ui.chip.addEventListener('click', function () { if (opts.onPreviewChip) opts.onPreviewChip(); });
+      ui.chipAct = make('span', 'ph-chip-s', ui.chip);
+      ui.chip.addEventListener('click', function () { if (chipMore) chipMore.tap(); else if (opts.onPreviewChip) opts.onPreviewChip(); });
       showChip();
 
       buildHead(work);
@@ -275,7 +282,7 @@
       back.addEventListener('click', function () { closeTop(); });
       ui.slot = make('div', 'ph-slot', ui.head);
       ui.slot.setAttribute('data-slot', 'tabs');
-      ui.title = make('span', 'ph-title', ui.slot, shownFile);
+      ui.title = make('span', 'ph-title', ui.slot, shownGame || shownFile);
       ui.edLed = make('span', 'led st-off', ui.slot);
       ui.edLed.setAttribute('aria-hidden', 'true');
       ui.headErr = make('button', 'ph-herr', ui.head, 'Go to error');
@@ -284,7 +291,7 @@
       ui.headErr.addEventListener('click', function () { if (opts.jumpToFirstError) opts.jumpToFirstError(); });
       const find = button('ph-ibtn', ui.head, 'Find and replace', 'find');
       find.addEventListener('click', function () { $('btnFind').click(); });
-      ui.filesBtn = button('ph-ibtn ph-files-btn', ui.head, 'Files', 'files');
+      ui.filesBtn = button('ph-ibtn ph-files-btn', ui.head, 'Files', 'file');
       ui.filesBtn.addEventListener('click', function () { open('files'); });
       ui.filesMark = make('span', 'ft-err ph-fmark', ui.filesBtn);
       ui.filesMark.setAttribute('aria-hidden', 'true');
@@ -312,10 +319,11 @@
       ui.panelBack = button('ph-ibtn', head, 'Close', 'down');
       ui.panelBack.addEventListener('click', function () { closeTop(); });
       ui.panelTitle = make('span', 'ph-ptitle', head);
+      ui.panelUndo = button('ph-ibtn', head, 'Undo the last change of the game', 'undo');
+      ui.panelUndo.addEventListener('click', function () { $('btnUndo').click(); });
       ui.panelBody = make('div', 'ph-pbody', ui.panel);
-      ui.filesPanel = make('details', 'panel', ui.panelBody);          // the file list of the cart (the page docks its list in ui.filesHost)
+      ui.filesPanel = EP.Workspace.panel(make('section', 'panel', ui.panelBody));          // the file list of the game (the page docks its list in ui.filesHost)
       ui.filesPanel.id = PANELS.files.id;
-      make('summary', '', ui.filesPanel, 'Files');
       ui.filesHost = make('div', 'ph-files', ui.filesPanel);
     }
     function group(parent, title, cls) {
@@ -323,9 +331,10 @@
       make('h4', '', section, title);
       return make('div', 'ph-grp' + (cls ? ' ' + cls : ''), section);
     }
-    function opener(parent, label, name, cls) {
-      const b = make('button', 'tb-btn ph-opens' + (cls ? ' ' + cls : ''), parent, label);
-      b.type = 'button';
+    // a button that opens a tool over the page
+    function opener(parent, label, name, cls, iconName) {
+      const b = button('tb-btn ph-opens' + (cls ? ' ' + cls : ''), parent, null, iconName, label);
+      b.dataset.tool = name;
       b.addEventListener('click', function () { openFromMenu(name); });
       return b;
     }
@@ -352,7 +361,7 @@
       edone.addEventListener('click', function () { closeTop(); });
       ui.edBody = make('div', 'ph-mbody', ui.edmenu);
       const list = make('div', 'ph-list', ui.edBody);
-      ['btnFind', 'btnGoto', 'btnSprite', 'btnMap', 'btnPalette', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
+      ['btnFind', 'btnGoto', 'btnUndo', 'btnRedo'].forEach(function (id) { adopt($(id), list); });
       let replaying = false;
       list.addEventListener('click', function (e) {          // the action runs once the menu is gone: a field inside the covered editor cannot take focus
         const b = e.target.closest && e.target.closest('button.tb-btn');
@@ -360,36 +369,29 @@
         e.stopPropagation(); e.preventDefault();
         closeTop(function () { replaying = true; b.click(); replaying = false; });
       }, true);
-      opener(list, 'Docs', 'docs', 'ph-bar-only'); opener(list, 'Music', 'music', 'ph-bar-only'); opener(list, 'Map', 'tilemap', 'ph-bar-only');
+      [['Sprites', 'sprites', 'sprite'], ['Map', 'map', 'map'], ['Palette', 'palette', 'palette'], ['Music', 'music', 'music'], ['Docs', 'docs', 'docs']].forEach(function (t) { opener(list, t[0], t[1], 'ph-bar-only', t[2]); });
       const run = $('btnRun');
-      ui.pause = make('button', 'tb-btn ph-bar-only ph-pause', list, run.textContent);
-      ui.pause.type = 'button';
+      ui.pause = button('tb-btn ph-bar-only ph-pause', list, null, 'pause', 'Pause');
       ui.pause.addEventListener('click', function () { run.click(); });
-      new MutationObserver(function () { ui.pause.textContent = run.textContent; }).observe(run, { childList: true, characterData: true, subtree: true });
+      new MutationObserver(function () {
+        const word = run.getAttribute('aria-label');
+        ui.pause.querySelector('span').textContent = word; EP.Ui.setIcon(ui.pause, word === 'Pause' ? 'pause' : 'play');
+      }).observe(run, { attributes: true, attributeFilter: ['aria-label'] });
 
+      // ---- More: the game, the tools, the handheld, what is rare ----
       ui.ctl = make('div', 'ph-ctl', ui.edBody);
       adopt($('previewBarMore'), ui.ctl);
-      let grp = group(ui.ctl, 'Cart', 'ph-cart');
-      adopt($('cartPick'), grp);
-      grp = group(ui.ctl, 'Play', 'three');
-      adopt($('btnRun'), grp); adopt($('btnReset'), grp); adopt($('chkKeep').parentNode, grp);
-      grp = group(ui.ctl, 'Screen and sound');
-      const screenRow = doc.querySelector('.tb-screen'), revertRow = doc.querySelector('.tb-revert');
-      adopt(screenRow, grp); adopt(doc.querySelector('.tb-sound'), grp);
-      grp = group(ui.ctl, 'Panels', 'four');
-      opener(grp, 'Saves', 'saves', 'ph-float-only'); opener(grp, 'Log', 'log');
-      opener(grp, 'Docs', 'docs', 'ph-float-only'); opener(grp, 'Music', 'music'); opener(grp, 'Map', 'tilemap');
-      grp = group(ui.ctl, 'Cart actions', 'three');
-      const shareRow = doc.querySelector('.tb-share');
-      adopt($('btnCopy'), grp); adopt($('btnCopyCart'), grp); if (shareRow) adopt(shareRow, grp); adopt($('btnPublish'), grp); adopt(revertRow, grp);
-      const authEl = $('authBar');
-      if (authEl) {
-        grp = group(ui.ctl, 'Account & Market', 'ph-auth');
-        adopt(authEl, grp);
-      }
-      [{ row: screenRow, popId: 'screenPop' }, { row: revertRow, popId: 'confirmPop' }, { row: shareRow, popId: 'sharePop' }].filter(function (p) { return p.row; }).forEach(function (p) {
-        p.row.addEventListener('click', function () { if (!$(p.popId).hidden) $(p.popId).scrollIntoView({ block: 'nearest' }); });
-      });
+      let grp = group(ui.ctl, 'Game', 'ph-game');
+      ['btnGame', 'btnRun', 'btnReset', 'btnShare'].forEach(function (id) { adopt($(id), grp); });
+      grp = group(ui.ctl, 'Tools', 'ph-tools');
+      [['Sprites', 'sprites', 'sprite'], ['Map', 'map', 'map'], ['Palette', 'palette', 'palette'], ['Music', 'music', 'music'], ['Log', 'log', 'log']].forEach(function (t) { opener(grp, t[0], t[1], '', t[2]); });
+      opener(grp, 'Saves', 'saves', 'ph-float-only', 'saves'); opener(grp, 'Docs', 'docs', 'ph-float-only', 'docs');
+      grp = group(ui.ctl, 'Handheld');
+      const scr = button('tb-btn', grp, null, 'tune', 'Screen and sound'); scr.id = 'phScreen';
+      scr.addEventListener('click', function () { if (opts.openScreen) opts.openScreen(scr); });
+      if ($('authBar')) adopt($('authBar'), group(ui.ctl, 'Market', 'ph-auth'));
+      grp = group(ui.ctl, 'More', 'ph-rare');
+      adopt($('morePop'), grp);
 
       Object.keys(PANELS).forEach(function (n) { if (n !== 'files') adopt($(PANELS[n].id), ui.panelBody); });
     }
@@ -400,6 +402,8 @@
     // ---- sheets, history ----
     function topSheet() { return stack.length ? stack[stack.length - 1] : ''; }
     function isPanel(n) { return Object.prototype.hasOwnProperty.call(PANELS, n); }
+    // what the page asks for by a tool's name (ui_workspace.js)
+    function openTool(name) { if (name === 'code') showCode(); else openFromMenu(name); }
     function isMenu(n) { return n === 'menu' || n === 'edmenu'; }
     function sheetOf(n) { return n === 'code' ? ui.work : n === 'menu' ? ui.menu : n === 'edmenu' ? ui.edmenu : ui.panel; }
     function remember(replace) {
@@ -479,7 +483,7 @@
         if (!d.open) d.open = true;
         if (!wasOn) d.dispatchEvent(new Event('ep-panel-show'));
       }
-      if (panelName) ui.panelTitle.textContent = PANELS[panelName].title;
+      if (panelName) { ui.panelTitle.textContent = PANELS[panelName].title; ui.panelUndo.hidden = ['sprites', 'map', 'palette', 'music'].indexOf(panelName) < 0; ui.panelUndo.disabled = $('btnUndo').disabled; }
       const topEl = t ? sheetOf(t) : null;
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = n !== topEl; });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = stack.length > 0; });
@@ -490,13 +494,14 @@
       const t = topSheet();
       let f = null;
       if (!t) f = $('shell');
-      else if (t === 'code') f = doc.querySelector('.ide-spr:not([hidden]) button') || ui.head.querySelector('button');
+      else if (t === 'code') f = ui.head.querySelector('button');
+      else if (t === 'sprites') f = doc.querySelector('.ide-spr:not([hidden]) button') || ui.panelBack;
       else f = sheetOf(t).querySelector('button');
       if (f) { try { f.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }
     }
     function innerLayerOpen() {
       const spr = doc.querySelector('.ide-spr');
-      return !$('screenPop').hidden || !$('confirmPop').hidden || !$('savesAsk').hidden || !$('keymap').hidden || !!(spr && !spr.hidden);
+      return EP.Ui.depth() > 0 || !$('savesAsk').hidden || !$('keymap').hidden || !!(spr && !spr.hidden);
     }
     function onEscapeKey(e) {
       if (e.key !== 'Escape' || !active || !stack.length || e.defaultPrevented || innerOpen) return;
@@ -511,7 +516,8 @@
       if (k) { px('--ph-kb-t', k.top); px('--ph-kb-b', k.bottom); }
       else { root.style.removeProperty('--ph-kb-t'); if (under > 0) px('--ph-kb-b', under); else root.style.removeProperty('--ph-kb-b'); }
       root.toggleAttribute('data-ph-kb', !!k);
-      root.toggleAttribute('data-ph-tight', !!k && window.innerHeight - k.top - k.bottom < T.TIGHT_VISIBLE);
+      const tight = !!k && window.innerHeight - k.top - k.bottom < T.TIGHT_VISIBLE;
+      if (tight !== root.hasAttribute('data-ph-tight')) { root.toggleAttribute('data-ph-tight', tight); headTitle(shownFile, shownGame); }
       const key = (k ? k.top + ',' + k.bottom : under) + '/' + window.innerHeight;
       if (key !== keyboardKey && typing()) { if (topSheet() === 'code') { if (opts.revealCaret) opts.revealCaret(); } else revealField(); }
       keyboardKey = key;
@@ -546,8 +552,7 @@
       if (!built) return;
       const n = errors > 99 ? '99+' : errors > 0 ? String(errors) : '';
       ui.tabBadge.textContent = n; ui.fabBadge.textContent = n;
-      const sel = $('cartPick'), o = sel.options[sel.selectedIndex], name = o ? o.textContent : '';
-      ui.menuTitle.textContent = name;
+      ui.menuTitle.textContent = $('gameTitle').textContent;
       ui.statusbar.classList.toggle('ph-has-errors', errors > 0);
       ui.headErr.classList.toggle('ph-on', errors > 0);
       ui.menuState.textContent = label || '';
@@ -570,7 +575,9 @@
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
       ui.chipTitle.textContent = chipTitle;
-      ui.chip.setAttribute('aria-label', chipTitle ? 'Shared cart: ' + chipTitle + '. Save' : '');
+      ui.chipPrefix.textContent = chipMore ? chipMore.before : 'Shared: ';
+      ui.chipAct.textContent = '\u00b7 ' + (chipMore ? chipMore.after : 'Save');
+      ui.chip.setAttribute('aria-label', chipTitle ? (chipMore ? chipMore.label : 'Shared game: ' + chipTitle + '. Save') : '');
       fitChip();
     }
     // the fixed word gives way before the cart's title does
@@ -579,16 +586,19 @@
       ui.chipPrefix.hidden = false;
       ui.chipPrefix.hidden = ui.chipTitle.scrollWidth > ui.chipTitle.clientWidth;
     }
-    function setPreviewChip(title) {
+    // the button over the bar: a shared game and Save, or what `more` says: { before, after, label, tap() }
+    function setPreviewChip(title, more) {
       const was = chipTitle;
-      chipTitle = title || ''; showChip();
+      chipTitle = title || ''; chipMore = more || null; showChip();
       if (active && !!was !== !!chipTitle) evaluate();
     }
+    function undoable(canUndo) { if (built) ui.panelUndo.disabled = !canUndo; }
     function refreshTitle() { status(lastStatus.errors, lastStatus.label); }
 
-    function fileName(path) {
-      shownFile = path;
-      if (built) ui.title.textContent = path;
+    // the head of the editor: the game while the tabs under it name the file, the file when they do not (one file, or no room for the tabs)
+    function headTitle(file, game) {
+      shownFile = file; shownGame = game || '';
+      if (built) ui.title.textContent = root.hasAttribute('data-ph-tight') ? shownFile : shownGame || shownFile;
     }
 
     function enter() {
@@ -597,24 +607,26 @@
       status(lastStatus.errors, lastStatus.label);
       otherFiles(lastOtherFiles.errors, lastOtherFiles.trap);
       root.classList.add('ph');
+      $('morePop').hidden = false;                      // it stands in the sheet, open
       if (opts.onMode) opts.onMode(true, ui.filesHost);
       fitKeyboard();
       chrome = ''; layoutKey = ''; placeControls();
       render();
-      if (doc.querySelector('.ide-spr:not([hidden])')) open('code');
+      if (doc.querySelector('.ide-spr:not([hidden])')) open('sprites');
     }
     function leave() {
       closeAll();
       stack = [];
       active = false; chrome = ''; layoutKey = ''; lastLayout = null;
       root.classList.remove('ph', 'ph-bar', 'ph-float', 'ph-sheet-open');
-      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb'); root.removeAttribute('data-ph-tight');
+      root.removeAttribute('data-ph-place'); root.removeAttribute('data-ph-tall'); root.removeAttribute('data-ph-bar-gone'); root.removeAttribute('data-ph-kb'); root.removeAttribute('data-ph-tight');
       keyboardKey = '';
-      ['--ph-kb-t', '--ph-kb-b', '--ph-h', '--ph-vh', '--ph-sw', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
+      ['--ph-kb-t', '--ph-kb-b', '--ph-h', '--ph-vh', '--ph-sw', '--ph-pic', '--ph-tall', '--ph-margin', '--ph-top', '--ph-bar', '--ph-pad-bottom', '--ph-t', '--ph-r', '--ph-b', '--ph-l'].forEach(function (n) { root.style.removeProperty(n); });
       [ui.work, ui.panel, ui.menu, ui.edmenu].forEach(function (n) { n.inert = false; n.classList.remove('ph-open'); });
       [ui.consoleCol, ui.bar, ui.fab].forEach(function (n) { n.inert = false; });
       Object.keys(PANELS).forEach(function (n) { const d = $(PANELS[n].id); d.classList.remove('on'); d.open = false; });
       restore();
+      $('morePop').hidden = true;
       if (opts.onMode) opts.onMode(false, ui.filesHost);
     }
 
@@ -637,7 +649,7 @@
       chrome: function () { return chrome; },
       layout: function () { return lastLayout; },
       stack: function () { return stack.slice(); },
-      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, setPreviewChip: setPreviewChip, fileName: fileName, evaluate: evaluate,
+      open: open, openFromMenu: openFromMenu, close: closeTop, closeAll: closeAll, showCode: showCode, openTool: openTool, status: status, otherFiles: otherFiles, refreshTitle: refreshTitle, history: undoable, setPreviewChip: setPreviewChip, headTitle: headTitle, evaluate: evaluate, resize: resize,
       headerSlot: function () { return ui.slot || null; }
     };
   }

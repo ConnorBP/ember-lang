@@ -529,14 +529,10 @@ async function main() {
     // AuthPublishUi header parser & form validator
     check(AuthPublishUi.parseCartHeaders(plusHdrSrc).shell === 'plus',
       'AuthPublishUi.parseCartHeaders parses // @cart.shell: case-insensitively');
-    check(AuthPublishUi.validatePublishForm({
-      slug: 'ok_cart', title: 'Ok', author: 'Dev', tag: 'GAME', version: '1.0.0', version_code: 100,
-      summary: '', changelog: '', shell: 'plus',
-    }, 10) === null, 'AuthPublishUi.validatePublishForm accepts shell="plus"');
-    check(AuthPublishUi.validatePublishForm({
-      slug: 'ok_cart', title: 'Ok', author: 'Dev', tag: 'GAME', version: '1.0.0', version_code: 100,
-      summary: '', changelog: '', shell: 'invalid',
-    }, 10) !== null, 'AuthPublishUi.validatePublishForm rejects invalid shell');
+    const Publish = require(path.join(ROOT, 'web', 'console', 'ui_publish.js'));
+    const okCart = { slug: 'ok_cart', title: 'Ok', author: 'Dev', tag: 'GAME', version: '1.0.0', version_code: 100, summary: '', changelog: '', source: 'x', shell: 'plus' };
+    check(Publish.check(okCart) === null, 'the publish page lets shell="plus" through');
+    check((Publish.check(Object.assign({}, okCart, { shell: 'invalid' })) || {}).field === 'shell', 'and refuses another one beside its field');
 
     // ---- 4. Web WASM + EP.CartMarket full integration ----
     console.log('-- 4. Web WASM + EP.CartMarket integration');

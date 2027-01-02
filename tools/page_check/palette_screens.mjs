@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import tidy from '../test_tmp/tidy.cjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || '.');
 const OUT = path.resolve(process.argv[3] || '.');
@@ -129,7 +130,7 @@ try {
     // leaving for the launcher (and so the Market pages it draws) puts the console palette back
     await runCart(pal, probe); await ev('EP.App.step(0, 5)');
     check(await ev('(function(){const p=EP.App.M._ec_palette_rgba(); return EP.App.M.HEAPU8[p+16]!==0x4b;})()'), name + ': before leaving, the game shows its own slot 4');
-    await ev('(function(){const s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change"));})()');
+    await ev(openGame('launcher'));
     await wait('EP.App.state.loaded && EP.App.state.cartId === "launcher"', 15000);
     await ev('EP.App.step(0, 20)');
     await wait('(function(){const p=EP.App.M._ec_palette_rgba(); return EP.App.M.HEAPU8[p+16]===0x4b && EP.App.M.HEAPU8[p+17]===0x5a && EP.App.M.HEAPU8[p+18]===0x70;})()', 5000);
@@ -137,7 +138,7 @@ try {
     if (pal === 1) await shot(name + '_launcher_after', await rectOf('#screen'));
     // the docs palette widget
     await runCart(pal, probe); await ev('EP.App.step(0, 5)');
-    await ev("document.getElementById('apiPanel').open = true");
+    await ev(tool('docs'));
     check(await wait("document.querySelector('#docsRoot .dx-main')", 20000), name + ': the docs open');
     await ev("document.querySelector('#dxTab-ref').click()");
     await wait("!!document.getElementById('dx-palette')", 10000);
@@ -147,7 +148,7 @@ try {
     const dl = await ev('document.querySelector("#dx-palette .dx-ramp-l").textContent');
     check(pal === 1 ? /own colours|game/.test(dl) : true, name + ': the docs palette widget has no console ramp labels (' + dl + ')');
     await shot(name + '_docs_palette', await rectOf('#dx-palette'));
-    await ev("document.getElementById('apiPanel').open = false");
+    await ev(tool('code'));
   }
 } catch (e) { console.log('FAIL ' + e.message); fails++; }
 check(logs.length === 0, 'no page errors' + (logs.length ? ': ' + logs[0] : ''));

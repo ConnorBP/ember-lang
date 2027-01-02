@@ -502,14 +502,14 @@ section('audition_stops_everywhere', () => {
 
 section('music_off_note', () => {
   // option B's toolbar switch (plan_MUSIC_KIT 2.7): the audition plays anyway, and the panel says so
-  const NOTE = 'Music is off in the toolbar; the audition still plays.';
+  const NOTE = 'Music is off; the tune still plays here.';
   let P = page(); P.state.musicOff = true; P.mount().show(); click(P, btn(P, 'Play'));
   eq(soundText(P), NOTE, 'note at the click');
   P.dom.frame(0); P.dom.frame(17);
   eq(soundText(P), NOTE, 'note stays');
   assert(P.rec.played.length > 0, 'the audition plays with the switch off');
   P.state.muted = true; P.dom.frame(34);
-  eq(soundText(P), 'Sound is off. Turn on Sound in the toolbar to hear the tune. ' + NOTE, 'both notes');
+  eq(soundText(P), 'Sound is off. Press the speaker on the handheld to hear the tune. ' + NOTE, 'both notes');
   P.ui.destroy();
   P = page(); P.state.musicOff = true; P.state.running = false; P.mount().show(); click(P, btn(P, 'Play')); P.dom.frame(0); P.dom.frame(17);
   eq(soundText(P), 'Tap to enable sound. ' + NOTE, 'locked context and switch off: the notes are joined');
@@ -522,7 +522,7 @@ section('music_off_note', () => {
 
 section('sound_notes', () => {
   let P = page(); P.state.muted = true; P.mount().show(); click(P, btn(P, 'Play'));
-  assert(/^Sound is off\. Turn on Sound in the toolbar to hear the tune\.$/.test(soundText(P)), 'muted note');
+  assert(/^Sound is off\. Press the speaker on the handheld to hear the tune\.$/.test(soundText(P)), 'muted note');
   P.dom.frame(0); P.dom.frame(17);
   assert(/Sound is off/.test(soundText(P)), 'muted note stays'); assert(P.dom.pendingFrames() === 1, 'still running (the cursor moves)');
   P.ui.destroy();
@@ -963,8 +963,9 @@ section('palette_and_theme', () => {
     {
       const P = page(); P.mount().show();
       assert(P.dom.labelled(P.root, 'Mute Lead') || P.dom.find(P.root, (e) => e.getAttribute && e.getAttribute('aria-label') === 'Mute Lead'), 'Mute checkbox names the lane');
-      eq(P.root.className, 'mk', 'class mk added once');
-      P.ui.destroy(); P.mount(); eq(P.root.className, 'mk', 'class mk once after a remount'); P.ui.destroy();
+      const words = () => P.root.className.split(' ').filter((c) => c === 'mk').length;
+      eq(words(), 1, 'class mk added once');
+      P.ui.destroy(); P.mount(); eq(words(), 1, 'class mk once after a remount'); P.ui.destroy();
     }
     // (6) sound note clears when sound unlocks; right button erases and suppresses contextmenu
     {

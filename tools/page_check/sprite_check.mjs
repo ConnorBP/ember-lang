@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -106,7 +107,9 @@ async function runModule(tag, hash, first) {
     await flush(); await sleep(40);
   };
   // caret into a canonical block: the one nearest 16x16 ('mid') or the largest; returns { idx, w, h, blocks }
-  const putCaret = (mode) => evj(`(function () {
+  // the code is on screen: its tab is pressed when another one is open (on a phone it is a sheet, opened where it is needed)
+  const toCode = () => ev("if (!(EP.App.phone && EP.App.phone.active()) && !document.getElementById('codePanel').open) document.getElementById('tabCode').click()");
+  const putCaret = async (mode) => { await toCode(); return evj(`(function () {
     const ed = EP.App.editor(), ta = ed.ext.ta, S = EP.Sprite, t = ed.getValue(), bs = S.scanAll(t);
     let best = null;
     bs.forEach(function (b, i) { const p = S.parse(t.slice(b.body[0], b.body[1])); if (!p.ok || !p.canon) return;
@@ -117,7 +120,7 @@ async function runModule(tag, hash, first) {
     if (!best) return null;
     ta.focus(); ta.setSelectionRange(best.at, best.at); ed.ext.reveal(best.at);   // a programmatic caret does not scroll: the chip only shows on a visible block
     return { idx: best.i, w: best.w, h: best.h, blocks: bs.length };
-  })()`);
+  })()`); };
 
   try {
     await g.nav(URL0 + '?first=1');
@@ -142,14 +145,14 @@ async function runModule(tag, hash, first) {
     await wait('!!(EP.SpriteUI._state() && EP.SpriteUI._state().g)', 5000);
     const o1 = await evj(`(function () { const st = EP.SpriteUI._state(), M = EP.App.M, p = M._ec_palette_rgba(), b = M.HEAPU8.slice(p, p + 64), want = [];
       for (let i = 0; i < 16; i++) want.push('rgb(' + b[i * 4] + ',' + b[i * 4 + 1] + ',' + b[i * 4 + 2] + ')');
-      const r = st.root.getBoundingClientRect(), wr = document.getElementById('editorWrap').getBoundingClientRect();
+      const r = st.root.getBoundingClientRect(), wr = document.getElementById('spritesPanel').getBoundingClientRect();
       return { pal: st.pal.slice(0, 16).join('|') === want.join('|'), names: st.names.slice(0, 3).join(), swatchCalls: window.__cs, title: st.els.title.textContent, g: !!st.g, w: st.g && st.g.w, h: st.g && st.g.h,
-        inWrap: Math.abs(r.left - wr.left) < 2 && Math.abs(r.top - wr.top) < 2 && Math.abs(r.width - wr.width) < 2 && Math.abs(r.height - wr.height) < 2, focus: document.activeElement === st.els.cv, parent: st.root.parentNode.id }; })()`);
-    check(o1.g && /^sprite .* line \d+/.test(o1.title) && o1.inWrap && o1.parent === 'editorWrap', T('the panel covers the editor area and shows the block: "' + o1.title + '"'));
+        inWrap: [r.left - wr.left, r.top - wr.top, r.width - wr.width, r.height - wr.height].every(function (d) { return Math.abs(d) < 3; }), focus: document.activeElement === st.els.cv, parent: st.root.parentNode.id, boxes: [r, wr].map(function (x) { return [x.left, x.top, x.width, x.height].map(Math.round).join(' '); }).join(' in ') }; })()`);
+    check(o1.g && /^sprite .* line \d+/.test(o1.title) && o1.inWrap && o1.parent === 'spritesPanel', T('the pixel editor fills the Sprites tab and shows the block: "' + o1.title + '" (' + o1.boxes + ')'));
     check(o1.names === 'VOID,NIGHT,DUSK' && o1.pal && o1.swatchCalls === 0, T('palette(): names from app.js, colours equal the module\'s ec_palette_rgba bytes, read without the swatch fallback (' + o1.swatchCalls + ' fallback reads)'));
     check(o1.focus, T('the panel puts focus on the canvas'));
     const chipTxt = await ev('EP.SpriteUI._state().chip');
-    check(['LIVE', 'IDLE', 'ERRORS', 'PAUSED', 'TRAP', 'STOPPED'].indexOf(chipTxt) >= 0 && chipTxt === (await ev("document.getElementById('statusChip').textContent")), T('status(): the panel shows the page status chip (' + chipTxt + ')'));
+    check(chipTxt.length > 3 && chipTxt === (await ev("document.getElementById('statusChip').textContent")), T('status(): the panel says of the game what the page says (' + chipTxt + ')'));
     check(await ev('document.querySelector(".ide-spr-chip").hidden'), T('the chip is hidden while the panel is open'));
 
     // ---- one stroke: one undo step, hot swap -----------------------------------------------------------------------------
@@ -163,7 +166,7 @@ async function runModule(tag, hash, first) {
     const pk = await evj('EP.App.editor().ext.peek(false)');
     check(afterStroke !== before && afterStroke.length === before.length && pk && pk.kind === 'sprite', T('a mouse stroke changes only pixels, as one history step of kind sprite (' + JSON.stringify(pk) + ')'));
     await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${hot0}`, 20000);   // the condition, not a sleep: the debounce and the compile take longer under load
-    const chip2 = await ev("document.getElementById('statusChip').textContent"), st2 = await evj('EP.App.state');
+    const chip2 = await ev("document.getElementById('statusChip').dataset.state"), st2 = await evj('EP.App.state');
     const hot1 = await hotCount();
     check(chip2 === 'LIVE' && st2.errCount === 0 && !st2.trapped && hot1 > hot0, T('hot swap: the cart recompiled after the stroke (' + hot0 + ' -> ' + hot1 + ' hot-swapped log lines) and is ' + chip2 + ' (' + st2.errCount + ' errors)'));
     await clickSel('.ide-spr-foot .ide-spr-btn[aria-label="Undo this sprite change"]'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(before)}`, 10000);
@@ -177,11 +180,15 @@ async function runModule(tag, hash, first) {
     check(await wait('EP.SpriteUI.isOpen()', 3000), T('Alt+P opens the panel'));
     await clickSel('.ide-spr-head .ide-spr-btn[aria-label="Close the sprite editor"]');
     check(!(await panelOpen()) && await ev('document.activeElement === EP.App.editor().ext.ta'), T('the Close button closes it and focus returns to the editor (Alt+P opened it)'));
-    await ev("document.getElementById('btnSprite').focus()");
     await clickSel('#btnSprite');
-    check(await wait('EP.SpriteUI.isOpen()', 3000), T('the Sprite button opens the panel'));
+    const wall = await evj("({ shown: document.getElementById('spritesPanel').open, n: document.querySelectorAll('#spritesBody .sw-one').length, pics: document.querySelectorAll('#spritesBody .sw-one canvas').length, ids: Array.prototype.map.call(document.querySelectorAll('#spritesBody .sw-one'), function (b) { return +b.dataset.id; }) })");
+    const all = await ev("(function () { const x = EP.App.session(); return Object.keys(x.texts).reduce(function (n, p) { return n + EP.Sprite.scanAll(x.texts[p]).length; }, 0); })()");
+    check(wall.shown && wall.n === all && wall.pics === all && wall.ids.every((v, i) => !i || v >= wall.ids[i - 1]), T('the Sprites tab shows every sprite of the game as a picture, in the order of their numbers (' + wall.n + ' of ' + all + ')'));
+    await clickSel('#spritesBody .sw-one');
+    check(await wait('EP.SpriteUI.isOpen()', 3000), T('a press on a picture opens the pixel editor on it'));
     await keyDown('Escape', 'Escape', 27);
-    check(!(await panelOpen()) && await ev("document.activeElement === document.getElementById('btnSprite')"), T('closing returns focus to the Sprite button that opened it'));
+    check(!(await panelOpen()) && await ev("document.activeElement === document.getElementById('btnSprite') && document.getElementById('spritesPanel').open"), T('closing it goes back to the wall, with the focus on its tab'));
+    await ev("document.getElementById('tabCode').click()"); await openPart('sprites_wick_ui.ember');
 
     // ---- 40 strokes on the largest HOMEFIRE sprite: the frames stay under about the ladder's threshold ------------------------
     const big = await putCaret('largest');
@@ -314,7 +321,7 @@ async function runModule(tag, hash, first) {
     const setCur = (x, y) => ev(`(function () { const c = EP.SpriteUI._state().cur; c.x = ${x}; c.y = ${y}; c.on = true; })()`);
     const formState = () => evj(`(function () { const st = EP.SpriteUI._state(), F = st.form; return { open: st.formOpen, where: F.where_, create: !F.create.disabled, id: F.id.value, w: F.w.value, notes: F.notes.textContent,
       opts: F.plan ? F.plan.options.map(function (o) { return { where: o.where, label: o.label, line: o.line, notes: o.notes }; }) : [] }; })()`);
-    const caretAt = (pos) => ev(`(function () { const ed = EP.App.editor(), ta = ed.ext.ta; ta.focus(); ta.setSelectionRange(${pos}, ${pos}); ed.ext.reveal(${pos}); })()`);
+    const caretAt = async (pos) => { await toCode(); return ev(`(function () { const ed = EP.App.editor(), ta = ed.ext.ta; ta.focus(); ta.setSelectionRange(${pos}, ${pos}); ed.ext.reveal(${pos}); })()`); };
     const sigCardShown = () => ev("(function () { const c = document.getElementById('ide-card'); return !!c && !c.hidden; })()");
 
     await sect('tools', async () => {
@@ -398,94 +405,49 @@ async function runModule(tag, hash, first) {
       await restore();
     });
 
-    await sect('toolbar undo', async () => {
+    await sect('undo in the code', async () => {
       await openPanel('mid');
       const t0 = await text(); await pickCol(await freshColor([[2, 2]])); await stroke([[2, 2]]);
-      check((await text()) !== t0, T('toolbar Undo: a stroke was written'));
+      check((await text()) !== t0, T('undo in the code: a stroke was written'));
+      await ev("document.getElementById('tabCode').click()");
+      check(!(await panelOpen()), T('undo in the code: going to the Code tab closes the pixel editor'));
       await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000);
-      check((await text()) === t0 && (await panelOpen()) && await gridMatchesText(), T('toolbar Undo with the panel open: the text is back and the canvas shows it again'));
+      check((await text()) === t0, T('undo in the code: Undo there takes the stroke back'));
       await restore();
     });
 
     await sect('New', async () => {
-      // caret outside a block: the Sprite button opens the New form with "with the other sprites" chosen
+      // the wall, New sprite, a size: nothing else is asked. The sprite stands with the others, laid out like them, as one step of the history, and its pixel editor is open
       await caretAt(0);
-      await clickSel('#btnSprite');
-      check(await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 5000), T('New: the Sprite button with the caret outside a block opens the panel'));
-      let f = await formState(); const free = f.id;
-      const def = f.opts.filter((o) => o.where === f.where)[0];
-      check(f.open && def && /other sprites/.test(def.label) && f.opts.length >= 1, T('New: the form is open and the default placement is "with the other sprites" (' + (def && def.label) + '; ' + f.opts.map((o) => o.label).join(' | ') + ')'));
-      await ev(`(function () { const F = EP.SpriteUI._state().form; F.id.value = '0'; F.id.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-      f = await formState();
-      check(/id 0 is already defined at (?:[a-z0-9_-]+\.ember )?line \d+/.test(f.notes), T('New: a reused id shows the id note (' + f.notes.slice(0, 70) + ')'));
-      await ev(`(function () { const F = EP.SpriteUI._state().form; F.id.value = ${JSON.stringify(free)}; F.id.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-      // Enter in W creates once, laid out like HOMEFIRE's own blocks
-      const n0 = await nBlocks(), t0 = await text();
-      await ev('EP.SpriteUI._state().form.w.focus()'); await enter();
-      const t1 = await text(), pk = await evj('EP.App.editor().ext.peek(false)');
-      check((await nBlocks()) === n0 + 1 && pk && pk.kind === 'sprite-new', T('New: Enter in W creates exactly one sprite as one sprite-new step (' + n0 + ' -> ' + (await nBlocks()) + ' blocks)'));
-      let pre = 0; while (pre < t0.length && t0[pre] === t1[pre]) pre++;
-      let suf = 0; while (suf < t0.length - pre && t0[t0.length - 1 - suf] === t1[t1.length - 1 - suf]) suf++;
-      const ins = t1.slice(pre, t1.length - suf).split('\n');
-      const ri = ins.findIndex((l) => /sprite\(r"""/.test(l)), ci = ins.findIndex((l, i) => i > ri && /^\s*"""/.test(l));
-      const rows = ri >= 0 && ci > ri ? ins.slice(ri + 1, ci) : [];
-      check(rows.length > 0 && rows.every((l) => /^[0-9a-f.]+$/.test(l)) && /^    """/.test(ins[ci] || ''), T('New: HOMEFIRE layout, rows at column 0 (' + rows.length + ' rows) and a 4-space closer'));
-      check((await ev('EP.SpriteUI._state().els.undoBtn.disabled')) && !(await sigCardShown()), T('New: after Create the panel Undo is disabled and no signature card shows'));
-      await wait("document.getElementById('statusChip').textContent === 'LIVE' && EP.App.state.errCount === 0", 15000);
-      check((await ev("document.getElementById('statusChip').textContent")) === 'LIVE' && (await ev('EP.App.state.errCount')) === 0, T('New: the cart with the new sprite compiles'));
-      await closePanel();
-      check(!(await sigCardShown()), T('New: no signature card after Close either'));
-      await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000);
-      check((await text()) === t0, T('New: the toolbar Undo removes the block'));
-      // Enter in H and in Id creates once each
-      for (const fld of ['h', 'id']) {
-        await caretAt(0); await keyDown('p', 'KeyP', 80, 1); await wait('EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 5000);
-        await ev(`EP.SpriteUI._state().form.${fld}.focus()`); await enter();
-        check((await nBlocks()) === n0 + 1, T('New: Enter in ' + fld.toUpperCase() + ' creates exactly one sprite'));
-        await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000); await closePanel();
-        check((await text()) === t0, T('New: ...and one Undo removes it'));
+      await clickSel('#btnSprite'); await wait("document.querySelector('#spritesBody .sw-new')", 5000);
+      const wallN = () => ev("document.querySelectorAll('#spritesBody .sw-one').length"), whole = async () => JSON.stringify((await evj('EP.App.session()')).texts);   // the sprites may stand in another file than the open one
+      const n0 = await wallN(), t0 = await whole(), free = await ev("(function () { const u = {}; document.querySelectorAll('#spritesBody .sw-one').forEach(function (b) { u[b.dataset.id] = 1; }); let i = 0; while (u[i]) i++; return i; })()");
+      for (const [w, h] of [[8, 8], [32, 16]]) {
+        await ev("document.getElementById('btnSprite').click()");
+        await clickSel('#spritesBody .sw-new'); await clickSel(`#spritesBody [data-size="${w}x${h}"]`);
+        check(await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && !!EP.SpriteUI._state().g', 8000), T('New ' + w + 'x' + h + ': the pixel editor opens on the new sprite'));
+        const st = await evj('(function () { const x = EP.SpriteUI._state(); return { w: x.g.w, h: x.g.h, id: x.info ? x.info.id : -1, form: x.formOpen }; })()');
+        const t1 = await whole(), pk = await evj('EP.App.editor().ext.peek(false)');
+        check(st.w === w && st.h === h && !st.form, T('New ' + w + 'x' + h + ': it has the size that was pressed ' + JSON.stringify(st)));
+        check(pk && pk.kind === 'sprite-new', T('New ' + w + 'x' + h + ': it is one step of the history'));
+        const made = await evj(`(function () { const t = EP.App.editor().getValue(), b = EP.Sprite.scanAll(t).filter(function (x) { return x.idText === ${JSON.stringify(String(free))}; })[0]; if (!b) return null; const p = EP.Sprite.parse(t.slice(b.body[0], b.body[1])), fn = EP.Sym.fnAt(EP.Sym.indexFor(t), b.open); return { ok: p.ok, canon: p.canon, fn: fn && fn.name, mates: EP.Sprite.scanAll(t).filter(function (x) { const f = EP.Sym.fnAt(EP.Sym.indexFor(t), x.open); return f && fn && f.name === fn.name; }).length }; })()`);
+        check(made && made.ok && made.canon && made.mates > 1, T('New ' + w + 'x' + h + ': with the first free number ' + free + ', in the function of the others, one row a line ' + JSON.stringify(made)));
+        await wait("document.getElementById('statusChip').dataset.state === 'LIVE' && EP.App.state.errCount === 0", 15000);
+        check((await ev("document.getElementById('statusChip').dataset.state")) === 'LIVE' && (await ev('EP.App.state.errCount')) === 0, T('New ' + w + 'x' + h + ': the game with the new sprite compiles'));
+        await closePanel(); await ev("document.getElementById('tabCode').click()");
+        await clickSel('#btnSprite'); await wait(`document.querySelectorAll('#spritesBody .sw-one').length === ${n0 + 1}`, 5000);
+        check((await wallN()) === n0 + 1, T('New ' + w + 'x' + h + ': the wall has exactly one more'));
+        await ev("document.getElementById('tabCode').click()"); await clickSel('#btnUndo'); await flush();
+        check((await whole()) === t0 && t1 !== t0, T('New ' + w + 'x' + h + ': one Undo in the code takes it away again'));
+        await openPart('sprites_wick_ui.ember');                                    // the new one may have gone into another file
+        await clickSel('#btnSprite');
       }
-      // with the panel opened straight on the form, Esc and Cancel both close the panel
-      await caretAt(0); await keyDown('p', 'KeyP', 80, 1); await wait('EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 5000);
-      await keyDown('Escape', 'Escape', 27);
-      check(!(await panelOpen()), T('New: Esc on a form opened with no sprite behind it closes the panel'));
-      await caretAt(0); await keyDown('p', 'KeyP', 80, 1); await wait('EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 5000);
-      await clickSel('.ide-spr-new .ide-spr-formbtns .ide-spr-btn:not(.ide-spr-create)');
-      check(!(await panelOpen()), T('New: Cancel on that form closes the panel too'));
-      // Enter on a preset applies it, Enter on Cancel closes the form; neither creates
-      await openPanel('mid'); await clickSel('.ide-spr-head .ide-spr-btn[aria-label="New sprite"]'); await wait('EP.SpriteUI._state().formOpen', 5000);
-      const nb = await nBlocks(), tb = await text();
-      await ev(`(function () { const b = Array.prototype.filter.call(EP.SpriteUI._state().form.el.querySelectorAll('button'), function (x) { return x.textContent === '32x32'; })[0]; b.focus(); })()`); await enter();
-      f = await formState();
-      check(f.open && f.w === '32' && (await nBlocks()) === nb && (await text()) === tb, T('New: Enter on the 32x32 preset applies it and creates nothing'));
-      await ev(`(function () { EP.SpriteUI._state().form.cancel.focus(); })()`); await enter();
-      f = await formState();
-      check(!f.open && (await panelOpen()) && (await nBlocks()) === nb && (await text()) === tb, T('New: Enter on Cancel closes the form (the sprite stays open) and creates nothing'));
-      await closePanel();
-      // every placement option inserts a block that compiles
-      await openPanel('mid'); await clickSel('.ide-spr-head .ide-spr-btn[aria-label="New sprite"]'); await wait('EP.SpriteUI._state().formOpen', 5000);
-      const labels = (await formState()).opts.map((o) => o.label); await keyDown('Escape', 'Escape', 27); await closePanel();
-      check(labels.length === 2 && /after this sprite/.test(labels[0]) && /other sprites/.test(labels[1]), T('New: inside a block the form offers "after this sprite" and "with the other sprites" (' + labels.join(' | ') + ')'));
-      for (let k = 0; k < labels.length; k++) {
-        await openPanel('mid'); await clickSel('.ide-spr-head .ide-spr-btn[aria-label="New sprite"]'); await wait('EP.SpriteUI._state().formOpen', 5000);
-        await ev(`(function () { const r = EP.SpriteUI._state().form.where.querySelectorAll('input[type=radio]')[${k}]; r.click(); })()`);
-        const sel = (await formState()).where;
-        await clickSel('.ide-spr-create'); await wait(`EP.Sprite.scanAll(EP.App.editor().getValue()).length === ${nb + 1}`, 5000);
-        const ok = (await nBlocks()) === nb + 1;
-        await wait("document.getElementById('statusChip').textContent === 'LIVE' && EP.App.state.errCount === 0", 15000);
-        check(ok && (await ev("document.getElementById('statusChip').textContent")) === 'LIVE' && (await ev('EP.App.state.errCount')) === 0, T('New: placement "' + labels[k] + '" (' + sel + ') inserts one block and the cart compiles'));
-        await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(tb)}`, 5000); await closePanel();
-        check((await text()) === tb, T('New: ...and one Undo removes it'));
-      }
-      // a caret inside @on_tick shows the @on_tick note on the option that would put the sprite there
-      const tickAt = await ev(`(function () { const t = EP.App.editor().getValue(), ix = EP.Sym.indexFor(t); for (const s of ix.syms) if (s.kind === 'fn' && (s.anns || []).indexOf('@on_tick') >= 0) return s.body[0] + 2; return -1; })()`);
-      if (tickAt >= 0) {
-        // the caret must lie outside every block: move it to the end of the function's first line
-        await caretAt(tickAt); await keyDown('p', 'KeyP', 80, 1); await wait('EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 5000);
-        f = await formState();
-        check(f.open && f.opts.some((o) => o.notes.some((n) => /@on_tick/.test(n))), T('New: a caret inside @on_tick gets the @on_tick note (' + f.opts.length + ' options)'));
-        await keyDown('Escape', 'Escape', 27); await closePanel();
-      } else info('no @on_tick function in this cart: the @on_tick note is not checked');
+      // New in the pixel editor asks for the size in the same place
+      await ev("document.getElementById('tabCode').click()"); await openPanel('mid'); await clickSel('.ide-spr-head .ide-spr-btn[aria-label="New sprite"]');
+      check(!(await panelOpen()) && await ev("document.getElementById('spritesPanel').open && !document.querySelector('#spritesBody .sw-choose').hidden"), T('New in the pixel editor shows the sizes'));
+      await ev("document.getElementById('tabCode').click()"); await caretAt(0); await keyDown('p', 'KeyP', 80, 1);
+      check(await wait("document.getElementById('spritesPanel').open", 3000) && !(await panelOpen()), T('Alt+P where there is no sprite shows the wall'));
+      await ev("document.getElementById('tabCode').click()");
       await restore();
     });
 
@@ -518,10 +480,10 @@ async function runModule(tag, hash, first) {
       await closePanel(); await ev('EP.App.editor().setReadOnly(false)');
       await openPanel('mid');
       await ev(`(function () { const ta = EP.App.editor().ext.ta; ta.value = ta.value + '\\n@@ not ember\\n'; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-      await wait("EP.SpriteUI._state().chip === 'ERRORS'", 15000);
+      await wait("/error/.test(EP.SpriteUI._state().chip)", 15000);
       const chipE = await ev('EP.SpriteUI._state().chip');
-      check(chipE === 'ERRORS' && /ERRORS/.test(await ev('EP.SpriteUI._state().els.status.textContent')), T('errors: a cart that fails to compile shows ERRORS in the panel status (' + chipE + ')'));
-      await restore(); await wait("document.getElementById('statusChip').textContent === 'LIVE'", 15000);
+      check(/^\d+ errors?$/.test(chipE) && /\d+ error/.test(await ev('EP.SpriteUI._state().els.status.textContent')), T('errors: a game that does not compile says so in the panel (' + chipE + ')'));
+      await restore(); await wait("document.getElementById('statusChip').dataset.state === 'LIVE'", 15000);
     });
 
     await sect('resize across 600 px', async () => {
@@ -532,31 +494,31 @@ async function runModule(tag, hash, first) {
       const p0 = await pos();
       for (const [w, want] of [[500, 'fixed'], [900, 'absolute']]) {
         await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 1000, deviceScaleFactor: 1, mobile: false });
+        if (w < 600) { await wait('EP.App.phone.active()', 8000); await ev(tool('sprites')); } else await wait('!EP.App.phone.active()', 8000);   // the phone's page: the same tool as a sheet
         await wait(`getComputedStyle(EP.SpriteUI._state().root).position === ${JSON.stringify(want)}`, 8000);
         const p = await pos();
         check(p.same && p.open && p.pos === want && p.line === p0.line, T('600 px: at ' + w + ' px the same panel (same node, same sprite) is ' + p.pos + ' (was ' + p0.pos + ')'));
-        check(p.inside && (w >= 600 || p.inWork), T('600 px: at ' + w + ' px focus stays ' + (w < 600 ? 'inside the panel and the editor sheet' : 'inside the panel')));
+        if (w < 600) check((await ev("EP.App.phone.stack().slice(-1)[0]")) === 'sprites' && (await ev("EP.SpriteUI._state().root.getBoundingClientRect().width")) > 490, T('600 px: at ' + w + ' px it fills the Sprites sheet'));
       }
       await restore();
     });
 
     await sect('revert and cart switch', async () => {
       await openPanel('mid'); await pickCol(7); await stroke([[0, 0]]);
-      const l0 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the cart text was replaced').length - 1");
-      await clickSel('#btnRevert'); await wait("!document.getElementById('confirmPop').hidden || !(EP.SpriteUI && EP.SpriteUI.isOpen())", 5000);
-      if (await ev("!document.getElementById('confirmPop').hidden")) await clickSel('#confirmYes');
+      const l0 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the game text was replaced').length - 1");
+      await clickSel('#btnMore'); await clickSel('#btnRevert'); await clickSel('.dlg-ask [data-value=file]');
       await wait('!(EP.SpriteUI && EP.SpriteUI.isOpen())', 5000);
-      const l1 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the cart text was replaced').length - 1");
+      const l1 = await ev("document.getElementById('logPanel').textContent.split('sprite editor closed: the game text was replaced').length - 1");
       check(!(await panelOpen()) && l1 === l0 + 1, T('Revert: replaces the text, closes the panel and logs why'));
       await ev('EP.App.editor().setValue(' + JSON.stringify(orig) + ')'); await wait('EP.App.editor().getValue() === ' + JSON.stringify(orig), 5000);
       await openPanel('mid');
-      await ev("(function () { const s = document.getElementById('cartPick'); s.value = 'hello'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await ev(openGame('hello'));
       await wait("!(EP.SpriteUI && EP.SpriteUI.isOpen()) && EP.App.state.cartId === 'hello'", 10000);
       check(!(await panelOpen()) && (await ev('EP.App.state.cartId')) === 'hello', T('cart switch: choosing another cart closes the panel (' + (await ev('EP.App.state.cartId')) + ')'));
     });
 
     await sect('LAST EMBER', async () => {
-      await ev("(function () { const s = document.getElementById('cartPick'); s.value = 'last_ember'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await ev(openGame('last_ember'));
       check(await wait("EP.App.state.cartId === 'last_ember' && EP.App.state.loaded", 30000), T('LAST EMBER loads'));
       await flush();
       check(await openPart('sprites.ember'), T('LAST EMBER: its sprite part (sprites.ember) opens in the editor'));
@@ -576,8 +538,8 @@ async function runModule(tag, hash, first) {
         check((await ev('document.activeElement === EP.SpriteUI._state().els.cv')) && (await ev('EP.App.editor().ext.peek(false).kind')) === 'sprite', T(name + ': focus is still on the canvas and the step is a sprite step'));
         const cx0 = await ev('EP.SpriteUI._state().cur.x'); await keyDown('ArrowRight', 'ArrowRight', 39);
         check((await ev('EP.SpriteUI._state().cur.x')) === cx0 + 1, T(name + ': the next key still reaches the panel'));
-        await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${h0} && document.getElementById('statusChip').textContent === 'LIVE'`, 20000);
-        check((await hotN()) > h0 && (await ev("document.getElementById('statusChip').textContent")) === 'LIVE', T(name + ': the console hot-swapped the new art (' + h0 + ' -> ' + (await hotN()) + ' hot-swapped lines)'));
+        await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${h0} && document.getElementById('statusChip').dataset.state === 'LIVE'`, 20000);
+        check((await hotN()) > h0 && (await ev("document.getElementById('statusChip').dataset.state")) === 'LIVE', T(name + ': the console hot-swapped the new art (' + h0 + ' -> ' + (await hotN()) + ' hot-swapped lines)'));
         if (name === 'S_ICON') {
           const blank = await evj(`(function () { const root = EP.SpriteUI._state().root, r = root.getBoundingClientRect(); for (let y = r.top + 3; y < r.bottom - 3; y += 6) for (let x = r.left + 3; x < r.right - 3; x += 6) if (document.elementFromPoint(x, y) === root) return { x: x, y: y }; return null; })()`);
           await ev('document.activeElement.blur()');
@@ -591,8 +553,8 @@ async function runModule(tag, hash, first) {
         if (!(await ev('EP.SpriteUI._state().els.undoBtn.disabled'))) await panelUndo();
         await restore(lorig);
       }
-      await ev("(function () { const s = document.getElementById('cartPick'); s.value = 'homefire'; s.dispatchEvent(new Event('change', { bubbles: true })); })()");
-      await wait("EP.App.state.cartId === 'homefire' && EP.App.state.loaded", 30000); await flush();
+      await ev(openGame('homefire'));
+      await wait("EP.App.state.cartId === 'homefire' && EP.App.state.loaded", 30000); await flush(); await toCode(); await openPart('sprites_wick_ui.ember');
     });
 
     // ---- round 3: every key and button of 2.9 the sections above do not send, Find / Go to, Esc in W/H, "at the caret", "after this sprite", spr() ----
@@ -701,8 +663,8 @@ async function runModule(tag, hash, first) {
       const visible = (sel) => ev(`(function () { const a = ${sel}; if (!a) return false; const r = a.getBoundingClientRect(), t = document.elementFromPoint(r.left + Math.min(5, r.width / 2), r.top + Math.min(5, r.height / 2)); return !!t && (t === a || a.contains(t)); })()`);
       for (const [btn, name, inp] of [['#btnGoto', 'Go to', '.ide-pick-in'], ['#btnFind', 'Find', '.ide-find-in']]) {
         await openPanel('sq');
-        await clickSel(btn); await wait(`!(EP.SpriteUI && EP.SpriteUI.isOpen()) && document.activeElement === document.querySelector('${inp}')`, 5000);
-        C(!(await panelOpen()), 'find: ' + name + ' with the panel open closes the panel, so its input is not hidden under it');
+        await toCode(); await clickSel(btn); await wait(`!(EP.SpriteUI && EP.SpriteUI.isOpen()) && document.activeElement === document.querySelector('${inp}')`, 5000);
+        C(!(await panelOpen()), 'find: ' + name + ' after the pixel editor: the editor is closed, nothing hides the input');
         C(await ev(`document.activeElement === document.querySelector('${inp}')`) && await visible(`document.querySelector('${inp}')`), 'find: ' + name + ' puts the focus in its own visible input');
         const before = await text();
         const closedBefore = await ev("Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /sprite editor closed/.test(l.textContent); }).length");
@@ -721,69 +683,24 @@ async function runModule(tag, hash, first) {
       await restore();
     });
 
-    await sect('at the caret and after', async () => {
-      const C = (c, m) => check(c, T(m));
-      const t0 = await text(), n0 = await nBlocks();
-      // "after this sprite": the default inside a block, and the new block sits on the line below the open block
-      await openPanel('mid');
-      const exp = await ev(`(function () { const t = EP.App.editor().getValue(), b = EP.SpriteUI._state().block, nl = t.indexOf('\\n', b.call[1]); return nl < 0 ? -1 : nl + 1; })()`);
-      await clickSel('.ide-spr-head .ide-spr-btn[aria-label="New sprite"]'); await wait('EP.SpriteUI._state().formOpen', 5000);
-      let f = await formState();
-      C(f.open && f.where === 'after' && f.opts.length === 2 && f.opts[0].where === 'after', 'after: inside a block the default placement is "after this sprite" (' + f.where + '; ' + f.opts.map((o) => o.where).join(',') + ')');
-      await clickSel('.ide-spr-create'); await wait(`EP.Sprite.scanAll(EP.App.editor().getValue()).length === ${n0 + 1}`, 5000);
-      const t1 = await text();
-      const at = await ev(`(function () { const t = EP.App.editor().getValue(), b = EP.SpriteUI._state().block; return b ? t.lastIndexOf('\\n', b.call[0] - 1) + 1 : -1; })()`);
-      C((await nBlocks()) === n0 + 1 && t1.slice(0, exp) === t0.slice(0, exp) && at === exp, 'after: "after this sprite" puts the new block on the line right below the open block (line start ' + at + ', expected ' + exp + ')');
-      await wait("document.getElementById('statusChip').textContent === 'LIVE' && EP.App.state.errCount === 0", 15000);
-      C((await ev("document.getElementById('statusChip').textContent")) === 'LIVE' && (await ev('EP.App.state.errCount')) === 0, 'after: ...and the cart compiles');
-      await restore();
-      // "at the caret": in a function body, with two options the default is "with"; choosing the caret creates one block and compiles
-      const spots = await evj(`(function () { const t = EP.App.editor().getValue(), ix = EP.Sym.indexFor(t), out = [];
-        ix.syms.forEach(function (s) { if (s.kind === 'fn') out.push({ name: s.name, at: s.body[0] + 2, tick: (s.anns || []).indexOf('@on_tick') >= 0 }); });
-        out.sort(function (a, b) { return (b.tick ? 1 : 0) - (a.tick ? 1 : 0); }); return out.slice(0, 12); })()`);
-      let did = false;
-      for (const sp of spots) {
-        await closePanel(); await caretAt(sp.at); await clickSel('#btnSprite');
-        if (!(await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 4000))) continue;
-        await wait('EP.SpriteUI._state() && EP.SpriteUI._state().formOpen', 5000);
-        const ff = await evj(`(function () { const F = EP.SpriteUI._state().form; return { open: EP.SpriteUI._state().formOpen, where: F.where_, opts: F.plan ? F.plan.options.map(function (o) { return o.where; }) : [], checked: Array.prototype.map.call(F.where.querySelectorAll('input[type=radio]'), function (r) { return r.value + '=' + r.checked; }) }; })()`);
-        const ci = ff.opts.indexOf('caret');
-        if (ci < 0 || ff.opts.length < 2) continue;
-        C(ff.open && ff.where === 'with' && ff.checked[0] === 'with=true' && ff.opts.indexOf('with') < ci, 'caret: with two options (caret in fn ' + sp.name + (sp.tick ? ', an @on_tick' : '') + ') the default is "with the other sprites", offered before "at the caret" (' + ff.opts.join(',') + ')');
-        await ev(`EP.SpriteUI._state().form.where.querySelectorAll('input[type=radio]')[${ci}].click()`);
-        const w2 = await ev('EP.SpriteUI._state().form.where_');
-        const nb = await nBlocks();
-        await clickSel('.ide-spr-create'); await wait(`EP.Sprite.scanAll(EP.App.editor().getValue()).length === ${nb + 1}`, 5000);
-        await wait("document.getElementById('statusChip').textContent === 'LIVE' && EP.App.state.errCount === 0", 15000);
-        C(w2 === 'caret' && (await nBlocks()) === nb + 1 && (await ev("document.getElementById('statusChip').textContent")) === 'LIVE' && (await ev('EP.App.state.errCount')) === 0, 'caret: "at the caret" inserts one block and the cart compiles (' + nb + ' -> ' + (await nBlocks()) + ')');
-        C(await ev('EP.SpriteUI.isOpen() && !EP.SpriteUI._state().formOpen && !!EP.SpriteUI._state().g'), 'caret: the panel now edits the new sprite');
-        await closePanel(); await clickSel('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(t0)}`, 5000);
-        C((await text()) === t0, 'caret: one toolbar Undo removes it');
-        did = true; break;
-      }
-      C(did, 'caret: found a function body where "at the caret" is offered');
-      await restore();
-    });
-
     await sect('spr() on the console', async () => {
       const C = (c, m) => check(c, T(m));
-      const pick = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await flush(); };
+      const pick = async (id) => { await ev(openGame(id)); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000); await flush(); };
       await closePanel(); await pick('hello');
       const lorig = await text();
       const px = (x, y) => ev(`(function () { const M = EP.App.M, p = M._ec_framebuffer(); return M.HEAPU8[p + ${y} * 160 + ${x}]; })()`);   // the palette index the console drew
       const before = await px(103, 103);
-      await caretAt(0); await clickSel('#btnSprite'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 5000);
-      const f = await formState(); const id = f.id;
-      await clickSel('.ide-spr-create'); await wait('EP.SpriteUI.isOpen() && !EP.SpriteUI._state().formOpen && !!EP.SpriteUI._state().g', 5000);
+      await clickSel('#btnSprite'); await clickSel('#spritesBody .sw-new'); await clickSel('#spritesBody [data-size="8x8"]'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && !!EP.SpriteUI._state().g', 8000);
+      const id = await ev('EP.SpriteUI._state().block.idText');
       await key('g'); await pickCol(14); await ev('EP.SpriteUI._state().els.cv.focus()');
       const c0 = await cellXY(0, 0); await mouse('mouseMoved', c0.x, c0.y); await mouse('mousePressed', c0.x, c0.y); await mouse('mouseReleased', c0.x, c0.y, { buttons: 0 }); await flush();
       C(await ev(`(function () { const g = EP.SpriteUI._state().g; for (let i = 0; i < g.px.length; i++) if (g.px[i] !== 14) return false; return true; })()`), 'spr(): the new sprite (id ' + id + ') is filled with colour e');
       await closePanel();
       await ev(`(function () { const ed = EP.App.editor(), t = ed.getValue(), a = t.indexOf('    spr(0, x, y, 0);'); if (a < 0) throw new Error('no spr call in HELLO'); const at = a + '    spr(0, x, y, 0);'.length; ed.ext.apply(at, at, '\\n    spr(${id}, 100, 100, 0);', at, at, 'edit'); ed.ext.flush(); })()`);
-      await wait("(function () { const M = EP.App.M, p = M._ec_framebuffer(); return M.HEAPU8[p + 103 * 160 + 103] === 14 && document.getElementById('statusChip').textContent === 'LIVE'; })()", 15000);
+      await wait("(function () { const M = EP.App.M, p = M._ec_framebuffer(); return M.HEAPU8[p + 103 * 160 + 103] === 14 && document.getElementById('statusChip').dataset.state === 'LIVE'; })()", 15000);
       const after = await px(103, 103);
       info('spr(): framebuffer index at (103,103): before ' + before + ', after ' + after);
-      C(before !== 14 && after === 14 && (await ev("document.getElementById('statusChip').textContent")) === 'LIVE', 'spr(): after a spr(' + id + ', 100, 100, 0) call is added the console draws the new sprite (framebuffer index at (103,103) ' + before + ' -> ' + after + ', chip LIVE)');
+      C(before !== 14 && after === 14 && (await ev("document.getElementById('statusChip').dataset.state")) === 'LIVE', 'spr(): after a spr(' + id + ', 100, 100, 0) call is added the console draws the new sprite (framebuffer index at (103,103) ' + before + ' -> ' + after + ', chip LIVE)');
       await restore(lorig); await pick('homefire');
     });
 
@@ -807,7 +724,7 @@ async function runModule(tag, hash, first) {
     // ---- 375 px phone sheet ---------------------------------------------------------------------------------------------------
     await g.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
     await wait("innerWidth === 375 && EP.App.phone && EP.App.phone.active()", 5000);
-    await ev("EP.App.phone && EP.App.phone.open('code')");
+    await ev(tool('sprites'));
     await wait("getComputedStyle(EP.SpriteUI._state().root).position === 'fixed'", 5000);     // below 600 px the editor is a sheet of the phone shell, and the panel is in it
     const ph = await evj(`(function () { const st = EP.SpriteUI._state(), r = st.root.getBoundingClientRect(), cs = getComputedStyle(st.root);
       return { open: EP.SpriteUI.isOpen(), pos: cs.position, z: cs.zIndex, x: r.left, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight, docW: document.documentElement.scrollWidth, rootScroll: st.root.scrollWidth, rootClient: st.root.clientWidth }; })()`);
@@ -848,6 +765,7 @@ async function runModule(tag, hash, first) {
         if (chipR) { await touch('touchStart', [chipR]); await touch('touchEnd', []); }
         C(!!chipR && await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && !!EP.SpriteUI._state().g', 6000), 'touch: a tap on the chip opens the panel');
         await ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+        await wait("!document.getAnimations().some(function (a) { return a instanceof CSSTransition && a.playState === 'running'; })", 6000);   // the sheet it comes in has stopped: a finger aims at what lies still
         const ae = await ev("document.activeElement.tagName + '.' + document.activeElement.className");
         C(!/INPUT|TEXTAREA/.test(ae), 'touch: opening on a phone leaves focus out of any text field (' + ae + ')');
         await penTool();
@@ -884,12 +802,14 @@ async function runModule(tag, hash, first) {
         await pinch(150, 60); const zB = await st('zoom');
         await pinch(60, 150); const zC = await st('zoom');
         C(zB < zA && zC > zB && (await text()) === t0, 'touch: a pinch in zooms out and a pinch out zooms in, writing nothing (' + [zA, zB, zC].join(' ') + ')');
-        const o0 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         const mv = async (dx, dy) => {
           const f = (k) => [{ x: cvc.x - 40 + dx * k, y: cvc.y + dy * k, id: 1 }, { x: cvc.x + 40 + dx * k, y: cvc.y + dy * k, id: 2 }];
           await touch('touchStart', f(0)); for (let i = 1; i <= 6; i++) { await touch('touchMove', f(i / 6)); await sleep(20); } await touch('touchEnd', []); await sleep(120);
         };
-        const wide = await ev('(function () { const s = EP.SpriteUI._state(); return s.g.w * s.zoom > s.sw && s.g.h * s.zoom > s.sh; })()');
+        const larger = () => ev('(function () { const s = EP.SpriteUI._state(); return s.g.w * s.zoom > s.sw && s.g.h * s.zoom > s.sh; })()');
+        for (let i = 0; i < 4 && !(await larger()); i++) await pinch(60, 150);
+        const wide = await larger();
+        const o0 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         await mv(-24, -18);
         const o1 = await evj('({ x: EP.SpriteUI._state().ox, y: EP.SpriteUI._state().oy })');
         C(wide && (o1.x !== o0.x || o1.y !== o0.y) && (await text()) === t0, 'touch: two fingers moving together pan a sprite larger than the stage (' + wide + '; offset ' + o0.x + ',' + o0.y + ' -> ' + o1.x + ',' + o1.y + ') and write nothing');
@@ -904,14 +824,12 @@ async function runModule(tag, hash, first) {
         await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
         await g.nav(URL0 + '?mock=1#mock');
         await wait('window.EP && EP.App && EP.App.state.loaded', 30000);
-        await caretAt(await ev("EP.App.editor().getValue().indexOf('cls(') + 1"));
-        await clickSel('#btnSprite');
-        C(await wait('EP.SpriteUI && EP.SpriteUI.isOpen() && EP.SpriteUI._state().formOpen', 6000), 'mock: on #mock the Sprite button opens the panel');
-        const fm = await formState();
-        C(fm.open && fm.opts.length >= 1 && fm.create, 'mock: with no sprite blocks the New form offers a placement (' + fm.opts.map((o) => o.label).join(' | ') + ')');
         const nbm = await nBlocks();
-        await clickSel('.ide-spr-create'); await wait(`EP.Sprite.scanAll(EP.App.editor().getValue()).length === ${nbm + 1} && !!EP.SpriteUI._state().g`, 5000);
-        C((await nBlocks()) === nbm + 1 && await ev('!!EP.SpriteUI._state().g'), 'mock: Create adds one block and the panel edits it');
+        await clickSel('#btnSprite');
+        C(nbm > 0 || await wait("document.querySelector('#spritesBody .empty .sw-size')", 6000), 'mock: a game without sprites says what one is and shows the sizes');
+        if (nbm > 0) await clickSel('#spritesBody .sw-new');
+        await clickSel('#spritesBody [data-size="8x8"]'); await wait('EP.SpriteUI && EP.SpriteUI.isOpen()', 8000); await wait(`EP.Sprite.scanAll(EP.App.editor().getValue()).length === ${nbm + 1} && !!EP.SpriteUI._state().g`, 5000);
+        C((await nBlocks()) === nbm + 1 && await ev('!!EP.SpriteUI._state().g'), 'mock: a size adds one sprite and the pixel editor is on it');
         await pickCol(9); await stroke([[0, 0], [1, 0]]);
         C((await gv(0, 0)) === 9 && (await gv(1, 0)) === 9 && await gridMatchesText(), 'mock: a stroke on the mock page writes the pixels');
         await closePanel();
@@ -921,26 +839,6 @@ async function runModule(tag, hash, first) {
         await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false }).catch(() => {});
       }
     });
-
-    // ---- the toolbar for decision U4 (pictures only; never judged here) -----------------------------------------------------------
-    if (first) {
-      await g.nav(URL0 + '?u4=1');
-      await wait('window.EP && EP.App && EP.App.state.loaded', 90000);
-      await ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
-      for (const w of [375, 980, 1100, 1272, 1440]) {
-        await g.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 600 });
-        await wait('innerWidth === ' + w, 5000);
-        await ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
-        const r = await evj(`(function () { const t = document.getElementById('toolbar').getBoundingClientRect(), vis = Array.prototype.filter.call(document.querySelectorAll('#toolbar .tb-btn, #toolbar .tb-screen'), function (b) { const q = b.getBoundingClientRect(); return q.width > 0 && q.height > 0; }),   // the hidden Revert confirm buttons are not a row
-            rowsOf = function (list) { return Array.from(new Set(list.map(function (b) { return Math.round(b.getBoundingClientRect().top); }))).length; };
-          return { y: Math.max(0, t.top - 8), h: t.height + 16, rows: rowsOf(vis), rowsNoSprite: rowsOf(vis.filter(function (b) { return b.id !== 'btnSprite'; })), bw: document.getElementById('btnSprite').getBoundingClientRect().width, docW: document.documentElement.scrollWidth }; })()`);
-        const file = path.join(u4, 'toolbar_' + w + '.png');
-        await g.shot(file, { x: 0, y: 0, width: w, height: Math.min(900, Math.round(r.y + r.h + 60)) });
-        info('toolbar at ' + w + ' px: ' + r.rows + ' visible row(s) of buttons (' + r.rowsNoSprite + ' without the Sprite button' + (r.rows > r.rowsNoSprite ? ', so the Sprite button alone adds a row' : '') + '), toolbar height ' + Math.round(r.h - 16) + ' px, Sprite button ' + Math.round(r.bw) + ' px wide, page scrollWidth ' + r.docW + ' -> ' + file);
-        check(r.docW <= w, T('toolbar at ' + w + ' px: the page has no horizontal overflow (' + r.docW + ')'));
-      }
-      await g.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1100, deviceScaleFactor: 1, mobile: false });
-    }
 
     // ---- bench S6 (plan 4): dev/ide_bench.html?rows=sprite, at desktop and phone width; the numbers are information, never a pass/fail ----
     if (first) {

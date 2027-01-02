@@ -536,8 +536,8 @@ ok(R.gapEff(0.24, 2) === 0 && R.gapEff(0.24, 6) > 0.06, 'gapEff is off below 3x'
     const calls = app.match(/\.forgive\(/g) || [];
     const a = app.indexOf('function coldLoadCartNow('), b = app.indexOf('\n  }\n', a);
     ok(calls.length === 1 && a > 0 && app.slice(a, b).indexOf("renderer.forgive('cart')") > 0, 'app.js forgives in exactly one place, coldLoadCartNow (not in the hot swap path): ' + calls.length);
-    ok(app.indexOf('function coldLoadCartNow(') > 0 && /coldLoadCart\(id\);\s*\n/.test(app) && /pickCart\(el\.cart\.value\)/.test(app) && /coldLoadCart\(id\);\s*\n\s*showKeptStuck\(id\)/.test(app) && /coldLoadCart\(prefs\.cart\)/.test(app),
-       'coldLoadCart is the cart switch, the cart picker and the boot load');
+    ok(app.indexOf('function coldLoadCartNow(') > 0 && /coldLoadCart\(id\);\s*\n/.test(app) && /function openCart\(id\) \{[\s\S]{0,260}?pickCart\(id\);/.test(app) && /openGame: function \(id\)[^\n]*openCart\(id\)/.test(app) && /coldLoadCart\(id\);\s*\n\s*showKeptStuck\(id\)/.test(app) && /coldLoadCart\(prefs\.cart\)/.test(app),
+       'coldLoadCart is the cart switch, a game of the Open panel and the boot load');
   }
   // the page becoming visible again after being hidden forgives; a visible event without a hide before it does not
   if (typeof R.watchVisibility !== 'function') ok(false, 'EP.Render.watchVisibility exists');

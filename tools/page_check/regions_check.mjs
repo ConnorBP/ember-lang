@@ -22,6 +22,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launch, sleep } from '../display/gl/cdp.mjs';
 import tidy from '../test_tmp/tidy.cjs';
+import { openGame } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT ? path.resolve(process.env.OUT) : tidy.mk('ember_regions_page.');
@@ -149,7 +150,7 @@ async function putCart(c) {
   // the endless cart is typed into the editor of the page (a draft of the open cart; it comes back after a reload)
   const has = await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
   if (!has) {
-    await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await c.ev(openGame('hello'));
     await wait(c, 'EP.App.state.cartId === "hello" && EP.App.state.loaded', 30000);
     await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()');
     await c.send('Input.insertText', { text: SRC });

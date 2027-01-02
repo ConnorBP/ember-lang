@@ -14,6 +14,7 @@ import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
 import CT from '../../console/tests/cart_text.cjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -50,9 +51,12 @@ const evj = async (e) => JSON.parse(await g.ev('JSON.stringify(' + e + ')'));
 const wait = async (expr, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { try { if (await ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(25); } return false; };
 // one press on a thing that lies still, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => false });
-const clickSel = (sel, nth = 0) => pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : ''));
+// a thing of the Log or of the row of files: its tab first, when another one is open
+const tabOf = async (sel) => { const t = /^#logList/.test(sel) ? 'log' : /^#fileTabs/.test(sel) ? 'code' : ''; if (t && !(await ev(`document.getElementById('${t}Panel').open`))) await ev(tool(t)); };
+const clickSel = async (sel, nth = 0) => { await tabOf(sel); return pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : '')); };
 const byText = (sel, text) => `Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent === ${JSON.stringify(text)}; })[0]`;
 const clickText = async (sel, text) => {
+  await tabOf(sel);
   try { await pressEl(byText(sel, text), sel + ' with text ' + text); }
   catch (e) { throw new Error(e.message + ' (there: ' + (await ev(`Array.prototype.map.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent; }).join('|')`)).slice(0, 200) + ')'); }
 };
@@ -69,20 +73,24 @@ const names = async () => (await tabs()).map((t) => t.name);
 const keys = () => evj(`Object.keys(localStorage).filter(function (k) { return k.indexOf(${JSON.stringify(NS)}) === 0 && k.indexOf('prefs') < 0 && k.indexOf('saves') < 0 && k.indexOf(${JSON.stringify(NS + 'who:')}) !== 0; }).map(function (k) { return k.slice(${NS.length}); }).sort()`);
 const text = () => ev('EP.App.editor().getValue()');
 const status = () => ev("document.getElementById('statusText').textContent");
-const chip = () => ev("document.getElementById('statusChip').textContent");
+const chip = () => ev("document.getElementById('statusChip').dataset.state");
 const flush = () => ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 const loadCount = () => ev(`(function () { var M = EP.App.M; if (!M) return 0; if (!M.__w3Wrapped) { var orig = M._ec_load; M.__w3Loads = 0; M.__w3Wrapped = true; M._ec_load = function () { M.__w3Loads++; return orig.apply(this, arguments); }; } return M.__w3Loads; })()`);
 const waitLoad = async (before, ms = 5000) => { await wait(`!!(EP.App.M && EP.App.M.__w3Loads > ${before})`, ms); await flush(); };
 let lastLoad = 0;
-const selectAllAndType = async (t) => { lastLoad = await loadCount(); await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
+const selectAllAndType = async (t) => { await tabOf('#fileTabs'); lastLoad = await loadCount(); await ev('(function () { const e = EP.App.editor(); e.focus(); e.selectAll(); })()'); await insert(t); };
 // Waits for the 450ms edit debounce and compile (_ec_load) after selectAllAndType.
 const settle = async () => { await waitLoad(lastLoad); };
 const openList = async () => { if (!(await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')"))) { await clickSel('#fileTabs .ft-files'); await wait("!!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const closeList = async () => { if (await ev("!!document.querySelector('#fileTabs .ft-list:not([hidden])')")) { await key('Escape', 'Escape', 27); await wait("!document.querySelector('#fileTabs .ft-list:not([hidden])')", 5000); } };
 const waitActive = (name, ms = 8000) => wait(`Array.prototype.some.call(document.querySelectorAll('#fileTabs .ft-tab.active .ft-label'), function (e) { return e.textContent === ${JSON.stringify(name)}; })`, ms);
-const waitConfirm = (shown, ms = 5000) => wait(shown ? "!document.getElementById('confirmPop').hidden" : "document.getElementById('confirmPop').hidden", ms);
+const waitConfirm = (shown, ms = 5000) => wait(shown ? "document.querySelector('.dlg-ask')" : "!document.querySelector('.dlg-ask')", ms);
+// "Put the original back" in the menu of the three dots; its question offers the file on screen, the whole game, or both
+const openRevert = async () => { await clickSel('#btnMore'); await clickSel('#btnRevert'); };
+const QUESTION = `{ text: document.querySelector('.dlg-ask .dlg-text').textContent, file: (document.querySelector('.dlg-ask [data-value=file]') || {}).textContent || '', game: !!document.querySelector('.dlg-ask [data-value=game]') }`;
 const logLinks = () => evj(`Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (b) { return b.textContent; })`);
-const pickCart = async (id) => { await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); };
+// the game that is open is only shown again by the Open panel: to have it begin anew one goes by way of the start menu
+const pickCart = async (id) => { if ((await ev('EP.App.state.cartId')) === id) { await ev(openGame('launcher')); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 90000); } await ev(openGame(id)); await wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 90000); };
 const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
 const sect = async (name, fn) => { try { await fn(); } catch (e) { check(false, name + ' threw ' + String(e && e.message).slice(0, 300)); } };
 const shot = async (name) => { const r = await g.send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, name + '.png'), Buffer.from(r.result.data, 'base64')); };
@@ -171,10 +179,10 @@ async function runModule(tag, hash) {
     await selectAllAndType(UTIL_BAD); await settle();
     const t = await tabs();
     check(t.find((x) => x.name === 'util.ember').err === '1' && t.find((x) => x.name === 'main.ember').err === '', 'break: the util.ember tab has an error badge, main.ember has none ' + JSON.stringify(t.map((x) => x.name + ':' + x.err)));
-    check(/1 error in util\.ember/.test(await status()) && (await chip()) === 'ERRORS', 'break: the status counts the errors and names the file (' + await status() + ')');
+    check(/^util\.ember, line \d+: /.test(await status()) && (await chip()) === 'ERRORS', 'break: the status says the first error and names its file (' + await status() + ')');
     await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
     check(await ev("EP.App.editor().getValue().indexOf('helper(') >= 0 && !document.querySelector('.ed-squiggle')"), 'break: the other file shows no squiggle while util.ember holds the error');
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     const links = await logLinks();
     check(links.some((l) => /^util\.ember:\d+$/.test(l)), 'break: the Log error carries the file: ' + JSON.stringify(links.filter((l) => /ember/.test(l))));
     await clickText('#logList button.link', links.filter((l) => /^util\.ember:/.test(l))[0]); await waitActive('util.ember');
@@ -293,26 +301,26 @@ async function runModule(tag, hash) {
 
   await sect('revert', async () => {
     await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
-    await clickSel('#btnRevert'); await waitConfirm(true);
-    const pop = await evj(`{ text: document.getElementById('confirmText').textContent, yes: document.getElementById('confirmYes').textContent, yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
-    check(pop.yes === 'Revert file' && pop.yesShown && pop.cart, 'revert: with several files the pop offers Revert file and Revert cart ' + JSON.stringify(pop));
-    await clickSel('#confirmYes'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true);
+    const pop = await evj(QUESTION);
+    check(pop.file === 'Only main.ember' && pop.game, 'revert: with several files the pop offers Revert file and Revert cart ' + JSON.stringify(pop));
+    await clickSel('.dlg-ask [data-value=file]'); await waitConfirm(false); await flush();
     check((await text()) === orig && (await names()).length >= 2, 'revert: Revert file puts main.ember back and keeps the other files');
     check((await keys()).indexOf('draft:hello') < 0, 'revert: the entry draft is gone while it equals the original');
     await selectAllAndType(mainWith(orig, 'lib.ember')); await settle();
     await clickText('#fileTabs .ft-label', 'lib.ember'); await waitActive('lib.ember');
-    await clickSel('#btnRevert'); await waitConfirm(true);
-    const pop2 = await evj(`{ yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
-    check(!pop2.yesShown && pop2.cart, 'revert: on a file with no original only Revert cart is offered');
+    await openRevert(); await waitConfirm(true);
+    const pop2 = await evj(QUESTION);
+    check(!pop2.file && pop2.game, 'revert: on a file with no original only Revert cart is offered');
     await ev(`(${byText('#fileTabs .ft-label', 'main.ember')}).click()`); await waitActive('main.ember');   // the question covers the strip, so no pointer click
-    check((await activeName()) === 'main.ember' && await ev("document.getElementById('confirmPop').hidden"), 'revert: switching tabs closes the question, which was about the other file');
+    check((await activeName()) === 'main.ember' && await ev("!document.querySelector('.dlg-ask')"), 'revert: switching tabs closes the question, which was about the other file');
     await ev(`(${byText('#fileTabs .ft-label', 'lib.ember')}).click()`); await waitActive('lib.ember');
-    await clickSel('#btnRevert'); await waitConfirm(true);
-    await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true);
+    await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'revert: Revert cart is the original one-file cart');
     const k = await keys();
     check(k.join() === 'prev:hello:cart', 'revert: the project it replaced is kept, nothing else is left ' + JSON.stringify(k));
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     check((await logLinks()).indexOf('Restore the project') >= 0, 'revert: the Log offers the project back');
     await clickText('#logList button.link', 'Restore the project'); await flush();
     check(JSON.stringify(await names()) === '["main.ember","lib.ember","lib-copy.ember"]' && (await text()).indexOf('import "lib.ember";') === 0, 'revert: Restore the project brings the files back ' + JSON.stringify(await names()));
@@ -323,14 +331,14 @@ async function runModule(tag, hash) {
       await insert(name); await key('Enter', 'Enter', 13); await waitActive(name + '.ember');
       await selectAllAndType(body); await settle();
     };
-    const revertCart = async () => { await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush(); };
+    const revertCart = async () => { await openRevert(); await waitConfirm(true); await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush(); };
     const stored = () => ev(`Object.keys(localStorage).map(function (k) { return k + '=' + localStorage.getItem(k); }).join('\\n')`);
     await revertCart();
     check((await keys()).join() === 'prev:hello:cart', 'revert: the first Revert cart keeps the three-file project ' + JSON.stringify(await keys()));
     await newFile('keepme', '// P1 PRECIOUS TEXT\n');
-    await clickSel('#btnRevert'); await waitConfirm(true);
-    check(/has no original/.test(await ev("document.getElementById('confirmText').textContent")), 'revert: keepme.ember has no original, so only Revert cart is asked');
-    await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true);
+    check(/has no original/.test(await ev("document.querySelector('.dlg-ask .dlg-text').textContent")), 'revert: keepme.ember has no original, so only Revert cart is asked');
+    await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     const two = await keys();
     const all = await stored();
     check(two.join() === 'prev:hello:cart,prev:hello:cart.2' && /P1 PRECIOUS TEXT/.test(all) && /lib-copy\.ember/.test(all), 'revert: a second Revert cart keeps both projects, the first one is not overwritten ' + JSON.stringify(two));
@@ -353,12 +361,12 @@ async function runModule(tag, hash) {
     const k = await keys();
     check(JSON.stringify(await names()) === '["main.ember"]' && (await text()) === orig, 'stuck: the original runs as one file ' + JSON.stringify(await names()));
     check(k.join() === ['stuck:hello', 'fstuck:hello'].sort().join(), 'stuck: every draft key moved to stuck keys ' + JSON.stringify(k));
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     await clickThen('#logList button.link', 'Restore stuck draft', "document.querySelectorAll('#fileTabs .ft-label').length >= 2");
     check(JSON.stringify(await names()) === '["main.ember","lib.ember"]' && (await text()) === files['main.ember'], 'stuck: Restore stuck draft brings both files back, not compiled yet ' + JSON.stringify(await names()));
     await clickText('#fileTabs .ft-label', 'lib.ember'); await waitActive('lib.ember');
     check((await text()) === UTIL_OK, 'stuck: lib.ember has its text');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true); await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
   });
 
@@ -370,13 +378,13 @@ async function runModule(tag, hash) {
     await stageHung({ 'main.ember': mainWith(orig, 'lib.ember'), 'lib.ember': UTIL_OK }, 'lib.ember');
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'older-stuck: the page loads with a hung project over an older stuck draft');
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     check((await keys()).indexOf('prev:hello:cart') >= 0, 'older-stuck: the older draft is kept as a project ' + JSON.stringify(await keys()));
     check(/a draft that hung the compiler earlier is kept in browser storage \((lib\.ember, main\.ember|main\.ember, lib\.ember)\)/.test(await ev("document.getElementById('logList').textContent")), 'older-stuck: the Log says it hung the compiler');
     await clickText('#logList button.link', 'Restore the project'); await flush();
     check((await text()) === older && /restored project held/.test(await status()), 'older-stuck: Restore holds it, not compiled yet (' + (await status()).slice(0, 60) + ')');
     check((await keys()).indexOf('stuck:hello') >= 0, 'older-stuck: the new stuck draft stays while the held project is not compiled');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true); await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     const keptHung = await ev(`(function () { const ns = ${JSON.stringify(NS + 'prev:hello:cart')}; return Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0; }).map(function (k) { return k.slice(${NS.length}) + ':' + JSON.parse(localStorage.getItem(k)).hung; }).join(' '); })()`);
     check(/prev:hello:cart:true/.test(keptHung), 'older-stuck: Revert cart keeps the held project tagged as hung (' + keptHung + ')');
     const stuckSet = () => ev(`localStorage.getItem(${JSON.stringify(NS + 'stuck:hello')}) + '|' + localStorage.getItem(${JSON.stringify(NS + 'fstuck:hello')})`);
@@ -386,7 +394,7 @@ async function runModule(tag, hash) {
     check((await text()) === older && /restored project held/.test(await status()), 'older-stuck: Restore of the tagged project holds it again (' + (await status()).slice(0, 60) + ')');
     await selectAllAndType(older + '// edited\n'); await settle();
     check(!/restored project held/.test(await status()) && (await stuckSet()) === stuckBefore, 'older-stuck: an edit compiles it, and the cart\'s own stuck copy stays (' + (await status()).slice(0, 60) + ')');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true); await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     await ev(`(function () { const ns = ${JSON.stringify(NS)}; Object.keys(localStorage).filter(function (k) { return k.indexOf(ns) === 0 && /stuck|prev/.test(k); }).forEach(function (k) { localStorage.removeItem(k); }); })()`);
   });
 
@@ -450,7 +458,7 @@ async function runModule(tag, hash) {
     await ev(`(function () { for (let n = 0; ; n++) { try { localStorage.setItem('zfill:t' + n, 'x'.repeat(100)); } catch (e) { break; } } })()`);   // under 100 characters free, whatever the filler left
     await reload();
     check(await wait('window.EP && EP.App && EP.App.state.loaded', 90000), 'full restore: the page loads with a stuck draft, my edits and almost no room');
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     await clickThen('#logList button.link', 'Restore stuck draft', "/did not take your edits/.test(document.getElementById('logList').textContent)");
     const after = { editor: (await text()) === mine, draft: (await lsGet('draft:hello')) === mine, stuck: (await lsGet('stuck:hello')) === stuck, prev: await lsGet('prev:hello') };
     check(after.editor && after.draft && after.stuck, 'full restore: a restore whose backup does not fit changes nothing ' + JSON.stringify(after));
@@ -471,6 +479,7 @@ async function runModule(tag, hash) {
       M._ec_src_buffer = function (n) { p = sb(n); return p; };
       M._ec_load = function (n, f) { window.__loads.push([n, EP.App.fnv1a(M.HEAPU8.subarray(p, p + n))]); return ld(n, f); }; })()`);
     for (const id of ['hello', 'last_ember', 'homefire', 'warmlings']) {
+      if ((await ev('EP.App.state.cartId')) === id) { await ev(openGame('launcher')); await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded", 90000); }
       await ev('window.__loads = []');
       await pickCart(id);
       const cold = await evj('window.__loads');
@@ -562,8 +571,8 @@ async function runModule(tag, hash) {
     const bad = ptext + 'fn broken() { let x: i64 = ; }\n', badLine = ptext.split('\n').length;
     await selectAllAndType(bad); await settle();
     t = await tabs();
-    check(t.find((x) => x.name === P).err !== '' && t.find((x) => x.name === 'main.ember').err === '' && /in neighbours\.ember/.test(await status()) && (await chip()) === 'ERRORS', 'split: an error in a part is counted on that part (' + await status() + ')');
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    check(t.find((x) => x.name === P).err !== '' && t.find((x) => x.name === 'main.ember').err === '' && /^neighbours\.ember, line \d+: /.test(await status()) && (await chip()) === 'ERRORS', 'split: an error in a part is counted on that part (' + await status() + ')');
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     const links = (await logLinks()).filter((l) => /^neighbours\.ember:\d+$/.test(l));
     check(links.length >= 1 && Math.abs(+links[0].split(':')[1] - badLine) <= 1, 'split: the Log error is neighbours.ember at the line of the break: ' + JSON.stringify(links) + ' (expected about line ' + badLine + ')');
     await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
@@ -575,10 +584,10 @@ async function runModule(tag, hash) {
     const whole = await g.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: page.width, height: page.height, scale: 1 } });
     fs.writeFileSync(path.join(SHOTS, 'split_homefire_error.png'), Buffer.from(whole.result.data, 'base64'));   // the whole page: the Log is below the editor
     // Revert file puts one part back; Revert cart puts every file back
-    await clickSel('#btnRevert'); await waitConfirm(true);
-    const pop = await evj(`{ yes: document.getElementById('confirmYes').textContent, yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden }`);
-    check(pop.yes === 'Revert file' && pop.yesShown && pop.cart, 'split: a part has an original, so Revert file is offered with Revert cart ' + JSON.stringify(pop));
-    await clickSel('#confirmYes'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true);
+    const pop = await evj(QUESTION);
+    check(pop.file === 'Only ' + P && pop.game, 'split: a part has an original, so Revert file is offered with Revert cart ' + JSON.stringify(pop));
+    await clickSel('.dlg-ask [data-value=file]'); await waitConfirm(false); await flush();
     check((await text()) === ptext && (await keys()).filter((k) => k.indexOf('fdraft') >= 0).length === 0 && (await chip()) === 'LIVE', 'split: Revert file puts the part back, drops its stored copy, and the cart is LIVE');
     await clickText('#fileTabs .ft-label', 'main.ember'); await waitActive('main.ember');
     const mtext = partText('homefire', 'main.ember');
@@ -591,11 +600,11 @@ async function runModule(tag, hash) {
     check((await names()).length >= 3 && (await fileCount()) === 'Files (' + (partsOf('homefire').length + 1) + ')', 'split: a file added to a shipped cart joins its files');
     await reload();
     check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (' + (partsOf('homefire').length + 1) + ')', 'split: main edited, a part edited and a file added all survive a reload');
-    await clickSel('#btnRevert'); await waitConfirm(true); await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true); await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     const after = await evj('EP.App.session()');
     check(JSON.stringify(after.order) === JSON.stringify(partsOf('homefire')) && after.order.every((n) => after.texts[n] === partText('homefire', n)), 'split: Revert cart restores every file, text and all, and drops the added one');
     check((await keys()).join() === 'prev:homefire:cart' && (await chip()) === 'LIVE', 'split: the replaced project is kept, nothing else is left ' + JSON.stringify(await keys()));
-    await ev("document.getElementById('logPanel').open = true"); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
+    await ev(tool('log')); await wait("document.querySelectorAll('#logList button.link').length > 0", 5000);
     check((await logLinks()).indexOf('Restore the project') >= 0, 'split: the Log offers the project back');
     await clickText('#logList button.link', 'Restore the project'); await flush();
     check((await text()) === mtext + '// a note in main\n' && JSON.stringify((await evj('EP.App.session()')).order) === JSON.stringify(partsOf('homefire').concat(['extra.ember'])), 'split: Restore the project brings all the files back, with the edits');
@@ -624,10 +633,10 @@ async function runModule(tag, hash) {
     await ev('(function () { const e = EP.App.editor(); e.focus(); const ta = e.textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()'); await insert('// more\n'); await waitLoad(moreLoad);
     await reload();
     check(await wait('EP.App.state.loaded', 90000) && (await fileCount()) === 'Files (1)' && (await text()).endsWith('// more\n'), 'split: an edit of that draft keeps it one file');
-    await clickSel('#btnRevert'); await waitConfirm(true);
-    const popOne = await evj(`{ yesShown: !document.getElementById('confirmYes').hidden, cart: !document.getElementById('confirmCart').hidden, text: document.getElementById('confirmText').textContent }`);
-    check(!popOne.yesShown && popOne.cart && /ships as several files/.test(popOne.text), 'split: a one-file project of a cart that ships as several files can only be reverted whole ' + JSON.stringify(popOne));
-    await clickSel('#confirmCart'); await waitConfirm(false); await flush();
+    await openRevert(); await waitConfirm(true);
+    const popOne = await evj(QUESTION);
+    check(!popOne.file && popOne.game && /has several files/.test(popOne.text), 'split: a one-file project of a cart that ships as several files can only be reverted whole ' + JSON.stringify(popOne));
+    await clickSel('.dlg-ask [data-value=game]'); await waitConfirm(false); await flush();
     const back = await evj('EP.App.session()');
     check(JSON.stringify(back.order) === JSON.stringify(partsOf('homefire')) && (await keys()).join() === 'prev:homefire:cart' && (await chip()) === 'LIVE', 'split: Revert cart gives the parts back and keeps the one-file draft ' + JSON.stringify(await keys()));
     await wipeAndReload();
