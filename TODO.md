@@ -2132,3 +2132,4 @@ What was measured, built and proved, with the numbers of every cart: `docs/plann
 - [x] New tests: `interp_bytecode` (also as WebAssembly and JavaScript), `console_cart_interp`, `diff_fuzz_hot` and `diff_fuzz_hot_controls`, the size of the loop in the web gate (`tools/perf/fallback_loop_size.cjs`), the nightly fuzz run.
 - [ ] The estimates of a tick's cost in the browser still say 22 ns a unit for the interpreter (`kBrowserNsPerUnit` in `console/core/ember_console.hpp`, `editor.js`, the skill, two documents). Measure again on a phone and a slow PC, then change them together.
 - [ ] Look at the fallback on a real old browser or phone: measured was Node only.
+- [ ] Ember Window: its tests with this interpreter, and a step for 200 moving things measured again (`window/tests/speed/run.mjs`); the point about 0.1 ms in its own section waits for that number.

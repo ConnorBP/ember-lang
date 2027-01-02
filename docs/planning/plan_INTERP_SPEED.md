@@ -102,7 +102,7 @@ The ten most frequent now, of 213 million:
 | `hostile_*` and further seeds | programs that try to break out: 4,571, interpreter against JIT | equal |
 | `interp_bytecode` | random ThinIR, also what the lowering never makes, decoded against the general handlers; the audit of the decoded code with 17 spoilt functions as its control | 30,000 programs with registers that hold rubbish until they are written, 20,000 of them under the address and undefined-behaviour sanitizers: none differs; also as WebAssembly, as JavaScript and on ARM64 |
 | `console_abi_test.cjs`, `cairnlight_test.cjs --hashes`, `scoreboards_test.cjs` and others of the web gate | both web modules against the pictures on record | pass |
-@CTEST@
+| 40 ctests that run the interpreter or the console core (collector, traps, recursion, hostile programs, console with interpreter and JIT) | | 39 pass; `backend_conf_mutants` (faults of the WebAssembly emitter) was cut off on the full machine and is left to the CI |
 
 The controls: ten deliberate faults of the decoder (`interp_bc::BcFault`: a value read after its place was written, a branch with the wrong sense, a length one
 too large, a lost budget check, ...). Each must be seen by a hand-made function, and each that the language can show by the random programs too.
@@ -167,6 +167,7 @@ What it costs:
 
 ## 5. Open
 
+- Not run with this change before it was joined: the tests of Ember Window (its runtime holds an `InterpEpoch` now; only its syntax was checked), the whole `ctest`, the web gate as a whole, Windows, macOS.
 - The editor and the documents estimate 22 ns a unit for the interpreter in a browser (`kBrowserNsPerUnit`). Here the median cart now takes 1.8 ns where it took 8.2. The estimate errs on the
   safe side; it should be measured anew on a phone and a slow computer and then changed in all places together.
 - The fallback was measured in Node only, not in an old browser or on a phone.
