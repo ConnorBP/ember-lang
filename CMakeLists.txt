@@ -3681,6 +3681,20 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
     if(EMBER_WASM_INTERP)
         target_compile_definitions(ember_console_core PUBLIC EMBER_WASM_INTERP)
         target_compile_options(ember_console_core PRIVATE ${EMBER_WASM_EH_COMPILE})
+        # The web module is downloaded before the first picture, and a browser compiles each of its functions when it is called first, on the page's own thread: what runs
+        # once for a game (reading, checking and lowering its text, its shaders' GLSL, the Market) is built small; what runs in every tick (the interpreter, lists, the console's
+        # drawing, the block world) stays fast. docs/planning/plan_WEB_RUNTIME.md, 5.
+        foreach(_f console_catalog console_leaderboard console_market console_shader shader_glsl shader_prep shader_text console_land console_wasm console_runtime console_blob)
+            set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/console/core/${_f}.cpp APPEND PROPERTY COMPILE_OPTIONS -Oz)
+        endforeach()
+        foreach(_l ember ember_frontend)
+            get_target_property(_src ${_l} SOURCES)
+            foreach(_f IN LISTS _src)
+                if(_f MATCHES "\\.cpp$" AND NOT _f MATCHES "(thin_interp|list_store|gc|context|trap_locs)\\.cpp$")
+                    set_property(SOURCE ${_f} APPEND PROPERTY COMPILE_OPTIONS -Oz)
+                endif()
+            endforeach()
+        endforeach()
         if(EMBER_CONSOLE_WASM2JS)
             # the pure-JavaScript page has no browser compiler to hand a module to: carts stay on the interpreter there
             target_compile_definitions(ember_console_core PUBLIC EMBER_CONSOLE_NO_WASM_CARTS)

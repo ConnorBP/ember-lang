@@ -125,42 +125,50 @@ WasmCart::~WasmCart() {
     --g_live;
 }
 
-bool WasmCart::emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg, const std::unordered_map<std::string, NativeSig>& natives,
-                    bool sync, std::string& why) {
-    (void)natives;
-    std::vector<const ThinFunction*> fp;
-    fp.reserve(thfs.size());
-    for (const ThinFunction& f : thfs) fp.push_back(&f);
-    WasmEmitResult r;
+int WasmCart::emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg, bool sync, double budget_ms, std::string& why) {
     const double t0 = emscripten_get_now();
-    for (uint32_t stack_bytes : {kShadowStackBytes, kShadowStackBigBytes}) {
-        mem_.reset(new uint8_t[64 + stack_bytes + 16]);
-        trap_ = mem_.get();
-        std::memset(trap_, 0, 32);
-        const uint32_t base = (uint32_t(reinterpret_cast<uintptr_t>(mem_.get())) + 64 + 15) & ~15u;
-        WasmEmitOptions o;
-        o.memory = WasmEmitOptions::Memory::Imported;
-        o.budget_addr = uint32_t(reinterpret_cast<uintptr_t>(&ctx_->budget_remaining));
-        o.depth_limit_addr = uint32_t(reinterpret_cast<uintptr_t>(&ctx_->max_call_depth));
-        o.trap_addr = uint32_t(reinterpret_cast<uintptr_t>(trap_));
-        o.stack_base = base;
-        o.stack_size = stack_bytes;
-        o.refuse_recursion = true;   // a recursive cart stays on the interpreter until the stack rule is measured (W-RUN-1)
+    const std::function<bool()> enough = [&] { return budget_ms >= 0 && emscripten_get_now() - t0 >= budget_ms; };
+    for (;;) {
+        if (!job_) {
+            const uint32_t stack_bytes = big_stack_ ? kShadowStackBigBytes : kShadowStackBytes;
+            mem_.reset(new uint8_t[64 + stack_bytes + 16]);
+            trap_ = mem_.get();
+            std::memset(trap_, 0, 32);
+            WasmEmitOptions o;
+            o.memory = WasmEmitOptions::Memory::Imported;
+            o.budget_addr = uint32_t(reinterpret_cast<uintptr_t>(&ctx_->budget_remaining));
+            o.depth_limit_addr = uint32_t(reinterpret_cast<uintptr_t>(&ctx_->max_call_depth));
+            o.trap_addr = uint32_t(reinterpret_cast<uintptr_t>(trap_));
+            o.stack_base = (uint32_t(reinterpret_cast<uintptr_t>(mem_.get())) + 64 + 15) & ~15u;
+            o.stack_size = stack_bytes;
+            o.meta = false;              // the trap sites stay here (sites_)
+            o.refuse_recursion = true;   // a recursive cart stays on the interpreter until the stack rule is measured (W-RUN-1)
 #if defined(EMBER_WASM_MUTANTS)
-        o.mutant = ecw_mutant();
+            o.mutant = ecw_mutant();
 #endif
-        r = emit_wasm_module(fp, cg, o);
-        if (r.ok()) break;
-        bool want_more = false;
-        for (const std::string& op : r.refused_ops) want_more = want_more || op == "stack_size";
-        if (!want_more) break;
+            std::vector<const ThinFunction*> fp;
+            fp.reserve(thfs.size());
+            for (const ThinFunction& f : thfs) fp.push_back(&f);
+            job_ = std::make_unique<WasmEmitJob>(fp, cg, o);
+        }
+        if (!job_->step(enough)) {
+            emit_ms_ += emscripten_get_now() - t0;
+            return 0;
+        }
+        const WasmEmitResult& got = job_->result();
+        const bool more = !got.ok() && !big_stack_ && std::find(got.refused_ops.begin(), got.refused_ops.end(), "stack_size") != got.refused_ops.end();
+        if (!more) break;
+        big_stack_ = true;
+        job_.reset();
     }
-    emit_ms_ = emscripten_get_now() - t0;
+    WasmEmitResult r = std::move(job_->result());
+    job_.reset();
+    emit_ms_ += emscripten_get_now() - t0;
     if (!r.ok()) {
         why = "the WebAssembly emitter refuses this cart:";
         for (size_t i = 0; i < r.refusals.size() && i < 3; ++i) why += (i ? "; " : " ") + r.refusals[i];
         if (r.refusals.size() > 3) why += "; and " + std::to_string(r.refusals.size() - 3) + " more";
-        return false;
+        return -1;
     }
     sites_ = std::move(r.sites);
     param_types_ = std::move(r.fn_param_types);
@@ -171,7 +179,7 @@ bool WasmCart::emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg,
     sync_ = sync;
     t_compile_start_ = emscripten_get_now();
     ecw_compile(r.bytes.data(), int(r.bytes.size()), int(id_), sync ? 1 : 0);
-    return true;
+    return 1;
 }
 
 int WasmCart::poll(std::string& why) {

@@ -1669,9 +1669,11 @@ int runtime_wasm_step(int max_ms) {
     const double t0 = emscripten_get_now();
     if (m.wstate == Module::kWNone) {
         if (!sync && m.ticks_run < kWasmSettleTicks) { m.backend_reason = "WebAssembly: waiting for the cart to settle"; return 1; }
-        m.wasm = std::make_unique<WasmCart>();
+        if (!m.wasm) m.wasm = std::make_unique<WasmCart>();
         std::string why;
-        if (!m.wasm->emit(m.thfs, m.ctx, m.natives, sync, why)) { wasm_refuse(m, why); return 3; }
+        const int made = m.wasm->emit(m.thfs, m.ctx, sync, sync ? -1.0 : std::max(0.2, double(max_ms)), why);
+        if (made < 0) { wasm_refuse(m, why); return 3; }
+        if (made == 0) { m.backend_reason = "WebAssembly: compiling"; return 1; }
         m.wstate = Module::kWCompiling;
         m.backend_reason = "WebAssembly: compiling";
         if (!sync) return 1;
@@ -1701,7 +1703,7 @@ int runtime_wasm_stat(int which) {
     if (!R.mod || !R.mod->wasm) return which == 0 ? int(R.mod ? R.mod->wstate : 0) : 0;
     const Module& m = *R.mod;
     switch (which) {
-        case 0: return int(m.wstate);
+        case 0: return int(m.wstate == Module::kWNone ? Module::kWCompiling : m.wstate);   // (the module is being made, piece by piece)
         case 1: return int(m.wasm->module_bytes());
         case 2: return int(m.wasm->emit_ms() * 1000.0);
         case 3: return int(m.wasm->compile_ms() * 1000.0);

@@ -353,9 +353,11 @@
     if (M && typeof M._ec_set_backend === 'function') safe(function () { M._ec_set_backend(wantCompiled() ? 0 : 1); });
   }
   let backendLogged = '';
-  function compileStep() {                            // one slice of the background build, after the frame is on screen
+  // one slice of the background build, after the frame is on screen: what is left of the picture's 16.7 ms when the browser has had its part, but never less than
+  // 4 ms, or a slow phone would play a large game on the interpreter for a quarter of a minute
+  function compileStep(spent) {
     if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
-    const st = safe(function () { return M._ec_wasm_step(2); });
+    const st = safe(function () { return M._ec_wasm_step(Math.max(4, Math.min(10, Math.floor(13 - spent)))); });
     if (st !== 2 && st !== 3) return;
     const key = cartId + ':' + st;
     if (key === backendLogged) return;
@@ -3653,7 +3655,7 @@
     }
     renderer.frame(now, drew);
     if (now - gpuNoteAt > 400) updateGpuNote(now);
-    compileStep();
+    compileStep(performance.now() - t0);
     requestAnimationFrame(frame);
   }
   // The shader guard's news for the player (shader.js: stopped the device last time, too slow, refused to build): plain words over the screen, with TRY AGAIN.

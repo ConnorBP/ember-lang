@@ -210,7 +210,18 @@ WasmEmitResult emit_imported(const std::vector<const ThinFunction*>& fns, WasmBu
     for (const ThinFunction* f : fns) frame = std::max<int64_t>(frame, f->frame.frame_size);
     int64_t need = frame * (int64_t(st.ctx.max_call_depth) + 8);
     o.stack_size = uint32_t(std::min<int64_t>(std::max<int64_t>(need, 1 << 20), int64_t(64) << 20));
-    return emit_wasm_module(fns, st.ctx, o);
+    WasmEmitResult whole = emit_wasm_module(fns, st.ctx, o);
+    // the same module made one function at a time, as the console makes it beside a running game (WasmEmitJob): the same bytes, or the same refusal
+    WasmEmitJob job(fns, st.ctx, o);
+    size_t pieces = 1;
+    while (!job.step([] { return true; })) ++pieces;
+    const WasmEmitResult& r = job.result();
+    const bool same = r.bytes == whole.bytes && r.refusals == whole.refusals && r.sites.size() == whole.sites.size() && r.fn_param_types == whole.fn_param_types && r.fn_warm_safe == whole.fn_warm_safe;
+    if (!same || (whole.ok() && pieces != fns.size() + 2)) {
+        std::fprintf(stderr, "the module made in %zu pieces is not the one made at once (%zu and %zu bytes, %zu functions)\n", pieces, r.bytes.size(), whole.bytes.size(), fns.size());
+        std::exit(3);
+    }
+    return whole;
 }
 
 context_t* g_trap_ctx = nullptr;

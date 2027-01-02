@@ -2173,16 +2173,58 @@ bool depth_checks_unneeded(const Module& M) {
 // ---------------------------------------------------------------------------------------------------------------------
 // the module
 // ---------------------------------------------------------------------------------------------------------------------
-WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt) {
+// The work in three parts, so that a host can have it done in pieces (WasmEmitJob): what has to be known of all functions, one function after the other, and the
+// sections around them.
+namespace {
+struct EmitBody { Code code; Bytes locals; FuncType ft; };
+}
+struct WasmEmitJob::State {
+    const std::vector<const ThinFunction*> fns;
+    const CodeGenCtx& ctx;
+    const WasmEmitOptions opt;
+    Module M;
+    int32_t imp_worst = -1;
+    std::vector<EmitBody> bodies;
+    std::vector<bool> fn_ok;
+    uint32_t next = 0;
+    bool begun = false, done = false;
+    State(const std::vector<const ThinFunction*>& f, const CodeGenCtx& c, const WasmEmitOptions& o) : fns(f), ctx(c), opt(o), M(ctx, opt) {}
+    bool begin();      // false: refused as a whole
+    void function(uint32_t i);
+    void finish();
+};
+WasmEmitJob::WasmEmitJob(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt) : s_(std::make_unique<State>(fns, ctx, opt)) {}
+WasmEmitJob::~WasmEmitJob() = default;
+WasmEmitResult& WasmEmitJob::result() { return s_->M.res; }
+bool WasmEmitJob::step(const std::function<bool()>& enough) {
+    State& S = *s_;
 #ifdef EMBER_WASM_MUTANTS
-    g_mutant = opt.mutant;
+    g_mutant = S.opt.mutant;
 #endif
-    Module M(ctx, opt);
+    if (S.done) return true;
+    if (!S.begun) {
+        S.begun = true;
+        if (!S.begin()) return S.done = true;
+        if (enough && enough()) return false;
+    }
+    while (S.next < S.fns.size()) {
+        S.function(S.next++);
+        if (enough && enough()) return false;
+    }
+    S.finish();
+    return S.done = true;
+}
+WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt) {
+    WasmEmitJob job(fns, ctx, opt);
+    job.step(nullptr);
+    return std::move(job.result());
+}
+
+bool WasmEmitJob::State::begin() {
     M.fns = fns;
     M.audio = opt.profile == WasmEmitOptions::Profile::Audio;
     M.imp = opt.memory == WasmEmitOptions::Memory::Imported;
     for (uint32_t i = 0; i < fns.size(); ++i) M.slot_to_fn[fns[i]->slot] = i;
-    int32_t imp_worst = -1;
     if (M.imp) {
         // The limit is the host's to change after a load, so a module without depth checks records the smallest limit at which none could fire.
         imp_worst = call_graph_depth(M);
@@ -2190,10 +2232,10 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         plan_handlers(M, imp_worst);
         if (M.elide_depth) M.min_depth = imp_worst + 3;
         M.budget_addr = opt.budget_addr; M.dlim_addr = opt.depth_limit_addr; M.trap_addr = opt.trap_addr;
-        if (opt.refuse_recursion && imp_worst < 0) { M.refuse("module", 0, "recursion", "the call graph recurses (or is not static): no measured stack rule yet, the cart stays on the interpreter"); return M.res; }
-        if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return M.res; }
-        if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return M.res; }
-        if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return M.res; }
+        if (opt.refuse_recursion && imp_worst < 0) { M.refuse("module", 0, "recursion", "the call graph recurses (or is not static): no measured stack rule yet, the cart stays on the interpreter"); return false; }
+        if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return false; }
+        if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return false; }
+        if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return false; }
         // a string literal may have to be copied: the function writes through a pointer, or hands a byte slice to something that may
         M.lit_copy.assign(fns.size(), 0);
         for (size_t fi = 0; fi < fns.size(); ++fi)
@@ -2285,17 +2327,22 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     // helper's function index depends only on its position, which add_helper fixed in discovery order. Discovery order
     // above is deterministic (IR order), so it is stable.
 
-    // emit every function
-    struct Body { Code code; Bytes locals; FuncType ft; };
-    std::vector<Body> bodies(fns.size());
-    std::vector<bool> fn_ok(fns.size(), true);
-    for (uint32_t i = 0; i < fns.size(); ++i) {
-        FnEmit fe(M, *fns[i], i);
-        Bytes locals;
-        Code body;
-        if (!fe.emit(body, locals)) { fn_ok[i] = false; continue; }
-        bodies[i].code = std::move(body); bodies[i].locals = std::move(locals); bodies[i].ft = fe.ftype;
-    }
+    bodies.resize(fns.size());
+    fn_ok.assign(fns.size(), true);
+    return true;
+}
+
+void WasmEmitJob::State::function(uint32_t i) {
+    FnEmit fe(M, *fns[i], i);
+    Bytes locals;
+    Code body;
+    if (!fe.emit(body, locals)) { fn_ok[i] = false; return; }
+    bodies[i].code = std::move(body); bodies[i].locals = std::move(locals); bodies[i].ft = fe.ftype;
+}
+
+void WasmEmitJob::State::finish() {
+    Module& M = this->M;
+    const uint32_t gsize = M.globals_size;
     if (M.imp) {   // what a host needs to warm each function up (see WasmEmitResult)
         M.res.fn_param_types.resize(fns.size());
         M.res.fn_warm_safe.assign(fns.size(), 0);
@@ -2356,14 +2403,14 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         for (uint32_t i = 0; i < fns.size(); ++i) if (fns[i]->name == n) return int(i);
         return -1;
     };
-    if (!M.res.refusals.empty()) return M.res;   // refusal: no bytes, every reason listed
+    if (!M.res.refusals.empty()) return;   // refusal: no bytes, every reason listed
 
     // helper bodies are generated lazily by classify_native; the wrappers add more
     std::vector<std::pair<std::string, uint32_t>> exports;     // function exports
     std::vector<Helper> wrappers;
     if (M.audio) {
         int p32 = find_fn("process_f32"); if (p32 < 0) p32 = find_fn("process");
-        if (p32 < 0) { M.refuse("module", 0, "no_process", "the audio profile needs process_f32(ctx, frames)"); return M.res; }
+        if (p32 < 0) { M.refuse("module", 0, "no_process", "the audio profile needs process_f32(ctx, frames)"); return; }
         auto wrap = [&](const char* nm, int target, bool f64) {
             (void)f64;
             Helper h; h.name = nm; h.ft = FuncType{{I32}, {I32}};
@@ -2541,7 +2588,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
             put_section(out, 11, s);
         }
     }
-    {   // custom section: the metadata
+    if (opt.meta) {   // custom section: the metadata
         std::string j = "{\"profile\":\"" + std::string(M.audio ? "audio" : "script") + "\",\"abi\":1,\"trap_record\":" + std::to_string(M.imp ? M.trap_addr : wasm_layout::kTrapRecord) +
                         ",\"globals_base\":" + std::to_string(M.globals_base) + ",\"globals_size\":" + std::to_string(gsize) +
                         ",\"stack_top\":" + std::to_string(M.stack_top) + ",\"depth_elided\":" + (M.elide_depth ? "true" : "false") +
@@ -2565,7 +2612,6 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         put_section(out, 0, s);
     }
     M.res.bytes = std::move(out);
-    return M.res;
 }
 
 }  // namespace ember
