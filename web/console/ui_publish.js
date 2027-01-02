@@ -194,14 +194,14 @@
         line: draft.line !== undefined ? draft.line : plain(heads.summary || '').slice(0, MAX_LINE),
         kind: draft.kind || (KINDS.some(function (k) { return k[0] === String(heads.tag || '').toUpperCase(); }) ? heads.tag.toUpperCase() : 'GAME'),
         news: draft.news !== undefined ? draft.news : plain(heads.changelog || '').slice(0, MAX_LINE),
-        slug: draft.slug || (API.isValidSlug(heads.slug) ? heads.slug : ''), shell: draft.shell || '', live: draft.live || '', picture: null
+        slug: draft.slug || (API.isValidSlug(heads.slug) ? heads.slug : ''), shell: draft.shell || '', live: draft.live || '', out: draft.out, picture: null
       };
       if (draft.picture) { try { v.picture = API.base64ToBytes(draft.picture); } catch (e) { v.picture = null; } }
       if (!v.picture) v.picture = env.bestPicture();
 
       function save() {
         clearTimeout(timer); keep = nothing;
-        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, picture: v.picture && !v.letter ? API.bytesToBase64(v.picture) : undefined });
+        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, out: v.out, picture: v.picture && !v.letter ? API.bytesToBase64(v.picture) : undefined });
       }
       function saveSoon() { clearTimeout(timer); timer = setTimeout(save, 250); keep = save; }
       function slug() { return v.live || v.slug || addressOf(v.title); }
@@ -278,7 +278,7 @@
       var picField = h('div', 'pb-field'), picErr = h('p', 'pb-err'); picErr.id = 'pb-picture-err'; picErr.hidden = true; picErr.setAttribute('role', 'alert');
       picField.appendChild(h('span', 'pb-label', 'Picture')); picField.appendChild(pics);
       var TAKEN = env.playsBeside() ? 'From the game as it runs. Play on to a moment you like, then take another.' : 'From the game as it runs.';
-      var picHint = h('p', 'pb-hint', TAKEN), looked = !!draft.picture; picField.appendChild(picHint);
+      var picHint = h('p', 'pb-hint', TAKEN), looked = !!draft.picture && !draft.theirs; picField.appendChild(picHint);
       // an update: the picture the game has in the Market stays; one that has none gets one, and that is said
       function oldPicture(o) {
         if (looked || !o) return;
@@ -367,6 +367,7 @@
         if (!said.textContent) {
           if (!a.online) say(OFFLINE.replace('press the button again', 'try again when you are'), 'bad');
           else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');
+          else if (o && v.out && o.sha256 && o.sha256 !== v.out.sha && o.version_code > v.out.code) say('The Market has version ' + sayVersion(o.version) + ' already, sent from somewhere else. What you publish here takes its place. To look at it first, open it under My games.', 'bad');
           else if (env.errors() > 0) say('The code has ' + (env.errors() === 1 ? '1 error' : env.errors() + ' errors') + ': whoever plays it gets that, not the game.', 'bad');
           else if (API.hasUnconditionalTickLbSubmit(bundled.text)) say('The game sends a score 60 times a second. Send it once, when a round ends, or the scoreboard will refuse it.', 'bad');
           else if (named.hint) say('A hint: ' + named.hint + '. If it is only a note, go on.');
@@ -398,7 +399,7 @@
         } catch (e) { busy = false; say(''); draw(); say(OFFLINE, 'bad'); return; }
         busy = false;
         if (resp.ok && doc && doc.ok && doc.cart) {
-          v.live = doc.cart.slug; v.news = ''; v.slug = ''; save();
+          v.live = doc.cart.slug; v.news = ''; v.slug = ''; v.out = { code: doc.cart.version_code || p.version_code, sha: doc.cart.sha256 || p.sha256, here: p.sha256 }; save();
           await env.refreshMine(); env.published(doc.cart);
           done(body, d, doc.cart, v.picture, !!(p.version_code > 10000));
           return;
@@ -413,6 +414,7 @@
       }
 
       draw();
+      if (env.account().user) env.refreshMine().then(function () { if (!busy && dlg === d && !said.textContent) draw(); });      // (it may have been published from somewhere else meanwhile)
     }
 
     // ---- it is out ----

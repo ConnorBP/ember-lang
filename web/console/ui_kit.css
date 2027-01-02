@@ -122,6 +122,9 @@ html.ph .dlg-foot .tb-btn { flex: 1 1 auto; }
 .og-now { flex: none; display: inline-flex; color: var(--muted); }
 .og-now .ico { width: 16px; height: 16px; }
 .og-more { position: relative; }
+.og-list:not(.is-all) .og-later { display: none; }
+.og-seeks .og-list .og-later:not([hidden]) { display: flex; }
+.og-say { margin-top: 6px; }
 .og-start { margin: 6px -8px 0; color: var(--muted); }
 
 /* ---- a tool with nothing in it yet ---- */

@@ -4647,12 +4647,15 @@
     el.embedOpen.className = 'embed-open'; el.embedOpen.target = '_blank'; el.embedOpen.rel = 'noopener';
     layoutEmbed();
   }
+  let listBack = false;                              // somebody signed in to see their games: the list opens again
   function takePublishBack() {                       // the game whose publish page was left for signing in, if that is not long ago
     if (EMBED || LIVE) return '';
     let b = null;
     try { b = JSON.parse(store.get(K_PUBLISH_BACK) || 'null'); } catch (e) { b = null; }
     store.del(K_PUBLISH_BACK);
-    return b && Date.now() - b.at < 30 * 60000 && cartById(b.cart) ? b.cart : '';
+    const fresh = b && Date.now() - b.at < 30 * 60000;
+    if (fresh && b.list) listBack = true;
+    return fresh && cartById(b.cart) ? b.cart : '';
   }
   function pickCartFromQuery() {
     const asked = QS.get('cart');
@@ -4927,6 +4930,11 @@
     rebuildPicker();
     return id;
   }
+  function projectOfGame(id) { return id === cartId ? currentProject() : cartStore.projectOf(id, cartStore.read(id, origOf(cartById(id)))); }
+  function copyOf(c, title) {
+    const here = c.id === cartId, held = here ? null : cartStore.read(c.id, origOf(c)), p = projectOfGame(c.id);
+    return createUserCart({ title: title, files: p.files, tabs: here ? session.tabs.slice() : held.tabs || [], active: here ? session.active : held.active || '', from: c.from || 'new' });
+  }
   // The examples of the guide (console/examples/, web/console/examples/): files the page fetches, checked against examples/index.json like the games. They open
   // as a My cart that belongs to the user: a copy of the text, a name that is free, nothing shared with the example.
   let exampleFetch = null;
@@ -4973,7 +4981,7 @@
     return newest ? [' ', { link: 'Restore the project', fn: function () { restoreProject(id, newest.key, newest.raw); } }] : [];
   }
   // an existing cart's files become project's, after the project it held is kept and its saves are set aside; false when that could not be done
-  function replaceCartWith(c, project) {
+  function replaceCartWith(c, project, from) {
     clearTimeout(compileTimer);
     if (!settled()) return false;
     const held = cartStore.read(c.id, origOf(c)), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, origOf(c), false);
@@ -4981,7 +4989,7 @@
     setAsideSaves(c.id);
     const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
     const ok = writeProjectTo(c.id, origOf(c), project.files, project.tabs, project.active);
-    if (myCarts && myCarts.setFrom(c.id, 'import')) c.from = 'import';    // foreign code now: it stays on the interpreter (compiledOrigin)
+    if (myCarts && myCarts.setFrom(c.id, from || 'import')) c.from = from || 'import';    // foreign code now: it stays on the interpreter (compiledOrigin)
     held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) twins.kv.del(cartStore.keys.fdraft(c.id, p)); });
     if (!ok) addLog('browser storage did not take every file of the new project', 'err');
     openCart(c.id);
@@ -5194,8 +5202,7 @@
     copyGame: function (id) {
       const c = cartById(id);
       if (!c || !c.user) return;
-      const here = id === cartId, held = here ? null : cartStore.read(id, origOf(c)), p = here ? currentProject() : cartStore.projectOf(id, held), title = freeTitle(c.title);
-      const made = createUserCart({ title: title, files: p.files, tabs: here ? session.tabs.slice() : held.tabs || [], active: here ? session.active : held.active || '', from: c.from || 'new' });
+      const title = freeTitle(c.title), made = copyOf(c, title);
       if (made) { openCart(made); say2('Made ' + title + ', a copy of ' + c.title + '.'); }
     },
     renameCart: function (id) {
@@ -5272,13 +5279,52 @@
       });
     }
   };
-  let openUi = null, publishUi = null;
+  let openUi = null, publishUi = null, published = null;
+  // The games one has in the Market (my_published.js): under My games, and opened from there as one's own.
+  function installMyPublished() {
+    if (!authUi || !myCarts || !EP.MyPublished || !EP.Publish || !Share) return;
+    const sha256 = function (text) { if (text === null) return Promise.resolve(null); return EP.AuthPublishUi.sha256Hex(new TextEncoder().encode(text)); };
+    published = EP.MyPublished.create({
+      mine: function () { return authUi.askMine(); }, addressOf: EP.Publish.addressOf, sha256: sha256, split: function (text) { return EP.CartBundle.split(text, EP.CartFiles.ENTRY).files; },
+      games: function () { return carts.filter(function (c) { return c.user; }).map(function (c) { return { id: c.id, title: c.title, at: changedAt(c) }; }); },
+      textOf: function (id) { const p = projectOfGame(id), b = EP.CartBundle.bundle({ files: p.files, entry: p.entry }); return b.ok ? b.text : null; },
+      kept: function (id) { return store.get(keyPublish(id)); }, keep: function (id, text) { store.set(keyPublish(id), text); },
+      text: function (c, onBytes) { return authUi.ownText(c, onBytes); },
+      picture: function (c) { return c.has_icon || c.icon_url ? Promise.race([authUi.pictureBytes(c).then(EP.AuthPublishUi.bytesToBase64), new Promise(function (ok) { setTimeout(ok, 4000); })]).catch(function () { return null; }) : Promise.resolve(null); },
+      ask: function (title, text, market, here) { return EP.Ui.ask({ title: title, text: text, buttons: [{ label: here, value: 'here' }, { label: market, value: 'market', kind: 'primary' }] }).then(function (a) { return a.value; }); },
+      tell: function (title, text) { return EP.Ui.ask({ title: title, text: text, notice: true }); },
+      copyName: function (id) { return freeTitle(titleOf(id)); }, copy: function (id) { return copyOf(cartById(id), freeTitle(titleOf(id))); },
+      replace: function (id, files, m) { return replaceCartWith(cartById(id), { files: files, tabs: [], active: '' }, ownOrigin(m)); },
+      // (who played it from the Market here keeps what was saved)
+      make: function (files, m) { const was = carts.find(function (c) { return c.market && c.marketSlug === m.slug; }); return createUserCart({ title: m.title || m.slug, files: files, tabs: [], active: '', from: ownOrigin(m), saves: was ? store.get(keySaves(was)) : null }); },
+      open: function (id) { if (id !== cartId) openCart(id); arrive('play'); },
+      opened: function (id, m) { signHold = false; if (id !== cartId) openCart(id); arrive('play'); signDone(); say2('Opened ' + titleOf(id) + ', version ' + EP.Publish.sayVersion(m.version) + ', from the Market. It is yours to change: Publish sends an update.'); },
+      underSign: underSign, signOff: signOff
+    });
+  }
+  // One's own game from the Market runs as it does for everybody there: compiled when the console has checked that it is the team's (compiledOrigin), else not.
+  function ownOrigin(m) { return !foreignMarket() && cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(m) ? 'new' : 'market'; }
+  // Something of the Market is fetched while the console's screen shows its sign: what get() brings when it is ok, or null when the person went back.
+  async function underSign(c, get) {
+    arrive('play');
+    if (!EP.Sign) return get(function () { /* no bar */ });
+    signHold = true; EP.Sign.show({ title: c.title || c.slug, by: c.author || '', slug: c.slug, size: c.size_bytes || 0, picture: c.has_icon ? marketBase() + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0) : '' });
+    EP.Sign.part('list', 1e9);
+    for (;;) {
+      let r = null;
+      try { r = await get(function (got, all) { EP.Sign.part('game', got, all); }); } catch (e) { r = { ok: false, error: 'The game did not arrive. Are you online?' }; }
+      if (r.ok) return r;
+      if (await EP.Sign.fail(r.error, [['again', 'Try again'], ['back', 'Go back']]) !== 'again') { signOff(); return null; }
+    }
+  }
+  const changedAt = function (c) { return +store.get(keyChanged(c.id)) || c.at || 0; };
   function installOpenUi() {
     openUi = EP.OpenUi.create({ button: el.game, colours: CONSOLE_RGB, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
-      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? +store.get(keyChanged(c.id)) || c.at || 0 : 0 }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
+      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? changedAt(c) : 0, slug: c.market ? c.marketSlug || c.slug || '' : '' }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
       startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); arrive('play'); } : null; },
       faces: function () { return EP.GameFaces ? Promise.resolve(EP.GameFaces) : loadScript('game_faces.js').then(function () { return EP.GameFaces; }); }, face: gameFace,
       preview: function () { return previewCart ? previewCart.title : ''; },
+      market: published && { look: function () { return published.look(); }, open: function (slug) { published.open(slug); }, picture: function (c) { return authUi.pictureBytes(c); }, signIn: function () { authUi.openLoginModal('To show your games, the Market has to know who you are.'); } },
       examples: function () { const f = myCarts && examples(); return f ? f.list().then(function (m) { return Array.from(m.values()).map(function (e) { return { id: e.id, title: e.title }; }); }) : null; },
       act: { openGame: function (id) { if (id !== cartId) openCart(id); arrive('play'); }, newGame: actions.newCart, example: function (id) { openExampleAsGame(id).then(function (r) { if (r && r.ok) arrive('play'); }); }, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
         rename: actions.renameCart, copy: actions.copyGame, remove: actions.deleteCart } });
@@ -5335,13 +5381,16 @@
       }
     };
   }
-  // "Update" in My games: the game here that was published under this address, else the one that is open, said out loud
+  // "Update" in My games in the Market: the game that was published under this address, here or fetched from there, or the one that is open, said out loud
   function updatePublished(c) {
+    const fetched = function () { published.open(c.slug).then(function (id) { if (id) setTimeout(function () { if (id === cartId) publishUi.open(); }, 600); }); };
     const mine = carts.filter(function (x) { try { return (JSON.parse(store.get(keyPublish(x.id)) || 'null') || {}).live === c.slug; } catch (e) { return false; } })[0];
-    if (mine) { if (mine.id !== cartId) openCart(mine.id); setTimeout(function () { publishUi.open(); }, mine.id === cartId ? 0 : 600); return; }
-    const now = titleOf(cartId);
-    EP.Ui.ask({ title: 'Update ' + c.title, text: 'This browser does not know which of your games ' + c.title + ' is. The game that is open now is ' + now + '. Put ' + now + ' in its place? If not, open the right game first.',
-      buttons: [{ label: 'Yes, use ' + now, value: 'yes', kind: 'primary' }] }).then(function (a) {
+    if (mine && !(published && mine.user)) { if (mine.id !== cartId) openCart(mine.id); setTimeout(function () { publishUi.open(); }, mine.id === cartId ? 0 : 600); return; }
+    const now = titleOf(cartId), open = cartById(cartId);
+    if (published && (mine || !open || !open.user)) { fetched(); return; }
+    EP.Ui.ask({ title: 'Update ' + c.title, text: 'Go on from ' + c.title + ' as it is in the Market? Or is ' + now + ', which is open now, the next version of it?',
+      buttons: [{ label: 'Use ' + now, value: 'yes' }].concat(published ? [{ label: 'Open ' + c.title, value: 'open', kind: 'primary' }] : []) }).then(function (a) {
+      if (a.value === 'open') { fetched(); return; }
       if (a.value !== 'yes') return;
       let d = {}; try { d = JSON.parse(store.get(keyPublish(cartId)) || 'null') || {}; } catch (e) { d = {}; }
       d.live = c.slug; d.title = c.title; if (d.line === undefined) d.line = c.summary || ''; if (!d.kind) d.kind = c.tag;
@@ -5646,12 +5695,13 @@
         marketHost: foreignMarket(), leaveMarketHost: leaveForeignMarket,
         onPlayMarketCart: playFromMarket,
         onRemixCart: function (spec) { const r = remixMarketCart(spec); if (r.ok) arrive('code'); return r; },
-        onUpdate: updatePublished,
-        beforeSignIn: function () { persistDraft(); if (publishUi && publishUi.isOpen()) store.set(K_PUBLISH_BACK, JSON.stringify({ cart: cartId, at: Date.now() })); },
+        onUpdate: updatePublished, onOwn: function (slug) { if (published) published.open(slug); },
+        beforeSignIn: function () { persistDraft(); if (publishUi && publishUi.isOpen()) store.set(K_PUBLISH_BACK, JSON.stringify({ cart: cartId, at: Date.now() })); else if (openUi && openUi.asked()) store.set(K_PUBLISH_BACK, JSON.stringify({ list: 1, at: Date.now() })); },
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
         onLog: addLog,
       });
     }
+    installMyPublished();
     installOpenUi();
     if (!EMBED) { installMenu(); installShareUi(); }
     loadPrefs();
@@ -5851,6 +5901,7 @@
     signDone();
     if (!LIVE) handleMarketDeepLinks(coming);
     if (publishBack && publishUi) Promise.resolve(authUi.ready).then(function () { if (cartId === publishBack) setTimeout(function () { publishUi.open(); }, 700); });   // (a moment for the first picture)
+    if (listBack && openUi) Promise.resolve(authUi && authUi.ready).then(function () { setTimeout(function () { if (!EP.Ui.depth()) openUi.open(); }, 300); });
     last = performance.now(); acc = 0;
     if (!EMBED && !EP.Ui.depth()) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
