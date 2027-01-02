@@ -257,7 +257,7 @@ if (only('swap')) {
   await waitFor(async () => (+(await watch('more')) === 5 ? 1 : 0));   // (the new version has played a tick)
   const n1 = +(await watch('n')), b1 = +(await watch('best')), more = +(await watch('more'));
   check(swapped && LB.compiled().length === before + 1, 'a save makes the page swap to the new version (the kit compiled exactly one: ' + LB.compiled().join(',') + ')');
-  check(n1 >= n0b && b1 === 10 && more === 5 && +(await watch('boots')) === 1, 'the state was kept by the engine\'s hot swap: n went on (' + n0b + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
+  check(n1 >= n0b && b1 === 10 && more === 5 && +(await watch('boots')) === 2, 'the state was kept by the engine\'s hot swap: n went on, the reload before it started the game once more (boots 2) (' + n0b + ' to ' + n1 + '), best stayed ' + b1 + ', the new global is there (' + more + ')');
   check(/go on where you were/.test(await bar()), 'and the page says so');
   // the other mode: the game starts again at the swap, the saves stay
   const L2 = await live(dirBasic, ['--restart']);
