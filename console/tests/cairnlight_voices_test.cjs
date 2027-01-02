@@ -104,7 +104,7 @@ async function sameSection() {
   }
   // the sounds ask no dice of the game: with them and without them the same run gives the same numbers and the same creatures
   const run = async (src) => { const b = await begin(src); await V.toLand(b, 0); await b.cmd(701, V.HOUR.day); await b.idle(1200); const r = await b.cmd(722); return r.concat((await b.cmd(85)).slice(0, 80)).join(','); };
-  const a = await run(), m = await run(mutate(' be_tick(); vo_tick(); }', ' be_tick(); }')); check(a === m, 'the sounds change nothing in the game');
+  const a = await run(), m = await run(mutate(' sl_tick(); vo_tick(); }', ' sl_tick(); }')); check(a === m, 'the sounds change nothing in the game');
   const c = await run(mutate('fn vo_h(n: i64, m: i64) -> i64 { return hash(vo_t, n) % m; }', 'fn vo_h(n: i64, m: i64) -> i64 { return rnd(m); }')); control(c !== a, 'sounds that throw the game\'s dice');
 }
 
@@ -189,7 +189,7 @@ async function savedSection() {
 }
 
 async function unitsSection() {
-  const bare = (() => { let s = mutate(' be_tick(); vo_tick(); }', ' be_tick(); }'); s = mutate('if (g_world == 3 && g_mode != M_TITLE) { vo_music(); return; }', '', s); return mutate('if (g_world == 3) { wl_spawn(); return; }', 'if (g_world == 3) { return; }', s); })();
+  const bare = (() => { let s = mutate(' sl_tick(); vo_tick(); }', ' sl_tick(); }'); s = mutate('if (g_world == 3 && g_mode != M_TITLE) { vo_music(); return; }', '', s); return mutate('if (g_world == 3) { wl_spawn(); return; }', 'if (g_world == 3) { return; }', s); })();
   const mid = async (src, k, h) => { const b = await begin(src); await V.toLand(b, k); await b.cmd(701, h); await b.idle(900); const u = []; for (let t = 0; t < 1800; t++) { await b.raw(0); u.push(b.s.units); } u.sort((p, q) => p - q); return { mid: u[900], p99: u[1782], max: u[1799] }; };
   const lands = QUICK ? [3, 6] : [0, 1, 2, 3, 4, 5, 6, 7]; let worst = -1e9, top = 0;
   for (const k of lands) for (const h of QUICK ? [V.HOUR.day] : [V.HOUR.day, V.HOUR.night]) { const a = await mid(undefined, k, h), z = await mid(bare, k, h); worst = Math.max(worst, a.mid - z.mid); top = Math.max(top, a.max); console.log('  ' + LAND[k] + (h > 20000 ? ' by night' : ' by day') + ': ' + (a.mid - z.mid) + ' units more in the middle, ' + (a.p99 - z.p99) + ' in one tick of a hundred; the dearest tick ' + a.max); }

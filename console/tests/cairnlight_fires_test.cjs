@@ -74,7 +74,7 @@ fn tick() {
     if (op == 37) { set_sky(); zt_view_setup(); if (gl_on != 0) { gl_draw(); } else { vox_draw(); } lf_draw(); lf_hud(); tracen(fi_drawn); tracen(fi_seln); }
     if (op == 38) { set_sky(); zt_view_setup(); vox_draw(); vox_at(load(51) * 256 + 128, load(52) * 256, load(53) * 256 + 128); tracen(vox_spr(load(54), load(55), load(56), load(57))); }
     if (op == 40) { set_sky(); zt_view_setup(); vox_draw(); lf_draw(); zt_goal(); lf_hud(); }
-    if (op == 41) { for (let mut k: i64 = 1; k <= 23; k += 1) { tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 1)); tracen(fi_mw(k, k == 6 ? 3 : (k == 2 ? 120 : 3), 2)); } }
+    if (op == 41) { for (let mut k: i64 = 1; k <= FM_GIFT; k += 1) { let p41: i64 = k == 6 ? 3 : (k == 2 ? 120 : (k >= FM_SLAG ? 99 : 3)); tracen(fi_mw(k, p41, 1)); tracen(fi_mw(k, p41, 2)); } }
     if (op == 42) { fi_g = load(51); fi_gt = load(52); fi_bg = load(53); fi_ps = load(54); tracen(fires_line1(0 - 30)); tracen(fires_line2(0 - 30)); }
     if (op == 43) { for (let mut i: i64 = 0; i < load(51); i += 1) { lf_hud(); } tracen(fi_look_i); tracen(fi_look_t); }
     if (op == 44) { let a: u8[] = zt_buf[..]; lf_load_save(a, 0, load(51)); tracen(fi_n); }
@@ -372,12 +372,13 @@ function testPot(text) {
   clock(g, 40000, 600, 0, 0);
   r = lit(t2); check(r.ok && r.d.n === 6, 'Teeth: in the calm hour (tick 40,000 of the day) the open bowl catches');
 
-  // ---- the lands with no rule yet: Pale Sands, Kettles, Cinderlands, and the Meadow ----
-  for (const kind of [K.LL_SANDS, K.LL_KETTLE, K.LL_CINDER]) {
+  // ---- Pale Sands, Kettles, Cinderlands: as the land has made them their bowls refuse the flame, each with its reason (the answers are played in cairnlight_slag_test) ----
+  for (const [kind, why, what] of [[K.LL_SANDS, K.FM_SAND, 'sand in the stair'], [K.LL_KETTLE, K.FM_JET, 'the jet'], [K.LL_CINDER, K.FM_SLAG, 'slag round the bowl']]) {
     const b = findMarch(g, kind, false);
     refill(g); go(g, b); clock(g, 5000, 600, 0, 0);
     r = lit(b);
-    check(r.ok && get(g, b.x, b.y, b.z) === K.B_FIRE, 'the land of kind ' + kind + ' asks nothing yet: the bowl catches');
+    expect(r, why, undefined, 'the land of kind ' + kind + ': ' + what);
+    check(get(g, b.x, b.y, b.z) === 0 && r.d.ps === 1, 'its bowl stays cold, and the flame stays in the pot');
   }
   check(g.other.length === 0, 'no log line while lighting (' + g.other.slice(0, 2) + ')');
   return g;
@@ -771,9 +772,9 @@ function testWidths(text) {
   foot(g, home); tk(g); catchHome(g); tk(g, 200);
   const w = g.cmd(41);
   let worst = 0; for (const v of w) worst = Math.max(worst, v);
-  check(w.length === 46 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
+  check(w.length === 62 && worst <= 156, 'every message line fits the screen (widest ' + worst + ' px of 160)');
   let widest = 0, n = 0;
-  for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000]) for (const ps of [0, 1, 2]) {
+  for (const gc of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29]) for (const ent of [0, 7, 12, 17]) for (const bg of [2005, 4000, 6103, 1000, 7000, 25018, 26040, 27030, 30000]) for (const ps of [0, 1, 2]) {
     const r = g.cmd(42, gc, ent, bg, ps); n++; widest = Math.max(widest, r[0], r[1]);
     if (r[0] < 20 || r[1] < 20 || r[0] > 158 || r[1] > 158) check(false, 'goal ' + gc + ' entry ' + ent + ' begun ' + bg + ' pot ' + ps + ' draws widths ' + r[0] + ', ' + r[1]);
   }

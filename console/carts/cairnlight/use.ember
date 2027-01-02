@@ -35,7 +35,7 @@ const M_CLOSE: i64 = 22;
 const M_SAVED_HOME: i64 = 23;
 const M_KILN_START: i64 = 24;
 fn say(m: i64) { g_msg = m; g_msg_t = 150; }
-fn msg_text(m: i64) -> i64 { return fw_pad("|||||||||||||||||||||||||||||||||||||||EMPTY THE CRATE FIRST||||||||||||||||||NEEDS KINDLING|||||||||||||||||||||||||NEEDS FUEL: BOARDS OR WOOD|||||||||||||LIT||||||||||||||||||||||||||||||||||||FUEL ADDED|||||||||||||||||||||||||||||TOO MANY LIGHTS ABOUT||||||||||||||||||YOU CANNOT SLEEP YET|||||||||||||||||||NEEDS A LIT HEARTH NEAR||||||||||||||||NEEDS A ROOF|||||||||||||||||||||||||||SOMETHING IS NEAR||||||||||||||||||||||TOOLS SHARPENED||||||||||||||||||||||||YOU FEEL WARMER||||||||||||||||||||||||NOTHING IS DULL||||||||||||||||||||||||NEEDS ONE SLATE||||||||||||||||||||||||THE KILN IS BUSY|||||||||||||||||||||||LIGHT THE KILN FIRST|||||||||||||||||||YOUR THINGS ARE BACK|||||||||||||||||||THE SATCHEL IS FULL||||||||||||||||||||NOTHING TO USE|||||||||||||||||||||||||NO LIGHT IN THE SATCHEL||||||||||||||||THE KILN HAS FINISHED||||||||||||||||||SOMETHING IS IN THE WAY||||||||||||||||YOU WILL WAKE HERE|||||||||||||||||||||THE KILN IS AT WORK. COME BACK LATER|||THE FIRST CAIRN MUST BURN FIRST||||||||WET HANDS: THE SPARK WILL NOT CATCH||||THE WIND TAKES IT. CLOSE ALL FOUR SIDESTOO COLD FOR A STEADY HAND. WARM UP||||THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS||||||||||||||||||||||||NO SLEEP TONIGHT|||||||||||||||||||||||THE POOL DRAINS||||||||||||||||||||||||THE ICE IS CRACKING. MOVE||||||||||||||THE GREAT FLAME WENT OUT. TRY AGAIN||||ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|||||||||||||||RIMEKALE NEEDS OPEN COLD GROUND||||||||SEEDS NEED EARTH, MUD, SAND OR SNOW||||TOO MANY SEEDLINGS ABOUT|||||||||||||||SOWN. IT GROWS BY THE CLOCK||||||||||||SLEET PUTS OUT OPEN LIGHTS|||||||||||||THE LAKES HAVE FROZEN||||||||||||||||||A CACHE: WHAT TRAVELLERS LEFT||||||||||SLEET COMES. COVER THE FLAME|||||||||||NO MORE FITS HERE: GO A FEW STEPS ON|||ONE MOMENT: THE LAND IS BEING SAVED||||THIS PLACE CANNOT BE SAVED NOW|||||||||", 39, m); }          // a row for each number M_* (state.ember, cairns.ember, year.ember)
+fn msg_text(m: i64) -> i64 { return fw_pad("|||||||||||||||||||||||||||||||||||||||EMPTY THE CRATE FIRST||||||||||||||||||NEEDS KINDLING|||||||||||||||||||||||||NEEDS FUEL: BOARDS OR WOOD|||||||||||||LIT||||||||||||||||||||||||||||||||||||FUEL ADDED|||||||||||||||||||||||||||||TOO MANY LIGHTS ABOUT||||||||||||||||||YOU CANNOT SLEEP YET|||||||||||||||||||NEEDS A LIT HEARTH NEAR||||||||||||||||NEEDS A ROOF|||||||||||||||||||||||||||SOMETHING IS NEAR||||||||||||||||||||||TOOLS SHARPENED||||||||||||||||||||||||YOU FEEL WARMER||||||||||||||||||||||||NOTHING IS DULL||||||||||||||||||||||||NEEDS ONE SLATE||||||||||||||||||||||||THE KILN IS BUSY|||||||||||||||||||||||LIGHT THE KILN FIRST|||||||||||||||||||YOUR THINGS ARE BACK|||||||||||||||||||THE SATCHEL IS FULL||||||||||||||||||||NOTHING TO USE|||||||||||||||||||||||||NO LIGHT IN THE SATCHEL||||||||||||||||THE KILN HAS FINISHED||||||||||||||||||SOMETHING IS IN THE WAY||||||||||||||||YOU WILL WAKE HERE|||||||||||||||||||||THE KILN IS AT WORK. COME BACK LATER|||THE FIRST CAIRN MUST BURN FIRST||||||||WET HANDS: THE SPARK WILL NOT CATCH||||THE WIND TAKES IT. CLOSE ALL FOUR SIDESTOO COLD FOR A STEADY HAND. WARM UP||||THE GREAT CAIRN WANTS ALL FOUR BURNING|THE CAIRN BURNS||||||||||||||||||||||||NO SLEEP TONIGHT|||||||||||||||||||||||THE POOL DRAINS||||||||||||||||||||||||THE ICE IS CRACKING. MOVE||||||||||||||THE GREAT FLAME WENT OUT. TRY AGAIN||||ASHROOT NEEDS WARM GROUND: A FIRE NEAR|CELLARCAP NEEDS THE DARK|||||||||||||||RIMEKALE NEEDS OPEN COLD GROUND||||||||SEEDS NEED EARTH, MUD, SAND OR SNOW||||TOO MANY SEEDLINGS ABOUT|||||||||||||||SOWN. IT GROWS BY THE CLOCK||||||||||||SLEET PUTS OUT OPEN LIGHTS|||||||||||||THE LAKES HAVE FROZEN||||||||||||||||||A CACHE: WHAT TRAVELLERS LEFT||||||||||SLEET COMES. COVER THE FLAME|||||||||||NO MORE FITS HERE: GO A FEW STEPS ON|||ONE MOMENT: THE LAND IS BEING SAVED||||THIS PLACE CANNOT BE SAVED NOW|||||||||A CORD HAS 48 PARTS AT MOST||||||||||||", 39, m); }          // a row for each number M_* (state.ember, cairns.ember, year.ember)
 
 // ---- the lit things ----
 fn f_find(x: i64, y: i64, z: i64) -> i64 {
@@ -195,6 +195,7 @@ fn curtains_close(force: bool) {
 fn place_ok(id: i64, x: i64, y: i64, z: i64) -> bool {
     if (g_world == 3) {
         if (id == B_SPOUT) { if (thing_put(K_SPOUT, x, y, z, 0, 0, 0, 0) == 0) { say(M_LAND_FULL); return false; } wd_form(WD_BELTS); }
+        if (cd_is(id)) { return cd_may(id, x, y, z); }
         let light: bool = id == B_RUSH || id == B_LAMP || id == B_GLAZED;
         if ((light && f_add(id == B_RUSH ? FK_RUSH : FK_LAMP, x, y, z, id == B_RUSH ? rush_expiry(g_time) : 0) < 0) || (id == B_CRATE && !st_crate_new(x, y, z))) { say(M_LAND_FULL); return false; }
         return true;
@@ -216,6 +217,7 @@ fn on_broken(id: i64, x: i64, y: i64, z: i64) {
     if (i >= 0 && g_f_k[i] == FK_KILN) { f_del(i); }
     if (id == B_CRATE) { if (g_world == 3) { st_crate_gone(x, y, z); } else { let c: i64 = crate_find(x, y, z); if (c >= 0) { g_cr_on[c] = 0; } } }
     if (id == B_SPOUT) { be_gone(x, y, z); }
+    if (cd_is(id)) { cd_gone(x, y, z); }
     if (id == B_SLUICE) { drain_start(); }
     if (id == B_SPROUT || crop_kind_of(id) != 0) { crop_broken(id, x, y, z); }
 }
@@ -234,12 +236,12 @@ fn light_fire(x: i64, y: i64, z: i64, id: i64) {
     if (i < 0) { i = f_add(kind, x, y, z, 0); }
     if (i < 0) { say(g_world == 3 ? M_LAND_FULL : M_TOO_MANY); return; }
     if (g_f_t[i] <= g_time) {
-        // cold: kindling and one fuel
-        if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
-        let fu: i64 = pick_fuel();
+        // cold: kindling and one fuel (with slag beside it neither, and it burns a day and a half)
+        let hot: bool = g_world == 3 && sl_beside(x, y, z);
+        if (!hot && inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
+        let fu: i64 = hot ? B_STONE : pick_fuel();
         if (fu == 0) { say(M_NEED_FUEL); if (g_f_a[i] == 0) { f_del(i); } return; }
-        inv_take(I_KINDLING, 1);
-        inv_take(fu, 1);
+        if (!hot) { inv_take(I_KINDLING, 1); inv_take(fu, 1); }
         g_f_t[i] = g_time + fuel_of(fu); f_changed(i);
         vox_set(x, y, z, id == B_HEARTH ? B_HEARTH_LIT : B_KILN_LIT);
         if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; fi_hw = 1; hint_show(H_HEARTH); }
@@ -299,7 +301,7 @@ fn eat_selected() -> bool {
 
 // ---- the use button ----
 fn usable(id: i64) -> bool {
-    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || is_swing(id) || id == B_RUSH_OUT || id == B_LAMP_OUT;
+    return id == B_WORKSTONE || id == B_HEARTH || id == B_HEARTH_LIT || id == B_KILN || id == B_KILN_LIT || id == B_CRATE || id == B_BEDROLL || is_swing(id) || id == B_RUSH_OUT || id == B_LAMP_OUT || id == B_PULL || id == B_PULL + 1;
 }
 fn aimed_cell() -> i64 { return hit_cell(); }
 fn aimed_id() -> i64 {

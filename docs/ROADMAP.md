@@ -4294,6 +4294,28 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
 
+## Cairnlight: Cords (2027-01-01)
+Cords, pulls, plates, the lift and the dusk eye in the Long Land (`feat/ll-cords`, wave 5): a door that opens before one and shuts behind one, lamps that light themselves at nightfall, a lift up the cliff, a line of belts one can stop.
+- **The rule that carries it:** keep the cause, not the effect. The number of the pull's block is the truth; cords, lamps, doors and points are told. Nothing about a net is saved, and whatever went wrong between two files (a battery, a write that failed, land that slept) is put right by telling everybody again when a source comes near.
+- **Lesson about gates:** the wish for two switches on one lamp is the first thing that seems to ask for logic. A rope has the answer: who pulls at one end moves the other end, too.
+- **Lesson about lifts:** the two marks need no block and no setting. The cord beside the shaft is the way, and its ends are the marks.
+- **Lesson about things that run for ever:** the only one that was left came from a heap that lay half on a plate and half on a lift. Taking whoever stands on the edge to the middle is what a player wants anyway, and it ends the circle.
+- **Lesson about "is it pulled?":** a cord shows the state of its net, a pull and a plate show only their own. One place asked the picture where it had to ask the net, and random play needed 45 rounds to meet it.
+- **Lesson about work that is spread over ticks:** what was looked through in one tick and written in the next may have changed in between. A net writes only where a cord still is. And a control must not hang on what a seed happens to do: the scene that shows the fault is played before the random rounds.
+- **Next:** sounds and weather of wave 5; the old belt works of wave 6 as the place where one meets belts and cords.
+
+Open points: `TODO.md`, "Cairnlight: cords, plates, pulls, the lift, the dusk eye".
+
+## Cairnlight: What the Slag Is Good For (2027-01-01)
+The last three kinds of fire of the Long Land have a question of their own (`feat/ll-slag-2`), and slag and clinker have work to do.
+- **A question is a sight, not a list of steps:** slag glows round the bowl, water leaps over it, sand runs back into the stair. What to do about it follows from what these things do everywhere else, and there are three ways each.
+- **Lesson about the quick way:** the bucket of slag lit its tower in nine seconds, without water and without a flame, and was the best in every place. Counting seconds alone did not show what it cost, because it cost nothing. Now the gift of such a tower waits until somebody has cooled it, and the three ways are chosen about as often.
+- **Lesson about a draft:** in the older draft slag beside the bowl lit it by itself. Any block put down near the rim sets the slag going, so the tower would have lit itself. Play a rule in the real land before writing the next one.
+- **Lesson about a test's own fault:** the bot that digs took "a block was dug" for "the block I meant was dug", and one pool in four stood for ever. A bot must ask for what it wanted.
+- **Lesson about clocks:** two conditions of "every so many ticks" on two clocks can miss each other for ever. 32 and 30 share the factor 2, so after a death that moved the clock by an odd number the lands gave no hint any more.
+
+Open points: `TODO.md`, "Cairnlight: what the slag is good for".
+
 ## Cairnlight: The Voices of the Lands (2027-01-01)
 Each of the eight lands has its own tune, its own sounds and a small creature (`feat/ll-voices`, wave 5): whoever shuts his eyes knows where he stands.
 - **The idea that carries the music:** eight modes of one scale. Every land begins on another note of the same seven, so each has its own colour and every border fits. The tune of the next land waits in the console's queue for a bar line while the lanes sink; nothing is ever cut or begun anew.
