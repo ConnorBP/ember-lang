@@ -354,17 +354,17 @@ private:
         s.slots[int32_t(at)] = x;
     }
     // Bytes written through a pointer: the slots there, and every register that lives there.
-    void clobber(State& s, int64_t lo, int64_t hi) const { overwrite(s, lo, hi, 0, false); }
-    // Bytes an instruction names as its target, for the value of `self` if it makes one. A register read from a variable keeps its
+    void clobber(State& s, int64_t lo, int64_t hi) const { overwrite(s, lo, hi, 0, false, false); }
+    // Bytes an instruction names as its target, for the value of `self` (and the register behind it, if it makes two words). A register read from a variable keeps its
     // value when the variable is written (every back end sees to that). One that was written to a place of its own may be read back
     // from there, by the interpreter at least.
-    void name(State& s, int64_t lo, int64_t hi, VReg self = 0) const { overwrite(s, lo, hi, self, true); }
-    void overwrite(State& s, int64_t lo, int64_t hi, VReg self, bool named) const {
+    void name(State& s, int64_t lo, int64_t hi, VReg self = 0, bool two = false) const { overwrite(s, lo, hi, self, two, true); }
+    void overwrite(State& s, int64_t lo, int64_t hi, VReg self, bool two, bool named) const {
         if (hi <= lo) return;
         clear_slots(s, lo, hi);
         for (auto it = std::lower_bound(homes_.begin(), homes_.end(), lo - 15, [](const Home& h, int64_t v) { return h.lo < v; });
              it != homes_.end() && it->lo < hi; ++it)
-            if (lo < it->hi && !(named && (!it->written || it->v == self || (self && it->v == self + 1)))) set_reg(s, it->v, {});
+            if (lo < it->hi && !(named && (!it->written || it->v == self || (two && it->v == self + 1)))) set_reg(s, it->v, {});
     }
     // Somebody who holds a slice of the frame may have written it.
     void clobber_lent(State& s) const { for (const auto& r : lent_) clobber(s, r.first, r.second); }
@@ -558,7 +558,7 @@ void Fn::define_pair(State& s, const ThinInstr& in, const Pair& p) {
     if (fo == 0 || in.op == ThinOp::MakeSlice || (in.op == ThinOp::LoadFrame && in.src1 == 0)) return;
     const bool written = in.op == ThinOp::Move || in.op == ThinOp::ConstStringRef || (in.op == ThinOp::StringDecrypt && in.meta.data_temp_off != 0) || is_call(in.op);
     if (!frame_ok(fo, fo + 16)) no("a result is written outside frame or over saved register slot");
-    name(s, fo, fo + 16, in.dst);
+    name(s, fo, fo + 16, in.dst, true);
     if (written) set_slots(s, fo, p);
 }
 

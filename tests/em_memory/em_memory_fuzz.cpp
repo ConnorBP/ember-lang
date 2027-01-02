@@ -445,14 +445,14 @@ bool Machine::step(Frame& fr, const ThinInstr& in) {
     case ThinOp::StoreFrame: case ThinOp::StoreAddr: {
         const bool direct = in.op == ThinOp::StoreFrame && !in.src2;
         const uint64_t a = direct ? fo : get(fr, in.src2) + uint64_t(int64_t(in.meta.frame_off));
-        if (pair(t)) { touch(fr, a, 16, true, "a store"); store(fr, a, get(fr, in.src1), 8, "a store"); store(fr, a + 8, f2(), 8, "a store"); return true; }
+        if (pair(t)) { touch(fr, a, 16, true, "a store"); const uint64_t w0 = get(fr, in.src1), w1 = f2(); store(fr, a, w0, 8, "a store"); store(fr, a + 8, w1, 8, "a store"); return true; }
         const uint64_t n = flt ? float_width(t) : direct ? (in.meta.field_off ? width_of(in) : 8) : width_of(in);
         store(fr, a, norm(get(fr, in.src1), t), n, "a store");
         return true;
     }
     case ThinOp::StructLitInit: case ThinOp::ArrayLitInit: {
         const uint64_t a = fo + uint64_t(int64_t(in.meta.field_off));
-        if (pair(t)) { store(fr, a, get(fr, in.src1), 8, "a field"); store(fr, a + 8, f2(), 8, "a field"); return true; }
+        if (pair(t)) { const uint64_t w0 = get(fr, in.src1), w1 = f2(); store(fr, a, w0, 8, "a field"); store(fr, a + 8, w1, 8, "a field"); return true; }
         store(fr, a, get(fr, in.src1), flt ? float_width(t) : std::min<uint64_t>(8, size_of(*fr.f, t)), "a field");
         return true;
     }

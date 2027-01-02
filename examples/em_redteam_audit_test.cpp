@@ -2774,6 +2774,21 @@ static bool test_memory_hand_over() {
             }
         };
     };
+    // the register before the index 2 in `pick` gets a number, in the place where the index lies or beside it
+    auto number_at_index = [](bool over) {
+        return [=](ThinFunction& f) {
+            if (f.name != "pick") return;
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                if (b.instrs[i].op != ThinOp::ConstInt || b.instrs[i].imm.i != 2) continue;
+                ThinInstr n = b.instrs[i];
+                n.dst -= 1; n.imm.i = 1000;
+                if (!over) { n.meta.frame_off = -f.frame.frame_size - 8; }
+                f.frame.frame_size += 16;
+                b.instrs.insert(b.instrs.begin() + long(i) + 1, n);
+                return;
+            }
+        };
+    };
     auto stored_narrow = [](ThinFunction& f) {
         if (f.name != "main") return;
         for (auto& b : f.blocks) for (auto& in : b.instrs)
@@ -2804,6 +2819,8 @@ static bool test_memory_hand_over() {
         {"a handle of four bytes is refused", loaded_as(&narrow_handle), false},
         {"(control) a number stored beside the place of a literal loads", store_at_literal(false), true},
         {"a number stored over the place of a literal is refused", store_at_literal(true), false},
+        {"(control) a number made beside the place of an index loads", number_at_index(false), true},
+        {"a number made in the place of an index is refused", number_at_index(true), false},
         {"(control) an index made on both ways in one place loads", made_before(0), true},
         {"an index made on both ways in two places is refused", made_before(1), false},
         {"a register that is one word here and the first of two there is refused", made_before(2), false},
