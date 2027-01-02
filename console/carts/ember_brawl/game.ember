@@ -16,7 +16,6 @@ const FS_PLAY: i64 = 1;                  // FIGHT! for 30 ticks over it; the clo
 const FS_KO: i64 = 2;
 const FS_TIME: i64 = 3;
 const FS_RESULT: i64 = 4;                // YOU WIN, YOU LOSE
-const EB_PAR_MEASURED: i64 = 0;          // 0: the scoreboard stays dark (no lb_ calls) until the pars of the ladder are measured; the best scores are kept in the save from the first day
 const END_T: i64 = 130;                  // ticks from the last blow to the next round
 
 global g_mode: i64 = 0;
@@ -74,8 +73,8 @@ fn pad_mask() -> i64 {
 fn foe_of(me: i64, step: i64) -> i64 { return LADDER[me * 5 + step]; }
 fn level_of(step: i64, heat: i64) -> i64 { return step + heat * 3; }
 fn ladder_code() -> i64 { return g_step + 1 + g_heat * 8 + g_me * 16; }
-fn save_ladder(score: i64) { g_sv[3] = g_me; g_sv[4] = ladder_code(); g_sv[5] = score; sv_setbit(4, g_heat == 1); sv_commit(); }
-fn leave_ladder() { g_sv[4] = 0; g_sv[5] = 0; sv_commit(); }
+fn save_ladder(score: i64, lost: i64) { g_sv[3] = g_me; g_sv[4] = ladder_code(); g_sv[5] = score; g_sv[7] = eb_code(lost); sv_setbit(4, g_heat == 1); sv_commit(); }
+fn leave_ladder() { eb_end(); g_sv[4] = 0; g_sv[5] = 0; g_sv[7] = 0; sv_commit(); }
 
 fn open_mode(m: i64) {
     g_mode = m; g_age = 0; g_ask = 0 - 1; g_pause = 0; g_sel = m == M_TITLE ? g_sel : 0;
@@ -92,11 +91,12 @@ fn open_mode(m: i64) {
 
 // ---------------------------------------------------------------- a fight
 fn begin_fight() {
+    lb_ui_run_begin();
     g_foe = foe_of(g_me, g_step);
     f_fight(g_me, g_foe, level_of(g_step, g_heat), 1 + rnd(100000));
     g_round = 1; g_rw[0] = 0; g_rw[1] = 0; g_drawn = 0; g_pt_h = 0; g_pt_s = 0; g_pt_f = 0;
     for (let mut i: i64 = 0; i < 5; i += 1) { g_hitn[i] = 0; }
-    save_ladder(g_score / 2);                                                         // a console switched off now counts as a lost try
+    save_ladder(g_score / 2, 1);                                                       // a console switched off now counts as a lost try
     sv_reach(g_me, g_heat, g_step + 1); sv_commit();
     open_mode(M_FIGHT);
     begin_round();
@@ -158,13 +158,14 @@ fn fight_won() {
     pt_n[3] = g_fresh; pt_v[3] = g_fresh * 50; pt_n[4] = g_pt_f; pt_v[4] = g_pt_f * 500;
     let mut sum: i64 = 0;
     for (let mut i: i64 = 0; i < 5; i += 1) { sum += pt_v[i]; }
+    eb_win(sum, g_fresh);
     g_score = sv_clampn(g_score + sum, 0, SV_TOP);
     sv_best(g_me, g_heat, g_score);
     if (best > g_sv[6]) { g_sv[6] = sv_clampn(best, 0, 99); }
     if (g_step >= 4) {                                                                // the king fell
         g_wild_was = sv_bit(0);
-        sv_reach(g_me, g_heat, 6); sv_setbit(0, true); g_sv[4] = 0; g_sv[5] = 0; sv_commit();
-    } else { g_step += 1; save_ladder(g_score); }
+        sv_reach(g_me, g_heat, 6); sv_setbit(0, true); leave_ladder();
+    } else { g_step += 1; save_ladder(g_score, 0); }
     open_mode(M_POINTS);
     if (g_step >= 4) { au_stinger(4); }
 }

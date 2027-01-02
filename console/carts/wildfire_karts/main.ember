@@ -24,6 +24,8 @@ import "title_logo.ember";
 import "menus.ember";
 import "audio.ember";
 import "save.ember";
+import "board.ember";
+import "scoreboard.ember";
 import "race.ember";
 import "rules.ember";
 import "render.ember";
@@ -52,6 +54,7 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
+    if (g_lb_open) { if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
     g_t += 1;
     g_show += 1;
     if (g_mode == M_RACE) { tick_race(); }
