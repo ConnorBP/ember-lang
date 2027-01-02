@@ -2815,6 +2815,18 @@ static bool test_memory_hand_over() {
             return;
         }
     };
+    auto numbers_as_slice = [](ThinFunction& f) {
+        if (f.name != "pick") return;
+        auto& I = f.blocks[0].instrs;
+        for (size_t i = 0; i < I.size(); ++i) {
+            if (I[i].op != ThinOp::ConstInt) continue;
+            f.frame.frame_size += 16;
+            ThinInstr c;
+            c.op = ThinOp::StoreFrame; c.src1 = I[i].dst; c.meta.type = &slice_type; c.meta.width = 8; c.meta.frame_off = -f.frame.frame_size;
+            I.push_back(c);
+            return;
+        }
+    };
     auto blocks_changed = [](ThinFunction& f) { if (f.name == "pick" && f.blocks.size() > 2) std::swap(f.blocks[1], f.blocks[2]); };
     // the address of a[2] in `pick` moves by so many words; the load behind it, and its index, get another width
     auto address_moved = [](int words) {
@@ -2867,6 +2879,7 @@ static bool test_memory_hand_over() {
         {"a slice argument with a greater length is refused", number_for("main", ThinOp::CallScript, 1, 1000), false},
         {"the second register of a slice argument made anew with another length is refused", number_for("main", ThinOp::CallScript, 1, 2), false},
         {"... or as the outcome of a comparison", compared_length, false},
+        {"two numbers stored as a slice are refused", numbers_as_slice, false},
         {"(control) ... with the same length loads", number_for("main", ThinOp::CallScript, 1, 3), true},
         {"(control) a slice argument with a smaller length in a register of its own loads", other_length(2), true},
         {"a slice argument with a greater length in a register of its own is refused", other_length(4), false},

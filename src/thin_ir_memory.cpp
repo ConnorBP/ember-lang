@@ -198,6 +198,7 @@ private:
     std::vector<std::vector<size_t>> succs_;
     std::vector<uint8_t> in_cycle_, catches_;
     std::set<VReg> split_;                                  // registers whose definitions do not all leave the value in one place
+    std::set<VReg> heads_;                                  // registers that hold the first word of two
     bool displaced_ = false;                                // a block whose number is not its place
     bool mixed_ = false;                                    // one of them is a single word here and the first of two there
     std::vector<VReg> crossing_;                            // the registers a block may read from another one, in order
@@ -441,6 +442,8 @@ private:
     // register, so the two must have been defined together.
     Pair prove_regs(State& s, VReg v, VReg second, const Type* t, uint32_t sid) {
         const Val p = reg(s, v);
+        // (two words that were not made as one: some read the registers, some the sixteen bytes where the first one lies)
+        if (v != 0 && !heads_.count(v)) { no("a slice in registers that were not made as one"); return {}; }
         return second == v + 1 && !p.paired ? Pair{} : prove(s, p, reg(s, second), t, sid);
     }
     // The second register of a slice gets a value of its own. The lowering only ever loads the same length once more. Another value would
@@ -449,9 +452,10 @@ private:
     // (Every result of one word comes through here.)
     void one_word(State& s, VReg d, const Val& v) {
         if (d == 0) return;
-        if (!reg(s, d - 1).paired) { set_reg(s, d, v); return; }
+        if (!heads_.count(d - 1)) { set_reg(s, d, v); return; }
+        const bool known = reg(s, d - 1).paired;
         const Val was = reg(s, d);
-        const bool same = v.kind == was.kind && ((v.kind == Kind::SliceLen && v.sid == was.sid) || (v.kind == Kind::Const && v.lo == was.lo) || (v.vn != 0 && v.vn == was.vn));
+        const bool same = known && v.kind == was.kind && ((v.kind == Kind::SliceLen && v.sid == was.sid) || (v.kind == Kind::Const && v.lo == was.lo) || (v.vn != 0 && v.vn == was.vn));
         if (!same) no("the second register of a slice gets another value");
         set_reg(s, d, v);
     }
@@ -1289,6 +1293,7 @@ void Fn::prepare() {
         if (!value_home(in, &lo, &hi)) lo = 0;
         const int width = two || address || !t ? 0 : int(size_of(t)) * 4 + (t->is_float() ? 2 : 0) + (cut_of(t).is_signed ? 1 : 0);
         leaves(in.dst, {two, lo, width == 8 * 4 ? 0 : width});
+        if (two) heads_.insert(in.dst);
         if (two) leaves(in.dst + 1, {false, lo != 0 ? lo + 8 : int64_t(in.dst) + 1, 0});
     }
     std::set<VReg> crossing;
