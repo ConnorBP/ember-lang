@@ -435,6 +435,18 @@ inline const ThinFunction::InterpSide& interp_side_of(const ThinFunction& f, boo
         return *sd;
     return interp_side_slow(f, use_gc_env, run);
 }
+VReg max_vreg(const ThinFunction& f) {
+    VReg mx = 0;
+    auto see = [&](VReg v) { if (v > mx) mx = v; };
+    for (const ThinBlock& b : f.blocks) {
+        for (const ThinInstr& in : b.instrs) {
+            see(in.dst); see(in.src1); see(in.src2);
+            for (VReg a : in.args) see(a);
+        }
+        see(b.term.cond); see(b.term.ret);
+    }
+    return mx;
+}
 const ThinFunction::InterpSide& interp_side_slow(const ThinFunction& f, bool use_gc_env, uint64_t run) {
     const size_t n = interp_side_fingerprint(f);
     ThinFunction::InterpSide* sd = f.interp_side.hot.load(std::memory_order_acquire);
@@ -451,15 +463,7 @@ const ThinFunction::InterpSide& interp_side_slow(const ThinFunction& f, bool use
     ns->n_instrs = n;
     ns->frame_size = f.frame.frame_size;
     ns->use_gc_env = use_gc_env;
-    VReg mx = 0;
-    auto see = [&](VReg v) { if (v > mx) mx = v; };
-    for (const ThinBlock& b : f.blocks) {
-        for (const ThinInstr& in : b.instrs) {
-            see(in.dst); see(in.src1); see(in.src2);
-            for (VReg a : in.args) see(a);
-        }
-        see(b.term.cond); see(b.term.ret);
-    }
+    const VReg mx = max_vreg(f);
     // A register number far beyond anything the lowering can make (it stops at 131072 instructions for one function) is a
     // malformed function: its dense tables would be gigabytes for every call, and on a 32-bit target their byte count would
     // wrap. Refuse it here, before anything is allocated.
@@ -3241,6 +3245,12 @@ void interp_set_fault_for_test(int) {}
 void interp_set_audit_for_test(bool on) { g_interp_audit = on; }
 void interp_set_fault_for_test(int fault) { interp_bc::g_bc_fault = fault; }
 #endif
+std::string interp_canonical_reason(const ThinFunction& f, bool use_gc_env) {
+    const VReg mx = max_vreg(f);
+    if (mx > kInterpMaxVReg) return "a register number beyond the limit";
+    const interp_bc::BcFunction bc = interp_bc::predecode_function(f, mx + 2, use_gc_env);
+    return bc.canonical ? bc.why : "";
+}
 InterpEpoch::InterpEpoch() : no(next_run()) {}
 InterpHold::InterpHold(const InterpEpoch& e) : before_(t_held_run) { t_held_run = e.no; }
 InterpHold::~InterpHold() { t_held_run = before_; }

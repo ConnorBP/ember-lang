@@ -1,0 +1,61 @@
+// A struct whose size is no multiple of eight, passed by value, puts everything the lowering gives a place after it at an odd offset. The interpreter
+// must decode such a function all the same: its general handlers are several times slower (docs/planning/plan_INTERP_SPEED.md, 2).
+// conf-case: local_arg
+// conf-case: global_arg
+// conf-case: three_floats
+// conf-case: one_int
+// conf-case: in_a_loop
+// conf-case: two_ways
+// conf-case: in_a_field
+// conf-case: narrow_neighbours
+// conf-case: trap_behind
+struct S { on: bool; x: i64; }
+struct F { a: f32; b: f32; c: f32; }
+struct Z { k: i32; }
+struct N { a: bool; b: i8; }
+global GS: S;
+global GA: S[4];
+global GF: F[4];
+global A: i64[64];
+global G: i64 = 5;
+fn by(s: S) -> i64 { return s.on ? s.x : 0 - s.x; }
+fn byf(f: F) -> f32 { return f.a * 2.0f + f.c; }
+fn byd(f: F) -> f64 { return (f.b as f64) * 0.5; }
+fn byz(z: Z) -> i32 { return z.k * 3; }
+fn flag(s: S) -> bool { return s.on; }
+fn small(s: S) -> i8 { return (s.x as i8); }
+fn mk(n: i64) -> S { return S { on: n > 1, x: n }; }
+fn sq(v: i64) -> i64 { return v * v; }
+fn local_arg() -> i64 { let n: i64 = 3; GA[1] = mk(77); let s: S = GA[n & 1]; return by(s) * 1000 + n + sq(n); }
+fn global_arg() -> i64 { GS = S { on: true, x: 41 }; let n: i64 = 7; let r: i64 = by(GS) + n; return r * (small(GS) as i64) + (flag(GS) ? 1 : 2); }
+fn three_floats() -> i64 { GF[2] = F { a: 1.5f, b: -4.25f, c: 0.5f }; let r: f32 = byf(GF[2]); let d: f64 = byd(GF[2]); return ((r * 100.0f) as i64) * 1000 + ((d * 1000.0) as i64); }
+fn one_int() -> i64 { let z: Z = Z { k: -2000000000 }; let r: i32 = byz(z); return (r as i64) + 5; }
+fn in_a_loop() -> i64 {
+  let mut h: i64 = 0;
+  for (let mut i: i64 = 0; i < 200; i += 1) {
+    A[i & 63] += i;
+    if (A[(i * 7) & 63] > h) { h = h + 3; } else { h -= G; }
+    h += by(S { on: h < G, x: h & 15 });
+  }
+  return h;
+}
+fn two_ways() -> i64 {
+  let mut h: i64 = 0;
+  for (let mut i: i64 = 0; i < 9; i += 1) {
+    let v: i64 = i % 3 == 0 ? by(mk(i)) : i * 10;
+    let b: bool = i > 4 && flag(S { on: i != 7, x: v }) || i == 1;
+    h = h * 3 + v + (b ? 1 : 0);
+  }
+  return h;
+}
+fn in_a_field() -> i64 { let mut a: S[3]; a[1] = mk(9); a[2].x = by(a[1]) + 4; a[2].on = flag(a[1]); return a[2].x * 10 + by(a[2]); }
+fn narrow_neighbours() -> i64 {
+  let mut h: i64 = 7;
+  let on: bool = (G <= 5) || (h == 0);
+  let mut s: N = N { a: (2 as u16) < (65534 as u16), b: -3 as i8 };
+  s.b = s.b + (1 as i8);
+  let late: bool = (G >= 5) && on;
+  return h * 100 + (s.b as i64) * 10 + (s.a ? 4 : 0) + (on ? 2 : 0) + (late ? 1 : 0);
+}
+fn trap_behind() -> i64 { let s: S = mk(70); let i: i64 = by(s); return A[i] + sq(i); }
+fn main() -> i64 { return local_arg() + global_arg() + three_floats() + one_int() + in_a_loop() + two_ways() + in_a_field() + narrow_neighbours(); }

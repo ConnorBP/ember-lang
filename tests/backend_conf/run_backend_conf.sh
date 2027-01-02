@@ -40,7 +40,7 @@ case "$mode" in
 corpus)
   for ps in none default; do
     "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" $A64 $dirs --tmp "$tmp" --passes $ps --jobs "${JOBS:-6}" \
-      --allowlist "$here/allowlist_$ps.txt" --floor 250 || fail=1
+      --allowlist "$here/allowlist_$ps.txt" --floor 250 --max-canonical 0 || fail=1
   done
   # the imported-memory module, and the call-depth limit changed after the module was made (a module without depth checks does not take a
   # case below its smallest safe limit, so those are skipped and counted; one with them reads the limit at run time)
@@ -56,6 +56,12 @@ controls)
     echo "FAIL: an empty corpus passed"; fail=1; else echo "ok: an empty corpus fails"; fi
   if CONF_PERTURB=jit "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the JIT is reported"; else echo "FAIL: a deliberate difference was not reported"; fail=1; fi
+  # a function that the interpreter does not decode is counted: without the fetch of registers from odd homes (interp_bc::BF_NoFetch) odd_homes.ember has eight
+  if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --max-canonical 0 >/dev/null 2>&1 &&
+     "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --max-canonical 0 --interp-fault 101 2>/dev/null | grep -q '^FAIL: 8 functions run on its general handlers'; then
+    echo "ok: functions that the interpreter does not decode are counted"; else echo "FAIL: functions that the interpreter does not decode are not counted"; fail=1; fi
+  if "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --file "$here/matrix/odd_homes.ember" --tmp "$tmp" --interp-fault 11 --expect-mismatch >/dev/null 2>&1; then
+    echo "ok: a register that is not fetched from its odd home is reported (fault 11)"; else echo "FAIL: fault 11 of the decoder was not reported"; fail=1; fi
   if CONF_PERTURB=interp "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then
     echo "ok: a deliberate difference on the interpreter is reported"; else echo "FAIL: a deliberate difference on the interpreter was not reported"; fail=1; fi
   if CONF_PERTURB=wasm "$NODE" "$here/run_conf.cjs" --runner "$build/backend_conf_runner" --dir "$here/matrix" --tmp "$tmp" --expect-mismatch >/dev/null 2>&1; then

@@ -34,6 +34,8 @@ function parseArgs(argv) {
     else if (a === '--imported') o.imported = true;      // the imported-memory module (a host with its own memory and natives), not the self-contained one
     else if (a === '--tmp') o.tmp = next();
     else if (a === '--timeout') o.timeout = +next();
+    else if (a === '--max-canonical') o.maxCanonical = +next();   // at most so many functions that the interpreter does not decode
+    else if (a === '--interp-fault') o.interpFault = next();      // a deliberate fault in its decoder (interp_bc::BcFault)
     else if (a === '--verbose') o.verbose = true;
     else if (a === '--expect-mismatch') o.expectMismatch = true;   // the runner's control: a deliberate difference must be reported
     else throw new Error('unknown argument ' + a);
@@ -64,7 +66,8 @@ function parseLines(text) {
   const per = {};   // backend -> case -> line (without the backend prefix)
   const refused = [];
   let compileError = null, other = [], skip = null;
-  const skips = {}, jitFailed = [];
+  const skips = {}, jitFailed = [], canonical = [];
+  let functions = 0;
   for (const line of text.split('\n')) {
     if (!line) continue;
     if (line.startsWith('COMPILE-ERROR')) { compileError = line.slice(14); continue; }
@@ -72,18 +75,20 @@ function parseLines(text) {
     if (line === 'wasm-refused') continue;
     if (line.startsWith('NATIVE-SKIP')) { skip = line.slice(12); continue; }
     if (line.startsWith('SKIP ')) { const m2 = /^SKIP (\S+) (.*)$/.exec(line); skips[m2[1]] = m2[2]; continue; }
+    if (line.startsWith('INTERP ')) { functions = +line.split(' ')[1]; continue; }
+    if (line.startsWith('CANONICAL ')) { canonical.push(line.slice(10)); continue; }
     if (line.startsWith('jit-compile-failed')) { jitFailed.push(line); continue; }
     const m = /^(interp|jit) (\S+) (.*)$/.exec(line);
     if (m) { (per[m[1]] = per[m[1]] || {})[m[2]] = m[3]; continue; }
     other.push(line);
   }
-  return { per, refused, compileError, other, skip, skips, jitFailed };
+  return { per, refused, compileError, other, skip, skips, jitFailed, functions, canonical };
 }
 
 async function runFile(o, file, wasmPath) {
   const src = fs.readFileSync(file, 'utf8');
   const cases = casesOf(src);
-  const args = ['--interp-audit', '--passes', o.passes, ...(o.imported ? ['--imported'] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
+  const args = ['--interp-audit', ...(o.interpFault ? ['--interp-fault', o.interpFault] : []), '--passes', o.passes, ...(o.imported ? ['--imported'] : []), ...(o.depth ? ['--depth', String(o.depth)] : []), '--wasm-out', wasmPath, '--cases', cases.join(','), '--mutant', String(o.mutant), file];
   const r = await sh(o.runner, args, o.timeout);
   const res = { file, cases, native: null, a64: null, wasm: null, status: 'ok', notes: [] };
   if (r.killed) { res.status = 'timeout'; return res; }
@@ -91,6 +96,7 @@ async function runFile(o, file, wasmPath) {
   if (p.compileError !== null) { res.status = 'frontend'; res.reason = p.compileError; return res; }
   if (r.code !== 0) { res.status = 'runner-failed'; res.reason = `exit ${r.code}: ` + (r.stderr || r.stdout).slice(-300); return res; }
   res.native = p.per;
+  res.functions = p.functions; res.canonical = p.canonical;
   res.skips = p.skips;
   if (p.jitFailed.length) { res.status = 'runner-failed'; res.reason = p.jitFailed[0]; return res; }
   if (p.skip) { res.status = 'native-skip'; res.reason = p.skip; res.constructs = [...new Set(p.refused)].sort(); return res; }
@@ -191,8 +197,11 @@ async function main() {
   const counts = { frontend: 0, refused: 0, timeout: 0 };   // also the per-backend case counts of the compared scripts
   const byConstruct = {};
   const failLines = [];
+  let functions = 0, canonical = 0;
   for (const r of results) {
     const base = path.basename(r.file);
+    functions += r.functions || 0;
+    for (const c of r.canonical || []) if (++canonical <= 20 && o.maxCanonical !== undefined) failLines.push(`NOTE ${base}: the interpreter does not decode ${c}`);
     if (r.status === 'frontend') {
       counts.frontend++; newAllow.push(`${base}\tfrontend`);
       const al = allow.get(base);
@@ -245,6 +254,8 @@ async function main() {
     const top = Object.entries(byConstruct).sort((a, b) => b[1] - a[1]);
     console.log('refusals by construct: ' + top.map(([k, v]) => `${k}=${v}`).join(' '));
   }
+  console.log(`the interpreter decodes ${functions - canonical} of ${functions} functions`);
+  if (o.maxCanonical !== undefined && (canonical > o.maxCanonical || functions === 0)) { console.log(`FAIL: ${canonical} functions run on its general handlers, several times slower; at most ${o.maxCanonical} may (docs/planning/plan_INTERP_SPEED.md, 2)`); failures++; }
   if (o.floor && compared < o.floor) { console.log(`FAIL: only ${compared} scripts compared, the floor is ${o.floor}`); failures++; }
   if (o.expectMismatch) { process.exit(mismatches > 0 ? 0 : 1); }
   process.exit(failures ? 1 : 0);

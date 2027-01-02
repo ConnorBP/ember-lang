@@ -17,7 +17,9 @@
 // ember_console.hpp), a warning when either is over a frame.
 // --trace FILE: one line a tick, "t units picture sound" (the unit count, FNV-1a of the framebuffer and of the tick's sound records), so two
 // builds can be compared tick by tick and not only at the end (tools/perf/interp_same.sh).
-// --interp-audit: every function the interpreter decodes is checked (interp_bc::audit); exit 99 with the function's name when it is wrong.
+// --interp-audit: every function the interpreter decodes is checked (interp_bc::audit); exit 99 with the function's name when it is wrong. And a
+// line `INTERP functions=N canonical=M` after the load: M of them are not decoded (each on a line of its own, with the reason); they run several
+// times slower. --interp-fault N: a deliberate fault in the decoder (interp_bc::BcFault), for controls.
 // --prof FILE samples the program counter (SIGPROF, Linux) for tools/perf/prof_symbolize.py.
 //
 // --test-private-stack (Linux, macOS; tests only): every tick runs on a private 1 MiB stack, so each call of a JIT module takes
@@ -224,7 +226,7 @@ void usage() {
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
                  "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE] [--trace FILE]\n"
-                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE] [--interp-audit]\n");
+                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE] [--interp-audit] [--interp-fault N]\n");
 }
 
 // --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global; a list or a map global
@@ -313,7 +315,7 @@ int main(int argc, char** argv) {
     long ticks = 3600;
     long long seed = 12648430;
     std::vector<int> dumps;
-    bool quiet = false, dump_lit = false;
+    bool quiet = false, dump_lit = false, interp_audit = false;
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
@@ -355,7 +357,8 @@ int main(int argc, char** argv) {
 #endif
         }
         else if (a == "--dump-lit") dump_lit = true;
-        else if (a == "--interp-audit") ember::interp_set_audit_for_test(true);   // check what the interpreter's decoder makes of every function that runs (exit 99)
+        else if (a == "--interp-audit") { interp_audit = true; ember::interp_set_audit_for_test(true); }   // check what the interpreter's decoder makes of every function that runs (exit 99)
+        else if (a == "--interp-fault") { const char* v = need("--interp-fault"); if (!v) return 2; ember::interp_set_fault_for_test(std::atoi(v)); }
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
         else if (cart.empty()) cart = a;
@@ -424,6 +427,12 @@ int main(int argc, char** argv) {
     std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
     print_log(0, quiet);
     if (rc == -1) return 2;
+    if (interp_audit) {
+        int functions = 0;
+        const std::vector<std::string> left = ember::console::debug::interp_canonical(&functions);
+        std::printf("INTERP functions=%d canonical=%d\n", functions, int(left.size()));
+        for (const std::string& l : left) std::printf("INTERP canonical %s\n", l.c_str());
+    }
     if (wasm_check) {   // exit 0 compiled, 4 refused: the census of the bundled carts (tools/perf/test_cart_wasm_check.sh)
         const std::string rep = ec_wasm_check(wasm_out.c_str());
         std::fputs(rep.c_str(), stdout);

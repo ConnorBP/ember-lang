@@ -323,7 +323,11 @@ enum BcFault : int {
     BF_DeadLiveOut = 8,        // a register that another block reads counts as dead
     BF_GlobalPastStore = 9,    // a call fetches an argument from the globals after they were written
     BF_LoopStep = 10,          // the fused end of a loop steps one too far
+    BF_NotFetched = 11,        // a register that stays in the table is not fetched from the home where a canonical handler wrote it
+    BF_StaleHome = 12,         // ... is fetched also when a canonical handler reads it after a decoded instruction wrote it
     BF_Canonical = 100,        // (no fault: every function runs on its canonical handlers; what the others are compared with)
+    BF_NoFetch = 101,          // (no fault: no register is fetched, so a function with a home at an odd offset stays canonical; control of the counts)
+    BF_WideLoad = 102,         // (no fault: the load of a narrow field counts as a use of eight bytes, so one with a home behind it stays canonical)
 };
 #if defined(__EMSCRIPTEN__) && !EMBER_INTERP_FAULTS   // (not in the web modules; a test built for the web sets EMBER_INTERP_FAULTS)
 constexpr int bc_fault() { return BF_None; }
@@ -612,6 +616,7 @@ struct Decoder {
         return w == 0 || w == nk + 1;
     }
     void find_places() {
+        std::vector<std::pair<int32_t, int32_t>> narrow_loads;
         odd.clear(size_t(fs));
         open.clear(size_t(fs));
         own.assign(size_t(fs) + 1, 0);
@@ -636,6 +641,7 @@ struct Decoder {
                 case ThinOp::LoadFrame:
                     if (in.src1 != 0) break;
                     if (is_f32_bc(ty) && ty->is_float()) shared(m.frame_off, 4);
+                    else if (classify_norm(ty) != NORM_NONE) narrow_loads.push_back({m.frame_off, int_bits_bc(ty) / 8});
                     else { whole(m.frame_off); if (is_pair_bc(ty)) whole(m.frame_off + 8); }
                     break;
                 case ThinOp::StoreFrame:
@@ -677,6 +683,11 @@ struct Decoder {
                     shared(e.off, e.size);
                 }
             }
+        // A narrow load takes eight bytes and keeps the low ones. Of a slot that is stored whole that is the whole word; of a field of a struct it
+        // is the field, and the bytes behind it may be anybody's.
+        for (const auto& l : narrow_loads) {
+            if (l.first < 0 && l.first >= -fs && (own[size_t(-l.first)] == l.first || bc_fault() == BF_WideLoad)) whole(l.first); else shared(l.first, l.second);
+        }
     }
     // Where the word at `off` is: the slot itself, or the register it was moved to; 0 = it has to be read and written by its bytes.
     int32_t slot_loc(int32_t off) {
@@ -866,9 +877,16 @@ struct Decoder {
             term_uses(thf.blocks[b], read);
         }
     }
-    // Where every register lives. An operation that stays with its canonical handler writes its result where that handler does.
+    // Where every register lives. An operation that stays with its canonical handler writes its result where that handler does. When that is no
+    // whole slot (behind a struct whose size is no multiple of eight every home lies at an odd offset), the register stays in the table and is
+    // fetched from there after each such operation (`fetched`, take_results). Two things must hold for that: nothing else uses the home, and no
+    // canonical handler reads the register after a decoded instruction wrote it (it would look in the home, where its last write was).
+    std::vector<uint8_t> fetched;        // per register
+    bool can_fetch(int32_t home, uint8_t state) const {
+        return !is_place(home, 8) && frame_slot_ok(fs, home, 8) && ((state & 12) != 12 || bc_fault() == BF_StaleHome) && bc_fault() != BF_NoFetch;
+    }
     bool place(const std::vector<uint8_t>& fast) {
-        std::vector<uint8_t> state(nv, 0);   // 1: some write leaves it in the table, 2: some write needs the home
+        std::vector<uint8_t> state(nv, 0);   // 1: some write leaves it in the table, 2: some write needs the home, 4: a decoded one writes it, 8: a canonical one reads it
         std::vector<int32_t> home(nv, 0);
         bool ok = true;
         size_t n = 0;
@@ -883,11 +901,25 @@ struct Decoder {
                     if (!is_fast || !needs_no_home(h)) state[v] |= 2;
                 });
             }
+        fetched.assign(nv, 0);
+        auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
+        {
+            auto read = [&](VReg v, bool pair, uint8_t) { state[v] |= 8; if (pair) state[v + 1] |= 8; };
+            n = 0;
+            for (const ThinBlock& b : thf.blocks) {
+                for (const ThinInstr& in : b.instrs) {
+                    if (fast[n++]) thin_defs(in, thf, gc, [&](VReg v, uint8_t, int32_t, const Type*) { state[v] |= 4; });
+                    else thin_uses(in, type_of, read);
+                }
+                if (b.term.kind == TermKind::Return) term_uses(b, read);
+            }
+            for (VReg v = 1; v < nv && ok; ++v) fetched[v] = (state[v] & 2) && ((state[v] & 1) || !slot8(home[v])) && can_fetch(home[v], state[v]);
+        }
         for (VReg v = 1; v < nv && ok; ++v)
-            if (state[v] & 2) { whole(home[v]); stored_as(home[v], uint8_t(norm[v] + 1)); }
+            if ((state[v] & 2) && !fetched[v]) { whole(home[v]); stored_as(home[v], uint8_t(norm[v] + 1)); }
         for (VReg v = 1; v < nv && ok; ++v) {
             loc[v] = int32_t(8 * v);
-            if (!(state[v] & 2)) continue;
+            if (!(state[v] & 2) || fetched[v]) continue;
             if ((state[v] & 1) || !slot8(home[v])) return no("a register with and without a home");   // (two places for one register, or none)
             loc[v] = home[v];
             if (type_clash[v] & 2) return no("a home for two widths");
@@ -895,13 +927,20 @@ struct Decoder {
         }
         if (!ok) return false;
         // a pair is read as two neighbours, in the table or in the frame
-        auto type_of = [&](VReg v) { return v < nv ? type[v] : nullptr; };
         auto check = [&](VReg v, bool pair, uint8_t) { if (pair && loc[v + 1] != loc[v] + 8) ok = no("a pair in two places"); };
         for (const ThinBlock& b : thf.blocks) {
             for (const ThinInstr& in : b.instrs) thin_uses(in, type_of, check);
             term_uses(b, check);
         }
         return ok;
+    }
+    // After an operation with its canonical handler: its results into the table, for the registers that live there and that it wrote into their homes.
+    void take_results(const ThinInstr& in) {
+        thin_defs(in, thf, gc, [&](VReg v, uint8_t kd, int32_t h, const Type* t) {
+            if (kd == VK_ODD || h == 0 || !fetched[v] || bc_fault() == BF_NotFetched) return;
+            if (kd == VK_FLT && is_f32_bc(t)) put(OP_LDF32, loc[v], h);
+            else put(OP_LDFW, loc[v], h, 0, kd == VK_FLT ? uint8_t(NORM_NONE) : uint8_t(classify_norm(t)));
+        });
     }
     // ── step 2: one operation at a time ──
     // `out` is null in the first round, which only finds out what is possible: the answer may not depend on where a register lives.
@@ -1857,6 +1896,7 @@ struct Decoder {
                 if (fast[n++] && step(T.instrs[i])) continue;
                 put(OP_FALLBACK, int32_t(b), int32_t(i));
                 bc.tables = true;
+                take_results(T.instrs[i]);
             }
             src = BcSrc{uint32_t(b), kSrcTerm};
             finish(B, T, b, nb);
