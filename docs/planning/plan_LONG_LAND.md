@@ -409,7 +409,7 @@ bucket was in the section `FLOW` before, and the jet begins anew when one comes 
   for longer than that, and his pot is out. So one waits under the turn of the stair and runs up. Or the jet is stopped: a stone *that no keg breaks* (slate brick, brick, clinker) on the vent or over the bowl; any other it throws off,
   and an emberstone left in the bowl, too (they lie beside it). Or the pool is let out by a ditch two deep. A tower whose jet was not stopped is the quickest to light and the worst to fill a pot at. The first jet comes 15 seconds after one has come near, so nobody finds the bowl open by chance.
 - **The Pale Sands.** More than 12 blocks of sand in the upper six steps of the stair choke the flame; 42 lie there. By day the wind brings one through each of the twelve gaps between the teeth of the rim in turn, one every 18 ticks, to the column of the stair nearest to it.
-  With a slate spade one digs as fast as that and never wins: shut gaps (anything that does not fall; six are enough for somebody patient), or dig by night, when the wind rests and the cold bites, or shut some, put a keg three deep and be back with the flame before the sand is. An emberstone may wait in the bowl; it catches at the 12th.
+  With a slate spade one digs as fast as that and never wins: shut gaps (anything that does not fall; the bot wins from seven on, in 54 s, and with all twelve in 34), or dig by night, when the wind rests and the cold bites, or shut some, put a keg three deep and be back with the flame before the sand is. An emberstone may wait in the bowl; it catches at the 12th.
 
 **Good for.** A bucket of slag is a flame for *any* bowl; what that land asks stays. A kiln or a hearth with slag beside it is lit with empty hands and burns a day and a half. Nothing that walks steps into slag: a ditch of it is a moat that is also the lamp
 (light 12), and no Gutterwing snuffs it. A kiln, a moat and a bowl are three uses for the one bucket, and it holds one. Poured on a bank it runs three blocks out over the water and sets: a way across, three blocks at a time, with nothing else in the satchel (twelve blocks in about a minute; a boat is quicker, a bridge needs blocks).
@@ -439,10 +439,10 @@ a look at 243 cells round each Rimer for slag (its light of 12 keeps them off al
 No answer costs less than half of the second best (0.87, 0.54, 0.81), and in each land another one than the usual is the cheapest in four places of ten or more.
 
 **Costs.** Units a tick, middle: away from the three towers 249,076 before, 249,289 after (a bare floor, drawn by the processor); beside a tower of the Kettles 127,741 and 130,059 (1 in 100: 149,613 and 156,459), of the Pale Sands with the wind in the stair 127,916 and 129,835,
-of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood. **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
+of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood; of random play 647,000. **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
 Not measured on the handheld: `romi_work/slag/bench` is ready (a walk round each tower, and the jet and the wind without a pause).
 
-**Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; seven things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off. Each rule has a control.
+**Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; seven things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off (20 seeds, two of them of 60 rounds). Each rule has a control.
 
 ### 5.3 Boat (wave 2)
 

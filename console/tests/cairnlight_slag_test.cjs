@@ -197,7 +197,7 @@ const ANSWERS = {
     },
   },
   [K.LL_SANDS]: {
-    async half(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 6); },          // six gaps shut, then the spade
+    async most(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, +(process.env.SLAG_SHUT || 8)); },          // eight gaps shut, then the spade
     async shut(b, B) { await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1]], {}); return (await onDune(b, B)) || digOut(b, B, 12); },         // all twelve
     async keg(b, B) {            // six gaps shut, a keg three deep in the stair, a rushlight on it; away, back, and the stone into the bowl before the sand is
       await begin(b, B, [[K.B_LOAM, 20], [K.B_STONE, 1], [K.B_KEG, 1], [K.B_RUSH, 1]], {}); const e = await onDune(b, B); if (e) return e;
@@ -292,7 +292,7 @@ async function answers() {
   const rows = {};
   for (let s = FIRST; s < FIRST + SEEDS; s++) for (const kind of [K.LL_CINDER, K.LL_KETTLE, K.LL_SANDS]) for (const [name, f] of Object.entries(ANSWERS[kind] || {})) {
     if (process.env.SLAG_ANSWER && !process.env.SLAG_ANSWER.split(',').includes(name)) continue;
-    if (name === 'half' && QUICK) continue;
+    if (name === 'most' && QUICK) continue;
     const b = await play(CART, 100 + s), B = (await towers(b, kind, 1 + (s & 1)))[s & 1]; let e;
     try { e = await f(b, B); } catch (x) { e = String(x && x.stack); }
     const c = await cost(b, B); (rows[kind + name] = rows[kind + name] || []).push(c);
