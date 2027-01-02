@@ -70,4 +70,6 @@ The last two games that were meant to have a board and had none. What they count
   lengthened by the inside of the sharpest bend at the wall. The fastest bot is a third slower than that, and a time below it is refused.
 - **The pages of the site write the values as the game does.** A row may name its display (`show`): a time with so many ticks a second, or steps with points above them. The servers hand it on with every answer
   (`boardFacts` in `rules.cjs`), `scoreWords` in `cart_market.js` writes it, and no game's name stands in the page. The practice scoreboard of the IDE asks no server: it has the same from `carts/index.json`.
+- **The boards of a game are a list on the site**, with the names a player knows from the game (`label` in the row; a game with several boards needs one for each, in its own words and order). Both servers send the list with every
+  answer (`boardList`). One board: nothing to choose. A community cart, whose boards nobody can name: the field to type in, as before.
 - **Six boards are not a menu:** LEFT and RIGHT turn the page of the same list, as in every other game with more than one board; the title opens the page one would look for (the cup of the chosen heat, or the tracks on ONE RACE).

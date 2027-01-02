@@ -639,6 +639,63 @@ async function runMarketBrowserUi() {
   const all = (name) => Array.from(css.matchAll(new RegExp('--' + name + ': (#[0-9a-f]{6});', 'g'))).map((m) => m[1]), pages = all('page');
   check(pages.length === 4 && [1, 2, 3].every((n) => all('rank-' + n).length === 4 && css.includes('.ep-mkt-rank-' + n + ' td { color: var(--rank-' + n + ');') && all('rank-' + n).every((c, i) => ratio(c, pages[i]) >= 4.5)), 'the first three places read in all four colour sets (' + [1, 2, 3].map((n) => all('rank-' + n).map((c, i) => ratio(c, pages[i]).toFixed(1)).join(' ')).join(' | ') + ')');
   check(['#ffb53d', '#e2e8f0', '#fdba74'].every((c) => ratio(c, pages[0]) < 4.5), 'control: the colours that stood there for both did not read on the light page');
+  // -- the boards of a game: a list with the game's own names, nothing where there is one board, the field where nobody knows them --
+  const openBoard = async (slug, o) => {
+    const s = makeServer(false); Object.assign(s, { scores: [4457], held: null }, o || {});
+    const real = s.fetch, asked = [], waits = [];
+    s.fetch = (url, init) => { const m = /leaderboards\/[a-z_]+\?board=([a-z0-9_-]+)/.exec(url); if (!m) return real(url, init); asked.push(m[1]); return s.slow ? new Promise((done) => waits.push(() => done(real(url, init)))) : (s.down ? Promise.reject(new Error('no network')) : real(url, init)); };
+    const x = await openUi(s); closeAll(); (o && o.ui ? o.ui(s) : x.ui).openScoreboardModal({ slug, title: slug }, false); await settle();
+    const q = (tag) => modal().all((n) => n.tagName === tag);
+    return { s, asked, waits, sel: () => q('SELECT')[0], field: () => q('INPUT')[0], load: () => buttonsIn(modal(), 'Load')[0], said: () => textOf(modal().byClass('ep-mkt-lb-host')[0]), q };
+  };
+  for (const [slug, labels] of [['wildfire_karts', 'WARM CUP,WILD CUP,HEARTH LANE,LOTUS PIER,FROSTBELL PASS,WILDFIRE RIM'], ['ember_brawl', 'WARM,WILD'], ['homefire', 'STARS,SHEEP,FLIES,PILLOWS'], ['glasskey_hall', 'CANDLESTEP,INK AND GLASS,TURRET REEL,HUSH NOCTURNE'], ['wyrm_grid', 'CLASSIC,PORTALS,DUEL'], ['romis_castle', 'CASTLE TOTAL,GLASSKEY HALL,LANTERN WALL,SPIRE FLIGHT']]) {
+    const b = await openBoard(slug);
+    eq([b.sel() ? b.sel().all((n) => n.tagName === 'OPTION').map(textOf).join() : 'no list', !!b.field(), !!b.load(), b.asked.join()], [labels, false, false, 'main'], slug + ': a list with the names of the game, no field');
+    closeAll();
+  }
+  let bd = await openBoard('wildfire_karts');
+  check(textOf(bd.sel().parentNode).startsWith('Board') && bd.sel().parentNode.tagName === 'LABEL', 'the list has a name for who hears the page');
+  bd.s.scores = []; change(bd.sel(), 'track3'); await settle();
+  eq([bd.asked.join(), bd.said()], ['main,track3', 'No scores posted on FROSTBELL PASS yet. Play this cart and press SELECT to submit!'], 'a choice asks for that board and speaks of it by its name');
+  closeAll();
+  for (const [slug, board] of [['cinder_run', 'main'], ['ember_pinball', 'table2']]) {
+    bd = await openBoard(slug, { scores: [] });
+    eq([!!bd.sel(), !!bd.field(), !!bd.load(), bd.asked.join(), bd.said()], [false, false, false, board, 'No scores posted yet. Play this cart and press SELECT to submit!'], slug + ': one board, nothing to choose');
+    closeAll();
+  }
+  bd = await openBoard('alpha_game', { scores: [] });
+  eq([!!bd.sel(), bd.field() && bd.field().value, !!bd.load(), bd.said()], [false, 'main', true, 'No scores posted on board "main" yet. Play this cart and press SELECT to submit!'], 'a community cart keeps the field');
+  bd.field().value = ' Lap '; click(bd.load()); await settle();
+  eq([bd.asked.join(), bd.field().value], ['main,lap', 'lap'], 'and what is typed there is asked for');
+  closeAll();
+  bd = await openBoard('wildfire_karts', { silent: true });
+  check(!bd.sel() && bd.field(), 'control: a server that names no boards (an older one): the field as before');
+  closeAll();
+  bd = await openBoard('wildfire_karts', { down: true });
+  check(!bd.sel() && bd.field() && /Could not reach/.test(bd.said()), 'no answer at all: the field, so one can ask again');
+  bd.s.down = false; click(bd.load()); await settle();
+  check(bd.sel() && !bd.field() && bd.q('TD').length === 3, 'and the first answer that names the boards turns it into the list');
+  closeAll();
+  // a late answer never stands under another board's name: two choices, the first answered last
+  const late = async (ui) => {
+    const b = await openBoard('wildfire_karts', { ui }); b.s.slow = true;
+    change(b.sel(), 'track1'); change(b.sel(), 'track2'); await settle();
+    b.s.scores = [5452]; b.waits[1](); await settle(); b.s.scores = [4357]; b.waits[0](); await settle();
+    const got = b.q('TD').map(textOf)[2]; closeAll(); return got;
+  };
+  eq(await late(), '1:30.86', 'two choices in a row: the board of the last one stands, however late the other answer comes');
+  {
+    const text = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8'), from = /            if \(mine !== asked\) return;\n(            showChoice\(boardsFrom\(doc\)\);\n)            if \(board !== of\)[^\n]*\n/;
+    if (!from.test(text)) throw new Error('control: the lines are gone');
+    vm.runInContext(text.replace(from, '$1'), ctx); const Bad = G.EP.AuthPublishUi; vm.runInContext(text, ctx);
+    eq(await late((s) => Bad.create({ authBar: env.document.createElement('div'), apiBase: '/api/v1', fetchFn: s.fetch, getProject: () => ({}), getCartMeta: () => ({ id: 'x', title: 'x' }) })), '1:12.61', 'control: a page that takes every answer shows the first board under the name of the second');
+  }
+  // the size of it: a finger's width, and letters that a phone does not zoom in on
+  {
+    const sheet = fs.readFileSync(path.join(ROOT, 'web/console/console.css'), 'utf8');
+    check(/\.ep-mkt-lb-top \.auth-btn, \.ep-mkt-lb-top \.ep-modal-input \{ min-height: 44px; \}/.test(sheet) && /\.ep-mkt-board-pick \.ep-modal-input \{[^}]*font-size: 16px;/.test(sheet), 'the list, the field and the buttons beside it are 44 px high, the list has 16 px letters');
+  }
+
   check(!/wildfire_karts|ember_brawl/.test(fs.readFileSync(path.join(ROOT, 'web/console/auth_publish_ui.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'web/console/cart_market.js'), 'utf8')), 'the page knows the displays, not the games');
 
   // -- deep link focus: ?market_cart=beta_game pins and highlights that cart --

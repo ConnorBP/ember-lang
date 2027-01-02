@@ -737,35 +737,89 @@
       window.location.assign(apiBase + '/auth/login?provider=' + encodeURIComponent(providerId) + '&return_to=' + ret);
     }
 
+    // The boards of a game as the server names them (the table of boards): [{ board, label }], or null when it does not know them (a community cart).
+    function boardsFrom(doc) {
+      if (!doc || !Array.isArray(doc.boards)) return null;
+      return doc.boards.filter(function (b) { return b && /^[a-z0-9_-]{1,16}$/.test(b.board); })
+        .map(function (b) { return { board: b.board, label: typeof b.label === 'string' && b.label ? b.label.slice(0, 24) : b.board }; });
+    }
+
     function openScoreboardModal(cart, returnToMarket) {
       var slug = cart && cart.slug ? cart.slug : '';
       var title = (cart && cart.title) || slug || 'Cart';
       openModal(title + ' - Global Scoreboard', function (body) {
-        var topRow = h('div', 'ep-mkt-controls');
+        var topRow = h('div', 'ep-mkt-controls ep-mkt-lb-top');
         if (returnToMarket) {
           topRow.appendChild(btn('Back to Market', 'auth-btn', openMarketModal));
         }
-        var inBoard = h('input', 'ep-modal-input mono ep-mkt-board-in');
-        inBoard.type = 'text';
-        inBoard.maxLength = 16;
         var defBoard = (CM() && CM().defaultBoardFor) ? CM().defaultBoardFor(slug) : 'main';
-        inBoard.value = defBoard;
-        inBoard.placeholder = 'board (default: ' + defBoard + ')';
-        topRow.appendChild(inBoard);
+        var board = defBoard;      // the one that is shown or asked for
+        var names = null;          // board -> the name a player knows; null: nobody told this page (then the name is typed, as before)
+        var typed = false;         // the field is there (until an answer names the boards)
+        var choice = h('span', 'ep-mkt-choice');
+        var asked = 0;             // only the last question counts: a late answer never stands under another board's name
         var host = h('div', 'ep-mkt-lb-host');
 
+        // a list for a game with several boards, nothing for one with a single board, the field for a game whose boards nobody knows
+        function showChoice(boards) {
+          if (names || (typed && !boards)) return;
+          if (boards) {
+            var held = typed && choice.contains && choice.contains(document.activeElement);
+            typed = false;
+            choice.textContent = '';
+            names = {};
+            boards.forEach(function (b) { names[b.board] = b.label; });
+            if (boards.length && !names[board]) board = boards[0].board;
+            if (boards.length < 2) return;
+            var pick = h('label', 'ep-mkt-board-pick');
+            pick.appendChild(h('span', '', 'Board'));
+            var sel = h('select', 'ep-modal-input');
+            boards.forEach(function (b) {
+              var o = h('option', '', b.label);
+              o.value = b.board;
+              sel.appendChild(o);
+            });
+            sel.value = board;
+            sel.addEventListener('change', function () { board = sel.value; loadBoard(); });
+            pick.appendChild(sel);
+            choice.appendChild(pick);
+            if (held) sel.focus();
+            return;
+          }
+          typed = true;
+          var inBoard = h('input', 'ep-modal-input mono ep-mkt-board-in');
+          inBoard.type = 'text';
+          inBoard.maxLength = 16;
+          inBoard.value = board;
+          inBoard.placeholder = 'board (default: ' + defBoard + ')';
+          inBoard.setAttribute('aria-label', 'Board');
+          choice.appendChild(inBoard);
+          choice.appendChild(btn('Load', 'auth-btn', function () {
+            board = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
+            inBoard.value = board;
+            loadBoard();
+          }));
+        }
+        // ' on HEARTH LANE', ' on board "lap"', or nothing where there is only one
+        function onBoard() {
+          if (!names) return typed ? ' on board "' + board + '"' : '';
+          return Object.keys(names).length > 1 ? ' on ' + (names[board] || board) : '';
+        }
+
         async function loadBoard() {
-          var b = inBoard.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || defBoard;
-          inBoard.value = b;
+          var mine = ++asked, of = board;
           host.textContent = '';
-          host.appendChild(h('p', 'ep-modal-text', 'Loading "' + b + '" scores...'));
+          host.appendChild(h('p', 'ep-modal-text', 'Loading scores' + onBoard() + '...'));
           try {
-            var r = await fetchFn(apiBase + '/leaderboards/' + encodeURIComponent(slug) + '?board=' + encodeURIComponent(b) + '&limit=20', {
+            var r = await fetchFn(apiBase + '/leaderboards/' + encodeURIComponent(slug) + '?board=' + encodeURIComponent(board) + '&limit=20', {
               method: 'GET',
               cache: 'no-store',
             });
             var doc = null;
             try { doc = await r.json(); } catch (e) { doc = null; }
+            if (mine !== asked) return;
+            showChoice(boardsFrom(doc));
+            if (board !== of) { loadBoard(); return; }      // the game has no board of the name asked for first: its own first one
             host.textContent = '';
             if (!r.ok || !doc || !doc.ok) {
               host.appendChild(h('p', 'ep-pub-err', (doc && doc.error) || 'Scoreboard unavailable for this cart (HTTP ' + r.status + ').'));
@@ -773,7 +827,7 @@
             }
             var entries = Array.isArray(doc.entries) ? doc.entries : [];
             if (!entries.length) {
-              host.appendChild(h('p', 'ep-modal-text', 'No scores posted on board "' + b + '" yet. Play this cart and press SELECT to submit!'));
+              host.appendChild(h('p', 'ep-modal-text', 'No scores posted' + onBoard() + ' yet. Play this cart and press SELECT to submit!'));
               return;
             }
             var tbl = h('table', 'ep-pub-table');
@@ -795,12 +849,14 @@
             tbl.appendChild(tbody);
             host.appendChild(tbl);
           } catch (e) {
+            if (mine !== asked) return;
+            showChoice(null);
             host.textContent = '';
             host.appendChild(h('p', 'ep-pub-err', 'Could not reach the leaderboard API.'));
           }
         }
 
-        topRow.appendChild(btn('Load', 'auth-btn', loadBoard));
+        topRow.appendChild(choice);
         body.appendChild(topRow);
         body.appendChild(host);
         loadBoard();

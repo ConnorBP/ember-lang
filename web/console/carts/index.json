@@ -133,10 +133,17 @@
   },
   {
    "id": "wildfire_karts",
-   "len": 230229,
-   "sha256": "282069563653b5af5c14f6557478b9d018c6dce6cd2a607549cb59695cfe16d5",
+   "len": 230449,
+   "sha256": "7eab5d1101721cb5d4139ad7e8d0d7f2b9e9c0de40821d534c9a43dbca5acb54",
    "boards": {
     "main": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    },
+    "wild": {
      "best": "low",
      "show": {
       "as": "time",
@@ -165,13 +172,6 @@
      }
     },
     "track4": {
-     "best": "low",
-     "show": {
-      "as": "time",
-      "per_second": 60
-     }
-    },
-    "wild": {
      "best": "low",
      "show": {
       "as": "time",

@@ -15,7 +15,7 @@ const M_TITLE = 0, M_DRIVER = 1, M_NEXT = 2, M_RACE = 3, M_RESULT = 4, M_CUP = 6
 const RS_RUN = 1, RS_PAUSE = 3;
 const BOARDS = ['main', 'wild', 'track1', 'track2', 'track3', 'track4'];
 const FIELDS = { mode: 'g_mode', show: 'g_show', gt: 'g_t', sel: 'g_sel', heat: 'g_heat', trk: 'g_trk', race: 'g_cup_race', rs: 'g_rs', t: 'g_race_t', me: 'g_me', x: 'g_k[g_pk].x', z: 'g_k[g_pk].z', lap: 'g_k[g_pk].lap', fin: 'g_k[g_pk].fin',
-  ctime: 'g_ctime[g_me]', stime: 'g_s_time', carry: 'g_carry', others: 'sbx_others()', len: 'g_len' };
+  ctime: 'g_ctime[g_me]', stime: 'g_s_time', carry: 'g_carry', others: 'sbx_others()', len: 'g_len', fl: 'g_sv[36 + g_trk]' };
 
 module.exports = async function run(ctx) {
   const { root, M, H, check } = ctx;
@@ -29,7 +29,7 @@ module.exports = async function run(ctx) {
     const extra = 'global sbx_n: i64 = 0;\nconst SBX_T: i64[' + n + '] = [' + times.join(', ') + '];\nfn sbx_others() -> i64 { let mut h: i64 = 0; for (let mut i: i64 = 0; i < 8; i += 1) { h = (h * 31 + g_k[i].z + g_k[i].x * 7) & 0xFFFFFFF; } return h; }\n';
     const inject = o.free ? 'g_fast = 1; if (g_mode == M_RACE && g_rs == RS_LAMPS && g_pre < 170) { g_pre = 170; }' :
       'g_fast = 1; if (g_mode == M_RACE && g_rs == RS_LAMPS && g_pre < 170) { g_pre = 170; } if (g_mode == M_RACE && g_rs == RS_FINISH && g_fin_t < 149) { g_fin_t = 149; } ' +
-      'if (g_mode == M_RACE && g_rs == RS_RUN && g_race_t == 5 && sbx_n < ' + n + ') { if (SBX_T[sbx_n] <= 0) { g_nfin = 7; g_count = 1199; if (SBX_T[sbx_n] < 0) { g_race_t = 0 - SBX_T[sbx_n] - 1; g_lap_best = 2300; } } else { g_race_t = SBX_T[sbx_n] - 1; g_k[g_pk].lap = LAPS - 1; g_k[g_pk].z = g_len * 256 - 1; g_k[g_pk].spd = 3000; } sbx_n += 1; }';
+      'if (g_mode == M_RACE && g_rs == RS_RUN && g_race_t == 5 && sbx_n < ' + n + ') { if (SBX_T[sbx_n] <= 0) { for (let mut q: i64 = 0; q < 8; q += 1) { if (q != g_pk) { g_k[q].fin = 1 + q; } } g_nfin = 7; g_count = 1199; if (SBX_T[sbx_n] < 0) { g_race_t = 0 - SBX_T[sbx_n] - 1; g_lap_best = 2300; } } else { g_race_t = SBX_T[sbx_n] - 1; g_k[g_pk].lap = LAPS - 1; g_k[g_pk].z = g_len * 256 - 1; g_k[g_pk].spd = 3000; } sbx_n += 1; }';
     return H.loadCart(M, { src: s0, online: o.online !== false, seed: o.seed || 9, slug: 'wildfire_karts', fields: FIELDS, extra, inject, saves: o.saves || Bot.openSave() });
   }
   const until = (c, want, mask, max) => { let s = c.tick(0); for (let i = 0; i < (max || 1500) && s.mode !== want; i++) s = c.tick(typeof mask === 'function' ? mask(s, i) : (i % 12 === 5 ? mask : 0)); if (s.mode !== want) throw new Error('screen ' + want + ' was not reached (' + s.mode + ')'); return s; };
@@ -161,16 +161,19 @@ module.exports = async function run(ctx) {
     const none = { 28: 0, 29: 0, 30: 0, 31: 0, 32: 0, 33: 0, 34: 0, 35: 0 };
     const a = load(s0, { times: [-6700], saves: Bot.openSave(none) }); oneRace(a, 0); until(a, M_RESULT, A); let v = rec(a);
     say(v[28] === 0 && v[32] === 2300, 'one race ended by LAST CALL leaves no best race, but its best lap (' + v[28] + ', ' + v[32] + ')');
+    say(v[36] === 0, 'and no flame, though it was never in the grass (' + v[36] + ')');
     until(a, M_TITLE, A); a.run(3, 0); tap(a, D); let s = until(a, 10, A); a.run(3, 0);
     const line = (x, y) => readLine(a.fb(), font, x, y, 0).split('  ')[0];          // (the flames stand in the same row)
     say(line(56, 29) === '-:--.-' && line(92, 29) === '0:38.3' && line(56, 51) === 'NOT DRIVEN YET', 'RECORDS: "' + line(56, 29) + '" with the lap ' + line(92, 29) + ', and "' + line(56, 51) + '" for the next track');
     const b = load(s0, { times: [4500, -7000, 5400, 6000], saves: Bot.openSave(none) }); cup(b, 0); s = cupOn(b, () => {}); v = rec(b);
     say(v[28] === 4500 && v[29] === 0 && v[30] === 5400 && v[40] === 0 && v[42] >= 1, 'a cup with such a race: the finished races are records, that one is none, nor is the cup; its place is (' + [v[28], v[29], v[30], v[40], v[42]] + ')');
+    say((v[36] & 4) === 4 && v[37] === 0, 'a race without grass that crossed the line has the CLEAN flame, the one LAST CALL ended has none (' + v[36] + ', ' + v[37] + ')');
     const c = load(s0, { times: [-4300], saves: Bot.openSave({ 28: 4400, 32: 1400 }) }); oneRace(c, 0); until(c, M_RESULT, A);
     say(rec(c)[28] === 4400, 'a best race that is there stays (' + rec(c)[28] + ')');
     // saves of the game before: [best race, best lap, what is left] of the last track, which opens by having been driven
     for (const [race, lap, left] of [[6700, 2300, 0], [6700, 0, 0], [6899, 2300, 0], [6900, 2300, 6900], [4398, 1440, 4398], [99999, 33333, 99999]]) {
-      const o = load(s0, { saves: Bot.openSave({ 31: race, 35: lap }) }); s = oneRace(o, 3);
+      const o = load(s0, { saves: Bot.openSave({ 31: race, 35: lap, 39: 4 }) }); s = oneRace(o, 3);
+      say(s.fl === (lap ? 4 : 0), 'and its CLEAN flame ' + (lap ? 'stays: laps were driven, nobody can say how' : 'goes: not one lap was ever driven') + ' (' + s.fl + ')');
       o.run(40, 0); const shown = readLine(o.fb(), font, 116, 72, 0), want = left ? Math.floor(left / 3600) + ':' + String(Math.floor(left / 60) % 60).padStart(2, '0') + '.' + Math.floor((left % 60) / 6) : '-:--.-';
       say(s.trk === 3 && shown === want, 'saved ' + race + ' with a best lap of ' + lap + ': YOUR BEST ' + shown + ', and the track is open (' + (s.trk + 1) + ')');
     }
@@ -183,6 +186,8 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'wildfire_karts: LAST CALL is no record, and an old one goes', chkRecords, src, [
     { name: 'LAST CALL as a best race', patches: ['let best: bool = !g_lastcall && (g_sv[28', 'let best: bool = (g_sv[28'] },
+    { name: 'the CLEAN flame for standing still', patches: ['if (!g_lastcall && g_s_grass < 60) { nf |= 4; }', 'if (g_s_grass < 60) { nf |= 4; }'] },
+    { name: 'an old flame won without a lap', patches: ['laps = false; g_sv[36 + t] = 0; }', 'laps = false; }'] },
     { name: 'its cup as a best cup', patches: ['let best: bool = !sv_bit(BIT_CUP_CALLED) && (g_sv[40', 'let best: bool = (g_sv[40'] },
     { name: 'the old times left where they are', patches: ['    sv_clamp();\n    sv_mend();\n', '    sv_clamp();\n'] },
     { name: 'a rule that takes a real time', patches: ['g_sv[28 + t] < three)', 'g_sv[28 + t] <= three)'] },
