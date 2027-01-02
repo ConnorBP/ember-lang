@@ -338,9 +338,10 @@ fn prism_sample(b: i64, x: f64, g1: f64, r2: f64) -> f64 {
     // the states from the converged hp
     bp = bp0 + g2 * fx_mean(h0, h);
     lp = lp0 + g2 * fx_mean(bp0, bp);
-    fx_st[b] = (bp + 1e-8) - 1e-8;
-    fx_st[b + 1] = (lp + 1e-8) - 1e-8;
-    fx_st[b + 2] = (h + 1e-8) - 1e-8;
+    // (flushed by a compare, not on the grid of the other filters: on a grid this step does not come to rest in silence, it turns at 1e-23)
+    fx_st[b] = fl_flush(bp);
+    fx_st[b + 1] = fl_flush(lp);
+    fx_st[b + 2] = fl_flush(h);
     if (fx_c[1] > 0.5) { return r2 * bp; }
     let m: f64 = fx_c[2];
     return (1.0 - m) * lp + m * h;

@@ -223,7 +223,6 @@ struct NumEmit {
     }
     Ins& put(Ins i) { if (i.d >= 0) wrote(i.d); out->push_back(std::move(i)); return out->back(); }
     Ins mk(M op, int d = -1, int a = -1, int b = -1) { Ins i; i.op = op; i.d = d; i.a = a; i.b = b; return i; }
-    bool hot() const { return depth[cur] > 0; }
 
     int constF(uint64_t bits, bool f32) {
         const auto key = std::make_pair(bits, f32);
@@ -500,10 +499,7 @@ struct NumEmit {
                     if (in.src2 == 0 || knownI(in.src2, x)) a.off = int64_t(int32_t(in.meta.addend)) + x * a.width;
                     else {
                         a.off = int64_t(int32_t(in.meta.addend));
-                        a.idx = re(vreg(in.src2));
-                        // the access must see the index as it is now: an index that is written again before the access is kept
-                        const int keep = newVar(false);
-                        (void)keep;
+                        a.idx = vreg(in.src2);      // the value itself, not the variable it may be a copy of: that one may be written again before the access
                     }
                     at[in.dst] = a;
                     break;

@@ -826,6 +826,14 @@ if(EMBER_LINUX_ARM64)
     target_link_libraries(emit_arm64_test PRIVATE ember ember_frontend ember_ed25519
         ember_ext_string ember_ext_array ember_ext_gc)
     add_test(NAME emit_arm64 COMMAND emit_arm64_test)
+    # the generator for functions of numbers (ember_aot's filters) against the ordinary one, on programs made by chance
+    add_executable(emit_arm64_num_test tests/emit_arm64_num_test.cpp)
+    if(EMBER_GLIBC_COMPAT)      # (EMBER_GLIBC_COMPAT_SRC is only set further down)
+        target_sources(emit_arm64_num_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/linux/glibc_compat.c)
+    endif()
+    target_link_libraries(emit_arm64_num_test PRIVATE ember ember_frontend ember_ed25519 ember_ext_math ember_ext_opt ember_frontend ember)
+    add_test(NAME emit_arm64_num COMMAND emit_arm64_num_test)
+    set_tests_properties(emit_arm64_num PROPERTIES TIMEOUT 600)
     add_executable(coroutine_linux_arm64_test tests/coroutine_darwin_test.cpp)
     target_link_libraries(coroutine_linux_arm64_test PRIVATE
         ember ember_frontend ember_ed25519 ember_ext_coroutine)
@@ -3833,7 +3841,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         set_tests_properties(console_bootloader PROPERTIES TIMEOUT 120)
 
         # SDL-free test of the native tick-timed audio scheduler (console/native/pocket_audio.hpp).
-        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp)
+        add_executable(pocket_audio_test console/tests/pocket_audio_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
         target_include_directories(pocket_audio_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
         target_link_libraries(pocket_audio_test PRIVATE Threads::Threads)   # the M9 test holds the scheduler's lock from a second thread
         # The sound code is part of the "no fused operation" rule (plan_ARM_SPEED.md rule 3): GCC's GNU-mode default fuses a*b+c on AArch64.
@@ -3889,6 +3897,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             add_executable(pocket_sound_cost console/tools/pocket_sound_cost.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(pocket_sound_cost PRIVATE ember_pocket_filters Threads::Threads)
             target_compile_options(pocket_sound_cost PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            # Two renderings of one tune, the same to an ear? (console/tools/sound_compare.cpp; its controls are the test)
+            add_executable(sound_compare console/tools/sound_compare.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            add_test(NAME sound_compare COMMAND sound_compare --selftest)
+            set_tests_properties(sound_compare PROPERTIES TIMEOUT 120)
             # The offline renderer of the audio parity tools, with the lane filters (docs/planning/plan_NATIVE_AUDIO_PARITY.md).
             add_executable(pocket_audio_render console/tools/pocket_audio_render.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_compile_definitions(pocket_audio_render PRIVATE POCKET_RENDER_FILTERS)
