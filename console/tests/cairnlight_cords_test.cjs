@@ -3,6 +3,7 @@
 // THE LONG LAND, package ll-cords: cords, pulls, plates, the lift and the dusk eye (console/carts/cairnlight/long_cords.ember). Driver, host and books are those of cairnlight_stores_test.cjs and cairnlight_belts_test.cjs. Sections:
 //   words     names, recipes, what each leaves; the islands have none of it; one line of help
 //   net       48 parts and no more, 12 cells a tick, lamps, cut and mended, a pull at each end, nothing in work at rest
+//   between   a lamp between two nets
 //   plates    you, a creature, a heap, a bundle, a load, a good of the belts; a block is no weight; the door between two plates shuts on nobody
 //   hears     belts, spouts and who rides on them, points, stops, kegs, bells, a sluice plug
 //   dusk      the dusk eye by day, by night, and when one was away at nightfall
@@ -53,6 +54,7 @@ fn cd_ops(op: i64) {
     if (op == 819) { for (let mut h: i64 = H_CORD; h <= H_EYE; h += 1) { tracen((g_hint_seen >> h) & 1); } }
     if (op == 820) { tracen(g_mode); tracen(vox_ready()); tracen(cd_fix ? 1 : 0); tracen(g_py); tracen(st_vx); tracen(st_vz); let mut y0: i64 = 0; for (let mut y: i64 = 40; y < 70; y += 1) { if (vox_get(load(51), y, load(52)) == B_LIFT) { y0 = y; } } tracen(y0); tracen(vox_get(g_px >> 8, g_py >> 8, g_pz >> 8)); tracen(g_play_t); }
     if (op == 821) { for (let mut x: i64 = load(51); x < load(51) + load(53); x += 1) { for (let mut z: i64 = load(52); z < load(52) + load(53); z += 1) { for (let mut y: i64 = load(54); y < load(54) + load(55); y += 1) { let v: i64 = vox_get(x, y, z); if ((v == B_LAMP || v == B_LAMP_OUT) && st_at(K_LIT, x, y, z) == 0) { tracen(x); tracen(y); tracen(z); tracen(v); } } } } }          // lamps that are no thing of the land
+    if (op == 822) { let k: i64 = gd_key(load(51), load(52), load(53)); tracen(cd_v(k)); for (let mut d: i64 = 0; d < 6; d += 1) { let e: i64 = cd_at(k, d); tracen(cd_v(e)); tracen(st_at(K_PULL, gd_kx(e), e & 127, gd_kz(e)) != 0 ? 1 : 0); let mut has: i64 = 0; for (let mut i: i64 = 0; i < cd_kn; i += 1) { if (cd_k[i] == e) { has = 1; } } tracen(has); } tracen(cd_night ? 1 : 0); tracen(night_level()); tracen(g_time - g_t0); }          // what lies round a cell, is it a thing, is it among the sources near
     if (op == 816) { tracen(st_hands(ST_BD, ST_F)); tracen(st_pn); }
     if (op == 803) { tracen(cd_use(vox_get(load(51), load(52), load(53)), load(51), load(52), load(53)) ? 1 : 0); }
     if (op == 804) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_ground); tracen(g_warm); tracen(eye_y()); }
@@ -125,6 +127,13 @@ async function netSection() {
     const look = async () => [await get(s, bx - 4, F1, bz + 2), await get(s, bx + 3, F1, bz + 2), await get(s, bx, F1, bz + 3), await get(s, bx, F1 + 1, bz + 2)], L1 = K.B_LAMP, L0 = K.B_LAMP_OUT, o = []; o.push(await look());
     await use(s, bx - 4, F1, bz + 2); await run(s, 12, 0); o.push(await look()); await use(s, bx + 3, F1, bz + 2); await run(s, 12, 0); o.push(await look()); await cmd(s, 120, bx, F1 + 1, bz + 3, 0, 0); await run(s, 12, 0); o.push(await look()); await use(s, bx - 4, F1, bz + 2); await run(s, 12, 0); await cmd(s, 120, bx, F1, bz - 3, 0, 0); await run(s, 60, 0); o.push(await look()); await use(s, bx + 3, F1, bz + 2); await run(s, 12, 0); o.push(await look());
     check(JSON.stringify(o) === JSON.stringify([[PULL, PULL, PLATE, L0], [PULL + 1, PULL + 1, PLATE, L1], [PULL, PULL, PLATE, L0], [PULL, PULL, PLATE + 1, L1], [PULL + 1, PULL + 1, PLATE, L1], [PULL, PULL, PLATE, L0]]), 'a pull at each end of a cord: what one does the other does; and it is pulled as long as the pulls or the plate are (' + JSON.stringify(o) + ')'); end(g); }
+}
+
+// a lamp between two nets: one is pulled, and only a plate of it, which nobody stands on, touches the lamp; the other is pulled and let go
+async function betweenSection() {
+  section('between');
+  const two = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, z = bz + 3, o = []; await place(s, PULL, bx - 4, F1, z); await cords(s, bx - 3, F1, z, 2, 0); await place(s, PLATE, bx - 1, F1, z); await place(s, K.B_LAMP, bx, F1, z); await cords(s, bx + 1, F1, z, 3, 0); await place(s, PULL, bx + 4, F1, z); await run(s, 40, 0); const lit = async () => { await run(s, 24, 0); o.push(await get(s, bx, F1, z) === K.B_LAMP ? 1 : 0); }; await lit(); await use(s, bx - 4, F1, z); await lit(); await use(s, bx + 4, F1, z); await lit(); await use(s, bx + 4, F1, z); await lit(); await use(s, bx - 4, F1, z); await lit(); end(g); return o.join(''); };
+  const a = await two(CART); check(a === '01110', 'of two nets beside one lamp the one that is pulled counts, also where only a plate of it that nobody stands on touches the lamp (' + a + ')'); const b = await two(mutate(CART, 'if (cd_k[i] == e && cd_kp[i] != 0) { return true; }', '')); control(b !== '01110', 'a net that is judged by the plate beside the lamp (' + b + ')');
 }
 
 // ================================================================ plates, and the door between two of them
@@ -338,7 +347,7 @@ async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place
     for (let again = 0; again < 6; again++) {
       const b = S.books(), body0 = JSON.stringify(sum([await S.bodyOf(s)])), bad = []; let stood = true; const night = R(2); await cmd(s, 3, night ? 33000 : 12000);
       for (let i = 0; i < NB; i++) {
-        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night, (await info(s)).lifts === 0); stat.most = Math.max(stat.most, w.nets); if (process.env.DBGLAMP) { const e = await cmd(s, 821, bases[i][0] - 14, bases[i][1] - 14, 29, FLOOR - 2, 14); if (e.length) console.log('    lamps without a thing at ' + i + ': ' + e.join(' ') + ', acts ' + acts.slice(-40).join(',')); } const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) bad.push('base ' + i + ': ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn)); if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
+        await travel(i); await run(s, 330, 0); await cmd(s, 617); const inn = await info(s); for (let k = 0; k < 20 && (await info(s)).q + (await info(s)).lifts > 0; k++) await run(s, 40, 0); const m = await box(), w = wrongIn(m, night, (await info(s)).lifts === 0); stat.most = Math.max(stat.most, w.nets); if (process.env.DBGLAMP) { const e = await cmd(s, 821, bases[i][0] - 14, bases[i][1] - 14, 29, FLOOR - 2, 14); if (e.length) console.log('    lamps without a thing at ' + i + ': ' + e.join(' ') + ', acts ' + acts.slice(-40).join(',')); } const l = [...m].filter(([, v]) => v === LIFT).map(([k]) => at(k)); if (w.bad.length) { const q = /(-?\d+),(-?\d+),(-?\d+)/.exec(w.bad[0]); bad.push('base ' + i + ' (night ' + night + '): ' + w.bad.slice(0, 4).join(', ') + ' ' + JSON.stringify(inn) + ' round it ' + (q ? (await cmd(s, 822, +q[1], +q[2], +q[3])).join(' ') : '')); } if (l.length !== lifts[i].length || l.some(([x, , z]) => !lifts[i].some(([a, c]) => a === x && c === z))) bad.push('base ' + i + ': lifts ' + JSON.stringify(l));
         await readInto(s, b); const p = await cmd(s, 121, 0, 0); stood = stood && (await tk(s, 0)).mode === 2 && Math.abs(p[3] - bases[i][0]) < 16 && Math.abs(p[5] - bases[i][1]) < 16;
       }
       const body = await S.bodyOf(s), c = sum([body]); if (!stood || IDS.some((i) => (c[i] || 0) !== (JSON.parse(body0)[i] || 0))) continue;
@@ -400,6 +409,7 @@ async function main() {
   M = await S.open();
   if (want('words')) await wordsSection();
   if (want('net')) await netSection();
+  if (want('between')) await betweenSection();
   if (want('plates')) await platesSection();
   if (want('hears')) await hearsSection();
   if (want('dusk')) await duskSection();
