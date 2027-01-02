@@ -18,44 +18,44 @@ fn hit_cell() -> i64 { if (is_none(g_hit)) { return NONE; } return g_hit < 0 ? g
 
 // sine of the first quarter turn, f = 0..1024, in Q14 (linear between the 65 table points)
 fn sin_quarter(f: i64) -> i64 {
- let i = f >> 4;
- let r = f & 15;
- if (i >= 64) { return 16384; }
- return SIN_Q[i] + (((SIN_Q[i + 1] - SIN_Q[i]) * r) >> 4);
+    let i = f >> 4;
+    let r = f & 15;
+    if (i >= 64) { return 16384; }
+    return SIN_Q[i] + (((SIN_Q[i + 1] - SIN_Q[i]) * r) >> 4);
 }
 // yaw 0..4095 (4096 to a turn), Q14
 fn isin(a: i64) -> i64 {
- let m = a & 4095;
- let q = m >> 10;
- let f = m & 1023;
- if (q == 0) { return sin_quarter(f); }
- if (q == 1) { return sin_quarter(1024 - f); }
- if (q == 2) { return 0 - sin_quarter(f); }
- return 0 - sin_quarter(1024 - f);
+    let m = a & 4095;
+    let q = m >> 10;
+    let f = m & 1023;
+    if (q == 0) { return sin_quarter(f); }
+    if (q == 1) { return sin_quarter(1024 - f); }
+    if (q == 2) { return 0 - sin_quarter(f); }
+    return 0 - sin_quarter(1024 - f);
 }
 fn icos(a: i64) -> i64 { return isin(a + 1024); }
 
 // floor of the square root
 fn isqrt(n: i64) -> i64 {
- if (n <= 0) { return 0; }
- let mut x = n;
- if (x > 4194304) { x = 4194304; }
- let mut g = 1;
- while (g * g <= n && g < 4194304) { g = g << 1; }
- // g is a power of two above the root: Newton from there, which only decreases
- let mut r = g;
- let mut k = 0;
- while (k < 24) {
-  let nr = (r + n / r) >> 1;
-  if (nr >= r) { return r; }
-  r = nr;
-  k += 1;
- }
- return r;
+    if (n <= 0) { return 0; }
+    let mut x = n;
+    if (x > 4194304) { x = 4194304; }
+    let mut g = 1;
+    while (g * g <= n && g < 4194304) { g = g << 1; }
+    // g is a power of two above the root: Newton from there, which only decreases
+    let mut r = g;
+    let mut k = 0;
+    while (k < 24) {
+        let nr = (r + n / r) >> 1;
+        if (nr >= r) { return r; }
+        r = nr;
+        k += 1;
+    }
+    return r;
 }
 
 // floor division and modulo for a positive divisor (the language's / and % round toward zero)
 fn fdiv(a: i64, b: i64) -> i64 {
- if (a >= 0) { return a / b; }
- return 0 - ((0 - a + b - 1) / b);
+    if (a >= 0) { return a / b; }
+    return 0 - ((0 - a + b - 1) / b);
 }

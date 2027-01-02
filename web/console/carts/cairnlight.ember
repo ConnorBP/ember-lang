@@ -21784,4 +21784,4 @@ if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
 if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
 if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }
-// --- indentation left out (1:0fee9c0f:473b35e178b785e524m510b730e11e426b229e1081b72e73e2e595b241e3581b9b489e3865b69a232e98B2306e) ---
+// --- indentation left out (1:0fee9c0f:1999m1754ie1i3e21ie6ieiei1343e2e4419b9b489e3865b69a232e98B2306e) ---
