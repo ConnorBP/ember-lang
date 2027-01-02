@@ -4294,6 +4294,16 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
 
+## Cairnlight: What the Slag Is Good For (2027-01-01)
+The last three kinds of fire of the Long Land have a question of their own (`feat/ll-slag-2`), and slag and clinker have work to do.
+- **A question is a sight, not a list of steps:** slag glows round the bowl, water leaps over it, sand runs back into the stair. What to do about it follows from what these things do everywhere else, and there are three ways each.
+- **Lesson about the quick way:** the bucket of slag lit its tower in nine seconds, without water and without a flame, and was the best in every place. Counting seconds alone did not show what it cost, because it cost nothing. Now the gift of such a tower waits until somebody has cooled it, and the three ways are chosen about as often.
+- **Lesson about a draft:** in the older draft slag beside the bowl lit it by itself. Any block put down near the rim sets the slag going, so the tower would have lit itself. Play a rule in the real land before writing the next one.
+- **Lesson about a test's own fault:** the bot that digs took "a block was dug" for "the block I meant was dug", and one pool in four stood for ever. A bot must ask for what it wanted.
+- **Lesson about clocks:** two conditions of "every so many ticks" on two clocks can miss each other for ever. 32 and 30 share the factor 2, so after a death that moved the clock by an odd number the lands gave no hint any more.
+
+Open points: `TODO.md`, "Cairnlight: what the slag is good for".
+
 ## Cairnlight: The Voices of the Lands (2027-01-01)
 Each of the eight lands has its own tune, its own sounds and a small creature (`feat/ll-voices`, wave 5): whoever shuts his eyes knows where he stands.
 - **The idea that carries the music:** eight modes of one scale. Every land begins on another note of the same seven, so each has its own colour and every border fits. The tune of the next land waits in the console's queue for a bar line while the lanes sink; nothing is ever cut or begun anew.

@@ -2,7 +2,7 @@
 
 Plan of 2026-12-28 for the builders of `ll-flow` and `ll-slag` (`plan_LONG_LAND.md` 5.1b, 5.2). `ll-flow` is built and reviewed (the same day): the rule in the console (`console_vox_flow.cpp`), its test against a
 plain model, the drawing on the chip and without one, the storing, the words in the guide, and the game side in Cairnlight, on in the Long Land (`long_flow.ember`). Where the building has changed something, the text says so
-with "as built". What `ll-slag` still has to do stands in section 9, days 5 and 6.
+with "as built". The second half, what the slag is good for, was built by `ll-slag` on 2027-01-01: `plan_LONG_LAND.md` 5.2b. Of section 9, day 6 (the land as a teacher) is open.
 
 **How sure a number is.** **[H]** measured on the handheld (Mali-G31, four Cortex-A35), in the real program with sound. **[PC]** counted or timed on a computer. **[W]** worked out, not tried.
 
@@ -219,7 +219,7 @@ version has done the first in the picture, the pot, the kegs, walls and placing.
 | **What it washes away** | crosses: reeds, crops, sprouts, the set-down pot. They lie as heaps where they stood. Lamps hold, as do doors: a closed door is a wall to water, an open one is a wall too (the console lets liquid only into air and plants) | done |
 | **Slag** | an ember a second and a shove back for who stands in or on it; lights leaves, reeds, thatch and kegs beside each cell it comes to; light 12; clinker where it meets water, with steam (three puffs, 90 ticks) and a hiss; it crackles where it comes to, within 14 blocks, and throws back three blocks | done |
 | **A keg at a bank, a dug channel, a cave under a river** | nothing to add | looked at |
-| **What a creature thinks of it** | paths: running water is no ground (`vox_path` must take a liquid by its height: under two eighths one walks through). Rimers do not cross running water: a moat is a wall against them, and the first reason to dig one | to build |
+| **What a creature thinks of it** | paths: running water is no ground (`vox_path` must take a liquid by its height: under two eighths one walks through). Rimers do not cross running water: a moat is a wall against them, and the first reason to dig one | slag: done (nothing that walks steps into it); water: to build |
 
 **The towers of the Fens.** The pool can be let out: a shaft or a ditch to anything lower. Cost for the ways to the bowl, from the shore, blocks at hand [W, from the tool table and the pool's 7 blocks]: causeway about 15 s; swim
 and dry off at a fire there about 45 s; the boat 0 if one came in it; draining: 25 to 45 blocks of ditch or two kegs, and 86 s of waiting. **So draining is never the cheapest and the balance rule** (no answer under half of the
@@ -227,7 +227,7 @@ second best) **is kept only if it gives something the others do not:** the dry b
 
 **The towers of the Cinderlands.** The land stands there with slag that has never been touched: rings at the bowl's height, one block outside the tower's head. The first block somebody digs or puts beside them sets it going, and it runs
 down the tower. That is right and must be looked at with the owner: clinker by a bucket on the ring first is the careful way. "Lead the slag into the bowl" is a bucket of slag poured on it: a source is taken from the ring.
-`ll-slag` builds the balance test for all eight and plays both.
+(As built, 2027-01-01: the slag chokes a flame, so one of three answers is needed, and the block one puts down to get there is what sets the slag going. A bot plays all three: `plan_LONG_LAND.md` 5.2b.)
 
 **A house flooded by mistake.** Shut the leak: a cellar of 7 x 7 x 5 is dry 14 seconds later, by itself. What cannot be found can be dammed: every block put into the water shortens it. Nothing the water did destroys a block of a
 house. A bucket poured out by mistake is taken up again where it was poured: the source is the one cell that does not move (its surface is still while all others run).
@@ -293,7 +293,7 @@ middle of a flood; region files of format 3 in the fuzz; the web host's picture.
 | 2 | **The words:** the eight lists, the guide with a small cart ("a spring on a hill"), misuse lines, `vox_path` by height; the tests of pack and unpack for bounded worlds (looks after `vox_unpack`) | the lists' tests; a bot walks through a brook and round a river |
 | 3 | **The picture:** chip against processor tests, the web module and its host looked at, joined with `ll-glass`, the pins renewed on purpose; land16 and the three tours, old and new in turn | no change in any picture without running liquid; section 7 holds |
 | 4 | **The game, water:** every `B_WATER` in its right form, the bucket as two things, push for the boat, what is doused and washed, sounds of a brook and a fall (one voice, by the nearest running cell within ten blocks) | `cairnlight_flow_test`, water half |
-| 5 | **The game, slag** (first day of `ll-slag`): burns, lights, clinker, steam, the Cinderlands' tower played, the balance test for the eight | a bot opens every tower in each of its ways |
+| 5 (built) | **The game, slag** (first day of `ll-slag`): burns, lights, clinker, steam, the Cinderlands' tower played, the balance test for the three fires of wave 3 | a bot opens every tower in each of its ways |
 | 6 | **The land as a teacher:** what section 6 says without words, the Fens' bed, tours in the final program; the old worlds if the owner wants them | the owner has played it |
 
 ---

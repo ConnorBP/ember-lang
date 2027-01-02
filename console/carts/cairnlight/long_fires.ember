@@ -15,7 +15,7 @@ const FI_STEP: i64 = 40;           // ticks between two answers
 const FI_BANNER: i64 = 420;        // seven seconds
 const FP_EMPTY: i64 = 0; const FP_HAND: i64 = 1; const FP_DOWN: i64 = 2;
 // what a bowl says when it will not take a flame, and the other lines
-const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24;
+const FM_NONE: i64 = 0; const FM_NOFLAME: i64 = 1; const FM_LEAVES: i64 = 2; const FM_WET: i64 = 3; const FM_WIND: i64 = 4; const FM_COLD: i64 = 5; const FM_GREAT: i64 = 6; const FM_FULL: i64 = 7; const FM_DOWN: i64 = 8; const FM_CRATE: i64 = 9; const FM_OUT: i64 = 10; const FM_FILLED: i64 = 11; const FM_CRATE_HOME: i64 = 12; const FM_NOROOM: i64 = 13; const FM_FLOOR: i64 = 14; const FM_VILLAGE: i64 = 15; const FM_ANYWAY: i64 = 16; const FM_KEG_COLD: i64 = 17; const FM_KEG_MANY: i64 = 18; const FM_KEG_LIT: i64 = 19; const FM_LEAP: i64 = 20; const FM_PICK: i64 = 21; const FM_WORN: i64 = 22; const FM_DAWN: i64 = 23; const FM_GROWN: i64 = 24; const FM_SLAG: i64 = 25; const FM_JET: i64 = 26; const FM_SAND: i64 = 27; const FM_BURN: i64 = 28; const FM_THROWN: i64 = 29; const FM_POOL: i64 = 30; const FM_GIFT: i64 = 31;
 // the goal line's sources (the step number the game sees in world 3)
 const G_OUT: i64 = 20; const G_CARRY: i64 = 21; const G_NIGHT: i64 = 22; const G_BEGUN: i64 = 23; const G_CHOOSE: i64 = 24; const G_WIDER: i64 = 25; const G_NEAR: i64 = 26; const G_GREAT: i64 = 27; const G_RING: i64 = 28; const G_FAR: i64 = 29;
 
@@ -133,7 +133,7 @@ fn fi_crate_y(i: i64) -> i64 { return ft_y[i] - LL_BOWL + (max(fi_code(i), 1) - 
 fn fi_crate_z(i: i64) -> i64 { return ft_z[i] + FI_CRZ[(max(fi_code(i), 1) - 1) / 14]; }
 fn fi_crate_put(i: i64) -> bool {               // sets the crate of a burning fire whose gift waits (its land is there); false: every place is taken, tried again later (fi_wait_poll)
     let e: i64 = fi_find(ft_mx[i], ft_mz[i]);
-    if (e < 0 || (fi_es[e] & 24) != 8) { return false; }
+    if (e < 0 || (fi_es[e] & 24) != 8 || (ft_k[i] == LL_CINDER && ft_g[i] == 0 && sl_cells(i) > 0)) { return false; }          // (no crate at a tower that runs with slag: long_slag.ember)
     let fy: i64 = ft_y[i] - LL_BOWL;
     for (let mut c: i64 = 0; c < 8; c += 1) {
         let x: i64 = ft_x[i] + FI_CRX[c]; let z: i64 = ft_z[i] + FI_CRZ[c]; let mut k: i64 = 0;
@@ -276,7 +276,7 @@ fn fi_pots_tick() {
         save_soon();
     }
 }
-fn fi_hasflame() -> bool { return fi_ps == FP_HAND || inv_count(B_STONE) > 0; }
+fn fi_hasflame() -> bool { return fi_ps == FP_HAND || inv_count(B_STONE) > 0 || sl_flame(); }
 
 // ---- what a bowl asks. fi_rule gives 0 when it takes a flame, else the message; fi_mp is its number ----
 global fi_mp: i64 = 0;
@@ -302,7 +302,7 @@ fn fi_rule(i: i64) -> i64 {
     if (k == LL_FEN && (g_wet != 0 || g_time < g_wet_until)) { return FM_WET; }
     if (k == LL_TEETH && !ll_calm()) { let n: i64 = fi_closed(ft_x[i], ft_y[i], ft_z[i]); if (n < 4) { fi_mp = n; return FM_WIND; } }
     if (k == LL_RIME && g_warm < WARM_MAX / 2) { return FM_COLD; }
-    return FM_NONE;
+    return sl_rule(i);          // (the Pale Sands, the Kettles, the Cinderlands: long_slag.ember)
 }
 
 // ---- messages: a line that says why, and one that names a way (drawn by long_fires_hud.ember) ----
@@ -349,6 +349,7 @@ fn fi_gift_fill(k: i64, great: bool, home: bool) {         // what a tower's cra
     if (k == LL_RIME) { fi_gi[0] = I_SHARD; fi_gn[0] = 4; fi_gi[1] = I_WHET; fi_gn[1] = 1; return; }
     if (k == LL_SANDS) { fi_gi[0] = B_GLASS; fi_gn[0] = 12; return; }
     fi_gi[0] = B_STONE; fi_gn[0] = 2;
+    if (k == LL_CINDER) { fi_gi[1] = B_CLINKER; fi_gn[1] = 8; }          // (it holds the jet of the Kettles next door)
 }
 fn fi_catch(i: i64, by_pot: bool) -> bool {
     let mx: i64 = ft_mx[i]; let mz: i64 = ft_mz[i];
@@ -422,6 +423,7 @@ fn lf_use(id: i64, x: i64, y: i64, z: i64) -> bool {
             g_pot = FI_POT_MAX; fi_ps = FP_HAND; fi_outf = 0; fi_gdirty = 1; fi_say(FM_FILLED); sfx_light(); return true;
         }
         if (fi_ps == FP_HAND) { if (!fi_anyway(b)) { fi_try(b, true, false); } return true; }
+        let s: i64 = sl_bowl(b); if (s != 0) { return s == 1; }
         if (inv_count(B_STONE) == 0) { fi_say(FM_NOFLAME); return true; }
         return fi_set_stone(b);
     }

@@ -234,12 +234,12 @@ fn light_fire(x: i64, y: i64, z: i64, id: i64) {
     if (i < 0) { i = f_add(kind, x, y, z, 0); }
     if (i < 0) { say(g_world == 3 ? M_LAND_FULL : M_TOO_MANY); return; }
     if (g_f_t[i] <= g_time) {
-        // cold: kindling and one fuel
-        if (inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
-        let fu: i64 = pick_fuel();
+        // cold: kindling and one fuel (with slag beside it neither, and it burns a day and a half)
+        let hot: bool = g_world == 3 && sl_beside(x, y, z);
+        if (!hot && inv_count(I_KINDLING) < 1) { say(M_NEED_KINDLING); if (g_f_a[i] == 0 && (id == B_HEARTH || g_world == 3)) { f_del(i); } return; }
+        let fu: i64 = hot ? B_STONE : pick_fuel();
         if (fu == 0) { say(M_NEED_FUEL); if (g_f_a[i] == 0) { f_del(i); } return; }
-        inv_take(I_KINDLING, 1);
-        inv_take(fu, 1);
+        if (!hot) { inv_take(I_KINDLING, 1); inv_take(fu, 1); }
         g_f_t[i] = g_time + fuel_of(fu); f_changed(i);
         vox_set(x, y, z, id == B_HEARTH ? B_HEARTH_LIT : B_KILN_LIT);
         if (id == B_HEARTH) { g_home = 1; g_home_x = x; g_home_y = y; g_home_z = z; fi_hw = 1; hint_show(H_HEARTH); }

@@ -266,13 +266,13 @@ What stands in the way of the flame depends on the land:
 | Low Fens | the tower stands in a pool; wet hands strike no spark | causeway; swim and dry off at a fire you make there; drain it; from wave 2 the boat | 1 |
 | The Teeth | wind takes the flame | close all four sides; the calm hour (from tick 40,000 of the day) | 1 |
 | The Rime | cold hands (under half warmth) | a hearth there; food in advance | 1 |
-| Pale Sands | buried to the bowl, and sand runs back in | a shaft shored with boards; two kegs and be quick; from wave 5 a belt | 1 (falls by itself), 3 |
-| The Kettles | a jet puts it out every 40 seconds; a flame needs 30 to take hold | light it right after the jet; put a stone on the vent; lead the water away | 3 |
-| Cinderlands | the bowl stands in slag | clinker bridge (pour water, walk); lead the slag into the bowl: no flame needed; keg the rim so that it drains | 3 |
+| Pale Sands | the stair is full of sand, which chokes the flame, and by day the wind brings it back | shut the gaps in the rim, then dig; dig by night, in the cold; a keg in the stair and be quick | 1 (falls by itself), 3 (built, 5.2b) |
+| The Kettles | a jet puts it out every 40 seconds; a flame needs 30 to take hold | light it right after the jet, with dry hands; a stone no keg breaks on the vent or over the bowl; lead the water away | 3 (built, 5.2b) |
+| Cinderlands | the bowl stands in slag, which chokes a flame | water on it makes clinker; a bucket of slag into the bowl: no flame needed; a keg blows it out of its bed | 3 (built, 5.2b) |
 | Great Cairn | takes a flame only when its four fires burn | which way round one closes the ring | 1 (lights), 6 (its long night) |
 
 **The balance rule**, because two of the three hard cairns of the wide island fail it today (cost of the best answer against the second: Teeth 0.03, Rime 0.01 [D]): bots play every answer on 50 seeds; no answer costs less than half of the second best on average,
-and in at least three places of ten another answer than the usual one is the cheapest. `ll-slag` builds that test for all eight.
+and in at least three places of ten another answer than the usual one is the cheapest. `ll-slag` built that test for the three of wave 3 (5.2b); for the other five it holds that no untouched tower of the Emberwood and the Teeth takes a flame, and the bots of the older tests open them.
 
 **Remembered:** a list in the game's own save, 8 bytes a fire (march, burning, stage of its village), up to 4,096. It cannot lie in the regions: a fire 400 blocks away must be known before its region is loaded. Only fires that burn have an entry (answering follows from the neighbours). 4,096 burning fires are about 680 hours at ten minutes a fire; the 4,097th bowl refuses with a line that says so, and a test lights 4,097.
 
@@ -316,10 +316,10 @@ Like block numbers, the kind of a thing lies in region files for ever. Nobody pi
 | models of `vox_model` (8) | 0 boat, 1 cart and wagon (the tub; built), 2 load, 3 sled, 4 lift platform, 5 kite, 6 the dark spot under a boat on land, 7 a Wick (made anew for each one in each picture, so the poses need no more numbers; whoever draws many kinds of small boxes does the same with 7; the track's falling piece, the cart's lamp and the rider's hands do, and the stone and the sun of a light door, the page and the part on a desk) |
 | bodies (48) | 0 you; 1 to 4 boats; 5 sled; 6, 7 free; 8 to 15 falling blocks; 16 to 23 heaps; 24 to 39 creatures; 40 to 47 Wicks. Carts and loads have no body |
 | kinds of creatures (`c_k`, in no save) | 1 to 9 the islands' (the head of `creatures.ember`); 10 FLICK, 11 PIPER, 12 SLEEK, 13 DIGGER, 14 SIMMER, 15 GLEED (`long_wild.ember`). They take the same 16 places and bodies and count among the eight peaceful ones; drawn as boxes with model 7, so sprite 58 (DIGGER) is free again |
-| hints (bits of `g_hint_seen`) | 0 to 43 (`hints.ember`), 56 to 61 the six creatures (`long_wild.ember`; a save is read with 62 bits for them, `0x3FFFFFFF` in `save.ember`); 44 to 55 for whoever comes next |
+| hints (bits of `g_hint_seen`) | 0 to 48 (`hints.ember`; 44 to 48 `ll-slag`), 49 to 51 the cords, 56 to 61 the six creatures (`long_wild.ember`; a save is read with 62 bits for them, `0x3FFFFFFF` in `save.ember`); 52 to 55 for whoever comes next |
 | names of the lands' tunes | meads, wood, marsh, crags, white, dunes, steam, cinder, each with the section night |
-| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 59, 60 birds (58 is free again: the DIGGER is a body of boxes); 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 to 63 free (the Wicks are bodies of boxes) |
-| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Belts took 7:** 80 to 86. Read off the running game (2027-01-01), free are now 87 to 89, 99, 100, 102, 103, 106 to 120, 137 and 159: 24. **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153; the caves 5: 154, 155 and 158 the three colours a door's sun warms through, 156 shine moss, 157 the door's stone): reuse (a box of a body shows only the corner of a picture) or raise the table |
+| sprites (64) | 0 to 48 are the game's today; 52 sparks; 53, 54 the smokes (the fallback without a chip); 55 the pot in the hands; 59, 60 birds (58 is free again: the DIGGER is a body of boxes); 49 to 51 the fog of a mouth, thin to thick; 56, 57 a drop and its splash; 61 the spray of a Kettle's jet (`ll-slag`); 62, 63 free (the Wicks are bodies of boxes) |
+| pictures of blocks (160) | 62 are free in all: 122 to 159, then 69 to 92. Wave 1 takes 12. By wave at most: 2: 6, 3: 12, 4: 12, 5: 14, 6: 6. A package says how many it took. **Belts took 7:** 80 to 86. Read off the running game (2027-01-01), free are now 87 to 89, 99, 100, 102, 103, 106 to 120, 137 and 159: 24 (109 to 113 were kept for `ll-slag`, which took none). **Wave 2 took 10**, not 6: keg 134, 135, blaze 136, bell 138, hood 139, robe 140, grey cloth 141, boat 90 to 92; so 40 are left for the 44 that waves 3 to 6 may take (track and cart took 12 of them: 142 to 153; the caves 5: 154, 155 and 158 the three colours a door's sun warms through, 156 shine moss, 157 the door's stone): reuse (a box of a body shows only the corner of a picture) or raise the table |
 | tags of the save's sections (four letters) | FRAC (the 1/256 parts of the places in the header, ll-game), FIRE (its bits: 0 to 2 the village's stage, 3 burning, 4 the gift is taken, 5 to 11 where the crate stands: whoever writes one leaves the others), POTS, BOAT, KEGS (lit kegs, blazes, columns of sand that still pour), FOLK, SLAG, ORDR, TRAK, BELT (what the belts have in work: twelve words an entry, 5.5), CORD, GLID, GREA, STRG, WILD, STOR (the entries of the lists the header has no room for, and where bundles lie) |
 | shape numbers of `vox_block` | 32, 33, 36 to 43 (section 5.8); 21 to 31, 34, 35, 44 to 63 free |
 | the hundreds of a world's number in the list of worlds and in its block (`WF_VER`, word EXT0 + 14; the land is the rest) | 0 the stores are lists of the block, 1 they are things of the land (`ll-stores`), 2 there are belts in it (`ll-belts`; a world gets it with its first belt or spout, one without keeps its 1). A game that knows the list but not the hundred shows the world and never plays it |
@@ -394,8 +394,58 @@ The owner: "queue up water physics ... so that it can spread around both the wat
 
 ### 5.2 Slag and clinker (wave 3)
 
-(Built on 5.1b.) A list of at most 32 fronts, two of them looked at a tick (about 1,000 units [PC]). It runs down first, then up to three blocks sideways, a step every 24 ticks. A cell that found no way is an ordinary glowing block. Water beside it, or a bucket on it: CLINKER. It lights what burns, and standing in it costs an ember a second and throws you back.
+(Built on 5.1b by `ll-flow`; what it is good for: 5.2b.) The first plan: a list of at most 32 fronts, two of them looked at a tick (about 1,000 units [PC]). It runs down first, then up to three blocks sideways, a step every 24 ticks. A cell that found no way is an ordinary glowing block. Water beside it, or a bucket on it: CLINKER. It lights what burns, and standing in it costs an ember a second and throws you back.
 Each step is a lamp set: 0.24 to 0.93 ms for a crater full of them [H], so two a tick are safe. Its surface moves by the clock (the picture flag of 5.8).
+
+### 5.2b What slag and clinker are good for, and the three fires (as built, `ll-slag`, 2027-01-01)
+
+File: `long_slag.ember`; lines in `long_fires` (`fi_rule`, `lf_use`), `long_flow` (the bucket), `long_kegs`, `use` (kiln), `creatures` (a step ahead). Nothing of it is saved: what counts are blocks, the
+bucket was in the section `FLOW` before, and the jet begins anew when one comes near. So no world changes its number, and older programs play on in such a world. Fires that burn stay lit, whatever their tower looks like.
+
+**The three questions.** Each is a sight, not a list of steps, and each answer leaves something else behind.
+
+- **Cinderlands.** Slag in the 3 x 3 cells round the bowl and round the top of its post chokes a flame (`SLAG CHOKES A FLAME: 8 LEFT`). The stair ends under that slag, so one climbs outside. Then:
+  *water* into the bowl runs over all of it and sets it; the water is scooped up again, a flame lights the bowl, and the tower is a dry black platform for good. Poured on the outer rim it sets only that, and the slag inside is walled in.
+  *A bucket of slag* goes into the bowl: that is the fire, no flame, no water. But the rim has been touched, and from then on the tower runs with slag down its walls, and the gift at its foot waits until somebody has cooled the rim after all (`NO CRATE STANDS IN SLAG / COOL THE RIM, AND THE GIFT COMES`). Without that the quick way was the best in every place.
+  *A keg* in the bowl blows the slag out of its bed, if one is six blocks away by then, on a pillar. One keg from inside, under the slag, blows half of it away, and the rest comes down the stair after you.
+- **The Kettles.** Every 40 seconds a jet of hot water leaps out of the pool and rains on the tower; three seconds before, the pool boils and rumbles. The bowl takes a flame only in the ten seconds after a jet, and from dry hands: who stood in it is wet
+  for longer than that, and his pot is out. So one waits under the turn of the stair and runs up. Or the jet is stopped: a stone *that no keg breaks* (slate brick, brick, clinker) on the vent or over the bowl; any other it throws off,
+  and an emberstone left in the bowl, too (they lie beside it). Or the pool is let out by a ditch two deep. A tower whose jet was not stopped is the quickest to light and the worst to fill a pot at. The first jet comes 15 seconds after one has come near, so nobody finds the bowl open by chance.
+- **The Pale Sands.** More than 12 blocks of sand in the upper six steps of the stair choke the flame; 42 lie there. By day the wind brings one through each of the twelve gaps between the teeth of the rim in turn, one every 18 ticks, to the column of the stair nearest to it.
+  With a slate spade one digs as fast as that and never wins: shut gaps (anything that does not fall; with all twelve shut the bot is through in 34 s, with four or five of them open it wins on one try and loses on another), or dig by night, when the wind rests and the cold bites, or shut some, put a keg three deep and be back with the flame before the sand is. An emberstone may wait in the bowl; it catches at the 12th.
+
+**Good for.** A bucket of slag is a flame for *any* bowl; what that land asks stays. A kiln or a hearth with slag beside it is lit with empty hands and burns a day and a half. Nothing that walks steps into slag: a ditch of it is a moat that is also the lamp
+(light 12), and no Gutterwing snuffs it. A kiln, a moat and a bowl are three uses for the one bucket, and it holds one. Poured on a bank it runs three blocks out over the water and sets: a way across, three blocks at a time, with nothing else in the satchel (twelve blocks in about a minute; a boat is quicker, a bridge needs blocks).
+CLINKER holds what throws: kegs and jets. Eight lie in the crate of a Cinderlands tower, whose neighbours are Kettles. A village that orders BLACK POWDER wants eight ash and then a bucket of slag scooped in the Cinderlands: before, it wanted a burning leaf, in the one land without leaves, and did not say so.
+
+**Nothing is taken without a warning.** Poured where thatch, a curtain, a crop, a rushlight, a keg or the pot stands within three blocks, the bucket asks: `SLAG WOULD BURN 2 THINGS HERE / PRESS AGAIN TO POUR IT OUT`. Slag crawls (a block in 48 ticks), glows and crackles.
+No fire takes the place of something that lies in a bowl (`SOMETHING LIES IN THE BOWL / TAKE IT OUT FIRST`): until now a crate in a bowl was gone with what it held.
+
+**From the draft of 2026-12-29** (`feat/ll-slag`) come three ideas: a count of the slag round the bowl, a vent with a clock, and sand that runs back. Not taken, and why: a bucket of slag that cools to clinker after a minute (it would take the moat and the kiln away from everybody who does not live beside
+the Cinderlands, and it takes what one owns without a sign); slag beside the bowl lights it by itself (any block put down near the rim sets the slag going, so the tower lit itself: no question); two vents that open beside a plugged one (nobody could see it); sand written into the stair every 90 ticks, unseen, wherever no board stands beside a cell (boards *in* the stair, and the sand came from nowhere);
+a look at 243 cells round each Rimer for slag (its light of 12 keeps them off already); nine words in the save.
+
+**The balance,** played by bots with buttons and sticks (`cairnlight_slag_test.cjs`), from some ten blocks off to the burning bowl, and then reckoned over 200 arrivals (is there a river on the way, are there kegs in the satchel, is a hard stone at hand, what hour is it):
+
+| Fire | Answer | Played | with goods and circumstances, the mean of 200 | cheapest in |
+|---|---|---|---|---|
+| Cinderlands | water | 15 s | 52 s | 58 % |
+| | a bucket of slag (25 s for the gift that waits) | 10 s | 45 s | 19 % |
+| | a keg in the bowl | 15 s | 58 s | 24 % |
+| Kettles | after the jet, with the pot | 16 s | 16 s | 56 % |
+| | a slate brick on the vent | 10 s | 29 s | 44 % |
+| | the pool let out | 40 s | 40 s | 0 % (what it has for itself: a spade is enough, and the tower is quiet for good) |
+| Pale Sands | all gaps shut, then dig | 34 s | 44 s | 33 % |
+| | six gaps shut, a keg, and be quick | 16 s | 54 s | 50 % |
+| | dig by night | 27 s | 187 s, most of it waiting for the night | 17 % |
+
+No answer costs less than half of the second best (0.87, 0.54, 0.81), and in each land another one than the usual is the cheapest in four places of ten or more.
+
+**Costs.** Units a tick, middle: away from the three towers 249,076 before, 249,289 after (a bare floor, drawn by the processor); beside a tower of the Kettles 127,741 and 130,059 (1 in 100: 149,613 and 156,459), of the Pale Sands with the wind in the stair 127,916 and 129,835,
+of the Cinderlands 126,056 and 126,269. The dearest tick of all play by bots: 755,000 of 2,000,000, in a flood; of random play 1,281,000 (one tick of the 60 rounds of seed 2). **Text:** 948,571 bytes before, 961,034 after. Pictures of blocks: none; sprite 61; five hints (49 of the 56 that the save's word holds).
+Not measured on the handheld: `romi_work/slag/bench` is ready (a walk round each tower, and the jet and the wind without a pause).
+
+**Tests:** `cairnlight_slag_test.cjs` (in the web gate, in five parts): untouched towers of the three lands, of the Emberwood and of the Teeth refuse every flame at every hour; the jet second by second; seven things that look like answers and are none; the uses; every answer played; random play at the three towers with saves, deaths and a machine that is switched off (20 seeds, two of them of 60 rounds). Each rule has a control.
 
 ### 5.3 Boat (wave 2)
 
@@ -688,9 +738,14 @@ No list of tasks: each new thing lies on the way of somebody who follows smoke, 
 | the village | after a fire caught, when one leaves its tower: `ITS VILLAGE STILL SLEEPS IN THE COLD / IT WAKES WHEN YOU COME: SOUTH-EAST`, and a small house comes and goes on the strip | `THE VILLAGE WAKES WITH ITS FIRE. / SPEAK TO THEM. THEY KNOW THE LAND` |
 | the boat | home's village gives boards and resin; one lies at the first river south of home | `A BOAT. A FLAME STAYS DRY IN IT.` |
 | the keg | the huts of every second march, the Emberwood's village | `A KEG BLOWS A HOLE IN THE LAND. / LIGHT IT WITH THE POT, THEN RUN` |
-| the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question comes in wave 3); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
+| the buried tower | the Pale Sands: the dune reaches the bowl's rim, so the bowl itself is free (its own question: 5.2b); two kegs beside it empty the stairwell | `THE PALE SANDS BURY THEIR TOWER. / WALK UP THE DUNE TO ITS BOWL` |
 | the leaves | the Emberwood's bowl | `LIGHT IT ANYWAY? PRESS ONCE MORE / THE LEAVES BURN. THE WOOD STAYS BARE` |
 | the lights | from any tower by night | none: a village that is awake is a handful of sparks on the horizon |
+| slag at a bowl (wave 3) | as one enters the Cinderlands, where the last river is not far behind | `THE CINDERLANDS. A BOWL IN SLAG. / BRING A BUCKET: OF WATER, OR OF SLAG` |
+| the jet | forty blocks from a cold tower of the Kettles | `HOT WATER LEAPS OVER THIS BOWL. / SHELTER IN THE STAIR, THEN BE QUICK` |
+| the wind in the sand | when the first block is blown back into the stair | `THE WIND POURS SAND BACK IN. / SHUT THE GAPS IN THE RIM. NIGHTS REST` |
+| a bucket of slag | when it is filled for the first time | `SLAG: NO NIGHT CREATURE CROSSES IT / IT LIGHTS A BOWL, AND FEEDS A KILN` |
+| clinker | when slag sets within twelve blocks, or a block of it is picked up | `CLINKER: SLAG THAT MET WATER. / NO KEG, NO JET MOVES IT. A WAY ACROSS` |
 
 USE has one answer, in this order: a creature, an open door you look through, the boat (never when a bowl, a crate, the pot, the bell, a keg or a Wick is under the crosshair), a Wick, a keg, the fires and the pot, the block.
 
@@ -736,7 +791,7 @@ fn ll_load_save(a: u8[], at: i64, end: i64)
 | 2 | `ll-folk` | Wicks, a village that wakes | `long_folk` | 7 |
 | 2 | `ll-glow` | lamps in the pixel, glowing and sliding pictures, far shade, lamps on the horizon, the far map sent by thin rectangles | the picture | 9 |
 | 3 | `ll-flow` | water and slag that spread, fall and run dry: one mechanism in the console, the bucket, what it pushes and puts out (5.1b); first in this wave | `console_vox_flow`, the words, `long_flow` | 10 |
-| 3 | `ll-slag` | slag, clinker, bucket, the last three fires, the balance test | `long_slag`, `long_fires` | 7 |
+| 3 | `ll-slag` (built 2027-01-01) | the last three fires, what slag and clinker are good for, the balance test | `long_slag`, `long_fires` | 7 |
 | 3 | `ll-orders` | loads, boards, stages 1 to 3, workshop, harbour | `long_orders`, `long_folk` | 8 |
 | 3 | `ll-glass` | clear blocks: light, bend, tint | the picture, the words | 8 |
 | 3 | `ll-keep` | a land number a region, one moment for the save | `console_vox_region`, `console_land` | 6 |

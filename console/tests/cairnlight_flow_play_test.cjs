@@ -40,6 +40,7 @@ const OPS = `
     if (op == 211) { fi_ps = FP_HAND; g_pot = FI_POT_MAX; g_wet = 0; g_wet_until = 0; g_warm = 600; }
     if (op == 212) { fi_sync(); tracen(fi_burns(load(51), load(52)) ? 1 : 0); }
     if (op == 213) { for (let mut y: i64 = load(52); y <= load(54); y += 1) { tracen(vox_get(load(51), y, load(53))); } }
+    if (op == 214) { fi_sync(); tracen(fi_try(fi_ti(load(51), load(52)), true, true) ? 1 : 0); }
     if (op == 220) { let bid: i64 = bt_put(load(51), load(52), load(53), 2048); bo_board(bid); tracen(bid); }
     if (op == 221) { tracen(bt_on ? 1 : 0); tracen(bt_px); tracen(bt_pz); }
 `;
@@ -217,6 +218,9 @@ async function tower(kind, name) {
   if (cinder) { await box(s, bx, by, bz - 4, bx, by, bz - 3, K.B_LOAM); for (let k = 0; k <= 13; k++) { await set(s, bx, by - k, bz - 5 - k, K.B_LOAM); await box(s, bx, by - k + 1, bz - 5 - k, bx, by - k + 3, bz - 5 - k, 0); } }
   else if (FREE.has(await get(s, bx, foot - 1, bz - 3))) for (let k = 0; k < 3; k++) await box(s, bx, foot - 4, bz - 3 - k, bx, foot - 1 - k, bz - 3 - k, K.B_LOAM);
   if (cinder) await tele(s, bx, by - 12, bz - 18, 0, 0); else await tele(s, bx, foot, bz - 3, 0, 0);
+  if (cinder) {          // (the slag round the post chokes a flame since 2027-01-01: a bucket of water into the bowl sets it, and is taken out again)
+    await cmd(s, 211); check(!(await ask(s, 214, mx, mz))[0], name + ': the slag that is left round the bowl chokes a flame'); await set(s, bx, by, bz, K.B_WATER); await run(s, 600); await set(s, bx, by, bz, 0); await run(s, 400); await cmd(s, 21, 600, 0);
+  }
   await run(s, 5); await cmd(s, 211); const near = await climb(s, B, cinder); await cmd(s, 211);
   const lit = near < 6 && await light(s, B, mx, mz); const o = await run(s, 300);
   check(lit && o.mode === 2, name + ': the bot climbs it and lights the bowl, and stands there well five seconds later (warmth ' + o.warm + ')');

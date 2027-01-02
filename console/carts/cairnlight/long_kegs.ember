@@ -93,7 +93,7 @@ fn lk_hard(k: i64) -> bool {
     return k == B_CAIRN || k == B_BRICKS || k == B_SLATEBRICK || k == B_CLINKER || k == B_KEEL || k == B_GLAZED || k == B_WAYSTONE || k == B_FIRE || k == B_KEG || is_water(k) || k == B_POT || is_slag(k) || k == B_BELL || k == B_BOARD;      // (the bell and the order board are a village's, not a player's: they stay)
 }
 fn lk_soft(k: i64) -> bool { return k > 0 && k < 128 && !lk_hard(k) && hardness(k) > 0; }
-fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && !is_water(v) && v != B_KEG && v != B_POT; }
+fn lk_wall(v: i64) -> bool { return v > 0 && lk_hard(v) && !is_water(v) && !is_slag(v) && v != B_KEG && v != B_POT; }
 fn lk_flame(v: i64) -> bool { return v == B_BLAZE || v == B_FIRE || is_slag(v) || v == B_POT || v == B_RUSH; }
 fn lk_hash(x: i64, y: i64, z: i64) -> i64 { return hash(x * 31 + y, z * 17 + lk_tk) & 0xFFFF; }
 
@@ -354,11 +354,11 @@ fn lk_balls(cx0: i64, cy0: i64, cz0: i64) -> i64 {
             if (((m >> b) & 1) == 0) { continue; }
             m = m & (0 - 1 - (1 << b));
             let kind: i64 = half * 64 + b;
-            if (!lk_soft(kind)) { continue; }
+            if (!lk_soft(kind) && !is_slag(kind)) { continue; }          // (slag is blown out of its bed, and nothing of it is left to pick up)
             lk_kinds += 1;
             let n: i64 = vox_ball(cell(cx0, cy0, cz0), 12, B_AIR, kind);
             changed += n;
-            if (n > 0) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
+            if (n > 0 && !is_slag(kind)) { lk_loot_add(drop_of(kind), (n * drop_count(kind) + 1) / 2); }
         }
     }
     return changed;
