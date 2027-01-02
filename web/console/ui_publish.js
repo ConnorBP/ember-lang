@@ -158,12 +158,15 @@
     function readDraft(id) { try { return JSON.parse(env.keep.get(id) || 'null') || {}; } catch (e) { return {}; } }
     function writeDraft(id, d) { env.keep.set(id, JSON.stringify(d)); }
 
+    function nothing() { /* all that was typed is kept */ }
+    var keep = nothing;                              // what was typed in the last moment, kept when the window is closed or the page is left
+    window.addEventListener('pagehide', function () { keep(); });
     async function open() {
       var game = env.game(), acc = env.account();
       if (acc.user && !acc.mine.length) { await env.refreshMine(); acc = env.account(); }
       var b = env.bundle();
       if (!b.ok) { brokenImport(b); return; }
-      dlg = U.open({ title: 'Publish ' + game.title, cls: 'dlg-publish', back: env.backTo(), build: function (body, close, d) { form(body, d, game, b); }, focus: '.pb-title', onClose: function () { dlg = null; } });
+      dlg = U.open({ title: 'Publish ' + game.title, cls: 'dlg-publish', back: env.backTo(), build: function (body, close, d) { form(body, d, game, b); }, focus: '.pb-title', onClose: function () { dlg = null; keep(); } });
     }
     function brokenImport(b) {
       var r = (b.rows || []).filter(function (x) { return x && x.kind === 'import'; })[0];
@@ -186,10 +189,10 @@
       if (!v.picture) v.picture = env.bestPicture();
 
       function save() {
-        clearTimeout(timer);
+        clearTimeout(timer); keep = nothing;
         writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, picture: v.picture && !v.letter ? API.bytesToBase64(v.picture) : undefined });
       }
-      function saveSoon() { clearTimeout(timer); timer = setTimeout(save, 250); }
+      function saveSoon() { clearTimeout(timer); timer = setTimeout(save, 250); keep = save; }
       function slug() { return v.live || v.slug || addressOf(v.title); }
       function owned() { return env.account().mine.filter(function (c) { return c.slug === slug(); })[0] || null; }
       function author() { var a = env.account(), o = owned(); return a.user ? (o && o.author && a.user.role === 'admin' ? o.author : a.user.handle.slice(0, MAX_AUTHOR)) : ''; }

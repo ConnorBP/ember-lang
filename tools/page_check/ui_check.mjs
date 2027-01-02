@@ -17,7 +17,10 @@ const S = start(9481, 9491), { check, root, OUT } = S;
 const { createMarketServer } = createRequire(import.meta.url)(path.join(root, 'tools', 'market', 'server.cjs'));
 const games = fs.mkdtempSync(path.join(OUT, 'games.'));
 fs.cpSync(path.join(root, 'market', 'carts'), games, { recursive: true });
-const market = createMarketServer({ cartsDir: games, staticWebDir: path.join(root, 'web', 'console'), allowDevAuth: true, rateLimitMax: 1000, env: {} });
+const market = createMarketServer({ cartsDir: games, staticWebDir: path.join(root, 'web', 'console'), allowDevAuth: true, rateLimitMax: 1000, env: { EMBER_NEW_AUTHOR_CARTS: '50' } });   // (a new account may have two games in its first week: here one account makes them all)
+let refusal = null;                                   // what the Market says to the next games instead of taking them
+{ const real = market.listeners('request'); market.removeAllListeners('request');
+  market.on('request', (a, b) => { if (refusal && a.method === 'POST' && a.url.endsWith('/carts')) { a.resume(); b.writeHead(refusal.status, { 'content-type': 'application/json' }); b.end(JSON.stringify({ ok: false, error: refusal.error })); } else real.forEach((f) => f.call(market, a, b)); }); }
 await new Promise((ok) => market.listen(0, '127.0.0.1', ok));
 const SITE = 'http://127.0.0.1:' + market.address().port + '/';
 await S.begin();
@@ -41,7 +44,7 @@ const wideEnough = () => ev("!document.documentElement.classList.contains('ph')"
 // that became two, a target that is too small
 const TROUBLE = (min) => `(function () {
   const bad = [], name = function (e) { return (e.id ? '#' + e.id : e.className) + ' "' + (e.getAttribute('aria-label') || e.textContent || e.value || '').trim().slice(0, 24) + '"'; };
-  const seen = function (e) { return e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const seen = function (e) { return e.getClientRects().length > 0 && e.checkVisibility({ visibilityProperty: true }); };   // (what a closed <details> holds has a box, too)
   const rows = Array.prototype.filter.call(document.querySelectorAll('#toolbar, .ws-tabs, .codebar-tools, .topbar'), seen);
   rows.forEach(function (row) {
     const kids = Array.prototype.filter.call(row.querySelectorAll('button'), function (b) { return seen(b) && !b.closest('.pop'); }), box = kids.map(function (b) { return b.getBoundingClientRect(); });
@@ -56,8 +59,9 @@ const TROUBLE = (min) => `(function () {
     const r = b.getBoundingClientRect(), side = b.closest('.ws-tabs, .ft-scroll');          // (a strip that scrolls sideways may run on)
     if (!side && (r.left < -0.5 || r.right > innerWidth + 0.5)) bad.push(name(b) + ' is outside the window');
     if (b.tagName === 'BUTTON' && !b.matches('.og-game, .chip')) {
-      const t = document.createRange(); t.selectNodeContents(b);
-      const lines = Array.prototype.filter.call(t.getClientRects(), function (x) { return x.width > 1 && x.height > 6; }).map(function (x) { return x.top + x.height / 2; });
+      const lines = [], w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);                 // where its words stand; what only a screen reader hears takes no room
+      for (let n = w.nextNode(); n; n = w.nextNode()) { const t = document.createRange(); t.selectNodeContents(n); if (!n.data.trim() || n.parentNode.getBoundingClientRect().width < 2) continue;
+        Array.prototype.forEach.call(t.getClientRects(), function (x) { if (x.width > 1) lines.push(x.top + x.height / 2); }); }
       if (lines.length && Math.max.apply(null, lines) - Math.min.apply(null, lines) > 9) bad.push(name(b) + ' is broken over two lines');
       if (b.scrollWidth > b.clientWidth + 1 && !b.matches('#btnGame')) bad.push(name(b) + ' is cut off');
     }
@@ -75,7 +79,7 @@ await S.section('rows', async () => {
     const min = phone ? 44 : 32;
     const look = async (what) => { await still(); const bad = await evj(TROUBLE(min)); check(bad.length === 0, w + ' px, ' + what + ': one line each, whole, inside the window, ' + min + ' px or more' + (bad.length ? ': ' + bad.slice(0, 6).join('; ') : '')); };
     await look('the page');
-    if (phone) { await press('.ph-tab:nth-child(2)'); await wait("document.activeElement", 2000); await S.g.send('Runtime.evaluate', { expression: '0' }); await look('the code'); await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 3000); }
+    if (phone) { await press('.ph-tab:nth-child(2), .ph-fab'); await wait("EP.App.phone.stack()[0] === 'code'", 3000); await look('the code'); await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 3000); }
     const open = async (sel, dlg) => {
       if (phone) { await press('.ph-tab:nth-child(5), .ph-fab'); if (await ev("!document.querySelector('.ph-menu.ph-open')")) await press('.ph-head > .ph-ibtn:last-child'); await still(); }
       await press(sel); check(await wait(`document.querySelector(${q(dlg)})`, 8000), w + ' px: ' + sel + ' opens ' + dlg);
@@ -98,8 +102,7 @@ await S.section('rows', async () => {
 const CONTROLS = (area) => `(function () {
   const list = [], root = document.querySelector(${q(area)});
   Array.prototype.forEach.call(root.querySelectorAll('button, a[href], input, select, textarea, summary, [role=button], [role=slider], [role=tab], [contenteditable=true]'), function (e) {
-    const s = getComputedStyle(e);
-    if (!e.getClientRects().length || s.visibility === 'hidden' || e.disabled || e.closest('[inert], [hidden], [aria-hidden=true]')) return;
+    if (!e.getClientRects().length || !e.checkVisibility({ visibilityProperty: true }) || e.disabled || e.closest('[inert], [hidden], [aria-hidden=true]')) return;
     const lab = e.labels && e.labels.length ? e.labels[0].textContent : '', by = (e.getAttribute('aria-labelledby') || '').split(' ').map(function (i) { const n = document.getElementById(i); return n ? n.textContent : ''; }).join(' ');
     const name = (e.getAttribute('aria-label') || by.trim() || lab || e.textContent || e.getAttribute('title') || e.getAttribute('placeholder') || '').trim();
     if (!e.__ctl) e.__ctl = ++window.__ctls;
@@ -110,13 +113,13 @@ const CONTROLS = (area) => `(function () {
 })()`;
 const HERE = "(function () { const a = document.activeElement; if (a && !a.__ctl) a.__ctl = ++window.__ctls; return a && a !== document.body ? a.__ctl : 0; })()";
 // Tab from the top of the page until the round is through; the code takes Tab for itself and gives it back after Esc
-async function round(most = 400) {
+async function round(most = 400, back = 0) {                              // back: 8 (Shift) goes the other way round
   const met = new Set(); let none = 0;
   await ev("(function () { if (document.activeElement) document.activeElement.blur(); window.getSelection().removeAllRanges(); const a = document.body; a.tabIndex = -1; a.focus(); a.removeAttribute('tabindex'); })()");
   for (let i = 0; i < most; i++) {
     const edit = await ev("!!window.EP && !!EP.App.editor() && document.activeElement === EP.App.editor().textarea");
     if (edit) for (const t of ['rawKeyDown', 'keyUp']) await S.g.send('Input.dispatchKeyEvent', { type: t, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    for (const t of ['rawKeyDown', 'keyUp']) await S.g.send('Input.dispatchKeyEvent', { type: t, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+    for (const t of ['rawKeyDown', 'keyUp']) await S.g.send('Input.dispatchKeyEvent', { type: t, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: back });
     const at = await ev(HERE);
     if (!at) { if (++none > 2) break; continue; }
     if (met.has(at) && i > 3 && none) break;
@@ -125,7 +128,9 @@ async function round(most = 400) {
   return met;
 }
 const judge = async (what, area, most) => {
-  const list = await evj(CONTROLS(area)), met = await round(most), nameless = list.filter((c) => !c.name), missed = list.filter((c) => !c.skip && !met.has(c.id));
+  const list = await evj(CONTROLS(area)), met = await round(most);
+  if (list.some((c) => !c.skip && !met.has(c.id))) (await round(20, 8)).forEach((i) => met.add(i));   // what stands behind the code: Esc leads from the code to the console, so it is reached from the end of the page
+  const nameless = list.filter((c) => !c.name), missed = list.filter((c) => !c.skip && !met.has(c.id));
   return { n: list.length, nameless, missed, say: what + ' (' + list.length + ' controls)' + (nameless.length ? ', without a name: ' + nameless.slice(0, 5).map((c) => c.what).join(', ') : '') + (missed.length ? ', not reached: ' + missed.slice(0, 6).map((c) => c.what).join(', ') : '') };
 };
 
@@ -171,7 +176,7 @@ const mainWord = () => ev("document.querySelector('.dlg-publish [data-act=publis
 const out = () => wait("document.querySelector('.dlg-publish .pb-done, .dlg-publish.pb-done, .pb-done')", 20000);
 
 await S.section('publish', async () => {
-  for (const [w, h, phone, title, slug] of [[1280, 800, false, 'Star Hopper', 'star_hopper'], [390, 844, true, 'Moon Hopper', 'moon_hopper']]) {
+  for (const [w, h, phone, title, slug] of [[1280, 800, false, 'Comet Rider', 'comet_rider'], [390, 844, true, 'Moon Rider', 'moon_rider']]) {
     const T = (x) => 'publish, ' + w + ' px: ' + x;
     await fresh(w, h, phone); await ev(EDIT('// my own\n'));
     presses = 0;
@@ -210,19 +215,20 @@ await S.section('publish', async () => {
   await type('#pb-news', 'A longer tail.'); await type('#pb-line', 'Fly it as high as the thread goes.');
   await esc(); await wait("!document.querySelector('.dlg-publish')", 3000);
   await go('?cart=hello'); await press('#btnGame'); await press('.dlg-open-game [data-game=my_paper_kite]'); await wait("EP.App.state.cartId === 'my_paper_kite' && EP.App.state.loaded", 10000);
+  const shown = () => ev("[EP.App.state.cartId].concat(Array.prototype.map.call(document.querySelectorAll('.dlg h2'), function (x) { return x.textContent; })).join(' | ')");
   const reopen = async () => { await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 5000); await press('#btnPublish'); await publishOpen(); };
   await reopen();
-  check((await field('pb-news')) === 'A longer tail.' && /as the thread goes/.test(await field('pb-line')), 'publish: closed and the page loaded anew, both sentences are still there');
-  await ev("window.__f = window.fetch; window.fetch = function (u, o) { return o && o.method === 'POST' && /\/carts$/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ ok: false, error: 'this name was used by another cart; ask an admin' }), { status: 403 })) : window.__f.apply(window, arguments); }; 1");
+  check((await field('pb-news')) === 'A longer tail.' && /as the thread goes/.test(await field('pb-line')), 'publish: closed and the page loaded anew, both sentences are still there (' + await shown() + ')');
+  refusal = { status: 403, error: 'this name was used by another cart; ask an admin' };
   await press('.dlg-publish [data-act=publish]');
   check(await wait("!document.getElementById('pb-title-err').hidden && /Give yours another title/.test(document.getElementById('pb-title-err').textContent)", 8000), 'publish: a refusal about the name stands at the title, in a sentence (' + await ev("document.getElementById('pb-title-err').textContent") + ')');
   check((await field('pb-news')) === 'A longer tail.' && !/cart|admin/.test(await ev("document.getElementById('pb-title-err').textContent")), 'publish: and nothing typed is gone, nothing of the server\'s words is shown');
-  await ev('window.fetch = window.__f; 1');
+  refusal = null;
   await press('.dlg-publish [data-act=publish]'); await out();
   { const c = await inMarket('paper_kite'); check(!!c && c.version === '2.0.0' && c.changelog === 'A longer tail.', 'publish: the same button sends it after that: version 2 is out ' + JSON.stringify(c && [c.version, c.changelog])); }
   // the control: a draft that is wiped is missed
   await esc(); await reopen(); await type('#pb-line', 'Gone in a moment.'); await sleep(400); await esc();
-  await ev("localStorage.removeItem('ember-pocket:v1:publish:my_paper_kite')"); await reopen();
+  await ev("localStorage.removeItem('ember-pocket:v1:publish:my_paper_kite')"); await go('?cart=my_paper_kite'); await wait("EP.App.state.cartId === 'my_paper_kite'", 10000); await reopen();
   check((await field('pb-line')) !== 'Gone in a moment.', 'control: with the kept text taken away the sentence is gone (' + await field('pb-line') + ')');
   await esc();
 });
@@ -247,7 +253,7 @@ await S.section('market', async () => {
   check((await ev("document.getElementById('previewBar').hidden")) && !/market_cart/.test(await ev('location.search')), 'market: with another game open the line is gone, and so is the game from the address (' + await ev('location.search') + ')');
   // on a phone the same, as the button over the bar
   await fresh(390, 844, true, '?market_cart=bare_bones');
-  check(await wait("document.querySelector('.ph-chip') && !document.querySelector('.ph-chip').hidden && /Bare Bones/.test(document.querySelector('.ph-chip').textContent)", 20000), 'market: on a phone the name stands over the bar (' + await ev("(document.querySelector('.ph-chip') || {}).textContent") + ')');
+  check(await wait("document.querySelector('.ph-chip') && !document.querySelector('.ph-chip').hidden && /^Bare Bones by .+ Market$/.test(document.querySelector('.ph-chip').textContent)", 20000), 'market: on a phone the name and the author stand over the bar (' + await ev("(document.querySelector('.ph-chip') || {}).textContent") + ')');
   await S.shot('market_link_phone');
   // one that is not there
   await fresh(1280, 800, false, '?market_cart=no_such_game');

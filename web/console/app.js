@@ -4636,7 +4636,8 @@
     if (LIVE) return;                                // the live line (agent/live_page.js) says what there is to say
     const fromMarket = !lockedCart() && marketGame && marketGame.id === cartId ? marketGame : null;
     if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : fromMarket ? { title: fromMarket.title, author: fromMarket.author, more: fromMarket.more } : null);
-    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : fromMarket ? fromMarket.title : '', fromMarket ? { before: '', after: 'Market', label: fromMarket.title + (fromMarket.author ? ' by ' + fromMarket.author : '') + '. More in the Market', tap: fromMarket.more } : null);
+    const whose = fromMarket ? fromMarket.title + (fromMarket.author ? ' by ' + fromMarket.author : '') : '';
+    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : whose, fromMarket ? { before: '', after: 'Market', label: whose + '. More in the Market', tap: fromMarket.more } : null);
   }
   // another game than the one a link to the Market brought: its line goes, and its address with it, so that a reload opens what was open
   function leaveMarketGame() {
