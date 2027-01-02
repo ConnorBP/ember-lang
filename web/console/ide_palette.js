@@ -215,7 +215,7 @@
     var list = el('ul', 'pl-list', root); list.setAttribute('aria-label', 'The 16 colours of the cart');
     var warns = el('ul', 'pl-warn', root); warns.setAttribute('aria-label', 'Colours that are hard to tell apart');
     var acts = el('div', 'pl-acts', root);
-    var addBtn = el('button', 'tb-btn pl-add', acts, 'Give it its own colours'); addBtn.type = 'button'; addBtn.hidden = true;
+    var addBtn = el('button', 'tb-btn tb-main pl-add', acts, 'Give it its own colours'); addBtn.type = 'button'; addBtn.hidden = true;
     var resetBtn = el('button', 'tb-btn pl-reset', acts, 'Reset the game to see it'); resetBtn.type = 'button'; resetBtn.hidden = true;
     var other = el('button', 'tb-btn pl-open', acts, 'Open the file'); other.type = 'button'; other.hidden = true;
 
@@ -258,6 +258,7 @@
       locate();
       warns.textContent = '';
       addBtn.hidden = true; other.hidden = true; resetBtn.hidden = true;
+      root.classList.toggle('pl-none', !st.found);
       var ro = host.readOnly && host.readOnly();
       if (!st.found) {
         list.textContent = ''; st.rows = [];

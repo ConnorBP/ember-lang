@@ -113,6 +113,19 @@
     img.data.set(px); ctx.putImageData(img, 0, 0);
     return off;
   }
+  // The middle of a screen (fb: 160 x 144 colour numbers, rgb: 16 colours as 0xrrggbb), six by six pixels to one. Of the colours in such a square the one counts that
+  // is there most, and a bright or strong one counts more than a dark one: the mean would be a dark blur. null when the screen is empty.
+  function screenPicture(fb, rgb) {
+    var out = new Uint8ClampedArray(24 * 24 * 4), weight = rgb.map(function (v) { var r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255; return 0.25 + (0.3 * r + 0.59 * g + 0.11 * b) / 255 + (Math.max(r, g, b) - Math.min(r, g, b)) / 255; }), seen = {};
+    for (var y = 0; y < 24; y++) for (var x = 0; x < 24; x++) {
+      var n = new Array(16).fill(0), best = 0, top = -1, i;
+      for (i = 0; i < 36; i++) n[fb[(y * 6 + (i / 6 | 0)) * 160 + 8 + x * 6 + i % 6] & 15]++;
+      for (i = 0; i < 16; i++) if (n[i] * weight[i] > top) { top = n[i] * weight[i]; best = i; }
+      seen[best] = 1;
+      var o = (y * 24 + x) * 4, v = rgb[best]; out[o] = v >> 16 & 255; out[o + 1] = v >> 8 & 255; out[o + 2] = v & 255; out[o + 3] = 255;
+    }
+    return Object.keys(seen).length > 1 ? API.encodeBmp24x24(out) : null;
+  }
   // a picture of any size and shape: its middle square, made small in halves so that nothing flickers
   function fromFile(file) {
     return createImageBitmap(file).then(function (b) {
@@ -400,6 +413,6 @@
     return { open: open, isOpen: function () { return !!dlg; } };
   }
 
-  EP.Publish = { create: create, words: words, check: check, plain: plain, addressOf: addressOf, nextVersion: nextVersion, sayVersion: sayVersion, kindWord: kindWord, KINDS: KINDS, TROUBLE: TROUBLE, drawPicture: drawPicture };
+  EP.Publish = { create: create, words: words, check: check, plain: plain, addressOf: addressOf, nextVersion: nextVersion, sayVersion: sayVersion, kindWord: kindWord, KINDS: KINDS, TROUBLE: TROUBLE, drawPicture: drawPicture, screenPicture: screenPicture };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.Publish;
 })();

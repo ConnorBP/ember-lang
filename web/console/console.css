@@ -1443,7 +1443,7 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-pub-row-acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .ep-mkt-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
 .ep-mkt-search { flex: 1 1 180px; min-width: 140px; }
-.ep-mkt-filter { flex: 0 1 130px; min-width: 110px; }
+.ep-mkt-filter { flex: 0 1 auto; width: auto; max-width: 220px; }
 .ep-mkt-board-in { flex: 1 1 120px; max-width: 180px; }
 .ep-mkt-star-on { color: #b36a00; }
 :root[data-theme=dark] .ep-mkt-star-on { color: #ffb53d; }

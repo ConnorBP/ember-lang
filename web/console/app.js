@@ -4930,6 +4930,7 @@
     kept.push({ cart: cartId, fb: framebuffer().slice(), rgb: rgb.slice() });
     if (kept.length > 12) kept.shift();
   }
+  function screenNow() { try { return !M || crashed || cartId === 'launcher' ? null : EP.Publish.screenPicture(framebuffer(), shownRgb() || CONSOLE_RGB); } catch (e) { return null; } }
   function bestPicture() {
     let best = null, top = -1;
     try {
@@ -4944,9 +4945,9 @@
         const score = light + colour + 6 * used;       // (a screen of one bright colour says less than one with many)
         if (score > top) { top = score; best = k; }
       });
-      if (best) return EP.HandheldExport.bmpFromIndexed(best.fb, 160, 144, best.rgb) || handheldPicture();
+      if (best) return EP.Publish.screenPicture(best.fb, best.rgb);
     } catch (e) { /* the screen as it is */ }
-    return handheldPicture();
+    return screenNow();
   }
   function exportForHandheld() {
     const H = EP.HandheldExport;
@@ -5165,7 +5166,7 @@
       account: acc, refreshAccount: function () { return authUi.refreshAuth(); }, refreshMine: function () { return authUi.fetchMyCarts(); },
       signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.'); },
       send: function (p) { return authUi.send(p); },
-      picture: handheldPicture, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
+      picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
       keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
       pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },

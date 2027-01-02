@@ -92,6 +92,8 @@
         return { path: x.path, off: x.block.open + 4, id: r.id, name: r.name, g: p.ok ? p : null };
       }).sort(function (a, b) { return (a.id < 0 ? 99 : a.id) - (b.id < 0 ? 99 : b.id); });
     }
+    // what the code calls it, in words: S_COIN_A is "coin a" (the letters that all names of a game begin with say nothing)
+    function words(name) { return name.toLowerCase().replace(/^(s|sp|spr|sprite|img|gfx)_/, '').replace(/_/g, ' '); }
     function picture(g, rgba) {
       var c = h('canvas', 'sw-pic'), x = c.getContext('2d'), k = Math.max(1, Math.floor(64 / Math.max(g.w, g.h)));
       c.width = g.w; c.height = g.h; c.style.width = g.w * k + 'px'; c.style.height = g.h * k + 'px';
@@ -141,9 +143,9 @@
         b.classList.add('sw-one'); b.dataset.id = s.id;
         var pic = h('span', 'sw-frame'); if (s.g) pic.appendChild(picture(s.g, pal)); else pic.appendChild(U.icon('warn'));
         b.appendChild(pic);
-        var n = h('span', 'sw-n'); n.appendChild(h('b', '', s.id >= 0 ? String(s.id) : '?')); if (s.name) n.appendChild(h('span', '', s.name.toLowerCase().replace(/_/g, ' ')));
+        var n = h('span', 'sw-n'); n.appendChild(h('b', '', s.id >= 0 ? String(s.id) : '?')); if (s.name) n.appendChild(h('span', '', words(s.name)));
         b.appendChild(n);
-        b.setAttribute('aria-label', 'Sprite ' + (s.id >= 0 ? s.id : '') + (s.name ? ', ' + s.name : '') + (s.g ? ', ' + s.g.w + ' by ' + s.g.h : ', cannot be read'));
+        b.setAttribute('aria-label', 'Sprite ' + (s.id >= 0 ? s.id : '') + (s.name ? ', ' + words(s.name) : '') + (s.g ? ', ' + s.g.w + ' by ' + s.g.h : ', cannot be read'));
         b.title = s.g ? s.g.w + ' x ' + s.g.h : 'This one has a mistake in its text. Press to see it.';
         wall.appendChild(b);
       });

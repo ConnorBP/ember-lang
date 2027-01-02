@@ -686,7 +686,7 @@
       E.undoBtn.disabled = ro || !hasMap || !undo.canUndo();
       E.redoBtn.disabled = ro || !hasMap || !undo.canRedo();
       for (i = 0; i < editBtns.length; i++) {
-        if (editBtns[i] === E.newBtn) editBtns[i].disabled = ro;
+        if (editBtns[i] === E.newBtn || editBtns[i] === E.firstBtn) editBtns[i].disabled = ro;
         else editBtns[i].disabled = ro || !hasMap;
       }
       E.wIn.disabled = ro || !hasMap;
