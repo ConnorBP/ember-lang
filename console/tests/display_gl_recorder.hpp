@@ -62,6 +62,7 @@ struct Rec {
   int max_tex = 4096;
   bool compile_ok = true;
   bool error_on_teximage = false; // the next TexImage2D raises GL_INVALID_VALUE (0x501)
+  bool keep_log = true;           // false: no line and no count for each call (a test that makes some ten thousand starts)
   // results
   std::vector<std::string> log;                     // one "Name(args)" line per call
   std::vector<std::string> lint;                    // strict-GLES2 violations
@@ -110,6 +111,7 @@ inline std::string fbo_role(unsigned f) {
 }
 inline void lint(const std::string& s) { g->lint.push_back(s); }
 inline void L(const char* fn, std::initializer_list<double> a = {}) {
+  if (!g->keep_log) return;
   std::string s = fn;
   s += "(";
   bool first = true;

@@ -143,6 +143,7 @@ struct Start {
 };
 static Start run(Driver& d, const std::string& dir, const Plan& p, Way most) {
   rec::Rec R;
+  R.keep_log = false;
   rec::g = &R;
   D = &d;
   Start s;
@@ -180,6 +181,7 @@ static Start run(Driver& d, const std::string& dir, const Plan& p, Way most) {
       if (i + 1 == p.lose_at) {
         dg->context_lost();
         R = rec::Rec();
+        R.keep_log = false;
         d.images.clear(); d.halos.clear(); d.of.clear(); d.reads = d.dispatches = 0; d.built.clear();
         if (p.hang_in_new >= 0) d.hang_at = d.calls + p.hang_in_new;
         up = dg->init(table(), err);

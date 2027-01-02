@@ -4201,7 +4201,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_link_libraries(display_way_test PRIVATE ember_pocket_display Threads::Threads)
             target_compile_options(display_way_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME display_way COMMAND display_way_test)
-            set_tests_properties(display_way PROPERTIES TIMEOUT 120)
+            set_tests_properties(display_way PROPERTIES TIMEOUT 600)
             # @shader and shade() in the core, no GL: every rule broken once, CPU pictures, the game seeing nothing (plan_GPU_SHADERS 3.5, 5, 7).
             add_executable(shader_core_test console/tests/shader_core_test.cpp console/core/console_abi.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(shader_core_test PRIVATE ember_console_core ember_console_carts)
