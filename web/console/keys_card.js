@@ -2,7 +2,7 @@
  * It shows what THIS game reads (X and Y, the shoulders, the sticks only where the code asks for them), and the buttons of a gamepad instead when one is connected.
  *   usesOf(text) -> { bits: { 8: true, ... }, sticks: [left, right], unsure }      pure: what the code of a game reads
  *   place(v) -> [{ x, y, w, h, why }]      pure: where the card may lie, the best first: never outside the window, never over the picture of the game or the ? itself
- *   create(env) -> { draw(), layout() }    env: { card, keys (the KEYMAP of app.js), code() -> the game's text, pad() -> the gamepad or null, touch() -> only a finger, screen(), shell(), button(), floor() } */
+ *   create(env) -> { draw(), layout() }    env: { card, keys (the KEYMAP of app.js), code() -> the game's text, pad() -> the gamepad or null, touch() -> only a finger, screen(), shell(), button(), floor(), safe() } */
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
@@ -40,14 +40,14 @@
     return r;
   }
 
-  // v: { w, h (the window), floor (its lower edge, or the top of a bar there), screen, shell, button: { l, t, r, b } }
+  // v: { w, h (the window), safe: { l, t, r, b } (what a notch and a round corner take of it), floor (its lower edge, or the top of a bar there), screen, shell, button: { l, t, r, b } }
   function place(v) {
-    var G = 8, low = v.floor - G, s = v.screen, c = v.shell, mid = (v.button.t + v.button.b) / 2, all = [
-      { why: 'beside the handheld', x: c.r + G, y: G, w: v.w - G - (c.r + G), h: low - G, from: mid },
-      { why: 'under the picture', x: G, y: s.b + G, w: v.w - 2 * G, h: low - (s.b + G), to: v.button.r },
-      { why: 'right of the picture', x: s.r + G, y: G, w: v.w - G - (s.r + G), h: low - G, from: mid },
-      { why: 'left of the picture', x: G, y: G, w: s.l - 2 * G, h: low - G, from: mid },
-      { why: 'over the picture', x: G, y: G, w: v.w - 2 * G, h: s.t - 2 * G, to: v.button.r }
+    var G = 8, safe = v.safe || { l: 0, t: 0, r: 0, b: 0 }, L = Math.max(G, safe.l), T = Math.max(G, safe.t), R = v.w - Math.max(G, safe.r), low = Math.min(v.floor - G, v.h - Math.max(G, safe.b)), s = v.screen, c = v.shell, mid = (v.button.t + v.button.b) / 2, all = [
+      { why: 'beside the handheld', x: c.r + G, y: T, w: R - (c.r + G), h: low - T, from: mid },
+      { why: 'under the picture', x: L, y: s.b + G, w: R - L, h: low - (s.b + G), to: v.button.r },
+      { why: 'right of the picture', x: s.r + G, y: T, w: R - (s.r + G), h: low - T, from: mid },
+      { why: 'left of the picture', x: L, y: T, w: s.l - G - L, h: low - T, from: mid },
+      { why: 'over the picture', x: L, y: T, w: R - L, h: s.t - G - T, to: v.button.r }
     ];
     // the ? itself stays free, for the press that closes the card: a place it lies in becomes the parts above, below and beside it
     var b = { l: v.button.l - G, t: v.button.t - G, r: v.button.r + G, b: v.button.b + G }, parts = [];
@@ -116,7 +116,7 @@
       if (card.hidden) return;
       var w = document.documentElement.clientWidth, hh = window.innerHeight, b = box(env.button()), best = null, st = card.style;
       st.left = st.top = '0px'; st.maxWidth = st.maxHeight = ''; var zero = card.getBoundingClientRect();        // (a fixed box counts from a parent that is turned or moved, when there is one)
-      place({ w: w, h: hh, floor: env.floor(), screen: box(env.screen()), shell: box(env.shell()), button: b }).some(function (a) {
+      place({ w: w, h: hh, safe: env.safe && env.safe(), floor: env.floor(), screen: box(env.screen()), shell: box(env.shell()), button: b }).some(function (a) {
         st.maxWidth = Math.floor(a.w) + 'px'; var cw = card.offsetWidth, ch = card.offsetHeight, whole = ch <= a.h && card.scrollWidth <= card.clientWidth + 1;
         var x = a.to !== undefined ? Math.max(a.x, Math.min(a.to - cw, a.x + a.w - cw)) : a.x, y = a.from !== undefined ? Math.max(a.y, Math.min(a.from - ch / 2, a.y + a.h - ch)) : a.y, got = { x: x, y: y, w: a.w, h: a.h, part: whole ? 1 : Math.min(1, a.h / ch) * 0.99, why: a.why };
         if (!best || got.part > best.part) best = got;

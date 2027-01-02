@@ -2838,7 +2838,7 @@
   }
   function signTurn(now, drew) {                    // once a picture (frame()); a game that waits for its worlds or its saves keeps the sign
     if (blobWait || worldsHold) { signEnds = now; return; }
-    if ((drew && stat(0) > 0) || now - signEnds > 1500 || trapped || idle || crashed) signOff();
+    if ((stat(0) > 0 && (drew || stat(0) > 12)) || now - signEnds > 1500 || trapped || idle || crashed) signOff();
   }
   // While a game's text is on its way the screen says LOADING, so that a press of A in the launcher is seen to have been taken (the status line is
   // not on screen in a phone or a frame). Only after a moment: a text that comes at once shows nothing. The page's own start keeps its sign.
@@ -3562,6 +3562,7 @@
     pad: function () { try { return Array.prototype.filter.call(navigator.getGamepads ? navigator.getGamepads() : [], function (g) { return g && g.connected && g.mapping === 'standard'; })[0] || null; } catch (e) { return null; } },
     touch: function () { return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches; },      // (a tablet with a mouse or a keyboard case has the keys)
     screen: function () { return el.well; }, shell: function () { return el.shell; }, button: function () { return el.info; },
+    safe: function () { return (inApp() && phoneView && phoneView.ins) || null; },
     floor: function () { const bar = document.querySelector('.ph-bar-el'), r = bar && bar.getClientRects().length ? bar.getBoundingClientRect() : null; return r && r.top > window.innerHeight / 2 ? r.top : window.innerHeight; } });
   function kmSet(mode) {
     kmMode = mode;

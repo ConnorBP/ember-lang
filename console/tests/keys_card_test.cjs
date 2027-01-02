@@ -29,6 +29,8 @@ for (const [t, want, why] of [
 {
   const rect = (l, t, r, b) => ({ l, t, r, b }), view = (w, h, screen, shell, button) => ({ w, h, floor: h, screen, shell, button });
   const WIN = { desktop: view(1366, 768, rect(61, 126, 381, 414), rect(16, 60, 424, 720), rect(364, 511, 390, 537)), low: view(1280, 600, rect(61, 126, 381, 414), rect(16, 60, 424, 720), rect(364, 511, 390, 537)), phone: view(390, 844, rect(35, 45, 355, 333), rect(0, 0, 390, 780), rect(330, 500, 356, 526)), side: view(844, 390, rect(262, 50, 582, 338), rect(0, 0, 844, 390), rect(170, 255, 196, 281)) };
+  WIN.notch = Object.assign({}, WIN.side, { safe: { l: 59, t: 0, r: 59, b: 21 } });
+  check(K.place(WIN.notch).every((a) => a.x >= 59 && a.x + a.w <= 785 && a.y + a.h <= 369), 'and where a notch and round corners take room, inside what is left');
   for (const n of Object.keys(WIN)) {
     const v = WIN[n], l = K.place(v);
     check(l.length > 0 && l.every((a) => a.x >= 8 && a.y >= 8 && a.x + a.w <= v.w - 8 && a.y + a.h <= v.floor - 8), n + ': every place lies inside the window');
