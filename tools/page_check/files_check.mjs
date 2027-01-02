@@ -64,7 +64,8 @@ const key = async (name, code, vk) => {
 const tabs = () => evj(`Array.prototype.map.call(document.querySelectorAll('#fileTabs .ft-tab'), function (t) { return { name: t.querySelector('.ft-label').textContent, active: t.classList.contains('active'), err: (t.querySelector('.ft-err') || {}).textContent || '', trap: !!t.querySelector('.ft-trap'), dot: !!t.querySelector('.ft-dot'), close: !!t.querySelector('.ft-close') }; })`);
 const activeName = async () => (await tabs()).filter((t) => t.active).map((t) => t.name)[0];
 const names = async () => (await tabs()).map((t) => t.name);
-const keys = () => evj(`Object.keys(localStorage).filter(function (k) { return k.indexOf(${JSON.stringify(NS)}) === 0 && k.indexOf('prefs') < 0 && k.indexOf('saves') < 0; }).map(function (k) { return k.slice(${NS.length}); }).sort()`);
+// (who:<cart>, the record of who wrote a text last (two_windows.js), goes with every draft and is left out here)
+const keys = () => evj(`Object.keys(localStorage).filter(function (k) { return k.indexOf(${JSON.stringify(NS)}) === 0 && k.indexOf('prefs') < 0 && k.indexOf('saves') < 0 && k.indexOf(${JSON.stringify(NS + 'who:')}) !== 0; }).map(function (k) { return k.slice(${NS.length}); }).sort()`);
 const text = () => ev('EP.App.editor().getValue()');
 const status = () => ev("document.getElementById('statusText').textContent");
 const chip = () => ev("document.getElementById('statusChip').textContent");

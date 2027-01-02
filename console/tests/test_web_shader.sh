@@ -7,7 +7,8 @@ REPO="${1:-}"
 [ -d "$REPO/web/console" ] || { echo "usage: $0 <repo>" >&2; exit 2; }
 CHROME="$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)"
 if [ -z "$CHROME" ] || ! command -v python3 >/dev/null; then echo "SKIP: no chromium"; [ "${EMBER_REQUIRE_GL:-0}" = 1 ] && exit 1; exit 77; fi
-T="$(mktemp -d "${TMPDIR:-/tmp}/ember_web_shader.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk T ember_web_shader
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
 # the served root holds the repo's web/ and console/ and, when node is there, Cairnlight's bench carts as /gen/ (web_shader_cairn_page)
 mkdir "$T/root"; ln -s "$REPO/console" "$T/root/console"
@@ -49,17 +50,14 @@ http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_foreve
 PY
 python3 -I "$T/serve.py" "$PORT" "$T/root" "$T/log.txt" >"$T/http.log" 2>&1 &
 SRV=$!
-# Never delete through $T/root/web when it is a link: it leads into the repository (this once removed every file of web/console).
+# Only the server and the browser are stopped here; the scratch folder goes at the end (tidy.sh), which never follows a link: $T/root/web leads into the repository.
 cleanup() {
     [ -n "${CH:-}" ] && kill "$CH" 2>/dev/null
     kill "$SRV" 2>/dev/null || true
-    if [ -L "$T/root/web" ]; then rm -f "$T/root/web"
-    else for f in "$T"/root/web/console/*; do if [ -L "$f" ]; then rm -f "$f"; fi; done; fi
-    rm -f "$T/http.log" "$T/err.log" "$T/log.txt" "$T/serve.py" "$T/root/console" "$T"/root/gen/*; rmdir "$T/root/web/console" "$T/root/web" "$T/root/gen" "$T/root" 2>/dev/null || true; rmdir "$T/profile" "$T" 2>/dev/null || true
     if [ "$(ls "$REPO/web/console" | wc -l)" -ne "$REPO_FILES" ]; then echo "FAIL: the cleanup changed the files of $REPO/web/console" >&2; exit 1; fi
 }
 REPO_FILES=$(ls "$REPO/web/console" | wc -l)
-trap cleanup EXIT
+tidy_trap cleanup
 sleep 1
 mkdir "$T/profile"
 for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_shapes_page web_shader_glass_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)

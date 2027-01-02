@@ -29,19 +29,9 @@ if [ -n "${EMBER_RUNNER:-}" ]; then read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"; 
 if [ "${#RUNNER_ARGS[@]}" -eq 0 ]; then RUNNER_ARGS=(env); fi
 
 unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/ember_messages.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk TMP ember_messages
 CASES=()
-cleanup() {   # files by name, one level of directories: nothing is deleted recursively
-    local d f
-    for d in ${CASES[@]+"${CASES[@]}"}; do
-        for f in "$d"/shader_pace/* "$d"/scripts/* "$d"/saves/* "$d"/scripts/.[!.]* "$d"/saves/.[!.]* "$d"/*.ppm "$d"/*.out "$d"/*.ember "$d"/*.tmp; do
-            if [ -f "$f" ]; then rm -f "$f"; fi
-        done
-        rmdir "$d/shader_pace" "$d/scripts" "$d/saves" "$d" 2>/dev/null || true
-    done
-    rmdir "$TMP" 2>/dev/null || true
-}
-trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 skip() {
     if [ "${EMBER_REQUIRE_GL:-0}" = "1" ]; then echo "FAIL (EMBER_REQUIRE_GL=1): would skip: $*" >&2; exit 1; fi

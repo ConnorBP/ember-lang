@@ -24,6 +24,7 @@ const ROOT = path.resolve(args[0]);
 const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const AuthPublishUi = require(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -733,7 +734,7 @@ async function runCfPagesParityTests() {
 }
 
 async function main() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'market_auth_admin_test-'));
+  const scratch = tidy.mk('market_auth_admin_test-');
   process.on('exit', () => fs.rmSync(scratch, { recursive: true, force: true }));
 
   console.log('-- 1. AuthPublishUi pure helpers & static hygiene');

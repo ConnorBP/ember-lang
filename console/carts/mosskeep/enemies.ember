@@ -216,6 +216,7 @@ fn update_projs() {
         if (g_dash_t > 0 && g_has_ward != 0) { continue; }
         if (pcx - bx > -6 && pcx - bx < 6 && pcy - by > -6 && pcy - by < 6) {
             projs[i].active = 0;
+            g_hurt_why = 3;
             damage_player(bx, by);
         }
     }
@@ -448,6 +449,7 @@ fn update_enemies() {
         let fx: i64 = enemies[i].x / FP + 4;
         let fy: i64 = enemies[i].y / FP + 4;
         if (pcx - fx > -8 && pcx - fx < 8 && pcy - fy > -8 && pcy - fy < 8) {
+            g_hurt_why = 2;
             damage_player(fx, fy);
         }
     }

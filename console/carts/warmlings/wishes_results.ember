@@ -220,6 +220,12 @@ fn update_results() {
     }
     if (btnp(BTN_B)) { g_r_t = 400; return; }
     if (btnp(SELECT) && g_r_t >= RESULTS_A_GUARD && lb_available() != 0) { lb_ui_open_run(); return; }
+    // a lost house: START goes straight back to its card, past the other pages (all is paid and saved by now)
+    if (btnp(START) && !g_r_won && g_r_t >= RESULTS_A_GUARD) {
+        leave_results();
+        if (g_mode == M_LANE) { g_sel_house = g_house; g_mode = M_CARD; g_screen_t = 0; }
+        return;
+    }
     if (!btnp(BTN_A) || g_r_t < RESULTS_A_GUARD) { return; }
     if (!beat_done()) { g_r_t = 400; return; }
     let mut b: i64 = g_r_beat + 1;

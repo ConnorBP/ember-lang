@@ -322,7 +322,8 @@
     });
   }
 
-  function create(canvas, overlayEl) {
+  // opts.storage: where the run time limit of the shaders keeps its record (EPS.Guard); none given: localStorage. A framed copy gives one that lasts as long as the page
+  function create(canvas, overlayEl, opts) {
     const forceNoGL = (location.hash === '#no-webgl');
     const parent = canvas.parentNode;
     let glCanvas = canvas;          // the canvas that holds (or held) the WebGL context
@@ -681,7 +682,7 @@
       // the run time limit (shader.js, plan_GPU_SHADERS 10.1): one record for each set of shaders on this driver; a locked or off cart draws its CPU version
       if (n > 0 && !(typeof window !== 'undefined' && window.EPS_PACE_OFF)) {
         const pk = EPS.cartKey(M);
-        if (pk && pk !== pacedKey) { pacedKey = pk; eps.paceStart(pk, { limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
+        if (pk && pk !== pacedKey) { pacedKey = pk; eps.paceStart(pk, { storage: opts && opts.storage, limits: typeof window !== 'undefined' ? window.EPS_PACE_LIMITS : undefined }); }
         eps.paceFrameStart();
         if (eps.paceOff()) { setHost(M, false); if (shadeActive) { shadeActive = false; pipe.setOverride(null, null); dirty = true; } return false; }
         paced = true;

@@ -4218,6 +4218,40 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## The First Minute of Every Game (2027-01-01)
+
+- **What is new:** somebody who starts a game for the first time is told which button begins, what the game wants, and after a loss what it was. 21 games were repaired, each in its own manner and without a change of rules, scores or saves; the new lines go away once the thing was managed.
+- **How it was found:** every game was played three ways: nobody at the buttons, a newcomer who walks and presses A, and a reader who does what the words say. The third one found the two worst faults. In Cinder Run a sign asked for a button that did not count yet; in Ridge Run nobody who only holds the gas passes the first steep hill.
+- **What keeps it so:** a test that reads the screen as a person does, letter by letter, over all games. A new game has to say how its run is lost and which words say so.
+- **Lesson:** a sign is part of the rules. Whoever obeys it must not lose by it, and it has to stand long enough to be read.
+
+Open points: `TODO.md`, "The first minute of every game".
+
+## The Same Cart in Two Windows (2027-01-01)
+
+- **What is new:** a cart can be open in two windows. What is typed in one appears in the other and runs there, so the code can stand in one window and the game in the other. Typed in both at once, one text stays and the other is kept; one line says so and brings it back.
+- **Lesson about looking before writing:** it is not enough. Two windows are two programs, each with its own view of the storage: both looked, saw nothing and wrote, eight times out of eight. The text that lost arrives a moment later as news, and that is where it is saved.
+- **Lesson about "did you know my text?":** without an answer to this, every window has to keep a copy of everything to be safe, and somebody with one window drowns in copies. A record of a hundred bytes beside each text gives the answer, also days later.
+- **Lesson about tests with chance:** the plain cases passed at once. Random windows that sleep, are killed and meet a full storage found four more ways to lose a text within seconds.
+- **Lesson about promises:** "a frame keeps nothing" was checked with games that have nothing to keep. With a game that has shaders and big saves it was not true.
+
+Open points: `TODO.md`, "Two windows, worlds that do not fit, a frame that keeps nothing".
+
+## Audit of the open boxes, 2027-01 (`docs/todo-audit`)
+
+Every open box of `TODO.md` was looked at again on 2027-01-01 against the code, the history and the CI runs of master. 29 were ticked with their evidence, 521 stay open, ten "not pushed" headings name their pull request. What is open is in `docs/planning/plan_OPEN_2027-01.md`: the twenty most worthwhile, then twelve groups with what each gives the user, its size, what it needs (the owner's device, ears or a decision, or nothing) and which lanes can run at the same time; at the end one list for the owner, shortest first. New open items: the nightly `fuzz-arm64` finding and Firefox in the `window` CI job.
+- [ ] Reduce and fix the `fuzz-arm64` nightly finding (seed 28000113) and add Firefox to the `window` job.
+
+## Tests That Clean Up After Themselves, and the Shaky Ones (2027-01-01)
+
+- **What is new:** a test that makes a scratch folder takes it away when it passes and keeps it, with its path printed, when it fails or when `EMBER_KEEP_TMP=1` is set. One small helper for each kind of test (`tools/test_tmp/`: node, shell for bash and plain sh, C++). The helper only removes what a test made itself, in a folder with a unique name directly under the temp directory; it never follows a link and never removes a whole folder in one command.
+- **Lesson about a cleanup that is too clever:** the helper is tried against a scratch folder with links to a folder outside, a path that is `/`, empty, the home folder. A control that follows links must empty the outside folder, or the test proves nothing.
+- **Lesson about old cleanups:** several tests removed their files by name at the end, also after a failure, and so hid what a failed run had made. Where that was all they did, it is gone.
+- **Lesson about shaky checks:** the three that were looked into were each a real cause, not a long wait. The Log link: a compile that ended after the tap took the bubble back to the first error (product, `editor.js`). "Saves again": a press reached a restarted game before its saves were read (test). The run time limit of the shaders: the judgement went by the clock of a machine that may be busy; the pace now reads a clock the test moves (`ShaderGl::test_clock`), and what the test claims about waiting is counted on the fence calls.
+- **Next:** the tests that still make folders without the helper (listed in `TODO.md`), the Python tests, and the page of `blobs_check` that did not come up once in eleven runs.
+
+Open points: `TODO.md`, "Tests that clean up after themselves, and the shaky ones".
+
 ## The Market's Server and Its Store (2027-01-01)
 
 - **What is new:** scores sent at the same moment all stay on the board, and a player's best is never replaced by a lower one. The boards that are there go on as they are. Every board of our games is in a table that a tool makes from the games' sources. What an administrator decides stands by itself.

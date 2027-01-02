@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import tidy from '../test_tmp/tidy.cjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -45,7 +46,7 @@ const URL0 = 'http://127.0.0.1:' + PORT + '/web/console/index.html';
 let fails = 0, checks = 0;
 function check(cond, msg) { checks++; console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) fails++; }
 function info(msg) { console.log('     ' + msg); }
-const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-check-'));
+const prof = tidy.mk('plus-check-');
 const extra = ['--hide-scrollbars'].concat(process.env.HEADLESS === 'new' || /chrom(e|ium)$/.test(process.env.HS || '') && !/headless/.test(process.env.HS || '') ? ['--headless=new'] : []);
 const b = await launch(path.join(prof, 'profile'), DBG, extra);
 const send = b.send, ev = b.ev;

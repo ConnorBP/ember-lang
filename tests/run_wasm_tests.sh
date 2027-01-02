@@ -101,8 +101,8 @@ run_one tests/lang/runtime_trap_wasm_runaway_recursion.ember "TRAP stack overflo
 # 19. a pathologically deep expression must be a clean COMPILE ERROR in WASM,
 #     never an abort: the frontend's recursive walkers run on the JS engine's
 #     native stack there, so safety::platform_depth_cap bounds them.
-GEN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_wasm_gen.XXXXXX")"
-trap 'rm -rf "$GEN_DIR"' EXIT
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../tools/test_tmp/tidy.sh"
+tidy_mk GEN_DIR ember_wasm_gen
 { printf 'fn main() -> i64 { return 1'; for _ in $(seq 1 3000); do printf '+1'; done; printf '; }\n'; } > "$GEN_DIR/deep_sum.ember"
 deep_out=$("$NODE" "${BUILD}/ember_wasm.js" "$GEN_DIR/deep_sum.ember" 2>&1)
 deep_rc=$?

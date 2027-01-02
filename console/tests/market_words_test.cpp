@@ -7,6 +7,7 @@
 #include "market_client.hpp"
 #include "console_catalog.hpp"
 #include "ember_console.hpp"
+#include "../../tools/test_tmp/tidy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -29,10 +30,7 @@ static bool parse(const std::string& text, JsonVal& out) { return JsonParser(tex
 static bool has_sig(const std::string& text) { return text.find("meta_signature") != std::string::npos; }
 static std::vector<fs::path> g_made;
 static std::string mkdtemp_dir(const char* what) {
-    std::string t = std::string("/tmp/market_words_") + what + ".XXXXXX";
-    std::vector<char> b(t.begin(), t.end()); b.push_back(0);
-    if (!mkdtemp(b.data())) { std::printf("FAIL mkdtemp\n"); std::exit(2); }
-    return b.data();
+    return tidy::mk((std::string("market_words_") + what).c_str());
 }
 
 int main() {
@@ -166,5 +164,5 @@ int main() {
     ec_market_set_dev_pubkey(nullptr);
     if (g_fail) { std::printf("market_words_test: FAIL (%d of %d checks)\n", g_fail, g_checks); return 1; }
     std::printf("market_words_test: PASS (%d checks)\n", g_checks);
-    return 0;
+    return tidy::done(0);
 }

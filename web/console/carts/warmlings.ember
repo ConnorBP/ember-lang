@@ -2197,6 +2197,13 @@ fn draw_plate(y: i64, h: i64) {
 fn draw_caption() {
     draw_plate(122, 21);
     draw_tip_icon(g_cap / 4, 4, 127);
+    // away from the marked pair the first lesson says the way back: A does nothing useful elsewhere
+    let at_c: i64 = g_cy * N + g_cx;
+    if (g_cap == 0 && g_ptr >= 0 && g_phase == P_IDLE && at_c != g_ptr / 64 && at_c != g_ptr % 64) {
+        at(17, 126, GLOW);
+        text("GO TO THE TWO IN ORANGE CORNERS.\nA ON ONE, THEN PUSH TO THE OTHER.");
+        return;
+    }
     at(17, 126, MIST);
     tip_text(g_cap);
 }
@@ -3104,6 +3111,12 @@ fn update_results() {
     }
     if (btnp(BTN_B)) { g_r_t = 400; return; }
     if (btnp(SELECT) && g_r_t >= RESULTS_A_GUARD && lb_available() != 0) { lb_ui_open_run(); return; }
+    // a lost house: START goes straight back to its card, past the other pages (all is paid and saved by now)
+    if (btnp(START) && !g_r_won && g_r_t >= RESULTS_A_GUARD) {
+        leave_results();
+        if (g_mode == M_LANE) { g_sel_house = g_house; g_mode = M_CARD; g_screen_t = 0; }
+        return;
+    }
     if (!btnp(BTN_A) || g_r_t < RESULTS_A_GUARD) { return; }
     if (!beat_done()) { g_r_t = 400; return; }
     let mut b: i64 = g_r_beat + 1;
@@ -3796,7 +3809,7 @@ fn draw_beat_summary() {
             text(goal_left(i) == 0 ? "  OK" : "  NOT YET");
         }
     }
-    if (!g_r_won) { center_text("YOU KEEP EVERY HEART AND BUTTON", 100, MIST, -1); center_text("TRY AGAIN WHEN YOU LIKE", 110, MIST, -1); }
+    if (!g_r_won) { center_text("YOU KEEP EVERY HEART AND BUTTON", 100, MIST, -1); center_text("START: TRY THIS HOUSE AGAIN", 110, GLOW, -1); }
 }
 
 fn draw_beat_cuddle() {

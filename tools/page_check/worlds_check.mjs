@@ -5,7 +5,7 @@
 // The cart is the one of regions_check.mjs (the endless example with a builder on the B key and a check number of its blocks in slot 40), and keeps a big save in slot 9 with the number
 // of the pieces built, read back at its start into slot 43.
 // Checked: a file made at one address gives the same blocks, the same big save and the same small slots at the other; over worlds that are there already the page asks, puts them into a
-// file first, and that file brings them back; what was imported is still there after a reload; a file that is damaged, cut off or of another cart changes nothing.
+// file first, and that file brings them back; what was imported is still there after a reload; a file that is damaged, cut off, too large for the room there is or of another cart changes nothing.
 // A world of CAIRNLIGHT that is added as ONE world to the worlds of another browser has its blocks, its crates and all that lies in them (section 3.6: a real world, the real game on the page).
 // The save of the last moment comes with the blocks it speaks of, or not at all (section 5; the browser drops the last writes).
 // Controls, which must FAIL: a page whose import leaves the regions out; a page that adds a world without writing its new number into its regions; a page that keeps the big save of the last moment without asking for its regions. Never the user's browser: its own profile in OUT. Nothing is deleted recursively.
@@ -21,10 +21,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import tidy from '../test_tmp/tidy.cjs';
 const require = createRequire(import.meta.url);
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
-const OUT = process.env.OUT ? path.resolve(process.env.OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'ember_worlds_page.'));
+const OUT = process.env.OUT ? path.resolve(process.env.OUT) : tidy.mk('ember_worlds_page.');
 fs.mkdirSync(OUT, { recursive: true });
 const PORT = +(process.env.PORT || 9891), DBG = +(process.env.DBG || 9899);   // (PORT to PORT + 7 are the page's servers)
 if (DBG >= PORT && DBG <= PORT + 7) throw new Error('DBG ' + DBG + ' is one of the ports of the page (' + PORT + ' to ' + (PORT + 7) + ')');
@@ -97,6 +98,7 @@ function cartSource() {
         save(40, sum);
     }
     save(41, vox_saved());
+    save(44, blob_info(9, 2));
     save(42, vox_ready());`;
   s = s.replace('@on_tick\nfn tick() {', '@on_tick\nfn tick() {' + add);
   // the example builds with B and digs with SELECT itself: switched off here, so that only the builder above changes the world
@@ -454,6 +456,23 @@ await closeTab(t); await closeTab(u);
   const newerDir = makeDir([{ id: 4000, slot: 3, ver: 1, seed: 42, ord: 1, name: 'HOME', text: '42' }], { ver: 2 });
   await give(m, WF.build(meta, { blobs: [{ slot: 4, bytes: newerDir }], regions: [] }, '').join(''));
   check(/newer version/.test(await saysSoon(m, /Could not import/, 10000)) && !(await asked(m)), 'newer LWD1 world list format is refused cleanly via status line');
+  // A file whose land has no room here (33 pieces of 1 MB, which are kept twice): one world of it and all of it are refused, both numbers are said, nothing is changed
+  const land0 = JSON.stringify(Object.entries(await dumpIdb(m, P)).sort());
+  const giveLarge = () => m.ev(`(function () {
+    const W = EP.WorldFile, u8 = function (b) { return Uint8Array.from(atob(b), function (c) { return c.charCodeAt(0); }); }, regions = [];
+    for (let i = 0; i < 33; i++) regions.push({ world: '4001', rx: i, rz: 0, bytes: new Uint8Array(1048576) });
+    const parts = W.build(${JSON.stringify(meta)}, { blobs: [{ slot: 4, bytes: u8('${Buffer.from(srcDir).toString('base64')}') }, { slot: 5, bytes: u8('${Buffer.from(makeLL(777, 2, 4001, 22)).toString('base64')}') }], regions: regions }, '');
+    const d = new DataTransfer(); d.items.add(new File(parts, 'large.txt', { type: 'text/plain' }));
+    const i = document.getElementById('worldsFile'); i.files = d.files; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await giveLarge();
+  await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 60000);
+  await m.ev('document.querySelector(\'#savesAskList input[value="4001"]\').click(); document.getElementById("savesAskOne").click();');
+  check(/Could not import large.txt: it does not fit. Together .* needs 67 MB, and there is room for 64 MB.*Nothing changed/.test(await saysSoon(m, /Could not import large/, 60000)), 'a world with no room here is refused with both numbers: ' + (await said(m)));
+  await giveLarge();
+  await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 60000);
+  await yes(m);
+  check(/it does not fit. It needs 66 MB, and there is room for 64 MB.*Nothing changed/.test(await saysSoon(m, /It needs/, 20000)) && !(await asked(m)), 'all worlds of that file as well, before anything is asked or downloaded: ' + (await said(m)));
+  check(JSON.stringify(Object.entries(await dumpIdb(m, P)).sort()) === land0, 'and the worlds that are here stay as they were');
   // Successful single-world merge preserving existing worlds
   await give(m, srcFile);
   await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000);
@@ -554,7 +573,7 @@ const LAST = (refuse) => '(function(){ window.__drop = window.__dead = false; wi
 async function lastMoment(at, refuse, label) {
   let c = await startPage({ beforeLoad: LAST(refuse), at, label });
   await build(c); await build(c);
-  const stored = await waitTicking(c, 'EP.App.M._ec_reg_saved() === 0 && EP.App.M._ec_blob_pending(9) === 0 && window.__open === 0', 40000);
+  const stored = await waitTicking(c, 'EP.App.M._ec_reg_saved() === 0 && EP.App.M._ec_blob_pending(9) === 0 && window.__open === 0 && EP.App.M.HEAP32[(EP.App.M._ec_saves() >> 2) + 44] === EP.App.M._ec_blob_counter(9)', 40000);   // (the last: the store has answered for the newest save. Between the moment a save is taken and the moment its write begins nothing is pending and nothing is open)
   check(stored, label + ': two pieces are stored');
   const before = { sum: await sum(c), big: 2 };
   await c.ev('window.__drop = true; EP.App.step(32, 4); EP.App.step(0, 2); window.dispatchEvent(new Event("pagehide")); (async function () { for (var i = 0; i < 20; i++) await null; window.__dead = true; })()');

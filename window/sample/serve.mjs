@@ -21,7 +21,9 @@ async function sampleGame(dist) {
 export function serve(port = 0) {
   let game;
   const server = http.createServer(async (req, res) => {
-    const url = decodeURIComponent(req.url.split('?')[0]);
+    let url = '';
+    try { url = decodeURIComponent(req.url.split('?')[0]); } catch (e) { /* a lone %: no address */ }
+    if (!url || url.includes('\0')) { res.writeHead(400); res.end('not an address'); return; }
     if (url === '/sample/game.wasm' && !fs.existsSync(path.join(here, 'game.wasm'))) {
       game ??= await sampleGame(roots['/dist/']);
       if (game === null) { res.writeHead(404); res.end('no game.wasm'); return; }
@@ -32,7 +34,7 @@ export function serve(port = 0) {
       const p = url.endsWith('/') && url === prefix ? url + 'index.html' : url;
       if (!p.startsWith(prefix)) continue;
       const file = path.join(dir, p.slice(prefix.length));
-      if (!file.startsWith(dir)) break;
+      if (!file.startsWith(dir + path.sep)) break;
       fs.readFile(file, (err, data) => {
         if (err) { res.writeHead(404); res.end('not found: ' + p); return; }
         res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });

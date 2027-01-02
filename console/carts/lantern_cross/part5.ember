@@ -5,8 +5,9 @@ fn draw_game_over_overlay() {
     color(14); rectb(24, 44, 112, 54);
     textscale(2);
     let gw: i64 = textw("DUSK FALLS");
-    color(12); cursor((SCREEN_W - gw) / 2, 51); text("DUSK FALLS");
+    color(12); cursor((SCREEN_W - gw) / 2, 47); text("DUSK FALLS");
     textscale(1);
+    draw_last_why(60);
     color(11); cursor(42, 68); text("SCORE ");
     color(15); num(g_score);
     color(14); cursor(42, 77); text("BEST  ");

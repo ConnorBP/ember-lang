@@ -226,6 +226,7 @@ global g_stage_kills: i64 = 0;
 global g_stage_ringouts: i64 = 0;
 global g_stage_ff_ko: i64 = 0;
 global g_stage_medals_new: i64 = 0;
+global g_goal_card: bool = false;     // the goal of the game is on the board (a newcomer's first turn)
 global g_boss_p2: bool = false;
 global g_boss_cracked: i64 = 0;
 

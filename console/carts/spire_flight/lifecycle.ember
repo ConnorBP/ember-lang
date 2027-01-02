@@ -78,7 +78,23 @@ fn fl_spawn_script() {
     }
 }
 
+// no stage was ever won: the card waits longer, and who does not fire is told how
+fn fl_first_night() -> bool { return g_stage == 0 && sv_cleared() == 0; }
+
+fn fl_teach_fire() {
+    if (!fl_first_night() || g_quiet < 0) { return; }
+    if ((g_in_now & (1 << BTN_A)) != 0) {
+        g_held += 1;
+        if (g_held > 30) { g_quiet = -1; }      // held once: understood
+        return;
+    }
+    g_held = 0;
+    g_quiet += 1;
+    if (g_quiet >= 120 && g_pk_t <= 0) { g_quiet = 0; g_pk = 27; g_pk_t = 100; }
+}
+
 fn fl_tick_play() {
+    fl_teach_fire();
     fl_move();
     fl_fire();
     fl_bloom();
@@ -115,7 +131,7 @@ fn fl_tick() {
     if (g_fs == FS_CARD) {
         fl_parts_step();
         g_scroll += 1;
-        if (g_fs_t > 90 || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
+        if (g_fs_t > (fl_first_night() ? 360 : 90) || (g_fs_t > 20 && in_ok())) { g_fs = FS_PLAY; g_fs_t = 0; }
     } else if (g_fs == FS_PLAY) {
         if (in_press(START)) { g_fs = FS_PAUSE; g_row = 0; music_pause(1); ui_sfx_ok(); return; }
         fl_tick_play();

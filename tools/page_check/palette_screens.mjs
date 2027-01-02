@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import tidy from '../test_tmp/tidy.cjs';
 
 const root = path.resolve(process.argv[2] || '.');
 const OUT = path.resolve(process.argv[3] || '.');
@@ -28,7 +29,7 @@ const srv = http.createServer((q, r) => {
   r.end(fs.readFileSync(f));
 }).listen(PORT, '127.0.0.1');
 
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'palshots-'));
+const profile = tidy.mk('palshots-');
 const proc = spawn(CHROME, ['--headless=new', '--remote-debugging-port=' + DBG, '--user-data-dir=' + profile, '--no-first-run', '--no-sandbox',
   '--window-size=1100,1000', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 proc.stderr.resume();

@@ -3,6 +3,7 @@
 // that the same call without the action does nothing, so a screen that ignored its input would fail. With --pics DIR it also writes the
 // pictures of every page at 3x.
 #include "../hb_edit.hpp"
+#include "../../../tools/test_tmp/tidy.h"
 #include "../hb_project.hpp"
 #include "../hb_presets.hpp"
 #include "../hb_screen_impl.hpp"
@@ -175,12 +176,13 @@ static std::string line(const std::string& t, int n) { std::size_t p = 0; for (i
 
 int main(int argc, char** argv) {
     std::string root = ".";
-    std::string tmp = (fs::temp_directory_path() / "hb_ui_test_folder").string();
+    std::string tmp;   // (made below when --tmp does not name one)
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--pics") && i + 1 < argc) g_pics = argv[++i];
         else if (!std::strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
         else if (!std::strcmp(argv[i], "--tmp") && i + 1 < argc) tmp = argv[++i];
     }
+    if (tmp.empty()) tmp = tidy::mk("hb_ui_test");
     std::error_code ec;
     fs::create_directories(tmp + "/presets", ec);
     for (const auto& e : fs::directory_iterator(tmp + "/presets", ec)) fs::remove(e.path(), ec);     // our own files from an earlier run, one by one
@@ -716,5 +718,5 @@ int main(int argc, char** argv) {
             snap(r, "14_presets_browser"); }
     }
     std::printf("hb_ui: %d passed, %d failed\n", g_pass, g_fail);
-    return g_fail == 0 ? 0 : 1;
+    return tidy::done(g_fail == 0 ? 0 : 1);
 }

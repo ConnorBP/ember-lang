@@ -34,6 +34,22 @@
     var names = Object.keys(a);
     return names.length === Object.keys(b).length && names.every(function (p) { return has(b, p) && a[p] === b[p]; });
   }
+  // whether the text a stands whole in b: b is a with something added in one place (or a itself)
+  function within(a, b) {
+    var n = a.length, d = b.length - n, p = 0;
+    if (d < 0) return false;
+    if (d === 0) return a === b;
+    while (p < n && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+    return a.slice(p) === b.slice(p + d);
+  }
+  // a number of 15 figures for a text (below 2 to the 53rd, so that the keys after it can be counted on)
+  function textNumber(t) {
+    var a = 0x811c9dc5, b = 0x9e3779b9;
+    for (var i = 0; i < t.length; i++) { var c = t.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x85ebca6b); b ^= b >>> 13; }
+    return ((a >>> 0) % 900000 + 100000) * 1e9 + (b >>> 0) % 1e9;
+  }
+  // whether the project big holds every file of small with all of its text
+  function holds(big, small) { return Object.keys(small).every(function (p) { return has(big, p) && within(small[p], big[p]); }); }
   function sameNames(a, b) { return a.length === b.length && a.every(function (p) { return b.indexOf(p) >= 0; }); }
   function namesOf(orig) { return [Files.ENTRY].concat(Object.keys(orig).filter(function (p) { return p !== Files.ENTRY; })); }
   function isPair(a) { return Array.isArray(a) && a.length === 2 && typeof a[0] === 'number' && typeof a[1] === 'number' && a[0] >= 0 && a[1] >= 0; }
@@ -101,10 +117,12 @@
     // The project as a cold load sees it. Moves an unparsable manifest aside (the only write); badHeld: storage had no room for
     // the copy, so the manifest was left where it is and writeManifest writes nothing for this cart until the next read.
     //   { entry, files:{path:text}, order, tabs, active, view, hasDraft, hasManifest, recovered, missing, skipped, badKey, badHeld }
-    function read(id, orig) {
-      var draft = kv.get(k.draft(id)), parts = partsOf(orig);
+    // get (may be left out): where the texts are read, when it is not kv.get (two_windows.js: what the browser's storage itself holds)
+    function read(id, orig, get) {
+      get = get || kv.get;
+      var draft = get(k.draft(id)), parts = partsOf(orig);
       var entryText = (isText(draft) && draft.length) ? draft : entryOf(orig);
-      var raw = kv.get(k.manifest(id)), man = null, badKey = null, badHeld = false;
+      var raw = get(k.manifest(id)), man = null, badKey = null, badHeld = false;
       if (raw !== null) {
         man = parseManifest(raw);
         if (!man) {
@@ -119,7 +137,7 @@
       var listed = man ? man.files : (parts && !hasDraft ? namesOf(parts) : []);
       listed.forEach(function (p) {
         if (p === Files.ENTRY) return;
-        var t = kv.get(k.fdraft(id, p));
+        var t = get(k.fdraft(id, p));
         if (isText(t)) { files[p] = t; order.push(p); hasDraft = true; }
         else if (parts && has(parts, p)) { files[p] = parts[p]; order.push(p); }
         else missing.push(p);
@@ -129,7 +147,7 @@
       kv.keys(prefix).sort().forEach(function (key) {
         var p = key.slice(prefix.length), t;
         if (p !== Files.ENTRY && (Object.prototype.hasOwnProperty.call(files, p) || missing.indexOf(p) >= 0)) return;
-        t = kv.get(key);
+        t = get(key);
         if (!isText(t)) return;
         if (!Bundle.validName(p) || p === Files.ENTRY) { skipped.push(p); return; }
         files[p] = t; order.push(p); recovered.push(p); hasDraft = true;
@@ -257,7 +275,7 @@
       if (!o || o.v !== 1 || !o.files || typeof o.files !== 'object' || !isText(o.files[Files.ENTRY])) return null;
       var files = {};
       Object.keys(o.files).forEach(function (p) { if (Bundle.validName(p) && isText(o.files[p])) files[p] = o.files[p]; });
-      return { files: files, hung: o.hung === true };
+      return { files: files, hung: o.hung === true, other: o.other === true, spare: o.spare === true };
     }
     function keptJson(files, hung) { return JSON.stringify(hung ? { v: 1, files: files, hung: true } : { v: 1, files: files }); }
     function isPlainOriginal(files, orig) {
@@ -268,14 +286,14 @@
     // the stored project is the original (a one-file original is the bundle text itself)
     function sameAsOriginal(files, bundleText, orig) { return partsOf(orig) ? sameFiles(files, orig) : bundleText === entryOf(orig); }
 
-    // [{ key, raw, files, hung }], the newest first, then the older ones
+    // [{ key, raw, files, hung, other }], the newest first, then the older ones
     function keptProjects(id) {
       var base = k.prevCart(id), out = [];
       kv.keys(base).forEach(function (key) {
         var rest = key.slice(base.length), n = rest === '' ? 1 : /^\.[0-9]+$/.test(rest) ? +rest.slice(1) : 0;
         if (n < 1) return;
         var raw = kv.get(key), parsed = parseKept(raw);
-        if (parsed) out.push({ n: n, key: key, raw: raw, files: parsed.files, hung: parsed.hung });
+        if (parsed) out.push({ n: n, key: key, raw: raw, files: parsed.files, hung: parsed.hung, other: parsed.other, spare: parsed.spare });
       });
       return out.sort(function (x, y) { return (x.n === 1 ? -Infinity : -x.n) - (y.n === 1 ? -Infinity : -y.n); });
     }
@@ -306,6 +324,26 @@
       j.rollback();
       return 'failed';
     }
+    // Keeps a project that was typed in one window while another window's text takes its place (two_windows.js; other:true marks it): { key, raw } of the
+    // kept copy, { plain: true } when it is the original, or null when storage did not take it. A project that a kept one holds already
+    // is not kept twice, and a longer one takes the place of the shorter one it grew from, so that typing on in both windows leaves one copy
+    // and not one a second. Its key is a number made of its text: two windows that put something aside in the same moment take two keys for two
+    // texts, and one for the same text.
+    // spare: a copy nobody was in danger of losing unseen (a text one window replaced knowingly): one for each cart, the next takes its place
+    function keepOther(id, files, orig, spare) {
+      if (isPlainOriginal(files, orig)) return { plain: true };
+      var all = keptProjects(id), there = all.filter(function (e) { return holds(e.files, files) && (spare || !e.spare); })[0];
+      if (there) return { key: there.key, raw: there.raw };
+      var json = JSON.stringify(spare ? { v: 1, files: files, other: true, spare: true } : { v: 1, files: files, other: true }), n = textNumber(JSON.stringify(Object.keys(files).sort().map(function (p) { return [p, files[p]]; })));
+      while (kv.get(keptKey(id, n)) !== null) n++;
+      var shorter = all.filter(function (e) { return e.other && !e.hung && (holds(files, e.files) || (spare && e.spare)); }), key = keptKey(id, n), j = journal();
+      if (j.set(key, json)) { shorter.forEach(function (e) { kv.del(e.key); }); return { key: key, raw: json }; }
+      j.rollback();
+      if (!shorter.length) return null;
+      if (j.set(shorter[0].key, json)) return { key: shorter[0].key, raw: json };   // no room for both
+      j.rollback();
+      return null;
+    }
     // the kept project at key replaced by the project given (a swap; hung tags it), or removed when that is the plain original; true when
     // the key was written durably. j is the journal that a caller rolls back when a later write of the same step fails.
     function swapKept(id, key, files, orig, j, hung) {
@@ -316,9 +354,9 @@
 
     return { keys: k, read: read, projectOf: projectOf, writeEntry: writeEntry, writeFile: writeFile, writeManifest: writeManifest,
       addFile: addFile, removeFile: removeFile, stageFile: stageFile, renameFile: renameFile, journal: journal, moveToStuck: moveToStuck, stuckFiles: stuckFiles,
-      dropStuck: dropStuck, draftsDurable: draftsDurable, keepProject: keepProject, keptProjects: keptProjects, swapKept: swapKept };
+      dropStuck: dropStuck, draftsDurable: draftsDurable, keepProject: keepProject, keepOther: keepOther, keptProjects: keptProjects, swapKept: swapKept };
   }
 
-  EP.CartStore = { create: create, parseManifest: parseManifest };
+  EP.CartStore = { create: create, parseManifest: parseManifest, within: within };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.CartStore;
 })();

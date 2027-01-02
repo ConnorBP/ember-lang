@@ -2981,6 +2981,7 @@ fn update_projs() {
         if (g_dash_t > 0 && g_has_ward != 0) { continue; }
         if (pcx - bx > -6 && pcx - bx < 6 && pcy - by > -6 && pcy - by < 6) {
             projs[i].active = 0;
+            g_hurt_why = 3;
             damage_player(bx, by);
         }
     }
@@ -3213,6 +3214,7 @@ fn update_enemies() {
         let fx: i64 = enemies[i].x / FP + 4;
         let fy: i64 = enemies[i].y / FP + 4;
         if (pcx - fx > -8 && pcx - fx < 8 && pcy - fy > -8 && pcy - fy < 8) {
+            g_hurt_why = 2;
             damage_player(fx, fy);
         }
     }
@@ -3445,6 +3447,7 @@ fn update_boss() {
     let fx: i64 = g_boss_x / FP + 8;
     let fy: i64 = g_boss_y / FP + 8;
     if (pcx - fx > -11 && pcx - fx < 11 && pcy - fy > -11 && pcy - fy < 11) {
+        g_hurt_why = 4;
         damage_player(fx, fy);
     }
 }
@@ -3998,6 +4001,7 @@ global g_step_t: i64 = 0;
 global g_hp: i64 = 5;
 global g_max_hp: i64 = 5;
 global g_keys: i64 = 0;
+global g_hurt_why: i64 = 0;     // what hurt last: 1 the ground, 2 a guard, 3 a bolt, 4 Vael
 global g_score: i64 = 0;
 global g_inv: i64 = 0;
 global g_dash_t: i64 = 0;
@@ -4350,6 +4354,7 @@ fn check_world_interactions() {
     // 8. Hazard tiles (lava, permanent spikes, active timed spikes)
     if (g_dash_t == 0 && (tm_box_has_flag(px + 2, py + 2, PLR_W - 4, PLR_H - 4, TM_HAZARD)
         || puzzles_box_hits_spike_cyc(px + 2, py + 2, PLR_W - 4, PLR_H - 4))) {
+        g_hurt_why = 1;
         damage_player(tx * TILE_PX + 6, ty * TILE_PX + 6);
     }
 }
@@ -5021,8 +5026,8 @@ fn draw_player() {
     if (player_near_stele() && g_stele_open < 0) {
         let rx: i64 = RM_STELE_TX[g_room] * TILE_PX - 6;
         let ry: i64 = RM_STELE_TY[g_room] * TILE_PX - 10;
-        color(VOID); rect(rx, ry, 26, 9);
-        color(TIDE); rectb(rx, ry, 26, 9);
+        color(VOID); rect(rx, ry, 27, 9);
+        color(TIDE); rectb(rx, ry, 27, 9);
         color(SPARK); cursor(rx + 2, ry + 2); text("B:READ");
     }
 }
@@ -5698,8 +5703,14 @@ fn draw_boss_hud() {
     }
 }
 
+// The first chamber of somebody who has not finished the keep yet says what it wants: the stone, the key, the door.
+fn first_goal_on() -> bool {
+    return g_msg_t <= 0 && g_room == 0 && g_cleared == 0 && rm_door_open[0] == 0 && g_stele_open < 0 && !g_paused && g_play_ticks % 720 < 420;
+}
+
 fn draw_toast() {
-    if (g_msg_t <= 0 || g_msg_id == MSG_NONE) { return; }
+    let goal: bool = first_goal_on();
+    if (!goal && (g_msg_t <= 0 || g_msg_id == MSG_NONE)) { return; }
     camera(0, 0);
     light(100);
     let boss_bar: bool = g_room == 5 && (g_boss_state == BOSS_INTRO || g_boss_state == BOSS_ACTIVE);
@@ -5716,6 +5727,12 @@ fn draw_toast() {
     pset(142, y + 11, AMBER);
 
     let ty: i64 = y + 4;
+    if (goal) {
+        if (g_keys > 0) { center_text("TAKE THE KEY TO THE RED DOOR", ty, GLOW, -1); }
+        else if (rm_stele_read[0] == 0) { center_text("GO TO THE BLUE STONE: B READS", ty, GLOW, -1); }
+        else { center_text("FIND THE KEY TO THE RED DOOR", ty, GLOW, -1); }
+        return;
+    }
     if (g_msg_id == MSG_ROOM) {
         let mut x: i64 = 48;
         if (g_room == 2 || g_room == 3) { x = 52; }
@@ -5903,7 +5920,10 @@ fn draw_end_panel(victory: bool) {
     } else {
         center_text("FALLEN", 29, FLAME, CINDER);
         textscale(1);
-        center_text("THE KEEP CLAIMS YOU", 46, MIST, -1);
+        if (g_hurt_why == 1) { center_text("KEEP OFF LAVA AND SPIKES", 46, MIST, -1); }
+        else if (g_hurt_why == 2) { center_text("STUN THE GUARDS FIRST: A", 46, MIST, -1); }
+        else if (g_hurt_why == 3) { center_text("DASH AWAY FROM BOLTS: A", 46, MIST, -1); }
+        else { center_text("THE KEEP CLAIMS YOU", 46, MIST, -1); }
         center_text("RISE AGAIN, BRAM", 56, AMBER, -1);
     }
 
@@ -6002,7 +6022,7 @@ fn tick() {
 
     if (g_mode == M_INTRO) {
         draw_prologue(g_mode_t);
-        if (btnp(BTN_A) || btnp(START) || g_mode_t >= 260) {
+        if (btnp(BTN_A) || btnp(START) || g_mode_t >= 720) {
             enter_play_from_intro();
         }
         return;

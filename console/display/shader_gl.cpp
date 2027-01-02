@@ -820,6 +820,7 @@ void ShaderGl::set_call_state(const Prog& pr, const CallDesc& c) {
 }
 
 static double pace_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+double ShaderGl::pace_now() const { return clock_ ? clock_() : pace_now_ms(); }
 
 void ShaderGl::pace_start(const std::string& dir, const std::string& key, const ShaderPace::Limits& lim) {
   pace_stop();
@@ -876,17 +877,17 @@ void ShaderGl::pace_frame_end() {
 // proves that the time until then was the chip's, too; what the host was away after the last such look is taken off.
 void ShaderGl::pace_leave() {
   pace_look(true);   // (sent off: a picture that waits in the driver while the host is away would look like one the chip works on)
-  if (fence_ && !judge_all_) pace_left_ = pace_now_ms();
+  if (fence_ && !judge_all_) pace_left_ = pace_now();
 }
 
 void ShaderGl::pace_poll() { pace_look(false); }
 
 void ShaderGl::pace_look(bool send) {
-  if (pace_left_ > 0) { pace_away_ms_ += pace_now_ms() - pace_left_; pace_left_ = 0; }
+  if (pace_left_ > 0) { pace_away_ms_ += pace_now() - pace_left_; pace_left_ = 0; }
   if (!pace_on_ || !fence_ || pace_void()) return;
-  const unsigned r = g_.ClientWaitSync(fence_, send ? 1u /* GL_SYNC_FLUSH_COMMANDS_BIT */ : 0u, 0);
+  const unsigned r = hold_fence_ ? 0u : g_.ClientWaitSync(fence_, send ? 1u /* GL_SYNC_FLUSH_COMMANDS_BIT */ : 0u, 0);   // (0: not done: neither ALREADY_SIGNALED nor CONDITION_SATISFIED)
   if (r != ALREADY_SIGNALED && r != CONDITION_SATISFIED) { pace_away_ms_ = 0; return; }
-  const double now = pace_now_ms();
+  const double now = pace_now();
   g_.DeleteSync(fence_);
   fence_ = nullptr;
   const ShaderPace::State before = pace_.state();
@@ -1017,7 +1018,7 @@ bool ShaderGl::render(const uint8_t* fb, const uint8_t* lp, bool plane, const Ca
   ++frame_no_;
   if (!ready_ || !fb) { err = "ShaderGl is not ready"; return false; }
   if (pace_on_) {
-    render_t0_ = pace_now_ms();
+    render_t0_ = pace_now();
     pace_poll();
     if (pace_.off()) { err = pace_.state() == ShaderPace::kLocked ? "locked: the graphics of this cart stopped the machine last time" : "off: the pictures take too long on this machine"; return false; }
     if (pace_.skip_picture()) { pend_valid_ = false; ++pace_skipped_; return true; }   // the last picture stays (o_idx_, o_lvl_)

@@ -15,6 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { openSim } = require('./ridge_run_bots/sim.cjs');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..', '..'));
 const modulePath = path.resolve(process.argv[3] || path.join(root, 'web/console/ember_console.js'));
@@ -29,7 +30,7 @@ const ALPINE = 0, CRATER = 1, BASALT = 2;
 function mutant(from, to, and) {
   if (cart.split(from).length !== 2) throw new Error('mutant: expected exactly one ' + from);
   if (and && cart.split(and[0]).length !== 2) throw new Error('mutant: expected exactly one ' + and[0]);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ridgebal-'));
+  const dir = tidy.mk('ridgebal-');
   const f = path.join(dir, 'ridge_run.ember');
   fs.writeFileSync(f, (and ? cart.replace(and[0], () => and[1]) : cart).replace(from, () => to));
   return f;

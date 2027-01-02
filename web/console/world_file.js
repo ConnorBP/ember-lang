@@ -125,7 +125,19 @@
   }
   function regionRec(r) { const b = regionFor(r.bytes, r.world); return { world: r.world, rx: r.rx, rz: r.rz, counter: 1, crc: crc32(b), bytes: b }; }
   // the worlds of the file in the place of the cart's own: one transaction, all or nothing
+  // Every region is kept twice (region_store.js): the second copy is made by its first change. So a land needs twice its size, and what does not have that room here could never
+  // be changed again, and nor could the land beside it. It is refused before anything is written, with what it needs and what there is (MAX_TOTAL of region_store.js, for all worlds of a cart).
+  function landNeeds(regions) { let n = 0; for (const r of regions) n += 2 * r.bytes.length; return n; }
+  function noRoom(needs, here) {
+    if (needs + here <= MAX_TOTAL) return '';
+    const mb = function (n) { return Math.ceil(n / 1048576) + ' MB'; };
+    return 'it does not fit. ' + (here > 0 ? 'Together with the worlds that are here it needs ' : 'It needs ') + mb(needs + here) + ', and there is room for ' + mb(MAX_TOTAL) + ' (everything that is built is kept twice, for safety)';
+  }
+  // why the worlds of the file cannot take the place of all that is here, or ''
+  function replaceProblem(file) { return noRoom(landNeeds(file.regions), 0); }
   function replace(db, base, range, file) {
+    const problem = replaceProblem(file);
+    if (problem) return Promise.reject(new Error(problem));
     return new Promise(function (resolve, reject) {
       const tx = db.transaction('b', 'readwrite'), os = tx.objectStore('b'), keys = os.getAllKeys(range);
       keys.onsuccess = function () {
@@ -232,7 +244,7 @@
     });
   }
   function mergeFail(m) { return { ok: false, error: m, plan: null }; }
-  // Plan a single-world merge from `file` into `existing` ({ blobs, regions }) without modifying any existing world.
+  // Plan a single-world merge from `file` into `existing` ({ blobs, regions, needs? }) without modifying any existing world; needs: the room the land here needs (merge counts it).
   // Non-HOME worlds (and HOME when an existing HOME is already present) are assigned a fresh id and slot 5..15.
   function mergeWorld(existing, file, worldId) {
     const exBlobs = existing && Array.isArray(existing.blobs) ? existing.blobs : [];
@@ -319,6 +331,8 @@
     const srcWorld = String(src.id), dstWorld = String(newId);
     const regions = [];
     for (const r of fRegions) if (r.world === srcWorld) regions.push({ world: dstWorld, rx: r.rx, rz: r.rz, bytes: regionFor(r.bytes, dstWorld) });
+    const problem = noRoom(landNeeds(regions), existing && typeof existing.needs === 'number' ? existing.needs : landNeeds(exRegions));
+    if (problem) return mergeFail(problem);
     return { ok: true, error: '', plan: { worldId: newId, oldId: src.id, newSlot: newSlot, replacedHome: replaceHome, name: src.name.trim() || (src.isHome ? 'HOME' : 'WORLD'), dirBytes: outDir, blob: blobBytes ? { slot: newSlot, bytes: blobBytes } : null, regions: regions } };
   }
   // Merge one world from `file` into the store in a single readwrite transaction, preserving all existing worlds and slot 4 ping-pong copies.
@@ -338,8 +352,9 @@
             const rawBytes = bytesOf(c.value);
             const rawCounter = c.value && (c.value.counter >>> 0) === c.value.counter ? c.value.counter : 0;
             const g = good(c.value, blob ? MAX_BLOB : MAX_REGION), was = best.get(id);
-            if (!was) best.set(id, { m: m, blob: blob, rec: g });
-            else if (g && (!was.rec || g.counter > was.rec.counter)) was.rec = g;
+            const len = rawBytes ? rawBytes.length : 0;
+            if (!was) best.set(id, { m: m, blob: blob, rec: g, most: len, sum: len });
+            else { if (g && (!was.rec || g.counter > was.rec.counter)) was.rec = g; was.most = Math.max(was.most, len); was.sum += len; }
             if (blob) {
               const s = +m[1];
               let sc = slotCopies.get(s);
@@ -357,8 +372,9 @@
           c.continue();
           return;
         }
-        const existing = { blobs: [], regions: [] };
+        const existing = { blobs: [], regions: [], needs: 0 };
         for (const e of best.values()) {
+          if (!e.blob) existing.needs += e.rec ? 2 * e.most : e.sum;               // (a damaged region stays as it is: it is never written over)
           if (!e.rec || e.rec.bytes.length === 0) continue;
           if (e.blob) existing.blobs.push({ slot: +e.m[1], bytes: e.rec.bytes });
           else existing.regions.push({ world: e.m[3], rx: +e.m[4], rz: +e.m[5], counter: e.rec.counter, bytes: e.rec.bytes });
@@ -415,7 +431,7 @@
     return id + '-worlds-' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + '-' + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + '.txt';
   }
 
-  const api = { FORMAT: FORMAT, VERSION: VERSION, MAX_CHARS: MAX_CHARS, TOO_BIG: TOO_BIG, build: build, read: read, readSeed: readSeed, listWorlds: listWorlds, mergeWorld: mergeWorld, collect: collect, replace: replace, merge: merge, fileName: fileName };
+  const api = { FORMAT: FORMAT, VERSION: VERSION, MAX_CHARS: MAX_CHARS, MAX_TOTAL: MAX_TOTAL, replaceProblem: replaceProblem, TOO_BIG: TOO_BIG, build: build, read: read, readSeed: readSeed, listWorlds: listWorlds, mergeWorld: mergeWorld, collect: collect, replace: replace, merge: merge, fileName: fileName };
   if (typeof module === 'object' && module && module.exports) module.exports = api;
   else { const EP = root.EP = root.EP || {}; EP.WorldFile = api; }
 })(typeof window !== 'undefined' ? window : this);

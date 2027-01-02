@@ -310,8 +310,8 @@ fn tick() {
         if ((g_t / 20) % 2 == 0) { center_text("PRESS A", 92, FROST, -1); }
         center_num("BEST ", g_hi, 102, FOG);
         lb_ui_draw_hint(112);
-        center_text("A/B/UP JUMP, AGAIN TO FLARE", 127, MIST, -1);
-        center_text("DOWN DROP   START PAUSE", 135, MIST, -1);
+        center_text("A JUMP, AGAIN: FLARE   DOWN DROP", 127, MIST, -1);
+        center_text("EAT KINDLING  JUMP WATER AND ICE", 135, MIST, -1);
         if (btnp(BTN_A) || btnp(START)) {
             reset_run();
             g_mode = M_PLAY; g_t = 0;
@@ -364,10 +364,11 @@ fn tick() {
     if (g_mode == M_OVER) {
         color(VOID); rect(22, 34, 116, 64);
         color(STEEL); rectb(22, 34, 116, 64);
-        textscale(2); center_text("SNUFFED OUT", 40, FLAME, CINDER); textscale(1);
-        center_num("SCORE ", g_score, 58, MIST);
-        center_num("BEST ", g_hi, 66, FOG);
-        if (g_newbest && (g_t / 10) % 2 == 0) { center_text("NEW BEST!", 76, GLOW, -1); }
+        textscale(2); center_text("SNUFFED OUT", 38, FLAME, CINDER); textscale(1);
+        draw_why(52);
+        center_num("SCORE ", g_score, 61, MIST);
+        center_num("BEST ", g_hi, 69, FOG);
+        if (g_newbest && (g_t / 10) % 2 == 0) { center_text("NEW BEST!", 78, GLOW, -1); }
         if (g_t > 40) {
             if ((g_t / 20) % 2 == 0) { center_text("A: RELIGHT", 87, FROST, -1); }
             lb_ui_draw_hint(104);

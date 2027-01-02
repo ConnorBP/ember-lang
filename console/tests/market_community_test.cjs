@@ -26,6 +26,7 @@ const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
 const AuthPublishUi = require(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'));
 const MyCarts = require(path.join(ROOT, 'web', 'console', 'my_carts.js'));
 const CartStore = require(path.join(ROOT, 'web', 'console', 'cart_store.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -798,7 +799,7 @@ async function runMarketBrowserUi() {
 }
 
 async function main() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'market_community_test-'));
+  const scratch = tidy.mk('market_community_test-');
   process.on('exit', () => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch (e) { /* ignore */ } });
 
   runPureTests();

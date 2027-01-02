@@ -34,7 +34,8 @@ devs="$("$GLTEST" --list-egl-devices 2>&1 || true)"
 idx="$(echo "$devs" | sed -n 's/^software=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
 [ -n "$idx" ] || skip "no software EGL device"
 export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 EMBER_SHADER_PACE=off EMBER_DISPLAY_LADDER=off EMBER_POCKET_FIXED_STEP=1 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy EMBER_GL_COUNTS=1
-T="$(mktemp -d "${TMPDIR:-/tmp}/ember_gl_counts.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk T ember_gl_counts
 mkdir "$T/scripts" "$T/saves" "$T/res" "$T/rc" "$T/err"
 # (the folder with the copied carts is left where it is: it is small, and the temp folder of the machine is cleaned by the machine)
 FILES=()

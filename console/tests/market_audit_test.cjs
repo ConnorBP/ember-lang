@@ -29,6 +29,7 @@ const MC = require(path.join(ROOT, 'tools', 'market', 'crypto.cjs'));
 const LB = require(path.join(ROOT, 'tools', 'market', 'leaderboards.cjs'));
 const { createMarketServer } = require(path.join(ROOT, 'tools', 'market', 'server.cjs'));
 const CartMarket = require(path.join(ROOT, 'web', 'console', 'cart_market.js'));
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 let checks = 0;
 let failures = 0;
@@ -206,7 +207,7 @@ async function sectionPublish() {
   check((await post(cartBody('orphan', 2), asUser(adm))).status === 200, 'Pages: an admin can replace a cart that has no owner');
 
   // server.cjs: the same rules (the carts folder is a new directory of the system temp folder; nothing is deleted)
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'market_audit-'));
+  const scratch = tidy.mk('market_audit-');
   const srv = createMarketServer({ cartsDir: path.join(scratch, 'carts'), officialPubKeys: [MC.OFFICIAL_PUBKEY_HEX, official.pubkeyHex], leaderboardsDir: null });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const port = srv.address().port;
@@ -419,7 +420,7 @@ async function sectionLinks() {
     // console reads official by the console's own check. The three carts signed with the current key read official only in a
     // module that pins that key (same rebuild as the key in console_catalog.hpp), so they are counted but not required here.
     const { buildIndex } = require(path.join(ROOT, 'tools', 'market', 'build_index.cjs'));
-    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'market_audit_idx-'));
+    const outDir = tidy.mk('market_audit_idx-');
     const built = buildIndex({ cartsDir: path.join(ROOT, 'market', 'carts'), shippedDir: path.join(ROOT, 'console', 'carts'), outDir });
     const real = CartMarket.create({
       M, store: (() => { const m = new Map(); return { get: (k) => (m.has(k) ? m.get(k) : null), set: (k, v) => m.set(k, String(v)), del: (k) => m.delete(k), durable: () => true }; })(),

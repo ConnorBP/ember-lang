@@ -2,6 +2,7 @@
 // makes (mouse, wheel, keys, draw). Every check that a control does something is paired with a check that the same call
 // without the action does nothing, so a screen that ignored its input would fail.
 #include "filter_presets.hpp"
+#include "../../../tools/test_tmp/tidy.h"
 #include "filter_screen_impl.hpp"
 
 #include <algorithm>
@@ -268,8 +269,7 @@ int main() {
     // ---------------------------------------------------------------------------------------------------- presets
     {
         Rig r; r.settle();
-        const fs::path dir = fs::temp_directory_path() / ("cinderbox_ui_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 1000000));
-        std::error_code ec; fs::create_directories(dir, ec);
+        const fs::path dir = tidy::mk("cinderbox_ui");
         r.port.folder = dir.string();
         const auto& all = factoryPresets();
         r.key(KEY_PAGEDOWN);
@@ -389,5 +389,5 @@ int main() {
         check(count(g.canvas, 8, 44, 312, 202, {shell::kWine}) == 0 && g.sc.codeScroll() == 0, "code: control, a good script has no red band and opens at the top");
     }
     std::printf("fp_ui_test: %d passed, %d failed\n", g_pass, g_fail);
-    return g_fail ? 1 : 0;
+    return tidy::done(g_fail ? 1 : 0);
 }

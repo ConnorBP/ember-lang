@@ -12,6 +12,7 @@ import path from 'node:path';
 import { playSample } from '../browser/play_sample.mjs';
 import { made } from './games.mjs';
 import { text } from '../wasm/data.mjs';
+import tidy from '../../../tools/test_tmp/tidy.cjs';
 
 export async function browserTests(s) {
   const list = [...await games(), ...await someGames(12)], b = await session({ dist: DIST, extra: { '/games/': await gamesFolder(list) } });
@@ -28,7 +29,7 @@ export async function browserTests(s) {
 // The sample's own page with a game.wasm beside it: it plays compiled and says so, and its log plays again in Node, interpreted and compiled, to the same end. A game.wasm of
 // another game is not played: the page says that and plays interpreted.
 export async function sampleCompiledTests(s) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-sample-')), source = text('sample/arena.ember'), engine = await api.createEngine({ module }), limits = { steps: 3800, workStep: 1000000 };
+  const dir = tidy.mk('ew-sample-'), source = text('sample/arena.ember'), engine = await api.createEngine({ module }), limits = { steps: 3800, workStep: 1000000 };
   const file = (name, wasm) => { fs.writeFileSync(path.join(dir, name), wasm); return path.join(dir, name); };
   const play = async (wasmFile) => {
     const b = await session({ dist: DIST, extra: { '/sample/game.wasm': wasmFile } });

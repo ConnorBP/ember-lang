@@ -8,10 +8,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
+import tidy from '../test_tmp/tidy.cjs';
 
-const root = path.resolve(process.argv[2] || '.'), out = path.resolve(process.argv[3] || fs.mkdtempSync(path.join(os.tmpdir(), 'pwa-install-')));
+const root = path.resolve(process.argv[2] || '.'), out = path.resolve(process.argv[3] || tidy.mk('pwa-install-'));
 fs.mkdirSync(out, { recursive: true });
-const site = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pwa-site-')), 'site');
+const site = path.join(tidy.mk('pwa-site-'), 'site');
 execFileSync('bash', [path.join(root, 'tools', 'stage_console_site.sh'), root, site], { stdio: ['ignore', 'ignore', 'pipe'] });
 const PORT = 9841, DBG = 9843, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };

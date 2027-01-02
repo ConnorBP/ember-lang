@@ -9,7 +9,8 @@ set -u
 BIN="${1:?usage: $0 POCKET_NATIVE REPO}"; REPO="${2:?usage: $0 POCKET_NATIVE REPO}"
 RUNNER_ARGS=()
 [ -n "${EMBER_RUNNER:-}" ] && read -r -a RUNNER_ARGS <<< "$EMBER_RUNNER"
-TMP="$(mktemp -d)"; mkdir -p "$TMP/saves" "$TMP/bad"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk TMP test_start_thread; mkdir -p "$TMP/saves" "$TMP/bad"
 fail() { echo "FAIL: $*"; exit 1; }
 # run <stack limit|-> <overlap 0|1> <cart>: prints the program's output
 run() {

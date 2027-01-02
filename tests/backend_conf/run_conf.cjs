@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { load, runCase, runCaseImported } = require('./run_wasm.cjs');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 
 function parseArgs(argv) {
   const o = { dirs: [], files: [], globs: [], passes: 'default', jobs: 6, floor: 0, timeout: 60000, runner: null, a64: null, allowlist: null,
@@ -155,7 +156,7 @@ function readAllow(p) {
 async function main() {
   const o = parseArgs(process.argv);
   if (!o.runner) throw new Error('--runner is required');
-  const tmp = o.tmp || fs.mkdtempSync(path.join(require('os').tmpdir(), 'conf-'));
+  const tmp = o.tmp || tidy.mk('conf-');
   fs.mkdirSync(tmp, { recursive: true });
   let files = [...o.files];
   for (const spec of o.dirs) {

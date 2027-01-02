@@ -3,6 +3,7 @@
 #include "pocket_backend.hpp"
 #include "pocket_host.hpp"
 #include "pocket_jit_guard.hpp"
+#include "../../tools/test_tmp/tidy.h"
 #include "market_client.hpp"
 #include "blob_store.hpp"
 #include "console_blob.hpp"
@@ -48,12 +49,7 @@ struct Tmp {
     std::string root;
     std::vector<std::string> files, dirs;
     Tmp() {
-        const char* base = std::getenv("TMPDIR");
-        std::string tmpl = std::string(base && *base ? base : "/tmp") + "/pocket_backend_test.XXXXXX";
-        std::vector<char> buf(tmpl.begin(), tmpl.end());
-        buf.push_back(0);
-        if (!mkdtemp(buf.data())) { std::printf("FAIL mkdtemp\n"); std::exit(2); }
-        root = buf.data();
+        root = tidy::mk("pocket_backend_test");
         dirs.push_back(root);
     }
     std::string mkdir(const std::string& rel) {
@@ -1241,5 +1237,5 @@ int main() {
     }
 
     std::printf("pocket_backend_test: %d checks, %d failed\n", g_checks, g_fail);
-    return g_fail ? 1 : 0;
+    return tidy::done(g_fail ? 1 : 0);
 }

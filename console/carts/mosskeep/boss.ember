@@ -224,6 +224,7 @@ fn update_boss() {
     let fx: i64 = g_boss_x / FP + 8;
     let fy: i64 = g_boss_y / FP + 8;
     if (pcx - fx > -11 && pcx - fx < 11 && pcy - fy > -11 && pcy - fy < 11) {
+        g_hurt_why = 4;
         damage_player(fx, fy);
     }
 }

@@ -14,12 +14,11 @@ devs="$("$GLTEST" --list-egl-devices 2>&1 || true)"
 idx="$(echo "$devs" | sed -n 's/^software=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
 [ -n "$idx" ] || skip "no software EGL device"
 export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1 EMBER_SHADER_PACE=off EMBER_DISPLAY_LADDER=off SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy
-T="$(mktemp -d "${TMPDIR:-/tmp}/ember_shader_e2e.XXXXXX")"
+. "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
+tidy_mk T ember_shader_e2e
 mkdir "$T/scripts" "$T/saves"
 FILES=()
 # (the pictures are not in FILES: run is called in a subshell, what it adds there is lost; 36 MB stayed behind after every run)
-cleanup() { for f in "${FILES[@]}" "$T"/*.ppm; do rm -f "$f"; done; rmdir "$T/switch/scripts" "$T/switch/saves" "$T/switch" "$T/scripts" "$T/saves" "$T" 2>/dev/null || true; }
-trap cleanup EXIT
 for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+=("$T/scripts/$(basename "$c")"); done
 run() {  # run <cart> <out.ppm> [env...]
     local cart="$1" out="$2"; shift 2

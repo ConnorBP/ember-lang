@@ -976,6 +976,7 @@
 
     // ---- API ----
     self.getValue = function () { return ta.value; };
+    self.composing = function () { return composing; };   // an input method is at work: its text is not final and no step yet
     // setBuffer(key, src, view): show src as buffer key (cart id and file). The buffer's history is reused iff it describes exactly src.
     // view ({ start, end, scrollTop, scrollLeft }, from getView) puts the caret and scroll back; without it both go to the top.
     self.setBuffer = function (key, src, view) {
@@ -1001,7 +1002,7 @@
     };
     self.setValue = function (src) { bufs.delete(curKey); self.setBuffer(curKey, src); };
     // replaceAll(src, { notify, kind, keepView }): the whole text as one undoable step; notify: false skips onChange (no compile);
-    // keepView leaves the caret and scroll where they were (clamped to the new text)
+    // keepView leaves the caret and scroll where they were (clamped to the new text); follow: the caret stays at its words when something changed before them
     self.replaceAll = function (src, opts) {
       opts = opts || {};
       if (ta.readOnly) return false;
@@ -1009,11 +1010,13 @@
       const before = sel(), old = ta.value;
       if (src === old) return false;
       ta.setRangeText(src, 0, old.length);
-      const after = opts.keepView ? { start: Math.min(before.start, src.length), end: Math.min(before.end, src.length) } : { start: 0, end: 0 };
+      const d = opts.follow ? EP.History.diff(old, src) : null;
+      const follow = function (at) { return !d || at <= d.at ? at : at >= d.at + d.del.length ? at + d.ins.length - d.del.length : d.at + Math.min(at - d.at, d.ins.length); };
+      const after = opts.follow ? { start: follow(before.start), end: follow(before.end) } : opts.keepView ? { start: Math.min(before.start, src.length), end: Math.min(before.end, src.length) } : { start: 0, end: 0 };
       ta.setSelectionRange(after.start, after.end);
       touch();
       errors = []; trap = null; errIdx = 0; clearMarks();
-      if (!opts.keepView) { ta.scrollTop = 0; ta.scrollLeft = 0; }
+      if (!opts.keepView && !opts.follow) { ta.scrollTop = 0; ta.scrollLeft = 0; }
       const kind = opts.kind || 'replace';
       if (!h.record(kind, ta.value, before, after, performance.now())) return false;
       dropHold(); emit('buffer', null);
@@ -1028,6 +1031,7 @@
     self.setDiagnostics = function (records) {
       const seen = new Set();
       const lines = ta.value.split('\n');
+      const was = errors[errIdx] ? { k: errIdx, msg: errors[errIdx].msg } : null, wasPointed = pointed;
       errors = [];
       (records || []).forEach(function (r) {
         if (!ERROR_KINDS.has(r.kind) || !(r.line > 0) || seen.has(r.line)) return;
@@ -1035,7 +1039,12 @@
         errors.push({ line: r.line, col: r.col, idx: byteColToIndex(lines[r.line - 1] || '', r.col), msg: r.msg });
       });
       errors.sort(function (a, b) { return a.line - b.line; });
+      // A compile that ends after the caret was put on an error (a Log link, Next, the dot) must not take the bubble back to the first one: the
+      // bubble stays with the error the caret is on, and with the message a Log link pointed at when that error is the same.
       errIdx = 0; pointed = null;
+      const here = caretLine();
+      for (let k = 0; k < errors.length; k++) if (errors[k].line === here) { errIdx = k; break; }
+      if (was && wasPointed && wasPointed.k === was.k && errIdx === was.k && errors[errIdx].msg === was.msg) pointed = wasPointed;
       renderMarks();
     };
     self.jumpToError = function (k, said) {

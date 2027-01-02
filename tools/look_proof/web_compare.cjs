@@ -3,6 +3,7 @@
 // scenes as raw RGB for look_proof --against-web. CHROME=/path (default /usr/bin/chromium). Nothing is shown on the screen.
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), cp = require('child_process');
+const tidy = require('../test_tmp/tidy.cjs');
 const repo = path.resolve(__dirname, '../..');
 const [scenesF, oldF, outDir] = process.argv.slice(2);
 if (!scenesF || !oldF) { console.error('usage: web_compare.cjs SCENES.bin OLD_display.js [OUT_DIR]'); process.exit(2); }
@@ -52,7 +53,7 @@ try {
 } catch (e) { lines.push('FAIL ' + (e && e.stack || e)); }
 document.getElementById('o').textContent = lines.join('\\n');
 </script>`;
-const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'look_web_'));
+const dir = tidy.mk('look_web_');
 const html = path.join(dir, 'page.html');
 fs.writeFileSync(html, page);
 const r = cp.spawnSync(process.env.CHROME || '/usr/bin/chromium', ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--user-data-dir=' + path.join(dir, 'profile'),

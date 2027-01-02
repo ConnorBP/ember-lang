@@ -2508,15 +2508,16 @@ fn draw_plunger(cam_bot: i64) {
         rect(156, 263 - h, 2, h);
     }
 
-    // Subtle "PULL" cue while waiting to launch in play mode
-    if (g_mode == M_PLAY && any_ball_in_shooter() && pull_px == 0 && (g_t / 16) % 2 == 0) {
+    // The sign at the launch lane names the button, and says when the spring is full (a tap only twitches the ball)
+    let full: bool = pull_px >= PLUNGE_MAX_PULL;
+    if (g_mode == M_PLAY && any_ball_in_shooter() && (full || (pull_px == 0 && (g_t / 16) % 4 != 3))) {
         color(VOID);
-        rect(112, 238, 25, 9);
-        color(AMBER);
-        rectb(112, 238, 25, 9);
+        rect(107, 238, 30, 9);
+        color(full ? SPARK : AMBER);
+        rectb(107, 238, 30, 9);
         color(SPARK);
-        cursor(115, 240);
-        text("HOLD");
+        cursor(111, 240);
+        text(full ? "LET GO" : "HOLD A");
         // Down arrow beside plunger
         color(AMBER);
         line(146, 255, 146, 263);

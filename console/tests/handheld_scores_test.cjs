@@ -4,6 +4,7 @@
 // has none; the built-in game itself has one.
 const fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const { spawn } = require('child_process');
+const tidy = require('../../tools/test_tmp/tidy.cjs');
 const [bin, repo] = process.argv.slice(2).map((p) => path.resolve(p));
 // One game that had its board from the start (cinder_run) and the games whose boards came later: each is run the three ways.
 // HANDHELD_SCORES_GAMES=a,b narrows a development run. The title SELECT of each opens its board.
@@ -18,7 +19,7 @@ const server = http.createServer((q, r) => {
 });
 function run(port, dir) {
   return new Promise((done, fail) => {
-    const saves = fs.mkdtempSync(path.join(os.tmpdir(), 'ember_scores_s.'));
+    const saves = tidy.mk('ember_scores_s.');
     // SELECT on the title opens the global scores, when there is a board
     const a = ['--headless', '--saves-dir', saves, '--market-url', `http://127.0.0.1:${port}/api/v1`, '--cart', GAME, '--seed', '42', '--ticks', '400', '--input', '100:128,104:0'];
     if (dir) a.push('--scripts-dir', dir);
@@ -30,7 +31,7 @@ function run(port, dir) {
     p.on('exit', (code) => { clearTimeout(timer); code === 0 && out.includes('DONE cart=' + GAME) ? done(asked.filter((x) => x.includes('/leaderboards/' + GAME)).length) : fail(new Error(`rc ${code}\n${out}`)); });
   });
 }
-const folder = (data) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ember_scores_c.')); fs.writeFileSync(path.join(d, GAME + '.ember'), data); return d; };
+const folder = (data) => { const d = tidy.mk('ember_scores_c.'); fs.writeFileSync(path.join(d, GAME + '.ember'), data); return d; };
 server.listen(0, '127.0.0.1', async () => {
   let bad = 0;
   const check = (ok, what) => { console.log((ok ? '  ok  ' : 'FAIL  ') + what); if (!ok) bad++; };
