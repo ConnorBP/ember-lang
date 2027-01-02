@@ -395,7 +395,12 @@ std::vector<std::string> specs() {
 
 void run_table(const std::vector<std::string>& sp) {
     const std::vector<Case> cases = make_cases();
-    size_t refused = 0, kept = 0;
+#ifdef __APPLE__
+    constexpr bool kApple = true;
+#else
+    constexpr bool kApple = false;
+#endif
+    size_t refused = 0, kept = 0, apple = 0;
     std::map<ThinOp, unsigned> seen;
     for (const Case& c : cases) seen[c.op] |= c.field;
     for (int o = 0; o <= int(ThinOp::IntOverflowCheck); ++o)
@@ -417,13 +422,16 @@ void run_table(const std::vector<std::string>& sp) {
                 }
                 // one in the middle, the first of the frame, and the last below the place of the saved x20 (the 8 bytes at -8, guarded on their own)
                 for (int32_t at : {-800, -kFrame, -8 - c.span}) {
-                    if (emits(make_function(c, at, Use(u)), ctx, why) != 0) fail("a place inside the frame is refused: " + where + ", at " + std::to_string(at) + ": " + why);
-                    else ++kept;
+                    if (emits(make_function(c, at, Use(u)), ctx, why) == 0) ++kept;
+                    // Apple packs narrow arguments on the stack another way, and the generator refuses such a call there whatever the place is (aapcs64_classify.cpp)
+                    else if (kApple && c.name.find(" on the stack") != std::string::npos && why.find("Apple arm64 packs stack arguments") != std::string::npos) ++apple;
+                    else fail("a place inside the frame is refused: " + where + ", at " + std::to_string(at) + ": " + why);
                 }
             }
         }
     }
-    if (!g_quiet) std::printf("table: %zu cases, %zu option sets; %zu functions with a place outside refused, %zu with a place inside accepted\n", cases.size(), sp.size(), refused, kept);
+    if (!g_quiet) std::printf("table: %zu cases, %zu option sets; %zu functions with a place outside refused, %zu with a place inside accepted%s\n", cases.size(), sp.size(), refused, kept,
+                              apple ? (", " + std::to_string(apple) + " calls this system's rule for the stack refuses").c_str() : "");
 }
 
 // A slice that claims a length below zero would pass every later bounds check: no place, refused all the same. And the numbers of the frame itself.
