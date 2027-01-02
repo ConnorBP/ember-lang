@@ -8,6 +8,10 @@
 // check: VIOLATION, exit 1. The machine is written from the meaning of the operations and shares no code with the check, the
 // interpreter or the code generators. It makes no access for real, so a hole is a finding and not a crash.
 //
+// The machine keeps registers in three ways: as registers, as the code generators do (in their place in the frame, and after a join
+// where the definition written last left them) and as an interpreter may (a result is read back from where it was written). Every
+// program is taken twice, as it is lowered and behind the optimisation passes.
+//
 // Of a folder the programs that must run are taken (valid*.ember, and every one of this folder's own).
 // --skip: a program the check refuses as it stands, or that uses what the machine does not follow, is left out (else an error).
 // --interp: what was accepted and ran clean is run on the real interpreter as well (main only). That it stays inside is the
@@ -101,11 +105,14 @@ public:
 private:
     struct Call { std::vector<std::vector<uint8_t>> args; std::vector<Range> lent; uint64_t result = 0; };
     struct Result { uint64_t w0 = 0, w1 = 0; };
+    struct Left { int64_t at = 0; int how = 0; bool operator==(const Left& o) const { return at == o.at && how == o.how; } };
+    struct Joins { std::map<const ThinInstr*, std::vector<std::pair<VReg, Left>>> leaves; std::vector<std::map<VReg, Left>> expected; };
     struct Frame {
         const ThinFunction* f;
         size_t area;
         uint64_t fp;                       // the address the offsets count from
         std::vector<uint64_t> regs, second;    // `second`: the word behind the home of a register that was defined as a pair
+        std::map<VReg, Left> left;             // where the definition that ran left a register with several of them
         std::vector<Range> lent;           // what it may touch besides its frame and the globals
         std::vector<Range> made;           // the slices it made itself (of rodata)
     };
@@ -113,6 +120,7 @@ private:
     const ThinModuleFacts& facts_;
     Rng r_;
     const int homes_;
+    std::map<const ThinFunction*, Joins> joins_;
     std::vector<Area> areas_;
     size_t globals_ = 0;
     uint64_t next_ = uint64_t(1) << 32;
@@ -263,6 +271,46 @@ private:
             if (!own) m[in.dst] = o;
         }
         return m;
+    }
+    // Native code looks for a register where the definition written last before this block left it. When another one ran, the value is
+    // somewhere else. For every block the registers with several definitions, and the place each of them expects.
+    const Joins& joins(const ThinFunction& f) {
+        auto it = joins_.find(&f);
+        if (it != joins_.end()) return it->second;
+        Joins& j = joins_[&f];
+        std::map<VReg, int> defs;
+        auto each = [&](const ThinInstr& in, auto&& fn) {
+            if (!in.dst || in.op == ThinOp::CopyBytes) return;
+            const Type* t = is_call(in.op) ? in.ret_type : in.meta.type;
+            const bool address = in.op == ThinOp::IndexAddr || in.op == ThinOp::FieldAddr;
+            const bool two = in.op == ThinOp::MakeSlice || (!address && pair(t));
+            const int64_t o = address || in.op == ThinOp::MakeSlice ? 0 : in.meta.frame_off;
+            fn(in.dst, Left{o, two ? -1 : address || !t ? 64 : int(t->prim)});
+            if (two) fn(in.dst + 1, Left{o ? o + 8 : int64_t(in.dst), 64});
+        };
+        for (const auto& b : f.blocks) for (const auto& in : b.instrs) each(in, [&](VReg v, const Left&) { ++defs[v]; });
+        std::map<VReg, Left> last;
+        for (const auto& b : f.blocks) {
+            j.expected.push_back(last);
+            for (const auto& in : b.instrs) each(in, [&](VReg v, const Left& l) { if (defs[v] > 1) { last[v] = l; j.leaves[&in].push_back({v, l}); } });
+        }
+        return j;
+    }
+    void enter(Frame& fr, size_t b) {      // a block begins
+        if (homes_ != 1) return;
+        const Joins& j = joins(*fr.f);
+        for (auto& x : fr.left) {
+            auto it = j.expected[b].find(x.first);
+            auto same = [](const Left& p, const Left& q) { return p.at == q.at && (p.how == q.how || ((p.how == 64 || p.how == int(Prim::I64) || p.how == int(Prim::U64)) && (q.how == 64 || q.how == int(Prim::I64) || q.how == int(Prim::U64)))); };
+            if (it != j.expected[b].end() && same(it->second, x.second)) continue;
+            fr.regs[x.first] = r_(); fr.second[x.first] = r_();
+        }
+    }
+    void leave(Frame& fr, const ThinInstr& in) {
+        if (homes_ != 1) return;
+        const Joins& j = joins(*fr.f);
+        auto it = j.leaves.find(&in);
+        if (it != j.leaves.end()) for (const auto& x : it->second) fr.left[x.first] = x.second;
     }
     uint64_t get(Frame& fr, VReg v) {
         if (v == 0) return 0;
@@ -527,11 +575,13 @@ Machine::Result Machine::run(const ThinFunction& f, const Call& c) {
     for (;;) {
         const ThinBlock& blk = f.blocks[b];
         bool landed = false;
+        enter(fr, b);
         try {
             for (const auto& in : blk.instrs) {
                 if (in.op == ThinOp::TryCatch && in.meta.slot >= 0 && index.count(uint32_t(in.meta.slot))) handlers.push_back(index[uint32_t(in.meta.slot)]);
                 if (in.op == ThinOp::CatchCleanup && !handlers.empty()) handlers.pop_back();
                 step(fr, in);
+                leave(fr, in);
             }
         } catch (const Thrown&) {
             if (handlers.empty()) { --depth_; areas_[fr.area].bytes.clear(); throw; }
@@ -567,6 +617,9 @@ int64_t odd(Rng& r) {
                                 INT32_MAX, INT32_MIN, INT64_MAX, INT64_MIN, int64_t(1) << 32, -(int64_t(1) << 32), 0x7ffffff8};
     return v[r() % (sizeof v / sizeof *v)];
 }
+// a call, whose arguments belong to its callee
+bool is_call_op(ThinOp op) { return op == ThinOp::CallNative || op == ThinOp::CallScript || op == ThinOp::CallIndirect || op == ThinOp::CallCrossModule; }
+
 std::string change(ThinFunction& f, Rng& r) {
     std::vector<std::pair<size_t, size_t>> all;
     std::vector<VReg> regs;
@@ -586,7 +639,7 @@ std::string change(ThinFunction& f, Rng& r) {
     const ThinInstr o = f.blocks[oa.first].instrs[oa.second];
     auto any = [&] { return regs.empty() ? VReg(0) : regs[rn(regs.size())]; };
     auto place = [&] { return places.empty() || rn(4) == 0 ? int32_t(odd(r)) : places[rn(places.size())] + int32_t(rn(5)) * 8 - 16; };
-    const int w = int(rn(24));
+    const int w = int(rn(28));
     const std::string what = f.name + " b" + std::to_string(f.blocks[at.first].id) + " i" + std::to_string(at.second) + " op" + std::to_string(int(in.op)) + " change" + std::to_string(w);
     switch (w) {
     case 0: in.src1 = rn(4) ? any() : 0; break;
@@ -627,6 +680,35 @@ std::string change(ThinFunction& f, Rng& r) {
         break;
     }
     case 22: in.meta = o.meta; break;
+    case 23: case 24: {      // a register defined once more, in some other block and with a place of its own or none
+        ThinInstr c = o;
+        if (!c.dst || c.op == ThinOp::CopyBytes || is_call_op(c.op)) { c = ThinInstr{}; c.op = ThinOp::ConstInt; c.dst = any(); c.imm.i = odd(r); c.meta.type = &type_i64(); c.meta.width = 8; }
+        if (rn(3)) c.dst = any();
+        if (c.op != ThinOp::LoadFrame || c.src1) c.meta.frame_off = rn(3) ? place() : 0;
+        auto& J = f.blocks[rn(f.blocks.size())].instrs;
+        J.insert(J.begin() + long(rn(J.size() + 1)), c);
+        break;
+    }
+    case 25: case 26: {      // what a block begins with is made at the end of every block that leads to it, in one place or in several
+        std::vector<size_t> joins;
+        auto leads = [&](size_t a, size_t to) { const auto& t = f.blocks[a].term; const uint32_t id = f.blocks[to].id; return (t.kind == TermKind::Jmp && t.target == id) || (t.kind == TermKind::Branch && (t.target == id || t.false_target == id)); };
+        for (size_t k = 0; k < f.blocks.size(); ++k) { size_t n = 0; for (size_t a = 0; a < f.blocks.size(); ++a) n += leads(a, k); if (n > 1) joins.push_back(k); }
+        if (joins.empty()) break;
+        const size_t to = joins[rn(joins.size())];
+        std::vector<size_t> can;
+        auto& T = f.blocks[to].instrs;
+        for (size_t k = 0; k < T.size(); ++k) if (T[k].dst && (T[k].op == ThinOp::ConstInt || (T[k].op == ThinOp::LoadFrame && !T[k].src1) || T[k].op == ThinOp::IndexAddr)) can.push_back(k);
+        if (can.empty()) break;
+        const size_t at = can[rn(can.size())];
+        const ThinInstr c = T[at];
+        T.erase(T.begin() + long(at));
+        const bool apart = rn(3) != 0;
+        for (size_t a = 0; a < f.blocks.size(); ++a) if (leads(a, to)) {
+            f.blocks[a].instrs.push_back(c);
+            if (apart && c.op == ThinOp::ConstInt) f.blocks[a].instrs.back().meta.frame_off = rn(4) ? place() : 0;
+        }
+        break;
+    }
     default: { auto& t = f.blocks[rn(f.blocks.size())].term; if (rn(2)) t.ret = any(); else t.cond = any(); break; }
     }
     return what;
@@ -866,14 +948,16 @@ int main(int argc, char** argv) {
     std::unordered_map<std::string, NativeSig> natives;
     ext_math::register_natives(natives);
     std::vector<Module> mods;
-    for (const auto& f : files) {
+    // every program as it is lowered and once more behind the passes, which hand registers from one block to the next
+    for (const auto& f : files) for (const char* passes : {"none", "default"}) {
+        if (*passes == 'd' && (mods.empty() || mods.back().file != f)) continue;      // left out as it is
         WasmBuildInput bi;
         std::ifstream in(f, std::ios::binary);
         std::stringstream ss;
         ss << in.rdbuf();
-        bi.source = ss.str(); bi.path = f; bi.passes = "none"; bi.allow_imports = false; bi.natives = &natives;
+        bi.source = ss.str(); bi.path = f; bi.passes = passes; bi.allow_imports = false; bi.natives = &natives;
         Module m;
-        m.file = f;
+        m.file = f + (*passes == 'd' ? " (passes)" : "");
         m.built = std::make_unique<WasmBuildOutput>();
         build_wasm_module(bi, *m.built);
         if (!m.built->error.empty()) { if (skip) continue; std::printf("em_memory_fuzz: %s: %s\n", f.c_str(), m.built->error.c_str()); return 2; }
@@ -888,7 +972,7 @@ int main(int argc, char** argv) {
         mods.push_back(std::move(m));
     }
     if (mods.empty()) { std::printf("usage: em_memory_fuzz FILE|DIR... [--skip] [--interp] [--load] [--first N] [--count N | --minutes M] [--fault N] [--one N]\n"); return 2; }
-    std::printf("em_memory_fuzz: %zu of %zu programs\n", mods.size(), files.size());
+    std::printf("em_memory_fuzz: %zu modules of %zu programs\n", mods.size(), files.size());
 
     const auto t0 = std::chrono::steady_clock::now();
     uint64_t accepted = 0, refused = 0, found = 0, late = 0, k = first, native[4] = {};

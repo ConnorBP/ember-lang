@@ -16,6 +16,10 @@
 // What a slice leaves to somebody else is proven where it is handed over: an argument, a result, a global, a field. In return every
 // function may take its own parameters for good. What is read back out of memory that others can write (the elements of a slice of
 // slices, a global that is not used as a slice) is Any.
+//
+// The code generators decide while they write the code where a register lives: in the place of the definition written last. So a
+// register with several definitions is handed from one block to the next only if all of them have one place and one width
+// (Fn::split_), and it is either always one word or always the first of two.
 #include "thin_ir_memory.hpp"
 
 #include "ast.hpp"
@@ -175,6 +179,8 @@ private:
     std::unordered_map<uint32_t, size_t> index_;            // block id -> index
     std::vector<std::vector<size_t>> succs_;
     std::vector<uint8_t> in_cycle_, catches_;
+    std::set<VReg> split_;                                  // registers whose definitions do not all leave the value in one place
+    bool mixed_ = false;                                    // one of them is a single word here and the first of two there
     std::vector<VReg> crossing_;                            // the registers a block may read from another one, in order
     std::vector<uint32_t> visits_;                          // how often a block's head was joined
     bool tired_ = false;
@@ -1184,7 +1190,7 @@ State Fn::pack(const State& s) const {
     State r;
     r.reached = true; r.slots = s.slots; r.facts = s.facts; r.ret_written = s.ret_written;
     r.regs.reserve(crossing_.size());
-    for (VReg v : crossing_) r.regs.push_back(s.regs[v]);
+    for (VReg v : crossing_) r.regs.push_back(split_.count(v) ? Val{} : s.regs[v]);
     return r;
 }
 State Fn::unpack(const State& s) const {
@@ -1215,6 +1221,24 @@ void Fn::prepare() {
         }
         if (blk.term.kind == TermKind::Jmp) succs_[b].push_back(index_[blk.term.target]);
         if (blk.term.kind == TermKind::Branch) { succs_[b].push_back(index_[blk.term.target]); succs_[b].push_back(index_[blk.term.false_target]); }
+    }
+    // where each definition leaves its register: the place in the frame (or none), the bytes and the sign it is read back with
+    struct Left { bool head; int64_t at; int width; bool operator!=(const Left& o) const { return head != o.head || at != o.at || width != o.width; } };
+    std::unordered_map<VReg, Left> left;
+    auto leaves = [&](VReg v, const Left& l) {
+        auto it = left.emplace(v, l).first;
+        if (it->second != l) { split_.insert(v); mixed_ |= it->second.head != l.head; }
+    };
+    for (const ThinBlock& blk : f_.blocks) for (const auto& in : blk.instrs) {
+        if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
+        const Type* t = is_call(in.op) ? in.ret_type : in.meta.type;
+        const bool address = in.op == ThinOp::IndexAddr || in.op == ThinOp::FieldAddr;
+        const bool two = !address && (is_pair(t) || in.op == ThinOp::MakeSlice);
+        int64_t lo = 0, hi = 0;
+        if (!thin_value_home(in, &lo, &hi)) lo = 0;
+        const int width = two || address || !t ? 0 : int(size_of(t)) * 4 + (t->is_float() ? 2 : 0) + (cut_of(t).is_signed ? 1 : 0);
+        leaves(in.dst, {two, lo, width == 8 * 4 ? 0 : width});
+        if (two) leaves(in.dst + 1, {false, lo != 0 ? lo + 8 : int64_t(in.dst) + 1, 0});
     }
     std::set<VReg> crossing;
     for (const ThinBlock& blk : f_.blocks) {
@@ -1358,6 +1382,7 @@ bool Fn::run(std::string* err) {
     }
     if (regs_n_ > kMaxRegs) return refuse("vreg index exceeds verifier limit");
     prepare();
+    if (mixed_) return refuse("a register that is one word here and the first of two there");
     if (uint64_t(f_.blocks.size()) * 2 * crossing_.size() > kMaxCells) return refuse("state size exceeds verifier limit");
 
     // the parameters, which every caller had to prove

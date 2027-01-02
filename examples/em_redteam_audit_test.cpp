@@ -2730,6 +2730,32 @@ static bool test_memory_hand_over() {
             for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::LoadFrame && in.src1 == 0) { in.meta.type = t; return; }
         };
     };
+    // the index 2 in `pick` is made on both ways to the block that uses it: in one place, in two, or on one of them as the first of two words
+    auto made_before = [](int how) {
+        return [=](ThinFunction& f) {
+            if (f.name != "pick") return;
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                const ThinInstr c = b.instrs[i];
+                if (c.op != ThinOp::ConstInt || c.imm.i != 2) continue;
+                b.instrs.erase(b.instrs.begin() + long(i));
+                const int32_t size = f.frame.frame_size;
+                f.frame.frame_size += 32;
+                int n = 0;
+                for (auto& from : f.blocks) {
+                    if (from.term.kind != TermKind::Jmp || from.term.target != b.id) continue;
+                    from.instrs.push_back(c);
+                    from.instrs.back().meta.frame_off = -size - 8 - (how == 1 ? 8 * n : 0);
+                    if (how == 2 && n == 0) {
+                        ThinInstr two;
+                        two.op = ThinOp::LoadFrame; two.dst = c.dst; two.meta.type = &slice_type; two.meta.width = 8; two.meta.frame_off = -size - 32;
+                        from.instrs.insert(from.instrs.end() - 1, two);
+                    }
+                    ++n;
+                }
+                return;
+            }
+        };
+    };
     auto stored_narrow = [](ThinFunction& f) {
         if (f.name != "main") return;
         for (auto& b : f.blocks) for (auto& in : b.instrs)
@@ -2744,7 +2770,8 @@ static bool test_memory_hand_over() {
         "fn plain(x: i64) -> i64 { return x; }\n"
         "fn first(s: i64[]) -> i64 { return s.len > 0 ? s[0] : 0; }\n"
         "fn tail(s: i64[]) -> i64[] { return s[1..]; }\n"
-        "fn main() -> i64 { let a: i64[3] = [7, 8, 9]; return first(tail(a[..])) + host_calls(&plain) + host_reads(\"abc\"); }\n";
+        "fn main() -> i64 { let a: i64[3] = [7, 8, 9]; return first(tail(a[..])) + host_calls(&plain) + host_reads(\"abc\") + pick(a[0]); }\n"
+        "fn pick(c: i64) -> i64 { let a: i64[3] = [7, 8, 9]; let mut r: i64 = 0; if (c > 0) { r = 1; } else { r = 3; } return a[2] + r; }\n";
     struct Case { const char* what; std::function<void(ThinFunction&)> change; bool loads; };
     const Case cases[] = {
         {"(control) the module as it was compiled loads", nullptr, true},
@@ -2757,6 +2784,9 @@ static bool test_memory_hand_over() {
         {"a part of a struct stored at another width is refused", stored_narrow, false},
         {"a number with the type of an array is refused", loaded_as(&array_type), false},
         {"a handle of four bytes is refused", loaded_as(&narrow_handle), false},
+        {"(control) an index made on both ways in one place loads", made_before(0), true},
+        {"an index made on both ways in two places is refused", made_before(1), false},
+        {"a register that is one word here and the first of two there is refused", made_before(2), false},
         {"(control) a literal may go to a native that only reads", literal_to("host_reads"), true},
         {"a literal goes to no native that writes its slices", literal_to("host_fills"), false},
         {"a literal goes to no other native that makes a string", literal_to("host_names"), false},
@@ -2766,7 +2796,7 @@ static bool test_memory_hand_over() {
         std::unordered_map<std::string, int> slots;
         if (!compile_blobs(src, natives, blobs, slots, c.change)) { check(false, "compile the memory cases"); return false; }
         EmModule mod;
-        for (const char* n : {"plain", "first", "tail", "main"}) mod.functions.push_back(ir_record(n, uint32_t(slots[n]), blobs[n]));
+        for (const char* n : {"plain", "first", "tail", "pick", "main"}) mod.functions.push_back(ir_record(n, uint32_t(slots[n]), blobs[n]));
         mod.entry_slot = uint32_t(slots["main"]);
         mod.name_table = {{"main", uint32_t(slots["main"])}};
         LoadedModule lm;
