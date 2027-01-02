@@ -4373,6 +4373,15 @@ The owner loved the new water and wished for more life in it (`feat/ll-water`). 
 
 Open points: `TODO.md`, "Cairnlight: water that lives".
 
+## Scoreboards for the Last Two Games (2027-01-01)
+Ember Brawl and Wildfire Karts have their global scoreboards (`feat/two-boards`). With them every game has one in which a number says something about the player; `plan_MORE_SCOREBOARDS.md` says why ROOM 404 and Cairnlight have none.
+- **A ladder is a distance first.** The score of the cards alone would have put a clean loser above a tired winner, and would have paid for stopping in front of the king. A fight won is worth more than any points, and the number is taken where a fight is won, so there is never a reason not to try again.
+- **Lesson about measuring:** the players that were asked for (who presses anything, who reads the signs, who is good) all said the score was fair. The one nobody had asked for, who taps his guard and lets the clock run, got twice the points of the best of them. A board wants a bot that plays for the board.
+- **Lesson about honest clocks:** the game said that its clock cannot be cheated, and a test showed that it keeps the ticks when one leaves. Nobody had asked what happens when one does not leave but pulls the plug. The clock has to be looked at after every tick, not at the places where the game is so kind as to save it.
+- **Lesson about a time nobody can beat:** a board of times needs its limit at the other end. It can be worked out from the game's own numbers, and stays right when they change.
+
+Open points: `TODO.md`, "Scoreboards for Ember Brawl and Wildfire Karts".
+
 ## The picture on the chip: few stages, and depth for later stages (2027-01-01)
 The user asked for the whole way to the glass in shader stages. It is there already: palette, pixel cells with their gaps, glow, vignette and the scale to the window are drawn by the chip; the processor draws the 160 x 144 picture of games without a shader, and the border once.
 - **Lesson about stages:** on the Mali of the handhelds a small stage costs the processor about 0.5 ms in the driver, whatever it draws. Seven stages for the glow cost 5 ms a picture more than one compute dispatch, more even than working the glow out on the processor. So: everything on the chip, in as few stages as possible.

@@ -1433,7 +1433,8 @@ Second round, after `feat/smaller-frames` (the calls of earlier ticks count as c
   - [ ] The red box shows only the nearest fireball behind the player, while the 90-tick guard counts for every ball; the test reads the guard's own counter. With rivals handed balls (the test's scenario) a ball hit after 0 shown ticks. In 24 natural WILD races there was never a second ball behind, so not repaired; a box per ball would close it (drawing change: measure on the handheld).
   - [ ] Rival fireballs almost never reach the player in natural play: 1 hit in 24 WILD races (guards: 600 units, 90 ticks, mercy). The item threat is mostly barrels, fire and briars. Balance decision for the owner.
   - [ ] Lap 1 is timed from the green lamp, not from the line (about 53 ticks more), so the first lap can hardly be the best lap.
-  - [ ] Scoreboard stays dark (no SELECT on title, tools/market/leaderboards.cjs untouched) until pars are measured; second cup; drift hop animation: as the builder listed.
+  - [x] The scoreboard is open (2027-01-01, `feat/two-boards`; section at the end).
+  - [ ] Second cup; drift hop animation: as the builder listed.
   - [ ] The bot test drives with the model's perfect hands; no recorded human play yet.
 
 - [x] The analysis knows no range for `sin` and `cos`: `11 + (sin(..) + sin(..) + sin(..)) as i64` lies between 8 and 14 and still counts as "may be negative". With a lower and an upper bound for sums of such waves, plasma-like shaders would need no picture beneath them at all (no snapshot in the tick, and an upper whole-screen call of that kind would drop the lower one again). (Fixed: `Bounds {lo, hi, ok}` interval analysis in `console/core/shader_glsl.cpp`; `plasma.ember` GLSL 2706 -> 2416 B.)
@@ -2327,6 +2328,24 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 - [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
 - [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.
 - [ ] `EMBER_GLSL_TEXT=long` (for a person who reads a driver's log) refuses Cairnlight's `land` now: as it is written it is over 65,536 bytes, and the limit is asked of that text, too. `reached` works. The limit should hold for the short text alone (`console/core/shader_glsl.cpp`, with the next change that rebuilds the web modules).
+
+## Scoreboards for Ember Brawl and Wildfire Karts (2027-01-01, `feat/two-boards`)
+What they count and the numbers of the measurement: `docs/planning/design_EMBER_BRAWL.md`, 15, and `docs/planning/design_WILDFIRE_KARTS.md`, 16; the code: `board.ember` in each game.
+- [x] Ember Brawl: a board for the WARM and one for the WILD ladder. 100,000 for a fight won, and the points of the fights won; a ladder that is left counts as far as it came, and one more try never costs anything. `EB_PAR_MEASURED` is 1.
+- [x] Measured with 720 climbs of six kinds of players: who presses anything, the first evening, who reads the signs, who guards and strikes back, one better than that, and one who taps the guard until the time is over. The last one got twice the points of good play, so at most ten fresh guards a fight count on the board.
+- [x] The difficulty of Ember Brawl in numbers (how far each kind gets, how long a fight is, where one loses). Nothing was broken, nothing was changed.
+- [x] Wildfire Karts: boards of times for both cups and for one race on each of the four tracks. LEFT and RIGHT turn the page of the one list.
+- [x] The clock of a cup is saved ahead of itself: a console switched off in the first lap used to give the ticks back. A race that LAST CALL ended has no time, nor has its cup.
+- [x] The server knows a least time for a board where less is better (`min` in `tools/market/boards.json`), worked out from the game's own numbers.
+- [ ] **Ember Brawl's third fight is where beginners stay** (15 % of them come past it at a try). By plan; the owner has not played it with that in mind yet. The number to turn and what it does stand in the design, 15.
+- [x] Wildfire Karts: the time at which LAST CALL stopped a race is no best race any more (RECORDS, the card of ONE RACE), nor is its cup a best cup. What an older game saved that way is told by its laps and goes quietly when it is loaded; a real time never does, and the track stays open. On saves that slow players made with the game of before: 21 of 21 such times gone, 0 of 11 real ones.
+- [x] The Market's own page of a board writes the values as the game does (1:14.28, KING 06355). The board names its display in the table (`show` in `tools/market/board_table.cjs`: a time, or steps with points), the server says it with every answer, so the next game with a time needs one line there and nothing on the page.
+- [x] The local scoreboard of the IDE (sandbox) is the same way round as the real board: times with the lowest first, each game with its own lists. What it has to know comes with `carts/index.json`.
+- [x] The second place on the Market's page could not be seen in the light theme (near white on light grey, the first and third hardly): each theme has its own three colours now, all readable.
+- [ ] On the Market's page one still has to type the name of a board (`track1`) to see another than the first. The table knows them all.
+- [ ] A cart from the community cannot say that the lowest value is its best one: the real board and the practice board both put the highest first.
+- [ ] Wildfire Karts: standing still until LAST CALL wins the CLEAN flame, because nothing was driven through the grass.
+- [ ] A pause in Wildfire Karts stops the karts and the clock together, so a patient player can look at a corner as long as he likes. Accepted.
 
 ## The picture on the chip: few stages, and depth for later stages (2027-01-01)
 The user: "Does our shader system support depth passes? And also, is the final transform on the pixel screen and glow and such done as a shader, or is it CPU bound? If possible, we should make all of that into shader stages to make everything as efficient as possible."

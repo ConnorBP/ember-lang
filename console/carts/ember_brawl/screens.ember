@@ -18,11 +18,12 @@ fn title_tick() {
         let r: i64 = ask_poll();
         if (r >= 0) {
             if (k == 0) { sv_setbit(1, true); sv_commit(); if (r == 0) { practice_begin(); } else { new_ladder(); } }
-            else if (k == 2) { if (r == 1) { leave_ladder(); new_ladder(); } }
+            else if (k == 2) { if (r == 1) { load_ladder(); leave_ladder(); new_ladder(); } }
         }
         card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age); ask_box(k, g_asel);
         return;
     }
+    if (eb_board_key() || lb_ui_auto_tick()) { return; }
     if (btnp(3)) { g_sel = (g_sel + 1) % 5; sfx_ui_move(); }
     if (btnp(2)) { g_sel = (g_sel + 4) % 5; sfx_ui_move(); }
     if ((btnp(0) || btnp(1)) && g_sel == 0 && sv_bit(0) && !go) { g_heat = 1 - g_heat; sfx_ui_move(); }
@@ -41,17 +42,20 @@ fn title_tick() {
         else { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); }
     }
     card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age);
+    if (eb_board_on() && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "SELECT: SEND YOUR SCORE" : "SELECT: GLOBAL SCORES"); }
 }
-fn resume_ladder() {
+fn resume_ladder() { load_ladder(); open_mode(M_NEXT); }
+fn load_ladder() {
     let l: i64 = g_sv[4];
     g_step = (l & 7) - 1; g_heat = (l >> 3) & 1; g_me = (l >> 4) & 3; g_score = g_sv[5];
-    open_mode(M_NEXT);
+    eb_resume();
 }
 fn pick_tick() {
+    if (lb_ui_auto_tick()) { return; }
     if (btnp(1)) { g_me = (g_me + 1) % 4; g_age = 0; sfx_ui_move(); }
     if (btnp(0)) { g_me = (g_me + 3) % 4; g_age = 0; sfx_ui_move(); }
     if (btnp(5)) { sfx_ui_back(); open_mode(M_TITLE); return; }
-    if (btnp(4)) { sfx_ui_ok(); g_sv[3] = g_me; g_step = 0; g_score = 0; save_ladder(0); open_mode(M_NEXT); return; }
+    if (btnp(4)) { sfx_ui_ok(); g_sv[3] = g_me; g_step = 0; g_score = 0; g_btop = 0; g_btry = 0; save_ladder(0, 0); open_mode(M_NEXT); return; }
     card_pick(g_me, rec[g_me * 4 + g_heat * 2], g_age);
 }
 fn next_tick() {
@@ -67,13 +71,18 @@ fn points_tick() {
     card_points(g_me, g_wstep, g_score, g_age);
 }
 fn why_tick() {
-    if (btnp(4)) { sfx_ui_ok(); g_score = g_score / 2; begin_fight(); return; }
+    if (btnp(4)) { sfx_ui_ok(); g_score = g_score / 2; g_btry += 1; begin_fight(); return; }
     if (btnp(5)) { sfx_ui_back(); au_stinger(3); leave_ladder(); open_mode(M_TITLE); return; }
     card_why(g_foe, g_score / 2, g_age);
 }
 fn ending_tick() {
+    if (eb_board_key() || (g_age >= 240 && lb_ui_auto_tick())) { return; }      // the two lines of the ending are read first
     if (btnp(4) && g_age > 90) { sfx_ui_ok(); open_mode(M_TITLE); return; }
     card_ending(g_me, g_wild_was, g_score, g_age);
+    if (!eb_board_on()) { return; }
+    if (g_age > 90 && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "A: ON  SELECT: SEND YOUR SCORE" : "A: ON  SELECT: GLOBAL SCORES"); }
+    let p: i64 = g_lb_run_score % EB_FIGHT;
+    if ((g_lb_run_open || g_lb_sent) && p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
 }
 fn records_tick() {
     if (btnp(5) || btnp(4)) { sfx_ui_back(); open_mode(M_TITLE); return; }

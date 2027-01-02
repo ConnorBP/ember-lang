@@ -779,7 +779,9 @@
             var tbl = h('table', 'ep-pub-table');
             var thead = h('thead');
             var trH = h('tr');
-            ['#', 'Player', 'Score'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
+            // the values as the game writes them: the server says how (the table of boards), so a game with a display of its own needs nothing here
+            var show = doc.show || null;
+            ['#', 'Player', show && show.as === 'time' ? 'Time' : 'Score'].forEach(function (lbl) { trH.appendChild(h('th', '', lbl)); });
             thead.appendChild(trH);
             tbl.appendChild(thead);
             var tbody = h('tbody');
@@ -787,7 +789,7 @@
               var tr = h('tr', idx < 3 ? ('ep-mkt-rank-' + (idx + 1)) : '');
               tr.appendChild(h('td', 'mono', '#' + (e.rank || (idx + 1))));
               tr.appendChild(h('td', 'mono', String(e.tag || '---')));
-              tr.appendChild(h('td', 'mono', String(e.score || 0)));
+              tr.appendChild(h('td', 'mono', CM() && CM().scoreWords ? CM().scoreWords(e.score, show) : String(e.score || 0)));
               tbody.appendChild(tr);
             });
             tbl.appendChild(tbody);

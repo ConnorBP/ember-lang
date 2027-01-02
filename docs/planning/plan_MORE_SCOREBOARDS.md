@@ -54,3 +54,20 @@ unchanged. Changing a game's scoring means changing its row; the server code is 
 **Since 2027-01-01:** the table holds every board of every game (38 boards of 26 games) and is made from the games' sources:
 `tools/market/board_table.cjs` writes `tools/market/boards.json`, which both servers read. Where nobody can name a highest score (an
 endless run) the row says so. A changed constant changes the row, and a board without a row fails `market_boards_test`.
+
+## 5. Ember Brawl and Wildfire Karts (2027-01-01, `feat/two-boards`)
+
+The last two games that were meant to have a board and had none. What they count, and the numbers: `design_EMBER_BRAWL.md`, section 15, and `design_WILDFIRE_KARTS.md`, section 16.
+
+| Game | Boards | The number | Shown as |
+|---|---|---|---|
+| Ember Brawl | `main` (WARM), `wild` | 100,000 for a fight won + the points of the fights won | `KING 06355`, `3 WON 04120` |
+| Wildfire Karts | `main` (WARM cup), `wild` (WILD cup), `track1` to `track4` (one race) | ticks of the clock, **the lowest is the best** | `1:14.28` |
+
+- **The overlay** is v3 with the values drawn by the game. Nobody copies it by hand: `node console/shared/scoreboard_own.cjs` makes both copies from v3 by a list of replacements, and `scoreboards_test` compares byte for
+  byte. A game says with `LB_LOW` which end of the board is the good one.
+- **The server** has known boards where less is better from the start; they had no lower end. Now a row with `best: "low"` needs a `min`, the time nobody can beat: the way, divided by the highest speed any kart can have,
+  lengthened by the inside of the sharpest bend at the wall. The fastest bot is a third slower than that, and a time below it is refused.
+- **The pages of the site write the values as the game does.** A row may name its display (`show`): a time with so many ticks a second, or steps with points above them. The servers hand it on with every answer
+  (`boardFacts` in `rules.cjs`), `scoreWords` in `cart_market.js` writes it, and no game's name stands in the page. The practice scoreboard of the IDE asks no server: it has the same from `carts/index.json`.
+- **Six boards are not a menu:** LEFT and RIGHT turn the page of the same list, as in every other game with more than one board; the title opens the page one would look for (the cup of the chosen heat, or the tracks on ONE RACE).

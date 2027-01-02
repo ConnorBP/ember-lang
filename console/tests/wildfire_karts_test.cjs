@@ -301,6 +301,7 @@ function brainMask(brain, trk, s, tick) {
   for (let i = 0; i < 700 && s.mode === M_RACE; i++) s = S.st(0);
   const laps = [cross[1], cross[2] - cross[1], cross[3] - cross[2]];
   check(cross.length === 4 && laps[2] < laps[0] && laps[2] < laps[1], 'the third lap was the fastest of the run (' + laps.join(', ') + ')');
+  check(S.slot(28) === laps[0] + laps[1] + laps[2] && S.slot(28) >= 3 * S.slot(32), 'the race is its three laps, so it is never under three best laps (' + S.slot(28) + '): the rule by which an old LAST CALL time is told from a real one');
   check(S.slot(32) === laps[2], 'the best lap saved is the third lap (' + S.slot(32) + ' of ' + laps.join(', ') + ')');
   }
   console.log('wildfire_karts_test: ' + checks + ' checks, ' + failures + ' failures, ' + ((Date.now() - t0) / 1000).toFixed(0) + ' s');

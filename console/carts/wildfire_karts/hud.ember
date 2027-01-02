@@ -11,6 +11,8 @@ fn clock_at(t: i64, x: i64, y: i64, c: i64) {
         num(s / 60); text(":"); numz(s % 60, 2); text("."); num((t % 60) / 6);
     }
 }
+// a record that is not there yet
+fn clock_or_none(t: i64, x: i64, y: i64, c: i64) { if (t > 0) { clock_at(t, x, y, c); } else { color(6); cursor(x, y); text("-:--.-"); } }
 fn ordinal(p: i64) {
     if (p == 1) { text("ST"); } else if (p == 2) { text("ND"); } else if (p == 3) { text("RD"); } else { text("TH"); }
 }

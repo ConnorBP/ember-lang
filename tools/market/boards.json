@@ -10,6 +10,10 @@
     "drift_rock": {
       "main": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"}
     },
+    "ember_brawl": {
+      "main": {"best":"high","max":599999,"why":"all five fights of the WARM ladder and the most points the save keeps","show":{"as":"steps","step":100000,"word":"WON","last":5,"last_word":"KING","digits":5}},
+      "wild": {"best":"high","max":599999,"why":"all five fights of the WILD ladder and the most points the save keeps","show":{"as":"steps","step":100000,"word":"WON","last":5,"last_word":"KING","digits":5}}
+    },
     "ember_pinball": {
       "main": {"best":"high","max":null,"why":"the board of the first table, which an older copy of the game still plays; a ball can stay in play without end"},
       "table2": {"best":"high","max":null,"why":"a ball can stay in play without end"}
@@ -85,6 +89,14 @@
     },
     "warmlings": {
       "main": {"best":"high","max":6553500,"why":"ten times what the save can hold of a house"}
+    },
+    "wildfire_karts": {
+      "main": {"best":"low","min":15091,"max":99998,"why":"a time in ticks: the four races of the WARM cup, each at least the way at the highest speed there is","show":{"as":"time","per_second":60}},
+      "track1": {"best":"low","min":3303,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60}},
+      "track2": {"best":"low","min":3885,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60}},
+      "track3": {"best":"low","min":3877,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60}},
+      "track4": {"best":"low","min":4026,"max":99998,"why":"a time in ticks: at least the way at the highest speed there is, at most what the save keeps","show":{"as":"time","per_second":60}},
+      "wild": {"best":"low","min":15091,"max":99998,"why":"a time in ticks: the four races of the WILD cup, each at least the way at the highest speed there is","show":{"as":"time","per_second":60}}
     },
     "wyrm_grid": {
       "duel": {"best":"high","max":null,"why":"the run goes on for as long as the player lasts"},

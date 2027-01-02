@@ -582,6 +582,11 @@ async function runMarketBrowserUi() {
         const body = Buffer.from(m[1] === 'alpha_game' ? srcAlpha : (m[1] === 'alpha_two' ? 'tampered' : 'x'), 'utf8');
         return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) };
       }
+      m = /^\/api\/v1\/leaderboards\/([a-z_]+)$/.exec(u.pathname);
+      if (m) {
+        const board = u.searchParams.get('board'), facts = srv.silent ? {} : R.boardFacts(m[1], board);
+        return json(200, Object.assign({ ok: true, slug: m[1], board }, facts, { entries: (srv.scores || []).map((v, i) => ({ rank: i + 1, tag: 'P' + i, score: v })) }));
+      }
       return json(404, { ok: false, error: 'nope' });
     };
     return srv;
@@ -614,6 +619,27 @@ async function runMarketBrowserUi() {
     return { ui, remixed, played, logs, authBar };
   }
   const closeAll = () => { const m = modal(); if (m) m.remove(); };
+
+  // -- a board of the site: the values as the game writes them, from what the server says of the board; no game's name stands in the page --
+  const R = require(path.join(ROOT, 'tools', 'market', 'rules.cjs'));
+  const boardOf = async (slug, scores, silent) => {
+    const s = makeServer(false); s.scores = scores; s.silent = silent;
+    const x = await openUi(s); closeAll(); x.ui.openScoreboardModal({ slug, title: slug }, false); await settle();
+    const all = (tag) => modal().all((n) => n.tagName === tag).map(textOf), out = { head: all('TH').join(), rows: all('TD').filter((_, i) => i % 3 === 2).join(' | ') };
+    closeAll(); return out;
+  };
+  eq(await boardOf('wildfire_karts', [20743, 20823, 36061]), { head: '#,Player,Time', rows: '5:45.71 | 5:47.05 | 10:01.01' }, 'the board of a cup shows times');
+  eq(await boardOf('ember_brawl', [506355, 304120, 100085]), { head: '#,Player,Score', rows: 'KING 06355 | 3 WON 04120 | 1 WON 00085' }, 'the board of a ladder shows how far and how well');
+  eq(await boardOf('cinder_run', [4457, 12]), { head: '#,Player,Score', rows: '4457 | 12' }, 'any other board shows its numbers');
+  eq(await boardOf('wildfire_karts', [20743], true), { head: '#,Player,Score', rows: '20743' }, 'control: a server that says nothing of the board (an older one): the bare number, no error');
+  // the first three places can be read in every colour set of the page (light and dark, each as the system's choice and the visitor's): 4.5:1 on the page's ground
+  const css = fs.readFileSync(path.join(ROOT, 'web/console/console.css'), 'utf8');
+  const lum = (hex) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4))); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const ratio = (x, y) => { const p = lum(x), q = lum(y); return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05); };
+  const all = (name) => Array.from(css.matchAll(new RegExp('--' + name + ': (#[0-9a-f]{6});', 'g'))).map((m) => m[1]), pages = all('page');
+  check(pages.length === 4 && [1, 2, 3].every((n) => all('rank-' + n).length === 4 && css.includes('.ep-mkt-rank-' + n + ' td { color: var(--rank-' + n + ');') && all('rank-' + n).every((c, i) => ratio(c, pages[i]) >= 4.5)), 'the first three places read in all four colour sets (' + [1, 2, 3].map((n) => all('rank-' + n).map((c, i) => ratio(c, pages[i]).toFixed(1)).join(' ')).join(' | ') + ')');
+  check(['#ffb53d', '#e2e8f0', '#fdba74'].every((c) => ratio(c, pages[0]) < 4.5), 'control: the colours that stood there for both did not read on the light page');
+  check(!/wildfire_karts|ember_brawl/.test(fs.readFileSync(path.join(ROOT, 'web/console/auth_publish_ui.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'web/console/cart_market.js'), 'utf8')), 'the page knows the displays, not the games');
 
   // -- deep link focus: ?market_cart=beta_game pins and highlights that cart --
   let srv = makeServer(true);

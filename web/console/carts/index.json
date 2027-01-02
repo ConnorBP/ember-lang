@@ -133,13 +133,81 @@
   },
   {
    "id": "wildfire_karts",
-   "len": 210159,
-   "sha256": "1ba1e314d166fa6286ce75663aa5f222b1249abd4113ea889937280aad870564"
+   "len": 230229,
+   "sha256": "282069563653b5af5c14f6557478b9d018c6dce6cd2a607549cb59695cfe16d5",
+   "boards": {
+    "main": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    },
+    "track1": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    },
+    "track2": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    },
+    "track3": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    },
+    "track4": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    },
+    "wild": {
+     "best": "low",
+     "show": {
+      "as": "time",
+      "per_second": 60
+     }
+    }
+   }
   },
   {
    "id": "ember_brawl",
-   "len": 360665,
-   "sha256": "91cf217c7795e4c44f6259c79c9e9c9b3c8615b106939f9fae3c9e3699a1049d"
+   "len": 379100,
+   "sha256": "2cbb4060845539130ffbcf9fd5fd37e471e90d470c9671bb17ad78c1c21a9db1",
+   "boards": {
+    "main": {
+     "best": "high",
+     "show": {
+      "as": "steps",
+      "step": 100000,
+      "word": "WON",
+      "last": 5,
+      "last_word": "KING",
+      "digits": 5
+     }
+    },
+    "wild": {
+     "best": "high",
+     "show": {
+      "as": "steps",
+      "step": 100000,
+      "word": "WON",
+      "last": 5,
+      "last_word": "KING",
+      "digits": 5
+     }
+    }
+   }
   }
  ]
 }

@@ -42,6 +42,15 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     check(log.length === n && f.loaded(idx.carts[0].id), 'a game that is in is not fetched again');
     check(log.every((u) => /index\.json( \[no-cache\])?$/.test(u) || /\.ember\?v=[0-9a-f]{16}$/.test(u)), 'a game is asked for with the start of its hash in the address (a new version is a new address)');
   }
+  { // what the page has to know of a game's boards comes with the list (for the practice scoreboard): the tool puts it there from the table, the page hands it on
+    const made = JSON.parse(require('../../tools/build_web_carts.cjs').build(REPO)['index.json'].toString('utf8')), rows = JSON.parse(fs.readFileSync(path.join(REPO, 'tools', 'market', 'boards.json'), 'utf8')).games;
+    const want = (g) => Object.fromEntries(Object.keys(rows[g] || {}).filter((b) => rows[g][b].best === 'low' || rows[g][b].show).map((b) => [b, rows[g][b].show ? { best: rows[g][b].best, show: rows[g][b].show } : { best: rows[g][b].best }]));
+    check(made.carts.every((c) => JSON.stringify(c.boards || {}) === JSON.stringify(want(c.id))), 'the list says of every board that is not a plain number what the table says');
+    check(made.carts.some((c) => c.boards) && made.carts.some((c) => !c.boards), 'some games have such boards, others none');
+    const files = realFiles(); files.set('index.json', new Uint8Array(Buffer.from(JSON.stringify(made))));
+    const m = await CF.create({ fetch: site(files, []), sha256Hex }).list();
+    check(made.carts.every((c) => JSON.stringify(m.get(c.id).boards) === JSON.stringify(c.boards || null)), 'the page finds them in the list');
+  }
   const id = 'hello';
   { // one changed byte (same length)
     const files = realFiles(), b = Uint8Array.from(files.get(id + '.ember')); b[10] ^= 1; files.set(id + '.ember', b);

@@ -2,7 +2,8 @@
 // build_web_carts.cjs [--check] [REPO] [OUT_DIR]
 // The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened:
 // web/console/carts/NAME.ember (a byte-for-byte copy of console/carts/NAME.ember) and web/console/carts/index.json, the list of them with the
-// length in bytes and the SHA-256 of each. The page checks both before it runs a fetched text, so a half-updated site can never mix versions.
+// length in bytes and the SHA-256 of each, and for a game with boards that are not plain numbers with the highest first (times, a ladder) what the page
+// has to know of them (tools/market/boards.json), for its practice scoreboard, which asks no server. The page checks both before it runs a fetched text, so a half-updated site can never mix versions.
 // The games are the ones the module lists: the EMBER_CONSOLE_CARTS block of CMakeLists.txt, minus the launcher.
 // With --check nothing is written: exit 1 when a copy or the list is stale, missing or extra. Node only. Run it after a game changes
 // (console/carts/NAME.ember, usually by node tools/bundle_carts.cjs); the module itself needs no rebuild for that.
@@ -11,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const TABLE = 'tools/market/boards.json';
 const KEEP = ['launcher'];   // whole text inside the module (console/embed_carts.cmake KEEP, CMakeLists.txt web block)
 
 function cartIds(repo) {
@@ -25,14 +27,23 @@ function cartIds(repo) {
   return ids;
 }
 
+// what the page has to know of a game's boards: { board: { best, show } }, only those that are not plain; null when there is none
+function boardsOf(table, id) {
+  const rows = (table.games || {})[id] || {}, out = {};
+  for (const b of Object.keys(rows)) if (rows[b].best === 'low' || rows[b].show) out[b] = Object.assign({ best: rows[b].best }, rows[b].show ? { show: rows[b].show } : {});
+  return Object.keys(out).length ? out : null;
+}
+
 // { files: { 'NAME.ember': Buffer, 'index.json': Buffer } } of what the carts folder holds
 function build(repo) {
-  const files = {}, list = [];
+  const files = {}, list = [], table = JSON.parse(fs.readFileSync(path.join(repo, TABLE), 'utf8'));
   for (const id of cartIds(repo)) {
     if (KEEP.indexOf(id) >= 0) continue;
     const bytes = fs.readFileSync(path.join(repo, 'console', 'carts', id + '.ember'));
     files[id + '.ember'] = bytes;
-    list.push({ id: id, len: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') });
+    const e = { id: id, len: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') }, boards = boardsOf(table, id);
+    if (boards) e.boards = boards;
+    list.push(e);
   }
   files['index.json'] = Buffer.from(JSON.stringify({ format: 1, carts: list }, null, 1) + '\n');
   return files;
@@ -66,4 +77,4 @@ function main() {
   console.log('web carts: ' + (Object.keys(want).length - 1) + ' games in ' + out + (bad.length ? ', ' + bad.length + ' written' : ', unchanged'));
 }
 if (require.main === module) main();
-module.exports = { build, cartIds };
+module.exports = { build, cartIds, boardsOf };

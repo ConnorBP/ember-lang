@@ -34,6 +34,9 @@
   --hl-ann: #b91c1c;
   --hl-const: #334155;
   --hl-def: #92400e;
+  --rank-1: #7a5600;
+  --rank-2: #4b5568;
+  --rank-3: #92400e;
 }
 /* 2. OS dark */
 @media (prefers-color-scheme: dark) {
@@ -70,6 +73,9 @@
     --hl-ann: #d4401c;
     --hl-const: #a5b2c4;
     --hl-def: #ffe38b;
+    --rank-1: #ffb53d;
+    --rank-2: #e2e8f0;
+    --rank-3: #fdba74;
   }
 }
 /* 3. explicit light (beats the media block: specificity 0,2,0) */
@@ -106,6 +112,9 @@
   --hl-ann: #b91c1c;
   --hl-const: #334155;
   --hl-def: #92400e;
+  --rank-1: #7a5600;
+  --rank-2: #4b5568;
+  --rank-3: #92400e;
 }
 /* 4. explicit dark */
 :root[data-theme=dark] {
@@ -141,6 +150,9 @@
   --hl-ann: #d4401c;
   --hl-const: #a5b2c4;
   --hl-def: #ffe38b;
+  --rank-1: #ffb53d;
+  --rank-2: #e2e8f0;
+  --rank-3: #fdba74;
 }
 
 /* ---- base ---- */
@@ -1649,9 +1661,9 @@ html.ph-float[data-ph-place=side] .ph-chip:not([hidden]) { max-width: calc((100v
 .ep-mkt-focus { outline: 2px solid #ffb53d; outline-offset: 1px; }
 .ep-mkt-note { margin: 0 0 6px; min-height: 1em; }
 .ep-mkt-linkbox { width: 100%; margin-top: 6px; }
-.ep-mkt-rank-1 td { color: #ffb53d; font-weight: 700; }
-.ep-mkt-rank-2 td { color: #e2e8f0; font-weight: 700; }
-.ep-mkt-rank-3 td { color: #fdba74; font-weight: 700; }
+.ep-mkt-rank-1 td { color: var(--rank-1); font-weight: 700; }
+.ep-mkt-rank-2 td { color: var(--rank-2); font-weight: 700; }
+.ep-mkt-rank-3 td { color: var(--rank-3); font-weight: 700; }
 .mono { font-family: var(--mono); }
 .keymap .km-mouse { margin: 6px 0 2px; font-size: 12px; }
 .keymap .km-mouse[hidden] { display: none; }

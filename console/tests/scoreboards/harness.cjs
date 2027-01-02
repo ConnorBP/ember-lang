@@ -12,6 +12,7 @@
 // A field expression is Ember code that evaluates to an integer; wrap a bool with sbx_b(...).
 // `inject` is Ember code that runs at the start of every tick, before the cart's own tick (it sees the cart's globals).
 // `extra` is Ember code appended to the cart (helper functions the field expressions can call).
+// `saves` is a list of [slot, value] that stand in the save before the cart starts (its @entry sees them).
 const fs = require('fs');
 const path = require('path');
 
@@ -88,6 +89,7 @@ function loadCart(M, opts) {
   // a fresh boot: no saves, the seed, leaderboards online or offline
   const sp = M._ec_saves() >> 2;
   for (let i = 0; i < M._ec_save_count(); i++) M.HEAP32[sp + i] = 0;
+  for (const [i, v] of o.saves || []) M.HEAP32[sp + i] = v;
   M._ec_saves_dirty();
   M._ec_set_bootloader_mode(0);
   M._ec_lb_reset();
@@ -164,6 +166,17 @@ function loadCart(M, opts) {
   return cart;
 }
 
+// answers the pending request of a cart as the page or the handheld does, from the local server's own store (tools/market/leaderboards.cjs: no network).
+// Returns what was asked, with the server's answer: { type, board, tag, score, status, body } (type 0: nothing was asked)
+function serve(cart, store, slug) {
+  const r = cart.takeRequest();
+  if (r.type !== 1 && r.type !== 2) return r;
+  const a = r.type === 1 ? { ok: true, status: 200, body: { entries: store.getEntries(slug, r.board, 20), rank: 0 } } : store.submitScore('198.18.0.1', slug, { tag: r.tag, board: r.board, score: r.score }, null);
+  if (a.ok) { cart.setEntries(a.body.entries); if (r.type === 2) cart.setMyRank(a.body.rank); }
+  cart.setStatus(a.ok ? 2 : 3);
+  return Object.assign(r, { status: a.status, body: a.body, error: a.error });
+}
+
 function fnv1a(bytes) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0; }
@@ -236,4 +249,4 @@ function verify(check, name, fn, src, controls) {
   }
 }
 
-module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };
+module.exports = { serve, BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };
