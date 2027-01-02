@@ -598,7 +598,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 4; ++i) start(slow, d, early);
     Plan lose = known; lose.lose_at = 100; lose.pictures = 200;
     const Start l = start(slow, d, lose);
-    ok(start(slow, d, known).way == Way::Dispatch && l.way == Way::Dispatch && text_of(notes(d).at(0)) == told, "a known chip: no start writes again, the switch and a lost context say nothing against it");
+    ok(l.reads == 0 && start(slow, d, known).way == Way::Dispatch && l.way == Way::Dispatch && text_of(notes(d).at(0)) == told, "a known chip: no start writes again, the switch and a lost context say nothing against it");
     write(notes(d).at(0), "rubbish");
     { const Start s = start(slow, d, known); ok(s.way == Way::Dispatch && s.reads == 4, "a known chip with a note that cannot be read: compared again"); }
     ok(start(slow, d, known).reads == 0, "and noted again");
