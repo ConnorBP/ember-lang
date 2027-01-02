@@ -86,7 +86,9 @@ class DriverWatch {
 
  private:
   static int64_t now() { return std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
-  void wait(int ms) {   // (poll counts on the clock that nobody sets; a wait for a condition does not on every system)
+  // Never by the clock on the wall, which a handheld sets when its Wi-Fi comes up: poll() counts on the one that nobody sets. (std::condition_variable does not everywhere: with a glibc before 2.30
+  // the C++ library turns its waits into pthread_cond_timedwait on the wall's clock, and one that is set back an hour lets it sleep for an hour. It is used on Windows only, which has no poll.)
+  void wait(int ms) {
 #if defined(_WIN32)
     std::unique_lock<std::mutex> l(m_);
     cv_.wait_for(l, std::chrono::milliseconds(ms), [this] { return poked_; });

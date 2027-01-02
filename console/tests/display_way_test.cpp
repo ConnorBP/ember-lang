@@ -79,9 +79,10 @@ static void call(const std::string& thing) {
   if (D->stop == Driver::kKill) ::raise(SIGKILL);
   if (D->stop == Driver::kCrash) ::raise(SIGSEGV);
   while (D->stop == Driver::kPause) ::pause();
-  D->in_step = false;   // (what follows is the watch's thread, and it may)
-  if (D->stands) D->dg->keeper().stands([] { return true; });
-  else if (D->watched) D->marked = D->dg->keeper().hung(thing.c_str(), [] { return true; }, D->next, D->fails);
+  const bool sees = D->in_step;   // (the watch knows of nothing but the steps it is told of)
+  D->in_step = false;             // (what follows is its thread, and that may ask the card)
+  if (D->stands && sees) D->dg->keeper().stands([] { return true; });
+  else if (D->watched && sees) D->marked = D->dg->keeper().hung(thing.c_str(), [] { return true; }, D->next, D->fails);
   throw Ended();
 }
 static std::string role_of_shader(unsigned s) {   // the recorder's roles, by the text
@@ -146,6 +147,7 @@ struct Start {
   Way way = Way::Flat;                        // what draws at the end of it
   bool ended = false;                         // it hung (or was ended) in the middle, and that was the end of it
   bool hung = false;                          // it hung, and perhaps the watch started it again
+  bool marked = false;                        // the watch saw it
   bool restarts = false;                      // and the watch starts the program again
   int shown = 0;                              // the pictures that came to the screen (a flat start: all of them)
   long calls = 0, calls_init = 0, dispatches = 0, reads = 0, skipped = 0;
@@ -208,6 +210,7 @@ static Start run(Driver& d, const std::string& dir, const Plan& p, Way most, int
   s.why = up ? dg->way_why() : err;
   s.calls = d.calls;
   s.things = d.things;
+  s.marked = d.marked;
   s.restarts = s.ended && d.marked && !dg->keeper().any_shown();
   if (p.still && !s.ended) dg->keeper().time(int64_t(1) << 50);
   if (!s.ended && p.end == kClean) dg->destroy();
@@ -687,8 +690,11 @@ int main(int argc, char** argv) {
     write(root + "/file", "x");
     const Start f = start(good, root + "/file/under"), g = start(good, "");
     ok(f.way == Way::Seven && f.built.count("first") == 0 && g.way == Way::Seven && g.built.count("first") == 0, "no folder can be made, or none is given: the seven passes");
-    Driver h7 = good; h7.hang_on = "draw blur";
-    ok(start(h7, "").way == Way::Flat && start(h7, "").shown == 70, "and if those hang, without any note: the flat picture, by the watch's word to the new program");
+    for (const std::string& where : {std::string(), root + "/file/under"}) {   // without a note as without the word: nothing is tried, and nothing watches
+      Driver h7 = good; h7.hang_on = "draw blur";
+      const Start h = start(h7, where);
+      ok(h.ended && !h.restarts && !h.marked, "and no step is told to a watch, so that nothing is started again");
+    }
     if (::geteuid() != 0) {
       const std::string r = fresh();
       fs::create_directory(r);
@@ -748,8 +754,6 @@ int main(int argc, char** argv) {
       const int code = restarted(d, c.first);
       ok(code == 10 + int(c.second), std::string("the real watch, ") + c.first + " never comes back: the program is there again with " + name(c.second) + " and nothing of the old one open (" + std::to_string(code) + ")");
     }
-    write(root + "/nofolder", "x");
-    ok(restarted(root + "/nofolder/x", "draw blur") == 10 + int(Way::Flat), "and without a note");
   }
 #endif
   {
@@ -805,7 +809,7 @@ int main(int argc, char** argv) {
     for (const char* e : {(const char*)nullptr, ""}) {
       ok(is(way_wish(e, nullptr, "Mali-G31", r13), WayWish::Known, Way::Dispatch), "the chip and driver that were measured are known: the dispatch");
       for (const char* v : {r6, "OpenGL ES 3.2 v1.r12p0-01rel0.0123", "OpenGL ES 3.2 v1.r20p0-01rel0.0123", "OpenGL ES 3.2 v1.g2p0-01eac0.0123", "OpenGL ES 3.1 Mesa 22.3.6", ""})
-        ok(is(way_wish(e, nullptr, "Mali-G31", v), WayWish::Pinned, Way::Seven), std::string("another driver of the same chip draws as it did, with the seven passes: ") + v);
+        ok(is(way_wish(e, nullptr, "Mali-G31", v), WayWish::Pinned, Way::Seven), std::string("another driver of the same chip keeps the programs it had, the seven passes: ") + v);
       for (const char* r : {"Mali-G52", "Mali-400 MP", "Mali-T860", "AMD Radeon Graphics", "Adreno (TM) 630", "llvmpipe (LLVM 15.0.6, 256 bits)", "Google SwiftShader", ""})
         ok(is(way_wish(e, "dispatch,1", r, r13), WayWish::Pinned, Way::Seven), std::string("another chip as well, whatever a restart once said: ") + r);
     }
@@ -916,9 +920,13 @@ int main(int argc, char** argv) {
       const Start s = start(b, d);
       ok(s.way == (good_way(n) ? n.way : Way::Seven) && s.shown == 70 && s.reads == 0 && s.dispatches == 0, "the second, beside it: what is known to be good, and nothing is tried (" + name(s.way) + ", " + s.why + ")");
       ok(text_of(notes(d).at(0)) == text, "and the note is the first one's");
-      Driver c = good; c.hang_at = 20;
-      const Start k = start(c, d);
-      ok(text_of(notes(d).at(0)) == text && (k.shown == 70 || k.ended), "a hang of the second is not written over it either");
+      // ... and nobody watches the second: a hang, at any of its calls after the note was asked for, in its pictures most of all, is never answered by a new start
+      const long calls = s.calls, init = s.calls_init;
+      for (const long at : {init / 2, init - 1, init + 3, init + 40, calls / 2, calls - 1}) {
+        Driver c = good; c.hang_at = at;
+        const Start k = start(c, d);
+        ok(text_of(notes(d).at(0)) == text && k.ended && !k.marked && !k.restarts, "a hang of the second at call " + std::to_string(at) + ": not written over the first one's note, not seen by a watch, not started again");
+      }
       rec::g = &R; D = &a;
       one.destroy();
       rec::g = nullptr; D = nullptr;

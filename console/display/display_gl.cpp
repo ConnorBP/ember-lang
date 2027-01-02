@@ -551,6 +551,7 @@ bool DisplayGl::find_way(std::string& err) {
   halo_cs_ = false;
   WayNote n = on_card([&] { return lost_ ? keeper_.now() : keeper_.open(wish_.dir, wish_.device, driver_tag(), way_texts(), wish_.build, wish_.anew); });
   n.fails = std::max(n.fails, wish_.fails);
+  if (keeper_.others()) leave_trial();
   if (int(n.way) > int(wish_.most)) { n.way = wish_.most; n.why = std::string("the start before this one hung above the way ") + way_name(wish_.most); }
   if (keeper_.others() && !(n.good & bit(n.way))) { n.way = Way::Seven; n.why = "another program is at it with the same folder: nothing is tried"; }
   auto good = [&](Way w) { return (n.good & bit(w)) != 0; };
@@ -563,7 +564,7 @@ bool DisplayGl::find_way(std::string& err) {
     way_why_ = n.why;
     if (way_ == Way::Flat) { on_card([&] { keeper_.flat(); return 0; }); err = "none of the display's programs is used on this driver: " + n.why; return false; }
     // The dispatch stands on the three passes: where it is new here, they are at risk first. Where both have drawn before, one word is enough.
-    if (!noted(good(n.way) ? n.way : way_) && int(n.way) > int(Way::Seven)) { n.way = Way::Seven; n.why = "no place for a note, and nothing is tried without one"; continue; }
+    if (!noted(good(n.way) ? n.way : way_) && int(n.way) > int(Way::Seven)) { n.way = Way::Seven; n.why = "no place for a note, and nothing is tried without one"; leave_trial(); continue; }
     std::string e;
     if (!build_way(way_, e) || !make_things(e)) {
       free_all();
@@ -634,8 +635,9 @@ std::string DisplayGl::way_texts() {
 std::string DisplayGl::apart() const { return cs_apart_ < 0 ? std::string("not built") : cs_apart_ > 255 ? std::string("a GL error") : std::to_string(cs_apart_) + " of 255 from the passes"; }
 
 void DisplayGl::shown() {
-  if (!counts_ || !fresh_picture_) return;
+  if (!fresh_picture_) return;
   fresh_picture_ = false;
+  if (!counts_) { if (step_) keeper_.picture(); return; }   // (whoever watches has to know that a game is on the screen, whether its pictures count or not)
   if (keeper_.in_hand()) {   // a swap may come back before the chip has drawn what it swaps: one pixel is asked for, which waits
     Step s(*this, "the first picture");
     std::vector<uint8_t> px;
@@ -910,7 +912,7 @@ void DisplayGl::free_all() {
 
 void DisplayGl::destroy() {
   keeper_.close();
-  counts_ = lost_ = false;
+  counts_ = lost_ = alone_ = false;
   losses_ = 0;
   drop();
 }
@@ -1032,7 +1034,7 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
   st.plane = st.plane && plane != nullptr;
   st.level = std::max(0, std::min(100, st.level));
   g_.PixelStorei(UNPACK_ALIGNMENT, 1);
-  if (halo_cpu_ && !force_bloom_ && way_ != Way::Seven) { draw_cpu(st, fb, plane); return; }
+  if (halo_by_processor()) { draw_cpu(st, fb, plane); return; }
   const PassPlan pl = plan(st, st.fx && (force_bloom_ ? lut_glow_ : glows(lut_.data(), fb, st.level, st.plane ? plane : nullptr)));
   tell(pl);
   send_plane(idx_, kTexUnitIdx, fb);

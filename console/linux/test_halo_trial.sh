@@ -156,11 +156,21 @@ case_8() {
 # ---- 9. two programs at once on one folder ----
 case_9() {
     case_dir both
-    env EMBER_HALO=try "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart lamp --ticks 1500 "${ARGS[@]}" >"$T/run.txt" 2>&1 &
+    env EMBER_HALO=try "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart lamp --ticks 3000 "${ARGS[@]}" >"$T/run.txt" 2>&1 &
     pid=$!
     for i in $(seq 600); do [ -n "$(note)" ] && break; sleep 0.05; done
     start 150; ended "the second program" 150
     case "$OUT" in *"another program is at it"*) ;; *) healthy "the second program" ;; esac
+    # the second hangs while ITS game runs: it is never started again, for it does not hold the note; and the first one's note knows nothing of it
+    env EMBER_HALO=try FAULT_HANG=swap FAULT_NTH=100 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart lamp --ticks 100000 "${ARGS[@]}" >"$T/second.txt" 2>&1 &
+    local second=$!
+    for i in $(seq 600); do grep -q '^FAULT hang' "$T/second.txt" && break; kill -0 "$second" 2>/dev/null || break; sleep 0.1; done
+    grep -q '^FAULT hang' "$T/second.txt" || fail "the second program did not come to its hang: $(cat "$T/second.txt")"
+    sleep 8   # (longer than a step may take: whoever watched would have acted)
+    kill -0 "$pid" 2>/dev/null || fail "the first program is gone before the second has stood long enough: $(cat "$T/run.txt")"
+    kill -0 "$second" 2>/dev/null && ! grep -q "starts again" "$T/second.txt" && [ "$(grep -c '^DISPLAY gles2' "$T/second.txt")" = 1 ] || fail "A RUNNING GAME OF THE SECOND PROGRAM WAS STARTED AGAIN: $(cat "$T/second.txt")"
+    [[ "$(note)" != *" at=hung "* ]] || fail "the second program's hang stands in the first one's note: $(note)"
+    kill -9 "$second"; wait "$second" 2>/dev/null || true
     wait "$pid" || fail "the first program failed: $(cat "$T/run.txt")"
     says "at=done" "two programs at once"
     start 150; ended "after both" 150
@@ -214,8 +224,25 @@ CART
     echo "  [ok] a good way, and the window's program hangs from now on: one start that stands, then the flat picture after $n starts of the program's own"
 }
 
+# ---- 12. the row of the glow says what is drawn, and is worked by the keys: F2, five rows down, Left ----
+case_12() {
+    case_dir row
+    local down="30:8,32:0,34:8,36:0,38:8,40:0,42:8,44:0,46:8,48:0"
+    ARGS+=(--messages on --lifecycle-script "20:f2" --input "$down,54:1,56:0")
+    local w
+    for w in "|7 STEPS|again" "cpu|PROCESSOR|" "gpu|3 STEPS|" "compute|1 STEP|" "seven|7 STEPS|" "flat|NONE|"; do
+        IFS='|' read -r word want next <<<"$w"
+        rm -f "$T/saves/settings.txt"
+        start 80 EMBER_HALO="$word"; ended "the row with '$word'" 80
+        grep -qx "SETTING GLOW DRAWN IN: $want" <<<"$OUT" || fail "the row with EMBER_HALO='$word' does not say $want: $(grep '^SETTING' <<<"$OUT")"
+        if [ -n "$next" ]; then grep -qx "SETTING glow next=$next" <<<"$OUT" || fail "the key does not ask for '$next': $(grep '^SETTING' <<<"$OUT")"
+        elif grep -q "^SETTING glow next=" <<<"$OUT"; then fail "the row can be changed although EMBER_HALO=$word says the way"; fi
+    done
+    echo "  [ok] the row of the glow: 7 steps, processor, 3 steps, 1 step, none, each where that is drawn; Left asks for a trial, and where a word says the way there is nothing to ask"
+}
+
 # ---- all of them, side by side ----
-N=11; JOBS="${HALO_TRIAL_JOBS:-4}"; pids=(); bad=0
+N=12; JOBS="${HALO_TRIAL_JOBS:-4}"; pids=(); bad=0
 for i in $(seq "$N"); do
     [ -z "${HALO_TRIAL_CASES:-}" ] || [[ " $HALO_TRIAL_CASES " == *" $i "* ]] || continue
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.2; done

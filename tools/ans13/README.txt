@@ -67,7 +67,7 @@ The glow of the screen (optional)
 
 If something does not work
   Black or wrong screen: create/edit emberpocket/ember.conf (plain text; Windows line endings and a BOM are fine) with the line
-         EMBER_POCKET_DISPLAY=off
+         EMBER_POCKET_DISPLAY=off        (or EMBER_HALO=flat, which keeps your look for later)
      (the flat picture without the shader looks; "soft" is the default). If the program cannot start at all, the launcher retries
      once without audio and once more with the flat picture on its own (see log.txt).
   Buttons do nothing / the D-pad is wrong: the pad is probably not recognised as an SDL game controller. The probe shows its

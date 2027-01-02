@@ -1796,7 +1796,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         v.border = border_now == sh::Border::Handheld ? "handheld" : "full";
         v.calm = calm_now;
         v.speed = speed_now;
-        v.glow_steps = !use_gl ? 0 : glp.dg.way() == ember::display::Way::Dispatch ? 1 : glp.dg.way() == ember::display::Way::Three ? 3 : 7;
+        v.glow_steps = !use_gl ? 0 : glp.dg.halo_by_processor() ? -1 : glp.dg.way() == ember::display::Way::Dispatch ? 1 : glp.dg.way() == ember::display::Way::Three ? 3 : 7;
         v.glow_next = glow_next;
         return v;
     };
@@ -1869,7 +1869,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::function<void(int)> show_settings;
     show_settings = [&](int first) {
         if (!messages_on || mscreen.active()) return;
-        Message m = settings_message(settings_view());
+        const ember::pocket::SettingsView view = settings_view();
+        if (!opt.quiet) {   // (what the row of the glow says, for a log that is sent in and for the tests)
+            std::string label, value;
+            ember::pocket::settings_row_text(view, kSetGlow, label, value);
+            std::printf("SETTING %s: %s\n", label.c_str(), value.c_str());
+            std::fflush(stdout);
+        }
+        Message m = settings_message(view);
         m.first = std::clamp(first, 0, kSetRows - 1);
         show_message(m, [&](int id) {
             const int row = id - kSetRowBase;

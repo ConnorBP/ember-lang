@@ -45,7 +45,7 @@ struct SettingsView {
     std::string border = "full";     // handheld full
     bool calm = false;
     bool speed = false;
-    int glow_steps = 0;              // how many steps the chip takes for the glow in this start: 1, 3, 7; 0: none of its own (the flat picture)
+    int glow_steps = 0;              // how many steps the chip takes for the glow in this start: 1, 3, 7; 0: none of its own (the flat picture); -1: the processor works it out (EMBER_HALO=cpu)
     std::string glow_next;           // what the player asked for the next start: "" (as it is), "again" (a new trial), "old" (back to the way of an untried driver)
 };
 // The text of row `i` (label, value) for the view: the screen is built from it, and set_row() redraws one row with it.

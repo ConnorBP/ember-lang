@@ -163,7 +163,7 @@ void settings_row_text(const SettingsView& v, int i, std::string& label, std::st
         case kSetSpeed: label = "SHOW SPEED"; value = v.speed ? "on" : "off"; break;
         case kSetGlow:
             label = v.glow_next.empty() ? "GLOW DRAWN IN" : "GLOW NEXT TIME";
-            value = v.glow_next == "again" ? "try anew" : v.glow_next == "old" ? "old way" : v.glow_steps == 1 ? "1 step" : v.glow_steps > 1 ? std::to_string(v.glow_steps) + " steps" : "none";
+            value = v.glow_next == "again" ? "try anew" : v.glow_next == "old" ? "old way" : v.glow_steps < 0 ? "processor" : v.glow_steps == 1 ? "1 step" : v.glow_steps > 1 ? std::to_string(v.glow_steps) + " steps" : "none";
             break;
         default: label = "BACK"; break;
     }

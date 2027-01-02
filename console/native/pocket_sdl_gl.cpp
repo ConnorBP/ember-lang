@@ -110,6 +110,11 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
     reason = err;
     return false;
   }
+  if (watch_ && !dg.on_trial()) {   // it does not hold the note: as without the word, nothing is tried, watched or started again
+    dg.set_step(nullptr);
+    dg.keeper().set_later(nullptr);
+    watch_.reset();
+  }
   ember::lt_event("gl_display_init");
   if (es_major >= 3) {
     std::string e2;

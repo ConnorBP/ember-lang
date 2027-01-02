@@ -230,7 +230,7 @@ way_run() {  # way_run [NAME=VALUE]: the DISPLAY halo line of one start
 notes() { find "$TMP_DIR" -name 'dw_*' | wc -l; }
 [ "$(notes)" = 0 ] || fail "the runs above left $(notes) notes of a trial that nobody asked for"
 w="$(way_run)"
-case "$w" in "seven passes (the way every driver draws that was not tried; "*) ;; *) fail "a driver nobody has tried draws with: $w" ;; esac
+case "$w" in "seven passes (the programs every driver had until now, "*) ;; *) fail "a driver nobody has tried draws with: $w" ;; esac
 [ "$(notes)" = 0 ] || fail "a start without the word left a note"
 t="$(way_run EMBER_HALO=try)"
 case "$t" in "dispatch ("*"of 255 from the seven)"|"passes ("*) ;; *) fail "the trial says: $t" ;; esac

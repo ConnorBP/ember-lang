@@ -124,7 +124,7 @@ int main() {
         v.look = "glow"; v.calm = true;
         settings_row_text(v, kSetLook, l, val); CHECK(val == "GLOW", "look value '%s'", val.c_str());
         settings_row_text(v, kSetCalm, l, val); CHECK(val == "ON", "calm value '%s'", val.c_str());
-        for (const auto& g : std::vector<std::pair<int, std::string>>{{0, "NONE"}, {1, "1 STEP"}, {3, "3 STEPS"}, {7, "7 STEPS"}}) {
+        for (const auto& g : std::vector<std::pair<int, std::string>>{{-1, "PROCESSOR"}, {0, "NONE"}, {1, "1 STEP"}, {3, "3 STEPS"}, {7, "7 STEPS"}}) {
             v.glow_steps = g.first; v.glow_next.clear();
             settings_row_text(v, kSetGlow, l, val); CHECK(l == "GLOW DRAWN IN" && val == g.second, "glow row '%s' '%s'", l.c_str(), val.c_str());
         }

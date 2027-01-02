@@ -267,6 +267,7 @@ class WayKeeper : private ProgramCache {
     { std::lock_guard<std::mutex> g(mu_); if (now_.at != WayNote::Shown || now_ms - since_ < kSettleMs) return; good_now(); }
     say([] {});
   }
+  void picture() { std::lock_guard<std::mutex> g(mu_); any_ = true; }
   bool any_shown() const { std::lock_guard<std::mutex> g(mu_); return any_; }
   bool settled() const { std::lock_guard<std::mutex> g(mu_); return now_.at == WayNote::Done; }
   // The program is left in good order: every call came back. Good is what has shown a picture with a halo; a start that never came so far leaves what it knows, or what there was before.

@@ -51,8 +51,9 @@ struct WayWish {
   std::string dir, device;   // where the note lies (the folder of the saved programs; empty: no note), and this machine's own number
   uint32_t build = 0;        // this program's own number: an update tries a lost way again
 };
-// The wish of a native host. `env` is EMBER_HALO. Unset: the chip and driver that were measured and looked at, a Mali-G31 with r13p0, draw with the dispatch; EVERY OTHER DRIVER DRAWS WITH THE SEVEN
-// PASSES, as every handheld did until the end of 2026: no trial, no note, no watch. "try" asks for the trial, on any chip (emberpocket/ember.conf on a handheld). A way's name ("compute" the dispatch,
+// The wish of a native host. `env` is EMBER_HALO. Unset: the chip and driver that were measured and looked at, a Mali-G31 with r13p0, draw with the dispatch; EVERY OTHER DRIVER DRAWS WITH THE PROGRAMS OF
+// THE SEVEN PASSES, which every handheld had until the end of 2026: no trial, no note, no watch. (The programs are the same to the letter. The calls around them are not: only the rows that
+// changed are sent, in two copies that take turns, a uniform is set once, the border is one draw. "flat" leaves all of it out.) "try" asks for the trial, on any chip (emberpocket/ember.conf on a handheld). A way's name ("compute" the dispatch,
 // "gpu" the three passes, "cpu" those and the halo on the processor, "seven", "flat") is taken as it is. `most_env` is EMBER_HALO_MOST, which the restart of a trial sets.
 inline WayWish way_wish(const char* env, const char* most_env, const std::string& renderer, const std::string& version) {
   WayWish w;
@@ -68,7 +69,7 @@ inline WayWish way_wish(const char* env, const char* most_env, const std::string
   } else if (e == "compute") w.most = Way::Dispatch;
   else if (!e.empty()) way_from(e, w.most);
   else if (renderer.find("Mali-G31") != std::string::npos && version.find(".r13p0-") != std::string::npos) { w.mode = WayWish::Known; w.most = Way::Dispatch; }
-  else { w.most = Way::Seven; w.why = "the way every driver draws that was not tried; EMBER_HALO=try asks for a trial"; }
+  else { w.most = Way::Seven; w.why = "the programs every driver had until now, for this one was not tried; EMBER_HALO=try asks for a trial, =flat leaves them all out"; }
   return w;
 }
 
@@ -99,7 +100,10 @@ class DisplayGl : public Sink {
   // only for a chip that learns (WayWish::Learn); a step inside a step is the same step, and each new part of init() is a step of its own.
   WayKeeper& keeper() { return keeper_; }
   void set_step(std::function<void(const char* what)> f) { step_ = std::move(f); }
-  void step(const char* what) { if (step_) { at_step_ = what; WayKeeper::inside(what != nullptr); step_(what); } }   // (the host's own part of a picture: the swap)
+  void step(const char* what) { if (step_ && !alone_) { at_step_ = what; WayKeeper::inside(what != nullptr); step_(what); } }   // (the host's own part of a picture: the swap)
+  // This start holds the note of a trial, and says its steps. Without the note (another program has it, or none can be written) nothing is tried, and then nothing is watched either: it draws as
+  // without the word, and the host lets its watch go.
+  bool on_trial() const { return wish_.mode == WayWish::Learn && !alone_; }
   // The picture drawn last has come to the screen (after the swap). Only then a way counts as good.
   void shown();
   // The context was lost: everything on it is given up, and the next init() (the new context, in a game that runs) tries and compares nothing. Where the chip learns, the second loss of a way in
@@ -153,6 +157,7 @@ class DisplayGl : public Sink {
   // of pocket_display_gl_test; the passes stay as the way for shader pictures and as the fallback.
   void set_halo_cpu(bool on) { halo_cpu_ = on; }
   bool halo_cpu() const { return halo_cpu_; }
+  bool halo_by_processor() const { return halo_cpu_ && !force_bloom_ && way_ != Way::Seven; }   // what draw() does with it: a cart with a shader has its picture on the chip, and the halo there, too
   // The halo (and the cells when nobody else made them) in one compute dispatch instead of up to three small passes: the same picture (on the handheld up to 1.8 percent
   // of the window's bytes differ, by 1, a few by 2 or 3 of 255; it is nearer to the reference than the passes, which take LINEAR's rounding).
   // Off unless a host turns it on (with the context current, before or after init): every small pass costs the Mali's driver half a millisecond of the processor, elsewhere passes are
@@ -323,6 +328,8 @@ class DisplayGl : public Sink {
     struct Back { DisplayGl& d; const char* was; ~Back() { if (was) d.step(was); } } back{*this, was};
     return f();
   }
+  bool alone_ = false;       // no note, no steps
+  void leave_trial() { step(nullptr); alone_ = true; }
   int losses_ = 0;           // the contexts this way has lost in this start
   int in_step_ = 0;
   struct Step {              // a step of the display's, as long as it lives
