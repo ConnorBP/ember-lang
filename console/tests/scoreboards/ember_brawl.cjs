@@ -5,6 +5,7 @@
 //   it is left, or when a new one is begun over it. SELECT on the title opens the list, and the name while a ladder waits to be sent.
 // Here the fights are decided by the test (the fight itself has its own test), everything round them is the game's, by buttons. The numbers themselves are
 // checked against whole climbs of bots in pars/pin.cjs. Every check has controls: a game with one line changed must fail it.
+const path = require('path');
 const { loadFont, readLine } = require('./best_stays.cjs');
 const R = 2, U = 4, D = 8, A = 16, B = 32, START = 64, SELECT = 128;
 const M_TITLE = 0, M_PICK = 1, M_NEXT = 2, M_FIGHT = 3, M_POINTS = 4, M_WHY = 5, M_ENDING = 6;
@@ -89,6 +90,8 @@ module.exports = async function run(ctx) {
       let s = until(c, M_ENDING, A);
       s = c.run(100, 0);
       say(!s.lb.open, 'the ending can be read before anything opens');
+      c.run(70, 0);
+      say(readLine(c.fb(), font, 2, 137, 0) === 'A: ON  SELECT: SEND YOUR SCORE', 'its foot says what SELECT does ("' + readLine(c.fb(), font, 2, 137, 0) + '")');
       s = c.tick(SELECT);
       say(s.lb.open && s.lb.runMode, 'SELECT on the ending opens the name');
       let r = c.takeRequest();
@@ -113,6 +116,7 @@ module.exports = async function run(ctx) {
     { name: 'every fight worth nothing', patches: ['g_btop = (g_step + 1) * EB_FIGHT + sv_clampn', 'g_btop = EB_FIGHT + sv_clampn'] },
     { name: 'a lost try that keeps all points', patches: ['return (g_btop % EB_FIGHT) >> sv_clampn(g_btry, 0, 20);', 'return g_btop % EB_FIGHT;'] },
     { name: 'WILD on the board of WARM', patches: ['lb_ui_run_end_best(g_btop, g_heat, best);', 'lb_ui_run_end_best(g_btop, 0, best);'] },
+    { name: 'the ending silent about SELECT', patches: ['    if (g_age > 90 && (g_age / 150) % 2 == 1) { foot', '    if (false) { foot'] },
     { name: 'no SELECT on the ending', patches: ['if (eb_board_key() || (g_age >= 240 && lb_ui_auto_tick())) { return; }', 'if (g_age >= 240 && lb_ui_auto_tick()) { return; }'] },
     { name: 'a ladder that can be sent again and again', patches: ['                    g_lb_run_open = false;\n                    g_lb_sub_wait = true;', '                    g_lb_sub_wait = true;'] },
   ]);
@@ -164,11 +168,11 @@ module.exports = async function run(ctx) {
 
   // (d) fresh guards: ten a fight count, and where the number is another than the score, the ending says so
   function chkFresh(s0, say) {
-    const play = (fresh) => { const c = load(s0, { wins: [1, 1, 1, 1, 1], fresh: [fresh, 2, 2, 2, 2], saves: block({ 2: 3 }) }); c.run(3, 0); fromTitle(c); const r = playOn(c, [1, 1, 1, 1, 1]); until(c, M_ENDING, A); c.run(4, 0); return { s: r.s, line: H.rectHash(c.fb(), 0, 127, 160, 7) }; };
+    const play = (fresh) => { const c = load(s0, { wins: [1, 1, 1, 1, 1], fresh: [fresh, 2, 2, 2, 2], saves: block({ 2: 3 }) }); c.run(3, 0); fromTitle(c); const r = playOn(c, [1, 1, 1, 1, 1]); until(c, M_ENDING, A); c.run(4, 0); return { s: r.s, line: readLine(c.fb(), font, 84, 128, 0) }; };
     const few = play(10), many = play(50);
     say(few.s.lb.runScore % 100000 === few.s.score, 'ten fresh guards: the number has the points of the score');
     say(many.s.score === few.s.score + 2000 && many.s.lb.runScore === few.s.lb.runScore, 'fifty: the score rises by 2000, the number does not (' + many.s.score + ', ' + many.s.lb.runScore + ')');
-    say(few.line !== many.line, 'and the ending shows both');
+    say(!few.line.includes('BOARD') && many.line === 'BOARD ' + many.s.lb.runScore % 100000, 'and the ending shows both ("' + many.line + '")');
   }
   H.verify(check, 'ember_brawl: at most ten fresh guards a fight count on the board', chkFresh, src, [
     { name: 'every fresh guard counting', patches: ['const EB_FRESH_MAX: i64 = 10;', 'const EB_FRESH_MAX: i64 = 1000;'] },
@@ -191,7 +195,7 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'ember_brawl: the list says how far and how well, YOUR BEST STAYS for a lower number', chkWords, src, [
     { name: 'bare numbers', patches: ['if (v >= EB_FIGHT * 5) { text("KING  "); } else { num(v / EB_FIGHT); text(" WON "); }\n    numz(v % EB_FIGHT, 5);', 'num(v);'] },
-    { name: 'the lowest number as the best', patches: ['const LB_LOW: bool = false;', 'const LB_LOW: bool = true;'] },
+    { name: 'the lowest number as the best', patches: ['\nconst LB_LOW: bool = false;', '\nconst LB_LOW: bool = true;'] },
     { name: 'colour 15 in the board', patches: ['lb_c(14); rectb(11, 24, 138, 12);', 'lb_c(15); rectb(11, 24, 138, 12);'] },
   ]);
 
@@ -253,6 +257,27 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'ember_brawl: no answer, a failed post, no connection: nothing stops the game', chkNet, src, [
     { name: 'the board that stays open', patches: ['    if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {\n        lb_ui_close();', '    if (btnp(5) && lb_status() == 2) {\n        lb_ui_close();'] },
+  ]);
+
+  // (h) with the local server behind it: a fight more beats any points, a worse ladder changes nothing
+  const LB = require(path.join(root, 'tools/market/leaderboards.cjs'));
+  function chkServer(s0, say) {
+    const store = LB.createLeaderboardStore({ rateLimitIpMax: 0, rateLimitTagMax: 0 }), slug = 'ember_brawl';
+    store.submitScore('198.18.0.2', slug, { tag: 'ACE', board: 'main', score: 102900 }); store.submitScore('198.18.0.2', slug, { tag: 'ZED', board: 'main', score: 100100 });
+    const c = load(s0, { wins: [1, 1, 0, 1, 0], saves: block() }), words = [];
+    for (const wins of [[1, 1, 0], [1, 0]]) {
+      c.run(3, 0); fromTitle(c); playOn(c, wins); until(c, M_TITLE, B); let s = c.run(50, 0); if (!s.lb.open) s = c.tick(SELECT);
+      if (!s.lb.open) throw new Error('the board did not open');
+      H.serve(c, store, slug); c.run(30, 0); c.tick(A); const r = H.serve(c, store, slug); c.run(3, 0);
+      words.push([r.status, r.score, readLine(c.fb(), font, 13, 28, c.fb()[28 * 160 + 12])]);
+      c.tick(B); c.run(3, 0);
+    }
+    say(words[0][0] === 200 && words[0][2] === 'POSTED! RANK #1', 'two fights won stand before one fight with many points (' + words[0] + ')');
+    say(words[1][0] === 200 && words[1][1] < 200000 && words[1][2] === 'YOUR BEST STAYS 2 WON ' + String(words[0][1] % 100000).padStart(5, '0'), 'a worse ladder: ' + words[1]);
+    say(store.getEntries(slug, 'main', 20).map((e) => e.tag).join() === 'EMB,ACE,ZED' && store.getEntries(slug, 'main', 20)[0].score === words[0][1], 'the better one stands on the board');
+  }
+  H.verify(check, 'ember_brawl with the local server: the best ladder of a name stands', chkServer, src, [
+    { name: 'points without the fights', patches: ['lb_ui_run_end_best(g_btop, g_heat, best);', 'lb_ui_run_end_best(g_btop % EB_FIGHT, g_heat, best);'] },
   ]);
 
   require('./pars/pin.cjs').brawl(Object.assign({ src }, ctx));

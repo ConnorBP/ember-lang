@@ -259,12 +259,12 @@ Save (64 slots; 58 to 63 belong to the scoreboard, 54 to 57 to the test harness)
 |---|---|
 | 0, 1 | magic 0x574B31, version |
 | 2, 3 | driver, heat last chosen |
-| 4 | bits: WILD open, tips read (2 each), things explained (4) |
+| 4 | bits: WILD open, tips read (2 each), things explained (4), every race of the cup under way was finished (13) |
 | 5 | cup under way: 0 none, else next race 1 to 4; + 8 for WILD; + 16 * driver |
 | 6 to 13 | cup points by driver |
 | 14 to 21 | cup times by driver, ticks |
 | 22 | order of the last race, 3 bits each |
-| 23 | ticks already driven in a race that was broken off (below) |
+| 23 | ticks already driven in a race that was broken off; while a race of a cup runs, its clock up to 20 seconds ahead (below) |
 | 24 to 27 | per race of this cup: place, grass seconds, hits, pushes packed 4, 10, 6, 6 bits |
 | 28 to 31, 32 to 35 | best race, best lap |
 | 36 to 39 | flames |
@@ -272,7 +272,8 @@ Save (64 slots; 58 to 63 belong to the scoreboard, 54 to 57 to the test harness)
 | 44 | checksum (a wrong one starts a new save) |
 
 Saved before each race and after it, so GO ON on the title returns to the card NEXT RACE. **The clock cannot be cheated:** START AGAIN and LEAVE THE CUP add the ticks
-already driven to slot 23, which counts into the cup time (every lap line writes it, too, for a console that is switched off).
+already driven to slot 23, which counts into the cup time. For a console that is switched off the slot is written ahead of the clock: 1,200 ticks more than were driven, at green, every
+1,200 ticks and at every lap line. So it costs up to 20 seconds and never gives any back (until 2027-01-01 only the lap lines wrote it, and whoever switched off in the first lap lost nothing).
 A new cup over one under way asks first; NO is preselected.
 
 ---
@@ -366,9 +367,7 @@ No engine drone: with 8 voices it would cut the music.
 
 ## 12. Scoreboard, speed, tests
 
-- **Scoreboard:** the score is the best cup time, on two boards (`main` = WARM, `wild` = WILD). Higher must be better, so post 100,000 minus the ticks of
-  the cup (20,000 to 30,000), at least 1; the game shows the time worked back from it. The board stays dark behind `WK_PAR_MEASURED = 0` until bots have
-  driven the pars; the game saves its best times from the first day, so nothing is lost when the board opens.
+- **Scoreboard:** open since 2027-01-01, section 16: times, the lowest first.
 - **Speed:** the look book's race view (sky, road, eight karts, scenery, HUD) takes 0.46 ms a tick on the handheld (p99 0.64 ms, level 2, all four tracks) and up to
   160,000 units. The limit is 8 ms, so there is room for the race; measure again when it is in. No shader and no light plane during a race.
 - **`console/tests/wildfire_karts_test.cjs`:**
@@ -413,7 +412,7 @@ Chosen where the design could not be built as written, or left open:
 - **The title:** with a cup under way the first line reads GO ON; LEFT or RIGHT on it turns it into THE CUP (a new cup), which asks first (NO preselected). One race asks for the driver first, like the cup.
 - **The ticks of a broken-off race** are added to the player's cup time only, never to the race time (best race, the TIME flame and the table stay honest). A single race never touches the cup under way or its saved ticks.
 - **The 20 second count** when everybody but the player has finished is shown as LAST CALL n.
-- **Not built:** the hop of the kart when a drift begins (picture only); the scoreboard (the board stays dark: `scoreboard.ember`, SELECT on the title and `tools/market/leaderboards.cjs` are for the day the pars are measured).
+- **Not built:** the hop of the kart when a drift begins (picture only). The scoreboard came later: section 16.
 - **Changed in the layout files:** `view.ember` holds 96 things instead of 64 (eight karts, lanterns, balls and briars on top of the scenery); `cards.ember` and `menus.ember`
   take the coach's line as numbers (`coach_text`) and not as text, so the lines can hold the seconds and counts they report.
 - The ending line for second and third place reads BUT THE ROAD KNOWS YOUR KART NOW. (the longer line did not fit the panel).

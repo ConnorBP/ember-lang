@@ -330,12 +330,14 @@ Save (64 slots; 54 to 57 belong to the test harness, 58 to 63 to the scoreboard)
 | 4 | ladder under way: 0 none, else step 1 to 5; + 8 for WILD; + 16 x fighter |
 | 5 | its score so far |
 | 6 | longest chain ever |
+| 7 | what the ladder under way is worth on the scoreboard, and the tries lost since (`board.ember`) |
 | 8 to 23 | `rec`: per fighter WARM step, WARM score, WILD step, WILD score (step 6 = the king fell) |
 | 24 | checksum (a wrong one starts a new save; every number is clamped after loading) |
+| 25, 26 | this player's best number on WARM and WILD while the board was open (outside the checksum: only decides whether the name opens by itself) |
 
 Saved before and after every fight, so GO ON on the title returns to the card NEXT. A console switched off during a fight counts as a lost try: slot 5 is halved when the fight starts and put right when it ends.
 
-- **Scoreboard:** the ladder's score, boards `main` (WARM) and `wild`. Dark behind `EB_PAR_MEASURED = 0` until pars are measured; the best scores are saved from the first day.
+- **Scoreboard** (open since 2027-01-01, section 15): boards `main` (WARM) and `wild`. The number is 100,000 for every fight won and the points of those fights.
 - **Speed:** the look book's fights (stage, two figures whose tiles change, HUD) take 0.28 to 0.39 ms a tick on the handheld, p99 0.7 ms, up to 31,000 units (level 2, all five stages). The limit is 8 ms. No shader, no light plane.
 - **Size:** the art is 180 KB of the cart's text.
 - **`console/tests/ember_brawl_test.cjs`:**
@@ -361,3 +363,37 @@ Balance is the model's: change it there, run `node brawl_model.cjs`, `node brawl
 ## 14. Left for later
 
 Two players; four more fighters (COIL, TUCK, CLINKER, CAIRN from the karts); playing the king; a throw that can be broken; a second special line with a meter; replays; a daily rival.
+
+## 15. The scoreboard, and how hard the ladder is (2027-01-01)
+
+**The number** (`board.ember`; the list shows it as `KING 06355` or `3 WON 04120`): 100,000 for every fight won, and on top of it the points of the card POINTS.
+
+- **How far** comes first: a fight more beats any points (they stop at 99,999).
+- **How cleanly, how fast** decide among those who came as far: health, flawless rounds, the chain, the seconds left. A lost try halves the points that go on, as it halves the score.
+- It is taken at each fight won. What is lost afterwards takes nothing away, so one more try never costs anything.
+- **Fresh guards count ten a fight at most.** Who is ahead and then only taps the guard until the time is over gets 33 of them a fight (the middle; up to 77) where the same player who fights gets 4:
+  without the limit that was worth twice the points of good play. The score on the cards is as it was; where the two differ the ending shows both.
+- A ladder is sent once: when the king falls, when it is left (with at least one fight won), or when a new one is begun over it. The name opens by itself only for a new best of this player.
+
+**How hard it is.** 720 climbs by the model (the cart plays the same fights to the tick: `console/tests/scoreboards/pars/pin.cjs`), fifteen with each of the four fighters, without a second try; made by
+`node console/tests/scoreboards/pars/calibrate.cjs . web/console/ember_console.js ember_brawl`, recorded in `console/tests/scoreboards/pars.json`:
+
+| Player | Fights won of five, by step: percent of those who got there | King | A fight, seconds (10, 50, 90 %) | The number, middle |
+|---|---|---|---|---|
+| WARM: presses anything | 100, 85, 12, 0 | 0 % | 60, 82, 124 | 201,650 |
+| WARM: first evening | 97, 79, 15, 14, 0 | 0 % | 70, 94, 146 | 201,325 |
+| WARM: reads the signs | 100, 100, 83, 64, 9 | 5 % | 57, 82, 149 | 403,210 |
+| WARM: guards and strikes back | 100, 100, 100, 98, 69 | 68 % | 44, 80, 126 | 505,905 |
+| WILD: first evening | 0 | 0 % | 59, 80, 119 | nothing |
+| WILD: reads the signs | 68, 17, 0 | 0 % | 57, 86, 141 | 100,815 |
+| WILD: guards and strikes back | 98, 93, 67, 73, 26 | 12 % | 44, 85, 164 | 303,675 |
+
+With as many tries as it takes (twenty at most): who reads the signs beats the king every time, after three lost fights and a quarter of an hour (the middle); who plays as on the first evening stays at the third
+fight (15 % come through to the king in forty minutes). On WILD four of five good players reach the crown in twenty tries, and of those who only read the signs none.
+
+- **Where one loses:** the beginner at the third fight, by plan: it is the first rival who knows a move after having seen it twice. Who reads the signs loses to the king. On WILD the first step is already the fourth of WARM.
+- **What takes the health:** plain blows half and more, what flies a sixth to a third, strikes from above a tenth, low ones and throws the least: the signs work.
+- **A beginner who presses anything gets exactly as far as one who tries** (two fights). That is kind for the first minutes, and no single button gets anybody anywhere (section 5).
+- Nothing of this is broken, so nothing was changed. If the third fight is felt as a wall, the number to turn is `KNOWS[2]` of the model (2, the step before it has 5). Tried with 3: 20 % of the
+  beginners get past it instead of 15, 95 % of those who read the signs instead of 83, and one move alone still wins two fights at most.
+

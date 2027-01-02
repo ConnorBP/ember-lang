@@ -5987,7 +5987,7 @@ open_mode(g_mode == M_RACE ? M_NEXT : g_mode);
 
 @on_tick
 fn tick() {
-if (g_lb_open) { if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
+if (g_lb_open) { foot(""); if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
 g_t += 1;
 g_show += 1;
 if (g_mode == M_RACE) { tick_race(); }
@@ -6004,4 +6004,4 @@ else if (g_mode == M_RECORDS) { records_tick(); }
 else if (g_mode == M_HOW) { how_tick(); }
 else { ask_tick(); }
 }
-// --- indentation left out (1:9d76e75a:491g) ---
+// --- indentation left out (1:0c328cc2:491g) ---

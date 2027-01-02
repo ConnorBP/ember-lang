@@ -58,7 +58,7 @@ fn reloaded() {
 }
 @on_tick
 fn tick() {
-    if (g_lb_open) { au_tick(); if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
+    if (g_lb_open) { au_tick(); foot(""); if (lb_ui_tick()) { lb_ui_draw(); } return; }        // the game stands still under the scoreboard
     g_age += 1; g_anim += 1; au_tick();
     if (g_mode == M_FIGHT) { fight_screen(); }
     else if (g_mode == M_TITLE) { title_tick(); }

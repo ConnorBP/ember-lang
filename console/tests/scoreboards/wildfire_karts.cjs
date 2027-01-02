@@ -37,7 +37,7 @@ module.exports = async function run(ctx) {
   function oneRace(c, t) { c.run(3, 0); tap(c, D); until(c, M_NEXT, A); let s = c.run(2, 0); for (let i = 0; i < t; i++) s = tap(c, R); return s; }
   function cup(c, wild) { c.run(3, 0); if (wild) tap(c, R); return until(c, M_NEXT, A); }
   // drives the races of a cup from the card of the next one on, up to the podium. Returns the last tick
-  function cupOn(c, say) { let s = null; for (let i = 0; i < 4; i++) { s = until(c, M_RESULT, A); s = c.run(60, 0); s = c.tick(SELECT); s = c.run(2, 0); say(!s.lb.open && noReq(c), 'the result of a race of the cup offers no board'); s = until(c, M_CUP, A); if (s.race >= 3) break; until(c, M_NEXT, A); } return until(c, M_PODIUM, A); }
+  function cupOn(c, say) { let s = null; for (let i = 0; i < 4; i++) { s = until(c, M_RESULT, A); s = c.run(60, 0); s = c.tick(SELECT); s = c.run(2, 0); say(!s.lb.open && noReq(c), 'the result of a race of the cup offers no board'); if (i < 3) say(!s.lb.runOpen, 'and its time waits for none'); s = until(c, M_CUP, A); if (s.race >= 3) break; until(c, M_NEXT, A); } return until(c, M_PODIUM, A); }
 
   // (a) the title: SELECT opens the list of the cup that is chosen, or of the tracks on ONE RACE; LEFT and RIGHT go round the six; offline nothing of it is there
   function chkTitle(s0, say) {
@@ -243,7 +243,7 @@ module.exports = async function run(ctx) {
     say(/^POSTED! RANK #2$/.test(line(28, 13)), 'a new best: "' + line(28, 13) + '"');
   }
   H.verify(check, 'wildfire_karts: the list shows times, YOUR BEST STAYS for a slower one', chkWords, src, [
-    { name: 'the highest time as the best', patches: ['const LB_LOW: bool = true;', 'const LB_LOW: bool = false;'] },
+    { name: 'the highest time as the best', patches: ['\nconst LB_LOW: bool = true;', '\nconst LB_LOW: bool = false;'] },
     { name: 'bare ticks', patches: ['    num(v / 3600); text(":"); numz((v / 60) % 60, 2); text("."); numz(((v % 60) * 100) / 60, 2);', '    num(v);'] },
   ]);
 
@@ -259,6 +259,29 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'wildfire_karts: no answer, a failed post, no connection: nothing stops the game', chkNet, src, [
     { name: 'a failed post that is gone', patches: ['        g_lb_sub_wait = false;\n        g_lb_run_open = true;\n', '        g_lb_sub_wait = false;\n'] },
+  ]);
+
+  // (j) with the local server behind it: the faster time of a name stands, a slower one changes nothing, the lists are fastest first, and a time nobody can drive is refused
+  const LB = require(path.join(root, 'tools/market/leaderboards.cjs'));
+  function chkServer(s0, say) {
+    const store = LB.createLeaderboardStore({ rateLimitIpMax: 0, rateLimitTagMax: 0 }), slug = 'wildfire_karts', words = [];
+    store.submitScore('198.18.0.2', slug, { tag: 'ACE', board: 'track1', score: 4398 }); store.submitScore('198.18.0.2', slug, { tag: 'ZED', board: 'track1', score: 4801 });
+    const c = load(s0, { times: [4575, 4450, 4700, 3200] });
+    for (let i = 0; i < 4; i++) {
+      if (i === 0) oneRace(c, 0); else until(c, M_NEXT, (s, k) => (k % 12 === 5 ? A : 0));
+      until(c, M_RESULT, A); let s = c.run(48, 0); if (!s.lb.open) s = c.tick(SELECT);
+      if (!s.lb.open) throw new Error('the board did not open');
+      H.serve(c, store, slug); c.run(30, 0); c.tick(A); const r = H.serve(c, store, slug); c.run(3, 0);
+      words.push([r.status, readLine(c.fb(), font, 13, 28, c.fb()[28 * 160 + 12])]);
+      c.tick(B); c.run(3, 0); until(c, M_TITLE, A); c.run(3, 0);
+    }
+    say(words[0][1] === 'POSTED! RANK #2' && words[1][1] === 'POSTED! RANK #2', 'the first time and a faster one are posted (' + words[0] + ', ' + words[1] + ')');
+    say(words[2][0] === 200 && words[2][1] === 'YOUR BEST STAYS 1:14.16', 'a slower one: ' + words[2]);
+    say(words[3][0] === 400, 'a time below the least one is refused (' + words[3][0] + ')');
+    say(store.getEntries(slug, 'track1', 20).map((e) => e.rank + e.tag + e.score).join() === '1ACE4398,2EMB4450,3ZED4801', 'the board at the end: ' + store.getEntries(slug, 'track1', 20).map((e) => e.tag + ' ' + e.score).join(', '));
+  }
+  H.verify(check, 'wildfire_karts with the local server: the fastest time of a name stands', chkServer, src, [
+    { name: 'the time turned round (a high number for a fast race)', patches: ['lb_ui_run_end_best(ticks, BD_TRACK + g_trk, best);', 'lb_ui_run_end_best(SV_TIME - ticks, BD_TRACK + g_trk, best);'] },
   ]);
 
   require('./pars/pin.cjs').karts(Object.assign({ src }, ctx));

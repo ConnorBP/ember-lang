@@ -166,6 +166,17 @@ function loadCart(M, opts) {
   return cart;
 }
 
+// answers the pending request of a cart as the page or the handheld does, from the local server's own store (tools/market/leaderboards.cjs: no network).
+// Returns what was asked, with the server's answer: { type, board, tag, score, status, body } (type 0: nothing was asked)
+function serve(cart, store, slug) {
+  const r = cart.takeRequest();
+  if (r.type !== 1 && r.type !== 2) return r;
+  const a = r.type === 1 ? { ok: true, status: 200, body: { entries: store.getEntries(slug, r.board, 20), rank: 0 } } : store.submitScore('198.18.0.1', slug, { tag: r.tag, board: r.board, score: r.score }, null);
+  if (a.ok) { cart.setEntries(a.body.entries); if (r.type === 2) cart.setMyRank(a.body.rank); }
+  cart.setStatus(a.ok ? 2 : 3);
+  return Object.assign(r, { status: a.status, body: a.body, error: a.error });
+}
+
 function fnv1a(bytes) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 16777619) >>> 0; }
@@ -238,4 +249,4 @@ function verify(check, name, fn, src, controls) {
   }
 }
 
-module.exports = { BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };
+module.exports = { serve, BTN, openModule, loadCart, readCart, instrument, patchSource, negativeControl, runCheck, controlBites, isCompileFailure, verify, fnv1a, rectHash, hintRef };
