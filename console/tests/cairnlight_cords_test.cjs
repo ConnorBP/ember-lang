@@ -4,14 +4,15 @@
 //   words     names, recipes, what each leaves; the islands have none of it; one line of help
 //   net       48 parts and no more, 12 cells a tick, lamps, cut and mended, a pull at each end, nothing in work at rest
 //   between   a lamp between two nets
+//   telling   a cord that is dug and a block that comes while a net is told; a pull while the list of what is to be looked at is full
 //   plates    you, a creature, a heap, a bundle, a load, a good of the belts; a block is no weight; the door between two plates shuts on nobody
 //   hears     belts, spouts and who rides on them, points, stops, kegs, bells, a sluice plug
 //   dusk      the dusk eye by day, by night, and when one was away at nightfall
 //   into      ground, floor and wall; the line that is drawn with the button held
-//   lift      you, a heap, a bundle, a good, a load, a creature up and down; no room over a head, somebody under it, on its edge, its cord cut; it does not pull itself for ever
+//   lift      you, a heap, a bundle, a good, a load, a creature up and down; no room over a head, somebody under it, on its edge, its cord cut; a ceiling, a spring, a boat in its way; goods on one while another waits; twenty at once; it does not pull itself for ever
 //   riding    a battery that dies at every moment of a ride
 //   border    a net, a lift with a bundle and a line of belts over the border of two region files: a battery that dies at every moment at which something has reached the store, also while writes fail
-//   asleep    a net of which the far end is not made yet
+//   asleep    a net of which the far end is not made yet; cords and a lift that nobody is left to tell
 //   programs  the game of the day before shows such a world and does not play it
 //   random    nets built, pulled, dug, blown up, ridden, left and come back to, killed at all moments, writes that fail: after each round every net is as its pulls say, every lift is there, every item is there once
 //   units     twelve nets at rest and busy
@@ -56,6 +57,9 @@ fn cd_ops(op: i64) {
     if (op == 820) { tracen(g_mode); tracen(vox_ready()); tracen(cd_fix ? 1 : 0); tracen(g_py); tracen(st_vx); tracen(st_vz); let mut y0: i64 = 0; for (let mut y: i64 = 40; y < 70; y += 1) { if (vox_get(load(51), y, load(52)) == B_LIFT) { y0 = y; } } tracen(y0); tracen(vox_get(g_px >> 8, g_py >> 8, g_pz >> 8)); tracen(g_play_t); }
     if (op == 821) { for (let mut x: i64 = load(51); x < load(51) + load(53); x += 1) { for (let mut z: i64 = load(52); z < load(52) + load(53); z += 1) { for (let mut y: i64 = load(54); y < load(54) + load(55); y += 1) { let v: i64 = vox_get(x, y, z); if ((v == B_LAMP || v == B_LAMP_OUT) && st_at(K_LIT, x, y, z) == 0) { tracen(x); tracen(y); tracen(z); tracen(v); } } } } }          // lamps that are no thing of the land
     if (op == 822) { let k: i64 = gd_key(load(51), load(52), load(53)); tracen(cd_v(k)); for (let mut d: i64 = 0; d < 6; d += 1) { let e: i64 = cd_at(k, d); tracen(cd_v(e)); tracen(st_at(K_PULL, gd_kx(e), e & 127, gd_kz(e)) != 0 ? 1 : 0); let mut has: i64 = 0; for (let mut i: i64 = 0; i < cd_kn; i += 1) { if (cd_k[i] == e) { has = 1; } } tracen(has); } tracen(cd_night ? 1 : 0); tracen(night_level()); tracen(g_time - g_t0); }          // what lies round a cell, is it a thing, is it among the sources near
+    if (op == 823) { cd_blown(load(51), load(52), load(53)); tracen(cd_qn); let x: i64 = load(51) + load(54); let y: i64 = load(52) - 4; let z: i64 = load(53) + load(55); tracen(cd_use(vox_get(x, y, z), x, y, z) ? 1 : 0); }          // a blast asks for every cord round it, and in the same tick somebody pulls
+    if (op == 824) { if (load(54) != 0) { tracen(bt_put(load(51), load(52), load(53), 0)); } else { thing_del(st_at(BT_KIND, load(51), load(52), load(53))); } }          // a boat lies there, or is gone
+    if (op == 825) { for (let mut h: i64 = H_CORD; h <= H_EYE; h += 1) { cursor(0 - 400, 0); tracen(hint_l1(h)); cursor(0 - 400, 0); tracen(hint_l2(h)); } }          // how wide the lines of help are
     if (op == 816) { tracen(st_hands(ST_BD, ST_F)); tracen(st_pn); }
     if (op == 803) { tracen(cd_use(vox_get(load(51), load(52), load(53)), load(51), load(52), load(53)) ? 1 : 0); }
     if (op == 804) { tracen(g_px); tracen(g_py); tracen(g_pz); tracen(g_ground); tracen(g_warm); tracen(eye_y()); }
@@ -107,7 +111,8 @@ async function wordsSection() {
   const isles = async (src) => { const h = await S.fresh(src, { bare: true }), o = []; for (const w of [0, 1, 2, 3]) o.push((await cmd(h.s, 716, w, S.recipe('B_CORD'), S.recipe('B_LIFT'))).slice(0, 2).join('')); end(h); return o.join(' '); };
   const q = await isles(CART); check(q === '00 00 00 11', 'only the Long Land makes them (' + q + ')'); const c = await isles(mutate(CART, '(o >= B_BELT && o <= B_EYE)) || g_world == 3', '(o >= B_BELT && o <= B_SPOUT)) || g_world == 3')); control(c !== '00 00 00 11', 'recipes that every world has (' + c + ')');
   // one line of help the first time
-  await cmd(s, 710); const hints = []; for (const id of [CORD, LIFT, EYE]) { await S.give(s, 0, id, 1); await cmd(s, 6, 0); await run(s, 36, 0); hints.push((await cmd(s, 819))[id === CORD ? 0 : id === LIFT ? 1 : 2]); } check(hints.join('') === '111', 'the first one in the hand brings its line of help (' + hints + ')'); end(g);
+  await cmd(s, 710); const hints = []; for (const id of [CORD, LIFT, EYE]) { await S.give(s, 0, id, 1); await cmd(s, 6, 0); await run(s, 36, 0); hints.push((await cmd(s, 819))[id === CORD ? 0 : id === LIFT ? 1 : 2]); } check(hints.join('') === '111', 'the first one in the hand brings its line of help (' + hints + ')');
+  const wide = (await cmd(s, 825)).map((v) => v + 400); check(wide.length === 6 && wide.every((v) => v > 40 && v <= 146), 'and both lines stand on their plate (' + wide + ')'); end(g);
 }
 
 // ================================================================ the net
@@ -129,6 +134,16 @@ async function netSection() {
     const look = async () => [await get(s, bx - 4, F1, bz + 2), await get(s, bx + 3, F1, bz + 2), await get(s, bx, F1, bz + 3), await get(s, bx, F1 + 1, bz + 2)], L1 = K.B_LAMP, L0 = K.B_LAMP_OUT, o = []; o.push(await look());
     await use(s, bx - 4, F1, bz + 2); await run(s, 12, 0); o.push(await look()); await use(s, bx + 3, F1, bz + 2); await run(s, 12, 0); o.push(await look()); await cmd(s, 120, bx, F1 + 1, bz + 3, 0, 0); await run(s, 12, 0); o.push(await look()); await use(s, bx - 4, F1, bz + 2); await run(s, 12, 0); await cmd(s, 120, bx, F1, bz - 3, 0, 0); await run(s, 60, 0); o.push(await look()); await use(s, bx + 3, F1, bz + 2); await run(s, 12, 0); o.push(await look());
     check(JSON.stringify(o) === JSON.stringify([[PULL, PULL, PLATE, L0], [PULL + 1, PULL + 1, PLATE, L1], [PULL, PULL, PLATE, L0], [PULL, PULL, PLATE + 1, L1], [PULL + 1, PULL + 1, PLATE, L1], [PULL, PULL, PLATE, L0]]), 'a pull at each end of a cord: what one does the other does; and it is pulled as long as the pulls or the plate are (' + JSON.stringify(o) + ')'); end(g); }
+}
+
+// a cord that is dug, or a block that comes, while the net is being told (three lamps a tick: it takes a while); and a pull while sixty-four cells wait to be looked at
+async function tellingSection() {
+  section('telling');
+  const dug = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, z = bz + 3, n = 20, o = []; await place(s, PULL, bx - 10, F1, z); await cords(s, bx - 9, F1, z, n, 0); for (let k = 0; k < n; k++) await place(s, K.B_LAMP, bx - 9 + k, F1, z + 1); await run(s, 60, 0);
+    for (const block of [0, K.B_SLATE]) { const x = bx - 10 + n - (block ? 1 : 0); await use(s, bx - 10, F1, z); await run(s, 2, 0); const q = await info(s); await cmd(s, 604, x, F1, z); if (block) await cmd(s, 16, x, F1, z, block); await run(s, 60, 0); o.push((q.i < q.n ? 1 : 0) + ':' + await get(s, x, F1, z)); } o.push(wrongIn(await netsOf(s, bx - 12, bz - 12, 24), 0).bad.length); end(g); return o.join(' '); };
+  const a = await dug(CART), A = '1:0 1:' + K.B_SLATE + ' 0'; check(a === A, 'a cord that is dug while its net is told stays dug, and a block that comes into its cell stays there (' + a + ')'); const b = await dug(mutate(CART, 'if ((v == B_CORD || v == B_CORD + 1) && v != to) {', 'if (v < B_PLATE && v != to) {')); control(b !== A, 'a net that writes its cords over whatever is there by now (' + b + ')');
+  const full = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx - 6, y = F1 + 4, z = bz + 6; let n = 0; for (let i = -4; i < 5; i += 2) for (let j = -4; j < 5; j += 2) for (let k = -4; k < 5; k += 2) { await cmd(s, 16, x + i, y + j, z + k, CORD); n++; } await place(s, PULL, bx + 4, F1, bz - 4); await place(s, K.B_LAMP, bx + 5, F1, bz - 4); await run(s, 200, 0); const e = await cmd(s, 823, x, y, z, 10, -10); await run(s, 200, 0); const o = [n > 64 ? 1 : 0, e[0], e[1], await get(s, bx + 5, F1, bz - 4) === K.B_LAMP ? 1 : 0].join(' '); end(g); return o; };
+  const c = await full(CART); check(c === '1 64 1 1', 'a pull in the tick in which a blast asks for more than sixty-four cords is heard (' + c + ')'); const d = await full(mutate(CART, '    cd_qn = min(cd_qn + 1, 64); cd_q[', '    if (cd_qn == 64) { return; } cd_qn += 1; cd_q[')); control(d !== '1 64 1 1', 'a pull that is forgotten because the list is full (' + d + ')');
 }
 
 // a lamp between two nets: one is pulled, and only a plate of it, which nobody stands on, touches the lamp; the other is pulled and let go
@@ -244,6 +259,40 @@ async function liftSection() {
   // two lifts side by side, each with its cord, and a creature wider than one: they go together
   if (part('two')) { const g = await S.fresh(CART), { s, bx, bz } = g, x = bx + 3, z = bz + 3; for (const k of [0, 1]) { await cmd(s, 16, x + k, FLOOR - 1, z, K.B_SLATE); await cmd(s, 16, x + k, FLOOR, z, 0); } await cords(s, x - 1, FLOOR, z + 1, 4, 0); await cords(s, x - 1, FLOOR, z, 7, 1); await cords(s, x + 2, FLOOR, z, 7, 1); await place(s, PULL, x - 2, FLOOR, z + 1); for (const k of [0, 1]) await place(s, LIFT, x + k, FLOOR, z); await run(s, 20, 0); await cmd(s, 120, x, F1, z, 0, 0); await cmd(s, 815, F1 * 256, x * 256 + 256, z * 256 + 128); await run(s, 2, 0); await cmd(s, 22, K.K_MOSS, x, F1, z - 4); let viol = 0; const o = [], go = async () => { await use(s, x - 2, FLOOR, z + 1); for (let i = 0; i < 90; i++) viol = Math.max(viol, (await tk(s, 0)).viol || 0); o.push([(await liftAt(s, x, z))[0] - FLOOR, (await liftAt(s, x + 1, z))[0] - FLOOR, (await body(s)).y / 256 - F1]); }; for (let i = 0; i < 4; i++) await go(); end(g);
     check(o.map((v) => v.join()).join(' ') === '6,6,6 0,0,0 6,6,6 0,0,0' && viol === 0, 'two lifts side by side go together with whoever stands on both (' + JSON.stringify(o) + ', ' + viol + ')'); }
+  // what lies on it has no room either: it waits under a ceiling, and goes on when that is gone
+  for (const what of ['good', 'bundle', 'load'].filter(() => part('ceiling'))) {
+    const roof = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3, o = []; await shaft(s, x, z, 7); await cmd(s, 120, bx - 6, F1, bz - 6, 0, 0); await cmd(s, 16, x, F1 + 4, z, K.B_SLATE); if (what === 'good') await cmd(s, 718, x, F1, z, K.I_TIN, 11); if (what === 'load') await cmd(s, 811, x, F1, z); if (what === 'bundle') { await cmd(s, 609, K.I_TIN, 50, x, F1, z); await S.settle(s); await cmd(s, 617); }
+      const look = async () => { let y = -1; if (what === 'good') { const l = await goods(s); y = l.length === 1 && l[0].x === x && l[0].z === z ? l[0].y : -1; } if (what === 'bundle') { const l = (await S.listsOf(s)).filter((q) => q.kind === 33 && q.st.length); y = l.length === 1 ? l[0].y : -1; } if (what === 'load') for (let k = F1; k < F1 + 9; k++) if ((await cmd(s, 812, x, k, z))[0]) y = k; o.push([(await liftAt(s, x, z))[0] - FLOOR, y - F1].join('/')); };
+      await ride(s, x, z); await run(s, 200, 0); await look(); await cmd(s, 16, x, F1 + 4, z, 0); await run(s, 120, 0); await look(); await ride(s, x, z); await run(s, 90, 0); await look(); end(g); return o.join(' '); };
+    const a = await roof(CART); check(a === '3/3 6/6 0/0', 'a ' + what + ' on it comes up to a ceiling and no farther, and on when that is gone (' + a + ')'); if (what === 'load' && QUICK) continue; const b = await roof(mutate(CART, '(d > 0 && cd_lies(x, y + 1, z) && !cd_free(x, y + 2, z))', 'false')); control(b !== '3/3 6/6 0/0', 'a lift that takes a ' + what + ' through the ceiling (' + b + ')'); }
+  // a spring in its shaft: it waits before it, from below and from above, with something on it and without; running water gives way and comes again
+  if (part('water')) {
+    const spring = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3, o = [], W = K.B_WATER; await shaft(s, x, z, 8); for (let y = F1; y < F1 + 9; y++) for (const [a, c] of [[-1, 0], [0, 1], [0, -1]]) await cmd(s, 16, x + a, y, z + c, K.B_SLATE); await cmd(s, 120, bx - 6, F1, bz - 6, 0, 0);
+      const look = async () => { const c = await row(s, x, FLOOR, z, 9, 1); o.push(c.map((v) => (v === LIFT ? 'L' : v === W ? 'S' : v === 125 ? 'w' : v === 0 ? '.' : '?')).join('')); }, go = async (n) => { await ride(s, x, z); await run(s, n || 160, 0); await look(); }, on = async () => (await goods(s)).map((q) => [q.x - x, q.y - FLOOR, q.z - z].join()).join(' ');
+      await cmd(s, 16, x, F1 + 4, z, W); await run(s, 120, 0); await look(); await go(); await go(); await cmd(s, 718, x, F1, z, K.I_COPPER, 11); await cmd(s, 617); await go(); o.push(await on()); await go(); const c = (await countHere(s))[K.I_COPPER];          // (up and down: alone, and with a good on it. A bundle does not stay where water runs)
+      await cmd(s, 16, x, F1 + 4, z, 0); await run(s, 200, 0); await go(); await cmd(s, 16, x, FLOOR + 3, z, W); await run(s, 60, 0); await go(); await cmd(s, 16, x, FLOOR + 3, z, 0); await run(s, 300, 0); await look(); end(g); return o.join(' ') + ' ' + c; };          // (and a spring under it on the way down)
+    const a = await spring(CART), A = 'LwwwwS... ....LS... LwwwwS... ...LwS... 0,4,0 LwwwwS... .......L. wwwSL.... L........ 11'; check(a === A, 'a lift waits before a spring, and one step sooner with a good on it; the spring stays, its water gives way and runs again (' + a + ')');
+    const b = await spring(mutate(CART, 'return v == B_AIR || v == B_RUN; }', 'return v == B_AIR || is_water(v); }')); control(!/S/.test(b.split(' ')[2]), 'a lift that goes up through a spring (' + b + ')');
+  }
+  // an empty boat under it (a boat that nobody sits in is a thing without a body)
+  if (part('water')) {
+    const moored = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3, o = []; await shaft(s, x, z, 7); await cmd(s, 120, bx - 6, F1, bz - 6, 0, 0); await ride(s, x, z); await run(s, 100, 0); await cmd(s, 824, x, FLOOR + 2, z + 1, 1); await ride(s, x, z); await run(s, 160, 0); o.push((await liftAt(s, x, z))[0] - FLOOR); await cmd(s, 824, x, FLOOR + 2, z + 1, 0); await run(s, 120, 0); o.push((await liftAt(s, x, z))[0] - FLOOR); end(g); return o.join(' '); };
+    const a = await moored(CART); check(a === '3 0', 'it stands over an empty boat, and comes down when that is gone (' + a + ')'); const b = await moored(mutate(CART, ' || cd_boat(x, y + d, z)) {', ') {')); control(b !== '3 0', 'a lift that comes down into a boat (' + b + ')');
+  }
+  // one that waits keeps nobody else's goods; and what rides past a belt half way up stays on it
+  if (part('others')) {
+    const wait = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx - 2, z = bz + 3, a = bx + 6, o = []; await shaft(s, x, z, 7); await shaft(s, a, z, 5); await belt(s, x - 1, z, 3, 3); await cmd(s, 120, bx, F1, bz - 8, 0, 0); await cmd(s, 16, a, F1, z, K.B_SLATE); await ride(s, a, z); await run(s, 120, 0); o.push((await info(s)).lifts); await cmd(s, 718, x, F1, z, K.I_TIN, 11); await run(s, 160, 0); const l = await goods(s); o.push(l.length === 1 && l[0].x < x ? 'off' : 'on'); end(g); return o.join(' '); };
+    const a = await wait(CART); check(a === '1 off', 'a lift that waits under a block keeps no goods on another one (' + a + ')'); const b = await wait(mutate(CART, '(u == B_LIFT || u == B_PLATE ||', '(u == B_LIFT && cd_ln == 0 || u == B_PLATE ||')); control(b !== '1 off', 'goods that wait until no lift at all is on its way (' + b + ')');
+    const past = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx, z = bz + 3; await shaft(s, x, z, 7); for (let k = 1; k < 6; k++) await belt(s, x - 1, z, 3, 2, FLOOR + k); await cmd(s, 120, bx, F1, bz - 8, 0, 0); await cmd(s, 718, x, F1, z, K.I_TIN, 11); await ride(s, x, z); await run(s, 120, 0); const l = await goods(s); end(g); return l.map((v) => [v.x - x, v.y - F1].join()).join(' '); };
+    const c = await past(CART); check(c === '0,6', 'what rides past belts half way up stays on the lift (' + c + ')'); const d = await past(mutate(CART, 'gd_off(g); gd_t[g] = g_play_t;', 'gd_off(g); gd_t[g] = g_play_t - BE_GO;')); control(d !== '0,6', 'goods that leave a lift on its way (' + d + ')');
+  }
+  // twenty lifts pulled at once (sixteen are on their way at a time), and two that are pulled while eighteen wait under a block
+  if (part('many')) {
+    const many20 = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, L = [], o = []; for (let i = 0; i < 20; i++) { const x = bx - 11 + (i % 5) * 4, z = bz - 6 + 4 * Math.floor(i / 5); await shaft(s, x, z, 7); L.push([x, z]); } await cmd(s, 120, bx + 11, F1, bz + 11, 0, 0); const at = async () => { const c = {}; for (const [x, z] of L) { const y = (await liftAt(s, x, z))[0] - FLOOR; c[y] = (c[y] || 0) + 1; } o.push(Object.entries(c).map((e) => e.join(':')).join('+')); };
+      for (const [x, z] of L) await ride(s, x, z); let most = 0; for (let i = 0; i < 60; i++) { await run(s, 5, 0); most = Math.max(most, (await info(s)).lifts); } await at(); for (const [x, z] of L) await ride(s, x, z); await run(s, 300, 0); await at(); for (const [x, z] of L.slice(0, 18)) await cmd(s, 16, x, F1, z, K.B_SLATE); for (const [x, z] of L.slice(0, 18)) await ride(s, x, z); await run(s, 300, 0); for (const [x, z] of L.slice(18)) await ride(s, x, z); await run(s, 200, 0); await at(); end(g); return most + ' ' + o.join(' '); };
+    const a = await many20(CART); check(a === '16 6:20 0:20 0:18+6:2', 'twenty lifts pulled at once all arrive, up and down, and one that is pulled while eighteen wait under a block goes (' + a + ')');
+    const b = await many20(mutate(CART, 'if (j < 0) { cd_again(k); return; }', 'if (j < 0) { return; }')); control(b !== a, 'the seventeenth lift is forgotten (' + b + ')'); const c = await many20(mutate(CART, ' || (j < 0 && cd_lw[i] > 4)) { j = i; }', ') { j = i; }')); control(c !== a, 'lifts that wait keep their places (' + c + ')');
+  }
   // a lift whose own plate it could pull: a heap and you on the edge between the plate and the lift. It comes to rest
   if (part('own')) {
   const own = async (src, who) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3; await shaft(s, x, z, 5); await place(s, PLATE, x, FLOOR, z + 1); await place(s, CORD, x + 1, FLOOR, z + 1); await run(s, 20, 0); await cmd(s, 120, bx - 5, F1, bz - 5, 0, 0); const d = 128 + 20; if (who === 'heap') await cmd(s, 813, 2, K.I_TIN, x * 256 + 128, F1 * 256, z * 256 + 128 + d); else { await cmd(s, 120, x, F1, z, 0, 0); await cmd(s, 815, F1 * 256, x * 256 + 128, z * 256 + 128 + d); } let steps = 0, last = FLOOR, late = 0; for (let i = 0; i < 1500; i++) { const y = (await cmd(s, 818, x, FLOOR, z, 9))[2]; if (y !== last) { steps++; if (i > 700) late++; } last = y; if (i % 400 === 0) await cmd(s, 617); } end(g); return { steps, late }; };
@@ -313,7 +362,10 @@ async function asleepSection() {
   };
   // pulled cords whose pull is in another file, which is older: nobody tells them, the slow look round you does
   const lost = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g; for (let k = 0; k < 3; k++) await cmd(s, 16, bx + 4 + k, F1, bz + 3, CORD + 1); await cmd(s, 16, bx + 7, F1, bz + 3, K.B_LAMP); const o = [[...(await netsOf(s, bx - 12, bz - 12, 24)).values()].join()]; for (let i = 0; i < 3; i++) { await cmd(s, 617); await run(s, 1400, 0); } o.push([...(await netsOf(s, bx - 12, bz - 12, 24)).values()].join()); end(g); return o.join(' '); };
-  const l = await lost(CART), L0 = '54,54,54,' + K.B_LAMP + ' 53,53,53,' + K.B_LAMP_OUT; check(l === L0, 'pulled cords without a pull are found within a minute or so, and let go (' + l + ')'); const l2 = await lost(mutate(CART, 'if (v == B_CORD + 1 && (lk_tk & 2048) == 0) { cd_ask(gd_key(x, y, z), 0); }', '')); control(l2 !== L0, 'pulled cords that nobody looks for (' + l2 + ')');
+  const l = await lost(CART), L0 = '54,54,54,' + K.B_LAMP + ' 53,53,53,' + K.B_LAMP_OUT; check(l === L0, 'pulled cords without a pull are found within a minute or so, and let go (' + l + ')'); const l2 = await lost(mutate(CART, 'if (v == B_CORD + 1) { cd_ask(gd_key(x, y, z), 0); }', 'if (v == B_CORD + 1) { }')); control(l2 !== L0, 'pulled cords that nobody looks for (' + l2 + ')');
+  // a lift on its way down because its pull was dug; one goes away, and nobody is left that would tell it
+  const half = async (src) => { const g = await S.fresh(src), { s, bx, bz } = g, x = bx + 3, z = bz + 3, o = [], at = async () => o.push((await liftAt(s, x, z, FLOOR - 1, 20))[0] - FLOOR); await shaft(s, x, z, 14); await cmd(s, 120, bx - 6, F1, bz - 6, 0, 0); await ride(s, x, z); await run(s, 170, 0); await at(); await cmd(s, 604, x + 2, FLOOR, z); await run(s, 10, 0); await S.go(s, bx + 300, 40, bz); await run(s, 60, 0); await S.go(s, bx - 6, F1, bz - 6); await run(s, 60, 0); await at(); for (let i = 0; i < 3; i++) { await cmd(s, 617); await run(s, 1400, 0); } await at(); end(g); return o; };
+  const h = await half(CART); check(h[0] === 13 && h[2] === 0, 'a lift that was left half way when its net had lost its pull comes down within a minute or so (' + h + ')'); const h2 = await half(mutate(CART, ' else if (v == B_LIFT) { cd_again(gd_key(x, y, z)); }', '')); control(h2[2] > 2 && h2[2] < 12, 'a lift that nobody looks for (' + h2 + ')');
   const a = await far(CART); check(a === '010 0 1', 'a cord 47 long is pulled and let go while its far end is not made yet: when it is, the lamp there is told (' + a + ')');
 }
 
@@ -331,7 +383,7 @@ async function programsSection() {
 // ================================================================ thousands of actions, kills, and the books
 async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place, across the border of two region files, and little else but lifts, bundles, saves and kills)
   const kept = o.keep && fs.existsSync(o.keep) ? v8.deserialize(fs.readFileSync(o.keep)) : null;          // (o.keep: a file in which the world is laid down at the end; the next run goes on in it, so that one world is played for 60 rounds in parts)
-  const R = rng(seed + (kept ? 1000 * kept.rounds : 0)), IDS = B.IDS, stat = { acts: 0, kills: 0, nets: 0, pulls: 0, rides: 0, stood: 0, bundles: 0, heaps: 0, dug: 0, blasts: 0, deaths: 0, away: 0, nights: 0, faults: 0, cords: 0, most: 0, moved: 0, worst: 0 }, out = { bad: [], stat };
+  const R = rng(seed + (kept ? 1000 * kept.rounds : 0)), IDS = B.IDS, stat = { acts: 0, kills: 0, nets: 0, pulls: 0, rides: 0, stood: 0, bundles: 0, heaps: 0, dug: 0, blasts: 0, told: 0, deaths: 0, away: 0, nights: 0, faults: 0, cords: 0, most: 0, moved: 0, worst: 0 }, out = { bad: [], stat };
   const g = kept ? { host: S.hostFrom(kept.copy), bx: kept.bx, bz: kept.bz } : await S.fresh(src, { bare: true }); if (kept) { g.s = await S.boot(g.host, src); await S.toPlay(g.s); } let s = g.s; const host = g.host; S.setLevel(1); await cmd(s, 625, 1);
   const bases = [[g.bx, g.bz], [512 + (g.bx >> 9) * 512, g.bz + 30]].slice(o.lifts ? 1 : 0), NB = bases.length, lifts = kept ? kept.lifts : [[], []]; let here = 0; const travel = async (i) => { here = i; await S.go(s, bases[i][0] - 12, F1, bases[i][1] - 12); };
   const chaos = () => { const salt = R(97); host.slotDelay = s.slotDelay = (slot) => 1 + ((slot * 7 + salt) % 9) * (salt % 3); host.be.slow = () => (salt % 5 === 0 ? 40 : R(6)); }, calm = () => { host.be.slow = () => 0; host.slotDelay = s.slotDelay = null; };
@@ -351,6 +403,20 @@ async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place
   }
   const clean = async () => { const e = await cmd(s, 606); for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0 && !IDS.includes(e[2 * i])) await S.give(s, i, 0, 0); }, slot = async () => { const e = await cmd(s, 606), l = []; for (let i = 0; i < 24; i++) if (e[2 * i + 1] > 0 && IDS.includes(e[2 * i])) l.push(i); return l.length ? one(l) : -1; };
   const acts = []; let killing = false;
+  // the parts of the nets themselves: how many stand here, lie in heaps and are in the satchel. And a pull, in whose telling a cord of that net is dug: none is doubled, none is lost
+  const NET = [CORD, PLATE, PULL, EYE, K.B_LAMP], plain = (v) => (v === CORD + 1 || v === PLATE + 1 || v === PULL + 1 ? v - 1 : v === K.B_LAMP_OUT ? K.B_LAMP : v), parts = async () => { const c = {}; for (const v of (await box()).values()) c[plain(v)] = (c[plain(v)] || 0) + 1; for (const [i, n] of await S.bodyOf(s)) c[plain(i)] = (c[plain(i)] || 0) + n; return NET.map((i) => c[i] || 0).join(); };
+  const digTold = async (p, q, wait) => { const c0 = await parts(); await use(s, ...p); if (wait) await run(s, wait, 0); await cmd(s, 604, ...q); await run(s, 30, 0); const c1 = await parts(); stat.told++; if (c0 !== c1) out.bad.push('a cord dug while its net is told, at ' + q + ': ' + c0 + ' -> ' + c1); };
+  const told = async () => {
+    const m = await box(), l = [...m].filter(([, v]) => v === PULL || v === PULL + 1).map(([k]) => k); if (!l.length) return; const cells = [one(l)], had = new Set(cells); for (let i = 0; i < cells.length; i++) { const [x, y, z] = at(cells[i]); for (const [a, b, c] of D6) { const q = at3(x + a, y + b, z + c); if (!had.has(q) && netty(m.get(q))) { had.add(q); cells.push(q); } } }
+    const c = cells.slice(cells.length >> 1).filter((q) => plain(m.get(q)) === CORD && !lifts[here].some(([a, b]) => Math.abs(at(q)[0] - a) < 3 && at(q)[2] === b)); if (c.length) { await digTold(at(cells[0]), at(one(c)), R(3)); await clean(); }
+  };
+  // before the rounds, always the same: a cord is dug while its net is told, another one while it is pulled and at rest; a bundle goes up one block and no farther (a lid is on the shaft), is saved there, and comes back. So what the controls break is seen whatever a seed does
+  const scene = async () => {
+    await travel(NB - 1); await cmd(s, 3, 12000); const X = bases[here][0] - 14, Z = bases[here][1] - 14, [x, z] = lifts[here][0]; let ok = (await place(s, PULL, X, F1, Z)).ok && await cords(s, X + 1, F1, Z, 3, 0) && await cords(s, X + 3, F1 + 1, Z, 6, 1); for (let k = 1; k < 7; k++) for (const [a, c] of [[2, 0], [3, 1]]) ok = (await place(s, K.B_LAMP, X + a, F1 + k, Z + c)).ok && ok; await run(s, 100, 0); await clean();
+    await digTold([X, F1, Z], [X + 3, F1 + 6, Z], 1); await cmd(s, 604, X + 3, F1 + 3, Z); await run(s, 40, 0); const w = wrongIn(await box(), 0); if (w.bad.length + w.lost.length) out.bad.push('a cord is dug, and the rest of its net is not told: ' + [...w.bad, ...w.lost].slice(0, 3)); for (const k of [3, 6]) ok = (await place(s, CORD, X + 3, F1 + k, Z)).ok && ok; await use(s, X, F1, Z); await clean();
+    const e = await cmd(s, 606); let k = 0; while (k < 24 && !(e[2 * k + 1] > 0 && IDS.includes(e[2 * k]))) k++; if (!ok || k === 24 || (await liftAt(s, x, z))[0] !== FLOOR || await get(s, x, F1, z) || await get(s, x, F1 + 2, z)) throw new Error('the scene before the rounds cannot be played');
+    await cmd(s, 712, k, x, F1, z); await S.settle(s); await cmd(s, 617); await cmd(s, 16, x, F1 + 2, z, K.B_SLATE); const up = []; for (let i = 0; i < 4; i++) { await use(s, x + 2, FLOOR, z); await run(s, 40, 0); await cmd(s, 17); await run(s, 100, 0); up.push((await liftAt(s, x, z))[0] - FLOOR); } await cmd(s, 16, x, F1 + 2, z, 0); if (up.join() !== '1,0,1,0') out.bad.push('the lift under a lid: ' + up); stat.bundles++;
+  };
   const audit = async () => {
     for (let again = 0; again < 6; again++) {
       const b = S.books(), body0 = JSON.stringify(sum([await S.bodyOf(s)])), bad = []; let stood = true; const night = R(2); await cmd(s, 3, night ? 33000 : 12000);
@@ -366,6 +432,7 @@ async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place
   const act = async () => {
     if (here < 0) await travel(R(NB)); const a = o.lifts ? [30, 30, 30, 45, 45, 45, 45, 69, 69, 69, 75, 78, 85, 85, 85, 85, 95, 95][R(18)] : R(100); stat.acts++; acts.push(a + '@' + here); if (process.env.DBG) console.log('    act ' + a + ' base ' + here);
     if (a < 8) { await net(); await clean(); }
+    else if (a < 12) await told();
     else if (a < 26) { const l = await find((v) => v === PULL || v === PULL + 1); if (l.length) { stat.pulls++; await use(s, ...one(l)); await run(s, R(60), 0); } }
     else if (a < 42) { const [x, z] = one(lifts[here]), y = (await liftAt(s, x, z, FLOOR - 2, 14))[0]; if (y === undefined || await get(s, x, y + 1, z) || await get(s, x, y + 2, z)) return; stat.rides++; await cmd(s, 120, x, y + 1, z, 0, 0); await cmd(s, 815, (y + 1) * 256, x * 256 + 60 + R(118), z * 256 + 60 + R(136)); let v0 = (await tk(s, 0)).viol; if ((await tk(s, 0)).viol > v0) await cmd(s, 815, (y + 1) * 256, x * 256 + 128, z * 256 + 128); v0 = (await tk(s, 0)).viol; if ((await tk(s, 0)).viol > v0) return; if (R(4)) await use(s, x + 2, FLOOR, z); const y0 = (await body(s)).y; await run(s, R(90), 0); const y1 = (await body(s)).y; if (Math.abs(y1 - y0) > 200) stat.moved++; const v1 = (await tk(s, 0)).viol; if (v1 > v0 + 1) { stat.worst += v1 - v0; out.bad.push('in a block on a lift at ' + [x, y, z, y0 / 256, y1 / 256, v1 - v0]); } }
     else if (a < 50) { const [x, z] = one(lifts[here]), y = (await liftAt(s, x, z, FLOOR - 2, 14))[0], k = await slot(); if (y === undefined || k < 0 || await get(s, x, y + 1, z)) return; stat.bundles++; await cmd(s, 712, k, x, y + 1, z); await run(s, R(40), 0); await use(s, x + 2, FLOOR, z); await run(s, R(90), 0); }
@@ -381,12 +448,17 @@ async function randomRun(src, rounds, seed, o) {          // (o.lifts: one place
     else { if (R(2)) await spare(); await run(s, 1 + R(300), 0); await cmd(s, 617); }
   };
   await S.save(s); let want = await audit(); if (want.bad.length) out.bad.push('at the beginning: ' + want.bad.join(' | '));
+  const judge = async (what) => {
+    const now = await audit(), diff = IDS.filter((i) => (want.t[i] || 0) !== (now.t[i] || 0)); if (diff.length || now.bad.length) { out.bad.push(what + ': ' + diff.map((i) => i + ' ' + want.t[i] + ' -> ' + now.t[i]).join(', ') + ' ' + now.bad.join(' | ')); if (process.env.VERBOSE) { const say = (b) => [...b].filter(([, v]) => v.length).map(([k, v]) => k + ' ' + JSON.stringify(v)).join(' | '); console.log('  .. before: ' + say(want.b) + '\n  .. now: ' + say(now.b) + '\n  .. acts ' + acts.slice(-40).join(',')); } }
+    want = now;
+  };
+  if (!kept) { await scene(); await judge('the scene before the rounds'); }
   for (let r = 1; r <= rounds && out.bad.length < (o.stop || 3); r++) {
     chaos(); const level = r % 3 === 2 ? 2 : 1, killIt = o.kills && r % 4 !== 0; S.setLevel(level); await cmd(s, 625, level); if (o.faults && R(3) === 0) { stat.faults++; const from = R(4), to = from + 1 + R(10), f = R(3); if (f !== 1) S.stretch(from, to)(host); if (f !== 0) S.refused(from, to)(host); }
     S.setKill(killIt ? 1 + R(R(2) ? 2600 : 9000) : null); killing = killIt; let killed = false; try { for (let i = 0; i < (killIt ? 600 : 25); i++) await act(); } catch (e) { if (e !== S.KILLED) throw e; killed = true; stat.kills++; }
     S.setKill(null); host.be.landed = null; host.be.fails = null; host.bs.refuse = null; calm(); if (killed) { await S.kill(s, host); s = await S.boot(host, src); await S.toPlay(s); here = -1; }
-    const now = await audit(), diff = IDS.filter((i) => (want.t[i] || 0) !== (now.t[i] || 0)); if (diff.length || now.bad.length) { out.bad.push('round ' + r + (killed ? ' (killed)' : '') + ': ' + diff.map((i) => i + ' ' + want.t[i] + ' -> ' + now.t[i]).join(', ') + ' ' + now.bad.join(' | ')); if (process.env.VERBOSE) { const say = (b) => [...b].filter(([, v]) => v.length).map(([k, v]) => k + ' ' + JSON.stringify(v)).join(' | '); console.log('  .. before: ' + say(want.b) + '\n  .. now: ' + say(now.b) + '\n  .. acts ' + acts.slice(-40).join(',')); } }
-    want = now; if (process.env.VERBOSE) console.log('  . round ' + r + (killed ? ' killed' : '') + ' acts ' + stat.acts + ' bad ' + out.bad.length + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
+    await judge('round ' + r + (killed ? ' (killed)' : ''));
+    if (process.env.VERBOSE) console.log('  . round ' + r + (killed ? ' killed' : '') + ' acts ' + stat.acts + ' bad ' + out.bad.length + ' (' + ((Date.now() - t0) / 1000).toFixed(0) + ' s)');
   }
   if (o.keep) { await S.settle(s); await S.settle(s); await S.kill(s, host); fs.writeFileSync(o.keep, v8.serialize({ copy: S.copyOf(host), bx: g.bx, bz: g.bz, lifts, rounds: (kept ? kept.rounds : 0) + rounds })); return out; }
   end({ host }); return out;
@@ -397,8 +469,9 @@ async function randomSection() {
   for (const seed of seeds) { const r = await randomRun(CART, +(process.env.CORDS_ROUNDS || (QUICK ? 8 : 30)), seed, { kills: true, blasts: true, faults: true, keep: process.env.CORDS_KEEP }); check(r.bad.length === 0, 'seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.kills + ' kills: every net is as its pulls say, the lifts are there, nobody stood in a block, every item is there, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
   for (const seed of process.env.CORDS_LIFTS ? process.env.CORDS_LIFTS.split(',').map(Number) : process.env.CORDS_SEED ? [] : [20270104]) { const r = await randomRun(CART, +(process.env.CORDS_ROUNDS || (QUICK ? 8 : 30)), seed, { kills: true, blasts: false, faults: true, lifts: true }); check(r.bad.length === 0, 'lifts and bundles, seed ' + seed + ': ' + r.stat.acts + ' actions, ' + r.stat.rides + ' rides, ' + r.stat.bundles + ' bundles on a lift, ' + r.stat.kills + ' kills: every item is there, once (' + r.bad.slice(0, 4).join(' | ') + ')'); console.log('   ' + seed + ' ' + JSON.stringify(r.stat)); }
   if (process.env.CORDS_SEED || process.env.CORDS_LIFTS) return;
-  const wrong = [['a cord that is dug away and nobody is told', '    if (cd_is(id)) { cd_gone(x, y, z); }\n', ''], ['a bundle that goes with a lift and stays where it was, too', "if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); g_bd_n[i] = 0; }", "if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); }"]];
-  for (const [i, [name, a, b]] of wrong.entries()) { const c = await randomRun(mutate(CART, a, b), 30, +(process.env.CORDS_CSEED || 20270103), { kills: true, blasts: false, faults: false, stop: 1, lifts: i === 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
+  const wrong = [['a cord that is dug away and nobody is told', '    if (cd_is(id)) { cd_gone(x, y, z); }\n', ''], ['a bundle that goes with a lift and stays where it was, too', "if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); g_bd_n[i] = 0; }", "if (g_bd_n[i] > 0) { st_bput(v, g_bd_id[i], g_bd_n[i]); }"],
+    ['a net that writes its cords over whatever is there by now', 'if ((v == B_CORD || v == B_CORD + 1) && v != to) {', 'if (v < B_PLATE && v != to) {']];          // (each is caught by the scene before the rounds, whatever the seed does)
+  for (const [i, [name, a, b]] of wrong.entries()) { const c = await randomRun(mutate(CART, a, b), 1, +(process.env.CORDS_CSEED || 20270103), { kills: true, blasts: false, faults: false, stop: 1, lifts: i === 1 }); control(c.bad.length > 0, name + ' (' + (c.bad[0] || 'nothing') + ')'); }
 }
 
 // ================================================================ units
@@ -419,6 +492,7 @@ async function main() {
   if (want('words')) await wordsSection();
   if (want('net')) await netSection();
   if (want('between')) await betweenSection();
+  if (want('telling')) await tellingSection();
   if (want('plates')) await platesSection();
   if (want('hears')) await hearsSection();
   if (want('dusk')) await duskSection();

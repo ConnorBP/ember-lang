@@ -239,7 +239,7 @@ fn be_lift(i: i64, x: i64, y: i64, z: i64) -> bool {          // a block came ov
     return n < y + 12 && gd_go(i, x, n, z, 0);
 }
 fn be_off(i: i64, x: i64, y: i64, z: i64) -> bool {          // no belt under it: it falls, and lies on the ground
-    let u = vox_get(x, y - 1, z); if ((u == B_LIFT && cd_ln == 0 || u == B_PLATE || u == B_PLATE + 1) && sp_out(x, y - 1, z)) { return gd_go(i, sp_cx, sp_cy, sp_cz, sp_f); }
+    let u = vox_get(x, y - 1, z); if ((u == B_LIFT || u == B_PLATE || u == B_PLATE + 1) && sp_out(x, y - 1, z)) { return gd_go(i, sp_cx, sp_cy, sp_cz, sp_f); }
     let mut n = y; while (n > 1 && vox_get(x, n - 1, z) == B_AIR && gd_find(x, n - 1, z) < 0) { n -= 1; }
     if (n < y) { return gd_go(i, x, n, z, 64); }
     fall_check(x, y - 1, z);
