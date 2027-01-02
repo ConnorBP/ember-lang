@@ -5,8 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ember Pocket</title>
 <meta name="claude:search" content="A tiny 160 by 144 handheld game console you program in the ember language, right in the page. Play Last Ember, an endless runner where a small flame hops puddles and ice shards on a rainy night, or Homefire, a cozy isometric game where you look after Wick, a little candle creature, and furnish his cottage. Or play Warmlings, a cozy puzzle where you swap treats to wake small ember creatures and light up the windows of a sleepy street. Edit the code and pixel art and watch the games change live. Looks like a retro pocket console with a d-pad, A and B buttons and an LCD-style screen effect.">
-<script>/* a phone has the phone's page from its first picture on (phone_shell.js appMode is the rule; it takes over when it runs) */
-if (!/[?&]embed(=(1|true|yes|on))?(&|$)/i.test(location.search) && (innerWidth <= 599 || (innerWidth > innerHeight && innerHeight <= 499 && matchMedia('(pointer: coarse)').matches))) document.documentElement.classList.add('ph-soon');</script>
+<script src="page_first.js"></script>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="console.css">
 <link rel="stylesheet" href="ui_kit.css">
@@ -61,20 +60,6 @@ if (!/[?&]embed(=(1|true|yes|on))?(&|$)/i.test(location.search) && (innerWidth <
               </div>
               <div class="gpu-note" id="gpuNote" role="status" hidden><span class="gpu-msg" id="gpuMsg"></span><button type="button" class="gpu-try" id="gpuTry">TRY AGAIN</button><button type="button" class="gpu-try gpu-carry" id="gpuCarry">CARRY ON</button></div>
               <div class="ov ov-loading" id="ovLoading" role="status">LOADING</div>
-              <script>/* how far it is, when it takes longer than two seconds: what has arrived of about ALL bytes, and what has come since at the same speed (a guess, never more than 95) */
-              (function () {
-                var ALL = 2300000, o = document.getElementById('ovLoading'), most = 0, line = null;
-                var t = setInterval(function () {
-                  if (o.hidden) { clearInterval(t); if (line) line.remove(); return; }
-                  var now = performance.now(), got = 0, last = 0;
-                  if (now < 2000) return;
-                  performance.getEntriesByType('resource').forEach(function (e) { if (e.responseEnd > 0) { got += e.encodedBodySize || 0; last = Math.max(last, e.responseEnd); } });
-                  if (!got) return;
-                  most = Math.max(most, Math.min(95, Math.floor((got + Math.min(got / last * (now - last), ALL * 0.8)) / ALL * 20) * 5));
-                  if (!line) { line = document.createElement('span'); line.className = 'ov-far'; line.setAttribute('aria-hidden', 'true'); o.appendChild(line); }
-                  line.textContent = most + '%';
-                }, 250);
-              })();</script>
               <div class="ov ov-pause" id="ovPause" hidden>PAUSED</div>
               <div class="ov ov-trap" id="ovTrap" hidden role="alert">
                 <div class="ov-title">TRAP</div>

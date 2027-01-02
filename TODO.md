@@ -2548,5 +2548,5 @@ The list: `docs/planning/plan_OPEN_2027-01.md`; the sound's measurements: `docs/
 - [x] The Docs begin with four steps, and at 1366x768 only their text scrolls. The link to the agent kit stands at the top and in the menu.
 - [x] A phone has its own page from the first picture on, and LOADING says how far it is (`ui_check` section `stranger`).
 - [ ] The words of the compiler itself ("a cart file name is ...") come from the native code and still say "cart".
-- [ ] `ALL` in `index.html` is the size of the load today (2.3 MB packed): change it when the console gets smaller.
+- [ ] `ALL` in `page_first.js` is the size of the load today (2.3 MB packed): change it when the console gets smaller.
 - [ ] On a phone without free room over its bar (375x667, 360x640) the offer to install is only in the menu.
