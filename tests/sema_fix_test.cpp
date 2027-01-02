@@ -1902,6 +1902,28 @@ static void test_layout_c() {
           "GA-LANG-17: validate_thin_function rejects size % alignment != 0");
 }
 
+// The body of a function literal is checked with the scopes put back that stood round it. A scope with many names is looked through by an index, and that index must be the
+// one of the same scope, not the one of whatever function was checked last.
+static void test_literal_scope_index() {
+    auto many = [](const char* letter, int n) {
+        std::string s;
+        for (int i = 0; i < n; ++i) s += std::string("    let ") + letter + std::to_string(i) + ": i64 = " + std::to_string(i) + ";\n";
+        return s;
+    };
+    for (const int place : {3, 71, 900}) {       // where the last function has a variable called like the global: inside the first function's list, at its end, far beyond it
+        const std::string src = "global helper: i64 = 7;\nfn take(f: fn(i64) -> i64) -> i64 { return f(1); }\n"
+            "fn first() -> i64 {\n" + many("a", 71) + "    return take(fn(q: i64) -> i64 { return helper + q; });\n}\n"
+            "fn last() -> i64 {\n" + many("b", place) + "    let helper: i64 = 5;\n" + many("c", 80) + "    return c1;\n}\n";
+        Program p;
+        if (!parse_src(src, p)) { check(false, "a literal's names after a function with many: parse"); continue; }
+        auto slots = slots_for(p);
+        auto layouts = build_struct_layouts(p);
+        const SemaResult r = sema(p, natives_none(), slots, 0, nullptr, &layouts, nullptr, nullptr);
+        for (const auto& e : r.errors) std::printf("    err: %s\n", e.msg.c_str());
+        check(r.ok && r.errors.empty(), "a literal finds the global it names, whatever the last function calls its variables");
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_cross_module_struct_identity();
@@ -1925,6 +1947,7 @@ int main() {
     test_match_exhaustiveness_warning();
     test_const_view_warnings();
     test_layout_c();
+    test_literal_scope_index();
     std::printf("sema_fix_test: %s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail,
                 g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;

@@ -1853,7 +1853,7 @@ struct Checker {
     }
 
     // The place of a name in the scope of that depth, or -1. A scope with many names gets an index (a function with 50,000 variables took 6 s to look
-    // through them); names are only ever added to a scope, and push_scope empties the index of its depth.
+    // through them); names are only ever added to a scope, and push_scope empties the index of its depth, as does whoever puts other scopes in their place.
     struct BigScope { std::unordered_map<std::string, uint32_t> at; size_t done = 0; };
     mutable std::vector<BigScope> big_scopes;
     int find_in_scope(size_t depth, const std::string& n) const {
@@ -10308,6 +10308,7 @@ void Checker::check_lambda_func(FuncDecl& f) {
     auto snit = lambda_scope_snapshots.find(f.name);
     if (snit != lambda_scope_snapshots.end()) {
         scopes = snit->second;  // restore enclosing chain
+        big_scopes.clear();     // (the index of names belongs to the scopes that stood there before)
         for (auto& sc : scopes)  // F18 backstop: reachable only via captures
             for (auto& v : sc) v.from_outer_frame = true;
         push_scope();           // fresh top scope for this lambda's params/captures/locals
