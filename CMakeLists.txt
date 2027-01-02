@@ -3849,6 +3849,15 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
         add_test(NAME pocket_audio COMMAND pocket_audio_test)
         set_tests_properties(pocket_audio PROPERTIES TIMEOUT 120)
 
+        # The synth's own way to ALSA (console/native/alsa_out.hpp) against a sound card made of numbers: sleep, wake, pause, a lost device.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_executable(alsa_out_test console/tests/alsa_out_test.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_include_directories(alsa_out_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/native)
+            target_link_libraries(alsa_out_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+            target_compile_options(alsa_out_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+            add_test(NAME alsa_out COMMAND alsa_out_test)
+            set_tests_properties(alsa_out PROPERTIES TIMEOUT 120)
+        endif()
         # The halo on the processor (console/display/halo_cpu.hpp): NEON against its plain twin and both against the first version. The halo's loops are written
         # for the compiler to vectorise: -fno-math-errno makes the square roots plain instructions, -ffp-contract=off keeps vector and scalar code equal.
         add_executable(halo_cpu_test console/tests/halo_cpu_test.cpp console/display/display_core.cpp ${EMBER_GLIBC_COMPAT_SRC})
@@ -3944,7 +3953,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             target_include_directories(ember_pocket_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/kern ${CMAKE_CURRENT_SOURCE_DIR}/console/tools
                 ${CMAKE_CURRENT_SOURCE_DIR}/console/native ${CMAKE_CURRENT_SOURCE_DIR}/console/shell)
             find_package(Threads REQUIRED)
-            target_link_libraries(ember_pocket_native PRIVATE Threads::Threads)
+            target_link_libraries(ember_pocket_native PRIVATE Threads::Threads ${CMAKE_DL_LIBS})      # (dlopen: alsa_out.hpp takes libasound at run time)
             if(NOT EMBER_POCKET_HEADLESS_ONLY_ON)
                 find_package(SDL2 QUIET)
                 if(SDL2_FOUND)

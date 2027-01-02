@@ -6,6 +6,7 @@
 
 #include "display_core.hpp"
 #include "alsa_hw.hpp"
+#include "alsa_out.hpp"
 #include "pocket_audio.hpp"
 #include "pocket_filters.hpp"
 #include "pocket_backend.hpp"
@@ -104,7 +105,7 @@ static int sdl_default_device_rate() {   // 0 = unknown
 
 // EMBER_POCKET_AUDIO_RATE (32000..96000, or auto), else the default device's rate when SDL can tell, else 48000 (ALSA's
 // dmix default, PulseAudio, PipeWire, and most WASAPI and CoreAudio devices).
-static RatePick pick_audio_rate(bool quiet) {
+static RatePick pick_audio_rate(bool quiet, bool ask_sdl) {
     if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
         char* end = nullptr;
         const long v = std::strtol(e, &end, 10);
@@ -114,7 +115,7 @@ static RatePick pick_audio_rate(bool quiet) {
                          AudioScheduler::kMinRate, AudioScheduler::kMaxRate);
         }
     }
-    const int d = sdl_default_device_rate();
+    const int d = ask_sdl ? sdl_default_device_rate() : 0;      // (SDL can only tell once its audio runs)
     if (d >= AudioScheduler::kMinRate && d <= AudioScheduler::kMaxRate) return {d, false, "sdl-default"};
     return {48000, false, "default"};
 }
@@ -146,11 +147,33 @@ static bool pick_audio_s32() {
 #endif
 }
 
+// Whether the synth writes to ALSA itself (alsa_out.hpp) instead of through SDL. EMBER_POCKET_AUDIO_OUT=alsa|sdl says it; without it SDL is the way
+// until somebody has tried the volume keys and a headset with the other one (docs/LINUX_HANDHELD.md). Switched on here, it holds for the ARM
+// handhelds, unless SDL was told to take another driver or a sound server is there, which SDL would prefer to ALSA as well.
+static constexpr bool kDirectByDefault = false;
+static bool pick_audio_direct() {
+#if defined(__linux__)
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_OUT"); e && *e) return std::strcmp(e, "alsa") == 0;
+#if defined(__aarch64__)
+    if (!kDirectByDefault) return false;
+    if (const char* e = std::getenv("SDL_AUDIODRIVER"); e && *e && std::strcmp(e, "alsa") != 0) return false;
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_FORMAT"); e && std::strcmp(e, "float") == 0) return false;      // (only SDL's way has the floats)
+    if (const char* e = std::getenv("PULSE_SERVER"); e && *e) return false;
+    std::string run = "/run";
+    if (const char* e = std::getenv("XDG_RUNTIME_DIR"); e && *e) run = e;
+    for (const std::string& q : {run + "/pulse/native", std::string("/run/pulse/native"), std::string("/var/run/pulse/native")}) if (access(q.c_str(), F_OK) == 0) return false;
+    return true;
+#endif
+#endif
+    return false;
+}
+
 struct AudioSynth {
     std::unique_ptr<ember::pocket::EmberLaneFilters> filters;   // the music's lane filters (Ember scripts); declared before sched: it outlives it
     int logged_trips = 0;      // the cut trips already reported on stderr
     std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
+    std::unique_ptr<ember::pocket::AlsaOut> direct;   // the synth's own way to ALSA; then SDL's audio is not even started (dev stays 0)
     int requested = 0;
     const char* rate_source = "";            // env | sdl-default | default | fallback
     SDL_AudioSpec have{};
@@ -175,8 +198,48 @@ struct AudioSynth {
 #endif
     }
 
+    // ALSA without SDL (alsa_out.hpp): the device SDL would open, at its own rate. False: nothing is open.
+    bool init_direct(bool quiet) {
+        ember::pocket::AlsaApi api;
+        if (!api.load()) return false;
+        const RatePick pick = pick_audio_rate(quiet, false);
+        const char* name = std::getenv("AUDIODEV");
+        const std::string device = name && *name ? name : "default";
+        auto out = std::make_unique<ember::pocket::AlsaOut>();
+        std::vector<alsa_hw::Stream> before;
+#ifdef __linux__
+        before = alsa_hw::snapshot();
+#endif
+        const int period = pick_audio_buffer(quiet);
+        if (!out->open(api, device, pick.rate, period)) return false;
+        requested = pick.rate;
+        rate_source = pick.source;
+        read_hw_rate(before);
+        if (!pick.forced && hw_own && hw_rate != out->rate() && hw_rate >= AudioScheduler::kMinRate && hw_rate <= AudioScheduler::kMaxRate) {
+            // the card runs at another rate: asked for that one, nothing between the synth and the card resamples (see init())
+            const int first_hw = hw_rate;
+            auto again = std::make_unique<ember::pocket::AlsaOut>();
+            out->stop();
+            if (again->open(api, device, first_hw, period)) { out = std::move(again); requested = first_hw; rate_source = "alsa-hw"; hw_rate = first_hw; }
+            else if (!out->open(api, device, pick.rate, period)) return false;
+        }
+        s32 = true;
+        have = SDL_AudioSpec{};
+        have.freq = out->rate();
+        have.samples = Uint16(out->block());
+        make_synth(out->block() / 2);      // (the scheduler reckons with two blocks at once, as SDL's callbacks come; here every block waits for its room)
+        direct = std::move(out);
+        direct->start(sched.get());
+        return true;
+    }
+
     bool init(bool quiet) {
-        const RatePick pick = pick_audio_rate(quiet);
+        if (pick_audio_direct()) {
+            if (init_direct(quiet)) return true;
+            if (!quiet) std::fprintf(stderr, "audio: ALSA could not be opened directly; SDL's way is taken\n");
+        }
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return false;
+        const RatePick pick = pick_audio_rate(quiet, true);
         SDL_AudioSpec want{};
         want.freq = pick.rate;
         s32 = pick_audio_s32();
@@ -237,21 +300,26 @@ struct AudioSynth {
                 }
             }
         }
+        make_synth(have.samples);
+        SDL_PauseAudioDevice(dev, 0);
+        return true;
+    }
+    // The synth at the device's rate (have.freq), with its filters; `block` is how many samples the device asks for at once.
+    void make_synth(int block) {
         if (warm) warm->join();   // the wavetables of the rate are built by now when it is the one guessed
         ember::lt_event("sched_begin");
         sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
         ember::lt_event("sched_end");
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
-        sched->set_buffer_samples(have.samples);
+        sched->set_buffer_samples(block);
         ember::lt_event("filters_begin");
         start_filters(have.freq);
         ember::lt_event("filters_end");
-        SDL_PauseAudioDevice(dev, 0);
-        return true;
     }
 
     void shutdown() {
+        if (direct) direct->stop();
         if (dev != 0) {
             SDL_CloseAudioDevice(dev);
             dev = 0;
@@ -260,7 +328,10 @@ struct AudioSynth {
 
     void clear_voices() { if (sched) { sched->clear_voices(); } }
     // The device stops (a message screen is up, or the system sent the program to the background) and goes on from the same sample.
-    void pause(bool on) { if (dev != 0) SDL_PauseAudioDevice(dev, on ? 1 : 0); }
+    void pause(bool on) {
+        if (direct) direct->hold(on);
+        if (dev != 0) SDL_PauseAudioDevice(dev, on ? 1 : 0);
+    }
 
     // The tune text's filter lines (docs/planning/plan_FILTER_LAB.md 6.1): the Ember filter scripts, made into machine
     // code at build time (nothing is compiled at start), called from the audio thread. The handheld (aarch64) takes Quality 0 and
@@ -331,8 +402,9 @@ struct AudioSynth {
     }
 
     void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
-        if (dev == 0 || !sched) return;
+        if ((dev == 0 && !direct) || !sched) return;
         sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
+        if (direct) direct->wake();
         const auto ti = sched->trip_info();   // one lock hold, not four: the callback must find the lock free
         if (ti.trips != logged_trips) {
             logged_trips = ti.trips;
@@ -617,7 +689,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     Uint32 init_flags = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
-    if (!opt.no_audio) init_flags |= SDL_INIT_AUDIO;
+    if (!opt.no_audio && !pick_audio_direct()) init_flags |= SDL_INIT_AUDIO;      // (else AudioSynth::init starts it, if it is needed after all)
     ember::pocket::AudioSynth::AudioWarm audio_warm;   // (declared before the display gate: the thread works while the menu lets go of the screen)
     if (!opt.no_audio) audio_warm.start();
     if (!opt.display_gate.empty()) {
@@ -875,9 +947,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!opt.quiet) {
                 // rate= is the scheduler's (what the synth renders at), have= what SDL reports, hw= the ALSA hardware
                 // stream's own rate (0 = not known): all three equal means nothing resamples. buffer= is the callback size.
-                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d format=%s\n", SDL_GetCurrentAudioDriver(),
+                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d format=%s out=%s\n", synth.direct ? "alsa" : SDL_GetCurrentAudioDriver(),
                             synth.scheduler_rate(), synth.requested, synth.have.freq, synth.hw_rate, synth.rate_source,
-                            int(synth.have.samples), synth.s32 ? "s32x2" : "f32");
+                            int(synth.have.samples), synth.s32 ? "s32x2" : "f32", synth.direct ? "direct" : "sdl");
                 std::fflush(stdout);
                 if (synth.hw_rate != 0 && synth.hw_rate != synth.scheduler_rate()) {
                     if (synth.hw_own) {   // the game's own stream (a forced EMBER_POCKET_AUDIO_RATE, or a hardware rate outside the synth's range)
@@ -2595,6 +2667,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     input.close_pad();
     synth.shutdown();
+    if (!opt.quiet && synth.direct) std::printf("SOUND blocks=%lld sleeps=%lld underruns=%lld\n", (long long)synth.direct->blocks(), (long long)synth.direct->sleeps(), (long long)synth.direct->underruns());
     if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
         std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());
     }

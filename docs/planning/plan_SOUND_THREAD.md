@@ -44,9 +44,22 @@ The state a plugin host saves keeps its layout.
 
 The sound is the same bit for bit on x64 and ARM64 (ten renderings compared).
 
-## 5. What is left: the way to the speaker
+## 5. The way to the speaker
 
 On the ANS13 our samples go through ALSA's `plug`, `softvol` (the control `Master`, which the system's volume keys turn as far as we can tell from the mixer's list; not tried) and `dmix`. With silence only, measured by a small program: 28 to 34 ms a second for every form through this way, 6 past it. About a quarter of the whole thread sits at one address in ALSA's library, which we read as the place where `dmix` reads the card's buffer back sample by sample. Going past it would most likely put the volume keys out of use, so it stays.
+
+What can go is built (`console/native/alsa_out.hpp`, `alsa_out_test`) and **switched off** until somebody has tried the volume keys, a headset and the handheld's sleep with it (the steps are in `docs/LINUX_HANDHELD.md`): with `EMBER_POCKET_AUDIO_OUT=alsa` the synth writes to ALSA itself, to the same device SDL would open. Measured on the ANS13 in ms a second, SDL's way against ours:
+
+| | sound thread | thread that looks for sound cards | together |
+|---|---|---|---|
+| Ridge Run, in play | 69.9 to 66.5 | 4.9 to none | 74.8 to 66.5 |
+| Ember Pong, its silent pause | 33.1 to asleep | 5.0 to none | 38.1 to nothing that shows |
+| a cart with a beep every few seconds | 34.1 to 7.1 | 4.5 to none | 38.6 to 7.1 |
+
+- **Asleep:** after half a second in which nothing sounds, no note waits and no effect rings on, or of a pause, the thread stops the card and sleeps. A note wakes it. Before the first new sample the card's buffer is filled with silence once, so that note is heard as late after its tick as any other: 82.3 to 82.4 ms in eight presses. Through SDL it was 45 to 56 ms to the callback, and what lies in the card's buffer on top (23 to 37 ms, measured apart).
+- **Race:** a note can be queued in the moment the thread decides to sleep. The thread says that it sleeps before it looks the last time, and the waker looks after it has queued; the test runs that race, and with the order turned round it goes red.
+- **The way back:** no libasound or a device that refuses: SDL's way, as before. Once it is the default, a sound server or SDL told to take another driver keep SDL's way, too.
+- **SDL's own way cannot sleep.** A paused SDL device goes on getting silence from SDL's thread: 204,800 bytes a second paused, 196,608 playing (SDL 2.26, its `disk` driver). Only our callback stops, and in silence that does next to nothing anyway. Closing the device would stop the thread, but opening it again takes 6 to 21 ms on the ANS13, in the game's own thread and in front of the first note.
 
 ## 6. Is it the same sound?
 
@@ -70,6 +83,7 @@ The master compressor is the one part that can make more of a last digit. It dec
 | `console_run --audio FILE --audio-mix` | the records, the filter table and the mix table of every tick |
 | `EMBER_AOT_JIT=2` at build time | the filters by the ordinary generator, to compare with |
 | `EMBER_POCKET_AUDIO_FORMAT=float` or `s32` | what the device is given |
+| `EMBER_POCKET_AUDIO_OUT=alsa` or `sdl` | who writes to the device |
 
 ## 8. Lessons
 
