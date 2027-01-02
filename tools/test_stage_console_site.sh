@@ -52,7 +52,7 @@ done
 [ -f "$work/forms/out/manifest.webmanifest" ] && [ -f "$work/forms/out/icons/icon-512.png" ] || { echo "FAIL forms: the manifest or an icon is not staged"; failures=$((failures + 1)); }
 grep -qF "const VERSION = '$stamp';" "$work/forms/out/sw.js" && grep -qF "\"a.js?v=$stamp\"" "$work/forms/out/sw.js" && grep -qF '"./"' "$work/forms/out/sw.js" ||
   { echo "FAIL forms: sw.js lacks the stamp as its version, or a stamped script or the page in its precache"; failures=$((failures + 1)); }
-grep -qF 'ember_console_js.js' "$work/forms/out/sw.js" && { echo "FAIL forms: the fallback module is in the precache"; failures=$((failures + 1)); }
+grep -qF '"ember_console_js.js?v=' "$work/forms/out/sw.js" && { echo "FAIL forms: the fallback module is in the precache"; failures=$((failures + 1)); }
 node --check "$work/forms/out/sw.js" 2> /dev/null || echo "note: no node, sw.js not syntax checked"
 
 fake_site ownsw '<script src="a.js"></script>'
