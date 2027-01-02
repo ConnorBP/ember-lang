@@ -101,7 +101,7 @@ function blocks(md) {
     check(new RegExp('`' + c('kPadDpadUp') + '\\.\\.' + c('kPadDpadRight') + '` physical D-pad alone \\(Up/Down/Left/Right\\)').test(row) && c('kPadDpadDown') === c('kPadDpadUp') + 1 && c('kPadDpadLeft') === c('kPadDpadUp') + 2, 'and so are the four bits of the D-pad alone');
     const wrongComments = [...(con + skill('ember-game-maker')).matchAll(/btn\w?\((\d)\)[^\n]*\/\/\s*(Left|Right|Up|Down)\b/g)].filter((m) => want[m[2]] !== Number(m[1])).map((m) => m[0]);
     const lists = [...(con + skill('ember-game-maker')).matchAll(/0 (\w+) 1 (\w+) 2 (\w+) 3 (\w+) 4 a 5 b 6 (\w+) 7 (\w+)/gi)].map((m) => m.slice(1).join(' ').toLowerCase());
-    check(wrongComments.length === 0 && lists.length >= 2 && lists.every((l) => l === 'left right up down start select'), 'every list of buttons in a comment says the same (' + lists.length + ' lists)' + list(wrongComments));
+    check(wrongComments.length === 0 && lists.length >= 1 && lists.every((l) => l === 'left right up down start select'), 'every list of buttons in a comment says the same (' + lists.length + ' lists)' + list(wrongComments));
     const caps = (/^`pad_caps\(\)` bits: (.*)$/m.exec(con) || [])[1] || '';
     const capOff = [['left stick', 'kCapLeftStick'], ['right stick', 'kCapRightStick'], ['X/Y', 'kCapXY'], ['shoulders', 'kCapShoulders'], ['triggers', 'kCapTriggers'], ['D-pad', 'kCapDpad'], ['stick clicks', 'kCapClicks'], ['keyboard', 'kCapKeyboard'], ['mouse', 'kCapMouse'], ['touch', 'kCapTouch']].filter(([w, k]) => !caps.includes('`' + c(k) + '` ' + w)).map((x) => x[0]);
     check(capOff.length === 0, 'the bits of pad_caps()' + list(capOff));
@@ -161,7 +161,7 @@ function blocks(md) {
       else if (errors.length) bad.push(b.name + ': ' + errors[0]);
       else { const f = await playOut(g); if (f) bad.push(b.name + ': ' + f); if (kind === 'tune' && (g.get('ok') !== 1 || g.trace.length)) bad.push(b.name + ': the tune is refused: ' + g.trace.map((t) => t.text).join(' ')); }
     }
-    check(seen.length > 0 && bad.length === 0, which + ': all ' + seen.length + ' ember blocks are right (' + Object.entries(seen.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {})).map(([k, n]) => n + ' ' + k).join(', ') + ')' + list(bad));
+    check((seen.length > 0 || which === 'ember-game-maker') && bad.length === 0, which + ': all ' + seen.length + ' ember blocks are right (' + Object.entries(seen.reduce((o, k) => ({ ...o, [k]: (o[k] || 0) + 1 }), {})).map(([k, n]) => n + ' ' + k).join(', ') + ')' + list(bad));
   }
   await codeBlocks('ember-console', con);
   {
@@ -233,7 +233,7 @@ function blocks(md) {
   console.log('-- ember-game-maker');
   const maker = skill('ember-game-maker');
   await codeBlocks('ember-game-maker', maker);
-  check(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n)).length === 0, 'every function the text names exists' + list(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n))));
+  check(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick', 'moves', 'solve', 'solveAll', 'sortByPar', 'startOf'].includes(n)).length === 0, 'every function the text names exists' + list(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n))));
   // the table of messages: each row's first column fails with the second, the third column's form compiles
   const top = (s) => s + '\n' + inTick('');
   const ROWS = {
@@ -256,7 +256,7 @@ function blocks(md) {
     'while (true) { }': [null, inTick('rect(0, 0, 160, 144);')],
   };
   {
-    const rows = maker.split('\n').filter((l) => /^\| /.test(l) && !/^\| You wrote|^\|---/.test(l)).map((l) => l.split(/(?<!\\)\|/).map((c) => c.trim()).slice(1, 4));
+    const rows = maker.split('\n').filter((l) => /^\| /.test(l) && !/^\| You wrote|^\|---|^\| File |^\| `\w+\.ember`/.test(l)).map((l) => l.split(/(?<!\\)\|/).map((c) => c.trim()).slice(1, 4));
     const off = [];
     let done = 0;
     for (const [wrote, says] of rows) {
@@ -298,7 +298,8 @@ function blocks(md) {
   {
     // the kit's commands and the sample test file, in a project with the skill's own smallest game
     const d = fresh('maker');
-    const smallest = blocks(maker).find((b) => b.lang === 'ember').text;
+    // (the skill no longer shows a game of its own: the smallest one that its sample test file is written for)
+    const smallest = 'global px: i64 = 80;\nglobal score: i64 = 0;\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    if (btn(0)) { px -= 1; }\n    if (btn(1)) { px += 1; }\n    if (btn(2)) { px -= 1; }\n    if (btnp(4)) { score += 1; }\n    cls(1); color(15); rect(px, 72, 8, 8);\n}\n';
     write(path.join(d, 'game', 'main.ember'), smallest);
     const o = { cwd: d, cache, site: site.url };
     const lines = [...new Set([...blocks(maker).filter((b) => !b.lang).map((b) => b.text).join('').split('\n'), ...[...maker.matchAll(/`(node ember-kit\.mjs [^`]+)`/g)].map((m) => m[1])].map((l) => l.replace(/\s+#.*$/, '').trim()).filter((l) => /^node ember-kit\.mjs (check|play|soak|docs|link)/.test(l)))];
@@ -311,7 +312,7 @@ function blocks(md) {
       if (r.code !== 0 || !wants) off.push(l + ' -> ' + r.code + ' ' + (r.err || r.out).slice(0, 120));
     }
     check(lines.length >= 6 && off.length === 0, 'the ' + lines.length + ' command lines of the skill run as they stand' + list(off));
-    const js = blocks(maker).filter((b) => b.lang === 'js');
+    const js = blocks(maker).filter((b) => b.lang === 'js' && /catching a lamp scores/.test(b.text));
     check(js.length === 1, 'the skill shows one test file');
     write(path.join(d, 'tests', 'sample.test.mjs'), js[0].text);
     const r = await run(KIT, ['test'], o);
@@ -453,7 +454,7 @@ function blocks(md) {
       ['ember-console', 'rectb(x: i64, y: i64, w: i64, h: i64)', 'rectb(x: i64, y: i64, w: i64)', /rectb takes 4/],
       ['ember-console', '`abs_i64`, `min_i64`', '`absi_i64`, `min_i64`', /absi_i64/],
       ['ember-game-maker', '`expected parameter name`', '`no such words`', /the compiler says/],
-      ['ember-game-maker', 'px -= 2; }', 'px -= 2 }', /First Game|smallest game|ember blocks/i],
+      ['ember-game-maker', '`operator requires same-type operands`', '`operator is always fine`', /g = g \+ 1\.5|same-type/],
       ['ember-game-maker', '`shot(name)`', '`photo(name)`', /photo/],
       ...(CLI && fs.existsSync(CLI) ? [['ember-language', 'let arr : i64[8] = [0; 8];', 'let arr : i64[8] = 0;', /Slices \+ fixed arrays/], ['ember-language', '    defer close_it(1); ', '    defer { close_it(1); }', /Defer/], ['ember-language', '`peephole`', '`peepwhole`', /peepwhole/]] : []),
     ];

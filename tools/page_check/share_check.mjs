@@ -4,7 +4,7 @@
 // It starts its own node http server on PORT and headless shells with remote debugging ports DBG and DBG+2 (a second, empty profile
 // opens the shared links), prints one line per check (ok / FAIL) and exits 1 on a failure. Never the user's browser.
 // Both modules run: the wasm EH one, then the wasm2js one (?js=1, because a #js hash would take the place of the share fragment);
-// ONLYEH=1 for the first only. Sections: menu, preview (read-only, storage untouched), save-as, conflicts, nocompress, toobig, cut,
+// ONLYEH=1 for the first only. Sections: menu, preview (read-only, its text is not stored), save-as, conflicts, nocompress, toobig, cut,
 // hostile, inject, hashchange, embed, embedcode, downloads, hung, stock, mine, review1, review2, round3, round31, phone.
 if (typeof WebSocket === 'undefined') {   // node 20 has the WebSocket client behind a flag: run again with it
   const { spawnSync } = await import('node:child_process');
@@ -177,7 +177,7 @@ async function runModule(tag, q) {
     check(keyStatus.indexOf('read-only shared preview') >= 0, tag + ' preview: a key in the read-only editor says why nothing happened');
     check((await b.ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 3, tag + ' preview: a link with no tab list opens a tab for every file');
     const after = await b.lsDump();
-    check(JSON.stringify(after) === JSON.stringify(before), tag + ' preview: playing, typing and Reset leave browser storage byte for byte as it was (' + nonPrefs(after).length + ' keys)');
+    check(JSON.stringify(after) === JSON.stringify(before), tag + ' preview: playing a game that saves nothing, typing and Reset leave browser storage byte for byte as it was (' + nonPrefs(after).length + ' keys)');
     check(!Object.keys(after).some((k) => k.indexOf('#link') >= 0), tag + ' preview: no stored key names the shared cart');
     check(b.errs().length === 0, tag + ' preview: no page error ' + b.errs().join('|').slice(0, 200));
     await b.shot('final_preview_desktop_' + tag.replace(/\W/g, ''));
@@ -301,7 +301,7 @@ async function once() {
     const st = await b.evj("({ cart: EP.App.state.cartId, ro: EP.App.editor().textarea.readOnly, open: document.querySelector('.embed-open').href, bar: document.getElementById('previewBar').hidden, chip: document.getElementById('statusChip').dataset.state, files: EP.App.session().order })");
     check(st.cart === '#link' && !st.ro && st.chip === 'LIVE' && st.files.length === 3, 'embed: the shared cart runs, editable in memory (' + st.chip + ', ' + st.files.length + ' files)');
     check(/#share=1\./.test(st.open) && st.open.indexOf('embed') < 0, 'embed: Open in Ember Pocket carries the link ' + st.open.slice(0, 80));
-    check(Object.keys(await b.lsDump()).length === 0, 'embed: storage is untouched');
+    check(Object.keys(await b.lsDump()).length === 0, 'embed: storage is untouched (a frame has none, app.js store)');
     await b.g.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 360, deviceScaleFactor: 1, mobile: false });
     await b.wait('innerWidth === 640 && innerHeight === 360', 5000);
     await b.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
@@ -637,21 +637,38 @@ async function once() {
     await pasteIn(keeper({ 'main.ember': '// third\n' }, { title: 'hello', id: '' }));
     check((await a.ev('EP.App.state.cartId')) === 'my_hello_copy' && (await titleNow(a)) === 'hello copy', 'review1: a title that is a shipped cart\'s becomes "copy" ' + (await a.ev('EP.App.state.cartId')));
 
-    // Clear in a shared preview leaves browser storage as it was
-    await fresh(a, BASE);
-    await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves-prev')}, EP.Saves.build([{ id: 'hello', title: 'HELLO', slots: [7, 7, 7] }], { saved: '2026-01-01T00:00:00.000Z', change: 'import' }, { keepBlank: true }).text)`);
-    const saver = (await Share.encode({ title: 'Saver', files: { 'main.ember': HELLO.replace('load_sprites();\n    return 1;', 'load_sprites();\n    save(0, 4242);\n    return 1;') } }, null)).fragment;
-    await go(a, BASE + saver); await ready(a);
-    await a.wait('EP.App.M.HEAP32[EP.App.M._ec_saves() >> 2] === 4242 && EP.App.M._ec_saves_dirty() === 0', 8000);
-    await a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    // A game that came with a link keeps its small saves in this browser under the check value of the link (saves.js linkCheckOf), so that a best score survives a reload.
+    // Clear takes the saves of this game away and touches nothing else: not those of another link's game, not those of a game of one's own, not the previous saves.
+    const OTHER = '0badf00d', linkKeys = (d) => Object.keys(d).filter((k) => k.indexOf(NS + 'saves:link:') === 0), twoFrames = () => a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+    const asOthers = () => a.ev(`(function () { const s = function (k, v) { localStorage.setItem(${JSON.stringify(NS)} + k, v); };
+      s('saves-prev', EP.Saves.build([{ id: 'hello', title: 'HELLO', slots: [7, 7, 7] }], { saved: '2026-01-01T00:00:00.000Z', change: 'import' }, { keepBlank: true }).text);
+      s('saves:link:${OTHER}', '[5,6]'); s('saves-stamp:link:${OTHER}', 'then'); s('saves-link-index', '["${OTHER}"]'); s('saves:my_other', '[9]'); })()`);
+    const clearSaves = async () => { await a.clickEl("document.getElementById('btnSaves')"); await sleep(300); await a.clickEl("document.getElementById('btnSavesClear')"); await sleep(300); };
+    await fresh(a, BASE); await asOthers();
+    const saver = (await Share.encode({ title: 'Saver', files: { 'main.ember': HELLO.replace('load_sprites();\n    return 1;', 'load_sprites();\n    save(0, load(0) + 4242);\n    return 1;') } }, null)).fragment;   // adds to what it saved, at every start
+    const slot0 = (n) => a.wait('EP.App.M.HEAP32[EP.App.M._ec_saves() >> 2] === ' + n + ' && EP.App.M._ec_saves_dirty() === 0', 8000);
+    await go(a, BASE + saver); await ready(a); await slot0(4242);
     check((await a.ev('EP.App.state.cartId')) === '#link', 'review1: a saving cart opens as a preview');
-    const beforeClear = await a.lsDump();
-    await a.clickEl("document.getElementById('btnSaves')"); await sleep(300);
-    await a.clickEl("document.getElementById('btnSavesClear')"); await sleep(300);
+    await a.ev("EP.App.compile('reset')"); await slot0(8484); await sleep(300); await twoFrames();
+    const beforeClear = await a.lsDump(), mine = linkKeys(beforeClear).filter((k) => k !== NS + 'saves:link:' + OTHER), own = mine.length === 1 ? mine[0].slice((NS + 'saves:link:').length) : '';
+    check(/^[0-9a-f]{8}$/.test(own) && /^\[8484,/.test(beforeClear[mine[0]]), 'review1: and its saves are kept under the check value of its link ' + JSON.stringify(mine));
+    await clearSaves();
     await a.clickEl("document.getElementById('savesAskYes')");
     await a.wait("document.getElementById('savesAsk').hidden && (document.getElementById('savesMsg').textContent || '').length > 0", 5000);
-    await a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
-    check(JSON.stringify(await a.lsDump()) === JSON.stringify(beforeClear) && !!beforeClear[NS + 'saves-prev'], 'review1: Clear in a preview leaves browser storage byte for byte as it was');
+    await slot0(4242); await sleep(300); await twoFrames();
+    const afterClear = await a.lsDump(), rest = (d) => JSON.stringify(Object.keys(d).filter((k) => k !== NS + 'saves:link:' + own && k !== NS + 'saves-stamp:link:' + own).sort().map((k) => [k, d[k]]));
+    check(/^\[4242,/.test(afterClear[NS + 'saves:link:' + own]), 'review1: Clear takes away the saves of the link\'s game: it starts with nothing saved ' + JSON.stringify(String(afterClear[NS + 'saves:link:' + own]).slice(0, 12)));
+    check(rest(afterClear) === rest(beforeClear) && !!beforeClear[NS + 'saves-prev'] && beforeClear[NS + 'saves:link:' + OTHER] === '[5,6]' && beforeClear[NS + 'saves:my_other'] === '[9]', 'review1: and leaves every other key of the browser storage byte for byte as it was (' + Object.keys(afterClear).length + ' keys)');
+    check(rest(Object.assign({}, afterClear, { [NS + 'saves:link:' + OTHER]: '[5,7]' })) !== rest(beforeClear), 'control: one changed number in the saves of another link\'s game is seen');
+    // a link's game that never saved: playing it writes nothing, and there is nothing to clear
+    await fresh(a, BASE); await asOthers();
+    await go(a, BASE + (await Share.encode({ title: 'Saves nothing', files: { 'main.ember': HELLO } }, null)).fragment); await ready(a); await sleep(300); await twoFrames();
+    const quiet = await a.lsDump();
+    await a.ev("document.getElementById('shell').focus()"); for (let n = 0; n < 4; n++) { await a.g.key('a'); await a.g.key('start'); }
+    await a.ev("EP.App.compile('reset')"); await sleep(500);
+    await a.clickEl("document.getElementById('btnSaves')"); await sleep(300); await twoFrames();
+    const off = await a.ev("document.getElementById('btnSavesClear').getClientRects().length > 0 && document.getElementById('btnSavesClear').disabled");
+    check((await a.ev('EP.App.state.cartId')) === '#link' && off && linkKeys(quiet).join() === NS + 'saves:link:' + OTHER && JSON.stringify(await a.lsDump()) === JSON.stringify(quiet), 'review1: a link\'s game that never saved writes nothing, and its Clear button cannot be pressed (' + off + ')');
 
     // Back from a link closes its preview; Forward does not bring it back silently
     await fresh(b, BASE);
