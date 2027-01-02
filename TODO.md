@@ -2317,5 +2317,5 @@ The review of `/agent/login` found eight things to close before it goes live and
 - [x] The code alone does not block the real agent; the page says who is signed in and under which name the game appears; a code is asked for only by a program (a request with an Origin is refused); a frame header for the page (Pages `_headers` and the local server).
 - [x] Tests: `console_agent_login_repairs` (new, Pages functions with the KV model; red on the old commit 20 times, green now), new sections in `console_agent_login`, `console_agent_login_pages`, `pwa_site`.
 - [ ] A second look by the reviewer; then the account menu may link to `/agent/login`.
-- [ ] `ember-music` skill: when `ux` teaches the Music tool to read reverb, glue, send and pad, drop the "what the editor can open" caveat, and decide with `ux` which finder file stays (`web/console/music_find.js` or theirs).
+- [x] `ember-music` skill: the caveat is dropped (the Music tool reads every line; listening in the tab does not play pad, reverb, send, glue, duck). The finder is the one `web/console/music_find.js`. When the music-tab PR is in master and merged here: the kit test case "reverb CANNOT READ" in `agent_kit_test.cjs` must be changed (such a tune is readable then).
 
