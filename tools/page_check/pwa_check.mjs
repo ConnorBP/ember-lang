@@ -224,6 +224,7 @@ try {
 
   await sect('register', async () => {
     console.log('== the first visit installs the worker; the next load is controlled (load ' + load() + ')');
+    await g.send('Network.clearBrowserCache');   // (the sections before have filled it: here the browser has nothing of the page)
     seen.length = 0;
     const spy = await g.send('Page.addScriptToEvaluateOnNewDocument', { source: "(function () { const P = window.ServiceWorkerRegistration && ServiceWorkerRegistration.prototype; window.__newer = 0; if (P) { const f = P.update; P.update = function () { window.__newer++; return f.apply(this, arguments); }; } })()" });
     await g.nav(APP);
