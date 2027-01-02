@@ -290,7 +290,23 @@
 
   // ---- bundle ----
   // opts.slim: true makes the text slim (the shipped games), false never, and left out it is slim only when it would be over the limit otherwise
+  // The last few results are kept: opening a game asks for the same one four times (its files, the text for the console, the files a tab list greys out), 50 ms each for the
+  // largest game on a desktop. The same means: every file the same letter by letter, in the same order.
+  var kept = [], KEEP = 3;
   function bundle(opts) {
+    var files = (opts && opts.files) || {}, names = Object.keys(files), i, k, r = null;
+    for (i = 0; i < kept.length && !r; i++) {
+      k = kept[i];
+      if (k.entry === (opts && opts.entry) && k.slim === (opts && opts.slim) && k.names.length === names.length && k.names.every(function (n, j) { return n === names[j] && k.texts[j] === files[n]; })) { r = k.result; kept.splice(i, 1); }
+    }
+    if (!r) { r = join(opts); k = { entry: opts && opts.entry, slim: opts && opts.slim, names: names, texts: names.map(function (n) { return files[n]; }), result: r }; }
+    kept.unshift(k);
+    if (kept.length > KEEP) kept.pop();
+    var out = {}, f;
+    for (f in r) out[f] = f !== 'map' && Array.isArray(r[f]) ? r[f].slice() : r[f];   // (what a caller does to his lists is his own; the map of lines is never changed)
+    return out;
+  }
+  function join(opts) {
     var files = (opts && opts.files) || {};
     var entry = opts && opts.entry;
     var rows = [], out = [], map = [], perFile = {}, included = [], matches = 0;
