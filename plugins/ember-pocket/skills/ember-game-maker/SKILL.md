@@ -87,6 +87,8 @@ Write the answer to each in one line in your final message, with the pictures (t
 - **A sound for every action** (pick up, hit, jump, win, lose, a menu move) and music that changes with the moment. Say which moment has which tune: title = ?, play = ?, danger = ?, end = ?. One tune for the whole game is not a soundtrack. `node ember-kit.mjs music game` lists it (`moments:`).
 - **Fair, proven by a bot**: an automatic player that plays as a person could gets through the levels at speed without being hit (or wins each one); a player that does nothing loses.
 - **A look**: a palette of your own, light or a shader (`ember-look`), motion in the background. Not the default colours on black.
+- **Ground: flat or shader?** Answer it in one line, before `publish`. A flat floor (one colour) is the mark of a game that was not finished. The one-line answer is `looks/ground.ember` of ember-look: copy it to `game/ground.ember`, `import "ground.ember";`, `ground_set(GROUND_SNOW, 7, 6, 5, 1);` in `boot()` (kind snow, water, sand, grass, stone or sky; three colours of YOUR palette; a speed) and `ground_draw(camera_x, camera_y);` first in the tick. Changing the theme is one word. `check` asks the question, and `publish` asks it again and goes on only with `--flat` (say so only when the person wants a flat game, such as a puzzle board). "I did not add a shader, so it looks simpler" is not an answer.
+- **A hero you can find**: `play` puts the hero in the last cell of its sheet. If the game scrolls, the hero is where the camera keeps it, and `play` finds it by what holds still. To be sure, put one comment line at the top of `game/main.ember`: `// @hero sx sy`, naming two globals that hold the hero's place ON THE SCREEN (not in the world). `play` says "hero: NOT FOUND" instead of showing an empty cell.
 - **A reason to come back**: a best score that is saved (`save`/`load`), a star or a medal per level, a goal to beat, something unlocked, one more try in one button.
 - **An ending**: a win state with a message and a cue, and a game over with the score and "A: AGAIN". The player is never stuck: the soak and a test prove that the game can always go on.
 - **Files**: several, each with one job, the levels in one place.
@@ -100,6 +102,7 @@ Write the answer to each in one line in your final message, with the pictures (t
 - **Fair and forgiving**: lose one life, not the game; restart in one button. Speeds of 1 to 3 pixels a tick feel right.
 - **A score goes somewhere.** A game that counts points or a time sends the result of a finished run to the scoreboard (`lb_submit`, once per run, at the end: `check` gives the two lines when it sees a score that is never sent). Without it nobody can beat anyone.
 - **A tune for each moment.** Title, play, danger and end each have their own (`check` says when one tune does everything, and where each tune is played).
+- **For children (and anyone tired): turns, a ghost, no game over.** Several players on one device take turns (a name or a colour each, the next one starts by itself); the best run of each is shown again as a ghost that runs beside the new one; a fall costs a few seconds or a place, it never ends the game with a black screen. This is what made a small game of penguins and a scarf a game for children: keep it when the person asks for children.
 - **Always finishable and always movable**: no state where nothing can happen. Soak finds the frozen ones.
 
 Palette (the default 16 colours, indices for `color(c)` and `cls(c)`): 0 near black, 1 to 7 a dark-to-light slate ramp (1 dark navy, 5 mid grey-blue, 7 near white), 8 dark red, 9 red, 10 orange-red, 11 orange, 12 amber, 13 pale yellow, 14 cream, 15 sky blue. Use `pal`/`palette` only if you want your own.
@@ -182,7 +185,27 @@ A story game is won by what the player says and where they go, not by reflexes. 
 On your own computer `lb_available()` is 0, so a game that sends or shows scores cannot be tried. The kit has a PRETEND board: the game sees `lb_available() == 1`, its `lb_fetch` and `lb_submit` are answered 30 ticks later (`lb_status()` is 1 until then, then 2), and what it sent is written down. Modes: `on` (five names), `full` (twenty), `empty` (nobody yet), `broken` (every request fails: `lb_status()` is 3), `off` (the default).
 - From the shell: `node ember-kit.mjs play game --board full --ticks 300 --watch "lives,score"` (watch the globals where the game keeps the status and the count of the list) (`--board-delay N` changes the wait). It lists what was sent: "1 submission: PLAYER 9500 on "main" at tick 100".
 - In a test: `game.board('full'); ... expect(game.sent().length).toBe(1); expect(game.sent()[0].score).toBe(9500);` Try all four modes: sending (once per run, with a tag of 3 to 8 capitals), showing the list while it loads (status 1), an empty list, a full list, and a failed request (the game must go on and not wait for ever).
-- The board takes the HIGHEST score first. A time (lower is better) is sent as a number that rises when the time falls, for example `600000 - time_in_ticks`, and shown to the player turned back. Say which way it is in the words on the screen.
+- **Name the boards with `// @board` lines** at the top of `game/main.ember`, before any import: `// @board main time "BEST TIME"` (NAME, KIND, a LABEL of 1 to 16 plain characters, optional `from N` and `to N` for the lowest and highest score the game can give). KIND `points`: highest is best. `fewest`: lowest is best (moves, deaths). `time`: shortest is best, sent as TICKS (60 a second) and shown as a time. A game with such lines has the boards it names and no others: name `main` too if the game uses it, and send to the names it lists (`lb_board("wild")`). Do not send "100000 minus the time": say `time` and send the time itself. A score outside `from`/`to` is refused. `check` says when the game sends to a board it has no line for, or when a line is wrong (the Market would refuse the game); the pretend board follows the same lines (order, refusals) and `play` lists what it refused.
+
+## Walking figures: press every direction after every other
+
+A figure that walks in four directions, or a torch or a flashlight that points the way it goes, goes wrong in the same place: a direction pressed right after its opposite (or after another direction) leaves the figure or its light pointing the old way, because the game only changes the facing when the new button was not already held, or tests `btn` for one direction first. It does not show in a game that is tried by walking one way; it was found only after publishing. Write the test once for the walking figure, with a global for the facing (`face`: 0 left, 1 right, 2 up, 3 down):
+
+```js
+export const tests = {
+  'the figure faces the way it was last sent, after any other direction': async (game, expect) => {
+    const keys = ['left', 'right', 'up', 'down'];
+    for (let a = 0; a < keys.length; a++) for (let b = 0; b < keys.length; b++) {
+      if (a === b) continue;
+      game.hold(keys[a], 6);
+      game.hold(keys[b], 6);
+      expect(game.get('face')).toBe(b);              // the global that holds the facing
+    }
+  },
+};
+```
+
+Run it after every change to the walking code. A test for a light that follows the hero reads the light's own global (`beam`, `aim`) in the same way.
 
 ## Tests
 

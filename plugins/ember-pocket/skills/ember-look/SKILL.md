@@ -72,6 +72,52 @@ A pattern is not a picture. A noise or dither shader laid over the whole screen 
 
 The pattern shader (noise, dither, waves) is the GROUND: it goes in the lower part of the picture, or in the sky as a faint texture, never over everything. `play` says so when the same kind of pattern covers 70 percent or more of the picture in every shot, and when the last picture is almost one colour. The first night is not an empty screen: it already has the place, the thing that moves, and the first thing the player must reach. Look at the `play` picture of the title, the first ten seconds and the end before you hand over.
 
+## The ground: one word (looks/ground.ember)
+
+The floor is the first thing a player sees and the first thing a small model skips. `looks/ground.ember` makes it one line: `ground_set(GROUND_SNOW, 7, 6, 5, 1);` in `boot()` (kind: `GROUND_SNOW`, `GROUND_WATER`, `GROUND_SAND`, `GROUND_GRASS`, `GROUND_STONE`, `GROUND_SKY`; then three colours of your own palette: A the base, B the shade, C the glint; then a speed 0 to 4) and `ground_draw(camera_x, camera_y);` first in the tick (the two numbers are how far the game has scrolled, 0 when it does not). Changing the theme later is one word and three colours, the game's drawing stays. The starter that `init` writes already uses it (the air between the trunks is the ground). Do not leave the floor flat: `check` and `publish` ask.
+
+## A box of figures to start from (art/)
+
+Drawing is where small games fall down: a fox that is a ball on legs, a ship that is a box with a sail. `art/` (next to this file, also in `.claude/skills/ember-look/art/`) holds twelve figures of our own, drawn with a dark outline and two or three tones and two or three frames each. They are NOT in your game until you copy them: copy `palette.ember` and the figures you want into `game/` and `import` them (`init` keeps the box out of the game).
+
+| File | What | Size | Frames |
+|---|---|---|---|
+| `person.ember` | a person on foot | 16 x 16 | 3: stand, step, step |
+| `runner.ember` | a four-legged animal running, side view | 24 x 16 | 3: reach, gather, stretch |
+| `bird.ember` | a small bird | 16 x 16 | 3: wings up, level, down |
+| `fish.ember` | a fish | 16 x 16 | 2: the tail flips |
+| `sailboat.ember` | a sailing boat | 24 x 24 | 2: the sail fills, eases |
+| `ship.ember` | a small ship with lit windows | 24 x 24 | 2: lit, dim |
+| `car.ember` | a small car, side view | 24 x 16 | 2: the wheels turn |
+| `robot.ember` | a small robot | 16 x 16 | 2: walk |
+| `ghost.ember` | a ghost | 16 x 16 | 2: the hem waves |
+| `tree.ember` | a round tree | 24 x 24 | 2: a leaf moves |
+| `house.ember` | a house with a chimney | 24 x 24 | 2: a window lit, dark |
+| `lamp.ember` | a street lamp | 16 x 24 | 2: bright, dim |
+
+```ember
+import "palette.ember";
+import "runner.ember";
+@entry fn boot() -> i64 { art_palette(); art_runner_load(0); return 1; }          // sprites 0, 1, 2
+@on_tick fn tick() { cls(0); art_runner_draw(0, (frame() / 6) % 3, 60, 70, 0); }   // frame, x, y, flags (1 = face left)
+```
+
+- `art_palette()` sets the box's palette: 1 outline, 2 3 4 brown, 5 cream, 6 red, 7 yellow, 8 9 a blue, b skin, c d green, e f grey. The easy way when the game is made of these figures.
+- With a look or a palette of your own, do not call it: set `art_map[n]` (the colour of YOUR palette that the figure's colour n is drawn with) before the `_load` calls: `art_map[3] = 12;`. Sprites ids are 0 to 63: give each figure its own `BASE` (runner 3 frames at 0, bird at 3, ...).
+- Each file says in one sentence how to turn its figure into something else: ears and a fat tail make the runner a fox, a second mast makes the sailboat a ship, mapping 5 to 9 makes the ghost a water sprite.
+- Draw your own in the same manner and you cannot go wrong: 16 to 24 pixels, an outline (colour 1) where the figure meets the ground, a light side (up and left) and a dark side (down and right) in its body colour, one accent (an eye, a window, a beak), and two or three frames that differ in the parts that move (legs, wings, tail, lights), not in the whole figure. A figure that is a box or a ball with a few marks is not drawn yet: give it a head, a limb or a tail that says what it is.
+- `play` shows the hero big in the last cell of its sheet (the pair of globals `px,py` or the middle of the picture). Look at it.
+
+## A title is more than a text box
+
+`art/title.ember`: big lettering in two rows (3 times and 2 times the size), two tones, a shadow, centred, with an optional rule under it: `title_draw("GLASS", "HARBOUR", 22, 7, 3, 1);` (row one, row two, y, tone of row one, tone of row two, shadow colour). Put one picture between the lettering and the words "PRESS A": a figure from the box, the sun, the boat; the title is lettering plus a picture plus one line of what to press. The bundled palette makes row one yellow and row two orange.
+
+## Words on the screen
+
+- **How to play stands for the first seconds, or until it was done once, and goes.** A line of instructions that stays all game is noise; the HUD (score, lives, time) is the only text that stays. `play` says so when the same line is on the screen in every shot.
+- **Text over a moving ground needs a plate or an outline**: a dark rect a little larger than the line, or the text drawn four times, one pixel up, down, left and right, in a dark colour before the light text. Letters on a moving sea or a scrolling field cannot be read. `play` says so when the ground runs through the letters.
+- Text is small and plain: 3 x 5 letters in capitals, at most about 36 to a line, a light colour on a dark one.
+
 ## The hero is recognisable
 
 The thing the player steers is the first thing they look for. It must be recognisable WITHOUT its name: a paper boat looks like a paper boat, not like an arrow. At least 16 pixels across (10 pixels is a mark, not a character), two or three tones (light side, dark side, one bright accent) and a shadow or a reflection under it so it sits in the place. Its colours must stand apart from the ground: if the ground is pale, the hero is dark with a light edge. Look at it four times its size: `node ember-kit.mjs play game --shots 30,120 --crop px,py` cuts 32 x 32 pixels around the place the two globals name and writes `crop-NNNNNN.png` at 4 times; open it and ask "what is this?". If you cannot say, draw it again.

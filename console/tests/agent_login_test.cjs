@@ -84,11 +84,14 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   fs.writeFileSync(passPath, JSON.stringify(otherOrigin));
   const noSum = await kit(['publish', 'game', '--title', 'Lamp Catcher']);
   check(noSum.code !== 0 && /--summary/.test(noSum.out + noSum.err), 'publish without a sentence is refused with a word about it');
-  const p1 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.']);
+  const pFlat = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.']);
+  const noneYet = await http('GET', '/api/v1/carts/lampgame.json');
+  check(pFlat.code === 1 && /publish: not yet\. Ground: flat or shader\?/.test(pFlat.out) && /--flat/.test(pFlat.out) && noneYet.status === 404, 'publish: a game with no @shader is asked about its ground and nothing goes out without --flat (then the next check publishes it with --flat)');
+  const p1 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.', '--flat']);
   check(p1.code === 0 && /is on the Market/.test(p1.out) && new RegExp('/\\?cart=lampgame').test(p1.out) && !p1.out.includes(pass) && !p1.err.includes(pass), 'publish: the game is on the Market and the short link is given (' + p1.out.split('\n').slice(0, 2).join(' | ').slice(0, 160) + ')');
   const cat = await http('GET', '/api/v1/carts/lampgame.json');
   check(cat.status === 200 && cat.json.cart && cat.json.cart.version === '1.0.0' && cat.json.cart.author === 'alice' && cat.json.cart.has_icon === true, 'the catalog has it: version 1.0.0, the author is the person who said yes, with an icon from a play (' + JSON.stringify(cat.json.cart && { v: cat.json.cart.version, a: cat.json.cart.author, i: cat.json.cart.has_icon }) + ')');
-  const p2 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.', '--changelog', 'Faster lamps.']);
+  const p2 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.', '--changelog', 'Faster lamps.', '--flat']);
   const cat2 = await http('GET', '/api/v1/carts/lampgame.json');
   check(p2.code === 0 && /\(an update\)/.test(p2.out) && cat2.json.cart.version === '1.0.1' && cat2.json.cart.version_code > cat.json.cart.version_code, 'a second publish is an update: 1.0.1, the version count goes up');
 
@@ -125,7 +128,7 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   const end = await asPerson(alice, 'DELETE', '/api/v1/agent/passes/' + id);
   const after = await raw({ version: '1.1.1', version_code: 100011 });
   check(noCsrfEnd.status === 403 && end.status === 200 && after.status === 401, 'ending needs the CSRF token; once ended the pass is refused at once (401)');
-  const p3 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps.']);
+  const p3 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps.', '--flat']);
   check(p3.code === 1 && /pass is not valid/.test(p3.out), 'the kit says to ask the person again');
   const lo = await kit(['logout']);
   check(lo.code === 0 && !fs.existsSync(passPath), 'logout removes the pass from the folder');

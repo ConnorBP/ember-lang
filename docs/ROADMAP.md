@@ -4496,6 +4496,14 @@ From the third trial round (two games made and published by agents alone; 56 min
 - [ ] `// @board` lines (pars, feat/boards-for-all): when they stand, the scoreboard section of the game-maker skill changes (time kinds, no more "100000 minus the time"), `check` warns about a board without a line, `publish` prints `cart.boards`.
 - [ ] Later kit: `music --wav` through the console itself (`EP.MusicEar`, feat/music-listen 9c23ad88), see TODO.md.
 
+## Agent kit round 7: drawing, words, loudness (2027-01-02, `feat/agent-kit-7`, kit 1.7.0)
+From round 5 with the smallest model: both games finished and published; what was weak was drawing.
+- [x] A box of twelve figures of our own (`ai-skills/ember-look/art/`: person, runner, bird, fish, sailboat, ship, car, robot, ghost, tree, house, lamp; 2 to 3 frames, outline, tones), `palette.ember` with `art_palette()` and `art_map` to recolour, one sentence in each on turning it into something else; not in the game until copied and imported. `title.ember`: big two-row lettering with a shadow.
+- [x] `play` puts the hero (the pair of globals `px,py` on the screen, else the middle) at 12 times its size in the last cell of its sheet by itself.
+- [x] Words: `play` finds the console's letters in its pictures (`findText`) and says when a long line of text stays in every shot, and when small text stands on a moving ground without a plate or an outline; rules in ember-look.
+- [x] `music` measures the mean level of each tune (as the kit plays it) and says QUIET or LOUD against the tunes of our games (-27 to -15 dB).
+- [ ] The hero from the sprite drawn most often near the middle needs a draw-call record in the engine (the kit only sees pixels and globals); today it is the globals or the middle.
+- [ ] pars' `// @board` words (see above).
 ## Listening, Back, and a Phone Held Sideways (2027-01-02)
 Three small things that were each in the way every day: a tune that sounded otherwise in the tool than in the game, a Back button that left the page, and a handheld that used half of a phone held sideways.
 - **Lesson about the history of a page:** an address written while an extra entry is on top is written into that entry only, and going back brings the old one. Whoever adds entries has to carry the address too; a check that only asked "is the dialog gone" did not see it, one about something else did.
@@ -4556,6 +4564,7 @@ A game from the community says at the top of its text what its scoreboards count
 - **Lesson about a list everybody reads:** what is kept with every game is not free to send with every game. The list of all games has a limit to its size in every player's program, so the boards stay out of it.
 
 Open points: `TODO.md`, same title.
+- [x] Kit 1.7 boards (`// @board` words of feat/boards-for-all, 8d6ed0b0 merged): game-maker skill text (put the lines first, time is ticks, no "100000 minus"), `check` hints (a board the game sends to with no line, a wrong line the Market would refuse, "big number minus the time"), the pretend board follows the lines (lowest first for time/fewest, refusals, status 3), `play` lists the refusals, board_words.js in PAGE_FILES, `publish` stops on a line the Market would refuse and prints the page's hint and the boards. Not tried end to end: publish to a live Market (no test Market holds a pass here).
 
 ## The web console: what a player waits for (2027-01-02, branch `perf/web-runtime`)
 The user, 22 December: "What can we do to optimize our web runtime?" The three steps that were left of the five are done or decided: `docs/planning/plan_WEB_RUNTIME.md`.

@@ -1,0 +1,28 @@
+// TITLE LETTERING: big letters in two rows and two tones with a shadow, centred, not a text box. Our own.
+// Copy it into game/ and `import "title.ember";`, then in the title screen, every tick, after the background:
+//     title_draw("GLASS", "HARBOUR", 22, 7, 3, 1);       // row one, row two, y of the top row, tone of row one, tone of row two, shadow colour
+//     title_rule(22 + 46, 3);                         // (optional) a line under both rows (the top of row two is y + 25, its bottom y + 41)
+// Row one is drawn at 3 times the size (12 pixels a letter: up to 13 letters fit), row two at 2 times (8 pixels a letter: up to 20 letters).
+// Make it yours: change the scales in title_draw, the two tones, a third colour for a thin highlight line (rect) across the top of the
+// big letters, and put a sprite (art/) or a small moving thing between the rows. A title is lettering plus one picture plus a line that says what to press.
+
+fn title_row(s: u8[], y: i64, scale: i64, tone: i64, shadow: i64) {
+    textscale(scale);
+    let x: i64 = 80 - textw(s) / 2;
+    light(100);
+    color(shadow); cursor(x + 1, y + 2); text(s);          // the shadow: the same letters, down and to the right
+    color(shadow); cursor(x + 2, y + 2); text(s);          // (twice, so that it is thick)
+    color(tone);   cursor(x, y); text(s);
+    textscale(1);
+}
+
+fn title_draw(top: u8[], bottom: u8[], y: i64, tone_a: i64, tone_b: i64, shadow: i64) {
+    title_row(top, y, 3, tone_a, shadow);
+    title_row(bottom, y + 3 * 8 + 1, 2, tone_b, shadow);
+}
+
+fn title_rule(y: i64, tone: i64) {
+    light(100); color(tone);
+    rect(20, y, 120, 1);
+    rect(76, y - 1, 8, 3);
+}

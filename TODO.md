@@ -2508,6 +2508,14 @@ From the third trial round (two games made and published by agents alone; 56 min
 - [ ] `// @board` lines (pars, feat/boards-for-all): when they stand, the scoreboard section of the game-maker skill changes (time kinds, no more "100000 minus the time"), `check` warns about a board without a line, `publish` prints `cart.boards`.
 - [ ] Later kit (idea from ux/coordinator): `music --wav` sounds exactly like the game when the console plays the tune: `EP.MusicEar.create(M)` (web/console/music_ear.js on feat/music-listen 9c23ad88) with `tick()` 60 times a second, reading `_ec_audio_ptr/_count`, `_ec_audio_filters`, `_ec_audio_mix` into an offline audio context (needs a browser or an offline audio context; node has none).
 
+## Agent kit round 7: drawing, words, loudness (2027-01-02, `feat/agent-kit-7`, kit 1.7.0)
+From round 5 with the smallest model: both games finished and published; what was weak was drawing.
+- [x] A box of twelve figures of our own (`ai-skills/ember-look/art/`: person, runner, bird, fish, sailboat, ship, car, robot, ghost, tree, house, lamp; 2 to 3 frames, outline, tones), `palette.ember` with `art_palette()` and `art_map` to recolour, one sentence in each on turning it into something else; not in the game until copied and imported. `title.ember`: big two-row lettering with a shadow.
+- [x] `play` puts the hero (the pair of globals `px,py` on the screen, else the middle) at 12 times its size in the last cell of its sheet by itself.
+- [x] Words: `play` finds the console's letters in its pictures (`findText`) and says when a long line of text stays in every shot, and when small text stands on a moving ground without a plate or an outline; rules in ember-look.
+- [x] `music` measures the mean level of each tune (as the kit plays it) and says QUIET or LOUD against the tunes of our games (-27 to -15 dB).
+- [ ] The hero from the sprite drawn most often near the middle needs a draw-call record in the engine (the kit only sees pixels and globals); today it is the globals or the middle.
+- [ ] pars' `// @board` words (see above).
 ## Listening, Back, and a phone held sideways (2027-01-02, `feat/music-listen`)
 - [x] The Music tab plays with the engine, in a second console (`music_ear.js`): the samples of ten tunes are the game's (`listen_check`), every sound of every shipped game's first tune is (`music_ear_test`).
 - [x] Back closes what is on top; the address the page wrote meanwhile stays (`EP.Ui.back`, `EP.Ui.address`).
@@ -2583,6 +2591,7 @@ The plan, with what was decided: `docs/planning/plan_MORE_SCOREBOARDS.md`, secti
 - [ ] For up to 60 seconds after an update that changes the kind of a board, a place that still has the old entry puts a score into the old list (the plan, "Known and left").
 - [ ] A `time` counts ticks of 1/60 second. A game that measures in milliseconds has to divide; a second unit was left out until somebody needs it.
 - [ ] The agent kit (`ember-kit.mjs`) and the skill `ember-game-maker` learn the lines on their own branch.
+- [x] Kit 1.7 boards (`// @board` words of feat/boards-for-all, 8d6ed0b0 merged): game-maker skill text (put the lines first, time is ticks, no "100000 minus"), `check` hints (a board the game sends to with no line, a wrong line the Market would refuse, "big number minus the time"), the pretend board follows the lines (lowest first for time/fewest, refusals, status 3), `play` lists the refusals, board_words.js in PAGE_FILES, `publish` stops on a line the Market would refuse and prints the page's hint and the boards. Not tried end to end: publish to a live Market (no test Market holds a pass here).
 
 ## The web console: what a player waits for (2027-01-02, `perf/web-runtime`)
 Measured first, then built in the order a player on a phone feels it; numbers, decisions and the trial of the worker: `docs/planning/plan_WEB_RUNTIME.md`.
