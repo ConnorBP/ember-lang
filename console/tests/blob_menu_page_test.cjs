@@ -92,7 +92,7 @@ async function page(w, change, game, asThePage) {
     M, NS: 't:', saveRef: (id) => id, cartId: 'c', EMBED: false, crashed: false, loaded: true, trapped: false, idle: false, MID: '-', Date, setTimeout, clearTimeout, setImmediate, Promise, Uint8Array, ArrayBuffer, Uint32Array, console, PREVIEW_ID: '#link', store: { ls: () => w.localStorage },
     safe: (f) => f(), ABORT: {}, addLog: (t) => said.push(t), say2() {}, setStatus() {}, refreshChip() {}, refreshWorldSeed() {}, afterCall() {}, hideTrap() {}, showTrap() {}, powerCycle() {}, savesFresh: () => true, persistSaves() {}, stat: (n) => M._ec_stat(n), tickCore: (bits, ax) => M._ec_tick_ex(bits, ax[0], ax[1], ax[2], ax[3]) };
   const traps = [];
-  Object.assign(sb, { enc: new TextEncoder(), parseDiag: (t) => t, markCompiling() {}, clearCompiling() {}, applyBackend() {}, webPadCaps: () => 384, newerBuildCheck() {}, showTrap: () => traps.push(M._ec_stat(11)), seam: { lastGood: { text: game || GAME } } });
+  Object.assign(sb, { enc: new TextEncoder(), parseDiag: (t) => t, markCompiling() {}, clearCompiling() {}, applyBackend() {}, webPadCaps: () => 384, newerBuildCheck() {}, madeGames: null, EP: { BoardWords: require(path.join(REPO, 'web', 'console', 'board_words.js')) }, showTrap: () => traps.push(M._ec_stat(11)), seam: { lastGood: { text: game || GAME } } });
   const sa = SOURCE.indexOf('  function sendSource(text, flags) {'), sb_ = SOURCE.indexOf('  function ecLoad(proj, flags) {');
   let send = SOURCE.slice(sa, sb_);
   for (const [from, to] of (asThePage && asThePage.change) || []) send = once(send, from, to);

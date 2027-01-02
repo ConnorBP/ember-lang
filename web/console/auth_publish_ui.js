@@ -564,6 +564,31 @@
       return state.myCarts;
     }
 
+    // What one has in the Market, asked now: { state: 'in', carts }, { state: 'out', ways } (nobody is signed in; how many ways there are to) or { state: 'away', text? } (no answer)
+    async function askMine() {
+      var late = function (ms) { return new Promise(function (ok) { setTimeout(function () { ok(null); }, ms); }); };
+      var ask = async function () {
+        await authReady;
+        if (!state.online) await refreshAuth();
+        if (!state.online) return { state: 'away' };
+        for (var i = 0; i < 2; i++) {
+          if (!state.authenticated) return { state: 'out', ways: state.providers.length };
+          var r = await fetchFn(apiBase + '/my-carts', { method: 'GET', credentials: 'same-origin', cache: 'no-store' }), d = null;
+          try { d = await r.json(); } catch (e) { d = null; }
+          if (r.ok && d && d.ok && Array.isArray(d.carts)) { state.myCarts = d.carts; return { state: 'in', carts: d.carts }; }
+          if (r.status !== 401) return { state: 'away', text: r.status === 403 ? EP.Publish.words(r.status, d && d.error).text : '' };
+          await refreshAuth();                       // (signed out meanwhile, in another window)
+        }
+        return { state: 'away' };
+      };
+      try { return await Promise.race([ask(), late(12000)]) || { state: 'away' }; } catch (e) { return { state: 'away' }; }
+    }
+    // The text of one's own game, in any state (my-carts); a server that does not know that address yet gives what everybody gets. -> { ok, text } or { ok: false, error }
+    async function ownText(c, onBytes) {
+      var r = await fetchFn(apiBase + '/my-carts/' + encodeURIComponent(c.slug) + '/cart.ember', { method: 'GET', credentials: 'same-origin', cache: 'no-store' });
+      return r && r.ok ? readSource(r, c, onBytes) : fetchCartSource(c, onBytes);
+    }
+
     function findOwnedCart(slug) {
       for (var i = 0; i < state.myCarts.length; i++) {
         if (state.myCarts[i] && state.myCarts[i].slug === slug) return state.myCarts[i];
@@ -752,10 +777,17 @@
     }
 
     // Reads a published cart's source for Remix; verifies the catalog SHA-256 when it has one. Returns { ok, text } or { ok:false, error }.
-    async function fetchCartSource(c) {
+    async function fetchCartSource(c, onBytes) {
       var r = await fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/cart.ember', { method: 'GET', cache: 'no-store' });
+      return readSource(r, c, onBytes);
+    }
+    async function readSource(r, c, onBytes) {
       if (!r || !r.ok) return { ok: false, error: 'The code of this game could not be loaded. Try it again in a moment.' };
-      var bytes = new Uint8Array(await r.arrayBuffer());
+      var bytes = null, parts = [], n = 0;
+      if (onBytes && r.body && r.body.getReader) {
+        for (var rd = r.body.getReader(), x = await rd.read(); !x.done; x = await rd.read()) { parts.push(x.value); n += x.value.length; if (n > MAX_SOURCE_BYTES) break; onBytes(n, c.size_bytes || 0); }
+        bytes = new Uint8Array(n); n = 0; parts.forEach(function (p) { bytes.set(p, n); n += p.length; });
+      } else bytes = new Uint8Array(await r.arrayBuffer());
       if (!bytes.length || bytes.length > MAX_SOURCE_BYTES) return { ok: false, error: 'The code of this game is empty or too big.' };
       if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) {
         var got = await sha256Hex(bytes);
@@ -797,7 +829,7 @@
       return pic;
     }
     function pictureBytes(c) {
-      return fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
+      return fetchFn(apiBase + ((c.status || 'active') === 'active' ? '/carts/' : '/my-carts/') + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET', credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
         .then(function (b) { return new Uint8Array(b); });
     }
     function letter(c) { var x = h('span', 'gm-pic gm-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }
@@ -975,7 +1007,8 @@
               if (await copyText(link)) note('Copied: ' + link, true);
               else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
             })).title = 'A link that opens this game';
-            if (onRemixCart) {
+            if (opts.onOwn && findOwnedCart(c.slug)) list.appendChild(btn('Open it to change it', 'tb-quiet menu-i', function () { opts.onOwn(c.slug); }));
+            else if (onRemixCart) {
               var remixBtn = btn('Remix', 'tb-quiet menu-i', async function () {
                 remixBtn.disabled = true;
                 remixBtn.textContent = 'Remixing...';
@@ -1099,6 +1132,7 @@
               acts.appendChild(btn('Keep it', 'tb-quiet', function () { asking = ''; renderList(state.myCarts); }));
               acts.appendChild(btn('Take it off', 'tb-danger', function () { asking = ''; remove(c); }));
             } else {
+              if (opts.onOwn) acts.appendChild(btn('Open', '', function () { closeModal(); opts.onOwn(c.slug); }));
               if (opts.onUpdate) acts.appendChild(btn('Update', '', function () { closeModal(); opts.onUpdate(c); }));
               if ((!c.official && c.kind !== 'bootloader') || (state.user && state.user.role === 'admin')) acts.appendChild(btn('Take off', 'tb-quiet', function () { asking = c.slug; renderList(state.myCarts); }));
             }
@@ -1141,6 +1175,8 @@
       openLoginModal: openLoginModal,
       openMyCartsModal: openMyCartsModal,
       fetchMyCarts: fetchMyCarts,
+      askMine: askMine,
+      ownText: ownText,
       cartLinkFor: cartLinkFor,
       pictureBytes: pictureBytes,
       send: function (payload) {

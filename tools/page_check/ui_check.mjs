@@ -13,6 +13,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { start, sleep } from './lib_author.mjs';
 import { tool } from './person.mjs';
+import { launch } from '../display/gl/cdp.mjs';
 
 const S = start(9481, 9491), { check, root, OUT } = S;
 const { createMarketServer } = createRequire(import.meta.url)(path.join(root, 'tools', 'market', 'server.cjs'));
@@ -195,6 +196,8 @@ const EDIT = (t) => `(function () { const ta = EP.App.editor().textarea; ta.focu
 const publishOpen = () => wait("document.querySelector('.dlg-publish #pb-title') && document.querySelector('.dlg-publish [data-act=publish]')", 20000);
 const field = (id) => ev(`(document.getElementById('${id}') || {}).value`);
 const mainWord = () => ev("document.querySelector('.dlg-publish [data-act=publish]').textContent");
+// the button of the publish page, and the question an update asks after it: -> what was asked, or ''
+const send = async (yes = true) => { await press('.dlg-publish [data-act=publish]'); await wait("document.querySelector('.dlg-ask, .pb-done, .pb-err:not([hidden])')", 12000); const t = await ev("(document.querySelector('.dlg-ask .dlg-text') || { textContent: '' }).textContent"); if (t && yes) await press('.dlg-ask [data-value=yes]'); return t; };
 const out = () => wait("document.querySelector('.dlg-publish .pb-done, .dlg-publish.pb-done, .pb-done')", 20000);
 
 await S.section('publish', async () => {
@@ -233,7 +236,7 @@ await S.section('publish', async () => {
 
   // the next version: it says so, nothing typed is lost by closing, by a reload or by a refusal
   await esc(); await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 5000); await press('#btnPublish'); await publishOpen();
-  check(/^Update Paper Kite \(version 2\)$/.test(await ev("document.querySelector('.dlg-publish h2').textContent")) && (await mainWord()) === 'Publish update', 'publish: the second time it is an update, version 2');
+  check((await ev("document.querySelector('.dlg-publish h2').textContent")) === 'Update Paper Kite' && /^Version 1 is in the Market\. This will be version 2\.$/.test(await ev("document.querySelector('.pb-now').textContent")) && (await mainWord()) === 'Publish update', 'publish: the second time it is an update, version 2');
   await type('#pb-news', 'A longer tail.'); await type('#pb-line', 'Fly it as high as the thread goes.');
   await esc(); await wait("!document.querySelector('.dlg-publish')", 3000);
   await go('?cart=hello'); await press('#btnGame'); await press('.dlg-open-game [data-game=my_paper_kite]'); await wait("EP.App.state.cartId === 'my_paper_kite' && EP.App.state.loaded", 10000);
@@ -242,11 +245,11 @@ await S.section('publish', async () => {
   await reopen();
   check((await field('pb-news')) === 'A longer tail.' && /as the thread goes/.test(await field('pb-line')), 'publish: closed and the page loaded anew, both sentences are still there (' + await shown() + ')');
   refusal = { status: 403, error: 'this name was used by another cart; ask an admin' };
-  await press('.dlg-publish [data-act=publish]');
+  await send();
   check(await wait("!document.getElementById('pb-title-err').hidden && /Give yours another title/.test(document.getElementById('pb-title-err').textContent)", 8000), 'publish: a refusal about the name stands at the title, in a sentence (' + await ev("document.getElementById('pb-title-err').textContent") + ')');
   check((await field('pb-news')) === 'A longer tail.' && !/cart|admin/.test(await ev("document.getElementById('pb-title-err').textContent")), 'publish: and nothing typed is gone, nothing of the server\'s words is shown');
   refusal = null;
-  await press('.dlg-publish [data-act=publish]'); await out();
+  await send(); await out();
   { const c = await inMarket('paper_kite'); check(!!c && c.version === '2.0.0' && c.changelog === 'A longer tail.', 'publish: the same button sends it after that: version 2 is out ' + JSON.stringify(c && [c.version, c.changelog])); }
   // the control: a draft that is wiped is missed
   await esc(); await reopen(); await type('#pb-line', 'Gone in a moment.'); await sleep(400); await esc();
@@ -322,7 +325,7 @@ await S.section('market', async () => {
   await ev(`(function () { localStorage.setItem('ember-pocket:v1:publish:hello', JSON.stringify({ title: 'Bare Bones', line: 'Now with one.', kind: 'GAME', live: 'bare_bones' })); })()`);   // what this browser keeps of a game it published
   await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 5000); await press('#btnPublish'); await publishOpen();
   check(await wait("/has no picture in the Market yet/.test(document.querySelector('.dlg-publish').textContent)", 8000), 'market: an update of a game without a picture says that it gets this one');
-  await press('.dlg-publish [data-act=publish]'); await out();
+  await send(); await out();
   { const c = await inMarket('bare_bones'); check(!!c && c.has_icon === true && c.version === '2.0.0', 'market: and then it has one ' + JSON.stringify(c && [c.version, c.has_icon])); }
 });
 
@@ -526,6 +529,76 @@ await S.section('shop', async () => {
   check(await wait("document.querySelector('.dlg-market [data-slug=fist_fight] .gm-bare')", 8000) && /^It has no picture yet\. Take one$/.test(await ev("document.querySelector('.dlg-market [data-slug=fist_fight] .gm-bare').textContent")), 'shop: My games says that a game has no picture yet, with a button'); await sleep(200); await S.shot('my_games_bare');
   await press('.dlg-market [data-slug=fist_fight] .gm-bare button'); check(await wait("/Fist Fight/.test((document.querySelector('.dlg-ask h2, .dlg-publish h2') || {}).textContent || '')", 8000), 'shop: and the button leads to the update of that game (' + await ev("(document.querySelector('.dlg h2') || {}).textContent") + ')');
   await esc();
+});
+
+// the games one has in the Market, on another browser than the one they came from: in the list, opened as one's own, and sent as an update
+await S.section('mine', async () => {
+  const two = await launch(path.join(OUT, '.profile2'), +(process.env.DBG || 9491) + 57);                    // the other computer: a browser of its own, the same account
+  const there = { ev: (e) => two.ev(e), wait: async (e, ms = 15000) => { for (let t = 0; t < ms; t += 100) { try { if (await two.ev('!!(' + e + ')')) return true; } catch (x) { /* between two pages */ } await sleep(100); } return false; } };
+  const LOGIN = SITE + 'api/v1/auth/login?provider=dev&return_to=%2F', SRC = (t, head = '') => head + '// ' + t + '\n@entry fn entry() -> i64 { cls(3); return 1; }\n@on_tick fn tick() { cls(3); }\n';
+  // what an agent does with its pass: no page at all
+  const agent = (slug, title, v, source, more) => there.ev(`(async function () { const me = await (await fetch('/api/v1/auth/me')).json(); const r = await fetch('/api/v1/carts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token || (me.user && me.user.csrf_token) || '' },
+    body: JSON.stringify(Object.assign({ kind: 'game', slug: ${q(slug)}, title: ${q(title)}, author: me.user.handle, tag: 'PUZZLE', version: '${v}.0.0', version_code: ${v}0000, min_runtime_version: 10000, summary: 'It floats.', changelog: '', source: ${q(source)} }, ${q(more || {})})) }); return r.status; })()`);
+  const icon = fs.readFileSync(path.join(root, 'market', 'carts', 'star_hopper', 'icon.bmp')).toString('base64');
+  await two.nav(LOGIN); await there.wait('window.EP && EP.App && EP.App.state.loaded');
+  // one goes out from that browser's own page
+  await two.nav(SITE + '?cart=hello'); await there.wait("window.EP && EP.App && EP.App.state.loaded && EP.App.state.cartId === 'hello'"); await there.ev(EDIT('// over there\n')); await there.ev("document.getElementById('btnShare').click(), document.getElementById('btnPublish').click(), 1"); await there.wait("document.getElementById('pb-title')");
+  await there.ev("(function () { [['pb-title', 'Sky Ferry'], ['pb-line', 'Carry them over.']].forEach(function (x) { const e = document.getElementById(x[0]); e.value = x[1]; e.dispatchEvent(new Event('input')); }); document.querySelector('.dlg-publish [data-act=publish]').click(); })()");
+  check(await there.wait("document.querySelector('.pb-done')"), 'mine: a game is published from another browser');
+  const PARTS = await there.ev("EP.CartBundle.bundle({ entry: 'main.ember', files: { 'main.ember': '// a boat\\nimport \"hull.ember\";\\n@entry fn entry() -> i64 { cls(3); return 1; }\\n@on_tick fn tick() { hull(); }\\n', 'hull.ember': '// the hull\\nfn hull() {\\n    cls(5);\\n}\\n' } }).text");
+  check((await agent('tin_boat', 'Tin Boat', 1, PARTS, { icon_bmp_base64: icon })) === 201, 'mine: and one by an agent, in no browser at all');
+  const LINES = "Array.prototype.map.call(document.querySelectorAll('.dlg-open-game .og-sec')[0].querySelectorAll('.og-game, .og-say:not([hidden])'), function (x) { return x.classList.contains('og-say') ? x.textContent : x.querySelector('.og-name').textContent + ': ' + (x.querySelector('.og-sub') || { textContent: '' }).textContent; })";
+  let n = 1; const WRITE = (t) => `(function () { const e = EP.App.editor(); e.setValue(${q(t)} + e.getValue()); })()`;      // (on a phone the code is not in sight, so it takes no keys)
+  for (const [w, h, phone] of [[1280, 800, false], [390, 844, true]]) {
+    const T = (x) => 'mine, ' + w + ' px: ' + x;
+    const list = async (until = "!/^Looking/.test((document.querySelector('.og-say') || { textContent: 'Looking' }).textContent)") => { if (phone) { await press('.ph-tab:nth-child(5), .ph-fab'); await sleep(350); } await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await wait(until, 15000); await sleep(150); return evj(LINES); };
+    const away = async () => { await ev("EP.Ui.closeAll('quiet')"); if (phone) await ev('EP.App.phone.closeAll()'); await sleep(200); };
+    const toPublish = async () => { if (phone) { await press('.ph-tab:nth-child(5), .ph-fab'); await sleep(350); } await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 5000); await press('#btnPublish'); await publishOpen(); await sleep(500); };
+    const here = () => evj("{ id: EP.App.state.cartId, name: document.getElementById('gameTitle').textContent, files: EP.App.session().order, text: EP.App.session().texts['main.ember'] }");
+    const page = () => evj("{ head: document.querySelector('.dlg-publish h2').textContent, now: document.querySelector('.pb-now').textContent, title: document.getElementById('pb-title').value, line: document.getElementById('pb-line').value, kind: (document.querySelector('.pb-kinds input:checked') || {}).value, slug: document.getElementById('pb-slug').value, fixed: document.getElementById('pb-slug').readOnly, news: document.getElementById('pb-news').getClientRects().length > 0, hint: document.querySelector('.pb-pics + .pb-hint').textContent }");
+
+    // nobody is signed in: one line says what would be there, and the way back leads to the list
+    await fresh(w, h, phone); let l = await list();
+    check(l.length === 1 && l[0] === 'Nothing in this browser yet. Sign in to see the games you have published. Sign in', T('signed out, the list says where the others are ' + JSON.stringify(l)));
+    await S.shot('mine_out_' + w); await press('.og-say [data-act=signin]'); await wait("document.querySelector('.auth-provider-btn')", 5000); await press('.auth-provider-btn'); await sleep(600); await loaded();
+    check(await wait("document.querySelector('.dlg-open-game [data-market=tin_boat]')", 15000), T('after signing in the list is open again, with the games in it')); l = await evj(LINES);
+    check(['Sky Ferry: In the Market, version ' + (phone ? '\\d' : '1') + '$', 'Tin Boat: In the Market, version ' + (phone ? '\\d' : '1') + '$'].every((x) => l.some((y) => new RegExp('^' + x).test(y))) && !l.some((x) => /Nothing/.test(x)), T('a browser that never saw them lists both ' + JSON.stringify(l)));
+    check(await wait("document.querySelector('[data-market=tin_boat] .og-face canvas')", 5000) && !(await evj(TROUBLE(phone ? 44 : 32))).length, T('with the picture, and nothing of it is cut or too small ' + JSON.stringify(await evj(TROUBLE(phone ? 44 : 32))))); await S.shot('mine_' + w);
+    // opened: the real files, one's own, the address with it
+    await press('[data-market=tin_boat]'); await wait("EP.App.state.cartId === 'my_tin_boat' && EP.App.state.loaded", 15000); await sleep(300); let g = await here();
+    check(g.name === 'Tin Boat' && g.files.join() === 'main.ember,hull.ember' && /^\/\/ a boat/.test(g.text) && !/remix/.test(g.text) && !(await ev("!!document.querySelector('.dlg')")), T('it opens as a game of one\'s own, with its files and its name ' + JSON.stringify([g.id, g.name, g.files])));
+    l = await list(); check(l.filter((x) => /^Tin Boat/.test(x)).length === 1 && /In the Market/.test(l.filter((x) => /^Tin Boat/.test(x))[0]), T('and stands in the list once')); await away();
+    // Publish is the update, and asks
+    await ev(WRITE('// ' + w + '\n')); await sleep(900); const was = await inMarket('tin_boat'), v = was.version_code / 10000; l = await list(); check(l.some((x) => x === 'Tin Boat: Changed here since version ' + v), T('a change is said: ' + l.filter((x) => /^Tin Boat/.test(x)))); await away();
+    await toPublish(); let p = await page();
+    check(p.head === 'Update Tin Boat' && p.now === 'Version ' + v + ' is in the Market. This will be version ' + (v + 1) + '.' && p.title === 'Tin Boat' && p.line === 'It floats.' && p.kind === 'PUZZLE' && p.slug === 'tin_boat' && p.fixed && p.news && await wait("/^The one it has in the Market/.test(document.querySelector('.pb-pics + .pb-hint').textContent)", 5000), T('Publish opens the update, with what the Market has ' + JSON.stringify(p))); await S.shot('mine_update_' + w);
+    let asked = await send(false); check(new RegExp('^Everybody who opens it gets version ' + (v + 1) + ' from now on\\. Its link, scores and stars stay\\.$').test(asked), T('the last press asks: ' + asked)); await S.shot('mine_sure_' + w);
+    await press('.dlg-ask [data-value=cancel]'); check((await inMarket('tin_boat')).version_code === was.version_code && await ev("!!document.querySelector('.dlg-publish')"), T('Not yet sends nothing and leaves the page open'));
+    await send(); await out(); { const c = await inMarket('tin_boat'); check(c.version_code === (v + 1) * 10000 && c.sha256 !== was.sha256 && c.has_icon && c.icon_sha256 === was.icon_sha256, T('Publish update sends it to the same place, with the picture it had (version ' + c.version + ')')); } await away();
+    await toPublish(); asked = await send(false); check(new RegExp('Nothing has changed in the game since version ' + (v + 1)).test(asked), T('the same text again: that is said')); await away();
+    // the other browser sends a newer one; here it was changed too: nothing is lost
+    await ev(WRITE('// kept\n')); await sleep(900); await agent('tin_boat', 'Tin Boat', v + 2, SRC('a new boat ' + w, '// @board main time "FASTEST"\n'), { icon_bmp_base64: icon });
+    await toPublish(); asked = await send(false); check(/sent from somewhere else/.test(asked) && /scoreboard FASTEST is gone/.test(asked), T('publishing over a version from somewhere else is said before it happens: ' + asked.slice(90))); await away();
+    l = await list(); check(l.some((x) => x === 'Tin Boat: Changed here, and the Market has version ' + (v + 2)), T('the list says so too')); await S.shot('mine_both_' + w); await press('[data-game=my_tin_boat]'); await wait("document.querySelector('.dlg-ask [data-value=market]')", 5000); await S.shot('mine_ask_' + w);
+    await press('.dlg-ask [data-value=market]'); await wait("/a new boat/.test(EP.App.session().texts['main.ember'])", 15000); await sleep(300); g = await here(); const keptText = await ev("(function () { const k = Object.keys(localStorage).filter(function (x) { return /my_tin_boat_2/.test(x) && /kept/.test(localStorage[x]); }); return k.join(); })()");
+    check(g.id === 'my_tin_boat' && /draft:my_tin_boat_2/.test(keptText), T('the newer one is opened, and what was here stays as a game of its own (' + keptText + ')'));
+    l = await list(); check(l.some((x) => /^Tin Boat 2: changed/.test(x)) && l.some((x) => x === 'Tin Boat: In the Market, version ' + (v + 2)), T('both are in the list ' + JSON.stringify(l))); await away();
+    await agent('tin_boat', 'Tin Boat', v + 3, PARTS, { icon_bmp_base64: icon }); l = await list(); check(l.some((x) => x === 'Tin Boat: The Market has a newer version: ' + (v + 3)), T('only the Market has something newer: that is said')); await press('[data-game=my_tin_boat]'); await wait("document.querySelector('.dlg-ask [data-value=here]')", 5000); await press('.dlg-ask [data-value=here]'); await sleep(300); check(/a new boat/.test((await here()).text), T('the one here stays when one wants it')); await away();
+    // no answer: the games of this browser stand at once, and the line says what is missing
+    slow = (u) => (/my-carts/.test(u) ? { wait: 3500 } : null); l = await list('document.querySelector(".og-say")'); check(l.length >= 3 && l[l.length - 1] === 'Looking in the Market...' && l.some((x) => /^Tin Boat/.test(x)), T('while the Market is asked the games of this browser stand there ' + JSON.stringify(l))); await away();
+    slow = (u) => (/my-carts|auth\/|index\.json/.test(u) ? { dead: 503 } : null); l = await list(); check(/^The Market does not answer, so games that you have only there are missing here\. Try again$/.test(l[l.length - 1]) && l.some((x) => /^Tin Boat/.test(x)), T('no answer is said, with a button ' + JSON.stringify(l[l.length - 1]))); slow = null;
+    await press('.og-say [data-act=again]'); check(await wait("document.querySelector('.dlg-open-game [data-market=sky_ferry]')", 15000), T('and Try again brings them')); await away();
+    // the same name only: asked; a new game gets a name of its own; a remix of somebody else's is never an update
+    await list(); await press('.dlg-open-game [data-act=new]'); await wait("document.querySelector('.dlg-ask .dlg-input')", 5000); await type('.dlg-ask .dlg-input', 'Sky Ferry'); await press('.dlg-ask .tb-main'); await wait("EP.App.state.cartId === 'my_sky_ferry' && EP.App.state.loaded", 10000); if (phone) await ev('EP.App.phone.closeAll()'); await sleep(400);
+    await toPublish(); await wait("document.querySelector('.dlg-ask')", 8000); check(/^Is it Sky Ferry\?$/.test(await ev("(document.querySelector('.dlg-ask h2') || {}).textContent")), T('a game that is only called the same: asked which is meant')); await S.shot('mine_which_' + w);
+    await press('.dlg-ask [data-value=new]'); await sleep(200); check(/^You have Sky Ferry in the Market/.test(await ev("document.getElementById('pb-title-err').textContent")) && (await page()).head === 'Publish Sky Ferry', T('a new game: it is asked for a title of its own'));
+    await type('#pb-title', 'Cloud Ferry ' + n); await send(); await out(); { const a = await inMarket('sky_ferry'), b = await inMarket('cloud_ferry_' + n); check(!!b && b.version === '1.0.0' && a.version === '1.0.0', T('and it goes to an address of its own, the other game is as it was')); } n++; await away();
+    await go('?cart=hello'); await ev("document.querySelector('.auth-market-btn').click()"); await wait("document.querySelector('.ep-mkt-list [data-slug=ember_spark]')", 10000); await sleep(200);
+    const words = await ev("['tin_boat', 'ember_spark'].map(function (s) { return Array.prototype.map.call(document.querySelectorAll('.ep-mkt-list [data-slug=' + s + '] .gm-rest .menu-i'), function (b) { return b.textContent; }).join(); }).join(' | ')"); check(words === 'Copy link,Open it to change it,Scores | Copy link,Remix,Scores', T('in the Market one\'s own game is opened, not remixed (' + words + ')'));
+    await ev("Array.prototype.filter.call(document.querySelectorAll('.ep-mkt-list [data-slug=ember_spark] .gm-rest .menu-i'), function (b) { return b.textContent === 'Remix'; })[0].click()"); await wait('/^my_ember_spark/.test(EP.App.state.cartId) && EP.App.state.loaded', 15000); await sleep(600); if (phone) await ev('EP.App.phone.closeAll()'); await sleep(300); await toPublish(); p = await page(); check(/^Publish /.test(p.head) && !/^(Update|ember_spark$)/.test(p.slug), T('a remix of somebody else\'s is a new game with an address of its own (' + p.head + ', ' + p.slug + ')')); await away();
+    await ev("Array.prototype.filter.call(document.querySelectorAll('.acc-menu .menu-i'), function (b) { return b.textContent === 'My games in the Market'; })[0].click()"); await wait("document.querySelector('.dlg-market [data-slug=sky_ferry]')", 8000); await sleep(200); await press('.dlg-market [data-slug=sky_ferry] .ep-pub-row-acts button', 'Open'); check(await wait("/over there/.test(EP.App.session().texts['main.ember'])", 15000), T('My games in the Market opens one as well')); await away();
+  }
+  two.close();
 });
 
 // what a stranger meets on the live page: a name that is not there, a mistake, the first game, the first seconds on a slow line

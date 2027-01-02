@@ -2628,5 +2628,15 @@ The user, about links to a published game: "it just opens to the loader screen a
 - [x] The start menu's own Market has a sign of its own; its bar moves now with what has come (the size is taken from the list).
 - [ ] The program itself tells only when it is whole; between, the bar goes on at the speed of before.
 
+## One's published games on every browser (2027-01-02, `fix/my-published`)
+The user: "When I publish a cart from one browser and then open up the 'Open a game' menu on another, it claims I have no published carts." And: Publish on a game one has in the Market should be its update by itself, and ask; and the link to the agent page should not take the place of the installed app.
+- [x] Open a game lists what one has in the Market too, also what an agent published, and opens it as one's own game; which of the two is newer is said, and nothing is overwritten in silence.
+- [x] Publish opens the update with what the Market has, asks before it goes out and says what would be lost.
+- [x] The agent page opens beside the app, and it, `/agent/login`, `/admin/` and the 404 page begin with the way back. Tried with the installed app of Chromium 135.
+- [ ] The same in an installed app on iOS and Android: not tried. The way back at the top of each page is there for them.
+- [ ] One's own game from the Market runs in the interpreter like everybody else's there, unless the console has checked that it is the team's. In the browser where it was made it is compiled. Decide whether an account is proof enough.
+- [ ] Games that wait for their review open on another browser as soon as the servers of the drafts are live (`GET /api/v1/my-carts/SLUG/cart.ember`).
+- [ ] Drafts get their place in the same list ("Draft, version 6").
+
 ## The store's numbers of the day (2027-01-02)
 - [x] The copies of the Market's program hear one another also when several places are busy at once: sixteen records instead of one (`fix/day-numbers`; `market_boards_test`, "places"). The record of earlier versions is the first of them and goes on counting.

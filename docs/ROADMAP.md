@@ -4590,3 +4590,10 @@ Whoever opened a link to a published game saw the start menu for seconds, and th
 - **Lesson about bars:** bytes alone are a bad measure. On a second visit the program is there at once, and the bar would have stood at nine tenths while the Market was awaited. Waiting for an answer counts as a share too.
 
 Open points: `TODO.md`, "The sign of a game that is coming".
+
+## Whose Game It Is, on Every Browser (2027-01-02)
+- **Lesson:** a list that shows what lies in this browser must not say "nothing" about what lies elsewhere. The sentence was true for the storage and wrong for the person. The same mistake stood in three more places: Publish offered a new game, My games asked "which of your games is it?", and the Market offered a remix of one's own game.
+- **Lesson about two copies:** "newer" cannot be told from clocks. What can be told is whether each side still is what it was when they were last the same, so that moment is kept as two hashes.
+- **Lesson about the installed app:** a link without a target takes the place of the app, and there is no address bar to come back with. Tried with a really installed app, not with a picture of one.
+
+Open points: `TODO.md`, "One's published games on every browser".

@@ -309,6 +309,11 @@ wave1_music_wasm_and_fast() {
   # page_sign_test: the sign of a game that is coming: the console's letters, a bar that only goes up, what a link asks for at once
   node "$ROOT/console/tests/page_sign_test.cjs" "$ROOT" > "$LOGDIR/page_sign.log" 2>&1 || { show_log 40 "$LOGDIR/page_sign.log"; echo "::error::page_sign_test failed"; sub_rc=1; }
   grep -q '^page_sign_test: PASS' "$LOGDIR/page_sign.log" || { show_log 20 "$LOGDIR/page_sign.log"; echo "::error::page_sign_test printed no PASS line"; sub_rc=1; }
+  # my_published_test: the games one has in the Market, on another browser: which is newer, nothing overwritten in silence; links_out_test: no link leaves the installed app without a way back
+  for t in my_published_test links_out_test; do
+    node "$ROOT/console/tests/$t.cjs" "$ROOT" > "$LOGDIR/$t.log" 2>&1 || { show_log 40 "$LOGDIR/$t.log"; echo "::error::$t failed"; sub_rc=1; }
+    grep -q "^$t: PASS" "$LOGDIR/$t.log" || { show_log 20 "$LOGDIR/$t.log"; echo "::error::$t printed no PASS line"; sub_rc=1; }
+  done
   # page_words_test: the page says "game" to a person, "cart" only where the file format is meant
   node "$ROOT/console/tests/page_words_test.cjs" "$ROOT" > "$LOGDIR/page_words.log" 2>&1 || { show_log 40 "$LOGDIR/page_words.log"; echo "::error::page_words_test failed"; sub_rc=1; }
   grep -q '^page_words_test: PASS' "$LOGDIR/page_words.log" || { show_log 20 "$LOGDIR/page_words.log"; echo "::error::page_words_test printed no PASS line"; sub_rc=1; }
