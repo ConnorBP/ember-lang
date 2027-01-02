@@ -3,7 +3,7 @@
 // Sections: rows (nothing in the rows over the editor and in the dialogs wraps, is cut off or lies outside the window, at 1920, 1440, 1280, 1024 and 390, 360, 320 px,
 // and everything there is big enough for a mouse or a finger), keys (every control of every tool has a name and is reached with the keyboard; dialogs take the focus, give
 // it back and close with Esc), publish (from a page with a game to that game in the Market in at most five presses besides typing; a brand new game in five when signed in;
-// signing in, closing, a reload and a refusal lose nothing that was typed), market (a link to a game plays it and says whose it is; one that is gone says so; an update of a
+// signing in, closing, a reload and a refusal lose nothing that was typed), back (Android's Back closes what is on top, one thing at a time, and nothing is left in the history), market (a link to a game plays it and says whose it is; one that is gone says so; an update of a
 // game without a picture gets one and says so).
 // Controls: a row made too narrow, a button without a name and out of the keyboard's reach, a draft that was wiped: each is found.
 // It runs the Market of tools/market/server.cjs on this computer, with a copy of its games and the sign-in for developers. Nothing reaches the real one.
@@ -243,6 +243,41 @@ await S.section('publish', async () => {
   await ev("localStorage.removeItem('ember-pocket:v1:publish:my_paper_kite')"); await go('?cart=my_paper_kite'); await wait("EP.App.state.cartId === 'my_paper_kite'", 10000); await reopen();
   check((await field('pb-line')) !== 'Gone in a moment.', 'control: with the kept text taken away the sentence is gone (' + await field('pb-line') + ')');
   await esc();
+});
+
+await S.section('back', async () => {
+  const AWAY = SITE + 'api/v1/index.json', url = () => ev('location.pathname'), gone = () => wait(`document.contentType !== 'text/html' || !window.EP`, 8000), back = async () => { await ev('setTimeout(function () { history.back(); }, 0)'); await sleep(250); };
+  const open = () => evj("Array.prototype.map.call(document.querySelectorAll('.dlg'), function (d) { return d.className.replace('dlg ', ''); })"), settled = () => wait('!(history.state && history.state.epOpen)', 5000);
+  for (const [w, h, phone] of [[1280, 800, false], [390, 844, true]]) {
+    const T = (x) => 'back, ' + w + ' px: ' + x;
+    await fresh(w, h, phone); await S.g.nav(AWAY); await go('?cart=hello'); await S.press(5, 5);
+    const more = async () => { if (phone) { await press('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 3000); } };
+    await more(); await press('#btnShare'); await wait("document.querySelector('.dlg-share')", 5000); await sleep(150);
+    await back(); check((await open()).length === 0 && (await url()) === '/' && (!phone || await ev("EP.App.phone.stack().join() === 'menu'")), T('Back closes the dialog and nothing else'));
+    check(await settled(), T('and leaves no entry behind'));
+    if (phone) { await back(); check(await ev('EP.App.phone.stack().length === 0') && (await url()) === '/', T('Back closes the sheet under it')); }
+    // the address that is written while something is open is the one that stays when it is closed (by a button and by Back)
+    { const q = (x) => ev("EP.Ui.address(location.pathname + '?" + x + "')"), at = []; await more(); if (phone) await settled(); await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await sleep(150);
+      await q('kept=1'); await esc(); if (phone) { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 4000); } await settled(); await sleep(300); at.push(await ev('location.search'));
+      await more(); await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await sleep(150); await q('kept=2'); await back(); if (phone) await back(); await sleep(200); at.push(await ev('location.search')); await q('first=1');
+      check(at.join() === '?kept=1,?kept=2', T('the address written while something is open stays when it is closed ' + JSON.stringify(at))); }
+    // a game of one's own, and its small list over the Open panel: one at a time
+    await more(); await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await press('.dlg-open-game [data-act=new]'); await wait("document.querySelector('.dlg-ask .dlg-input')", 5000); await type('.dlg-ask .dlg-input', 'Back and Forth'); await press('.dlg-ask .tb-main');
+    await wait("EP.App.state.cartId === 'my_back_and_forth' && EP.App.state.loaded", 10000); if (phone) { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 4000); }
+    await settled(); await more(); await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await press('.dlg-open-game .og-more > .tb-btn'); await sleep(200);
+    const list = () => ev("!!document.querySelector('.dlg-open-game .og-more .menu:not([hidden])')"), was = await list(); await back(); const then = [await list(), (await open()).length]; await back();
+    check(was && !then[0] && then[1] === 1 && (await open()).length === 0 && (await url()) === '/', T('a list over a dialog: Back closes the list, the next one the dialog ' + JSON.stringify([was, then, await open()])));
+    if (phone) { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 4000); }
+    // closed in other ways, again and again: the X, Esc, a choice that opens a game
+    for (let i = 0; i < 3; i++) { await more(); await press('#btnShare'); await wait("document.querySelector('.dlg-share')", 5000); await sleep(120); if (i % 2) await esc(); else await press('.dlg-share .dlg-x'); await settled(); if (phone) { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 4000); } }
+    await more(); await press('#btnGame'); await wait("document.querySelector('.dlg-open-game [data-game=mosskeep]')", 5000); await sleep(150); await press('.dlg-open-game [data-game=mosskeep]'); await wait("EP.App.state.cartId === 'mosskeep' && EP.App.state.loaded", 20000); await settled(); await sleep(300);
+    if (!phone) { await press('#btnMore'); await sleep(150); await back(); check(await ev("document.getElementById('morePop').hidden") && (await url()) === '/', T('Back closes the list of the three dots')); await settled(); }
+    check(await ev("EP.App.state.cartId === 'mosskeep' && !document.querySelector('.dlg') && EP.App.phone.stack().length === 0"), T('a game chosen in the list is open, and every sheet is closed'));
+    await back(); check(await gone() && (await ev('location.href')) === AWAY, T('after all that one more Back leaves the page: nothing was left in the history (' + await ev('location.href') + ')'));
+  }
+  // the control: without the entry Back leaves the page with the dialog open
+  await S.g.nav(AWAY); await S.setViewport(1280, 800, false); await go('?cart=hello'); await S.press(5, 5); await ev('history.pushState = function () {}; 1');
+  await press('#btnShare'); await wait("document.querySelector('.dlg-share')", 5000); await sleep(150); await back(); check(await gone(), 'control: a page that adds no entry is left by Back');
 });
 
 await S.section('market', async () => {

@@ -409,7 +409,8 @@
     function remember(replace) {
       if (!canHistory) return;
       const state = { epPhone: stack.slice(), epLoad: LOAD };
-      try { if (replace) history.replaceState(state, ''); else history.pushState(state, ''); } catch (e) { canHistory = false; }
+      const over = EP.Ui.back.take();                 // the entry of a dialog that closes as this sheet opens becomes the sheet's
+      try { if (replace || over) history.replaceState(state, ''); else { EP.Ui.back.base(); history.pushState(state, ''); } } catch (e) { canHistory = false; }
     }
     function open(name, replace) {
       if (!active || !name) return false;
@@ -421,7 +422,9 @@
       return true;
     }
     function openFromMenu(name) { return open(name, isMenu(topSheet()) || (isPanel(name) && isPanel(topSheet()))); }
+    EP.Ui.back.busy = function () { return popsPending > 0; };
     function closeDown(n, then) {
+      if (EP.Ui.back.pending()) { setTimeout(function () { closeDown(n, then); }, 30); return; }      // a dialog's entry is on its way out: one after the other
       n = Math.min(n, stack.length - popsPending);
       if (n <= 0) {
         if (popsPending > 0) { if (then) afterClose = then; return; }
@@ -433,7 +436,7 @@
         try {
           popsPending = n;
           clearTimeout(popTimer); popTimer = setTimeout(function () { popsPending = 0; }, 1500);
-          history.go(-n);
+          history.go(-n - EP.Ui.back.take());
           return;
         } catch (e) { popsPending = 0; canHistory = false; }
       }

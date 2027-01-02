@@ -4658,7 +4658,7 @@
   // another game than the one a link to the Market brought: its line goes, and its address with it, so that a reload opens what was open
   function leaveMarketGame() {
     marketGame = null;
-    try { const u = new URL(location.href); u.searchParams.delete('market_cart'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ }
+    try { const u = new URL(location.href); u.searchParams.delete('market_cart'); EP.Ui.address(u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ }
   }
 
   const MAX_OPEN_TABS = 8;
@@ -4729,7 +4729,7 @@
   // the fragment goes once the link is consumed; the phone shell unwinds its own history entries first
   function clearFragment() {
     if (location.hash.indexOf('#share=') !== 0) return;
-    const go = function () { try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* ignore */ } };
+    const go = function () { EP.Ui.address(location.pathname + location.search); };
     const wait = function (n) { if (phone && phone.stack().length && n < 40) setTimeout(function () { wait(n + 1); }, 50); else go(); };
     wait(0);
   }

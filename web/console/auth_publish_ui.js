@@ -403,7 +403,7 @@
         if (!err) return;
         u.searchParams.delete('auth_error');
         if (window.history && window.history.replaceState) {
-          window.history.replaceState(null, '', u.pathname + (u.search || '') + (u.hash || ''));
+          window.history.replaceState(window.history.state, '', u.pathname + (u.search || '') + (u.hash || ''));
         }
         var msg = err === 'access_denied' ? 'You did not sign in: it was cancelled.' : 'Signing in did not work (' + err + '). Try it once more.';
         onLog(msg, 'warn');

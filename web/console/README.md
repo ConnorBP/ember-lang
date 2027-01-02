@@ -79,6 +79,7 @@ said in a notice on the page, and a launcher that runs is left as it was.
   The Sprites tab is a wall of all sprites (`ui_sprites.js`); a tool with nothing in it says what it is for and has one button.
 - **The device's own settings** (the look of the screen, sound, volume, which handheld) are behind a button on the handheld.
 - **One kit** (`ui_kit.js`, `ui_kit.css`): three weights of buttons, the icons, and one dialog for everything. A dialog stands beside the handheld when there is room, so the game goes on; on a phone it is a sheet.
+- **Back** (Android's button, a swipe, Alt+Left) closes what is on top: while a dialog or a list is open the history has one entry more (`EP.Ui.back`), a phone's sheets have one each (`phone_shell.js`). The page writes its address with `EP.Ui.address(path)` and in no other way, or going back would bring the older one again.
   Esc and a press beside it close it, the focus goes in and comes back. `EP.Ui.ask` asks a question; nothing on the page draws a window of its own.
 - **Publishing** is one page (`ui_publish.js`): a title, a sentence, a picture, the kind. Everything else is worked out. What was typed is kept for each game until it is out. Every answer of the server has its own
   sentence there (`words`); `console/tests/publish_words_test.cjs` reads the answers out of the servers and fails when a new one has none.

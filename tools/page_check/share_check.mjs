@@ -637,21 +637,26 @@ async function once() {
     await pasteIn(keeper({ 'main.ember': '// third\n' }, { title: 'hello', id: '' }));
     check((await a.ev('EP.App.state.cartId')) === 'my_hello_copy' && (await titleNow(a)) === 'hello copy', 'review1: a title that is a shipped cart\'s becomes "copy" ' + (await a.ev('EP.App.state.cartId')));
 
-    // Clear in a shared preview leaves browser storage as it was
+    // Clear in a shared preview empties the small saves of that game, kept under the check value of its link, and leaves everything else in the browser as it was
     await fresh(a, BASE);
     await a.ev(`localStorage.setItem(${JSON.stringify(NS + 'saves-prev')}, EP.Saves.build([{ id: 'hello', title: 'HELLO', slots: [7, 7, 7] }], { saved: '2026-01-01T00:00:00.000Z', change: 'import' }, { keepBlank: true }).text)`);
-    const saver = (await Share.encode({ title: 'Saver', files: { 'main.ember': HELLO.replace('load_sprites();\n    return 1;', 'load_sprites();\n    save(0, 4242);\n    return 1;') } }, null)).fragment;
+    const saver = (await Share.encode({ title: 'Saver', files: { 'main.ember': HELLO.replace('load_sprites();\n    return 1;', 'load_sprites();\n    save(0, load(0) + 4242);\n    return 1;') } }, null)).fragment;      // adds to what it saved, at every start
     await go(a, BASE + saver); await ready(a);
     await a.wait('EP.App.M.HEAP32[EP.App.M._ec_saves() >> 2] === 4242 && EP.App.M._ec_saves_dirty() === 0', 8000);
     await a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     check((await a.ev('EP.App.state.cartId')) === '#link', 'review1: a saving cart opens as a preview');
+    await a.ev("EP.App.compile('reset')"); await a.wait('EP.App.M.HEAP32[EP.App.M._ec_saves() >> 2] === 8484 && EP.App.M._ec_saves_dirty() === 0', 8000); await sleep(300);
     const beforeClear = await a.lsDump();
     await a.clickEl("document.getElementById('btnSaves')"); await sleep(300);
     await a.clickEl("document.getElementById('btnSavesClear')"); await sleep(300);
     await a.clickEl("document.getElementById('savesAskYes')");
     await a.wait("document.getElementById('savesAsk').hidden && (document.getElementById('savesMsg').textContent || '').length > 0", 5000);
     await a.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
-    check(JSON.stringify(await a.lsDump()) === JSON.stringify(beforeClear) && !!beforeClear[NS + 'saves-prev'], 'review1: Clear in a preview leaves browser storage byte for byte as it was');
+    const own = (k) => k.indexOf(NS + 'saves:link:') === 0 || k.indexOf(NS + 'saves-stamp:link:') === 0, rest = (d) => JSON.stringify(Object.keys(d).filter((k) => !own(k)).sort().map((k) => [k, d[k]]));
+    await a.wait('EP.App.M.HEAP32[EP.App.M._ec_saves() >> 2] === 4242 && EP.App.M._ec_saves_dirty() === 0', 8000); await sleep(300);
+    const afterClear = await a.lsDump(), kept = (d) => Object.keys(d).filter((k) => k.indexOf(NS + 'saves:link:') === 0).map((k) => d[k]).join();
+    check(rest(afterClear) === rest(beforeClear) && !!beforeClear[NS + 'saves-prev'], 'review1: Clear in a preview leaves the rest of the browser storage byte for byte as it was');
+    check(/^\[8484,/.test(kept(beforeClear)) && /^\[4242,/.test(kept(afterClear)), 'review1: and that game starts with nothing saved ' + JSON.stringify([kept(beforeClear).slice(0, 12), kept(afterClear).slice(0, 12)]));
 
     // Back from a link closes its preview; Forward does not bring it back silently
     await fresh(b, BASE);

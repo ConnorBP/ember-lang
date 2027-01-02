@@ -2304,7 +2304,7 @@ The user: the editor, Share and Publish were "a hot mess of vibe code changes st
 - [x] A wall of sprites; a tool with nothing in it says what it is for; a phone's handheld takes the height there is.
 - [x] A link to a game of the Market plays it at once. An update keeps the picture, or makes one.
 - [x] `tools/page_check/ui_check.mjs`: rows at seven widths, every control by keyboard and by name, a game in the Market after at most five presses.
-- [ ] The Back button of Android closes the sheets but not yet a dialog over them (`EP.Ui.onDialogs` is there for it).
+- [x] The Back button of Android closes the dialog, the list or the sheet on top, and leaves nothing behind in the history (`EP.Ui.back`).
 - [ ] A phone held sideways: the menu is long and scrolls; the classic handheld could stand beside its tools there.
 - [x] The Music tab showed its whole desk at once: it begins with the tunes of the game now (next section).
 - [ ] The form for a new sprite in `ide_sprite_ui.js` is only reached by the test page with no wall: take it out with its tests.
