@@ -12,7 +12,7 @@ Started 2027-01-02, branch `perf/web-runtime`. The list of 2026-12-22 (`docs/ROA
 | phone | 9,000, 170 ms (WebPageTest's "4G") | 4 times slower |
 | cheap phone | 1,600, 150 ms ("3G Fast") | 6 times slower |
 
-**First** visit: an empty browser. **Second**: the same browser, once the worker has everything. The number is the time from the address to the first picture of the game that was asked for, the middle one of three. The machine is shared with other work and is no phone: compare rows of one table, not of two days. No number comes from a real phone or from Safari.
+**First** visit: an empty browser. **Second**: the same browser, once the worker has everything (on the public site no visitor had a worker until 2027-01-02: see "On the public site" in 10). The number is the time from the address to the first picture of the game that was asked for, the middle one of three. The machine is shared with other work and is no phone: compare rows of one table, not of two days. No number comes from a real phone or from Safari.
 
 ## 2. Before (`09935b0f`)
 
@@ -133,6 +133,8 @@ A whole tick, drawing included, takes 0.02 to 0.1 ms at the median in every game
 
 The old site (`09935b0f`) and the new one by turns on the same busy machine (load 20 to 90), seconds, before and now; the middle one of five pairs, each of Ridge Run on the two phones of four. The **first tick** is when the player can play, the **sixtieth** when the game has found its pace (at full speed a second later). The first tick was earlier in 166 of the 174 pairs. The load makes single runs up to three times as slow: good for the direction and the size of a step, not for the last tenth. The second visit is one of somebody who had played for ten seconds (7).
 
+**The rows of the second visit and of the visit after an update are not what a visitor of the public site had,** neither the number before nor the one after: in both the offline worker was installed, and the public host refused it (4). What such a visitor has is in "On the public site" below. The rows of the first visit do not need the worker, but see there for Cairnlight.
+
 | | first picture | first tick | sixtieth tick |
 |---|---|---|---|
 | **first visit** | | | |
@@ -148,7 +150,7 @@ The old site (`09935b0f`) and the new one by turns on the same busy machine (loa
 | cheap phone, Ridge Run | 14.6 to 10.4 | 16.0 to 10.5 | 18.0 to 12.2 |
 | cheap phone, Homefire | 16.8 to 10.6 | 19.6 to 10.6 | 21.4 to 12.0 |
 | cheap phone, Cairnlight | 21.7 to 14.0 | 29.7 to 14.3 | 38.0 to 19.1 |
-| **second visit** | | | |
+| **second visit, the offline worker installed** | | | |
 | PC, launcher | 1.0 to 0.7 | 1.2 to 0.7 | 2.4 to 1.9 |
 | PC, Ridge Run | 1.0 to 0.4 | 1.3 to 0.5 | 2.3 to 1.5 |
 | PC, Homefire | 2.7 to 0.6 | 4.0 to 0.6 | 5.5 to 1.6 |
@@ -161,7 +163,7 @@ The old site (`09935b0f`) and the new one by turns on the same busy machine (loa
 | cheap phone, Ridge Run | 4.1 to 2.3 | 5.7 to 2.4 | 7.8 to 3.8 |
 | cheap phone, Homefire | 5.9 to 2.4 | 8.6 to 2.4 | 10.8 to 3.6 |
 | cheap phone, Cairnlight | 6.0 to 3.4 | 9.8 to 3.5 | 17.6 to 8.1 |
-| **first visit after an update of the site** | | | |
+| **first visit after an update of the site, the offline worker installed** | | | |
 | PC, launcher | 1.2 to 0.6 | 1.5 to 0.6 | 2.7 to 1.8 |
 | PC, Ridge Run | 0.9 to 0.5 | 1.1 to 0.5 | 2.1 to 1.5 |
 | PC, Homefire | 1.4 to 0.4 | 1.9 to 0.4 | 3.0 to 1.4 |
@@ -182,13 +184,38 @@ Before, the first tick came long after the picture, because the game stood still
 | until the first picture of Ridge Run | 2,080 (and up to 500 of the worker's in between) | 1,440 |
 | of it the program | 1,485 | 965 |
 | of it scripts and styles | 446 | 321 |
-| at the first visit after an update | 1,945 | 336 |
+| at the first visit after an update (the offline worker installed) | 1,945 | 336 |
+
+### On the public site
+
+Measured again on 2027-01-02 with the rules of the public host, in turns on the same machine (load 36 to 57), between the page that was online that day (`87ffd2454`) and the next one (`a49c38d28`), whose worker that host still refuses. Seconds until the player can play: the later of the first tick and the moment from which nothing lies over the game any more. In the middle of so many pairs:
+
+| | online that day | the next page, worker refused | the same page with the repaired worker | pairs |
+|---|---|---|---|---|
+| phone, first visit, Ridge Run | 10.0 | 7.5 | the same | 10 |
+| phone, first visit, Cairnlight | 14.7 | 14.7 | the same | 11 |
+| phone, return visit, Ridge Run | 7.0 | 1.7 | 2.5 (online page 7.9) | 3 and 3 |
+| phone, return visit, Cairnlight | 8.4 | 3.5 | 3.5 (7.4) | 3 and 3 |
+| phone, after an update, Ridge Run | 6.5 | 2.5 | 2.3 (7.3) | 3 and 3 |
+| phone, after an update, Cairnlight | 8.9 | 5.4 | 4.8 (7.9) | 3 and 3 |
+| cheap phone, first visit, Ridge Run | 16.1 | 12.3 | the same | 3 |
+| cheap phone, first visit, Cairnlight | 24.9 | 20.5 | the same | 3 |
+| cheap phone, return visit, Ridge Run | 14.7 | not measured | 2.3 | 3 |
+| cheap phone, return visit, Cairnlight | 17.0 | not measured | 6.7 | 3 |
+| cheap phone, after an update, Ridge Run | 17.7 | not measured | 4.3 | 3 |
+| cheap phone, after an update, Cairnlight | 19.4 | not measured | 7.2 | 3 |
+
+- **Until that day every visit was nearly a first visit:** about 2 MB over the line before the game could be played, at a return visit as after an update, because the refused worker spoiled the browser's own store (4).
+- **The next page is fast at a return visit without the worker, too.** Its worker asks with `no-cache`, so being refused spoils nothing, and the browser has the files itself: 3 KB at a return visit, about 390 KB after an update. What such a visitor does not have is the page without a network.
+- **Cairnlight's first visit has hardly become shorter on the phone:** better in 7 of 11 pairs, by about a twentieth, not 13.8 to 7.9 as the table above says for an earlier day and an earlier page. After its compile the page does nothing for about three seconds in most runs, the old page as well: a game with big saves is not ticked before the browser's store (IndexedDB) has answered, and the page waits three seconds for its first answer. That is read from the timeline and not yet proven by a change; the disk of this machine is busy, and how long a phone's store takes is not known. The sign of the coming game also lies over it for one to three seconds after the first tick.
 
 **The first seconds of play,** tasks of the page over 50 ms in 8 to 12 seconds and what they add up to: Ridge Run on the phone 17 (1.8 s) to 2 (0.2 s), on the cheap phone 17 (2.2 s) to 9 (0.7 s); Cairnlight on the phone 12 (1.9 s) to 10 (1.3 s), which is its own world being made.
 
 ## 11. What is left
 
 - **To look at once it is published:** that the host sends `ember_console.wasm` compressed. Cloudflare's documentation lists `application/wasm` among the types it compresses, and `_headers` says the type; were it sent as it is, a first visit would be slower than before, not faster. `curl -sI -H 'Accept-Encoding: br' .../ember_console.wasm` has to say `content-encoding: br` (or `zstd`).
+- **The browser's store is asked too late.** Opened when the page starts and not after the compile, its first answer would be there when Cairnlight is (10, "On the public site").
+- **The worker stays out until a start cannot stand still.** In Chromium 135 on Linux the first start after the worker's install now and then stands still for good: the page reads its 48 scripts from the worker's store in compiled form, that fills every thread of the browser's pool, and the page's own thread waits in a layout for a font that needs one of them. Seen in about one of twenty starts on a busy machine in one series and in one of 123 in another; in Chrome 159 in none of 95. The sign of a coming game no longer asks for layouts, which makes it rarer at most: with that, too, it was seen once.
 - No number here comes from a real phone or from Safari. What a look at one is for: the second visit, and whether the first key press still stutters (the browser starts its sound then, 70 to 110 ms at a quarter to a sixth of the speed).
 - The stamp of the site is one for all scripts: after an update a returning player fetches the 330 KB of scripts and styles again, also when one line changed. Each could lie under digits of its own, like the program.
 - A game of the visitor's own is compiled from its text at every start: it is small, and its text is at hand before anything could be read from a cache.
