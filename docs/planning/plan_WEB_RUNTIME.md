@@ -55,8 +55,11 @@ The list of 22 December had the worker next (3), then loading (4), then SIMD (5)
 - **Asked for at once.** A small script in the page's head (`tools/pwa/page_start.js`, before the first stylesheet, which it would have to wait for) asks for the program, the list of games and the game in the address while the page's scripts are still on their way; the browser compiles the program while it arrives. `EP.Load` (`web/console/page_load.js`) hands the answers to whoever asks for the same address first.
 - **One version.** Both halves carry 16 digits of their common SHA-256, the program in a section of its own. Two that differ are never put together. The games are checked against the list as before.
 - **The worker comes after the first picture** (`app.js` says `ember-shown`), takes four files at a time, and asks the server only whether what the browser has is still right (`cache: 'no-cache'`), so the program is not fetched twice.
-- **After an update.** The program lies under its own digits, not under the stamp of the site, as the games do. An update that leaves them alone costs a returning player none of them; the worker takes them from the version before. Before, every update made the next visit a first visit.
-- **A line that hangs.** The worker asks the network first for the page and the list of games, as before, but after four seconds without an answer it gives its own, all of one version.
+- **After an update.** Each half of the program lies under the start of its own SHA-256, not under the stamp of the site, as the games and the examples do. An update that leaves them alone costs a returning player none of them; the worker takes them from the version before. Before, every update made the next visit a first visit.
+- **A line that hangs.** The worker asks the network first for the page, as before, but after four seconds without an answer it gives its own.
+- **Never two versions in one page.** The first form of that limit held for the list of games as well, each for itself, and so the page of the version before could get the new list, or the new page the old one. Now a page asks for its lists (games, examples) under its own stamp, as for its scripts. The worker gives the list that lies beside its page to that page, without a request, and lets every other page wait for the network's, without a limit, or go without. The stamp is in the address and not in the worker's memory because the browser stops a worker that has nothing to do and starts it anew.
+- **Only what the address says is kept.** An address with 16 digits names its content: the worker compares the bytes with it, also when it takes a file over from the version before. Any other file is refused when it comes as a web page: many hosts send their start page, with 200, for a file they do not have. An install that meets one such file leaves no cache, and the version before goes on.
+- **The first tick.** The first picture is not yet the game: the player can do something from the first tick on. The page set its clock when the game had been compiled, and the browser gave the next picture the time at which it had been due, before the compile. The difference counted as time still to be waited off, so every game stood for as long again as its compile had taken, seconds on a slow phone. It was so from the first day, and no measurement showed it, because all of them ended with the first picture. The bench now has the first tick and the sixtieth as columns; `pwa_check` (section `clock`) counts the pictures until the first tick.
 
 Measured in turns, median of three, `?cart=ridge_run`: the first visit on the cheap phone 15.0 to 10.4 s, on the phone 6.6 to 4.6, on the PC 1.4 to 0.9.
 
@@ -77,7 +80,7 @@ Measured in turns, median of three, `?cart=ridge_run`: the first visit on the ch
 
 The console on the handheld keeps the checked and lowered form of a game as an **image** (`console/core/cart_image.cpp`, plan_LONG_LAND 5.4b). The web page does so now, too:
 
-- After the first picture the module makes the image in small pieces (`ec_image_step`, Cairnlight 90 ms in all on the PC), before it begins with the game's WebAssembly, which takes many times as long: who leaves after a few seconds has it the next time. `EP.Load.made` puts it into a cache of the page's own, `ember-made-<digits of the program>`. Who leaves even earlier has it finished when the page goes out of sight.
+- When the game's WebAssembly is done and the game has run ten seconds (600 ticks), the module makes the image in small pieces (`ec_image_step`, Cairnlight 90 ms in all on the PC), each after a picture that left room for it; a game that never leaves any has its turn after two minutes. It was the first thing made at first, and took its share of the first ticks on a slow phone. `EP.Load.made` puts it into a cache of the page's own, `ember-made-<digits of the program>`. Who leaves earlier has it finished when the page goes out of sight.
 - The next time the page offers it just before it loads the game (`ec_image_buffer`). It is used only when the switches, a mark of the text and a mark of every byte fit; otherwise the text is compiled as before. Images of other builds go when a build keeps its first.
 - Shipped games and the launcher only. Nothing in a frame, without storage, or when the disk is full.
 - **Made by the page, not sent by the site.** An image is two to three times as heavy over the line as its text (Ridge Run 99 KB and 44, Cairnlight 924 and 242): on a slow line it would cost a first visit more than it saves.
@@ -124,19 +127,51 @@ A whole tick, drawing included, takes 0.02 to 0.1 ms at the median in every game
 
 ## 10. After
 
-The old site (`09935b0f`) and the new one by turns on the same busy machine (load 35 to 55), first picture in seconds, before and now. The middle one of one to seven pairs (Cairnlight on the phone seven, Ridge Run on the phones three, most others one or two): good for the direction and the size of a step, not for the last tenth.
+The old site (`09935b0f`) and the new one by turns on the same busy machine (load 20 to 90), seconds, before and now; the middle one of five pairs, each of Ridge Run on the two phones of four. The **first tick** is when the player can play, the **sixtieth** when the game has found its pace (at full speed a second later). The first tick was earlier in 166 of the 174 pairs. The load makes single runs up to three times as slow: good for the direction and the size of a step, not for the last tenth. The second visit is one of somebody who had played for ten seconds (7).
 
-| | first visit | second visit | first visit after an update of the site |
+| | first picture | first tick | sixtieth tick |
 |---|---|---|---|
-| PC, launcher | 1.6 to 1.5 | 1.4 to 0.7 | 1.3 to 0.9 |
-| PC, Ridge Run | 2.6 to 1.7 | 1.6 to 0.9 | 2.2 to 0.8 |
-| PC, Cairnlight | 2.8 to 1.9 | 1.6 to 0.8 | 1.9 to 0.6 |
-| phone, launcher | 7.8 to 4.4 | 2.8 to 1.6 | 5.8 to 2.7 |
-| phone, Ridge Run | 7.8 to 4.8 | 3.8 to 2.0 | 7.2 to 2.4 |
-| phone, Cairnlight | 9.2 to 7.6 | 3.7 to 2.7 | 7.1 to 3.4 |
-| cheap phone, launcher | 14.6 to 9.3 | 4.4 to 3.2 | 13.3 to 4.3 |
-| cheap phone, Ridge Run | 15.8 to 9.5 | 4.5 to 3.1 | 13.9 to 4.2 |
-| cheap phone, Cairnlight | 20.3 to 14.3 | 6.7 to 3.5 | 16.0 to 5.7 |
+| **first visit** | | | |
+| PC, launcher | 1.2 to 1.3 | 1.5 to 1.3 | 2.6 to 2.5 |
+| PC, Ridge Run | 1.5 to 1.4 | 2.0 to 1.5 | 3.1 to 2.5 |
+| PC, Homefire | 2.0 to 1.2 | 2.9 to 1.2 | 4.0 to 2.2 |
+| PC, Cairnlight | 2.4 to 1.5 | 3.8 to 1.5 | 7.3 to 4.4 |
+| phone, launcher | 6.0 to 4.8 | 6.9 to 4.8 | 7.9 to 6.0 |
+| phone, Ridge Run | 7.1 to 4.1 | 8.2 to 4.2 | 9.5 to 5.5 |
+| phone, Homefire | 8.1 to 5.0 | 10.0 to 5.1 | 11.4 to 6.2 |
+| phone, Cairnlight | 9.9 to 7.7 | 13.8 to 7.9 | 17.6 to 12.9 |
+| cheap phone, launcher | 13.3 to 9.0 | 14.1 to 9.1 | 15.3 to 10.6 |
+| cheap phone, Ridge Run | 14.6 to 10.4 | 16.0 to 10.5 | 18.0 to 12.2 |
+| cheap phone, Homefire | 16.8 to 10.6 | 19.6 to 10.6 | 21.4 to 12.0 |
+| cheap phone, Cairnlight | 21.7 to 14.0 | 29.7 to 14.3 | 38.0 to 19.1 |
+| **second visit** | | | |
+| PC, launcher | 1.0 to 0.7 | 1.2 to 0.7 | 2.4 to 1.9 |
+| PC, Ridge Run | 1.0 to 0.4 | 1.3 to 0.5 | 2.3 to 1.5 |
+| PC, Homefire | 2.7 to 0.6 | 4.0 to 0.6 | 5.5 to 1.6 |
+| PC, Cairnlight | 1.2 to 1.0 | 1.6 to 1.0 | 5.2 to 4.1 |
+| phone, launcher | 2.0 to 1.9 | 2.6 to 2.0 | 3.7 to 3.4 |
+| phone, Ridge Run | 2.3 to 2.2 | 3.2 to 2.3 | 4.4 to 3.6 |
+| phone, Homefire | 4.1 to 2.9 | 5.4 to 3.0 | 7.6 to 4.1 |
+| phone, Cairnlight | 3.3 to 2.4 | 5.0 to 2.5 | 8.9 to 7.6 |
+| cheap phone, launcher | 2.9 to 2.1 | 3.8 to 2.2 | 5.4 to 3.4 |
+| cheap phone, Ridge Run | 4.1 to 2.3 | 5.7 to 2.4 | 7.8 to 3.8 |
+| cheap phone, Homefire | 5.9 to 2.4 | 8.6 to 2.4 | 10.8 to 3.6 |
+| cheap phone, Cairnlight | 6.0 to 3.4 | 9.8 to 3.5 | 17.6 to 8.1 |
+| **first visit after an update of the site** | | | |
+| PC, launcher | 1.2 to 0.6 | 1.5 to 0.6 | 2.7 to 1.8 |
+| PC, Ridge Run | 0.9 to 0.5 | 1.1 to 0.5 | 2.1 to 1.5 |
+| PC, Homefire | 1.4 to 0.4 | 1.9 to 0.4 | 3.0 to 1.4 |
+| PC, Cairnlight | 1.1 to 0.9 | 1.4 to 1.0 | 5.3 to 5.6 |
+| phone, launcher | 5.0 to 2.3 | 5.5 to 2.3 | 6.6 to 3.5 |
+| phone, Ridge Run | 5.7 to 2.2 | 6.7 to 2.2 | 8.1 to 3.8 |
+| phone, Homefire | 7.4 to 2.7 | 9.1 to 2.7 | 10.6 to 3.9 |
+| phone, Cairnlight | 6.3 to 2.9 | 7.8 to 3.0 | 12.0 to 8.2 |
+| cheap phone, launcher | 13.3 to 3.5 | 14.6 to 3.6 | 16.1 to 4.6 |
+| cheap phone, Ridge Run | 13.7 to 4.0 | 15.1 to 4.1 | 17.3 to 5.8 |
+| cheap phone, Homefire | 18.2 to 4.1 | 22.8 to 4.2 | 24.9 to 5.4 |
+| cheap phone, Cairnlight | 19.1 to 4.4 | 25.1 to 4.5 | 34.9 to 8.9 |
+
+Before, the first tick came long after the picture, because the game stood still for as long again as its compile had taken (4). Cairnlight's first sixty ticks still take three to five seconds: its world is being made while its WebAssembly is, and the browser here draws it without a graphics chip (more than half of that time is in the browser itself, not in our code). A larger share of each late picture for the WebAssembly was tried and gave a tenth, within the spread: not taken.
 
 | over the line, KB | before | now |
 |---|---|---|
@@ -153,4 +188,4 @@ The old site (`09935b0f`) and the new one by turns on the same busy machine (loa
 - No number here comes from a real phone or from Safari. What a look at one is for: the second visit, and whether the first key press still stutters (the browser starts its sound then, 70 to 110 ms at a quarter to a sixth of the speed).
 - The stamp of the site is one for all scripts: after an update a returning player fetches the 330 KB of scripts and styles again, also when one line changed. Each could lie under digits of its own, like the program.
 - A game of the visitor's own is compiled from its text at every start: it is small, and its text is at hand before anything could be read from a cache.
-- The bench is run by hand; no gate judges by time. What guards the order of the start is `pwa_site_test`, `page_load_test` and `pwa_check` (sections `halves`, `made`, `update`).
+- The bench is run by hand; no gate judges by time. What guards the order of the start is `pwa_site_test`, `page_load_test` and `pwa_check` (sections `halves`, `made`, `clock`, `oneversion`, `update`).
