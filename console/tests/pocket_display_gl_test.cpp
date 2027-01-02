@@ -761,7 +761,7 @@ static int run(Egl& egl, const std::string& repo, const std::string& exp_dir) {
         for (int start = 0; start < 2; ++start) {
           DisplayGl dg;
           std::string e3;
-          dg.test_halo_clock([] { return double(gl::g_counts.draws); });
+          dg.test_halo_clock([](bool) { return double(gl::g_counts.draws); });
           const long long d0 = gl::g_counts.draws;
           ok(dg.init(rig.g, e3) && dg.choose_halo(DisplayGl::HaloWay::Try, dir) && dg.halo_compute_on(), std::string(start ? "the next start takes it" : "a chip that tries the dispatch takes it") + ": " + dg.halo_why());
           ok(rig.g.GetError() == gl::NO_ERROR_ && (gl::g_counts.draws == d0) == (start == 1), start ? "without a draw" : "after both ways were drawn, without a GL error");

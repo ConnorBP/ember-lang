@@ -26,6 +26,7 @@
 #include "display_core.hpp"
 #include "gles2_lite.hpp"
 #include "halo_cpu.hpp"
+#include "halo_trial.hpp"
 #include "program_cache.hpp"
 
 namespace ember::display {
@@ -122,12 +123,12 @@ class DisplayGl : public Sink {
   void set_halo_compute(bool on);
   // The same decided by this chip itself, called once after init. Passes: no dispatch. Known: it was measured on this chip and driver (halo_compute_wanted): compared with the passes at the
   // first start. Try: a chip nobody has tried. One start there tries it: the picture against the passes', then the time of both ways, and takes it only when it is the same picture and
-  // clearly faster. `dir`: the folder of the saved programs, where the answer is noted for this driver and these programs, so that every later start only reads it, and where "trying" stands
+  // clearly cheaper. `dir`: the folder of the saved programs, where the answer is noted for this driver and these programs, so that every later start only reads it, and where "trying" stands
   // while it goes on: a start that finds that (the driver hung, the program was ended) keeps the passes for good (halo_trial.hpp). No folder, no room: no trial. True: the dispatch draws.
   enum class HaloWay { Passes, Known, Try };
   bool choose_halo(HaloWay way, const std::string& dir);
   const std::string& halo_why() const { return halo_why_; }                                    // why, in words for the log
-  void test_halo_clock(std::function<double()> ms) { halo_clock_ = std::move(ms); }            // tests: the trial's clock, in ms
+  void test_halo_clock(std::function<double(bool cpu)> ms) { halo_clock_ = std::move(ms); }    // tests: the trial's clocks in ms, the wall's and this thread's
   bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
   // The context has compute shaders, and the dispatch still is not used: its program was not built, a GL error, or the comparison at the start found it apart from
   // the passes (halo_compute_apart(): by how much of 255; -1 before any comparison). A test must not take that for a context without compute shaders.
@@ -207,7 +208,7 @@ class DisplayGl : public Sink {
   bool make_halo_compute(bool compare);
   void made_up_picture(const std::function<void(const PassPlan&)>& f);
   int halo_compute_off();
-  void time_halo_ways(double& passes_ms, double& dispatch_ms);
+  void time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatch);
   struct Plane {               // the colours or the light of a picture in memory
     unsigned tex[2] = {0, 0};
     bool owed[2][144] = {};    // the rows that changed since each of them was written
@@ -252,7 +253,7 @@ class DisplayGl : public Sink {
   int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
   unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
   int cs_at_ = 0;
-  std::function<double()> halo_clock_;
+  std::function<double(bool)> halo_clock_;
   std::string halo_why_;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;
   bool force_bloom_ = false, lut_glow_ = false;   // the look has a lit entry

@@ -1,7 +1,7 @@
 // halo_trial_test: a chip nobody has tried finds out by itself how it draws the halo (DisplayGl::choose_halo, console/display/halo_trial.hpp). No GL: a made-up driver, the recording table of
 // display_gl_recorder.hpp with compute shaders added, whose pictures, times and mishaps the test decides.
 //   1. the same picture and clearly faster: the dispatch, noted; later starts read the note and compare nothing
-//   2. slower, as fast, a little faster: the passes, noted; later starts build nothing
+//   2. slower, as fast, a little faster: the passes, noted; later starts build nothing. As fast, and the driver's work is less: the dispatch
 //   3. a wrong halo, wrong cells, a program that is not built, a GL error: the passes, noted
 //   4. the driver hangs, or the program is ended: at EVERY call the trial makes to the driver, one start each. The next start keeps the passes and gives the driver nothing of the dispatch, and
 //      the one after it too. Once with a real process that is killed
@@ -36,6 +36,7 @@ struct Ended {};   // thrown out of a call: the program is over, nothing of it r
 struct Driver {
   std::string version = "OpenGL ES 3.2 v1.r6p0-01rel0.0123456789abcdef";
   double pass_ms = 7.0 / 3, dispatch_ms = 1.0, now = 0;   // a picture by the passes is three of them: 7 ms
+  double pass_cpu = 0, dispatch_cpu = 0, worked = 0;      // the part of it the drawing thread is at work
   int wrong = 0;                    // 1 the halo of the dispatch, 2 its cells
   bool builds = true, error = false;
   long end_at = -1;                 // the trial's call at which the program ends, counted from the first after the note was written
@@ -65,7 +66,7 @@ static void d_GetIntegerv(gl::GLenum p, gl::GLint* v) { if (p == gl::MAX_COMPUTE
 static gl::GLuint d_CreateShader(gl::GLenum t) { call(); if (t == gl::COMPUTE_SHADER) ++D->compute_programs; return rec::s_CreateShader(t); }
 static void d_LinkProgram(gl::GLuint p) { call(); rec::s_LinkProgram(p); }
 static void d_GetShaderiv(gl::GLuint s, gl::GLenum p, gl::GLint* v) { rec::s_GetShaderiv(s, p, v); if (!D->builds && D->compute_programs && p == gl::COMPILE_STATUS) *v = 0; }
-static void d_DrawArrays(gl::GLenum, gl::GLint, gl::GLsizei) { call(); D->now += D->pass_ms; }
+static void d_DrawArrays(gl::GLenum, gl::GLint, gl::GLsizei) { call(); D->now += D->pass_ms; D->worked += D->pass_cpu; }
 static void d_BufferData(gl::GLenum t, gl::GLsizeiptr n, const void* d, gl::GLenum u) { call(); if (d) rec::s_BufferData(t, n, d, u); }
 static void d_TexImage2D(gl::GLenum, gl::GLint, gl::GLint, gl::GLsizei, gl::GLsizei, gl::GLint, gl::GLenum, gl::GLenum, const void*) {}
 static void d_TexSubImage2D(gl::GLenum, gl::GLint, gl::GLint, gl::GLint, gl::GLsizei, gl::GLsizei, gl::GLenum, gl::GLenum, const void*) { call(); }
@@ -76,7 +77,7 @@ static void d_Uniform1fv(gl::GLint, gl::GLsizei, const gl::GLfloat*) {}
 static void d_BindImage(gl::GLuint, gl::GLuint, gl::GLint, gl::GLboolean, gl::GLint, gl::GLenum, gl::GLenum) {}
 static void d_BindBase(gl::GLenum, gl::GLuint, gl::GLuint) {}
 static void d_MemBarrier(gl::GLbitfield) { call(); }
-static void d_Dispatch(gl::GLuint, gl::GLuint, gl::GLuint) { call(); ++D->dispatches; D->now += D->dispatch_ms; if (!D->stop_card.empty()) full_card(true); }
+static void d_Dispatch(gl::GLuint, gl::GLuint, gl::GLuint) { call(); ++D->dispatches; D->now += D->dispatch_ms; D->worked += D->dispatch_cpu; if (!D->stop_card.empty()) full_card(true); }
 static gl::GLenum d_GetError() { return D->error && D->dispatches ? 0x502 : 0; }
 static void d_ReadPixels(gl::GLint, gl::GLint, gl::GLsizei w, gl::GLsizei h, gl::GLenum, gl::GLenum, void* to) {
   call();
@@ -102,7 +103,7 @@ static Start start(Driver d, const std::string& dir, Way way = Way::Try) {
   D = &d;
   Start s;
   auto dg = std::make_unique<DisplayGl>();
-  dg->test_halo_clock([&d]() { return d.now; });
+  dg->test_halo_clock([&d](bool cpu) { return cpu ? d.worked : d.now; });
   std::string err;
   ok(dg->init(table(), err), "the made-up driver comes up: " + err);
   uint8_t pal[64];
@@ -160,7 +161,16 @@ int main() {
     ok(!a.on && a.dispatches > 2, "a dispatch of " + std::to_string(ms) + " ms against passes of 7: the passes (" + a.why + ")");
     ok(!b.on && b.built == 0 && b.calls == 0, "and the next start gives the driver nothing of it");
   }
-  ok(HaloTrial::faster(10, 8) && !HaloTrial::faster(10, 8.1) && !HaloTrial::faster(0, 0) && !HaloTrial::faster(10, 0) && !HaloTrial::faster(0, 1), "clearly faster: four fifths at most, and a time that was measured");
+  {   // as long, and the driver's work is what it saves (a tile chip); and the other way round
+    Driver s = good; s.dispatch_ms = 6.5; s.pass_cpu = 2; s.dispatch_cpu = 1;
+    ok(start(s, fresh()).on, "a dispatch that takes as long and leaves the processor in peace is taken");
+    s.pass_cpu = 0.5; s.dispatch_cpu = 6;
+    ok(!start(s, fresh()).on, "one that takes as long and keeps the processor at work is not");
+    s = good; s.dispatch_ms = 9; s.pass_cpu = 2.3; s.dispatch_cpu = 0;
+    ok(!start(s, fresh()).on, "one that keeps everybody waiting is not, however little work it is");
+  }
+  using Cost = HaloTrial::Cost;
+  ok(HaloTrial::cheaper(Cost{10, 0}, Cost{8, 0}) && !HaloTrial::cheaper(Cost{10, 0}, Cost{8.1, 0}) && !HaloTrial::cheaper(Cost{}, Cost{}) && !HaloTrial::cheaper(Cost{10, 5}, Cost{0, 1}) && !HaloTrial::cheaper(Cost{0, 9}, Cost{1, 0}), "clearly cheaper: four fifths at most, and a time that was measured");
   for (int k = 1; k <= 4; ++k) {   // 3
     const std::string d = fresh(), what = k == 1 ? "a wrong halo" : k == 2 ? "wrong cells" : k == 3 ? "a program that is not built" : "a GL error";
     Driver s = good;

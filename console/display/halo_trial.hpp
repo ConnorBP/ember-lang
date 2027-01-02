@@ -2,7 +2,7 @@
 // five milliseconds of the processor for each picture, but a chip it was never tried on may hang in its compiler, draw it wrong or be slower with it. So a chip that is not known is tried once,
 // at the program's first start there, and what came out stands in a small file beside the saved programs, one for each driver and text of the programs:
 //   no file            never tried: begin() writes "trying" and makes sure that it is on the card, before anything of the dispatch is given to the driver
-//   "dispatch"         tried: the same picture, and clearly faster
+//   "dispatch"         tried: the same picture, and clearly cheaper
 //   anything else      the passes, for as long as the driver and the text stay what they are. "passes" with the reason; "trying" without a result, which is what a start finds after the
 //                      driver hung or the program was ended in the middle; a file that cannot be read or that says something unknown
 // Where the note cannot be written (a full card, a card that cannot be written) there is no trial: without the note the next start could not know of a hang.
@@ -23,8 +23,11 @@ class HaloTrial : private ProgramCache {
  public:
   enum Answer { kAsk, kDispatch, kPasses };
   static constexpr size_t kBytes = 160;      // the file's length, always
-  // The dispatch is taken only when it is clearly faster: its median at most this part of the passes'. Near to equal the passes stay, they are what every chip was drawn with.
-  static constexpr double kFaster = 0.8;
+  // What a picture costs one way: from the first call until the chip is through, and how much of it the thread that draws was at work (what the driver takes of the processor: on a tile chip
+  // the larger part, and what a game and a battery feel).
+  struct Cost { double wall_ms = 0, cpu_ms = 0; };
+  // The dispatch is taken only when it is clearly cheaper, both numbers together, and keeps nobody waiting for it. Near to equal the passes stay: they are what every chip was drawn with.
+  static constexpr double kCheaper = 0.8, kSlowerMost = 1.25;
 
   // `dir`: the folder of the saved programs; `driver`: the driver's name and version; `text`: the programs the note is about.
   HaloTrial(const std::string& dir, const std::string& driver, const std::string& text) {
@@ -81,7 +84,10 @@ class HaloTrial : private ProgramCache {
 #endif
   }
 
-  static bool faster(double passes_ms, double dispatch_ms) { return passes_ms > 0 && dispatch_ms > 0 && dispatch_ms <= passes_ms * kFaster; }
+  static bool cheaper(const Cost& passes, const Cost& dispatch) {
+    const double p = passes.wall_ms + passes.cpu_ms, d = dispatch.wall_ms + dispatch.cpu_ms;
+    return passes.wall_ms > 0 && dispatch.wall_ms > 0 && d <= p * kCheaper && dispatch.wall_ms <= passes.wall_ms * kSlowerMost;
+  }
 
  private:
   static constexpr const char* kHead = "EMHT0001 ";

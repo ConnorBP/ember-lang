@@ -1,6 +1,5 @@
 // DisplayGl: see display_gl.hpp. A call-for-call port of EPD.create / draw in tools/display/display.js over the Gles2 table.
 #include "display_gl.hpp"
-#include "halo_trial.hpp"
 #include <chrono>
 #include <cstdlib>
 
@@ -8,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 namespace ember::display {
 
@@ -427,18 +427,28 @@ int DisplayGl::halo_compute_off() {
   return worst;
 }
 
-// The median time of one picture each way, the driver's calls and the chip's work together: each picture is waited for (one pixel is read back), the two ways take turns and the first
-// two of each do not count (a driver puts its programs together when they are first used).
-void DisplayGl::time_halo_ways(double& passes_ms, double& dispatch_ms) {
-  auto clock = [&]() { return halo_clock_ ? halo_clock_() : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
-  std::vector<double> took[2];
+// This thread's own processor time in ms (0 where the system does not say).
+static double thread_cpu_ms() {
+#if defined(CLOCK_THREAD_CPUTIME_ID) && !defined(_WIN32)
+  timespec t;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0) return double(t.tv_sec) * 1e3 + double(t.tv_nsec) * 1e-6;
+#endif
+  return 0;
+}
+
+// The median cost of one picture each way: each picture is waited for (one pixel is read back), the two ways take turns and the first two of each do not count (a driver puts its
+// programs together when they are first used).
+void DisplayGl::time_halo_ways(HaloTrial::Cost& passes, HaloTrial::Cost& dispatch) {
+  auto wall = [&]() { return halo_clock_ ? halo_clock_(false) : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  auto cpu = [&]() { return halo_clock_ ? halo_clock_(true) : thread_cpu_ms(); };
+  std::vector<double> took[2], worked[2];
   made_up_picture([&](const PassPlan& pl) {
     unsigned fbo = 0;
     std::vector<uint8_t> px;
     g_.GenFramebuffers(1, &fbo);
     for (int i = 0; i < 2 * 10; ++i) {
       const int way = (i ^ (i >> 1)) & 1;   // passes, dispatch, dispatch, passes, ...
-      const double t0 = clock();
+      const double t0 = wall(), c0 = cpu();
       if (way == 0) {
         small_passes(pl, idx_.now(), lvl_.now(), false);
         read_pixels(down_.fbo, 0, 0, 1, 1, px);
@@ -448,14 +458,14 @@ void DisplayGl::time_halo_ways(double& passes_ms, double& dispatch_ms) {
         g_.FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, cs_halo_[cs_at_], 0);
         read_pixels(fbo, 0, 0, 1, 1, px);
       }
-      if (i >= 4) took[way].push_back(clock() - t0);
+      if (i >= 4) { took[way].push_back(wall() - t0); worked[way].push_back(cpu() - c0); }
     }
     g_.bind_fbo(FRAMEBUFFER, 0);
     g_.DeleteFramebuffers(1, &fbo);
   });
-  for (auto& t : took) std::sort(t.begin(), t.end());
-  passes_ms = took[0][took[0].size() / 2];
-  dispatch_ms = took[1][took[1].size() / 2];
+  auto median = [](std::vector<double>& v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+  passes = {median(took[0]), median(worked[0])};
+  dispatch = {median(took[1]), median(worked[1])};
 }
 
 // Which way this chip draws the halo from now on (display_gl.hpp); the words for the log are in halo_why().
@@ -488,11 +498,11 @@ bool DisplayGl::choose_halo(HaloWay way, const std::string& dir) {
   halo_cs_ = make_halo_compute(true);
   if (!halo_cs_) halo_why_ = apart();
   else {
-    double p = 0, d = 0;
+    HaloTrial::Cost p, d;
     time_halo_ways(p, d);
-    halo_cs_ = HaloTrial::faster(p, d) && g_.GetError() == NO_ERROR_;
-    char b[96];
-    std::snprintf(b, sizeof b, "%d of 255 from the passes, %.2f ms, the passes %.2f ms", cs_apart_, d, p);
+    halo_cs_ = HaloTrial::cheaper(p, d) && g_.GetError() == NO_ERROR_;
+    char b[128];
+    std::snprintf(b, sizeof b, "%d of 255 from the passes, %.2f ms (%.2f at work), the passes %.2f ms (%.2f)", cs_apart_, d.wall_ms, d.cpu_ms, p.wall_ms, p.cpu_ms);
     halo_why_ = b;
   }
   trial.finish(halo_cs_, halo_why_);
