@@ -47,6 +47,9 @@ HOST="${1:?usage: run_hostile.sh HOST_HOSTILE_RUN [ARM_HOSTILE_RUN]}"; ARM="${2:
 # fields far inside the elements of an array: 300 natively, 60 under qemu
 "$PY" -B "$GEN" --seed 107 --count 300 --only far --out "$WORK/far.txt" || exit 1
 "$PY" -B "$GEN" --seed 108 --count 60 --only far --out "$WORK/far_arm.txt" || exit 1
+# and the four programs beyond the reach of the short forms of an instruction, on both
+"$PY" -B "$HERE/gen_limits.py" --out "$WORK/limits.txt" || exit 1
+cat "$WORK/limits.txt" >> "$WORK/far.txt"; cat "$WORK/limits.txt" >> "$WORK/far_arm.txt"
 rc=0
 "$HOST" --strict --min-jit 80 --verbose "$WORK/host.txt" > "$WORK/host.log" 2>&1 &
 P1=$!
