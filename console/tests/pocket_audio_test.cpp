@@ -339,7 +339,7 @@ static void timing_tests(int sr) {
         // voices are rendered are cut where a note starts.
         auto off = [&](int64_t k) { return std::fabs(s.out[size_t(k)] - r.out[size_t(k)]); };
         bool same_before = true;
-        for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (off(k) > 1e-5f) { same_before = false; break; }
+        for (int64_t k = 0; k < s9 && k < int64_t(s.out.size()); ++k) if (off(k) > 2e-7f) { same_before = false; break; }
         CHECKR(same_before, "stealing must not happen before the 9th note's start sample");
         bool differs_after = false;
         for (int64_t k = s9; k < int64_t(s.out.size()) && k < s9 + 400; ++k) if (off(k) > 1e-3f) { differs_after = true; break; }
@@ -535,20 +535,23 @@ static void voice_block_tests() {
     uint64_t seed = 0x2545F4914F6CDD1Dull;
     auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; };
     long total = 0, loud = 0, lane_n = 0, rev_n = 0, glue_n = 0;
+    long cut_n = 0, one_n = 0, other_n = 0;
+    uint64_t s3 = 0xD1B54A32D192ED03ull;
+    auto cut = [&s3]() { s3 ^= s3 << 13; s3 ^= s3 >> 7; s3 ^= s3 << 17; return s3; };
     double raw_d = 0, raw_s = 0, raw_max = 0, raw_top = 0, full_d = 0, full_s = 0;
     for (int sr : {44100, 48000, 32000}) {
         for (int variant = 0; variant < 8; ++variant) {
-            AudioScheduler a(sr), b(sr);
+            AudioScheduler a(sr), b(sr), c(sr), one(sr);      // c and one: as a, but what a renders in one call they render in pieces, one of them frame by frame
             b.set_block_voices(false);
-            StubHook ha, hb;
+            StubHook ha, hb, hc, h1;
             const bool hooked = variant >= 4;
-            if (hooked) { a.set_lane_hook(&ha); b.set_lane_hook(&hb); a.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); b.set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); }
+            if (hooked) { a.set_lane_hook(&ha); b.set_lane_hook(&hb); c.set_lane_hook(&hc); one.set_lane_hook(&h1); for (AudioScheduler* x : {&a, &b, &c, &one}) x->set_clock_for_test([](void*) -> int64_t { return 0; }, nullptr); }
             const int32_t filt[24] = {1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
             const int32_t mixrow[16] = {3, 5, 8, 6, 6, 6, 6, 6, 4, 4, 0, 3, 100, 0, 0, 0};
-            if (variant & 1) { a.set_master_stage(false); b.set_master_stage(false); }
+            if (variant & 1) for (AudioScheduler* x : {&a, &b, &c, &one}) x->set_master_stage(false);
             uint64_t s2 = seed + uint64_t(variant) * 977 + uint64_t(sr);
             auto nx = [&s2]() { s2 ^= s2 << 13; s2 ^= s2 >> 7; s2 ^= s2 << 17; return s2; };
-            std::vector<float> oa, ob;
+            std::vector<float> oa, ob, oc, o1;
             int64_t frame = 1;
             for (int blk = 0; blk < 260; ++blk) {
                 if (blk % 3 == 0) {
@@ -567,17 +570,21 @@ static void voice_block_tests() {
                         rec[k * 5 + 3] = 1 + int(nx() % 400); rec[k * 5 + 4] = 1 + int(nx() % 15);
                     }
                     const int mf = int(nx() % 3);
-                    a.queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
-                    b.queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
+                    for (AudioScheduler* x : {&a, &b, &c, &one}) x->queue(rec, cnt, mf, frame, 0, hooked ? filt : nullptr, hooked ? mixrow : nullptr);
                     ++frame;
                 }
                 const int n = 1 + int(nx() % 1500);
                 std::vector<float> xa(static_cast<size_t>(n), 0.0f), xb(static_cast<size_t>(n), 0.0f);
-                a.note_callback(n, int64_t(blk) * 1000000); b.note_callback(n, int64_t(blk) * 1000000);
+                for (AudioScheduler* x : {&a, &b, &c, &one}) x->note_callback(n, int64_t(blk) * 1000000);
                 a.render(xa.data(), n); b.render(xb.data(), n);
+                std::vector<float> xc(static_cast<size_t>(n), 0.0f), x1(static_cast<size_t>(n), 0.0f);
+                for (int k = 0; k < n;) { const int m = std::min(n - k, 1 + int(cut() % (blk % 5 == 0 ? 7 : 211))); c.render(xc.data() + k, m); k += m; }
+                for (int k = 0; k < n; ++k) one.render(x1.data() + k, 1);
+                oc.insert(oc.end(), xc.begin(), xc.end()); o1.insert(o1.end(), x1.begin(), x1.end());
                 oa.insert(oa.end(), xa.begin(), xa.end()); ob.insert(ob.end(), xb.begin(), xb.end());
             }
             lane_n += ha.lane_n; rev_n += ha.rev_n; glue_n += ha.glue_n;
+            for (size_t i = 0; i < oa.size(); ++i) { if (std::memcmp(&oa[i], &oc[i], 4) != 0) ++cut_n; if (std::memcmp(&oa[i], &o1[i], 4) != 0) ++one_n; if (std::memcmp(&oa[i], &ob[i], 4) != 0) ++other_n; }
             total += long(oa.size());
             for (size_t i = 0; i < oa.size(); ++i) {
                 const double d = double(oa[i]) - ob[i], v = ob[i];
@@ -592,10 +599,13 @@ static void voice_block_tests() {
     CHECK(lane_n > 10000 && rev_n > 10000 && glue_n > 10000, "voice blocks: the filter, reverb and glue branches ran (%ld %ld %ld samples)", lane_n, rev_n, glue_n);
     const double raw = 10 * std::log10(raw_d / raw_s), peak = 20 * std::log10(raw_max / raw_top), full = 10 * std::log10(full_d / full_s);
     std::printf("voice blocks against frame by frame, %ld samples: %.1f dB without the master stage (largest single difference %.1f dB), %.1f dB with it\n", total, raw, peak, full);
-    // (the largest single difference sits at the edge of a saw or a square: voice_sample rounds its position to a float, as Chromium does, which is
-    // half a thousandth of an entry at most)
-    CHECK(raw < -90 && peak < -55, "voice blocks: a voice in runs sounds as frame by frame (%.1f dB, largest %.1f dB)", raw, peak);
-    CHECK(full < -60, "voice blocks: also behind the master compressor (%.1f dB)", full);
+    // exact: the sound does not depend on how the caller cuts it (the music plugin's bounce, and "stop and play again", rest on this)
+    std::printf("the same sound in other pieces: %ld of %ld samples differ, frame by frame %ld; control, the voices by the other arithmetic: %ld\n", cut_n, total, one_n, other_n);
+    CHECK(cut_n == 0, "voice blocks: blocks of any size give the same bits (%ld samples differ)", cut_n);
+    CHECK(one_n == 0, "voice blocks: one frame at a time gives the same bits (%ld samples differ)", one_n);
+    CHECK(other_n > 1000, "voice blocks, control: the comparison of bits sees another arithmetic (%ld samples)", other_n);
+    CHECK(raw < -120 && peak < -95, "voice blocks: a voice in runs sounds as frame by frame (%.1f dB, largest %.1f dB)", raw, peak);
+    CHECK(full < -120, "voice blocks: also behind the master compressor (%.1f dB)", full);
 }
 
 // The loops of pocket_audio_kern.hpp: the vector form and the plain one give the same bits (on a machine without NEON both are the plain one and
@@ -665,6 +675,7 @@ static void compressor_block_tests() {
             const int k = 1 + int(next() % 700);
             const double am = (b / 200) % 5 == 4 ? 0.0 : 0.05 * ((b / 200) % 5 + 1) * (b % 7 ? 1 : 3);
             for (int i = 0; i < k; ++i) { ph += 0.0137; x[i] = am == 0.0 ? 0.0f : float(am * std::sin(ph * 6.28) + am * 0.3 * std::sin(ph * 41)); }
+            if (am == 0.0 && b % 200 == 190) x[int(next() % unsigned(k))] = 0.3f;      // one sample in the middle of the silence, when the compressor has come to rest
             float y[700];
             std::memcpy(y, x, sizeof(float) * size_t(k));
             q.process_block(y, k);

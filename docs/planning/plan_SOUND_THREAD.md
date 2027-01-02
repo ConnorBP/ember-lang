@@ -1,0 +1,80 @@
+# The sound thread of the handheld
+
+Built on `perf/sound-thread` from 2027-01-01. What one hears is meant to be the same; what it costs is not.
+
+## 1. Why, and what came of it
+
+Ridge Run and Cinder Run, the two games that are played most, got filters for their music in December, and with them the sound thread of the handheld (four slow ARM cores, 1.3 GHz) took nearly a quarter of a core. Measured on the ANS13 in real play, processor time of the sound thread in milliseconds a second (a picture is a 60th of it):
+
+| | before (`addd8f96`) | filters in blocks | and the generator, the voices, the mixer |
+|---|---|---|---|
+| Ridge Run | 231.0 (3.85 a picture) | 126.0 | 71.4 (1.19 a picture) |
+| Cinder Run | 280.0 (4.67 a picture) | 151.5 | 83.5 (1.39 a picture) |
+| the synth and its filters alone, Ridge Run `drive` | 194 | 79 | 27 |
+
+Of the 71 milliseconds that are left about 30 belong to the way from our samples to the speaker (section 5). No block came late in any of the runs.
+
+In the browser a filtered lane takes half of what it took (Node 22 on the build machine, quality 1, one lane: Howl 33 to 16 ms a second, Cascade 41 to 21, Squelch 46 to 23, Prism 56 to 36).
+
+## 2. Where the time went
+
+Counted under QEMU for Ridge Run's `drive`, instructions a sample: the filter 2,337 and, in natives it called, another 330; the voices 190; the master compressor 90 and about 200 in the C library's sine, exponential, logarithm and power. The core starts one instruction a cycle, a multiplication's result comes four cycles later and a division of doubles holds everything for 19 (`plan_ARM_SPEED.md`), so counts are close to times here. Three causes:
+
+1. **The filters worked out for every sample what is the same for thousands**: seven smoothers, two exponentials for gains that stand still, a tangent and an exponential for the cutoff, and ten divisions for two equations.
+2. **The generator of ARM64 code keeps every value on the stack** and lets each operation fetch its two operands from there. That suits games. In a loop of a hundred multiplications three instructions of four moved numbers about.
+3. **The compressor asked the C library** for five functions at every loud sample, and the voices were rendered one frame at a time.
+
+## 3. The filters (`examples/filters`)
+
+Still Ember scripts, run by the engine itself; the web takes the same ones as WebAssembly.
+
+- They work on runs of up to 64 frames (`fx_run` in `parts/shared_b.ember`): the knobs are looked at, the cutoff's gain is worked out for each frame, and then the channel goes through the filter in one loop that keeps its state in locals (`fx_core` of each filter). While a knob is still on its way a run is one frame long, so the smoothing is what it was. What comes out does not depend on how the host cuts the sound into blocks; the lab checks that.
+- A smoother ends on its target (at a distance of 1e-7) instead of creeping up to it for ever.
+- The cutoff moves with every note, so its gain is needed for every frame: `fx_gain` writes the exponential and the tangent out as polynomials (relative error 7e-9 and 1e-11).
+- The equations are the same. The secant gains of the limiters are fractions, and carried along as fractions a sample of Howl needs one division where it had ten; Cascade and Squelch put the divisions of a solution over one common denominator (four and five where there were twenty and more).
+- The half-band filter of quality 1 uses its symmetry (18 products for 36 taps) and a straight window instead of a ring.
+
+The state a plugin host saves keeps its layout.
+
+## 4. The engine
+
+- **`src/thin_emit_arm64_num.cpp`, a second ARM64 generator for functions that only work with numbers** (option `audio.num`; only `ember_aot` switches it on, for our own six scripts). Every value, constant and array address lives in a register for as long as it is needed (graph colouring over the function), operations name their three registers, the instructions of a block are put in an order in which a result is not waited for, a loop has one jump a turn, and the checks of `audio_load_sample` that are the same for every sample leave the loop. Howl: 798 to 241 instructions a sample, from the same script. It computes the same bits: the same operations on the same operands, nothing fused or reordered, the same traps. It knows 64-bit whole numbers, both floats, bools, global arrays, script and native calls; a function with anything else goes to the ordinary generator. `tests/emit_arm64_num_test.cpp` compares the two on programs made by chance and on shapes chance seldom makes.
+- **Voices, mixer and compressor** (`console/native/pocket_audio*.hpp`): runs of up to 64 frames, four samples at a time, with NEON and with plain C++ that gives the same bits (`pocket_audio_kern.hpp`). A voice's place in its wave table is a 32-bit number that starts exact in every run, its envelope comes in straight lines and decays. The runs are counted from the note's own first frame, not from where the caller's block begins: when a block ends inside a run, the rest waits in the voice, and a slurred note that takes over in the middle of one works the run's first frames out again. So the sound has the same bits for blocks of any size, which the music plugin promises (its bounce, "stop and play again", its comparison with the console). In a slide of the pitch a run is only as long as the bend inside it stays below the rounding the old code had anyway. (For a day the runs did begin with the caller's block. It was cheaper by 0.2 million instructions a second, which is nothing, and the plugin's test found it.) The compressor's detector and gain stay a chain from sample to sample; its sine is a polynomial, its exponential is ours, and the logarithm and the power are only asked for where the level is reduced by more than 2 dB.
+- **32-bit stereo for the device** on the handhelds: our floats used to be turned into the card's numbers by ALSA, one sample at a time. That saved little (72.6 to 71.4 ms a second).
+
+The sound is the same bit for bit on x64 and ARM64 (ten renderings compared).
+
+## 5. What is left: the way to the speaker
+
+On the ANS13 our samples go through ALSA's `plug`, `softvol` (the control `Master`, which the system's volume keys turn as far as we can tell from the mixer's list; not tried) and `dmix`. With silence only, measured by a small program: 28 to 34 ms a second for every form through this way, 6 past it. About a quarter of the whole thread sits at one address in ALSA's library, which we read as the place where `dmix` reads the card's buffer back sample by sample. Going past it would most likely put the volume keys out of use, so it stays.
+
+## 6. Is it the same sound?
+
+`console_run CART --audio FILE --audio-mix` writes down what a cart asks for; `pocket_sound_cost FILE --out X` plays that through the synth with the handheld's settings; `sound_compare A B` says how far two such files are apart. 130 of the games' tunes and cues (the eight lands of Cairnlight by day and by night among them), 20 tunes made to use every filter, the reverb, the glue and the ducking, and two minutes of Ridge Run and of Cinder Run as they are played, all against `addd8f96`:
+
+- The filters alone: the largest single difference in any of the 152 is 117 dB below the music.
+- Everything, before the master compressor: 87 dB below.
+- Everything, behind it: 60 dB below or less in all 152, and in most of them far less.
+- The same with mutes, a pause, a game change and two changes of the loudness in between: no new difference, no click. (One tune reads -59 dB there: it is the difference it has anyway, measured against a tune the script has made quieter.)
+
+The master compressor is the one part that can make more of a last digit. It decides every 32 samples whether it takes the level back or lets it rise, and where that is a close call the last digit of a float decides. In an earlier state of this work that happened in Iron Crater's `battle`, at one place of its loop, so every 9.6 seconds: the level was off by 0.01 dB and the difference faded, above -60 dB for 24 milliseconds, the largest single one at -47.6 dB. It was accepted on those facts. In the state as built it does not happen, by luck and not by design: any change of the arithmetic in front of the compressor can bring such a place about, another C library too.
+
+**The pins** in `console/tests/audio_dump_golden.txt` are hashes of 16-bit samples and change with the last digit, so all three rows are new. The column for glibc 2.43 is empty until somebody reads the values from a run there; without it the test on that system asks only for the same sound twice.
+
+## 7. Tools
+
+| | |
+|---|---|
+| `pocket_sound_cost DUMP` | the cost of each part (voices, lanes, reverb, glue, master) of a real tune, in ms a second; with `--out` its samples; `--script` for mutes, pauses, game changes |
+| `sound_compare A B`, `--selftest` | the same to an ear? with its controls |
+| `console_run --audio FILE --audio-mix` | the records, the filter table and the mix table of every tick |
+| `EMBER_AOT_JIT=2` at build time | the filters by the ordinary generator, to compare with |
+| `EMBER_POCKET_AUDIO_FORMAT=float` or `s32` | what the device is given |
+
+## 8. Lessons
+
+- **Count before you think.** The guess was that the filter's equations are dear. They were a third of it; the rest was work nobody needed and numbers carried to and fro.
+- **The language was the brake in the end, not the script.** After the script was as lean as it gets, three instructions of four were still the generator's.
+- **A hot address is not a cause.** One address in ALSA's library took much of the thread, and the change of format was blamed. The other format changed next to nothing, so it has to be something behind it.
+- **Before an exact test is loosened, ask who relies on it.** The synth's test said that blocks of any size sound the same to the bit. It was in the way of the runs and was softened to "90 dB below"; the music plugin had built a promise on it.
+- **An exact comparison is worth keeping as long as it can be had.** The filters were compared without the voices, the voices without the compressor, and so the one tune that stood out for a while could be explained.

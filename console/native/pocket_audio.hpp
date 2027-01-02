@@ -88,7 +88,7 @@ struct LaneHook {
                               int /*duck_amt*/, int /*duck_rel_ms*/, uint32_t /*kick_trig*/) {}
 };
 
-struct Voice {
+struct VoiceState {
     int lane = 0;           // 0 = dry, 1..3 = the lead, bass or arpeggio bus of a filter
     int mix_lane = 0;       // 0 = untagged, 1..4 = lead/bass/arp/pad, 5 = drums-kick, 6 = drums-snare/hat
     bool active = false;
@@ -109,6 +109,16 @@ struct Voice {
     uint64_t born = 0;
     double sweep_end = 0.0; // frame at which the pitch sweep ends: d for a plain note, the glide for a slide (plan_MUSIC_SLIDE 7)
     double level = 0.0;     // the envelope level of the last frame rendered (the start of a continuation's linear move)
+};
+
+// A voice is worked out in runs of kRun frames counted from its note's own first frame, whatever blocks the caller asks for, so that the sound
+// does not depend on how it is cut (the music plugin promises that, and so does a bounce against what was heard). When a block ends inside a run,
+// the state is already the one at the run's end, `left` frames lie ready at the end of `ahead`, and `at` is the state the run began with.
+struct Voice : VoiceState {
+    static constexpr int kRun = 64;      // frames of one voice at once (a multiple of four; the position in the table starts exact in each run)
+    int left = 0, run = 0;
+    VoiceState at;
+    alignas(16) float ahead[kRun];
 };
 
 class AudioScheduler {
@@ -643,6 +653,7 @@ private:
                 }
             }
             slot = (oldest_music >= 0) ? oldest_music : oldest_any;
+            voice_settle(voices_[slot]);
             if (voices_[slot].level > 1e-3) ++cut_notes_;
         }
         const int jl = join_lane(p, true);
@@ -684,6 +695,7 @@ private:
             if (voices_[v].is_music && (oldest_music < 0 || voices_[v].born < voices_[oldest_music].born)) oldest_music = v;
         }
         const int victim = oldest_music >= 0 ? oldest_music : oldest_any;
+        voice_settle(voices_[victim]);
         if (voices_[victim].level > 1e-3) ++cut_notes_;
         return victim;
     }
@@ -700,6 +712,7 @@ private:
         if (cont) {
             slot = tie_;
             Voice& v = voices_[slot];
+            voice_settle(v);
             if (v.lane > 0 && p.lane == v.lane && hook_) hook_->start(v.lane - 1, p.fset, p.f1, false);   // settings follow; the envelope runs on (legato)
             v.env.init_ext(p.peak, v.level, p.ms, p.hold, 5.0, sr_);
             v.n = 0;
@@ -795,7 +808,7 @@ private:
         return x * env;
     }
 
-    static constexpr int kRun = 64;      // frames of one voice at once (a multiple of four; the position in the table starts exact in each run)
+    static constexpr int kRun = Voice::kRun;
     // The bare wave of a tonal voice, cnt frames (a multiple of four, at most kRun): voice_sample's table reading with the position in 32 bits
     // and float arithmetic (kern::tone). f, pitch and the position move on as they do there.
     void wave_run(Voice& vc, float* out, int cnt) {
@@ -894,9 +907,42 @@ private:
     }
 
     // `cnt` frames of one voice (cnt <= env.stop - n) as floats in out[0, cnt): what cnt calls of voice_sample return, to within -90 dB of the voice
-    // (float instead of double arithmetic, and a position in the wave table that is finer than voice_sample's). The few frames around the end of a
-    // sweep, the last ones of a block that are no multiple of four and the notes of 1 to 4 ms go through voice_sample itself.
+    // (float instead of double arithmetic, and a position in the wave table that is finer than voice_sample's), and the same bits however the
+    // caller cuts them. vc.n counts the frames handed out.
     void voice_block(Voice& vc, float* out, int cnt) {
+        int k = 0;
+        if (vc.left > 0) {
+            k = std::min(cnt, vc.left);
+            std::memcpy(out, vc.ahead + (vc.run - vc.left), size_t(k) * sizeof(float));
+            vc.left -= k;
+        }
+        const int64_t n0 = vc.n;
+        while (k < cnt) {      // here a run begins
+            vc.n = n0 + k;
+            const int m = int(std::min<int64_t>(kRun, vc.env.stop - vc.n));
+            if (m <= cnt - k) { voice_run(vc, out + k, m); k += m; continue; }
+            vc.at = vc;
+            voice_run(vc, vc.ahead, m);
+            vc.run = m;
+            vc.left = m - (cnt - k);
+            std::memcpy(out + k, vc.ahead, size_t(cnt - k) * sizeof(float));
+            k = cnt;
+        }
+        vc.n = n0 + cnt;
+    }
+    // The state as it is at the last frame handed out (a slurred note goes on from there), not at the end of the run begun: the run's first
+    // frames once more from its beginning. The run is over with that.
+    void voice_settle(Voice& vc) {
+        if (vc.left <= 0) return;
+        const int m = vc.run - vc.left;
+        static_cast<VoiceState&>(vc) = vc.at;
+        voice_run(vc, vc.ahead, m);
+        vc.left = 0;
+    }
+
+    // One run: cnt frames (at most kRun) from vc.n on. What comes out, and the state after it, hang on the state before it and on cnt alone. The few
+    // frames around the end of a sweep, the last ones of a run that is no multiple of four and the notes of 1 to 4 ms go through voice_sample itself.
+    void voice_run(Voice& vc, float* out, int cnt) {
         int k = 0;
         const bool pieces = vc.env.ext || vc.env.h >= vc.env.a;
         while (k < cnt) {
@@ -905,7 +951,12 @@ private:
             else if (vc.wave != 4) {
                 if (vc.fmul != 1.0) {
                     const double left = vc.sweep_end - 1.0 - double(vc.n);      // frames before the one that ends the sweep
-                    m = std::max(vc.f0, vc.f1) > 0.5 * sr_ ? 0 : left >= 16.0 && m >= 16 ? 16 : left >= 4.0 && m >= 4 ? 4 : 0;
+                    // wave_run takes the steps of a sweep for a straight row. They are a geometric one, and after m frames the position is off by
+                    // step * (fmul - 1)^2 * m^3 / 6 entries: a run is only so long that this stays below what voice_sample's own rounding makes.
+                    const double bend = vc.f * sh_->tables.rate_scale * (vc.fmul - 1.0) * (vc.fmul - 1.0) * (1.0 / 6.0);
+                    const int most = m;
+                    m = std::max(vc.f0, vc.f1) > 0.5 * sr_ ? 0 : 16;
+                    while (m > 0 && (m > most || double(m) > left || bend * double(m * m * m) > 0.0005)) m = m > 4 ? m >> 1 : 0;
                     // a run reads two tables: none over the point where the sweep goes on to the next one
                     const float top = float(sh_->tables.ranges - 1), last = vc.pitch + float(m - 1) * vc.pstep;
                     if (m > 0 && int(std::clamp(vc.pitch, 0.0f, top)) != int(std::clamp(last, 0.0f, top))) m = 0;
@@ -1102,7 +1153,9 @@ private:
         }
         for (int c = from; c < to; c += kChunk) {
             const int n = std::min(kChunk, to - c);
+            // music and effects in two sums, added at the end, as in mix_lanes: which of the two ways a block goes can hang on how the sound is cut
             std::memset(sum_, 0, size_t(n) * sizeof(float));
+            std::memset(sfx_, 0, size_t(n) * sizeof(float));
             for (int v = 0; v < kMaxVoices + (soft_any ? kMaxSoftVoices : 0); ++v) {
                 Voice& vc = v < kMaxVoices ? voices_[v] : soft_voices_[v - kMaxVoices];
                 if (!vc.active) continue;
@@ -1110,10 +1163,10 @@ private:
                 if (cnt <= 0) { vc.active = false; continue; }
                 voice_block(vc, vx_, cnt);
                 if (cnt < n) vc.active = false;
-                kern::add(sum_, vx_, cnt);
+                kern::add(v < kMaxVoices && vc.is_music ? sum_ : sfx_, vx_, cnt);
             }
             const float master = kMaster * user_gain.load(std::memory_order_relaxed);
-            kern::add_scaled(out + c, sum_, master, n);      // (out is silent up to here)
+            kern::sum_scaled(out + c, sum_, sfx_, master, n);
             if (master_stage_) comp_.process_block(out + c, n);
             kern::clip(out + c, n);                            // a safety net only: the compressor keeps the game under ~0.9
         }
