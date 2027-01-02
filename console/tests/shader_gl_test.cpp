@@ -2570,7 +2570,7 @@ void endless_gpu_tests(ShaderGl& sg, const std::string& repo, const std::string&
   }
   // ---- 4. a walk with a small upload budget: the near view ends where the land is ready ----
   {
-    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 100000;   // (500,000 before a host could send parts of pieces: with them the copy no longer lags at that)
+    const int budget = std::getenv("EP_BUDGET") ? std::atoi(std::getenv("EP_BUDGET")) : 60000;   // (500,000 before a host could send parts of pieces: with them the copy does not lag at that, nor at 100,000)
     EPose p; p.yaw = 300; p.walk = 128;
     const std::string cart = ecart_for(p);
     const int kTicks = 70, kEvery = 5;
