@@ -8,7 +8,7 @@
 // connection while counting what asks, and the page target is offline too (CDP Network.emulateNetworkConditions, which leaves the worker's
 // own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
 // server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
-// Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), register, offline, js, update.
+// Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), register, offline, js, clock (the first tick), update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -220,6 +220,25 @@ try {
     const strays = strayRequests();
     check(strays.length === 0, 'offline with ?js=1: only navigations reached the server (' + strays.slice(0, 3).map((s) => s.path).join(' ') + ')');
     await setOffline(false);
+  });
+
+  await sect('clock', async () => {
+    console.log('== a game begins when it can, not after the time its compile took once more (load ' + load() + ')');
+    // The page sets its clock after the compile; the browser gives the next picture the time it was due, from before. The pictures are counted here, not the time: HELLO needs no store.
+    const script = await g.send('Page.addScriptToEvaluateOnNewDocument', { source: `(function () { const real = window.requestAnimationFrame; let old = false; window.__after = 0; window.__first = -1;
+      window.requestAnimationFrame = function (f) { return real.call(window, function (t) {
+        if (f.name !== 'frame') { f(t); return; }
+        const S = window.EP && EP.App ? EP.App.state : {}, ready = !!S.loaded && document.getElementById('ovLoading').hidden;
+        if (ready) window.__after++;
+        if (ready && !old) { old = true; t -= 5000; }
+        f(t);
+        if (ready && window.__first < 0 && EP.App.M._ec_stat(0) > 0) window.__first = window.__after;
+      }); }; })();` });
+    await g.nav(APP + '?cart=hello'); await booted();
+    check(await wait('window.__first > 0 || window.__after > 200', 60000), 'pictures came');
+    const first = await ev('window.__first');
+    check(first > 0 && first <= 20, 'the first tick comes with one of the first pictures, also when the browser gives the first one an old time (picture ' + first + ')');
+    await g.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.identifier });
   });
 
   await sect('update', async () => {

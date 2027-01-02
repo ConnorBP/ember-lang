@@ -3580,7 +3580,7 @@
   function onTrap() { showTrap(); }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }
-    acc += Math.min(now - last, 250); last = now;
+    if (now > last) { acc += Math.min(now - last, 250); last = now; }   // (the first picture after a compile may carry a time from before it: that is no time to wait off)
     const t0 = performance.now();
     if (renderer.hostTurn) renderer.hostTurn();
     let steps = 0;
