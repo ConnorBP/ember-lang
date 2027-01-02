@@ -55,8 +55,8 @@ const serve = (port) => http.createServer((q, r) => {
   if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404, { 'content-type': 'text/plain' }); r.end('not here'); return; }
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   let b = fs.readFileSync(f);
-  if (brokenImport && u === '/world_file.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
-  if (brokenNumber && u === '/world_file.js') { const t = b.toString(), m = 'if (u.length >= 19 && '; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'if (false && ')); }
+  if (brokenImport && u === '/app.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js (inside app.js) any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
+  if (brokenNumber && u === '/app.js') { const t = b.toString(), m = 'if (u.length >= 19 && '; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js (inside app.js) any more'); b = Buffer.from(t.replace(m, 'if (false && ')); }
   if (looseForgotten && u === '/app.js') { const t = b.toString(), m = 'if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }'; if (t.split(m).length !== 2) throw new Error('the control does not fit app.js any more'); b = Buffer.from(t.replace(m, '')); }
   r.end(b);
 }).listen(port, '127.0.0.1');
