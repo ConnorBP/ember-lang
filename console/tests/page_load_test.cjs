@@ -99,7 +99,9 @@ function page(program, glue) {   // a window with the start script's results; gl
     await next.ready('hello'); next.offer(N, 'hello');
     check(N.offered === 5 && N.HEAPU8.slice(100, 105).join() === '9,8,7,6,5', 'the next visit offers the same bytes');
     N.offered = null; next.offer(N, 'hello');
-    check(N.offered === null, 'for one load');
+    check(N.offered === 5, 'and, as it is small, again when the game is opened a second time in the same visit');
+    { const L = engine(); L.HEAPU8 = new Uint8Array(400000); await next.keep('big', new Uint8Array(300000)); await next.ready('big'); next.offer(L, 'big'); const one = L.offered; L.offered = null; next.offer(L, 'big'); check(one === 300000 && L.offered === null, 'a large one is offered once and not held in memory');
+      const was = (await next.ready('hello'), next.offer(N, 'hello'), N.offered); N.left = 0; N.HEAPU8.set([1, 1, 1, 1, 1], 200); N.build++; next.offer(N, 'hello'); while (next.step(N, 2) === 0); N.HEAPU8.fill(0); next.offer(N, 'hello'); check(was === 5 && N.HEAPU8.slice(100, 105).join() === '1,1,1,1,1', 'one that was made anew takes the place of the one at hand'); await rest(); }
     const other = load(win(sh)).made('b2'), O = engine();
     await other.ready('hello'); other.offer(O, 'hello');
     check(O.offered === null, 'a program of another build finds nothing');

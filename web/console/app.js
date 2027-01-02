@@ -3566,7 +3566,7 @@
   let gameShown = false;
   function firstShown() {
     gameShown = true;
-    requestAnimationFrame(function () { setTimeout(function () { document.dispatchEvent(new Event('ember-shown')); fetchRestQuietly(); }, 0); });
+    requestAnimationFrame(function () { setTimeout(function () { document.dispatchEvent(new Event('ember-shown')); fetchRestQuietly(); if (madeGames) madeGames.ready('launcher'); }, 0); });
   }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }

@@ -60,7 +60,7 @@
   //   ready(id)          a promise that settles when the entry is here or there is none (never an error, never longer than a second)
   //   offer(M, id)       before a cold load; id null: this game is not kept (a shared cart, a frame)
   //   step(M, ms)        beside the running game, once nothing else is to do: makes its entry, a piece at a time. -1: nothing (left) to do
-  const KEEP = 40, PREFIX = 'ember-made-';
+  const KEEP = 40, PREFIX = 'ember-made-', HOLD = 200000;   // (one of up to HOLD bytes stays at hand for the next time in the same visit: the launcher, above all)
   function made(build) {
     const have = new Map(), name = PREFIX + build;
     let now = null, off = !build || !root.caches || !root.Response || root.top !== root.self;   // (a page in a frame keeps nothing)
@@ -81,7 +81,7 @@
       if (off || id === null || typeof M._ec_image_buffer !== 'function') return;
       now = { id: id, build: -1 };
       const b = have.get(id), p = b ? M._ec_image_buffer(b.length) : 0;
-      have.delete(id);
+      if (b && b.length > HOLD) have.delete(id);
       if (p) M.HEAPU8.set(b, p);
     }
     function step(M, ms) {
@@ -92,7 +92,7 @@
       const n = M._ec_image_step(ms);
       if (n === 0) return 0;
       const id = now.id; now = null;
-      if (n > 0) { const p = M._ec_image_made(), bytes = M.HEAPU8.slice(p, p + n); M._ec_image_drop(); keep(id, bytes); }
+      if (n > 0) { const p = M._ec_image_made(), bytes = M.HEAPU8.slice(p, p + n); M._ec_image_drop(); if (n > HOLD) have.delete(id); else have.set(id, bytes); keep(id, bytes); }
       return -1;
     }
     function keep(id, bytes) {

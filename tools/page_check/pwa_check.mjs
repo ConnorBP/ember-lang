@@ -205,6 +205,9 @@ try {
     const renewed = async () => { for (let t = 0; t < 30000; t += 300) { if (same(await whole())) return true; await sleep(300); } return false; };
     await setOffline(true);
     check(await open('?cart=ember_pong') && await used() === 1 && await ev('EP.App.step(2, 60)') === 60 && await ev('!EP.App.state.trapped && EP.App.state.errCount === 0'), 'the next visit starts from it, offline too, and the game runs');
+    await wait('EP.App.shown === true'); await sleep(3000);   // (the launcher's entry is read after the first picture; nothing on the page says when)
+    await ev("(function () { const s = document.getElementById('cartPick'); s.value = 'launcher'; s.dispatchEvent(new Event('change')); return 1; })()");
+    check(await wait("EP.App.state.cartId === 'launcher' && EP.App.state.loaded") && await used() === 1, 'and the way back to the launcher starts from its entry');
     await setOffline(false);
     const put = async (bytes) => { await probe(); await evp(entry('ember_pong') + ".then(function (x) { return x.c.put('" + APP + "made/ember_pong', new Response(new Uint8Array(" + JSON.stringify(bytes) + "))); }).then(function () { return 1; })"); };   // (from a page that writes none itself)
     for (const [what, bytes] of [['one byte of it is changed', old.map((v, i) => i === old.length >> 1 ? v ^ 4 : v)], ['it was cut short', old.slice(0, 5000)], ['it is of no form at all', Array.from(Buffer.from('<!DOCTYPE html>'))]]) {
