@@ -157,6 +157,18 @@ void by_hand(const char* what, int fault, const Maker& m, int64_t budget = 5000)
 }
 
 void hand_made() {
+    {   // a cast that names no type, for nobody: the canonical handler traps
+        Maker m;
+        m.konst(1, 5); m.op(ThinOp::Cast, 0, 0, 0, nullptr); m.ret(1);
+        by_hand("a cast without a type and without a target", 0, m);
+        ok(run({m.f}, bc::BF_None).trapped, "a cast without a type traps");
+    }
+    {   // two words do not come back from a native: the register behind the result keeps what it held
+        Maker m;
+        m.konst(3, 1000); m.konst(1, 1); m.native("add3", 2, {1, 1, 1}, &kSliceI64); m.ret(3);
+        by_hand("a native whose result is a slice", 0, m);
+        ok(run({m.f}, bc::BF_None).trapped, "a native whose result is a slice traps");
+    }
     {   // x = 5; v = x; x = 9; w = x; return v * 100 + w
         Maker m;
         m.konst(1, 5); m.store(-16, 1); m.load(2, -16); m.konst(3, 9); m.store(-16, 3); m.load(4, -16);

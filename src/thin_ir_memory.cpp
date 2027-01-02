@@ -20,6 +20,14 @@
 // The code generators decide while they write the code where a register lives: in the place of the definition written last. So a
 // register with several definitions is handed from one block to the next only if all of them have one place and one width
 // (Fn::split_), and it is either always one word or always the first of two.
+//
+// The interpreter's decoder (the head of thin_interp_bc.hpp) takes some things for granted that the lowering always does. Of loaded code
+// they are asked here:
+//   * the number of a block is its place in the function (Fn::prepare): native code jumps by the number, the interpreter by the place;
+//   * an address in the frame only goes up from where it was taken (may_touch, add): below it the decoder keeps words in registers;
+//   * a number is loaded or stored behind an address with a width of 1, 2, 4 or 8, and an index has a step of at least 1;
+//   * a cast names its type;
+//   * the second word of a slice that is passed is the register behind the first one, or that one is as good (call).
 #include "thin_ir_memory.hpp"
 
 #include "ast.hpp"
@@ -190,6 +198,7 @@ private:
     std::vector<std::vector<size_t>> succs_;
     std::vector<uint8_t> in_cycle_, catches_;
     std::set<VReg> split_;                                  // registers whose definitions do not all leave the value in one place
+    bool displaced_ = false;                                // a block whose number is not its place
     bool mixed_ = false;                                    // one of them is a single word here and the first of two there
     std::vector<VReg> crossing_;                            // the registers a block may read from another one, in order
     std::vector<uint32_t> visits_;                          // how often a block's head was joined
@@ -434,6 +443,15 @@ private:
         const Val p = reg(s, v);
         return second == v + 1 && !p.paired ? Pair{} : prove(s, p, reg(s, second), t, sid);
     }
+    // The second register of a slice gets a value of its own. The lowering only ever loads the same length once more. Another value would
+    // be the slice's length for some (the decoder of the interpreter takes the register) and not for others (native code and the canonical
+    // handlers take the word that came with the first one), so it is refused.
+    void anew(State& s, VReg d, const Val& v) {
+        if (d < 2 || !reg(s, d - 1).paired) return;
+        const Val was = reg(s, d);
+        const bool same = v.kind == was.kind && ((v.kind == Kind::SliceLen && v.sid == was.sid) || (v.kind == Kind::Const && v.lo == was.lo) || (v.vn != 0 && v.vn == was.vn));
+        if (!same) no("the second register of a slice gets another value");
+    }
     // Two words that were stored one after the other and make a part of a slice: from now on a slice of its own.
     void join_words(State& s, int64_t at, uint32_t sid) {
         const Val p = slot(s, at), n = slot(s, at + 8);
@@ -463,6 +481,7 @@ private:
         if (!near(disp) || !near(span)) return no(w + " displacement overflow");
         switch (p.kind) {
         case Kind::Frame:
+            if (disp < 0) return no(w + " goes below the place its address was taken from");
             if (!frame_ok(p.lo + disp, p.hi + disp + span))
                 return no(w + " frame access [" + std::to_string(p.lo + disp) + ", " + std::to_string(p.hi + disp + span) + ") outside frame [-" +
                           std::to_string(f_.frame.frame_size) + ", 0) or overlaps saved register slot (RV10)");
@@ -515,7 +534,7 @@ private:
     bool leave(State& s, const ThinTerm& t);
     void branch(State& s, const Val& c, bool taken) const;
     void define(State& s, size_t b, size_t i, const ThinInstr& in, Val v);
-    void define_pair(State& s, const ThinInstr& in, const Pair& p);
+    void define_pair(State& s, const ThinInstr& in, const Pair& p, Val first = {}, Val second = {});
     void meet(State& into, const State& from, size_t block);
     Val meet(const Val& x, const Val& y) const;
     bool pair_known(const Val& p, const Val& n) const {
@@ -538,6 +557,7 @@ void Fn::define(State& s, size_t b, size_t i, const ThinInstr& in, Val v) {
     const bool number = !(t && t->is_float());
     const bool plain = v.kind == Kind::Any || v.kind == Kind::Scaled || v.kind == Kind::PlusOne || v.kind == Kind::SubLen || v.kind == Kind::Cond;
     if (plain && v.vn == 0 && number) v.vn = id(b, i);
+    anew(s, in.dst, v);
     set_reg(s, in.dst, v);
     int64_t lo = 0, hi = 0;
     if (value_home(in, &lo, &hi) && !(in.op == ThinOp::LoadFrame && in.src1 == 0)) {
@@ -548,18 +568,21 @@ void Fn::define(State& s, size_t b, size_t i, const ThinInstr& in, Val v) {
         name(s, in.meta.frame_off, int64_t(in.meta.frame_off) + 16, in.dst);
     }
 }
-void Fn::define_pair(State& s, const ThinInstr& in, const Pair& p) {
+// Two words: a proven slice, or else what is known of each.
+void Fn::define_pair(State& s, const ThinInstr& in, const Pair& p, Val first, Val second) {
     if (in.dst == 0) return;
-    set_reg(s, in.dst, p.ok ? p.ptr : Val{});
-    set_reg(s, in.dst + 1, p.ok ? p.len : Val{});
-    if (p.ok && in.dst < s.regs.size()) s.regs[in.dst].paired = true;
+    first.paired = second.paired = false;
+    set_reg(s, in.dst, p.ok ? p.ptr : first);
+    set_reg(s, in.dst + 1, p.ok ? p.len : second);
+    if (in.dst < s.regs.size()) s.regs[in.dst].paired = true;
     // the place named for the result: only some operations are sure to write both words there, the others leave it open
     const int64_t fo = in.meta.frame_off;
     if (fo == 0 || in.op == ThinOp::MakeSlice || (in.op == ThinOp::LoadFrame && in.src1 == 0)) return;
     const bool written = in.op == ThinOp::Move || in.op == ThinOp::ConstStringRef || (in.op == ThinOp::StringDecrypt && in.meta.data_temp_off != 0) || is_call(in.op);
     if (!frame_ok(fo, fo + 16)) no("a result is written outside frame or over saved register slot");
     name(s, fo, fo + 16, in.dst, true);
-    if (written) set_slots(s, fo, p);
+    if (written && p.ok) set_slots(s, fo, p);
+    else if (written) { set_slot(s, fo, first); set_slot(s, fo + 8, second); }
 }
 
 Val Fn::add(State& s, const Val& x, const Val& y, const Type* t) {
@@ -568,6 +591,7 @@ Val Fn::add(State& s, const Val& x, const Val& y, const Type* t) {
     if (x.kind == Kind::Const && y.kind == Kind::Const) return Val::constant(int64_t(uint64_t(x.lo) + uint64_t(y.lo)));
     if (x.kind == Kind::Const) return add(s, y, x, t);
     const bool k = y.kind == Kind::Const && near(y.lo);
+    if (x.kind == Kind::Frame && k && y.lo < 0) return r;      // (addresses in the frame only go up)
     if ((x.kind == Kind::Frame || x.kind == Kind::Global) && k && near(x.lo + y.lo) && near(x.hi + y.lo)) {
         r = Val::place(x.kind, x.lo + y.lo, x.hi + y.lo);
         return r;
@@ -607,7 +631,9 @@ Val Fn::index(State& s, const ThinInstr& in, bool& ok) {
     if (in.src1 != 0) base = reg(s, in.src1);
     else if (in.meta.base_kind == AbsFixup::GlobalsBase) base = Val::place(Kind::Global, in.meta.addend, in.meta.addend);
     else base = Val::place(Kind::Frame, in.meta.frame_off, in.meta.frame_off);
-    const int64_t stride = in.meta.width > 1 ? in.meta.width : 1;      // as the code generators scale it
+    ok = false;
+    if (in.meta.width < 1) { no("IndexAddr without a step"); return {}; }
+    const int64_t stride = in.meta.width;
     const uint64_t named = size_of(in.meta.type);
     const int64_t esz = named > 0 ? int64_t(named) : stride;
     const Val at = in.src2 ? reg(s, in.src2) : Val::constant(in.imm.i);
@@ -685,7 +711,7 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
         const VReg second = k + 1 < in.args.size() ? in.args[k + 1] : VReg(v + 1);
         ++k;
         const Pair p = prove_regs(s, v, second, t, id(b, i, 4));
-        if (!p.ok) return no("call argument is a slice that is not proven");
+        if (!p.ok || (second != v + 1 && !prove_regs(s, v, v + 1, t, id(b, i, 5)).ok)) return no("call argument is a slice that is not proven");
         if (p.ptr.read_only && !reads_only) return no("call argument is a read-only slice and the callee may write it");
         if (native && t->elem && size_of(t->elem.get()) > 0) {
             std::vector<std::pair<int64_t, const Type*>> inner;
@@ -722,7 +748,7 @@ bool Fn::call(State& s, size_t b, size_t i, const ThinInstr& in) {
             ++k;
         }
     }
-    if (in.dst == 0 || ret_agg) { if (in.dst) set_reg(s, in.dst, {}); return true; }
+    if (in.dst == 0 || ret_agg) { if (in.dst) { anew(s, in.dst, {}); set_reg(s, in.dst, {}); } return true; }
     if (is_pair(in.ret_type)) define_pair(s, in, given(id(b, i), in.ret_type, life));
     else define(s, b, i, in, {});
     return true;
@@ -736,6 +762,9 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
     if (is_aggregate(in.meta.type) && !empty_struct(in.meta.type) && in.op != ThinOp::IndexAddr && in.op != ThinOp::FieldAddr && in.op != ThinOp::CopyBytes && !is_call(in.op))
         return no("one word with the type of a struct or an array");
     // The same for a handle that is not eight bytes wide: a load takes its bytes, a result is not cut to them.
+    const bool behind = (in.op == ThinOp::LoadFrame && in.src1 != 0) || (in.op == ThinOp::StoreFrame && in.src2 != 0) || in.op == ThinOp::StoreAddr;
+    if (behind && !is_pair(t) && !(t && t->is_float()) && in.meta.width != 1 && in.meta.width != 2 && in.meta.width != 4 && in.meta.width != 8)
+        return no("a number of no width behind an address");
     const Type* const held = is_call(in.op) ? in.ret_type : in.meta.type;
     if (held && !is_pair(held) && !is_aggregate(held) && (held->is_fn_handle || !held->struct_name.empty()) && size_of(held) != 8)
         return no("a handle that is not eight bytes wide");
@@ -769,7 +798,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         if (is_pair(t) || (!t && v.kind == Kind::SlicePtr)) {
             Pair p;
             if (t) p = prove_regs(s, in.src1, in.src1 + 1, t, id(b, i));      // without a type: one word or two, so nothing is known
-            define_pair(s, in, p);
+            define_pair(s, in, p, t ? v : Val{}, t ? reg(s, in.src1 + 1) : Val{});
         } else {
             define(s, b, i, in, v);
         }
@@ -787,10 +816,21 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         }
         const bool exact = from.kind == Kind::Frame && from.lo == from.hi;
         const int64_t at = from.lo + disp;
+        // A place nothing is known of holds the same number until somebody writes it. A field of a packed struct shares its eight bytes
+        // with its neighbours: then only the register gets the number.
+        auto numbered = [&](int64_t where, Val v, int k) {
+            if (v.kind != Kind::Any || v.vn != 0) return v;
+            auto near_by = s.slots.lower_bound(int32_t(where) - 7);
+            while (near_by != s.slots.end() && near_by->first == int32_t(where)) ++near_by;
+            if (near_by == s.slots.end() || near_by->first >= where + 8) { v.vn = id(b, i, k); set_slot(s, where, v); }
+            return v;
+        };
         if (is_pair(t)) {
             Pair p;
             if (exact) {
                 p = prove(s, slot(s, at), slot(s, at + 8), t, id(b, i));
+                if (p.ok) set_slots(s, at, p);
+                else { define_pair(s, in, p, numbered(at, slot(s, at), 2), numbered(at + 8, slot(s, at + 8), 3)); return true; }
             } else if (from.kind == Kind::Frame && from.esz >= 16 && (from.hi - from.lo) / int64_t(from.esz) <= 256) {
                 // one of an array of slices in the frame: good if each of them is
                 Val all;
@@ -814,14 +854,11 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         const Cut c = cut_of(t);
         if (exact && c.bits != 64 && (in.src1 == 0 || span_of(in, true) == 8 || slot(s, at).kind == Kind::Const)) {
             v = slot(s, at);
+            if (in.src1 != 0 && span_of(in, true) < 8) v = Val::constant(cut_number(v.lo, Cut{int(span_of(in, true)) * 8, false}));      // only its low bytes are read
             if (v.kind == Kind::Any && c.bits != 0 && v.cut != cut_code(c)) {
                 v = {};      // the eight bytes may hold more than this type: what is read is another number than the place
-            } else if (v.kind == Kind::Any && v.vn == 0) {
-                // The place holds the same number until somebody writes it. A field of a packed struct shares its eight bytes with its
-                // neighbours: then only the register gets the number.
-                auto near_by = s.slots.lower_bound(int32_t(at) - 7);
-                while (near_by != s.slots.end() && near_by->first == int32_t(at)) ++near_by;
-                if (near_by == s.slots.end() || near_by->first >= at + 8) { v.vn = id(b, i); set_slot(s, at, v); }
+            } else {
+                v = numbered(at, v, 0);
             }
         }
         define(s, b, i, in, v);
@@ -1027,6 +1064,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         return true;
     }
     case ThinOp::Cast: {
+        if (!t) return no("a cast without a type");
         const Val x = reg(s, in.src1);
         Val v;
         // a whole number to a type at least as wide keeps its value when it is not negative
@@ -1064,7 +1102,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             if (in.op == ThinOp::CatchEntry) name(s, at, at + n);
             return true;
         };
-        if (in.op == ThinOp::CatchEntry) set_reg(s, in.dst, {});
+        if (in.op == ThinOp::CatchEntry) { anew(s, in.dst, {}); set_reg(s, in.dst, {}); }
         if (in.op == ThinOp::CatchEntry) return spot(fo, 8) && spot(in.meta.field_off, 8) && spot(in.meta.data_temp_off, kPayload);
         return spot(fo, in.meta.len > 0 ? int64_t(in.meta.len) : kPayload);
     }
@@ -1216,7 +1254,7 @@ void Fn::prepare() {
     for (const auto& l : f_.struct_layouts) layouts_[l.name] = &l;
     const size_t n = f_.blocks.size();
     first_id_.resize(n); succs_.resize(n); in_cycle_.assign(n, 0); catches_.assign(n, 0);
-    for (size_t b = 0; b < n; ++b) index_[f_.blocks[b].id] = b;
+    for (size_t b = 0; b < n; ++b) { index_[f_.blocks[b].id] = b; displaced_ |= f_.blocks[b].id != b; }
     for (size_t b = 0; b < n; ++b) {
         const ThinBlock& blk = f_.blocks[b];
         first_id_[b] = next_id_;
@@ -1393,6 +1431,7 @@ bool Fn::run(std::string* err) {
     }
     if (regs_n_ > kMaxRegs) return refuse("vreg index exceeds verifier limit");
     prepare();
+    if (displaced_) return refuse("a block whose number is not its place");
     if (mixed_) return refuse("a register that is one word here and the first of two there");
     if (uint64_t(f_.blocks.size()) * 2 * crossing_.size() > kMaxCells) return refuse("state size exceeds verifier limit");
 

@@ -14,10 +14,12 @@
 //
 // Of a folder the programs that must run are taken (valid*.ember, and every one of this folder's own).
 // --skip: a program the check refuses as it stands, or that uses what the machine does not follow, is left out (else an error).
-// --interp: what was accepted and ran clean is run on the real interpreter as well (main only). That it stays inside is the
-// machine's finding; here a difference between the two would show as a crash: CRASH, exit 99.
+// --interp: what was accepted and ran clean is also written as a .em module, loaded by load_em_bytes_portable and its main run on the
+// real interpreter, twice: decoded (thin_interp_bc.hpp) and with the canonical handlers alone. Both must end the same way, with the same
+// result and the same globals: DIFFERS, exit 1 (a result that changes with the addresses of a run is not compared). CRASH (also when it does not end), exit 99.
 // --load: what ran clean is also written as a .em module, loaded by load_em_bytes and its main run natively, with a budget and a depth
 // limit, as a host does. The loader asks more than this test does and may still refuse. A crash: CRASH, exit 99.
+// --count 0: only says which programs are left out, and why.
 // --one N: only change N, with the changed function printed.
 // --fault N: the check is switched off for a part (the control: violations must be found). 1: call arguments are not asked for,
 // 2: the check is skipped altogether.
@@ -31,6 +33,7 @@
 #include "ext_math.hpp"
 
 #include "../../src/thin_interp.hpp"
+#include "../../src/thin_interp_bc.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -46,6 +49,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #ifndef _WIN32
 #include <sys/time.h>
@@ -649,7 +653,7 @@ std::string change(ThinFunction& f, Rng& r) {
     const ThinInstr o = f.blocks[oa.first].instrs[oa.second];
     auto any = [&] { return regs.empty() ? VReg(0) : regs[rn(regs.size())]; };
     auto place = [&] { return places.empty() || rn(4) == 0 ? int32_t(odd(r)) : places[rn(places.size())] + int32_t(rn(5)) * 8 - 16; };
-    const int w = int(rn(28));
+    const int w = int(rn(32));
     const std::string what = f.name + " b" + std::to_string(f.blocks[at.first].id) + " i" + std::to_string(at.second) + " op" + std::to_string(int(in.op)) + " change" + std::to_string(w);
     switch (w) {
     case 0: in.src1 = rn(4) ? any() : 0; break;
@@ -719,6 +723,21 @@ std::string change(ThinFunction& f, Rng& r) {
         }
         break;
     }
+    case 27:      // two blocks change places and keep their numbers
+        if (f.blocks.size() > 2) std::swap(f.blocks[1 + rn(f.blocks.size() - 1)], f.blocks[1 + rn(f.blocks.size() - 1)]);
+        break;
+    case 28: {      // an address is moved on by some words, up or down
+        std::vector<size_t> can;
+        for (size_t n = 0; n < I.size(); ++n) if (I[n].dst && (I[n].op == ThinOp::IndexAddr || I[n].op == ThinOp::FieldAddr)) can.push_back(n);
+        if (can.empty()) break;
+        const size_t at = can[rn(can.size())];
+        ThinInstr c;
+        c.op = ThinOp::Add; c.dst = c.src1 = I[at].dst; c.imm.i = (int64_t(rn(9)) - 5) * 8; c.meta.type = &type_i64(); c.meta.width = 8;
+        I.insert(I.begin() + long(at) + 1, c);
+        break;
+    }
+    case 29: in.meta.type = nullptr; break;
+    case 30: in.meta.width = 0; break;
     default: { auto& t = f.blocks[rn(f.blocks.size())].term; if (rn(2)) t.ret = any(); else t.cond = any(); break; }
     }
     return what;
@@ -825,7 +844,14 @@ void on_crash(int sig) {
     (void)!write(1, b, size_t(n));
     _exit(99);
 }
-void on_late(int) { siglongjmp(g_late, 1); }      // a change may have taken a budget check out of a loop: the loader puts them back, this test does not
+bool g_interpreting = false;
+void on_late(int) {      // (the loader puts back the budget checks that a change has taken out of a loop, so nothing should run that long)
+    if (!g_interpreting) siglongjmp(g_late, 1);
+    char b[480];
+    const int n = std::snprintf(b, sizeof b, "CRASH endless in the interpreter: %s\n", g_now);
+    (void)!write(1, b, size_t(n));
+    _exit(99);
+}
 void guard(uint64_t k, const std::string& file) {
     std::snprintf(g_now, sizeof g_now, "%.300s change %llu", file.c_str(), (unsigned long long)k);
     static bool set = false;
@@ -840,34 +866,78 @@ void guard(uint64_t k, const std::string& file) {
     for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(s, &sa, nullptr);
     std::signal(SIGALRM, on_late);
 }
-void clock_on(bool on) {
-    const itimerval t{{0, 0}, {on ? 1 : 0, 0}};
+void clock_on(int seconds) {
+    const itimerval t{{0, 0}, {seconds, 0}};
     setitimer(ITIMER_REAL, &t, nullptr);
 }
-// main on the real interpreter. Returns false when it did not end within a second.
-bool interpret(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, uint64_t k, const std::string& file) {
-    InterpDispatch d(fns.size(), nullptr);
-    for (const auto& f : fns) if (f.slot >= 0 && size_t(f.slot) < d.size()) d[size_t(f.slot)] = &f;
-    const auto at = std::find_if(fns.begin(), fns.end(), [](const ThinFunction& f) { return f.name == "main"; });
-    const ThinFunction* const entry = at == fns.end() ? nullptr : &*at;
-    if (!entry || entry->frame.returns_struct_by_ptr) return true;
-    for (const auto& p : entry->frame.params) if (p.ty) return true;
-    guard(k, file);
-    static std::vector<uint8_t> globals;
-    globals = bo.globals_image;
-    static CodeGenCtx ctx;
-    ctx = bo.state->ctx;
-    ctx.globals_base = int64_t(reinterpret_cast<intptr_t>(globals.data()));
-    static std::unique_ptr<context_t> ectx;
-    ectx = std::make_unique<context_t>();
+// The module as a file, for a host with native code or for the interpreter.
+bool module_bytes(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, bool portable, std::vector<uint8_t>& bytes, std::string& err) {
+    EmModule mod;
+    mod.globals = bo.globals_image;
+    mod.portable_ir = portable;
+    for (const auto& f : fns) {
+        EmFunctionRecord rec;
+        rec.name = f.name;
+        rec.slot_index = uint32_t(f.slot);
+        if (f.ret_type) rec.signature.ret = *f.ret_type; else rec.signature.ret.prim = Prim::Void;
+        for (const auto& p : f.frame.params) if (p.ty) rec.signature.params.push_back(*p.ty);
+        if (!serialize_thin_function(f, rec.ir_blob, &err)) return false;
+        mod.functions.push_back(std::move(rec));
+        if (f.name != "main") continue;
+        if (f.frame.returns_struct_by_ptr || !mod.functions.back().signature.params.empty()) { err = "main takes or returns more than a number"; return false; }
+        mod.name_table.push_back({f.name, uint32_t(f.slot)});
+    }
+    return write_em_bytes_v5(mod, bytes, &err);
+}
+struct Outcome {
+    bool loaded = false, trapped = false;
+    TrapReason why = TrapReason::None;
+    int64_t value = 0;
+    std::vector<uint8_t> globals;
+    std::string err;
+    bool operator==(const Outcome& o) const { return trapped == o.trapped && why == o.why && (trapped || value == o.value) && globals == o.globals; }
+    std::string text() const { return trapped ? "trap " + std::to_string(int(why)) : "result " + std::to_string(value); }
+};
+// main on the real interpreter, by way of the loader (which also puts back the budget checks a change has taken away: every run ends).
+Outcome interpret(const std::vector<uint8_t>& bytes, bool canonical) {
+    Outcome o;
+    EmLoadPolicy policy;
+    policy.allow_unsigned_ir = true;
+    LoadedPortableModule lm;
+    if (!load_em_bytes_portable(bytes.data(), bytes.size(), lm, &o.err, nullptr, nullptr, nullptr, &policy)) return o;
+    const ThinFunction* const entry = lm.entry_fn_by_name("main");
+    if (!entry) { o.err = "no main"; return o; }
+    o.loaded = true;
+    CodeGenCtx ctx;
+    lm.fill_interp_ctx(ctx);
+    auto ectx = std::make_unique<context_t>();
     ectx->budget_remaining = 20000;
     ectx->max_call_depth = 64;
-    if (sigsetjmp(g_late, 1)) return false;
-    clock_on(true);
-    bool trapped = false;
-    interpret_thin_i64_safe(*entry, d, ctx, ectx.get(), nullptr, 0, &trapped);
-    clock_on(false);
-    return true;
+    interp_bc::g_bc_fault = canonical ? interp_bc::BF_Canonical : interp_bc::BF_None;
+    g_interpreting = true;
+    clock_on(10);
+    o.value = interpret_thin_i64_safe(*entry, lm.dispatch, ctx, ectx.get(), nullptr, 0, &o.trapped);
+    clock_on(0);
+    g_interpreting = false;
+    interp_bc::g_bc_fault = interp_bc::BF_None;
+    o.why = o.trapped ? ectx->last_trap : TrapReason::None;
+    o.globals = lm.globals;
+    return o;
+}
+enum class Interp { Refused, Same, Address, Differs };
+Interp interpret_twice(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, uint64_t k, const std::string& file, std::string& err) {
+    std::vector<uint8_t> bytes;
+    if (!module_bytes(fns, bo, true, bytes, err)) return Interp::Refused;
+    guard(k, file);
+    const Outcome decoded = interpret(bytes, false);
+    if (!decoded.loaded) { err = decoded.err; return Interp::Refused; }
+    const Outcome canonical = interpret(bytes, true);
+    if (decoded == canonical) return Interp::Same;
+    Outcome elsewhere;      // once more in a thread of its own: every frame lies at another address
+    std::thread([&] { elsewhere = interpret(bytes, true); }).join();
+    if (!(canonical == elsewhere)) return Interp::Address;
+    err = "decoded: " + decoded.text() + ", canonical: " + canonical.text() + (decoded.globals != canonical.globals ? ", other globals" : "");
+    return Interp::Differs;
 }
 extern "C" void on_trap(context_t* ctx, int reason, const char* detail) {
     ctx->last_trap = static_cast<TrapReason>(reason);
@@ -878,22 +948,8 @@ extern "C" void on_trap(context_t* ctx, int reason, const char* detail) {
 enum class Loaded { Refused, Ran, Trapped, Late };
 // The whole way of a module: written, loaded, main called natively.
 Loaded load_and_run(const std::vector<ThinFunction>& fns, const WasmBuildOutput& bo, uint64_t k, const std::string& file, std::string& err) {
-    EmModule mod;
-    mod.globals = bo.globals_image;
-    for (const auto& f : fns) {
-        EmFunctionRecord rec;
-        rec.name = f.name;
-        rec.slot_index = uint32_t(f.slot);
-        if (f.ret_type) rec.signature.ret = *f.ret_type; else rec.signature.ret.prim = Prim::Void;
-        for (const auto& p : f.frame.params) if (p.ty) rec.signature.params.push_back(*p.ty);
-        if (!serialize_thin_function(f, rec.ir_blob, &err)) return Loaded::Refused;
-        mod.functions.push_back(std::move(rec));
-        if (f.name != "main") continue;
-        if (f.frame.returns_struct_by_ptr || !mod.functions.back().signature.params.empty()) { err = "main takes or returns more than a number"; return Loaded::Refused; }
-        mod.name_table.push_back({f.name, uint32_t(f.slot)});
-    }
     std::vector<uint8_t> bytes;
-    if (!write_em_bytes_v5(mod, bytes, &err)) return Loaded::Refused;
+    if (!module_bytes(fns, bo, false, bytes, err)) return Loaded::Refused;
     EmLoadPolicy policy;
     policy.allow_unsigned_ir = true;
     policy.context_reg_guards = true;
@@ -912,16 +968,17 @@ Loaded load_and_run(const std::vector<ThinFunction>& fns, const WasmBuildOutput&
     static Loaded result;
     result = Loaded::Ran;
     if (sigsetjmp(g_late, 1)) return Loaded::Late;
-    clock_on(true);
+    clock_on(1);
     ectx->has_checkpoint = true;
     if (EMBER_SETJMP(ectx->checkpoint)) result = Loaded::Trapped;
     else ember_call_void(entry, ectx.get());
     ectx->has_checkpoint = false;
-    clock_on(false);
+    clock_on(0);
     return result;
 }
 #else
-bool interpret(const std::vector<ThinFunction>&, const WasmBuildOutput&, uint64_t, const std::string&) { return true; }
+enum class Interp { Refused, Same, Address, Differs };
+Interp interpret_twice(const std::vector<ThinFunction>&, const WasmBuildOutput&, uint64_t, const std::string&, std::string&) { return Interp::Refused; }
 enum class Loaded { Refused, Ran, Trapped, Late };
 Loaded load_and_run(const std::vector<ThinFunction>&, const WasmBuildOutput&, uint64_t, const std::string&, std::string&) { return Loaded::Refused; }
 #endif
@@ -977,7 +1034,7 @@ int main(int argc, char** argv) {
         std::vector<ThinFunction> out;
         ThinModuleFacts facts;
         std::string err, why;
-        if (!take(m.built->thfs, out, facts, m.built->globals_image, 0, &err)) { if (skip || *passes == 'd') continue; std::printf("em_memory_fuzz: %s is refused unchanged: %s\n", f.c_str(), err.c_str()); return 2; }
+        if (!take(m.built->thfs, out, facts, m.built->globals_image, 0, &err)) { if (count == 0) std::printf("left out: %s: %s\n", m.file.c_str(), err.c_str()); if (skip || *passes == 'd') continue; std::printf("em_memory_fuzz: %s is refused unchanged: %s\n", f.c_str(), err.c_str()); return 2; }
         if (!clean(out, facts, m.built->globals_image, 1, why)) { std::printf("em_memory_fuzz: %s, unchanged: %s\n", f.c_str(), why.c_str()); return 2; }
         mods.push_back(std::move(m));
     }
@@ -985,7 +1042,7 @@ int main(int argc, char** argv) {
     std::printf("em_memory_fuzz: %zu modules of %zu programs\n", mods.size(), files.size());
 
     const auto t0 = std::chrono::steady_clock::now();
-    uint64_t accepted = 0, refused = 0, found = 0, late = 0, k = first, native[4] = {};
+    uint64_t accepted = 0, refused = 0, found = 0, k = first, native[4] = {}, decoded[4] = {};
     std::map<std::string, uint64_t> why_not;      // what the loader said to modules this test lets through
     for (;; ++k) {
         if (minutes > 0 ? std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > minutes * 60 : k >= first + count) break;
@@ -1003,7 +1060,17 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
         }
         if (clean(out, facts, m.built->globals_image, k, why)) {
-            if (interp && !interpret(out, *m.built, k, m.file)) ++late;
+            if (interp) {
+                const Interp w = interpret_twice(out, *m.built, k, m.file, err);
+                ++decoded[int(w)];
+                if (w == Interp::Refused) ++why_not[err.substr(0, err.find_first_of("(\"", 20))];
+                if (count == 1) std::printf("interpreted: %s\n", w == Interp::Same ? "the same both ways" : w == Interp::Address ? "changes with the addresses" : err.c_str());
+                if (w == Interp::Differs) {
+                    ++found;
+                    std::printf("DIFFERS %s change %llu (%s)\n   %s\n", m.file.c_str(), (unsigned long long)k, what.c_str(), err.c_str());
+                    if (found >= 20) break;
+                }
+            }
             if (load) {
                 const Loaded l = load_and_run(out, *m.built, k, m.file, err);
                 ++native[int(l)];
@@ -1017,8 +1084,10 @@ int main(int argc, char** argv) {
         std::fflush(stdout);
         if (found >= 20) break;
     }
-    std::printf("em_memory_fuzz: %llu changed modules, %llu accepted, %llu refused, %llu stopped after a second, %llu violations\n", (unsigned long long)(accepted + refused),
-                (unsigned long long)accepted, (unsigned long long)refused, (unsigned long long)late, (unsigned long long)found);
+    std::printf("em_memory_fuzz: %llu changed modules, %llu accepted, %llu refused, %llu violations or differences\n", (unsigned long long)(accepted + refused),
+                (unsigned long long)accepted, (unsigned long long)refused, (unsigned long long)found);
+    if (interp) std::printf("em_memory_fuzz: interpreted: %llu the same both ways, %llu that change with the addresses; %llu refused by the loader\n",
+                            (unsigned long long)decoded[1], (unsigned long long)decoded[2], (unsigned long long)decoded[0]);
     if (load) std::printf("em_memory_fuzz: loaded and run natively: %llu to the end, %llu trapped, %llu stopped after a second; %llu refused by the loader\n",
                           (unsigned long long)native[1], (unsigned long long)native[2], (unsigned long long)native[3], (unsigned long long)native[0]);
     for (const auto& w : why_not) std::printf("   %llu x %s\n", (unsigned long long)w.second, w.first.c_str());

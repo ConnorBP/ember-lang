@@ -2789,6 +2789,51 @@ static bool test_memory_hand_over() {
             }
         };
     };
+    // the slice main hands to `first` gets its length from another register
+    auto other_length = [](int64_t n) {
+        return [=](ThinFunction& f) {
+            if (f.name != "main") return;
+            VReg top = 0;
+            for (auto& b : f.blocks) for (auto& in : b.instrs) { top = std::max({top, in.dst, in.src1, in.src2}); for (VReg v : in.args) top = std::max(top, v); }
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                if (b.instrs[i].op != ThinOp::CallScript || b.instrs[i].args.size() != 2) continue;
+                ThinInstr c;
+                c.op = ThinOp::ConstInt; c.dst = top + 8; c.imm.i = n; c.meta.type = &type_i64(); c.meta.width = 8;
+                b.instrs[i].args[1] = c.dst;
+                b.instrs.insert(b.instrs.begin() + long(i), c);
+                return;
+            }
+        };
+    };
+    auto blocks_changed = [](ThinFunction& f) { if (f.name == "pick" && f.blocks.size() > 2) std::swap(f.blocks[1], f.blocks[2]); };
+    // the address of a[2] in `pick` moves by so many words; the load behind it, and its index, get another width
+    auto address_moved = [](int words) {
+        return [=](ThinFunction& f) {
+            if (f.name != "pick") return;
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                if (b.instrs[i].op != ThinOp::IndexAddr) continue;
+                ThinInstr c;
+                c.op = ThinOp::Add; c.dst = c.src1 = b.instrs[i].dst; c.imm.i = words * 8; c.meta.type = &type_i64(); c.meta.width = 8;
+                b.instrs.insert(b.instrs.begin() + long(i) + 1, c);
+                return;
+            }
+        };
+    };
+    auto behind_address = [](int width, int step) {
+        return [=](ThinFunction& f) {
+            if (f.name != "pick") return;
+            for (auto& b : f.blocks) for (auto& in : b.instrs) {
+                if (in.op == ThinOp::IndexAddr) in.meta.width = step;
+                if (in.op == ThinOp::LoadFrame && in.src1 != 0) in.meta.width = width;
+            }
+        };
+    };
+    auto untyped_cast = [](ThinFunction& f) {
+        if (f.name != "plain") return;
+        ThinInstr c;
+        c.op = ThinOp::Cast;
+        f.blocks[0].instrs.insert(f.blocks[0].instrs.begin() + 1, c);
+    };
     auto stored_narrow = [](ThinFunction& f) {
         if (f.name != "main") return;
         for (auto& b : f.blocks) for (auto& in : b.instrs)
@@ -2810,7 +2855,17 @@ static bool test_memory_hand_over() {
         {"(control) the module as it was compiled loads", nullptr, true},
         {"a slice argument with another pointer is refused", number_for("main", ThinOp::CallScript, 0, 4096), false},
         {"a slice argument with a greater length is refused", number_for("main", ThinOp::CallScript, 1, 1000), false},
-        {"a slice argument with a smaller constant length loads", number_for("main", ThinOp::CallScript, 1, 2), true},
+        {"the second register of a slice argument made anew with another length is refused", number_for("main", ThinOp::CallScript, 1, 2), false},
+        {"(control) ... with the same length loads", number_for("main", ThinOp::CallScript, 1, 3), true},
+        {"(control) a slice argument with a smaller length in a register of its own loads", other_length(2), true},
+        {"a slice argument with a greater length in a register of its own is refused", other_length(4), false},
+        {"two blocks that change places but keep their numbers are refused", blocks_changed, false},
+        {"(control) an address moved up inside the frame loads", address_moved(1), true},
+        {"an address moved down is refused", address_moved(-1), false},
+        {"a number loaded behind an address with no width is refused", behind_address(0, 8), false},
+        {"(control) ... with its width loads", behind_address(8, 8), true},
+        {"an index without a step is refused", behind_address(8, 0), false},
+        {"a cast without a type is refused", untyped_cast, false},
         {"a returned slice with a greater length is refused", returned, false},
         {"a native may not call a function that takes a slice", number_for("main", ThinOp::CallNative, 0, 1), false},
         {"a number with the type of a slice is refused", typed_as_slice, false},

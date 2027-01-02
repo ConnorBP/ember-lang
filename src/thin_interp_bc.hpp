@@ -16,6 +16,24 @@
 //      A small block that only tests something is copied into the blocks that jump to it.
 //   4. layout: jump targets, the map from instruction to source operation.
 //
+// WHAT IS TAKEN FOR GRANTED, and who keeps it. The lowering and the passes always do; of a loaded module the memory check
+// (thin_ir_memory.cpp) asks for it, or the decoder gives the function up and runs its canonical handlers:
+//   * the number of a block is its place in ThinFunction::blocks (jump targets and catch blocks are taken as places): the memory check.
+//     A place beyond the function: reads_ok.
+//   * an address in the frame only goes up from where IndexAddr, FieldAddr or MakeSlice took it. What lies below is not exposed: a word there
+//     may live in a register, and a home nobody names is not written at all (addressed, needs_no_home): the memory check.
+//   * agg_exts holds every byte an address into a described aggregate can reach. It is not serialized; a loaded function has none, and then
+//     everything from the address to the top counts as reached (aggregate).
+//   * every register is written before it is read, holds one kind of value and has one home; a pair lies in two neighbours: facts, reads_ok,
+//     place. Otherwise the function runs canonically.
+//   * an operation whose meaning hangs on a type has one: thin_defs for those with a target register, step for the others.
+//   * a width of a number behind an address is 1, 2, 4 or 8 and the step of an index at least 1: the memory check (the canonical handlers take
+//     0 as "no byte" and "no step", native code as 8 and 1, so here step leaves it to them).
+//   * offsets of places lie in the frame: every one is clamped or asked (mark, whole, is_place, frame_slot_ok), and validate_thin_function has
+//     looked at them before.
+//   * a call passes what its callee takes: callee_fits at the first call from a site; for natives the loader compares the signatures.
+//   * the text of a literal lies in the function's data: make_literal, each time.
+//
 // WHAT NEVER CHANGES: a value to the last bit, the units (the budget checks stay where the lowering put them, and the charge at a function's
 // entry is counted on the ThinIR), which operation traps first, and the source operation a trap is reported at: an instruction that stands for
 // several operations holds at most one that can trap, and the map names that one. docs/planning/plan_INTERP_SPEED.md has the counts behind the
@@ -1311,6 +1329,7 @@ struct Decoder {
     }
     bool cast(const ThinInstr& in) {
         const Type* to_t = in.meta.type;
+        if (!to_t) return false;   // (without a target register thin_defs does not ask for the type; the canonical handler traps)
         const Type* from = in.src1 != 0 && in.src1 < nv ? type[in.src1] : nullptr;
         if (!from) from = to_t;
         const VReg d = in.dst;
