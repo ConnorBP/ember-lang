@@ -11,7 +11,7 @@
 
   var PREFIX = 'my_', MAX_CARTS = 48;
   var FROM = ['new', 'copy', 'import', 'link', 'remix'];
-  var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves:local|saves-stamp|saves-stamp:local|prev|bad:files|bad:fstuck):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
+  var OWN_KEY = /^(draft|files|fdraft|stuck|fstuck|saves|saves:local|saves-stamp|saves-stamp:local|prev|bad:files|bad:fstuck|who):(my_[a-z0-9_]*?)(?::.*|\.[0-9]+)?$/;
 
   function isText(v) { return typeof v === 'string'; }
 
@@ -38,7 +38,7 @@
       var ids = {};
       kv.keys(ns).forEach(function (key) {
         var m = OWN_KEY.exec(key.slice(ns.length));
-        if (m && Share.ID_RE.test(m[2])) ids[m[2]] = true;
+        if (m && m[1] !== 'who' && Share.ID_RE.test(m[2])) ids[m[2]] = true;   // (who wrote a text, two_windows.js, is no text)
       });
       return Object.keys(ids).sort();
     }
@@ -68,6 +68,12 @@
       return stored(regKey, JSON.stringify({ v: 1, carts: plain }));
     }
     function registered() { var r = kv.get(regKey), p = r === null ? [] : parseRegistry(r); return p || []; }
+
+    // whether the registry names the cart; one that cannot be read names nothing and denies nothing
+    function has(id) {
+      var r = kv.get(regKey), p = r === null ? [] : parseRegistry(r);
+      return p === null || p.some(function (c) { return c.id === id; });
+    }
 
     // the id a new My cart gets: my_<slug>, then my_<slug>_2, _3 ... (a clash is with any id in taken, with stored keys, or with the id the trash can put back)
     function freeId(title, taken) {
@@ -150,7 +156,7 @@
       return false;
     }
 
-    return { list: list, freeId: freeId, add: add, setFrom: setFrom, rename: rename, remove: remove, trashed: trashed, putBack: putBack, keysOf: keysOf, registryKey: regKey, trashKey: trashKey };
+    return { list: list, has: has, freeId: freeId, add: add, setFrom: setFrom, rename: rename, remove: remove, trashed: trashed, putBack: putBack, keysOf: keysOf, registryKey: regKey, trashKey: trashKey };
   }
 
   EP.MyCarts = { create: create, PREFIX: PREFIX, MAX_CARTS: MAX_CARTS };

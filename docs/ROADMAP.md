@@ -4218,6 +4218,16 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## The Same Cart in Two Windows (2027-01-01)
+
+- **What is new:** a cart can be open in two windows. What is typed in one appears in the other and runs there, so the code can stand in one window and the game in the other. Typed in both at once, one text stays and the other is kept; one line says so and brings it back.
+- **Lesson about looking before writing:** it is not enough. Two windows are two programs, each with its own view of the storage: both looked, saw nothing and wrote, eight times out of eight. The text that lost arrives a moment later as news, and that is where it is saved.
+- **Lesson about "did you know my text?":** without an answer to this, every window has to keep a copy of everything to be safe, and somebody with one window drowns in copies. A record of a hundred bytes beside each text gives the answer, also days later.
+- **Lesson about tests with chance:** the plain cases passed at once. Random windows that sleep, are killed and meet a full storage found four more ways to lose a text within seconds.
+- **Lesson about promises:** "a frame keeps nothing" was checked with games that have nothing to keep. With a game that has shaders and big saves it was not true.
+
+Open points: `TODO.md`, "Two windows, worlds that do not fit, a frame that keeps nothing".
+
 ## Audit of the open boxes, 2027-01 (`docs/todo-audit`)
 
 Every open box of `TODO.md` was looked at again on 2027-01-01 against the code, the history and the CI runs of master. 29 were ticked with their evidence, 521 stay open, ten "not pushed" headings name their pull request. What is open is in `docs/planning/plan_OPEN_2027-01.md`: the twenty most worthwhile, then twelve groups with what each gives the user, its size, what it needs (the owner's device, ears or a decision, or nothing) and which lanes can run at the same time; at the end one list for the owner, shortest first. New open items: the nightly `fuzz-arm64` finding and Firefox in the `window` CI job.

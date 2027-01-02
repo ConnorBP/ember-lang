@@ -9,6 +9,7 @@ import { placeTests } from './place_test.mjs';
 import { structureTests, importProblem, importTrapFinds } from './structure_test.mjs';
 import { standinTests } from './standin_test.mjs';
 import { fontTests } from './font_test.mjs';
+import { serveTests } from './serve_test.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 await import('../../host/wrap_audio.mjs').then(async (m) => { const text = fs.readFileSync(path.join(here, '../../../web/console/audio.js'), 'utf8'); fs.writeFileSync(path.join(here, '../../host/audio_player.gen.mjs'), m.wrap(text)); });
@@ -29,5 +30,6 @@ s.eq(await importProblem(), ['mountHost', 'planFrame', 'toLogical', 'viewBox'], 
 s.control(importTrapFinds(), 'the import check: code that reads window at import time');
 standinTests(s);
 await fontTests(s);
+await serveTests(s);
 const ok = s.done(process.env.EW_DIST ? 'real engine' : 'stand-in run');
 process.exit(ok ? 0 : 1);

@@ -2119,6 +2119,33 @@ preview. The look of the menu lives in one section at the end of `console.css`, 
 - **Docs block.** The multi-file `onNavigateFiles` sits beside `openAt`; the one-file `onNavigate` in the cheat-sheet block is byte for byte as at
   12c9b70 so the Docs rewrite merges; delete it after that lands.
 
+#### 4.B.17b Two windows with the same cart (2027-01-01)
+
+Two tabs, or the installed app beside a tab, share one browser storage. Before this the one that stored last wrote over the other without a word.
+`web/console/two_windows.js` (`EP.TwoWindows`, pure) stands between the store and `CartStore`: every text is written through it.
+
+- **What the user sees.** What is typed in one window is stored a second later, when it compiles, and when the window is left (`blur`); the others hear of it
+  by the storage event. A window in which nothing was typed shows the new text (one undo step, the caret stays at its words) and compiles it, so that the code can
+  stand in one window and the game in another. Nothing is said then. Typed in both before either heard of the other: one text stays, the other is a kept
+  project (`prev:<id>:cart.<n>`, `other: true`), and each window says it in one line over the page with **Bring it back** and in the Log with Restore and Discard.
+- **Before every write** `settle()` compares the store with what this window last read or wrote, file by file. Different files of one cart are simply joined. A file that was
+  removed there and typed in here stays. The list of files (`files:<id>`) is written only after that, so it never forgets a file of the other window.
+- **Who knew what.** `who:<id>` holds for each file the hash of the stored text, the window that wrote it, how many writes of each window it builds on (`w`) and how many were put
+  aside (`k`), for the last twelve windows. It is written before the text. So a window can tell a text that was built on its own from one whose writer never saw it. No record that fits
+  (a page from before this, a write cut off in between): what this window showed is kept.
+- **The same moment.** Two windows are two processes with their own view of the storage: both can look, see nothing new and write (eight of eight tries in `windows_check`). Each then gets the
+  event of the other's write; the one whose text stays finds a text in it that it never saw and puts it aside, and the other one does the same with its own.
+- **Copies do not pile up.** A longer text takes the place of the shorter one it grew from, the same text is kept once, also when both windows keep it in the same moment (the number in its key is made of the text). A text from the other window of which a part is cut out by the first
+  write here leaves one spare copy for a cart, with a line in the Log only.
+- **No room.** The other text is not written over: what is typed here stays in this window, the line says so, and it is tried again with each later write. Files are not added, renamed or removed then.
+- **A cart deleted in the other window** stays on screen; typing in it or **Keep it** stores it whole and lists it again. The list of My carts follows the other windows. The same when the whole storage was cleared, without a line.
+- **The hung-compile guard.** Text from another window is taken over only when that window is through with compiling the cart. A page that starts while the other one compiles still takes the draft for a hung
+  one; the other one runs, sees it and stores it again. A restored stuck draft is held: nothing is taken over under it. Its stuck copy goes only when it is that copy that compiled.
+- **Not covered.** A page from before this, still open and typed in after every window of the new page is closed, writes over the text as it always did. Two windows that end in the same few milliseconds in which both wrote.
+- **Checks.** `console/tests/two_windows_test.cjs` (random windows over a modelled storage: sleep, reloads, kills at any write, a full store; every word is looked for) and
+  `tools/page_check/windows_check.mjs` (two real tabs), both with the page as it was before as the control, which loses texts.
+- **Cost.** One look with nothing to store 0.2 ms, storing a text of 930,000 characters 10.5 ms instead of 4.6 (the hash), never at a key press.
+
 #### 4.B.18 The shipped carts as several files (2026-12-12)
 
 User request: split the carts into multi-file projects for better code organization and readability. HOMEFIRE (6,048 lines), LAST EMBER (959) and

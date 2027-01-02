@@ -283,7 +283,36 @@ store().then(async () => {
     try { await WF.merge(dbBad, B, RANGE, srcFile, 4001); } catch (e) { badRefused = true; }
     check(badRefused && dbBad.data.size === 1, 'merge refuses when slot 4 only has a damaged record');
   }
-  return mergeStore();
+  // a world that does not fit: every region is kept twice, so a land needs twice its size of the room there is for all worlds (MAX_TOTAL of region_store.js)
+  async function room() {
+    const MB = 1048576, land = (w, n, from) => { const a = []; for (let i = 0; i < n; i++) a.push({ world: String(w), rx: i, rz: from || 0, bytes: new Uint8Array(MB).fill(i + 1) }); return a; };
+    const real = (db) => new RS.RegionStore({ get: async (k) => ({ ok: true, v: db.data.get(k) }), put: async (k, v) => { db.data.set(k, v); return 0; }, keys: async (pre) => [...db.data.keys()].filter((k) => k.startsWith(pre)), del: async (k) => db.data.delete(k) }, B);
+    const mine = () => { const db = makeDb(); db.data.set(B + '4a', rec(makeDirEx([{ id: 4000, slot: 3, ver: 2, seed: 100, ord: 1, name: 'HOME', text: '100' }], { nextId: 4001, clock: 1 }), 5)); for (const r of land(4000, 10)) db.data.set(B + 'reg:4000:' + r.rx + ':0:a', rec(r.bytes, 1, { world: '4000', rx: r.rx, rz: 0 })); return db; };
+    const friend = (n) => ({ blobs: [{ slot: 4, bytes: srcDir }], regions: land(4001, n) });
+    const changeAll = async (db) => { const st = real(db), got = new Set(); for (const k of [...db.data.keys()]) { const m = /reg:(\d+):(\d+):0:a$/.exec(k); if (!m) continue; await st.read(m[1], +m[2], 0); got.add(await st.write(m[1], +m[2], 0, new Uint8Array(MB).fill(99))); } return [...got].join(); };
+    check(WF.MAX_TOTAL === RS.MAX_TOTAL, 'the limit for all land is the one of region_store.js');
+    const db = mine(), before = [...db.data.entries()]; let why = '';
+    try { await WF.merge(db, B, RANGE, friend(23), 4001); } catch (e) { why = e.message; }
+    check(/needs 66 MB/.test(why) && /room for 64 MB/.test(why), 'a world that does not fit beside the land that is here is refused with both numbers: ' + why);
+    check(db.data.size === before.length && before.every((e) => db.data.get(e[0]) === e[1]), 'and nothing was changed');
+    check((await changeAll(db)) === '1', 'the player\'s own land can still be changed everywhere');
+    const fits = mine(); await WF.merge(fits, B, RANGE, friend(22), 4001);
+    check((await changeAll(fits)) === '1', 'a world that just fits is added, and every region of both lands can be changed');
+    const both = mine(); for (const r of land(4000, 10)) both.data.set(B + 'reg:4000:' + r.rx + ':0:b', rec(r.bytes, 2, { world: '4000', rx: r.rx, rz: 0 }));
+    why = ''; try { await WF.merge(both, B, RANGE, friend(22), 4001); } catch (e) { why = e.message; }
+    check(why === '', 'a land that has both copies already is not counted four times ' + why);
+    // control: the same land put in without adding up, as it was before
+    const old = mine(); for (const r of land(4001, 60)) old.data.set(B + 'reg:4001:' + r.rx + ':0:a', rec(r.bytes, 1, { world: '4001', rx: r.rx, rz: 0 }));
+    check(/6/.test(await changeAll(old)), 'control: without the look a change is refused afterwards (answer 6)');
+    // all worlds of a file
+    const all = mine(), was = [...all.data.entries()]; why = '';
+    try { await WF.replace(all, B, RANGE, friend(33)); } catch (e) { why = e.message; }
+    check(/^it does not fit. It needs 66 MB, and there is room for 64 MB/.test(why) && WF.replaceProblem(friend(33)) === why, 'all worlds of a file that is too large: refused with both numbers: ' + why);
+    check(all.data.size === was.length && was.every((e) => all.data.get(e[0]) === e[1]), 'and the worlds that are here stay');
+    await WF.replace(all, B, RANGE, friend(32));
+    check((await changeAll(all)) === '1' && WF.replaceProblem(friend(32)) === '', 'a file that just fits is taken, and all of it can be changed');
+  }
+  return mergeStore().then(room);
 }).then(() => {
   const wfSrc = fs.readFileSync(path.join(REPO, 'web', 'console', 'world_file.js'), 'utf8');
   check(wfSrc.split('for (const r of file.regions) os.put(').length === 2, 'world_file.js preserves worlds_check.mjs control hook');

@@ -59,6 +59,14 @@
       }
     },
     durable: function (k) { return !store.ls() || !memOnly.has(k); },
+    hold: function (k, v) { mem.set(k, v); memOnly.add(k); },   // kept in this window only: the browser's storage is left as it is
+    held: function (k) { return memOnly.has(k) && mem.has(k); },
+    peek: function (k) {                            // what the browser's storage holds, whatever this window remembers
+      try { const l = store.ls(); return l ? l.getItem(k) : null; } catch (e) { return null; }
+    },
+    note: function (k, v) {                         // a small record nobody typed: no warning when it does not fit
+      try { const l = store.ls(); if (!l) return; if (v === null) l.removeItem(k); else l.setItem(k, v); } catch (e) { /* the record is missing: more care is taken, nothing else */ }
+    },
     del: function (k) {
       if (isPreviewKey(k)) { previewMem.delete(k); return; }
       mem.delete(k); memOnly.delete(k);
@@ -87,7 +95,13 @@
   const K_COMPILING = NS + 'compiling';
   const keyStuck = function (id) { return NS + 'stuck:' + id; };
   const keyPrev = function (id) { return NS + 'prev:' + id; };
-  const cartStore = EP.CartStore.create(store, NS);
+  // Two windows with the same cart (two_windows.js): every text goes through twins.kv, and twins.settle() looks before each write at what another window stored
+  const twins = EP.TwoWindows.create({ kv: store, ns: NS, peek: store.peek, note: store.note, on: function () { return !!store.ls(); }, hooks: {
+    mine: function (whole) { return mineNow(whole); }, listed: function (id) { return !!myCarts && myCarts.has(id); }, stuck: function (id) { return store.get(keyStuck(id)); },
+    show: function (plan) { showFromOther(plan); }, again: function () { storeWhole(); }, tell: function (what, x) { tellOther(what, x); }
+  } });
+  const cartStore = EP.CartStore.create(twins.kv, NS);
+  twins.attach(cartStore);
 
   // ---- hung-compile guard (spec 4.B.9) ----------------------------------------------------------------------
   // A marker (cart, byte length, FNV-1a of the source) exists exactly while ec_load runs. It is removed when the call
@@ -435,6 +449,8 @@
     return Array.isArray(a) ? a : [];
   }
   function persistSaves() {                // never shrinks the stored array (a 64-entry save survives an old module)
+    const mine = cartById(cartId);
+    if (mine && mine.listed && !myCarts.has(cartId) && !myCarts.keysOf(cartId).length) return;   // deleted in another window: saves alone would bring it back as a cart without a text
     const n = saveCount(), p = M._ec_saves() >> 2;
     const a = storedSaves(cartId);
     for (let i = 0; i < n; i++) a[i] = M.HEAP32[p + i] | 0;
@@ -492,7 +508,7 @@
   let openAsked = null;                           // those who wait for the open that is on its way
   function openNow() {
     if (blobDb) return Promise.resolve(blobDb);
-    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (EMBED || typeof indexedDB === 'undefined') return Promise.resolve(null);   // a framed copy keeps nothing in browser storage: a big save is answered NOT KEPT, as in a browser that has no store
     return storeAsk(function (answer) {
       if (openAsked && !storeSilent) { openAsked.push(answer); return; }   // (after a silence a new one is tried beside it)
       const all = openAsked = [answer];
@@ -665,6 +681,7 @@
   // the game runs without what could not be read
   function storeWithout(gen) {
     if (gen !== blobGen || storeState !== 'ok') return;
+    if (EMBED) return;
     if (typeof indexedDB === 'undefined') {        // there is no store at all: nothing can be lost, nothing will come
       if (storeUsed && !storeToldNone) { storeToldNone = true; storeLine('none'); }
       return;
@@ -1461,8 +1478,15 @@
     if (w.day > 0) bits.push('day ' + w.day);
     return bits.join(', ');
   }
+  // worlds that do not fit are refused before anything is asked, downloaded or changed
+  function tooLarge(f, name) {
+    const why = WF.replaceProblem(f);
+    if (why) { closeAsk(false); say('Could not import ' + name + ': ' + why + '. Nothing changed.'); }
+    return !!why;
+  }
   function openWorldReplaceAsk(id, f, name, any, when) {
     const t = titleOf(id);
+    if (tooLarge(f, name)) return;
     openAsk('Import the worlds of ' + t + (when ? ' saved on ' + when : '') + '? ' + (any ? 'They take the place of every world ' + t + ' keeps in this browser; the ones here go to a file first (check your downloads). ' : '') +
       t + ' restarts with them. Close any other tab of this page first, or it may write its old worlds back.', null, false, any ? 'Replace' : 'Import', function () { takeWorlds(id, f, name); }, wf.imp);
   }
@@ -1574,6 +1598,7 @@
   async function takeWorlds(id, f, name) {
     const t = titleOf(id);
     let kept = '', done = false;
+    if (tooLarge(f, name)) return;
     say('Importing the worlds of ' + t + '.');
     try {
       await worldsSettle();
@@ -2111,6 +2136,7 @@
   function persistView() {
     clearTimeout(viewTimer);
     if (!cartReady || !editor || !multi()) return;
+    if (!persistDraft() || twins.gone() || !multi()) return;   // the list names what another window added and not what it removed
     cartStore.writeManifest(cartId, manifestNow(), cartOrig());
   }
   let viewTimer = 0;
@@ -2209,6 +2235,7 @@
   function switchTo(path) {
     if (path === session.active || session.order.indexOf(path) < 0) return;
     persistDraft();
+    if (path === session.active || session.order.indexOf(path) < 0) { refreshFiles(); return; }   // it was removed in another window a moment ago
     session.texts[session.active] = editor.getValue();
     saveView();
     if (session.tabs.indexOf(path) < 0) session.tabs.push(path);
@@ -2220,6 +2247,7 @@
   }
   function openStoredProject(c) {
     const stored = cartStore.read(c.id, origOf(c));
+    twins.open(c.id, origOf(c));
     session.entry = stored.entry;
     session.order = stored.order.slice();
     session.texts = Object.assign({}, stored.files);
@@ -2260,16 +2288,21 @@
     session.tabs.push(path);
     cartStore.addFile(cartId, path, text, manifestNow(), cartOrig());
   }
+  // what is typed is stored and what another window stored is taken over, before files are added, renamed or removed; false when that cannot be done now
+  function settled() {
+    if (persistDraft()) return true;
+    tellOther('full');
+    return false;
+  }
   function createFile(name) {
-    if (lockedCart()) return;
-    persistDraft();
+    if (lockedCart() || !settled()) return;
+    if (session.order.indexOf(name) >= 0) { setStatus([name + ' was made in another window a moment ago']); return; }
     addFileTo(name, '// ' + name + '\n');
     switchTo(name);
     if (inApp()) phone.showCode();
   }
   function duplicateFile(path) {
-    if (lockedCart()) return;
-    persistDraft();
+    if (lockedCart() || !settled() || session.order.indexOf(path) < 0) return;
     const text = textOf(path);
     const copy = '-copy';
     addFileTo(freeName(path.replace(/\.ember$/, '').slice(0, NAME_ROOM - copy.length - 2) + copy), text);
@@ -2286,7 +2319,10 @@
   }
   function removeFile(path) {
     if (lockedCart() || path === session.entry || session.order.indexOf(path) < 0) return;
-    persistDraft();
+    const asked = textOf(path);
+    if (!settled()) return;
+    if (session.order.indexOf(path) < 0) { refreshFiles(); return; }
+    if (textOf(path) !== asked) cartStore.keepOther(cartId, currentProject().files, cartOrig());   // another window changed it since it was asked for
     if (session.active === path) {
       const i = session.tabs.indexOf(path);
       switchTo(session.tabs[i + 1] || session.tabs[i - 1] || session.entry);
@@ -2306,8 +2342,8 @@
   }
   // Each importer changed is one undo step in its own file; the renamed file keeps its history.
   function renameFile(from, to, updateImports) {
-    if (lockedCart()) return;
-    persistDraft();
+    if (lockedCart() || !settled()) return;
+    if (session.order.indexOf(from) < 0 || session.order.indexOf(to) >= 0) { refreshFiles(); setStatus(['the files of this cart were changed in another window a moment ago, so ' + from + ' was not renamed']); return; }
     session.texts[session.active] = editor.getValue();
     if (!cartStore.stageFile(cartId, to, textOf(from))) {
       const m = 'browser storage did not take the renamed file, so ' + from + ' was not renamed: free some browser storage and try again';
@@ -2366,7 +2402,7 @@
     session.tabs = tabs || openTabsOf(entry, names);
     session.view = {};
     session.recovered.clear();
-    gone.forEach(function (p) { store.del(cartStore.keys.fdraft(cartId, p)); });
+    gone.forEach(function (p) { twins.kv.del(cartStore.keys.fdraft(cartId, p)); });
     editor.replaceAll(files[entry], { notify: false, kind: kind });   // one undo step
     session.texts[entry] = files[entry];
     draftDirty = true; persistDraft();
@@ -2377,7 +2413,7 @@
     const c = cartById(cartId);
     if (!hasOriginal(c)) return;
     clearTimeout(compileTimer);
-    persistDraft();
+    if (!settled()) return;
     const kept = cartStore.keepProject(cartId, currentProject().files, origOf(c), holdsHungProject());
     if (kept === 'failed') {
       const m = 'browser storage did not take the project, so Revert cart left it as it is: free some browser storage and try again';
@@ -2402,7 +2438,7 @@
     if (!entry) { setStatus(['that project is no longer in browser storage']); return; }
     if (entry.raw !== bound) { outOfDate(); return; }
     clearTimeout(compileTimer);
-    persistDraft();
+    if (!settled()) return;
     enterCart(id);
     const c = carts.find(function (x) { return x.id === id; });
     const tx = cartStore.journal();
@@ -2435,7 +2471,7 @@
   function offerKeptProjects(id, text) {
     cartStore.keptProjects(id).forEach(function (e, i) {
       const names = Object.keys(e.files).join(', ');
-      addStuckLog((e.hung ? 'a draft that hung the compiler earlier is kept in browser storage' : text) + (i ? ' (an older one: ' : ' (') + names + ').', id, function () { restoreProject(id, e.key, e.raw); }, e.key, e.raw, 'Restore the project', 'project');
+      addStuckLog((e.hung ? 'a draft that hung the compiler earlier is kept in browser storage' : e.other ? 'text from two windows that were open at once is kept in browser storage' : text) + (i && !e.other ? ' (an older one: ' : ' (') + names + ').', id, function () { restoreProject(id, e.key, e.raw); }, e.key, e.raw, 'Restore the project', 'project');
     });
   }
 
@@ -2527,7 +2563,7 @@
     if (M && !crashed && typeof M._ec_saves_dirty === 'function' && M._ec_saves_dirty()) { if (savesFresh()) safe(function () { persistSaves(); }); else return false; }
     blobLeave();
     if (M && !crashed && typeof M._ec_blob_pending === 'function' && M._ec_blob_used && M._ec_blob_used()) { for (let s = 0; s < BLOB_SLOTS; s++) if (M._ec_blob_pending(s)) return false; }
-    if (draftDirty) return false;
+    if (draftDirty || twins.owes()) return false;
     if (EMBED) return true;                           // a framed copy keeps nothing in browser storage
     return store.ls() ? memOnly.size === 0 : mem.size === 0;   // text that only memory holds would be lost
   }
@@ -2643,7 +2679,9 @@
     const wasRestored = restoredPending && !heldKeptProject;
     if (restoredPending) { restoredPending = false; heldKeptProject = false; draftDirty = true; }
     persistDraft();                                  // the guard rebuilds the project from storage and compares the marker with it: save it first
+    clearTimeout(compileTimer);                      // (text of another window that came in with it is compiled now)
     if (wasRestored && session.active !== session.entry) cartStore.writeEntry(cartId, session.texts[session.entry], cartOrig());
+    const held = wasRestored ? restoredStuck.get(cartId) : undefined;
     const proj = currentProject();
     refreshCodeColours(Object.keys(proj.files).map(function (k) { return proj.files[k]; }).join('\n'));
     const src = proj.files[session.entry];
@@ -2657,7 +2695,9 @@
     if (discardedStuck.get(cartId) === src) discardedStuck.delete(cartId);   // it compiled: a discard of its old copy must not hide it from the backup
     if (wasRestored) {
       if (restoredStuck.get(cartId) === src) restoredStuck.delete(cartId);   // this very text compiled: it is no longer suspect
-      if (cartStore.draftsDurable(cartId, session.order)) {
+      if (held !== undefined && store.get(keyStuck(cartId)) !== null && store.get(keyStuck(cartId)) !== held) {
+        addLog('the restored stuck draft finished compiling; another stuck draft was set aside meanwhile and is kept', 'ok');
+      } else if (cartStore.draftsDurable(cartId, session.order)) {
         cartStore.dropStuck(cartId);
         addLog('the restored stuck draft finished compiling (it no longer hangs), so its stuck copy was removed', 'ok');
       } else addLog('the restored stuck draft finished compiling, but browser storage did not take all of its files, so the stuck copy is kept', 'warn');
@@ -2733,6 +2773,7 @@
     document.documentElement.classList.toggle('previewing', lockedCart());
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
     refreshPreviewBar();
+    setTimeout(syncMyCarts, 0);                      // a cart that was deleted in another window leaves the list when it is left
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
     gpuNoteKind = '';
     if (plusShell && typeof plusShell.clear === 'function') plusShell.clear();
@@ -3909,13 +3950,147 @@
   let holdSeen = false, lastCompiledSrc = null;   // snippet hold bookkeeping (see onHold / onChange)
   let draftDirty = false;              // an edit not yet written: only such a tab may write or delete the draft
   let cartReady = false;               // a cart has been cold-loaded: only then does the editor text belong to cartId
+  // Stores what was typed; before that, what another window stored meanwhile is taken over or put aside. False when that other text stands in the store and
+  // there is no room to put it aside: it is not written over, and what was typed here stays in this window (tried again the next time).
   function persistDraft() {
     clearTimeout(draftTimer);
-    if (!draftDirty || !cartReady || !editor || !editor.getValue) return;
+    if (!cartReady || !editor || !editor.getValue) return true;
+    if (!draftDirty && (restoredPending || editor.composing())) return true;   // what is on screen is not the draft yet: nothing is changed under it
+    const may = twins.settle();
+    const typed = draftDirty;
     draftDirty = false;
-    const v = editor.getValue();
-    session.texts[session.active] = v;
-    if (session.active === session.entry) cartStore.writeEntry(cartId, v, cartOrig()); else cartStore.writeFile(cartId, session.active, v, cartOrig());
+    if (typed) session.texts[session.active] = editor.getValue();
+    if (twins.gone()) return !typed || storeAgain();
+    session.order.forEach(function (p) {
+      if (!(typed && p === session.active) && !store.held(keyOfFile(p))) return;
+      if (may) writeText(p, session.texts[p]); else store.hold(keyOfFile(p), session.texts[p]);
+    });
+    return may;
+  }
+  function keyOfFile(p) { return p === session.entry ? keyDraft(cartId) : cartStore.keys.fdraft(cartId, p); }
+  function writeText(p, text) { if (p === session.entry) cartStore.writeEntry(cartId, text, cartOrig()); else cartStore.writeFile(cartId, p, text, cartOrig()); }
+
+  // ---- the same cart open in another window (two_windows.js; docs/planning/plan_RETRO_CONSOLE.md, "Two windows") ------------------------------------
+  // What is typed in one window is stored within a second and when the window is left; the others hear of it at once, and a window in which nothing was
+  // typed shows it. What was typed in both is never written over: one text stays, the other is a kept project (Restore in the Log and in the line over the page).
+  function mineNow(whole) {                        // the files as this window shows them, and which hold something typed here that is in no store
+    const unsaved = {};
+    session.order.forEach(function (p) { if (whole || (p === session.active && draftDirty) || store.held(keyOfFile(p))) unsaved[p] = true; });
+    return { files: currentProject().files, order: session.order.slice(), unsaved: unsaved };
+  }
+  function showFromOther(plan) {
+    const was = session.active, text = textOf(was);
+    Object.keys(plan.texts).forEach(function (p) { if (p !== was) session.texts[p] = plan.texts[p]; });
+    session.order = plan.order.slice();
+    plan.gone.forEach(function (p) { if (p !== was) { delete session.texts[p]; delete session.view[p]; session.recovered.delete(p); } });
+    plan.recovered.forEach(function (p) { session.recovered.add(p); });
+    if (session.order.indexOf(was) < 0) {          // removed there, or renamed: then the file that has its text now is the one
+      const to = session.order.find(function (p) { return p !== session.entry && session.texts[p] === text; });
+      session.tabs = session.tabs.map(function (p) { return p === was && to ? to : p; });
+      delete session.texts[was]; delete session.view[was]; session.recovered.delete(was);
+      closeConfirm();
+      if (to) { editor.renameBuffer(bufKey(was), bufKey(to)); session.active = to; if (phone) phone.fileName(to); } else showFile(session.entry);
+    } else if (Object.prototype.hasOwnProperty.call(plan.texts, was)) {
+      session.texts[was] = plan.texts[was];
+      editor.replaceAll(plan.texts[was], { notify: false, kind: 'other', follow: true });   // one undo step, the caret stays at its words
+    }
+    session.tabs = session.tabs.filter(function (p, i, all) { return session.order.indexOf(p) >= 0 && all.indexOf(p) === i; });
+    if (session.tabs.indexOf(session.active) < 0) session.tabs.push(session.active);
+    refreshFiles();
+    if (plan.recovered.length) cartStore.writeManifest(cartId, manifestNow(), cartOrig());
+    compileOther(450);
+  }
+  // another window is compiling this cart now, or hangs in it: its text is not taken over before that is through
+  function otherCompiles() {
+    let m = null;
+    try { m = JSON.parse(store.get(K_COMPILING) || 'null'); } catch (e) { m = null; }
+    return !!m && m.cart === cartId;
+  }
+  function compileOther(ms, tries) {
+    clearTimeout(compileTimer);
+    compileTimer = setTimeout(function () { if (!otherCompiles()) compile('edit'); else if (!(tries > 40)) compileOther(500, (tries || 0) + 1); }, ms);
+  }
+  let otherTimer = 0, otherTries = 0;
+  function lookSoon(ms) { if (!otherTimer) otherTimer = setTimeout(lookNow, ms); }
+  function lookNow() {
+    otherTimer = 0;
+    if (!cartReady || !editor || document.hidden) return;   // a hidden window looks when it is shown again
+    if (!draftDirty && otherCompiles()) { if (otherTries++ < 40) lookSoon(300); return; }
+    otherTries = 0;
+    if (!draftDirty && editor.composing()) { lookSoon(300); return; }
+    persistDraft();
+  }
+  // everything of the cart on screen is stored, as it is shown here
+  function storeWhole() { return writeProjectTo(cartId, cartOrig(), currentProject().files, session.tabs.slice(), session.active); }
+  // the store holds nothing of the cart any more (it was deleted in another window, or everything was cleared): typing here brings it back whole
+  function storeAgain() {
+    const c = cartById(cartId);
+    if (!c || !twins.settle(true)) { session.order.forEach(function (p) { store.hold(keyOfFile(p), session.texts[p]); }); return false; }
+    if (c.user && !myCarts.has(c.id)) {
+      c.title = freeTitle(c.title, c.id);
+      if (!myCarts.add({ id: c.id, title: c.title, from: c.from || 'import', at: Date.now() })) say2('Browser storage did not take ' + c.title + ' into My carts again: free some browser storage or delete a cart.', 'err');
+    }
+    storeWhole();
+    if (c.user) c.listed = myCarts.has(c.id);
+    twins.open(cartId, cartOrig());
+    windowLine(null);
+    rebuildPicker();
+    return true;
+  }
+  // one line over the page, as for a store that does not answer (storeLine): nothing moves when it comes, and nothing waits for an answer
+  function windowLine(text, buttons) {
+    let b = document.getElementById('windowLine');
+    if (!text) { if (b) b.hidden = true; return; }
+    if (!b) { b = document.createElement('div'); b.id = 'windowLine'; b.className = 'newer-build store-line window-line'; b.setAttribute('role', 'status'); }
+    b.textContent = '';
+    const t = document.createElement('span'); t.textContent = text; b.appendChild(t);
+    (buttons || []).concat([['OK', function () { windowLine(null); }]]).forEach(function (x) {
+      const k = document.createElement('button'); k.type = 'button'; k.textContent = x[0]; k.addEventListener('click', x[1]); b.appendChild(k);
+    });
+    document.body.appendChild(b);                    // the last one in the page: it stands clear of another line that is shown (console.css)
+    b.hidden = false;
+  }
+  function tellOther(what, x) {
+    if (what === 'badlist') { logBadManifest(); return; }
+    const id = cartId, name = titleOf(id);
+    const text = what === 'there' ? name + ' was also changed in another window. What was typed there is kept.'
+      : what === 'here' ? name + ' now shows what was typed in another window. What stood here is kept.'
+      : what === 'back' ? x.join(', ') + (x.length > 1 ? ' were' : ' was') + ' removed in another window. You typed here, so ' + (x.length > 1 ? 'they stay.' : 'it stays.')
+      : what === 'spare' ? 'a part of what was typed in another window was replaced here. A copy of it as it was is kept.'
+      : what === 'deleted' ? name + ' was deleted in another window. Type on, or press Keep it, to have it back.'
+      : 'Browser storage is full, and another window stored other text of ' + name + '. What you type here stays only in this window until there is room.';
+    if (what === 'there' || what === 'here' || what === 'spare') {
+      const back = function () { windowLine(null); restoreProject(id, x.key, x.raw); };
+      if (what !== 'spare') windowLine(text, [['Bring it back', back]]);
+      addStuckLog(text, id, back, x.key, x.raw, 'Restore the project', 'project');
+      return;
+    }
+    windowLine(text, what === 'deleted' ? [['Keep it', function () { windowLine(null); if (cartId === id && twins.gone()) storeAgain(); }]] : []);
+    addLog(text, 'warn');
+  }
+  // the list of My carts as the other windows left it: new ones, new names, and the deleted ones gone (the one on screen stays until it is left)
+  function syncMyCarts() {
+    if (!myCarts || EMBED || LIVE || !cartReady) return;
+    const list = myCarts.list(), found = list.carts, text = function () { return carts.map(function (c) { return c.id + ' ' + c.title; }).join('\n'); }, was = text();
+    logBadCarts(list);
+    found.forEach(function (m) {
+      const c = cartById(m.id);
+      if (!c) carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, listed: !m.recovered });
+      else if (c.user) { c.title = m.recovered ? c.title : m.title; c.from = m.from; c.listed = c.listed || !m.recovered; }
+    });
+    carts = carts.filter(function (c) { return !c.user || c.id === cartId || found.some(function (m) { return m.id === c.id; }); });
+    if (text() !== was) { rebuildPicker(); refreshSavesUi(); }
+  }
+  if (!EMBED && !LIVE) {
+    window.addEventListener('storage', function (e) {
+      if (e.key === null || e.key === NS + 'mycarts') setTimeout(syncMyCarts, 100);
+      if (twins.event(e.key, e.newValue) || e.key === NS + 'mycarts') lookSoon(60);   // a moment later: one step there writes several keys
+    });
+    const shown = function () { if (!document.hidden && cartReady) { syncMyCarts(); lookSoon(0); } };   // the browser tells a page it had set aside (Back, a long sleep) nothing, or late
+    document.addEventListener('visibilitychange', shown);
+    window.addEventListener('pageshow', shown);
+    window.addEventListener('focus', shown);
+    window.addEventListener('blur', function () { persistDraft(); });   // what was typed here is stored before the first key in the next window
   }
   let shownScreen = null;
   function applyScreen() {
@@ -4079,13 +4254,16 @@
   el.popCart.addEventListener('click', function () { el.pop.hidden = true; revertCart(); el.revert.focus(); });
   el.popYes.addEventListener('click', function () {
     el.pop.hidden = true;
+    const asked = session.active, shown = editor.getValue();
+    if (!settled()) return;
     const origText = originalOfActive();
-    if (origText === undefined) return;
+    if (origText === undefined || session.active !== asked) return;
+    if (editor.getValue() !== shown) cartStore.keepOther(cartId, currentProject().files, cartOrig());   // another window changed it since it was asked for
     clearTimeout(compileTimer);
     const c = cartById(cartId);
     if (!hasOriginal(c)) return;
     const onEntry = session.active === session.entry;
-    store.del(onEntry ? keyDraft(cartId) : cartStore.keys.fdraft(cartId, session.active));
+    twins.kv.del(keyOfFile(session.active));
     draftDirty = false;
     if (onEntry) restoredPending = false;            // the original does not descend from a restored stuck text: its stuck copy stays
     editor.replaceAll(origText, { notify: false, kind: 'revert' });   // one undo step
@@ -4441,10 +4619,11 @@
   const consumedLinks = new Set();      // checks of links saved or closed this session: going back to them opens nothing
   const framedPage = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
 
+  function logBadCarts(found) { if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn'); }
   function loadMyCarts() {
     const found = myCarts.list();
-    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true }); });
-    if (found.movedBad) addLog('the list of your carts could not be read: it was kept in browser storage (' + found.movedBad.slice(NS.length) + ') and the carts were found again', 'warn');
+    found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, listed: !m.recovered }); });
+    logBadCarts(found);
     found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
   }
   function rebuildPicker() {
@@ -4627,7 +4806,7 @@
       say2('Browser storage did not take the cart, so nothing was saved: free some browser storage and try again.', 'err');
       return null;
     }
-    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true });
+    carts.push({ id: id, title: Share.cleanTitle(spec.title), orig: '', user: true, from: spec.from, listed: true });
     rebuildPicker();
     return id;
   }
@@ -4689,14 +4868,14 @@
   // an existing cart's files become project's, after the project it held is kept and its saves are set aside; false when that could not be done
   function replaceCartWith(c, project) {
     clearTimeout(compileTimer);
-    persistDraft();
+    if (!settled()) return false;
     const held = cartStore.read(c.id, origOf(c)), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, origOf(c), false);
     if (kept === 'failed') { say2('Browser storage did not take the project that would be replaced, so nothing was changed: free some browser storage and try again.', 'err'); return false; }
     setAsideSaves(c.id);
     const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
     const ok = writeProjectTo(c.id, origOf(c), project.files, project.tabs, project.active);
-    if (myCarts) myCarts.setFrom(c.id, 'import');    // foreign code now: it stays on the interpreter (compiledOrigin)
-    held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) store.del(cartStore.keys.fdraft(c.id, p)); });
+    if (myCarts && myCarts.setFrom(c.id, 'import')) c.from = 'import';    // foreign code now: it stays on the interpreter (compiledOrigin)
+    held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) twins.kv.del(cartStore.keys.fdraft(c.id, p)); });
     if (!ok) addLog('browser storage did not take every file of the new project', 'err');
     openCart(c.id);
     return true;
@@ -4908,7 +5087,7 @@
           if (!myCarts.putBack(c.id)) { say2('Could not put ' + c.title + ' back: its name is taken or storage is full.', 'err'); return; }
           const again = myCarts.list().carts.filter(function (m) { return m.id === c.id; })[0];
           if (!again) return;
-          if (!carts.some(function (x) { return x.id === again.id; })) carts.push({ id: again.id, title: again.title, orig: '', user: true });
+          if (!carts.some(function (x) { return x.id === again.id; })) carts.push({ id: again.id, title: again.title, orig: '', user: true, from: again.from, listed: true });
           const title = freeTitle(again.title, again.id);
           if (title !== again.title && myCarts.rename(again.id, title)) {
             carts.filter(function (x) { return x.id === again.id; })[0].title = title;
@@ -5101,7 +5280,8 @@
       onLayout: function (v) { phoneView = v; if (renderer) relayout(); },
       revealCaret: function () { editor.revealCaret(); }
     });
-    renderer = EP.Render.create(el.screen, el.fx);
+    const own = new Map();                         // (a page without browser storage, as every framed copy: the shaders' run time limit keeps its record here)
+    renderer = EP.Render.create(el.screen, el.fx, store.ls() ? {} : { storage: { getItem: function (k) { return own.has(k) ? own.get(k) : null; }, setItem: function (k, v) { own.set(k, v); }, removeItem: function (k) { own.delete(k); } } });
     audio = EP.Audio.create({ onState: function () { if (audioWake) audioWake.onState(); }, evenTicks: EVEN, musicFirst: MFIRST,
                              loadScript: loadScript, onLog: function (line) { addLogBatch([line], 'trace'); } });
     // iPadOS reports MacIntel; GestureEvent keeps desktop Chromium's touch emulation out

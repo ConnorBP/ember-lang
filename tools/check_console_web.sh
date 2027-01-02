@@ -190,6 +190,9 @@ wave1_music_wasm_and_fast() {
   node "$ROOT/console/tests/cart_store_test.cjs" "$ROOT" > "$LOGDIR/cart_store.log" 2>&1 || { show_log 40 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test failed"; sub_rc=1; }
   grep -q '^cart_store_test: PASS$' "$LOGDIR/cart_store.log" || { show_log 20 "$LOGDIR/cart_store.log"; echo "::error::cart_store_test printed no PASS line"; sub_rc=1; }
   echo "== cart_store_test: $((SECONDS - t_cs)) s (time is information only)"
+  # two_windows_test: one cart open in several windows over a modelled browser storage (random windows, the same moment, sleep, kills, a full storage, a page from before): nothing typed is lost; node only
+  node "$ROOT/console/tests/two_windows_test.cjs" "$ROOT" > "$LOGDIR/two_windows.log" 2>&1 || { show_log 40 "$LOGDIR/two_windows.log"; echo "::error::two_windows_test failed"; sub_rc=1; }
+  grep -q '^two_windows_test: PASS$' "$LOGDIR/two_windows.log" || { show_log 20 "$LOGDIR/two_windows.log"; echo "::error::two_windows_test printed no PASS line"; sub_rc=1; }
   # cart_fetch_test: the page's way to the games the web module does not hold (carts/NAME.ember against carts/index.json: a changed byte, a cut text, a half-updated site are refused); node only
   node "$ROOT/console/tests/cart_fetch_test.cjs" "$ROOT" > "$LOGDIR/cart_fetch.log" 2>&1 || { show_log 40 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test failed"; sub_rc=1; }
   grep -q '^cart_fetch_test: PASS$' "$LOGDIR/cart_fetch.log" || { show_log 20 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test printed no PASS line"; sub_rc=1; }
@@ -870,7 +873,7 @@ wave2_cairnlight_belts() {
 
 deploy_quick_tests() {
   local sub_rc=0 t module
-  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test market_store_test docs_ui_test; do
+  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test two_windows_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test market_store_test docs_ui_test; do
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
     module=""; case "$t" in cart_market_test|market_words_test|leaderboard_test|market_audit_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"

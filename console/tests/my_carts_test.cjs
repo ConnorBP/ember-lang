@@ -159,5 +159,18 @@ test('keys of my_a are not mistaken for my_ab', () => {
   assert(f.mc.keysOf(ab).length >= 4, 'the other cart is whole');
 });
 
+test('the record of who wrote a text goes and comes back with the cart, and is no cart by itself', () => {
+  const f = fresh(), a = addCart(f, 'Alpha');
+  f.m.set(NS + 'who:' + a, '{}'); f.m.set(NS + 'who:my_gone', '{}');
+  eq(f.mc.list().carts.map((c) => c.id), [a], 'a record alone is not a recovered cart');
+  f.mc.remove(a); assert(!f.m.has(NS + 'who:' + a), 'deleted with it');
+  f.mc.putBack(a); eq(f.m.get(NS + 'who:' + a), '{}', 'put back with it');
+});
+test('has: in the list, not in it, no list, a list that cannot be read denies nothing', () => {
+  const f = fresh(); assert(!f.mc.has('my_alpha'), 'no list');
+  const a = addCart(f, 'Alpha'); eq([f.mc.has(a), f.mc.has('my_beta')], [true, false], 'a list');
+  f.m.set(f.mc.registryKey, '{'); assert(f.mc.has(a) && f.mc.has('my_beta'), 'unreadable');
+});
+
 console.log(failures ? 'my_carts_test: FAIL (' + failures + ')' : 'my_carts_test: PASS');
 process.exit(failures ? 1 : 0);

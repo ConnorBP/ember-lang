@@ -7,7 +7,7 @@
 //   project  allow="clipboard-write; fullscreen", at several native sizes (game only, game and code, at device pixel ratio 1 and 2)
 // Each frame is checked for: the cart asked for (or the notice for an unknown one), no phone shell class, no scrolling, every part inside
 // the frame, whole device pixels per screen cell, sound on unless muted=1, the parent's focus left alone, and no change at all to
-// localStorage (seeded beforehand with prefs and a draft that the page would otherwise use), even after typing in the editor.
+// localStorage (seeded beforehand with prefs and a draft that the page would otherwise use), even after typing in the editor; nor does a cart with shaders or big saves.
 // With shell=1 the whole handheld is checked too: its size and place, the stripe, brand and controls, the d-pad and the A, B, START and
 // SELECT buttons pressing the console's input bits with a mouse and a touch, and the sound and link pills clear of the buttons.
 // The 'sound' section frames the page from another origin (a second server on PORT+1: another origin, though the same site) in a
@@ -263,11 +263,12 @@ async function frame(name, kind, o) {
   check(e.length === 0, name + ': no console errors or exceptions' + (e.length ? ': ' + e[0] : ''));
 }
 
-// a load with nothing stored beforehand, then every way of using the embed: it must leave localStorage with no key at all
+// a load with nothing stored beforehand, then every way of using the embed: it must leave localStorage with no key and IndexedDB with no database at all
 async function emptyStorageLoad(name, o) {
   await viewport(o.w + 40, o.h + 60);
   await g.nav(ORIGIN + '/web/console/README.md');
   await ev('localStorage.clear()');
+  await ev('indexedDB.databases().then(function (l) { return Promise.all(l.map(function (d) { return new Promise(function (r) { const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = r; }); })).then(function () { return 1; }); })');
   await g.nav(ORIGIN + '/__parent?kind=project&w=' + o.w + '&h=' + o.h + '&scale=1&src=' + encodeURIComponent(PAGE + '?embed=1' + o.query));
   const up = await wait(inFrame('return !!(this.EP && this.EP.App && this.EP.App.state.loaded);'));
   await wait(inFrame('return !!this.document.getElementById("btnSound") && !!this.document.getElementById("shell");'), 5000);
@@ -287,6 +288,12 @@ async function emptyStorageLoad(name, o) {
     // Negative control: wait past app.js draftTimer (1000 ms) so any leaked draft write is caught
     await sleep(1800);
   }
+  if (o.shaders) {      // the run time limit of the shaders is at work on the chip: its record of this cart stays out of the store
+    check(await wait(inFrame('const r = this.EP.App.renderer(); return this.EP.App.M._ec_shader_count() > 0 && !!r.shadeInfo().pace;')), name + ': the cart draws with its shaders');
+    await sleep(500);
+  }
+  const names = await ev('indexedDB.databases().then(function (l) { return l.map(function (d) { return d.name; }).join(); })');
+  check(names === '', name + ': no IndexedDB database (' + names + ')');
   const keys = await evj(inFrame('return Object.keys(this.localStorage);'));
   check(up && keys.length === 0, name + ': the page loads and localStorage still has 0 keys (' + keys.join(',') + ')');
 }
@@ -466,6 +473,9 @@ try {
       await emptyStorageLoad('empty storage, game 640x360, ' + label, { w: 640, h: 360, layout: 'game', shell: shell, query: query });
       await emptyStorageLoad('empty storage, code 1100x585, ' + label, { w: 1100, h: 585, layout: 'side', shell: shell, query: query + '&view=code' });
     }
+    // a cart with shaders (their run time limit keeps a record of each cart) and one with big saves
+    await emptyStorageLoad('empty storage, shaders', { w: 640, h: 360, layout: 'game', shaders: true, query: '&cart=prism_break' });
+    await emptyStorageLoad('empty storage, big saves', { w: 640, h: 360, layout: 'game', shaders: true, query: '&cart=cairnlight' });
     await emptyStorageLoad('empty storage, muted code 1100x585 with the handheld', { w: 1100, h: 585, layout: 'side', shell: true, query: '&shell=1&view=code&muted=1&cart=' + second });
   });
 
