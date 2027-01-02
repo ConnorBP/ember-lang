@@ -4217,3 +4217,14 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## The Interpreter Gets Faster (2027-01-01)
+
+- **What is new:** A game in the browser costs a quarter of the time from its first moment, before its compiled version is ready; shared links and community games, which stay on the interpreter, keep that. A browser without WebAssembly, where most games needed 4 to 40 ms a tick, needs under 1 ms for nearly all of them.
+- **How:** an instruction reads a local, a constant or a register where it lies and writes its result where it belongs; what the carts run most often together (an element with its bounds check, a compare with its branch, the end of a loop) is one instruction. What a program means, costs and reports has not changed by a unit or a letter.
+- **Lesson about counting first:** the order was "give array elements their own instructions". The counts said that every fourth instruction did not run on its fast path at all, because of a repair made two days earlier that was right and far too wide. Making that one test exact gave 1.3 to 1.5 times; the array elements are 4.5 % of what runs now.
+- **Lesson about limits nobody tells you:** V8 compiles no function above a certain size to fast code and says nothing. The interpreter had crossed that line in the JavaScript fallback long ago. A check of the built file holds it now.
+- **Lesson about proofs:** programs made by the lowering never show what the lowering never makes. Random ThinIR against the slow, plain handlers found four faults in the new decoder.
+- **Lesson about what is left in:** three fused instructions were built, counted and taken out again, because each saved less than a hundredth.
+
+Open points: `TODO.md`, "The interpreter gets faster".
