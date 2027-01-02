@@ -2710,6 +2710,18 @@ static bool test_memory_hand_over() {
             }
         };
     };
+    // the first number in main is given another type, or another width where it is stored
+    static Type slice_type;
+    slice_type = bytes;
+    auto typed_as_slice = [](ThinFunction& f) {
+        if (f.name != "main") return;
+        for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::ConstInt) { in.meta.type = &slice_type; return; }
+    };
+    auto stored_narrow = [](ThinFunction& f) {
+        if (f.name != "main") return;
+        for (auto& b : f.blocks) for (auto& in : b.instrs)
+            if (in.op == ThinOp::StoreFrame && in.src2 == 0 && in.meta.type && !in.meta.type->is_slice) { in.meta.field_off = 8; in.meta.width = 1; return; }
+    };
     auto returned = [&](ThinFunction& f) {
         if (f.name != "tail") return;
         for (size_t b = 0; b < f.blocks.size(); ++b)
@@ -2728,6 +2740,8 @@ static bool test_memory_hand_over() {
         {"a slice argument with a smaller constant length loads", number_for("main", ThinOp::CallScript, 1, 2), true},
         {"a returned slice with a greater length is refused", returned, false},
         {"a native may not call a function that takes a slice", number_for("main", ThinOp::CallNative, 0, 1), false},
+        {"a number with the type of a slice is refused", typed_as_slice, false},
+        {"a part of a struct stored at another width is refused", stored_narrow, false},
         {"(control) a literal may go to a native that only reads", literal_to("host_reads"), true},
         {"a literal goes to no native that writes its slices", literal_to("host_fills"), false},
         {"a literal goes to no other native that makes a string", literal_to("host_names"), false},
