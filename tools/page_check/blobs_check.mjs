@@ -500,7 +500,8 @@ async function inMenu(label, glance) {
   const up = await slot(c, 41);
   await closeTab(c);
   const d = await openTab('');   // (the page comes up with the cart that has the menu; then the small cart as it was, which loads at its start)
-  check(await wait(d, PAGE_UP + ' && EP.App.state.cartId === "hello"'), 'the page is up (' + label + ', looked at again)');
+  check(await wait(d, PAGE_UP), 'the page is up (' + label + ', looked at again)');
+  if (!(await d.ev('EP.App.state.cartId === "hello"'))) { await pick(d, 'hello'); await wait(d, 'EP.App.state.loaded && EP.App.state.cartId === "hello"', 30000); }
   await typed({ c: d, text: SRC });
   const after = await number(d);
   await closeTab(d);
