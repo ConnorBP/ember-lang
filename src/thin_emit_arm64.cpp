@@ -66,6 +66,17 @@
 #include <cstdio>     // tmp debug dump
 #include <cstdlib>    // getenv (tmp debug dump)
 
+// Deliberate faults for the control of tests/emit_places_test.cpp, compiled in only for emit_places_test_mut: each leaves out one of the checks that
+// a stack place lies inside the frame (1 a load that makes no code, 2 a constant made at its use, 3 a value kept in a register, 4 a field address,
+// 5 the base of a local array, 6 the array behind a slice, 7 a compare fused with its branch, 8 a bool fused with its branch, 9 an access through a
+// field address, 10 a store of 8 bytes checked as 4, 11 the payload a catch saves, 12 a struct argument's place).
+#ifdef EMBER_ARM64_PLACE_FAULTS
+namespace ember { int g_arm64_place_fault = 0; }
+#define PLACE_FAULT(n) (::ember::g_arm64_place_fault == (n))
+#else
+#define PLACE_FAULT(n) false
+#endif
+
 namespace ember {
 
 namespace {
@@ -222,6 +233,7 @@ struct EmitCtx {
         int32_t frame_off = 0;   // 0 = not frame-backed
         const Type* type = nullptr;
         int8_t reg = -1;         // audio.regs: the spare register that holds the value (x4-x7, x16, x17, or d17-d31 for a float); -1 = none
+        int32_t place = 0;       // a FieldAddr: the value is the address x29 + place (0: not such a value)
     };
     VTab<VRegInfo, kVtVregs> vregs;
     VReg x9_vreg = 0;    // which VReg's int value is currently in x9 (0 = unknown)
@@ -372,18 +384,53 @@ struct EmitCtx {
     // loader's job (validate_thin_function rejects any modelled frame
     // access overlapping [rbx_save_offset, +8), RC51 / RX2(b), round 3), and
     // the Darwin host->JIT thunks restore the host's x20 regardless (RX3).
-    // KNOWN GAP (RV10): an address-producing op on the frame base (FieldAddr
-    // / frame-based IndexAddr: x29 + frame_off + field_off, materialized
-    // without any check) can still yield a pointer to the slot, or to the
-    // saved x29/x30, for a later StoreAddr / computed load. That needs a
-    // typed provenance verifier for loaded IR (an open design decision), not
-    // another span check here.
+    // An instruction that only MAKES an address of the frame (FieldAddr, the
+    // base of a local array in IndexAddr, the backing array of a local
+    // MakeSlice) is checked where it makes it, at every level: nothing later
+    // would be (RV10). Where a FieldAddr's address is then loaded, stored or
+    // copied through, the place is still known and the whole access is checked
+    // (check_place_access); an address computed from an index is guarded by the
+    // BoundsCheck in front of it. What an address inside the frame may be used
+    // for (the x20 save slot, another value's slot) is the question of the
+    // memory check of loaded modules (thin_ir_memory.cpp), not of this one.
     void check_frame_span(int64_t off, int64_t span, const char* what) const {
         if (span < 0 || off >= 0 || off + span > 0 || off < -int64_t(frame_total))
             throw std::runtime_error(
                 std::string("emit_arm64: ") + what + " frame access [x29" +
                 std::to_string(off) + ", +" + std::to_string(span) + ") in fn '" + thf.name +
                 "' is outside the allocated frame [-" + std::to_string(frame_total) + ", 0)");
+    }
+    // The place an instruction names by two numbers (a field of an aggregate), summed in 64 bits: a pair that wraps around 32 bits must
+    // not pass as a place inside the frame.
+    int32_t field_place(const ThinInstr& in, const char* what) const {
+        const int64_t at = int64_t(in.meta.frame_off) + int64_t(in.meta.field_off);
+        if (!PLACE_FAULT(4)) check_frame_span(at, 1, what);
+        return int32_t(at);
+    }
+    // the place of element `i` of a local array (saturated: an index far out must not wrap back into the frame)
+    static int64_t element_place(int32_t base, int64_t i, int32_t width) {
+        const int64_t w = width > 1 ? width : 1, far = int64_t(1) << 40;
+        if (i > far / w || i < -(far / w)) return i > 0 ? far : -far;
+        return int64_t(base) + i * w;
+    }
+    // MakeSlice over a local array: `len` elements from frame_off on.
+    void check_backing_array(const ThinInstr& in) const {
+        const Type* t = in.meta.type;
+        const Type* el = t && t->elem ? t->elem.get() : nullptr;
+        const int64_t each = el ? std::max<int64_t>(value_bytes(el, structs()), 0) : 1;
+        if (in.meta.len < 0) check_frame_span(in.meta.frame_off, -1, "the array behind a slice");   // no such length: refused
+        check_frame_span(in.meta.frame_off, std::max<int64_t>(each * in.meta.len, 1), "the array behind a slice");
+    }
+    // An access of `span` bytes at [base + disp] where `base` is an address a FieldAddr made: as if the access named the place itself.
+    void check_place_access(VReg base, int64_t disp, int64_t span, const char* what) const {
+        const auto it = vregs.find(base);
+        if (it != vregs.end() && it->second.place != 0 && !PLACE_FAULT(9)) check_frame_span(int64_t(it->second.place) + disp, span, what);
+    }
+    // The bytes a computed load or store moves for a value of type `ty` (meta.width for a whole number).
+    static int64_t access_bytes(const Type* ty, int32_t width) {
+        if (ty && ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+        if (ty && (ty->is_slice || ty->is_lambda)) return 16;
+        return width > 0 ? width : 1;
     }
     // CodeGenCtx::audio.frame_sp: SP is fixed after the prologue and x29 == SP + frame_total, so a home further than
     // ldur reaches is one scaled access off SP (imm12 * size) instead of an address computation and an access.
@@ -407,7 +454,7 @@ struct EmitCtx {
         }
     }
     void frame_store64(XReg t, int32_t off) {
-        check_frame_span(off, 8, "store");
+        check_frame_span(off, PLACE_FAULT(10) ? 4 : 8, "store");
         uint32_t i12;
         if (off >= -256 && off <= 255) {
             e.stur64(t, XReg::x29, off);
@@ -601,6 +648,18 @@ struct EmitCtx {
             e.mov_reg_imm64(dst, int64_t(off));
             e.add_reg(dst, base, dst);
         }
+    }
+    // The two words of a slice or lambda between x0 / x1 and [base + off], [base + off + 8]. Both words must be in reach of the short form, else
+    // the address goes into x10 (ldr64 and str64 count in words: the second one is word 1).
+    void pair_at(bool load, XReg base, int32_t off) {
+        XReg b = base;
+        int32_t at = off;
+        if (off < -256 || off > 255 - 8) { materialize_off(XReg::x10, base, off); b = XReg::x10; at = 0; }
+        if (b == XReg::x10) {
+            if (load) { e.ldr64(XReg::x0, b, 0); e.ldr64(XReg::x1, b, 1); }
+            else      { e.str64(XReg::x0, b, 0); e.str64(XReg::x1, b, 1); }
+        } else if (load) { e.ldur64(XReg::x0, b, at); e.ldur64(XReg::x1, b, at + 8); }
+        else             { e.stur64(XReg::x0, b, at); e.stur64(XReg::x1, b, at + 8); }
     }
     // dst = x29 + (frame_off + field_off). Used by FieldAddr + StructLitInit /
     // ArrayLitInit (packed aggregate field addresses). The combined offset can
@@ -987,7 +1046,7 @@ struct EmitCtx {
             // audio.regs: the value stays in a register; the home is not written (but it must still be a place inside the frame)
             if (tr->second < 64) throw std::runtime_error("emit_arm64: internal: a float defined into a whole-number register (fn '" + thf.name + "')");
             const int8_t fr = int8_t(tr->second - 64);
-            check_frame_span(off, is_f32 ? 4 : 8, "store");
+            if (!PLACE_FAULT(3)) check_frame_span(off, is_f32 ? 4 : 8, "store");
             if (is_f32) e.fmov_f32(ArmVReg(fr), ArmVReg::v0);
             else        e.fmov_f64(ArmVReg(fr), ArmVReg::v0);
             vregs[dst].reg = tr->second;
@@ -1115,7 +1174,9 @@ struct EmitCtx {
             return;
         auto it = vregs.find(src);
         if (it != vregs.end() && (it->second.frame_off != 0 || it->second.reg >= 0)) return;
+        const int32_t place = it != vregs.end() ? it->second.place : 0;   // still the same value: an address of the frame stays one
         vregs[src] = VRegInfo{off, ty};
+        vregs[src].place = place;
         if (two_word) vregs[src + 1] = VRegInfo{off + 8, ty};
     }
 
@@ -1139,7 +1200,7 @@ struct EmitCtx {
         if (auto tr = temp_reg_.find(dst); tr != temp_reg_.end()) {
             // audio.regs: the value stays in a register; the home is not written (but it must still be a place inside the frame)
             if (tr->second >= 64) throw std::runtime_error("emit_arm64: internal: a whole number defined into a float register (fn '" + thf.name + "')");
-            check_frame_span(off, 8, "store");
+            if (!PLACE_FAULT(3)) check_frame_span(off, 8, "store");
             normalize_x9(ty);
             e.mov_reg(XReg(tr->second), XReg::x9);
             vregs[dst].reg = tr->second;
@@ -2966,7 +3027,7 @@ struct EmitCtx {
             // >16B: pass a pointer to the struct (caller-owned stack copy for
             // CallNative per AAPCS64 B.4; frame slot for script callees which
             // copy on entry).
-            check_frame_span(off, c.byte_size, "indirect aggregate argument");
+            if (!PLACE_FAULT(12)) check_frame_span(off, c.byte_size, "indirect aggregate argument");
             if (native_sp_copy_off >= 0) {
                 // x13 = sp (set once by marshal_call_args); native_sp_copy_off is
                 // relative to sp, above the stacked-argument area.
@@ -3193,6 +3254,8 @@ struct EmitCtx {
                     in.op == ThinOp::Cmp && in.dst != 0 && in.dst == blk.term.cond && use_count(in.dst) == 1 &&
                     !(in.meta.is_f32 != 0 || (in.meta.type && in.meta.type->is_float()))) {
                     x9_def_this_instr = v0_def_this_instr = false;
+                    // the bool is not written, but its slot must still lie inside the frame (the store would have said so)
+                    if (const int32_t off = in.meta.frame_off != 0 ? in.meta.frame_off : ext_home_for(in.dst); off != 0 && !PLACE_FAULT(7)) check_frame_span(off, 8, "store");
                     const ArmCond cc = emit_int_cmp_flags(in);
                     const ArmCond inv = ArmCond(uint8_t(cc) ^ 1);
                     if (ctx.audio.layout && blk.term.false_target == next_id) {
@@ -3295,7 +3358,8 @@ struct EmitCtx {
     }
     void apply_lazy_load(const ThinInstr& in) {
         const Type* ty = in.meta.type;
-        if (ty->is_float()) check_frame_span(in.meta.frame_off, ty->prim == Prim::F32 ? 4 : 8, ty->prim == Prim::F32 ? "f32 load" : "f64 load");
+        if (PLACE_FAULT(1)) {}
+        else if (ty->is_float()) check_frame_span(in.meta.frame_off, ty->prim == Prim::F32 ? 4 : 8, ty->prim == Prim::F32 ? "f32 load" : "f64 load");
         else check_frame_span(in.meta.frame_off, 8, "load");
         vregs[in.dst] = VRegInfo{in.meta.frame_off, ty};
     }
@@ -3662,7 +3726,7 @@ struct EmitCtx {
         auto kk = konst_.find(in.dst);
         if (kk == konst_.end()) return false;
         const int32_t off = in.meta.frame_off != 0 ? in.meta.frame_off : ext_home_for(in.dst);
-        check_frame_span(off, kk->second.fp && kk->second.f32 ? 4 : 8, "store");
+        if (!PLACE_FAULT(2)) check_frame_span(off, kk->second.fp && kk->second.f32 ? 4 : 8, "store");
         vregs[in.dst] = VRegInfo{0, in.meta.type};
         no_clobber_this_instr = true;
         return true;
@@ -3824,6 +3888,7 @@ struct EmitCtx {
             if (in.src1 != 0) {
                 // computed address load: base ptr in src1 (a FieldAddr/IndexAddr
                 // result, frame-backed or in x9). displacement = meta.field_off.
+                check_place_access(in.src1, in.meta.field_off, access_bytes(ty, in.meta.width), "load through an address");
                 load_int_vreg(in.src1);             // x9 = base ptr
                 // move base to x11 (a scratch) so loading the element can use x9
                 e.mov_reg(XReg::x11, XReg::x9);
@@ -3844,15 +3909,7 @@ struct EmitCtx {
                     pin_float_dst(in.dst, in.meta, ty);   // spill slot (+ private home)
                 } else if (ty && (ty->is_slice || ty->is_lambda)) {
                     // load a 16-byte slice from [base + field_off]: ptr+len
-                    int32_t fo = in.meta.field_off;
-                    if (fo >= -256 && fo <= 255) {
-                        e.ldur64(XReg::x0, XReg::x11, fo);
-                        e.ldur64(XReg::x1, XReg::x11, fo + 8);
-                    } else {
-                        materialize_off(XReg::x10, XReg::x11, fo);
-                        e.ldr64(XReg::x0, XReg::x10, 0);
-                        e.ldr64(XReg::x1, XReg::x10, 8);
-                    }
+                    pair_at(/*load=*/true, XReg::x11, in.meta.field_off);
                     pin_slice_dst(in.dst, in.meta, ty, XReg::x0, XReg::x1);
                 } else {
                     // narrow int element load from [base + field_off], width = meta.width
@@ -3917,6 +3974,7 @@ struct EmitCtx {
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
             if (in.src2 != 0) {
                 // computed-address store: [src2-ptr + meta.frame_off] = src1.
+                check_place_access(in.src2, in.meta.frame_off, access_bytes(ty, in.meta.width), "store through an address");
                 load_int_vreg(in.src2);             // x9 = base ptr
                 e.mov_reg(XReg::x11, XReg::x9);     // x11 = base ptr
                 if (ty && ty->is_float()) {
@@ -3932,15 +3990,7 @@ struct EmitCtx {
                     }
                 } else if (ty && (ty->is_slice || ty->is_lambda)) {
                     load_slice_vreg(in.src1);       // x0=ptr, x1=len
-                    int32_t fo = in.meta.frame_off;
-                    if (fo >= -256 && fo <= 255) {
-                        e.stur64(XReg::x0, XReg::x11, fo);
-                        e.stur64(XReg::x1, XReg::x11, fo + 8);
-                    } else {
-                        materialize_off(XReg::x10, XReg::x11, fo);
-                        e.str64(XReg::x0, XReg::x10, 0);
-                        e.str64(XReg::x1, XReg::x10, 8);
-                    }
+                    pair_at(/*load=*/false, XReg::x11, in.meta.frame_off);
                 } else {
                     load_int_vreg(in.src1);         // x9 = value
                     normalize_x9(ty);
@@ -3988,6 +4038,7 @@ struct EmitCtx {
             // [src2 + meta.frame_off] = src1 (indirect store through a
             // computed address). src2 holds an address from FieldAddr/IndexAddr.
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
+            check_place_access(in.src2, in.meta.frame_off, access_bytes(ty, in.meta.width), "store through an address");
             load_int_vreg_first(in.src2, true); // x9 = base ptr (the address)
             e.mov_reg(XReg::x11, XReg::x9);     // x11 = base ptr
             if (ty && ty->is_float()) {
@@ -4003,15 +4054,7 @@ struct EmitCtx {
                 }
             } else if (ty && (ty->is_slice || ty->is_lambda)) {
                 load_slice_vreg(in.src1);       // x0=ptr, x1=len
-                int32_t fo = in.meta.frame_off;
-                if (fo >= -256 && fo <= 255) {
-                    e.stur64(XReg::x0, XReg::x11, fo);
-                    e.stur64(XReg::x1, XReg::x11, fo + 8);
-                } else {
-                    materialize_off(XReg::x10, XReg::x11, fo);
-                    e.str64(XReg::x0, XReg::x10, 0);
-                    e.str64(XReg::x1, XReg::x10, 8);
-                }
+                pair_at(/*load=*/false, XReg::x11, in.meta.frame_off);
             } else {
                 load_int_vreg(in.src1);         // x9 = value
                 normalize_x9(ty);
@@ -4157,6 +4200,7 @@ struct EmitCtx {
                 // x13 avoids that collision in BOTH the loop and unrolled paths
                 // (neither load_elem_x9 / store_x9_elem / materialize_off use
                 // x13), so the dest ptr survives the whole copy.
+                if (len > 0) check_place_access(in.dst, 0, len, "copy through an address");
                 load_int_vreg(in.dst);             // x9 = dest ptr
                 e.mov_reg(XReg::x13, XReg::x9);    // x13 = dest ptr
                 dst_base = XReg::x13; dst_off = 0;
@@ -4259,10 +4303,11 @@ struct EmitCtx {
             // element address = x29 + (frame_off + field_off). Compute x9 = the
             // address; pin_int_dst (the address is an i64). Mirrors emit_x64
             // FieldAddr (lea rax, [rbp + frame_off + field_off]).
-            int32_t addr = in.meta.frame_off + in.meta.field_off;
+            const int32_t addr = field_place(in, "the address of a field");
             materialize_frame_addr(XReg::x9, addr);
             record_dst_x9(in.dst, in.meta.type ? in.meta.type : &type_i64());
             pin_int_dst(in.dst, in.meta, in.meta.type ? in.meta.type : &type_i64());
+            if (in.dst != 0) vregs[in.dst].place = addr;
             break;
         }
         case ThinOp::IndexAddr: {
@@ -4308,7 +4353,10 @@ struct EmitCtx {
                 }
                 e.add_reg(XReg::x9, XReg::x9, XReg::x12);
             } else {
-                // local fixed-array base at meta.frame_off: x9 = x29 + frame_off
+                // local fixed-array base at meta.frame_off: x9 = x29 + frame_off. The base must be a place of the frame, and with a
+                // constant index the element too (a variable index has its BoundsCheck).
+                if (!PLACE_FAULT(5)) check_frame_span(in.meta.frame_off, 1, "the base of a local array");
+                if (in.src2 == 0 && !PLACE_FAULT(5)) check_frame_span(element_place(in.meta.frame_off, in.imm.i, width), std::max<int32_t>(width, 1), "an element of a local array");
                 materialize_frame_addr(XReg::x9, in.meta.frame_off);
                 e.add_reg(XReg::x9, XReg::x9, XReg::x12);
             }
@@ -4363,7 +4411,9 @@ struct EmitCtx {
                     e.add_reg(XReg::x0, XReg::x0, XReg::x10);
                 }
             } else {
-                // local fixed array: ptr = x29 + frame_off (the backing base)
+                // local fixed array: ptr = x29 + frame_off (the backing base). All of it must lie in the frame: every later access
+                // through the slice is checked against this length only.
+                if (!PLACE_FAULT(6)) check_backing_array(in);
                 materialize_frame_addr(XReg::x0, in.meta.frame_off);
             }
             e.mov_reg_imm64(XReg::x1, int64_t(in.meta.len));
@@ -4373,7 +4423,7 @@ struct EmitCtx {
         }
         case ThinOp::StructLitInit: {
             // store src1 (field value) at [x29 + frame_off + field_off]
-            int32_t addr = in.meta.frame_off + in.meta.field_off;
+            const int32_t addr = field_place(in, "a field of a struct literal");
             const Type* ft = in.meta.type;
             if (ft && ft->is_float()) {
                 load_float_vreg(in.src1);   // v0 = value
@@ -4394,7 +4444,7 @@ struct EmitCtx {
         }
         case ThinOp::ArrayLitInit: {
             // store src1 (element value) at [x29 + frame_off + field_off]
-            int32_t addr = in.meta.frame_off + in.meta.field_off;
+            const int32_t addr = field_place(in, "an element of an array literal");
             const Type* et = in.meta.type;
             if (et && et->is_float()) {
                 load_float_vreg(in.src1);   // v0 = value
@@ -4555,7 +4605,7 @@ struct EmitCtx {
                 frame_store64(XReg::x9, in.meta.field_off);
             }
             if (in.meta.data_temp_off != 0) {
-                check_frame_span(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES,
+                if (!PLACE_FAULT(11)) check_frame_span(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES,
                                  "catch payload save slot");
                 ld_ctx32(XReg::x11, context_offsets::thrown_payload_len());
                 e.cmp_reg_imm(XReg::x11, uint32_t(context_t::MAX_THROWN_PAYLOAD_BYTES));
@@ -5202,7 +5252,7 @@ struct EmitCtx {
             if (d == 0) continue;
             const ThinInstr& di = (d == p.dst) ? p : blk.instrs[last];
             const int32_t off = di.meta.frame_off != 0 ? di.meta.frame_off : ext_home_for(d);
-            check_frame_span(off, 8, "store");
+            if (!PLACE_FAULT(8)) check_frame_span(off, 8, "store");
         }
         const ArmCond tcc = invert ? ArmCond(uint8_t(cc) ^ 1) : cc;   // the condition under which the branch is taken
         const ArmCond inv = ArmCond(uint8_t(tcc) ^ 1);
