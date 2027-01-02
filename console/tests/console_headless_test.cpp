@@ -6591,7 +6591,7 @@ static void sec_music_streams(const std::vector<std::string>& names) {
                 char line[96];
                 const int len = std::snprintf(line, sizeof line, "%d,%d,%d,%d,%d,%d\n", t, q[r * 5], q[r * 5 + 1],
                                               q[r * 5 + 2], q[r * 5 + 3], q[r * 5 + 4]);
-                if (r < mf) check((q[r * 5] & ~7) == 0 && (q[r * 5] & 7) <= 4, names[c] + ": a cart record carries no slide flags (t " + std::to_string(t) + ")");
+                if (r < mf) check((q[r * 5] & ~(7 | ember::console::kAudioSoft)) == 0 && (q[r * 5] & 7) <= 4, names[c] + ": a cart record carries no flag but that of a soft tone (t " + std::to_string(t) + ")");
                 else check((q[r * 5] & 7) <= 4 && (q[r * 5] & ~(7 | kAudioFlagMask | ember::console::kAudioLaneMask | ember::console::kAudioDryMask)) == 0, names[c] + ": a music record's field 0 is a wave 0..4 plus flag, lane and fallback bits only");
                 uint32_t& h = r >= mf ? hm : hc;
                 for (int k = 0; k < len; ++k) { h ^= uint8_t(line[k]); h *= 16777619u; }
