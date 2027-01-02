@@ -157,6 +157,28 @@ void by_hand(const char* what, int fault, const Maker& m, int64_t budget = 5000)
 }
 
 void hand_made() {
+    {   // a cast that names no type, for nobody: the canonical handler traps
+        Maker m;
+        m.konst(1, 5); m.op(ThinOp::Cast, 0, 0, 0, nullptr); m.ret(1);
+        by_hand("a cast without a type and without a target", 0, m);
+        ok(run({m.f}, bc::BF_None).trapped, "a cast without a type traps");
+    }
+    for (int how = 0; how < 2; ++how) {   // a slice is stored, or moved, to a place eight bytes on from its own: its length is read before it is written over
+        Maker m;
+        for (int i = 0; i < 3; ++i) m.load(VReg(9 + i), -16 - 8 * i);   // (so that all three words are places, and the slice lies there)
+        ThinInstr& g = m.op(ThinOp::LoadGlobal, 1, 0, 0, &kSliceI64); g.meta.base_kind = AbsFixup::GlobalsBase; g.meta.addend = 64; g.meta.frame_off = -32;
+        if (how == 0) m.store(-24, 1, &kSliceI64);
+        else m.op(ThinOp::Move, 3, 1, 0, &kSliceI64).meta.frame_off = -24;
+        m.load(5, -16); m.ret(5);
+        by_hand(how == 0 ? "a slice stored over its own length" : "a slice moved over its own length", 0, m);
+        ok(run({m.f}, bc::BF_None).value == g_globals[9], "the length of the slice arrives");
+    }
+    {   // two words do not come back from a native: the register behind the result keeps what it held
+        Maker m;
+        m.konst(3, 1000); m.konst(1, 1); m.native("add3", 2, {1, 1, 1}, &kSliceI64); m.ret(3);
+        by_hand("a native whose result is a slice", 0, m);
+        ok(run({m.f}, bc::BF_None).trapped, "a native whose result is a slice traps");
+    }
     {   // x = 5; v = x; x = 9; w = x; return v * 100 + w
         Maker m;
         m.konst(1, 5); m.store(-16, 1); m.load(2, -16); m.konst(3, 9); m.store(-16, 3); m.load(4, -16);

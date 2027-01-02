@@ -904,7 +904,7 @@ int main() {
             ThinInstr ci; ci.op = ThinOp::ConstInt; ci.dst = 2; ci.imm.i = 1; ci.meta.width = 8; ci.meta.type = i64;
             ThinInstr sa; sa.op = ThinOp::StoreAddr; sa.src1 = 2; sa.src2 = 1; sa.meta.frame_off = -16; sa.meta.width = 8; sa.meta.type = i64;
             f.blocks[0].instrs = {fa, ci, sa};
-            expect_v5_reject("below_frame_neg_disp", f, "outside frame");
+            expect_v5_reject("below_frame_neg_disp", f, "goes below the place its address was taken from");
         }
         // 8. Arbitrary integer base pointer for StoreAddr.
         {
