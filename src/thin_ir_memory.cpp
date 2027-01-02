@@ -125,6 +125,16 @@ bool is_struct(const Type* t) {
 }
 bool is_aggregate(const Type* t) { return t && !is_pair(t) && (t->array_len > 0 || is_struct(t)); }
 
+// Where an instruction leaves its result in the frame. A decrypted literal leaves its slice there, a catch the thrown value.
+bool value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) {
+    if ((in.op == ThinOp::StringDecrypt || in.op == ThinOp::CatchEntry) && in.dst != 0 && in.meta.frame_off != 0) {
+        *lo = in.meta.frame_off;
+        *hi = *lo + (in.op == ThinOp::StringDecrypt ? 16 : 8);
+        return true;
+    }
+    return thin_value_home(in, lo, hi);
+}
+
 // The width and sign a plain number of type `t` is cut to when it is written to a register or a slot: 0 bits = not at all.
 struct Cut { int bits = 0; bool is_signed = false; };
 Cut cut_of(const Type* t) {
@@ -530,7 +540,7 @@ void Fn::define(State& s, size_t b, size_t i, const ThinInstr& in, Val v) {
     if (plain && v.vn == 0 && number) v.vn = id(b, i);
     set_reg(s, in.dst, v);
     int64_t lo = 0, hi = 0;
-    if (thin_value_home(in, &lo, &hi) && !(in.op == ThinOp::LoadFrame && in.src1 == 0)) {
+    if (value_home(in, &lo, &hi) && !(in.op == ThinOp::LoadFrame && in.src1 == 0)) {
         if (!frame_ok(lo, hi)) no("a result is written outside frame or over saved register slot");      // eight bytes, whatever its type
         name(s, lo, hi, in.dst);
         if (number) set_slot(s, lo, v);
@@ -1054,6 +1064,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             if (in.op == ThinOp::CatchEntry) name(s, at, at + n);
             return true;
         };
+        if (in.op == ThinOp::CatchEntry) set_reg(s, in.dst, {});
         if (in.op == ThinOp::CatchEntry) return spot(fo, 8) && spot(in.meta.field_off, 8) && spot(in.meta.data_temp_off, kPayload);
         return spot(fo, in.meta.len > 0 ? int64_t(in.meta.len) : kPayload);
     }
@@ -1215,7 +1226,7 @@ void Fn::prepare() {
             if (in.op == ThinOp::CatchEntry) catches_[b] = 1;
             int64_t lo = 0, hi = 0;
             const bool written = !(in.op == ThinOp::LoadFrame && in.src1 == 0);
-            if (thin_value_home(in, &lo, &hi)) homes_.push_back({lo, hi, in.dst, written});
+            if (value_home(in, &lo, &hi)) homes_.push_back({lo, hi, in.dst, written});
             if (is_pair(is_call(in.op) ? in.ret_type : in.meta.type) && in.dst && in.meta.frame_off != 0)
                 homes_.push_back({in.meta.frame_off + 8, in.meta.frame_off + 16, in.dst + 1, written});
         }
@@ -1235,7 +1246,7 @@ void Fn::prepare() {
         const bool address = in.op == ThinOp::IndexAddr || in.op == ThinOp::FieldAddr;
         const bool two = !address && (is_pair(t) || in.op == ThinOp::MakeSlice);
         int64_t lo = 0, hi = 0;
-        if (!thin_value_home(in, &lo, &hi)) lo = 0;
+        if (!value_home(in, &lo, &hi)) lo = 0;
         const int width = two || address || !t ? 0 : int(size_of(t)) * 4 + (t->is_float() ? 2 : 0) + (cut_of(t).is_signed ? 1 : 0);
         leaves(in.dst, {two, lo, width == 8 * 4 ? 0 : width});
         if (two) leaves(in.dst + 1, {false, lo != 0 ? lo + 8 : int64_t(in.dst) + 1, 0});

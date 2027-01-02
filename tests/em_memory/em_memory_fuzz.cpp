@@ -112,6 +112,7 @@ private:
         size_t area;
         uint64_t fp;                       // the address the offsets count from
         std::vector<uint64_t> regs, second;    // `second`: the word behind the home of a register that was defined as a pair
+        std::vector<int64_t> at;               // how an interpreter reads it back: the place of the result in the frame (0: none)
         std::map<VReg, Left> left;             // where the definition that ran left a register with several of them
         std::vector<Range> lent;           // what it may touch besides its frame and the globals
         std::vector<Range> made;           // the slices it made itself (of rodata)
@@ -235,7 +236,7 @@ private:
         auto it = home_.find(&f);
         if (it != home_.end()) return it->second;
         auto& m = home_[&f];
-        if (!homes_) return m;
+        if (homes_ != 1) return m;
         struct W { int64_t lo, hi; VReg by; };
         std::vector<W> writes;
         std::map<VReg, int> defs;
@@ -266,7 +267,6 @@ private:
             const int32_t o = place(in);
             if (!in.dst || !o || defs[in.dst] != 1) continue;
             bool own = false;
-            if (homes_ == 2 && !(in.op == ThinOp::LoadFrame && !in.src1)) { m[in.dst] = o; continue; }
             for (const auto& w : writes) if (w.lo < o + 8 && o < w.hi && w.by != in.dst) own = true;
             if (!own) m[in.dst] = o;
         }
@@ -314,11 +314,17 @@ private:
     }
     uint64_t get(Frame& fr, VReg v) {
         if (v == 0) return 0;
-        if (homes_) { const auto& m = homes(*fr.f); auto it = m.find(v); if (it != m.end()) { Area& a = areas_[fr.area]; uint64_t x; std::memcpy(&x, a.bytes.data() + (fr.fp + uint64_t(int64_t(it->second)) - a.base), 8); return x; } }
+        if (homes_ == 2 && fr.at[v]) return at(fr, fr.at[v]);
+        if (homes_ == 1) { const auto& m = homes(*fr.f); auto it = m.find(v); if (it != m.end()) { Area& a = areas_[fr.area]; uint64_t x; std::memcpy(&x, a.bytes.data() + (fr.fp + uint64_t(int64_t(it->second)) - a.base), 8); return x; } }
         return fr.regs[v];
     }
+    uint64_t at(Frame& fr, int64_t off) { const Area& a = areas_[fr.area]; uint64_t x; std::memcpy(&x, a.bytes.data() + (fr.fp + uint64_t(off) - a.base), 8); return x; }
+    static bool writes_pair(ThinOp op) { return op == ThinOp::Move || op == ThinOp::ConstStringRef || op == ThinOp::StringDecrypt || is_call(op); }
     // the second word of the pair in v, as an operand that names only v
-    uint64_t get2(Frame& fr, VReg v) { return homes_ ? fr.second[v] : fr.regs[v + 1]; }
+    uint64_t get2(Frame& fr, VReg v) {
+        if (homes_ == 2 && fr.at[v]) return at(fr, fr.at[v] + 8);
+        return homes_ ? fr.second[v] : fr.regs[v + 1];
+    }
     void set(Frame& fr, const ThinInstr& in, uint64_t x) {
         if (!in.dst) return;
         x = norm(x, is_call(in.op) ? in.ret_type : in.op == ThinOp::Cmp || in.op == ThinOp::IndexAddr || in.op == ThinOp::FieldAddr ? nullptr : in.meta.type);
@@ -326,14 +332,17 @@ private:
         fr.second[in.dst] = r_();
         const bool named = in.meta.frame_off != 0 && in.op != ThinOp::IndexAddr && !(in.op == ThinOp::LoadFrame && in.src1 == 0);
         if (named) store(fr, fr.fp + uint64_t(int64_t(in.meta.frame_off)), x, 8, "a result");
+        fr.at[in.dst] = named && in.op != ThinOp::FieldAddr ? in.meta.frame_off : 0;
     }
     void set2(Frame& fr, const ThinInstr& in, uint64_t p, uint64_t n) {
         if (!in.dst) return;
         fr.regs[in.dst] = p; fr.regs[in.dst + 1] = n; fr.second[in.dst] = n;
-        const bool written = in.op == ThinOp::Move || in.op == ThinOp::ConstStringRef || in.op == ThinOp::StringDecrypt || is_call(in.op) || (in.op != ThinOp::MakeSlice && r_() % 2);
+        const bool written = writes_pair(in.op) || (in.op != ThinOp::MakeSlice && (homes_ == 2 || r_() % 2));
+        fr.at[in.dst] = fr.at[in.dst + 1] = 0;
         if (in.meta.frame_off != 0 && written && !(in.op == ThinOp::LoadFrame && in.src1 == 0)) {
             store(fr, fr.fp + uint64_t(int64_t(in.meta.frame_off)), p, 8, "a result");
             store(fr, fr.fp + uint64_t(int64_t(in.meta.frame_off)) + 8, n, 8, "a result");
+            fr.at[in.dst] = in.meta.frame_off; fr.at[in.dst + 1] = in.meta.frame_off + 8;
         }
     }
     static uint64_t width_of(const ThinInstr& in) { const int w = in.meta.width; return w == 1 || w == 2 || w == 4 ? uint64_t(w) : 8; }
@@ -529,6 +538,7 @@ bool Machine::step(Frame& fr, const ThinInstr& in) {
     }
     case ThinOp::CatchEntry:
         if (in.meta.frame_off) store(fr, fo, r_(), 8, "CatchEntry");
+        if (in.dst) { fr.regs[in.dst] = r_(); fr.at[in.dst] = in.meta.frame_off; }
         if (in.meta.field_off) store(fr, fr.fp + uint64_t(int64_t(in.meta.field_off)), r_(), 8, "CatchEntry");
         if (in.meta.data_temp_off)
             for (uint64_t k = r_() % (context_t::MAX_THROWN_PAYLOAD_BYTES + 1) + 8; k > 0; --k)
@@ -552,7 +562,7 @@ Machine::Result Machine::run(const ThinFunction& f, const Call& c) {
         for (const auto& in : b.instrs) { for (VReg v : {in.dst, in.src1, in.src2}) n = std::max(n, v + 2); for (VReg v : in.args) n = std::max(n, v + 2); }
         n = std::max({n, b.term.cond + 2, b.term.ret + 2});
     }
-    fr.regs.resize(n); fr.second.resize(n);
+    fr.regs.resize(n); fr.second.resize(n); fr.at.assign(n, 0);
     for (auto& x : fr.regs) x = r_();
     for (auto& x : fr.second) x = r_();
     fr.lent = c.lent;

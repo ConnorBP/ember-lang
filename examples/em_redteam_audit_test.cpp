@@ -2756,6 +2756,24 @@ static bool test_memory_hand_over() {
             }
         };
     };
+    // a number is stored over the place where the literal in main left its slice, or beside it
+    auto store_at_literal = [](bool over) {
+        return [=](ThinFunction& f) {
+            if (f.name != "main") return;
+            VReg top = 0;
+            for (auto& b : f.blocks) for (auto& in : b.instrs) top = std::max({top, in.dst, in.src1, in.src2});
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                if (b.instrs[i].op != ThinOp::StringDecrypt) continue;
+                ThinInstr n, st;
+                n.op = ThinOp::ConstInt; n.dst = top + 8; n.imm.i = 5; n.meta.type = &type_i64(); n.meta.width = 8;
+                st.op = ThinOp::StoreFrame; st.src1 = n.dst; st.meta.type = &type_i64(); st.meta.width = 8;
+                st.meta.frame_off = over ? b.instrs[i].meta.frame_off : -f.frame.frame_size - 8;
+                f.frame.frame_size += 16;
+                b.instrs.insert(b.instrs.begin() + long(i) + 1, {n, st});
+                return;
+            }
+        };
+    };
     auto stored_narrow = [](ThinFunction& f) {
         if (f.name != "main") return;
         for (auto& b : f.blocks) for (auto& in : b.instrs)
@@ -2784,6 +2802,8 @@ static bool test_memory_hand_over() {
         {"a part of a struct stored at another width is refused", stored_narrow, false},
         {"a number with the type of an array is refused", loaded_as(&array_type), false},
         {"a handle of four bytes is refused", loaded_as(&narrow_handle), false},
+        {"(control) a number stored beside the place of a literal loads", store_at_literal(false), true},
+        {"a number stored over the place of a literal is refused", store_at_literal(true), false},
         {"(control) an index made on both ways in one place loads", made_before(0), true},
         {"an index made on both ways in two places is refused", made_before(1), false},
         {"a register that is one word here and the first of two there is refused", made_before(2), false},
