@@ -3884,6 +3884,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             # The audio callback's cost with the lane filters, headless (the handheld run: console/tools/pocket_filter_timing.cpp).
             add_executable(pocket_filter_timing console/tools/pocket_filter_timing.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_link_libraries(pocket_filter_timing PRIVATE ember_pocket_filters Threads::Threads)
+            # What the sound of a real game costs, part by part, and the sound itself as a file (console/tools/pocket_sound_cost.cpp).
+            add_executable(pocket_sound_cost console/tools/pocket_sound_cost.cpp ${EMBER_GLIBC_COMPAT_SRC})
+            target_link_libraries(pocket_sound_cost PRIVATE ember_pocket_filters Threads::Threads)
+            target_compile_options(pocket_sound_cost PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             # The offline renderer of the audio parity tools, with the lane filters (docs/planning/plan_NATIVE_AUDIO_PARITY.md).
             add_executable(pocket_audio_render console/tools/pocket_audio_render.cpp ${EMBER_GLIBC_COMPAT_SRC})
             target_compile_definitions(pocket_audio_render PRIVATE POCKET_RENDER_FILTERS)

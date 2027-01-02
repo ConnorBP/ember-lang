@@ -4,7 +4,7 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask[:lx:ly:rx:ry],..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE] [--trace FILE] [--backend interp|auto|jit] [--jit-level N] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
+//               [--audio FILE [--audio-mix]] [--trace FILE] [--backend interp|auto|jit] [--jit-level N] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
 //
 // --backend: auto (the default: the native JIT, the whole cart falls back to the interpreter on any refusal and says why
 // on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
@@ -223,7 +223,7 @@ void usage() {
                  "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask[:lx:ly:rx:ry],...\"]\n"
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
-                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE] [--trace FILE]\n"
+                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE [--audio-mix]] [--trace FILE]\n"
                  "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE] [--interp-audit]\n");
 }
 
@@ -318,6 +318,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> watch_names;
     long watch_every = 0;
     std::string audio_out, trace_out, backend_arg, prof_out, jit_level_arg, jit_map_out;
+    bool audio_mix = false;
     bool timing = false, private_stack = false, wasm_check = false;
     std::string wasm_out;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
@@ -336,6 +337,7 @@ int main(int argc, char** argv) {
         else if (a == "--watch") { const char* v = need("--watch"); if (!v) return 2; watch_arg = v; if (!split_names(watch_arg, &watch_names)) { usage(); return 2; } }
         else if (a == "--watch-every") { const char* v = need("--watch-every"); if (!v) return 2; watch_every = std::strtol(v, nullptr, 10); if (watch_every < 1) { usage(); return 2; } }
         else if (a == "--audio") { const char* v = need("--audio"); if (!v) return 2; audio_out = v; }
+        else if (a == "--audio-mix") audio_mix = true;
         else if (a == "--trace") { const char* v = need("--trace"); if (!v) return 2; trace_out = v; }
         else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
@@ -438,6 +440,7 @@ int main(int argc, char** argv) {
     std::string a_file, a_music, a_cart, trace_text;
     int a_max = 0, a_mmax = 0, a_cmax = 0;
     long a_nm = 0, a_nc = 0;
+    int32_t last_mix[16] = {};
     auto audio_window = [&](int t) {
         const int n = ec_audio_count(), mf = ec_audio_music();
         const int32_t* q = ec_audio_ptr();
@@ -453,6 +456,15 @@ int main(int argc, char** argv) {
                 const int32_t* f = ec_audio_filters();
                 a_file += "F," + std::to_string(t);
                 for (int k = 0; k < 24; ++k) a_file += "," + std::to_string(f[k]);
+                a_file += "\n";
+            }
+        }
+        if (audio_mix && t >= 1) {   // --audio-mix: "X,t,<16 ints>", ec_audio_mix() in every tick in which it changed (pocket_sound_cost reads it)
+            const int32_t* x = ec_audio_mix();
+            if (std::memcmp(x, last_mix, sizeof last_mix) != 0) {
+                std::memcpy(last_mix, x, sizeof last_mix);
+                a_file += "X," + std::to_string(t);
+                for (int k = 0; k < 16; ++k) a_file += "," + std::to_string(x[k]);
                 a_file += "\n";
             }
         }
