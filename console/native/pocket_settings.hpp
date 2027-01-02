@@ -28,6 +28,8 @@
 #include <system_error>
 #include <vector>
 
+#include "side_file.hpp"
+
 #ifndef _WIN32
 #include <fcntl.h>
 #include <unistd.h>
@@ -197,7 +199,13 @@ inline bool write_settings_text(const std::string& path, const std::string& text
     return true;
 #else
     const std::string tmp = path + ".new";
+#ifndef _WIN32
+    const int fd = ember::linux_save::open_side_file(tmp.c_str());
+    std::FILE* f = fd >= 0 ? ::fdopen(fd, "wb") : nullptr;
+    if (!f && fd >= 0) ::close(fd);
+#else
     std::FILE* f = std::fopen(tmp.c_str(), "wb");
+#endif
     if (!f) return false;
     bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = std::fflush(f) == 0 && ok;

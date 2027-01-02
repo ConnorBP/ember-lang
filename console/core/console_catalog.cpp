@@ -4,6 +4,7 @@
 #include "console_internal.hpp"
 #include "console_market.hpp"
 #include "ember_console.hpp"
+#include "json_small.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -198,97 +199,30 @@ bool try_load_host_icon(const fs::path& scope_root, const fs::path& candidate, D
     return decode_bmp_to_palette(bytes.data(), bytes.size(), out, kMaxBmpDim);
 }
 
-// .market_meta.json is one object of slug -> record, each record an object. These helpers read exactly that shape: a name counts only as a key at its
-// own depth (never inside a text or a deeper object), so the record of one game cannot be made out of the text of another.
-struct JsonSpan { size_t b = std::string::npos, e = std::string::npos; bool ok() const { return b != std::string::npos; } };
-void json_ws(const std::string& j, size_t& p) { while (p < j.size() && (j[p] == ' ' || j[p] == '\t' || j[p] == '\n' || j[p] == '\r')) ++p; }
-bool json_skip_string(const std::string& j, size_t& p) {   // p at the opening quote; after the closing one
-    if (p >= j.size() || j[p] != '"') return false;
-    for (++p; p < j.size(); ++p) {
-        if (j[p] == '\\') { ++p; continue; }
-        if (j[p] == '"') { ++p; return true; }
+// What <scripts>/.market_meta.json (one object of slug -> record, each record an object) says about the games of the folder: read once for a scan, with the reader the installer uses, so
+// the two never differ about a file. A file that does not parse holds no records.
+class MarketRecords {
+public:
+    explicit MarketRecords(const std::string& json) {
+        if (!JsonParser(json).parse(root_) || root_.type != JsonVal::Obj) root_ = JsonVal();
     }
-    return false;
-}
-bool json_skip_value(const std::string& j, size_t& p) {   // one value of any kind; false when it is cut off or nested too deep
-    json_ws(j, p);
-    if (p >= j.size()) return false;
-    int depth = 0;
-    do {
-        json_ws(j, p);
-        if (p >= j.size()) return false;
-        const char c = j[p];
-        if (c == '"') { if (!json_skip_string(j, p)) return false; }
-        else if (c == '{' || c == '[') { if (++depth > 32) return false; ++p; }
-        else if (c == '}' || c == ']') { if (depth == 0) return false; --depth; ++p; }
-        else if (c == ',' || c == ':') ++p;
-        else { while (p < j.size() && !std::strchr(" \t\r\n,:{}[]\"", j[p])) ++p; }
-    } while (depth > 0);
-    return true;
-}
-// The value of member `key` of the object that starts at `obj.b`; not ok when there is none.
-JsonSpan json_member(const std::string& j, const JsonSpan& obj, const std::string& key) {
-    JsonSpan none;
-    size_t p = obj.b;
-    if (!obj.ok() || p >= j.size() || j[p] != '{') return none;
-    ++p;
-    for (;;) {
-        json_ws(j, p);
-        if (p >= j.size() || j[p] == '}') return none;
-        if (j[p] == ',') { ++p; continue; }
-        const size_t ks = p;
-        if (!json_skip_string(j, p)) return none;
-        const bool same = j.compare(ks, p - ks, "\"" + key + "\"") == 0;
-        json_ws(j, p);
-        if (p >= j.size() || j[p] != ':') return none;
-        ++p;
-        json_ws(j, p);
-        JsonSpan v; v.b = p;
-        if (!json_skip_value(j, p)) return none;
-        v.e = p;
-        if (same) return v;
+    bool has(const std::string& slug) const { return record(slug) != nullptr; }
+    bool official(const std::string& slug) const { const JsonVal* r = record(slug); return r && r->bool_or("official", false); }
+    int version_code(const std::string& slug) const {   // 0: no record, or none that is a version code
+        const JsonVal* r = record(slug);
+        const JsonVal* v = r ? r->get("version_code") : nullptr;
+        return v && v->type == JsonVal::Int && v->ival > 0 && v->ival <= 2000000000 ? int(v->ival) : 0;
     }
-}
-JsonSpan json_root(const std::string& j) {
-    size_t p = 0;
-    if (j.compare(0, 3, "\xEF\xBB\xBF") == 0) p = 3;
-    json_ws(j, p);
-    JsonSpan r;
-    if (p < j.size() && j[p] == '{') r.b = p;
-    return r;
-}
-JsonSpan meta_record_of(const std::string& json, const std::string& slug) {
-    JsonSpan rec = json_member(json, json_root(json), slug);
-    if (rec.ok() && json[rec.b] != '{') return JsonSpan();
-    return rec;
-}
 
-// Parse optional version_code for `slug` from <scripts>/.market_meta.json.
-int read_meta_version_code_from_json(const std::string& json, const std::string& slug) {
-    const JsonSpan vc = json_member(json, meta_record_of(json, slug), "version_code");
-    if (!vc.ok()) return 0;
-    size_t p = vc.b;
-    int val = 0;
-    while (p < vc.e && json[p] >= '0' && json[p] <= '9') {
-        if (val > 200000000) return 0;
-        val = val * 10 + (json[p] - '0');
-        ++p;
+private:
+    const JsonVal* record(const std::string& slug) const {
+        const JsonVal* r = root_.get(slug);
+        return r && r->type == JsonVal::Obj ? r : nullptr;
     }
-    return val;
-}
+    JsonVal root_;
+};
 
-// The record of `slug` in .market_meta.json: whether there is one, and whether it says official.
-void read_meta_record(const std::string& json, const std::string& slug, bool* has, bool* official) {
-    *has = false;
-    *official = false;
-    const JsonSpan rec = meta_record_of(json, slug);
-    if (!rec.ok()) return;
-    *has = true;
-    const JsonSpan o = json_member(json, rec, "official");
-    *official = o.ok() && json.compare(o.b, 4, "true") == 0 && o.e - o.b == 4;
-}
-
-void populate_host_version(const fs::path& src_canon, const std::string& market_meta_json, CatalogEntry& e) {
+void populate_host_version(const fs::path& src_canon, const MarketRecords& records, CatalogEntry& e) {
     e.version = "1.0.0";
     int builtin_vc = 0;
     if (catalog_builtin_baseline(e.name.c_str(), e.name.size(), nullptr, nullptr, &builtin_vc)) {
@@ -312,11 +246,9 @@ void populate_host_version(const fs::path& src_canon, const std::string& market_
             if (!hm.preferred_shell.empty()) e.preferred_shell = hm.preferred_shell;
         }
     }
-    if (!market_meta_json.empty()) {
-        const int mv = read_meta_version_code_from_json(market_meta_json, e.name);
-        if (mv > e.version_code) e.version_code = mv;
-        read_meta_record(market_meta_json, e.name, &e.market_record, &e.market_official);
-    }
+    e.version_code = std::max(e.version_code, records.version_code(e.name));
+    e.market_record = records.has(e.name);
+    e.market_official = records.official(e.name);
 }
 #endif
 
@@ -541,6 +473,7 @@ int catalog_set_scripts_dir(const char* path) {
             }
         }
     }
+    const MarketRecords records(market_meta_json);
 
     std::unordered_map<std::string, CatalogEntry> found;
     // Step with increment(ec): a read error part-way through the folder (a failing card) ends the walk
@@ -567,7 +500,7 @@ int catalog_set_scripts_dir(const char* path) {
             e.host_src_path = entry_canon.string();
             e.host_dir_path = root.string();
             e.is_dir_cart = false;
-            populate_host_version(entry_canon, market_meta_json, e);
+            populate_host_version(entry_canon, records, e);
 
             DecodedIcon dec;
             if (try_load_host_icon(root, root / (stem + ".bmp"), dec) ||
@@ -601,7 +534,7 @@ int catalog_set_scripts_dir(const char* path) {
             e.host_src_path = src_canon.string();
             e.host_dir_path = entry_canon.string();
             e.is_dir_cart = true;
-            populate_host_version(src_canon, market_meta_json, e);
+            populate_host_version(src_canon, records, e);
 
             DecodedIcon dec;
             if (try_load_host_icon(entry_canon, entry_canon / "icon.bmp", dec) ||

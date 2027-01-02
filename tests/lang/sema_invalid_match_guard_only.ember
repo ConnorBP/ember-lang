@@ -1,0 +1,5 @@
+// expect-error: the match on enum 'C' does not handle R (its arm has a condition), B; add the missing arms or a '_' arm
+// expect-error-count: 1
+enum C : u8 { R, G, B }
+fn f(c: C, n: i64) -> i64 { match (c) { C::R if n > 0 => { return 1; }, C::G => { return 2; } } }
+fn main() -> i64 { return f(C::R, 0); }

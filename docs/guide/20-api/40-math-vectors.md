@@ -74,6 +74,10 @@ assert_eq_f32(mat4_get(scale6, 2, 2), 6.0f);
 | `abs_f64(v: f64)` | `f64` | Absolute value of `v` (f64) |
 | `pow_f64(base: f64, exp: f64)` | `f64` | `base` raised to `exp` (f64) |
 | `abs_i64(v: i64)` | `i64` | Absolute value of `v` (i64) |
+| `f64_bits(v: f64)` | `u64` | The bits of `v`. Every NaN gives `0x7ff8000000000000`, on every machine |
+| `f64_from_bits(b: u64)` | `f64` | The number with these bits |
+| `f32_bits(v: f32)` | `u64` | The bits of `v` in the low 32. Every NaN gives `0x7fc00000`, on every machine |
+| `f32_from_bits(b: u64)` | `f32` | The number with these bits (the low 32) |
 | `aim_atan2(y: f32, x: f32)` | *(host-specific native, not the standard extension)* | Not registered by `ext_math`. |
 | `clamp(v: f32, lo: f32, hi: f32)` | *(host-specific native, not the standard extension)* | Not registered by `ext_math`. |
 

@@ -31,11 +31,12 @@
 static void fuzz_trap_stub_never_called() {}
 
 int ember_fuzz_em_loader_one(const uint8_t* data, size_t size) {
-    // Try to load the arbitrary bytes as a .em module. We pass no registry
-    // and no native bindings (the most restrictive policy). The loader should
+    // Try to load the arbitrary bytes as a .em module. We pass no registry,
+    // no native bindings and no raw code. The loader should
     // return false with a categorized error message for any malformed input,
     // or true for a valid .em. Either way: no crash.
     ember::EmLoadPolicy policy{0, false};
+    policy.allow_unsigned_ir = true;   // or nothing behind the version word would be read
     // Accept identity-mode V6 so the fuzzer reaches the V6 metadata/slot
     // validation and staging paths (a null EmV6HostCaps rejects every V6
     // module up front).
@@ -84,6 +85,7 @@ int ember_fuzz_em_loader_one(const uint8_t* data, size_t size) {
     // never executed here, so the trap stub only has to be a non-null address.
     {
         ember::EmLoadPolicy guarded{0, false};
+        guarded.allow_unsigned_ir = true;
         guarded.context_reg_guards = true;
         guarded.trap_stub = reinterpret_cast<void*>(&fuzz_trap_stub_never_called);
         ember::LoadedModule out;

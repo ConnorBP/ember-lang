@@ -118,7 +118,8 @@ html.ph .dlg-foot .tb-btn { flex: 1 1 auto; }
 .og-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .og-sub { color: var(--muted); font: 400 12.5px/1.3 var(--read); }
 .og-game[aria-current=true] { background: var(--soft); }
-.og-now { flex: none; padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.og-now { flex: none; display: inline-flex; color: var(--muted); }
+.og-now .ico { width: 16px; height: 16px; }
 .og-more { position: relative; }
 .og-start { margin: 6px -8px 0; color: var(--muted); }
 
@@ -159,8 +160,18 @@ html.ph .dlg-foot .tb-btn { flex: 1 1 auto; }
 /* ---- Map and Music with nothing in them: only what one is, and the button ---- */
 .tm-none { min-height: 60vh; }
 .tm-none > :not(.empty):not(.tm-new) { display: none; }
-.mk-none > :not(.mk-empty) { display: none; }
-html:not(.ph) .mk-none, html:not(.ph) .tm-none { min-height: 100%; }
+.mk-at-home > :not(.mk-home), .mk:not(.mk-at-home) > .mk-home { display: none; }
+html:not(.ph) .mk-at-home, html:not(.ph) .mk-empty, html:not(.ph) .tm-none { min-height: 100%; }
+.mk-home .mk-list { margin: 0 0 14px; }
+.mk-home .mk-item { flex-wrap: nowrap; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.mk-item-b { flex: 1 1 auto; min-width: 0; }
+.mk-home .mk-item-t { font: 600 14.5px/1.35 var(--read); }
+.mk-item-m { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; }
+.mk-home .mk-item-in, .mk-home .mk-item-file { color: var(--muted); font: 400 13px/1.35 var(--read); overflow-wrap: anywhere; }
+.mk-hear, .mk-goto { flex: none; display: inline-flex; align-items: center; justify-content: center; width: max(var(--tap), 40px); min-height: max(var(--tap), 40px); padding: 0; border-radius: 50%; }
+.mk-hear .ico, .mk-goto .ico { width: 18px; height: 18px; }
+.mk-home .mk-open { flex: none; min-height: max(var(--tap), 34px); padding: 4px 14px; }
+.mk-home .mk-goto { border-color: transparent; background: none; }
 
 /* ---- Share ---- */
 .dlg-share { width: min(600px, 100%); }

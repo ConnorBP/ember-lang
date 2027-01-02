@@ -250,6 +250,8 @@ int runtime_load_bad_length();
 int runtime_tick(int buttons, const int axes[4]);
 int runtime_resume();
 int runtime_reset();
+void runtime_hold_start(bool on);   // a cold start waits before @entry for runtime_begin(): the host hands the big saves over first (ec_hold_start)
+int runtime_begin();
 void runtime_set_limits(int tick_budget, int setup_budget, int max_depth);
 const std::string& runtime_diag();
 int runtime_stat(int which);

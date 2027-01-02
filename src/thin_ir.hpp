@@ -323,6 +323,12 @@ struct ThinInstr {
     uint32_t tc_scope = 0;
 };
 
+// The VReg `in` reads as its first operand (0: none). CopyBytes reads none
+// there: a src1 other than 0 is the marker of copy_frame_global ("the global
+// side is the destination"), whatever number it holds. Every walk over the
+// VRegs an instruction uses asks this instead of src1.
+inline VReg thin_src1_use(const ThinInstr& in) { return in.op == ThinOp::CopyBytes ? 0 : in.src1; }
+
 // Block terminator. Every ThinBlock has term.kind != TermKind::None (the
 // struct test pins this). A Trap terminator has no successors (the non-local
 // unwind means control never returns — matches the SSA-lite spec's Trap

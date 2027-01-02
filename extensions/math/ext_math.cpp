@@ -6,6 +6,7 @@
 #include "ext_math.hpp"
 #include "ast.hpp"
 #include "binding_builder.hpp"  // BindingBuilder: deduped I/H/add registration
+#include "num_convert.hpp"      // f64_bits, f32_bits: one pattern for every NaN
 #include "ember_musl_libm.h"   // the transcendental natives: the same bits on every platform (GA-POCKET-08)
 #include <cmath>
 #include <cstdint>
@@ -73,9 +74,10 @@ extern "C" {
     static float n_max_f32(float a, float b) { return a > b ? a : b; }
     static float n_clamp_f32(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
     static float n_lerp_f32(float a, float b, float t) { return a + (b - a) * t; }
-    static uint64_t n_f64_bits(double v) { uint64_t b = 0; std::memcpy(&b, &v, sizeof(b)); return b; }
+    // every NaN gives the same bits, whichever processor made it (num_convert.hpp)
+    static uint64_t n_f64_bits(double v) { return numconv::f64_bits(v); }
     static double n_f64_from_bits(uint64_t b) { double v = 0.0; std::memcpy(&v, &b, sizeof(v)); return v; }
-    static uint64_t n_f32_bits(float v) { uint32_t b = 0; std::memcpy(&b, &v, sizeof(b)); return uint64_t(b); }
+    static uint64_t n_f32_bits(float v) { return numconv::f32_bits(v); }
     static float n_f32_from_bits(uint64_t b) { uint32_t w = static_cast<uint32_t>(b); float v = 0.0f; std::memcpy(&v, &w, sizeof(v)); return v; }
 }
 

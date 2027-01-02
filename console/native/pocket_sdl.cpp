@@ -1168,6 +1168,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto vox_gpu_frame = [&]() {
         if (!ec_vox_info(0)) return;
         const double tv0 = draw_trace ? tnow() : 0.0;
+        static const bool parts = [] { const char* e = std::getenv("EMBER_VOX_RECTS"); return !(e && std::string(e) == "0"); }();   // (measuring: 0 sends whole pieces, as before)
+        ec_vox_rects(parts ? 1 : 0);
         const int nops = ec_vox_plan(vox_budget);
         if (draw_trace) { dtr.up_calls += ec_vox_stat(0); dtr.up_bytes += ec_vox_stat(1); }
         std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
@@ -1635,7 +1637,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto do_swap = [&]() {
         const bool over_stop = mscreen.active() && msg_kind == 1;
         std::string diag;
-        const int rc = hot_swap_cart(current, diag, watch_cold);
+        const int rc = hot_swap_cart(current, diag, opt.saves_dir, watch_cold);
         if (!opt.quiet) {
             std::printf("SWAP rc=%d kept=%d added=%d reset=%d\n", rc, ec_stat(7), ec_stat(8), ec_stat(9));
             if (rc < 0 || !diag.empty()) std::fwrite(diag.data(), 1, diag.size(), stdout);

@@ -99,20 +99,8 @@ const PAGE = window.EPAGE;
     const cmp = (g, c) => { const d = diff(g.idx, c.idx), lb = lightBig(g, c); return { n: d.n, inner: d.inner, light: lb, ok: d.inner === 0 && d.n * 1000 <= 23040 * 5 && lb * 100 <= 23040 }; };   // (the light of a far pixel on the horizon may differ in 1% of the picture: a ray of 480 blocks meets an edge differently by one rounding)
     const colours = (a) => { const s = new Set(a.idx); return s.size; };
     const same = (a, b) => { for (let i = 0; i < a.idx.length; i++) if (a.idx[i] !== b.idx[i] || a.lvl[i] !== b.lvl[i]) return false; return true; };
-    // the chip's copy against the window, piece by piece (e_vox_tx)
-    const copyEq = () => {
-      const c = M._ec_vox_info(7), gpu = pipe.readVoxCopy(c), cp = M._ec_vox_cells();
-      if (!gpu || !cp) return false;
-      const planes = gpu.length / (2048 * 2048);
-      for (let px = 0; px < 256; px++) for (let pz = 0; pz < 256; pz++) {
-        const tx = (pz & 31) << 6, ty = ((px & 240) << 3) | ((pz >> 5) << 4) | (px & 15);
-        for (let pl = 0; pl < planes; pl++) {
-          const g0 = (ty + pl * 2048) * 2048 + tx, w0 = cp + pl * 4194304 + (px * 256 + pz) * 64;
-          for (let i = 0; i < 64; i++) if (gpu[g0 + i] !== M.HEAPU8[w0 + i]) return false;
-        }
-      }
-      return true;
-    };
+    // the chip's copy against the window (web_vox_copy.js): what was sent is equal
+    const copyEq = () => { const h = voxCopyCheck(M, pipe); if (!h.same) say('  the copy: ' + h.why); return h.same; };
     EPS.voxBudget = 1 << 30;
     // the far map as the chip holds it against the core's, byte for byte (rows 0..287 of 256 texels of 2 bytes)
     const farEq = () => {
@@ -128,12 +116,12 @@ const PAGE = window.EPAGE;
     let bad = 0, n = 0;
     for (const d of P) for (let yaw = 0; yaw < 4096; yaw += 1024) {
       const p = pose({ dx: d[0], dz: d[1], px: d[2], pz: d[3], yaw: yaw });
-      const g = gpuPic(p), eq = farEq(), c = cpuPic(p), df = cmp(g, c);
+      const g = gpuPic(p), eq = farEq(), near = copyEq(), c = cpuPic(p), df = cmp(g, c);
       n++;
-      if (!df.ok || !eq) { bad++; say('  far place (' + d[0] + ', ' + d[1] + ') yaw ' + yaw + ': ' + df.n + ' px differ (' + df.inner + ' inside a face), light ' + df.light + ', far map equal ' + eq); }
+      if (!df.ok || !eq || !near) { bad++; say('  far place (' + d[0] + ', ' + d[1] + ') yaw ' + yaw + ': ' + df.n + ' px differ (' + df.inner + ' inside a face), light ' + df.light + ', far map equal ' + eq + ', near land equal ' + near); }
     }
     say('FAR_WEB ' + n + ' pictures, ' + bad + ' differ from the processor');
-    ok(bad === 0, 'the chip draws the processor\'s picture with the far map, and holds the core\'s far map (' + bad + ' of ' + n + ' differ)');
+    ok(bad === 0, 'the chip draws the processor\'s picture with the far map, and holds the core\'s far map and the window (' + bad + ' of ' + n + ' differ)');
     // 2. the control: the map read one cell off in the chip's text
     const E1 = ['texelFetch(u_far, ivec2(w & 255, u & 255), 0);', 'texelFetch(u_far, ivec2(w & 255, (u + 1) & 255), 0);'];
     let caught = 0;

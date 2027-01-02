@@ -17,7 +17,7 @@ on:
         required: false
         default: "90"
       features:
-        description: "comma list for gen.py --feature (empty: the default set; add subslice for sub-slices)"
+        description: "comma list for gen.py --feature (empty: the default set; +NAME adds one to it)"
         required: false
         default: ""
 
@@ -52,6 +52,15 @@ jobs:
           echo "first seed $SEED, $MINUTES minutes, features '${FEATURES}'"
           python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 60 )) \
             --jobs "$(nproc)" --feature "${FEATURES}" --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+      - name: Fuzz the shape of inner loops and random ThinIR (the interpreter's decoded instructions)
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+        run: |
+          SEED=${SEED_IN:-$(( 10000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          cmake --build build_fuzz -j "$(nproc)" --target interp_bytecode_test
+          build_fuzz/interp_bytecode_test --from "$SEED" --seeds 400000
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds 900 \
+            --jobs "$(nproc)" --feature hot --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
       - name: Keep the programs of any difference
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -92,11 +101,76 @@ jobs:
           echo "first seed $SEED, $(( MINUTES / 4 )) minutes, features '${FEATURES}'"
           python3 tools/fuzz/fuzz.py run --build build_fuzz --a64 "$A64" --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 15 )) \
             --jobs "$(nproc)" --feature "${FEATURES}" --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+      - name: Fuzz with the exact bits of every float
+        # also when the run before found something: two kinds of fault, two answers
+        if: success() || failure()
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+          MINUTES: ${{ github.event.inputs.minutes }}
+        run: |
+          SEED=${SEED_IN:-$(( 20000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          MINUTES=${MINUTES:-90}
+          A64="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib $PWD/build_a64/backend_conf_runner"
+          echo "first seed $SEED, $(( MINUTES / 4 )) minutes, features '+floatbits'"
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --a64 "$A64" --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 15 )) \
+            --jobs "$(nproc)" --feature +floatbits --out fuzz_out_bits --shrink-seconds 300 --max-reject-pct 3
       - name: Keep the programs of any difference
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-arm64-found
+          path: |
+            fuzz_out
+            fuzz_out_bits
+          if-no-files-found: ignore
+
+  fuzz-jit-settings:
+    # Every setting of the JIT (levels 0, 1, 2, each with and without register allocation, the pass recipes) against the interpreter, with
+    # programs of loops, aggregates by value, payload enums and the collector's heap (tools/fuzz/jit_fuzz.py); and the memory check of loaded
+    # modules against changed modules (tests/em_memory).
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install build deps, cross toolchain and QEMU
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ g++-aarch64-linux-gnu qemu-user
+      - name: Build the runners
+        run: |
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -B build_fuzz
+          cmake --build build_fuzz -j "$(nproc)" --target jit_runner backend_conf_runner em_memory_fuzz
+          cmake -G Ninja -S . -B build_a64 -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DEMBER_BUILD_VST3=OFF -DEMBER_REQUIRE_JIT_HOST=ON
+          cmake --build build_a64 -j "$(nproc)" --target jit_runner
+      - name: Settings of the JIT, x64
+        run: |
+          SEED=$(( 30000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))
+          echo "first seed $SEED"
+          python3 tools/fuzz/jit_fuzz.py run --build build_fuzz --seed "$SEED" --minutes 25 --jobs "$(nproc)" --wasm --out fuzz_out
+      - name: Settings of the JIT, AArch64 under QEMU
+        if: always()
+        run: |
+          SEED=$(( 40000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))
+          echo "first seed $SEED"
+          python3 tools/fuzz/jit_fuzz.py run --build build_a64 --seed "$SEED" --minutes 15 --jobs "$(nproc)" --out fuzz_out \
+            --emulator "qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
+      - name: The memory check of loaded modules
+        if: always()
+        run: |
+          FIRST=$(( ${GITHUB_RUN_NUMBER} * 100000000 ))
+          for i in $(seq "$(nproc)"); do
+            build_fuzz/em_memory_fuzz tests/em_memory tests/lang --skip --interp --load --first $(( FIRST + i * 10000000 )) --minutes 15 &
+          done
+          bad=0; for j in $(jobs -p); do wait "$j" || bad=1; done; exit $bad
+      - name: Keep the programs of any difference
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-jit-settings-found
           path: fuzz_out
           if-no-files-found: ignore
 

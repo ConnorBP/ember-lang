@@ -556,8 +556,19 @@ int main(int argc, char** argv) {
             const std::string ab(40, 'a'), ac = std::string(39, 'a') + "b";
             CHECK(ListStore::text_eq(K(ab), 40, K(ab), 40) == 1 && ListStore::text_eq(K(ab), 40, K(ac), 40) == 0);
             CHECK(ListStore::text_eq(K(ab), 40, K(ab), 39) == 0);
+            // the order: the first byte that differs (0 to 255), then the length; min(an, bn) / 16 units
+            const std::string hi("a\xC8", 2), lo("a\x64", 2), nul("a\0", 2);
+            CHECK(ListStore::text_cmp(K(ab), 40, K(ab), 40) == 0 && ListStore::text_cmp(K(ab), 40, K(ac), 40) == -1 && ListStore::text_cmp(K(ac), 40, K(ab), 40) == 1);
+            CHECK(ListStore::text_cmp(K(ab), 39, K(ab), 40) == -1 && ListStore::text_cmp(K(ab), 40, K(ab), 39) == 1 && ListStore::text_cmp(K(ac), 40, K(ab), 1) == 1);
+            CHECK(ListStore::text_cmp(K(lo), 2, K(hi), 2) == -1 && ListStore::text_cmp(K(hi), 2, K(lo), 2) == 1 && ListStore::text_cmp(K(hi), 1, K(nul), 2) == -1);
+            CHECK(ListStore::text_cmp(nullptr, 0, K(ab), 1) == -1 && ListStore::text_cmp(nullptr, 0, nullptr, 0) == 0);
+            const int64_t before_cmp = ctx.budget_remaining;
+            CHECK(ListStore::text_cmp(K(ab), 40, K(ab), 33) == 1 && before_cmp - ctx.budget_remaining == 2);
             ctx.budget_remaining = 1;
             CHECK(ListStore::text_eq(K(ab), 40, K(ab), 40) == -1 && ctx.pending_trap == TrapReason::BudgetExceeded);   // 40 / 16 = 2 units
+            clear_pending_trap(&ctx);
+            ctx.budget_remaining = 1;
+            CHECK(ListStore::text_cmp(K(ab), 40, K(ac), 40) == -1 && ctx.pending_trap == TrapReason::BudgetExceeded);
             clear_pending_trap(&ctx);
             // 1000 keys with the same 64-bit hash: every lookup walks the whole chain and compares 16 bytes at each step
             ctx.budget_remaining = int64_t(1) << 40;

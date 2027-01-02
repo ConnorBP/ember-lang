@@ -1,0 +1,29 @@
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): DANGER / BOSS: a low riff, a bent step, growls; a second section surges. Switch to it when the danger starts.
+// Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
+// The editor's Music tab opens a block like this as a piano roll.
+
+// @tune basalt begin  gen=1 mood=tense seed=4 rolls=0.0.0.0.0
+// Basalt Bridge (F# phrygian, 180 bpm), 16 bars: main is a low half-time riff, the hook with its step turned up to the flat
+// second and a tritone drop, answered by growls an octave down; surge puts long moaning slides over a galloping bass.
+fn tune_basalt() {
+    music(r"""tune basalt tps 5 key F# mode phrygian lead saw 6 bass saw 4 glide 70
+filter bass howl cut 220 res 6 env 5 dec 130 drive 14
+lead   7..8..4~7.......|..--0.0.1...0...|8..9..5~8.......|..7...4.....----|7..8..4~7.......|..--a..~c.......|c..b..8~a.......|--0.0.1.0...----
+bass   r..r..r.o...--r.|r...r.r.f...r...|r..r..r.o...--r.|r.r.--r.f...r.t.|r..r..r.o...--r.|r.r.--r.o...f.t.|r..r..r.t...f...|r.r.r.f.r...----
+arp    2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|2.-2.-2.--------|----------------
+drums  5..1..1.6...4.1.|5...5.5.6...5...|5..1..1.6...4.1.|5.4.4.1.6...1.4.|5..1..1.6...4.1.|5.4.4.1.6...1.4.|5..1..1.6...4.1.|5.4.5.4.6...2.22
+chords 00100310
+vary bass every 16 for 16 mode drift seed 6469
+vary drums every 7 for 1 mode fill seed 6449
+section surge tps 5 key F# mode phrygian lead saw 6 glide 110
+filter bass howl cut 230 res 6 env 6 dec 90 drive 14
+lead   b..........~c...|....b...8...----|9......~b......~|c.......8...----|a..........~c...|....b...9...----|8......~c......~|d...c.8.....----
+bass   r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rrf.rro.rrf.rr|r.rrf.rrt...f...|r.rrf.rro.rrf.rr|r.rrf.rrt...r...|r.rro.rrf.rro.rr|r.rro.rrf.t.f...
+arp    2...............|2...............|2...............|2...............|2...............|2...............|2...............|2.......--------
+drums  5.4.6.1.5.4.6.4.|5.4.6.1.5.4.6.1.|5.4.6.1.5.4.6.4.|5.4.6.1.5.1.6.2.|5.4.6.1.5.4.6.4.|5.4.6.1.5.4.6.1.|5.4.6.1.5.4.6.4.|5.4.6.1.6.2.6.22
+chords 01213211
+vary drums every 7 for 1 mode fill seed 6473
+order  main:8 surge:8
+    """);
+}
+// @tune basalt end

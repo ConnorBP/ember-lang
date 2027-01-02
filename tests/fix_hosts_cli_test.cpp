@@ -532,11 +532,27 @@ static void round2_cli_tests(const std::string& cli, const fs::path& dir) {
     Child e3 = run({cli, "emit-em", P("e_oob.ember"), P("e_oob.em")});
     check(e1.rc == 0 && has(e1, "(v5,") && e2.rc == 0 && has(e2, "(v5,") && e3.rc == 0 && has(e3, "(v5,"),
           "RC68: emit-em writes v5 IR modules");
-    Child l1 = run({cli, "run", "--load-em", P("e_ok.em"), "--deny-raw-em"}, 60);
-    Child l2 = run({cli, "run", "--load-em", P("e_loop.em")}, 60);
-    Child l3 = run({cli, "run", "--load-em", P("e_oob.em")}, 60);
+    Child l1 = run({cli, "run", "--load-em", P("e_ok.em"), "--allow-unsigned-em", "--deny-raw-em"}, 60);
+    Child l2 = run({cli, "run", "--load-em", P("e_loop.em"), "--allow-unsigned-em"}, 60);
+    Child l3 = run({cli, "run", "--load-em", P("e_oob.em"), "--allow-unsigned-em"}, 60);
     check(l1.rc == 42 && l2.rc == 70 && has(l2, "budget") && l3.rc == 70 && has(l3, "bounds"),
           "RC68: emitted IR loads under --deny-raw-em (42); runaway loop and OOB trap 70 (were SIGILL 132)");
+    // Nobody signed these files: without a flag no way of loading takes them,
+    // and raw code is not let in by the flag for IR.
+    write(P("e_ok.pipe"), "module m e_ok.em\nstage m::f\ninput 1 2\n");
+    Child u1 = run({cli, "run", "--load-em", P("e_ok.em")}, 60);
+    Child u2 = run({cli, "run", "--load-em", P("e_ok.em"), "--backend", "interp"}, 60);
+    Child u3 = run({cli, "pipe", P("e_ok.pipe")}, 60);
+    Child u4 = run({cli, "pipe", P("e_ok.pipe"), "--allow-unsigned-em"}, 60);
+    check(u1.rc == 2 && has(u1, "--allow-unsigned-em") && u2.rc == 2 && has(u2, "--allow-unsigned-em") &&
+          u3.rc == 2 && has(u3, "--allow-unsigned-em") && has(u4, "pipe result sum"),
+          "an unsigned IR module is refused by --load-em (both back ends) and pipe unless --allow-unsigned-em");
+    Child e4 = run({cli, "emit-em", P("e_ok.ember"), P("e_raw.em"), "--passes", "constprop"});
+    Child r1 = run({cli, "run", "--load-em", P("e_raw.em"), "--allow-unsigned-em"}, 60);
+    Child r2 = run({cli, "run", "--load-em", P("e_raw.em"), "--allow-raw-em"}, 60);
+    Child r3 = run({cli, "run", "--load-em", P("e_raw.em"), "--allow-raw-em", "--deny-raw-em"}, 60);
+    check(e4.rc == 0 && r1.rc == 2 && has(r1, "--allow-raw-em") && r2.rc == 42 && r3.rc == 2,
+          "a raw module needs --allow-raw-em, and --deny-raw-em wins over it");
     write(P("e_user.ember"), "link \"e_ok.em\" as l;\nfn main() -> i64 { return l::f(1) + 33; }\n");
     c = run({cli, "run", P("e_user.ember")}, 60);
     check(c.rc == 2 && has(c, "--allow-unsigned-em"),
@@ -550,11 +566,11 @@ static void round2_cli_tests(const std::string& cli, const fs::path& dir) {
         write_v5_module("fn st(s: i64[]) -> i64 { return s[0] & 0x7f; }\n", P("forged_stage.em"), true, 1);
     check(forged, "RC20: forged-signature v5 fixtures written");
     if (forged) {
-        c = run({cli, "run", "--load-em", P("forged_main.em")}, 60);
+        c = run({cli, "run", "--load-em", P("forged_main.em"), "--allow-unsigned-em"}, 60);
         check(c.rc == 2 && has(c, "does not match its recorded signature"),
               "RC20: --load-em refuses a v5 entry whose recorded fn() -> i64 hides a slice param");
         write(P("forged.pipe"), "module m forged_stage.em\nstage m::st\ninput 4096 1\n");
-        c = run({cli, "pipe", P("forged.pipe")}, 60);
+        c = run({cli, "pipe", P("forged.pipe"), "--allow-unsigned-em"}, 60);
         check(c.rc == 2 && has(c, "does not match its recorded signature") && !has(c, "] ->"),
               "RC20: pipe refuses a v5 stage whose recorded fn(i64) -> i64 hides a slice param");
     }
@@ -661,14 +677,14 @@ static void round2_repair_cli_tests(const std::string& cli, const std::string& s
                     patch_em_entry_slot(P("r2noco.em"), P("r2noco_foo.em"), 1);
     check(fx, "R2-1: tampered entry_slot fixtures written");
     if (fx) {
-        Child c = run({cli, "run", "--load-em", P("r2co_foo.em")}, 60);
+        Child c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--allow-unsigned-em"}, 60);
         check(c.rc == 2 && has(c, "coroutine body"),
               "R2-1: a yielding exported main is refused, not replaced by the tampered entry slot (was 139)");
-        c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--deny-raw-em"}, 60);
+        c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--allow-unsigned-em", "--deny-raw-em"}, 60);
         check(c.rc == 2 && has(c, "coroutine body"), "R2-1: same under --deny-raw-em (all-IR module; was 139)");
-        c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--fn", "foo"}, 60);
+        c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--allow-unsigned-em", "--fn", "foo"}, 60);
         check(c.rc == 2 && has(c, "not returned in the GP register"), "R2-1: --fn foo is still refused by K5");
-        c = run({cli, "run", "--load-em", P("r2noco_foo.em")}, 60);
+        c = run({cli, "run", "--load-em", P("r2noco_foo.em"), "--allow-unsigned-em"}, 60);
         check(c.rc == 9, "R2-1: control - a non-yielding exported main runs (9) whatever the entry slot says");
     }
 
@@ -679,8 +695,8 @@ static void round2_repair_cli_tests(const std::string& cli, const std::string& s
     const bool fy = e3.rc == 0 && patch_em_entry_slot(P("r2entry.em"), P("r2entry_co.em"), 0);
     check(fy, "R2-1: entry-slot fallback fixtures written");
     if (fy) {
-        Child c = run({cli, "run", "--load-em", P("r2entry.em")}, 60);
-        Child d = run({cli, "run", "--load-em", P("r2entry_co.em")}, 60);
+        Child c = run({cli, "run", "--load-em", P("r2entry.em"), "--allow-unsigned-em"}, 60);
+        Child d = run({cli, "run", "--load-em", P("r2entry_co.em"), "--allow-unsigned-em"}, 60);
         check(c.rc == 4 && d.rc == 2 && has(d, "recorded entry slot 0") && has(d, "coroutine body"),
               "R2-1: no exported main -> the recorded entry slot runs (4); a coroutine body there is refused");
     }
@@ -692,8 +708,8 @@ static void round2_repair_cli_tests(const std::string& cli, const std::string& s
     Child e4 = run({cli, "emit-em", P("r2stage.ember"), P("r2stage.em")});
     write(P("r2ok.pipe"), "module m r2stage.em\nstage m::h\ninput 1 2\n");
     write(P("r2co.pipe"), "module m r2stage.em\nstage m::g\ninput 1 2\n");
-    Child a = run({cli, "pipe", P("r2ok.pipe")}, 60);
-    Child b = run({cli, "pipe", P("r2co.pipe")}, 60);
+    Child a = run({cli, "pipe", P("r2ok.pipe"), "--allow-unsigned-em"}, 60);
+    Child b = run({cli, "pipe", P("r2co.pipe"), "--allow-unsigned-em"}, 60);
     check(e4.rc == 0 && a.rc == 7 && b.rc == 2 && has(b, "not found") && !has(b, "] ->"),
           "R2-1: pipe runs a .em stage (7) but never a .em coroutine body (was: ran it, sum 5)");
 
@@ -813,7 +829,7 @@ static void round3_cli_tests(const std::string& cli, const fs::path& dir) {
 
     // ---- RV20: `--fn main` on the tampered coroutine-main module ----
     if (fs::exists(P("r2co_foo.em"))) {
-        Child c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--fn", "main"}, 60);
+        Child c = run({cli, "run", "--load-em", P("r2co_foo.em"), "--allow-unsigned-em", "--fn", "main"}, 60);
         check(c.rc == 2 && has(c, "coroutine body"),
               "RV20: --fn main naming a yielding main is refused (never foo, never 139)");
     }
@@ -856,8 +872,8 @@ static void round3b_cli_tests(const std::string& cli, const fs::path& dir) {
     write(P("gcm_main0.ember"), "fn main() -> i64 {\n" + gc_body(0) + "    return 7;\n}\n");
     Child e1 = run({cli, "emit-em", P("gcm_main.ember"), P("gcm_main.em")}, 120);
     Child e2 = run({cli, "emit-em", P("gcm_main0.ember"), P("gcm_main0.em")}, 120);
-    c = run({cli, "run", "--load-em", P("gcm_main.em")}, 120);
-    k = run({cli, "run", "--load-em", P("gcm_main0.em")}, 120);
+    c = run({cli, "run", "--load-em", P("gcm_main.em"), "--allow-unsigned-em"}, 120);
+    k = run({cli, "run", "--load-em", P("gcm_main0.em"), "--allow-unsigned-em"}, 120);
     check(e1.rc == 0 && e2.rc == 0 && c.rc == 70 && has(c, "budget exceeded") && k.rc == 7,
           "RV-runtime-10: run --load-em meters the module's gc_collect loop (trap 70, was rc 7); "
           "control = 7 (rc=" + std::to_string(c.rc) + "/" + std::to_string(k.rc) + ")");
@@ -871,8 +887,8 @@ static void round3b_cli_tests(const std::string& cli, const fs::path& dir) {
     // and --load-em now says why instead of "not found".
     if (write_v5_module("fn lam_0() -> i64 { return 3; }\nfn main() -> i64 { return 5; }\n",
                         P("v5lam.em"), false, 0, "lam_0", "__lambda_0")) {
-        k = run({cli, "run", "--load-em", P("v5lam.em")}, 60);
-        c = run({cli, "run", "--load-em", P("v5lam.em"), "--fn", "__lambda_0"}, 60);
+        k = run({cli, "run", "--load-em", P("v5lam.em"), "--allow-unsigned-em"}, 60);
+        c = run({cli, "run", "--load-em", P("v5lam.em"), "--allow-unsigned-em", "--fn", "__lambda_0"}, 60);
         check(k.rc == 5 && c.rc == 2 && has(c, "lambda body") && !has(c, "not found"),
               "CX-26: --load-em --fn __lambda_0 is refused as a lambda body (rc=" + std::to_string(k.rc) +
               "/" + std::to_string(c.rc) + ")");
@@ -940,11 +956,11 @@ static void repair_cli_tests(const std::string& cli, const std::string& stub, co
     write(P("nsmain.ember"), "namespace Ns { fn main(s: i64[]) -> i64 { return 9; } }\n"
                              "fn main() -> i64 { return 7; }\n");
     c = run({cli, "emit-em", P("nsmain.ember"), P("nsmain.em")});
-    Child l = run({cli, "run", "--load-em", P("nsmain.em"), "--fn", "main"});
-    Child q = run({cli, "run", "--load-em", P("nsmain.em"), "--fn", "Ns::main"});
+    Child l = run({cli, "run", "--load-em", P("nsmain.em"), "--allow-unsigned-em", "--fn", "main"});
+    Child q = run({cli, "run", "--load-em", P("nsmain.em"), "--allow-unsigned-em", "--fn", "Ns::main"});
     check(c.rc == 0 && l.rc == 7 && q.rc == 2 && has(q, "takes 1 parameter"),
           "R6: emit-em exports Ns::main only under its qualified name (`--fn main` runs main: 7)");
-    l = run({cli, "run", "--load-em", P("nsmain.em"), "--fn", "nosuch"});
+    l = run({cli, "run", "--load-em", P("nsmain.em"), "--allow-unsigned-em", "--fn", "nosuch"});
     check(l.rc == 2 && has(l, "not found"), "R11: --load-em --fn <unknown> is an error (was: ran the entry)");
     write(P("slice_entry.ember"), "fn main(s: i64[]) -> i64 { return s[0]; }\n");
     c = run({cli, "emit-em", P("slice_entry.ember"), P("slice_entry.em")});
@@ -980,16 +996,16 @@ static void repair_cli_tests(const std::string& cli, const std::string& stub, co
                         P("v5ok.em"));
     check(gen, "R19: v5 IR fixtures written");
     if (gen) {
-        l = run({cli, "run", "--load-em", P("v5loop.em")}, 60);
-        Child r = run({cli, "run", "--load-em", P("v5rec.em")}, 60);
-        Child k = run({cli, "run", "--load-em", P("v5ok.em")}, 60);
+        l = run({cli, "run", "--load-em", P("v5loop.em"), "--allow-unsigned-em"}, 60);
+        Child r = run({cli, "run", "--load-em", P("v5rec.em"), "--allow-unsigned-em"}, 60);
+        Child k = run({cli, "run", "--load-em", P("v5ok.em"), "--allow-unsigned-em"}, 60);
         check(l.rc == 70 && has(l, "budget") && r.rc == 70 && k.rc == 42,
               "R19: --load-em of v5 IR: runaway loop/recursion trap 70 (was hang / SIGSEGV), ok = 42");
         write(P("use_v5.ember"), "link \"v5loop.em\" as l;\nfn main() -> i64 { return l::main(); }\n");
         l = run({cli, "run", P("use_v5.ember"), "--allow-unsigned-em"}, 60);
         check(l.rc == 70, "R19: a script `link` of v5 IR is metered (trap 70, was a hang)");
         write(P("v5.pipe"), "module a v5ok.em\nmodule b v5sloop.em\nstage a::f\nstage b::s\ninput 1 1\n");
-        l = run({cli, "pipe", P("v5.pipe")}, 60);
+        l = run({cli, "pipe", P("v5.pipe"), "--allow-unsigned-em"}, 60);
         check(l.rc == 70, "R19: a v5 IR pipe stage is metered (trap 70, was a hang)");
     }
 }
@@ -1156,7 +1172,7 @@ static void cli_tests(const std::string& cli, const std::string& stub) {
 
     write(P("twoint.ember"), "fn main(a: i64, b: i64) -> i64 { if (b > 4096) { return 99; } return 1; }\n");
     c = run({cli, "emit-em", P("twoint.ember"), P("twoint.em")});
-    Child l = run({cli, "run", "--load-em", P("twoint.em")});
+    Child l = run({cli, "run", "--load-em", P("twoint.em"), "--allow-unsigned-em"});
     check(c.rc == 0 && l.rc == 2 && has(l, "cannot be called by the host"),
           "F120: --load-em refuses a 2-param entry (was: b = context_t*)");
 
@@ -1181,7 +1197,7 @@ static void cli_tests(const std::string& cli, const std::string& stub) {
     write(P("loop.ember"), "fn main() -> i64 { let mut i: i64 = 0;\n"
                            "  while (i >= 0) { i = i + 1; if (i > 1000000000000) { i = 0; } } return 1; }\n");
     c = run({cli, "emit-em", P("loop.ember"), P("loop.em")});
-    l = run({cli, "run", "--load-em", P("loop.em")}, 60);
+    l = run({cli, "run", "--load-em", P("loop.em"), "--allow-unsigned-em"}, 60);
     // Stopped by the emitted context-register budget guard: a recoverable
     // trap (70) or, with no trap stub in a raw .em, a udf/ud2 signal. Not a
     // hang (-2) and not a load/refusal error (2).

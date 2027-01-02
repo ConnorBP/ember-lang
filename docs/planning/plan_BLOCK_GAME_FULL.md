@@ -425,7 +425,7 @@ Numbers are given when they merge, because the palette natives may land first. A
 | `vox_tidy() -> i64` | packs one changed chunk; returns how many are left | A |
 | `vox_pack(dst, at) -> i64` | writes the packed changes from byte `at`; returns the end, or minus the bytes needed | A |
 | `vox_unpack(src, at) -> i64` | checks everything, then applies it; -1 and no change if bad | A |
-| `blob_save(data, arg) -> i64` | hands bytes to the host; `arg` = slot (0 to 3) + 16 * length | A |
+| `blob_save(data, arg) -> i64` | hands bytes to the host; `arg` = slot (0 to 15; the first build had 0 to 3) + 16 * length | A |
 | `blob_load(dst, slot) -> i64` | returns the stored length, 0 for none | A |
 | `blob_info(slot, what) -> i64` | 0: state (0 none, 1 writing, 2 stored, 3 failed, 4 damaged); 1: length; 2: which save | A |
 | `pad_caps() -> i64` | bits: left stick, right stick, X and Y, shoulders, triggers, own D-pad, stick clicks, keyboard, mouse, touch | A |
@@ -463,7 +463,8 @@ With real light, brightness goes through the light plane. So the settable shade 
 - **File** (`.epw1` to `.epw3`, beside the `.epsav`, which does not change): a 32-byte head (magic, format, slot, counter, length, two CRC32s), then the bytes. Two copies, `a` and `b`; the write goes to the one with the lower counter, then `fsync`. Reading takes the newest one that checks out.
 - **Native** writes on its own thread. SD cards can take from 50 to 500 ms to sync [G], and the game must not stop for it.
 - **Web:** IndexedDB, with the same two copies under one key a slot. State 2 is reported only when the transaction completes.
-- **Leaving:** on the menu chord, a window close or a hidden tab, the host sets `leaving()` and runs up to 30 more ticks, stopping early once a save has gone through. Other carts do not notice: the host does this only for a cart that has used `blob_save`.
+- **Leaving:** on the menu chord, a window close or a hidden tab, the host sets `leaving()` and runs up to 30 more ticks, stopping early once a save has gone through. Other carts do not notice. As built since 2027-01-01: a cart is asked when it has used `blob_save` in this run, when `blob_load` has given it bytes, or when nothing is stored for it; while it is closed a slot whose stored save the run has not loaded or replaced takes no save, and all saves of one closing go into one of the two copies (`console/core/console_blob.hpp`, `console/native/blob_store.hpp`, `blobLeave` in `web/console/app.js`).
+- **Starting** (2027-01-01): the host loads the cart with `ec_hold_start(1)`, hands the stored slots over (`ec_blob_provide`), attaches the regions and calls `ec_begin()`, which runs `@entry`. So `blob_load` works there.
 - **What is inside** belongs to the cart: format, generator number, seed, then tagged sections (you, satchel, crates, goals, map, crops, creatures, blocks). Unknown tags are skipped, so a newer save does not break an older build.
 
 ### 4.5 Light, water, creatures, many objects

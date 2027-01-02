@@ -1,0 +1,30 @@
+// TUNE EXAMPLE (from our own game Ridge Run, written with the Music tab): TITLE / MENU: an upbeat, singable hook over a moving bass (D mixolydian). A second section (view) for a calmer screen. Rename the tune and keep the begin/end lines.
+// Take it by copying the whole block (begin line to end line) into your game's music.ember, change the name, the key and the notes, and call tune_NAME(); from your code.
+// The editor's Music tab opens a block like this as a piano roll.
+
+// @tune title begin  gen=1 mood=upbeat seed=1 rolls=0.0.0.0.0
+// Title and garage theme (D mixolydian, 112 bpm). The game's hook, a dip and a jump (tonic, step down, drop to the fifth,
+// slide back up), stated at an easy pace; section view is the calm half. The title previews crater and basalt by moving
+// the whole tune to lydian or phrygian, so the chords keep to the degrees that work in all three modes.
+fn tune_title() {
+    music(r"""tune title tps 8 key D mode mixolydian lead pulse 9 bass saw 9 glide 140
+filter bass cascade12 cut 310 res 4 env 4 dec 220 drive 8 key 4
+lead   7..6..4~7.......|....a.8.....----|5..4..2~5.......|....3.8.....----|7..6..4~9.....8.|a.......8...----|8...7.5.....4..~|6.........------
+bass   r.....r.f...o...|r.....r.t...r.--|r.....r.f...t...|r.....f.o...f.--|r.....r.f...o...|r.....r.t...f...|r...f...o...f.t.|r.....t.f...----
+arp    ----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...----3...|----3...--------
+drums  1...4.1.2...4.4.|1...4...2.1.4...|1...4.1.2...4.4.|1...4.1.2...2.4.|1...4.1.2...4.4.|1...4...2.1.4...|1...4.1.2...4.4.|1...4.1.2...2.22
+chords 06510616
+vary bass every 16 for 16 mode ornament seed 5107
+vary drums every 15 for 1 mode fill seed 5113
+section view tps 8 key D mode mixolydian lead triangle 6
+filter bass cascade12 cut 230 res 4 env 4 dec 320 drive 6 key 4
+lead   2.......5.....4.|6......~8...----|9.....8.7.......|4..~7.......----|2.......5...--4.|6......~a...8...|....5...--3.5..~|6.......3...----
+bass   r.......f.....t.|r.......t.......|r.....f.o.......|r...f...o...f...|r.......f.....t.|r.......t.....r.|r...f...o...f...|r.......f...----
+arp    3...............|3...............|3...............|3...............|3...............|3...............|3...............|3.......--------
+drums  1...4...2...4...|1...4...2...4...|1...4...2...4...|1...4...2.1.4...|1...4...2...4...|1...4...2...4...|1...4...2.1.4...|1...4...2...2.4.
+chords 56005616
+vary drums every 15 for 1 mode fill seed 5119
+order  main:8 view:8
+    """);
+}
+// @tune title end

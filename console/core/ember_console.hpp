@@ -99,6 +99,10 @@ constexpr uint32_t kDefaultSeed = 0xC0FFEEu;
 
 // ---- test / tool helpers (ember::console::debug) ----
 namespace debug {
+// The image of the current module (cart_image.hpp) as a host would store it, and whether that module itself came from one.
+bool cart_image(std::vector<uint8_t>* out, std::string* why);
+bool loaded_from_image();
+bool image_readable(const std::string& src, const std::vector<uint8_t>& bytes);   // could a module be made of these bytes? (it is thrown away, never run)
 // True while the 16 colours shown and their glow are the console palette's.
 bool palette_is_console();
 // Test hooks. The name rule (a cart's own function replaces a native added after runtime 1.2.0) is on; a test turns it off to
@@ -122,6 +126,8 @@ void set_jit_layout_check(bool on);
 // --watch of a growable list or map global (plan_MAP_STRING_KEYS.md 4): `nums` is `5[0,11,22]`, `stock` is `3{0:0,7:1}`, `ages` is
 // `1{"Romi":7}`, `nums[2]` / `stock[7]` / `ages[Romi]` is the value or `none`. False when `name` is not a list or a map.
 bool watch_value(const char* name, std::string* out);
+// The functions of the current module that the interpreter does not decode (`name: why`), whether they run or not; the number of all functions.
+std::vector<std::string> interp_canonical(int* functions);
 // What ec_watch reads: a scalar global (`score`: an integer or enum in decimal, a bool as 0 or 1, a float as %g), an element `grid[3]` of a fixed array,
 // a whole fixed array (`16[0,0,1,..]`), and what watch_value reads. Read only. False when the name is none of those or the index is out of range.
 bool watch_any(const char* name, std::string* out);
@@ -202,6 +208,11 @@ EC_API int ec_tick(int buttons);
 EC_API int ec_tick_ex(int buttons, int lx, int ly, int rx, int ry);
 EC_API int ec_resume(void);
 EC_API int ec_reset(void);
+// A host that keeps big saves: with ec_hold_start(1) every cold start (ec_load, ec_reset: the result is 0) stands before the game's @entry. The host hands the stored saves over
+// (ec_blob_provide), attaches the regions (ec_reg_attach) and calls ec_begin(), which runs @entry: 0, or -2 when it trapped or declined to start, as ec_load gives it without the hold
+// (0 when nothing waits). So blob_load works in @entry. The first tick of a game that still waits begins it.
+EC_API void ec_hold_start(int on);
+EC_API int ec_begin(void);
 EC_API void ec_set_seed(int seed);
 EC_API void ec_set_limits(int tick_budget, int setup_budget, int max_depth);
 EC_API const char* ec_diag_ptr(void);
@@ -229,6 +240,7 @@ EC_API int ec_blob_counter(int slot);
 EC_API void ec_blob_taken(int slot);
 EC_API void ec_blob_done(int slot, int counter, int ok);
 EC_API int ec_blob_used(void);              // 1 once the cart has called blob_save
+EC_API int ec_blob_asks(void);              // 1 when a game that is being closed may be asked to save (ec_set_leaving, then ticks): it has saved in this run, blob_load has given it bytes, or nothing is stored for it
 // The regions of an endless block world (console_vox_region.hpp): the host calls ec_reg_attach(1) after loading a cart, then after each tick takes the core's requests with
 // ec_reg_next(int out[6]) (returns 0 none, 1 load, 2 write, 3 erase, 4 list the worlds; out: world low, world high, rx, rz, counter, length; a write's bytes are ec_reg_data()) and answers:
 // ec_reg_loaded (bytes first in ec_reg_buffer(); status 0 none stored, 1 stored, 2 damaged, 3 unreadable), ec_reg_written (1 safe, 0 failed, 2 store full, 3 refused: damaged, 4 another window writes this world, 5 no store in this browser),
@@ -332,6 +344,7 @@ EC_API const uint8_t* ec_vox_heights(void);             // the map of heights, 2
 EC_API const uint8_t* ec_vox_look(void);                // 256 x ec_vox_info(12) bytes: the textures and the block table (console_vox_gpu.hpp), re-made when ec_vox_info(6) changes
 EC_API int ec_vox_plan(int budget);                     // what to upload this frame, at most `budget` bytes; returns the number of ops
 EC_API int ec_vox_op(int i, int which);                 // 0 kind (0 make a copy's textures: 2,048 x rows R8UI and the maps 256 x 320 RGBA8UI, no data; 1 upload cell rows; 2 upload rows of ec_vox_heights(), 1,024 bytes a row), 1 copy 0..2, 2 first row, 3 rows
+EC_API void ec_vox_rects(int on);                       // 1: this host carries out the ops of kinds 4 and 5, too (console_vox_gpu.hpp VoxOp): only what changed of a piece and of the map's rows is sent
 EC_API void ec_vox_gpu_reset(void);                     // the host lost its textures (context loss): every copy is made again
 EC_API int ec_vox_stat(int which);                      // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows
 EC_API const uint8_t* ec_away_hu();      // the away planes (160 x 144): the call under a sprite (16 + n, 0 none) ...

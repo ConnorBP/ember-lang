@@ -1277,7 +1277,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
   Gate: at most 12 instructions per `loop_overhead` iteration. (R1 and I1 above are marked SHIPPED for the IR and peephole levels; this is the emitter half.) **Dependency:** none. **Status:** TODO.
 - **Wider register pools** (GA-PERF-03, P1) — Allocate caller-saved registers to intervals that cross no call: SysV `rsi`/`rdi`/`r8`/`r9`, ARM64 `x12-x15`. The SysV pool is 4 registers today, so loop accumulators spill. **Dependency:** GA-PERF-02 for the full benefit. **Status:** TODO.
 - **Float register allocation** (GA-PERF-04, P1) — Floats are never allocated to registers (`regalloc.cpp:134`), so a one-pole DSP filter runs 7x slower than g++ and passes gain 0%. Add xmm/v-register pools and register-operand float ops, plus an `fdsp` bench path. **Dependency:** GA-PERF-02. **Status:** TODO.
-- **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** TODO.
+- **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** DONE (pre-decoding 2026-12-17; operands read where they lie, call plans and fused instructions 2027-01-01, measured on the carts: `docs/planning/plan_INTERP_SPEED.md`).
 - **Perf passes for console carts** (GA-PERF-06, P1) — Run one fixed, versioned perf pipeline in console `compile_inner` with per-function rollback; it cuts interpreter time 15-32%. Budget units are identical (charges are baked at lowering), and the pipeline version is recorded in cart metadata. **Dependency:** GA-COMP-03. **Status:** TODO.
 - **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget (the budget is 2M since 2026-12-22, so 27%). Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** DONE 2026-12-23 on `feat/urgent-fixes`.
 - **Guard cost** (GA-PERF-08, P2) — Keep the budget counter in a register inside a function, write arguments straight into ABI registers, and let callers pre-charge leaf callees. Gate: safety-on overhead ≤5% with identical unit totals. **Dependency:** GA-PERF-02/03. **Status:** TODO.
@@ -1363,7 +1363,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 8 | Signed `.em` modules and a typed IR verifier | GA-SAFE-07 | queued |
 | 9 | `ssa` VReg range and `sccp` guard pass failures | GA-COMP-01/02 | queued |
 | 10 | Budget metering charges real copies only | GA-PERF-07 | done on `feat/urgent-fixes` |
-| 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | queued |
+| 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | done |
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | done (`feat/arm64-stack-args`) |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
@@ -4218,11 +4218,66 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## The Compilers Get a Second Pair of Eyes (2027-01-01)
+
+- **What is new:** one wrong result of the x64 code generator is gone (register allocation with JIT level 1 or 2; no game and no filter of ours was hit), correct programs that copy arrays into globals compile under every pass, and a compiled module nobody signed is refused unless the user says he trusts its maker.
+- **Lesson about switches that combine:** the wrong result needed three of them at once: a pass, register allocation, level 2. Each had its tests. Nobody had run all three. Now every program of the new fuzzer runs under every combination we ship.
+- **Lesson about a rule with an exception:** "two values never share a register" is true in the allocator and was relied on in the emitter, but a promoted variable is not a value: it is read and written in one instruction. What a pass takes for granted now stands in its header, with the name of whoever keeps it.
+- **Lesson about a mark in a field for values:** a 1 that meant "the global is the target" stood where other instructions name value number 1. It was right until something looked at every instruction alike.
+- **Lesson about checking by patterns:** a check that knows the shapes of correct code grows with every shape and refuses the next one. The new check of loaded modules follows values instead: each has a number, and what is known is known of the number. It is shorter, accepts as many of our programs, and says in its head what it takes for granted.
+- **Lesson about a judge:** a fuzzer that waits for a crash sees few of the faults there are; a small machine that knows for every byte who may touch it sees them without one. But it knows only what its author knows. What both the check and the machine had left out, where a register lies and who may write over that place, came to light when the accepted modules ran on the real interpreter and through the real loader. So the nightly job does all three.
+
+Open points: `TODO.md`, "The compilers and the module loader after the review of 1 January".
+
 ## Agent kit round 3 (2027-01-01)
 
 - **What is new:** the kit (1.3.0) plays sticks and the Plus buttons, reads fields of structs, keeps endless worlds between plays (`--saves FILE`, the page's own file), finds its old live page again after a restart, opens the live page only with a one-time key, and plays a report through all the versions of a hot swap.
 - **Safety:** the live address holds a key that is spent at first use and a cookie after; saves files go through the same folder check as every other file; printed commands quote file names.
 - **Open points:** `TODO.md`, "Agent kit round 3".
+
+## 2027-01-01: a stored save is kept from a game that never looked at it
+- **What the player gets:** closing a game in its menu never touches the save. A game that loads at its very start finds its save there. A card that could not be written for a while forgets nothing.
+- **For who writes games:** `blob_load` in `@entry`, names in shaders as one likes, and a skill for agents whose numbers are compared with the engine.
+- **The rule that carries it:** the console asks a game for what it holds only when it can know that the game holds something: it has loaded, it has saved, or there is nothing to lose. And it asks slot by slot, because a game may have loaded its settings and not its world.
+- **Lesson about a repair that reaches too far:** on 31 December every game that knows `blob_save` began to be asked, so that no first world is lost. The right question had been "is there something to lose?", and nobody had asked it.
+- **Lesson about two places:** the order of two saves was left to which place is read first. A number that goes on over both places, and a note of what follows what, need no clock.
+- **Lesson about names:** the first way gave every name of a game a beginning of its own. It was right, and every handheld would have built every shader again. Only what really meets is renamed now; all other texts are the same to the letter.
+
+Open points: `TODO.md`, "Saves of a game that is closed, and the console's other repairs".
+
+## The Interpreter Gets Faster (2027-01-01)
+
+- **What is new:** A game in the browser costs a quarter of the time from its first moment, before its compiled version is ready; shared links and community games, which stay on the interpreter, keep that. A browser without WebAssembly, where most games needed 4 to 40 ms a tick, needs under 1 ms for nearly all of them.
+- **How:** an instruction reads a local, a constant or a register where it lies and writes its result where it belongs; what the carts run most often together (an element with its bounds check, a compare with its branch, the end of a loop) is one instruction. What a program means, costs and reports has not changed by a unit or a letter.
+- **Lesson about counting first:** the order was "give array elements their own instructions". The counts said that every fourth instruction did not run on its fast path at all, because of a repair made two days earlier that was right and far too wide. Making that one test exact gave 1.3 to 1.5 times; the array elements are 4.5 % of what runs now.
+- **Lesson about limits nobody tells you:** V8 compiles no function above a certain size to fast code and says nothing. The interpreter had crossed that line in the JavaScript fallback long ago. A check of the built file holds it now.
+- **Lesson about proofs:** programs made by the lowering never show what the lowering never makes. Random ThinIR against the slow, plain handlers found four faults in the new decoder.
+- **Lesson about what is left in:** three fused instructions were built, counted and taken out again, because each saved less than a hundredth.
+
+Open points: `TODO.md`, "The interpreter gets faster".
+
+## The Language: Texts in Order, and Traps Taken Away (2027-01-01)
+
+- **What is new:** two texts can be put in order (`if (name < best)`), a case may be the name of a constant (`case HALL:`), and a game with `defer` runs as WebAssembly on the web when nothing in it throws. Whoever writes `if (x = 5)`, `int x = 5;` or `push(rows[f()].xs, v)` is told what to write instead.
+- **Wrong answers that are gone:** `<` between two texts compared where they lie; so did `==` between two views of numbers and between two lambdas. `"hi" == t` was false for every `t` in `ember run`, because a literal on the left was first taken for a `string` and stayed one for the code. `rooms[0].items[f()] = v` was lost when `f` made the list `rooms` longer. `static_assert` added signed numbers up in 64 bits.
+- **Nobody waits for the compiler:** a source of 2,000 wrong names took 10 s and takes 0.6, a name of 400,000 letters more than 100 s and now 0.9, a switch of 40,000 cases 35 s and now 0.5, a function of 50,000 variables 27 s and now 3 (all on a busy machine).
+- **How texts are compared:** by one function of the lists' store, `__ember_text_cmp`, and a comparison of its answer with 0. Every back end could call such a function already, so none of them had to learn anything, and none can differ.
+- **How `defer` came to WebAssembly:** a block with `defer` that calls a function has a handler around it in case that function throws. In a program without a `throw` that can be reached there never is a first throw, so no handler is ever used. What is left is that 256 may be open at once; without recursion that is known beforehand, with it the module counts.
+- **Lesson about a guess that is taken twice:** the left side of an operator is looked at first without knowing what is wanted, and again when the right side is known. The second look has to take back everything the first one left. The new test for the order of texts found it on its first run on the interpreter: the JIT had been answering wrongly without a word.
+- **Lesson about an old block:** lists keep their old memory for good, so that a view never points at nothing. That makes a late write safe, and silent. Where code runs between finding an element and using it, the language has to say no; it now looks whether that code can make a list longer, so that harmless calls stay as they are.
+- **Lesson about memory in a destructor:** the list of nodes that wait to be freed lay in new memory. It hangs in the nodes themselves now, which have no other use for that place any more.
+- **Lesson about the second row of a fuzzer:** new kinds of programs went into a row of their own, asked for by name. The thousand programs of the first row are the same to the letter, so what they prove did not move.
+
+Open points: `TODO.md`, "The Language, a Round of Repairs".
+
+## The Same Numbers on Every Machine: NaN, and No Fused Products (2027-01-01)
+
+- **What was wrong:** x86-64 sets the sign of the NaN it makes, AArch64 does not, WebAssembly leaves it open. The language had always said that nobody may see that, and three places showed it: the bytes with which a global starts (folded by the compiler's own processor), the new natives `f64_bits` and `f32_bits`, and a NaN as text. Now a program knows one NaN. The arithmetic is as fast as before: the pattern is chosen where the bits are looked at.
+- **What was found beside it:** the products of `mat4` and `quat` had another last bit on AArch64, because GCC joins a product and a sum into one rounding there. A list of files that must not do so had been kept by hand; these two were not on it. It is a rule for the whole project now.
+- **Lesson about a red light nobody reads:** the nightly arm64 run was red from its first night. Each night named another seed, so it looked like a new fault each time; it was one. A job that has never been green says nothing when something new breaks.
+- **Lesson about the fuzzer:** its result held a float times sixteen, as a whole number. A wrong last bit could not be seen in it. With the bits themselves in the result every rounding counts.
+
+Open points: `TODO.md`, "The same numbers on every machine".
 
 ## Slim Bundles (2027-01-01)
 
@@ -4316,6 +4371,18 @@ The last three kinds of fire of the Long Land have a question of their own (`fea
 
 Open points: `TODO.md`, "Cairnlight: what the slag is good for".
 
+## Cairnlight: Fast Land (2027-01-01)
+Ten blocks a second on rails, with the horizon made ahead, and a later start that does not read the text again (`feat/ll-fast`, wave 4).
+- **Lesson about a budget that was too small:** the plan had worked out how many far cells a tick are needed on the diagonal and how many units that costs, and asked for more units. The number of cells was the thing to look at: a view is round, the map was filled as a square, and the corners nobody can see were a third of the diagonal's work.
+- **Lesson about order:** nearest first is right for what appears, and wrong for what it costs. A rule that remembers what is near a place wants its questions side by side. By distance alone the round cost more a cell than the square had; in shells of four cells, each along its arc, the same cells cost a tenth less.
+- **Lesson about measuring first:** by units the rule was everything. By the clock two thirds of the far map's time went into a sweep that had no units at all: the shade of far hills, twenty places far apart in memory for every cell. Row by row it costs less than half.
+- **Lesson about what is sent:** the largest waste was not the whole piece for one block but the piece on its way: empty, then with its blocks, then with its light, three times each.
+- **Lesson about a test that was written too late:** the first round map had a hole. Its list ends at 123 cells, and it said "all nearer than 124". Nothing showed it but the check that asks every cell, and that check had been written and not run.
+- **Lesson about trust:** a checksum proves that a file is whole, not who made it. What is run without the front end's checks needs a key that does not lie beside it.
+- **Next:** the handheld's numbers; then the sun map, which is sent whole all day.
+
+Open points: `TODO.md`, "Cairnlight: fast land, carts at ten, a quick later start".
+
 ## Cairnlight: The Voices of the Lands (2027-01-01)
 Each of the eight lands has its own tune, its own sounds and a small creature (`feat/ll-voices`, wave 5): whoever shuts his eyes knows where he stands.
 - **The idea that carries the music:** eight modes of one scale. Every land begins on another note of the same seven, so each has its own colour and every border fits. The tune of the next land waits in the console's queue for a bar line while the lanes sink; nothing is ever cut or begun anew.
@@ -4345,6 +4412,20 @@ The user asked for the whole way to the glass in shader stages. It is there alre
 - **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
 
 Open points: `TODO.md`, same title.
+
+## Agent kit round 4 (2027-01-02)
+
+- **What is new:** `init` lays down a game in seven files (main, player, world, levels, art, hud, music); two new skills, `ember-music` (how a good tune is built, tunes to copy, cues, sound effects) and `ember-look` (five ready shader looks with pictures); the way of working starts with a plan and ends with a list every game goes through, with pictures.
+- **Why:** the owner's first game made with the kit was one file, its music poor, with no shader, and the editor did not see the tune.
+- **Built:** kit 1.5.0: a starter game in seven files, the skills `ember-music` and `ember-look`, `music` (notes as a picture, weak points in words), `login`/`publish` (device code, a pass for one game and one hour, the person's yes on `/agent/login`), `link` writes a play page, the `/agent/` page shortened with two games made this way. A link game keeps its saves.
+- **Open points:** `TODO.md`, "Agent kit round 4" (round 3 of the trials, the editor gap for reverb/glue/send/pad, the login page reviewed).
+
+## Agent sign-in repairs (2027-01-02)
+
+- **What is new:** kit 1.5.1. The agent sign-in holds up against a stranger and a busy address: made-up input costs no KV write, delete or list; every limit is a counter of its own; the codes of agents have their own count; the page says who is signed in, knows names that wait for review, and may not be framed; the kit refuses a site nobody agreed to and keeps its pass out of git and away from tests.
+- **Open points:** `TODO.md`, "Agent sign-in repairs" (a second look, the account menu link, the `ember-music` skill after the Music tool change).
+
+
 - **Limits for shaders (2027-01-02):** 32 shaders and 1 MB of chip text in a game, the console's own names closed to games, builds counted; the Market asks the same.
 
 ## The Console Page, Laid Out Anew (2027-01-02)
@@ -4356,3 +4437,19 @@ The editor page had grown by addition: two rows of buttons that wrapped, a Share
 - **Next:** Android's Back button for dialogs, a phone held sideways, a calmer first look at Music.
 
 Open points: `TODO.md`, "The console page, laid out anew".
+
+## The Music Tab Knows Every Tune of a Game (2027-01-02)
+Agents write music as `music(r"""tune NAME ...""")` in a function of their own, and use all the engine can do. The tab only knew what it had written itself.
+- **Lesson about two readers of one format:** the tool's copy of the engine's reader had fallen behind by five words, and nothing noticed, because both were only tested with the tool's own tunes. The list of words is now taken out of the engine's source by the test.
+- **Lesson about writing into somebody's text:** printing it anew is easy and loses what one did not know was there. Comparing what the tune said before with what it says now, and changing only those words, keeps the rest without having to understand it.
+- **Next:** hearing in the tab what the game plays, with pad and reverb.
+
+Open points: `TODO.md`, "The Music tab knows every tune of a game".
+
+## Functions the Interpreter Did Not Decode (2027-01-01)
+
+- **What is new:** games that hand small structs to their functions are as fast on the interpreter as all others. Such a function had become slower than before the rewrite, up to 2.4 times.
+- **Lesson about counting what runs:** the rewrite was checked with "every function that the carts run is decoded". True, and no help to somebody who writes another game. The count now takes every function of every cart and of the language tests, whether it runs or not, and fails at the first one that is left out.
+- **Lesson about falling back quietly:** a way back that is always right is never noticed. It has to say how often it is taken.
+
+Open points: `TODO.md`, "Functions the interpreter did not decode".

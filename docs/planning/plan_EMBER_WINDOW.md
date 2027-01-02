@@ -353,7 +353,7 @@ through a grid, one shot fired a step.
 | interpreter, Node 22 | 0.171 ms | 0.266 ms |
 | interpreter, workerd | 0.186 ms | 0.291 ms |
 | with the 12 optimisation passes of `ext_opt` (+370 KB) | 0.167 ms | 0.224 ms |
-| with array elements in the interpreter's bytecode (trial, about 60 lines in `src/`) | 0.143 to 0.166 ms | 0.215 ms |
+| with array elements in the interpreter's bytecode (trial, about 60 lines in `src/`; built for good in 2027-01 with much else: `plan_INTERP_SPEED.md`) | 0.143 to 0.166 ms | 0.215 ms |
 | other compiler settings for the interpreter | no gain | no gain |
 | **the same games compiled to WebAssembly by the console's backend** | **0.0019 ms** | **0.0035 ms** |
 
@@ -634,8 +634,8 @@ are the run itself in code that V8 has not yet optimised.
 | two lists, one hash | `test_params.cpp`, `params_test.mjs` | `hash_no_params` |
 | one `game.wasm`, two lists, log of one refused with the other | `compiled/params_test.mjs`; three rooms in the proofs of Node, workerd, Chromium; random games read params | |
 | the example server: params of another ticket, changed, missing, too many, in another order, cut out of the log | `server_test.mjs` | five servers without a guard |
-| the kept sources | `test_kept.cpp`, `compiled/kept_test.mjs` | `kept_dirty`, `kept_any`, `kept_for_good`, `kept_no_spare` |
-| pictures, steps and starts with nearly no memory | `compiled/kept_test.mjs` | `draw_half_back`, `no_air` |
+| the kept sources | `test_kept.cpp`, `compiled/kept_test.mjs` | `kept_dirty`, `kept_any`, `kept_for_good` |
+| pictures, steps and starts with nearly no memory | `compiled/kept_test.mjs` | `draw_half_back` |
 
 ### 15.3 A second pair of eyes (2026-12-31)
 
@@ -647,7 +647,7 @@ one after another in one isolate: as fast at the end as at the beginning, 16 MiB
 
 | Fault | How it showed | Repair |
 |---|---|---|
-| giving a kept source back needs memory itself: its tree is taken apart with a list of the nodes still to go, in a destructor | a source with 20,000 numbers in a constant, then runs until the memory is used up: the instance ends, and all its runs with it. Before sources were kept it was an error | each has room for that list beside it (`Reading::spare`), 4 to 17 KB for a game |
+| giving a kept source back needs memory itself: its tree is taken apart with a list of the nodes still to go, in a destructor | a source with 20,000 numbers in a constant, then runs until the memory is used up: the instance ends, and all its runs with it. Before sources were kept it was an error | each had room for that list beside it (`Reading::spare`), 4 to 17 KB for a game. Gone since 2027-01: the language takes a tree apart without asking for memory (`ast_detail::DeadList`) |
 | a picture that traps when there is no memory for the words of the trap left the globals as `@on_draw` had changed them. **Older than this section** | 120 of 1,200 pictures with nearly no memory changed the run: the server would have called it false | `PutBack` in `draw_run`: also on the way of an exception |
 | an exception came out of `ew_step` when there was no memory for the line that says so; also older | 122 of 400 runs ended the instance | caught; and 64 KB are held back (`take_air`) and let go when `new` has to say no |
 | 1 of 200 starts with too little memory ended the instance while the half read tree was taken apart; also older | 29 of 12,000 | the same 64 KB: 0 of 12,000 |
@@ -656,6 +656,6 @@ one after another in one isolate: as fast at the end as at the beginning, 16 MiB
 
 What the runs of a source share is now const by its type but for one thing, the interpreter's decoded code: made from the function alone when it is first called, and only read afterwards.
 
-**Left, in `src/`, which this branch does not touch:** the destructor of an expression (`ast_detail::teardown` in `src/ast.hpp`) is `noexcept` and asks for memory. When that very request is the first that fails, in the
-middle of reading a source, the instance ends: `ENGINE_STOPPED`, no verdict. It was seen natively with a limit put on by hand, never in the module. And `ListStore::ensure` loses a block when there is no memory for
-the note about the old one. Both are a line or two there.
+**Was left in `src/`, repaired there on 2027-01-01** (`tests/no_memory_test.cpp`)**:** the destructor of an expression (`ast_detail::teardown` in `src/ast.hpp`) is `noexcept` and asked for memory. When that very request is the first that fails, in the
+middle of reading a source, the instance ended: `ENGINE_STOPPED`, no verdict. It was seen natively with a limit put on by hand, never in the module. And `ListStore::ensure` lost a block when there is no memory for
+the note about the old one.

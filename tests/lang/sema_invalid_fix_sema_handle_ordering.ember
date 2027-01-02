@@ -1,0 +1,3 @@
+// expect-error: no operator overload for 'vec3' ordering comparison
+// Security audit F128: ordering comparisons on handle types compared ids.
+fn main() -> i64 { let a: vec3 = vec3_new(1.0f, 2.0f, 3.0f); let b: vec3 = vec3_new(1.0f, 2.0f, 4.0f); if (a < b) { return 1; } return 2; }

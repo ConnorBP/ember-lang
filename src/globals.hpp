@@ -308,13 +308,15 @@ inline bool fold_scalar_init(const Expr& init, const Type* ty, uint8_t* dst) {
         if (ty->prim == Prim::F64) {
             double v;
             if (global_fold_f64(init, v)) {
-                std::memcpy(dst, &v, 8);
+                const uint64_t bits = numconv::f64_bits(v);   // a NaN starts with the same bytes on every machine
+                std::memcpy(dst, &bits, 8);
                 return true;
             }
         } else {
             float v;
             if (global_fold_f32(init, v)) {
-                std::memcpy(dst, &v, 4);
+                const uint32_t bits = numconv::f32_bits(v);
+                std::memcpy(dst, &bits, 4);
                 return true;
             }
         }
@@ -495,13 +497,15 @@ inline size_t eval_global_initializers(const Program& prog, GlobalInitCtx gic) {
             if (t->prim == Prim::F64) {
                 double v;
                 if (global_fold_f64(init, v)) {
-                    std::memcpy(slot, &v, 8);
+                    const uint64_t bits = numconv::f64_bits(v);
+                    std::memcpy(slot, &bits, 8);
                     ++baked;
                 }
             } else {
                 float v;
                 if (global_fold_f32(init, v)) {
-                    std::memcpy(slot, &v, 4);
+                    const uint32_t bits = numconv::f32_bits(v);
+                    std::memcpy(slot, &bits, 4);
                     ++baked;
                 }
             }

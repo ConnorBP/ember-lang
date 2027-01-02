@@ -799,6 +799,16 @@ async function phone(label) {
     await ev("EP.App.phone.open('docs')"); await wait("EP.App.phone.stack().slice(-1)[0] === 'docs' && Math.abs(document.querySelector('.ph-pbody').scrollTop - " + Math.round(placed) + ") < 40", 5000);
     const back = await ev("document.querySelector('.ph-pbody').scrollTop");
     check(Math.abs(back - placed) < 40, T('the Docs sheet comes back where it was (' + placed + ' then ' + back + ')'));
+    // closed and opened again at once, in every way a thumb can: the scroll event of the closing comes a frame later and must not be taken for the reader's own
+    const lost = [], ways = [['code', 'EP.App.phone.showCode()'], ['closed', 'EP.App.phone.closeAll()'], ['Back', 'history.back()'], ['Saves', "EP.App.phone.open('saves')"]];
+    for (const [name, how] of ways) for (const gap of [0, 15, 40, 120]) {
+      const at = await ev("document.querySelector('.ph-pbody').scrollTop"); await ev(how + ', 1'); await sleep(gap); await ev("EP.App.phone.open('docs'), 1");
+      await wait("EP.App.phone.stack().slice(-1)[0] === 'docs' && document.querySelector('.dx').clientHeight > 0", 8000); await sleep(60); await ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))');
+      if (await ev("EP.App.phone.stack().slice(-1)[0] !== 'docs'")) { await ev("EP.App.phone.open('docs'), 1"); await wait("EP.App.phone.stack().slice(-1)[0] === 'docs' && document.querySelector('.dx').clientHeight > 0", 8000); await sleep(100); }      // (the Back of before had not arrived yet)
+      const now = await ev("document.querySelector('.ph-pbody').scrollTop"); if (Math.abs(now - at) >= 40) lost.push(name + ' after ' + gap + ' ms: ' + at + ' then ' + now);
+    }
+    check(lost.length === 0, T('closed and opened again at once it keeps its place, in sixteen ways' + (lost.length ? ': ' + lost.join('; ') : '')));
+    { const at = await ev("document.querySelector('.ph-pbody').scrollTop"); await ev("document.querySelector('.ph-pbody').scrollTop = 0"); await sleep(200); const now = await ev("document.querySelector('.ph-pbody').scrollTop"); check(at > 500 && now === 0, T('control: a place that is lost is seen (' + at + ' then ' + now + ')')); }
     await ev("EP.App.editor().replaceAll('fn helper() {\\n}\\n', { notify: true, kind: 'cmd' })"); await wait("EP.App.editor().getValue() === 'fn helper() {\\n}\\n'", 5000);
     await ev("(function () { const ta = EP.App.editor().textarea; ta.setSelectionRange(ta.value.length, ta.value.length); })()");
     await ev("document.querySelector('#dx-n-tone .dx-act').scrollIntoView({ block: 'center' })");

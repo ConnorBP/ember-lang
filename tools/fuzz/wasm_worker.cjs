@@ -12,7 +12,9 @@ rl.on('line', (line) => {
   let out;
   try {
     const { mod, meta } = load(file);
-    out = runCaseImported(mod, meta, c, depth ? +depth : 0, undefined, budget ? +budget : 0).replace(/^wasm \S+ /, '');
+    let lists = [];   // where the growable lists of the program lie (backend_conf_runner writes it next to the module)
+    try { lists = JSON.parse(require('fs').readFileSync(file + '.lists.json', 'utf8')); } catch (e) { /* none */ }
+    out = runCaseImported(mod, meta, c, depth ? +depth : 0, lists, budget ? +budget : 0).replace(/^wasm \S+ /, '');
   } catch (e) {
     out = 'ERROR ' + String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 300);
   }

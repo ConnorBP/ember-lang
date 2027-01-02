@@ -322,11 +322,12 @@
     // The block world (ec_vox_*; plan_GPU_SHADERS stage 5): the core plans which rows go to which of three copies; this carries the plan out.
     // R8UI, 2048 to a row, like the u8 arrays; the shaders that read `vox` draw from the copy the core names (vox.display).
     const voxTex = [null, null, null], vhTex = [null, null, null], voxRows = [0, 0, 0], sunTex = [null, null, null], SUN_W = 512, SUN_ROWS = 256, SUN_ZERO = new Float32Array(9);   // the sun map (vox_sunlit): three R32UI textures of 512 x 256, a row of the map a row
-    let farCell = 4, sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
-    function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 320 whatever the world's size (7.3 A)
+    let farCell = 4, sunBlank = null, sunCalls = 0, sunBytes = 0, lookTex = null, lookVer = -1, blankTex = null, blankVh = null, noHeights = null, voxDisplay = -1, voxDims = [0, 0, 0, 0], voxCalls = 0, voxBytes = 0, vhCalls = 0, vhBytes = 0, seeGen = 1, farTex = null, farSeen = 0;   // seeGen: counts what changes the walk pass's input (the pass is left out while it stays)
+    function newVh() {                                      // the map of heights of one copy: RGBA8UI, 256 x 576 whatever the world's size (7.3 A); as in the program every texel is 0, 0, 255, 0 (no block, nothing hangs)
+      if (!noHeights) { noHeights = new Uint8Array(VH_W * VH_H * 4); for (let i = 2; i < noHeights.length; i += 4) noHeights[i] = 255; }   // until its rows arrive: those beside a small world and those of running liquid are not sent
       const t = newTex();
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, noHeights);
       return t;
     }
     function voxFrame(v) {
@@ -359,6 +360,25 @@
             gl.texSubImage2D(gl.TEXTURE_2D, 0, (qz & 1) * 1024, qx * 128 + (qz >> 1) * 16 + pl * 2048, 1024, 16, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.cells, off);
             gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
             voxCalls++; voxBytes += 16384;
+          }
+        } else if (o.kind === 4) {                          // the columns x0 .. x1 and z0 .. z1 of a piece: a smaller rectangle out of the same one
+          const qx = (o.row >> 4) & 15, qz = o.row & 15, pl = (o.row >> 8) & 1, x0 = o.rows & 15, x1 = (o.rows >> 4) & 15, z0 = (o.rows >> 8) & 15, z1 = (o.rows >> 12) & 15;
+          if (v.cells && x0 <= x1 && z0 <= z1 && voxTex[o.copy] && voxRows[o.copy] >= 2048 * (pl + 1)) {
+            const off = ((qx * 16 + x0) * 256 + qz * 16 + z0) * 64 + (pl ? 4194304 : 0);
+            gl.bindTexture(gl.TEXTURE_2D, voxTex[o.copy]);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 16384);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, (qz & 1) * 1024 + z0 * 64, qx * 128 + (qz >> 1) * 16 + pl * 2048 + x0, (z1 - z0 + 1) * 64, x1 - x0 + 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.cells, off);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+            voxCalls++; voxBytes += (z1 - z0 + 1) * (x1 - x0 + 1) * 64;
+          }
+        } else if (o.kind === 5) {                          // some rows of the map of heights, of each the same run of 16 texels (or more)
+          const n = o.rows & 65535, k = (o.rows >> 16) & 15, m = (o.rows >> 24) & 31;
+          if (v.heights && vhTex[o.copy] && o.row >= 0 && n > 0 && o.row + n <= VH_H && m > 0 && k + m <= 16 && v.heights.length >= (o.row + n) * VH_W * 4) {
+            gl.bindTexture(gl.TEXTURE_2D, vhTex[o.copy]);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, VH_W);
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, k * 16, o.row, m * 16, n, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, v.heights, (o.row * VH_W + k * 16) * 4);
+            gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+            vhCalls++; vhBytes += n * m * 64;
           }
         } else if (o.kind === 2) {                          // rows of the map of heights, 256 texels of 4 bytes a row
           if (v.heights && vhTex[o.copy] && o.row >= 0 && o.rows > 0 && o.row + o.rows <= VH_H && v.heights.length >= (o.row + o.rows) * VH_W * 4) {
@@ -419,10 +439,7 @@
       if (!blankTex) {   // what a shader sees while no copy of the world is complete: no blocks, and a map without a column (every texel 0, 0, 255, 0)
         blankTex = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankTex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, ROW, 1, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(ROW));
-        blankVh = newTex(); gl.bindTexture(gl.TEXTURE_2D, blankVh);
-        const z = new Uint8Array(VH_W * VH_H * 4);
-        for (let i = 0; i < VH_W * VH_H; i++) z[i * 4 + 2] = 255;
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8UI, VH_W, VH_H, 0, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, z);
+        blankVh = newVh();
       }
       const oldDisplay = voxDisplay, oldDims = voxDims;
       voxDisplay = (v.display >= 0 && v.display <= 2 && voxTex[v.display] && vhTex[v.display]) ? v.display : -1;
@@ -1067,6 +1084,7 @@
       const vc = M._ec_shade_vcam ? M._ec_shade_vcam(ci) : 0;
       const sp = typeof M._ec_shade_sun === 'function' ? M._ec_shade_sun(ci) : 0;   // the sun map the call kept (an older module has none)
       if ((M._ec_shader_info(k, 1) & 16) && !state.vox && M._ec_vox_info(0)) {   // the block world, once a frame
+        if (M._ec_vox_rects) M._ec_vox_rects(1);   // this page carries out the ops of kinds 4 and 5 (voxFrame): only what changed is sent
         const nops = M._ec_vox_plan(EPS.voxBudget), ops = [];
         for (let o = 0; o < nops; o++) ops.push({ kind: M._ec_vox_op(o, 0), copy: M._ec_vox_op(o, 1), row: M._ec_vox_op(o, 2), rows: M._ec_vox_op(o, 3) });
         const cp = M._ec_vox_cells(), lp2 = M._ec_vox_look(), rows = M._ec_vox_info(5);

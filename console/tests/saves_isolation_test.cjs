@@ -69,7 +69,7 @@ console.log('-- 1. origin classification & save key namespacing');
   eq(Saves.saveKey(NS, officialMkt), NS + 'saves:official:homefire', 'official market update shares built-in saveKey');
   eq(Saves.saveKey(NS, communityMkt), NS + 'saves:market:homefire', 'community market saveKey uses slug');
   eq(Saves.saveKey(NS, localCart), NS + 'saves:local:my_homefire', 'local cart saveKey');
-  eq(Saves.saveKey(NS, previewCart), NS + 'saves:#link', 'preview saveKey stays in previewMem namespace');
+  eq(Saves.saveKey(NS, previewCart), NS + 'saves:#link', 'a preview without the check value of a link (the live page) stays in the previewMem namespace');
 
   const keys = new Set([
     Saves.saveKey(NS, builtin),
@@ -285,6 +285,38 @@ console.log('-- 6. app.js static wiring check');
   check(appSrc.includes('SF.stampKey(NS, ref)'), 'app.js delegates keyStamp to EP.Saves.stampKey');
   check(appSrc.includes('EP.Saves.readSlots(store, NS, saveRef(id))'), 'app.js delegates storedSaves to EP.Saves.readSlots');
   check(appSrc.includes('EP.Saves.resolveMarketUpsert(carts, rec)'), 'app.js delegates upsertMarketCart to EP.Saves.resolveMarketUpsert');
+}
+
+console.log('-- a game opened from a link keeps its small saves (under the check value of the link)');
+{
+  const linkCart = (c) => ({ id: '#link', title: 'Linked', orig: '', preview: true, linkCheck: c });
+  const a = linkCart('a5157ee9'), b = linkCart('0badf00d');
+  eq(Saves.saveKey(NS, a), NS + 'saves:link:a5157ee9', 'a link game saves under its check value');
+  check(Saves.saveKey(NS, a) !== Saves.saveKey(NS, b) && Saves.stampKey(NS, a) !== Saves.stampKey(NS, b), 'two link games do not share saves or stamps');
+  check(Saves.saveKey(NS, a).indexOf('#link') < 0, 'the key does not hold "#link", so the page stores it in the browser (the memory-only rule is for that text)');
+  eq(Saves.saveKey(NS, { id: '#link', preview: true }), NS + 'saves:#link', 'control: a preview without a check value (the live page) stays memory-only');
+  eq(Saves.saveKey(NS, linkCart('../../x')), NS + 'saves:#link', 'control: a check value that is not 8 hex digits is not used in a key');
+  const st = makeStore();
+  Saves.writeSlots(st, NS, a, [7, 0, 0]);
+  eq(Saves.readSlots(st, NS, a), [7, 0, 0], 'the best score comes back after a reload (same link, same key)');
+  eq(Saves.readSlots(st, NS, b), [], 'another link game does not see it');
+  // many games: the least recently used goes, with its stamp
+  const st2 = makeStore();
+  const checks8 = [];
+  for (let i = 0; i < 5; i++) checks8.push(('0000000' + i).slice(-8));
+  checks8.forEach((c) => { Saves.writeSlots(st2, NS, linkCart(c), [1]); st2.set(Saves.stampKey(NS, linkCart(c)), 'x'); Saves.touchLink(st2, NS, c, 3); });
+  const left = JSON.parse(st2.get(NS + 'saves-link-index'));
+  eq(left, checks8.slice(2), 'touchLink keeps the newest 3 of 5');
+  check(st2.get(Saves.saveKey(NS, linkCart(checks8[0]))) === null && st2.get(Saves.stampKey(NS, linkCart(checks8[0]))) === null && st2.get(Saves.saveKey(NS, linkCart(checks8[4]))) !== null, 'the oldest games lose saves and stamp, the newest keep them');
+  Saves.touchLink(st2, NS, checks8[2], 3);
+  eq(JSON.parse(st2.get(NS + 'saves-link-index')), [checks8[3], checks8[4], checks8[2]], 'playing an old one again makes it the newest');
+  check(Saves.touchLink(st2, NS, 'nothex!!', 3).length === 0 && JSON.parse(st2.get(NS + 'saves-link-index')).length === 3, 'control: a bad check value changes nothing');
+  const big = makeStore();
+  for (let i = 0; i < 40; i++) { const c = ('0000000' + i.toString(16)).slice(-8); Saves.writeSlots(big, NS, linkCart(c), [i]); Saves.touchLink(big, NS, c); }
+  eq(JSON.parse(big.get(NS + 'saves-link-index')).length, Saves.LINK_SAVES_MAX, 'by default the last ' + Saves.LINK_SAVES_MAX + ' link games are kept');
+  check(big.keys(NS + 'saves:link:').length === Saves.LINK_SAVES_MAX, 'and no other link saves are left in the store (' + big.keys(NS + 'saves:link:').length + ')');
+  const appSrc2 = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  check(appSrc2.includes('previewCart.linkCheck = String(r.check)') && appSrc2.includes('EP.Saves.touchLink(store, NS, mine.linkCheck)'), 'app.js gives the link game its check value and touches the list when it saves');
 }
 
 console.log('checks: ' + checks + ', failures: ' + failures);
