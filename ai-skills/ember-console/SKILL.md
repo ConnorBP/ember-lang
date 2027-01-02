@@ -370,7 +370,7 @@ Music is plain text passed to `music(r"""...""")`. Tunes without the new keyword
   - `send <lead|bass|arp|pad|drums> <0..15>` — override per-lane reverb send
   - `glue <off|gentle|warm|punch> [mix 0..15]` — music-bus-only compressor (`bus_glue.ember`; default mix `15`)
   - `duck <amount 0..15> [rel 20..500]` — kick-triggered sidechain ducking (default rel `140` ms)
-  - NOTE for agents: the editor's Music tab reads all of these lines, but listening in the tab may not play `pad`, `reverb`, `send`, `glue` and `duck`: the game does.
+  - NOTE for agents: the editor's Music tab reads all of these lines, and what one hears there is what the game plays, `pad`, `reverb`, `send`, `glue` and `duck` too.
   - `order SEC[:BARS] ...`
 
 ### Example Tune Using Pad, Filter, Reverb, Glue & Kick Ducking
