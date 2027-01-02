@@ -1185,7 +1185,8 @@ Runs of a fixed number of ticks (tests) and drivers that draw with the processor
 
 *Tests.* `display_way_test` has a made-up driver. It stands a start on every rung, lets it hang at every call, seen by the watch and seen by nobody, in the first, second and third start of a row, and asks the next start for its pictures;
 lets each thing of the driver hang in every start; ends, kills and crashes; loses contexts at every age; spoils notes and cards in every way; and lets the real watch start a real process again. `pocket_display_gl_test` holds the seven to
-the reference's limits. What no rule can know: a machine that stands still altogether after the sixtieth picture, in every start; that looks like a player who has had enough.
+the reference's limits. Where the rule does not hold: a machine that stands still altogether, the
+watch with it, between the second picture with a glow and the sixtieth costs three starts, and one that does so later is never found out, for both look like a player who has had enough. Each of these starts showed pictures.
 
 On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255, and 1.8 ms (0.6 of them work of the drawing thread) against 2.9 (1.8) of the three passes; against the seven it was 1.7 to 3.4.
 
