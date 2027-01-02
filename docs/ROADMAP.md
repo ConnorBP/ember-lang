@@ -4328,4 +4328,5 @@ Open points: `TODO.md`, same title.
 
 - **What is new:** `init` lays down a game in seven files (main, player, world, levels, art, hud, music); two new skills, `ember-music` (how a good tune is built, tunes to copy, cues, sound effects) and `ember-look` (five ready shader looks with pictures); the way of working starts with a plan and ends with a list every game goes through, with pictures.
 - **Why:** the owner's first game made with the kit was one file, its music poor, with no shader, and the editor did not see the tune.
-- **Open points:** `TODO.md`, "Agent kit round 4" (the `music` command, the editor finding any tune, login and publish, the page).
+- **Built:** kit 1.5.0: a starter game in seven files, the skills `ember-music` and `ember-look`, `music` (notes as a picture, weak points in words), `login`/`publish` (device code, a pass for one game and one hour, the person's yes on `/agent/login`), `link` writes a play page, the `/agent/` page shortened with two games made this way. A link game keeps its saves.
+- **Open points:** `TODO.md`, "Agent kit round 4" (round 3 of the trials, the editor gap for reverb/glue/send/pad, the login page reviewed).

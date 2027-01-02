@@ -7,7 +7,7 @@ description: Make, test and share a small game for the Ember Pocket (a 160 x 144
 
 You write the game in the Ember language, in SEVERAL files from the first minute (`game/main.ember` and the files it imports). The kit (`ember-kit.mjs`, also the MCP server `ember`) compiles it, plays it without a window, gives you pictures, numbers and faults, runs tests and gives the person a link that opens the game in the web app (https://ember.segfault.site/). Nothing here needs the repository or a build.
 
-Skills: `ember-music` (tunes and sounds: READ IT before you write any music), `ember-look` (five ready looks, shaders and light: READ IT before you draw), `ember-console` (every console function), `ember-language` (the language). This skill is the way of working. You do not have to read the big two (`ember-console`, `ember-language`) from the top: ask `node ember-kit.mjs docs "words"` when you need a function.
+Start with `basics.md` (next to this file): what most games need on one page, so you do not have to read `ember-language` and `ember-console` whole; the rest by `docs`. Skills: `ember-music` (tunes and sounds: READ IT before you write any music), `ember-look` (five ready looks, shaders and light: READ IT before you draw), `ember-console` (every console function), `ember-language` (the language). This skill is the way of working. You do not have to read the big two (`ember-console`, `ember-language`) from the top: ask `node ember-kit.mjs docs "words"` when you need a function.
 
 ## The files (decided before the first line)
 
@@ -37,7 +37,12 @@ Rules: a NEW FILE for every job that grows past about 150 lines or that has its 
 7. **Soak it**: `ember_soak` / `node ember-kit.mjs soak game`. Random players find faults and frozen states you did not think of. Each finding comes with the keys that repeat it.
 8. **Grow it** in small steps (levels, enemies, polish), repeating 3 to 7 after each step; every step ends with the game playable.
 9. **Go through the list "A game someone plays twice" below** with pictures, fix what is missing, and only then hand it over.
-10. **Give the person the link**: `ember_link` / `node ember-kit.mjs link game`. Print the whole address, unchanged (do not shorten it, do not rebuild it by hand). The person opens it in the browser and plays. (Nothing is published; the link carries the game itself.)
+10. **Give the person the link**: `ember_link` / `node ember-kit.mjs link game`. A short address (up to 2,000 characters) is printed: give it whole, unchanged. A long one is NOT printed: `link` writes `.ember-kit/out/play.html`, and the person opens that file in a browser, which sends them to the game (`link game --full` prints the address itself). Size: a link holds about 2.5 bytes of source per character, so a game up to about 80 KB of source (32,000 characters) works as a link, a game under 5 KB fits any chat. Above that `link` refuses; then share the `.ember` files (web app: Share menu, Open a file) or publish it (`publish`, when the kit has it). The link carries the game itself; nothing is published by it.
+11. **Publish it, only if the person asks** ("publish it", "put it on the Market"). You cannot sign in for them, and you must not ask for their password or keys. Do this, each command on its own:
+    - `node ember-kit.mjs login --slug NAME` (NAME: lower case letters, digits, - and _, the game's short name). It prints a short code and the words to say. Tell the person, in their chat, exactly what it printed: they open `/agent/login` on the site, sign in as usual, read that you ask to publish and update ONE game, for one hour, and say yes or no.
+    - `node ember-kit.mjs login --wait` (up to 2 minutes; run it again if they are not done). On yes the kit keeps a pass in `.ember-kit` (never print it, never put it in a file of the game, a report or a link). On no, stop and do not ask again.
+    - `node ember-kit.mjs publish game --title "Lamp Catcher" --summary "Catch the falling lamps before the night ends."` (title up to 32, the sentence up to 140, plain characters; `--changelog` says what is new). It counts the version up, takes the list picture from a short play, and prints the short link `.../?cart=NAME`. Give that link to the person. Run it again for an update.
+    - Nothing goes out without their yes; the pass only publishes that one game and ends in an hour. `node ember-kit.mjs logout` removes it.
 
 **The live page while you work.** It is the real web app with the project's game. Every save that compiles goes there by itself: the running game goes on with its state (globals keep their values, so a changed starting value shows only after Reset), and starts again when its title or its `@entry` changed. A save that does not compile changes nothing there but a line with file, line and message. So save whole, working steps. A reload of the page starts the game's saves again. The address works only in a browser on the same computer; any program and any user of that computer can open it.
 
@@ -66,6 +71,10 @@ node ember-kit.mjs live --report                    # the last report from the l
 
 Keys: buttons `up down left right a b x y l r start select`; `right+a 4` holds both for 4 ticks; `wait 20` lets 20 ticks pass; `(left 5, a 2) x3` repeats. The game runs 60 ticks a second. The same seed and keys always give the same result. Pictures are `--shots 1,60` (tick numbers; 0 is the empty screen before the first tick), `every:30` or `last`. Files are read and written only below the folder you run it in.
 
+Do not start a browser of your own to look at the game: one without a graphics chip shows "Graphics too slow" and leaves temporary folders behind. Look with the kit: `play` gives pictures (its own player, the same game), `music` gives a picture of the notes. The person looks in their browser through the link or `live`.
+
+Run each command on its own: no `&&`, `;`, pipes or here-documents in the shell line (many setups refuse them). Write files with your file tool, not with `cat` or `python`.
+
 ## A game someone plays twice (the list to go through before you hand over)
 
 Write the answer to each in one line in your final message, with the pictures (title, play, danger, end).
@@ -73,7 +82,8 @@ Write the answer to each in one line in your final message, with the pictures (t
 - **A title screen** that says the name, what to press, and what the goal is in a line; music plays on it. Not an empty black start.
 - **A first minute that explains itself**: the first screen of play shows what the player controls and what to aim at (one line of text on the screen; gone after the first success). The first thing the player meets is easy and teaches the main rule.
 - **A curve**: it gets harder on purpose (more enemies, faster, new rules) and the numbers are in `levels.ember`. The first level can be won by anyone; the last needs what was learned. Several levels, waves or a score that raises the danger: not one endless sameness.
-- **A sound for every action** (pick up, hit, jump, win, lose, a menu move) and music that changes with the moment (title, play, danger): `ember-music`.
+- **A sound for every action** (pick up, hit, jump, win, lose, a menu move) and music that changes with the moment. Say which moment has which tune: title = ?, play = ?, danger = ?, end = ?. One tune for the whole game is not a soundtrack. `node ember-kit.mjs music game` lists it (`moments:`).
+- **Fair, proven by a bot**: an automatic player that plays as a person could gets through the levels at speed without being hit (or wins each one); a player that does nothing loses.
 - **A look**: a palette of your own, light or a shader (`ember-look`), motion in the background. Not the default colours on black.
 - **A reason to come back**: a best score that is saved (`save`/`load`), a star or a medal per level, a goal to beat, something unlocked, one more try in one button.
 - **An ending**: a win state with a message and a cue, and a game over with the score and "A: AGAIN". The player is never stuck: the soak and a test prove that the game can always go on.
@@ -129,6 +139,8 @@ Other facts that save a round trip:
 
 ## Tests
 
+The standard for difficulty is a scripted player: write a test with a bot that plays as a person could (reads the game's globals, reacts in a few ticks, makes no more than human mistakes). It must be able to WIN every level or night, and a test that does nothing must LOSE. If the bot cannot win a level, the level is too hard; if doing nothing wins, there is no game.
+
 A test file is `tests/NAME.test.mjs`. Each test gets a fresh game from the start (same seed every time):
 
 ```js
@@ -162,4 +174,4 @@ Sticks and Plus buttons in a test: `game.stick(x, y, n)` (left stick, -127..127,
 
 ## Handing over
 
-Finish with: what the game is (one sentence), how to play (the buttons), the test and soak results in one line each, and the link on its own line. If `link` says the game is too long for a link, say so and tell the person to open the web app, press "Share" and use the `.ember` file (the game is the files in `game/`: `main.ember` with the ones it imports).
+Finish with: what the game is (one sentence), how to play (the buttons), the test and soak results in one line each, and the link on its own line. If `link` says the game is too long (over 32,000 characters), say so and tell the person to open the web app, press "Share" and use the `.ember` file (the game is the files in `game/`: `main.ember` with the ones it imports).

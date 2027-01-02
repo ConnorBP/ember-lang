@@ -61,3 +61,7 @@ Without a shader, the same idea with `light()`: `light(brightness)` before `rect
 - Look at your pictures (`play --shots 1,60,120`), at title, play, danger and end, and ask "would I stop scrolling for this?".
 
 `check` gives a hint when a game has no light or shader at all; it is a hint, not an error: a puzzle game may want a flat look. But decide it, do not forget it.
+
+## Not too dark
+
+A night look is a mood, not a black picture. At least a third of the picture, and all of it where the player looks, must be lighter than the middle of the palette: the player, what they must hit or avoid, and the way ahead. Check it on a `play` picture, not in your head: if you can barely see the ground, so can the player. Raise the pool of light round the player, give the sea or ground a second lighter colour, or lift the darkest palette colour. `play` says "this picture is very dark" when the mean light of the last picture is low.

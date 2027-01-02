@@ -278,7 +278,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(d2.code === 0 && /nothing found/.test(d2.out), 'docs: nothing found says so');
   const d3 = await run(KIT, ['docs', 'draw', 'a', 'sprite', 'qqzzxx'], baseOpts(P));
   check(d3.code === 0 && /none with every word/.test(d3.out) && /sprite/i.test(d3.out), 'docs: when no place has all the words, the places with most of them are given, and it says so');
-  const l0 = await run(KIT, ['link', 'game'], baseOpts(P));
+  const l0 = await run(KIT, ['link', '--full', 'game'], baseOpts(P));
   const url = (l0.out.trim().split('\n').find((l) => l.startsWith('http')) || '');
   check(/This link opens on http:\/\/127\.0\.0\.1:\d+\/ /.test(l0.out), 'link: from a site that is not the public one, it says which site the link opens on');
   check(l0.code === 0 && url.startsWith(SITE + '#share=1.'), 'link: gives the address on the site it used (' + url.slice(0, 50) + '...)');
@@ -706,7 +706,7 @@ export const tests = {
   check(!(await startPageScenario(mutant('startpage', "if (/^\\s*</.test(text)) throw new KitError('This address answered with a web page, not the kit manifest. Is it the Ember Pocket site, and is it a version that has the agent kit?', 3);", ''))), 'control: without that test the message is another one (the scenario notices)');
   async function missingFileScenario(kit) {
     const s = await serve(SITE_DIR, { hide: ['cart_share.js'] });
-    const r = await run(kit, ['link', path.join(G, 'lamp.ember')], { cwd: G, cache: fresh('cache'), site: s.url });
+    const r = await run(kit, ['link', '--full', path.join(G, 'lamp.ember')], { cwd: G, cache: fresh('cache'), site: s.url });
     await s.close();
     return r.code === 3 && /damaged or is not the file the manifest lists/.test(r.err) && !/SyntaxError|unexpected problem/.test(r.err);
   }
@@ -809,7 +809,7 @@ export const tests = {
     const r = crypto.createHash('sha256');
     for (let i = 0; i < 1400; i++) { r.update(String(i)); noise += '// ' + r.copy().digest('hex') + r.copy().digest('hex').slice(0, 20) + '\n'; }
     write(path.join(d, 'g.ember'), LAMP + noise);
-    const x = await run(kit, ['link', 'g.ember'], baseOpts(d));
+    const x = await run(kit, ['link', '--full', 'g.ember'], baseOpts(d));
     return x;
   }
   const bl = await bigLink(KIT);
@@ -818,7 +818,7 @@ export const tests = {
   check(blM.code === 0, 'control: without that test a link the page cannot open is handed out (the scenario notices)');
 
   {
-    const o = await run(KIT, ['link', 'multi'], baseOpts(G)), o1 = await run(KIT, ['link', 'lamp.ember'], baseOpts(G)), o2 = await run(KIT, ['link', 'bad.ember'], baseOpts(G));
+    const o = await run(KIT, ['link', '--full', 'multi'], baseOpts(G)), o1 = await run(KIT, ['link', '--full', 'lamp.ember'], baseOpts(G)), o2 = await run(KIT, ['link', '--full', 'bad.ember'], baseOpts(G));
     const Share = require(path.join(SITE_DIR, 'cart_share.js')), names = (x) => Object.keys(Share.decodeHash(/#share=\S+/.exec(x.out)[0]).project.files).join();
     check(names(o) === 'main.ember,util.ember' && names(o1) === 'main.ember', 'link: a game\'s link carries the files it imports, and not the other games that lie beside it (' + names(o1) + ')');
     check(o2.code === 1 && /does not compile, so there is no link/.test(o2.out) && !/#share/.test(o2.out), 'link: a game that does not compile gets no link, but its problems');
@@ -1383,6 +1383,86 @@ global n: i64 = 0;
     const pl = await s2.call({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ember_play', arguments: { path: 'game', keys_file: 'k.txt', pad_caps: 384 } } });
     check(!pl.result.isError && /7 ticks/.test(pl.result.content[0].text), 'mcp: ember_play takes keys_file and pad_caps');
     await s2.end();
+  }
+
+  if (sec('-- music: the tunes of a game, in words and a picture')) {
+    const TUNES = path.join(__dirname, '..', '..', 'ai-skills', 'ember-music', 'tunes');
+    const good = fs.readFileSync(path.join(TUNES, 'play_drive.ember'), 'utf8');
+    const game = (tunesText, callName) => {
+      const d = fresh('music');
+      write(path.join(d, 'game', 'main.ember'), 'import "music.ember";\n@entry\nfn boot() -> i64 { tune_' + (callName || 'drive') + '(); return 1; }\n@on_tick\nfn tick() { cls(1); }\n');
+      write(path.join(d, 'game', 'music.ember'), tunesText);
+      return d;
+    };
+    const mus = async (d, more) => run(KIT, ['music', 'game', ...(more || [])], baseOpts(d));
+    const g1 = await mus(game(good));
+    check(g1.code === 0 && /tune drive \(music\.ember:\d+\)/.test(g1.out) && !/weak:/.test(g1.out) && /played from: boot \(main\.ember:\d+\)/.test(g1.out), 'music: a good tune passes with no complaint, and says which function plays it (' + g1.out.split('\n').slice(0, 3).join(' | ').slice(0, 200) + ')');
+    const png = (/picture: (\S+\.png)/.exec(g1.out) || [])[1];
+    check(!!png, 'music: it names a picture of the notes');
+    const ALL = [['title_adventure', 'title'], ['calm_float', 'crater'], ['danger_riff', 'basalt']];
+    for (const [n, call] of ALL) {
+      const r = await mus(game(fs.readFileSync(path.join(TUNES, n + '.ember'), 'utf8'), call));
+      check(r.code === 0 && !/weak:/.test(r.out), 'music: the ' + n + ' tune of the skill passes (' + r.out.split('\n').filter((l) => /weak|cannot|fault/i.test(l)).join(' | ').slice(0, 200) + ')');
+    }
+    // controls: damage the good tune and each word must turn up
+    const damage = (from, to) => { const t = good.replace(from, to); if (t === good) throw new Error('damage did not change the tune: ' + from); return t; };
+    const bassOf = /\nbass +[^\n]+/.exec(good)[0], drumsOf = /\ndrums +[^\n]+/.exec(good)[0];
+    const bars = (row, ch) => { const n = row.trim().split(/\s+/)[1].split('|').length; return Array(n).fill(ch).join('|'); };
+    const one = async (tune, word, what) => { const r = await mus(game(tune)); check(r.code === 0 && word.test(r.out), 'music (control): ' + what + ' is named (' + (r.out.match(/weak: [^\n]{0,60}/) || ['nothing'])[0] + ')'); };
+    await one(damage(bassOf, '\nbass   ' + bars(bassOf, 'r...............')), /bass plays only the root/, 'a bass that only plays the root');
+    await one(damage(drumsOf, '\ndrums  ' + bars(drumsOf, '7777777777777777')), /drums play on \d+ percent/, 'drums on every step');
+    // more controls: a made tune, 8 bars, each damage one thing
+    const mk8 = (o) => {
+      const PHRASE = ['4.5.6...7.......', '2..3...5...8...', '4.5.6...7.......', '3.....1.2.4.....', '4.5.6...7.......', '2..3...5...8...', '4.5.6...7.......', '8...6...4.......'];
+      if (o.lead === undefined && !o.leadBars) o = Object.assign({ leadBars: PHRASE }, o);
+      o = Object.assign({ lead: '4...5...6...7...', bass: 'r...r...f...f...', arp: '----3-------3---', drums: '1...4...2...4...', chords: '03500350', vary: 'vary lead every 8 for 4 mode ornament seed 1709', head: 'tps 8 key D mode minor lead pulse 7 bass saw 9' }, o);
+      const row = (name, r, n) => name + ' ' + Array(n).fill(r).join('|');
+      const nb = o.chords.length;
+      return '// @tune drive begin  gen=1 mood=calm seed=1 rolls=0.0.0.0.0\n// a test tune\nfn tune_drive() {\n    music(r\"\"\"tune drive ' + o.head + '\n' + (o.leadBars ? 'lead ' + o.leadBars.slice(0, nb).map((x) => x.padEnd(16, '.')).join('|') : row('lead', o.lead, nb)) + '\n' + row('bass', o.bass, nb) + '\n' + row('arp', o.arp, nb) + '\n' + row('drums', o.drums, nb) + '\nchords ' + o.chords + (o.vary ? '\n' + o.vary : '') + '\n    \"\"\");\n}\n// @tune drive end\n';
+    };
+    const base8 = await mus(game(mk8({})));
+    check(base8.code === 0 && !/weak:/.test(base8.out), 'music (control base): the plain 8-bar test tune passes (' + (base8.out.match(/weak: [^\n]{0,70}|CANNOT[^\n]{0,90}|fault[^\n]{0,90}/) || ['ok'])[0] + ')');
+    await one(mk8({ vary: '' }), /nothing changes while it loops/, 'a loop without variation');
+    await one(mk8({ chords: '0303', head: 'tps 4 key D mode minor lead pulse 7 bass saw 9' }), /only [\d.]+ seconds long/, 'a loop that is too short');
+    await one(mk8({ lead: 'e.e.e.e.e.e.e.e.', head: 'tps 8 key B mode minor lead square 7 bass saw 9' }), /high and shrill/, 'a shrill lead');
+    await one(mk8({ bass: '................', arp: '----------------', drums: '0000000000000000' }), /only 1 lane/, 'lanes that are not used');
+    await one(mk8({ leadBars: ['4...............', '................', '................', '................', '................', '................', '................', '................'] }), /very few notes/, 'a melody with hardly a note');
+    await one(mk8({ lead: '4567456745674567' }), /plays a note on most steps/, 'a lead that plays on every step (a ringtone)');
+    await one(mk8({ leadBars: ['4.5.6...7.......', '2..3...5...8...', '6.7.......4.5...', '3.....1.2.4.....', '8...6...4.......', '5.7...9.......3.', '1...2.3.....6...', '7.4.....8.5.....'] }), /no bar of the melody comes back/, 'a melody that wanders');
+    // a tune the editor cannot read
+    const rv = await mus(game(good.replace(/\nchords/, '\nreverb 8 6 6\nchords')));
+    check(rv.code === 1 && /THE MUSIC TOOL CANNOT READ IT/.test(rv.out), 'music: a tune with a reverb line is named as one the editor cannot read (exit 1)');
+    // not in the block form
+    const nb = await mus(game(good.replace(/\/\/ @tune drive (begin|end)[^\n]*\n/g, '')));
+    check(/not in the block form/.test(nb.out), 'music: a tune without the @tune block lines is named');
+    // no music at all / never played
+    const none = await mus(game('fn other() { }\n'));
+    check(none.code === 1 && /no music at all/.test(none.out), 'music: a game with no music is told so (exit 1)');
+    const lost = fresh('music');
+    write(path.join(lost, 'game', 'main.ember'), 'import "music.ember";\nfn boot() { }\nfn tick() { }\nfn draw() { }\n');
+    write(path.join(lost, 'game', 'music.ember'), good);
+    const lr = await mus(lost);
+    check(/weak: nothing plays it/.test(lr.out), 'music: a tune that nothing plays is named');
+    const wv = await mus(game(good), ['--wav']);
+    // link: a long address is not printed; play.html carries it
+    const big = await run(KIT, ['link', 'game'], baseOpts(P));
+    const pf = (/(\S+play\.html)/.exec(big.out) || [])[1];
+    const full = await run(KIT, ['link', 'game', '--full'], baseOpts(P));
+    const addr = (/(http:\/\/\S+#share=\S+)/.exec(full.out) || [])[1] || '';
+    const htmlOut = pf ? fs.readFileSync(path.join(P, pf), 'utf8') : '';
+    check(big.code === 0 && !/#share=/.test(big.out) && !!pf && addr.length > 2000 && htmlOut.includes(JSON.stringify(addr)) && /location\.replace/.test(htmlOut), 'link: a long address is not printed; play.html holds it and sends the person there; --full prints it (' + addr.length + ' characters)');
+    const dp = await run(KIT, ['docs', 'how', 'do', 'I', 'publish', 'my', 'game'], baseOpts(P));
+    const dl = await run(KIT, ['docs', 'link', 'size'], baseOpts(P));
+    const dz = await run(KIT, ['docs', 'zzzqqq'], baseOpts(P));
+    check(/\n\n\[kit\] Publishing and sharing/.test(dp.out) && /\n\n\[kit\] How big a game may be for a link/.test(dl.out) && /nothing found/.test(dz.out), 'docs: a question of several words finds the publish answer first, link size too; nonsense still finds nothing');
+    const wavf = (/sound: (\S+\.wav)/.exec(wv.out) || [])[1];
+    check(!!wavf, 'music: --wav names a sound file');
+    const silent = fresh('music');
+    write(path.join(silent, 'game', 'main.ember'), '@entry\nfn boot() -> i64 { return 1; }\n@on_tick\nfn tick() { cls(1); }\n');
+    const chk = await run(KIT, ['check', 'game'], baseOpts(silent));
+    check(chk.code === 0 && /hint: .*no music.*music game/i.test(chk.out), 'check: a game without music gets a hint that points to the music command');
+    const chk2 = await run(KIT, ['check', 'game'], baseOpts(game(good)));
+    check(chk2.code === 0 && /hint: Music: run node ember-kit\.mjs music game/.test(chk2.out), 'check: a game with music is told that music can be looked at');
   }
 
   await live.close();

@@ -370,6 +370,7 @@ Music is plain text passed to `music(r"""...""")`. Tunes without the new keyword
   - `send <lead|bass|arp|pad|drums> <0..15>` — override per-lane reverb send
   - `glue <off|gentle|warm|punch> [mix 0..15]` — music-bus-only compressor (`bus_glue.ember`; default mix `15`)
   - `duck <amount 0..15> [rel 20..500]` — kick-triggered sidechain ducking (default rel `140` ms)
+  - NOTE for agents: the game plays `reverb`, `send`, `glue` and `pad` lines, but the editor's Music tool does not read them yet, so the person cannot open such a tune in the editor. Prefer the ember-music skill's lines; `node ember-kit.mjs music game` names every tune the editor cannot read.
   - `order SEC[:BARS] ...`
 
 ### Example Tune Using Pad, Filter, Reverb, Glue & Kick Ducking

@@ -44,7 +44,7 @@ The `// @tune NAME begin` and `// @tune NAME end` lines and the `fn tune_NAME()`
 - **pad** (optional): long chord notes, `c` follows the bar's chord. Good for calm and night tunes.
 - **chords**: one digit `0`-`6` per bar: the degree the chord stands on (0 is home, 3 or 4 a lift, 5 the relative minor).
 
-Header words: `tps` (ticks a step: bpm = 900 / tps), `key` (C..B), `mode`, `lead WAVE VOL`, `bass WAVE VOL`, `glide MS`. Waves: square (hard, classic), pulse (thinner, nasal), triangle (soft, round), saw (buzzy, rich). Extras that cost a line each and help a lot: `filter bass howl cut 300 res 6 env 5 dec 140 drive 6` (a bass that growls), `reverb 8 6 6`, `glue warm 12`, `duck 8 140` (the music ducks under each kick), `vary LANE every 8 for 4 mode ornament seed N` (after some bars the lane changes a little so the loop does not repeat exactly), `section NAME ...` (another part with its own lanes) and `order main:8 NAME:8` (the parts in order).
+Header words: `tps` (ticks a step: bpm = 900 / tps), `key` (C..B), `mode`, `lead WAVE VOL`, `bass WAVE VOL`, `glide MS`. Waves: square (hard, classic), pulse (thinner, nasal), triangle (soft, round), saw (buzzy, rich). Extras that cost a line each and help a lot: `filter bass howl cut 300 res 6 env 5 dec 140 drive 6` (a bass that growls), `duck 8 140` (the music ducks under each kick), `vary LANE every 8 for 4 mode ornament seed N` (after some bars the lane changes a little so the loop does not repeat exactly), `section NAME ...` (another part with its own lanes) and `order main:8 NAME:8` (the parts in order).
 
 ## Mood to key, mode and speed
 
@@ -52,9 +52,9 @@ Header words: `tps` (ticks a step: bpm = 900 / tps), `key` (C..B), `mode`, `lead
 |---|---|---|---|---|
 | bright, adventure, title | major or mixolydian | 6-7 (130-150) | pulse or square 7-9 | kick, snare, hat, with gaps |
 | cozy, home, calm | pentatonic or lydian | 9-11 (80-100) | triangle or pulse 6-7, glide 90-200 | none, or a soft kick only |
-| sad, night, wistful | dorian or minor | 9-10 (90-100) | pulse or triangle 6, `pad` | none to sparse |
+| sad, night, wistful | dorian or minor | 9-10 (90-100) | pulse or triangle 6 | none to sparse |
 | tense, danger, chase | phrygian or minor | 5-7 (130-180) | saw 6-7 | steady kick, hats on off-steps |
-| mystery, cave, ice | lydian or phrygian | 9-12 (75-100) | triangle, slow, `reverb` | none |
+| mystery, cave, ice | lydian or phrygian | 9-12 (75-100) | triangle, slow | none |
 | boss, finale | phrygian or minor | 5-6 (150-180) | saw 7, filter bass | full, with fills |
 
 ## What makes a tune good (and what makes it cheap)
@@ -102,3 +102,7 @@ Every moment has its tune or a cue: title, each level or place, danger (a sectio
 - A drums row with `-` (use `.`).
 
 The complete grammar, filters and limits: the `ember-console` skill, section 6, and `node ember-kit.mjs docs "music"`.
+
+## What the editor can open
+
+The game's `music()` may play more than the editor's Music tool can read. A tune with `reverb`, `glue`, `send` or a `pad` lane plays, but the editor cannot show it as a tune, and the person cannot change it there. Keep to the lines above (and the lanes lead, bass, arp, drums, chords). `node ember-kit.mjs music game` says so for each tune that the tool cannot read.
