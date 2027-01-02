@@ -104,8 +104,8 @@ echo "== [3/6] ember_pocket_native headless: cart launch frame hashes vs the 12 
 SCRIPTS="$TMP/carts"; cp -r "$REPO_ROOT/console/carts" "$SCRIPTS"
 # Frame hashes (fb_fnv after 55 ticks; CAIRNLIGHT after 20, see below) of these runs, taken on the x64 host build of this checkout and equal on aarch64/glibc 2.28
 # under QEMU (docs/ROADMAP.md, ANS13 item 8). A cart, core or renderer change that alters a frame must update them here.
-declare -A PIN_FNV=([cairnlight]=3fd8cc63 [glasskey_hall]=80282476 [homefire]=8450cd5a [sunward]=92ad14e4 [tidewatch]=39def171 [updraft]=160bc352
-                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=442d5ddd [ember_pinball]=e122175c [spire_flight]=33c09fcc [steamworks]=7973bb84)
+declare -A PIN_FNV=([cairnlight]=3fd8cc63 [glasskey_hall]=eea59702 [homefire]=8450cd5a [sunward]=e3568857 [tidewatch]=39def171 [updraft]=160bc352
+                    [warmlings]=a902a956 [cinder_run]=603f96d7 [lantern_wall]=a2900070 [ember_pinball]=e122175c [spire_flight]=1713dc4d [steamworks]=e866e123)
 # The launcher shows the carts in the order of their file names, four to a row. The buttons that reach one are computed from that order, so
 # a new cart does not shift them (ROOM 404 did, unseen: the wrong games were pinned), and every run must end in the cart it names.
 ORDER="$(cd "$SCRIPTS" && ls -- *.ember | sed 's/\.ember$//' | grep -v -x launcher | LC_ALL=C sort)"

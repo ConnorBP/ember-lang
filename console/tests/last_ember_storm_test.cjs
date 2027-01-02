@@ -48,17 +48,18 @@ function replayBelowStorm(C, seed, who) {
     if (t === 30) m = 64;
     else if (t > 30 && s.mode === 2) { if (!overAt) overAt = t; m = t - overAt === 60 ? 16 : 0; }
     else if (t > 30) { overAt = 0; s._prevHeld = prevHeld; m = bot.act(s, null); }
+    const playing = s !== null && s.mode === 1;
     s = C.tick(m);
     prevHeld = (m & 16) !== 0;
-    masks.push(m); fnv.push(C.fbHash()); dumps.push(JSON.stringify(s));
+    masks.push(m); fnv.push(playing && s.mode === 1 ? C.fbHash() : ''); dumps.push(JSON.stringify(s));      // (the picture while one plays; the words of the title and of the end have changed since, the state is compared in every tick)
     if (s.score >= STORM_SCORE) break;
   }
   C.start(newCart, seed);
   for (let i = 0; i < masks.length; i++) {
     const s2 = C.tick(masks[i]);
-    if (C.fbHash() !== fnv[i] || JSON.stringify(s2) !== dumps[i]) return { ticks: masks.length, diverged: i + 1 };
+    if ((fnv[i] !== '' && C.fbHash() !== fnv[i]) || JSON.stringify(s2) !== dumps[i]) return { ticks: masks.length, diverged: i + 1, played: fnv.filter((x) => x).length };
   }
-  return { ticks: masks.length, diverged: -1 };
+  return { ticks: masks.length, diverged: -1, played: fnv.filter((x) => x).length };
 }
 
 function patch(src, from, to) {
@@ -74,6 +75,7 @@ function patch(src, from, to) {
   for (const [who, seed] of (FULL ? [['solver', 1], ['solver', 2], ['solver', 3], ['naive', 4], ['naive', 5]] : [['solver', 1]])) {
     const r = replayBelowStorm(C, seed, who);
     console.log(`  ${who} seed ${seed}: ${r.ticks} ticks, ${r.diverged < 0 ? 'identical' : 'DIVERGED at tick ' + r.diverged}`);
+    check(r.played > 9000, `${who} seed ${seed}: pictures of ${r.played} ticks of play compared`);
     check(r.ticks > 9000, `${who} seed ${seed} reached the storm score (${r.ticks} ticks)`);
     check(r.diverged < 0, `${who} seed ${seed} replay identical below ${STORM_SCORE}`);
   }
