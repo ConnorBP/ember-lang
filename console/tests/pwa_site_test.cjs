@@ -69,7 +69,7 @@ check(/<meta name="theme-color" content="#[0-9a-f]{6}" media="\(prefers-color-sc
 check(/<link rel="apple-touch-icon" href="icons\/apple-touch-icon\.png">/.test(index), 'index.html links the apple-touch-icon');
 check(/name="apple-mobile-web-app-capable" content="yes"/.test(index) && /name="apple-mobile-web-app-title" content="Ember Pocket"/.test(index), 'index.html has the Apple home-screen tags');
 check(/navigator\.serviceWorker\.register\('sw\.js'\)/.test(index) && /isEmbed|EP\.Embed\.parse/.test(index) && /window\.top !== window\.self/.test(index), 'index.html registers sw.js, not in an embed or a frame');
-check((index.match(/<script>/g) || []).length === 1, 'exactly one inline script was added');
+check((index.match(/<script>/g) || []).length === 2, 'exactly two inline scripts were added: the start script and the registration');
 check((index.match(/<script src="pwa_install\.js\?v=[0-9a-f]+"><\/script>/g) || []).length === 1 && staged.includes('pwa_install.js'), 'index.html loads the install offer once, stamped');
 check(!fs.existsSync(path.join(WEB, 'pwa_install.js')) && !read(path.join(WEB, 'index.html')).includes('pwa_install'), 'the page in web/console/ has no install offer');
 
@@ -157,8 +157,8 @@ check(!precache.some((e) => plain(e) === 'ember_console_js.js' || plain(e) === '
   check(exs.length >= 25 && wantEx.every((e) => precache.includes(e)) && precache.includes('examples/index.json') && !precache.some((e) => /^examples\/[^?]*\.ember$/.test(e)),
     'the precache holds the list of examples and each of the ' + exs.length + ' examples under the address the page asks for');
 }
-const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
-const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css)$/.test(f) ? f + '?v=' + stamp : f));
+const must = staged.filter((f) => f !== 'sw.js' && f !== 'ember_console_js.js' && f !== 'ember_console.js' && !/^(carts|examples)\/.*\.ember$/.test(f) && !f.startsWith('agent/'));
+const missing = must.filter((f) => !precache.includes(f === 'index.html' ? './' : /\.(js|css|wasm)$/.test(f) ? f + '?v=' + stamp : f));
 check(missing.length === 0, 'the precache covers every other staged file (' + missing.join(', ') + ' missing)');
 {   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
   const kit = staged.filter((f) => f.startsWith('agent/'));
@@ -175,7 +175,43 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
   const lazy = [...app.matchAll(/load(?:Script|Style)\('([^']+)'\)/g)].map((m) => m[1]);
   const lazyMissing = lazy.filter((f) => !precache.includes(f + '?v=' + stamp));
   check(lazy.length >= 6 && lazyMissing.length === 0, 'the precache holds every lazily loaded part (' + lazy.length + ' named in app.js; missing: ' + lazyMissing.join(', ') + ')');
-  check(precache.includes('ember_console.js?v=' + stamp), 'the precache holds the wasm EH module');
+  const groups = [...app.matchAll(/EP\.Load\.group\(\[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+  check(groups.every((f) => precache.includes(f + '?v=' + stamp)), 'and every file of the groups that are loaded later (' + groups.length + ')');
+  check(precache.includes('ember_console.wasm?v=' + stamp) && precache.includes('ember_console_page.js?v=' + stamp) && !precache.some((e) => plain(e) === 'ember_console.js'), 'the precache holds the program in two halves and not a second time in one file');
+}
+
+console.log('-- the program in two halves (tools/pwa/stage_program.py)');
+{
+  const whole = read(path.join(site, 'ember_console.js')), half = read(path.join(site, 'ember_console_page.js')), wasm = fs.readFileSync(path.join(site, 'ember_console.wasm'));
+  check(whole === read(path.join(WEB, 'ember_console.js')), 'ember_console.js is on the site as it is (the agent kit takes it, and the page when something is wrong with the halves)');
+  const text = whole.slice(whole.indexOf('base64Decode("') + 14), program = Buffer.from(text.slice(0, text.indexOf('"')), 'base64');
+  check(program.length > 1e6 && wasm.subarray(0, program.length).equals(program), 'ember_console.wasm is the program of ember_console.js, byte by byte');
+  const digits = require('crypto').createHash('sha256').update(program).digest('hex').slice(0, 16);
+  check(wasm.subarray(program.length + 2).toString('latin1') === '\x0bember.build' + digits && WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'ember.build').length === 1, 'with the digits of its build at the end, in a section of their own');
+  check(half.endsWith('createEmberConsole.wasmBuild="' + digits + '";\n') && half.length < 60000 && half.includes('base64Decode("")'), 'ember_console_page.js is the rest of it, with the same digits (' + half.length + ' bytes)');
+  const at = index.indexOf('EmberStart = ');
+  check(at > index.indexOf('<meta name="ember-build"') && at < index.indexOf('<link '), 'the start script stands after the build stamp and before the first stylesheet, which it would have to wait for');
+  const games = JSON.parse(/const GAMES = (\{.*?\});/.exec(index)[1]), listed = JSON.parse(read(path.join(site, 'carts', 'index.json'))).carts;
+  check(Object.keys(games).length === listed.length && listed.every((c) => games[c.id] === c.sha256.slice(0, 16)), 'it knows the address of each of the ' + listed.length + ' games');
+  check(/\n\/\*\.wasm\n  ! Content-Type\n  Content-Type: application\/wasm\n/.test(read(path.join(ROOT, 'tools', 'build_pages_site.sh'))), 'the host is told what a .wasm file is');
+  // what it asks for: run with a page of its own
+  const script = /<script>\n(\(function \(\) \{[\s\S]*?EmberStart[\s\S]*?)<\/script>/.exec(index)[1];
+  const run = (search, hash, o) => {
+    const asked = [], links = [], w = { location: { search, hash: hash || '' }, document: { querySelector: () => ({ content: stamp }), createElement: () => ({}), head: { appendChild: (l) => links.push(l) } }, URLSearchParams, Map, Object, Error, Promise, Uint8Array, WebAssembly: (o && o.WebAssembly) || WebAssembly,
+      fetch: (u) => { asked.push(u); return Promise.reject(new Error('no network here')); } };
+    w.window = w; vm.runInNewContext(script, w, { filename: 'page_start.js' });
+    return { asked, links, start: w.EmberStart };
+  };
+  const plainPage = run(''), ridge = run('?cart=ridge_run'), js = run('?js=1');
+  check(plainPage.asked.join() === 'ember_console.wasm?v=' + stamp + ',carts/index.json' && plainPage.start.script === 'ember_console_page.js', 'the plain page asks for the program and the list of games before anything else');
+  check(ridge.asked[2] === 'carts/ridge_run.ember?v=' + games.ridge_run && ridge.asked.length === 3, 'a page with ?cart= for its game too');
+  check(run('?cart=nosuchgame').asked.length === 2 && run('?cart=__proto__').asked.length === 2, 'a name that is no game asks for nothing more');
+  check(ridge.links.length === 1 && ridge.links[0].rel === 'preload' && ridge.links[0].href === 'ember_console_page.js?v=' + stamp, 'the script around the program is fetched ahead, under the address app.js asks for');
+  check(js.asked.length === 0 && js.links.length === 0 && !js.start && !run('', '#js').start && !run('', '#mock').start, 'a page that will not use the program asks for nothing');
+  check(!run('', '', { WebAssembly: { validate: () => false } }).start, 'nor does a browser whose WebAssembly has no exceptions: app.js gives it the JavaScript form');
+  const first = ridge.start.take('carts/index.json');
+  check(first && !ridge.start.take('carts/index.json') && !ridge.start.take('carts/hello.ember'), 'each answer is given once');
+  first.catch(() => {}); ridge.start.program.catch(() => {});
 }
 
 console.log('-- the version follows the files');

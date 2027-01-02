@@ -8,7 +8,7 @@
 # cache TTL can then never pair a new page with old scripts), then fails loudly if index.html points at a file
 # that is not staged (root-absolute refs and refs escaping the site included) or if a generated module is
 # missing. Prints the sorted list of staged files at the end. OUT_DIR must not exist or must be empty.
-# The staged site, and only it, is also a Progressive Web App (tools/pwa/stage_pwa.py): the manifest, the icons, the
+# The staged site, and only it, has the program in two halves beside ember_console.js (tools/pwa/stage_program.py) and is also a Progressive Web App (tools/pwa/stage_pwa.py): the manifest, the icons, the
 # head tags and a registration script in index.html, and sw.js with the content hash as its version.
 set -euo pipefail
 
@@ -44,8 +44,11 @@ if [ -f "$src/agent/ember-kit.mjs" ] && [ -d "$root/ai-skills" ]; then   # (the 
   python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_agent_kit.py" "$root" "$out"
 fi
 
-# The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
+# The program in two halves and the start script in the page's head: a smaller download, compiled while it arrives (tools/pwa/stage_program.py).
 pwa=$(cd "$(dirname "$0")/pwa" && pwd)
+python3 -I "$pwa/stage_program.py" "$out"
+
+# The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
 python3 -I "$pwa/stage_pwa.py" before "$out"
 
 # Stamp every local script and stylesheet URL with a hash of the staged files. The hash also goes into

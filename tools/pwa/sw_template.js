@@ -1,7 +1,7 @@
 /* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the two
  * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">) and PRECACHE (every staged file
- * except this one and the wasm2js fallback module, which is cached the first time it is used).
- *   install   fetches each file into the cache "ember-pocket-<VERSION>" and fails when the server's page is not this build.
+ * except this one and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used).
+ *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build.
  *   activate  deletes the caches of other versions. There is no skipWaiting and no clients.claim: a game that is open keeps the worker and
  *             the files it started with, and a new version takes over when the app is next opened.
  *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=);
@@ -21,25 +21,30 @@ const PAGE_PATHS = [SCOPE_PATH, SCOPE_PATH + 'index.html'];
 const WORKER_PATH = new URL(self.location.href).pathname;
 const LIST_PATH = SCOPE_PATH + 'carts/index.json';
 
+// Four files at a time, in the order of the list: the page that is open is being played. What the browser still has from loading that page is asked for with its tag
+// (cache: 'no-cache': the server says "unchanged" and sends nothing) and not fetched a second time, the program before all.
 async function precache() {
   const cache = await caches.open(CACHE);
+  const one = async function (entry) {
+    const url = new URL(entry, SCOPE);
+    const response = await fetch(new Request(url, { cache: 'no-cache' }));
+    if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
+    if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
+    // a game (carts/NAME.ember?v=<start of its SHA-256>) is kept only when its bytes match the address: a half-updated site cannot be installed
+    const game = /^carts\/[a-z0-9_]+\.ember\?v=([0-9a-f]{16})$/.exec(entry);
+    if (game) {
+      const bytes = await response.arrayBuffer();
+      const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      if (digest.slice(0, 16) !== game[1]) throw new Error(entry + ' does not match its address');
+      await cache.put(url, new Response(bytes, { status: 200, headers: { 'content-type': response.headers.get('content-type') || 'text/plain' } }));
+      return;
+    }
+    await cache.put(url, response);
+  };
   try {
-    await Promise.all(PRECACHE.map(async function (entry) {
-      const url = new URL(entry, SCOPE);
-      const response = await fetch(new Request(url, { cache: 'reload' }));
-      if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
-      if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
-      // a game (carts/NAME.ember?v=<start of its SHA-256>) is kept only when its bytes match the address: a half-updated site cannot be installed
-      const game = /^carts\/[a-z0-9_]+\.ember\?v=([0-9a-f]{16})$/.exec(entry);
-      if (game) {
-        const bytes = await response.arrayBuffer();
-        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-        if (digest.slice(0, 16) !== game[1]) throw new Error(entry + ' does not match its address');
-        await cache.put(url, new Response(bytes, { status: 200, headers: { 'content-type': response.headers.get('content-type') || 'text/plain' } }));
-        return;
-      }
-      await cache.put(url, response);
-    }));
+    let next = 0, failed = false;
+    const line = async function () { while (next < PRECACHE.length && !failed) { try { await one(PRECACHE[next++]); } catch (error) { failed = true; throw error; } } };
+    await Promise.all([line(), line(), line(), line()]);
   } catch (error) {
     await caches.delete(CACHE);
     throw error;

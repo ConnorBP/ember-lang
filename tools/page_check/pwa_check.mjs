@@ -8,7 +8,8 @@
 // connection while counting what asks, and the page target is offline too (CDP Network.emulateNetworkConditions, which leaves the worker's
 // own fetches alone, hence the dropped connections, and stops the cross-origin web font): during it only page navigations may reach the
 // server, and the page, a cart link, the lazy parts and the fallback module must still come from the cache.
-// Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), register, offline, js, update.
+// Sections, in order (each needs the ones before it): unstaged, embed (a fresh profile, nothing may register), halves (the program in two halves, whole and broken, in
+// an embed, so that no worker is registered yet), register, offline, js, update.
 // Runs on node 20 (the WebSocket flag is added by a re-run) and later. Never the user's browser, ports 9651-9675 only.
 if (typeof WebSocket === 'undefined') {
   const { spawnSync } = await import('node:child_process');
@@ -45,7 +46,8 @@ const versionOf = (site) => /^const VERSION = '([0-9a-f]+)';$/m.exec(fs.readFile
 const V1 = versionOf(site1), V2 = versionOf(site2);
 
 // ---- the host ----
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/markdown', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm' };
+let wasmAs = null;   // (bytes) -> { type, body, status }: what the server makes of ember_console.wasm in the section "halves"
 let siteDir = site1, offline = false;
 const seen = [];   // every request that reached the server: { at: 'online' | 'offline', path, mode }
 const srv = http.createServer((q, r) => {
@@ -65,8 +67,9 @@ const srv = http.createServer((q, r) => {
   if (rest === 'index.html') { r.writeHead(308, { location: url.pathname.slice(0, -10) + url.search }); r.end(); return; }   // pretty URLs, as on Cloudflare Pages
   const f = path.join(base, rest || 'index.html');
   if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
-  r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'public, max-age=0, must-revalidate' });
-  r.end(fs.readFileSync(f));
+  const as = wasmAs && rest === 'ember_console.wasm' ? wasmAs(fs.readFileSync(f)) : null;
+  r.writeHead((as && as.status) || 200, { 'content-type': (as && as.type) || MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': as ? 'no-store' : 'public, max-age=0, must-revalidate' });
+  r.end(as && as.body ? as.body : fs.readFileSync(f));
 }).listen(PORT, '127.0.0.1');
 const ORIGIN = 'http://127.0.0.1:' + PORT, APP = ORIGIN + '/app/';
 
@@ -131,6 +134,22 @@ try {
     }
   });
 
+  await sect('halves', async () => {
+    console.log('== the program in two halves (tools/pwa/stage_program.py), and what the page does when one is not right (load ' + load() + ')');
+    const asked = (n) => seen.some((s) => s.path.startsWith('/app/' + n + '?'));
+    const open = async (as) => { wasmAs = as; seen.length = 0; await g.nav('about:blank'); await g.nav(APP + '?embed=1&cart=hello&t=' + seen.length + Math.random()); const ok = await booted(); wasmAs = null; return ok && await ev('EP.App.state.usingJS === false'); };
+    const said = () => ev("Array.from(document.querySelectorAll('#logList li')).some(function (l) { return /two halves/.test(l.textContent); })");
+    check(await open((b) => ({ body: b })) && asked('ember_console.wasm') && asked('ember_console_page.js') && !asked('ember_console.js') && !(await said()), 'the page runs on ember_console.wasm and never asks for the single file');
+    check(await ev("(function () { const e = performance.getEntriesByType('resource'), at = (n) => e.filter((x) => x.name.includes(n))[0]; return at('ember_console.wasm').startTime < performance.getEntriesByType('navigation')[0].domInteractive && at('ember_console.wasm').initiatorType === 'fetch'; })()"), 'it is asked for while the page is still being read, not when the scripts have run');
+    check(await open((b) => ({ body: b, type: 'application/octet-stream' })) && !asked('ember_console.js'), 'a host that does not know what a .wasm file is changes nothing');
+    const other = (b) => { const c = Buffer.from(b), at = c.lastIndexOf('ember.build') + 11; c[at] = c[at] === 0x30 ? 0x31 : 0x30; return { body: c }; };
+    check(await open(other) && asked('ember_console.js') && await said(), 'a program of another build than its script is not used: the page takes the single file, and the log says why');
+    check(await open((b) => ({ body: b.subarray(0, b.length >> 1) })) && asked('ember_console.js'), 'the same for one that was cut short');
+    check(await open(() => ({ status: 404, body: 'gone' })) && asked('ember_console.js'), 'and for one that is not there');
+    await probe();
+    check((await regs()).length === 0, 'no worker yet');
+  });
+
   await sect('register', async () => {
     console.log('== the first visit installs the worker; the next load is controlled (load ' + load() + ')');
     seen.length = 0;
@@ -139,6 +158,10 @@ try {
     check(await ev("!!document.querySelector('link[rel=manifest]') && !!document.querySelector('link[rel=apple-touch-icon]') && document.querySelectorAll('meta[name=theme-color]').length === 2"), 'it links the manifest, the apple-touch-icon and two theme colours');
     check(await waitP("navigator.serviceWorker.getRegistration().then(function (r) { return !!r && !!r.active && r.active.state === 'activated'; })", 60000), 'the worker registers and activates');
     check(await ev('navigator.serviceWorker.controller === null'), 'the page that installed it is not taken over (no clients.claim)');
+    {
+      const at = (n) => seen.findIndex((s) => s.path.startsWith('/app/' + n)), worker = at('sw.js');
+      check(worker > at('ember_console.wasm') && worker > at('app.js') && worker > at('ember_console_page.js') && await ev('EP.App.shown === true'), 'it was fetched after everything the first picture needs, and the picture was there');
+    }
     const stamp = await stampOf();
     check(stamp === V1, 'the page carries the build stamp ' + V1);
     const reg = (await regs())[0] || {};

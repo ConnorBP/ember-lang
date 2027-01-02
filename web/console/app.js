@@ -2913,14 +2913,13 @@
   // After the first picture the other games are fetched one by one, so that a page that stays open still plays without a network. Not on a
   // connection that asked to save data (then a game is fetched when it is opened); a game that fails now is tried again when it is opened.
   function fetchRestQuietly() {
-    if (!cartFetch) return;
+    if (!cartFetch || EMBED) return;                 // (a frame shows one game: another is fetched when somebody opens it)
     try { if (navigator.connection && navigator.connection.saveData) return; } catch (e) { /* unknown */ }
     const todo = carts.filter(function (c) { return c.lazy; });
-    let n = 0;
     const next = function () {
       const c = todo.shift();
-      if (!c) { if (n) rebuildPicker(); return; }
-      cartTextReady(c).then(function () { n++; }, function () { /* tried again when opened */ }).then(function () { setTimeout(next, 150); });
+      if (!c) return;
+      (c.lazy ? cartFetch.ahead(c.id) : Promise.resolve()).catch(function () { /* tried again when opened */ }).then(function () { setTimeout(next, 150); });
     };
     setTimeout(next, 1200);
   }
@@ -3555,6 +3554,13 @@
   const CHORD_HOLD_TICKS = 24;
   function canTick() { return M && !blobWait && !worldsHold && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
   function onTrap() { showTrap(); }
+  // The first picture of a game is on the screen: what the player did not have to wait for begins now, after the browser has shown it ('ember-shown' is also what the
+  // staged page's worker waits for, tools/pwa/pwa_register.js).
+  let gameShown = false;
+  function firstShown() {
+    gameShown = true;
+    requestAnimationFrame(function () { setTimeout(function () { document.dispatchEvent(new Event('ember-shown')); fetchRestQuietly(); }, 0); });
+  }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }
     acc += Math.min(now - last, 250); last = now;
@@ -3642,7 +3648,7 @@
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
       const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }, M); });
       if (d0 !== ABORT) updateBlChip(d, now);
-      if (r === true) drew = true;
+      if (r === true) { drew = true; if (!gameShown && loaded && el.loading.hidden) firstShown(); }
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
     renderer.frame(now, drew);
@@ -3938,6 +3944,10 @@
   async function loadModule() {
     if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
     if (HASH !== '#js' && QS.get('js') !== '1') {
+      if (window.EmberStart && EmberStart.program) {
+        try { const p = await EP.Load.program(loadScript); factory = p.make; factoryName = 'createEmberConsole'; return p.M; }
+        catch (e) { addLog('the program in two halves: ' + String((e && e.message) || e) + '; taking the single file', 'warn'); }
+      }
       try { return await tryModule('ember_console.js', 'createEmberConsole'); }
       catch (e) { addLog('primary module failed: ' + String((e && e.message) || e), 'warn'); }
     }
@@ -5508,7 +5518,7 @@
         carts.push(text ? shippedCart(id, text) : lazyCart(id));
       }
       if (!LIVE && carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
-        cartFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex });
+        cartFetch = window.EmberCartFetch.create({ fetch: EP.Load.fetch, sha256Hex: function (u8) { return EP.Load.sha256(u8, EP.CartMarket.sha256Hex); } });
         baselinesP = giveBaselines();
         cartFetch.list().then(function (m) { m.forEach(function (e) { if (e.boards) gameBoards.set(e.id, e.boards); }); }).catch(function () { /* giveBaselines says it */ });
       }
@@ -5626,7 +5636,6 @@
     if (stuck && stuck.badKey) logBadManifest();
     savesReady = true; refreshSavesUi(); initKeep();
     el.loading.hidden = true;
-    fetchRestQuietly();
     if (!LIVE) handleMarketDeepLinks();
     last = performance.now(); acc = 0;
     if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
@@ -5634,6 +5643,7 @@
 
   EP.App = {
     get M() { return M; },
+    get shown() { return gameShown; },
     get phone() { return phone; },
     get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, waitsForSaves: blobWait, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL, shell: activeShell }; },
     get plusShell() { return plusShell; },

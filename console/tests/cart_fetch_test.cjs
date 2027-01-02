@@ -69,6 +69,28 @@ const idx = JSON.parse(fs.readFileSync(path.join(WC, 'index.json'), 'utf8'));
     const u = await f.urls();
     check(u[0] === 'carts/index.json' && u.length === idx.carts.length + 1 && u.every((x) => /^carts\/(index\.json|[a-z0-9_]+\.ember\?v=[0-9a-f]{16})$/.test(x)), 'urls(): the list and every game, as the page asks for them');
   }
+  { // fetched ahead: the bytes only. Nothing is hashed or read before the game is opened, and then it asks for nothing more
+    const run = async (make) => {
+      const log = []; let hashed = 0;
+      const f = make(CF.create({ fetch: site(realFiles(), log), sha256Hex: (b) => { hashed++; return Promise.resolve(sha256Hex(b)); } }));
+      for (const c of idx.carts) await f.ahead(c.id);
+      const before = hashed, n = log.length, t = await f.text(id);
+      return { before, more: log.length - n, asked: n, good: Buffer.from(t, 'utf8').equals(fs.readFileSync(path.join(REPO, 'console', 'carts', id + '.ember'))), after: hashed };
+    };
+    const r = await run((f) => f);
+    check(r.before === 0 && r.asked === idx.carts.length + 1, 'every game fetched ahead: one request each, none hashed');
+    check(r.more === 0 && r.good && r.after === 1, 'opened then: no request more, hashed once (a hash that comes as a promise), the right text');
+    const c = await run((f) => ({ ahead: (x) => f.text(x), text: f.text }));
+    check(c.before === idx.carts.length, 'control: fetched the old way all ' + c.before + ' are hashed before anybody opens one');
+    const log = [], f = CF.create({ fetch: site(realFiles(), log, id + '.ember'), sha256Hex });
+    await f.ahead(id); const t = await f.text(id);
+    check(t.length === idx.carts.find((e) => e.id === id).len && log.filter((u) => /hello\.ember/.test(u)).length === 2, 'a wrong copy that was fetched ahead is found out when the game is opened, and fetched again');
+    const files = realFiles(), b = Uint8Array.from(files.get(id + '.ember')); b[10] ^= 1; files.set(id + '.ember', b);
+    const g = CF.create({ fetch: site(files, []), sha256Hex }); await g.ahead(id);
+    check(/SHA-256/.test(await refused(g.text(id)) || ''), 'and is refused when it is wrong every time');
+    files.set(id + '.ember', new Uint8Array(fs.readFileSync(path.join(WC, id + '.ember'))));
+    check((await g.text(id)).length > 0, 'the right file is taken at the next try');
+  }
   { // a cut text
     const files = realFiles(); files.set(id + '.ember', files.get(id + '.ember').slice(0, 100));
     const why = await refused(CF.create({ fetch: site(files, []), sha256Hex }).text(id));

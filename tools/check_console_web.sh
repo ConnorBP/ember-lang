@@ -199,6 +199,9 @@ wave1_music_wasm_and_fast() {
   # cart_fetch_test: the page's way to the games the web module does not hold (carts/NAME.ember against carts/index.json: a changed byte, a cut text, a half-updated site are refused); node only
   node "$ROOT/console/tests/cart_fetch_test.cjs" "$ROOT" > "$LOGDIR/cart_fetch.log" 2>&1 || { show_log 40 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test failed"; sub_rc=1; }
   grep -q '^cart_fetch_test: PASS$' "$LOGDIR/cart_fetch.log" || { show_log 20 "$LOGDIR/cart_fetch.log"; echo "::error::cart_fetch_test printed no PASS line"; sub_rc=1; }
+  # page_load_test: what the page loads and when (page_load.js: the program's two halves are of one build or refused, early answers, groups of files); node only
+  node "$ROOT/console/tests/page_load_test.cjs" "$ROOT" > "$LOGDIR/page_load.log" 2>&1 || { show_log 40 "$LOGDIR/page_load.log"; echo "::error::page_load_test failed"; sub_rc=1; }
+  grep -q '^page_load_test: PASS$' "$LOGDIR/page_load.log" || { show_log 20 "$LOGDIR/page_load.log"; echo "::error::page_load_test printed no PASS line"; sub_rc=1; }
   # one_version_test: a page older than the game it fetched asks once for its own page and reloads at most once (same build, other build, twice, storage refused, no network, slow, changed text, Market cart, embed); node only
   node "$ROOT/console/tests/one_version_test.cjs" "$ROOT" > "$LOGDIR/one_version.log" 2>&1 || { show_log 40 "$LOGDIR/one_version.log"; echo "::error::one_version_test failed"; sub_rc=1; }
   grep -q '^one_version_test: PASS' "$LOGDIR/one_version.log" || { show_log 20 "$LOGDIR/one_version.log"; echo "::error::one_version_test printed no PASS line"; sub_rc=1; }
