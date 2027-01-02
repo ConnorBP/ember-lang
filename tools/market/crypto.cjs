@@ -381,6 +381,7 @@ function publicCart(cart) {
   for (const k of PRIVATE_CART_FIELDS) delete out[k];
   delete out.boards;            // a scoreboard's own answer names the boards; the list of all games has a limit to its size in every player's program
   delete out.boards_turned;
+  delete out.version_top;
   return out;
 }
 

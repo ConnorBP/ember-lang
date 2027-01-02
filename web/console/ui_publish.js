@@ -179,7 +179,7 @@
     }
 
     function form(body, d, game, bundled) {
-      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), boards = Words.boardsOf(bundled.text).boards, bytes = new TextEncoder().encode(bundled.text).length;
+      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), named = Words.boardsOf(bundled.text), bytes = new TextEncoder().encode(bundled.text).length;
       var timer = 0, busy = false, retried = false;
       // what goes out, typed or worked out
       var v = {
@@ -351,7 +351,7 @@
         if (document.activeElement !== inSlug) inSlug.value = slug();
         inSlug.readOnly = !!v.live || !!o;
         facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '')
-          + (boards.length ? ' Scoreboards: ' + boards.map(function (b) { return b.label; }).join(', ') + '.' : '');
+          + (named.boards.length ? ' Scoreboards: ' + named.boards.map(function (b) { return b.label; }).join(', ') + '.' : '');
         main.textContent = busy ? 'Publishing...' : !a.online ? 'Try again' : a.user ? (o ? 'Publish update' : 'Publish') : 'Sign in to publish';
         main.disabled = busy || (a.online && !a.user && !a.providers.length);
         if (!said.textContent) {
@@ -359,6 +359,7 @@
           else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');
           else if (env.errors() > 0) say('The code has ' + (env.errors() === 1 ? '1 error' : env.errors() + ' errors') + ': whoever plays it gets that, not the game.', 'bad');
           else if (API.hasUnconditionalTickLbSubmit(bundled.text)) say('The game sends a score 60 times a second. Send it once, when a round ends, or the scoreboard will refuse it.', 'bad');
+          else if (named.hint) say('A hint: ' + named.hint + '. If it is only a note, go on.');
         }
       }
       function shellNow() { return v.shell || (heads.shell === 'plus' ? 'plus' : 'pocket'); }

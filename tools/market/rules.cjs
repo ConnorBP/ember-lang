@@ -90,13 +90,17 @@ function limitsOf(rule) { return rule && rule.own ? rule.min + ':' + rule.max : 
 // counts now, and a score of an earlier one is refused. `before` is what the entry takes the place of, or what was noted when the name was given up: a game that comes
 // back may begin with a lower number than it had, so the number that is noted is above every one before it, and checkSubmission lets the version of now pass by itself.
 const MAX_TURNED = 48;
+// The highest number this name ever had, also in a life before: kept (version_top) while the version of now is below it.
+function topOf(e) { return Math.max((e && e.version_top) || 0, (e && e.version_code) || 0); }
 function noteTurned(entry, before) {
+  delete entry.version_top;
+  if (topOf(before) > entry.version_code) entry.version_top = topOf(before);
   const kinds = (e) => new Map(ownBoards(entry.slug, e).map((b) => [b.board, b.kind]));
   const was = kinds(before);
   const is = kinds(entry);
   const turned = new Map(Object.entries((before && before.boards_turned) || {}));
   for (const b of before ? new Set([...was.keys(), ...is.keys()]) : []) {
-    if ((was.get(b) || 'points') !== (is.get(b) || 'points')) turned.set(b, Math.max(entry.version_code, ((before && before.version_code) || 0) + 1));
+    if ((was.get(b) || 'points') !== (is.get(b) || 'points')) turned.set(b, Math.max(entry.version_code, topOf(before) + 1));
   }
   delete entry.boards_turned;
   if (turned.size) entry.boards_turned = Object.fromEntries(Array.from(turned).sort((a, b) => b[1] - a[1]).slice(0, MAX_TURNED));

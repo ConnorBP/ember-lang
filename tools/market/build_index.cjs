@@ -157,6 +157,7 @@ function loadCatalogFromDir(cartsDir, officialPubKeys) {
     const named = checkBoards(slug, sourceBuf.toString('utf8'));     // (a text that was published before these lines meant anything keeps its boards without names)
     if (named.ok && named.boards.length) check.entry.boards = named.boards;
     if (raw.boards_turned && typeof raw.boards_turned === 'object') check.entry.boards_turned = raw.boards_turned;
+    if (Number.isInteger(raw.version_top)) check.entry.version_top = raw.version_top;
     // the second signature (over the words) of an official release is delivered with it when it checks out
     if (check.entry.official && typeof raw.meta_signature === 'string' && M.verifyMetaSignature(Object.assign({}, check.entry, { meta_signature: raw.meta_signature }))) check.entry.meta_signature = raw.meta_signature;
     entries.push({ entry: check.entry, sourceBuf, iconBuf });

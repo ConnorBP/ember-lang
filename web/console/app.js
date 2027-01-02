@@ -326,7 +326,7 @@
   function readBoardWords(text) {
     const r = EP.BoardWords.boardsOf(text);
     namedBoards = r.boards;
-    if (r.error && cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()) addLog(r.error + '. The Market would not take the game so.', 'warn');
+    if ((r.error || r.hint) && cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()) addLog(r.error ? r.error + '. The Market would not take the game so.' : 'A hint: ' + r.hint + '.', 'warn');
   }
 
   function ecLoad(proj, flags) {

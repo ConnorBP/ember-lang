@@ -1253,7 +1253,7 @@ function adminStateOf(hit, st) {
 async function removeCart(kv, catalog, hit, byAdmin) {
   const slug = hit.slug;
   const stats = catalog._stats;
-  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official, boards: hit.boards, boards_turned: hit.boards_turned };
+  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official, boards: hit.boards, boards_turned: hit.boards_turned, version_top: hit.version_top };
   if (catalog._dyn.has(slug)) {
     const held = !byAdmin && S.isHeld(hit);
     if (held) {
@@ -1366,6 +1366,7 @@ function publicCart(cart) {
   for (const k of PRIVATE_CART_FIELDS) delete out[k];
   delete out.boards;            // a scoreboard's own answer names the boards; the list of all games has a limit to its size in every player's program
   delete out.boards_turned;
+  delete out.version_top;
   return out;
 }
 

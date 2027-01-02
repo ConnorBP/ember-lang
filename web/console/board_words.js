@@ -40,27 +40,44 @@
     return row;
   }
 
-  // The boards a text names, in its order: { boards: [{ board, kind, label, from?, to? }], error }. With an error there are none: nothing is taken by halves.
-  // Every comment line of the text that begins like such a line is looked at, in capitals, with three strokes or a hundred lines down, too: what is not a line for a
-  // board is a mistake with a number, and never passed over. (One walk over the text; no expression in it goes over the same signs twice.)
+  // Was this line meant to name a scoreboard? rest: what follows its `@board`. It was when there are two words at least and the second is a kind, or "quotes" follow, or from
+  // or to with a number. Any other comment that begins with the word (`// @board is drawn here`) is the author's own business.
+  function isMeant(rest) {
+    if (rest.length < 6) return false;      // (two words and a number: ` a to 9`)
+    var w = rest.split(/[ \t\u00a0]+/).filter(Boolean);
+    return w.length >= 2 && (/^(?:points|fewest|time)$/i.test(w[1]) || /["\u201c\u201d]/.test(rest) || /(?:^|[ \t])(?:from|to)[ \t]+-?\d/i.test(rest));
+  }
+
+  // The boards a text names, in its order: { boards: [{ board, kind, label, from?, to? }], error, hint }. With an error there are none: nothing is taken by halves.
+  // Every comment line of the text that begins like such a line is looked at, in capitals, with three strokes or a hundred lines down, too: one that was meant and is not
+  // right is a mistake with a number, one that was not meant is a hint (the first of them), and none is passed over. The text may come from a stranger: this is one walk
+  // over it, every sign is looked at a few times at the most, and an expression sees no more than a line of LINE_CHARS.
   function boardsOf(text) {
-    var boards = [], no = function (line, why) { return { boards: [], error: '@board in line ' + line + ': ' + why }; };
-    if (typeof text !== 'string') return { boards: boards, error: '' };
-    var mark = /@board/gi, hit, line = 1, start = 0, last = 0;      // start: where the line with the number `line` begins; last: the line that gave the board before
+    var boards = [], hint = '', no = function (line, why) { return { boards: [], error: '@board in line ' + line + ': ' + why, hint: '' }; };
+    if (typeof text !== 'string') return { boards: boards, error: '', hint: '' };
+    var mark = /@board/gi, hit, line = 1, start = 0, next = text.indexOf('\n'), last = 0;      // start: where the line with the number `line` begins; next: where it ends; last: the line that gave the board before
     while ((hit = mark.exec(text))) {
-      var k = hit.index, strokes = 0, next = text.charAt(hit.index + 6);
-      if (/s/i.test(next)) next = text.charAt(hit.index + 7);
-      if (/[a-z0-9_]/i.test(next)) continue;                        // another word
+      var k = hit.index, strokes = 0, after = hit.index + 6;
+      var c = text.charCodeAt(after);
+      if (c === 83 || c === 115) c = text.charCodeAt(++after);        // @boards
+      if ((c > 64 && c < 91) || (c > 96 && c < 123) || (c > 47 && c < 58) || c === 95) continue;      // another word
       while (k > 0 && BLANK.test(text.charAt(k - 1))) k--;
       while (k > 0 && text.charAt(k - 1) === '/') { k--; strokes++; }
       while (k > 0 && BLANK.test(text.charAt(k - 1))) k--;
       if (strokes < 2 || (k > 0 && !ENDS.test(text.charAt(k - 1)))) continue;      // not the beginning of a comment line
-      for (var n = text.indexOf('\n', start); n >= 0 && n < hit.index; n = text.indexOf('\n', start)) { line++; start = n + 1; }
+      while (next >= 0 && next < hit.index) { line++; start = next + 1; next = text.indexOf('\n', start); }
+      var to = after;                                                 // what follows the word, up to whatever ends a line
+      while (to < text.length && to - after < LINE_CHARS && !ENDS.test(text.charAt(to))) to++;
+      if (!isMeant(text.slice(after, to))) {
+        if (!hint) hint = 'line ' + line + ' begins with @board and names no scoreboard. One that does looks like ' + EXAMPLE;
+        continue;
+      }
       if (line > HEAD_LINES) return no(line, 'this is too far down to be read. The boards stand in the first ' + HEAD_LINES + ' lines, before any import');
       if (k !== start || line === last) return no(line, 'a sign before it ends a line for some programs and not for others. Write the line anew, on a line of its own');
-      var end = text.indexOf('\n', start), whole = text.slice(start, end < 0 ? text.length : end).replace(/\r+$/, '');
-      if (whole.length > LINE_CHARS) return no(line, 'the line is longer than ' + LINE_CHARS + ' signs');
-      var m = LINE.exec(whole), row = m ? rowOf(m[1]) : 'write it like ' + EXAMPLE;
+      var end = next < 0 ? text.length : next;
+      while (end > start && text.charAt(end - 1) === '\r') end--;
+      if (end - start > LINE_CHARS) return no(line, 'the line is longer than ' + LINE_CHARS + ' signs');
+      var m = LINE.exec(text.slice(start, end)), row = m ? rowOf(m[1]) : 'write it like ' + EXAMPLE;
       if (typeof row === 'string') return no(line, row);
       for (var b = 0; b < boards.length; b++) {
         if (boards[b].board === row.board) return no(line, 'there is a board "' + row.board + '" already');
@@ -70,7 +87,7 @@
       boards.push(row);
       last = line;
     }
-    return { boards: boards, error: '' };
+    return { boards: boards, error: '', hint: hint };
   }
 
   // A row as the servers' table of boards has it (tools/market/board_table.cjs). own: it is the game's word, not the table's.

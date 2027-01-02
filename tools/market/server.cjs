@@ -927,7 +927,7 @@ function createMarketServer(opts) {
         if (slugDir && fs.existsSync(slugDir)) {
           fs.rmSync(slugDir, { recursive: true, force: true });
         }
-        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official, boards: hit.entry.boards, boards_turned: hit.entry.boards_turned });
+        aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official, boards: hit.entry.boards, boards_turned: hit.entry.boards_turned, version_top: hit.entry.version_top });
         aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
         return sendJson(req, res, 200, { ok: true, deleted: slug });
       }
@@ -941,7 +941,7 @@ function createMarketServer(opts) {
         if (body.action === 'delete') {
           const slugDir = safeSlugDir(slug);
           if (slugDir && fs.existsSync(slugDir)) fs.rmSync(slugDir, { recursive: true, force: true });
-          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official, boards: hit.entry.boards, boards_turned: hit.entry.boards_turned });
+          aa.markCartDeleted(slug, { by_admin: true, owner_id: hit.entry.owner_id || '', version_code: hit.entry.version_code || 0, official: !!hit.entry.official, boards: hit.entry.boards, boards_turned: hit.entry.boards_turned, version_top: hit.entry.version_top });
           aa.appendAudit(auth.user, 'admin.cart.delete', slug, 'removed by admin');
           return sendJson(req, res, 200, { ok: true, deleted: slug });
         }
@@ -1212,7 +1212,7 @@ function createMarketServer(opts) {
       }
       const e = hit.entry;
       const held = e.owner_id === auth.user.id && R.isHeld(e) ? { status: e.status, review_status: e.review_status, review_note: e.review_note, decided_by: 'admin' } : undefined;
-      aa.markCartDeleted(slug, { by_admin: e.owner_id !== auth.user.id, owner_id: e.owner_id || '', version_code: e.version_code || 0, official: !!e.official, boards: e.boards, boards_turned: e.boards_turned, held });
+      aa.markCartDeleted(slug, { by_admin: e.owner_id !== auth.user.id, owner_id: e.owner_id || '', version_code: e.version_code || 0, official: !!e.official, boards: e.boards, boards_turned: e.boards_turned, version_top: e.version_top, held });
       aa.appendAudit(auth.user, 'author.cart.delete', slug, 'removed by owner');
       return sendJson(req, res, 200, { ok: true, deleted: slug });
     }

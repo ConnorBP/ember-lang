@@ -42,7 +42,7 @@ function reading(W, say) {
     ['\n'.repeat(31) + '// @board a time "A"', 'a:time:A', 'the last line that is read, the 32nd'],
   ];
   const bad = [
-    ['// @board', 'no 1'], ['// @board: main time "A"', 'no 1'], ['// @board Main time "A"', 'no 1'], ['// @board ' + 'a'.repeat(17) + ' time "A"', 'no 1'], ['// @board a/b time "A"', 'no 1'],
+    ['// @board: main time "A"', 'no 1'], ['// @board main points from 3', 'no 1'], ['// @board a b to 9', 'no 1'], ['// @board\u0010 main time "A"', 'no 1'], ['// @board a time \u201cA\u201d', 'no 1'], ['// @board Main time "A"', 'no 1'], ['// @board ' + 'a'.repeat(17) + ' time "A"', 'no 1'], ['// @board a/b time "A"', 'no 1'],
     ['// @board a "A"', 'no 1'], ['// @board a TIME "A"', 'no 1'], ['// @board a constructor "A"', 'no 1'], ['// @board a time', 'no 1'], ['// @board a time A', 'no 1'], ['// @board a time ""', 'no 1'],
     ['// @board a time "   "', 'no 1'], ['// @board a time "' + 'x'.repeat(17) + '"', 'no 1'], ['// @board a time "caf\u00e9"', 'no 1'], ['// @board a time "A\u0007"', 'no 1'], ['// @board a time "A" 900', 'no 1'],
     ['// @board a time "A" to 9 from 3', 'no 1'], ['// @board a time "A" from 1.5', 'no 1'], ['// @board a time "A" from 0', 'no 1'], ['// @board a time "A" to 0', 'no 1'], ['// @board a points "A" from 9 to 3', 'no 1'],
@@ -50,11 +50,18 @@ function reading(W, say) {
     ['\n'.repeat(32) + '// @board a time "A"', 'no 33'], ['// @board a time "A"\n' + '\n'.repeat(60) + '  // @board b time "B"', 'no 62'],
     // what looks like such a line and is none is never passed over
     ['// @Board main time "A"', 'no 1'], ['//@BOARD main time "A"', 'no 1'], ['// @boards main time "A"', 'no 1'], ['/// @board main time "A"', 'no 1'], ['\n\n//// @board main time "A"', 'no 3'], ['\u00a0// @board main time "A"', 'no 1'],
-    ['// a\u2028// @board main time "A"', 'no 1'], ['// @board main time "A"\u2028', 'no 1'], ['// @board a time "A"\u2029// @board b time "B"', 'no 1'], ['// a\r// @board main time "A"\r// b', 'no 1'], ['\n'.repeat(40) + '// @board main tim A', 'no 41'],
+    ['// a\u2028// @board main time "A"', 'no 1'], ['// @board main time "A"\u2028', 'no 1'], ['// @board a time "A"\u2029// @board b time "B"', 'no 1'], ['// a\r// @board main time "A"\r// b', 'no 1'], ['\n'.repeat(40) + '// @board main time A', 'no 41'],
     ['// @board main points "A"' + ' '.repeat(170) + 'to 90000', 'no 1'],
     [Array.from({ length: 13 }, (_, i) => '// @board b' + i + ' time "B ' + i + '"').join('\n'), 'no 13'],
   ];
   for (const [text, want, what] of good) eq(text, want, what);
+  // a comment that only begins with the word stops nobody: it is a hint, and the boards beside it are read
+  for (const [text, want, line] of [['// @board', '', 1], ['// @board main', '', 1], ['// a chess game\n' + '\n'.repeat(59) + '// @board is rebuilt here', '', 61], ['// @board is drawn from the left to the right', '', 1], ['// @Board: 8 x 8', '', 1],
+    ['// @board main tim A', '', 1], ['// @boards are nice\n// @board a time "A"\n/// @board again', 'a:time:A', 1], ['// @board a time "A"\n// @board b is missing', 'a:time:A', 2]]) {
+    eq(text, want, 'goes on: ' + J(text.trim().slice(0, 60)));
+    say(new RegExp('^line ' + line + ' begins with @board ').test(W.boardsOf(text).hint), 'with a hint that names its line (' + W.boardsOf(text).hint.slice(0, 60) + ')');
+  }
+  say(W.boardsOf('// @board a time "A"').hint === '' && W.boardsOf('let a = 1;').hint === '', 'and no hint where there is nothing to say');
   for (const [text, want] of bad) eq(text, want, 'refused: ' + J(text.trim().slice(0, 60)));
   for (const [text] of bad) { const e = W.boardsOf(text).error; say(/^[\x20-\x7e]{20,240}$/.test(e), 'and why is one plain sentence: ' + J(e)); }
   eq(Array.from({ length: 12 }, (_, i) => '// @board b' + i + ' time "B ' + i + '"').join('\n'), Array.from({ length: 12 }, (_, i) => 'b' + i + ':time:B ' + i).join(' '), 'twelve boards');
@@ -62,6 +69,30 @@ function reading(W, say) {
   say(r('time').best === 'low' && r('time').min === 1 && J(r('time').show) === J({ as: 'time', per_second: 60 }), 'a time: the lowest first, 1 or more, shown as a time');
   say(r('fewest').best === 'low' && !r('fewest').show && r('points').best === 'high' && r('points').max === null && r('points', ' from 3 to 7').min === 3 && r('points', ' from 3 to 7').max === 7, 'the other two kinds, and the limits');
   say(W.ruleFor(W.boardsOf('// @board a time "A"').boards, 'b') === null, 'a board that is not named has no rule');
+}
+
+// ---- texts that were made to be slow --------------------------------------------------------------------------------------
+// A text may come from a stranger, in a link or as a game. Every one of these is as long as a game may be, and reading it takes no more time than it has letters. Measured is the
+// time of the processor, the best of five, so that a busy machine changes nothing.
+const MB = 1048576, much = (s) => s.repeat(Math.ceil(MB / s.length)).slice(0, MB);
+const SLOW = [
+  ['carriage returns behind the word', '// @board' + '\r'.repeat(MB) + 'x'], ['carriage returns behind a good line', '// @board main time "A"' + '\r'.repeat(MB)], ['carriage returns and the line again', much('// @board a time "A"\r')],
+  ['blanks before it', ' '.repeat(MB) + '// @board main time "A"'], ['blanks in it', '// @board a time' + ' '.repeat(MB) + '"A"'], ['strokes', '/'.repeat(MB) + '@board'], ['the word alone', much('@board')],
+  ['a hundred thousand comments', much('// @board\n')], ['comments of one line for some programs', much('//@board\u2028')], ['quotes', '// @board a time ' + '"'.repeat(MB)], ['a long name', '// @board ' + 'a'.repeat(MB) + ' time "A"'],
+  ['blanks between the words', much('//  @board' + ' '.repeat(190) + '\n')], ['lines and nothing else', '\n'.repeat(MB - 30) + '// @board main time "A"'],
+];
+function quick(read, name, say) {
+  for (const [what, text] of SLOW) {
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) { const a = process.cpuUsage(); read(text); const b = process.cpuUsage(a); best = Math.min(best, (b.user + b.system) / 1000); if (best > 2000) break; }
+    say(best < 50, name + ': ' + what + ', ' + text.length + ' letters in ' + best.toFixed(1) + ' ms');
+  }
+}
+// the one reader as the page has it (a script), as the agent kit loads it (a module) and as both servers use it
+function readers(root) {
+  const win = {};
+  require('vm').runInNewContext(fs.readFileSync(path.join(root, WORDS), 'utf8'), { window: win });
+  return [['the page', win.EP.BoardWords.boardsOf], ['the kit', require(path.join(root, WORDS)).boardsOf], ['both servers', (t) => require(path.join(root, RULES)).checkBoards('some_game', t)]];
 }
 
 // ---- the life of a game, on one server --------------------------------------------------------------------------------
@@ -184,6 +215,14 @@ async function again(S, say) {
   }
   await X.put('five', 10000, POINTS); await X.put('five', 20000, POINTS + '// more\n'); await X.off('five'); await X.put('five', 10000, TIMES);
   is([await X.send('five', 'OLLI', 12, 20000, POINTS + '// more\n'), await X.send('five', 'ANNA', 5400, 10000, TIMES), await X.on('five')], [OLD_KIND, 'yes', 'ANNA5400'], 'a text of before whose number is higher than the one of now is not heard either');
+  // the highest number a name ever had counts, not the one of the last life
+  await X.put('six', 30000, POINTS); await X.off('six'); await X.put('six', 10000, POINTS); await X.off('six'); await X.put('six', 10000, TIMES);
+  is([await X.send('six', 'OLLI', 12, 30000, POINTS), await X.send('six', 'ANNA', 5400, 10000, TIMES), await X.on('six')], [OLD_KIND, 'yes', 'ANNA5400'], 'taken off twice: the text of the first life is not heard');
+  for (const [vc, head] of [[10000, POINTS], [10005, POINTS]]) await X.put('seven', vc, head);
+  await X.off('seven'); await X.put('seven', 10000, POINTS); await X.put('seven', 10001, TIMES);
+  is([await X.send('seven', 'OLLI', 12, 10003, POINTS), await X.send('seven', 'ANNA', 5400, 10001, TIMES), await X.on('seven')], [OLD_KIND, 'yes', 'ANNA5400'], 'a number between the two lives is not heard');
+  const all = ((await S.call('GET', '/api/v1/index.json')).json || {}).carts || [], one = ((await S.call('GET', '/api/v1/carts/seven')).json || {}).cart || {};
+  say(all.length > 0 && !all.concat([one]).some((c) => c.version_top !== undefined || c.boards_turned !== undefined), 'what is remembered of earlier lives is told to nobody');
   // the handheld, with a file that was copied there by hand: it says the number of the Market and the hash of its own text
   await X.put('four', 10000, POINTS); await X.put('four', 20000, TIMES);
   is([await X.send('four', 'OLLI', 12, 20000, POINTS), await X.send('four', 'OLLI', 12), await X.send('four', 'ANNA', 5400, 20000, TIMES)], [OLD_KIND, OLD_KIND, 'yes'], 'an older text that is sent with the number of now is told by its hash');
@@ -344,13 +383,25 @@ async function main() {
     ['capitals passed over', 'var mark = /@board/gi', 'var mark = /@board/g'],
     ['three strokes passed over', 'if (strokes < 2 ||', 'if (strokes !== 2 ||'],
     ['a line behind a sign that ends one for some programs', '!ENDS.test(text.charAt(k - 1))', "text.charAt(k - 1) !== '\\n'"],
-    ['a line cut off in silence', 'if (whole.length > LINE_CHARS) return', 'whole = whole.slice(0, LINE_CHARS); if (false) return'],
+    ['a line cut off in silence', 'if (end - start > LINE_CHARS) return', 'if (end - start > LINE_CHARS) end = start + LINE_CHARS; if (false) return'],
+    ['every comment with the word refused', 'if (!isMeant(text.slice(after, to))) {', 'if (false) {'],
+    ['a hint that is not given', 'if (!hint) hint =', 'if (false) hint ='],
     ['what follows the quotes passed over', "if (!m) return 'behind the quotes", "if (!m) m = []; if (false) return 'behind the quotes"],
     ['limits the wrong way round', '(r.max < r.min || ', '('],
   ]) {
     const bad = [];
     try { reading(require(path.join(copyWith(ROOT, [WORDS], [[WORDS, from, to]]), WORDS)), (ok, w) => { if (!ok) bad.push(w); }); } catch (e) { bad.push('stopped: ' + e); }
     noticed(what, bad);
+  }
+
+  console.log('-- texts made to be slow');
+  for (const [name, read] of readers(ROOT)) quick(read, name, check);
+  {
+    const bad = [], from = "while (end > start && text.charAt(end - 1) === '\\r') end--;";
+    const root = copyWith(ROOT, [WORDS], [[WORDS, from, "end = start + text.slice(start, end).replace(/\\r+$/, '').length;"]]), W = require(path.join(root, WORDS));
+    const t = '// @board a time "A"' + '\r'.repeat(40000) + 'x', a = process.cpuUsage(); W.boardsOf(t); const b = process.cpuUsage(a);      // (a part of it: the whole would take an hour)
+    if ((b.user + b.system) / 1000 > 50) bad.push('40,000 letters in ' + ((b.user + b.system) / 1000).toFixed(0) + ' ms');
+    noticed('an expression that goes back over the text', bad);
   }
 
   console.log('-- games of the site');
@@ -387,7 +438,8 @@ async function main() {
     ['names nobody looks at', both(RULES, 'entry.boards.map((b) => String(b.label))', '[]'), reviewed],
     ['numbers compared and nothing else', both(RULES, 'if (since && (other || !(now || vc >= since)))', 'if (since && !(vc >= since))'), again],
     ['the hash of the text not looked at', both(RULES, 'if (since && (other || !(now || vc >= since)))', 'if (since && !(now || vc >= since))'), again],
-    ['the number a game had forgotten', both(RULES, 'Math.max(entry.version_code, ((before && before.version_code) || 0) + 1)', 'entry.version_code'), again],
+    ['the number a game had forgotten', both(RULES, 'Math.max(entry.version_code, topOf(before) + 1)', 'entry.version_code'), again],
+    ['only the number of the last life', both(RULES, 'return Math.max((e && e.version_top) || 0, (e && e.version_code) || 0);', 'return (e && e.version_code) || 0;'), again],
     ['what does not count thrown away', on(null, [[LLB, 'own ? up.entries.concat(R.restOf(rule, rec).slice(0, 4 * R.MAX_ENTRIES)) : up.entries', 'up.entries']]), mistake],
     ['a list believed that was seen under other limits', on([[KVS, ' && found.limits === R.limitsOf(rule)', '']], null), mistake],
     ['the way round of the first score asked', on([WAY, [KVS, 'filter((e) => e && R.counts(rule, e.score))', "filter((e) => e && (!rule || !rule.own || e.higher === (rule.best !== 'low')) && R.counts(rule, e.score))"]], [WAY]), mistake],

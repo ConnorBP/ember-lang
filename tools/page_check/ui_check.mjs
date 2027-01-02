@@ -354,6 +354,11 @@ await S.section('scores', async () => {
     // a line the Market could not read is said before anything is sent
     await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.select(); document.execCommand('insertText', false, ${q(mine.replace('main time', 'main tim'))}); })()`);
     check(await wait("/@board in line 1: after the name of the board comes points, fewest or time/.test(document.getElementById('logList').textContent)", 10000), 'scores: a line that is not right is told in the log');
+    // a comment that only begins with the word: a hint in the publish page, and nothing is stopped
+    await ev(`(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.select(); document.execCommand('insertText', false, ${q('// my game\n// @board is rebuilt here\n' + mine)}); })()`);
+    await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 8000); await press('#btnPublish'); await publishOpen();
+    const page = await ev("document.querySelector('.dlg-publish').textContent");
+    check(/A hint: line 2 begins with @board and names no scoreboard/.test(page) && /Scoreboards: BEST TIME\./.test(page), 'scores: a note that begins with @board is a hint there, and the board beside it is read'); await S.shot('scores_hint'); await esc();
   }
 });
 
