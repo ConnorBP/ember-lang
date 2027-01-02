@@ -485,10 +485,10 @@ async function leftoversSection() {
   section('the islands leave nothing in the Long Land; a full store');
   const b = await bowlLights(null);
   check(b.put && !b.lit, 'an emberstone in the cell that is the small isle\'s bowl is a block like any other: no cairn lights, no banner');
-  control((await bowlLights(mutate(CART, 'if (g_world == 3) { return 0 - 1; }\n    if (g_world != 1) { return (x == CX', 'if (g_world != 1) { return (x == CX'))).lit, 'the islands\' bowl left in the Long Land: the small isle\'s cairn lights there');
+  control((await bowlLights(mutate(CART, '    if (g_world == 3) { return -1; }\n    if (g_world != 1) { return (x == CX', '    if (g_world != 1) { return (x == CX'))).lit, 'the islands\' bowl left in the Long Land: the small isle\'s cairn lights there');
   const f = await islandFolk(null);
   check(f.length === 0, 'no Toll, Mossback or Slagling of the islands\' places comes near the home tower (' + f.join(',') + ')');
-  control((await islandFolk(mutate(CART, 'if (g_world == 3) { return; }\n    if (c_count_kind(K_MOSS) == 0) {', 'if (c_count_kind(K_MOSS) == 0) {'))).length > 0, 'the islands\' places left in: the Toll or the Mossback stands in the Long Land');
+  control((await islandFolk(mutate(CART, 'if (g_world == 3) { wl_spawn(); return; }', ''))).length > 0, 'the islands\' places left in: the Toll or the Mossback stands in the Long Land');
   control((await islandFolk(mutate(CART, 'if (g_world != 3 && g_time >= g_slag_gone', 'if (g_time >= g_slag_gone'))).length > 0, 'the glowing hall left in: Slaglings come out of the ground');
   const n = await names(null);
   check(n.named === 27 && n.used === 0, 'the blocks 98 to 124 have their names (' + n.named + ' of 27), and none shows its name as its use (' + n.used + ')');

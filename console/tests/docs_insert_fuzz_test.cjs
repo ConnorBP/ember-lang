@@ -116,7 +116,7 @@ if (!isMainThread) {
   shipped.forEach((c) => {
     const parts = WORKERS[path.basename(c.file)];
     if (!parts) { split.push([c]); return; }
-    const n = fs.readFileSync(c.file, 'utf8').length;
+    const n = require('./cart_text.cjs').readCartFile(c.file).length;   // (the text as the editor shows it, and as judgeCart reads it: the file is without its indentation)
     for (let k = 0; k < parts; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / parts) + (k ? 1 : 0), Math.floor(n * (k + 1) / parts)] }]);
   });
   // DOCS_FUZZ_SHARD=2/4 runs the second of four parts. The work on a file grows with the square of its length, so the files are dealt
