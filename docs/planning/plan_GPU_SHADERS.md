@@ -617,7 +617,7 @@ a cart's shader runs twice in one session, that cart's shaders run on the CPU, a
 | **3. Hosts** | `shade`, `lit`, `pget`, `sget`, globals and arrays on native and web; work limit and bands; Calm; program cache and loading bar; context loss | plasma, water, cave and warp on the ANS13 and in the browser, within 5.4 of the CPU picture |
 | **4. Worlds** | `@grid`, three copies, `view`, `ray`, `walk`, `soft`, `deep` and `away` | the voxel example at 160x144 and distance 32 holds 60 frames a second on the ANS13 while a block changes every tick |
 | **5. Cairnlight on the GPU** | `vox`, `vox_paint`, `vox_glow`; the game's `land` and `sky` shaders; a setting for the parts of the light; the CPU renderer stays for machines without a GPU | at 160x144 and distance 32 with sun, lamps, water and sky it holds 60 frames a second on the ANS13 while playing, creatures hide behind hills, and its saves and bots give the same results as before. The user judges the look |
-| **6. For strangers** | the controller (4.7), the CPU's pace on old devices, quarantine, hostile test shaders; the Market accepts shader carts and sets their minimum console version | until then the Market refuses `@shader` |
+| **6. For strangers** | the controller (4.7), the CPU's pace on old devices, quarantine, hostile test shaders; the Market accepts shader carts and sets their minimum console version | the Market takes `@shader` carts since 2027-01-02 (the owner's decision; the limits of 10.1, the pace and the way back from a lost context were built) |
 | **7. Teaching** | the guide page (2.1 fits on one), editor help and completion, the five examples as carts to remix | |
 
 **Tests, each with a control that must fail.**
@@ -1246,7 +1246,7 @@ The work outside such loops stays under 8,000. The program written out in full (
 - Web: a cart is named by all its shaders. It had been named by the shaders drawn so far, so after one cart was turned off the next carts stayed off, too, until the page was loaded again.
 - `PERF` lines end with `skipped=N`: pictures shown again in that second. `frames` counts shown pictures, so before that number existed a run at half the pictures looked faster than a whole one. The program says `SHADER pace: every other picture` and `SHADER pace: every picture`.
 
-The CPU version works 8 ms a shown picture and goes on in the next; runs that write a file are complete. With both halves and the hostile set in, the Market takes `@shader` carts.
+The CPU version works 8 ms a shown picture and goes on in the next; runs that write a file are complete. The Market takes `@shader` carts since 2027-01-02. Still open: the processor's version in slices, for a browser without WebGL 2.
 
 ### 10.2 Saved programs, bar, contexts, Calm
 
