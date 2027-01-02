@@ -79,6 +79,7 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
   var API = '/api/v1';
   var csrf = '';
   var current = '';
+  var note = '';   // what the last try to end a pass said, shown above the list after it is read again
   function $(id) { return document.getElementById(id); }
   function show(id, on) { $(id).hidden = !on; }
   function call(method, path, body) {
@@ -92,8 +93,16 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
     call('GET', '/agent/passes').then(function (j) {
       var box = $('passlist');
       box.textContent = '';
+      if (note) { var nm = document.createElement('p'); nm.className = 'warn'; nm.setAttribute('role', 'status'); nm.textContent = note; box.appendChild(nm); note = ''; show('passes', true); }
+      if (!j || j.ok !== true) {   // never an empty place: a pass may be open that the page cannot see
+        var why = document.createElement('p'); why.className = 'warn';
+        why.textContent = 'The list cannot be read just now. Try again in a minute.' + (j && j.error ? ' (' + String(j.error) + ')' : '');
+        box.appendChild(why);
+        show('passes', true);
+        return;
+      }
       var list = (j && j.passes) || [];
-      show('passes', list.length > 0);
+      show('passes', list.length > 0 || box.children.length > 0);
       list.forEach(function (p) {
         var row = document.createElement('div');
         row.className = 'card';
@@ -102,7 +111,12 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
         var c = document.createElement('code'); c.textContent = String(p.slug); t.appendChild(c);
         t.appendChild(document.createTextNode(', ends in ' + Math.max(0, Math.round((p.expires - Date.now()) / 60000)) + ' minutes '));
         var b = document.createElement('button'); b.type = 'button'; b.textContent = 'End it now';
-        b.addEventListener('click', function () { call('DELETE', '/agent/passes/' + encodeURIComponent(p.id)).then(renderPasses); });
+        b.addEventListener('click', function () {
+          call('DELETE', '/agent/passes/' + encodeURIComponent(p.id)).then(function (r) {
+            if (!r || r.ok !== true) note = 'That pass could not be ended: ' + String((r && r.error) || 'try again in a minute') + '. It may still be open.';
+            renderPasses();
+          });
+        });
         row.appendChild(t); row.appendChild(b); box.appendChild(row);
       });
     });

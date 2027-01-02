@@ -218,6 +218,59 @@ const codeOf = (i) => { const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = 
     check(w1.status === 403, 'a poll from another web site is refused too (' + w1.status + ')');
   }
 
+  console.log('-- second look: one home cannot lock everybody, copies of the program tell each other, the two numbers are settings');
+  {
+    const s = await site();
+    M.morning();
+    const lockedWindows = [];
+    for (let w = 0; w < 6; w++) {
+      // one home (an IPv6 /56) asks over and over in a window of ten minutes: 13 networks, 5 asks each
+      for (let n = 0; n < 13; n++) for (let i = 0; i < 5; i++) await s.start('fra', 'x', 'c'.repeat(64), '2001:db8:1:' + (0x100 + n).toString(16) + '::' + (i + 1));
+      const honest = await s.start('fra', 'honest', 'd'.repeat(64), '192.0.2.' + (50 + w));
+      lockedWindows.push(honest.status);
+      M.pass(10 * 60000 + 1000);
+    }
+    check(lockedWindows.every((c) => c === 200), 'one IPv6 home that asks all day does not take the count for everybody: an honest person gets a code in every window (' + lockedWindows.join(',') + ')');
+  }
+  {
+    const s = await site({}, [], { daily: 1000 });
+    M.morning();
+    let made = 0;
+    for (let c = 0; c < 12; c++) {
+      for (let i = 0; i < 95; i++) {
+        const r = await s.start('copy' + c, 'g' + (i % 9), 'c'.repeat(64), '10.' + c + '.' + i + '.1');
+        if (r.status === 200) made++;
+        if (i % 50 === 49) M.pass(10 * 60000 + 1000);
+      }
+      M.pass(10 * 60000 + 1000);
+    }
+    let person = null, err = '';
+    try { person = await s.login('latecopy', 'latecomer'); } catch (e) { err = String(e && e.message || e).slice(0, 80); }
+    check(made <= 700 && s.W.count.writes <= 800, 'twelve copies of the program together do not give out the day\'s writes: ' + made + ' codes, ' + s.W.count.writes + ' writes of 1,000');
+    check(!!person && person.headers.cookie && !err, 'and a person can still sign in afterwards (' + (err || 'signed in') + ')');
+  }
+  {
+    const s = await site({ EMBER_AGENT_CODES_PER_DAY: '5', EMBER_AGENT_CODES_PER_HOME: '2' });
+    M.morning();
+    const a = [];
+    for (let i = 0; i < 3; i++) a.push((await s.start('fra', 'x', 'c'.repeat(64), '192.0.2.5')).status);
+    check(a.join() === '200,200,429', 'EMBER_AGENT_CODES_PER_HOME is a setting (2 for one home: ' + a.join() + ')');
+    let made = 2;
+    const b = [];
+    for (let i = 0; i < 6; i++) b.push((await s.start('fra', 'x', 'c'.repeat(64), '192.0.3.' + i)).status);
+    check(b.join() === '200,200,200,503,503,503', 'EMBER_AGENT_CODES_PER_DAY is a setting (5 in all, 2 made already: ' + b.join() + ')');
+  }
+  {
+    const s = await site({}, [{ slug: 'shipped_game', official: true, version_code: 5, kind: 'game', title: 'S', version: '1.0.0' }]);
+    const u = await s.login('fra', 'owner');
+    const got = [];
+    for (const k of ['mosskeep', 'cairnlight', 'shipped_game', 'brandnew']) {
+      const a = await s.start('fra', k, 'a'.repeat(64), '10.7.' + got.length + '.1');
+      got.push(k + '=' + (await s.lookup('fra', u, a.json.user_code)).json.slug_state);
+    }
+    check(got.join() === 'mosskeep=others,cairnlight=others,shipped_game=others,brandnew=free', 'names kept for the site and shipped games are not shown as free (' + got.join() + ')');
+  }
+
   console.log(checks + ' checks' + (failures ? ', ' + failures + ' FAILED' : ''));
   console.log('agent_login_repairs_test: ' + (failures ? 'FAIL (' + failures + ')' : 'PASS'));
   process.exit(failures ? 1 : 0);

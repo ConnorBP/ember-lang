@@ -112,12 +112,46 @@ const LAMP = '// @cart.title: T\nglobal s: i64 = 0;\n@entry fn boot() -> i64 { r
     const r = await call('POST', '/api/v1/agent/device', { body: { slug: 'flood' + (i % 9), secret_hash: '1'.repeat(64) } });
     if (r.status === 200) made++; else if (r.status === 429 || r.status === 503) paused++;
   }
-  check(made === 60 && paused === 60 && kv2.puts === 60, 'a flood of codes from many senders stops at the agents\' own count (60 in ten minutes, 90 a day, never more than 90 of the site\'s 600 writes): ' + made + ' made, ' + paused + ' turned away, ' + kv2.puts + ' writes');
+  check(made === 60 && paused === 60 && kv2.puts >= 60 && kv2.puts <= 70, 'a flood of codes from many senders stops at the agents\' own count (60 in ten minutes, 90 a day, never more than 90 of the site\'s 600 writes): ' + made + ' made, ' + paused + ' turned away, ' + kv2.puts + ' writes (the codes and the few that tell the other copies)');
   env.EMBER_ANON_WRITES_PER_DAY = '600'; env.EMBER_MARKET_KV = new KV();
   let held = 0;
   for (let i = 0; i < 8; i++) { const r = await call('POST', '/api/v1/agent/device', { ip: '9.9.9.9', body: { slug: 'same', secret_hash: '2'.repeat(64) } }); if (r.status === 429) held++; }
   check(held >= 1, 'control: the same sender asking over and over is held back (429 ' + held + ' times)');
   check(done.status === 200 && dev.length > 0, 'done');
+  // the page, run against a small stand-in for the browser: when the list of passes cannot be read it SAYS so (never an empty place)
+  {
+    const vm = require('vm');
+    const html = fs.readFileSync(path.join(ROOT, 'web/console/agent/login.html'), 'utf8');
+    const code = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
+    const run = (answers) => {
+      const els = {};
+      const mk = (id) => ({ id, hidden: false, textContent: '', children: [], className: '', value: '', listeners: {},
+        appendChild(c) { this.children.push(c); }, addEventListener(t, f) { this.listeners[t] = f; }, setAttribute() {}, get text() { return this.textContent + this.children.map((c) => c.text || c.textContent || '').join(' '); } });
+      const doc = { getElementById: (id) => els[id] || (els[id] = mk(id)), createElement: (t) => mk(t), createTextNode: (t) => ({ textContent: t }) };
+      const fetchStub = async (url, o) => { const u = url.replace('/api/v1', ''); const a = answers[(o.method || 'GET') + ' ' + u.split('?')[0]] || { status: 404, body: { ok: false, error: 'none' } }; return { status: a.status, json: async () => a.body }; };
+      const win = { top: null, location: { assign() {}, href: 'x' } }; win.self = win.top = win;
+      const ctx = { window: win, document: doc, fetch: fetchStub, encodeURIComponent, Math, Date, String, JSON, Promise, setTimeout };
+      vm.runInNewContext(code, ctx);
+      return { els, doc };
+    };
+    const me = { status: 200, body: { ok: true, authenticated: true, csrf_token: 'c', user: { handle: 'alice' } } };
+    for (const st of [503, 429]) {
+      const r = run({ 'GET /auth/me': me, 'GET /agent/passes': { status: st, body: { ok: false, error: 'too many tries' } } });
+      await new Promise((res) => setTimeout(res, 20));
+      const box = r.els.passlist, sec = r.els.passes;
+      check(sec && sec.hidden === false && /cannot be read just now/.test(box.text), 'the page says "The list cannot be read just now" when the list answers ' + st + ' (it does not show an empty place)');
+    }
+    const ok = run({ 'GET /auth/me': me, 'GET /agent/passes': { status: 200, body: { ok: true, passes: [] } } });
+    await new Promise((res) => setTimeout(res, 20));
+    check(ok.els.passes.hidden === true && !/cannot be read/.test(ok.els.passlist.text), 'CONTROL: a list that is really empty shows nothing (and no complaint)');
+    const one = run({ 'GET /auth/me': me, 'GET /agent/passes': { status: 200, body: { ok: true, passes: [{ id: '0123456789abcdef', slug: 'lamp', created: 1, expires: Date.now() + 60000 }] } }, 'DELETE /agent/passes/0123456789abcdef': { status: 429, body: { ok: false, error: 'too many tries' } } });
+    await new Promise((res) => setTimeout(res, 20));
+    const btn = one.els.passlist.children[0] && one.els.passlist.children[0].children.find((c) => c.textContent === 'End it now');
+    check(!!btn && one.els.passes.hidden === false, 'CONTROL: a list with a pass shows it with the button "End it now"');
+    if (btn) { btn.listeners.click(); await new Promise((res) => setTimeout(res, 20)); }
+    check(/could not be ended/.test(one.els.passlist.text), 'an end that is refused says so on the page');
+    check(one.els.who && one.els.who.textContent === 'alice', 'the page names who is signed in');
+  }
   console.log('agent_login_pages_test: ' + checks + ' checks');
   console.log(failures ? 'agent_login_pages_test: FAIL (' + failures + ')' : 'agent_login_pages_test: PASS');
   process.exit(failures ? 1 : 0);

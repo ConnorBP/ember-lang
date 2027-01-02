@@ -431,10 +431,11 @@ function createMarketServer(opts) {
     list: async (prefix) => { const out = []; for (const [k, e] of agentStore) if (k.startsWith(prefix) && e.until > Date.now()) out.push(JSON.parse(e.value)); return out; },
     limit: (key, max, windowMs) => agentRates(key, max, windowMs),
     mayWrite: async () => true,
+    config: { perDay: Number(envCfg.EMBER_AGENT_CODES_PER_DAY) || 0, perHome: Number(envCfg.EMBER_AGENT_CODES_PER_HOME) || 0 },
     slugState: async (slug, userId) => {
       const x = loadCatalogAll().find((c) => c && c.entry && c.entry.slug === slug);
       const hit = x && x.entry;
-      if (!hit) return 'free';
+      if (!hit) return R.isKeptName(slug) ? 'others' : 'free';   // a name kept for the site is not free
       return !hit.official && hit.owner_id && hit.owner_id === userId ? 'yours' : 'others';
     },
   };

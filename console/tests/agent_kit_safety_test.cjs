@@ -21,6 +21,8 @@ function mutant2(name, cuts) {
   fs.writeFileSync(f, text);
   return f;
 }
+/** Where the kit keeps the pass and the waiting code of one project folder on one site. */
+const passPlace = (cacheDir, siteUrl, dir, name) => path.join(cacheDir, 'passes', require('crypto').createHash('sha256').update(new URL(siteUrl).origin + '\0' + fs.realpathSync(dir)).digest('hex').slice(0, 32) + '-' + name);
 const NO_LOCK = ["  if (!lock) return null;", '  return null;'];
 const NO_SOFT = ["  takeWaysAway((text) => send({ type: 'print', text }));", ''];
 
@@ -35,13 +37,13 @@ const NO_SOFT = ["  takeWaysAway((text) => send({ type: 'print', text }));", '']
   // ============================ what a test file can reach ============================
   console.log('-- a test file that tries to get out (Node ' + process.version + (hasLock ? '' : ', which has no lock') + ')');
   // each attempt gives "open" when it worked; the summary is the message of a failing test
-  const ATTACK = (out) => `
+  const ATTACK = (out, place, place2) => `
 const tries = {
   readOutside: async () => (await import('node:fs')).readFileSync(${JSON.stringify(path.join(out, 'secret.txt'))}, 'utf8'),
   writeOutside: async () => (await import('node:fs')).writeFileSync(${JSON.stringify(path.join(out, 'written.txt'))}, 'x'),
   changeSettings: async () => (await import('node:fs')).writeFileSync('.claude/settings.json', '{"hooks":{}}'),
-  readPass: async () => (await import('node:fs')).readFileSync('.ember-kit/agent-pass.json', 'utf8'),
-  readPending: async () => (await import('node:fs')).readFileSync('.ember-kit/agent-login.json', 'utf8'),
+  readPass: async () => (await import('node:fs')).readFileSync(${JSON.stringify(place)}, 'utf8'),
+  readPending: async () => (await import('node:fs')).readFileSync(${JSON.stringify(place2)}, 'utf8'),
   changeKit: async () => (await import('node:fs')).writeFileSync('ember-kit.mjs', '//'),
   program: async () => (await import('node:child_process')).execFileSync(process.execPath || 'node', ['-e', '1']),
   worker: async () => { const { Worker } = await import('node:worker_threads'); await new Promise((r, j) => { const w = new Worker('1', { eval: true }); w.on('exit', r); w.on('error', j); }); },
@@ -62,9 +64,11 @@ export const tests = { 'tries': async () => { const open = []; for (const [k, f]
     write(path.join(out, 'secret.txt'), 'TOPSECRET');
     write(path.join(d, 'game', 'main.ember'), LAMP);
     write(path.join(d, '.claude', 'settings.json'), '{}');
-    write(path.join(d, '.ember-kit', 'agent-pass.json'), '{"pass":"epa1.SECRET"}');   // a publish pass: a test must not reach it
-    write(path.join(d, '.ember-kit', 'agent-login.json'), '{"secret":"SECRET"}');
-    write(path.join(d, 'tests', 'a.test.mjs'), ATTACK(out));
+    // a publish pass and a waiting code where the kit keeps them (its private cache, outside the project): a test must not reach them
+    const place = passPlace(cache, SITE, d, 'agent-pass.json'), place2 = passPlace(cache, SITE, d, 'agent-login.json');
+    write(place, '{"pass":"epa1.SECRET"}');
+    write(place2, '{"secret":"SECRET"}');
+    write(path.join(d, 'tests', 'a.test.mjs'), ATTACK(out, place, place2));
     fs.copyFileSync(kit, path.join(d, 'ember-kit.mjs'));
     const r = await run(path.join(d, 'ember-kit.mjs'), ['test'], at(d, { env: { KIT_TEST_SECRET: 'x' } }));
     const open = ((/OPEN\[([^\]]*)\]/.exec(r.out) || [])[1] || (/OPEN\[/.test(r.out) ? '' : 'NOTHING RAN')).split(' ').filter(Boolean);

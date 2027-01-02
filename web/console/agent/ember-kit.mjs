@@ -39,7 +39,7 @@ import * as nodeModule from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const KIT_VERSION = '1.5.1';
+export const KIT_VERSION = '1.5.2';
 const DEFAULT_SITE = 'https://ember.segfault.site/';
 const MANIFEST_FORMAT = 'ember-agent-kit';
 const LIVE_FORMAT = 'ember-agent-live';   // the second list: the files the web app itself needs (made last at staging; fetched only by `live`)
@@ -374,7 +374,7 @@ export function loadProject(target, root = null) {
     if (!kind(p) || !kind(p).isFile()) throw new KitError(displayPath(p) + ' is not a plain file.');
     // a game file is a file that ends in .ember: a link named NAME.ember that leads to another kind of file (the kit's own pass, say) is not read
     const real = fs.realpathSync(at(p));
-    if (!/\.ember$/.test(path.basename(real)) || real.split(path.sep).includes('.ember-kit')) throw new KitError(displayPath(p) + ' is a link to something that is not a game file (.ember): it is not read.');
+    if (!/\.ember$/.test(path.basename(real))) throw new KitError(displayPath(p) + ' is a link to something that is not a game file (.ember): it is not read.');
     return fs.readFileSync(at(p), 'utf8');
   };
   const dir = path.dirname(entryPath);
@@ -1474,7 +1474,6 @@ function refuseLinks(dir, allowed, writable = false) {
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
-      if (e.name === '.ember-kit' && !writable) throw new KitError(displayPath(p) + ' is the kit\'s own folder (it holds the publish pass): a test cannot be run from a folder that holds it. Keep tests in a folder of their own (tests/).');
       if (--left < 0) throw new KitError(displayPath(dir) + ' holds too many files to look through for links: keep tests in a folder of their own.');
       if (e.isSymbolicLink()) {
         let real = null;
@@ -3498,21 +3497,26 @@ export async function cmdMusic(env, a) {
 // ---------------------------------------------------------------------------------------------------------------------
 // Login and publish. The agent asks the site for a short code, the PERSON signs in on the site, reads what is asked and says yes; the
 // agent then holds a pass for ONE game and one hour (rules: tools/market/agent_grants.cjs on the site). The pass lives in
-// .ember-kit/agent-pass.json (mode 0600), is sent to the site that made it and to nobody else (no redirects followed), and is never
+// the kit's private cache folder, outside every project (passes/, one file of mode 0600 for each site and project folder), is sent to the site that made it and to nobody else (no redirects followed), and is never
 // printed, never put in a game, a link, a report or a test's reach.
 // ---------------------------------------------------------------------------------------------------------------------
 
 const PASS_FILE = 'agent-pass.json', PENDING_FILE = 'agent-login.json';
-const kitFile = (env, name) => inEnv(env, path.join(env.root || process.cwd(), '.ember-kit', name));
+// The pass and the waiting code are kept in the kit's private cache folder, never in a project: nothing a project brings (a link, a tracked file, a
+// .gitignore, a test inside .ember-kit) can reach them, and git never sees them. One file for each site and project folder.
+function kitFile(env, name) {
+  let real = env.root || process.cwd();
+  try { real = fs.realpathSync(real); } catch { /* the name as it is */ }
+  const dir = path.join(privateCache(), 'passes');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return path.join(dir, sha256(new URL(env.site.base).origin + '\0' + real).slice(0, 32) + '-' + name);
+}
 
 function readKitJson(env, name) {
   try { const j = JSON.parse(fs.readFileSync(kitFile(env, name), 'utf8')); return j && typeof j === 'object' && !Array.isArray(j) ? j : null; } catch { return null; }
 }
 function writeKitJson(env, name, obj) {
-  // the folder keeps itself out of git (a pass must not be pushed by `git add -A`), also when `init` was never run here
-  const ig = kitFile(env, '.gitignore');
-  if (!fs.existsSync(ig)) writeFileAtomic(ig, '*\n', env.root);
-  writeFileAtomic(kitFile(env, name), JSON.stringify(obj) + '\n', env.root, 0o600);
+  writeFileAtomic(kitFile(env, name), JSON.stringify(obj) + '\n', null, 0o600);
 }
 function dropKitFile(env, name) { try { fs.unlinkSync(kitFile(env, name)); } catch { /* not there */ } }
 
@@ -3580,7 +3584,7 @@ async function loginWait(env, a, origin) {
       const pass = 'epa1.' + String(b.user_hash) + '.' + String(b.pass_id) + '.' + pend.secret;
       writeKitJson(env, PASS_FILE, { origin, slug: String(b.slug), pass, expires: Number(b.expires_at), handle: tame(b.handle || '', 40) });
       dropKitFile(env, PENDING_FILE);
-      return { ok: true, code: 0, text: 'login: yes' + (b.handle ? ', signed in as "' + tame(b.handle, 40) + '" (the game will appear in public under that name; if that is not the person you asked, do not publish and say so)' : '') + '. A pass for "' + tame(b.slug, 40) + '" is kept in .ember-kit (never print it or put it in a file of the game). It is good for ' + Math.max(1, Math.round((Number(b.expires_at) - Date.now()) / 60000)) + ' minutes. Next: node ember-kit.mjs publish game --title "..." --summary "one sentence"', data: { state: 'approved', slug: b.slug, handle: tame(b.handle || '', 40), expires: Number(b.expires_at) } };
+      return { ok: true, code: 0, text: 'login: yes' + (b.handle ? ', signed in as "' + tame(b.handle, 40) + '" (the game will appear in public under that name; if that is not the person you asked, do not publish and say so)' : '') + '. A pass for "' + tame(b.slug, 40) + '" is kept in the kit\'s private folder, outside this project (never print it or put it in a file of the game). It is good for ' + Math.max(1, Math.round((Number(b.expires_at) - Date.now()) / 60000)) + ' minutes. Next: node ember-kit.mjs publish game --title "..." --summary "one sentence"', data: { state: 'approved', slug: b.slug, handle: tame(b.handle || '', 40), expires: Number(b.expires_at) } };
     }
     if (Date.now() + 3000 > until) return { ok: true, code: 2, text: 'login: the person has not answered yet (' + Math.round((pend.expires - Date.now()) / 1000) + ' seconds left on the code). Run login --wait again.', data: { state: 'waiting' } };
     await new Promise((res) => setTimeout(res, Math.max(2500, (Number(b.interval) || 3) * 1000)));

@@ -14,8 +14,8 @@ const POLL_INTERVAL_SEC = 3;
 const MAX_PASSES_PER_USER = 5;       // live passes of one account
 const PASS_USES_PER_HOUR = 12;       // publishes with one pass
 const DAY_MS = 86400000;
-const START_PER_DAY = 90;            // codes of all agents together
-const START_PER_HOME_DAY = 12;       // codes from one home
+const START_PER_DAY = 90;            // codes of all agents together (EMBER_AGENT_CODES_PER_DAY)
+const START_PER_HOME_DAY = 12;       // codes from one home (EMBER_AGENT_CODES_PER_HOME)
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // no 0 O 1 I: a code is read out and typed
 const BAD_ANSWER = { ok: false, status: 400, error: 'unknown or expired code' };
 
@@ -75,17 +75,20 @@ async function start(io, { slug, secretHash, sender, home }) {
   if (!validSlug(slug)) return { ok: false, status: 400, error: 'invalid slug: lower case letters, digits, - and _, starting with a letter' };
   if (typeof secretHash !== 'string' || !/^[0-9a-f]{64}$/.test(secretHash)) return { ok: false, status: 400, error: 'invalid secret_hash (sha256 of the secret, hex)' };
   if (!io.limit('agentstartfrom:' + String(sender || 'unknown'), 5, 10 * 60 * 1000)) return { ok: false, status: 429, error: 'too many requests: try again in a few minutes' };
-  if (!io.limit('agentstartall', 60, 10 * 60 * 1000)) return { ok: false, status: 429, error: 'too many requests: try again in a few minutes' };
   // one home a few a day, and all agents together a number of their own a day (not a share of what the site's scores write: a day on which players set bests
   // must not turn the logins off); the day's hard limit of writes of the whole site still stands in mayWrite
-  if (!io.limit('agentstarthome:' + String(home || sender || 'unknown'), START_PER_HOME_DAY, DAY_MS)) return { ok: false, status: 429, error: 'too many codes from here today: try again tomorrow' };
-  if (!io.limit('agentstartday', START_PER_DAY, DAY_MS)) return { ok: false, status: 503, error: 'agent logins are paused for today: try again tomorrow' };
+  const cfg = io.config || {};
+  if (!io.limit('agentstarthome:' + String(home || sender || 'unknown'), cfg.perHome > 0 ? cfg.perHome : START_PER_HOME_DAY, DAY_MS)) return { ok: false, status: 429, error: 'too many codes from here today: try again tomorrow' };
+  if (!io.limit('agentstartday', cfg.perDay > 0 ? cfg.perDay : START_PER_DAY, DAY_MS)) return { ok: false, status: 503, error: 'agent logins are paused for today: try again tomorrow' };
+  // the count for everybody comes LAST: a home or a sender that is already over its own count must not use it up (one home could lock all others)
+  if (!io.limit('agentstartall', 60, 10 * 60 * 1000)) return { ok: false, status: 429, error: 'too many requests: try again in a few minutes' };
   if (!(await io.mayWrite(1))) return { ok: false, status: 503, error: 'agent logins are paused for today: try again tomorrow' };
   const now = io.now();
   for (let tries = 0; tries < 4; tries++) {
     const code = newUserCode();
     if (await io.get(devKey(code))) continue;
     await io.put(devKey(code), { slug, secret_hash: secretHash, status: 'pending', created: now, exp: now + CODE_TTL_SEC * 1000 }, CODE_TTL_SEC + 60);
+    if (io.wrote) await io.wrote();    // the other running copies of the program are told what was written (each copy counts the day's writes from zero)
     return { ok: true, status: 200, body: { user_code: code, expires_in: CODE_TTL_SEC, interval: POLL_INTERVAL_SEC, minutes: TOKEN_TTL_SEC / 60, slug } };
   }
   return { ok: false, status: 503, error: 'try again' };

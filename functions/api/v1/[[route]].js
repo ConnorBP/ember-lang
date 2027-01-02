@@ -1942,11 +1942,13 @@ function agentIo(kv, env, request) {
     },
     limit: (() => { const m = S.memoryOf(kv); const l = m.agentLimits || (m.agentLimits = AG.makeLimiter()); return l; })(),
     mayWrite: (n) => S.mayWrite(kv, env, n, 1),
+    wrote: () => S.tellDay(kv),
+    config: { perDay: S.envNumber(env, 'EMBER_AGENT_CODES_PER_DAY', 90), perHome: S.envNumber(env, 'EMBER_AGENT_CODES_PER_HOME', 12) },
     // does the game name belong to nobody (free), to this person (yours) or to somebody else or to the site (others)?
     slugState: async (slug, userId) => {
       const catalog = await loadMergedCatalog(env, request.url, true, true);   // a game that waits for review or is hidden has its name too
       const hit = catalog.carts.find((c) => c.slug === slug);
-      if (!hit) return 'free';
+      if (!hit) return R.isKeptName(slug) || !isValidSlug(slug) || (await readTombstone(kv, slug)) ? 'others' : 'free';   // a name kept for the site, or taken off, is not free
       return !hit.official && hit.owner_id && hit.owner_id === userId ? 'yours' : 'others';
     },
   };

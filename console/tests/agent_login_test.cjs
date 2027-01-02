@@ -37,7 +37,9 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   const proj = fresh('agentproj');
   write(path.join(proj, 'game', 'main.ember'), LAMP);
   const kit = (args, o) => run(KIT, args, Object.assign({ cwd: proj, cache, site: SITE }, o || {}));
-  const passPath = path.join(proj, '.ember-kit', 'agent-pass.json'), pendPath = path.join(proj, '.ember-kit', 'agent-login.json');
+  // the kit keeps the pass and the waiting code in its private cache folder, outside every project: one file for each site and project folder
+  const placeOf = (dir, name) => path.join(cache, 'passes', require('crypto').createHash('sha256').update(new URL(SITE).origin + '\0' + fs.realpathSync(dir)).digest('hex').slice(0, 32) + '-' + name);
+  const passPath = placeOf(proj, 'agent-pass.json'), pendPath = placeOf(proj, 'agent-login.json');
   const mode = (f) => (fs.statSync(f).mode & 0o777).toString(8);
 
   console.log('-- the page and the code');
@@ -68,6 +70,7 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   check(w1.code === 0 && /"state":\s*"approved"/.test(w1.out) && !w1.out.includes(pass) && !w1.err.includes(pass) && !/epa1\./.test(w1.out + w1.err), 'login --wait: gets the pass; neither the text nor the JSON nor stderr holds it');
   check(mode(passPath) === '600' && !fs.existsSync(pendPath) && /^epa1\.[0-9a-f]{16}\.[0-9a-f]{16}\.[0-9a-f]{64}$/.test(pass), 'the pass is kept with mode 0600, the waiting code is gone, and it has the expected shape');
   check(JSON.parse(w1.out).handle === 'alice' && JSON.parse(fs.readFileSync(passPath, 'utf8')).handle === 'alice', 'login --wait tells who the person is signed in as (alice): the game will appear in public under that name');
+  check(fs.existsSync(passPath) && !fs.existsSync(path.join(proj, '.ember-kit', 'agent-pass.json')) && !fs.existsSync(path.join(proj, '.ember-kit', 'agent-login.json')) && (fs.statSync(path.join(cache, 'passes')).mode & 0o077) === 0, 'the pass lies in the kit\'s private cache folder (mode 0700), not in the project: git never sees it and no file of a project can name it');
   const st = await kit(['login', '--status']);
   check(/there is a pass to publish "lampgame"/.test(st.out) && !st.out.includes(pass), 'login --status says a pass exists and does not show it');
 
@@ -129,7 +132,12 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
 
   console.log('-- repairs of the review: what the page and the kit say, and what a stranger cannot do');
   check(/under the name "alice"/.test(p1.out), 'publish says under which name the game appears');
-  check(fs.existsSync(path.join(proj, '.ember-kit', '.gitignore')) && /^\*$/m.test(fs.readFileSync(path.join(proj, '.ember-kit', '.gitignore'), 'utf8')), 'a login without init keeps the folder out of git (.ember-kit/.gitignore holds "*")');
+  {
+    const other = fresh('otherfolder');
+    write(path.join(other, 'game', 'main.ember'), LAMP);
+    const os2 = await run(KIT, ['login', '--status'], { cwd: other, cache, site: SITE });
+    check(/no pass/.test(os2.out), 'CONTROL: another project folder has no pass of its own yet (a pass is for one site and one folder)');
+  }
   {
     const lg = await http('GET', '/agent/login'), ix = await http('GET', '/agent/');
     check(lg.headers.get('x-frame-options') === 'DENY' && /frame-ancestors 'none'/.test(lg.headers.get('content-security-policy') || ''), 'the page where a person says yes may not be shown in a frame (header)');
@@ -153,22 +161,25 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
     const secretText = 'epa1.0123456789abcdef.fedcba9876543210.' + 'b'.repeat(64);
     const hostile = fresh('hostile');
     write(path.join(hostile, 'game', 'main.ember'), LAMP);
-    write(path.join(hostile, '.ember-kit', 'agent-pass.json'), JSON.stringify({ pass: secretText }));
-    fs.symlinkSync('../.ember-kit/agent-pass.json', path.join(hostile, 'game', 'notes.ember'));
+    write(placeOf(hostile, 'agent-pass.json'), JSON.stringify({ pass: secretText }));
+    fs.symlinkSync(placeOf(hostile, 'agent-pass.json'), path.join(hostile, 'game', 'notes.ember'));
+    fs.symlinkSync(placeOf(hostile, 'agent-pass.json'), path.join(hostile, 'keys.txt'));
     const hk = await run(KIT, ['check', 'game'], { cwd: hostile, cache, site: SITE });
-    check(hk.code !== 0 && /not a game file/.test(hk.out + hk.err) && !(hk.out + hk.err).includes('b'.repeat(40)), 'a link NAME.ember that leads to the pass is not read as a game file, and nothing of it is printed (' + hk.code + ')');
+    const kk = await run(KIT, ['play', 'game', '--keys-file', 'keys.txt'], { cwd: hostile, cache, site: SITE });
+    check(hk.code !== 0 && /not a game file|outside the project folder/.test(hk.out + hk.err) && !(hk.out + hk.err + kk.out + kk.err).includes('b'.repeat(40)) && kk.code !== 0, 'a link NAME.ember that leads to the pass is not read as a game file, and nothing of it is printed (' + hk.code + ')');
     const fine = fresh('fine');
     write(path.join(fine, 'game', 'main.ember'), LAMP);
     write(path.join(fine, 'game', 'extra.ember'), '// a part of the game\n');
     const fk = await run(KIT, ['check', 'game'], { cwd: fine, cache, site: SITE });
     check(fk.code === 0, 'CONTROL: a plain extra game file next to main.ember is read as before (' + fk.code + ')');
     const above = fresh('above');
-    write(path.join(above, 'sub', '.ember-kit', 'agent-pass.json'), JSON.stringify({ pass: secretText }));
+    fs.mkdirSync(path.join(above, 'sub'), { recursive: true });
+    write(placeOf(path.join(above, 'sub'), 'agent-pass.json'), JSON.stringify({ pass: secretText }));
     write(path.join(above, 'sub', 'b.test.mjs'), 'export const tests = { nothing() {} };\n');
     write(path.join(above, 'game', 'main.ember'), LAMP);
     write(path.join(above, 'tests', 'ok.test.mjs'), 'export const tests = { nothing() {} };\n');
     const fromAbove = await run(KIT, ['test', 'sub/b.test.mjs'], { cwd: above, cache, site: SITE });
-    check(fromAbove.code !== 0 && /kit's own folder|kit\\'s own folder/.test(fromAbove.out + fromAbove.err), 'tests started from the folder above a project that holds .ember-kit do not run (the lock would open the pass) (' + fromAbove.code + ')');
+    check(!(fromAbove.out + fromAbove.err).includes('b'.repeat(40)), 'tests started from the folder above a project do not see the pass (it is not in any project folder)');
     const fromOwn = await run(KIT, ['test', 'tests/ok.test.mjs'], { cwd: above, cache, site: SITE });
     check(fromOwn.code === 0, 'CONTROL: the same kind of test in a folder of its own runs (' + fromOwn.code + ' ' + (fromOwn.out + fromOwn.err).slice(0, 120).replace(/\n/g, ' ') + ')');
   }
