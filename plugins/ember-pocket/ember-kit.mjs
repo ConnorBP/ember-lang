@@ -2133,7 +2133,7 @@ export async function cmdSoak(env, a) {
     const jobs = [];
     for (let w = 0; w < workers; w++) {
       const n = per + (w < extra ? 1 : 0);
-      jobs.push(soakWorker(env, a, { runs: n, seed: next, ticks, seconds: Math.max(1, seconds - 3), minRuns: Math.min(n, Math.ceil(minRuns / workers)) }));
+      jobs.push(soakWorker(env, a, { runs: n, seed: next, ticks, seconds: Math.max(1, seconds - 3), minRuns: Math.min(n, Math.floor(minRuns / workers) + (w < minRuns % workers ? 1 : 0)) }));
       next += n;
     }
     const got = await Promise.all(jobs);
