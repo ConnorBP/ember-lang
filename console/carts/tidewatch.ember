@@ -241,6 +241,7 @@ global g_dive_relics: i64 = 0;
 global g_dive_score: i64 = 0;
 global g_dive_max_m: i64 = 0;
 global g_dive_extracted: bool = false;
+global g_dive_why: i64 = 0;          // why a dive ended early: 1 no air, 2 no hull
 global g_zone_fade: i64 = 0;
 
 // ---- Camera & Active Tilemap Buffers ----
@@ -1972,6 +1973,7 @@ fn player_init_dive() {
     g_dive_score = 0;
     g_dive_max_m = 0;
     g_dive_extracted = false;
+    g_dive_why = 0;
 }
 
 fn player_hurt(dmg: i64, kx: i64, ky: i64) {
@@ -1987,6 +1989,7 @@ fn player_hurt(dmg: i64, kx: i64, ky: i64) {
         spawn_part(p_x / FP + 5, p_y / FP + 4, rnd(24) - 12, rnd(24) - 12, FLAME, 18);
     }
     if (p_hp <= 0) {
+        g_dive_why = 2;
         dive_finish(false);
     }
 }
@@ -2426,6 +2429,7 @@ fn player_update() {
         }
         if (p_o2 <= 0) {
             p_o2 = 0;
+            g_dive_why = 1;
             dive_finish(false);
             return;
         }
@@ -3059,6 +3063,9 @@ fn draw_summary() {
     cursor(104, 92);
     num(g_best_score);
 
+    if (g_dive_why == 1) { ui_center_text("OUT OF AIR: HALF THE PEARLS LOST", 102, FLAME, VOID); }
+    else if (g_dive_why == 2) { ui_center_text("HULL GONE: HALF THE PEARLS LOST", 102, FLAME, VOID); }
+
     if (g_mode_t > 24 && ((g_tick / 18) & 1) == 0) {
         ui_center_text("PRESS A FOR DRYDOCK", 112, SPARK, -1);
     }
@@ -3085,6 +3092,31 @@ fn draw_toast() {
     else if (g_toast_id == 8) { ui_center_text("NEED MORE PEARLS!", 129, FLAME, -1); }
     else if (g_toast_id == 9) { ui_center_text("UPGRADE INSTALLED!", 129, TIDE, -1); }
     else { ui_center_text("DESCEND TO UNLOCK SECTOR", 129, MIST, -1); }
+}
+
+// Until the first relic is found (and brought home) a line under the picture says what the dive is for and which button does it.
+fn draw_coach() {
+    let first: bool = g_relic_mask == 0;
+    if (g_toast_t > 0 || (g_zone == 3 && g_boss_state == 1) || (!first && (g_dives > 3 || g_dive_relics == 0))) { return; }
+    let at_bell: bool = map_get((p_x / FP + 5) / TILE_SZ, (p_y / FP + 4) / TILE_SZ) == T_BELL;
+    light(100);
+    camera(0, 0);
+    color(VOID);
+    rect(0, 133, SCR_W, 11);
+    if (p_o2 * 3 < p_max_o2 && !at_bell) {
+        ui_center_text("AIR IS LOW! TO A DOME OR THE BELL", 136, ((g_tick / 10) & 1) == 0 ? SPARK : AMBER, -1);
+    } else if (!first) {
+        ui_center_text(at_bell ? "HOLD B: HOME WITH THE RELIC" : "NOW BACK TO THE BELL: HOLD B THERE", 136, SPARK, -1);
+    } else if (at_bell && g_dive_pearls > 0) {
+        ui_center_text("HOLD B: HOME WITH THE PEARLS", 136, MIST, -1);
+    } else if (g_mode_t < 300) {
+        ui_center_text("FIND THE GOLD RELICS DOWN HERE", 136, GLOW, -1);
+    } else {
+        let step: i64 = (g_mode_t / 240) % 3;
+        if (step == 1) { ui_center_text("B: SONAR SHOWS WHERE ONE IS", 136, FROST, -1); }
+        else if (step == 2) { ui_center_text("A: THE HOOK PULLS THINGS IN", 136, FROST, -1); }
+        else { ui_center_text("THE HOOK CUTS THE WHITE CRYSTALS", 136, FROST, -1); }
+    }
 }
 
 fn draw_tile_one(t: i64, wx: i64, wy: i64, ping: i64) {
@@ -3531,6 +3563,7 @@ fn render_dive() {
 
     draw_world_entities();
     draw_dive_hud();
+    draw_coach();
     draw_toast();
 
     if (g_minimap) {

@@ -2344,7 +2344,8 @@ fn draw_overlays() {
         let nx: i64 = g_layout_id == 0 ? 50 : (g_layout_id == 1 ? 48 : (g_layout_id == 2 ? 54 : 46));
         cursor(nx, 71);
         maze_draw_name(g_layout_id);
-        center_txt("READY!", 80, SPARK, VOID);
+        // (the goal in words until the first maze was cleared)
+        center_txt((g_stage == 1 && g_best_stage <= 1) ? "EAT EVERY DOT!" : "READY!", 80, SPARK, VOID);
     } else if (g_mode == M_CLEAR) {
         draw_panel(30, 58, 100, 28, AMBER, SPARK);
         center_txt("STAGE CLEAR!", 65, GLOW, CINDER);

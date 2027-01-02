@@ -5323,9 +5323,22 @@ fn draw_particles() {
     light(-1);
 }
 
+// the very first lesson points at the plug until it is cut (the dirt of build_pz1)
+const PZ1_PLUG_X: i64 = 24;
+const PZ1_PLUG_Y: i64 = 16;
+fn draw_first_arrow() {
+    if (g_pz != 0 || g_grid[PZ1_PLUG_Y * GW + PZ1_PLUG_X] as i64 != M_DIRT) { return; }
+    let x: i64 = PLAY_X + (PZ1_PLUG_X + 3) * CS + 1 + ((g_tick / 12) % 3);
+    let y: i64 = PLAY_Y + PZ1_PLUG_Y * CS + 1;
+    color(SPARK);
+    for (let mut i: i64 = 0; i < 5; i += 1) { line(x + i, y - i, x + i, y + i); }
+    rect(x + 5, y - 1, 7, 3);
+}
+
 fn draw_cursor() {
     let pulse: bool = ((g_tick / 8) & 1) == 0;
     light(100);
+    draw_first_arrow();
 
     // Highlight ALL linked gates of hovered gate's color
     if (g_mode == MODE_PLAY && g_hover_gate >= 0) {
@@ -5606,7 +5619,7 @@ fn draw_toast_banner() {
     } else if (g_toast_kind == 10) {
         center_text("TRY AGAIN", y + 3, AMBER, -1);
     } else if (g_toast_kind == 9) {
-        center_text("NOTHING TO CUT THERE", y + 3, FLAME, -1);
+        center_text(g_pz == 0 ? "MOVE TO THE RED PLUG FIRST" : "NOTHING TO CUT THERE", y + 3, FLAME, -1);
     } else if (g_toast_kind == 6) {
         color(SPARK);
         cursor(12, y + 3);
@@ -7249,7 +7262,12 @@ fn tick_title() {
         }
     }
 
+    color(MIST);
+    cursor(37, 90);
+    text("UP DOWN: CHOOSE  A: GO");
+
     let st: i64 = total_stars();
+    if (st <= 0) { color(VOID); rect(36, 100, 88, 9); }
     if (st > 0) {
         color(GLOW);
         cursor(50, 102);

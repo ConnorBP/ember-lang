@@ -32,10 +32,10 @@ fn reloaded() {
 
 @on_tick
 fn tick() {
-    if (btn(0)) { x -= 1; }    // LEFT
-    if (btn(1)) { x += 1; }    // RIGHT
-    if (btn(2)) { y -= 1; }    // UP
-    if (btn(3)) { y += 1; }    // DOWN
+    if (btn(0) && x > 0)   { x -= 1; }    // LEFT, as far as the edge of the picture
+    if (btn(1) && x < 154) { x += 1; }    // RIGHT
+    if (btn(2) && y > 20)  { y -= 1; }    // UP
+    if (btn(3) && y < 122) { y += 1; }    // DOWN
     if (btnp(4)) { voice(0, 8); beep(440 + rnd(440), 80); }   // A
     if (btnp(5)) { hue = 9 + (hue - 8) % 6; }                 // B
 
