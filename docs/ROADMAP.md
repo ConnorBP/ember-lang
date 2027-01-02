@@ -3256,6 +3256,8 @@ The web runs carts on the ThinIR interpreter. The module is 4.4 MB (1.35 MB gzip
 
 **Order:** 1 first, because it speeds up every cart. 2 runs alongside. Then 3, 4 and 5, each after a fresh measurement.
 
+**Measured again and finished 2027-01-02** (`docs/planning/plan_WEB_RUNTIME.md`): with step 1 a tick takes 0.05 ms, so loading (4) came first and was built; the worker (3) was tried, measured and not built; SIMD (5) is not needed.
+
 ## Console Tick Budget Measured on the ANS13 (user-requested 2026-12-22)
 
 The user, 2026-12-22: "We should increase our work per tick rule based on the actual performance metric of the AS13" (the ANS13: Cortex-A35, native JIT).
@@ -4430,3 +4432,13 @@ Open points: `TODO.md`, same title.
 - **Lesson about falling back quietly:** a way back that is always right is never noticed. It has to say how often it is taken.
 
 Open points: `TODO.md`, "Functions the interpreter did not decode".
+
+## The web console: what a player waits for (2027-01-02, branch `perf/web-runtime`)
+The user, 22 December: "What can we do to optimize our web runtime?" The three steps that were left of the five are done or decided: `docs/planning/plan_WEB_RUNTIME.md`.
+- **For a player:** on a cheap phone with a slow line (measured in a slowed browser) the first picture of Ridge Run comes after 9.4 s instead of 14.4, at the next visit after 3.0 instead of 4.1, and at the first visit after an update of the site after 4.2 instead of 13.2. The first seconds of play no longer stutter.
+- **How:** the program is a file of its own that the browser compiles while it arrives; nothing else uses the line before the first picture; less to fetch; and what a start works out about a game is kept.
+- **Not built, with numbers:** the console in a worker. It helps only when the page around it is busy, and a player's page is not any more.
+- **Lesson about measuring a slow line:** the browser's own slowed network gives every part of a page a line of its own. The worker that took the line from the program the player waited for was invisible until both went through one.
+- **Lesson about old plans:** the list had the worker before loading because a tick took 7 ms when it was written. The step before it had made that 0.05.
+
+Open points: `TODO.md`, "The web console: what a player waits for".

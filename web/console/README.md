@@ -61,7 +61,7 @@ LIST says where a file goes its own way (the last lines of all 29 games together
 
 **Where the games live.** The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened
 (`carts/<id>.ember`, a copy of `console/carts/<id>.ember`), and quietly after the first picture, so that an open page plays without a network. `carts/index.json`
-lists them with the length and the SHA-256 of each; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated
+lists them with the length and the SHA-256 of each; they are fetched ahead as bytes, and read when one is opened; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated
 site can never mix versions, and a game that fails the check leaves the player in the launcher with a notice on the page and a line in the log. `node tools/build_web_carts.cjs` writes the folder
 (committed; `--check` exits 1 when it is stale and `tools/check_console_web.sh` runs it). The module still holds each game's name, icon and the first 4096 bytes of its text
 (the `@cart.*` header), so a changed game needs a new module only when its header or icon changed (`tools/console_inputs_hash.sh`). A module that still holds every text
@@ -94,6 +94,21 @@ said in a notice on the page, and a launcher that runs is left as it was.
 - Share takes the place of the toolbar's Copy and Copy cart buttons, so the toolbar wraps at the same window widths as it did before Share existed, with the web font or without it (`share_check` compares the row of every toolbar item with Copy put back in Share's slot, at every width from 600 to 1600 px in 1 px steps, at 800 and 1000 px high). On the desktop toolbar, not in the embed, the cart picker is at most 14em wide (130 px in an embed); a cart's name is unique among your carts and the shipped ones.
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
   and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy whole cart is the text route there.
+
+## What is loaded when
+
+`docs/planning/plan_WEB_RUNTIME.md` has the measurements and the reasons; `web/console/page_load.js` (`EP.Load`) is the code. The parts of it that staging makes (`tools/stage_console_site.sh`) are on the
+published site only: the page in this folder loads `ember_console.js`, one file with everything in it, and works the same.
+
+- **The program** is published in two halves, `ember_console.wasm` and the script around it, `ember_console_page.js` (`tools/pwa/stage_program.py`). A small script in the page's head (`tools/pwa/page_start.js`)
+  asks for them, for the list of games and for the game in the address before any other script runs. Both halves carry the digits of their build and lie under them; when the two differ or one does not come, the page takes `ember_console.js`.
+- **Scripts and styles** are published without comments and indentation (`tools/pwa/thin_scripts.py`, checked by `console/tests/thin_scripts_test.cjs`). The sources are these files.
+- **After the first picture** (the page says `ember-shown` on `document`): the worker is registered, and the other games are fetched ahead, as bytes. A frame fetches none ahead.
+- **When opened:** the docs, the Music tool, the sprite, map and palette panels. `EP.Load.group(['a.js', 'b.js'], loadScript)` gives a function that loads a list of files in order at its first use, for whatever else need not be there at the start.
+- **Kept from one visit to the next:** the checked and lowered form of shipped games and of the launcher (`EP.Load.made`, Cache Storage, `ember-made-<digits of the program>`). It is offered to the console just before the same text is loaded
+  again, and used only when it fits to the byte. Clearing the site's data removes it; nothing else depends on it.
+
+`tools/perf/web_load_bench.mjs` measures the first visit, the second and the one after an update on a slowed line and processor.
 
 ## Carts and saves
 
@@ -173,7 +188,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   serve `dev/` and this README.
 - **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles; it also stamps the script and stylesheet URLs with `?v=<content hash>`). No special headers are needed: there are no threads,
   so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
-  MIME type is needed. The staged `sw.js` needs no header either (a browser's update check fetches it past the HTTP cache), and a browser reads `manifest.webmanifest` whatever its type.
+  MIME type is needed (the published site also has the program as `ember_console.wasm`; served under any other type it works, too, only the browser begins to compile it a little later). The staged `sw.js` needs no header either (a browser's update check fetches it past the HTTP cache), and a browser reads `manifest.webmanifest` whatever its type.
 
 ## Progressive Web App
 
@@ -181,9 +196,9 @@ The deployed site (and only it) installs as an app and runs offline. `tools/stag
 staged copy: `manifest.webmanifest` and `icons/` (drawn by `node tools/pwa/make_icons.cjs`, which `--check` compares with the committed PNGs),
 the manifest, theme-colour and Apple home-screen tags in `index.html`, one inline script that registers `sw.js` (https or localhost only,
 never in a frame or with `embed=1`), and `sw.js` itself, generated from `tools/pwa/sw_template.js` with the staged files' content hash as its
-version and every staged file except the 3 MB wasm2js fallback as its precache list. `web/console/` has none of this: a dev server, the page
+version and every staged file except the program's two single-file forms (`ember_console.js`, which is there in two halves, and the wasm2js fallback) as its precache list. It is registered after the first picture and fetches four files at a time. `web/console/` has none of this: a dev server, the page
 checks and the artifact mirror never meet a worker. The worker takes over only when the app is next opened (no skipWaiting, no clients.claim), so
-an open game keeps its files; navigations go to the network first and fall back to the cached page, scripts and styles come from the cache.
+an open game keeps its files; navigations go to the network first and fall back to the cached page (also after four seconds without an answer), scripts and styles come from the cache. What lies under digits of its own content, the program and the games, is taken from the version before when an update left it as it was.
 `console/tests/pwa_site_test.cjs` (run by `tools/check_console_web.sh`) checks the staged parts; `tools/page_check/pwa_check.mjs` runs the
 worker in a browser, offline included (see its header for how). Update the icons by editing `make_icons.cjs` and running it; commit the PNGs.
 
