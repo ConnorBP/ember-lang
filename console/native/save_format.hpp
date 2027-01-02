@@ -426,7 +426,31 @@ inline SaveNote read_save_note(const fs::path& base) {
     n.any = true; n.game = t.substr(0, a); n.follows = t.substr(a + 1, b - a - 1);
     return n;
 }
+// Worlds that were erased while the game's folder could not be written (region_store.hpp): the markers beside the note, `<stem>.epr<world>_erased`, and their worlds.
+inline std::string region_stem(int64_t world) { return ".epr" + std::to_string(world) + "_"; }
+inline fs::path region_erased_marker(const fs::path& base, int64_t world) { fs::path p = base; p.replace_extension(region_stem(world) + "erased"); return p; }
+inline std::vector<int64_t> region_erased_worlds(const fs::path& base) {
+    fs::path probe = base;
+    probe.replace_extension(".epr");
+    const fs::path dir = probe.has_parent_path() ? probe.parent_path() : fs::path(".");
+    const std::string head = probe.filename().string(), tail = "_erased";
+    std::vector<int64_t> worlds;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.size() <= head.size() + tail.size() || name.compare(0, head.size(), head) != 0 || name.compare(name.size() - tail.size(), tail.size(), tail) != 0) continue;
+        const std::string num = name.substr(head.size(), name.size() - head.size() - tail.size());
+        errno = 0;
+        const long long w = std::strtoll(num.c_str(), nullptr, 10);
+        if (errno == 0 && std::to_string(w) == num) worlds.push_back(int64_t(w));
+    }
+    return worlds;
+}
+// A note that passes to another game, or that is made where none was, first takes the markers away: one counts only as long as the note beside it has said without a break whose it is.
+// (The game it came from may have been built on since, in land that no marker of before knows about.)
 inline bool write_save_note(const fs::path& base, const std::string& game, const std::string& follows) {
+    if (const SaveNote n = read_save_note(base); !n.any || n.game != game)
+        for (int64_t w : region_erased_worlds(base)) { std::error_code ec; fs::remove(region_erased_marker(base, w), ec); }
     const std::string t = game + "\n" + follows + "\n";
     return atomic_write_file(save_note_path(base), reinterpret_cast<const uint8_t*>(t.data()), t.size());
 }
@@ -451,20 +475,19 @@ inline fs::path other_save_base(const SaveTarget& t) {
     const SaveNote n = read_save_note(saves_folder_base(t));
     return n.any && n.game == game_path_of(t) ? saves_folder_base(t) : fs::path();
 }
-struct SavePlaces { fs::path base, other; bool other_fixed = false; };   // base: where saves are written; other: see other_save_base; other_fixed: that place cannot be written
-inline SavePlaces save_places(const SaveTarget& t) { return SavePlaces{resolve_save_paths(t).primary, other_save_base(t), !t.prefer_sibling}; }
+struct SavePlaces { fs::path base, other; bool other_fixed = false; std::string game; };   // base: where saves are written; other: see other_save_base; other_fixed: that place cannot be written; game: its path, as the note names it
+inline SavePlaces save_places(const SaveTarget& t) { return SavePlaces{resolve_save_paths(t).primary, other_save_base(t), !t.prefer_sibling, game_path_of(t)}; }
 // Saves of this game are being written into the saves folder: the note says whose they are. (A save that lies there without a note, from a version before the notes, counts as the newer one
-// as it did then.)
-inline void note_saves_folder(const SaveTarget& t) {
-    if (t.prefer_sibling || !has_two_places(t)) return;
+// as it did then.) True: the note is this game's now.
+inline bool note_saves_folder(const SavePlaces& p) {
+    if (!p.other_fixed || p.other.empty()) return false;
     std::lock_guard<std::mutex> lk(save_note_mutex());
-    const fs::path base = saves_folder_base(t);
-    const SaveNote n = read_save_note(base);
-    const std::string game = game_path_of(t);
-    if (n.any && n.game == game) return;
+    const SaveNote n = read_save_note(p.base);
+    if (n.any && n.game == p.game) return true;
     std::error_code ec;
-    write_save_note(base, game, !n.any && fs::exists(base, ec) ? save_mark(sibling_epsav_path(t.script_path)) : kFollowsNothing);
+    return write_save_note(p.base, p.game, !n.any && fs::exists(p.base, ec) ? save_mark(p.other) : kFollowsNothing);
 }
+inline void note_saves_folder(const SaveTarget& t) { if (!t.prefer_sibling && has_two_places(t)) note_saves_folder(save_places(t)); }
 
 // from_other (may be null): the newer save was the one in the place that is not written now.
 inline bool load_save_slots(const SaveTarget& target, int32_t* out_slots, int nslots, bool* from_other = nullptr) {

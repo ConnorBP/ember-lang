@@ -272,6 +272,7 @@ int main() {
             std::string why;
             check(s.has("jit.booting"), "a running owner's marker is not deleted by a second instance");
             check(!g2.quarantined(K1, &why) && g2.interp_once_key().empty(), "a running owner's marker costs no interpreter load");
+            check(!g2.last_run_broke(), "nor does it say that the last run broke");
         }
         ::kill(kid, SIGKILL);
         int st = 0;
@@ -280,6 +281,7 @@ int main() {
             JitGuard g3;
             g3.init(s.dir);
             std::string why;
+            check(g3.last_run_broke(), "a dead owner's marker says that the last run broke");
             check(g3.quarantined(K1, &why) && !s.has("jit.booting"), "control: once the owner is dead the same marker is stale (one interpreter load, removed)");
         }
         // a marker with a pid that is not running (or an old marker with no pid line) is stale too
@@ -313,6 +315,9 @@ int main() {
         JitGuard g3;
         g3.init(so.dir);
         check(g3.strikes(K1) == 0 && !so.has("jit.crashed"), "a crash record without a marker is an orphan: no strike, removed");
+        check(g.last_run_broke() && g2.last_run_broke() && g3.last_run_broke(), "a stale marker, a record of another key and a record alone each say that the last run broke");
+        g3.init(so.dir);
+        check(!g3.last_run_broke(), "and the start after that says nothing of it");
     }
 
     // ---- a stack overflow: the handler runs on the alternate stack, so the record is still written ----
@@ -388,6 +393,7 @@ int main() {
             std::string why;
             check(g.strikes(K1) == 0, "a crash at level 2 is not a strike");
             check(!g.quarantined(K1, &why) && g.interp_once_key().empty(), "a crash at level 2 costs no interpreter load");
+            check(g.last_run_broke(), "but it says that the last run broke (the images of the carts go)");
             check(g.level0_only(K1) && !g.level0_only(K2) && !g.level0_only(K3), "the crashed key is at level 0, others are not");
             CartSource c;
             c.id = "cart";

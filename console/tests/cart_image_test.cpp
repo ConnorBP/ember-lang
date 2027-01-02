@@ -6,12 +6,15 @@
 //   * A hot swap onto a module that came from an image keeps what a hot swap keeps.
 //   * The store: a file with any byte changed, cut short, made longer, of another device, another build, another text or other switches, a link, a folder in its place, a file with a right plain
 //     checksum but made without the key: none of them is used, the cart is compiled from its text, and the bad file is gone. The control: the untouched file is used.
+//   * What the store keeps: a build takes the files of other builds away and nothing else, a new file is never the first to go because the clock stands before the dates of the old ones (the
+//     shader programs too), and on a card with less than 64 MB free nothing is stored.
 //   * The reader alone, without the key's protection, on thousands of damaged images: it refuses or reads, it never reads outside the bytes and never ends the program (run with a sanitizer, too).
 #include "cart_image.hpp"
 #include "cart_store.hpp"
 #include "ember_console.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -224,8 +227,12 @@ static void store(const std::string& src0, const std::string& dir) {
     check(!x.image && st.taken == 0 && differs(plain, x).empty(), "the whole folder in another device: not used");
     x = start(device, std::string(20, 'c'), src, &st);
     check(!x.image && st.taken == 0 && differs(plain, x).empty(), "the whole folder with another build of the program: not used");
+    check(fs::exists(sub) && files() == 1, "and it took the images of the build before away");
     x = start(device, build, src, &st);
-    check(x.image, "control: what the first device stored is still good for it");
+    check(!x.image && st.made == 1, "the first build again: compiled, and stored");
+    start("test device 2", build, src, &st);
+    x = start(device, build, src, &st);
+    check(x.image, "control: what the first device stored is still good for it after the second one's start");
     // another text, if only by a letter of a comment
     std::string t2 = src; t2.back() = ' ';
     x = start(device, build, t2, &st);
@@ -267,6 +274,94 @@ static void store(const std::string& src0, const std::string& dir) {
     {   // no number of the device, no build: no store
         CartStore s;
         check(!s.open(sub, "", build) && !s.open(sub, device, "") && !s.open("", device, build), "without the device's number, the build or a folder there is no store");
+    }
+}
+
+// What the store keeps and what it takes away. The bytes are any bytes here: only the files matter.
+static void keeping(const std::string& dir) {
+    const std::string sub = dir + "/keeping", device = "test device 1", old_build(20, 'b'), build(20, 'c');
+    const auto text = [](int k) { return "game " + std::to_string(k); };
+    const auto put = [&](CartStore& s, int k, size_t n) { s.put(text(k), "", std::vector<uint8_t>(n, uint8_t(k))); };
+    const auto found = [&](CartStore& s, int from, int to) { int n = 0; for (int k = from; k < to; ++k) { std::vector<uint8_t> b; n += s.get(text(k), "", b); } return n; };
+    const auto names = [&](const std::string& head) { std::vector<std::string> v; for (const auto& e : fs::directory_iterator(sub)) { const std::string n = e.path().filename().string(); if (n.rfind(head, 0) == 0) v.push_back(n); } return v; };
+    const auto years_ahead = [&] { for (const std::string& n : names("")) fs::last_write_time(sub + "/" + n, fs::file_time_type::clock::now() + std::chrono::hours(24 * 365 * 3)); };   // the clock stands before every date here
+    const size_t size = 100 * 1000;
+    {   // ten games of the build before, then an update while the clock is behind
+        CartStore s;
+        check(s.open(sub, device, old_build), "the store of the old build opens");
+        for (int k = 0; k < 10; ++k) put(s, k, size);
+        check(s.stats().made == 10 && found(s, 0, 10) == 10, "control: the old build finds its ten images");
+    }
+    const std::string digits = "0123456789abcdef0123456789abcdef";
+    const std::vector<std::string> old_form = {"ci_" + digits + ".bin", "ci_" + digits + ".bin.tmp", "ci_01234567_" + digits + ".bin.tmp"};
+    const std::vector<std::string> not_ours = {"ci_notes.txt", "ci_" + digits + ".bin.old", "ci_" + digits + "0.bin", "ci_0123456_" + digits + ".bin", "ci_01234567-" + digits + ".bin", "my_ci_" + digits + ".bin", "sp_" + digits + ".bin", "CI_" + digits + ".bin"};
+    for (const auto& l : {old_form, not_ours}) for (const std::string& n : l) write_file(sub + "/" + n, {1, 2, 3});
+    const std::string folder = "ci_76543210_" + digits + ".bin";
+    fs::create_directory(sub + "/" + folder);
+    years_ahead();
+    {
+        CartStore s;
+        check(s.open(sub, device, build), "the store of the new build opens");
+        s.set_cap(1300 * 1000);   // room for the ten of one build, not for those of two
+        check(found(s, 0, 10) == 0 && names("ci_").size() > 15, "the new build finds none, and looking takes nothing away");
+        put(s, 0, size);
+        bool gone = true, stay = fs::is_directory(sub + "/" + folder);
+        for (const std::string& n : old_form) gone = gone && !fs::exists(sub + "/" + n);
+        for (const std::string& n : not_ours) stay = stay && fs::exists(sub + "/" + n);
+        check(gone && found(s, 0, 1) == 1, "its first image takes the files of the builds before away, also those without a mark");
+        check(stay && fs::exists(sub + "/key.bin"), "and nothing else: names we do not make, a folder and the key stay");
+        for (int k = 1; k < 10; ++k) put(s, k, size);
+    }
+    {
+        CartStore s;
+        s.open(sub, device, build);
+        check(found(s, 0, 10) == 10, "the next start finds all ten");
+    }
+    years_ahead();
+    {   // the same build, more games than the cap has room for, the clock behind: the oldest go, never the newest
+        CartStore s;
+        s.open(sub, device, build);
+        s.set_cap(1300 * 1000);
+        for (int k = 10; k < 16; ++k) put(s, k, size);
+        check(found(s, 10, 16) == 6, "six more with the clock before all dates: each of the six stays (" + std::to_string(found(s, 10, 16)) + ")");
+        const int old_ones = found(s, 0, 10);
+        check(old_ones >= 4 && old_ones < 10, "and old ones went for them (" + std::to_string(old_ones) + " are left)");
+    }
+    {   // the card is nearly full: the saves come first
+        CartStore s;
+        s.open(sub, device, build);
+        uint64_t left = (64ull << 20) + size - 1;
+        s.room = [&](const std::string&) { return left; };
+        put(s, 20, size);
+        check(s.stats().made == 0 && found(s, 20, 21) == 0, "no image is stored when less than 64 MB would stay free");
+        check(found(s, 10, 16) == 6, "what is stored is read all the same");
+        ++left;
+        put(s, 20, size);
+        check(s.stats().made == 1 && found(s, 20, 21) == 1, "control: with a byte more it is");
+        left = 0;
+        put(s, 21, 1);
+        check(s.stats().made == 1, "nor when nobody knows how much is free");
+        CartStore t;
+        t.open(dir + "/never/made", device, build);
+        t.room = s.room;
+        t.put("a", "", {1});
+        check(!fs::exists(dir + "/never"), "and then no folder is made either");
+        CartStore real;
+        check(real.room(dir + "/never/made") > 0, "the room is that of the card the folder will lie on");
+        check(real.room("no_such_folder_here") > 0, "also for a folder named from here");
+    }
+    {   // the shader programs are kept by the same rules (their names have no build: a program's text and the driver make them)
+        ember::display::ProgramCache pc;
+        pc.set_dir(dir + "/programs");
+        const auto key = [](int k) { return ember::display::ProgramCache::KeyBuilder().add("text " + std::to_string(k)).done(); };
+        const std::vector<uint8_t> code(1000, 7);
+        for (int k = 0; k < 10; ++k) pc.store(key(k), "driver", 1, code.data(), code.size());
+        for (const auto& e : fs::directory_iterator(dir + "/programs")) fs::last_write_time(e.path(), fs::file_time_type::clock::now() + std::chrono::hours(24 * 365 * 3));
+        pc.set_cap(11 * 1000);
+        for (int k = 10; k < 15; ++k) pc.store(key(k), "driver", 1, code.data(), code.size());
+        int have = 0;
+        for (int k = 10; k < 15; ++k) { uint32_t f = 0; std::vector<uint8_t> b; have += pc.load(key(k), "driver", f, b); }
+        check(have == 5, "five shader programs stored with the clock before all dates: each stays (" + std::to_string(have) + ")");
     }
 }
 
@@ -344,6 +439,7 @@ int main(int argc, char** argv) {
         hot_swap(small);
         sip();
         store(small, t);
+        keeping(t);
         hostile_reader(small, rounds);
         int big = 0;
         for (const auto& c : all) if (c.second.size() > 100000 && c.second.size() < 400000 && big < 2) { ++big; hostile_reader(c.second, rounds / 20); }

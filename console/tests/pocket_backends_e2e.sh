@@ -219,6 +219,32 @@ e="$(crun_copy)"; echo "$e" | grep -qE "$JITRE" && ok "copy: then the JIT again"
 crash_copy; e="$(crun_copy)"
 case "$e" in *'quarantined after 2 crashes'*) ok "copy: two crashes across two different copies of the binary quarantine the cart" ;; *) bad "copy, after two crashes: $e" ;; esac
 
+# ---- 4c. the images of the carts (console/native/cart_store.hpp): after a crash, at whatever level, none of them is used again -------
+IM="$T/im"; mkdir -p "$IM/scripts" "$IM/saves"
+{ cat "$FIX/pocket_e2e_hello.ember"; for i in $(seq 1 700); do echo "// a line of a long text: only a large cart has an image"; done; } > "$IM/scripts/hello.ember"
+irun() { EMBER_CART_IMAGES=on EMBER_LOAD_TIMING=1 run --scripts-dir "$IM/scripts" --saves-dir "$IM/saves" --cart hello --seed 42 "$@" 2>&1 >/dev/null | grep 'cart images'; }
+images() { find "$IM/cart_images" -name 'ci_*.bin' 2>/dev/null | wc -l | tr -d ' '; }
+e="$(irun --jit-level 2 --ticks 400)"
+if [ "$(images)" = 0 ]; then
+    echo "skip: no image is stored here (no number of the device, or the program has no build number): $e"
+else
+    for lv in 2 0; do
+        irun --jit-level $lv --ticks 400 >/dev/null
+        e="$(irun --jit-level $lv --ticks 400)"
+        case "$e" in *' taken=1 '*) ok "control: a start after clean runs takes the cart from its image (level $lv)" ;; *) bad "no image was used before the crash (level $lv): $e" ;; esac
+        ( export EMBER_POCKET_JIT_CLEAN_TICKS=100000000 EMBER_CART_IMAGES=on
+          exec ${RUNNER_ARGS[@]+"${RUNNER_ARGS[@]}"} "$BIN" --headless --no-audio --scripts-dir "$IM/scripts" --saves-dir "$IM/saves" --cart hello --seed 42 \
+              --jit-level $lv --ticks 100000000 >/dev/null 2>&1 ) &
+        QPID=$!
+        for i in $(seq 1 200); do [ -e "$IM/saves/jit.booting" ] && break; sleep 0.05; done
+        grep -q "^level $lv\$" "$IM/saves/jit.booting" || bad "the marker does not name level $lv: $(cat "$IM/saves/jit.booting")"
+        kill -SEGV "$QPID" 2>/dev/null; wait "$QPID"
+        [ "$(images)" = 1 ] || bad "the crash itself took the image away (level $lv)"
+        e="$(irun --jit-level $lv --ticks 5)"
+        case "$e" in *' taken=0 refused=0 made=1'*) ok "after a crash at level $lv the image is forgotten: compiled from the text, and a new one is stored" ;; *) bad "after a crash at level $lv: $e" ;; esac
+    done
+fi
+
 # ---- 5. PERF -------------------------------------------------------------------------------------------------------------------
 new_scripts "$T/p"; cp "$FIX/pocket_e2e_hello.ember" "$T/p/hello.ember"
 e="$(EMBER_POCKET_PERF=1 run --scripts-dir "$T/p" --saves-dir "$T/p_sv" --cart hello --seed 42 --ticks 120 2>&1 >/dev/null)"

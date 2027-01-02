@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -124,11 +125,13 @@ class ProgramCache {
     return true;
   }
 
-  // Keep the folder under the cap: remove the oldest files of ours (sp_*.bin and left-over sp_*.tmp), one by one by name; `keep` stays.
+  // Keep the folder under the cap: remove the oldest files of ours (sp_*.bin and left-over sp_*.tmp), one by one by name; `keep`, the one just stored, stays.
+  // It is the newest whatever the clock says: a clock that stands before the dates of the older files (a handheld whose battery was empty) would make every new file the first to go.
   void trim(const std::string& keep = std::string()) const {
     struct E { std::string name; uint64_t size; std::filesystem::file_time_type t; };
     std::vector<E> v;
     uint64_t total = 0;
+    std::filesystem::file_time_type newest = std::filesystem::file_time_type::min(), kept = newest;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec)) {
       const std::string n = it->path().filename().string();
@@ -137,10 +140,12 @@ class ProgramCache {
       const uint64_t sz = (uint64_t)it->file_size(e2);
       const auto tm = it->last_write_time(e3);
       if (e2 || e3) continue;
+      (n == keep ? kept : newest) = std::max(n == keep ? kept : newest, tm);
       E e{n, sz, tm};
       total += e.size;
       v.push_back(e);
     }
+    if (!keep.empty() && kept < newest) std::filesystem::last_write_time(dir_ + "/" + keep, newest + std::chrono::seconds(2), ec);   // (two: the step of the clock of a FAT card)
     if (total <= cap_) return;
     std::sort(v.begin(), v.end(), [](const E& a, const E& b) { return a.t != b.t ? a.t < b.t : a.name < b.name; });
     for (const E& e : v) {
