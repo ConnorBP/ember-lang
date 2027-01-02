@@ -107,10 +107,8 @@ fn fx_dmean(a: f64, b: f64, dm: f64) -> f64 {
 }
 
 @realtime
-fn fx_tick(ch: i64, x: f64) -> f64 {
-    let b: i64 = ch * 32;
-    let g2: f64 = 2.0 * fx_g;
-    let r2: f64 = fx_c[0];                     // 2R = 1/Q
+fn prism_sample(b: i64, x: f64, g1: f64, r2: f64) -> f64 {
+    let g2: f64 = 2.0 * g1;
     let bp0: f64 = fx_st[b];
     let lp0: f64 = fx_st[b + 1];
     let h0: f64 = fx_st[b + 2];
@@ -120,7 +118,6 @@ fn fx_tick(ch: i64, x: f64) -> f64 {
     let mut lo: f64 = c - w;
     let mut hi: f64 = c + w;
     // start from the solution of the small-signal (plain trapezoid) step: exact for small signals, close otherwise
-    let g1: f64 = fx_g;
     let mut h: f64 = (c - g1 * (r2 * h0 + 2.0 * bp0 + g1 * h0)) / (1.0 + r2 * g1 + g1 * g1);
     if (h < lo) { h = lo; }
     if (h > hi) { h = hi; }
@@ -154,11 +151,23 @@ fn fx_tick(ch: i64, x: f64) -> f64 {
     // the states from the converged hp
     bp = bp0 + g2 * fx_mean(h0, h);
     lp = lp0 + g2 * fx_mean(bp0, bp);
+    // (flushed by a compare, not on the grid of the other filters: on a grid this step does not come to rest in silence, it turns at 1e-23)
     fx_st[b] = fl_flush(bp);
     fx_st[b + 1] = fl_flush(lp);
     fx_st[b + 2] = fl_flush(h);
     if (fx_c[1] > 0.5) { return r2 * bp; }
     let m: f64 = fx_c[2];
     return (1.0 - m) * lp + m * h;
+}
+
+@realtime
+fn fx_core(ch: i64, cnt: i64, sh: i64) -> void {
+    let b: i64 = ch * 32;
+    let r2: f64 = fx_c[0];                     // 2R = 1/Q
+    let mut j: i64 = 0;
+    while (j < cnt) {
+        fx_u[j] = prism_sample(b, fx_u[j], fx_gv[j >> sh], r2);
+        j = j + 1;
+    }
 }
 // @filter-core end

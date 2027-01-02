@@ -4373,6 +4373,18 @@ The owner loved the new water and wished for more life in it (`feat/ll-water`). 
 
 Open points: `TODO.md`, "Cairnlight: water that lives".
 
+## The Sound Thread of the Handheld (2027-01-01)
+The two games that are played most paid nearly a quarter of a core for their sound. They pay a third of that now, and sound the same (`perf/sound-thread`).
+- **Where it went:** a third of the filter was its equations. The rest was work for every sample that is the same for thousands of them, and a generator that carried every number to the stack and back.
+- **Lesson about the brake:** the script came first, and the filter took a third of what it took. What was left was the language's, and mending that made it a third again.
+- **Lesson about fractions:** an equation with ten divisions may need one. Carry the fraction along and divide at the end.
+- **Lesson about proof:** parts were compared one by one, each before the next was touched. So the one tune of 152 that stood out for a while could be explained in a minute: a compressor that tips on a last digit.
+- **Lesson about exact tests:** before one is loosened, ask who relies on it. The synth gave the same bits for blocks of any size; runs of frames broke that, the synth's own test was softened, and the music plugin's test, which had built a promise on it, found it a day later. It is exact again and costs nothing one can measure.
+- **Lesson about a hot address:** it says where, not why.
+- **Next:** the way from our samples to the speaker, which is the larger half now: a thread that sleeps in silence, and no second thread that looks for sound cards.
+
+Open points: `TODO.md`, "The sound thread of the handheld".
+
 ## Scoreboards for the Last Two Games (2027-01-01)
 Ember Brawl and Wildfire Karts have their global scoreboards (`feat/two-boards`). With them every game has one in which a number says something about the player; `plan_MORE_SCOREBOARDS.md` says why ROOM 404 and Cairnlight have none.
 - **A ladder is a distance first.** The score of the cards alone would have put a clean loser above a tired winner, and would have paid for stopping in front of the king. A fight won is worth more than any points, and the number is taken where a fight is won, so there is never a reason not to try again.

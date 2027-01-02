@@ -9,6 +9,8 @@
 // callback, and on the ANS13 (dmix, callbacks in back-to-back pairs every ~21.3 ms) notes from
 // ticks 16.7 ms apart snapped to a 21.3 ms grid ("chunky").
 //
+// The loops over the samples are in pocket_audio_kern.hpp (four at a time), the voices and the master compressor work in runs of up to 64 and 32.
+//
 // Voice rendering follows the web engine (web/console/audio.js playOne() as Web Audio renders it; see
 // pocket_audio_dsp.hpp and docs/planning/plan_NATIVE_AUDIO_PARITY.md): noise is a looped 1 s white-noise buffer read at
 // playbackRate f/440 through a lowpass biquad, square/pulse/triangle/saw are band-limited wavetables, the gain
@@ -86,7 +88,7 @@ struct LaneHook {
                               int /*duck_amt*/, int /*duck_rel_ms*/, uint32_t /*kick_trig*/) {}
 };
 
-struct Voice {
+struct VoiceState {
     int lane = 0;           // 0 = dry, 1..3 = the lead, bass or arpeggio bus of a filter
     int mix_lane = 0;       // 0 = untagged, 1..4 = lead/bass/arp/pad, 5 = drums-kick, 6 = drums-snare/hat
     bool active = false;
@@ -107,6 +109,16 @@ struct Voice {
     uint64_t born = 0;
     double sweep_end = 0.0; // frame at which the pitch sweep ends: d for a plain note, the glide for a slide (plan_MUSIC_SLIDE 7)
     double level = 0.0;     // the envelope level of the last frame rendered (the start of a continuation's linear move)
+};
+
+// A voice is worked out in runs of kRun frames counted from its note's own first frame, whatever blocks the caller asks for, so that the sound
+// does not depend on how it is cut (the music plugin promises that, and so does a bounce against what was heard). When a block ends inside a run,
+// the state is already the one at the run's end, `left` frames lie ready at the end of `ahead`, and `at` is the state the run began with.
+struct Voice : VoiceState {
+    static constexpr int kRun = 64;      // frames of one voice at once (a multiple of four; the position in the table starts exact in each run)
+    int left = 0, run = 0;
+    VoiceState at;
+    alignas(16) float ahead[kRun];
 };
 
 class AudioScheduler {
@@ -143,7 +155,7 @@ public:
     explicit AudioScheduler(int sample_rate)
         : sr_(std::clamp(sample_rate, kMinRate, kMaxRate)), reanchor_ahead_(sr_ / 10),
           base_lead_(int(std::lround(0.012 * sr_))), max_burst_(int(int64_t(1500) * sr_ / 44100)),
-          sh_(&detail::shared_for(sr_)) { comp_.init(float(sr_)); comp_.learn_rest(); }
+          sh_(&detail::shared_for(sr_)), table_bits_(sh_->tables.size == 16384 ? 14 : sh_->tables.size == 2048 ? 11 : 12) { comp_.init(float(sr_)); comp_.learn_rest(); }
     int sample_rate() const { return sr_; }
     int base_lead() const { return base_lead_; }
     int max_burst() const { return max_burst_; }
@@ -641,6 +653,7 @@ private:
                 }
             }
             slot = (oldest_music >= 0) ? oldest_music : oldest_any;
+            voice_settle(voices_[slot]);
             if (voices_[slot].level > 1e-3) ++cut_notes_;
         }
         const int jl = join_lane(p, true);
@@ -682,6 +695,7 @@ private:
             if (voices_[v].is_music && (oldest_music < 0 || voices_[v].born < voices_[oldest_music].born)) oldest_music = v;
         }
         const int victim = oldest_music >= 0 ? oldest_music : oldest_any;
+        voice_settle(voices_[victim]);
         if (voices_[victim].level > 1e-3) ++cut_notes_;
         return victim;
     }
@@ -698,6 +712,7 @@ private:
         if (cont) {
             slot = tie_;
             Voice& v = voices_[slot];
+            voice_settle(v);
             if (v.lane > 0 && p.lane == v.lane && hook_) hook_->start(v.lane - 1, p.fset, p.f1, false);   // settings follow; the envelope runs on (legato)
             v.env.init_ext(p.peak, v.level, p.ms, p.hold, 5.0, sr_);
             v.n = 0;
@@ -752,11 +767,7 @@ private:
         vc.level = env;
         double x;
         if (vc.wave == 4) {
-            if ((vc.n & 127) == 0) {   // k-rate playbackRate, on a grid of 128 frames from the voice's first frame
-                if (vc.f1 == vc.f0) vc.rate = noise_rate(vc.f0);
-                else if (double(vc.n) >= vc.d) vc.rate = noise_rate(vc.f1);
-                else vc.rate = noise_rate(vc.f0) * std::pow(noise_rate(vc.f1) / noise_rate(vc.f0), double(vc.n) / vc.d);
-            }
+            if ((vc.n & 127) == 0) set_noise_rate(vc, vc.n);
             const size_t len = sh.noise.size();
             const size_t i0 = size_t(vc.vri);
             const double fr = vc.vri - double(i0);
@@ -797,49 +808,165 @@ private:
         return x * env;
     }
 
-    // A tonal voice with no sweep running, `cnt` frames at once: the same arithmetic as voice_sample, in the same order, with the
-    // voice's state (read index, frame, envelope) and the table picks held in locals instead of read and written back every frame.
-    void voice_run(Voice& vc, float* out, int cnt) {
+    static constexpr int kRun = Voice::kRun;
+    // The bare wave of a tonal voice, cnt frames (a multiple of four, at most kRun): voice_sample's table reading with the position in 32 bits
+    // and float arithmetic (kern::tone). f, pitch and the position move on as they do there.
+    void wave_run(Voice& vc, float* out, int cnt) {
         const dsp::WaveTables& tb = sh_->tables;
         const int shape = (vc.wave >= 1 && vc.wave <= 3) ? vc.wave : 0;
         const float p = std::clamp(vc.pitch, 0.0f, float(tb.ranges - 1));
-        const int r1 = int(p);
-        const int r2 = r1 < tb.ranges - 1 ? r1 + 1 : r1;
-        const float tf = p - float(r1);
-        const float* hi = tb.table(shape, r1);
-        const float* lo = tb.table(shape, r2);
-        const unsigned mask = unsigned(tb.size - 1);
-        const double step = std::fmax(0.0, std::min(vc.f, 0.5 * sr_)) * tb.rate_scale;   // vc.f does not move while fmul is 1
-        dsp::Envelope en = vc.env;
-        double vri = vc.vri, env = vc.level;
-        int64_t n = vc.n;
-        for (int k = 0; k < cnt; ++k) {
-            env = en.next(n);
-            unsigned i0 = unsigned(vri);
-            const double fr = double(float(vri)) - double(i0);
-            const unsigned i1 = (i0 + 1) & mask;
-            i0 &= mask;
-            const double sh = (1 - fr) * hi[i0] + fr * hi[i1];
-            const double sl = (1 - fr) * lo[i0] + fr * lo[i1];
-            const double x = double(float((1 - tf) * sh + tf * sl));
-            vri = dsp::wrap_phase(vri + step, tb.size);
-            ++n;
-            out[k] = float(x * env);
+        const int r1 = int(p), r2 = r1 < tb.ranges - 1 ? r1 + 1 : r1;
+        kern::Tone t;
+        t.hi = tb.table(shape, r1);
+        t.lo = tb.table(shape, r2);
+        t.bits = table_bits_;
+        const double fix = double(uint64_t(1) << (32 - t.bits)), step = std::fmax(0.0, std::min(vc.f, 0.5 * sr_)) * tb.rate_scale;
+        t.ph = uint32_t(uint64_t(vc.vri * fix));
+        t.inc = uint32_t(int64_t(step * fix + 0.5));
+        t.tf = p - float(r1);
+        t.dinc = 0; t.tfs = nullptr;
+        float tfs[16];
+        double adv = step * cnt;
+        if (vc.fmul != 1.0) {      // a sweep: the steps are a geometric row, close enough to a straight one inside a short run
+            t.dinc = uint32_t(int32_t(std::lround(step * (vc.fmul - 1.0) * fix)));
+            float q = vc.pitch;                            // the pitch range moves as in voice_sample, by one float addition a frame
+            for (int k = 0; k < cnt; ++k) { tfs[k] = std::clamp(q, 0.0f, float(tb.ranges - 1)) - float(r1); q += vc.pstep; }
+            vc.pitch = q;
+            t.tfs = tfs;
+            double m = vc.fmul;
+            for (int k = cnt; k > 1; k >>= 1) m *= m;      // fmul^cnt (cnt is a power of two in a sweep)
+            adv = step * (m - 1.0) / (vc.fmul - 1.0);
+            vc.f *= m;
         }
-        vc.env = en;
-        vc.vri = vri;
-        vc.level = env;
-        vc.n = n;
+        kern::tone(t, out, cnt);
+        vc.vri += adv;
+        vc.vri -= std::floor(vc.vri / tb.size) * tb.size;
     }
-
-    // `cnt` frames of one voice (cnt <= env.stop - n) as floats in out[0, cnt): what cnt calls of voice_sample return. Noise, a running sweep and the
-    // few frames around the end of a sweep go frame by frame through voice_sample; the rest takes voice_run.
-    void voice_block(Voice& vc, float* out, int cnt) {
+    // The bare noise of a voice, cnt frames: voice_sample's arithmetic with the state in locals.
+    void noise_run(Voice& vc, float* out, int cnt) {
+        const float* nz = sh_->noise.data();
+        const size_t len = sh_->noise.size();
+        const double dl = double(len);
+        const dsp::BiquadCoeffs c = vc.bq;
+        double vri = vc.vri, x1 = vc.x1, x2 = vc.x2, y1 = vc.y1, y2 = vc.y2;
+        int64_t n = vc.n;
+        for (int k = 0; k < cnt;) {
+            if ((n & 127) == 0) set_noise_rate(vc, n);
+            const int m = int(std::min<int64_t>(cnt - k, 128 - (n & 127)));
+            const double rate = vc.rate;
+            for (int i = 0; i < m; ++i) {
+                const size_t i0 = size_t(vri);
+                const double fr = vri - double(i0);
+                const size_t i1 = i0 + 1 >= len ? i0 + 1 - len : i0 + 1;
+                const float xin = float((1.0 - fr) * nz[i0] + fr * nz[i1]);
+                vri += rate;
+                if (vri >= dl) vri -= dl;
+                const float y = float(c.b0 * xin + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2);
+                x2 = x1; x1 = xin; y2 = y1; y1 = y;
+                out[k + i] = y;
+            }
+            k += m;
+            n += m;
+        }
+        vc.vri = vri; vc.x1 = x1; vc.x2 = x2; vc.y1 = y1; vc.y2 = y2;
+    }
+    void set_noise_rate(Voice& vc, int64_t n) {   // k-rate playbackRate, on a grid of 128 frames from the voice's first frame
+        if (vc.f1 == vc.f0) vc.rate = noise_rate(vc.f0);
+        else if (double(n) >= vc.d) vc.rate = noise_rate(vc.f1);
+        else vc.rate = noise_rate(vc.f0) * std::pow(noise_rate(vc.f1) / noise_rate(vc.f0), double(n) / vc.d);
+    }
+    // The envelope of cnt frames from frame n on, onto out (the bare wave); vc.level is the last frame's afterwards. False when this note's
+    // envelope has no pieces.
+    bool shape_run(Voice& vc, float* out, int cnt) {
+        alignas(16) float tail[4];
         int k = 0;
         while (k < cnt) {
-            if (!block_voices_ || vc.wave == 4 || vc.fmul != 1.0) { out[k++] = float(voice_sample(vc)); continue; }
-            voice_run(vc, out + k, cnt - k);
+            const dsp::Envelope::Piece e = vc.env.piece(vc.n + k);
+            if (e.n <= 0) return false;
+            const int m = int(std::min<int64_t>(cnt - k, e.n)), m4 = m & ~3;
+            double v = e.v0;
+            if (e.mul == 1.0) {
+                kern::ramp(out + k, m4, float(e.v0), float(e.dv));
+                for (int i = m4; i < m; ++i) out[k + i] *= float(e.v0 + double(i) * e.dv);
+                v = e.v0 + double(m - 1) * e.dv;
+            } else {
+                const double q2 = e.mul * e.mul;
+                if (m4 > 0) {
+                    tail[0] = float(v); tail[1] = float(v * e.mul); tail[2] = float(v * q2); tail[3] = float(v * q2 * e.mul);
+                    kern::decay(out + k, m4, tail, float(q2 * q2));
+                    for (int i = 0; i < m4; i += 4) v *= q2 * q2;
+                }
+                for (int i = m4; i < m; ++i) { out[k + i] *= float(v); v *= e.mul; }
+                v /= e.mul;
+            }
+            vc.level = v;
+            k += m;
+        }
+        vc.env.in_exp = false;      // a frame that goes through next() after this one finds its level anew
+        return true;
+    }
+
+    // `cnt` frames of one voice (cnt <= env.stop - n) as floats in out[0, cnt): what cnt calls of voice_sample return, to within -90 dB of the voice
+    // (float instead of double arithmetic, and a position in the wave table that is finer than voice_sample's), and the same bits however the
+    // caller cuts them. vc.n counts the frames handed out.
+    void voice_block(Voice& vc, float* out, int cnt) {
+        int k = 0;
+        if (vc.left > 0) {
+            k = std::min(cnt, vc.left);
+            std::memcpy(out, vc.ahead + (vc.run - vc.left), size_t(k) * sizeof(float));
+            vc.left -= k;
+        }
+        const int64_t n0 = vc.n;
+        while (k < cnt) {      // here a run begins
+            vc.n = n0 + k;
+            const int m = int(std::min<int64_t>(kRun, vc.env.stop - vc.n));
+            if (m <= cnt - k) { voice_run(vc, out + k, m); k += m; continue; }
+            vc.at = vc;
+            voice_run(vc, vc.ahead, m);
+            vc.run = m;
+            vc.left = m - (cnt - k);
+            std::memcpy(out + k, vc.ahead, size_t(cnt - k) * sizeof(float));
             k = cnt;
+        }
+        vc.n = n0 + cnt;
+    }
+    // The state as it is at the last frame handed out (a slurred note goes on from there), not at the end of the run begun: the run's first
+    // frames once more from its beginning. The run is over with that.
+    void voice_settle(Voice& vc) {
+        if (vc.left <= 0) return;
+        const int m = vc.run - vc.left;
+        static_cast<VoiceState&>(vc) = vc.at;
+        voice_run(vc, vc.ahead, m);
+        vc.left = 0;
+    }
+
+    // One run: cnt frames (at most kRun) from vc.n on. What comes out, and the state after it, hang on the state before it and on cnt alone. The few
+    // frames around the end of a sweep, the last ones of a run that is no multiple of four and the notes of 1 to 4 ms go through voice_sample itself.
+    void voice_run(Voice& vc, float* out, int cnt) {
+        int k = 0;
+        const bool pieces = vc.env.ext || vc.env.h >= vc.env.a;
+        while (k < cnt) {
+            int m = std::min(cnt - k, kRun);
+            if (!block_voices_ || !pieces) m = 0;
+            else if (vc.wave != 4) {
+                if (vc.fmul != 1.0) {
+                    const double left = vc.sweep_end - 1.0 - double(vc.n);      // frames before the one that ends the sweep
+                    // wave_run takes the steps of a sweep for a straight row. They are a geometric one, and after m frames the position is off by
+                    // step * (fmul - 1)^2 * m^3 / 6 entries: a run is only so long that this stays below what voice_sample's own rounding makes.
+                    const double bend = vc.f * sh_->tables.rate_scale * (vc.fmul - 1.0) * (vc.fmul - 1.0) * (1.0 / 6.0);
+                    const int most = m;
+                    m = std::max(vc.f0, vc.f1) > 0.5 * sr_ ? 0 : 16;
+                    while (m > 0 && (m > most || double(m) > left || bend * double(m * m * m) > 0.0005)) m = m > 4 ? m >> 1 : 0;
+                    // a run reads two tables: none over the point where the sweep goes on to the next one
+                    const float top = float(sh_->tables.ranges - 1), last = vc.pitch + float(m - 1) * vc.pstep;
+                    if (m > 0 && int(std::clamp(vc.pitch, 0.0f, top)) != int(std::clamp(last, 0.0f, top))) m = 0;
+                } else m &= ~3;
+            }
+            if (m <= 0) { out[k++] = float(voice_sample(vc)); continue; }
+            if (vc.wave == 4) noise_run(vc, out + k, m); else wave_run(vc, out + k, m);
+            shape_run(vc, out + k, m);
+            vc.n += m;
+            k += m;
         }
     }
 
@@ -850,12 +977,13 @@ private:
     //   - music_bus_ runs through the single shared bus_glue (glue + kick ducking).
     //   - SFX voices sum into sfx_ and bypass BOTH reverb_room and bus_glue completely.
     void mix_lanes(float* out, int from, int n) {
-        for (int i = 0; i < n; ++i) {
-            bus_[0][i] = 0.0f; bus_[1][i] = 0.0f; bus_[2][i] = 0.0f;
-            music_bus_[i] = 0.0f; sfx_[i] = 0.0f; rev_in_[i] = 0.0f;
-        }
         const bool to_bus = !(cut_ && fade_left_ == 0);   // after the cut has faded, lane voices are plain dry voices
         const bool rev_active = rev_on_ && hook_ && hook_->reverb_available() && to_bus;
+        const size_t bytes = size_t(n) * sizeof(float);
+        for (int l = 0; l < 3; ++l) if (lane_busy(l)) std::memset(bus_[l], 0, bytes);
+        std::memset(music_bus_, 0, bytes);
+        std::memset(sfx_, 0, bytes);
+        if (rev_active || rev_ringing_) std::memset(rev_in_, 0, bytes);
         const float sg[5] = {
             float(mix_[3]) / 15.0f, float(mix_[4]) / 15.0f, float(mix_[5]) / 15.0f,
             float(mix_[6]) / 15.0f, float(mix_[7]) / 15.0f
@@ -874,12 +1002,11 @@ private:
             voice_block(vc, vx_, cnt);
             if (cnt < n) vc.active = false;   // the voice ended inside this block (one that ends with the block is dropped by the next, as before)
             if (!pad && vc.lane > 0 && to_bus) {   // (a soft tone has no lane and is no music: it goes to sfx_)
-                float* b = bus_[vc.lane - 1];
-                for (int i = 0; i < cnt; ++i) b[i] += vx_[i];
+                kern::add(bus_[vc.lane - 1], vx_, cnt);
                 lane_voice[vc.lane - 1] = true;
                 any_music = true;
             } else if (pad || vc.is_music) {
-                for (int i = 0; i < cnt; ++i) music_bus_[i] += vx_[i];
+                kern::add(music_bus_, vx_, cnt);
                 any_music = true;
                 if (rev_active) {
                     float g = 0.0f;
@@ -890,12 +1017,12 @@ private:
                         else if (ml == 6) g = sg[4];   // snare/hat; kick (ml == 5) never sends to reverb
                     }
                     if (g > 0.0f) {
-                        for (int i = 0; i < cnt; ++i) rev_in_[i] += vx_[i] * g;
+                        kern::add_scaled(rev_in_, vx_, g, cnt);
                         any_rev_send = true;
                     }
                 }
             } else {
-                for (int i = 0; i < cnt; ++i) sfx_[i] += vx_[i];
+                kern::add(sfx_, vx_, cnt);
             }
         }
         const double w_step = 1.0 / double(kFadeFrames);
@@ -912,30 +1039,27 @@ private:
             filter_ns_ += dt;
             if (lane_voice[l]) { idle_[l] = 0; }
             else {
-                float pk = 0.0f;
-                for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(wet_[l][i]));
+                const float pk = kern::peak(wet_[l], n);
                 if (pk < 1e-5f) { idle_[l] += n; if (idle_[l] >= sr_ / 10) ringing_[l] = false; }
                 else idle_[l] = 0;
             }
             if (rev_active && sg[l] > 0.0f) {
-                for (int i = 0; i < n; ++i) {
-                    const float s = wet_[l][i] * sg[l];
-                    rev_in_[i] += s;
-                    if (s != 0.0f) any_rev_send = true;
-                }
+                kern::add_scaled(rev_in_, wet_[l], sg[l], n);
+                if (kern::peak(wet_[l], n) * sg[l] != 0.0f) any_rev_send = true;
             }
         }
         // Merge filtered lane outputs (or crossfade during safety cut) into music_bus_.
         // The weight of the filtered signal at sample i of this chunk: 1 with no cut, 256 steps down to 0 over the fade, 0 after it.
         auto wt = [&](int i) { return cut_ ? (i < fade0 ? double(fade0 - i) * w_step : 0.0) : 1.0; };
         auto win = [&](int i) { return i < fade_in0 ? (1.0 - double(fade_in0 - i) * w_step) : 1.0; };
-        for (int i = 0; i < n; ++i) {
+        if (!cut_) {
+            for (int l = 0; l < 3; ++l) if (ringing_[l] || lane_voice[l]) kern::add(music_bus_, wet_[l], n);
+        } else for (int i = 0; i < n; ++i) {
             float mb = music_bus_[i];
             const double w = wt(i);
             for (int l = 0; l < 3; ++l) {
                 if (!ringing_[l] && !lane_voice[l]) continue;
-                if (!cut_) mb += wet_[l][i];
-                else if (w > 0.0) mb += float(double(wet_[l][i]) * w + double(bus_[l][i]) * (1.0 - w));
+                if (w > 0.0) mb += float(double(wet_[l][i]) * w + double(bus_[l][i]) * (1.0 - w));
                 else mb += bus_[l][i];   // H3: after the fade of this chunk the lane plays dry, it does not drop out
             }
             music_bus_[i] = mb;
@@ -950,8 +1074,7 @@ private:
             const int64_t dt = now_ns() - t0;
             call_ns_ += dt;
             filter_ns_ += dt;
-            float pk = 0.0f;
-            for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(rev_out_[i]));
+            const float pk = kern::peak(rev_out_, n);
             if (!any_rev_send && pk < 1e-5f) {
                 rev_idle_ += n;
                 if (rev_idle_ >= sr_ / 10) rev_ringing_ = false;
@@ -959,7 +1082,7 @@ private:
                 rev_idle_ = 0;   // a send, or a tail that is still above the floor: the idle time starts again
             }
             if (!cut_ && fade_in0 == 0) {
-                for (int i = 0; i < n; ++i) music_bus_[i] += rev_out_[i] * rev_ret;
+                kern::add_scaled(music_bus_, rev_out_, rev_ret, n);
             } else if (!cut_) {   // fade the returning reverb tank in smoothly when the cut lifts under sounding music
                 for (int i = 0; i < n; ++i) { const double w = win(i); if (w > 0.0) music_bus_[i] += float(double(rev_out_[i] * rev_ret) * w); }
             } else {   // H4: the tail goes out with the same crossfade as the lanes, not with a step
@@ -995,8 +1118,7 @@ private:
                 // H7: the glue is multiplicative, so silence in is silence out at once, but its ducking and compressor envelopes are
                 // still moving (the duck release up to 500 ms, the compressor release up to 160 ms): the script keeps running until
                 // they have settled (5 time constants), so a later note meets them where their release brought them, not frozen.
-                float pk = 0.0f;
-                for (int i = 0; i < n; ++i) pk = std::max(pk, std::fabs(music_bus_[i]));
+                const float pk = kern::peak(music_bus_, n);
                 if (pk < 1e-5f) {
                     glue_idle_ += n;
                     if (glue_idle_ >= glue_settle_samples()) glue_ringing_ = false;
@@ -1008,12 +1130,9 @@ private:
             }
         }
         const float master = kMaster * user_gain.load(std::memory_order_relaxed);
-        for (int i = 0; i < n; ++i) {
-            const float sum = music_bus_[i] + sfx_[i];
-            float y = sum * master;
-            if (master_stage_) y = comp_.process(y);
-            out[from + i] = std::clamp(y, -1.0f, 1.0f);
-        }
+        kern::sum_scaled(out + from, music_bus_, sfx_, master, n);
+        if (master_stage_) comp_.process_block(out + from, n);
+        kern::clip(out + from, n);
     }
 
     void mix(float* out, int from, int to) {
@@ -1034,7 +1153,9 @@ private:
         }
         for (int c = from; c < to; c += kChunk) {
             const int n = std::min(kChunk, to - c);
-            for (int i = 0; i < n; ++i) sum_[i] = 0.0f;
+            // music and effects in two sums, added at the end, as in mix_lanes: which of the two ways a block goes can hang on how the sound is cut
+            std::memset(sum_, 0, size_t(n) * sizeof(float));
+            std::memset(sfx_, 0, size_t(n) * sizeof(float));
             for (int v = 0; v < kMaxVoices + (soft_any ? kMaxSoftVoices : 0); ++v) {
                 Voice& vc = v < kMaxVoices ? voices_[v] : soft_voices_[v - kMaxVoices];
                 if (!vc.active) continue;
@@ -1042,14 +1163,12 @@ private:
                 if (cnt <= 0) { vc.active = false; continue; }
                 voice_block(vc, vx_, cnt);
                 if (cnt < n) vc.active = false;
-                for (int i = 0; i < cnt; ++i) sum_[i] += vx_[i];
+                kern::add(v < kMaxVoices && vc.is_music ? sum_ : sfx_, vx_, cnt);
             }
             const float master = kMaster * user_gain.load(std::memory_order_relaxed);
-            for (int i = 0; i < n; ++i) {
-                float y = sum_[i] * master;
-                if (master_stage_) y = comp_.process(y);
-                out[c + i] = std::clamp(y, -1.0f, 1.0f);   // a safety net only: the compressor keeps the game under ~0.9
-            }
+            kern::sum_scaled(out + c, sum_, sfx_, master, n);
+            if (master_stage_) comp_.process_block(out + c, n);
+            kern::clip(out + c, n);                            // a safety net only: the compressor keeps the game under ~0.9
         }
     }
 
@@ -1089,6 +1208,7 @@ private:
     static constexpr float kMaster = 0.7f * 0.6f;   // audio.js: the volume preference (default 0.7) * 0.6
     const int sr_, reanchor_ahead_, base_lead_, max_burst_;
     const detail::Shared* const sh_;
+    const int table_bits_;           // the wave tables have 1 << table_bits_ entries
     std::mutex mtx_;
     bool master_stage_ = true;
     bool idle_skip_ = true;

@@ -4,9 +4,10 @@
 const FX_DRIVE_DB: f64 = 24.0;     // Drive 1 raises the input by this much (the shared glue reads it)
 const FX_MAKEUP_DB: f64 = 12.0;    // and takes this much off the output
 const FX_ID: f64 = 1.0;
-const HOWL_GL: f64 = 4.0;      // Late: small-signal gain of the feedback limiter stage (a diode string, gain about 4)
-const HOWL_CL: f64 = 3.2;      // Late: the limiter offset, in units of full scale (sets the oscillation amplitude and where the passband starts to distort)
-const HOWL_CC: f64 = 0.8;      // Classic: the forward limiter ceiling, in units of full scale
+// The limiters' numbers stand in the loops as what they come to: HOWL_GL = 4, Late: small-signal gain of the feedback limiter
+// stage (a diode string); HOWL_CL = 3.2, Late: its offset, in units of full scale (sets the oscillation amplitude and where the
+// passband starts to distort), 0.9375 = (HOWL_GL - 1) / HOWL_CL; HOWL_CC = 0.8, Classic: the forward limiter's ceiling, in
+// units of full scale, 1.25 = 1 / HOWL_CC.
 
 @realtime
 fn fx_coeffs() -> void {
@@ -20,70 +21,123 @@ fn fx_coeffs() -> void {
     fx_c[3] = fx_p[10] * kc;
 }
 
+// Both loops solve the circuit's two equations twice a sample: first with the limiter's secant gain of the sample before, then
+// with the gain that the first solution has (a fixed corrector, so a hard-driven sample cannot slip through at the old gain).
+// The gain of fl_tanh, fl_tanh(u) / u, is a fraction n / d of polynomials in u, and u = m / det is a fraction itself: carried
+// along as fractions, a sample needs one division where the equations as written have ten. |u| is held at 3 inside the
+// polynomials and 3 / |u| is the rest, which is fl_tanh's flat part. The high-pass outputs need one division more.
+
+// Classic: the unknowns are p (the first capacitor) and q (the second, the buffered node); their determinant with the secant
+// gain sg is 1 + 7/3 g + g^2 - g k sg. The output is the clipped second capacitor.
 @realtime
-fn howl_sec(b: i64, x: f64, g: f64, k: f64, late: i64, hp: i64) -> f64 {
-    let s1: f64 = fx_st[b];
-    let s2: f64 = fx_st[b + 1];
-    // The nonlinearity's secant gain starts from the previous sample's value; a second pass re-solves with the gain
-    // taken from the first solution (a fixed corrector, so a hard-driven sample cannot slip through at the old gain).
+fn howl_classic(b: i64, cnt: i64, sh: i64, k: f64, hp: i64, fixed: i64) -> void {
+    let mut s1: f64 = fx_st[b];
+    let mut s2: f64 = fx_st[b + 1];
     let mut sg: f64 = 1.0 + fx_st[b + 2];
-    let mut out: f64 = 0.0;
-    let mut pass: i64 = 0;
-    while (pass < 2) {
-        let ks: f64 = k * sg;
-        if (late == 1) {
-            let gp: f64 = 1.0 + g;
-            let den: f64 = gp - g * ks / gp;
-            let v1: f64 = (s1 + g * x - g * ks * s2 / gp) / den;
-            let v2: f64 = (s2 + g * v1) / gp;
-            let d: f64 = v1 - v2;
-            out = v2;
-            if (hp == 1) { out = x - v1 + ks * d; }
-            sg = 1.0 + (fl_limiter_tau(d, HOWL_GL, HOWL_CL) - 1.0);
-            if (pass == 1) {
-                fx_st[b] = fl_flush(2.0 * v1 - s1);
-                fx_st[b + 1] = fl_flush(2.0 * v2 - s2);
-                fx_st[b + 2] = sg - 1.0;
-            }
-        } else {
-            // unknowns p (the first capacitor) and q (the second, the buffered node)
-            let a11: f64 = 1.0 + g * 1.3333333333333333;
-            let a12: f64 = g * (1.3333333333333333 * ks - 0.3333333333333333);
-            let a21: f64 = -g;
-            let a22: f64 = 1.0 - g * (ks - 1.0);
-            let r1: f64 = s1 + g * x;
-            let det: f64 = a11 * a22 - a12 * a21;
-            let p: f64 = (r1 * a22 - a12 * s2) / det;
-            let q: f64 = (a11 * s2 - a21 * r1) / det;
+    let mut j: i64 = 0;
+    while (j < cnt) {
+        let x: f64 = fx_u[j];
+        let mut g: f64 = fx_gv[j >> sh];
+        if (fixed == 1) { g = fx_g2; }
+        let gk: f64 = g * k;
+        let g4: f64 = g * 1.3333333333333333;
+        let a: f64 = 1.0 + g * (2.3333333333333335 + g);
+        let r1: f64 = s1 + g * x;
+        let qn: f64 = (1.0 + g4) * s2 + g * r1;
+        let m: f64 = qn * 1.25;                          // q / HOWL_CC is m / det
+        let e0: f64 = a - gk * sg;
+        let q0: f64 = 27.0 * e0 * e0;
+        let m0: f64 = min_f64(m * m, q0 * 0.3333333333333333);
+        let c0: f64 = 3.0 * e0;
+        let n0: f64 = (q0 + m0) * c0;                    // the new secant gain is n0 / d0
+        let d0: f64 = (q0 + 9.0 * m0) * max_f64(abs_f64(m), c0);
+        let gn: f64 = gk * n0;
+        let e1: f64 = a * d0 - gn;                       // the second determinant, times d0
+        let mq: f64 = m * d0;
+        let q1: f64 = 27.0 * e1 * e1;
+        let m1: f64 = min_f64(mq * mq, q1 * 0.3333333333333333);
+        let c1: f64 = 3.0 * e1;
+        let d1: f64 = (q1 + 9.0 * m1) * max_f64(abs_f64(mq), c1);
+        let inv: f64 = 1.0 / (e1 * d1);
+        let ie: f64 = d1 * inv;
+        sg = (q1 + m1) * c1 * (e1 * inv);
+        let q: f64 = qn * d0 * ie;
+        let p: f64 = (r1 * (d0 * (1.0 + g) - gn) - (g4 * k * n0 - g * 0.3333333333333333 * d0) * s2) * ie;
+        s1 = (2.0 * p - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * q - s2 + 1e-8) - 1e-8;
+        if (hp == 1) {
+            let ks: f64 = k * n0 / d0;
             let node: f64 = p + ks * q;
-            // the output is the clipped second capacitor, formed from this sample's value
-            let vo: f64 = HOWL_CC * fl_tanh(q / HOWL_CC);
-            out = vo;
-            if (hp == 1) { out = (x - node) + ks * (node - q); }
-            sg = fl_tau(q / HOWL_CC);
-            if (pass == 1) {
-                fx_st[b] = fl_flush(2.0 * p - s1);
-                fx_st[b + 1] = fl_flush(2.0 * q - s2);
-                fx_st[b + 2] = sg - 1.0;
-            }
+            fx_u[j] = (x - node) + ks * (node - q);
+        } else {
+            fx_u[j] = q * sg;
         }
-        pass = pass + 1;
+        j = j + 1;
     }
-    return out;
+    fx_st[b] = s1;
+    fx_st[b + 1] = s2;
+    fx_st[b + 2] = sg - 1.0;
+}
+
+// Late: v1 and v2 are the two capacitors, d = v1 - v2 is what the limiter sees: d = (s1 + g x - (1 + g) s2) / det with
+// det = (1 + g)^2 - g k sg. The limiter's secant gain is (1 + 3 fl_tanh(y) / y) / 4 with y = 3 d / HOWL_CL (HOWL_GL = 4).
+@realtime
+fn howl_late(b: i64, cnt: i64, sh: i64, k: f64, hp: i64, fixed: i64) -> void {
+    let mut s1: f64 = fx_st[b];
+    let mut s2: f64 = fx_st[b + 1];
+    let mut sg: f64 = 1.0 + fx_st[b + 2];
+    let mut j: i64 = 0;
+    while (j < cnt) {
+        let x: f64 = fx_u[j];
+        let mut g: f64 = fx_gv[j >> sh];
+        if (fixed == 1) { g = fx_g2; }
+        let gk: f64 = g * k;
+        let gp: f64 = 1.0 + g;
+        let a: f64 = gp * gp;
+        let r1: f64 = s1 + g * x;
+        let dn: f64 = r1 - gp * s2;
+        let m: f64 = dn * 0.9375;
+        let e0: f64 = a - gk * sg;
+        let q0: f64 = 27.0 * e0 * e0;
+        let m0: f64 = min_f64(m * m, q0 * 0.3333333333333333);
+        let c0: f64 = 3.0 * e0;
+        let t0: f64 = (q0 + 9.0 * m0) * max_f64(abs_f64(m), c0);
+        let n0: f64 = t0 + 3.0 * ((q0 + m0) * c0);
+        let d0: f64 = 4.0 * t0;
+        let gn: f64 = gk * n0;
+        let e1: f64 = a * d0 - gn;
+        let md: f64 = m * d0;
+        let q1: f64 = 27.0 * e1 * e1;
+        let m1: f64 = min_f64(md * md, q1 * 0.3333333333333333);
+        let c1: f64 = 3.0 * e1;
+        let d1: f64 = (q1 + 9.0 * m1) * max_f64(abs_f64(md), c1);
+        let inv: f64 = 1.0 / (e1 * d1);
+        let ie: f64 = d1 * inv;
+        sg = 0.25 + 0.75 * ((q1 + m1) * c1 * (e1 * inv));
+        let v1: f64 = (gp * d0 * r1 - gn * s2) * ie;
+        let v2: f64 = ((gp * d0 - gn) * s2 + g * d0 * r1) * ie;
+        s1 = (2.0 * v1 - s1 + 1e-8) - 1e-8;
+        s2 = (2.0 * v2 - s2 + 1e-8) - 1e-8;
+        if (hp == 1) { fx_u[j] = x - v1 + k * n0 / d0 * (v1 - v2); } else { fx_u[j] = v2; }
+        j = j + 1;
+    }
+    fx_st[b] = s1;
+    fx_st[b + 1] = s2;
+    fx_st[b + 2] = sg - 1.0;
 }
 
 @realtime
-fn fx_tick(ch: i64, x: f64) -> f64 {
+fn fx_core(ch: i64, cnt: i64, sh: i64) -> void {
     let b: i64 = ch * 32;
     let mode: i64 = fx_c[0] as i64;
-    let mut late: i64 = 0;
-    if (fx_c[1] > 0.5) { late = 1; }
-    if (mode == 2) {
-        let h: f64 = howl_sec(b + 8, x, fx_g2, fx_c[3], late, 1);
-        return howl_sec(b, h, fx_g, fx_c[2], late, 0);
+    if (fx_c[1] > 0.5) {
+        if (mode == 1) { howl_late(b, cnt, sh, fx_c[2], 1, 0); return; }
+        if (mode == 2) { howl_late(b + 8, cnt, sh, fx_c[3], 1, 1); }
+        howl_late(b, cnt, sh, fx_c[2], 0, 0);
+        return;
     }
-    let mut hp: i64 = 0;
-    if (mode == 1) { hp = 1; }
-    return howl_sec(b, x, fx_g, fx_c[2], late, hp);
+    if (mode == 1) { howl_classic(b, cnt, sh, fx_c[2], 1, 0); return; }
+    if (mode == 2) { howl_classic(b + 8, cnt, sh, fx_c[3], 1, 1); }
+    howl_classic(b, cnt, sh, fx_c[2], 0, 0);
 }
 // @filter-core end
