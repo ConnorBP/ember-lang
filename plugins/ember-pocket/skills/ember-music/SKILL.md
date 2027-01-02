@@ -105,4 +105,4 @@ The complete grammar, filters and limits: the `ember-console` skill, section 6, 
 
 ## What the editor can open
 
-The editor's Music tab reads, names and keeps every line the engine plays (`pad`, `reverb`, `send`, `glue`, `duck` too), so a tune written with them opens as a piano roll. One limit stays: listening inside the Music tab does not play `pad`, `reverb`, `send`, `glue` and `duck`; the game does. So to hear them, play the game. `node ember-kit.mjs music game` still names a tune the tool cannot read.
+The editor's Music tab reads, names and keeps every line the engine plays (`pad`, `reverb`, `send`, `glue`, `duck` too), so a tune written with them opens as a piano roll. Listening there plays the tune with the console itself, so it sounds as in the game. `node ember-kit.mjs music game` still names a tune the tool cannot read.
