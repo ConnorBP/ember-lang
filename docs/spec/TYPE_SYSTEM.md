@@ -1591,7 +1591,8 @@ an error when `f` can move the elements of `l`: through `push`, `insert`, `reser
 taking a key out of a map (the values behind it move up). This is decided after all functions have been checked, over everything the call can reach
 (`tc_check_moving_elements`): direct calls; for a call through a handle or a lambda every function of that number of parameters whose handle is taken;
 for `coroutine_start`, `coroutine_next`, `thread_spawn` and `thread_join` every function whose handle is taken. A list is known by its type and by the
-global it lives in; a reference parameter stands for the lists that the calls hand it, and what is reached through a view counts as any list of its type.
+global it lives in; a reference parameter stands for the lists that the calls hand it, and what is reached through a view counts as any list of its type
+that lies inside a struct or an array (a list that is a variable by itself is never behind a view).
 
 **Phase 4 forms (2026-12).** `for (i, x in l)` is the same loop as `for (x in l)` with `i` (an `i64`, a copy) declared first and `x` second; it is
 also accepted on a bounded list and a fixed array named by a variable path, and is an error on a slice or an expression

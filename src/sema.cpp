@@ -3526,7 +3526,8 @@ struct Checker {
     bool tc_may_run_code(const Expr& e) const;
     // `es[0].pool[f()]`: the element of the list is found before f() runs. When f() makes the list longer the element lies somewhere else by then, and the
     // write is lost. Whether f() can do that is known when every function has been checked: the places are noted here, and tc_check_moving_elements decides.
-    // A list is known by its type and by where it lives: the global that holds it, "#2" for the third parameter of the function, "*" when that is not plain.
+    // A list is known by its type and by where it lives: the global that holds it, "#2" for the third parameter of the function, "~" for what is seen
+    // through a view (any list inside a struct or an array, never one that is a variable by itself), "*" when that is not plain.
     struct TcListKey { std::string core, root; };
     struct TcCalls {   // what an expression or a function can run
         struct Script { int slot; std::vector<std::pair<size_t, std::string>> lists; };   // a script function, and where the lists live that it is handed
@@ -13730,7 +13731,7 @@ void Checker::tc_add_call(const CallExpr& c, const FuncDecl* f, TcCalls& out) co
 void Checker::tc_list_keys(const Expr& path, const FuncDecl* f, bool innermost, std::vector<TcListKey>& out) const {
     std::vector<std::string> cores, roots;
     const Expr* x = &path;
-    bool plain = true;   // no view and no reference on the way: what such a one shows can live anywhere
+    bool plain = true;   // no view and no reference on the way
     for (;;) {
         const auto* fl = ast_as<const FieldExpr*>(x);
         const auto* v = ast_as<const ViewExpr*>(x);
@@ -13745,12 +13746,13 @@ void Checker::tc_list_keys(const Expr& path, const FuncDecl* f, bool innermost, 
         if (!next) break;
         x = next;
     }
-    if (const auto* id = ast_as<const Ident*>(x); id && plain) {
+    if (!plain) roots.push_back("~");
+    else if (const auto* id = ast_as<const Ident*>(x)) {
         if (!tc_is_listref(id->ty)) {   // (only a global holds a list by value)
             std::string key = global_key_in(id->name, f ? f->ns : current_ns);
             if (!key.empty()) roots.push_back(std::move(key));
         } else if (f) {   // a parameter, or a local list, which is a hidden global of its own (two blocks may use one name)
-            for (const TcLocalList& ll : tc_local_lists) if (ll.func == f && ll.name == id->name) roots.push_back(ll.hidden);
+            for (const TcLocalList& ll : tc_local_lists) if (ll.func == f && ll.name == id->name) roots.push_back(global_key_in(ll.hidden, f->ns));
             for (size_t i = 0; i < f->params.size(); ++i) if (f->params[i].name == id->name) roots.push_back("#" + std::to_string(i));
         }
     }
@@ -13846,6 +13848,11 @@ void Checker::tc_check_moving_elements() {
         }
         return known->second;
     };
+    // A list that is a variable by itself is never behind a view (the lists in its elements can be).
+    const auto by_itself = [&](const std::string& root) {
+        const auto it = globals.find(root);
+        return it != globals.end() && tc_is_list(it->second.ty) && !tc_holds_list(tc_glist_elem(it->second.ty));
+    };
     // Which lists are looked into, and by which of the noted indexes. `as`: the parameters of the function around the index that are this list (bit 63:
     // every one from there on).
     const auto bit = [](size_t param) { return uint64_t(1) << std::min<size_t>(param, 63); };
@@ -13861,7 +13868,9 @@ void Checker::tc_check_moving_elements() {
                 steps += 4;
                 if (l.second[0] != '#' || (as & bit(param_of(l.second)))) continue;
                 const auto& at = lives(home->second, param_of(l.second));
-                if (root == "*" || at.count(root) || at.count("*")) as |= bit(param_of(l.second));
+                bool can_be = at.count(root) || at.count("*") || (root == "*" && !at.empty()) || (at.count("~") && !by_itself(root));
+                if (root == "~" && !can_be) for (const auto& r : at) { steps += 4; can_be = can_be || !by_itself(r); }
+                if (can_be) as |= bit(param_of(l.second));
             }
             return as;
         };
@@ -13886,9 +13895,11 @@ void Checker::tc_check_moving_elements() {
     size_t n_found = 0;
     for (const auto& list : by_list) {
         const std::string &core = list.first.first, &where = list.first.second;
-        if (where != "*" && !moved.count(list.first) && !moved.count({core, "*"})) continue;
+        const bool inside = where == "~" || !by_itself(where);   // a view can show it
+        if (where != "*" && where != "~" && !moved.count(list.first) && !moved.count({core, "*"}) && !(inside && moved.count({core, "~"}))) continue;
         const auto is_it = [&](const std::string& root, uint64_t as) {
-            return root == "*" || where == "*" || (root[0] == '#' ? (as & bit(param_of(root))) != 0 : root == where);
+            if (root[0] == '#') return where == "*" || (as & bit(param_of(root))) != 0;
+            return root == where || root == "*" || where == "*" || (root == "~" && inside) || (where == "~" && !by_itself(root));
         };
         const auto add = [&](size_t f, uint64_t as) {
             steps += as ? 16 : 1;
