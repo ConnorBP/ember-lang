@@ -69,7 +69,7 @@ console.log('-- 1. origin classification & save key namespacing');
   eq(Saves.saveKey(NS, officialMkt), NS + 'saves:official:homefire', 'official market update shares built-in saveKey');
   eq(Saves.saveKey(NS, communityMkt), NS + 'saves:market:homefire', 'community market saveKey uses slug');
   eq(Saves.saveKey(NS, localCart), NS + 'saves:local:my_homefire', 'local cart saveKey');
-  eq(Saves.saveKey(NS, previewCart), NS + 'saves:#link', 'preview saveKey stays in previewMem namespace');
+  eq(Saves.saveKey(NS, previewCart), NS + 'saves:#link', 'a preview without the check value of a link (the live page) stays in the previewMem namespace');
 
   const keys = new Set([
     Saves.saveKey(NS, builtin),

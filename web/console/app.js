@@ -4614,7 +4614,8 @@
 
   // ---- sharing, import and export, My carts and the shared preview (plan 4.B.17) ---------------------------------------------
   // A shared link or imported file is untrusted: it is decoded and checked by EP.CartShare, opens as a read-only preview whose keys
-  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import.
+  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import. Its small saves are the exception: they are kept
+  // under the check value of the link (saves.js linkCheckOf), and Clear in the Saves panel takes them away.
   const Share = EP.CartShare;
   const myCarts = EP.MyCarts && !EMBED ? EP.MyCarts.create(store, NS) : null;
   let shareUi = null;
