@@ -472,6 +472,7 @@
     const a = storedSaves(cartId);
     for (let i = 0; i < n; i++) a[i] = M.HEAP32[p + i] | 0;
     store.set(keySaves(cartId), JSON.stringify(a));
+    if (EP.Saves && EP.Saves.linkCheckOf(mine)) EP.Saves.touchLink(store, NS, mine.linkCheck);   // a link's game: the oldest of many is thrown out
   }
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
@@ -4684,6 +4685,7 @@
     previewMem.clear();
     const p = r.project, rest = Object.keys(p.files).filter(function (n) { return n !== p.entry; });
     previewCart = { id: PREVIEW_ID, title: p.title, orig: '', preview: true };
+    if (!LIVE && r.check) previewCart.linkCheck = String(r.check);   // its small saves are kept in the browser under the link's check value (saves.js)
     previewLink = { check: r.check };
     cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
     rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
