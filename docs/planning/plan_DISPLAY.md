@@ -210,6 +210,7 @@ function display() {            // null on an older cached module or a mock with
 
 ## 4. The renderer (WebGL1)
 
+> **They changed again on 2027-01-01 (section 19):** three small passes and the window.
 > **The passes changed on 2026-12-22 (section 17).** The picture is the same (at most 4 of 255 apart). P1 to P5 below are as they were; P6 (`FS_COMP`) is now
 > split into a cells pass, a halo pass and one light window pass. The formula of P6 below is still what the picture means, and `ref.py` still works it out that way.
 
@@ -1007,6 +1008,8 @@ Measured on the ANS13 with `tools/look_proof` (a pass repeated, milliseconds for
 
 ### 17.2 The passes now
 
+> Since 2027-01-01 P0 to P6 are three passes (section 19.3). P7 is unchanged.
+
 | | Target | What |
 |---|---|---|
 | P0 cells | 160x144 | each cell's look-up table entry: shown colour, and how much halo it accepts |
@@ -1121,6 +1124,8 @@ Measured in the real program on the ANS13 (RK3326, Mali-G31, driver r13p0), proc
 | Mosskeep | 10.0 | 4.9 | 5.7 |
 | The menu | 8.6 | 3.8 | 4.4 |
 
+(The first column is what both ArkOS handhelds did until now.)
+
 - **The plan's 4 ms of step 2 of `plan_ARM_SPEED.md` had come already on this handheld,** by the dispatch of section 18. The halo on the processor is dearer than that, and stays what it is: a switch (`EMBER_HALO=cpu`).
 - **On the two ArkOS handhelds nothing had come.** They have the same chip with another driver (r6p0, read from the backups of both cards), and the dispatch ran only on the driver it was measured on.
 
@@ -1135,10 +1140,13 @@ each driver and each text of the programs:
    than a quarter longer.
 4. It writes the answer over `trying`, in the same bytes: that needs no room.
 
+While this goes on a thread of its own counts the time (`restart_watch.hpp`): a driver that is not through after twenty seconds will not be, and the program starts itself again in its own place, with the passes. Nobody has to
+switch the handheld off before a dark screen.
+
 Every later start reads the answer and compares nothing. A start that finds `trying`, or anything it cannot read, keeps the passes for this driver. The chip that was measured (r13p0) is compared once and not timed.
 Runs of a fixed number of ticks (tests) and drivers that draw with the processor never try: their pictures must not hang on a measured time.
 
-`halo_trial_test` has a made-up driver: it ends the program at every one of the trial's calls and looks at the two starts after it, kills a real process, draws wrong, takes longer, spoils the note in every way, fills the card.
+`halo_trial_test` has a made-up driver: it ends the program at every one of the trial's calls and looks at the two starts after it, kills a real process, hangs for good, draws wrong, takes longer, spoils the note in every way, fills the card.
 On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same picture to 2 of 255 and 1.74 ms against 3.43 of the seven passes.
 
 ### 19.3 Three small passes instead of seven (the web page, and every chip without the dispatch)
@@ -1168,3 +1176,29 @@ On the real chip, told to forget that it is known (`EMBER_HALO=try`): the same p
 - **A picture that is the same as the one before does not go to the chip at all.** It was so before; on the pause screen the driver's threads do nothing. But the menu never had such a tick: its twelve sparks took turns, four in
   every tick. Now they move together in every third, as fast as before, and the blinks change in such ticks too: the picture changes in 33 % of the ticks and not in 80 %.
 
+### 19.5 What it gives
+
+The same program before and after in turn on the ANS13, sound on, processor time of all threads a sixtieth of a second in ms:
+
+| | Passes, before | Passes, now | Dispatch, before | Dispatch, now |
+|---|---|---|---|---|
+| Ridge Run | 13.5 | 10.1 | 8.0 | 8.0 |
+| Mosskeep | 9.9 | 6.6 | 4.9 | 4.7 |
+| The menu | 8.6 | 2.7 | 3.8 | 2.0 |
+
+(4.2 ms of Ridge Run are its music.) So the ArkOS handhelds save 3.3 ms a picture at the least, and about 5.3 when their trial finds the dispatch good; the menu's wakes fall from 237 to 82 a second in the driver's thread.
+
+**What the game's thread does for a picture,** ms, Ridge Run and the menu, with a clock at every step (the clock itself is in the numbers, about 0.1 in all):
+
+| | Ridge Run before | now | The menu before | now, three ticks for a picture |
+|---|---|---|---|---|
+| The game's tick | 0.79 | 0.77 | 0.21 | 0.61 |
+| Events, pads, health of the driver, the loop | 0.32 | 0.24 | 0.27 | 0.52 |
+| Has the picture changed, does it glow | 0.08 | 0.07 | 0.07 | 0.15 |
+| Sending the picture | 0.27 | 0.23 | 0.27 | 0.28 |
+| Halo and cells, one dispatch | 0.33 | 0.31 | 0.31 | 0.31 |
+| Window: clear, border, picture | 0.50 | 0.42 | 0.43 | 0.44 |
+| Swap | 0.63 | 0.55 | 0.56 | 0.57 |
+| With passes in place of the dispatch | 3.31 | 1.23 | | |
+
+Nothing large is left that is ours: the last five rows are the driver's work for its calls. The pause screen makes no call at all.

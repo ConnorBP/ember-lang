@@ -4093,7 +4093,7 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             # a chip nobody has tried finds out by itself how it draws the halo, and a start that hangs is known to the next one: a made-up driver, no GL
             add_executable(halo_trial_test console/tests/halo_trial_test.cpp)
             target_include_directories(halo_trial_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/console/tests)
-            target_link_libraries(halo_trial_test PRIVATE ember_pocket_display)
+            target_link_libraries(halo_trial_test PRIVATE ember_pocket_display Threads::Threads)
             target_compile_options(halo_trial_test PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
             add_test(NAME halo_trial COMMAND halo_trial_test)
             set_tests_properties(halo_trial PROPERTIES TIMEOUT 120)

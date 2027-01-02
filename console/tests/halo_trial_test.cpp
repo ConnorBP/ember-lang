@@ -5,6 +5,7 @@
 //   3. a wrong halo, wrong cells, a program that is not built, a GL error: the passes, noted
 //   4. the driver hangs, or the program is ended: at EVERY call the trial makes to the driver, one start each. The next start keeps the passes and gives the driver nothing of the dispatch, and
 //      the one after it too. Once with a real process that is killed
+//      A driver that hangs for good: the watch (restart_watch.hpp) starts the program again in its own place, and that start keeps the passes. Control: a trial that ends is left alone
 //   5. the note cannot be read (rubbish, empty, cut off anywhere, a folder or a link in its place, not ours to read): the passes, nothing built, the file left alone
 //   6. a full card, a card that cannot be written, no folder: no trial at all; with room again the trial is made. A card that stops taking writes in the middle: the next start keeps the passes
 //   7. another driver, other programs: a trial of their own. A context without compute shaders: no note
@@ -13,6 +14,7 @@
 #include "display_gl_recorder.hpp"
 #include "display_gl.hpp"
 #include "halo_trial.hpp"
+#include "../native/restart_watch.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -41,6 +43,7 @@ struct Driver {
   bool builds = true, error = false;
   long end_at = -1;                 // the trial's call at which the program ends, counted from the first after the note was written
   bool kill = false;                // ... by a real SIGKILL
+  bool hang = false;                // ... or not at all: the call never comes back
   std::string stop_card;            // from the first dispatch on the card takes no more bytes
   // what it was asked to do
   long calls = 0, dispatches = 0, compute_programs = 0, reads = 0;
@@ -59,7 +62,7 @@ static void full_card(bool on) {
 }
 static void call() {
   if (!D->counting) return;
-  if (D->calls++ == D->end_at) { if (D->kill) ::raise(SIGKILL); throw Ended(); }
+  if (D->calls++ == D->end_at) { if (D->kill) ::raise(SIGKILL); while (D->hang) ::pause(); throw Ended(); }
 }
 static const gl::GLubyte* d_GetString(gl::GLenum n) { return (const gl::GLubyte*)(n == gl::VERSION ? D->version.c_str() : n == gl::RENDERER ? "Mali-G31" : "maker"); }
 static void d_GetIntegerv(gl::GLenum p, gl::GLint* v) { if (p == gl::MAX_COMPUTE_WORK_GROUP_INVOCATIONS) *v = 128; else rec::s_GetIntegerv(p, v); }
@@ -137,7 +140,21 @@ static std::vector<std::string> notes(const std::string& dir) {
 static std::string text_of(const std::string& file) { std::ifstream f(file, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), {}); }
 static void write(const std::string& file, const std::string& t) { std::ofstream f(file, std::ios::binary | std::ios::trunc); f << t; }
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 3 && std::string(argv[1]) == "--start") {   // the program that the watch starts again (below): 0 when this start keeps the passes and gives the driver nothing of the dispatch
+    const char* word = std::getenv("EMBER_HALO");
+    if (!word) {   // the first time: a driver that hangs at the trial's twentieth call
+      Driver s;
+      s.dispatch_ms = 2; s.end_at = 20; s.hang = true;
+      ember::pocket::RestartWatch watch(50, [] { ember::pocket::restart_program("test: the driver hangs"); });
+      start(s, argv[2]);
+      return 3;
+    }
+    Driver s;
+    s.dispatch_ms = 2;
+    const Start b = start(s, argv[2]);
+    return std::string(word) == "gpu" && !b.on && b.built == 0 && b.calls == 0 && !halo_trial_wanted(word, "Mali-G31") ? 0 : 4;
+  }
   const std::string root = tidy::mk("ember_htrial");
   if (root.empty()) { std::printf("no scratch folder\n"); return 1; }
   int n_dir = 0;
@@ -206,6 +223,20 @@ int main() {
     ok(WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL, "a process killed in its trial");
     const Start b = start(good, d);
     ok(!b.on && b.built == 0 && b.why.find("did not come to its end") != std::string::npos, "the next process keeps the passes (" + b.why + ")");
+  }
+  {   // the watch
+    const std::string d = fresh();
+    const pid_t pid = ::fork();
+    if (pid == 0) { ::unsetenv("EMBER_HALO"); ::execl("/proc/self/exe", argv[0], "--start", d.c_str(), (char*)nullptr); ::_exit(9); }
+    int st = 0;
+    ::waitpid(pid, &st, 0);
+#if defined(__linux__)
+    ok(WIFEXITED(st) && WEXITSTATUS(st) == 0, "a driver that hangs for good: the program is started again and keeps the passes (" + std::to_string(WIFEXITED(st) ? WEXITSTATUS(st) : -1) + ")");
+#endif
+    bool acted = false;
+    Start a;
+    { ember::pocket::RestartWatch watch(600000, [&] { acted = true; }); a = start(good, fresh()); }
+    ok(a.on && !acted, "the watch, control: a trial that ends is left alone");
   }
   {   // 5
     const std::string d = fresh();

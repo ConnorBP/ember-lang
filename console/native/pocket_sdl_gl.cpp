@@ -1,6 +1,7 @@
 // console/native/pocket_sdl_gl.cpp - see pocket_sdl_gl.hpp.
 #include "load_timing.hpp"
 #include "pocket_sdl_gl.hpp"
+#include "restart_watch.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -102,7 +103,11 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
     const ember::display::DisplayGl::Info& chip = dg.info();
     if (env && std::strcmp(env, "compute") == 0) dg.set_halo_compute(true);
     else if (ember::display::halo_compute_wanted(env, chip.renderer, chip.version)) dg.choose_halo(Way::Known, program_dir_);
-    else if (ember::display::halo_trial_wanted(env, chip.renderer) && (may_try_ || (env && *env))) dg.choose_halo(Way::Try, program_dir_);
+    else if (ember::display::halo_trial_wanted(env, chip.renderer) && (may_try_ || (env && *env))) {
+      // (a trial takes two seconds; a driver that is not through after twenty will not be)
+      RestartWatch watch(20000, [] { restart_program("the graphics driver hangs in the trial of the halo's dispatch"); });
+      dg.choose_halo(Way::Try, program_dir_);
+    }
   }
   ember::lt_event("gl_display_init");
   if (es_major >= 3) {
