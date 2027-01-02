@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The page's scripts and styles of a staged site without their comments and indentation (called by tools/stage_console_site.sh before the content hash is taken).
+"""The page's scripts and styles of a staged site without their comments and indentation (called by tools/stage_console_site.sh before any length or hash of them is taken).
 
-  thin_scripts.py SITE        thins SITE/*.js and SITE/*.css in place, and says what it saved
+  thin_scripts.py SITE [F..]  thins SITE/*.js and SITE/*.css in place (or only the files named), and says what it saved
   thin_scripts.py --print F   prints one file thinned (the tests use it)
 
 A third of what the page's scripts weigh over the line is for the people who read them in the repository. Nothing else is changed: every name, every line of code and
@@ -204,9 +204,9 @@ def thin(name, text):
     return thin_css(text) if name.endswith('.css') else thin_js(text)
 
 
-def main(site):
+def main(site, only):
     before = after = 0
-    for name in sorted(os.listdir(site)):
+    for name in only or sorted(os.listdir(site)):
         path = os.path.join(site, name)
         if not os.path.isfile(path) or not name.endswith(('.js', '.css')) or name.startswith('ember_console') or name == 'sw.js':
             continue
@@ -225,8 +225,8 @@ def main(site):
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == '--print':
         sys.stdout.write(thin(sys.argv[2], open(sys.argv[2], encoding='utf-8').read()))
-    elif len(sys.argv) == 2 and os.path.isdir(sys.argv[1]):
-        main(os.path.abspath(sys.argv[1]))
+    elif len(sys.argv) >= 2 and os.path.isdir(sys.argv[1]):
+        main(os.path.abspath(sys.argv[1]), sys.argv[2:])
     else:
-        print('usage: thin_scripts.py SITE_DIR | --print FILE', file=sys.stderr)
+        print('usage: thin_scripts.py SITE_DIR [FILE...] | --print FILE', file=sys.stderr)
         sys.exit(2)

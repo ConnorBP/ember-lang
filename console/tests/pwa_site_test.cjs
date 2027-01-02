@@ -165,6 +165,9 @@ check(missing.length === 0, 'the precache covers every other staged file (' + mi
 {   // the agent kit (agent/: the kit's own file, its page, the manifest, the skills) is for people's coding agents: no player's offline store fetches it
   const kit = staged.filter((f) => f.startsWith('agent/'));
   check(kit.length > 0 || !fs.existsSync(path.join(WEB, 'agent')), 'the staged site holds the agent kit (' + kit.length + ' files)');
+  const listed = Object.entries(JSON.parse(read(path.join(site, 'agent', 'manifest.json'))).files), at = (f) => [f, 'agent/' + f].map((x) => path.join(site, x)).find((x) => fs.existsSync(x));
+  const off = listed.filter(([f, e]) => !at(f) || require('crypto').createHash('sha256').update(fs.readFileSync(at(f))).digest('hex') !== e.sha256).map(([f]) => f);
+  check(listed.length > 5 && off.length === 0, 'the kit\'s list has the length and the hash of the files as they are served, after everything staging does to them (' + off.join(', ') + ' do not fit)');
   check(!precache.some((e) => e.startsWith('agent/') || e.includes('/agent/')), 'the precache holds none of the ' + kit.length + ' agent kit files');
   const control = staged.filter((f) => f.startsWith('agent/')).length > 0 && precache.length > 0;
   check(control, 'control: the kit files are staged and the precache is not empty, so the line above looks at something');
