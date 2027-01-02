@@ -317,7 +317,8 @@
       // ---- the foot: one button that says what happens ----
       var foot = d.foot(), said = h('p', 'pb-said'); said.setAttribute('role', 'status');
       var main = U.btn('Publish', 'main', go); main.dataset.act = 'publish';
-      foot.appendChild(said); foot.appendChild(main);
+      var how = h('p', 'pb-how'); how.hidden = true;             // what the button will do to somebody who is not signed in
+      foot.appendChild(said); foot.appendChild(how); foot.appendChild(main);
       function say(t, kind) { said.textContent = t || ''; said.className = 'pb-said' + (kind ? ' is-' + kind : ''); }
       function mark(key, text) {
         var err = d.card.querySelector('#pb-' + key + '-err'), input = d.card.querySelector('[data-field="' + key + '"]');
@@ -353,6 +354,8 @@
         facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '');
         main.textContent = busy ? 'Publishing...' : !a.online ? 'Try again' : a.user ? (o ? 'Publish update' : 'Publish') : 'Sign in to publish';
         main.disabled = busy || (a.online && !a.user && !a.providers.length);
+        how.hidden = !(a.online && !a.user && a.providers.length);
+        how.textContent = how.hidden ? '' : 'You sign in with ' + a.providers.map(function (p) { return p.name; }).join(' or ') + '. What you wrote here stays.';
         if (!said.textContent) {
           if (!a.online) say(OFFLINE.replace('press the button again', 'try again when you are'), 'bad');
           else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');

@@ -2540,6 +2540,18 @@ The list: `docs/planning/plan_OPEN_2027-01.md`; the sound's measurements: `docs/
 - [ ] Left of the native audio's small points (the letters are those of "Native Audio: Web Parity"): (f) and (l) how the hardware's stream is told from another program's, (k) a mixer that another program holds at 44.1 kHz, (m) a test for the decision to open the device again at the card's rate, (i) and (n) the reference at 88.2 and 96 kHz, (j) the pitch limit's constant, (o) the wording of the warnings.
 - [ ] A cart that cannot do its 60 ticks a second at all still starts its notes at the next callback, on the card's grid. It could follow its own measured pace instead. No game of ours is one.
 
+## A stranger's walk over the live page (2027-01-02, `fix/live-walk`)
+- [x] The offer to install stands over a phone's bar and never on it, not in the first minute, and after its x not again for 30 days.
+- [x] A game or an address that is not there says so, with the way to the Market. Before signing in one sentence says what comes.
+- [x] On a phone a mistake in the code is read whole, the help on a line of its own; the mark on the Log goes when the mistake is put right.
+- [x] New game offers no copy of the start menu; the page says "game" everywhere (`page_words_test`).
+- [x] The Docs begin with four steps, and at 1366x768 only their text scrolls. The link to the agent kit stands at the top and in the menu.
+- [x] A phone has its own page from the first picture on, and LOADING says how far it is (`ui_check` section `stranger`).
+- [ ] The words of the compiler itself ("a cart file name is ...") come from the native code and still say "cart".
+- [x] `ALL` in `page_first.js` is the size of the whole load, packed: 1.6 MB with the smaller console (launcher 1.42 MB, Ridge Run 1.48, Cairnlight 1.68).
+- [ ] On a phone without free room over its bar (375x667, 360x640) the offer to install is only in the menu.
+- [x] An address with two parts (`/a/b`) says that nothing is there (`tools/pages_404.html`); before, the page stayed broken there. A file that is missing is a 404 now, no start page with "200".
+
 ## The web console: what a player waits for (2027-01-02, `perf/web-runtime`)
 Measured first, then built in the order a player on a phone feels it; numbers, decisions and the trial of the worker: `docs/planning/plan_WEB_RUNTIME.md`.
 - [x] `tools/perf/web_load_bench.mjs`: first visit, second visit and the visit after an update, on a PC, a phone and a cheap phone, over one slowed line that the page and its worker share, with what hitches in play.

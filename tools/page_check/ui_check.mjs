@@ -21,7 +21,8 @@ fs.cpSync(path.join(root, 'market', 'carts'), games, { recursive: true });
 const market = createMarketServer({ cartsDir: games, staticWebDir: path.join(root, 'web', 'console'), allowDevAuth: true, rateLimitMax: 1000, env: { EMBER_NEW_AUTHOR_CARTS: '50' } });   // (a new account may have two games in its first week: here one account makes them all)
 let refusal = null;                                   // what the Market says to the next games instead of taking them
 { const real = market.listeners('request'); market.removeAllListeners('request');
-  market.on('request', (a, b) => { if (refusal && a.method === 'POST' && a.url.endsWith('/carts')) { a.resume(); b.writeHead(refusal.status, { 'content-type': 'application/json' }); b.end(JSON.stringify({ ok: false, error: refusal.error })); } else real.forEach((f) => f.call(market, a, b)); }); }
+  market.on('request', (a, b) => { if (/^\/two\/parts/.test(a.url)) { b.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'tools', 'pages_404.html'))); return; }      // (as the site's host does)
+    if (/^\/nothing-here(\?|$)/.test(a.url)) { b.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'web', 'console', 'index.html'))); return; } if (refusal && a.method === 'POST' && a.url.endsWith('/carts')) { a.resume(); b.writeHead(refusal.status, { 'content-type': 'application/json' }); b.end(JSON.stringify({ ok: false, error: refusal.error })); } else real.forEach((f) => f.call(market, a, b)); }); }
 await new Promise((ok) => market.listen(0, '127.0.0.1', ok));
 const SITE = 'http://127.0.0.1:' + market.address().port + '/';
 await S.begin();
@@ -493,6 +494,62 @@ await S.section('shop', async () => {
   check(await wait("document.querySelector('.dlg-market [data-slug=fist_fight] .gm-bare')", 8000) && /^It has no picture yet\. Take one$/.test(await ev("document.querySelector('.dlg-market [data-slug=fist_fight] .gm-bare').textContent")), 'shop: My games says that a game has no picture yet, with a button'); await sleep(200); await S.shot('my_games_bare');
   await press('.dlg-market [data-slug=fist_fight] .gm-bare button'); check(await wait("/Fist Fight/.test((document.querySelector('.dlg-ask h2, .dlg-publish h2') || {}).textContent || '')", 8000), 'shop: and the button leads to the update of that game (' + await ev("(document.querySelector('.dlg h2') || {}).textContent") + ')');
   await esc();
+});
+
+// what a stranger meets on the live page: a name that is not there, a mistake, the first game, the first seconds on a slow line
+await S.section('stranger', async () => {
+  const box = (sel) => evj(`(function () { const e = document.querySelector(${q(sel)}), r = e && e.getClientRects().length ? e.getBoundingClientRect() : null; return r && { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; })()`);
+  for (const [w, h] of [[390, 844], [1280, 800]]) {
+    const phone = w < 600, T = (x) => 'stranger, ' + w + ' px: ' + x, said = () => ev("(document.querySelector('.dlg-ask h2') || {}).textContent || ''");
+    for (const [at, words] of [['?cart=no_such_game', 'There is no game called no_such_game here'], ['?cart=Not%20A%20Name!', 'There is no game called Not A Name! here'], ['nothing-here', 'There is nothing at /nothing-here'], ['two/parts', 'There is nothing at /two/parts'], ['?nothing=Send%20us%20your%20password', 'There is nothing at that address']]) {
+      await fresh(w, h, phone, at); check(await wait(`((document.querySelector('.dlg-ask h2') || {}).textContent || '') === ${q(words)}`, 20000), T(at + ' says so (' + await said() + ')'));
+      check((await ev('location.pathname + location.search')) === '/' && (await ev('EP.App.state.cartId')) === 'launcher', T('the start menu is behind it, and the address that led nowhere is gone (' + await ev('location.pathname + location.search') + ')'));
+      if (at === '?cart=no_such_game') { await sleep(300); await S.shot('missing_' + w); }
+      await press('.dlg-ask .tb-main', 'Look in the Market'); check(await wait("document.querySelector('.ep-mkt-list .gm-card')", 10000), T('and its button opens the Market')); await esc();
+    }
+    await fresh(w, h, phone, '?cart=hello'); await sleep(800); check((await said()) === '', T('control: a game that is there says nothing'));
+    // Sign in: first a small window that says what comes, and its button goes there and back again
+    if (phone) { await press('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 3000); await sleep(300); }
+    await press('.auth-signin', 'Sign in'); await sleep(300);
+    { const t = await ev("(document.querySelector('.dlg-ask .auth-how') || {}).textContent || ''"), b = await ev("Array.prototype.map.call(document.querySelectorAll('.dlg-ask .auth-provider-btn'), function (x) { return x.textContent; }).join()");
+      check(/^You sign in with .+ and come back here\.$/.test(t) && /^Sign in with .+/.test(b) && (await ev('location.pathname')) === '/', T('Sign in says first what comes, with one button for each way in (' + t + ' | ' + b + ')')); await S.shot('sign_in_window_' + w); }
+    await press('.dlg-ask .auth-provider-btn'); await sleep(500); await loaded(); check(await wait("!!document.querySelector('.acc-name')", 10000) && (await ev('location.pathname')) === '/', T('its button signs in, and one is back on the page'));
+    await fresh(w, h, phone, '?cart=hello'); await sleep(500);
+    // the publish page tells what the button does to somebody who is not signed in
+    if (phone) { await press('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 3000); }
+    await press('#btnShare'); await wait("document.querySelector('.dlg-share #btnPublish')", 8000); await press('#btnPublish'); await publishOpen();
+    { const l = await box('.pb-how'), b = await box('.dlg-publish [data-act=publish]'), t = await ev("document.querySelector('.pb-how').textContent"); check(l && b && l.b <= b.b && /^You sign in with .+\. What you wrote here stays\.$/.test(t), T('before signing in one sentence says what comes (' + t + ')')); await S.shot('sign_in_' + w); }
+    await esc(); await esc(); if (phone) { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 4000); }
+    // a mistake: read whole, the help on a line of its own on a phone; put right, nothing is marked any more
+    const write = (from, to) => ev(`(function () { const e = EP.App.editor(); e.replaceAll(e.getValue().replace(${q(from)}, ${q(to)}), { notify: true, kind: 'cmd' }); })()`), mark = () => ev("(document.querySelector('#tabLog .ws-mark') || {}).textContent || ''");
+    await write('cls(', 'clss('); await wait('EP.App.state.errCount > 0', 10000); if (phone) await ev('EP.App.phone.showCode()'); await sleep(500);
+    const line = await evj("(function () { const t = document.getElementById('statusText'), h = t.querySelector('.st-help'), a = t.getBoundingClientRect(), b = h && h.getBoundingClientRect(); return { text: t.textContent, help: h && h.textContent, whole: t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 1, own: !!b && b.top > a.top + 8 && b.left <= a.left + 1 }; })()");
+    check(/^Line \d+: unknown function 'clss'\. Did you mean 'cls'\?/.test(line.text) && line.help === "Did you mean 'cls'?" && line.whole && line.own === phone, T('a mistake is read whole' + (phone ? ', the help on a line of its own' : '') + ' ' + JSON.stringify(line)));
+    await S.shot('mistake_' + w); if (phone) { const j = await box('.ph-errjump'); check(j && j.w >= 44 && j.h >= 44 && j.r <= w, T('the way to it is an arrow beside it')); }
+    const marked = await mark(); await write('clss(', 'cls('); await wait('EP.App.state.errCount === 0', 10000); await sleep(300);
+    check(marked === '1' && (await mark()) === '', T('put right, the Log has no mark any more (' + marked + ' then "' + await mark() + '")'));
+    // the control: something that went wrong while the game ran stays marked until somebody looks
+    await write('cls(1);', 'cls(1 / (frame() * 0));'); await wait("document.getElementById('statusChip').dataset.state !== 'LIVE'", 10000); await sleep(300); await write('cls(1 / (frame() * 0));', 'cls(1);'); await wait("document.getElementById('statusChip').dataset.state === 'LIVE'", 10000); await sleep(300);
+    check((await mark()) === '!', T('control: a game that stopped while it ran stays marked ("' + await mark() + '")'));
+    // a new game: no copy of the start menu, a copy of a real game by its name
+    const choices = async () => { if (phone) { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 4000); await press('.ph-tab:nth-child(5)'); await wait("document.querySelector('.ph-menu.ph-open')", 3000); await sleep(300); } await press('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await press('.dlg-open-game [data-act=new]'); await wait("document.querySelector('.dlg-ask .dlg-input')", 5000); const t = await ev("Array.prototype.map.call(document.querySelectorAll('.dlg-ask input[type=radio]'), function (r) { return r.parentNode.textContent.trim(); }).join(' | ')"); await esc(); await esc(); return t; };
+    const c1 = await choices(); await fresh(w, h, phone, '?first=1'); await wait("EP.App.state.cartId === 'launcher'", 10000); const c2 = await choices();
+    check(/Start from a copy of Hello$/.test(c1) && c2 === '', T('New game offers a copy of the game that is open, and never one of the start menu (' + c1 + ' ; ' + c2 + ')'));
+  }
+  // the Docs begin with the first step; at a laptop's size one scrollbar
+  await fresh(1366, 768, false, '?cart=hello'); await ev(tool('docs')); await wait("document.querySelector('.dx-view h2')", 20000); await sleep(500);
+  const docs = await evj("(function () { const v = document.querySelector('.dx-view'), t = v.innerText, o = v.querySelector('ol li'); return { first: o && o.textContent.slice(0, 8), near: o && o.getBoundingClientRect().top < innerHeight, hard: [t.indexOf('native'), t.indexOf('ext_math')].filter(function (i) { return i >= 0; }).every(function (i) { return i > t.indexOf('Share it.'); }), bars: [document.documentElement.scrollHeight > innerHeight ? 'the page' : ''].concat(Array.prototype.filter.call(document.querySelectorAll('#apiPanel, #apiPanel *'), function (e) { return e.getClientRects().length && e.scrollHeight > e.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(e).overflowY); }).map(function (e) { return e.className; })).filter(Boolean) }; })()");
+  check(docs.first === 'Make it.' && docs.near && docs.hard && docs.bars.length === 1, 'stranger: the Docs begin with the first step, the hard words come later, and one bar scrolls ' + JSON.stringify(docs)); await S.shot('docs_first');
+  // a slow line: a phone has its own page from the first picture on, and after two seconds it says how far it is
+  await S.setViewport(390, 844, true); await S.g.nav('about:blank'); await S.g.send('Network.enable'); await S.g.send('Network.setCacheDisabled', { cacheDisabled: true }); await S.g.send('Network.emulateNetworkConditions', { offline: false, latency: 200, downloadThroughput: 400000, uploadThroughput: 40000 });
+  S.g.send('Page.navigate', { url: SITE + '?cart=hello' });
+  const seen = []; let first = null; for (let i = 0; i < 400; i++) { await sleep(60); let v = null; try { v = await evj("({ on: !!document.getElementById('ovLoading'), t: (document.getElementById('ovLoading') || {}).textContent || '', hid: (document.getElementById('ovLoading') || {}).hidden, desk: !!document.getElementById('workCol') && !document.querySelector('.ph-open') && document.getElementById('workCol').checkVisibility() && document.getElementById('workCol').getBoundingClientRect().top < innerHeight && getComputedStyle(document.getElementById('workCol')).position !== 'fixed', top: !!document.querySelector('.top') && document.querySelector('.top').getClientRects().length > 0, ran: !!(window.EP && EP.App), css: Array.prototype.filter.call(document.styleSheets, function (c) { return /(console|ui_kit|fonts)\\.css/.test(c.href || ''); }).length })"); } catch (e) { continue; } if (!v.on || v.css < 3) continue;      // (before its style sheets are there the browser paints nothing)
+    if (!first) first = v; if (v.desk || v.top) { first = v; break; } const m = /LOADING(\d+)%/.exec(v.t); if (m) seen.push(+m[1]); if (seen.length && seen[seen.length - 1] > seen[0] && v.ran) break; }
+  await S.g.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }); await S.g.send('Network.setCacheDisabled', { cacheDisabled: false });
+  check(first && !first.desk && !first.top, 'stranger: on a slow line a phone never shows the page of a desktop ' + JSON.stringify(first));
+  check(seen.length > 1 && seen.every((x, i) => i === 0 || x >= seen[i - 1]) && seen[seen.length - 1] > seen[0] && seen[seen.length - 1] <= 95, 'stranger: LOADING says how far it is, and only goes up (' + Array.from(new Set(seen)).join(', ') + ')');
+  await loaded(); await ev("document.documentElement.classList.remove('ph', 'ph-bar', 'ph-soon')"); check(await ev("document.querySelector('.top').getClientRects().length > 0"), 'control: without what the head decides the page of a desktop is there'); await ev("document.documentElement.classList.add('ph', 'ph-bar', 'ph-soon')");
+  check(await wait("document.getElementById('ovLoading').hidden", 10000) && (await ev("document.getElementById('ovLoading').textContent")) === 'LOADING', 'stranger: and then the game runs');
 });
 
 { const e = S.errs().filter((l) => !/Failed to load resource|40[134]/.test(l)); check(e.length === 0, 'no errors in the page\'s console' + (e.length ? ': ' + e.slice(0, 3).join(' | ') : '')); }

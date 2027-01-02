@@ -374,7 +374,7 @@
     else { var lay = relayout(text, block); indent = lay.indent; closer = lay.closer; reformatted = true; }
     var nb = serialize(g, indent, closer);
     if (utf8Len(nb) > MAX_BODY) return { error: 'the sprite text would pass 8,192 bytes' };
-    if (cartTooBig(text, utf8Len(body), nb)) return { error: 'the cart would pass 1,048,576 bytes' };
+    if (cartTooBig(text, utf8Len(body), nb)) return { error: 'the game would pass 1,048,576 bytes' };
     return { start: bs, end: be, text: nb, reformatted: reformatted };
   }
 
@@ -628,11 +628,11 @@
       }
       var bodyText = blockText.slice(blockText.indexOf('r"""') + 4, blockText.lastIndexOf('"""'));
       if (utf8Len(bodyText) > MAX_BODY) { firstErr = firstErr || 'the sprite text would pass 8,192 bytes'; continue; }
-      if (cartTooBig(text, 0, ins)) { firstErr = firstErr || 'the cart would pass 1,048,576 bytes'; continue; }
+      if (cartTooBig(text, 0, ins)) { firstErr = firstErr || 'the game would pass 1,048,576 bytes'; continue; }
       var E = st[sp.L] + hl.lines[sp.L].length, fn = EP.Sym.fnAt(idx, E), notes = [];
       if (fn) {
         if (hasAnn(fn, '@on_tick')) notes.push(fn.name + ' runs every frame (@on_tick), so the sprite would be parsed 60 times a second; ' + (anchors.length || !home ? 'choose "with the other sprites" or ' : '') + 'move the call into your sprite loader' + (anchors.length ? '' : home));
-        if (!hasReload) notes.push('this cart has no @on_reload function, so sprite changes show only after Reset');
+        if (!hasReload) notes.push('this game has no @on_reload function, so sprite changes show only after Reset');
         else {
           if (!reach) reach = reachable(idx);
           if (!reach.has(fn.name)) notes.push(fn.name + ' does not run from @on_reload, so changes to this sprite show only after Reset');

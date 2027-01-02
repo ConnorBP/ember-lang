@@ -4520,6 +4520,13 @@ Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/op
 
 Open points: `TODO.md`, "Open points from 'the twenty most worth doing'".
 
+## A Stranger's Walk over the Live Page (2027-01-02)
+All checks were green, and a walk of an hour over the live page found ten things.
+- **Lesson about checks and eyes:** the offer to install covered the whole bar of a phone. Its check listed what it must not cover and the bar was not on the list, because it stood there on purpose. Nobody who wrote the page had met it, for it comes after half a minute and only on the live site.
+- **Lesson about first pages:** the page explained what a game cannot do before it said how to make one. Four steps first, the rest after.
+
+Open points: `TODO.md`, "A stranger's walk over the live page".
+
 ## The web console: what a player waits for (2027-01-02, branch `perf/web-runtime`)
 The user, 22 December: "What can we do to optimize our web runtime?" The three steps that were left of the five are done or decided: `docs/planning/plan_WEB_RUNTIME.md`.
 - **For a player** (measured in a browser slowed down to a phone; seconds to the first picture of Ridge Run): a phone on 4G 7.8 to 4.8, at the next visit 3.8 to 2.0, at the first visit after an update of the site 7.2 to 2.4; a cheap phone on a slow line 15.8 to 9.5, 4.5 to 3.1 and 13.9 to 4.2. The first seconds of play no longer stutter.

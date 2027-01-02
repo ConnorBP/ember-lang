@@ -51,7 +51,7 @@
     if (!o || typeof o !== 'object' || Array.isArray(o) || o.format !== FORMAT) return fail('it is not a worlds file');
     if (typeof o.version !== 'number' || Math.floor(o.version) !== o.version || o.version < 1) return fail('its format version is missing or not a whole number');
     if (o.version > VERSION) return fail('it was made by a newer Ember Pocket (worlds format ' + o.version + '); this page reads format ' + VERSION);
-    if (typeof o.id !== 'string' || !/^[a-z][a-z0-9_]{0,31}$/.test(o.id)) return fail('it names no cart');
+    if (typeof o.id !== 'string' || !/^[a-z][a-z0-9_]{0,31}$/.test(o.id)) return fail('it names no game');
     if (!Array.isArray(o.slots) || o.slots.length > MAX_SLOTS || !o.slots.every(function (v) { return typeof v === 'number' && (v | 0) === v; })) return fail('its small slots are not a list of whole numbers');
     const f = { id: o.id, origin: String(o.origin || ''), slug: typeof o.slug === 'string' ? o.slug : '', title: String(o.title || o.id).slice(0, 64).replace(/[^\x20-\x7e]/g, '?'), saved: String(o.saved || '').slice(0, 40), slots: o.slots, blobs: [], regions: [] };
     const seen = new Set();

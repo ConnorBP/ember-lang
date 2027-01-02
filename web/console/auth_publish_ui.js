@@ -1055,15 +1055,17 @@
       });
     }
 
-    // one way to sign in: straight there; several: which one
-    function openLoginModal(why) {
-      if (state.providers.length === 1 && !opts.marketHost) { startSsoLogin(state.providers[0].id); return; }
+    // What comes, in a sentence, and a button for each way in. told: the window one comes from has said it already (the publish page), so with one way in it goes straight there.
+    function openLoginModal(why, told) {
+      var ways = state.providers;
+      if (told && ways.length === 1 && !opts.marketHost) { startSsoLogin(ways[0].id); return; }
       openModal('Sign in', function (body) {
+        body.appendChild(h('p', 'dlg-text auth-how', 'You sign in with ' + ways.map(function (p) { return p.name; }).join(' or ') + ' and come back here.'));
         body.appendChild(h('p', 'dlg-text', why || 'Signed in, you can publish games and give stars. Playing and making games works without.'));
         if (opts.marketHost) body.appendChild(h('p', 'dlg-warn', 'This signs you in at ' + opts.marketHost + ', not at the Ember Market.'));
         var list = h('div', 'auth-provider-list');
-        state.providers.forEach(function (p, i) {
-          list.appendChild(btn('Continue with ' + p.name, 'auth-provider-btn' + (i === 0 ? ' tb-main' : ''), function () { startSsoLogin(p.id); }));
+        ways.forEach(function (p, i) {
+          list.appendChild(btn('Sign in with ' + p.name, 'auth-provider-btn' + (i === 0 ? ' tb-main' : ''), function () { startSsoLogin(p.id); }));
         });
         body.appendChild(list);
       }, 'dlg-ask');

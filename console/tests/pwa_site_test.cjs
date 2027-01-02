@@ -240,6 +240,14 @@ console.log('-- the version follows the files');
   check(!!changed && changed !== stamp, 'a changed page file gives a new version (' + stamp + ' -> ' + changed + ')');
 }
 
+console.log('-- 404.html');
+{
+  const build = fs.readFileSync(path.join(ROOT, 'tools', 'build_pages_site.sh'), 'utf8'), lost = fs.readFileSync(path.join(ROOT, 'tools', 'pages_404.html'), 'utf8');
+  check(/cp "\$root\/tools\/pages_404\.html" "\$out\/404\.html"/.test(build) && build.indexOf('pages_404.html" "$out') > build.indexOf('stage_console_site.sh" "$root"'), 'the site gets its 404.html, after the staging');
+  check(!/<(?:script|link|img)[^>]*(?:src|href)=/.test(lost) && /<a href="\/">/.test(lost), 'it asks for no other file, so it works at every address, and it has a way to the page without a script too');
+  const went = (pathname) => { let to = ''; require('vm').runInNewContext(/<script>([^]*?)<\/script>/.exec(lost)[1], { location: { pathname, replace: (u) => { to = u; } }, encodeURIComponent }); return to; };
+  check(went('/a/b') === '/?nothing=%2Fa%2Fb' && went('//evil.example/x').indexOf('/?nothing=') === 0 && went('/' + 'x'.repeat(5000)).length < 200, 'it leads to the start page of this site and to nowhere else, with the address that was asked for');
+}
 console.log('-- _headers');
 {
   const text = read(path.join(ROOT, 'tools', 'build_pages_site.sh'));

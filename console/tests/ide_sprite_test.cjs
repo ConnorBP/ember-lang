@@ -494,7 +494,7 @@ async function pureChecks() {
     check(pLs.options && pLs.options[0].notes.length === 0, 'no note for a fn that @on_reload reaches');
     const NN = NR.replace('@on_reload\n', ''), hn = fullLex(NN), inn = EP.Sym.index(NN);
     const pn = S.insertPlan(NN, hn.starts()[1], hn, inn, [], null, 4, 4, 1, 255, { where: 'caret' });
-    check(pn.options && pn.options[0].notes.join('|') === 'this cart has no @on_reload function, so sprite changes show only after Reset', 'note: a cart without @on_reload');
+    check(pn.options && pn.options[0].notes.join('|') === 'this game has no @on_reload function, so sprite changes show only after Reset', 'note: a cart without @on_reload');
     // literal notes: pad the function with sprites
     const row32 = '.'.repeat(32), blockTxt = (i) => '    sprite(r"""\n' + (row32 + '\n').repeat(32) + '    """, ' + (i % 64) + ');\n';
     const fnWith = (n) => 'fn ls() {\n' + Array.from({ length: n }, (_, i) => blockTxt(i)).join('') + '    trace("x");\n}\n' + TAIL;
@@ -519,7 +519,7 @@ async function pureChecks() {
     const big = 'fn ls() {\n    trace("x");\n}\n// ' + 'z'.repeat(1048576 - 40) + '\n' + TAIL, hb = fullLex(big), ib = EP.Sym.index(big);
     check(S.utf8Len(big) > 1048576 - 200 && S.utf8Len(big) < 1048576 + 400, 'the oversize fixture is near the limit (' + S.utf8Len(big) + ')');
     const pb = S.insertPlan(big, hb.starts()[1], hb, ib, [], null, 32, 32, 1, 255, { where: 'caret' });
-    check(pb.error === 'the cart would pass 1,048,576 bytes', 'insertPlan refuses a cart that would pass 1,048,576 bytes (' + (pb.error || 'offered') + ')');
+    check(pb.error === 'the game would pass 1,048,576 bytes', 'insertPlan refuses a cart that would pass 1,048,576 bytes (' + (pb.error || 'offered') + ')');
     const fits = S.insertPlan(big.slice(0, big.length - 3000), hb.starts()[1], fullLex(big.slice(0, big.length - 3000)), EP.Sym.index(big.slice(0, big.length - 3000)), [], null, 2, 2, 1, 255, { where: 'caret' });
     check(!!fits.options, 'a cart below the limit still gets the option');
     // body over 8,192 bytes: a very deep indent
@@ -532,7 +532,7 @@ async function pureChecks() {
     const bigCart = 'sprite(r"""\n    ..\n""", 0);\n// ' + 'z'.repeat(1048576 - 35) + '\n';
     const bb = S.scanAll(bigCart)[0], g2 = S.make(2, 1, 4), g3 = S.make(20, 20, 4);
     check(S.writeBack(bigCart, bb, g2) !== null && !S.writeBack(bigCart, bb, g2).error, 'writeBack: a cart at the limit may still shrink or keep its size');
-    eq(S.writeBack(bigCart, bb, g3), { error: 'the cart would pass 1,048,576 bytes' }, 'writeBack refuses a write that takes the cart over 1,048,576 bytes');
+    eq(S.writeBack(bigCart, bb, g3), { error: 'the game would pass 1,048,576 bytes' }, 'writeBack refuses a write that takes the cart over 1,048,576 bytes');
   }
 
   // ---- item 8: grid ops ------------------------------------------------------------------------------------------------------------------

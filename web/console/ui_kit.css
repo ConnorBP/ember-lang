@@ -233,6 +233,8 @@ html:not(.ph) .mk-at-home, html:not(.ph) .mk-empty, html:not(.ph) .tm-none { min
 }
 .gm-bare .link { padding: 0; }
 .dlg-market .gm-card { margin: 10px 0 0; }
+.dlg-market.dlg-ask { width: min(440px, 100%); }
+.auth-how { font-weight: 600; }
 .auth-provider-list { display: flex; flex-direction: column; gap: 8px; }
 .auth-provider-btn { min-height: 44px; }
 
@@ -267,6 +269,8 @@ html:not(.ph) .mk-at-home, html:not(.ph) .mk-empty, html:not(.ph) .tm-none { min
 .pb-more[open] > summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
 .pb-more > :not(summary) { margin: 6px 0 10px; }
 .pb-said { flex: 1 1 220px; margin: 0; color: var(--muted); font: 400 13.5px/1.4 var(--read); }
+.pb-how { flex: 1 1 220px; margin: 0; color: var(--muted); font: 400 13.5px/1.4 var(--read); }
+.pb-how:not([hidden]) ~ .tb-main { flex-shrink: 0; }
 .pb-said.is-bad { color: var(--bad); } .pb-said.is-ok { color: var(--good); }
 .dlg-publish .pb-done { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px 26px; align-items: center; padding-bottom: 26px; }
 .pb-done .gm-card { flex-direction: column; flex-wrap: nowrap; }

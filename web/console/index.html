@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ember Pocket</title>
 <meta name="claude:search" content="A tiny 160 by 144 handheld game console you program in the ember language, right in the page. Play Last Ember, an endless runner where a small flame hops puddles and ice shards on a rainy night, or Homefire, a cozy isometric game where you look after Wick, a little candle creature, and furnish his cottage. Or play Warmlings, a cozy puzzle where you swap treats to wake small ember creatures and light up the windows of a sleepy street. Edit the code and pixel art and watch the games change live. Looks like a retro pocket console with a d-pad, A and B buttons and an LCD-style screen effect.">
+<script src="page_first.js"></script>
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="console.css">
 <link rel="stylesheet" href="ui_kit.css">
@@ -16,6 +17,7 @@
       <h1>Ember Pocket</h1>
       <p>A small handheld you program yourself.</p>
     </div>
+    <a class="top-agent" href="agent/">Make games with your own AI agent</a>
     <div class="top-auth" id="authBar" role="group" aria-label="Market and account"></div>
   </header>
 
@@ -181,6 +183,7 @@
             <label class="menu-i tb-check" title="When the code changes, the game goes on where it is. Without this it starts again."><input type="checkbox" id="chkKeep" checked> <span>Keep playing while I edit</span></label>
             <label class="menu-i tb-check" title="The slow way to run a game, for looking for a fault in the fast one (also ?backend=interp)"><input type="checkbox" id="chkInterp"> <span>Run on the interpreter (slower)</span></label>
             <span class="menu-app" id="menuApp"></span>
+            <a class="tb-btn menu-i" href="agent/">Make games with your own AI agent</a>
             <button type="button" class="tb-btn menu-i" id="btnAbout" aria-haspopup="dialog">About Ember Pocket</button>
           </div>
         </span>
@@ -353,7 +356,6 @@
     </section>
   </main>
 
-  <footer class="foot"><a href="agent/">Make games with your own AI agent</a></footer>
 </div>
 
 <!-- what the dialog "Screen and sound" shows (ui_kit.js moves it in and back) -->

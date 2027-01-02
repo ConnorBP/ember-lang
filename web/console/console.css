@@ -174,7 +174,15 @@ body { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) en
 .top p { margin: 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-auth { display: flex; align-items: center; gap: 4px; flex: none; }
 .auth-offline-note { font: 600 12px var(--sans); color: var(--muted); }
-.foot { margin: 28px 0 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.top-agent { margin-left: auto; padding: 0 6px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+@media (max-width: 899px) { .top-agent { display: none; } }          /* (narrow: in the menu of the three dots) */
+/* a phone has the phone's page from its first picture on: the head of index.html says so by the window's size, and phone_shell.js takes over when it runs (html.ph) */
+html.ph-soon:not(.ph) body { overflow: hidden; }
+html.ph-soon:not(.ph) .page { padding: 0; }
+html.ph-soon:not(.ph) .top, html.ph-soon:not(.ph) .work-col, html.ph-soon:not(.ph) .code-chip { display: none; }
+html.ph-soon:not(.ph) .grid { display: block; }
+html.ph-soon:not(.ph) .shell { --sw: min(calc(100vw - 12px), calc((100vh - 76px) / 1.585)); margin: 6px auto; }
+@media (orientation: portrait) { html.ph-soon:not(.ph) body::after { content: ''; position: fixed; left: 0; right: 0; bottom: 0; height: 58px; background: var(--bezel); } }
 .noscript { padding: 12px; color: var(--accent); }
 button { font: inherit; color: inherit; }
 button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
@@ -252,6 +260,7 @@ button.link { background: none; border: 0; padding: 0; margin: 0; color: var(--a
   text-align: center; color: #dde5ee; font: 600 12px/1.35 var(--mono); padding: 8px; gap: 6px; overflow: auto;
 }
 .ov-loading { background: #0b0e14; color: #ffb53d; font: 800 14px var(--sans); letter-spacing: .3em; }
+.ov-far { font-size: 13px; letter-spacing: .08em; }
 .ov-loading::after { content: ''; display: block; width: 28px; height: 3px; background: #d4401c; animation: led-blink .8s step-end infinite; }
 .ov-pause { background: rgba(0,0,0,.55); font: 800 22px var(--sans); letter-spacing: .3em; color: #ffe38b; pointer-events: none; }
 .ov-trap, .ov-crash, .ov-nosupport { background: rgba(0,0,0,.9); }
@@ -1076,7 +1085,7 @@ html:not(.ph):not(.embed) .statusbar .status-text { align-self: flex-end; z-inde
 html.ph, html.ph body { height: 100vh; height: 100dvh; height: var(--ph-h, 100dvh); overflow: hidden; overscroll-behavior: none; touch-action: manipulation; padding: 0; }
 html.ph-bar, html.ph-bar body { background: var(--bezel); }   /* Safari 26 tints its bars from the html and body background: the bar's colour, opaque */
 html.ph .page { background: var(--page); display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; height: 100vh; height: 100dvh; height: var(--ph-h, 100dvh); max-width: none; margin: 0; padding: var(--ph-t, 0px) var(--ph-r, 0px) 0 var(--ph-l, 0px); }
-html.ph .top, html.ph .foot { display: none; }
+html.ph .top { display: none; }
 html.ph .grid { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; max-width: none; margin: 0; }
 html.ph .console-col { position: static; flex: 1 1 0; min-height: 0; margin: 0; align-items: center; box-sizing: border-box; padding-bottom: var(--ph-pad-bottom, 0px); }
 html.ph .shell { --sw: var(--ph-sw, calc(100vw - 2 * var(--ph-margin, 6px))); z-index: 1; }
@@ -1113,12 +1122,14 @@ html.ph .work-col > .statusbar { flex: none; flex-wrap: nowrap; gap: 8px; margin
 html.ph .work-col > .statusbar .status-text { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.ph .work-col > .statusbar .status-text.with-note { white-space: normal; overflow: visible; text-overflow: clip; }
 html.ph .work-col > .statusbar .perf { display: none; }
-html.ph .work-col > .statusbar .status-text:has(.link) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+html.ph .work-col > .statusbar .status-text:has(.link) { white-space: normal; overflow: visible; text-overflow: clip; max-height: 30vh; overflow-y: auto; }
+html.ph .statusbar .st-help { display: block; font-weight: 700; }
 html.ph[data-ph-kb] .work-col > .statusbar { padding-bottom: 6px; }   /* the home indicator is under the keyboard */
 html.ph[data-ph-kb]:has(.ide-find:focus-within, .ide-pick:focus-within) .work-col > .statusbar { display: none; }   /* Find and Go to take the rows the keyboard left */
 .ph-errjump { display: none; }
 html.ph .work-col > .statusbar.ph-has-errors { cursor: pointer; }
-html.ph .statusbar.ph-has-errors .ph-errjump { display: inline-flex; align-items: center; flex: none; min-height: 36px; margin: -4px 0; padding: 0 14px; border: 0; border-radius: 18px; background: #b8340f; color: #fff8e7; font: 800 13px var(--sans); cursor: pointer; touch-action: manipulation; }
+html.ph .statusbar.ph-has-errors .ph-errjump { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #b8340f; color: #fff8e7; font-size: 0; cursor: pointer; touch-action: manipulation; }
+html.ph .statusbar.ph-has-errors .ph-errjump::after { content: '\2192'; font: 800 20px/1 var(--sans); }
 html.ph:has(.ide-strip:not([hidden])) .work-col > .statusbar { margin-bottom: 44px; padding-bottom: 6px; }
 html.ph:not([data-ph-kb]):has(.ide-strip:not([hidden])) .work-col > .statusbar { margin-bottom: calc(44px + var(--ph-b, 0px)); }
 /* where the status line gives way to the key strip, the editor ends above the strip: its last line must scroll clear of it */
@@ -1131,7 +1142,6 @@ html.ph[data-ph-tight]:has(.ide-strip:not([hidden])) .work-col { padding-bottom:
 html.ph[data-ph-tight][data-ph-kb]:has(.ide-strip:not([hidden])) .work-col { padding-bottom: 44px; }
 html.ph[data-ph-tight]:has(.ide-strip:not([hidden])) .ph-head .ph-herr.ph-on { display: inline-flex; }
 @media (orientation: landscape) { html.ph:has(.ide-strip:not([hidden])) .ph-head .ph-herr.ph-on { display: inline-flex; } }
-@media (max-width: 339px) { html.ph .statusbar.ph-has-errors .ph-errjump { font-size: 0; } html.ph .statusbar.ph-has-errors .ph-errjump::after { content: 'Go to'; font-size: 13px; } }
 html.ph .work-col > .statusbar.ph-has-errors { min-height: 44px; }
 html.ph .statusbar.ph-has-errors #statusChip { display: none; }
 html.ph .ed-nums, html.ph .ed-hl, html.ph .ed-in, html.ph .ed-marks, html.ph .ed-mirror { font-size: 16px; line-height: 22px; }
@@ -1264,7 +1274,7 @@ html.ph .ed-bubble-nav button { min-width: 40px; min-height: 36px; touch-action:
 html.embed, html.embed body { margin: 0; padding: 0; overflow: hidden; }
 html.embed-game:not(.embed-shell) body { background: #0b0e14; }
 html.embed body { width: var(--ew, 100vw); height: var(--eh, 100vh); }
-html.embed .top, html.embed .foot, html.embed .ws-row { display: none; }
+html.embed .top, html.embed .ws-row { display: none; }
 html.embed:not(.embed-shell) .stripe, html.embed:not(.embed-shell) .brand, html.embed:not(.embed-shell) .controls { display: none; }
 html.embed .page { padding: 0; max-width: none; width: 100%; height: 100%; margin: 0; }
 html.embed .grid { display: flex; align-items: stretch; flex-direction: column; max-width: none; height: 100%; margin: 0; gap: 0; }
