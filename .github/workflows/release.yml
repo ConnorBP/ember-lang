@@ -97,7 +97,8 @@ jobs:
           blocks = p.read_text().strip().split('\n\n')
           out = []
           for b in blocks:
-              if 'Architectures:' not in b:
+              # only an entry (it has a line "Types:"): the file may begin with a comment that stands alone
+              if any(l.startswith('Types:') for l in b.split('\n')) and 'Architectures:' not in b:
                   b = b + '\nArchitectures: amd64'
               out.append(b)
           p.write_text('\n\n'.join(out) + '\n')
