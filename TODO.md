@@ -2539,3 +2539,12 @@ The list: `docs/planning/plan_OPEN_2027-01.md`; the sound's measurements: `docs/
 - [ ] On the ANS13: the line `NOTES` of Ridge Run and Cinder Run in play, and what three lanes of filters cost there (counted under QEMU only).
 - [ ] Left of the native audio's small points (the letters are those of "Native Audio: Web Parity"): (f) and (l) how the hardware's stream is told from another program's, (k) a mixer that another program holds at 44.1 kHz, (m) a test for the decision to open the device again at the card's rate, (i) and (n) the reference at 88.2 and 96 kHz, (j) the pitch limit's constant, (o) the wording of the warnings.
 - [ ] A cart that cannot do its 60 ticks a second at all still starts its notes at the next callback, on the card's grid. It could follow its own measured pace instead. No game of ours is one.
+
+## The first thing one sees: titles and the start menu (2027-01-02, `fix/title-words`)
+Found by a walk over the live page.
+- [x] "SEL: GLOBAL SCORES" lay over the game's own words on four titles. It says `SELECT: SCORES` now, on a plate half as wide, and every game has a place for it where nothing else stands, also after somebody has played (Cinder Run's best run, Glasskey Hall's third row). `title_words_test` looks at every title, online and offline, before and after playing.
+- [x] The first press of A in the start menu opened the Market. The mark begins on the game started from the menu last, else on the first game (`start_menu_test`).
+- [x] The words of the menu and of the Market in the console are for people: no BOOTLOADER, LIB, MKT, FLT, [VERIFIED], KB.
+- [x] Lantern Wall's title with a saved game showed SCORES twice and no HOW TO PLAY.
+- [ ] Ember Spark, Glacier Slide and Star Hopper are signed: their texts with the new line lie in `tools/market/carts/`, to be signed and put into `market/carts/`. Then `console/tests/scoreboards/market_legacy_v2.ember` can go.
+- [ ] A game opened by a link or from the page's own list does not move the mark: the menu knows only what was started from it.
