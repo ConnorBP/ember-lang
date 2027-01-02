@@ -2152,3 +2152,4 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 - [ ] Heaps do not drift with a river: they sink, and the console carries bodies in running water only.
 - [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
 - [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.
+- [ ] `EMBER_GLSL_TEXT=long` (for a person who reads a driver's log) refuses Cairnlight's `land` now: as it is written it is over 65,536 bytes, and the limit is asked of that text, too. `reached` works. The limit should hold for the short text alone (`console/core/shader_glsl.cpp`, with the next change that rebuilds the web modules).
