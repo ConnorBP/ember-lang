@@ -2827,6 +2827,9 @@ static bool test_memory_hand_over() {
             return;
         }
     };
+    auto literal_as_string = [](ThinFunction& f) {
+        for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::StringDecrypt) in.meta.type = &string_type;
+    };
     auto blocks_changed = [](ThinFunction& f) { if (f.name == "pick" && f.blocks.size() > 2) std::swap(f.blocks[1], f.blocks[2]); };
     // the address of a[2] in `pick` moves by so many words; the load behind it, and its index, get another width
     auto address_moved = [](int words) {
@@ -2879,6 +2882,7 @@ static bool test_memory_hand_over() {
         {"a slice argument with a greater length is refused", number_for("main", ThinOp::CallScript, 1, 1000), false},
         {"the second register of a slice argument made anew with another length is refused", number_for("main", ThinOp::CallScript, 1, 2), false},
         {"... or as the outcome of a comparison", compared_length, false},
+        {"(control) a literal with the type of a string still makes two registers", literal_as_string, true},
         {"two numbers stored as a slice are refused", numbers_as_slice, false},
         {"(control) ... with the same length loads", number_for("main", ThinOp::CallScript, 1, 3), true},
         {"(control) a slice argument with a smaller length in a register of its own loads", other_length(2), true},

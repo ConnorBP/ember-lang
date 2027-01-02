@@ -133,11 +133,17 @@ bool is_struct(const Type* t) {
 }
 bool is_aggregate(const Type* t) { return t && !is_pair(t) && (t->array_len > 0 || is_struct(t)); }
 
-// Where an instruction leaves its result in the frame. A decrypted literal leaves its slice there, a catch the thrown value.
+// Does it make two registers? A literal always does, also when it is made into a `string` at once and has that type.
+bool makes_two(const ThinInstr& in) {
+    if (in.dst == 0 || in.op == ThinOp::CopyBytes || in.op == ThinOp::IndexAddr || in.op == ThinOp::FieldAddr) return false;
+    return in.op == ThinOp::MakeSlice || in.op == ThinOp::ConstStringRef || in.op == ThinOp::StringDecrypt || is_pair(is_call(in.op) ? in.ret_type : in.meta.type);
+}
+// Where an instruction leaves its result in the frame. A literal leaves its slice there, a catch the thrown value.
 bool value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) {
-    if ((in.op == ThinOp::StringDecrypt || in.op == ThinOp::CatchEntry) && in.dst != 0 && in.meta.frame_off != 0) {
+    const bool literal = in.op == ThinOp::StringDecrypt || in.op == ThinOp::ConstStringRef;
+    if ((literal || in.op == ThinOp::CatchEntry) && in.dst != 0 && in.meta.frame_off != 0) {
         *lo = in.meta.frame_off;
-        *hi = *lo + (in.op == ThinOp::StringDecrypt ? 16 : 8);
+        *hi = *lo + (literal ? 16 : 8);
         return true;
     }
     return thin_value_home(in, lo, hi);
@@ -796,6 +802,8 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
             lend(at, at + p.ptr.len);
             p.ptr.life = Life::Local;
         }
+        // (of a literal with another type than a slice's the code generators list only the first word as written)
+        if (!is_pair(t) && fo != 0 && frame_ok(fo, fo + 16)) clobber(s, fo, fo + 16);
         define_pair(s, in, p);
         return true;
     }
@@ -1271,7 +1279,7 @@ void Fn::prepare() {
             int64_t lo = 0, hi = 0;
             const bool written = !(in.op == ThinOp::LoadFrame && in.src1 == 0);
             if (value_home(in, &lo, &hi)) homes_.push_back({lo, hi, in.dst, written});
-            if (is_pair(is_call(in.op) ? in.ret_type : in.meta.type) && in.dst && in.meta.frame_off != 0)
+            if (makes_two(in) && in.op != ThinOp::MakeSlice && in.meta.frame_off != 0)
                 homes_.push_back({in.meta.frame_off + 8, in.meta.frame_off + 16, in.dst + 1, written});
         }
         if (blk.term.kind == TermKind::Jmp) succs_[b].push_back(index_[blk.term.target]);
@@ -1288,7 +1296,7 @@ void Fn::prepare() {
         if (in.dst == 0 || in.op == ThinOp::CopyBytes) continue;
         const Type* t = is_call(in.op) ? in.ret_type : in.meta.type;
         const bool address = in.op == ThinOp::IndexAddr || in.op == ThinOp::FieldAddr;
-        const bool two = !address && (is_pair(t) || in.op == ThinOp::MakeSlice);
+        const bool two = makes_two(in);
         int64_t lo = 0, hi = 0;
         if (!value_home(in, &lo, &hi)) lo = 0;
         const int width = two || address || !t ? 0 : int(size_of(t)) * 4 + (t->is_float() ? 2 : 0) + (cut_of(t).is_signed ? 1 : 0);
@@ -1305,7 +1313,7 @@ void Fn::prepare() {
             for (size_t k = 0; k < in.args.size(); ++k) use(in.args[k], k < in.arg_types.size() && is_pair(in.arg_types[k]));
             if (in.op == ThinOp::CopyBytes) { use(in.dst, false); continue; }
             if (in.dst) here.insert(in.dst);
-            if (in.dst && (is_pair(is_call(in.op) ? in.ret_type : in.meta.type) || in.op == ThinOp::MakeSlice)) here.insert(in.dst + 1);
+            if (makes_two(in)) here.insert(in.dst + 1);
         }
         use(blk.term.cond, false); use(blk.term.ret, is_pair(f_.ret_type));
     }
