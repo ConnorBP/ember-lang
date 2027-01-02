@@ -78,8 +78,8 @@
   },
   {
    "id": "cairnlight",
-   "len": 906839,
-   "sha256": "07b7268d8744079c4d2f775be209347caab213dc363c7f50644a1c3a102f5977"
+   "len": 907076,
+   "sha256": "149c1469d7937b8f1857cc4d7dfd0ca62354deacd5d4115e5be1ebdb80770001"
   },
   {
    "id": "glasskey_hall",
@@ -133,13 +133,13 @@
   },
   {
    "id": "wildfire_karts",
-   "len": 210159,
-   "sha256": "1ba1e314d166fa6286ce75663aa5f222b1249abd4113ea889937280aad870564"
+   "len": 228658,
+   "sha256": "e668c01beef92b6cb54337d3ea143ce4299a8ae4519d164539a239be569a3491"
   },
   {
    "id": "ember_brawl",
-   "len": 360665,
-   "sha256": "91cf217c7795e4c44f6259c79c9e9c9b3c8615b106939f9fae3c9e3699a1049d"
+   "len": 379100,
+   "sha256": "2cbb4060845539130ffbcf9fd5fd37e471e90d470c9671bb17ad78c1c21a9db1"
   }
  ]
 }
