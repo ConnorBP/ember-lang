@@ -184,8 +184,8 @@ fn lb_cart_board_label(i: i64) { text("MAIN"); }
 // while interior masonry shows dark obsidian brick texture (1/2/8).
 
 fn load_wall_sprites() {
-    // mask 0 (----): standalone volcanic stone pillar
-    sprite(r"""
+// mask 0 (----): standalone volcanic stone pillar
+sprite(r"""
         .999999.
         93222289
         92181218
@@ -196,8 +196,8 @@ fn load_wall_sprites() {
         .888888.
     """, S_WALL_BASE + 0);
 
-    // mask 1 (N---): bottom pillar endcap
-    sprite(r"""
+// mask 1 (N---): bottom pillar endcap
+sprite(r"""
         92121218
         92112118
         92811128
@@ -208,8 +208,8 @@ fn load_wall_sprites() {
         .888888.
     """, S_WALL_BASE + 1);
 
-    // mask 2 (-E--): left horizontal endcap
-    sprite(r"""
+// mask 2 (-E--): left horizontal endcap
+sprite(r"""
         .9999999
         93222222
         92181212
@@ -220,8 +220,8 @@ fn load_wall_sprites() {
         .8888888
     """, S_WALL_BASE + 2);
 
-    // mask 3 (NE--): bottom-left outer corner
-    sprite(r"""
+// mask 3 (NE--): bottom-left outer corner
+sprite(r"""
         92121222
         92111121
         92812111
@@ -232,8 +232,8 @@ fn load_wall_sprites() {
         .8888888
     """, S_WALL_BASE + 3);
 
-    // mask 4 (--S-): top pillar endcap
-    sprite(r"""
+// mask 4 (--S-): top pillar endcap
+sprite(r"""
         .999999.
         93222289
         92181218
@@ -244,8 +244,8 @@ fn load_wall_sprites() {
         92211218
     """, S_WALL_BASE + 4);
 
-    // mask 5 (N-S-): vertical volcanic wall segment
-    sprite(r"""
+// mask 5 (N-S-): vertical volcanic wall segment
+sprite(r"""
         92121218
         92111118
         92812128
@@ -256,8 +256,8 @@ fn load_wall_sprites() {
         92112118
     """, S_WALL_BASE + 5);
 
-    // mask 6 (-ES-): top-left outer corner
-    sprite(r"""
+// mask 6 (-ES-): top-left outer corner
+sprite(r"""
         .9999999
         93222222
         92181212
@@ -268,8 +268,8 @@ fn load_wall_sprites() {
         92112121
     """, S_WALL_BASE + 6);
 
-    // mask 7 (NES-): left wall T-junction
-    sprite(r"""
+// mask 7 (NES-): left wall T-junction
+sprite(r"""
         92121221
         92111112
         92812111
@@ -280,8 +280,8 @@ fn load_wall_sprites() {
         92112121
     """, S_WALL_BASE + 7);
 
-    // mask 8 (---W): right horizontal endcap
-    sprite(r"""
+// mask 8 (---W): right horizontal endcap
+sprite(r"""
         9999999.
         22222239
         21218129
@@ -292,8 +292,8 @@ fn load_wall_sprites() {
         8888888.
     """, S_WALL_BASE + 8);
 
-    // mask 9 (N--W): bottom-right outer corner
-    sprite(r"""
+// mask 9 (N--W): bottom-right outer corner
+sprite(r"""
         22212128
         12111128
         11121828
@@ -304,8 +304,8 @@ fn load_wall_sprites() {
         8888888.
     """, S_WALL_BASE + 9);
 
-    // mask 10 (-E-W): horizontal volcanic wall segment
-    sprite(r"""
+// mask 10 (-E-W): horizontal volcanic wall segment
+sprite(r"""
         99999999
         32223222
         12181212
@@ -316,8 +316,8 @@ fn load_wall_sprites() {
         88888888
     """, S_WALL_BASE + 10);
 
-    // mask 11 (NE-W): bottom wall T-junction
-    sprite(r"""
+// mask 11 (NE-W): bottom wall T-junction
+sprite(r"""
         12212121
         21111212
         11812111
@@ -328,8 +328,8 @@ fn load_wall_sprites() {
         88888888
     """, S_WALL_BASE + 11);
 
-    // mask 12 (--SW): top-right outer corner
-    sprite(r"""
+// mask 12 (--SW): top-right outer corner
+sprite(r"""
         9999999.
         22222239
         21218128
@@ -340,8 +340,8 @@ fn load_wall_sprites() {
         12121128
     """, S_WALL_BASE + 12);
 
-    // mask 13 (N-SW): right wall T-junction
-    sprite(r"""
+// mask 13 (N-SW): right wall T-junction
+sprite(r"""
         12212128
         21111128
         11121828
@@ -352,8 +352,8 @@ fn load_wall_sprites() {
         12121128
     """, S_WALL_BASE + 13);
 
-    // mask 14 (-ESW): top wall T-junction
-    sprite(r"""
+// mask 14 (-ESW): top wall T-junction
+sprite(r"""
         99999999
         32223222
         12181212
@@ -364,8 +364,8 @@ fn load_wall_sprites() {
         11212112
     """, S_WALL_BASE + 14);
 
-    // mask 15 (NESW): solid interior volcanic stone masonry
-    sprite(r"""
+// mask 15 (NESW): solid interior volcanic stone masonry
+sprite(r"""
         12221222
         21112111
         11811121
@@ -378,10 +378,10 @@ fn load_wall_sprites() {
 }
 
 fn load_env_sprites() {
-    load_wall_sprites();
+load_wall_sprites();
 
-    // S_ORB_A (8x8) - pulsing Solar Orb frame A
-    sprite(r"""
+// S_ORB_A (8x8) - pulsing Solar Orb frame A
+sprite(r"""
         ..cccc..
         .ccddcc.
         ccdeedcc
@@ -392,8 +392,8 @@ fn load_env_sprites() {
         ..cccc..
     """, S_ORB_A);
 
-    // S_ORB_B (8x8) - flaring Solar Orb frame B
-    sprite(r"""
+// S_ORB_B (8x8) - flaring Solar Orb frame B
+sprite(r"""
         ...b....
         .bcddcb.
         bcdeedcb
@@ -404,8 +404,8 @@ fn load_env_sprites() {
         ....b...
     """, S_ORB_B);
 
-    // S_FOUNT_A (8x8) - bubbling central Water Fountain pen floor A
-    sprite(r"""
+// S_FOUNT_A (8x8) - bubbling central Water Fountain pen floor A
+sprite(r"""
         13ff3f31
         3f7ff6f3
         ff63ff7f
@@ -416,8 +416,8 @@ fn load_env_sprites() {
         11333311
     """, S_FOUNT_A);
 
-    // S_FOUNT_B (8x8) - bubbling central Water Fountain pen floor B
-    sprite(r"""
+// S_FOUNT_B (8x8) - bubbling central Water Fountain pen floor B
+sprite(r"""
         13f3ff31
         3ff6f7f3
         f7ff3f6f
@@ -428,8 +428,8 @@ fn load_env_sprites() {
         11333311
     """, S_FOUNT_B);
 
-    // S_GATE (8x8) - shimmering water-curtain fountain gate
-    sprite(r"""
+// S_GATE (8x8) - shimmering water-curtain fountain gate
+sprite(r"""
         ........
         ........
         36777763
@@ -440,8 +440,8 @@ fn load_env_sprites() {
         ........
     """, S_GATE);
 
-    // S_PORTAL (4x8) - fiery warp-tunnel edge arch
-    sprite(r"""
+// S_PORTAL (4x8) - fiery warp-tunnel edge arch
+sprite(r"""
         9a..
         ab..
         bc..
@@ -452,8 +452,8 @@ fn load_env_sprites() {
         9a..
     """, S_PORTAL);
 
-    // S_COAL_A / B (8x8) - glowing volcanic ember coal pellets (1 spr call!)
-    sprite(r"""
+// S_COAL_A / B (8x8) - glowing volcanic ember coal pellets (1 spr call!)
+sprite(r"""
         ........
         ........
         ........
@@ -464,7 +464,7 @@ fn load_env_sprites() {
         ........
     """, S_COAL_A);
 
-    sprite(r"""
+sprite(r"""
         ........
         ........
         ........
@@ -482,8 +482,8 @@ fn load_env_sprites() {
 // ============================================================================
 
 fn load_player_sprites() {
-    // S_PLR_R0 (10x10) - lively Fireball facing right, frame 0
-    sprite(r"""
+// S_PLR_R0 (10x10) - lively Fireball facing right, frame 0
+sprite(r"""
         ...ab.....
         ..abcc....
         .abccdc...
@@ -496,8 +496,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_R0);
 
-    // S_PLR_R1 (10x10) - lively Fireball facing right, frame 1 (flicker)
-    sprite(r"""
+// S_PLR_R1 (10x10) - lively Fireball facing right, frame 1 (flicker)
+sprite(r"""
         ..a.bc....
         .abccdc...
         .bcdd0ec..
@@ -510,8 +510,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_R1);
 
-    // S_PLR_R2 (10x10) - lively Fireball facing right, frame 2 (chomp flare)
-    sprite(r"""
+// S_PLR_R2 (10x10) - lively Fireball facing right, frame 2 (chomp flare)
+sprite(r"""
         ....ab....
         ..abccc...
         .abccdd...
@@ -524,8 +524,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_R2);
 
-    // S_PLR_U0 (10x10) - Fireball blazing upward, frame 0
-    sprite(r"""
+// S_PLR_U0 (10x10) - Fireball blazing upward, frame 0
+sprite(r"""
         ...abba...
         ..bcddcb..
         .bc0de0cb.
@@ -538,8 +538,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_U0);
 
-    // S_PLR_U1 (10x10) - Fireball blazing upward, frame 1
-    sprite(r"""
+// S_PLR_U1 (10x10) - Fireball blazing upward, frame 1
+sprite(r"""
         ..ab..ba..
         ..bcddcb..
         .bc0de0cb.
@@ -552,8 +552,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_U1);
 
-    // S_PLR_D0 (10x10) - Fireball blazing downward, frame 0
-    sprite(r"""
+// S_PLR_D0 (10x10) - Fireball blazing downward, frame 0
+sprite(r"""
         ...a..a...
         ..a.bb.a..
         ..abccba..
@@ -566,8 +566,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_D0);
 
-    // S_PLR_D1 (10x10) - Fireball blazing downward, frame 1
-    sprite(r"""
+// S_PLR_D1 (10x10) - Fireball blazing downward, frame 1
+sprite(r"""
         ....a.....
         ...a.ba...
         .a.bccb.a.
@@ -580,8 +580,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_D1);
 
-    // S_PLR_SUN0 (10x10) - White-Hot Sunburst superheated form A
-    sprite(r"""
+// S_PLR_SUN0 (10x10) - White-Hot Sunburst superheated form A
+sprite(r"""
         ....ee....
         .c.cdde.c.
         ..cdeedc..
@@ -594,8 +594,8 @@ fn load_player_sprites() {
         ....ee....
     """, S_PLR_SUN0);
 
-    // S_PLR_SUN1 (10x10) - White-Hot Sunburst superheated form B
-    sprite(r"""
+// S_PLR_SUN1 (10x10) - White-Hot Sunburst superheated form B
+sprite(r"""
         .b..dd..b.
         ..cdeedc..
         b.deeeed.b
@@ -608,8 +608,8 @@ fn load_player_sprites() {
         .b..dd..b.
     """, S_PLR_SUN1);
 
-    // S_PLR_DIE0 (10x10) - Douse fizzle frame 0 (steam + ember)
-    sprite(r"""
+// S_PLR_DIE0 (10x10) - Douse fizzle frame 0 (steam + ember)
+sprite(r"""
         ..67..76..
         .67ff7f76.
         .7faabaf7.
@@ -622,8 +622,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_DIE0);
 
-    // S_PLR_DIE1 (10x10) - Douse fizzle frame 1 (rising steam)
-    sprite(r"""
+// S_PLR_DIE1 (10x10) - Douse fizzle frame 1 (rising steam)
+sprite(r"""
         .76....67.
         67..77..76
         ...6ff6...
@@ -636,8 +636,8 @@ fn load_player_sprites() {
         ..........
     """, S_PLR_DIE1);
 
-    // S_PLR_DIE2 (10x10) - Douse fizzle frame 2 (dissipated vapor)
-    sprite(r"""
+// S_PLR_DIE2 (10x10) - Douse fizzle frame 2 (dissipated vapor)
+sprite(r"""
         7........7
         .6..77..6.
         ...7..7...
@@ -652,8 +652,8 @@ fn load_player_sprites() {
 }
 
 fn load_ghost_sprites() {
-    // S_G0_A / B (10x10) - TIDAL (Deep Blue direct chaser, wave-crest crown)
-    sprite(r"""
+// S_G0_A / B (10x10) - TIDAL (Deep Blue direct chaser, wave-crest crown)
+sprite(r"""
         ..37733...
         .3f7fff3..
         .3fffff3..
@@ -666,7 +666,7 @@ fn load_ghost_sprites() {
         ...3.3....
     """, S_G0_A);
 
-    sprite(r"""
+sprite(r"""
         ...33773..
         ..3fff7f3.
         ..3fffff3.
@@ -679,8 +679,8 @@ fn load_ghost_sprites() {
         ....3.3...
     """, S_G0_B);
 
-    // S_G1_A / B (10x10) - MIST (Cyan/Light Blue billowing cloud ambusher)
-    sprite(r"""
+// S_G1_A / B (10x10) - MIST (Cyan/Light Blue billowing cloud ambusher)
+sprite(r"""
         ..f7777f..
         .f766667f.
         f76666667f
@@ -693,7 +693,7 @@ fn load_ghost_sprites() {
         ..........
     """, S_G1_A);
 
-    sprite(r"""
+sprite(r"""
         ...f77f...
         .ff7667ff.
         f76666667f
@@ -706,8 +706,8 @@ fn load_ghost_sprites() {
         ..........
     """, S_G1_B);
 
-    // S_G2_A / B (10x10) - SURGE (Teal/Seafoam finned whirlpool flanker)
-    sprite(r"""
+// S_G2_A / B (10x10) - SURGE (Teal/Seafoam finned whirlpool flanker)
+sprite(r"""
         ....47....
         ..45f754..
         .45ffff54.
@@ -720,7 +720,7 @@ fn load_ghost_sprites() {
         ..........
     """, S_G2_A);
 
-    sprite(r"""
+sprite(r"""
         ....74....
         ..457f54..
         .45ffff54.
@@ -733,8 +733,8 @@ fn load_ghost_sprites() {
         ..........
     """, S_G2_B);
 
-    // S_G3_A / B (10x10) - DRIP (Ice/White-Blue crowned teardrop patroller)
-    sprite(r"""
+// S_G3_A / B (10x10) - DRIP (Ice/White-Blue crowned teardrop patroller)
+sprite(r"""
         ....f7....
         ...f77f...
         ..f7777f..
@@ -747,7 +747,7 @@ fn load_ghost_sprites() {
         ..f....f..
     """, S_G3_A);
 
-    sprite(r"""
+sprite(r"""
         ....7f....
         ...f77f...
         ..f7777f..
@@ -760,8 +760,8 @@ fn load_ghost_sprites() {
         ....ff....
     """, S_G3_B);
 
-    // S_GFR_A / B (10x10) - Frightened Boiling/Bubbling Droplet
-    sprite(r"""
+// S_GFR_A / B (10x10) - Frightened Boiling/Bubbling Droplet
+sprite(r"""
         .7..77..7.
         ..4ffff4..
         .4f6776f4.
@@ -774,7 +774,7 @@ fn load_ghost_sprites() {
         ..........
     """, S_GFR_A);
 
-    sprite(r"""
+sprite(r"""
         ..7....7..
         .74ffff47.
         .4f7667f4.
@@ -787,8 +787,8 @@ fn load_ghost_sprites() {
         ..........
     """, S_GFR_B);
 
-    // S_GMIST_A / B (10x10) - Evaporated Mist Core rushing back to fountain
-    sprite(r"""
+// S_GMIST_A / B (10x10) - Evaporated Mist Core rushing back to fountain
+sprite(r"""
         ..........
         ...6776...
         ..770707..
@@ -801,7 +801,7 @@ fn load_ghost_sprites() {
         ..........
     """, S_GMIST_A);
 
-    sprite(r"""
+sprite(r"""
         ..........
         ...7667...
         ..670707..
@@ -816,8 +816,8 @@ fn load_ghost_sprites() {
 }
 
 fn load_pickup_sprites() {
-    // S_PEPPER (10x10) - glowing Magma Pepper bonus pickup
-    sprite(r"""
+// S_PEPPER (10x10) - glowing Magma Pepper bonus pickup
+sprite(r"""
         ......ff..
         .....f7f..
         ....9af...
@@ -830,8 +830,8 @@ fn load_pickup_sprites() {
         ..........
     """, S_PEPPER);
 
-    // S_FEATHER (10x10) - radiant Phoenix Feather bonus pickup
-    sprite(r"""
+// S_FEATHER (10x10) - radiant Phoenix Feather bonus pickup
+sprite(r"""
         ......ee..
         .....edde.
         ....cdedc.
@@ -844,8 +844,8 @@ fn load_pickup_sprites() {
         ..........
     """, S_FEATHER);
 
-    // S_LIFE (7x7) - crisp mini-flame life icon for HUD
-    sprite(r"""
+// S_LIFE (7x7) - crisp mini-flame life icon for HUD
+sprite(r"""
         ...b...
         ..bcb..
         .bcdcb.
@@ -855,8 +855,8 @@ fn load_pickup_sprites() {
         ...a...
     """, S_LIFE);
 
-    // S_STEAM_A (8x8) - rising steam puff A
-    sprite(r"""
+// S_STEAM_A (8x8) - rising steam puff A
+sprite(r"""
         ..77....
         .7667.7.
         76ff6767
@@ -867,8 +867,8 @@ fn load_pickup_sprites() {
         ........
     """, S_STEAM_A);
 
-    // S_STEAM_B (8x8) - rising steam puff B
-    sprite(r"""
+// S_STEAM_B (8x8) - rising steam puff B
+sprite(r"""
         .7..77..
         767.767.
         .7..66..
@@ -881,10 +881,10 @@ fn load_pickup_sprites() {
 }
 
 fn load_all_sprites() {
-    load_env_sprites();
-    load_player_sprites();
-    load_ghost_sprites();
-    load_pickup_sprites();
+load_env_sprites();
+load_player_sprites();
+load_ghost_sprites();
+load_pickup_sprites();
 }
 // --- end import: sprites_cast.ember ---
 // --- begin import: audio.ember ---
@@ -901,9 +901,9 @@ global g_mu_tps: i64 = -1;
 global g_mu_arp: i64 = -1;
 
 fn music_reset_dyn() {
-    g_mu_sec = -1;
-    g_mu_tps = -1;
-    g_mu_arp = -1;
+g_mu_sec = -1;
+g_mu_tps = -1;
+g_mu_arp = -1;
 }
 
 // Frequency jingle sequences (-1 terminates):
@@ -914,93 +914,93 @@ fn music_reset_dyn() {
 //  28: douse/sizzle death descent (5 notes)
 //  35: boil combo +200..+1600 chimes (3 notes each)
 const BM_SEQ: i64[52] = [
-    440, 554, 659, 880, -1, 0,
-    587, 740, 880, 1175, -1, 0,
-    523, 659, 784, 1046, 1318, 1568, -1, 0,
-    523, 659, 784, 988, 1046, 1318, -1, 0,
-    420, 340, 260, 180, 110, -1, 0,
-    660, 880, 1100, -1,
-    784, 1046, 1318, -1,
-    932, 1244, 1568, -1,
-    1108, 1480, 1865, -1, 0
+440, 554, 659, 880, -1, 0,
+587, 740, 880, 1175, -1, 0,
+523, 659, 784, 1046, 1318, 1568, -1, 0,
+523, 659, 784, 988, 1046, 1318, -1, 0,
+420, 340, 260, 180, 110, -1, 0,
+660, 880, 1100, -1,
+784, 1046, 1318, -1,
+932, 1244, 1568, -1,
+1108, 1480, 1865, -1, 0
 ];
 
 fn sfx_play_seq(start: i64, wave: i64) {
-    g_sfx_seq = start;
-    g_sfx_t = 0;
-    g_sfx_wave = wave;
-    music_duck(280);
+g_sfx_seq = start;
+g_sfx_t = 0;
+g_sfx_wave = wave;
+music_duck(280);
 }
 
 fn sfx_tick() {
-    if (g_sfx_seq < 0) { return; }
-    if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
-    let hz: i64 = BM_SEQ[g_sfx_seq];
-    if (hz < 0) { g_sfx_seq = -1; return; }
-    voice(g_sfx_wave, 9);
-    tone(hz, hz, 70);
-    g_sfx_seq += 1;
-    g_sfx_t = 4;
+if (g_sfx_seq < 0) { return; }
+if (g_sfx_t > 0) { g_sfx_t -= 1; return; }
+let hz: i64 = BM_SEQ[g_sfx_seq];
+if (hz < 0) { g_sfx_seq = -1; return; }
+voice(g_sfx_wave, 9);
+tone(hz, hz, 70);
+g_sfx_seq += 1;
+g_sfx_t = 4;
 }
 
 fn sfx_munch() {
-    g_munch_alt = 1 - g_munch_alt;
-    voice(1, 5);
-    if (g_munch_alt == 0) {
-        tone(310, 460, 36);
-    } else {
-        tone(390, 560, 36);
-    }
+g_munch_alt = 1 - g_munch_alt;
+voice(1, 5);
+if (g_munch_alt == 0) {
+tone(310, 460, 36);
+} else {
+tone(390, 560, 36);
+}
 }
 
 fn sfx_solar() {
-    music_duck(260);
-    voice(3, 10);
-    tone(220, 1240, 160);
-    voice(1, 8);
-    tone(880, 1568, 120);
+music_duck(260);
+voice(3, 10);
+tone(220, 1240, 160);
+voice(1, 8);
+tone(880, 1568, 120);
 }
 
 fn sfx_boil(combo: i64) {
-    // Boiling steam hiss + ascending combo chime
-    voice(4, 10);
-    tone(3200, 620, 140);
-    let c: i64 = combo < 0 ? 0 : (combo > 3 ? 3 : combo);
-    sfx_play_seq(35 + c * 4, 1);
+// Boiling steam hiss + ascending combo chime
+voice(4, 10);
+tone(3200, 620, 140);
+let c: i64 = combo < 0 ? 0 : (combo > 3 ? 3 : combo);
+sfx_play_seq(35 + c * 4, 1);
 }
 
 fn sfx_bonus() {
-    voice(2, 8);
-    tone(300, 900, 90);
-    sfx_play_seq(6, 0);
+voice(2, 8);
+tone(300, 900, 90);
+sfx_play_seq(6, 0);
 }
 
 fn sfx_extra_life() {
-    sfx_play_seq(12, 1);
+sfx_play_seq(12, 1);
 }
 
 fn sfx_ready() {
-    sfx_play_seq(0, 1);
+sfx_play_seq(0, 1);
 }
 
 fn sfx_douse() {
-    music_stop();
-    music_reset_dyn();
-    voice(4, 12);
-    tone(1900, 260, 260);
-    sfx_play_seq(28, 2);
+music_stop();
+music_reset_dyn();
+voice(4, 12);
+tone(1900, 260, 260);
+sfx_play_seq(28, 2);
 }
 
 fn sfx_clear() {
-    music_stop();
-    music_reset_dyn();
-    sfx_play_seq(20, 0);
+music_stop();
+music_reset_dyn();
+sfx_play_seq(20, 0);
 }
 
 // @tune title begin  gen=1 mood=upbeat seed=17 rolls=0.0.0.0.0
 // E mixolydian, 129 bpm, 8 bars, lead pulse vol 7. Call tune_title(); to play it.
 fn tune_title() {
-    music(r"""tune title tps 7 key E mode mixolydian lead pulse 7
+music(r"""tune title tps 7 key E mode mixolydian lead pulse 7
 lead   0.2.4.7.6.4.2.--|4.6.7.9.7.6.4.--|2.4.6.7.9.7.6.4.|7.6.4.2.4...----|7.9.a.9.7.6.4.--|6.7.9.7.6.4.2.--|4.6.7.9.a.9.7.6.|7...4.2.0...----
 bass   r...o...f...o...|r...o...t...f...|r...f...o...f...|r...f...t.f.r.--|r...o...f...o...|r...f...o...t...|r...o...f...o...|r...f...r...----
 arp    3.......3...----|3.......3...----|3...----3...----|----3.......----|3...----3...----|3...----3...----|2...----3...----|3.......--------
@@ -1016,7 +1016,7 @@ vary drums every 4 for 2 mode fill seed 1733
 // @tune maze begin  gen=1 mood=upbeat seed=28 rolls=0.0.0.0.0
 // A minor pentatonic, 150 bpm, 8 bars, lead square vol 6 (with solar section). Call tune_maze(); to play it.
 fn tune_maze() {
-    music(r"""tune maze tps 6 key A mode minor_pentatonic lead square 6
+music(r"""tune maze tps 6 key A mode minor_pentatonic lead square 6
 lead   0.2.4.2.7.6.4.--|2.4.6.4.2.0.2.--|4.6.7.9.7.6.4.2.|4.2.0.--2.4.----|7.9.a.9.7.6.4.--|6.7.9.7.6.4.2.--|0.2.4.6.7.9.7.6.|4.2.0.2.0...----
 bass   r...r.o.f...o.--|r...r.t.f...o.--|r...r.o.f...t.--|r...f...t.f.r.--|r.o.r.f.o...f.--|r.o.r.t.f...o.--|r...f.o.r...f.--|r...f...r.o.r.--
 arp    ----4...----4...|----4...----4...|3...----4...----|----3.......----|3...----3...----|----4...3...----|3...----3...----|----4...--------
@@ -1039,29 +1039,29 @@ vary drums every 4 for 2 mode fill seed 3917
 // @tune maze end
 
 fn music_sync_maze() {
-    if (g_mode != M_PLAY) { return; }
-    let want_sec: i64 = (g_solar_t > 0) ? 1 : 0;
-    let low_pellets: bool = (g_coals_total > 0) && (g_coals_left * 4 <= g_coals_total);
-    if (want_sec != g_mu_sec) {
-        if (want_sec == 1) {
-            music_section("solar", 0);
-        } else if (g_mu_sec == 1) {
-            music_section("main", 1);
-        } else {
-            music_section("main", 0);
-        }
-        g_mu_sec = want_sec;
-    }
-    let want_tps: i64 = (want_sec == 0 && low_pellets) ? 5 : 0;
-    if (want_tps != g_mu_tps) {
-        g_mu_tps = want_tps;
-        music_tempo(want_tps);
-    }
-    let want_arp: i64 = (want_sec == 1 || low_pellets) ? 15 : 10;
-    if (want_arp != g_mu_arp) {
-        g_mu_arp = want_arp;
-        music_lane(2, want_arp);
-    }
+if (g_mode != M_PLAY) { return; }
+let want_sec: i64 = (g_solar_t > 0) ? 1 : 0;
+let low_pellets: bool = (g_coals_total > 0) && (g_coals_left * 4 <= g_coals_total);
+if (want_sec != g_mu_sec) {
+if (want_sec == 1) {
+music_section("solar", 0);
+} else if (g_mu_sec == 1) {
+music_section("main", 1);
+} else {
+music_section("main", 0);
+}
+g_mu_sec = want_sec;
+}
+let want_tps: i64 = (want_sec == 0 && low_pellets) ? 5 : 0;
+if (want_tps != g_mu_tps) {
+g_mu_tps = want_tps;
+music_tempo(want_tps);
+}
+let want_arp: i64 = (want_sec == 1 || low_pellets) ? 15 : 10;
+if (want_arp != g_mu_arp) {
+g_mu_arp = want_arp;
+music_lane(2, want_arp);
+}
 }
 // --- end import: audio.ember ---
 // --- begin import: mazes.ember ---
@@ -1070,26 +1070,26 @@ fn music_sync_maze() {
 // ============================================================================
 
 global g_maze: u8[304] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 ];
 
 // Pre-baked wall sprite slot for each cell (computed once per stage load)
 global g_wall_spr: u8[304] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 ];
 
 global g_coals_total: i64 = 0;
@@ -1104,276 +1104,276 @@ global g_baked_coals: i64[4] = [0, 0, 0, 0];
 global g_baked_tun_a: i64[4] = [7, 7, 7, 4];
 global g_baked_tun_b: i64[4] = [-1, -1, -1, 11];
 global g_baked_tiles: u8[1216] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 ];
 global g_baked_walls: u8[1216] = [
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
 ];
 
 fn maze_wrap_x(tx: i64) -> i64 {
-    let mut x: i64 = tx % MAZE_W;
-    if (x < 0) { x += MAZE_W; }
-    return x;
+let mut x: i64 = tx % MAZE_W;
+if (x < 0) { x += MAZE_W; }
+return x;
 }
 
 fn maze_tile(tx: i64, ty: i64) -> i64 {
-    if (ty < 0 || ty >= MAZE_H) { return T_WALL; }
-    let wx: i64 = maze_wrap_x(tx);
-    return g_maze[ty * MAZE_W + wx] as i64;
+if (ty < 0 || ty >= MAZE_H) { return T_WALL; }
+let wx: i64 = maze_wrap_x(tx);
+return g_maze[ty * MAZE_W + wx] as i64;
 }
 
 fn maze_set_tile(tx: i64, ty: i64, t: i64) {
-    if (ty < 0 || ty >= MAZE_H) { return; }
-    let wx: i64 = maze_wrap_x(tx);
-    g_maze[ty * MAZE_W + wx] = t as u8;
+if (ty < 0 || ty >= MAZE_H) { return; }
+let wx: i64 = maze_wrap_x(tx);
+g_maze[ty * MAZE_W + wx] = t as u8;
 }
 
 fn maze_is_wall(tx: i64, ty: i64) -> bool {
-    if (ty < 0 || ty >= MAZE_H) { return true; }
-    if (tx < 0 || tx >= MAZE_W) {
-        return (ty != g_tunnel_row_a && ty != g_tunnel_row_b);
-    }
-    return (g_maze[ty * MAZE_W + tx] as i64) == T_WALL;
+if (ty < 0 || ty >= MAZE_H) { return true; }
+if (tx < 0 || tx >= MAZE_W) {
+return (ty != g_tunnel_row_a && ty != g_tunnel_row_b);
+}
+return (g_maze[ty * MAZE_W + tx] as i64) == T_WALL;
 }
 
 fn maze_walkable_plr(tx: i64, ty: i64) -> bool {
-    let t: i64 = maze_tile(tx, ty);
-    return t != T_WALL && t != T_GATE && t != T_FOUNT;
+let t: i64 = maze_tile(tx, ty);
+return t != T_WALL && t != T_GATE && t != T_FOUNT;
 }
 
 fn maze_walkable_ghost(tx: i64, ty: i64, allow_gate: bool) -> bool {
-    let t: i64 = maze_tile(tx, ty);
-    if (t == T_WALL) { return false; }
-    if (t == T_GATE || t == T_FOUNT) { return allow_gate; }
-    return true;
+let t: i64 = maze_tile(tx, ty);
+if (t == T_WALL) { return false; }
+if (t == T_GATE || t == T_FOUNT) { return allow_gate; }
+return true;
 }
 
 fn maze_is_tunnel(tx: i64, ty: i64) -> bool {
-    if (ty != g_tunnel_row_a && ty != g_tunnel_row_b) { return false; }
-    return tx <= 1 || tx >= MAZE_W - 2;
+if (ty != g_tunnel_row_a && ty != g_tunnel_row_b) { return false; }
+return tx <= 1 || tx >= MAZE_W - 2;
 }
 
 fn maze_load_row(ty: i64, row: u8[]) {
-    let base: i64 = ty * MAZE_W;
-    for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
-        let ch: i64 = row[tx] as i64;
-        let mut t: i64 = T_EMPTY;
-        if (ch == 35) { t = T_WALL; }        // '#'
-        else if (ch == 46) { t = T_COAL; g_coals_total += 1; }  // '.'
-        else if (ch == 111) { t = T_ORB; g_coals_total += 1; }  // 'o'
-        else if (ch == 71) { t = T_GATE; }   // 'G'
-        else if (ch == 70) { t = T_FOUNT; }  // 'F'
-        g_maze[base + tx] = t as u8;
-    }
+let base: i64 = ty * MAZE_W;
+for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
+let ch: i64 = row[tx] as i64;
+let mut t: i64 = T_EMPTY;
+if (ch == 35) { t = T_WALL; }        // '#'
+else if (ch == 46) { t = T_COAL; g_coals_total += 1; }  // '.'
+else if (ch == 111) { t = T_ORB; g_coals_total += 1; }  // 'o'
+else if (ch == 71) { t = T_GATE; }   // 'G'
+else if (ch == 70) { t = T_FOUNT; }  // 'F'
+g_maze[base + tx] = t as u8;
+}
 }
 
 fn maze_bake_walls() {
-    for (let mut ty: i64 = 0; ty < MAZE_H; ty += 1) {
-        let base: i64 = ty * MAZE_W;
-        for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
-            if ((g_maze[base + tx] as i64) == T_WALL) {
-                let mut m: i64 = 0;
-                if (maze_is_wall(tx, ty - 1)) { m |= 1; }
-                if (maze_is_wall(tx + 1, ty)) { m |= 2; }
-                if (maze_is_wall(tx, ty + 1)) { m |= 4; }
-                if (maze_is_wall(tx - 1, ty)) { m |= 8; }
-                g_wall_spr[base + tx] = (S_WALL_BASE + m) as u8;
-            } else {
-                g_wall_spr[base + tx] = 0;
-            }
-        }
-    }
+for (let mut ty: i64 = 0; ty < MAZE_H; ty += 1) {
+let base: i64 = ty * MAZE_W;
+for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
+if ((g_maze[base + tx] as i64) == T_WALL) {
+let mut m: i64 = 0;
+if (maze_is_wall(tx, ty - 1)) { m |= 1; }
+if (maze_is_wall(tx + 1, ty)) { m |= 2; }
+if (maze_is_wall(tx, ty + 1)) { m |= 4; }
+if (maze_is_wall(tx - 1, ty)) { m |= 8; }
+g_wall_spr[base + tx] = (S_WALL_BASE + m) as u8;
+} else {
+g_wall_spr[base + tx] = 0;
+}
+}
+}
 }
 
 // Maze 0: CALDERA CLASSIC - classic arcade balance, mid-row wrap tunnel
 fn maze_load_0() {
-    g_tunnel_row_a = 7;
-    g_tunnel_row_b = -1;
-    maze_load_row(0,  "###################");
-    maze_load_row(1,  "#........#........#");
-    maze_load_row(2,  "#o##.###.#.###.##o#");
-    maze_load_row(3,  "#.................#");
-    maze_load_row(4,  "#.##.#.#####.#.##.#");
-    maze_load_row(5,  "#....#..   ..#....#");
-    maze_load_row(6,  "####.#.##G##.#.####");
-    maze_load_row(7,  "    ...#FFF#...    ");
-    maze_load_row(8,  "####.#.#####.#.####");
-    maze_load_row(9,  "#....#... ...#....#");
-    maze_load_row(10, "#.##.###.#.###.##.#");
-    maze_load_row(11, "#..#....   ....#..#");
-    maze_load_row(12, "##.#.#.#####.#.#.##");
-    maze_load_row(13, "#o...#...#...#...o#");
-    maze_load_row(14, "#..#####...#####..#");
-    maze_load_row(15, "###################");
+g_tunnel_row_a = 7;
+g_tunnel_row_b = -1;
+maze_load_row(0,  "###################");
+maze_load_row(1,  "#........#........#");
+maze_load_row(2,  "#o##.###.#.###.##o#");
+maze_load_row(3,  "#.................#");
+maze_load_row(4,  "#.##.#.#####.#.##.#");
+maze_load_row(5,  "#....#..   ..#....#");
+maze_load_row(6,  "####.#.##G##.#.####");
+maze_load_row(7,  "    ...#FFF#...    ");
+maze_load_row(8,  "####.#.#####.#.####");
+maze_load_row(9,  "#....#... ...#....#");
+maze_load_row(10, "#.##.###.#.###.##.#");
+maze_load_row(11, "#..#....   ....#..#");
+maze_load_row(12, "##.#.#.#####.#.#.##");
+maze_load_row(13, "#o...#...#...#...o#");
+maze_load_row(14, "#..#####...#####..#");
+maze_load_row(15, "###################");
 }
 
 // Maze 1: BASALT TWIN-RING - fast outer ring + stepped inner sanctuaries
 fn maze_load_1() {
-    g_tunnel_row_a = 7;
-    g_tunnel_row_b = -1;
-    maze_load_row(0,  "###################");
-    maze_load_row(1,  "#o.......#.......o#");
-    maze_load_row(2,  "#.###.##.#.##.###.#");
-    maze_load_row(3,  "#.#.............#.#");
-    maze_load_row(4,  "#.#.##.#####.##.#.#");
-    maze_load_row(5,  "#....#..   ..#....#");
-    maze_load_row(6,  "###..#.##G##.#..###");
-    maze_load_row(7,  "    ...#FFF#...    ");
-    maze_load_row(8,  "###.##.#####.##.###");
-    maze_load_row(9,  "#....#... ...#....#");
-    maze_load_row(10, "#.##.#.##.##.#.##.#");
-    maze_load_row(11, "#.#.....   .....#.#");
-    maze_load_row(12, "#.#..#.#####.#..#.#");
-    maze_load_row(13, "#o...#...#...#...o#");
-    maze_load_row(14, "#.................#");
-    maze_load_row(15, "###################");
+g_tunnel_row_a = 7;
+g_tunnel_row_b = -1;
+maze_load_row(0,  "###################");
+maze_load_row(1,  "#o.......#.......o#");
+maze_load_row(2,  "#.###.##.#.##.###.#");
+maze_load_row(3,  "#.#.............#.#");
+maze_load_row(4,  "#.#.##.#####.##.#.#");
+maze_load_row(5,  "#....#..   ..#....#");
+maze_load_row(6,  "###..#.##G##.#..###");
+maze_load_row(7,  "    ...#FFF#...    ");
+maze_load_row(8,  "###.##.#####.##.###");
+maze_load_row(9,  "#....#... ...#....#");
+maze_load_row(10, "#.##.#.##.##.#.##.#");
+maze_load_row(11, "#.#.....   .....#.#");
+maze_load_row(12, "#.#..#.#####.#..#.#");
+maze_load_row(13, "#o...#...#...#...o#");
+maze_load_row(14, "#.................#");
+maze_load_row(15, "###################");
 }
 
 // Maze 2: MAGMA CITADEL - four corner fortresses & central gauntlet
 fn maze_load_2() {
-    g_tunnel_row_a = 7;
-    g_tunnel_row_b = -1;
-    maze_load_row(0,  "###################");
-    maze_load_row(1,  "#....#.......#....#");
-    maze_load_row(2,  "#o##.#.#####.#.##o#");
-    maze_load_row(3,  "#....#...#...#....#");
-    maze_load_row(4,  "#.######.#.######.#");
-    maze_load_row(5,  "#.......   .......#");
-    maze_load_row(6,  "###.##.##G##.##.###");
-    maze_load_row(7,  "    ...#FFF#...    ");
-    maze_load_row(8,  "###.##.#####.##.###");
-    maze_load_row(9,  "#........ ........#");
-    maze_load_row(10, "#.##.###.#.###.##.#");
-    maze_load_row(11, "#....#..   ..#....#");
-    maze_load_row(12, "#.##.#.#####.#.##.#");
-    maze_load_row(13, "#o...#...#...#...o#");
-    maze_load_row(14, "#..###.......###..#");
-    maze_load_row(15, "###################");
+g_tunnel_row_a = 7;
+g_tunnel_row_b = -1;
+maze_load_row(0,  "###################");
+maze_load_row(1,  "#....#.......#....#");
+maze_load_row(2,  "#o##.#.#####.#.##o#");
+maze_load_row(3,  "#....#...#...#....#");
+maze_load_row(4,  "#.######.#.######.#");
+maze_load_row(5,  "#.......   .......#");
+maze_load_row(6,  "###.##.##G##.##.###");
+maze_load_row(7,  "    ...#FFF#...    ");
+maze_load_row(8,  "###.##.#####.##.###");
+maze_load_row(9,  "#........ ........#");
+maze_load_row(10, "#.##.###.#.###.##.#");
+maze_load_row(11, "#....#..   ..#....#");
+maze_load_row(12, "#.##.#.#####.#.##.#");
+maze_load_row(13, "#o...#...#...#...o#");
+maze_load_row(14, "#..###.......###..#");
+maze_load_row(15, "###################");
 }
 
 // Maze 3: TWIN-RIFT FURNACE - dual upper & lower wrap-around tunnels!
 fn maze_load_3() {
-    g_tunnel_row_a = 4;
-    g_tunnel_row_b = 11;
-    maze_load_row(0,  "###################");
-    maze_load_row(1,  "#........#........#");
-    maze_load_row(2,  "#o###.##.#.##.###o#");
-    maze_load_row(3,  "#..#...........#..#");
-    maze_load_row(4,  "  .#.###.#.###.#.  ");
-    maze_load_row(5,  "#..#....   ....#..#");
-    maze_load_row(6,  "#.##.#.##G##.#.##.#");
-    maze_load_row(7,  "#....#.#FFF#.#....#");
-    maze_load_row(8,  "#.##.#.#####.#.##.#");
-    maze_load_row(9,  "#....#... ...#....#");
-    maze_load_row(10, "#.##.###.#.###.##.#");
-    maze_load_row(11, "  ......   ......  ");
-    maze_load_row(12, "#.###.##.#.##.###.#");
-    maze_load_row(13, "#o..#.........#..o#");
-    maze_load_row(14, "#.................#");
-    maze_load_row(15, "###################");
+g_tunnel_row_a = 4;
+g_tunnel_row_b = 11;
+maze_load_row(0,  "###################");
+maze_load_row(1,  "#........#........#");
+maze_load_row(2,  "#o###.##.#.##.###o#");
+maze_load_row(3,  "#..#...........#..#");
+maze_load_row(4,  "  .#.###.#.###.#.  ");
+maze_load_row(5,  "#..#....   ....#..#");
+maze_load_row(6,  "#.##.#.##G##.#.##.#");
+maze_load_row(7,  "#....#.#FFF#.#....#");
+maze_load_row(8,  "#.##.#.#####.#.##.#");
+maze_load_row(9,  "#....#... ...#....#");
+maze_load_row(10, "#.##.###.#.###.##.#");
+maze_load_row(11, "  ......   ......  ");
+maze_load_row(12, "#.###.##.#.##.###.#");
+maze_load_row(13, "#o..#.........#..o#");
+maze_load_row(14, "#.................#");
+maze_load_row(15, "###################");
 }
 
 fn maze_prebake_all() {
-    for (let mut k: i64 = 0; k < 4; k += 1) {
-        g_coals_total = 0;
-        if (k == 0) { maze_load_0(); }
-        else if (k == 1) { maze_load_1(); }
-        else if (k == 2) { maze_load_2(); }
-        else { maze_load_3(); }
-        maze_bake_walls();
-        g_baked_coals[k] = g_coals_total;
-        g_baked_tun_a[k] = g_tunnel_row_a;
-        g_baked_tun_b[k] = g_tunnel_row_b;
-        let off: i64 = k * MAZE_N;
-        for (let mut i: i64 = 0; i < MAZE_N; i += 1) {
-            g_baked_tiles[off + i] = g_maze[i];
-            g_baked_walls[off + i] = g_wall_spr[i];
-        }
-    }
-    g_baked_ready = true;
+for (let mut k: i64 = 0; k < 4; k += 1) {
+g_coals_total = 0;
+if (k == 0) { maze_load_0(); }
+else if (k == 1) { maze_load_1(); }
+else if (k == 2) { maze_load_2(); }
+else { maze_load_3(); }
+maze_bake_walls();
+g_baked_coals[k] = g_coals_total;
+g_baked_tun_a[k] = g_tunnel_row_a;
+g_baked_tun_b[k] = g_tunnel_row_b;
+let off: i64 = k * MAZE_N;
+for (let mut i: i64 = 0; i < MAZE_N; i += 1) {
+g_baked_tiles[off + i] = g_maze[i];
+g_baked_walls[off + i] = g_wall_spr[i];
+}
+}
+g_baked_ready = true;
 }
 
 fn maze_load_stage(stage: i64) {
-    if (!g_baked_ready) { maze_prebake_all(); }
-    g_layout_id = (stage - 1) % 4;
-    g_coals_total = g_baked_coals[g_layout_id];
-    g_coals_left = g_coals_total;
-    g_tunnel_row_a = g_baked_tun_a[g_layout_id];
-    g_tunnel_row_b = g_baked_tun_b[g_layout_id];
-    let off: i64 = g_layout_id * MAZE_N;
-    for (let mut i: i64 = 0; i < MAZE_N; i += 1) {
-        g_maze[i] = g_baked_tiles[off + i];
-        g_wall_spr[i] = g_baked_walls[off + i];
-    }
+if (!g_baked_ready) { maze_prebake_all(); }
+g_layout_id = (stage - 1) % 4;
+g_coals_total = g_baked_coals[g_layout_id];
+g_coals_left = g_coals_total;
+g_tunnel_row_a = g_baked_tun_a[g_layout_id];
+g_tunnel_row_b = g_baked_tun_b[g_layout_id];
+let off: i64 = g_layout_id * MAZE_N;
+for (let mut i: i64 = 0; i < MAZE_N; i += 1) {
+g_maze[i] = g_baked_tiles[off + i];
+g_wall_spr[i] = g_baked_walls[off + i];
+}
 }
 
 fn maze_draw_name(layout: i64) {
-    if (layout == 0) { text("CALDERA CLASSIC"); }
-    else if (layout == 1) { text("BASALT TWIN-RING"); }
-    else if (layout == 2) { text("MAGMA CITADEL"); }
-    else { text("TWIN-RIFT FURNACE"); }
+if (layout == 0) { text("CALDERA CLASSIC"); }
+else if (layout == 1) { text("BASALT TWIN-RING"); }
+else if (layout == 2) { text("MAGMA CITADEL"); }
+else { text("TWIN-RIFT FURNACE"); }
 }
 // --- end import: mazes.ember ---
 // --- begin import: entities.ember ---
@@ -1439,281 +1439,281 @@ global pop_life: i64[6] = [0, 0, 0, 0, 0, 0];
 global pop_col: i64[6]  = [0, 0, 0, 0, 0, 0];
 
 fn fp_to_tile(v: i64) -> i64 {
-    let adj: i64 = v + 1024;
-    if (adj < 0) { return -1; }
-    return adj / TILE_FP;
+let adj: i64 = v + 1024;
+if (adj < 0) { return -1; }
+return adj / TILE_FP;
 }
 
 fn wrap_x_fp(x: i64) -> i64 {
-    if (x < -1024) { return x + WRAP_W_FP; }
-    if (x >= WRAP_W_FP - 1024) { return x - WRAP_W_FP; }
-    return x;
+if (x < -1024) { return x + WRAP_W_FP; }
+if (x >= WRAP_W_FP - 1024) { return x - WRAP_W_FP; }
+return x;
 }
 
 // ---- Particles & floating score popups ----
 fn part_clear_all() {
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { p_life[i] = 0; }
-    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) { pop_life[i] = 0; }
+for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) { p_life[i] = 0; }
+for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) { pop_life[i] = 0; }
 }
 
 fn part_emit(sx: i64, sy: i64, vx: i64, vy: i64, life: i64, col: i64, kind: i64) {
-    let i: i64 = g_pi;
-    g_pi = (g_pi + 1) % MAX_PARTS;
-    p_x[i] = sx * FP;
-    p_y[i] = sy * FP;
-    p_vx[i] = vx;
-    p_vy[i] = vy;
-    p_life[i] = life;
-    p_max[i] = life > 0 ? life : 1;
-    p_col[i] = col;
-    p_kind[i] = kind;
+let i: i64 = g_pi;
+g_pi = (g_pi + 1) % MAX_PARTS;
+p_x[i] = sx * FP;
+p_y[i] = sy * FP;
+p_vx[i] = vx;
+p_vy[i] = vy;
+p_life[i] = life;
+p_max[i] = life > 0 ? life : 1;
+p_col[i] = col;
+p_kind[i] = kind;
 }
 
 fn emit_steam_burst(sx: i64, sy: i64) {
-    part_emit(sx, sy - 2, -40, -140, 28, FROST, 1);
-    part_emit(sx + 2, sy, 50, -160, 24, MIST, 1);
-    for (let mut i: i64 = 0; i < 8; i += 1) {
-        let vx: i64 = (rnd(9) - 4) * 55;
-        let vy: i64 = -80 - rnd(140);
-        let c: i64 = (i % 3 == 0) ? FROST : ((i % 3 == 1) ? TIDE : SPARK);
-        part_emit(sx + rnd(5) - 2, sy + rnd(5) - 2, vx, vy, 16 + rnd(14), c, 0);
-    }
+part_emit(sx, sy - 2, -40, -140, 28, FROST, 1);
+part_emit(sx + 2, sy, 50, -160, 24, MIST, 1);
+for (let mut i: i64 = 0; i < 8; i += 1) {
+let vx: i64 = (rnd(9) - 4) * 55;
+let vy: i64 = -80 - rnd(140);
+let c: i64 = (i % 3 == 0) ? FROST : ((i % 3 == 1) ? TIDE : SPARK);
+part_emit(sx + rnd(5) - 2, sy + rnd(5) - 2, vx, vy, 16 + rnd(14), c, 0);
+}
 }
 
 fn emit_ember_burst(sx: i64, sy: i64, n: i64, hot: bool) {
-    for (let mut i: i64 = 0; i < n; i += 1) {
-        let vx: i64 = (rnd(9) - 4) * 65;
-        let vy: i64 = (rnd(9) - 4) * 65;
-        let c: i64 = hot ? ((i % 2 == 0) ? SPARK : GLOW) : ((i % 3 == 0) ? AMBER : ((i % 3 == 1) ? BLAZE : FLAME));
-        part_emit(sx, sy, vx, vy, 14 + rnd(12), c, (i % 3 == 0) ? 2 : 0);
-    }
+for (let mut i: i64 = 0; i < n; i += 1) {
+let vx: i64 = (rnd(9) - 4) * 65;
+let vy: i64 = (rnd(9) - 4) * 65;
+let c: i64 = hot ? ((i % 2 == 0) ? SPARK : GLOW) : ((i % 3 == 0) ? AMBER : ((i % 3 == 1) ? BLAZE : FLAME));
+part_emit(sx, sy, vx, vy, 14 + rnd(12), c, (i % 3 == 0) ? 2 : 0);
+}
 }
 
 fn popup_spawn(sx: i64, sy: i64, val: i64, col: i64) {
-    let mut slot: i64 = 0;
-    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
-        if (pop_life[i] <= 0) { slot = i; break; }
-    }
-    pop_x[slot] = clamp_i64(sx, 14, 144);
-    pop_y[slot] = clamp_i64(sy, HUD_H + 8, 134);
-    pop_val[slot] = val;
-    pop_life[slot] = 46;
-    pop_col[slot] = col;
+let mut slot: i64 = 0;
+for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
+if (pop_life[i] <= 0) { slot = i; break; }
+}
+pop_x[slot] = clamp_i64(sx, 14, 144);
+pop_y[slot] = clamp_i64(sy, HUD_H + 8, 134);
+pop_val[slot] = val;
+pop_life[slot] = 46;
+pop_col[slot] = col;
 }
 
 fn fx_update() {
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        let lf: i64 = p_life[i];
-        if (lf > 0) {
-            p_x[i] += p_vx[i];
-            p_y[i] += p_vy[i];
-            if (p_kind[i] == 1) { p_vy[i] -= 6; }
-            p_life[i] = lf - 1;
-        }
-    }
-    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
-        let pl: i64 = pop_life[i];
-        if (pl > 0) {
-            if (pl % 3 == 0) { pop_y[i] -= 1; }
-            pop_life[i] = pl - 1;
-        }
-    }
-    if (g_shake > 0) { g_shake -= 1; }
+for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+let lf: i64 = p_life[i];
+if (lf > 0) {
+p_x[i] += p_vx[i];
+p_y[i] += p_vy[i];
+if (p_kind[i] == 1) { p_vy[i] -= 6; }
+p_life[i] = lf - 1;
+}
+}
+for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
+let pl: i64 = pop_life[i];
+if (pl > 0) {
+if (pl % 3 == 0) { pop_y[i] -= 1; }
+pop_life[i] = pl - 1;
+}
+}
+if (g_shake > 0) { g_shake -= 1; }
 }
 
 // ---- Scoring & persistence ----
 fn add_score(pts: i64) {
-    g_score += pts;
-    if (g_score > g_hi) {
-        g_hi = g_score;
-        g_new_hi = true;
-        save(SAVE_HI_SCORE, g_hi);
-    }
-    if (!g_extra_done && g_score >= EXTRA_LIFE_PTS) {
-        g_extra_done = true;
-        if (g_lives < MAX_LIVES) { g_lives += 1; }
-        sfx_extra_life();
-        popup_spawn(MAZE_X + g_px / FP + 4, MAZE_Y + g_py / FP - 2, 1000, SPARK);
-    }
+g_score += pts;
+if (g_score > g_hi) {
+g_hi = g_score;
+g_new_hi = true;
+save(SAVE_HI_SCORE, g_hi);
+}
+if (!g_extra_done && g_score >= EXTRA_LIFE_PTS) {
+g_extra_done = true;
+if (g_lives < MAX_LIVES) { g_lives += 1; }
+sfx_extra_life();
+popup_spawn(MAZE_X + g_px / FP + 4, MAZE_Y + g_py / FP - 2, 1000, SPARK);
+}
 }
 
 fn commit_progress() {
-    if (g_score > g_hi) {
-        g_hi = g_score;
-        g_new_hi = true;
-        save(SAVE_HI_SCORE, g_hi);
-    }
-    if (g_stage > g_best_stage) {
-        g_best_stage = g_stage;
-        save(SAVE_BEST_STAGE, g_best_stage);
-    }
+if (g_score > g_hi) {
+g_hi = g_score;
+g_new_hi = true;
+save(SAVE_HI_SCORE, g_hi);
+}
+if (g_stage > g_best_stage) {
+g_best_stage = g_stage;
+save(SAVE_BEST_STAGE, g_best_stage);
+}
 }
 
 fn begin_stage(stage: i64) {
-    g_stage = stage;
-    commit_progress();
-    maze_load_stage(stage);
-    g_solar_max = max_i64(180, 420 - (stage - 1) * 45);
-    g_bonus_active = false;
-    g_bonus_t = 0;
-    g_bonus_spawns = 0;
-    g_bonus_kind = (stage - 1) % 2;
-    part_clear_all();
-    reset_actors();
-    g_mode = M_READY;
-    g_mode_t = 0;
-    music_stop();
-    music_reset_dyn();
-    sfx_ready();
+g_stage = stage;
+commit_progress();
+maze_load_stage(stage);
+g_solar_max = max_i64(180, 420 - (stage - 1) * 45);
+g_bonus_active = false;
+g_bonus_t = 0;
+g_bonus_spawns = 0;
+g_bonus_kind = (stage - 1) % 2;
+part_clear_all();
+reset_actors();
+g_mode = M_READY;
+g_mode_t = 0;
+music_stop();
+music_reset_dyn();
+sfx_ready();
 }
 
 fn start_new_game() {
-    lb_ui_run_begin();
-    g_score = 0;
-    g_lives = 3;
-    g_extra_done = false;
-    g_new_hi = false;
-    g_paused = false;
-    begin_stage(1);
+lb_ui_run_begin();
+g_score = 0;
+g_lives = 3;
+g_extra_done = false;
+g_new_hi = false;
+g_paused = false;
+begin_stage(1);
 }
 
 // ---- Player input, corner-turn buffering & movement ----
 fn player_update() {
-    let mut pressed: i64 = DIR_NONE;
-    if (btnp(BTN_RIGHT)) { pressed = DIR_RIGHT; }
-    else if (btnp(BTN_LEFT)) { pressed = DIR_LEFT; }
-    else if (btnp(BTN_UP)) { pressed = DIR_UP; }
-    else if (btnp(BTN_DOWN)) { pressed = DIR_DOWN; }
+let mut pressed: i64 = DIR_NONE;
+if (btnp(BTN_RIGHT)) { pressed = DIR_RIGHT; }
+else if (btnp(BTN_LEFT)) { pressed = DIR_LEFT; }
+else if (btnp(BTN_UP)) { pressed = DIR_UP; }
+else if (btnp(BTN_DOWN)) { pressed = DIR_DOWN; }
 
-    if (pressed != DIR_NONE) {
-        g_pwant = pressed;
-        g_pwant_t = 24;
-    } else {
-        if (btn(BTN_RIGHT)) { g_pwant = DIR_RIGHT; g_pwant_t = 12; }
-        else if (btn(BTN_LEFT)) { g_pwant = DIR_LEFT; g_pwant_t = 12; }
-        else if (btn(BTN_UP)) { g_pwant = DIR_UP; g_pwant_t = 12; }
-        else if (btn(BTN_DOWN)) { g_pwant = DIR_DOWN; g_pwant_t = 12; }
-        else if (g_pwant_t > 0) { g_pwant_t -= 1; if (g_pwant_t == 0) { g_pwant = DIR_NONE; } }
-    }
+if (pressed != DIR_NONE) {
+g_pwant = pressed;
+g_pwant_t = 24;
+} else {
+if (btn(BTN_RIGHT)) { g_pwant = DIR_RIGHT; g_pwant_t = 12; }
+else if (btn(BTN_LEFT)) { g_pwant = DIR_LEFT; g_pwant_t = 12; }
+else if (btn(BTN_UP)) { g_pwant = DIR_UP; g_pwant_t = 12; }
+else if (btn(BTN_DOWN)) { g_pwant = DIR_DOWN; g_pwant_t = 12; }
+else if (g_pwant_t > 0) { g_pwant_t -= 1; if (g_pwant_t == 0) { g_pwant = DIR_NONE; } }
+}
 
-    let tx: i64 = maze_wrap_x(fp_to_tile(g_px));
-    let ty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
-    let cx: i64 = tx * TILE_FP;
-    let cy: i64 = ty * TILE_FP;
+let tx: i64 = maze_wrap_x(fp_to_tile(g_px));
+let ty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+let cx: i64 = tx * TILE_FP;
+let cy: i64 = ty * TILE_FP;
 
-    // Instant 180 reversal OR smooth corner-snap within CORNER_TOL
-    if (g_pwant != DIR_NONE && g_pwant != g_pdir) {
-        if (g_pwant == OPP_DIR[g_pdir]) {
-            g_pdir = g_pwant;
-        } else {
-            let ex: i64 = abs_i64(g_px - cx);
-            let ey: i64 = abs_i64(g_py - cy);
-            if (ex <= CORNER_TOL && ey <= CORNER_TOL && maze_walkable_plr(tx + DX[g_pwant], ty + DY[g_pwant])) {
-                if (DX[g_pwant] != 0) { g_py = cy; } else { g_px = cx; }
-                g_pdir = g_pwant;
-            }
-        }
-    }
+// Instant 180 reversal OR smooth corner-snap within CORNER_TOL
+if (g_pwant != DIR_NONE && g_pwant != g_pdir) {
+if (g_pwant == OPP_DIR[g_pdir]) {
+g_pdir = g_pwant;
+} else {
+let ex: i64 = abs_i64(g_px - cx);
+let ey: i64 = abs_i64(g_py - cy);
+if (ex <= CORNER_TOL && ey <= CORNER_TOL && maze_walkable_plr(tx + DX[g_pwant], ty + DY[g_pwant])) {
+if (DX[g_pwant] != 0) { g_py = cy; } else { g_px = cx; }
+g_pdir = g_pwant;
+}
+}
+}
 
-    let mut spd: i64 = BASE_PLR_SPD + min_i64(48, (g_stage - 1) * 10);
-    if (g_solar_t > 0) { spd += 34; }
-    if (g_dash_t > 0) { spd += 68; g_dash_t -= 1; }
+let mut spd: i64 = BASE_PLR_SPD + min_i64(48, (g_stage - 1) * 10);
+if (g_solar_t > 0) { spd += 34; }
+if (g_dash_t > 0) { spd += 68; g_dash_t -= 1; }
 
-    let can_fwd: bool = maze_walkable_plr(tx + DX[g_pdir], ty + DY[g_pdir]);
-    let nx: i64 = g_px + DX[g_pdir] * spd;
-    let ny: i64 = g_py + DY[g_pdir] * spd;
+let can_fwd: bool = maze_walkable_plr(tx + DX[g_pdir], ty + DY[g_pdir]);
+let nx: i64 = g_px + DX[g_pdir] * spd;
+let ny: i64 = g_py + DY[g_pdir] * spd;
 
-    g_pmoving = true;
-    if (g_pdir == DIR_RIGHT) {
-        if (!can_fwd && nx > cx) { g_px = cx; g_pmoving = false; }
-        else { g_px = wrap_x_fp(nx); }
-    } else if (g_pdir == DIR_LEFT) {
-        if (!can_fwd && nx < cx) { g_px = cx; g_pmoving = false; }
-        else { g_px = wrap_x_fp(nx); }
-    } else if (g_pdir == DIR_DOWN) {
-        if (!can_fwd && ny > cy) { g_py = cy; g_pmoving = false; }
-        else { g_py = ny; }
-    } else if (g_pdir == DIR_UP) {
-        if (!can_fwd && ny < cy) { g_py = cy; g_pmoving = false; }
-        else { g_py = ny; }
-    }
+g_pmoving = true;
+if (g_pdir == DIR_RIGHT) {
+if (!can_fwd && nx > cx) { g_px = cx; g_pmoving = false; }
+else { g_px = wrap_x_fp(nx); }
+} else if (g_pdir == DIR_LEFT) {
+if (!can_fwd && nx < cx) { g_px = cx; g_pmoving = false; }
+else { g_px = wrap_x_fp(nx); }
+} else if (g_pdir == DIR_DOWN) {
+if (!can_fwd && ny > cy) { g_py = cy; g_pmoving = false; }
+else { g_py = ny; }
+} else if (g_pdir == DIR_UP) {
+if (!can_fwd && ny < cy) { g_py = cy; g_pmoving = false; }
+else { g_py = ny; }
+}
 
-    // Directional fire-trail ember sparks
-    if (g_pmoving) {
-        g_chomp_t += 1;
-        let emit_rate: i64 = (g_solar_t > 0 || g_dash_t > 0) ? 2 : 5;
-        if (frame() % emit_rate == 0) {
-            let sx: i64 = MAZE_X + g_px / FP + 4 - DX[g_pdir] * 4;
-            let sy: i64 = MAZE_Y + g_py / FP + 4 - DY[g_pdir] * 4;
-            let tc: i64 = g_solar_t > 0 ? SPARK : (g_dash_t > 0 ? GLOW : ((frame() % 2 == 0) ? AMBER : FLAME));
-            part_emit(sx + rnd(3) - 1, sy + rnd(3) - 1, -DX[g_pdir] * 40 + rnd(30) - 15, -DY[g_pdir] * 40 - 20, 11 + rnd(6), tc, 0);
-        }
-    }
+// Directional fire-trail ember sparks
+if (g_pmoving) {
+g_chomp_t += 1;
+let emit_rate: i64 = (g_solar_t > 0 || g_dash_t > 0) ? 2 : 5;
+if (frame() % emit_rate == 0) {
+let sx: i64 = MAZE_X + g_px / FP + 4 - DX[g_pdir] * 4;
+let sy: i64 = MAZE_Y + g_py / FP + 4 - DY[g_pdir] * 4;
+let tc: i64 = g_solar_t > 0 ? SPARK : (g_dash_t > 0 ? GLOW : ((frame() % 2 == 0) ? AMBER : FLAME));
+part_emit(sx + rnd(3) - 1, sy + rnd(3) - 1, -DX[g_pdir] * 40 + rnd(30) - 15, -DY[g_pdir] * 40 - 20, 11 + rnd(6), tc, 0);
+}
+}
 
-    // Eat coal or Solar Orb at current tile
-    let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
-    let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
-    let tile: i64 = maze_tile(ptx, pty);
-    if (tile == T_COAL) {
-        maze_set_tile(ptx, pty, T_EMPTY);
-        g_coals_left -= 1;
-        add_score(10);
-        sfx_munch();
-        let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
-        let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
-        part_emit(sx, sy, (rnd(5) - 2) * 35, -50 - rnd(40), 10, GLOW, 0);
-    } else if (tile == T_ORB) {
-        maze_set_tile(ptx, pty, T_EMPTY);
-        g_coals_left -= 1;
-        add_score(50);
-        g_solar_t = g_solar_max;
-        g_combo = 0;
-        g_shake = 4;
-        sfx_solar();
-        music_sync_maze();
-        let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
-        let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
-        emit_ember_burst(sx, sy, 12, true);
-        ghosts_frighten_all();
-    }
+// Eat coal or Solar Orb at current tile
+let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
+let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+let tile: i64 = maze_tile(ptx, pty);
+if (tile == T_COAL) {
+maze_set_tile(ptx, pty, T_EMPTY);
+g_coals_left -= 1;
+add_score(10);
+sfx_munch();
+let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
+let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
+part_emit(sx, sy, (rnd(5) - 2) * 35, -50 - rnd(40), 10, GLOW, 0);
+} else if (tile == T_ORB) {
+maze_set_tile(ptx, pty, T_EMPTY);
+g_coals_left -= 1;
+add_score(50);
+g_solar_t = g_solar_max;
+g_combo = 0;
+g_shake = 4;
+sfx_solar();
+music_sync_maze();
+let sx: i64 = MAZE_X + ptx * TILE_PX + 4;
+let sy: i64 = MAZE_Y + pty * TILE_PX + 4;
+emit_ember_burst(sx, sy, 12, true);
+ghosts_frighten_all();
+}
 
-    // Periodic Bonus Pickup spawning (at 30% and 70% coals cleared)
-    let eaten: i64 = g_coals_total - g_coals_left;
-    if (!g_bonus_active && g_bonus_spawns == 0 && eaten * 10 >= g_coals_total * 3) {
-        g_bonus_active = true;
-        g_bonus_t = 600;
-        g_bonus_spawns = 1;
-    } else if (!g_bonus_active && g_bonus_spawns == 1 && eaten * 10 >= g_coals_total * 7) {
-        g_bonus_active = true;
-        g_bonus_t = 600;
-        g_bonus_spawns = 2;
-        g_bonus_kind = 1 - g_bonus_kind;
-    }
+// Periodic Bonus Pickup spawning (at 30% and 70% coals cleared)
+let eaten: i64 = g_coals_total - g_coals_left;
+if (!g_bonus_active && g_bonus_spawns == 0 && eaten * 10 >= g_coals_total * 3) {
+g_bonus_active = true;
+g_bonus_t = 600;
+g_bonus_spawns = 1;
+} else if (!g_bonus_active && g_bonus_spawns == 1 && eaten * 10 >= g_coals_total * 7) {
+g_bonus_active = true;
+g_bonus_t = 600;
+g_bonus_spawns = 2;
+g_bonus_kind = 1 - g_bonus_kind;
+}
 
-    if (g_bonus_active) {
-        g_bonus_t -= 1;
-        if (g_bonus_t <= 0) {
-            g_bonus_active = false;
-        } else if (abs_i64(g_px - BONUS_TX * TILE_FP) < 1280 && abs_i64(g_py - BONUS_TY * TILE_FP) < 1280) {
-            g_bonus_active = false;
-            let bpts: i64 = g_bonus_kind == 0 ? min_i64(1500, 300 * g_stage) : min_i64(2500, 500 * g_stage);
-            add_score(bpts);
-            g_dash_t = g_bonus_kind == 0 ? 180 : 210;
-            sfx_bonus();
-            let bsx: i64 = MAZE_X + BONUS_TX * TILE_PX + 4;
-            let bsy: i64 = MAZE_Y + BONUS_TY * TILE_PX + 4;
-            emit_ember_burst(bsx, bsy, 12, false);
-            popup_spawn(bsx, bsy - 2, bpts, AMBER);
-        }
-    }
+if (g_bonus_active) {
+g_bonus_t -= 1;
+if (g_bonus_t <= 0) {
+g_bonus_active = false;
+} else if (abs_i64(g_px - BONUS_TX * TILE_FP) < 1280 && abs_i64(g_py - BONUS_TY * TILE_FP) < 1280) {
+g_bonus_active = false;
+let bpts: i64 = g_bonus_kind == 0 ? min_i64(1500, 300 * g_stage) : min_i64(2500, 500 * g_stage);
+add_score(bpts);
+g_dash_t = g_bonus_kind == 0 ? 180 : 210;
+sfx_bonus();
+let bsx: i64 = MAZE_X + BONUS_TX * TILE_PX + 4;
+let bsy: i64 = MAZE_Y + BONUS_TY * TILE_PX + 4;
+emit_ember_burst(bsx, bsy, 12, false);
+popup_spawn(bsx, bsy - 2, bpts, AMBER);
+}
+}
 
-    if (g_coals_left <= 0) {
-        g_mode = M_CLEAR;
-        g_mode_t = 0;
-        g_solar_t = 0;
-        commit_progress();
-        sfx_clear();
-    }
+if (g_coals_left <= 0) {
+g_mode = M_CLEAR;
+g_mode_t = 0;
+g_solar_t = 0;
+commit_progress();
+sfx_clear();
+}
 }
 // --- end import: entities.ember ---
 // --- begin import: ghosts.ember ---
@@ -1735,294 +1735,294 @@ global gh_ltx: i64[4]   = [-1, -1, -1, -1];
 global gh_lty: i64[4]   = [-1, -1, -1, -1];
 
 fn reset_actors() {
-    g_px = PLR_SPAWN_TX * TILE_FP;
-    g_py = PLR_SPAWN_TY * TILE_FP;
-    g_pdir = DIR_LEFT;
-    g_pwant = DIR_NONE;
-    g_pwant_t = 0;
-    g_pmoving = false;
-    g_solar_t = 0;
-    g_combo = 0;
-    g_dash_t = 0;
-    g_hit_freeze = 0;
+g_px = PLR_SPAWN_TX * TILE_FP;
+g_py = PLR_SPAWN_TY * TILE_FP;
+g_pdir = DIR_LEFT;
+g_pwant = DIR_NONE;
+g_pwant_t = 0;
+g_pmoving = false;
+g_solar_t = 0;
+g_combo = 0;
+g_dash_t = 0;
+g_hit_freeze = 0;
 
-    g_wave_idx = 0;
-    g_wave_mode = GM_SCATTER;
-    g_wave_t = max_i64(240, 420 - (g_stage - 1) * 35);
+g_wave_idx = 0;
+g_wave_mode = GM_SCATTER;
+g_wave_t = max_i64(240, 420 - (g_stage - 1) * 35);
 
-    let rel_scale: i64 = max_i64(40, 100 - (g_stage - 1) * 14);
+let rel_scale: i64 = max_i64(40, 100 - (g_stage - 1) * 14);
 
-    // 0: TIDAL starts right outside Fountain Pen gate
-    gh_x[0] = PEN_EXIT_TX * TILE_FP;
-    gh_y[0] = PEN_EXIT_TY * TILE_FP;
-    gh_dir[0] = DIR_LEFT;
-    gh_mode[0] = GM_SCATTER;
-    gh_pen_t[0] = 0;
+// 0: TIDAL starts right outside Fountain Pen gate
+gh_x[0] = PEN_EXIT_TX * TILE_FP;
+gh_y[0] = PEN_EXIT_TY * TILE_FP;
+gh_dir[0] = DIR_LEFT;
+gh_mode[0] = GM_SCATTER;
+gh_pen_t[0] = 0;
 
-    // 1: MIST leaves Fountain Pen quickly
-    gh_x[1] = 9 * TILE_FP;
-    gh_y[1] = 7 * TILE_FP;
-    gh_dir[1] = DIR_UP;
-    gh_mode[1] = GM_PEN;
-    gh_pen_t[1] = (55 * rel_scale) / 100;
+// 1: MIST leaves Fountain Pen quickly
+gh_x[1] = 9 * TILE_FP;
+gh_y[1] = 7 * TILE_FP;
+gh_dir[1] = DIR_UP;
+gh_mode[1] = GM_PEN;
+gh_pen_t[1] = (55 * rel_scale) / 100;
 
-    // 2: SURGE leaves second
-    gh_x[2] = 8 * TILE_FP;
-    gh_y[2] = 7 * TILE_FP;
-    gh_dir[2] = DIR_UP;
-    gh_mode[2] = GM_PEN;
-    gh_pen_t[2] = (170 * rel_scale) / 100;
+// 2: SURGE leaves second
+gh_x[2] = 8 * TILE_FP;
+gh_y[2] = 7 * TILE_FP;
+gh_dir[2] = DIR_UP;
+gh_mode[2] = GM_PEN;
+gh_pen_t[2] = (170 * rel_scale) / 100;
 
-    // 3: DRIP leaves third
-    gh_x[3] = 10 * TILE_FP;
-    gh_y[3] = 7 * TILE_FP;
-    gh_dir[3] = DIR_UP;
-    gh_mode[3] = GM_PEN;
-    gh_pen_t[3] = (300 * rel_scale) / 100;
+// 3: DRIP leaves third
+gh_x[3] = 10 * TILE_FP;
+gh_y[3] = 7 * TILE_FP;
+gh_dir[3] = DIR_UP;
+gh_mode[3] = GM_PEN;
+gh_pen_t[3] = (300 * rel_scale) / 100;
 
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        gh_ltx[i] = -1;
-        gh_lty[i] = -1;
-    }
+for (let mut i: i64 = 0; i < 4; i += 1) {
+gh_ltx[i] = -1;
+gh_lty[i] = -1;
+}
 }
 
 fn ghosts_frighten_all() {
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        let gm: i64 = gh_mode[i];
-        if (gm == GM_SCATTER || gm == GM_CHASE || gm == GM_FRIGHT) {
-            gh_mode[i] = GM_FRIGHT;
-            gh_dir[i] = OPP_DIR[gh_dir[i]];
-            gh_ltx[i] = -1;
-            gh_lty[i] = -1;
-        }
-    }
+for (let mut i: i64 = 0; i < 4; i += 1) {
+let gm: i64 = gh_mode[i];
+if (gm == GM_SCATTER || gm == GM_CHASE || gm == GM_FRIGHT) {
+gh_mode[i] = GM_FRIGHT;
+gh_dir[i] = OPP_DIR[gh_dir[i]];
+gh_ltx[i] = -1;
+gh_lty[i] = -1;
+}
+}
 }
 
 fn ghost_target_x(i: i64, gm: i64) -> i64 {
-    if (gm == GM_EATEN) { return PEN_EXIT_TX; }
-    if (gm == GM_SCATTER) { return GH_SCAT_TX[i]; }
-    let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
-    if (i == G_TIDAL) { return ptx; }
-    if (i == G_MIST) { return ptx + DX[g_pdir] * 4; }
-    if (i == G_SURGE) {
-        let ax: i64 = ptx + DX[g_pdir] * 2;
-        let t0x: i64 = maze_wrap_x(fp_to_tile(gh_x[0]));
-        return ax * 2 - t0x;
-    }
-    let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
-    let gx: i64 = maze_wrap_x(fp_to_tile(gh_x[i]));
-    let gy: i64 = clamp_i64(fp_to_tile(gh_y[i]), 0, MAZE_H - 1);
-    let d2: i64 = (gx - ptx) * (gx - ptx) + (gy - pty) * (gy - pty);
-    return d2 > 36 ? ptx : GH_SCAT_TX[i];
+if (gm == GM_EATEN) { return PEN_EXIT_TX; }
+if (gm == GM_SCATTER) { return GH_SCAT_TX[i]; }
+let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
+if (i == G_TIDAL) { return ptx; }
+if (i == G_MIST) { return ptx + DX[g_pdir] * 4; }
+if (i == G_SURGE) {
+let ax: i64 = ptx + DX[g_pdir] * 2;
+let t0x: i64 = maze_wrap_x(fp_to_tile(gh_x[0]));
+return ax * 2 - t0x;
+}
+let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+let gx: i64 = maze_wrap_x(fp_to_tile(gh_x[i]));
+let gy: i64 = clamp_i64(fp_to_tile(gh_y[i]), 0, MAZE_H - 1);
+let d2: i64 = (gx - ptx) * (gx - ptx) + (gy - pty) * (gy - pty);
+return d2 > 36 ? ptx : GH_SCAT_TX[i];
 }
 
 fn ghost_target_y(i: i64, gm: i64) -> i64 {
-    if (gm == GM_EATEN) { return PEN_EXIT_TY; }
-    if (gm == GM_SCATTER) { return GH_SCAT_TY[i]; }
-    let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
-    if (i == G_TIDAL) { return pty; }
-    if (i == G_MIST) { return pty + DY[g_pdir] * 4; }
-    if (i == G_SURGE) {
-        let ay: i64 = pty + DY[g_pdir] * 2;
-        let t0y: i64 = clamp_i64(fp_to_tile(gh_y[0]), 0, MAZE_H - 1);
-        return ay * 2 - t0y;
-    }
-    let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
-    let gx: i64 = maze_wrap_x(fp_to_tile(gh_x[i]));
-    let gy: i64 = clamp_i64(fp_to_tile(gh_y[i]), 0, MAZE_H - 1);
-    let d2: i64 = (gx - ptx) * (gx - ptx) + (gy - pty) * (gy - pty);
-    return d2 > 36 ? pty : GH_SCAT_TY[i];
+if (gm == GM_EATEN) { return PEN_EXIT_TY; }
+if (gm == GM_SCATTER) { return GH_SCAT_TY[i]; }
+let pty: i64 = clamp_i64(fp_to_tile(g_py), 0, MAZE_H - 1);
+if (i == G_TIDAL) { return pty; }
+if (i == G_MIST) { return pty + DY[g_pdir] * 4; }
+if (i == G_SURGE) {
+let ay: i64 = pty + DY[g_pdir] * 2;
+let t0y: i64 = clamp_i64(fp_to_tile(gh_y[0]), 0, MAZE_H - 1);
+return ay * 2 - t0y;
+}
+let ptx: i64 = maze_wrap_x(fp_to_tile(g_px));
+let gx: i64 = maze_wrap_x(fp_to_tile(gh_x[i]));
+let gy: i64 = clamp_i64(fp_to_tile(gh_y[i]), 0, MAZE_H - 1);
+let d2: i64 = (gx - ptx) * (gx - ptx) + (gy - pty) * (gy - pty);
+return d2 > 36 ? pty : GH_SCAT_TY[i];
 }
 
 fn ghost_choose_dir(i: i64, tx: i64, ty: i64) -> i64 {
-    let opp: i64 = OPP_DIR[gh_dir[i]];
-    let gm: i64 = gh_mode[i];
+let opp: i64 = OPP_DIR[gh_dir[i]];
+let gm: i64 = gh_mode[i];
 
-    if (gm == GM_FRIGHT) {
-        let mut cnt: i64 = 0;
-        let mut pick: i64 = opp;
-        for (let mut k: i64 = 0; k < 4; k += 1) {
-            let d: i64 = k == 0 ? DIR_UP : (k == 1 ? DIR_LEFT : (k == 2 ? DIR_DOWN : DIR_RIGHT));
-            if (d != opp && maze_walkable_ghost(tx + DX[d], ty + DY[d], false)) {
-                cnt += 1;
-                if (rnd(cnt) == 0) { pick = d; }
-            }
-        }
-        return pick;
-    }
+if (gm == GM_FRIGHT) {
+let mut cnt: i64 = 0;
+let mut pick: i64 = opp;
+for (let mut k: i64 = 0; k < 4; k += 1) {
+let d: i64 = k == 0 ? DIR_UP : (k == 1 ? DIR_LEFT : (k == 2 ? DIR_DOWN : DIR_RIGHT));
+if (d != opp && maze_walkable_ghost(tx + DX[d], ty + DY[d], false)) {
+cnt += 1;
+if (rnd(cnt) == 0) { pick = d; }
+}
+}
+return pick;
+}
 
-    let tgx: i64 = ghost_target_x(i, gm);
-    let tgy: i64 = ghost_target_y(i, gm);
-    let mut best_d: i64 = opp;
-    let mut best_dist: i64 = 999999;
+let tgx: i64 = ghost_target_x(i, gm);
+let tgy: i64 = ghost_target_y(i, gm);
+let mut best_d: i64 = opp;
+let mut best_dist: i64 = 999999;
 
-    for (let mut k: i64 = 0; k < 4; k += 1) {
-        let d: i64 = k == 0 ? DIR_UP : (k == 1 ? DIR_LEFT : (k == 2 ? DIR_DOWN : DIR_RIGHT));
-        if (d != opp && maze_walkable_ghost(tx + DX[d], ty + DY[d], false)) {
-            let nx: i64 = tx + DX[d];
-            let ny: i64 = ty + DY[d];
-            let dist: i64 = (nx - tgx) * (nx - tgx) + (ny - tgy) * (ny - tgy);
-            if (dist < best_dist) {
-                best_dist = dist;
-                best_d = d;
-            }
-        }
-    }
-    return best_d;
+for (let mut k: i64 = 0; k < 4; k += 1) {
+let d: i64 = k == 0 ? DIR_UP : (k == 1 ? DIR_LEFT : (k == 2 ? DIR_DOWN : DIR_RIGHT));
+if (d != opp && maze_walkable_ghost(tx + DX[d], ty + DY[d], false)) {
+let nx: i64 = tx + DX[d];
+let ny: i64 = ty + DY[d];
+let dist: i64 = (nx - tgx) * (nx - tgx) + (ny - tgy) * (ny - tgy);
+if (dist < best_dist) {
+best_dist = dist;
+best_d = d;
+}
+}
+}
+return best_d;
 }
 
 fn ghosts_update() {
-    if (g_solar_t > 0) {
-        g_solar_t -= 1;
-        if (g_solar_t == 0) {
-            for (let mut i: i64 = 0; i < 4; i += 1) {
-                if (gh_mode[i] == GM_FRIGHT) {
-                    gh_mode[i] = g_wave_mode;
-                }
-            }
-            music_sync_maze();
-        }
-    } else {
-        g_wave_t -= 1;
-        if (g_wave_t <= 0) {
-            g_wave_idx += 1;
-            if (g_wave_mode == GM_SCATTER) {
-                g_wave_mode = GM_CHASE;
-                g_wave_t = g_wave_idx >= 7 ? 999999 : 1200;
-            } else {
-                g_wave_mode = GM_SCATTER;
-                g_wave_t = g_wave_idx >= 4 ? 300 : 420;
-            }
-            for (let mut i: i64 = 0; i < 4; i += 1) {
-                let gm: i64 = gh_mode[i];
-                if (gm == GM_SCATTER || gm == GM_CHASE) {
-                    gh_mode[i] = g_wave_mode;
-                    gh_dir[i] = OPP_DIR[gh_dir[i]];
-                    gh_ltx[i] = -1;
-                    gh_lty[i] = -1;
-                }
-            }
-        }
-    }
+if (g_solar_t > 0) {
+g_solar_t -= 1;
+if (g_solar_t == 0) {
+for (let mut i: i64 = 0; i < 4; i += 1) {
+if (gh_mode[i] == GM_FRIGHT) {
+gh_mode[i] = g_wave_mode;
+}
+}
+music_sync_maze();
+}
+} else {
+g_wave_t -= 1;
+if (g_wave_t <= 0) {
+g_wave_idx += 1;
+if (g_wave_mode == GM_SCATTER) {
+g_wave_mode = GM_CHASE;
+g_wave_t = g_wave_idx >= 7 ? 999999 : 1200;
+} else {
+g_wave_mode = GM_SCATTER;
+g_wave_t = g_wave_idx >= 4 ? 300 : 420;
+}
+for (let mut i: i64 = 0; i < 4; i += 1) {
+let gm: i64 = gh_mode[i];
+if (gm == GM_SCATTER || gm == GM_CHASE) {
+gh_mode[i] = g_wave_mode;
+gh_dir[i] = OPP_DIR[gh_dir[i]];
+gh_ltx[i] = -1;
+gh_lty[i] = -1;
+}
+}
+}
+}
 
-    let base_spd: i64 = BASE_GHOST_SPD + min_i64(64, (g_stage - 1) * 14);
+let base_spd: i64 = BASE_GHOST_SPD + min_i64(64, (g_stage - 1) * 14);
 
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        let gm: i64 = gh_mode[i];
-        if (gm == GM_PEN) {
-            let hy: i64 = GH_HOME_TY[i] * TILE_FP;
-            let bob: i64 = ((frame() + i * 11) % 32 < 16) ? -32 : 32;
-            gh_y[i] = clamp_i64(gh_y[i] + bob, hy - 384, hy + 384);
-            gh_pen_t[i] -= 1;
-            if (gh_pen_t[i] <= 0) {
-                gh_mode[i] = GM_EXIT;
-            }
-        } else if (gm == GM_EXIT) {
-            let mid_x: i64 = PEN_EXIT_TX * TILE_FP;
-            let top_y: i64 = PEN_EXIT_TY * TILE_FP;
-            if (abs_i64(gh_x[i] - mid_x) > 160) {
-                gh_x[i] += gh_x[i] < mid_x ? 160 : -160;
-            } else {
-                gh_x[i] = mid_x;
-                gh_y[i] -= 176;
-                if (gh_y[i] <= top_y) {
-                    gh_y[i] = top_y;
-                    gh_dir[i] = (i % 2 == 0) ? DIR_LEFT : DIR_RIGHT;
-                    gh_mode[i] = (g_solar_t > 0 && gh_pen_t[i] >= 0) ? GM_FRIGHT : g_wave_mode;
-                    gh_pen_t[i] = 0;
-                    gh_ltx[i] = -1;
-                    gh_lty[i] = -1;
-                }
-            }
-        } else {
-            if (gm == GM_EATEN) {
-                let ex_x: i64 = PEN_EXIT_TX * TILE_FP;
-                let ex_y: i64 = PEN_EXIT_TY * TILE_FP;
-                let pen_y: i64 = PEN_MID_TY * TILE_FP;
-                if (abs_i64(gh_x[i] - ex_x) <= 512 && gh_y[i] >= ex_y && gh_y[i] < pen_y) {
-                    gh_x[i] = ex_x;
-                    gh_y[i] += 280;
-                    if (gh_y[i] >= pen_y) {
-                        gh_y[i] = pen_y;
-                        gh_mode[i] = GM_EXIT;
-                        gh_pen_t[i] = -1;
-                        emit_steam_burst(MAZE_X + PEN_MID_TX * TILE_PX + 4, MAZE_Y + PEN_MID_TY * TILE_PX + 4);
-                    }
-                    continue;
-                }
-            }
+for (let mut i: i64 = 0; i < 4; i += 1) {
+let gm: i64 = gh_mode[i];
+if (gm == GM_PEN) {
+let hy: i64 = GH_HOME_TY[i] * TILE_FP;
+let bob: i64 = ((frame() + i * 11) % 32 < 16) ? -32 : 32;
+gh_y[i] = clamp_i64(gh_y[i] + bob, hy - 384, hy + 384);
+gh_pen_t[i] -= 1;
+if (gh_pen_t[i] <= 0) {
+gh_mode[i] = GM_EXIT;
+}
+} else if (gm == GM_EXIT) {
+let mid_x: i64 = PEN_EXIT_TX * TILE_FP;
+let top_y: i64 = PEN_EXIT_TY * TILE_FP;
+if (abs_i64(gh_x[i] - mid_x) > 160) {
+gh_x[i] += gh_x[i] < mid_x ? 160 : -160;
+} else {
+gh_x[i] = mid_x;
+gh_y[i] -= 176;
+if (gh_y[i] <= top_y) {
+gh_y[i] = top_y;
+gh_dir[i] = (i % 2 == 0) ? DIR_LEFT : DIR_RIGHT;
+gh_mode[i] = (g_solar_t > 0 && gh_pen_t[i] >= 0) ? GM_FRIGHT : g_wave_mode;
+gh_pen_t[i] = 0;
+gh_ltx[i] = -1;
+gh_lty[i] = -1;
+}
+}
+} else {
+if (gm == GM_EATEN) {
+let ex_x: i64 = PEN_EXIT_TX * TILE_FP;
+let ex_y: i64 = PEN_EXIT_TY * TILE_FP;
+let pen_y: i64 = PEN_MID_TY * TILE_FP;
+if (abs_i64(gh_x[i] - ex_x) <= 512 && gh_y[i] >= ex_y && gh_y[i] < pen_y) {
+gh_x[i] = ex_x;
+gh_y[i] += 280;
+if (gh_y[i] >= pen_y) {
+gh_y[i] = pen_y;
+gh_mode[i] = GM_EXIT;
+gh_pen_t[i] = -1;
+emit_steam_burst(MAZE_X + PEN_MID_TX * TILE_PX + 4, MAZE_Y + PEN_MID_TY * TILE_PX + 4);
+}
+continue;
+}
+}
 
-            let gx: i64 = gh_x[i];
-            let gy: i64 = gh_y[i];
-            let tx: i64 = maze_wrap_x(fp_to_tile(gx));
-            let ty: i64 = clamp_i64(fp_to_tile(gy), 0, MAZE_H - 1);
-            let cx: i64 = tx * TILE_FP;
-            let cy: i64 = ty * TILE_FP;
+let gx: i64 = gh_x[i];
+let gy: i64 = gh_y[i];
+let tx: i64 = maze_wrap_x(fp_to_tile(gx));
+let ty: i64 = clamp_i64(fp_to_tile(gy), 0, MAZE_H - 1);
+let cx: i64 = tx * TILE_FP;
+let cy: i64 = ty * TILE_FP;
 
-            let mut spd: i64 = base_spd;
-            if (gm == GM_EATEN) { spd = EATEN_SPD; }
-            else if (gm == GM_FRIGHT) { spd = FRIGHT_SPD; }
-            else if (maze_is_tunnel(tx, ty)) { spd = 160; }
+let mut spd: i64 = base_spd;
+if (gm == GM_EATEN) { spd = EATEN_SPD; }
+else if (gm == GM_FRIGHT) { spd = FRIGHT_SPD; }
+else if (maze_is_tunnel(tx, ty)) { spd = 160; }
 
-            let snap: i64 = spd / 2 + 80;
-            let mut cur_x: i64 = gx;
-            let mut cur_y: i64 = gy;
-            let mut d: i64 = gh_dir[i];
-            if ((tx != gh_ltx[i] || ty != gh_lty[i]) &&
-                abs_i64(gx - cx) <= snap && abs_i64(gy - cy) <= snap) {
-                cur_x = cx;
-                cur_y = cy;
-                gh_ltx[i] = tx;
-                gh_lty[i] = ty;
-                d = ghost_choose_dir(i, tx, ty);
-                gh_dir[i] = d;
-            }
+let snap: i64 = spd / 2 + 80;
+let mut cur_x: i64 = gx;
+let mut cur_y: i64 = gy;
+let mut d: i64 = gh_dir[i];
+if ((tx != gh_ltx[i] || ty != gh_lty[i]) &&
+abs_i64(gx - cx) <= snap && abs_i64(gy - cy) <= snap) {
+cur_x = cx;
+cur_y = cy;
+gh_ltx[i] = tx;
+gh_lty[i] = ty;
+d = ghost_choose_dir(i, tx, ty);
+gh_dir[i] = d;
+}
 
-            if (DX[d] != 0) {
-                gh_x[i] = wrap_x_fp(cur_x + DX[d] * spd);
-                gh_y[i] = cur_y;
-            } else {
-                gh_x[i] = cur_x;
-                gh_y[i] = clamp_i64(cur_y + DY[d] * spd, TILE_FP, (MAZE_H - 2) * TILE_FP);
-            }
-        }
+if (DX[d] != 0) {
+gh_x[i] = wrap_x_fp(cur_x + DX[d] * spd);
+gh_y[i] = cur_y;
+} else {
+gh_x[i] = cur_x;
+gh_y[i] = clamp_i64(cur_y + DY[d] * spd, TILE_FP, (MAZE_H - 2) * TILE_FP);
+}
+}
 
-        // Player-vs-Water-Ghost collision check
-        let cm: i64 = gh_mode[i];
-        if (g_mode == M_PLAY && cm != GM_PEN && cm != GM_EXIT && cm != GM_EATEN) {
-            let mut dx: i64 = abs_i64(g_px - gh_x[i]);
-            if (dx > WRAP_W_FP / 2) { dx = WRAP_W_FP - dx; }
-            let dy: i64 = abs_i64(g_py - gh_y[i]);
-            if (dx < 1344 && dy < 1344) {
-                if (cm == GM_FRIGHT) {
-                    let c: i64 = g_combo > 3 ? 3 : g_combo;
-                    let pts: i64 = 200 << c;
-                    g_combo += 1;
-                    add_score(pts);
-                    gh_mode[i] = GM_EATEN;
-                    gh_ltx[i] = -1;
-                    gh_lty[i] = -1;
-                    g_hit_freeze = 18;
-                    g_shake = 5;
-                    sfx_boil(c);
-                    let sx: i64 = MAZE_X + gh_x[i] / FP + 4;
-                    let sy: i64 = MAZE_Y + gh_y[i] / FP + 4;
-                    emit_steam_burst(sx, sy);
-                    popup_spawn(sx, sy - 4, pts, GLOW);
-                } else {
-                    g_mode = M_DIE;
-                    g_mode_t = 0;
-                    g_solar_t = 0;
-                    g_shake = 8;
-                    sfx_douse();
-                    let sx: i64 = MAZE_X + g_px / FP + 4;
-                    let sy: i64 = MAZE_Y + g_py / FP + 4;
-                    emit_steam_burst(sx, sy);
-                    return;
-                }
-            }
-        }
-    }
+// Player-vs-Water-Ghost collision check
+let cm: i64 = gh_mode[i];
+if (g_mode == M_PLAY && cm != GM_PEN && cm != GM_EXIT && cm != GM_EATEN) {
+let mut dx: i64 = abs_i64(g_px - gh_x[i]);
+if (dx > WRAP_W_FP / 2) { dx = WRAP_W_FP - dx; }
+let dy: i64 = abs_i64(g_py - gh_y[i]);
+if (dx < 1344 && dy < 1344) {
+if (cm == GM_FRIGHT) {
+let c: i64 = g_combo > 3 ? 3 : g_combo;
+let pts: i64 = 200 << c;
+g_combo += 1;
+add_score(pts);
+gh_mode[i] = GM_EATEN;
+gh_ltx[i] = -1;
+gh_lty[i] = -1;
+g_hit_freeze = 18;
+g_shake = 5;
+sfx_boil(c);
+let sx: i64 = MAZE_X + gh_x[i] / FP + 4;
+let sy: i64 = MAZE_Y + gh_y[i] / FP + 4;
+emit_steam_burst(sx, sy);
+popup_spawn(sx, sy - 4, pts, GLOW);
+} else {
+g_mode = M_DIE;
+g_mode_t = 0;
+g_solar_t = 0;
+g_shake = 8;
+sfx_douse();
+let sx: i64 = MAZE_X + g_px / FP + 4;
+let sy: i64 = MAZE_Y + g_py / FP + 4;
+emit_steam_burst(sx, sy);
+return;
+}
+}
+}
+}
 }
 // --- end import: ghosts.ember ---
 // --- begin import: render.ember ---
@@ -2031,368 +2031,368 @@ fn ghosts_update() {
 // ============================================================================
 
 fn digits_of(v: i64) -> i64 {
-    let mut n: i64 = 1;
-    let mut r: i64 = v < 0 ? -v : v;
-    while (r >= 10) { r = r / 10; n += 1; }
-    return n;
+let mut n: i64 = 1;
+let mut r: i64 = v < 0 ? -v : v;
+while (r >= 10) { r = r / 10; n += 1; }
+return n;
 }
 
 fn center_txt(s: u8[], y: i64, col: i64, sh: i64) {
-    let x: i64 = (160 - textw(s)) / 2;
-    if (sh >= 0) {
-        color(sh);
-        cursor(x + 1, y + 1);
-        text(s);
-    }
-    color(col);
-    cursor(x, y);
-    text(s);
+let x: i64 = (160 - textw(s)) / 2;
+if (sh >= 0) {
+color(sh);
+cursor(x + 1, y + 1);
+text(s);
+}
+color(col);
+cursor(x, y);
+text(s);
 }
 
 fn draw_panel(x: i64, y: i64, w: i64, h: i64, outer: i64, inner: i64) {
-    color(VOID);
-    rect(x, y, w, h);
-    color(outer);
-    rectb(x, y, w, h);
-    color(inner);
-    rectb(x + 2, y + 2, w - 4, h - 4);
-    pset(x + 1, y + 1, AMBER);
-    pset(x + w - 2, y + 1, AMBER);
-    pset(x + 1, y + h - 2, AMBER);
-    pset(x + w - 2, y + h - 2, AMBER);
+color(VOID);
+rect(x, y, w, h);
+color(outer);
+rectb(x, y, w, h);
+color(inner);
+rectb(x + 2, y + 2, w - 4, h - 4);
+pset(x + 1, y + 1, AMBER);
+pset(x + w - 2, y + 1, AMBER);
+pset(x + 1, y + h - 2, AMBER);
+pset(x + w - 2, y + h - 2, AMBER);
 }
 
 // ---- Stage palette tinting for volcanic maze variety ----
 fn apply_maze_palette(flash: bool) {
-    if (flash) {
-        pal(EMBER, SPARK);
-        pal(CINDER, AMBER);
-        pal(SLATE, GLOW);
-        pal(DUSK, FLAME);
-        return;
-    }
-    if (g_layout_id == 1) {
-        // Basalt Twin-Ring: deep basalt with warm fiery amber rim
-        pal(EMBER, FLAME);
-        pal(CINDER, EMBER);
-    } else if (g_layout_id == 2) {
-        // Magma Citadel: dark obsidian with glowing crimson veins
-        pal(SLATE, EMBER);
-        pal(DUSK, CINDER);
-    } else if (g_layout_id == 3) {
-        // Twin-Rift Furnace: steel-charcoal & hot magma bevels
-        pal(EMBER, BLAZE);
-        pal(SLATE, STEEL);
-    }
+if (flash) {
+pal(EMBER, SPARK);
+pal(CINDER, AMBER);
+pal(SLATE, GLOW);
+pal(DUSK, FLAME);
+return;
+}
+if (g_layout_id == 1) {
+// Basalt Twin-Ring: deep basalt with warm fiery amber rim
+pal(EMBER, FLAME);
+pal(CINDER, EMBER);
+} else if (g_layout_id == 2) {
+// Magma Citadel: dark obsidian with glowing crimson veins
+pal(SLATE, EMBER);
+pal(DUSK, CINDER);
+} else if (g_layout_id == 3) {
+// Twin-Rift Furnace: steel-charcoal & hot magma bevels
+pal(EMBER, BLAZE);
+pal(SLATE, STEEL);
+}
 }
 
 // ---- Fast maze renderer (pre-baked 16-mask wall sprites + coals + fountain) ----
 fn draw_maze() {
-    let f: i64 = frame();
-    let flash: bool = g_mode == M_CLEAR && ((f / 8) % 2 == 0);
-    let orb_spr: i64 = ((f / 10) % 2 == 0) ? S_ORB_A : S_ORB_B;
-    let fnt_spr: i64 = ((f / 12) % 2 == 0) ? S_FOUNT_A : S_FOUNT_B;
-    let coal_phase: i64 = (f / 14) % 2;
+let f: i64 = frame();
+let flash: bool = g_mode == M_CLEAR && ((f / 8) % 2 == 0);
+let orb_spr: i64 = ((f / 10) % 2 == 0) ? S_ORB_A : S_ORB_B;
+let fnt_spr: i64 = ((f / 12) % 2 == 0) ? S_FOUNT_A : S_FOUNT_B;
+let coal_phase: i64 = (f / 14) % 2;
 
-    // Subtle volcanic side frame borders & tunnel lava arches
-    color(NIGHT);
-    rect(0, HUD_H, 160, 2);
-    rect(0, 142, 160, 2);
-    rect(0, MAZE_Y, MAZE_X, 128);
-    rect(156, MAZE_Y, MAZE_X, 128);
+// Subtle volcanic side frame borders & tunnel lava arches
+color(NIGHT);
+rect(0, HUD_H, 160, 2);
+rect(0, 142, 160, 2);
+rect(0, MAZE_Y, MAZE_X, 128);
+rect(156, MAZE_Y, MAZE_X, 128);
 
-    // Draw fiery wrap-tunnel portals on side margins
-    let tya: i64 = MAZE_Y + g_tunnel_row_a * TILE_PX;
-    color(VOID);
-    rect(0, tya, MAZE_X, TILE_PX);
-    rect(156, tya, MAZE_X, TILE_PX);
-    spr(S_PORTAL, 0, tya, 0);
-    spr(S_PORTAL, 156, tya, 1);
-    if (g_tunnel_row_b >= 0) {
-        let tyb: i64 = MAZE_Y + g_tunnel_row_b * TILE_PX;
-        color(VOID);
-        rect(0, tyb, MAZE_X, TILE_PX);
-        rect(156, tyb, MAZE_X, TILE_PX);
-        spr(S_PORTAL, 0, tyb, 0);
-        spr(S_PORTAL, 156, tyb, 1);
-    }
+// Draw fiery wrap-tunnel portals on side margins
+let tya: i64 = MAZE_Y + g_tunnel_row_a * TILE_PX;
+color(VOID);
+rect(0, tya, MAZE_X, TILE_PX);
+rect(156, tya, MAZE_X, TILE_PX);
+spr(S_PORTAL, 0, tya, 0);
+spr(S_PORTAL, 156, tya, 1);
+if (g_tunnel_row_b >= 0) {
+let tyb: i64 = MAZE_Y + g_tunnel_row_b * TILE_PX;
+color(VOID);
+rect(0, tyb, MAZE_X, TILE_PX);
+rect(156, tyb, MAZE_X, TILE_PX);
+spr(S_PORTAL, 0, tyb, 0);
+spr(S_PORTAL, 156, tyb, 1);
+}
 
-    // Pass 1: Pre-baked volcanic stone brick walls (single palette remap)
-    apply_maze_palette(flash);
-    for (let mut ty: i64 = 0; ty < MAZE_H; ty += 1) {
-        let wy: i64 = MAZE_Y + ty * TILE_PX;
-        let base: i64 = ty * MAZE_W;
-        for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
-            let wspr: i64 = g_wall_spr[base + tx] as i64;
-            if (wspr > 0) {
-                spr(wspr, MAZE_X + tx * TILE_PX, wy, 0);
-            }
-        }
-    }
-    palreset();
+// Pass 1: Pre-baked volcanic stone brick walls (single palette remap)
+apply_maze_palette(flash);
+for (let mut ty: i64 = 0; ty < MAZE_H; ty += 1) {
+let wy: i64 = MAZE_Y + ty * TILE_PX;
+let base: i64 = ty * MAZE_W;
+for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
+let wspr: i64 = g_wall_spr[base + tx] as i64;
+if (wspr > 0) {
+spr(wspr, MAZE_X + tx * TILE_PX, wy, 0);
+}
+}
+}
+palreset();
 
-    // Pass 2: Glowing coals, Solar Orbs, Fountain Pen & water-curtain gate
-    for (let mut ty: i64 = 0; ty < MAZE_H; ty += 1) {
-        let wy: i64 = MAZE_Y + ty * TILE_PX;
-        let base: i64 = ty * MAZE_W;
-        for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
-            let t: i64 = g_maze[base + tx] as i64;
-            if (t >= T_COAL) {
-                if (t == T_COAL) {
-                    spr(S_COAL_A + ((tx + ty + coal_phase) & 1), MAZE_X + tx * TILE_PX, wy, 0);
-                } else if (t == T_ORB) {
-                    spr(orb_spr, MAZE_X + tx * TILE_PX, wy, 0);
-                } else if (t == T_FOUNT) {
-                    spr(fnt_spr, MAZE_X + tx * TILE_PX, wy, 0);
-                } else {
-                    spr(S_GATE, MAZE_X + tx * TILE_PX, wy, 0);
-                }
-            }
-        }
-    }
+// Pass 2: Glowing coals, Solar Orbs, Fountain Pen & water-curtain gate
+for (let mut ty: i64 = 0; ty < MAZE_H; ty += 1) {
+let wy: i64 = MAZE_Y + ty * TILE_PX;
+let base: i64 = ty * MAZE_W;
+for (let mut tx: i64 = 0; tx < MAZE_W; tx += 1) {
+let t: i64 = g_maze[base + tx] as i64;
+if (t >= T_COAL) {
+if (t == T_COAL) {
+spr(S_COAL_A + ((tx + ty + coal_phase) & 1), MAZE_X + tx * TILE_PX, wy, 0);
+} else if (t == T_ORB) {
+spr(orb_spr, MAZE_X + tx * TILE_PX, wy, 0);
+} else if (t == T_FOUNT) {
+spr(fnt_spr, MAZE_X + tx * TILE_PX, wy, 0);
+} else {
+spr(S_GATE, MAZE_X + tx * TILE_PX, wy, 0);
+}
+}
+}
+}
 }
 
 fn draw_bonus() {
-    if (!g_bonus_active) { return; }
-    // Blink during last 90 ticks before despawn
-    if (g_bonus_t < 90 && ((frame() / 5) % 2 == 0)) { return; }
-    let bob: i64 = ((frame() / 10) % 2 == 0) ? 0 : -1;
-    let sx: i64 = MAZE_X + BONUS_TX * TILE_PX - 1;
-    let sy: i64 = MAZE_Y + BONUS_TY * TILE_PX - 1 + bob;
-    spr(g_bonus_kind == 0 ? S_PEPPER : S_FEATHER, sx, sy, 0);
+if (!g_bonus_active) { return; }
+// Blink during last 90 ticks before despawn
+if (g_bonus_t < 90 && ((frame() / 5) % 2 == 0)) { return; }
+let bob: i64 = ((frame() / 10) % 2 == 0) ? 0 : -1;
+let sx: i64 = MAZE_X + BONUS_TX * TILE_PX - 1;
+let sy: i64 = MAZE_Y + BONUS_TY * TILE_PX - 1 + bob;
+spr(g_bonus_kind == 0 ? S_PEPPER : S_FEATHER, sx, sy, 0);
 }
 
 fn draw_player() {
-    let sx: i64 = MAZE_X + g_px / FP - 1;
-    let sy: i64 = MAZE_Y + g_py / FP - 1;
-    let f: i64 = frame();
+let sx: i64 = MAZE_X + g_px / FP - 1;
+let sy: i64 = MAZE_Y + g_py / FP - 1;
+let f: i64 = frame();
 
-    if (g_mode == M_DIE) {
-        let step: i64 = g_mode_t / 16;
-        if (step <= 2) {
-            spr(S_PLR_DIE0 + step, sx, sy, 0);
-        }
-        return;
-    }
+if (g_mode == M_DIE) {
+let step: i64 = g_mode_t / 16;
+if (step <= 2) {
+spr(S_PLR_DIE0 + step, sx, sy, 0);
+}
+return;
+}
 
-    if (g_solar_t > 0) {
-        // White-Hot Sunburst blazing mode!
-        let sid: i64 = ((f / 4) % 2 == 0) ? S_PLR_SUN0 : S_PLR_SUN1;
-        spr(sid, sx, sy, 0);
-        return;
-    }
+if (g_solar_t > 0) {
+// White-Hot Sunburst blazing mode!
+let sid: i64 = ((f / 4) % 2 == 0) ? S_PLR_SUN0 : S_PLR_SUN1;
+spr(sid, sx, sy, 0);
+return;
+}
 
-    // Heat-Dash Burst aura shimmer when Magma Pepper / Phoenix Feather active
-    if (g_dash_t > 0 && ((f / 3) % 2 == 0)) {
-        pal(FLAME, AMBER);
-        pal(BLAZE, GLOW);
-    }
+// Heat-Dash Burst aura shimmer when Magma Pepper / Phoenix Feather active
+if (g_dash_t > 0 && ((f / 3) % 2 == 0)) {
+pal(FLAME, AMBER);
+pal(BLAZE, GLOW);
+}
 
-    if (g_pdir == DIR_RIGHT || g_pdir == DIR_LEFT) {
-        let fl: i64 = g_pdir == DIR_LEFT ? 1 : 0;
-        let fr: i64 = g_pmoving ? ((g_chomp_t / 4) % 3) : ((f / 8) % 2);
-        spr(S_PLR_R0 + fr, sx, sy, fl);
-    } else if (g_pdir == DIR_UP) {
-        spr(S_PLR_U0 + ((f / 5) % 2), sx, sy, 0);
-    } else {
-        spr(S_PLR_D0 + ((f / 5) % 2), sx, sy, 0);
-    }
-    palreset();
+if (g_pdir == DIR_RIGHT || g_pdir == DIR_LEFT) {
+let fl: i64 = g_pdir == DIR_LEFT ? 1 : 0;
+let fr: i64 = g_pmoving ? ((g_chomp_t / 4) % 3) : ((f / 8) % 2);
+spr(S_PLR_R0 + fr, sx, sy, fl);
+} else if (g_pdir == DIR_UP) {
+spr(S_PLR_U0 + ((f / 5) % 2), sx, sy, 0);
+} else {
+spr(S_PLR_D0 + ((f / 5) % 2), sx, sy, 0);
+}
+palreset();
 }
 
 fn draw_ghosts() {
-    if (g_mode == M_DIE && g_mode_t > 24) { return; }
-    let f: i64 = frame();
-    let af: i64 = (f / 7) % 2;
-    let warn_flash: bool = g_solar_t > 0 && g_solar_t <= 120 && ((f / 6) % 2 == 0);
+if (g_mode == M_DIE && g_mode_t > 24) { return; }
+let f: i64 = frame();
+let af: i64 = (f / 7) % 2;
+let warn_flash: bool = g_solar_t > 0 && g_solar_t <= 120 && ((f / 6) % 2 == 0);
 
-    for (let mut i: i64 = 0; i < 4; i += 1) {
-        let sx: i64 = MAZE_X + gh_x[i] / FP - 1;
-        let sy: i64 = MAZE_Y + gh_y[i] / FP - 1;
-        let gm: i64 = gh_mode[i];
+for (let mut i: i64 = 0; i < 4; i += 1) {
+let sx: i64 = MAZE_X + gh_x[i] / FP - 1;
+let sy: i64 = MAZE_Y + gh_y[i] / FP - 1;
+let gm: i64 = gh_mode[i];
 
-        if (gm == GM_EATEN) {
-            spr(S_GMIST_A + af, sx, sy, 0);
-        } else if (gm == GM_FRIGHT) {
-            if (warn_flash) {
-                pal(TIDE, AMBER);
-                pal(STEEL, FLAME);
-                pal(MIST, GLOW);
-                pal(FROST, SPARK);
-            }
-            spr(S_GFR_A + ((f / 4) % 2), sx, sy, 0);
-            if (warn_flash) { palreset(); }
-        } else {
-            let base: i64 = S_G0_A + i * 2;
-            let flip: i64 = gh_dir[i] == DIR_LEFT ? 1 : 0;
-            spr(base + af, sx, sy, flip);
-        }
-    }
+if (gm == GM_EATEN) {
+spr(S_GMIST_A + af, sx, sy, 0);
+} else if (gm == GM_FRIGHT) {
+if (warn_flash) {
+pal(TIDE, AMBER);
+pal(STEEL, FLAME);
+pal(MIST, GLOW);
+pal(FROST, SPARK);
+}
+spr(S_GFR_A + ((f / 4) % 2), sx, sy, 0);
+if (warn_flash) { palreset(); }
+} else {
+let base: i64 = S_G0_A + i * 2;
+let flip: i64 = gh_dir[i] == DIR_LEFT ? 1 : 0;
+spr(base + af, sx, sy, flip);
+}
+}
 }
 
 fn draw_fx() {
-    let f: i64 = frame();
-    for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
-        let lf: i64 = p_life[i];
-        if (lf > 0) {
-            let px: i64 = p_x[i] / FP;
-            let py: i64 = p_y[i] / FP;
-            let kd: i64 = p_kind[i];
-            if (kd == 1) {
-                spr(lf > p_max[i] / 2 ? S_STEAM_A : S_STEAM_B, px - 4, py - 4, (f / 4) & 1);
-            } else if (kd == 2) {
-                color(p_col[i]);
-                rect(px, py, 2, 2);
-            } else {
-                pset(px, py, p_col[i]);
-            }
-        }
-    }
+let f: i64 = frame();
+for (let mut i: i64 = 0; i < MAX_PARTS; i += 1) {
+let lf: i64 = p_life[i];
+if (lf > 0) {
+let px: i64 = p_x[i] / FP;
+let py: i64 = p_y[i] / FP;
+let kd: i64 = p_kind[i];
+if (kd == 1) {
+spr(lf > p_max[i] / 2 ? S_STEAM_A : S_STEAM_B, px - 4, py - 4, (f / 4) & 1);
+} else if (kd == 2) {
+color(p_col[i]);
+rect(px, py, 2, 2);
+} else {
+pset(px, py, p_col[i]);
+}
+}
+}
 
-    // Floating +200/+400/+800/+1600 / Bonus popups with crisp dark pill backing
-    for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
-        if (pop_life[i] > 0) {
-            let val: i64 = pop_val[i];
-            let w: i64 = 4 * (digits_of(val) + 1);
-            let x: i64 = pop_x[i] - w / 2;
-            let y: i64 = pop_y[i];
-            color(VOID);
-            rect(x - 1, y - 1, w + 2, 7);
-            color(pop_col[i]);
-            cursor(x, y);
-            text("+");
-            num(val);
-        }
-    }
+// Floating +200/+400/+800/+1600 / Bonus popups with crisp dark pill backing
+for (let mut i: i64 = 0; i < MAX_POPUPS; i += 1) {
+if (pop_life[i] > 0) {
+let val: i64 = pop_val[i];
+let w: i64 = 4 * (digits_of(val) + 1);
+let x: i64 = pop_x[i] - w / 2;
+let y: i64 = pop_y[i];
+color(VOID);
+rect(x - 1, y - 1, w + 2, 7);
+color(pop_col[i]);
+cursor(x, y);
+text("+");
+num(val);
+}
+}
 }
 
 // ---- Clean Top HUD Bar (Score, Hi-Score, Stage, Solar Timer, Flame Lives) ----
 fn draw_hud() {
-    camera(0, 0);
-    color(VOID);
-    rect(0, 0, 160, HUD_H);
-    color(NIGHT);
-    rect(0, 1, 160, HUD_H - 2);
-    color(CINDER);
-    rect(0, HUD_H - 1, 160, 1);
+camera(0, 0);
+color(VOID);
+rect(0, 0, 160, HUD_H);
+color(NIGHT);
+rect(0, 1, 160, HUD_H - 2);
+color(CINDER);
+rect(0, HUD_H - 1, 160, 1);
 
-    // Score (6 digits)
-    color(SPARK);
-    cursor(2, 3);
-    numz(g_score, 6);
+// Score (6 digits)
+color(SPARK);
+cursor(2, 3);
+numz(g_score, 6);
 
-    // Hi-Score
-    color(AMBER);
-    cursor(30, 3);
-    text("HI ");
-    color(GLOW);
-    numz(g_hi, 6);
+// Hi-Score
+color(AMBER);
+cursor(30, 3);
+text("HI ");
+color(GLOW);
+numz(g_hi, 6);
 
-    // Stage indicator
-    color(TIDE);
-    cursor(69, 3);
-    text("S");
-    color(FROST);
-    num(g_stage);
+// Stage indicator
+color(TIDE);
+cursor(69, 3);
+text("S");
+color(FROST);
+num(g_stage);
 
-    // Active Solar Orb timer bar (or Heat-Dash bar / magma meter)
-    color(VOID);
-    rect(82, 3, 38, 6);
-    if (g_solar_t > 0) {
-        let fill: i64 = (g_solar_t * 36) / g_solar_max;
-        let bar_c: i64 = g_solar_t <= 120 && ((frame() / 5) % 2 == 0) ? FLAME : (((frame() / 4) % 2 == 0) ? SPARK : GLOW);
-        color(bar_c);
-        rect(83, 4, clamp_i64(fill, 1, 36), 4);
-        color(AMBER);
-        rectb(82, 3, 38, 6);
-    } else if (g_dash_t > 0) {
-        let fill: i64 = clamp_i64((g_dash_t * 36) / 210, 1, 36);
-        color(BLAZE);
-        rect(83, 4, fill, 4);
-        color(GLOW);
-        rect(83, 4, fill, 1);
-        color(FLAME);
-        rectb(82, 3, 38, 6);
-    } else {
-        let pct: i64 = g_coals_total > 0 ? ((g_coals_total - g_coals_left) * 36) / g_coals_total : 0;
-        color(CINDER);
-        rect(83, 4, 36, 4);
-        if (pct > 0) {
-            color(EMBER);
-            rect(83, 4, pct, 4);
-        }
-        color(SLATE);
-        rectb(82, 3, 38, 6);
-    }
+// Active Solar Orb timer bar (or Heat-Dash bar / magma meter)
+color(VOID);
+rect(82, 3, 38, 6);
+if (g_solar_t > 0) {
+let fill: i64 = (g_solar_t * 36) / g_solar_max;
+let bar_c: i64 = g_solar_t <= 120 && ((frame() / 5) % 2 == 0) ? FLAME : (((frame() / 4) % 2 == 0) ? SPARK : GLOW);
+color(bar_c);
+rect(83, 4, clamp_i64(fill, 1, 36), 4);
+color(AMBER);
+rectb(82, 3, 38, 6);
+} else if (g_dash_t > 0) {
+let fill: i64 = clamp_i64((g_dash_t * 36) / 210, 1, 36);
+color(BLAZE);
+rect(83, 4, fill, 4);
+color(GLOW);
+rect(83, 4, fill, 1);
+color(FLAME);
+rectb(82, 3, 38, 6);
+} else {
+let pct: i64 = g_coals_total > 0 ? ((g_coals_total - g_coals_left) * 36) / g_coals_total : 0;
+color(CINDER);
+rect(83, 4, 36, 4);
+if (pct > 0) {
+color(EMBER);
+rect(83, 4, pct, 4);
+}
+color(SLATE);
+rectb(82, 3, 38, 6);
+}
 
-    // Lives as crisp mini-flames (up to 5)
-    let show_lives: i64 = min_i64(g_lives, 5);
-    for (let mut i: i64 = 0; i < show_lives; i += 1) {
-        spr(S_LIFE, 123 + i * 7, 2, 0);
-    }
+// Lives as crisp mini-flames (up to 5)
+let show_lives: i64 = min_i64(g_lives, 5);
+for (let mut i: i64 = 0; i < show_lives; i += 1) {
+spr(S_LIFE, 123 + i * 7, 2, 0);
+}
 }
 
 fn draw_overlays() {
-    camera(0, 0);
-    if (g_mode == M_READY) {
-        draw_panel(30, 56, 100, 34, EMBER, AMBER);
-        center_txt("STAGE ", 62, GLOW, VOID);
-        color(SPARK);
-        cursor(95, 62);
-        num(g_stage);
-        color(TIDE);
-        let nx: i64 = g_layout_id == 0 ? 50 : (g_layout_id == 1 ? 48 : (g_layout_id == 2 ? 54 : 46));
-        cursor(nx, 71);
-        maze_draw_name(g_layout_id);
-        // (the goal in words until the first maze was cleared)
-        center_txt((g_stage == 1 && g_best_stage <= 1) ? "EAT EVERY DOT!" : "READY!", 80, SPARK, VOID);
-    } else if (g_mode == M_CLEAR) {
-        draw_panel(30, 58, 100, 28, AMBER, SPARK);
-        center_txt("STAGE CLEAR!", 65, GLOW, CINDER);
-        center_txt("BLAZING ONWARD!", 75, FROST, VOID);
-    } else if (g_mode == M_PLAY && g_paused) {
-        draw_panel(42, 56, 76, 32, TIDE, FROST);
-        textscale(2);
-        center_txt("PAUSED", 63, SPARK, VOID);
-        textscale(1);
-        center_txt("START RESUME", 78, MIST, -1);
-    } else if (g_mode == M_OVER) {
-        draw_panel(20, 34, 120, 78, FLAME, AMBER);
-        textscale(2);
-        center_txt("DOUSED!", 41, FLAME, CINDER);
-        textscale(1);
-        color(SPARK);
-        cursor(42, 60);
-        text("SCORE  ");
-        numz(g_score, 6);
-        color(g_new_hi ? GLOW : AMBER);
-        cursor(42, 70);
-        text("BEST   ");
-        numz(g_hi, 6);
-        color(TIDE);
-        cursor(42, 80);
-        text("STAGE  ");
-        num(g_stage);
-        text("  TOP ");
-        num(g_best_stage);
-        if (g_mode_t > 24 && ((g_mode_t / 18) % 2 == 0)) {
-            center_txt("PRESS A OR START", 96, SPARK, VOID);
-        }
-    }
+camera(0, 0);
+if (g_mode == M_READY) {
+draw_panel(30, 56, 100, 34, EMBER, AMBER);
+center_txt("STAGE ", 62, GLOW, VOID);
+color(SPARK);
+cursor(95, 62);
+num(g_stage);
+color(TIDE);
+let nx: i64 = g_layout_id == 0 ? 50 : (g_layout_id == 1 ? 48 : (g_layout_id == 2 ? 54 : 46));
+cursor(nx, 71);
+maze_draw_name(g_layout_id);
+// (the goal in words until the first maze was cleared)
+center_txt((g_stage == 1 && g_best_stage <= 1) ? "EAT EVERY DOT!" : "READY!", 80, SPARK, VOID);
+} else if (g_mode == M_CLEAR) {
+draw_panel(30, 58, 100, 28, AMBER, SPARK);
+center_txt("STAGE CLEAR!", 65, GLOW, CINDER);
+center_txt("BLAZING ONWARD!", 75, FROST, VOID);
+} else if (g_mode == M_PLAY && g_paused) {
+draw_panel(42, 56, 76, 32, TIDE, FROST);
+textscale(2);
+center_txt("PAUSED", 63, SPARK, VOID);
+textscale(1);
+center_txt("START RESUME", 78, MIST, -1);
+} else if (g_mode == M_OVER) {
+draw_panel(20, 34, 120, 78, FLAME, AMBER);
+textscale(2);
+center_txt("DOUSED!", 41, FLAME, CINDER);
+textscale(1);
+color(SPARK);
+cursor(42, 60);
+text("SCORE  ");
+numz(g_score, 6);
+color(g_new_hi ? GLOW : AMBER);
+cursor(42, 70);
+text("BEST   ");
+numz(g_hi, 6);
+color(TIDE);
+cursor(42, 80);
+text("STAGE  ");
+num(g_stage);
+text("  TOP ");
+num(g_best_stage);
+if (g_mode_t > 24 && ((g_mode_t / 18) % 2 == 0)) {
+center_txt("PRESS A OR START", 96, SPARK, VOID);
+}
+}
 }
 
 fn render_game() {
-    let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
-    let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
-    cls(VOID);
-    camera(sx, sy);
-    draw_maze();
-    draw_bonus();
-    draw_ghosts();
-    draw_player();
-    draw_fx();
-    draw_hud();
-    draw_overlays();
+let sx: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+let sy: i64 = (g_shake > 0 && !g_paused) ? (rnd(3) - 1) : 0;
+cls(VOID);
+camera(sx, sy);
+draw_maze();
+draw_bonus();
+draw_ghosts();
+draw_player();
+draw_fx();
+draw_hud();
+draw_overlays();
 }
 // --- end import: render.ember ---
 // --- begin import: scoreboard.ember ---
@@ -2434,668 +2434,669 @@ global g_lb_t: i64 = 0;
 global g_lb_ch: i64[6] = [5, 13, 2, 0, 0, 0]; // Default: EMB
 
 fn lb_ui_idx_to_ascii(idx: i64) -> i64 {
-    if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
-    if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
-    if (idx == 37) { return 95; }                     // '_'
-    if (idx == 38) { return 45; }                     // '-'
-    return 32;                                        // ' '
+if (idx >= 1 && idx <= 26) { return 64 + idx; }   // 'A'..'Z'
+if (idx >= 27 && idx <= 36) { return 21 + idx; }  // '0'..'9'
+if (idx == 37) { return 95; }                     // '_'
+if (idx == 38) { return 45; }                     // '-'
+return 32;                                        // ' '
 }
 
 fn lb_ui_load_tag() {
-    if (g_lb_inited) { return; }
-    g_lb_inited = true;
-    let c0: i64 = load(LB_SAV_TAG0);
-    let c1: i64 = load(LB_SAV_TAG0 + 1);
-    let c2: i64 = load(LB_SAV_TAG0 + 2);
-    if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
-        g_lb_ch[0] = c0;
-        g_lb_ch[1] = c1;
-        g_lb_ch[2] = c2;
-        for (let mut i: i64 = 3; i < 6; i += 1) {
-            let v: i64 = load(LB_SAV_TAG0 + i);
-            g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
-        }
-    } else {
-        g_lb_ch[0] = 5;  // E
-        g_lb_ch[1] = 13; // M
-        g_lb_ch[2] = 2;  // B
-        g_lb_ch[3] = 0;
-        g_lb_ch[4] = 0;
-        g_lb_ch[5] = 0;
-    }
+if (g_lb_inited) { return; }
+g_lb_inited = true;
+let c0: i64 = load(LB_SAV_TAG0);
+let c1: i64 = load(LB_SAV_TAG0 + 1);
+let c2: i64 = load(LB_SAV_TAG0 + 2);
+if (c0 >= 1 && c0 < LB_ALPHA_COUNT && c1 >= 1 && c1 < LB_ALPHA_COUNT && c2 >= 1 && c2 < LB_ALPHA_COUNT) {
+g_lb_ch[0] = c0;
+g_lb_ch[1] = c1;
+g_lb_ch[2] = c2;
+for (let mut i: i64 = 3; i < 6; i += 1) {
+let v: i64 = load(LB_SAV_TAG0 + i);
+g_lb_ch[i] = (v >= 0 && v < LB_ALPHA_COUNT) ? v : 0;
+}
+} else {
+g_lb_ch[0] = 5;  // E
+g_lb_ch[1] = 13; // M
+g_lb_ch[2] = 2;  // B
+g_lb_ch[3] = 0;
+g_lb_ch[4] = 0;
+g_lb_ch[5] = 0;
+}
 }
 
 fn lb_ui_save_tag() {
-    for (let mut i: i64 = 0; i < 6; i += 1) {
-        save(LB_SAV_TAG0 + i, g_lb_ch[i]);
-    }
+for (let mut i: i64 = 0; i < 6; i += 1) {
+save(LB_SAV_TAG0 + i, g_lb_ch[i]);
+}
 }
 
 fn lb_ui_tag_len() -> i64 {
-    let mut n: i64 = 3;
-    if (g_lb_ch[3] > 0) {
-        n = 4;
-        if (g_lb_ch[4] > 0) {
-            n = 5;
-            if (g_lb_ch[5] > 0) {
-                n = 6;
-            }
-        }
-    }
-    return n;
+let mut n: i64 = 3;
+if (g_lb_ch[3] > 0) {
+n = 4;
+if (g_lb_ch[4] > 0) {
+n = 5;
+if (g_lb_ch[5] > 0) {
+n = 6;
+}
+}
+}
+return n;
 }
 
 // The only place a score is posted. Runs only from lb_ui_tick, with initials entry showing.
 fn lb_ui_submit_now() -> i64 {
-    lb_ui_save_tag();
-    lb_cart_board(g_lb_run_board);
-    let n: i64 = lb_ui_tag_len();
-    if (n == 3) {
-        let mut b3: u8[3] = [65, 65, 65];
-        b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
-        b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
-        b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
-        return lb_submit(b3[..], g_lb_run_score);
-    }
-    if (n == 4) {
-        let mut b4: u8[4] = [65, 65, 65, 65];
-        for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
-        return lb_submit(b4[..], g_lb_run_score);
-    }
-    if (n == 5) {
-        let mut b5: u8[5] = [65, 65, 65, 65, 65];
-        for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
-        return lb_submit(b5[..], g_lb_run_score);
-    }
-    let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
-    for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
-    return lb_submit(b6[..], g_lb_run_score);
+lb_ui_save_tag();
+lb_cart_board(g_lb_run_board);
+let n: i64 = lb_ui_tag_len();
+if (n == 3) {
+let mut b3: u8[3] = [65, 65, 65];
+b3[0] = lb_ui_idx_to_ascii(g_lb_ch[0]) as u8;
+b3[1] = lb_ui_idx_to_ascii(g_lb_ch[1]) as u8;
+b3[2] = lb_ui_idx_to_ascii(g_lb_ch[2]) as u8;
+return lb_submit(b3[..], g_lb_run_score);
+}
+if (n == 4) {
+let mut b4: u8[4] = [65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 4; i += 1) { b4[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b4[..], g_lb_run_score);
+}
+if (n == 5) {
+let mut b5: u8[5] = [65, 65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 5; i += 1) { b5[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b5[..], g_lb_run_score);
+}
+let mut b6: u8[6] = [65, 65, 65, 65, 65, 65];
+for (let mut i: i64 = 0; i < 6; i += 1) { b6[i] = lb_ui_idx_to_ascii(g_lb_ch[i]) as u8; }
+return lb_submit(b6[..], g_lb_run_score);
 }
 
 // A run starts: its score cannot be submitted until it ends.
 fn lb_ui_run_begin() {
-    g_lb_run_open = false;
-    g_lb_sub_wait = false;
-    g_lb_sent = false;
-    g_lb_failed = false;
-    g_lb_auto_pending = false;
-    g_lb_auto_t = 0;
-    g_lb_is_new_best = false;
-    g_lb_auto_opened = false;
+g_lb_run_open = false;
+g_lb_sub_wait = false;
+g_lb_sent = false;
+g_lb_failed = false;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+g_lb_is_new_best = false;
+g_lb_auto_opened = false;
 }
 
 // A run ended with this score on this board. Call once, where the cart moves to its run-end screen.
 fn lb_ui_run_end(score: i64, board: i64) {
-    g_lb_run_open = score > 0;
-    g_lb_run_score = score;
-    g_lb_run_board = board;
-    g_lb_sub_wait = false;
-    g_lb_sent = false;
-    g_lb_failed = false;
-    g_lb_auto_pending = false;
-    g_lb_auto_t = 0;
-    g_lb_is_new_best = false;
-    g_lb_auto_opened = false;
+g_lb_run_open = score > 0;
+g_lb_run_score = score;
+g_lb_run_board = board;
+g_lb_sub_wait = false;
+g_lb_sent = false;
+g_lb_failed = false;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+g_lb_is_new_best = false;
+g_lb_auto_opened = false;
 }
 
 // A run ended, flagging whether this score beat the player's previous personal best.
 // When online and is_new_best, arms a short countdown that auto-opens the submit overlay.
 fn lb_ui_run_end_best(score: i64, board: i64, is_new_best: bool) {
-    lb_ui_run_end(score, board);
-    g_lb_is_new_best = is_new_best && score > 0;
-    if (g_lb_is_new_best && lb_available() != 0) {
-        g_lb_auto_pending = true;
-        g_lb_auto_t = 45;
-    }
+lb_ui_run_end(score, board);
+g_lb_is_new_best = is_new_best && score > 0;
+if (g_lb_is_new_best && lb_available() != 0) {
+g_lb_auto_pending = true;
+g_lb_auto_t = 45;
+}
 }
 
 // Call once per tick on the run-end screen (while !g_lb_open) before checking restart input.
 // Returns true when it auto-opens the submit overlay (consume the tick so the score is not lost).
 fn lb_ui_auto_tick() -> bool {
-    if (!g_lb_auto_pending || g_lb_open) { return false; }
-    if (!g_lb_run_open || lb_available() == 0) {
-        g_lb_auto_pending = false;
-        g_lb_auto_t = 0;
-        return false;
-    }
-    if (g_lb_auto_t < 30 && (btnp(4) || btnp(6))) {
-        g_lb_auto_t = 0;
-    } else if (g_lb_auto_t > 0) {
-        g_lb_auto_t -= 1;
-    }
-    if (g_lb_auto_t <= 0) {
-        g_lb_auto_pending = false;
-        g_lb_auto_opened = true;
-        lb_ui_open_run();
-        return true;
-    }
-    return false;
+if (!g_lb_auto_pending || g_lb_open) { return false; }
+if (!g_lb_run_open || lb_available() == 0) {
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+return false;
+}
+if (g_lb_auto_t < 30 && (btnp(4) || btnp(6))) {
+g_lb_auto_t = 0;
+} else if (g_lb_auto_t > 0) {
+g_lb_auto_t -= 1;
+}
+if (g_lb_auto_t <= 0) {
+g_lb_auto_pending = false;
+g_lb_auto_opened = true;
+lb_ui_open_run();
+return true;
+}
+return false;
 }
 
 // A submit is waiting: when its result settles, a failed post opens the latch again so A can send it again.
 fn lb_ui_poll_sub() {
-    if (!g_lb_sub_wait) { return; }
-    let st: i64 = lb_status();
-    if (st == 2) {
-        g_lb_sub_wait = false;
-    } else if (st == 3) {
-        g_lb_sub_wait = false;
-        g_lb_run_open = true;
-        g_lb_sent = false;
-        g_lb_failed = true;
-    }
+if (!g_lb_sub_wait) { return; }
+let st: i64 = lb_status();
+if (st == 2) {
+g_lb_sub_wait = false;
+} else if (st == 3) {
+g_lb_sub_wait = false;
+g_lb_run_open = true;
+g_lb_sent = false;
+g_lb_failed = true;
+}
 }
 
 fn lb_ui_fetch() {
-    if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
-        lb_cart_board(g_lb_board);
-        lb_fetch("");
-    }
+if (lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+lb_cart_board(g_lb_board);
+lb_fetch("");
+}
 }
 
 fn lb_ui_open_at(run_mode: bool, board: i64) {
-    lb_ui_load_tag();
-    g_lb_open = true;
-    g_lb_t = 0;
-    g_lb_cur = 0;
-    g_lb_run_mode = run_mode;
-    g_lb_board = board;
-    g_lb_auto_pending = false;
-    g_lb_auto_t = 0;
-    lb_ui_poll_sub();
-    lb_ui_fetch();
-    voice(1, 7);
-    tone(520, 780, 45);
+lb_ui_load_tag();
+g_lb_open = true;
+g_lb_t = 0;
+g_lb_cur = 0;
+g_lb_run_mode = run_mode;
+g_lb_board = board;
+g_lb_auto_pending = false;
+g_lb_auto_t = 0;
+lb_ui_poll_sub();
+lb_ui_fetch();
+voice(1, 7);
+tone(520, 780, 45);
 }
 
 fn lb_ui_open_browse(board: i64) {
-    lb_ui_open_at(false, board);
+lb_ui_open_at(false, board);
 }
 
 fn lb_ui_open_run() {
-    lb_ui_open_at(true, g_lb_run_board);
+lb_ui_open_at(true, g_lb_run_board);
 }
 
 fn lb_ui_close() {
-    g_lb_open = false;
-    g_lb_auto_opened = false;
-    voice(1, 6);
-    tone(480, 320, 40);
+g_lb_open = false;
+g_lb_auto_opened = false;
+voice(1, 6);
+tone(480, 320, 40);
 }
 
 // Initials entry is showing: opened on the run-end screen while the run's latch is open.
 fn lb_ui_entry() -> bool {
-    return g_lb_run_mode && g_lb_run_open;
+return g_lb_run_mode && g_lb_run_open;
 }
 
 fn lb_ui_tick() -> bool {
-    if (!g_lb_open) { return false; }
-    g_lb_t += 1;
-    lb_ui_poll_sub();
+if (!g_lb_open) { return false; }
+g_lb_t += 1;
+lb_ui_poll_sub();
 
-    if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {
-        lb_ui_close();
-        return false;
-    }
-    if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
-        lb_ui_fetch();
-        voice(1, 6);
-        beep(660, 35);
-    }
+if (btnp(5) && (!g_lb_auto_opened || g_lb_t > 24)) {
+lb_ui_close();
+return false;
+}
+if (btnp(7) && lb_available() != 0 && lb_status() != 1 && !g_lb_sub_wait) {
+lb_ui_fetch();
+voice(1, 6);
+beep(660, 35);
+}
 
-    if (lb_ui_entry()) {
-        if (btnp(0)) {
-            g_lb_cur = (g_lb_cur + 5) % 6;
-            voice(0, 6); beep(440, 22);
-        } else if (btnp(1)) {
-            g_lb_cur = (g_lb_cur + 1) % 6;
-            voice(0, 6); beep(480, 22);
-        } else if (btnp(2)) {
-            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
-            let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
-            if (v >= LB_ALPHA_COUNT) { v = min_v; }
-            g_lb_ch[g_lb_cur] = v;
-            voice(0, 6); beep(560, 20);
-        } else if (btnp(3)) {
-            let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
-            let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
-            if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
-            g_lb_ch[g_lb_cur] = v;
-            voice(0, 6); beep(420, 20);
-        } else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (btnp(4) || btnp(6))) {
-            if (lb_available() != 0 && lb_status() != 1) {
-                let ok: i64 = lb_ui_submit_now();
-                if (ok != 0) {
-                    g_lb_run_open = false;
-                    g_lb_sub_wait = true;
-                    g_lb_sent = true;
-                    g_lb_failed = false;
-                    voice(1, 10);
-                    tone(520, 1040, 110);
-                } else {
-                    voice(0, 8);
-                    tone(240, 160, 70);
-                }
-            }
-        }
-    } else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
-        if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
-        else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
-        lb_ui_fetch();
-        voice(1, 6);
-        beep(600, 25);
-    }
-    return true;
+if (lb_ui_entry()) {
+if (btnp(0)) {
+g_lb_cur = (g_lb_cur + 5) % 6;
+voice(0, 6); beep(440, 22);
+} else if (btnp(1)) {
+g_lb_cur = (g_lb_cur + 1) % 6;
+voice(0, 6); beep(480, 22);
+} else if (btnp(2)) {
+let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+let mut v: i64 = g_lb_ch[g_lb_cur] + 1;
+if (v >= LB_ALPHA_COUNT) { v = min_v; }
+g_lb_ch[g_lb_cur] = v;
+voice(0, 6); beep(560, 20);
+} else if (btnp(3)) {
+let min_v: i64 = (g_lb_cur < 3) ? 1 : 0;
+let mut v: i64 = g_lb_ch[g_lb_cur] - 1;
+if (v < min_v) { v = LB_ALPHA_COUNT - 1; }
+g_lb_ch[g_lb_cur] = v;
+voice(0, 6); beep(420, 20);
+} else if (g_lb_t > (g_lb_auto_opened ? 24 : 8) && (btnp(4) || btnp(6))) {
+if (lb_available() != 0 && lb_status() != 1) {
+let ok: i64 = lb_ui_submit_now();
+if (ok != 0) {
+g_lb_run_open = false;
+g_lb_sub_wait = true;
+g_lb_sent = true;
+g_lb_failed = false;
+voice(1, 10);
+tone(520, 1040, 110);
+} else {
+voice(0, 8);
+tone(240, 160, 70);
+}
+}
+}
+} else if (LB_BOARDS > 1 && lb_status() != 1 && (btnp(0) || btnp(1))) {
+if (btnp(1)) { g_lb_board = (g_lb_board + 1) % LB_BOARDS; }
+else { g_lb_board = (g_lb_board + LB_BOARDS - 1) % LB_BOARDS; }
+lb_ui_fetch();
+voice(1, 6);
+beep(600, 25);
+}
+return true;
 }
 
 // The player's best on this board: the server keeps the better score per tag and ranks that entry, so the entry that
 // holds lb_my_rank() is it. -1 when the player is not in the list (then nothing is known).
 fn lb_ui_my_best() -> i64 {
-    let mr: i64 = lb_my_rank();
-    if (mr <= 0) { return -1; }
-    for (let mut i: i64 = 0; i < lb_count(); i += 1) {
-        if (lb_rank(i) == mr) { return lb_score(i); }
-    }
-    return -1;
+let mr: i64 = lb_my_rank();
+if (mr <= 0) { return -1; }
+for (let mut i: i64 = 0; i < lb_count(); i += 1) {
+if (lb_rank(i) == mr) { return lb_score(i); }
+}
+return -1;
 }
 
 fn lb_ui_draw() {
-    camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
-    color(0); rect(6, 6, 148, 132);
-    color(1); rect(7, 7, 146, 14);
-    color(12); rectb(6, 6, 148, 132);
+camera(0, 0); textscale(1); palreset(); light(100); zmode(0);
+color(0); rect(6, 6, 148, 132);
+color(1); rect(7, 7, 146, 14);
+color(12); rectb(6, 6, 148, 132);
 
-    color(13); cursor(12, 11);
-    if (lb_ui_entry() && g_lb_is_new_best) { text("NEW BEST!"); }
-    else { text("GLOBAL TOP 10"); }
-    if (LB_BOARDS > 1) {
-        color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
-    }
-    let st: i64 = lb_status();
-    if (lb_available() == 0) {
-        color(6); cursor(116, 11); text("OFFLINE");
-    } else if (st == 1) {
-        color(12); cursor(120, 11); text("SYNC..");
-    } else if (st == 3) {
-        color(10); cursor(124, 11); text("ERROR");
-    } else {
-        color(15); cursor(124, 11); text("LIVE");
-    }
+color(13); cursor(12, 11);
+if (lb_ui_entry() && g_lb_is_new_best) { text("NEW BEST!"); }
+else { text("GLOBAL TOP 10"); }
+if (LB_BOARDS > 1) {
+color(14); cursor(70, 11); lb_cart_board_label(g_lb_board);
+}
+let st: i64 = lb_status();
+if (lb_available() == 0) {
+color(6); cursor(116, 11); text("OFFLINE");
+} else if (st == 1) {
+color(12); cursor(120, 11); text("SYNC..");
+} else if (st == 3) {
+color(10); cursor(124, 11); text("ERROR");
+} else {
+color(15); cursor(124, 11); text("LIVE");
+}
 
-    let mut list_y: i64 = 27;
-    let mut max_rows: i64 = 9;
-    let entry: bool = lb_ui_entry();
-    // the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
-    let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
+let mut list_y: i64 = 27;
+let mut max_rows: i64 = 9;
+let entry: bool = lb_ui_entry();
+// the banner belongs to the board the score was posted to: browsing another board (LEFT, RIGHT) shows none
+let posted: bool = g_lb_run_mode && g_lb_sent && !entry && g_lb_board == g_lb_run_board;
 
-    if (entry) {
-        color(2); rect(11, 24, 138, 28);
-        color(11); rectb(11, 24, 138, 28);
-        color(14); cursor(15, 28); text("TAG:");
-        let mut ch: u8[1] = [65];
-        for (let mut i: i64 = 0; i < 6; i += 1) {
-            let cx: i64 = 36 + i * 10;
-            let active: bool = (i == g_lb_cur);
-            color(active ? 10 : 1);
-            rect(cx - 1, 27, 8, 9);
-            if (active && (g_lb_t / 8) % 2 == 0) {
-                color(13); rect(cx - 1, 36, 8, 1);
-            }
-            let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
-            ch[0] = ((code == 32) ? 46 : code) as u8;
-            color(active ? 14 : ((code == 32) ? 5 : 13));
-            cursor(cx + 1, 29);
-            text(ch[..]);
-        }
-        color(7); cursor(15, 41); text("PTS ");
-        color(13); num(g_lb_run_score);
-        if (g_lb_failed) {
-            color(10); cursor(76, 41); text("FAILED");
-            color(12); cursor(106, 41); text("A:RETRY");
-        } else {
-            color(12); cursor(106, 41); text("A:SEND");
-        }
-        list_y = 57;
-        max_rows = 6;
-    } else if (posted) {
-        color(2); rect(11, 24, 138, 12);
-        color(15); rectb(11, 24, 138, 12);
-        let mr: i64 = lb_my_rank();
-        if (st == 1) {
-            color(12); cursor(42, 28); text("SUBMITTING...");
-        } else if (mr > 0) {
-            let best: i64 = lb_ui_my_best();
-            if (best > g_lb_run_score) {
-                let mut nd: i64 = 1;
-                for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
-                color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
-            } else {
-                color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
-            }
-        } else if (st == 3) {
-            color(10); cursor(38, 28); text("SUBMIT FAILED");
-        } else {
-            color(14); cursor(48, 28); text("SUBMITTED!");
-        }
-        list_y = 41;
-        max_rows = 8;
-    }
+if (entry) {
+color(2); rect(11, 24, 138, 28);
+color(11); rectb(11, 24, 138, 28);
+color(14); cursor(15, 28); text("TAG:");
+let mut ch: u8[1] = [65];
+for (let mut i: i64 = 0; i < 6; i += 1) {
+let cx: i64 = 36 + i * 10;
+let active: bool = (i == g_lb_cur);
+color(active ? 10 : 1);
+rect(cx - 1, 27, 8, 9);
+if (active && (g_lb_t / 8) % 2 == 0) {
+color(13); rect(cx - 1, 36, 8, 1);
+}
+let code: i64 = lb_ui_idx_to_ascii(g_lb_ch[i]);
+ch[0] = ((code == 32) ? 46 : code) as u8;
+color(active ? 14 : ((code == 32) ? 5 : 13));
+cursor(cx + 1, 29);
+text(ch[..]);
+}
+color(7); cursor(15, 41); text("PTS ");
+color(13); num(g_lb_run_score);
+if (g_lb_failed) {
+color(10); cursor(76, 41); text("FAILED");
+color(12); cursor(106, 41); text("A:RETRY");
+} else {
+color(12); cursor(106, 41); text("A:SEND");
+}
+list_y = 57;
+max_rows = 6;
+} else if (posted) {
+color(2); rect(11, 24, 138, 12);
+color(15); rectb(11, 24, 138, 12);
+let mr: i64 = lb_my_rank();
+if (st == 1) {
+color(12); cursor(42, 28); text("SUBMITTING...");
+} else if (mr > 0) {
+let best: i64 = lb_ui_my_best();
+if (best > g_lb_run_score) {
+let mut nd: i64 = 1;
+for (let mut t: i64 = best; t >= 10; t = t / 10) { nd += 1; }
+color(15); cursor(48 - nd * 2, 28); text("YOUR BEST STAYS "); num(best);
+} else {
+color(13); cursor(34, 28); text("POSTED! RANK #"); num(mr);
+}
+} else if (st == 3) {
+color(10); cursor(38, 28); text("SUBMIT FAILED");
+} else {
+color(14); cursor(48, 28); text("SUBMITTED!");
+}
+list_y = 41;
+max_rows = 8;
+}
 
-    let cnt: i64 = lb_count();
-    let my_r: i64 = lb_my_rank();
-    if (cnt <= 0) {
-        color(6);
-        cursor(24, list_y + 18);
-        if (st == 1) { text("LOADING SCORES..."); }
-        else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
-        else { text("NO SCORES YET!"); }
-    } else {
-        for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
-            let ry: i64 = list_y + i * 10;
-            let rk: i64 = lb_rank(i);
-            let is_me: bool = posted && my_r > 0 && rk == my_r;
-            if (is_me) {
-                color(2); rect(11, ry - 1, 138, 9);
-            }
-            color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
-            cursor(14, ry); text("#"); num(rk);
-            color(14);
-            lb_draw_name(i, 36, ry);
-            color(is_me ? 13 : ((rk == 1) ? 13 : 12));
-            cursor(94, ry); num(lb_score(i));
-        }
-    }
+let cnt: i64 = lb_count();
+let my_r: i64 = lb_my_rank();
+if (cnt <= 0) {
+color(6);
+cursor(24, list_y + 18);
+if (st == 1) { text("LOADING SCORES..."); }
+else if (st == 3) { text("SCOREBOARD UNAVAIL"); }
+else { text("NO SCORES YET!"); }
+} else {
+for (let mut i: i64 = 0; i < cnt && i < max_rows; i += 1) {
+let ry: i64 = list_y + i * 10;
+let rk: i64 = lb_rank(i);
+let is_me: bool = posted && my_r > 0 && rk == my_r;
+if (is_me) {
+color(2); rect(11, ry - 1, 138, 9);
+}
+color(is_me ? 15 : ((rk == 1) ? 13 : ((rk <= 3) ? 12 : 7)));
+cursor(14, ry); text("#"); num(rk);
+color(14);
+lb_draw_name(i, 36, ry);
+color(is_me ? 13 : ((rk == 1) ? 13 : 12));
+cursor(94, ry); num(lb_score(i));
+}
+}
 
-    color(1); rect(7, 125, 146, 12);
-    color(6);
-    if (entry) {
-        cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
-    } else if (LB_BOARDS > 1) {
-        cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
-    } else {
-        cursor(20, 128); text("SEL:REFRESH   B:BACK");
-    }
-    light(-1);
+color(1); rect(7, 125, 146, 12);
+color(6);
+if (entry) {
+cursor(12, 128); text("UD:CH LR:POS A:OK B:EXIT");
+} else if (LB_BOARDS > 1) {
+cursor(14, 128); text("LR:BOARD SEL:REFRESH B:BACK");
+} else {
+cursor(20, 128); text("SEL:REFRESH   B:BACK");
+}
+light(-1);
 }
 
 fn lb_ui_draw_hint(y: i64) {
-    if (lb_available() == 0) { return; }
-    color(0); rect(24, y, 112, 9);
-    color(15); rectb(24, y, 112, 9);
-    color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+if (lb_available() == 0) { return; }
+color(0); rect(24, y, 112, 9);
+color(15); rectb(24, y, 112, 9);
+color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
 }
 // --- end import: scoreboard.ember ---
 
 // ---- Animated Title Attract Screen ----
 fn draw_title_border() {
-    // Framed volcanic brick border around screen edges
-    for (let mut tx: i64 = 0; tx < 20; tx += 1) {
-        spr(S_WALL_BASE + 10, tx * 8, 0, 0);
-        spr(S_WALL_BASE + 10, tx * 8, 136, 0);
-    }
-    for (let mut ty: i64 = 1; ty < 17; ty += 1) {
-        spr(S_WALL_BASE + 5, 0, ty * 8, 0);
-        spr(S_WALL_BASE + 5, 152, ty * 8, 0);
-    }
-    spr(S_WALL_BASE + 6, 0, 0, 0);
-    spr(S_WALL_BASE + 12, 152, 0, 0);
-    spr(S_WALL_BASE + 3, 0, 136, 0);
-    spr(S_WALL_BASE + 9, 152, 136, 0);
+// Framed volcanic brick border around screen edges
+for (let mut tx: i64 = 0; tx < 20; tx += 1) {
+spr(S_WALL_BASE + 10, tx * 8, 0, 0);
+spr(S_WALL_BASE + 10, tx * 8, 136, 0);
+}
+for (let mut ty: i64 = 1; ty < 17; ty += 1) {
+spr(S_WALL_BASE + 5, 0, ty * 8, 0);
+spr(S_WALL_BASE + 5, 152, ty * 8, 0);
+}
+spr(S_WALL_BASE + 6, 0, 0, 0);
+spr(S_WALL_BASE + 12, 152, 0, 0);
+spr(S_WALL_BASE + 3, 0, 136, 0);
+spr(S_WALL_BASE + 9, 152, 136, 0);
 }
 
 fn draw_title_parade(t: i64) {
-    // Mini volcanic corridor strip with live Fireball vs 4 Water Ghosts chase!
-    let cy: i64 = 48;
-    color(NIGHT);
-    rect(10, cy, 140, 22);
-    color(EMBER);
-    rect(10, cy, 140, 1);
-    color(CINDER);
-    rect(10, cy + 21, 140, 1);
+// Mini volcanic corridor strip with live Fireball vs 4 Water Ghosts chase!
+let cy: i64 = 48;
+color(NIGHT);
+rect(10, cy, 140, 22);
+color(EMBER);
+rect(10, cy, 140, 1);
+color(CINDER);
+rect(10, cy + 21, 140, 1);
 
-    // 260-tick loop: 0..129 = Water Ghosts chase Fireball toward Solar Orb;
-    // 130..259 = Superheated White-Hot Sunburst chases Boiling Ghosts back!
-    let p: i64 = t % 260;
-    let f: i64 = frame();
-    let af: i64 = (f / 6) % 2;
+// 260-tick loop: 0..129 = Water Ghosts chase Fireball toward Solar Orb;
+// 130..259 = Superheated White-Hot Sunburst chases Boiling Ghosts back!
+let p: i64 = t % 260;
+let f: i64 = frame();
+let af: i64 = (f / 6) % 2;
 
-    if (p < 130) {
-        let px: i64 = 14 + (p * 116) / 130;
-        // Glowing coals ahead of fireball + Solar Orb waiting at right
-        for (let mut cx: i64 = 24; cx < 126; cx += 10) {
-            if (cx > px + 6) {
-                color(AMBER);
-                rect(cx, cy + 10, 2, 2);
-                pset(cx, cy + 10, GLOW);
-            }
-        }
-        spr(((f / 8) % 2 == 0) ? S_ORB_A : S_ORB_B, 132, cy + 7, 0);
+if (p < 130) {
+let px: i64 = 14 + (p * 116) / 130;
+// Glowing coals ahead of fireball + Solar Orb waiting at right
+for (let mut cx: i64 = 24; cx < 126; cx += 10) {
+if (cx > px + 6) {
+color(AMBER);
+rect(cx, cy + 10, 2, 2);
+pset(cx, cy + 10, GLOW);
+}
+}
+spr(((f / 8) % 2 == 0) ? S_ORB_A : S_ORB_B, 132, cy + 7, 0);
 
-        // Fireball blazing right
-        spr(S_PLR_R0 + ((f / 4) % 3), px, cy + 6, 0);
-        // 4 Water Ghosts chasing behind
-        for (let mut g: i64 = 0; g < 4; g += 1) {
-            let gx: i64 = px - 16 - g * 13;
-            if (gx > 10 && gx < 140) {
-                spr(S_G0_A + g * 2 + af, gx, cy + 6, 0);
-            }
-        }
-    } else {
-        let q: i64 = p - 130;
-        let sx: i64 = 132 - (q * 118) / 130;
-        // White-Hot Sunburst blazing left!
-        spr(((f / 4) % 2 == 0) ? S_PLR_SUN0 : S_PLR_SUN1, sx, cy + 6, 0);
-        // 4 Boiling Water Ghosts fleeing left!
-        for (let mut g: i64 = 0; g < 4; g += 1) {
-            let gx: i64 = sx - 16 - g * 13;
-            if (gx > 10 && gx < 140) {
-                let flash: bool = q > 90 && ((f / 5) % 2 == 0);
-                if (flash) { pal(TIDE, AMBER); pal(FROST, SPARK); }
-                spr(S_GFR_A + ((f / 4) % 2), gx, cy + 6, 0);
-                if (flash) { palreset(); }
-            }
-        }
-    }
+// Fireball blazing right
+spr(S_PLR_R0 + ((f / 4) % 3), px, cy + 6, 0);
+// 4 Water Ghosts chasing behind
+for (let mut g: i64 = 0; g < 4; g += 1) {
+let gx: i64 = px - 16 - g * 13;
+if (gx > 10 && gx < 140) {
+spr(S_G0_A + g * 2 + af, gx, cy + 6, 0);
+}
+}
+} else {
+let q: i64 = p - 130;
+let sx: i64 = 132 - (q * 118) / 130;
+// White-Hot Sunburst blazing left!
+spr(((f / 4) % 2 == 0) ? S_PLR_SUN0 : S_PLR_SUN1, sx, cy + 6, 0);
+// 4 Boiling Water Ghosts fleeing left!
+for (let mut g: i64 = 0; g < 4; g += 1) {
+let gx: i64 = sx - 16 - g * 13;
+if (gx > 10 && gx < 140) {
+let flash: bool = q > 90 && ((f / 5) % 2 == 0);
+if (flash) { pal(TIDE, AMBER); pal(FROST, SPARK); }
+spr(S_GFR_A + ((f / 4) % 2), gx, cy + 6, 0);
+if (flash) { palreset(); }
+}
+}
+}
 }
 
 fn tick_title() {
-    if (btnp(BTN_SELECT) && lb_available() != 0) {
-        lb_ui_open_browse(0);
-        return;
-    }
-    if (btnp(BTN_A) || btnp(BTN_START)) {
-        start_new_game();
-        render_game();
-        return;
-    }
+if (btnp(BTN_SELECT) && lb_available() != 0) {
+lb_ui_open_browse(0);
+return;
+}
+if (btnp(BTN_A) || btnp(BTN_START)) {
+start_new_game();
+render_game();
+return;
+}
 
-    cls(VOID);
-    camera(0, 0);
-    draw_title_border();
+cls(VOID);
+camera(0, 0);
+draw_title_border();
 
-    // Subtle rising volcanic ember motes in background
-    let t: i64 = g_mode_t;
-    for (let mut i: i64 = 0; i < 12; i += 1) {
-        let ex: i64 = 12 + ((i * 29 + (t / 4)) % 136);
-        let ey: i64 = 132 - ((t / 2 + i * 19) % 120);
-        pset(ex, ey, (i % 2 == 0) ? EMBER : CINDER);
-    }
+// Subtle rising volcanic ember motes in background
+let t: i64 = g_mode_t;
+for (let mut i: i64 = 0; i < 12; i += 1) {
+let ex: i64 = 12 + ((i * 29 + (t / 4)) % 136);
+let ey: i64 = 132 - ((t / 2 + i * 19) % 120);
+pset(ex, ey, (i % 2 == 0) ? EMBER : CINDER);
+}
 
-    // Bold flame-layered arcade title
-    textscale(2);
-    center_txt("BLAZE MAZE", 13, CINDER, VOID);
-    center_txt("BLAZE MAZE", 12, FLAME, -1);
-    center_txt("BLAZE MAZE", 11, AMBER, -1);
-    textscale(1);
-    center_txt("FIREBALL VS WATER GHOSTS", 30, TIDE, VOID);
+// Bold flame-layered arcade title
+textscale(2);
+center_txt("BLAZE MAZE", 13, CINDER, VOID);
+center_txt("BLAZE MAZE", 12, FLAME, -1);
+center_txt("BLAZE MAZE", 11, AMBER, -1);
+textscale(1);
+center_txt("FIREBALL VS WATER GHOSTS", 30, TIDE, VOID);
 
-    // Decorative flame-gold rule
-    color(EMBER);
-    rect(24, 39, 112, 1);
-    color(GLOW);
-    rect(72, 38, 16, 3);
-    color(SPARK);
-    rect(76, 39, 8, 1);
+// Decorative flame-gold rule
+color(EMBER);
+rect(24, 39, 112, 1);
+color(GLOW);
+rect(72, 38, 16, 3);
+color(SPARK);
+rect(76, 39, 8, 1);
 
-    // Live chase parade diorama
-    draw_title_parade(t);
+// Live chase parade diorama
+draw_title_parade(t);
 
-    // 4 Water Ghost Cast Roster (2x2 clean grid)
-    let af: i64 = (frame() / 8) % 2;
-    spr(S_G0_A + af, 16, 75, 0);
-    color(TIDE);  cursor(29, 78); text("TIDAL");
-    spr(S_G1_A + af, 84, 75, 0);
-    color(MIST);  cursor(97, 78); text("MIST");
+// 4 Water Ghost Cast Roster (2x2 clean grid)
+let af: i64 = (frame() / 8) % 2;
+spr(S_G0_A + af, 16, 75, 0);
+color(TIDE);  cursor(29, 78); text("TIDAL");
+spr(S_G1_A + af, 84, 75, 0);
+color(MIST);  cursor(97, 78); text("MIST");
 
-    spr(S_G2_A + af, 16, 89, 0);
-    color(FOG);   cursor(29, 92); text("SURGE");
-    spr(S_G3_A + af, 84, 89, 0);
-    color(FROST); cursor(97, 92); text("DRIP");
+spr(S_G2_A + af, 16, 89, 0);
+color(FOG);   cursor(29, 92); text("SURGE");
+spr(S_G3_A + af, 84, 89, 0);
+color(FROST); cursor(97, 92); text("DRIP");
 
-    // Blinking prompt + persistent High Score & Best Stage
-    if ((t / 18) % 2 == 0) {
-        center_txt("PRESS A OR START", 107, SPARK, VOID);
-    }
+// Blinking prompt + persistent High Score & Best Stage
+if ((t / 18) % 2 == 0) {
+center_txt("PRESS A OR START", 107, SPARK, VOID);
+}
 
-    color(AMBER);
-    cursor(18, 119);
-    text("HI ");
-    color(GLOW);
-    numz(g_hi, 6);
-    color(TIDE);
-    cursor(88, 119);
-    text("TOP STG ");
-    color(FROST);
-    num(g_best_stage > 0 ? g_best_stage : 1);
+color(AMBER);
+cursor(18, 119);
+text("HI ");
+color(GLOW);
+numz(g_hi, 6);
+color(TIDE);
+cursor(88, 119);
+text("TOP STG ");
+color(FROST);
+num(g_best_stage > 0 ? g_best_stage : 1);
 
-    center_txt("DPAD MOVE   START PAUSE", 128, FOG, -1);
-    lb_ui_draw_hint(96);
+center_txt("DPAD MOVE   START PAUSE", 128, FOG, -1);
+lb_ui_draw_hint(96);
 }
 
 // ---- Lifecycle entrypoints ----
 @entry
 fn boot() -> i64 {
-    load_all_sprites();
-    maze_prebake_all();
-    let saved_hi: i64 = load(SAVE_HI_SCORE);
-    let saved_st: i64 = load(SAVE_BEST_STAGE);
-    g_hi = saved_hi > 0 ? saved_hi : 0;
-    g_best_stage = saved_st > 0 ? saved_st : 0;
-    g_mode = M_TITLE;
-    g_mode_t = 0;
-    tune_title();
-    return 1;
+load_all_sprites();
+maze_prebake_all();
+let saved_hi: i64 = load(SAVE_HI_SCORE);
+let saved_st: i64 = load(SAVE_BEST_STAGE);
+g_hi = saved_hi > 0 ? saved_hi : 0;
+g_best_stage = saved_st > 0 ? saved_st : 0;
+g_mode = M_TITLE;
+g_mode_t = 0;
+tune_title();
+return 1;
 }
 
 @on_reload
 fn reloaded() {
-    load_all_sprites();
-    if (g_mode == M_TITLE) {
-        music_reset_dyn();
-        tune_title();
-    } else if (g_mode == M_PLAY) {
-        tune_maze();
-        music_reset_dyn();
-        music_sync_maze();
-    }
+load_all_sprites();
+if (g_mode == M_TITLE) {
+music_reset_dyn();
+tune_title();
+} else if (g_mode == M_PLAY) {
+tune_maze();
+music_reset_dyn();
+music_sync_maze();
+}
 }
 
 @on_tick
 fn tick() {
-    sfx_tick();
-    g_mode_t += 1;
+sfx_tick();
+g_mode_t += 1;
 
-    if (g_lb_open) {
-        let open_now: bool = lb_ui_tick();
-        cls(VOID);
-        if (open_now) { lb_ui_draw(); }
-        return;
-    }
-
-    if (g_mode == M_TITLE) {
-        tick_title();
-        return;
-    }
-
-    if (g_mode == M_READY) {
-        fx_update();
-        render_game();
-        if (g_mode_t >= 72) {
-            g_mode = M_PLAY;
-            g_mode_t = 0;
-            tune_maze();
-            music_reset_dyn();
-            music_sync_maze();
-        }
-        return;
-    }
-
-    if (g_mode == M_PLAY) {
-        if (btnp(BTN_START)) {
-            g_paused = !g_paused;
-            if (g_paused) { music_pause(1); } else { music_pause(0); }
-            voice(1, 6);
-            tone(740, 520, 45);
-        }
-        if (!g_paused) {
-            fx_update();
-            if (g_hit_freeze > 0) {
-                g_hit_freeze -= 1;
-            } else {
-                player_update();
-                if (g_mode == M_PLAY) {
-                    ghosts_update();
-                }
-            }
-            if (g_mode == M_PLAY) {
-                music_sync_maze();
-            }
-        }
-        render_game();
-        return;
-    }
-
-    if (g_mode == M_DIE) {
-        fx_update();
-        render_game();
-        if (g_mode_t >= 68) {
-            g_lives -= 1;
-            if (g_lives <= 0) {
-                commit_progress();
-                g_mode = M_OVER;
-                g_mode_t = 0;
-                lb_ui_run_end_best(g_score, 0, g_new_hi);
-            } else {
-                reset_actors();
-                g_mode = M_READY;
-                g_mode_t = 0;
-                sfx_ready();
-            }
-        }
-        return;
-    }
-
-    if (g_mode == M_CLEAR) {
-        if (g_mode_t >= 84) {
-            begin_stage(g_stage + 1);
-            render_game();
-            return;
-        }
-        fx_update();
-        render_game();
-        return;
-    }
-
-    // M_OVER
-    fx_update();
-    render_game();
-    if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
-    lb_ui_draw_hint(131);
-    if (g_mode_t > 24) {
-        if (btnp(BTN_SELECT) && lb_available() != 0) {
-            lb_ui_open_run();
-        } else if (btnp(BTN_A) || btnp(BTN_START)) {
-            start_new_game();
-        }
-    }
+if (g_lb_open) {
+let open_now: bool = lb_ui_tick();
+cls(VOID);
+if (open_now) { lb_ui_draw(); }
+return;
 }
+
+if (g_mode == M_TITLE) {
+tick_title();
+return;
+}
+
+if (g_mode == M_READY) {
+fx_update();
+render_game();
+if (g_mode_t >= 72) {
+g_mode = M_PLAY;
+g_mode_t = 0;
+tune_maze();
+music_reset_dyn();
+music_sync_maze();
+}
+return;
+}
+
+if (g_mode == M_PLAY) {
+if (btnp(BTN_START)) {
+g_paused = !g_paused;
+if (g_paused) { music_pause(1); } else { music_pause(0); }
+voice(1, 6);
+tone(740, 520, 45);
+}
+if (!g_paused) {
+fx_update();
+if (g_hit_freeze > 0) {
+g_hit_freeze -= 1;
+} else {
+player_update();
+if (g_mode == M_PLAY) {
+ghosts_update();
+}
+}
+if (g_mode == M_PLAY) {
+music_sync_maze();
+}
+}
+render_game();
+return;
+}
+
+if (g_mode == M_DIE) {
+fx_update();
+render_game();
+if (g_mode_t >= 68) {
+g_lives -= 1;
+if (g_lives <= 0) {
+commit_progress();
+g_mode = M_OVER;
+g_mode_t = 0;
+lb_ui_run_end_best(g_score, 0, g_new_hi);
+} else {
+reset_actors();
+g_mode = M_READY;
+g_mode_t = 0;
+sfx_ready();
+}
+}
+return;
+}
+
+if (g_mode == M_CLEAR) {
+if (g_mode_t >= 84) {
+begin_stage(g_stage + 1);
+render_game();
+return;
+}
+fx_update();
+render_game();
+return;
+}
+
+// M_OVER
+fx_update();
+render_game();
+if (lb_ui_auto_tick()) { lb_ui_draw(); return; }
+lb_ui_draw_hint(131);
+if (g_mode_t > 24) {
+if (btnp(BTN_SELECT) && lb_available() != 0) {
+lb_ui_open_run();
+} else if (btnp(BTN_A) || btnp(BTN_START)) {
+start_new_game();
+}
+}
+}
+// --- indentation left out (1:b73a91f0:1241q5m) ---
