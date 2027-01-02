@@ -63,7 +63,7 @@ const diff = (a, b, box) => {
 
 (async () => {
   const NO_GATE = edit(
-    'let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;',
+    'let svis: f32 = gl_sun.y > 0.0 ? seen : 1.0;',
     'let svis: f32 = 1.0;'
   );
 
