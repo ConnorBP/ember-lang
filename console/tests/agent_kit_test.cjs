@@ -16,6 +16,11 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   LAMP, BAD, FAULT, OVER, MULTI_MAIN, MULTI_UTIL, MULTI_UTIL_OK, SHADER, VOXEL, DEAD, FROZEN, SAVER } = require('./agent_kit_lib.cjs');
 
 (async () => {
+  // KIT_TEST_PART=K/N runs the K-th of N slices of the sections that stand alone (the short queue cuts a job off after five minutes); the others are skipped
+  let secCount = 0;
+  const secTotal = (require('fs').readFileSync(__filename, 'utf8').match(/^  if \(sec\(/gm) || []).length;
+  const [partK, partN] = (process.env.KIT_TEST_PART || '').split('/').map(Number);
+  const sec = (name) => { const i = secCount++; const on = !partN || Math.floor(i * partN / secTotal) === partK - 1; if (on) console.log(name); return on; };
   const kitMod = await import(pathToFileURL(KIT).href);
   const live = await serve(SITE_DIR);
   const SITE = live.url;
@@ -354,8 +359,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   }
 
   // ============================ what the page does and the kit must do too ============================
-  console.log('-- as on the page');
-  {
+  if (sec('-- as on the page')) {
     const d = fresh('aspage');
     write(path.join(d, 'caps.ember'), `global caps0: i64 = 0;
 global caps: i64 = 0;
@@ -500,8 +504,7 @@ global sx: i64 = 0;
   check(skM.code === 0, 'control: a soak that does not count faults passes the buggy game (the scenario notices)');
 
   // ============================ sticks and the Plus buttons ============================
-  console.log('-- sticks and Plus buttons: soak, play, tests');
-  {
+  if (sec('-- sticks and Plus buttons: soak, play, tests')) {
     // faults only when the left stick is pushed right AND L2 is held: a player with the classic buttons never finds it
     const PLUS_BUG = `global a: i64[4];
 global n: i64 = 0;
@@ -558,8 +561,7 @@ export const tests = {
   }
 
   // ============================ a saves file in the page's format, and the regions of an endless world ============================
-  console.log('-- saves file: the worlds file of the page, regions of an endless world');
-  {
+  if (sec('-- saves file: the worlds file of the page, regions of an endless world')) {
     const LAND = `// @cart.title: Tiny Land
 global seed: i64 = 777;
 global probe: i64 = 0;
@@ -646,8 +648,7 @@ export const tests = {
   }
 
   // ============================ fields of structs ============================
-  console.log('-- get("boats[2].x"): fields of structs');
-  {
+  if (sec('-- get("boats[2].x"): fields of structs')) {
     const BOATS = `struct Vec { x: i64; y: i64; }
 struct Boat { pos: Vec; hp: i32; alive: bool; cells: i64[3]; }
 global boats: Boat[4];
@@ -815,8 +816,7 @@ export const tests = {
   }
 
   // ============================ update ============================
-  console.log('-- update');
-  {
+  if (sec('-- update')) {
     const d = fresh('update');
     fs.copyFileSync(KIT, path.join(d, 'ember-kit.mjs'));
     const c = fresh('cache');
@@ -832,8 +832,7 @@ export const tests = {
   }
 
   // ============================ MCP: the whole conversation ============================
-  console.log('-- the MCP conversation');
-  {
+  if (sec('-- the MCP conversation')) {
     const d = fresh('mcp');
     fs.copyFileSync(KIT, path.join(d, 'ember-kit.mjs'));
     await run(path.join(d, 'ember-kit.mjs'), ['init'], { cwd: d, cache, site: SITE });
@@ -920,8 +919,7 @@ export const tests = {
 
 
   // ============================ live: the web app on 127.0.0.1 with the project's game ============================
-  console.log('-- live: the list of the web app\'s files');
-  {
+  if (sec('-- live: the list of the web app\'s files')) {
     const lm = JSON.parse(fs.readFileSync(path.join(SITE_DIR, 'agent', 'live_manifest.json'), 'utf8'));
     const names = Object.keys(lm.files);
     check(lm.format === 'ember-agent-live' && lm.build === (/<meta name="ember-build" content="([0-9a-f]+)"/.exec(START_PAGE.toString()) || [])[1], 'live_manifest.json names the build of the page it was made for (' + lm.build + ')');
@@ -942,8 +940,7 @@ export const tests = {
     check(/two different versions/.test(wrongBuild) && /no script of the app/.test(noApp), 'a page of another build than its list, or a page this kit does not know, is refused with the reason');
   }
 
-  console.log('-- live: one game of one file, several files, a syntax error, a fault on a button');
-  {
+  if (sec('-- live: one game of one file, several files, a syntax error, a fault on a button')) {
     const lcache = fresh('cache-live');
     const log0 = live.log.length;
     const d = fresh('live-one');
@@ -1069,8 +1066,7 @@ export const tests = {
     check(kitMod.entryText({ 'a.ember': 'fn x() {}\n@entry\nfn boot() -> i64 { let s: string = "}"; if (true) { return 1; } return 0; }\nfn y() {}' }) === 'a.ember:@entry fn boot() -> i64 { let s: string = "\u0002"; if (true) { return 1; } return 0; }\n', 'the text of @entry ends at its own brace, whatever stands in a text');
   }
 
-  console.log('-- live: a report from the page, repeated by play');
-  {
+  if (sec('-- live: a report from the page, repeated by play')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const d = fresh('live-report');
     write(path.join(d, 'game', 'main.ember'), FAULT_BTN);
@@ -1137,8 +1133,7 @@ export const tests = {
     await L.stop();
   }
 
-  console.log('-- live: the one-time address, the session kept for a restart');
-  {
+  if (sec('-- live: the one-time address, the session kept for a restart')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const d = fresh('live-key');
     write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(5));
@@ -1215,8 +1210,7 @@ export const tests = {
     await N2.stop();
   }
 
-  console.log('-- live: a hot swap in a report is played through all its versions');
-  {
+  if (sec('-- live: a hot swap in a report is played through all its versions')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const d = fresh('live-chain');
     const V = (step) => `// @cart.title: Steps
@@ -1277,8 +1271,7 @@ global a: i64[8];
     await LM.stop();
   }
 
-  console.log('-- live: a press and a fault right after a swap (the first, second and third tick, and a button that is already held)');
-  {
+  if (sec('-- live: a press and a fault right after a swap (the first, second and third tick, and a button that is already held)')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const G = (colour, faulty) => `// @cart.title: Edge
 global n: i64 = 0;
@@ -1317,8 +1310,7 @@ global a: i64[4];
     }
   }
 
-  console.log('-- live: buttons and sticks go in as they were recorded');
-  {
+  if (sec('-- live: buttons and sticks go in as they were recorded')) {
     // what the game sees of the buttons: every bit, and the left stick (whose directions the page works out itself, with a memory of its own)
     const SEE = `global sum: i64 = 0;
 global n: i64 = 0;
@@ -1343,8 +1335,7 @@ global n: i64 = 0;
     check(j.repeats === true && /^exact, /.test(keys) && /bits=131072/.test(keys) && again === mine && folded !== mine, 'sticks, a gamepad\'s cross and Start with Select: `play` puts in what the page noted (the game counts the same: ' + again + '); control: without the word "exact" the buttons are worked out anew and the game counts ' + folded);
   }
 
-  console.log('-- live in MCP');
-  {
+  if (sec('-- live in MCP')) {
     const lcache = path.join(scratch, 'cache-live-2');
     const d = fresh('live-mcp');
     write(path.join(d, 'game', 'main.ember'), LIVE_COUNTER(6));
