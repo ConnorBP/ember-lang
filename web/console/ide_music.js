@@ -64,7 +64,7 @@
     var deskText = '', parked = [];   // what the desk held when it was opened; what was changed and not written into the code before another tune was opened
     var ear = null, earAsked = false, earDone = false, earTune = null, wantPlay = false;      // the console that plays the tune (music_ear.js), and the text it has
     var hearBtns = [], hearing = '', mineBack = null;   // a tune played from the list: its key, and what the desk gets back afterwards
-    var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, cartAtStart = null, playStep = -1;
+    var playing = false, P = null, frame = 0, acc = 0, lastT = null, raf = 0, rafFrames = 0, waking = 0, cartAtStart = null, playStep = -1;
     var cw = 14, rh = 12, dpr = 1, drawnStep = -2, drawnVaryKey = '';
     var liveState = {
       keyShift: 0, modeOvr: -1, tpsOvr: 0, laneVol: [15, 15, 15, 15],
@@ -2133,6 +2133,8 @@
       raf = 0;
       if (!playing || destroyed) return;
       if (host.cartId() !== cartAtStart || doc.hidden) { stop(); return; }
+      // the press woke the sound of a page that slept, and that takes a moment: the first note waits for it (three quarters of a second at most; then the line under the button says why)
+      if (rafFrames === 0 && waking < 45 && host.audio.running && !host.audio.running()) { if (++waking >= 2) checkSound(); raf = win.requestAnimationFrame(loop); return; }
       rafFrames++;
       if (lastT === null) { lastT = now; acc = 0; }
       else {
@@ -2142,7 +2144,7 @@
         if (acc >= TICK_MS) acc = 0;
       }
       if (rafFrames === 1) { tickOnce(); }
-      if (rafFrames >= 2) checkSound();
+      if (rafFrames >= 2 || waking) checkSound();
       var vs = (P && P.varyState) ? P.varyState() : null;
       var vKey = vs ? (vs.barCount + ':' + vs.bar + ':' + vs.active.join(',') + ':' + (P.dyn ? P.dyn.orderIdx + ':' + P.dyn.secBarsDone + ':' + P.dyn.pendingSec : '')) : '';
       if (vKey !== drawnVaryKey) {
@@ -2167,7 +2169,7 @@
       if (!ear && EP.MusicEar && host.audio.console && !earFailed()) { wantPlay = true; askEar(); return; }      // pressed before the second console is there: it begins as soon as it is
       wantPlay = false;
       drawnStep = -2; drawnVaryKey = '';
-      P = M.createVaryPlayer ? M.createVaryPlayer() : M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; playStep = -1;
+      P = M.createVaryPlayer ? M.createVaryPlayer() : M.createPlayer(); frame = 0; acc = 0; lastT = null; rafFrames = 0; waking = 0; playStep = -1;
       applyLiveStateToPlayer();
       if (ear) {
         earTune = tune;
