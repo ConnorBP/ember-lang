@@ -228,7 +228,7 @@ async function runModule(tag, hash, first, q) {
       // ---- 2. the race: close the panel while the two files are still loading (a slow network) ----
       await g.send('Network.enable');
       await g.send('Network.emulateNetworkConditions', { offline: false, latency: 6000, downloadThroughput: -1, uploadThroughput: -1 });
-      await mkOpen();
+      await mkPanel();
       await sleep(150);
       await mkShut();
       check(await wait('EP.MusicUI && EP.MusicUI.mount && !!document.querySelector("#musicBody .mk-canvas")', 60000), T('race: the files finish loading after the panel was closed, and the panel mounts'));
@@ -431,6 +431,7 @@ async function runModule(tag, hash, first, q) {
       const flagged = await evj(`(function () { const i = document.querySelector('#musicBody .mk-lane-in'), m = document.querySelector('#musicBody .mk-lane-msg'); return { inv: i.getAttribute('aria-invalid'), msg: m.textContent }; })()`);
       check(flagged.inv === 'true' && /Lead/.test(flagged.msg), T('round trip: a lead row cut short in the panel is flagged (' + flagged.msg + ')'));
       const good = await text();
+      await ev(tool('code'));
       await ev(`(function () { const ta = EP.App.editor().ext.ta, v = ta.value, i = v.indexOf('lead   ') + 7, e = v.indexOf('\\n', i); ta.focus(); ta.setSelectionRange(e - 1, e); })()`);
       await key('Backspace');
       const cut = await text();
@@ -441,7 +442,7 @@ async function runModule(tag, hash, first, q) {
       await wait(`window.__ac.length >= ${ac0 + 10}`, 10000);
       const st = await evj('EP.App.state');
       check(!st.trapped && !st.crashed && (await ev('EP.App.state.paused')) === false, T('round trip: the game keeps running with the broken tune in the code (chip ' + await chip() + ')'));
-      await ev("document.querySelector('#musicBody .mk-lane-in').dispatchEvent(new Event('focusin', { bubbles: true }))");
+      await mkPanel(); await ev("document.querySelector('#musicBody .mk-lane-in').dispatchEvent(new Event('focusin', { bubbles: true }))");
       const warnItem = await ev("(document.querySelector('#musicBody .mk-item') || { textContent: '' }).textContent");
       check(/cannot be read/.test(warnItem), T('round trip: the list shows the warning for the broken block (' + warnItem.slice(0, 90) + ')'));
       await codeBtn('#btnUndo'); await wait(`EP.App.editor().getValue() === ${JSON.stringify(good)}`, 5000);

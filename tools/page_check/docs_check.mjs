@@ -74,6 +74,7 @@ let touch = false;
 // one press on a thing that lies still and is not covered, proved to have arrived (press.mjs); a press that is lost fails the check, it is never given again
 const pressEl = makePress(g, { touch: () => touch });
 const pressSel = async (sel, nth = 0) => {
+  if (/^(#dx|\.dx|\[data-probe)/.test(sel) && !(await ev("EP.App.phone.active() || document.getElementById('apiPanel').open"))) await ev(tool('docs'));   // a thing of the Docs: their tab first
   try { await pressEl(`document.querySelectorAll(${JSON.stringify(sel)})[${nth}]`, sel + (nth ? ' (' + nth + ')' : '')); }
   catch (e) { throw new Error(e.message + ' (' + (await ev(`document.querySelectorAll(${JSON.stringify(sel)}).length + ' found, first nat ' + (document.querySelector('.dx-nat') || {}).id + ', acts ' + document.querySelectorAll('.dx-act').length + ', tab ' + (document.querySelector('.dx-tab[aria-selected=true]') || {}).id`)) + ')'); }
 };
