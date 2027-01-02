@@ -494,7 +494,7 @@ async function damagedSection() {
   };
   const a = await run1(CART, false); check(a.opened === 30 && (a.bits & 4) !== 0 && a.hand === 0 && a.had === a.now && a.had === 1150, 'a damaged region beside the base: all ' + a.opened + ' crates of the base work, nothing is left in hand, all is there after a battery that dies (' + JSON.stringify(a) + ')');
   if (!QUICK) { const b = await run1(CART, true); check(b.stuck >= 12 && b.stuck <= 17 && b.msg === K.M_ST_SICK && b.opened === 30 && b.hand === b.stuck && b.had === b.now, 'crates in the damaged land itself: ' + b.stuck + ' work (they stay in the block), then it says so, and the base goes on working (' + JSON.stringify(b) + ')'); }
-  const c = await run1(mutate(CART, 'let un: i64 = s == 3 ? vox_unsaved(x, z) : 0;', 'let un: i64 = s == 3 && vox_saved() != 0 ? 1 << 40 : 0;'), false); control(c.opened < 30 || c.hand > 0, 'all the land asked for at once, not the one place (' + JSON.stringify(c) + ')');
+  const c = await run1(mutate(CART, 'let un = s == 3 ? vox_unsaved(x, z) : 0;', 'let un: i64 = s == 3 && vox_saved() != 0 ? 1 << 40 : 0;'), false); control(c.opened < 30 || c.hand > 0, 'all the land asked for at once, not the one place (' + JSON.stringify(c) + ')');
 }
 
 // ================================================================ what the block holds besides crates
