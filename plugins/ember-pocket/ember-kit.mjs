@@ -1380,7 +1380,7 @@ export function findText(rgb, w, h) {
       return true;
     };
     const inkOf = FONT_3X5.map((g) => { let n = 0; for (let b = 0; b < 15; b++) n += (g >> b) & 1; return n; });
-    const best = (x, y) => {   // a letter with at least 4 inked pixels that fits here, as { code, colour }
+    const best = (x, y, want) => {   // a letter with at least 4 inked pixels that fits here, as { code, colour } (in colour `want` when one is asked for: a letter and the ground around it can be told apart two ways)
       if (x + 3 * scale > w || y + 5 * scale > h) return null;
       const seen = new Set();
       for (let code = 1; code < 95; code++) {
@@ -1390,6 +1390,7 @@ export function findText(rgb, w, h) {
         for (let b = 14; b >= 0 && first < 0; b--) if ((g >> b) & 1) first = b;
         const r = 4 - Math.floor(first / 3), k = 2 - (first % 3);
         const c = at(x + k * scale, y + r * scale);
+        if (want !== undefined && c !== want) continue;
         const key = code * 16777216 + c;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1400,13 +1401,17 @@ export function findText(rgb, w, h) {
     for (let y = 0; y + 5 * scale <= h; y++) {
       let x = 0;
       while (x + 3 * scale <= w) {
-        const m = best(x, y);
-        if (!m) { x++; continue; }
+        let run = null;
+        const around = new Set();
+        for (let dy = 0; dy < 5 * scale; dy += scale) for (let dx = 0; dx < 3 * scale; dx += scale) if (x + dx < w && y + dy < h) around.add(at(x + dx, y + dy));
+        for (const want of around) {
+        const m = best(x, y, want);
+        if (!m) continue;
         // follow the run: a letter or a space every pitch pixels, in the same colour
         let cells = 1, letters = 1, cx = x + pitch, lastLetter = x;
         while (cx + 3 * scale <= w) {
-          const n = best(cx, y);
-          if (n && n.colour === m.colour) { letters++; cells++; lastLetter = cx; cx += pitch; continue; }
+          const n = best(cx, y, m.colour);
+          if (n) { letters++; cells++; lastLetter = cx; cx += pitch; continue; }
           if (cell(cx, y, 0, m.colour)) { cells++; cx += pitch; continue; }   // a space
           let mark = false;   // a small sign (a comma, a full stop, a dash) in the same colour: it is part of the line, it counts for no letter
           for (let code = 1; code < 95 && !mark; code++) if (inkOf[code] < 4 && inkOf[code] > 0 && cell(cx, y, code, m.colour)) mark = true;
@@ -1414,7 +1419,9 @@ export function findText(rgb, w, h) {
           break;
         }
         cells = (lastLetter - x) / pitch + 1;
-        if (letters >= 6) { lines.push({ x, y, scale, colour: m.colour, letters, cells }); x = lastLetter + 3 * scale; } else x++;
+        if (letters >= 6 && (!run || letters > run.letters)) run = { x, y, scale, colour: m.colour, letters, cells, lastLetter };
+        }
+        if (run) { lines.push({ x: run.x, y: run.y, scale, colour: run.colour, letters: run.letters, cells: run.cells }); x = run.lastLetter + 3 * scale; } else x++;
       }
     }
   }
