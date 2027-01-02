@@ -2421,7 +2421,7 @@ What they count and the numbers of the measurement: `docs/planning/design_EMBER_
 - [x] The local scoreboard of the IDE (sandbox) is the same way round as the real board: times with the lowest first, each game with its own lists. What it has to know comes with `carts/index.json`.
 - [x] The second place on the Market's page could not be seen in the light theme (near white on light grey, the first and third hardly): each theme has its own three colours now, all readable.
 - [x] On the Market's page the boards of a game are a list with the game's own names (HEARTH LANE, CANDLESTEP, FLIES); a game with one board has nothing to choose, a cart from the community keeps the field. The names stand in the table (`label`), and `console/tests/scoreboards/board_names.cjs` holds them against what each game draws.
-- [ ] A cart from the community cannot say that the lowest value is its best one: the real board and the practice board both put the highest first.
+- [x] A cart from the community cannot say that the lowest value is its best one: the real board and the practice board both put the highest first. (Since `feat/boards-for-all` it can: `// @board`, last section of this file.)
 - [x] Wildfire Karts: the CLEAN flame is for a race that crossed the line; standing still until LAST CALL won it before. One won that way in an older game goes where not a single lap of the track was ever driven; anywhere else nobody can say.
 - [ ] A pause in Wildfire Karts stops the karts and the clock together, so a patient player can look at a corner as long as he likes. Accepted.
 
@@ -2580,3 +2580,12 @@ Found by a walk over the live page.
 - [ ] The words of the compiler itself ("a cart file name is ...") come from the native code and still say "cart".
 - [ ] `ALL` in `page_first.js` is the size of the load today (2.3 MB packed): change it when the console gets smaller.
 - [ ] On a phone without free room over its bar (375x667, 360x640) the offer to install is only in the menu.
+## Boards of times and names of boards for every game (2027-01-02, `feat/boards-for-all`)
+The plan, with what was decided: `docs/planning/plan_MORE_SCOREBOARDS.md`, section 6. For authors: the guide `12-cart-market.md`, section 8.
+- [x] A game from the community names its scoreboards at the top of its text and says what they count: `// @board main time "BEST TIME" from 900` (`points`, `fewest` or `time`). Both servers, the Market's page, the practice board and `lb_*` in the game follow it.
+- [x] A board that changes its kind in an update begins with an empty list; the numbers of players with the older version are refused there.
+- [x] The publish page says which boards it read, and a line that is not right is told before anything is sent.
+- [ ] The games that are in the Market already and send "100000 minus the time" stay boards of points until their authors publish an update with the line. Nobody has told them.
+- [ ] For up to 60 seconds after an update that changes the kind of a board, a place that still has the old entry puts a score into the old list (the plan, "Known and left").
+- [ ] A `time` counts ticks of 1/60 second. A game that measures in milliseconds has to divide; a second unit was left out until somebody needs it.
+- [ ] The agent kit (`ember-kit.mjs`) and the skill `ember-game-maker` learn the lines on their own branch.

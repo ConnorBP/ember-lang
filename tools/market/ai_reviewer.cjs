@@ -16,6 +16,7 @@
 // Zero external dependencies (Node built-in crypto + fetch). Pure 7-bit ASCII.
 
 const crypto = require('crypto');
+const { boardLabels } = require('./rules.cjs');
 
 const MAX_AI_SOURCE_BYTES = 65536;
 const AI_STRING_MAX_CHARS = 4000;
@@ -442,7 +443,7 @@ function runDeterministicPreGate(meta, sanitized, maxSourceBytes) {
   for (let i = 0; i < sanitized.strings.length && !injectionDetected; i++) {
     if (detectInjectionText(sanitized.strings[i])) injectionDetected = true;
   }
-  const metaBlob = [meta.title, meta.author, meta.summary, meta.changelog, meta.slug].filter(Boolean).join('\n');
+  const metaBlob = [meta.title, meta.author, meta.summary, meta.changelog, meta.slug].concat(boardLabels(meta)).filter(Boolean).join('\n');
   if (detectInjectionText(metaBlob)) injectionDetected = true;
 
   if (injectionDetected) {
@@ -694,6 +695,7 @@ async function runQuarantinedLlmReview(baseUrl, apiKey, model, meta, sanitized, 
     version: meta.version,
     summary: meta.summary || '',
     changelog: meta.changelog || '',
+    scoreboards: boardLabels(meta),
     natives_called: sanitized.natives,
     pre_gate_advisories: preGate.advisory_flags,
     strings: sanitized.strings,
@@ -827,6 +829,7 @@ async function reviewSubmission(meta, source, opts) {
       'Author: ' + (meta.author || ''),
       'Summary: ' + (meta.summary || ''),
       'Changelog: ' + (meta.changelog || ''),
+      'Scoreboards: ' + boardLabels(meta).join(', '),
       'Strings:\n' + sanitized.strings.join('\n'),
     ].join('\n');
     modResult = await runOpenAiModeration(baseUrl, apiKey, modText, fetchFn, timeoutMs);

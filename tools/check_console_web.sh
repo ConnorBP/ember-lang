@@ -330,6 +330,9 @@ wave1_music_wasm_and_fast() {
   # market_boards_test: the scoreboards on a model of the store (late and old answers, limits of a day, writes that fail), and the table of boards against the games' sources
   node "$ROOT/console/tests/market_boards_test.cjs" "$ROOT" > "$LOGDIR/market_boards.log" 2>&1 || { show_log 40 "$LOGDIR/market_boards.log"; echo "::error::market_boards_test failed"; sub_rc=1; }
   grep -q '^market_boards_test: PASS$' "$LOGDIR/market_boards.log" || { show_log 20 "$LOGDIR/market_boards.log"; echo "::error::market_boards_test printed no PASS line"; sub_rc=1; }
+  # market_board_words_test: the lines // @board with which a game names its scoreboards, and the life of such a game on both Market servers
+  node "$ROOT/console/tests/market_board_words_test.cjs" "$ROOT" > "$LOGDIR/market_board_words.log" 2>&1 || { show_log 40 "$LOGDIR/market_board_words.log"; echo "::error::market_board_words_test failed"; sub_rc=1; }
+  grep -q '^market_board_words_test: PASS$' "$LOGDIR/market_board_words.log" || { show_log 20 "$LOGDIR/market_board_words.log"; echo "::error::market_board_words_test printed no PASS line"; sub_rc=1; }
   # market_store_test: accounts, carts and counters on the same model of the store: what a request writes, two writers at once, an administrator's decisions
   node "$ROOT/console/tests/market_store_test.cjs" "$ROOT" > "$LOGDIR/market_store.log" 2>&1 || { show_log 40 "$LOGDIR/market_store.log"; echo "::error::market_store_test failed"; sub_rc=1; }
   grep -q '^market_store_test: PASS$' "$LOGDIR/market_store.log" || { show_log 20 "$LOGDIR/market_store.log"; echo "::error::market_store_test printed no PASS line"; sub_rc=1; }
@@ -965,7 +968,7 @@ wave2_cairnlight_cords() {
 
 deploy_quick_tests() {
   local sub_rc=0 t module
-  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test two_windows_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test market_store_test docs_ui_test; do
+  for t in pwa_site_test pwa_install_test embed_test one_version_test shell_spec_test my_carts_test cart_store_test two_windows_test cart_share_test cart_market_test market_words_test market_auth_admin_test market_community_test market_ai_review_test leaderboard_test market_audit_test market_robust_test market_boards_test market_board_words_test market_store_test docs_ui_test; do
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
     module=""; case "$t" in cart_market_test|market_words_test|leaderboard_test|market_audit_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"

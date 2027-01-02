@@ -251,6 +251,12 @@ music_filter(lane: i64, cut: i64, res: i64) // lane 0..2 (-1 all); cut 20..20000
 
 ### Leaderboards, Launcher & Market
 - **Leaderboards:** `lb_available()`, `lb_status()` (`0` idle, `1` busy, `2` ready, `3` error), `lb_board(name)`, `lb_fetch(board)`, `lb_submit(tag, score)` (tag 3–8 `[A-Z0-9_-]`), `lb_count()` (up to 50 in core), `lb_rank(i)`, `lb_score(i)`, `lb_draw_name(i, x, y)`, `lb_name_char(i, pos)`, `lb_my_rank()`.
+- **What a board counts** is said in comment lines at the top of the game, beside the `// @cart.` lines (first 32 lines of the entry file, before any `import`): `// @board NAME KIND "LABEL" [from N] [to N]`.
+  - `// @board main time "BEST TIME" from 900`: a time in ticks (60 a second), 1 or more, the shortest first, shown as `1:30.00` in the Market. Send the ticks as they are.
+  - `// @board shots fewest "FEWEST SHOTS"`: a number, the lowest first. `// @board wild points "WILD CUP" to 9000`: a number, the highest first.
+  - `NAME` as in `lb_board()`; `LABEL` is what players read (1 to 16 plain ASCII characters, each different); `from` and `to` are the lowest and highest value the game can give, anything else is refused. At most 12 boards.
+  - With such lines the game has these boards **only**: name `main` too if it is used. Without them: bare numbers, the highest first, and every board whose name stands in quotes in the code.
+  - Do not turn a time into a number that grows (`100000 - ticks`): the Market then shows points.
 - **Launcher / Market / Version:** `runtime_version()`, `runtime_draw_version(x, y)`, `cart_count()`, `cart_draw_name(i)`, `cart_name_w(i)`, `cart_has_icon(i)`, `cart_load_icon(i, slot)`, `cart_draw_icon(i, x, y)`, `cart_launch(i)`, `cart_launch_name(name)`, `market_*`.
 
 ### Math (`ext_math`)
