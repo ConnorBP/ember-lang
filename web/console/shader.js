@@ -493,7 +493,8 @@
       byHash[hash] = progs.length - 1;
       return progs.length - 1;
     }
-    function clearPrograms() { seeBox = [-1, -1, -1]; seeClr = [-1, -1, -1]; seeClear = false; seeProg = -1; seeProgE = -1; seeProgF = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
+    let cleared = 0;   // how often the programs were thrown away (a cart that starts): what is built after that belongs to another run
+    function clearPrograms() { cleared++; seeBox = [-1, -1, -1]; seeClr = [-1, -1, -1]; seeClear = false; seeProg = -1; seeProgE = -1; seeProgF = -1; seeKey = null; progs.forEach(function (o) { gl.deleteProgram(o.p); }); progs.length = 0; for (const k in byHash) delete byHash[k]; }
     function resolve(plane, chan, dst, away) {
       gl.useProgram(pResolve);
       bind(0, tFb); gl.uniform1i(uR.fb, 0);
@@ -990,7 +991,7 @@
       fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       fenceT = frameT0; busyMs = 0;
     }
-    return { seeOk: seeOk, addProgram: addProgram, hasProgram: function (h) { return byHash[h] !== undefined; }, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
+    return { seeOk: seeOk, addProgram: addProgram, hasProgram: function (h) { return byHash[h] !== undefined; }, timesCleared: function () { return cleared; }, clearPrograms: clearPrograms, render: render, keepPlain: keepPlain, readLast: readLast, gridFrame: gridFrame, hasGrids: function () { return grids.some(function (g) { return !!g; }); }, fillGrid: fillGrid, readGrid: readGrid, setGridControl: function (on) { gridSwap = !!on; }, setLastControl: function (on) { lastUpdate = !!on; },
              paceStart: paceStart, paceStop: paceStop, pacePoll: pacePoll, paceBusy: paceBusy, paceForget: paceForget, paceFrameStart: paceFrameStart, paceFrameEnd: paceFrameEnd,
              paceNotice: function () { return pace ? pace.notice() : ''; }, paceRetry: paceRetry,
              paceOff: function () { return !!pace && pace.off(); }, paceSkip: function () { return !!pace && pace.skipPicture(); },
@@ -1026,9 +1027,10 @@
       if (state.prog[k] === undefined || state.hash[k] !== hash) {      // a new cart (or a hot swap) reuses the numbers 0, 1, ...
         state.hash[k] = hash;
         // The programs the chip had to build for this cart (pocket_sdl.cpp cart_program): a picture in which one is built is not judged by the run time limit, so a cart that had more than
-        // 64 built in one run is drawn by the processor for the rest of it. A changed cart (an author's edit) is another run.
-        if (!pipe.hasProgram(hash)) {
-          const key = EPS.cartKey(M);
+        // 64 built in one run is drawn by the processor for the rest of it. A changed cart (an author's edit) is another run, and so is one that starts again (its programs were thrown away).
+        // (A page of the tests may hand in a pipe of its own that only builds: nothing is counted there.)
+        if (pipe.hasProgram && !pipe.hasProgram(hash)) {
+          const key = pipe.timesCleared() + ':' + EPS.cartKey(M);
           if (key !== state.buildKey) { state.buildKey = key; state.builds = 0; }
           if (++state.builds > EPS.maxRunBuilds) { state.error = 'the chip was to build more than ' + EPS.maxRunBuilds + ' programs in one run'; return calls; }
         }
