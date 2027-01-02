@@ -207,15 +207,23 @@ jobs:
           # backend_conf (the wasm backend's conformance suite, about 9 minutes of ctest on 6 cores) runs in the backend-conf job only.
           ctest -I ${{ matrix.shard }},,2 -E '^(bench_ember_vs_as|bench_codegen_paths)$' -LE 'soak|backend_conf' \
             --timeout 120 --output-on-failure
-      # Every bundled game, 1,800 scripted ticks, on the real AArch64 JIT at level 2 and at level 0, each against the interpreter (so level 2 against level 0
-      # as well). A game that fails to load, never runs its ticks, differs in any tick summary or falls back to the interpreter is a failure.
-      # Shard 1 only (the games do not depend on the shard). Measured on x64 Linux: about 41 s per level; a hosted Mac is not measured yet (read the step time in the first run).
-      - name: Games (level 2 and level 0 against the interpreter)
+      # Every bundled game, 1,800 scripted ticks, on the real AArch64 JIT at levels 2, 1 and 0, each against the interpreter (so the levels against each
+      # other as well). A game that fails to load, never runs its ticks, differs in any tick summary or falls back to the interpreter is a failure.
+      # Shard 1 only (the games do not depend on the shard). Measured: 27 s a level (run 53238318163).
+      - name: Games (levels 2, 1 and 0 against the interpreter)
         if: matrix.shard == 1
         run: |
-          for lvl in 2 0; do
+          for lvl in 2 1 0; do
             bash tools/perf/cart_cmp.sh -L "$lvl" build/console_run console/carts
           done
+      # The language suite and the emitter's own test at level 2 (ctest runs them at the build's default level). Shard 2, so that the shards stay even.
+      - name: Language suite and emitter test at level 2
+        if: matrix.shard == 2
+        env:
+          EMBER_JIT_LEVEL: "2"
+        run: |
+          build/ember_cli test tests/lang --trust-test-flags | tail -n 3
+          build/emit_arm64_test | tail -n 2
 
   # ---- WASM: the Emscripten ThinIR-interpreter CLI (untrusted scripts in a browser/node) ----
   wasm:

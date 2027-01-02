@@ -60,8 +60,8 @@ if(EMBER_WASM_INTERP)
 endif()
 
 # What code the native JIT writes for the console when nobody says otherwise (docs/planning/plan_ARM_SPEED.md section 4.1):
-# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It stays 0 until the list in
-# section 4.3 of the plan is done.
+# 0 plain (today's code), 1 tidy, 2 lean. EMBER_JIT_LEVEL (the environment) and --jit-level beat it. It is 0; the programs
+# handed out for handhelds are built with 2 (tools/build_handheld_runtime.sh, the PortMaster zip in release.yml; section 12 of the plan).
 set(EMBER_JIT_LEVEL_DEFAULT 0 CACHE STRING "Default code generation level of the console JIT: 0, 1 or 2")
 set_property(CACHE EMBER_JIT_LEVEL_DEFAULT PROPERTY STRINGS 0 1 2)
 if(NOT EMBER_JIT_LEVEL_DEFAULT MATCHES "^[012]$")
@@ -822,16 +822,16 @@ if(NOT EMBER_WASM_INTERP)
     set_tests_properties(sysv_x64_classify PROPERTIES TIMEOUT 30)
 endif()
 
-# Made-up functions with stack places outside their frame given straight to the ARM64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
+# Made-up functions with stack places outside their frame given straight to the ARM64 and the x64 generator (docs/planning/plan_ARM_SPEED.md 4.3, point 3): it
 # must refuse them at every level. It only writes bytes, so the test runs on every machine. emit_places_test_mut leaves out one check at a time;
-# its object comes first on the link line.
+# its objects come first on the link line.
 if(NOT EMBER_WASM_INTERP)
     add_executable(emit_places_test tests/emit_places_test.cpp)
-    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp)
+    add_library(ember_arm64_place_fault_objs OBJECT src/thin_emit_arm64.cpp src/thin_emit.cpp)
     target_include_directories(ember_arm64_place_fault_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_executable(emit_places_test_mut tests/emit_places_test.cpp $<TARGET_OBJECTS:ember_arm64_place_fault_objs>)
     foreach(t ember_arm64_place_fault_objs emit_places_test_mut)
-        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1)
+        target_compile_definitions(${t} PRIVATE EMBER_ARM64_PLACE_FAULTS=1 EMBER_JIT_MUTANTS=1)
     endforeach()
     foreach(t emit_places_test emit_places_test_mut)
         target_link_libraries(${t} PRIVATE ember ember_frontend ember_ed25519)
@@ -839,8 +839,13 @@ if(NOT EMBER_WASM_INTERP)
             target_compile_options(${t} PRIVATE -Werror=switch)      # a new ThinOp: named_places() must say which places it names
         endif()
     endforeach()
-    add_test(NAME emit_places COMMAND emit_places_test)
-    add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    if(CMAKE_CROSSCOMPILING)
+        add_test(NAME emit_places COMMAND emit_places_test --quick --count 3000)
+        add_test(NAME emit_places_controls COMMAND emit_places_test_mut --quick --count 500)
+    else()
+        add_test(NAME emit_places COMMAND emit_places_test)
+        add_test(NAME emit_places_controls COMMAND emit_places_test_mut --count 4000)
+    endif()
     set_tests_properties(emit_places emit_places_controls PROPERTIES TIMEOUT 300)
 endif()
 
@@ -1648,7 +1653,8 @@ if(UNIX)
     # the tree-walker. Label backend_conf too, so that only the backend-conf CI job runs them (it builds math_matrix_runner for the
     # tree-walker; without it the fuzzer compares the other back ends only). Exit 77 = skipped without python3 or node.
     # hot, hot_controls: programs in the shape of a game's inner loops, for the interpreter's decoded instructions, and the faults of its decoder.
-    foreach(mode fixed bits controls shrink hot hot_controls)
+    # far, far_controls: programs with large structs (fields on both sides of every limit of an address form), and a back end that is wrong only there.
+    foreach(mode fixed bits controls shrink hot hot_controls far far_controls)
         add_test(NAME diff_fuzz_${mode} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/fuzz/run_fuzz_ci.sh ${mode} ${CMAKE_BINARY_DIR})
         set_tests_properties(diff_fuzz_${mode} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS "backend_conf;diff_fuzz")
     endforeach()
@@ -3836,6 +3842,18 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
             set_tests_properties(hostile_programs_tval_gen PROPERTIES FIXTURES_SETUP hostile_tval)
             add_test(NAME hostile_programs_tval COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_tval.txt)
             set_tests_properties(hostile_programs_tval PROPERTIES FIXTURES_REQUIRED hostile_tval TIMEOUT 600)
+            # Fields far inside the elements of an array, on both sides of every limit of an address form (the scenario far).
+            add_test(NAME hostile_programs_far_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_hostile.py
+                     --seed 4 --count ${EMBER_HOSTILE_COUNT} --only far --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
+            set_tests_properties(hostile_programs_far_gen PROPERTIES FIXTURES_SETUP hostile_far)
+            add_test(NAME hostile_programs_far COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_far.txt)
+            set_tests_properties(hostile_programs_far PROPERTIES FIXTURES_REQUIRED hostile_far TIMEOUT 600)
+            # Programs beyond the reach of the short forms of an instruction: far globals, more than 4,095 functions, large frames, long branches.
+            add_test(NAME hostile_programs_limits_gen COMMAND ${EMBER_PYTHON3} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/gen_limits.py
+                     --out ${CMAKE_CURRENT_BINARY_DIR}/hostile_limits.txt)
+            set_tests_properties(hostile_programs_limits_gen PROPERTIES FIXTURES_SETUP hostile_limits)
+            add_test(NAME hostile_programs_limits COMMAND hostile_run ${EMBER_HOSTILE_ARGS} ${CMAKE_CURRENT_BINARY_DIR}/hostile_limits.txt)
+            set_tests_properties(hostile_programs_limits PROPERTIES FIXTURES_REQUIRED hostile_limits TIMEOUT 600)
             # The hand-written programs (call-depth chains at small limits, a recursion that must still trap, KNOWN-1).
             add_test(NAME hostile_programs_fixed COMMAND hostile_run --strict --quiet ${CMAKE_CURRENT_SOURCE_DIR}/tests/hostile/fixed.txt)
             # The statement scopes of list and map code (src/thin_lower.hpp): generated programs that crowd walks, pushes, puts, copies

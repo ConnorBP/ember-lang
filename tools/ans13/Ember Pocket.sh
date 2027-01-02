@@ -61,7 +61,7 @@ echo "  game folder: $GAMEDIR ($GAMEDIR_HOW)"
 # it is removed; nothing is expanded, no command runs). A file written on a PC (CR LF line ends, a BOM) is fine. Anything else is named in the log.
 ember_conf_names=" EMBER_POCKET_DISPLAY EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_CLOCK EMBER_POCKET_TRIAL_SECS EMBER_POCKET_GPTOKEYB EMBER_POCKET_STOP_ES EMBER_POCKET_EARLY_START EMBER_MARKET_URL "
 # Names the program reads itself (see the README): a short word or number only, handed on to it.
-ember_conf_pass=" EMBER_POCKET_PAD_LOG EMBER_POCKET_STICK_DEADZONE EMBER_POCKET_AUDIO_RATE EMBER_POCKET_AUDIO_BUFFER EMBER_POCKET_EVEN_AUDIO EMBER_POCKET_AUDIO_OUT EMBER_HALO "
+ember_conf_pass=" EMBER_POCKET_PAD_LOG EMBER_POCKET_STICK_DEADZONE EMBER_POCKET_AUDIO_RATE EMBER_POCKET_AUDIO_BUFFER EMBER_POCKET_EVEN_AUDIO EMBER_POCKET_AUDIO_OUT EMBER_HALO EMBER_JIT_LEVEL "
 ember_conf_read() {
   local file="$1" line name val rest pass n=0 first=1
   while IFS= read -r line || [ -n "$line" ]; do

@@ -43,6 +43,8 @@ Settings (optional)
     EMBER_POCKET_DISPLAY=soft       (soft, crt, or off: the look of the picture)
     EMBER_POCKET_BORDER=handheld    (handheld or full)
     EMBER_POCKET_STATUS=on          (on or off: the small status line)
+    EMBER_JIT_LEVEL=0               (only if a game closes by itself or shows faults it has nowhere else: the careful machine code,
+                                     slower, the same games; a game that crashed once is started that way by itself)
   Delete the file to go back to the defaults.
   Faster glow, a trial: the line EMBER_HALO=try lets the program find out whether this handheld can draw the glow in fewer
   steps (less work, longer battery). The first start takes some seconds longer; log.txt says what came of it ("DISPLAY halo=").

@@ -27,7 +27,7 @@ permissions:
 jobs:
   fuzz-x64:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -61,6 +61,14 @@ jobs:
           build_fuzz/interp_bytecode_test --from "$SEED" --seeds 400000
           python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds 900 \
             --jobs "$(nproc)" --feature hot --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+      - name: Fuzz large structs (fields on both sides of every limit of an address form)
+        if: success() || failure()
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+        run: |
+          SEED=${SEED_IN:-$(( 10000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds 900 \
+            --jobs "$(nproc)" --feature far --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
       - name: Keep the programs of any difference
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -72,7 +80,7 @@ jobs:
   fuzz-arm64:
     # the slow form: the AArch64 JIT under qemu-user against the x64 back ends (the interpreter, the wasm module)
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -114,6 +122,15 @@ jobs:
           echo "first seed $SEED, $(( MINUTES / 4 )) minutes, features '+floatbits'"
           python3 tools/fuzz/fuzz.py run --build build_fuzz --a64 "$A64" --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 15 )) \
             --jobs "$(nproc)" --feature +floatbits --out fuzz_out_bits --shrink-seconds 300 --max-reject-pct 3
+      - name: Fuzz large structs (fields on both sides of every limit of an address form)
+        if: success() || failure()
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+        run: |
+          SEED=${SEED_IN:-$(( 20000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          A64="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib $PWD/build_a64/backend_conf_runner"
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --a64 "$A64" --seed "$SEED" --count 100000000 --seconds 1200 \
+            --size 1 --jobs "$(nproc)" --feature far --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
       - name: Keep the programs of any difference
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -172,6 +189,35 @@ jobs:
         with:
           name: fuzz-jit-settings-found
           path: fuzz_out
+          if-no-files-found: ignore
+
+  hostile-arm64:
+    # Nasty but valid games (tests/hostile/gen_hostile.py) on the interpreter and the AArch64 JIT at levels 0, 1 and 2 under qemu-user: an hour of the random
+    # handful and half an hour of the scenarios a handful never takes (fields far inside elements, maps of texts, calls through handles). The handheld program
+    # runs games of strangers, so the level it is handed out with is looked at every night (docs/planning/plan_ARM_SPEED.md 4.3, points 3 and 4).
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install build deps, cross toolchain and QEMU
+        run: |
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y cmake ninja-build g++ g++-aarch64-linux-gnu qemu-user
+      - name: Build hostile_run for AArch64
+        run: |
+          cmake -G Ninja -S . -B build_a64 -DCMAKE_TOOLCHAIN_FILE=console/linux/toolchain-aarch64-rk3326.cmake -DCMAKE_BUILD_TYPE=Release \
+            -DEMBER_BUILD_VST3=OFF -DEMBER_BUILD_POCKET_NATIVE=ON -DEMBER_POCKET_HEADLESS_ONLY=ON \
+            "-DCMAKE_CROSSCOMPILING_EMULATOR=qemu-aarch64;-cpu;cortex-a35;-L;/usr/aarch64-linux-gnu;-E;LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib"
+          cmake --build build_a64 --target hostile_run -j "$(nproc)"
+      - name: Random programs
+        run: |
+          tests/hostile/run_night_arm.sh -s 5400 -S $(( 300000 + ${GITHUB_RUN_NUMBER} * 10 )) -j "$(nproc)" -o "$PWD/hostile_out" build_a64/hostile_run
+      - name: Keep the programs of any difference
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hostile-arm64-found
+          path: hostile_out
           if-no-files-found: ignore
 
   fuzz-window-compiled:

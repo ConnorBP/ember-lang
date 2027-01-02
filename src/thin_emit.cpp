@@ -38,7 +38,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
-// Deliberate faults for the fuzzer's controls (tools/fuzz/jit_fuzz.py), compiled in only for jit_runner_mut (EMBER_JIT_MUTANTS):
+// Deliberate faults for the controls of tests/emit_places_test.cpp (5: no check of accesses from rbp, 6: none of places that are only named, 7: none of a
+// compare fused with its branch, 8: none of an access through a field address) and of the fuzzer (tools/fuzz/jit_fuzz.py), compiled in only with EMBER_JIT_MUTANTS:
 // 1 the left operand is read into the register the right one lives in, 2 a copied struct or array loses its last byte,
 // 3 a thrown payload enum loses its last eight bytes, 4 a frame does not tell the collector of its last pointer.
 #ifdef EMBER_JIT_MUTANTS
@@ -129,10 +130,12 @@ static int global_scalar_width(const Type* t, int32_t meta_width) {
 
 static void store_rax_to_rbp(X64Emitter& e, int32_t off) {
     // REX.W 89 /r  mod=10 reg=rax(0) rm=rbp(5) -> 48 89 85 <disp32>
+    e.in_frame(Reg::rbp, off, 8);
     e.byte(0x48); e.byte(0x89); e.byte(0x85); e.imm32(off);
 }
 static void load_rbp_to_rax(X64Emitter& e, int32_t off) {
     // REX.W 8B /r mod=10 reg=rax(0) rm=rbp(5) -> 48 8B 85 <disp32>
+    e.in_frame(Reg::rbp, off, 8, /*load=*/true);
     e.byte(0x48); e.byte(0x8B); e.byte(0x85); e.imm32(off);
 }
 static void store_xmm0_to_rbp(X64Emitter& e, int32_t off, const Type* t) {
@@ -186,6 +189,7 @@ struct EmitCtx {
     struct VRegInfo {
         int32_t frame_off = 0;   // 0 = not frame-backed
         const Type* type = nullptr;
+        int32_t place = 0;       // a FieldAddr: the value is the address rbp + place (0: not such a value)
     };
     std::unordered_map<VReg, VRegInfo> vregs;
     VReg rax_vreg = 0;    // which VReg's int value is currently in rax (0 = unknown)
@@ -714,6 +718,43 @@ struct EmitCtx {
     }
 
     // ─── copy_bytes / store_rax_bytes (mirrors CG's helpers) ───
+    // ─── places of the frame that are only named (the accesses themselves are checked by the emitter: X64Emitter::in_frame) ───
+    // The place an instruction names by two numbers, summed in 64 bits: a pair that wraps around 32 bits must not pass as a place inside.
+    int32_t field_place(const ThinInstr& in) const {
+        const int64_t at = int64_t(in.meta.frame_off) + int64_t(in.meta.field_off);
+        if (!JIT_MUT(6)) e.in_frame(Reg::rbp, at, 1);
+        return int32_t(at);
+    }
+    // An access of `span` bytes at [base + disp] where `base` is an address a FieldAddr made: as if the access named the place itself.
+    void check_place_access(VReg base, int64_t disp, int64_t span) const {
+        const auto it = vregs.find(base);
+        if (it != vregs.end() && it->second.place != 0 && !JIT_MUT(8)) e.in_frame(Reg::rbp, int64_t(it->second.place) + disp, span);
+    }
+    static int64_t access_bytes(const Type* ty, int32_t width) {
+        if (ty && ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
+        if (ty && (ty->is_slice || ty->is_lambda)) return 16;
+        return width == 1 || width == 2 || width == 4 ? width : 8;      // as the access is written (load_elem_to_rax, store_rax_elem)
+    }
+    // A result a fusion leaves unwritten: its slot must be a place of the frame all the same, as the store would have asked.
+    void check_unwritten_home(const ThinInstr& in) const {
+        const Type* t = in.meta.type;
+        if (in.meta.frame_off != 0 && !JIT_MUT(7)) e.in_frame(Reg::rbp, in.meta.frame_off, in.op != ThinOp::Cmp && t && t->is_float() && t->prim == Prim::F32 ? 4 : 8);
+    }
+    void check_local_array(const ThinInstr& in) const {       // the base of a local array; with a constant index the element too
+        if (JIT_MUT(6)) return;
+        e.in_frame(Reg::rbp, in.meta.frame_off, 1);
+        if (in.src2 != 0) return;
+        const int64_t w = in.meta.width > 1 ? in.meta.width : 1, far = int64_t(1) << 40, i = in.imm.i;
+        const int64_t at = i > far / w ? far : i < -(far / w) ? -far : int64_t(in.meta.frame_off) + i * w;   // saturated: it must not wrap back into the frame
+        e.in_frame(Reg::rbp, at, w);
+    }
+    void check_backing_array(const ThinInstr& in) const {     // MakeSlice over a local array: every later access is checked against this length only
+        if (JIT_MUT(6)) return;
+        const Type* t = in.meta.type;
+        const Type* el = t && t->elem ? t->elem.get() : nullptr;
+        const int64_t each = el ? std::max<int64_t>(value_bytes(el, structs()), 0) : 1;
+        e.in_frame(Reg::rbp, in.meta.frame_off, in.meta.len < 0 ? -1 : std::max<int64_t>(each * in.meta.len, 1));
+    }
     void copy_bytes(Reg dst_base, int32_t dst_off, Reg src_base, int32_t src_off, int32_t total_bytes) {
         int32_t done = 0;
         while (done < total_bytes) {
@@ -2806,7 +2847,7 @@ struct EmitCtx {
         sub_rsp_stash(total);
         if (hidden) {
             if (hidden_dest_vreg != 0) load_int_vreg(hidden_dest_vreg);
-            else e.lea_reg_mem_disp(Reg::rax, Reg::rbp, hidden_dest_off);
+            else { e.in_frame(Reg::rbp, hidden_dest_off, std::max<int32_t>(value_bytes(in.ret_type, structs()), 1)); e.lea_reg_mem_disp(Reg::rax, Reg::rbp, hidden_dest_off); }
             e.store_reg_mem(Reg::rsp, S0, Reg::rax);
             rax_vreg = 0;
         }
@@ -2931,7 +2972,7 @@ struct EmitCtx {
         // Stage hidden return pointer if needed.
         if (pass_hidden_rdi) {
             if (hidden_dest_vreg != 0) load_int_vreg(hidden_dest_vreg);
-            else e.lea_reg_mem_disp(Reg::rax, Reg::rbp, hidden_dest_off);
+            else { e.in_frame(Reg::rbp, hidden_dest_off, std::max<int32_t>(value_bytes(in.ret_type, structs()), 1)); e.lea_reg_mem_disp(Reg::rax, Reg::rbp, hidden_dest_off); }
             e.store_reg_mem(Reg::rsp, hidden_stage_off, Reg::rax);
             rax_vreg = 0;
         }
@@ -3089,6 +3130,7 @@ struct EmitCtx {
                 load_int_vreg(hidden_dest_vreg);
             } else {
                 // dest is a frame slot (local/temp): lea rax, [rbp + hidden_dest_off]
+                e.in_frame(Reg::rbp, hidden_dest_off, std::max<int32_t>(value_bytes(in.ret_type, structs()), 1));
                 e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(hidden_dest_off);
             }
             e.store_reg_mem(Reg::rsp, 0, Reg::rax);
@@ -3355,10 +3397,14 @@ struct EmitCtx {
         // Reserve the emitter-owned value homes (extends the prologue's frame;
         // enforces the frame ceiling).
         plan_frame();
+        // from here on nothing is read or written outside the frame (only the parameters come from above it)
+        if (!JIT_MUT(5)) e.frame_limit.size = frame_size_eff();
         // prologue
         emit_prologue();
         // param spills + VReg map init
+        e.frame_limit.arguments = true;
         emit_param_spills();
+        e.frame_limit.arguments = false;
         // Linux SysV x64: @obf_keyed CPUID.1:EAX entry gate (after param spills
         // so cpuid's clobber of rax/rcx/rdx is safe).
         if (is_sysv && thf.obf_keyed) {
@@ -3504,6 +3550,7 @@ struct EmitCtx {
                 if (ctx.audio.cmp_branch && ii + 1 == blk.instrs.size() && blk.term.kind == TermKind::Branch &&
                     in.op == ThinOp::Cmp && in.dst != 0 && in.dst == blk.term.cond && use_count(in.dst) == 1 &&
                     !(in.meta.is_f32 != 0 || (in.meta.type && in.meta.type->is_float()))) {
+                    check_unwritten_home(in);
                     const uint8_t cc = emit_int_cmp_flags(in);
                     emit_branch_cc(cc, blk.term, next_id);
                     rax_vreg = 0; xmm0_vreg = 0;
@@ -3739,6 +3786,7 @@ struct EmitCtx {
             const int32_t slice_off = in.meta.data_temp_off != 0 ? in.meta.frame_off : 0;
             if (data_off >= 0 || int64_t(data_off) + int64_t(in.meta.len) > 0)
                 throw std::runtime_error("emit_x64: StringDecrypt data buffer is not inside the frame");
+            e.in_frame(Reg::rbp, data_off, std::max<int64_t>(in.meta.len, 0));
             const int64_t len = in.meta.len;
             const uint8_t key = uint8_t(in.imm.i);
             // r11 = enc source (rodata base + addend)
@@ -3867,6 +3915,7 @@ struct EmitCtx {
             Reg base_reg = Reg::rbp;
             const int32_t load_off = in.src1 != 0 ? in.meta.field_off : in.meta.frame_off;
             if (in.src1 != 0) {
+                check_place_access(in.src1, in.meta.field_off, access_bytes(ty, in.meta.width));
                 load_int_vreg(in.src1);
                 e.mov_reg_reg(Reg::r11, Reg::rax);
                 base_reg = Reg::r11;
@@ -3900,6 +3949,7 @@ struct EmitCtx {
                 // except a lambda whose meta.frame_off is the lowering's
                 // rooted 16-byte home under gc_env (RC24: the env stays a GC
                 // root while the loaded value is live).
+                if (in.src1 != 0 && in.meta.frame_off != 0) e.in_frame(Reg::rbp, in.meta.frame_off, 16);
                 if (in.src1 != 0)
                     home_pair_dst(in.dst, ty, rooted_lambda_home(in, ty) ? in.meta.frame_off : 0);
             } else {
@@ -3932,6 +3982,7 @@ struct EmitCtx {
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
             Reg base_reg = Reg::rbp;
             if (in.src2 != 0) {
+                check_place_access(in.src2, in.meta.frame_off, access_bytes(ty, in.meta.width));
                 load_int_vreg(in.src2);
                 e.mov_reg_reg(Reg::r10, Reg::rax);
             }
@@ -3988,6 +4039,7 @@ struct EmitCtx {
             // distinct side-effecting op so optimization passes cannot mistake
             // an element write for a removable frame spill.
             const Type* ty = in.meta.type ? in.meta.type : vreg_type(in.src1);
+            check_place_access(in.src2, in.meta.frame_off, access_bytes(ty, in.meta.width));
             load_int_vreg(in.src2);
             e.mov_reg_reg(Reg::r10, Reg::rax);
             if (ty && ty->is_float()) {
@@ -4140,6 +4192,7 @@ struct EmitCtx {
                 emit_trap(int(TrapReason::IllegalInstruction),
                           "corrupt thrown payload length at catch entry");
                 e.bind(pl_ok);
+                e.in_frame(Reg::rbp, in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
                 e.store_reg_mem(Reg::rbp, in.meta.data_temp_off, Reg::r8);
                 e.lea_reg_mem_disp(Reg::r9, Reg::rbp, in.meta.data_temp_off + 8);
                 e.lea_reg_mem_disp(Reg::r10, Reg::r14, context_offsets::thrown_payload());
@@ -4188,6 +4241,7 @@ struct EmitCtx {
                 e.store_reg_mem32(Reg::r14, context_offsets::thrown_payload_len(), Reg::rax);
                 copy_bytes(Reg::r14, context_offsets::thrown_payload(), Reg::rbp, in.meta.frame_off, in.meta.len - (JIT_MUT(3) && in.meta.len > 8 ? 8 : 0));
             } else if (in.meta.frame_off != 0 && in.meta.len == 0) {
+                e.in_frame(Reg::rbp, in.meta.frame_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES);
                 e.load_reg_mem(Reg::r8, Reg::rbp, in.meta.frame_off);
                 e.cmp_reg_imm32(Reg::r8, context_t::MAX_THROWN_PAYLOAD_BYTES);
                 Label pl_ok = e.alloc_label();
@@ -4268,6 +4322,7 @@ struct EmitCtx {
                 e.load_reg_mem(Reg::rdx, Reg::r11, goff + 8);
                 if (ty->is_slice) e.add_reg_reg(Reg::rax, Reg::r11);
                 record_dst_rax(in.dst, ty);
+                if (in.meta.frame_off != 0) e.in_frame(Reg::rbp, in.meta.frame_off, 16);      // (the pair gets a home of the emitter's)
                 home_pair_dst(in.dst, ty, 0);
             } else if (ty && ty->is_float()) {
                 // Exact width: an f32 global reads 4 bytes (not 8 — a packed f32
@@ -4364,6 +4419,7 @@ struct EmitCtx {
             Reg src_base = Reg::rbp; int32_t src_off = in.meta.field_off;
 
             if (dst_is_vreg) {
+                if (len > 0) check_place_access(in.dst, 0, len);
                 load_int_vreg(in.dst);                // hidden ptr -> rax
                 e.mov_reg_reg(Reg::r11, Reg::rax);    // r11 = dest ptr
                 dst_base = Reg::r11; dst_off = 0;
@@ -4466,13 +4522,14 @@ struct EmitCtx {
         // ── addresses / aggregates ──
         case ThinOp::FieldAddr: {
             // lea rax, [rbp + meta.frame_off + meta.field_off]
-            int32_t addr = in.meta.frame_off + in.meta.field_off;
+            const int32_t addr = field_place(in);
             e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(addr); // lea rax, [rbp+addr]
             record_dst_rax(in.dst, in.meta.type);
             if (in.meta.frame_off != 0 && in.dst != 0) {
                 store_rax_to_rbp(e, in.meta.frame_off);
                 vregs[in.dst].frame_off = in.meta.frame_off;
             }
+            if (in.dst != 0) vregs[in.dst].place = addr;
             break;
         }
         case ThinOp::IndexAddr: {
@@ -4511,6 +4568,7 @@ struct EmitCtx {
                 // because the LEA destination is r11 (the old 0x48 prefix
                 // encoded rbx, leaving r11 uninitialized and making StoreAddr
                 // write through a garbage pointer).
+                check_local_array(in);
                 e.byte(0x4C); e.byte(0x8D); e.byte(0x9D); e.imm32(in.meta.frame_off); // lea r11, [rbp+frame_off]
             }
             e.add_reg_reg(Reg::r11, Reg::rcx);  // r11 = base + index*width
@@ -4678,6 +4736,7 @@ struct EmitCtx {
                 }
                 e.mov_reg_reg(Reg::rax, Reg::r11);
             } else {
+                check_backing_array(in);
                 e.byte(0x48); e.byte(0x8D); e.byte(0x85); e.imm32(in.meta.frame_off); // lea rax, [rbp+frame_off]
             }
             mov_imm64(Reg::rdx, int64_t(in.meta.len));
@@ -4690,7 +4749,7 @@ struct EmitCtx {
         }
         case ThinOp::StructLitInit: {
             // store src1 (field value) at [rbp + meta.frame_off + meta.field_off]
-            int32_t addr = in.meta.frame_off + in.meta.field_off;
+            const int32_t addr = field_place(in);
             const Type* ft = in.meta.type;
             if (ft && ft->is_float()) {
                 load_float_vreg(in.src1);
@@ -4713,7 +4772,7 @@ struct EmitCtx {
         }
         case ThinOp::ArrayLitInit: {
             // store src1 (element value) at [rbp + meta.frame_off + meta.field_off]
-            int32_t addr = in.meta.frame_off + in.meta.field_off;
+            const int32_t addr = field_place(in);
             const Type* et = in.meta.type;
             if (et && et->is_float()) {
                 load_float_vreg(in.src1);
@@ -5175,6 +5234,7 @@ struct EmitCtx {
         const bool f64 = !in.meta.is_f32;
         const Type* sty = st.meta.type ? st.meta.type : in.meta.type;
         if (!sty || !sty->is_float() || (sty->prim == Prim::F64) != f64) return false;
+        check_unwritten_home(in);
         if (ra_fp_promoted_frame(st.meta.frame_off)) {
             const auto fp = ra_fp_frame(st.meta.frame_off);
             if (fp.is_f64 != f64) return false;
@@ -5198,6 +5258,7 @@ struct EmitCtx {
         const Type* sty = st.meta.type ? st.meta.type : ty;
         if (!ty || !sty || ty->is_float() || sty->is_float() || is_pair_type(ty) || is_pair_type(sty)) return false;
         if (needs_int_norm(ty) || needs_int_norm(sty)) return false;
+        check_unwritten_home(in);
         if (ra_promoted_frame(st.meta.frame_off)) {
             const Reg dst_r = ra_frame_reg(st.meta.frame_off);
             if (in.op == ThinOp::Shl || in.op == ThinOp::Shr) {
@@ -5251,6 +5312,7 @@ struct EmitCtx {
                 return false;
             }
         }
+        for (size_t k = ii; k < n; ++k) check_unwritten_home(blk.instrs[k]);
         uint8_t cc = emit_int_cmp_flags(p);
         if (invert) cc ^= 1;
         emit_branch_cc(cc, blk.term, next_id);

@@ -486,8 +486,8 @@ inline bool valid_codegen_spec(const std::string& spec, std::string* err) {
 }
 
 // What a host does when nobody said anything more specific: `flag` (the value of --jit-level, null or empty when not given), else the
-// environment variable EMBER_JIT_LEVEL, else the build's default (the CMake option EMBER_JIT_LEVEL_DEFAULT, 0 until the list in
-// plan_ARM_SPEED 4.3 is done). The result is not checked: pass it to valid_codegen_spec.
+// environment variable EMBER_JIT_LEVEL, else the build's default (the CMake option EMBER_JIT_LEVEL_DEFAULT: 0, and 2 in the
+// programs handed out for handhelds, plan_ARM_SPEED.md section 12). The result is not checked: pass it to valid_codegen_spec.
 std::string resolve_codegen_spec(const char* flag);
 
 // "0", "1", "2" or "custom": the name of a level, for the backend and PERF lines.

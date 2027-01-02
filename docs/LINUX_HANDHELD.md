@@ -24,7 +24,7 @@ Ember Pocket runs natively on Linux handhelds (including RK3326 ArkOS / ROCKNIX 
   +-----------------------+
 ```
 
-Because `console/core` executes Ember scripts through the portable C++17 ThinIR interpreter (`src/thin_interp.cpp`), `ember_pocket_native` runs identically on `aarch64`, `x86_64`, and macOS without JIT or executable memory requirements.
+`ember_pocket_native` runs identically on `aarch64`, `x86_64` and macOS. Games run as machine code where the machine allows it (see "The machine code of the games"), and on the portable C++17 ThinIR interpreter (`src/thin_interp.cpp`) everywhere else; both give the same result, unit by unit.
 
 ## Building
 
@@ -110,6 +110,21 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build_linux/ember_pocket_native \
   --scripts-dir ./console/carts \
   --ticks 40 --seed 42 --dump-ppm /tmp/frame.ppm
 ```
+
+## The machine code of the games (`--jit-level`)
+
+The program turns a game into machine code when it loads it. How that code is written is the level: 0 is the plain way, 2 the lean one, which needs about half the time a tick on
+the Cortex-A35 (Ridge Run on the ANS13: 1.28 ms a tick at level 0, 0.57 at level 2). The games are the same at every level, unit by unit and picture by picture.
+
+- **The programs handed out for handhelds take level 2 by themselves**: the one of `tools/build_handheld_runtime.sh` (the web editor's "Export for handheld", the ArkOS folder) and the
+  one in the PortMaster zip of a release. Every other build takes level 0, as before: `-DEMBER_JIT_LEVEL_DEFAULT=0|1|2` at the configure step says which. A build of your own for a handheld
+  needs `-DEMBER_JIT_LEVEL_DEFAULT=2`, or the line below.
+- **The way back for a player:** a text file `emberpocket/ember.conf` with the line `EMBER_JIT_LEVEL=0`. The start scripts of the ArkOS, ANS13 and PortMaster packages read it (they never
+  run it). On the command line `--jit-level N` beats the variable. The `backend:` line in `emberpocket/log.txt` names the level: `backend: jit-arm64 level 2`.
+- **After a crash the program goes back by itself:** a game that crashed the program at level 2 is started at level 0 from then on, whatever the setting says. If it crashes there, too, it
+  runs on the interpreter once, and after a second crash for good. A new version of the program or of the game starts at the top again; `--jit-retry` does so at once.
+- A game that makes a mistake (an index outside an array, endless recursion, too much work) is no crash: it stops with its message, line and column, the same at every level, and the
+  program stays open.
 
 ## Display and Handheld Scaling
 

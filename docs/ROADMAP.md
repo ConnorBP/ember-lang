@@ -4455,6 +4455,16 @@ Open points: `TODO.md`, same title.
 
 Open points: `TODO.md`, "Functions the interpreter did not decode".
 
+## The Fast Machine Code on Every Handheld (2027-01-02)
+
+- **What is new:** the program for handhelds runs games with the lean machine code (level 2) by itself. A tick takes about half the time: Ridge Run 1.28 to 0.57 ms, Wildfire Karts 1.35 to 0.60. The games are the same, picture by picture. Who wants the old way writes one line into `ember.conf`; a game that crashes goes back by itself.
+- **Why only now:** it was ready on 2026-12-23, and the plan had written down before what must be true first. The list took ten days, and working through it was worth more than the switch: see `docs/planning/plan_ARM_SPEED.md`, section 12.
+- **Lesson about random programs:** they only test what their author thought of making. Ours had made millions of programs, and not one struct above about 200 bytes, so a whole kind of instruction was never written by any of them. Ask of every generator: which limits of the machine does it never reach? Those go into the list of `gen_far.py` and `gen_limits.py`.
+- **Lesson about a second judge:** the table of cases found what it was made for. What nobody had thought of was found by the reader of the finished machine code, which knows nothing of the table.
+- **Lesson about a bench:** a script that reads a value the program does not print reported "0 ms, none slower". A missing number must be a failure, never a zero.
+
+Open points: `TODO.md`, same title.
+
 ## Open Points From "The Twenty Most Worth Doing" (2027-01-02)
 Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/open-twenty`).
 - **The handheld's sound** was named twice by the user in December, as chunky and as duller than the web's. Measured again over whole games, both are over: every note starts at its own sample, and the handheld is within 0.2 to 0.4 dB of the page in every game of ours. What was left was only to be heard in tunes that other people write, and in a game that stumbles. Both are repaired.

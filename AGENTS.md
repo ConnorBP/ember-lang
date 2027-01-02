@@ -51,7 +51,7 @@ ctest --test-dir /tmp/ember-build -E 'linux_console_headless|linux_market_live|q
 Key CMake options:
 - `EMBER_BUILD_POCKET_NATIVE=ON` (`EMBER_BUILD_LINUX_CONSOLE` is a deprecated alias)
 - `EMBER_POCKET_HEADLESS_ONLY=ON` (skip SDL2; `EMBER_LINUX_HEADLESS_ONLY` is a deprecated alias)
-- `EMBER_JIT_LEVEL_DEFAULT=0|1|2`
+- `EMBER_JIT_LEVEL_DEFAULT=0|1|2` (0; the programs handed out for handhelds are built with 2: `tools/build_handheld_runtime.sh`, the PortMaster zip in `release.yml`)
 - `ENABLE_FUZZERS=ON` (requires Clang for C and CXX; enables ASan/UBSan + `-UNDEBUG`)
 - `EMBER_BUILD_VST3=ON|OFF`, `EMBER_FILTER_LAB=ON|OFF`, `EMBER_WASM_INTERP=ON`
 

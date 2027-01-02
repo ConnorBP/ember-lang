@@ -14,6 +14,8 @@
 #             at most 12 lines and still show the difference.
 #   hot       programs in the shape of a game's inner loops (gen_hot.py), seeds 1..1000, for the interpreter's decoded instructions: no
 #             difference, at least 950 compared on the interpreter, the JIT and the WebAssembly module, every decoded function audited.
+#   far       programs with large structs (gen_far.py), seeds 1..250: fields on both sides of every limit of an address form
+#   far_controls  a back end that is wrong only at such an offset must be found in them
 #   hot_controls  each deliberate fault of the interpreter's decoder that such programs can show must be found in them (the others, which only
 #             hand-made ThinIR can show, are in tests/interp_bytecode_test.cpp).
 #   quick     the first 150 seeds only (a few seconds; for a change to the generator).
@@ -29,7 +31,7 @@ if [ -z "$NODE" ]; then
   export NODE
 fi
 [ -n "$NODE" ] && [ -x "$NODE" ] || { echo "run_fuzz_ci: no node"; exit 77; }
-[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|bits|controls|shrink|hot|hot_controls|quick BUILD_DIR"; exit 2; }
+[ -n "$build" ] || { echo "usage: run_fuzz_ci.sh fixed|bits|controls|shrink|hot|hot_controls|far|far_controls|quick BUILD_DIR"; exit 2; }
 tmp=$(mktemp -d)
 JOBS=${FUZZ_JOBS:-3}   # three processes at most unless FUZZ_JOBS says otherwise
 fail=0
@@ -125,6 +127,22 @@ hot)
   rc=$?
   [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL hot run exit $rc"; fail=1; }
   ;;
+far)
+  # programs with large structs (gen_far.py): every back end must take nearly all of them
+  "$PY" "$here/fuzz.py" run --build "$build" --feature far --seed 1 --count 250 --jobs "$JOBS" --out "$tmp/out" \
+        --min-compared 245 --max-reject-pct 2 --no-shrink --floor interp=230 --floor jit=230 --floor jit2=230 --floor wasm=215
+  rc=$?
+  [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL far run exit $rc"; fail=1; }
+  ;;
+far_controls)
+  # an emitter that puts the length of a slice 64 bytes behind its pointer instead of 8 when the field stands more than 255 bytes inside an element:
+  # load and store agree with each other, so only what the wrong place held before shows it. The general programs never get there; these must.
+  "$PY" "$here/fuzz.py" run --build "$build" --feature far --mutant 27 --seed 1 --count 40 --jobs "$JOBS" --out "$tmp/o_m27" --no-shrink > "$tmp/c_m27.log" 2>&1
+  rc=$?
+  n=$(sed -n 's/^.*; differences \([0-9]*\) in .*$/\1/p' "$tmp/c_m27.log")
+  if [ $rc -ne 1 ] || [ "${n:-0}" -lt 8 ]; then echo "run_fuzz_ci: FAIL fault 27 gave exit $rc and ${n:-no} differences in 40 programs, wanted 1 and at least 8"; tail -3 "$tmp/c_m27.log"; fail=1
+  else echo "run_fuzz_ci: ok fault 27 is found in $n of 40 programs"; fi
+  ;;
 hot_controls)
   for m in 3 4 5 6 8 10; do   # interp_bc::BcFault
     "$PY" "$here/fuzz.py" run --build "$build" --feature hot --interp-fault $m --seed 1 --count 200 --stop-after 1 --jobs "$JOBS" --out "$tmp/o_$m" --no-shrink > "$tmp/h_$m.log" 2>&1
@@ -149,7 +167,7 @@ shrink)
   fi
   ;;
 *)
-  echo "usage: run_fuzz_ci.sh fixed|bits|controls|shrink|hot|hot_controls|quick BUILD_DIR"; exit 2 ;;
+  echo "usage: run_fuzz_ci.sh fixed|bits|controls|shrink|hot|hot_controls|far|far_controls|quick BUILD_DIR"; exit 2 ;;
 esac
 [ $fail -eq 0 ] && echo "run_fuzz_ci: $mode PASS" || echo "run_fuzz_ci: $mode FAIL"
 exit $fail
