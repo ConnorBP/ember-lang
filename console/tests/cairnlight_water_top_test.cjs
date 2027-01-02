@@ -128,7 +128,7 @@ const count = (f, cs, x0, x1) => { let n = 0; for (let y = 62; y < 100; y++) for
     }
     return r;
   };
-  const calm = await foam(WAVES, 0), high = await foam(WAVES, 1), NEAR = WAVES.replace(' - max(0.13 - far * 0.01, 0.0)', '').replace('clamp(1.6 - row, 0.0, 0.5)', '0.5').replace('mix(far * far * 0.00008, row * row, c * c)', '0.5'); if (NEAR === WAVES) throw new Error('control');
+  const calm = await foam(WAVES, 0), high = await foam(WAVES, 1), NEAR = WAVES.replace(' + max(0.13 - far * 0.01, 0.0)', '').replace('clamp(1.6 - row, 0.0, 0.5)', '0.5').replace('mix(far * far * 0.00008, row * row, c * c)', '0.5'); if (NEAR === WAVES) throw new Error('control');
   check(calm.all === 0, 'foam: none on a pond, a lake or a river (' + calm.all + ' pixels in 40 looks)');
   check(high.all > 200 && high.near === 0 && high.thick * 100 < high.all, 'foam: on the open sea there are thin lines, none within eight blocks (' + high.near + ' pixels), ' + high.thick + ' pixels thicker than three, of ' + high.all + ' pixels');
   const wild = await foam(NEAR, 1); check(!(wild.near === 0 && wild.thick * 100 < wild.all), 'control: without the rule for the near FAILS (' + wild.near + ' near, ' + wild.thick + ' thick)');

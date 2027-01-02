@@ -4,7 +4,7 @@
 //   field   200 places, heights, looks and hours, by swell and wind of every strength: the sky's share, the slope and the pull of the waves have no jump and no crease between a place of the
 //           picture and one a 32nd of a pixel beside it (a jump keeps its size however short the step gets); control: a swell with folded crests (1 - 2 |sin|, its slope changes sign there), as the first draft had it
 //   time    the same from one picture to the next: nothing pops; control: a clock that starts again
-//   river   both again in rivers that run another way every eight blocks (far wilder than the game's); control: one look upstream alone, which begins anew where one sees it
+//   river   both again in rivers that run another way every eight blocks (far wilder than the game's); control: a river whose ripples do not lie down where a look begins anew
 //   depth   in the game, over a shelf with a straight edge, on the bank and in running water: every step of the waves is seen in shallow water as in deep; control: the rule of the first draft
 //   edge    the edge of the shallows over that shelf is bent by the waves; control: without their pull it is the straight border of the blocks
 // ASCII only. Prints "cairnlight_water_seam_test: PASS".
@@ -115,7 +115,7 @@ function bend(f) {
   const RIVER = (w) => mini(w).replace('    g_n += 1;', '    g_n += 1; gl_rv = 1; for (let mut i: i64 = 0; i < 256; i += 1) { gl_wat[i] = (1 + rnd(15) + (1 + rnd(15)) * 16) as u8; }');
   const r = await field(CLOCKED, 120, RIVER);
   check(r.space === 0 && r.time === 0, 'river: over 120 places in winding rivers no pixel jumps (' + r.space + '), nothing pops (' + r.time + ')');
-  const c3 = await field(edit(CLOCKED, '- u) * m)', '- u) * 0.0)'), 40, RIVER); check(!(c3.space === 0 && c3.time === 0), 'control: with one look upstream alone it FAILS (' + c3.space + ', ' + c3.time + ' pixels in 40 views)');
+  const c3 = await field(edit(CLOCKED, 'calm = 1.0 - min(sp * 20.0, 1.0) * max(1.0 - min(k, 1.0 - k) * 8.0, 0.0);', ''), 40, RIVER); check(!(c3.space === 0 && c3.time === 0), 'control: where the ripples do not lie down when a look begins anew it FAILS (' + c3.space + ', ' + c3.time + ' pixels in 40 views)');
   let bad = 0, was = 0, water = 0;
   for (const v of VIEWS) { bad += count(await shelf(SHOW_BAD(REAL), v), 10); was += count(await shelf(SHOW_BAD(FIRST_RULE(REAL)), v), 10); water += count(await shelf(REAL, v), 15); }
   check(water > 15000 && bad === 0, 'depth: over a shelf and beside it every step of the waves is seen (' + bad + ' pixels where one is lost, of ' + water + ' of water)');

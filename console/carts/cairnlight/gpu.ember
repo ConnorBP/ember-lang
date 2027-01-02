@@ -426,13 +426,16 @@ fn land(x: f32, y: f32) -> i64 {
             if (h.land == 0 && gl_solid(h.x, h.y, h.z + ov) > 0.5) { e = min(e, ev); }
             if (run > 0) { e = e * 2.0; }          // (a brook has narrow foam)
             if (e > 0.5 && h.land == 0 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
-            // how much water lies below the hit, along the ray bent downward by the water (water_floor). The waves pull the place about, so the edge of the shallows is bent and broken by
+            // how much water lies below the hit, along the ray bent downward by the water (bed_at): the look three blocks deep comes first, and where it finds water it is deep and nothing more is asked. The light of the
+            // shallows fades out with the distance and is not asked for beyond. The waves pull the place about, so the edge of the shallows is bent and broken by
             // them and never the straight border of a block. Nobody asks where the water is all sky. PLAIN reads nothing: the half cell next to land is the shallow step, the rest deep
             let mut fl: i64 = plain && e < 0.5 ? 3456 : 0;
             let kk: f32 = 0.75 / max(0.0 - d.y, 0.08);
             let sx: f32 = clamp(d.x * kk, 0.0 - 1.5, 1.5) + w.sway * 0.8;
             let sz: f32 = clamp(d.z * kk, 0.0 - 1.5, 1.5) + w.sway * 0.6;
-            if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); }
+            if (!plain && h.land == 0 && tone < 0.62 && h.far < 24.0 && bed_at(h.at.x + sx * 2.5, h.y - 2, h.at.z + sz * 2.5) != 0) {
+                let i = bed_at(h.at.x + sx * 0.5, h.y, h.at.z + sz * 0.5); fl = (bed_at(h.at.x + sx * 1.5, h.y - 1, h.at.z + sz * 1.5) != 0 ? 1792 : 896) + (i != 0 ? 1024 + i : 0);
+            }
             let bed: i64 = fl & 127;
             // one noise for two things: it cuts the foam into two flat steps, and close by it lets the ground show through in patches that lie still on it
             let mut ns: f32 = 0.5;
@@ -443,7 +446,7 @@ fn land(x: f32, y: f32) -> i64 {
                 b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
             } else {
                 // the depth only tints the water, TIDE, lighter where it is shallow: the waves run through every step of it
-                b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
+                b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp((24.0 - h.far) * 0.1250, 0.0, 1.0));
                 let mut showed: bool = false;
                 if (!plain && h.land == 0 && h.far < 18.0 && fl != 0 && tone < 0.62) {
                     let wd: f32 = h.at.y - h.y as f32;
