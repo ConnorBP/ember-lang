@@ -140,7 +140,7 @@ Their controls switch the two repairs off (`BF_NoFetch`, `BF_WideLoad`): then su
 | `console_abi_test.cjs`, `cairnlight_test.cjs --hashes`, `scoreboards_test.cjs` and others of the web gate | both web modules against the pictures on record | pass |
 | 40 ctests that run the interpreter or the console core (collector, traps, recursion, hostile programs, console with interpreter and JIT) | | 39 pass; `backend_conf_mutants` (faults of the WebAssembly emitter) was cut off on the full machine and is left to the CI |
 
-| every budget and every depth of calls (after 2.1) | 237 programs that held a function which was not decoded before and 170 others, at every budget up to their whole cost: result, units, trap with place, operands and callers, globals, against the interpreter of before the rewrite | @SWEEP@ |
+| every budget and every depth of calls (after 2.1) | 237 programs that held a function which was not decoded before and 170 others, at every budget up to their whole cost: result, units, trap with place, operands and callers, globals, against the interpreter of before the rewrite | 3,705,402 runs of each, also with an epoch held: equal, but for the start bytes of a NaN in the globals of 13 programs, which the joined language repairs changed on purpose |
 
 The controls: twelve deliberate faults of the decoder (`interp_bc::BcFault`: a value read after its place was written, a branch with the wrong sense, a length one
 too large, a lost budget check, ...). Each must be seen by a hand-made function, and each that the language can show by the random programs too.
