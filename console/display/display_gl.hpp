@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -182,7 +183,12 @@ class DisplayGl : public Sink {
     int u_cells = -1, u_halo = -1, u_wide = -1, u_v = -1, u_gap = -1;      // win, flat
     int u_tex = -1;                                                        // blit
     int u_xf = -1;                                                         // blit
+    struct Held { int loc = -1; size_t n = 0; uint8_t v[20] = {}; };
+    std::vector<Held> held;                                                // what its uniforms hold
+    bool stands(int loc, const void* v, size_t n);                         // true when it holds v already; else it is noted
   };
+  void set_i(Prog& p, int loc, int v);                                     // (the program is the one in use)
+  void set_f(Prog& p, int loc, std::initializer_list<float> v);
   bool compile(unsigned type, const std::string& src, unsigned& out, std::string& err);
   bool make_prog(const char* what, const std::string& vs, const std::string& fs, Prog& p, std::string& err);
   ProgramCache::Key cache_key(const std::string& vs, const std::string& fs) const;
@@ -194,8 +200,8 @@ class DisplayGl : public Sink {
   void bind_vertices();
   void upload_lut(const uint8_t* lut);
   void upload_table(const PresetDef& P);
-  void cell_uniforms(const Prog& p, double level, double plane);
-  void sum_uniforms(const Prog& p, unsigned src, const PassPlan& pl);
+  void cell_uniforms(Prog& p, double level, double plane);
+  void sum_uniforms(Prog& p, unsigned src, const PassPlan& pl);
   void blit(unsigned tex, const float xf[4]);
   bool can_dispatch();
   bool make_halo_compute(bool compare);

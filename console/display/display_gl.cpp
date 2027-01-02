@@ -529,17 +529,17 @@ void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   bind(kTexUnitLut, t_lut_);
   bind(kTexUnitLvl, lvl);
   const GLint mode[4] = {(GLint)pl.u_level, pl.u_plane > 0.5 ? 1 : 0, pl.wide ? 1 : 0, cells ? 1 : 0};
-  g_.Uniform4iv(cs_mode_, 1, mode);
-  g_.Uniform1i(cs_glow_, glow_mask_);
+  if (!cs_p_.stands(cs_mode_, mode, sizeof mode)) g_.Uniform4iv(cs_mode_, 1, mode);
+  set_i(cs_p_, cs_glow_, glow_mask_);
   float w[2][5] = {};
   for (int l = 0; l < (pl.wide ? 2 : 1); ++l) {
     for (int i = 0; i < 5; ++i) w[l][i] = (float)(l ? pl.w2 : pl.w1)[i];
   }
   if (cs_fault_) w[0][0] *= 0.8f;
-  g_.Uniform1fv(cs_w1_, 5, w[0]);
-  g_.Uniform1fv(cs_w2_, 5, w[1]);
+  if (!cs_p_.stands(cs_w1_, w[0], sizeof w[0])) g_.Uniform1fv(cs_w1_, 5, w[0]);
+  if (!cs_p_.stands(cs_w2_, w[1], sizeof w[1])) g_.Uniform1fv(cs_w2_, 5, w[1]);
   const double k = pl.u_k1 + pl.u_k2;
-  g_.Uniform2f(cs_p_.u_k, (float)(pl.u_k1 / k), (float)(pl.u_k2 / k));
+  set_f(cs_p_, cs_p_.u_k, {(float)(pl.u_k1 / k), (float)(pl.u_k2 / k)});
   g_.BindBase(SHADER_STORAGE_BUFFER, 0, cs_buf_);
   g_.BindImage(0, cs_halo_[cs_at_], 0, FALSE_, 0, WRITE_ONLY, RGBA8);
   g_.BindImage(1, cs_cells_[cs_at_], 0, FALSE_, 0, WRITE_ONLY, RGBA8);
@@ -727,23 +727,48 @@ bool DisplayGl::ensure_composite(int s) {
   return comp_ok_;
 }
 
-void DisplayGl::cell_uniforms(const Prog& p, double level, double plane) {
-  g_.Uniform1i(p.u_idx, kTexUnitIdx);
-  g_.Uniform1i(p.u_lut, kTexUnitLut);
-  g_.Uniform1i(p.u_lvl, kTexUnitLvl);
-  g_.Uniform1f(p.u_level, (float)level);
-  g_.Uniform1f(p.u_plane, (float)plane);
+// A uniform belongs to its program, and nobody else sets these: what stands already is not handed to the driver again (it would copy the program's whole block for the next draw).
+bool DisplayGl::Prog::stands(int loc, const void* v, size_t n) {
+  for (Held& h : held)
+    if (h.loc == loc) {
+      if (h.n == n && std::memcmp(h.v, v, n) == 0) return true;
+      h.n = n;
+      std::memcpy(h.v, v, n);
+      return false;
+    }
+  Held h;
+  h.loc = loc;
+  h.n = n;
+  std::memcpy(h.v, v, n);
+  held.push_back(h);
+  return false;
+}
+void DisplayGl::set_i(Prog& p, int loc, int v) { if (!p.stands(loc, &v, sizeof v)) g_.Uniform1i(loc, v); }
+void DisplayGl::set_f(Prog& p, int loc, std::initializer_list<float> v) {
+  if (p.stands(loc, v.begin(), v.size() * sizeof(float))) return;
+  const float* f = v.begin();
+  if (v.size() == 1) g_.Uniform1f(loc, f[0]);
+  else if (v.size() == 2) g_.Uniform2f(loc, f[0], f[1]);
+  else g_.Uniform4f(loc, f[0], f[1], f[2], f[3]);
+}
+
+void DisplayGl::cell_uniforms(Prog& p, double level, double plane) {
+  set_i(p, p.u_idx, kTexUnitIdx);
+  set_i(p, p.u_lut, kTexUnitLut);
+  set_i(p, p.u_lvl, kTexUnitLvl);
+  set_f(p, p.u_level, {(float)level});
+  set_f(p, p.u_plane, {(float)plane});
 }
 
 // What P2 and P3 have in common: the texture they read, the table, the weights of level 1.
-void DisplayGl::sum_uniforms(const Prog& p, unsigned src, const PassPlan& pl) {
+void DisplayGl::sum_uniforms(Prog& p, unsigned src, const PassPlan& pl) {
   g_.UseProgram(p.id);
   bind(0, src);
-  g_.Uniform1i(p.u_src, 0);
+  set_i(p, p.u_src, 0);
   bind(1, t_tab_);
-  g_.Uniform1i(p.u_tab, 1);
-  g_.Uniform1f(p.u_w0, (float)pl.w1[0]);
-  g_.Uniform4f(p.u_w, (float)pl.w1[1], (float)pl.w1[2], (float)pl.w1[3], (float)pl.w1[4]);
+  set_i(p, p.u_tab, 1);
+  set_f(p, p.u_w0, {(float)pl.w1[0]});
+  set_f(p, p.u_w, {(float)pl.w1[1], (float)pl.w1[2], (float)pl.w1[3], (float)pl.w1[4]});
 }
 
 void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* plane) {
@@ -853,7 +878,7 @@ void DisplayGl::small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   const double k = pl.u_k1 + pl.u_k2;
   into(have_cells ? halo_.fbo : down_.fbo, 0, have_cells ? 80 : 81, 72);    // P3
   sum_uniforms(down_p_, across_.tex, pl);
-  g_.Uniform2f(down_p_.u_k, (float)(pl.u_k1 / k), (float)(kHaloLevel2 * pl.u_k2 / k));
+  set_f(down_p_, down_p_.u_k, {(float)(pl.u_k1 / k), (float)(kHaloLevel2 * pl.u_k2 / k)});
   g_.draw(TRIANGLE_STRIP, 0, 4);
   if (have_cells) halo_src_ = halo_.tex;
 }
@@ -861,21 +886,21 @@ void DisplayGl::small_passes(const PassPlan& pl, unsigned idx, unsigned lvl, boo
 // P4: the picture of the last draw() over the whole viewport in force
 void DisplayGl::draw_window() {
   const PassPlan& pl = last_;
-  const Prog& p = pl.bloom ? win_ : flat_;
+  Prog& p = pl.bloom ? win_ : flat_;
   const bool fx = pl.u_fx > 0;
   g_.UseProgram(p.id);
   // Cells and halo lie in textures of their own size (a fused picture's, the dispatch's, the processor's), or both in the left two thirds of the passes' targets.
   const bool own = cells_src_ != 0;
   bind(0, own ? cells_src_ : first_.tex);
-  g_.Uniform1i(p.u_cells, 0);
-  g_.Uniform1f(p.u_wide, own ? 1.0f : 2.0f / 3.0f);
+  set_i(p, p.u_cells, 0);
+  set_f(p, p.u_wide, {own ? 1.0f : 2.0f / 3.0f});
   if (pl.bloom) {
     bind(1, halo_src_ ? halo_src_ : down_.tex);
-    g_.Uniform1i(p.u_halo, 1);
+    set_i(p, p.u_halo, 1);
   }
-  g_.Uniform2f(p.u_v, fx ? (float)pl.u_vig : 0.0f, (float)pl.u_gain);
+  set_f(p, p.u_v, {fx ? (float)pl.u_vig : 0.0f, (float)pl.u_gain});
   const double lit = 1 - (fx ? pl.u_gap : 0.0);
-  g_.Uniform4f(p.u_gap, (float)(1 / pl.u_s), (float)lit, (float)std::sqrt(lit), (float)(pl.u_k1 + pl.u_k2));
+  set_f(p, p.u_gap, {(float)(1 / pl.u_s), (float)lit, (float)std::sqrt(lit), (float)(pl.u_k1 + pl.u_k2)});
   g_.draw(TRIANGLES, 4, n_verts_ - 4);
 }
 
@@ -910,8 +935,8 @@ bool DisplayGl::update_border_rect(const uint32_t* abgr, int W, int x0, int y0, 
 
 void DisplayGl::blit(unsigned tex, const float xf[4]) {
   bind(0, tex);
-  g_.Uniform1i(blit_.u_tex, 0);
-  g_.Uniform4f(blit_.u_xf, xf[0], xf[1], xf[2], xf[3]);
+  set_i(blit_, blit_.u_tex, 0);
+  set_f(blit_, blit_.u_xf, {xf[0], xf[1], xf[2], xf[3]});
   g_.draw(TRIANGLE_STRIP, 0, 4);
 }
 
@@ -937,8 +962,8 @@ void DisplayGl::draw_border(int W, int H, int x, int y, int w, int h) {
     g_.VertexAttribPointer(0, 2, FLOAT, 0, 0, nullptr);
     g_.UseProgram(blit_.id);
     bind(0, border_tex_);
-    g_.Uniform1i(blit_.u_tex, 0);
-    g_.Uniform4f(blit_.u_xf, 1, -1, 0, 1);                                    // texture row 0 is the window's top
+    set_i(blit_, blit_.u_tex, 0);
+    set_f(blit_, blit_.u_xf, {1, -1, 0, 1});                                    // texture row 0 is the window's top
     g_.draw(TRIANGLES, 0, n_border_verts_);
   }
   g_.BindBuffer(ARRAY_BUFFER, verts_);

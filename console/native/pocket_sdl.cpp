@@ -2438,6 +2438,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             // tick nothing, and events are read at the top of the turn that ticks. 0.1 to 0.2 ms a frame (plan_ARM_SPEED.md open question 3).
             const double rest = tick_sec - accum;
             if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
+        } else if (!overlap_pending && !fixed_step && running) {
+            // The picture is out (or needed none) and the next tick is not due: wait for it here. The turn that would find this out first asks the system for events, the pads for their
+            // state and the driver for its health, and the turn that ticks asks it all again: on the handheld 0.1 ms of the processor for each picture.
+            const double rest = tick_sec - accum - double(SDL_GetPerformanceCounter() - prev_counter) / freq;
+            if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
         }
     }
 
