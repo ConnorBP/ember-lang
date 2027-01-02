@@ -95,13 +95,13 @@ function createLeaderboardStore(opts) {
     return { ok: true };
   }
 
-  // A game of the site has the boards of the table; another cart those its text names, those it has, and a few whose names it makes while it runs.
-  function boardIsOpen(slug, board, rule, rec, cartText) {
+  // A game of the site has the boards of the table; another cart those its text names, those it has, and some whose names it makes while it runs.
+  function boardIsOpen(slug, board, rule, rec, cartText, ip) {
     if (rule) return true;
     if (rec.created && !R.isShippedName(slug)) return true;
     if (!cartText && R.isShippedName(slug)) return false;
     const named = R.textNamesBoard(cartText, board);
-    return named === 'yes' || (named === 'maybe' && listBoards(slug).length < R.MAX_BOARDS_MADE);
+    return named === 'yes' || (named === 'maybe' && listBoards(slug).length < R.MAX_BOARDS_MADE && rates.take('names:' + R.homeOf(ip), R.BOARDS_OF_A_SENDER, 24 * 3600000));
   }
 
   function getEntries(slug, board, limit) {
@@ -122,7 +122,7 @@ function createLeaderboardStore(opts) {
     }
 
     const rec = loadBoard(slug, board);
-    if (!boardIsOpen(slug, board, rule, rec, cartText)) return { ok: false, status: 400, error: 'this game has no such board' };
+    if (!boardIsOpen(slug, board, rule, rec, cartText, ip)) return { ok: false, status: 400, error: 'this game has no such board' };
     // The table says which way round a board is; that of another cart is fixed by the first score that creates it.
     const higherIsBetter = rule ? rule.best !== 'low' : ((!rec.created && sub.higher !== undefined) ? sub.higher : rec.higher_is_better);
     const up = upsertLeaderboardEntry(rec.entries, {

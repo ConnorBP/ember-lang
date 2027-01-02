@@ -15,7 +15,7 @@
 // controls) on the servers of another copy of the repository. Prints `market_boards_test: PASS` or exits 1.
 const fs = require('fs');
 const path = require('path');
-const { World, pass, loadFunctions, request, answer, shipped } = require('./market_kv_model.cjs');
+const { World, pass, morning, luck, loadFunctions, request, answer, shipped } = require('./market_kv_model.cjs');
 
 const ROOT = path.resolve(process.argv[2] || '.');
 const CODE = process.env.MARKET_CODE ? path.resolve(process.env.MARKET_CODE) : ROOT;
@@ -276,6 +276,7 @@ async function limits(code, say) {
   }
   {   // what a request costs
     const S = site(code);
+    luck(0.99);
     const cost = async (fn) => { S.W.reset(); await fn(); return [S.W.count.writes, S.W.count.lists, S.W.count.deletes].join('/'); };
     say((await cost(() => S.post('sunward', { tag: 'ANNA', score: 100 }, { ip: ip() }))) === '2/1/0' || (await cost(async () => {})) !== '0/0/0', 'a new best writes twice and lists once');
     const c2 = await cost(() => S.post('sunward', { tag: 'ANNA', score: 100 }, { ip: ip() }));
@@ -295,6 +296,22 @@ async function limits(code, say) {
     say(c6 === '0/0/0', 'asking for boards that do not exist writes and lists nothing (' + c6 + ')');
     const c7 = await cost(async () => { for (let i = 0; i < 2000; i++) { pass(1000); await S.get(GAMES[i % GAMES.length].slug, 'main', { fresh: i % 40 === 0 && i < 400 }); } });
     say(Number(c7.split('/')[0]) <= 60 && Number(c7.split('/')[1]) <= 700, '2000 requests for all the boards in half an hour: writes/lists/deletes ' + c7);
+    luck();
+  }
+  {   // a home with many networks (IPv6: a /56 holds 256 of the /64 that count for a minute)
+    const S = site(code);
+    const at = (home, i) => '2001:db8:7:' + (home + (i % 200)).toString(16) + '::' + (i + 1).toString(16);
+    let ok = 0;
+    for (let i = 0; i < 400; i++) { pass(1000); if ((await S.post(['kiln_stack', 'updraft'][i % 2], { tag: name(i), score: 1000 + i }, { ip: at(0x4200, i) })).status === 200) ok++; }
+    say(ok === 150, 'the networks of one home have the day of one sender (' + ok + ' new bests)');
+    say((await S.post('kiln_stack', { tag: 'NEXTDOOR', score: 9999 }, { ip: at(0x4300, 1) })).status === 200, 'the home next door has its own');
+  }
+  {   // copies of the program that end after one score each
+    const S = site(code);
+    morning();
+    let ok = 0;
+    for (let i = 0; i < 700; i++) { pass(60000); if ((await S.post(['kiln_stack', 'updraft', 'ridge_run'][i % 3], { tag: name(i), score: 1000 + i }, { ip: ip(), place: ['fra', 'nyc'][i % 2], fresh: true })).status === 200) ok++; }
+    say(ok >= 220 && S.W.count.writes <= 760, '700 scores, each to a copy of the program that has just begun: ' + ok + ' are taken, ' + S.W.count.writes + ' writes');
   }
 }
 
@@ -313,10 +330,17 @@ async function open(code, say) {
   say((await post('comm', { tag: 'AAA', board: 'oldone', score: 5 })) === 200 && (await S.tags('comm', 'oldone')).join() === 'AAA,OLDIE', 'and the boards it has already');
   S.W.seed('meta:dyn', { slug: 'dyn', kind: 'game', version_code: 1 });
   S.W.seed('cart:dyn', '@entry fn boot() -> i64 { let b: u8[8]; return lb_board(b[..]); }');
-  let made = 0;
-  for (let i = 0; i < 40; i++) { if ((await post('dyn', { tag: 'AAA', board: 'level' + i, score: 5 })) === 200) made++; }
-  say(made === 16, 'a cart that makes the names while it runs has 16 boards at most (' + made + ')');
-  say((await post('dyn', { tag: 'BBB', board: 'level3', score: 5 })) === 200, 'and those keep taking scores');
+  const many = async (from, n, who) => { let ok = 0; for (let i = 0; i < n; i++) { pass(13000); if ((await post('dyn', { tag: 'AAA', board: from + i, score: 5 }, { ip: who || ip() })) === 200) ok++; } return ok; };
+  const junk = await many('junk', 60, '192.0.2.77');
+  say(junk === 20, 'a cart that makes the names while it runs: one sender opens 20 boards in a day (' + junk + ' of 60)');
+  say((await post('dyn', { tag: 'BBB', board: 'junk3', score: 5 }, { ip: '192.0.2.77' })) === 200, 'and may play on those that are open');
+  say((await many('level', 20)) === 20 && (await many('room', 15)) === 15, 'others open theirs meanwhile');
+  let days = 0;
+  for (let d = 0; d < 60; d++) { pass(86400000); if ((await post('dyn', { tag: 'BOB', board: 'day-' + d, score: 100 + d }, { ip: '192.0.2.78' })) === 200) days++; }
+  say(days === 60 && (await S.tags('dyn', 'day-59')).join() === 'BOB', 'a game with a board a day goes on day after day (' + days + ' of 60)');
+  S.W.seed('lbn:dyn', Array.from({ length: 1999 }, (_, i) => 'x' + i));
+  pass(61000);
+  say((await post('dyn', { tag: 'BOB', board: 'last', score: 1 })) === 200 && (await post('dyn', { tag: 'BOB', board: 'toomany', score: 1 })) === 400 && (await post('dyn', { tag: 'BOB', board: 'day-3', score: 1 })) === 200, 'there is an end at 2000, and what is open stays open');
   // who sends
   const from = async (origin) => post('updraft', { tag: 'ORI', score: 5 }, { headers: origin ? { origin } : {} });
   say((await from('')) === 200, 'a program that sends no Origin (the handheld) is heard');
@@ -358,6 +382,17 @@ async function remove(code, say) {
   pass(200000);
   for (const place of ['fra', 'nyc']) say((await S.tags('lantern_cross', 'main', { place, fresh: true })).join() === 'THIRD,HONEST,OLDIE', place + ': he does not come back, and the others are there');
   say((await S.post('lantern_cross', { tag: 'CHEAT', score: 20 }, { ip: ip() })).json.best_score === 20, 'a later score of that name starts again');
+  // five seconds after the removal the real player of that name sends a lower score, where the old one is still listed; then somebody else sends one
+  await S.post('lantern_cross', { tag: 'BOB', score: 2000000 }, { ip: ip(), place: 'nyc' });
+  pass(20 * 60000);
+  await S.get('lantern_cross', 'main', { place: 'syd' });
+  await off('bob');
+  pass(5000);
+  const bob = await S.post('lantern_cross', { tag: 'BOB', score: 400 }, { ip: ip(), place: 'nyc' });
+  pass(2000);
+  await S.post('lantern_cross', { tag: 'EVE', score: 300 }, { ip: ip(), place: 'syd' });
+  pass(600000);
+  say(bob.status === 200 && (await S.get('lantern_cross', 'main', { place: 'fra', fresh: true })).some((e) => e.tag === 'BOB' && e.score === 400), 'a later score of a name that was taken off stays');
   say((await off('nobody')).json.removed === false, 'a name that is not there is not removed');
   // fifty invented names above everybody: when one goes, who stood below moves up
   const T = site(code, { env: Object.assign({}, K, { EMBER_LB_DAY_IP_MAX: '0', EMBER_LB_RATE_IP_MAX: '0' }) });
@@ -405,6 +440,23 @@ async function broken(code, say) {
   say(steps >= 8, '(setup) a score and a look make ' + steps + ' calls to the store');
   say(lost === 0, 'the store stops at any of them: no score that was there is lost (' + lost + ')');
   say(lied === 0, 'and a score that was answered as taken is on the board (' + lied + ')');
+  // the first score of a board: the board may have no record at all when the program ends
+  let hidden = 0;
+  let stops = 0;
+  for (const [slug, board] of [['kiln_stack', 'main'], ['comm', 'main'], ['comm', 'speed'], ['dyn', 'level-7']]) {
+    for (let n = 1; n < 40; n++) {
+      const S = site(code);
+      for (const [g, text] of [['comm', 'fn f() { lb_board("speed"); }'], ['dyn', 'fn f() { lb_board(buf[..]); }']]) { S.W.seed('meta:' + g, { slug: g, kind: 'game', version_code: 1 }); S.W.seed('cart:' + g, text); }
+      let i = 0;
+      S.W.before = async () => { i++; if (i >= n) throw new Error('the store is gone'); };
+      try { await S.post(slug, { tag: 'FIRST', score: 7, board }, { ip: ip() }); } catch (e) { /* it ended */ }
+      S.W.before = null;
+      stops++;
+      if (S.W.keys('lbe:').length && !(await S.tags(slug, board, { place: 'nyc' })).includes('FIRST')) hidden++;
+      if (i < n) break;
+    }
+  }
+  say(hidden === 0 && stops > 30, 'the first score of a board, stopped at each call: what is stored is shown (' + hidden + ' of ' + stops + ' are not)');
   // lists that are used up: the boards go on with the view
   const S = site(code, { world: { noList: true } });
   for (let i = 0; i < 5; i++) await S.post('star_hopper', { tag: name(i), score: 10 + i }, { ip: ip() });
@@ -496,15 +548,21 @@ async function main() {
     ['no limit of a day', [[KVS, '  if (d.others + d.mine + writes > max * (share || 1)) return false;', '']]],
     ['copies that do not tell one another', [[KVS, "d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id);", 'd.others = 0;'], [KVS, '    d.others = othersOf(rec, m.id);', '']]],
     ['a list for every look', [[KVS, "const right = isRight(view, found, now);", 'const right = false;']]],
+    ['each network of a home for itself', [[LBF, "R.homeOf(request.headers.get('cf-connecting-ip'))", 'sender']]],
+    ['copies that end and told nobody', [[KVS, '  if (untold < DAY_TELL && !drawn) return;', '  if (untold < DAY_TELL) return;']]],
   ]);
   await group('open', open, [
     ['any board taken', [[KVS, "  if (!open.ok) return { status: 400, error: 'this game has no such board' };", '']]],
+    ['names without an end to a sender\'s day', [[KVS, "  if (open.names && m.rates.count('lb:names:' + home, DAY, now) >= R.BOARDS_OF_A_SENDER)", '  if (false)']]],
+    ['a few names for a cart', [[RULES, 'const MAX_BOARDS_MADE = 2000;', 'const MAX_BOARDS_MADE = 16;']]],
     ['any page heard', [[LBF, '    if (!R.originMayPost(', '    if (false && !R.originMayPost(']]],
   ]);
   await group('remove', remove, [
+    ['what was taken off counts when old scores are swept', [[KVS, 'after.filter((e) => e.at > goneAt)', 'after']]],
     ['the time of a removal forgotten', [[RULES, '      if (removed && has(removed, e.tag) && !(Date.parse(e.updated_at) > removed[e.tag])) continue;', '']]],
   ]);
   await group('break', broken, [
+    ['the score first on a board without a record', [[KVS, '  if (!recs.base && !recs.view && !recs.found) {', '  if (false) {']]],
     ['a score that could not be stored and is called stored', [[KVS, "  try {\n    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');\n  } catch (e) {\n    return { status: 503, error: 'the score could not be stored; try again later' };\n  }", "  try {\n    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');\n  } catch (e) { /* said to be stored all the same */ }"]]],
   ]);
   await group('day', day, [
