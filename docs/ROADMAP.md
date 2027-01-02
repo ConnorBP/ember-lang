@@ -4345,3 +4345,4 @@ The user asked for the whole way to the glass in shader stages. It is there alre
 - **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
 
 Open points: `TODO.md`, same title.
+- **Limits for shaders (2027-01-02):** 32 shaders and 1 MB of chip text in a game, the console's own names closed to games, builds counted; the Market asks the same.

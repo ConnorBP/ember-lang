@@ -200,6 +200,27 @@ async function sectionPublish() {
   check((await post(withShader(cartBody('anon_shader', 1)))).status === 401, 'Pages, control: the same cart without a session is not');
   check((await post(signedShader('ours_shader', 1, official))).status === 201, 'Pages: an official cart with @shader is accepted');
 
+  // what a cart may ask of the chip is asked here too, for players whose program does not know the limits yet
+  const many = (n, mark) => Array.from({ length: n }, (_, i) => mark + '\nfn s' + i + '(x: f32, y: f32) -> i64 { return 1; }\n').join('') + SRC;
+  const pub = async (slug, source) => { const r = await post(Object.assign(cartBody(slug, 1), { source }), asUser(u1)); return [r.status, (await r.json()).error || '']; };
+  // (what is allowed is asked of the rule itself: an account may publish two carts in its first week)
+  const rule = require(path.join(ROOT, 'tools', 'market', 'rules.cjs')).checkShaders;
+  let got = rule(many(32, '@shader'));
+  check(got.ok === true, 'the rule: 32 shaders are allowed (' + JSON.stringify(got) + ')');
+  for (const [name, mark] of [['plain', '@shader'], ['blank', '@ \t\n shader'], ['comment', '@/* a */ // b\n shader'], ['long', '@/*' + 'x'.repeat(4000) + '*/shader']]) {
+    got = await pub('shaders_33', many(33, mark));
+    check(got[0] === 400 && /32 shaders/.test(got[1]), 'Pages: 33 shaders are refused, written ' + name + ' (' + got + ')');
+  }
+  got = await pub('own_names', '@shader\nfn s(x: f32, y: f32) -> i64 { return __turn(1); }\n' + SRC);
+  check(got[0] === 400 && /__turn/.test(got[1]), 'Pages: a name of the console in a cart with a shader is refused and named (' + got + ')');
+  got = rule('// __init\n' + SRC);
+  check(got.ok === true, 'the rule: without a shader such a word is nobody\'s business (' + JSON.stringify(got) + ')');
+  got = rule('// ______ part one ______ __ _\n@shader\nfn s(x: f32, y: f32) -> i64 { let a_b__c = 1; return a_b__c; }\n' + SRC);
+  check(got.ok === true, 'the rule: a drawn line in a comment and two underscores inside a name are fine (' + JSON.stringify(got) + ')');
+  const t0 = Date.now();
+  for (const bad of ['@'.repeat(1 << 20), '@/*'.repeat(349000), '@ '.repeat(1 << 19), '@shader ' + '_'.repeat(1 << 20), '@shader ' + '_ '.repeat(1 << 19)]) rule(bad);
+  check(Date.now() - t0 < 4000, 'the rule: texts of 1 MB made to be slow are not (' + (Date.now() - t0) + ' ms for five)');
+
   // a cart with no owner on record (published before the rule): only an admin or an official signature replaces it
   const openEnv = Object.assign({}, env, { EMBER_ALLOW_ANON_PUBLISH: '1' });
   check((await post(cartBody('orphan', 1), {}, openEnv)).status === 201, 'Pages: the private-test opt-in still allows an anonymous publish');
@@ -243,6 +264,8 @@ async function sectionPublish() {
   try {
     const no = await post2(withShader(cartBody('open_shader', 1))), yes = await post2(cartBody('open_plain', 1));
     check(no.status === 201, 'server.cjs: a cart with @shader that is not official is published (' + no.status + ')');
+    const heavy = await post2(Object.assign(cartBody('open_many', 1), { source: many(33, '@ shader') }));
+    check(heavy.status === 400 && /32 shaders/.test(heavy.text), 'server.cjs: 33 shaders are refused there too (' + heavy.status + ')');
     check(yes.status === 201, 'server.cjs: the same cart without a shader, too (' + yes.status + ')');
   } finally {
     await new Promise((r) => srv2.close(r));
