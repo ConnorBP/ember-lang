@@ -535,8 +535,8 @@ cracks and sings, a dune that hums, a pool that boils, ground that crackles. Cav
 | Rime, Pale Sands, Kettles, Cinderlands | 126,700, 127,600, 148,100, 125,700 | 129,100, 124,700, 146,100, 125,300 |
 | the same by night | 127,100 to 157,500 | 8,900 less to 4,100 more; in the Rime 12,700 more, where a RIMER came in one of the two runs and not in the other (without it 3,900 less) |
 | the sounds and the tune alone | | 900 |
-| a block of sound, nanoseconds a sample [PC, the handheld's filter quality] | Ridge Run's four tunes 348 to 425 | lands with a filtered bass 270 to 315, without 50 to 60 |
-| the game's text, bytes | 948,571 | 960,123 |
+| a block of sound, nanoseconds a sample [PC, the handheld's filter quality] | Ridge Run's four tunes 334 to 415, in the mean 366 | the six lands with a filtered bass 337 to 367, Rime 83, Kettles 56, in the mean 282; of it the sounds of the land about 10 |
+| the game's text, bytes | 948,571 | 960,152 |
 
 - A tick is cheaper although there is more to see: the loops over the creatures held the drawing, the aiming and the thinking of all kinds in their bodies, and a loop is paid for whole in each of its sixteen rounds. They call functions now, and how far a creature is from you is worked out once a tick.
 - The text is paid for by the islands' files: one space a level and no type where it says itself (the same program).
