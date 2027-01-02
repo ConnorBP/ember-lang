@@ -733,7 +733,7 @@ struct EmitCtx {
     static int64_t access_bytes(const Type* ty, int32_t width) {
         if (ty && ty->is_float()) return ty->prim == Prim::F32 ? 4 : 8;
         if (ty && (ty->is_slice || ty->is_lambda)) return 16;
-        return width > 0 ? width : 1;
+        return width == 1 || width == 2 || width == 4 ? width : 8;      // as the access is written (load_elem_to_rax, store_rax_elem)
     }
     // A result a fusion leaves unwritten: its slot must be a place of the frame all the same, as the store would have asked.
     void check_unwritten_home(const ThinInstr& in) const {

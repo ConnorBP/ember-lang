@@ -454,6 +454,14 @@ void run_frame_fields() {
         };
         want("the plain function", base(), false);
         { ThinFunction f = base(); ThinInstr m = ins(ThinOp::MakeSlice, 40, 0, 0, &kBytes, 8, -800); m.meta.len = -1; f.blocks[0].instrs.push_back(m); want("a slice of length -1", f, true); }
+        for (int32_t w : {0, 3, 5, 16})         // no such width: x64 writes eight bytes for it, ARM64 refuses it, so four bytes below the top is outside either way
+            for (bool load : {false, true}) {
+                ThinFunction f = base();
+                ThinInstr at = ins(ThinOp::FieldAddr, 40, 0, 0, &type_i64(), 8, 0); at.meta.field_off = -4;
+                f.blocks[0].instrs.push_back(at);
+                f.blocks[0].instrs.push_back(load ? ins(ThinOp::LoadFrame, 41, 40, 0, &type_i64(), w, -640) : ins(ThinOp::StoreAddr, 0, vA, 40, &type_i64(), w, 0));
+                want(load ? "a load of an odd width through a field address at the top" : "a store of an odd width through a field address at the top", f, true);
+            }
         for (int32_t off : {0, 8, -4, INT32_MAX - 7, INT32_MIN}) {
             ThinFunction f = base(); f.frame.rbx_save_offset = off; want("the place of the saved x20 outside", f, true);
             ThinFunction g = base(); ThinFramePlan::ParamSpill p; p.name = "p"; p.ty = &type_i64(); p.off = off; g.frame.params.push_back(p); want("a parameter's place outside", g, true);
