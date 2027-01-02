@@ -2066,6 +2066,7 @@ struct EmitCtx {
                 case ThinOp::CatchEntry:
                     write(in.meta.frame_off, 8, 0);
                     if (in.meta.field_off != 0) write(in.meta.field_off, 8, 0);
+                    if (in.meta.data_temp_off != 0) write(in.meta.data_temp_off, 8 + context_t::MAX_THROWN_PAYLOAD_BYTES, 0);
                     break;
                 case ThinOp::StringDecrypt:
                     write(in.meta.data_temp_off != 0 ? in.meta.data_temp_off : in.meta.frame_off,

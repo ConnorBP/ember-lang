@@ -826,6 +826,7 @@ bool Fn::step(State& s, size_t b, size_t i, const ThinInstr& in) {
         }
         // a part of a struct is written at its own width, everything else in eight bytes
         const int w = in.meta.width;
+        if (in.meta.field_off != 0 && size_of(t) != 0 && uint64_t(w) != size_of(t)) return no("a part of a struct stored at another width than its own");
         const int64_t width = in.meta.field_off != 0 && !(t && t->is_float()) && (w == 1 || w == 2 || w == 4) ? w : 8;
         const Val x = cut(v, t);
         name(s, fo, fo + width);
