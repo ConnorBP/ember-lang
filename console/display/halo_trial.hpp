@@ -2,7 +2,7 @@
 // five milliseconds of the processor for each picture, but a chip it was never tried on may hang in its compiler, draw it wrong or be slower with it. So a chip that is not known is tried once,
 // at the program's first start there, and what came out stands in a small file beside the saved programs, one for each driver and text of the programs:
 //   no file            never tried: begin() writes "trying" and makes sure that it is on the card, before anything of the dispatch is given to the driver
-//   "dispatch"         tried: the same picture, and clearly cheaper
+//   "dispatch"         tried: the same picture, and clearly cheaper, and then the first pictures of the game drawn with it, or the program left in good order
 //   anything else      the passes, for as long as the driver and the text stay what they are. "passes" with the reason; "trying" without a result, which is what a start finds after the
 //                      driver hung or the program was ended in the middle; a file that cannot be read or that says something unknown
 // Where the note cannot be written (a full card, a card that cannot be written) there is no trial: without the note the next start could not know of a hang.
@@ -68,15 +68,17 @@ class HaloTrial : private ProgramCache {
     return ok;
   }
 
-  // The result over "trying". A failure is no error: the next start then finds "trying" and keeps the passes.
-  bool finish(bool dispatch, const std::string& why) {
+  // The result over "trying". A failure is no error: the next start then finds "trying" and keeps the passes. settled: wait until the card has it (not in a running game: a card may take its
+  // time, and what is lost with the current is the good answer, never the warning).
+  bool finish(bool dispatch, const std::string& why, bool settled = true) {
     const std::string b = padded(std::string(dispatch ? "dispatch " : "passes ") + why);
 #ifdef EMBER_PC_POSIX
     const int fd = ::open(file_.c_str(), O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
-    const bool ok = ::pwrite(fd, b.data(), b.size(), 0) == (ssize_t)b.size() && ::fsync(fd) == 0;
+    const bool ok = ::pwrite(fd, b.data(), b.size(), 0) == (ssize_t)b.size() && (!settled || ::fsync(fd) == 0);
     return ::close(fd) == 0 && ok;
 #else
+    (void)settled;
     FILE* f = std::fopen(file_.c_str(), "r+b");
     if (!f) return false;
     const bool ok = std::fwrite(b.data(), 1, b.size(), f) == b.size();

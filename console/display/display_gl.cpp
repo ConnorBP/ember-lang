@@ -505,8 +505,17 @@ bool DisplayGl::choose_halo(HaloWay way, const std::string& dir) {
     std::snprintf(b, sizeof b, "%d of 255 from the passes, %.2f ms (%.2f at work), the passes %.2f ms (%.2f)", cs_apart_, d.wall_ms, d.cpu_ms, p.wall_ms, p.cpu_ms);
     halo_why_ = b;
   }
-  trial.finish(halo_cs_, halo_why_);
-  return halo_cs_;
+  if (!halo_cs_) { trial.finish(false, halo_why_); return false; }
+  // A good answer is not written yet: first it draws the game's pictures (halo_compute), so that a driver that stops on one of those is found out by the next start as well.
+  trial_ = std::make_unique<HaloTrial>(trial);
+  trial_left_ = kTrialPictures;
+  return true;
+}
+
+void DisplayGl::give_up_halo(const char* why) {
+  if (!trial_) return;
+  trial_->finish(false, why);
+  trial_.reset();
 }
 
 // One plane of a picture in memory (the colours, or the light), a byte a cell: the rows from the first to the last that are not what this copy holds, in one call, and no call when it
@@ -552,6 +561,7 @@ void DisplayGl::halo_compute(const PassPlan& pl, unsigned idx, unsigned lvl, boo
   g_.MemBarrier(TEXTURE_FETCH_BARRIER_BIT);
   halo_src_ = cs_halo_[cs_at_];
   if (cells) cells_src_ = cs_cells_[cs_at_];
+  if (trial_ && --trial_left_ <= 0) { trial_->finish(true, halo_why_, false); trial_.reset(); }   // (the calls before this one came back, and their pictures were shown)
 }
 
 bool DisplayGl::init(const Gles2& gl, std::string& err) {
@@ -669,6 +679,7 @@ void DisplayGl::free_all() {
 }
 
 void DisplayGl::destroy() {
+  if (trial_) { trial_->finish(true, halo_why_); trial_.reset(); }   // the program is left in good order
   if (g_.complete()) free_all();
   ready_ = false;
 }

@@ -124,9 +124,12 @@ class DisplayGl : public Sink {
   // The same decided by this chip itself, called once after init. Passes: no dispatch. Known: it was measured on this chip and driver (halo_compute_wanted): compared with the passes at the
   // first start. Try: a chip nobody has tried. One start there tries it: the picture against the passes', then the time of both ways, and takes it only when it is the same picture and
   // clearly cheaper. `dir`: the folder of the saved programs, where the answer is noted for this driver and these programs, so that every later start only reads it, and where "trying" stands
-  // while it goes on: a start that finds that (the driver hung, the program was ended) keeps the passes for good (halo_trial.hpp). No folder, no room: no trial. True: the dispatch draws.
+  // while it goes on and until the first pictures of the game are drawn: a start that finds that (the driver hung, the program was ended) keeps the passes for good (halo_trial.hpp). No folder, no room: no trial. True: the dispatch draws.
   enum class HaloWay { Passes, Known, Try };
   bool choose_halo(HaloWay way, const std::string& dir);
+  // The dispatch is new here (its first kTrialPictures pictures) and something happened that it may have caused, a lost context: the passes from the next start on.
+  void give_up_halo(const char* why);
+  static constexpr int kTrialPictures = 60;
   const std::string& halo_why() const { return halo_why_; }                                    // why, in words for the log
   void test_halo_clock(std::function<double(bool cpu)> ms) { halo_clock_ = std::move(ms); }    // tests: the trial's clocks in ms, the wall's and this thread's
   bool halo_compute_on() const { return halo_cs_ && cs_state_ > 0; }
@@ -254,6 +257,8 @@ class DisplayGl : public Sink {
   int cs_mode_ = -1, cs_glow_ = -1, cs_w1_ = -1, cs_w2_ = -1;
   unsigned cs_buf_ = 0, cs_halo_[2] = {}, cs_cells_[2] = {};   // the work buffer; what the dispatch writes, one pair for each of two frames
   int cs_at_ = 0;
+  std::unique_ptr<HaloTrial> trial_;   // a trial that went well and is not noted yet
+  int trial_left_ = 0;                 // the pictures until it is
   std::function<double(bool)> halo_clock_;
   std::string halo_why_;
   std::vector<uint32_t> cpu_cells_buf_, cpu_halo_buf_;

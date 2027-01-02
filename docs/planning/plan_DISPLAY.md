@@ -1138,7 +1138,8 @@ each driver and each text of the programs:
 2. It builds the dispatch and draws one made-up picture both ways: at most 4 of 255 apart.
 3. It measures both ways, ten times in turn, each picture waited for: the time, and how long the drawing thread was at work. The dispatch is taken when both together are at most four fifths of the passes' and nobody waits more
    than a quarter longer.
-4. It writes the answer over `trying`, in the same bytes: that needs no room.
+4. A bad answer is written over `trying` at once, in the same bytes: that needs no room. A good one only when the dispatch has drawn the first 60 pictures of the game, or the program was left in good order before that: a driver
+   that stops on a real picture, or loses the context over it, is then known to the next start as well.
 
 While this goes on a thread of its own counts the time (`restart_watch.hpp`): a driver that is not through after twenty seconds will not be, and the program starts itself again in its own place, with the passes. Nobody has to
 switch the handheld off before a dark screen.

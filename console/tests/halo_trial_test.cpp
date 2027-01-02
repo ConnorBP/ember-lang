@@ -3,7 +3,7 @@
 //   1. the same picture and clearly faster: the dispatch, noted; later starts read the note and compare nothing
 //   2. slower, as fast, a little faster: the passes, noted; later starts build nothing. As fast, and the driver's work is less: the dispatch
 //   3. a wrong halo, wrong cells, a program that is not built, a GL error: the passes, noted
-//   4. the driver hangs, or the program is ended: at EVERY call the trial makes to the driver, one start each. The next start keeps the passes and gives the driver nothing of the dispatch, and
+//   4. the driver hangs, or the program is ended: at EVERY call the trial and the game's first 59 pictures make to the driver, one start each. The next start keeps the passes and gives the driver nothing of the dispatch, and
 //      the one after it too. Once with a real process that is killed
 //      A driver that hangs for good: the watch (restart_watch.hpp) starts the program again in its own place, and that start keeps the passes. Control: a trial that ends is left alone
 //   5. the note cannot be read (rubbish, empty, cut off anywhere, a folder or a link in its place, not ours to read): the passes, nothing built, the file left alone
@@ -98,9 +98,10 @@ static gl::Gles2 table() {
   return t;
 }
 
-// One start of the program. `on`: the dispatch draws from now on; `ended`: it was ended in the middle.
-struct Start { bool on = false, ended = false; long calls = 0, dispatches = 0, built = 0, reads = 0; std::string why; };
-static Start start(Driver d, const std::string& dir, Way way = Way::Try) {
+// One start of the program: the choice, then `pictures` of the game, then the end. `on`: the dispatch draws from now on; `ended`: it was ended in the middle.
+enum End { kClean, kCut, kLostContext };   // left in good order; cut off (a flat battery) after the pictures; the context lost after them
+struct Start { bool on = false, ended = false; long calls = 0, dispatches = 0, built = 0, reads = 0, all = 0; std::string why; };   // (all: with the pictures' calls)
+static Start start(Driver d, const std::string& dir, Way way = Way::Try, int pictures = 1, End end = kClean) {
   rec::Rec R;
   rec::g = &R;
   D = &d;
@@ -116,17 +117,21 @@ static Start start(Driver d, const std::string& dir, Way way = Way::Try) {
   d.counting = true;
   d.calls = d.reads = 0;
   try { s.on = dg->choose_halo(way, dir); } catch (const Ended&) { s.ended = true; }
-  d.counting = false;
-  full_card(false);
   if (!s.ended) ok(s.on == dg->halo_compute_on(), "choose_halo() answers what then draws");
   s.calls = d.calls; s.dispatches = d.dispatches; s.built = d.compute_programs; s.reads = d.reads; s.why = dg->halo_why();
-  if (!s.ended) {   // the picture that follows goes the way that was chosen
-    std::vector<uint8_t> fb(160 * 144, 12);
+  full_card(!d.stop_card.empty() && d.dispatches);
+  for (int i = 0; i < pictures && !s.ended; ++i) {   // the pictures that follow go the way that was chosen
+    std::vector<uint8_t> fb(160 * 144, uint8_t(12 + i % 2));
     DrawState st;
     const long before = d.dispatches;
-    dg->draw(st, fb.data(), nullptr);
-    ok((d.dispatches > before) == s.on, "the next picture is drawn that way");
+    try { dg->draw(st, fb.data(), nullptr); } catch (const Ended&) { s.ended = true; break; }
+    if (i < 2) ok((d.dispatches > before) == s.on, "the next picture is drawn that way");
   }
+  s.all = d.calls;
+  d.counting = false;
+  if (!s.ended && end == kLostContext) dg->give_up_halo("lost");
+  if (!s.ended && end != kCut) dg->destroy();
+  full_card(false);
   rec::g = nullptr;
   D = nullptr;
   return s;
@@ -199,13 +204,13 @@ int main(int argc, char** argv) {
     ok(!b.on && b.built == 0 && b.dispatches == 0, what + ": and the next start gives the driver nothing of it (" + b.why + ")");
   }
   {   // 4
-    const long n = start(good, fresh()).calls;
-    ok(n > 60, "the trial makes many calls to the driver (" + std::to_string(n) + ")");
+    const long tried = start(good, fresh()).calls, n = start(good, fresh(), Way::Try, DisplayGl::kTrialPictures - 1).all;   // the trial's calls, then those of the game's first pictures
+    ok(tried > 60 && n > tried + 100, "the trial makes many calls to the driver (" + std::to_string(n) + ")");
     long wrong = 0, lost = 0;
     for (long k = 0; k < n; ++k) {
       const std::string d = fresh();
       Driver s = good; s.end_at = k;
-      const Start a = start(s, d);
+      const Start a = start(s, d, Way::Try, DisplayGl::kTrialPictures - 1);
       if (!a.ended) ++lost;
       for (int again = 0; again < 2; ++again) { const Start b = start(good, d); if (b.on || b.built || b.dispatches || b.calls) ++wrong; }
       if (k % 50 == 7) {   // control
@@ -215,9 +220,15 @@ int main(int argc, char** argv) {
     }
     ok(lost == 0, "ended at each of " + std::to_string(n) + " calls");
     ok(wrong == 0, "ended at any call: the two starts after it keep the passes and give the driver nothing of the dispatch (" + std::to_string(wrong) + " did not)");
+    for (const int pictures : {0, 1, DisplayGl::kTrialPictures - 1, DisplayGl::kTrialPictures, 200})
+      for (const End end : {kClean, kCut, kLostContext}) {
+        const std::string e = fresh();
+        const bool noted = pictures >= DisplayGl::kTrialPictures || end == kClean;
+        ok(start(good, e, Way::Try, pictures, end).on && start(good, e).on == noted, "after a good trial " + std::to_string(pictures) + " pictures and " + (end == kClean ? "a clean end" : end == kCut ? "a flat battery" : "a lost context") + ": the next start " + (noted ? "takes the dispatch" : "keeps the passes"));
+      }
     const std::string d = fresh();
     const pid_t pid = ::fork();
-    if (pid == 0) { Driver s = good; s.end_at = n / 2; s.kill = true; start(s, d); ::_exit(0); }
+    if (pid == 0) { Driver s = good; s.end_at = tried / 2; s.kill = true; start(s, d); ::_exit(0); }
     int st = 0;
     ::waitpid(pid, &st, 0);
     ok(WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL, "a process killed in its trial");

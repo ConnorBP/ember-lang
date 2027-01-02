@@ -129,6 +129,7 @@ bool GlPresenter::bring_up(std::string& stage, std::string& reason) {
 // goes through the display). False: no context could be made; the window is left for the caller to close.
 bool GlPresenter::recover(std::string& stage, std::string& reason) {
   sg.destroy();
+  dg.give_up_halo("the context was lost in its first pictures");
   dg.destroy();
   if (ctx) SDL_GL_DeleteContext(ctx);
   ctx = nullptr;
