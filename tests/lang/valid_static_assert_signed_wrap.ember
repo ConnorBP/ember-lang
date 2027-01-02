@@ -1,4 +1,5 @@
 // expect: 0
+// release-only
 // A sum of a static_assert wraps at the width of its type, as it does when the program runs (signed ones were added up in 64 bits).
 static_assert((2147483647 as i32) + (1 as i32) < 0, "wraps");
 static_assert((65536 as i32) * (65536 as i32) == 0, "wraps to 0");
