@@ -72,6 +72,10 @@ A pattern is not a picture. A noise or dither shader laid over the whole screen 
 
 The pattern shader (noise, dither, waves) is the GROUND: it goes in the lower part of the picture, or in the sky as a faint texture, never over everything. `play` says so when the same kind of pattern covers 70 percent or more of the picture in every shot, and when the last picture is almost one colour. The first night is not an empty screen: it already has the place, the thing that moves, and the first thing the player must reach. Look at the `play` picture of the title, the first ten seconds and the end before you hand over.
 
+## The ground: one word (looks/ground.ember)
+
+The floor is the first thing a player sees and the first thing a small model skips. `looks/ground.ember` makes it one line: `ground_set(GROUND_SNOW, 7, 6, 5, 1);` in `boot()` (kind: `GROUND_SNOW`, `GROUND_WATER`, `GROUND_SAND`, `GROUND_GRASS`, `GROUND_STONE`, `GROUND_SKY`; then three colours of your own palette: A the base, B the shade, C the glint; then a speed 0 to 4) and `ground_draw(camera_x, camera_y);` first in the tick (the two numbers are how far the game has scrolled, 0 when it does not). Changing the theme later is one word and three colours, the game's drawing stays. The starter that `init` writes already uses it (the air between the trunks is the ground). Do not leave the floor flat: `check` and `publish` ask.
+
 ## A box of figures to start from (art/)
 
 Drawing is where small games fall down: a fox that is a ball on legs, a ship that is a box with a sail. `art/` (next to this file, also in `.claude/skills/ember-look/art/`) holds twelve figures of our own, drawn with a dark outline and two or three tones and two or three frames each. They are NOT in your game until you copy them: copy `palette.ember` and the figures you want into `game/` and `import` them (`init` keeps the box out of the game).

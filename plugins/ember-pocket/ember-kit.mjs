@@ -1224,6 +1224,8 @@ function boot(env, target, opts = {}) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Kind words about how the game is made (never an error): one long file, no music, no light. `project.files` holds the text of every file. */
+/** The question about the floor of a game, with the one line that answers it (check says it, publish says it again and goes on only with --flat). */
+export const GROUND_QUESTION = 'Ground: flat or shader? This game has no @shader, so its floor is one flat colour (snow, water, sand, grass, stone and sky look dead flat). Decide it now, do not skip it: copy ember-look/looks/ground.ember to game/ground.ember and add `import "ground.ember";`, `ground_set(GROUND_SNOW, 7, 6, 5, 1);` in boot() (kind, three colours of your palette, speed) and `ground_draw(0, 0);` first in the tick (the numbers are the scroll of the world). Changing the theme is then one word and three colours. A game that is meant to be flat (a puzzle board) says so by publishing with --flat.';
 export function gameHints(project, boardInfo = null) {
   const hints = [];
   const names = Object.keys(project.files);
@@ -1237,7 +1239,7 @@ export function gameHints(project, boardInfo = null) {
   if (!/\bmusic\s*\(|\bmusic_queue\s*\(|\bmusic_cue\s*\(/.test(all)) hints.push('The game has no music. A tune changes how it feels more than anything else you can add: read the ember-music skill, write the tune in music.ember as the Music tab writes it, and play it from boot(); then run node ember-kit.mjs music game.');
   else hints.push('Music: run node ember-kit.mjs music game. You cannot hear it, so it draws the notes and says in words what is weak.');
   const code = all.replace(/\/\/[^\n]*/g, '');
-  if (!/@shader\b/.test(code)) hints.push('No @shader in this game.' + (/\blight\s*\(/.test(code) ? ' It has light(), which dims, but no picture of its own.' : ' It has no light either.') + ' The starter had one. Water, sky, light, fog, glass and ground look flat without: ember-look has five to copy (night, sunset, water, embers, mist), a few lines each. Decide it, do not forget it; the pictures of play say which area is flattest.');
+  if (!/@shader\b/.test(code)) hints.push(GROUND_QUESTION);
   const scoreName = scoreGlobal(project);
   if (scoreName && !/\blb_submit\s*\(|\blb_ui_run_end\w*\s*\(/.test(all)) hints.push('The game counts "' + scoreName + '" and never sends it to the scoreboard, so nobody can compare. Two lines do it (and one global: global sent: i64 = 0;): where a run starts, `sent = 0;`; where the run ends (game over or win), `if (sent == 0 && lb_available() != 0) { sent = 1; lb_submit("PLAYER", ' + scoreName + '); }` (a tag of 3 to 8 capitals or digits; send once per finished run, never every tick). Offline it does nothing, so the game plays as before. More: docs "lb_submit".');
   // the game's own // @board lines, as the Market reads them (boardInfo: what EP.BoardWords.boardsOf says of the joined text, or null on an older site)
@@ -1380,23 +1382,69 @@ function coarsePicture(pic) {
 }
 
 /** The hero for the sheet: where the player's thing is on the last picture. A pair of globals that is on the screen (px,py ...), else the middle of the picture, where a camera that follows it keeps it. */
-function autoHero(g, shot) {
+function autoHero(g, shots) {
+  const shot = shots[shots.length - 1], size = 32;
   const num = (n) => { try { const v = Number(g.get(n)); return Number.isFinite(v) ? v : null; } catch { return null; } };
+  const colourCount = (x0, y0, sh) => { const set = new Set(); for (let yy = 0; yy < size; yy++) for (let xx = 0; xx < size; xx++) { const i = ((y0 + yy) * sh.w + x0 + xx) * 3; set.add((sh.rgb[i] << 16) | (sh.rgb[i + 1] << 8) | sh.rgb[i + 2]); } return set.size; };
+  const place = (x, y) => ({ x0: Math.max(0, Math.min(shot.w - size, Math.round(x) - size / 2)), y0: Math.max(0, Math.min(shot.h - size, Math.round(y) - size / 2)) });
+  const made = (x, y, how) => {
+    const { x0, y0 } = place(x, y);
+    const rgb = new Uint8Array(size * size * 3);
+    for (let yy = 0; yy < size; yy++) for (let xx = 0; xx < size; xx++) { const i = ((y0 + yy) * shot.w + x0 + xx) * 3, o = (yy * size + xx) * 3; rgb[o] = shot.rgb[i]; rgb[o + 1] = shot.rgb[i + 1]; rgb[o + 2] = shot.rgb[i + 2]; }
+    return { x: Math.round(x), y: Math.round(y), how, cut: { rgb, size } };
+  };
+  const alive = (x, y) => { const { x0, y0 } = place(x, y); return colourCount(x0, y0, shot) >= 3; };   // (a cell of one flat colour or two is a cell of empty ground)
+  const onScreen = (vx, vy) => vx >= 0 && vx < shot.w && vy >= 0 && vy < shot.h;
+  // 1. the game says where: a comment line `// @hero SX SY` naming two globals that hold the SCREEN place of the hero
+  const says = /^[ \t]*\/\/[ \t]*@hero[ \t]+([A-Za-z_][\w.]*)[ \t]+([A-Za-z_][\w.]*)[ \t]*$/m.exec(g.bundle ? g.bundle.text : '');
+  if (says) {
+    const vx = num(says[1]), vy = num(says[2]);
+    if (vx !== null && vy !== null && onScreen(vx, vy)) return made(vx, vy, 'where the game says it is (// @hero ' + says[1] + ' ' + says[2] + ')');
+    return { none: true, why: 'the line // @hero ' + says[1] + ' ' + says[2] + ' names globals that do not hold a place on the screen (they must be the SCREEN place, 0 to ' + (shot.w - 1) + ' and 0 to ' + (shot.h - 1) + ', not the place in the world)' };
+  }
+  // 2. a pair of globals with the usual names, when it is on the screen and there is something in the cell
   const owners = ['player', 'hero', 'boat', 'ship', 'fox', 'car', 'bird', 'fish', 'me', 'p'];
   const pairs = [['px', 'py'], ['player_x', 'player_y'], ['hero_x', 'hero_y'], ['hx', 'hy'], ['boat_x', 'boat_y'], ['ship_x', 'ship_y'], ['fox_x', 'fox_y'], ['car_x', 'car_y'], ['bx', 'by'], ['x', 'y'],
     ...owners.flatMap((o) => [[o + '.x', o + '.y'], [o + '.pos.x', o + '.pos.y']])];
-  let x = Math.round(shot.w / 2), y = Math.round(shot.h / 2), how = 'the middle of the picture (where a camera that follows the hero keeps it)';
   for (const [nx, ny] of pairs) {
     const vx = num(nx), vy = num(ny);
     if (vx === null || vy === null) continue;
-    if (vx >= 0 && vx < shot.w && vy >= 0 && vy < shot.h) { x = Math.round(vx); y = Math.round(vy); how = 'where ' + nx + ',' + ny + ' say it is'; }
-    break;   // (the first pair that exists is the hero's; when it is outside the screen it is a place in the world)
+    if (onScreen(vx, vy) && alive(vx, vy)) return made(vx, vy, 'where ' + nx + ',' + ny + ' say it is');
+    break;   // (the first pair that exists is the hero's; off the screen or on empty ground it is a place in the world: look at the picture instead)
   }
-  const size = 32;
-  const x0 = Math.max(0, Math.min(shot.w - size, x - size / 2)), y0 = Math.max(0, Math.min(shot.h - size, y - size / 2));
-  const rgb = new Uint8Array(size * size * 3);
-  for (let yy = 0; yy < size; yy++) for (let xx = 0; xx < size; xx++) { const i = ((y0 + yy) * shot.w + x0 + xx) * 3, o = (yy * size + xx) * 3; rgb[o] = shot.rgb[i]; rgb[o + 1] = shot.rgb[i + 1]; rgb[o + 2] = shot.rgb[i + 2]; }
-  return { x, y, how, cut: { rgb, size } };
+  // 3. the picture: blocks of 8 x 8 with three colours or more in every picture that hold still from picture to picture (the game scrolls round the hero, or the hero
+  //    idles), the one nearest to the middle, grown over its neighbours of the same kind
+  const real = shots.filter((sh) => sh.tick !== 0);
+  if (real.length >= 2) {
+    const B = 8, bw = Math.floor(shot.w / B), bh = Math.floor(shot.h / B);
+    const blockSame = (a, b, bx, by) => { for (let y = 0; y < B; y++) for (let x = 0; x < B; x++) { const i = ((by * B + y) * shot.w + bx * B + x) * 3; if (a.rgb[i] !== b.rgb[i] || a.rgb[i + 1] !== b.rgb[i + 1] || a.rgb[i + 2] !== b.rgb[i + 2]) return false; } return true; };
+    const richIn = (sh, bx, by) => { const set = new Set(); for (let y = 0; y < B; y++) for (let x = 0; x < B; x++) { const i = ((by * B + y) * shot.w + bx * B + x) * 3; set.add((sh.rgb[i] << 16) | (sh.rgb[i + 1] << 8) | sh.rgb[i + 2]); } return set.size >= 3; };
+    const good = [];
+    for (let by = 0; by < bh; by++) {
+      good.push([]);
+      for (let bx = 0; bx < bw; bx++) {
+        let still = 0;
+        for (let k = 1; k < real.length; k++) if (blockSame(real[k - 1], real[k], bx, by)) still++;
+        good[by].push(still * 2 >= real.length - 1 && richIn(real[real.length - 1], bx, by));
+      }
+    }
+    let best = null;
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) if (good[by][bx]) { const d = Math.hypot(bx * B + B / 2 - shot.w / 2, by * B + B / 2 - shot.h / 2); if (d <= 48 && (!best || d < best.d)) best = { bx, by, d }; }
+    if (best) {
+      const seen = new Set([best.by * bw + best.bx]), todo = [best];
+      let x0 = best.bx, x1 = best.bx, y0 = best.by, y1 = best.by;
+      while (todo.length) {
+        const c = todo.pop();
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = c.bx + dx, ny = c.by + dy;
+          if (nx < 0 || ny < 0 || nx >= bw || ny >= bh || seen.has(ny * bw + nx) || !good[ny][nx] || Math.max(nx, x1) - Math.min(nx, x0) >= 4 || Math.max(ny, y1) - Math.min(ny, y0) >= 4) continue;
+          seen.add(ny * bw + nx); todo.push({ bx: nx, by: ny }); x0 = Math.min(x0, nx); x1 = Math.max(x1, nx); y0 = Math.min(y0, ny); y1 = Math.max(y1, ny);
+        }
+      }
+      return made((x0 + x1 + 1) * B / 2, (y0 + y1 + 1) * B / 2, 'the thing near the middle that holds still while the rest of the picture changes');
+    }
+  }
+  return { none: true, why: 'no thing near the middle of the pictures holds still while the rest changes, and the globals px,py (or the like) are not on the screen. Say where it is with a comment line at the top of game/main.ember: // @hero sx sy  (two globals that hold the hero\'s place on the SCREEN)' };
 }
 
 // The console's own 3 x 5 letters (ASCII 32 to 126; row 0 is the top, bit 2 of a row is its left pixel): with them `play` can find text in a picture.
@@ -1677,8 +1725,8 @@ export async function cmdPlay(env, a) {
   }
   let sheet = null, onSheet = 0, heroNote = null;
   if (shots.length > 1 || a.sheet) {
-    const heroAt = crop || !shots.length ? null : autoHero(g, shots[shots.length - 1]);
-    const sh = contactSheet(shots, columns, heroAt ? heroAt.cut : null);
+    const heroAt = crop || !shots.length ? null : autoHero(g, shots);
+    const sh = contactSheet(shots, columns, heroAt && !heroAt.none ? heroAt.cut : null);
     if (heroAt) heroNote = heroAt;
     const sheetFile = a.sheet ? inEnv(env, a.sheet) : path.join(dir, 'sheet.png');
     writeFileAtomic(sheetFile, pngEncode(sh.rgb, sh.w, sh.h), env.root);
@@ -1703,7 +1751,8 @@ export async function cmdPlay(env, a) {
   }
   if (news && news.worst.to - news.worst.from >= 600) lines.push('note: nothing new to see or hear from tick ' + news.worst.from + ' to ' + news.worst.to + ' (' + Math.round((news.worst.to - news.worst.from) / 60) + ' seconds): the pictures only repeat what came before and no new sound starts. A first minute needs something new every few seconds: a line, a new place, a sound, a choice.');
   for (const n of pictureNotes(shots, { hasShader: /@shader\b/.test(g.bundle.text.replace(/\/\/.*$/gm, '')) })) lines.push(n);
-  if (heroNote) lines.push('hero: the last cell of the sheet shows ' + heroNote.cut.size + ' x ' + heroNote.cut.size + ' pixels around (' + heroNote.x + ', ' + heroNote.y + '), ' + heroNote.how + ', big. Look at it: is the thing the player steers recognisable without a name, and at least 16 pixels? (--crop X,Y picks another place)');
+  if (heroNote && heroNote.none) lines.push('hero: NOT FOUND, so there is no hero cell in the sheet: ' + heroNote.why + ' (--crop X,Y cuts out a place yourself)');
+  else if (heroNote) lines.push('hero: the last cell of the sheet shows ' + heroNote.cut.size + ' x ' + heroNote.cut.size + ' pixels around (' + heroNote.x + ', ' + heroNote.y + '), ' + heroNote.how + ', big. Look at it: is the thing the player steers recognisable without a name, and at least 16 pixels? (--crop X,Y picks another place)');
   if (cropFiles.length) lines.push('crop: ' + (cropFiles.length > 4 ? cropFiles.length + ' files in ' + displayPath(dir) : cropFiles.join(', ')) + ' (' + shots[0].crop.size + ' x ' + shots[0].crop.size + ' pixels around ' + crop.label + ', at ' + CROP_SCALE + ' times their size: is the thing the player steers recognisable without its title, and at least 16 pixels?)');
   if (g.lb) lines.push('scoreboard (pretend, "' + g.lb.mode + '", answers after ' + g.lb.delay + ' ticks): ' + plural(g.lb.fetches, 'fetch', 'fetches') + ', ' + plural(g.lb.submits.length, 'submission') + (g.lb.submits.length ? ': ' + g.lb.submits.slice(0, 6).map((x) => x.tag + ' ' + x.score + ' on "' + x.board + '" at tick ' + x.tick).join(', ') + (g.lb.submits.length > 6 ? ', ...' : '') : ''));
   if (g.lb && g.lb.refused.length) lines.push('scoreboard refused ' + plural(g.lb.refused.length, 'request') + ' (the Market would too): ' + g.lb.refused.slice(0, 4).map((x) => 'tick ' + x.tick + ', "' + x.board + '": ' + x.why).join('; ') + '. Fix the // @board lines at the top of game/main.ember or the name the game sends to.');
@@ -2380,6 +2429,7 @@ const GAME_FILES = {
 //   art.ember     the palette and everything that is drawn
 //   hud.ember     the words on the screen
 //   music.ember   the tune and the sounds of actions
+//   ground.ember  the ground shader: ground_set(kind, colour A, B, C, speed) in boot, ground_draw(0, 0) first in the picture
 
 import "levels.ember";
 import "world.ember";
@@ -2387,6 +2437,7 @@ import "player.ember";
 import "art.ember";
 import "hud.ember";
 import "music.ember";
+import "ground.ember";       // the floor of the game: one word picks snow, water, sand, grass, stone or sky (ember-look, looks/ground.ember)
 
 global px: i64 = 80;          // the flame
 global py: i64 = 90;
@@ -2408,6 +2459,7 @@ fn boot() -> i64 {
     seed(5);
     best = load(0);
     set_palette();
+    ground_set(GROUND_SKY, 1, 2, 3, 1);      // the night air between the trunks: change the word and three colours for another place (GROUND_SNOW, GROUND_WATER ...)
     for (i in 0..1440) { forest[i] = forest_at(i % 40, i / 40); }
     start();
     play_music();
@@ -2511,7 +2563,10 @@ fn set_palette() {
 }
 
 fn draw() {
+    light(100);
+    ground_draw(0, 0);                   // the ground first; what stands on it after
     for (i in 0..1440) {
+        if (forest[i] == 1) { continue; }     // the open air between the trunks is the ground shader's
         light(glow(i % 40 * 4 + 2, i / 40 * 4 + 2));
         color(forest[i]);
         rect(i % 40 * 4, i / 40 * 4, 4, 4);
@@ -2535,6 +2590,87 @@ fn draw() {
         color(13); circ(px, py, r / 2);
         color(12); line(px, py - r - 3 - frame() / 5 % 2, px, py - r);
     }
+}
+`,
+  'ground.ember': `// LOOK: a ground that stays when you change the theme. One word picks the kind (snow, water, sand, grass, stone, sky), three colours of YOUR palette colour it,
+// and a speed moves it. It is one full-screen shader, cheap, and it is the game's floor: draw it first, then the things that stand on it.
+//   Use: import "ground.ember";
+//        boot():  ground_set(GROUND_SNOW, 7, 6, 5, 1);     // kind, colour A (the base), colour B (the shade), colour C (the glint), speed 0 (still) to 4
+//        tick():  ground_draw(camera_x, camera_y);         // BEFORE the player and things; the two numbers are how far the world has scrolled (0, 0 when it does not)
+// The colours are palette numbers 0..15 of the game's own palette: a light A with a mid B and a dark C, or the other way round for a night. Change the theme with
+// one line: ground_set(GROUND_WATER, 3, 2, 8, 2). Kinds: GROUND_SNOW flakes drift and drifts of B lie in A; GROUND_WATER rows of waves roll with glints of C;
+// GROUND_SAND ripples of B and grains of C; GROUND_GRASS blades of B, flowers of C; GROUND_STONE cracks of B and specks of C; GROUND_SKY a gradient from A (top)
+// to B (low) with stars or clouds of C. Cost: one full-screen shader.
+
+const GROUND_SNOW: i64 = 0;
+const GROUND_WATER: i64 = 1;
+const GROUND_SAND: i64 = 2;
+const GROUND_GRASS: i64 = 3;
+const GROUND_STONE: i64 = 4;
+const GROUND_SKY: i64 = 5;
+
+global ground_kind: i64 = 0;
+global ground_a: i64 = 1;
+global ground_b: i64 = 2;
+global ground_c: i64 = 3;
+global ground_speed: f32 = 1.0;
+global ground_t: f32 = 0.0;
+global ground_sx: f32 = 0.0;
+global ground_sy: f32 = 0.0;
+
+fn ground_set(kind: i64, a: i64, b: i64, c: i64, speed: i64) {
+    ground_kind = kind; ground_a = a; ground_b = b; ground_c = c; ground_speed = speed as f32;
+}
+
+@shader
+fn ground_shader(x: f32, y: f32) -> i64 {
+    let wx: f32 = x + ground_sx;
+    let wy: f32 = y + ground_sy;
+    let n: f32 = noise(wx * 0.05, wy * 0.05 + 3.0);
+    if (ground_kind == 0) {                                              // snow
+        if (n > 0.62) { return lit(ground_b, 100); }                     // the drifts
+        let cx: i64 = (wx / 3.0) as i64;
+        let fy: i64 = (wy + ground_t * 6.0) as i64;
+        if (hash(cx, (fy / 4) % 64) % 23 == 0 && fy % 4 < 2) { return lit(ground_c, 100); }   // a flake falls
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 1) {                                              // water
+        let ripple: f32 = sin(wy * 0.55 - ground_t * 1.6 + noise(wx * 0.03, wy * 0.1) * 5.0);
+        if (ripple > 0.93) { return lit(ground_c, 100); }
+        if (ripple > 0.2) { return lit(ground_b, 100); }
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 2) {                                              // sand
+        let ripple: f32 = sin((wy + n * 14.0) * 0.45 + wx * 0.02);
+        if (hash(wx as i64, wy as i64) % 29 == 0) { return lit(ground_c, 100); }
+        if (ripple > 0.75) { return lit(ground_b, 100); }
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 3) {                                              // grass
+        let sway: i64 = (sin(ground_t * 1.4 + wx * 0.2) * 1.5) as i64;
+        let h: i64 = hash((wx as i64) / 2, ((wy as i64) + sway) / 3);
+        if (h % 97 == 0) { return lit(ground_c, 100); }                  // a flower
+        if (h % 5 == 0 || n > 0.66) { return lit(ground_b, 100); }
+        return lit(ground_a, 100);
+    }
+    if (ground_kind == 4) {                                              // stone
+        let crack: f32 = abs(noise(wx * 0.07, wy * 0.07) - 0.5);
+        if (crack < 0.018) { return lit(ground_b, 100); }
+        if (hash(wx as i64, wy as i64) % 41 == 0) { return lit(ground_c, 100); }
+        return lit(ground_a, 100);
+    }
+    let low: f32 = y / 144.0;                                            // sky: a gradient, stars or clouds
+    let cl: f32 = noise(wx * 0.02 + ground_t * 0.4, wy * 0.03);
+    if (cl > 0.66) { return lit(ground_c, 100); }
+    if (low + (hash(x as i64, y as i64) % 7) as f32 * 0.02 > 0.55) { return lit(ground_b, 100); }
+    return lit(ground_a, 100);
+}
+
+fn ground_draw(scroll_x: i64, scroll_y: i64) {
+    ground_sx = scroll_x as f32;
+    ground_sy = scroll_y as f32;
+    ground_t += 0.03 * ground_speed;
+    shade(ground_shader);
 }
 `,
   'hud.ember': `// The words on the screen: score, what A would give, and the end.
@@ -4116,6 +4252,7 @@ export async function cmdPublish(env, a) {
   if (!summary) throw new KitError('publish: --summary "one sentence about the game" is needed (at most 140 plain characters).');
   if (summary.length > 140 || !ascii(summary)) throw new KitError('publish: --summary is at most 140 plain characters (no accents or emoji).');
   if (changelog.length > 140 || !ascii(changelog)) throw new KitError('publish: --changelog is at most 140 plain characters.');
+  if (!a.flat && !/@shader\b/.test(g.bundle.text.replace(/\/\/[^\n]*/g, ''))) return { ok: false, code: 1, text: 'publish: not yet. ' + GROUND_QUESTION + '\nIf the person wants it flat: node ember-kit.mjs publish ... --flat', data: { ok: false, flat: true } };
   const slug = file.slug;
   // the next version: one more than what is there (the site refuses the same or a lower one)
   const cur = await marketCall(env, 'GET', '/carts/' + encodeURIComponent(slug) + '.json');
@@ -4159,7 +4296,7 @@ const HELP = `ember-kit ${KIT_VERSION} - make and test Ember Pocket games from a
   node ember-kit.mjs soak FILE|DIR [--runs 40] [--workers N] [--ticks 3600] [--seed 1] [--seconds 90] [--pad auto|pocket|plus]
   node ember-kit.mjs docs [WORDS] [--list]    search the guide and the console functions
   node ember-kit.mjs login --slug NAME [--wait] [--status]   ask the person to let you publish ONE game: prints a code for them to enter on the site; --wait gets the pass
-  node ember-kit.mjs publish FILE|DIR --title "..." --summary "one sentence" [--changelog "..."]   publish or update that game (needs a pass); prints the short link
+  node ember-kit.mjs publish FILE|DIR --title "..." --summary "one sentence" [--changelog "..."] [--flat]   publish or update that game (needs a pass); prints the short link; a game with no @shader is asked about its ground first (--flat: it is meant flat)
   node ember-kit.mjs logout                   remove the pass from this folder
   node ember-kit.mjs music [FILE|DIR] [--tune NAME] [--wav]   check the tunes: what is weak, who plays which, a picture of the notes (and a WAV)
   node ember-kit.mjs link FILE|DIR [--full]   the address that opens the game in the web app (a long one goes into .ember-kit/out/play.html; --full prints it)
@@ -4179,7 +4316,7 @@ narrows that to a folder below it.
 Exit codes: 0 good, 1 the game failed, 2 wrong use, 3 the site or cache is not available.`;
 
 const VALUE_FLAGS = new Set(['swap', 'pad', 'keys', 'keys-file', 'saves-in', 'pad-caps', 'port', 'ticks', 'seed', 'shots', 'sheet', 'watch', 'saves', 'saves', 'runs', 'workers', 'min-runs', 'board', 'board-delay', 'crop', 'site', 'out', 'root', 'max', 'columns', 'seconds', 'tune', 'slug', 'title', 'summary', 'changelog', 'version']);
-const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop', 'wav', 'full', 'wait', 'status']);
+const BOOL_FLAGS = new Set(['json', 'offline', 'list', 'help', 'restart', 'stop', 'wav', 'full', 'wait', 'status', 'flat']);
 
 export function parseArgs(argv) {
   const flags = {}, pos = [];
@@ -4267,7 +4404,7 @@ export async function main(argv, io = { out: (s) => process.stdout.write(s), err
       case 'link': r = await cmdLink(env, { path: gameOf(root, pos[0], 'link'), full: flags.full }); break;
       case 'login': r = await cmdLogin(env, { path: pos[0] ? gameOf(root, pos[0], 'login') : null, slug: flags.slug, wait: flags.wait, status: flags.status, seconds: flags.seconds }); break;
       case 'logout': r = await cmdLogout(env); break;
-      case 'publish': r = await cmdPublish(env, { path: gameOf(root, pos[0], 'publish'), title: flags.title, summary: flags.summary, changelog: flags.changelog, version: flags.version }); break;
+      case 'publish': r = await cmdPublish(env, { path: gameOf(root, pos[0], 'publish'), title: flags.title, summary: flags.summary, changelog: flags.changelog, version: flags.version, flat: !!flags.flat }); break;
       case 'music': r = await cmdMusic(env, { path: gameOf(root, pos[0], 'music'), tune: flags.tune, wav: flags.wav }); break;
       case 'update': r = await cmdUpdate(env, { dir: pos[0] }); break;
       case 'version': case '--version': case '-v': r = await cmdVersion(env); break;
