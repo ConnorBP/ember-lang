@@ -20,17 +20,16 @@ const digits = (d) => { const b = [11, ...Buffer.from('ember.build' + d)]; retur
 const wasm = (d, body) => new WebAssembly.Module(new Uint8Array([...HEAD, ...(body || []), ...(d ? digits(d) : [])]));
 const A = '0123456789abcdef', B = 'fedcba9876543210';
 function page(program, glue) {   // a window with the start script's results; glue: the digits of the script that is loaded
-  const w = { EmberStart: { script: 'half.js', program } };
-  const loaded = [];
-  const loadScript = (f) => { loaded.push(f); w.createEmberConsole = (o) => new Promise((ok) => { o.instantiateWasm({}, (inst) => ok({ inst })); }); if (glue) w.createEmberConsole.wasmBuild = glue; return Promise.resolve(); };
-  return { w, loaded, go: (L) => (L || load)(w).program(loadScript) };
+  const loaded = [], w = { EmberStart: { program } };
+  w.EmberStart.script = () => { loaded.push('half'); w.createEmberConsole = (o) => new Promise((ok) => { o.instantiateWasm({}, (inst) => ok({ inst })); }); if (glue) w.createEmberConsole.wasmBuild = glue; return Promise.resolve(); };
+  return { w, loaded, go: (L) => (L || load)(w).program() };
 }
 
 (async () => {
   check(!/[^\x09\x0a\x20-\x7e]/.test(fs.readFileSync(FILE, 'latin1')), 'page_load.js is plain ASCII');
   {
     const p = page(Promise.resolve(wasm(A)), A), r = await p.go();
-    check(r.M.inst instanceof WebAssembly.Instance && p.loaded.join() === 'half.js', 'two halves of one build: the console starts');
+    check(r.M.inst instanceof WebAssembly.Instance && p.loaded.join() === 'half', 'two halves of one build: the console starts');
     const again = await r.make();
     check(again.inst instanceof WebAssembly.Instance && again.inst !== r.M.inst && p.loaded.length === 1, 'and a second one of the same program is made without loading anything');
   }
@@ -46,7 +45,7 @@ function page(program, glue) {   // a window with the start script's results; gl
   }
   check(/no network/.test(await why(page(Promise.reject(new Error('no network')), A).go())), 'a program that did not come is an error');
   check(/import|link/i.test(await why(page(Promise.resolve(wasm(A, IMPORT)), A).go())), 'a program that does not fit its script is an error, not a wait without end');
-  check(/no program in two halves/.test(await why(load({}).program(() => Promise.resolve()))), 'a page without the start script says so');
+  check(/no program in two halves/.test(await why(load({}).program())), 'a page without the start script says so');
 
   {
     const asked = [], answers = new Map();

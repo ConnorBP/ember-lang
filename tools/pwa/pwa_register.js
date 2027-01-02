@@ -5,7 +5,7 @@
   'use strict';
   try {
     if (window.top === window.self && !(window.EP && EP.Embed && EP.Embed.parse(location.search))) {
-      // The offer to install the app (pwa_install.js) comes when everything else is here: a third script beside app.js and the program's could take the last thread of a small
+      // The offer to install the app (pwa_install.js) comes when everything else is here: a second script file beside app.js could take the last thread of a small
       // browser's pool while the page is being laid out (tools/pwa/join_scripts.py). The browser may offer its dialog before that: it is kept for the offer.
       window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.EmberInstall = e; });
       const offer = function () {
