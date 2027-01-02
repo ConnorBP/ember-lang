@@ -57,6 +57,19 @@ Header words: `tps` (ticks a step: bpm = 900 / tps), `key` (C..B), `mode`, `lead
 | mystery, cave, ice | lydian or phrygian | 9-12 (75-100) | triangle, slow | none |
 | boss, finale | phrygian or minor | 5-6 (150-180) | saw 7, filter bass | full, with fills |
 
+## A theme that returns
+
+A game whose every tune is new has no voice. Write ONE short melody (two bars, five to eight notes, with one leap and one long note) and let it come back in every place and ending, changed. Players do not notice that it is the same tune; they feel that the game knows itself, and the ending lands because they have heard its first bar at the start.
+
+Because `lead` rows are scale steps, the SAME row of digits sounds different when you change what is around it. Copy the motif's rows and change:
+- **mode and key**: major at the title, dorian at night, minor at the end, phrygian in danger: the same steps, a different colour.
+- **speed** (`tps`): slow it (11 to 14) for night and farewell, double it (5 to 6, or write the row with a dot between notes) for a chase.
+- **wave and lanes**: a soft triangle with no drums for a quiet place; pulse with arp and drums for the title; a buzzing saw over a driving bass for danger.
+- **how much of it**: the whole motif, then only its first bar, then the first bar with the last note left out (the ending that does not finish is the one people remember).
+- **climb**: in a chase or a finale, repeat the motif a third or a fifth higher (add 2 or 4 to each step: `0.2.4.7` becomes `2.4.7.9`).
+
+`tunes/theme.ember` has one motif in four forms (title, night, farewell, chase), each in the block form, ready to copy. Give the motif a name in a comment at the top of `music.ember` so that later tunes are written from it, and play the title tune again, changed, at the end of the game.
+
 ## What makes a tune good (and what makes it cheap)
 
 - **A melody is a phrase and an answer.** Bars 1-2 say something; bars 3-4 say the same opening and end somewhere else; bars 5-8 go higher or lower and come home to the key note on the last bar. Repeat the first idea; do not write eight different bars.

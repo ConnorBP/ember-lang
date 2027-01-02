@@ -72,6 +72,10 @@ A pattern is not a picture. A noise or dither shader laid over the whole screen 
 
 The pattern shader (noise, dither, waves) is the GROUND: it goes in the lower part of the picture, or in the sky as a faint texture, never over everything. `play` says so when the same kind of pattern covers 70 percent or more of the picture in every shot, and when the last picture is almost one colour. The first night is not an empty screen: it already has the place, the thing that moves, and the first thing the player must reach. Look at the `play` picture of the title, the first ten seconds and the end before you hand over.
 
+## The hero is recognisable
+
+The thing the player steers is the first thing they look for. It must be recognisable WITHOUT its name: a paper boat looks like a paper boat, not like an arrow. At least 16 pixels across (10 pixels is a mark, not a character), two or three tones (light side, dark side, one bright accent) and a shadow or a reflection under it so it sits in the place. Its colours must stand apart from the ground: if the ground is pale, the hero is dark with a light edge. Look at it four times its size: `node ember-kit.mjs play game --shots 30,120 --crop px,py` cuts 32 x 32 pixels around the place the two globals name and writes `crop-NNNNNN.png` at 4 times; open it and ask "what is this?". If you cannot say, draw it again.
+
 ## Not too dark
 
 A night look is a mood, not a black picture. At least a third of the picture, and all of it where the player looks, must be lighter than the middle of the palette: the player, what they must hit or avoid, and the way ahead. Check it on a `play` picture, not in your head: if you can barely see the ground, so can the player. Raise the pool of light round the player, give the sea or ground a second lighter colour, or lift the darkest palette colour. `play` says "this picture is very dark" when the mean light of the last picture is low.
