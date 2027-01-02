@@ -2611,3 +2611,6 @@ Measured first, then built in the order a player on a phone feels it; numbers, d
 - [ ] Editing a large game while it runs: a hot swap stops the picture while it compiles (Cairnlight 0.2 to 0.4 s on a desktop). A compile in a worker that hands back the image of the game is the way, not the whole console in a worker.
 - [ ] The two fallback programs (one file, plain JavaScript) lie under the stamp of the site and are kept at their first use. A page that is still open when the site is updated, and needs one of them only then, would keep the next version's. Only a browser without WebAssembly exceptions, or a broken half, comes there.
 - [ ] The stream library behind the messages of the lexer and the parser weighs about 20 KB over the line, the first 4 KB of 27 games' texts in the module about 25.
+
+## Drafts one can share (2027-01-02)
+- [ ] Servers and rules, page, kit, review: docs/planning/plan_DRAFTS.md

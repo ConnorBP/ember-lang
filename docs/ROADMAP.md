@@ -4576,3 +4576,4 @@ The user, 22 December: "What can we do to optimize our web runtime?" The three s
 - **Lesson about old plans:** the list had the worker before loading because a tick took 7 ms when it was written. The step before it had made that 0.05.
 
 Open points: `TODO.md`, "The web console: what a player waits for".
+- **Drafts (2027-01-02, in work):** one short link for a game in the making, in no list, gone after 7 days (docs/planning/plan_DRAFTS.md).
