@@ -90,5 +90,8 @@ CompiledFn emit_arm64(const ThinFunction& thf, const CodeGenCtx& ctx);
 // A function that only works with numbers, with every value in a register (audio.num; thin_emit_arm64_num.cpp). False, and out untouched,
 // when the function or the host's checks are not of the kind it knows: emit_arm64 then does it as usual.
 bool emit_arm64_num(const ThinFunction& thf, const CodeGenCtx& ctx, CompiledFn& out);
+// How many functions it has made in this process so far: whether it took one cannot be told from the bytes (two builds of one function differ anyway,
+// by the addresses in them), so a test asks here before and after.
+uint64_t emit_arm64_num_made();
 
 } // namespace ember

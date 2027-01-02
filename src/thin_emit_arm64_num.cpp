@@ -17,7 +17,7 @@
 #include "thin_emit.hpp"
 
 #if defined(__EMSCRIPTEN__)      // the web module makes no ARM64 code
-namespace ember { bool emit_arm64_num(const ThinFunction&, const CodeGenCtx&, CompiledFn&) { return false; } }
+namespace ember { bool emit_arm64_num(const ThinFunction&, const CodeGenCtx&, CompiledFn&) { return false; } uint64_t emit_arm64_num_made() { return 0; } }
 #else
 
 #include "arm64_emitter.hpp"
@@ -27,8 +27,11 @@ namespace ember { bool emit_arm64_num(const ThinFunction&, const CodeGenCtx&, Co
 #include "sema.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -421,7 +424,10 @@ struct NumEmit {
                 kf[in.dst] = {bits, f32};
             }
         }
-        // two constants (a negative literal is one times -1) are worked out here, with the operation the function would have done
+        // Two constants (a negative literal is one times -1) are worked out here, with the operation the function would have done. The sound thread runs
+        // with flush-to-zero, and here it is off: nothing is worked out with a number too small to be a normal one, nor when the result is not surely
+        // larger than that. (The smallest normal number itself may be a smaller result that was rounded up; the processor decides before it rounds.)
+        const auto normal = [](double v) { return v == 0.0 || std::fabs(v) >= std::numeric_limits<double>::min(); };
         for (bool any = true; any;) {
             any = false;
             for (const auto& b : thf.blocks) for (const auto& in : b.instrs) {
@@ -431,7 +437,7 @@ struct NumEmit {
                 double l, q;
                 std::memcpy(&l, &x->second.first, 8); std::memcpy(&q, &y->second.first, 8);
                 const double r = in.op == ThinOp::FAdd ? l + q : in.op == ThinOp::FSub ? l - q : l * q;
-                if (!(r == r)) continue;
+                if (!(r == r) || !normal(l) || !normal(q) || !(r == 0.0 || std::fabs(r) > std::numeric_limits<double>::min())) continue;
                 uint64_t bits; std::memcpy(&bits, &r, 8);
                 kf[in.dst] = {bits, false};
                 any = true;
@@ -1236,6 +1242,16 @@ struct NumEmit {
         int o = saveAt;
         for (int r : savedG) { e.str64(XReg(r), XReg::sp, uint32_t(o / 8)); o += 8; }
         for (int r : savedF) { e.str_f64(ArmVReg(r), XReg::sp, uint32_t(o / 8)); o += 8; }
+        // a bool is its low byte, whatever the caller left above it (the ordinary generator loads just that byte)
+        {
+            int at3 = 0;
+            for (const auto& p : thf.frame.params) {
+                const Kind k = kind_of(p.ty);
+                if (is_fp(k)) continue;
+                if (k == Kind::B && entryLive.get(sv[p.off])) e.insn(0x12001C00u | (uint32_t(at3) << 5) | uint32_t(at3));      // and wN, wN, #255
+                ++at3;
+            }
+        }
         // the parameters into their registers (or places)
         std::vector<std::pair<int, int>> mg, mf;
         int ng = 0, nf = 0;
@@ -1272,6 +1288,9 @@ struct NumEmit {
                 std::memcpy(&e.code[l.at], &w, 4);
             }
         }
+        // A conditional branch and a load of a literal reach 1 MiB. Every address in the pool behind the code has at least its own 8 bytes of code in front
+        // of it, so a function of less than half of that is within reach of all of it; a longer one is left to the ordinary generator.
+        if (e.code.size() >= (size_t(1) << 19)) refuse();
         e.resolve_fixups();
         for (const auto& af : e.abs_fixups()) {
             uint64_t v = af.kind == AbsFixup::DispatchTableBase ? uint64_t(ctx.dispatch_base) : uint64_t(ctx.globals_base);
@@ -1297,10 +1316,14 @@ struct NumEmit {
 
 }  // namespace
 
+static std::atomic<uint64_t> made{0};
+uint64_t emit_arm64_num_made() { return made.load(std::memory_order_relaxed); }
+
 bool emit_arm64_num(const ThinFunction& thf, const CodeGenCtx& ctx, CompiledFn& out) {
     try {
         NumEmit n(thf, ctx);
         out = n.run();
+        made.fetch_add(1, std::memory_order_relaxed);
         return true;
     } catch (const Refuse&) {
         return false;
