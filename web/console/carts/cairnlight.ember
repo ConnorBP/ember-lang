@@ -8799,6 +8799,7 @@ return v - (v & 32527) + c + ((clamp(b * 100.0 / (gl_tone[2048 + c] as i64) as f
 
 
 
+
 global gl_wide: f32;
 global gl_wind: f32;
 global gl_swell: f32;
@@ -8833,31 +8834,24 @@ fn hump(x: f32) -> f32 { return max(1.0 - abs(x), 0.0); }
 fn run_at(x: f32, z: f32) -> vec3 { let b = gl_wat[(floor(x) as i64 & 15) + (floor(z) as i64 & 15) * 16] as i64; return vec3((b & 15) as f32 - 8.0, 0.0, (b >> 4) as f32 - 8.0); }
 fn river(x: f32, z: f32) -> vec3 { let a = run_at(x, z); return a + (run_at(x + 1.0, z) - a) * fract(x); }
 
-
-
-fn look(p: vec3, run: vec3, c: f32) -> vec3 { let j = fract(floor(c) * 0.618034) * 6.0 - 3.0; return p - run * (fract(c) * 4.0 - 2.0) + vec3(-run.z, 0.0, run.x) * j; }
-fn swell(p: vec3, s: f32) -> f32 { return sin(p.x * 0.417243 + p.z * 0.220893 - p.y * 0.8 + 1.3 * s); }
+fn fleck(x: f32, z: f32, big: f32, m: i64) -> bool {
+let i = floor(x) as i64; let j = floor(z) as i64; let h = (i * 73856093) ^ (j * 83492791); let u = fract(x) - 0.5; let v = fract(z) - 0.5;
+return ((h ^ (h >> 13)) & m) == 0 && u * u + v * v < big;
+}
 
 fn rip(w: vec3, a: f32, o: f32, f: f32, nb: f32) -> vec3 {
 let b = sin(w.x * 1.055379 - w.z * 0.220893 - w.y * 1.2 + 1.2 * a) * nb; let odd = (o as i64 & 1) == 1;
 let k = (1 << (o as i64 + 3)) as f32 * 0.0030679616; let u = w.x * k; let v = w.z * k; let be = 1.2 * b + a - w.y * 0.24 * (o + 4.0);
-let p = sin((odd ? u * 2.0 + v * 2.5 : u * 3.0 + v * 0.5) + be) * (1.0 - f);
-let r = sin((odd ? u * 3.0 - v * 4.0 : u * 5.0 - v * 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
-let q = sin((odd ? u * 6.0 + v : u * 4.0 + v * 5.0) + be - w.y * 0.24) * f;
+let p = sin(u * (odd ? 2.0 : 3.0) + v * (odd ? 2.5 : 0.5) + be) * (1.0 - f);
+let r = sin(u * (odd ? 3.0 : 5.0) - v * (odd ? 4.0 : 2.0) + be + 1.3 * p) * f * (1.0 - f) * 0.8;
+let q = sin(u * (odd ? 6.0 : 4.0) + v * (odd ? 1.0 : 5.0) + be - w.y * 0.24) * f;
 return vec3(p + q + r, (odd ? p - q : q - p) * 0.31 - r * 0.7, b);
 }
 
-fn ring_way(x: f32, q: i64) -> f32 { return fract(x * 0.015625 - gl_wat[q] as f32 * 0.00390625 + 0.5) * 64.0 - 32.0; }
-fn rings(x: f32, z: f32) -> vec3 {
-let mut s: vec3;
-for (let mut q = 256; q < 280; q += 4) {
-let u = ring_way(x, q);
-if (abs(u) < 3.5) {
-let v = vec3(u, 0.0, ring_way(z, q + 1)); let d = length(v) + 0.01; let r = (((frame() >> 1) - gl_wat[q + 2] as i64) & 255) as f32 * 0.03125;
-s = s + v * (sin((d - r) * 15.0) * hump((d - r + 0.35) * 2.2) * clamp(gl_wat[q + 3] as f32 * 0.005 - r * 0.32, 0.0, 0.5) / d);
-}
-}
-return s;
+fn ring_at(q: Ring, x: f32, z: f32) -> vec3 {
+let u = x - q.x; let v = z - q.z; let d = sqrt(u * u + v * v) + 0.01; let e = (d - q.r + 0.35) * 2.2;
+if (abs(e) > 1.0 || q.h <= 0.0) { return vec3(0.0, 0.0, 0.0); }
+return vec3(u, 0.0, v) * (sin(e * 6.818 - 5.25) * (1.0 - abs(e)) * q.h / d);
 }
 
 fn drops(x: f32, z: f32, c: f32, s: f32, t: f32) -> vec3 {
@@ -8868,54 +8862,56 @@ return vec3(p.x * c - p.z * s, 0.0, p.z * c + p.x * s) * (sin(e * 26.0) * hump(e
 
 
 
+
 fn water_waves(x: f32, z: f32, d: vec3, far: f32) -> Wave {
-let t = frame() as f32 * 0.0167; let row = far * 0.009 / max(-d.y, 0.01);
-let s = sin(z * 0.196350 - x * 0.073631 + t * 0.1); let l0 = 2.75 - log(row) * 1.442695; let fa = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);
+let t = frame() as f32 * 0.0167; let mut w: Wave; let mut sx = 0.0; let mut sz = 0.0; let mut up = 0.0; w.crest = -9.0;
+if (gl_live > 0 && far < 17.0) {
+let i = d.x * far; let j = d.z * far;
+if (i > gl_box.x && i < gl_box.r && j > gl_box.z && j < gl_box.h) {
+let r = ring_at(gl_r0, i, j) + ring_at(gl_r1, i, j) + ring_at(gl_r2, i, j) + ring_at(gl_r3, i, j) + ring_at(gl_r4, i, j) + ring_at(gl_r5, i, j); sx += r.x; sz += r.z;
+}
+
+if (gl_rain > 0.0) { let r = (drops(x, z, 1.0, 0.75, t) + drops(x, z, 0.5, -1.0, t)) * gl_rain * clamp(1.3 - far * 0.075, 0.0, 0.8); sx += r.x; sz += r.z; }
+if (gl_bw > 0.0) {
+let e = 1.4 - i * gl_bs - j * gl_bc; let k = max(e - 1.4, 0.0); let l = abs(i * gl_bc - j * gl_bs - k * k * gl_bb);
+if (e > 0.0 && e < 16.0 && l < 0.7 + e * 0.38) {
+let h = gl_bw * min(e, 1.0 - e * 0.0625); let v = h * hump(l / (0.6 + k * 0.05)) * clamp(k - 0.8, 0.0, 1.0);
+up = h * hump((l - 0.3 - e * 0.33) / (0.25 + e * 0.05) + 0.7) * (0.15 + 0.45 * cos(e * 5.4 - l * 3.8));
+if (fleck(x * 3.0, z * 3.0, v * 0.25, 3)) { w.crest = v > 0.6 ? 2.0 : 1.7; }
+}
+}
+}
+let row = far * 0.009 / max(-d.y, 0.01);
+let s = sin(z * 0.196350 - x * 0.073631 + t * 0.1); let l0 = 2.75 - log(row) * 1.442695; let o = clamp(floor(l0), -3.0, 6.0); let f = clamp(l0 - o, 0.0, 1.0);
+let fa = clamp(l0 * 0.5 + 2.0, 0.0, 1.0);
 let gust = clamp(0.5 + 2.0 * fa * s * sin(x * 0.147262 + z * 0.098175 - t * 0.11 + 1.7 * s), 0.0, 1.0);
 
-let p = vec3(x, t, z); let mut a = swell(p, s);
+let mut a = sin(x * 0.417243 + z * 0.220893 - t * 0.8 + 1.3 * s);
 
-let fo = a + 0.04 * gust + 0.16 * gl_swell - 1.2 - max(0.13 - far * 0.01, 0.0);
-let na = clamp(1.4 - row * 0.73, 0.0, 1.0);
-a = a * na; let nb = clamp(1.4 - row * 1.7, 0.0, 1.0);
+let c = d.x * 0.88 + d.z * 0.47;
+let th = (1.2 + max(0.13 - far * 0.01, 0.0) - a - 0.04 * gust - 0.16 * gl_swell) / (max(min(mix(far * far * 0.00008, row * row, c * c), clamp(1.6 - row, 0.0, 0.5)), 0.0001) * 0.06) - 1.0;
+let mut am = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))); let lo = (0.5 - gust) * 0.36 * gl_wind; let nb = clamp(1.4 - row * 1.7, 0.0, 1.0); let ph = x * 0.220893 + z * 0.343612 - t * 0.4;
+a = a * clamp(1.4 - row * 0.73, 0.0, 1.0);
 
-let o = clamp(floor(l0), -3.0, 6.0); let f = clamp(l0 - o, 0.0, 1.0); let mut q: vec3; let mut run: vec3; let mut foam = 0.0;
+
+
+let mut p = vec3(x, t, z); let mut calm = 1.0;
 if (gl_rv > 0 && gl_light == 0 && far < 48.0) {
-let u = x * 0.125; let v = z * 0.125; run = river(u, v); run = (run + (river(u, v + 1.0) - run) * fract(v)) * clamp(0.43 - far * 0.009, 0.0, 0.143);
+let u = x * 0.125; let v = z * 0.125; let mut run = river(u, v); run = (run + (river(u, v + 1.0) - run) * fract(v)) * clamp(0.473 - far * 0.0099, 0.0, 0.157);
+let sp = min(abs(run.x) + abs(run.z), 1.0); let c = t * 0.2 + s * 0.25; let k = fract(c); let j = fract(floor(c) * 0.618034) * 6.0 - 3.0; run.y = sp * 0.8;
+p = p - run * (k * 5.0 - 2.5) + vec3(-run.z, 0.0, run.x) * j; calm = 1.0 - min(sp * 20.0, 1.0) * max(1.0 - min(k, 1.0 - k) * 8.0, 0.0);
+if (far < 18.0 && sp > 0.9 && fleck(p.x * 3.0, p.z * 3.0, calm * 0.06, 63)) { w.crest = 1.7; }
 }
-let sp = min(abs(run.x) + abs(run.z), 1.0);
-if (sp > 0.02) {
-run = run * 1.1; run.y = sp * 0.8;
-let c = t * 0.25 + s * 0.25; let m = abs(2.0 * fract(c) - 1.0);
-let e = look(p, run, c); let h = look(p, run, c + 30.5); let u = rip(e, swell(e, s) * na, o, f, nb);
-q = (u + (rip(h, swell(h, s) * na, o, f, nb) - u) * m) * (1.0 + sp * m * (1.0 - m));
-if (far < 18.0) { let k = m < 0.5 ? e : h; foam = gl_noise(k.x * 2.7, k.z * 2.7) * sp - min(m, 1.0 - m) * 0.27 - far * 0.004; }
-} else { q = rip(p, a, o, f, nb); }
-let b = q.z; let mut g = q.x; let am = gl_wind * fa * (0.06 + 0.24 * max(gust, min(row * 0.5, 0.6))) * (1.0 + 0.6 * nb * sin(x * 0.220893 + z * 0.343612 - t * 0.4 + 1.5 * b));
-let mut w: Wave; w.crest = foam > 0.87 ? 1.7 : min(g + 0.35 * b, 1.4); w.sway = 0.7 * b + 0.6 * g; let c = d.x * 0.88 + d.z * 0.47;
-if (fo + min(mix(far * far * 0.00008, row * row, c * c), clamp(1.6 - row, 0.0, 0.5)) * (0.06 + 0.06 * w.crest) > 0.0) { w.crest = 2.0; }
-g = g * am; let hi = a * (0.03 + 0.11 * gl_swell); let mut up = 0.0;
-let mut sx = hi * 0.88 + b * 0.05 + g * 0.8 - q.y * am * 0.5; let mut sz = hi * 0.47 - b * 0.01 + g * 0.47 + q.y * am;
-if (frame() < gl_rg && far < 14.0) { let r = rings(x, z); sx += r.x; sz += r.z; }
 
-if (gl_rain > 0.0 && far < 17.0) { let r = (drops(x, z, 1.0, 0.75, t) + drops(x, z, 0.5, -1.0, t)) * gl_rain * clamp(1.3 - far * 0.075, 0.0, 0.8); sx += r.x; sz += r.z; }
-if (gl_bw > 0.0) {
-let i = d.x * far; let j = d.z * far; let e = 1.4 - i * gl_bs - j * gl_bc; let k = max(e - 1.4, 0.0); let l = abs(i * gl_bc - j * gl_bs - k * k * gl_bb);
-let h = gl_bw * clamp(e, 0.0, 1.0 - e * 0.0625); let v = h * hump(l / (0.6 + k * 0.05)) * clamp(k - 0.8, 0.0, 1.0);
-up = h * hump((l - 0.3 - e * 0.33) / (0.25 + e * 0.05) + 0.7) * (0.15 + 0.45 * cos(e * 5.4 - l * 3.8));
-if (v > 0.05 && v + gl_noise(x * 3.3, z * 3.3) > 1.25) { w.crest = v > 0.6 ? 2.0 : 1.7; }
-}
+let q = rip(p, a, o, f, nb) * calm; let b = q.z; am = am * (1.0 + 0.6 * nb * sin(ph + 1.5 * b)); let g = q.x * am; am = am * q.y;
+let cr = min(q.x + 0.35 * b, 1.4); w.sway = 0.7 * b + 0.6 * q.x; w.crest = max(w.crest, cr > th ? 2.0 : cr);
+let hi = a * (0.03 + 0.11 * gl_swell); sx += hi * 0.88 + b * 0.05 + g * 0.8 - am * 0.5; sz += hi * 0.47 - b * 0.01 + g * 0.47 + am;
 let ws = d.x * sx + d.z * sz; w.dir = vec3(d.x - 2.0 * d.y * sx, abs(2.0 * ws - d.y) + 0.07, d.z - 2.0 * d.y * sz);
-let e = 1.0 - clamp(-d.y - ws * 1.5, 0.0, 1.0); w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + (0.5 - gust) * 0.36 * gl_wind + up, 1.0, e * e * e); return w;
+let e = 1.0 - clamp(-d.y - ws * 1.5, 0.0, 1.0); w.tone = mix(ws * 1.6 + (hi + b * 0.05 + g) * 0.6 + lo + up, 1.0, e * e * e); return w;
 }
 
 
-
-fn bed_at(at: vec3, hy: i64, sx: f32, sz: f32, k: f32, n: i64) -> i64 {
-let i = vox[floor(at.x + sx * k) as i64, hy - k as i64, floor(at.z + sz * k) as i64] as i64;
-return i == 0 || i == B_WATER || i == B_RUN || gl_plant(i) ? 0 : (k < 1.0 ? n + i : n);
-}
-fn water_floor(at: vec3, hy: i64, sx: f32, sz: f32) -> i64 { return bed_at(at, hy, sx, sz, 0.5, 1024) + bed_at(at, hy, sx, sz, 1.5, 896) + bed_at(at, hy, sx, sz, 2.5, 512) + bed_at(at, hy, sx, sz, 3.5, 384); }
+fn bed_at(x: f32, y: i64, z: f32) -> i64 { let i = vox[floor(x) as i64, y, floor(z) as i64] as i64; return i == 0 || i == B_WATER || i == B_RUN || i == B_REEDS ? 0 : i; }
 
 fn ground_colour(id: i64) -> i64 {
 return id == B_SAND || id == B_ROAD || id == B_PLASTER ? C_SAND : (id == B_TURF ? C_LICHEN : (id == B_LOAM || id == B_WOOD || id == B_BOARDS ? C_TIMBER : (id == B_LEAF || id == B_RLEAF ? C_MOSS :
@@ -8932,10 +8928,9 @@ return id == B_SAND || id == B_ROAD || id == B_PLASTER ? C_SAND : (id == B_TURF 
 
 
 
-
-global gl_wat: u8[280];
+global gl_wat: u8[256];
 global gl_rv: i64;
-global gl_rg: i64;
+global gl_live: i64;
 
 global wr_key: i64[256]; global wr_n: i64; global wr_x: i64; global wr_z: i64;
 
@@ -8951,11 +8946,16 @@ return (8.5 - b * k) as i64 | ((8.5 + a * k) as i64 << 4);
 }
 
 
-global rg_n: i64; global rg_e: i64[6];
-fn ring(x: i64, z: i64, wide: i64) {
-if (abs(x - g_px) + abs(z - g_pz) > 4096) { return; }
-let i = rg_n % 6; rg_n += 1; rg_e[i] = frame() + wide; gl_rg = frame() + 250; let q = 256 + i * 4;
-gl_wat[q] = (x >> 6) as u8; gl_wat[q + 1] = (z >> 6) as u8; gl_wat[q + 2] = (frame() >> 1) as u8; gl_wat[q + 3] = wide as u8;
+
+struct Ring { x: f32; z: f32; r: f32; h: f32; }
+global gl_r0: Ring; global gl_r1: Ring; global gl_r2: Ring; global gl_r3: Ring; global gl_r4: Ring; global gl_r5: Ring; global gl_box: Ring;
+global rg_n: i64; global rg_x: i64[6]; global rg_z: i64[6]; global rg_t: i64[6]; global rg_w: i64[6];
+fn ring(x: i64, z: i64, wide: i64) { let i = rg_n % 6; rg_n += 1; rg_x[i] = x; rg_z[i] = z; rg_t[i] = frame(); rg_w[i] = wide; }
+fn rg_now(i: i64, ex: i64, ez: i64) -> Ring {
+let t = frame() - rg_t[i]; let mut q: Ring; if (t >= rg_w[i]) { return q; }
+q.x = (rg_x[i] - ex) as f32 / 256.0; q.z = (rg_z[i] - ez) as f32 / 256.0; q.r = t as f32 / 64.0; q.h = min((rg_w[i] - t) as f32 * 0.005, 0.5); gl_live = 1;
+let w = q.r + 0.11; gl_box.x = min(gl_box.x, q.x - w); gl_box.r = max(gl_box.r, q.x + w); gl_box.z = min(gl_box.z, q.z - w); gl_box.h = max(gl_box.h, q.z + w);
+return q;
 }
 
 global rg_b: i64[48];
@@ -8977,10 +8977,11 @@ if (wr_key[s] != k) { wr_key[s] = k; gl_wat[s] = wr_run(x * 8, z * 8) as u8; }
 if (gl_wat[s] != 136 as u8) { gl_rv = 40; }
 }
 
-if (t > rg_e[t % 6]) { gl_wat[259 + t % 6 * 4] = 0 as u8; } for (let mut k = 0; k < 6; k += 1) { rg_body((t * 6 + k) % 48); }
+for (let mut k = 0; k < 6; k += 1) { rg_body((t * 6 + k) % 48); }
 gl_rain = clamp(gl_rain + (g_sleet > g_under ? 0.01 : -0.01), 0.0, 1.0); gl_bw = bt_on ? bt_sp as f32 * 0.00014 : 0.0;
 let s = isin(bt_h >> 4); let c = icos(bt_h >> 4); gl_bs = s as f32 / 16384.0; gl_bc = c as f32 / 16384.0;
-gl_bb += (((bt_h - gl_bh) as i16) as f32 * 3.14 / max(bt_sp, 2000) as f32 - gl_bb) * 0.04; gl_bh = bt_h;
+gl_bb += (((bt_h - gl_bh) as i16) as f32 * 3.14 / max(bt_sp, 2000) as f32 - gl_bb) * 0.04; gl_bh = bt_h; gl_live = gl_rain > 0.0 || gl_bw > 0.0 ? 1 : 0;
+gl_box = Ring { x: 99.0, z: 99.0, r: -99.0, h: -99.0 }; gl_r0 = rg_now(0, ex, ez); gl_r1 = rg_now(1, ex, ez); gl_r2 = rg_now(2, ex, ez); gl_r3 = rg_now(3, ex, ez); gl_r4 = rg_now(4, ex, ez); gl_r5 = rg_now(5, ex, ez);
 if (gl_bw > 0.3 && t % 44 == 0) { ring(bt_px + c / 48, bt_pz - s / 48, 110); ring(bt_px - c / 48, bt_pz + s / 48, 110); }
 }
 // --- end import: long_drift.ember ---
@@ -9432,6 +9433,10 @@ s = gl_streak(side == 1 ? h.at.z : h.at.x + ox, side == 0 ? h.at.z + oz : 0.0 - 
 
 let farlamp: bool = h.land == 1 && (h.farx & 256) != 0 && gl_day < 0.5 && far_spark(h);
 let pool: bool = !farlamp && (h.id == B_WATER || h.id == B_RUN);
+
+let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
+let mut seen: f32 = 0.0;
+if (pool ? gl_sun.y > 0.0 && dot(vec3(d.x, 0.0 - d.y, d.z), gl_shine) > 0.7 : facing > 0.02 && gl_beams > 0.0) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }
 let mut lamp: f32 = 0.0;
 if (lp > 0.0) {
 let flick: f32 = plain ? 1.0 : 1.0 + 0.035 * sin(t * 7.3 + (((h.x + hx) * 3 + (h.z + hz) * 5) & 1023) as f32 * 1.7) + 0.02 * sin(t * 13.1 + ((h.y * 7 + h.x + hx) & 1023) as f32);
@@ -9468,11 +9473,14 @@ if (run > 0) { e = e * 2.0; }
 if (e > 0.5 && h.land == 0 && eu < 0.45 && ev < 0.45 && h.far < 26.0 && gl_solid(h.x + ou, h.y, h.z + ov) > 0.5) { e = sqrt(eu * eu + ev * ev); }
 
 
+
 let mut fl: i64 = plain && e < 0.5 ? 3456 : 0;
 let kk: f32 = 0.75 / max(0.0 - d.y, 0.08);
 let sx: f32 = clamp(d.x * kk, 0.0 - 1.5, 1.5) + w.sway * 0.8;
 let sz: f32 = clamp(d.z * kk, 0.0 - 1.5, 1.5) + w.sway * 0.6;
-if (!plain && h.land == 0 && tone < 0.62) { fl = water_floor(h.at, h.y, sx, sz); }
+if (!plain && h.land == 0 && tone < 0.62 && h.far < 24.0 && bed_at(h.at.x + sx * 2.5, h.y - 2, h.at.z + sz * 2.5) != 0) {
+let i = bed_at(h.at.x + sx * 0.5, h.y, h.at.z + sz * 0.5); fl = (bed_at(h.at.x + sx * 1.5, h.y - 1, h.at.z + sz * 1.5) != 0 ? 1792 : 896) + (i != 0 ? 1024 + i : 0);
+}
 let bed: i64 = fl & 127;
 
 let mut ns: f32 = 0.5;
@@ -9483,7 +9491,7 @@ col = foam > 0.45 ? C_FROST : C_MIST; tone = 0.1; crest = 0.0;
 b = min(bw * 1.7, 1.0) * (foam > 0.45 ? 1.0 : 0.85);
 } else {
 
-b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp(3.4 - h.far * 0.03, 0.0, 1.0));
+b = bw * (0.72 + 0.2 * gl_day + (fl >> 7) as f32 * 0.01 * clamp((24.0 - h.far) * 0.1250, 0.0, 1.0));
 let mut showed: bool = false;
 if (!plain && h.land == 0 && h.far < 18.0 && fl != 0 && tone < 0.62) {
 let wd: f32 = h.at.y - h.y as f32;
@@ -9539,10 +9547,6 @@ let amb: f32 = sk * (0.29 + 0.27 * gl_day - 0.07 * gl_sunk) * face * ao;
 
 let lan: f32 = g_world == 3 ? 0.0 : max(1.0 - h.far / gl_lantern, 0.0);
 let carried: f32 = lan * lan * 0.5 * (0.35 + 0.65 * (1.0 - gl_day)) * (0.55 + 0.45 * face);
-
-let mut seen: f32 = 0.0;
-let facing: f32 = min(dot(n, gl_beam) * 1.7, 1.0);
-if (facing > 0.02 && gl_beams > 0.0) { seen = h.land == 1 ? far_seen(h.farx) : vox_sunlit(h); }
 let sun: f32 = facing * seen * gl_beams * (0.55 + 0.45 * ao);
 
 let fill: f32 = 0.10 * gl_day * clamp(sk * 2.0, 0.0, 1.0);
@@ -9589,7 +9593,7 @@ let shine: f32 = dot(sd, gl_shine);
 if (shine > 0.995 || (shine > 0.976 && gl_dusk > 0.2)) {
 
 
-let svis: f32 = gl_sun.y > 0.0 ? (h.land == 1 ? far_seen(h.farx) : vox_sunlit(h)) : 1.0;
+let svis: f32 = gl_sun.y > 0.0 ? seen : 1.0;
 if (svis > 0.0) {
 if (shine > 0.995) { if (svis > 0.5) { col = C_FROST; } b = mix(b, 1.0, svis); }
 else { if (svis > 0.5) { col = C_SAND; } b = mix(b, 0.95, svis); }
@@ -21784,4 +21788,4 @@ if (g_mt > 90 && btnp(4)) { g_dead_go = true; }
 if (g_dead_go) { ctext(87, C_DIM, "ONE MOMENT"); } else if (g_mt > 90 && ((g_mt >> 5) & 1) == 0) { ctext(87, C_GOOD, kb() ? "PRESS SPACE" : "PRESS A"); }
 if (!wait && (g_mt > 360 || g_dead_go)) { g_dead_go = false; backlight(100); if (g_world == 3) { ll_wake_go(); return; } respawn(); }
 }
-// --- indentation left out (1:0fee9c0f:1999m1754ie1i3e21ie6ieiei1343e2e4419b9b489e3865b69a232e98B2306e) ---
+// --- indentation left out (1:a4a24b6b:1999m1754ie1i3e21ie6ieiei1343e2e4420b9b489e3865b69a232e98B2306e) ---
