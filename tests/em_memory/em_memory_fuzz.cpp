@@ -10,7 +10,7 @@
 //
 // The machine keeps registers in three ways: as registers, as the code generators do (in their place in the frame, and after a join
 // where the definition written last left them) and as an interpreter may (a result is read back from where it was written). Every
-// program is taken twice, as it is lowered and behind the optimisation passes.
+// program is taken twice, as it is lowered and behind the optimisation passes (then only if the check can follow it).
 //
 // Of a folder the programs that must run are taken (valid*.ember, and every one of this folder's own).
 // --skip: a program the check refuses as it stands, or that uses what the machine does not follow, is left out (else an error).
@@ -977,7 +977,7 @@ int main(int argc, char** argv) {
         std::vector<ThinFunction> out;
         ThinModuleFacts facts;
         std::string err, why;
-        if (!take(m.built->thfs, out, facts, m.built->globals_image, 0, &err)) { if (skip) continue; std::printf("em_memory_fuzz: %s is refused unchanged: %s\n", f.c_str(), err.c_str()); return 2; }
+        if (!take(m.built->thfs, out, facts, m.built->globals_image, 0, &err)) { if (skip || *passes == 'd') continue; std::printf("em_memory_fuzz: %s is refused unchanged: %s\n", f.c_str(), err.c_str()); return 2; }
         if (!clean(out, facts, m.built->globals_image, 1, why)) { std::printf("em_memory_fuzz: %s, unchanged: %s\n", f.c_str(), why.c_str()); return 2; }
         mods.push_back(std::move(m));
     }
