@@ -115,6 +115,8 @@
 #include <vector>
 
 using namespace ember;
+// The loader refuses an unsigned IR module unless the host says so; these tests load what they wrote themselves.
+static const ember::EmLoadPolicy IR_POLICY = [] { ember::EmLoadPolicy p; p.allow_unsigned_ir = true; return p; }();
 
 // See "Target gating" above. Mirrors EMBER_LOADER_KEYED_CALLS (em_loader.cpp).
 #if (defined(_WIN32) || defined(__linux__)) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_WASM_INTERP)
@@ -696,7 +698,7 @@ int main() {
     LoadedModule lm;
     std::string lerr;
     bool loaded = load_em_bytes(buf.data(), buf.size(), lm, &lerr,
-                                nullptr, &fx->natives, nullptr, nullptr, &caps);
+                                nullptr, &fx->natives, nullptr, &IR_POLICY, &caps);
     if (!loaded) { std::printf("FAIL: load_em_bytes (keyed leaf module): %s\n", lerr.c_str()); return 1; }
     ck(loaded, "load_em_bytes succeeded for the keyed leaf V6 module");
     ck(lm.is_v6, "loaded module is V6");
@@ -732,7 +734,7 @@ int main() {
     LoadedModule lmc;
     std::string lerr_c;
     const bool loaded_c = load_em_bytes(bufc.data(), bufc.size(), lmc, &lerr_c,
-                                        nullptr, &fxc->natives, nullptr, nullptr, &caps);
+                                        nullptr, &fxc->natives, nullptr, &IR_POLICY, &caps);
 #if V6T_KEYED_EXEC
     ck(loaded_c, "Win64 x86-64: keyed module with intra-module calls loads (keyed call lowering)");
     if (!loaded_c) std::printf("       (err=%s)\n", lerr_c.c_str());
@@ -753,7 +755,7 @@ int main() {
         std::string lerr2;
         EmV6HostCaps caps2 = make_v6_host_caps(true, true);
         bool ok2 = load_em_bytes(buf.data(), buf.size(), lm2, &lerr2,
-                                 nullptr, &fx->natives, nullptr, nullptr, &caps2);
+                                 nullptr, &fx->natives, nullptr, &IR_POLICY, &caps2);
         ck(ok2, "second load of the same V6 bytes succeeded");
         if (ok2) {
             ck(lm2.v6_logical_slot_count == fx->plan.logical_slot_count,
@@ -908,7 +910,7 @@ int main() {
         LoadedModule dlm;
         std::string dle;
         bool dlok = load_em_bytes(v6buf.data(), v6buf.size(), dlm, &dle,
-                                  nullptr, &fx->natives, nullptr, nullptr, &icaps);
+                                  nullptr, &fx->natives, nullptr, &IR_POLICY, &icaps);
         ck(dlok, "data_temp_off V6 identity module loaded (blob-v2 preserved)");
         if (!dlok) std::printf("       (err=%s)\n", dle.c_str());
         if (dlok) {
@@ -939,7 +941,7 @@ int main() {
             LoadedModule blm;
             std::string ble;
             bool blok = load_em_bytes(bad_buf.data(), bad_buf.size(), blm, &ble,
-                                      nullptr, &fx->natives, nullptr, nullptr, &icaps);
+                                      nullptr, &fx->natives, nullptr, &IR_POLICY, &icaps);
             ck(!blok && ble.find("save slot") != std::string::npos,
                "R3-1: untyped ConstStringRef pinning its pair over the save slot is rejected at load");
             if (blok || ble.find("save slot") == std::string::npos)
@@ -960,7 +962,7 @@ int main() {
         LoadedModule bad_lm;
         std::string le;
         bool ok = load_em_bytes(bad_buf.data(), bad_buf.size(), bad_lm, &le,
-                                nullptr, &fx->natives, nullptr, nullptr, &caps);
+                                nullptr, &fx->natives, nullptr, &IR_POLICY, &caps);
         bool pass = !ok && bad_lm.pages.empty();
         ck(pass, label);
         if (!pass) std::printf("       (ok=%d pages=%zu err=%s)\n", ok, bad_lm.pages.size(), le.c_str());
@@ -1177,7 +1179,7 @@ int main() {
         LoadedModule nlm;
         std::string nle;
         bool ok = load_em_bytes(buf.data(), buf.size(), nlm, &nle,
-                                nullptr, &fx->natives, nullptr, nullptr, nullptr);
+                                nullptr, &fx->natives, nullptr, &IR_POLICY, nullptr);
         ck(!ok && nlm.pages.empty(), "null EmV6HostCaps -> V6 rejected (fail-closed), no exec page");
     }
     // (g) unsupported ABI-domain set: the host declares a RESTRICTED ABI-domain
@@ -1337,7 +1339,7 @@ int main() {
             LoadedModule rlm;
             std::string rle;
             bool ok = load_em_bytes(rbuf.data(), rbuf.size(), rlm, &rle,
-                                    nullptr, &fx->natives, nullptr, nullptr, &caps2);
+                                    nullptr, &fx->natives, nullptr, &IR_POLICY, &caps2);
             ck(ok, "V6 raw-x86 fallback accepted with explicit allow_raw_x86");
             if (!ok) std::printf("       (err=%s)\n", rle.c_str());
         }
@@ -1355,7 +1357,7 @@ int main() {
         LoadedModule flm;
         std::string fle;
         bool ok = load_em_bytes(buf.data(), buf.size(), flm, &fle,
-                                nullptr, &fx->natives, nullptr, nullptr, &caps);
+                                nullptr, &fx->natives, nullptr, &IR_POLICY, &caps);
         ck(!ok, "load fails when host lacks keyed runtime");
         ck(flm.pages.empty(), "failed load allocates NO exec pages");
         ck(flm.dispatch.empty(), "failed load publishes NO dispatch entries");
@@ -1436,8 +1438,8 @@ int main() {
         LoadedModule v5lm;
         std::string v5le;
         bool v5ok = load_em_bytes(v5buf.data(), v5buf.size(), v5lm, &v5le,
-                                  nullptr, &fxc->natives, nullptr, nullptr);
-        ck(v5ok, "v5 IR module loads under secure default (identity layout)");
+                                  nullptr, &fxc->natives, nullptr, &IR_POLICY);
+        ck(v5ok, "v5 IR module loads under allow_unsigned_ir (identity layout)");
         if (!v5ok) std::printf("       (err=%s)\n", v5le.c_str());
         if (v5ok) {
             ck(v5lm.format_version == EM_VERSION_V5, "v5 module format_version == 5");
@@ -1587,7 +1589,7 @@ int main() {
             std::string le;
             ++runs;
             if (!load_em_bytes(bk.data(), bk.size(), lk, &le, nullptr, &fk->natives, nullptr,
-                               nullptr, &caps)) {
+                               &IR_POLICY, &caps)) {
                 std::printf("       (seed %016llx load failed: %s)\n", (unsigned long long)seed, le.c_str());
                 continue;
             }

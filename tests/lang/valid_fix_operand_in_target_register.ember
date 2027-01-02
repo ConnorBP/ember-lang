@@ -1,0 +1,28 @@
+// A loop variable on the right side of its own assignment: `x = a + x`. With register allocation the variable lives in a
+// register, and the left side must not be read into that register while the right side is still in it.
+// expect: 62
+fn add(a: i64, n: i64) -> i64 { let mut x: i64 = 3; let mut i: i64 = 0; while (i < n) { x = a + x; i = i + 1; } return x; }
+fn mul(a: i64, n: i64) -> i64 { let mut x: i64 = 1; let mut i: i64 = 0; while (i < n) { x = a * x; i = i + 1; } return x; }
+fn sub(a: i64, n: i64) -> i64 { let mut x: i64 = 3; let mut i: i64 = 0; while (i < n) { x = a - x; i = i + 1; } return x; }
+fn band(a: i64, n: i64) -> i64 { let mut x: i64 = 93; let mut i: i64 = 0; while (i < n) { x = (a + i) & x; i = i + 1; } return x; }
+fn bor(a: i64, n: i64) -> i64 { let mut x: i64 = 1; let mut i: i64 = 0; while (i < n) { x = a | x; i = i + 1; } return x; }
+fn bxor(a: i64, n: i64) -> i64 { let mut x: i64 = 5; let mut i: i64 = 0; while (i < n) { x = a ^ x; i = i + 1; } return x; }
+fn shift(a: i64, n: i64) -> i64 { let mut x: i64 = 1; let mut i: i64 = 0; while (i < n) { x = (a >> x) + 1; i = i + 1; } return x; }
+fn swap(a: i64, b: i64, n: i64) -> i64 {
+    let mut x: i64 = a; let mut y: i64 = b; let mut i: i64 = 0;
+    while (i < n) { let t = y; y = x - y; x = t * x; i = i + 1; }
+    return x * 1000 + y;
+}
+fn flt(a: f64, n: i64) -> i64 { let mut x: f64 = 3.0; let mut i: i64 = 0; while (i < n) { x = a - x; i = i + 1; } return x as i64; }
+fn main() -> i64 {
+    if (add(10, 5) != 53) { return 1; }
+    if (mul(3, 4) != 81) { return 2; }
+    if (sub(10, 5) != 7) { return 3; }
+    if (band(77, 3) != 76) { return 4; }
+    if (bor(12, 3) != 13) { return 5; }
+    if (bxor(12, 3) != 9) { return 6; }
+    if (shift(64, 3) != 33) { return 7; }
+    if (swap(2, 3, 2) != -5993) { return 8; }
+    if (flt(10.0, 5) != 7) { return 9; }
+    return 62;
+}

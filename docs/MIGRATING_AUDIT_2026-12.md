@@ -628,7 +628,7 @@ Diagnostics:
 
 - `link '../mods/m.em' rejected: link path escapes the script's directory (pass --link-any-path to allow)`
 - `link 'mods/m.em' rejected: unsigned .em script links are disabled by default (pass --allow-unsigned-em to allow unsigned v5/v6 IR, or --allow-raw-em for raw native code)`
-- `link 'mods/raw.em' failed: em_loader: format: raw x86 format v3 rejected by default (only v5/v6 IR accepted); pass EmLoadPolicy{allow_raw_x86=true} for back-compat`
+- `link 'mods/raw.em' failed: em_loader: format: raw x86 format v3 rejected by default; pass EmLoadPolicy{allow_raw_x86=true} for back-compat`
 
 Why: `ember_cli` confines a script's `link` to the script's own directory tree and requires a regular file; `--link-any-path` lifts the confinement. Because the v5/v6 IR loader is not a full pointer-provenance verifier for hostile unsigned IR (D1), `ember_cli` also refuses unsigned `.em` script `link` loads by default; pass `--allow-unsigned-em` to allow unsigned all-IR v5/v6 modules you trust. Raw native `.em` code (format v3) loads through a script `link` only with `--allow-raw-em` (which implies `--allow-unsigned-em`), because raw code is for trusted loaders only; `emit-em` falls back to raw v3 when a module's IR form does not load, and says so in a note when it does. Operator-named `--load-em` and `pipe` loads are unchanged (`--deny-raw-em` refuses raw code there too). Embedders choose the same policy through `EmLoadPolicy`.
 
@@ -671,7 +671,7 @@ fn main() -> i64 { return r::five(); }
 
 ```
 $ ember_cli run use_raw.ember --allow-unsigned-em
-ember: link 'mods/raw.em' failed: em_loader: format: raw x86 format v3 rejected by default (only v5/v6 IR accepted); pass EmLoadPolicy{allow_raw_x86=true} for back-compat
+ember: link 'mods/raw.em' failed: em_loader: format: raw x86 format v3 rejected by default; pass EmLoadPolicy{allow_raw_x86=true} for back-compat
 ```
 
 After, with the operator's flag, or rebuild the module so its IR form loads (compiles, exits 5):

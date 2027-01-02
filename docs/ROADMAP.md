@@ -4218,6 +4218,17 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## The Compilers Get a Second Pair of Eyes (2027-01-01)
+
+- **What is new:** one wrong result of the x64 code generator is gone (register allocation with JIT level 1 or 2; no game and no filter of ours was hit), correct programs that copy arrays into globals compile under every pass, and a compiled module nobody signed is refused unless the user says he trusts its maker.
+- **Lesson about switches that combine:** the wrong result needed three of them at once: a pass, register allocation, level 2. Each had its tests. Nobody had run all three. Now every program of the new fuzzer runs under every combination we ship.
+- **Lesson about a rule with an exception:** "two values never share a register" is true in the allocator and was relied on in the emitter, but a promoted variable is not a value: it is read and written in one instruction. What a pass takes for granted now stands in its header, with the name of whoever keeps it.
+- **Lesson about a mark in a field for values:** a 1 that meant "the global is the target" stood where other instructions name value number 1. It was right until something looked at every instruction alike.
+- **Lesson about checking by patterns:** a check that knows the shapes of correct code grows with every shape and refuses the next one. The new check of loaded modules follows values instead: each has a number, and what is known is known of the number. It is shorter, accepts as many of our programs, and says in its head what it takes for granted.
+- **Lesson about a judge:** a fuzzer that waits for a crash sees few of the faults there are; a small machine that knows for every byte who may touch it sees them without one. But it knows only what its author knows. What both the check and the machine had left out, where a register lies and who may write over that place, came to light when the accepted modules ran on the real interpreter and through the real loader. So the nightly job does all three.
+
+Open points: `TODO.md`, "The compilers and the module loader after the review of 1 January".
+
 ## Agent kit round 3 (2027-01-01)
 
 - **What is new:** the kit (1.3.0) plays sticks and the Plus buttons, reads fields of structs, keeps endless worlds between plays (`--saves FILE`, the page's own file), finds its old live page again after a restart, opens the live page only with a one-time key, and plays a report through all the versions of a hot swap.

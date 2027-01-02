@@ -56,6 +56,9 @@ extern "C" {
 #include <vector>
 
 using namespace ember;
+// The loader refuses an unsigned IR module unless the host says so; these tests load what they wrote themselves.
+static const ember::EmLoadPolicy IR_POLICY = [] { ember::EmLoadPolicy p; p.allow_unsigned_ir = true; return p; }();
+static EmLoadPolicy ir_policy(uint32_t perms) { EmLoadPolicy p = IR_POLICY; p.module_permissions = perms; return p; }
 
 static int failures = 0;
 static void check(bool ok, const char* msg) {
@@ -241,7 +244,7 @@ static bool test_perm_ffi_v5_ir() {
     {
         LoadedModule lm;
         std::string lerr;
-        EmLoadPolicy no_ffi{0u, false};  // v5 IR (no raw-x86 needed), no PERM_FFI
+        EmLoadPolicy no_ffi = ir_policy(0u);  // v5 IR (no raw-x86 needed), no PERM_FFI
         bool ok = load_em_file(path.string().c_str(), lm, &lerr,
                                nullptr, &natives, nullptr, &no_ffi);
         bool rejected = !ok && lm.pages.empty();
@@ -256,7 +259,7 @@ static bool test_perm_ffi_v5_ir() {
     {
         LoadedModule lm;
         std::string lerr;
-        EmLoadPolicy with_ffi{PERM_FFI, false};  // v5 IR + PERM_FFI
+        EmLoadPolicy with_ffi = ir_policy(PERM_FFI);  // v5 IR + PERM_FFI
         bool ok = load_em_file(path.string().c_str(), lm, &lerr,
                                nullptr, &natives, nullptr, &with_ffi);
         bool accepted = ok && lm.pages.size() == 1;
@@ -396,11 +399,15 @@ static bool test_raw_x86_rejection() {
 
         LoadedModule lm;
         std::string lerr;
-        // NO EmLoadPolicy (nullptr = secure default) — v5 must be accepted.
+        // NO EmLoadPolicy (nullptr = secure default) — unsigned v5 is refused.
         bool ok = load_em_file(v5path.string().c_str(), lm, &lerr,
                                nullptr, &natives, nullptr, nullptr);
+        check(!ok && lm.pages.empty() && lerr.find("allow_unsigned_ir") != std::string::npos,
+              "(d) unsigned v5 .em rejected by default (no EmLoadPolicy)");
+        ok = load_em_file(v5path.string().c_str(), lm, &lerr,
+                          nullptr, &natives, nullptr, &IR_POLICY);
         bool accepted = ok && lm.pages.size() == 1 && lm.format_version == EM_VERSION_V5;
-        check(accepted, "(d) v5 .em accepted by default (no EmLoadPolicy needed)");
+        check(accepted, "(e) unsigned v5 .em accepted with allow_unsigned_ir=true");
         if (!accepted)
             std::printf("    err: %s\n", lerr.c_str());
         remove_quiet(v5path);
@@ -486,7 +493,7 @@ static bool load_v5_bytes(const EmModule& mod,
     std::vector<uint8_t> buf;
     std::string werr;
     if (!write_em_bytes_v5(mod, buf, &werr)) { lerr = "write: " + werr; return false; }
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
     return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, natives, nullptr, &pol);
 }
 
@@ -543,7 +550,7 @@ static bool test_v6_function_slot_oob() {
         bool wrote = write_em_bytes_v6(make_mod(0), buf, &werr);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr,
-                                         &natives, nullptr, nullptr, &caps);
+                                         &natives, nullptr, &IR_POLICY, &caps);
         check(ok && lm.pages.size() == 1, "(control) V6 identity module with slot 0 loads");
         if (!ok) std::printf("    err: %s %s\n", werr.c_str(), lerr.c_str());
     }
@@ -553,7 +560,7 @@ static bool test_v6_function_slot_oob() {
         bool wrote = write_em_bytes_v6(make_mod(5000), buf, &werr);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr,
-                                         &natives, nullptr, nullptr, &caps);
+                                         &natives, nullptr, &IR_POLICY, &caps);
         check(wrote && !ok && lm.pages.empty() && lm.signatures_by_slot.empty() &&
               lerr.find("logical slot range") != std::string::npos,
               "V6 function slot_index=5000 in a 1-slot module rejected (no OOB write)");
@@ -825,7 +832,7 @@ static bool load_v5_with_globals(const EmModule& mod, LoadedModule& lm, std::str
     std::string werr;
     if (!write_em_bytes_v5(mod, buf, &werr)) { lerr = "write: " + werr; return false; }
     std::unordered_map<std::string, NativeSig> natives;
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
     return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives, nullptr,
                          pol_in ? pol_in : &pol);
 }
@@ -1061,7 +1068,7 @@ static bool test_f67_v6_dispatch() {
         EmV6HostCaps caps = v6_caps(false);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives,
-                                         nullptr, nullptr, &caps);
+                                         nullptr, &IR_POLICY, &caps);
         bool good = wrote && !ok && lm.pages.empty() && lerr.find("identity") != std::string::npos;
         check(good, "identity V6 with physical_slot != logical_slot -> rejected");
         if (!good) {
@@ -1122,7 +1129,7 @@ static bool test_f67_v6_dispatch() {
         EmV6HostCaps caps = v6_caps(true);
         LoadedModule lm;
         bool ok = wrote && load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives,
-                                         nullptr, nullptr, &caps);
+                                         nullptr, &IR_POLICY, &caps);
         if (!wrote) std::printf("    write err: %s\n", werr.c_str());
 #if !((defined(_WIN32) || defined(__linux__)) && (defined(__x86_64__) || defined(_M_X64)) && !defined(EMBER_NO_JIT) && !defined(EMBER_WASM_INTERP))
         // Keyed same-module call lowering exists only on Win64/Linux x86-64 JIT:
@@ -1212,7 +1219,7 @@ static bool test_r10_v6_padding_counts() {
         std::vector<uint8_t> buf; std::string werr;
         if (!write_em_bytes_v6(mod, buf, &werr)) { lerr = "write: " + werr; return false; }
         EmV6HostCaps caps = v6_caps(true);
-        return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives, nullptr, nullptr, &caps);
+        return load_em_bytes(buf.data(), buf.size(), lm, &lerr, nullptr, &natives, nullptr, &IR_POLICY, &caps);
     };
     {
         LoadedModule lm; std::string lerr;
@@ -1471,11 +1478,11 @@ static bool test_f164_signed_only_rejects_unsigned() {
         mod.entry_slot = 0; mod.name_table = {{"f", 0}};
         std::vector<uint8_t> v5; std::string werr;
         write_em_bytes_v5(mod, v5, &werr);
-        fx.push_back({"v5", v5, nullptr, false, true});
+        fx.push_back({"v5", v5, &IR_POLICY, false, true});
         mod.has_v6 = true;
         mod.v6 = v6_identity_meta({{0, 0}}, {"f"});
         std::vector<uint8_t> v6; write_em_bytes_v6(mod, v6, &werr);
-        fx.push_back({"v6", v6, nullptr, true, true});
+        fx.push_back({"v6", v6, &IR_POLICY, true, true});
     }
     EmV6HostCaps caps = v6_caps(false);
     for (auto& f : fx) {
@@ -1653,7 +1660,7 @@ static bool test_f124_guards() {
         mod.functions.push_back(ir_record("rec", uint32_t(slots["rec"]), blobs["rec"]));
         mod.entry_slot = 0;
         mod.name_table = {{"spin", uint32_t(slots["spin"])}, {"rec", uint32_t(slots["rec"])}};
-        EmLoadPolicy pol{PERM_FFI, false};
+        EmLoadPolicy pol = ir_policy(PERM_FFI);
         pol.context_reg_guards = true;
         LoadedModule lm; std::string lerr;
         bool ok = compiled && load_v5_with_globals(mod, lm, lerr, &pol);
@@ -1673,7 +1680,7 @@ static bool test_f124_guards() {
         mod.entry_slot = 0;
         mod.name_table = {{"spin", uint32_t(slots["spin"])}, {"rec", uint32_t(slots["rec"])}};
         LoadedModule lm; std::string lerr;
-        EmLoadPolicy pol{PERM_FFI, false};
+        EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
         pol.context_reg_guards = true;
         pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
@@ -1775,7 +1782,7 @@ static bool test_r1_catch_balance() {
         for (const char* n : {"leak", "tc", "nest", "main"})
             mod.name_table.push_back({n, uint32_t(slots[n])});
         for (int guards = 0; guards < 2; ++guards) {
-            EmLoadPolicy pol{PERM_FFI, false};
+            EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
             if (guards) { pol.context_reg_guards = true; pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap); }
 #else
@@ -1834,7 +1841,7 @@ static bool test_r6_signature_binding() {
         mod.entry_slot = 0;
         mod.name_table = {{fname, 0u}};
         LoadedModule lm;
-        bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         return ok && !lm.pages.empty();
     };
     Type sl = make_prim(Prim::Void); sl.is_slice = true; sl.elem = std::make_shared<Type>(make_prim(Prim::I64));
@@ -1877,7 +1884,7 @@ static bool test_r6_signature_binding() {
         mod.functions.push_back(ir_record("scal", 0, b2["scal"]));
         mod.entry_slot = 0; mod.name_table = {{"scal", 0u}};
         LoadedModule lm; std::string le;
-        bool ok = load_em_bytes_ok(mod, lm, le, EmLoadPolicy{PERM_FFI, false});
+        bool ok = load_em_bytes_ok(mod, lm, le, ir_policy(PERM_FFI));
         check(!ok && le.find("hidden struct pointer") != std::string::npos,
               "scalar-returning record over IR that writes through a hidden struct pointer -> rejected");
         if (ok || le.find("hidden struct pointer") == std::string::npos) std::printf("    err: %s\n", le.c_str());
@@ -1897,7 +1904,7 @@ static bool test_r6_signature_binding() {
         mod.functions.push_back(ir_record("scal", 0, b3["scal"]));
         mod.entry_slot = 0; mod.name_table = {{"scal", 0u}};
         LoadedModule lm; std::string le;
-        bool ok = load_em_bytes_ok(mod, lm, le, EmLoadPolicy{PERM_FFI, false});
+        bool ok = load_em_bytes_ok(mod, lm, le, ir_policy(PERM_FFI));
         check(!ok && lm.pages.empty() && le.find("struct_ret_ptr_offset") != std::string::npos,
               "round 3b: hidden struct pointer at struct_ret_ptr_offset 0 (x86 return reads [rbp+0]) -> rejected");
         if (ok || le.find("struct_ret_ptr_offset") == std::string::npos) std::printf("    err: %s\n", le.c_str());
@@ -1961,7 +1968,7 @@ static bool test_r2_call_layout() {
         }
         mod.entry_slot = uint32_t(slots["main"]);
         LoadedModule lm; std::string lerr;
-        const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        const bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         std::string what = std::string("(") + v.name + ") ";
         if (!v.mut) {
             check(ok && lm.pages.size() == 5, (what + "loads").c_str());
@@ -2015,7 +2022,7 @@ static bool test_r2_indirect_layout() {
         mod.name_table.push_back({n, uint32_t(slots[n])});
     }
     mod.entry_slot = uint32_t(slots["main"]);
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
     pol.context_reg_guards = true;
     pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
@@ -2130,7 +2137,7 @@ static bool test_cx20_allowlist_classes() {
         mod.name_table.push_back({n, uint32_t(slots[n])});
     }
     mod.entry_slot = uint32_t(slots["main"]);
-    EmLoadPolicy pol{PERM_FFI, false};
+    EmLoadPolicy pol = ir_policy(PERM_FFI);
 #if REDTEAM_CAN_EXEC
     pol.context_reg_guards = true;
     pol.trap_stub = reinterpret_cast<void*>(&rt_guard_trap);
@@ -2193,7 +2200,7 @@ static bool test_r5_index_stride() {
         mod.functions.push_back(ir_record(n, 0, blobs[n]));
         mod.entry_slot = 0; mod.name_table = {{n, 0u}};
         LoadedModule lm; std::string lerr;
-        const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        const bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         std::string what = std::string("(honest) ") + n + " (stride > 8) loads";
         check(ok && lm.pages.size() == 1, what.c_str());
         if (!ok) { std::printf("    err: %s\n", lerr.c_str()); continue; }
@@ -2220,7 +2227,7 @@ static bool test_r5_index_stride() {
         put_u64(mod.globals, 48, uint64_t(uintptr_t(&r2_host_secret)));  // gsl[1] = {&secret, 1}
         put_u64(mod.globals, 56, 1);
         LoadedModule lm; std::string lerr;
-        const bool ok = load_em_bytes_ok(mod, lm, lerr, EmLoadPolicy{PERM_FFI, false});
+        const bool ok = load_em_bytes_ok(mod, lm, lerr, ir_policy(PERM_FFI));
         check(!ok && lm.pages.empty() && lerr.find("global array of slices") != std::string::npos,
               "global array of slices with an image-forged element header -> rejected");
         if (ok || lerr.find("global array of slices") == std::string::npos) std::printf("    ok=%d err: %s\n", int(ok), lerr.c_str());
@@ -2651,6 +2658,194 @@ static bool test_tc71_tc72_checked_sign() {
 static int64_t bl11_stub1(int64_t x) { return x + 1; }
 static int64_t bl11_stub0() { return 7; }
 static int64_t bl11_stub2(int64_t a, int64_t b) { return a + b; }
+// What a function hands on has to be proven where it is handed on (thin_ir_memory.cpp): each case is accepted as the compiler
+// wrote it and refused with one thing changed. tests/em_memory looks for cases nobody thought of.
+static bool test_memory_hand_over() {
+    std::printf("Memory check: what a function hands on\n");
+    std::unordered_map<std::string, NativeSig> natives;
+    Type fn_type = make_prim(Prim::I64);
+    fn_type.is_fn_handle = true;
+    Type bytes;
+    bytes.is_slice = true;
+    bytes.elem = std::make_shared<Type>(make_prim(Prim::U8));
+    auto add_native = [&](const char* name, void* fn, std::vector<Type> params, bool reads_only) {
+        NativeSig ns;
+        ns.name = name; ns.fn_ptr = fn; ns.ret = make_prim(Prim::I64); ns.params = std::move(params); ns.slice_readonly = reads_only;
+        natives[name] = ns;
+    };
+    add_native("host_calls", reinterpret_cast<void*>(&bl11_stub1), {fn_type}, false);
+    add_native("host_reads", reinterpret_cast<void*>(&bl11_stub2), {bytes}, true);
+    add_native("host_fills", reinterpret_cast<void*>(&bl11_stub2), {bytes}, true);      // marked as the list natives are: it writes
+    natives["host_fills"].slice_written = true;
+    add_native("host_names", reinterpret_cast<void*>(&bl11_stub2), {bytes}, false);     // makes a string of bytes it may change
+    natives["host_names"].ret.struct_name = "string";
+    auto const_before = [](ThinFunction& f, size_t b, size_t i, VReg v, int64_t n) {
+        ThinInstr c;
+        c.op = ThinOp::ConstInt; c.dst = v; c.imm.i = n; c.meta.type = &type_i64(); c.meta.width = 8;
+        f.blocks[b].instrs.insert(f.blocks[b].instrs.begin() + long(i), c);
+    };
+    // the k-th argument of the first call `op` in `fn` becomes the number n
+    auto number_for = [&](const char* fn, ThinOp op, size_t k, int64_t n) {
+        return [=](ThinFunction& f) {
+            if (f.name != fn) return;
+            for (size_t b = 0; b < f.blocks.size(); ++b) for (size_t i = 0; i < f.blocks[b].instrs.size(); ++i) {
+                const ThinInstr& in = f.blocks[b].instrs[i];
+                if (in.op != op) continue;
+                const_before(f, b, i, in.args[k], n);
+                return;
+            }
+        };
+    };
+    // the literal itself and not a copy of it goes to the native `name`
+    static Type string_type;
+    string_type = make_prim(Prim::I64);
+    string_type.struct_name = "string";
+    auto literal_to = [](const char* name) {
+        return [=](ThinFunction& f) {
+            for (auto& b : f.blocks) for (auto& in : b.instrs) {
+                if (in.op == ThinOp::StringDecrypt) { in.op = ThinOp::ConstStringRef; in.meta.data_temp_off = 0; in.imm.i = 0; }
+                if (in.op != ThinOp::CallNative || in.meta.native_name != "host_reads") continue;
+                in.meta.native_name = name;
+                if (std::string(name) == "host_names") in.ret_type = in.meta.type = &string_type;
+            }
+        };
+    };
+    // the first number in main is given another type, or another width where it is stored
+    static Type slice_type;
+    slice_type = bytes;
+    auto typed_as_slice = [](ThinFunction& f) {
+        if (f.name != "main") return;
+        for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::ConstInt) { in.meta.type = &slice_type; return; }
+    };
+    // `plain` loads its number with the type of an array, or of a handle of four bytes
+    static Type array_type, narrow_handle;
+    array_type = make_prim(Prim::Void);
+    array_type.array_len = 2;
+    array_type.elem = std::make_shared<Type>(make_prim(Prim::I64));
+    narrow_handle = make_prim(Prim::I32);
+    narrow_handle.struct_name = "string";
+    auto loaded_as = [](const Type* t) {
+        return [=](ThinFunction& f) {
+            if (f.name != "plain") return;
+            for (auto& b : f.blocks) for (auto& in : b.instrs) if (in.op == ThinOp::LoadFrame && in.src1 == 0) { in.meta.type = t; return; }
+        };
+    };
+    // the index 2 in `pick` is made on both ways to the block that uses it: in one place, in two, or on one of them as the first of two words
+    auto made_before = [](int how) {
+        return [=](ThinFunction& f) {
+            if (f.name != "pick") return;
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                const ThinInstr c = b.instrs[i];
+                if (c.op != ThinOp::ConstInt || c.imm.i != 2) continue;
+                b.instrs.erase(b.instrs.begin() + long(i));
+                const int32_t size = f.frame.frame_size;
+                f.frame.frame_size += 32;
+                int n = 0;
+                for (auto& from : f.blocks) {
+                    if (from.term.kind != TermKind::Jmp || from.term.target != b.id) continue;
+                    from.instrs.push_back(c);
+                    from.instrs.back().meta.frame_off = -size - 8 - (how == 1 ? 8 * n : 0);
+                    if (how == 2 && n == 0) {
+                        ThinInstr two;
+                        two.op = ThinOp::LoadFrame; two.dst = c.dst; two.meta.type = &slice_type; two.meta.width = 8; two.meta.frame_off = -size - 32;
+                        from.instrs.insert(from.instrs.end() - 1, two);
+                    }
+                    ++n;
+                }
+                return;
+            }
+        };
+    };
+    // a number is stored over the place where the literal in main left its slice, or beside it
+    auto store_at_literal = [](bool over) {
+        return [=](ThinFunction& f) {
+            if (f.name != "main") return;
+            VReg top = 0;
+            for (auto& b : f.blocks) for (auto& in : b.instrs) top = std::max({top, in.dst, in.src1, in.src2});
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                if (b.instrs[i].op != ThinOp::StringDecrypt) continue;
+                ThinInstr n, st;
+                n.op = ThinOp::ConstInt; n.dst = top + 8; n.imm.i = 5; n.meta.type = &type_i64(); n.meta.width = 8;
+                st.op = ThinOp::StoreFrame; st.src1 = n.dst; st.meta.type = &type_i64(); st.meta.width = 8;
+                st.meta.frame_off = over ? b.instrs[i].meta.frame_off : -f.frame.frame_size - 8;
+                f.frame.frame_size += 16;
+                b.instrs.insert(b.instrs.begin() + long(i) + 1, {n, st});
+                return;
+            }
+        };
+    };
+    // the register before the index 2 in `pick` gets a number, in the place where the index lies or beside it
+    auto number_at_index = [](bool over) {
+        return [=](ThinFunction& f) {
+            if (f.name != "pick") return;
+            for (auto& b : f.blocks) for (size_t i = 0; i < b.instrs.size(); ++i) {
+                if (b.instrs[i].op != ThinOp::ConstInt || b.instrs[i].imm.i != 2) continue;
+                ThinInstr n = b.instrs[i];
+                n.dst -= 1; n.imm.i = 1000;
+                if (!over) { n.meta.frame_off = -f.frame.frame_size - 8; }
+                f.frame.frame_size += 16;
+                b.instrs.insert(b.instrs.begin() + long(i) + 1, n);
+                return;
+            }
+        };
+    };
+    auto stored_narrow = [](ThinFunction& f) {
+        if (f.name != "main") return;
+        for (auto& b : f.blocks) for (auto& in : b.instrs)
+            if (in.op == ThinOp::StoreFrame && in.src2 == 0 && in.meta.type && !in.meta.type->is_slice) { in.meta.field_off = 8; in.meta.width = 1; return; }
+    };
+    auto returned = [&](ThinFunction& f) {
+        if (f.name != "tail") return;
+        for (size_t b = 0; b < f.blocks.size(); ++b)
+            if (f.blocks[b].term.kind == TermKind::Return) { const_before(f, b, f.blocks[b].instrs.size(), f.blocks[b].term.ret + 1, 1000); return; }
+    };
+    const std::string src =
+        "fn plain(x: i64) -> i64 { return x; }\n"
+        "fn first(s: i64[]) -> i64 { return s.len > 0 ? s[0] : 0; }\n"
+        "fn tail(s: i64[]) -> i64[] { return s[1..]; }\n"
+        "fn main() -> i64 { let a: i64[3] = [7, 8, 9]; return first(tail(a[..])) + host_calls(&plain) + host_reads(\"abc\") + pick(a[0]); }\n"
+        "fn pick(c: i64) -> i64 { let a: i64[3] = [7, 8, 9]; let mut r: i64 = 0; if (c > 0) { r = 1; } else { r = 3; } return a[2] + r; }\n";
+    struct Case { const char* what; std::function<void(ThinFunction&)> change; bool loads; };
+    const Case cases[] = {
+        {"(control) the module as it was compiled loads", nullptr, true},
+        {"a slice argument with another pointer is refused", number_for("main", ThinOp::CallScript, 0, 4096), false},
+        {"a slice argument with a greater length is refused", number_for("main", ThinOp::CallScript, 1, 1000), false},
+        {"a slice argument with a smaller constant length loads", number_for("main", ThinOp::CallScript, 1, 2), true},
+        {"a returned slice with a greater length is refused", returned, false},
+        {"a native may not call a function that takes a slice", number_for("main", ThinOp::CallNative, 0, 1), false},
+        {"a number with the type of a slice is refused", typed_as_slice, false},
+        {"a part of a struct stored at another width is refused", stored_narrow, false},
+        {"a number with the type of an array is refused", loaded_as(&array_type), false},
+        {"a handle of four bytes is refused", loaded_as(&narrow_handle), false},
+        {"(control) a number stored beside the place of a literal loads", store_at_literal(false), true},
+        {"a number stored over the place of a literal is refused", store_at_literal(true), false},
+        {"(control) a number made beside the place of an index loads", number_at_index(false), true},
+        {"a number made in the place of an index is refused", number_at_index(true), false},
+        {"(control) an index made on both ways in one place loads", made_before(0), true},
+        {"an index made on both ways in two places is refused", made_before(1), false},
+        {"a register that is one word here and the first of two there is refused", made_before(2), false},
+        {"(control) a literal may go to a native that only reads", literal_to("host_reads"), true},
+        {"a literal goes to no native that writes its slices", literal_to("host_fills"), false},
+        {"a literal goes to no other native that makes a string", literal_to("host_names"), false},
+    };
+    for (const Case& c : cases) {
+        std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+        std::unordered_map<std::string, int> slots;
+        if (!compile_blobs(src, natives, blobs, slots, c.change)) { check(false, "compile the memory cases"); return false; }
+        EmModule mod;
+        for (const char* n : {"plain", "first", "tail", "pick", "main"}) mod.functions.push_back(ir_record(n, uint32_t(slots[n]), blobs[n]));
+        mod.entry_slot = uint32_t(slots["main"]);
+        mod.name_table = {{"main", uint32_t(slots["main"])}};
+        LoadedModule lm;
+        std::string lerr;
+        const bool ok = load_v5_bytes(mod, &natives, lm, lerr);
+        const bool good = ok == c.loads && (ok || lerr.find("provenance") != std::string::npos);
+        check(good, c.what);
+        if (!good) std::printf("    ok=%d err: %s\n", int(ok), lerr.c_str());
+    }
+    return true;
+}
+
 static bool test_b_l11_internal_natives() {
     std::printf("B-L11: compiler-internal __ember_* natives rejected in loaded .em\n");
     std::unordered_map<std::string, NativeSig> natives;
@@ -2824,6 +3019,8 @@ int main() {
     test_tc71_tc72_checked_sign();
     std::printf("\n");
     test_b_l11_internal_natives();
+    std::printf("\n");
+    test_memory_hand_over();
 
     std::printf("\n%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
     return failures ? 1 : 0;
