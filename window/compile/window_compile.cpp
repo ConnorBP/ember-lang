@@ -46,9 +46,9 @@ std::string plain_words(const std::string& op, const std::string& said, const st
         return false;
     };
     // (a defer whose block calls a function runs also when that function throws: the lowering makes a try of it)
-    if ((op == "TryCatch" || op == "CatchCleanup" || op == "CatchEntry") && word("defer") && !word("try")) return "a defer in a block that also calls a function is not in compiled code";
+    if ((op == "TryCatch" || op == "CatchCleanup" || op == "CatchEntry") && word("defer") && !word("try")) return "a defer in a block that also calls a function is not in compiled code when the game throws: it has to run also when that function throws";
     if (op == "TryCatch" || op == "CatchCleanup" || op == "CatchEntry" || op == "Throw") return "try, catch and throw are not in compiled code";
-    if (op == "slot_overlap") return "a variable of it is used as a whole number and as a float at once, which compiled code cannot do (resize() of a bounded list of floats is such a place: clear it and push instead)";
+    if (op == "slot_overlap") return "a variable of it is used as a whole number and as a float at once, which compiled code cannot do";
     if (op == "GcDerefCheck") return "a pointer (*T) is not in compiled code";
     if (op == "lambda") return "a lambda (a function written as a value) is not in compiled code; a function with a name and & is";
     if (op == "stack_size") return "the local arrays and structures of the functions that call one another are too large: " + said;
@@ -154,6 +154,7 @@ static bool compile_module(const Reading& r, Lowered& code, Diag& d, std::vector
         if (!faults().other_names) f.display_name = f.name;      // what a trap calls the function: the interpreter takes `name`, the emitter the one for display
     }
     WasmEmitOptions o;
+    if (faults().handlers_stay) o.mutant = 26;      // (the same: a run that was stopped inside blocks with `defer` leaves their number to the next one)
     if (faults().texts_unseen) o.mutant = 23;       // (a fault the emitter has a switch for, only in the build with the faults: a text inside a structure is not copied before somebody writes into it)
     for (const int slot : {r.entry_slot, r.step_slot, r.draw_slot}) {
         if (slot < 0) continue;

@@ -69,7 +69,10 @@ int main(int argc, char** argv) {
     {
         std::ofstream os(source, std::ios::binary);
         os << "global answer : i64 = 33;\n"
+              "global letters: u8[3] = [97, 98, 99];\n"
+              "fn before(a: u8[], b: u8[]) -> bool { return a < b && a != b; }\n"   // the functions behind == and < of texts: the loader takes them
               "fn main() -> i64 {\n"
+              "  if (!(letters[..] == \"abc\") || !before(\"ab\", letters[..]) || before(letters[1..], \"abc\")) { return 2; }\n"
               "  let local_string: string = \"cross-process rodata\";\n"
               "  let joined: string = local_string + \"!\";\n"
               "  let v: vec3 = vec3_new(1.0f, 2.0f, 3.0f) + vec3_new(4.0f, 5.0f, 6.0f);\n"

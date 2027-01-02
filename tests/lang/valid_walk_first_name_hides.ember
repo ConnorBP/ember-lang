@@ -1,0 +1,20 @@
+// expect: 0
+// The first name of a walk with two may be that of the list or map that is walked: it hides it inside the loop, the second name still reads it.
+struct Box { xs: i64[..8]; }
+global m: map[i64]i64;
+global words: map[string]string;
+global xs: i64[..];
+global boxes: Box[2];
+fn main() -> i64 {
+    let mut bad: i64 = 0; let mut s: i64 = 0;
+    m[3] = 20; m[4] = 30; push(xs, 7); push(xs, 9); words["ab"] = "xyz"; push(boxes[1].xs, 5);
+    for (m, v in m) { s += m * v; }
+    if (s != 180) { bad += 1; }
+    s = 0; for (xs, x in xs) { s = s * 10 + xs + x; }
+    if (s != 80) { bad += 2; }
+    s = 0; for (words, t in words) { s += len(words) * 10 + len(t); }
+    if (s != 23) { bad += 4; }
+    s = 0; for (boxes, x in boxes[1].xs) { s += boxes + x; }
+    if (s != 5) { bad += 8; }
+    return bad;
+}

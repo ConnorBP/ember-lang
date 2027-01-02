@@ -2463,6 +2463,11 @@ add_executable(load_speed_parts_test tests/load_speed_parts_test.cpp)
 target_link_libraries(load_speed_parts_test PRIVATE ember ember_frontend)
 add_test(NAME load_speed_parts COMMAND load_speed_parts_test)
 set_tests_properties(frontend_robustness PROPERTIES TIMEOUT 120)
+# no_memory_test: the tree of a program is taken down, and lists and maps refuse to grow, while operator new fails.
+add_executable(no_memory_test tests/no_memory_test.cpp)
+target_link_libraries(no_memory_test PRIVATE ember ember_frontend Threads::Threads)
+add_test(NAME no_memory COMMAND no_memory_test)
+set_tests_properties(no_memory PROPERTIES TIMEOUT 60)
 
 # ---- Security-audit fix round: C++ regression gates ----
 # Each pins fixes that a single tests/lang script cannot express (host-built
@@ -2524,6 +2529,15 @@ set_tests_properties(foreach_remove_map_warning PROPERTIES
 add_test(NAME foreach_remove_no_warning
          COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_after_walk.ember)
 set_tests_properties(foreach_remove_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")
+add_test(NAME foreach_remove_leave_no_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_remove_then_leave.ember)
+set_tests_properties(foreach_remove_leave_no_warning PROPERTIES FAIL_REGULAR_EXPRESSION "this loop walks")
+add_test(NAME foreach_resize_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_foreach_resize_while_walking.ember)
+set_tests_properties(foreach_resize_warning PROPERTIES PASS_REGULAR_EXPRESSION "this loop walks 'xs' and `resize` changes it")
+add_test(NAME condition_assign_warning
+         COMMAND ember_cli run ${CMAKE_CURRENT_SOURCE_DIR}/tests/lang/valid_condition_assign_bool.ember)
+set_tests_properties(condition_assign_warning PROPERTIES PASS_REGULAR_EXPRESSION "this if condition sets a variable with `=`, so it is always the same: write `==` to compare")
 
 # Phase 1 follow-up: a bare array/list/repeat size name that resolves to a global/namespace const
 # while a local or parameter of the same name is in scope warns (non-fatal) instead of staying silent.
@@ -4410,7 +4424,7 @@ if(NOT EMBER_WASM_INTERP)   # (the wasm builds have no Threads::Threads and run 
 add_executable(list_store_faults_test tests/list_store_test.cpp src/list_store.cpp)
 target_compile_definitions(list_store_faults_test PRIVATE EMBER_LIST_STORE_FAULTS=1)
 target_link_libraries(list_store_faults_test PRIVATE ember ember_frontend Threads::Threads)
-foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20)
+foreach(_lf 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21)
     add_test(NAME list_store_fault_${_lf} COMMAND ${CMAKE_COMMAND} -DEXE=${EMBER_TEST_TOOL_DIR}/list_store_faults_test -DARGS=guard
         -DENVVAR=LIST_FAULT -DENVVAL=${_lf} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/expect_fail.cmake)
     set_tests_properties(list_store_fault_${_lf} PROPERTIES TIMEOUT 60)

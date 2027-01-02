@@ -308,6 +308,19 @@ extern "C" {
         auto* x = L.get(a); auto* y = L.get(b);
         return (x && y && *x == *y) ? 1 : 0;
     }
+    // The order of two strings is that of their bytes, as for two `u8[]` texts: the first byte that differs decides, and the beginning of a
+    // longer string comes before it (std::string compares bytes as unsigned). A handle that names no string has no order: false, whatever is asked.
+    static bool string_order(int64_t a, int64_t b, int& d) {
+        auto L = g_strings.lock();
+        auto* x = L.get(a); auto* y = L.get(b);
+        if (!x || !y) return false;
+        d = x->compare(*y);
+        return true;
+    }
+    static int64_t n_string_lt(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d < 0 ? 1 : 0; }
+    static int64_t n_string_le(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d <= 0 ? 1 : 0; }
+    static int64_t n_string_gt(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d > 0 ? 1 : 0; }
+    static int64_t n_string_ge(int64_t a, int64_t b) { int d = 0; return string_order(a, b, d) && d >= 0 ? 1 : 0; }
     // string_find: returns the index of the first occurrence of substring b in
     // string a, or -1 if not found. Worst-case linear (two_way_find): the
     // store lock is held for O(len(a) + len(b)), never O(len(a) * len(b)).
@@ -626,6 +639,10 @@ void register_overloads(OpOverloadTable& overloads) {
     BindingBuilder b;
     b.add_overload("string", int(BinExpr::Op::Add), bind_handle("string"), (void*)&n_string_concat);
     b.add_overload("string", int(BinExpr::Op::Eq),  type_bool(),           (void*)&n_string_eq);
+    b.add_overload("string", int(BinExpr::Op::Lt),  type_bool(),           (void*)&n_string_lt);
+    b.add_overload("string", int(BinExpr::Op::Le),  type_bool(),           (void*)&n_string_le);
+    b.add_overload("string", int(BinExpr::Op::Gt),  type_bool(),           (void*)&n_string_gt);
+    b.add_overload("string", int(BinExpr::Op::Ge),  type_bool(),           (void*)&n_string_ge);
     NativeTable t = b.build();
     for (auto& kv : t.overloads.entries) overloads.entries[kv.first] = std::move(kv.second);
 }

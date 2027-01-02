@@ -380,7 +380,13 @@ memory-indirection concept in the whole language.
   authors are not expected to reason about C's promotion rules, and
   removing them removes a class of silent-precision-loss bugs.)
 - Comparison (`< <= > >= == !=`) requires same-type operands (same
-  rule as arithmetic), produces `bool`.
+  rule as arithmetic), produces `bool`. Two texts (`u8[]`) compare by their
+  bytes: `==`/`!=` through `__ember_text_eq(u8[], u8[])`, and `a < b` (and the
+  other three) as `__ember_text_cmp(a, b) < 0`, which gives -1, 0 or 1 by the
+  first byte that differs, unsigned, then by the length, and is charged
+  `min(len a, len b) / 16` units. Two `string` handles do the same through
+  the overloads of the string extension. Two other slices and two lambdas are
+  refused: their address is all there would be to compare.
 - Logical (`&& || !`) requires `bool` operands, produces `bool`. No
   int-as-bool coercion (Section 6) reinforces this - `if (x)` where `x` is
   `i32` is a **compile error**, must write `if (x != 0)`.
@@ -1064,10 +1070,12 @@ no-fallthrough arms (unlike `switch`). The type rules:
   `switch` share the same integer-or-bool constraint — neither accepts floats
   or aggregates as a scrutinee in v1. (Struct destructure patterns are a later
   refinement; v1 patterns are literals + `_` only.)
-- **Pattern type.** Each non-wildcard pattern must be a **literal constant** —
-  an `IntLit` or a `BoolLit` (sema rejects a non-literal pattern with "match
-  pattern must be a literal constant (a number, `-number`, true or false, an enum
-  variant); a named const or an expression is not allowed here: write its value"). The pattern's type must **match the
+- **Pattern type.** Each non-wildcard pattern must be a **constant** — an
+  `IntLit`, a `BoolLit`, or the name of a `const` with a whole-number value, which
+  sema replaces by that value (anything else: "match pattern must be a literal
+  constant (...) or the name of a const that is a whole number; a variable or an
+  expression is not allowed here"; a const of another enum type is a type
+  mismatch). `switch` cases follow the same rule. The pattern's type must **match the
   subject**: either the same type, or both integer (an `i32` pattern against
   an `i64` subject is accepted since both are `is_int()`; a `bool` pattern
   against an `i64` subject is a type mismatch). A type mismatch is a compile
@@ -1711,7 +1719,7 @@ runs them with the JavaScript twin of the store (`tests/backend_conf/run_wasm.cj
 - **Natives.** `__ember_map_find_text`, `_at_text`, `_put_text`, `_remove_text` `(u8[] place, u8[] key) -> i64`, `__ember_map_found(u8[] place)`
   (the entry the last find or put found), `__ember_text_eq(u8[], u8[]) -> bool`. `m[k]` is `C.v[at_text(R, k)]`; `m[k] = v` is `put_text`
   then the store into `C.v`; `has` is `find_text >= 0`; `get` is `find_text >= 0 ? C.v[found(R)] : d`. A number native on a text map (and the
-  other way round) is refused. Two `u8[]` compare with `==` and `!=` by their letters through `__ember_text_eq`.
+  other way round) is refused. Two `u8[]` compare by their letters through `__ember_text_eq` and, for an order, `__ember_text_cmp` (section 7).
 - **Price.** A lookup is charged `(4 * slots probed + bytes hashed + bytes compared) / 16` units; the letters are compared only when
   hash and length are equal, so many keys with one hash cost what they cost to walk, and the lookup stops at the budget. Storing `n`
   letters costs `n / 16`; a move of the letters costs `live / 16 + entries / 2`. All of it is charged before anything changes.

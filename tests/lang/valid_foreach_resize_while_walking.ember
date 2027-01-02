@@ -1,0 +1,4 @@
+// expect: 2
+// Warned about: the loop makes the list shorter that it walks (ctest foreach_resize_warning).
+global xs: i64[..];
+fn main() -> i64 { let mut n: i64 = 0; for (i in 0..4) { push(xs, i); } for (x in xs) { n += 1; resize(xs, 2); } return n; }

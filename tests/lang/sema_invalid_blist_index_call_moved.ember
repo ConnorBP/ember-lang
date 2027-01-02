@@ -1,0 +1,12 @@
+// expect-error: this index calls a function that can make a list longer
+// A bounded list inside an element of a growable list: the index call grows the outer list, so the element moves, and a write would go to the
+// block the element just left. (It was a trap for an index at the old length or above, and a lost write below it.)
+struct E { pool: i64[..4]; }
+global es: E[..];
+fn spawn() -> i64 {
+    let mut i: i64 = 0;
+    while (i < 2000) { let e: E; push(es, e); i += 1; }
+    push(es[0].pool, 9);
+    return len(es[0].pool) - 1;
+}
+fn main() -> i64 { let e: E; push(es, e); push(es[0].pool, 7); es[0].pool[spawn()] = 5; return es[0].pool[1]; }

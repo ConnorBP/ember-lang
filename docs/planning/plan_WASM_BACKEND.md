@@ -1175,12 +1175,24 @@ Hopper) and the 6 drafts in `ANS13_tools/drafts` (Ember Pinball, Glasskey Hall, 
 functions, 16 to 48 imports; every one without depth checks (minimum limit 5 to 21).
 
 **What is refused, and why** (each a named refusal that leaves the cart on the interpreter and says so):
-`CallCrossModule`, lambdas, `TryCatch`, `CatchCleanup`, `CatchEntry`, `Throw`, `GcDerefCheck`,
+`CallCrossModule`, lambdas, `Throw`, and in a program that throws `TryCatch`, `CatchCleanup`, `CatchEntry` (since 2027-01 a program in which nothing
+can throw has them compiled, see "Handlers that are never used" below), `GcDerefCheck`,
 `IntOverflowCheck` (`--debug` arithmetic), an encrypted literal (`str_key`), `FieldAddr` with a frame home (`field_addr_home`; the lowering
 only makes it for lambdas), a struct parameter of array type, overlapping or mixed-class slots, a call path that needs more shadow stack than
 the host gave. No bundled cart, market cart or draft meets any of them. Not run here: Cairnlight (`spec/block-game-full`) and
 `voxel.ember` (`feat/gpu-shaders`), which need natives of those branches; their shapes are covered by fixtures (IIII to I, structs by value,
 floats in structs) and `vox_pack` and `vox_unpack` must be registered without `slice_readonly` (they write their buffer).
+
+**Handlers that are never used** (2027-01). A block with `defer` that calls a function has a try handler around it (GA-LANG-01: the deferred line runs also
+when the function throws), so such a program was refused although it never threw. `plan_handlers` looks at the blocks of every function that can run when
+nothing throws (what the terminators reach; the landing of a handler is not among them). When none of them has a `Throw`, there never is a first throw: the
+handlers, a written `try` too, become nothing. What is left is their number: every back end traps above `MAX_CATCH_DEPTH` (256) open ones. Without recursion the
+most that can be open is worked out from the calls, and no code is made; above 256, or with recursion, the module counts them in a fourth wasm global, set back to 0
+when a call comes from the host (call depth 0), and keeps its depth checks. A module that has no handler is the same to the last byte. Mutants: 24 (one more
+allowed), 25 (never given back), 26 (not set back for the next call from the host; seen by Ember Window's tests, the conformance suite makes an instance for each case).
+
+**A variable without a start** (2027-01). `let x: f32;`, and `resize()` of a bounded list of floats, write a whole-number 0 into the slot of a float; that was
+"overlapping frame slots". A vreg that is only ever the constant 0 now fits the class of whatever slot it is written to (`find_zeros`).
 
 **Tests**
 - `run_backend_conf.sh corpus`: self-contained, passes none and default, 268 scripts compared, as before; imported, 385 of 617 compared

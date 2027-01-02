@@ -50,10 +50,11 @@ struct Faults {
     bool game_no_texts = false;         // the texts of a compiled game are not put into the area
     bool game_fits_all = false;         // a game.wasm of another source, engine or depth is taken
     bool game_sum_unseen = false;       // the sum at the end of the notes is not looked at
+    bool handlers_stay = false;         // (compiling) the number of open blocks with `defer` is not set back when a call begins
     bool texts_unseen = false;          // (compiling) a text inside a structure that is handed to a function which writes into it is not copied first
     bool long_chains = false;           // (compiling) a game with a very long chain of calls gets no depth checks either
     bool other_names = false;           // (compiling) a trap calls a function by the emitter's name, and its words go past a \0
-    bool views_compare = false;         // two views may be compared, by their addresses
+    bool views_compare = false;         // < and > between two texts go by the places where they lie in memory
     bool warnings_stay = false;         // 50 warnings leave no room for an error or a trap
     bool params_unseen = false;         // a replay does not compare the log's params with the caller's
     bool params_shared = false;         // param() and params() read those of the run that was started last, whoever is playing
@@ -62,7 +63,6 @@ struct Faults {
     bool kept_dirty = false;            // a run that ends leaves its globals behind as the start of the next run of the same source
     bool kept_any = false;              // the source that was read last is taken for any source
     bool kept_for_good = false;         // the sources that are kept are not let go when memory runs out
-    bool kept_no_spare = false;         // a source is kept without the room that its end needs
     bool no_air = false;                // no memory is held back for the way out of a call that found none
     bool draw_half_back = false;        // what @on_draw has changed stays when there is no memory to say why it stopped
 };
@@ -144,6 +144,7 @@ struct ListMemory : ember::ListBlockAllocator {
     bool ran_out = false;
     void* alloc(size_t bytes) override;
     void release(void* p, size_t bytes) override;
+    void none_left() override;
 };
 
 // A game as it was read from its source: everything that is the same for every run of it. Runs hold it together and never change it (it is const for them): what a run
@@ -170,9 +171,7 @@ struct Reading {
     int entry_slot = -1, step_slot = -1, draw_slot = -1;
     std::shared_ptr<const Hashing> hashing;
     std::unique_ptr<Lowered> code;                // null until the first run that is interpreted
-    void* spare = nullptr;                        // while it is kept: the memory that taking the tree apart needs (window_kept.cpp)
     Reading() = default;
-    ~Reading() { std::free(spare); }              // (before the tree, which goes after this)
     Reading(const Reading&) = delete;             // (the code points into it)
     Reading& operator=(const Reading&) = delete;
 };

@@ -602,8 +602,8 @@ static int64_t wrap_to_int_type(int64_t v, const Type* ty) {
 static bool try_eval_const_i64_node(const Expr& e, int64_t& out, bool checked);
 bool try_eval_const_i64(const Expr& e, int64_t& out, bool checked) {
     if (!try_eval_const_i64_node(e, out, checked)) return false;
-    // With casts in play (a static_assert) an unsigned sum or difference wraps at its own width, as it does when the program runs.
-    if (g_fold_casts && e.ty && e.ty->is_uint() && e.ty->struct_name.empty() && !e.ty->is_fn_handle &&
+    // With casts in play (a static_assert) a sum, a difference, a product or a shift wraps at its own width, as it does when the program runs.
+    if (g_fold_casts && e.ty && e.ty->is_int() && e.ty->struct_name.empty() && !e.ty->is_fn_handle &&
         (ast_as<const BinExpr*>(&e) || ast_as<const UnaryExpr*>(&e)))
         out = wrap_to_int_type(out, e.ty);
     return true;
@@ -1636,21 +1636,22 @@ struct Checker {
     // GA-LANG-07 stage 2: checks the items of one switch case / match arm (`v`, `a | b`, `lo..=hi`).
     // `cover` collects the closed intervals the unguarded arms handled so far (for "can never match"
     // and for integer exhaustiveness), `covered` the single values (enum / bool exhaustiveness).
-    using PatIv = std::pair<int64_t, int64_t>;
-    static bool pat_covered(const std::vector<PatIv>& cover, int64_t lo, int64_t hi) {
-        std::vector<PatIv> v(cover);
-        std::sort(v.begin(), v.end());
-        int64_t at = lo;   // everything below `at` within [lo, hi] is known covered
-        for (auto& iv : v) {
-            if (iv.second < at) continue;
-            if (iv.first > at) return false;
-            if (iv.second >= hi) return true;
-            at = iv.second + 1;
+    struct PatCover {   // kept sorted and merged, so that a switch of 40,000 cases does not look at all earlier ones for each (it took 8 s)
+        std::map<int64_t, int64_t> iv;   // first -> last, no two touch
+        std::unordered_set<int64_t> guarded;   // single values whose arm has a condition: not handled, but named in the message
+        bool has(int64_t lo, int64_t hi) const {
+            auto it = iv.upper_bound(lo);
+            return it != iv.begin() && (--it)->second >= hi;
         }
-        return false;
-    }
+        void add(int64_t lo, int64_t hi) {
+            auto it = iv.upper_bound(lo);
+            if (it != iv.begin()) { auto p = std::prev(it); if (p->second >= lo || p->second + 1 == lo) { lo = p->first; hi = std::max(hi, p->second); iv.erase(p); } }
+            while (it != iv.end() && (it->first <= hi || it->first - 1 == hi)) { hi = std::max(hi, it->second); it = iv.erase(it); }
+            iv[lo] = hi;
+        }
+    };
     void check_pat_items(ExprPtr& first, ExprPtr& first_hi, std::vector<PatAlt>& alts, const Type* subj_ty,
-                         bool guarded, bool is_match, std::vector<PatIv>& cover, std::vector<int64_t>& covered,
+                         bool guarded, bool is_match, PatCover& cover, std::vector<int64_t>& covered,
                          bool& new_form) {
         const bool is_range_subject = is_num_int(subj_ty) && subj_ty->enum_name.empty() && !subj_ty->is_bool();
         const bool multi = !alts.empty() || first_hi;
@@ -1661,11 +1662,28 @@ struct Checker {
             if (auto* bl = ast_as<BoolLit*>(&e)) { out = bl->v ? 1 : 0; return true; }
             return false;
         };
+        // The name of a constant whose value is a whole number known here stands for that value. False when it was refused.
+        auto named = [&](ExprPtr& x) {
+            auto* id = ast_as<Ident*>(x.get());
+            int64_t v = 0;
+            if (!id || !resolve_const_index_ident(*id, v)) return true;
+            const Type* ct = lookup_var(id->name);
+            if (ct && !ct->enum_name.empty() && ct->enum_name != subj_ty->enum_name) {
+                sema_err(std::string(what) + " type mismatch (" + (is_match ? "match" : "switch") + " on " + subj_ty->to_string() + ", '" + id->name + "' is " +
+                         ct->to_string() + ")", x->loc.line, x->loc.col);
+                return false;
+            }
+            auto lit = std::make_unique<IntLit>();
+            lit->loc = x->loc; lit->v = v; lit->computed = true;
+            x = std::move(lit);
+            return true;
+        };
         auto one = [&](ExprPtr& lo, ExprPtr& hi) {
             int64_t a = 0, b = 0;
+            if (!named(lo) || (hi && !named(hi))) return;
             if (!lit_of(*lo, a)) {
                 sema_err(std::string(what) + " must be a literal constant (a number, `-number`, true or false" +
-                         (is_match ? ", an enum variant" : "") + "); a named const or an expression is not allowed here: write its value",
+                         (is_match ? ", an enum variant" : "") + ") or the name of a const that is a whole number; a variable or an expression is not allowed here",
                          lo->loc.line, lo->loc.col);
                 return;
             }
@@ -1693,7 +1711,7 @@ struct Checker {
                     return;
                 }
                 if (!lit_of(*hi, b)) {
-                    sema_err("the end of a range pattern must be a literal constant", hi->loc.line, hi->loc.col);
+                    sema_err("the end of a range pattern must be a literal constant or the name of a const that is a whole number", hi->loc.line, hi->loc.col);
                     return;
                 }
                 const Type* ht = check_expr(*hi, subj_ty);
@@ -1708,7 +1726,7 @@ struct Checker {
                     return;
                 }
             }
-            if (!guarded && pat_covered(cover, a, b)) {
+            if (!guarded && cover.has(a, b)) {
                 const std::string desc = hi ? std::to_string(a) + "..=" + std::to_string(b) : std::to_string(a);
                 const std::string msg = std::string("this ") + (is_match ? "pattern" : "case") + " can never match: " + desc +
                     " is already handled by an earlier " + (is_match ? "arm" : "case") + " (remove it or reorder the " +
@@ -1716,15 +1734,15 @@ struct Checker {
                 if (multi) sema_err(msg, lo->loc.line, lo->loc.col); else sema_warn(msg, lo->loc.line, lo->loc.col);
             }
             if (!guarded) {
-                cover.push_back({a, b});
+                cover.add(a, b);
                 if (!hi) covered.push_back(a);
-            }
+            } else if (!hi) cover.guarded.insert(a);
         };
         one(first, first_hi);
         for (auto& a : alts) one(a.lo, a.hi);
     }
     // The part of an integer type no unguarded arm covers, in words ("" = fully covered / not analysed).
-    std::string uncovered_ints(const Type* subj_ty, const std::vector<PatIv>& cover, bool& fully) const {
+    std::string uncovered_ints(const Type* subj_ty, const PatCover& cover, bool& fully) const {
         fully = false;
         if (!is_num_int(subj_ty) || !subj_ty->enum_name.empty() || subj_ty->is_bool()) return "";
         int64_t tlo = 0, thi = 0;
@@ -1738,8 +1756,6 @@ struct Checker {
         case Prim::U32: tlo = 0; thi = int64_t(UINT32_MAX); break;
         default: return "other values";   // u64: not analysed
         }
-        std::vector<PatIv> v(cover);
-        std::sort(v.begin(), v.end());
         std::string out; int n = 0;
         auto gap = [&](int64_t a, int64_t b) {
             if (++n > 3) return;
@@ -1748,7 +1764,7 @@ struct Checker {
                    : b == thi ? std::to_string(a) + " and above" : std::to_string(a) + ".." + std::to_string(b));
         };
         int64_t at = tlo; bool done = false;
-        for (auto& iv : v) {
+        for (const auto& iv : cover.iv) {
             if (done) break;
             if (iv.second < at) continue;
             if (iv.first > at) gap(at, iv.first - 1);
@@ -1764,9 +1780,10 @@ struct Checker {
     // Set where the statement is checked, used when the function (or lambda) body ends in it.
     const void* nonret_stmt = nullptr;
     std::string nonret_hint;
-    std::string nonret_text(const Type* subj_ty, const std::vector<int64_t>& covered, const std::vector<PatIv>& cover,
+    std::string nonret_text(const Type* subj_ty, const std::vector<int64_t>& covered, const PatCover& cover,
                             bool is_match) const {
-        auto has = [&](int64_t v) { for (int64_t c : covered) if (c == v) return true; return false; };
+        const std::unordered_set<int64_t> known(covered.begin(), covered.end());
+        auto has = [&](int64_t v) { return known.count(v) != 0; };
         const std::string what = is_match ? "match" : "switch";
         const std::string fix = is_match ? "add the missing arms or a '_' arm" : "add the missing cases or a default";
         std::string missing;
@@ -1775,7 +1792,7 @@ struct Checker {
             bool zero = false;
             for (auto& e : prog->enums) {
                 if (e.name != subj_ty->enum_name) continue;
-                for (auto& v : e.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) add(v.name); }
+                for (auto& v : e.variants) { if (v.resolved == 0) zero = true; if (!has(v.resolved)) add(cover.guarded.count(v.resolved) ? v.name + " (its arm has a condition)" : v.name); }
                 break;
             }
             if (!missing.empty())
@@ -1802,10 +1819,8 @@ struct Checker {
     // error). `covered` holds the literal values of the unguarded arms.
     void warn_nonexhaustive(const Type* subj_ty, const std::vector<int64_t>& covered,
                             bool is_match, uint32_t line, uint32_t col) {
-        auto has = [&](int64_t v) {
-            for (int64_t c : covered) if (c == v) return true;
-            return false;
-        };
+        const std::unordered_set<int64_t> known(covered.begin(), covered.end());
+        auto has = [&](int64_t v) { return known.count(v) != 0; };
         std::string missing;
         auto add = [&](const std::string& n) { missing += (missing.empty() ? "" : ", ") + n; };
         const bool is_enum = !subj_ty->enum_name.empty();
@@ -1837,53 +1852,74 @@ struct Checker {
         }
     }
 
+    // The place of a name in the scope of that depth, or -1. A scope with many names gets an index (a function with 50,000 variables took 6 s to look
+    // through them); names are only ever added to a scope, and push_scope empties the index of its depth.
+    struct BigScope { std::unordered_map<std::string, uint32_t> at; size_t done = 0; };
+    mutable std::vector<BigScope> big_scopes;
+    int find_in_scope(size_t depth, const std::string& n) const {
+        const auto& sc = scopes[depth];
+        if (sc.size() <= 64) {
+            for (size_t i = 0; i < sc.size(); ++i) if (sc[i].name == n) return int(i);
+            return -1;
+        }
+        if (big_scopes.size() <= depth) big_scopes.resize(depth + 1);
+        BigScope& b = big_scopes[depth];
+        for (; b.done < sc.size(); ++b.done) b.at.emplace(sc[b.done].name, uint32_t(b.done));
+        const auto it = b.at.find(n);
+        return it == b.at.end() ? -1 : int(it->second);
+    }
     // Returns the scope-stack record itself (type, constness, provenance), or
     // nullptr if `n` isn't a local/param.
-    Var* lookup_local_var(const std::string& n) {
-        for (int i = int(scopes.size())-1; i >= 0; --i)
-            for (auto& v : scopes[i]) if (v.name == n) return &v;
-        return nullptr;
-    }
     const Var* lookup_local_var(const std::string& n) const {
-        for (int i = int(scopes.size())-1; i >= 0; --i)
-            for (const auto& v : scopes[i]) if (v.name == n) return &v;
+        for (size_t i = scopes.size(); i-- > 0;)
+            if (const int at = find_in_scope(i, n); at >= 0) return &scopes[i][size_t(at)];
         return nullptr;
     }
+    Var* lookup_local_var(const std::string& n) { return const_cast<Var*>(static_cast<const Checker*>(this)->lookup_local_var(n)); }
 
-    // GA-DIAG-03: the names an author could have meant, for "did you mean" (locals and globals in scope).
-    std::vector<std::string> var_candidates() const {
-        std::vector<std::string> out;
-        for (const auto& sc : scopes) for (const auto& v : sc)
-            if (v.name.rfind("__", 0) != 0 && !v.from_outer_frame) out.push_back(v.name);
-        for (const auto& kv : globals) {
-            const std::string& k = kv.first;
-            if (!current_gns.empty() && k.rfind(current_gns + "::", 0) == 0) out.push_back(k.substr(current_gns.size() + 2));
-            else if (k.find("::") == std::string::npos) out.push_back(k);
-        }
-        return out;
+    // GA-DIAG-03: the names an author could have meant, for "did you mean". All searches of one compile share one allowance (suggest.hpp).
+    ember::NameSearch name_search;
+    std::string found_near() {   // "; did you mean 'x'?" or "", after the known names were offered
+        std::sort(name_search.near.begin(), name_search.near.end());
+        name_search.near.erase(std::unique(name_search.near.begin(), name_search.near.end()), name_search.near.end());
+        const std::string n = name_search.near.empty() ? std::string() : ember::suggest_nearest(name_search.name, name_search.near);
+        return n.empty() ? std::string() : "; did you mean '" + n + "'?";
     }
-    // Functions (script, then natives) callable by a bare name from the current namespace.
-    std::vector<std::string> fn_candidates() const {
-        std::vector<std::string> out;
+    // Among the locals and globals in scope.
+    std::string did_you_mean_var(const std::string& name) {
+        if (!name_search.start(name)) return std::string();
+        for (const auto& sc : scopes) for (const auto& v : sc)
+            if (v.name.rfind("__", 0) != 0 && !v.from_outer_frame) name_search.offer(v.name);
+        const std::string ns = current_gns.empty() ? std::string() : current_gns + "::";
+        for (const auto& kv : globals) {
+            const std::string_view k = kv.first;
+            if (!ns.empty() && k.substr(0, ns.size()) == ns) name_search.offer(k.substr(ns.size()));
+            else if (k.find("::") == std::string_view::npos) name_search.offer(k);
+        }
+        return found_near();
+    }
+    // Among the functions (script, then natives) callable by a bare name from the current namespace.
+    std::string did_you_mean_fn(const std::string& name) {
+        if (!name_search.start(name)) return std::string();
+        const std::string ns = current_ns.empty() ? std::string() : current_ns + "::";
         if (script_slots) for (const auto& kv : *script_slots) {
-            const std::string& k = kv.first;
-            if (k.rfind("__", 0) == 0) continue;
-            if (!current_ns.empty() && k.rfind(current_ns + "::", 0) == 0) out.push_back(k.substr(current_ns.size() + 2));
-            else if (k.find("::") == std::string::npos) out.push_back(k);
+            const std::string_view k = kv.first;
+            if (k.substr(0, 2) == "__") continue;
+            if (!ns.empty() && k.substr(0, ns.size()) == ns) name_search.offer(k.substr(ns.size()));
+            else if (k.find("::") == std::string_view::npos) name_search.offer(k);
         }
         if (natives) for (const auto& kv : *natives)
-            if (kv.first.rfind("__", 0) != 0 && kv.first.find("::") == std::string::npos) out.push_back(kv.first);
+            if (kv.first.rfind("__", 0) != 0 && kv.first.find("::") == std::string::npos) name_search.offer(kv.first);
         for (const auto& sc : scopes) for (const auto& v : sc)    // a local that holds a function
-            if (v.ty && (v.ty->is_fn_handle || v.ty->is_lambda) && !v.from_outer_frame) out.push_back(v.name);
-        out.push_back("assert");   // the built-in statement form (`asert(x)` -> did you mean 'assert'?)
-        return out;
+            if (v.ty && (v.ty->is_fn_handle || v.ty->is_lambda) && !v.from_outer_frame) name_search.offer(v.name);
+        name_search.offer("assert");   // the built-in statement form (`asert(x)` -> did you mean 'assert'?)
+        return found_near();
     }
-    // " (did you mean 'x'?)" or ""; a name already known to be a function says how to use it.
-    static std::string did_you_mean(const std::string& name, std::vector<std::string> cands) {
-        std::sort(cands.begin(), cands.end());
-        cands.erase(std::unique(cands.begin(), cands.end()), cands.end());
-        const std::string n = ember::suggest_nearest(name, cands);
-        return n.empty() ? std::string() : "; did you mean '" + n + "'?";
+    // Among the names of a list (the fields of a structure, the variants of an enum).
+    std::string did_you_mean(const std::string& name, const std::vector<std::string>& cands) {
+        if (!name_search.start(name)) return std::string();
+        for (const auto& c : cands) name_search.offer(c);
+        return found_near();
     }
     const Type* lookup_var(const std::string& n) {
         if (const Var* v = lookup_local_var(n)) return v->ty;
@@ -3488,6 +3524,16 @@ struct Checker {
     bool tc_holds_list(const Type* t, int depth = 0);
     void tc_reject_list_holder(const Type* t, const std::string& what, const Loc& loc);
     bool tc_may_run_code(const Expr& e) const;
+    // Which script functions may make a list or a map longer, themselves or through what they call (tc_find_growers; only filled when the program has lists)
+    std::vector<uint8_t> tc_growers;
+    void tc_find_growers();
+    bool tc_may_grow(const Expr& e) const;
+    // `es[0].pool[f()]`: the element of the list was found before f() ran; when f() makes the list longer, the element lies somewhere else by then
+    void tc_refuse_growing_index(const Expr& base, const Expr& index) {
+        if (!tc_growers.empty() && tc_list_storage(base) && tc_may_run_code(index) && tc_may_grow(index))
+            sema_err("this index calls a function that can make a list longer, and the list element it looks into may move while it runs: compute it into a "
+                     "local first (`let i = f(); es[0].pool[i]`)", index.loc.line, index.loc.col);
+    }
     bool tc_empty_value(const Type& t) const;
     std::unordered_map<std::string, bool> tc_holds_cache;
     bool tc_any_map_known = false, tc_any_map_val = false;
@@ -3539,7 +3585,10 @@ struct Checker {
     void tc_resolve_slot(ExprPtr& slot);
     void resolve_tc_calls();
 
-    void push_scope() { scopes.emplace_back(); }
+    void push_scope() {
+        scopes.emplace_back();
+        if (big_scopes.size() >= scopes.size()) big_scopes[scopes.size() - 1] = BigScope{};
+    }
     void pop_scope()  { scopes.pop_back(); }
     void declare(const std::string& n, const Type* t, bool is_const,
                  bool local_array_view = false, Loc loc = {0, 0},
@@ -3548,11 +3597,9 @@ struct Checker {
                  LetStmt* decl_let = nullptr,
                  Param* decl_param = nullptr) {
         if (scopes.empty()) return;
-        for (const auto& v : scopes.back()) {
-            if (v.name == n) {
-                sema_err("redeclaration of '" + n + "' in the same scope", loc.line, loc.col);
-                return;
-            }
+        if (find_in_scope(scopes.size() - 1, n) >= 0) {
+            sema_err("redeclaration of '" + n + "' in the same scope", loc.line, loc.col);
+            return;
         }
         // F7 (loop/defer order): a local that may hold a stack view anywhere
         // in this fn is tainted from its declaration (compute_preseed_taint).
@@ -5399,6 +5446,27 @@ struct Checker {
     const Type* check_fn_handle_expr(Expr& e, FnHandleExpr* h);
     const Type* check_call_expr(Expr& e, CallExpr* c, const Type* expected, bool allow_struct_ret_call);
     const Type* check_bin_expr(Expr& e, BinExpr* b, const Type* expected);
+    static std::string condition_text(const Expr& cond, const char* what);
+    // u8[]: a literal, a view, a key or value of a map
+    static bool is_text(const Type* t) {
+        return t && t->is_slice && !t->list_ref && t->elem && t->elem->prim == Prim::U8 && t->elem->struct_name.empty() &&
+               t->elem->array_len == 0 && !t->elem->is_slice;
+    }
+    // `"x"`, `c ? "x" : "y"`: where the host has `string` handles such an expression is one, unless a u8[] is wanted. retype_text makes it a u8[]
+    // after it was checked without a wanted type (the left side of an operator); the conditions in it are not checked a second time.
+    static bool is_literal_text(const Expr& e) {
+        if (ast_as<const StringLit*>(&e)) return true;
+        auto* t = ast_as<const TernaryExpr*>(&e);
+        return t && is_literal_text(*t->then_e) && is_literal_text(*t->else_e);
+    }
+    const Type* retype_text(Expr& e, const Type* want) {
+        if (auto* lit = ast_as<StringLit*>(&e)) return check_string_lit(e, lit, want);
+        auto* t = ast_as<TernaryExpr*>(&e);
+        retype_text(*t->then_e, want);
+        e.ty = retype_text(*t->else_e, want);
+        return e.ty;
+    }
+    void warn_set_in_condition(const Expr& cond, const char* what);
     const Type* check_cast_expr(Expr& e, CastExpr* c);
     const Type* check_assign_expr(Expr& e, AssignExpr* a);
     const Type* check_index_expr(Expr& e, IndexExpr* ix);
@@ -5885,6 +5953,11 @@ const Type* Checker::check_string_lit(Expr& e, StringLit* lit, const Type* expec
     // that revisits an already-declared variable's type based on how
     // it's subsequently used. `string` is the far more useful default
     // for "a variable holding a string literal, no annotation given."
+    // (A literal on the left of an operator is checked twice, first with no wanted type: what that gave is taken back, or `"hi" == t` with
+    // t: u8[] would hand over the handle of a string in the place of a pointer and a length.)
+    lit->implicit_to_string = false;
+    lit->to_string_native_fn = nullptr;
+    lit->to_string_native_name.clear();
     if (!expected || (expected->prim == Prim::I64 && expected->struct_name == "string")) {
         auto nit = natives->find("string_from_slice");
         if (nit != natives->end()) {
@@ -6567,12 +6640,31 @@ const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected,
                 "), which hides the builtin len(); write x.len", c->loc.line, c->loc.col);
             e.ty = intern(type_i64()); return e.ty;
         }
+        static const std::unordered_set<std::string> path_words = {"len", "cap", "push", "insert", "pop", "remove", "remove_swap", "clear", "resize", "reserve", "keys", "values", "has", "get"};
+        if (c->module_alias.empty() && path_words.count(c->name)) {   // `push(rows[f()].xs, v)`: the word is known, but its list cannot be named through a call
+            const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
+            bool call_in_index = false;
+            for (const Expr* x = a1; x;) {
+                if (auto* f = ast_as<const FieldExpr*>(x)) { x = f->base.get(); continue; }
+                auto* ix = ast_as<const IndexExpr*>(x);
+                if (!ix) break;
+                AstVisitor av;
+                av.ef = [&](const Expr& y) { if (ast_as<const CallExpr*>(&y)) call_in_index = true; };
+                av.expr(*ix->index);
+                x = ix->base.get();
+            }
+            if (call_in_index) {
+                sema_err("'" + c->name + "' takes a list or a map by its name, and the index in '" + expr_chain_text(*a1) + "' calls a function: compute the index into a "
+                         "local first (`let i = f(); " + c->name + "(rows[i].xs, ...);`)", c->loc.line, c->loc.col);
+                e.ty = err_type(); return e.ty;
+            }
+        }
         {
             std::string unk = "unknown function '" + c->name + "'";
             if (c->module_alias.empty() && !c->receiver) {
                 if (const Var* lv = lookup_local_var(c->name); lv && lv->ty)
                     unk += "; '" + c->name + "' is a variable of type " + lv->ty->to_string() + ", not a function";
-                else unk += did_you_mean(c->name, fn_candidates());
+                else unk += did_you_mean_fn(c->name);
             }
             if ((c->name == "len" || c->name == "cap" || c->name == "pop" || c->name == "push" ||
                  c->name == "insert" || c->name == "remove" || c->name == "remove_swap" || c->name == "clear") &&
@@ -6928,7 +7020,27 @@ const Type* Checker::check_call_expr(Expr& e, CallExpr* c, const Type* expected,
     e.ty = ret_ty; return ret_ty;
 }
 
+// The text for a condition that is not a bool; `=` where `==` was meant is named. An `x = true` is a bool and passes, but it is never what
+// was meant either: a warning.
+std::string Checker::condition_text(const Expr& cond, const char* what) {
+    auto* a = ast_as<const AssignExpr*>(&cond);
+    if (a && !a->compound) {
+        const std::string t = expr_chain_text(*a->target);
+        return std::string("`=` sets a variable and `==` compares: ") + (t.empty() ? std::string("write `==` in this ") : "write `" + t + " == ...` in this ") + what + " condition";
+    }
+    return std::string(what) + " condition must be bool";
+}
+void Checker::warn_set_in_condition(const Expr& cond, const char* what) {
+    auto* a = ast_as<const AssignExpr*>(&cond);
+    if (a && !a->compound && a->value && ast_as<const BoolLit*>(a->value.get()))
+        sema_warn(std::string("this ") + what + " condition sets a variable with `=`, so it is always the same: write `==` to compare", cond.loc.line, cond.loc.col);
+}
+
 const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
+    if (b->is_overload && b->overload->name == "__ember_text_cmp") {   // made below from `a < b` of two texts; met again when an expression is checked twice
+        check_expr(*b->lhs); check_expr(*b->rhs);
+        e.ty = &type_i64(); return e.ty;
+    }
     // Left-spine pre-check (stack-overflow hardening): a flat chain
     // `a + b + c + ...` (or an f-string, which desugars to one) is a
     // left-leaning BinExpr spine, and checking it by plain recursion costs
@@ -6981,6 +7093,8 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
     // is surprising since `+` reads as commutative for strings.
     if (ast_as<IntLit*>(b->lhs.get()) || ast_as<FloatLit*>(b->lhs.get()) || ast_as<StringLit*>(b->lhs.get())) {
         lt = check_expr(*b->lhs, rt);
+    } else if (is_text(rt) && !is_text(lt) && is_literal_text(*b->lhs)) {   // `(c ? "x" : "y") < name`
+        lt = retype_text(*b->lhs, rt);
     }
     // comparison/logical produce bool; arithmetic require same numeric type
     bool is_cmp = (b->op==BinExpr::Op::Eq||b->op==BinExpr::Op::Neq||b->op==BinExpr::Op::Lt||
@@ -7052,28 +7166,45 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
                     return e.ty;
                 }
             }
-            // F128: an ORDERING comparison on an opaque handle type has
-            // no meaning (it compares handle ids); without an overload
-            // it is a compile error (TYPE_SYSTEM.md section 7).
-            const bool is_ordering = b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le ||
-                                     b->op == BinExpr::Op::Gt || b->op == BinExpr::Op::Ge;
-            if (is_ordering && lt->prim != Prim::Void && !lt->is_fn_handle) {
-                sema_err("no operator overload for '" + lt->to_string() + "' ordering comparison "
-                    "(handle values are not ordered)", b->loc.line, b->loc.col);
-                e.ty = &type_bool();
-                return e.ty;
-            }
         }
     }
-    if (is_cmp && (b->op == BinExpr::Op::Eq || b->op == BinExpr::Op::Neq) && lt && rt && lt->is_slice && rt->is_slice && !lt->list_ref && !rt->list_ref &&
-        lt->elem && rt->elem && lt->elem->prim == Prim::U8 && rt->elem->prim == Prim::U8 && lt->elem->struct_name.empty() && rt->elem->struct_name.empty() &&
-        lt->elem->array_len == 0 && rt->elem->array_len == 0 && !lt->elem->is_slice && !rt->elem->is_slice) {
+    // F128: an ORDERING comparison on an opaque handle type has no meaning (it compares handle ids); without an overload it is a compile error
+    // (TYPE_SYSTEM.md section 7), also in a host that offers no overloads at all.
+    if (lt && rt && lt->same(*rt) && !lt->struct_name.empty() && lt->prim != Prim::Void && !lt->is_fn_handle && !lt->is_slice && !lt->is_gc_ref &&
+        (b->op == BinExpr::Op::Lt || b->op == BinExpr::Op::Le || b->op == BinExpr::Op::Gt || b->op == BinExpr::Op::Ge)) {
+        sema_err("no operator overload for '" + lt->to_string() + "' ordering comparison "
+            "(handle values are not ordered)", b->loc.line, b->loc.col);
+        e.ty = &type_bool();
+        return e.ty;
+    }
+    if (is_cmp && is_text(lt) && is_text(rt)) {
         // two texts (u8[]) compare by their letters, not by their addresses
-        auto nit = natives ? natives->find("__ember_text_eq") : decltype(natives->end()){};
+        const bool order = b->op != BinExpr::Op::Eq && b->op != BinExpr::Op::Neq;
+        auto nit = natives ? natives->find(order ? "__ember_text_cmp" : "__ember_text_eq") : decltype(natives->end()){};
         if (!natives || nit == natives->end()) {
             sema_err("two texts (u8[]) cannot be compared here (this host does not offer it); compare their bytes in a loop",
                 b->loc.line, b->loc.col);
             e.ty = &type_bool(); return e.ty;
+        }
+        if (order) {   // a < b is text_cmp(a, b) < 0: the two sides are worked out once, left before right
+            auto inner = std::make_unique<BinExpr>();
+            inner->loc = b->loc;
+            inner->op = BinExpr::Op::Sub;   // "a - b": below 0, 0 or above 0
+            inner->lhs = std::move(b->lhs);
+            inner->rhs = std::move(b->rhs);
+            inner->is_overload = true;
+            inner->overload = std::make_unique<BinExpr::Overload>();
+            inner->overload->fn = nit->second.fn_ptr;
+            inner->overload->name = nit->first;
+            inner->overload->ret = type_i64();
+            inner->overload->params = nit->second.params;
+            inner->ty = &type_i64();
+            auto zero = std::make_unique<IntLit>();
+            zero->loc = b->loc; zero->v = 0; zero->computed = true; zero->ty = &type_i64();
+            b->lhs = std::move(inner);
+            b->rhs = std::move(zero);
+            e.ty = &type_bool();
+            return e.ty;
         }
         auto set_eq = [&](BinExpr& x) {
             x.is_overload = true;
@@ -7110,6 +7241,15 @@ const Type* Checker::check_bin_expr(Expr& e, BinExpr* b, const Type* expected) {
         if (tc::is_growable(lt) || tc::is_growable(rt) || (lt && lt->list_ref) || (rt && rt->list_ref)) {
             sema_err("lists and maps cannot be compared as a whole (got " + (lt ? lt->to_string() : std::string("?")) + " and " +
                 (rt ? rt->to_string() : std::string("?")) + "); compare len(...) and then the elements", b->loc.line, b->loc.col);
+            e.ty = &type_bool(); return e.ty;
+        }
+        if (lt && rt && ((lt->is_slice && rt->is_slice) || (lt->is_lambda && rt->is_lambda))) {
+            // two texts were dealt with above. What is left would compare where the two lie in memory (and never how long they are)
+            sema_err(lt->is_slice
+                ? "two views (" + lt->to_string() + " and " + rt->to_string() + ") cannot be compared as a whole: it would compare where they lie in memory, "
+                  "not what they hold; compare len(...) and then the elements"
+                : std::string("two lambdas cannot be compared: each holds its own captured values; keep a number or an enum beside them that says which one it is"),
+                b->loc.line, b->loc.col);
             e.ty = &type_bool(); return e.ty;
         }
         if (is_by_value_aggregate(lt) || is_by_value_aggregate(rt)) {
@@ -7694,6 +7834,7 @@ const Type* Checker::check_index_expr(Expr& e, IndexExpr* ix) {
     const Type* it = pre_it ? pre_it : check_expr(*ix->index);
     if (!is_num_int(it))
         sema_err("array index must be an integer (got " + it->to_string() + ")", ix->index->loc.line, ix->index->loc.col);
+    if (!ix->tc_list) tc_refuse_growing_index(*ix->base, *ix->index);
     if (ix->tc_list && tc_may_run_code(*ix->index))
         sema_err("the index of a list calls a function, and the list may move while it runs: compute it into a local first "
             "(`let i = f(); xs[i]`)", ix->index->loc.line, ix->index->loc.col);
@@ -7798,6 +7939,7 @@ const Type* Checker::check_view_expr(Expr& e, ViewExpr* v) {
         if (!is_num_int(it))
             sema_err("sub-slice bound must be an integer (got " + (it ? it->to_string() : "?") + ")",
                 (*bound)->loc.line, (*bound)->loc.col);
+        else tc_refuse_growing_index(*v->base, **bound);
     }
     if (bt && bt->is_slice && bt->elem) {
         e.ty = bt;   // pointer-identical: const-slice rules apply unchanged
@@ -8276,7 +8418,7 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
                 why = "; '" + id->name + "' is a function: call it as " + id->name + "(...), or write &" + id->name + " for a handle to it";
             else if (natives && natives->count(id->name) && id->name.compare(0, 8, "__ember_") != 0)
                 why = "; '" + id->name + "' is a built-in function: call it as " + id->name + "(...)";
-            else why = did_you_mean(id->name, var_candidates());
+            else why = did_you_mean_var(id->name);
             sema_err("undefined name '" + id->name + "'" + why, id->loc.line, id->loc.col);   // repeats are dropped per function (dedupe_unknown_errors)
             e.ty = err_type(); return e.ty;
         }
@@ -8322,11 +8464,12 @@ const Type* Checker::check_expr(Expr& e, const Type* expected, bool allow_struct
     if (auto* c = ast_as<CastExpr*>(&e)) return check_cast_expr(e, c);
     if (auto* t = ast_as<TernaryExpr*>(&e)) {
         const Type* ct = check_expr(*t->cond);
-        if (!ct->is_bool() && !is_err_ty(ct)) sema_err("ternary condition must be bool", t->loc.line, t->loc.col);
+        if (!ct->is_bool() && !is_err_ty(ct)) sema_err(condition_text(*t->cond, "ternary"), t->loc.line, t->loc.col);
         // GA-LANG-06: the wanted type reaches both arms (`let d: i32 = c ? 42 : 7`).
         if (expected) { fold_narrow_const(t->then_e, expected); fold_narrow_const(t->else_e, expected); }
-        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected)) ? expected : nullptr, allow_struct_ret_call);
+        const Type* tt = check_expr(*t->then_e, expected && (is_num_int(expected) || expected->is_float() || is_registered_struct(expected) || is_text(expected)) ? expected : nullptr, allow_struct_ret_call);
         const Type* et = check_expr(*t->else_e, tt, allow_struct_ret_call);
+        if (is_text(et) && !is_text(tt) && is_literal_text(*t->then_e)) tt = retype_text(*t->then_e, et);   // `c ? "x" : name`
         if (is_err_ty(tt) || is_err_ty(et)) { e.ty = is_err_ty(tt) ? tt : et; return e.ty; }
         if (!tt->same(*et))
             sema_err("ternary branches must have same type (got " + tt->to_string() + " and " + et->to_string() + ")",
@@ -8661,7 +8804,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
             const Type* ct = check_expr(*arm.cond);
             if (!ct->is_bool() && !is_err_ty(ct))
                 sema_err(arm.assert_if ? "assert needs a bool condition (got " + ct->to_string() + "); write a comparison, like `assert(n != 0);`"
-                                       : std::string("if condition must be bool"), arm.loc.line, arm.loc.col);
+                                       : condition_text(*arm.cond, "if"), arm.loc.line, arm.loc.col);
+            warn_set_in_condition(*arm.cond, "if");
             push_scope();
             bool t_ret = false;
             check_block(arm.then_b, ret_ty, t_ret);
@@ -8678,7 +8822,8 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
     }
     if (auto* ws = ast_as<WhileStmt*>(&s)) {
         const Type* ct = check_expr(*ws->cond);
-        if (!ct->is_bool() && !is_err_ty(ct)) sema_err("while condition must be bool", ws->loc.line, ws->loc.col);
+        if (!ct->is_bool() && !is_err_ty(ct)) sema_err(condition_text(*ws->cond, "while"), ws->loc.line, ws->loc.col);
+        warn_set_in_condition(*ws->cond, "while");
         ++loop_depth; push_scope(); bool r=false; check_block(ws->body, ret_ty, r); pop_scope(); --loop_depth;
         return; // while doesn't guarantee return (condition may be false first)
     }
@@ -8816,7 +8961,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
                 sw->loc.line, sw->loc.col);
         bool seen_default = false;
         std::vector<int64_t> sw_covered;
-        std::vector<PatIv> sw_cover; bool sw_new_form = false;
+        PatCover sw_cover; bool sw_new_form = false;
         std::vector<bool> sw_arm_returns, sw_arm_empty;
         ++switch_depth;
         for (auto& c : sw->cases) {
@@ -8998,7 +9143,7 @@ void Checker::check_stmt(Stmt& s, const Type* ret_ty, bool& returns) {
         }
         bool seen_wildcard = false;
         std::vector<int64_t> ms_covered;
-        std::vector<PatIv> ms_cover; bool ms_new_form = false;
+        PatCover ms_cover; bool ms_new_form = false;
         bool unguarded_wild = false;
         bool all_arms_return = !ms->arms.empty();
         for (auto& arm : ms->arms) {
@@ -10657,6 +10802,18 @@ bool Checker::ce_eval_expr_impl(const Expr& e, int64_t& out, ConstEvalCtx& ctx, 
         return ce_eval_expr(c ? *t->then_e : *t->else_e, out, ctx, err);
     }
     if (auto* c = ast_as<const CastExpr*>(&e)) {
+        if (c->to && c->to->prim == Prim::Void && !c->to->is_slice && !c->to->is_gc_ref && !c->to->is_lambda && c->to->array_len == 0) {
+            // `n as E` before the types are known (this runs first): E by its name. A number that is no value of E is not folded: the call stays one,
+            // and traps when it runs. (A u64 behind the enum: its large values have no place in `out`.)
+            const auto teit = typed_enum_backing.find(c->to->struct_name);
+            if (teit == typed_enum_backing.end() || teit->second == Prim::U64 || !prog) return false;
+            if (!ce_eval_expr(*c->operand, out, ctx, err)) return false;
+            for (const auto& en : prog->enums) {
+                if (en.name != c->to->struct_name) continue;
+                for (const auto& v : en.variants) if (v.resolved == out) return true;
+            }
+            return false;
+        }
         // int-to-int casts: evaluate the operand (i64 holds all integer widths)
         if (!c->to || !is_num_int(c->to)) return false;
         if (!ce_eval_expr(*c->operand, out, ctx, err)) return false;
@@ -12182,7 +12339,7 @@ SemaResult sema(Program& prog,
 
     // A script cannot call the compiler's own `__ember_*` natives.
     for (const auto& hc : prog.hidden_name_calls) {
-        c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);
+        if (!script_slots.count(hc.name)) c.sema_err("unknown function '" + hc.name + "'", hc.loc.line, hc.loc.col);   // (a function of that name: its declaration is refused)
         c.hidden_calls.insert(hc.call);   // reported: the call itself is not checked again (no second message about its arguments)
     }
 
@@ -12596,6 +12753,7 @@ SemaResult sema(Program& prog,
 
     c.fn_err_start = c.errs.size();
     try {
+    c.tc_find_growers();
     for (auto& f : prog.funcs) {
         if (!f.is_lambda) c.check_func(f);
     }
@@ -13179,7 +13337,7 @@ void Checker::tc_warn_changing_walked(const Block& body, const std::string& walk
     auto check_call = [&](const Expr* e) {
         auto* c = ast_as<const CallExpr*>(e);
         if (!c || warned || !c->module_alias.empty() || c->indirect_target || c->lambda_target) return;
-        if (c->name != "remove" && c->name != "remove_swap" && c->name != "clear" && c->name != "pop") return;
+        if (c->name != "remove" && c->name != "remove_swap" && c->name != "clear" && c->name != "pop" && c->name != "resize") return;
         const Expr* a1 = c->receiver ? c->receiver.get() : (c->args.empty() ? nullptr : c->args[0].get());
         if (!a1 || !tc::is_pure_path(*a1) || expr_chain_text(*a1) != walked) return;
         warned = true;
@@ -13187,8 +13345,11 @@ void Checker::tc_warn_changing_walked(const Block& body, const std::string& walk
                   "collect what to remove first and remove after the loop, or walk with a `while` loop and an index", c->loc.line, c->loc.col);
     };
     std::function<void(const Block&)> blk;
+    int inner = 0;   // loops and switches between the walk and the statement: a `break` in them does not leave the walk
     std::function<void(const Stmt&)> st = [&](const Stmt& s0) {
         if (warned) return;
+        struct Inner { int& n; bool on; Inner(int& n_, bool on_) : n(n_), on(on_) { n += on; } ~Inner() { n -= on; } } in_loop(inner,
+            ast_as<const WhileStmt*>(&s0) || ast_as<const ForStmt*>(&s0) || ast_as<const DoWhileStmt*>(&s0) || ast_as<const ForEachStmt*>(&s0) || ast_as<const SwitchStmt*>(&s0));
         if (auto* es = ast_as<const ExprStmt*>(&s0)) { check_call(es->expr.get()); return; }
         if (auto* ls = ast_as<const LetStmt*>(&s0)) { check_call(ls->init.get()); return; }
         if (auto* is = ast_as<const IfStmt*>(&s0)) {
@@ -13202,7 +13363,14 @@ void Checker::tc_warn_changing_walked(const Block& body, const std::string& walk
         } else if (auto* ms = ast_as<const MatchStmt*>(&s0)) { for (auto& arm : ms->arms) blk(arm.body);
         } else if (auto* tc2 = ast_as<const TryCatchStmt*>(&s0)) { blk(tc2->try_body); for (const auto& cc : tc2->catches) blk(cc.body); }
     };
-    blk = [&](const Block& b) { for (auto& sp : b.stmts) st(*sp); };
+    blk = [&](const Block& b) {
+        for (size_t i = 0; i < b.stmts.size(); ++i) {
+            // `remove_swap(xs, i); break;` and `clear(xs); return;` leave the walk at once: nothing is skipped
+            const Stmt* next = i + 1 < b.stmts.size() ? b.stmts[i + 1].get() : nullptr;
+            if (next && (ast_as<const ReturnStmt*>(next) || (inner == 0 && ast_as<const BreakStmt*>(next))) && ast_as<const ExprStmt*>(b.stmts[i].get())) continue;
+            st(*b.stmts[i]);
+        }
+    };
     blk(body);
 }
 
@@ -13253,6 +13421,15 @@ bool Checker::tc_rewrite_foreach(Block& b, size_t si, ForEachStmt& fe) {
             body.stmts.push_back(tc::let(fe.var2, std::make_shared<Type>(*V),
                 tc::index(tc_gmap_values_view(*path, t, l), tc::ident(iname, l), l), true, l));
     }
+    }
+    if (two && body.stmts.size() == 2) {   // `for (xs, x in xs)`: the first name hides the list, so the second one is read before it
+        const Expr* root = path.get();
+        for (;;) {
+            if (auto* f = ast_as<const FieldExpr*>(root)) root = f->base.get();
+            else if (auto* x = ast_as<const IndexExpr*>(root)) root = x->base.get();
+            else break;
+        }
+        if (auto* rid = ast_as<const Ident*>(root); rid && rid->name == fe.var) std::swap(body.stmts[0], body.stmts[1]);
     }
     auto inner = std::make_unique<BlockStmt>();
     inner->loc = fe.body.stmts.empty() ? l : fe.body.stmts[0]->loc;
@@ -13517,6 +13694,110 @@ bool Checker::tc_may_run_code(const Expr& e) const {
             if (!c->is_native || c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" ||
                 c->name == "thread_join") found = true;
         }
+    };
+    av.expr(e);
+    return found;
+}
+
+// Before any body is checked (so that the answer does not depend on the order of the functions): who calls push, insert, resize or reserve on a
+// growable list, puts a key into a map or copies a list; then everybody who calls those, by name. What cannot be told counts as "may grow".
+void Checker::tc_find_growers() {
+    tc_growers.clear();
+    if (!prog) return;
+    bool any = false;
+    for (const auto& sd : prog->structs) any = any || (sd.synthesized && tc::is_growable_name(sd.name));
+    if (!any) return;
+    const size_t n = prog->funcs.size();
+    tc_growers.assign(n, 0);
+    std::unordered_map<std::string, std::vector<uint32_t>> by_name;
+    for (uint32_t i = 0; i < n; ++i) if (!prog->funcs[i].is_lambda) by_name[prog->funcs[i].name].push_back(i);
+    std::vector<std::vector<uint32_t>> callers(n);
+    std::vector<uint32_t> todo;
+    for (uint32_t i = 0; i < n; ++i) {
+        const FuncDecl& f = prog->funcs[i];
+        std::unordered_map<std::string, const Type*> own;   // the names of this function; null: some local
+        AstVisitor names;
+        names.sf = [&](const Stmt& st) {
+            if (auto* ls = ast_as<const LetStmt*>(&st)) own[ls->name] = nullptr;
+            else if (auto* fe = ast_as<const ForEachStmt*>(&st)) { own[fe->var] = nullptr; if (!fe->var2.empty()) own[fe->var2] = nullptr; }
+        };
+        names.block(f.body);
+        for (const auto& p : f.params) own[p.name] = p.ty.get();
+        // the type of a path, or null when it is not plain to see (a local variable, a name that is unknown)
+        std::function<const Type*(const Expr&)> type_of = [&](const Expr& e) -> const Type* {
+            if (auto* id = ast_as<const Ident*>(&e)) {
+                if (auto o = own.find(id->name); o != own.end()) return o->second;
+                const std::string key = global_key_in(id->name, f.ns);
+                return key.empty() ? nullptr : globals.find(key)->second.ty;
+            }
+            if (auto* fl = ast_as<const FieldExpr*>(&e)) {
+                const Type* b = type_of(*fl->base);
+                if (b && b->is_gc_ref) b = b->elem.get();
+                if (!b || !structs || !structs->count(b->struct_name)) return nullptr;
+                const auto& fs = structs->at(b->struct_name).fields;
+                const auto it = fs.find(fl->field);
+                return it == fs.end() ? nullptr : it->second.ty;
+            }
+            if (auto* ix = ast_as<const IndexExpr*>(&e)) {
+                const Type* b = type_of(*ix->base);
+                if (!b) return nullptr;
+                if (tc::is_growable(b) || b->list_ref) return tc_glist_elem(b);
+                if (const Type* items = tc_items(b)) return items->elem.get();
+                return b->elem.get();
+            }
+            return nullptr;
+        };
+        bool grows = false;
+        AstVisitor av;
+        av.ef = [&](const Expr& x) {
+            if (grows) return;
+            if (auto* a = ast_as<const AssignExpr*>(&x)) {
+                if (auto* ix = ast_as<const IndexExpr*>(a->target.get())) {
+                    const Type* t = type_of(*ix->base);
+                    grows = t ? tc::is_map(t) || (t->list_ref && t->elem && tc_gmap_key(t)) : tc_any_map();
+                } else {
+                    const Type* t = type_of(*a->target);
+                    grows = t && (tc::is_growable(t) || t->list_ref);
+                }
+                return;
+            }
+            auto* c = ast_as<const CallExpr*>(&x);
+            if (!c) return;
+            if (!c->module_alias.empty() || c->indirect_target || c->lambda_target || own.count(c->name)) { grows = true; return; }
+            if (c->name == "push" || c->name == "insert" || c->name == "resize" || c->name == "reserve") {
+                const Expr* at = c->receiver ? c->receiver.get() : c->args.empty() ? nullptr : c->args[0].get();
+                const Type* t = at ? type_of(*at) : nullptr;
+                if (!(t && tc_items(t))) grows = true;   // a bounded list has its room inside: nothing moves
+                return;
+            }
+            const size_t q = c->name.rfind("::");
+            const auto it = by_name.find(q == std::string::npos ? c->name : c->name.substr(q + 2));
+            if (it != by_name.end()) { for (uint32_t k : it->second) callers[k].push_back(i); return; }
+            if (!natives || !natives->count(c->name)) {   // a built-in word, or a name that holds a function
+                static const std::unordered_set<std::string> words = {"len", "cap", "has", "get", "remove", "remove_swap", "pop", "clear", "keys", "values", "assert"};
+                if (!words.count(c->name) && !global_key_in(c->name, f.ns).empty()) grows = true;
+            } else if (c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" || c->name == "thread_join") grows = true;
+        };
+        av.block(f.body);
+        if (grows) { tc_growers[i] = 1; todo.push_back(i); }
+    }
+    while (!todo.empty()) {
+        const uint32_t k = todo.back(); todo.pop_back();
+        for (uint32_t i : callers[k]) if (!tc_growers[i]) { tc_growers[i] = 1; todo.push_back(i); }
+    }
+}
+bool Checker::tc_may_grow(const Expr& e) const {
+    bool found = false;
+    AstVisitor av;
+    av.ef = [&](const Expr& x) {
+        auto* c = ast_as<const CallExpr*>(&x);
+        if (!c || c->tc_lowered) return;
+        if (c->is_native) {
+            if (c->name == "coroutine_start" || c->name == "coroutine_next" || c->name == "thread_spawn" || c->name == "thread_join") found = true;
+            return;
+        }
+        const auto it = c->script_slot >= 0 && c->module_alias.empty() && !c->is_indirect && !c->is_lambda_call ? rt_slot_to_func_idx.find(c->script_slot) : rt_slot_to_func_idx.end();
+        if (it == rt_slot_to_func_idx.end() || it->second >= tc_growers.size() || tc_growers[it->second]) found = true;
     };
     av.expr(e);
     return found;

@@ -1,5 +1,5 @@
-// expect-trap: bounds check
-// The same for a bounded list inside a value of a map: the index call adds keys, the values move, the index stops (a read this time).
+// expect-error: this index calls a function that can make a list longer
+// The same for a bounded list inside a value of a map: the index call adds keys, and the values move (a read this time).
 struct E { pool: i64[..4]; }
 global m: map[i64]E;
 fn spawn() -> i64 {

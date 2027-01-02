@@ -35,9 +35,9 @@ bool ew_test_fault(const char* name, bool on) {
                               {"no_memory_note", &Faults::no_memory_note}, {"native_no_memory", &Faults::native_no_memory},
                               {"host_exception_traps", &Faults::host_exception_traps}, {"game_stays", &Faults::game_stays},
                               {"game_no_texts", &Faults::game_no_texts}, {"game_fits_all", &Faults::game_fits_all}, {"warnings_stay", &Faults::warnings_stay}, {"views_compare", &Faults::views_compare},
-                              {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
+                              {"game_sum_unseen", &Faults::game_sum_unseen}, {"texts_unseen", &Faults::texts_unseen}, {"handlers_stay", &Faults::handlers_stay}, {"other_names", &Faults::other_names}, {"long_chains", &Faults::long_chains},
                               {"params_unseen", &Faults::params_unseen}, {"params_shared", &Faults::params_shared}, {"param_anywhere", &Faults::param_anywhere}, {"hash_no_params", &Faults::hash_no_params},
-                              {"kept_dirty", &Faults::kept_dirty}, {"kept_any", &Faults::kept_any}, {"kept_for_good", &Faults::kept_for_good}, {"kept_no_spare", &Faults::kept_no_spare}, {"no_air", &Faults::no_air}, {"draw_half_back", &Faults::draw_half_back},
+                              {"kept_dirty", &Faults::kept_dirty}, {"kept_any", &Faults::kept_any}, {"kept_for_good", &Faults::kept_for_good}, {"no_air", &Faults::no_air}, {"draw_half_back", &Faults::draw_half_back},
                               {"hash_shallow", &Faults::hash_shallow}};
     for (const F& f : table)
         if (std::strcmp(f.n, name) == 0) { g_faults.*(f.p) = on; forget_readings(true); return true; }      // (some faults are of the reading)
@@ -73,6 +73,7 @@ void* ListMemory::alloc(size_t bytes) {
     return p;
 }
 void ListMemory::release(void* p, size_t) { std::free(p); }
+void ListMemory::none_left() { if (!faults().no_memory_note) ran_out = true; }
 
 void Diag::add(const char* kind, uint32_t line, uint32_t col, const std::string& msg) {
     if (std::strcmp(kind, "warn") != 0 && std::strcmp(kind, "trap") != 0 && std::strcmp(kind, "draw") != 0) failed = true;
@@ -179,21 +180,6 @@ std::string constants_for(const std::unordered_set<std::string>& used) {
 }
 
 struct Ann { const char* name; uint32_t bit; };
-
-// The language compares two views (T[]) and two lambdas by the address where they lie; only two texts with == and != are compared by their letters (sema has made a call of
-// that: is_overload). An address depends on whatever else is in the memory: a page and a server would play two different games. Not in Ember Window.
-void refuse_addresses(const Program& prog, Diag& d) {
-    if (faults().views_compare) return;
-    AstVisitor look;
-    look.ef = [&](const Expr& e) {
-        const auto* b = ast_as<const BinExpr*>(&e);
-        if (!b || b->is_overload || b->op < BinExpr::Op::Eq || b->op > BinExpr::Op::Ge || !b->lhs || !b->lhs->ty || !(b->lhs->ty->is_slice || b->lhs->ty->is_lambda)) return;
-        const bool text = b->lhs->ty->is_slice && b->lhs->ty->elem && b->lhs->ty->elem->prim == Prim::U8;
-        d.add("load", e.loc.line, e.loc.col, text ? "two texts can only be compared with == and != in Ember Window: < and > would compare the places in the memory where they lie; compare their letters one by one"
-                                                  : "two views or lambdas cannot be compared in Ember Window: it would compare the places in the memory where they lie; compare their elements");
-    };
-    for (const FuncDecl& fn : prog.funcs) look.block(fn.body);
-}
 
 }  // namespace
 
@@ -315,7 +301,6 @@ bool read_source(Reading& r, const uint8_t* src, uint32_t len, Diag& d) {
     }
     for (const FuncDecl& fn : r.prog.funcs)
         if (fn.is_coroutine) d.add("load", fn.loc.line, fn.loc.col, "yield/coroutines are not available in Ember Window (fn '" + fn.name + "')");
-    refuse_addresses(r.prog, d);
     if (d.failed) return false;
 
     // the three functions, and what the host may call

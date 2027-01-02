@@ -40,6 +40,9 @@ struct ListBlockAllocator {
     virtual ~ListBlockAllocator() = default;
     virtual void* alloc(size_t bytes) = 0;
     virtual void release(void* p, size_t bytes) = 0;
+    // The store found no memory for something of its own (the note about an old block, a text that has to go aside): as if alloc had said so. A host
+    // that tells "the machine has no memory" from "the program asked for too much" has to know.
+    virtual void none_left() {}
 };
 ListBlockAllocator& list_default_allocator();
 ListBlockAllocator& list_guard_allocator();   // POSIX only: guard pages (tests); falls back to the default elsewhere
@@ -67,6 +70,7 @@ enum ListFault : int {
     LF_TextValLive = 17,     // text values: the letters of a replaced or removed value are never counted free (the memory grows)
     LF_TextValMoveStale = 18,// text values: moving the letters leaves the old positions in the value entries
     LF_TextValInPlace = 19,  // text values: a value that fits is written over the old letters (a text read before changes)
+    LF_TextSigned = 21,      // the order of two texts takes bytes above 127 for negative ones
     LF_TextValNoAside = 20,  // text values: a text that lies in the second block is not copied aside before the letters move into it
 };
 void list_store_set_fault(int fault);
@@ -119,6 +123,9 @@ public:
     int64_t text_set_found(const uint8_t* place, int64_t plen, const uint8_t* text, int64_t n);
     // Equality of the letters of two texts: 1 or 0, charged n / 16 units when the lengths agree.
     static int64_t text_eq(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn);
+    // Order of two texts, as in a dictionary of bytes: -1, 0 or 1 by the first byte that differs (0 to 255, never signed); when one text is the
+    // beginning of the other the shorter one comes first. Charged min(an, bn) / 16 units.
+    static int64_t text_cmp(const uint8_t* a, int64_t an, const uint8_t* b, int64_t bn);
     static constexpr int64_t kMaxTextKey = 255;
 
     // What a tool may read of the place at byte offset `off` (the debugger's --watch): the memory the store published, when the pair in the

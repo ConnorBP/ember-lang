@@ -1,0 +1,19 @@
+// expect: 0
+// A conditional of literals is a u8[] where a u8[] is wanted, also where the host has `string` handles (ember run refused these lines and the
+// console took them).
+struct Sign { text: u8[]; }
+fn letters(t: u8[]) -> i64 { return len(t); }
+fn main() -> i64 {
+    let n: i64 = 3;
+    let mut bad: i64 = 0;
+    let p: u8[] = n > 2 ? "xyz" : "a";
+    let q: u8[] = n > 5 ? "one" : n > 2 ? "three" : "none";
+    if (len(p) != 3 || q != "three" || letters(n > 5 ? "xyzw" : "abcde") != 5) { bad += 1; }
+    if (!((n > 2 ? "b" : "z") < p) || (n > 2 ? "xyz" : "") != p || p == (n > 2 ? "a" : "xyz")) { bad += 2; }
+    let r: u8[] = n > 5 ? "left" : p;
+    let s = n > 5 ? "left" : p;
+    if (r != "xyz" || s != "xyz") { bad += 4; }
+    let g: Sign = Sign { text: n > 2 ? "go" : "stop" };
+    if (g.text != "go") { bad += 8; }
+    return bad;
+}

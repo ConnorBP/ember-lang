@@ -3,7 +3,8 @@
 #
 #   fixed     a fixed run: seeds 1..1000 on the interpreter, the x64 JIT, the WebAssembly module and the tree-walker, with the
 #             passes none, default and full. No difference may appear, at least 930 programs must be compared on every back end and the front end
-#             may reject at most 3 percent (a generator that stops producing valid programs must not pass).
+#             may reject at most 3 percent (a generator that stops producing valid programs must not pass). Then the second row, seeds
+#             1..500 of the features that only run when asked for: comparisons of texts, `defer` (also in recursions) and bounded lists.
 #   bits      seeds 1..300 with `--feature +floatbits`: the exact bits of every float are part of the result, and NaN are made in many
 #             ways. Its control: a host that shows a NaN with the sign an x86-64 processor gives it must be reported for at least
 #             a tenth of the programs that ran there.
@@ -40,6 +41,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+ROW2=ints,floats,structs,arrays,slices,enums,match,loops,calls,ns,globals,subslice,texts,defer,blists
+
 case "$mode" in
 fixed|quick)
   count=1000; minc=930
@@ -52,6 +55,15 @@ fixed|quick)
         --min-compared "$minc" --max-reject-pct 3 --no-shrink $floors
   rc=$?
   [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL fixed run exit $rc"; fail=1; }
+  # the second row has no lambdas, so the wasm module takes every program but the few that go below its smallest call depth
+  count=500; minc=465
+  if [ "$mode" = quick ]; then count=80; minc=74; fi
+  floors="--floor interp=$minc --floor jit=$minc --floor wasm=$((minc * 9 / 10))"
+  [ -x "$build/math_matrix_runner" ] && floors="$floors --floor tw=$((minc * 9 / 10))"
+  "$PY" "$here/fuzz.py" run --build "$build" --feature "$ROW2" --seed 1 --count "$count" --jobs "$JOBS" --out "$tmp/out2" \
+        --min-compared "$minc" --max-reject-pct 3 --no-shrink $floors
+  rc=$?
+  [ $rc -eq 0 ] || { echo "run_fuzz_ci: FAIL fixed run of the second row exit $rc"; fail=1; }
   ;;
 bits)
   "$PY" "$here/fuzz.py" run --build "$build" --seed 1 --count 300 --jobs "$JOBS" --feature +floatbits --out "$tmp/out" \
@@ -86,7 +98,17 @@ controls)
     rc=$?
     if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL mutant 13 gave exit $rc, wanted 1"; tail -3 "$tmp/c_m13.log"; fail=1
     else echo "run_fuzz_ci: ok mutant 13 is killed"; fi
+    # the second row: a module that never gives a handler of a `defer` back runs out of them
+    "$PY" "$here/fuzz.py" run --build "$build" --feature "$ROW2" --mutant 25 --seed 1 --count 60 --jobs "$JOBS" --out "$tmp/o_m25" --no-shrink > "$tmp/c_m25.log" 2>&1
+    rc=$?
+    if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL mutant 25 gave exit $rc, wanted 1"; tail -3 "$tmp/c_m25.log"; fail=1
+    else echo "run_fuzz_ci: ok mutant 25 is killed"; fi
   fi
+  # and a host whose order of texts takes bytes above 127 for negative ones
+  CONF_TEXT_SIGNED=1 "$PY" "$here/fuzz.py" run --build "$build" --feature "$ROW2" --seed 1 --count 60 --jobs "$JOBS" --out "$tmp/o_signed" --no-shrink > "$tmp/c_signed.log" 2>&1
+  rc=$?
+  if [ $rc -ne 1 ]; then echo "run_fuzz_ci: FAIL a signed order of texts gave exit $rc, wanted 1"; tail -3 "$tmp/c_signed.log"; fail=1
+  else echo "run_fuzz_ci: ok a signed order of texts is reported"; fi
   "$PY" "$here/gen.py" --seed 4242 > "$tmp/a.ember"
   "$PY" "$here/gen.py" --seed 4242 > "$tmp/b.ember"
   "$PY" "$here/gen.py" --seed 4243 > "$tmp/c.ember"
