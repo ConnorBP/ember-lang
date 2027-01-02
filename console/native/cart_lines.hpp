@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -111,11 +112,11 @@ inline bool is_marker(const char* s, size_t n) {
 }
 
 inline std::vector<std::pair<size_t, size_t>> split_lines(const char* s, size_t n) {   // (start, length)
+    const std::string_view text(s, n);
     std::vector<std::pair<size_t, size_t>> out;
     size_t i = 0;
     while (i < n) {
-        const char* e = static_cast<const char*>(std::memchr(s + i, '\n', n - i));
-        const size_t end = e ? size_t(e - s) : n;
+        const size_t nl = text.find('\n', i), end = nl == std::string_view::npos ? n : nl;
         out.emplace_back(i, end - i);
         i = end + 1;
     }

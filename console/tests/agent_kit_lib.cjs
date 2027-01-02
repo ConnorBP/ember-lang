@@ -137,20 +137,25 @@ async function liveStart(kit, dir, o = {}) {
   delete env.EMBER_KIT_OFFLINE; delete env.CLAUDE_PROJECT_DIR; delete env.EMBER_KIT_ENGINE;
   if (!env.EMBER_SITE) delete env.EMBER_SITE;
   Object.assign(env, o.env || {});
-  const p = spawn(process.execPath, [kit, 'live', ...(o.target === null ? [] : [o.target || 'game']), '--port', '0', ...(o.args || [])], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const L = { p, out: '', err: '', closed: false, code: null, url: '', port: 0, token: '' };
+  const p = spawn(process.execPath, [kit, 'live', ...(o.target === null ? [] : [o.target || 'game']), ...(o.noPort ? [] : ['--port', '0']), ...(o.args || [])], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const L = { p, out: '', err: '', closed: false, code: null, url: '', port: 0, token: '', key: '', cookie: '' };
   p.stdout.on('data', (d) => { L.out += d; });
   p.stderr.on('data', (d) => { L.err += d; });
   const ended = new Promise((r) => p.on('close', (code) => { L.closed = true; L.code = code; r(); }));
-  for (let i = 0; i < 1200 && !L.closed && !L.url; i++) { const m = /live: (http:\/\/127\.0\.0\.1:(\d+)\/)/.exec(L.out); if (m) { L.url = m[1]; L.port = +m[2]; } else await new Promise((r) => setTimeout(r, 50)); }
+  for (let i = 0; i < 1200 && !L.closed && !L.url; i++) { const m = /live: (http:\/\/127\.0\.0\.1:(\d+)\/)(?:k\/([0-9a-f]{32}))?/.exec(L.out); if (m) { L.url = m[1]; L.port = +m[2]; L.key = m[3] || ''; } else await new Promise((r) => setTimeout(r, 50)); }
   if (L.url) {
-    const page = await httpRaw(L.port, { headers: { Host: '127.0.0.1:' + L.port } });
+    if (L.key && !o.keepKey) {   // the one-time address: what the person's browser does with it (takes the cookie, goes to the page)
+      const r = await httpRaw(L.port, { path: '/k/' + L.key, headers: { Host: '127.0.0.1:' + L.port } });
+      L.cookie = String((r.headers['set-cookie'] || [''])[0]).split(';')[0];
+    }
+    const page = await httpRaw(L.port, { headers: { Host: '127.0.0.1:' + L.port, ...(L.cookie ? { cookie: L.cookie } : {}) } });
     L.token = (/<meta name="ember-live" content="([0-9a-f]+)"/.exec(page.body) || [])[1] || '';
     L.page = page;
   }
-  const host = () => ({ Host: '127.0.0.1:' + L.port });
+  const host = () => ({ Host: '127.0.0.1:' + L.port, ...(L.cookie ? { cookie: L.cookie } : {}) });   // (as a browser that has been through the one-time address)
   L.get = (path_, headers = {}) => httpRaw(L.port, { path: path_, headers: { ...host(), ...headers } });
   L.api = (path_, o2 = {}) => httpRaw(L.port, { path: path_, method: o2.method, body: o2.body, headers: { ...host(), 'x-ember-live': L.token, ...(o2.headers || {}) } });
+  L.bare = (path_, headers = {}) => httpRaw(L.port, { path: path_, headers: { Host: '127.0.0.1:' + L.port, ...headers } });   // a request with no cookie
   L.state = async (since) => JSON.parse((await L.api('/__live/state' + (since ? '?since=' + since : ''))).body);
   /** The next state after `since` (the long poll goes on until the kit has one; no fixed waiting). */
   L.next = async (since) => { for (let i = 0; i < 200; i++) { const st = await L.state(since); if (!st.nochange && st.v > since) return st; } throw new Error('no new state'); };
@@ -177,7 +182,7 @@ async function makeReportBody(K, env, text, o = {}) {
   const SCREEN = 160 * 144;
   const fb = Buffer.from(M.HEAPU8.slice(M._ec_framebuffer(), M._ec_framebuffer() + SCREEN)).toString('base64');
   const pal = Buffer.from(M.HEAPU8.slice(M._ec_palette_rgba(), M._ec_palette_rgba() + 64)).toString('base64');
-  return { v: 1, reason: fault ? 'fault' : 'button', version: o.version || 1, seed: o.seed === undefined ? 4242 : o.seed, caps: 384, capsVary: false, ticks: g.tick, cut: false,
+  return { v: 1, reason: fault ? 'fault' : 'button', start: o.start || o.version || 1, version: o.version || 1, seed: o.seed === undefined ? 4242 : o.seed, caps: 384, capsVary: false, ticks: g.tick, cut: false,
     runs: runs.slice(0, 1e9), swaps: [], saves: new Array(64).fill(0), blobs: false, resumed: false, fault, fb, pal, plane: '', backlight: 100, ...(o.more || {}) };
 }
 

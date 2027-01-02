@@ -42,107 +42,107 @@ fn crop_kind_of(id: i64) -> i64 { if (id == B_ASHROOT) { return 1; } if (id == B
 fn grow_ticks() -> i64 { return season() == SEASON_THAW ? 3600 : 7200; }
 
 fn burning_near(x: i64, y: i64, z: i64, r: i64) -> bool {
- if (hearth_near(x, y, z, r)) { return true; }
- if (g_world == 3) { return ll_fire_dist(x, z) <= r + 2 || st_lit(x, y, z, r, r, 30, 0) != 0; }          // (a watch fire; any light: bits 1 to 4)
- for (let mut i = 0; i < NF; i += 1) {
-  if ((g_f_k[i] == FK_LAMP || g_f_k[i] == FK_RUSH || g_f_k[i] == FK_KILN) && abs(g_f_x[i] - x) <= r && abs(g_f_z[i] - z) <= r && abs(g_f_y[i] - y) <= r) { return true; }
- }
- for (let mut k = 0; k < NCAIRN; k += 1) {
-  if (cairn_lit(k) && abs(x - CAIRN_X[k]) <= r + 2 && abs(z - CAIRN_Z[k]) <= r + 2) { return true; }
- }
- return false;
+    if (hearth_near(x, y, z, r)) { return true; }
+    if (g_world == 3) { return ll_fire_dist(x, z) <= r + 2 || st_lit(x, y, z, r, r, 30, 0) != 0; }          // (a watch fire; any light: bits 1 to 4)
+    for (let mut i = 0; i < NF; i += 1) {
+        if ((g_f_k[i] == FK_LAMP || g_f_k[i] == FK_RUSH || g_f_k[i] == FK_KILN) && abs(g_f_x[i] - x) <= r && abs(g_f_z[i] - z) <= r && abs(g_f_y[i] - y) <= r) { return true; }
+    }
+    for (let mut k = 0; k < NCAIRN; k += 1) {
+        if (cairn_lit(k) && abs(x - CAIRN_X[k]) <= r + 2 && abs(z - CAIRN_Z[k]) <= r + 2) { return true; }
+    }
+    return false;
 }
 // may a crop of this kind stand in the air cell (x, y, z) with soil below?
 fn crop_place_rule(k: i64, x: i64, y: i64, z: i64) -> i64 {
- let below = vox_get(x, y - 1, z);
- if (!(below == B_TURF || below == B_LOAM || below == B_MUD || below == B_SNOW || below == B_SAND)) { return M_SOW_SOIL; }
- if (k == 1 && !burning_near(x, y, z, 6)) { return M_SOW_FIRE; }
- if (k == 2) { let l = vox_light(x, y, z); if (l < 0 || ((l >> 4) & 7) > 0 || (l & 15) >= 4) { return M_SOW_DARK; } }
- if (k == 3) {
-  let cold: bool = below == B_SNOW || season() == SEASON_FROST;
-  if (!cold || roof_over(x, y, z)) { return M_SOW_COLD; }
- }
- return 0;
+    let below = vox_get(x, y - 1, z);
+    if (!(below == B_TURF || below == B_LOAM || below == B_MUD || below == B_SNOW || below == B_SAND)) { return M_SOW_SOIL; }
+    if (k == 1 && !burning_near(x, y, z, 6)) { return M_SOW_FIRE; }
+    if (k == 2) { let l = vox_light(x, y, z); if (l < 0 || ((l >> 4) & 7) > 0 || (l & 15) >= 4) { return M_SOW_DARK; } }
+    if (k == 3) {
+        let cold: bool = below == B_SNOW || season() == SEASON_FROST;
+        if (!cold || roof_over(x, y, z)) { return M_SOW_COLD; }
+    }
+    return 0;
 }
 fn crop_free() -> i64 { for (let mut i = 0; i < NCROP; i += 1) { if (g_cp_k[i] == 0) { return i; } } return -1; }
 fn crop_find(x: i64, y: i64, z: i64) -> i64 {
- for (let mut i = 0; i < NCROP; i += 1) { if (g_cp_k[i] != 0 && g_cp_x[i] == x && g_cp_y[i] == y && g_cp_z[i] == z) { return i; } }
- return -1;
+    for (let mut i = 0; i < NCROP; i += 1) { if (g_cp_k[i] != 0 && g_cp_x[i] == x && g_cp_y[i] == y && g_cp_z[i] == z) { return i; } }
+    return -1;
 }
 // the selected seed, sown at the cell in front of the pointed face. true if the press was used
 fn sow_selected() -> bool {
- let id = g_inv_id[g_sel];
- let k = seed_kind(id);
- if (k == 0 || g_inv_n[g_sel] <= 0) { return false; }
- let t = place_target();
- if (is_none(t)) { return true; }
- let x = px_of(t); let y = py_of(t); let z = pz_of(t);
- if (vox_get(x, y, z) != B_AIR) { return true; }
- let r = crop_place_rule(k, x, y, z);
- if (r != 0) { say(r); return true; }
- if (g_world == 3) { if (!st_sow(k, x, y, z)) { say(M_LAND_FULL); return true; } }          // (a thing of the land: long_stores.ember)
- else {
-  let c = crop_free();
-  if (c < 0) { say(M_SOW_FULL); return true; }
-  g_cp_k[c] = k; g_cp_x[c] = x; g_cp_y[c] = y; g_cp_z[c] = z; g_cp_t[c] = g_time + grow_ticks();
- }
- vox_set(x, y, z, B_SPROUT);
- g_inv_n[g_sel] -= 1;
- if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
- g_stat_used += 1;
- sfx_place();
- say(M_SOWN);
- hint_show(H_SOW);
- return true;
+    let id = g_inv_id[g_sel];
+    let k = seed_kind(id);
+    if (k == 0 || g_inv_n[g_sel] <= 0) { return false; }
+    let t = place_target();
+    if (is_none(t)) { return true; }
+    let x = px_of(t); let y = py_of(t); let z = pz_of(t);
+    if (vox_get(x, y, z) != B_AIR) { return true; }
+    let r = crop_place_rule(k, x, y, z);
+    if (r != 0) { say(r); return true; }
+    if (g_world == 3) { if (!st_sow(k, x, y, z)) { say(M_LAND_FULL); return true; } }          // (a thing of the land: long_stores.ember)
+    else {
+        let c = crop_free();
+        if (c < 0) { say(M_SOW_FULL); return true; }
+        g_cp_k[c] = k; g_cp_x[c] = x; g_cp_y[c] = y; g_cp_z[c] = z; g_cp_t[c] = g_time + grow_ticks();
+    }
+    vox_set(x, y, z, B_SPROUT);
+    g_inv_n[g_sel] -= 1;
+    if (g_inv_n[g_sel] == 0) { g_inv_id[g_sel] = 0; }
+    g_stat_used += 1;
+    sfx_place();
+    say(M_SOWN);
+    hint_show(H_SOW);
+    return true;
 }
 // a sprout that is broken gives its seed back; a ripe crop gives the crop and a seed
 fn crop_broken(id: i64, x: i64, y: i64, z: i64) {
- if (id == B_SPROUT && g_world == 3) {
-  let t = st_at(K_CROP, x, y, z);
-  if (t != 0) { drop_out(seed_of(thing_get(t, 4)), 1, x, y, z); thing_del(t); }
- } else if (id == B_SPROUT) {
-  let c = crop_find(x, y, z);
-  if (c >= 0) { drop_out(seed_of(g_cp_k[c]), 1, x, y, z); g_cp_k[c] = 0; }
- } else if ((g_world == 1 || g_world == 3) && crop_kind_of(id) != 0) {
-  drop_out(seed_of(crop_kind_of(id)), 1, x, y, z);
- }
+    if (id == B_SPROUT && g_world == 3) {
+        let t = st_at(K_CROP, x, y, z);
+        if (t != 0) { drop_out(seed_of(thing_get(t, 4)), 1, x, y, z); thing_del(t); }
+    } else if (id == B_SPROUT) {
+        let c = crop_find(x, y, z);
+        if (c >= 0) { drop_out(seed_of(g_cp_k[c]), 1, x, y, z); g_cp_k[c] = 0; }
+    } else if ((g_world == 1 || g_world == 3) && crop_kind_of(id) != 0) {
+        drop_out(seed_of(crop_kind_of(id)), 1, x, y, z);
+    }
 }
 // every 40 ticks: ripen what is ready, lose what the ground no longer holds
 fn crops_tick() {
- if ((g_time % 40) != 11) { return; }
- for (let mut i = 0; i < NCROP; i += 1) {
-  let k = g_cp_k[i];
-  if (k == 0) { continue; }
-  let x = g_cp_x[i]; let y = g_cp_y[i]; let z = g_cp_z[i];
-  if (vox_get(x, y, z) != B_SPROUT) { g_cp_k[i] = 0; continue; }
-  if (g_time >= g_cp_t[i]) {
-   // a crop ripens only while its need still holds
-   if (crop_place_rule(k, x, y, z) == 0 || (k == 3 && season() == SEASON_FROST)) {
-    vox_set(x, y, z, crop_block(k));
-    g_cp_k[i] = 0;
-    g_crops_ripe += 1;
-   } else { g_cp_t[i] = g_time + 600; }
-  }
- }
+    if ((g_time % 40) != 11) { return; }
+    for (let mut i = 0; i < NCROP; i += 1) {
+        let k = g_cp_k[i];
+        if (k == 0) { continue; }
+        let x = g_cp_x[i]; let y = g_cp_y[i]; let z = g_cp_z[i];
+        if (vox_get(x, y, z) != B_SPROUT) { g_cp_k[i] = 0; continue; }
+        if (g_time >= g_cp_t[i]) {
+            // a crop ripens only while its need still holds
+            if (crop_place_rule(k, x, y, z) == 0 || (k == 3 && season() == SEASON_FROST)) {
+                vox_set(x, y, z, crop_block(k));
+                g_cp_k[i] = 0;
+                g_crops_ripe += 1;
+            } else { g_cp_t[i] = g_time + 600; }
+        }
+    }
 }
 
 // ---- weather ----
 fn weather_year_tick() {
- if (g_world != 1) { g_sleet = 0; g_ashfall = 0; return; }
- let d = day_index();
- let t = g_time % DAY_TICKS;
- let s = season();
- let sleet_day: bool = s != SEASON_FROST && (hash2(d, 7) % 4) == 0;
- g_sleet = (sleet_day && t >= 9600 && t < 15600) ? 1 : 0;
- if (sleet_day && t >= 8400 && t < 9600) { hint_show(H_SLEET); }
- g_ashfall = (s == SEASON_ASH && t < 25200) ? 1 : 0;
- if (g_sleet != 0 && (g_time % 30) == 0) {
-  let x = cx(g_px); let y = cx(g_py); let z = cx(g_pz);
-  if (!roof_over(x, y + 1, z) && g_wet < 2) { g_wet_until = max(g_wet_until, g_time + 600); }
-  for (let mut i = 0; i < NF; i += 1) {
-   if (g_f_k[i] == FK_RUSH && !roof_over(g_f_x[i], g_f_y[i], g_f_z[i])) { put_out(i); f_del(i); }
-  }
- }
+    if (g_world != 1) { g_sleet = 0; g_ashfall = 0; return; }
+    let d = day_index();
+    let t = g_time % DAY_TICKS;
+    let s = season();
+    let sleet_day: bool = s != SEASON_FROST && (hash2(d, 7) % 4) == 0;
+    g_sleet = (sleet_day && t >= 9600 && t < 15600) ? 1 : 0;
+    if (sleet_day && t >= 8400 && t < 9600) { hint_show(H_SLEET); }
+    g_ashfall = (s == SEASON_ASH && t < 25200) ? 1 : 0;
+    if (g_sleet != 0 && (g_time % 30) == 0) {
+        let x = cx(g_px); let y = cx(g_py); let z = cx(g_pz);
+        if (!roof_over(x, y + 1, z) && g_wet < 2) { g_wet_until = max(g_wet_until, g_time + 600); }
+        for (let mut i = 0; i < NF; i += 1) {
+            if (g_f_k[i] == FK_RUSH && !roof_over(g_f_x[i], g_f_y[i], g_f_z[i])) { put_out(i); f_del(i); }
+        }
+    }
 }
 
 // ---- the lakes freeze in the Frost and thaw after it ----
@@ -155,33 +155,33 @@ const RL_X0: i64 = 168;
 const RL_Z0: i64 = 176;
 const RL_W: i64 = 48;
 fn lake_tick() {
- if (g_world != 1) { return; }
- let want = season() == SEASON_FROST ? 1 : 0;
- if (g_lake == want) { return; }
- for (let mut k = 0; k < 16; k += 1) {
-  let i = g_lake_i;
-  if (i < FZ_COLS) {
-   let x = FZ_X0 + (i % FZ_W); let z = FZ_Z0 + (i / FZ_W);
-   if (want == 1) { if (vox_get(x, 15, z) == B_WATER && vox_get(x, 16, z) == B_AIR) { vox_set(x, 15, z, B_ICE); } }
-   else { if (vox_get(x, 15, z) == B_ICE) { vox_set(x, 15, z, B_WATER); } }
-  } else {
-   let j = i - FZ_COLS;
-   let x = RL_X0 + (j % RL_W); let z = RL_Z0 + (j / RL_W);
-   if (want == 1) { if (vox_get(x, 15, z) == B_WATER && vox_get(x, 16, z) == B_AIR) { vox_set(x, 15, z, B_ICE); } }
-   else { if (vox_get(x, 15, z) == B_ICE) { vox_set(x, 15, z, B_WATER); } }
-  }
-  g_lake_i += 1;
-  if (g_lake_i >= FZ_COLS + RL_W * 48) { g_lake = want; g_lake_i = 0; if (want == 1) { say(M_FREEZE); } return; }
- }
+    if (g_world != 1) { return; }
+    let want = season() == SEASON_FROST ? 1 : 0;
+    if (g_lake == want) { return; }
+    for (let mut k = 0; k < 16; k += 1) {
+        let i = g_lake_i;
+        if (i < FZ_COLS) {
+            let x = FZ_X0 + (i % FZ_W); let z = FZ_Z0 + (i / FZ_W);
+            if (want == 1) { if (vox_get(x, 15, z) == B_WATER && vox_get(x, 16, z) == B_AIR) { vox_set(x, 15, z, B_ICE); } }
+            else { if (vox_get(x, 15, z) == B_ICE) { vox_set(x, 15, z, B_WATER); } }
+        } else {
+            let j = i - FZ_COLS;
+            let x = RL_X0 + (j % RL_W); let z = RL_Z0 + (j / RL_W);
+            if (want == 1) { if (vox_get(x, 15, z) == B_WATER && vox_get(x, 16, z) == B_AIR) { vox_set(x, 15, z, B_ICE); } }
+            else { if (vox_get(x, 15, z) == B_ICE) { vox_set(x, 15, z, B_WATER); } }
+        }
+        g_lake_i += 1;
+        if (g_lake_i >= FZ_COLS + RL_W * 48) { g_lake = want; g_lake_i = 0; if (want == 1) { say(M_FREEZE); } return; }
+    }
 }
 
 fn year_tick() {
- if (g_world != 1) { return; }
- crops_tick();
- weather_year_tick();
- lake_tick();
+    if (g_world != 1) { return; }
+    crops_tick();
+    weather_year_tick();
+    lake_tick();
 }
 fn reset_year() {
- for (let mut i = 0; i < NCROP; i += 1) { g_cp_k[i] = 0; }
- g_sleet = 0; g_ashfall = 0; g_lake = 0; g_lake_i = 0; g_crops_ripe = 0;
+    for (let mut i = 0; i < NCROP; i += 1) { g_cp_k[i] = 0; }
+    g_sleet = 0; g_ashfall = 0; g_lake = 0; g_lake_i = 0; g_crops_ripe = 0;
 }

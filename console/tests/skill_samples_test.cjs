@@ -233,7 +233,7 @@ function blocks(md) {
   console.log('-- ember-game-maker');
   const maker = skill('ember-game-maker');
   await codeBlocks('ember-game-maker', maker);
-  check(strange(maker).filter((n) => !['hold', 'press', 'wait', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n)).length === 0, 'every function the text names exists' + list(strange(maker).filter((n) => !['hold', 'press', 'wait', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n))));
+  check(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n)).length === 0, 'every function the text names exists' + list(strange(maker).filter((n) => !['hold', 'press', 'wait', 'stick', 'aim', 'pad', 'get', 'pixel', 'shot', 'log', 'cost', 'until', 'restart', 'fn', 'expect', 'rand', 'print', 'if', 'for', 'boot', 'tick'].includes(n))));
   // the table of messages: each row's first column fails with the second, the third column's form compiles
   const top = (s) => s + '\n' + inTick('');
   const ROWS = {

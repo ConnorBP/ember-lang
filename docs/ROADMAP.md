@@ -4218,6 +4218,12 @@ Open points: `TODO.md`, "Room in the shader texts".
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
 
+## Agent kit round 3 (2027-01-01)
+
+- **What is new:** the kit (1.3.0) plays sticks and the Plus buttons, reads fields of structs, keeps endless worlds between plays (`--saves FILE`, the page's own file), finds its old live page again after a restart, opens the live page only with a one-time key, and plays a report through all the versions of a hot swap.
+- **Safety:** the live address holds a key that is spent at first use and a cookie after; saves files go through the same folder check as every other file; printed commands quote file names.
+- **Open points:** `TODO.md`, "Agent kit round 3".
+
 ## 2027-01-01: a stored save is kept from a game that never looked at it
 - **What the player gets:** closing a game in its menu never touches the save. A game that loads at its very start finds its save there. A card that could not be written for a while forgets nothing.
 - **For who writes games:** `blob_load` in `@entry`, names in shaders as one likes, and a skill for agents whose numbers are compared with the engine.
@@ -4358,12 +4364,21 @@ Open points: `TODO.md`, "Cairnlight: what one hears, and who lives there".
 ## Cairnlight: Water That Lives (2027-01-01)
 The owner loved the new water and wished for more life in it (`feat/ll-water`). Rivers drift along their bed, rings spread where something happens, a rowed boat draws its wake.
 - **A river needs a rule, not a slope.** All water of the Long Land stands at one height, so nothing in the land says which way a river runs. Any order of the marches will do, as long as it is one order for all: then no meeting of rivers swallows or makes water. The fire farther east on the left gives one that can be said in a sentence and even helps: rivers run south.
-- **Lesson about flowing patterns:** pushing a pattern along a bending way tears it. Looking upstream for a few seconds, beginning anew, and letting two such looks take over from each other does not, and where the run is 0 it is the still water to the pixel. The seam at a river's mouth was not repaired, it cannot arise.
+- **Lesson about flowing patterns:** pushing a pattern along a bending way tears it. Looking upstream for a few seconds and beginning anew does not, if the ripples lie down round that moment, and where the run is 0 it is the still water to the pixel. The seam at a river's mouth was not repaired, it cannot arise.
 - **Lesson about the size of the text:** the first version did the same with 12,600 bytes; 6,000 were allowed. Asking the rule of the land for its own border instead of working it out again made it a third as long and ten times as exact (from 86 to 99.6 of 100 steps on water).
-- **Lesson about rings:** a list with a bit for every square they reach was quicker to draw and twice as long to write. Six rings and one comparison each are enough.
+- **Lesson about rings:** a list with a bit for every square they reach was quicker to draw and twice as long to write. Six rings and one box round them all are enough.
+- **Lesson about the chip:** two looks that fade into each other cost 1.7 ms a picture, one look with a calm band is as good and cost half of one. What paid for the rest was asking the sun's shadow in one place for land and water, and the ground under the water only near by.
+- **Lesson about measuring:** how long the chip builds a program is measured with one program a start. In a cart with four to six of them one took 20 to 29 s, another one each time; alone they all take 6.
 - **Next:** drops in the air and mist over the water, with the weather.
 
 Open points: `TODO.md`, "Cairnlight: water that lives".
+
+## The picture on the chip: few stages, and depth for later stages (2027-01-01)
+The user asked for the whole way to the glass in shader stages. It is there already: palette, pixel cells with their gaps, glow, vignette and the scale to the window are drawn by the chip; the processor draws the 160 x 144 picture of games without a shader, and the border once.
+- **Lesson about stages:** on the Mali of the handhelds a small stage costs the processor about 0.5 ms in the driver, whatever it draws. Seven stages for the glow cost 5 ms a picture more than one compute dispatch, more even than working the glow out on the processor. So: everything on the chip, in as few stages as possible.
+- **Next:** the dispatch on the ArkOS handhelds behind a trial that remembers its result; then a distance that later shaders can read (`depth(x, y)`), which the block world's picture has already but keeps to itself.
+
+Open points: `TODO.md`, same title.
 
 ## Functions the Interpreter Did Not Decode (2027-01-01)
 

@@ -21,7 +21,7 @@
 
   var MAX_RUNS = 100000, MAX_TICKS = 1000000;       // what is kept of the buttons; a longer play is cut (and the report says so)
   var SCREEN = 160 * 144;
-  var M = null, version = 0, good = 0, started = false, firstDone = null, stopped = false;
+  var M = null, version = 0, good = 0, started = false, firstDone = null, stopped = false, runId = null;   // runId: which start of the kit answers (a kit that is started again in the same folder keeps this page)
   var rec = null, seedWanted = 1, caps = 0, stands = false, chip = false, hostCall = null;   // stands: the game stands still with a fault, and the line says so; chip: a graphics chip draws the shaders
   var bar = null, text = null, problem = null, send = null, said = null, away = false;
 
@@ -82,7 +82,7 @@
   }
 
   // ---- what goes into the module ----
-  function newRec() { return { seed: seedWanted, startCaps: caps, capsVary: false, saves: [], ticks: 0, runs: [], swaps: [], cut: false, run: null, faultTick: null, faultLine: 0, faultPhase: 'tick', entryFailed: false, version: good }; }
+  function newRec() { return { seed: seedWanted, startCaps: caps, capsVary: false, saves: [], ticks: 0, runs: [], swaps: [], cut: false, run: null, faultTick: null, faultLine: 0, faultPhase: 'tick', entryFailed: false, start: good, version: good }; }   // start: the version the play began with; swaps: [tick, version] of each hot swap after it
   function stopped_at(phase) { rec.faultTick = rec.ticks; rec.faultPhase = phase; rec.faultLine = Math.max(0, M._ec_stat(11) | 0); }   // the line is that of the joined text: the kit looks up the file
   function goesOn() {   // started again, resumed or swapped after a fault: the line must not go on saying that the game has stopped
     if (!stands) return;
@@ -182,7 +182,7 @@
     var blobs = false;
     try { blobs = typeof M._ec_blob_used === 'function' && !!M._ec_blob_used(); } catch (e) { blobs = false; }
     var r = {
-      v: 1, reason: reason, version: rec.version, seed: rec.seed, caps: rec.startCaps, capsVary: rec.capsVary, ticks: rec.ticks, cut: rec.cut,
+      v: 1, reason: reason, start: rec.start, version: rec.version, seed: rec.seed, caps: rec.startCaps, capsVary: rec.capsVary, ticks: rec.ticks, cut: rec.cut,
       runs: rec.runs, swaps: rec.swaps, saves: rec.saves, blobs: blobs, resumed: !!rec.resumed,
       fault: fault, fb: pic.fb, pal: pic.pal, plane: pic.plane, backlight: pic.backlight
     };
@@ -219,7 +219,7 @@
   };
 
   // ---- the kit's news ----
-  function apply(st) {
+  function apply(st, again) {
     version = st.v;
     if (!st.ok) { oops(st.errors); say('Your agent saved something that does not work yet.' + (started ? ' You keep playing the version before it.' : ' The game starts as soon as it does.'), 'bad'); return; }
     oops(null);
@@ -227,21 +227,38 @@
     good = st.good | 0; started = true;
     if (!EP.App || !EP.App.liveShow || EP.App.liveShow({ title: st.title, files: st.files }, st.mode) === false) { good = before; say('Version ' + st.good + ' could not be opened here. Reload this page.', 'bad'); return; }
     if (rec && rec.faultTick !== null) return;       // it stopped at once: the report says so
+    if (again) { say('Your agent\'s kit was started again and this page found it: version ' + st.good + ' of the game. It starts from the beginning; your saves stay.', 'ok'); return; }
     say('New: version ' + st.good + ' of the game. ' + (st.mode === 'restart' || !before ? 'It starts from the beginning.' : 'You go on where you were; Reset starts it anew.'), 'ok');
   }
+  // the same address answers with another start of the kit: its versions are numbered anew and what this page recorded belongs to the old ones, so the game
+  // starts again from the newest version (the saves of the game are kept by the page, at this address)
+  function reconnect(run) {
+    runId = run; version = 0;
+    getState(0).then(function (st) {
+      if (st.run) runId = st.run;
+      if (st.ok === undefined || st.stop) { setTimeout(poll, 1500); return; }
+      if (st.ok) apply(Object.assign({}, st, { mode: 'restart' }), true);
+      else { version = st.v | 0; oops(st.errors); say('Your agent\'s kit was started again and this page found it, but the game there does not work yet. You keep playing the version before it.', 'bad'); }
+      setTimeout(poll, 0);
+    }, function () { away = true; setTimeout(poll, 1500); });
+  }
   function poll() {
-    if (stopped) return;
     getState(version).then(function (st) {
-      if (st.stop) {
-        stopped = true; away = false;
-        say('Your agent\'s kit has stopped, so no new versions come here. Ask your agent for the live page again; it may have a new address.', 'warn');
+      if (st.stop) {   // ended on purpose: no news now. The page keeps looking for it, so that a kit started again in the same folder (the same address) is found
+        stopped = true; away = true;
+        show('Your agent\'s kit has stopped, so no new versions come here. If it is started again in the same folder, this page finds it by itself; if not, ask your agent for the live page again.', 'warn');
+        setTimeout(poll, 3000);
         return;
       }
+      stopped = false;
       if (away) { away = false; if (said) show(said[0], said[1]); }   // it answers again (the computer slept, or the kit was busy): the line says what it said before
+      if (st.run && runId && st.run !== runId) { reconnect(st.run); return; }
+      if (st.run && !runId) runId = st.run;
       if (st.v !== undefined && st.v > version) apply(st);
       setTimeout(poll, st.pause > 0 ? Math.min(60000, st.pause) : 0);
     }, function (e) {
-      if (e && e.other) { stopped = true; away = false; say('Your agent\'s kit was started anew. Reload this page to go on with it.', 'warn'); return; }
+      if (e && e.other) { stopped = true; away = false; say('The kit does not know this page any more (it was started with another session). Ask your agent for the live page address again.', 'warn'); return; }
+      if (stopped) { away = true; setTimeout(poll, 3000); return; }   // (it ended on purpose and said so: that line stays while the page keeps looking for a new start)
       away = true;
       show('The kit on your computer does not answer, so no new versions come for now. If this stays, ask your agent for the live page again.', 'warn');
       setTimeout(poll, 1500);
@@ -250,7 +267,7 @@
   Live.first = function () {
     build();
     if (!firstDone) firstDone = getState(0).then(function (st) {
-      version = st.v | 0;
+      version = st.v | 0; runId = st.run || null;
       setTimeout(poll, 0);
       var g = st.ok ? st : st.last;                  // (the last save may not compile: then the last version that did)
       if (!st.ok) oops(st.errors);

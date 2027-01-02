@@ -2125,6 +2125,20 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] The bundler leaves the indentation out (64,795 bytes), and the editor shows the files with it: "Slim bundles", below.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
 
+## Agent kit round 3 (2027-01-01, `feat/agent-kit-3`, kit 1.3.0)
+What the user gets, as built: `docs/planning/plan_AGENT_KIT.md`, round 3.
+- [x] Soak plays and test scripts use the sticks and the Plus buttons (`--pad auto|pocket|plus`, `random:S:T:plus`, `stick`/`aim`/`pad` in tests).
+- [x] `get('boats[2].x')`: fields of structs and elements of lists read by `ec_watch` (`console/core/console_runtime.cpp`, `watch_walk`).
+- [x] Endless worlds in the kit: region saves kept between two plays, `--saves FILE` in the page's worlds format (the old folder form still works).
+- [x] `live` started again in the same folder keeps its port and session; the open page finds it and says so; the small saves of the live page are kept by the browser across reloads.
+- [x] A one-time key in the live address (`/k/KEY`, 15 minutes, spent at first use, then a cookie): other users of the computer cannot open the page.
+- [x] A report with hot swaps holds its versions and is played through them (`play vS --swap TICK=PATH`).
+- [x] First ten minutes: a bare `check`, `play`, `soak`, `link`, `live` finds `game/` or `main.ember`.
+- [x] Audit repairs: saves files go through the project-folder check and a big save is at most 131,072 bytes; the repeat line of `soak` quotes the file name.
+- [ ] Node 18, 20 and 24 were not installed here: only 22.16 and 22.24 were run. The kit avoids newer APIs (grep done); run the test on the other three where they exist.
+- [x] A report is `exact` only without big saves, changing pad caps and a resumed fault.
+- [x] The live page in a browser (`tools/page_check/live_check.mjs`: key, reload keeps saves, restart reconnects, reports played through) passes in Chromium (basic, swap, outage, link: 34 checks; error, swapfault, button, multi: 19; fault, swapfault: 18; basic and swap after the last fix: 22).
+
 ## Saves of a game that is closed, and the console's other repairs (2027-01-01, `fix/core-round`)
 The rule for the author is in the guide, "Saving when the game is closed"; for the code in the head of `console/core/console_blob.hpp`.
 - [x] A game that is closed is asked to save (`leaving()`) when it has saved in this run, when `blob_load` has given it bytes in this run, or when nothing is stored for it (`ec_blob_asks`, used by the handheld and the page). While it is closed, `blob_save` into a slot whose stored save the run has neither loaded nor replaced is refused, slot by slot, and the log says so.
@@ -2306,12 +2320,22 @@ How it works, the rule of the rivers, costs: `docs/planning/plan_LONG_LAND.md`, 
 - [x] Rings: whoever comes into the water, whoever wades, what falls in, the oars, sleet all over. They lie on no lattice.
 - [x] The boat one rows draws a wake that bends with its way; a boat in which nobody rows goes with the river, slowly, also without a graphics chip.
 - [x] `cairnlight_water_life_test`, each claim with a control; river views in `shader_gl_test`; rivers in `cairnlight_water_seam_test`.
-- [ ] On the handheld: the bench is prepared (lake, tower, along a river, sleet, rowing; the old and the new game in turn) and has not been run. Expected: 0 to 0.5 ms of chip a picture over a lake (code that is not taken has cost that before), 0.3 to 0.8 along a river, 0.3 to 0.6 more in sleet close over the water. Part `c` of the bench shows the new game with a part taken out each time, in case it is more.
-- [ ] `land` may take 7,218 of the 8,000 steps a pixel is allowed (5,687 before): about 800 are left for the weather and whatever else comes into the picture.
+- [x] On the handheld (2027-01-01): no view is dearer than with the water before (milliseconds of the chip a picture: lake 16.79 to 15.40, from a tower 22.11 to 21.09, along a river 17.37 to 16.01, rowing 14.63 to 14.60). The first version cost 1.7 along a river: one look instead of two, one box round the rings, one question before all that lives on the water, the sun's shadow asked in one place.
+- [ ] Sleet close over the water has not been measured with the final version. A lake from a tower is still over the 16.6 ms of a 60th of a second (21.09), as it was before.
+- [ ] `land` may take 6,597 of the 8,000 steps a pixel is allowed (5,687 before): about 1,400 are left for the weather and whatever else comes into the picture.
 - [ ] Heaps do not drift with a river: they sink, and the console carries bodies in running water only.
 - [ ] No drops in the air while it sleets: that belongs to the weather package (`ll-air`).
 - [ ] Nobody has judged yet whether a river should run faster in the middle than at its banks.
 - [ ] `EMBER_GLSL_TEXT=long` (for a person who reads a driver's log) refuses Cairnlight's `land` now: as it is written it is over 65,536 bytes, and the limit is asked of that text, too. `reached` works. The limit should hold for the short text alone (`console/core/shader_glsl.cpp`, with the next change that rebuilds the web modules).
+
+## The picture on the chip: few stages, and depth for later stages (2027-01-01)
+The user: "Does our shader system support depth passes? And also, is the final transform on the pixel screen and glow and such done as a shader, or is it CPU bound? If possible, we should make all of that into shader stages to make everything as efficient as possible."
+Measured on the ANS13 (processor time of all threads a picture, glow in one dispatch / in seven passes / on the processor): Ridge Run 8.1 / 13.5 / 8.8 ms, Mosskeep 4.9 / 10.0 / 5.7, menu 3.8 / 8.6 / 4.4.
+- [ ] The one dispatch on the two ArkOS handhelds, too (they still draw the seven passes): the program tries it once at a start, compares picture and time, and remembers the answer for this driver; a driver that hangs keeps the passes (`perf/halo-cpu`).
+- [ ] Fewer calls to the driver on every way (each small stage costs the processor about 0.5 ms): border in one draw, planes in one texture, fewer passes where there is no dispatch.
+- [ ] A picture that is the same as the one before is not drawn again (menu, pause, a puzzle that waits).
+- [ ] **Depth for a later shader.** There is depth now: `deep(colour, brightness, d)` writes a distance a pixel, sprites and draws with `away(d)` are hidden by it, and the block world has a rough depth stage of its own before its rays. But no shader can READ the distance an earlier one wrote: the picture stage keeps it in two bytes of its target, and a grid (`@grid(160, 144) @shader`), which can hold a distance a pixel, may not ask the block world. Wanted: a word for the distance at a pixel and its neighbours (for instance `depth(x, y)`), on the chip from the target that exists already, the same number on the processor. For fog by distance, soft corners between blocks, outlines, mist over water, rays of the sun, a blur of what is far away.
+- [ ] After that: one effect of each kind measured on the ANS13 before Cairnlight takes any (its `land` has about 800 of 8,000 steps a pixel left, a later stage has its own count).
 
 ## Functions the interpreter did not decode (2027-01-01, `fix/interp-homes`)
 Why, how often and what is left: `docs/planning/plan_INTERP_SPEED.md`, 2.1.

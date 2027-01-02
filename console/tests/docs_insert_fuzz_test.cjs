@@ -43,7 +43,7 @@ const SHIPPED_REFUSALS = {
   'room_404.ember': { call: 17493, decl: 160217, callRefusal: ['move the caret into an arm block or out of the match', 'put the caret inside a function to insert code'] },
   'wildfire_karts.ember': { call: 7577, decl: 172026, callRefusal: ['put the caret on a line of its own inside the function', 'put the caret inside a function to insert code'] },
   'ember_brawl.ember': { call: 7431, decl: 315987, callRefusal: 'put the caret on a line of its own inside the function' },
-  'cairnlight.ember': { call: 70125, decl: 754260, callRefusal: 'put the caret on a line of its own inside the function' },
+  'cairnlight.ember': { call: 72151, decl: 775230, callRefusal: 'put the caret on a line of its own inside the function' },
 };
 const DECLARATION_REFUSAL = 'move the caret outside every function to insert a declaration';
 const NOT_IN_BODY_REFUSAL = 'the caret is not inside a function body: put the caret on an empty line inside a named function\'s body';
@@ -116,7 +116,7 @@ if (!isMainThread) {
   shipped.forEach((c) => {
     const parts = WORKERS[path.basename(c.file)];
     if (!parts) { split.push([c]); return; }
-    const n = fs.readFileSync(c.file, 'utf8').length;
+    const n = require('./cart_text.cjs').readCartFile(c.file).length;   // (the text as the editor shows it, and as judgeCart reads it: the file is without its indentation)
     for (let k = 0; k < parts; k++) split.push([{ file: c.file, withBlock: false, range: [Math.floor(n * k / parts) + (k ? 1 : 0), Math.floor(n * (k + 1) / parts)] }]);
   });
   // DOCS_FUZZ_SHARD=2/4 runs the second of four parts. The work on a file grows with the square of its length, so the files are dealt
