@@ -1,0 +1,42 @@
+// More shaders than a cart may have: each is a program of its own with every helper written into it. Refused at load, with the number.
+fn help(a0: i64, b0: i64) -> i64 {
+    let mut a: i64 = a0; let mut b: i64 = b0;
+    a = (a * 3 + b + 1) & 1023; b = (b + a) & 511;
+    a = (a * 3 + b + 2) & 1023; b = (b + a) & 511;
+    return a + b;
+}
+@shader fn s0(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 0) & 15; }
+@shader fn s1(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 1) & 15; }
+@shader fn s2(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 2) & 15; }
+@shader fn s3(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 3) & 15; }
+@shader fn s4(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 4) & 15; }
+@shader fn s5(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 5) & 15; }
+@shader fn s6(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 6) & 15; }
+@shader fn s7(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 7) & 15; }
+@shader fn s8(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 8) & 15; }
+@shader fn s9(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 9) & 15; }
+@shader fn s10(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 10) & 15; }
+@shader fn s11(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 11) & 15; }
+@shader fn s12(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 12) & 15; }
+@shader fn s13(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 13) & 15; }
+@shader fn s14(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 14) & 15; }
+@shader fn s15(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 15) & 15; }
+@shader fn s16(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 16) & 15; }
+@shader fn s17(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 17) & 15; }
+@shader fn s18(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 18) & 15; }
+@shader fn s19(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 19) & 15; }
+@shader fn s20(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 20) & 15; }
+@shader fn s21(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 21) & 15; }
+@shader fn s22(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 22) & 15; }
+@shader fn s23(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 23) & 15; }
+@shader fn s24(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 24) & 15; }
+@shader fn s25(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 25) & 15; }
+@shader fn s26(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 26) & 15; }
+@shader fn s27(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 27) & 15; }
+@shader fn s28(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 28) & 15; }
+@shader fn s29(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 29) & 15; }
+@shader fn s30(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 30) & 15; }
+@shader fn s31(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 31) & 15; }
+@shader fn s32(x: f32, y: f32) -> i64 { return (help(x as i64, y as i64) + 32) & 15; }
+@on_tick
+fn tick() { cls(1); shade(s0); }

@@ -19,6 +19,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { launch, sleep } from '../display/gl/cdp.mjs';
 import tidy from '../test_tmp/tidy.cjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT ? path.resolve(process.env.OUT) : tidy.mk('ember_blobs_page.');
@@ -117,7 +118,7 @@ async function closeTab(c) {
 }
 async function wait(c, expr, ms = 60000) { for (let t = 0; t < ms; t += 50) { try { if (await c.ev('!!(' + expr + ')')) return true; } catch (e) { /* loading */ } await sleep(50); } return false; }
 const slot = (c, i) => c.ev('(function(){var M=EP.App.M; return M.HEAP32[(M._ec_saves()>>2)+' + i + '];})()');
-const pick = (c, id) => c.ev('(function(){ var s=document.getElementById("cartPick"); s.value=' + JSON.stringify(id) + '; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+const pick = (c, id) => c.ev(openGame(id));
 const PAGE_UP = 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.App.M && typeof EP.App.M._ec_blob_pending === "function"';
 // the cart's own number, read from the store by its first tick (EP.App.step ticks whatever happens; the page's own loop waits for the saves, so this does too)
 // a reload of the page, and the cart in it again: waits for the new document (a page that is still the old one answers the same questions)
@@ -193,7 +194,7 @@ await via('a reload', async () => {
 });
 await via('closing the tab', async () => { await closeTab(t); t = await start('', 'after closing'); });
 await via('another cart and back', async () => {
-  await t.ev('(function(){ var s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  await t.ev(openGame('launcher'));
   await wait(t, 'EP.App.state.loaded && EP.App.state.cartId === "launcher"', 30000);
   await cartIn(t);
 });
@@ -285,7 +286,7 @@ check(await t.ev('window.__dropped === 0'), 'the new page after the reload dropp
 await viaDrop('a dropped write, closing the tab', async () => { await closeTab(t); t = await start(DROP, 'drop: after closing'); }, DROP, true);
 await viaDrop('a dropped write, another cart and back', async () => {
   await t.ev('window.__drop = true');
-  await t.ev('(function(){ var s=document.getElementById("cartPick"); s.value="launcher"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  await t.ev(openGame('launcher'));
   await wait(t, 'EP.App.state.loaded && EP.App.state.cartId === "launcher"', 30000);
   check(await t.ev('window.__dropped > 0'), 'the write of the moment of leaving was dropped (aborted) on its way');
   await t.ev('window.__drop = false');
@@ -397,7 +398,7 @@ async function importCase(label, patch) {
   await settled(c);
   const N1 = await saveThree(c);
   await wait(c, 'EP.App.M._ec_blob_pending(0) === 0 && window.__lastSaved >= ' + N1, 20000);
-  await c.ev('document.getElementById("savesPanel").open = true');
+  await c.ev(tool('saves'));
   await wait(c, '!document.getElementById("worldsRow").hidden', 20000);
   const n0 = await c.ev('window.__files.length');
   await c.ev('document.getElementById("btnWorldsExport").click()');

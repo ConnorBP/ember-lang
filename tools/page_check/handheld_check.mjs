@@ -1,4 +1,4 @@
-// node handheld_check.mjs : drives the REAL console page in a headless browser (CDP) and checks "Export for handheld" in the Share menu:
+// node handheld_check.mjs : drives the REAL console page in a headless browser (CDP) and checks "Put on a handheld" in the Share dialog:
 // the row, the dialog (games ticked, the program or only games), the zip that comes out (valid, the layout, the picture of the game on screen),
 // the refusal when the program is not on the site, and when its file is damaged.
 //   HS=/path/to/chrome-or-chrome-headless-shell OUT=/some/dir [PORT=9771 DBG=9773] node tools/page_check/handheld_check.mjs [repo_root]
@@ -16,6 +16,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { launch, sleep } from '../display/gl/cdp.mjs';
+import { openGame, SHARE } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -55,36 +56,36 @@ const click = (sel) => A.ev('(function(){var e=document.querySelector(' + JSON.s
 const BASE = 'http://127.0.0.1:' + PORT + '/index.html';
 async function open() {
   await A.nav(BASE);
-  check(await wait('window.EP && EP.HandheldExport && EP.App && EP.App.state.loaded && document.querySelector(".tb-share button, .tb-share .tb-btn")'), 'the page is loaded with the export module');
+  check(await wait('window.EP && EP.HandheldExport && EP.App && EP.App.state.loaded && document.getElementById("btnShare")'), 'the page is loaded with the export module');
   // a game is running: the picture of the export is its frame
-  await A.ev('(function(){var s=document.getElementById("cartPick"); s.value="last_ember"; s.dispatchEvent(new Event("change"));})()');
+  await A.ev(openGame('last_ember'));
   await wait('EP.App.state.loaded && EP.App.state.cartId === "last_ember" && EP.App.M._ec_stat(0) >= 5', 30000);
 }
-async function dialogTitle() { return A.ev('(document.querySelector(".ep-modal-card h3")||{}).textContent'); }
+async function dialogTitle() { return A.ev('(document.querySelector(".dlg-ask h2")||{}).textContent'); }
 async function openShare() {
-  await A.ev('document.querySelector(".tb-share > button, .tb-share > .tb-btn").click()');
-  await wait('Array.prototype.some.call(document.querySelectorAll("#sharePop button"), function(b){return b.textContent==="Export for handheld";})', 10000);
+  await A.ev(SHARE);
+  await wait('document.querySelector(".dlg-share [data-act=handheld]")', 10000);
 }
-const rowButton = () => A.ev('(Array.prototype.find.call(document.querySelectorAll("#sharePop button"), function(b){return b.textContent==="Export for handheld";})||{}).textContent');
-const clickRow = () => A.ev('(function(){var b=Array.prototype.find.call(document.querySelectorAll("#sharePop button"), function(b){return b.textContent==="Export for handheld";}); if(!b) return false; b.click(); return true;})()');
-const clickModal = (label) => A.ev('(function(){var b=Array.prototype.find.call(document.querySelectorAll(".ep-modal-card button"), function(b){return b.textContent===' + JSON.stringify(label) + ';}); if(!b||b.disabled) return false; b.click(); return true;})()');
+const rowButton = () => A.ev('((document.querySelector(".dlg-share [data-act=handheld]")||document.body).closest(".sh-way")||{}).textContent');
+const clickRow = () => A.ev('(function(){var b=document.querySelector(".dlg-share [data-act=handheld]"); if(!b) return false; b.click(); return true;})()');
+const clickModal = (label) => A.ev('(function(){var b=Array.prototype.find.call(document.querySelectorAll(".dlg-ask button"), function(b){return b.textContent===' + JSON.stringify(label) + ';}); if(!b||b.disabled) return false; b.click(); return true;})()');
 
 await open();
 await openShare();
-check((await rowButton()) === 'Export for handheld', 'the Share menu has "Export for handheld"');
+check(/^Put on a handheld/.test(await rowButton()), 'the Share dialog has "Put on a handheld"');
 check(await clickRow(), 'the row can be clicked');
-check(await wait('document.querySelector(".ep-modal-card")'), 'a dialog opens');
+check(await wait('document.querySelector(".dlg-ask")'), 'a dialog opens');
 if (process.env.SHOT) await A.shot(process.env.SHOT);
-check((await dialogTitle()) === 'Export for handheld', 'the dialog is titled Export for handheld');
-const boxes = await A.ev('document.querySelectorAll(".ep-modal-list input[type=checkbox]").length');
-const ticked = await A.ev('document.querySelectorAll(".ep-modal-list input[type=checkbox]:checked").length');
+check((await dialogTitle()) === 'Put on a handheld', 'the dialog is titled Put on a handheld');
+const boxes = await A.ev('document.querySelectorAll(".dlg-list input[type=checkbox]").length');
+const ticked = await A.ev('document.querySelectorAll(".dlg-list input[type=checkbox]:checked").length');
 check(boxes >= 5, 'the dialog lists the games (' + boxes + ')');
 check(ticked === 1, 'the game on screen is ticked (' + ticked + ')');
-check(await A.ev('document.querySelector(".ep-modal-list input[type=checkbox]:checked").value') === 'last_ember', 'and it is Last Ember');
-check(await A.ev('document.querySelectorAll(".ep-modal-card input[type=radio]").length') === 2, 'two choices: everything, or only the games');
-await A.ev('document.querySelectorAll(".ep-modal-list input[type=checkbox]").forEach(function(b){b.checked=false; b.dispatchEvent(new Event("change"));})');
-check((await A.ev('(Array.prototype.find.call(document.querySelectorAll(".ep-modal-card button"), function(b){return b.textContent==="Make the zip";})||{}).disabled')) === true, 'with no game ticked the button waits');
-await A.ev('(function(){var l=document.querySelectorAll(".ep-modal-list input[type=checkbox]"); l[0].checked=true; l[1].checked=true; l[0].dispatchEvent(new Event("change"));})()');
+check(await A.ev('document.querySelector(".dlg-list input[type=checkbox]:checked").value') === 'last_ember', 'and it is Last Ember');
+check(await A.ev('document.querySelectorAll(".dlg-ask input[type=radio]").length') === 2, 'two choices: everything, or only the games');
+await A.ev('document.querySelectorAll(".dlg-list input[type=checkbox]").forEach(function(b){b.checked=false; b.dispatchEvent(new Event("change"));})');
+check((await A.ev('(Array.prototype.find.call(document.querySelectorAll(".dlg-ask button"), function(b){return b.textContent==="Make the zip";})||{}).disabled')) === true, 'with no game ticked the button waits');
+await A.ev('(function(){var l=document.querySelectorAll(".dlg-list input[type=checkbox]"); l[0].checked=true; l[1].checked=true; l[0].dispatchEvent(new Event("change"));})()');
 check(await clickModal('Make the zip'), 'Make the zip');
 let zipFile = null;
 for (let i = 0; i < 100 && !zipFile; i++) { await sleep(200); zipFile = fs.readdirSync(dl).find((f) => f.endsWith('.zip')); }
@@ -102,16 +103,16 @@ if (zipFile) {
   const nat = spawnSync('unzip', ['-p', z, 'ports/emberpocket/ember_pocket_native'], { maxBuffer: 1 << 26 }).stdout;
   check(Buffer.compare(nat, prog) === 0, 'the program in the zip is the program of the site, byte for byte');
 }
-check(await wait('Array.prototype.some.call(document.querySelectorAll(".ep-modal-card h3"), function(h){return h.textContent==="Your handheld zip is ready";})'), 'the steps are shown after the download');
-check(await A.ev('document.querySelector(".ep-modal-card .ep-modal-text").textContent.indexOf("TOP folder") > 0'), 'the steps say where to unzip');
+check(await wait('Array.prototype.some.call(document.querySelectorAll(".dlg-ask h2"), function(h){return h.textContent==="Your handheld zip is ready";})'), 'the steps are shown after the download');
+check(await A.ev('document.querySelector(".dlg-ask .dlg-text").textContent.indexOf("TOP folder") > 0'), 'the steps say where to unzip');
 await clickModal('OK');
 
 // the program is damaged on the way: refused, nothing downloaded
 for (const f of fs.readdirSync(dl)) fs.renameSync(path.join(dl, f), path.join(dl, 'first_' + f));
 damaged = true;
 await open(); await openShare(); await clickRow();
-await wait('document.querySelector(".ep-modal-card")'); await clickModal('Make the zip');
-check(await wait('Array.prototype.some.call(document.querySelectorAll(".ep-modal-card .ep-modal-text"), function(p){return /damaged/.test(p.textContent);})'), 'a damaged program is refused with a clear text');
+await wait('document.querySelector(".dlg-ask")'); await clickModal('Make the zip');
+check(await wait('Array.prototype.some.call(document.querySelectorAll(".dlg-ask .dlg-text"), function(p){return /damaged/.test(p.textContent);})'), 'a damaged program is refused with a clear text');
 await sleep(500); // negative control: confirm no zip download starts after refusal
 check(!fs.readdirSync(dl).some((f) => f.endsWith('.zip') && !f.startsWith('first_')), 'and no zip is made');
 await clickModal('OK');
@@ -120,8 +121,8 @@ damaged = false;
 // the program is not on the site: the dialog still opens, says so and offers only the games
 missing = true;
 await open(); await openShare(); await clickRow();
-check(await wait('Array.prototype.some.call(document.querySelectorAll(".ep-modal-card .ep-modal-text"), function(p){return /not on this site yet/.test(p.textContent);})'), 'no program on the site: the dialog says so');
-check(await A.ev('document.querySelectorAll(".ep-modal-card input[type=radio]").length') === 1, 'and offers only the games');
+check(await wait('Array.prototype.some.call(document.querySelectorAll(".dlg-ask .dlg-text"), function(p){return /not on this site yet/.test(p.textContent);})'), 'no program on the site: the dialog says so');
+check(await A.ev('document.querySelectorAll(".dlg-ask input[type=radio]").length') === 1, 'and offers only the games');
 for (const f of fs.readdirSync(dl)) if (f.endsWith('.zip') && !f.startsWith('first_')) fs.renameSync(path.join(dl, f), path.join(dl, 'second_' + f));
 check(await clickModal('Make the zip'), 'Make the zip with only games');
 let gz = null;

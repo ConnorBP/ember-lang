@@ -82,7 +82,7 @@
     // header
     var head = el('div', 'ide-spr-head');
     E.title = el('span', 'ide-spr-title', '');
-    E.newBtn = button('ide-spr-btn', 'New', 'New sprite', function () { if (!st.ro) showForm(); });
+    E.newBtn = button('ide-spr-btn', 'New', 'New sprite', function () { if (st.ro) return; if (st.opts.newSprite) { close('tab'); st.opts.newSprite(); } else showForm(); });
     E.closeBtn = button('ide-spr-btn', 'Close', 'Close the sprite editor', function () { close('user'); });
     head.appendChild(E.title); head.appendChild(E.newBtn); head.appendChild(E.closeBtn);
     root.appendChild(head);
@@ -487,7 +487,7 @@
     }
     refreshUndo();
   }
-  function readOnlyText() { return 'read-only: ' + ((st.ext.ta.dataset && st.ext.ta.dataset.readOnlyReason) || 'no cart is loaded'); }
+  function readOnlyText() { return 'read-only: ' + ((st.ext.ta.dataset && st.ext.ta.dataset.readOnlyReason) || 'no game is loaded'); }
   function setReadOnly(on) {
     st.ro = !!on;
     st.editBtns.forEach(function (b) { b.disabled = st.ro; });
@@ -1028,7 +1028,7 @@
     if (!o || F.create.disabled) return;
     if (ext.ta.readOnly) { formNotes([readOnlyText()]); return; }
     var text = ext.ta.value, t0 = now();
-    if (text !== F.text) { replan(true); formNotes(['the cart changed; the placement was refreshed, press Create again']); return; }
+    if (text !== F.text) { replan(true); formNotes(['the game changed; the placement was refreshed, press Create again']); return; }
     var fn = F.idx.byName.get(o.fn), litBase = fn && fn.kind === 'fn' ? S().litBytes(text, fn.body, F.idx.toks) : 0;
     var bodyLen = S().utf8Len(o.text.slice(o.text.indexOf('r"""') + 4, o.text.lastIndexOf('"""')));
     var id = Number(F.id.value.trim()), dup = F.used[id] ? 1 : 0, dupLine = 0, dupPath = '', i;
@@ -1116,7 +1116,7 @@
     st.doc = ext.ta.ownerDocument;
     if (fresh) {
       build();
-      var wrap = ext.ta.closest ? ext.ta.closest('.editor-wrap') : null;
+      var wrap = (st.opts.spriteHost && st.opts.spriteHost()) || (ext.ta.closest ? ext.ta.closest('.editor-wrap') : null);
       if (!wrap) wrap = (ext.view && ext.view.parentNode) || ext.ta.parentNode;
       wrap.appendChild(st.root);
       st.built = true;
@@ -1138,6 +1138,7 @@
     st.open = true; st.closing = false;
     if (st.formOpen) hideForm();
     st.root.hidden = false;
+    if (st.opts.onSprites) st.opts.onSprites(true, st.how);
     readTokens();
     loadPalette();
     st.chip = ''; st.note = ''; st.shownStatus = null;
@@ -1173,8 +1174,9 @@
     if (st.formOpen) hideForm();
     st.root.hidden = true;
     st.open = false;
+    if (st.opts.onSprites) st.opts.onSprites(false, st.how, reason);
     if (wasIn || reason === 'user') returnFocus(block, ext);
-    if ((reason === 'buffer' || reason === 'gone') && st.opts && st.opts.log) st.opts.log('sprite editor closed: the cart text was replaced');
+    if ((reason === 'buffer' || reason === 'gone') && st.opts && st.opts.log) st.opts.log('sprite editor closed: the game text was replaced');
     st.closing = false;
   }
   function returnFocus(block, ext) {

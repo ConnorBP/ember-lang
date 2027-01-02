@@ -55,7 +55,7 @@ function exampleBlocks() {                 // the ember examples of every page t
     offered++;
     let plan = P.planInsert(fixture, tickCaret, tickCaret, b.text, 'example');
     if (plan.error && /declaration/.test(plan.error)) plan = P.planInsert(fixture, 0, 0, b.text, 'example');
-    if (plan.error && /^this cart already declares/.test(plan.error)) return;     // the example names a global of the fixture: it fits a cart without that name
+    if (plan.error && /^this game already declares/.test(plan.error)) return;     // the example names a global of the fixture: it fits a cart without that name
     if (plan.error) { fail(b.where + ' has no place in the fixture cart: ' + plan.error); return; }
     const errors = errorsOf(fixture.slice(0, plan.from) + plan.text + fixture.slice(plan.to));
     if (errors.length) cannot.push({ key: P.exampleKey(b.text), where: b.where, why: errors[0] });

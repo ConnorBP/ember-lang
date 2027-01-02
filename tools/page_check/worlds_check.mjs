@@ -22,6 +22,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { launch, sleep } from '../display/gl/cdp.mjs';
 import tidy from '../test_tmp/tidy.cjs';
+import { openGame, tool } from './person.mjs';
 const require = createRequire(import.meta.url);
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
@@ -192,7 +193,7 @@ async function putCart(c) {
   // the endless cart is typed into the editor of the page (a draft of the open cart; it comes back after a reload)
   const has = await c.ev('EP.App.editor().getValue().indexOf(' + JSON.stringify(MARK) + ') >= 0');
   if (!has) {
-    await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await c.ev(openGame('hello'));
     await wait(c, 'EP.App.state.cartId === "hello" && EP.App.state.loaded', 30000);
     await c.ev('(function(){ var e=EP.App.editor(); e.focus(); e.selectAll(); })()');
     await c.send('Input.insertText', { text: SRC });
@@ -257,7 +258,7 @@ const said = (c) => c.ev('document.getElementById("savesMsg").textContent');
 async function saysSoon(c, re, ms = 30000) { let t = ''; for (let i = 0; i < ms; i += 200) { t = await said(c); if (re.test(t)) return t; await sleep(200); } return 'NOT SAID, but: ' + t; }
 async function exported(c) {
   const n = await c.ev('window.__files.length');
-  await c.ev('document.getElementById("savesPanel").open = true, document.getElementById("btnWorldsExport").click()');
+  await c.ev('document.getElementById("btnWorldsExport").click()');
   if (!(await wait(c, 'window.__files.length > ' + n, 30000))) return '';
   return c.ev('window.__files[window.__files.length - 1]');
 }
@@ -286,7 +287,7 @@ check(/is damaged/.test(await saysSoon(u, /import/)) && !(await asked(u)), 'a fi
 await give(u, file1.slice(0, file1.length >> 1));
 check(/^Could not import/.test(await saysSoon(u, /import/)) && !(await asked(u)), 'a file that is cut off is refused: ' + (await said(u)));
 await give(u, file1.replace('"id":"hello"', '"id":"homefire"'));
-check(/Open that cart/.test(await saysSoon(u, /Open/)) && !(await asked(u)), 'the worlds of another cart are not taken here: ' + (await said(u)));
+check(/Open that game/.test(await saysSoon(u, /Open/)) && !(await asked(u)), 'the worlds of another cart are not taken here: ' + (await said(u)));
 check((await sum(u)) === fresh, 'and none of them changed a block');
 await give(u, file1);
 check(await wait(u, '!document.getElementById("savesAsk").hidden', 20000), 'the page asks before it imports');
@@ -392,7 +393,7 @@ await closeTab(t); await closeTab(u);
   })()`);
   const m = await openTab(ADDR[3], CAPTURE);
   check(await wait(m, 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.WorldFile && document.getElementById("savesAskOne")', 30000), 'single-world import tab is up');
-  await m.ev('(function(){ var s=document.getElementById("cartPick"); s.value="hello"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  await m.ev(openGame('hello'));
   check(await wait(m, 'EP.App.state.cartId === "hello" && EP.App.state.loaded', 30000), 'hello cart loaded for single-world import check');
   const P = 'ember-pocket:v1:blob:hello:';
   const exDir = makeDir([
@@ -423,7 +424,7 @@ await closeTab(t); await closeTab(u);
       { world: '4002', rx: -1, rz: 0, bytes: makeReg(24, 0x33) }
     ]
   }, '2026-12-31T00:00:00.000Z').join('');
-  await m.ev('document.getElementById("savesPanel").open = true');
+  await m.ev(tool('saves'));
   await give(m, srcFile);
   check(await wait(m, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000), 'LWD1 import shows the inline single-world picker (msg: ' + (await said(m)) + ')');
   const pickInfo = await m.ev(`(function(){
@@ -528,9 +529,9 @@ await closeTab(t); await closeTab(u);
     const c = await openTab(ADDR[at], CAPTURE);
     await wait(c, 'window.EP && EP.App && EP.App.state && EP.App.state.loaded && EP.WorldFile', 30000);
     await putIdb(c, own.blobs.map((b) => ({ k: CP + b.slot + 'a', counter: 1, crc: RS.crc32(b.bytes), bytes: b.bytes })).concat(own.regions.map((q) => ({ k: CP + 'reg:' + q.world + ':' + q.rx + ':' + q.rz + ':a', counter: 1, crc: RS.crc32(q.bytes), bytes: q.bytes, extra: { world: q.world, rx: q.rx, rz: q.rz } }))));
-    await c.ev('(function(){ var s=document.getElementById("cartPick"); s.value="cairnlight"; s.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await c.ev(openGame('cairnlight'));
     await wait(c, 'EP.App.state.cartId === "cairnlight" && EP.App.state.loaded', 60000);
-    await c.ev('document.getElementById("savesPanel").open = true'); await give(c, played);
+    await c.ev(tool('saves')); await give(c, played);
     await wait(c, '!document.getElementById("savesAsk").hidden && !document.getElementById("savesAskOne").hidden', 20000);
     const list = await c.ev('document.getElementById("savesAskList").textContent');
     await c.ev('document.querySelector(\'#savesAskList input[value="4000"]\').click(); document.getElementById("savesAskOne").click();');

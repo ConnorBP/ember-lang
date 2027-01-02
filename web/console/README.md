@@ -16,7 +16,7 @@ then open http://127.0.0.1:8765/ . Saves belong to the address: `http://127.0.0.
 | `#mock` | use `dev/mock_console.js` (a fake module: test card, `ERROR`/`TRAP`/`CRASH` triggers, three placeholder carts including `homefire`, a 64-slot save area) instead of the real one |
 | `#mock-bl` | `#mock`, and the mock also sweeps the backlight 100 to 30 and back (light plane on) so the screen looks and the Calm limits can be checked without a cart |
 | `#js` | skip the wasm module and load the pure-JS fallback `ember_console_js.js` (`?js=1` does the same, for a page that is opened with a `#share=` fragment: that fragment cannot be combined with a debug hash) |
-| `#share=1.<z or p>.<bytes>.<check>.<data>` | a shared cart, read at load and when the hash changes; opens a read-only preview (see Share and My carts) |
+| `#share=1.<z or p>.<bytes>.<check>.<data>` | a shared cart, read at load and when the hash changes; opens a read-only preview (see Share and My games) |
 | `#no-webgl` | force the Canvas2D renderer |
 | `#nostore` | behave as if localStorage were unavailable (in-memory only) |
 
@@ -25,8 +25,8 @@ More switches are query parameters (also read once at load; they combine with ea
 | query | effect |
 |---|---|
 | `?even=1` | even tick timing: the ticks the page runs in one frame start on the 60 Hz grid instead of all at once, so a throttled tab keeps the music's rhythm (`audio.play(records, frame)`); music alone then steals no voice |
-| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the Screen popover (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
-| `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch in the toolbar (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
+| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the panel for screen and sound (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
+| `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch beside the volume (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
 
 Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
 
@@ -37,7 +37,7 @@ look at every file: Go to lists the symbols of all files (the file name sits bes
 file a name is defined in and the status line's Back link returns to the file you came from, F12 or Ctrl/Cmd+click on an `import "util.ember";`
 line opens that file, completion, signature help, the hover card and the did-you-mean hint use names from every file, the Sprite tool keeps
 sprite ids and the 1 MiB budget over the whole cart, and the Music panel lists the tunes of every file (Open shows the file the tune is in).
-**Copy code** copies the file on screen; **Copy whole cart** (for two or more files) copies the whole cart as one source with import markers (a file that nothing imports is left out, as it is for the compiler). On the desktop both are the first section of the Share menu; on a phone they are the Copy and Copy cart buttons of the More sheet.
+**Share > Copy the code** copies the whole game as one source with import markers (a file that nothing imports is left out, as it is for the compiler); for a game of several files **Copy one file** copies the one on screen.
 The pieces are `ide_sym.js` (`EP.Sym.setCartSource`, the index of every file), `ide_nav.js`, `ide_assist.js`, `ide_sprite.js`, `ide_music.js` and
 `music_kit.js`; the tests are `console/tests/ide_cart_files_test.cjs` (in `tools/check_console_web.sh`) and `tools/page_check/crossfile_check.mjs`.
 
@@ -51,7 +51,7 @@ file in `console/carts/cairnlight/`. Whoever opens the game in the editor reads 
 
 **Slim bundles.** The bundles of the shipped games are *slim*: the spaces their lines of code begin with are left out (a tenth of the text; what starts inside a string or a comment is not touched), and
 the last line says so: `// --- indentation left out (1:CHECK:LIST) ---`. `CartBundle.split` and `unslim` put them back byte for byte: a rule says how far a line goes in by the brackets that are open, and
-LIST says where a file goes its own way (the last lines of all 29 games together are 1,732 bytes). So the editor, Copy whole cart, the downloads, a link, a remix and an import show the files as their authors wrote them.
+LIST says where a file goes its own way (the last lines of all 29 games together are 1,732 bytes). So the editor, Copy the code, the downloads, a link, a remix and an import show the files as their authors wrote them.
 - *Whose text is slim.* What `tools/bundle_carts.cjs` writes, and any joined text that would be over the console's limit otherwise (`CartBundle.bundle` decides that by itself; `slim: false` forbids it).
   A visitor's cart under the limit is joined, stored, copied, shared and published as he wrote it.
 - *Messages.* The line map knows the spaces each line lost (`map.lost`, `lookup().shift`), so a message names the file, the line and the column of the file. On the handheld `console/native/cart_lines.hpp` does the same.
@@ -70,30 +70,44 @@ the page asks for (`carts/<id>.ember?v=<start of its SHA-256>`) and checks the b
 for it first (a newer page never gets an older list) and answers from its cache offline. While a game is on its way the screen says LOADING; a game that cannot be had is
 said in a notice on the page, and a launcher that runs is left as it was.
 
-## Share and My carts
+## The page: where things are
 
-**Share** (it takes Copy's place in the toolbar; on a phone it is in More > Cart actions) opens a menu: Copy, a link to the cart, an embed code, two downloads, and a "This browser" row.
-- **Copy** is the first section of the menu on the desktop: Copy code, and Copy whole cart when the cart has several files (the same text and the same "Copied" on the button as the phone sheet's Copy and Copy cart; the menu spans the toolbar's width below 980 px). The phone's More sheet keeps its own Copy buttons and the menu has no Copy section there. When the browser refuses the clipboard the button says "Not copied", and Copy link and Copy whole cart show the text in a dialog to copy by hand. The menu closes when focus leaves it or the cart changes.
+- **The row over the editor** (`#toolbar`) holds the name of the game, Pause, Restart, Share and the menu of the three dots, and never wraps. The name opens the **Open** panel (`ui_open.js`): New game, a file,
+  a link or a text, one's own games with the time of their last change and a small menu (rename, copy, delete), the games that come with the page, examples, the start menu.
+- **The tabs** (`ui_workspace.js`) are Code, Sprites, Map, Palette, Music, Saves, Docs and Log, one shown at a time; the panels are the same nodes that a phone shows as sheets (`phone_shell.js`).
+  The last change of the game is taken back from every tab (Ctrl+Z, or the buttons at the end of the row; on a phone in the head of the sheet); the pixels, a map and a tune have steps of their own besides.
+  The Sprites tab is a wall of all sprites (`ui_sprites.js`); a tool with nothing in it says what it is for and has one button.
+- **The device's own settings** (the look of the screen, sound, volume, which handheld) are behind a button on the handheld.
+- **One kit** (`ui_kit.js`, `ui_kit.css`): three weights of buttons, the icons, and one dialog for everything. A dialog stands beside the handheld when there is room, so the game goes on; on a phone it is a sheet.
+  Esc and a press beside it close it, the focus goes in and comes back. `EP.Ui.ask` asks a question; nothing on the page draws a window of its own.
+- **Publishing** is one page (`ui_publish.js`): a title, a sentence, a picture, the kind. Everything else is worked out. What was typed is kept for each game until it is out. Every answer of the server has its own
+  sentence there (`words`); `console/tests/publish_words_test.cjs` reads the answers out of the servers and fails when a new one has none.
+- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
+- The pictures of the games in the Open panel are `game_faces.js`, made by `node tools/build_game_faces.cjs` (`--check` in the web gate).
+- `tools/page_check/ui_check.mjs` checks the whole: nothing wraps or is cut off from 1920 down to 320 px, every control has a name and is reached with the keyboard, a game is in the Market after at most five presses.
+
+## Share and My games
+
+**Share** opens one dialog with two choices, **Copy link** and **Publish**, and under **More ways** the downloads, the zip for a handheld, the code for a page of one's own, and the code to copy. The size of a game is spoken of only when it matters.
 - **Link.** The whole cart is in the `#` fragment, which a browser never sends to a server; nothing is uploaded. Up to 2,000 characters fits anywhere,
-  up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and the files lead. A shipped cart you
+  up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and Publish leads. A shipped cart you
   have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links are meant to open on every browser the page runs on, Safari 16.2 included
   (the page has its own decompressor; checked in Chromium without `DecompressionStream`, not yet on a real Safari 16.2); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
-- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my cart**, which asks for a name, never
-  overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close preview** leaves it. A link that hung the console
+- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my game**, which asks for a name, never
+  overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close** leaves it. A link that hung the console
   last time waits for "Run it anyway". A link that cannot be read (cut short by a chat app, say) opens a "Cannot open this link" dialog and your own cart keeps running.
   A file name in a link is at most 64 characters; a cart that holds a longer one (an older stored cart) gets no link, embed code or project download, and the menu says which file to rename.
   A link or imported file whose JSON nests deeper than 8 levels or holds far more items than a cart can is refused as not a cart before it is parsed. Delete's Download project is left out for a cart that holds a file name over 64 characters, and Put back opens the cart it restored.
 - **Embed code** is an iframe for your own page: Game or Game and code, Sound on (checked: it writes nothing; unchecked writes `&muted=1`), Whole console (unchecked; checked writes `&shell=1` and makes the frame 1280 x 720, the size the Embedding section recommends for the handheld, in either view) and Open link (unchecked writes `&link=0`). Without Whole console the frame is 480 x 432 (Game) or 1000 x 600 (Game and code). The title is escaped for an attribute; the snippet has no `sandbox` or `tabindex`.
 - **Files.** Download .ember (one source; a file nothing imports is left out), Download project (`.cart.json`, every file, tabs and name), and Send the file
   where the browser offers a share sheet for files.
-- **My carts** are carts of your own beside the shipped ones, a group of the cart picker: New cart (from HELLO's code or a copy of the cart on screen),
+- **My games** are games of your own beside the shipped ones, first in the Open panel: New game (from HELLO's code or a copy of the game on screen),
   Import file or Paste (a link, a project file or source; a copy or Replace when the name is taken), Rename and Delete (the last deleted cart
   can be put back from the Log or the status line). Their saves are in the Saves panel and the save file. They live in this browser at this address; embed mode shows none.
 - **The same cart in two windows.** What you type in one is shown in the other. If you typed in both at once, one text stays and the other is kept: a line over the page
   brings it back (`two_windows.js`; `console/tests/two_windows_test.cjs`, `tools/page_check/windows_check.mjs`; plan 4.B.17b).
-- Share takes the place of the toolbar's Copy and Copy cart buttons, so the toolbar wraps at the same window widths as it did before Share existed, with the web font or without it (`share_check` compares the row of every toolbar item with Copy put back in Share's slot, at every width from 600 to 1600 px in 1 px steps, at 800 and 1000 px high). On the desktop toolbar, not in the embed, the cart picker is at most 14em wide (130 px in an embed); a cart's name is unique among your carts and the shipped ones.
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
-  and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy whole cart is the text route there.
+  and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy the code is the text route there.
 
 ## Carts and saves
 
@@ -102,7 +116,7 @@ The page ships four carts: LAST EMBER, the HOMEFIRE life-sim, the WARMLINGS swap
 A module built before the 64-slot change (no `ec_save_count` export) keeps 8 slots; the page then writes only those
 and never shrinks a longer stored array.
 
-The Saves panel (toolbar > Saves) exports every cart's slots to `ember-pocket-saves-<date>-<time>.json` and imports
+The Saves tab exports every cart's slots to `ember-pocket-saves-<date>-<time>.json` and imports
 such a file. You tick which carts it replaces. It asks before replacing saves or restarting the running cart.
 **Put back previous saves** swaps back the last import, clear or put-back. **Clear (cart) saves** empties the
 running cart. **Copy or paste save text** is the same file as text. **Ask the browser to keep saves** calls
@@ -154,7 +168,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
+  today that is `index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
   the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
@@ -279,9 +293,9 @@ Keys work while the console (or the page body) has focus; Esc in the editor retu
 Touch and mouse work on the on-screen buttons, several fingers at once.
 
 Editor: edits recompile 450 ms after you stop typing and hot-swap without a reload. Ctrl/Cmd+Enter compiles
-now, Ctrl/Cmd+S too, Ctrl/Cmd+Shift+Enter is Reset, Ctrl/Cmd+/ toggles a `//` comment.
+now, Ctrl/Cmd+S too, Ctrl/Cmd+Shift+Enter is Restart, Ctrl/Cmd+/ toggles a `//` comment.
 
-Sprite editor: put the caret in a `sprite(r"""...""", id)` call and press the **Edit pixels** chip, the Sprite button or Alt+P.
+Sprite editor: put the caret in a `sprite(r"""...""", id)` call and press the **Edit pixels** chip or Alt+P, or press its picture in the Sprites tab.
 The pixel editor (`ide_sprite.js` is the text engine, `ide_sprite_ui.js` the lazy panel) rewrites only that block's rows, one undo step per
 stroke. New adds a whole `sprite(...)` call. Keys are in the Docs panel under Keys, and the guide has a part on it.
 
@@ -300,7 +314,7 @@ a tick boundary: typically 0.06 to 0.2 ms a tick instead of 2 to 7 ms. The meter
 (`interpreter`, `interpreter, compiling`, `WebAssembly`) and the log has one `backend:` line, with the reason when a cart stays on the
 interpreter. Only code we trust is compiled: the bundled carts, official Market carts, and the visitor's own carts made with New (or with a copy of a cart that is itself compiled; a copy of a shared or community cart, and any cart
 replaced by an import, is marked as foreign). A shared link, an imported file, a remix and a community Market cart stay on the interpreter until the differential fuzzer has
-run clean. The pure-JS fallback never compiles. To turn it off: the **Interpreter** box in the toolbar (kept in the browser), or
+run clean. The pure-JS fallback never compiles. To turn it off: **Run on the interpreter** in the menu of the three dots (kept in the browser), or
 `?backend=interp` in the address.
 
 Embedding sites that send a Content-Security-Policy need `'wasm-unsafe-eval'` in `script-src` for the console itself to start; with
@@ -310,10 +324,10 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 
 ## Files
 
-`index.html`, `console.css`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
+`index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
 plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
 no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
-**Music panel.** The Music panel (below the Docs panel) loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
+**Music panel.** The Music tab loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
 inserts it into the cart as a `// @tune` block and, when "Start it when the game starts" is ticked and the cart has no music of its own, the calls that start it. Nothing in it writes a cart's frames.
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by

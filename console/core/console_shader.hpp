@@ -18,6 +18,7 @@
 namespace ember::console {
 
 constexpr int kMaxShadeCalls = 8;          // `shade` calls alive in one picture
+constexpr int kMaxCartShaders = 32;        // `@shader` functions of a cart: each is a program of its own, with every helper it reaches written into it (plan 10.1)
 constexpr int kHoleBase = 16;              // the framebuffer value of a pixel a shader draws: 16 + the call's number
 
 struct ShaderEntry {

@@ -16,6 +16,12 @@ using ExprFn = std::function<void(Expr&)>;   // (kept for callers that name it; 
 // (as a call it was 8 of the 1,520 ms that Cairnlight takes to its first picture on the handheld)
 inline void shader_stack() { if (safety::stack_exhausted()) safety::throw_depth("shader pass"); }
 
+inline std::string commas(int64_t v) {   // 91000 -> "91,000"
+    std::string d = std::to_string(v), r;
+    for (size_t i = 0; i < d.size(); ++i) { if (i && (d.size() - i) % 3 == 0) r += ','; r += d[i]; }
+    return r;
+}
+
 template <class F> inline void visit_expr(Expr& e, const F& f);
 
 template <class F> inline void visit_block(Block& b, const F& f);

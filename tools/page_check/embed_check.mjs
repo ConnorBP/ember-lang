@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { SHAPES_IN_PAGE, clearances } from './shell_outline.mjs';
+import { GAMES } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -379,7 +380,7 @@ try {
   await g.nav(ORIGIN + PAGE);
   check(await wait('window.EP && EP.Embed && EP.App && EP.App.state.loaded'), 'the plain page loads with EP.Embed (load ' + load() + ')');
   check(await ev("!document.documentElement.classList.contains('embed') && !!document.getElementById('toolbar').offsetParent"), 'the plain page is not in embed mode');
-  const carts = await evj("Array.prototype.map.call(document.getElementById('cartPick').options, function (o) { return o.value; })");
+  const carts = ['launcher'].concat((await evj(GAMES)).map((x) => x.id));
   const first = carts[0], second = carts.find((c) => c !== first);
   console.log('carts: ' + carts.join(', '));
 

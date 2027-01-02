@@ -1,7 +1,7 @@
 // node mute_check.mjs [repo_root] : the speaker button on the console, in a real browser, at five sizes (both shells, a phone both ways).
 //   HS=/path/to/chromium OUT=/some/dir node tools/page_check/mute_check.mjs .
 // The button can be reached, the first press mutes (what is read is the gain that reaches the speakers), the page remembers it, a second press gives the sound back, no press
-// reaches the game, the key M does the same while the game has the keys (not in the editor), and the toolbar's Sound button is the same setting. Pictures go to OUT.
+// reaches the game, the key M does the same while the game has the keys (not in the editor), and the Sound button of the settings (Screen and sound) is the same setting. Pictures go to OUT.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
 import { launch, endBrowser } from '../display/gl/cdp.mjs';
 const ROOT = path.join(path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..')), 'web', 'console');
@@ -25,11 +25,11 @@ for (const [n,q,w,h,mob] of [['desk_pocket','?cart=last_ember&console=pocket',12
   await g.send('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:2,mobile:!!mob}); await g.send('Emulation.setTouchEmulationEnabled',{enabled:!!mob,maxTouchPoints:mob?5:1});
   await nav(q); await g.ev("localStorage.clear()"); await nav(q);
   let p=await at(), press=mob?tap:click; ck(p.hit&&p.w>=20,`${n}: the button is there and reachable (${p.w} px)`);
-  await press(p); let a=await st(); ck(a.m&&a.p==='true'&&a.t==='Muted'&&(a.g===0||a.g===null),`${n}: the first press mutes ${JSON.stringify(a)}`); ck(a.b===0,`${n}: no game button`);
+  await press(p); let a=await st(); ck(a.m&&a.p==='true'&&a.t==='Sound is off'&&(a.g===0||a.g===null),`${n}: the first press mutes ${JSON.stringify(a)}`); ck(a.b===0,`${n}: no game button`);
   { const c=await g.send('Page.captureScreenshot',{format:'png'}); fs.writeFileSync(`${W}/${n}_muted.png`,Buffer.from(c.result.data,'base64')); }
   await nav(q); a=await st(); ck(a.m&&a.p==='true',`${n}: still muted after a reload`);
   p=await at(); await press(p); a=await st(); ck(!a.m&&a.p==='false'&&a.g>0&&a.a==='running',`${n}: the second press gives the sound back ${JSON.stringify(a)}`);
-  if(!mob){ await key(); a=await st(); ck(a.m&&a.g===0,`${n}: M mutes`); await key(); a=await st(); ck(!a.m&&a.g>0,`${n}: M again: sound`); await g.ev("document.getElementById('btnSound').click()"); await waitFor("EP.App.state.muted === true", 3000); a=await st(); ck(a.m&&a.p==='true',`${n}: the toolbar's button moves this one too`); await g.ev("document.getElementById('btnSound').click()"); await waitFor("EP.App.state.muted === false", 3000);
+  if(!mob){ await key(); a=await st(); ck(a.m&&a.g===0,`${n}: M mutes`); await key(); a=await st(); ck(!a.m&&a.g>0,`${n}: M again: sound`); await g.ev("document.getElementById('btnSound').click()"); await waitFor("EP.App.state.muted === true", 3000); a=await st(); ck(a.m&&a.p==='true',`${n}: the button of the settings moves this one too`); await g.ev("document.getElementById('btnSound').click()"); await waitFor("EP.App.state.muted === false", 3000);
     await g.ev("document.querySelector('textarea').focus()"); await key(); a=await st(); ck(!a.m,`${n}: an m typed in the editor does not mute`); }
   { const c=await g.send('Page.captureScreenshot',{format:'png'}); fs.writeFileSync(`${W}/${n}.png`,Buffer.from(c.result.data,'base64')); }
 }

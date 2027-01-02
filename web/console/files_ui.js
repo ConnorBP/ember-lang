@@ -38,7 +38,7 @@
     var list = el('div', 'pop ft-list');
     list.hidden = true;
     list.setAttribute('role', 'group');
-    list.setAttribute('aria-label', 'Files of this cart');
+    list.setAttribute('aria-label', 'Files of this game');
     var docked = null;
     var wrap = el('span', 'ft-files-wrap');
     wrap.appendChild(filesBtn); wrap.appendChild(list);

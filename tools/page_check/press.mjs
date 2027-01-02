@@ -17,7 +17,7 @@ const PAGE = `(function () {
   function box(e) { var r = e.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
   // the middle of the part that is on screen: a field or a panel can be longer than the window
   function middle(e) { var r = e.getBoundingClientRect(), x0 = Math.max(0, r.left), x1 = Math.min(innerWidth, r.right), y0 = Math.max(0, r.top), y1 = Math.min(innerHeight, r.bottom); return x1 - x0 >= 1 && y1 - y0 >= 1 ? { x: (x0 + x1) / 2, y: (y0 + y1) / 2 } : null; }
-  function sliding(e) { return document.getAnimations().some(function (a) { return typeof CSSTransition === 'function' && a instanceof CSSTransition && a.playState === 'running' && a.effect && a.effect.target && a.effect.target.contains(e); }); }
+  function sliding(e) { return document.getAnimations().some(function (a) { return a.playState === 'running' && a.effect && a.effect.target && a.effect.target.contains(e) && a.effect.getTiming().iterations !== Infinity; }); }   // a transition, or an animation that ends (a sheet that comes up)
   function on(e, hit) { return !!hit && (e === hit || e.contains(hit) || (hit.closest && hit.closest('label') && hit.closest('label').control === e)); }
   var P = window.__press = { el: null, seen: {}, name: name };
   ['pointerdown', 'pointerup', 'click'].forEach(function (n) { window.addEventListener(n, function (ev) { if (P.el && !P.seen[n]) P.seen[n] = { on: on(P.el, ev.target), what: name(ev.target), trusted: ev.isTrusted }; }, true); });

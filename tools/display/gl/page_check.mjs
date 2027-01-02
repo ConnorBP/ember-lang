@@ -29,6 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './cdp.mjs';
 import { decodePng } from './png.mjs';
+import { openGame } from '../../page_check/person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -171,7 +172,7 @@ try {
     for (const cart of ['last_ember', 'homefire']) {
       for (const sc of screens) {
         await load(URL0, dpr, w, h, mobile);
-        await b.ev("(function(){var s=document.getElementById('cartPick'); s.value='" + cart + "'; s.dispatchEvent(new Event('change'));})()");
+        await b.ev(openGame(cart));
         await sleep(300);
         await setPrefs({ cart, screen: sc, floor: 0 });
         await load(URL0, dpr, w, h, mobile);
@@ -398,7 +399,7 @@ try {
       const st = await until((s) => { seen.push(s.level); return s.counted >= need; }, 240);
       real[mode] = st;
       if (mode === 'hz30') {                                         // then a cart switch (no reset), then a preset change (a reset)
-        await b.ev("(function(){var s=document.getElementById('cartPick'); s.value='homefire'; s.dispatchEvent(new Event('change'));})()");
+        await b.ev(openGame('homefire'));
         real.hz30cart = await until((s) => s.counted >= st.counted + 300, 120);
         real.hz30vis = JSON.parse(await b.ev(`(function () {                // the tab hidden, then visible again (a faked visibilityState + the event)
           let vs = 'visible'; Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => vs });

@@ -67,6 +67,7 @@ struct GlslOut {
     bool far = false;                      // input: the cart has an @far function and this is the text for its endless world: vox_see may return a hit on the far map (`land`)
     bool endless = false;                  // input: the prelude of an endless world (places counted from home, console_vox_gpu.hpp end_frame; see endless_vox_glsl)
     bool turns_pass = false;               // input: the cart was prepared with a `__turn` in each loop that has an exit (plan 10.1)
+    int turn_count = 0;                    // input: how many turn counters the pre-pass put in: a loop's id is below it
     bool needs_turns = false;              // output: refused for its work, but loops with an exit exist: prepare the cart again with the turn counter
     std::map<int, int> turn_cost;          // output: loop id -> steps one turn takes off the budget (the CPU version takes the same)
     std::vector<ShaderDiag> errs;
@@ -80,6 +81,7 @@ constexpr int64_t kShaderFrameCostLimit = 800000000;   // all calls of one pictu
 constexpr int64_t kShaderTurnBudget = 32000;           // steps a pixel's loops with an exit may take together (plan 10.1)
 constexpr int64_t kShaderSizeLimit = 20000;            // steps of the program written out in full: bounds the driver's compile time (plan 10.1)
 constexpr int64_t kShaderTextLimit = 65536;            // bytes of GLSL
+constexpr int64_t kCartShaderTextLimit = 1048576;      // bytes of GLSL of all shaders of a cart together (the largest cart of the console has 125,000)
 
 // vox_see: true (the default) = the host draws the engine's walk first (see_glsl) and the cart's shader reads where the ray ended; false = the shader walks
 // itself, as `walk(vox, ...)` does (a host whose context cannot draw into RG32UI says so before the cart loads: ec_shader_see(0)). Read when a cart is loaded.

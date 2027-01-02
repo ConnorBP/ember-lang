@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
+import { openGame, tool } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -55,7 +56,7 @@ async function runModule(tag, hash) {
   const errs = () => g.logs().filter((l) => /^(error|EXC)/.test(l));
   const hotCount = () => ev(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length`);
   const pickCart = async (id) => {
-    await ev(`(function () { const s = document.getElementById('cartPick'); s.value = ${JSON.stringify(id)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await ev(openGame(id));
     return wait(`EP.App.state.cartId === ${JSON.stringify(id)} && EP.App.state.loaded`, 30000);
   };
   const shot = async (name) => { try { await g.shot(path.join(shots, 'tilemap_' + (hash === '#js' ? 'js' : 'wasm') + '_' + name + '.png')); } catch (e) { /* info only */ } };
@@ -135,7 +136,7 @@ async function runModule(tag, hash) {
 
     const swapped = await wait(`Array.prototype.filter.call(document.querySelectorAll('#logPanel li'), function (l) { return /^hot-swapped/.test(l.textContent); }).length > ${hot0}`, 20000);
     const st1 = await evj('EP.App.state');
-    const chip1 = await ev("document.getElementById('statusChip').textContent");
+    const chip1 = await ev("document.getElementById('statusChip').dataset.state");
     check(swapped && chip1 === 'LIVE' && st1.errCount === 0 && !st1.trapped, T('hot-swap after tile paint succeeded (chip ' + chip1 + ', errors ' + st1.errCount + ')'));
 
     // Undo via panel Undo button
@@ -148,9 +149,9 @@ async function runModule(tag, hash) {
     check(await wait("/^Tilemap hadal_vault, 32 by 24 tiles/.test(document.querySelector('#tilemapBody .tm-canvas').getAttribute('aria-label') || '')", 5000), T('switching map selector loads hadal_vault (' + (await ev("document.querySelector('#tilemapBody .tm-canvas').getAttribute('aria-label')")) + ')'));
 
     // ---- 4. close cleanly & reopen with Alt+M ----
-    const clickShut = async () => { await clickSel('#tilemapPanel > summary'); await wait("!document.getElementById('tilemapPanel').open", 10000); };
+    const clickShut = async () => { await ev(tool('code')); await wait("!document.getElementById('tilemapPanel').open", 10000); };
     await clickShut();
-    check(!(await ev("document.getElementById('tilemapPanel').open")), T('clicking panel summary closes #tilemapPanel cleanly'));
+    check(!(await ev("document.getElementById('tilemapPanel').open")), T('going back to the code closes #tilemapPanel cleanly'));
 
     await ev('EP.App.editor().ext.ta.focus()');
     await keyDown('m', 'KeyM', 77, 1);

@@ -21,8 +21,9 @@ FILES=()
 # (the pictures are not in FILES: run is called in a subshell, what it adds there is lost; 36 MB stayed behind after every run)
 for c in "$REPO"/console/tests/shaders/*.ember; do cp "$c" "$T/scripts/"; FILES+=("$T/scripts/$(basename "$c")"); done
 run() {  # run <cart> <out.ppm> [env...]
+    # (the time is there for a run that hangs: `turns` on the processor took more than 120 s on a machine with four times as much to do as it has cores)
     local cart="$1" out="$2"; shift 2
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
+    env "$@" timeout -k 5 400 "$BIN" --scripts-dir "$T/scripts" --saves-dir "$T/saves" --cart "$cart" --seed 42 --ticks "${NT:-30}" --no-audio \
         --width 640 --height 480 --border handheld --status off --display soft --jit-retry --dump-window-ppm "$out" ${MORE:-} 2>&1
 }
 n=0
@@ -48,6 +49,19 @@ for f in "$REPO"/console/tests/shaders/*.ember; do
     echo "  [ok] $c: GPU window == CPU window ($(echo "$g" | sed -n 's/^SHADER [0-9]* compiled on the GPU in \([0-9.]*\) ms.*/compile \1 ms/p' | head -1))"
     n=$((n + 1))
 done
+# The programs a cart has the chip build in one run are counted (plan_GPU_SHADERS 10.1): 32 shaders, eight others in every picture, stay on the chip (each is built once); with the limit set to
+# 20 the third picture goes over it, and the processor draws the cart for the rest of the run, the same picture.
+cp "$REPO/console/tests/shaders_hostile/shaders_in_turn.ember" "$T/scripts/"; FILES+=("$T/scripts/shaders_in_turn.ember")
+p="$(run shaders_in_turn "$T/turn.cpu.ppm" EMBER_GL_ES2=1)" || fail "32 shaders: the CPU run failed: $p"
+g="$(run shaders_in_turn "$T/turn.gpu.ppm" X=1 EMBER_DUMP_WINDOW_GPU=1)" || fail "32 shaders: the GPU run failed: $g"
+b="$(grep -cE '^SHADER [0-9]+ (compiled on the GPU|loaded from its saved program)' <<< "$g" || true)"
+[ "$b" = 32 ] && ! grep -q 'the GPU path is off' <<< "$g" || fail "32 shaders: $b programs were built, 32 expected, or the chip was given up: $g"
+cmp -s "$T/turn.gpu.ppm" "$T/turn.cpu.ppm" || fail "32 shaders: the window drawn on the GPU differs from the CPU one"
+g="$(run shaders_in_turn "$T/turn.lim.ppm" EMBER_SHADER_BUILDS=20 EMBER_DUMP_WINDOW_GPU=1)" || fail "32 shaders, limit 20: the run failed: $g"
+b="$(grep -cE '^SHADER [0-9]+ (compiled on the GPU|loaded from its saved program)' <<< "$g" || true)"
+[ "$b" = 20 ] && grep -q 'the GPU path is off (the chip was to build more than 20 programs in one run)' <<< "$g" || fail "32 shaders, limit 20: $b programs were built, 20 expected, and then the processor: $g"
+cmp -s "$T/turn.lim.ppm" "$T/turn.cpu.ppm" || fail "32 shaders, limit 20: the window differs from the processor's"
+echo "  [ok] 32 shaders in turn: 32 builds on the chip; with a limit of 20 the processor draws from the 21st on"
 # The pause screen in the middle of a run (a tap of Select + Start at tick 20, again at 45): the grids a shader fills live on the chip, and they must still
 # be there when the game goes on. grid_heat holds heat from its first tick.
 NT=110 MORE="--messages on --input 20:192,25:0,45:192,50:0"
@@ -101,7 +115,7 @@ sed 's/+ 1; }/+ 3; }/' "$T/switch/scripts/aa.ember" > "$T/switch/scripts/bb.embe
 FILES+=("$T/switch/scripts/aa.ember" "$T/switch/scripts/bb.ember")
 sw() {  # sw <out.ppm> [env...]
     local out="$1"; shift
-    env "$@" timeout -k 5 120 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
+    env "$@" timeout -k 5 400 "$BIN" --scripts-dir "$T/switch/scripts" --saves-dir "$T/switch/saves" --seed 42 --ticks 150 --no-audio --width 640 --height 480 \
         --border handheld --status off --display soft --jit-retry --messages on --input "10:16,12:0,40:192,45:0,60:8,62:0,65:8,67:0,70:16,72:0,90:2,92:0,100:16,102:0" \
         --dump-window-ppm "$out" 2>&1
 }
