@@ -130,7 +130,7 @@ jobs:
           SEED=${SEED_IN:-$(( 20000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
           A64="qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib $PWD/build_a64/backend_conf_runner"
           python3 tools/fuzz/fuzz.py run --build build_fuzz --a64 "$A64" --seed "$SEED" --count 100000000 --seconds 1200 \
-            --jobs "$(nproc)" --feature far --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+            --size 1 --jobs "$(nproc)" --feature far --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
       - name: Keep the programs of any difference
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -12,6 +12,8 @@ a value that now and then lies outside (the trap is compared too). Fields are wr
 are copied, and slices of texts and numbers are read, walked, cut and written through where they stand.
 At the end, and now and then between, EVERY field of every element goes into the checksum, and the bytes of a pad next to a field as well, so a
 write that lands beside its place shows even when the back end reads it back from the same wrong place.
+Size 1 makes them short (one type, one limit, one function with locals): for a tool that builds each program many times with the optimiser, which is
+slow on functions of hundreds of blocks.
 The same seed gives the same program.
 """
 import random
@@ -71,13 +73,13 @@ class Far:
         self.types["Ip"] = fs
         self.size_of["Ip"] = sum(self.bytes_of(t) for _, t in fs)
         self.kind = {}
-        for k in range(self.r.randint(1, 2)):
+        for k in range(self.r.randint(1, 2) if self.size > 1 else 1):
             name = f"Far{k}"
             # plain: numbers only (the only kind a bounded list may hold); slices: with slices and texts; handles: these and handles of functions, which
             # must have a start value, so there are only locals, parameters and results of such a type
             self.kind[name] = kind = self.pick(["plain", "slices", "slices", "handles"])
             fields, off, pads = [], 0, 0
-            limits = sorted(set(self.r.sample(LIMITS, self.r.randint(1, 3))))
+            limits = sorted(set(self.r.sample(LIMITS, self.r.randint(1, 3) if self.size > 1 else 1)))
             for lim in limits:
                 start = lim - self.r.randint(0, 48)
                 if start - off > 0:
@@ -351,7 +353,7 @@ class Far:
             self.close()
         # the locals live in functions of their own, so that a frame holds one array of a large type
         works = []
-        for i in range(self.r.randint(2, 3)):
+        for i in range(self.r.randint(2, 3) if self.size > 1 else 1):
             t = self.pick(far)
             self.boxes = list(glob)
             self.slices = [g for g in glob if g[2] > 1]

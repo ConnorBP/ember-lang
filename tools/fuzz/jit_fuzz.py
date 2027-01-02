@@ -46,7 +46,7 @@ CONTROLS = ((1, "loop", 1, 60), (2, "agg", 1, 30), (3, "agg", 1, 60), (4, "gc", 
 
 def source(kind, seed):
     if kind == "far":
-        return gen.generate(seed, 3, ["far"])
+        return gen.generate(seed, 1, ["far"])      # short ones: a dozen builds each, with the optimiser
     if kind == "loop":
         return gen_loop.generate(seed)
     if kind == "agg":
