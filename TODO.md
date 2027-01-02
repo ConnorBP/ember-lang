@@ -2306,3 +2306,16 @@ After the owner's own first use: one file, poor music, no shaders, music the edi
 - [ ] Round 3 of the trials (two other sentences; the trial site now also serves the Market API, and `tools/agent_kit/trial_person.mjs` plays the person who says yes).
 - [ ] The editor Music tool does not read `reverb`, `glue`, `send` or a `pad` lane although the engine plays them: a game using them cannot be opened as a tune in the editor (editor gap, for `ux`).
 - [ ] `/agent/login`: a reviewer before it goes live; link it from the account menu.
+
+## Agent sign-in repairs after the review (2027-01-02, `feat/agent-kit-4`, kit 1.5.1)
+The review of `/agent/login` found eight things to close before it goes live and four to take along. Details and proofs are local (audit notes), not here.
+- [x] Ending and listing passes: a made-up id costs no KV delete, each account is limited, a list that cannot be read is an error and makes no new pass.
+- [x] Made-up polls and passes cost no write, delete or list; the limits of the agent routes are in tables of their own, and only a right secret or pass is counted.
+- [x] The codes of agents have their own count (90 a day, 12 a day for one home) and are not switched off by what players write.
+- [x] The yes page knows a name that waits for review (a hidden game is "yours" or "others").
+- [x] The kit's login and publish refuse a site nobody agreed to; the kit keeps `.ember-kit/.gitignore` when it writes a pass; a link named `.ember` that leads elsewhere is not read as a game; tests started from a folder that holds `.ember-kit` do not run.
+- [x] The code alone does not block the real agent; the page says who is signed in and under which name the game appears; a code is asked for only by a program (a request with an Origin is refused); a frame header for the page (Pages `_headers` and the local server).
+- [x] Tests: `console_agent_login_repairs` (new, Pages functions with the KV model; red on the old commit 20 times, green now), new sections in `console_agent_login`, `console_agent_login_pages`, `pwa_site`.
+- [ ] A second look by the reviewer; then the account menu may link to `/agent/login`.
+- [ ] `ember-music` skill: when `ux` teaches the Music tool to read reverb, glue, send and pad, drop the "what the editor can open" caveat, and decide with `ux` which finder file stays (`web/console/music_find.js` or theirs).
+

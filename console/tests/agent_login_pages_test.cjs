@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agent_login_pages_test.cjs [REPO]: the same "let my coding agent publish one game" rules on the Pages Functions (functions/api/v1/[[route]].js) with a
 // KV that is a Map: the flow, what a pass may not do (each refusal next to the same request made right), that only hashes are stored, and that a
-// flood of codes cannot use the day's writes of the site. Nothing leaves this process. ASCII only.
+// flood of codes cannot use more than the agents' own count of the site's writes of a day. Nothing leaves this process. ASCII only.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -94,7 +94,7 @@ const LAMP = '// @cart.title: T\nglobal s: i64 = 0;\n@entry fn boot() -> i64 { r
   const bob = await person('bob');
   const bobEnd = await call('DELETE', '/api/v1/agent/passes/' + id, { cookie: bob.cookie, csrf: bob.csrf });
   const still = await pub({ version: '1.0.1', version_code: 10010 });
-  check(list.json.passes.length === 1 && bobEnd.status === 200 && (still.status === 200 || still.status === 201), 'control: another account cannot end it');
+  check(list.json.passes.length === 1 && bobEnd.status === 404 && (still.status === 200 || still.status === 201), 'control: another account cannot end it');
   const end = await call('DELETE', '/api/v1/agent/passes/' + id, { cookie: alice.cookie, csrf: alice.csrf });
   const after = await pub({ version: '1.0.2', version_code: 10020 });
   check(end.status === 200 && after.status === 401, 'the owner ends it; the next publish is refused');
@@ -104,15 +104,15 @@ const LAMP = '// @cart.title: T\nglobal s: i64 = 0;\n@entry fn boot() -> i64 { r
   const lkB = await call('POST', '/api/v1/agent/device/lookup', { cookie: bob.cookie, csrf: bob.csrf, body: { user_code: st2.json.user_code } });
   const yesB = await call('POST', '/api/v1/agent/device/decide', { cookie: bob.cookie, csrf: bob.csrf, body: { user_code: st2.json.user_code, approve: true } });
   check(lkA.json.slug_state === 'yours' && lkB.json.slug_state === 'others' && yesB.status === 409, 'a code for a game already on the Market: the owner is told it would replace theirs; another account may not approve it');
-  // a flood of codes from many senders may use only its share of the day's writes (here a site that allows 40 a day: the share is 6)
+  // a flood of codes from many senders takes only the agents' own count of the day (90 codes, 90 writes of the site's 600), then "paused"
   const kv2 = new KV();
-  env.EMBER_MARKET_KV = kv2; env.EMBER_ANON_WRITES_PER_DAY = '40';
+  env.EMBER_MARKET_KV = kv2; env.EMBER_ANON_WRITES_PER_DAY = '600';
   let made = 0, paused = 0;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 120; i++) {
     const r = await call('POST', '/api/v1/agent/device', { body: { slug: 'flood' + (i % 9), secret_hash: '1'.repeat(64) } });
-    if (r.status === 200) made++; else if (r.status === 503) paused++;
+    if (r.status === 200) made++; else if (r.status === 429 || r.status === 503) paused++;
   }
-  check(made >= 1 && made <= 7 && paused > 0 && kv2.puts <= 7, 'a flood of codes from many senders stops at its share of the day\'s writes (' + made + ' made, ' + paused + ' turned away, ' + kv2.puts + ' writes; the share of 40 is 6)');
+  check(made === 60 && paused === 60 && kv2.puts === 60, 'a flood of codes from many senders stops at the agents\' own count (60 in ten minutes, 90 a day, never more than 90 of the site\'s 600 writes): ' + made + ' made, ' + paused + ' turned away, ' + kv2.puts + ' writes');
   env.EMBER_ANON_WRITES_PER_DAY = '600'; env.EMBER_MARKET_KV = new KV();
   let held = 0;
   for (let i = 0; i < 8; i++) { const r = await call('POST', '/api/v1/agent/device', { ip: '9.9.9.9', body: { slug: 'same', secret_hash: '2'.repeat(64) } }); if (r.status === 429) held++; }

@@ -4280,6 +4280,10 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_agent_login_pages
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_login_pages_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_agent_login_pages PROPERTIES TIMEOUT 120)
+                # what a stranger or one busy address can do to the site through the agent sign-in (no KV write, delete or list for made-up input, limits of their own)
+                add_test(NAME console_agent_login_repairs
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_login_repairs_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_agent_login_repairs PROPERTIES TIMEOUT 300)
                 # the tunes of a game in any file, found and changed in place (music_find.js)
                 add_test(NAME console_music_find
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/music_find_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})

@@ -384,10 +384,12 @@ function createMarketServer(opts) {
     }
     const ext = path.extname(real).toLowerCase();
     const buf = fs.readFileSync(real);
-    res.writeHead(200, baseHeaders(req, {
+    // the page where a person says yes to an agent may not be shown inside another page (as the admin pages, tools/build_pages_site.sh)
+    const framed = /^agent\/login(\.html)?$/.test(rel) ? { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" } : {};
+    res.writeHead(200, baseHeaders(req, Object.assign({
       'Content-Type': MIME_BY_EXT[ext] || 'application/octet-stream',
       'Content-Length': String(buf.length),
-    }));
+    }, framed)));
     res.end(buf);
   }
 
@@ -420,14 +422,14 @@ function createMarketServer(opts) {
 
   // ---- Agent passes (rules in agent_grants.cjs, shared with the Pages Functions); the store is this process's memory ----
   const agentStore = new Map();   // key -> { value, until }
-  const agentRates = new R.RateWindow();
+  const agentRates = AG.makeLimiter();   // tables of their own: no other traffic can push an agent limit out
   const agentIo = {
     now: () => Date.now(),
     get: async (key) => { const e = agentStore.get(key); if (!e) return null; if (e.until <= Date.now()) { agentStore.delete(key); return null; } return JSON.parse(e.value); },
     put: async (key, obj, ttl) => { agentStore.set(key, { value: JSON.stringify(obj), until: Date.now() + ttl * 1000 }); },
     del: async (key) => { agentStore.delete(key); },
     list: async (prefix) => { const out = []; for (const [k, e] of agentStore) if (k.startsWith(prefix) && e.until > Date.now()) out.push(JSON.parse(e.value)); return out; },
-    limit: (key, max, windowMs) => agentRates.take(key, max, windowMs),
+    limit: (key, max, windowMs) => agentRates(key, max, windowMs),
     mayWrite: async () => true,
     slugState: async (slug, userId) => {
       const x = loadCatalogAll().find((c) => c && c.entry && c.entry.slug === slug);
@@ -440,7 +442,7 @@ function createMarketServer(opts) {
   async function agentPassOf(req) {
     const h = String((req.headers && req.headers.authorization) || '');
     if (!/^Bearer\s/i.test(h)) return null;
-    const v = await AG.verify(agentIo, h.replace(/^Bearer\s+/i, '').trim());
+    const v = await AG.verify(agentIo, h.replace(/^Bearer\s+/i, '').trim(), R.senderOf((req.socket && req.socket.remoteAddress) || 'unknown'));
     if (!v.ok) return { error: v };
     const user = aa.state.users[v.pass.user_id];
     if (!user || user.banned) return { error: { status: 403, error: 'account not allowed to publish' } };
@@ -462,20 +464,22 @@ function createMarketServer(opts) {
       if (needCsrf && !aa.verifyCsrf(req, auth)) { sendJson(req, res, 403, { ok: false, error: 'invalid or missing CSRF token' }); return null; }
       return auth;
     };
-    if (rest === 'device' && req.method === 'POST') return send(await AG.start(agentIo, { slug: body.slug, secretHash: body.secret_hash, sender: R.senderOf(ip) }));
-    if (rest === 'token' && req.method === 'POST') return send(await AG.poll(agentIo, { deviceCode: body.device_code }));
+    // the kit asks for a code and for the answer, not a page: a browser always says where a page comes from (Origin), a program does not
+    if ((rest === 'device' || rest === 'token') && req.method === 'POST' && req.headers && req.headers.origin) return sendJson(req, res, 403, { ok: false, error: 'codes are asked for by a program, not by a web page' });
+    if (rest === 'device' && req.method === 'POST') return send(await AG.start(agentIo, { slug: body.slug, secretHash: body.secret_hash, sender: R.senderOf(ip), home: R.homeOf(ip) }));
+    if (rest === 'token' && req.method === 'POST') return send(await AG.poll(agentIo, { deviceCode: body.device_code, sender: R.senderOf(ip) }));
     if (rest === 'device/lookup' && req.method === 'POST') {
       const a = signedIn(true); if (!a) return;
-      return send(await AG.lookup(agentIo, { code: body.user_code, userId: a.user.id }));
+      return send(await AG.lookup(agentIo, { code: body.user_code, userId: a.user.id, handle: a.user.handle || a.user.name || '' }));
     }
     if (rest === 'device/decide' && req.method === 'POST') {
       const a = signedIn(true); if (!a) return;
       if (typeof body.approve !== 'boolean') return sendJson(req, res, 400, { ok: false, error: 'approve must be true or false' });
-      return send(await AG.decide(agentIo, { code: body.user_code, userId: a.user.id, approve: body.approve }));
+      return send(await AG.decide(agentIo, { code: body.user_code, userId: a.user.id, handle: a.user.handle || a.user.name || '', approve: body.approve }));
     }
     if (rest === 'passes' && req.method === 'GET') {
       const a = signedIn(false); if (!a) return;
-      return send({ ok: true, status: 200, body: { passes: await AG.list(agentIo, { userId: a.user.id }) } });
+      return send(await AG.list(agentIo, { userId: a.user.id }));
     }
     if (rest.startsWith('passes/') && req.method === 'DELETE') {
       const a = signedIn(true); if (!a) return;

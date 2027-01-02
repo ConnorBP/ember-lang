@@ -43,6 +43,7 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
   </section>
 
   <section id="enter" hidden>
+    <p>You are signed in as <b id="who"></b>. <span class="muted">A game your agent publishes appears in public under this name, and you answer for it.</span></p>
     <h2>The code your agent shows</h2>
     <label for="code" class="muted">Type it in here (it looks like WXYZ-1234):</label>
     <input id="code" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -54,7 +55,9 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
     <div class="card">
       <p>An agent asks to <b>publish and update ONE game</b>:</p>
       <p>Name: <code id="slug"></code></p>
-      <p>For <b id="mins">60</b> minutes. Nothing else: not your other games, not your account, not deleting anything. You can end it here at any time.</p>
+      <p>For <b id="mins">60</b> minutes. Nothing else: not your other games, not your account, not deleting anything. You can end it here at any time; an ended pass stops working everywhere within a minute. Signing out does NOT end it: end it here.</p>
+      <p>What the agent publishes appears in public under the name <b id="asname"></b>, and you answer for it. The game name above was chosen by whoever asked: it is not checked for you.</p>
+      <p id="isfree" class="muted" hidden>No game has this name yet, not even one that waits for review: the first thing the agent publishes makes it.</p>
       <p id="replaces" class="warn" hidden>This name is a game of YOURS that is already on the Market. The agent would REPLACE it with whatever it publishes. Say yes only if that is what you want.</p>
       <p class="muted">Asked <span id="ago">0</span> seconds ago. If that game name is not what you expected, say no.</p>
     </div>
@@ -84,6 +87,7 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     return fetch(API + path, opts).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'bad answer' }; }).then(function (j) { j.status = r.status; return j; }); });
   }
+  function me_name() { return $('who').textContent; }
   function renderPasses() {
     call('GET', '/agent/passes').then(function (j) {
       var box = $('passlist');
@@ -107,6 +111,7 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
     call('GET', '/auth/me').then(function (me) {
       if (me && me.authenticated) {
         csrf = me.csrf_token || '';
+        $('who').textContent = String((me.user && (me.user.handle || me.user.display_name)) || 'your account');
         show('signin', false); show('enter', true);
         renderPasses();
         return;
@@ -137,6 +142,8 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
       $('slug').textContent = String(j.slug);
       $('mins').textContent = String(j.minutes);
       $('replaces').hidden = j.slug_state !== 'yours';
+      $('isfree').hidden = j.slug_state !== 'free';
+      $('asname').textContent = String(j.handle || (me_name()));
       $('ago').textContent = String(j.asked_seconds_ago);
       $('decidemsg').textContent = '';
       show('decide', true);

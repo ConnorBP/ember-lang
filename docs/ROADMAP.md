@@ -4352,3 +4352,9 @@ Open points: `TODO.md`, same title.
 - **Why:** the owner's first game made with the kit was one file, its music poor, with no shader, and the editor did not see the tune.
 - **Built:** kit 1.5.0: a starter game in seven files, the skills `ember-music` and `ember-look`, `music` (notes as a picture, weak points in words), `login`/`publish` (device code, a pass for one game and one hour, the person's yes on `/agent/login`), `link` writes a play page, the `/agent/` page shortened with two games made this way. A link game keeps its saves.
 - **Open points:** `TODO.md`, "Agent kit round 4" (round 3 of the trials, the editor gap for reverb/glue/send/pad, the login page reviewed).
+
+## Agent sign-in repairs (2027-01-02)
+
+- **What is new:** kit 1.5.1. The agent sign-in holds up against a stranger and a busy address: made-up input costs no KV write, delete or list; every limit is a counter of its own; the codes of agents have their own count; the page says who is signed in, knows names that wait for review, and may not be framed; the kit refuses a site nobody agreed to and keeps its pass out of git and away from tests.
+- **Open points:** `TODO.md`, "Agent sign-in repairs" (a second look, the account menu link, the `ember-music` skill after the Music tool change).
+

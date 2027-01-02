@@ -1926,7 +1926,7 @@ async function handleAuthCallback(request, env, url) {
 // Publishes a cart. A new one is counted for its author from the first moment (see newCartsBeside); when it does not come about, no more.
 
 // ---- Agent passes: "let my coding agent publish one game" (rules in tools/market/agent_grants.cjs, shared with the local server) ----
-const AGENT_WRITE_SHARE = 0.15;   // of the day's writes that need no account: the codes of agents may use this part
+// (the codes of agents have counts of their own in agent_grants.cjs; the day's hard limit of writes of the whole site stands in mayWrite)
 function agentIo(kv, env, request) {
   return {
     now: () => Date.now(),
@@ -1935,16 +1935,16 @@ function agentIo(kv, env, request) {
     del: (key) => S.kvDelete(kv, key),
     list: async (prefix) => {
       const keys = await S.listKeys(kv, prefix, 50);
-      if (!keys) return [];
+      if (!keys) throw new Error('the list of passes cannot be read now');   // not []: an empty answer would say "no pass" while one still publishes
       const out = [];
       for (const k of keys) { const v = await S.getJson(kv, k.name); if (v) out.push(v); }
       return out;
     },
-    limit: (key, max, windowMs) => checkRateLimit(kv, key, max, windowMs),
-    mayWrite: (n) => S.mayWrite(kv, env, n, AGENT_WRITE_SHARE),
+    limit: (() => { const m = S.memoryOf(kv); const l = m.agentLimits || (m.agentLimits = AG.makeLimiter()); return l; })(),
+    mayWrite: (n) => S.mayWrite(kv, env, n, 1),
     // does the game name belong to nobody (free), to this person (yours) or to somebody else or to the site (others)?
     slugState: async (slug, userId) => {
-      const catalog = await loadMergedCatalog(env, request.url, false);
+      const catalog = await loadMergedCatalog(env, request.url, true, true);   // a game that waits for review or is hidden has its name too
       const hit = catalog.carts.find((c) => c.slug === slug);
       if (!hit) return 'free';
       return !hit.official && hit.owner_id && hit.owner_id === userId ? 'yours' : 'others';
@@ -1957,7 +1957,7 @@ async function agentPassPrincipal(request, env) {
   const h = request.headers.get('authorization') || '';
   if (!/^Bearer\s/i.test(h)) return null;
   const kv = env && env.EMBER_MARKET_KV;
-  const v = await AG.verify(agentIo(kv, env, request), h.replace(/^Bearer\s+/i, '').trim());
+  const v = await AG.verify(agentIo(kv, env, request), h.replace(/^Bearer\s+/i, '').trim(), R.senderOf(request.headers.get('cf-connecting-ip')));
   if (!v.ok) return { error: v };
   const { person: user } = await S.readPerson(kv, v.pass.user_id, (u) => isBootstrapAdmin(env, u.id, u.email, u.email_verified));
   if (!user || user.banned) return { error: { status: 403, error: 'account not allowed to publish' } };
@@ -1981,34 +1981,36 @@ async function handleAgent(request, env, pathname) {
     if (needCsrf && !verifyCsrf(request, auth)) return { res: jsonResp(403, { ok: false, error: 'invalid or missing CSRF token' }, request, env) };
     return { auth };
   };
+  // the kit asks for a code and for the answer, not a page: a browser always says where a page comes from (Origin), a program does not
+  if ((rest === 'device' || rest === 'token') && request.method === 'POST' && request.headers.get('origin')) return jsonResp(403, { ok: false, error: 'codes are asked for by a program, not by a web page' }, request, env);
   if (rest === 'device' && request.method === 'POST') {
     const b = await readJson();
     if (!b) return jsonResp(400, { ok: false, error: 'invalid JSON body' }, request, env);
-    return send(await AG.start(io, { slug: b.slug, secretHash: b.secret_hash, sender: R.senderOf(request.headers.get('cf-connecting-ip')) }));
+    return send(await AG.start(io, { slug: b.slug, secretHash: b.secret_hash, sender: R.senderOf(request.headers.get('cf-connecting-ip')), home: R.homeOf(request.headers.get('cf-connecting-ip')) }));
   }
   if (rest === 'token' && request.method === 'POST') {
     const b = await readJson();
     if (!b) return jsonResp(400, { ok: false, error: 'invalid JSON body' }, request, env);
-    return send(await AG.poll(io, { deviceCode: b.device_code }));
+    return send(await AG.poll(io, { deviceCode: b.device_code, sender: R.senderOf(request.headers.get('cf-connecting-ip')) }));
   }
   if (rest === 'device/lookup' && request.method === 'POST') {
     const who = await signedIn(true);
     if (who.res) return who.res;
     const b = await readJson();
     if (!b) return jsonResp(400, { ok: false, error: 'invalid JSON body' }, request, env);
-    return send(await AG.lookup(io, { code: b.user_code, userId: who.auth.user.id }));
+    return send(await AG.lookup(io, { code: b.user_code, userId: who.auth.user.id, handle: who.auth.user.handle || who.auth.user.name || '' }));
   }
   if (rest === 'device/decide' && request.method === 'POST') {
     const who = await signedIn(true);
     if (who.res) return who.res;
     const b = await readJson();
     if (!b || typeof b.approve !== 'boolean') return jsonResp(400, { ok: false, error: 'approve must be true or false' }, request, env);
-    return send(await AG.decide(io, { code: b.user_code, userId: who.auth.user.id, approve: b.approve }));
+    return send(await AG.decide(io, { code: b.user_code, userId: who.auth.user.id, handle: who.auth.user.handle || who.auth.user.name || '', approve: b.approve }));
   }
   if (rest === 'passes' && request.method === 'GET') {
     const who = await signedIn(false);
     if (who.res) return who.res;
-    return send({ ok: true, status: 200, body: { passes: await AG.list(io, { userId: who.auth.user.id }) } });
+    return send(await AG.list(io, { userId: who.auth.user.id }));
   }
   if (rest.startsWith('passes/') && request.method === 'DELETE') {
     const who = await signedIn(true);

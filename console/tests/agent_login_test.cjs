@@ -67,6 +67,7 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   const pass = JSON.parse(fs.readFileSync(passPath, 'utf8')).pass;
   check(w1.code === 0 && /"state":\s*"approved"/.test(w1.out) && !w1.out.includes(pass) && !w1.err.includes(pass) && !/epa1\./.test(w1.out + w1.err), 'login --wait: gets the pass; neither the text nor the JSON nor stderr holds it');
   check(mode(passPath) === '600' && !fs.existsSync(pendPath) && /^epa1\.[0-9a-f]{16}\.[0-9a-f]{16}\.[0-9a-f]{64}$/.test(pass), 'the pass is kept with mode 0600, the waiting code is gone, and it has the expected shape');
+  check(JSON.parse(w1.out).handle === 'alice' && JSON.parse(fs.readFileSync(passPath, 'utf8')).handle === 'alice', 'login --wait tells who the person is signed in as (alice): the game will appear in public under that name');
   const st = await kit(['login', '--status']);
   check(/there is a pass to publish "lampgame"/.test(st.out) && !st.out.includes(pass), 'login --status says a pass exists and does not show it');
 
@@ -116,7 +117,7 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   const bobEnd = await asPerson(bob, 'DELETE', '/api/v1/agent/passes/' + id);
   check(list.status === 200 && list.json.passes.length === 1 && bobList.json.passes.length === 0, 'the list shows the person their own pass and nobody else\'s');
   const still = await raw({ version: '1.1.0', version_code: 100010 });
-  check(bobEnd.status === 200 && (still.status === 200 || still.status === 201), 'control: another person "ending" that pass changes nothing (they only reach their own)');
+  check(bobEnd.status === 404 && (still.status === 200 || still.status === 201), 'control: another person "ending" that pass changes nothing (they only reach their own)');
   const noCsrfEnd = await http('DELETE', '/api/v1/agent/passes/' + id, undefined, { cookie: alice.cookie });
   const end = await asPerson(alice, 'DELETE', '/api/v1/agent/passes/' + id);
   const after = await raw({ version: '1.1.1', version_code: 100011 });
@@ -125,6 +126,52 @@ const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_gr
   check(p3.code === 1 && /pass is not valid/.test(p3.out), 'the kit says to ask the person again');
   const lo = await kit(['logout']);
   check(lo.code === 0 && !fs.existsSync(passPath), 'logout removes the pass from the folder');
+
+  console.log('-- repairs of the review: what the page and the kit say, and what a stranger cannot do');
+  check(/under the name "alice"/.test(p1.out), 'publish says under which name the game appears');
+  check(fs.existsSync(path.join(proj, '.ember-kit', '.gitignore')) && /^\*$/m.test(fs.readFileSync(path.join(proj, '.ember-kit', '.gitignore'), 'utf8')), 'a login without init keeps the folder out of git (.ember-kit/.gitignore holds "*")');
+  {
+    const lg = await http('GET', '/agent/login'), ix = await http('GET', '/agent/');
+    check(lg.headers.get('x-frame-options') === 'DENY' && /frame-ancestors 'none'/.test(lg.headers.get('content-security-policy') || ''), 'the page where a person says yes may not be shown in a frame (header)');
+    check(!ix.headers.get('x-frame-options'), 'CONTROL: the other pages of /agent/ have no such header (the starter game is shown in a frame on purpose)');
+    const carol = await person('carol');
+    const codes = [];
+    for (let i = 0; i < 30; i++) codes.push((await asPerson(carol, 'DELETE', '/api/v1/agent/passes/' + (i + 1).toString(16).padStart(16, '0'))).status);
+    check(codes.slice(0, 20).every((c) => c === 404) && codes.slice(20).every((c) => c === 429), 'ending passes that are not there: 404 for the first 20, then held back (' + codes.join(',') + ')');
+    const ls = [];
+    for (let i = 0; i < 30; i++) ls.push((await asPerson(carol, 'GET', '/api/v1/agent/passes')).status);
+    check(ls.slice(0, 20).every((c) => c === 200) && ls.slice(20).every((c) => c === 429), 'looking at the passes: 20 times, then held back');
+    const web = await http('POST', '/api/v1/agent/device', { slug: 'webgame', secret_hash: '1'.repeat(64) }, { origin: 'https://evil.test' });
+    const webPoll = await http('POST', '/api/v1/agent/token', { device_code: 'ABCD-EFGH.' + 'a'.repeat(64) }, { origin: 'https://evil.test' });
+    check(web.status === 403 && webPoll.status === 403, 'a code or a poll asked for by another web site (it has an Origin) is refused');
+    const prog = await http('POST', '/api/v1/agent/device', { slug: 'progame', secret_hash: '2'.repeat(64) });
+    check(prog.status === 200 && !!prog.json.user_code, 'CONTROL: the same start from a program (no Origin) gets a code');
+    const evil = await kit(['login', '--slug', 'evil'], { site: 'https://evil.example' });
+    const evilPub = await kit(['publish', 'game', '--title', 'X', '--summary', 'y'], { site: 'https://evil.example' });
+    check(evil.code !== 0 && /not the public site/.test(evil.out + evil.err) && !/could not be reached/.test(evil.out + evil.err) && evilPub.code !== 0 && !/could not be reached/.test(evilPub.out + evilPub.err), 'login and publish refuse a site nobody agreed to, before any request goes out (as every other command does)');
+    // a link in the game folder to the pass, and tests started from the folder above
+    const secretText = 'epa1.0123456789abcdef.fedcba9876543210.' + 'b'.repeat(64);
+    const hostile = fresh('hostile');
+    write(path.join(hostile, 'game', 'main.ember'), LAMP);
+    write(path.join(hostile, '.ember-kit', 'agent-pass.json'), JSON.stringify({ pass: secretText }));
+    fs.symlinkSync('../.ember-kit/agent-pass.json', path.join(hostile, 'game', 'notes.ember'));
+    const hk = await run(KIT, ['check', 'game'], { cwd: hostile, cache, site: SITE });
+    check(hk.code !== 0 && /not a game file/.test(hk.out + hk.err) && !(hk.out + hk.err).includes('b'.repeat(40)), 'a link NAME.ember that leads to the pass is not read as a game file, and nothing of it is printed (' + hk.code + ')');
+    const fine = fresh('fine');
+    write(path.join(fine, 'game', 'main.ember'), LAMP);
+    write(path.join(fine, 'game', 'extra.ember'), '// a part of the game\n');
+    const fk = await run(KIT, ['check', 'game'], { cwd: fine, cache, site: SITE });
+    check(fk.code === 0, 'CONTROL: a plain extra game file next to main.ember is read as before (' + fk.code + ')');
+    const above = fresh('above');
+    write(path.join(above, 'sub', '.ember-kit', 'agent-pass.json'), JSON.stringify({ pass: secretText }));
+    write(path.join(above, 'sub', 'b.test.mjs'), 'export const tests = { nothing() {} };\n');
+    write(path.join(above, 'game', 'main.ember'), LAMP);
+    write(path.join(above, 'tests', 'ok.test.mjs'), 'export const tests = { nothing() {} };\n');
+    const fromAbove = await run(KIT, ['test', 'sub/b.test.mjs'], { cwd: above, cache, site: SITE });
+    check(fromAbove.code !== 0 && /kit's own folder|kit\\'s own folder/.test(fromAbove.out + fromAbove.err), 'tests started from the folder above a project that holds .ember-kit do not run (the lock would open the pass) (' + fromAbove.code + ')');
+    const fromOwn = await run(KIT, ['test', 'tests/ok.test.mjs'], { cwd: above, cache, site: SITE });
+    check(fromOwn.code === 0, 'CONTROL: the same kind of test in a folder of its own runs (' + fromOwn.code + ' ' + (fromOwn.out + fromOwn.err).slice(0, 120).replace(/\n/g, ' ') + ')');
+  }
 
   console.log('-- no, floods, guessing');
   const l2 = await kit(['login', '--slug', 'lampgame']);
