@@ -1189,7 +1189,7 @@ int main(int argc, char** argv) {
     for (float a : {inf, -inf, nan}) for (float b : {0.5f, inf, nan, -7.25f})
       for (float v : {nz::noise2(a, b), nz::noise2(b, a), nz::noise3(a, b, 1.5f), nz::perlin2(a, b), nz::perlin3(b, a, a), nz::layers(4, 3, a, b, a)}) in = in && v >= 0.0f && v <= 1.0f;
     ok(in, "noise: an endless number and one that is not a number give a value from 0 to 1");
-    ok(nz::noise2(inf, 0.5f) == nz::noise2(far, 0.5f) && nz::noise2(-inf, 0.5f) == nz::noise2(-far, 0.5f) && nz::noise2(nan, 0.5f) == nz::noise2(0.0f, 0.5f), "noise: and it is the value of the farthest place, and of 0, on every machine");
+    ok(nz::noise2(inf, 0.5f) == nz::noise2(far, 0.5f) && nz::noise2(-inf, 0.5f) == nz::noise2(-far, 0.5f) && nz::noise2(nan, 0.5f) == nz::noise2(-far, 0.5f), "noise: and it is the value of the farthest place (the lowest for what is not a number, as a chip's clamp has it), on every machine");
     ok(std::isnan(inf - std::floor(inf)), "control: what stands past the whole number of an endless one is not a number, so it cannot be made a whole one as it is");
   }
   // ---- what the words of the walks remember does not go over into the next game ----

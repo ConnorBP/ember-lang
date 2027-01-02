@@ -181,7 +181,6 @@ valid_mat4_mul_realloc.ember	frontend
 valid_mat4_quat_one_rounding.ember	frontend
 valid_math_addons.ember	refused:native:acos_f64,native:asin_f64,native:fmod,native:hypot_f64,native:pow
 valid_math_extended.ember	refused:native:atan,native:atan2_f64,native:exp_f64,native:fmod_f64,native:log10_f64,native:log2_f64
-valid_math_float_bits.ember	refused:native:f32_bits,native:f32_from_bits,native:f64_bits,native:f64_from_bits
 valid_math_pow_f64.ember	refused:native:pow_f64
 valid_nested_try_catch.ember	refused:Throw,TryCatch
 valid_ns_enum_qualified.ember	refused:Throw,TryCatch
