@@ -59,7 +59,7 @@
   // one keeps its first. No storage, a full disk, a private window: nothing is kept, and every start is made from the text.
   //   ready(id)          a promise that settles when the entry is here or there is none (never an error, never longer than a second)
   //   offer(M, id)       before a cold load; id null: this game is not kept (a shared cart, a frame)
-  //   step(M, ms)        beside the running game, once nothing else is to do: makes its entry, a piece at a time. -1: nothing (left) to do
+  //   step(M, ms)        beside the running game: makes its entry, a piece at a time; 0: there is more to do, -1: nothing (left)
   const KEEP = 40, PREFIX = 'ember-made-', HOLD = 200000;   // (one of up to HOLD bytes stays at hand for the next time in the same visit: the launcher, above all)
   function made(build) {
     const have = new Map(), name = PREFIX + build;

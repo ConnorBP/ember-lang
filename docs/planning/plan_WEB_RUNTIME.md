@@ -70,14 +70,14 @@ Measured in turns, median of three, `?cart=ridge_run`: the first visit on the ch
 ## 6. C: no hitch in play
 
 - The other games are fetched ahead as bytes; they are checked and read when somebody opens one, with the browser's own SHA-256 beside the page's thread. A frame fetches none ahead.
-- The game's WebAssembly is made in slices: `WasmEmitJob` stops between two functions and goes on at the next picture. Every program of the conformance suite gives the same bytes in pieces as at once. The module carried its trap sites' names a second time, for tools; the console leaves them out (Cairnlight's 2,435 KB became 1,753).
+- The game's WebAssembly is made in slices: `WasmEmitJob` stops between two functions, while it reads them and while it emits them, and goes on at the next picture. The longest piece for Cairnlight was 60 ms and more on the PC, now it is about 10. Every program of the conformance suite gives the same bytes in pieces as at once. The module carried its trap sites' names a second time, for tools; the console leaves them out (Cairnlight's 2,435 KB became 1,753).
 - Opening a game joined its files four times (40 ms each for Cairnlight on the PC); the last few results are kept.
 
 ## 7. D: the compiled form of a game is kept
 
 The console on the handheld keeps the checked and lowered form of a game as an **image** (`console/core/cart_image.cpp`, plan_LONG_LAND 5.4b). The web page does so now, too:
 
-- After the first picture, when the game runs compiled, the module makes the image in small pieces (`ec_image_step`), and `EP.Load.made` puts it into a cache of the page's own, `ember-made-<digits of the program>`. Who leaves earlier has it finished when the page goes out of sight.
+- After the first picture the module makes the image in small pieces (`ec_image_step`, Cairnlight 90 ms in all on the PC), before it begins with the game's WebAssembly, which takes many times as long: who leaves after a few seconds has it the next time. `EP.Load.made` puts it into a cache of the page's own, `ember-made-<digits of the program>`. Who leaves even earlier has it finished when the page goes out of sight.
 - The next time the page offers it just before it loads the game (`ec_image_buffer`). It is used only when the switches, a mark of the text and a mark of every byte fit; otherwise the text is compiled as before. Images of other builds go when a build keeps its first.
 - Shipped games and the launcher only. Nothing in a frame, without storage, or when the disk is full.
 - **Made by the page, not sent by the site.** An image is two to three times as heavy over the line as its text (Ridge Run 99 KB and 44, Cairnlight 924 and 242): on a slow line it would cost a first visit more than it saves.
