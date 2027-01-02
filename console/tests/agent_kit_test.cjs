@@ -191,7 +191,8 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   {
     const frag = (/href="\.\.\/(#share=[^"]+)"/.exec(agentPage) || [])[1] || '';
     const dec = require(path.join(SITE_DIR, 'cart_share.js')).decodeHash(frag);
-    check(dec.ok && dec.project.files['main.ember'] === fs.readFileSync(path.join(P, 'game', 'main.ember'), 'utf8'), 'the page\'s "Play it here" is the very game init writes (make the link again with "link game" when the starter game changes)');
+    const written = fs.readdirSync(path.join(P, 'game')).filter((f) => /\.ember$/.test(f)).sort();
+    check(dec.ok && JSON.stringify(Object.keys(dec.project.files).sort()) === JSON.stringify(written) && written.length >= 7 && written.every((f) => dec.project.files[f] === fs.readFileSync(path.join(P, 'game', f), 'utf8')), 'the page\'s "Play it here" is the very game init writes, every file of it (make the link again with "link game" when the starter game changes)');
     const oo = await run(path.join(P, 'ember-kit.mjs'), ['play', 'game', '--offline', '--ticks', '5'], baseOpts(P));
     const c2 = fresh('cache'), P2 = fresh('project');
     await run(KIT, ['init'], { cwd: P2, cache: c2, site: SITE });

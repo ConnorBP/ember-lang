@@ -1319,7 +1319,7 @@ export async function cmdPlay(env, a) {
     const px = last.length / 3;
     for (let i = 0; i < last.length; i += 3) { const y = (0.299 * last[i] + 0.587 * last[i + 1] + 0.114 * last[i + 2]) / 255; sum += y; if (y > 0.4) light++; }
     const mean = Math.round(sum / px * 100), share = Math.round(light / px * 100);
-    if (share < 15 && mean < 25) lines.push('note: the last picture is very dark (mean light ' + mean + ' of 100; only ' + share + ' percent of it is light). A player sees only what is lit: at least a third of the picture, and all of it where the player looks, should be lighter than the middle of the palette (ember-look, "Not too dark").');
+    if (share < 10 && mean < 14) lines.push('note: the last picture is very dark (mean light ' + mean + ' of 100; only ' + share + ' percent of it is light). A player sees only what is lit: at least a third of the picture, and all of it where the player looks, should be lighter than the middle of the palette (ember-look, "Not too dark").');
   }
   lines.push('sound: ' + (g.sounds ? plural(g.sounds, 'sound') + ' started' : 'none started'));
   if (g.trace.length) {
@@ -2034,7 +2034,7 @@ fn new_drop(i: i64, y: i64) { rainx[i] = rnd(160); rainy[i] = y; speed[i] = 1 + 
 fn glow(x: i64, y: i64) -> i64 {
     let away = max_i64(abs_i64(x - px), abs_i64(y - py)) + min_i64(abs_i64(x - px), abs_i64(y - py)) / 2;
     let near = 100 - away * 80 / (22 + size * 6 + frame() / 4 % 3);
-    return clamp_i64(max_i64(near, flash * 7), 24, 100);
+    return clamp_i64(max_i64(near, flash * 7), 58, 100);
 }
 
 fn move_rain() {
@@ -2066,7 +2066,7 @@ fn weather() -> i64 { return min_i64(score / 150, 3); }
 
 fn set_palette() {
     // 16 colours of our own: night, moss, bark, fire (*n: how much a colour glows), rain
-    palette("07060f 141a2e 24303a 2f4a3a 4a7046 6e4a35 a8744a e8ecf0 4a1c1c d8431c*2 ff7d22*3 ffb03c*4 ffd670*5 fff2b8*6 fffbe8 8fd0f0");
+    palette("07060f 24304e 3a4f5e 3f6a4c 66a05a 7a5238 a8744a e8ecf0 4a1c1c d8431c*2 ff7d22*3 ffb03c*4 ffd670*5 fff2b8*6 fffbe8 8fd0f0");
 }
 
 fn draw() {
