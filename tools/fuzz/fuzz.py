@@ -53,7 +53,8 @@ def find_node():
 
 
 class Tools:
-    def __init__(self, build, a64=None, node=None, use_tw=True, use_wasm=True, mutant=0):
+    def __init__(self, build, a64=None, node=None, use_tw=True, use_wasm=True, mutant=0, interp_fault=0):
+        self.interp_fault = interp_fault   # a deliberate fault in the interpreter's decoder (the control of the feature "hot")
         self.mutant = mutant    # backend_conf_runner_mut --mutant N: an emitter with a deliberate fault (the control of the campaign)
         self.runner = os.path.join(build, "backend_conf_runner_mut" if mutant else "backend_conf_runner")
         self.tw = os.path.join(build, "math_matrix_runner")
@@ -135,6 +136,7 @@ def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
     """One pass setting: interp, jit, wasm (and a64). Returns (dict backend -> text, info)."""
     wasm = os.path.join(tmp, f"{tag}.wasm")
     mut = ["--mutant", str(tools.mutant)] if tools.mutant else []
+    mut += ["--interp-fault", str(tools.interp_fault)] if tools.interp_fault else ["--interp-audit"]
     if depth:
         mut += ["--depth", str(depth)]
     if budget:
@@ -202,6 +204,11 @@ def perturb(text):
     return text.replace("TRAP ", "TRAP x-", 1)
 
 
+def tw_lacks(line):
+    """The program uses something ember_cli does not offer its programs (a native of the test runner, growable lists): nothing to compare."""
+    return line.startswith("NO-OUTPUT") and ("unknown function" in line or "growable lists are not available here" in line)
+
+
 def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     """Run a program everywhere. Returns dict(status, diffs=[(signature, text)], lines, wasm_refused, first)."""
     res = {"status": "ok", "diffs": [], "lines": {}, "wasm_refused": None, "ran": set()}
@@ -260,7 +267,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
         res["lines"]["none@debug"] = per
         if want_tw and tools.use_tw and "interp" in per:
             twd = run_tw(tools, path, debug=True)
-            if twd.startswith("NO-OUTPUT") and "unknown function" in twd:
+            if tw_lacks(twd):
                 twd = None
             if twd is not None:
                 res["ran"].add("tw-debug")
@@ -304,7 +311,7 @@ def analyse(tools, path, tmp, configs=PASS_CONFIGS, want_tw=True):
     # (3) tree-walker
     if want_tw and tools.use_tw and base is not None:
         tw = run_tw(tools, path)
-        if tw.startswith("NO-OUTPUT") and "unknown function" in tw:
+        if tw_lacks(tw):
             tw = None                  # a math native: math_matrix_runner does not register them, so not run on the tree-walker
         elif not tw.startswith(("NO-OUTPUT", "TIMEOUT")):
             res["ran"].add("tw")
@@ -458,7 +465,7 @@ def one_seed(tools, seed, size, feats, outdir):
 
 
 def cmd_run(a):
-    tools = Tools(a.build, a.a64, mutant=a.mutant)
+    tools = Tools(a.build, a.a64, mutant=a.mutant, interp_fault=a.interp_fault)
     feats = [x for x in a.feature.split(",") if x] or None
     outdir = a.out
     os.makedirs(outdir, exist_ok=True)
@@ -612,6 +619,7 @@ def main():
     r.add_argument("--shrink-seconds", type=int, default=240)
     r.add_argument("--min-compared", type=int, default=0)
     r.add_argument("--mutant", type=int, default=0, help="run against backend_conf_runner_mut with fault N of the wasm emitter (1..22): it must be found")
+    r.add_argument("--interp-fault", type=int, default=0, help="run with fault N of the interpreter's decoder (interp_bc::BcFault): it must be found")
     r.add_argument("--floor", action="append", default=[], help="BACKEND=N: at least N programs must have run on that back end")
     r.add_argument("--max-reject-pct", type=float, default=None)
     f = sub.add_parser("file")

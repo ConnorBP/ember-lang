@@ -477,6 +477,7 @@ CallOutcome run_call(EwRun& r, int slot, uint32_t phase, int64_t budget) {
     RunScope scope(&r);
     try {
         StoreContextScope store_scope(&ectx);
+        const InterpHold hold(r.read->code->epoch);
         interpret_thin_i64_safe(*dispatch[size_t(slot)], dispatch, r.cg, &ectx, nullptr, 0, &trapped);
     } catch (const std::bad_alloc&) {
         trapped = true;

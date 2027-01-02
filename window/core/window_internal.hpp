@@ -155,6 +155,7 @@ struct Lowered {      // the code for the interpreter and for ew_compile; a run 
     std::vector<uint8_t> allow;
     std::unique_ptr<FnLayoutTable> fn_layouts;
     CodeGenCtx cg;                                // globals_base 0: a run has a copy with the address of its own block
+    InterpEpoch epoch;                            // neither these functions nor Reading::natives change any more
 };
 struct Reading {
     std::string source;

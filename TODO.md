@@ -2002,7 +2002,7 @@ Plan: `docs/planning/plan_EMBER_WINDOW.md`; contract: `window/core/ember_window.
 - [x] Package B, module: loader, `build_web.sh`, Node and workerd tests, changed logs, speed report, CI job.
 - [x] Package C, browser: WebGL2 host, input, loop, sound, the sample `arena.ember`, Chromium tests.
 - [ ] Later: games compiled ahead of time to their own `.wasm` (0.27 ms a step on the interpreter, 0.0035 ms compiled; the target is 0.1). The log has a bit for it.
-- [ ] Later, for the console too: elements of global arrays in the interpreter's bytecode (a trial gave 19 % on a game with 200 moving things; it changes `src/`, so the web modules must be rebuilt).
+- [x] Later, for the console too: elements of global arrays in the interpreter's bytecode (a trial gave 19 % on a game with 200 moving things; it changes `src/`, so the web modules must be rebuilt). Done with much more: "The interpreter gets faster" at the end.
 - [x] In `src/`, for every host (its own change, with the console's rebuild and stamp): `sema` looks for the nearest known name for every unknown one without any bound (2,000 unknown calls 6 s, one name of 400,000 letters over 40 s): a budget as in `window/core/sema_guard.hpp`, which can go then. Also quadratic: the locals and parameters of one function (50,000: 6 s natively), the `case` labels of one `switch` (40,000: 8 s). `window/tests/contract/hostile_sources.mjs` has the sources. (2027-01-01, `fix/lang-round-0101`: `src/suggest.hpp`, one allowance for all searches of a compile; `case` labels and local names are looked up in order n log n. `window/core/sema_guard.hpp` stays: it ends a compile after thousands of unknown names, which is the Window's own rule.)
 
 ## Ember Window: the three packages are one (2026-12-31, `feat/ember-window`)
@@ -2122,6 +2122,18 @@ What the player gets, how it is kept safe, costs and older programs: `docs/plann
 - [x] Decided (2027-01-01): `cairnlight_folk_test` holds the text of the game under 980,000 bytes (it is 923,616; the console takes 1,048,576).
 - [x] The bundler leaves the indentation out (64,795 bytes), and the editor shows the files with it: "Slim bundles", below.
 - [ ] The marks that lead to bundles know the last 32 places. Nobody has had more.
+
+## The interpreter gets faster (2027-01-01, `feat/interp-arrays`)
+What was measured, built and proved, with the numbers of every cart: `docs/planning/plan_INTERP_SPEED.md`.
+- [x] Counted first: which instructions, pairs and triples the 29 carts run (`tools/perf/interp_stats.py`, a build with `-DEMBER_INTERP_STATS=1`).
+- [x] Found by counting: 43 % of all instructions ran on the slow handlers, more than half of them by mistake since a repair of 30 December; every call walked over all blocks of the function and looked natives up by name; in the JavaScript fallback the loop was too large for V8's compiler.
+- [x] One address space for operands, loads and stores of locals gone; elements of global arrays and lists with their bounds check, compare and branch, the ends of loops, `a * b + c` in one instruction; call sites with a plan; no `try` on the way of a call.
+- [x] The gain of a tick, mean of all 29 carts: 4.3 times natively (1.4 to 8.3), 4.4 in the WebAssembly module (1.3 to 10), 27 in the JavaScript module (2 to 145). The least gain have carts whose time is the console's drawing (Cairnlight) or nearly nothing (`hello`). The modules grew by 1.5 % each.
+- [x] The same as before: results, units, traps and their places. Every cart tick by tick against the old interpreter and against the machine code, the language corpus on three back ends, random programs, hostile programs, random ThinIR against the canonical handlers; ten deliberate faults as controls.
+- [x] New tests: `interp_bytecode` (also as WebAssembly and JavaScript), `console_cart_interp`, `diff_fuzz_hot` and `diff_fuzz_hot_controls`, the size of the loop in the web gate (`tools/perf/fallback_loop_size.cjs`), the nightly fuzz run.
+- [ ] The estimates of a tick's cost in the browser still say 22 ns a unit for the interpreter (`kBrowserNsPerUnit` in `console/core/ember_console.hpp`, `editor.js`, the skill, two documents). Measure again on a phone and a slow PC, then change them together.
+- [ ] Look at the fallback on a real old browser or phone: measured was Node only.
+- [ ] Ember Window: its tests with this interpreter, and a step for 200 moving things measured again (`window/tests/speed/run.mjs`); the point about 0.1 ms in its own section waits for that number.
 
 ## The Language, a Round of Repairs (2027-01-01, `fix/lang-round-0101`)
 Details in `docs/ROADMAP.md`, "The Language: Texts in Order, and Traps Taken Away". Every repair has a script in `tests/lang` or a test beside it that fails with the compiler of before.

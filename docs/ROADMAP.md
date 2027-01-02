@@ -1277,7 +1277,7 @@ The native AArch64 JIT host is ported to Linux on branch `feat/linux-arm64-jit`,
   Gate: at most 12 instructions per `loop_overhead` iteration. (R1 and I1 above are marked SHIPPED for the IR and peephole levels; this is the emitter half.) **Dependency:** none. **Status:** TODO.
 - **Wider register pools** (GA-PERF-03, P1) — Allocate caller-saved registers to intervals that cross no call: SysV `rsi`/`rdi`/`r8`/`r9`, ARM64 `x12-x15`. The SysV pool is 4 registers today, so loop accumulators spill. **Dependency:** GA-PERF-02 for the full benefit. **Status:** TODO.
 - **Float register allocation** (GA-PERF-04, P1) — Floats are never allocated to registers (`regalloc.cpp:134`), so a one-pole DSP filter runs 7x slower than g++ and passes gain 0%. Add xmm/v-register pools and register-operand float ops, plus an `fdsp` bench path. **Dependency:** GA-PERF-02. **Status:** TODO.
-- **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** TODO.
+- **Interpreter rewrite** (GA-PERF-05, P1, keystone) — Per-call `unordered_map` VReg state and its allocations take more than 60% of cart time, and ThinInstr is 232 B. Pre-decode each validated function once into compact 16-24 B instructions with dense slot indices, one reusable VM stack, computed-goto dispatch natively and switch dispatch on wasm, and cmp+branch superinstructions. ThinIR stays the verified source. Gate: at least 5x on microkernels, with frame hashes and unit counts byte-identical. **Dependency:** none. **Status:** DONE (pre-decoding 2026-12-17; operands read where they lie, call plans and fused instructions 2027-01-01, measured on the carts: `docs/planning/plan_INTERP_SPEED.md`).
 - **Perf passes for console carts** (GA-PERF-06, P1) — Run one fixed, versioned perf pipeline in console `compile_inner` with per-function rollback; it cuts interpreter time 15-32%. Budget units are identical (charges are baked at lowering), and the pipeline version is recorded in cart metadata. **Dependency:** GA-COMP-03. **Status:** TODO.
 - **Budget metering charges real copies only** (GA-PERF-07, P1) — `a[i]` is charged `sizeof(a)/8`, so 1000 reads of a `u8[4096]` use 54% of a cart's 1M-unit tick budget (the budget is 2M since 2026-12-22, so 27%). Charge aggregate copy cost only where a copy actually happens, in `thin_lower`, `codegen.cpp` and the interpreter together. **Compat:** trap points move, so re-baseline the unit goldens; frame hashes are unaffected. Document the change in the console guide. **Dependency:** none. **Status:** DONE 2026-12-23 on `feat/urgent-fixes`.
 - **Guard cost** (GA-PERF-08, P2) — Keep the budget counter in a register inside a function, write arguments straight into ABI registers, and let callers pre-charge leaf callees. Gate: safety-on overhead ≤5% with identical unit totals. **Dependency:** GA-PERF-02/03. **Status:** TODO.
@@ -1363,7 +1363,7 @@ The user decided the following on 2026-12-17. Where these differ from the propos
 | 8 | Signed `.em` modules and a typed IR verifier | GA-SAFE-07 | queued |
 | 9 | `ssa` VReg range and `sccp` guard pass failures | GA-COMP-01/02 | queued |
 | 10 | Budget metering charges real copies only | GA-PERF-07 | done on `feat/urgent-fixes` |
-| 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | queued |
+| 11 | Interpreter rewrite (keystone for the web console, the handhelds and iOS) | GA-PERF-05 | done |
 | 12 | ARM64 stack arguments (AAPCS64) | GA-PLAT-01 | done (`feat/arm64-stack-args`) |
 | 13 | `--budget` and `--max-depth` CLI flags | GA-TOOL-01 | queued |
 | 14 | Win64 tree-walker: root the base of a GC access across a collecting index/RHS (P0 safety; found by GC-view review GCV-3) | GCV-3 | done (`fix/tw-gc-base-rooting`); `docs/ROADMAP.md#L1206` |
@@ -4217,6 +4217,17 @@ Open points: `TODO.md`, "Room in the shader texts".
 - **Next:** the belts of wave 5, for which 48 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: crates, lights, crops and bundles are things of the land".
+
+## The Interpreter Gets Faster (2027-01-01)
+
+- **What is new:** A game in the browser costs a quarter of the time from its first moment, before its compiled version is ready; shared links and community games, which stay on the interpreter, keep that. A browser without WebAssembly, where most games needed 4 to 40 ms a tick, needs under 1 ms for nearly all of them.
+- **How:** an instruction reads a local, a constant or a register where it lies and writes its result where it belongs; what the carts run most often together (an element with its bounds check, a compare with its branch, the end of a loop) is one instruction. What a program means, costs and reports has not changed by a unit or a letter.
+- **Lesson about counting first:** the order was "give array elements their own instructions". The counts said that every fourth instruction did not run on its fast path at all, because of a repair made two days earlier that was right and far too wide. Making that one test exact gave 1.3 to 1.5 times; the array elements are 4.5 % of what runs now.
+- **Lesson about limits nobody tells you:** V8 compiles no function above a certain size to fast code and says nothing. The interpreter had crossed that line in the JavaScript fallback long ago. A check of the built file holds it now.
+- **Lesson about proofs:** programs made by the lowering never show what the lowering never makes. Random ThinIR against the slow, plain handlers found four faults in the new decoder.
+- **Lesson about what is left in:** three fused instructions were built, counted and taken out again, because each saved less than a hundredth.
+
+Open points: `TODO.md`, "The interpreter gets faster".
 
 ## The Language: Texts in Order, and Traps Taken Away (2027-01-01)
 

@@ -45,8 +45,17 @@ python3 tools/fuzz/fuzz.py file --build build p.ember                           
 python3 tools/fuzz/fuzz.py shrink --build build --out small.ember p.ember
 # the AArch64 JIT, slower (about 1 program a second):
 python3 tools/fuzz/fuzz.py run --build build --a64 "qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib build_a64/backend_conf_runner" --seed 1 --count 200
-ctest -R diff_fuzz            # the four CI tests
+ctest -R diff_fuzz            # the six CI tests
 ```
+
+## Programs in the shape of inner loops (`--feature hot`)
+
+`gen_hot.py` makes other programs than `gen.py`: what the decoder of the interpreter (`src/thin_interp_bc.hpp`) puts together. Elements of global, local and
+list arrays with indexes in range, one past the end, negative and so large that index times size wraps round; loops whose limits lie in locals, globals
+and constants or change on the way; compares joined with `&&` and `||`; values that are read before and after something writes their place. Nothing of it
+is refused by the WebAssembly emitter, so every program is compared on all three back ends. With `--interp-fault N` the decoder has a deliberate fault
+(`interp_bc::BcFault`) that must be found; without it every decoded function is audited on the way (`--interp-audit` of `backend_conf_runner`).
+Random ThinIR, which holds what no program of the language can, is in `tests/interp_bytecode_test.cpp`.
 
 Exit 0: no difference. 1: a difference (the shrunk programs are in `--out` as `diff_<seed>_<hash>.ember` with a `.txt` next to them).
 2: the harness failed (too few programs compared, too many rejected by the front end, a missing tool).

@@ -74,6 +74,7 @@ constexpr size_t kMaxCartInstrs = size_t(1) << 19;
 enum Status { kRunning = 0, kTrapped = 1, kIdle = 2 };
 
 struct Module {
+    InterpEpoch epoch;   // neither the functions nor the natives change once the module stands (a hot swap makes a new one)
     std::vector<ThinFunction> thfs;
     std::vector<ThinCallFacts> call_facts;   // of thfs, one each
     InterpDispatch dispatch;
@@ -1044,6 +1045,7 @@ CallOutcome run_slot(Module& m, int slot, int64_t budget, const char* phase) {
     try {
         ActiveCtxScope scope(&ectx);
         StoreContextScope store_scope(&ectx);   // GA-SAFE-03: stores charge this call's quota
+        const InterpHold hold(m.epoch);
         out.value = interpret_thin_i64_safe(*m.dispatch[slot], m.dispatch, m.ctx, &ectx, nullptr, 0, &trapped);
     } catch (const std::exception& e) {
         trapped = true;

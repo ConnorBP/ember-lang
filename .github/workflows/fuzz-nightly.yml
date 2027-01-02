@@ -52,6 +52,15 @@ jobs:
           echo "first seed $SEED, $MINUTES minutes, features '${FEATURES}'"
           python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds $(( MINUTES * 60 )) \
             --jobs "$(nproc)" --feature "${FEATURES}" --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
+      - name: Fuzz the shape of inner loops and random ThinIR (the interpreter's decoded instructions)
+        env:
+          SEED_IN: ${{ github.event.inputs.seed }}
+        run: |
+          SEED=${SEED_IN:-$(( 10000000 + ${GITHUB_RUN_NUMBER} * 1000000 ))}
+          cmake --build build_fuzz -j "$(nproc)" --target interp_bytecode_test
+          build_fuzz/interp_bytecode_test --from "$SEED" --seeds 400000
+          python3 tools/fuzz/fuzz.py run --build build_fuzz --seed "$SEED" --count 100000000 --seconds 900 \
+            --jobs "$(nproc)" --feature hot --out fuzz_out --shrink-seconds 300 --max-reject-pct 3
       - name: Keep the programs of any difference
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
