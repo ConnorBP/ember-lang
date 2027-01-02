@@ -98,6 +98,7 @@ function cartSource() {
         save(40, sum);
     }
     save(41, vox_saved());
+    save(44, blob_info(9, 2));
     save(42, vox_ready());`;
   s = s.replace('@on_tick\nfn tick() {', '@on_tick\nfn tick() {' + add);
   // the example builds with B and digs with SELECT itself: switched off here, so that only the builder above changes the world
@@ -572,7 +573,7 @@ const LAST = (refuse) => '(function(){ window.__drop = window.__dead = false; wi
 async function lastMoment(at, refuse, label) {
   let c = await startPage({ beforeLoad: LAST(refuse), at, label });
   await build(c); await build(c);
-  const stored = await waitTicking(c, 'EP.App.M._ec_reg_saved() === 0 && EP.App.M._ec_blob_pending(9) === 0 && window.__open === 0', 40000);
+  const stored = await waitTicking(c, 'EP.App.M._ec_reg_saved() === 0 && EP.App.M._ec_blob_pending(9) === 0 && window.__open === 0 && EP.App.M.HEAP32[(EP.App.M._ec_saves() >> 2) + 44] === EP.App.M._ec_blob_counter(9)', 40000);   // (the last: the store has answered for the newest save. Between the moment a save is taken and the moment its write begins nothing is pending and nothing is open)
   check(stored, label + ': two pieces are stored');
   const before = { sum: await sum(c), big: 2 };
   await c.ev('window.__drop = true; EP.App.step(32, 4); EP.App.step(0, 2); window.dispatchEvent(new Event("pagehide")); (async function () { for (var i = 0; i < 20; i++) await null; window.__dead = true; })()');
