@@ -108,7 +108,8 @@ await section('files', async () => {
   await ev(`window.__tab = ${tab(1)}; EP.App.editor().ext.apply(0, 0, ${JSON.stringify('fn broken( {\n')}, 0, 0, 'type')`);
   let lost = ''; try { await S.pressEl(tab(1), 'the tab ' + b, { hold: HOLD, answer: 1500, during: () => ev("EP.App.compile('edit')") }); } catch (e) { lost = e.message; }
   check(await wait("document.querySelector('#fileTabs .ft-err')", 10000) && (await ev('!window.__tab.isConnected')), 'files: the compile found the error and the strip was drawn anew with its count');
-  check(lost === '' && (await active()) === b, 'files: the press on the tab ' + b + ' while that compile ran opens the file (' + (await active()) + ') ' + lost.slice(0, 200));
+  // what counts is the file: when the strip is drawn anew between down and up, the click falls on the new tab of the same file, and press() calls the old one lost
+  check(await wait('EP.App.session().active === ' + JSON.stringify(b), 5000), 'files: the press on the tab ' + b + ' while that compile ran opens the file (' + (await active()) + ') ' + lost.slice(0, 200));
 });
 
 await section('phone', async () => {
