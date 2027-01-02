@@ -499,7 +499,8 @@ async function inMenu(label, glance) {
   await c.ev('EP.App.step(0, 90)');
   const up = await slot(c, 41);
   await closeTab(c);
-  const d = await start('', label + ', looked at again');
+  const d = await openTab('');   // (the page comes up with the cart that has the menu; then the small cart as it was, which loads at its start)
+  check(await wait(d, PAGE_UP + ' && EP.App.state.cartId === "hello"'), 'the page is up (' + label + ', looked at again)');
   await typed({ c: d, text: SRC });
   const after = await number(d);
   await closeTab(d);
