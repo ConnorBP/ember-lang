@@ -44,7 +44,7 @@
     [/^(invalid JSON body|missing cart source string|invalid kind|sha256 mismatch|icon_sha256 mismatch)$/, 'The game did not arrive whole. Press the button again. If it happens twice, reload this page: what you typed stays.', '', 'again'],
     [/^(empty cart source)$/, 'There is no code in this game yet. Write some, then publish.'],
     [/^source contains NUL byte$/, 'There is a sign in the code that no game may have (an empty byte, often from a copied file). Type the last line you pasted by hand.'],
-    [/^(invalid slug)$/, 'The address has only small letters, digits, - and _, and begins with a letter.', 'slug'],
+    [/^invalid slug( path)?$/, 'The address has only small letters, digits, - and _, and begins with a letter.', 'slug'],
     [/^(bootloader releases must use slug|reserved bootloader slug)/, 'This name belongs to the menu of the console. Give your game another title.', 'title'],
     [/^invalid title$/, 'The title needs 1 to 32 letters, digits and signs, without emoji.', 'title'],
     [/^invalid summary$/, 'The sentence can have up to 140 letters, digits and signs, without emoji.', 'line'],
@@ -52,12 +52,12 @@
     [/^invalid tag$/, 'Choose what kind of game it is.', 'kind'],
     [/^invalid author$/, 'The name of your account cannot be shown in the Market: it needs 1 to 20 plain letters and digits. Change it where you sign in, then sign in again.'],
     [/^this author name is reserved$/, function (a) { return 'The name ' + (a.name || 'of your account') + ' is kept for the makers of Ember Pocket. Sign in with another account to publish.'; }],
-    [/^(invalid version|invalid version_code|version_code must be greater than)/, 'There is a newer version in the Market already, perhaps from another window. Press the button again to publish this one after it.', '', 'again'],
+    [/^(invalid version|invalid version_code|version_code must be (strictly )?greater than)/, 'There is a newer version in the Market already, perhaps from another window. Press the button again to publish this one after it.', '', 'again'],
     [/^invalid min_runtime_version$/, 'The line @cart.min_runtime_version in your code needs a whole number, such as 10000.'],
     [/^shell must be/, 'Choose the handheld again, under Details.', 'shell'],
-    [/^(invalid icon_bmp_base64|bad base64 icon|invalid BMP|BMP |truncated BMP|invalid 8-bit BMP)/, 'The picture did not arrive well. Take another one.', 'picture'],
-    [/^official cart requires official signature$/, function (a) { return a.title + ' is a game of the Ember Pocket team. Give yours another title.'; }, 'title'],
-    [/^(invalid Ed25519 signature|an official release must also be signed|official carts require admin|bootloader releases require official)/, 'Official games are not published from this page: they are signed first, with the signing tool.'],
+    [/(^icon |icon_bmp_base64|base64 icon|\bBMP\b)/, 'The picture did not arrive well. Take another one.', 'picture'],
+    [/^official cart (requires|can only be updated with)/, function (a) { return a.title + ' is a game of the Ember Pocket team. Give yours another title.'; }, 'title'],
+    [/^(invalid Ed25519 signature|an official release must also be signed|official carts require admin|bootloader releases require)/, 'Official games are not published from this page: they are signed first, with the signing tool.'],
     [/^a community cart of this name is in the store behind/, 'A player\'s game of the same name stands behind this one. Take that one off in Admin first, then publish.'],
     [/^cart slug is owned by another author$/, function (a) { return 'Somebody else has a game called ' + a.title + '. Give yours another title.'; }, 'title'],
     [/^this name is kept for a game of the site/, function (a) { return a.title + ' comes with Ember Pocket. Give yours another title.'; }, 'title'],
@@ -206,6 +206,7 @@
       var cardHost = h('div'); left.appendChild(cardHost);
       var small = h('p', 'pb-small'); left.appendChild(small);
       body.appendChild(left); body.appendChild(right);
+      if (env.marketHost && env.marketHost()) right.appendChild(h('p', 'dlg-warn', 'This goes to ' + env.marketHost() + ', another Market than the Ember Market.'));
 
       function field(key, label, input, hint) {
         var f = h('div', 'pb-field'), l = h('label', '', label), id = 'pb-' + key;

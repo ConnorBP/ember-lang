@@ -383,7 +383,7 @@ async function sectionLinks() {
   check(!/searchParams\.get\('market'\)/.test(read('web/console/admin/admin.js')), 'links: /admin/ takes no market address from the link');
   const pub = read('web/console/auth_publish_ui.js');
   check(/verifyOfficial/.test(pub) && /official: typeof opts\.verifyOfficial === 'function'/.test(pub), 'links: the Market list takes OFFICIAL from the console check, not from the server field');
-  check(/Market host: /.test(pub) && /opts\.marketHost/.test(pub), 'links: the Market window names a Market that came from a link');
+  check(/'Another Market: ' \+ opts\.marketHost/.test(pub) && /leaveMarketHost/.test(pub) && /signs you in at ' \+ opts\.marketHost/.test(pub) && /env\.marketHost\(\)/.test(read('web/console/ui_publish.js')), 'links: the Market window, the sign-in and the publish page name a Market that came from a link, and the window leads back to ours');
   const app = read('web/console/app.js');
   check(/settleForeignMarket\(\)/.test(app) && /askForeignMarket/.test(app) && /verifyOfficial:/.test(app), 'links: the page asks before using a foreign Market and wires the console check');
 

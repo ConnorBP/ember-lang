@@ -74,6 +74,7 @@ html.ph { --tap: 44px; }
 .dlg-text { margin: 4px 0 14px; white-space: pre-line; font: 400 15px/1.5 var(--read); overflow-wrap: anywhere; }
 .dlg-note { margin: 4px 0; color: var(--muted); font: 400 13.5px/1.45 var(--read); overflow-wrap: anywhere; }
 .is-bad { color: var(--bad); } .is-ok { color: var(--good); }
+.ep-mkt-strange { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, #ffb53d 22%, var(--page)); }
 .dlg-warn { margin: 4px 0 12px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, #ffb53d 22%, transparent); font: 400 14px/1.45 var(--read); }
 .dlg-field { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 14px; font: 700 13.5px var(--sans); }
 .dlg-input { box-sizing: border-box; width: 100%; min-height: max(var(--tap), 38px); padding: 7px 12px; border: 1px solid color-mix(in srgb, var(--text) 28%, transparent); border-radius: 8px; background: var(--ed-bg); color: var(--ed-text); font: 400 15px/1.35 var(--read); }

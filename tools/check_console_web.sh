@@ -282,6 +282,9 @@ wave1_music_wasm_and_fast() {
   # market_words_test: the second signature of a release (over its words) on the web client, from the committed module (skipped with a line while the module predates the call)
   node "$ROOT/console/tests/market_words_test.cjs" "$ROOT" "$ROOT/web/console/ember_console.js" > "$LOGDIR/market_words.log" 2>&1 || { show_log 40 "$LOGDIR/market_words.log"; echo "::error::market_words_test failed"; sub_rc=1; }
   grep -q '^market_words_test: PASS' "$LOGDIR/market_words.log" || { show_log 20 "$LOGDIR/market_words.log"; echo "::error::market_words_test printed no PASS line"; sub_rc=1; }
+  # publish_words_test: every answer of the Market to a game that is sent has a sentence of its own on the publish page; node only
+  node "$ROOT/console/tests/publish_words_test.cjs" "$ROOT" > "$LOGDIR/publish_words.log" 2>&1 || { show_log 40 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test failed"; sub_rc=1; }
+  grep -q '^publish_words_test: PASS' "$LOGDIR/publish_words.log" || { show_log 20 "$LOGDIR/publish_words.log"; echo "::error::publish_words_test printed no PASS line"; sub_rc=1; }
   # market_auth_admin_test: SSO OAuth/PKCE, CSRF, session tamper, ownership, bans, Admin API & stats parity (Node + Pages Functions), and Web AuthPublishUi helpers
   node "$ROOT/console/tests/market_auth_admin_test.cjs" "$ROOT" > "$LOGDIR/market_auth_admin.log" 2>&1 || { show_log 40 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test failed"; sub_rc=1; }
   grep -q '^market_auth_admin_test: PASS$' "$LOGDIR/market_auth_admin.log" || { show_log 20 "$LOGDIR/market_auth_admin.log"; echo "::error::market_auth_admin_test printed no PASS line"; sub_rc=1; }

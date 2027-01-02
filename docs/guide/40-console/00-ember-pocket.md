@@ -1,8 +1,9 @@
 # Ember Pocket: the retro console
 
-Ember Pocket (model EP-16) is a tiny pretend handheld that runs ember carts in your browser. A cart is one
-`.ember` file. You edit it in the page and the console recompiles about 450 ms after you stop typing, then
-hot-swaps the new code into the running game without a page reload.
+Ember Pocket (model EP-16) is a tiny handheld that lives in your browser. You play games on it, and you make them:
+the code of the game stands beside it, and what you change runs in the game about half a second after you stop
+typing, without starting it again. In the guide a game is also called a *cart*, as on the handhelds of old. A cart is one
+`.ember` file, or several that belong together.
 
 - **Screen:** 160 x 144 pixels, 16 colours (the console palette, or the 16 your cart picks with `palette`), drawn at a fixed 60 Hz.
 - **Sandboxed:** a cart has no files, no strings (only string literals, passed straight to a native), no
@@ -10,18 +11,26 @@ hot-swaps the new code into the running game without a page reload.
 - **Fair:** every tick has a work budget. A runaway loop traps (stops with a message and a line number); it
   cannot freeze the page.
 
-This page is for people writing carts. Four carts ship with the console: `HELLO` (a short starter),
-`LAST EMBER` (a complete endless runner you can remix), `HOMEFIRE` (a cosy house-and-pet game you can remix) and
-`WARMLINGS` (a swap-and-merge puzzle with friends who live on the board, which you can remix).
-Pick any of them in the toolbar, or browse and publish community carts via the Bootloader `MKT` tab and **Share > Publish to Market** (see [Cart Market & Signing Guide](12-cart-market.md)).
+**Begin here.** The button with the game's name, over the code, opens the list of games: **New game** makes one of your
+own, and every game that comes with the console can be opened, read and changed. Good ones to begin with: `HELLO` (a short
+starter), `LAST EMBER` (a complete endless runner), `HOMEFIRE` (a cosy house-and-pet game) and `WARMLINGS` (a swap-and-merge
+puzzle with friends who live on the board). **Share** gives your game to others: as a link, or in the Market (see the
+[Market guide](12-cart-market.md)).
+
+| On the page | What is there |
+|---|---|
+| The row with the game's name | Pause, Restart, **Share**, and a menu of the three dots: the original back, Download, Keep playing while I edit, the interpreter, About |
+| The tabs under it | **Code**, **Sprites**, **Map**, **Palette**, **Music**, **Saves**, **Docs** and **Log** (it shows a mark when something is wrong) |
+| The buttons on the handheld | the keys (?), the sound (or the key M), and the look of the screen with the volume |
+| On a phone | the same, in the bar at the bottom: Play, Code, Saves, Docs and **More** |
 
 **Install it as an app.** The published site is a Progressive Web App. Chrome, Edge and other browsers offer Install in the
 address bar or the menu, and on an iPhone or iPad Share > Add to Home Screen does the same. The installed app opens in its own
 window and, once it has loaded, runs offline: every cart, the editor and the Docs are kept on the device. Only the web font needs
 the network, and without it the page uses your system fonts. A new version of the page takes over the next time you open the app,
 never while a game is running. Saves stay per address (section 8): on a computer or an Android phone the installed app shares
-them with the browser, but Safari keeps a Home Screen app's data apart, so move saves with **Saves > Export save file** and
-**Import save file**. A copy of the page on another address, or one run from a dev server, is an ordinary page and not an app.
+them with the browser, but Safari keeps a Home Screen app's data apart, so move saves with **Saves > Save them to a file** and
+**Bring in a file**. A copy of the page on another address, or one run from a dev server, is an ordinary page and not an app.
 
 ## 1. The shape of a cart
 
@@ -56,7 +65,7 @@ fn tick() {
 
 | Annotation | When it runs | Notes |
 |---|---|---|
-| `@entry` | once per **cold start** (page load, Reset, switching carts, or turning Keep state off) | optional; may return an integer or bool: `<= 0` declines to start |
+| `@entry` | once per **cold start** (page load, Restart, switching carts, or turning off **Keep playing while I edit**) | optional; may return an integer or bool: `<= 0` declines to start |
 | `@on_reload` | after every **hot swap** | optional; no arguments; use it to redefine sprites |
 | `@on_tick` | every frame, 60 times a second | optional but expected; without it nothing runs each frame |
 
@@ -66,7 +75,7 @@ Only one function may carry each annotation. A coroutine (`yield`) function cann
 
 - A hot swap **keeps the current values of every non-`const` global**. The running game carries on.
 - Function bodies, `const` values and sprite art (through `@on_reload`) change immediately.
-- A changed global **initializer** (`global speed: i64 = 384` becomes `400`) takes effect only after Reset,
+- A changed global **initializer** (`global speed: i64 = 384` becomes `400`) takes effect only after Restart,
   because the global keeps its current value. Make a value live-tunable by declaring it `const`.
 - Changing a global's type, size or struct layout resets just that global. This includes adding, removing,
   reordering or retyping a field of a struct used in a fixed array (editing `struct Haz` resets `hz: Haz[8]`),
@@ -80,7 +89,7 @@ Only one function may carry each annotation. A coroutine (`yield`) function cann
   of every frame (see Depth, in section 3).
 - If the code compiles but **traps** while running, ticking stops, the screen shows `TRAP` with the message
   and a line number, and you choose **Resume** (when the trap came from `@on_tick` or `@on_reload`) or
-  **Reset**. Editing to a fix swaps it in and clears the trap automatically.
+  **Restart**. Editing to a fix swaps it in and clears the trap automatically.
 
 ## 2. The screen and the palette
 
@@ -111,7 +120,7 @@ palette**: every cart starts in it, and a cart that never calls `palette` looks 
 greens, purples or a cold night can register its own 16 colours at start-up (see Palette in section 3); the numbers
 0 to 15 stay what the drawing calls use, only the colour shown for each changes.
 
-**The screen.** The player picks the look with the Screen button: Off, Crisp, Soft LCD (the default) or Warm
+**The screen.** The player picks the look with the button for screen and sound on the handheld: Off, Crisp, Soft LCD (the default) or Warm
 glow. Crisp is clean pixels with a tight halo on SPARK and GLOW; Soft LCD adds a faint cell grid, a vignette and soft
 halos; Warm glow makes the whole fire ramp glow. They never change a stored colour, so `pget` and the framebuffer are
 the same in every look. **Off is the exact palette above**, with nothing added. A cart cannot choose the look, but it
@@ -239,8 +248,8 @@ the same at every level, and `pal` and `backlight` compose (`pal` picks the colo
 
 - **The last call in a tick wins.** The screen has one backlight, read after the tick. Set it once per frame, or
   when the scene changes. There is no getter; keep the level in a global if you need it.
-- **A hot swap and a trap keep it; a cold start resets it.** Reset, a forced cold load and a crash then Reset all
-  restore 100. So if you delete your `backlight` line, the screen stays dim until Reset: set it every frame, or in
+- **A hot swap and a trap keep it; a cold start resets it.** Restart, a forced cold load and a crash then Restart all
+  restore 100. So if you delete your `backlight` line, the screen stays dim until Restart: set it every frame, or in
   `@on_reload`. The IDE shows a "backlight N%" chip once the level has stayed under 15 for a second.
 - **The text dims with the rest.** The HUD is part of the screen, so keep the level at 55 or more while text must
   be read (the player's Floor setting does the same for them).
@@ -279,7 +288,7 @@ the only way to put more than 16 colours' worth of range on one screen: a room a
   the default: the pixel follows the backlight. A pixel with a level shows at that level whatever the backlight.
 - **Call `light(-1)` before `cls`** unless the whole screen should be lit: `cls` fills the plane with the current
   level, so a `light(100)` left over from the HUD would make the next frame's background a light.
-- **State.** A hot swap and a trap keep the plane and the level. A cold start (Reset, a forced cold load) turns
+- **State.** A hot swap and a trap keep the plane and the level. A cold start (Restart, a forced cold load) turns
   the plane off again. `pget`, the stored colours and the frame hash are not affected.
 - A cart function named `light` is no longer called (the name is a native), like `backlight`.
 
@@ -323,13 +332,13 @@ console palette.
 - **One set of colours per shown frame.** The last call in a tick wins. The change moves every pixel of a slot, HUD
   text included, so a game that draws its sky and its text in one slot cannot darken one of them. `backlight` stays
   the plain dimmer and `light` the tool for a lit area in a dark room.
-- **When the colours reset.** A launch, Reset, a cart switch, a return to the launcher and a recovery after a crash
+- **When the colours reset.** A launch, Restart, a cart switch, a return to the launcher and a recovery after a crash
   all start in the console palette, then `@entry` sets the game's own. A hot swap keeps the colours and then runs
   `@on_reload` (call your `palette` there too); if the new source no longer calls `palette`, `palette_fade` or
   `palette_set`, the console palette comes back. A trap freezes the colours with the picture. Saves are never touched:
   a game that offers a choice of colour schemes saves its own number.
 - **Calm.** With Calm on, the screen moves each shown colour at most 16 of 255 per frame, so a palette change is a
-  16-frame fade and cannot flash. A launch, Reset or reboot never fades in from the previous colours. With Calm off a game
+  16-frame fade and cannot flash. A launch, Restart or reboot never fades in from the previous colours. With Calm off a game
   may cut hard, as it can with `cls`. A palette change costs one draw, like any other change of the picture.
   Calm also limits flashing in the picture itself, in two ways. The brightness limiter lets the mean light of the screen
   rise by at most 1.5% a frame. The colour guard looks at the mean colour of every 8 by 8 block: when the colour of at
@@ -924,9 +933,10 @@ the source: the editor only changes the text between the `r"""` and the closing 
 that text by hand at any time.
 
 **Open it.** Put the caret inside a `sprite(r"""...""", id)` call. An **Edit pixels** chip appears at the top
-right of the block. Press it, or press **Alt+P** in the code (on a Mac, Option+P), or press the **Sprite**
-button in the toolbar. With the caret outside any sprite, the button and Alt+P open the **New** form instead.
-**Close** or Esc shuts the editor and puts focus back where you opened it: in the code, or on the Sprite button (on a touch screen always the button, so the keyboard stays down).
+right of the block. Press it, or press **Alt+P** in the code (on a Mac, Option+P), or open the **Sprites**
+tab: it shows every sprite of the game as a picture, with its number, and a press on one opens it. **New sprite** there asks only
+for the size. With the caret outside any sprite, Alt+P opens that tab.
+**Close** or Esc shuts the editor and puts focus back where you opened it: in the code, or among the sprites.
 
 **Draw.** Pick a colour from the 16 swatches (`0` to `f`) or the clear swatch (`.`), then paint on the canvas.
 Every stroke is written to the text when you lift the pen, and the game shows it at once if the cart loads
@@ -949,7 +959,7 @@ The canvas zooms with **+** and **-**, or with Ctrl+wheel and a two-finger pinch
 the view, scroll or drag with two fingers to move around. **Grid** shows the pixel lines.
 
 **Undo.** The editor's **Undo** and **Redo** step through this sprite's own strokes, one stroke at a time.
-They never undo your code. The toolbar Undo still undoes everything, and the editor follows it. The history
+They never undo your code. The Undo over the code still undoes everything, and the editor follows it. The history
 keeps the last 1,000 steps and every stroke is a step, so after a long painting session the oldest code edits
 are no longer in Undo.
 
@@ -985,7 +995,7 @@ that no `sprite()` call uses yet. It then adds a whole new `sprite(...)` call. Y
 **after this sprite**, **with the other sprites** or **at the caret**. The form starts on the first place that
 fits: after this sprite when you press New while a sprite is open, otherwise with the other sprites. The form
 tells you when the place will not hot-swap: a call inside `@on_tick` is parsed 60 times a second, and a call that
-`@on_reload` does not reach shows new art only after Reset. The new call does not draw anything by itself. Add
+`@on_reload` does not reach shows new art only after Restart. The new call does not draw anything by itself. Add
 a `spr(id, x, y, 0)` call where you want to see it.
 
 **Editing text by hand.** The editor opens any sprite the game accepts. If you wrote it on one line, or with
@@ -1003,7 +1013,7 @@ exactly this layout:
 - The closing `"""` sits on its own line, after only spaces or tabs.
 
 **The swatches show the raw palette.** The colours in the editor, in its two previews and in its swatches are
-the palette as it is, not the screen's look. The Screen button (Off, Crisp, Soft LCD, Warm glow) and the
+the palette as it is, not the screen's look. The look of the screen (Off, Crisp, Soft LCD, Warm glow) and the
 backlight change how the game appears, never what the editor shows.
 
 **Visual tilemaps.** To paint and round-trip ASCII tilemaps directly in your cart (with live sprite tile
@@ -1092,7 +1102,7 @@ the volume hold for them as for everything.
 
 Frequencies are clamped to 20..20000 Hz and lengths to 1..2000 ms (a soft tone: 1..10000). Sound starts after your first click or
 key press (browsers insist). The speaker button on the console (or the key M) mutes everything, say to listen to
-your own music, and is remembered; the toolbar has the same toggle and a volume slider.
+your own music, and is remembered; the button for screen and sound beside it has the same switch and the volume.
 
 For short sounds such as a jingle, keep a sequencer in globals (a note array, an index and a countdown) and
 start one note every few ticks, as LAST EMBER's `tick_seq()` does. For background music, use a tune:
@@ -1103,7 +1113,7 @@ A cart plays music with the music natives (`music`, `music_stop`, `music_pause`,
 `music_duck` and `music_pos`, listed under Sound above). A tune is plain text inside your cart. No audio
 files are involved.
 
-**Quick start.** Open the **Music** panel below the editor, pick a preset and press **Play** to hear it.
+**Quick start.** Open the **Music** tab, press **Write a tune**, pick a preset and press **Play** to hear it.
 Press **Insert into code** to put it in the cart. If the cart has no music yet, the box **Start it when the
 game starts** adds the calls for you: `tune_NAME();`, with the name you gave the tune, becomes the first line
 of `@entry` and of `@on_reload`. The music starts with the game and keeps playing after every edit.
@@ -1165,7 +1175,7 @@ into the panel. Keep the `// @tune` begin and end lines as they are, so the pane
 - A tune that the console cannot read writes one line starting with `music:` to the Log and returns 0. The
   music that was playing keeps playing.
 
-**Live editing.** The console keeps its own copy of the tune. After you edit the rows, press **Reset**, or
+**Live editing.** The console keeps its own copy of the tune. After you edit the rows, press **Restart**, or
 call the tune from `@on_reload` as above, to hear the new rows. If you delete a tune's block and every call
 to it, the music stops at the next hot swap.
 
@@ -1260,14 +1270,14 @@ For a complete walkthrough with runnable recipes for `vary`, multi-section tunes
   storage the saves last for the session, and the Saves panel says so.
 - **Saves belong to one address.** Browsers keep page data per address (scheme, host and port), so another port on
   localhost, `127.0.0.1` instead of `localhost`, a preview link and the published site each start with no saves.
-  To move them, open **Saves** in the toolbar: **Export save file** at the old address, **Import save file** at the
+  To move them, open the **Saves** tab: **Save them to a file** at the old address, **Bring in a file** at the
   new one. Import lists the carts it would replace (untick any you want to keep), then restarts the running cart so
   its `@entry` reads the new slots; play since that cart's last save is lost. **Put back previous saves** swaps back
-  what the last import or clear replaced. The **Clear saves** button (it names the running cart) empties that
+  what the last import or clear replaced. The button **Delete the saves of ...** (it names the running cart) empties that
   cart's slots. Close or reload other tabs of the page before importing, or they may write their old saves back.
 - **Worlds have a file of their own.** The save file holds the 64 small slots of every cart. A cart's big saves
-  (`blob_save`) and the regions of its endless block worlds are far larger, so **Export the worlds of ...** in the same
-  panel writes those of the running cart, with its small slots, into one text file, and **Import worlds** takes such a file
+  (`blob_save`) and the regions of its endless block worlds are far larger, so **Save the worlds of ... to a file** in the same
+  place writes those of the running cart, with its small slots, into one text file, and **Bring in worlds** takes such a file
   while that cart is open. Every world in the file takes the place of the ones the cart keeps here; the page asks
   first and puts the old ones into a file of their own. A file that is damaged, cut off or of another cart changes nothing.
   On a handheld the worlds are the files `<game>.epw*` and `<game>.epr*` beside the game: copy all of them together.
@@ -1307,7 +1317,7 @@ drawing natives), a frame is 16.7 ms, and about 11 ms of it is the game's, which
 starts a cart on an interpreter at about 22 ns a unit, then compiles it to WebAssembly in the background (after about
 half a second of play; the readout names the back end) and from then on a unit costs about 1 ns or less. Your own carts
 and the bundled and official ones are compiled; a cart from a shared link, an imported file or a community Market
-cart stays on the interpreter, and so does anything while the Interpreter box in the toolbar is ticked (or the address
+cart stays on the interpreter, and so does anything while **Run on the interpreter** in the menu of the three dots is ticked (or the address
 has `?backend=interp`). A tick near the limit takes about 44 ms on the interpreter and about 2.6 ms compiled. The
 readout at the right of the status bar shows the units of the last tick and, once 30 ticks have run, the
 estimated milliseconds of the p99 tick on the handheld and in the browser; it turns to a warning when either is over
@@ -1323,7 +1333,7 @@ EMBER stays far below the limit.
 When a limit is hit, or the code indexes outside an array, divides by zero or similar, the cart **traps**:
 ticking stops, the last frame stays on screen, and the page shows `TRAP`, the message and the line. Click
 the line to jump to it. **Resume** carries on (it reruns the next tick; sensible only if you fixed the
-cause), and **Reset** restarts the cart from its initial state. Editing the source to a version that
+cause), and **Restart** restarts the cart from its initial state. Editing the source to a version that
 compiles hot-swaps it in and clears the trap.
 
 ## 10. Language tips for carts
@@ -1371,7 +1381,7 @@ compiles hot-swaps it in and clears the trap.
 - **Keep an update phase and a draw phase.** Change state first, then `cls(...)` and draw. Anything drawn
   before `cls` is erased.
 - **Make tuning numbers `const`.** A hot swap applies a new `const` right away; a changed `global`
-  initializer only applies after Reset.
+  initializer only applies after Restart.
 
 ## 11. Your first cart: HELLO
 
@@ -1514,7 +1524,7 @@ percent; keep it above `SELL_PCT`).
 The tables are consts, so a hot swap applies them at once. Derived data (the occupancy grid, the draw order,
 the light map) is rebuilt by `rebuild()`, which `@on_reload` calls after every swap. Editing a footprint table
 mid-game therefore never traps: an item whose footprint no longer fits in the room is skipped until you undo
-the edit. Undo it before a Reset or a page reload: a cold start drops an item that does not fit, and the next
+the edit. Undo it before a Restart or a page reload: a cold start drops an item that does not fit, and the next
 autosave makes that permanent.
 
 **Contract arrays.** The house lives in the globals `ob_k`, `ob_x`, `ob_y` and `ob_r` (`i64[24]` each),

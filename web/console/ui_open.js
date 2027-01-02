@@ -32,14 +32,13 @@
     }
     // the picture of a game: a letter until its picture is in
     function face(title) { var f = h('span', 'og-face', String(title).replace(/^The /, '').charAt(0).toUpperCase()); f.setAttribute('aria-hidden', 'true'); return f; }
-    var COLOURS = '0b0e14151b27212a3a323e534b5a7071819aa5b2c4dde5ee3e13168e1d19d4401cf47b1bffb53dffe38bfff8e74b9bc9';
     function paint(f, digits) {
       var c = h('canvas'), x = c.getContext('2d'), d = x.createImageData(24, 24);
       c.width = c.height = 24;
       for (var i = 0; i < 576; i++) {
         var v = parseInt(digits.charAt(i), 16);
         if (!(v >= 0)) continue;
-        for (var k = 0; k < 3; k++) d.data[i * 4 + k] = parseInt(COLOURS.substr(v * 6 + k * 2, 2), 16);
+        for (var k = 0; k < 3; k++) d.data[i * 4 + k] = env.colours[v] >> (16 - 8 * k) & 255;
         d.data[i * 4 + 3] = 255;
       }
       x.putImageData(d, 0, 0); f.textContent = ''; f.appendChild(c);

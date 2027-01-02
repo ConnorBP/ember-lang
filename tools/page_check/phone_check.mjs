@@ -169,10 +169,12 @@ async function main() {
     return ok;
   }
   const shot = async (name) => { try { await g.shot(path.join(shots, name + '.png')); } catch (e) { /* a picture is information only */ } };
-  const still = () => wait("document.getAnimations().filter(function (a) { return a instanceof CSSTransition && a.playState === 'running'; }).length === 0", 6000);   // a rect taken while a sheet slides is wrong
+  const still = () => wait("document.getAnimations().filter(function (a) { return a.playState === 'running' && (a instanceof CSSTransition || (a.effect && a.effect.target && a.effect.target.closest('.dlg-shade'))); }).length === 0", 6000);   // a rect taken while a sheet slides is wrong
   const closeTopAndWait = async () => { const n0 = (await stack()).length; await ev('EP.App.phone.close()'); await wait(`EP.App.phone.stack().length < ${n0}`, 3000); await still(); };
   const closeAll = async () => { await ev('EP.App.phone.closeAll()'); await wait('EP.App.phone.stack().length === 0', 3000); await still(); };
   const openSheet = async (name) => { await ev(`EP.App.phone.open(${JSON.stringify(name)})`); await wait(`EP.App.phone.stack().slice(-1)[0] === ${JSON.stringify(name)}`, 3000); await still(); };
+  // the one place that names the open file: its tab, or the header when there is no row of tabs
+  const NAMED = "(function () { const t = document.querySelector('#fileTabs .ft-tab.active .ft-label'); return t && t.getClientRects().length ? t.textContent : document.querySelector('.ph-slot .ph-title').textContent; })()";
   const frame = () => ev('EP.App.M._ec_stat(0)');
   const sect = async (name, fn) => { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; try { await fn(); } catch (e) { const msg = String(e && e.message), why = msg.match(/"description":"([^"]*)"/); check(false, name + ' threw ' + (why ? why[1] : msg).slice(0, 240)); } };
   const vis = (sel) => evj(`(function () { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(), cs = getComputedStyle(e); let n = e, hid = false; while (n && n !== document.body) { if (getComputedStyle(n).visibility === 'hidden' || getComputedStyle(n).display === 'none') hid = true; n = n.parentElement; } return { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, hid: hid, inView: r.left >= -0.5 && r.top >= -0.5 && r.right <= innerWidth + 0.5 && r.bottom <= innerHeight + 0.5, inert: !!e.closest('[inert]') }; })()`);
@@ -217,6 +219,7 @@ async function main() {
           check(gap - TAP_REACH >= MIN_CLEAR && Math.abs(bar.b - h) < 0.5 && shellR.b <= bar.y, T('bar: ' + gap.toFixed(1) + ' px from SELECT to the bar, ' + (gap - TAP_REACH).toFixed(1) + ' from its tap zone (at least ' + MIN_CLEAR + '), the bar ends at the bottom edge'));
           const SHELL_MARGIN = await ev('EP.Phone.T.SHELL_MARGIN');
           if (place === 'above-top') check(Math.abs(shellR.y - m.L.top) < 0.5 && shellR.y >= SHELL_MARGIN - 0.5 && m.L.top >= SHELL_MARGIN, T('the shell sits at the top offset the layout gives, never under ' + SHELL_MARGIN + ' px (at ' + shellR.y.toFixed(1) + ', layout ' + m.L.top.toFixed(1) + ')'));
+          else if (await ev("document.documentElement.hasAttribute('data-ph-tall')")) check(shellR.y >= SHELL_MARGIN - 0.5 && bar.y - shellR.b >= SHELL_MARGIN - 0.5 && Math.abs(shellR.y - (bar.y - shellR.b)) < 1.5, T('the shell takes the height there is, with the same gap over and under it (' + shellR.y.toFixed(1) + ', ' + (bar.y - shellR.b).toFixed(1) + ')'));
           else check(shellR.y > SHELL_MARGIN + 0.5, T('the shell is centred above the bar (at ' + shellR.y.toFixed(1) + ')'));
           const tabs = await evj(`Array.prototype.map.call(document.querySelectorAll('.ph-tab'), function (b) { const r = b.getBoundingClientRect(); return [b.textContent, r.width, r.height]; })`);
           check(tabs.map((t) => t[0]).join(',') === 'Play,Code,Saves,Docs,More' && tabs.every((t) => t[1] >= 44 && t[2] >= 44), T('bar: Play, Code, Saves, Docs, More, each at least 44 px'));
@@ -293,8 +296,8 @@ async function main() {
         await tapSel('#phScreen'); await wait("document.querySelector('.dlg-screen')", 2000); await still();
         const sp = await vis('.dlg-screen');
         check(sp.inView && !sp.hid && Math.abs(sp.b - h) < 1.5, T('Screen and sound opens as a sheet from below (' + Math.round(sp.w) + 'x' + Math.round(sp.h) + ', ends at ' + Math.round(sp.b) + ')'));
-        await tapSel('.dlg-screen input[value=crisp]'); await wait("document.getElementById('btnFx').getAttribute('aria-label').indexOf('Crisp') > 0", 2000);
-        check((await ev("document.querySelector('.dlg-screen input[value=crisp]').checked")) && (await ev("document.getElementById('btnFx').getAttribute('aria-label')")).indexOf('Crisp') > 0, T('choosing Crisp changes the screen setting'));
+        await tapSel('.dlg-screen input[value=crisp]'); await wait("JSON.parse(localStorage.getItem('ember-pocket:v1:prefs')).screen === 'crisp'", 2000);
+        check((await ev("document.querySelector('.dlg-screen input[value=crisp]').checked")) && (await ev("JSON.parse(localStorage.getItem('ember-pocket:v1:prefs')).screen")) === 'crisp', T('choosing Crisp changes the screen setting'));
         // sound and its strength
         const s0 = await ev('document.getElementById("btnSound").getAttribute("aria-pressed")'); await tapSel('#btnSound'); await wait(`document.getElementById("btnSound").getAttribute("aria-pressed") !== ${JSON.stringify(s0)}`, 2000);
         check((await ev('document.getElementById("btnSound").getAttribute("aria-pressed")')) !== s0, T('Sound toggles'));
@@ -310,10 +313,10 @@ async function main() {
         await tapSel('.dlg-ask [data-value=cancel]'); await wait("!document.querySelector('.dlg-ask')", 2000);
         check((await stack()).length === (kind === 'bar' ? 1 : 2), T('Cancel closes it and the menu stays'));
         // the code on the clipboard: Share
-        await ev('window.__copied = null'); await tapSel('#btnShare'); await wait("document.querySelector('.dlg-share [data-act=code]')", 5000); await still();
-        await ev("document.querySelector('.dlg-share [data-act=code]').scrollIntoView({ block: 'center' })"); await still();
-        await tapSel('.dlg-share [data-act=code]'); await wait('window.__copied !== null', 5000);
-        check(String(await ev('window.__copied')).indexOf(await ev('EP.App.editor().getValue()')) >= 0, T('Copy the code in Share puts the code on the clipboard'));
+        await ev('window.__copied = null'); await tapSel('#btnShare'); await wait("document.querySelector('.dlg-share [data-act=onefile]')", 5000); await still();
+        await ev("document.querySelector('.dlg-share [data-act=onefile]').scrollIntoView({ block: 'center' })"); await still();
+        await tapSel('.dlg-share [data-act=onefile]'); await wait('window.__copied !== null', 5000);
+        check((await ev('window.__copied')) === (await ev('EP.App.editor().getValue()')), T('Copy one file in Share puts the code on the clipboard'));
         await esc(); await wait("!document.querySelector('.dlg-share')", 2000);
         // the game: its button opens the Open panel
         await tapSel('#btnGame'); await wait("document.querySelector('.dlg-open-game')", 5000); await still();
@@ -322,7 +325,7 @@ async function main() {
         await esc(); await wait("!document.querySelector('.dlg-open-game')", 2000);
         await ev(openGame('hello'));
         await wait("EP.App.state.cartId !== 'last_ember'", 8000);
-        const title = await ev(`document.querySelector('${M} .ph-mtitle').textContent`);
+        const title = await ev(kind === 'bar' ? "document.querySelector('.ph-menu .ph-mtitle').textContent" : "document.getElementById('gameTitle').textContent");
         check((await ev('EP.App.state.cartId')) === 'hello' && title === 'Hello', T('a game of that panel opens (' + title + ', ' + await ev('EP.App.state.cartId') + ')'));
         await ev(openGame('last_ember'));
         await wait("EP.App.state.cartId === 'last_ember' && EP.App.state.loaded", 8000);
@@ -593,7 +596,7 @@ async function main() {
         check((await ev(`document.querySelector('${badgeSel}').textContent`)) === String(await ev('EP.App.state.errCount')) && (await vis(badgeSel)).w > 0, T('the Code button shows the error count'));
         await openCode();
         const status = await ev("document.getElementById('statusText').textContent");
-        check(/problem|error/i.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says what is wrong and offers the jump (' + status + ')'));
+        check(/^(Line \d+|[\w.]+, line \d+): /.test(status) && await ev("document.getElementById('statusbar').classList.contains('ph-has-errors')") && (await vis('.ph-errjump')).w >= 60, T('the status line says what is wrong and offers the jump (' + status + ')'));
         await ev("document.getElementById('statusText').textContent = '2 errors \u00b7 still running build #123'");
         const fit = await evj(`(function () { const t = document.getElementById('statusText'); return { sw: t.scrollWidth, cw: t.clientWidth, chip: getComputedStyle(document.getElementById('statusChip')).display }; })()`);
         check(fit.sw <= fit.cw && fit.chip === 'none', T('with errors the status line shows a three-digit build number whole (' + fit.sw + ' in ' + fit.cw + ', chip ' + fit.chip + ')'));
@@ -727,8 +730,8 @@ async function main() {
         check(JSON.stringify(await stack()) === '["code"]', T('Esc closes the Files sheet'));
         await newFile('util', true);
         check((await active()) === 'util.ember', T('New file util makes util.ember the open file and returns to the editor'));
-        const titled = () => ev("document.querySelector('.ph-slot .ph-title').textContent");
-        check((await titled()) === 'util.ember', T('the header names the open file after New file (' + (await titled()) + ')'));
+        const titled = () => ev(NAMED);
+        check((await titled()) === 'util.ember', T('the page names the open file after New file (' + (await titled()) + ')'));
         let t = await tabs();
         const row = await vis('#fileTabs');
         check(t.length === 2 && row.inView && !row.hid && t.every((x) => x.h >= 40), T('two files: a row of tabs under the header, each at least 40 px tall (' + t.map((x) => x.name + ' ' + Math.round(x.h)).join(', ') + ')'));
@@ -736,7 +739,7 @@ async function main() {
         await ev(`EP.App.editor().replaceAll(${JSON.stringify(UTIL_BAD3)}, { notify: true, kind: 'cmd' })`);
         await tapTab(entry);
         check((await active()) === entry && !(await ev("document.activeElement === EP.App.editor().textarea")), T('a tap on a tab shows that file without raising the keyboard'));
-        check((await titled()) === entry, T('the header follows the tap to ' + entry + ' (' + (await titled()) + ')'));
+        check((await titled()) === entry, T('the name follows the tap to ' + entry + ' (' + (await titled()) + ')'));
         await ev(`EP.App.editor().replaceAll(${JSON.stringify('import "util.ember";\n' + '')} + EP.App.editor().getValue(), { notify: true, kind: 'cmd' })`);
         check(await wait('EP.App.state.errCount >= 1', 10000), T('the import brings the error of util.ember into the cart'));
         await wait("Array.prototype.some.call(document.querySelectorAll('#fileTabs .ft-tab'), function (t) { return (t.querySelector('.ft-label') || {}).textContent === 'util.ember' && (t.querySelector('.ft-err') || {}).textContent === '1'; })", 5000);
@@ -796,7 +799,7 @@ async function main() {
         const parts = ['main.ember', 'constants.ember', 'sprites.ember', 'world.ember', 'hazards.ember', 'hud_game.ember', 'scoreboard.ember'];
         await openCode();
         check((await ev('EP.App.session().order.join()')) === parts.join() && (await active()) === 'main.ember', T('the cart opens as its ' + parts.length + ' files on main.ember (' + await ev('EP.App.session().order.join() + " on " + EP.App.session().active + " of " + EP.App.state.cartId') + ')'));
-        check(await ev("getComputedStyle(document.getElementById('fileTabs')).display !== 'none'") && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 1, T('the editor sheet shows the tab row with the one open tab (' + await ev("getComputedStyle(document.getElementById('fileTabs')).display + ' ' + document.querySelectorAll('#fileTabs .ft-tab').length") + ')'));
+        check((await ev(NAMED)) === 'main.ember' && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 1, T('with one tab open the header names the file and no row is spent on it (' + await ev("getComputedStyle(document.getElementById('fileTabs')).display + ' ' + document.querySelectorAll('#fileTabs .ft-tab').length") + ')'));
         await openFiles();
         await noScroll(T('Files sheet'));
         const rows = await evj(`Array.prototype.map.call(document.querySelectorAll('#filesPanel .ft-row .ft-pick'), function (b) { return b.textContent; })`);
@@ -807,7 +810,7 @@ async function main() {
         await ev("document.querySelector('#filesPanel .ft-row').scrollIntoView({ block: 'nearest' })");
         await shot('f_' + w + 'x' + h + '_shipped_files');
         await tapText('#filesPanel', 'hazards.ember'); await wait("EP.App.phone.stack().join() === 'code' && EP.App.session().active === 'hazards.ember'", 3000);
-        check((await active()) === 'hazards.ember' && (await ev("document.querySelector('.ph-slot .ph-title').textContent")) === 'hazards.ember' && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 2, T('picking hazards.ember opens it in a second tab, and the header names it'));
+        check((await active()) === 'hazards.ember' && (await ev(NAMED)) === 'hazards.ember' && (await ev("document.querySelectorAll('#fileTabs .ft-tab').length")) === 2, T('picking hazards.ember opens it in a second tab, which is named'));
         const bad = (await ev('EP.App.editor().getValue()')) + 'fn broken() { let x: i64 = ; }\n';
         await ev(`EP.App.editor().replaceAll(${JSON.stringify(bad)}, { notify: true, kind: 'cmd' })`);
         check(await wait('EP.App.state.errCount >= 1', 20000), T('an error in a part is counted'));
@@ -871,7 +874,7 @@ async function main() {
         await ev('history.back()'); await stackIs('code'); await still();
         check(JSON.stringify(await stack()) === '["code"]' && (await vis('#workCol')).inView, T('Back closes the Files sheet back to the editor'));
         await pickFile(part);
-        check((await active()) === part && (await ev("document.querySelector('.ph-title').textContent")) === part && JSON.stringify(await stack()) === '["code"]', T('picking ' + part + ' returns to the editor on that file, and the header names it'));
+        check((await active()) === part && (await ev(NAMED)) === part && JSON.stringify(await stack()) === '["code"]', T('picking ' + part + ' returns to the editor on that file, and the header names it'));
         // an error in this part, then back to the entry: the Files button marks the part that is not open
         const bad = (await ev('EP.App.editor().getValue()')) + '\nfn broken_part() { let x: i64 = ; }\n';
         await ev(`EP.App.editor().replaceAll(${JSON.stringify(bad)}, { notify: true, kind: 'cmd' })`);

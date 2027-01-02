@@ -2180,7 +2180,7 @@
     if (!fileUi) return;
     fileHost.hidden = false;
     fileHost.classList.toggle('ft-single', session.tabs.length < 2);     // the phone editor sheet spends no row on one file: its name stands in the head
-    if (phone) phone.headTitle(session.tabs.length < 2 ? session.active : el.gameTitle.textContent);
+    if (phone) phone.headTitle(session.active, session.tabs.length < 2 ? '' : el.gameTitle.textContent);
     const reach = multi() ? EP.CartBundle.bundle(currentProject()).included : [session.entry];
     const orig = hasOriginal(cartById(cartId)) ? origFilesNow() : null;
     fileUi.render({
@@ -2797,6 +2797,7 @@
     editor.setReadOnly(!!c.preview && !EMBED, PREVIEW_READ_ONLY);
     document.documentElement.classList.toggle('previewing', lockedCart());
     document.documentElement.classList.toggle('no-original', !hasOriginal(c));
+    showGameName(cartId);
     refreshPreviewBar();
     setTimeout(syncMyCarts, 0);                      // a cart that was deleted in another window leaves the list when it is left
     if (renderer) renderer.forgive('cart');        // a new cart may change the CPU profile: the ladder may try again
@@ -5140,7 +5141,7 @@
   };
   let openUi = null, publishUi = null;
   function installOpenUi() {
-    openUi = EP.OpenUi.create({ button: el.game, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
+    openUi = EP.OpenUi.create({ button: el.game, colours: CONSOLE_RGB, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
       games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? +store.get(keyChanged(c.id)) || c.at || 0 : 0 }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
       startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); } : null; },
       faces: function () { return EP.GameFaces ? Promise.resolve(EP.GameFaces) : loadScript('game_faces.js').then(function () { return EP.GameFaces; }); }, face: gameFace,
@@ -5179,7 +5180,7 @@
       picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
       keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
-      oldPicture: function (c) { return authUi.pictureBytes(c); },
+      oldPicture: function (c) { return authUi.pictureBytes(c); }, marketHost: foreignMarket,
       pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },
       goTo: function (path, line) { openAt(path, line, 0); }, backTo: function () { return $('btnShare'); },
       cartLink: function (slug) { return authUi.cartLinkFor(slug, 'market'); }, openMarket: function (slug) { authUi.openMarketModal({ focus: slug }); }, openMine: function () { authUi.openMyCartsModal(); },
@@ -5340,34 +5341,14 @@
   function settleForeignMarket() {
     const host = (!EMBED && EP.CartMarket && EP.CartMarket.foreignMarketHost) ? EP.CartMarket.foreignMarketHost(location) : '';
     if (!host) return Promise.resolve();
-    return new Promise(function (resolve) {
-      const box = document.createElement('div');
-      box.setAttribute('role', 'alertdialog');
-      box.setAttribute('aria-modal', 'true');
-      box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.75)';
-      const card = document.createElement('div');
-      card.style.cssText = 'max-width:30em;margin:1em;padding:1em;background:#222;color:#eee;border:2px solid #c80;font:inherit';
-      const t1 = document.createElement('p');
-      t1.textContent = 'This link points the Market at ' + host + '.';
-      const t2 = document.createElement('p');
-      t2.textContent = 'Games there are not from Ember Team and were not checked by us. Use that Market for this visit only?';
-      const no = document.createElement('button'), yes = document.createElement('button');
-      no.type = 'button'; yes.type = 'button';
-      no.textContent = 'No, use the Ember Market'; yes.textContent = 'Yes, use ' + host;
-      const done = function (ok) {
-        foreignMarketOk = ok;
-        if (box.parentNode) box.parentNode.removeChild(box);
-        if (ok) addLog('Market: using ' + host + ' (from the link) for this visit. It is not the Ember Market.', 'warn');
-        resolve();
-      };
-      no.addEventListener('click', function () { done(false); });
-      yes.addEventListener('click', function () { done(true); });
-      card.appendChild(t1); card.appendChild(t2); card.appendChild(no); card.appendChild(document.createTextNode(' ')); card.appendChild(yes);
-      box.appendChild(card);
-      document.body.appendChild(box);
-      no.focus();
+    return EP.Ui.ask({ title: 'This link leads to another Market', text: 'It points the Market at ' + host + '. The games there are not from the Ember Market and nobody here has looked at them. Use that Market, for this visit only?',
+      dismiss: 'No, use the Ember Market', buttons: [{ label: 'Yes, use ' + host, value: 'yes', kind: 'danger' }] }).then(function (a) {
+      foreignMarketOk = a.value === 'yes';
+      if (foreignMarketOk) addLog('Market: using ' + host + ' (from the link) for this visit. It is not the Ember Market.', 'warn');
     });
   }
+  function foreignMarket() { return foreignMarketOk && EP.CartMarket && EP.CartMarket.foreignMarketHost ? EP.CartMarket.foreignMarketHost(location) : ''; }
+  function leaveForeignMarket() { const u = new URL(location.href); u.searchParams.delete('market'); u.searchParams.delete('market_cart'); location.assign(u.pathname + u.search); }
 
   async function boot() {
     if (!EMBED && !LIVE && EP.CartMarket && EP.CartMarket.foreignMarketHost && EP.CartMarket.foreignMarketHost(location)) {
@@ -5380,7 +5361,7 @@
     $('btnSprite').addEventListener('click', function () { if (EP.SpriteUI && EP.SpriteUI.isOpen()) EP.SpriteUI.close('tab'); });   // a press on its own tab goes back to the wall
     el.logPanel.addEventListener('toggle', function () { if (el.logPanel.open) { logUnread = false; markLog(); el.logList.scrollTop = el.logList.scrollHeight; } });
     if (!EMBED && EP.Phone && EP.Phone.create) phone = EP.Phone.create({
-      openScreen: openScreen, tall: function () { return activeShell === 'pocket'; },
+      openScreen: openScreen, tall: function () { return activeShell === 'pocket' && !LIVE; },
       jumpToFirstError: goToFirstError,
       onPreviewChip: function () { actions.saveAs(); },
       onMode: function (on, host) {
@@ -5466,7 +5447,7 @@
         apiBase: (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location, askForeignMarket)) || '/api/v1',
         verifyOfficial: function (c) { return !!(cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(c)); },
         whenMarketReady: function () { return marketBootRefresh; },
-        marketHost: foreignMarketOk && EP.CartMarket && EP.CartMarket.foreignMarketHost ? EP.CartMarket.foreignMarketHost(location) : '',
+        marketHost: foreignMarket(), leaveMarketHost: leaveForeignMarket,
         onPlayMarketCart: playMarketCart,
         onRemixCart: remixMarketCart,
         onUpdate: updatePublished,
@@ -5664,7 +5645,7 @@
     if (!LIVE) handleMarketDeepLinks();
     if (publishBack && publishUi) Promise.resolve(authUi.ready).then(function () { if (cartId === publishBack) setTimeout(function () { publishUi.open(); }, 700); });   // (a moment for the first picture)
     last = performance.now(); acc = 0;
-    if (!EMBED && !document.querySelector('.ep-modal')) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
+    if (!EMBED && !EP.Ui.depth()) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
 
   EP.App = {

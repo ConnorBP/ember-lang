@@ -780,8 +780,10 @@
         body.appendChild(controls);
 
         if (opts.marketHost) {
-          // the name of a Market that came from a link stays on screen for as long as the window is open
-          body.appendChild(h('p', 'ep-pub-hint', 'These games are at ' + opts.marketHost + ' (from the link). It is not the Ember Market.'));
+          // whose Market this is stays on screen for as long as the window is open, with the way back to ours
+          var strange = h('p', 'dlg-warn ep-mkt-strange', 'Another Market: ' + opts.marketHost + '. You came here by a link. It is not the Ember Market, and nobody here has looked at its games. ');
+          if (opts.leaveMarketHost) { var back = h('button', 'link', 'Back to the Ember Market'); back.type = 'button'; back.addEventListener('click', opts.leaveMarketHost); strange.appendChild(back); }
+          body.appendChild(strange);
         }
         var statusLine = h('p', 'dlg-note', 'Loading the games...');
         body.appendChild(statusLine);
@@ -982,9 +984,10 @@
 
     // one way to sign in: straight there; several: which one
     function openLoginModal(why) {
-      if (state.providers.length === 1) { startSsoLogin(state.providers[0].id); return; }
+      if (state.providers.length === 1 && !opts.marketHost) { startSsoLogin(state.providers[0].id); return; }
       openModal('Sign in', function (body) {
         body.appendChild(h('p', 'dlg-text', why || 'Signed in, you can publish games and give stars. Playing and making games works without.'));
+        if (opts.marketHost) body.appendChild(h('p', 'dlg-warn', 'This signs you in at ' + opts.marketHost + ', not at the Ember Market.'));
         var list = h('div', 'auth-provider-list');
         state.providers.forEach(function (p, i) {
           list.appendChild(btn('Continue with ' + p.name, 'auth-provider-btn' + (i === 0 ? ' tb-main' : ''), function () { startSsoLogin(p.id); }));

@@ -350,7 +350,7 @@ html.ph .controls .tb-note { top: calc(var(--u) * -3.4); }
 .screen-pop .set-row { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .screen-pop .set-row legend { float: left; width: 100%; }
 .tb-sound { display: flex; align-items: center; gap: 12px; }
-.tb-sound input[type=range] { flex: 1 1 auto; max-width: 280px; min-height: 32px; accent-color: var(--accent); }
+.tb-sound input[type=range] { flex: 1 1 auto; max-width: 280px; min-height: var(--tap); accent-color: var(--accent); }
 .tb-toggle[aria-pressed=true] { color: var(--muted); }
 
 /* ---- file tabs and the file list (files_ui.js): above the editor, Files button at the right end ---- */
@@ -1219,6 +1219,7 @@ html.ph .saves-keep { text-wrap: pretty; }
 
 /* the files of a cart: a row of tabs under the sheet header (two or more files), and the file list as a sheet of its own */
 html.ph .file-tabs-host { flex: none; }
+.ph-sec:has(.top-auth:empty) { display: none; }
 html.ph .file-tabs-host.ft-single, html.ph .ft-files-wrap, html.ph .ft-close { display: none; }   /* every file stays a tab: the Files sheet is no way back from a closed one */
 html.ph .file-tabs { align-items: stretch; gap: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: var(--page); }
 html.ph .ft-scroll { gap: 2px; padding: 4px 6px 0; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }

@@ -20,7 +20,7 @@ import { createRequire } from 'node:module';
 import { launch, sleep, endBrowser } from '../display/gl/cdp.mjs';
 import { makePress } from './press.mjs';
 import CT from '../../console/tests/cart_text.cjs';
-import { openGame, GAMES, TITLE } from './person.mjs';
+import { openGame, tool, GAMES, TITLE } from './person.mjs';
 
 const root = path.resolve(process.argv[2] || path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..'));
 const OUT = process.env.OUT; if (!OUT) throw new Error('set OUT');
@@ -489,7 +489,7 @@ async function once() {
     await a.wait("EP.App.state.cartId !== 'my_garden' && EP.App.state.loaded", 10000);
     const d = await a.lsDump();
     check((await a.ev('EP.App.state.cartId')) !== 'my_garden' && !Object.keys(d).some((k) => k.indexOf('my_garden') > 0 && k.indexOf('trash') < 0 && k.indexOf('mycarts') < 0), 'mine: deleted, the cart and its keys are gone');
-    await a.ev(a.byText('#logList button.link', 'Put back Garden two') + '.click()');
+    await a.ev(tool('log')); await a.ev(a.byText('#logList button.link', 'Put back Garden two') + '.click()');
     await a.wait(GAMES + ".some(function (g) { return g.id === 'my_garden'; })", 5000);
     check((await gamesOf(a)).map((x) => x.id).indexOf('my_garden') >= 0, 'mine: the Log put it back');
     await first(a, 'paste'); await a.wait("!!document.querySelector('.dlg-ask')", 5000);
@@ -579,7 +579,8 @@ async function once() {
     await a.key('Escape', 'Escape', 27);
     check(await a.ev("!document.querySelector('.dlg-share') && document.activeElement === document.getElementById('btnShare')"), 'round42: Esc closes the dialog and the focus is back on Share');
     await openShare(a);
-    { const r = await a.rectOf("document.querySelector('.ws-tabs')"); for (const type of ['mousePressed', 'mouseReleased']) await a.g.send('Input.dispatchMouseEvent', { type, x: r.cx, y: 870, button: 'left', clickCount: 1 }); await sleep(150); }
+    { const spot = await a.evj("(function () { for (let y = innerHeight - 4; y > 0; y -= 8) for (let x = innerWidth - 4; x > 0; x -= 8) if (document.elementFromPoint(x, y).matches('.dlg-shade')) return [x, y]; return null; })()");
+      for (const type of ['mousePressed', 'mouseReleased']) await a.g.send('Input.dispatchMouseEvent', { type, x: spot[0], y: spot[1], button: 'left', clickCount: 1 }); await sleep(150); }
     check(await a.ev("!document.querySelector('.dlg-share')"), 'round42: a press beside the dialog closes it');
     await fresh(a, BASE); await desk(a, 1280, 900);
     await openShare(a);
@@ -603,11 +604,11 @@ async function once() {
     await newCart('First one'); await delCart();
     check(/Deleted First one/.test(await a.ev("document.getElementById('statusText').textContent")) && !!(await a.ev("document.querySelector('#statusText button.link')")), 'review1: Delete says what happened on the status line, with Put back');
     await newCart('Second one'); await delCart();
-    await a.ev(a.byText('#logList button.link', 'no longer kept') + '.click()');
+    await a.ev(tool('log')); await a.ev(a.byText('#logList button.link', 'no longer kept') + '.click()');
     const stale = await a.evj("Array.prototype.map.call(document.querySelectorAll('#logList button.link'), function (x) { return x.textContent + ':' + x.disabled; })");
     check(stale.indexOf('no longer kept:true') >= 0, 'review1: the older Put back is marked as no longer kept ' + stale.join('|'));
     check(!(await gamesOf(a)).map((x) => x.id).some((v) => /my_(first|second)/.test(v)), 'review1: nothing came back by the older link');
-    await a.ev(a.byText('#logList button.link', 'Put back Second one') + '.click()');
+    await a.ev(tool('log')); await a.ev(a.byText('#logList button.link', 'Put back Second one') + '.click()');
     await a.wait(GAMES + ".some(function (g) { return g.id === 'my_second_one'; })", 8000);
     check((await gamesOf(a)).map((x) => x.id).indexOf('my_second_one') >= 0, 'review1: Put back of the last deleted cart works');
 
@@ -728,7 +729,7 @@ async function once() {
     await makeCart('Trashy'); await deleteCart();
     await makeCart('Other');
     await ofGame(a, 'rename'); await a.wait("document.querySelector('.dlg-input')", 5000); await fill(a, 'Trashy'); await a.clickText('.dlg-ask button', 'Rename'); await a.wait("!document.querySelector('.dlg-ask')", 8000);
-    await a.ev(a.byText('#logList button.link', 'Put back Trashy') + '.click()'); await a.wait("/back as Trashy 2/.test(document.getElementById('statusText').textContent || '')", 8000);
+    await a.ev(tool('log')); await a.ev(a.byText('#logList button.link', 'Put back Trashy') + '.click()'); await a.wait("/back as Trashy 2/.test(document.getElementById('statusText').textContent || '')", 8000);
     const titles = (await picker()).filter((o) => /^my_/.test(o)).map((o) => o.split('=')[1]);
     check(titles.length === 2 && titles.indexOf('Trashy') >= 0 && titles.indexOf('Trashy 2') >= 0, 'round3: Put back under a name another cart took restores it as Trashy 2 ' + JSON.stringify(titles));
     check(/back as Trashy 2/.test(await status()), 'round3: and the status line says so (' + (await status()) + ')');
@@ -737,7 +738,7 @@ async function once() {
     await makeCart('Alpha'); await deleteCart();
     await makeCart('Alpha');
     check((await a.ev('EP.App.state.cartId')) === 'my_alpha_2', 'round3: a new cart named like the trashed one does not take its id (' + await a.ev('EP.App.state.cartId') + ')');
-    await a.ev(a.byText('#logList button.link', 'Put back Alpha') + '.click()'); await a.wait(GAMES + ".some(function (g) { return g.id === 'my_alpha'; })", 8000);
+    await a.ev(tool('log')); await a.ev(a.byText('#logList button.link', 'Put back Alpha') + '.click()'); await a.wait(GAMES + ".some(function (g) { return g.id === 'my_alpha'; })", 8000);
     const alphas = (await picker()).filter((o) => /^my_alpha/.test(o));
     check(alphas.length === 2 && /^my_alpha=Alpha 2$/.test(alphas.join('|').split('|').filter((o) => o.indexOf('my_alpha=') === 0)[0] || ''), 'round3: and Put back then works ' + JSON.stringify(alphas));
 
@@ -881,7 +882,7 @@ async function once() {
       return { title: m.querySelector('h2').textContent, text: m.textContent, inView: r.width > 100 && r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1, hash: location.hash }; })()`);
     for (const [label, metrics] of [['1280x900', desk], ['390x844', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }]]) {
       await b.g.send('Emulation.setDeviceMetricsOverride', metrics);
-      await fresh(b, BASE + cutLink); await b.wait("document.querySelector('.dlg-ask h2')", 5000);
+      await fresh(b, BASE + cutLink); await b.wait("document.querySelector('.dlg-ask h2')", 5000); await b.wait("!document.getAnimations().some(function (a) { return a.playState === 'running' && a.effect && a.effect.target && a.effect.target.closest('.dlg-shade'); })", 5000);
       const d = await dialogSeen(b);
       check(!!d && d.title === 'Cannot open this link' && /cut short or changed/.test(d.text) && d.inView, 'round31: a cut link opens a dialog in view at ' + label + ' ' + JSON.stringify(d && d.title));
       check(!!d && d.hash === '', 'round31: and the fragment is gone, so a reload does not repeat it at ' + label);

@@ -211,17 +211,18 @@ await scenario('A5', {}, async (h) => {
   check(a.last === 'suspended' && a.note, 'A5 suspended, note up');
   const seen = [];
   await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.last === 'running' && !s.note, 5000));
-  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.label === 'Muted', 5000));
-  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.label === 'Sound', 5000));
+  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.label === 'Sound is off', 5000));
+  await h.clickEl('#btnSound'); seen.push(await h.waitSnap((s) => s.label === 'Sound is on', 5000));
   const [s1, s2, s3] = seen;
-  check(s1.last === 'running' && s1.label === 'Sound' && s1.pressed === 'false' && !s1.note, 'A5 Sound click 1 enables: running, "Sound" ' + show({ st: s1.st, label: s1.label, pressed: s1.pressed, note: s1.note }));
-  check(s2.label === 'Muted' && s2.pressed === 'true' && !s2.note, 'A5 Sound click 2 mutes: "Muted", note hidden ' + show({ label: s2.label, pressed: s2.pressed, note: s2.note }));
-  check(s3.label === 'Sound' && s3.pressed === 'false' && !s3.note, 'A5 Sound click 3 unmutes: "Sound" ' + show({ label: s3.label, pressed: s3.pressed, note: s3.note }));
+  check(s1.last === 'running' && s1.label === 'Sound is on' && s1.pressed === 'false' && !s1.note, 'A5 Sound click 1 enables: running, "Sound is on" ' + show({ st: s1.st, label: s1.label, pressed: s1.pressed, note: s1.note }));
+  check(s2.label === 'Sound is off' && s2.pressed === 'true' && !s2.note, 'A5 Sound click 2 mutes: "Sound is off", note hidden ' + show({ label: s2.label, pressed: s2.pressed, note: s2.note }));
+  check(s3.label === 'Sound is on' && s3.pressed === 'false' && !s3.note, 'A5 Sound click 3 unmutes: "Sound is on" ' + show({ label: s3.label, pressed: s3.pressed, note: s3.note }));
 });
 
 await scenario('A6', {}, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#tabMusic');
   for (let k = 0; k < 100 && !(await h.c.ev("!!document.querySelector('#musicBody button')")); k++) await h.sleep(100);
+  await h.c.ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return x.textContent === 'Write a tune' && x.getClientRects().length; }).forEach(function (x) { x.click(); })");   // a game without a tune begins with that
   await h.suspendExt();
   const pb = await h.c.ev(`(function () { var b = Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return /^(Play|Stop)$/.test(x.textContent); })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); var r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   check(!!pb, 'A6 the Play button is there');

@@ -128,7 +128,7 @@
     const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
     let lastStatus = { errors: 0, label: '' }, lastOtherFiles = { errors: 0, trap: false }, chipTitle = '', chipMore = null;
-    let shownFile = '';
+    let shownFile = '', shownGame = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
     let ui = {}, viewportFrame = 0, keyboardKey = '', layoutKey = '';
 
@@ -282,7 +282,7 @@
       back.addEventListener('click', function () { closeTop(); });
       ui.slot = make('div', 'ph-slot', ui.head);
       ui.slot.setAttribute('data-slot', 'tabs');
-      ui.title = make('span', 'ph-title', ui.slot, shownFile);
+      ui.title = make('span', 'ph-title', ui.slot, shownGame || shownFile);
       ui.edLed = make('span', 'led st-off', ui.slot);
       ui.edLed.setAttribute('aria-hidden', 'true');
       ui.headErr = make('button', 'ph-herr', ui.head, 'Go to error');
@@ -515,6 +515,7 @@
       else { root.style.removeProperty('--ph-kb-t'); if (under > 0) px('--ph-kb-b', under); else root.style.removeProperty('--ph-kb-b'); }
       root.toggleAttribute('data-ph-kb', !!k);
       root.toggleAttribute('data-ph-tight', !!k && window.innerHeight - k.top - k.bottom < T.TIGHT_VISIBLE);
+      headTitle(shownFile, shownGame);
       const key = (k ? k.top + ',' + k.bottom : under) + '/' + window.innerHeight;
       if (key !== keyboardKey && typing()) { if (topSheet() === 'code') { if (opts.revealCaret) opts.revealCaret(); } else revealField(); }
       keyboardKey = key;
@@ -591,9 +592,10 @@
     }
     function refreshTitle() { status(lastStatus.errors, lastStatus.label); }
 
-    function headTitle(text) {
-      shownFile = text;
-      if (built) ui.title.textContent = text;
+    // the head of the editor: the game while the tabs under it name the file, the file when they do not (one file, or no room for the tabs)
+    function headTitle(file, game) {
+      shownFile = file; shownGame = game || '';
+      if (built) ui.title.textContent = root.hasAttribute('data-ph-tight') ? shownFile : shownGame || shownFile;
     }
 
     function enter() {
