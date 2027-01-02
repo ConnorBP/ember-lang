@@ -1,7 +1,7 @@
-// expect: 1110
+// expect: 1010
 // The index of an element inside a growable list may call whatever leaves THAT list alone: a push to a bounded list, to another list or map (also one
-// of the same type), to a list that is handed over, a call through a handle or a lambda. Only what can move the elements of the list itself is refused
-// (sema_invalid_list_elem_index_grows_far).
+// of the same type), to a list that is handed over, a call through a handle. Only what can move the elements of the list itself is refused
+// (sema_invalid_list_elem_index_grows_far). Lambdas: valid_list_elem_index_call_local_lambda.
 struct Room { items: i64[4]; pool: i64[..4]; }
 struct Box { q: i64[..4]; n: i64; }
 struct House { rooms: Room[..]; n: i64; }
@@ -34,7 +34,7 @@ fn own() -> i64 { let work: Room[..]; return fill(work, 40); }
 fn into(l: Room[..]) { l[0].items[fill(spare, 40)] += 100; }   // `l` is only ever `rooms`
 fn mark() -> i64 { marks[3] = 1; let a = marks[3]; remove(marks, 3); return a; }
 fn add(a: i64) -> i64 { let r: Room; push(rooms, r); return a; }
-fn later() -> i64 { let h = &add; let lam = fn[](a: i64) -> i64 { return add(a); }; return h(1) + lam(1); }   // the same shape as `one` and `lam` in main
+fn later() -> i64 { let h = &add; return h(1); }   // the same shape as `one` in main
 fn grows(a: i64, b: i64) -> i64 { let r: Room; push(rooms, r); return a + b; }
 
 fn main() -> i64 {
@@ -53,9 +53,7 @@ fn main() -> i64 {
     let two: fn(i64, i64) -> i64 = &grows;     // a handle with two parameters is not the one that is called below
     let n = two(2, 3);
     let one: fn(i64) -> i64 = &low;
-    let lam = fn[](a: i64) -> i64 { return low(a); };
     rooms[0].items[one(1)] += 100;
-    rooms[0].items[lam(1)] += 100;
     by_id[2].items[mark()] = n;
-    return rooms[0].items[1] + by_id[2].items[1] + n + later() - 2;
+    return rooms[0].items[1] + by_id[2].items[1] + n + later() - 1;
 }
