@@ -5,7 +5,9 @@
 // Main thread: init() makes an instance of every script for every lane (each lane has its own globals, so its own state): no
 // compile, no wait, so a lane is filtered from the first note. Audio thread: LaneHook::start sets a lane's parameters, process runs the script over a block; nothing
 // allocates, locks or logs there. A script that traps marks that lane's instance dead (the lane then passes its input
-// through and the main thread can read dead_count()). Quality 0 (1x) on the handheld, 1 (2x oversampling) elsewhere.
+// through and the main thread can read dead_count()). Quality 0 (1x) on the handheld, 1 (2x oversampling) elsewhere: that is the lane filters'
+// alone. The reverb, the glue and the pads' detune are the web's on every machine; they cost next to nothing more (the glue 15, the reverb 57 ARM
+// instructions a sample), and the glue at its quality 0, which goes by the peaks alone, took 2.4 dB off the music that the web left on.
 #pragma once
 
 #include <atomic>
@@ -38,7 +40,7 @@ public:
     void process(int lane, float* buf, int n) override;
     bool reverb_available() const override;
     bool glue_available() const override;
-    bool pad_detune() const override { return quality_ != 0; }
+    bool pad_detune() const override { return true; }
     void reverb_process(const float* in, float* out, int n, int size, int damp) override;
     void glue_process(float* buf, int n, int preset, int mix, int duck_amt, int duck_rel_ms, uint32_t kick_trig) override;
     // Test and tools: the parameter vector a lane runs with (16 floats).

@@ -146,6 +146,11 @@ public:
     // behaviour) until the anchor has held for kStableFrames ticks.
     static constexpr int kUnstableFrames = 120;
     static constexpr int kStableFrames = 240;
+    // A loop that draws slower than it ticks runs two or three ticks in one turn, so the first of them comes late: at 20 pictures a second by 33 ms. How
+    // much more lead that takes is measured on every tick that has notes (need_) and added when the anchor is set; what one stall asks beyond kNeedMs is
+    // no rhythm of the loop and is not followed. The largest need of the last 15 to 30 s counts; when it has become less, the anchor creeps back by
+    // 1/12000 s a tick (half a percent of the tempo), so the delay does not stay longer than the loop asks for and no note jumps.
+    static constexpr int kNeedMs = 34, kNeedWindowS = 15, kCreepDiv = 12000;
 
     // The rate is the audio device's own and fixed for the scheduler's life (changing it means a new scheduler); the
     // lead, the burst cap and the re-anchor window scale with it. A burst is clamped so that base_lead + 2 * max_burst
@@ -247,7 +252,17 @@ public:
     // the start frame (scheduler clock) the last queue() call gave its last record, -1 when it starts at the next callback; for the
     // parity tools (slide_compare), which align every record at its own start. Written under the lock in queue(), read by a test.
     int64_t last_target_for_test() const { return last_target_; }
+    int extra_lead_for_test() { std::lock_guard<std::mutex> lk(mtx_); return extra_; }   // samples the notes come later than usual, for a loop that stumbles
     int dropped() { std::lock_guard<std::mutex> lk(mtx_); return dropped_; }
+    // How the notes were begun since the start: `ticks` that had any, `late` of them at the next block because their place on the clock had passed (or
+    // the loop does not keep up), `moves` of the clock's anchor (each one a gap or a squeeze between two notes), and the mean way from the tick to its note.
+    struct Starts { int64_t ticks = 0, late = 0, moves = 0; double delay_ms = 0.0; };
+    Starts starts() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        Starts s = starts_;
+        s.delay_ms = s.ticks > s.late ? double(start_delay_) * 1000.0 / double(sr_) / double(s.ticks - s.late) : 0.0;
+        return s;
+    }
     bool unstable() { std::lock_guard<std::mutex> lk(mtx_); return unstable_; }
 
     void clear_voices() {
@@ -308,7 +323,18 @@ public:
         if (even) {
             const int64_t now = pos_;
             t = anchored_ ? anchorS_ + tick_offset(frame - anchorF_) : -1;
-            if (!anchored_ || frame < lastF_ || t < now || t > now + reanchor_ahead_) {
+            if (anchored_ && frame >= lastF_) {
+                const int64_t miss = now - (t - extra_);       // how late this tick would be with no extra lead
+                if (miss > 0 && miss <= int64_t(kNeedMs) * sr_ / 1000) cur_need_ = std::max(cur_need_, int(miss) + sr_ / 500);
+                if (now - need_at_ >= int64_t(kNeedWindowS) * sr_) {
+                    prev_need_ = now - need_at_ >= 2 * int64_t(kNeedWindowS) * sr_ ? 0 : cur_need_;
+                    cur_need_ = 0;
+                    need_at_ = now;
+                }
+                const int back = int(std::min<int64_t>(extra_ - std::max(cur_need_, prev_need_), std::min<int64_t>(frame - lastF_, 60) * sr_ / kCreepDiv));
+                if (back > 0) { extra_ -= back; anchorS_ -= back; t -= back; }
+            }
+            if (!anchored_ || frame < lastF_ || t < now || t > now + reanchor_ahead_ + extra_) {
                 if (backlog > 0) {
                     anchored_ = false;       // catch-up tick: no anchor now, next callback start
                     t = -1;
@@ -316,8 +342,10 @@ public:
                     if (anchored_ && !anchor_first_ && frame >= lastF_ && frame - anchorF_ < kUnstableFrames) {
                         unstable_ = true;
                     }
+                    if (anchored_) ++starts_.moves;
                     anchor_first_ = !anchored_;
-                    anchorS_ = now + lead_samples();
+                    extra_ = std::max(cur_need_, prev_need_);
+                    anchorS_ = now + lead_samples() + extra_;
                     anchorF_ = frame;
                     anchored_ = true;
                     t = anchorS_;
@@ -327,6 +355,8 @@ public:
             }
             lastF_ = frame;
             if (unstable_) t = -1;   // over budget: start at the next callback (the anchor is still tracked)
+            ++starts_.ticks;
+            if (t < 0) ++starts_.late; else start_delay_ += t - now;
         }
         // Which lanes may take a filter: with fewer lanes than the tune has filters (the handheld takes one), the preference is
         // bass, then lead, then arp; the others play without a filter (a bass then with its fallback sound).
@@ -1235,6 +1265,8 @@ private:
     int64_t last_target_ = -1;
     int pend_n_ = 0;
     int dropped_ = 0;
+    Starts starts_;
+    int64_t start_delay_ = 0;        // the sum of the ways from a tick to its note, in samples
     uint64_t seq_ = 0;
     int64_t cut_notes_ = 0;
     int tie_ = -1;                   // the held lead voice a SLIDE continues, and its born stamp
@@ -1251,6 +1283,9 @@ private:
     int64_t pos_ = 0;                // samples rendered (the audio clock)
     bool anchored_ = false;
     bool anchor_first_ = false;      // the current anchor is the first since clear_voices / a deferral
+    int extra_ = 0;                  // the part of the anchor's lead that is there for a loop whose ticks come late
+    int cur_need_ = 0, prev_need_ = 0;   // the most any tick needed of it, in this window and the one before
+    int64_t need_at_ = 0;            // where on the audio clock this window began
     int64_t anchorS_ = 0, anchorF_ = 0, lastF_ = 0;
     // Re-anchor lead = 12 ms + the largest burst. The rendered counter does not advance smoothly:
     // callbacks arriving back to back (dmix on the ANS13) each render a block at once, so right

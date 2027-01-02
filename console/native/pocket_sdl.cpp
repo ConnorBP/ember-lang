@@ -334,9 +334,10 @@ struct AudioSynth {
     }
 
     // The tune text's filter lines (docs/planning/plan_FILTER_LAB.md 6.1): the Ember filter scripts, made into machine
-    // code at build time (nothing is compiled at start), called from the audio thread. The handheld (aarch64) takes Quality 0 and
-    // ONE lane (the ANS13 measured 45 percent of a core for one lane, and two tripped the safety cut within 0.4 s); the first to
-    // sound is filtered, and a tune puts its bass first, then lead, then arp. EMBER_POCKET_FILTERS=0
+    // code at build time (nothing is compiled at start), called from the audio thread. Every machine filters all three lanes, as the web
+    // does; the handheld (aarch64) takes Quality 0. (Until 2027-01 it took ONE lane, when a lane cost 45 percent of its core: a tune with a filter on
+    // its lead or arp was up to 8 dB off the web's in some bands. A lane now takes 15 to 75 million instructions a second there, by the filter.) With fewer
+    // lanes the bass goes first, then lead, then arp. EMBER_POCKET_FILTERS=0
     // plays every tune dry, EMBER_POCKET_FILTER_QUALITY=0|1 and EMBER_POCKET_FILTER_LANES=1..3 override.
     // The settings of the lane filters, from the build and the environment (0 lanes: no filters at all).
     static void filter_plan(int& quality, int& lanes) {
@@ -344,7 +345,7 @@ struct AudioSynth {
         const char* off = std::getenv("EMBER_POCKET_FILTERS");
         if (off && std::strcmp(off, "0") == 0) return;
 #if defined(__aarch64__)
-        quality = 0; lanes = 1;
+        quality = 0; lanes = 3;
 #else
         quality = 1; lanes = 3;
 #endif
@@ -2675,6 +2676,10 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     input.close_pad();
     synth.shutdown();
     if (!opt.quiet && synth.direct) std::printf("SOUND blocks=%lld sleeps=%lld underruns=%lld\n", (long long)synth.direct->blocks(), (long long)synth.direct->sleeps(), (long long)synth.direct->underruns());
+    if (!opt.quiet && synth.sched) {   // whether the notes came when the game asked for them: late and moves are 0 in a game that holds its 60 ticks
+        const auto st = synth.sched->starts();
+        if (st.ticks > 0) std::printf("NOTES ticks=%lld late=%lld moves=%lld delay_ms=%.1f\n", (long long)st.ticks, (long long)st.late, (long long)st.moves, st.delay_ms);
+    }
     if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
         std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());
     }
