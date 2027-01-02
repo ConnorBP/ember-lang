@@ -2800,7 +2800,7 @@ export class LiveServer {
       pageFault: rep.fault ? { tick: rep.fault.tick, phase: rep.fault.phase, file: place ? tame(place.file, 200) : '', line: place ? place.line : 0 } : null,
       fault: f ? { tick: f.tick, message: tame(f.message, 300), file: tame(f.file, 200), line: f.line, hint: tame(f.hint || '', 300) } : null,
       repeats: replay.repeats, pictureSame: replay.pictureSame, timedOut: replay.timedOut, notes, swaps: rep.swaps.length, through, versions: ran.map((c) => [c.at, c.v]), cut: rep.cut,
-      play, tool, folder: rel(dir), picture: rel(pngFile), keys: rel(keysFile), exact: replay.repeats && (!rep.swaps.length || through) && !rep.cut,
+      play, tool, folder: rel(dir), picture: rel(pngFile), keys: rel(keysFile), exact: replay.repeats && (!rep.swaps.length || through) && !rep.cut && !rep.blobs && !rep.capsVary && !rep.resumed,
     };
     const lines = [];
     lines.push('live report ' + id + ': ' + (rep.reason === 'fault' ? 'the game stopped with a fault while the person played' : 'the person pressed "Send to my agent"' + (rep.fault ? ' after the game had stopped with a fault' : '')) + '; version ' + rep.version + ' of the game, tick ' + rep.ticks + ' (' + (rep.ticks / 60).toFixed(1) + ' s of play), seed ' + rep.seed);

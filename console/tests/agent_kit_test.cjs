@@ -1144,6 +1144,8 @@ export const tests = {
     const ok = await L.bare('/k/' + L.key);
     const cookie = String((ok.headers['set-cookie'] || [''])[0]).split(';')[0];
     check(ok.status === 302 && ok.headers.location === '/' && new RegExp('^ember_live_' + L.port + '=[0-9a-f]{48}$').test(cookie), 'the key gives the browser a cookie for this port only (the name holds the port) and sends it to the page');
+    L.cookie = cookie;
+    L.token = (/<meta name="ember-live" content="([0-9a-f]+)"/.exec((await L.get('/')).body) || [])[1] || '';
     const again = await L.bare('/k/' + L.key);
     check(again.status === 403 && /opened before|older than/.test(again.body), 'the key is good once: the same address a second time is refused');
     const wrong = await L.bare('/k/' + '0'.repeat(32));
