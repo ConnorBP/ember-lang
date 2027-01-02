@@ -416,3 +416,41 @@ Chosen where the design could not be built as written, or left open:
 - **Changed in the layout files:** `view.ember` holds 96 things instead of 64 (eight karts, lanterns, balls and briars on top of the scenery); `cards.ember` and `menus.ember`
   take the coach's line as numbers (`coach_text`) and not as text, so the lines can hold the seconds and counts they report.
 - The ending line for second and third place reads BUT THE ROAD KNOWS YOUR KART NOW. (the longer line did not fit the panel).
+
+---
+
+## 16. The scoreboard: times (2027-01-01)
+
+Six pages of one list, LEFT and RIGHT turn them: the WARM cup (`main`), the WILD cup (`wild`) and ONE RACE on each track (`track1` to `track4`). The value is the time on the clock in ticks, **the lowest first**, shown with
+hundredths. SELECT opens the list on the title (the cup of the chosen heat, or the tracks when ONE RACE is chosen) and on the card of one race; on the result of one race and from the podium on it opens the name. The name opens by itself only for
+a new best of this player. Code: `board.ember`; the overlay is made from the shared one by `console/shared/scoreboard_own.cjs`.
+
+**Why the races of a cup do not count for the tracks:** in ONE RACE everybody starts from the eighth place. In a cup the place on the grid depends on the race before, and the front is 630 units or three quarters of a
+second ahead of the back: whoever came last before would have had it for nothing.
+
+**What keeps a time honest**, each with a test and a control in `console/tests/scoreboards/wildfire_karts.cjs`:
+
+| What one might try | What happens |
+|---|---|
+| back over the line | no kart ever goes back: a speed never falls below 0, and random driving on two tracks shows it at every tick |
+| through a wall, or round the corner | 1,700 is the end on both sides; the grass takes more than half of the speed |
+| stop the clock | it stands only in the pause, where the karts stand, too |
+| START AGAIN, LEAVE THE CUP | the ticks driven go into the time of the cup |
+| pull the plug in a race of a cup | slot 23 is saved up to 20 seconds ahead of the clock, so this costs something and never gives a tick back. **This was a hole:** before, the clock was saved at the lap lines only |
+| let LAST CALL end the race | such a race has a clock but nobody crossed the line: it has no time for the board, nor has its cup (bit 13 of slot 4, which a cup from before the board does not have either) |
+| send a time by hand | the server refuses what is below the least time: the way at the highest speed any kart can have, in the sharpest bend at the wall, from the first tick to the last |
+
+**What people drive** (120 runs of four kinds of players in the cart itself, by buttons, all eight drivers; `node console/tests/scoreboards/pars/calibrate.cjs . web/console/ember_console.js wildfire_karts`; the rows are in
+`console/tests/scoreboards/pars.json`). Seconds, the middle; in brackets the fastest:
+
+| | Least time of the table | Reads the boards | Drifts hairpins | Only brakes | First day | The TIME flame |
+|---|---|---|---|---|---|---|
+| HEARTH LANE | 55.1 | 74.1 (72.6) | 77.8 | 78.2 | 80.6 | 76.0 |
+| LOTUS PIER | 64.8 | 91.4 (90.9) | 101.0 | 99.6 | 103.9 | 94.0 |
+| FROSTBELL PASS | 64.6 | 89.2 (88.8) | 96.1 | 100.3 | 104.7 | 91.0 |
+| WILDFIRE RIM | 67.1 | 101.2 (98.0) | 104.7 | 110.5 | 116.1 | 100.0 |
+| WARM cup | 251.5 | 356.3 (353.7) | 377.0 | 391.3 | 405.2 | |
+| WILD cup | 251.5 | 357.0 (355.9) | 376.1 | 391.6 | 402.8 | |
+
+So the list rises with what the game teaches: 15 seconds of the cup for the first braking, 15 more for the hairpins, 20 for reading every board. WARM and WILD take the same time; WILD is harder to win, not slower to drive.
+

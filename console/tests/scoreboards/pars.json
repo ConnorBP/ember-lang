@@ -7490,5 +7490,502 @@
    "1 tapper 3 14 101050 2450 332",
    "1 tapper 3 15 304670 10220 658"
   ]
+ },
+ "wildfire_karts": {
+  "rule": "the number is the time on the clock; the measurement shows that it rises with every kind of player that drives worse and stays above the least time of tools/market/boards.json",
+  "PARAMS": {
+   "kinds": {
+    "first": {
+     "what": "the first day: steers, never brakes, never drifts",
+     "style": {},
+     "lat": 14,
+     "err": 30,
+     "dodge": 50,
+     "start": 0
+    },
+    "careful": {
+     "what": "brakes for the red boards, does not drift",
+     "style": {
+      "brake": true,
+      "line": true
+     },
+     "lat": 10,
+     "err": 18,
+     "dodge": 75,
+     "start": 30
+    },
+    "learning": {
+     "what": "drifts the hairpins, gets one corner in four wrong",
+     "style": {
+      "brake": true,
+      "line": true,
+      "drift": [
+       2
+      ]
+     },
+     "lat": 8,
+     "err": 26,
+     "dodge": 85,
+     "start": 60
+    },
+    "good": {
+     "what": "reads the boards",
+     "style": {
+      "brake": true,
+      "line": true,
+      "drift": [
+       1,
+       2
+      ]
+     },
+     "lat": 5,
+     "err": 8,
+     "dodge": 100,
+     "start": 90
+    }
+   },
+   "races": 6,
+   "cups": 3
+  },
+  "date": "2027-01-02",
+  "module": "web/console/ember_console.js",
+  "percentiles": "10, 50, 90 percent, slowest",
+  "stats": [
+   {
+    "board": "track1",
+    "kind": "first",
+    "runs": 6,
+    "ticks": [
+     4765,
+     4837,
+     4885,
+     4885
+    ],
+    "fastest": 4765,
+    "place": 4.7
+   },
+   {
+    "board": "track1",
+    "kind": "careful",
+    "runs": 6,
+    "ticks": [
+     4490,
+     4689,
+     4835,
+     4835
+    ],
+    "fastest": 4490,
+    "place": 2.7
+   },
+   {
+    "board": "track1",
+    "kind": "learning",
+    "runs": 6,
+    "ticks": [
+     4582,
+     4670,
+     4703,
+     4703
+    ],
+    "fastest": 4582,
+    "place": 1.8
+   },
+   {
+    "board": "track1",
+    "kind": "good",
+    "runs": 6,
+    "ticks": [
+     4357,
+     4448,
+     4541,
+     4541
+    ],
+    "fastest": 4357,
+    "place": 1.3
+   },
+   {
+    "board": "track2",
+    "kind": "first",
+    "runs": 6,
+    "ticks": [
+     6086,
+     6236,
+     6439,
+     6439
+    ],
+    "fastest": 6086,
+    "place": 7.5
+   },
+   {
+    "board": "track2",
+    "kind": "careful",
+    "runs": 6,
+    "ticks": [
+     5894,
+     5974,
+     6127,
+     6127
+    ],
+    "fastest": 5894,
+    "place": 5.8
+   },
+   {
+    "board": "track2",
+    "kind": "learning",
+    "runs": 6,
+    "ticks": [
+     5677,
+     6061,
+     6185,
+     6185
+    ],
+    "fastest": 5677,
+    "place": 5.5
+   },
+   {
+    "board": "track2",
+    "kind": "good",
+    "runs": 6,
+    "ticks": [
+     5452,
+     5482,
+     5714,
+     5714
+    ],
+    "fastest": 5452,
+    "place": 1
+   },
+   {
+    "board": "track3",
+    "kind": "first",
+    "runs": 6,
+    "ticks": [
+     6237,
+     6279,
+     6482,
+     6482
+    ],
+    "fastest": 6237,
+    "place": 8
+   },
+   {
+    "board": "track3",
+    "kind": "careful",
+    "runs": 6,
+    "ticks": [
+     5990,
+     6017,
+     6193,
+     6193
+    ],
+    "fastest": 5990,
+    "place": 5.8
+   },
+   {
+    "board": "track3",
+    "kind": "learning",
+    "runs": 6,
+    "ticks": [
+     5609,
+     5764,
+     6224,
+     6224
+    ],
+    "fastest": 5609,
+    "place": 4.3
+   },
+   {
+    "board": "track3",
+    "kind": "good",
+    "runs": 6,
+    "ticks": [
+     5331,
+     5350,
+     5896,
+     5896
+    ],
+    "fastest": 5331,
+    "place": 1.5
+   },
+   {
+    "board": "track4",
+    "kind": "first",
+    "runs": 6,
+    "ticks": [
+     6844,
+     6964,
+     7474,
+     7474
+    ],
+    "fastest": 6844,
+    "place": 8
+   },
+   {
+    "board": "track4",
+    "kind": "careful",
+    "runs": 6,
+    "ticks": [
+     6530,
+     6632,
+     6773,
+     6773
+    ],
+    "fastest": 6530,
+    "place": 7.3
+   },
+   {
+    "board": "track4",
+    "kind": "learning",
+    "runs": 6,
+    "ticks": [
+     6068,
+     6279,
+     6458,
+     6458
+    ],
+    "fastest": 6068,
+    "place": 4
+   },
+   {
+    "board": "track4",
+    "kind": "good",
+    "runs": 6,
+    "ticks": [
+     5880,
+     6069,
+     6221,
+     6221
+    ],
+    "fastest": 5880,
+    "place": 2.8
+   },
+   {
+    "board": "main",
+    "kind": "first",
+    "runs": 3,
+    "ticks": [
+     24292,
+     24311,
+     24466,
+     24466
+    ],
+    "fastest": 24292,
+    "place": 7.7
+   },
+   {
+    "board": "main",
+    "kind": "careful",
+    "runs": 3,
+    "ticks": [
+     23213,
+     23480,
+     23524,
+     23524
+    ],
+    "fastest": 23213,
+    "place": 6.7
+   },
+   {
+    "board": "main",
+    "kind": "learning",
+    "runs": 3,
+    "ticks": [
+     22310,
+     22620,
+     22868,
+     22868
+    ],
+    "fastest": 22310,
+    "place": 2
+   },
+   {
+    "board": "main",
+    "kind": "good",
+    "runs": 3,
+    "ticks": [
+     21222,
+     21377,
+     21563,
+     21563
+    ],
+    "fastest": 21222,
+    "place": 1
+   },
+   {
+    "board": "wild",
+    "kind": "first",
+    "runs": 3,
+    "ticks": [
+     23553,
+     24165,
+     24498,
+     24498
+    ],
+    "fastest": 23553,
+    "place": 8
+   },
+   {
+    "board": "wild",
+    "kind": "careful",
+    "runs": 3,
+    "ticks": [
+     23267,
+     23493,
+     23527,
+     23527
+    ],
+    "fastest": 23267,
+    "place": 8
+   },
+   {
+    "board": "wild",
+    "kind": "learning",
+    "runs": 3,
+    "ticks": [
+     22489,
+     22565,
+     22782,
+     22782
+    ],
+    "fastest": 22489,
+    "place": 6
+   },
+   {
+    "board": "wild",
+    "kind": "good",
+    "runs": 3,
+    "ticks": [
+     21352,
+     21418,
+     21689,
+     21689
+    ],
+    "fastest": 21352,
+    "place": 1
+   }
+  ],
+  "rowsFormat": "cup track-or-heat kind seed driver ticks place grass",
+  "rows": [
+   "0 0 first 1 1 4871 6 160",
+   "0 0 first 2 2 4794 4 265",
+   "0 0 first 3 3 4765 3 160",
+   "0 0 first 4 4 4837 4 483",
+   "0 0 first 5 5 4837 6 338",
+   "0 0 first 6 6 4885 5 156",
+   "0 1 first 1 2 6284 8 701",
+   "0 1 first 2 3 6236 8 738",
+   "0 1 first 3 4 6086 6 948",
+   "0 1 first 4 5 6106 7 761",
+   "0 1 first 5 6 6439 8 1001",
+   "0 1 first 6 7 6348 8 1564",
+   "0 2 first 1 3 6237 8 1372",
+   "0 2 first 2 4 6395 8 1262",
+   "0 2 first 3 5 6271 8 1431",
+   "0 2 first 4 6 6380 8 1598",
+   "0 2 first 5 7 6482 8 1872",
+   "0 2 first 6 0 6279 8 1167",
+   "0 3 first 1 4 6964 8 2280",
+   "0 3 first 2 5 6844 8 1663",
+   "0 3 first 3 6 6950 8 2300",
+   "0 3 first 4 7 7474 8 3242",
+   "0 3 first 5 0 7346 8 2102",
+   "0 3 first 6 1 7109 8 2081",
+   "1 0 first 1 1 24292 8 4763",
+   "1 0 first 2 2 24311 7 4164",
+   "1 0 first 3 3 24466 8 4425",
+   "1 1 first 1 1 24498 8 4956",
+   "1 1 first 2 2 24165 8 4081",
+   "1 1 first 3 3 23553 8 3867",
+   "0 0 careful 1 1 4742 5 3",
+   "0 0 careful 2 2 4698 1 0",
+   "0 0 careful 3 3 4650 3 0",
+   "0 0 careful 4 4 4689 2 0",
+   "0 0 careful 5 5 4835 3 201",
+   "0 0 careful 6 6 4490 2 0",
+   "0 1 careful 1 2 6002 6 0",
+   "0 1 careful 2 3 6127 7 0",
+   "0 1 careful 3 4 5894 4 92",
+   "0 1 careful 4 5 5946 5 0",
+   "0 1 careful 5 6 5974 6 15",
+   "0 1 careful 6 7 6117 7 136",
+   "0 2 careful 1 3 5990 4 0",
+   "0 2 careful 2 4 6055 5 129",
+   "0 2 careful 3 5 6009 5 81",
+   "0 2 careful 4 6 6146 8 102",
+   "0 2 careful 5 7 6193 8 105",
+   "0 2 careful 6 0 6017 5 0",
+   "0 3 careful 1 4 6632 8 85",
+   "0 3 careful 2 5 6530 7 25",
+   "0 3 careful 3 6 6773 8 100",
+   "0 3 careful 4 7 6740 8 25",
+   "0 3 careful 5 0 6611 6 85",
+   "0 3 careful 6 1 6771 7 138",
+   "1 0 careful 1 1 23213 5 156",
+   "1 0 careful 2 2 23524 8 288",
+   "1 0 careful 3 3 23480 7 287",
+   "1 1 careful 1 1 23493 8 334",
+   "1 1 careful 2 2 23267 8 34",
+   "1 1 careful 3 3 23527 8 392",
+   "0 0 learning 1 1 4677 2 96",
+   "0 0 learning 2 2 4670 4 74",
+   "0 0 learning 3 3 4582 1 0",
+   "0 0 learning 4 4 4675 1 59",
+   "0 0 learning 5 5 4652 1 122",
+   "0 0 learning 6 6 4703 2 216",
+   "0 1 learning 1 2 5910 6 159",
+   "0 1 learning 2 3 6136 6 123",
+   "0 1 learning 3 4 6061 4 312",
+   "0 1 learning 4 5 6185 8 495",
+   "0 1 learning 5 6 5677 1 0",
+   "0 1 learning 6 7 6093 8 298",
+   "0 2 learning 1 3 5649 1 139",
+   "0 2 learning 2 4 6224 8 634",
+   "0 2 learning 3 5 5764 3 345",
+   "0 2 learning 4 6 5609 4 155",
+   "0 2 learning 5 7 6040 6 609",
+   "0 2 learning 6 0 5908 4 123",
+   "0 3 learning 1 4 6292 5 349",
+   "0 3 learning 2 5 6451 5 743",
+   "0 3 learning 3 6 6068 2 405",
+   "0 3 learning 4 7 6277 3 883",
+   "0 3 learning 5 0 6279 2 546",
+   "0 3 learning 6 1 6458 7 723",
+   "1 0 learning 1 1 22620 2 1174",
+   "1 0 learning 2 2 22868 3 654",
+   "1 0 learning 3 3 22310 1 790",
+   "1 1 learning 1 1 22782 7 878",
+   "1 1 learning 2 2 22565 7 895",
+   "1 1 learning 3 3 22489 4 828",
+   "0 0 good 1 1 4541 3 0",
+   "0 0 good 2 2 4517 1 0",
+   "0 0 good 3 3 4448 1 0",
+   "0 0 good 4 4 4506 1 0",
+   "0 0 good 5 5 4386 1 0",
+   "0 0 good 6 6 4357 1 0",
+   "0 1 good 1 2 5482 1 22",
+   "0 1 good 2 3 5570 1 0",
+   "0 1 good 3 4 5714 1 141",
+   "0 1 good 4 5 5552 1 0",
+   "0 1 good 5 6 5453 1 0",
+   "0 1 good 6 7 5452 1 0",
+   "0 2 good 1 3 5345 1 0",
+   "0 2 good 2 4 5331 1 92",
+   "0 2 good 3 5 5587 2 292",
+   "0 2 good 4 6 5350 1 302",
+   "0 2 good 5 7 5896 3 381",
+   "0 2 good 6 0 5618 1 176",
+   "0 3 good 1 4 6069 2 519",
+   "0 3 good 2 5 6206 5 361",
+   "0 3 good 3 6 5880 1 359",
+   "0 3 good 4 7 6221 3 706",
+   "0 3 good 5 0 5976 1 271",
+   "0 3 good 6 1 6163 5 167",
+   "1 0 good 1 1 21222 1 344",
+   "1 0 good 2 2 21563 1 212",
+   "1 0 good 3 3 21377 1 721",
+   "1 1 good 1 1 21352 1 287",
+   "1 1 good 2 2 21689 1 241",
+   "1 1 good 3 3 21418 1 558"
+  ]
  }
 }
