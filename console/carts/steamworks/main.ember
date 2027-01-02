@@ -313,7 +313,8 @@ fn tick_title() {
     text("UP DOWN: CHOOSE  A: GO");
 
     let st: i64 = total_stars();
-    if (st <= 0) { color(VOID); rect(36, 100, 88, 9); }
+    color(VOID);
+    rect(36, 100, 88, 9);      // the works run behind this line
     if (st > 0) {
         color(GLOW);
         cursor(50, 102);

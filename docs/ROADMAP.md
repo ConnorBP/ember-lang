@@ -4483,6 +4483,19 @@ Agents write music as `music(r"""tune NAME ...""")` in a function of their own, 
 
 Open points: `TODO.md`, "The Music tab knows every tune of a game".
 
+## Agent kit round 6: time, looks, puzzles (2027-01-02, `feat/agent-kit-6`, kit 1.6.0)
+From the third trial round (two games made and published by agents alone; 56 minutes each, 26 soak calls of 4 runs for one game).
+- [x] `soak` plays its runs in several processes (`--workers`, default the processors here, at most 8), 40 runs by default, and says "enough: 40 runs without a fault; again only after a change of rules" or "not enough yet". The skill puts the soak ONCE at the end.
+- [x] `play` notes when the same pattern covers 70 percent or more of every picture, and when the last picture is almost one colour; ember-look has "A picture needs a PLACE" (horizon or ground, near and far, one thing that moves by itself).
+- [x] Puzzle levels: `puzzle/solver.mjs` (breadth first, one number per state, par, limit) and a recipe: levels are made, solved and sorted by the solver, the test plays each solution in the game (`console_puzzle_solver`).
+- [x] `publish` says on the real site "your friends can open this link"; a Market on this computer says the link opens only here.
+- [ ] Round 4 (coordinator): whether `check` can warn when a game has one tune for everything or none at all.
+- [ ] Soak is still slow per run on a busy machine (the engine's own tick is the cost); a faster tick for soak (no drawing between the frame hashes) is the next lever.
+- [x] (round 6, later) `check` warns about tunes (one for everything, none played, all started in one place) and about a score that is never sent to the scoreboard; `soak` takes the time as its measure without `--runs`.
+- [x] (round 6, boats and post) `check` says "No @shader in this game" (and `play` names the flat area: one colour over 35% of every shot); ember-look: the hero is recognisable, `play --crop px,py` cuts it out at 4 times; a pretend scoreboard (`play --board on|full|empty|broken`, `game.board()`, `game.sent()`) so that sending and showing can be tried; skill: look at the published page before `logout`; a theme that returns (`tunes/theme.ember`), stories (`story/dialogue.ember`, `story/readers.mjs`, B skips only pages already read), and `play` says "nothing new to see or hear from tick A to B".
+- [ ] `// @board` lines (pars, feat/boards-for-all): when they stand, the scoreboard section of the game-maker skill changes (time kinds, no more "100000 minus the time"), `check` warns about a board without a line, `publish` prints `cart.boards`.
+- [ ] Later kit: `music --wav` through the console itself (`EP.MusicEar`, feat/music-listen 9c23ad88), see TODO.md.
+
 ## Listening, Back, and a Phone Held Sideways (2027-01-02)
 Three small things that were each in the way every day: a tune that sounded otherwise in the tool than in the game, a Back button that left the page, and a handheld that used half of a phone held sideways.
 - **Lesson about the history of a page:** an address written while an extra entry is on top is written into that entry only, and going back brings the old one. Whoever adds entries has to carry the address too; a check that only asked "is the dialog gone" did not see it, one about something else did.
@@ -4519,6 +4532,15 @@ Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/op
 - **More machines for the same tests:** the console on ARM64 under QEMU, Ember Window in Firefox.
 
 Open points: `TODO.md`, "Open points from 'the twenty most worth doing'".
+
+## The First Thing One Sees: Titles and the Start Menu (2027-01-02)
+A walk over the live page began where a player begins, and found two things no test had looked at (`fix/title-words`).
+- **The line about the scoreboard** lay over the game's own words on four titles. Each game now says where it stands, and a test follows every word of every title through cursor, camera and text size and tells which two lie over each other.
+- **The start menu** began on the Market, so the first press of A did not start a game. It begins on the game played last, and its words are for people.
+- **Lesson about a shared line:** the same place for all games was chosen when the line was new and has been wrong since the first title that wrote something there. What a shared part draws needs a place from each game, and a picture of each.
+- **Lesson about states:** three of the clashes show only after somebody has played. A title is looked at twice: as it is the first time, and with the widest numbers and all rows.
+
+Open points: `TODO.md`, same title.
 
 ## A Stranger's Walk over the Live Page (2027-01-02)
 All checks were green, and a walk of an hour over the live page found ten things.

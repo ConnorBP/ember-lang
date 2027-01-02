@@ -1,39 +1,42 @@
 # Cart Market & Signing Guide
 
-The Ember Pocket **Cart Market** lets players browse, install, and update carts straight from the Bootloader (`MKT` tab) without leaving the handheld. Every downloaded cart is verified in C++/WASM before it touches storage: SHA-256 content hashes, 24x24 BMP icon checks, anti-rollback version checks, dry-run compilation, and Ed25519 signatures for official carts and bootloader updates.
+The Ember Pocket **Cart Market** lets players get games and newer versions of them from the start menu, without leaving the handheld. Every downloaded cart is verified in C++/WASM before it touches storage: SHA-256 content hashes, 24x24 BMP icon checks, anti-rollback version checks, dry-run compilation, and Ed25519 signatures for official carts and updates of the menu.
 
-## 1. Browsing & Installing in the Bootloader (`MKT` tab)
+## 1. The start menu and the Market
 
-When the console runs on a host with a Market endpoint (default `/api/v1`, or `?market=https://...` / `http://localhost:...`), the Bootloader displays a **CART MARKET** storefront tile as the very first selectable icon (`slot 0`) in the `LIB` grid (hidden when offline/embedded).
+The start menu lists the games that are here. Its mark begins on the game that was started from the menu last, also after the console was switched off, and on the first game when there was none: the first press of `A` always starts a game. (A game opened by a link or from the web page's own list does not move the mark.)
+
+When the console runs on a host with a Market endpoint (default `/api/v1`, or `?market=https://...` / `http://localhost:...`), a tile **THE MARKET** stands before the first game; without one it is not there.
 
 | Input | Action |
 |---|---|
-| `A` on **CART MARKET** tile (or `SELECT`) | Enter the `MKT` Cart Market browser |
-| `B` (or `SELECT`) in `MKT` | Return to the `LIB` game grid |
-| `LEFT` / `RIGHT` in `MKT` | Cycle the header filter pill: `ALL`, `OFFICIAL`, `UPDATES`, `INSTALLED` |
-| `UP` / `DOWN` in `MKT` | Move cursor through the filtered list |
-| `A` in `MKT` | Install or update the selected cart, launch if current, or retry/sync when offline |
-| `START` in `MKT` | Install/update and immediately launch the cart |
+| `A` on the tile, or `SELECT` | Open the Market |
+| `B` (or `SELECT`) in the Market | Back to the games that are here |
+| `LEFT` / `RIGHT` in the Market | Another list: `ALL GAMES`, `OFFICIAL`, `UPDATES`, `I HAVE` |
+| `UP` / `DOWN` in the Market | Choose a game |
+| `A` in the Market | Get or update the game, play it when it is here, or try again when there was no connection |
+| `START` in the Market | Get or update it and play at once |
 
-### Badges & Status Indicators
+### What stands on a card
 
-- **Action pill (top right of each card):**
-  - `[GET]` — not installed yet.
-  - `[PLAY]` — installed and up to date (`A` or `START` launches it).
-  - `[UPD]` — a newer `version_code` is available; row 3 shows `v1.0.0 -> v1.1.0`.
-  - `[BOOT]` — signed official bootloader update ready to install (`[OK]` when current).
-  - `[INST]` — download, hash verification, and dry-run compile in progress.
-  - `[RT!]` — cart requires a newer Ember Pocket runtime (`min_runtime_version > runtime_version()`).
-- **Trust badge (row 2):**
-  - `[VERIFIED]` (with star) — Ed25519 signature verified against a trusted official public key.
-  - `[SYSTEM]` — signed official bootloader release (`kind: "bootloader"`).
-  - `[COMM]` — community cart (hash-verified and dry-run compiled, unsigned).
+- **Top right, what one can do with the game:**
+  - `GET`: it is not here yet.
+  - `PLAY`: it is here and is the newest version.
+  - `UPDATE`: there is a newer `version_code`; the third line shows `v1.0.0 -> v1.1.0`. Also for an update of the menu itself (`OK` when it is the newest).
+  - `COMING`: it is being fetched, checked and compiled.
+  - `TOO NEW`: it needs a newer Ember Pocket (`min_runtime_version > runtime_version()`).
+- **Second line, who stands behind it:**
+  - a star and `OFFICIAL`: the Ed25519 signature was checked against a trusted official key, or the text is the one the console came with.
+  - `PLAYER-MADE`: a game of the community (its hash was checked and it compiled; nobody signed it).
+  - `THIS MENU`: a signed release of the start menu (`kind: "bootloader"`).
+  - neither word: the entry says it is by the Ember Team, but this console cannot prove it, because the entry is not signed and its text is another one than the console has (an older handheld beside a newer site).
+- **Third line:** the author. A name that is too long for the card ends in two dots.
 
-Installed market carts are saved under their slug, appear immediately in `LIB`, and keep their 64 save slots across updates.
+Installed market carts are saved under their slug, appear at once among the games, and keep their 64 save slots across updates.
 
 ### Linked Pre-Loaded Official Carts
 
-All 25 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `updraft`, `cairnlight`, `glasskey_hall`, `lantern_wall`, `spire_flight`, `romis_castle`, `wyrm_grid`, `lantern_cross`, `kiln_stack`, `drift_rock`, `prism_break`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `[VERIFIED]` / `[PLAY]`; if the Market ships a signed official release with `version_code > 100`, the Bootloader shows `[UPD]` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
+All 25 pre-loaded Ember Pocket carts (`last_ember`, `homefire`, `warmlings`, `ridge_run`, `mosskeep`, `iron_crater`, `ember_pong`, `cinder_run`, `ember_pinball`, `blaze_maze`, `steamworks`, `tidewatch`, `sunward`, `updraft`, `cairnlight`, `glasskey_hall`, `lantern_wall`, `spire_flight`, `romis_castle`, `wyrm_grid`, `lantern_cross`, `kiln_stack`, `drift_rock`, `prism_break`, `hello`) remain bundled offline at baseline `version_code: 100` (`v1.0.0`) and are automatically linked to official entries in `/api/v1/index.json` by `tools/market/build_index.cjs`. At baseline they appear as `OFFICIAL` / `PLAY`; if the Market ships a signed official release with `version_code > 100`, the menu shows `UPDATE` and installs the signed update over the pre-loaded cart while preserving saves. Unsigned entries cannot override a pre-loaded official cart.
 
 ## 2. Cart Headers, Versioning & `runtime_version()`
 
@@ -70,7 +73,7 @@ fn tick() {
 - `version_code`: strictly increasing positive integer (conventionally `MAJOR * 100 + MINOR * 10 + PATCH` for `<= 9.9.9`, e.g. `1.1.0 -> 110`). The Market rejects downgrades or duplicate `version_code` values (`HTTP 409`) and the client blocks older versions during verification.
 - `min_runtime_version`: minimum console runtime code (`MAJOR * 10000 + MINOR * 100 + PATCH`, e.g. `1.2.0` is `10200`).
 - `shell` (optional): `plus` asks for the Ember Pocket Plus (EP-16+) shell on the web page, with two analog sticks, X Y, L1 L2 R1 R2 and L3 R3 on screen; `pocket` asks for the classic one. Only the first 32 lines are read and any other value is ignored. The player has the last word: `?console=plus` or `?console=pocket` in the page address and the **Console shell** choice in the Screen popover (Auto, Pocket, Plus) both win over the header; with Auto a Market entry's `shell` comes before the cart's own header, and a cart with neither gets Pocket. The header changes only the on-screen controls, so keep every action reachable with the classic buttons and read `pad_caps()` for what the player really has.
-- **Runtime alerts:** Any cart can query `runtime_version()` or draw the current runtime string with `runtime_draw_version(x, y)`. In the Bootloader `MKT` tab, when `index.json` advertises `latest_runtime.version_code > runtime_version()`, the footer flashes `NEW RT!` and the banner prompts the player to update the runtime.
+- **Runtime alerts:** Any cart can query `runtime_version()` or draw the current runtime string with `runtime_draw_version(x, y)`. In the Market, when `index.json` advertises `latest_runtime.version_code > runtime_version()`, the bottom line blinks `UPDATE!` and now and then the box says `THERE IS A NEWER EMBER POCKET`.
 - **Sandbox isolation:** All `market_*` natives only operate in Bootloader mode. Inside a normal game cart, `market_available()`, `market_count()`, `market_refresh()`, and `market_install()` return `0` and cannot trigger network or storage actions.
 
 ## 3. Ed25519 Official Signing (`tools/market/sign_cart.cjs`)

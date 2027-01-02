@@ -42,7 +42,7 @@ fn title_tick() {
         else { g_calls = !g_calls; sv_setbit(3, !g_calls); sv_commit(); }
     }
     card_title(g_sel, go, sv_bit(0), g_heat, g_calls, g_age);
-    if (eb_board_on() && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "SELECT: SEND YOUR SCORE" : "SELECT: GLOBAL SCORES"); }
+    if (eb_board_on() && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "SELECT: SEND YOUR SCORE" : "SELECT: SCORES"); }
 }
 fn resume_ladder() { load_ladder(); open_mode(M_NEXT); }
 fn load_ladder() {
@@ -80,7 +80,7 @@ fn ending_tick() {
     if (btnp(4) && g_age > 90) { sfx_ui_ok(); open_mode(M_TITLE); return; }
     card_ending(g_me, g_wild_was, g_score, g_age);
     if (!eb_board_on()) { return; }
-    if (g_age > 90 && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "A: ON  SELECT: SEND YOUR SCORE" : "A: ON  SELECT: GLOBAL SCORES"); }
+    if (g_age > 90 && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "A: ON  SELECT: SEND YOUR SCORE" : "A: ON  SELECT: SCORES"); }
     let p: i64 = g_lb_run_score % EB_FIGHT;
     if ((g_lb_run_open || g_lb_sent) && p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
 }

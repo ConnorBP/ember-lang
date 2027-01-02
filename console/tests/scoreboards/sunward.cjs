@@ -273,7 +273,7 @@ module.exports = async function run(ctx) {
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the victory screen', patches: ['{ lb_end_hint(108); }', '{ lb_ui_draw_hint(108); }'] },
-    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: the stage-7 stall is capped, the total is the sum of the stage bests', chkMetric, src, [
     { name: 'removing the g_turn <= MAX_TURNS cap on the +50 a turn', patches: ['if (g_turn <= MAX_TURNS) { g_stage_score += 50; }', 'g_stage_score += 50;'] },

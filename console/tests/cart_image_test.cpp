@@ -294,7 +294,12 @@ static void keeping(const std::string& dir) {
     }
     const std::string digits = "0123456789abcdef0123456789abcdef";
     const std::vector<std::string> old_form = {"ci_" + digits + ".bin", "ci_" + digits + ".bin.tmp", "ci_01234567_" + digits + ".bin.tmp"};
-    const std::vector<std::string> not_ours = {"ci_notes.txt", "ci_" + digits + ".bin.old", "ci_" + digits + "0.bin", "ci_0123456_" + digits + ".bin", "ci_01234567-" + digits + ".bin", "my_ci_" + digits + ".bin", "sp_" + digits + ".bin", "CI_" + digits + ".bin"};
+    std::vector<std::string> not_ours = {"ci_notes.txt", "ci_" + digits + ".bin.old", "ci_" + digits + "0.bin", "ci_0123456_" + digits + ".bin", "ci_01234567-" + digits + ".bin", "my_ci_" + digits + ".bin", "sp_" + digits + ".bin"};
+    if (const std::string upper = "CI_" + digits + ".bin"; true) {   // a name in capitals is another file, but not where the disk takes both for one (macOS, Windows)
+        write_file(sub + "/case_probe", {1});
+        if (!fs::exists(sub + "/CASE_PROBE")) not_ours.push_back(upper);
+        fs::remove(sub + "/case_probe");
+    }
     for (const auto& l : {old_form, not_ours}) for (const std::string& n : l) write_file(sub + "/" + n, {1, 2, 3});
     const std::string folder = "ci_76543210_" + digits + ".bin";
     fs::create_directory(sub + "/" + folder);

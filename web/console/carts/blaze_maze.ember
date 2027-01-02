@@ -2818,11 +2818,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-color(0); rect(24, y, 112, 9);
-color(15); rectb(24, y, 112, 9);
-color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+color(0); rect(47, y, 65, 9);
+color(15); rectb(47, y, 65, 9);
+color(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 
@@ -2942,19 +2943,19 @@ draw_title_parade(t);
 
 // 4 Water Ghost Cast Roster (2x2 clean grid)
 let af: i64 = (frame() / 8) % 2;
-spr(S_G0_A + af, 16, 75, 0);
-color(TIDE);  cursor(29, 78); text("TIDAL");
-spr(S_G1_A + af, 84, 75, 0);
-color(MIST);  cursor(97, 78); text("MIST");
+spr(S_G0_A + af, 16, 73, 0);
+color(TIDE);  cursor(29, 76); text("TIDAL");
+spr(S_G1_A + af, 84, 73, 0);
+color(MIST);  cursor(97, 76); text("MIST");
 
-spr(S_G2_A + af, 16, 89, 0);
-color(FOG);   cursor(29, 92); text("SURGE");
-spr(S_G3_A + af, 84, 89, 0);
-color(FROST); cursor(97, 92); text("DRIP");
+spr(S_G2_A + af, 16, 86, 0);
+color(FOG);   cursor(29, 89); text("SURGE");
+spr(S_G3_A + af, 84, 86, 0);
+color(FROST); cursor(97, 89); text("DRIP");
 
 // Blinking prompt + persistent High Score & Best Stage
 if ((t / 18) % 2 == 0) {
-center_txt("PRESS A OR START", 107, SPARK, VOID);
+center_txt("PRESS A OR START", 99, SPARK, VOID);
 }
 
 color(AMBER);
@@ -2969,7 +2970,7 @@ color(FROST);
 num(g_best_stage > 0 ? g_best_stage : 1);
 
 center_txt("DPAD MOVE   START PAUSE", 128, FOG, -1);
-lb_ui_draw_hint(96);
+lb_ui_draw_hint(107);
 }
 
 // ---- Lifecycle entrypoints ----
@@ -3099,4 +3100,4 @@ start_new_game();
 }
 }
 }
-// --- indentation left out (1:b73a91f0:1241q5m) ---
+// --- indentation left out (1:0ba623ba:1241q5m) ---

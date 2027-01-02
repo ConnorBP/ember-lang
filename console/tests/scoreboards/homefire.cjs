@@ -278,7 +278,7 @@ module.exports = async function run(ctx) {
       return [title, c.fbHash()];
     };
     const on = shots(true), off = shots(false);
-    say(on[0] !== off[0], 'online the title shows the SEL: GLOBAL SCORES hint (its frame differs from the offline one)');
+    say(on[0] !== off[0], 'online the title shows the SELECT: SCORES hint (its frame differs from the offline one)');
     say(on[1] !== off[1], 'online the result card shows the hint (its frame differs from the offline one)');
   }
 
