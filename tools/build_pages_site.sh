@@ -20,6 +20,7 @@
 #      icons, sw.js with the hash as its version: tools/pwa/); web/console/ itself never registers a worker.
 #   2b. tools/stage_handheld.sh: OUT_DIR/handheld/ (kit.json, and ember_pocket_arkos + runtime.json when the latest release has them and they
 #      match their checksum), for "Export for handheld" in the Share menu. Added after staging: not in the content hash, not precached.
+#   2c. OUT_DIR/404.html (tools/pages_404.html), after staging too: what the host answers for an address that is not there.
 #   3. OUT_DIR/_headers, written after staging so the reference check never sees it. Conservative on purpose:
 #      no CSP for the main page (its inline handlers are not audited for one; its fonts are its own files, fonts.css); the admin pages (own scripts
 #      only, no inline handlers) get a CSP and may not be framed. The page and code
@@ -44,6 +45,9 @@ fi
 
 # "Export for handheld": the launcher kit, and the program from the latest release (left out with a warning when there is none: never fails the build)
 bash "$root/tools/stage_handheld.sh" "$root" "$out"
+
+# an address that is not there: an honest 404, and a page that leads to the start page (without this file the host answers every address with the start page)
+cp "$root/tools/pages_404.html" "$out/404.html"
 
 cat > "$out/_headers" <<'HEADERS'
 /*

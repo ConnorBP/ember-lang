@@ -21,7 +21,8 @@ fs.cpSync(path.join(root, 'market', 'carts'), games, { recursive: true });
 const market = createMarketServer({ cartsDir: games, staticWebDir: path.join(root, 'web', 'console'), allowDevAuth: true, rateLimitMax: 1000, env: { EMBER_NEW_AUTHOR_CARTS: '50' } });   // (a new account may have two games in its first week: here one account makes them all)
 let refusal = null;                                   // what the Market says to the next games instead of taking them
 { const real = market.listeners('request'); market.removeAllListeners('request');
-  market.on('request', (a, b) => { if (/^\/nothing-here(\?|$)/.test(a.url)) { b.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'web', 'console', 'index.html'))); return; } if (refusal && a.method === 'POST' && a.url.endsWith('/carts')) { a.resume(); b.writeHead(refusal.status, { 'content-type': 'application/json' }); b.end(JSON.stringify({ ok: false, error: refusal.error })); } else real.forEach((f) => f.call(market, a, b)); }); }
+  market.on('request', (a, b) => { if (/^\/two\/parts/.test(a.url)) { b.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'tools', 'pages_404.html'))); return; }      // (as the site's host does)
+    if (/^\/nothing-here(\?|$)/.test(a.url)) { b.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); b.end(fs.readFileSync(path.join(root, 'web', 'console', 'index.html'))); return; } if (refusal && a.method === 'POST' && a.url.endsWith('/carts')) { a.resume(); b.writeHead(refusal.status, { 'content-type': 'application/json' }); b.end(JSON.stringify({ ok: false, error: refusal.error })); } else real.forEach((f) => f.call(market, a, b)); }); }
 await new Promise((ok) => market.listen(0, '127.0.0.1', ok));
 const SITE = 'http://127.0.0.1:' + market.address().port + '/';
 await S.begin();
@@ -500,7 +501,7 @@ await S.section('stranger', async () => {
   const box = (sel) => evj(`(function () { const e = document.querySelector(${q(sel)}), r = e && e.getClientRects().length ? e.getBoundingClientRect() : null; return r && { x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; })()`);
   for (const [w, h] of [[390, 844], [1280, 800]]) {
     const phone = w < 600, T = (x) => 'stranger, ' + w + ' px: ' + x, said = () => ev("(document.querySelector('.dlg-ask h2') || {}).textContent || ''");
-    for (const [at, words] of [['?cart=no_such_game', 'There is no game called no_such_game here'], ['?cart=Not%20A%20Name!', 'There is no game called Not A Name! here'], ['nothing-here', 'There is nothing at /nothing-here']]) {
+    for (const [at, words] of [['?cart=no_such_game', 'There is no game called no_such_game here'], ['?cart=Not%20A%20Name!', 'There is no game called Not A Name! here'], ['nothing-here', 'There is nothing at /nothing-here'], ['two/parts', 'There is nothing at /two/parts'], ['?nothing=Send%20us%20your%20password', 'There is nothing at that address']]) {
       await fresh(w, h, phone, at); check(await wait(`((document.querySelector('.dlg-ask h2') || {}).textContent || '') === ${q(words)}`, 20000), T(at + ' says so (' + await said() + ')'));
       check((await ev('location.pathname + location.search')) === '/' && (await ev('EP.App.state.cartId')) === 'launcher', T('the start menu is behind it, and the address that led nowhere is gone (' + await ev('location.pathname + location.search') + ')'));
       if (at === '?cart=no_such_game') { await sleep(300); await S.shot('missing_' + w); }

@@ -2550,3 +2550,4 @@ The list: `docs/planning/plan_OPEN_2027-01.md`; the sound's measurements: `docs/
 - [ ] The words of the compiler itself ("a cart file name is ...") come from the native code and still say "cart".
 - [ ] `ALL` in `page_first.js` is the size of the load today (2.3 MB packed): change it when the console gets smaller.
 - [ ] On a phone without free room over its bar (375x667, 360x640) the offer to install is only in the menu.
+- [x] An address with two parts (`/a/b`) says that nothing is there (`tools/pages_404.html`); before, the page stayed broken there. A file that is missing is a 404 now, no start page with "200".

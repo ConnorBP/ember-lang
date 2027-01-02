@@ -5387,7 +5387,7 @@
     if (EMBED || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function') return;
     const link = EP.CartMarket.parseDeepLink(location.search);
     const stray = strayAddress(), odd = QS.get('cart');
-    if (stray) { sayMissing('There is nothing at ' + stray.slice(0, 60), ''); return; }
+    if (stray) { sayMissing('There is nothing at ' + stray.slice(0, 60), 'nothing'); return; }
     if (!link.marketCart && !link.cart) { if (odd && !cartById(odd.toLowerCase()) && !EP.Embed.resolveCart(odd, carts.map(function (c) { return c.id; })).found) sayMissing('There is no game called ' + odd.slice(0, 40) + ' here', 'cart'); return; }
     const settled = Promise.resolve(marketBootRefresh).catch(function () { return false; })
       .then(function () { return authUi && authUi.ready; }).catch(function () { return null; });
@@ -5412,14 +5412,20 @@
   // An address that leads nowhere says so, over the start menu, with the way to the Market. The address goes: a reload opens what was open.
   function sayMissing(title, param, text) {
     say2(title + '.', 'err');
-    try { const u = new URL(location.href); if (param) u.searchParams.delete(param); EP.Ui.address((param ? u.pathname : pageBase()) + u.search); } catch (e) { /* the address stays */ }
+    try { const u = new URL(location.href); u.searchParams.delete(param); EP.Ui.address(pageBase() + u.search); } catch (e) { /* the address stays */ }
     const market = !!(authUi && authUi.getState().marketOnline) && !text;
     EP.Ui.ask({ title: title, text: text || (market ? 'Look in the Market?' : 'Perhaps the name is written differently: the list of games is behind the name over the code.'), dismiss: market ? 'Stay here' : 'OK', notice: !market,
       buttons: market ? [{ label: 'Look in the Market', value: 'market', kind: 'primary' }] : undefined }).then(function (a) { if (a && a.value === 'market' && authUi) authUi.openMarketModal(); });
   }
   // the folder this page is served from: where its own script comes from. A site that answers every address with this page is asked for things that are not there.
   function pageBase() { const s = document.querySelector('script[src*="app.js"]'); return s ? new URL('.', s.src).pathname : location.pathname; }
-  function strayAddress() { const p = location.pathname, b = pageBase(); return !EMBED && !LIVE && p !== b && p !== b + 'index.html' ? p : ''; }
+  // ?nothing=/a/b: 404.html of the site led here (tools/pages_404.html). Only what looks like an address is repeated to the person.
+  function strayAddress() {
+    const p = location.pathname, b = pageBase(), led = QS.get('nothing');
+    if (EMBED || LIVE) return '';
+    if (led !== null) return /^\/[\w.~%\/-]{1,60}$/.test(led) ? led : 'that address';
+    return p !== b && p !== b + 'index.html' ? p : '';
+  }
 
   // A game of the Market is on the screen: its address stands in the address bar, so that one can hand it on from there (written over the one before: Back leaves as it did).
   // quiet: it was chosen in the Market, not brought by a link, and no line has to say whose it is.
