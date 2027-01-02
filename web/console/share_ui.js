@@ -35,8 +35,9 @@
       if (problem) { then({ kind: 'refused', reason: problem + '. Rename that file, then share.' }); return; }
       if (linkCache.key === key && linkCache.value) { then(linkCache.value); return; }
       Share.encode(p, deflate).then(function (e) {
-        if (e.tooBig) { then({ kind: 'link', title: p.title, tier: 'big' }); return; }
-        var url = base + e.fragment, v = { kind: 'link', title: p.title, url: url, fragment: e.fragment, base: base, tier: Share.tier(url.length) };
+        var url = e.tooBig ? '' : base + e.fragment, tier = e.tooBig ? 'big' : Share.tier(url.length);
+        if (tier === 'big') { then({ kind: 'link', title: p.title, tier: tier }); return; }
+        var v = { kind: 'link', title: p.title, url: url, fragment: e.fragment, base: base, tier: tier };
         linkCache = { key: key, value: v };
         then(v);
       }, function () { then({ kind: 'error' }); });
@@ -155,13 +156,19 @@
     }
     env.button.addEventListener('click', open);
 
-    // ---- the bar of a shared preview: info null (hidden) or { title } ----
+    // ---- the line over the tools: null (hidden), { title } for a shared preview, { title, author, more() } for a game that a link to the Market brought ----
     function setPreview(info) { [env.bar].concat(env.moreBars || []).forEach(function (one) { fillBar(one, info); }); }
     function fillBar(bar, info) {
       bar.textContent = '';
       bar.hidden = !info;
       if (!info) return;
       var msg = h('span', 'pv-msg');
+      bar.classList.toggle('pv-market', !!info.more);
+      if (info.more) {
+        msg.appendChild(h('strong', '', info.title)); msg.appendChild(document.createTextNode((info.author ? ' by ' + info.author : '') + ', from the Market.'));
+        bar.appendChild(msg); bar.appendChild(U.btn('More in the Market', 'quiet', info.more));
+        return;
+      }
       msg.appendChild(h('strong', '', info.title + ' came with a link. '));
       msg.appendChild(document.createTextNode('You can play it and read its code. Save it to keep it and to change it.'));
       bar.appendChild(msg);

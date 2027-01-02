@@ -127,7 +127,7 @@
     const homes = [];                 // [{ node, mark }]: where each moved node lives outside app mode
     const LOAD = Date.now().toString(36) + Math.random().toString(36).slice(2);   // history states of an earlier load of the page are stale
     let active = false, built = false, chrome = '', lastLayout = null, lastW = -1, pending = false;
-    let lastStatus = { errors: 0, label: '' }, lastOtherFiles = { errors: 0, trap: false }, chipTitle = '';
+    let lastStatus = { errors: 0, label: '' }, lastOtherFiles = { errors: 0, trap: false }, chipTitle = '', chipMore = null;
     let shownFile = '';
     let stack = [], canHistory = true, afterClose = null, innerOpen = false, popsPending = 0, popTimer = 0;
     let ui = {}, viewportFrame = 0, keyboardKey = '', layoutKey = '';
@@ -255,10 +255,9 @@
       ui.fab.addEventListener('click', function () { open('code'); });
       ui.chip = make('button', 'ph-chip', page); ui.chip.type = 'button';
       ui.chipPrefix = make('span', 'ph-chip-p', ui.chip);
-      ui.chipPrefix.textContent = 'Shared: ';
       ui.chipTitle = make('span', 'ph-chip-t', ui.chip);
-      make('span', 'ph-chip-s', ui.chip).textContent = '\u00b7 Save';
-      ui.chip.addEventListener('click', function () { if (opts.onPreviewChip) opts.onPreviewChip(); });
+      ui.chipAct = make('span', 'ph-chip-s', ui.chip);
+      ui.chip.addEventListener('click', function () { if (chipMore) chipMore.tap(); else if (opts.onPreviewChip) opts.onPreviewChip(); });
       showChip();
 
       buildHead(work);
@@ -573,7 +572,9 @@
       if (!ui.chip) return;
       ui.chip.hidden = !chipTitle;
       ui.chipTitle.textContent = chipTitle;
-      ui.chip.setAttribute('aria-label', chipTitle ? 'Shared cart: ' + chipTitle + '. Save' : '');
+      ui.chipPrefix.textContent = chipMore ? chipMore.before : 'Shared: ';
+      ui.chipAct.textContent = '\u00b7 ' + (chipMore ? chipMore.after : 'Save');
+      ui.chip.setAttribute('aria-label', chipTitle ? (chipMore ? chipMore.label : 'Shared game: ' + chipTitle + '. Save') : '');
       fitChip();
     }
     // the fixed word gives way before the cart's title does
@@ -582,9 +583,10 @@
       ui.chipPrefix.hidden = false;
       ui.chipPrefix.hidden = ui.chipTitle.scrollWidth > ui.chipTitle.clientWidth;
     }
-    function setPreviewChip(title) {
+    // the button over the bar: a shared game and Save, or what `more` says: { before, after, label, tap() }
+    function setPreviewChip(title, more) {
       const was = chipTitle;
-      chipTitle = title || ''; showChip();
+      chipTitle = title || ''; chipMore = more || null; showChip();
       if (active && !!was !== !!chipTitle) evaluate();
     }
     function refreshTitle() { status(lastStatus.errors, lastStatus.label); }

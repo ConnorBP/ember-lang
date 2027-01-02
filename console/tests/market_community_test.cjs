@@ -178,11 +178,11 @@ function runPureTests() {
   // app.js wiring (regression guards: the page reads the deep links and hands Remix to the Market Browser)
   const appJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'app.js'), 'utf8');
   check(/EP\.CartMarket\.parseDeepLink\(location\.search\)/.test(appJs), 'app.js parses the deep link query with EP.CartMarket.parseDeepLink');
-  check(/openMarketModal\(\{ focus: link\.marketCart \}\)/.test(appJs), 'app.js opens the Market Browser focused on ?market_cart=');
+  check(/openMarketLink\(link\.marketCart\)/.test(appJs) && /async function openMarketLink[\s\S]{0,300}playMarketCart\(slug\)/.test(appJs), 'app.js plays the game of ?market_cart= at once');
   check(/handleMarketDeepLinks\(\);/.test(appJs) && /playMarketCart\(link\.cart\)/.test(appJs), 'app.js plays ?cart=<slug> from the Market when it is not installed');
   check(/onRemixCart:\s*remixMarketCart/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
   const uiJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8');
-  check(/'Copy link'/.test(uiJs) && /'Copy play link'/.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'Market Browser has Copy Link, Remix and star controls');
+  check(/'Copy link'/.test(uiJs) && !/play link/i.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'the Market window has Copy link (one link, which plays the game), Remix and stars');
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -654,10 +654,6 @@ async function runMarketBrowserUi() {
   click(buttonsIn(alpha, 'Copy link')[0]);
   await settle();
   eq(copied, 'https://ember.example/?market_cart=alpha_game', 'Copy Link copies the ?market_cart= link');
-  click(buttonsIn(alpha, 'Copy play link')[0]);
-  await settle();
-  eq(copied, 'https://ember.example/?cart=alpha_game', 'Copy Play Link copies the ?cart= link');
-  check(/Copied play link/.test(textOf(modal().byClass('ep-mkt-note')[0])), 'a copy is confirmed in the notice line');
   G.navigator = undefined;
   click(buttonsIn(alpha, 'Copy link')[0]);
   await settle();

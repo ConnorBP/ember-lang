@@ -438,10 +438,10 @@ async function desktop(label) {
     await setCart(brokenCart);
     await caretEnd();
     await insertWait('#dx-n-rect .dx-act', true);
-    check(/Inserted at line/.test((await toast()) || '') && /not compiled: the cart has a syntax error/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
-    const noteGone = "!/not compiled: the cart has a syntax error/.test(document.getElementById('statusText').textContent)";
+    check(/Inserted at line/.test((await toast()) || '') && /not compiled: the game has a syntax error/.test((await toast()) || ''), T('a cart that stops at a parse error says the placement was not checked: ' + String(await toast()).slice(0, 120)));
+    const noteGone = "!/not compiled: the game has a syntax error/.test(document.getElementById('statusText').textContent)";
     check(await wait("!/inserted at line/.test(document.getElementById('statusText').textContent)", 15000), T('the compile status replaces the Inserted line'));
-    check(/not compiled: the cart has a syntax error/.test((await text('#statusText')) || ''), T('the note stays in the status line after the compile status: ' + String(await text('#statusText')).slice(0, 120)));
+    check(/not compiled: the game has a syntax error/.test((await text('#statusText')) || ''), T('the note stays in the status line after the compile status: ' + String(await text('#statusText')).slice(0, 120)));
     await ev("EP.App.editor().textarea.focus(); EP.App.editor().insertAtCaret(' ')");
     check(await wait(noteGone, 15000), T('the note goes at the next edit'));
     const clash = 'fn other() {\n    let a: i64 = 1;\n    cls(1);\n}\n@entry fn boot() -> i64 { return 1; }\n@on_tick fn tick() {\n    cls(0);\n}\n';
@@ -460,7 +460,7 @@ async function desktop(label) {
     check(await markExample('/spr\\(0, x, y, 0\\)/', 'unrelated'), T('the console page has an example that draws at x and y'));
     await caretAt('cls(0)', 2);
     await insertWait('[data-probe=unrelated] .dx-act', false);
-    check((await editorText()).indexOf('spr(0, x, y, 0)') < 0 && /does not compile in this cart/.test((await toast()) || '') && !/caret/.test((await toast()) || ''), T('an example that fails wherever it goes says so, without advice about the caret: ' + String(await toast()).slice(0, 160)));
+    check((await editorText()).indexOf('spr(0, x, y, 0)') < 0 && /does not compile in this game/.test((await toast()) || '') && !/caret/.test((await toast()) || ''), T('an example that fails wherever it goes says so, without advice about the caret: ' + String(await toast()).slice(0, 160)));
     await shot('desktop_insert_unrelated');
     const tickLocal = '@entry fn boot() -> i64 { return 1; }\nfn retry() {\n    cls(1);\n}\n@on_tick fn tick() {\n    let mut tries: i64 = 0;\n    cls(0);\n}\n';
     await setCart(tickLocal);
@@ -536,7 +536,7 @@ async function desktop(label) {
     await wait("!/Compiling|Checking/i.test(document.getElementById('statusText').textContent || '')", 8000);
     check((await editorText()).indexOf('    """, 0);\n    rect(x, y, w, h);\n}') > 0 && !/bad char|parse error/.test(await logText()), T('a caret in the sprite art puts the call after the art, and the art still compiles: ' + (await logText()).slice(0, 120) + ' | ' + (await editorText()).slice(300, 420).replace(/\n/g, '/')));
     await caretAt('rect(x, y, w, h);', 0);
-    await ev("EP.App.editor().textarea.focus()");
+    await ev(tool('code')); await ev("EP.App.editor().textarea.focus()");
     await typeText('x');
     check(await ev("document.querySelector('.dx-toast').hidden"), T('typing in the editor closes the insert message'));
     await reset();
@@ -544,7 +544,7 @@ async function desktop(label) {
     await showTab('ref');
     await pressSel('#dx-n-circ .dx-act'); await wait("!document.querySelector('.dx-toast').hidden", 5000);
     check(!!(await toast()), T('Insert shows the message'));
-    await ev("EP.App.editor().textarea.focus()");
+    await ev(tool('code')); await ev("EP.App.editor().textarea.focus()");
     await key('Tab', 'Tab', 9); await wait("document.querySelector('.dx-toast').hidden", 5000);
     check(await ev("document.querySelector('.dx-toast').hidden"), T('a Tab in the editor, which fires no input event, closes the insert message too'));
     await reset();
@@ -615,6 +615,7 @@ async function desktop(label) {
     await wait("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= -2 && r.top < innerHeight - 100; })()", 5000);
     check(await ev("(function () { const r = document.getElementById('apiPanel').getBoundingClientRect(); return r.top >= -2 && r.top < innerHeight - 100; })()"), T('the panel is scrolled into view after F12 (top ' + await ev("Math.round(document.getElementById('apiPanel').getBoundingClientRect().top) + ' of ' + innerHeight + ', scrollY ' + Math.round(scrollY)") + ')'));
     check((await attr('.dx-tab[aria-selected=true]', 'data-tab')) === 'ref' && (await ev("document.getElementById('dx-n-cls').classList.contains('dx-hit')")), T('F12 on cls lands on its Reference entry, highlighted'));
+    await ev(tool('code'));
     await ev("(function () { const ta = EP.App.editor().textarea; ta.focus(); ta.setSelectionRange(ta.value.indexOf('if (') + 1, ta.value.indexOf('if (') + 1); })()");
     await key('F12', 'F12', 123);
     await wait("document.querySelector('.dx-tab[aria-selected=true]').getAttribute('data-tab') === 'guide' && /Statements/.test((document.querySelector('.dx-crumb-now') || {}).textContent || '')", 5000);
@@ -822,8 +823,8 @@ async function phone(label) {
     check(/inserted at line 4/.test(said), T('the status line says where: ' + said.slice(0, 40)));
     await shot('phone_insert_ok');
     const brokenCart = '@entry fn boot() -> i64 { return 1; }\nglobal mut n: i64 = 0;\n@on_tick fn tick() {\n    n = n + 1;\n    cls(0);\n}\n';
-    const noteRe = /not compiled: the cart has a syntax error/;
-    const noteGone = "!/not compiled: the cart has a syntax error/.test(document.getElementById('statusText').textContent)";
+    const noteRe = /not compiled: the game has a syntax error/;
+    const noteGone = "!/not compiled: the game has a syntax error/.test(document.getElementById('statusText').textContent)";
     await ev("EP.App.editor().replaceAll(" + JSON.stringify(brokenCart) + ", { notify: true, kind: 'cmd' })"); await wait("EP.App.editor().getValue() === " + JSON.stringify(brokenCart), 5000);
     await ev("EP.App.phone.open('docs')"); await wait("EP.App.phone.stack().slice(-1)[0] === 'docs'", 5000);
     await showTab('ref');

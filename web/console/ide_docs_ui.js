@@ -642,11 +642,11 @@
       try {
         prepare();
         sc = scanOf(code);
-        if (sc.lexError && !(sc.unclosed && sc.unclosed.at === sc.lexError.at)) return { error: 'the cart has a syntax error (line ' + lineNumber(sc.lexError.at) + '): fix it, then Insert' };
+        if (sc.lexError && !(sc.unclosed && sc.unclosed.at === sc.lexError.at)) return { error: 'the game has a syntax error (line ' + lineNumber(sc.lexError.at) + '): fix it, then Insert' };
         if (sc.unclosed) return { error: 'line ' + lineNumber(sc.unclosed.at) + ' opens a ' + sc.unclosed.what + ' that never closes: close it, then Insert' };
-        if (sc.unclosedBrace >= 0) return { error: 'the cart has a syntax error: a { on or after line ' + lineNumber(sc.open[sc.unclosedBrace]) + ' never closes, fix it, then Insert' };
-        if (sc.badBracket >= 0) return { error: 'the cart has a syntax error: the bracket on line ' + lineNumber(sc.badBracket) + ' does not pair, fix it, then Insert' };
-        if (sc.strayClose >= 0) return { error: 'the cart has a syntax error: the } on line ' + lineNumber(sc.strayClose) + ' closes nothing, fix it, then Insert' };
+        if (sc.unclosedBrace >= 0) return { error: 'the game has a syntax error: a { on or after line ' + lineNumber(sc.open[sc.unclosedBrace]) + ' never closes, fix it, then Insert' };
+        if (sc.badBracket >= 0) return { error: 'the game has a syntax error: the bracket on line ' + lineNumber(sc.badBracket) + ' does not pair, fix it, then Insert' };
+        if (sc.strayClose >= 0) return { error: 'the game has a syntax error: the } on line ' + lineNumber(sc.strayClose) + ' closes nothing, fix it, then Insert' };
         var caretSpan = spanAt(sc, to); at = caretSpan ? caretSpan.end : to; places = caretPlaces(sc, at);
         if (!isDecl && inLambda(sc, at)) return { error: 'the caret is inside a lambda: put the caret on an empty line inside a named function\'s body' };
         if (!isDecl && inLambdaCall(sc, at)) return { error: 'the caret is in a call that holds a lambda: put the caret on an empty line inside a named function\'s body' };
@@ -713,7 +713,7 @@
     if (isDecl) {
       if (depthStart > 0 && depthEnd > 0) return { error: 'move the caret outside every function to insert a declaration' };
       var have = topLevelNames(masked), mine = topLevelNames(maskCode(text)), clash = Object.keys(mine).filter(function (n) { return n in have; })[0];
-      if (clash) return { error: 'this cart already declares ' + clash + ' (line ' + have[clash] + ')' };
+      if (clash) return { error: 'this game already declares ' + clash + ' (line ' + have[clash] + ')' };
       var out = what === 'example' ? reindent(body, '') : body;
       if (!line.trim()) {
         var over = lineAbove(code, b), gap = over && code.slice(over.start, over.end).trim() ? '\n' : '';
@@ -1250,7 +1250,7 @@
       var intro = [], h2s = home.filter(function (b) { return b.k === 'h' && b.level === 2; });
       for (var i = 0; i < home.length && !(home[i].k === 'h' && home[i].level === 2); i++) if (home[i].k !== 'h') intro.push(home[i]);
       var hero = el('header', 'dx-hero', article);
-      el('h2', '', hero, 'Make a cart');
+      el('h2', '', hero, 'Make a game');
       renderBlocks(intro, hero, data.home, 3);
       railHead('Quick start');
       h2s.filter(function (h) { return /^(1|11)\./.test(h.text); }).forEach(function (h) {
@@ -1264,7 +1264,7 @@
         if (h) btn('dx-go', g[0], more, function () { open({ tab: 'guide', page: data.home, id: h.id }); });
       });
       btn('dx-go', 'Browse the natives', more, function () { open({ tab: 'ref' }); });
-      railRow('Remix a cart', false, function () { scrollToEl(more); });
+      railRow('Remix a game', false, function () { scrollToEl(more); });
       railHead('Elsewhere');
       railRow('Reference', false, function () { show('ref'); });
       railRow('Guide', false, function () { show('guide'); });

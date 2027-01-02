@@ -786,7 +786,7 @@
     sbSnipBox.appendChild(ctl.sbSnippet);
     pSandbox.appendChild(sbSnipBox);
 
-    // Tab 4: Text & Cart
+    // Tab 4: Text & Game
     var pText = h('div', 'mk-tab-panel mk-tab-text');
     pText.setAttribute('role', 'tabpanel');
     pText.hidden = true;

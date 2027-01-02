@@ -93,7 +93,7 @@ const go = async (p, url) => {
   await p.g.nav('about:blank'); await p.g.nav(u.toString());
 };
 const fresh = async (p, url) => { await p.g.nav(BASE.replace('index.html', 'README.md')); await p.ev('localStorage.clear()'); p.cartId = null; await go(p, url); return ready(p); };
-const dialog = (p) => p.evj(`(function () { const m = document.querySelector('.dlg-ask'); return m ? { title: m.querySelector('h2').textContent, text: (m.querySelector('.dlg-text') || {}).textContent || '', buttons: Array.prototype.map.call(m.querySelectorAll('.pop-actions button'), function (x) { return x.textContent; }) } : null; })()`);
+const dialog = (p) => p.evj(`(function () { const m = document.querySelector('.dlg-ask'); return m ? { title: m.querySelector('h2').textContent, text: (m.querySelector('.dlg-text') || {}).textContent || '', buttons: Array.prototype.map.call(m.querySelectorAll('.dlg-foot button'), function (x) { return x.textContent; }) } : null; })()`);
 const fill = async (p, value) => { await p.wait("document.querySelector('.dlg-input')", 10000); await p.ev(`(function () { const i = document.querySelector('.dlg-input'); i.focus(); i.select(); })()`); await p.insert(value); };
 const nonPrefs = (d) => Object.keys(d).filter((k) => k.indexOf('prefs') < 0);
 
@@ -207,7 +207,7 @@ async function runModule(tag, q) {
     await b.clickText('#previewBar button', 'Save as my game');
     await fill(b, "Wick's garden");
     await b.clickText('.dlg-ask button', 'Save');
-    await b.wait("!!document.querySelector('.dlg-ask')", 5000);
+    await b.wait("/^Replace/.test((document.querySelector('.dlg-ask h2') || {}).textContent || '')", 5000);
     const d1 = await dialog(b);
     check(d1 && /^Replace/.test(d1.title) && d1.buttons.join('|').indexOf('Save as a copy') >= 0, tag + ' conflicts: the same name asks Replace or copy ' + JSON.stringify(d1 && d1.buttons));
     await b.clickText('.dlg-ask button', 'Save as a copy');
@@ -226,7 +226,7 @@ async function runModule(tag, q) {
     const link2 = await b.ev('(async function () { const e = await EP.CartShare.encode({ title: "Wick\'s garden", files: { "main.ember": "// a different cart\\n" } }, null); return e.fragment; })()');
     await b.ev('location.hash = ' + JSON.stringify(link2));
     check(await b.wait("EP.App.state.cartId === '#link'", 10000), tag + ' conflicts: a second link opens');
-    await b.clickText('#previewBar button', 'Save as my game'); await fill(b, "Wick's garden"); await b.clickText('.dlg-ask button', 'Save'); await b.wait("!!document.querySelector('.dlg-ask')", 5000);
+    await b.clickText('#previewBar button', 'Save as my game'); await fill(b, "Wick's garden"); await b.clickText('.dlg-ask button', 'Save'); await b.wait("/^Replace/.test((document.querySelector('.dlg-ask h2') || {}).textContent || '')", 5000);
     await b.clickText('.dlg-ask button', "Replace Wick's garden"); await b.wait("EP.App.state.cartId === 'my_wick_s_garden' && EP.App.editor().getValue() === '// a different cart\\n'", 10000);
     const d = await b.lsDump();
     check(Object.keys(d).some((k) => k.indexOf(NS + 'prev:my_wick_s_garden:cart') === 0) && /my own words/.test(Object.keys(d).filter((k) => k.indexOf('prev:my_wick_s_garden:cart') > 0).map((k) => d[k]).join()), tag + ' conflicts: Replace keeps the replaced project under prev:');

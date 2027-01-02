@@ -733,9 +733,12 @@
       if (!c.icon_url && !c.has_icon) return letter(c);
       var pic = h('canvas', 'gm-pic');
       pic.width = pic.height = 24;
-      fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
-        .then(function (b) { EP.Publish.drawPicture(pic, new Uint8Array(b)); }).catch(function () { pic.replaceWith(letter(c)); });
+      pictureBytes(c).then(function (b) { EP.Publish.drawPicture(pic, b); }).catch(function () { pic.replaceWith(letter(c)); });
       return pic;
+    }
+    function pictureBytes(c) {
+      return fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
+        .then(function (b) { return new Uint8Array(b); });
     }
     function letter(c) { var x = h('span', 'gm-pic gm-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }
 
@@ -895,13 +898,7 @@
               if (!link) { note('There is no link for this game.', false); return; }
               if (await copyText(link)) note('Copied: ' + link, true);
               else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
-            })).title = 'A link to this game in the Market';
-            acts.appendChild(btn('Copy play link', 'tb-quiet', async function () {
-              var link = cartLinkFor(c.slug, 'play');
-              if (!link) { note('There is no link for this game.', false); return; }
-              if (await copyText(link)) note('Copied play link: ' + link, true);
-              else { note('This browser did not copy it. Select the link and press Ctrl+C.', false); showLinkField(el, link); }
-            })).title = 'A link that starts the game at once';
+            })).title = 'A link that opens this game';
             if (onRemixCart) {
               var remixBtn = btn('Remix', 'tb-quiet', async function () {
                 remixBtn.disabled = true;
@@ -1062,6 +1059,7 @@
       openMyCartsModal: openMyCartsModal,
       fetchMyCarts: fetchMyCarts,
       cartLinkFor: cartLinkFor,
+      pictureBytes: pictureBytes,
       send: function (payload) {
         return fetchFn(apiBase + '/carts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': state.csrfToken }, body: JSON.stringify(payload) });
       },

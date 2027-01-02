@@ -262,7 +262,16 @@
       pics.appendChild(again); pics.appendChild(pick); pics.appendChild(file);
       var picField = h('div', 'pb-field'), picErr = h('p', 'pb-err'); picErr.id = 'pb-picture-err'; picErr.hidden = true; picErr.setAttribute('role', 'alert');
       picField.appendChild(h('span', 'pb-label', 'Picture')); picField.appendChild(pics);
-      picField.appendChild(h('p', 'pb-hint', env.playsBeside() ? 'From the game as it runs. Play on to a moment you like, then take another.' : 'From the game as it runs.'));
+      var TAKEN = env.playsBeside() ? 'From the game as it runs. Play on to a moment you like, then take another.' : 'From the game as it runs.';
+      var picHint = h('p', 'pb-hint', TAKEN), looked = !!draft.picture; picField.appendChild(picHint);
+      // an update: the picture the game has in the Market stays; one that has none gets one, and that is said
+      function oldPicture(o) {
+        if (looked || !o) return;
+        looked = true;
+        var was = v.picture;
+        if (!o.has_icon && !o.icon_url) { picHint.textContent = o.title + ' has no picture in the Market yet, so it gets this one. ' + TAKEN; return; }
+        env.oldPicture(o).then(function (p) { if (v.picture !== was && !v.letter) return; v.picture = p; v.letter = false; picHint.textContent = 'The one it has in the Market. Take another if you like.'; draw(); }, function () { /* the one just taken */ });
+      }
       picField.appendChild(picErr);
       right.appendChild(picField);
 
@@ -318,6 +327,7 @@
 
       function draw() {
         var a = env.account(), o = owned(), title = plain(v.title).trim();
+        oldPicture(o);
         var n = nextVersion(o ? o.version_code : 0);
         cardHost.textContent = '';
         var pic = h('canvas', 'gm-pic'); if (!v.picture || v.letter) { v.letter = true; v.picture = letterPicture(title || game.title); } drawPicture(pic, v.picture);

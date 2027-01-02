@@ -1332,6 +1332,7 @@ html.embed-shell .pill-select { left: calc(var(--u) * 33.5); top: calc(var(--u) 
 /* ---- the bar of a shared game (share_ui.js) ---- */
 .preview-bar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 6px 10px; margin: 0 0 6px; border: 1px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, var(--page)); color: var(--text); font: 500 13px/1.35 var(--sans); }
 .preview-bar[hidden] { display: none; }
+.preview-bar.pv-market { border-color: var(--line); background: none; }
 html:not(.ph) .preview-bar-more { display: none; }
 .pv-msg { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 html.previewing #btnRevert, html.no-original #btnRevert { display: none; }

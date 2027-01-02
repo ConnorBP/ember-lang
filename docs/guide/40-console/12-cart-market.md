@@ -249,7 +249,7 @@ fn tick() {
 
 The **Market** button in the Web IDE header opens the **Ember Cart Market** browser. Besides search, tag filters and **Play / Install**, every cart card offers:
 
-- **Copy Link** copies a shareable `?market_cart=<slug>` link. **Copy Play Link** copies a `?cart=<slug>` link. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
+- **Copy link** copies a `?market_cart=<slug>` link: whoever opens it plays the game at once. If the clipboard is blocked, the link is shown in a read-only field to copy by hand.
 - **Star / Starred (N)** toggles your star on the cart. You need to be signed in; one star per user per cart. The count is public. **Sort: most starred** orders the list by stars (installs break ties) and **Starred by me** in the filter list shows only your stars.
 - **Remix** clones the published cart into a new editable **My cart** draft (see below).
 - **Author filter:** the author list in the controls (or a click on the author name on any card) shows only carts by that author. The match is exact and ignores case.
@@ -258,7 +258,7 @@ The **Market** button in the Web IDE header opens the **Ember Cart Market** brow
 
 | Link | What it does |
 |---|---|
-| `?market_cart=<slug>` | Opens the Market Browser with that cart pinned at the top and highlighted. An unknown or removed slug shows a notice instead. |
+| `?market_cart=<slug>` | Plays the game at once, installed from the Market first when this browser does not have it (or has an older version). A line over the tools says its name, its author and **More in the Market**. An unknown or removed slug says so and offers the Market. |
 | `?cart=<slug>` | Plays the cart. A cart you already have (installed, or shipped) loads at once; otherwise the console installs it from the Market first (SHA-256 and signature checks apply as for **Play / Install**). |
 
 Slugs must match `^[a-z][a-z0-9_-]{0,31}$`; anything else in these parameters is ignored. A `?market=<url>` override on the page is carried into copied links, so a link made on a self-hosted market reaches the same market. If both parameters are present, `?market_cart=` wins. Embedded frames (`?embed=1`) ignore `?market_cart=`.

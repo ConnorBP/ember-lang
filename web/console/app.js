@@ -195,6 +195,7 @@
   let carts = [];                       // [{ id, title, orig, origFiles?, user? }]: the module's carts, then the visitor's own (user: true, orig '')
   // orig is the text of the entry file; origFiles ({ path: text }, entry first) is set only when the shipped cart has several files.
   // delivered: the text as it came when that is a slim one (without the spaces its lines begin with, cart_bundle.js); orig and origFiles are indented as the author wrote them
+  let marketGame = null;                // { id, title, author, more() }: the game a link to the Market brought, while it is open
   let previewCart = null;               // { id: PREVIEW_ID, title, orig: '', preview: true } while a shared cart is open; never in carts
   const cartById = function (id) { return previewCart && previewCart.id === id ? previewCart : carts.find(function (x) { return x.id === id; }) || null; };
   const hasOriginal = function (c) { return !!c && !c.user && !c.preview; };
@@ -2226,13 +2227,15 @@
       const stillCurrent = !!msg && errorRows(rowsFor(session.active)).some(function (d) { return d.line === line && d.msg === msg; });   // an older Log row may name an error that is gone
       if (k >= 0) editor.jumpToError(k, stillCurrent ? { msg: msg, col: col } : null); else editor.jumpTo(line, col || 0);
     };
-    if (inApp()) phone.showCode(go); else go();      // in app mode the editor is a sheet: it has to be showing before it can take the caret
+    inCode(go);
   }
+  // the code has to be showing before it can take the caret: its tab, on a phone its sheet
+  function inCode(go) { if (inApp()) { phone.showCode(go); return; } workspace.show('code'); go(); }
   // the file with the first error is the one on screen if it has any, else the first in the cart's order
   function goToFirstError() {
     const path = [session.active].concat(session.order).find(function (p) { return errorRows(rowsFor(p)).length > 0; });
     if (!path) return;
-    phone.showCode(function () {
+    inCode(function () {
       if (path !== session.active) switchTo(path);
       if (editor.firstError()) editor.jumpToError(0);
     });
@@ -2784,6 +2787,7 @@
   function coldLoadCartNow(id) {
     if (shareUi) { shareUi.close('quiet'); openUi.close('quiet'); }
     if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
+    if (marketGame && marketGame.id !== id) leaveMarketGame();
     const c = cartById(id) || carts[0];
     clearTimeout(compileTimer);
     endOfGame();
@@ -2913,6 +2917,7 @@
     editor.replaceAll(t, { notify: false, kind: 'restore' });   // one undo step; notify: false: nothing compiles until the next edit or Ctrl+S
     restoredPending = isStuck; heldKeptProject = false;
     if (!restoredPending) { draftDirty = true; persistDraft(); }   // ordinary text is saved at once, not at the next timer
+    if (!inApp()) workspace.show('code');
     editor.focus();
     return kept;
   }
@@ -4627,8 +4632,14 @@
   }
   function refreshPreviewBar() {
     if (LIVE) return;                                // the live line (agent/live_page.js) says what there is to say
-    if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : null);
-    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : '');
+    const fromMarket = !lockedCart() && marketGame && marketGame.id === cartId ? marketGame : null;
+    if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : fromMarket ? { title: fromMarket.title, author: fromMarket.author, more: fromMarket.more } : null);
+    if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : fromMarket ? fromMarket.title : '', fromMarket ? { before: '', after: 'Market', label: fromMarket.title + (fromMarket.author ? ' by ' + fromMarket.author : '') + '. More in the Market', tap: fromMarket.more } : null);
+  }
+  // another game than the one a link to the Market brought: its line goes, and its address with it, so that a reload opens what was open
+  function leaveMarketGame() {
+    marketGame = null;
+    try { const u = new URL(location.href); u.searchParams.delete('market_cart'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ }
   }
 
   const MAX_OPEN_TABS = 8;
@@ -5007,7 +5018,7 @@
   const actions = {
     copyCode: function (b, label) { copyCode(b, label); },
     copyCart: function (b, label) { copyWholeCart(b, label); },
-    firstError: function () { workspaceCode(); goToFirstError(); },
+    firstError: goToFirstError,
     downloadEmber: function () { const f = emberFile(); download(f.name, f.text, 'text/plain'); },
     downloadProject: function () {
       const p = screenProject(), c = cartById(cartId), problem = Share.nameProblem(p);
@@ -5127,7 +5138,6 @@
       });
     }
   };
-  function workspaceCode() { if (!inApp()) workspace.show('code'); }
   let openUi = null, publishUi = null;
   function installOpenUi() {
     openUi = EP.OpenUi.create({ button: el.game, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
@@ -5169,8 +5179,9 @@
       picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
       keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
+      oldPicture: function (c) { return authUi.pictureBytes(c); },
       pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },
-      goTo: function (path, line) { workspaceCode(); openAt(path, line, 0); }, backTo: function () { return $('btnShare'); },
+      goTo: function (path, line) { openAt(path, line, 0); }, backTo: function () { return $('btnShare'); },
       cartLink: function (slug) { return authUi.cartLinkFor(slug, 'market'); }, openMarket: function (slug) { authUi.openMarketModal({ focus: slug }); }, openMine: function () { authUi.openMyCartsModal(); },
       copyOut: function (b, label, text) { copyOut(b, label, text, textCopyFallback(text), label); },
       published: function (cart) { addLog('Published ' + cart.title + ' (version ' + EP.Publish.sayVersion(cart.version) + ')' + (cart.status === 'pending' ? ': it is being looked at.' : '.'), 'ok'); if (cartMarket && cartMarket.refresh) cartMarket.refresh(); }
@@ -5252,13 +5263,13 @@
         carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
       if (match && (!existing || (existing.marketVersionCode || 0) < (match.version_code || 0))) {
         const ok = await cartMarket.install(match._idx);
-        if (!ok && !existing) return { ok: false, error: 'Install or verification failed.' };
+        if (!ok && !existing) return { ok: false, error: 'This game did not arrive whole. Try it again in a moment.' };
       }
     }
     const hit = cartById(slug) ||
       (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
       carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
-    if (!hit) return { ok: false, error: 'Game not available locally.' };
+    if (!hit) return { ok: false, gone: !!(cartMarket && cartMarket.entries && cartMarket.entries().length), error: 'The Market cannot be reached. Are you online?' };
     if (meta && (meta.shell === 'plus' || meta.shell === 'pocket')) hit.shell = meta.shell;
     coldLoadCart(hit.id);
     rebuildPicker();
@@ -5279,7 +5290,7 @@
     return { ok: true, id: id };
   }
 
-  // ?market_cart=<slug> opens the Market Browser on that cart; ?cart=<slug> plays a cart that is not already one of the page's own
+  // ?market_cart=<slug> plays that game of the Market and says whose it is; ?cart=<slug> plays a cart that is not already one of the page's own
   // (an installed cart is picked at boot by pickCartFromQuery). Both wait for the first catalog refresh and the sign-in check.
   function handleMarketDeepLinks() {
     if (EMBED || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function') return;
@@ -5288,8 +5299,8 @@
     const settled = Promise.resolve(marketBootRefresh).catch(function () { return false; })
       .then(function () { return authUi && authUi.ready; }).catch(function () { return null; });
     if (link.marketCart) {
-      if (!authUi || typeof authUi.openMarketModal !== 'function') return;
-      settled.then(function () { authUi.openMarketModal({ focus: link.marketCart }); });
+      say2('Opening a game of the Market...');
+      settled.then(function () { return openMarketLink(link.marketCart); });
       return;
     }
     const local = cartById(link.cart) || cartById(EP.CartMarket.sanitizeCartId(link.cart)) ||
@@ -5301,6 +5312,25 @@
     settled.then(function () { return playMarketCart(link.cart); }).then(function (res) {
       if (!res || !res.ok) addLog('?cart=' + link.cart + ' is not installed and could not be loaded from the Market' + (res && res.error ? ': ' + res.error : '.'), 'warn');
     }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
+  }
+
+  // the game a link names, opened and running at once; a sentence when it is not there
+  async function openMarketLink(slug) {
+    const more = function () { if (authUi) authUi.openMarketModal({ focus: slug }); };
+    let res = null;
+    try { res = await playMarketCart(slug); } catch (e) { res = null; }
+    if (res && res.ok) {
+      const e = ((cartMarket && cartMarket.entries && cartMarket.entries()) || []).filter(function (x) { return x && x.slug === slug; })[0] || {}, c = cartById(res.id);
+      marketGame = { id: res.id, title: e.title || (c && c.title) || slug, author: e.author || '', more: more };
+      refreshPreviewBar();
+      return;
+    }
+    const gone = !!(res && res.gone);
+    say2(gone ? 'There is no game at this link any more.' : 'The game of this link could not be opened.', 'err');
+    const a = await EP.Ui.ask({ title: gone ? 'This game is not there any more' : 'The game could not be opened', text: gone ? 'Its author may have taken it off the Market, or it is still being looked at.' : (res && res.error) || 'The Market cannot be reached. Are you online?',
+      buttons: [gone ? { label: 'See the Market', value: 'market', kind: 'primary' } : { label: 'Try again', value: 'again', kind: 'primary' }], dismiss: 'Close' });
+    if (a.value === 'market' && authUi) authUi.openMarketModal();
+    if (a.value === 'again') { if (cartMarket && cartMarket.refresh) await cartMarket.refresh(); return openMarketLink(slug); }
   }
 
   // A link (?market=) that points the Market at another host: ask once with an in-page question that names the host, before

@@ -345,7 +345,7 @@ async function runModule(tag, hash, first, q) {
       const base = await evj('(function () { const a = window.__ac, n = a.length; let s = 0; for (let i = 0; i < n; i++) s += a[i][2]; return { n: n, mean: n ? s / n : 0, music: a.filter(function (x) { return x[1] < x[0]; }).length }; })()');
       const text0 = await text(), hot0 = await hotCount();
       beforeInsert = text0;
-      await clickSel('#editor');                                  // a caret in the code, as a user has it
+      await ev(tool('code')); await clickSel('#editor'); await mkPanel();   // a caret in the code, as a user has it
       await mkClick('Insert into code');
       await wait(`EP.App.editor().getValue() !== ${JSON.stringify(text0)}`, 10000);
       afterInsert = await text();
@@ -398,7 +398,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 8. round trip ------------------------------------------------------------------------------------------------------------------
     await sect('roundtrip', async () => {
       await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
-      await mkTab('Text & Cart');
+      await mkTab('Text & Game');
       const items = await evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       check(items.length === 1 && /^town - 4 bars, 90 bpm/.test(items[0]), T('round trip: "Tunes in this game" lists the inserted block (' + JSON.stringify(items) + ')'));
       await clickSel('#musicBody .mk-open');
@@ -493,7 +493,7 @@ async function runModule(tag, hash, first, q) {
     // ---- 10. Esc ------------------------------------------------------------------------------------------------------------------------
     await sect('esc', async () => {
       await mkOpen(); await wait("!!document.querySelector('#musicBody .mk-canvas')", 5000);
-      await mkTab('Text & Cart');
+      await mkTab('Text & Game');
       await mkClick('Play');
       await wait('window.__plays.length > 0', 5000);
       const card = () => ev("!document.getElementById('keymap').hidden");
@@ -607,7 +607,7 @@ async function runModule(tag, hash, first, q) {
       await pickCart('homefire');
       await mkOpen(); await sleep(300);
       const t0 = await text(), hot0 = await hotCount();
-      await clickSel('#editor');
+      await ev(tool('code')); await clickSel('#editor'); await mkPanel();
       const r = JSON.parse(await ev(`(async function () {
         const ext = EP.App.editor().ext, oa = ext.apply; let applyMs = 0;
         ext.apply = function () { const a = performance.now(); const x = oa.apply(this, arguments); applyMs += performance.now() - a; return x; };
@@ -630,7 +630,7 @@ async function runModule(tag, hash, first, q) {
     await sect('cartswitch', async () => {
       await pickCart('last_ember');
       await mkOpen(); await sleep(300);
-      await mkTab('Text & Cart');
+      await mkTab('Text & Game');
       const list = () => evj(`Array.prototype.map.call(document.querySelectorAll('#musicBody .mk-item'), function (l) { return l.textContent; })`);
       const l1 = await list();
       check(l1.length === 1 && /^town - 4 bars/.test(l1[0]), T('cart switch: back on LAST EMBER the panel lists its tune (' + JSON.stringify(l1) + ')'));
@@ -652,7 +652,7 @@ async function runModule(tag, hash, first, q) {
       await installRecorder();
       await mkOpen();
       check(await wait('document.querySelector("#musicBody .mk-canvas")', 15000), T('cart switch: the panel opens after the reload'));
-      await mkTab('Text & Cart');
+      await mkTab('Text & Game');
       // the boot opens the cart of a stuck draft; the Log's Restore link stays, so a restore after a pick of another cart switches carts through putInEditor
       check((await ev('EP.App.state.cartId')) === 'homefire', T('cart switch: the boot opened the cart of the stuck draft (HOMEFIRE)'));
       await pickCart('last_ember');
