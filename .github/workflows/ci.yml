@@ -246,12 +246,12 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DEMBER_WASM_INTERP=ON -DEMBER_BUILD_VST3=OFF -B build_wasm
-          cmake --build build_wasm -j "$(nproc)" --target ember_wasm
-      - name: WASM interpreter acceptance
+          cmake --build build_wasm -j "$(nproc)" --target ember_wasm list_store_test list_store_faults_test
+      - name: WASM interpreter acceptance, and the store of lists and maps as 32-bit code
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           cd build_wasm
-          ctest -R '^wasm_interp_acceptance$' --output-on-failure
+          ctest -R '^(wasm_interp_acceptance|wasm_lists)$' --no-tests=error --output-on-failure
       # Ember Pocket console (docs/planning/plan_RETRO_CONSOLE.md): build the wasm-EH web module and run the
       # console ctests (console_headless under node, console_abi on the freshly built module). It is built in
       # its own tree and nothing is copied into web/console/, so it can never mask the committed-module gate

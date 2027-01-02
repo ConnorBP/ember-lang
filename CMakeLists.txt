@@ -3594,6 +3594,23 @@ if(EMBER_WASM_INTERP)
                 "${CMAKE_CURRENT_BINARY_DIR}"
                 "${CMAKE_CROSSCOMPILING_EMULATOR}")
     set_tests_properties(wasm_interp_acceptance PROPERTIES TIMEOUT 120)
+
+    # The C++ store of growable lists and maps as 32-bit code (pointers and size_t of four bytes, as in the web console): its whole unit test, the same
+    # test with each of the store's built-in faults (every one must be seen here too), and the list and map programs of tests/lang through ember_wasm.
+    foreach(_t list_store_test list_store_faults_test)
+        if(_t STREQUAL "list_store_faults_test")
+            add_executable(${_t} tests/list_store_test.cpp src/list_store.cpp)
+            target_compile_definitions(${_t} PRIVATE EMBER_LIST_STORE_FAULTS=1)
+        else()
+            add_executable(${_t} tests/list_store_test.cpp)
+        endif()
+        target_link_libraries(${_t} PRIVATE ember ember_frontend)
+        target_compile_options(${_t} PRIVATE ${EMBER_WASM_EH_COMPILE})
+        target_link_options(${_t} PRIVATE "-sENVIRONMENT=node" "-sALLOW_MEMORY_GROWTH=1" "-sEXIT_RUNTIME=1" "-sSTACK_SIZE=1MB" "-sSTACK_OVERFLOW_CHECK=1"
+            "-sNODE_HOST_ENV=1" ${EMBER_WASM_EH_LINK})
+    endforeach()
+    add_test(NAME wasm_lists COMMAND "/bin/bash" "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_wasm_lists.sh" "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CROSSCOMPILING_EMULATOR}")
+    set_tests_properties(wasm_lists PROPERTIES TIMEOUT 300)
 endif() # EMBER_WASM_INTERP (the WASM CLI)
 
 # ===========================================================================

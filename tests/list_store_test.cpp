@@ -19,12 +19,28 @@ struct Pair { uint64_t p; int64_t n; };
 static Pair pair_at(const std::vector<uint8_t>& b, size_t off) { Pair r; std::memcpy(&r, b.data() + off, 16); return r; }
 
 // The default allocator, but a block that is given back is overwritten and kept until the test ends: reading a block after its release gives wrong
-// values on every system, instead of the old ones where the system happens to leave them alone (Windows did).
+// values on every system, instead of the old ones where the system happens to leave them alone (Windows did). And behind every block stand 16 bytes of
+// our own: a write past the end is seen where there are no guard pages (Windows, WebAssembly).
 struct SpoilingAllocator : ListBlockAllocator {
-    std::vector<std::pair<void*, size_t>> kept;
-    void* alloc(size_t n) override { return list_default_allocator().alloc(n); }
-    void release(void* p, size_t n) override { if (p) { std::memset(p, 0xDD, n); kept.push_back({p, n}); } }
-    ~SpoilingAllocator() override { for (auto& k : kept) list_default_allocator().release(k.first, k.second); }
+    static constexpr size_t kEdge = 16;
+    struct Block { uint8_t* p; size_t n; bool released; };
+    std::vector<Block> blocks;
+    int torn = 0;
+    void edge(const Block& b) { for (size_t i = 0; i < kEdge; ++i) if (b.p[b.n + i] != uint8_t(0xC7 - i)) { ++torn; break; } }
+    void* alloc(size_t n) override {
+        uint8_t* p = static_cast<uint8_t*>(list_default_allocator().alloc(n + kEdge));
+        if (!p) return nullptr;
+        for (size_t i = 0; i < kEdge; ++i) p[n + i] = uint8_t(0xC7 - i);
+        blocks.push_back({p, n, false});
+        return p;
+    }
+    void release(void* p, size_t n) override {
+        if (!p) return;
+        for (Block& b : blocks) if (b.p == p && !b.released) { edge(b); b.released = true; }
+        std::memset(p, 0xDD, n);
+    }
+    void edges() { for (const Block& b : blocks) if (!b.released) edge(b); }      // the blocks that are still in use
+    ~SpoilingAllocator() override { for (Block& b : blocks) list_default_allocator().release(b.p, b.n + kEdge); }
 };
 
 int main(int argc, char** argv) {
@@ -931,6 +947,8 @@ int main(int argc, char** argv) {
         CHECK(s.insert(X, 1, 3) == -1 && ctx.pending_detail == "insert: index 3 is outside the list 'xs' (2 elements)");
         clear_pending_trap(&ctx);
     }
-    if (!fails) std::printf("PASS list_store_test%s\n", guard ? " (guard pages)" : "");
+    spoiling.edges();
+    CHECK(spoiling.torn == 0);      // nothing was written past the end of a block
+    if (!fails) std::printf("PASS list_store_test%s\n", !guard ? "" : have_guard ? " (guard pages)" : " (no guard pages here: an edge behind every block)");
     return fails ? 1 : 0;
 }
