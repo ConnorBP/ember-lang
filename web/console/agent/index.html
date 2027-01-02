@@ -71,12 +71,12 @@ img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radiu
       <pre id="cmd-node" tabindex="0">node -e "fetch('https://ember.segfault.site/agent/ember-kit.mjs').then(r=>r.text()).then(t=>require('fs').writeFileSync('ember-kit.mjs',t))" &amp;&amp; node ember-kit.mjs init</pre>
       <button type="button" class="copy" data-for="cmd-node">Copy</button>
     </div>
+    <p class="small">It fetches the engine (about 5 MB, kept for later) and writes a starter game in seven files, its tests and the skills (how to make a game, its music, its look) for both agents. It never overwrites a file you have. Claude Code asks whether this project's "ember" tools may be used: say yes.</p>
     <div class="cmd">
       <label for="here">Your agent works on another computer? Open this page there, or give your agent its address</label>
       <pre id="here" tabindex="0">https://ember.segfault.site/agent/</pre>
       <button type="button" class="copy" data-for="here">Copy this page's address</button>
     </div>
-    <p class="small">It fetches the engine (about 5 MB, kept for later) and writes a starter game in seven files, its tests and the skills (how to make a game, its music, its look) for both agents. It never overwrites a file you have. Claude Code asks whether this project's "ember" tools may be used: say yes.</p>
 
     <h2>Then ask for a game</h2>
     <ul class="say">

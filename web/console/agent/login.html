@@ -160,7 +160,7 @@ code { font-family: var(--mono); background: var(--page); padding: 1px 5px; bord
       $('slug').textContent = String(j.slug);
       $('mins').textContent = String(j.minutes);
       $('replaces').hidden = j.slug_state !== 'yours'; $('has').textContent = '';
-      if (j.slug_state === 'yours') call('GET', '/carts/' + encodeURIComponent(j.slug)).then(function (g) { if (g && g.ok && g.cart && current === j.user_code) $('has').textContent = ', version ' + String(g.cart.version).replace(/(\.0){1,2}$/, ''); });
+      if (j.slug_state === 'yours') call('GET', '/carts/' + encodeURIComponent(j.slug) + '.json').then(function (g) { if (g && g.ok && g.cart && current === j.user_code) $('has').textContent = ', version ' + String(g.cart.version).replace(/(\.0){1,2}$/, ''); });
       $('isfree').hidden = j.slug_state !== 'free';
       $('asname').textContent = String(j.handle || (me_name()));
       $('ago').textContent = String(j.asked_seconds_ago);
