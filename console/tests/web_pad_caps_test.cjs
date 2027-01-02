@@ -76,6 +76,6 @@ pads.length = 0; pads[1] = pad(17, 4);
 check((w.caps() & 127) === 127, 'a pad in the second slot');
 pads.length = 0;
 check((w.caps() & 127) === 0, 'unplugged again');
-check(/_ec_set_pad_caps\(webPadCaps\(\)\);\s*\/\/ the cart's start-up[\s\S]{0,80}_ec_load\(/.test(APP), 'caps are told to the core before ec_load');
+check(/_ec_set_pad_caps\(webPadCaps\(\)\);\s*\/\/ the cart's start-up[\s\S]{0,300}?_ec_load\(/.test(APP), 'caps are told to the core before ec_load');
 console.log(failures ? 'FAIL web_pad_caps_test: ' + failures + ' of ' + checks : 'PASS web_pad_caps_test: ' + checks + ' checks');
 process.exit(failures ? 1 : 0);

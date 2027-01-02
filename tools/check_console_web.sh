@@ -990,7 +990,7 @@ deploy_quick_tests() {
     [ -f "$ROOT/console/tests/$t.cjs" ] || { echo "::error::$t.cjs is missing"; sub_rc=1; continue; }
     module=""; case "$t" in cart_market_test|market_words_test|leaderboard_test|market_audit_test) module="$ROOT/web/console/ember_console.js" ;; esac
     if node "$ROOT/console/tests/$t.cjs" "$ROOT" ${module:+"$module"} > "$LOGDIR/deploy_$t.log" 2>&1; then echo "ok $t"
-    else tail -30 "$LOGDIR/deploy_$t.log"; echo "::error::$t failed"; sub_rc=1; fi
+    else show_log 30 "$LOGDIR/deploy_$t.log"; echo "::error::$t failed"; sub_rc=1; fi
   done
   return "$sub_rc"
 }

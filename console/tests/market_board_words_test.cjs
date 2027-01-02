@@ -73,20 +73,27 @@ function reading(W, say) {
 
 // ---- texts that were made to be slow --------------------------------------------------------------------------------------
 // A text may come from a stranger, in a link or as a game. Every one of these is as long as a game may be, and reading it takes no more time than it has letters. Measured is the
-// time of the processor, the best of five, so that a busy machine changes nothing.
-const MB = 1048576, much = (s) => s.repeat(Math.ceil(MB / s.length)).slice(0, MB);
-const SLOW = [
-  ['carriage returns behind the word', '// @board' + '\r'.repeat(MB) + 'x'], ['carriage returns behind a good line', '// @board main time "A"' + '\r'.repeat(MB)], ['carriage returns and the line again', much('// @board a time "A"\r')],
-  ['blanks before it', ' '.repeat(MB) + '// @board main time "A"'], ['blanks in it', '// @board a time' + ' '.repeat(MB) + '"A"'], ['strokes', '/'.repeat(MB) + '@board'], ['the word alone', much('@board')],
-  ['a hundred thousand comments', much('// @board\n')], ['comments of one line for some programs', much('//@board\u2028')], ['quotes', '// @board a time ' + '"'.repeat(MB)], ['a long name', '// @board ' + 'a'.repeat(MB) + ' time "A"'],
-  ['blanks between the words', much('//  @board' + ' '.repeat(190) + '\n')], ['lines and nothing else', '\n'.repeat(MB - 30) + '// @board main time "A"'],
+// time of the processor, the best of five, so that a busy machine changes nothing; and a slow machine changes nothing either: what takes longer than 50 ms is measured against an
+// eighth of itself. Eight times the letters are eight times the work; a reader that goes back over the text needs sixty-four times as much.
+const MB = 1048576;
+const slowTexts = (N, much = (s) => s.repeat(Math.ceil(N / s.length)).slice(0, N)) => [
+  ['carriage returns behind the word', '// @board' + '\r'.repeat(N) + 'x'], ['carriage returns behind a good line', '// @board main time "A"' + '\r'.repeat(N)], ['carriage returns and the line again', much('// @board a time "A"\r')],
+  ['blanks before it', ' '.repeat(N) + '// @board main time "A"'], ['blanks in it', '// @board a time' + ' '.repeat(N) + '"A"'], ['strokes', '/'.repeat(N) + '@board'], ['the word alone', much('@board')],
+  ['a hundred thousand comments', much('// @board\n')], ['comments of one line for some programs', much('//@board\u2028')], ['quotes', '// @board a time ' + '"'.repeat(N)], ['a long name', '// @board ' + 'a'.repeat(N) + ' time "A"'],
+  ['blanks between the words', much('//  @board' + ' '.repeat(190) + '\n')], ['lines and nothing else', '\n'.repeat(N - 30) + '// @board main time "A"'],
 ];
+function timeOf(read, text) {
+  let best = Infinity;
+  for (let i = 0; i < 5; i++) { const a = process.cpuUsage(); read(text); const b = process.cpuUsage(a); best = Math.min(best, (b.user + b.system) / 1000); if (best > 2000) break; }
+  return best;
+}
 function quick(read, name, say) {
-  for (const [what, text] of SLOW) {
-    let best = Infinity;
-    for (let i = 0; i < 5; i++) { const a = process.cpuUsage(); read(text); const b = process.cpuUsage(a); best = Math.min(best, (b.user + b.system) / 1000); if (best > 2000) break; }
-    say(best < 50, name + ': ' + what + ', ' + text.length + ' letters in ' + best.toFixed(1) + ' ms');
-  }
+  const small = slowTexts(MB / 8);
+  slowTexts(MB).forEach(([what, text], i) => {
+    const part = timeOf(read, small[i][1]);
+    const whole = part > 1000 ? Infinity : timeOf(read, text);       // (an eighth that takes a second: the whole is not worth waiting for)
+    say(whole < 50 || whole < 20 * part, name + ': ' + what + ', ' + text.length + ' letters in ' + whole.toFixed(1) + ' ms, an eighth of them in ' + part.toFixed(1) + ' ms');
+  });
 }
 // the one reader as the page has it (a script), as the agent kit loads it (a module) and as both servers use it
 function readers(root) {
