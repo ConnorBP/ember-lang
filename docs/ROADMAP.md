@@ -3290,7 +3290,7 @@ The user, 2026-12-22: "We should increase our work per tick rule based on the ac
    - **4** worlds: `@grid`, three copies of each array, `view`, `ray`, `walk`, `soft`, and distances (`deep`, `away`) so that sprites hide behind a shader's walls.
    - **5** Cairnlight on the GPU, the first customer (user, 2026-12-22, after playing it: "looking pretty decent. I think it needs a bit more view distance though and better lighting"): 160x144 at distance 32 or more, sun with
      shadows, soft lamps, water that catches the light, a sky by the hour. The game keeps its world in the console's core and changes only `vox_draw`.
-   - **6** for strangers' carts: frame-time controller, quarantine, hostile tests. Until then the Market refuses `@shader` carts.
+   - **6** for strangers' carts: frame-time controller, quarantine, hostile tests. The Market takes `@shader` carts since 2027-01-02.
    - **7** the guide page, editor help and example carts.
 6. **Rules.** The game never sees what a shader drew, so saves, scores and hashes are equal with a GPU and without one. A cart never supplies GLSL. Every loop has a fixed limit, and the compiler refuses a shader whose worst case is too long.
 7. **Left out at first:** pictures finer than 160x144, vertex and compute shaders, shaders that write a picture for the next shader.
@@ -3647,7 +3647,7 @@ User, 2026-12-24: "make sure the shader design uses our ember native shader syst
 - Repaired: `frame()` in the game's code of a cart with a shader was always 0; whole numbers made from the console's own words (`frame() * 1000000000`, `hash(..) * 70001`, `floor(x * 1.0e9) as i64`) are the chip's 32-bit numbers on the processor too (the chip's text unchanged); a message about a grid names the author's line; `shade` without any `@shader` says what to write; the picture sum counts the whole-screen walk of `vox_see`; the guard forgives one machine stop (one run without the cart's graphics) and locks at the second, a web page that is left takes its marker along, a picture over a second marks again; the web host made the walk pass's textures on the look table's unit (a GL error and one picture of sky at a cart's start).
 - Cairnlight's land asks `vox_see`. Measured on the ANS13 with one build, the same tour with digging, two runs of each setting in changed order: pictures in 23 s at view 40: 1,377 to 1,383 against 1,300 to 1,372 (overlap automatic) and 1,319 to 1,325 (overlap off); at view 112: 1,372 to 1,378 against 1,327 to 1,337 and 1,285 to 1,299; view 24: equal within a picture a second. The chip's own land time, mean and worst: view 24: 7.1 / 9.4 ms against 10.3 to 10.9 / 14.9 to 16.0; view 40: 8.0 to 9.3 / 9.1 to 10.9 against 12.4 / 14.9 to 15.8; view 112: 9.9 / 12.0 against 15.2 to 15.5 / 19.4 to 19.7. The picture is the same to the pixel on the Mali, on Mesa and in the browser. The pace on or off changes nothing measurable.
 - Open: the one second with ticks of 33 ms (43 to 44 pictures with `vox_see`, 44 to 47 with `walk`: the second pass costs the processor about 0.65 ms a picture); a shader that reads its own picture of the tick before (a lingering glow freezes after 8 ticks); a plain array index outside the array and a number that is not a number differ between chip and processor; the messages that only reach stderr and two messages in the language's words; TRY AGAIN and a lost context on the native host; the CPU version in slices; one walk for several `vox_see` calls; `@land` in the warning's list; view distances 40, 80 and 112 in Cairnlight's options.
-- Strangers' `@shader` carts in the Market: not yet. Missing: the CPU version in slices (a browser without WebGL2 stands for 1.7 s a tick with the heaviest allowed picture), the messages on the screen with TRY AGAIN, the lost context on the native host, and the Market's own check (size, cost, a first run on the server's side).
+- Strangers' `@shader` carts in the Market: accepted since 2027-01-02. Still worth doing: the CPU version in slices (a browser without WebGL2 stands for 1.7 s a tick with the heaviest allowed picture), the messages on the screen with TRY AGAIN, the lost context on the native host, and the Market's own check (size, cost, a first run on the server's side).
 - At landing: rebuild the web modules and re-stamp `console/web_module_inputs.txt`.
 - Fix round (same branch): the one second with 43 to 44 pictures is 45 now (see TODO.md): one `Uniform1fv` for the camera, the aim table sent when it changed, the walk pass left out while its input stays and shared by calls with the same camera; the second target's remaining cost (about 0.4 ms of draw time a picture) is the driver's. New in the language: `smoothstep(a, b, x)`; messages with what to write for a number of the wrong kind, a cell as a whole number and a whole array; a pixel that stops on the processor names its line and reason; the program cache's trim leaves a file it cannot measure alone.
 
@@ -4348,6 +4348,28 @@ Belts and spouts in the Long Land (`feat/ll-belts`, wave 5, the owner's wish): a
 - **Next:** cords, plates, pulls, the lift and the bells, for which 53 to 60 are free.
 
 Open points: `TODO.md`, "Cairnlight: belts and spouts".
+
+## Cairnlight: Cords (2027-01-01)
+Cords, pulls, plates, the lift and the dusk eye in the Long Land (`feat/ll-cords`, wave 5): a door that opens before one and shuts behind one, lamps that light themselves at nightfall, a lift up the cliff, a line of belts one can stop.
+- **The rule that carries it:** keep the cause, not the effect. The number of the pull's block is the truth; cords, lamps, doors and points are told. Nothing about a net is saved, and whatever went wrong between two files (a battery, a write that failed, land that slept) is put right by telling everybody again when a source comes near.
+- **Lesson about gates:** the wish for two switches on one lamp is the first thing that seems to ask for logic. A rope has the answer: who pulls at one end moves the other end, too.
+- **Lesson about lifts:** the two marks need no block and no setting. The cord beside the shaft is the way, and its ends are the marks.
+- **Lesson about things that run for ever:** the only one that was left came from a heap that lay half on a plate and half on a lift. Taking whoever stands on the edge to the middle is what a player wants anyway, and it ends the circle.
+- **Lesson about "is it pulled?":** a cord shows the state of its net, a pull and a plate show only their own. One place asked the picture where it had to ask the net, and random play needed 45 rounds to meet it.
+- **Lesson about work that is spread over ticks:** what was looked through in one tick and written in the next may have changed in between. A net writes only where a cord still is. And a control must not hang on what a seed happens to do: the scene that shows the fault is played before the random rounds.
+- **Next:** sounds and weather of wave 5; the old belt works of wave 6 as the place where one meets belts and cords.
+
+Open points: `TODO.md`, "Cairnlight: cords, plates, pulls, the lift, the dusk eye".
+
+## Cairnlight: What the Slag Is Good For (2027-01-01)
+The last three kinds of fire of the Long Land have a question of their own (`feat/ll-slag-2`), and slag and clinker have work to do.
+- **A question is a sight, not a list of steps:** slag glows round the bowl, water leaps over it, sand runs back into the stair. What to do about it follows from what these things do everywhere else, and there are three ways each.
+- **Lesson about the quick way:** the bucket of slag lit its tower in nine seconds, without water and without a flame, and was the best in every place. Counting seconds alone did not show what it cost, because it cost nothing. Now the gift of such a tower waits until somebody has cooled it, and the three ways are chosen about as often.
+- **Lesson about a draft:** in the older draft slag beside the bowl lit it by itself. Any block put down near the rim sets the slag going, so the tower would have lit itself. Play a rule in the real land before writing the next one.
+- **Lesson about a test's own fault:** the bot that digs took "a block was dug" for "the block I meant was dug", and one pool in four stood for ever. A bot must ask for what it wanted.
+- **Lesson about clocks:** two conditions of "every so many ticks" on two clocks can miss each other for ever. 32 and 30 share the factor 2, so after a death that moved the clock by an odd number the lands gave no hint any more.
+
+Open points: `TODO.md`, "Cairnlight: what the slag is good for".
 
 ## Cairnlight: Fast Land (2027-01-01)
 Ten blocks a second on rails, with the horizon made ahead, and a later start that does not read the text again (`feat/ll-fast`, wave 4).
