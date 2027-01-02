@@ -1408,6 +1408,9 @@ export function findText(rgb, w, h) {
           const n = best(cx, y);
           if (n && n.colour === m.colour) { letters++; cells++; lastLetter = cx; cx += pitch; continue; }
           if (cell(cx, y, 0, m.colour)) { cells++; cx += pitch; continue; }   // a space
+          let mark = false;   // a small sign (a comma, a full stop, a dash) in the same colour: it is part of the line, it counts for no letter
+          for (let code = 1; code < 95 && !mark; code++) if (inkOf[code] < 4 && inkOf[code] > 0 && cell(cx, y, code, m.colour)) mark = true;
+          if (mark) { cells++; cx += pitch; continue; }
           break;
         }
         cells = (lastLetter - x) / pitch + 1;
