@@ -196,7 +196,13 @@ console.log('-- the program in two halves (tools/pwa/stage_program.py)');
   check(wasm.subarray(program.length + 2).toString('latin1') === '\x0bember.build' + digits && WebAssembly.Module.customSections(new WebAssembly.Module(wasm), 'ember.build').length === 1, 'with the digits of its build at the end, in a section of their own');
   check(half.endsWith('createEmberConsole.wasmBuild="' + digits + '";\n') && half.length < 60000 && half.includes('base64Decode("")'), 'ember_console_page.js is the rest of it, with the same digits (' + half.length + ' bytes)');
   const at = index.indexOf('EmberStart = ');
-  check(at > index.indexOf('<meta name="ember-build"') && at < index.indexOf('<link '), 'the start script stands after the build stamp and before the first stylesheet, which it would have to wait for');
+  check(at > index.indexOf('<meta name="ember-build"') && at < index.indexOf('<link ') && at < index.indexOf('<script src='), 'the start script stands after the build stamp and before the first stylesheet and the first script file, which it would have to wait for');
+  {   // the same of a page that has a script file before its stylesheets
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pwa_site_head-')), put = (n, t) => fs.writeFileSync(path.join(dir, n), t); fs.mkdirSync(path.join(dir, 'carts'));
+    put('ember_console.js', whole); put('carts/index.json', '{"carts":[]}'); put('index.html', '<!DOCTYPE html>\n<html><head>\n<meta charset="utf-8">\n<script src="first.js"></script>\n<link rel="stylesheet" href="a.css">\n</head><body></body></html>\n');
+    execFileSync('python3', [path.join(ROOT, 'tools', 'pwa', 'stage_program.py'), dir], { stdio: 'ignore' });
+    const page = read(path.join(dir, 'index.html')), s = page.indexOf('EmberStart = '); check(s > 0 && s < page.indexOf('<script src="first.js"'), 'also where a script file stands before the stylesheets');
+  }
   const games = JSON.parse(/const GAMES = (\{.*?\});/.exec(index)[1]), listed = JSON.parse(read(path.join(site, 'carts', 'index.json'))).carts;
   check(Object.keys(games).length === listed.length && listed.every((c) => games[c.id] === c.sha256.slice(0, 16)), 'it knows the address of each of the ' + listed.length + ' games');
   check(/\n\/\*\.wasm\n  ! Content-Type\n  Content-Type: application\/wasm\n/.test(read(path.join(ROOT, 'tools', 'build_pages_site.sh'))), 'the host is told what a .wasm file is');

@@ -8,7 +8,7 @@ larger over the line than the program itself, and the browser can begin to compi
 
   SITE/ember_console.wasm     the program itself, with one custom section "ember.build" at its end: 16 digits of the SHA-256 of the two together
   SITE/ember_console_page.js  ember_console.js without it; it carries the same digits (createEmberConsole.wasmBuild)
-  SITE/index.html             the start script (page_start.js) in the head, before the first stylesheet
+  SITE/index.html             the start script (page_start.js) in the head, before the first stylesheet and the first script that is a file
 
 The page asks for each under the start of its own SHA-256, as for a game, and not under the stamp of the whole site: most updates of the site leave the program as it is,
 and a browser that has it then fetches none of it again (it is most of what a start weighs); and the worker can tell whether what it was given is what the address says.
@@ -82,9 +82,9 @@ def main(site):
         fail('page_start.js cannot be put into the page')
     path = os.path.join(site, 'index.html')
     html = open(path, encoding='utf-8').read()
-    at = re.search(r'<link\b', html, re.I)
+    at = re.search(r'<link\b|<script\b[^>]*\bsrc\s*=', html, re.I)   # (it would have to wait for either of them)
     if not at or not re.search(r'<meta\s+charset\b', html[:at.start()], re.I):
-        fail('index.html has no place for the start script (a stylesheet after the charset)')
+        fail('index.html has no place for the start script (a stylesheet or a script after the charset)')
     html = html[:at.start()] + '<script>\n' + start + '</script>\n' + html[at.start():]
     open(path, 'w', encoding='utf-8').write(html)
     print('program ' + build + ': ' + str(len(wasm)) + ' bytes in ' + WASM, file=sys.stderr)
