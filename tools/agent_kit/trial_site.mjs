@@ -4,7 +4,6 @@
 // DEFAULT_SITE), the agent page, the skills and llms.txt, and the manifest is made again for the changed files, so `init`, `update` and the links all stay on
 // this site. Nothing of the real site is asked for. Prints the address of the agent page and the folder it stages into (it is not deleted).
 //   node tools/agent_kit/trial_site.mjs 18800            # then: the agent page is http://127.0.0.1:18800/agent/
-import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,14 +42,12 @@ const patch = (file, rel) => {
 for (const f of ['llms.txt']) if (fs.existsSync(path.join(site, f))) patch(path.join(site, f), f);
 fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 1) + '\n');
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
-http.createServer((q, r) => {
-  let p;
-  try { p = decodeURIComponent(new URL(q.url, 'http://x').pathname); } catch { r.writeHead(400); r.end(); return; }
-  let f = path.join(site, p);
-  if (path.relative(site, f).startsWith('..')) { r.writeHead(404); r.end(); return; }
-  if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
-  if (!fs.existsSync(f)) { r.writeHead(404); r.end('not found'); return; }
-  r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
-  r.end(fs.readFileSync(f));
-}).listen(port, '127.0.0.1', () => console.log('trial site: ' + LOCAL + '/agent/   (' + changed + ' files say this address; staged in ' + site + ')'));
+// The Market server of the repository (tools/market/server.cjs) serves the staged site and its API, with the dev sign-in on, so that a trial can also
+// publish: nothing of the real Market is touched, the carts go into OUT_DIR/carts. The person who says yes is played by trial_person.mjs.
+import { createRequire } from 'node:module';
+const { createMarketServer } = createRequire(import.meta.url)(path.join(root, 'tools', 'market', 'server.cjs'));
+const srv = createMarketServer({
+  cartsDir: path.join(out, 'carts'), staticWebDir: site, sessionSecret: crypto.randomBytes(32).toString('hex'), rateLimitMax: 100,
+  env: { EMBER_ALLOW_DEV_AUTH: '1' },
+});
+srv.listen(port, '127.0.0.1', () => console.log('trial site: ' + LOCAL + '/agent/   (' + changed + ' files say this address; staged in ' + site + '; the Market API is on it too, carts in ' + path.join(out, 'carts') + ')'));

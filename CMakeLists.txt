@@ -4273,6 +4273,17 @@ if(EMBER_WASM_INTERP OR APPLE OR EMBER_POCKET_NATIVE_ON)
                 add_test(NAME console_agent_kit
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
                 set_tests_properties(console_agent_kit PROPERTIES TIMEOUT 1200)
+                # "let my coding agent publish one game": the kit's login and publish against the local Market server, and the same rules on the Pages Functions (each refusal next to the request made right)
+                add_test(NAME console_agent_login
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_login_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_agent_login PROPERTIES TIMEOUT 600)
+                add_test(NAME console_agent_login_pages
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_login_pages_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_agent_login_pages PROPERTIES TIMEOUT 120)
+                # the tunes of a game in any file, found and changed in place (music_find.js)
+                add_test(NAME console_music_find
+                    COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/music_find_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})
+                set_tests_properties(console_music_find PROPERTIES TIMEOUT 120)
                 # the same kit seen by somebody who wants to misuse it, and by somebody whose network, disk or folder is not as expected (each guard with a control)
                 add_test(NAME console_agent_kit_safety
                     COMMAND ${EMBER_NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/console/tests/agent_kit_safety_test.cjs ${CMAKE_CURRENT_SOURCE_DIR})

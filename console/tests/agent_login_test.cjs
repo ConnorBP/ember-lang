@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+// agent_login_test.cjs [REPO]: "let my coding agent publish one game": the kit's login, publish and logout against the local Market server
+// (tools/market/server.cjs, which serves the staged site too), with a person who signs in with the dev sign-in, reads the code and says yes or no.
+// Shared rules (tools/market/agent_grants.cjs) are tried directly as well. Every refusal has a CONTROL: the same request, made right, must work,
+// so that a refusal is shown to come from the rule and not from a broken request. Nothing leaves 127.0.0.1. ASCII only.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { KIT, SITE_DIR, scratch, check, finish, fresh, write, run, LAMP } = require('./agent_kit_lib.cjs');
+const { createMarketServer } = require(path.join(__dirname, '..', '..', 'tools', 'market', 'server.cjs'));
+const AG = require(path.join(__dirname, '..', '..', 'tools', 'market', 'agent_grants.cjs'));
+
+(async () => {
+  const srv = createMarketServer({ cartsDir: path.join(scratch, 'carts'), staticWebDir: SITE_DIR, sessionSecret: 'test-session-secret-32-bytes-minimum-key', rateLimitMax: 200, env: { EMBER_ALLOW_DEV_AUTH: '1' } });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port, SITE = 'http://127.0.0.1:' + port + '/';
+  const cache = fresh('cache');
+  const http = async (method, p, body, headers) => {
+    const r = await fetch(SITE.slice(0, -1) + p, { method, redirect: 'manual', headers: Object.assign(body === undefined ? {} : { 'content-type': 'application/json' }, headers || {}), body: body === undefined ? undefined : JSON.stringify(body) });
+    let j = null, text = '';
+    try { text = await r.text(); j = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: r.status, json: j || {}, text, headers: r.headers };
+  };
+  const cookiesOf = (h) => (h.getSetCookie ? h.getSetCookie() : []).map((c) => c.split(';')[0]).join('; ');
+  // a person who signs in (the dev sign-in of the local server)
+  const person = async (handle) => {
+    const l = await http('GET', '/api/v1/auth/login?provider=dev&handle=' + handle + '&return_to=' + encodeURIComponent('/agent/login'));
+    const c1 = cookiesOf(l.headers);
+    const loc = new URL(l.headers.get('location'), SITE);
+    const cb = await http('GET', loc.pathname + loc.search, undefined, { cookie: c1 });
+    const cookie = cookiesOf(cb.headers);
+    const me = await http('GET', '/api/v1/auth/me', undefined, { cookie });
+    return { cookie, csrf: me.json.csrf_token, authed: !!me.json.authenticated };
+  };
+  const asPerson = (P, method, p, body) => http(method, p, body, { cookie: P.cookie, 'x-csrf-token': P.csrf });
+
+  const proj = fresh('agentproj');
+  write(path.join(proj, 'game', 'main.ember'), LAMP);
+  const kit = (args, o) => run(KIT, args, Object.assign({ cwd: proj, cache, site: SITE }, o || {}));
+  const passPath = path.join(proj, '.ember-kit', 'agent-pass.json'), pendPath = path.join(proj, '.ember-kit', 'agent-login.json');
+  const mode = (f) => (fs.statSync(f).mode & 0o777).toString(8);
+
+  console.log('-- the page and the code');
+  const page = await http('GET', '/agent/login');
+  check(page.status === 200 && /Only go on if YOU asked an agent/.test(page.text) && !/<script[^>]*src=["']?https?:/.test(page.text), 'the login page is served and says, in plain words, to go on only if the person asked an agent');
+  const alice = await person('alice');
+  check(alice.authed && !!alice.csrf, 'a person can sign in (dev sign-in)');
+
+  const l1 = await kit(['login', '--slug', 'lampgame']);
+  const code = (/enter ([A-Z2-9]{4}-[A-Z2-9]{4})\./.exec(l1.out) || [])[1];
+  check(l1.code === 0 && !!code && /Open http:\/\/127\.0\.0\.1:\d+\/agent\/login and enter/.test(l1.out) && /ONE game/.test(l1.out) && /Only go on if you asked me/.test(l1.out), 'login --slug: prints the words for the person with the address and the code (' + code + ')');
+  check(fs.existsSync(pendPath) && mode(pendPath) === '600', 'the waiting code is kept with mode 0600 (' + (fs.existsSync(pendPath) ? mode(pendPath) : 'missing') + ')');
+  const w0 = await kit(['login', '--wait', '--seconds', '5']);
+  check(w0.code === 2 && /not answered yet/.test(w0.out), 'login --wait before the person answers: says so, exit 2');
+
+  console.log('-- the person looks and says yes');
+  const noSess = await http('POST', '/api/v1/agent/device/lookup', { user_code: code });
+  const noCsrf = await http('POST', '/api/v1/agent/device/lookup', { user_code: code }, { cookie: alice.cookie });
+  const bad = await asPerson(alice, 'POST', '/api/v1/agent/device/lookup', { user_code: 'ZZZZ-ZZZZ' });
+  const look = await asPerson(alice, 'POST', '/api/v1/agent/device/lookup', { user_code: code.toLowerCase().replace('-', ' ') });
+  check(noSess.status === 401 && noCsrf.status === 403 && bad.status === 400 && look.status === 200 && look.json.slug === 'lampgame' && look.json.minutes === 60, 'lookup needs a session and the CSRF token; a wrong code is refused; the right one shows the game name and 60 minutes (typed as "' + code.toLowerCase().replace('-', ' ') + '")');
+  const noApprove = await http('POST', '/api/v1/agent/device/decide', { user_code: code, approve: true }, { cookie: alice.cookie });
+  check(noApprove.status === 403, 'deciding without the CSRF token is refused');
+  const yes = await asPerson(alice, 'POST', '/api/v1/agent/device/decide', { user_code: code, approve: true });
+  check(yes.status === 200 && yes.json.state === 'approved', 'the person says yes');
+  const w1 = await kit(['login', '--wait', '--seconds', '10', '--json']);
+  const pass = JSON.parse(fs.readFileSync(passPath, 'utf8')).pass;
+  check(w1.code === 0 && /"state":\s*"approved"/.test(w1.out) && !w1.out.includes(pass) && !w1.err.includes(pass) && !/epa1\./.test(w1.out + w1.err), 'login --wait: gets the pass; neither the text nor the JSON nor stderr holds it');
+  check(mode(passPath) === '600' && !fs.existsSync(pendPath) && /^epa1\.[0-9a-f]{16}\.[0-9a-f]{16}\.[0-9a-f]{64}$/.test(pass), 'the pass is kept with mode 0600, the waiting code is gone, and it has the expected shape');
+  const st = await kit(['login', '--status']);
+  check(/there is a pass to publish "lampgame"/.test(st.out) && !st.out.includes(pass), 'login --status says a pass exists and does not show it');
+
+  console.log('-- publish');
+  const bareSite = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the lamps.'], { site: 'http://127.0.0.1:1/' });
+  check(bareSite.code !== 0, 'control: against another site the command does not succeed');
+  const otherOrigin = JSON.parse(fs.readFileSync(passPath, 'utf8'));
+  fs.writeFileSync(passPath, JSON.stringify(Object.assign({}, otherOrigin, { origin: 'http://127.0.0.1:1' })));
+  const wrongSite = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the lamps.']);
+  check(wrongSite.code === 1 && /no pass for http:\/\/127\.0\.0\.1:\d+/.test(wrongSite.out), 'a pass made by another site is not used on this one');
+  fs.writeFileSync(passPath, JSON.stringify(otherOrigin));
+  const noSum = await kit(['publish', 'game', '--title', 'Lamp Catcher']);
+  check(noSum.code !== 0 && /--summary/.test(noSum.out + noSum.err), 'publish without a sentence is refused with a word about it');
+  const p1 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.']);
+  check(p1.code === 0 && /is on the Market/.test(p1.out) && new RegExp('/\\?cart=lampgame').test(p1.out) && !p1.out.includes(pass) && !p1.err.includes(pass), 'publish: the game is on the Market and the short link is given (' + p1.out.split('\n').slice(0, 2).join(' | ').slice(0, 160) + ')');
+  const cat = await http('GET', '/api/v1/carts/lampgame.json');
+  check(cat.status === 200 && cat.json.cart && cat.json.cart.version === '1.0.0' && cat.json.cart.author === 'alice' && cat.json.cart.has_icon === true, 'the catalog has it: version 1.0.0, the author is the person who said yes, with an icon from a play (' + JSON.stringify(cat.json.cart && { v: cat.json.cart.version, a: cat.json.cart.author, i: cat.json.cart.has_icon }) + ')');
+  const p2 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps before the night ends.', '--changelog', 'Faster lamps.']);
+  const cat2 = await http('GET', '/api/v1/carts/lampgame.json');
+  check(p2.code === 0 && /\(an update\)/.test(p2.out) && cat2.json.cart.version === '1.0.1' && cat2.json.cart.version_code > cat.json.cart.version_code, 'a second publish is an update: 1.0.1, the version count goes up');
+
+  console.log('-- what the pass may not do (each with its control)');
+  const raw = async (over) => http('POST', '/api/v1/carts', Object.assign({ slug: 'lampgame', title: 'X', summary: 's', version: '1.0.2', version_code: 99999, source: LAMP }, over || {}), { authorization: 'Bearer ' + pass });
+  const okRaw = await raw();
+  check(okRaw.status === 200 || okRaw.status === 201, 'control: a plain publish of its own game with the pass works (' + okRaw.status + ' ' + (okRaw.json.error || '') + ')');
+  const other = await raw({ slug: 'othergame', version_code: 1, version: '1.0.0' });
+  check(other.status === 403 && /only the game "lampgame"/.test(other.json.error || ''), 'another game name is refused (' + other.status + ')');
+  const boot = await raw({ kind: 'bootloader', version_code: 100000 });
+  const signed = await raw({ pubkey: 'ab'.repeat(32), signature: 'cd'.repeat(64), version_code: 100001 });
+  const offic = await raw({ official: true, version_code: 100002 });
+  check(boot.status === 403 && signed.status === 403 && offic.status === 403, 'a bootloader, a signature and an "official" claim are refused');
+  const mixed = await http('POST', '/api/v1/carts', { slug: 'lampgame', title: 'X', summary: 's', version: '1.0.9', version_code: 100003, source: LAMP }, { authorization: 'Bearer ' + pass.slice(0, -1) + (pass.endsWith('0') ? '1' : '0') });
+  const none = await http('POST', '/api/v1/carts', { slug: 'lampgame', title: 'X', summary: 's', version: '1.0.9', version_code: 100003, source: LAMP });
+  check(mixed.status === 401 && none.status === 401, 'a pass with one wrong character, and no pass at all, are refused (401)');
+  const meP = await http('GET', '/api/v1/auth/me', undefined, { authorization: 'Bearer ' + pass });
+  const myc = await http('GET', '/api/v1/my-carts', undefined, { authorization: 'Bearer ' + pass });
+  const stats = await http('GET', '/api/v1/admin/stats', undefined, { authorization: 'Bearer ' + pass });
+  check(meP.json.authenticated !== true && myc.status === 401 && (stats.status === 401 || stats.status === 403), 'the pass is nothing on any other route: not a session, not my-carts, not admin');
+  const star = await http('POST', '/api/v1/carts/lampgame/star', {}, { authorization: 'Bearer ' + pass });
+  check(star.status === 401, 'the pass cannot star, sign out or change anything else (star: ' + star.status + ')');
+
+  console.log('-- the person ends it');
+  const list = await asPerson(alice, 'GET', '/api/v1/agent/passes');
+  const id = list.json.passes && list.json.passes[0] && list.json.passes[0].id;
+  const bob = await person('bob');
+  const bobList = await asPerson(bob, 'GET', '/api/v1/agent/passes');
+  const bobEnd = await asPerson(bob, 'DELETE', '/api/v1/agent/passes/' + id);
+  check(list.status === 200 && list.json.passes.length === 1 && bobList.json.passes.length === 0, 'the list shows the person their own pass and nobody else\'s');
+  const still = await raw({ version: '1.1.0', version_code: 100010 });
+  check(bobEnd.status === 200 && (still.status === 200 || still.status === 201), 'control: another person "ending" that pass changes nothing (they only reach their own)');
+  const noCsrfEnd = await http('DELETE', '/api/v1/agent/passes/' + id, undefined, { cookie: alice.cookie });
+  const end = await asPerson(alice, 'DELETE', '/api/v1/agent/passes/' + id);
+  const after = await raw({ version: '1.1.1', version_code: 100011 });
+  check(noCsrfEnd.status === 403 && end.status === 200 && after.status === 401, 'ending needs the CSRF token; once ended the pass is refused at once (401)');
+  const p3 = await kit(['publish', 'game', '--title', 'Lamp Catcher', '--summary', 'Catch the falling lamps.']);
+  check(p3.code === 1 && /pass is not valid/.test(p3.out), 'the kit says to ask the person again');
+  const lo = await kit(['logout']);
+  check(lo.code === 0 && !fs.existsSync(passPath), 'logout removes the pass from the folder');
+
+  console.log('-- no, floods, guessing');
+  const l2 = await kit(['login', '--slug', 'lampgame']);
+  const code2 = (/enter ([A-Z2-9]{4}-[A-Z2-9]{4})\./.exec(l2.out) || [])[1];
+  const lk = await asPerson(alice, 'POST', '/api/v1/agent/device/lookup', { user_code: code2 });
+  const lkBob = await asPerson(bob, 'POST', '/api/v1/agent/device/lookup', { user_code: code2 });
+  const bobYes = await asPerson(bob, 'POST', '/api/v1/agent/device/decide', { user_code: code2, approve: true });
+  check(lk.json.slug_state === 'yours' && lkBob.json.slug_state === 'others' && bobYes.status === 409, 'a code for a game that is already on the Market: its owner is told it would REPLACE their game (yours), and somebody else may not approve it (409)');
+  const no = await asPerson(alice, 'POST', '/api/v1/agent/device/decide', { user_code: code2, approve: false });
+  const w2 = await kit(['login', '--wait', '--seconds', '8']);
+  check(no.status === 200 && w2.code === 1 && /person said no/.test(w2.out) && !fs.existsSync(passPath), 'a no ends it: the kit is told, no pass exists');
+  const again = await asPerson(alice, 'POST', '/api/v1/agent/device/decide', { user_code: code2, approve: true });
+  check(again.status === 400, 'an answered code cannot be answered again');
+  const badSlug = await kit(['login', '--slug', 'Bad Name!']);
+  check(badSlug.code !== 0 && /not allowed/.test(badSlug.out + badSlug.err), 'a game name with spaces or capitals is refused before anything is sent');
+  const secretHash = '0'.repeat(64);
+  let st429 = 0;
+  for (let i = 0; i < 8; i++) { const r = await http('POST', '/api/v1/agent/device', { slug: 'floodgame', secret_hash: secretHash }); if (r.status === 429) st429++; }
+  check(st429 >= 1, 'starting codes over and over from one sender is held back (429 seen ' + st429 + ' times)');
+  await new Promise((r) => setTimeout(r, 2300));   // (a poll of one code is held to one in two seconds: that wait is not what is tried here)
+  const wrongPoll = await http('POST', '/api/v1/agent/token', { device_code: code2 + '.' + 'a'.repeat(64) });
+  const noCode = await http('POST', '/api/v1/agent/token', { device_code: 'ABCD-EFGH.' + 'a'.repeat(64) });
+  check(wrongPoll.status === 400 && noCode.status === 400 && wrongPoll.json.error === noCode.json.error, 'a poll with a wrong secret answers exactly as one for a code that does not exist');
+
+  console.log('-- the shared rules, directly');
+  check(AG.normalizeCode('wxyz 2345') === 'WXYZ-2345' && AG.normalizeCode('wxyz-23') === null && AG.normalizeCode('WXY0-2345') === null && AG.normalizeCode('a'.repeat(300)) === null, 'codes: any case, with a space or a dash; a 0, a short or a huge one is refused');
+  const seen = new Set();
+  for (let i = 0; i < 2000; i++) seen.add(AG.newUserCode());
+  check(seen.size > 1990 && [...seen].every((c) => /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(c)), 'codes: 2000 made, nearly all different, none with a letter or digit that is easily confused');
+  check(AG.parsePass('epa1.0123456789abcdef.0123456789abcdef.' + 'a'.repeat(64)) !== null && AG.parsePass('epa1..x') === null && AG.parsePass('Bearer x') === null && AG.validSlug('launcher') === false && AG.validSlug('a-b_9') === true, 'pass and game names: the shape is strict, reserved names are refused');
+  // control of the whole file: a server whose pass check does nothing must make a scenario above fail; checked by the scenario "a pass with one wrong character"
+  await new Promise((r) => srv.close(r));
+  process.exit(finish('agent_login_test'));
+})().catch((e) => { console.log('agent_login_test: FAIL ' + (e && e.stack || e)); process.exit(1); });
