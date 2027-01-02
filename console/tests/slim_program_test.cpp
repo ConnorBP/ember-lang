@@ -162,6 +162,13 @@ int main(int argc, char** argv) {
     check(one.file.empty() && one.line == 2 && one.col == 1, "a game of one file keeps its own numbers");
     check(lines::in_files(parts, "sema\t4\t1\tno x\nwarn\t0\t0\tall\n") == "sema\tb.ember:2\t1\tno x\nwarn\t0\t0\tall\n", "messages: " + lines::in_files(parts, "sema\t4\t1\tno x\nwarn\t0\t0\tall\n"));
 
+    // what the handheld says of a slim game with a mistake in one of its files
+    const std::string slip = "// --- begin import: belt.ember ---\n// belts\nfn belt() {\nif (true) {\nlet z: i64 = nope;\n}\n}\n// --- end import: belt.ember ---\n@on_tick\nfn tick() {\nbelt();\n}\n"
+                             "// --- indentation left out (1:00000000:) ---\n";
+    const Seen told = look(slip, nullptr);
+    check(told.rc == -1 && told.diag.rfind("sema\tbelt.ember:4\t22\t", 0) == 0, "a mistake in a part: " + head(told.diag));
+    check(diag().rfind("sema\t5\t14\t", 0) == 0, "control: the core itself names the place in the text it was given: " + head(diag()));
+
     std::printf("slim_program_test: %zu games, %zu -> %zu bytes, %zu places, %d checks, %d failed: %s\n", games, before, after, asked, g_pass + g_fail, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }
