@@ -55,6 +55,7 @@
 .dx-doc table { border-collapse: collapse; }
 .dx-doc p, .dx-doc li { overflow-wrap: anywhere; }
 html:not(.ph) .dx { display: flex; flex-direction: column; height: min(80vh, 760px); }
+@media (min-width: 980px) { html:not(.ph) .dx { height: 100%; } }          /* beside the handheld the panel has its height, and only the text scrolls */
 html:not(.ph) .dx-main { flex: 1 1 0; min-height: 0; }
 html:not(.ph) .dx-rail, html:not(.ph) .dx-view { overflow: auto; min-height: 0; overscroll-behavior: contain; }
 html:not(.ph) .dx-narrow .dx-main { display: flex; }

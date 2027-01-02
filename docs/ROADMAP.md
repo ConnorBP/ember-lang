@@ -4517,3 +4517,10 @@ Four points of `docs/planning/plan_OPEN_2027-01.md` and some small ones (`fix/op
 - **More machines for the same tests:** the console on ARM64 under QEMU, Ember Window in Firefox.
 
 Open points: `TODO.md`, "Open points from 'the twenty most worth doing'".
+
+## A Stranger's Walk over the Live Page (2027-01-02)
+All checks were green, and a walk of an hour over the live page found ten things.
+- **Lesson about checks and eyes:** the offer to install covered the whole bar of a phone. Its check listed what it must not cover and the bar was not on the list, because it stood there on purpose. Nobody who wrote the page had met it, for it comes after half a minute and only on the live site.
+- **Lesson about first pages:** the page explained what a game cannot do before it said how to make one. Four steps first, the rest after.
+
+Open points: `TODO.md`, "A stranger's walk over the live page".

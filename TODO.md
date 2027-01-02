@@ -2539,3 +2539,14 @@ The list: `docs/planning/plan_OPEN_2027-01.md`; the sound's measurements: `docs/
 - [ ] On the ANS13: the line `NOTES` of Ridge Run and Cinder Run in play, and what three lanes of filters cost there (counted under QEMU only).
 - [ ] Left of the native audio's small points (the letters are those of "Native Audio: Web Parity"): (f) and (l) how the hardware's stream is told from another program's, (k) a mixer that another program holds at 44.1 kHz, (m) a test for the decision to open the device again at the card's rate, (i) and (n) the reference at 88.2 and 96 kHz, (j) the pitch limit's constant, (o) the wording of the warnings.
 - [ ] A cart that cannot do its 60 ticks a second at all still starts its notes at the next callback, on the card's grid. It could follow its own measured pace instead. No game of ours is one.
+
+## A stranger's walk over the live page (2027-01-02, `fix/live-walk`)
+- [x] The offer to install stands over a phone's bar and never on it, not in the first minute, and after its x not again for 30 days.
+- [x] A game or an address that is not there says so, with the way to the Market. Before signing in one sentence says what comes.
+- [x] On a phone a mistake in the code is read whole, the help on a line of its own; the mark on the Log goes when the mistake is put right.
+- [x] New game offers no copy of the start menu; the page says "game" everywhere (`page_words_test`).
+- [x] The Docs begin with four steps, and at 1366x768 only their text scrolls. The link to the agent kit stands at the top and in the menu.
+- [x] A phone has its own page from the first picture on, and LOADING says how far it is (`ui_check` section `stranger`).
+- [ ] The words of the compiler itself ("a cart file name is ...") come from the native code and still say "cart".
+- [ ] `ALL` in `page_first.js` is the size of the load today (2.3 MB packed): change it when the console gets smaller.
+- [ ] On a phone without free room over its bar (375x667, 360x640) the offer to install is only in the menu.

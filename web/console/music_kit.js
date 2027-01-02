@@ -2231,7 +2231,7 @@
     anchor = pickAnchor(anchor);
     var lead = leadFor(anchor);
     return { ok: true, at: anchor, del: '', ins: lead + printed + '\n', caret: anchor + lead.length, kase: 3,
-      msg: (opts.start ? 'This cart already starts its own music; add ' + tn + '(); where it should start'
+      msg: (opts.start ? 'This game already starts its own music; add ' + tn + '(); where it should start'
         : 'Added ' + tn + '. Call ' + tn + '(); where it should start') };
   }
 

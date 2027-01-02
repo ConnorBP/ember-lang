@@ -1396,7 +1396,7 @@
         sec.pages.forEach(function (q) {
           var rb = btn('dx-rrow dx-prow' + (q.path === path ? ' on' : ''), '', group, function () { open({ tab: 'guide', page: q.path }); });
           el('span', 'dx-rtxt', rb, q.title || q.label);
-          if (notInCarts(q)) el('span', 'dx-tag', rb, 'not in carts');
+          if (notInCarts(q)) el('span', 'dx-tag', rb, 'not in games');
           if (q.path !== path) return;
           rb.setAttribute('aria-current', 'page');
           var sub = el('div', 'dx-outline', group);

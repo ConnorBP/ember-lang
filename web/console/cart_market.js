@@ -724,7 +724,7 @@
               if (wp) wordsState = M._ec_market_set_entry_words(idx, wp[0], wp[1], wp[2], wp[3], wp[4], wp[5], wp[6]);
             }
             item.meta_signature = wordsState === 1 ? c.meta_signature : '';
-            if (wordsState === 2) onLog('market: ' + c.slug + ': the signature over its title, author, tag, summary, changelog and shell does not match what the Market sent; the cart is not shown as official', 'warn');
+            if (wordsState === 2) onLog('market: ' + c.slug + ': the signature over its title, author, tag, summary, changelog and shell does not match what the Market sent; the game is not shown as official', 'warn');
             if (c.has_icon) {
               try {
                 var ib = await fetchBounded(fetchFn, baseUrl + '/carts/' + c.slug + '/icon.bmp', MAX_ICON_BYTES, null);
