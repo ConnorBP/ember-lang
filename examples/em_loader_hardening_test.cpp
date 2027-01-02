@@ -25,6 +25,8 @@
 #include <vector>
 
 using namespace ember;
+// The loader refuses an unsigned IR module unless the host says so; these tests load what they wrote themselves.
+static const ember::EmLoadPolicy IR_POLICY = [] { ember::EmLoadPolicy p; p.allow_unsigned_ir = true; return p; }();
 
 // FIX 3 (EM_FORMAT_RED_TEAM 2026-07-11): the loader now rejects v1-v4 (raw
 // x86) by default. This test constructs v1 modules, so it opts in to raw x86
@@ -433,8 +435,14 @@ int main() {
             {
                 LoadedModule lm; err.clear();
                 EmLoadPolicy pol;
-                expect("unsigned v5 loads default policy",
-                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), true);
+                expect("unsigned v5 refused by the default policy",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &pol), false);
+                expect("... with an error that names the flag", err.find("allow_unsigned_ir") != std::string::npos, true);
+                expect("... and by no policy at all",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives), false);
+                expect("... and nothing was published", lm.pages.empty() && lm.dispatch.empty(), true);
+                expect("unsigned v5 loads under allow_unsigned_ir",
+                       load_em_bytes(unsigned_v5.data(), unsigned_v5.size(), lm, &err, nullptr, &natives, nullptr, &IR_POLICY), true);
             }
 
             // Missing signature rejected when require_signature=true (with key or without key).
@@ -756,7 +764,7 @@ int main() {
             if (bytes.empty()) return;
             LoadedModule out;
             std::string err;
-            const EmLoadPolicy policy{0u, false};  // strict v5-only IR load
+            const EmLoadPolicy policy = IR_POLICY;  // IR only, no raw code
             bool ok = load_em_bytes(bytes.data(), bytes.size(), out, &err,
                                     nullptr, nullptr, nullptr, &policy);
             if (ok || !out.pages.empty() || err.find(needle) == std::string::npos) {
@@ -772,7 +780,7 @@ int main() {
             if (bytes.empty()) return;
             LoadedModule out;
             std::string err;
-            const EmLoadPolicy policy{0u, false};
+            const EmLoadPolicy policy = IR_POLICY;
             bool ok = load_em_bytes(bytes.data(), bytes.size(), out, &err,
                                     nullptr, nullptr, nullptr, &policy);
             if (!ok || out.pages.empty()) {
@@ -1141,8 +1149,11 @@ int main() {
             {
                 LoadedPortableModule tmp;
                 err.clear();
+                expect("GA-IOS-04 load_em_bytes_portable refuses an unsigned module by default",
+                       load_em_bytes_portable(portable_bytes.data(), portable_bytes.size(), tmp, &err), false);
+                expect("... with an error that names the flag", err.find("allow_unsigned_ir") != std::string::npos, true);
                 expect("GA-IOS-04 load_em_bytes_portable unsigned",
-                       load_em_bytes_portable(portable_bytes.data(), portable_bytes.size(), tmp, &err), true);
+                       load_em_bytes_portable(portable_bytes.data(), portable_bytes.size(), tmp, &err, nullptr, nullptr, nullptr, &IR_POLICY), true);
                 expect("GA-IOS-04 portable_ir flag set", tmp.portable_ir, true);
                 LoadedPortableModule pm = std::move(tmp);
                 CodeGenCtx ictx;
@@ -1194,7 +1205,7 @@ int main() {
                 LoadedPortableModule pm;
                 err.clear();
                 expect("GA-IOS-04 portable loads across different EM_BUILD_ID",
-                       load_em_bytes_portable(other_build.data(), other_build.size(), pm, &err), true);
+                       load_em_bytes_portable(other_build.data(), other_build.size(), pm, &err, nullptr, nullptr, nullptr, &IR_POLICY), true);
             }
 
             // 4. Signed EMSG + EMDB debug trailer round-trip.
@@ -1259,7 +1270,7 @@ int main() {
                 // Signed rejected in dev mode (no verification key).
                 {
                     LoadedPortableModule bad;
-                    EmLoadPolicy dev; dev.arith_mode = EmArithMode::DebugOnly;
+                    EmLoadPolicy dev = IR_POLICY; dev.arith_mode = EmArithMode::DebugOnly;
                     err.clear();
                     expect("GA-IOS-04 signed rejected without verification key",
                            load_em_bytes_portable(signed_bytes.data(), signed_bytes.size(), bad, &err,
@@ -1282,7 +1293,7 @@ int main() {
                            write_em_bytes_v5(pdbg, dbg_unsigned, &err), true);
                     dbg_unsigned.pop_back();
                     LoadedPortableModule bad;
-                    EmLoadPolicy dev; dev.arith_mode = EmArithMode::DebugOnly;
+                    EmLoadPolicy dev = IR_POLICY; dev.arith_mode = EmArithMode::DebugOnly;
                     err.clear();
                     expect("GA-IOS-04 truncated EMDB rejected on portable",
                            load_em_bytes_portable(dbg_unsigned.data(), dbg_unsigned.size(), bad, &err,
@@ -1301,7 +1312,7 @@ int main() {
                 LoadedPortableModule pm;
                 err.clear();
                 expect("GA-IOS-04 native-tagged v5 loads via portable",
-                       load_em_bytes_portable(nbytes.data(), nbytes.size(), pm, &err), true);
+                       load_em_bytes_portable(nbytes.data(), nbytes.size(), pm, &err, nullptr, nullptr, nullptr, &IR_POLICY), true);
                 expect("GA-IOS-04 native-tagged portable_ir flag false", pm.portable_ir, false);
             }
 
@@ -1348,7 +1359,7 @@ int main() {
                 LoadedPortableModule bad;
                 err.clear();
                 expect("GA-IOS-04 rejects EM_ABI_IR_PORTABLE on v3",
-                       load_em_bytes_portable(v3b.data(), v3b.size(), bad, &err), false);
+                       load_em_bytes_portable(v3b.data(), v3b.size(), bad, &err, nullptr, nullptr, nullptr, &IR_POLICY), false);
 
                 // RV10 exploit through portable path.
                 ThinFunction rf;
@@ -1372,7 +1383,7 @@ int main() {
                 std::vector<uint8_t> rbytes;
                 expect("GA-IOS-04 write RV10 portable v5", write_em_bytes_v5(rmod, rbytes, &err), true);
                 err.clear();
-                bool ok = load_em_bytes_portable(rbytes.data(), rbytes.size(), bad, &err);
+                bool ok = load_em_bytes_portable(rbytes.data(), rbytes.size(), bad, &err, nullptr, nullptr, nullptr, &IR_POLICY);
                 expect("GA-IOS-04 portable rejects RV10 FieldAddr+StoreAddr",
                        !ok && err.find("RV10") != std::string::npos, true);
             }

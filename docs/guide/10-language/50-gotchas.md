@@ -171,6 +171,31 @@ let average: f64 = (count as f64) / 3.0;
 
 This also applies to comparisons: comparing an `i64` against an `f64` directly does not compile, cast first. Only the numeric widening conversions (`i8` to `i32` to `i64`, `f32` to `f64`, and the unsigned equivalents) happen implicitly; crossing between the integer and floating-point families always needs an explicit `as` cast.
 
+## Programs That Compiled Before
+
+Since January 2027 the compiler refuses three things that it used to accept, because they did something else than they said:
+
+- **`==`, `!=`, `<` and the others on two views** that are not texts (`i64[]`, `f32[]` and the like), and **on two lambdas**. They compared where the
+  two lie in memory: two views of equal numbers were "not equal", and `a[0..1] == a[0..4]` was true. Compare the lengths and then the elements:
+
+```ember
+fn same(a: i64[], b: i64[]) -> bool {
+    if (len(a) != len(b)) { return false; }
+    for (i in 0..len(a)) { if (a[i] != b[i]) { return false; } }
+    return true;
+}
+```
+
+  For lambdas keep a number or an enum beside each that says which one it is, and compare that; or use function handles (`&f`), which do compare.
+  Two texts (`u8[]`) compare by their letters, as you would expect.
+- **An index that moves what it looks into:** `rooms[0].items[spawn()] = 5` where `rooms` is a growable list (or a map) and `spawn`, or anything it
+  calls, makes `rooms` longer or takes a key out of it. The element was found before `spawn` ran, so the 5 was lost. Work the index out first:
+
+```ember
+let i = spawn();
+rooms[0].items[i] = 5;
+```
+
 ## Reading a Compiler Message
 
 A message says what is wrong, where (`file:line:col`) and, where the compiler can tell, what to write instead.

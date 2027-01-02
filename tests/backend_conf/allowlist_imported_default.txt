@@ -170,6 +170,7 @@ valid_len_inner_block_shadow.ember	refused:lambda
 valid_len_shadow_sibling_and_lambda.ember	refused:lambda
 valid_len_shadowing.ember	refused:lambda
 valid_len_slices.ember	refused:Throw,TryCatch,lambda
+valid_list_elem_index_call_local_lambda.ember	refused:lambda
 valid_list_local_beside_coroutine.ember	frontend
 valid_map_get_missing.ember	refused:native:map_get,native:map_new,native:map_set
 valid_map_lifecycle.ember	refused:native:map_clear,native:map_contains,native:map_get,native:map_length,native:map_new,native:map_remove,native:map_set

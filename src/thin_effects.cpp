@@ -595,7 +595,7 @@ bool fe_value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) {
     *hi = *lo + (fe_two_result(in) ? 16 : 8);
     return true;
 }
-struct FeWrite { int64_t lo, hi; VReg by; };
+using FeWrite = ThinFrameWrite;
 // emit_arm64 frame_writes: the frame bytes `in` writes directly.
 void fe_frame_writes(const ThinInstr& in, std::vector<FeWrite>& out) {
     auto add = [&](int64_t lo, int64_t len, VReg by = 0) {
@@ -660,6 +660,9 @@ void fe_uses(const ThinInstr& in, Fn&& use) {
 int64_t fe_gran(int64_t off) { return off >= 0 ? off / 8 : -((-off + 7) / 8); }
 
 } // namespace
+
+void thin_frame_writes(const ThinInstr& in, std::vector<ThinFrameWrite>& out) { fe_frame_writes(in, out); }
+bool thin_value_home(const ThinInstr& in, int64_t* lo, int64_t* hi) { return fe_value_home(in, lo, hi); }
 
 int64_t thin_estimated_private_homes(const ThinFunction& f) {
     struct Pos { uint32_t b, i; };
@@ -1116,8 +1119,6 @@ bool verify_gc_roothome_cfg(const ThinFunction& f, std::string* err) {
             fe_uses(in, [&](VReg u) {
                 if (ok && !check_use(u, b, i, "instr")) ok = false;
             });
-            if (ok && in.op == ThinOp::CopyBytes && in.src1 != 0)
-                ok = check_use(in.src1, b, i, "CopyBytes src1");
             if (!ok) return false;
 
             // 2. Redefinition of dst (and dst+1 for a pair) kills prior facts.

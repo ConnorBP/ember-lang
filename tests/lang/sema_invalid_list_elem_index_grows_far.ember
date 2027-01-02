@@ -1,0 +1,64 @@
+// expect-error: this index calls a function that can make a list longer
+// expect-error-count: 18
+// Every one of these wrote to the place where the element had been: the call behind the index made its list longer, through a handle, a lambda, a
+// parameter, a view of what holds the list, a coroutine, a copy, `reserve` or a new key. What may be called there: valid_list_elem_index_call_elsewhere.
+struct Room { items: i64[4]; n: i64; }
+struct House { rooms: Room[..]; n: i64; }
+struct Ops { run: fn(i64) -> i64; n: i64; }
+struct Shown { all: House[]; n: i64; }
+global rooms: Room[..];
+global spare: Room[..];
+global houses: House[2];
+global by_id: map[i64]Room;
+global floors: Room[..][3];
+fn grow(a: i64) -> i64 { let r: Room; for (i in 0..40) { push(rooms, r); } return a; }
+global ops: Ops = Ops{ run: &grow, n: 0 };
+global step: fn(i64) -> i64 = &grow;
+
+fn low(a: i64) -> i64 { return a & 3; }
+fn by_field(a: i64) -> i64 { return ops.run(a); }
+fn into(l: Room[..]) -> i64 { let r: Room; for (i in 0..40) { push(l, r); } return 1; }
+fn by_view(all: House[]) -> i64 { let r: Room; for (i in 0..40) { push(all[0].rooms, r); } return 1; }
+fn by_shown(s: Shown) -> i64 { return by_view(s.all); }
+fn room() -> i64 { reserve(rooms, 400); return 1; }
+fn copy() -> i64 { rooms = spare; return 1; }
+fn key() -> i64 { let r: Room; for (i in 10..60) { by_id[i] = r; } return 1; }
+fn turns(a: i64) -> i64 { grow(a); yield 1; return 1; }
+fn put(l: Room[..]) { l[0].items[into(rooms)] = 5; }       // 1: main hands `rooms` over, by way of `via`
+fn via(l: Room[..]) { put(l); }
+fn grow_house() -> i64 { let r: Room; for (i in 0..40) { push(houses[1].rooms, r); } return 1; }
+fn put_seen(all: House[]) { all[1].rooms[0].items[grow_house()] = 5; }   // 2: the place itself is seen through a view
+fn by_floors(all: Room[..][]) -> i64 { let r: Room; for (i in 0..40) { push(all[1], r); } return 1; }
+
+fn main() -> i64 {
+    let r: Room;
+    push(rooms, r); push(spare, r); push(houses[1].rooms, r); by_id[2] = r; push(floors[1], r);
+    put_seen(houses[..]);
+    via(spare); via(rooms);
+    let h: fn(i64) -> i64 = &grow;
+    let g = step;
+    let lam = fn[](a: i64) -> i64 { return grow(a); };
+    let c = coroutine_start(&turns, 1);
+    rooms[0].items[h(1)] = 5;                               // 3
+    rooms[0].items[g(1)] = 5;                               // 4
+    rooms[0].items[by_field(1)] = 5;                        // 5
+    rooms[0].items[lam(1)] = 5;                             // 6
+    rooms[0].items[into(rooms)] = 5;                        // 7
+    houses[1].rooms[0].items[into(houses[1].rooms)] = 5;    // 8
+    houses[1].rooms[0].items[by_view(houses[..])] = 5;      // 9
+    houses[1].rooms[0].items[by_shown(Shown{ all: houses[..], n: 0 })] = 5;   // 10
+    rooms[0].items[room()] = 5;                             // 11
+    rooms[0].items[copy()] = 5;                             // 12
+    by_id[2].items[key()] = 5;                              // 13
+    rooms[0].items[coroutine_next(c)] = 5;                  // 14
+    floors[1][0].items[by_floors(floors[..])] = 5;          // 15
+    let mut late: fn(i64) -> i64 = &low;
+    for (i in 0..2) { rooms[0].items[late(1)] = 5; late = &grow; }   // 16: the second time round
+    let copied = g;
+    rooms[0].items[copied(1)] = 5;                          // 17
+    let mut set: fn(i64) -> i64 = &low;
+    let change = fn[&set](a: i64) -> i64 { set = &grow; return a; };
+    change(1);
+    rooms[0].items[set(1)] = 5;                             // 18
+    return rooms[0].items[1];
+}

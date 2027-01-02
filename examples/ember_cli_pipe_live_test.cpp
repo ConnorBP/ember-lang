@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
             "module A " + a_em.string() + "\n"
             "stage A::process\n"
             "input 1 3\n");
-        std::string pipe_cmd = build_cmdline(cli, { "pipe", em_cfg.string() });
+        std::string pipe_cmd = build_cmdline(cli, { "pipe", em_cfg.string(), "--allow-unsigned-em" });
         int rc = run_sync(pipe_cmd, out_path);
         std::string out = read_file(out_path);
         // 1->2, 2->3, 3->4, sum=9, exit 9.

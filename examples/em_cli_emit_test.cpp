@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
 
     int cli_rc = -1;
     int run_rc = -1;
+    int refused_rc = -1;      // the module is not signed: without the flag it does not run
 
 #if defined(_WIN32)
     // cmd.exe strips one enclosing quote pair before parsing a command whose
@@ -93,25 +94,28 @@ int main(int argc, char** argv) {
     cli_rc = std::system(command.c_str());
     if (cli_rc == 0) {
         const std::string run_command = std::string("\"\"") + argv[1] + "\" run --load-em \"" +
-                                        module + "\" --fn main\"";
-        run_rc = std::system(run_command.c_str());
+                                        module + "\" --fn main";
+        refused_rc = std::system((run_command + "\"").c_str());
+        run_rc = std::system((run_command + " --allow-unsigned-em\"").c_str());
     }
 #else
     // POSIX: fork+execvp the CLI directly (no shell quoting). macOS
     // executables have no .exe suffix — argv[1] is used verbatim.
     cli_rc = run_child({argv[1], "emit-em", source, module});
-    if (cli_rc == 0)
-        run_rc = run_child({argv[1], "run", "--load-em", module, "--fn", "main"});
+    if (cli_rc == 0) {
+        refused_rc = run_child({argv[1], "run", "--load-em", module, "--fn", "main"});
+        run_rc = run_child({argv[1], "run", "--load-em", module, "--fn", "main", "--allow-unsigned-em"});
+    }
 #endif
 
-    const bool ok = cli_rc == 0 && run_rc == 42;
+    const bool ok = cli_rc == 0 && run_rc == 42 && refused_rc == 2;
 
     std::filesystem::remove(source);
     std::filesystem::remove(module);
     if (!ok) {
         std::fprintf(stderr,
-                     "CLI cross-process emit/load/native/global regression failed: emit_rc=%d run_rc=%d\n",
-                     cli_rc, run_rc);
+                     "CLI cross-process emit/load/native/global regression failed: emit_rc=%d run_rc=%d refused_rc=%d\n",
+                     cli_rc, run_rc, refused_rc);
         return 1;
     }
     std::puts("CLI cross-process v2 native/overload/string-rodata/global regression: PASS");
