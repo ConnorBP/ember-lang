@@ -829,7 +829,7 @@
       return pic;
     }
     function pictureBytes(c) {
-      return fetchFn(apiBase + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
+      return fetchFn(apiBase + ((c.status || 'active') === 'active' ? '/carts/' : '/my-carts/') + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0), { method: 'GET', credentials: 'same-origin' }).then(function (r) { if (!r.ok) throw new Error('no picture'); return r.arrayBuffer(); })
         .then(function (b) { return new Uint8Array(b); });
     }
     function letter(c) { var x = h('span', 'gm-pic gm-letter', String(c.title || c.slug || '?').charAt(0).toUpperCase()); x.setAttribute('aria-hidden', 'true'); return x; }

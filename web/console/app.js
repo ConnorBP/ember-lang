@@ -5359,7 +5359,7 @@
       picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
       keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
-      oldPicture: function (c) { return authUi.pictureBytes(c); }, marketHost: foreignMarket,
+      oldPicture: function (c) { return authUi.pictureBytes(c); }, oldText: function (c) { return authUi.ownText(c); }, marketHost: foreignMarket,
       pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },
       goTo: function (path, line) { openAt(path, line, 0); }, backTo: function () { return $('btnShare'); },
       cartLink: function (slug) { return authUi.cartLinkFor(slug, 'market'); }, openMarket: function (slug) { authUi.openMarketModal({ focus: slug }); }, openMine: function () { authUi.openMyCartsModal(); },

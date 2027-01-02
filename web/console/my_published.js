@@ -43,7 +43,7 @@
     function twin(m) {
       var own = env.games(), hit = function (f) { return own.filter(f).sort(function (a, b) { return b.at - a.at; })[0] || null; };
       return hit(function (g) { return record(g.id).live === m.slug; })
-        || hit(function (g) { var d = record(g.id); return !d.live && (d.slug || env.addressOf(d.title !== undefined ? d.title : g.title)) === m.slug; });
+        || hit(function (g) { var d = record(g.id); return !d.live && !d.fresh && (d.slug || env.addressOf(d.title !== undefined ? d.title : g.title)) === m.slug; });
     }
     async function stand(m) {
       var g = twin(m), row = { slug: m.slug, title: m.title || m.slug, entry: m, id: g ? g.id : '', how: '', at: Date.parse(m.published_at || m.updated_at || '') || 0 };
