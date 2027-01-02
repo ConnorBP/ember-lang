@@ -172,11 +172,15 @@ module.exports = async function run(ctx) {
     const few = play(10), many = play(50);
     say(few.s.lb.runScore % 100000 === few.s.score, 'ten fresh guards: the number has the points of the score');
     say(many.s.score === few.s.score + 2000 && many.s.lb.runScore === few.s.lb.runScore, 'fifty: the score rises by 2000, the number does not (' + many.s.score + ', ' + many.s.lb.runScore + ')');
+    // the ladder ended while there was no connection: when it comes back on the ending, nothing is said about a number that nobody kept
+    const c = load(s0, { saves: block({ 2: 3 }) }); c.run(3, 0); fromTitle(c); M._ec_lb_set_enabled(0); playOn(c, [1, 1, 1, 1, 1]); until(c, M_ENDING, A); M._ec_lb_set_enabled(1); c.run(4, 0);
+    say(!readLine(c.fb(), font, 84, 128, 0).includes('BOARD'), 'a ladder that ended without a connection has no second number');
     say(!few.line.includes('BOARD') && many.line === 'BOARD ' + many.s.lb.runScore % 100000, 'and the ending shows both ("' + many.line + '")');
   }
   H.verify(check, 'ember_brawl: at most ten fresh guards a fight count on the board', chkFresh, src, [
     { name: 'every fresh guard counting', patches: ['const EB_FRESH_MAX: i64 = 10;', 'const EB_FRESH_MAX: i64 = 1000;'] },
-    { name: 'the ending silent about it', patches: ['    if (p != g_score) {', '    if (false) {'] },
+    { name: 'the ending silent about it', patches: ['    if ((g_lb_run_open || g_lb_sent) && p != g_score) {', '    if (false) {'] },
+    { name: 'a second number where there is none', patches: ['    if ((g_lb_run_open || g_lb_sent) && p != g_score) {', '    if (p != g_score) {'] },
   ]);
 
   // (e) the words of the list: KING and the points, 3 WON and the points, YOUR BEST STAYS with the better number; and colour 15 (Romi's) nowhere in it

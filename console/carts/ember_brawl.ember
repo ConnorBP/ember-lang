@@ -12928,7 +12928,7 @@ card_ending(g_me, g_wild_was, g_score, g_age);
 if (!eb_board_on()) { return; }
 if (g_age > 90 && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "A: ON  SELECT: SEND YOUR SCORE" : "A: ON  SELECT: GLOBAL SCORES"); }
 let p: i64 = g_lb_run_score % EB_FIGHT;
-if (p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
+if ((g_lb_run_open || g_lb_sent) && p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
 }
 fn records_tick() {
 if (btnp(5) || btnp(4)) { sfx_ui_back(); open_mode(M_TITLE); return; }
@@ -13084,4 +13084,4 @@ else if (g_mode == M_RECORDS) { records_tick(); }
 else if (g_mode == M_HOW) { how_tick(); }
 else { practice_tick(); }
 }
-// --- indentation left out (1:d98f3e06:808a15a20a3a3a3a3a3a3a3a3a7a3a3a3a3a4a3a4a8a3a4a3a3a3a3a3a7a4a4a4a4a3a5a8a3a5a5a4a5a8a4a5a4a3a3a3a9a4a4a5a5a8a3a4a4a3a5a3a3a3a9a5a3a3a4a4a3a5a8a4a4a4a4a3a4a5a9a3a3a3a3a3a3a3a2a7a4a3a4a3a4a4a5a7a3a3a4a4a3a5a3a7a5a5a5a5a9a5a5a5a5a9a4a5a5a5a9a5a5a5a5a9a5a5a5a5a) ---
+// --- indentation left out (1:08a63f8b:808a15a20a3a3a3a3a3a3a3a3a7a3a3a3a3a4a3a4a8a3a4a3a3a3a3a3a7a4a4a4a4a3a5a8a3a5a5a4a5a8a4a5a4a3a3a3a9a4a4a5a5a8a3a4a4a3a5a3a3a3a9a5a3a3a4a4a3a5a8a4a4a4a4a3a4a5a9a3a3a3a3a3a3a3a2a7a4a3a4a3a4a4a5a7a3a3a4a4a3a5a3a7a5a5a5a5a9a5a5a5a5a9a4a5a5a5a9a5a5a5a5a9a5a5a5a5a) ---

@@ -82,7 +82,7 @@ fn ending_tick() {
     if (!eb_board_on()) { return; }
     if (g_age > 90 && (g_age / 150) % 2 == 1) { foot(g_lb_run_open ? "A: ON  SELECT: SEND YOUR SCORE" : "A: ON  SELECT: GLOBAL SCORES"); }
     let p: i64 = g_lb_run_score % EB_FIGHT;
-    if (p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
+    if ((g_lb_run_open || g_lb_sent) && p != g_score) { color(0); rect(0, 127, 160, 7); color(12); cursor(30, 128); text("SCORE "); num(g_score); color(6); cursor(86, 128); text("BOARD "); num(p); }   // more fresh guards than the board counts
 }
 fn records_tick() {
     if (btnp(5) || btnp(4)) { sfx_ui_back(); open_mode(M_TITLE); return; }
