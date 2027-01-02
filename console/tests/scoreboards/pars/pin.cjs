@@ -123,6 +123,11 @@ function brawl(ctx) {
     const g = points('good'), t = points('tapper');
     say(t.length >= 3 && Hm.nearestRank(t, 0.5) < Hm.nearestRank(g, 0.5) * 1.25, 'tapping the guard until the time is over does not pay: ' + Hm.nearestRank(t, 0.5) + ' points against ' + Hm.nearestRank(g, 0.5) + ' of the same player who fights');
   }
+  {   // the control of that last line by itself: with every fresh guard counted the same climbs of the tapper are worth far more than good play
+    const points = (kind) => { const v = []; for (let f = 0; f < 4; f++) for (let seed = 1; seed <= 5; seed++) { const c = bot.climb({ f, heat: 0, kind, seed, tries: 0, freshMax: 1000 }); if (c.step === 5) v.push(c.score); } return Hm.nearestRank(v.sort((a, b) => a - b), 0.5); };
+    const t = points('tapper'), g = points('good');
+    check(t >= g * 1.25, 'control: with every fresh guard counted, tapping would be worth ' + t + ' points against ' + g);
+  }
   H.verify(check, 'the Ember Brawl board is the measured one (players, climbs, fairness)', chkRows, src, [
     { name: 'every fresh guard counting', patches: ['const EB_FRESH_MAX: i64 = ' + rec.freshMax + ';', 'const EB_FRESH_MAX: i64 = 1000;'] },
     { name: 'the board switched off', patches: ['const EB_PAR_MEASURED: i64 = 1;', 'const EB_PAR_MEASURED: i64 = 0;'] },

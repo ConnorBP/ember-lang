@@ -91,7 +91,7 @@ function climb(o, seedOf, onFight) {
 function replay(S, o) {
   const M_TITLE = 0, M_PICK = 1, M_NEXT = 2, M_FIGHT = 3, M_POINTS = 4, M_WHY = 5;
   const bad = [];
-  let c = S.st(0), t = 0;
+  let c = S.st(0), t = 0, since = 0;                                            // since: fights lost after the last one won
   const go = (want, mask) => { for (let i = 0; i < 2000 && c.mode !== want; i++) c = S.st(typeof mask === 'function' ? mask(c, t++) : (t++ % 12 === 0 ? mask : 0)); if (c.mode !== want) throw new Error('the cart did not reach screen ' + want + ' (' + c.mode + ')'); };
   go(M_PICK, (s, i) => (s.ask === 0 ? (i % 12 === 3 ? (s.asel === 1 ? A : D) : 0) : (i % 12 === 0 ? A : 0)));
   for (let i = 0; i < 40 && c.me !== o.f; i++) c = S.st(i % 2 ? 0 : R);
@@ -104,7 +104,8 @@ function replay(S, o) {
     say('ends on', c.mode, x.won ? M_POINTS : M_WHY);
     say('score', c.score, at.score);
     if (at.step < 5) say('value', sl[7] & 0xFFFFF, at.value);
-    if (!x.won) say('tries', sl[7] >> 20 > 0, true);
+    since = x.won ? 0 : since + 1;
+    if (at.step < 5) say('tries lost since', sl[7] >> 20, since);
   });
   return { bad, end, c, M_TITLE };
 }
