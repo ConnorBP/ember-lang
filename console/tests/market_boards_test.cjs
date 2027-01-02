@@ -9,6 +9,7 @@
 //   old       boards an earlier version wrote are shown as they are and keep counting, also while that version still writes
 //   limits    one sender, many senders, one day; what a request writes
 //   open      which boards take scores, and up to which score; who may send
+//   facts     every answer says which end of the board is the good one and how the game writes its values, as the table does; both servers the same
 //   remove    a player an administrator took off does not come back through an older copy
 //   break     the store stops at any call: nothing that was there is lost, and what was answered as stored is there
 // Each group has controls: the same checks on a server with one rule taken out must fail. MARKET_CODE=<folder> runs the checks (without the
@@ -91,6 +92,24 @@ function table() {
   check(!/mosskeep/.test(probs(change('mosskeep', (s) => s + '\n// lb_board("extra")\n'))), 'table: a board in a comment is none');
   check(T.makeTable(change('steamworks', (s) => s.replace(/const NUM_LEVELS: i64 = \d+;/, 'const NUM_LEVELS: i64 = 25;'))).games.steamworks.main.max === 25000, 'table, control: a changed game changes its row');
   check(/homefire: the game has no board "sheep"/.test(probs(change('homefire', (s) => s.replace(/lb_board\("sheep"\)/g, 'lb_board("main")')))), 'table, control: a board that is gone is noticed');
+  // the karts: a faster kart makes the time nobody can beat shorter, and a board of times without such a time is no row
+  const karts = (from, to) => T.makeTable(change('wildfire_karts', (s) => { if (!s.includes(from)) throw new Error('no ' + from); return s.replace(from, to); })).games.wildfire_karts.track1.min;
+  check(karts('const TOP: i64 = 3584;', 'const TOP: i64 = 4000;') < TABLE.games.wildfire_karts.track1.min, 'table, control: a faster kart lowers the time nobody can beat');
+  check(karts('const LAPS: i64 = 3;', 'const LAPS: i64 = 2;') < TABLE.games.wildfire_karts.track1.min, 'table, control: a shorter race lowers it too');
+  const bare = Object.assign({}, T.RULES, { wildfire_karts: Object.assign({}, T.RULES.wildfire_karts, { track1: { best: 'low', max: 5, why: 'a control without a least time' } }) });
+  check(/wildfire_karts track1: the lowest value is the best one, so the line needs a min/.test(T.makeTable(games, bare).problems.join('; ')), 'table, control: a board of times without a least time is noticed');
+  // a display that is no display: every kind is looked at, so a typing mistake stops here and not on the page
+  const shown = (show) => T.makeTable(games, Object.assign({}, T.RULES, { ember_brawl: Object.assign({}, T.RULES.ember_brawl, { wild: { label: 'WILD', max: 5, why: 'a control of the display', show } }) })).problems.join('; ');
+  check(shown({ as: 'time', per_second: 60 }) === '' && shown({ as: 'steps', step: 1000, word: 'ROOMS', last: 9, last_word: 'ALL', digits: 3 }) === '', 'table: a new board may name either display without a line of code');
+  for (const bad of [{ as: 'clock' }, { as: 'time' }, { as: 'time', per_second: 0 }, { as: 'time', per_second: 60, hours: 1 }, { as: 'steps', step: 1000, word: 'won', last: 9, last_word: 'ALL', digits: 3 }, { as: 'steps', step: 1000, word: 'WON', last: 9, digits: 3 }, null]) check(/ember_brawl wild: /.test(shown(bad)), 'table, control: the display ' + JSON.stringify(bad) + ' is refused');
+  // the names of the boards: a game with several needs one for each, in words that stand in it and differ
+  const named = (over) => T.makeTable(games, Object.assign({}, T.RULES, { ember_brawl: Object.assign({}, T.RULES.ember_brawl, { wild: Object.assign({}, T.RULES.ember_brawl.wild, over) }) })).problems.join('; ');
+  check(named({}) === '', 'table: the names as they are');
+  for (const [what, label] of [['no name', undefined], ['a name the game does not know', 'WILDEST'], ['the name of the other board', 'WARM'], ['small letters', 'Wild']]) check(/ember_brawl wild: .*label/.test(named({ label })), 'table, control: ' + what + ' is noticed (' + named({ label }) + ')');
+  for (const [slug, g] of Object.entries(TABLE.games)) {
+    const open = Object.values(g).filter((r) => !r.earlier);
+    check(open.length === 1 ? !open[0].label : open.every((r) => r.label), 'table: ' + slug + ', ' + open.length + ' boards to choose from, ' + (open.length === 1 ? 'no name needed' : open.map((r) => r.label).join(', ')));
+  }
   // every row: the highest score is taken, one more is not (the local server; the other one reads the same row)
   const store = LB.createLeaderboardStore({ rateLimitIpMax: 0, rateLimitTagMax: 0 });
   for (const [slug, g] of Object.entries(TABLE.games)) {
@@ -99,6 +118,11 @@ function table() {
       const yes = store.submitScore('1.1.1.1', slug, { tag: 'TOP', board: b, score: top });
       const no = store.submitScore('1.1.1.1', slug, { tag: 'OVER', board: b, score: top + 1 });
       check(yes.ok && !no.ok && no.status === 400, 'table: ' + slug + ' ' + b + ' takes ' + top + ' and nothing above');
+      if (r.best !== 'low') continue;
+      // the lowest value is the best one: the least possible is taken and leads, one less is not
+      const fast = store.submitScore('1.1.1.1', slug, { tag: 'FAST', board: b, score: r.min });
+      const faster = store.submitScore('1.1.1.1', slug, { tag: 'UNDER', board: b, score: r.min - 1 });
+      check(fast.ok && fast.body.rank === 1 && !faster.ok && faster.status === 400, 'table: ' + slug + ' ' + b + ' takes ' + r.min + ' as the first place and nothing below');
     }
   }
 }
@@ -196,8 +220,9 @@ async function best(code, say) {
 // ---------------------------------------------------------------------------------------------------------------------
 function oldBoard(slug, board, n, seed) {
   const entries = [];
-  for (let i = 0; i < n; i++) entries.push({ rank: i + 1, tag: 'O' + String(seed).padStart(2, '0') + String(i).padStart(3, '0'), score: 200 - i * 2, updated_at: new Date(Date.UTC(2026, 11, 20, 10, i % 60, seed % 60)).toISOString() });
-  return { slug, board, higher_is_better: true, entries };
+  const low = ((TABLE.games[slug] || {})[board] || {}).best === 'low';
+  for (let i = 0; i < n; i++) entries.push({ rank: i + 1, tag: 'O' + String(seed).padStart(2, '0') + String(i).padStart(3, '0'), score: low ? 200 + i * 2 : 200 - i * 2, updated_at: new Date(Date.UTC(2026, 11, 20, 10, i % 60, seed % 60)).toISOString() });
+  return { slug, board, higher_is_better: !low, entries };
 }
 async function old(code, say) {
   const S = site(code);
@@ -315,6 +340,61 @@ async function limits(code, say) {
   }
 }
 
+// ---- the numbers of the day, when several places are busy at once: each hears the others in spite of answers that are a minute old ----
+async function places(code, say) {
+  let at = 1;
+  const chance = () => (at = (at * 48271) % 2147483647) / 2147483647;      // (the moments of the senders; the same in every run)
+  // each place has four senders and a score about every `every` seconds, until nothing is taken any more
+  const busy = async (S, n, every) => {
+    let refused = 0;
+    for (let i = 0; i < 5000 && refused < 60; i++) {
+      const p = Math.floor(chance() * n);
+      const r = await S.post('drift_rock', { tag: name(i % 9000), score: 1000 + i }, { ip: '192.0.' + (10 + p) + '.' + (1 + Math.floor(chance() * 4)), place: 'b' + p });
+      refused = r.status === 503 ? refused + 1 : 0;
+      pass((every * 1000 / n) * (0.5 + chance()));
+    }
+  };
+  for (const [n, every, most] of [[1, 3, 600], [2, 3, 680], [3, 3, 730], [6, 3, 870], [3, 20, 650], [3, 0.7, 950]]) {
+    let worst = 0, least = Infinity;
+    for (let round = 0; round < 3; round++) { const S = site(code); morning(); await busy(S, n, every); worst = Math.max(worst, S.W.count.writes); least = Math.min(least, S.W.count.writes); }
+    say(worst <= most && least >= 560, n + ' places, in each a score every ' + every + ' s: the 600 writes of the day are used and not many more (' + least + ' to ' + worst + ')');
+  }
+  {   // the day it goes live: what copies of the version before have told, and go on telling, in the one record there was
+    const S = site(code); morning();
+    const key = 'day:' + new Date(Date.now()).toISOString().slice(0, 10);
+    S.W.seed(key, { old00001: 300, old00002: 100 });
+    for (let i = 0; i < 40; i++) { await S.post('drift_rock', { tag: name(i), score: 1000 + i }, { ip: ip(), place: 'fra' }); pass(3000); }
+    const before = S.W.count.writes;
+    S.W.seed(key, { old00001: 480, old00002: 100 }); pass(61000);
+    let taken = 0; for (let i = 100; i < 160; i++) { if ((await S.post('drift_rock', { tag: name(i), score: 5000 + i }, { ip: ip(), place: 'fra' })).status === 200) taken++; pass(3000); }
+    say(before >= 80 && before <= 100 && taken === 0, 'what the version before has written that day counts, also what it goes on writing (' + before + ' writes beside its 400; ' + taken + ' scores beside its 580)');
+  }
+  {   // a copy that told its number and ended; others are busy for hours after it; then a new place begins
+    const S = site(code); morning();
+    for (let i = 0; i < 60; i++) { await S.post('drift_rock', { tag: name(i), score: 1000 + i }, { ip: ip(), place: 'early' }); pass(3000); }
+    const early = S.W.count.writes;
+    for (let i = 0; i < 190; i++) { pass(150000); await S.post('drift_rock', { tag: name(1000 + i), score: 3000 + i }, { ip: ip(), place: 'long' }); }
+    pass(61000); const all = S.W.count.writes;
+    const told = Object.values(S.W.json(S.W.log.filter(([w, k]) => w === 'put' && k.startsWith('day:')).pop()[1])).reduce((a, b) => a + b, 0);
+    say(told >= all - 40 && told <= all + 10, 'the newest telling says what all copies have written, not only its own (' + told + ' of ' + all + ')');
+    for (let i = 0; i < 300; i++) { await S.post('drift_rock', { tag: name(2000 + i), score: 9000 + i }, { ip: ip(), place: 'late' }); pass(1000); }
+    say(early >= 120 && all >= 520 && all < 590 && S.W.count.writes <= 630, 'a place that begins late knows what was written since the morning, also by copies that ended long ago (' + early + ', ' + all + ', ' + S.W.count.writes + ' writes)');
+  }
+  {   // a copy that has just begun, on a day that is nearly used up, and many at one moment
+    const S = site(code, { world: { delay: 5 } }); morning();
+    S.W.seed('day:' + new Date(Date.now()).toISOString().slice(0, 10) + ':7', { old00001: 590 });
+    const rs = await Promise.all(Array.from({ length: 100 }, (_, i) => S.post('drift_rock', { tag: name(i), score: 1000 + i }, { ip: ip() })));
+    say(S.W.count.writes <= 12 && rs.filter((r) => r.status === 503).length >= 94, 'a hundred at one moment in a place that has just begun, when 590 of the 600 are used: ' + S.W.count.writes + ' writes');
+  }
+  {   // what hearing costs
+    const S = site(code); morning();
+    await S.post('drift_rock', { tag: 'ANNA', score: 5 }, { ip: ip() }); S.W.reset();
+    await S.post('drift_rock', { tag: 'BERT', score: 6 }, { ip: ip(), fresh: true }); const first = [S.W.count.reads, S.W.calls]; S.W.reset();
+    await S.post('drift_rock', { tag: 'CLEO', score: 7 }, { ip: ip() }); const next = [S.W.count.reads, S.W.calls];
+    say(first[0] <= 30 && first[1] <= 14 && next[0] <= first[0] - 15, 'the first score of a copy reads the sixteen records in one call, the next one within the minute does not (' + first.join(' reads, ') + ' calls; then ' + next.join(' reads, ') + ' calls)');
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 async function open(code, say) {
   const S = site(code);
@@ -409,6 +489,8 @@ async function remove(code, say) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// a game that names its boards itself (board_words.js), as its entry is kept
+const OWNS = { slug: 'owns', kind: 'game', version_code: 9, boards: [{ board: 'main', kind: 'time', label: 'TIME', from: 5 }, { board: 'lap', kind: 'fewest', label: 'SHOTS' }, { board: 'wild', kind: 'points', label: 'POINTS', to: 5000 }], boards_turned: { main: 4, sheep: 3 } };
 async function broken(code, say) {
   const rec = oldBoard('star_hopper', 'main', 10, 1);
   let lost = 0;
@@ -443,10 +525,11 @@ async function broken(code, say) {
   // the first score of a board: the board may have no record at all when the program ends
   let hidden = 0;
   let stops = 0;
-  for (const [slug, board] of [['kiln_stack', 'main'], ['comm', 'main'], ['comm', 'speed'], ['dyn', 'level-7']]) {
+  for (const [slug, board] of [['kiln_stack', 'main'], ['comm', 'main'], ['comm', 'speed'], ['dyn', 'level-7'], ['owns', 'main'], ['owns', 'wild']]) {
     for (let n = 1; n < 40; n++) {
       const S = site(code);
       for (const [g, text] of [['comm', 'fn f() { lb_board("speed"); }'], ['dyn', 'fn f() { lb_board(buf[..]); }']]) { S.W.seed('meta:' + g, { slug: g, kind: 'game', version_code: 1 }); S.W.seed('cart:' + g, text); }
+      S.W.seed('meta:owns', OWNS);
       let i = 0;
       S.W.before = async () => { i++; if (i >= n) throw new Error('the store is gone'); };
       try { await S.post(slug, { tag: 'FIRST', score: 7, board }, { ip: ip() }); } catch (e) { /* it ended */ }
@@ -511,45 +594,91 @@ async function twin() {
   const text = '@entry fn boot() -> i64 { return lb_board("lap"); }';
   S.W.seed('meta:comm', { slug: 'comm', kind: 'game', version_code: 1 });
   S.W.seed('cart:comm', text);
+  S.W.seed('meta:owns', OWNS);
   let r = 99;
   const rnd = (n) => { r = (r * 1103515245 + 12345) & 0x7fffffff; return (r >> 8) % n; };
   let differ = 0;
   let first = '';
-  for (let i = 0; i < 400; i++) {
-    const slug = ['ember_pong', 'homefire', 'comm', 'updraft'][rnd(4)];
-    const body = { tag: ['ANNA', 'bert', 'C-3', 'DORA_9', 'x', 'EMIL'][rnd(6)], board: ['main', 'sheep', 'lap', 'nope', ''][rnd(5)], score: [rnd(6000), rnd(400), -5, 5045, 5046, 1.5][rnd(6)] };
+  const took = {};
+  for (let i = 0; i < 700; i++) {
+    const slug = ['ember_pong', 'homefire', 'comm', 'updraft', 'owns', 'owns'][rnd(6)];
+    const body = { tag: ['ANNA', 'bert', 'C-3', 'DORA_9', 'x', 'EMIL'][rnd(6)], board: ['main', 'sheep', 'lap', slug === 'owns' ? 'wild' : 'nope', ''][rnd(5)], score: [rnd(6000), rnd(400), -5, 5045, 5046, 1.5][rnd(6)] };
     if (rnd(4) === 0) body.higher_is_better = rnd(2) === 0;
+    if (rnd(3)) body.version_code = rnd(9);
     const a = await S.post(slug, body, { ip: ip() });
-    const b = store.submitScore('1.1.1.1', slug, body, slug === 'comm' ? text : null);
+    const b = store.submitScore('1.1.1.1', slug, body, slug === 'comm' ? text : null, slug === 'owns' ? OWNS : null);
+    if (b.ok) took[slug] = (took[slug] || 0) + 1;
     pass(1000);
     const view = (x) => x && x.ok ? [x.ok, x.board, x.tag, x.rank, x.best_score, x.improved, x.entries.map((e) => [e.rank, e.tag, e.score])] : (x && x.error);
     const va = JSON.stringify([a.status, view(a.json)]);
     const vb = JSON.stringify([b.ok ? 200 : b.status, view(b.ok ? b.body : b)]);
     if (va !== vb) { differ++; if (!first) first = JSON.stringify(body) + ' ' + va + ' against ' + vb; }
   }
-  check(differ === 0, 'twin: 400 scores get the same answers from both servers (' + differ + ' differ) ' + first);
+  check(differ === 0, 'twin: 700 scores get the same answers from both servers (' + differ + ' differ) ' + first);
+  check(took.owns > 50 && took.comm > 20, 'twin: and enough of them were taken (' + JSON.stringify(took) + ')');
+  pass(300000);
+  for (const b of ['main', 'lap', 'wild']) {
+    const x = (await S.get('owns', b)).map((e) => e.tag + e.score).join();
+    const y = store.getEntries('owns', b, 50, OWNS).map((e) => e.tag + e.score).join();
+    check(x === y && x, 'twin: both show the same list of a game\'s own board ' + b + ' (' + x + ' | ' + y + ')');
+  }
+}
+
+async function facts(code, say) {
+  const S = site(code), local = LB.createLeaderboardStore({}), bad = [], apart = [];
+  const plain = (o) => JSON.stringify([o.best, o.show]), list = (o) => JSON.stringify(o.boards);
+  for (const [slug, g] of Object.entries(TABLE.games)) for (const [b, r] of Object.entries(g)) {
+    const a = (await S.call('GET', slug + '?board=' + b)).json;
+    const l = await local.handleRequest({ method: 'GET' }, null, new URL('http://x/api/v1/leaderboards/' + slug + '?board=' + b), { sendJson: (res, status, o) => o, gameOf: () => ({ slug }) });
+    const want = JSON.stringify(Object.entries(g).filter(([, x]) => !x.earlier).map(([n, x]) => (x.label ? { board: n, label: x.label } : { board: n })));
+    if (plain(a) !== plain(r) || list(a) !== want) bad.push(slug + ' ' + b + ' ' + plain(a) + ' ' + list(a));
+    if (plain(a) !== plain(l) || list(a) !== list(l)) apart.push(slug + ' ' + b);
+  }
+  say(bad.length === 0, 'the answer for every board says what the table says (' + (bad[0] || 'all') + ')');
+  say(apart.length === 0, 'and the local server says the same (' + (apart[0] || 'all') + ')');
+  S.W.seed('meta:trial', { slug: 'trial', kind: 'game', version_code: 1 });
+  S.W.seed('cart:trial', '@entry fn boot() -> i64 { lb_board("lap"); return 1; }');
+  const t = (await S.call('GET', 'trial?board=lap')).json;
+  const none = (await S.call('GET', 'room_404?board=main')).json;
+  say(!none || none.ok === false || (Array.isArray(none.boards) && none.boards.length === 0), 'a game of the site without a board names none');
+  say(t.ok && t.best === undefined && t.show === undefined && t.boards === undefined, 'a cart that is not in the table: nothing is said, its numbers are shown as they are');
 }
 
 async function main() {
   table();
+  await group('facts', facts, [
+    ['an answer without them', [[LBF, 'R.boardFacts(slug, board, game.entry), { entries }', '{ entries }']]],
+    ['the display forgotten', [[RULES, 'r && r.show ? { show: r.show } : {}, ', '']]],
+    ['the boards forgotten', [[RULES, ', boards ? { boards } : {});', ');']]],
+    ['a board of older copies in the list', [[RULES, "Object.keys(g).filter((b) => !g[b].earlier)", 'Object.keys(g)']]],
+  ]);
   await group('together', together, [
     ['a score without a key of its own', [[KVS, "    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');", '']]],
-    ['a visitor who writes where the players write', [[KVS, "await writeView(kv, 'lbq:', slug,", "await writeView(kv, 'lbv:', slug,"], [KVS, 'const right = isRight(view, found, now);', 'const right = !!view && now - view.at > SETTLE_MS;']]],
-    ['a view that is always believed', [[KVS, "const right = isRight(view, found, now);", 'const right = !!(view || found);']]],
+    ['a visitor who writes where the players write', [[KVS, "await writeView(kv, 'lbq:', slug,", "await writeView(kv, 'lbv:', slug,"], [KVS, 'const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);', 'const right = !!view && now - view.at > SETTLE_MS;']]],
+    ['a view that is always believed', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = !!(view || found);']]],
   ]);
   await group('best', best, [
     ['the last score of a name taken for its best', [[RULES, '      if (!cur || isBetter(e.score, cur.score, higherIsBetter) ||', '      if (true ||']]],
   ]);
   await group('old', old, [
-    ['the old record left out', [[KVS, 'lists: [base && base.entries, view && view.entries, found && found.entries]', 'lists: [view && view.entries, found && found.entries]']]],
+    ['the old record left out', [[KVS, 'lists: [base, view, found].map(', 'lists: [view, found].map(']]],
   ]);
   await group('limits', limits, [
     ['a limiter that waits between looking and counting', [[LBF, '    const limited = takeRate(kv, env, sender, slug, sub.tag);', "    const seen = S.memoryOf(kv).rates.count('lb:ip:' + sender, 60000); await kv.get('x'); const limited = seen >= 30 ? 'rate limit exceeded (ip)' : ''; S.memoryOf(kv).rates.take('lb:ip:' + sender, 1e9, 60000);"]]],
-    ['no limit of a day', [[KVS, '  if (d.others + d.mine + writes > max * (share || 1)) return false;', '']]],
-    ['copies that do not tell one another', [[KVS, "d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id);", 'd.others = 0;'], [KVS, '    d.others = othersOf(rec, m.id);', '']]],
-    ['a list for every look', [[KVS, "const right = isRight(view, found, now);", 'const right = false;']]],
+    ['no limit of a day', [[KVS, '  const full = (d) => d.others + d.mine + writes > max * (share || 1);', '  const full = () => false;']]],
+    ['copies that do not tell one another', [[KVS, '  if (all) for (const rec of all.values()) heard(d, rec, m.id);\n', ''], [KVS, '    heard(d, await getJson(kv, key), m.id);\n', '']]],
+    ['a list for every look', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = false;']]],
     ['each network of a home for itself', [[LBF, "R.homeOf(request.headers.get('cf-connecting-ip'))", 'sender']]],
     ['copies that end and told nobody', [[KVS, '  if (untold < DAY_TELL && !drawn) return;', '  if (untold < DAY_TELL) return;']]],
+  ]);
+  await group('places', places, [
+    ['all copies in one record', [[KVS, 'const DAY_RECORDS = 16;', 'const DAY_RECORDS = 1;']]],
+    ['each copy in the same record all day', [[KVS, '  const at = free.length ? free[Math.floor(Math.random() * free.length)] : d.wrote.indexOf(Math.min(...d.wrote));', '  const at = 3;']]],
+    ['a telling that says its own number only', [[KVS, 'Object.assign({}, d.known, { [m.id]: d.told })', '{ [m.id]: d.told }']]],
+    ['the record of earlier versions left out', [[KVS, "'day:' + name + (i ? ':' + i : '')", "'day:' + name + ':' + i"]]],
+    ['a busy copy that tells without a pause', [[KVS, '  if (free.length <= DAY_RECORDS / 2 && untold < 4 * DAY_TELL) return;', '']]],
+    ['a copy that goes on before it has heard', [[KVS, '  if (!first) d.readAt = Date.now();', '  d.readAt = Date.now();']]],
+    ['one call for each record', [[KVS, 'all = await getMany(kv, Array.from({ length: DAY_RECORDS }, (_, i) => dayKey(name, i)));', 'all = new Map(); for (let i = 0; i < DAY_RECORDS; i++) all.set(i, await getJson(kv, dayKey(name, i)));']]],
   ]);
   await group('open', open, [
     ['any board taken', [[KVS, "  if (!open.ok) return { status: 400, error: 'this game has no such board' };", '']]],
@@ -566,7 +695,7 @@ async function main() {
     ['a score that could not be stored and is called stored', [[KVS, "  try {\n    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');\n  } catch (e) {\n    return { status: 503, error: 'the score could not be stored; try again later' };\n  }", "  try {\n    await kv.put(entryKey(slug, board, higher, score, tag, now), '1');\n  } catch (e) { /* said to be stored all the same */ }"]]],
   ]);
   await group('day', day, [
-    ['a list for every look', [[KVS, "const right = isRight(view, found, now);", 'const right = false;']]],
+    ['a list for every look', [[KVS, "const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);", 'const right = false;']]],
   ]);
   if (!process.env.MARKET_CODE) await twin();
   console.log(checks + ' checks, ' + failures + ' failed');

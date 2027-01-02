@@ -1,0 +1,28 @@
+// expect: 0
+// A case value and a match pattern may be the name of a constant: of the program, of a namespace, or of the function. It stands for its value.
+const HALL: i64 = 3;
+const CELLAR: i64 = HALL + 4;
+const ROOF: i32 = -2;
+const LAST: i64 = 20;
+enum Dir : u8 { N, E, S, W }
+const HOME: Dir = Dir::S;
+namespace rooms { const ATTIC: i64 = 11; fn is_attic(r: i64) -> bool { switch (r) { case ATTIC: return true; default: return false; } } }
+fn name(r: i64) -> i64 {
+    const SHED: i64 = 9;
+    switch (r) {
+        case HALL: return 1;
+        case CELLAR | SHED: return 2;
+        case 12..=LAST: return 3;
+        default: return 0;
+    }
+}
+fn back(d: Dir) -> i64 { match (d) { HOME => { return 1; }, _ => { return 0; } } }
+fn small(v: i32) -> i64 { match (v) { ROOF => { return 5; }, 0 | 1 => { return 6; }, _ => { return 7; } } }
+fn main() -> i64 {
+    let mut bad: i64 = 0;
+    if (name(3) != 1 || name(7) != 2 || name(9) != 2 || name(20) != 3 || name(12) != 3 || name(21) != 0 || name(0) != 0) { bad += 1; }
+    if (back(Dir::S) != 1 || back(Dir::N) != 0) { bad += 2; }
+    if (small(-2) != 5 || small(1) != 6 || small(2) != 7) { bad += 4; }
+    if (!rooms::is_attic(11) || rooms::is_attic(3)) { bad += 8; }
+    return bad;
+}

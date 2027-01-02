@@ -25,7 +25,7 @@ More switches are query parameters (also read once at load; they combine with ea
 | query | effect |
 |---|---|
 | `?even=1` | even tick timing: the ticks the page runs in one frame start on the 60 Hz grid instead of all at once, so a throttled tab keeps the music's rhythm (`audio.play(records, frame)`); music alone then steals no voice |
-| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the panel for screen and sound (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
+| `?console=plus` or `?console=pocket` | the console shell: the Ember Pocket Plus (EP-16+: two analog sticks, X Y, L1 L2 R1 R2, L3 R3) or the classic Pocket. It wins over the Console shell choice in the panel for screen and sound (Auto, Pocket, Plus, stored in the prefs) and over a cart's `// @cart.shell: plus` header; with Auto the Market's `shell` and then the header decide. Also read in embed mode. Held sideways on a phone (app mode, or a frame wider than high) the Plus shell is a wide handheld that fills the safe area, with the game screen as large as the height allows in whole device pixels (`plus_shell.js` `wideLayout`; the classic shell has the same form on a phone, with larger buttons); upright it is as wide as the classic shell, so its game screen is never smaller. `tools/page_check/plus_check.mjs` drives the real page at many sizes, with real two-thumb touch play |
 | `?mfirst=1` | music gives up voices first: when the ninth voice starts, the oldest music voice is the one cut, not the oldest voice. Shows a **Music** switch beside the volume (preference `music` in `ember-pocket:v1:prefs`, default on); off drops the music records and keeps the effects. The Music panel's audition always plays and says so |
 
 Browser checks in a background tab (which does not tick): `EP.App.step(bits, n)` runs n ticks with those button bits (A = 16, B = 32, START = 64) through the frame loop's own path.
@@ -61,7 +61,7 @@ LIST says where a file goes its own way (the last lines of all 29 games together
 
 **Where the games live.** The web module holds the whole text of the launcher only. Every other game is a file the page fetches when the game is opened
 (`carts/<id>.ember`, a copy of `console/carts/<id>.ember`), and quietly after the first picture, so that an open page plays without a network. `carts/index.json`
-lists them with the length and the SHA-256 of each; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated
+lists them with the length and the SHA-256 of each; they are fetched ahead as bytes, and read when one is opened; the page uses a text only when both match (`cart_fetch.js`, `console/tests/cart_fetch_test.cjs`), so a half-updated
 site can never mix versions, and a game that fails the check leaves the player in the launcher with a notice on the page and a line in the log. `node tools/build_web_carts.cjs` writes the folder
 (committed; `--check` exits 1 when it is stale and `tools/check_console_web.sh` runs it). The module still holds each game's name, icon and the first 4096 bytes of its text
 (the `@cart.*` header), so a changed game needs a new module only when its header or icon changed (`tools/console_inputs_hash.sh`). A module that still holds every text
@@ -79,10 +79,20 @@ said in a notice on the page, and a launcher that runs is left as it was.
   The Sprites tab is a wall of all sprites (`ui_sprites.js`); a tool with nothing in it says what it is for and has one button.
 - **The device's own settings** (the look of the screen, sound, volume, which handheld) are behind a button on the handheld.
 - **One kit** (`ui_kit.js`, `ui_kit.css`): three weights of buttons, the icons, and one dialog for everything. A dialog stands beside the handheld when there is room, so the game goes on; on a phone it is a sheet.
+- **Back** (Android's button, a swipe, Alt+Left) closes what is on top: while a dialog or a list is open the history has one entry more (`EP.Ui.back`), a phone's sheets have one each (`phone_shell.js`). The page writes its address with `EP.Ui.address(path)` and in no other way, or going back would bring the older one again.
   Esc and a press beside it close it, the focus goes in and comes back. `EP.Ui.ask` asks a question; nothing on the page draws a window of its own.
 - **Publishing** is one page (`ui_publish.js`): a title, a sentence, a picture, the kind. Everything else is worked out. What was typed is kept for each game until it is out. Every answer of the server has its own
   sentence there (`words`); `console/tests/publish_words_test.cjs` reads the answers out of the servers and fails when a new one has none.
-- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
+- **Which games are mine** (`my_published.js`): the Open panel lists the games of this browser at once and then what one has in the Market (`askMine()` in `auth_publish_ui.js`), each once. `publish:ID` keeps of a published game its address (`live`) and since when the two are the same (`out`: the Market's version and SHA-256, and the SHA-256 of the game here); `judge()` says from that which one is newer. Opening one from there makes it a My cart with its real files; nothing that was changed here is overwritten without a copy. `my_published_test`, `ui_check` section `mine` (two browsers, one account).
+- **Publish on a game one has in the Market is its update** (`ui_publish.js`): known by `live` or by the address in its own head lines (not in a remix: those are the other game's), asked about when only the title is the same (`which()`); the last press asks and says what would be lost (`sure()`). `typed` says whether the person wrote anything since the last time; if not, title, sentence, kind and picture come from the Market.
+- **Links out of the page** open beside it, files are saved, and every page one can land on begins with a link back: the installed app has no address bar. `links_out_test` keeps the list.
+- **Opening a game on purpose** (from the Market, the Open panel, a file, a pasted link) ends with `arrive()` in `app.js`: every window, list and sheet over the handheld goes, and the game is in sight; a new game or a copy to change ends at its code.
+- **An address that leads nowhere** (`?cart=` with a name nobody knows, a path that is not there) says so over the start menu, with a button to the Market (`sayMissing()` in `app.js`), and goes from the address bar.
+- **The first seconds.** `page_first.js`, in the head of `index.html`, sets `ph-soon` by the rule of `appMode` (`phone_shell.js`; `phone_shell_test` holds them together), so a phone never shows the page of a desktop.
+- **A game that is coming** (`page_sign.js`, in the head too): the console's own screen shows its picture, its title, who made it and one bar for everything that has to come, drawn in the console's letters where the game's picture will be (`page_sign_test`, `ui_check` section `coming`). A link (`?market_cart=`, `?cart=`) asks for the Market's list, the picture and the game while the program is still on its way; `linkedGame()` in `app.js` opens the game before anything else, so nobody sees the start menu first. Play in the Market shows the same sign, the game under it stands still. What goes wrong is said on the same screen, with Try again and Look in the Market. The sign goes with the game's first picture (`signTurn()`).
+- **The Market's list** is ready before its pictures (`cart_market.js`: `listed()`, `iconOf()`), which come six at a time: nobody waits for them.
+- **Words:** to a person the page says "game"; "cart" is the file format (`page_words_test`).
+- **A link to a game in the Market** (`?market_cart=`) plays it at once; a line over the tools says whose it is. After Play in the Market the same address stands in the address bar. A Market of another host (`?market=`) is asked about first and named in the Market window, at the sign-in and on the publish page.
 - The pictures of the games in the Open panel are `game_faces.js`, made by `node tools/build_game_faces.cjs` (`--check` in the web gate).
 - `tools/page_check/ui_check.mjs` checks the whole: nothing wraps or is cut off from 1920 down to 320 px, every control has a name and is reached with the keyboard, a game is in the Market after at most five presses.
 
@@ -93,7 +103,7 @@ said in a notice on the page, and a launcher that runs is left as it was.
   up to 32,000 is a long link (some chat apps cut past 2,000), past that Copy link is disabled, no embed code is offered, and Publish leads. A shipped cart you
   have not edited shares as a short `?cart=` link (whoever opens it sees their own copy). Links are meant to open on every browser the page runs on, Safari 16.2 included
   (the page has its own decompressor; checked in Chromium without `DecompressionStream`, not yet on a real Safari 16.2); Safari before 16.4 cannot make a compressed link, so it makes a plain one about 3.6 times longer.
-- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my game**, which asks for a name, never
+- **Opening a link** shows a read-only preview with a banner: its code is not kept in this browser until **Save as my game** (its small saves are, under the check value of the link, for the last 30 such games; Clear in Saves takes away those of the game on screen and nothing else), which asks for a name, never
   overwrites a cart of yours without a copy or Replace choice, keeps the project it replaces and a copy of its saves. **Close** leaves it. A link that hung the console
   last time waits for "Run it anyway". A link that cannot be read (cut short by a chat app, say) opens a "Cannot open this link" dialog and your own cart keeps running.
   A file name in a link is at most 64 characters; a cart that holds a longer one (an older stored cart) gets no link, embed code or project download, and the menu says which file to rename.
@@ -108,6 +118,21 @@ said in a notice on the page, and a launcher that runs is left as it was.
   brings it back (`two_windows.js`; `console/tests/two_windows_test.cjs`, `tools/page_check/windows_check.mjs`; plan 4.B.17b).
 - The pieces are `cart_share.js`, `my_carts.js` and `share_ui.js`; the tests are `console/tests/cart_share_test.cjs`, `console/tests/my_carts_test.cjs`
   and `tools/page_check/share_check.mjs` (node 20 or later; node 20 runs it again with `--experimental-websocket`). The claude.ai artifact frame may block downloads, file inputs and the share sheet: Copy the code is the text route there.
+
+## What is loaded when
+
+`docs/planning/plan_WEB_RUNTIME.md` has the measurements and the reasons; `web/console/page_load.js` (`EP.Load`) is the code. The parts of it that staging makes (`tools/stage_console_site.sh`) are on the
+published site only: the page in this folder loads `ember_console.js`, one file with everything in it, and works the same.
+
+- **The program** is published in two halves, `ember_console.wasm` and the script around it, `ember_console_page.js` (`tools/pwa/stage_program.py`). A small script in the page's head (`tools/pwa/page_start.js`)
+  asks for them, for the list of games and for the game in the address before any other script runs. Both halves carry the digits of their build and lie under them; when the two differ or one does not come, the page takes `ember_console.js`.
+- **Scripts and styles** are published without comments and indentation (`tools/pwa/thin_scripts.py`, checked by `console/tests/thin_scripts_test.cjs`). The sources are these files.
+- **After the first picture** (the page says `ember-shown` on `document`): the worker is registered, and the other games are fetched ahead, as bytes. A frame fetches none ahead.
+- **When opened:** the docs, the Music tool, the sprite, map and palette panels. `EP.Load.group(['a.js', 'b.js'], loadScript)` gives a function that loads a list of files in order at its first use, for whatever else need not be there at the start.
+- **Kept from one visit to the next:** the checked and lowered form of shipped games and of the launcher (`EP.Load.made`, Cache Storage, `ember-made-<digits of the program>`). It is offered to the console just before the same text is loaded
+  again, and used only when it fits to the byte. Clearing the site's data removes it; nothing else depends on it.
+
+`tools/perf/web_load_bench.mjs` measures the first visit, the second and the one after an update on a slowed line and processor.
 
 ## Carts and saves
 
@@ -128,7 +153,8 @@ Format and rules: plan 4.B.14. Logic: `saves.js`, tested by `console/tests/saves
 (`phone_shell.js`). The console fills it, the code editor slides over it, and Saves, Log, Docs, Music and the menu open as
 sheets; Back or Esc closes the top one. The editor's top bar holds Close, the open file's name, Find, Files and the overflow menu (a "Go to error" pill joins
 them while the key strip shows, and shrinks to a "!" below 420 px; an error in another file puts a small count on Files). A phone tall enough gets a bottom bar
-(Play, Code, Saves, Docs, More); a shorter one gets no bars, a floating Code button, and the menu inside the editor's overflow menu. The rule is `EP.Phone.layout`, tested
+(Play, Code, Saves, Docs, More); a shorter one gets no bars, a round Code button, and the menu inside the editor's overflow menu. Held sideways the handheld fills the screen, the picture in the middle and the buttons at the two hands
+(`plus_shell.js` `wideLayout`, the classic one with `plain`): what leaves the game stands over the thumbs, nothing but START under A and B. The editor then comes only with the Code button. The rule is `EP.Phone.layout`, tested
 by `console/tests/phone_shell_test.cjs`; `tools/page_check/phone_check.mjs` drives the real page on emulated phones.
 
 **iOS Safari** needs iOS 16.2 or later (`color-mix`; `@container` and `overflow-x: clip` 16.0, `inert` 15.5, `:has` and `dvh`
@@ -168,8 +194,8 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   (Actions tab > pages > Run workflow). It runs `tools/check_console_web.sh` (the node ABI test on both committed
   modules; CI runs the same script in the `console-web-modules` job on every push to or pull request against
   master or main, with the Docs Insert fuzz test left to its own job, `console-docs-insert-fuzz`), stages the site by rule (everything in `web/console/` except `dev/`, this README and dotfiles;
-  today that is `index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
-  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
+  today that is `index.html`, `page_first.js`, `page_sign.js`, `console.css`, `ui_kit.css`, `page_load.js`, `ui_kit.js`, `ui_workspace.js`, `keys_card.js`, `my_published.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
+  the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js` and `ide_music.js`, `ember_console.js` and `ember_console_js.js`), fails if `index.html` references a file that was not staged, and
   adds the Progressive Web App parts (`manifest.webmanifest`, `icons/`, `sw.js`: see that section), publishes the site at
   `https://<owner>.github.io/<repo>/`. The workflow can be run once `.github/workflows/pages.yml` is on master; the github-pages
   environment only accepts deploys from the default branch unless its deployment-branch rule is changed.
@@ -187,7 +213,7 @@ committed: no host compiles anything (Cloudflare's build only checks and stages 
   serve `dev/` and this README.
 - **Any other static host**: copy the files selected by the staging rule (`tools/stage_console_site.sh <repo> <out-dir>`: everything except `dev/`, this README and dotfiles; it also stamps the script and stylesheet URLs with `?v=<content hash>`). No special headers are needed: there are no threads,
   so no COOP/COEP, and the modules are self-contained JS (the wasm is embedded), so no `application/wasm`
-  MIME type is needed. The staged `sw.js` needs no header either (a browser's update check fetches it past the HTTP cache), and a browser reads `manifest.webmanifest` whatever its type.
+  MIME type is needed (the published site also has the program as `ember_console.wasm`; served under any other type it works, too, only the browser begins to compile it a little later). The staged `sw.js` needs no header either (a browser's update check fetches it past the HTTP cache), and a browser reads `manifest.webmanifest` whatever its type.
 
 ## Progressive Web App
 
@@ -195,9 +221,9 @@ The deployed site (and only it) installs as an app and runs offline. `tools/stag
 staged copy: `manifest.webmanifest` and `icons/` (drawn by `node tools/pwa/make_icons.cjs`, which `--check` compares with the committed PNGs),
 the manifest, theme-colour and Apple home-screen tags in `index.html`, one inline script that registers `sw.js` (https or localhost only,
 never in a frame or with `embed=1`), and `sw.js` itself, generated from `tools/pwa/sw_template.js` with the staged files' content hash as its
-version and every staged file except the 3 MB wasm2js fallback as its precache list. `web/console/` has none of this: a dev server, the page
+version and every staged file except the program's two single-file forms (`ember_console.js`, which is there in two halves, and the wasm2js fallback) as its precache list. It is registered after the first picture and fetches four files at a time. `web/console/` has none of this: a dev server, the page
 checks and the artifact mirror never meet a worker. The worker takes over only when the app is next opened (no skipWaiting, no clients.claim), so
-an open game keeps its files; navigations go to the network first and fall back to the cached page, scripts and styles come from the cache.
+an open game keeps its files; navigations go to the network first and fall back to the cached page (also after four seconds without an answer), scripts and styles come from the cache. What lies under digits of its own content, the program and the games, is taken from the version before when an update left it as it was.
 `console/tests/pwa_site_test.cjs` (run by `tools/check_console_web.sh`) checks the staged parts; `tools/page_check/pwa_check.mjs` runs the
 worker in a browser, offline included (see its header for how). Update the icons by editing `make_icons.cjs` and running it; commit the PNGs.
 
@@ -286,9 +312,13 @@ iframes with the portfolio's attributes, at the card's real sizes too.
 | D-pad | arrow keys or W A S D |
 | A | Z, J or Space |
 | B | X or K |
+| X, Y | C or U, V or I |
+| L1 R1, L2 R2, L3 R3 | Q E, R F, G H |
 | START | Enter |
 | SELECT | Shift |
 
+Two whole hands that each lie together: W A S D with J K and U I above them, or the arrows with Z X C V. The card behind the **?** (`keys_card.js`) draws them as little keys: only what the
+game in hand reads (`usesOf()` goes through its code), the buttons of a gamepad instead when one is connected, always inside the window and never over the picture (`place()`).
 Keys work while the console (or the page body) has focus; Esc in the editor returns focus to the console.
 Touch and mouse work on the on-screen buttons, several fingers at once.
 
@@ -324,10 +354,13 @@ interpreter, tick by tick) is part of the gate; `console/tests/cart_wasm_browser
 
 ## Files
 
-`index.html`, `console.css`, `ui_kit.css`, `ui_kit.js`, `ui_workspace.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
-plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js` and `ide_music.js` (classic scripts, no external code;
+`index.html`, `page_first.js`, `page_sign.js`, `console.css`, `ui_kit.css`, `page_load.js`, `ui_kit.js`, `ui_workspace.js`, `keys_card.js`, `my_published.js`, `ui_open.js`, `ui_sprites.js`, `ui_publish.js`, `game_faces.js`, `display_presets.js`, `display.js`, `render.js`, `audio.js`, `ide_lex.js`, `ide_history.js`, `editor.js`, `ide_sym.js`, `ide_assist.js`, `ide_nav.js`, `ide_find.js`, `ide_sprite.js`, `saves.js`, `cart_bundle.js`, `cart_files.js`, `cart_store.js`, `cart_share.js`, `my_carts.js`, `files_ui.js`, `share_ui.js`, `phone_shell.js`, `plus_shell.js`, `app.js`,
+plus the lazy `ide_md.js`, `ide_sprite_ui.js`, `ide_docs_data.js`, `ide_docs_ui.js`, `ide_docs.css`, `music_kit.js`, `music_find.js`, `music_ear.js` and `ide_music.js` (classic scripts, no external code;
 no external requests: the fonts are `fonts.css` and `fonts/*.woff2` (Archivo and JetBrains Mono, Latin and Latin Extended, OFL licences alongside), with system font fallbacks).
-**Music panel.** The Music tab loads `music_kit.js` and then `ide_music.js` the first time it is opened, and not before.
+**Music panel.** The Music tab loads `music_kit.js`, `music_find.js`, `music_ear.js` and then `ide_music.js` the first time it is opened, and not before.
+What one hears there is the console itself (`music_ear.js`): a second one, the one that checks the examples of the Docs, runs a small game that plays the tune, and its sounds go through `drainAudio` and `audio.js` like the game's.
+It begins with every tune of the game: the blocks it wrote itself (`// @tune`) and every text `r"""tune NAME ..."""` in a function of the author's own, in any file (`EP.MusicFind`). Each can be heard, changed in place and found in the code.
+A change is made in the text as it stands (`EP.Music.rewrite`): only the words that changed are written, and what the tool has no knob for (`pad`, `reverb`, `send`, `glue`, `duck`) is read, named and kept. `console/tests/music_rewrite_test.cjs` does it with every tune of every shipped game, and takes the list of words out of the engine's own reader.
 It generates a tune, shows it as a piano roll and as text, auditions it through the page's own synth (the console is paused while it plays), and
 inserts it into the cart as a `// @tune` block and, when "Start it when the game starts" is ticked and the cart has no music of its own, the calls that start it. Nothing in it writes a cart's frames.
 **Docs panel guide.** `ide_docs_data.js` is generated from every page under `docs/guide/` by

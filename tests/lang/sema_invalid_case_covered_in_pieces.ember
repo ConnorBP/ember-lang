@@ -1,0 +1,11 @@
+// expect-error: this case can never match: 1..=4 is already handled by an earlier case
+// expect-error: this pattern can never match: -9223372036854775808..=9223372036854775807 is already handled by an earlier arm
+// expect-error-count: 2
+// The earlier cases came in any order and in pieces; what they cover together is known.
+fn f(n: i64) -> i64 {
+    switch (n) { case 4: return 1; case 1: return 2; case 2..=3: return 3; case 1..=4: return 4; case 0..=5: return 5; default: return 0; }
+}
+fn g(n: i64) -> i64 {
+    match (n) { 1..=9223372036854775807 => { return 1; }, -9223372036854775808..=-1 => { return 2; }, 0 => { return 3; }, -9223372036854775808..=9223372036854775807 => { return 4; } }
+}
+fn main() -> i64 { return f(2) + g(0); }

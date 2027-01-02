@@ -56,4 +56,11 @@ grep -q '^exit rc=0$' "$LOG" || { cat "$LOG" >&2; fail "the launcher run did not
 grep -q '^AUDIO driver=dummy' "$LOG" || { cat "$LOG" >&2; fail "SDL did not start (no AUDIO line)"; }
 grep -q '^DONE cart=launcher ticks=20 launches=0 catalog=3' "$LOG" || { cat "$LOG" >&2; fail "the menu of the card did not run 20 ticks with 3 games"; }
 echo "  [ok] launcher -> program -> SDL -> the menu with 3 games -> rc=0"
+# the handhelds' program writes the fast machine code by itself, and a line in ember.conf goes back to the careful one
+grep -q '^backend: jit-arm64 level 2$' "$LOG" || { cat "$LOG" >&2; fail "the program did not take level 2 by itself"; }
+printf 'EMBER_JIT_LEVEL=0\n' > "$T/card/ports/emberpocket/ember.conf"
+EMBER_POCKET_RUNNER="${Q[*]}" EMBER_POCKET_EXTRA_ARGS="--seed 42 --ticks 20" bash "$T/card/ports/Ember Pocket.sh" || true
+grep -q '^backend: jit-arm64 level 0$' "$LOG" && ! grep -q 'level 2' "$LOG" || { cat "$LOG" >&2; fail "EMBER_JIT_LEVEL=0 in ember.conf did not go back to level 0"; }
+echo "  [ok] level 2 by itself, level 0 with EMBER_JIT_LEVEL=0 in ember.conf"
+
 echo "test_export_qemu: PASS"

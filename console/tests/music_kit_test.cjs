@@ -703,7 +703,7 @@ section('insert', () => {
   assert(r.kase === 2, 'case 2 with another block present');
 
   // an unsafe cart gets case 3 and its own message: it already starts its own music
-  const UNSAFE = 'This cart already starts its own music; add tune_town(); where it should start';
+  const UNSAFE = 'This game already starts its own music; add tune_town(); where it should start';
   run('a music native is called', '@entry\nfn boot() -> i64 {\n    music_stop();\n    return 1;\n}\n', 0, START,
     PRINT + '\n@entry\nfn boot() -> i64 {\n    music_stop();\n    return 1;\n}\n');
   assert(r.kase === 3 && r.msg === UNSAFE, 'music_stop() message: ' + r.msg);
@@ -752,7 +752,7 @@ section('insert', () => {
   const T2 = M.revoice(T, { key: 7, tps: 8 });
   const upd = run('update in place', base, 5, START, base.replace(PRINT, M.print(T2)), T2);
   assert(upd.kase === 1 && upd.del === PRINT && upd.ins === M.print(T2), 'update replaces exactly the block');
-  assert(/^Updated tune_town\. It plays at the next hot swap if @on_reload calls tune_town\(\); otherwise press Reset\.$/.test(upd.msg), 'update message: ' + upd.msg);
+  assert(/^Updated tune_town\. It plays at the next hot swap if @on_reload calls tune_town\(\); otherwise press Restart\.$/.test(upd.msg), 'update message: ' + upd.msg);
   run('update to identical text', base, 0, {}, base);
   const rr = M.reroll(T, 1);
   run('update after a re-roll writes the counters', base, 0, {}, base.replace(PRINT, M.print(rr)), rr);
@@ -2037,12 +2037,12 @@ async function moduleSections(modPath) {
       // the five showcase games and room_404 start their music with a plain music(r"""tune ...""") call in their own functions, with no tune block markers:
       // planInsert must see that (case 3, the cart already starts its own music); the block-based copies and parity runs below do not apply
       if (!hasOwn && SHOWCASE_PLAIN_MUSIC.has(name)) {
-        assert(plan.kase === 3 && /^This cart already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
+        assert(plan.kase === 3 && /^This game already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
         notes.push(name + ' (own music() calls, no tune block: plan checked)');
         continue;
       }
       if (hasOwn) {
-        assert(plan.kase === 3 && /^This cart already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
+        assert(plan.kase === 3 && /^This game already starts its own music; add tune_town\(\); where it should start/.test(plan.msg), name + ': planInsert took case ' + plan.kase + ', want 3 (' + plan.msg + ')');
         assert(!/^[ \t]*tune_town\(\);/m.test(apply(src, plan)), name + ': case 3 inserted a tune_town(); call');
       } else {
         assert(plan.kase === 2, name + ': planInsert took case ' + plan.kase + ', want 2 (' + plan.msg + ')');

@@ -60,7 +60,7 @@ REPO_FILES=$(ls "$REPO/web/console" | wc -l)
 tidy_trap cleanup
 sleep 1
 mkdir "$T/profile"
-for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_shapes_page web_shader_glass_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
+for PAGE in ${WEB_SHADER_PAGES:-web_shader_page web_shader_loss_page web_shader_vox_page web_shader_fuse_page web_shader_cairn_page web_shader_pace_page web_shader_see_page web_shader_shapes_page web_shader_glass_page web_shader_ways_page}; do   # the second loses and restores the WebGL context (a phone switching tabs)
     rm -f "$T/log.txt"
     LEFT=$(( ${WEB_SHADER_PAGE_SECONDS:-240} * 5 )); START=0
     while :; do

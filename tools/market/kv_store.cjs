@@ -19,7 +19,7 @@ function memoryOf(kv) {
       boards: new Map(),                                   // board -> { until, value }
       listing: new Map(),                                  // board (or "index") -> when a request here last listed it
       lists: { left: LISTS_AT_ONCE, at: 0, pausedUntil: 0 },
-      day: { name: '', mine: 0, told: 0, drawn: 0, others: 0, readAt: 0 },
+      day: newDay(''),
       newCarts: [],                                        // { slug, owner_id, status, at }: published here a moment ago, perhaps not in the list yet
       refused: 0,                                          // requests over a limit, not stored yet
       installs: { waiting: [], busy: false, left: COUNTS_AT_ONCE, at: 0 },
@@ -75,47 +75,80 @@ async function readBody(request, max) {
 // Scores and the counters of downloads are written for anybody. Together they may take this many of the store's writes of a day (UTC),
 // so that signing in, publishing and the admin pages have theirs. `share`: the part of it that this kind of write may fill, so that
 // scores have the rest (a view or a counter can wait). EMBER_ANON_WRITES_PER_DAY: another number, 0 for no limit.
-// The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another through the record
-// day:<date>, each its own sum, every DAY_TELL writes. A copy may end before that (on a quiet site most do): until its first telling each
-// write is told with the chance of one in DAY_TELL, and then as DAY_TELL and the telling itself, so that on the whole as many are told as were
-// made. Together the copies can go past the limit by a little.
+// The count is exact in one copy of the program (no wait between looking and counting); the copies tell one another their own sums of the day, every
+// DAY_TELL writes. A copy may end before that (on a quiet site most do): until its first telling each write is told with the chance of one in DAY_TELL,
+// and then as DAY_TELL and the telling itself, so that on the whole as many are told as were made.
+// Where they tell it: sixteen records, day:<date> (the only one of earlier versions, so it goes on counting) and day:<date>:1 to :15. A place sees for a
+// minute what it wrote itself, and not what another wrote over it: copies that always used the same record would never hear one another while they are
+// busy. So each telling goes to a record this copy has not written for a minute, and says all it knows of the others as well: what one telling writes
+// over stands in the next. Everybody reads all sixteen in one call: before its first write, and then once a minute while it is busy (ten writes since the last
+// time; a slow one every ten minutes). Who knows already that the day is used up need not ask again: the sums only grow.
+// Together the copies can go past the limit by a little.
 const ANON_WRITES_PER_DAY = 600;
 const DAY_TELL = 10;
+const DAY_RECORDS = 16;
+const DAY_HEAR_MS = 60000;
+const DAY_HEAR_SLOW_MS = 600000;
+const dayKey = (name, i) => 'day:' + name + (i ? ':' + i : '');
+function newDay(name) { return { name, mine: 0, told: 0, drawn: 0, others: 0, known: {}, readAt: 0, readMine: 0, wrote: new Array(DAY_RECORDS).fill(0) }; }
 async function mayWrite(kv, env, writes, share) {
   const max = envNumber(env, 'EMBER_ANON_WRITES_PER_DAY', ANON_WRITES_PER_DAY);
   if (max === 0) return true;
-  const now = Date.now();
-  const d = memoryOf(kv).day;
-  const name = new Date(now).toISOString().slice(0, 10);
-  if (d.name !== name) Object.assign(d, { name, mine: 0, told: 0, drawn: 0, others: 0, readAt: 0 });
-  if (now - d.readAt > 60000) {
-    d.readAt = now;
-    try { d.others = othersOf(await getJson(kv, 'day:' + name), memoryOf(kv).id); } catch (e) { /* the old number */ }
-  }
-  if (d.others + d.mine + writes > max * (share || 1)) return false;
+  const full = (d) => d.others + d.mine + writes > max * (share || 1);
+  if (full(today(kv))) return false;
+  const d = await hearDay(kv);
+  if (full(d)) return false;
   d.mine += writes;
   return true;
 }
-function othersOf(rec, me) {
-  let n = 0;
-  if (rec) for (const k of Object.keys(rec)) if (k !== me && Number.isInteger(rec[k])) n += rec[k];
-  return n;
+// this copy's numbers of the day
+function today(kv) {
+  const d = memoryOf(kv).day;
+  const name = new Date(Date.now()).toISOString().slice(0, 10);
+  if (d.name !== name) Object.assign(d, newDay(name));
+  return d;
 }
-// after the writes: tell the other copies now and then. Each copy writes its own sum of the day, so a lost record is made good by the next one.
+// the same, with what the others have told
+async function hearDay(kv) {
+  const m = memoryOf(kv);
+  const d = today(kv);
+  const name = d.name;
+  const first = d.readAt === 0;         // until the first answer is there, every request asks for itself: none may go on as if nobody had written anything
+  const age = Date.now() - d.readAt;
+  if (age <= DAY_HEAR_MS || (age <= DAY_HEAR_SLOW_MS && d.mine - d.readMine < DAY_TELL)) return d;
+  if (!first) d.readAt = Date.now();
+  d.readMine = d.mine;
+  let all = null;
+  try { all = await getMany(kv, Array.from({ length: DAY_RECORDS }, (_, i) => dayKey(name, i))); } catch (e) { /* what is known already */ }
+  if (d.name !== name) return d;        // (midnight went by)
+  if (all) for (const rec of all.values()) heard(d, rec, m.id);
+  if (first) d.readAt = Date.now();
+  return d;
+}
+// Sums only grow, so the largest one that was heard of a copy is the newest.
+function heard(d, rec, me) {
+  if (rec) for (const k of Object.keys(rec)) if (k !== me && Number.isInteger(rec[k]) && rec[k] > (d.known[k] || 0)) d.known[k] = rec[k];
+  d.others = Object.values(d.known).reduce((a, b) => a + b, 0);
+}
+// after the writes: tell the other copies now and then. Each copy writes its own sum of the day, so a lost telling is made good by the next one.
 async function tellDay(kv) {
   const m = memoryOf(kv);
   const d = m.day;
+  const now = Date.now();
   const untold = d.mine - d.told;
   const drawn = d.told === 0 && d.mine > d.drawn && Math.random() < (d.mine - d.drawn) / DAY_TELL;
   d.drawn = d.mine;
   if (untold < DAY_TELL && !drawn) return;
+  const free = d.wrote.map((t, i) => i).filter((i) => now - d.wrote[i] > DAY_HEAR_MS);
+  if (free.length <= DAY_RECORDS / 2 && untold < 4 * DAY_TELL) return;      // (in a storm more rarely: what it has just written itself it cannot hear others from)
   d.mine += 1;                          // this telling is a write too
   d.told = Math.max(d.mine, DAY_TELL + 1);
+  const at = free.length ? free[Math.floor(Math.random() * free.length)] : d.wrote.indexOf(Math.min(...d.wrote));
+  d.wrote[at] = now;
+  const key = dayKey(d.name, at);
   try {
-    const rec = (await getJson(kv, 'day:' + d.name)) || {};
-    d.others = othersOf(rec, m.id);
-    rec[m.id] = d.told;
-    await kv.put('day:' + d.name, JSON.stringify(rec), { expirationTtl: 2 * 24 * 3600 });
+    heard(d, await getJson(kv, key), m.id);
+    await kv.put(key, JSON.stringify(Object.assign({}, d.known, { [m.id]: d.told })), { expirationTtl: 2 * 24 * 3600 });
   } catch (e) { /* the next one tells it */ }
 }
 
@@ -143,7 +176,8 @@ function mayList(kv, always) {
   return always ? true : takeOne(l, LISTS_AT_ONCE, LIST_EVERY_MS);
 }
 // Every key with this prefix, at most `maxKeys`; null when the store does not answer.
-async function listKeys(kv, prefix, maxKeys) {
+// enough: ends earlier, when this says so of what was found.
+async function listKeys(kv, prefix, maxKeys, enough) {
   const out = [];
   let cursor;
   try {
@@ -152,7 +186,7 @@ async function listKeys(kv, prefix, maxKeys) {
       for (const k of (res && Array.isArray(res.keys) ? res.keys : [])) {
         if (k && typeof k.name === 'string' && k.name.startsWith(prefix)) out.push(k);
       }
-      if (!res || res.list_complete !== false || !res.cursor || out.length >= maxKeys) return out;
+      if (!res || res.list_complete !== false || !res.cursor || out.length >= maxKeys || (enough && enough(out))) return out;
       cursor = res.cursor;
     }
   } catch (e) {
@@ -270,6 +304,7 @@ function approvalQueueOn(env) {
 }
 
 // ---- Scoreboards ----
+//   <board> is the name of a board; the lists of a board whose game counts a time or fewest-is-best in it stand beside it, as <board>.t and <board>.l (rules.cjs, shelfOf).
 //   lbe:<slug>:<board>:<h|l><ten digits>:<NAME>:<time>   one score of one player; the whole entry is the key, the value is nothing. Written once,
 //       never changed: two players cannot overwrite each other, and a lower score cannot overwrite a higher one. The digits are made so
 //       that the best score is the first key. The best entry of a name counts.
@@ -291,7 +326,7 @@ function entryKey(slug, board, higher, score, tag, at) {
   return 'lbe:' + slug + ':' + board + ':' + (higher ? 'h' : 'l') + String(n).padStart(10, '0') + ':' + tag + ':' + at.toString(36);
 }
 function readEntryKey(name) {
-  const m = /^lbe:([a-z0-9_-]+):([a-z0-9_-]+):([hl])(\d{10}):([A-Z0-9_-]{3,8}):([0-9a-z]{1,10})$/.exec(name);
+  const m = /^lbe:([a-z0-9_-]+):([a-z0-9_-]+(?:\.[lt])?):([hl])(\d{10}):([A-Z0-9_-]{3,8}):([0-9a-z]{1,10})$/.exec(name);
   if (!m) return null;
   const higher = m[3] === 'h';
   const at = parseInt(m[6], 36);
@@ -303,14 +338,18 @@ function isRight(changed, found, now) {
   return !!found && now >= found.at && now - found.at < RECHECK_MS && !(changed && found.at < changed.at + SETTLE_MS);
 }
 
-async function readRecords(kv, slug, board) {
+// (board: the name of the list, R.shelfOf. A game that names its boards says which scores count on them: R.countingOf)
+async function readRecords(kv, slug, board, rule) {
   const name = slug + ':' + board;
   const [base, view, found, gone] = await Promise.all([getJson(kv, 'lb:' + name), getJson(kv, 'lbv:' + name), getJson(kv, 'lbq:' + name), getJson(kv, 'lbx:' + name)]);
-  return { base, view, found, gone, lists: [base && base.entries, view && view.entries, found && found.entries] };
+  return { base, view, found, gone, lists: [base, view, found].map((rec) => R.countingOf(rule, rec)) };
 }
-async function listEntries(kv, slug, board) {
-  const keys = await listKeys(kv, 'lbe:' + slug + ':' + board + ':', 1000);
-  return keys ? keys.map((k) => readEntryKey(k.name)).filter(Boolean) : null;
+async function listEntries(kv, slug, board, rule) {
+  const read = (keys) => keys.map((k) => readEntryKey(k.name)).filter((e) => e && R.counts(rule, e.score));
+  // the best keys come first. Where a game says what is possible, those that are not may stand before all that count: then a few pages more
+  const limited = !!rule && !!rule.own;
+  const keys = await listKeys(kv, 'lbe:' + slug + ':' + board + ':', limited ? 5000 : 1000, limited ? (found) => read(found).length >= KEEP_NAMES : undefined);
+  return keys ? read(keys) : null;
 }
 // Which way round a board is: as the table says, or as it was made.
 function directionOf(rule, recs, listed) {
@@ -321,33 +360,35 @@ function directionOf(rule, recs, listed) {
   return undefined;
 }
 function newestOf(entries) { return entries.reduce((t, e) => Math.max(t, Date.parse(e.updated_at) || 0), 0); }
-async function writeView(kv, key, slug, board, higher, entries, at) {
-  await kv.put(key + slug + ':' + board, JSON.stringify({ slug, board, higher_is_better: higher, entries: entries.slice(0, R.MAX_ENTRIES), at }));
+async function writeView(kv, key, slug, board, higher, entries, at, rule) {
+  await kv.put(key + slug + ':' + board, JSON.stringify({ slug, board, higher_is_better: higher, entries: entries.slice(0, R.MAX_ENTRIES), at, limits: R.limitsOf(rule) }));
 }
 
 // The board for a visitor. While the last score is younger than three minutes the keys are listed; the first visitor after that keeps what is found.
-async function readBoard(kv, env, slug, board) {
+async function readBoard(kv, env, slug, boardName, game) {
+  const rule = R.boardRule(slug, boardName, game);
+  const board = R.shelfOf(boardName, rule);
   const name = slug + ':' + board;
   const m = memoryOf(kv);
   const now = Date.now();
   const kept = m.boards.get(name);
   if (kept && now < kept.until) return kept.value;
-  const rule = R.boardRule(slug, board);
-  const recs = await readRecords(kv, slug, board);
+  const recs = await readRecords(kv, slug, board, rule);
   const { base, view, found, gone } = recs;
-  const right = isRight(view, found, now);
+  const right = isRight(view, found, now) && found.limits === R.limitsOf(rule);      // (seen under other limits it is not right any more)
   let listed = null;
-  // Visitors of the same moment are shown the records, one of them lists. A board that nobody has played is listed every ten minutes at most.
+  // Visitors of the same moment are shown the records, one of them lists. A board of the site that nobody has played is listed every ten minutes at most, one that
+  // another game names not at all: its first score writes a record before its key.
   const any = base || view || found;
-  if (!right && (rule || any) && !(now - m.listing.get(name) < (any ? 5000 : 10 * 60000)) && mayList(kv)) {
+  if (!right && ((rule && !rule.own) || any) && !(now - m.listing.get(name) < (any ? 5000 : 10 * 60000)) && mayList(kv)) {
     noteListing(m, name, now);
-    listed = await listEntries(kv, slug, board);
+    listed = await listEntries(kv, slug, board, rule);
   }
   const higher = directionOf(rule, recs, listed) !== false;
   const entries = R.bestOfEach(recs.lists.concat([listed]), higher, gone).slice(0, R.MAX_ENTRIES);
   const quiet = now - Math.max(newestOf(entries), (view && view.at) || 0) >= SETTLE_MS;
   if (listed && quiet && entries.length && (await mayWrite(kv, env, 1, 0.6))) {
-    try { await writeView(kv, 'lbq:', slug, board, higher, entries, now); } catch (e) { /* the next visitor */ }
+    try { await writeView(kv, 'lbq:', slug, board, higher, entries, now, rule); } catch (e) { /* the next visitor */ }
     await tellDay(kv);
   }
   m.boards.delete(name);
@@ -361,7 +402,8 @@ function noteListing(m, name, now) {
   while (m.listing.size > 500) m.listing.delete(m.listing.keys().next().value);
 }
 
-// May this board take a score? A game of the site has the boards of the table. A cart of the store has those its text names, those it has already,
+// May this board take a score? A game of the site has the boards of the table, and one that names its boards has those (another one was refused before, in
+// checkSubmission). Any other cart of the store has those its text names, those it has already,
 // and up to MAX_BOARDS_MADE whose names it makes while it runs (`names`: the list with this one, a new one for the sender's count of the day).
 async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
   if (rule) return { ok: true };
@@ -378,16 +420,17 @@ async function boardIsOpen(kv, slug, board, rule, recs, fromStore) {
 
 // Takes one checked score (rules.checkSubmission). Returns { status, error } or { status: 200, rank, best_score, improved, entries }.
 async function submitScore(kv, env, slug, sub, home, fromStore) {
-  const { tag, board, score, rule } = sub;
+  const { tag, score, rule } = sub;
+  const board = R.shelfOf(sub.board, rule);
   const now = Date.now();
   const m = memoryOf(kv);
-  const recs = await readRecords(kv, slug, board);
+  const recs = await readRecords(kv, slug, board, rule);
   const open = await boardIsOpen(kv, slug, board, rule, recs, fromStore);
   if (!open.ok) return { status: 400, error: 'this game has no such board' };
   let higher = directionOf(rule, recs, null);
   let listed = null;
   if (higher === undefined) {                               // a board without a record: perhaps somebody is making it at this moment
-    if (mayList(kv, true)) listed = await listEntries(kv, slug, board);
+    if (mayList(kv, true)) listed = await listEntries(kv, slug, board, rule);
     higher = directionOf(rule, recs, listed);
     if (higher === undefined) higher = sub.higher !== false;
   }
@@ -404,7 +447,7 @@ async function submitScore(kv, env, slug, sub, home, fromStore) {
   const place = R.bestOfEach(known.concat([listed, [mine]]), higher, recs.gone).find((e) => e.tag === tag).rank;
   const shown = place <= R.MAX_ENTRIES;
   if (!shown) {
-    if (!listed && mayList(kv)) listed = await listEntries(kv, slug, board);
+    if (!listed && mayList(kv)) listed = await listEntries(kv, slug, board, rule);
     const all = R.bestOfEach(known.concat([listed, [mine]]), higher, recs.gone);
     const me = all.find((e) => e.tag === tag);
     if (!listed || me.rank > KEEP_NAMES || me.score !== score) return answer(all, me.score === score);
@@ -426,7 +469,7 @@ async function submitScore(kv, env, slug, sub, home, fromStore) {
   } catch (e) {
     return { status: 503, error: 'the score could not be stored; try again later' };
   }
-  const after = shown && mayList(kv, true) ? await listEntries(kv, slug, board) : null;
+  const after = shown && mayList(kv, true) ? await listEntries(kv, slug, board, rule) : null;
   const ranked = R.bestOfEach(known.concat([listed, after, [mine]]), higher, recs.gone);
   try {
     if (shown && !noted) await writeView(kv, 'lbv:', slug, board, higher, ranked, now);
@@ -451,6 +494,7 @@ async function sweepOwn(kv, listed, tag, higher, now) {
 }
 
 // An administrator takes a player off. The time is noted first: from then on no older entry of this name is shown, wherever it still stands.
+// (board: the name of one list, R.shelvesOf)
 async function removePlayer(kv, slug, board, tagUp, ownKeys) {
   const recs = await readRecords(kv, slug, board);
   const is = (e) => !!e && typeof e.tag === 'string' && e.tag.toUpperCase() === tagUp;

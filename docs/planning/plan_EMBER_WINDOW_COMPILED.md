@@ -152,11 +152,10 @@ Both take the same lowered code (`lower_function`, no optimisation passes on eit
 
 | What | Why |
 |---|---|
-| `try`, `catch`, `throw` | the emitter has no code for them |
-| `defer` in a block that also calls a function | the lowering makes a `try` of it, so that the deferred line also runs when the function throws |
+| `throw`, and in a game that throws also `try`, `catch` and a `defer` in a block that calls a function (the lowering makes a `try` of it, so that the deferred line also runs when the function throws) | the emitter has no code for them. Since 2027-01 a game in which nothing can throw has its `try` and `defer` compiled: no handler is ever used there, only their number counts (256 open ones are the limit, as everywhere) |
 | lambdas as values | the same. A named function with `&` works |
 | recursion in functions with very many variables | see below; first the allowed depth sinks, and the command says so |
-| globals, texts and stack over 2 MiB; a call through a handle that may reach more than 256 functions; an empty structure as a parameter; `resize()` of a bounded list of floats (the lowering uses one place of the frame for a whole number and a float) | rare: 3 of the 687 programs of `tests/lang`, one with a pointer, one with empty structures; 1 to 2 of 100 random games for the `resize` |
+| globals, texts and stack over 2 MiB; a call through a handle that may reach more than 256 functions; an empty structure as a parameter | rare: one of the 687 programs of `tests/lang` with a pointer, one with empty structures |
 
 A refusal without a line names the function.
 `yield`, `new` and `delete` are refused by Ember Window anyway.
@@ -263,7 +262,7 @@ The one who reviewed had not planned or built it. He wrote his own comparison an
 | | Found | Repaired | Test, control |
 |---|---|---|---|
 | 1 | **A text of the source inside a structure, an enum's value or a list of texts, given to a function that writes into it, was written into the game itself**: the next call, the next step and the next run of the same page found the changed text. A page that had played before would have been told by the server that it lied. | the compiler looks into every type and marks such functions, so that the emitter copies (the first version of this kept half an answer for structures that hold views of each other; found by reading it again). Since 1.2 the emitter itself does it, for the console's compiled games too, and the work-round here is gone | `texts`, `texts_unseen` (the emitter's own switch 23) |
-| 2 | **`<` and `>` between two texts (or any comparison of two other views) compare addresses.** Page and server could play two different games, *also without a `game.wasm`*: a fault of Ember Window as a whole. | refused with its line when a source is compiled, by the core | `views`, `views_compare` |
+| 2 | **`<` and `>` between two texts (or any comparison of two other views) compare addresses.** Page and server could play two different games, *also without a `game.wasm`*: a fault of Ember Window as a whole. | refused with its line when a source is compiled, by the core. Since 2027-01 the language does it: two texts are compared by their letters with every sign, two other views or lambdas are refused | `views`, `views_compare` |
 | 3 | A trap called a function `'@0'` instead of `'setup'`, `'q::g'` instead of `'g'`, and an assert's text with a `\0` came out longer | names and words of the interpreter | `words`, `other_names` |
 | 4 | A changed byte of the notes was taken: another text, another line, other globals | the notes end in a sum of themselves | `wrong`, `game_sum_unseen` |
 | 5 | `--check` with a log of another source said "the same ... in 1 played run", though nothing had been played | it is an error, and nothing is written | `command` |

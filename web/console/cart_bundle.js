@@ -7,7 +7,7 @@
  * import lines back in the plain form `import "x.ember";`). One file without imports comes out unchanged.
  * rows are in file coordinates; kind 'import' blocks the load, 'warn' marks a cycle.
  * A cart whose entry file says `// @cart.bundle: bare` among its first lines is joined without its // comments (all but the entry's
- * leading comment block, and the lines the editor's tools read: `// @tune ...`, `// @map ...`): its text counts toward the size limit without them. Every line stays, so a line number of an error is
+ * leading comment block, and the lines the tools read: `// @tune ...`, `// @map ...`, `// @board ...`): its text counts toward the size limit without them. Every line stays, so a line number of an error is
  * the line of the file, and a bare text splits into bare files that join into the same text again.
  * A slim text (slim, unslim, below) is a joined text without the spaces its lines begin with. The shipped games are delivered so, and any cart whose joined text
  * would be over the console's limit otherwise. Its last line says so and holds what the rule cannot know: split() and unslim() give back the text byte for byte.
@@ -121,7 +121,7 @@
     return false;
   }
   // the line without its // comment (and without the blanks before it); st is the scan state the line starts in and is not moved
-  var TOOL_RE = /^[ \t]*\/\/[ \t]*@(?:tune|map)\b/;   // the marks of a tune (music_kit.js) and of a tile map (ide_tilemap.js): without them the Music and Map panels would find nothing in the joined text
+  var TOOL_RE = /^[ \t]*\/\/[ \t]*@(?:tune|map|board)\b/;   // the marks of a tune (music_kit.js) and of a tile map (ide_tilemap.js), and the names of the scoreboards (board_words.js): without them the Music and Map panels would find nothing in the joined text
   function bareLine(line, st) {
     for (var k = line.indexOf('//'); k >= 0; k = line.indexOf('//', k + 1)) {
       var p = { mode: st.mode, fbrace: st.fbrace, fnested: st.fnested };
@@ -290,7 +290,23 @@
 
   // ---- bundle ----
   // opts.slim: true makes the text slim (the shipped games), false never, and left out it is slim only when it would be over the limit otherwise
+  // The last few results are kept: opening a game asks for the same one four times (its files, the text for the console, the files a tab list greys out), 50 ms each for the
+  // largest game on a desktop. The same means: every file the same letter by letter, in the same order.
+  var kept = [], KEEP = 3;
   function bundle(opts) {
+    var files = (opts && opts.files) || {}, names = Object.keys(files), i, k, r = null;
+    for (i = 0; i < kept.length && !r; i++) {
+      k = kept[i];
+      if (k.entry === (opts && opts.entry) && k.slim === (opts && opts.slim) && k.names.length === names.length && k.names.every(function (n, j) { return n === names[j] && k.texts[j] === files[n]; })) { r = k.result; kept.splice(i, 1); }
+    }
+    if (!r) { r = join(opts); k = { entry: opts && opts.entry, slim: opts && opts.slim, names: names, texts: names.map(function (n) { return files[n]; }), result: r }; }
+    kept.unshift(k);
+    if (kept.length > KEEP) kept.pop();
+    var out = {}, f;
+    for (f in r) out[f] = f !== 'map' && Array.isArray(r[f]) ? r[f].slice() : r[f];   // (what a caller does to his lists is his own; the map of lines is never changed)
+    return out;
+  }
+  function join(opts) {
     var files = (opts && opts.files) || {};
     var entry = opts && opts.entry;
     var rows = [], out = [], map = [], perFile = {}, included = [], matches = 0;

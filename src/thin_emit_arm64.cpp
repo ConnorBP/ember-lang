@@ -5935,6 +5935,7 @@ struct EmitCtx {
 } // anon namespace
 
 CompiledFn emit_arm64(const ThinFunction& thf, const CodeGenCtx& ctx) {
+    if (ctx.audio.num) { CompiledFn num; if (emit_arm64_num(thf, ctx, num)) return num; }   // a function of numbers (ember_aot): see thin_emit_arm64_num.cpp
     LtMark lt;
     EmitCtx ec(thf, ctx);
     lt.to(LtPhase::Other);

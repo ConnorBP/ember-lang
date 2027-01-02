@@ -7,6 +7,7 @@
 #include "thin_emit_wasm.hpp"
 
 #include "audio_abi.hpp"
+#include "context.hpp"
 #include "globals.hpp"
 #include "thin_effects.hpp"
 #include "thin_lower.hpp"
@@ -196,6 +197,9 @@ struct Module {
     uint32_t fmod_import = UINT32_MAX;                   // index of ember.fmod when a function uses FMod
     // wasm globals: 0 budget (i64), 1 depth (i32), 2 sp (i32)
     static constexpr uint32_t G_BUDGET = 0, G_DEPTH = 1, G_SP = 2;
+    // try handlers (see plan_handlers): nothing in the module can throw, so a handler is never used and only its count matters
+    bool handlers_idle = false;
+    uint32_t g_handlers = UINT32_MAX;                    // the wasm global (i32, number 3) that counts the open handlers, when it has to
     uint32_t trap_helper = 0;                            // index of $trap
 
     Module(const CodeGenCtx& c, const WasmEmitOptions& o) : ctx(c), opt(o) {}
@@ -561,6 +565,8 @@ const NativeInfo& classify_native(Module& M, const std::string& name, const char
 // ---------------------------------------------------------------------------------------------------------------------
 struct CE { enum K { Block, Loop, If } k; uint32_t target; };
 
+constexpr const char* kThrows = "the program throws: `throw` (and with it every `try`, and `defer` in a block that calls a function) has no WebAssembly form";
+
 struct FnEmit {
     Module& M;
     const ThinFunction& f;
@@ -574,6 +580,7 @@ struct FnEmit {
     std::vector<uint8_t> vcls;
     std::vector<const Type*> vty;
     std::vector<uint8_t> vty_conflict;
+    std::vector<uint8_t> zero_of;        // the vreg is only ever the constant 0: written to a frame slot it is also 0.0 (the start of a `let x: f32;`)
     std::vector<uint32_t> vloc;
 
     // frame slots
@@ -662,6 +669,16 @@ struct FnEmit {
         }
     }
 
+    void find_zeros() {
+        zero_of.assign(nv, 0);
+        std::vector<uint8_t> defined(nv, 0);
+        for (const auto& b : f.blocks) for (const auto& in : b.instrs)
+            for (VReg v : {in.dst, thin_defines_pair(in) ? in.dst + 1 : VReg(0)}) if (v != 0 && v < nv) {
+                zero_of[v] = !defined[v] && in.op == ThinOp::ConstInt && in.imm.i == 0;
+                defined[v] = 1;
+            }
+    }
+    bool is_zero(VReg v) const { return v < zero_of.size() && zero_of[v]; }
     bool analyse_imp();
     bool emit_imp(const ThinInstr& in);
     Range* find_range(int32_t off) { for (auto& r : ranges) if (off >= r.off && off < r.off + r.size) return &r; return nullptr; }
@@ -730,7 +747,8 @@ struct FnEmit {
         }
         // frame slots
         std::map<int32_t, std::set<uint8_t>> use_cls;
-        std::set<int32_t> home_offs;
+        std::set<int32_t> home_offs, zeroed;
+        find_zeros();
         bool need_mem = false;
         for (const auto& b : f.blocks) for (const auto& in : b.instrs) {
             switch (in.op) {
@@ -740,6 +758,7 @@ struct FnEmit {
             case ThinOp::StoreFrame:
                 if (in.src2 == 0) {
                     if (in.meta.field_off != 0) { need_mem = true; break; }
+                    if (is_zero(in.src1)) { zeroed.insert(in.meta.frame_off); break; }   // 0 fits whatever class the slot has
                     const Type* t = in.meta.type ? in.meta.type : (in.src1 < nv ? vty[in.src1] : nullptr);
                     VC c = C_I64;
                     if (in.src1 < nv && vcls[in.src1] != C_NONE && vcls[in.src1] != C_I64)
@@ -758,6 +777,7 @@ struct FnEmit {
             if (in.dst != 0 && in.meta.frame_off != 0 && vcls[in.dst] != C_NONE) home_offs.insert(in.meta.frame_off);
         }
         for (const auto& p : f.frame.params) { use_cls[p.off].insert(class_of_type(p.ty)); }
+        for (int32_t off : zeroed) if (!use_cls.count(off)) use_cls[off].insert(C_I64);
         // a def home that aliases a variable slot must write through
         (void)home_offs;
         // consistency and overlap
@@ -1104,6 +1124,9 @@ struct FnEmit {
             code.global_get(Module::G_SP); code.i32c(int32_t(frame_R)); code.op(op::i32_sub); code.local_tee(fp32); code.global_set(Module::G_SP);
             if (!MUT(19)) { code.local_get(fp32); code.i32c(0); code.i32c(int32_t(frame_R)); code.fc(kMemFill); code.u8(0); }
         }
+        if (M.g_handlers != UINT32_MAX && !MUT(26)) {   // called by the host: no handler is open, whatever a call before this one left
+            code.global_get(Module::G_DEPTH); code.op(op::i32_eqz); code.if_void(); code.i32c(0); code.global_set(M.g_handlers); code.end();
+        }
         for (size_t i = 0; i < param_cls.size(); ++i) {
             if (M.imp && param_agg[i]) {   // a struct by value: the callee copies it, as the interpreter does
                 if (!MUT(20)) { raddr(param_off[i]); code.local_get(uint32_t(i)); code.op(op::i32_wrap_i64); code.i32c(int32_t(param_agg[i])); code.fc(kMemCopy); code.u8(0); code.u8(0); }
@@ -1209,6 +1232,8 @@ bool FnEmit::analyse_imp() {
     if (f.frame.frame_size < 0 || f.frame.frame_size > THIN_MAX_FRAME_BYTES) { refuse(0, "frame_size", "frame size out of range"); return false; }
     for (const auto& e : f.frame.agg_exts) ranges.push_back({e.off, e.size, 0, false});
     std::map<int32_t, std::set<uint8_t>> use_cls;
+    std::set<int32_t> zeroed;
+    find_zeros();
     auto touch = [&](int32_t off) { if (Range* r = find_range(off)) { r->used = true; return true; } return false; };
     auto slot_use = [&](int32_t off, VC c) { use_cls[off].insert(c); };
     for (const auto& b : f.blocks) for (const auto& in : b.instrs) {
@@ -1224,6 +1249,7 @@ bool FnEmit::analyse_imp() {
             if (in.src2 != 0 || touch(in.meta.frame_off)) break;
             if (in.meta.field_off != 0) { refuse(in.loc.line, "field_store", "a field store outside every aggregate local"); return false; }
             if (pair) { slot_use(in.meta.frame_off, C_I64); slot_use(in.meta.frame_off + 8, C_I64); break; }
+            if (is_zero(in.src1)) { zeroed.insert(in.meta.frame_off); break; }   // 0 fits whatever class the slot has
             {
                 const Type* ty = t ? t : (in.src1 < nv ? vty[in.src1] : nullptr);
                 VC c = C_I64;
@@ -1245,6 +1271,7 @@ bool FnEmit::analyse_imp() {
         if (param_agg[i]) { if (!touch(param_off[i])) { refuse(0, "aggregate_param", "a struct parameter outside every aggregate local"); return false; } }
         else slot_use(param_off[i], param_cls[i]);
     }
+    for (int32_t off : zeroed) if (!use_cls.count(off)) slot_use(off, C_I64);
     // scalar slots: one local each; a slot with two classes, or two slots that overlap, cannot be a pair of locals
     int64_t prev_end = INT64_MIN;
     for (auto& kv : use_cls) {
@@ -1294,10 +1321,12 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
     const bool pair = t && t->is_slice;
     if (t && t->is_lambda && (in.op == ThinOp::LoadFrame || in.op == ThinOp::StoreFrame || in.op == ThinOp::StoreAddr || in.op == ThinOp::Move ||
                               in.op == ThinOp::LoadGlobal || in.op == ThinOp::StoreGlobal)) { refuse(line, "lambda", "a lambda value"); return true; }
-    auto store_pair_at = [&](VReg v, bool via_tmp, uint32_t disp) {   // address: fp32 (frame) or tmp_i32 (computed)
+    // the second word of a slice behind an address (the control of tools/fuzz's feature "far": a generator that counted it in the wrong unit at a large offset)
+    auto second = [&](int32_t disp) { (void)disp; return uint32_t(MUT(27) && (disp > 255 || disp < -256) ? 64 : 8); };
+    auto store_pair_at = [&](VReg v, bool via_tmp, uint32_t disp, uint32_t word2 = 8) {   // address: fp32 (frame) or tmp_i32 (computed)
         if (!check_def(v, line, "slice store") || !check_def(v + 1, line, "slice store")) return;
         code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v, line); code.mem(op::i64_store, 3, disp);
-        code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v + 1, line); code.mem(op::i64_store, 3, disp + 8);
+        code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v + 1, line); code.mem(op::i64_store, 3, disp + word2);
     };
     auto ptr_addr = [&](VReg base, int32_t disp) {   // computed address into tmp_i32
         get_i(base, line); if (disp != 0) { code.i64c(disp); code.op(op::i64_add); } code.op(op::i32_wrap_i64); code.local_set(tmp_i32);
@@ -1323,7 +1352,7 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
         }
         if (!pair) return false;
         ptr_addr(in.src1, in.meta.field_off);
-        code.local_get(tmp_i32); code.mem(op::i64_load, 3, 0); code.local_get(tmp_i32); code.mem(op::i64_load, 3, 8); pair_dst(in);
+        code.local_get(tmp_i32); code.mem(op::i64_load, 3, 0); code.local_get(tmp_i32); code.mem(op::i64_load, 3, second(in.meta.field_off)); pair_dst(in);
         return true;
     case ThinOp::StoreFrame: case ThinOp::StoreAddr: {
         const bool ptr = in.op == ThinOp::StoreAddr || in.src2 != 0;
@@ -1355,7 +1384,7 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
         }
         if (!pair) return false;
         ptr_addr(in.src2, in.meta.frame_off);
-        store_pair_at(in.src1, true, 0);
+        store_pair_at(in.src1, true, 0, second(in.meta.frame_off));
         return true;
     }
     case ThinOp::LoadGlobal:
@@ -1892,8 +1921,9 @@ void FnEmit::emit_instr(const ThinInstr& in) {
                 const Type* ty = in.meta.type ? in.meta.type : (known_ty(in.src1) ? vty[in.src1] : nullptr);
                 norm_from(known_ty(in.src1) ? vty[in.src1] : nullptr, ty, known_ty(in.src1));
             } else {
-                if (vcls[in.src1] == C_I64) { refuse(line, "slot_class", "float slot written with an integer"); break; }
-                get_f(in.src1, s->cls, line);
+                if (is_zero(in.src1)) { if (s->cls == C_F32) code.f32c(0); else code.f64c(0); }
+                else if (vcls[in.src1] == C_I64) { refuse(line, "slot_class", "float slot written with an integer"); break; }
+                else get_f(in.src1, s->cls, line);
             }
             slot_set_from_stack(*s);
         }
@@ -2017,6 +2047,21 @@ void FnEmit::emit_instr(const ThinInstr& in) {
         code.global_get(Module::G_DEPTH); code.i32c(1); code.op(op::i32_add); code.global_set(Module::G_DEPTH);
         break;
     }
+    case ThinOp::TryCatch:
+        if (!M.handlers_idle) { refuse(line, "TryCatch", kThrows); break; }
+        if (M.g_handlers == UINT32_MAX) break;   // there are never too many
+        code.global_get(M.g_handlers); code.i32c(MUT(24) ? context_t::MAX_CATCH_DEPTH + 1 : context_t::MAX_CATCH_DEPTH); code.op(op::i32_ge_s);
+        code.if_void(); trap_plain(site_for(in, TrapReason::StackOverflow, "try/catch nesting exceeded MAX_CATCH_DEPTH", false)); code.end();
+        code.global_get(M.g_handlers); code.i32c(1); code.op(op::i32_add); code.global_set(M.g_handlers);
+        break;
+    case ThinOp::CatchCleanup:
+        if (!M.handlers_idle) { refuse(line, "CatchCleanup", kThrows); break; }
+        if (M.g_handlers == UINT32_MAX) break;
+        if (!MUT(25)) { code.global_get(M.g_handlers); code.i32c(int32_t(in.imm.i > 0 ? in.imm.i : 1)); code.op(op::i32_sub); code.global_set(M.g_handlers); }
+        break;
+    case ThinOp::Throw: case ThinOp::CatchEntry:
+        refuse(line, in.op == ThinOp::Throw ? "Throw" : "CatchEntry", kThrows);
+        break;
     case ThinOp::BudgetCheck:
         if (!M.ctx.emit_budget_checks) break;
         emit_budget(in.imm.i, &in, "budget exceeded");
@@ -2037,6 +2082,88 @@ int32_t call_graph_depth(const Module& M) {
     if (!M.imp) return thin_call_graph_depth(M.fns);
     return thin_call_graph_depth(M.fns, [&](const ThinInstr& in) { return indirect_candidates(M.fns, in); });
 }
+// The blocks of `f` that can run when nothing throws: what the terminators reach from the entry. The landing of a handler is not among them.
+std::vector<uint8_t> blocks_without_throw(const ThinFunction& f) {
+    std::vector<uint8_t> seen(f.blocks.size(), 0);
+    if (f.blocks.empty()) return seen;
+    std::unordered_map<uint32_t, uint32_t> at;
+    for (uint32_t i = 0; i < f.blocks.size(); ++i) at[f.blocks[i].id] = i;
+    std::vector<uint32_t> todo{0};
+    seen[0] = 1;
+    while (!todo.empty()) {
+        const ThinTerm& t = f.blocks[todo.back()].term;
+        todo.pop_back();
+        auto go = [&](uint32_t id) { auto q = at.find(id); if (q != at.end() && !seen[q->second]) { seen[q->second] = 1; todo.push_back(q->second); } };
+        if (t.kind == TermKind::Jmp) go(t.target);
+        else if (t.kind == TermKind::Branch) { go(t.target); go(t.false_target); }
+    }
+    return seen;
+}
+// WebAssembly has no way back into a function that a throw has left, so a program that throws stays on the interpreter. But a handler also
+// stands where nobody wrote one: a block with `defer` that calls a function puts one up, in case that function throws (GA-LANG-01). When no
+// code that can run without a throw contains one, there never is a first throw: no handler is ever used, and what is left of it is that the
+// other back ends count them and trap above MAX_CATCH_DEPTH. Without recursion the most that can be open is known here; with it the module counts.
+void plan_handlers(Module& M, int32_t longest_chain) {
+    const size_t n = M.fns.size();
+    bool any = false, recursion = longest_chain < 0;
+    std::vector<std::vector<uint8_t>> live(n);
+    for (size_t i = 0; i < n; ++i) {
+        live[i] = blocks_without_throw(*M.fns[i]);
+        for (size_t bi = 0; bi < live[i].size(); ++bi) if (live[i][bi])
+            for (const auto& in : M.fns[i]->blocks[bi].instrs) {
+                if (in.op == ThinOp::Throw || in.op == ThinOp::CallCrossModule) return;
+                any = any || in.op == ThinOp::TryCatch;
+            }
+    }
+    M.handlers_idle = true;
+    if (!any) return;
+    bool count = recursion;
+    if (!recursion) {
+        struct Call { uint32_t callee; int32_t open; };
+        std::vector<std::vector<Call>> calls(n);
+        std::vector<int32_t> most(n, 0), open_in(n, 0);
+        std::vector<uint32_t> callers(n, 0), ready;
+        for (size_t i = 0; i < n; ++i) {
+            const ThinFunction& f = *M.fns[i];
+            std::unordered_map<uint32_t, uint32_t> at;
+            for (uint32_t b = 0; b < f.blocks.size(); ++b) at[f.blocks[b].id] = b;
+            std::vector<int32_t> in_open(f.blocks.size(), -1);
+            std::vector<uint32_t> todo;
+            if (!f.blocks.empty()) { in_open[0] = 0; todo.push_back(0); }
+            while (!todo.empty()) {   // every way into a block has the same handlers open (em_loader.cpp checks the same rule)
+                const uint32_t b = todo.back(); todo.pop_back();
+                int32_t open = in_open[b];
+                for (const auto& in : f.blocks[b].instrs) {
+                    if (in.op == ThinOp::TryCatch) most[i] = std::max(most[i], ++open);
+                    else if (in.op == ThinOp::CatchCleanup) open = std::max<int32_t>(0, open - int32_t(in.imm.i > 0 ? in.imm.i : 1));
+                    else if (in.op == ThinOp::CallScript) { auto q = M.slot_to_fn.find(in.meta.slot); if (q != M.slot_to_fn.end()) calls[i].push_back({q->second, open}); }
+                    else if (in.op == ThinOp::CallIndirect) for (uint32_t c : indirect_candidates(M.fns, in)) calls[i].push_back({c, open});
+                }
+                const ThinTerm& t = f.blocks[b].term;
+                auto go = [&](uint32_t id) { auto q = at.find(id); if (q != at.end() && in_open[q->second] < 0) { in_open[q->second] = open; todo.push_back(q->second); } };
+                if (t.kind == TermKind::Jmp) go(t.target);
+                else if (t.kind == TermKind::Branch) { go(t.target); go(t.false_target); }
+            }
+            for (const Call& c : calls[i]) ++callers[c.callee];
+        }
+        for (uint32_t i = 0; i < n; ++i) if (callers[i] == 0) ready.push_back(i);
+        int32_t worst = 0;
+        while (!ready.empty()) {   // callers before the functions they call
+            const uint32_t i = ready.back(); ready.pop_back();
+            worst = std::max(worst, open_in[i] + most[i]);
+            for (const Call& c : calls[i]) {
+                open_in[c.callee] = std::max(open_in[c.callee], open_in[i] + c.open);
+                if (--callers[c.callee] == 0) ready.push_back(c.callee);
+            }
+        }
+        count = worst > context_t::MAX_CATCH_DEPTH;
+    }
+    if (!count) return;
+    // A call from the host starts at 0, also after one that trapped: the call depth says which call that is, so it has to be counted too.
+    M.elide_depth = false;
+    if (!M.ctx.emit_depth_checks) { M.handlers_idle = false; return; }
+    M.g_handlers = 3;
+}
 // acyclic and shallow enough that no depth check can fire
 bool depth_checks_unneeded(const Module& M) {
     const int32_t worst = call_graph_depth(M);
@@ -2048,61 +2175,104 @@ bool depth_checks_unneeded(const Module& M) {
 // ---------------------------------------------------------------------------------------------------------------------
 // the module
 // ---------------------------------------------------------------------------------------------------------------------
-WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt) {
+// The work in three parts, so that a host can have it done in pieces (WasmEmitJob): what has to be known of all functions, one function after the other (read
+// first, then emitted), and the sections around them.
+namespace {
+struct EmitBody { Code code; Bytes locals; FuncType ft; };
+}
+struct WasmEmitJob::State {
+    const std::vector<const ThinFunction*> fns;
+    const CodeGenCtx& ctx;
+    const WasmEmitOptions opt;
+    Module M;
+    int32_t imp_worst = -1;
+    std::vector<EmitBody> bodies;
+    std::vector<bool> fn_ok;
+    uint32_t next = 0;
+    int begun = 0;     // 1: it is known who calls whom, 2: what the module as a whole needs, too
+    bool planned = false, done = false;
+    // what reading the functions finds
+    std::set<std::string> imports;
+    std::vector<std::vector<uint32_t>> text_from;   // for each function those that hand it a text
+    bool has_fmod = false;
+    State(const std::vector<const ThinFunction*>& f, const CodeGenCtx& c, const WasmEmitOptions& o) : fns(f), ctx(c), opt(o), M(ctx, opt) {}
+    void who_calls();
+    bool begin();      // false: refused as a whole
+    void read(uint32_t i);
+    void plan();
+    void function(uint32_t i);
+    void finish();
+};
+WasmEmitJob::WasmEmitJob(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt) : s_(std::make_unique<State>(fns, ctx, opt)) {}
+WasmEmitJob::~WasmEmitJob() = default;
+WasmEmitResult& WasmEmitJob::result() { return s_->M.res; }
+bool WasmEmitJob::step(const std::function<bool()>& enough) {
+    State& S = *s_;
 #ifdef EMBER_WASM_MUTANTS
-    g_mutant = opt.mutant;
+    g_mutant = S.opt.mutant;
 #endif
-    Module M(ctx, opt);
+    if (S.done) return true;
+    if (S.begun == 0) {
+        S.begun = 1;
+        S.who_calls();
+        if (enough && enough()) return false;
+    }
+    if (S.begun == 1) {
+        S.begun = 2;
+        if (!S.begin()) return S.done = true;
+        S.text_from.resize(S.fns.size());
+        if (enough && enough()) return false;
+    }
+    if (!S.planned) {
+        while (S.next < S.fns.size()) {
+            S.read(S.next++);
+            if (enough && enough()) return false;
+        }
+        S.plan();
+        S.planned = true; S.next = 0;
+        if (enough && enough()) return false;
+    }
+    while (S.next < S.fns.size()) {
+        S.function(S.next++);
+        if (enough && enough()) return false;
+    }
+    S.finish();
+    return S.done = true;
+}
+WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, const CodeGenCtx& ctx, const WasmEmitOptions& opt) {
+    WasmEmitJob job(fns, ctx, opt);
+    job.step(nullptr);
+    return std::move(job.result());
+}
+
+void WasmEmitJob::State::who_calls() {
     M.fns = fns;
     M.audio = opt.profile == WasmEmitOptions::Profile::Audio;
     M.imp = opt.memory == WasmEmitOptions::Memory::Imported;
     for (uint32_t i = 0; i < fns.size(); ++i) M.slot_to_fn[fns[i]->slot] = i;
-    int32_t imp_worst = -1;
+    // The limit is the host's to change after a load, so a module without depth checks records the smallest limit at which none could fire.
+    if (M.imp) imp_worst = call_graph_depth(M);
+}
+bool WasmEmitJob::State::begin() {
     if (M.imp) {
-        // The limit is the host's to change after a load, so a module without depth checks records the smallest limit at which none could fire.
-        imp_worst = call_graph_depth(M);
         M.elide_depth = opt.depth_elision && imp_worst >= 0;
+        plan_handlers(M, imp_worst);
         if (M.elide_depth) M.min_depth = imp_worst + 3;
         M.budget_addr = opt.budget_addr; M.dlim_addr = opt.depth_limit_addr; M.trap_addr = opt.trap_addr;
-        if (opt.refuse_recursion && imp_worst < 0) { M.refuse("module", 0, "recursion", "the call graph recurses (or is not static): no measured stack rule yet, the cart stays on the interpreter"); return M.res; }
-        if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return M.res; }
-        if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return M.res; }
-        if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return M.res; }
-        // a string literal may have to be copied: the function writes through a pointer, or hands a byte slice to something that may
+        if (opt.refuse_recursion && imp_worst < 0) { M.refuse("module", 0, "recursion", "the call graph recurses (or is not static): no measured stack rule yet, the cart stays on the interpreter"); return false; }
+        if (M.audio) { M.refuse("module", 0, "imported_audio", "the audio profile has its own memory"); return false; }
+        if (opt.budget_addr == 0 || opt.trap_addr == 0 || opt.stack_size == 0) { M.refuse("module", 0, "imported_options", "imported memory needs budget_addr, trap_addr and a shadow stack"); return false; }
+        if (!M.elide_depth && opt.depth_limit_addr == 0) { M.refuse("module", 0, "imported_options", "depth checks are needed and depth_limit_addr is not set"); return false; }
         M.lit_copy.assign(fns.size(), 0);
-        for (size_t fi = 0; fi < fns.size(); ++fi)
-            for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
-                if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) M.lit_copy[fi] = 1;
-                else if (in.op == ThinOp::CallNative) {
-                    const NativeSig* sg = nullptr;
-                    if (ctx.natives) { auto q = ctx.natives->find(in.meta.native_name); if (q != ctx.natives->end()) sg = &q->second; }
-                    if (!sg) M.lit_copy[fi] = 1;   // unknown: assume it writes
-                    else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (MUT(23) ? p.is_slice : holds_text(&p, ctx.structs)) M.lit_copy[fi] = 1;
-                }
-            }
-        for (bool ch = true; ch;) {
-            ch = false;
-            for (size_t fi = 0; fi < fns.size(); ++fi) if (!M.lit_copy[fi])
-                for (const auto& b : fns[fi]->blocks) for (const auto& in : b.instrs) {
-                    if (in.op == ThinOp::CallIndirect) {   // any target that copies its literals
-                        bool hit = false;
-                        for (uint32_t c : indirect_candidates(M.fns, in)) hit = hit || M.lit_copy[c];
-                        if (hit) for (const Type* at : in.arg_types) if ((MUT(23) ? (at && at->is_slice && at->elem && at->elem->byte_size() == 1) : holds_text(at, ctx.structs))) { M.lit_copy[fi] = 1; ch = true; break; }
-                        continue;
-                    }
-                    if (in.op != ThinOp::CallScript) continue;
-                    auto q = M.slot_to_fn.find(in.meta.slot);
-                    if (q == M.slot_to_fn.end() || !M.lit_copy[q->second]) continue;
-                    for (const Type* at : in.arg_types) if ((MUT(23) ? (at && at->is_slice && at->elem && at->elem->byte_size() == 1) : holds_text(at, ctx.structs))) { M.lit_copy[fi] = 1; ch = true; break; }
-                }
-        }
-        for (auto x : M.lit_copy) M.res.literal_copies += x;
         if (opt.embed_data) {
             uint32_t at = (opt.rodata_base + 15u) & ~15u;
             for (const ThinFunction* f : fns) { M.rod_pos.push_back(at); at += (uint32_t(f->rodata.size()) + 15u) & ~15u; }
             M.rod_end = at;
         }
-    } else M.elide_depth = opt.depth_elision && depth_checks_unneeded(M);
+    } else {
+        M.elide_depth = opt.depth_elision && depth_checks_unneeded(M);
+        plan_handlers(M, call_graph_depth(M));
+    }
 
     // memory plan
     const uint32_t gsize = opt.globals_image ? uint32_t(opt.globals_image->size()) : 0;
@@ -2131,20 +2301,47 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         M.add_helper(std::move(h));
     }
 
-    // Discover imports first: they take the lowest function indices. A throwaway pass over the calls.
-    for (const ThinFunction* f : fns)
-        for (const auto& b : f->blocks) for (const auto& in : b.instrs)
-            if (in.op == ThinOp::CallNative) {
-                const NativeInfo& ni = classify_native(M, in.meta.native_name, f->name.c_str(), in.loc.line);
-                if (ni.kind == NK::Import && std::find(M.import_names.begin(), M.import_names.end(), in.meta.native_name) == M.import_names.end())
-                    M.import_names.push_back(in.meta.native_name);
-            }
-    if (M.imp)   // the remainder of a float division is C's fmod, which the host provides exactly
-        for (const ThinFunction* f : fns) {
-            bool has = false;
-            for (const auto& b : f->blocks) for (const auto& in : b.instrs) if (in.op == ThinOp::FMod) has = true;
-            if (has) { M.import_names.push_back("$fmod"); break; }
+    return true;
+}
+
+// One function read through before any is emitted: which natives it calls (the imports take the lowest function indices, so all of them have to be known first), and
+// whether a string literal of its own may have to be copied: it writes through a pointer, or hands a text to something that may.
+void WasmEmitJob::State::read(uint32_t i) {
+    const auto text = [&](const Type* t) { return MUT(23) ? (t && t->is_slice && t->elem && t->elem->byte_size() == 1) : holds_text(t, ctx.structs); };
+    for (const auto& b : fns[i]->blocks) for (const auto& in : b.instrs) {
+        if (in.op == ThinOp::CallNative) {
+            const NativeInfo& ni = classify_native(M, in.meta.native_name, fns[i]->name.c_str(), in.loc.line);
+            if (ni.kind == NK::Import) imports.insert(in.meta.native_name);
         }
+        if (!M.imp) continue;
+        if (in.op == ThinOp::FMod) has_fmod = true;   // the remainder of a float division is C's fmod, which the host provides exactly
+        if (in.op == ThinOp::StoreAddr || (in.op == ThinOp::StoreFrame && in.src2 != 0) || (in.op == ThinOp::CopyBytes && in.dst != 0)) M.lit_copy[i] = 1;
+        else if (in.op == ThinOp::CallNative) {
+            const NativeSig* sg = nullptr;
+            if (ctx.natives) { auto q = ctx.natives->find(in.meta.native_name); if (q != ctx.natives->end()) sg = &q->second; }
+            if (!sg) M.lit_copy[i] = 1;   // unknown: assume it writes
+            else if (!sg->slice_readonly && !MUT(16)) for (const Type& p : sg->params) if (MUT(23) ? p.is_slice : holds_text(&p, ctx.structs)) M.lit_copy[i] = 1;
+        } else if ((in.op == ThinOp::CallScript || in.op == ThinOp::CallIndirect) && std::any_of(in.arg_types.begin(), in.arg_types.end(), text)) {   // it copies when one that it hands a text to does
+            if (in.op == ThinOp::CallIndirect) { for (uint32_t c : indirect_candidates(M.fns, in)) text_from[c].push_back(i); continue; }
+            const auto q = M.slot_to_fn.find(in.meta.slot);
+            if (q != M.slot_to_fn.end()) text_from[q->second].push_back(i);
+        }
+    }
+}
+
+// what has been read, put together
+void WasmEmitJob::State::plan() {
+    if (M.imp) {
+        std::vector<uint32_t> todo;
+        for (uint32_t i = 0; i < fns.size(); ++i) if (M.lit_copy[i]) todo.push_back(i);
+        while (!todo.empty()) {
+            const uint32_t c = todo.back(); todo.pop_back();
+            for (uint32_t i : text_from[c]) if (!M.lit_copy[i]) { M.lit_copy[i] = 1; todo.push_back(i); }
+        }
+        for (auto x : M.lit_copy) M.res.literal_copies += x;
+        if (has_fmod) imports.insert("$fmod");
+    }
+    M.import_names.assign(imports.begin(), imports.end());
     std::sort(M.import_names.begin(), M.import_names.end());
     if (M.imp) { auto q = std::find(M.import_names.begin(), M.import_names.end(), "$fmod"); if (q != M.import_names.end()) M.fmod_import = uint32_t(q - M.import_names.begin()); }
     M.n_imports = uint32_t(M.import_names.size());
@@ -2156,17 +2353,21 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
     // helper's function index depends only on its position, which add_helper fixed in discovery order. Discovery order
     // above is deterministic (IR order), so it is stable.
 
-    // emit every function
-    struct Body { Code code; Bytes locals; FuncType ft; };
-    std::vector<Body> bodies(fns.size());
-    std::vector<bool> fn_ok(fns.size(), true);
-    for (uint32_t i = 0; i < fns.size(); ++i) {
-        FnEmit fe(M, *fns[i], i);
-        Bytes locals;
-        Code body;
-        if (!fe.emit(body, locals)) { fn_ok[i] = false; continue; }
-        bodies[i].code = std::move(body); bodies[i].locals = std::move(locals); bodies[i].ft = fe.ftype;
-    }
+    bodies.resize(fns.size());
+    fn_ok.assign(fns.size(), true);
+}
+
+void WasmEmitJob::State::function(uint32_t i) {
+    FnEmit fe(M, *fns[i], i);
+    Bytes locals;
+    Code body;
+    if (!fe.emit(body, locals)) { fn_ok[i] = false; return; }
+    bodies[i].code = std::move(body); bodies[i].locals = std::move(locals); bodies[i].ft = fe.ftype;
+}
+
+void WasmEmitJob::State::finish() {
+    Module& M = this->M;
+    const uint32_t gsize = M.globals_size;
     if (M.imp) {   // what a host needs to warm each function up (see WasmEmitResult)
         M.res.fn_param_types.resize(fns.size());
         M.res.fn_warm_safe.assign(fns.size(), 0);
@@ -2227,14 +2428,14 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         for (uint32_t i = 0; i < fns.size(); ++i) if (fns[i]->name == n) return int(i);
         return -1;
     };
-    if (!M.res.refusals.empty()) return M.res;   // refusal: no bytes, every reason listed
+    if (!M.res.refusals.empty()) return;   // refusal: no bytes, every reason listed
 
     // helper bodies are generated lazily by classify_native; the wrappers add more
     std::vector<std::pair<std::string, uint32_t>> exports;     // function exports
     std::vector<Helper> wrappers;
     if (M.audio) {
         int p32 = find_fn("process_f32"); if (p32 < 0) p32 = find_fn("process");
-        if (p32 < 0) { M.refuse("module", 0, "no_process", "the audio profile needs process_f32(ctx, frames)"); return M.res; }
+        if (p32 < 0) { M.refuse("module", 0, "no_process", "the audio profile needs process_f32(ctx, frames)"); return; }
         auto wrap = [&](const char* nm, int target, bool f64) {
             (void)f64;
             Helper h; h.name = nm; h.ft = FuncType{{I32}, {I32}};
@@ -2324,10 +2525,12 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
                                {"ember_channel_stride", kChannelStride}, {"ember_max_params", kMaxParams}, {"ember_max_changes", kMaxChanges},
                                {"ember_max_events", kMaxEvents}, {"ember_desc", kDescAddr}, {"ember_scratch", kScratchAddr},
                                {"ember_scratch_cap", kScratchCap}};
-        Bytes s; put_uleb(s, 3 + consts.size());
+        const uint32_t n_counters = M.g_handlers != UINT32_MAX ? 4 : 3;
+        Bytes s; put_uleb(s, n_counters + consts.size());
         put_u8(s, I64); put_u8(s, 0x01); put_u8(s, op::i64_const); put_sleb(s, 0); put_u8(s, op::end);
         put_u8(s, I32); put_u8(s, 0x01); put_u8(s, op::i32_const); put_sleb(s, 0); put_u8(s, op::end);
         put_u8(s, I32); put_u8(s, 0x01); put_u8(s, op::i32_const); put_sleb(s, int32_t(M.stack_top)); put_u8(s, op::end);
+        if (n_counters == 4) { put_u8(s, I32); put_u8(s, 0x01); put_u8(s, op::i32_const); put_sleb(s, 0); put_u8(s, op::end); }   // g_handlers
         for (auto& c : consts) { put_u8(s, I32); put_u8(s, 0x00); put_u8(s, op::i32_const); put_sleb(s, int32_t(c.second)); put_u8(s, op::end); }
         put_section(out, 6, s);
         // exports
@@ -2336,7 +2539,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         if (!M.imp) { ex.push_back({"memory", {0x02, 0}}); ex.push_back({"ember_budget", {0x03, 0}}); }
         ex.push_back({"ember_depth", {0x03, 1}});
         ex.push_back({"ember_sp", {0x03, 2}});
-        for (size_t i = 0; i < consts.size(); ++i) ex.push_back({consts[i].first, {0x03, uint32_t(3 + i)}});
+        for (size_t i = 0; i < consts.size(); ++i) ex.push_back({consts[i].first, {0x03, uint32_t(n_counters + i)}});
         if (M.audio) {
             for (size_t i = 0; i < wrappers.size(); ++i) ex.push_back({wrappers[i].name, {0x00, M.n_imports + n_script + n_help + uint32_t(i)}});
         } else {
@@ -2410,7 +2613,7 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
             put_section(out, 11, s);
         }
     }
-    {   // custom section: the metadata
+    if (opt.meta) {   // custom section: the metadata
         std::string j = "{\"profile\":\"" + std::string(M.audio ? "audio" : "script") + "\",\"abi\":1,\"trap_record\":" + std::to_string(M.imp ? M.trap_addr : wasm_layout::kTrapRecord) +
                         ",\"globals_base\":" + std::to_string(M.globals_base) + ",\"globals_size\":" + std::to_string(gsize) +
                         ",\"stack_top\":" + std::to_string(M.stack_top) + ",\"depth_elided\":" + (M.elide_depth ? "true" : "false") +
@@ -2434,7 +2637,6 @@ WasmEmitResult emit_wasm_module(const std::vector<const ThinFunction*>& fns, con
         put_section(out, 0, s);
     }
     M.res.bytes = std::move(out);
-    return M.res;
 }
 
 }  // namespace ember

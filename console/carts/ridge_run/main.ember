@@ -197,7 +197,7 @@ fn tick() {
         draw_vehicle();
         draw_parts();
         draw_title_overlay();
-        lb_ui_draw_hint(132);
+        lb_ui_draw_hint(113);
 
         if (btnp(SELECT) && lb_available() != 0) {
             lb_ui_open_browse(0);

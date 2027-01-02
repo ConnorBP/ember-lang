@@ -1,0 +1,12 @@
+// A whole array or struct assigned to a global. The copy carries a mark for its direction that is no value of the program:
+// the check after an optimisation pass must not ask where value number 1 is defined.
+// expect: 62
+struct P { x: i64; y: i64; }
+global g: i32[1];
+global gp: P = P { x: 0, y: 0 };
+fn f(c: i64, a: i32[1], k: i64) -> i64 { g = a; k = k; return c > 0 ? k : 1; }
+fn s(c: i64, p: P, k: i64) -> i64 { gp = p; k = k; return c > 0 ? k : 1; }
+fn main() -> i64 {
+    let a: i32[1] = [7];
+    return f(1, a, 40) + g[0] as i64 + s(1, P { x: 2, y: 3 }, 10) + gp.x + gp.y;
+}

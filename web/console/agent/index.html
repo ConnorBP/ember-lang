@@ -44,6 +44,7 @@ li { margin: 4px 0; }
 code { font: 400 14px var(--mono); background: var(--card); padding: 1px 5px; border-radius: 4px; }
 img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; display: block; margin: 10px 0 4px; }
 .small { color: var(--muted); font-size: 14px; }
+.way { margin: 0 0 14px; } .way a { display: inline-flex; align-items: center; min-height: 44px; margin-left: -4px; padding: 0 4px; font-weight: 600; }
 .foot { margin: 32px 0 8px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (max-width: 480px) { h1 { font-size: 22px; } .page { padding: 12px; } .step { gap: 8px; } }
 </style>
@@ -51,79 +52,79 @@ img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radiu
 <body>
 <div class="page">
   <div class="stripe" aria-hidden="true"><i></i><i></i></div>
+  <p class="way"><a href="../">Back to Ember Pocket</a></p>
   <header>
     <h1>Make games with your own AI agent</h1>
-    <p class="lead">Tell Claude Code or Google Antigravity what game you want. It writes it, plays it, looks at the pictures, tests it, and gives you a link that opens the game in Ember Pocket.</p>
+    <p class="lead">Tell Claude Code or Google Antigravity what game you want. It writes it, plays it, looks at the pictures, tests it, and publishes it for you: you get a short link to send to your friends.</p>
   </header>
 
   <main>
-    <h2>Set it up once</h2>
-    <div class="step"><span class="num" aria-hidden="true">1</span><div>
-      <p>You need <a href="https://nodejs.org/">Node</a> (22.13 or newer is best, 18 is the oldest that works) and one of the agents. Make an empty folder, open a terminal in it, and run:</p>
-      <div class="cmd">
-        <label for="cmd-unix">Mac, Linux, Windows 10 or newer</label>
-        <pre id="cmd-unix" tabindex="0">curl -fsSL https://ember.segfault.site/agent/ember-kit.mjs -o ember-kit.mjs &amp;&amp; node ember-kit.mjs init</pre>
-        <button type="button" class="copy" data-for="cmd-unix">Copy</button>
-      </div>
-      <div class="cmd">
-        <label for="cmd-node">No curl? Node only</label>
-        <pre id="cmd-node" tabindex="0">node -e "fetch('https://ember.segfault.site/agent/ember-kit.mjs').then(r=>r.text()).then(t=>require('fs').writeFileSync('ember-kit.mjs',t))" &amp;&amp; node ember-kit.mjs init</pre>
-        <button type="button" class="copy" data-for="cmd-node">Copy</button>
-      </div>
-      <p class="small">It fetches the engine (about 5 MB, kept for later) and writes a first game, its tests, the skills and the settings for both agents. It never overwrites a file you have.</p>
-    </div></div>
+    <h2>One line</h2>
+    <p>Open an empty folder in Claude Code or Google Antigravity (you need <a href="https://nodejs.org/" target="_blank" rel="noopener">Node</a>, 22.13 or newer is best) and paste this. It sets the agent up and tells it what to do:</p>
+    <div class="cmd">
+      <label for="cmd-unix">Mac, Linux, Windows 10 or newer</label>
+      <pre id="cmd-unix" tabindex="0">curl -fsSL https://ember.segfault.site/agent/ember-kit.mjs -o ember-kit.mjs &amp;&amp; node ember-kit.mjs init</pre>
+      <button type="button" class="copy" data-for="cmd-unix">Copy</button>
+    </div>
+    <div class="cmd">
+      <label for="cmd-node">No curl? Node only</label>
+      <pre id="cmd-node" tabindex="0">node -e "fetch('https://ember.segfault.site/agent/ember-kit.mjs').then(r=>r.text()).then(t=>require('fs').writeFileSync('ember-kit.mjs',t))" &amp;&amp; node ember-kit.mjs init</pre>
+      <button type="button" class="copy" data-for="cmd-node">Copy</button>
+    </div>
+    <p class="small">It fetches the engine (about 5 MB, kept for later) and writes a starter game in seven files, its tests and the skills (how to make a game, its music, its look) for both agents. It never overwrites a file you have. Claude Code asks whether this project's "ember" tools may be used: say yes.</p>
+    <div class="cmd">
+      <label for="here">Your agent works on another computer? Open this page there, or give your agent its address</label>
+      <pre id="here" tabindex="0">https://ember.segfault.site/agent/</pre>
+      <button type="button" class="copy" data-for="here">Copy this page's address</button>
+    </div>
 
-    <h2>Ask for a game</h2>
-    <div class="step"><span class="num" aria-hidden="true">2</span><div>
-      <p>Open Claude Code or Antigravity in that folder and say what you want. For example:</p>
-      <ul class="say">
-        <li>Make me a small game about a lighthouse, test it, and give me the link.</li>
-        <li>Make a one-button dodging game where I steer a boat between rocks.</li>
-        <li>Add a second level and a sound when I score, then run the tests.</li>
-      </ul>
-      <p>Claude Code asks whether this project's "ember" tools may be used: say yes. It then still asks before single uses until you allow them for good. Antigravity needs the folder to be trusted first.</p>
-    </div></div>
+    <h2>Then ask for a game</h2>
+    <ul class="say">
+      <li>Make me a small game about a lighthouse and publish it.</li>
+      <li>Make a one-button dodging game where I steer a boat between rocks.</li>
+      <li>Add a second level and a sound when I score, then run the tests.</li>
+    </ul>
+    <p>The agent writes it in several files, plays it and looks at the pictures, writes music and checks it (it cannot hear, so the kit draws the notes for it), tests it with automatic players, and then publishes it. For that it shows you a short code and the page <code>/agent/login</code> of this site: you sign in there, see exactly what it asks for (to publish that ONE game, for one hour) and say yes. Your yes in the browser is the only question you are asked. Then it gives you the short link, <code>?cart=name</code>, to send to anybody.</p>
+    <img src="starter-sheet.png" width="1310" height="321" alt="Four pictures of a small game, taken by the kit while it was played: a glowing flame between tall trees at night, sparks to catch, falling rain, and a small flame after it cashed in its light." >
+    <p class="small">What your agent looks at: four moments of the first game the setup writes (you can also <a href="../#share=1.z.13639.512e1241.vToLb-M20n9lYKBXO1EUvWwndrPX7OPaYnu7H3a3KIrLIaAlyuZFFg2RjuPu7n__MENSohzvqzhc-rBNDofD4byH7welbNZMD2YDvl7w5ixnjR4Eg_vBLA4GWuiKD2aDtxvW3IGoQa84vGGiHgQDXutmP5gN1kzUIa0dBINSVFwNZu_90dng_Bx-RLwh4ZvBI3Q3dQvCtnolmxns5dYbveeNErKeQRxGYeRNqBWvqhlsZH7H9Y1B9IfcAms4MFBrVlVQVmzNcTsGO66hlA1XOjRUKFizO467wUIsl9zsDIpzKLeNXvEmgMVWE6UNEzWUoi4Uwaxlw4EzJap9SPteQ87Uiivcai-3DVRiudIwVOJPDg9AHxspaq0CYHUBDClTK9ArpqFoBFe0DRPNKMBvhIVOYs7BlshU-B1ntIRCgtB_x51p93c_v4B__PLri7cwlDWH_8gFcJav5sAK2kpUHHa4lNHcspE7pAOWyBxZAi6qZL00kELBijUF7pOvWL3koxntAtDdLAAQwUozzc0p8OduJStu0KoVa7gKYCGlNmdGAC3yOwOes6oyh5bIauKcbAre2L02Fdvzxu22czuYCy0kVzNYy3tRLwPImc5Xol6ComsN6C7wt5UugJ1sqqKlnPCQJATt5ZpvdGt2TcXveaXcopXcGa4IDUuu1Yzg821zTxx0aOxaFM-WTzS5YRXXmhMj-D1v9pooJFYIBUXDdm7xalscLN7JplAgjdKovOHcwa63SuS9g-ltzVt2K7lFkZUlsFwLWSu7bNnghFuHkGYEb61ARTA_bxXXwztRFwHkskKxvg7gaQDPAlAbzosRXpq5YLsAzzGMAohGUIpGaafpG5HrbcNRS8V6IxsNNwOfwTeDuTfjXVd_wheK_kzL8f5wy8v-sMe2_oTPGJq5qZeVXLAKNg8zEJMMruAimkP7d37eiWUHu3ewl9G8HUUj4MazuY8hRl2LkzlEKAtyq7s1uWzaRR6uBVf6yDAZlW7cJ1LkdyQIi4Ysk7FPFS-9vVjJH6_tFosadiuRr4wxRBWEWqJSrLv9WVWJenmI5fyc9GfN6j0UjdwoAuw2RrU17P1X-u95f3z_eBz3t-BZdDC-PzJOsnpk3NgAMxFnOOVf6YLld0YcAjKQVgNK2ZBxhQweIINFJfM7FJMfySne1KXRiOEIzp4QG97f1IhVcV4Mx6O5-YX3B1dQSVYMIzeouL61dmLoxjxF_OnN699ePb99-_KPAOIAkgDSAOLRvCeINd0rEw0suN5xbtRPN9v6Ts2sPW9tirUTDXenU3Q8VpNJRhOcc2j3ffX69wDsj9-v3714A2EYjgyZuGwoUESiMERejuC95e-_xL_hyn6_ZXoo4DvIogAEnEMWjebw0Z5es0a350ZNvyU1bYcarrdNDfH8pv5IHJf1LUom8Ry_DEeO2aK0rvcJECVrec9vSUeHo7n5hcIy7HbnleK0bKHrzTAb4SpHkYPBaeO2LVrz4-wK4haGDKCjGH_crrYFDXy8wdDJN3omPPr5wLOE8LrmlvfI1tbPBKCkdRjoPmtYGGtfwE7olcRIRW5z61Y4UKRjwgPyGhiyCOtx62oPOUruzDgjSCIbnpCoU3iDikp6qmC43aCFyqJRYOHHUbugDY8EqrXSvAnxdsqaRm9zua19bXDXuBb1rZhkwws4tcSdQxIFrUh0GEh9b7ebI0jcwnEU2UVODWxkQ5LOmQnmHDeNB51BhJHXn39WPIDYBgEJFHJXb-S2CSAFpSUat7J2OD5zDkdKPI4CSM0ZBoHvysx1vzO6VxUzLw6BBV-Rmz0SjoTesawbteAoBwxD4LVUinR52TClYMEruQug4uyeK2ALibJjTACJCjBr_pUoOB2v005jVwMwdvTQiFVcw2KrVnAFwwc4AfwvhVP6nI7gOxjPO1XZwxNIk1HHqgzOcNkp7BE06ekVAUdwZtCfQ2_dAeQPkMEpAXpASMbQ0bOHExjjJhmcQ9ouR_K1of0Ud_gOLj16NVxdGb22KCe9fTX8AKk3O25n7QDtPra7p4h9Shjh75DArLNbZQ01392SdxsKy-f31gsaa4lK0dTFMM6y0dz6QTOTZHbqcuLpCeJDfbXouut7b5ylWUsYJ6hf5CnN4H5u_KP5FVvs6Qi_9LWv0zB05jaOYNZSCRXAhMKYKJpBzVnTxUUBoM9Eu7Fb8camY2Q7ifhlJXdfIXdsx_ZwBWv2QPrGFoo-H-AMNg-jANzAHgf2IzyA080vw55DMu-2IvKv8ChwZvY9gYsIzmGYJGiu0LOcwAROoWzIp6Arg-9Q7XsSkVdsvaGNHNWIObB-A1UmgPFFgBuNPOnw_JNjgA2s8BI9o-oJLwZvzi3R955X6rlni6vFTQQ7gTi9asVh3k23O5A8_-1vLQNb6SLGwg_Q8ucckkPAvQXcI2DqAfZIoVgAJ7q7pp9nGPG0sVILSVRBFh2Olw-3K9HxyP11mnIEWRs2uGMao_6EwjXkrA3baHgOit1zTHZotuU1_n3s4on24E8gTkkjD0hw6z66EMFPcjqfQZo06xJhA0VhuPO3Nl5xzNw82GRlszeZiGNrNrcHowjdCCN9tcyc4GgrcBfzIzKUuoNYKzY6LmomDvQP7KyaWdCTeBuf-THcQtfDiGKxzQNKNPqMNtxdbLWWtUI_jnkM-nAySQlsN5CSI4cMGIxhARPDHJiC4hXPdX-L2G1xenXglnA2MbN7R0B_NnWzvbXE-079Nw8BTAKIx62FoDvxAPYBRT9xMhl9it99dXSKhYzpfAdq1uQTKogn6HzJIeQnddDFN_jzFBOPOHmkhOWDFQSEOqZyrZh4OtKKvcdODL1J8UzwHveoMkKLFsoYYPzwEDpBjrNW0mNvGonEwlDPJHxBWtH-9yW2p6lt0cGo6YtP1HW68perAolukiKyVoP9DNAdHQsEkzZBw3LdtgG5q2cm2Qso_AtgwZq7AKsuHIYn9cxk3Nscoz2buqKjVaPAFqpICu1eN4NoGk2iEpIsjTIOKcvKMYe0nLAsh8mERWMGUzZO0gtgF9MsY8AveF5GkLE4j3MoLrI0zk8SKMtpkSQnKZTlIkrzkwzKsphMo5MxlGWZLC5OJvhlwS_goiyiMroZ-K7PpE-t28fzDa13hC4b7qpMXiWm_bOxsq1oURlqbuym0qw2hTSMnEuNxcZHUmCz1762eansFUkl5LLWot5yZ5HsrnKDZdaj6bfLvnqltu9Vt5E5LoVDJkmGE4p0E5csu98jX4TxcpuOQH-q4bn2UPloAvrXAVvBNqji8VETdCxsMBQ7N02Uu4ggaGOKUQBp1iO5EjU_AghnWNE4gqBP5SOp-IyltMxpo7QLTDxcVB6nGJb3rNkGCy2tNQ06cxlAnPW4Lpp88SnIXmBIWx4c4aA-cSTQMgFl0oqbOfSY4oWeqAsNZSXyOyyh71ZUvyfjglg8jnMNGNL64dkjGbpEdcKDkb9Cl9Q8FrQYK04eEJyhT2jw4whw2gdGwHNIjgAmo7kRixYrokzhzOPkGDkSQAfhcdUY5Lbc28u1D2vnM-NJAmMUrmEnt1UBS4FpsrPUvC6cUSYMBwlKAHmbYXnyaE-T47dto2QzfAhg7yVqXUXI3brBbvQRRQzq7doUE3rhvYtKe9Ji1mLBYRLZ1Zo_6OHNADtCb65_eQW_v35lLOzjNdPI-HK35umLt-8AgYkEE9QeW3eBa7tl1zO4_un6F28bG_0-IjSOEzqmlfypU8E-stOWBM_N-5QQP0z8avN1gz5JAojTSY-4Z9fvnv0Mb__v-s3LtwE8f_38pxfgeEP7HLp0rzNgZOh3lBEsiq04a2zbB6turo-njJdxGa5ttIRtb-7adGSEgl0jtEbvYNzAP3En0GxBE9g61DNb9am5gpvBj7Tw1fU_X8CCL0V9M6AtexO8Lm4GMGQKcrle81qrETDr-Gra-RbhhqOuEsgLoWXzvfIIMI1NZYIFqmjTTujLFLlKhXm-YLWERlbV3JSWDCt20hJsjrXHpqXZ7FdWY5eu4qyAoWPbCAMVpWDYQEONI8xmRFMEUEIpSr0KQILMNbtHUNZsAiia7VrBMIY7bB4moGrsi2awYjoAhXOsquSOFyNTqG_kDqOkGGN-vlFdxX7BGldMMyyksiXxFmDJ66sY1lIWVzuhdLmtqGR_FdOR1VUU2n9o_XMoZCNYTbk7LDbrAC4QvwrMeTdb1IB7WcEkhGfYwaW7cEVnLSl_A4HVPXdR_Yzf1L6bmwH-01GrNwou4Y7v4TmsZcEtHf6uE8NhjePLisMlLCtRcLiMbmoCA5iGYTgOp-FlGIbTcBx-yGggC5MwDM_Ozs4--BCL8DKkgZAGLYRZexkuwjC8DKfhh7EdmFpcHxBZRlg8iJAGzd9NTZQCNGEYNmEZ4qcMy_CDGdA0UIahGziAwBlNE2dnxyG-jCO0s4Ye1myQ-XjA1B4UPz982wDx57-A46Y2sg-xZVpiPz9860CSfPOSg4EkTJKbOl-RO42iNMrScXZT37Nmb4TPmL8LUrfMyKZssA5fa9IkiKfRpV1gjmVWZLQiMStKUVUOOk2NJhgVsFlCX3fR_BnH6veL4H1f21zZ8lPGemZr6zpfgWJ7ZeqbYuk9OBBqbhox-NQAGlEvFWw3gR1TqzN8HoK9EjO0MjFYJXcmrWvz47qNGu6lyPkwCeCS7EHNh1kUwSnUWFkk7-z_uvS7Il0m2-JJA7hweC6jCIsJ-L_J4TIqibWrMOSI3LJxZH177FYNgl4_3PjDX1-_fjnDtyPGy2ibV-2VeWGCz1a8LqNe8TU3HS1qOG6ok4wz-KwAhqrGTsWOaezPKIYtEOphBNh7QSer7vb0IsbvUcoS_nj925s2m7bprdCBuWbjl7GKSYUldGEh_EI3gv6h3FbVmYkEbRIWQL7ibGNcurk6StTYmn-voKwkvkrC0I2ibUwo7SMdc0SSBt0mmCa_DO1Ti98UNtU_-b6AYOjPdI1nR1u-1HqdUg1p3PV8z8-h_zjDuNkFU-g77eBTM0gH7UafmdFlJWo9sq85IIKh0qKqRtTs82kz3dVZPwHP2Zo37PYB39vQt_2o92rg6Yt_vH7zwi9WmuAa2TVvg4d6i7xQ9NYJ9a60nQPqkcGKKQzaZVXxAijlN2ImtHuAoEdtZOPkA1E52XDoMbEfu46gvVgsEFq4WdsTu3YtsrUo4KkVpgIfrT2jPkb7YgmwL9C0BoWZakwIzw6kn_ARjfTMStR8duSKqaFOHf0kgIsAklEILzEsm4EnBGiN7jhWjkSpiTb6RirxFCpBvZXreb9Lj6-9EGBH7UDkpTkiXT7NPDOC6Da6fvUcGrHZVNwitq1FUVtoB_nTm-u3b2FRscJCYmtD7nhzAPf23etXLyBvmH2DYjCqDbe_PciXf5BtYYVAv1E2ck1iLTfmmrVEga7kbmTOgFVdhdeSV3JrXjo9C-GZxGcdx3WdIsBc1kr7jPXf0vQmiYVuNj6cRVa5yeRwkrjjZtNHS5En3XOgw9mXf7i5sf8KyQoOqv2R5z92lvn09qcWPrX9qdwntT9lH9CUaYJIw8c7ajcZHZlUD5-d3fdnTUuw__zMptzMfi56KXjgve9po2ePT3BFVnLecgeugLW_FnAFi_ZXjkX5ee_YYBtimN-UadI-PjHS1KOWRobmtFQoKLH9_biTuWsZgn3olkteA3LXMmXvQez9FqUDqKVQfLjD3nMURuMAdnv7FU4hDSO_itDjis2dv-nv_BzQY_dz8RqrWOHE79hXQrvNFra96Zet-hjRUhoz1q9X5e2LOzzeOR0Gb0FMsnkfstx3kB7DNAZPRxch2SuMoPKHAIblHstt2LCf0P-TtG0Alnt6RPADfOJ0uX86CjHJQptY0C_EHi5kbdcX-mXBgzuK_8odUTx1UPwje-6ERol6aOVkPIYzn2FxiF2hvlSlrVTFI3zjEEaH9RiDngThMv0Sqz659Isi9N_gaPKXpJ5hpvF5hhrZw4g9zlDqkF8ZaqFjY3LINRLB3YOVT2Ky-UpSeHn4HuXbmDkd_y-4mf4VblKI32en2rFOiZGbPZHMOi4mIxoZf8IUtK9fibcdc-mJRwB0SW7klHbFmfTRzeDboOlXXcDREzIbCD3GOja25cMHsHZz8r-4puwvCT2mYAc2GWM4J_RsoYZ9QzHt3M90BGdoXg45SxjgBwSJL77-6F9Ulyz-RnX5SmbiqSu56_zxOcRZFkbHOo-fZSa-ZO5C2-AwdO12y6vjvj3pe7YozDpup76bz6vPStYhM3BJJXf4fo443DHY5-90ZCMgR8wTch5fd4Of4_XHfsxHqaVJ-W5dz8X-3B-N8dQDvcgxC7oozYfYdxD7oxAaXxUgG-GkF_y5h9kY2TnKTZjnXvR-_Pj_">try that starter game here</a>).</p>
 
-    <h2>Play it</h2>
-    <div class="step"><span class="num" aria-hidden="true">3</span><div>
-      <p>The agent ends with a link. Open it in your browser and the game runs in the Ember Pocket. Nothing is published: the link carries the game itself.</p>
-      <img src="starter-sheet.png" width="978" height="924" alt="Four pictures of a small game, taken by the kit while it was played, each with its tick number: a glowing flame between dark trees, sparks to catch, falling rain, and the whole forest lit by a flash.">
-      <p class="small">Such a sheet is what your agent looks at. This one shows the first game the setup writes, played by a script. <a href="../#share=1.z.5463.a5157ee9.jViLbuM2Fv2VAwNTyDEd6-VH7HHabDtoiwXaxcwAxaIpBpRMxURkyaDo2G4w_764JPVyXOwEk7FMXt7n4blXeR1kpdpxPVgOxC4RapxypQds8DJYBmygpc7FYDn4tOfqGbKA3gp85LIYsIEotDoPloMdl8WtOTtgg0zmohosX7ury8Fkgh9I763Rt8QbdY9FI8IPeluqJc7lobP6IlQly2KJ4Na_9Tsb1Vbk-RL7Mn0W-tEq-m95AFcCHNWO5zmynO8EmeM4Co2sVKLSt9aLCjv-LMgaEvn0JKxlVEIgOyi9FYohOWjjqeKyQCaLTWVkdqUSELyS-fnW2H1AyqutqMjUuTwo5PJpq-FV8m-BE8zHvpSFrhh4sQEnz6ot9JZrbJQUlTHDpRoyejJaTCQ2Dv5EScUftKNLbEpI_T3F_JSXCc-xPy0hZzHWWPgrND-TiVFrstDKnmvZO3_VrJKL9Xq86moIyGIQruBDVigPuj2Tlqo51NGViEpfWTYht-tdJ2X6XKHMkCiTN5u9XGQdWzwTb8-2h2WB41amW1uqTSkqFCW2XO1a-zzPZfF0qWUywbY8YseLMzaq3FdGsDVMWLHp_TP6a9VfP79dJ_tOPPYv1s9X1qu9EJsr6xardiOIaatb0oSnz0-qPBQbhrIQSMucYJeVCoKnW8Q4IUaSl-kzweQHc2Ufi6xAUpbaG2J8b9Lw-liQ1kqIjTcdruw3qh_WyEu-8fx6kZAwc3ZMrcheeSyWKKhaDLuyqhgSrp4ZMqkEvJtiaVN7SLfgtY9PeXmshswkxKre81xoLbzHgT_3Z36GIA54KBDGkR9xhFnMI46Yz_14hpmIeTQFX8zjmEMsRJr5iHmQBik2izgK0psQWTbfhOFNhCxL_Ci9iZFlm9ncv5kiy7IwWdzM6CERCyyyjZ_5j4M6TkqhJwlP_u0tJX6IV1eMP-VfWLvnL1x7Eu8Q-wwSE8T-cIWvLpuaK-3VCpXQB1UgWD0WXx1NUQX3MtUHJZCIrSw2kBqc6IyyaCjiSfGqQiLy8siQC_4iKvCkfBEMWh2K5wpHqSmt9rJUciNMfVv3LAoZLOouS54LjeRQbbGGd8IN6DfCyHzOh3iHqfNfZvDOuEcUUiZcNDHGdGyEM4mGTeiNsI-xVT9B79yF5HvEGBnBjhC54dX-nHGDKRmJMUHUHCf3tfV9RBbe4a7jr8Z6Db-jctazq_EeUWd32uy6BWN96qxHpH1uNOJ7hFi2tcyKuth1WvcnR8L7s2VYS_6GVA1fWuax9G8eidmwxoxWLUORhmtoNC4X4vjFcI8nW8T1xCxkSY7ozJMMqth4QRwP7YHa844mh5BXx3YW6AuMmpMrx3d2J4zd1t3Mqmz0WYsXwHu1pGjPGo0zui2GEe3ieWV50H4LnPZoiJFL2gRT33emHGG7XsGxz3kqICuGmWlVvr9EIbhqex8D8eKLUOfjVig3EJgSGMeJkb7htvAjp5ru-OmLnMUeTyrzecIY-9OQoV4408J5SM7vZPGNshOEq9aUcX9NoWBs7d5g4WMCLwwpJwSpG8wwQqb4Tnh0PsY7RBekk-Z8tzeGaq9JM3Pwo4vOEMaMDA07mN6VL-KLyVwLbLo3iS48f0gF3Z8wXpt73zTR5KB1WVRL-KZzI4AtUIjDHhE25ZFog2OKBDN7bTBHJXKR6r6JoDYxWl9QC-2GdvdcO9Dfjerd3llzK9tk7E8MM4Zg2uTL3NaOwJkh9BmCcHa1L0RNWmrbdUEpMe0tGuK9qZIp2AQhvvuuKT1F0N6qS8meAdNULI3UiDJfRwjIx9rF-uellKnwQoa74Qq6LIQX-34HNj7D_HLhzr_U0iOadstltJ_2vRcPKTaj8B5Bz3t7g0fr2hx9dBTWVBjEDVcGnW0bTMSwqIO5832qDv0363n9f1iQ7lKfCV0gPdgTK7Wobxm5Tvyiw0kEEdP4O-OoeTcwQyi3Q70VflLl0Q3_Ga-0UG3-TAO4t-3KPI8pA1ep3bnTS29Do5RhR6KrPjhti6H-1cFfw8mGkvAe4T8AtTFgqIpa57fg1PGN-TpGyPAGYK7xxf5V-BpWqks-pWov6ELOruK0KfHlponeeOSit9W4NzMuJdzNumaZevGL8Hxmd5sSGJhA5JUw-pp83COI4jcouwqtjeLHDqquzJitKTPQeaYp2QkTN2ZKCutJs_4-7EZL07XymkG1u6VEqjuqumqY-VcLO7-tqmB6lfquQdB6XJfceF6jizX4HDJEcc_lXBbiiiDGiBiuKOh7aY26zvXGzT5Du-Q0vXJBQ2s90QURjXQ9Ft1XQnsNi7OWphmCuJd1qdLknyR77dmYvAihQae9_VcurW3rxlUiVRf01ICsRflkQu8PWS7TZ6EqehHOBa3IylyyTsaFBg0W3av-BkPUNUxgpk9SK1RvgRYEw1VXCGPqRYo-rghHfWESnCC8IhgOVxYWjVZSGWHcyeSUMsLQSnSyWt-3Y6k21cVMx5A2A2kHPM50Sk8HVZXKOzGc67n2h7L4Qn9hMFrpoT8RdarXm5pW3WbSEEJDIa5lGsZ3L4tdTNiW6NTaL72eYNnERW1DtTeZwInisPMMn9USPRLs4cyenfrMzADmtBYn7T0OPv_yAR8ffv0Nf_z-W_ty3D8z9-30UZ_514dPn0HCxgXLodfOEZHP22MPSzz8_PBrx4wj2zeOBkFownRZn9eXt69s1LjQGTiGly3Rvou5t0SrPgwZgmjWc-7Hh88__oJP_3n4-O9PDD_9_tPPH1Dnxtjpcf3g69f_AQ">Play it here</a>.</p>
-    </div></div>
+    <h2>Two games made this way</h2>
+    <p>Each came from one sentence and took a coding agent about fifteen minutes, with nothing but this page to go on.</p>
+    <img src="made-stormwick.png" width="1310" height="321" alt="Four pictures of a lighthouse game: the title, the first night's help text, a beam of light on a ship near rocks, and a ship sailing home.">
+    <img src="made-rooftail.png" width="1310" height="321" alt="Four pictures of a fox running over rooftops at sunset: the title, a jump, collecting letters in the air, and a lit city.">
 
     <h2>Watch it while it is made</h2>
-    <div class="step"><span class="num" aria-hidden="true">4</span><div>
-      <p>Tell your agent "let me watch while you build it". It gives you an address that starts with <code>127.0.0.1</code>: a page that your own computer serves to itself. Open it in a browser on the same computer. The real Ember Pocket shows the game, and each new version comes in by itself while you play. If the agent saves something that does not work yet, you keep playing the version before it.</p>
-      <p>When the game stops with a mistake in it, or you press <b>Send to my agent</b>, the page makes a report: the buttons you pressed since the game started, a picture, and the place of the mistake. Then tell your agent "it crashed" (it does not notice by itself): it fetches the report, presses the same buttons and sees the same mistake. A reload of the page starts the saves of the game again.</p>
-    </div></div>
+    <p>Say "let me watch while you build it". The agent gives you an address that starts with <code>127.0.0.1</code>, a page that your own computer serves to itself. Open it in a browser on the same computer: the real Ember Pocket shows the game and swaps in every save. If the game stops with a mistake, or you press <b>Send to my agent</b>, the page makes a report for it.</p>
 
-    <h2>What the agent can do with it</h2>
+    <h2>How publishing works</h2>
+    <p>When the game is made and tested, the agent asks the site for a short code and tells you to open <code>/agent/login</code> on this site and enter it. <b>You sign in there as always and see exactly what the agent asks for</b>: to publish and update ONE game, by name, for one hour, and nothing else. You say yes or no; without your yes nothing goes out. With it, the agent publishes, and you get a short link (<code>?cart=name</code>) to send to anybody. You can end the pass on that page at any time. If you say no, or have no account, the game is not published: see "Try it before you publish" below.</p>
+    <p><b>Only go on if YOU asked an agent for this.</b> If anybody else, or a page, sent you a code, say no.</p>
+
+    <h2>What the agent can do with the kit</h2>
     <ul>
-      <li><b>check</b> a game and get each problem as file, line and column;</li>
-      <li><b>play</b> it with scripted buttons, take pictures, read values, see the cost of each frame and faults with the line that caused them;</li>
-      <li><b>test</b> it with small test files, the same run every time;</li>
-      <li><b>soak</b> it with many random players to find faults, with the buttons that repeat each one;</li>
-      <li>look things up in the guide, make the <b>link</b>, and serve the <b>live page</b> and read the reports it sends back.</li>
+      <li><b>check</b> a game (file, line, column; a hint when it is one long file or has no music or light), <b>play</b> it with scripted buttons and look at the pictures, <b>test</b> it, <b>soak</b> it with random players;</li>
+      <li><b>music</b>: every tune read with the Music tab's own reader, what is weak in plain words, and a picture of the notes;</li>
+      <li>look things up (<b>docs</b>), serve the <b>live page</b>, and <b>login</b> and <b>publish</b> as above (and a <b>link</b> for a draft, below).</li>
     </ul>
+
+    <h2>Try it before you publish</h2>
+    <p>For a draft, or if you do not want to publish, the agent can make a long link that carries the game itself: it opens in Ember Pocket on whoever's computer it is pasted into, and nothing is uploaded or published by it.</p>
 
     <h2>Is it safe?</h2>
     <ul>
       <li><b>Games</b> run inside the WebAssembly engine. They cannot touch your files, your network or your programs.</li>
-      <li><b>The kit</b> is one program file that runs with your rights, like any program you download. It reads and writes files only in the folder it is run in, and in a cache folder of its own. It downloads from this site and sends nothing: no login, no key, no tracking.</li>
-      <li><b>Downloads</b> are compared with a list of fingerprints. That catches damaged and mixed-up files. The list comes from this site too, so it would not help if the site itself had been changed. A project somebody else made cannot send your kit to another site: only you can name one, and the kit asks before it uses it.</li>
-      <li><b>The live page</b> is served by the kit on 127.0.0.1 only, so other computers cannot reach it. It opens with a one-time address (the key is spent at the first use and then the browser holds a cookie), so other users of this computer cannot open it. Other web sites can link to it, but cannot read it, put it in a frame or send to it. It does not talk to the Market or the score server. The only thing it sends is the report, to the kit on your computer: numbers and a picture, no text. It is not closed to your own computer: other programs and other users there can open the address too, see the game and send a report. It ends with your agent, or after two hours without use.</li>
-      <li><b>Tests</b> are JavaScript that your agent writes and runs. The kit runs them in a separate process that Node locks: it can read only the tests' own folder and the kit, write only pictures, start no programs, and is stopped after a set time.</li>
-      <li><b>What that lock leaves open:</b> before Node 25 it does not cover the network or signals to your other programs. The kit takes the usual ways away, but a test written to get around that could still use them.</li>
-      <li><b>Old Node:</b> Node 18 has no such lock, and tests then run with all your rights. The last line of every test report says what was locked. Use Node 22.13 or newer.</li>
+      <li><b>The kit</b> is one program file that runs with your rights, like any program you download. It reads and writes files only in the folder it is run in, and in a cache folder of its own. It downloads from this site and sends nothing else anywhere, except to publish when you said yes: the pass for that is kept in the kit's own cache folder, outside your project (so git never sees it and no file of a project can reach it; on a Node without the test lock a test can still read it, so use 22.13 or newer), sent to this site only, and ends after an hour. The game then appears in public under your name on the site.</li>
+      <li><b>Downloads</b> are compared with a list of fingerprints. That catches damaged and mixed-up files. The list comes from this site too, so it would not help if the site itself had been changed. A project somebody else made cannot send your kit to another site.</li>
+      <li><b>The live page</b> is served on 127.0.0.1 only and opens with a one-time address, so other computers and other users of this computer cannot open it.</li>
+      <li><b>Tests</b> are JavaScript that your agent writes. The kit runs them in a separate process that Node locks (it reads only the tests' own folder and the kit, writes only pictures, starts no programs, and is stopped after a set time). Node 18 has no such lock: use 22.13 or newer. The last line of every test report says what was locked.</li>
       <li>Your agent's own abilities (writing files, running commands) are your agent's business: the kit neither widens nor limits them.</li>
     </ul>
 
     <h2>Other ways in</h2>
     <ul>
-      <li>Claude Code plugin: <code>/plugin marketplace add ConnorBP/ember-lang</code> then <code>/plugin install ember-pocket@ember-lang</code>.</li>
-      <li>Antigravity can import that plugin with <code>agy plugin install</code>.</li>
-      <li>Everything the kit does is one file, <a href="ember-kit.mjs">ember-kit.mjs</a>. <code>node ember-kit.mjs help</code> lists its commands, and <code>node ember-kit.mjs update</code> brings it up to date.</li>
-      <li>For agents and search tools: <a href="../llms.txt">llms.txt</a>.</li>
+      <li>Claude Code plugin: <code>/plugin marketplace add ConnorBP/ember-lang</code> then <code>/plugin install ember-pocket@ember-lang</code>. Antigravity can import it with <code>agy plugin install</code>.</li>
+      <li>Everything the kit does is one file, <a href="ember-kit.mjs" download>ember-kit.mjs</a>. <code>node ember-kit.mjs help</code> lists its commands, and <code>node ember-kit.mjs update</code> brings it up to date.</li>
+      <li>For agents and search tools: <a href="../llms.txt" download>llms.txt</a>.</li>
     </ul>
   </main>
 
@@ -139,11 +140,13 @@ img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radiu
       if (el) el.textContent = el.textContent.split('https://ember.segfault.site/agent/ember-kit.mjs').join(kit).replace(/init$/, 'init --site ' + site);
     });
   }
+  // the address to open elsewhere: the public one, never that of this computer or of a network at home
+  if (location.protocol === 'https:' && /\.[a-z]{2,}$/i.test(location.hostname) && !/\.(local|lan|home|internal)$/i.test(location.hostname)) document.getElementById('here').textContent = new URL('./', location.href).origin + new URL('./', location.href).pathname;
   var buttons = document.querySelectorAll('button.copy');
   for (var i = 0; i < buttons.length; i++) {
     buttons[i].addEventListener('click', function (ev) {
-      var b = ev.currentTarget, text = document.getElementById(b.getAttribute('data-for')).textContent;
-      var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); };
+      var b = ev.currentTarget, word = b.getAttribute('data-word') || b.textContent, text = document.getElementById(b.getAttribute('data-for')).textContent;
+      var done = function () { b.textContent = 'Copied'; b.setAttribute('data-word', word); setTimeout(function () { b.textContent = word; }, 1500); };
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () { b.textContent = 'Select the text and copy it'; });
       else b.textContent = 'Select the text and copy it';
     });

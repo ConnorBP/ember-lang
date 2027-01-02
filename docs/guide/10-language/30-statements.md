@@ -105,7 +105,7 @@ switch (kind) {
 }
 ```
 
-Case labels must be literal constants: an integer literal (a negative one such as `case -1:` too), a character-width literal, `true` or `false`. You cannot use a `const`-declared name as a case label even though its value is known at compile time. A label outside the range of the switch value's type can never match and is an error (`case 300 can never match: the switch value is u8 (it holds 0 to 255)`).
+Case labels must be constants: an integer literal (a negative one such as `case -1:` too), a character-width literal, `true` or `false`, or the name of a `const` that is a whole number (`const HALL: i64 = 3;` and `case HALL:`; of the file, the namespace or the function). A variable or a sum is not a label. A label outside the range of the switch value's type can never match and is an error (`case 300 can never match: the switch value is u8 (it holds 0 to 255)`).
 
 One case can list several values with `|` and inclusive ranges with `..=`: `case 1 | 2:` and `case 10..=20 | 30:`. Both ends of a range are included (`0..=9` is ten values), and a negative end is written `-5..=-1`. A case that repeats a value an earlier case already handles can never run; sema reports it ("this case can never match: 5 is already handled by an earlier case") when the case uses `|` or `..=`, and prints a warning for a plain repeated value.
 
@@ -194,7 +194,7 @@ fn size_word(n: i64) -> i64 {
 }
 ```
 
-One arm can take several values and ranges. Write the values with `|` and a range as `lo..=hi`; both ends are included, so `0..=9` is ten values. A negative end is `-5..=-1`. Ranges need an integer subject; for an enum or a `bool` list the variants with `|`. A pattern must be a literal (a number, `-number`, `true`/`false`, an enum variant), not a named `const`. A number outside the type of the matched value can never match and is an error (`pattern 300 can never match: the match value is u8 (it holds 0 to 255)`).
+One arm can take several values and ranges. Write the values with `|` and a range as `lo..=hi`; both ends are included, so `0..=9` is ten values. A negative end is `-5..=-1`. Ranges need an integer subject; for an enum or a `bool` list the variants with `|`. A pattern must be a constant: a number, `-number`, `true`/`false`, an enum variant, or the name of a `const` that is a whole number (also as an end of a range: `0..=LAST`). A number outside the type of the matched value can never match and is an error (`pattern 300 can never match: the match value is u8 (it holds 0 to 255)`).
 
 ```ember
 fn grade(score: i64) -> i64 {

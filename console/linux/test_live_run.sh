@@ -59,9 +59,10 @@ run_bin() {
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 GAMES="$(sed -n 's/^games //p' "$REPO_ROOT/console/tests/bundled_games.txt")"   # the number of bundled games: one place
 case "$GAMES" in ''|*[!0-9]*) echo "error: console/tests/bundled_games.txt has no games line" >&2; exit 1 ;; esac
-CARTS_DIR="$REPO_ROOT/console/carts"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ember_live_run.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
+# A private copy: the program keeps saves beside the carts, also the start menu's own.
+CARTS_DIR="$TMP_DIR/carts"; cp -r "$REPO_ROOT/console/carts" "$CARTS_DIR"; rm -f -- "$CARTS_DIR/launcher.epsav"
 
 if [ -n "$ARTIFACTS_DIR" ]; then
     mkdir -p "$ARTIFACTS_DIR"
@@ -197,7 +198,12 @@ way_to() {
     echo "error: $1 is not in the table of games" >&2; exit 1
 }
 
+# The start menu begins on the game it started last and keeps that beside the carts (launcher.epsav in the private copy): before each run that is
+# steered by the tables above it forgets, so that it begins at the first game.
+first_game() { rm -f -- "$CARTS_DIR/launcher.epsav"; }
+
 for idx in "${!CARTS[@]}"; do
+    first_game
     cart="${CARTS[$idx]}"
     spec="${INPUTS[$idx]}"
     cart_saves="$TMP_DIR/saves_$cart"
@@ -231,8 +237,10 @@ else
 
     # 3a. Determinism: SDL2 vs Headless launching homefire from the launcher.
     way_to homefire
+    first_game
     HL_HOME="$(run_bin "$BIN" --headless --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_hl" \
         --seed 42 --ticks 40 --input "$WAY")"
+    first_game
     SDL_HOME="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$TMP_DIR/det_sdl" \
         --width 720 --height 720 --seed 42 --ticks 40 --input "$WAY" \
@@ -249,6 +257,7 @@ else
     #   before t=40: the way to homefire, A at t=$AT -> launch homefire
     #   t=40..66: hold Select+Start (192) for 26 ticks -> return to launcher!
     #   t=70..99: hold Select+Start (192) for 25 ticks in launcher -> clean quit BEFORE t=140!
+    first_game
     CHORD_OUT="$(SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy run_bin "$BIN" \
         --scripts-dir "$CARTS_DIR" --saves-dir "$SDL_SAVES" \
         --width 640 --height 480 --fit --seed 42 --ticks 140 \

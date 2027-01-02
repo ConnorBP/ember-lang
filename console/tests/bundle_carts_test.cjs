@@ -60,12 +60,12 @@ section('a cart directory is written as its bundle, with markers between the par
   eq(thin, Bundle.slim(BUNDLE), 'the bundle');
   assert(/wrote console\/carts\/game.ember \(3 files/.test(r.out), 'says what it wrote: ' + r.out);
 });
-section('a cart that asks for it is joined without its // comments (but for the marks the editor reads), every line in its place', () => {
-  const main = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n// a note\nimport "helper.ember";\nfn two() {}   // the second\n';
+section('a cart that asks for it is joined without its // comments (but for the marks the editor and the Market read), every line in its place', () => {
+  const main = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n// a note\n// @board main time "BEST TIME"\nimport "helper.ember";\nfn two() {}   // the second\n';
   const helper = '// what helps\n// @tune hearth begin  gen=1\n// a note\n// @tune hearth end\n// @map-legend a=1\nfn helper() {  // helps\n  text("http://a // b");  // a link\n  sprite(r"""\n    // no comment\n  """, 1); // done\n  /* a // b\n  c // d */ color(9);   // nine\n}\n';
   const root = repoWith({ game: { 'main.ember': main, 'helper.ember': helper } });
   const r = run(root); eq(r.code, 0, 'exit ' + r.out);
-  const want = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n\n// --- begin import: helper.ember ---\n\n// @tune hearth begin  gen=1\n\n// @tune hearth end\n// @map-legend a=1\nfn helper() {\n  text("http://a // b");\n  sprite(r"""\n    // no comment\n  """, 1);\n  /* a // b\n  c // d */ color(9);\n}\n// --- end import: helper.ember ---\nfn two() {}\n';
+  const want = '// @cart.shell: plus\n// @cart.bundle: bare\n// the game\n\n\n// @board main time "BEST TIME"\n// --- begin import: helper.ember ---\n\n// @tune hearth begin  gen=1\n\n// @tune hearth end\n// @map-legend a=1\nfn helper() {\n  text("http://a // b");\n  sprite(r"""\n    // no comment\n  """, 1);\n  /* a // b\n  c // d */ color(9);\n}\n// --- end import: helper.ember ---\nfn two() {}\n';
   const thin = read(root, 'game');
   eq(Bundle.unslim(thin), want, 'the joined text');
   assert(thin.includes('\n    // no comment\n  """, 1);\n') && thin.includes('\n  c // d */ color(9);\n') && thin.includes('\ntext("http://a // b");\n'), 'only lines that start in code lose their spaces: ' + thin);

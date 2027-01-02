@@ -3,15 +3,22 @@
  *   create(env) -> { open(), resume() }       (env: see app.js, installPublish)
  *   words(status, error, about) -> { text, field, act }      every answer of the server as a sentence that helps
  *   check(fields, about) -> null or { text, field }          the same, before anything is sent
- * What a person typed is kept for each game (env.keep) until the game is published: signing in, closing, an error and a reload lose nothing. */
+ * What a person typed is kept for each game (env.keep) until the game is published: signing in, closing, an error and a reload lose nothing.
+ * A game one has in the Market already opens as its update (known by the address it was sent to or fetched from, or by the address in its own head lines); when only the title is the
+ * same, the person is asked which is meant. The last press of an update asks once more and says what would be lost. A remix of somebody else's game is a new game. */
 (function () {
   'use strict';
   var EP = typeof window !== 'undefined' ? (window.EP = window.EP || {}) : {};
   var API = EP.AuthPublishUi || (typeof require === 'function' ? require('./auth_publish_ui.js') : null);
+  var Words = EP.BoardWords || (typeof require === 'function' ? require('./board_words.js') : null);
 
   var KINDS = [['ARCADE', 'Arcade'], ['ACTION', 'Action'], ['PUZZLE', 'Puzzle'], ['RPG', 'Role playing'], ['MUSIC', 'Music'], ['TOOL', 'Tool'], ['DEMO', 'Demo'], ['GAME', 'Something else']];
   var MAX_TITLE = 32, MAX_LINE = 140, MAX_AUTHOR = 20, MAX_BYTES = 1048576;
-  function kindWord(tag) { var k = KINDS.filter(function (x) { return x[0] === tag; })[0]; return k ? k[1] : String(tag || ''); }
+  // a kind in words; one that is not on the list (an older game, a tool of somebody's own) is written as the others are: FIGHTING, fighting -> Fighting
+  function kindWord(tag) {
+    var t = String(tag || '').trim(), k = KINDS.filter(function (x) { return x[0] === t.toUpperCase(); })[0], w = t.replace(/[_-]+/g, ' ').trim().toLowerCase();
+    return k ? k[1] : w.charAt(0).toUpperCase() + w.slice(1);
+  }
 
   // ---- what is worked out -------------------------------------------------------------------------------------------
   // The Market's letters are plain ones (the handheld's font has no others): accents go, curly quotes and long dashes become straight and short ones.
@@ -54,11 +61,15 @@
     [/^this author name is reserved$/, function (a) { return 'The name ' + (a.name || 'of your account') + ' is kept for the makers of Ember Pocket. Sign in with another account to publish.'; }],
     [/^(invalid version|invalid version_code|version_code must be (strictly )?greater than)/, 'There is a newer version in the Market already, perhaps from another window. Press the button again to publish this one after it.', '', 'again'],
     [/^invalid min_runtime_version$/, 'The line @cart.min_runtime_version in your code needs a whole number, such as 10000.'],
+    [/^@board in line (\d+): (.+)$/, function (a, m) { return 'Line ' + m[1] + ' of your code names a scoreboard, but not so that the Market can read it: ' + m[2] + '.'; }],
     [/^shell must be/, 'Choose the handheld again, under Details.', 'shell'],
     [/(^icon |icon_bmp_base64|base64 icon|\bBMP\b)/, 'The picture did not arrive well. Take another one.', 'picture'],
     [/^official cart (requires|can only be updated with)/, function (a) { return a.title + ' is a game of the Ember Pocket team. Give yours another title.'; }, 'title'],
     [/^(invalid Ed25519 signature|an official release must also be signed|official carts require admin|bootloader releases require)/, 'Official games are not published from this page: they are signed first, with the signing tool.'],
     [/^a community cart of this name is in the store behind/, 'A player\'s game of the same name stands behind this one. Take that one off in Admin first, then publish.'],
+    [/^a cart may have (\d+) shaders, this one has \d+$/, 'A game may have $1 shaders, and this one has more. Join some of them, or take out the ones it does not use.'],
+    [/^names that begin with two underscores are .*: (__\w*)$/, 'The name $1 in the code belongs to the console. Give it a name without the two lines in front, then publish again.'],
+    [/^this agent pass may publish only the game "([^"]*)", as a game$/, 'This yes was given for the game $1 only. Ask for a new one for this game.'],
     [/^cart slug is owned by another author$/, function (a) { return 'Somebody else has a game called ' + a.title + '. Give yours another title.'; }, 'title'],
     [/^this name is kept for a game of the site/, function (a) { return a.title + ' comes with Ember Pocket. Give yours another title.'; }, 'title'],
     [/^this name was used by another cart/, function (a) { return 'There was another game called ' + a.title + ' before. Give yours another title.'; }, 'title'],
@@ -76,7 +87,7 @@
     for (var i = 0; i < WORDS.length; i++) {
       var w = WORDS[i], m = w[0].exec(e);
       if (!m) continue;
-      return { text: typeof w[1] === 'function' ? w[1](a) : w[1].replace('$1', m[1] || ''), field: w[2] || '', act: w[3] || '', known: true };
+      return { text: typeof w[1] === 'function' ? w[1](a, m) : w[1].replace('$1', m[1] || ''), field: w[2] || '', act: w[3] || '', known: true };
     }
     if (status === 401) return words(0, 'sign in to publish', a);
     if (status === 413) return words(0, 'source exceeds max size', a);
@@ -101,6 +112,8 @@
     if (!(f.version_code > 0)) return words(0, 'invalid version_code', about);
     if (!f.source) return words(0, 'empty cart source', about);
     if (about.bytes > MAX_BYTES) return words(0, 'source exceeds max size', about);
+    var boards = Words.boardsOf(f.source);
+    if (boards.error) return words(0, boards.error, about);
     return null;
   }
 
@@ -166,7 +179,9 @@
       if (acc.user && !acc.mine.length) { await env.refreshMine(); acc = env.account(); }
       var b = env.bundle();
       if (!b.ok) { brokenImport(b); return; }
-      dlg = U.open({ title: 'Publish ' + game.title, cls: 'dlg-publish', back: env.backTo(), build: function (body, close, d) { form(body, d, game, b); }, focus: '.pb-title', onClose: function () { dlg = null; keep(); } });
+      var begin = null;
+      dlg = U.open({ title: 'Publish ' + game.title, cls: 'dlg-publish', back: env.backTo(), build: function (body, close, d) { begin = form(body, d, game, b); }, focus: '.pb-title', onClose: function () { dlg = null; keep(); } });
+      begin();
     }
     function brokenImport(b) {
       var r = (b.rows || []).filter(function (x) { return x && x.kind === 'import'; })[0];
@@ -175,26 +190,62 @@
     }
 
     function form(body, d, game, bundled) {
-      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), bytes = new TextEncoder().encode(bundled.text).length;
-      var timer = 0, busy = false, retried = false;
+      var draft = readDraft(game.id), heads = API.parseCartHeaders(bundled.text), named = Words.boardsOf(bundled.text), bytes = new TextEncoder().encode(bundled.text).length;
+      var timer = 0, busy = false, retried = false, asking = false, agreed = '', remix = /^\s*\/\/ remix of /.test(bundled.text);      // (a remix has the head lines of the game it was made from)
+      var head = !remix && API.isValidSlug(heads.slug) ? heads.slug : '', typed = draft.typed !== undefined ? draft.typed : draft.live ? !!draft.news : draft.title !== undefined || draft.line !== undefined;
       // what goes out, typed or worked out
       var v = {
-        title: draft.title !== undefined ? draft.title : plain(heads.title || game.title).slice(0, MAX_TITLE),
+        title: draft.title !== undefined ? draft.title : plain((!remix && heads.title) || game.title).slice(0, MAX_TITLE),
         line: draft.line !== undefined ? draft.line : plain(heads.summary || '').slice(0, MAX_LINE),
         kind: draft.kind || (KINDS.some(function (k) { return k[0] === String(heads.tag || '').toUpperCase(); }) ? heads.tag.toUpperCase() : 'GAME'),
         news: draft.news !== undefined ? draft.news : plain(heads.changelog || '').slice(0, MAX_LINE),
-        slug: draft.slug || (API.isValidSlug(heads.slug) ? heads.slug : ''), shell: draft.shell || '', live: draft.live || '', picture: null
+        slug: draft.slug || head, shell: draft.shell || '', live: draft.live || '', out: draft.out, fresh: !!draft.fresh, was: draft.was || '', picture: null
       };
       if (draft.picture) { try { v.picture = API.base64ToBytes(draft.picture); } catch (e) { v.picture = null; } }
       if (!v.picture) v.picture = env.bestPicture();
 
       function save() {
         clearTimeout(timer); keep = nothing;
-        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, picture: v.picture && !v.letter ? API.bytesToBase64(v.picture) : undefined });
+        writeDraft(game.id, { title: v.title, line: v.line, kind: v.kind, news: v.news, slug: v.slug, shell: v.shell, live: v.live, out: v.out, fresh: v.fresh || undefined, was: v.was || undefined, typed: typed, picture: v.picture && !v.letter ? API.bytesToBase64(v.picture) : undefined });
       }
       function saveSoon() { clearTimeout(timer); timer = setTimeout(save, 250); keep = save; }
       function slug() { return v.live || v.slug || addressOf(v.title); }
-      function owned() { return env.account().mine.filter(function (c) { return c.slug === slug(); })[0] || null; }
+      function mine(address) { return env.account().mine.filter(function (c) { return c.slug === address; })[0] || null; }
+      // the game in the Market this is the next version of, and, when that is not known, one of mine that is called the same
+      function owned() { return v.live ? mine(v.live) : null; }
+      function alike() {
+        var t = plain(v.title).trim().toLowerCase();
+        return v.live ? null : mine(slug()) || env.account().mine.filter(function (c) { return c.kind !== 'bootloader' && String(c.title).toLowerCase() === t; })[0] || null;
+      }
+      // from now on this is the update of o: what nobody typed here is as it is in the Market
+      function adopt(o) {
+        v.live = o.slug; v.fresh = false; v.was = ''; looked = looked && typed;
+        if (!typed) fill(o);
+      }
+      function fill(o) {
+        v.title = o.title || v.title; v.line = o.summary || ''; if (KINDS.some(function (k) { return k[0] === o.tag; })) v.kind = o.tag;
+        inTitle.value = v.title; inLine.value = v.line;
+        Array.prototype.forEach.call(chips.querySelectorAll('input'), function (r) { r.checked = r.value === v.kind; });
+      }
+      var filled = '';
+      function settle() {
+        if (!v.live && !v.fresh && head && mine(head)) adopt(mine(head));
+        var o = owned();
+        if (o && !typed && filled !== o.slug + o.version_code) { filled = o.slug + o.version_code; fill(o); }
+      }
+      // Only the name is the same: is it that game, or a new one?
+      async function which(o) {
+        if (asking) return;
+        asking = true;
+        var a = await U.ask({ title: 'Is it ' + o.title + '?', text: 'You have a game of that name in the Market, version ' + sayVersion(o.version) + '. Is this its next version, or another game?',
+          buttons: [{ label: 'Update that game', value: 'update', kind: 'primary' }, { label: 'It is a new game', value: 'new' }], dismiss: 'Back' });
+        asking = false;
+        if (a.value === 'update') { adopt(o); save(); draw(); toNews(); }
+        else if (a.value === 'new') asNew(o);
+      }
+      function toNews() { if (!document.documentElement.classList.contains('ph')) inNews.focus(); }      // (on a phone the keyboard would come up over it)
+      function asNew(o) { v.was = o.slug; v.live = ''; v.slug = ''; v.out = undefined; v.fresh = true; save(); draw(); ownTitle(o); }
+      function ownTitle(o) { mark('title', 'You have ' + o.title + ' in the Market. Give this one a title of its own: its address is made from it.'); inTitle.focus(); inTitle.select(); }
       function author() { var a = env.account(), o = owned(); return a.user ? (o && o.author && a.user.role === 'admin' ? o.author : a.user.handle.slice(0, MAX_AUTHOR)) : ''; }
       function about() {
         var a = env.account();
@@ -223,7 +274,7 @@
       }
       function textIn(cls, max, value, on) {
         var i = h('input', 'dlg-input ' + cls); i.type = 'text'; i.maxLength = max; i.value = value; i.autocomplete = 'off';
-        i.addEventListener('input', function () { on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
+        i.addEventListener('input', function () { typed = true; on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
         return i;
       }
       // a sentence: the field grows with it; the letters left are said when few are left
@@ -236,10 +287,11 @@
           if (!left.parentNode && i.parentNode) i.insertAdjacentElement('afterend', left);
         }
         i.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
-        i.addEventListener('input', function () { if (/[\r\n]/.test(i.value)) i.value = i.value.replace(/\s*[\r\n]+\s*/g, ' '); fit(); on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
+        i.addEventListener('input', function () { if (/[\r\n]/.test(i.value)) i.value = i.value.replace(/\s*[\r\n]+\s*/g, ' '); typed = true; fit(); on(i.value); say(''); mark(i.dataset.field, ''); draw(); saveSoon(); });
         i.fit = fit;
         return i;
       }
+      var now = h('p', 'pb-now'); now.hidden = true; right.appendChild(now);
       var inTitle = textIn('pb-title', MAX_TITLE, v.title, function (t) { v.title = t; });
       right.appendChild(field('title', 'Title', inTitle));
       var inLine = lineIn(v.line, function (t) { v.line = t; });
@@ -248,26 +300,26 @@
       var inNews = lineIn(v.news, function (t) { v.news = t; });
       inNews.placeholder = 'New levels, a fixed jump...';
       var newsField = field('news', 'What is new?', inNews);
-      right.appendChild(newsField);
+      right.insertBefore(newsField, now.nextSibling);              // (an update: what is new comes first, the rest is as it was)
 
       var pics = h('div', 'pb-pics'), file = h('input', 'sr'); file.type = 'file'; file.accept = 'image/*'; file.tabIndex = -1; file.setAttribute('aria-hidden', 'true');
       var again = U.btn('Take another', '', function () {
         var p = env.picture();
         if (!p) { mark('picture', 'The screen of the game is empty just now. Play a moment, then take it.'); return; }
-        v.picture = p; v.letter = false; mark('picture', ''); draw(); save();
+        v.picture = p; v.letter = false; typed = true; mark('picture', ''); draw(); save();
       });
       again.dataset.field = 'picture';
       var pick = U.btn('Choose a file', '', function () { file.value = ''; file.click(); });
       file.addEventListener('change', function () {
         if (!file.files || !file.files[0]) return;
-        fromFile(file.files[0]).then(function (p) { v.picture = p; v.letter = false; mark('picture', ''); draw(); save(); },
+        fromFile(file.files[0]).then(function (p) { v.picture = p; v.letter = false; typed = true; mark('picture', ''); draw(); save(); },
           function () { mark('picture', 'This browser cannot read that file as a picture. A PNG, JPG or GIF works.'); });
       });
       pics.appendChild(again); pics.appendChild(pick); pics.appendChild(file);
       var picField = h('div', 'pb-field'), picErr = h('p', 'pb-err'); picErr.id = 'pb-picture-err'; picErr.hidden = true; picErr.setAttribute('role', 'alert');
       picField.appendChild(h('span', 'pb-label', 'Picture')); picField.appendChild(pics);
       var TAKEN = env.playsBeside() ? 'From the game as it runs. Play on to a moment you like, then take another.' : 'From the game as it runs.';
-      var picHint = h('p', 'pb-hint', TAKEN), looked = !!draft.picture; picField.appendChild(picHint);
+      var picHint = h('p', 'pb-hint', TAKEN), looked = !!draft.picture && !draft.theirs && typed; picField.appendChild(picHint);
       // an update: the picture the game has in the Market stays; one that has none gets one, and that is said
       function oldPicture(o) {
         if (looked || !o) return;
@@ -282,7 +334,7 @@
       var kinds = h('fieldset', 'pb-field pb-kinds'), chips = h('div', 'chips'); kinds.appendChild(h('legend', 'pb-label', 'Kind of game'));
       KINDS.forEach(function (k) {
         var l = h('label', 'chip-pick'), r = h('input'); r.type = 'radio'; r.name = 'pb-kind'; r.value = k[0]; r.checked = k[0] === v.kind;
-        r.addEventListener('change', function () { v.kind = k[0]; draw(); save(); });
+        r.addEventListener('change', function () { v.kind = k[0]; typed = true; draw(); save(); });
         l.appendChild(r); l.appendChild(h('span', '', k[1])); chips.appendChild(l);
       });
       kinds.appendChild(chips); right.appendChild(kinds);
@@ -298,6 +350,7 @@
       inShell.addEventListener('change', function () { v.shell = inShell.value; mark('shell', ''); save(); draw(); });
       det.appendChild(slugField); det.appendChild(field('shell', 'Handheld', inShell));
       var facts = h('p', 'pb-hint'); det.appendChild(facts);
+      var other = U.btn('', 'quiet', function () { var o = owned(), w = v.was && mine(v.was); if (o) asNew(o); else if (w) { adopt(w); mark('title', ''); save(); draw(); toNews(); } }); other.dataset.act = 'other'; det.appendChild(other);
       if (env.pretendScores) {
         var ps = h('label', 'dlg-choice'), pc = h('input'); pc.type = 'checkbox'; pc.checked = env.pretendScores.get();
         pc.addEventListener('change', function () { pc.checked = env.pretendScores.set(pc.checked); });
@@ -313,7 +366,8 @@
       // ---- the foot: one button that says what happens ----
       var foot = d.foot(), said = h('p', 'pb-said'); said.setAttribute('role', 'status');
       var main = U.btn('Publish', 'main', go); main.dataset.act = 'publish';
-      foot.appendChild(said); foot.appendChild(main);
+      var how = h('p', 'pb-how'); how.hidden = true;             // what the button will do to somebody who is not signed in
+      foot.appendChild(said); foot.appendChild(how); foot.appendChild(main);
       function say(t, kind) { said.textContent = t || ''; said.className = 'pb-said' + (kind ? ' is-' + kind : ''); }
       function mark(key, text) {
         var err = d.card.querySelector('#pb-' + key + '-err'), input = d.card.querySelector('[data-field="' + key + '"]');
@@ -330,7 +384,8 @@
       }
 
       function draw() {
-        var a = env.account(), o = owned(), title = plain(v.title).trim();
+        settle();
+        var a = env.account(), o = owned(), title = plain(v.title).trim(), w = !o && v.fresh && v.was ? mine(v.was) : null;
         oldPicture(o);
         var n = nextVersion(o ? o.version_code : 0);
         cardHost.textContent = '';
@@ -341,21 +396,29 @@
         if (off > 60) { small.appendChild(lc); small.appendChild(h('span', '', 'On the handheld the picture gets the console\'s 16 colours.')); }
         var typed = v.title + v.line + v.news, shown = plain(typed);
         if (typed !== shown && typed.normalize('NFC') !== shown) say('The Market has plain letters only, so a few signs look different there: see the card.');
-        d.title(o ? 'Update ' + o.title + ' (version ' + sayVersion(n.version) + ')' : 'Publish ' + (title || 'your game'));
-        newsField.hidden = !o;
+        d.title(o ? 'Update ' + o.title : 'Publish ' + (title || 'your game'));
+        newsField.hidden = now.hidden = !o;
+        now.textContent = o ? 'Version ' + sayVersion(o.version) + ' is in the Market. This will be version ' + sayVersion(n.version) + '.' : '';
+        other.hidden = !o && !w; other.textContent = o ? 'Publish as a new game instead' : w ? 'It is the next version of ' + w.title + ' after all' : '';
         inLine.fit(); inNews.fit();
         if (document.activeElement !== inSlug) inSlug.value = slug();
         inSlug.readOnly = !!v.live || !!o;
-        facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '');
+        facts.textContent = 'Version ' + sayVersion(n.version) + '. ' + (bundled.included.length === 1 ? '1 file' : bundled.included.length + ' files') + ', ' + about().kb + ' KB.' + (a.user ? ' Published as ' + a.user.handle + '.' : '')
+          + (named.boards.length ? ' Scoreboards: ' + named.boards.map(function (b) { return b.label; }).join(', ') + '.' : '');
         main.textContent = busy ? 'Publishing...' : !a.online ? 'Try again' : a.user ? (o ? 'Publish update' : 'Publish') : 'Sign in to publish';
         main.disabled = busy || (a.online && !a.user && !a.providers.length);
+        how.hidden = !(a.online && !a.user && a.providers.length);
+        how.textContent = how.hidden ? '' : 'You sign in with ' + a.providers.map(function (p) { return p.name; }).join(' or ') + '. What you wrote here stays.';
         if (!said.textContent) {
           if (!a.online) say(OFFLINE.replace('press the button again', 'try again when you are'), 'bad');
           else if (!a.user && !a.providers.length) say('Nobody can sign in on this site, so it cannot publish. Under Details you can save the game as a Market file.', 'bad');
-          else if (env.errors() > 0) say('The code has ' + (env.errors() === 1 ? '1 error' : env.errors() + ' errors') + ': whoever plays it gets that, not the game.', 'bad');
+          else if (o && v.out && o.sha256 && o.sha256 !== v.out.sha && o.version_code > v.out.code) say('The Market has version ' + sayVersion(o.version) + ' already, sent from somewhere else. What you publish here takes its place. To look at it first, open it under My games.', 'bad');
+          else if (env.errors() > 0) say(broken(), 'bad');
           else if (API.hasUnconditionalTickLbSubmit(bundled.text)) say('The game sends a score 60 times a second. Send it once, when a round ends, or the scoreboard will refuse it.', 'bad');
+          else if (named.hint) say('A hint: ' + named.hint + '. If it is only a note, go on.');
         }
       }
+      function broken() { return 'The code has ' + (env.errors() === 1 ? '1 error' : env.errors() + ' errors') + ': whoever plays it gets that, not the game.'; }
       function shellNow() { return v.shell || (heads.shell === 'plus' ? 'plus' : 'pocket'); }
       function payload() {
         var o = owned(), n = nextVersion(o ? o.version_code : 0), p = {
@@ -365,14 +428,45 @@
         return p;
       }
 
+      // The last press of an update asks once more: what happens to those who play it, and what would be lost.
+      var oldText = null;
+      function textOf(o) { if (!oldText || oldText.slug !== o.slug + o.version_code) oldText = { slug: o.slug + o.version_code, text: env.oldText(o).then(function (r) { return r && r.ok ? r.text : ''; }, function () { return ''; }) }; return oldText.text; }
+      async function sure(o, p) {
+        var key = o.slug + o.version_code + p.version, lost = [], V = 'version ' + sayVersion(o.version);
+        if (agreed === key) return true;                // (sent once more after an error: it was said already)
+        main.disabled = true;
+        p.sha256 = await API.sha256Hex(new TextEncoder().encode(p.source));
+        if (env.errors() > 0) lost.push(broken());
+        if (p.sha256 === o.sha256) lost.push('Nothing has changed in the game since ' + V + '.');
+        else {
+          var was = Words.boardsOf(await Promise.race([textOf(o), new Promise(function (ok) { setTimeout(function () { ok(''); }, 4000); })])).boards;
+          was.forEach(function (b) {
+            var is = named.boards.filter(function (x) { return x.board === b.board; })[0];
+            if (!is) lost.push('The scoreboard ' + b.label + ' is gone from it: nobody sees those scores any more.');
+            else if (is.kind !== b.kind) lost.push('The scoreboard ' + b.label + ' counts something else now than in ' + V + ': the scores that are there do not fit it.');
+          });
+        }
+        if (v.out && o.sha256 && o.sha256 !== v.out.sha && o.version_code > v.out.code) lost.push('V' + V.slice(1) + ' was sent from somewhere else, and what is here does not come from it.');
+        if ((o.has_icon || o.icon_url) && v.letter) lost.push('V' + V.slice(1) + ' has a picture, this one has none and gets a letter.');
+        var a = await U.ask({ title: 'Update ' + o.title + '?', text: 'Everybody who opens it gets version ' + sayVersion(p.version) + ' from now on. Its link, scores and stars stay.' + (lost.length ? '\n\n' + lost.join('\n\n') : ''),
+          buttons: [{ label: 'Publish update', value: 'yes', kind: 'primary' }], dismiss: 'Not yet' });
+        main.disabled = false;
+        if (a.value === 'yes') agreed = key;
+        return a.value === 'yes';
+      }
+
       async function go() {
         var a = env.account();
         say('');
         if (!a.online) { main.disabled = true; say('Looking for the Market...'); await env.refreshAccount(); say(''); draw(); return; }
         if (!a.user) { save(); env.signIn(); return; }
-        var p = payload(), no = check(p, about());
+        var like = alike();
+        if (like) { if (v.fresh) ownTitle(like); else which(like); return; }
+        var p = payload(), no = check(p, about()), o = owned();
         if (no) { tell(no); return; }
-        save(); busy = true; draw();
+        save();
+        if (o && !(await sure(o, p))) { main.focus(); return; }
+        busy = true; draw();
         say('Sending ' + p.title + '...');
         var resp = null, doc = null;
         try {
@@ -382,7 +476,7 @@
         } catch (e) { busy = false; say(''); draw(); say(OFFLINE, 'bad'); return; }
         busy = false;
         if (resp.ok && doc && doc.ok && doc.cart) {
-          v.live = doc.cart.slug; v.news = ''; v.slug = ''; save();
+          v.live = doc.cart.slug; v.news = ''; v.slug = ''; v.fresh = false; v.was = ''; typed = false; v.out = { code: doc.cart.version_code || p.version_code, sha: doc.cart.sha256 || p.sha256, here: p.sha256 }; save();
           await env.refreshMine(); env.published(doc.cart);
           done(body, d, doc.cart, v.picture, !!(p.version_code > 10000));
           return;
@@ -397,6 +491,10 @@
       }
 
       draw();
+      return function () {                            // once the window stands
+        if (owned()) { toNews(); textOf(owned()); } else if (env.account().user && alike() && !v.fresh) which(alike());
+        if (env.account().user) env.refreshMine().then(function () { if (!busy && dlg === d && !said.textContent) draw(); });      // (it may have been published from somewhere else meanwhile)
+      };
     }
 
     // ---- it is out ----

@@ -213,6 +213,10 @@ An index may call a function that changes the list: in `parts[spawn()]` the leng
 it pushed can be read at once. Two kinds of list are the exception, and there the length is still read first: a list inside a `*T` box,
 and a list inside an element of a growable list or a value of a map (the call could make that grow, and the element would move).
 
+An index inside such an element, `rooms[0].items[pick()]`, may call a function as well, as long as nothing that runs in it can make
+`rooms` itself longer, or take a key out of it if it is a map. Pushing to another list is fine. Otherwise the compiler refuses the
+line, because the write would go to the place where the element had been; compute the index first: `let i = pick(); rooms[0].items[i] = 5;`.
+
 Keep pools in globals: bounded locals count against the 32 KiB frame budget. Declare a list you change
 with `let mut`; a `const` list cannot be pushed to.
 The frame bytes a `push`, a `for` walk or a map `put` needs are given back when that statement ends, so a function may hold hundreds of them.
@@ -354,7 +358,7 @@ fn buy(name: u8[]) -> bool {
 `m[k]`, `m[k] = v`, `has`, `get`, `remove`, `len`, `clear` and the walk work as for number keys, in the same insertion order on
 every device; a missing key stops with the key in the message (`the map 'price' has no key "ROPE2"`). In a walk, `k` is a
 text that stays valid in its round (you may pass it down or copy it into your own buffer, not return it or keep it in a
-global, and you cannot write through it). Two texts compare with `==` and `!=` by their letters. A lookup costs about one budget unit
+global, and you cannot write through it). Two texts compare by their letters, with `==` and `!=` and, as in a dictionary, with `<`, `<=`, `>` and `>=`. A lookup costs about one budget unit
 per 16 bytes of the key plus a few for the probing, however long or alike the keys are; the letters count against the 16 MiB of the lists
 and maps. Not here: `.em` files and `emit-wasm` (as for every list and map), and a `string` handle as a key (put it into a `u8[..N]` first).
 

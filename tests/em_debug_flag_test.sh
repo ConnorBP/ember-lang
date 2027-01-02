@@ -28,14 +28,14 @@ for variant in plain rawcode; do
     DBG="$WORK/dbg_$variant.em"; REL="$WORK/rel_$variant.em"
     "$CLI" emit-em "$SRC" "$DBG" --debug ${P[@]+"${P[@]}"} >/dev/null 2>&1 || bad "$variant: emit-em --debug"
     "$CLI" emit-em "$SRC" "$REL" ${P[@]+"${P[@]}"} >/dev/null 2>&1 || bad "$variant: emit-em (release)"
-    expect_rc "$variant: debug .em without --debug is refused" 2 "compiled with --debug" "$CLI" run --load-em "$DBG"
-    expect_rc "$variant: debug .em with --debug runs" 42 "" "$CLI" run --load-em "$DBG" --debug
-    expect_rc "$variant: release .em without --debug runs" 42 "" "$CLI" run --load-em "$REL"
-    expect_rc "$variant: release .em with --debug is refused" 2 "compiled without --debug" "$CLI" run --load-em "$REL" --debug
+    expect_rc "$variant: debug .em without --debug is refused" 2 "compiled with --debug" "$CLI" run --allow-raw-em --load-em "$DBG"
+    expect_rc "$variant: debug .em with --debug runs" 42 "" "$CLI" run --allow-raw-em --load-em "$DBG" --debug
+    expect_rc "$variant: release .em without --debug runs" 42 "" "$CLI" run --allow-raw-em --load-em "$REL"
+    expect_rc "$variant: release .em with --debug is refused" 2 "compiled without --debug" "$CLI" run --allow-raw-em --load-em "$REL" --debug
     # run --emit-em shares the writer path
     RUNEM="$WORK/runemit_$variant.em"
     "$CLI" run "$SRC" --debug --emit-em "$RUNEM" ${P[@]+"${P[@]}"} >/dev/null 2>&1 || bad "$variant: run --emit-em --debug"
-    expect_rc "$variant: run --emit-em --debug output needs --debug" 2 "compiled with --debug" "$CLI" run --load-em "$RUNEM"
+    expect_rc "$variant: run --emit-em --debug output needs --debug" 2 "compiled with --debug" "$CLI" run --allow-raw-em --load-em "$RUNEM"
 done
 
 # The header bit and the IR must agree: a debug module (it carries IntOverflowCheck
@@ -44,7 +44,7 @@ OVF="$LANGDIR/runtime_trap_math_ovf_enum_rt2_debug.ember"
 TAMP="$WORK/tampered_ovf.em"
 if "$CLI" emit-em "$OVF" "$TAMP" --debug >/dev/null 2>&1; then
     printf '\000' | dd of="$TAMP" bs=1 seek=8 count=1 conv=notrunc 2>/dev/null
-    expect_rc "an IntOverflowCheck module with a cleared debug bit is refused" 2 "IntOverflowCheck" "$CLI" run --load-em "$TAMP"
+    expect_rc "an IntOverflowCheck module with a cleared debug bit is refused" 2 "IntOverflowCheck" "$CLI" run --allow-raw-em --load-em "$TAMP"
 else
     bad "emit-em --debug of the overflow program"
 fi

@@ -6,6 +6,7 @@
 
 #include "display_core.hpp"
 #include "alsa_hw.hpp"
+#include "alsa_out.hpp"
 #include "pocket_audio.hpp"
 #include "pocket_filters.hpp"
 #include "pocket_backend.hpp"
@@ -25,6 +26,7 @@
 #include "pad_map.hpp"
 #include "save_format.hpp"
 #include "blob_store.hpp"
+#include "cart_store.hpp"
 #include "shell_raster.hpp"
 
 #include <algorithm>
@@ -43,6 +45,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -103,7 +106,7 @@ static int sdl_default_device_rate() {   // 0 = unknown
 
 // EMBER_POCKET_AUDIO_RATE (32000..96000, or auto), else the default device's rate when SDL can tell, else 48000 (ALSA's
 // dmix default, PulseAudio, PipeWire, and most WASAPI and CoreAudio devices).
-static RatePick pick_audio_rate(bool quiet) {
+static RatePick pick_audio_rate(bool quiet, bool ask_sdl) {
     if (const char* e = std::getenv("EMBER_POCKET_AUDIO_RATE"); e && *e && std::strcmp(e, "auto") != 0) {
         char* end = nullptr;
         const long v = std::strtol(e, &end, 10);
@@ -113,7 +116,7 @@ static RatePick pick_audio_rate(bool quiet) {
                          AudioScheduler::kMinRate, AudioScheduler::kMaxRate);
         }
     }
-    const int d = sdl_default_device_rate();
+    const int d = ask_sdl ? sdl_default_device_rate() : 0;      // (SDL can only tell once its audio runs)
     if (d >= AudioScheduler::kMinRate && d <= AudioScheduler::kMaxRate) return {d, false, "sdl-default"};
     return {48000, false, "default"};
 }
@@ -132,16 +135,53 @@ static int pick_audio_buffer(bool quiet) {
     return 512;
 }
 
+// The format asked of the device. On the handhelds the sound goes through ALSA's plug, which turned our mono floats into the card's stereo whole numbers one
+// sample at a time; there the synth does it itself, four at a time and with the same rounding (kern::stereo32). EMBER_POCKET_AUDIO_FORMAT=float|s32 overrides;
+// a device that refuses 32-bit stereo gets the floats as before.
+static bool pick_audio_s32() {
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_FORMAT"); e && *e) return std::strcmp(e, "s32") == 0;
+#if defined(__aarch64__) && defined(__linux__)
+    const char* drv = SDL_GetCurrentAudioDriver();
+    return drv && std::strcmp(drv, "alsa") == 0;
+#else
+    return false;
+#endif
+}
+
+// Whether the synth writes to ALSA itself (alsa_out.hpp) instead of through SDL. EMBER_POCKET_AUDIO_OUT=alsa|sdl says it; without it SDL is the way
+// until somebody has tried the volume keys and a headset with the other one (docs/LINUX_HANDHELD.md). Switched on here, it holds for the ARM
+// handhelds, unless SDL was told to take another driver or a sound server is there, which SDL would prefer to ALSA as well.
+static constexpr bool kDirectByDefault = false;
+static bool pick_audio_direct() {
+#if defined(__linux__)
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_OUT"); e && *e) return std::strcmp(e, "alsa") == 0;
+#if defined(__aarch64__)
+    if (!kDirectByDefault) return false;
+    if (const char* e = std::getenv("SDL_AUDIODRIVER"); e && *e && std::strcmp(e, "alsa") != 0) return false;
+    if (const char* e = std::getenv("EMBER_POCKET_AUDIO_FORMAT"); e && std::strcmp(e, "float") == 0) return false;      // (only SDL's way has the floats)
+    if (const char* e = std::getenv("PULSE_SERVER"); e && *e) return false;
+    std::string run = "/run";
+    if (const char* e = std::getenv("XDG_RUNTIME_DIR"); e && *e) run = e;
+    for (const std::string& q : {run + "/pulse/native", std::string("/run/pulse/native"), std::string("/var/run/pulse/native")}) if (access(q.c_str(), F_OK) == 0) return false;
+    return true;
+#endif
+#endif
+    return false;
+}
+
 struct AudioSynth {
     std::unique_ptr<ember::pocket::EmberLaneFilters> filters;   // the music's lane filters (Ember scripts); declared before sched: it outlives it
     int logged_trips = 0;      // the cut trips already reported on stderr
     std::unique_ptr<AudioScheduler> sched;   // made once the device is open, at the obtained rate (never with --no-audio)
     SDL_AudioDeviceID dev = 0;
+    std::unique_ptr<ember::pocket::AlsaOut> direct;   // the synth's own way to ALSA; then SDL's audio is not even started (dev stays 0)
     int requested = 0;
     const char* rate_source = "";            // env | sdl-default | default | fallback
     SDL_AudioSpec have{};
     int hw_rate = 0;                         // ALSA: the hardware stream's rate (0 = unknown)
     bool hw_own = false;                     // hw_rate is this process's stream (false: a hardware stream, maybe another process's)
+    bool s32 = false;                        // the device takes 32-bit whole numbers in stereo (pick_audio_s32); else mono floats
+    float block[1024];                       // s32: the samples of one callback (or a part of it) before they are turned
 
     int scheduler_rate() const { return sched ? sched->sample_rate() : 0; }
 
@@ -159,12 +199,53 @@ struct AudioSynth {
 #endif
     }
 
+    // ALSA without SDL (alsa_out.hpp): the device SDL would open, at its own rate. False: nothing is open.
+    bool init_direct(bool quiet) {
+        ember::pocket::AlsaApi api;
+        if (!api.load()) return false;
+        const RatePick pick = pick_audio_rate(quiet, false);
+        const char* name = std::getenv("AUDIODEV");
+        const std::string device = name && *name ? name : "default";
+        auto out = std::make_unique<ember::pocket::AlsaOut>();
+        std::vector<alsa_hw::Stream> before;
+#ifdef __linux__
+        before = alsa_hw::snapshot();
+#endif
+        const int period = pick_audio_buffer(quiet);
+        if (!out->open(api, device, pick.rate, period)) return false;
+        requested = pick.rate;
+        rate_source = pick.source;
+        read_hw_rate(before);
+        if (!pick.forced && hw_own && hw_rate != out->rate() && hw_rate >= AudioScheduler::kMinRate && hw_rate <= AudioScheduler::kMaxRate) {
+            // the card runs at another rate: asked for that one, nothing between the synth and the card resamples (see init())
+            const int first_hw = hw_rate;
+            auto again = std::make_unique<ember::pocket::AlsaOut>();
+            out->stop();
+            if (again->open(api, device, first_hw, period)) { out = std::move(again); requested = first_hw; rate_source = "alsa-hw"; hw_rate = first_hw; }
+            else if (!out->open(api, device, pick.rate, period)) return false;
+        }
+        s32 = true;
+        have = SDL_AudioSpec{};
+        have.freq = out->rate();
+        have.samples = Uint16(out->block());
+        make_synth(out->block() / 2);      // (the scheduler reckons with two blocks at once, as SDL's callbacks come; here every block waits for its room)
+        direct = std::move(out);
+        direct->start(sched.get());
+        return true;
+    }
+
     bool init(bool quiet) {
-        const RatePick pick = pick_audio_rate(quiet);
+        if (pick_audio_direct()) {
+            if (init_direct(quiet)) return true;
+            if (!quiet) std::fprintf(stderr, "audio: ALSA could not be opened directly; SDL's way is taken\n");
+        }
+        if (!SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return false;
+        const RatePick pick = pick_audio_rate(quiet, true);
         SDL_AudioSpec want{};
         want.freq = pick.rate;
-        want.format = AUDIO_F32SYS;
-        want.channels = 1;
+        s32 = pick_audio_s32();
+        want.format = s32 ? AUDIO_S32SYS : AUDIO_F32SYS;
+        want.channels = s32 ? 2 : 1;
         want.samples = Uint16(pick_audio_buffer(quiet));
         want.callback = &AudioSynth::sdl_callback;
         want.userdata = this;
@@ -175,6 +256,12 @@ struct AudioSynth {
         before = alsa_hw::snapshot();   // the driver name is only known once a device is open: snapshot unconditionally (cheap)
 #endif
         dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, pick.forced ? 0 : SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        if (dev == 0 && s32) {
+            s32 = false;
+            want.format = AUDIO_F32SYS;
+            want.channels = 1;
+            dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, pick.forced ? 0 : SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+        }
         if (dev != 0 && (have.freq < AudioScheduler::kMinRate || have.freq > AudioScheduler::kMaxRate)) {
             SDL_CloseAudioDevice(dev);   // e.g. a 192 kHz mix format: let SDL convert from 48 kHz instead
             want.freq = 48000;
@@ -214,21 +301,26 @@ struct AudioSynth {
                 }
             }
         }
+        make_synth(have.samples);
+        SDL_PauseAudioDevice(dev, 0);
+        return true;
+    }
+    // The synth at the device's rate (have.freq), with its filters; `block` is how many samples the device asks for at once.
+    void make_synth(int block) {
         if (warm) warm->join();   // the wavetables of the rate are built by now when it is the one guessed
         ember::lt_event("sched_begin");
         sched = std::make_unique<AudioScheduler>(have.freq);   // the tables are built here: main thread, device still paused
         ember::lt_event("sched_end");
         const char* ev = std::getenv("EMBER_POCKET_EVEN_AUDIO");
         if (ev && std::strcmp(ev, "0") == 0) sched->even = false;
-        sched->set_buffer_samples(have.samples);
+        sched->set_buffer_samples(block);
         ember::lt_event("filters_begin");
         start_filters(have.freq);
         ember::lt_event("filters_end");
-        SDL_PauseAudioDevice(dev, 0);
-        return true;
     }
 
     void shutdown() {
+        if (direct) direct->stop();
         if (dev != 0) {
             SDL_CloseAudioDevice(dev);
             dev = 0;
@@ -237,12 +329,16 @@ struct AudioSynth {
 
     void clear_voices() { if (sched) { sched->clear_voices(); } }
     // The device stops (a message screen is up, or the system sent the program to the background) and goes on from the same sample.
-    void pause(bool on) { if (dev != 0) SDL_PauseAudioDevice(dev, on ? 1 : 0); }
+    void pause(bool on) {
+        if (direct) direct->hold(on);
+        if (dev != 0) SDL_PauseAudioDevice(dev, on ? 1 : 0);
+    }
 
     // The tune text's filter lines (docs/planning/plan_FILTER_LAB.md 6.1): the Ember filter scripts, made into machine
-    // code at build time (nothing is compiled at start), called from the audio thread. The handheld (aarch64) takes Quality 0 and
-    // ONE lane (the ANS13 measured 45 percent of a core for one lane, and two tripped the safety cut within 0.4 s); the first to
-    // sound is filtered, and a tune puts its bass first, then lead, then arp. EMBER_POCKET_FILTERS=0
+    // code at build time (nothing is compiled at start), called from the audio thread. Every machine filters all three lanes, as the web
+    // does; the handheld (aarch64) takes Quality 0. (Until 2027-01 it took ONE lane, when a lane cost 45 percent of its core: a tune with a filter on
+    // its lead or arp was up to 8 dB off the web's in some bands. A lane now takes 15 to 75 million instructions a second there, by the filter.) With fewer
+    // lanes the bass goes first, then lead, then arp. EMBER_POCKET_FILTERS=0
     // plays every tune dry, EMBER_POCKET_FILTER_QUALITY=0|1 and EMBER_POCKET_FILTER_LANES=1..3 override.
     // The settings of the lane filters, from the build and the environment (0 lanes: no filters at all).
     static void filter_plan(int& quality, int& lanes) {
@@ -250,7 +346,7 @@ struct AudioSynth {
         const char* off = std::getenv("EMBER_POCKET_FILTERS");
         if (off && std::strcmp(off, "0") == 0) return;
 #if defined(__aarch64__)
-        quality = 0; lanes = 1;
+        quality = 0; lanes = 3;
 #else
         quality = 1; lanes = 3;
 #endif
@@ -308,10 +404,11 @@ struct AudioSynth {
     }
 
     void queue_events(const int32_t* aq, int count, int music_from, int64_t frame, int backlog) {
-        if (dev == 0 || !sched) return;
+        if ((dev == 0 && !direct) || !sched) return;
         sched->queue(aq, count, music_from, frame, backlog, ec_audio_filters(), ec_audio_mix());
-        const auto ti = sched->trip_info();   // one lock hold, not four: the callback must find the lock free
-        if (ti.trips != logged_trips) {
+        if (direct) direct->wake();
+        if (sched->trips_now() != logged_trips) {   // (asked without the lock: a block in work would hold the game up)
+            const auto ti = sched->trip_info();
             logged_trips = ti.trips;
             std::fprintf(stderr, "audio: the filters took too much of the audio time (%.0f%%) at %.1f s; every lane plays dry %s\n",
                          100.0 * ti.load, ti.last_trip_s,
@@ -322,13 +419,18 @@ struct AudioSynth {
     static void sdl_callback(void* userdata, Uint8* stream, int len) {
         if (!userdata || !stream || len <= 0) return;
         auto* self = static_cast<AudioSynth*>(userdata);
-        const int n = len / int(sizeof(float));
+        const int frame = self->s32 ? 2 * int(sizeof(int32_t)) : int(sizeof(float)), n = len / frame;
         const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         if (!self->sched) { std::memset(stream, 0, size_t(len)); return; }
         self->sched->note_callback(n, ns);
-        self->sched->render(reinterpret_cast<float*>(stream), n);
-        if (n * int(sizeof(float)) < len) std::memset(stream + n * sizeof(float), 0, size_t(len) - size_t(n) * sizeof(float));
+        if (!self->s32) self->sched->render(reinterpret_cast<float*>(stream), n);
+        else for (int i = 0; i < n; i += int(std::size(self->block))) {
+            const int m = std::min(n - i, int(std::size(self->block)));
+            self->sched->render(self->block, m);
+            ember::pocket::kern::stereo32(self->block, reinterpret_cast<int32_t*>(stream) + 2 * i, m);
+        }
+        if (n * frame < len) std::memset(stream + n * frame, 0, size_t(len - n * frame));
     }
 };
 
@@ -437,8 +539,8 @@ struct InputState {
             case SDL_SCANCODE_X:      case SDL_SCANCODE_K: bit = kBtnB;      break;
             case SDL_SCANCODE_RETURN:                      bit = kBtnStart;  break;
             case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: bit = kBtnSelect; break;
-            case SDL_SCANCODE_C: bit = kPadX;  break;
-            case SDL_SCANCODE_V: bit = kPadY;  break;
+            case SDL_SCANCODE_C: case SDL_SCANCODE_U: bit = kPadX; break;   // (U I lie above J K: W A S D and these are two whole hands, like the arrows and Z X C V)
+            case SDL_SCANCODE_V: case SDL_SCANCODE_I: bit = kPadY; break;
             case SDL_SCANCODE_Q: bit = kPadL1; break;
             case SDL_SCANCODE_E: bit = kPadR1; break;
             case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_G: bit = kPadL3; break;   // sprint (the left stick's click)
@@ -589,7 +691,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     Uint32 init_flags = SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
-    if (!opt.no_audio) init_flags |= SDL_INIT_AUDIO;
+    if (!opt.no_audio && !pick_audio_direct()) init_flags |= SDL_INIT_AUDIO;      // (else AudioSynth::init starts it, if it is needed after all)
     ember::pocket::AudioSynth::AudioWarm audio_warm;   // (declared before the display gate: the thread works while the menu lets go of the screen)
     if (!opt.no_audio) audio_warm.start();
     if (!opt.display_gate.empty()) {
@@ -649,7 +751,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     // still gets its GL context and shows the flat look through it, so the row can go on to crisp, soft and glow without a restart.
     if (opt.look != ember::display::kLookOff || opt.look_stored) {
         std::string stage, reason;
-        {   // saved GPU programs: the display's own seven and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
+        {   // saved GPU programs: the display's own six and the shader pipeline's two are loaded from them before the window's first picture (EMBER_SHADER_CACHE=off: none)
             const char* sc0 = std::getenv("EMBER_SHADER_CACHE");
             const std::string cache_root = !opt.cache_dir.empty() ? opt.cache_dir
                 : (!opt.saves_dir.empty() ? std::filesystem::path(opt.saves_dir).parent_path().string() : std::string());
@@ -658,6 +760,23 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 glp.set_program_dir(dir);   // (no build date in the key: an update that changes no text keeps the saved files)
             }
         }
+        glp.set_device(device_number());
+        { const std::string b = program_build(); glp.set_build(b.empty() ? 0 : ember::display::fnv1a32(reinterpret_cast<const uint8_t*>(b.data()), b.size())); }
+        {   // The settings screen's word. A new trial is asked for once: the file says `try` again before it begins, so that the start after one that hung reads what that one left.
+            bool anew = opt.glow == "again" && !std::getenv("EMBER_HALO_MOST");
+            if (anew) {
+                ember::pocket::SettingsFile f;
+                const std::string path = ember::pocket::settings_path(opt.saves_dir);
+                ember::pocket::load_settings(path, &f);
+                ember::pocket::StoredSettings st;
+                const char* word = std::getenv("EMBER_HALO");
+                st.glow = word && std::strcmp(word, "try") == 0 ? "old" : "try";   // (where ember.conf has the trial on, it is off again when the line goes)
+                anew = ember::pocket::save_settings(path, st, f);
+            }
+            glp.set_trial(opt.glow == "try" || opt.glow == "again", anew);
+        }
+        glp.set_before_restart(&ember::pocket::forget_marker);   // (the driver hangs, not the cart's code)
+        ember::pocket::set_crash_note(&ember::display::WayKeeper::crashed);
         use_gl = glp.open("Ember Pocket", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, init_w, init_h, win_flags, stage, reason);
         if (use_gl) {
             int dw = 0, dh = 0;
@@ -835,6 +954,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         std::printf("DISPLAY gles2 renderer=%s version=%s rgb=%d%d%d highp=%d vsync=%d bloom=%d max_tex=%d\n", tok(gi.renderer).c_str(),
                     tok(gi.version).c_str(), glp.rgb[0], glp.rgb[1], glp.rgb[2], gi.highp ? 1 : 0, glp.vsync ? 1 : 0,
                     gi.bloom_ok ? 1 : 0, gi.max_tex);
+        std::printf("DISPLAY halo=%s%s%s%s\n", glp.dg.way() == ember::display::Way::Dispatch ? "dispatch" : glp.dg.halo_cpu() ? "processor" : glp.dg.way() == ember::display::Way::Seven ? "seven passes" : "passes",
+                    glp.dg.way_why().empty() ? "" : " (", glp.dg.way_why().c_str(), glp.dg.way_why().empty() ? "" : ")");
         std::fflush(stdout);
     }
 
@@ -847,9 +968,9 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             if (!opt.quiet) {
                 // rate= is the scheduler's (what the synth renders at), have= what SDL reports, hw= the ALSA hardware
                 // stream's own rate (0 = not known): all three equal means nothing resamples. buffer= is the callback size.
-                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d\n", SDL_GetCurrentAudioDriver(),
+                std::printf("AUDIO driver=%s rate=%d requested=%d have=%d hw=%d source=%s buffer=%d format=%s out=%s\n", synth.direct ? "alsa" : SDL_GetCurrentAudioDriver(),
                             synth.scheduler_rate(), synth.requested, synth.have.freq, synth.hw_rate, synth.rate_source,
-                            int(synth.have.samples));
+                            int(synth.have.samples), synth.s32 ? "s32x2" : "f32", synth.direct ? "direct" : "sdl");
                 std::fflush(stdout);
                 if (synth.hw_rate != 0 && synth.hw_rate != synth.scheduler_rate()) {
                     if (synth.hw_own) {   // the game's own stream (a forced EMBER_POCKET_AUDIO_RATE, or a hardware rate outside the synth's range)
@@ -1066,7 +1187,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
         if (swap) {
             const uint64_t sw0 = SDL_GetPerformanceCounter();
-            SDL_GL_SwapWindow(win);
+            glp.swap();
             { static bool once = false; ember::lt_event_once("first_swap", once); }
             glp.sg.pace_leave();
             const uint64_t sw1 = SDL_GetPerformanceCounter();
@@ -1168,6 +1289,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto vox_gpu_frame = [&]() {
         if (!ec_vox_info(0)) return;
         const double tv0 = draw_trace ? tnow() : 0.0;
+        static const bool parts = [] { const char* e = std::getenv("EMBER_VOX_RECTS"); return !(e && std::string(e) == "0"); }();   // (measuring: 0 sends whole pieces, as before)
+        ec_vox_rects(parts ? 1 : 0);
         const int nops = ec_vox_plan(vox_budget);
         if (draw_trace) { dtr.up_calls += ec_vox_stat(0); dtr.up_bytes += ec_vox_stat(1); }
         std::vector<ember::display::ShaderGl::VoxOp> ops(static_cast<size_t>(nops));
@@ -1213,7 +1336,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     };
     if (use_gl && glp.sg.ready()) ec_shade_host(1);   // gpu() answers 1 from the cart's first tick on
     // The shader guard's news for the player (the same words go to stderr as before): once for each start of a cart, never again over the
-    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: the chip would not build them.
+    // running game. kind 0: the graphics stopped the machine last time (TRY AGAIN lifts the lock); 1: too slow here; 2: they could not be built (by the chip or by us).
     std::string notice_key;
     auto shader_notice = [&](int kind, const std::string& key) {
         if (key == notice_key) return;
@@ -1222,7 +1345,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         m.title = "NO GRAPHICS";
         m.add(kind == 0 ? "This game is drawn without its graphics, because they stopped the device last time."
               : kind == 1 ? "This game is drawn without its graphics, because they ran too slowly on this device."
-                          : "This game is drawn without its graphics, because the graphics chip would not build them.");
+                          : "This game is drawn without its graphics, because they could not be built here.");
         if (kind == 0) m.add("Try again to switch them on, or carry on without them.", Tone::Dim);
         else m.add("The game itself plays as before.", Tone::Dim);
         if (kind == 0) m.choices.push_back({"TRY AGAIN", kMsgUserBase});
@@ -1635,7 +1758,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     auto do_swap = [&]() {
         const bool over_stop = mscreen.active() && msg_kind == 1;
         std::string diag;
-        const int rc = hot_swap_cart(current, diag, watch_cold);
+        const int rc = hot_swap_cart(current, diag, opt.saves_dir, watch_cold);
         if (!opt.quiet) {
             std::printf("SWAP rc=%d kept=%d added=%d reset=%d\n", rc, ec_stat(7), ec_stat(8), ec_stat(9));
             if (rc < 0 || !diag.empty()) std::fwrite(diag.data(), 1, diag.size(), stdout);
@@ -1660,6 +1783,12 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         }
     };
     // ---- the settings screen (opened from the pause screen with SELECT, or F2) ----
+    // The trial of the display (plan_DISPLAY 19.2): what it says now is how many steps the glow takes; what is asked for here begins with the next start. The chip that was measured has nothing to
+    // ask for, and where EMBER_HALO says the way the file has no voice.
+    std::string glow_next;
+    const char* glow_word = std::getenv("EMBER_HALO");
+    const bool glow_asks = !(glow_word && *glow_word && std::strcmp(glow_word, "try") != 0) && !(use_gl && glp.dg.known());
+    const bool glow_on = opt.glow == "try" || opt.glow == "again" || (glow_word && std::strcmp(glow_word, "try") == 0);
     auto settings_view = [&]() {
         SettingsView v;
         v.volume = volume_now;
@@ -1667,6 +1796,8 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
         v.border = border_now == sh::Border::Handheld ? "handheld" : "full";
         v.calm = calm_now;
         v.speed = speed_now;
+        v.glow_steps = !use_gl ? 0 : glp.dg.halo_by_processor() ? -1 : glp.dg.way() == ember::display::Way::Dispatch ? 1 : glp.dg.way() == ember::display::Way::Three ? 3 : 7;
+        v.glow_next = glow_next;
         return v;
     };
     auto persist_settings = [&](int row) {   // only the row that changed: a start script's one-off choice (--calm, an environment variable) is not stored by touching another row
@@ -1680,6 +1811,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             case kSetBorder: st.border = border_now == sh::Border::Handheld ? "handheld" : "full"; break;
             case kSetCalm: st.calm = calm_now; break;
             case kSetSpeed: st.speed = speed_now; break;
+            case kSetGlow: st.glow = glow_next == "again" ? "again" : glow_next == "old" || (opt.glow != "try" && opt.glow != "again") ? "old" : "try"; break;
             default: return;
         }
         std::error_code mk;
@@ -1719,6 +1851,15 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
                 speed_now = !speed_now;
                 model.mark_dirty();
                 break;
+            case kSetGlow: {   // as it is, a new trial, and, when the trial is on by the file, the old way again
+                if (!glow_asks) return;
+                const int n = glow_on && !(glow_word && *glow_word) ? 3 : 2, at = glow_next.empty() ? 0 : glow_next == "again" ? 1 : 2;
+                const int to = (at + (delta > 0 ? 1 : n - 1)) % n;
+                glow_next = to == 0 ? "" : to == 1 ? "again" : "old";
+                if (!opt.quiet) { std::printf("SETTING glow next=%s\n", glow_next.empty() ? "as it is" : glow_next.c_str()); std::fflush(stdout); }
+                persist_settings(row);
+                return;
+            }
             default: return;
         }
         if (!opt.quiet) { std::printf("SETTING row=%d volume=%d look=%s border=%s calm=%d speed=%d\n", row, volume_now, ember::display::look_name(look_now),
@@ -1728,7 +1869,14 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
     std::function<void(int)> show_settings;
     show_settings = [&](int first) {
         if (!messages_on || mscreen.active()) return;
-        Message m = settings_message(settings_view());
+        const ember::pocket::SettingsView view = settings_view();
+        if (!opt.quiet) {   // (what the row of the glow says, for a log that is sent in and for the tests)
+            std::string label, value;
+            ember::pocket::settings_row_text(view, kSetGlow, label, value);
+            std::printf("SETTING %s: %s\n", label.c_str(), value.c_str());
+            std::fflush(stdout);
+        }
+        Message m = settings_message(view);
         m.first = std::clamp(first, 0, kSetRows - 1);
         show_message(m, [&](int id) {
             const int row = id - kSetRowBase;
@@ -2256,7 +2404,7 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             glp.sg.pace_poll();   // from here the host waits for the chip
             const bool chip_done = glp.dg.begun_done(ember::pocket::OverlapSwitch::kChipWaitSeconds);
             turn_chip_s = ember::pocket::OverlapSwitch::chip_rest_s(chip_done, double(SDL_GetPerformanceCounter() - begun_at) / freq);
-            SDL_GL_SwapWindow(win);
+            glp.swap();
             { static bool once = false; ember::lt_event_once("first_swap_overlap", once); }
             glp.sg.pace_leave();
             const uint64_t s1 = SDL_GetPerformanceCounter();
@@ -2434,6 +2582,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
             // tick nothing, and events are read at the top of the turn that ticks. 0.1 to 0.2 ms a frame (plan_ARM_SPEED.md open question 3).
             const double rest = tick_sec - accum;
             if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
+        } else if (!overlap_pending && !fixed_step && running) {
+            // The picture is out (or needed none) and the next tick is not due: wait for it here. The turn that would find this out first asks the system for events, the pads for their
+            // state and the driver for its health, and the turn that ticks asks it all again: on the handheld 0.1 ms of the processor for each picture.
+            const double rest = tick_sec - accum - double(SDL_GetPerformanceCounter() - prev_counter) / freq;
+            if (rest > 0.0002) std::this_thread::sleep_for(std::chrono::duration<double>(rest));
         }
     }
 
@@ -2565,6 +2718,11 @@ int run_sdl(const Options& opt, CartSource& current, ember::linux_market::Market
 
     input.close_pad();
     synth.shutdown();
+    if (!opt.quiet && synth.direct) std::printf("SOUND blocks=%lld sleeps=%lld underruns=%lld\n", (long long)synth.direct->blocks(), (long long)synth.direct->sleeps(), (long long)synth.direct->underruns());
+    if (!opt.quiet && synth.sched) {   // whether the notes came when the game asked for them: late and moves are 0 in a game that holds its 60 ticks
+        const auto st = synth.sched->starts();
+        if (st.ticks > 0) std::printf("NOTES ticks=%lld late=%lld moves=%lld delay_ms=%.1f posted=%lld\n", (long long)st.ticks, (long long)st.late, (long long)st.moves, st.delay_ms, (long long)synth.sched->posted());
+    }
     if (!opt.quiet && synth.sched && synth.sched->dropped() > 0) {
         std::fprintf(stderr, "audio: dropped %d note starts (pending queue full)\n", synth.sched->dropped());
     }

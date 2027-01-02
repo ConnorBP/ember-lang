@@ -346,7 +346,7 @@ module.exports = async function run(ctx) {
   // (z2) dark: the title shows no board hint and SELECT opens no board (it is the debug key, as offline); with the gate on
   // both work
   function chkTitleDark(s0, say) {
-    const strip = (cs, online) => { const c = load(cs, online); c.run(3, 0); return H.rectHash(c.fb(), 24, 125, 112, 9); };
+    const strip = (cs, online) => { const c = load(cs, online); c.run(3, 0); return H.rectHash(c.fb(), 47, 134, 65, 9); };
     const lit = H.patchSource(s0, GATE);
     const off = strip(s0, false);
     say(strip(s0, true) === off, 'dark and online: the title draws no board hint (the offline strip)');
@@ -362,7 +362,7 @@ module.exports = async function run(ctx) {
   }
   H.verify(check, 'dark: no title hint and no title board', chkTitleDark, dark, [
     { name: 'the title SELECT ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0 && lb_available() != 0 && g_mode == M_TITLE) {', 'if (lb_available() != 0 && g_mode == M_TITLE) {'] },
-    { name: 'the title hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(125); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(125);'] },
+    { name: 'the title hint ignoring the gate', patches: ['if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(134); }   // dark: no board to open, so no hint', 'lb_ui_draw_hint(134);'] },
   ]);
   // (z3) dark: the over and sanctum screens draw no board hint and SELECT opens no board (it is the debug key, as offline);
   // with the gate on both work
@@ -431,7 +431,7 @@ module.exports = async function run(ctx) {
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the end panel', patches: ['{ lb_end_hint(124); }', '{ lb_ui_draw_hint(124); }'] },
-    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: built from state, so farming kills and re-entering chambers changes nothing', chkMetric, src, [
     { name: 'building the score from g_score (the sanctum and the flame going out)', patches: [['lb_ui_run_end(mk_board_score(true), 0);', 'lb_ui_run_end(g_score + g_hp * 150, 0);'], ['lb_ui_run_end(mk_board_score(false), 0);', 'lb_ui_run_end(g_score, 0);']] },

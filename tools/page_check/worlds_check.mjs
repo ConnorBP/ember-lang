@@ -55,8 +55,8 @@ const serve = (port) => http.createServer((q, r) => {
   if (!f.startsWith(site + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404, { 'content-type': 'text/plain' }); r.end('not here'); return; }
   r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   let b = fs.readFileSync(f);
-  if (brokenImport && u === '/world_file.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
-  if (brokenNumber && u === '/world_file.js') { const t = b.toString(), m = 'if (u.length >= 19 && '; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js any more'); b = Buffer.from(t.replace(m, 'if (false && ')); }
+  if (brokenImport && u === '/app.js') { const t = b.toString(), m = 'for (const r of file.regions) os.put('; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js (inside app.js) any more'); b = Buffer.from(t.replace(m, 'for (const r of []) os.put(')); }
+  if (brokenNumber && u === '/app.js') { const t = b.toString(), m = 'if (u.length >= 19 && '; if (t.split(m).length !== 2) throw new Error('the control does not fit world_file.js (inside app.js) any more'); b = Buffer.from(t.replace(m, 'if (false && ')); }
   if (looseForgotten && u === '/app.js') { const t = b.toString(), m = 'if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }'; if (t.split(m).length !== 2) throw new Error('the control does not fit app.js any more'); b = Buffer.from(t.replace(m, '')); }
   r.end(b);
 }).listen(port, '127.0.0.1');
@@ -569,7 +569,7 @@ brokenImport = false;
 // 5. the save of the last moment (web/console/blob_leave.js) and the blocks it speaks of. A piece is built in the very moment the page is left, the browser drops every write of that
 // moment, and the region's journal is refused (no room for it): the big save must not come alone. Where the journal takes the region, both come.
 // __dead: the page is gone; what it still does before its tab is closed reaches no storage.
-const LAST = (refuse) => '(function(){ window.__drop = window.__dead = false; window.__open = 0; var p = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { var tx = this.transaction; if (String(k).indexOf("blob:") >= 0) { if (window.__drop) { try { tx.abort(); } catch (e) {} return {}; } window.__open++; var d = function () { window.__open--; }; tx.addEventListener("complete", d); tx.addEventListener("abort", d); } return p.apply(this, arguments); };' +
+const LAST = (refuse) => '(function(){ window.__drop = window.__dead = false; window.__open = 0; ["put", "add"].forEach(function (n) { var p = IDBObjectStore.prototype[n]; IDBObjectStore.prototype[n] = function (v, k) { var tx = this.transaction; if (String(k).indexOf("blob:") >= 0) { if (window.__drop) { try { tx.abort(); } catch (e) {} return {}; } window.__open++; var d = function () { window.__open--; }; tx.addEventListener("complete", d); tx.addEventListener("abort", d); } return p.apply(this, arguments); }; });' +
   ' var s = Storage.prototype.setItem, q = Storage.prototype.removeItem; Storage.prototype.removeItem = function () { if (!window.__dead) q.apply(this, arguments); }; Storage.prototype.setItem = function (k, v) { if (window.__dead) return; if (' + refuse + ' && window.__drop && String(k).indexOf(":regj:") >= 0) { var e = new Error("full"); e.name = "QuotaExceededError"; throw e; } return s.apply(this, arguments); }; })();';
 async function lastMoment(at, refuse, label) {
   let c = await startPage({ beforeLoad: LAST(refuse), at, label });

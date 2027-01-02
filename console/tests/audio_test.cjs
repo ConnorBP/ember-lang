@@ -734,16 +734,16 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
     const b = app.indexOf('\n  }\n', a);
     assert(a >= 0 && b > a, 'app.js has no drainAudio');
     const text = app.slice(a, b + 4);
-    function run(flags, musicOn, tick, hasMusicExport) {
+    function run(flags, musicOn, tick, hasMusicExport, second) {      // second: the sounds come from the console the Music tab listens to, not from the game's
       const calls = [];
       const heap = new Int32Array(64);
       for (let i = 0; i < 25; i++) heap[i] = i + 1;
       const M = { HEAP32: heap, _ec_audio_ptr: () => 0, _ec_audio_count: () => 5, _ec_stat: (k) => (k === 0 ? 777 : 0) };
       if (hasMusicExport) M._ec_audio_music = () => 2;
-      const g = { M, prefs: { music: musicOn }, EVEN: flags.even, MFIRST: flags.mfirst, audio: { play: function () { calls.push(Array.prototype.slice.call(arguments).map((x) => (x && x.length !== undefined ? Array.from(x).length : x))); } } };
+      const g = { M, gameConsole: () => (second ? null : M), prefs: { music: musicOn }, EVEN: flags.even, MFIRST: flags.mfirst, audio: { play: function () { calls.push(Array.prototype.slice.call(arguments).map((x) => (x && x.length !== undefined ? Array.from(x).length : x))); } } };
       vm.createContext(g);
       vm.runInContext(text + '\n;drainAudio;', g);
-      vm.runInContext('drainAudio(' + (tick ? 'true' : '') + ')', g);
+      vm.runInContext('drainAudio(' + (tick ? 'true' : 'undefined') + (second ? ', M' : '') + ')', g);
       return JSON.stringify(calls);
     }
     assert(run({}, true, true, true) === '[[25]]', 'both off: records only: ' + run({}, true, true, true));
@@ -754,7 +754,8 @@ async function gameRunWhole(modulePath, cartIndex, ticks, mask, saves, K) {
     assert(run({ mfirst: true }, false, true, true) === '[[10,null,2]]', 'B, switch off: only [0, ec_audio_music) is played: ' + run({ mfirst: true }, false, true, true));
     assert(run({ even: true, mfirst: true }, false, true, true) === '[[10,777,2]]', 'A and B, switch off: ' + run({ even: true, mfirst: true }, false, true, true));
     assert(run({ mfirst: true }, true, true, false) === '[[25]]', 'B on a module without ec_audio_music: records only: ' + run({ mfirst: true }, true, true, false));
-    return 'flags, frame, music index, switch';
+    assert(run({ mfirst: true }, false, true, true, true) === '[[25,null,2]]', 'the tune of the Music tab is played with the switch off, too: ' + run({ mfirst: true }, false, true, true, true));
+    return 'flags, frame, music index, switch, the second console';
   });
 
   // plan_MUSIC_SLIDE T7: the lead's HOLD and SLIDE records through audio.js, with a recording context that has

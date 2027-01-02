@@ -77,13 +77,17 @@ EW_TEST(notes_that_are_damaged) {
     CHECK(said > 9000);
 }
 
-// No address may be seen: two views compared with < or >, or two that are no texts at all, are refused; two texts with == are compared by their letters.
+// No address may be seen: two texts are compared by their letters, also with < and >; two other views, or two lambdas, are refused by the language.
 EW_TEST(views_are_not_compared_by_their_address) {
     const auto said = [](const std::string& src) { Game g(src, 1); return g.status() == EW_NOT_STARTED ? g.diag() : std::string(); };
-    for (const char* op : {"<", "<=", ">", ">="}) CHECK(said(std::string("@on_step fn t() {\n  if (\"a\" ") + op + " \"b\") { result(0, 1); }\n}").compare(0, 7, "load\t2\t") == 0);
-    for (const char* op : {"<", "=="}) CHECK(said(std::string("global a: i64[4];\n@on_step fn t() {\n  let v = a[1..]; if (v ") + op + " a[..]) { result(0, 1); }\n}").compare(0, 7, "load\t3\t") == 0);
-    CHECK_EQ(said("@on_step fn t() { if (\"a\" == \"b\" || \"a\" != \"a\") { result(0, 1); } }"), std::string());
+    for (const char* op : {"<", "==", "!=", ">="}) CHECK(said(std::string("global a: i64[4];\n@on_step fn t() {\n  let v = a[1..]; if (v ") + op + " a[..]) { result(0, 1); }\n}").compare(0, 7, "sema\t3\t") == 0);
+    CHECK(said("@on_step fn t() {\n  let k = step(); let a = fn[k](x: i64) -> i64 { return x + k; }; let b = a;\n  if (a == b) { result(0, 1); }\n}").compare(0, 7, "sema\t3\t") == 0);
+    // the same letters at two places, asked from both sides: every answer is a bit of the result
+    const std::string texts = "global a: u8[4]; global b: u8[4];\n@on_step fn t() {\n  a[0] = 'x'; b[0] = 'x'; a[1] = 200; b[1] = 100; let p = a[0..1]; let q = b[0..1]; let mut n: i64 = 0;\n"
+        "  if (p < q || q < p || p > q || !(p <= q) || !(p >= q)) { n += 1; }\n  if (a[..] < b[..] || !(b[..] < a[..])) { n += 2; }\n  if (!(\"apple\" < \"apples\") || \"b\" <= \"a\") { n += 4; }\n  result(0, n + 100);\n}";
+    const auto result = [&]() { Game g(texts, 1); g.step(); return g.result(0); };
+    CHECK_EQ(result(), 100);
     ew_test_fault("views_compare", true);
-    CHECK_EQ(said("@on_step fn t() { if (\"a\" < \"b\") { result(0, 1); } }"), std::string());      // control
+    CHECK(result() != 100);      // control
     ew_test_fault_clear();
 }

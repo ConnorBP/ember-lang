@@ -63,6 +63,26 @@
     return Object.prototype.hasOwnProperty.call(DEFAULT_BOARDS, slug) ? DEFAULT_BOARDS[slug] : 'main';
   }
 
+  // A value of a scoreboard in the words of its game. `show` comes from the table of boards (tools/market/board_table.cjs, with the answer of the server):
+  //   { as: 'time', per_second: 60 }                                                     4457 -> 1:14.28
+  //   { as: 'steps', step: 100000, word: 'WON', last: 5, last_word: 'KING', digits: 5 }  304120 -> 3 WON 04120, 506355 -> KING 06355
+  // Anything else (no display, one this page does not know, a value that does not fit) is the bare number.
+  function scoreWords(score, show) {
+    var v = Number(score), s = show && typeof show === 'object' ? show : {};
+    var bare = String(score === undefined || score === null ? 0 : score);
+    if (!Number.isInteger(v) || v < 0) return bare;
+    function pad(n, len) { var t = String(n); while (t.length < len) t = '0' + t; return t; }
+    if (s.as === 'time' && Number.isInteger(s.per_second) && s.per_second > 0) {
+      var secs = Math.floor(v / s.per_second);
+      return Math.floor(secs / 60) + ':' + pad(secs % 60, 2) + '.' + pad(Math.floor((v % s.per_second) * 100 / s.per_second), 2);
+    }
+    if (s.as === 'steps' && Number.isInteger(s.step) && s.step > 1 && Number.isInteger(s.last) && Number.isInteger(s.digits) && s.digits > 0 && s.digits < 10) {
+      var n = Math.floor(v / s.step);
+      return (n >= s.last ? String(s.last_word || '').slice(0, 12) : n + ' ' + String(s.word || '').slice(0, 12)) + ' ' + pad(v % s.step, s.digits);
+    }
+    return bare;
+  }
+
   function sanitizeCartId(slug) {
     var s = String(slug || '').toLowerCase().replace(/-/g, '_').replace(/[^a-z0-9_]/g, '');
     if (!s) return 'cart';
@@ -364,7 +384,8 @@
     return M._ec_catalog_upsert_cart(namePtr, titlePtr, srcPtr, srcU8.length, versionCode | 0, iconPtr, iconLen) === 1;
   }
 
-  async function fetchBounded(fetchFn, url, maxBytes, onProgress) {
+  // size: how long it will be, where the list says so (a packed answer has no length, or the packed one's); onProgress(per cent up to 75, bytes)
+  async function fetchBounded(fetchFn, url, maxBytes, onProgress, size) {
     var resp = await fetchFn(url, { method: 'GET', cache: 'no-store' });
     if (!resp || !resp.ok) {
       var err = new Error('HTTP ' + (resp ? resp.status : 0));
@@ -397,8 +418,8 @@
           throw eOver;
         }
         chunks.push(val);
-        if (onProgress && cl > 0) {
-          onProgress(Math.min(75, Math.floor((total * 75) / cl)));
+        if (onProgress && (size > 0 || cl > 0)) {
+          onProgress(Math.min(75, Math.floor((total * 75) / (size > 0 ? size : cl))), total);
         }
       }
       var merged = new Uint8Array(total);
@@ -427,6 +448,7 @@
     var onInstallCart = typeof opts.onInstallCart === 'function' ? opts.onInstallCart : null;
     var onInstallBootloader = typeof opts.onInstallBootloader === 'function' ? opts.onInstallBootloader : null;
     var onCatalogReady = typeof opts.onCatalogReady === 'function' ? opts.onCatalogReady : null;
+    var onBytes = typeof opts.onBytes === 'function' ? opts.onBytes : null;          // (slug, bytes, size): a game is arriving
     var onLog = typeof opts.onLog === 'function' ? opts.onLog : function () {};
 
     var K_MCARTS = ns + 'mcarts';
@@ -437,6 +459,9 @@
     var lbBusy = false;
     var lbEpoch = 0;
     var devSandbox = false;
+    // what is known of a board ({ best, show }, and of a game that names its boards itself also min, max and closed: board_words.js), or null: the practice
+    // scoreboard is the same way round as the real one and takes what the real one would take
+    var boardFacts = typeof opts.boardFacts === 'function' ? opts.boardFacts : function () { return null; };
     var sandboxBoards = {};
     var entriesCache = [];
     var enabled = false;
@@ -648,9 +673,33 @@
       return out;
     }
 
-    async function refresh() {
-      if (!enabled || !M || !fetchFn || !baseUrl || busy) return false;
-      busy = true;
+    // The pictures of the games come after the list, six at a time: nobody waits for them (a link's game starts as soon as the list is here; the start menu shows its
+    // own picture until theirs is there). iconOf() asks for one picture once, whoever wants it first.
+    var listed = null, round = 0;
+    function iconOf(item) {
+      if (!item.has_icon) return Promise.resolve(null);
+      if (!item._icon) {
+        item._icon = fetchBounded(fetchFn, baseUrl + '/carts/' + item.slug + '/icon.bmp', MAX_ICON_BYTES, null).then(function (ib) {
+          var ip = entriesCache[item._at] === item ? M._ec_market_buffer(ib.length) : 0;
+          if (ip) { M.HEAPU8.set(ib, ip); if (M._ec_market_set_entry_icon(item._idx, ip, ib.length) === 1) item._iconBytes = ib; }
+          return item._iconBytes;
+        }).catch(function () { return null; /* its own picture stays */ });
+      }
+      return item._icon;
+    }
+    async function icons(mine) {
+      var todo = entriesCache.slice();
+      async function some() { while (todo.length && mine === round) await iconOf(todo.shift()); }
+      await Promise.all([some(), some(), some(), some(), some(), some()]);
+    }
+    function refresh() {
+      var mine = null;
+      if (!enabled || !M || !fetchFn || !baseUrl || busy) return Promise.resolve(false);
+      listed = readList();
+      return listed.then(function (ok) { mine = round; return ok ? icons(mine).then(function () { return true; }) : false; });
+    }
+    async function readList() {
+      busy = true; round++;
       M._ec_market_set_state(1, 0);
       M._ec_market_set_progress(10);
       try {
@@ -702,19 +751,8 @@
               if (wp) wordsState = M._ec_market_set_entry_words(idx, wp[0], wp[1], wp[2], wp[3], wp[4], wp[5], wp[6]);
             }
             item.meta_signature = wordsState === 1 ? c.meta_signature : '';
-            if (wordsState === 2) onLog('market: ' + c.slug + ': the signature over its title, author, tag, summary, changelog and shell does not match what the Market sent; the cart is not shown as official', 'warn');
-            if (c.has_icon) {
-              try {
-                var ib = await fetchBounded(fetchFn, baseUrl + '/carts/' + c.slug + '/icon.bmp', MAX_ICON_BYTES, null);
-                var ip = M._ec_market_buffer(ib.length);
-                if (ip) {
-                  M.HEAPU8.set(ib, ip);
-                  if (M._ec_market_set_entry_icon(idx, ip, ib.length) === 1) {
-                    item._iconBytes = ib;
-                  }
-                }
-              } catch (e) { /* fallback icon will be shown */ }
-            }
+            if (wordsState === 2) onLog('market: ' + c.slug + ': the signature over its title, author, tag, summary, changelog and shell does not match what the Market sent; the game is not shown as official', 'warn');
+            item._at = entriesCache.length;
             entriesCache.push(item);
           }
         }
@@ -731,11 +769,14 @@
       }
     }
 
+    var why = 0;                                               // why the last install() failed, as the start menu's numbers
+    function failed(code) { why = code; M._ec_market_set_state(3, code); }
     async function install(idx) {
+      why = 0;
       if (!enabled || !M || !fetchFn || !baseUrl) return false;
       var entry = entriesCache[idx];
       if (!entry || !isValidSlug(entry.slug)) {
-        M._ec_market_set_state(3, ERR_BAD_JSON);
+        failed(ERR_BAD_JSON);
         return false;
       }
       busy = true;
@@ -746,18 +787,20 @@
           fetchFn,
           baseUrl + '/carts/' + entry.slug + '/cart.ember',
           MAX_SOURCE_BYTES,
-          function (pct) { M._ec_market_set_progress(pct); }
+          function (pct, bytes) { M._ec_market_set_progress(pct); if (onBytes) onBytes(entry.slug, bytes, entry.size_bytes | 0); },
+          entry.size_bytes | 0
         );
+        await iconOf(entry);
         M._ec_market_set_progress(80);
         var p = M._ec_market_buffer(srcU8.length);
         if (!p) {
-          M._ec_market_set_state(3, ERR_STORAGE);
+          failed(ERR_STORAGE);
           return false;
         }
         M.HEAPU8.set(srcU8, p);
         var vrc = M._ec_market_verify_download(idx, p, srcU8.length);
         if (vrc !== 0) {
-          M._ec_market_set_state(3, vrc);
+          failed(vrc);
           return false;
         }
         M._ec_market_set_progress(92);
@@ -770,7 +813,7 @@
           if (store) {
             store.set(K_BOOT_OVR, JSON.stringify(ovr));
             if (store.durable && !store.durable(K_BOOT_OVR)) {
-              M._ec_market_set_state(3, ERR_STORAGE);
+              failed(ERR_STORAGE);
               return false;
             }
           }
@@ -801,7 +844,7 @@
         var map = readInstalledMap();
         map[entry.slug] = rec;
         if (store && !writeInstalledMap(map)) {
-          M._ec_market_set_state(3, ERR_STORAGE);
+          failed(ERR_STORAGE);
           return false;
         }
         upsertCartInCore(M, entry.slug, rec.title, srcText, vc, entry._iconBytes);
@@ -811,7 +854,7 @@
         if (onCatalogReady) onCatalogReady(entriesCache.slice());
         return true;
       } catch (e) {
-        M._ec_market_set_state(3, (e && e.code) ? e.code : ERR_NETWORK);
+        failed((e && e.code) ? e.code : ERR_NETWORK);
         return false;
       } finally {
         busy = false;
@@ -867,18 +910,26 @@
       }
     }
 
-    function defaultSandboxEntries() {
-      return [
-        { rank: 1, tag: 'ACE', score: 15000 },
-        { rank: 2, tag: 'EMB', score: 10000 },
-        { rank: 3, tag: 'PKT', score: 5000 },
-      ];
+    // three made-up players, best first: numbers that the game of the board can show, within what it says is possible
+    function defaultSandboxEntries(facts) {
+      var show = (facts && facts.show) || {}, low = facts && facts.min > 0 ? facts.min : 0, high = facts && typeof facts.max === 'number' ? facts.max : LB_MAX_SCORE;
+      var scores = lowIsBest(facts) ? (facts.kind === 'fewest' ? [10, 20, 30] : [5000, 10000, 15000]) : (show.as === 'steps' ? [show.last * show.step + 5000, 3 * show.step + 3000, show.step + 1000] : [15000, 10000, 5000]);
+      scores = scores.map(function (v) { return Math.min(low + v, high); });
+      return ['ACE', 'EMB', 'PKT'].map(function (tag, i) { return { rank: i + 1, tag: tag, score: scores[i] }; });
+    }
+    function lowIsBest(facts) { return !!facts && facts.best === 'low'; }
+    function ranked(list, low) {
+      list.sort(function (x, y) { return low ? x.score - y.score : y.score - x.score; });
+      for (var i = 0; i < list.length; i++) list[i].rank = i + 1;
+      return list;
     }
 
-    function getSandboxList(board) {
-      var b = isValidBoard(board) ? board : 'main';
-      if (!sandboxBoards[b]) sandboxBoards[b] = defaultSandboxEntries();
-      return sandboxBoards[b];
+    // (the lists are kept by game and board: two games with a board of the same name have nothing to do with each other)
+    function getSandboxList(slug, board) {
+      var key = slug + ':' + board;
+      var facts = boardFacts(slug, board);
+      if (!sandboxBoards[key]) sandboxBoards[key] = defaultSandboxEntries(facts);
+      return ranked(sandboxBoards[key], lowIsBest(facts));
     }
 
     function setDevSandbox(on, slug) {
@@ -901,7 +952,7 @@
     async function lbFetch(slug, board) {
       var b = isValidBoard(board) ? board : 'main';
       if (devSandbox && M) {
-        var list = getSandboxList(b);
+        var list = getSandboxList(slug, b);
         pushLbEntries(list);
         if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
         return true;
@@ -945,10 +996,19 @@
           if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
           return false;
         }
-        var list = getSandboxList(b).slice();
+        var facts = boardFacts(slug, b) || {};
+        var no = facts.closed ? 'the lines // @board of this game do not name it' : facts.min !== undefined && score < facts.min ? 'the lowest it can be is ' + facts.min
+          : facts.max !== undefined && facts.max !== null && score > facts.max ? 'the highest it can be is ' + facts.max : '';
+        if (no) {
+          if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(3);
+          onLog('Made-up scores, board ' + b + ': ' + score + ' is refused, as the Market would: ' + no + '.', 'warn');
+          return false;
+        }
+        var low = lowIsBest(facts);
+        var list = getSandboxList(slug, b).slice();
         var rec = { rank: 0, tag: normTag, score: score, _new: true };
         list.push(rec);
-        list.sort(function (x, y) { return y.score - x.score; });
+        ranked(list, low);
         if (list.length > 20) list.length = 20;
         var myRank = 0;
         for (var k = 0; k < list.length; k++) {
@@ -958,11 +1018,11 @@
             delete list[k]._new;
           }
         }
-        sandboxBoards[b] = list;
+        sandboxBoards[slug + ':' + b] = list;
         pushLbEntries(list);
         if (typeof M._ec_lb_set_my_rank === 'function') M._ec_lb_set_my_rank(myRank);
         if (typeof M._ec_lb_set_status === 'function') M._ec_lb_set_status(2);
-        onLog('scoreboard sandbox [' + b + ']: ' + normTag + ' = ' + score + (myRank ? (' (rank #' + myRank + ')') : ''), 'ok');
+        onLog('Made-up scores, board ' + b + ': ' + normTag + ' ' + scoreWords(score, facts.show) + (myRank ? ', place ' + myRank : '') + '.', 'ok');
         return true;
       }
       if (!enabled || !M || !fetchFn || !baseUrl || !isValidLeaderboardSlug(slug)) {
@@ -1051,6 +1111,8 @@
       enabled: function () { return enabled; },
       baseUrl: function () { return baseUrl; },
       entries: function () { return entriesCache.slice(); },
+      why: function () { return why; },
+      listed: function () { return listed || Promise.resolve(false); },      // the list of the last refresh() is here (true), or did not come (false); its pictures may still be on their way
       // True only when the console's own signature check (the pinned official key) accepted this exact catalog entry.
       // The server's "official" field is never used.
       verifiedOfficial: function (c) {
@@ -1096,6 +1158,7 @@
     parseShellHeader: parseShellHeader,
     normalizeShell: normalizeShell,
     defaultBoardFor: defaultBoardFor,
+    scoreWords: scoreWords,
     sanitizeCartId: sanitizeCartId,
     sha256Hex: sha256Hex,
     isAllowedMarketUrl: isAllowedMarketUrl,

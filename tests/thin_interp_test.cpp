@@ -1331,10 +1331,12 @@ static void run_round3_probes() {
                     call->args.pop_back();
                     if (call->arg_types.size() > 1) call->arg_types.pop_back();
                     if (call->arg_frame_offs.size() > 1) call->arg_frame_offs.pop_back();
+                    f.invalidate_interp_side();   // (an edit in place that keeps the number of instructions: the function may have run before)
                     (void)run("nat_main", tr, ctx);
                     ck_trap(tr, ctx, TrapReason::IllegalInstruction,
                             "[T3] a CallNative with too few argument words traps (no word-array over-read)");
                     *call = saved;
+                    f.invalidate_interp_side();
                 }
             }
             r = run("ret_main", tr, ctx);

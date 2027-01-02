@@ -384,10 +384,38 @@
     return out;
   }
 
+  // The text with every comment and every string blanked (the same length, line ends kept), so that a word in a comment or in a text is not taken for code.
+  function mask(src) {
+    var out = [], i = 0, n = src.length, plain = 0, j, c;
+    function blank(to) { out.push(src.slice(plain, i), src.slice(i, to).replace(/[^\n]/g, ' ')); i = plain = to; }
+    while (i < n) {
+      c = src.charCodeAt(i);
+      if (c === 47 && src.charCodeAt(i + 1) === 47) { j = src.indexOf('\n', i); blank(j < 0 ? n : j); }
+      else if (c === 47 && src.charCodeAt(i + 1) === 42) { j = src.indexOf('*/', i + 2); blank(j < 0 ? n : j + 2); }
+      else if (c === 34) {
+        if (src.substr(i, 3) === '"""') { j = src.indexOf('"""', i + 3); blank(j < 0 ? n : j + 3); }
+        else {
+          var raw = i > 0 && src[i - 1] === 'r' && !(i > 1 && /[A-Za-z0-9_]/.test(src[i - 2]));
+          for (j = i + 1; j < n && src[j] !== '"' && src[j] !== '\n'; j++) if (src[j] === '\\' && !raw) j++;
+          blank(Math.min(n, j + 1));
+        }
+      }
+      else if (c === 39 && (src[i + 2] === "'" || (src[i + 1] === '\\' && src[i + 3] === "'"))) blank(i + (src[i + 2] === "'" ? 3 : 4));   // a character: '"' is no string
+      else i++;
+    }
+    out.push(src.slice(plain));
+    return out.join('');
+  }
+
   // The names a cart gives its own colours in palette text ("34503a:MOSS ..."): { hex -> NAME } from every `[#]RRGGBB[*n]:NAME` token in
   // the cart's text (the first name wins). The editors label a swatch with it while the cart shows colours of its own.
   // { NAME -> slot } from the cart's palette text: the first palette( call whose literal is exactly 16 `RRGGBB[*n][:NAME]` tokens gives the slots in order.
-  // A slot with no name has none; the first slot of a name wins.
+  // A slot with no name has none; the first slot of a name wins. A call inside a comment or a text is no palette, as in the Palette panel.
+  function isCode(s, at) {
+    var head = s.slice(0, at);
+    if (head.indexOf('/*') < 0 && head.lastIndexOf('//') <= head.lastIndexOf('\n') && head.indexOf('"') < 0) return true;      // the usual case, without a second look
+    return mask(s.slice(0, at + 1)).charCodeAt(at) === 112;
+  }
   function paletteSlots(src) {
     var s = String(src || ''), out = {}, rc = /(?:^|[^A-Za-z0-9_])palette\s*\(\s*r?("""|")/g, m;
     while ((m = rc.exec(s))) {
@@ -395,7 +423,7 @@
       if (close < 0) continue;
       var toks = s.slice(open, close).split(/\s+/).filter(function (x) { return x; }), ok = toks.length === 16, i;
       for (i = 0; ok && i < 16; i++) ok = /^#?[0-9a-fA-F]{6}(\*[0-6])?(:[A-Z][A-Z0-9_]{0,9})?$/.test(toks[i]);
-      if (!ok) continue;
+      if (!ok || !isCode(s, rc.lastIndex - m[0].length + m[0].indexOf('palette'))) continue;      // (the whole text is looked through only for a real match)
       for (i = 0; i < 16; i++) {
         var nm = /:([A-Z][A-Z0-9_]{0,9})$/.exec(toks[i]);
         if (nm && !Object.prototype.hasOwnProperty.call(out, nm[1])) out[nm[1]] = i;
@@ -425,7 +453,7 @@
   }
 
   EP.Lex = {
-    paletteNames: paletteNames, paletteSlots: paletteSlots, setPaletteSlots: setPaletteSlots, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
+    paletteNames: paletteNames, paletteSlots: paletteSlots, mask: mask, setPaletteSlots: setPaletteSlots, lexLine: lexLine, lexBlock: lexBlock, tokens: tokens, Highlighter: Highlighter, ctxAt: ctxAt, esc: esc,
     shiftMarks: shiftMarks, CLASSES: CLASSES, isSpriteBody: isSpriteBody,
     KEYWORDS: Array.from(KW), DECLS: Array.from(DECL), TYPES: Array.from(TYPES), NATIVE_NAMES: Array.from(NATIVES), LIST_NAMES: Array.from(LISTW), SHADER_NAMES: Array.from(SHADERW)
   };

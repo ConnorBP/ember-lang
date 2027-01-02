@@ -1,0 +1,5 @@
+// expect-trap: the number is not a value of enum 'Dir'
+// The same with a number that is no value: nothing is folded, and the call traps when it runs.
+enum Dir : u8 { N = 0, E = 1, S = 2, W = 7 }
+constexpr fn mi(n: i64) -> i64 { return (n as Dir) as i64; }
+fn main() -> i64 { return mi(5); }

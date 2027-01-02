@@ -1,0 +1,12 @@
+// expect: 0
+// release-only
+// A sum of a static_assert wraps at the width of its type, as it does when the program runs (signed ones were added up in 64 bits).
+static_assert((2147483647 as i32) + (1 as i32) < 0, "wraps");
+static_assert((65536 as i32) * (65536 as i32) == 0, "wraps to 0");
+static_assert((1 as i32) << 31 < 0, "the sign bit");
+static_assert((4294967295 as u32) + (1 as u32) == 0, "unsigned too");
+static_assert(2147483647 + 1 > 0, "plain numbers are i64");
+fn main() -> i64 {
+    let a: i32 = 2147483647; let b: i32 = 65536; let c: u32 = 4294967295; let one: i32 = 1;
+    return (a + 1 < 0 && b * b == 0 && (one << 31) < 0 && c + 1 == 0) ? 0 : 1;
+}

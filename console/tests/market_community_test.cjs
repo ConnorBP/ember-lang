@@ -178,9 +178,9 @@ function runPureTests() {
   // app.js wiring (regression guards: the page reads the deep links and hands Remix to the Market Browser)
   const appJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'app.js'), 'utf8');
   check(/EP\.CartMarket\.parseDeepLink\(location\.search\)/.test(appJs), 'app.js parses the deep link query with EP.CartMarket.parseDeepLink');
-  check(/openMarketLink\(link\.marketCart\)/.test(appJs) && /async function openMarketLink[\s\S]{0,300}playMarketCart\(slug\)/.test(appJs), 'app.js plays the game of ?market_cart= at once');
-  check(/handleMarketDeepLinks\(\);/.test(appJs) && /playMarketCart\(link\.cart\)/.test(appJs), 'app.js plays ?cart=<slug> from the Market when it is not installed');
-  check(/onRemixCart:\s*remixMarketCart/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
+  check(/const coming = publishBack \|\| bootLink \|\| heldLinkMarker \? null : await linkedGame\(\);\s*if \(coming && coming\.id\) prefs\.cart = coming\.id;/.test(appJs), 'app.js fetches the game of ?market_cart= and ?cart= before anything is opened');
+  check(/link\.marketCart \|\| \(link\.cart && !gameHere\(link\.cart\) \? link\.cart : ''\)/.test(appJs) && /handleMarketDeepLinks\(coming\);/.test(appJs), 'app.js takes ?cart=<slug> from the Market when it is not installed');
+  check(/onRemixCart: function \(spec\) \{ const r = remixMarketCart\(spec\); if \(r\.ok\) arrive\('code'\); return r; \}/.test(appJs) && /from:\s*'remix'/.test(appJs), 'app.js passes Remix to the Market Browser and files it as a remix My cart');
   const uiJs = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8');
   check(/'Copy link'/.test(uiJs) && !/play link/i.test(uiJs) && /'Remix'/.test(uiJs) && /\/star'/.test(uiJs), 'the Market window has Copy link (one link, which plays the game), Remix and stars');
 }
@@ -592,6 +592,11 @@ async function runMarketBrowserUi() {
         const body = Buffer.from(m[1] === 'alpha_game' ? srcAlpha : (m[1] === 'alpha_two' ? 'tampered' : 'x'), 'utf8');
         return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.length) };
       }
+      m = /^\/api\/v1\/leaderboards\/([a-z_]+)$/.exec(u.pathname);
+      if (m) {
+        const board = u.searchParams.get('board'), facts = srv.silent ? {} : R.boardFacts(m[1], board, srv.game);
+        return json(200, Object.assign({ ok: true, slug: m[1], board }, facts, { entries: (srv.scores || []).map((v, i) => ({ rank: i + 1, tag: 'P' + i, score: v })) }));
+      }
       return json(404, { ok: false, error: 'nope' });
     };
     return srv;
@@ -624,6 +629,97 @@ async function runMarketBrowserUi() {
     return { ui, remixed, played, logs, authBar };
   }
   const closeAll = () => G.EP.Ui.closeAll('quiet');
+
+  // -- a board of the site: the values as the game writes them, from what the server says of the board; no game's name stands in the page --
+  const R = require(path.join(ROOT, 'tools', 'market', 'rules.cjs'));
+  const boardOf = async (slug, scores, silent) => {
+    const s = makeServer(false); s.scores = scores; s.silent = silent;
+    const x = await openUi(s); closeAll(); x.ui.openScoreboardModal({ slug, title: slug }, false); await settle();
+    const all = (tag) => modal().all((n) => n.tagName === tag).map(textOf), out = { head: all('TH').join(), rows: all('TD').filter((_, i) => i % 3 === 2).join(' | ') };
+    closeAll(); return out;
+  };
+  eq(await boardOf('wildfire_karts', [20743, 20823, 36061]), { head: '#,Player,Time', rows: '5:45.71 | 5:47.05 | 10:01.01' }, 'the board of a cup shows times');
+  eq(await boardOf('ember_brawl', [506355, 304120, 100085]), { head: '#,Player,Score', rows: 'KING 06355 | 3 WON 04120 | 1 WON 00085' }, 'the board of a ladder shows how far and how well');
+  eq(await boardOf('cinder_run', [4457, 12]), { head: '#,Player,Score', rows: '4457 | 12' }, 'any other board shows its numbers');
+  eq(await boardOf('wildfire_karts', [20743], true), { head: '#,Player,Score', rows: '20743' }, 'control: a server that says nothing of the board (an older one): the bare number, no error');
+  // the first three places can be read in every colour set of the page (light and dark, each as the system's choice and the visitor's): 4.5:1 on the page's ground
+  const css = fs.readFileSync(path.join(ROOT, 'web/console/console.css'), 'utf8');
+  const lum = (hex) => { const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4))); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const ratio = (x, y) => { const p = lum(x), q = lum(y); return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05); };
+  const all = (name) => Array.from(css.matchAll(new RegExp('--' + name + ': (#[0-9a-f]{6});', 'g'))).map((m) => m[1]), pages = all('page');
+  check(pages.length === 4 && [1, 2, 3].every((n) => all('rank-' + n).length === 4 && css.includes('.ep-mkt-rank-' + n + ' td { color: var(--rank-' + n + ');') && all('rank-' + n).every((c, i) => ratio(c, pages[i]) >= 4.5)), 'the first three places read in all four colour sets (' + [1, 2, 3].map((n) => all('rank-' + n).map((c, i) => ratio(c, pages[i]).toFixed(1)).join(' ')).join(' | ') + ')');
+  check(['#ffb53d', '#e2e8f0', '#fdba74'].every((c) => ratio(c, pages[0]) < 4.5), 'control: the colours that stood there for both did not read on the light page');
+  // -- the boards of a game: a list with the game's own names, nothing where there is one board, the field where nobody knows them --
+  const openBoard = async (slug, o) => {
+    const s = makeServer(false); Object.assign(s, { scores: [4457], held: null }, o || {});
+    const real = s.fetch, asked = [], waits = [];
+    s.fetch = (url, init) => { const m = /leaderboards\/[a-z_]+\?board=([a-z0-9_-]+)/.exec(url); if (!m) return real(url, init); asked.push(m[1]); return s.slow ? new Promise((done) => waits.push(() => done(real(url, init)))) : (s.down ? Promise.reject(new Error('no network')) : real(url, init)); };
+    const x = await openUi(s); closeAll(); (o && o.ui ? o.ui(s) : x.ui).openScoreboardModal({ slug, title: slug }, false); await settle();
+    const q = (tag) => modal().all((n) => n.tagName === tag);
+    return { s, asked, waits, sel: () => q('SELECT')[0], field: () => q('INPUT')[0], load: () => buttonsIn(modal(), 'Show')[0], said: () => textOf(modal().byClass('ep-mkt-lb-host')[0]), q };
+  };
+  for (const [slug, labels] of [['wildfire_karts', 'WARM CUP,WILD CUP,HEARTH LANE,LOTUS PIER,FROSTBELL PASS,WILDFIRE RIM'], ['ember_brawl', 'WARM,WILD'], ['homefire', 'STARS,SHEEP,FLIES,PILLOWS'], ['glasskey_hall', 'CANDLESTEP,INK AND GLASS,TURRET REEL,HUSH NOCTURNE'], ['wyrm_grid', 'CLASSIC,PORTALS,DUEL'], ['romis_castle', 'CASTLE TOTAL,GLASSKEY HALL,LANTERN WALL,SPIRE FLIGHT']]) {
+    const b = await openBoard(slug);
+    eq([b.sel() ? b.sel().all((n) => n.tagName === 'OPTION').map(textOf).join() : 'no list', !!b.field(), !!b.load(), b.asked.join()], [labels, false, false, 'main'], slug + ': a list with the names of the game, no field');
+    closeAll();
+  }
+  let bd = await openBoard('wildfire_karts');
+  check(textOf(bd.sel().parentNode).startsWith('Board') && bd.sel().parentNode.tagName === 'LABEL', 'the list has a name for who hears the page');
+  bd.s.scores = []; change(bd.sel(), 'track3'); await settle();
+  eq([bd.asked.join(), bd.said()], ['main,track3', 'No scores on FROSTBELL PASS yet. Play the game, then press SELECT to send yours.'], 'a choice asks for that board and speaks of it by its name');
+  closeAll();
+  for (const [slug, board] of [['cinder_run', 'main'], ['ember_pinball', 'table2']]) {
+    bd = await openBoard(slug, { scores: [] });
+    eq([!!bd.sel(), !!bd.field(), !!bd.load(), bd.asked.join(), bd.said()], [false, false, false, board, 'No scores yet. Play the game, then press SELECT to send yours.'], slug + ': one board, nothing to choose');
+    closeAll();
+  }
+  bd = await openBoard('alpha_game', { scores: [] });
+  eq([!!bd.sel(), bd.field() && bd.field().value, !!bd.load(), bd.said()], [false, 'main', true, 'No scores on board "main" yet. Play the game, then press SELECT to send yours.'], 'a community cart keeps the field');
+  bd.field().value = ' Lap '; click(bd.load()); await settle();
+  eq([bd.asked.join(), bd.field().value], ['main,lap', 'lap'], 'and what is typed there is asked for');
+  closeAll();
+  // a community cart that names its boards in its text: the list with its names and its times, as a game of the site (board_words.js, rules.cjs)
+  const named = { boards: require(path.join(ROOT, 'web', 'console', 'board_words.js')).boardsOf('// @board lap time "ONE LAP"\n// @board constructor points "BUILDER"\n').boards };
+  bd = await openBoard('alpha_game', { game: named });
+  eq([bd.sel() && bd.sel().all((n) => n.tagName === 'OPTION').map(textOf).join(), !!bd.field(), bd.asked.join(), bd.q('TD').map(textOf)[2], bd.q('TH').map(textOf)[2]], ['ONE LAP,BUILDER', false, 'main,lap', '1:14.28', 'Time'], 'a community cart that names its boards: its first one, with a list and its times');
+  bd.s.scores = []; change(bd.sel(), 'constructor'); await settle();
+  eq(bd.said(), 'No scores on BUILDER yet. Play the game, then press SELECT to send yours.', 'and the other one by its name');
+  closeAll();
+  bd = await openBoard('alpha_game', { game: { boards: named.boards.slice(0, 1) } });
+  eq([!!bd.sel(), !!bd.field(), bd.asked.join(), bd.q('TD').map(textOf)[2]], [false, false, 'main,lap', '1:14.28'], 'with one board: nothing to choose');
+  closeAll();
+  bd = await openBoard('wildfire_karts', { silent: true });
+  check(!bd.sel() && bd.field(), 'control: a server that names no boards (an older one): the field as before');
+  closeAll();
+  bd = await openBoard('wildfire_karts', { down: true });
+  check(!bd.sel() && bd.field() && /cannot be reached/.test(bd.said()), 'no answer at all: the field, so one can ask again');
+  bd.s.down = false; click(bd.load()); await settle();
+  check(bd.sel() && !bd.field() && bd.q('TD').length === 3, 'and the first answer that names the boards turns it into the list');
+  closeAll();
+  // a late answer never stands under another board's name: two choices, the first answered last
+  const late = async (ui) => {
+    const b = await openBoard('wildfire_karts', { ui }); b.s.slow = true;
+    change(b.sel(), 'track1'); change(b.sel(), 'track2'); await settle();
+    b.s.scores = [5452]; b.waits[1](); await settle(); b.s.scores = [4357]; b.waits[0](); await settle();
+    const got = b.q('TD').map(textOf)[2]; closeAll(); return got;
+  };
+  eq(await late(), '1:30.86', 'two choices in a row: the board of the last one stands, however late the other answer comes');
+  {
+    const text = fs.readFileSync(path.join(ROOT, 'web', 'console', 'auth_publish_ui.js'), 'utf8'), from = /            if \(mine !== asked\) return;\n(            showChoice\(boardsFrom\(doc\)\);\n)            if \(board !== of\)[^\n]*\n/;
+    if (!from.test(text)) throw new Error('control: the lines are gone');
+    vm.runInContext(text.replace(from, '$1'), ctx); const Bad = G.EP.AuthPublishUi; vm.runInContext(text, ctx);
+    eq(await late((s) => Bad.create({ authBar: env.document.createElement('div'), apiBase: '/api/v1', fetchFn: s.fetch, getProject: () => ({}), getCartMeta: () => ({ id: 'x', title: 'x' }) })), '1:12.61', 'control: a page that takes every answer shows the first board under the name of the second');
+  }
+  // it is the page's own field and the page's own buttons (ui_kit.css gives them their size: a finger's width where a finger is used), and nothing of the look before
+  {
+    const b = await openBoard('wildfire_karts'), c = (n) => String(n.className);
+    check(c(b.sel()) === 'dlg-input' && buttonsIn(modal(), /./).every((n) => /\btb-btn\b/.test(c(n))), 'the list and the buttons are the page\'s own (' + c(b.sel()) + ')');
+    closeAll();
+    const sheet = fs.readFileSync(path.join(ROOT, 'web/console/console.css'), 'utf8') + fs.readFileSync(path.join(ROOT, 'web/console/ui_kit.css'), 'utf8') + fs.readFileSync(path.join(ROOT, 'web/console/auth_publish_ui.js'), 'utf8');
+    check(!/ep-modal|ep-mkt-lb-top|ep-mkt-board-in|ep-mkt-card|ep-pub-err/.test(sheet), 'nothing of the old window\'s look is left in the sheets or the page');
+  }
+
+  check(!/wildfire_karts|ember_brawl/.test(fs.readFileSync(path.join(ROOT, 'web/console/auth_publish_ui.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'web/console/cart_market.js'), 'utf8')), 'the page knows the displays, not the games');
 
   // -- deep link focus: ?market_cart=beta_game pins and highlights that cart --
   let srv = makeServer(true);
@@ -680,15 +776,21 @@ async function runMarketBrowserUi() {
   const sels = modal().all((n) => n.tagName === 'SELECT');
   const sortSel = sels.find((x) => x.classList.contains('ep-mkt-sort'));
   const authorSel = sels.find((x) => x.classList.contains('ep-mkt-author-sel'));
-  const filtSel = sels.find((x) => x.classList.contains('ep-mkt-filter') && !x.classList.contains('ep-mkt-sort') && !x.classList.contains('ep-mkt-author-sel'));
+  const whoSel = sels.find((x) => x.classList.contains('ep-mkt-who')), kindSel = sels.find((x) => x.classList.contains('ep-mkt-kind'));
+  // the kind stands beside the search; the rest is behind one button that wears a dot while something of it is set
+  const filterBtn = modal().byClass('mk-filter-btn')[0], filters = modal().byClass('mk-filters')[0], dot = modal().byClass('mk-dot')[0];
+  check(filters.hidden === true && dot.hidden === true && filterBtn.getAttribute('aria-expanded') === 'false' && filters.all((n) => n.tagName === 'SELECT').length === 3, 'who made it, by whom and the order are behind the Filter button, which has no dot');
+  click(filterBtn);
+  check(filters.hidden === false && filterBtn.getAttribute('aria-expanded') === 'true', 'the Filter button shows them');
   change(sortSel, 'stars');
   eq(cardsOf().map(slugOfCard), ['beta_game', 'alpha_two', 'alpha_game'], 'Sort: most starred orders the cards by star_count');
   click(buttonsIn(cardsOf().find((c) => slugOfCard(c) === 'alpha_game'), /^[\u2605\u2606]/)[0]);
   await settle();
   eq(cardsOf().map(slugOfCard), ['beta_game', 'alpha_two', 'alpha_game'], 'a star keeps the sort consistent');
-  change(filtSel, 'STARRED');
+  check(dot.hidden === false && /something is set/.test(filterBtn.getAttribute('aria-label')), 'an order that was chosen gives the button its dot');
+  change(whoSel, 'STARRED');
   eq(cardsOf().map(slugOfCard), ['alpha_game'], 'Starred by me shows only my stars');
-  change(filtSel, 'ALL');
+  change(whoSel, 'ALL');
 
   // -- author filter: select and click-on-name --
   const authorNames = authorSel.children.map((o) => o.value);
@@ -698,10 +800,16 @@ async function runMarketBrowserUi() {
   eq(cardsOf().map(slugOfCard).sort(), ['alpha_game', 'alpha_two'], 'the author filter keeps that author only (case-insensitive)');
   change(authorSel, '');
   eq(cardsOf().length, 3, 'All authors clears the filter');
+  check(dot.hidden === true, 'and with nothing set the dot is gone');
   const bobBtn = buttonsIn(cardsOf().find((c) => slugOfCard(c) === 'beta_game'), 'Bob Dev')[0];
   click(bobBtn);
   eq(cardsOf().map(slugOfCard), ['beta_game'], 'clicking an author name filters to that author');
-  check(authorSel.value === 'Bob Dev', 'the author select follows the click');
+  check(authorSel.value === 'Bob Dev' && dot.hidden === false, 'the author select follows the click, and the button has its dot');
+  click(buttonsIn(filters, 'Show all')[0]);
+  check(cardsOf().length === 3 && authorSel.value === '' && dot.hidden === true, 'Show all takes back what the button hides');
+  // the kinds are written one way, also one that is not on our list, and it can be chosen
+  const kindsSeen = kindSel.children.map((o) => [o.value, textOf(o)]);
+  check(kindsSeen.every((k) => !/^[A-Z]{2,}$/.test(k[1])) && kindsSeen[0][0] === 'ALL' && kindsSeen[kindsSeen.length - 1][0] === 'GAME', 'no kind is written in capitals ' + JSON.stringify(kindsSeen.map((k) => k[1])));
   closeAll();
 
   // -- Remix: download, SHA check, header, hand-off; tampered source is refused --

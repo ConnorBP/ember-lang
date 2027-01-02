@@ -767,6 +767,7 @@ async function main() {
   check(/^page: .*kept for the makers/.test(says({ author: 'Ember Team' })) && says({ author: 'Ember Team' }, { admin: true }) === null, 'the names of the makers are refused, but not to an administrator');
   check(/^title: Your game needs a title/.test(says({ title: '' })) && /^slug: /.test(says({ slug: 'Bad Name' })) && /^shell: /.test(says({ shell: 'invalid' })) && /^line: /.test(says({ summary: 'x'.repeat(141) })), 'each refusal stands beside its field');
   check(/^title: Cool comes with Ember Pocket/.test(says({}, { kept: ['cool_game'] })) && /^title: /.test(says({ slug: 'coolgame' }, { kept: ['cool_game'] })) && says({}, { kept: ['cool_game'], update: true }) === null, 'a name of a game that comes with the page is refused, also with other dashes, except to its own update');
+  check(/^page: Line 2 of your code names a scoreboard.*points, fewest or time/.test(says({ source: '// a game\n// @board main tim "TIME"\n' })) && says({ source: '// @board main time "TIME"\n' }) === null, 'a scoreboard that is not named right is told before anything is sent, with its line (' + says({ source: '// a game\n// @board main tim "TIME"\n' }) + ')');
   check(/too big/.test(says({}, { bytes: 1048577, kb: '1,025' })) && says({}, { bytes: 1048576 }) === null, 'the size limit is the server\'s');
 
   check(AuthPublishUi.hasUnconditionalTickLbSubmit('@on_tick\nfn tick() { lb_submit("ACE", 10); }') === true,

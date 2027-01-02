@@ -20,7 +20,7 @@ fn title_row_id(i: i64) -> i64 {
     if (sv_has_progress()) {
         if (i == 0) { return ROW_CONT; }
         if (i == 1) { return ROW_NEW; }
-        return i + 1;
+        return i;
     }
     if (i == 0) { return ROW_NEW; }
     return i + 1;

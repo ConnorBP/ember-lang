@@ -124,6 +124,7 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     const after = await text();
     check(/fn load_palette\(\)/.test(after) && (after.match(/load_palette\(\);/g) || []).length === 2, T('the cart has load_palette, called in @entry and @on_reload'));
     check((await rows()) === 16, T('the panel lists 16 colours'));
+    check((await ev("document.querySelectorAll('.pl-w:not(.pl-w-ok)').length")) === 0, T('the console\'s own colours, just given, bring no warning'));
     check(await ev("EP.App.state.errCount === 0"), T('the cart still compiles'));
     const p = await live(12);
     check(p[0] === 0xff && p[1] === 0xb5 && p[2] === 0x3d, T('the game still shows the console colours (' + p.join(',') + ')'));
@@ -133,6 +134,23 @@ for (const [label, w, h, mobile] of [['desktop', 1280, 900, false], ['phone', 39
     await undo();
     check(await textIs(before), T('one Undo takes the palette away, byte for byte'));
     check(await wait("document.querySelector('#paletteBody .pl-add') && !document.querySelector('#paletteBody .pl-add').hidden", 5000), T('the panel offers it again'));
+    check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
+  });
+  // a cart that sets its palette at the start only: a changed colour is not seen until Reset, and the second button puts an end to that
+  await S.section(T('set at the start only'), async () => {
+    check(await S.boot(w, h, mobile, 'hello'), T('the page loads'));
+    const cart = 'fn load_art() {\n    palette("' + Array(16).fill(0).map((_, i) => '1' + i.toString(16) + '2030').join(' ') + '");\n}\n@entry\nfn boot() -> i64 { load_art(); return 1; }\n@on_tick\nfn tick() { cls(3); }\n';
+    await ev('EP.App.editor().setValue(' + JSON.stringify(cart) + ')'); await ev("EP.App.compile('edit')");
+    await wait('EP.App.state.loaded && EP.App.state.errCount === 0', 20000);
+    await openPanel(mobile);
+    await wait("document.querySelectorAll('#paletteBody .pl-row').length === 16", 15000);
+    await typeHex(3, 'c04020');
+    check(await wait("!document.querySelector('.pl-reset').hidden && !document.querySelector('.pl-live').hidden", 15000), T('the panel says that the game needs a Reset, and offers to show changes at once'));
+    await S.shot(label + '_palette_live');
+    await S.pressSel('#paletteBody .pl-live');
+    check(await wait("/@on_reload\\nfn palette_reloaded\\(\\) \\{\\n    load_art\\(\\);/.test(EP.App.editor().getValue())", 10000) && await liveIs(3, 0xc0, 0x40, 0x20), T('the function is added and the game shows the colour without a Reset'));
+    await typeHex(3, '20a060');
+    check(await liveIs(3, 0x20, 0xa0, 0x60) && await ev("document.querySelector('.pl-reset').hidden && document.querySelector('.pl-live').hidden"), T('the next colour is seen at once, and neither button is offered'));
     check(S.errs().length === 0, T('no console error (' + S.errs().slice(0, 2).join(' ; ') + ')'));
   });
 }

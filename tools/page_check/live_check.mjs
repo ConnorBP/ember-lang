@@ -186,7 +186,7 @@ if (only('basic')) {
   const outside = urls.filter((u) => !u.startsWith(own) && !/^(data|blob):/.test(u));
   const names = urls.filter((u) => u.startsWith(own)).map((u) => decodeURIComponent(new URL(u).pathname.slice(1)));
   const unlisted = names.filter((n) => n !== '' && !listed.has(n) && !/^__live\/(state|report)$/.test(n) && !/^k\/[0-9a-f]{32}$/.test(n));
-  check(urls.length > 20 && outside.length === 0, 'every request of the page (' + urls.length + ') goes to the live address; none to another one (' + outside.slice(0, 3).join(' ') + ')');
+  check(urls.length > 10 && urls.some((u) => /\/app\.js/.test(u)) && outside.length === 0, 'every request of the page (' + urls.length + ') goes to the live address; none to another one (' + outside.slice(0, 3).join(' ') + ')');
   check(unlisted.length === 0 && !names.some((n) => /^api\//.test(n)), 'and each is a file of the list or the kit\'s own two paths: no Market, no score server, no sign-in (' + unlisted.slice(0, 3).join(' ') + ')');
   check(!/live: (refused|a request failed)/.test(LB.err), 'the kit refused no request of the page');
   const bare = await fetch(LB.url);

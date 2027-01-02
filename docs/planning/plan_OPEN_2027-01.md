@@ -30,7 +30,7 @@ Sizes: **hour** = one sitting, **day** = one focused day, **days** = several day
 11. **Wildfire Karts: human lap, second cup, pars so that the board lights** (lines 158, 1432 to 1436): the kart racer is complete but has never been driven by a person and its board is dark. Day plus play.
 12. **Scoreboards for Tidewatch and Mosskeep** (lines 1044 to 1046): two games stay without a board until a bot or a real play sets an honest par. Day, nothing (bot) or device.
 13. **The four Romi games: polish lists and a playtest** (lines 46 to 52, 64 to 71, 174 to 186, 665, 764, 810): a series the owner asked for in parallel; every one is complete and waits for detail. Days each, ears/eyes.
-14. **Faster web runtime: W-RUN-3 (Web Worker), W-RUN-4 (load), W-RUN-5 (SIMD)** (lines 346 to 348, 1484): a Ridge Run tick is 7 ms on the web and stalls the page. Days, nothing.
+14. **Faster web runtime: W-RUN-3 (Web Worker), W-RUN-4 (load), W-RUN-5 (SIMD)** (lines 346 to 348, 1484): a Ridge Run tick is 7 ms on the web and stalls the page. Days, nothing. **Done 2027-01-02 (`docs/planning/plan_WEB_RUNTIME.md`): loading built, worker tried and not built, SIMD not needed.**
 15. **Cinderbox and Hearthbox release readiness** (lines 168, 809): the plugins are built and tested but not signed nor tried in a real host. Days, owner's hosts and certificates.
 16. **Lists and maps: the C++ store has never run as 32-bit WebAssembly** (line 419): a release check for the web console that nothing runs today. An hour to a day, nothing.
 17. **Agent kit: publish check, the plugin install, the Antigravity trial** (lines 1983 to 1985): the kit is live but three first-time steps were never done. An hour, device/owner.

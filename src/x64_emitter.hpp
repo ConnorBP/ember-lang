@@ -268,9 +268,23 @@ public:
         imm32(imm);
     }
 
+    // The stack frame of the function being written, set by emit_x64 once its size is known (the other writers leave it off): every access from rbp
+    // must lie inside [rbp - size, rbp). What stands at rbp and above is the saved rbp, the return address and the caller's frame; what stands below
+    // is no stack of this function. An access outside fails the compile, whatever instruction asked for it. Only while the parameters are taken over
+    // may a LOAD read the arguments above the return address. (The ARM64 generator has the same check: check_frame_span.)
+    struct FrameLimit { int64_t size = -1; bool arguments = false; } frame_limit;
+    void in_frame(Reg base, int64_t disp, int64_t bytes, bool load = false) const {
+        if (base != Reg::rbp || frame_limit.size < 0) return;
+        if (bytes >= 0 && disp < 0 && disp >= -frame_limit.size && disp + bytes <= 0) return;
+        if (load && frame_limit.arguments && disp >= 16) return;
+        throw std::runtime_error("emit_x64: frame access [rbp" + std::string(disp < 0 ? "" : "+") + std::to_string(disp) + ", " + std::to_string(bytes) +
+                                 " bytes) is outside the allocated frame of " + std::to_string(frame_limit.size) + " bytes");
+    }
+
     // mov r64, [r64 + disp32]  (load from memory)
     // mov r/m64, r64 form: REX.W 89 /r with mod=10, reg=src, rm=base
     void load_reg_mem(Reg dst, Reg base, int32_t disp) {
+        in_frame(base, disp, 8, /*load=*/true);
         byte(rex(true, is_extended(dst), false, is_extended(base)));
         byte(0x8B);
         if ((uint8_t(base) & 7) == 4) { // rsp/registers-with-rm=4 need SIB
@@ -285,6 +299,7 @@ public:
     // mov [r64 + disp32], r64  (store to memory) - REX.W 89 /r, mod=10, reg=src, rm=base
     // generic counterpart to load_reg_mem; any GP src/base pair.
     void store_reg_mem(Reg base, int32_t disp, Reg src) {
+        in_frame(base, disp, 8);
         byte(rex(true, is_extended(src), false, is_extended(base)));
         byte(0x89);
         if ((uint8_t(base) & 7) == 4) { // rsp/r12 need SIB
@@ -301,6 +316,7 @@ public:
     // helpers above: context_t has adjacent int32_t fields whose high neighbor
     // must never be read or overwritten as part of a qword access.
     void load_reg_mem32(Reg dst, Reg base, int32_t disp) {
+        in_frame(base, disp, 4, /*load=*/true);
         byte(rex(false, is_extended(dst), false, is_extended(base)));
         byte(0x8B);
         if ((uint8_t(base) & 7) == 4) {
@@ -315,6 +331,7 @@ public:
     // movzx r32, byte [base + disp32]: zero-extends into the full register; touches nothing else
     // (not rax unless dst is rax). Used for the one-byte context_t::pending_trap_flag.
     void load_reg_mem8_zx(Reg dst, Reg base, int32_t disp) {
+        in_frame(base, disp, 1, /*load=*/true);
         byte(rex(false, is_extended(dst), false, is_extended(base)));
         byte(0x0F); byte(0xB6);
         if ((uint8_t(base) & 7) == 4) {
@@ -333,6 +350,7 @@ public:
     }
 
     void store_reg_mem32(Reg base, int32_t disp, Reg src) {
+        in_frame(base, disp, 4);
         byte(rex(false, is_extended(src), false, is_extended(base)));
         byte(0x89);
         if ((uint8_t(base) & 7) == 4) {
@@ -350,6 +368,7 @@ public:
     // int value always lives as a fully-defined 64-bit register, never a
     // partial one, so narrower reads must extend correctly on load.
     void load_elem_to_rax(Reg base, int32_t disp, int width, bool sign_extend) {
+        in_frame(base, disp, width == 1 || width == 2 || width == 4 ? width : 8, /*load=*/true);
         switch (width) {
         case 1:
             byte(rex(true, false, false, is_extended(base)));
@@ -371,6 +390,7 @@ public:
     }
     // store rax's low `width` bytes to [base+disp].
     void store_rax_elem(Reg base, int32_t disp, int width) {
+        in_frame(base, disp, width == 1 || width == 2 || width == 4 ? width : 8);
         switch (width) {
         case 1:
             if (is_extended(base)) byte(rex(false, false, false, true));
@@ -466,6 +486,7 @@ public:
     // lea r64, [base + disp32] -> REX.W 8D /r mod=10 (for computing buffer
     // addresses like &ctx->catch_bufs[depth] in a single instruction).
     void lea_reg_mem_disp(Reg dst, Reg base, int32_t disp) {
+        in_frame(base, disp, 1);      // an address of the frame: of a place inside it
         byte(rex(true, is_extended(dst), false, is_extended(base)));
         byte(0x8D);
         if ((uint8_t(base) & 7) == 4) { // rsp/r12 need SIB
@@ -551,6 +572,7 @@ public:
     }
     // movss xmm, [r64 + disp32]  (load)
     void movss_xmm_mem(Xmm dst, Reg base, int32_t disp) {
+        in_frame(base, disp, 4, /*load=*/true);
         byte(0xF3);
         byte(rex(false, is_extended(Reg(uint8_t(dst))), false, is_extended(base)));
         byte(0x0F); byte(0x10);
@@ -564,6 +586,7 @@ public:
     }
     // movss [r64 + disp32], xmm  (store)
     void movss_mem_xmm(Reg base, int32_t disp, Xmm src) {
+        in_frame(base, disp, 4);
         byte(0xF3);
         byte(rex(false, is_extended(Reg(uint8_t(src))), false, is_extended(base)));
         byte(0x0F); byte(0x11);
@@ -577,8 +600,8 @@ public:
     }
     // scalar double forms use F2 in place of the f32 F3 prefix.
     void movsd_xmm_xmm(Xmm dst, Xmm src) { sse_op_prefix(0xF2, 0x10, dst, src); }
-    void movsd_xmm_mem(Xmm dst, Reg base, int32_t disp) { sse_mem(0xF2, 0x10, dst, base, disp); }
-    void movsd_mem_xmm(Reg base, int32_t disp, Xmm src) { sse_mem(0xF2, 0x11, src, base, disp); }
+    void movsd_xmm_mem(Xmm dst, Reg base, int32_t disp) { in_frame(base, disp, 8, /*load=*/true); sse_mem(0xF2, 0x10, dst, base, disp); }
+    void movsd_mem_xmm(Reg base, int32_t disp, Xmm src) { in_frame(base, disp, 8); sse_mem(0xF2, 0x11, src, base, disp); }
 
     // addss/subss/mulss/divss xmm, xmm  (F3 0F 58/5C/59/5E /r, reg=dst, rm=src)
     void addss_xmm(Xmm dst, Xmm src) { sse_op(0x58, dst, src); }

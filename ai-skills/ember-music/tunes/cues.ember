@@ -1,0 +1,29 @@
+// CUES: short tunes that play once on top of the music and then give it back: a win, a loss, a level. music_cue(text, quantized) plays one (quantized 1: at the next bar line).
+// One bar each, tps 5 to 7. The lead says it; bass and drums only underline it. Change the key to the game's key so that it fits.
+
+fn cue_win() {
+    music_cue(r"""tune win tps 5 key C mode major lead pulse 8 bass triangle 9
+lead   0.2.4.7.9...b...
+bass   r...r...f...o...
+arp    ----------------
+drums  1...4...1.4.1.2.
+chords 0""", 1);
+}
+
+fn cue_lose() {
+    music_cue(r"""tune lose tps 9 key A mode minor lead triangle 8 bass triangle 9 glide 200
+lead   7...5...4...2~0.
+bass   r.......f.......
+arp    ----------------
+drums  1...............
+chords 0""", 0);
+}
+
+fn cue_level() {
+    music_cue(r"""tune level tps 6 key D mode mixolydian lead square 7 bass saw 6
+lead   0.2.4...7.9.b...
+bass   r...r.f.o...r...
+arp    ----3...----3...
+drums  1...4...1...4.2.
+chords 0""", 1);
+}

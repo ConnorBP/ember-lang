@@ -221,6 +221,9 @@
   // length and SHA-256, and a text is used only when both match). Such a cart is { lazy: true, orig: '' } until its text is in; nothing reads orig
   // of a lazy cart (coldLoadCart waits for the text), and a module that still holds every text (an older one) needs no fetch at all.
   let cartFetch = null;
+  let madeGames = null;           // the compiled form of games, kept from one visit to the next (page_load.js); null where nothing is kept
+  const isKept = function (c) { return !!c && (!!c.shipped || c.id === 'launcher'); };
+  const gameBoards = new Map();   // id -> { board: { best, show } } of the games whose boards are not plain numbers (the list of games): for the practice scoreboard
   function lazyCart(id) { return { id: id, title: nameOf(id), orig: '', lazy: true, shipped: true }; }
   function fillShipped(c, text) {                       // only while the cart is lazy: a Market update that came first keeps its own text
     if (!c.lazy) return;
@@ -264,7 +267,7 @@
   function cartTextReady(c) {                           // a Promise that settles when the text of c is in (rejects with a reason when it cannot be had)
     if (!c || !c.lazy) return Promise.resolve(c);
     if (!cartFetch) return Promise.reject(new Error('the games cannot be fetched here'));
-    return cartFetch.text(c.id).then(function (text) { fillShipped(c, text); return c; });
+    return Promise.all([cartFetch.text(c.id), madeGames && madeGames.ready(c.id)]).then(function (r) { fillShipped(c, r[0]); return c; });
   }
   function allCartTexts() {                             // every shipped game's text, for what walks all of them (export, a new cart from Hello)
     return Promise.all(carts.filter(function (c) { return c.lazy; }).map(function (c) { return cartTextReady(c).catch(function (e) { addLog('the text of ' + c.id + ' could not be fetched: ' + ((e && e.message) || e), 'warn'); }); }));
@@ -308,12 +311,25 @@
     markCompiling(cartId, bytes);
     applyBackend();
     if (flags & 1) handOver();   // a cold load ends the cart that ran: what it saved and built is handed to the store first
+    holdStart(text);
     try {
       if (typeof M._ec_set_pad_caps === 'function') M._ec_set_pad_caps(webPadCaps());   // the cart's start-up already sees what the player holds
+      if (madeGames && (flags & 1)) madeGames.offer(M, isKept(cartById(cartId)) ? cartId : null);
       const rc = M._ec_load(bytes.length, flags);
-      if (rc === 0 && (flags & 1)) { blobBind(cartId, text); regionBind(cartId); }   // a cold load clears the console's big-save slots: hand them over again
+      // A game that starts afresh (rc 0, also by a swap when the @entry before had stopped; or its @entry stopped just now) has empty big-save slots: they are handed over again
+      if (rc === 0 || (rc === -2 && M._ec_stat(12) !== 2)) { blobBind(cartId, text); regionBind(cartId); }
+      else if (rc === 1) blobSaves = BLOB_SAVES.test(text);
+      if (rc !== -1) readBoardWords(text);
       return { rc: rc, diag: parseDiag(M.UTF8ToString(M._ec_diag_ptr(), M._ec_diag_len())) };
     } finally { clearCompiling(); }
+  }
+
+  // the scoreboards the running text names (board_words.js), for the practice board; a line that cannot be read is said where the made-up scores are
+  let namedBoards = [];
+  function readBoardWords(text) {
+    const r = EP.BoardWords.boardsOf(text);
+    namedBoards = r.boards;
+    if ((r.error || r.hint) && cartMarket && cartMarket.isDevSandbox && cartMarket.isDevSandbox()) addLog(r.error ? r.error + '. The Market would not take the game so.' : 'A hint: ' + r.hint + '.', 'warn');
   }
 
   function ecLoad(proj, flags) {
@@ -354,9 +370,13 @@
     if (M && typeof M._ec_set_backend === 'function') safe(function () { M._ec_set_backend(wantCompiled() ? 0 : 1); });
   }
   let backendLogged = '';
-  function compileStep() {                            // one slice of the background build, after the frame is on screen
+  // one slice of the background build, after the frame is on screen: what is left of the picture's 16.7 ms when the browser has had its part, but never less than
+  // 4 ms, or a slow phone would play a large game on the interpreter for a quarter of a minute
+  function compileStep(spent) {
     if (!M || crashed || !loaded || typeof M._ec_wasm_step !== 'function') return;
-    const st = safe(function () { return M._ec_wasm_step(2); });
+    const room = Math.floor(13 - spent), ms = Math.max(4, Math.min(10, room));
+    const st = safe(function () { return M._ec_wasm_step(ms); });
+    if (st !== 1 && st !== ABORT && madeGames) safe(function () { madeGames.step(M, ms, room >= 4); });
     if (st !== 2 && st !== 3) return;
     const key = cartId + ':' + st;
     if (key === backendLogged) return;
@@ -391,6 +411,7 @@
     if (on) el.blChip.textContent = 'backlight ' + lv + '%' + (d.plane ? ' + light' : '');
     if (on !== blChipOn) { blChipOn = on; el.blChip.hidden = !on; }
   }
+  function gameConsole() { return M; }
   function framebuffer() {
     const p = M._ec_framebuffer();
     return M.HEAPU8.subarray(p, p + 160 * 144);
@@ -398,7 +419,9 @@
   // tick: true when the call was a tick (option A passes the frame counter; a load or reset window passes none).
   // Option B reads the first music record and, with the toolbar's Music switch off, drops the music records.
   // Field 0 of a record is the wave in bits 0-2 and, on the music lead, slide flags above it (plan_MUSIC_SLIDE 5.1); the records pass through raw.
-  function drainAudio(tick) {
+  // other: the second console, which plays a tune in the Music tab (music_ear.js); the switch for the music is about the game's.
+  function drainAudio(tick, other) {
+    const M = other || gameConsole();
     const p = M._ec_audio_ptr() >> 2;
     let n = M._ec_audio_count();
     if (n <= 0) return;
@@ -406,7 +429,7 @@
     let mf;
     if (MFIRST && typeof M._ec_audio_music === 'function') {
       mf = Math.min(M._ec_audio_music(), n);
-      if (!prefs.music) n = mf;
+      if (!prefs.music && !other) n = mf;
     }
     if (n <= 0) return;
     const recs = M.HEAP32.slice(p, p + n * 5);
@@ -477,6 +500,7 @@
     const a = storedSaves(cartId);
     for (let i = 0; i < n; i++) a[i] = M.HEAP32[p + i] | 0;
     store.set(keySaves(cartId), JSON.stringify(a));
+    if (EP.Saves && EP.Saves.linkCheckOf(mine)) EP.Saves.touchLink(store, NS, mine.linkCheck);   // a link's game: the oldest of many is thrown out
   }
   function writeSaves(id) {                // writes exactly n slots; missing entries are 0; extra entries ignored
     const n = saveCount(), p = M._ec_saves() >> 2, a = storedSaves(id);
@@ -624,7 +648,7 @@
       try {
         if (Array.from(g.regions).some(function (d) { return d.loose(); })) { lsDropGame(id); return; }
         const parts = [];
-        g.slots.forEach(function (w, s) { parts.push({ slot: s, counter: w.counter, crc: w.crc, bytes: w.bytes, line: w.line }); });
+        g.slots.forEach(function (w, s) { parts.push({ slot: s, counter: w.counter, crc: w.crc, bytes: w.bytes, line: w.line, from: w.from }); });
         BL.putAll(ls, NS + 'blob:', blobKeyBase(id), parts);
       } catch (e) { /* never into the page that leaves */ }
     });
@@ -790,6 +814,22 @@
     }
     return gen === blobGen ? got : null;
   }
+  // A game that uses the store starts when its saves are in: the core compiles it and stands before its @entry (holdStart), the slots are handed over (blobBind), and startHeld runs @entry,
+  // so blob_load works there. Nobody sees the wait: no tick ran in that time before, either, and a store that does not answer is waited for no longer than STORE_LIMIT.
+  function holdStart(text) { if (typeof M._ec_hold_start === 'function') M._ec_hold_start(typeof text === 'string' && STORE_WORDS.test(text) ? 1 : 0); }
+  function startHeld() {
+    blobWait = false;
+    if (typeof M._ec_begin !== 'function') return;
+    const rc = safe(function () { return M._ec_begin(); });
+    if (rc === ABORT) return;
+    afterCall();
+    if (rc !== -2) return;
+    for (let s = 0; s < BLOB_SLOTS; s++) if (M._ec_blob_pending(s)) { const c = M._ec_blob_counter(s) >>> 0; M._ec_blob_taken(s); M._ec_blob_done(s, c, 0); }   // what it saved before it stopped is not stored
+    if (stat(12) !== 0) { newerBuildCheck(); showTrap(); return; }
+    idle = true;
+    setStatus(['@entry declined to start']);
+    refreshChip();
+  }
   // At a cart load: hold the ticks until the cart's stored worlds are in the core.
   function blobBind(id, text) {
     const gen = ++blobGen;
@@ -797,9 +837,11 @@
     storeLine(null);
     storeState = 'ok'; storeSeen = null; storeToldWrite = false; storeToldNewer = false; storeLooking = false;
     storeUsed = typeof text !== 'string' || STORE_WORDS.test(text);
-    blobSaves = typeof text !== 'string' || /\bblob_save\b/.test(text);
+    blobSaves = typeof text !== 'string' || BLOB_SAVES.test(text);
     blobWait = storeUsed;
     blobDamaged = blobSlotsOf(false);
+    blobFirst = blobSlotsOf(false);
+    blobLeaveFrom = null;
     blobUnread = blobSlotsOf(true);   // until a slot was read from the store, nothing is written to it (the cart was told "none", which may be wrong)
     blobGiven = blobSlotsOf(-1);
     blobLift = blobSlotsOf(0);
@@ -808,14 +850,14 @@
     blobKnown = blobSlotsOf(null);
     const before = blobTail.slice();   // writes of this page that are still on their way: read what they leave, not what was there before them
     const go = typeof M._ec_blob_provide === 'function';
-    if (!go) { blobWait = false; return; }
+    if (!go) { startHeld(); return; }
     let over = false;
     const without = function () {            // the limit has passed: the cart is told "none" and starts
       over = true;
       if (gen !== blobGen) return;
       for (let s = 0; s < BLOB_SLOTS; s++) M._ec_blob_provide(s, 0, 0, 0);
-      blobWait = false;
       storeWithout(gen);
+      startHeld();
     };
     const stop = storeTimer(STORE_LIMIT, without, true);
     Promise.all(before).then(function () {
@@ -840,9 +882,9 @@
         } else if (r.damaged) { state = 4; blobDamaged[s] = true; }
         M._ec_blob_provide(s, len, state, counter);
       }
-      blobWait = false;
       lastMoment.forEach(function (x) { blobStoreEntry(id, x[0], x[1]); });
       if (got.some(slotUnread)) storeWithout(gen);
+      startHeld();
     }).catch(function () { stop(); if (!over) without(); });
   }
   // After each tick: take what the cart saved and store it.
@@ -850,7 +892,12 @@
   // The page leaving (force) takes at once.
   const blobPace = window.EmberBlobPacer ? window.EmberBlobPacer.create() : null, blobTail = blobSlotsOf(null);
   let blobTimer = 0;
+  const BLOB_SAVES = /\bblob_save\b/;
   let blobSaves = false;                         // the cart knows blob_save (blobLeave asks it to save)
+  // While the game is asked to save (blobLeave) it may save in each of its last ticks. Those saves follow one another in one copy of the slot, and the copy from before stays: blobLeaveFrom
+  // has the number of the first of them for each slot, and holds as long as no other tick has run since (a page is often left twice: hidden, then closed).
+  let blobLeaveFrom = null, blobLeaveTick = -1;
+  function leaveFrom(s) { return blobLeaveFrom && blobLeaveTick === stat(0) ? blobLeaveFrom[s] + blobLift[s] : 0; }   // 0: no game is being closed
   let blobId = null;                             // the cart whose slots the core holds (cartId is already the next cart while one is being loaded)
   let blobKnown = blobSlotsOf(null);      // what the store holds for them: the counter of each copy (-1: none or bad) and whether the slot is damaged
   let blobAtOnce = blobSlotsOf(null);     // the newest save that went to the store at once, {id, counter}: a slower write with an older one must not follow it
@@ -880,8 +927,8 @@
       const id = blobId === null ? cartId : blobId, gen = blobGen;
       blobBusy++;
       if (blobPace) blobPace.started(s, now);
-      const kept = counter + blobLift[s], sum = blobSum(bytes);
-      const flight = { id: id, counter: kept, crc: sum, bytes: bytes, line: blobLine[s] ? blobLine[s].slice() : null, regions: regionDriver };
+      const kept = counter + blobLift[s], sum = blobSum(bytes), leave = leaveFrom(s), from = leave && kept >= leave ? leave : 0;
+      const flight = { id: id, counter: kept, crc: sum, bytes: bytes, from: from, line: blobLine[s] ? blobLine[s].slice() : null, regions: regionDriver };
       blobFlight[s].push(flight);
       if (flight.line) BL.lineAdd(blobLine[s], flight);
       const fin = function (ok) {
@@ -891,9 +938,9 @@
         if (blobPace) blobPace.finished(s);
         if (gen === blobGen && M) M._ec_blob_done(s, counter, ok ? 1 : 0);
       };
-      const run = function () { return blobStore(id, s, kept, bytes); };
+      const run = function () { return blobStore(id, s, kept, bytes, from); };
       // A page that goes away has no time to read first or to wait for the write before: its last save goes to the store in this very call.
-      const w = (force && blobStoreNow(id, s, kept, bytes)) || (blobTail[s] || Promise.resolve()).then(run, run);
+      const w = (force && blobStoreNow(id, s, kept, bytes, from)) || (blobTail[s] || Promise.resolve()).then(run, run);
       blobTail[s] = Promise.all([blobTail[s], w.then(function () {}, function () {})]);
       w.then(fin, function () { fin(false); });
     }
@@ -917,10 +964,10 @@
     if (BL.decide(e, r.best) !== 'use') { lsDrop(id, slot, e.counter); return true; }
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > e.counter) return true;   // a newer save of this slot has gone past it (its answer takes the entry out)
-    return blobPut(db, id, slot, e.counter, e.bytes, blobCopies(r));
+    return blobPut(db, id, slot, e.counter, e.bytes, blobCopies(r), e.from);
   }
   function lineFrom(r, counter, bytes) { return BL ? BL.lineAdd(BL.lineAdd([], r.best), { counter: counter, crc: blobSum(bytes) }) : null; }   // the line that begins with a late look at the slot and this save
-  async function blobStore(id, slot, counter, bytes) {
+  async function blobStore(id, slot, counter, bytes, from) {
     const db = await blobOpen();
     if (!db) return false;
     const r = await blobReadSlot(db, id, slot);
@@ -941,7 +988,7 @@
       // over, so the slot can be saved again (and erased) instead of staying NOT SAVED for good.
       if (r.failed) {
         known.failed = false;
-        const done = await blobPut(db, id, slot, counter, bytes, known);
+        const done = await blobPut(db, id, slot, counter, bytes, known, from);
         if (done && id === blobId) { blobUnread[slot] = false; blobLine[slot] = lineFrom(r, counter, bytes); }   // (a write that failed leaves the slot as it was: the next save looks again)
         return done;
       }
@@ -950,27 +997,36 @@
     }
     const later = blobAtOnce[slot];
     if (later && later.id === id && later.counter > counter) return true;   // a newer save of this slot has gone past this one
-    return blobPut(db, id, slot, counter, bytes, known);
+    return blobPut(db, id, slot, counter, bytes, known, from);
   }
   // The save of a page that goes away: with the copies known from the start of the cart and the writes since. null when that is not known (then the slower way).
-  function blobStoreNow(id, slot, counter, bytes) {
+  function blobStoreNow(id, slot, counter, bytes, from) {
     const known = blobKnown[slot];
-    if (!blobDb || !known || id !== blobId || known.failed || blobUnread[slot]) return null;
+    if (!blobDb || !known || id !== blobId || known.failed || blobUnread[slot] || blobFirst[slot]) return null;
     blobAtOnce[slot] = { id: id, counter: counter };
-    return blobPut(blobDb, id, slot, counter, bytes, known);
+    return blobPut(blobDb, id, slot, counter, bytes, known, from);
   }
-  function blobPut(db, id, slot, counter, bytes, known, again) {
+  // from: the first number of the saves of this closing (leaveFrom; 0: this is no such save). When the newest copy is one of them, this save takes its place.
+  // A slot that held nothing when it was read is written with add, which fails when a save is there after all: another tab has made one since, and this game has never seen it.
+  let blobFirst = blobSlotsOf(false);     // such a write is on its way: the next save of the slot waits for its answer
+  function blobPut(db, id, slot, counter, bytes, known, from, again) {
     if (known.damaged && bytes.length > 0) return Promise.resolve(false);   // never over a damaged world
     if (known.failed) return Promise.resolve(false);                          // a copy could not be read: which of the two is the older is not known
     const base = blobKeyBase(id) + slot;
     let put;
     if (known.damaged) put = ['a', 'b'];               // an explicit delete of a damaged slot
-    else put = [known.a < 0 ? 'a' : (known.b < 0 ? 'b' : (known.a < known.b ? 'a' : 'b'))];
-    return storeAsk(function (answer) {
+    else {
+      const top = Math.max(known.a, known.b), over = from > 0 && top >= from && top < counter;
+      put = [known.a < 0 ? 'a' : (known.b < 0 ? 'b' : ((known.a < known.b) !== over ? 'a' : 'b'))];
+    }
+    const first = !known.damaged && known.a < 0 && known.b < 0, mine = id === blobId;
+    if (first && mine) blobFirst[slot] = true;
+    return storeAsk(function (reply) {
+      const answer = function (ok) { if (first && mine && id === blobId) blobFirst[slot] = false; reply(ok); };
       try {
         const tx = db.transaction('b', 'readwrite');
         const os = tx.objectStore('b');
-        put.forEach(function (c) { os.put({ counter: counter, crc: blobSum(bytes), bytes: bytes }, base + c); });
+        put.forEach(function (c) { const rec = { counter: counter, crc: blobSum(bytes), bytes: bytes }; if (first) os.add(rec, base + c); else os.put(rec, base + c); });
         if (typeof tx.commit === 'function') tx.commit();   // do not wait for the answers: a page that is being closed never gets them, and the browser would drop the write
         tx.oncomplete = function () {
           const k = { a: known.a, b: known.b, damaged: false };
@@ -980,9 +1036,13 @@
           if (slot === 4 && id === cartId) refreshWorldSeed();
           answer(true);
         };
-        tx.onerror = tx.onabort = function () { answer(false); };
+        tx.onerror = tx.onabort = function (ev) {
+          const err = tx.error || (ev && ev.target && ev.target.error);
+          if (first && id === blobId && err && err.name === 'ConstraintError') blobUnread[slot] = true;   // (a save of another tab: the next write looks, and leaves it alone)
+          answer(false);
+        };
       } catch (e) {
-        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { return d ? blobPut(d, id, slot, counter, bytes, known, true) : false; }).then(answer); return; }
+        if (!again && blobLost(db, e)) { blobOpen().then(function (d) { return d ? blobPut(d, id, slot, counter, bytes, known, from, true) : false; }).then(answer); return; }
         answer(false);
       }
     }, false, storeWriteLimit);
@@ -1087,22 +1147,27 @@
   // The build that runs, started again in the core. The core forgets the big saves and the regions with it, as at a cold load: they are handed over before and given again after.
   function coreReset() {
     handOver();
-    const rr = M._ec_reset(), good = seam.lastGood;
+    const good = seam.lastGood;
+    holdStart(good ? good.text : '');
+    const rr = M._ec_reset();
     blobBind(cartId, good ? good.text : undefined); regionBind(cartId);
     return rr;
   }
   // The tab is going away or hidden: set leaving() and let the cart run up to 30 ticks to save (the tab may be closed before they run,
   // so a few run at once, synchronously; the transaction itself is started and the browser finishes it if it can).
+  function blobAsks() { return typeof M._ec_blob_asks === 'function' ? !!M._ec_blob_asks() : blobGiven.every(function (c) { return c < 0; }); }   // (a module built before the rule: only a game with nothing stored)
   function blobLeave() {
     // A cart that knows blob_save and has not saved yet in this run is asked, too: what it changed in the land is written below, and its own side of that (the blocks it took out or put
-    // down) has to go with it. Never before its saves are in and it has run for a second: a cart that is told "none" too early begins a new game, and one that has not loaded its save yet
-    // (a tab in the background that was never looked at) could save an empty one over it.
-    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok' && stat(0) >= 60));
+    // down) has to go with it. Never before its saves are in and it has run for a second: a cart that is told "none" too early begins a new game. And not when a save is stored for it and
+    // it has loaded none of them (_ec_blob_asks): a game that is closed in its menu has nothing in its hands, and would save that over the stored one.
+    const asks = M && typeof M._ec_blob_used === 'function' && (M._ec_blob_used() || (blobSaves && !blobWait && storeState === 'ok' && stat(0) >= 60 && blobAsks()));
     if (!M || crashed || worldsHold || !asks) { regionFlush(); return; }   // (the changes of an endless block world, whatever the cart does with blobs)
     safe(function () {
+      if (!leaveFrom(0)) blobLeaveFrom = blobSlotsOf(0).map(function (x, s) { return (M._ec_blob_counter(s) >>> 0) + 1; });
       M._ec_set_leaving(1);
       for (let i = 0; i < 30; i++) {
         tickCore(0, [0, 0, 0, 0]);
+        blobLeaveTick = stat(0);
         let saved = false;
         for (let s = 0; s < BLOB_SLOTS; s++) saved = !!M._ec_blob_pending(s) || saved;
         // The world first, then the save that speaks of it, with nothing between them: a busy browser may end a page that is being closed after any of these ticks. What the cart changed up
@@ -1216,7 +1281,7 @@
         : 'Saves live in this browser, at this address only' + (location.host ? ' (' + location.host + ')' : '') +
           '. To move them, save them to a file here and bring that file in at the other place.' +
           (savesReady && !have.length ? ' Did you play at another address before? Those saves are still there: open that address, save them to a file, and bring it in here.' : '');
-      sv.clear.textContent = savesReady ? 'Delete the saves of ' + titleOf(cartId) : "Clear this cart's saves";
+      sv.clear.textContent = savesReady ? 'Delete the saves of ' + titleOf(cartId) : "Clear this game's saves";
       sv.exp.disabled = sv.imp.disabled = sv.copyText.disabled = sv.pasteText.disabled = !savesReady;
       if (WORLDS_UI) { wf.row.hidden = !savesReady || cartId === PREVIEW_ID || typeof indexedDB === 'undefined'; wf.exp.textContent = 'Save the worlds of ' + titleOf(cartId) + ' to a file'; refreshWorldSeed(); }
       sv.clear.disabled = !savesReady || !slotsOf(cartId).length;
@@ -2010,7 +2075,7 @@
   });
   function logCounted() { el.logCount.textContent = logN === 1 ? '1 line' : logN + ' lines'; }
   // the mark on the Log tab: how many errors the code has, or that the Log got an error nobody has looked at
-  let logUnread = false;
+  let logUnread = false;                 // true, or 'code': nothing but mistakes in the code, and these go when they are put right
   function logShown() { return !!el.logPanel && !!el.logPanel.open; }
   function markLog() {
     if (!workspace) return;
@@ -2115,6 +2180,7 @@
     }
     parts.forEach(function (p) {
       if (typeof p === 'string') { s.appendChild(document.createTextNode(p)); return; }
+      if (p.help) { const t = document.createElement('span'); t.className = 'st-help'; t.textContent = p.help; s.appendChild(document.createTextNode(' ')); s.appendChild(t); return; }
       const b = document.createElement('button'); b.type = 'button'; b.className = 'link';
       b.textContent = p.link;
       b.addEventListener('click', function () { if (p.fn) p.fn(); else openAt(p.path, p.line, p.col); });
@@ -2208,9 +2274,13 @@
   function firstError(rows) {
     const errs = errorRows(rows), d = errs.filter(function (x) { return x.line > 0; })[0] || errs[0];
     if (!d) return [errorsText(rows) + '.'];
-    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, room = inApp() ? 38 : 110, msg = d.msg.length > room ? d.msg.slice(0, room - 3) + '...' : d.msg;   // (a phone has two short lines for it, and the count on its Code button)
+    const at = multi() && d.path ? d.path + ', line ' + d.line : 'Line ' + d.line, full = (t) => t + (/[.?!]$/.test(t) ? '' : '.');
     const more = errs.length > 1 && !inApp() ? ' (' + errorsText(rows) + ')' : '';
-    return d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + msg + '.' + more] : [msg + '.' + more];
+    // "unknown function 'clss'; did you mean 'cls'?": what is wrong, and the help, which has a line of its own on a phone
+    const cut = d.msg.search(/; (?=did you mean|use |write |declare |add |call |give )/i), said = cut > 0 ? d.msg.slice(0, cut) : d.msg, help = cut > 0 ? d.msg.charAt(cut + 2).toUpperCase() + d.msg.slice(cut + 3) : '';
+    const parts = d.line > 0 ? [{ link: at, line: d.line, col: d.col, path: d.path }, ': ' + full(said)] : [full(said)];
+    if (help) parts.push({ help: full(help) });
+    return more ? parts.concat([more]) : parts;
   }
   function errorsText(rows) {
     const errs = errorRows(rows), where = {};
@@ -2514,10 +2584,13 @@
     const errs = diag.filter(function (d) { return ERROR_KINDS.has(d.kind); });
     const key = errs.map(function (d) { return d.path + ':' + d.line + ':' + d.col + ':' + d.msg; }).join('|');
     if (key && key !== lastErrKey) {
+      const other = logUnread === true;                // something else went wrong before: that stays marked
       errs.slice(0, 5).forEach(function (d) { addLog(d.kind + ' error: ' + d.msg, 'err', d.line, d.col, d.path, d.msg); });
       if (errs.length > 5) addLog('(' + (errs.length - 5) + ' more errors)', 'err');
+      if (logUnread && !other) { logUnread = 'code'; markLog(); }
     }
     lastErrKey = key;
+    if (!key && logUnread === 'code') { logUnread = false; markLog(); }          // the mistake in the code is put right: nothing is wrong any more
     const warns = diag.filter(function (d) { return d.kind === 'warn'; });
     const wkey = warns.map(function (d) { return d.path + ':' + d.line + ':' + d.msg; }).join('|');
     if (wkey && wkey !== lastWarnKey) {
@@ -2561,9 +2634,10 @@
   }
 
   function shortCount(n) { return n < 1000 ? String(n) : (Math.round(n / 100) / 10) + 'k'; }
+  function byThousands(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, ','); }   // (toLocaleString sets up the browser's languages first: 50 ms on a slow phone)
   function compiledSizeLogSuffix() {
     const ops = stat(14);
-    return ops > 0 ? ' ' + MID + ' ' + ops.toLocaleString('en-US') + ' ops, ' + stat(15).toLocaleString('en-US') + ' literal bytes' : '';
+    return ops > 0 ? ' ' + MID + ' ' + byThousands(ops) + ' ops, ' + byThousands(stat(15)) + ' literal bytes' : '';
   }
   function compiledOpsSuffix() {
     const ops = stat(14);
@@ -2752,29 +2826,43 @@
   // coldWaitId: the game whose text is awaited, else null. While it is, the cart on screen (the launcher, under the LOADING sign) is given no buttons, so that
   // a second press cannot ask for another game unseen; coldMask: the buttons still held when the wait ended, kept from the cart until they are let go.
   let coldWaitId = null, coldMask = 0;
+  // ---- the sign on the console's screen (page_sign.js) ----
+  // It goes when the game's own first picture is drawn, never before: no flash of what was there. signHold: what is under it stands still meanwhile.
+  let signHold = false, signEnds = 0;
+  function signOff() { signEnds = 0; signHold = false; coldShown = false; el.loading.hidden = true; if (EP.Sign) EP.Sign.end(); }
+  function signDone() {
+    signHold = false;
+    if (el.loading.hidden) return;
+    if (EP.Sign) EP.Sign.come();
+    if (!M || !loaded || trapped || idle || crashed) signOff(); else signEnds = performance.now();
+  }
+  function signTurn(now, drew) {                    // once a picture (frame()); a game that waits for its worlds or its saves keeps the sign
+    if (blobWait || worldsHold) { signEnds = now; return; }
+    if ((stat(0) > 0 && (drew || stat(0) > 12)) || now - signEnds > 1500 || trapped || idle || crashed) signOff();
+  }
   // While a game's text is on its way the screen says LOADING, so that a press of A in the launcher is seen to have been taken (the status line is
   // not on screen in a phone or a frame). Only after a moment: a text that comes at once shows nothing. The page's own start keeps its sign.
-  function coldWaiting(on) {
+  function coldWaiting(c, failed) {
     clearTimeout(coldSign); coldSign = 0;
-    if (on) coldSign = setTimeout(function () { coldSign = 0; if (el.loading.hidden) { coldShown = true; el.loading.hidden = false; } }, 250);
-    else if (coldShown) { coldShown = false; el.loading.hidden = true; }
+    if (c) coldSign = setTimeout(function () { coldSign = 0; if (el.loading.hidden) { coldShown = true; el.loading.hidden = false; if (EP.Sign) EP.Sign.show({ title: c.title, slug: c.id, by: c.author || '' }); } }, 250);
+    else if (coldShown) { if (failed) signOff(); else { coldShown = false; signDone(); } }
   }
   function coldLoadCart(id) {
     if (LIVE && id !== PREVIEW_ID) return;           // the live page plays one game: no launcher, no list of games
     if (coldWaitId !== null && coldWaitId === id) return;   // already on its way: the sign stays as it is
     const seq = ++coldSeq, c = cartById(id);
-    coldWaiting(false); coldWaitId = null;
+    coldWaiting(null); coldWaitId = null;
     if (!c || !c.lazy) { coldLoadCartNow(id); return; }
     say2('Loading ' + c.title + ' ...');
-    coldWaiting(true); coldWaitId = id; coldMask = -1;   // set here too: an answer can come before the next tick
+    coldWaiting(c); coldWaitId = id; coldMask = -1;   // set here too: an answer can come before the next tick
     cartTextReady(c).then(function () {
       if (seq !== coldSeq) return;
-      coldWaiting(false); coldWaitId = null;
+      coldWaiting(null); coldWaitId = null;
       if (cartReady) { persistDraft(); persistView(); }   // the cart on screen stayed open during the wait: what was typed meanwhile is its own
       coldLoadCartNow(id); rebuildPicker();
     }, function (e) {
       if (seq !== coldSeq) return;
-      coldWaiting(false); coldWaitId = null;
+      coldWaiting(null, true); coldWaitId = null;
       const why = String((e && e.message) || e), hasLauncher = carts.some(function (x) { return x.id === 'launcher'; });
       const runs = cartReady && loaded && !crashed && cartId === 'launcher';   // asked for from the launcher, which still runs: it stays as it is
       addLog('could not load ' + id + ': ' + why, 'err');
@@ -2789,6 +2877,7 @@
     if (shareUi) { shareUi.close('quiet'); openUi.close('quiet'); }
     if (cartId === PREVIEW_ID && id !== PREVIEW_ID) dropPreview();
     if (marketGame && marketGame.id !== id) leaveMarketGame();
+    if (EP.Sign && EP.Sign.on() && (EP.Sign.state() || {}).failed) signOff();      // another game was opened while the sign asked what to do
     const c = cartById(id) || carts[0];
     clearTimeout(compileTimer);
     endOfGame();
@@ -2878,14 +2967,13 @@
   // After the first picture the other games are fetched one by one, so that a page that stays open still plays without a network. Not on a
   // connection that asked to save data (then a game is fetched when it is opened); a game that fails now is tried again when it is opened.
   function fetchRestQuietly() {
-    if (!cartFetch) return;
+    if (!cartFetch || EMBED) return;                 // (a frame shows one game: another is fetched when somebody opens it)
     try { if (navigator.connection && navigator.connection.saveData) return; } catch (e) { /* unknown */ }
     const todo = carts.filter(function (c) { return c.lazy; });
-    let n = 0;
     const next = function () {
       const c = todo.shift();
-      if (!c) { if (n) rebuildPicker(); return; }
-      cartTextReady(c).then(function () { n++; }, function () { /* tried again when opened */ }).then(function () { setTimeout(next, 150); });
+      if (!c) return;
+      (c.lazy ? cartFetch.ahead(c.id) : Promise.resolve()).catch(function () { /* tried again when opened */ }).then(function () { setTimeout(next, 150); });
     };
     setTimeout(next, 1200);
   }
@@ -3153,7 +3241,8 @@
     ArrowLeft: 0, KeyA: 0, ArrowRight: 1, KeyD: 1, ArrowUp: 2, KeyW: 2, ArrowDown: 3, KeyS: 3,
     KeyZ: 4, KeyJ: 4, Space: 4, KeyX: 5, KeyK: 5, Enter: 6, ShiftLeft: 7, ShiftRight: 7,
     KeyC: 8, KeyV: 9, KeyQ: 10, KeyE: 11, KeyR: 12, KeyF: 13,
-    KeyG: 18, KeyH: 19   // G sprints (the left stick's click) and H centres the view (the right stick's)
+    KeyG: 18, KeyH: 19,  // G sprints (the left stick's click) and H centres the view (the right stick's)
+    KeyU: 8, KeyI: 9     // two whole hands: W A S D with J K and U I above them, the arrows with Z X C V
   };
   const keysDown = new Set();
   let keyBits = 0, latched = 0;
@@ -3417,7 +3506,7 @@
   const mlBox = $('chkMouseLook');
   if (mlBox) {
     mlBox.checked = mouseLookPref;
-    mlBox.closest('.km-mouse').hidden = !mouseCapable;
+    mlBox.closest('.km-mouse').dataset.can = mouseCapable ? '1' : '';
     mlBox.addEventListener('change', function () {
       mouseLookPref = mlBox.checked;
       store.set(K_MOUSELOOK, mouseLookPref ? '1' : '0');
@@ -3468,10 +3557,19 @@
   // That is why keyboard users get the card on focus. Modes: 'hover' and 'focus' close when that cause ends;
   // 'pinned' (a click or tap) stays until a second click, Esc or a click outside.
   let kmMode = '', kmTimer = 0;
+  const keysCard = EP.KeysCard && EP.KeysCard.create({ card: el.keymap, keys: KEYMAP,
+    code: function () { try { const p = lockedCart() && previewCart ? previewCart.project : currentProject(); return Object.keys(p.files).map(function (n) { return p.files[n]; }).join('\n'); } catch (e) { return ''; } },
+    pad: function () { try { return Array.prototype.filter.call(navigator.getGamepads ? navigator.getGamepads() : [], function (g) { return g && g.connected && g.mapping === 'standard'; })[0] || null; } catch (e) { return null; } },
+    touch: function () { return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches; },      // (a tablet with a mouse or a keyboard case has the keys)
+    screen: function () { return el.well; }, shell: function () { return el.shell; }, button: function () { return el.info; },
+    safe: function () { return (inApp() && phoneView && phoneView.ins) || null; },
+    floor: function () { const bar = document.querySelector('.ph-bar-el'), r = bar && bar.getClientRects().length ? bar.getBoundingClientRect() : null; return r && r.top > window.innerHeight / 2 ? r.top : window.innerHeight; } });
   function kmSet(mode) {
     kmMode = mode;
     const open = mode !== '';
     el.keymap.hidden = !open;
+    document.documentElement.classList.toggle('km-open', open);      // (the handheld's column comes before the code then: the card lies over both)
+    if (open && keysCard) keysCard.draw();
     el.info.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
   function kmOpen(mode) { clearTimeout(kmTimer); if (kmMode === '') kmSet(mode); }
@@ -3479,7 +3577,7 @@
   function kmLeave() {
     if (kmMode !== 'hover') return;
     clearTimeout(kmTimer);
-    kmTimer = setTimeout(function () { if (kmMode === 'hover') kmSet(''); }, 220);
+    kmTimer = setTimeout(function () { if (kmMode === 'hover') kmSet(''); }, 400);      // (the way to the card beside the handheld)
   }
   // A finger does not hover and does not open the card by focus: the card may come up over the button (a phone held sideways), the rest of the tap
   // would land on the card, and it would close again at once. A tap opens it by its click alone.
@@ -3519,11 +3617,18 @@
   let plusDirs = 0;                     // the directions the Plus shell's left stick held on the tick before
   const MENU_CHORD = 64 | 128;          // START + SELECT held ~0.4s returns to bootloader (matches Linux handheld)
   const CHORD_HOLD_TICKS = 24;
-  function canTick() { return M && !blobWait && !worldsHold && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
+  function canTick() { return M && !signHold && !blobWait && !worldsHold && loaded && !paused && !trapped && !idle && !crashed && !document.hidden; }
   function onTrap() { showTrap(); }
+  // The first picture of a game is on the screen: what the player did not have to wait for begins now, after the browser has shown it ('ember-shown' is also what the
+  // staged page's worker waits for, tools/pwa/pwa_register.js).
+  let gameShown = false;
+  function firstShown() {
+    gameShown = true;
+    requestAnimationFrame(function () { setTimeout(function () { document.dispatchEvent(new Event('ember-shown')); fetchRestQuietly(); if (madeGames) madeGames.ready('launcher'); }, 0); });
+  }
   function frame(now) {
     if (!M) { requestAnimationFrame(frame); return; }
-    acc += Math.min(now - last, 250); last = now;
+    if (now > last) { acc += Math.min(now - last, 250); last = now; }   // (the first picture after a compile may carry a time from before it: that is no time to wait off)
     const t0 = performance.now();
     if (renderer.hostTurn) renderer.hostTurn();
     let steps = 0;
@@ -3608,12 +3713,13 @@
       const d0 = safe(display), d = d0 === ABORT ? null : d0;
       const r = d0 === ABORT ? ABORT : safe(function () { return renderer.draw(framebuffer(), d || { level: 100, plane: null }, M); });
       if (d0 !== ABORT) updateBlChip(d, now);
-      if (r === true) drew = true;
+      if (signEnds) signTurn(now, r === true);
+      if (r === true) { drew = true; if (!gameShown && loaded && el.loading.hidden) firstShown(); }
       if (steps && r !== ABORT && now - perfAt > 250) updatePerf(now);
     }
     renderer.frame(now, drew);
     if (now - gpuNoteAt > 400) updateGpuNote(now);
-    compileStep();
+    compileStep(performance.now() - t0);
     requestAnimationFrame(frame);
   }
   // The shader guard's news for the player (shader.js: stopped the device last time, too slow, refused to build): plain words over the screen, with TRY AGAIN.
@@ -3630,7 +3736,11 @@
     if (!kind || !window.EPS || !EPS.notices || !EPS.notices[kind] || !EPS.NoticeGate) { note.hidden = true; return; }
     if (!gpuGate) gpuGate = EPS.NoticeGate();
     const g = gpuGate.look(cartId, kind);
-    if (g.log) addLog(EPS.notices[kind], 'warn');
+    if (g.log) {
+      let why = '';      // for the author: what the browser's shader compiler, or our own renderer, said
+      try { why = kind === 'refused' && renderer.shadeInfo ? String(renderer.shadeInfo().error || '').split('\n')[0].slice(0, 200) : ''; } catch (e) { why = ''; }
+      addLog(EPS.notices[kind] + (why ? ' The reason: ' + why : ''), 'warn');
+    }
     if (!g.show) { note.hidden = true; return; }
     $('gpuMsg').textContent = EPS.notices[kind];
     note.dataset.kind = kind;
@@ -3682,7 +3792,7 @@
     return new Promise(function (resolve, reject) {
       const s = document.createElement('script');
       const stamp = document.querySelector('meta[name="ember-build"]');   // set by the staging script; absent in the repo page
-      s.src = stamp ? src + '?v=' + encodeURIComponent(stamp.content) : src;
+      s.src = stamp && src.indexOf('?') < 0 ? src + '?v=' + encodeURIComponent(stamp.content) : src;
       s.onload = function () { resolve(); };
       s.onerror = function () { reject(new Error('could not load ' + src)); };
       document.head.appendChild(s);
@@ -3732,6 +3842,8 @@
     var musicHost = {
       audio: {
         play: function (ev) { var audio = env.getAudio(); if (audio) audio.play(ev); },
+        console: function () { return env.secondConsole ? env.secondConsole() : Promise.resolve(null); },      // a console of its own for the tune: what one hears is the engine
+        drain: function (M2) { if (env.drain) env.drain(M2); },
         running: function () { var audio = env.getAudio(); return !!audio && audio.running(); },
         muted: function () { return !!env.getPrefs().muted; },
         musicOff: function () { return !!env.getMusicOff && !!env.getMusicOff(); }       // option B's toolbar switch is off (the audition plays anyway)
@@ -3745,14 +3857,15 @@
       log: function (m) { env.addLog(m, 'warn'); },
       palette: env.palette,
       otherFiles: function () { return env.otherFiles ? env.otherFiles() : []; },
-      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); }
+      openFile: function (path, then) { if (env.openFile) env.openFile(path, then); },
+      goTo: function (path, line) { if (env.goTo) env.goTo(path, line); }
     };
     el.musicPanel.addEventListener('toggle', function () {
       if (!el.musicPanel.open) { if (musicUI) musicUI.hide(); return; }
       if (musicUI) { musicUI.show(); return; }
       if (musicLoading) return;
       musicLoading = true;
-      env.loadScript('music_kit.js').then(function () { return env.loadScript('ide_music.js'); }).then(function () {
+      env.loadScript('music_kit.js').then(function () { return env.loadScript('music_find.js'); }).then(function () { return env.loadScript('music_ear.js'); }).then(function () { return env.loadScript('ide_music.js'); }).then(function () {
         musicUI = EP.MusicUI.mount(el.musicBody, env.editor.ext, musicHost);
         if (el.musicPanel.open) musicUI.show();                      // the panel may have closed while loading
       }).catch(function (e) {
@@ -3904,6 +4017,10 @@
   async function loadModule() {
     if (MOCK) return tryModule('dev/mock_console.js', 'createEmberConsole');
     if (HASH !== '#js' && QS.get('js') !== '1') {
+      if (window.EmberStart && EmberStart.program) {
+        try { const p = await EP.Load.program(); factory = p.make; factoryName = 'createEmberConsole'; if (!EMBED && !LIVE && store.ls()) madeGames = EP.Load.made(p.build); return p.M; }
+        catch (e) { addLog('the program in two halves: ' + String((e && e.message) || e) + '; taking the single file', 'warn'); }
+      }
       try { return await tryModule('ember_console.js', 'createEmberConsole'); }
       catch (e) { addLog('primary module failed: ' + String((e && e.message) || e), 'warn'); }
     }
@@ -4540,12 +4657,15 @@
     el.embedOpen.className = 'embed-open'; el.embedOpen.target = '_blank'; el.embedOpen.rel = 'noopener';
     layoutEmbed();
   }
+  let listBack = false;                              // somebody signed in to see their games: the list opens again
   function takePublishBack() {                       // the game whose publish page was left for signing in, if that is not long ago
     if (EMBED || LIVE) return '';
     let b = null;
     try { b = JSON.parse(store.get(K_PUBLISH_BACK) || 'null'); } catch (e) { b = null; }
     store.del(K_PUBLISH_BACK);
-    return b && Date.now() - b.at < 30 * 60000 && cartById(b.cart) ? b.cart : '';
+    const fresh = b && Date.now() - b.at < 30 * 60000;
+    if (fresh && b.list) listBack = true;
+    return fresh && cartById(b.cart) ? b.cart : '';
   }
   function pickCartFromQuery() {
     const asked = QS.get('cart');
@@ -4563,13 +4683,15 @@
     el.embedNote.hidden = false;
     addLog('embed: no game named ' + EMBED.cart + ' (games: ' + known + '), showing ' + r.id, 'warn');
   }
-  // The sideways Plus layout (plus_shell.js wideLayout): a Plus shell on a phone held wider than high (app mode), or in a wide embed frame that shows the handheld alone.
+  // The sideways layout (plus_shell.js wideLayout): a phone held wider than high (app mode) has the picture in the middle and the buttons beside it, on the Plus and on the classic
+  // handheld; so has a wide embed frame that shows the Plus alone.
   // Switching between it and the upright shell releases what the thumbs held (the buttons moved under them).
   let phoneView = null;                 // { w, h, ins }: the phone shell's layout viewport, while in app mode
   let plusWideOn = false;
   function applyPlusWide(embedPlan) {
     let L = null, tops = null;
-    if (activeShell === 'plus' && plusShell && typeof plusShell.setWide === 'function' && EP.PlusShell.wideLayout) {
+    const plain = activeShell !== 'plus';
+    if (plusShell && typeof plusShell.setWide === 'function' && EP.PlusShell.wideLayout && !(plain && EMBED)) {
       const dpr = window.devicePixelRatio || 1;
       if (EMBED) {
         const f = embedFrame();
@@ -4577,14 +4699,18 @@
         tops = { l: 0, t: 0 };
       } else if (inApp() && phoneView) {
         const i = phoneView.ins;
-        L = EP.PlusShell.wideLayout({ w: phoneView.w, h: phoneView.h, t: i.t, r: i.r, b: i.b, l: i.l, dpr: dpr, fab: true });
+        L = EP.PlusShell.wideLayout({ w: phoneView.w, h: phoneView.h, t: i.t, r: i.r, b: i.b, l: i.l, dpr: dpr, fab: true, plain: plain });
         tops = { l: i.l, t: i.t };
       }
     }
     const on = !!L;
     if (on !== plusWideOn) { plusWideOn = on; clearAllInput(); }
     if (plusShell && typeof plusShell.setWide === 'function') plusShell.setWide(L, tops);
-    document.documentElement.classList.toggle('plus-wide', on);
+    const root = document.documentElement;
+    root.classList.toggle('plus-wide', on); root.classList.toggle('pw-noline', on && !L.line);
+    [['fab', L && L.fab], ['line', L && L.line], ['pic', L && L.bezel]].forEach(function (x) {       // for what stands outside the shell: the Code button, the line of a link's game, the line about saves over the picture
+      ['x', 'y', 'w', 'h'].forEach(function (k) { const n = '--pw-' + x[0] + '-' + k; if (x[1]) root.style.setProperty(n, (x[1][k] + (k === 'x' ? tops.l : k === 'y' ? tops.t : 0)) + 'px'); else root.style.removeProperty(n); });
+    });
     if (plusShell && typeof plusShell.setWing === 'function') {                // upright: the wings give the screen the classic shell's size
       if (activeShell === 'plus' && !on && EP.PlusShell.uprightWing) plusShell.setWing(EP.PlusShell.uprightWing(el.shell.getBoundingClientRect().width, window.devicePixelRatio || 1).wing);
       else plusShell.setWing(null);
@@ -4612,7 +4738,8 @@
 
   // ---- sharing, import and export, My carts and the shared preview (plan 4.B.17) ---------------------------------------------
   // A shared link or imported file is untrusted: it is decoded and checked by EP.CartShare, opens as a read-only preview whose keys
-  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import.
+  // live in memory only (isPreviewKey), and reaches the visitor's own carts only through Save as my cart or Import. Its small saves are the exception: they are kept
+  // under the check value of the link (saves.js linkCheckOf), and Clear in the Saves panel takes them away.
   const Share = EP.CartShare;
   const myCarts = EP.MyCarts && !EMBED ? EP.MyCarts.create(store, NS) : null;
   let shareUi = null;
@@ -4626,7 +4753,7 @@
     const found = myCarts.list();
     found.carts.forEach(function (m) { carts.push({ id: m.id, title: m.title, orig: '', user: true, from: m.from, at: m.at, listed: !m.recovered }); });
     logBadCarts(found);
-    found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your carts: it is listed as ' + m.title, 'warn'); });
+    found.carts.filter(function (m) { return m.recovered; }).forEach(function (m) { addLog('found ' + m.id + ' in browser storage with no entry in the list of your games: it is listed as ' + m.title, 'warn'); });
   }
   function showGameName(id) {
     const c = cartById(id);
@@ -4643,7 +4770,7 @@
   }
   function refreshPreviewBar() {
     if (LIVE) return;                                // the live line (agent/live_page.js) says what there is to say
-    const fromMarket = !lockedCart() && marketGame && marketGame.id === cartId ? marketGame : null;
+    const fromMarket = !lockedCart() && marketGame && !marketGame.quiet && marketGame.id === cartId ? marketGame : null;
     if (shareUi) shareUi.setPreview(lockedCart() ? { title: previewCart.title } : fromMarket ? { title: fromMarket.title, author: fromMarket.author, more: fromMarket.more } : null);
     const whose = fromMarket ? fromMarket.title + (fromMarket.author ? ' by ' + fromMarket.author : '') : '';
     if (phone) phone.setPreviewChip(lockedCart() ? previewCart.title : whose, fromMarket ? { before: '', after: 'Market', label: whose + '. More in the Market', tap: fromMarket.more } : null);
@@ -4651,7 +4778,7 @@
   // another game than the one a link to the Market brought: its line goes, and its address with it, so that a reload opens what was open
   function leaveMarketGame() {
     marketGame = null;
-    try { const u = new URL(location.href); u.searchParams.delete('market_cart'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ }
+    try { const u = new URL(location.href); u.searchParams.delete('market_cart'); EP.Ui.address(u.pathname + u.search + u.hash); } catch (e) { /* the address stays */ }
   }
 
   const MAX_OPEN_TABS = 8;
@@ -4662,6 +4789,7 @@
     previewMem.clear();
     const p = r.project, rest = Object.keys(p.files).filter(function (n) { return n !== p.entry; });
     previewCart = { id: PREVIEW_ID, title: p.title, orig: '', preview: true };
+    if (!LIVE && r.check) previewCart.linkCheck = String(r.check);   // its small saves are kept in the browser under the link's check value (saves.js)
     previewLink = { check: r.check };
     cartStore.writeEntry(PREVIEW_ID, p.files[p.entry], '');
     rest.forEach(function (n) { cartStore.writeFile(PREVIEW_ID, n, p.files[n]); });
@@ -4721,7 +4849,7 @@
   // the fragment goes once the link is consumed; the phone shell unwinds its own history entries first
   function clearFragment() {
     if (location.hash.indexOf('#share=') !== 0) return;
-    const go = function () { try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* ignore */ } };
+    const go = function () { EP.Ui.address(location.pathname + location.search); };
     const wait = function (n) { if (phone && phone.stack().length && n < 40) setTimeout(function () { wait(n + 1); }, 50); else go(); };
     wait(0);
   }
@@ -4790,6 +4918,13 @@
     pickCart(id);
   }
   const TOO_MANY = 'You already keep ' + (EP.MyCarts ? EP.MyCarts.MAX_CARTS : 48) + ' games of your own here; delete one first.';
+  // A game was opened on purpose: from the Market, the Open panel, a file, a link that was pasted. Everything that lies over the handheld goes (windows, lists, the sheets of a phone),
+  // and the person stands before what comes next: the game in sight, or its code ('code': a new game, a copy to change).
+  function arrive(where) {
+    EP.Ui.closeAll('quiet');
+    if (!inApp()) { if (where !== 'code') el.shell.focus({ preventScroll: true }); return; }
+    if (where === 'code') phone.showCode(); else phone.closeAll();
+  }
   // a new My cart; returns its id, or null (nothing registered) when storage or the list had no room
   function createUserCart(spec) {
     const id = myCarts.freeId(spec.title, carts.map(function (c) { return c.id; }));
@@ -4805,11 +4940,16 @@
     rebuildPicker();
     return id;
   }
+  function projectOfGame(id) { return id === cartId ? currentProject() : cartStore.projectOf(id, cartStore.read(id, origOf(cartById(id)))); }
+  function copyOf(c, title) {
+    const here = c.id === cartId, held = here ? null : cartStore.read(c.id, origOf(c)), p = projectOfGame(c.id);
+    return createUserCart({ title: title, files: p.files, tabs: here ? session.tabs.slice() : held.tabs || [], active: here ? session.active : held.active || '', from: c.from || 'new' });
+  }
   // The examples of the guide (console/examples/, web/console/examples/): files the page fetches, checked against examples/index.json like the games. They open
   // as a My cart that belongs to the user: a copy of the text, a name that is free, nothing shared with the example.
   let exampleFetch = null;
   function examples() {
-    if (!exampleFetch && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) exampleFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex, dir: 'examples' });
+    if (!exampleFetch && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) exampleFetch = window.EmberCartFetch.create({ stamp: EP.Load.stamp(), fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex, dir: 'examples' });
     return exampleFetch;
   }
   // -> Promise<{ ok, id?, error? }>; asks nothing: the text is a copy and the name is the example's own, made free
@@ -4851,7 +4991,7 @@
     return newest ? [' ', { link: 'Restore the project', fn: function () { restoreProject(id, newest.key, newest.raw); } }] : [];
   }
   // an existing cart's files become project's, after the project it held is kept and its saves are set aside; false when that could not be done
-  function replaceCartWith(c, project) {
+  function replaceCartWith(c, project, from) {
     clearTimeout(compileTimer);
     if (!settled()) return false;
     const held = cartStore.read(c.id, origOf(c)), kept = cartStore.keepProject(c.id, cartStore.projectOf(c.id, held).files, origOf(c), false);
@@ -4859,7 +4999,7 @@
     setAsideSaves(c.id);
     const entry = EP.CartFiles.ENTRY, names = Object.keys(project.files);
     const ok = writeProjectTo(c.id, origOf(c), project.files, project.tabs, project.active);
-    if (myCarts && myCarts.setFrom(c.id, 'import')) c.from = 'import';    // foreign code now: it stays on the interpreter (compiledOrigin)
+    if (myCarts && myCarts.setFrom(c.id, from || 'import')) c.from = from || 'import';    // foreign code now: it stays on the interpreter (compiledOrigin)
     held.order.forEach(function (p) { if (p !== entry && names.indexOf(p) < 0) twins.kv.del(cartStore.keys.fdraft(c.id, p)); });
     if (!ok) addLog('browser storage did not take every file of the new project', 'err');
     openCart(c.id);
@@ -4898,13 +5038,13 @@
     const doNew = function (t) {
       const id = createUserCart({ title: t, files: project.files, tabs: project.tabs, active: project.active, from: from });
       if (!id) return;
-      openCart(id);
+      openCart(id); arrive('play');
       say2((project.title || stem ? 'Imported ' + t : 'Imported a new game') + ' as one of your games (' + unit(Object.keys(project.files).length, 'file', 'files') + ').');
     };
     if (!clash) { doNew(title); return; }
     EP.Ui.ask({ title: 'Import ' + title, text: 'You already have a game named ' + clash.title + '. Import this as a copy, or replace it? ' + REPLACE_NOTE,
       buttons: [{ label: 'Import as a copy', value: 'copy', kind: 'primary' }, { label: 'Replace ' + clash.title, value: 'replace', kind: 'danger' }] }).then(function (res) {
-      if (res.value === 'replace') { if (replaceCartWith(clash, project)) say2('Replaced ' + clash.title + ' with the imported game.', 'ok', restoreLink(clash.id)); }
+      if (res.value === 'replace') { if (replaceCartWith(clash, project)) arrive('play'), say2('Replaced ' + clash.title + ' with the imported game.', 'ok', restoreLink(clash.id)); }
       else if (res.value === 'copy') doNew(freeTitle(title));
     });
   }
@@ -4914,7 +5054,7 @@
       const shipped = r.shipped ? cartById(r.shipped) : null;
       if (shipped && !shipped.user && !shipped.preview) {
         if (shipped.id === cartId) { say2('That is the link to ' + shipped.title + ', which is open now.'); return; }
-        openCart(shipped.id); say2('That is the link to ' + shipped.title + ': opened it.'); return;
+        openCart(shipped.id); arrive('play'); say2('That is the link to ' + shipped.title + ': opened it.'); return;
       }
       refuse('Cannot import this', r.reason);
       return;
@@ -5049,10 +5189,10 @@
         const title = freeTitle(res.text), p = screenProject();
         const files = res.choice === 'screen' ? p.files : { 'main.ember': hello.orig };
         const id = createUserCart({ title: title, files: files, tabs: res.choice === 'screen' ? p.tabs : [], active: res.choice === 'screen' ? p.active : '', from: res.choice === 'screen' ? (compiledOrigin(cartById(cartId)) ? 'copy' : 'remix') : 'new' });
-        if (id) { openCart(id); say2('Made ' + title + '. It is yours to edit.'); }
+        if (id) { openCart(id); arrive('code'); say2('Made ' + title + '. It is yours to edit.'); }
       };
       EP.Ui.ask({ title: 'New game', input: { label: 'Name', value: 'My game', max: 48 },
-        choices: [{ value: 'hello', label: "Start from " + hello.title + "'s code" }, { value: 'screen', label: 'Start from a copy of the cart on screen' }],
+        choices: cartId === 'launcher' ? undefined : [{ value: 'hello', label: "Start from " + hello.title + ", the small first game" }, { value: 'screen', label: 'Start from a copy of ' + titleOf(cartId) }],      // (nobody wants a copy of the start menu)
         buttons: [{ label: 'Create', value: 'create', kind: 'primary' }] }).then(function (res) {
         if (res.value !== 'create') return;
         if (res.choice !== 'screen' && hello.lazy) {      // Hello's text is fetched first
@@ -5072,8 +5212,7 @@
     copyGame: function (id) {
       const c = cartById(id);
       if (!c || !c.user) return;
-      const here = id === cartId, held = here ? null : cartStore.read(id, origOf(c)), p = here ? currentProject() : cartStore.projectOf(id, held), title = freeTitle(c.title);
-      const made = createUserCart({ title: title, files: p.files, tabs: here ? session.tabs.slice() : held.tabs || [], active: here ? session.active : held.active || '', from: c.from || 'new' });
+      const title = freeTitle(c.title), made = copyOf(c, title);
       if (made) { openCart(made); say2('Made ' + title + ', a copy of ' + c.title + '.'); }
     },
     renameCart: function (id) {
@@ -5150,15 +5289,54 @@
       });
     }
   };
-  let openUi = null, publishUi = null;
+  let openUi = null, publishUi = null, published = null;
+  // The games one has in the Market (my_published.js): under My games, and opened from there as one's own.
+  function installMyPublished() {
+    if (!authUi || !myCarts || !EP.MyPublished || !EP.Publish || !Share) return;
+    const sha256 = function (text) { if (text === null) return Promise.resolve(null); return EP.AuthPublishUi.sha256Hex(new TextEncoder().encode(text)); };
+    published = EP.MyPublished.create({
+      mine: function () { return authUi.askMine(); }, addressOf: EP.Publish.addressOf, sha256: sha256, split: function (text) { return EP.CartBundle.split(text, EP.CartFiles.ENTRY).files; },
+      games: function () { return carts.filter(function (c) { return c.user; }).map(function (c) { return { id: c.id, title: c.title, at: changedAt(c) }; }); },
+      textOf: function (id) { const p = projectOfGame(id), b = EP.CartBundle.bundle({ files: p.files, entry: p.entry }); return b.ok ? b.text : null; },
+      kept: function (id) { return store.get(keyPublish(id)); }, keep: function (id, text) { store.set(keyPublish(id), text); },
+      text: function (c, onBytes) { return authUi.ownText(c, onBytes); },
+      picture: function (c) { return c.has_icon || c.icon_url ? Promise.race([authUi.pictureBytes(c).then(EP.AuthPublishUi.bytesToBase64), new Promise(function (ok) { setTimeout(ok, 4000); })]).catch(function () { return null; }) : Promise.resolve(null); },
+      ask: function (title, text, market, here) { return EP.Ui.ask({ title: title, text: text, buttons: [{ label: here, value: 'here' }, { label: market, value: 'market', kind: 'primary' }] }).then(function (a) { return a.value; }); },
+      tell: function (title, text) { return EP.Ui.ask({ title: title, text: text, notice: true }); },
+      copyName: function (id) { return freeTitle(titleOf(id)); }, copy: function (id) { return copyOf(cartById(id), freeTitle(titleOf(id))); },
+      replace: function (id, files, m) { return replaceCartWith(cartById(id), { files: files, tabs: [], active: '' }, ownOrigin(m)); },
+      // (who played it from the Market here keeps what was saved)
+      make: function (files, m) { const was = carts.find(function (c) { return c.market && c.marketSlug === m.slug; }); return createUserCart({ title: m.title || m.slug, files: files, tabs: [], active: '', from: ownOrigin(m), saves: was ? store.get(keySaves(was)) : null }); },
+      open: function (id) { if (id !== cartId) openCart(id); arrive('play'); },
+      opened: function (id, m) { signHold = false; if (id !== cartId) openCart(id); arrive('play'); signDone(); say2('Opened ' + titleOf(id) + ', version ' + EP.Publish.sayVersion(m.version) + ', from the Market. It is yours to change: Publish sends an update.'); },
+      underSign: underSign, signOff: signOff
+    });
+  }
+  // One's own game from the Market runs as it does for everybody there: compiled when the console has checked that it is the team's (compiledOrigin), else not.
+  function ownOrigin(m) { return !foreignMarket() && cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(m) ? 'new' : 'market'; }
+  // Something of the Market is fetched while the console's screen shows its sign: what get() brings when it is ok, or null when the person went back.
+  async function underSign(c, get) {
+    arrive('play');
+    if (!EP.Sign) return get(function () { /* no bar */ });
+    signHold = true; EP.Sign.show({ title: c.title || c.slug, by: c.author || '', slug: c.slug, size: c.size_bytes || 0, picture: c.has_icon ? marketBase() + '/carts/' + encodeURIComponent(c.slug) + '/icon.bmp?v=' + (c.version_code || 0) : '' });
+    EP.Sign.part('list', 1e9);
+    for (;;) {
+      let r = null;
+      try { r = await get(function (got, all) { EP.Sign.part('game', got, all); }); } catch (e) { r = { ok: false, error: 'The game did not arrive. Are you online?' }; }
+      if (r.ok) return r;
+      if (await EP.Sign.fail(r.error, [['again', 'Try again'], ['back', 'Go back']]) !== 'again') { signOff(); return null; }
+    }
+  }
+  const changedAt = function (c) { return +store.get(keyChanged(c.id)) || c.at || 0; };
   function installOpenUi() {
     openUi = EP.OpenUi.create({ button: el.game, colours: CONSOLE_RGB, fileInput: $('cartFile'), maxBytes: Share ? Share.MAX_IMPORT_BYTES : 0, embed: !!EMBED,
-      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? +store.get(keyChanged(c.id)) || c.at || 0 : 0 }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
-      startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); } : null; },
+      games: function () { return carts.map(function (c) { return { id: c.id, title: c.title, mine: !!c.user, now: cartReady && c.id === cartId, at: c.user ? changedAt(c) : 0, slug: c.market ? c.marketSlug || c.slug || '' : '' }; }).filter(function (g) { return EMBED || g.id !== 'launcher'; }); },
+      startMenu: function () { return cartById('launcher') && cartId !== 'launcher' ? function () { openCart('launcher'); arrive('play'); } : null; },
       faces: function () { return EP.GameFaces ? Promise.resolve(EP.GameFaces) : loadScript('game_faces.js').then(function () { return EP.GameFaces; }); }, face: gameFace,
       preview: function () { return previewCart ? previewCart.title : ''; },
+      market: published && { look: function () { return published.look(); }, open: function (slug) { published.open(slug); }, picture: function (c) { return authUi.pictureBytes(c); }, signIn: function () { authUi.openLoginModal('To show your games, the Market has to know who you are.'); } },
       examples: function () { const f = myCarts && examples(); return f ? f.list().then(function (m) { return Array.from(m.values()).map(function (e) { return { id: e.id, title: e.title }; }); }) : null; },
-      act: { openGame: function (id) { if (inApp()) phone.closeAll(); if (id !== cartId) openCart(id); else el.shell.focus({ preventScroll: true }); }, newGame: actions.newCart, example: openExampleAsGame, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
+      act: { openGame: function (id) { if (id !== cartId) openCart(id); arrive('play'); }, newGame: actions.newCart, example: function (id) { openExampleAsGame(id).then(function (r) { if (r && r.ok) arrive('play'); }); }, importText: importText, importRefused: actions.importRefused, paste: actions.pasteImport,
         rename: actions.renameCart, copy: actions.copyGame, remove: actions.deleteCart } });
   }
   // the picture of an own game: the one it has on its publish page, else its newest screen
@@ -5168,6 +5346,7 @@
   }
   function installMenu() {
     EP.Ui.menu($('btnMore'), $('morePop'));
+    Array.prototype.forEach.call($('morePop').querySelectorAll('[data-for]'), function (b) { b.addEventListener('click', function () { const t = $(b.dataset.for); if (!t.disabled) t.click(); }); });      // what the code's own row has, with its keys
     $('btnDownload').addEventListener('click', function () { actions.downloadEmber(); });
     $('btnAbout').addEventListener('click', function () {
       EP.Ui.ask({ title: 'Ember Pocket', notice: true, text: 'A small handheld with a 160 x 144 screen and 16 colours that you program yourself, in the language ember. The games run right here in the browser, and on real handhelds too.\n\nYour games and saves stay in this browser until you share or publish them.\n\nThis is build ' + BUILD_NAME + '.' });
@@ -5186,12 +5365,12 @@
       game: function () { const c = cartById(cartId); return { id: cartId, title: c ? c.title : cartId }; },
       bundle: function () { const p = currentProject(); return EP.CartBundle.bundle({ files: p.files, entry: p.entry }); },
       account: acc, refreshAccount: function () { return authUi.refreshAuth(); }, refreshMine: function () { return authUi.fetchMyCarts(); },
-      signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.'); },
+      signIn: function () { authUi.openLoginModal('To publish, the Market has to know whose game it is. What you typed is kept.', true); },
       send: function (p) { return authUi.send(p); },
       picture: screenNow, bestPicture: bestPicture, playsBeside: function () { return !inApp() && window.innerWidth >= 980; }, errors: function () { return errCount; },
       kept: function () { return carts.filter(function (c) { return !c.user && !c.market; }).map(function (c) { return c.id; }); },
       keep: { get: function (id) { return store.get(keyPublish(id)); }, set: function (id, t) { store.set(keyPublish(id), t); } },
-      oldPicture: function (c) { return authUi.pictureBytes(c); }, marketHost: foreignMarket,
+      oldPicture: function (c) { return authUi.pictureBytes(c); }, oldText: function (c) { return authUi.ownText(c); }, marketHost: foreignMarket,
       pretendScores: cartMarketSandbox(), saveFile: function (name, text) { download(name, text, 'application/json'); },
       goTo: function (path, line) { openAt(path, line, 0); }, backTo: function () { return $('btnShare'); },
       cartLink: function (slug) { return authUi.cartLinkFor(slug, 'market'); }, openMarket: function (slug) { authUi.openMarketModal({ focus: slug }); }, openMine: function () { authUi.openMyCartsModal(); },
@@ -5213,13 +5392,16 @@
       }
     };
   }
-  // "Update" in My games: the game here that was published under this address, else the one that is open, said out loud
+  // "Update" in My games in the Market: the game that was published under this address, here or fetched from there, or the one that is open, said out loud
   function updatePublished(c) {
+    const fetched = function () { published.open(c.slug).then(function (id) { if (id) setTimeout(function () { if (id === cartId) publishUi.open(); }, 600); }); };
     const mine = carts.filter(function (x) { try { return (JSON.parse(store.get(keyPublish(x.id)) || 'null') || {}).live === c.slug; } catch (e) { return false; } })[0];
-    if (mine) { if (mine.id !== cartId) openCart(mine.id); setTimeout(function () { publishUi.open(); }, mine.id === cartId ? 0 : 600); return; }
-    const now = titleOf(cartId);
-    EP.Ui.ask({ title: 'Update ' + c.title, text: 'This browser does not know which of your games ' + c.title + ' is. The game that is open now is ' + now + '. Put ' + now + ' in its place? If not, open the right game first.',
-      buttons: [{ label: 'Yes, use ' + now, value: 'yes', kind: 'primary' }] }).then(function (a) {
+    if (mine && !(published && mine.user)) { if (mine.id !== cartId) openCart(mine.id); setTimeout(function () { publishUi.open(); }, mine.id === cartId ? 0 : 600); return; }
+    const now = titleOf(cartId), open = cartById(cartId);
+    if (published && (mine || !open || !open.user)) { fetched(); return; }
+    EP.Ui.ask({ title: 'Update ' + c.title, text: 'Go on from ' + c.title + ' as it is in the Market? Or is ' + now + ', which is open now, the next version of it?',
+      buttons: [{ label: 'Use ' + now, value: 'yes' }].concat(published ? [{ label: 'Open ' + c.title, value: 'open', kind: 'primary' }] : []) }).then(function (a) {
+      if (a.value === 'open') { fetched(); return; }
       if (a.value !== 'yes') return;
       let d = {}; try { d = JSON.parse(store.get(keyPublish(cartId)) || 'null') || {}; } catch (e) { d = {}; }
       d.live = c.slug; d.title = c.title; if (d.line === undefined) d.line = c.summary || ''; if (!d.kind) d.kind = c.tag;
@@ -5261,31 +5443,68 @@
   }
 
   // ---- boot -----------------------------------------------------------------------------------------------------------
-  // Installs (when needed) and runs a Market cart by slug; used by the Market Browser and by ?cart=<slug> deep links.
-  async function playMarketCart(slug, meta) {
+  // The Market's list for whoever waits for a game: its pictures come later (cart_market.js). askAgain: after a failure.
+  let marketListed = null;
+  function askMarket() {
+    marketBootRefresh = (marketListed ? Promise.resolve() : baselinesP || Promise.resolve()).then(function () { return cartMarket.refresh(); });
+    marketListed = (marketListed ? Promise.resolve() : baselinesP || Promise.resolve()).then(function () { return cartMarket.listed(); });
+    return marketListed;
+  }
+  function gameHere(slug) {
+    return cartById(slug) || (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) || carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; }) || null;
+  }
+  // A game of the Market by its address, here and ready to be opened: { ok, id } or { ok: false, gone, error }. One that is here already is not held up by a Market that
+  // takes more than three seconds to answer.
+  async function marketCart(slug) {
     if (cartMarket && cartMarket.enabled()) {
       let entries = cartMarket.entries ? cartMarket.entries() : [];
-      if (!entries.length && cartMarket.refresh) {
-        await cartMarket.refresh();
-        entries = cartMarket.entries ? cartMarket.entries() : [];
+      if (!entries.length) {
+        const wait = [marketListed || askMarket()];
+        if (gameHere(slug)) wait.push(new Promise(function (ok) { setTimeout(ok, 3000); }));
+        await Promise.race(wait);
+        entries = cartMarket.entries();
       }
-      const match = entries.find(function (e) { return e && e.slug === slug && e.kind !== 'bootloader'; });
-      const existing = cartById(slug) ||
-        (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
-        carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
+      if (entries.length && EP.Sign) EP.Sign.part('list', 1e9);
+      const match = entries.find(function (e) { return e && e.slug === slug && e.kind !== 'bootloader'; }), existing = gameHere(slug);
       if (match && (!existing || (existing.marketVersionCode || 0) < (match.version_code || 0))) {
+        if (EP.Sign) { EP.Sign.name(match.title, match.author); EP.Sign.part('game', 0, match.size_bytes || 0); }
         const ok = await cartMarket.install(match._idx);
-        if (!ok && !existing) return { ok: false, error: 'This game did not arrive whole. Try it again in a moment.' };
+        if (!ok && !existing) return { ok: false, error: cameToNothing(cartMarket.why ? cartMarket.why() : 1) };
       }
     }
-    const hit = cartById(slug) ||
-      (EP.CartMarket && cartById(EP.CartMarket.sanitizeCartId(slug))) ||
-      carts.find(function (x) { return x.slug === slug || x.marketSlug === slug; });
+    const hit = gameHere(slug);
     if (!hit) return { ok: false, gone: !!(cartMarket && cartMarket.entries && cartMarket.entries().length), error: 'The Market cannot be reached. Are you online?' };
-    if (meta && (meta.shell === 'plus' || meta.shell === 'pocket')) hit.shell = meta.shell;
-    coldLoadCart(hit.id);
-    rebuildPicker();
+    if (hit.lazy) try { if (EP.Sign) EP.Sign.blind(); await cartTextReady(hit); } catch (e) { return { ok: false, error: 'The game did not arrive. Are you online?' }; }      // the page's own copy: its text is fetched here, under the sign
     return { ok: true, id: hit.id };
+  }
+  // the numbers of cart_market.js (and of the start menu, console/carts/launcher/market.ember) in words
+  function cameToNothing(code) {
+    return code === 3 ? 'The game arrived damaged. Try it once more.' : code === 4 ? 'It is not what it says it is, so it was refused.' : code === 5 ? 'It needs a newer Ember Pocket.' :
+      code === 7 ? 'The game does not run here.' : code === 8 ? 'This browser has no room for it.' : 'The game did not arrive. Are you online?';
+  }
+  // Play in the page's Market: its window goes at once, and the console's screen shows what is coming, what went wrong and what can be done.
+  async function playFromMarket(slug, meta) {
+    const c = (meta && meta.cart) || {}, have = gameHere(slug), held = have && (have.marketVersionCode || 0) >= (c.version_code || 0) && !have.lazy;
+    arrive('play');
+    if (!held && EP.Sign) { signHold = true; EP.Sign.show({ title: c.title || slug, by: c.author || '', slug: slug, size: c.size_bytes || 0, picture: c.has_icon ? marketBase() + '/carts/' + encodeURIComponent(slug) + '/icon.bmp?v=' + (c.version_code || 0) : '' }); }
+    for (;;) {
+      let res = null;
+      try { res = await marketCart(slug); } catch (e) { res = null; }
+      if (res && res.ok) {
+        if (meta && (meta.shell === 'plus' || meta.shell === 'pocket')) cartById(res.id).shell = meta.shell;
+        signHold = false; coldLoadCart(res.id); rebuildPicker(); nameMarketGame(slug, res.id, true); signDone();
+        return res;
+      }
+      const what = await signFailed(res);
+      if (what !== 'again') { signOff(); if (what === 'market' && authUi) authUi.openMarketModal({ focus: slug }); return { ok: false, said: true }; }
+      askMarket();
+    }
+  }
+  function marketBase() { return (EP.CartMarket && EP.CartMarket.resolveBaseUrl(null, location, askForeignMarket)) || '/api/v1'; }
+  function signFailed(res) {
+    const words = res && res.gone ? 'This game is not in the Market any more.' : (res && res.error) || 'The Market cannot be reached. Are you online?';
+    if (!EP.Sign) return Promise.resolve('market');
+    return EP.Sign.fail(words, [['again', 'Try again'], ['market', 'Look in the Market']]);
   }
 
   // Remix / Fork: a published cart's source becomes a new editable My cart (fresh my_<slug> id, so no save or draft is shared with the original).
@@ -5302,47 +5521,72 @@
     return { ok: true, id: id };
   }
 
-  // ?market_cart=<slug> plays that game of the Market and says whose it is; ?cart=<slug> plays a cart that is not already one of the page's own
-  // (an installed cart is picked at boot by pickCartFromQuery). Both wait for the first catalog refresh and the sign-in check.
-  function handleMarketDeepLinks() {
+  // ?market_cart=<slug> plays that game of the Market and says whose it is; ?cart=<slug> plays a cart that is not already one of the page's own (an installed cart is picked at
+  // boot by pickCartFromQuery). The game is fetched before anything is on the screen, under its sign: nobody sees the start menu first.
+  //   { id, slug, linked } it is here; { gone, slug, linked } there is no such game; { market, slug } the person rather looks in the Market; null: no such link
+  async function linkedGame() {
+    if (EMBED || LIVE || !cartMarket || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function' || strayAddress()) return null;
+    const link = EP.CartMarket.parseDeepLink(location.search), slug = link.marketCart || (link.cart && !gameHere(link.cart) ? link.cart : ''), linked = !!link.marketCart;
+    if (!slug) return null;
+    for (;;) {
+      let res = null;
+      try { res = await marketCart(slug); } catch (e) { res = null; }
+      if (res && res.ok) return { id: res.id, slug: slug, linked: linked };
+      if (res && res.gone) return { gone: true, slug: slug, linked: linked };
+      addLog((linked ? '?market_cart=' : '?cart=') + slug + ' could not be loaded from the Market' + (res && res.error ? ': ' + res.error : '.'), 'warn');
+      const what = await signFailed(res);
+      if (what !== 'again') return { market: what === 'market', slug: slug, linked: linked };
+      askMarket();
+    }
+  }
+  // what there is to say about the link once the game, or the start menu, is on the screen
+  function handleMarketDeepLinks(coming) {
     if (EMBED || !EP.CartMarket || typeof EP.CartMarket.parseDeepLink !== 'function') return;
-    const link = EP.CartMarket.parseDeepLink(location.search);
-    if (!link.marketCart && !link.cart) return;
-    const settled = Promise.resolve(marketBootRefresh).catch(function () { return false; })
-      .then(function () { return authUi && authUi.ready; }).catch(function () { return null; });
-    if (link.marketCart) {
-      say2('Opening a game of the Market...');
-      settled.then(function () { return openMarketLink(link.marketCart); });
+    const link = EP.CartMarket.parseDeepLink(location.search), stray = strayAddress(), odd = QS.get('cart'), known = Promise.resolve(authUi && authUi.ready).catch(function () { return null; });
+    if (stray) { known.then(function () { sayMissing('There is nothing at ' + stray.slice(0, 60), 'nothing'); }); return; }
+    if (!link.marketCart && !link.cart) { if (odd && !cartById(odd.toLowerCase()) && !EP.Embed.resolveCart(odd, carts.map(function (c) { return c.id; })).found) known.then(function () { sayMissing('There is no game called ' + odd.slice(0, 40) + ' here', 'cart'); }); return; }
+    if (!coming) {
+      const local = link.cart && gameHere(link.cart);
+      if (local && cartId !== local.id && !previewCart && cartReady) { coldLoadCart(local.id); rebuildPicker(); }
       return;
     }
-    const local = cartById(link.cart) || cartById(EP.CartMarket.sanitizeCartId(link.cart)) ||
-      carts.find(function (x) { return x.slug === link.cart || x.marketSlug === link.cart; });
-    if (local) {
-      if (cartId !== local.id && !previewCart && cartReady) { coldLoadCart(local.id); rebuildPicker(); }
-      return;
-    }
-    settled.then(function () { return playMarketCart(link.cart); }).then(function (res) {
-      if (!res || !res.ok) addLog('?cart=' + link.cart + ' is not installed and could not be loaded from the Market' + (res && res.error ? ': ' + res.error : '.'), 'warn');
-    }, function () { addLog('?cart=' + link.cart + ' could not be loaded from the Market.', 'warn'); });
+    if (coming.id) { if (coming.linked && cartId === coming.id) nameMarketGame(coming.slug, coming.id); return; }
+    known.then(function () {
+      if (!coming.gone) { leaveMarketGame(); if (coming.market && authUi) authUi.openMarketModal({ focus: coming.slug }); return; }
+      if (coming.linked) goneFromMarket(); else sayMissing('There is no game called ' + coming.slug + ' here', 'cart');
+    });
+  }
+  async function goneFromMarket() {
+    say2('There is no game at this link any more.', 'err'); leaveMarketGame();
+    const a = await EP.Ui.ask({ title: 'This game is not there any more', text: 'Its author may have taken it off the Market, or it is still being looked at.', buttons: [{ label: 'See the Market', value: 'market', kind: 'primary' }], dismiss: 'Close' });
+    if (a.value === 'market' && authUi) authUi.openMarketModal();
+  }
+  // An address that leads nowhere says so, over the start menu, with the way to the Market. The address goes: a reload opens what was open.
+  function sayMissing(title, param, text) {
+    say2(title + '.', 'err');
+    try { const u = new URL(location.href); u.searchParams.delete(param); EP.Ui.address(pageBase() + u.search); } catch (e) { /* the address stays */ }
+    const market = !!(authUi && authUi.getState().marketOnline) && !text;
+    EP.Ui.ask({ title: title, text: text || (market ? 'Look in the Market?' : 'Perhaps the name is written differently: the list of games is behind the name over the code.'), dismiss: market ? 'Stay here' : 'OK', notice: !market,
+      buttons: market ? [{ label: 'Look in the Market', value: 'market', kind: 'primary' }] : undefined }).then(function (a) { if (a && a.value === 'market' && authUi) authUi.openMarketModal(); });
+  }
+  // the folder this page is served from: where its own script comes from. A site that answers every address with this page is asked for things that are not there.
+  function pageBase() { const s = document.querySelector('script[src*="app.js"]'); return s ? new URL('.', s.src).pathname : location.pathname; }
+  // ?nothing=/a/b: 404.html of the site led here (tools/pages_404.html). Only what looks like an address is repeated to the person.
+  function strayAddress() {
+    const p = location.pathname, b = pageBase(), led = QS.get('nothing');
+    if (EMBED || LIVE) return '';
+    if (led !== null) return /^\/[\w.~%\/-]{1,60}$/.test(led) ? led : 'that address';
+    return p !== b && p !== b + 'index.html' ? p : '';
   }
 
-  // the game a link names, opened and running at once; a sentence when it is not there
-  async function openMarketLink(slug) {
-    const more = function () { if (authUi) authUi.openMarketModal({ focus: slug }); };
-    let res = null;
-    try { res = await playMarketCart(slug); } catch (e) { res = null; }
-    if (res && res.ok) {
-      const e = ((cartMarket && cartMarket.entries && cartMarket.entries()) || []).filter(function (x) { return x && x.slug === slug; })[0] || {}, c = cartById(res.id);
-      marketGame = { id: res.id, title: e.title || (c && c.title) || slug, author: e.author || '', more: more };
-      refreshPreviewBar();
-      return;
-    }
-    const gone = !!(res && res.gone);
-    say2(gone ? 'There is no game at this link any more.' : 'The game of this link could not be opened.', 'err');
-    const a = await EP.Ui.ask({ title: gone ? 'This game is not there any more' : 'The game could not be opened', text: gone ? 'Its author may have taken it off the Market, or it is still being looked at.' : (res && res.error) || 'The Market cannot be reached. Are you online?',
-      buttons: [gone ? { label: 'See the Market', value: 'market', kind: 'primary' } : { label: 'Try again', value: 'again', kind: 'primary' }], dismiss: 'Close' });
-    if (a.value === 'market' && authUi) authUi.openMarketModal();
-    if (a.value === 'again') { if (cartMarket && cartMarket.refresh) await cartMarket.refresh(); return openMarketLink(slug); }
+  // A game of the Market is on the screen: its address stands in the address bar, so that one can hand it on from there (written over the one before: Back leaves as it did).
+  // quiet: it was chosen in the Market, not brought by a link, and no line has to say whose it is.
+  function nameMarketGame(slug, id, quiet) {
+    const e = ((cartMarket && cartMarket.entries && cartMarket.entries()) || []).filter(function (x) { return x && x.slug === slug; })[0] || {}, c = cartById(id);
+    marketGame = { id: id, quiet: !!quiet, title: e.title || (c && c.title) || slug, author: e.author || '', more: function () { if (authUi) authUi.openMarketModal({ focus: slug }); } };
+    refreshPreviewBar();
+    if (foreignMarket()) return;                       // an address never hands on another Market
+    try { const u = new URL(location.href); u.searchParams.delete('cart'); u.searchParams.set('market_cart', slug); EP.Ui.address(u.pathname + u.search); } catch (e2) { /* the address stays */ }
   }
 
   // A link (?market=) that points the Market at another host: ask once with an in-page question that names the host, before
@@ -5428,7 +5672,8 @@
       getPaused: function () { return paused; }, setPaused: function (v) { paused = v; }, refreshChip: refreshChip,
       editor: editor, getCartId: function () { return cartId; }, addLog: addLog, palette: palette,
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
-      openFile: function (path, then) { switchTo(path); then(); } });
+      openFile: function (path, then) { switchTo(path); then(); }, goTo: function (path, line) { openAt(path, line, 0); },
+      secondConsole: function () { return loadChecker().then(function (c) { return c ? c.M : null; }); }, drain: function (M2) { drainAudio(true, M2); } });
     paletteHook = installPaletteHook({ EP: EP, el: el, isEmbed: !!EMBED, loadScript: loadScript, editor: editor, addLog: addLog, palette: palette,
       consoleColours: function () { return { rgb: CONSOLE_RGB.slice(), names: PALETTE_NAMES.slice() }; },
       otherFiles: function () { return session.order.filter(function (p) { return p !== session.active; }).map(function (p) { return { path: p, text: session.texts[p] }; }); },
@@ -5459,14 +5704,15 @@
         verifyOfficial: function (c) { return !!(cartMarket && cartMarket.verifiedOfficial && cartMarket.verifiedOfficial(c)); },
         whenMarketReady: function () { return marketBootRefresh; },
         marketHost: foreignMarket(), leaveMarketHost: leaveForeignMarket,
-        onPlayMarketCart: playMarketCart,
-        onRemixCart: remixMarketCart,
-        onUpdate: updatePublished,
-        beforeSignIn: function () { persistDraft(); if (publishUi && publishUi.isOpen()) store.set(K_PUBLISH_BACK, JSON.stringify({ cart: cartId, at: Date.now() })); },
+        onPlayMarketCart: playFromMarket,
+        onRemixCart: function (spec) { const r = remixMarketCart(spec); if (r.ok) arrive('code'); return r; },
+        onUpdate: updatePublished, onOwn: function (slug) { if (published) published.open(slug); },
+        beforeSignIn: function () { persistDraft(); if (publishUi && publishUi.isOpen()) store.set(K_PUBLISH_BACK, JSON.stringify({ cart: cartId, at: Date.now() })); else if (openUi && openUi.asked()) store.set(K_PUBLISH_BACK, JSON.stringify({ list: 1, at: Date.now() })); },
         onPublished: function () { if (cartMarket && cartMarket.refresh) cartMarket.refresh(); },
         onLog: addLog,
       });
     }
+    installMyPublished();
     installOpenUi();
     if (!EMBED) { installMenu(); installShareUi(); }
     loadPrefs();
@@ -5510,7 +5756,7 @@
       M = await loadModule();
     } catch (e) {
       savesDead = true; if (SAVES_UI) sv.where.textContent = 'The console did not start, so saves cannot be moved from this page.';
-      el.loading.hidden = true;
+      signOff();
       el.noMsg.textContent = String((e && e.message) || e);
       el.nosupport.hidden = false;
       const kept = store.get(keyDraft(prefs.cart));
@@ -5521,6 +5767,7 @@
       refreshChip();
       return;
     }
+    if (EP.Sign) EP.Sign.part('program', 1e9);
     if (usingJS) addLog('running the pure-JS console (slower)', 'warn');
     if (LIVE) LIVE.attach(M);                        // the live page records what goes into the module (seed, loads, ticks)
     const rv = safe(function () {
@@ -5534,8 +5781,9 @@
         carts.push(text ? shippedCart(id, text) : lazyCart(id));
       }
       if (!LIVE && carts.some(function (c) { return c.lazy; }) && window.EmberCartFetch && EP.CartMarket && EP.CartMarket.sha256Hex) {
-        cartFetch = window.EmberCartFetch.create({ fetch: window.fetch.bind(window), sha256Hex: EP.CartMarket.sha256Hex });
+        cartFetch = window.EmberCartFetch.create({ stamp: EP.Load.stamp(), fetch: EP.Load.fetch, sha256Hex: function (u8) { return EP.Load.sha256(u8, EP.CartMarket.sha256Hex); } });
         baselinesP = giveBaselines();
+        cartFetch.list().then(function (m) { m.forEach(function (e) { if (e.boards) gameBoards.set(e.id, e.boards); }); }).catch(function () { /* giveBaselines says it */ });
       }
       // Keep the bootloader first so it sits at the top of the cart picker and acts as the default embed cart.
       const li = carts.findIndex(function (c) { return c.id === 'launcher'; });
@@ -5581,6 +5829,11 @@
       };
       cartMarket = EP.CartMarket.create({
         M: M,
+        boardFacts: function (slug, board) {
+          const g = gameBoards.get(slug);
+          if (g) return Object.prototype.hasOwnProperty.call(g, board) ? g[board] : null;
+          return namedBoards.length ? EP.BoardWords.ruleFor(namedBoards, board) || { closed: true } : null;      // what the running text says of its boards
+        },
         store: store,
         ns: NS,
         confirmForeignMarket: askForeignMarket,
@@ -5588,13 +5841,16 @@
         onInstallBootloader: function () {
           if (cartId === 'launcher') coldLoadCart('launcher');
         },
+        // what page_sign.js asked for while the program was still coming is taken from there, once
+        fetchFn: function (url, init) { const first = EP.Sign && EP.Sign.take(String(url)), again = function () { return window.fetch(url, init); }; return first ? first.catch(again) : again(); },
+        onBytes: function (slug, bytes) { if (EP.Sign) EP.Sign.part('game', bytes); },
         onCatalogReady: function () {
           syncLeaderboardCart(cartById(cartId), false);
         },
         onLog: addLog,
       });
       cartMarket.restoreInstalled();
-      if (!EMBED && cartMarket.enabled()) marketBootRefresh = (baselinesP || Promise.resolve()).then(function () { return cartMarket.refresh(); });
+      if (!EMBED && cartMarket.enabled()) askMarket();
     }
     // Always boot into the Ember Pocket bootloader by default (even for returning visitors with an older
     // localStorage prefs.cart), unless a specific cart is requested via ?cart=, a shared link, or stuck recovery.
@@ -5627,6 +5883,8 @@
     if (EMBED) pickEmbedCart(); else pickCartFromQuery();
     const publishBack = takePublishBack();
     if (publishBack) prefs.cart = publishBack;
+    const coming = publishBack || bootLink || heldLinkMarker ? null : await linkedGame();
+    if (coming && coming.id) prefs.cart = coming.id;
     if (!carts.some(function (c) { return c.id === prefs.cart; })) {
       prefs.cart = carts.some(function (c) { return c.id === 'launcher'; }) ? 'launcher' : (carts.length ? carts[0].id : 'last_ember');
     }
@@ -5636,7 +5894,7 @@
     else if (bootLink && !heldLinkMarker && !LIVE) {
       startPreview(bootLink);
       if (EMBED) el.embedOpen.href = Share.shareBase(location, false) + location.hash;
-    } else coldLoadCart(prefs.cart);
+    } else if (!cartReady) { if (madeGames) await madeGames.ready(prefs.cart); coldLoadCart(prefs.cart); }      // (who did not wait for a slow link has opened something else)
     if (heldLinkMarker) showHungLink(bootLink);
     else if (!shared.ok && !shared.none) {
       if (EMBED) { el.embedNote.textContent = 'This shared game could not be opened: ' + shared.reason; el.embedNote.hidden = false; }
@@ -5651,16 +5909,17 @@
     } else if (!bootLink || heldLinkMarker) showKeptStuck(prefs.cart);
     if (stuck && stuck.badKey) logBadManifest();
     savesReady = true; refreshSavesUi(); initKeep();
-    el.loading.hidden = true;
-    fetchRestQuietly();
-    if (!LIVE) handleMarketDeepLinks();
+    signDone();
+    if (!LIVE) handleMarketDeepLinks(coming);
     if (publishBack && publishUi) Promise.resolve(authUi.ready).then(function () { if (cartId === publishBack) setTimeout(function () { publishUi.open(); }, 700); });   // (a moment for the first picture)
+    if (listBack && openUi) Promise.resolve(authUi && authUi.ready).then(function () { setTimeout(function () { if (!EP.Ui.depth()) openUi.open(); }, 300); });
     last = performance.now(); acc = 0;
     if (!EMBED && !EP.Ui.depth()) try { el.shell.focus({ preventScroll: true }); } catch (e) { /* ignore */ }   // a frame must not take the focus from the page around it
   }
 
   EP.App = {
     get M() { return M; },
+    get shown() { return gameShown; },
     get phone() { return phone; },
     get state() { return { audio: audio ? audio.state() : 'none', muted: prefs.muted, buttons: held(), loaded: loaded, paused: paused, trapped: trapped, idle: idle, crashed: crashed, waitsForSaves: blobWait, errCount: errCount, cartId: cartId, usingJS: usingJS, isGL: renderer && renderer.isGL, shell: activeShell }; },
     get plusShell() { return plusShell; },
@@ -5675,5 +5934,5 @@
   };
 
   void hasFnNames; void logN;
-  boot();
+  if (QS.get('worker') !== '1' || document.querySelector('meta[name="ember-build"]')) boot(); else loadScript('dev/worker_try.js');   // (a trial, not on the published site)
 })();

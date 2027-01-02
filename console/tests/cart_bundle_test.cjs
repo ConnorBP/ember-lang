@@ -412,6 +412,26 @@ async function moduleSections(modPath) {
   });
 }
 
+section('the last few results are kept, and only for the very same files', () => {
+  const load = () => { const k = require.resolve(path.join(REPO, 'web', 'console', 'cart_bundle.js')); delete require.cache[k]; return require(k); };   // (one that has joined nothing yet)
+  const files = { 'main.ember': 'import "a.ember";\nimport "b.ember";\n@on_tick fn tick() { cls(a() + b()); }\n', 'a.ember': 'fn a() -> i64 { return 1; }\n', 'b.ember': 'fn b() -> i64 { return 2; }\n' };
+  const ask = (f, o) => Object.assign({ files: f, entry: 'main.ember' }, o), plain = (r) => JSON.stringify([r.text, r.bytes, r.map, r.rows, r.ok, r.included, r.perFile]);
+  const K = load(), first = K.bundle(ask(files)), want = plain(first);
+  eq(plain(K.bundle(ask(Object.assign({}, files)))), want, 'the same again');
+  first.included.push('x.ember'); first.rows.push({});
+  eq(plain(K.bundle(ask(files))), want, 'what a caller did to his lists stays his');
+  let n = 0;
+  const changes = [{ 'a.ember': 'fn a() -> i64 { return 3; }\n' }, { 'b.ember': 'fn b() -> i64 { return 2; }' }, { 'c.ember': '' }, { 'main.ember': files['main.ember'] + '\n' }, { 'main.ember': 'import "a.ember";\nimport "nope.ember";\n' }];
+  for (let round = 0; round < 3; round++) for (const c of changes) for (const o of [{}, { slim: true }, { slim: false }, { entry: 'a.ember' }]) {   // every one of them right after another that is nearly the same
+    const f = Object.assign({}, files, c); eq(plain(K.bundle(ask(f, o))), plain(load().bundle(ask(f, o))), 'after others: ' + JSON.stringify([c, o])); n++;
+    eq(plain(K.bundle(ask(files))), want, 'and the first one again');
+  }
+  const less = Object.assign({}, files); delete less['b.ember'];
+  eq(plain(K.bundle(ask(less))), plain(load().bundle(ask(less))), 'a file that is gone');
+  eq(plain(K.bundle(undefined)), plain(load().bundle(undefined)), 'nothing at all');
+  return n + ' bundles among others';
+});
+
 (async () => {
   for (const m of MODULES) {
     try { await moduleSections(m); } catch (e) { fail('module ' + path.basename(m), (e && e.stack) || String(e)); }

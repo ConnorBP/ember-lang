@@ -1,0 +1,33 @@
+// palette.ember: the colours of the figures in this folder, and the way to use them with a palette of your own.
+// The figures are drawn with these sixteen numbers:
+//   0 dark ground   1 outline   2 3 4 brown (dark, mid, light)   5 cream   6 red   7 yellow
+//   8 9 a blue (dark, mid, light)   b skin   c d green (mid, dark)   e f grey (mid, light)
+// art_palette() sets exactly that palette: the easy way when the game is made of these figures and nothing else.
+// With a look (ember-look) or a palette of your own, do not call it: set art_map instead. art_map[n] is the colour of YOUR palette that the
+// figure's colour n is drawn with (it starts as n itself). Set it BEFORE the art_..._load calls:  art_map[3] = 12;  art_map[4] = 13;
+
+global art_map: u8[16];
+global art_buf: u8[1200];
+
+fn art_palette() {
+    palette("101426 1b1320 7a3a22 c0622f f0a050 f6efe0 d8403a ffd84a 2a4a8a 4a82d0 9ad0f0 e8b890 4ea050 2a6a3a 7a8090 c4c8d4");
+    art_map_reset();
+}
+
+fn art_map_reset() { for (i in 0..16) { art_map[i] = i as u8; } }
+
+// defines sprite `id` from the figure's text, every colour number passed through art_map
+fn art_define(s: u8[], id: i64) -> i64 {
+    let n: i64 = min_i64(len(s), 1200);
+    for (i in 0..n) {
+        let c: i64 = s[i] as i64;
+        let mut v: i64 = -1;
+        if (c >= 48 && c <= 57) { v = c - 48; }
+        if (c >= 97 && c <= 102) { v = c - 87; }
+        if (v >= 0) {
+            let m: i64 = art_map[v] as i64;
+            art_buf[i] = (m < 10 ? 48 + m : 87 + m) as u8;
+        } else { art_buf[i] = s[i]; }
+    }
+    return sprite(art_buf[0..n], id);
+}

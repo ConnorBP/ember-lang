@@ -17,6 +17,9 @@ namespace ember::console::vox {
 
 uint32_t g_row_stamp[4096];   // the rows of the cells, then (when a cross is defined) the rows of their light
 uint32_t g_piece_stamp[256];
+uint32_t g_piece_cols[256][32];
+uint32_t g_piece_bcols[256][32];
+uint32_t g_piece_blocks[256];
 uint32_t g_stamp = 1;
 bool g_world_moved = true;
 bool g_heights_dirty = true;
@@ -27,8 +30,7 @@ void touch_range(int64_t i, int64_t n) {
     if (n <= 0) return;
     if (mut().endless) {   // the pieces the range runs through: a column is 64 cells, a piece's columns are 16 in z
         const int64_t c1 = (i + n - 1) >> 6;
-        for (int64_t c = i >> 6; c <= c1; c += 16 - (c & 15)) g_piece_stamp[piece_of_index(c << 6)] = g_stamp;
-        g_piece_stamp[piece_of_index(c1 << 6)] = g_stamp;
+        for (int64_t c = i >> 6; c <= c1; ++c) { const int p = piece_of_index(c << 6); g_piece_stamp[p] = g_piece_blocks[p] = g_piece_cols[p][(c >> 8) & 15] = g_piece_cols[p][16 + (c & 15)] = g_piece_bcols[p][(c >> 8) & 15] = g_piece_bcols[p][16 + (c & 15)] = g_stamp; }
     }
     for (int64_t r = (i >> 11) & 4095, e = ((i + n - 1) >> 11) & 4095; r <= e; ++r) {
         g_row_stamp[r] = g_stamp;
@@ -40,6 +42,9 @@ void touch_range(int64_t i, int64_t n) {
 void touch_all() {
     for (uint32_t& s : g_row_stamp) s = g_stamp;
     for (uint32_t& s : g_piece_stamp) s = g_stamp;
+    for (uint32_t& s : g_piece_blocks) s = g_stamp;
+    for (auto& p : g_piece_cols) for (uint32_t& s : p) s = g_stamp;
+    for (auto& p : g_piece_bcols) for (uint32_t& s : p) s = g_stamp;
     g_world_moved = true;
     g_heights_dirty = true;
     heights_reset();
@@ -170,6 +175,7 @@ int cell_id(int64_t x, int64_t y, int64_t z) {
 // ------------------------------------------------------------------ the map of heights (plan_GPU_SHADERS 7.3 A)
 // 256 x 320 texels of 4 bytes (r g b a). Texel (z, x) is column (x, z); texel (gz, 256 + gx) is the group of 4 x 4 columns. See heights_sync().
 uint8_t g_map[kMapW * kMapH * 4];
+uint32_t g_map_seg[kMapH][16];   // the same for every 16 texels of a row (a piece of the window is 16 rows of 16 texels): see map_touch
 uint32_t g_map_stamp[kMapH];   // the stamp of the last sync that changed a texel of the row (in the stamps of g_row_stamp)
 namespace {
 uint32_t g_hs_seen = 0;        // cell rows with a stamp above this are not worked in yet
@@ -208,6 +214,7 @@ void heights_reset() {
     for (int i = 0; i < kMapW * kMapH; ++i) { g_map[i * 4] = 0; g_map[i * 4 + 1] = 0; g_map[i * 4 + 2] = 255; g_map[i * 4 + 3] = 0; }
     flow_draw_all();
     for (uint32_t& s : g_map_stamp) s = g_stamp;
+    for (auto& r : g_map_seg) for (uint32_t& s : r) s = g_stamp;
     g_hs_seen = 0;
     std::memset(g_boxed, 0, sizeof g_boxed);
     g_boxed_sum = 0;
@@ -266,7 +273,7 @@ void heights_sync() {
             uint8_t* t = &g_map[(size_t(x) * kMapW + z) * 4];
             if (t[0] != b[0] || t[1] != b[1] || t[2] != b[2] || t[3] != b[3]) {
                 t[0] = b[0]; t[1] = b[1]; t[2] = b[2]; t[3] = b[3];
-                g_map_stamp[x] = mark;
+                g_map_stamp[x] = g_map_seg[x][z >> 4] = mark;
                 gdirty[(x >> 2) * 64 + (z >> 2)] = 1;
                 any = true;
             }
@@ -283,7 +290,7 @@ void heights_sync() {
                     r = std::max<int>(r, t[0]); g = std::max<int>(g, t[1]); k = std::min<int>(k, t[2]); d = std::max<int>(d, t[3]);
                 }
             uint8_t* t = &g_map[(size_t(256 + gx) * kMapW + gz) * 4];
-            if (t[0] != r || t[1] != g || t[2] != k || t[3] != d) { t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); t[3] = uint8_t(d); g_map_stamp[256 + gx] = mark; }
+            if (t[0] != r || t[1] != g || t[2] != k || t[3] != d) { t[0] = uint8_t(r); t[1] = uint8_t(g); t[2] = uint8_t(k); t[3] = uint8_t(d); g_map_stamp[256 + gx] = g_map_seg[256 + gx][gz >> 4] = mark; }
         }
     if (any || g_top == 0) {
         int top = 0;
@@ -355,6 +362,8 @@ int tex_of(int id, int side) {
     return (B.set && ti != kNoTex && ti < kTextures && S.texset[ti]) ? ti : 255;
 }
 inline float fract_f(float v) { return v - std::floor(v); }
+// the texel, 0 to 7, at a place 0 to 1 of a picture. Held before the cast: what a cast makes of a huge number (a ray that runs along a face) is the processor's choice.
+inline int texel_of(float u) { return int(std::min(std::max(0.0f, u * 8.0f), 7.0f)); }
 }  // namespace
 
 int block_flags(int id) {
@@ -373,7 +382,7 @@ int paint(int id, int side, float u, float v, bool near) {
     const int ti = tex_of(id, side);
     if (ti >= kTextures) return 6;
     if (!near) return state().texmain[ti];
-    const int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    const int uu = texel_of(u), vv = texel_of(v);
     const int t = state().tex[ti][vv * 8 + uu];
     return t == 255 ? state().texmain[ti] : t;
 }
@@ -582,7 +591,7 @@ int skin(int id, int side, int x, int y, int z, float u, float v, float far, con
     if (ti >= kTextures) return 6 | 128;
     const bool cross = side == kSideCross, wall = side == 1 || side == 2, loose = cross || (kind & kKindLoose) != 0;
     float ku, kv; skin_wide(side, d, far, focal, calm, x, y, z, &ku, &kv);
-    int uu = std::min(std::max(int(u * 8.0f), 0), 7), vv = std::min(std::max(int(v * 8.0f), 0), 7);
+    int uu = texel_of(u), vv = texel_of(v);
     if (side == 0 && flags_slide(state().blk[id].flags)) {   // the top picture slides toward a side by the clock, a texel every `slide` frames: the PLACE it is read at moves (block and texel), so at every
         const int q = flags_slide_side(state().blk[id].flags), go = frame / state().blk[id].slide, sl = q < 2 ? go : -go;   // distance the whole pattern of the ground moves as one piece (the size of a texel stays the place's own)
         int& at = (q & 1) != 0 ? uu : vv; int& block = (q & 1) != 0 ? x : z;
@@ -1340,6 +1349,11 @@ void fill_light_piece(int slot) {
     const int64_t px0 = (slot >> 4) * 16, pz0 = (slot & 15) * 16;
     for (int i = 0; i < 16; ++i) fill_light_range(((px0 + i) * 256 + pz0) * 64, 1024);
 }
+// A host that can send a part of a piece and a part of the map's rows says so (ec_vox_rects, the ops of kinds 4 and 5); one of before gets whole pieces and whole rows, as ever.
+// With it, in an endless world: a piece that is still being made is not sent (no walk goes there: the ready count stops before it; before, it went up empty, then again in parts), and of a piece
+// that is whole only the rectangle of columns that changed, the cells' plane only for blocks when the light has its own.
+static bool g_rects = false;
+void gpu_rects(bool on) { if (on != g_rects) { g_rects = on; gpu_reset(); } }   // (a host may say it before every plan)
 namespace {
 struct Planner {
     int rows = 0;
@@ -1347,7 +1361,10 @@ struct Planner {
     uint32_t gen[3] = {0, 0, 0};
     std::vector<uint8_t> need[3];
     int need_n[3] = {0, 0, 0};
+    struct Owed { uint16_t x[2] = {0, 0}, z[2] = {0, 0}; };   // of a piece: the rows of columns x and z that changed, [0] in the cells, [1] in the light's plane
+    Owed owed[3][256];
     std::vector<uint8_t> mneed[3];   // map rows owed to a copy
+    uint16_t mseg[3][kMapH] = {};    // ... and which 16 texels of each
     int mneed_n[3] = {0, 0, 0};
     bool once[3] = {false, false, false};   // the copy has been complete once (every row it owed was sent)
     int disp = -1, prev = -1, fill = -1;
@@ -1356,7 +1373,7 @@ struct Planner {
     int64_t last_calls = 0, last_bytes = 0, calls = 0, bytes = 0, plans = 0;
     void forget() {
         for (int c = 0; c < 3; ++c) { made[c] = false; gen[c] = 0; need[c].assign(4096, 0); need_n[c] = 0; mneed[c].assign(kMapH, 0); mneed_n[c] = 0; }
-        for (int c = 0; c < 3; ++c) once[c] = false;
+        for (int c = 0; c < 3; ++c) { once[c] = false; for (Owed& o : owed[c]) o = Owed(); std::memset(mseg[c], 0, sizeof mseg[c]); }
         disp = prev = fill = -1;
         ready = false;
     }
@@ -1374,7 +1391,7 @@ bool behind(int c) {
     if (!P.made[c] || P.need_n[c] > 0 || P.mneed_n[c] > 0) return true;
     if (state().endless) {
         for (int u = 0; u < 256; ++u)
-            if (g_piece_stamp[u] > P.gen[c]) return true;
+            if (g_piece_stamp[u] > P.gen[c] && (!g_rects || win_slot_whole(u))) return true;
     } else
         for (int r = 0; r < P.rows; ++r)
             if (g_row_stamp[r] > P.gen[c]) return true;
@@ -1415,20 +1432,59 @@ int gpu_plan(int budget) {
             P.need_n[c] = E ? 256 : rows;
             if (E) for (int u = 256; u < 4096; ++u) P.need[c][size_t(u)] = 0;
             P.mneed_n[c] = 0;
-            for (int r = 0; r < kMapH; ++r) { P.mneed[c][size_t(r)] = map_row_used(r) ? 1 : 0; P.mneed_n[c] += P.mneed[c][size_t(r)]; }
+            for (int r = 0; r < kMapH; ++r) { P.mneed[c][size_t(r)] = map_row_used(r) ? 1 : 0; P.mneed_n[c] += P.mneed[c][size_t(r)]; P.mseg[c][r] = 0xFFFF; }
+            for (Planner::Owed& o : P.owed[c]) { o.x[0] = o.x[1] = o.z[0] = o.z[1] = 0xFFFF; }
         }
-        if (E) {
+        if (E && g_rects) {
+            for (int u = 0; u < 256; ++u) {
+                Planner::Owed& o = P.owed[c][u];
+                uint8_t& n = P.need[c][size_t(u)];
+                if (!win_slot_whole(u)) { if (n) { n = 0; --P.need_n[c]; } o = Planner::Owed(); continue; }   // (when it is whole all of it is stamped anew)
+                if (g_piece_stamp[u] <= P.gen[c]) continue;
+                for (int p = 0; p < 2; ++p) {
+                    const uint32_t* t = p == 0 && S.xl_on ? g_piece_bcols[u] : g_piece_cols[u];
+                    for (int k = 0; k < 16; ++k) { if (t[k] > P.gen[c]) o.x[p] |= uint16_t(1 << k); if (t[16 + k] > P.gen[c]) o.z[p] |= uint16_t(1 << k); }
+                }
+                if (!n && (o.x[0] | o.x[1]) != 0) { n = 1; ++P.need_n[c]; }
+            }
+        } else if (E) {
             for (int u = 0; u < 256; ++u)
                 if (g_piece_stamp[u] > P.gen[c] && !P.need[c][size_t(u)]) { P.need[c][size_t(u)] = 1; ++P.need_n[c]; }
         } else
             for (int r = 0; r < rows; ++r)
                 if (g_row_stamp[r] > P.gen[c] && !P.need[c][size_t(r)]) { P.need[c][size_t(r)] = 1; ++P.need_n[c]; }
         for (int r = 0; r < kMapH; ++r)
-            if (g_map_stamp[r] > P.gen[c] && !P.mneed[c][size_t(r)] && map_row_used(r)) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; }
+            if (g_map_stamp[r] > P.gen[c] && map_row_used(r)) {
+                if (!P.mneed[c][size_t(r)]) { P.mneed[c][size_t(r)] = 1; ++P.mneed_n[c]; P.mseg[c][r] = 0; }
+                for (int k = 0; k < 16; ++k) if (g_map_seg[r][k] > P.gen[c]) P.mseg[c][r] |= uint16_t(1 << k);
+            }
         P.gen[c] = V;
         int64_t room = budget < kVoxRow ? kVoxRow : budget;   // at least one row a frame, or a big change never ends
         int r = 0;
-        if (E) {   // an endless world goes up by pieces: a rectangle of 1,024 x 16 texels each (and the same of the light plane), one op each
+        if (E && g_rects) {
+            for (int u = 0; u < 256 && P.need_n[c] > 0 && room > 0; ++u) {
+                if (!P.need[c][size_t(u)]) continue;
+                Planner::Owed& o = P.owed[c][u];
+                for (int p = 0; p < (S.xl_on ? 2 : 1); ++p) {
+                    if (o.x[p] == 0 || o.z[p] == 0) continue;
+                    int x0 = 0, x1 = 15, z0 = 0, z1 = 15;
+                    while (!(o.x[p] >> x0 & 1)) ++x0;
+                    while (!(o.x[p] >> x1 & 1)) --x1;
+                    while (!(o.z[p] >> z0 & 1)) ++z0;
+                    while (!(o.z[p] >> z1 & 1)) --z1;
+                    if (p == 1) for (int x = x0; x <= x1; ++x) fill_light_range(((int64_t(u >> 4) * 16 + x) * 256 + (u & 15) * 16 + z0) * 64, int64_t(z1 - z0 + 1) * 64);
+                    const bool whole = (x1 - x0 + 1) * (z1 - z0 + 1) == 256;
+                    P.ops.push_back(whole ? VoxOp{3, c, u, p} : VoxOp{4, c, u | p << 8, x0 | x1 << 4 | z0 << 8 | z1 << 12});
+                    const int64_t n = int64_t(x1 - x0 + 1) * (z1 - z0 + 1) * 64;
+                    room -= n;
+                    P.last_bytes += n;
+                }
+                o = Planner::Owed();
+                P.need[c][size_t(u)] = 0;
+                --P.need_n[c];
+            }
+            r = rows;
+        } else if (E) {   // an endless world goes up by pieces: a rectangle of 1,024 x 16 texels each (and the same of the light plane), one op each
             for (int u = 0; u < 256 && P.need_n[c] > 0 && room > 0; ++u) {
                 if (!P.need[c][size_t(u)]) continue;
                 P.ops.push_back({3, c, u, 0});
@@ -1461,6 +1517,27 @@ int gpu_plan(int budget) {
             r += len;
         }
         r = 0;   // then the map's rows, out of the same budget
+        if (E && g_rects) {   // of each row the 16 texels that changed: rows one after the other that owe the same are one rectangle
+            for (; r < kMapH && P.mneed_n[c] > 0 && room > 0; ++r) {
+                if (!P.mneed[c][size_t(r)]) continue;
+                const uint16_t m = P.mseg[c][r];
+                int e = r + 1;
+                while (e < kMapH && P.mneed[c][size_t(e)] && P.mseg[c][e] == m) ++e;
+                for (int k = 0; k < 16;) {
+                    if (!(m >> k & 1)) { ++k; continue; }
+                    int j = k;
+                    while (j + 1 < 16 && (m >> (j + 1) & 1)) ++j;
+                    P.ops.push_back({5, c, r, (e - r) | k << 16 | (j - k + 1) << 24});
+                    const int64_t n = int64_t(e - r) * (j - k + 1) * 64;
+                    room -= n;
+                    P.last_bytes += n;
+                    k = j + 1;
+                }
+                for (int k = r; k < e; ++k) { P.mneed[c][size_t(k)] = 0; P.mseg[c][k] = 0; --P.mneed_n[c]; }
+                r = e - 1;
+            }
+            r = kMapH;
+        }
         while (r < kMapH && P.mneed_n[c] > 0 && room > 0) {
             if (!P.mneed[c][size_t(r)]) { ++r; continue; }
             int e = r;
@@ -1582,6 +1659,8 @@ EC_API int ec_vox_op(int i, int which) {
     }
 }
 EC_API void ec_vox_gpu_reset(void) { vox::gpu_reset(); }
+// 1: this host can carry out the ops of kinds 4 and 5 (a part of a piece, a part of the map's rows: see console_vox_gpu.hpp VoxOp); every copy is then owed anew. A host that never asks gets kinds 0 to 3
+EC_API void ec_vox_rects(int on) { vox::gpu_rects(on != 0); }
 // 0 calls in the last plan, 1 bytes in it, 2 calls in all, 3 bytes in all, 4 plans, 5 rows of the world
 EC_API int ec_vox_stat(int which) { return int(std::min<int64_t>(vox::gpu_stat(which), 2147483647)); }
 

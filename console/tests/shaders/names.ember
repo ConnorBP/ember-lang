@@ -1,0 +1,42 @@
+// names a game gives that the console's own shader text uses, too, or that come close to one another: functions of two namespaces, a local and a global named like the console's
+// functions, names with two underscores, a local beside the field of a global. The picture is the same on the chip and on the processor, and every name in the text of the chip is its own.
+namespace warm { fn mixed(x: i64) -> i64 { return x * 3 + 1; } }
+namespace cold { fn mixed(x: i64) -> i64 { return x * 5 + 2; } }
+struct Hero { x: i64; y: i64; }
+global hero: Hero;
+global bits_on: i64 = 3;
+global vox_get_: i64 = 2;
+global f2i: i64 = 1;
+global table: u8[16];
+global hash2: u8[16];
+
+fn imod(a: i64, b: i64) -> i64 { return a - b; }
+fn idiv(a: i64) -> i64 { return a + 9; }
+fn axis(a: f32) -> f32 { return a * 2.0f; }
+fn a__b(x: i64) -> i64 { return x + 1; }
+fn a_ub(x: i64) -> i64 { return x + 2; }
+fn _low(x: i64) -> i64 { return x & 7; }
+fn e_low(x: i64) -> i64 { return x + 4; }
+
+@shader
+fn names(x: f32, y: f32) -> i64 {
+    let a: i64 = x as i64;
+    let b: i64 = y as i64;
+    let hero_x: i64 = hero.x + 1;
+    let p__q: i64 = a / 3;
+    let p_uq: i64 = b % 7;
+    let mut lit_: i64 = 0;
+    for (let mut left: i64 = 0; left < 4; left += 1) { lit_ += left * (a & 1); }
+    let s: i64 = warm::mixed(a) + cold::mixed(b) + imod(a % 5, a % 3) + idiv(b) + (axis(y) as i64) + a__b(a) + a_ub(b) * 2 + _low(a + b) + e_low(p_uq);
+    return (s + hero_x * 2 + hero.x + hero.y + p__q + p_uq * 3 + lit_ + bits_on + vox_get_ + f2i + (table[a & 15] as i64) + (hash2[b & 15] as i64)) & 15;
+}
+
+@entry
+fn boot() -> i64 {
+    hero.x = 5; hero.y = 2;
+    for (let mut i: i64 = 0; i < 16; i += 1) { table[i] = (i * 7 % 16) as u8; hash2[i] = (i * i % 11) as u8; }
+    return 1;
+}
+
+@on_tick
+fn tick() { shade(names); }

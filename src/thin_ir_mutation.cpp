@@ -447,7 +447,7 @@ const char* split_point_illegal(const ThinFunction& f, size_t bi, size_t k) {
     };
     for (size_t i = k; i < n; ++i) {
         const ThinInstr& in = instrs[i];
-        if (crosses(in.src1) || crosses(in.src2))
+        if (crosses(thin_src1_use(in)) || crosses(in.src2))
             return "split_block: a register-only value would cross the split";
         for (VReg a : in.args)
             if (crosses(a))

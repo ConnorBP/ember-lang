@@ -114,26 +114,28 @@ class World {
 // The two Functions, from `root`, or from a copy in a temporary folder with some text changed: the controls. Each patch is [file, from, to] and must fit.
 const made = [];              // files and folders of the controls, removed one by one at the end
 process.on('exit', () => { for (const p of made.reverse()) { try { if (fs.statSync(p).isDirectory()) fs.rmdirSync(p); else fs.unlinkSync(p); } catch (e) { /* gone */ } } });
-const PARTS = ['functions/api/v1/[[route]].js', 'functions/api/v1/leaderboards/[[route]].js', 'tools/market/rules.cjs', 'tools/market/kv_store.cjs', 'tools/market/boards.json'];
-async function loadFunctions(root, patches) {
-  let base = root;
-  if (patches) {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'market_fn.'));
-    made.push(base);
-    for (const rel of PARTS) {
-      let text = fs.readFileSync(path.join(root, rel), 'utf8');
-      for (const [file, from, to] of patches) {
-        if (file !== rel) continue;
-        if (text.split(from).length !== 2) throw new Error('control: this text is in ' + rel + ' ' + (text.split(from).length - 1) + ' times: ' + from.slice(0, 60));
-        text = text.replace(from, () => to);
-      }
-      const p = path.join(base, rel);
-      const parts = rel.split('/').slice(0, -1);
-      for (let i = 1; i <= parts.length; i++) { const d = path.join(base, ...parts.slice(0, i)); if (!fs.existsSync(d)) { fs.mkdirSync(d); made.push(d); } }
-      fs.writeFileSync(p, text);
-      made.push(p);
+const PARTS = ['functions/api/v1/[[route]].js', 'functions/api/v1/leaderboards/[[route]].js', 'tools/market/rules.cjs', 'tools/market/kv_store.cjs', 'tools/market/agent_grants.cjs', 'tools/market/boards.json', 'web/console/board_words.js'];
+function copyWith(root, files, patches) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'market_fn.'));
+  made.push(base);
+  for (const [file] of patches) if (!files.includes(file)) throw new Error('control: ' + file + ' is not among the files that are copied');
+  for (const rel of files) {
+    let text = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const [file, from, to] of patches) {
+      if (file !== rel) continue;
+      if (text.split(from).length !== 2) throw new Error('control: this text is in ' + rel + ' ' + (text.split(from).length - 1) + ' times: ' + from.slice(0, 60));
+      text = text.replace(from, () => to);
     }
+    const p = path.join(base, rel);
+    const parts = rel.split('/').slice(0, -1);
+    for (let i = 1; i <= parts.length; i++) { const d = path.join(base, ...parts.slice(0, i)); if (!fs.existsSync(d)) { fs.mkdirSync(d); made.push(d); } }
+    fs.writeFileSync(p, text);
+    made.push(p);
   }
+  return base;
+}
+async function loadFunctions(root, patches) {
+  const base = patches ? copyWith(root, PARTS, patches) : root;
   const load = (rel) => import(pathToFileURL(path.join(base, rel)).href);
   return { route: await load(PARTS[0]), lb: await load(PARTS[1]) };
 }
@@ -163,4 +165,4 @@ function shipped(carts, texts) {
   };
 }
 
-module.exports = { World, pass, morning, luck, loadFunctions, request, answer, shipped, SITE };
+module.exports = { World, pass, morning, luck, copyWith, loadFunctions, request, answer, shipped, SITE };

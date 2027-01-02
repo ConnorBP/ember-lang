@@ -30,7 +30,7 @@ run_bin() {
     fi
 }
 
-unset EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
+unset EMBER_HALO EMBER_HALO_MOST EMBER_POCKET_DISPLAY EMBER_POCKET_CALM EMBER_POCKET_BORDER EMBER_POCKET_STATUS EMBER_POCKET_STATUS_ROOT EMBER_POCKET_STATUS_TRACE EMBER_POCKET_CLOCK
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)/../../tools/test_tmp/tidy.sh"
 tidy_mk TMP_DIR ember_display_e2e
@@ -89,7 +89,7 @@ if [ "${#RUNNER_ARGS[@]}" -eq 0 ]; then RUNNER_ARGS=(env); fi
 # ---- 1. the flat fallbacks keep today's window golden ------------------------------------------------------------------------
 out="$(sdl_run dummy win_cart --ticks 5 --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/dummy.ppm")" \
     || fail "SDL dummy run exited non-zero: $out"
-echo "$out" | grep -q '^warning: display: OpenGL ES 2.0 unavailable (' || fail "the dummy driver should warn that OpenGL ES 2.0 is unavailable: $out"
+grep -q '^warning: display: OpenGL ES 2.0 unavailable (' <<< "$out" || fail "the dummy driver should warn that OpenGL ES 2.0 is unavailable: $out"
 [ "$(field "$out" renderer)" = "software" ] || fail "dummy driver default look: renderer=$(field "$out" renderer), want software"
 [ "$(field "$out" win_fnv)" = "$GOLDEN_HH640" ] || fail "dummy driver default look: win_fnv=$(field "$out" win_fnv), want $GOLDEN_HH640"
 echo "  [ok] SDL dummy driver, default look: warning + renderer=software + win_fnv $GOLDEN_HH640"
@@ -124,8 +124,8 @@ export SDL_HINT_EGL_DEVICE="$idx" LIBGL_ALWAYS_SOFTWARE=1
 for drv in dummy offscreen; do
     out="$(sdl_run "$drv" win_cart --ticks 5 --display off --width 640 --height 480 --border handheld --status off --dump-window-ppm "$TMP_DIR/off_$drv.ppm")" \
         || fail "--display off ($drv) exited non-zero: $out"
-    echo "$out" | grep -q 'DISPLAY gles2' && fail "--display off ($drv) must not create a GL context: $out"
-    echo "$out" | grep -q 'OpenGL ES 2.0 unavailable' && fail "--display off ($drv) must not warn about GL: $out"
+    grep -q 'DISPLAY gles2' <<< "$out" && fail "--display off ($drv) must not create a GL context: $out"
+    grep -q 'OpenGL ES 2.0 unavailable' <<< "$out" && fail "--display off ($drv) must not warn about GL: $out"
     [ "$(field "$out" display)" = "off" ] || fail "--display off ($drv): display=$(field "$out" display)"
     [ "$(field "$out" win_fnv)" = "$GOLDEN_HH640" ] || fail "--display off ($drv): win_fnv=$(field "$out" win_fnv), want $GOLDEN_HH640"
     if [ "$drv" = dummy ]; then
@@ -148,7 +148,7 @@ gl_case() {  # gl_case <name> <look> <border> <w> <h> [--fit]
     TMP_FILES+=("$ppm" "$state" "$ref")
     out="$(EMBER_POCKET_STATUS_ROOT="$GL_ROOT" sdl_run offscreen gl_cart --ticks 30 --display "$look" --width "$w" --height "$h" --border "$border" ${fit_args[@]+"${fit_args[@]}"} \
            "${st_args[@]}" --dump-window-ppm "$ppm" --dump-screen-state "$state")" || fail "$name: the binary exited non-zero: $out"
-    if echo "$out" | grep -q 'OpenGL ES 2.0 unavailable'; then
+    if grep -q 'OpenGL ES 2.0 unavailable' <<< "$out"; then
         skip "SDL's offscreen driver could not make an OpenGL ES 2.0 context here: $(echo "$out" | grep 'OpenGL ES 2.0 unavailable')"
     fi
     echo "$out" | grep '^DISPLAY gles2 ' >/dev/null || fail "$name: no 'DISPLAY gles2' line: $out"
@@ -178,9 +178,9 @@ for lv in 0 1 2; do
         --dump-window-ppm "$lv_ppm" --dump-screen-state "$lv_state")" || fail "EMBER_DISPLAY_LEVEL=$lv: the binary exited non-zero: $lv_out"
     lv_r="$(run_bin "$GLTEST" --compare-window "$lv_ppm" --state "$lv_state" --border handheld --width 640 --height 480 2>&1)" \
         || { echo "$lv_r" >&2; fail "EMBER_DISPLAY_LEVEL=$lv: the window differs from DisplayGl on the dumped state"; }
-    echo "$lv_r" | grep -q "^state: look=soft ladder=$lv " || fail "EMBER_DISPLAY_LEVEL=$lv: expected state ladder=$lv, got: $(echo "$lv_r" | grep '^state:')"
+    grep -q "^state: look=soft ladder=$lv " <<< "$lv_r" || fail "EMBER_DISPLAY_LEVEL=$lv: expected state ladder=$lv, got: $(echo "$lv_r" | grep '^state:')"
     if [ "$lv" -gt 0 ]; then
-        echo "$lv_out" | grep -q "^DISPLAY ladder level=$lv state=off " || fail "EMBER_DISPLAY_LEVEL=$lv: missing DISPLAY ladder level=$lv log"
+        grep -q "^DISPLAY ladder level=$lv state=off " <<< "$lv_out" || fail "EMBER_DISPLAY_LEVEL=$lv: missing DISPLAY ladder level=$lv log"
     fi
 done
 [ "$(sha256sum "$TMP_DIR/lv0.ppm" | awk '{print $1}')" != "$(sha256sum "$TMP_DIR/lv2.ppm" | awk '{print $1}')" ] \
@@ -220,5 +220,22 @@ r="$(run_bin "$GLTEST" --compare-window "$STILL_PPM" --state "$STILL_STATE" --bo
     || { echo "$r" >&2; fail "the still picture: the window does not show the new minute"; }
 printf '14:32\n' > "$SBR/clock"
 echo "  [ok] still picture: the bar change reached the screen ($n_up upload(s)) and the window equals the shaders with 14:33"
+
+# ---- 5. how this driver draws: nobody has tried it, so the seven passes, without a trial, a note or a comparison; the trial where it is asked for (EMBER_HALO=try), and back again without the word ----
+way_run() {  # way_run [NAME=VALUE]: the DISPLAY halo line of one start
+    local o
+    o="$(if [ -n "${1:-}" ]; then export "${1?}"; fi; sdl_run offscreen gl_cart --ticks 100 --display soft --width 640 --height 480 --border handheld --status off)" || fail "the run with '${1:-no word}' exited non-zero: $o"
+    sed -n 's/^DISPLAY halo=//p' <<<"$o"
+}
+notes() { find "$TMP_DIR" -name 'dw_*' | wc -l; }
+[ "$(notes)" = 0 ] || fail "the runs above left $(notes) notes of a trial that nobody asked for"
+w="$(way_run)"
+case "$w" in "seven passes (the programs every driver had until now, "*) ;; *) fail "a driver nobody has tried draws with: $w" ;; esac
+[ "$(notes)" = 0 ] || fail "a start without the word left a note"
+t="$(way_run EMBER_HALO=try)"
+case "$t" in "dispatch ("*"of 255 from the seven)"|"passes ("*) ;; *) fail "the trial says: $t" ;; esac
+[ "$(notes)" = 1 ] || fail "the trial left $(notes) notes, want 1"
+[ "$(way_run)" = "$w" ] || fail "without the word again the seven passes do not come back"
+echo "  [ok] no word: $w"; echo "  [ok] EMBER_HALO=try: $t; and back without it"
 
 echo "test_display_gl: PASS"

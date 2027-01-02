@@ -88,6 +88,7 @@ struct Options {
     bool volume_explicit = false;  // --volume was given
     bool show_speed = false;       // --show-speed on|off / EMBER_POCKET_SHOW_SPEED / settings file: the speed counter
     bool speed_explicit = false;   // --show-speed was given
+    std::string glow;              // the settings file's word about the trial of the display: "", "old", "try" or "again" (EMBER_HALO wins)
     std::string watch_path;        // --watch: the game file whose changes are swapped into the running game (empty: off)
     bool watch = false;
     int watch_ms = 200;            // how often the file's time and size are looked at (EMBER_POCKET_WATCH_MS, tests)
@@ -184,7 +185,7 @@ bool find_embedded_cart(const std::string& name, CartSource& out);
 // The hot swap of --watch: read the game's file again and load it into the running core with the core's state-keeping swap (ec_load flags 0, as
 // console_run --swap does). Returns the core's answer: 0 or 1 swapped, -1 the new source does not compile (the old program runs on, untouched),
 // -2 it loaded and its @on_reload or @entry trapped, -3 the file could not be read. `diag` is the core's report, as diag_in_files gives it. On 0..2 `cart.src` is the new text.
-int hot_swap_cart(CartSource& cart, std::string& diag, bool cold = false);
+int hot_swap_cart(CartSource& cart, std::string& diag, const std::string& saves_dir, bool cold = false);
 // The core's report with lines and columns as they are in the files the game was made of (cart_lines.hpp): "trap<TAB>world.ember:12<TAB>5<TAB>...".
 // `cart` is the game the core holds or has just refused.
 std::string diag_in_files(const CartSource& cart);

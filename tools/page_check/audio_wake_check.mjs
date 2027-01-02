@@ -8,7 +8,7 @@
 // The shell is launched WITHOUT --autoplay-policy=no-user-gesture-required (the shared cdp.mjs launch() sets it, and it would
 // mask the bug), so it uses its own launch. A script added to every new document wraps AudioContext (instances, state log,
 // resume and suspend counts, source starts) and EP.Audio.create (play calls, and those dropped while not running). The page's
-// sound is real (the shell runs with --mute-audio); the checks count node starts and states, they never judge what is heard.
+// sound is real (the shell runs with --mute-audio); a meter right before each context's destination says what is heard, and the starts and the states are told beside it.
 // STRICT mode honours resume() only inside a trusted input event (a phone's policy; headless Chrome does not show it). The
 // iOS mode honours it only in touchend, click and keydown, as WebKit does (a touch pointerdown is not user activation).
 //   A1  baseline: a blank click, START: 1 context running, sound starts, none dropped
@@ -16,7 +16,7 @@
 //   A3  STRICT: hide and show, then one blank click
 //   A4  STRICT: hide, an external suspend, show, then one blank click
 //   A5  Sound three times while the note is up: it enables sound first, then mutes, then unmutes
-//   A6  Music Play as the first input after a suspend
+//   A6  Play and Hear of the Music tab as the first press after a sleep, in the open, the strict and the iOS mode and with a new context: heard, from the first note
 //   A7  the context is closed: one click builds a new one
 //   A8  a frozen currentTime after a return (through hide/show and through focus): the first click 1 s on builds a new one
 //   A9  interrupted (simulated state): note up, no resume while it lasts, running after it ends (open) / after one click (STRICT)
@@ -78,6 +78,14 @@ const hook = (mode) => `(function () {
     return c;
   }
   W.prototype = Orig.prototype; Object.defineProperty(W, 'name', { value: 'AudioContext' }); window.AudioContext = W;
+  // a meter right before the loudspeaker: whatever goes to a context's destination goes through an analyser too. __level(ms): the loudest moment of the next ms, over all contexts
+  var con = AudioNode.prototype.connect; AudioNode.prototype.connect = function (to) {
+    if (to instanceof AudioDestinationNode && !(this instanceof AnalyserNode && this.__meter)) { var c = to.context; if (!c.__meter) { c.__meter = c.createAnalyser(); c.__meter.fftSize = 2048; c.__meter.__meter = true; } con.call(this, c.__meter); }
+    return con.apply(this, arguments);
+  };
+  window.__level = function (ms) { return new Promise(function (done) { var t0 = performance.now(), top = 0, loud = 0, n = 0, b = new Float32Array(2048);
+    (function look() { window.__a.ctxs.forEach(function (c) { if (!c.__meter || c.state !== 'running') return; c.__meter.getFloatTimeDomainData(b); var m = 0; for (var i = 0; i < b.length; i++) m = Math.max(m, Math.abs(b[i])); top = Math.max(top, m); if (m > 0.005) loud++; n++; });
+      if (performance.now() - t0 < ms) setTimeout(look, 25); else done({ top: Math.round(top * 1e4) / 1e4, loud: loud, of: n }); })(); }); };
   var os = OscillatorNode.prototype.start; OscillatorNode.prototype.start = function () { window.__a.osc++; return os.apply(this, arguments); };
   var bs = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function () { window.__a.buf++; return bs.apply(this, arguments); };
   var _ep; Object.defineProperty(window, 'EP', { configurable: true, get: function () { return _ep; }, set: function (v) { if (_ep === v) return; _ep = v; var _au = v.Audio;
@@ -97,6 +105,7 @@ async function connect(wsUrl) {
 const exceptions = [];
 // one scenario, one browser process: fn(h) gets the helpers; a throw is a FAIL
 async function scenario(id, opts, fn) {
+  if (process.env.ONLY && !new RegExp(process.env.ONLY).test(id)) return;
   await stopShell();
   fs.mkdirSync(OUT, { recursive: true }); const prof = fs.mkdtempSync(path.join(OUT, '.profile-'));
   const proc = spawn(HS, ['--remote-debugging-port=' + DBG, '--user-data-dir=' + prof, '--no-first-run', '--window-size=900,1100', '--mute-audio', ...defaultFlags(), 'about:blank'], { stdio: 'ignore' });
@@ -136,7 +145,7 @@ async function scenario(id, opts, fn) {
     const key = async (k, code) => { const base = { key: k, code: k, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }; await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base }); await sleep(90); await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(100); };
     // LAST EMBER only makes sound on game events: for 2 s press the game keys as a player would; returns the deltas
     const PROBE = [['z', 90], ['x', 88], ['Enter', 13], ['ArrowLeft', 37], ['ArrowRight', 39]];
-    const rate = async () => { const a = await snap(); const t0 = Date.now(); let i = 0; while (Date.now() - t0 < 2000) { const [k, cd] = PROBE[i++ % PROBE.length]; await key(k, cd); await sleep(150); } const b = await snap(); return { st: b.st, n: b.n, note: b.note, starts: b.starts - a.starts, dropped: b.dropped - a.dropped }; };
+    const rate = async () => { const a = await snap(), level = c.ev('window.__level(2000)'); const t0 = Date.now(); let i = 0; while (Date.now() - t0 < 2000) { const [k, cd] = PROBE[i++ % PROBE.length]; await key(k, cd); await sleep(150); } const b = await snap(); const l = await level; return { heard: l.loud >= 3 && l.top > 0.01, top: l.top, st: b.st, n: b.n, note: b.note, starts: b.starts - a.starts, dropped: b.dropped - a.dropped }; };
     const click = async (x = 880, y = 6) => { await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await c.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await c.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); await sleep(300); };
     const tap = async (x = 880, y = 6) => { await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await sleep(60); await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(300); };
     const clickEl = async (sel) => { const r = await c.ev(`(function () { var e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({ block: 'center' }); var b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`); if (!r) throw new Error('no element ' + sel); await click(r.x, r.y); };
@@ -171,7 +180,7 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebK
 
 await scenario('A1', {}, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); const r = await h.rate(); const s = await h.snap();
-  check(s.n === 1 && s.last === 'running' && !s.note && r.starts > 0 && r.dropped === 0, 'A1 baseline: 1 context running, starts ' + r.starts + ', dropped ' + r.dropped + ' ' + show(s));
+  check(s.n === 1 && s.last === 'running' && !s.note && r.starts > 0 && r.heard && r.dropped === 0, 'A1 baseline: 1 context running, starts ' + r.starts + ', dropped ' + r.dropped + ' ' + show(s));
 });
 
 await scenario('A2', {}, async (h) => {
@@ -179,7 +188,7 @@ await scenario('A2', {}, async (h) => {
   check(a.last === 'suspended' && a.note, 'A2 the browser suspends it: suspended, note up ' + show({ st: a.st, note: a.note }));
   await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A2 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
-  const r = await h.rate(); check(r.starts > 0 && r.dropped === 0, 'A2 then sound starts ' + r.starts + ', dropped ' + r.dropped);
+  const r = await h.rate(); check(r.starts > 0 && r.heard && r.dropped === 0, 'A2 then sound starts ' + r.starts + ', dropped ' + r.dropped);
 });
 
 await scenario('A3', { mode: 'strict' }, async (h) => {
@@ -191,7 +200,7 @@ await scenario('A3', { mode: 'strict' }, async (h) => {
   check(a.last === 'suspended' && a.note, 'A3 STRICT hide and show: suspended, note up ' + show({ st: a.st, note: a.note }));
   await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A3 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
-  const r = await h.rate(); check(r.starts > 0, 'A3 then sound starts ' + r.starts + ', dropped ' + r.dropped);
+  const r = await h.rate(); check(r.starts > 0 && r.heard, 'A3 then sound starts ' + r.starts + ', dropped ' + r.dropped);
 });
 
 await scenario('A4', { mode: 'strict' }, async (h) => {
@@ -203,7 +212,7 @@ await scenario('A4', { mode: 'strict' }, async (h) => {
   check(a.last === 'suspended' && a.note, 'A4 STRICT hide, external suspend, show: suspended, note up ' + show({ st: a.st, note: a.note }));
   await h.click(); const b = await h.waitSnap((s) => s.last === 'running' && !s.note, 5000);
   check(b.last === 'running' && !b.note, 'A4 one blank click: running, note hidden ' + show({ st: b.st, note: b.note }));
-  const r = await h.rate(); check(r.starts > 0, 'A4 then sound starts ' + r.starts + ', dropped ' + r.dropped);
+  const r = await h.rate(); check(r.starts > 0 && r.heard, 'A4 then sound starts ' + r.starts + ', dropped ' + r.dropped);
 });
 
 await scenario('A5', {}, async (h) => {
@@ -219,26 +228,40 @@ await scenario('A5', {}, async (h) => {
   check(s3.label === 'Sound is on' && s3.pressed === 'false' && !s3.note, 'A5 Sound click 3 unmutes: "Sound is on" ' + show({ label: s3.label, pressed: s3.pressed, note: s3.note }));
 });
 
-await scenario('A6', {}, async (h) => {
-  await h.nav(); await h.click(); await h.startGame(); await h.clickEl('#tabMusic');
-  for (let k = 0; k < 100 && !(await h.c.ev("!!document.querySelector('#musicBody button')")); k++) await h.sleep(100);
-  await h.c.ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return x.textContent === 'Write a tune' && x.getClientRects().length; }).forEach(function (x) { x.click(); })");   // a game without a tune begins with that
-  await h.suspendExt();
-  const pb = await h.c.ev(`(function () { var b = Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return /^(Play|Stop)$/.test(x.textContent); })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); var r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-  check(!!pb, 'A6 the Play button is there');
-  const s0 = await h.snap(); await h.click(pb.x, pb.y); const t6 = Date.now(); let s1 = await h.snap();
-  for (let k = 0; k < 100 && !(s1.last === 'running' && s1.starts - s0.starts >= 10); k++) { await h.sleep(100); s1 = await h.snap(); }   // the time it took is told, that it ran is judged
-  console.log('     A6 the music played after ' + (Date.now() - t6) + ' ms');
-  const panel = await h.c.ev(`(document.querySelector('#musicBody .mk-sound') || {}).textContent`);
-  check(s1.last === 'running' && panel === '' && s1.starts - s0.starts >= 10, 'A6 Play as the first input after a suspend: ' + show({ st: s1.st, panel, starts: s1.starts - s0.starts, dropped: s1.dropped - s0.dropped }));
-});
+// A tune of the Music tab as the first press after the page slept: what one HEARS is judged (the level before the loudspeaker), not what was started, and nothing of its
+// beginning may be lost. 'Hear' in the list of a game's tunes, 'Play' in the desk of a new one. The game itself has no sound here, or its own would be taken for the tune's.
+// renew: the iPhone's way, where the first press after the return builds a new context and the old one is silent.
+const SILENT = '@on_tick fn tick() { cls(1); }\n', theirs = path.join(root, 'console', 'carts', 'ridge_run');
+const TUNE = fs.readdirSync(theirs).sort().map((f) => (/r"""(tune [a-z][\s\S]*?)"""/.exec(f.endsWith('.ember') ? fs.readFileSync(path.join(theirs, f), 'utf8') : '') || [])[1]).filter(Boolean)[0];      // a tune as a game has it
+const WITH_TUNE = SILENT + 'fn theirs() {\n    music(r"""' + TUNE + '""");\n}\n';
+for (const [mode, renew] of [['open', false], ['strict', false], ['ios', false], ['ios', true], ['open', true]]) for (const word of ['Play', 'Hear']) {
+  await scenario('A6', Object.assign({ mode }, renew ? { ua: IPHONE } : {}), async (h) => {
+    const T = 'A6 ' + mode + (renew ? ', a new context' : '') + ', ' + word + ': ', go = (x, y) => (renew ? h.tap(x, y) : h.click(x, y));
+    await h.nav(); await go(); await h.c.ev(`EP.App.editor().replaceAll(${JSON.stringify(word === 'Hear' ? WITH_TUNE : SILENT)}, { notify: true, kind: 'cmd' })`); await h.waitExpr("EP.App.state.errCount === 0 && document.getElementById('statusChip').dataset.state === 'LIVE'", 8000); await h.sleep(600); await h.c.ev("EP.App.compile('reset')");
+    await h.clickEl('#tabMusic'); await h.waitExpr("!!document.querySelector('#musicBody button')", 20000);
+    if (word === 'Play') await h.c.ev("Array.prototype.filter.call(document.querySelectorAll('#musicBody button'), function (x) { return x.textContent === 'Write a tune' && x.getClientRects().length; }).forEach(function (x) { x.click(); })");
+    await h.sleep(300);
+    if (renew) { await h.setHidden(true); await h.waitSnap((x) => x.last === 'suspended', 3000); await h.setHidden(false); await h.sleep(300); } else await h.suspendExt();
+    const quiet = await h.c.ev('window.__level(500)');
+    // the button as a person finds it: on the screen, with nothing over it
+    const where = () => h.c.ev(`(function () { var b = Array.prototype.filter.call(document.querySelectorAll(${JSON.stringify(word === 'Hear' ? '#musicBody .mk-hear' : '#musicBody .mk-play')}), function (x) { return x.getClientRects().length; })[0]; if (!b) return null; b.scrollIntoView({ block: 'center' }); var r = b.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { x: r.left + r.width / 2, y: r.top + r.height / 2, on: !b.disabled && !!at && (at === b || b.contains(at)), t: ((b.textContent || '').trim() || b.getAttribute('aria-label') || '') }; })()`);
+    const pb = await where(); check(!!pb && pb.on && pb.x > 0, T + 'the button is on the screen ' + show(pb));
+    const s0 = await h.snap(); await go(pb.x, pb.y); await h.waitSnap((x) => x.last === 'running', 8000);
+    let heard = { top: 0, loud: 0, of: 0 }; const t6 = Date.now(); for (let k = 0; k < 8 && heard.loud < 5; k++) heard = await h.c.ev('window.__level(1200)');
+    const s1 = await h.snap(), panel = await h.c.ev("(document.querySelector('#musicBody .mk-sound') || {}).textContent || ''");
+    console.log('     ' + T + 'heard after at most ' + (Date.now() - t6) + ' ms');
+    check(s1.last === 'running' && panel === '' && quiet.loud === 0 && heard.loud >= 5 && heard.top > 0.02 && s1.dropped === s0.dropped, T + 'as the first press after the sleep it is heard, from its first note ' + show({ st: s1.st, panel, quiet, heard, starts: s1.starts - s0.starts, dropped: s1.dropped - s0.dropped }));
+    // the control: pressed again, it stops, and the meter falls to nothing
+    const sb = await where(); await go(sb.x, sb.y); await h.sleep(1200); const after = await h.c.ev('window.__level(500)'); check(after.top < heard.top / 10, T + 'control: stopped, the meter is down ' + show(after));
+  });
+}
 
 await scenario('A7', {}, async (h) => {
   await h.nav(); await h.click(); await h.startGame(); await h.c.ev(h.ctx(0) + '.close().then(function () { return 1; })');
   const a = await h.waitSnap((s) => s.last === 'closed' && s.note, 5000);
   check(a.last === 'closed' && a.note, 'A7 closed: note up ' + show({ st: a.st, note: a.note }));
   await h.click(); const b = await h.waitSnap((s) => s.n === 2 && s.last === 'running' && !s.note, 5000); const r = await h.rate();
-  check(b.n === 2 && b.last === 'running' && !b.note && r.starts > 0, 'A7 one click: 2 contexts, the new one running, starts ' + r.starts + ' ' + show({ n: b.n, st: b.st }));
+  check(b.n === 2 && b.last === 'running' && !b.note && r.starts > 0 && r.heard, 'A7 one click: 2 contexts, the new one running, starts ' + r.starts + ' ' + show({ n: b.n, st: b.st }));
 });
 
 for (const how of ['hide/show', 'focus']) {
@@ -302,7 +325,7 @@ for (const mode of ['ios', 'open']) {
     if (mode === 'ios') check(b.n === 1 && b.last === 'suspended', T + 'hide and show: still 1 context, suspended (resume outside a touch is refused) ' + show({ st: b.st, note: b.note }));
     else check(b.n === 1 && b.last === 'running' && !b.note, T + 'hide and show: 1 context, running, no note (the report) ' + show({ st: b.st, note: b.note }));
     await h.tap(); const c2 = await h.waitSnap((s) => s.n === 2 && s.last === 'running' && !s.note, 5000); const r = await h.rate();
-    check(c2.n === 2 && c2.last === 'running' && !c2.note && r.starts > 0, T + 'one tap: 2 contexts, the new one running, starts ' + r.starts + ' ' + show({ n: c2.n, st: c2.st, note: c2.note }));
+    check(c2.n === 2 && c2.last === 'running' && !c2.note && r.starts > 0 && r.heard, T + 'one tap: 2 contexts, the new one running, starts ' + r.starts + ' ' + show({ n: c2.n, st: c2.st, note: c2.note }));
   });
 }
 

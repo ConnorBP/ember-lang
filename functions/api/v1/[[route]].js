@@ -7,6 +7,7 @@
 
 import R from '../../../tools/market/rules.cjs';
 import S from '../../../tools/market/kv_store.cjs';
+import AG from '../../../tools/market/agent_grants.cjs';
 
 const OFFICIAL_PUBKEY_HEX = '2ed6aa1a25f9c56eac83ff62da85bc542d291921929f669b0768525bedd31a56';
 const MAX_SOURCE_BYTES = 1048576;
@@ -359,7 +360,7 @@ function runDeterministicPreGate(meta, sanitized) {
   for (let i = 0; i < sanitized.comments.length && !inj; i++) if (detectInjectionText(sanitized.comments[i])) inj = true;
   for (let i = 0; i < sanitized.strings.length && !inj; i++) if (detectInjectionText(sanitized.strings[i])) inj = true;
   if (sanitized.stats.injection_in_strings) inj = true;
-  const metaBlob = [meta.title, meta.author, meta.summary, meta.changelog, meta.slug].filter(Boolean).join('\n');
+  const metaBlob = [meta.title, meta.author, meta.summary, meta.changelog, meta.slug].concat(R.boardLabels(meta)).filter(Boolean).join('\n');
   if (detectInjectionText(metaBlob)) inj = true;
   if (inj) { hardFlags.push('injection_attempt'); notes.push('Prompt-injection pattern detected.'); }
 
@@ -485,7 +486,7 @@ async function runCfAiReview(env, kv, entry, sourceText, skipCache, quotaExceede
   let modResult = null;
   if (policy.use_moderation) {
     try {
-      const modText = ['Title: ' + entry.title, 'Author: ' + entry.author, 'Summary: ' + (entry.summary || ''), 'Changelog: ' + (entry.changelog || ''), 'Strings:\n' + sanitized.strings.join('\n')].join('\n');
+      const modText = ['Title: ' + entry.title, 'Author: ' + entry.author, 'Summary: ' + (entry.summary || ''), 'Changelog: ' + (entry.changelog || ''), 'Scoreboards: ' + R.boardLabels(entry).join(', '), 'Strings:\n' + sanitized.strings.join('\n')].join('\n');
       // the whole text, in pieces the endpoint takes
       const chunks = [];
       for (let at = 0; at === 0 || at < modText.length; at += AI_MODERATION_CHUNK) chunks.push(modText.slice(at, at + AI_MODERATION_CHUNK));
@@ -532,7 +533,7 @@ async function runCfAiReview(env, kv, entry, sourceText, skipCache, quotaExceede
   ].join('\n');
   const textTable = {
     slug: entry.slug, title: entry.title, author: entry.author, tag: entry.tag, version: entry.version,
-    summary: entry.summary || '', changelog: entry.changelog || '',
+    summary: entry.summary || '', changelog: entry.changelog || '', scoreboards: R.boardLabels(entry),
     natives_called: sanitized.natives, pre_gate_advisories: preGate.advisory_flags,
     strings: sanitized.strings,
   };
@@ -1252,7 +1253,7 @@ function adminStateOf(hit, st) {
 async function removeCart(kv, catalog, hit, byAdmin) {
   const slug = hit.slug;
   const stats = catalog._stats;
-  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official };
+  const tomb = { deleted_at: new Date().toISOString(), by_admin: !!byAdmin, owner_id: hit.owner_id || '', version_code: hit.version_code || 0, official: !!hit.official, boards: hit.boards, boards_turned: hit.boards_turned, version_top: hit.version_top };
   if (catalog._dyn.has(slug)) {
     const held = !byAdmin && S.isHeld(hit);
     if (held) {
@@ -1363,6 +1364,9 @@ const PRIVATE_CART_FIELDS = ['owner_id', 'owner_handle', 'ai_review', 'review_no
 function publicCart(cart) {
   const out = Object.assign({}, cart);
   for (const k of PRIVATE_CART_FIELDS) delete out[k];
+  delete out.boards;            // a scoreboard's own answer names the boards; the list of all games has a limit to its size in every player's program
+  delete out.boards_turned;
+  delete out.version_top;
   return out;
 }
 
@@ -1923,6 +1927,109 @@ async function handleAuthCallback(request, env, url) {
 }
 
 // Publishes a cart. A new one is counted for its author from the first moment (see newCartsBeside); when it does not come about, no more.
+
+// ---- Agent passes: "let my coding agent publish one game" (rules in tools/market/agent_grants.cjs, shared with the local server) ----
+// (the codes of agents have counts of their own in agent_grants.cjs; the day's hard limit of writes of the whole site stands in mayWrite)
+function agentIo(kv, env, request) {
+  return {
+    now: () => Date.now(),
+    get: (key) => S.getJson(kv, key),
+    put: (key, obj, ttl) => kv.put(key, JSON.stringify(obj), { expirationTtl: Math.max(60, ttl | 0) }),
+    del: (key) => S.kvDelete(kv, key),
+    list: async (prefix) => {
+      const keys = await S.listKeys(kv, prefix, 50);
+      if (!keys) throw new Error('the list of passes cannot be read now');   // not []: an empty answer would say "no pass" while one still publishes
+      const out = [];
+      for (const k of keys) { const v = await S.getJson(kv, k.name); if (v) out.push(v); }
+      return out;
+    },
+    limit: (() => { const m = S.memoryOf(kv); const l = m.agentLimits || (m.agentLimits = AG.makeLimiter()); return l; })(),
+    mayWrite: (n) => S.mayWrite(kv, env, n, 1),
+    wrote: () => S.tellDay(kv),
+    config: { perDay: S.envNumber(env, 'EMBER_AGENT_CODES_PER_DAY', 90), perHome: S.envNumber(env, 'EMBER_AGENT_CODES_PER_HOME', 12) },
+    // does the game name belong to nobody (free), to this person (yours) or to somebody else or to the site (others)?
+    slugState: async (slug, userId) => {
+      const catalog = await loadMergedCatalog(env, request.url, true, true);   // a game that waits for review or is hidden has its name too
+      const hit = catalog.carts.find((c) => c.slug === slug);
+      if (!hit) {
+        if (R.isKeptName(slug) || !isValidSlug(slug)) return 'others';
+        const grave = await readTombstone(kv, slug);
+        // a game its owner took off may be published again by its owner (as by hand); for anybody else the name is taken
+        return grave ? (R.nameTaken(grave, { id: userId, admin: false }, {}) ? 'others' : 'free') : 'free';
+      }
+      return !hit.official && hit.owner_id && hit.owner_id === userId ? 'yours' : 'others';
+    },
+  };
+}
+
+// a pass that may publish: the account it belongs to (never an administrator, whoever said yes) and the one game it names
+async function agentPassPrincipal(request, env) {
+  const h = request.headers.get('authorization') || '';
+  if (!/^Bearer\s/i.test(h)) return null;
+  const kv = env && env.EMBER_MARKET_KV;
+  const v = await AG.verify(agentIo(kv, env, request), h.replace(/^Bearer\s+/i, '').trim(), R.senderOf(request.headers.get('cf-connecting-ip')));
+  if (!v.ok) return { error: v };
+  const { person: user } = await S.readPerson(kv, v.pass.user_id, (u) => isBootstrapAdmin(env, u.id, u.email, u.email_verified));
+  if (!user || user.banned) return { error: { status: 403, error: 'account not allowed to publish' } };
+  if (user.sessions_revoked_at && v.pass.created < user.sessions_revoked_at) return { error: { status: 401, error: 'invalid, ended or expired agent pass' } };
+  return { user: Object.assign({}, user, { role: 'user' }), pass: v.pass };
+}
+
+async function handleAgent(request, env, pathname) {
+  const kv = env && env.EMBER_MARKET_KV;
+  if (!kv || typeof kv.put !== 'function') return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
+  const io = agentIo(kv, env, request);
+  const send = (r) => jsonResp(r.status, r.ok ? Object.assign({ ok: true }, r.body) : { ok: false, error: r.error }, request, env);
+  const rest = pathname.slice('/api/v1/agent/'.length);
+  const readJson = async () => {
+    try { const b = await S.readBody(request, MAX_SMALL_BODY_BYTES); return JSON.parse(dec.decode(b)) || {}; } catch (e) { return null; }
+  };
+  const signedIn = async (needCsrf) => {
+    const auth = await authenticateRequest(request, env);
+    if (!auth.authenticated || !auth.user) return { res: jsonResp(401, { ok: false, error: 'sign in first' }, request, env) };
+    if (auth.user.banned) return { res: jsonResp(403, { ok: false, error: 'account is banned' }, request, env) };
+    if (needCsrf && !verifyCsrf(request, auth)) return { res: jsonResp(403, { ok: false, error: 'invalid or missing CSRF token' }, request, env) };
+    return { auth };
+  };
+  // the kit asks for a code and for the answer, not a page: a browser always says where a page comes from (Origin), a program does not
+  if ((rest === 'device' || rest === 'token') && request.method === 'POST' && request.headers.get('origin')) return jsonResp(403, { ok: false, error: 'codes are asked for by a program, not by a web page' }, request, env);
+  if (rest === 'device' && request.method === 'POST') {
+    const b = await readJson();
+    if (!b) return jsonResp(400, { ok: false, error: 'invalid JSON body' }, request, env);
+    return send(await AG.start(io, { slug: b.slug, secretHash: b.secret_hash, sender: R.senderOf(request.headers.get('cf-connecting-ip')), home: R.homeOf(request.headers.get('cf-connecting-ip')) }));
+  }
+  if (rest === 'token' && request.method === 'POST') {
+    const b = await readJson();
+    if (!b) return jsonResp(400, { ok: false, error: 'invalid JSON body' }, request, env);
+    return send(await AG.poll(io, { deviceCode: b.device_code, sender: R.senderOf(request.headers.get('cf-connecting-ip')) }));
+  }
+  if (rest === 'device/lookup' && request.method === 'POST') {
+    const who = await signedIn(true);
+    if (who.res) return who.res;
+    const b = await readJson();
+    if (!b) return jsonResp(400, { ok: false, error: 'invalid JSON body' }, request, env);
+    return send(await AG.lookup(io, { code: b.user_code, userId: who.auth.user.id, handle: who.auth.user.handle || who.auth.user.name || '' }));
+  }
+  if (rest === 'device/decide' && request.method === 'POST') {
+    const who = await signedIn(true);
+    if (who.res) return who.res;
+    const b = await readJson();
+    if (!b || typeof b.approve !== 'boolean') return jsonResp(400, { ok: false, error: 'approve must be true or false' }, request, env);
+    return send(await AG.decide(io, { code: b.user_code, userId: who.auth.user.id, handle: who.auth.user.handle || who.auth.user.name || '', approve: b.approve }));
+  }
+  if (rest === 'passes' && request.method === 'GET') {
+    const who = await signedIn(false);
+    if (who.res) return who.res;
+    return send(await AG.list(io, { userId: who.auth.user.id }));
+  }
+  if (rest.startsWith('passes/') && request.method === 'DELETE') {
+    const who = await signedIn(true);
+    if (who.res) return who.res;
+    return send(await AG.revoke(io, { userId: who.auth.user.id, id: rest.slice('passes/'.length) }));
+  }
+  return jsonResp(404, { ok: false, error: 'unknown agent endpoint' }, request, env);
+}
+
 async function handlePostCart(request, env) {
   const begun = { slug: '' };
   let res = null;
@@ -1940,12 +2047,15 @@ async function publishCart(request, env, begun) {
     return jsonResp(503, { ok: false, error: 'market storage is read-only (EMBER_MARKET_KV not bound)' }, request, env);
   }
 
-  const auth = await authenticateRequest(request, env);
+  // an agent pass (Authorization: Bearer) stands for the account that said yes, for one game: no cookie is read then
+  const pass = await agentPassPrincipal(request, env);
+  if (pass && pass.error) return jsonResp(pass.error.status, { ok: false, error: pass.error.error }, request, env);
+  const auth = pass ? { hasCookie: false, authenticated: true, user: pass.user, session: null, cookies: {}, agentPass: pass.pass } : await authenticateRequest(request, env);
   if (auth.hasCookie && !auth.authenticated) {
     return jsonResp(401, { ok: false, error: auth.error || 'invalid session' }, request, env);
   }
   if (auth.authenticated) {
-    if (!verifyCsrf(request, auth)) {
+    if (!auth.agentPass && !verifyCsrf(request, auth)) {
       return jsonResp(403, { ok: false, error: 'invalid or missing CSRF token' }, request, env);
     }
     if (auth.user.banned) {
@@ -1983,6 +2093,11 @@ async function publishCart(request, env, begun) {
     return jsonResp(401, { ok: false, error: 'sign in to publish' }, request, env);
   }
 
+  if (auth.agentPass) {   // what a pass may do: one game of its own name, as a plain game, with no signatures and no claim to be official
+    if (payload.slug !== auth.agentPass.slug || (payload.kind !== undefined && payload.kind !== 'game') || payload.pubkey || payload.signature || payload.meta_signature || payload.official) {
+      return jsonResp(403, { ok: false, error: 'this agent pass may publish only the game "' + auth.agentPass.slug + '", as a game' }, request, env);
+    }
+  }
   const kind = payload.kind === undefined ? 'game' : payload.kind;
   const slug = payload.slug;
   if (kind !== 'game' && kind !== 'bootloader') return jsonResp(400, { ok: false, error: 'invalid kind' }, request, env);
@@ -2020,6 +2135,8 @@ async function publishCart(request, env, begun) {
   if (sourceU8.length > MAX_SOURCE_BYTES) return jsonResp(413, { ok: false, error: 'source exceeds max size' }, request, env);
   const shaderCheck = R.checkShaders(payload.source);
   if (!shaderCheck.ok) return jsonResp(400, { ok: false, error: shaderCheck.error }, request, env);
+  const boardCheck = R.checkBoards(slug, payload.source);
+  if (!boardCheck.ok) return jsonResp(400, { ok: false, error: boardCheck.error }, request, env);
   for (let i = 0; i < sourceU8.length; i++) {
     if (sourceU8[i] === 0) return jsonResp(400, { ok: false, error: 'source contains NUL byte' }, request, env);
   }
@@ -2068,6 +2185,7 @@ async function publishCart(request, env, begun) {
     cart_url: 'carts/' + slug + '/cart.ember',
     icon_url: iconU8 ? ('carts/' + slug + '/icon.bmp') : '',
   };
+  if (boardCheck.boards.length) entry.boards = boardCheck.boards;
 
   let sigVerified = false;
   if (pubkey || signature) {
@@ -2151,7 +2269,9 @@ async function publishCart(request, env, begun) {
       S.memoryOf(kv).newCarts.push({ slug, owner_id: auth.authenticated ? auth.user.id : '', status: 'active', at: Date.now() });
       begun.slug = slug;
     }
+    R.noteTurned(entry, grave);
   }
+  if (existing) R.noteTurned(entry, existing);
 
   const nowIso = new Date().toISOString();
   const policy = getReviewPolicy(env);
@@ -2592,7 +2712,7 @@ async function handleAdminRoute(request, env, url) {
       return jsonResp(400, { ok: false, error: 'invalid board (must be 1..16 lowercase ASCII chars [a-z0-9_-])' }, request, env);
     }
     const afterParam = url.searchParams.get('after');     // continue a truncated call: only boards after this name
-    if (afterParam !== null && (boardParam !== null || !/^[a-z0-9_-]{1,16}$/.test(afterParam))) {
+    if (afterParam !== null && (boardParam !== null || !R.SHELF.test(afterParam))) {
       return jsonResp(400, { ok: false, error: 'invalid after (a board name, not combined with board)' }, request, env);
     }
     const slug = parts[0];
@@ -2610,8 +2730,10 @@ async function handleAdminRoute(request, env, url) {
     };
     let names = [];
     if (boardParam !== null) {
-      names.push(boardParam);
-      await addOwn('lbe:' + slug + ':' + boardParam + ':');
+      for (const shelf of R.shelvesOf(boardParam)) {        // its points, its fewest and its times: what the game counted in it, now or earlier
+        names.push(shelf);
+        await addOwn('lbe:' + slug + ':' + shelf + ':');
+      }
     } else {
       if (!canList) {
         return jsonResp(503, { ok: false, error: 'admin storage cannot list boards (EMBER_MARKET_KV has no list)' }, request, env);
@@ -2622,7 +2744,7 @@ async function handleAdminRoute(request, env, url) {
       }
       await addOwn('lbe:' + slug + ':');
       for (const b of own.keys()) all.add(b);
-      names = Array.from(all).filter((b) => /^[a-z0-9_-]{1,16}$/.test(b) && (afterParam === null || b > afterParam)).sort();
+      names = Array.from(all).filter((b) => R.SHELF.test(b) && (afterParam === null || b > afterParam)).sort();
       if (afterParam === null) names.unshift('');   // the old single-list key first
     }
     // A Worker may make only a limited number of KV calls per request: at most 15 boards are handled per call, the rest is reported as
@@ -2727,6 +2849,8 @@ export async function onRequest(context) {
       buildCookie(CSRF_COOKIE, '', { maxAge: 0, httpOnly: false, sameSite: 'Lax', secure }),
     ]);
   }
+
+  if (pathname.startsWith('/api/v1/agent/')) return handleAgent(request, env, pathname);
 
   // ---- My Carts (/api/v1/my-carts, DELETE /api/v1/my-carts/:slug) ----
   if (pathname === '/api/v1/my-carts') {

@@ -19,6 +19,7 @@
     more: 'M5 12h.01M12 12h.01M19 12h.01',
     play: 'M8 5l11 7-11 7z',
     pause: 'M8.5 5v14M15.5 5v14',
+    stop: 'M7 7h10v10H7z',
     restart: 'M19.5 12a7.5 7.5 0 1 1-2.4-5.5M19.5 3.5v4.2h-4.2',
     share: 'M12 15V3.5M7.5 7.5L12 3l4.5 4.5M5 12.5V20h14v-7.5',
     undo: 'M8.5 5L4 9.5 8.5 14M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3',
@@ -100,6 +101,49 @@
     s.setProperty('--dlg-y', at ? at.top + 'px' : '0px');
   }
 
+  // ---- the Back button ------------------------------------------------------------------------------------------------
+  // While a dialog or a list is open the browser's history has ONE entry more, however many are open, so that Back (Android's button, a swipe, Alt+Left) closes what is on top and
+  // does not leave the page. Closed in another way, the entry is taken out again. A phone's sheets have entries of their own (phone_shell.js), below this one: take() hands
+  // it over when a sheet opens or closes in the same moment, and `busy` says that theirs are on the move.
+  var layers = [], entry = false, ours = 0, later = 0, framed = false, spent = [], now = null;
+  try { framed = window.top !== window; } catch (e) { framed = true; }
+  // The address is written here and nowhere else: what is written while an entry of ours is open stands in that entry only, and going back would bring the older address again.
+  // Our entries all carry a state; one without is an address the person typed, and that one stays.
+  function address(path) {
+    var was = location.href;
+    try { history.replaceState(history.state || { epBase: true }, '', path); } catch (e) { return; }
+    now = location.href;
+    if (was !== now && spent.indexOf(was) < 0) spent.push(was);
+  }
+  window.addEventListener('popstate', function () {
+    if (history.state && now && location.href !== now && spent.indexOf(location.href) >= 0) try { history.replaceState(history.state, '', now); } catch (e) { /* the address stays */ }
+  });
+  function marked() { return !!(history.state && history.state.epOpen); }
+  function changed() { clearTimeout(later); if (!framed) later = setTimeout(sync, 0); }
+  function sync() {
+    if (ours > 0 || (back.busy && back.busy())) { later = setTimeout(sync, 40); return; }
+    try {
+      if (layers.length && !entry) { back.base(); history.pushState(Object.assign({}, history.state, { epOpen: true }), ''); entry = true; }
+      else if (!layers.length && entry) { entry = false; if (marked()) { ours++; history.back(); } }
+    } catch (e) { framed = true; }                    // a page that may not write its history does without
+  }
+  var back = {
+    busy: null,                                       // phone_shell.js
+    pending: function () { return ours > 0; },
+    leaving: function () { return ours > 0 || (entry && !layers.length); },                     // all is closed, and our entry is about to go
+    base: function () { if (!history.state) history.replaceState({ epBase: true }, ''); },      // the entry under ours carries a state too: see address()
+    take: function () { if (!entry) return 0; entry = false; changed(); return marked() ? 1 : 0; }
+  };
+  window.addEventListener('popstate', function (e) {
+    if (ours > 0) { ours--; e.stopImmediatePropagation(); changed(); return; }
+    if (!entry) return;
+    entry = false;
+    e.stopImmediatePropagation();
+    if (layers.length) layers[layers.length - 1].close('back');
+    changed();
+  });
+  try { if (marked()) { entry = true; changed(); } } catch (e) { framed = true; }          // loaded anew with a dialog open: its entry goes (framed: no history to write)
+
   var stack = [];                                   // the open dialogs, the last one on top
   function top() { return stack.length ? stack[stack.length - 1] : null; }
   function stops(card) {
@@ -139,9 +183,8 @@
         gone = true;
         if (spec.node) { spec.node.hidden = true; mark.parentNode.insertBefore(spec.node, mark); mark.remove(); }
         shade.remove();
-        stack.splice(stack.indexOf(d), 1);
+        stack.splice(stack.indexOf(d), 1); layers.splice(layers.indexOf(d), 1); changed();
         if (!stack.length) { document.removeEventListener('keydown', onKey, true); window.removeEventListener('resize', onResize); document.documentElement.classList.remove('dlg-open'); }
-        if (EP.Ui.onDialogs) EP.Ui.onDialogs(stack.length);
         if (spec.onClose) spec.onClose(why || '');
         var to = back && back.isConnected && back.getClientRects().length ? back : document.getElementById('shell');
         try { if (to && why !== 'quiet') to.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
@@ -151,12 +194,11 @@
     shade.addEventListener('pointerdown', function (e) { pressed = e.target; });
     shade.addEventListener('click', function (e) { if (e.target === shade && pressed === shade) d.close('outside'); });
     if (!stack.length) { document.addEventListener('keydown', onKey, true); window.addEventListener('resize', onResize); document.documentElement.classList.add('dlg-open'); }
-    stack.push(d);
+    stack.push(d); layers.push(d); changed();
     place(d);
     document.body.appendChild(shade);
     if (spec.node) { mark = document.createComment('dlg'); spec.node.parentNode.insertBefore(mark, spec.node); body.appendChild(spec.node); spec.node.hidden = false; }
     if (spec.build) spec.build(body, function (why) { d.close(why); }, d);
-    if (EP.Ui.onDialogs) EP.Ui.onDialogs(stack.length);
     var first = (onPhone() && !spec.keys && x) || (spec.focus && card.querySelector(spec.focus)) || card.querySelector('.dlg-body [autofocus], .dlg-body .tb-main:not(:disabled), .dlg-body input:not([type=hidden]):not(:disabled), .dlg-body button:not(:disabled)') || x;
     try { first.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
     return d;
@@ -222,16 +264,24 @@
   // On the phone the list stands in the menu sheet (phone_shell.js) and is simply there: inFlow() says so.
   function menu(button, pop, o) {
     o = o || {};
+    var layer = { close: function () { close(true); } };
     function inFlow() { return getComputedStyle(pop).position === 'static'; }
     function isOpen() { return !pop.hidden; }
     function close(focus) {
       if (pop.hidden || inFlow()) return;
       pop.hidden = true; button.setAttribute('aria-expanded', 'false');
+      if (layers.indexOf(layer) >= 0) { layers.splice(layers.indexOf(layer), 1); changed(); }
       if (focus) button.focus();
     }
     function openIt() {
       if (o.onOpen) o.onOpen();
       pop.hidden = false; button.setAttribute('aria-expanded', 'true');
+      pop.classList.remove('pop-over');
+      if (!inFlow()) {                                   // near the lower edge of the window or of the dialog it opens upward, when there is more room
+        var box = pop.closest('.dlg-body'), edge = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }, b = button.getBoundingClientRect(), need = pop.offsetHeight + 8;
+        if (Math.min(edge.bottom, window.innerHeight) - b.bottom < need && b.top - Math.max(edge.top, 0) >= need) pop.classList.add('pop-over');
+      }
+      if (!inFlow() && layers.indexOf(layer) < 0) { layers.push(layer); changed(); }
       var first = items()[0];
       if (first) first.focus({ preventScroll: true });
     }
@@ -267,6 +317,6 @@
   }
 
   EP.Ui = { ICONS: ICONS, icon: icon, setIcon: setIcon, h: h, btn: btn, iconBtn: iconBtn, open: open, ask: ask, closeAsk: function () { if (openAsk) openAsk('cancel'); },
-    closeAll: closeAll, closeTop: function (why) { if (top()) top().close(why); }, depth: function () { return stack.length; }, menu: menu, deviceWidth: deviceWidth, onPhone: onPhone, onDialogs: null };
+    closeAll: closeAll, closeTop: function (why) { if (top()) top().close(why); }, depth: function () { return stack.length; }, menu: menu, deviceWidth: deviceWidth, onPhone: onPhone, back: back, address: address };
   if (typeof module === 'object' && module && module.exports) module.exports = EP.Ui;
 })();

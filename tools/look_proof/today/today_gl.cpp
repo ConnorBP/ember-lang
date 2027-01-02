@@ -291,11 +291,13 @@ void DisplayGl::draw(const DrawState& st_in, const uint8_t* fb, const uint8_t* p
     g_.UseProgram(emit_.id);
     cell_uniforms(emit_, pl.u_level, pl.u_plane);
     g_.DrawArrays(TRIANGLE_STRIP, 0, 4);
-    blur(A_, B_, pl.blur[0]);                                               // P2
-    blur(B_, A_, pl.blur[1]);                                               // P3: level 1 in A
+    const BlurPass old[4] = {{1.0 / 80, 0, pl.w1[0], {pl.w1[1], pl.w1[2], pl.w1[3], pl.w1[4]}}, {0, 1.0 / 72, pl.w1[0], {pl.w1[1], pl.w1[2], pl.w1[3], pl.w1[4]}},
+                             {2.0 / 80, 0, pl.w2[0], {pl.w2[1], pl.w2[2], pl.w2[3], pl.w2[4]}}, {0, 1.0 / 36, pl.w2[0], {pl.w2[1], pl.w2[2], pl.w2[3], pl.w2[4]}}};
+    blur(A_, B_, old[0]);                                               // P2
+    blur(B_, A_, old[1]);                                               // P3: level 1 in A
     if (pl.wide) {
-      blur(A_, C_, pl.blur[2]);                                             // P4: 2x2 block means, 40x36
-      blur(C_, D_, pl.blur[3]);                                             // P5: level 2 in D
+      blur(A_, C_, old[2]);                                             // P4: 2x2 block means, 40x36
+      blur(C_, D_, old[3]);                                             // P5: level 2 in D
     }
   }
   into(comp_t_.fbo, comp_t_.w, comp_t_.h);                                  // P6

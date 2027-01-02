@@ -7,9 +7,13 @@
 // built and what the land rule put higher than its height. A cell that was made stays when its piece leaves; it is lost only when the camera has gone 128 cells away and the
 // slot is wanted by a cell on the other side.
 //
-// Filling: nearest first in rings of cells, coarse first (one call of the rule for each aligned 4 x 4 cells, all 16 cells take it), then exact; the work of a tick is a budget of
+// Filling: nearest first, coarse first (one call of the rule for each aligned 4 x 4 cells, all 16 cells take it), then exact; the work of a tick is a budget of
 // its own and resumable. `ok` says how far all cells are valid: a ring is ok when every cell in it holds its world cell (a tag per slot) at the wanted quality; when the camera
 // moves m cells the radius falls by m and nothing is looked at again that is still known. The shader walks only inside the square of the ok cells.
+//
+// The exact cells in two parts: first the round of kFarDisc cells that a view of 480 blocks can meet, then the corners of the square, which no ray reaches. Whoever rides sweeps 10 new
+// cells a tick at 10 blocks a second in every direction with the round one; with the square it was 11 straight ahead and 15 on the diagonal. And a missing cell is made together with
+// the others of its 4 x 4 cells, which are one piece of the land: a rule that finds out once what is near a piece (as Cairnlight's) does that once for 16 cells, not for 1 to 4.
 //
 // The walk (far_walk) is written to match the GLSL of shader_glsl.cpp (far_glsl) operation for operation; this file is built with -ffp-contract=off.
 #include "console_vox_far.hpp"
@@ -48,8 +52,49 @@ struct Far {
     int ok_c = -1, ok_e = -1;                     // all cells within this many cells of the camera cell are coarse (or better), exact
     int cur_r[2] = {0, 0}, cur_i[2] = {0, 0};     // the cursor of each pass: the ring and the place in it
     int rr = 0;
+    int disc_i = 0;                               // every entry of the disc's list before this one is exact
+    int64_t px = 0, pz = 0, pace = 0;             // where the camera was a tick ago, and how far it goes in one (a running mean, 1/4,096 block)
+    int64_t price = 16 * 3500;                    // what a call of the rule costs (a running mean, sixteenths of a unit)
     FarProf prof;
 };
+// The cells of the round view as offsets from the camera cell: shell by shell outward, each kShell cells thick, and in a shell by the angle. By distance alone the next missing cell lay on the other
+// flank of the crescent as often as not, 200 cells away: in another land, and a rule that keeps what is near a place began again there, for every 4 x 4 cells.
+struct Disc {
+    static constexpr int kShell = 4, kShells = kFarDisc / kShell + 1;
+    struct O { int8_t x, z; };
+    std::vector<O> o;
+    int first[kShells + 1] = {};                  // the first entry of each shell
+    Disc() {
+        std::vector<O> sh[kShells];
+        for (int x = -kFarDisc; x <= kFarDisc; ++x)
+            for (int z = -kFarDisc; z <= kFarDisc; ++z) {
+                const int d2 = x * x + z * z;
+                if (d2 > kFarDisc * kFarDisc) continue;
+                int k = 0;
+                while ((k + 1) * (k + 1) * kShell * kShell <= d2) ++k;
+                sh[k].push_back({int8_t(x), int8_t(z)});
+            }
+        for (int k = 0; k < kShells; ++k) {       // (by whole numbers, the same order on every platform: which half turn, then the sign of the cross product, then the distance)
+            std::sort(sh[k].begin(), sh[k].end(), [](const O& a, const O& b) {
+                const int ha = a.z > 0 || (a.z == 0 && a.x > 0) ? 0 : 1, hb = b.z > 0 || (b.z == 0 && b.x > 0) ? 0 : 1;
+                if (ha != hb) return ha < hb;
+                const int cross = int(a.x) * b.z - int(b.x) * a.z;
+                return cross != 0 ? cross > 0 : a.x * a.x + a.z * a.z < b.x * b.x + b.z * b.z;
+            });
+            first[k] = int(o.size());
+            o.insert(o.end(), sh[k].begin(), sh[k].end());
+        }
+        first[kShells] = int(o.size());
+    }
+    int radius(int i) const {                     // all cells nearer than this many cells are before entry i
+        if (i >= int(o.size())) return kFarDisc;  // (not one more: a cell 123.4 away is not in the list)
+        int k = 0;
+        while (first[k + 1] <= i) ++k;
+        return k * kShell;
+    }
+    int from(int r) const { return r > 0 ? first[std::min(r, kFarDisc) / kShell] : 0; }   // where to look again when only what is nearer than r is known
+};
+const Disc& disc() { static const Disc d; return d; }
 Far* g_far = nullptr;
 uint32_t g_next_stamp = 1;   // the first stamp of the next map (it runs on across far_free)
 int g_far_knob = 0;
@@ -185,8 +230,9 @@ void sync_pieces(Far& f, int cap, int64_t* cost) {
         const int s = (f.rr + n) & 255;
         int64_t pcx, pcz;
         if (!win_piece_at(s, &pcx, &pcz) || !win_slot_whole(s)) continue;
-        if (f.piece_seen[s] == g_piece_stamp[s] + 1) continue;   // (+ 1: 0 means never)
-        f.piece_seen[s] = g_piece_stamp[s] + 1;
+        const uint32_t now = ((g_far_knob & 64) ? g_piece_stamp[s] : g_piece_blocks[s]) + 1;   // (+ 1: 0 means never; light that comes over a border changes no cell of the map; 64, tests only: looked at again for that, too)
+        if (f.piece_seen[s] == now) continue;
+        f.piece_seen[s] = now;
         --cap;
         f.rr = s + 1;
         *cost += 2000;
@@ -218,27 +264,67 @@ void sun_sweep(Far& f) {
     f.sun_dirty[sl] = 0;
     f.sun_cur = (sl + 1) & (kFarW / 2 - 1);
     const int r0 = sl * 2;
-    for (int sx = r0; sx < r0 + 2; ++sx)
-        for (int sz = 0; sz < N; ++sz) {
-            const int s = sx * N + sz;
-            if (f.st[s] == 0) continue;
-            uint8_t* t = &f.data[size_t(s) * 4];
-            const int h = t[0];
-            const int cx = ((f.tag[s] & 255) << 8) | sx, cz = ((f.tag[s] >> 8) << 8) | sz;
-            int q[2] = {0, 0};
-            for (int d = 0; d < 2; ++d) {
-                const int sg = d == 0 ? 1 : -1;
-                for (int i = 0; i < 10; ++i) {
-                    const int k = kStep[i];
-                    const int nx = (sx + sg * k) & 255, nz = (sz + sg * ((k * 42 + 50) / 100)) & 255, ns = nx * N + nz;
-                    if (f.st[ns] == 0 || f.tag[ns] != tag_of((cx + sg * k) & 0xFFFF, (cz + sg * ((k * 42 + 50) / 100)) & 0xFFFF)) continue;
-                    const int dh = int(f.data[size_t(ns) * 4]) - h;
-                    if (dh > 0) q[d] = std::max(q[d], std::min(15, dh * 3686 / (k * 1000)));
-                }
+    // A sample is another row of the map at a fixed step, so a row is worked through sample by sample (a run along memory) and not cell by cell (twenty places far apart for each). The cell a slot holds is known by its
+    // tag, which is the same for all cells of a row but for the turn of z: a sample counts when its tag is the one the cell's own asks for. What a height difference gives at a step is a table.
+    static const uint8_t (*const kRise)[65] = [] {   // [sample][height difference]: the sine in sixteenths
+        static uint8_t t[10][65];
+        for (int k = 0; k < 10; ++k) for (int h = 0; h <= 64; ++h) t[k][h] = uint8_t(std::min(15, h * 3686 / (kStep[k] * 1000)));
+        return t;
+    }();
+    for (int sx = r0; sx < r0 + 2; ++sx) {
+        uint8_t q[2][N] = {};
+        const uint8_t* st = &f.st[size_t(sx) * N];
+        const uint16_t* tag = &f.tag[size_t(sx) * N];
+        const uint8_t* row = &f.data[size_t(sx) * N * 4];
+        for (int d = 0; d < 2; ++d) {
+            const int sg = d == 0 ? 1 : -1;
+            for (int i = 0; i < 10; ++i) {
+                const int k = kStep[i], dz = sg * ((k * 42 + 50) / 100), nx = (sx + sg * k) & 255;
+                const int turn_x = (sx + sg * k) >> 8;   // -1, 0, 1: the sample lies in the 256 cells before, in the same, after
+                const uint8_t* nst = &f.st[size_t(nx) * N];
+                const uint16_t* ntag = &f.tag[size_t(nx) * N];
+                const uint8_t* nrow = &f.data[size_t(nx) * N * 4];
+                const uint8_t* rise = kRise[i];
+                uint8_t* out = q[d];
+                const auto run = [&](int a, int b, int turn_z) {   // the cells a .. b - 1 of the row, whose samples lie dz on, less the turn
+                    const int off = dz - turn_z * 256;
+                    const unsigned tx = unsigned(turn_x) & 255u, tz = (unsigned(turn_z) & 255u) << 8;
+                    for (int sz = a; sz < b; ++sz) {
+                        const int nz = sz + off;
+                        const unsigned t = tag[sz], want = ((t + tx) & 255u) | (((t & 0xFF00u) + tz) & 0xFF00u);
+                        const int dh = int(nrow[nz * 4]) - int(row[sz * 4]);
+                        if (dh <= 0 || nst[nz] == 0 || ntag[nz] != want) continue;
+                        const uint8_t v = rise[dh];
+                        if (v > out[sz]) out[sz] = v;
+                    }
+                };
+                if (dz >= 0) { run(0, N - dz, 0); run(N - dz, N, 1); } else { run(0, -dz, -1); run(-dz, N, 0); }
             }
-            const uint8_t nb = uint8_t(q[0] << 4 | q[1]);
+        }
+        for (int sz = 0; sz < N; ++sz) {
+            if (st[sz] == 0) continue;
+            uint8_t* t = &f.data[(size_t(sx) * N + size_t(sz)) * 4];
+            const uint8_t nb = uint8_t(q[0][sz] << 4 | q[1][sz]);
             if (t[2] != nb) { t[2] = nb; bump(f, sx, sz); }
         }
+    }
+}
+uint8_t sun_of(const Far& f, int sx, int sz) {   // the sun's byte of one cell, worked out by itself (tests: what sun_sweep must give)
+    static const int kStep[10] = {1, 2, 3, 5, 8, 12, 18, 27, 40, 60};
+    const int s = sx * N + sz, h = f.data[size_t(s) * 4];
+    const int cx = ((f.tag[s] & 255) << 8) | sx, cz = ((f.tag[s] >> 8) << 8) | sz;
+    int q[2] = {0, 0};
+    for (int d = 0; d < 2; ++d) {
+        const int sg = d == 0 ? 1 : -1;
+        for (int i = 0; i < 10; ++i) {
+            const int k = kStep[i];
+            const int nx = (sx + sg * k) & 255, nz = (sz + sg * ((k * 42 + 50) / 100)) & 255, ns = nx * N + nz;
+            if (f.st[ns] == 0 || f.tag[ns] != tag_of((cx + sg * k) & 0xFFFF, (cz + sg * ((k * 42 + 50) / 100)) & 0xFFFF)) continue;
+            const int dh = int(f.data[size_t(ns) * 4]) - h;
+            if (dh > 0) q[d] = std::max(q[d], std::min(15, dh * 3686 / (k * 1000)));
+        }
+    }
+    return uint8_t(q[0] << 4 | q[1]);
 }
 
 }  // namespace
@@ -257,7 +343,7 @@ void far_free() {
 void far_set_active(bool on) {
     if (!on && !g_far) return;
     Far& f = F();
-    if (f.active != on) { f.active = on; f.have_cam = false; f.ok_c = f.ok_e = -1; f.cur_r[0] = f.cur_r[1] = f.cur_i[0] = f.cur_i[1] = 0; }
+    if (f.active != on) { f.active = on; f.have_cam = false; f.ok_c = f.ok_e = -1; f.cur_r[0] = f.cur_r[1] = f.cur_i[0] = f.cur_i[1] = f.disc_i = 0; }
 }
 bool far_active() { return g_far && g_far->active; }
 void far_test_knob(int value) { g_far_knob = value; }
@@ -265,6 +351,26 @@ const FarProf& far_prof() { return F().prof; }
 void far_prof_reset() { F().prof = FarProf(); }
 int far_ok_cells() { return g_far ? std::max(g_far->ok_c, -1) : -1; }
 int far_ok_exact() { return g_far ? g_far->ok_e : -1; }
+int far_sun_wrong(int* looked) {   // the cells whose sun's byte is not what sun_of says, in the rows that wait for no sweep (tests)
+    *looked = 0;
+    if (!g_far) return 0;
+    const Far& f = *g_far;
+    int bad = 0;
+    for (int sx = 0; sx < N; ++sx) {
+        if (f.sun_dirty[sx >> 1]) continue;
+        for (int sz = 0; sz < N; ++sz) if (f.st[sx * N + sz] != 0) { ++*looked; bad += f.data[(size_t(sx) * N + size_t(sz)) * 4 + 2] != sun_of(f, sx, sz); }
+    }
+    return bad;
+}
+int far_ok_round() { return !g_far ? -1 : g_far->disc_i >= int(disc().o.size()) ? kFarDisc : disc().radius(g_far->disc_i) - 1; }
+int far_round_looked() {   // the same, looked at cell by cell (tests)
+    if (!g_far || !g_far->have_cam) return -1;
+    int best = (kFarDisc + 1) * (kFarDisc + 1);
+    for (const Disc::O& q : disc().o) if (!cell_valid(*g_far, g_far->ccx + q.x, g_far->ccz + q.z, 2)) best = std::min(best, int(q.x) * q.x + int(q.z) * q.z);
+    int r = 0;
+    while ((r + 1) * (r + 1) < best) ++r;   // the nearest missing cell is farther than r
+    return std::min(r, kFarDisc);
+}
 const uint8_t* far_data() { return F().data; }
 uint32_t far_stamp() { return F().stamp; }
 int far_dirty_rows(uint32_t seen, int* first) {
@@ -331,7 +437,7 @@ void far_forget() {
     if (!g_far) return;
     Far& f = *g_far;
     std::memset(f.st, 0, sizeof f.st);
-    f.ok_c = f.ok_e = -1; f.cur_r[0] = f.cur_r[1] = f.cur_i[0] = f.cur_i[1] = 0;
+    f.ok_c = f.ok_e = -1; f.cur_r[0] = f.cur_r[1] = f.cur_i[0] = f.cur_i[1] = f.disc_i = 0;
     std::memset(f.piece_seen, 0, sizeof f.piece_seen);
 }
 
@@ -342,25 +448,77 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
     const int64_t t0 = now_ns();
     int64_t spent = 0;
     const int64_t ccx = fl_shr(S.cx, 10), ccz = fl_shr(S.cz, 10);   // the camera's cell: 1/256 block, 4 blocks
-    if (!f.have_cam) { f.have_cam = true; f.ccx = ccx; f.ccz = ccz; f.ok_c = f.ok_e = -1; f.cur_r[0] = f.cur_r[1] = f.cur_i[0] = f.cur_i[1] = 0; }
+    if (!f.have_cam) { f.have_cam = true; f.ccx = ccx; f.ccz = ccz; f.ok_c = f.ok_e = -1; f.cur_r[0] = f.cur_r[1] = f.cur_i[0] = f.cur_i[1] = f.disc_i = 0; }
     else if (ccx != f.ccx || ccz != f.ccz) {
         const int m = int(std::max(std::llabs(ccx - f.ccx), std::llabs(ccz - f.ccz)));
+        const int64_t mx = ccx - f.ccx, mz = ccz - f.ccz;
+        int way = 0;   // the way the camera went, in whole cells (rounded up)
+        while (way <= kFarDisc && int64_t(way) * way < mx * mx + mz * mz) ++way;
+        const int r = disc().radius(f.disc_i) - way;   // (what is nearer than r to the new place was nearer than r + way to the old one)
+        f.disc_i = disc().from(r);
         f.ccx = ccx; f.ccz = ccz;
         f.ok_c = std::max(-1, f.ok_c - m);
         f.ok_e = std::max(-1, f.ok_e - m);
         for (int p = 0; p < 2; ++p) { f.cur_r[p] = 0; f.cur_i[p] = 0; }
     }
+    // Whoever rides wants the cells the round view sweeps, 2 x kFarDisc times the way of a tick, at the rule's measured price (and a quarter more, to catch up): where that is more than the budget, it is the budget, up to kFarRideBudget
+    {
+        const int64_t wx = S.cx - f.px, wz = S.cz - f.pz;   // 1/256 block
+        f.px = S.cx; f.pz = S.cz;
+        if (std::max(std::llabs(wx), std::llabs(wz)) < 1024) f.pace += (isqrt(uint64_t((wx * wx + wz * wz) * 256)) - f.pace) / 16;   // (a jump is no ride)
+        const int64_t cells = 2 * kFarDisc * f.pace / (4 * 4096) + 1;
+        if (!(g_far_knob & 128)) budget = std::max(budget, std::min(kFarRideBudget, cells * f.price / 16 * 5 / 4));   // (128, tests only: the budget stays)
+    }
     int64_t cost = 0;
+    const int64_t t1 = now_ns();
     sync_pieces(f, 8, &cost);
     spent += cost;
+    const int64_t t2 = now_ns();
     sun_sweep(f);
-    // the rings: the pass 0 makes every cell at least coarse, then the pass 1 exact, each nearest first
+    f.prof.sync_ns += t2 - t1;
+    f.prof.sun_ns += now_ns() - t2;
+    // First every cell that the view can meet at least coarse, in rings; then the exact cells of the round view, by distance; then the coarse ones at the square's rim, and the exact ones of its corners. Each nearest first.
     int64_t calls = 0;
     int visits = 0;
+    const auto within = [&](int64_t cx, int64_t cz) { return std::max(std::llabs(cx - f.ccx), std::llabs(cz - f.ccz)) <= kMaxRing; };
+    // the exact cells of the aligned 4 x 4 cells of (cx, cz) that are missing, as long as the tick allows; the real land wins where its piece is whole
+    const auto make_exact = [&](int64_t cx, int64_t cz) {
+        const int64_t bx = cx & ~int64_t(3), bz = cz & ~int64_t(3);
+        const bool alone = (g_far_knob & 32) != 0;   // (tests only: the old way, a cell at a time)
+        for (int n = 0; n < 16 && spent < budget; ++n) {
+            const int64_t px = alone ? cx : bx + (n >> 2), pz = alone ? cz : bz + (n & 3);
+            if (!within(px, pz) || cell_valid(f, px, pz, 2)) continue;
+            if (visits >= kFarStepCells) return;
+            ++visits;
+            spent += 1;
+            int h = 0, id = 0, lamp = 0;
+            if (real_cell(px, pz, &h, &id, &lamp)) { put_cell(f, px, pz, h, id, 2, lamp); spent += 60; continue; }
+            if (!rule) { put_cell(f, px, pz, 0, 0, 2, 0); continue; }
+            int64_t u = 0, out = 0;
+            const bool ok_rule = call_rule(rule, ctx, px * 4 + 2, pz * 4 + 2, &u, &out);
+            spent += u;
+            ++calls;
+            f.price += (u * 16 - f.price) / 64;
+            int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0, cl = ok_rule ? int((out >> 16) & 15) * 16 : 0;
+            keep_built(px, pz, &ch, &ci, &cl);
+            put_cell(f, px, pz, ch, ci, 2, cl);
+        }
+    };
+    const Disc& D = disc();
+    const int disc_n = (g_far_knob & 32) ? 0 : int(D.o.size());
     for (int guard = 0; guard < 400000 && spent < budget; ++guard) {
-        const int pass = f.ok_c < kMaxRing ? 0 : 1;
+        // (the coarse cells beyond the round view can wait for the exact ones in it: a new row of them costs ten ticks' budget on the diagonal)
+        const bool disc_open = f.disc_i < disc_n && f.ok_c >= kFarDisc;
+        const int pass = f.ok_c < kMaxRing && !disc_open ? 0 : 1;
+        if (disc_open) {
+            const int64_t cx = f.ccx + D.o[size_t(f.disc_i)].x, cz = f.ccz + D.o[size_t(f.disc_i)].z;
+            if (cell_valid(f, cx, cz, 2)) { ++f.disc_i; continue; }
+            if (!reg_cell_ok(cx, cz) || visits >= kFarStepCells) break;   // (as below: its region has not come, or enough cells for one tick)
+            make_exact(cx, cz);
+            continue;
+        }
         int& ok = pass == 0 ? f.ok_c : f.ok_e;
-        if (pass == 1 && f.ok_e >= kMaxRing) break;   // all exact: nothing to do
+        if (pass == 1 && (f.ok_e >= kMaxRing || (f.pace > kFarSlow && disc_n > 0))) break;   // all exact: nothing to do; and no ray meets the corners: they wait until the camera rests, or nearly
         int& r = f.cur_r[pass];
         int& i = f.cur_i[pass];
         if (r <= ok) { r = ok + 1; i = 0; }
@@ -369,44 +527,34 @@ int64_t far_step(int64_t budget, FarRule rule, void* ctx) {
         if (i >= ringn) { ok = r; ++r; i = 0; continue; }
         int dx, dz;
         ring_at(r, i, &dx, &dz);
-        ++i;
         const int64_t cx = f.ccx + dx, cz = f.ccz + dz;
-        if (cell_valid(f, cx, cz, pass == 0 ? 1 : 2)) continue;   // (looking is not charged: a cell already made costs a few nanoseconds, and the ring is walked again from the first open one after every step of the camera)
-        if (!reg_cell_ok(cx, cz)) { --i; break; }   // the region of this cell has not come: the ring waits (the cells are made once the changes are known)
-        if (visits >= kFarStepCells) { --i; break; }   // no more cells in one tick, whatever the rule costs: the rings go on in the next tick
+        if (cell_valid(f, cx, cz, pass == 0 ? 1 : 2)) { ++i; continue; }   // (looking is not charged: a cell already made costs a few nanoseconds, and the ring is walked again from the first open one after every step of the camera)
+        if (!reg_cell_ok(cx, cz)) break;   // the region of this cell has not come: the ring waits (the cells are made once the changes are known)
+        if (visits >= kFarStepCells) break;   // no more cells in one tick, whatever the rule costs: the rings go on in the next tick
+        if (pass == 1) { make_exact(cx, cz); continue; }
         ++visits;
         spent += 1;
         // the real land wins where its piece is whole
         int h = 0, id = 0, lamp = 0;
         if (real_cell(cx, cz, &h, &id, &lamp)) { put_cell(f, cx, cz, h, id, 2, lamp); spent += 60; continue; }
         if (!rule) { put_cell(f, cx, cz, 0, 0, 2, 0); continue; }
-        if (pass == 0) {
-            // coarse: one call for the aligned 4 x 4 cells, the middle of them; every cell of them within the kept range that is not better takes it
-            const int64_t bx = cx & ~int64_t(3), bz = cz & ~int64_t(3);
-            int64_t u = 0, out = 0;
-            const bool ok_rule = call_rule(rule, ctx, (bx + 2) * 4, (bz + 2) * 4, &u, &out);   // the block between the four middle cells: x = (bx + 2) * 4 .. a corner of the middle cell
-            spent += u;
-            ++calls;
-            for (int a = 0; a < 4; ++a)
-                for (int b = 0; b < 4; ++b) {
-                    const int64_t px = bx + a, pz = bz + b;
-                    if (std::max(std::llabs(px - f.ccx), std::llabs(pz - f.ccz)) > kMaxRing) continue;
-                    if (cell_valid(f, px, pz, 1)) continue;
-                    int rh = 0, rid = 0, rl = 0;
-                    if (real_cell(px, pz, &rh, &rid, &rl)) { put_cell(f, px, pz, rh, rid, 2, rl); continue; }
-                    int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0, cl = ok_rule ? int((out >> 16) & 15) * 16 : 0;
-                    keep_built(px, pz, &ch, &ci, &cl);
-                    put_cell(f, px, pz, ch, ci, 1, cl);
-                }
-        } else {
-            int64_t u = 0, out = 0;
-            const bool ok_rule = call_rule(rule, ctx, cx * 4 + 2, cz * 4 + 2, &u, &out);
-            spent += u;
-            ++calls;
-            int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0, cl = ok_rule ? int((out >> 16) & 15) * 16 : 0;
-            keep_built(cx, cz, &ch, &ci, &cl);
-            put_cell(f, cx, cz, ch, ci, 2, cl);
-        }
+        // coarse: one call for the aligned 4 x 4 cells, the middle of them; every cell of them within the kept range that is not better takes it
+        const int64_t bx = cx & ~int64_t(3), bz = cz & ~int64_t(3);
+        int64_t u = 0, out = 0;
+        const bool ok_rule = call_rule(rule, ctx, (bx + 2) * 4, (bz + 2) * 4, &u, &out);   // the block between the four middle cells: x = (bx + 2) * 4 .. a corner of the middle cell
+        spent += u;
+        ++calls;
+        f.price += (u * 16 - f.price) / 64;
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b) {
+                const int64_t px = bx + a, pz = bz + b;
+                if (!within(px, pz) || cell_valid(f, px, pz, 1)) continue;
+                int rh = 0, rid = 0, rl = 0;
+                if (real_cell(px, pz, &rh, &rid, &rl)) { put_cell(f, px, pz, rh, rid, 2, rl); continue; }
+                int ch = ok_rule ? int(out & 255) : 0, ci = ok_rule ? int((out >> 8) & 127) : 0, cl = ok_rule ? int((out >> 16) & 15) * 16 : 0;
+                keep_built(px, pz, &ch, &ci, &cl);
+                put_cell(f, px, pz, ch, ci, 1, cl);
+            }
     }
     f.prof.units += spent;
     f.prof.calls += calls;

@@ -4,7 +4,7 @@
 //   console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|"t:mask[:lx:ly:rx:ry],..."]
 //               [--dump "t,t,..." --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]
 //               [--watch "name,name[i],..."] [--watch-every N] [--saves-in PATH] [--saves-out PATH]
-//               [--audio FILE] [--backend interp|auto|jit] [--jit-level N] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
+//               [--audio FILE [--audio-mix]] [--trace FILE] [--backend interp|auto|jit] [--jit-level N] [--timing] [--prof FILE] [--wasm-check] [--wasm-out FILE] [--test-private-stack]
 //
 // --backend: auto (the default: the native JIT, the whole cart falls back to the interpreter on any refusal and says why
 // on stderr, as the native frontends do), interp (the ThinIR interpreter) or jit (auto, but exit 3 with the reason if it
@@ -15,6 +15,11 @@
 // time of ec_tick (mean, p50, p99, max, ticks over 16.7 ms) and a TIMING2 line (p99.9, ticks over 4 ms).
 // A COST line (and COST-WARN lines) follows: the p99 tick's units as milliseconds on the handheld and in the browser (rates in
 // ember_console.hpp), a warning when either is over a frame.
+// --trace FILE: one line a tick, "t units picture sound" (the unit count, FNV-1a of the framebuffer and of the tick's sound records), so two
+// builds can be compared tick by tick and not only at the end (tools/perf/interp_same.sh).
+// --interp-audit: every function the interpreter decodes is checked (interp_bc::audit); exit 99 with the function's name when it is wrong. And a
+// line `INTERP functions=N canonical=M` after the load: M of them are not decoded (each on a line of its own, with the reason); they run several
+// times slower. --interp-fault N: a deliberate fault in the decoder (interp_bc::BcFault), for controls.
 // --prof FILE samples the program counter (SIGPROF, Linux) for tools/perf/prof_symbolize.py.
 //
 // --test-private-stack (Linux, macOS; tests only): every tick runs on a private 1 MiB stack, so each call of a JIT module takes
@@ -33,6 +38,7 @@
 #endif
 
 #include "ember_console.hpp"
+#include "thin_interp.hpp"
 #include "input_script.hpp"
 #include "lit.hpp"
 #include "prof_sampler.hpp"
@@ -219,8 +225,8 @@ void usage() {
                  "usage: console_run <cart.ember> [--ticks N] [--seed S] [--input std|hello|home|none|\"t:mask[:lx:ly:rx:ry],...\"]\n"
                  "                   [--dump \"t,t,...\" --out DIR [--dump-lit]] [--swap FILE@TICK] [--quiet]\n"
                  "                   [--watch \"name,name[i],...\"] [--watch-every N]\n"
-                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE]\n"
-                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE]\n");
+                 "                   [--saves-in PATH] [--saves-out PATH] [--audio FILE [--audio-mix]] [--trace FILE]\n"
+                 "                   [--backend interp|auto|jit] [--jit-level 0|1|2|WORDS] [--timing] [--prof FILE] [--jit-map FILE] [--interp-audit] [--interp-fault N]\n");
 }
 
 // --watch (plan_CART2_LIFESIM 2.5): `name` is a scalar global, `name[i]` element i of an i64 array global; a list or a map global
@@ -309,11 +315,12 @@ int main(int argc, char** argv) {
     long ticks = 3600;
     long long seed = 12648430;
     std::vector<int> dumps;
-    bool quiet = false, dump_lit = false;
+    bool quiet = false, dump_lit = false, interp_audit = false;
     std::string watch_arg, saves_in, saves_out;
     std::vector<std::string> watch_names;
     long watch_every = 0;
-    std::string audio_out, backend_arg, prof_out, jit_level_arg, jit_map_out;
+    std::string audio_out, trace_out, backend_arg, prof_out, jit_level_arg, jit_map_out;
+    bool audio_mix = false;
     bool timing = false, private_stack = false, wasm_check = false;
     std::string wasm_out;
     if (const char* eb = std::getenv("EMBER_CONSOLE_BACKEND")) backend_arg = eb;
@@ -332,6 +339,8 @@ int main(int argc, char** argv) {
         else if (a == "--watch") { const char* v = need("--watch"); if (!v) return 2; watch_arg = v; if (!split_names(watch_arg, &watch_names)) { usage(); return 2; } }
         else if (a == "--watch-every") { const char* v = need("--watch-every"); if (!v) return 2; watch_every = std::strtol(v, nullptr, 10); if (watch_every < 1) { usage(); return 2; } }
         else if (a == "--audio") { const char* v = need("--audio"); if (!v) return 2; audio_out = v; }
+        else if (a == "--audio-mix") audio_mix = true;
+        else if (a == "--trace") { const char* v = need("--trace"); if (!v) return 2; trace_out = v; }
         else if (a == "--saves-in") { const char* v = need("--saves-in"); if (!v) return 2; saves_in = v; }
         else if (a == "--saves-out") { const char* v = need("--saves-out"); if (!v) return 2; saves_out = v; }
         else if (a == "--backend") { const char* v = need("--backend"); if (!v) return 2; backend_arg = v; }
@@ -350,6 +359,8 @@ int main(int argc, char** argv) {
 #endif
         }
         else if (a == "--dump-lit") dump_lit = true;
+        else if (a == "--interp-audit") { interp_audit = true; ember::interp_set_audit_for_test(true); }   // check what the interpreter's decoder makes of every function that runs (exit 99)
+        else if (a == "--interp-fault") { const char* v = need("--interp-fault"); if (!v) return 2; ember::interp_set_fault_for_test(std::atoi(v)); }
         else if (a == "--quiet") quiet = true;
         else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "console_run: unknown option %s\n", a.c_str()); usage(); return 2; }
         else if (cart.empty()) cart = a;
@@ -418,6 +429,12 @@ int main(int argc, char** argv) {
     std::fwrite(ec_diag_ptr(), 1, size_t(ec_diag_len()), stdout);
     print_log(0, quiet);
     if (rc == -1) return 2;
+    if (interp_audit) {
+        int functions = 0;
+        const std::vector<std::string> left = ember::console::debug::interp_canonical(&functions);
+        std::printf("INTERP functions=%d canonical=%d\n", functions, int(left.size()));
+        for (const std::string& l : left) std::printf("INTERP canonical %s\n", l.c_str());
+    }
     if (wasm_check) {   // exit 0 compiled, 4 refused: the census of the bundled carts (tools/perf/test_cart_wasm_check.sh)
         const std::string rep = ec_wasm_check(wasm_out.c_str());
         std::fputs(rep.c_str(), stdout);
@@ -429,9 +446,10 @@ int main(int argc, char** argv) {
     // --swap load at tick T); a tick whose music records carry lane bits (bits 22-23) is preceded by an "F,t,24 ints" line, the
     // ec_audio_filters() table. The summary hashes the t >= 1 records as "t,wave,f0,f1,ms,vol\n". "wave" is field 0 as
     // queued: bits 0-2 the wave, higher bits the lead's slide flags (plan_MUSIC_SLIDE 5).
-    std::string a_file, a_music, a_cart;
+    std::string a_file, a_music, a_cart, trace_text;
     int a_max = 0, a_mmax = 0, a_cmax = 0;
     long a_nm = 0, a_nc = 0;
+    int32_t last_mix[16] = {};
     auto audio_window = [&](int t) {
         const int n = ec_audio_count(), mf = ec_audio_music();
         const int32_t* q = ec_audio_ptr();
@@ -447,6 +465,15 @@ int main(int argc, char** argv) {
                 const int32_t* f = ec_audio_filters();
                 a_file += "F," + std::to_string(t);
                 for (int k = 0; k < 24; ++k) a_file += "," + std::to_string(f[k]);
+                a_file += "\n";
+            }
+        }
+        if (audio_mix && t >= 1) {   // --audio-mix: "X,t,<16 ints>", ec_audio_mix() in every tick in which it changed (pocket_sound_cost reads it)
+            const int32_t* x = ec_audio_mix();
+            if (std::memcmp(x, last_mix, sizeof last_mix) != 0) {
+                std::memcpy(last_mix, x, sizeof last_mix);
+                a_file += "X," + std::to_string(t);
+                for (int k = 0; k < 16; ++k) a_file += "," + std::to_string(x[k]);
                 a_file += "\n";
             }
         }
@@ -527,6 +554,12 @@ int main(int argc, char** argv) {
         tick_units.push_back(u);
         max_units = std::max<long long>(max_units, u);
         audio_total += ec_audio_count();
+        if (!trace_out.empty()) {
+            char line[64];
+            std::snprintf(line, sizeof line, "%d %d %08x %08x\n", t, u, fnv(ec_framebuffer(), size_t(ec_width()) * size_t(ec_height())),
+                          fnv(reinterpret_cast<const uint8_t*>(ec_audio_ptr()), size_t(ec_audio_count()) * 5 * sizeof(int32_t)));
+            trace_text += line;
+        }
         if (!audio_out.empty()) audio_window(t);
         print_log(t, quiet);
         if (trc == 1) {
@@ -569,6 +602,12 @@ int main(int argc, char** argv) {
     if (!watch_names.empty() && last_tick > 0 && last_watch != last_tick) print_watch(last_tick, watch_names);
     write_saves_out(saves_out);
     if (!audio_out.empty()) write_audio();
+    if (!trace_out.empty()) {
+        FILE* tf = std::fopen(trace_out.c_str(), "wb");
+        if (!tf || std::fwrite(trace_text.data(), 1, trace_text.size(), tf) != trace_text.size())
+            std::fprintf(stderr, "console_run: cannot write --trace %s\n", trace_out.c_str());
+        if (tf) std::fclose(tf);
+    }
     if (!jit_map_out.empty()) {
         if (FILE* mf = std::fopen(jit_map_out.c_str(), "w")) {
             const std::string m = ember::console::debug::jit_code_map();

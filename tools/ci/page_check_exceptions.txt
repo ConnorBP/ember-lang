@@ -6,3 +6,4 @@ web_shader_bench.sh a timing benchmark of the web shader path (frame times under
 lib_author.mjs a library, not a check: the shared start and helpers of palette_check, examples_check, guard_check and press_check, which CI runs
 person.mjs a library, not a check: how a person opens a game, a tool and a menu of the page; the page checks use it
 press.mjs a library, not a check: one press of a mouse or a finger on an element, given once and proved to have arrived; the page checks press with it
+live_worker_check.mjs looks at the public site after a go-live, by hand: does a fresh browser get the offline worker there? A pull request has no published site (pwa_check.mjs runs the worker in CI)

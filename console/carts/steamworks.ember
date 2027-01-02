@@ -6590,11 +6590,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-lb_c(0); rect(24, y, 112, 9);
-lb_c(15); rectb(24, y, 112, 9);
-lb_c(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+lb_c(0); rect(47, y, 65, 9);
+lb_c(15); rectb(47, y, 65, 9);
+lb_c(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 // --- begin import: main_b.ember ---
@@ -7267,7 +7268,8 @@ cursor(37, 90);
 text("UP DOWN: CHOOSE  A: GO");
 
 let st: i64 = total_stars();
-if (st <= 0) { color(VOID); rect(36, 100, 88, 9); }
+color(VOID);
+rect(36, 100, 88, 9);      // the works run behind this line
 if (st > 0) {
 color(GLOW);
 cursor(50, 102);
@@ -7396,4 +7398,4 @@ center_text("A:GO  SEL:PAGE  B:BACK", 116, SPARK, -1);
 center_text("LOCKED - SOLVE PRIOR", 116, FLAME, -1);
 }
 }
-// --- indentation left out (1:bef9547f:5148m1i) ---
+// --- indentation left out (1:88f02ab6:5148m1i) ---

@@ -6,6 +6,8 @@
 #ifndef EMBER_JIT_LEVEL_DEFAULT
 #define EMBER_JIT_LEVEL_DEFAULT 0
 #endif
+#define EMBER_LEVEL_TEXT_(x) #x
+#define EMBER_LEVEL_TEXT(x) EMBER_LEVEL_TEXT_(x)
 
 namespace ember {
 
@@ -106,7 +108,9 @@ std::string resolve_codegen_spec(const char* flag) {
     if (flag && *flag) return flag;
     if (const char* env = std::getenv("EMBER_JIT_LEVEL"))
         if (*env) return env;
-    return std::to_string(int(EMBER_JIT_LEVEL_DEFAULT));
+    // The default is read out of this text, so that it can be read in a finished program too (tools/build_handheld_runtime.sh looks for it).
+    static const volatile char mark[] = "ember-jit-level-default=" EMBER_LEVEL_TEXT(EMBER_JIT_LEVEL_DEFAULT);      // (volatile: or the compiler would fold it away)
+    return std::string(1, mark[sizeof mark - 2]);
 }
 
 const char* codegen_level_name(int level) {
