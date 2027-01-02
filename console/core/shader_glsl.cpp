@@ -1104,9 +1104,10 @@ private:
             if (f.slot == slot) return &f;
         return nullptr;
     }
-    const GlobalDecl* find_global(const std::string& n) const {
+    // (by the key, `M::x`: the checker has put it in place of the name. By the bare name the first of two with one name was taken, whichever was meant)
+    const GlobalDecl* find_global(const std::string& key) const {
         for (const GlobalDecl& g : prog_.globals)
-            if (g.key() == n || g.name == n) return &g;
+            if (g.key() == key) return &g;
         return nullptr;
     }
     bool is_local(const std::string& n) const {

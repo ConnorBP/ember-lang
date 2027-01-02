@@ -1933,6 +1933,31 @@ int main(int argc, char** argv) {
     ok(ec_tick(0) == 1, "shared helper: a read before the array in the game stops the game");
   }
 
+  // ---- two globals of one name, one of them in a namespace: the chip's text reads the cart's own, whichever stands first (it took the first) ----
+  {
+    const auto texts = [] { std::string t; for (int k = 0; k < ec_shader_count(); ++k) t += ec_shader_glsl(k); return t; };
+    struct Twin { const char* what; const char* other; const char* own; const char* body; };
+    const Twin twins[] = {
+        {"a number", "global g_v: i64 = 9; fn use() -> i64 { return g_v; }", "global g_v: i64 = 2;", "return lit(1 + (x as i64 / 20 + g_v) % 14, 40);"},
+        {"a number of another kind", "global g_v: f32 = 0.5; fn use() -> f32 { return g_v; }", "global g_v: i64 = 2;", "return lit(1 + (x as i64 / g_v) % 14, 40);"},
+        {"a constant", "const g_v: i64 = 3; fn use() -> i64 { return g_v; }", "const g_v: i64 = 9;", "return lit(1 + (x as i64 / g_v) % 14, 40);"},
+    };
+    for (const Twin& t : twins) {
+      const std::string other = std::string("namespace tw { ") + t.other + " }\n", own = std::string(t.own) + "\n", rest = std::string("@shader fn land(x: f32, y: f32) -> i64 { ") + t.body + " }\n@on_tick fn tick() { cls(1); shade(land); }\n";
+      ok(load(own + rest) >= 0, std::string("two globals of one name, ") + t.what + ": loads alone (" + diag().substr(0, 160) + ")");
+      const std::string alone = texts();
+      ok(load(other + own + rest) >= 0, std::string("two globals of one name, ") + t.what + ": loads with the other before it (" + diag().substr(0, 160) + ")");
+      const std::string before = texts();
+      ok(load(own + other + rest) >= 0, std::string("two globals of one name, ") + t.what + ": loads with the other after it (" + diag().substr(0, 160) + ")");
+      const std::string after = texts();
+      ok(alone.size() > 500 && alone == before && alone == after, std::string("two globals of one name, ") + t.what + ": the chip's text is that of the cart without the other");
+    }
+    // a function of the namespace that a shader calls means the namespace's
+    ok(load("global g_v: i64 = 2;\nnamespace tw { global g_v: i64 = 9; fn use() -> i64 { return g_v; } }\n@shader fn land(x: f32, y: f32) -> i64 { return lit(1 + (tw::use() + g_v) % 14, 40); }\n@on_tick fn tick() { cls(1); shade(land); }\n") >= 0, "two globals of one name, both read: loads (" + diag().substr(0, 160) + ")");
+    const std::string both = texts();
+    ok(both.find("uniform int e_g_v;") != std::string::npos && both.find("uniform int e_tw_ug_v;") != std::string::npos, "two globals of one name, both read: two uniforms, each its own");
+  }
+
   std::printf("shader_core_test: %s (%d checks, %d failed)\n", g_fails ? "FAIL" : "PASS", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
