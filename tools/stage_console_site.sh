@@ -8,7 +8,7 @@
 # cache TTL can then never pair a new page with old scripts), then fails loudly if index.html points at a file
 # that is not staged (root-absolute refs and refs escaping the site included) or if a generated module is
 # missing. Prints the sorted list of staged files at the end. OUT_DIR must not exist or must be empty.
-# The staged site, and only it, is also a Progressive Web App (tools/pwa/stage_pwa.py): the manifest, the icons, the
+# The staged site, and only it, has the program in two halves beside ember_console.js (tools/pwa/stage_program.py) and is also a Progressive Web App (tools/pwa/stage_pwa.py): the manifest, the icons, the
 # head tags and a registration script in index.html, and sw.js with the content hash as its version.
 set -euo pipefail
 
@@ -38,15 +38,26 @@ out=$(cd "$out" && pwd)
     cp "$src/$f" "$out/$f"
   done
 
+# A check may stage the site with a web module it has just built (EMBER_WEB_MODULE_DIR): here, so that everything below is made from that one.
+if [ -n "${EMBER_WEB_MODULE_DIR:-}" ]; then cp "$EMBER_WEB_MODULE_DIR/ember_console.js" "$out/ember_console.js"; fi
+
+# The page's scripts and styles without their comments and indentation: a third of their weight over the line (tools/pwa/thin_scripts.py). Before anything takes a length or
+# a hash of them: the agent kit's manifest lists some.
+pwa=$(cd "$(dirname "$0")/pwa" && pwd)
+python3 -I "$pwa/thin_scripts.py" "$out"
+
 # The agent kit's manifest and skills (tools/agent_kit/): before the hash is taken, so the stamp covers them. The kit's files are
 # not part of the offline store (tools/pwa/stage_pwa.py leaves agent/ out of the precache list).
 if [ -f "$src/agent/ember-kit.mjs" ] && [ -d "$root/ai-skills" ]; then   # (the small fake sites of the staging tests have no kit)
   python3 -I "$(cd "$(dirname "$0")/agent_kit" && pwd)/stage_agent_kit.py" "$root" "$out"
 fi
 
+# The program in two halves and the start script in the page's head: a smaller download, compiled while it arrives (tools/pwa/stage_program.py).
+python3 -I "$pwa/stage_program.py" "$out"
+
 # The PWA parts go in before the hash is taken, so that the version of the service worker (the hash) covers them.
-pwa=$(cd "$(dirname "$0")/pwa" && pwd)
 python3 -I "$pwa/stage_pwa.py" before "$out"
+python3 -I "$pwa/thin_scripts.py" "$out" pwa_install.js
 
 # Stamp every local script and stylesheet URL with a hash of the staged files. The hash also goes into
 # <meta name="ember-build">, which app.js's loadScript appends to the lazily loaded files.

@@ -23,7 +23,7 @@ import sys
 
 FORMAT = 'ember-agent-live'
 LEFT_OUT_DIRS = ('carts/', 'examples/', 'admin/', 'agent/', 'dev/')
-LEFT_OUT_FILES = {'sw.js', 'pwa_install.js', 'manifest.webmanifest', 'llms.txt'}
+LEFT_OUT_FILES = {'sw.js', 'pwa_install.js', 'manifest.webmanifest', 'llms.txt', 'ember_console_page.js', 'ember_console.wasm'}   # (the program in two halves: the live page takes ember_console.js)
 LIVE_PIECES = ('agent/live_page.js', 'agent/live_page.css')
 OPTIONAL = {'ember_console_js.js'}   # the slower engine for a browser without WebAssembly exceptions: fetched when the page asks for it, not at the start
 NAME = re.compile(r'^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')

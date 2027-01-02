@@ -16,8 +16,9 @@
 #include "sema.hpp"
 #include "thin_ir.hpp"
 
-// The web module has no store (a page starts on the interpreter and compiles beside the game) and does without this code.
-#if !defined(__EMSCRIPTEN__) && !defined(EMBER_WASM_INTERP)
+// The web module has them too (docs/planning/plan_WEB_RUNTIME.md, 7), but the page does the keeping. The JavaScript form of it, for browsers without WebAssembly's
+// exceptions, does without this code.
+#if (defined(__EMSCRIPTEN__) && !defined(EMBER_CONSOLE_NO_WASM_CARTS)) || (!defined(__EMSCRIPTEN__) && !defined(EMBER_WASM_INTERP))
 #define EMBER_CART_IMAGES 1
 #endif
 
@@ -38,6 +39,7 @@ public:
     void type(const Type* t) { num(type_index(t)); }   // 0: none
     void bytes(const std::vector<uint8_t>& v);          // runs of zeros are short (a globals block is mostly zeros)
     void fns(const std::vector<ThinFunction>& v);
+    void fns_begin(); void fns_one(const ThinFunction& f); void fns_end();   // the same, for a host that cannot wait for all of them at once
     void structs(const StructLayoutTable& t);
     bool ok() const { return why_.empty(); }
     const std::string& why() const { return why_; }
@@ -48,7 +50,8 @@ private:
     uint64_t type_index(const Type* t);
     void fn(const ThinFunction& f);
     const std::unordered_map<std::string, NativeSig>& natives_;
-    std::vector<uint8_t> out_;
+    std::vector<uint8_t> out_, before_;                 // before_: what was written before the functions, while they are
+    std::vector<size_t> fn_len_;
     std::vector<std::string> strings_;
     std::unordered_map<std::string, uint64_t> string_at_;
     std::vector<std::string> types_;                    // each type's own bytes
@@ -105,6 +108,14 @@ struct CartImageStore {
 };
 void set_cart_image_store(CartImageStore* s);   // null (the default): none, every cart is compiled from its text. Waits until the image that is being written is done with the store of before
 void wait_cart_image();                         // until the image of the running cart is written
+#if defined(__EMSCRIPTEN__)
+// The web page keeps images itself (web/console/page_load.js). It offers one for the next load only, and has the one of the running game made in pieces, beside the game.
+uint8_t* image_buffer(int n);                   // put an image here (what image_made gave); null: too large
+int image_step(int max_ms);                     // works for so long (at least one piece); 0: goes on at the next call, more: done, the length of image_made(), -1: this game has none
+const uint8_t* image_made();
+void image_drop();                              // the page has its copy
+bool image_used();                              // the running game came from its image
+#endif
 
 }  // namespace ember::console
 #endif

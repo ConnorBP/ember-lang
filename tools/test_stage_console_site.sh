@@ -21,7 +21,7 @@ fake_site() {
 expect() {
   local status=pass
   bash "$here/stage_console_site.sh" "$work/$1" "$work/$1/out" > "$work/$1.out" 2> "$work/$1.err" || status=fail
-  if [ "$status" != "$2" ] || ! cat "$work/$1.out" "$work/$1.err" | grep -qF -- "$3"; then
+  if [ "$status" != "$2" ] || ! grep -qF -- "$3" "$work/$1.out" "$work/$1.err"; then
     echo "FAIL $1: expected $2 matching '$3'"
     cat "$work/$1.out" "$work/$1.err"
     failures=$((failures + 1))

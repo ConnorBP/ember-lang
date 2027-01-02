@@ -58,6 +58,10 @@ cat > "$out/_headers" <<'HEADERS'
   Cache-Control: public, max-age=0, must-revalidate
 /*.css
   Cache-Control: public, max-age=0, must-revalidate
+/*.wasm
+  ! Content-Type
+  Content-Type: application/wasm
+  Cache-Control: public, max-age=0, must-revalidate
 /manifest.webmanifest
   ! Content-Type
   Content-Type: application/manifest+json

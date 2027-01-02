@@ -2383,6 +2383,8 @@ export function prepareLivePage(html, build, token) {
   out = out.replace(/<link\s+rel="manifest"[^>]*>\s*/gi, '');
   out = out.replace(/<script\s+src="pwa_install\.js[^"]*"><\/script>\s*/gi, '');
   out = out.replace(/<script>(?:(?!<\/script>)[\s\S])*serviceWorker\.register(?:(?!<\/script>)[\s\S])*<\/script>\s*/gi, '');
+  // (the start script fetches the program in two halves; this server hands out the single file, and its policy lets no inline script run)
+  out = out.replace(/<script>(?:(?!<\/script>)[\s\S])*EmberStart = (?:(?!<\/script>)[\s\S])*<\/script>\s*/gi, '');
   if (/serviceWorker|pwa_install|manifest\.webmanifest/.test(out)) throw new KitError('The web app\'s page is not the one this kit knows how to serve (it still names a service worker). Run "node ember-kit.mjs update" for a newer kit.', 3);
   const meta = /<meta name="ember-build" content="([0-9a-f]+)">/.exec(out);
   if (!meta || meta[1] !== build) throw new KitError('The web app\'s page and the list of its files come from two different versions of the site (' + tame(meta ? meta[1] : 'no stamp', 20) + ' and ' + tame(build, 20) + '). Run again in some minutes: the site may be in the middle of an update.', 3);

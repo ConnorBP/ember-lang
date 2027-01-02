@@ -1,15 +1,16 @@
 /* Ember Pocket service worker. tools/pwa/stage_pwa.py copies this file to sw.js at the root of the staged site and replaces the two
  * constants below: VERSION (the staged site's content hash, the same value as <meta name="ember-build">) and PRECACHE (every staged file
- * except this one and the wasm2js fallback module, which is cached the first time it is used).
- *   install   fetches each file into the cache "ember-pocket-<VERSION>" and fails when the server's page is not this build.
+ * except this one and the two other forms of the program, the wasm2js fallback and the single file, which are cached the first time they are used).
+ *   install   fetches each file into the cache "ember-pocket-<VERSION>", a few at a time, and fails when the server's page is not this build or a file is not what its
+ *             address says.
  *   activate  deletes the caches of other versions. There is no skipWaiting and no clients.claim: a game that is open keeps the worker and
  *             the files it started with, and a new version takes over when the app is next opened.
- *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=);
+ *   fetch     a page navigation goes to the network first and falls back to the cached page (any query: ?cart=, ?embed=, ?link=), also when the network takes too long;
  *             script, stylesheet and icon requests are answered from this version's cache and go to the network on a miss, so a page of an
- *             older build that asks for its stamped URLs after this version took over still gets its files. The list of games
- *             (carts/index.json, an address without a stamp) goes to the network first, like the page: the page of a newer build must not be
- *             given this version's list, or it would run this version's games; offline it comes from the cache. Other origins, other
- *             methods and the worker's own file are left to the browser. */
+ *             older build that asks for its stamped URLs after this version took over still gets its files. The lists of games and examples
+ *             (carts/index.json, examples/index.json) are asked for under the stamp of the page like its scripts, so a page runs the games of its
+ *             own version and never another's: this version's page has its list here, any other page gets the network's or none. Other
+ *             origins, other methods and the worker's own file are left to the browser. */
 'use strict';
 const VERSION = 'unstamped';
 const PRECACHE = [];
@@ -19,54 +20,57 @@ const SCOPE = self.registration.scope;
 const SCOPE_PATH = new URL(SCOPE).pathname;
 const PAGE_PATHS = [SCOPE_PATH, SCOPE_PATH + 'index.html'];
 const WORKER_PATH = new URL(self.location.href).pathname;
-const LIST_PATH = SCOPE_PATH + 'carts/index.json';
 
+// What may be kept under an address. One that ends with 16 digits names its content, the start of its SHA-256 (the games, the examples, the two halves of the program): only
+// those bytes. For any other: not a web page where none was asked for, which is what many hosts send, with 200, for a file they do not have.
+const DIGITS = /\?v=([0-9a-f]{16})$/;
+async function rightBytes(entry, response) {   // the response to keep, or null
+  const want = DIGITS.exec(entry), type = response.headers.get('content-type') || '';
+  if (!want) return entry !== './' && !/\.html$/.test(entry) && /^text\/html\b/i.test(type) ? null : response;
+  const bytes = await response.arrayBuffer();
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  return digest.slice(0, 16) === want[1] ? new Response(bytes, { status: 200, headers: { 'content-type': type || 'text/plain' } }) : null;
+}
+
+// Four files at a time, in the order of the list: the page that is open is being played. What the browser still has from loading that page is asked for with its tag
+// (cache: 'no-cache': the server says "unchanged" and sends nothing) and not fetched a second time, the program before all. What lies under digits of its own content is
+// taken from the version before when that one has it, and when it is right.
 async function precache() {
   const cache = await caches.open(CACHE);
-  try {
-    await Promise.all(PRECACHE.map(async function (entry) {
-      const url = new URL(entry, SCOPE);
-      const response = await fetch(new Request(url, { cache: 'reload' }));
+  const one = async function (entry) {
+    const url = new URL(entry, SCOPE);
+    const old = DIGITS.test(entry) ? await caches.match(url.href, { ignoreVary: true }) : undefined;
+    let right = old ? await rightBytes(entry, old) : null;
+    if (!right) {
+      const response = await fetch(new Request(url, { cache: 'no-cache' }));
       if (!response.ok || response.redirected) throw new Error(entry + ' answered ' + response.status);
       if (entry === './' && !(await response.clone().text()).includes('content="' + VERSION + '"')) throw new Error('the page on the server is not build ' + VERSION);
-      // a game (carts/NAME.ember?v=<start of its SHA-256>) is kept only when its bytes match the address: a half-updated site cannot be installed
-      const game = /^carts\/[a-z0-9_]+\.ember\?v=([0-9a-f]{16})$/.exec(entry);
-      if (game) {
-        const bytes = await response.arrayBuffer();
-        const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-        if (digest.slice(0, 16) !== game[1]) throw new Error(entry + ' does not match its address');
-        await cache.put(url, new Response(bytes, { status: 200, headers: { 'content-type': response.headers.get('content-type') || 'text/plain' } }));
-        return;
-      }
-      await cache.put(url, response);
-    }));
+      right = await rightBytes(entry, response);
+      if (!right) throw new Error(entry + ' is not what its address says');   // (a half-updated site cannot be installed)
+    }
+    await cache.put(url, right);
+  };
+  try {
+    let next = 0, failed = false;
+    const line = async function () { while (next < PRECACHE.length && !failed) { try { await one(PRECACHE[next++]); } catch (error) { failed = true; throw error; } } };
+    await Promise.all([line(), line(), line(), line()]);
   } catch (error) {
     await caches.delete(CACHE);
     throw error;
   }
 }
 
+// The page: the network's, but not for ever: on a line that hangs this version's copy after LIMIT, when there is one. The copy is also the answer without a network and
+// when the server fails. Whatever page it is, it goes on with files of its own version: its scripts and its lists of games and examples are asked for under its stamp
+// (asset): the copy gets the ones that lie beside it, the page of another version the network's, for which it waits as it would without a worker.
+const LIMIT = 4000;
 async function page(request) {
   let failed = null;
-  try {
-    const response = await fetch(request);
-    if (response.status < 500) return response;
-    failed = response;
-  } catch (error) { /* offline */ }
+  const net = fetch(request).then(function (r) { if (r.status < 500) return r; failed = r; return null; }, function () { return null; /* offline */ });
+  const first = await Promise.race([net, new Promise(function (done) { setTimeout(done, LIMIT, null); })]);
+  if (first) return first;
   const cache = await caches.open(CACHE);
-  return (await cache.match(SCOPE, { ignoreVary: true })) || failed || Response.error();
-}
-
-// the list of games: the network's answer, and this version's copy when there is none
-async function list(request) {
-  let failed = null;
-  try {
-    const response = await fetch(request);
-    if (response.ok) return response;
-    failed = response;
-  } catch (error) { /* offline */ }
-  const cache = await caches.open(CACHE);
-  return (await cache.match(request, { ignoreVary: true })) || failed || Response.error();
+  return (await cache.match(SCOPE, { ignoreVary: true })) || (await net) || failed || Response.error();
 }
 
 async function asset(event, url) {
@@ -76,7 +80,7 @@ async function asset(event, url) {
   if (hit) return hit;
   const response = await fetch(request);
   const cc = (response.headers.get('cache-control') || '').toLowerCase();
-  if (response.ok && response.type === 'basic' && url.searchParams.get('v') === VERSION && !/\b(?:no-store|private)\b/.test(cc)) {
+  if (response.ok && response.type === 'basic' && url.searchParams.get('v') === VERSION && !/\b(?:no-store|private)\b/.test(cc) && !/^text\/html\b/i.test(response.headers.get('content-type') || '')) {
     event.waitUntil(cache.put(request, response.clone()));
   }
   return response;
@@ -99,6 +103,5 @@ self.addEventListener('fetch', function (event) {
     if (PAGE_PATHS.includes(url.pathname)) event.respondWith(page(request));
     return;
   }
-  if (url.pathname === LIST_PATH) { event.respondWith(list(request)); return; }
   event.respondWith(asset(event, url));
 });

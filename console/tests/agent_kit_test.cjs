@@ -945,6 +945,7 @@ export const tests = {
     const html = START_PAGE.toString();
     const done = prep.prepareLivePage(html, lm.build, 'ab'.repeat(24));
     check(!/serviceWorker|pwa_install|manifest\.webmanifest|rel="manifest"/.test(done) && /<meta name="ember-live" content="(ab){24}">/.test(done) && done.indexOf('agent/live_page.js') < done.indexOf('src="app.js'), 'the page is made fit: no service worker, no web manifest, no install script; the token and the live page\'s script (before the app\'s) come in');
+    check(/EmberStart = /.test(html) && !/EmberStart/.test(done) && !/<script>/.test(done), 'the start script of the site goes too (it fetches the program in two halves; here the page takes the single file), so no inline script is left for the policy to refuse');
     let wrongBuild = '', noApp = '';
     try { prep.prepareLivePage(html, '0123456789', 'ab'.repeat(24)); } catch (e) { wrongBuild = e.message; }
     try { prep.prepareLivePage(html.replace(/<script src="app\.js[^"]*"><\/script>/, ''), lm.build, 'ab'.repeat(24)); } catch (e) { noApp = e.message; }

@@ -45,10 +45,10 @@ public:
     WasmCart(const WasmCart&) = delete;
     WasmCart& operator=(const WasmCart&) = delete;
 
-    // Emits the module for `thfs` (one slice of work) and hands the bytes to the browser's compiler: in the background, or
-    // at once when `sync`. False with `why` set when the emitter refuses.
-    bool emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg, const std::unordered_map<std::string, NativeSig>& natives,
-              bool sync, std::string& why);
+    // Emits the module for `thfs` and hands the bytes to the browser's compiler: in the background, or at once when `sync`. Works until `budget_ms` is spent
+    // (without end when it is negative) and goes on at the next call: 0 not done yet, 1 done, -1 the emitter refuses (why set). One piece took Cairnlight
+    // 60 ms on a desktop and several times that on a phone, in the middle of play.
+    int emit(const std::vector<ThinFunction>& thfs, const CodeGenCtx& cg, bool sync, double budget_ms, std::string& why);
     // 0 still compiling, 1 compiled, -1 failed (why set).
     int poll(std::string& why);
     // Links the compiled module to the console's memory and natives. False with `why` set on a link error.
@@ -73,6 +73,8 @@ private:
     std::unique_ptr<context_t> ctx_;
     std::unique_ptr<uint8_t[]> mem_;   // the trap record, then the shadow stack
     uint8_t* trap_ = nullptr;
+    std::unique_ptr<WasmEmitJob> job_; // while the module is being made
+    bool big_stack_ = false;           // the second try, with the larger shadow stack
     std::vector<WasmTrapSite> sites_;
     std::vector<std::string> param_types_;
     std::vector<uint8_t> warm_safe_;

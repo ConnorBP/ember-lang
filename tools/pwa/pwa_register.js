@@ -9,7 +9,13 @@
     if (location.protocol !== 'https:' && !(location.protocol === 'http:' && localhost)) return;
     if (window.top !== window.self) return;
     if (window.EP && EP.Embed && EP.Embed.parse(location.search)) return;
-    const register = function () { navigator.serviceWorker.register('sw.js').catch(function () { /* no worker: the page still runs */ }); };
-    if (document.readyState === 'complete') register(); else window.addEventListener('load', register);
+    // Not before the first picture of the game (app.js says 'ember-shown'): the worker fetches 4 MB, which took the line from the program and the game the player
+    // waits for. A page whose console never shows anything registers it all the same, half a minute after it was loaded.
+    let done = false;
+    const register = function () { if (done) return; done = true; navigator.serviceWorker.register('sw.js').catch(function () { /* no worker: the page still runs */ }); };
+    if (window.EP && EP.App && EP.App.shown) { register(); return; }
+    document.addEventListener('ember-shown', register, { once: true });
+    const late = function () { setTimeout(register, 30000); };
+    if (document.readyState === 'complete') late(); else window.addEventListener('load', late);
   } catch (e) { /* no worker: the page still runs */ }
 })();
