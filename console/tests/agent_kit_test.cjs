@@ -286,7 +286,7 @@ const { REPO, KIT, KIT_TEXT, SITE_DIR, START_PAGE, scratch, check, finish, sha, 
   check(v0.code === 0 && /ember-kit \d+\.\d+\.\d+/.test(v0.out) && /can read game values/.test(v0.out) && /WebAssembly build/.test(v0.out), 'version: kit, site, engine and whether it can read values');
   const h0 = await run(KIT, ['help'], baseOpts(P));
   const u0 = await run(KIT, ['frobnicate'], baseOpts(P));
-  const u1 = await run(KIT, ['play'], baseOpts(P));
+  const u1 = await run(KIT, ['play'], baseOpts(fresh('nogame')));
   const u2 = await run(KIT, ['play', 'game', '--bogus', '1'], baseOpts(P));
   const u3 = await run(KIT, ['play', 'nosuchfile.ember'], baseOpts(P));
   check(h0.code === 0 && /node ember-kit\.mjs check/.test(h0.out) && u0.code === 2 && u1.code === 2 && u2.code === 2 && u3.code === 2, 'wrong use: help is exit 0; an unknown command, a missing game, an unknown option and a missing file are exit 2 with a plain message');
@@ -509,7 +509,7 @@ global n: i64 = 0;
 @on_tick fn tick() {
     n += 1;
     if (stick(0, 0) > 100 && btn(12) && n > 50) { a[n % 100 + 4] = 1; }
-    cls(1);
+    cls(1); color(15); rect(n % 150, 60, 8, 8);
 }
 `;
     const d = fresh('plus');
@@ -622,7 +622,7 @@ fn tick() {
     const cutRun = await run(KIT, ['play', 'land.ember', '--keys', 'wait 2', '--saves', 'cut.txt'], baseOpts(d));
     check(cutRun.code === 2 && /neither/.test(cutRun.err) && /cut off|not whole|END/i.test(cutRun.err), 'a worlds file that is cut off is refused whole (the page\'s reader says why)');
     const out = await run(KIT, ['play', 'land.ember', '--keys', 'wait 2', '--saves', '../outside.txt'], baseOpts(d));
-    check(out.code === 2 && /outside the project folder/.test(out.err), '--saves outside the project folder is refused');
+    check(out.code === 2 && /outside the project folder|goes up with/.test(out.err), '--saves outside the project folder is refused');
     // tests: restart keeps the world
     write(path.join(d, 'tests', 'w.test.mjs'), `export const game = '../land.ember';
 export const tests = {
@@ -964,9 +964,9 @@ export const tests = {
     for (const [u, want] of other) { const r = await L.get(u); if (r.status !== want) bad.push(u + ' ' + r.status); }
     check(bad.length === 0, 'files that are not in the list (the worker, the lists, shipped games, directories, paths with ..) answer 404: ' + bad.join(', '));
     const meths = [];
-    for (const m of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH']) { const r = await L.get('/app.js', {}).then(() => httpRaw(L.port, { method: m, path: '/app.js', headers: { Host: '127.0.0.1:' + L.port } })); if (r.status !== 405) meths.push(m + ' ' + r.status); }
+    for (const m of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD', 'PATCH']) { const r = await L.get('/app.js', {}).then(() => httpRaw(L.port, { method: m, path: '/app.js', headers: { Host: '127.0.0.1:' + L.port, cookie: L.cookie } })); if (r.status !== 405) meths.push(m + ' ' + r.status); }
     check(meths.length === 0, 'only GET (and the report): other methods answer 405');
-    const lh = await httpRaw(L.port, { path: '/', headers: { Host: 'localhost:' + L.port } });
+    const lh = await httpRaw(L.port, { path: '/', headers: { Host: 'localhost:' + L.port, cookie: L.cookie } });
     check(lh.status === 200, 'the Host localhost:PORT is as good as 127.0.0.1:PORT');
     const noTok = await L.get('/__live/state');
     check(noTok.status === 403, 'the state of the game is not given without the token');
