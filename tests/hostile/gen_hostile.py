@@ -1360,6 +1360,60 @@ fn sel_div_%(t)s_r(x: %(t)s, y: %(t)s) -> %(t)s { return %(bad)s ? y : x %% y; }
         body.append("return r;")
         self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
         self.tick.append("H2 = mix(H2, %s(TK));" % fname)
+        if self.chance(0.6):
+            self.far_in_store()
+
+    def far_in_store(self):
+        """The same for the elements of a growable list, a bounded list and a map: a large struct of numbers, its fields on both sides of the limits."""
+        sn = self.name("Fp")
+        fields, off = [], 0
+        for lim in sorted(self.r.sample([127, 255, 511, 1023, 2047], self.r.randint(1, 3))):
+            start = lim - self.r.randint(0, 30)
+            if start > off:
+                fields.append(("p%d" % len(fields), "u8[%d]" % (start - off)))
+                off = start
+            for _ in range(self.r.randint(2, 5)):
+                t = self.pick(SCALARS + ["bool"])
+                fields.append(("f%d" % len(fields), t))
+                off += 1 if t == "bool" else BITS[t] // 8
+        fields.append(("p%d" % len(fields), "u8[80]"))
+        self.decls.append("struct %s { %s }" % (sn, " ".join("%s: %s;" % f for f in fields)))
+        li, bl, mp, fname, sumf = self.name("FLi"), self.name("FBl"), self.name("FMp"), self.name("sfst"), self.name("fsst")
+        self.decls.append("global %s: %s[..];\nglobal %s: %s[..4];\nglobal %s: map[i64]%s;" % (li, sn, bl, sn, mp, sn))
+        real = [f for f in fields if f[0][0] == "f"]
+        fold = []
+        for f, t in fields:
+            x = "v.%s" % f
+            if f[0] == "p":
+                fold.append("for (let mut q: i64 = 0; q < %d; q += 1) { r = mix(r, %s[q] as i64); }" % (min(int(t[3:-1]), 72), x))
+            elif t in FLOATS:
+                fold.append("r = mix(r, fk(%s as f64));" % x)
+            else:
+                fold.append("r = mix(r, %s);" % ("%s ? 3 : 4" % x if t == "bool" else "%s as i64" % x))
+        self.decls.append("fn %s(v: %s) -> i64 {\n    let mut r: i64 = 1;\n    %s\n    return r;\n}" % (sumf, sn, "\n    ".join(fold)))
+
+        def set_one(x):
+            f, t = self.pick(real)
+            if t in INTS and self.chance(0.4):
+                return "%s.%s += (t as %s);" % (x, f, t)
+            return "%s.%s = %s;" % (x, f, "(r & 1) == 0" if t == "bool" else "(r as %s)" % t if t in INTS else "((r & 1023) as %s) * (0.5 as %s)" % (t, t))
+
+        def one():
+            c, d = self.pick([li, bl]), self.pick([li, bl])
+            k = self.r.randint(0, 7)
+            return [lambda: set_one("%s[i]" % c), lambda: set_one("%s[%d]" % (c, self.r.randint(0, 2))), lambda: "%s[i] = %s[%d];" % (c, d, self.r.randint(0, 2)),
+                    lambda: "r = mix(r, %s(%s[i]));" % (sumf, c), lambda: set_one("%s[t & 3]" % mp), lambda: "%s[t & 3] = %s[1];" % (mp, c),
+                    lambda: "for (e in %s) { r = mix(r, %s(e)); }" % (c, sumf), lambda: "remove(%s, 0); push(%s, w);" % (c, c)][k]()
+        bad = self.table([0, 1, 2], [7, -1, 1 << 33], arm=0.2)
+        body = ["let mut r: i64 = t;", "let i: i64 = %s;" % self.q(bad), "let mut w: %s;" % sn, set_one("w"), set_one("w")]
+        body += ["while (len(%s) < 3) { push(%s, w); }" % (c, c) for c in (li, bl)]
+        body.append("if (!has(%s, t & 3)) { %s[t & 3] = w; }" % (mp, mp))
+        body += [one() for _ in range(self.r.randint(4, 9))]
+        body += ["for (e in %s) { r = mix(r, %s(e)); }" % (c, sumf) for c in (li, bl)]
+        body.append("r = mix(r, %s(%s[t & 3]));" % (sumf, mp))
+        body.append("return r;")
+        self.decls.append("fn %s(t: i64) -> i64 {\n    %s\n}" % (fname, "\n    ".join(body)))
+        self.tick.append("H3 = mix(H3, %s(TK));" % fname)
 
     farn = 0
 

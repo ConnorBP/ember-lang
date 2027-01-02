@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Random programs under every setting of the JIT (tools/fuzz/README.md, "Settings of the JIT").
 
-  jit_fuzz.py run --build DIR [--kind loop,agg,gc,gen] [--seed S] [--count N | --minutes M] [--jobs J] [--out DIR]
+  jit_fuzz.py run --build DIR [--kind loop,agg,gc,gen,far] [--seed S] [--count N | --minutes M] [--jobs J] [--out DIR]
                   [--emulator "qemu-aarch64 ..."] [--wasm] [--mutant N] [--stop]
   jit_fuzz.py fixed --build DIR       the fixed seeds of ctest jit_fuzz_fixed
   jit_fuzz.py controls --build DIR    each deliberate fault of jit_runner_mut must be found within a fixed number of programs
@@ -34,17 +34,19 @@ import gen_agg  # noqa: E402
 import gen_gc  # noqa: E402
 import gen_loop  # noqa: E402
 
-KINDS = ("loop", "agg", "gc", "gen")
+KINDS = ("loop", "agg", "gc", "gen", "far")
 BATCH = 10
 TIMEOUT = 600
 
 # The fixed seeds: programs of each kind. The floors say how much must really have been compared.
-FIXED = (("loop", 1, 120), ("agg", 1, 50), ("gc", 1, 60), ("gen", 900001, 40))
+FIXED = (("loop", 1, 120), ("agg", 1, 50), ("gc", 1, 60), ("gen", 900001, 40), ("far", 1, 40))
 # (fault of jit_runner_mut, kind, seed, programs within which it must be found)
 CONTROLS = ((1, "loop", 1, 60), (2, "agg", 1, 30), (3, "agg", 1, 60), (4, "gc", 1, 60))
 
 
 def source(kind, seed):
+    if kind == "far":
+        return gen.generate(seed, 3, ["far"])
     if kind == "loop":
         return gen_loop.generate(seed)
     if kind == "agg":
@@ -190,7 +192,7 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("mode", choices=("run", "fixed", "controls"))
     a.add_argument("--build", required=True)
-    a.add_argument("--kind", default="loop,agg,gc,gen")
+    a.add_argument("--kind", default="loop,agg,gc,gen,far")
     a.add_argument("--seed", type=int, default=1)
     a.add_argument("--count", type=int, default=100)
     a.add_argument("--minutes", type=float, default=0)

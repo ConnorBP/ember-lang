@@ -132,7 +132,20 @@ def parse_native(text):
     return per, info
 
 
-def run_config(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
+# A struct among the globals that holds a slice holds its address, and that is another one on every back end: a program that says so in its first lines
+# (gen_far.py) is compared without the hash of the raw bytes of the globals. Its checksum covers every field of them.
+ADDRESSES = "// addresses among the globals"
+
+
+def run_config(tools, path, *a, **k):
+    per, info = run_config_raw(tools, path, *a, **k)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        if ADDRESSES in f.read(400):
+            per = {n: re.sub(r" GHASH [0-9a-f]+$", " GHASH 0", v) for n, v in per.items()}
+    return per, info
+
+
+def run_config_raw(tools, path, passes, tmp, tag, depth=0, debug=False, budget=0):
     """One pass setting: interp, jit, wasm (and a64). Returns (dict backend -> text, info)."""
     wasm = os.path.join(tmp, f"{tag}.wasm")
     mut = ["--mutant", str(tools.mutant)] if tools.mutant else []
@@ -618,7 +631,7 @@ def main():
     r.add_argument("--stop-after", type=int, default=0, help="stop after this many programs with a difference (the mutant campaign)")
     r.add_argument("--shrink-seconds", type=int, default=240)
     r.add_argument("--min-compared", type=int, default=0)
-    r.add_argument("--mutant", type=int, default=0, help="run against backend_conf_runner_mut with fault N of the wasm emitter (1..22): it must be found")
+    r.add_argument("--mutant", type=int, default=0, help="run against backend_conf_runner_mut with fault N of the wasm emitter (1..27): it must be found")
     r.add_argument("--interp-fault", type=int, default=0, help="run with fault N of the interpreter's decoder (interp_bc::BcFault): it must be found")
     r.add_argument("--floor", action="append", default=[], help="BACKEND=N: at least N programs must have run on that back end")
     r.add_argument("--max-reject-pct", type=float, default=None)

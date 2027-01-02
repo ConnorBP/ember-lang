@@ -1321,10 +1321,12 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
     const bool pair = t && t->is_slice;
     if (t && t->is_lambda && (in.op == ThinOp::LoadFrame || in.op == ThinOp::StoreFrame || in.op == ThinOp::StoreAddr || in.op == ThinOp::Move ||
                               in.op == ThinOp::LoadGlobal || in.op == ThinOp::StoreGlobal)) { refuse(line, "lambda", "a lambda value"); return true; }
-    auto store_pair_at = [&](VReg v, bool via_tmp, uint32_t disp) {   // address: fp32 (frame) or tmp_i32 (computed)
+    // the second word of a slice behind an address (the control of tools/fuzz's feature "far": a generator that counted it in the wrong unit at a large offset)
+    auto second = [&](int32_t disp) { (void)disp; return uint32_t(MUT(27) && (disp > 255 || disp < -256) ? 64 : 8); };
+    auto store_pair_at = [&](VReg v, bool via_tmp, uint32_t disp, uint32_t word2 = 8) {   // address: fp32 (frame) or tmp_i32 (computed)
         if (!check_def(v, line, "slice store") || !check_def(v + 1, line, "slice store")) return;
         code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v, line); code.mem(op::i64_store, 3, disp);
-        code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v + 1, line); code.mem(op::i64_store, 3, disp + 8);
+        code.local_get(via_tmp ? tmp_i32 : fp32); get_i(v + 1, line); code.mem(op::i64_store, 3, disp + word2);
     };
     auto ptr_addr = [&](VReg base, int32_t disp) {   // computed address into tmp_i32
         get_i(base, line); if (disp != 0) { code.i64c(disp); code.op(op::i64_add); } code.op(op::i32_wrap_i64); code.local_set(tmp_i32);
@@ -1350,7 +1352,7 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
         }
         if (!pair) return false;
         ptr_addr(in.src1, in.meta.field_off);
-        code.local_get(tmp_i32); code.mem(op::i64_load, 3, 0); code.local_get(tmp_i32); code.mem(op::i64_load, 3, 8); pair_dst(in);
+        code.local_get(tmp_i32); code.mem(op::i64_load, 3, 0); code.local_get(tmp_i32); code.mem(op::i64_load, 3, second(in.meta.field_off)); pair_dst(in);
         return true;
     case ThinOp::StoreFrame: case ThinOp::StoreAddr: {
         const bool ptr = in.op == ThinOp::StoreAddr || in.src2 != 0;
@@ -1382,7 +1384,7 @@ bool FnEmit::emit_imp(const ThinInstr& in) {
         }
         if (!pair) return false;
         ptr_addr(in.src2, in.meta.frame_off);
-        store_pair_at(in.src1, true, 0);
+        store_pair_at(in.src1, true, 0, second(in.meta.frame_off));
         return true;
     }
     case ThinOp::LoadGlobal:

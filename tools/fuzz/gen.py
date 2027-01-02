@@ -19,7 +19,8 @@ Only when asked for (so that the program of a seed stays what it was): charge, a
   defer    `defer` in any block, also in a recursion and in blocks that call functions
   blists   bounded lists `T[..N]` of every number type (push, pop, remove, resize, clear, elements) and `let x: T;` without a start
 A name with a plus in front is added to the default set (`--feature +floatbits`).
-Apart from these: "hot" (alone) makes programs in the shape of a game's inner loops, see gen_hot.py.
+Apart from these, each alone: "hot" makes programs in the shape of a game's inner loops (gen_hot.py), "far" programs with large structs, whose
+fields lie on both sides of every limit of an address form (gen_far.py).
 """
 import argparse
 import os
@@ -986,6 +987,9 @@ def generate(seed, size=3, features=None):
     if features and "hot" in features:
         import gen_hot
         return gen_hot.generate(seed, size)
+    if features and "far" in features:
+        import gen_far
+        return gen_far.generate(seed, size)
     return Gen(seed, size, features).program()
 
 

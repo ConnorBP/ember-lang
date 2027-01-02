@@ -24,5 +24,14 @@ ck "exit 1" '[ "$rc" = 1 ]'
 ck "it stopped long before the time" 'grep -q "^DIFFERENCE in native worker" "$T/bad.txt"'
 w="$(sed -n 's/^night run: work folder \([^,]*\),.*/\1/p' "$T/bad.txt")"
 ck "the programs and the runner's log are kept" '[ -s "$w/diff_native.txt" ] && grep -q "DIFF s9200_3" "$w/diff_native.log"'
+echo "== the AArch64 script: a short run, and a runner that reports a difference (it goes on, keeps the programs and ends with 1) =="
+if [ -n "$ARM" ]; then R="$ARM"; Q="${QEMU-qemu-aarch64 -cpu cortex-a35 -L /usr/aarch64-linux-gnu -E LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib}"; else R="$HOST"; Q=""; fi
+QEMU="$Q" NIGHT_COUNT=10 bash "$HERE/run_night_arm.sh" -s 20 -S 9300 -j 2 -o "$T/arm" "$R" > "$T/arm.txt" 2>&1; rc=$?
+cat "$T/arm.txt"
+ck "exit 0" '[ "$rc" = 0 ]'
+ck "programs ran and none differed" 'grep -Eq "^done: [1-9][0-9]* programs, 0 batches with a difference" "$T/arm.txt"'
+QEMU="" NIGHT_COUNT=10 bash "$HERE/run_night_arm.sh" -s 3 -S 9400 -o "$T/armbad" "$T/bad.sh" > "$T/armbad.txt" 2>&1; rc=$?
+ck "a difference: exit 1" '[ "$rc" = 1 ]'
+ck "and its programs are kept" '[ -s "$T/armbad/diff_9400_0.txt" ] && grep -q "DIFF s9200_3" "$T/armbad/diff_9400_0.log"'
 echo "night script test: $([ $fail = 0 ] && echo passed || echo FAILED) (files in $T)"
 exit $fail

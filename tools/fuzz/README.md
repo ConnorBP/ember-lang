@@ -10,7 +10,7 @@ frame in a game a year later. It is also the evidence for compiling community ca
 | `gen.py` | The generator. `gen.py --seed S [--size N] [--feature a,b]` prints a program; the same seed gives the same text. Programs are type-correct by construction (every expression is built for a wanted type), use integers of every width, floats, structs (nested, with array fields), fixed arrays, slices, enums, `match` (integer, enum, bool, struct with a guard), lambdas, `for`/`while`/for-each loops, calls, namespaces, constants and globals. `main` folds everything into one `i64`. A program may trap on purpose (divide by zero, bounds, `MIN / -1`). Features: `ints floats structs arrays slices enums match lambdas loops calls ns globals subslice natives`, and only on request `charge` and `floatbits` (`--feature +floatbits` is the default set and this one: every float goes into the result with its exact bits, by `f64_bits` and `f32_bits`, and NaN are made in many ways, also where a global starts), `texts` (comparisons of texts), `defer`, `blists` (bounded lists, and variables without a start). Lambdas are in one program of five (the WebAssembly emitter refuses them). |
 | `fuzz.py` | The driver. `run` (many seeds, 3 jobs, prints the seeds, shrinks one program per kind of difference into `--out`), `file` (one program, every back end's line), `shrink`. |
 | `wasm_worker.cjs` | A long-lived node helper of `fuzz.py` (the wasm module is run under node, in the carts' imported-memory form). |
-| `run_fuzz_ci.sh` | The CI tests: `fixed` (1000 seeds, then 500 of the second row: `texts,defer,blists` with everything but lambdas), `bits` (300 seeds with `+floatbits`; its control is a host whose `f64_bits` shows another NaN), `controls` (a fault in each back end must be seen; an empty run and a missing build must fail; the same seed gives the same program), `shrink`. ctest names `diff_fuzz_fixed`, `diff_fuzz_bits`, `diff_fuzz_controls`, `diff_fuzz_shrink`, label `backend_conf`: only the `backend-conf` job runs them. |
+| `run_fuzz_ci.sh` | The CI tests: `fixed` (1000 seeds, then 500 of the second row: `texts,defer,blists` with everything but lambdas), `bits` (300 seeds with `+floatbits`; its control is a host whose `f64_bits` shows another NaN), `controls` (a fault in each back end must be seen; an empty run and a missing build must fail; the same seed gives the same program), `shrink`. `hot`, `far` and their controls. ctest names `diff_fuzz_fixed`, `diff_fuzz_bits`, `diff_fuzz_controls`, `diff_fuzz_shrink`, label `backend_conf`: only the `backend-conf` job runs them. |
 | `../../.github/workflows/fuzz-nightly.yml` | The long run: every night and by hand (Actions, "fuzz-nightly", inputs seed, minutes, features), x64 and the AArch64 JIT under qemu. |
 
 ## What is compared
@@ -70,7 +70,7 @@ ctest -R diff_fuzz            # the three CI tests
 python3 tools/fuzz/jit_fuzz.py run --build build --seed 50000 --minutes 20 --wasm --out /tmp/jf_out
 python3 tools/fuzz/gen_agg.py --seed 50017 > p.ember && build/jit_runner p.ember
 
-ctest -R diff_fuzz            # the six CI tests
+ctest -R diff_fuzz            # the CI tests
 ```
 
 ## Programs in the shape of inner loops (`--feature hot`)
@@ -81,6 +81,16 @@ and constants or change on the way; compares joined with `&&` and `||`; values t
 is refused by the WebAssembly emitter, so every program is compared on all three back ends. With `--interp-fault N` the decoder has a deliberate fault
 (`interp_bc::BcFault`) that must be found; without it every decoded function is audited on the way (`--interp-audit` of `backend_conf_runner`).
 Random ThinIR, which holds what no program of the language can, is in `tests/interp_bytecode_test.cpp`.
+
+## Programs with large structs (`--feature far`)
+
+`gen.py` makes structs of a few dozen bytes, so no access behind a computed address has an offset above 255 there. `gen_far.py` puts pads of up to 5,000
+bytes between the fields, so that they stand on both sides of every limit an instruction has for its offset (127, 255, 4,095, 8,190), at odd places too:
+numbers of every width, slices, texts, handles, small structs with a slice of their own, arrays, lambdas now and then; as globals, locals, elements,
+parameters, results, elements of bounded lists. Every field and the bytes of the pad behind it go into the checksum: a back end that writes beside the
+place AND reads from there agrees with itself, and only what it wrote over shows it. A program whose globals hold addresses says so in its first lines and
+is compared without the hash of their raw bytes. ctest `diff_fuzz_far`, and `diff_fuzz_far_controls`: an emitter that is wrong only at offsets above 255
+(fault 27 of the WebAssembly emitter) must be found. The console's growable lists and maps of such structs are in `tests/hostile/gen_hostile.py --only far`.
 
 Exit 0: no difference. 1: a difference (the shrunk programs are in `--out` as `diff_<seed>_<hash>.ember` with a `.txt` next to them).
 2: the harness failed (too few programs compared, too many rejected by the front end, a missing tool).
