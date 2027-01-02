@@ -251,6 +251,7 @@
       setTimeout(poll, st.pause > 0 ? Math.min(60000, st.pause) : 0);
     }, function (e) {
       if (e && e.other) { stopped = true; away = false; say('The kit does not know this page any more (it was started with another session). Ask your agent for the live page address again.', 'warn'); return; }
+      if (stopped) { away = true; setTimeout(poll, 3000); return; }   // (it ended on purpose and said so: that line stays while the page keeps looking for a new start)
       away = true;
       show('The kit on your computer does not answer, so no new versions come for now. If this stays, ask your agent for the live page again.', 'warn');
       setTimeout(poll, 1500);
