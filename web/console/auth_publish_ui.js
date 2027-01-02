@@ -576,7 +576,7 @@
           var r = await fetchFn(apiBase + '/my-carts', { method: 'GET', credentials: 'same-origin', cache: 'no-store' }), d = null;
           try { d = await r.json(); } catch (e) { d = null; }
           if (r.ok && d && d.ok && Array.isArray(d.carts)) { state.myCarts = d.carts; return { state: 'in', carts: d.carts }; }
-          if (r.status !== 401) return { state: 'away', text: EP.Publish.words(r.status, d && d.error).text };
+          if (r.status !== 401) return { state: 'away', text: r.status === 403 ? EP.Publish.words(r.status, d && d.error).text : '' };
           await refreshAuth();                       // (signed out meanwhile, in another window)
         }
         return { state: 'away' };
