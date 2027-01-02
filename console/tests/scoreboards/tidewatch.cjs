@@ -904,7 +904,7 @@ module.exports = async function run(ctx) {
   H.verify(check, 'the hint names the board score on the Warden summary and on the title', chkEndHint, src, [
     { name: 'the plain hint on the summary', patches: ['{ lb_end_hint(101); }', '{ lb_ui_draw_hint(101); }'] },
     { name: 'the plain hint on the title', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }', 'lb_ui_draw_hint(38);'] },
-    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_lb_run_score + 1);'] },
     { name: 'the score hint on the title after the post was accepted', patches: ['if (g_wd_post > 0 && !g_wd_wait) { lb_end_hint(38); } else { lb_ui_draw_hint(38); }', 'lb_end_hint(38);'] },
   ]);
 

@@ -520,7 +520,7 @@ if (lb_available() == 0) { return; }
 if (g_lb_run_score <= 0) { lb_ui_draw_hint(y); return; }
 color(0); rect(24, y, 112, 9);
 color(15); rectb(24, y, 112, 9);
-color(14); cursor(31, y + 2); text("SEL: BOARD "); num(g_lb_run_score);
+color(14); cursor(31, y + 2); text("SELECT: SCORE "); num(g_lb_run_score);
 }
 
 // ---- tile IDs (0..15) ----
@@ -5467,11 +5467,12 @@ cursor(20, 128); text("SEL:REFRESH   B:BACK");
 light(-1);
 }
 
+// The line that says what SELECT does on a title. Its plate is 65 x 9 in the middle of the screen; the game says how far down, where nothing else stands.
 fn lb_ui_draw_hint(y: i64) {
 if (lb_available() == 0) { return; }
-color(0); rect(24, y, 112, 9);
-color(15); rectb(24, y, 112, 9);
-color(14); cursor(31, y + 2); text("SEL: GLOBAL SCORES");
+color(0); rect(47, y, 65, 9);
+color(15); rectb(47, y, 65, 9);
+color(14); cursor(52, y + 2); text("SELECT: SCORES");
 }
 // --- end import: scoreboard.ember ---
 
@@ -5860,7 +5861,7 @@ center_text("* SANCTUM RESTORED *", 109, AMBER, -1);
 center_text("DPAD MOVE   A DASH/BOLT", 110, FOG, -1);
 }
 center_text("B LORE/WISP  START PAUSE", 119, FOG, -1);
-if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(125); }   // dark: no board to open, so no hint
+if (MK_PAR_MEASURED != 0) { lb_ui_draw_hint(134); }   // dark: no board to open, so no hint
 }
 
 // --- begin import: panels.ember ---
@@ -6107,4 +6108,4 @@ draw_end_panel(true);
 draw_end_panel(false);
 }
 }
-// --- indentation left out (1:ab04be7a:3144i1e) ---
+// --- indentation left out (1:a81d5b6f:3144i1e) ---

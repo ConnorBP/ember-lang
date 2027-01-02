@@ -431,7 +431,7 @@ module.exports = async function run(ctx) {
 
   H.verify(check, 'the end screen\'s hint names the board score', chkEndHint, src, [
     { name: 'the plain hint on the end panel', patches: ['{ lb_end_hint(124); }', '{ lb_ui_draw_hint(124); }'] },
-    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_lb_run_score + 1);'] },
   ]);
   H.verify(check, 'the metric: built from state, so farming kills and re-entering chambers changes nothing', chkMetric, src, [
     { name: 'building the score from g_score (the sanctum and the flame going out)', patches: [['lb_ui_run_end(mk_board_score(true), 0);', 'lb_ui_run_end(g_score + g_hp * 150, 0);'], ['lb_ui_run_end(mk_board_score(false), 0);', 'lb_ui_run_end(g_score, 0);']] },

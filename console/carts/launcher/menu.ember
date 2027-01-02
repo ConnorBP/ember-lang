@@ -1,6 +1,5 @@
-// Ember Pocket Bootloader / Library Menu logic and rendering.
-// Dynamically lists every cart exposed by the runtime catalog (zero hardcoded games).
-// When market_available() == 0, every draw coordinate and input path is 100% identical to the classic bootloader.
+// The list of the games that are here. Every game the console knows is in it; with a Market, its tile is the first one.
+// A place in the list (g_sel) counts that tile, too.
 
 global g_sel: i64 = 0;
 global g_scroll_row: i64 = 0;
@@ -9,6 +8,9 @@ global g_hold_dir: i64 = -1;
 global g_hold_t: i64 = 0;
 global g_launch_flash: i64 = 0;
 global g_chime_done: i64 = 0;
+global g_mkt_was: i64 = 0;      // was the tile of the Market there in the tick before?
+global g_touched: i64 = 0;      // somebody has pressed something: from then on the mark is theirs
+global g_known: i64 = -1;       // how many games there were when the last one was looked for
 
 // Ambient ember particles (12 rising sparks)
 global p_x: i64[12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -98,6 +100,63 @@ fn dir_triggered(d: i64) -> bool {
     return false;
 }
 
+// ---- the game played last ----
+// The console gives a menu no name or number of a game that lasts, and its place in the list moves when games come or go. So a game is known by the letters of its
+// name: they are drawn into the corner, before the screen is made anew, and read back as one number. It is kept in slot 0.
+fn read_key() -> i64 {
+    let mut h: i64 = 7;
+    let mut x: i64 = 0;
+    while (x < 128) {
+        let mut y: i64 = 0;
+        while (y < 5) {
+            if (pget(x, y) == 14) { h = (h * 31 + x * 5 + y) % 1000003; }
+            y += 1;
+        }
+        x += 1;
+    }
+    return h + 1;      // never 0, which is an empty slot
+}
+
+fn key_paper() {
+    textscale(1);
+    color(0);
+    rect(0, 0, 160, 5);
+    color(14);
+    cursor(0, 0);
+}
+
+fn game_key(idx: i64) -> i64 {
+    key_paper();
+    cart_draw_name(idx);
+    return read_key();
+}
+
+fn market_key(ridx: i64) -> i64 {
+    key_paper();
+    market_draw_name(ridx, 0, 0);
+    return read_key();
+}
+
+fn mark_last(count: i64, offset: i64) {
+    if (g_touched != 0 || count == g_known) { return; }
+    g_known = count;
+    let want: i64 = load(0);
+    if (want == 0) { return; }
+    let mut i: i64 = 0;
+    while (i < count) {
+        if (game_key(i) == want) { g_sel = i + offset; return; }
+        i += 1;
+    }
+}
+
+// The tile of the Market comes and goes in front of the games: the mark stays on its game.
+fn follow_market(count: i64, mkt_on: i64) {
+    if (mkt_on == g_mkt_was) { return; }
+    g_mkt_was = mkt_on;
+    if (mkt_on != 0 && count > 0) { g_sel += 1; }
+    else if (mkt_on == 0 && g_sel > 0) { g_sel -= 1; }
+}
+
 fn clamp_selection(count: i64) {
     if (count <= 0) {
         g_sel = 0;
@@ -120,6 +179,7 @@ fn handle_input(count: i64, mkt_on: i64) {
         g_hold_t = 0;
     }
     if (total <= 0) { return; }
+    if (btn(0) || btn(1) || btn(2) || btn(3) || btn(4) || btn(6)) { g_touched = 1; }
 
     let mut prev: i64 = g_sel;
     if (dir_triggered(0)) {
@@ -149,12 +209,13 @@ fn handle_input(count: i64, mkt_on: i64) {
         if (mkt_on != 0 && g_sel == 0) {
             market_open_tab();
         } else {
+            save(0, game_key(g_sel - offset));
             cart_launch(g_sel - offset);
         }
     }
 }
 
-fn draw_header(count: i64) {
+fn draw_header(count: i64, mkt_on: i64) {
     color(1);
     rect(0, 0, 160, 23);
 
@@ -184,22 +245,18 @@ fn draw_header(count: i64) {
 
     color(5);
     cursor(20, 14);
-    text("BOOTLOADER");
+    text("CHOOSE A GAME");
 
-    // Cart count pill on right
+    // which game of how many, or how many there are
     color(2);
     rect(114, 5, 41, 12);
     color(4);
     rectb(114, 5, 41, 12);
     color(12);
+    let n: i64 = g_sel + ((mkt_on != 0) ? 0 : 1);
     cursor(118, 8);
-    if (count > 0) {
-        num(g_sel + 1);
-        text("/");
-        num(count);
-    } else {
-        text("0/0");
-    }
+    if (n > 0 && count > 0) { num(n); text("/"); num(count); }
+    else { num(count); text(count == 1 ? " GAME" : " GAMES"); }
 }
 
 fn draw_card(slot: i64, x: i64, y: i64, selected: bool, mkt_on: i64) {
@@ -258,11 +315,11 @@ fn draw_grid(count: i64, mkt_on: i64) {
         color(4);
         rectb(16, 48, 128, 36);
         color(12);
-        cursor(42, 58);
-        text("NO CARTS FOUND");
+        cursor(46, 58);
+        text("NO GAMES HERE YET");
         color(6);
-        cursor(26, 70);
-        text("ADD .EMBER TO SCRIPTS/");
+        cursor(22, 70);
+        text("PUT GAMES INTO \"SCRIPTS\"");
         return;
     }
 
@@ -324,17 +381,17 @@ fn draw_selected_banner(count: i64, mkt_on: i64) {
     rect(7, 108, 2, 19);
 
     textscale(1);
-    let mut tw: i64 = is_mkt ? textw("CART MARKET") : cart_name_w(g_sel - offset);
+    let mut tw: i64 = is_mkt ? textw("THE MARKET") : cart_name_w(g_sel - offset);
     let mut tx: i64 = 80 - tw / 2;
     if (tx < 14) { tx = 14; }
 
     if (is_mkt) {
         color(0);
         cursor(tx + 1, 112);
-        text("CART MARKET");
+        text("THE MARKET");
         color(15);
         cursor(tx, 111);
-        text("CART MARKET");
+        text("THE MARKET");
     } else {
         let mut cidx: i64 = g_sel - offset;
         color(0);
@@ -356,8 +413,8 @@ fn draw_selected_banner(count: i64, mkt_on: i64) {
     if ((g_tick / 18) % 2 == 1) { sub_col = 13; }
     color(sub_col);
     if (is_mkt) {
-        cursor(42, 120);
-        text("PRESS A TO BROWSE");
+        cursor(35, 120);
+        text("PRESS A FOR MORE GAMES");
     } else {
         cursor(48, 120);
         text("PRESS A TO PLAY");
@@ -372,30 +429,24 @@ fn draw_footer(mkt_on: i64) {
 
     textscale(1);
     if (mkt_on == 0) {
+        // in a game these two together come back here
         color(12);
         cursor(16, 136);
-        text("DPAD");
+        text("SELECT + START");
         color(6);
-        text(":PICK  ");
-        color(12);
-        text("SEL+START");
-        color(6);
-        text(":MENU");
+        text(": BACK FROM A GAME");
         return;
     }
     color(12);
-    cursor(8, 136);
-    text("DPAD");
-    color(6);
-    text(":PICK ");
-    color(15);
-    text("SEL");
-    color(6);
-    text(":MKT ");
-    color(12);
+    cursor(12, 136);
     text("A");
     color(6);
-    text(":PLAY");
+    text(g_sel == 0 ? ": OPEN" : ": PLAY");
+    color(15);
+    cursor(92, 136);
+    text("SELECT");
+    color(6);
+    text(": MARKET");
 }
 
 fn menu_boot() {
@@ -406,6 +457,9 @@ fn menu_boot() {
     g_hold_t = 0;
     g_launch_flash = 0;
     g_chime_done = 0;
+    g_mkt_was = 0;
+    g_touched = 0;
+    g_known = -1;
     market_ui_boot();
     init_particles();
 }
@@ -423,12 +477,14 @@ fn menu_tick() {
     if (mkt_on == 0 || g_tab == 0) {
         let mut count: i64 = cart_count();
         let mut total: i64 = count + ((mkt_on != 0) ? 1 : 0);
+        follow_market(count, mkt_on);
+        mark_last(count, total - count);
         clamp_selection(total);
         handle_input(count, mkt_on);
 
         cls(0);
         draw_particles();
-        draw_header(total);
+        draw_header(count, mkt_on);
         draw_grid(count, mkt_on);
         draw_selected_banner(count, mkt_on);
         draw_footer(mkt_on);

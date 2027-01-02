@@ -317,8 +317,8 @@ module.exports = async function run(ctx) {
   ]);
   H.verify(check, 'the results hint names the posted total and Cuddle Time shows it', chkEndHint, src, [
     { name: 'the plain hint on the results', patches: ['{ lb_end_hint(121); }', '{ lb_ui_draw_hint(121); }'] },
-    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_lb_run_score + 1);'] },
-    { name: 'the hint naming the score before the hug bonus', patches: ['text("SEL: BOARD "); num(g_lb_run_score);', 'text("SEL: BOARD "); num(g_score - g_r_pts);'] },
+    { name: 'a wrong number in the hint (g_lb_run_score + 1)', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_lb_run_score + 1);'] },
+    { name: 'the hint naming the score before the hug bonus', patches: ['text("SELECT: SCORE "); num(g_lb_run_score);', 'text("SELECT: SCORE "); num(g_score - g_r_pts);'] },
     { name: 'Cuddle Time showing the score without the bonus', patches: ['num(g_score - g_r_pts + min_i64(g_r_pts, g_r_t * 200))', 'num(g_score - g_r_pts)'] },
   ]);
   H.verify(check, 'the hint shows online on the title and the results, never offline', chkHint, src, [
